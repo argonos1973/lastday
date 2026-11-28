@@ -18,6 +18,7 @@ const InteractionRaycastScript = preload("res://scripts/InteractionRaycast.gd")
 const PlayerEquipmentScript = preload("res://scripts/PlayerEquipment.gd")
 const PlayerHandsScript = preload("res://scripts/PlayerHands.gd")
 const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
+const GraphicsSettingsScript = preload("res://scripts/GraphicsSettings.gd")
 const RifleStrapScript = preload("res://scripts/RifleStrap.gd")
 const CharacterGrooming = preload("res://scripts/CharacterGrooming.gd")
 const REAL_BOTTLE_MODEL := "res://assets/external/kenney_survival_kit/Models/GLB format/bottle.glb"
@@ -2492,7 +2493,12 @@ func _input(event: InputEvent) -> void:
 				notice.emit("No llevas nada en la espalda.")
 			return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+		# In cloud mode Escape also releases the browser's pointer lock. Re-locking
+		# there does not focus the X11 window again, so releasing here would leave
+		# the game permanently in visible mode behind a captured browser cursor.
+		# Menus still own their explicit capture/release in Main and HUD.
+		if not GraphicsSettingsScript.cloud_mode():
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
 func _on_game_mouse_button_pressed(event: InputEventMouseButton) -> void:
 	if _aerial_camera:
