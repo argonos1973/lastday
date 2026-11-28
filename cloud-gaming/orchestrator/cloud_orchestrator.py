@@ -294,6 +294,18 @@ async def static_index(request):
 async def admin_page(request):
     return web.FileResponse(WEB / "admin.html")
 
+
+CONTROL_HINT_HTML = b"""<div id=\"ld-controls-hint\" style=\"position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:rgba(5,10,16,.72);color:#f2f5f7;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:6px 10px;font:13px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.35)\">Ctrl+Shift+X: modo juego y camara | Flechas: moverse | Escape 2 s: salir</div>"""
+
+def inject_control_hint(response_headers, data):
+    if "text/html" not in response_headers.get("Content-Type", "").lower():
+        return data
+    marker = b"</body>"
+    pos = data.lower().rfind(marker)
+    if pos < 0 or CONTROL_HINT_HTML in data:
+        return data
+    return data[:pos] + CONTROL_HINT_HTML + data[pos:]
+
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
 def upstream_headers(request, sess):
@@ -338,7 +350,7 @@ async def proxy_session(request):
     body = await request.read() if request.can_read_body else None
     try:
         async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
-            data = await up.read()
+            data = inject_control_hint(up.headers, await up.read())
             headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
             return web.Response(status=up.status, headers=headers, body=data)
     except asyncio.TimeoutError:
