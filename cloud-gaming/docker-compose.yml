@@ -1,0 +1,25 @@
+# Reference packaging for a later production iteration. The local proof of concept
+# runs the orchestrator as a user service so it can inspect the host and manage
+# per-player containers without running them as root.
+services:
+  orchestrator:
+    image: python:3.12-slim
+    working_dir: /app
+    command: sh -c "pip install --no-cache-dir -r orchestrator/requirements.txt && python orchestrator/cloud_orchestrator.py"
+    volumes:
+      - ./:/app:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - lastday-cloud-state:/state
+      - lastday-cloud-game:/game:ro
+    environment:
+      LD_CLOUD_BIND: 0.0.0.0
+      LD_CLOUD_PORT: 8095
+      LD_CLOUD_STATE_DIR: /state
+      LD_CLOUD_GAME_DIR: /game
+      LD_CLOUD_MAX_SESSIONS: ${LD_CLOUD_MAX_SESSIONS:-1}
+    ports:
+      - "127.0.0.1:8095:8095"
+    restart: unless-stopped
+volumes:
+  lastday-cloud-state:
+  lastday-cloud-game:

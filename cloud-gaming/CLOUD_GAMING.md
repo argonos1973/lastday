@@ -74,9 +74,8 @@ La capacidad concurrente no se declara antes de medir. El primer objetivo es una
 En el servidor Linux:
 
 ```bash
-sudo cloud-gaming/bin/install_host.sh
-cloud-gaming/bin/prepare_runtime.sh /var/www/cronicas/descargas/LastDay-Linux.x86_64
-cloud-gaming/bin/install_orchestrator.sh
+cloud-gaming/bin/deploy_local_poc.sh sami@192.168.1.23
+el script copia esta carpeta al servidor, prepara el runtime e instala el servicio de usuario
 ```
 
 El instalador no toca `lastday-server.service`, Apache ni Cloudflare. Después:
