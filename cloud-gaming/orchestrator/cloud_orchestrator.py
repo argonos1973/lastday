@@ -155,6 +155,8 @@ def create_container(sess):
         "-e", "SELKIES_APP_RESTART=true", "-e", "SELKIES_SESSION_SWITCH=false",
         "-e", "SELKIES_FILE_MANAGER_ENABLED=false",
         "-e", f"DISPLAY_SIZEW={profile['w']}", "-e", f"DISPLAY_SIZEH={profile['h']}",
+        "-e", "SELKIES_ENABLE_RESIZE=false|locked",
+        "-e", f"SELKIES_MANUAL_WIDTH={profile['w']}", "-e", f"SELKIES_MANUAL_HEIGHT={profile['h']}",
         "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
         "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
         "-e", "SELKIES_RAW_POINTER_MOTION=true|locked",

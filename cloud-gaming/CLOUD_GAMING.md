@@ -102,7 +102,7 @@ Last Day usa las flechas para mover al personaje. Para controlar la cámara hay 
 | `1080p30` | 1920×1080 | 30 | 6 Mbps |
 | `1080p60` | 1920×1080 | 60 | 10 Mbps |
 
-Son valores iniciales, no mediciones. Selkies adapta el bitrate a la congestión; el rendimiento real se documentará tras `tools`-pruebas locales.
+Son valores configurados, no mediciones. La resolución queda fijada al perfil elegido con `SELKIES_ENABLE_RESIZE=false|locked` y dimensiones manuales: si el navegador es mayor, el vídeo se escala localmente en vez de obligar al servidor a renderizar y codificar más píxeles. Esto corrige el caso observado en el que una ventana cercana a 1080p elevaba la sesión `720p30` hasta 1920×1080 manteniendo solo 3,5 Mbps. Selkies adapta el bitrate a la congestión; el rendimiento real se documentará tras pruebas locales.
 
 ## Seguridad aplicada
 
