@@ -110,6 +110,26 @@ Son valores iniciales, no mediciones. Selkies adapta el bitrate a la congestión
 - Límite configurable y cola de espera; sesiones inactivas expiran.
 - Cada sesión se puede destruir individualmente junto con su volumen si expira.
 
+## Validación de la primera prueba local (2026-11-28)
+
+Entorno: una sesión `720p30`, Intel HD 4600, imagen Selkies base con digest `sha256:b10a6205301da4bd1526427c4181218d1d5a3ff38d6b4c403743629818b0d573`.
+
+Confirmado empíricamente:
+
+- El contenedor arrancó como usuario uid 1000, con Xvfb acelerado por i915/DRI3.
+- `LastDay.x86_64` arrancó sin dependencias dinámicas ausentes y quedó maximizado en la aplicación única.
+- La captura `/api/screenshot` mostró el menú real de Last Day a 1280×720.
+- Una tecla de cursor cambió el personaje del menú; un clic abrió el diálogo de nombre y otro lo aceptó.
+- La grabación interna de 4,2 s produjo 53 frames de vídeo y 206 frames de audio Opus.
+- Durante la carga del mundo el contenedor usó aproximadamente 113,78% de CPU (algo más de un núcleo) y 1,503 GiB de memoria. Es una muestra de una sesión en carga, no una cifra de capacidad.
+- El cierre por API destruyó el contenedor y liberó el puerto; `lastday-server.service` siguió activo.
+
+Bloqueo detectado:
+
+- El único cliente Linux disponible (`/var/www/cronicas/descargas/LastDay-Linux.x86_64`, SHA-256 `e4eef49b55ac68f3a5e4b6d0868616c3412e9b76af1d9f751f030b6d9b18a9ac`, 24 de noviembre) conecta al servidor oficial, pero registra `sync_player_state`: el servidor envía 17 argumentos y ese cliente espera 16.
+- Por tanto, la interacción multijugador completa no puede declararse validada con ese binario. La plataforma no lo oculta ni lo compensa modificando el protocolo.
+- Se necesita un ejecutable cliente Linux actualizado y compatible, suministrado como artefacto existente o generado mediante una exportación normal autorizada expresamente. No se ha recompilado ni exportado el juego para esta rama.
+
 ## Estado de madurez
 
-La rama implementa una prueba de concepto local. No incluye aún publicación en `https://jugar.cronicasdesupervivencia.com`, TURN público, ni cifras de capacidad. Esas partes quedan expresamente pendientes de validación.
+La rama implementa la infraestructura y una prueba local funcional de streaming, entrada, audio y aislamiento. La interacción completa con jugadores/NPC queda bloqueada únicamente por la incompatibilidad del cliente Linux disponible. No incluye aún publicación en `https://jugar.cronicasdesupervivencia.com`, TURN público, medición de capacidad concurrente ni controles integrados definitivos de volumen/micrófono. Esas partes quedan expresamente pendientes de validación.

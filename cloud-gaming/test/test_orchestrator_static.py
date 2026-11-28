@@ -11,6 +11,6 @@ for name in ("autostart", "launch-lastday.sh"):
     p = root / "config" / "session" / name
     assert p.exists() and p.stat().st_mode & 0o111, name
 text = (root / "CLOUD_GAMING.md").read_text()
-for phrase in ("WebSocket", "SELKIES_SUBFOLDER", "No hay NVIDIA", "prueba de concepto local"):
+for phrase in ("WebSocket", "SELKIES_SUBFOLDER", "No hay NVIDIA", "prueba local"):
     assert phrase in text, phrase
 print("orchestrator static checks: ok")
