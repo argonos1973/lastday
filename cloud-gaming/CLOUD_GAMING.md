@@ -87,6 +87,11 @@ curl http://127.0.0.1:8095/api/status
 
 La interfaz local queda en `http://192.168.1.23:8095/` durante la validación.
 
+
+## Controles del navegador
+
+Last Day usa las flechas para mover al personaje. Para controlar la cámara hay que activar el modo juego de Selkies con `Ctrl+Shift+X` o con su botón del menú lateral: ese modo mantiene el puntero y el teclado dentro de la sesión y envía movimiento relativo del ratón. Sin él, el cursor sigue siendo un cursor de página y deja de moverse al llegar a los bordes. Se sale manteniendo `Escape` dos segundos o repitiendo `Ctrl+Shift+X`. `Ctrl+Shift+clic izquierdo` bloquea solo el cursor; `Ctrl+Shift+F` es pantalla completa sin capturar todo el teclado. El contenedor fija `SELKIES_RAW_POINTER_MOTION=true|locked` para pedir movimiento sin aceleración del sistema cuando el navegador lo permite.
+
 ## Perfiles iniciales
 
 | perfil | resolución | FPS | bitrate inicial |

@@ -157,6 +157,7 @@ def create_container(sess):
         "-e", f"DISPLAY_SIZEW={profile['w']}", "-e", f"DISPLAY_SIZEH={profile['h']}",
         "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
         "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
+        "-e", "SELKIES_RAW_POINTER_MOTION=true|locked",
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "TZ=Europe/Madrid",
         "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",
     ]
