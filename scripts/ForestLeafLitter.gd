@@ -100,22 +100,31 @@ void fragment(){
 			# shifts each cluster's overall warmth/brightness a little.
 			var color := Color(rng.randf_range(.86,1.0),rng.randf_range(.82,1.0),rng.randf_range(.76,1.0))
 			if not world._can_place_ground_vegetation(pos): continue
-			# Short probe around the analytic height: terrain cannot sit
-			# farther than a few meters from it, so +-35 m always brackets it.
-			var gy0: float = world._get_ground_height(pos)
-			query.from = Vector3(pos.x,gy0+35,pos.z)
-			query.to = Vector3(pos.x,gy0-35,pos.z)
-			var hit := space.intersect_ray(query)
 			var normal := Vector3.UP
-			if not hit.is_empty():
-				pos.y = hit.position.y + .018
-				normal = hit.normal
-			else:
-				# Supports isolated previews without physics terrain.
+			if graphics.cloud_mode():
+				# The analytic hill function mirrors the rendered terrain mesh.  In
+				# cloud mode avoid one physics raycast per cluster; those probes were
+				# a dominant world-generation cost on the single-socket test server.
 				pos.y = world._get_ground_height(pos) + .018
-				var dx: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
-				var dz: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
-				normal = Vector3(-dx,1,-dz).normalized()
+				var dx_cloud: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
+				var dz_cloud: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
+				normal = Vector3(-dx_cloud,1,-dz_cloud).normalized()
+			else:
+				# Short probe around the analytic height: terrain cannot sit
+				# farther than a few meters from it, so +-35 m always brackets it.
+				var gy0: float = world._get_ground_height(pos)
+				query.from = Vector3(pos.x,gy0+35,pos.z)
+				query.to = Vector3(pos.x,gy0-35,pos.z)
+				var hit := space.intersect_ray(query)
+				if not hit.is_empty():
+					pos.y = hit.position.y + .018
+					normal = hit.normal
+				else:
+					# Supports isolated previews without physics terrain.
+					pos.y = world._get_ground_height(pos) + .018
+					var dx: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
+					var dz: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
+					normal = Vector3(-dx,1,-dz).normalized()
 			if normal.y < .64: continue
 			var basis := Basis(Quaternion(Vector3.UP,normal))*Basis(Vector3.UP,yaw)
 			var key := Vector2i(floori(pos.x/16),floori(pos.z/16))

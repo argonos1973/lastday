@@ -76,7 +76,9 @@ static func build(world: Node3D, tree_positions: Array) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GameConst.WORLD_SEED ^ 0xFE471
 	var batches: Dictionary = {}
-	var quality := clampf(preload("res://scripts/GraphicsSettings.gd").detail_factor()/1.35,.3,1.0)
+	var graphics := preload("res://scripts/GraphicsSettings.gd")
+	var quality := clampf(graphics.detail_factor()/1.35,.3,1.0)
+	var analytic_ground := graphics.cloud_mode()
 	var slice_start := Time.get_ticks_usec()
 	for tree: Vector3 in tree_positions:
 		# Stable per-tree samples keep quality settings from rearranging plants.
@@ -96,7 +98,7 @@ static func build(world: Node3D, tree_positions: Array) -> void:
 			if not world._can_place_ground_vegetation(pos): continue
 			if world._road_verge_growth(pos) < .45: continue
 			if preload("res://scripts/HighMountainZone.gd").blocks_vegetation(pos) or preload("res://scripts/HighMountainZone.gd").on_road(pos,1.0): continue
-			pos.y = world._get_exact_ground_y(pos.x,pos.z) + .005
+			pos.y = (world._get_ground_height(pos) if analytic_ground else world._get_exact_ground_y(pos.x,pos.z)) + .005
 			var key := Vector3i(floori(pos.x/BATCH_CELL),floori(pos.z/BATCH_CELL),variant)
 			if not batches.has(key): batches[key] = []
 			batches[key].append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3.ONE*scale_value),pos))

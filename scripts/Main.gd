@@ -19810,7 +19810,7 @@ func _scatter_forest_grass(pos: Vector3) -> void:
 		var point := pos + Vector3(cos(angle), 0, sin(angle)) * distance
 		if not _can_place_ground_vegetation(point):
 			continue
-		point.y = _get_exact_ground_y(point.x, point.z) + 0.008
+		point.y = (_get_ground_height(point) if GraphicsSettings.cloud_mode() else _get_exact_ground_y(point.x, point.z)) + 0.008
 		var color := Color(0.18, 0.30, 0.09).lerp(Color(0.35, 0.42, 0.16), rng.randf())
 		if i == 0 and patch > 0.55:
 			_queue_tall_grass_instance(point, rng.randf_range(0.32, 0.58), color.darkened(0.08))
@@ -20582,44 +20582,86 @@ func _tree_shadow_enabled(pos: Vector3) -> bool:
 		return pos.distance_to(player.global_position) < 80.0
 	return pos.length() < 80.0
 
-func _cloud_tree_imposter_mesh(variant_key: String, height: float) -> ArrayMesh:
-	var texture_path := "res://assets/external/tree_billboards/png/flare_pine_01.png"
-	if variant_key != "02":
-		var pine_index := absi(variant_key.to_int()) % 3 + 1
-		texture_path = "res://assets/external/tree_billboards/png/pine_%02d.png" % pine_index
-	var width := height * 0.56
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	for plane in range(3):
-		var yaw := float(plane) * PI / 3.0
-		var horizontal := Vector2(cos(yaw), sin(yaw))
-		var side := Vector3(horizontal.x, horizontal.y, 0.0) * width * 0.5
-		var normal := Vector3(-horizontal.y, horizontal.x, 0.0).normalized()
-		var base := vertices.size()
-		var z0 := height * 0.015
-		var z1 := height * 0.985
-		vertices.append(Vector3(-side.x, -side.y, z0))
-		vertices.append(Vector3(side.x, side.y, z0))
-		vertices.append(Vector3(side.x, side.y, z1))
-		vertices.append(Vector3(-side.x, -side.y, z1))
-		for _n in range(4):
-			normals.append(normal)
-		uvs.append(Vector2(0.0, 1.0))
-		uvs.append(Vector2(1.0, 1.0))
-		uvs.append(Vector2(1.0, 0.0))
-		uvs.append(Vector2(0.0, 0.0))
-		indices.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+static func _append_lowpoly_triangle(vertices: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, a: Vector3, b: Vector3, c: Vector3) -> void:
+	var normal := (b - a).cross(c - a).normalized()
+	if normal.length_squared() < 0.5:
+		normal = Vector3.UP
+	var base := vertices.size()
+	vertices.append(a)
+	vertices.append(b)
+	vertices.append(c)
+	for _n in range(3):
+		normals.append(normal)
+	indices.append_array(PackedInt32Array([base, base + 1, base + 2]))
+
+static func _lowpoly_surface_arrays(vertices: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array) -> Array:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays
+
+func _cloud_tree_imposter_mesh(variant_key: String, height: float) -> ArrayMesh:
+	# Volumetric low-poly tree in the GLB pack's z-up local space.  The flat
+	# billboard cross reduced vertex cost but read as cardboard at 720p; these
+	# three conical foliage masses keep a silhouette from every yaw angle while
+	# still costing roughly 60 triangles instead of thousands.
+	var trunk_vertices := PackedVector3Array()
+	var trunk_normals := PackedVector3Array()
+	var trunk_indices := PackedInt32Array()
+	var leaf_vertices := PackedVector3Array()
+	var leaf_normals := PackedVector3Array()
+	var leaf_indices := PackedInt32Array()
+	var radial := 6
+	var trunk_bottom := height * 0.018
+	var trunk_top := height * 0.40
+	var trunk_r0 := height * 0.026
+	var trunk_r1 := height * 0.017
+	for i in range(radial):
+		var a0 := TAU * float(i) / float(radial)
+		var a1 := TAU * float(i + 1) / float(radial)
+		var b0 := Vector3(cos(a0) * trunk_r0, sin(a0) * trunk_r0, trunk_bottom)
+		var b1 := Vector3(cos(a1) * trunk_r0, sin(a1) * trunk_r0, trunk_bottom)
+		var t0 := Vector3(cos(a0) * trunk_r1, sin(a0) * trunk_r1, trunk_top)
+		var t1 := Vector3(cos(a1) * trunk_r1, sin(a1) * trunk_r1, trunk_top)
+		_append_lowpoly_triangle(trunk_vertices, trunk_normals, trunk_indices, b0, b1, t1)
+		_append_lowpoly_triangle(trunk_vertices, trunk_normals, trunk_indices, b0, t1, t0)
+	# Staggered conical masses. Slight radial offsets avoid a perfectly rigid
+	# Christmas-tree silhouette while remaining deterministic across clients.
+	var layers := [
+		[0.24, 0.60, 0.19, Vector2(0.00, 0.00)],
+		[0.42, 0.80, 0.145, Vector2(0.018, -0.012)],
+		[0.62, 0.985, 0.105, Vector2(-0.012, 0.014)]
+	]
+	for layer: Array in layers:
+		var z_base := height * float(layer[0])
+		var z_tip := height * float(layer[1])
+		var radius := height * float(layer[2])
+		var offset: Vector2 = layer[3]
+		var center_base := Vector3(offset.x * height, offset.y * height, z_base)
+		var center_tip := Vector3(offset.x * height * 0.35, offset.y * height * 0.35, z_tip)
+		for i in range(radial):
+			var a0 := TAU * float(i) / float(radial)
+			var a1 := TAU * float(i + 1) / float(radial)
+			var p0 := center_base + Vector3(cos(a0) * radius, sin(a0) * radius, 0.0)
+			var p1 := center_base + Vector3(cos(a1) * radius, sin(a1) * radius, 0.0)
+			_append_lowpoly_triangle(leaf_vertices, leaf_normals, leaf_indices, p0, p1, center_tip)
+			# Dark undersides preserve volume when the player looks upward.
+			_append_lowpoly_triangle(leaf_vertices, leaf_normals, leaf_indices, center_base, p1, p0)
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, MaterialFactory.make_tree_billboard_material(texture_path))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _lowpoly_surface_arrays(trunk_vertices, trunk_normals, trunk_indices))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _lowpoly_surface_arrays(leaf_vertices, leaf_normals, leaf_indices))
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.16, 0.095, 0.045)
+	trunk_mat.roughness = 1.0
+	trunk_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.095, 0.22, 0.065)
+	leaf_mat.roughness = 1.0
+	leaf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, trunk_mat)
+	mesh.surface_set_material(1, leaf_mat)
 	return mesh
 
 func _load_forest_tree_pack() -> void:
@@ -20731,7 +20773,7 @@ func _load_forest_tree_pack() -> void:
 			"height": combined_aabb.size.z,
 			"up_fix_deg": -90.0
 		}
-		if GraphicsSettings.cloud_mode():
+		if GraphicsSettings.cloud_mode() and not is_bare:
 			tree_entry["multimesh_mesh"] = _cloud_tree_imposter_mesh(variant, combined_aabb.size.z)
 			tree_entry["multimesh_branch_mesh"] = null
 		_forest_tree_meshes.append(tree_entry)
@@ -21028,7 +21070,7 @@ func _update_grass_visibility() -> void:
 			node.visible = should_show
 		var lod = _grass_batch_lod[i] if i < _grass_batch_lod.size() else null
 		if should_show and lod != null:
-			var want: Mesh = lod[0] if dist < (float(lod[2]) * detail) + batch_radius else lod[1]
+			var want: Mesh = lod[1] if GraphicsSettings.cloud_mode() else (lod[0] if dist < (float(lod[2]) * detail) + batch_radius else lod[1])
 			if node.multimesh.mesh != want:
 				node.multimesh.mesh = want
 		if should_show:
