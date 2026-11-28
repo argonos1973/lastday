@@ -140,7 +140,7 @@ static func save_render_scale_index(i: int) -> void:
 
 static func render_scale() -> float:
 	if cloud_mode():
-		return cloud_arg_float("--cloud-render-scale", 0.75, 0.5, 1.0)
+		return cloud_arg_float("--cloud-render-scale", 0.65, 0.5, 1.0)
 	return RENDER_SCALES[render_scale_index()]
 
 static func detail_index() -> int:
@@ -155,6 +155,12 @@ static func detail_factor() -> float:
 	if cloud_mode():
 		return cloud_arg_float("--cloud-detail", 0.5, 0.35, 1.0)
 	return DETAIL_FACTORS[detail_index()]
+
+static func visibility_detail_factor() -> float:
+	var detail := detail_factor()
+	if cloud_mode():
+		detail *= cloud_arg_float("--cloud-visibility", 0.45, 0.2, 1.0)
+	return detail
 
 static func vsync() -> bool:
 	var v = _read(_config(), "vsync", true)

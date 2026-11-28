@@ -20028,7 +20028,7 @@ func _update_forest_visibility() -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	var ppos: Vector3 = _entry_render_focus if _entry_render_focus.is_finite() else player.global_position
-	var detail := GraphicsSettings.detail_factor()
+	var detail := GraphicsSettings.visibility_detail_factor()
 	if ppos == _forest_visibility_focus and detail == _forest_visibility_detail and _shadow_quality == _forest_visibility_quality and _forest_multimesh_nodes.size() == _forest_visibility_count:
 		return
 	_forest_visibility_focus = ppos
@@ -20354,7 +20354,7 @@ func _create_individual_tree_visual(visual_name: String, pos: Vector3, variant_i
 	trunk_mi.name = "Trunk"
 	trunk_mi.mesh = src_mesh
 	trunk_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	trunk_mi.visibility_range_end = 480.0 * minf(GraphicsSettings.detail_factor(), 1.0)
+	trunk_mi.visibility_range_end = 480.0 * minf(GraphicsSettings.visibility_detail_factor(), 1.0)
 	trunk_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	mi.add_child(trunk_mi)
 	if branch_mesh != null:
@@ -20362,7 +20362,7 @@ func _create_individual_tree_visual(visual_name: String, pos: Vector3, variant_i
 		branch_mi.name = "Branches"
 		branch_mi.mesh = branch_mesh
 		branch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		branch_mi.visibility_range_end = 480.0 * minf(GraphicsSettings.detail_factor(), 1.0)
+		branch_mi.visibility_range_end = 480.0 * minf(GraphicsSettings.visibility_detail_factor(), 1.0)
 		branch_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		mi.add_child(branch_mi)
 	add_child(mi)
@@ -20960,7 +20960,7 @@ func _update_grass_visibility() -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	var ppos: Vector3 = _entry_render_focus if _entry_render_focus.is_finite() else player.global_position
-	var detail := GraphicsSettings.detail_factor()
+	var detail := GraphicsSettings.visibility_detail_factor()
 	var focus := Vector2(ppos.x, ppos.z)
 	# Looking around does not change distance-based visibility or mesh LOD.
 	# Batch count catches creation during loading; detail changes apply live.
