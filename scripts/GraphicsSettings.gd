@@ -31,6 +31,19 @@ static func _config() -> ConfigFile:
 static func _read(c: ConfigFile, key: String, fallback: Variant) -> Variant:
 	return c.get_value("graphics", key, fallback)
 
+static func cloud_mode() -> bool:
+	return OS.get_cmdline_user_args().has("--cloud-mode")
+
+static func cloud_arg_float(name: String, fallback: float, minimum: float, maximum: float) -> float:
+	var prefix := name + "="
+	for arg in OS.get_cmdline_user_args():
+		if arg is String and arg.begins_with(prefix):
+			return clampf(float(arg.trim_prefix(prefix)), minimum, maximum)
+	return fallback
+
+static func cloud_fps() -> int:
+	return int(clampf(cloud_arg_float("--cloud-fps", 30.0, 15.0, 60.0), 15.0, 60.0))
+
 static func _write(key: String, value: Variant) -> Error:
 	return write_values({key: value})
 
@@ -126,6 +139,8 @@ static func save_render_scale_index(i: int) -> void:
 	_write("render_scale", clampi(i, 0, RENDER_SCALES.size() - 1))
 
 static func render_scale() -> float:
+	if cloud_mode():
+		return cloud_arg_float("--cloud-render-scale", 0.75, 0.5, 1.0)
 	return RENDER_SCALES[render_scale_index()]
 
 static func detail_index() -> int:
@@ -137,6 +152,8 @@ static func save_detail_index(i: int) -> void:
 # Multiplica los radios de visibilidad de bosque/hierba. Se lee en cada
 # tick, asi que el cambio aplica sin reiniciar la partida.
 static func detail_factor() -> float:
+	if cloud_mode():
+		return cloud_arg_float("--cloud-detail", 0.5, 0.35, 1.0)
 	return DETAIL_FACTORS[detail_index()]
 
 static func vsync() -> bool:
@@ -183,7 +200,7 @@ static func apply_render_scale(viewport: Viewport) -> void:
 
 # Geometry LOD keeps objects/collisions visible, unlike shorter tree culling.
 static func apply_detail(viewport: Viewport) -> void:
-	viewport.mesh_lod_threshold = [4.0, 2.0, 1.0][detail_index()]
+	viewport.mesh_lod_threshold = cloud_arg_float("--cloud-lod-threshold", 6.0, 1.0, 8.0) if cloud_mode() else [4.0, 2.0, 1.0][detail_index()]
 
 static func splash_density() -> float:
 	return [0.45, 0.75, 1.0][detail_index()]

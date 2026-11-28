@@ -8,7 +8,8 @@ const PRESETS := [
 ]
 
 static func selected() -> int:
- return preload("res://scripts/GraphicsSettings.gd").index_value("shadows", 1, 3)
+ var graphics := preload("res://scripts/GraphicsSettings.gd")
+ return 0 if graphics.cloud_mode() else graphics.index_value("shadows", 1, 3)
 
 static func save_selection(index: int) -> Error:
  return preload("res://scripts/GraphicsSettings.gd").write_values({"shadows": clampi(index, 0, 2)})

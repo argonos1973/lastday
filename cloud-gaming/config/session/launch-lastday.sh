@@ -15,4 +15,4 @@ cd /opt/lastday
 # Godot writes its user configuration below the isolated home mounted for this session.
 # No game arguments are injected: the unmodified client presents its normal menu and
 # its official-server button connects to the persistent multiplayer world.
-exec ./LastDay.x86_64
+exec ./LastDay.x86_64 -- --cloud-mode 1>&2

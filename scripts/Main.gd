@@ -733,6 +733,8 @@ func _ready() -> void:
 		_shadow_quality = ShadowQuality.selected()
 		GraphicsSettings.apply_render_scale(get_viewport())
 		GraphicsSettings.apply_detail(get_viewport())
+		if GraphicsSettings.cloud_mode():
+			Engine.max_fps = GraphicsSettings.cloud_fps()
 	if net != null and net.is_dedicated_server:
 		seed(GameConst.WORLD_SEED)
 		_world_rng.seed = GameConst.WORLD_SEED
