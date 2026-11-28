@@ -35,11 +35,11 @@ PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PROFILES = {
-    "480p30":  {"w": 854, "h": 480, "fps": 30, "bitrate": 1800},
-    "720p30":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 3500},
-    "720p60":  {"w": 1280, "h": 720, "fps": 60, "bitrate": 6000},
-    "1080p30": {"w": 1920, "h": 1080, "fps": 30, "bitrate": 6000},
-    "1080p60": {"w": 1920, "h": 1080, "fps": 60, "bitrate": 10000},
+    "minimo":  {"w": 960, "h": 540, "fps": 30, "bitrate": 3000},
+    "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 5000},
+    "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 8000},
+    "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 10000},
+    "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 15000},
 }
 SESSIONS = {}
 QUEUE = []
@@ -161,6 +161,7 @@ def create_container(sess):
         "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
         "-e", "SELKIES_RAW_POINTER_MOTION=true|locked",
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "TZ=Europe/Madrid",
+        "-e", f"LD_CLIENT_PROFILE={env('LD_CLOUD_CLIENT_PROFILE', '1')}",
         "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",
     ]
     if Path("/dev/dri").exists():
@@ -198,7 +199,7 @@ async def api_create(request):
     try:
         data = await request.json()
     except Exception: data = {}
-    profile = data.get("profile", "720p30")
+    profile = data.get("profile", "bajo")
     if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
     sync_states()
     active = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
