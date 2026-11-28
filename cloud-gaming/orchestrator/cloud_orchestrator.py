@@ -218,6 +218,13 @@ async def play(request):
     response.set_cookie(COOKIE, make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
     return response
 
+async def api_delete_my_session(request):
+    sess = cookie_session(request)
+    if not sess: return json_response({"error": "no authenticated session"}, 401)
+    destroy_session(sess, remove_home=False)
+    return json_response({"ended": sess["id"]})
+
+
 async def end_play(request):
     sess = cookie_session(request)
     response = web.HTTPFound("/")
@@ -361,6 +368,7 @@ def make_app():
     app.router.add_static("/assets/", WEB / "assets", show_index=False)
     app.router.add_get("/api/status", api_status)
     app.router.add_post("/api/session", api_create)
+    app.router.add_delete("/api/session", api_delete_my_session)
     app.router.add_get("/api/my-session", api_my_session)
     app.router.add_get("/api/admin/status", admin_status)
     app.router.add_delete("/api/admin/session/{sid}", admin_delete_session)
