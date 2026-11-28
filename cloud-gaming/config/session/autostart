@@ -1,0 +1,4 @@
+#!/bin/sh
+# Selkies runs this file with sh as the session application. Keep it in the foreground:
+# SELKIES_APP_RESTART restarts Last Day if its process exits.
+exec /opt/lastday-cloud-support/launch-lastday.sh

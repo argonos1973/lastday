@@ -40,6 +40,7 @@ Cada sesión recibe:
 - su propio `Xvfb`, PipeWire y pila Selkies;
 - su propio directorio `/home/ubuntu` persistente;
 - puerto local aleatorio dentro de un rango controlado;
+- una ruta propia `SELKIES_SUBFOLDER=/s/<id>/`, multiplexada por el orquestador;
 - límites de CPU, memoria y procesos;
 - acceso de solo lectura al ejecutable común;
 - acceso a `/dev/dri` cuando esté disponible.

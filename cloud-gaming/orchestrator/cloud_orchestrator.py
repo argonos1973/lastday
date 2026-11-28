@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Last Day Cloud session orchestrator.
+
+Small control plane for one Linux host. It intentionally uses the Docker CLI instead of
+embedding Docker credentials in a long-lived Python client. Streaming containers are
+bound to loopback and are reachable only through this process.
+"""
+from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
+import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, subprocess, time
+from pathlib import Path
+
+def env(name, default):
+    return os.environ.get(name, default)
+
+def envint(name, default):
+    try: return int(env(name, default))
+    except (TypeError, ValueError): return default
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+SUPPORT = ROOT / "config" / "session"
+STATE = Path(env("LD_CLOUD_STATE_DIR", str(Path.home() / "lastday-cloud" / "state")))
+GAME_DIR = Path(env("LD_CLOUD_GAME_DIR", str(Path.home() / "lastday-cloud" / "game")))
+IMAGE = env("LD_CLOUD_SESSION_IMAGE", "ghcr.io/selkies-project/selkies/base:main-ubuntu26.04")
+BIND = env("LD_CLOUD_BIND", "0.0.0.0")
+PORT = envint("LD_CLOUD_PORT", 8095)
+MAX_SESSIONS = envint("LD_CLOUD_MAX_SESSIONS", 2)
+PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
+PORT_END = envint("LD_CLOUD_PORT_END", 18119)
+IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 900)
+PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
+ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
+COOKIE = "ldc_session"
+PROFILES = {
+    "480p30":  {"w": 854, "h": 480, "fps": 30, "bitrate": 1800},
+    "720p30":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 3500},
+    "720p60":  {"w": 1280, "h": 720, "fps": 60, "bitrate": 6000},
+    "1080p30": {"w": 1920, "h": 1080, "fps": 30, "bitrate": 6000},
+    "1080p60": {"w": 1920, "h": 1080, "fps": 60, "bitrate": 10000},
+}
+SESSIONS = {}
+QUEUE = []
+SECRET_FILE = STATE / "cookie-secret"
+SECRET = b""
+
+def sh(args, timeout=15):
+    return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+
+def docker(args, timeout=20):
+    return sh(["docker", *args], timeout)
+
+def now():
+    return time.time()
+
+def sign(value):
+    return hmac.new(SECRET, value.encode(), hashlib.sha256).hexdigest()
+
+def make_cookie(sid):
+    exp = int(now() + 12 * 3600)
+    raw = f"{sid}.{exp}.{SESSIONS[sid]['token']}"
+    return f"{raw}.{sign(raw)}"
+
+def cookie_session(request):
+    raw = request.cookies.get(COOKIE, "")
+    parts = raw.split(".")
+    if len(parts) != 4: return None
+    sid, exp, token, mac = parts
+    body = ".".join(parts[:3])
+    sess = SESSIONS.get(sid)
+    if not sess or int(exp or 0) < now() or not hmac.compare_digest(mac, sign(body)):
+        return None
+    if not hmac.compare_digest(token, sess["token"]):
+        return None
+    return sess
+
+def json_response(data, status=200):
+    return web.json_response(data, status=status)
+
+def public_session(s):
+    return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
+            "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
+            "port": s["port"], "container": s["container"]}
+
+def check_config():
+    if not (GAME_DIR / "LastDay.x86_64").exists():
+        raise RuntimeError(f"missing game executable: {GAME_DIR / 'LastDay.x86_64'}")
+    if shutil.which("docker") is None:
+        raise RuntimeError("docker CLI is not installed")
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "homes").mkdir(parents=True, exist_ok=True)
+    if not SECRET_FILE.exists():
+        SECRET_FILE.write_text(secrets.token_hex(32))
+        SECRET_FILE.chmod(0o600)
+    global SECRET
+    SECRET = SECRET_FILE.read_bytes().strip()
+
+def free_port():
+    used = {s["port"] for s in SESSIONS.values()}
+    for port in range(PORT_BASE, PORT_END + 1):
+        if port not in used: return port
+    return None
+
+def inspect_container(name):
+    p = docker(["inspect", name, "--format", "{{json .State}}"], 8)
+    if p.returncode: return {}
+    try: return json.loads(p.stdout)
+    except json.JSONDecodeError: return {}
+
+def sync_states():
+    for s in list(SESSIONS.values()):
+        st = inspect_container(s["container"])
+        if not st:
+            if s["state"] not in ("ended", "error"): s["state"] = "missing"
+        elif st.get("Running"):
+            if s["state"] in ("starting", "missing"): s["state"] = "running"
+        elif s["state"] not in ("ended", "error"):
+            s["state"] = "exited"
+            s["exit_code"] = st.get("ExitCode")
+
+def create_container(sess):
+    sid = sess["id"]
+    profile = PROFILES[sess["profile"]]
+    home = STATE / "homes" / sid
+    home.mkdir(parents=True, exist_ok=True)
+    try: shutil.chown(home, uid=1000, gid=1000)
+    except PermissionError: pass
+    passwd = secrets.token_urlsafe(24)
+    sess["stream_password"] = passwd
+    render_group = env("LD_CLOUD_RENDER_GROUP", "")
+    if not render_group:
+        try: render_group = str(os.stat("/dev/dri/renderD128").st_gid)
+        except OSError: render_group = ""
+    cmd = [
+        "docker", "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
+        "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "4g"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
+        "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "-p", f"127.0.0.1:{sess['port']}:8080",
+        "-v", f"{GAME_DIR}:/opt/lastday:ro",
+        "-v", f"{SUPPORT}:/opt/lastday-cloud-support:ro",
+        "-v", f"{SUPPORT / 'autostart'}:/etc/xdg/openbox/autostart:ro",
+        "-v", f"{home}:/home/ubuntu",
+        "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
+        "-e", "SELKIES_MODE=websockets", "-e", "SELKIES_ENABLE_DUAL_MODE=false",
+        "-e", f"SELKIES_SUBFOLDER=/s/{sid}",
+        "-e", "SELKIES_ENABLE_BASIC_AUTH=true", "-e", "SELKIES_BASIC_AUTH_USER=ubuntu",
+        "-e", f"SELKIES_BASIC_AUTH_PASSWORD={passwd}", "-e", f"PASSWD={passwd}",
+        "-e", "SELKIES_WM=true", "-e", "SELKIES_DESKTOP=false|locked",
+        "-e", "SELKIES_WM_MAXIMIZE=true|locked", "-e", "SELKIES_WM_MENUS=false",
+        "-e", "SELKIES_WM_KEYBINDS=false", "-e", "SELKIES_WM_DECORATIONS=false",
+        "-e", "SELKIES_APP_RESTART=true", "-e", "SELKIES_SESSION_SWITCH=false",
+        "-e", "SELKIES_FILE_MANAGER_ENABLED=false",
+        "-e", f"DISPLAY_SIZEW={profile['w']}", "-e", f"DISPLAY_SIZEH={profile['h']}",
+        "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
+        "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
+        "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "TZ=Europe/Madrid",
+    ]
+    if Path("/dev/dri").exists():
+        cmd += ["--device", "/dev/dri"]
+        if render_group: cmd += ["--group-add", render_group]
+    cmd.append(IMAGE)
+    p = docker(cmd, 30)
+    if p.returncode:
+        sess["state"] = "error"
+        sess["error"] = (p.stderr or p.stdout).strip()[-1000:]
+        return False
+    sess["state"] = "starting"
+    return True
+
+def destroy_session(sess, remove_home=False):
+    docker(["rm", "-fv", sess["container"]], 10)
+    sess["state"] = "ended"
+    sess["ended"] = now()
+    if remove_home:
+        shutil.rmtree(STATE / "homes" / sess["id"], ignore_errors=True)
+
+async def api_status(request):
+    sync_states()
+    active = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
+    return json_response({
+        "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
+        "sessions_active": len(active), "sessions_available": max(0, MAX_SESSIONS - len(active)),
+        "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES),
+        "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
+        "transport": "selkies-websocket-tcp", "time": now(),
+    })
+
+async def api_create(request):
+    if not PUBLIC_ACCESS: return json_response({"error": "public access disabled"}, 403)
+    try:
+        data = await request.json()
+    except Exception: data = {}
+    profile = data.get("profile", "720p30")
+    if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
+    sync_states()
+    active = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
+    if len(active) >= MAX_SESSIONS:
+        qid = secrets.token_hex(4)
+        QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})
+        return json_response({"queued": True, "queue_id": qid, "position": len(QUEUE)}, 202)
+    sid = secrets.token_hex(4)
+    port = free_port()
+    if port is None: return json_response({"error": "no local streaming ports available"}, 503)
+    sess = {"id": sid, "token": secrets.token_urlsafe(32), "profile": profile, "port": port,
+            "container": f"lastday-cloud-{sid}", "state": "new", "created": now(), "last_activity": now(),
+            "remote": request.remote}
+    SESSIONS[sid] = sess
+    if not create_container(sess):
+        return json_response({"error": "session container failed", "detail": sess.get("error", "")}, 500)
+    return json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
+
+async def play(request):
+    sid, token = request.match_info["sid"], request.match_info["token"]
+    sess = SESSIONS.get(sid)
+    if not sess or sess["state"] in ("ended", "error") or not hmac.compare_digest(token, sess["token"]):
+        raise web.HTTPNotFound()
+    sess["last_activity"] = now()
+    response = web.HTTPFound(f"/s/{sid}/")
+    response.set_cookie(COOKIE, make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
+    return response
+
+async def end_play(request):
+    sess = cookie_session(request)
+    response = web.HTTPFound("/")
+    response.del_cookie(COOKIE)
+    if sess and request.query.get("destroy") == "1":
+        destroy_session(sess)
+    return response
+
+async def api_my_session(request):
+    sess = cookie_session(request)
+    if not sess: return json_response({"authenticated": False}, 401)
+    sync_states()
+    return json_response({"authenticated": True, "session": public_session(sess)})
+
+async def admin_auth(request):
+    try: password = Path(ADMIN_PW_FILE).read_text().strip()
+    except OSError: password = ""
+    auth = request.headers.get("Authorization", "")
+    if not password or not auth.startswith("Basic "): return False
+    try: user, pw = base64.b64decode(auth[6:]).decode().split(":", 1)
+    except Exception: return False
+    return user == "admin" and hmac.compare_digest(pw, password)
+
+async def require_admin(request):
+    if not await admin_auth(request):
+        raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="Last Day Cloud admin"'})
+    return True
+
+async def admin_status(request):
+    await require_admin(request)
+    sync_states()
+    load = os.getloadavg() if hasattr(os, "getloadavg") else [0, 0, 0]
+    mem = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, v = line.split(":", 1); mem[k] = int(v.strip().split()[0])
+    except Exception: pass
+    stats = []
+    names = [s["container"] for s in SESSIONS.values() if s["state"] in ("starting", "running")]
+    if names:
+        p = docker(["stats", "--no-stream", "--format", "{{json .}}", *names], 8)
+        for line in p.stdout.splitlines():
+            try: stats.append(json.loads(line))
+            except json.JSONDecodeError: pass
+    return json_response({"sessions": [public_session(s) for s in SESSIONS.values()], "queue": QUEUE,
+        "loadavg": load, "meminfo_kb": {k: mem.get(k) for k in ("MemTotal", "MemAvailable", "MemFree")},
+        "docker_stats": stats, "gpu": {"render_node": "/dev/dri/renderD128" if Path("/dev/dri/renderD128").exists() else None,
+        "note": "GPU/FPS encoder metrics require the Selkies dashboard/backend stats; no capacity figure is inferred"}})
+
+async def admin_delete_session(request):
+    await require_admin(request)
+    sess = SESSIONS.get(request.match_info["sid"])
+    if not sess: raise web.HTTPNotFound()
+    destroy_session(sess, remove_home=request.query.get("remove_home") == "1")
+    return json_response({"ended": sess["id"]})
+
+async def static_index(request):
+    return web.FileResponse(WEB / "index.html")
+
+async def admin_page(request):
+    return web.FileResponse(WEB / "admin.html")
+
+HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
+
+def upstream_headers(request, sess):
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("host", "authorization", "cookie")}
+    headers["Authorization"] = "Basic " + base64.b64encode(f"ubuntu:{sess['stream_password']}".encode()).decode()
+    headers["X-Forwarded-For"] = request.remote or ""
+    headers["X-Forwarded-Proto"] = request.scheme
+    return headers
+
+async def proxy_ws(request, sess, target):
+    outgoing = web.WebSocketResponse(protocols=(), max_msg_size=8 * 1024 * 1024)
+    await outgoing.prepare(request)
+    timeout = ClientSession.timeout if False else None
+    async with request.app["http"].ws_connect(target, headers=upstream_headers(request, sess), max_msg_size=8 * 1024 * 1024) as upstream:
+        async def client_to_upstream():
+            async for msg in outgoing:
+                sess["last_activity"] = now()
+                if msg.type == WSMsgType.TEXT: await upstream.send_str(msg.data)
+                elif msg.type == WSMsgType.BINARY: await upstream.send_bytes(msg.data)
+                elif msg.type == WSMsgType.CLOSE: await upstream.close()
+        async def upstream_to_client():
+            async for msg in upstream:
+                if msg.type == WSMsgType.TEXT: await outgoing.send_str(msg.data)
+                elif msg.type == WSMsgType.BINARY: await outgoing.send_bytes(msg.data)
+                elif msg.type == WSMsgType.CLOSE: await outgoing.close()
+        done, pending = await asyncio.wait([asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())], return_when=asyncio.FIRST_COMPLETED)
+        for task in pending: task.cancel()
+        for task in done:
+            if task.exception(): raise task.exception()
+    return outgoing
+
+async def proxy_session(request):
+    parts = request.path.split("/")
+    if len(parts) < 3 or parts[1] != "s": raise web.HTTPNotFound()
+    sess = SESSIONS.get(parts[2])
+    if not sess or sess["state"] in ("ended", "error"): raise web.HTTPNotFound()
+    if cookie_session(request) != sess: raise web.HTTPUnauthorized(text="invalid or expired cloud session")
+    sess["last_activity"] = now()
+    target = f"http://127.0.0.1:{sess['port']}{request.rel_url}"
+    if request.headers.get("Upgrade", "").lower() == "websocket":
+        return await proxy_ws(request, sess, target)
+    body = await request.read() if request.can_read_body else None
+    try:
+        async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
+            data = await up.read()
+            headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() != "content-length"}
+            return web.Response(status=up.status, headers=headers, body=data)
+    except asyncio.TimeoutError:
+        return json_response({"error": "stream backend timeout"}, 504)
+    except Exception as exc:
+        return json_response({"error": "stream backend unavailable", "detail": str(exc)}, 502)
+
+async def reaper(app):
+    while True:
+        await asyncio.sleep(20)
+        sync_states()
+        for sess in list(SESSIONS.values()):
+            if sess["state"] in ("starting", "running") and now() - sess["last_activity"] > IDLE_SECONDS:
+                destroy_session(sess, remove_home=True)
+            elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
+                destroy_session(sess, remove_home=False)
+        # Admit one queued player when capacity becomes free. Queue entries are informational;
+        # the client polls and starts a new request, so this intentionally does not hold resources.
+        QUEUE[:] = [q for q in QUEUE if now() - q["created"] < 3600]
+
+async def startup(app):
+    app["http"] = ClientSession()
+    app["reaper"] = asyncio.create_task(reaper(app))
+
+async def cleanup(app):
+    app["reaper"].cancel()
+    await app["http"].close()
+
+def make_app():
+    check_config()
+    app = web.Application(client_max_size=32 * 1024 * 1024)
+    app.router.add_get("/", static_index)
+    app.router.add_get("/admin", admin_page)
+    app.router.add_static("/assets/", WEB / "assets", show_index=False)
+    app.router.add_get("/api/status", api_status)
+    app.router.add_post("/api/session", api_create)
+    app.router.add_get("/api/my-session", api_my_session)
+    app.router.add_get("/api/admin/status", admin_status)
+    app.router.add_delete("/api/admin/session/{sid}", admin_delete_session)
+    app.router.add_get("/play/{sid}/{token}", play)
+    app.router.add_get("/end", end_play)
+    app.router.add_route("*", "/s/{sid}/{tail:.*}", proxy_session)
+    app.router.add_route("*", "/s/{sid}", proxy_session)
+    app.on_startup.append(startup)
+    app.on_cleanup.append(cleanup)
+    return app
+
+def main():
+    web.run_app(make_app(), host=BIND, port=PORT, print=lambda *args: print("[lastday-cloud]", *args))
+
+if __name__ == "__main__":
+    main()

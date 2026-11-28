@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Cheap static validation of the orchestrator and support scripts."""
+import ast, json, pathlib, sys
+root = pathlib.Path(__file__).resolve().parents[1]
+orch = root / "orchestrator" / "cloud_orchestrator.py"
+ast.parse(orch.read_text())
+assert "SELKIES_DESKTOP=false|locked" in orch.read_text()
+assert "SELKIES_SUBFOLDER=/s/{sid}" in orch.read_text()
+assert "--cap-drop" in orch.read_text() and "no-new-privileges" in orch.read_text()
+for name in ("autostart", "launch-lastday.sh"):
+    p = root / "config" / "session" / name
+    assert p.exists() and p.stat().st_mode & 0o111, name
+text = (root / "CLOUD_GAMING.md").read_text()
+for phrase in ("WebSocket", "SELKIES_SUBFOLDER", "No hay NVIDIA", "prueba de concepto local"):
+    assert phrase in text, phrase
+print("orchestrator static checks: ok")
