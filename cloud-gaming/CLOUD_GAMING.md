@@ -128,7 +128,7 @@ Bloqueo detectado:
 
 - El único cliente Linux disponible (`/var/www/cronicas/descargas/LastDay-Linux.x86_64`, SHA-256 `e4eef49b55ac68f3a5e4b6d0868616c3412e9b76af1d9f751f030b6d9b18a9ac`, 24 de noviembre) conecta al servidor oficial, pero registra `sync_player_state`: el servidor envía 17 argumentos y ese cliente espera 16.
 - Por tanto, la interacción multijugador completa no puede declararse validada con ese binario. La plataforma no lo oculta ni lo compensa modificando el protocolo.
-- Tras la autorización expresa del operador se exportó un cliente Linux normal, sin modificar el juego ni crear una versión web: revisión del juego `6d21327d`, SHA-256 `0311fd25d10dc239678612aa9c087d0b8b53f2b59b9f67ca9e2ea93317bdfd22`. Con ese binario desapareció el error de RPC y se confirmó una conexión TCP/TLS saliente hacia el servidor oficial. La carga inicial completa del mundo sigue midiéndose en el hardware disponible.
+- Tras la autorización expresa del operador se exportó un cliente Linux normal, sin modificar el juego ni crear una versión web: revisión del juego `6d21327d`, SHA-256 `0311fd25d10dc239678612aa9c087d0b8b53f2b59b9f67ca9e2ea93317bdfd22`. Con ese binario desapareció el error de RPC y se confirmó una conexión TCP/TLS saliente hacia el servidor oficial. En el hardware disponible la primera carga completa del mundo tardó aproximadamente seis minutos; después se verificó dentro de la partida el movimiento real con flecha arriba. El artefacto final exacto arrancó en una sesión nueva, mostró la revisión `v6d21327d` en el menú y tenía `liblastday_nav.so` cargada en el mapa de memoria del proceso.
 
 ## Estado de madurez
 
@@ -136,3 +136,10 @@ La rama implementa la infraestructura y una prueba local funcional de streaming,
 
 
 Consumo durante la carga inicial: aproximadamente 113% CPU y picos cercanos a 4 GiB RAM cgroup. Una vez dentro del mundo, una muestra puntual a 720p30 marcó 38–53% CPU y 4,0 GiB RAM cgroup; el límite inicial configurado es 5 GiB. No son mediciones de capacidad.
+
+
+### Comprobaciones de aislamiento de la prueba actual
+
+- Los puertos efímeros de los contenedores (`18100` y siguientes) están unidos solo a loopback; no responden desde la red local.
+- El proxy del orquestador devuelve `401` para `/s/<sesión>/api/computer-use` sin la cookie de juego.
+- El endpoint Computer Use exige un bearer token distinto del token de juego y se utiliza únicamente para pruebas automatizadas locales.
