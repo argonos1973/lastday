@@ -133,3 +133,6 @@ Bloqueo detectado:
 ## Estado de madurez
 
 La rama implementa la infraestructura y una prueba local funcional de streaming, entrada, audio y aislamiento. La interacción completa con jugadores/NPC queda bloqueada únicamente por la incompatibilidad del cliente Linux disponible. No incluye aún publicación en `https://jugar.cronicasdesupervivencia.com`, TURN público, medición de capacidad concurrente ni controles integrados definitivos de volumen/micrófono. Esas partes quedan expresamente pendientes de validación.
+
+
+Consumo durante la carga inicial: aproximadamente 113% CPU y picos cercanos a 4 GiB RAM cgroup. Una vez dentro del mundo, una muestra puntual a 720p30 marcó 38–53% CPU y 4,0 GiB RAM cgroup; el límite inicial configurado es 5 GiB. No son mediciones de capacidad.

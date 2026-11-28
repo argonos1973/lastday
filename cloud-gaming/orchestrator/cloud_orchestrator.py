@@ -135,7 +135,7 @@ def create_container(sess):
         except OSError: render_group = ""
     cmd = [
         "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
-        "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "4g"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
+        "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "5g"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
         "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
