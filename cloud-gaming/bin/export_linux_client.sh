@@ -12,4 +12,4 @@ printf '%s\n' "$GAME_REV" > version.txt
 "$GODOT_BIN" --headless --path "$ROOT" --export-release Linux "$OUT"
 tools/install_native.sh build/linux
 printf 'exported %s at game revision %s\n' "$OUT" "$GAME_REV"
-sha256sum "$OUT"
+if command -v sha256sum >/dev/null 2>&1; then sha256sum "$OUT"; else shasum -a 256 "$OUT"; fi
