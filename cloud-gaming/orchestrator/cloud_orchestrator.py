@@ -293,7 +293,7 @@ async def admin_page(request):
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
 def upstream_headers(request, sess):
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("host", "authorization", "cookie")}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("host", "authorization", "cookie", "accept-encoding")}
     headers["Authorization"] = "Basic " + base64.b64encode(f"ubuntu:{sess['stream_password']}".encode()).decode()
     headers["X-Forwarded-For"] = request.remote or ""
     headers["X-Forwarded-Proto"] = request.scheme
@@ -335,7 +335,7 @@ async def proxy_session(request):
     try:
         async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
             data = await up.read()
-            headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() != "content-length"}
+            headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
             return web.Response(status=up.status, headers=headers, body=data)
     except asyncio.TimeoutError:
         return json_response({"error": "stream backend timeout"}, 504)
