@@ -19842,6 +19842,11 @@ func _spatial_instance_batches(transforms: Array, cell_size: float, batch_size: 
 	return batches
 
 var _tree_mm_slots: Dictionary = {}
+# Cloud-only per-batch LOD state: entries created in _flush_forest_multimeshes,
+# consumed by the forest visibility pass to swap detailed/imposter meshes.
+var _forest_lod_batches: Array = []
+const CLOUD_TREE_LOD_ENTER := 30.0
+const CLOUD_TREE_LOD_EXIT := 44.0
 
 static func _tree_mm_slot_key(pos: Vector3) -> Vector2i:
 	return Vector2i(int(round(pos.x * 20.0)), int(round(pos.z * 20.0)))
@@ -19850,10 +19855,15 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 	if _forest_tree_meshes.is_empty():
 		return
 	_tree_mm_slots.clear()
+	_forest_lod_batches.clear()
 	# Split each variant into coarser batches of <=1000 for per-batch visibility culling.
 	# Larger spatial groups reduce renderer objects while retaining bounded
 	# per-batch visibility and individual tree activation through _tree_mm_slots.
 	const BATCH_SIZE := 1000
+	# Cloud mode uses smaller spatial cells so the near/detailed LOD ring stays
+	# granular: a 96 m batch straddling the LOD boundary would either show
+	# impostors next to the player or render far trees in full detail.
+	var cell_size := 48.0 if GraphicsSettings.cloud_mode() else 96.0
 	for variant_idx in range(_forest_tree_meshes.size()):
 		var transforms: Array = batch_transforms[variant_idx]
 		if transforms.is_empty():
@@ -19861,7 +19871,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 		var entry: Dictionary = _forest_tree_meshes[variant_idx]
 		var src_mesh: ArrayMesh = entry.get("multimesh_mesh", entry.mesh)
 		# Create sub-batches for visibility culling
-		var spatial_batches := _spatial_instance_batches(transforms, 96.0, BATCH_SIZE)
+		var spatial_batches := _spatial_instance_batches(transforms, cell_size, BATCH_SIZE)
 		for b in range(spatial_batches.size()):
 			var indices: Array = spatial_batches[b]
 			var count := indices.size()
@@ -19900,6 +19910,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 			# matching MultiMeshInstance3D sharing the exact same per-instance
 			# transforms so trunk and leaves always render together.
 			var branch_mesh: ArrayMesh = entry.get("multimesh_branch_mesh", entry.get("branch_mesh", null))
+			var branch_mmi: MultiMeshInstance3D = null
 			if branch_mesh != null:
 				var branch_multimesh := MultiMesh.new()
 				branch_multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -19912,7 +19923,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 					if not _tree_mm_slots.has(bskey):
 						_tree_mm_slots[bskey] = []
 					(_tree_mm_slots[bskey] as Array).append([branch_multimesh, j, bt])
-				var branch_mmi := MultiMeshInstance3D.new()
+				branch_mmi = MultiMeshInstance3D.new()
 				branch_mmi.name = "ForestMM_%d_%d_leaves" % [variant_idx, b]
 				branch_mmi.multimesh = branch_multimesh
 				branch_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -19920,6 +19931,19 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 				_forest_multimesh_nodes.append(branch_mmi)
 				_forest_multimesh_centers.append(center)
 				_forest_multimesh_radii.append(batch_radius)
+			# Cloud LOD bookkeeping: batches start as impostors (trunk MMI already
+			# carries the imposter mesh; the leaves MMI stays hidden) and the
+			# visibility pass swaps near batches back to the detailed meshes.
+			if GraphicsSettings.cloud_mode() and branch_mmi != null and entry.has("multimesh_mesh"):
+				branch_mmi.visible = false
+				_forest_lod_batches.append({
+					"trunk": mmi,
+					"leaves": branch_mmi,
+					"center": center,
+					"radius": batch_radius,
+					"variant": variant_idx,
+					"detailed": false,
+				})
 
 func _forest_floor_positions(batched_positions: Array) -> Array:
 	var unique: Dictionary = {}
@@ -20054,6 +20078,35 @@ func _update_forest_visibility() -> void:
 		var want_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (should_show and dist < shadow_radius + shadow_margin + batch_radius) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if node.cast_shadow != want_shadow:
 			node.cast_shadow = want_shadow
+	# Cloud LOD pass: near batches render the pack's detailed trunk+branches
+	# meshes (the desktop look), far batches render the author's volumetric
+	# background-tree imposter. Hysteresis band avoids mesh-swap flapping;
+	# leaves visibility is enforced here, after the generic batch visibility
+	# pass, so imposter batches never draw their detailed leaves.
+	if GraphicsSettings.cloud_mode() and not _forest_lod_batches.is_empty():
+		for batch: Dictionary in _forest_lod_batches:
+			var trunk_mmi: MultiMeshInstance3D = batch.trunk
+			var leaves_mmi: MultiMeshInstance3D = batch.leaves
+			if not is_instance_valid(trunk_mmi) or not is_instance_valid(leaves_mmi):
+				continue
+			var nearest: float = Vector2(ppos.x - batch.center.x, ppos.z - batch.center.z).length() - float(batch.radius)
+			var want_detailed: bool = batch.detailed
+			if batch.detailed:
+				if nearest > CLOUD_TREE_LOD_EXIT:
+					want_detailed = false
+			elif nearest < CLOUD_TREE_LOD_ENTER:
+				want_detailed = true
+			if want_detailed != batch.detailed:
+				batch.detailed = want_detailed
+				var variant_entry: Dictionary = _forest_tree_meshes[int(batch.variant)]
+				if trunk_mmi.multimesh != null:
+					if want_detailed:
+						trunk_mmi.multimesh.mesh = variant_entry.mesh
+					else:
+						trunk_mmi.multimesh.mesh = variant_entry.get("multimesh_mesh", variant_entry.mesh)
+			var leaves_visible: bool = batch.detailed and trunk_mmi.visible
+			if leaves_mmi.visible != leaves_visible:
+				leaves_mmi.visible = leaves_visible
 
 func _create_forest_collision(positions: Array) -> void:
 	# Register tree positions in a spatial grid for on-demand collision creation
@@ -20602,6 +20655,50 @@ static func _lowpoly_surface_arrays(vertices: PackedVector3Array, normals: Packe
 	arrays[Mesh.ARRAY_INDEX] = indices
 	return arrays
 
+# Cloud LOD: the tree pack ships author's own background trees (volumetric,
+# ~101 tris, same atlas art). Pick the tall candidate whose proportions best
+# match the detailed variant and remap its vertices so height and footprint
+# align exactly with the detailed combined aabb — the same instance transforms
+# then render the imposter standing in the same place as the detailed tree.
+func _cloud_select_atlas_imposter(bg_instances: Array, detail_aabb: AABB) -> ArrayMesh:
+	var detail_ratio: float = detail_aabb.size.z / maxf(0.01, maxf(detail_aabb.size.x, detail_aabb.size.y))
+	var best: MeshInstance3D = null
+	var best_score := INF
+	for mi in bg_instances:
+		var aabb: AABB = (mi as MeshInstance3D).get_aabb()
+		if aabb.size.z < 15.0:
+			continue
+		var ratio: float = aabb.size.z / maxf(0.01, maxf(aabb.size.x, aabb.size.y))
+		var score: float = absf(ratio - detail_ratio)
+		if score < best_score:
+			best_score = score
+			best = mi
+	if best == null:
+		return null
+	var src: ArrayMesh = best.mesh
+	var bg_aabb: AABB = best.get_aabb()
+	var sz: float = detail_aabb.size.z / maxf(0.01, bg_aabb.size.z)
+	var bg_cx: float = bg_aabb.position.x + bg_aabb.size.x * 0.5
+	var bg_cy: float = bg_aabb.position.y + bg_aabb.size.y * 0.5
+	var bg_zmin: float = bg_aabb.position.z
+	var d_cx: float = detail_aabb.position.x + detail_aabb.size.x * 0.5
+	var d_cy: float = detail_aabb.position.y + detail_aabb.size.y * 0.5
+	var d_zmin: float = detail_aabb.position.z
+	var out := ArrayMesh.new()
+	for surf_idx in range(src.get_surface_count()):
+		var arrays: Array = src.surface_get_arrays(surf_idx)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
+		for i in range(vertices.size()):
+			var v: Vector3 = vertices[i]
+			vertices[i] = Vector3(
+				d_cx + (v.x - bg_cx) * sz,
+				d_cy + (v.y - bg_cy) * sz,
+				d_zmin + (v.z - bg_zmin) * sz)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(surf_idx, src.surface_get_material(surf_idx))
+	return out
+
 func _cloud_tree_imposter_mesh(variant_key: String, height: float) -> ArrayMesh:
 	# Volumetric low-poly tree in the GLB pack's z-up local space.  The flat
 	# billboard cross reduced vertex cost but read as cardboard at 720p; these
@@ -20696,11 +20793,15 @@ func _load_forest_tree_pack() -> void:
 	branch_re.compile("(?i)^tree_branches_(\\d+)")
 	var trunks_by_variant: Dictionary = {}
 	var branches_by_variant: Dictionary = {}
+	var background_tree_meshes: Array = []
 	for mi in meshes:
 		var mesh_inst := mi as MeshInstance3D
 		if mesh_inst.mesh == null:
 			continue
 		var name_lower := mesh_inst.name.to_lower()
+		if name_lower.contains("background_tree"):
+			background_tree_meshes.append(mesh_inst)
+			continue
 		if name_lower.contains("atlas") or name_lower.contains("background") or name_lower.contains("rock"):
 			continue
 		var tm := trunk_re.search(mesh_inst.name)
@@ -20774,8 +20875,17 @@ func _load_forest_tree_pack() -> void:
 			"up_fix_deg": -90.0
 		}
 		if GraphicsSettings.cloud_mode() and not is_bare:
-			tree_entry["multimesh_mesh"] = _cloud_tree_imposter_mesh(variant, combined_aabb.size.z)
-			tree_entry["multimesh_branch_mesh"] = null
+			var atlas_imposter := _cloud_select_atlas_imposter(background_tree_meshes, combined_aabb)
+			if atlas_imposter != null:
+				for surf_idx in range(atlas_imposter.get_surface_count()):
+					atlas_imposter.surface_set_material(surf_idx, _fix_material.call(atlas_imposter.surface_get_material(surf_idx)))
+				tree_entry["multimesh_mesh"] = atlas_imposter
+			else:
+				tree_entry["multimesh_mesh"] = _cloud_tree_imposter_mesh(variant, combined_aabb.size.z)
+			# Near batches swap back to the detailed meshes: the leaves MultiMesh
+			# must exist, so keep the real branch mesh here — the LOD pass hides
+			# it while the batch renders as an imposter.
+			tree_entry["multimesh_branch_mesh"] = branch_mesh
 		_forest_tree_meshes.append(tree_entry)
 	remove_child(root)
 	root.queue_free()
@@ -21070,7 +21180,10 @@ func _update_grass_visibility() -> void:
 			node.visible = should_show
 		var lod = _grass_batch_lod[i] if i < _grass_batch_lod.size() else null
 		if should_show and lod != null:
-			var want: Mesh = lod[1] if GraphicsSettings.cloud_mode() else (lod[0] if dist < (float(lod[2]) * detail) + batch_radius else lod[1])
+			# Cloud uses the same distance LOD as desktop; the reduced cloud
+			# detail factor already shrinks the detailed ring (~14 m), keeping
+			# near grass exact while distant tufts stay coarse.
+			var want: Mesh = lod[0] if dist < (float(lod[2]) * detail) + batch_radius else lod[1]
 			if node.multimesh.mesh != want:
 				node.multimesh.mesh = want
 		if should_show:
