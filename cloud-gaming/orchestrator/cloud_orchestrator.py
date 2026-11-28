@@ -124,9 +124,8 @@ def create_container(sess):
     openbox = home / ".config" / "openbox"
     openbox.mkdir(parents=True, exist_ok=True)
     shutil.copy2(SUPPORT / "autostart", openbox / "autostart")
-    for path in (home, home / ".config", openbox, openbox / "autostart"):
-        try: shutil.chown(path, uid=1000, gid=1000)
-        except PermissionError: pass
+    # The host service and the image both use uid/gid 1000 on this deployment;
+    # the directories created above therefore already belong to the session user.
     passwd = secrets.token_urlsafe(24)
     sess["stream_password"] = passwd
     render_group = env("LD_CLOUD_RENDER_GROUP", "")
