@@ -133,7 +133,7 @@ def create_container(sess):
         try: render_group = str(os.stat("/dev/dri/renderD128").st_gid)
         except OSError: render_group = ""
     cmd = [
-        "docker", "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
+        "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
         "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "4g"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
         "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-p", f"127.0.0.1:{sess['port']}:8080",
