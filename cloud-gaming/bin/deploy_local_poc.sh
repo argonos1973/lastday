@@ -8,8 +8,8 @@ tar -C "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)" -cf - . | ssh "$HOST" '
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 ssh "$HOST" 'set -eu; cd "$HOME/lastday-cloud/app"; ./bin/install_host.sh; ./bin/install_orchestrator.sh'
 if [ -f "$REPO_ROOT/build/linux/LastDay.x86_64" ]; then
-  rsync -e ssh --partial -q "$REPO_ROOT/build/linux/LastDay.x86_64" "$HOST":"'$HOME'/lastday-cloud/game/LastDay.x86_64"
-  rsync -e ssh -q -r "$REPO_ROOT/build/linux/native" "$HOST":"'$HOME'/lastday-cloud/game/"
+  rsync -e ssh --partial -q "$REPO_ROOT/build/linux/LastDay.x86_64" "$HOST":~/lastday-cloud/game/LastDay.x86_64
+  rsync -e ssh -q -r "$REPO_ROOT/build/linux/native" "$HOST":~/lastday-cloud/game/
 else
   echo "build/linux/LastDay.x86_64 no existe; ejecuta bin/export_linux_client.sh" >&2
   exit 1
