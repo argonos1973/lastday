@@ -1,0 +1,112 @@
+// Run with CLOUD_PLAY_URL, CLOUD_TEST_DIR and puppeteer-core on NODE_PATH.
+// CLOUD_LOCAL_CONTROLS=1 tests the local overlay against the running Selkies.
+// This checks browser capture and the wire, not the state of the game's world.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const puppeteer = require("puppeteer-core");
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+(async () => {
+  const url = process.env.CLOUD_PLAY_URL || (process.env.CLOUD_SESSION_FILE
+    && JSON.parse(fs.readFileSync(process.env.CLOUD_SESSION_FILE, "utf8")).url);
+  const out = process.env.CLOUD_TEST_DIR;
+  assert(url && out, "Set CLOUD_PLAY_URL and CLOUD_TEST_DIR (an existing scratch directory)");
+  assert(fs.statSync(out).isDirectory());
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    headless: true,
+    userDataDir: path.join(out, "chrome"),
+    defaultViewport: { width: 1280, height: 720 },
+    args: ["--no-first-run", "--disable-background-networking"],
+  });
+  try {
+    const page = await browser.newPage();
+    let frames = [];
+    async function watchSocket(client) {
+      client.on("Network.webSocketFrameSent", event => {
+        const data = event.response.payloadData;
+        if (/^m2?,/.test(data)) frames.push(data);
+      });
+      await client.send("Network.enable");
+    }
+    // Current Selkies holds its socket in a worker, with a main-thread fallback.
+    page.on("workercreated", worker => watchSocket(worker.client).catch(() => {}));
+    await watchSocket(await page.createCDPSession());
+    page.on("pageerror", error => console.error("pageerror:", error.message));
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+      if (response.status() === 200) break;
+      assert(response.status() >= 500 && attempt < 14, `Session HTTP ${response.status()}`);
+      await wait(1000); // A restarted container can precede its HTTP listener.
+    }
+    await page.waitForFunction(() => window.webrtcInput?.inputAttached, { timeout: 30000 });
+    await wait(2500);
+    console.log("initial", await page.evaluate(() => ({
+      locked: !!document.pointerLockElement,
+      gaming: window.webrtcInput.gamingMode,
+      raw: window.webrtcInput.constructor.rawPointerMotion,
+      inputElement: window.webrtcInput.element.id,
+      trackpad: window.webrtcInput._trackpadMode,
+    })));
+    if (process.env.CLOUD_LOCAL_CONTROLS === "1") {
+      await page.evaluate(() => document.getElementById("ld-controls-hint")?.remove());
+      await page.addScriptTag({ path: path.join(__dirname, "../web/assets/game-controls.js") });
+    }
+    await page.waitForSelector("#ld-controls-hint button:enabled");
+    await page.screenshot({ path: path.join(out, "before.png") });
+    const activation = await page.$eval("#ld-controls-hint button", button => {
+      const box = button.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    frames = [];
+    await page.click("#ld-controls-hint button");
+    await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element
+      && !!document.fullscreenElement, { timeout: 10000 });
+    assert(!frames.some(frame => Number(frame.split(",")[3]) !== 0), "capture click leaked a button into the game");
+    console.log("capture: OK; no game click");
+    await wait(500);
+    frames = [];
+    // Cross the viewport edge repeatedly while locked.
+    for (let dx = 20; dx <= 1000; dx += 20) {
+      await page.mouse.move(activation.x + dx, activation.y);
+      await wait(20);
+    }
+    await wait(700);
+    const relative = frames.filter(frame => frame.startsWith("m2,"));
+    assert(relative.length > 10, "relative mouse motion missing");
+    assert(!frames.some(frame => frame.startsWith("m,")), "absolute motion while captured");
+    const dx = relative.reduce((total, frame) => total + Number(frame.split(",")[1]), 0);
+    assert(dx > 500, `movement stopped at the viewport edge: ${dx}`);
+    console.log("relative motion", { messages: relative.length, dx, last: relative.slice(-3) });
+    await page.screenshot({ path: path.join(out, "after-turn.png") });
+    async function release() {
+      if (!await page.evaluate(() => window.webrtcInput.gamingMode || !!document.pointerLockElement)) return;
+      await page.keyboard.down("Control");
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("KeyX");
+      await page.keyboard.up("Shift");
+      await page.keyboard.up("Control");
+      await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
+    }
+    await release();
+    await page.waitForFunction(() => !document.querySelector("#ld-controls-hint button").hidden);
+    frames = [];
+    await page.mouse.move(300, 400);
+    await page.mouse.move(450, 430);
+    await wait(300);
+    assert(frames.some(frame => frame.startsWith("m,")), "absolute pointer did not return");
+    console.log("release: OK; absolute pointer restored");
+    await page.click("#ld-controls-hint button");
+    await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element);
+    console.log("recapture: OK");
+    await release();
+    // A refused browser capture must never claim that the mouse is captured.
+    await page.evaluate(() => { window.webrtcInput.enterGamingMode = () => {}; });
+    await page.click("#ld-controls-hint button");
+    await page.waitForFunction(() => document.getElementById("ld-controls-hint").textContent.includes("No se pudo capturar"));
+    console.log("refused capture feedback: OK");
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
