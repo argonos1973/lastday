@@ -154,3 +154,53 @@ Chrome exige un contexto seguro para WebCodecs; por eso el streaming H.264 no fu
 - Los puertos efímeros de los contenedores (`18100` y siguientes) están unidos solo a loopback; no responden desde la red local.
 - El proxy del orquestador devuelve `401` para `/s/<sesión>/api/computer-use` sin la cookie de juego.
 - El endpoint Computer Use exige un bearer token distinto del token de juego y se utiliza únicamente para pruebas automatizadas locales.
+
+## Medición de optimización cloud (2026-11-28)
+
+Metodología: Chrome/Puppeteer entró por el túnel temporal, activó modo juego (`pointerLock` y pantalla completa) y ejecutó fases de reposo, cámara, avance y strafe. Los FPS internos proceden de `[CLIENT_PROFILE]`; los FPS de stream proceden de `window.stream_stats`/Selkies. No se usan estimaciones.
+
+### Antes de la reducción vegetal agresiva
+
+Build `449b917f`/primera iteración cloud, en caliente:
+
+- FPS internos: **7–8**.
+- Draw calls: aproximadamente **3.000** por frame.
+- Primitivas: aproximadamente **4,8 millones** por frame.
+- El stream llegaba a 17–19 FPS parcialmente por composición/repetición, no porque la simulación visual fuese fluida.
+
+### Impostores planos de árboles (`181c70d1`)
+
+- FPS internos: **18–19** tras entrar en caliente.
+- Draw calls: **~748–753**.
+- Primitivas: **~1,88 millones**.
+- `render_gpu_p95`: **~54 ms**.
+- Stream durante las fases: 21,5–26,1 FPS medios según fase.
+- Resultado visual: no aceptable como estado final; los árboles batched se veían como tarjetas planas.
+- Memoria: llegó a **4,97/5 GiB**, con presión real de cgroup.
+
+### Malla volumétrica simplificada + hierba gruesa (`df9c4127`)
+
+Cambios medidos: árboles de fondo con geometría cónica simplificada en vez de tarjetas, hierba siempre en LOD grueso, altura analítica del terreno para vegetación decorativa cloud y límite del contenedor elevado a **6656 MiB** tras comprobar memoria disponible del host.
+
+Resultado en caliente:
+
+- FPS internos: **26–28** sostenidos en los últimos informes.
+- `frame_p50`: **37,1–37,9 ms**; `p95`: **46,8–56,2 ms**.
+- `render_cpu_p95`: **~24 ms**.
+- `render_gpu_p95`: **~35,4 ms**.
+- Draw calls: **~876–901**.
+- Primitivas: **~1,04 millones**.
+- Memoria del contenedor: **5,14/6,5 GiB (79%)** en partida.
+- Stream navegador: **28,9–29,8 FPS medios** por fase.
+- Pipeline medio: **19,5–24,9 ms**; codificación **5,0–7,0 ms**; decodificación **2,4–2,9 ms**.
+- RTT por el túnel: **22,7–26,9 ms** medio según fase; 0 fotogramas perdidos en la ejecución anterior comparable.
+- Bitrate medio: **2,2 Mbps** en reposo, **3,4 Mbps** al girar cámara y **6,7–7,7 Mbps** al desplazarse.
+
+Conclusión: el objetivo de streaming 1280×720/30 está casi alcanzado en esta escena y el cuello principal sigue siendo el renderizado local, sobre todo vegetación/geometría. Selkies/VAAPI y la red no son el cuello primario. La calidad visual de los árboles simplificados es funcional pero todavía inferior a la versión de escritorio; se mantiene como compromiso de POC y no como sustituto definitivo de un LOD volumétrico más fiel.
+
+### Problemas abiertos tras `df9c4127`
+
+- La carga inicial siguió tardando **329 s** desde stream listo hasta `[CLIENT_PROFILE] enabled`; la fase “Plantando la hojarasca…” continúa siendo un cuello de botella incluso sin raycasts físicos en cloud.
+- La memoria sigue alta por assets/texturas/GEM compartidos, aunque ya no golpea el límite.
+- El bitrate en movimiento supera el objetivo de 5 Mbps pese a `target_mbps=5`; hay que distinguir picos/ráfagas del controlador de congestión antes de corregir encoder.
+- Falta una versión visualmente mejor del LOD de árboles: idealmente malla detallada cerca y simplificada lejos, o LODs reales generados por superficie.
