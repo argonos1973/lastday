@@ -128,6 +128,7 @@ def create_container(sess):
     # the directories created above therefore already belong to the session user.
     passwd = secrets.token_urlsafe(24)
     sess["stream_password"] = passwd
+    sess["computer_use_token"] = secrets.token_urlsafe(32)
     render_group = env("LD_CLOUD_RENDER_GROUP", "")
     if not render_group:
         try: render_group = str(os.stat("/dev/dri/renderD128").st_gid)
@@ -154,6 +155,7 @@ def create_container(sess):
         "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
         "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "TZ=Europe/Madrid",
+        "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",
     ]
     if Path("/dev/dri").exists():
         cmd += ["--device", "/dev/dri"]
