@@ -296,7 +296,7 @@ async def admin_page(request):
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
 def upstream_headers(request, sess):
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("host", "authorization", "cookie", "accept-encoding")}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("authorization", "cookie", "accept-encoding")}
     headers["Authorization"] = "Basic " + base64.b64encode(f"ubuntu:{sess['stream_password']}".encode()).decode()
     headers["X-Forwarded-For"] = request.remote or ""
     headers["X-Forwarded-Proto"] = request.scheme

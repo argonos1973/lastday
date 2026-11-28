@@ -14,5 +14,6 @@ text = (root / "CLOUD_GAMING.md").read_text()
 for phrase in ("WebSocket", "SELKIES_SUBFOLDER", "No hay NVIDIA", "prueba local"):
     assert phrase in text, phrase
 assert "accept-encoding" in orch.read_text() and "content-encoding" in orch.read_text(), "proxy must not double-compress browser responses"
+assert '("authorization", "cookie", "accept-encoding")' in orch.read_text(), "proxy must preserve the same-origin Host"
 assert "dev-tls.crt" in (root / "bin" / "ensure_dev_tls.sh").read_text()
 print("orchestrator static checks: ok")
