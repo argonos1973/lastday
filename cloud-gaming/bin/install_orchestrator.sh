@@ -5,6 +5,7 @@ HOME_CLOUD="$HOME/lastday-cloud"
 mkdir -p "$HOME_CLOUD/venv" "$HOME_CLOUD/state/homes"
 python3 -m venv "$HOME_CLOUD/venv"
 "$HOME_CLOUD/venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/orchestrator/requirements.txt"
+"$APP_DIR/bin/ensure_dev_tls.sh" 2>/dev/null || true
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/lastday-cloud-orchestrator.service" <<SERVICE
 [Unit]
