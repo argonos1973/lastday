@@ -121,9 +121,12 @@ def create_container(sess):
     sid = sess["id"]
     profile = PROFILES[sess["profile"]]
     home = STATE / "homes" / sid
-    home.mkdir(parents=True, exist_ok=True)
-    try: shutil.chown(home, uid=1000, gid=1000)
-    except PermissionError: pass
+    openbox = home / ".config" / "openbox"
+    openbox.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(SUPPORT / "autostart", openbox / "autostart")
+    for path in (home, home / ".config", openbox, openbox / "autostart"):
+        try: shutil.chown(path, uid=1000, gid=1000)
+        except PermissionError: pass
     passwd = secrets.token_urlsafe(24)
     sess["stream_password"] = passwd
     render_group = env("LD_CLOUD_RENDER_GROUP", "")
@@ -137,7 +140,6 @@ def create_container(sess):
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
         "-v", f"{SUPPORT}:/opt/lastday-cloud-support:ro",
-        "-v", f"{SUPPORT / 'autostart'}:/etc/xdg/openbox/autostart:ro",
         "-v", f"{home}:/home/ubuntu",
         "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
         "-e", "SELKIES_MODE=websockets", "-e", "SELKIES_ENABLE_DUAL_MODE=false",
