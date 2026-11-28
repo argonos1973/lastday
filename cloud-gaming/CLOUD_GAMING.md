@@ -138,6 +138,11 @@ La rama implementa la infraestructura y una prueba local funcional de streaming,
 Consumo durante la carga inicial: aproximadamente 113% CPU y picos cercanos a 4 GiB RAM cgroup. Una vez dentro del mundo, una muestra puntual a 720p30 marcó 38–53% CPU y 4,0 GiB RAM cgroup; el límite inicial configurado es 5 GiB. No son mediciones de capacidad.
 
 
+
+### HTTPS local de la prueba
+
+Chrome exige un contexto seguro para WebCodecs; por eso el streaming H.264 no funciona desde otra máquina con `http://192.168.1.23:8095`. El orquestador puede servir además HTTPS local en `https://192.168.1.23:8443` mediante un certificado autofirmado generado por `bin/ensure_dev_tls.sh`. El navegador mostrará una advertencia que hay que aceptar manualmente. Es una medida temporal de laboratorio: no usa Apache, Cloudflare ni el dominio público. La publicación real debe usar HTTPS válido.
+
 ### Comprobaciones de aislamiento de la prueba actual
 
 - Los puertos efímeros de los contenedores (`18100` y siguientes) están unidos solo a loopback; no responden desde la red local.

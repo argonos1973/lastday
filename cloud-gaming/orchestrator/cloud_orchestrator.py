@@ -6,7 +6,7 @@ embedding Docker credentials in a long-lived Python client. Streaming containers
 bound to loopback and are reachable only through this process.
 """
 from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
-import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, subprocess, time
+import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, subprocess, time
 from pathlib import Path
 
 def env(name, default):
@@ -24,6 +24,9 @@ GAME_DIR = Path(env("LD_CLOUD_GAME_DIR", str(Path.home() / "lastday-cloud" / "ga
 IMAGE = env("LD_CLOUD_SESSION_IMAGE", "ghcr.io/selkies-project/selkies/base:main-ubuntu26.04")
 BIND = env("LD_CLOUD_BIND", "0.0.0.0")
 PORT = envint("LD_CLOUD_PORT", 8095)
+TLS_PORT = envint("LD_CLOUD_TLS_PORT", 8443)
+TLS_CERT = env("LD_CLOUD_TLS_CERT", str(Path.home() / "lastday-cloud" / "secrets" / "dev-tls.crt"))
+TLS_KEY = env("LD_CLOUD_TLS_KEY", str(Path.home() / "lastday-cloud" / "secrets" / "dev-tls.key"))
 MAX_SESSIONS = envint("LD_CLOUD_MAX_SESSIONS", 2)
 PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
@@ -383,8 +386,34 @@ def make_app():
     app.on_cleanup.append(cleanup)
     return app
 
+async def serve():
+    runner = web.AppRunner(make_app())
+    await runner.setup()
+    sites = [web.TCPSite(runner, BIND, PORT)]
+    tls_context = None
+    try:
+        if Path(TLS_CERT).exists() and Path(TLS_KEY).exists():
+            tls_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            tls_context.load_cert_chain(TLS_CERT, TLS_KEY)
+            sites.append(web.TCPSite(runner, BIND, TLS_PORT, ssl_context=tls_context))
+    except Exception as exc:
+        print(f"[lastday-cloud] TLS disabled: {exc}")
+    for site in sites:
+        await site.start()
+    print(f"[lastday-cloud] HTTP listening on {BIND}:{PORT}")
+    if tls_context: print(f"[lastday-cloud] HTTPS listening on {BIND}:{TLS_PORT}")
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try: loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError): pass
+    try:
+        await stop.wait()
+    finally:
+        await runner.cleanup()
+
 def main():
-    web.run_app(make_app(), host=BIND, port=PORT, print=lambda *args: print("[lastday-cloud]", *args))
+    asyncio.run(serve())
 
 if __name__ == "__main__":
     main()

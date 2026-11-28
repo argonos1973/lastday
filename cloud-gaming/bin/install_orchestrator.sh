@@ -16,6 +16,7 @@ Type=simple
 WorkingDirectory=$APP_DIR
 Environment=LD_CLOUD_BIND=0.0.0.0
 Environment=LD_CLOUD_PORT=8095
+Environment=LD_CLOUD_TLS_PORT=8443
 Environment=LD_CLOUD_MAX_SESSIONS=1
 Environment=LD_CLOUD_GAME_DIR=$HOME_CLOUD/game
 Environment=LD_CLOUD_STATE_DIR=$HOME_CLOUD/state
