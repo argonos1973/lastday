@@ -74,6 +74,8 @@ void fragment(){
 	# Reuse one query and exclusion list: one probe gives both height and
 	# normal, instead of five probes per cluster. Never clamp to the analytic
 	# hill: its smoothed profile differs from the rendered mesh.
+	var graphics := preload("res://scripts/GraphicsSettings.gd")
+	var cluster_count := maxi(1, int(round(72.0 * graphics.vegetation_density_factor())))
 	var query := PhysicsRayQueryParameters3D.new()
 	query.collision_mask = 1
 	var excluded: Array[RID] = []
@@ -89,7 +91,7 @@ void fragment(){
 			slice_start=Time.get_ticks_usec()
 		var rng := RandomNumberGenerator.new()
 		rng.seed=hash(tree)^0x1EAFF
-		for i in range(72):
+		for i in range(cluster_count):
 			var angle := rng.randf_range(0,TAU)
 			var pos := tree+Vector3(cos(angle),0,sin(angle))*rng.randf_range(.3,4.0)
 			var yaw := rng.randf_range(0,TAU)
@@ -138,5 +140,5 @@ void fragment(){
 			node.multimesh.set_instance_color(i,batches[key][i][1])
 		node.material_override=material
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.visibility_range_end=55
+		node.visibility_range_end=graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, 55.0) if graphics.cloud_mode() else 55.0
 		world.add_child(node)

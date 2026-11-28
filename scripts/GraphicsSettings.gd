@@ -162,6 +162,11 @@ static func visibility_detail_factor() -> float:
 		detail *= cloud_arg_float("--cloud-visibility", 0.45, 0.2, 1.0)
 	return detail
 
+static func vegetation_density_factor() -> float:
+	if cloud_mode():
+		return cloud_arg_float("--cloud-vegetation-density", 0.2, 0.05, 1.0)
+	return 1.0
+
 static func vsync() -> bool:
 	var v = _read(_config(), "vsync", true)
 	return v if v is bool else true

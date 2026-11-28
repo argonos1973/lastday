@@ -19859,7 +19859,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 		if transforms.is_empty():
 			continue
 		var entry: Dictionary = _forest_tree_meshes[variant_idx]
-		var src_mesh: ArrayMesh = entry.mesh
+		var src_mesh: ArrayMesh = entry.get("multimesh_mesh", entry.mesh)
 		# Create sub-batches for visibility culling
 		var spatial_batches := _spatial_instance_batches(transforms, 96.0, BATCH_SIZE)
 		for b in range(spatial_batches.size()):
@@ -19899,7 +19899,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 			# If this variant has a separate branches (leaves) mesh, create a
 			# matching MultiMeshInstance3D sharing the exact same per-instance
 			# transforms so trunk and leaves always render together.
-			var branch_mesh: ArrayMesh = entry.get("branch_mesh", null)
+			var branch_mesh: ArrayMesh = entry.get("multimesh_branch_mesh", entry.get("branch_mesh", null))
 			if branch_mesh != null:
 				var branch_multimesh := MultiMesh.new()
 				branch_multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -20582,6 +20582,46 @@ func _tree_shadow_enabled(pos: Vector3) -> bool:
 		return pos.distance_to(player.global_position) < 80.0
 	return pos.length() < 80.0
 
+func _cloud_tree_imposter_mesh(variant_key: String, height: float) -> ArrayMesh:
+	var texture_path := "res://assets/external/tree_billboards/png/flare_pine_01.png"
+	if variant_key != "02":
+		var pine_index := absi(variant_key.to_int()) % 3 + 1
+		texture_path = "res://assets/external/tree_billboards/png/pine_%02d.png" % pine_index
+	var width := height * 0.56
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for plane in range(3):
+		var yaw := float(plane) * PI / 3.0
+		var horizontal := Vector2(cos(yaw), sin(yaw))
+		var side := Vector3(horizontal.x, horizontal.y, 0.0) * width * 0.5
+		var normal := Vector3(-horizontal.y, horizontal.x, 0.0).normalized()
+		var base := vertices.size()
+		var z0 := height * 0.015
+		var z1 := height * 0.985
+		vertices.append(Vector3(-side.x, -side.y, z0))
+		vertices.append(Vector3(side.x, side.y, z0))
+		vertices.append(Vector3(side.x, side.y, z1))
+		vertices.append(Vector3(-side.x, -side.y, z1))
+		for _n in range(4):
+			normals.append(normal)
+		uvs.append(Vector2(0.0, 1.0))
+		uvs.append(Vector2(1.0, 1.0))
+		uvs.append(Vector2(1.0, 0.0))
+		uvs.append(Vector2(0.0, 0.0))
+		indices.append_array(PackedInt32Array([base, base + 1, base + 2, base, base + 2, base + 3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, MaterialFactory.make_tree_billboard_material(texture_path))
+	return mesh
+
 func _load_forest_tree_pack() -> void:
 	var scene_resource = _get_external_scene_resource(FOREST_TREE_PACK_MODEL)
 	if scene_resource == null:
@@ -20683,14 +20723,18 @@ func _load_forest_tree_pack() -> void:
 		# transform, since MultiMeshInstance3D only supports a single mesh
 		# and merging surfaces via add_surface_from_arrays fails for meshes
 		# using compressed vertex formats.
-		_forest_tree_meshes.append({
+		var tree_entry := {
 			"mesh": trunk_mesh,
 			"branch_mesh": branch_mesh,
 			"transform": trunk_inst.global_transform,
 			"aabb": combined_aabb,
 			"height": combined_aabb.size.z,
 			"up_fix_deg": -90.0
-		})
+		}
+		if GraphicsSettings.cloud_mode():
+			tree_entry["multimesh_mesh"] = _cloud_tree_imposter_mesh(variant, combined_aabb.size.z)
+			tree_entry["multimesh_branch_mesh"] = null
+		_forest_tree_meshes.append(tree_entry)
 	remove_child(root)
 	root.queue_free()
 
