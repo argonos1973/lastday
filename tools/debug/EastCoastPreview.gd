@@ -54,6 +54,20 @@ func run() -> void:
 	await shot("muelle",Vector3(507,4.5,702),Vector3(512,.5,690),68)
 	await shot("costa-completa",Vector3(1220,720,900),Vector3(510,0,180),68)
 	await shot("playa-norte",Vector3(513,2.6,-400),Vector3(499,.3,-320),64)
+	await shot("orilla",Vector3(502,1.7,204),Vector3(508,.05,148),68)
+	var beach_row=world.east_boats.get("east3")
+	if beach_row!=null:
+		await shot("bote-playa",beach_row.position+Vector3(-5.6,2.7,5.4),beach_row.position+Vector3(0,.45,0),52)
+	var east4=world.east_boats.get("east4")
+	if east4!=null:
+		await shot("botes-costa",east4.position+Vector3(38,26,2),east4.position+Vector3(-6,0,0),58)
+	await shot("isla-norte",C.NORTH_ISLAND+Vector3(-140,60,150),C.NORTH_ISLAND+Vector3.UP*5,58)
+	var tool_p:=Vector3(807,4.2,696)
+	await shot("herramientas",tool_p+Vector3(1.15,.95,1.25),tool_p+Vector3(0,.32,0),40)
+	var fruit_t:=C.NORTH_ISLAND+Vector3(6,0,34)
+	fruit_t.y=C.Landscape.height_at(fruit_t,C.LANDSCAPE_OFFSET)
+	await shot("frutales",fruit_t+Vector3(8,4.6,9),fruit_t+Vector3(0,2.6,0),52)
+	await shot("deposito",C.Military.DEPOT.pos+Vector3(.3,1.55,-4.35),C.Military.DEPOT.pos+Vector3(.3,.35,2.3),64)
 	await shot("islas-aerea",C.CAY+Vector3(-160,60,140),C.CAY+Vector3.UP*7)
 	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
 	await shot("campamento",C.SALT_ISLAND+Vector3(2,23,48),C.SALT_ISLAND+Vector3.UP*3,58)
@@ -88,6 +102,17 @@ func run() -> void:
 	await shot("bote-remando",boat.position+Vector3(-4.7,2.6,4.8),boat.position+Vector3(0,.75,0),52)
 	var fish: Dictionary=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))[20]
 	await shot("peces-norte",fish.center+Vector3(1.5,1.8,2.3),fish.center,46)
+	var swim_spot:=Vector3(524,C.WATER_Y-1.42,742)
+	if world.get_sea_depth_at(swim_spot)>=1.2:
+		var swimmer:=PlayerController.new()
+		swimmer.is_puppet=true
+		world.add_child(swimmer)
+		swimmer.setup_as_puppet()
+		swimmer.puppet_apply(swim_spot,-2.2,"motion/swim")
+		swimmer.third_person_animation_player.seek(1.1,true)
+		swimmer._update_puppet_ground_alignment(1.0)
+		await shot("nadar",swim_spot+Vector3(-4.6,3.4,4.9),swim_spot+Vector3(0,.4,0),52)
+		swimmer.free()
 	world._scene_quitting=true
 	world.queue_free()
 	for i in 5: await process_frame

@@ -3092,7 +3092,10 @@ var _spawn_zones: Array = [
 	Vector3(-60.0, 0.4, -200.0),
 	# Outdoor city streets, dry mainland beaches, and the summit's open yard.
 	Vector3(9,0,652),Vector3(9,0,721),Vector3(9,0,814),Vector3(9,0,862),
-	Vector3(495,0,412),Vector3(495,0,562),Vector3(495,0,782),Vector3(495,0,852),
+	# Beach spawns follow the irregular waterline: x sits on the same berm
+	# point of the shifted profile (u≈495), never in the wet foreshore.
+	Vector3(495+Coast.shore_shift(412),0,412),Vector3(495+Coast.shore_shift(562),0,562),
+	Vector3(495+Coast.shore_shift(782),0,782),Vector3(495+Coast.shore_shift(852),0,852),
 	Vector3(-375,56,-360),Vector3(-385,56,-385),Vector3(-360,56,-375)
 ]
 
@@ -4134,8 +4137,10 @@ func _send_world_state_to_client(peer_id: int) -> void:
 		return
 	if net.is_host and (not net.players.has(peer_id) or net.players[peer_id].get("offline", false)):
 		return
-	if is_instance_valid(east_rowboat) and net.east_boat_peers.has(peer_id):
-		east_rowboat.send_snapshot(peer_id)
+	if net.east_boat_peers.has(peer_id):
+		for boat in east_boats.values():
+			if is_instance_valid(boat):
+				boat.send_snapshot(peer_id)
 	var open_doors: Array = []
 	# On dedicated server, doors don't exist as nodes — use the tracked state dictionary
 	if net.is_dedicated_server:
@@ -7326,7 +7331,9 @@ func _is_water_drop_position(pos: Vector3) -> bool:
 # Dentro de la huella del casco y por encima de la linea de flotacion un drop
 # cae sobre la cubierta, no al agua (el raycast de suelo ignora prop_collision).
 func _pos_on_rowboat_deck(pos: Vector3) -> bool:
-	for boat in [lake_rowboat, east_rowboat]:
+	var boats := [lake_rowboat]
+	boats.append_array(east_boats.values())
+	for boat in boats:
 		if is_instance_valid(boat):
 			var local: Vector3 = boat.to_local(pos)
 			if absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3:
@@ -12005,7 +12012,33 @@ func _create_house_loot() -> void:
 		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
 		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
 		{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
-		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}])
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}],
+	# Almacén de la base del cayo: dos filas de comida enlatada y agua.
+	[{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de guiso","type":"food","weight":.5,"qty":1,"use":35.0,
+		"paths":[CANNED_FOOD_LOW_MODEL],"scale":.0005},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de guiso","type":"food","weight":.5,"qty":1,"use":35.0,
+		"paths":[CANNED_FOOD_LOW_MODEL],"scale":.0005},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}],
+	{"knife":{"name":"Cuchillo","type":"weapon","weight":.35,"qty":1,
+		"paths":[Q_WEAPONS+"Knife.gltf"],"scale":.55,"rot":Vector3(0,38,82)},
+	"axe":{"name":"Hacha","type":"tool_axe","weight":1.2,"qty":1,
+		"paths":["res://assets/models/props/simple_axe.glb"],"scale":1.2,
+		"rot":Vector3(0,45,0)}})
 	# Water tower loot in the starting village (-43, 0, -48) and Clock Tower loot in the city (41, 0, 750)
 	var tower_rng := RandomNumberGenerator.new()
 	tower_rng.seed = _stable_loot_seed("towers_loot_v1")
@@ -17292,6 +17325,9 @@ func _clear_lake_granite_grass() -> void:
 var _rowboat_spawned := false
 var lake_rowboat: StaticBody3D
 var east_rowboat: StaticBody3D
+# Every salt-water boat keyed by boat_id ("east" = the authored pier launch,
+# "east2"… = beach rowboats). east_rowboat stays an alias of east_boats["east"].
+var east_boats: Dictionary = {}
 
 func east_ground_hit(pos: Vector3) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(Vector3(pos.x,64,pos.z),Vector3(pos.x,-12,pos.z),Coast.BED_LAYER)
@@ -17305,7 +17341,11 @@ func get_sea_depth_at(pos: Vector3) -> float:
 
 func occupied_boat(peer_id: int):
 	if peer_id > 0:
-		for boat in [lake_rowboat, east_rowboat]:
+		var boats := [lake_rowboat]
+		boats.append_array(east_boats.values())
+		if is_instance_valid(east_rowboat) and not boats.has(east_rowboat):
+			boats.append(east_rowboat)
+		for boat in boats:
 			if is_instance_valid(boat) and boat.occupant == peer_id:
 				return boat
 	return null
@@ -19268,7 +19308,9 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _get_ground_height(pos: Vector3) -> float:
-	if Rect2(492,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+8,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
+	# The shifted waterline can push the berm as far west as x≈480, so the
+	# coastal band starts there instead of at the historic 492.
+	if Rect2(480,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+28,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
 		return Coast.EastCoastDepth.ground_height(pos)
 	var max_h := 0.0
 	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))

@@ -987,8 +987,8 @@ func run() -> void:
 	mgr._move_bot_towards(carlos, ford_goal, 6.2, 0.1, "run")
 	var ford_step := ford_start.distance_to(carlos_proxy.global_position)
 	check(ford_step > 0.05 and ford_step <= player.walk_speed * 0.48 * 0.1 + 0.001
-		and carlos["anim"] == "walk" and not carlos_proxy.get_meta("sprinting"),
-		"A sprint entering one metre of water immediately slows to human wading pace")
+		and carlos["anim"] == "swim" and not carlos_proxy.get_meta("sprinting"),
+		"A sprint entering waist-deep water immediately slows to swim pace")
 	var wader := TestPlayer.new()
 	wader.is_puppet = true
 	world.add_child(wader)

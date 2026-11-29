@@ -181,18 +181,30 @@ func run() -> void:
 	check(sheltered,"Tiendas militares protegen del frio bajo su techo")
 	var military_count:=0
 	var beach_count:=0
+	var depot_count:=0
+	var tool_count:=0
 	var dry_loot:=true
 	for id in world.coast_loot:
 		var entry: Dictionary=world.coast_loot[id]
 		if str(id).begins_with("coast_beach_"):
 			beach_count+=1
+		elif str(id).begins_with("coast_depot_"):
+			depot_count+=1
+		elif str(id).begins_with("coast_tool_"):
+			tool_count+=1
 		else:
 			military_count+=1
 		dry_loot=dry_loot and world.get_sea_depth_at(entry.pos)==0
 		var floor_hit:=world.east_ground_hit(entry.pos)
-		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_hit.position.y
-	check(military_count==48 and beach_count>=30 and dry_loot,
-		"Botin real: %d militar, %d playa; todo en seco"%[military_count,beach_count])
+		# Loot under an authored shed roof (Deposito) sits on the island
+		# terrain, not on the roof the ray hits first.
+		var floor_y: float = floor_hit.get("position",Vector3.ZERO).y
+		var terrain_y: float = C.Landscape.height_at(entry.pos,C.LANDSCAPE_OFFSET)
+		if floor_y-terrain_y>2.0:
+			floor_y=terrain_y
+		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
+	check(military_count==48 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
+		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
 	check(world.world_actions_by_id.has("litoral_07_sample") and world.world_actions_by_id.has("litoral_07_shells"),"Ambos objetos registrados")
 	var door = world.get_node("litoral_07_door")
 	for open in [false,true]:
@@ -215,11 +227,14 @@ func run() -> void:
 	var exit: Dictionary = boat.find_exit_position()
 	check(not exit.is_empty() and world.get_sea_depth_at(exit.position)==0,"Desembarco seco en el cayo")
 	var sampler_matches:=true
+	var terrain_names:=["Cayo de Pinos","Bajo de Sal","Isla Norte"]
 	for x in range(670,920,9):
 		for z in range(620,760,13):
 			var p:=Vector3(x,0,z)
-			var hit:=world.east_ground_hit(p)
-			if not hit.is_empty() and hit.position.y < 8:
+			var hit: Dictionary=world.east_ground_hit(p)
+			# Only the island heightfield is compared; authored structures
+			# (Deposito shed) roof the ray at their own height.
+			if not hit.is_empty() and hit.position.y<8 and terrain_names.has(str(hit.get("collider").name)):
 				sampler_matches=sampler_matches and absf(hit.position.y-C.Landscape.height_at(p,C.LANDSCAPE_OFFSET))<.025
 	check(sampler_matches,"Relieve horneado coincide con el suelo fisico")
 	var specs:=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))

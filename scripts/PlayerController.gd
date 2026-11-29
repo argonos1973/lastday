@@ -667,6 +667,13 @@ var _max_fall_height := 0.0
 const FALL_SAFE_HEIGHT := 3.0
 const FALL_DAMAGE_SCALE := 9.0
 const FALL_WATER_FACTOR := 0.3
+# Nadar: el crawl arranca cuando el agua llega a la cintura y termina al volver
+# a pie. Mientras flota, la capsula busca la superficie; el modelo queda algo
+# mas hondo para que espalda y cabeza rompan la lamina.
+const SWIM_ENTER_DEPTH := 0.8
+const SWIM_EXIT_DEPTH := 0.55
+const SWIM_SUBMERGED := 1.42
+const SWIM_BODY_DRAFT := 1.5
 var third_person_ground_offset := 0.0
 var third_person_has_real_idle := false
 var _pain_audio_player = null
@@ -1102,6 +1109,7 @@ var _water_ripple_torus: TorusMesh
 var _water_sink := 0.0
 var _water_notice_cooldown := 0.0
 var _water_query_timer := 0.0
+var _is_swimming := false
 var _aim_screen_offset := Vector2.ZERO
 var is_puppet := false
 var _client_frame_profiler: Node = null
@@ -1428,6 +1436,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 				target = third_person_gather_animation
 			elif lower.find("fish") >= 0:
 				target = third_person_fish_animation
+			elif lower.find("swim") >= 0:
+				target = _motion("swim")
 			elif lower.find("interact") >= 0:
 				target = third_person_interact_animation
 			elif lower.find("dying") >= 0 or lower.find("dead") >= 0:
@@ -4339,6 +4349,7 @@ func _physics_process_impl(delta: float) -> void:
 		is_in_water = false
 		_water_depth = 0.0
 		_water_sink = 0.0
+		_is_swimming = false
 		if _boat_standing:
 			is_rowing = false
 			var boat_move := _boat_movement_input()
@@ -4521,6 +4532,13 @@ func _physics_process_impl(delta: float) -> void:
 			_jump_animation_timer = 0.0
 			_jump_apex = false
 			_land_after_fall()
+	elif _is_swimming:
+		# Flotacion: la capsula busca quedar con los pies ~1.4 m bajo la lamina;
+		# en agua mas somera el lecho la sostiene y sigue el crawl a ras de fondo.
+		var surface_y := _swim_surface_y()
+		var dy := (surface_y - SWIM_SUBMERGED) - global_position.y
+		velocity.y = clampf(dy * 4.0, -3.5, 3.5)
+		move_and_slide()
 	elif not is_on_floor():
 		if not _is_falling_from_height:
 			_is_falling_from_height = true
@@ -5887,11 +5905,36 @@ func _sample_wading_depth(delta: float) -> void:
 		_water_query_timer = 0.0
 		_water_depth = _query_river_depth()
 		is_in_water = _water_depth > 0.02
+		_update_swimming_state()
+
+func _update_swimming_state() -> void:
+	if is_puppet:
+		return
+	if _is_swimming:
+		if not is_in_water or _water_depth <= SWIM_EXIT_DEPTH or is_dead \
+				or is_sitting or is_prone or is_sleeping:
+			_is_swimming = false
+	elif is_in_water and _water_depth >= SWIM_ENTER_DEPTH \
+			and not is_dead and not is_sitting and not is_prone and not is_sleeping:
+		_is_swimming = true
+		# Aterrizar en agua cancela la caida: ni daño residual ni animacion de bajada.
+		is_jumping = false
+		_jump_apex = false
+		_is_falling_from_height = false
+		_max_fall_height = 0.0
+
+func _swim_surface_y() -> float:
+	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("get_river_surface_y_at"):
+		return float(scene.call("get_river_surface_y_at", global_position))
+	return global_position.y + _water_depth
 
 func _update_water_sink(delta: float) -> void:
 	var target := -0.8 * _water_depth if is_in_water else 0.0
 	# Unlike the river's flat walk plane, the sea has a physical sloping bed.
 	if is_in_water and Coast.BOUNDS.has_point(Vector2(global_position.x,global_position.z)):
+		target = 0.0
+	if _is_swimming:
 		target = 0.0
 	_water_sink = lerpf(_water_sink, target, minf(1.0, delta * 5.0))
 
@@ -12334,6 +12377,11 @@ func _compute_skeleton_ground_target_y(bob: float = 0.0) -> float:
 			if bn.find("Foot") >= 0 or bn.find("Toe") >= 0:
 				_cached_foot_bones.append(i)
 	var cur_anim: String = third_person_animation_player.current_animation if third_person_animation_player != null else ""
+	var swim_clip := _motion("swim")
+	if not swim_clip.is_empty() and cur_anim == swim_clip:
+		# Nadando, el "suelo" es la lamina: el cuerpo horizontal queda con la
+		# cadera algo sumergida y hombros/cabeza rompiendo la superficie.
+		return _swim_surface_y() - SWIM_BODY_DRAFT - global_position.y
 	if cur_anim != _prev_anim_name or _bone_update_pending:
 		_restore_aim_pitch_pose(skel)
 		skel.force_update_all_bone_transforms()
@@ -12469,6 +12517,14 @@ func _update_third_person_animation(moving: bool, delta: float) -> void:
 			third_person_action_animation = ""
 			third_person_action_start_offset = 0.0
 			_is_firing = false
+		if _is_swimming:
+			var swim_clip := _motion("swim")
+			if not swim_clip.is_empty():
+				if third_person_animation_player.current_animation != swim_clip or not third_person_animation_player.is_playing():
+					third_person_animation_player.play(swim_clip, 0.18)
+				third_person_animation_player.speed_scale = 1.0 if moving else 0.75
+				_turn_input = lerp(_turn_input, 0.0, delta * 7.0)
+				return
 		if not cosmetic_motion.is_empty():
 			if third_person_animation_player.current_animation != cosmetic_motion:
 				third_person_animation_player.play(cosmetic_motion, 0.06)
@@ -12742,7 +12798,7 @@ func _tick_cosmetic_rifle_motion(moving: bool, delta: float, climbing := false) 
 			var current := third_person_animation_player.current_animation
 			remote_action = remote_action or _is_rifle_reload_clip(current) or _is_rifle_fire_clip(current)
 	if not held_rifle or moving or climbing or is_jumping or _is_falling_from_height \
-			or is_sleeping or _is_aiming or third_person_action_timer > 0.0 or remote_action:
+			or is_sleeping or _is_aiming or third_person_action_timer > 0.0 or remote_action or _is_swimming:
 		_cosmetic_rifle_time = 0.0
 	elif not previous.is_empty() and previous != posture:
 		var transition := _motion(previous + "_to_" + posture)
@@ -12841,7 +12897,13 @@ func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
 	if main == null or is_dead or is_sleeping:
 		return null
-	for boat in [main.get("lake_rowboat"), main.get("east_rowboat")]:
+	var boats := [main.get("lake_rowboat")]
+	var east = main.get("east_boats")
+	if east is Dictionary:
+		boats.append_array(east.values())
+	elif is_instance_valid(main.get("east_rowboat")):
+		boats.append(main.get("east_rowboat"))
+	for boat in boats:
 		if is_instance_valid(boat) and boat.can_board_from(global_position):
 			return boat
 	return null
@@ -13019,6 +13081,7 @@ func end_rowing(pos: Vector3) -> void:
 	is_in_water = false
 	_water_depth = 0.0
 	_water_sink = 0.0
+	_is_swimming = false
 	_is_falling_from_height = false
 	_fall_height = 0.0
 	_max_fall_height = 0.0

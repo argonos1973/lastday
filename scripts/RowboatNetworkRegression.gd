@@ -75,7 +75,7 @@ func run() -> void:
 		var saw_occupant := false
 		var moved := false
 		var independent := false
-		for i in range(120):
+		for i in range(400):
 			await create_timer(0.1).timeout
 			saw_occupant = saw_occupant or boat.occupant != 0
 			moved = moved or boat.position.distance_to(initial) > 2.0
@@ -143,6 +143,10 @@ func run() -> void:
 			net.request_rowboat.rpc_id(1, "exit")
 			await create_timer(0.3).timeout
 			check(boat.occupant == id, "ENet host rejects deep-water exit")
+			if dual:
+				# Keep the lake seat through the observer's independent
+				# rowing window so the server samples both boats occupied.
+				await create_timer(5.0).timeout
 	world._scene_quitting = true
 	net.close_connection()
 	world.queue_free()

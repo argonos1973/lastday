@@ -107,8 +107,9 @@ if __name__ == "__main__":
     pack("station","station",{"StationShell-col","StationFacing","InteriorStation"})
     pack("station","station_physics",{"StationShell-col","InteriorSolid-colonly",
                                      "StairRamp_0-colonly","StairRamp_1-colonly"},True)
-    for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails"}),
-                        ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"})]:
+    for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails","Deposito-col"}),
+                        ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"}),
+                        ("north_island",{"Isla Norte-col","Isla NorteDetails"})]:
         pack("littoral",name,nodes)
         pack("littoral",name+"_physics",{"MuelleEsteBase-colonly"} if name=="pier" else
              {n for n in nodes if n.endswith("-col")},True)

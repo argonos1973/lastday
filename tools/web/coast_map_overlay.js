@@ -32,35 +32,60 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   const f = window.COAST_MAP_FEATURES;
   if (!f) return;
   const detail = halfSpan <= 620;
-  const [sx0, sz0] = toScreen(f.sea[0], f.sea[1]);
-  const [sx1, sz1] = toScreen(f.sea[2], f.sea[3]);
+  const seaTop = f.sea[1], seaBottom = f.sea[3], seaEast = f.sea[2];
+  const shore = f.shore && f.shore.length > 1
+    ? f.shore
+    : [[f.shore_x, seaTop], [f.shore_x, seaBottom]];
+  // Sea polygon: the wavy waterline on the west, the map edge on the east.
+  ctx.beginPath();
+  shore.forEach((p, i) => {
+    const [sx, sz] = toScreen(Math.max(p[0], f.sea[0]), p[1]);
+    if (i === 0) ctx.moveTo(sx, sz);
+    else ctx.lineTo(sx, sz);
+  });
+  const [eastS, eastB] = toScreen(seaEast, seaBottom);
+  const [, eastT] = toScreen(seaEast, seaTop);
+  ctx.lineTo(eastS, eastB);
+  ctx.lineTo(eastS, eastT);
+  ctx.closePath();
   ctx.fillStyle = "rgba(21,82,104,0.34)";
-  ctx.fillRect(sx0, sz0, sx1 - sx0, sz1 - sz0);
+  ctx.fill();
 
   ctx.strokeStyle = "rgba(83,179,204,0.16)";
   ctx.lineWidth = 1;
-  for (const waveZ of [430, 625, 815]) {
+  for (const waveZ of [430, 625, 815, -350, -60]) {
     ctx.beginPath();
-    for (let x = f.sea[0]; x <= f.sea[2]; x += 25) {
+    for (let x = f.sea[0] + 20; x <= seaEast; x += 25) {
       const z = waveZ + Math.sin(x / 47 + waveZ) * 8;
       const [wx, wz] = toScreen(x, z);
-      if (x === f.sea[0]) ctx.moveTo(wx, wz);
+      if (x === f.sea[0] + 20) ctx.moveTo(wx, wz);
       else ctx.lineTo(wx, wz);
     }
     ctx.stroke();
   }
 
-  const [bx0, bz0] = toScreen(f.beach[0], f.beach[1]);
-  const [bx1, bz1] = toScreen(f.beach[2], f.beach[3]);
+  // Beach band: ~11 m of sand on the dry side of the same waterline.
+  ctx.beginPath();
+  shore.forEach((p, i) => {
+    const [sx, sz] = toScreen(p[0] - 11, p[1]);
+    if (i === 0) ctx.moveTo(sx, sz);
+    else ctx.lineTo(sx, sz);
+  });
+  for (let i = shore.length - 1; i >= 0; i--) {
+    const [sx, sz] = toScreen(shore[i][0], shore[i][1]);
+    ctx.lineTo(sx, sz);
+  }
+  ctx.closePath();
   ctx.fillStyle = "rgba(184,151,83,0.25)";
-  ctx.fillRect(bx0, bz0, bx1 - bx0, bz1 - bz0);
-  const [shoreX, shoreZ0] = toScreen(f.shore_x, f.sea[1]);
-  const [, shoreZ1] = toScreen(f.shore_x, f.sea[3]);
+  ctx.fill();
   ctx.strokeStyle = "rgba(216,188,116,0.55)";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(shoreX, shoreZ0);
-  ctx.lineTo(shoreX, shoreZ1);
+  shore.forEach((p, i) => {
+    const [sx, sz] = toScreen(p[0], p[1]);
+    if (i === 0) ctx.moveTo(sx, sz);
+    else ctx.lineTo(sx, sz);
+  });
   ctx.stroke();
 
   for (const island of f.islands) {
@@ -103,7 +128,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   ctx.lineCap = "butt";
 
   for (const island of f.islands) {
-    const xOffset = island.id === "cay" ? (detail ? 20 : 100) : 30;
+    const xOffset = island.id === "cay" ? (detail ? 20 : 100) : (island.id === "north" ? 24 : 30);
     const yOffset = island.id === "cay" ? 19 : -13;
     _coastLabel(ctx, toScreen, _coastText(island), island.label[0] + xOffset, island.label[1], "#c9ead5", yOffset);
   }

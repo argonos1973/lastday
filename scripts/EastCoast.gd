@@ -9,7 +9,12 @@ const PIER := Vector3(509,0,690)
 const LANDSCAPE_OFFSET := Vector3(510,0,684)
 const CAY := Vector3(800,0,690)
 const SALT_ISLAND := Vector3(940,0,529)
+const NORTH_ISLAND := Vector3(760,0,-301)
+const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND]
 const MOORING := Vector3(516,.065,693.0)
+# Floating rowboats moored just past the waterline, at profile u≈505
+# (pos.x = 505 + shore_shift(z)) so the bow stays wet and the stern shoreward.
+const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0}
 const BOUNDS := Rect2(500,-500,550,1400)
 const FLOOR_HEIGHT := 3.8
 const STATION_GROUND := .15
@@ -21,6 +26,14 @@ const BED_LAYER := 1 << 20
 const SAMPLE := preload("res://scripts/Shotgun.gd").NAME
 const SHELLS := "Cartuchos de corredera"
 const SHELL_TYPE := "ammo_shell"
+
+# The shoreline is no longer a straight line at x≈501: a sum of sines shifts
+# the whole profile east/west with z (single source: CoastLandscape).
+static func shore_shift(z: float) -> float:
+	return Landscape.shore_shift(z)
+
+static func shore_x(z: float) -> float:
+	return 501.3 + shore_shift(z)
 
 static func item_model(item_name: String) -> String:
 	match item_name:
@@ -53,9 +66,12 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 		if suffix.is_empty():
 			for m in part.find_children("*","MeshInstance3D",true,false):
 				m.visibility_range_end = 45 if str(m.name).begins_with("Interior") else distance
-				if name_ in ["cay","salt_island"] and not str(m.name).ends_with("Details"):
+				var terrain_names := {"cay":"Cayo de Pinos","salt_island":"Bajo de Sal","north_island":"Isla Norte"}
+				# Only the island heightfield takes the ground shader; rock
+				# outcrops take rock and authored structures keep materials.
+				if terrain_names.has(name_) and str(m.name) == terrain_names[name_]:
 					m.material_override=Landscape.ground_material()
-				elif name_ in ["cay","salt_island"]:
+				elif str(m.name).ends_with("Details"):
 					m.material_override=Landscape.rock_material()
 				elif name_=="mainland":
 					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.ground_material()
@@ -67,6 +83,7 @@ static func create(world, server: bool) -> void:
 	install_part(world,"pier",PIER-Vector3(28,.15,13),server,160)
 	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
+	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)
 	Military.create(world,server)
 	var door := Door.new()
 	door.name = "litoral_07_door"
@@ -115,14 +132,36 @@ static func create(world, server: bool) -> void:
 			[Vector3(centre.x,-6.4,BOUNDS.position.y),Vector3(BOUNDS.size.x,12,.4)],
 			[Vector3(centre.x,-6.4,BOUNDS.end.y),Vector3(BOUNDS.size.x,12,.4)]]:
 		world._create_invisible_collision_box("SeaLimit",wall[0],wall[1])
+	var boats: Dictionary = {}
 	var boat = load("res://scripts/EastBoat.gd").new()
 	boat.name = "EastLaunch"
 	boat.boat_id = "east"
+	boat.mooring = MOORING
 	boat.position = MOORING
 	boat.rotation.y = PI/2
-	world.east_rowboat = boat
+	boats["east"] = boat
 	world.add_child(boat)
+	# Extra rowboats moored along the beach use the animated lake-oars model
+	# instead of the authored pier launch: players get oar motion, splash and
+	# rowing sound exactly like the lake boat.
+	for id: String in BEACH_BOATS:
+		var zb: float = BEACH_BOATS[id]
+		var row = load("res://scripts/EastBoat.gd").new()
+		row.name = "EastRowboat" + id.trim_prefix("east")
+		row.boat_id = id
+		row.mooring = Vector3(505.0 + shore_shift(zb), MOORING.y, zb)
+		row.position = row.mooring
+		row.rotation.y = PI/2
+		row.rowboat_visual = true
+		boats[id] = row
+		world.add_child(row)
+	world.east_boats = boats
+	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)
+	_create_island_orchards(world)
+	if not server:
+		var sea: Node = load("res://scripts/SeaAmbience.gd").new()
+		world.add_child(sea)
 	for def in [["litoral_07_sample",SAMPLE,"weapon_rifle",3.2,1,Vector3(4.15,.98,-2.45)],
 			["litoral_07_shells",SHELLS,SHELL_TYPE,.07,4,Vector3(3.52,.98,-2.48)]]:
 		world._create_pickup_item({"id":def[0],"name":def[1],"type":def[2],"weight":def[3],"qty":def[4],
@@ -140,16 +179,20 @@ class EastCoastDepth:
 		return maxf(0,WATER_Y-ground_height(pos))
 	static func ground_height(pos: Vector3) -> float:
 		var floor_y:=Landscape.height_at(pos,LANDSCAPE_OFFSET)
-		if pos.x>=488 and pos.x<492:
-			floor_y=maxf(floor_y,lerpf(-.04,.11,(pos.x-488)/4))
-		elif pos.x>=492 and pos.x<=497:
-			floor_y=maxf(floor_y,lerpf(.11,.44,(pos.x-492)/5))
-		elif pos.x>497 and pos.x<=500:
-			floor_y=maxf(floor_y,lerpf(.44,.56,(pos.x-497)/3))
-		elif pos.x>500 and pos.x<504:
-			floor_y=maxf(floor_y,lerpf(.56,-.35,(pos.x-500)/4))
-		elif pos.x>500 and pos.x<526:
-			floor_y=maxf(floor_y,lerpf(-.35,-2,(pos.x-504)/8) if pos.x<512 else lerpf(-2,-6,(pos.x-512)/14))
+		# u is the cross-shore coordinate after the wavy waterline shift.
+		var u:=pos.x-Landscape.shore_shift(pos.z)
+		if u<488:
+			floor_y=maxf(floor_y,0.0)
+		elif u<492:
+			floor_y=maxf(floor_y,lerpf(-.04,.11,(u-488)/4))
+		elif u<=497:
+			floor_y=maxf(floor_y,lerpf(.11,.44,(u-492)/5))
+		elif u<=500:
+			floor_y=maxf(floor_y,lerpf(.44,.56,(u-497)/3))
+		elif u<504:
+			floor_y=maxf(floor_y,lerpf(.56,-.35,(u-500)/4))
+		elif u<526:
+			floor_y=maxf(floor_y,lerpf(-.35,-2,(u-504)/8) if u<512 else lerpf(-2,-6,(u-512)/14))
 		return floor_y
 
 static func append_forest(world, batches: Array, positions: Array) -> void:
@@ -162,11 +205,22 @@ static func append_forest(world, batches: Array, positions: Array) -> void:
 		world._register_tree_in_grid({"pos":t.origin,"id":tree_id,"visual_name":"Tree_%d"%tree_id,
 			"active":false,"multimesh":true,"variant_idx":variant,"mm_transform":t})
 
+# Small orchards on every island: fruit trees double as food sources for
+# bots and players visiting by boat.
+static func _create_island_orchards(world) -> void:
+	var idx := 90
+	for isl: Vector3 in ISLANDS:
+		for off: Vector2 in [Vector2(-30,18),Vector2(24,-22),Vector2(6,34),Vector2(-14,-40),Vector2(38,10)]:
+			var pos := Vector3(isl.x+off.x,0,isl.z+off.y)
+			if world._can_place_ground_vegetation(pos):
+				world._create_fruit_tree(pos,idx)
+				idx += 1
+
 static func _create_saltwater_actions(world) -> void:
 	var points: Array=[]
 	# Keep existing action IDs stable for old saves; append the northern coast.
 	for z in range(355,897,6):
-		points.append(Vector3(503.3,WATER_Y,z))
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
 	for field: Dictionary in Landscape.data().fields:
 		if str(field.name)=="Faro del Oeste":
 			continue
@@ -184,7 +238,7 @@ static func _create_saltwater_actions(world) -> void:
 			if not near:
 				points.append(p)
 	for z in range(-495,355,6):
-		points.append(Vector3(503.3,WATER_Y,z))
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
 	for i in points.size():
 		var action=world._create_world_action("coast_seawater_%d"%i,"drink_seawater","Agua del mar",
 			points[i],Vector3(5,.5,5),Color(0,0,0,0),true,false)

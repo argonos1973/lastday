@@ -11,6 +11,7 @@ SITES = [
     ("Faro del Oeste",-235,4,88,70,19,True),
     ("Cayo de Pinos",290,-6,106,76,15,False),
     ("Bajo de Sal",430,155,62,47,9,False),
+    ("Isla Norte",250,985,95,70,12,False),
 ]
 STEP = 3.0
 FOREST = []
@@ -20,6 +21,8 @@ SITES_MILITARY = [
     {"id":"cay_base","x":290,"z":6,"height":4.2,"half_x":44.0,"half_z":28.0},
     {"id":"salt_camp","x":430,"z":-155,"height":3.2,"half_x":22.0,"half_z":18.0},
 ]
+# Which island flattens its interior for each compound (None = natural terrain).
+SITE_MIL_BY_NAME = {"Cayo de Pinos":0, "Bajo de Sal":1}
 for site in SITES_MILITARY:
     large=site["id"]=="cay_base"
     site["tents"]=[[x,0,z,180 if large and z>0 else 0]
@@ -27,7 +30,14 @@ for site in SITES_MILITARY:
                    for x in ([-27,-5,17] if large else [-10,10])]
 
 
-def height(x,y,rx,ry,h):
+# Must match CoastLandscape.shore_shift: same sines, same pier pinning.
+def shore_shift(z):
+    w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
+    t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
+    return w * t*t*(3-2*t)
+
+
+def height(x,y,rx,ry,h,mil=None):
     a=math.atan2(y/ry,x/rx)
     perimeter=1+.10*math.sin(3*a+.38)+.065*math.cos(5*a-.7)+.025*math.sin(11*a)
     d=perimeter-math.hypot(x/rx,y/ry)
@@ -43,8 +53,8 @@ def height(x,y,rx,ry,h):
     detail=(math.sin(x*.14+math.sin(y*.08))*math.cos(y*.11)*.45+
             math.sin(x*.053-y*.061)*.85)*min(1,interior*5)
     natural=beach+relief+detail
-    if rx in (106,62):
-        site=SITES_MILITARY[0 if rx==106 else 1]
+    if mil is not None:
+        site=SITES_MILITARY[mil]
         outside=max(abs(x)-site["half_x"]-3,abs(y)-site["half_z"]-3,0)
         blend=min(1,outside/14)
         blend=blend*blend*(3-2*blend)
@@ -117,9 +127,10 @@ def ground_material(root,palette):
 def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
     for name,cx,cy,rx,ry,h,cliff in SITES:
         group(name)
+        mil=SITE_MIL_BY_NAME.get(name)
         nx,ny=math.ceil(rx*2.70/STEP)+1,math.ceil(ry*2.70/STEP)+1
         ox,oy=cx-(nx-1)*STEP/2,cy-(ny-1)*STEP/2
-        verts=[(ox+i*STEP,oy+j*STEP,height(ox+i*STEP-cx,oy+j*STEP-cy,rx,ry,h))
+        verts=[(ox+i*STEP,oy+j*STEP,height(ox+i*STEP-cx,oy+j*STEP-cy,rx,ry,h,mil))
                for j in range(ny) for i in range(nx)]
         faces,ids=[],[]
         for j in range(ny-1):
@@ -141,7 +152,7 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
                 z=v.z
                 patch=math.sin(v.x*.11+math.sin(v.y*.08))*.20
                 forest=max(0,min(1,(z-1.1+patch)/1.5))
-                steep=max(abs(height(v.x-cx+1,v.y-cy,rx,ry,h)-z),abs(height(v.x-cx,v.y-cy+1,rx,ry,h)-z))
+                steep=max(abs(height(v.x-cx+1,v.y-cy,rx,ry,h,mil)-z),abs(height(v.x-cx,v.y-cy+1,rx,ry,h,mil)-z))
                 rocky=max(0,min(1,(steep-.26)*2.4))*min(1,max(0,(z-2)/2))
                 wet=max(0,min(1,(.65-z)/.8))
                 colors.data[li].color=(forest,rocky,wet,1)
@@ -153,14 +164,14 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
         trees=[]
         for _ in range(1100):
             x,y=rng.uniform(-rx,rx),rng.uniform(-ry,ry)
-            z=height(x,y,rx,ry,h)
-            if not cliff:
-                site=SITES_MILITARY[0 if rx==106 else 1]
+            z=height(x,y,rx,ry,h,mil)
+            if mil is not None:
+                site=SITES_MILITARY[mil]
                 if abs(x)<site["half_x"]+9 and abs(y)<site["half_z"]+9:
                     continue
             if z<2.4 or (cliff and math.hypot(x,y)<15):
                 continue
-            slope=max(abs(height(x+1,y,rx,ry,h)-z),abs(height(x,y+1,rx,ry,h)-z))
+            slope=max(abs(height(x+1,y,rx,ry,h,mil)-z),abs(height(x,y+1,rx,ry,h,mil)-z))
             if slope>.42 or any((x-t[0])**2+(y-t[1])**2<6.7**2 for t in trees):
                 continue
             trees.append((x,y,z))
@@ -173,13 +184,13 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
             a=i*2.399
             r=rng.uniform(.65,.95)
             x,y=rx*r*math.cos(a),ry*r*math.sin(a)
-            z=height(x,y,rx,ry,h)
+            z=height(x,y,rx,ry,h,mil)
             if z<.28 or z>4:
                 continue
             rod("Roca litoral",(cx+x,cy+y,z-.65),(cx+x+.35,cy+y-.12,z+.45),
                 rng.uniform(.7,1.7),rock,rng.uniform(.35,.8),8)
         if cliff:
-            z=height(0,0,rx,ry,h)
+            z=height(0,0,rx,ry,h,mil)
             for j in range(4):
                 rod("Faro",(cx,cy,z+2*j),(cx,cy,z+2*j+2),1.65-j*.15,
                     cream if j%2==0 else rust,1.5-j*.15,24)

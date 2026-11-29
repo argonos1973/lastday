@@ -3279,9 +3279,23 @@ func _explore_pois() -> Array:
 	_poi_cache.append({"pos": hm_origin + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	_poi_cache.append({"pos": hm_origin + (HighMountainZone.COMMS_TOWER_OFFSET + Vector3(-6.8, 0.0, 3.4)).rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	if is_instance_valid(world.get("east_rowboat")):
+		var EC = preload("res://scripts/EastCoast.gd")
 		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
 			if int(tent.index)<2:
 				_poi_cache.append({"pos":tent.pos,"kind":"military"})
+		# Berm walk every ~110 m: exploring the beach is a real destination.
+		for z in range(-430,871,108):
+			var p := Vector3(494.0+EC.shore_shift(z),0,z)
+			p.y = _ground_y(p.x,p.z)
+			if not _is_pos_blocked(p):
+				_poi_cache.append({"pos":p,"kind":"wild"})
+		# The depot's open front reads as a lootable shelter.
+		var dep: Dictionary = preload("res://scripts/CoastMilitary.gd").DEPOT
+		_poi_cache.append({"pos":Vector3(dep.pos),"kind":"house"})
+		for isl: Vector3 in EC.ISLANDS:
+			var p := Vector3(isl.x,0,isl.z)
+			p.y = _ground_y(p.x,p.z)
+			_poi_cache.append({"pos":p,"kind":"wild"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
 	var wtc = world.get("_watchtower_climb")
@@ -5283,7 +5297,10 @@ func _bot_has_own_base(b: Dictionary) -> bool:
 # equipo, directivas tacticas de la IA, reencuentro social pendiente o la
 # necesidad de equipo basico (sin arma ni filo encima ni en el alijo).
 func _exploration_region(pos: Vector3) -> String:
-	return "%d:%d" % [clampi(int(floor((pos.x+480.0)/320.0)),0,2), clampi(int(floor((pos.z+500.0)/280.0)),0,4)]
+	# The coast band (x>460) and the islands (x>600) are their own regions so
+	# they count as new territory instead of folding into the SE cell.
+	var rx := 4 if pos.x > 600.0 else (3 if pos.x > 460.0 else clampi(int(floor((pos.x+480.0)/320.0)),0,2))
+	return "%d:%d" % [rx, clampi(int(floor((pos.z+500.0)/280.0)),0,4)]
 
 func _bot_can_expedition(b: Dictionary) -> bool:
 	if _world_day_phase() not in ["dawn", "day"] or _bot_is_freezing(b):
@@ -14909,6 +14926,14 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if wading > 0.0:
 		anim_name = "walk"
 		eff_speed = minf(speed, GameConst.CHARACTER_WALK_SPEED) * GameConst.wading_speed_factor(wading)
+	# A la cintura el bot nada como el jugador: animacion de crawl y el cuerpo
+	# sube a la lamina en vez de caminar por el fondo.
+	var boating := b.has("_boat_journey") or bool(b.get("sitting", false))
+	var swim_now := bool(b.get("_swim", false))
+	swim_now = wading > 0.55 and not boating if swim_now else wading >= 0.8 and not boating
+	b["_swim"] = swim_now
+	if swim_now:
+		anim_name = "swim"
 	# Sobrepeso: frena igual que al jugador humano (walk * (1 - carry * 0.2))
 	var carry_ratio := _bot_carry_ratio(b)
 	if carry_ratio > 0.0:
@@ -14998,6 +15023,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		new_pos.y = cur.y
 	else:
 		new_pos.y = gy
+		if swim_now and world != null and world.has_method("get_river_surface_y_at"):
+			new_pos.y = maxf(gy, float(world.get_river_surface_y_at(new_pos)) - 1.42)
 	proxy.global_position = new_pos
 	proxy.set_meta("saved_pos", new_pos)
 	b["pos"] = new_pos

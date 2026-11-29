@@ -11,12 +11,19 @@ static func island_at(pos: Vector3) -> int:
 		return 0
 	if Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)<Coast.WATER_Y-.05:
 		return 0
-	return 1 if Vector2(pos.x-Coast.CAY.x,pos.z-Coast.CAY.z).length_squared() \
-		< Vector2(pos.x-Coast.SALT_ISLAND.x,pos.z-Coast.SALT_ISLAND.z).length_squared() else 2
+	var best := -1
+	var best_dist := INF
+	for i in Coast.ISLANDS.size():
+		var c: Vector3 = Coast.ISLANDS[i]
+		var d := Vector2(pos.x-c.x,pos.z-c.z).length_squared()
+		if d < best_dist:
+			best_dist = d
+			best = i+1
+	return best
 
 func prepare(world) -> void:
 	_build_sea()
-	for island in [0,1,2]:
+	for island in range(Coast.ISLANDS.size()+1):
 		island_nav(world,island)
 
 class IslandNav extends NavPathfinding:
@@ -43,9 +50,13 @@ func island_nav(world, island: int) -> NavPathfinding:
 	if _islands.has(island):
 		return _islands[island]
 	var nav:=IslandNav.new()
-	nav.origin=Coast.CAY if island==1 else Coast.SALT_ISLAND
-	nav._grid_size=144 if island==1 else 100
-	nav._grid_size_z=100 if island==1 else 80
+	# Island id 1..N maps to Coast.ISLANDS[id-1]; grid size follows land size.
+	const GRIDS := {1:Vector2i(144,100),2:Vector2i(100,80),3:Vector2i(130,110)}
+	if island>=1 and island<=Coast.ISLANDS.size():
+		nav.origin=Coast.ISLANDS[island-1]
+		var g: Vector2i=GRIDS.get(island,Vector2i(120,100))
+		nav._grid_size=g.x
+		nav._grid_size_z=g.y
 	if island==0:
 		nav.origin=Vector3(480,0,Coast.BOUNDS.get_center().y)
 		nav._grid_size=80

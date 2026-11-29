@@ -8,6 +8,8 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+import coast_islands as islands
+
 
 FH = 3.8  # floor-to-floor height (ground 0.0, floor 2 at 3.8, roof at 7.6)
 HX = 7.0  # half-width (14 m wide: x in [-7, +7])
@@ -776,22 +778,23 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
     for j in range(nz):
         gz = -500.0 + 1400.0 * j / (nz - 1)  # Godot Z
         y_bl = -gz
+        shift = islands.shore_shift(gz)
         for i, (xl, h) in enumerate(zip(xs, hs)):
-            # Subtle natural dune undulation on the dry upper berm only, keeping shoreline & depth exact
-            verts.append((xl, y_bl, h))
+            # The waterline meanders: each column follows the shared sines so
+            # the berm, foreshore and shelf all stay on the shifted profile.
+            verts.append((xl + shift, y_bl, h))
     faces = []
     for j in range(nz - 1):
         for i in range(nx - 1):
             a = j * nx + i
-            faces.append((a, a + 1, a + nx + 1, a + nx))
+            # Winding reversed like MarCostero: upward normals or the berm is
+            # invisible to rays and backface-culled in renders.
+            faces.append((a, a + nx, a + nx + 1, a + 1))
     me = bpy.data.meshes.new("PlayaContinental")
+    # Uniform upward winding already; recalc_face_normals would flip the
+    # whole open sheet to match Blender's "outside" heuristic.
     me.from_pydata(verts, [], faces)
     me.update()
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(me)
-    bm.free()
     me.materials.append(terrain_mat)
     uv = me.uv_layers.new(name="UVMap")
     colors = me.color_attributes.new(name="CoastBlend", type="FLOAT_COLOR", domain="CORNER")
@@ -817,7 +820,7 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
         gz = -475.0 + k * 41.0 + rng.uniform(-9.0, 9.0)
         if any(abs(gz - keep_clear) < 22.0 for keep_clear in [690.0, -190.0, -395.0, -195.0, 15.0, 215.0, 412.0, 562.0, 782.0, 852.0]):
             continue
-        xl = rng.uniform(-6.2, -1.2)
+        xl = rng.uniform(-6.2, -1.2) + islands.shore_shift(gz)
         yb = -gz
         r = rng.uniform(0.65, 1.45)
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=r, location=(xl, yb, 0.28))

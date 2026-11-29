@@ -4,6 +4,14 @@ extends RefCounted
 
 const DATA = preload("res://assets/models/environment/east_coast/islands.tres")
 const WATER_Y := .265
+
+# The mainland waterline is irregular: a sum of sines shifts the whole
+# cross-shore profile east/west with z. The identical formula is baked into
+# the Blender shore mesh and into the map overlay, so it must stay in sync.
+static func shore_shift(z: float) -> float:
+	var w := 5.2*sin(z*0.011+1.3) + 3.1*sin(z*0.024+4.2) + 1.8*sin(z*0.047+0.6)
+	# The pier and its berth keep the historic waterline.
+	return w * smoothstep(18.0, 55.0, absf(z-690.0))
 const Fish = preload("res://scripts/FishController.gd")
 const Water = preload("res://scripts/RiverWater.gd")
 static var _data: Dictionary = {}

@@ -12,6 +12,10 @@ static func sites() -> Array:
 		result.append(s)
 	return result
 
+# Supply depot inside the big cay's base yard (walls are an authored Blender
+# mesh in the island GLB): two shelf rows of food and drink plus tools.
+const DEPOT := {"pos": Vector3(786,4.2,700), "yaw": 0.0}
+
 static func tents() -> Array:
 	var result: Array=[]
 	for site: Dictionary in sites():
@@ -62,6 +66,9 @@ static func create(world, server: bool) -> void:
 		world.wildlife_blockers[idx]["tent_open"]=true
 		# Existing footsteps/roof queries use the same named groups as city tents.
 		world.HOUSE_FOOTPRINTS.append({"origin":tent.pos,"w":9.0,"d":12.0})
+	# The depot shed has an open front, so it registers like the open tents.
+	var di: int=world._register_wildlife_blocker(DEPOT.pos,4.6)
+	world.wildlife_blockers[di]["tent_open"]=true
 
 static func _visual(world, file: String, name_: String, pos: Vector3, scale: Vector3, yaw: float, distance: float) -> void:
 	if world._try_instance_external_scene([PROPS+file],name_,pos,scale,Vector3(0,yaw,0),false,0):
@@ -127,7 +134,7 @@ static func _helipad(world, pos: Vector3) -> void:
 	for mesh in mark.find_children("*","MeshInstance3D",true,false):
 		mesh.visibility_range_end=160
 
-static func spawn_loot(world, templates: Dictionary, beach_pool: Array) -> void:
+static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_pool: Array = [], tools: Dictionary = {}) -> void:
 	for tent: Dictionary in tents():
 		var weapons: Array=["m4","m4_mag","m4_mag","vest","food","backpack"] if int(tent.index)%2==0 \
 			else ["rifle","mag","helmet","pants","food","jacket"]
@@ -137,12 +144,31 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array) -> void:
 			var local:=Vector3(-2.8+(i%3)*2.5,0,-3.5+floorf(float(i)/3)*6.0)
 			_put(world,"coast_"+str(tent.id)+"_loot_%d"%i,templates[weapons[i]],
 				tent.pos+local.rotated(Vector3.UP,deg_to_rad(tent.yaw)))
+	# Depot shelves: alternating canned food and full water bottles.
+	for i in depot_pool.size():
+		var local:=Vector3(-2.4+float(i%5)*1.2,0,-1.4+floorf(float(i)/5)*2.4)
+		_put(world,"coast_depot_loot_%d"%i,depot_pool[i],
+			DEPOT.pos+local.rotated(Vector3.UP,deg_to_rad(float(DEPOT.yaw))))
+	# Knives and axes across the camps, the depot and the northern island.
+	var tool_spots: Array=[]
+	if not tools.is_empty():
+		for spec in [["knife",Vector3(784.6,4.2,697.8)],["axe",Vector3(787.4,4.2,702.6)],
+				["knife",Vector3(769,0,662)],["axe",Vector3(807,4.2,696)],
+				["knife",Vector3(936,0,524)],["axe",Vector3(944,0,535)],
+				["knife",Vector3(756,0,-292)],["axe",Vector3(765,0,-310)]]:
+			var p: Vector3=spec[1]
+			if p.y<3.0:
+				p.y=Landscape.height_at(p,OFFSET)
+			tool_spots.append({"pos":p,"template":tools[str(spec[0])]})
+	for i in tool_spots.size():
+		var s: Dictionary=tool_spots[i]
+		_put(world,"coast_tool_%d"%i,s.template,s.pos)
 	# Stable source pool ordering and isolated RNG: existing inland loot is not rerolled.
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=0xC0A57B34
 	var positions: Array=[]
 	for z in range(385,870,30):
-		positions.append(Vector3(497,0,z))
+		positions.append(Vector3(497+Landscape.shore_shift(z),0,z))
 	for field: Dictionary in Landscape.data().fields:
 		if field.name=="Faro del Oeste":
 			continue
@@ -160,10 +186,10 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array) -> void:
 				positions.append(p)
 	# Append northern loot so the original beach/island IDs remain stable.
 	for z in range(-475,355,30):
-		positions.append(Vector3(497,0,z))
+		positions.append(Vector3(497+Landscape.shore_shift(z),0,z))
 	for i in positions.size():
 		var p: Vector3=positions[i]
-		p.y=world._get_ground_height(p) if p.x<500 else Landscape.height_at(p,OFFSET)
+		p.y=world._get_ground_height(p)
 		_put(world,"coast_beach_loot_%d"%i,beach_pool[rng.randi_range(0,beach_pool.size()-1)],p)
 
 static func _put(world, id: String, template: Dictionary, pos: Vector3) -> void:

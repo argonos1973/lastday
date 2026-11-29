@@ -56,6 +56,8 @@ var pending_player_name := ""
 var players: Dictionary = {}
 var rowboat_state: Dictionary = {}
 var east_boat_state: Dictionary = {}
+# Latest snapshot per sea boat: "east" is the pier launch, "eastN" beach rowboats.
+var east_boat_states: Dictionary = {}
 var east_boat_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
 var _chat_group_seq := 0
@@ -585,6 +587,7 @@ func close_connection() -> void:
 	players.clear()
 	rowboat_state.clear()
 	east_boat_state.clear()
+	east_boat_states.clear()
 	east_boat_peers.clear()
 	chat_groups.clear()
 	_chat_group_seq = 0
@@ -1644,21 +1647,31 @@ func request_rowboat(action: String) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
-	# Legacy peers never announce east support: do not deliver a second
-	# vessel's transform to a client which would apply it to the lake boat.
+	# Legacy peers never announce east support: do not deliver extra
+	# vessels' transforms to a client which would apply them to the lake boat.
 	if action == "east:hello":
 		if east_boat_peers.has(sender):
 			return
 		east_boat_peers[sender] = true
-		if is_instance_valid(scene.get("east_rowboat")):
+		var announced: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		for b in announced.values():
+			if is_instance_valid(b):
+				b.send_snapshot(sender)
+		if announced.is_empty() and is_instance_valid(scene.get("east_rowboat")):
 			scene.east_rowboat.send_snapshot(sender)
 		return
-	var east := action.begins_with("east:")
-	if east and not east_boat_peers.has(sender):
+	var key := action.get_slice(":", 0)
+	if key.begins_with("east"):
+		if not east_boat_peers.has(sender):
+			return
+		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		var vessel = boats.get(key, scene.get("east_rowboat") if key == "east" else null)
+		if is_instance_valid(vessel):
+			vessel.request_action(sender, action.trim_prefix(key + ":"))
 		return
-	var boat = scene.get("east_rowboat" if east else "lake_rowboat")
+	var boat = scene.get("lake_rowboat")
 	if is_instance_valid(boat):
-		boat.request_action(sender, action.trim_prefix("east:") if east else action)
+		boat.request_action(sender, action)
 
 @rpc("any_peer", "unreliable_ordered")
 func rowboat_input(axis: Vector2) -> void:
@@ -1676,15 +1689,18 @@ func sync_rowboat(state: Dictionary) -> void:
 	if is_host:
 		return
 	var boat_id := str(state.get("boat_id", "lake"))
-	if boat_id == "east":
-		east_boat_state = state
+	if boat_id.begins_with("east"):
+		east_boat_states[boat_id] = state
+		if boat_id == "east":
+			east_boat_state = state
 	elif boat_id == "lake":
 		rowboat_state = state
 	else:
 		return
 	var scene := get_tree().current_scene
 	if scene != null:
-		var boat = scene.get("east_rowboat" if boat_id == "east" else "lake_rowboat")
+		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		var boat = boats.get(boat_id, scene.get("east_rowboat") if boat_id == "east" else scene.get("lake_rowboat"))
 		if is_instance_valid(boat):
 			boat.apply_network_state(state)
 

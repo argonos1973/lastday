@@ -212,15 +212,29 @@ static func collect_player_data(player: Node) -> Dictionary:
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
 	if is_instance_valid(main.get("lake_rowboat")):
 		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
-	if is_instance_valid(main.get("east_rowboat")):
-		main.east_rowboat.restore_state(world.get("east_rowboat", {}), actor if aboard == "east" else null)
+	var saved_boats: Dictionary = world.get("east_boats", {})
+	var live_boats = main.get("east_boats")
+	if live_boats is Dictionary:
+		for id in live_boats:
+			var boat = live_boats[id]
+			if is_instance_valid(boat):
+				var state: Dictionary = world.get("east_rowboat", {}) if id == "east" else saved_boats.get(id, {})
+				boat.restore_state(state, actor if aboard == id else null)
 
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
-	if is_instance_valid(main.get("east_rowboat")):
-		data["east_rowboat"] = main.east_rowboat.save_state()
+	var boat_states := {}
+	var live_boats = main.get("east_boats")
+	if live_boats is Dictionary:
+		for id in live_boats:
+			var boat = live_boats[id]
+			if is_instance_valid(boat):
+				boat_states[id] = boat.save_state()
+				if id == "east":
+					data["east_rowboat"] = boat_states[id]
+	data["east_boats"] = boat_states
 	# Depleted action IDs (trees chopped, mushrooms eaten, etc.)
 	data["depleted_action_ids"] = main.get("_depleted_action_ids").duplicate()
 	# Dropped items in the world

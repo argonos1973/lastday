@@ -2,6 +2,11 @@ extends "res://scripts/Rowboat.gd"
 
 const Coast = preload("res://scripts/EastCoast.gd")
 
+# Per-boat waterline home: the pier launch uses the authored launch mesh and
+# the historic berth; beach boats are rowboats moored in the shallows.
+var mooring := Coast.MOORING
+var rowboat_visual := false
+
 func _ready() -> void:
 	super()
 	if visual:
@@ -9,7 +14,7 @@ func _ready() -> void:
 			m.visibility_range_end = 145
 
 func _visual_model() -> PackedScene:
-	return load(Coast.DIR+"launch.glb")
+	return MODEL if rowboat_visual else load(Coast.DIR+"launch.glb")
 
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 	if not Coast.BOUNDS.grow(-3).has_point(Vector2(pos.x,pos.z)):
@@ -24,7 +29,7 @@ func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 	return true
 
 func clamp_to_lake(pos: Vector3) -> Vector3:
-	return Vector3(pos.x,Coast.MOORING.y,pos.z) if contains_hull(pos) else Coast.MOORING
+	return Vector3(pos.x,mooring.y,pos.z) if contains_hull(pos) else mooring
 
 func find_exit_at(at: Vector3) -> Dictionary:
 	if at.x>Coast.PIER.x+15 and world.get_sea_depth_at(at)>1.8:

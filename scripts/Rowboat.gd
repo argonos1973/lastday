@@ -83,8 +83,7 @@ func _ready() -> void:
 			animation_player = players[0]
 			animation_player.play("Animation")
 			animation_player.pause()
-		if boat_id == "lake":
-			_create_water_fx()
+		_create_water_fx()
 		# Neither hull nor wake belongs in the lake's cached reflection.
 		for part in find_children("*", "GeometryInstance3D", true, false):
 			part.layers = 1 << 17
@@ -93,17 +92,18 @@ func _ready() -> void:
 	_network_position = position
 	_network_yaw = rotation.y
 	if _networked() and not _authority():
-		var state: Dictionary = world.net.rowboat_state if boat_id == "lake" else world.net.east_boat_state
+		var state: Dictionary = world.net.rowboat_state if boat_id == "lake" \
+			else world.net.east_boat_states.get(boat_id, {})
 		if not state.is_empty():
 			apply_network_state(state)
-		if boat_id == "east":
+		if boat_id != "lake":
 			world.net.request_rowboat.rpc_id(1, "east:hello")
 
 func _visual_model() -> PackedScene:
 	return MODEL
 
 func _remote_action(action: String) -> void:
-	world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else "east:" + action)
+	world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else boat_id + ":" + action)
 
 func _networked() -> bool:
 	return world != null and world.get("net") != null and world.net.is_connected
@@ -305,7 +305,7 @@ func simulate(delta: float) -> void:
 	if steer.x != 0.0:
 		var old_yaw := rotation.y
 		rotation.y -= steer.x * delta * 0.7
-		if boat_id == "east" and not contains_hull(global_position):
+		if boat_id != "lake" and not contains_hull(global_position):
 			rotation.y = old_yaw
 	var proposed := global_position + global_basis.z * speed * delta
 	if speed != 0:
@@ -810,7 +810,7 @@ func _send_state() -> void:
 	for id in world.net.players:
 		if world.net.players[id].get("is_ai_bot",false):
 			continue
-		if boat_id == "east" and not world.net.east_boat_peers.has(id):
+		if boat_id != "lake" and not world.net.east_boat_peers.has(id):
 			continue
 		if id != local_peer() and not world.net.players[id].get("offline", false) and world.net.peer_alive(id):
 			world.net.sync_rowboat.rpc_id(id, state)

@@ -190,6 +190,40 @@ harbor.build_harbor_pier(ROOT, current, -28, 15, east=False)
 islands.build(mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal)
 islands.save_specs(ASSETS/"islands.json")
 
+# Supply depot shed inside the big cay's base yard. Open south front so bots
+# and players walk straight in; walls/shelves stay a single "Deposito-col"
+# node exported inside the island GLB. World origin (786, 4.2, 700) matches
+# CoastMilitary.DEPOT -> Blender (276, -16, 4.2).
+current = groups["Cayo de Pinos"]
+dx, dy, dz = 276.0, -16.0, 4.2
+_depot = []
+def depot_piece(o):
+    _depot.append(o)
+    return o
+depot_piece(box("DepotBack",(dx,dy-2.55,dz+1.5),(7.4,.18,3.0),wood))
+for s in (-1,1):
+    depot_piece(box("DepotSide",(dx+3.6*s,dy,dz+1.5),(.18,5.1,3.0),wood))
+    depot_piece(box("DepotFront",(dx+2.95*s,dy+2.55,dz+1.5),(1.5,.18,3.0),wood))
+depot_piece(box("DepotRoof",(dx,dy,dz+3.09),(7.9,5.8,.16),teal))
+depot_piece(box("DepotLip",(dx,dy+2.7,dz+2.75),(7.9,.12,.5),rust))
+for s in (-1,1):
+    depot_piece(rod("DepotPost",(dx+3.7*s,dy+2.7,dz),(dx+3.7*s,dy+2.7,dz+3.08),.07,dark,n=8))
+for shelf,(sx,sy) in enumerate([(dx-1.6,dy-1.9),(dx+2.0,dy-1.9)]):
+    for lvl in range(3):
+        depot_piece(box("DepotShelf",(sx,sy,dz+.48+lvl*.62),(3.0,.55,.06),dark))
+    for px in (-1.45,1.45):
+        for py in (-.24,.24):
+            depot_piece(rod("DepotUpright",(sx+px,sy+py,dz),(sx+px,sy+py,dz+1.72),.035,dark,n=6))
+for c,p in enumerate([(dx-2.8,dy+.9),(dx+2.6,dy+1.3)]):
+    depot_piece(rod("DepotCrate",(p[0],p[1],dz),(p[0],p[1],dz+.62),.5,wood,.44,10))
+bpy.ops.object.select_all(action="DESELECT")
+for o in _depot:
+    o.select_set(True)
+bpy.context.view_layer.objects.active = _depot[0]
+bpy.ops.object.join()
+bpy.context.object.name = "Deposito-col"
+bpy.context.object["batched"] = True
+
 group("11  Costa principal")
 harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
 harbor.build_seabed_and_water(current, palette["Arena de playa"], palette[sea])
@@ -213,16 +247,23 @@ def _world_sea_depth(gx, gz):
             else:
                 h = hs[i0] * (1 - tz) + hs[i0 + nx] * (tz - tx) + hs[i0 + nx + 1] * tx
             floor_y = max(floor_y, h)
-    if 488.0 <= gx <= 500.0:
-        if gx >= 492.0:
-            floor_y = max(floor_y, 0.11 + (0.56 - 0.11) * (gx - 492.0) / 8.0)
-    elif 500.0 < gx < 526.0:
-        if gx < 504.0:
-            floor_y = max(floor_y, 0.56 + (-0.35 - 0.56) * (gx - 500.0) / 4.0)
-        elif gx < 512.0:
-            floor_y = max(floor_y, -0.35 + (-2.0 + 0.35) * (gx - 504.0) / 8.0)
+    # The berm/foreshore profile runs along the shifted, wavy waterline.
+    u = gx - islands.shore_shift(gz)
+    if u < 488.0:
+        floor_y = max(floor_y, 0.0)
+    elif u < 492.0:
+        floor_y = max(floor_y, -0.04 + (0.11 + 0.04) * (u - 488.0) / 4.0)
+    elif u <= 497.0:
+        floor_y = max(floor_y, 0.11 + (0.44 - 0.11) * (u - 492.0) / 5.0)
+    elif u <= 500.0:
+        floor_y = max(floor_y, 0.44 + (0.56 - 0.44) * (u - 497.0) / 3.0)
+    elif u < 504.0:
+        floor_y = max(floor_y, 0.56 + (-0.35 - 0.56) * (u - 500.0) / 4.0)
+    elif u < 526.0:
+        if u < 512.0:
+            floor_y = max(floor_y, -0.35 + (-2.0 + 0.35) * (u - 504.0) / 8.0)
         else:
-            floor_y = max(floor_y, -2.0 + (-6.0 + 2.0) * (gx - 512.0) / 14.0)
+            floor_y = max(floor_y, -2.0 + (-6.0 + 2.0) * (u - 512.0) / 14.0)
     return max(0.0, 0.265 - floor_y)
 
 harbor.build_water_meshes(current, _world_sea_depth, palette[sea])
@@ -316,7 +357,7 @@ def export(name, cols):
 
 export("station",["01  Puesto de mareas"])
 export("launch",["03  Lancha de servicio"])
-export("littoral",["04  Continente","Faro del Oeste","Cayo de Pinos","Bajo de Sal","05  Cantil"])
+export("littoral",["04  Continente","Faro del Oeste","Cayo de Pinos","Bajo de Sal","Isla Norte","05  Cantil"])
 export("coast_mainland",["11  Costa principal"])
 group("07  Caja precintada")
 bpy.ops.import_scene.gltf(filepath=str(ASSETS/"exhibit.glb"))

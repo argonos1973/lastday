@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import math
 import re
 from pathlib import Path
 
@@ -9,6 +10,13 @@ OUT = ROOT / "tools/web/coast_map_features.js"
 OFFSET_X = 510.0
 OFFSET_Z = 684.0
 LAND_Y = 0.25
+
+
+def shore_shift(z):
+    # Must match CoastLandscape.shore_shift / coast_islands.shore_shift.
+    w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
+    t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
+    return w * t*t*(3-2*t)
 
 
 def load_islands():
@@ -70,7 +78,9 @@ def main():
     names = {
         "Cayo de Pinos": ["Cayo de Pinos", "Pine Cay"],
         "Bajo de Sal": ["Bajo de Sal", "Salt Shoal"],
+        "Isla Norte": ["Isla Norte", "North Isle"],
     }
+    island_ids = {"Cayo de Pinos": "cay", "Bajo de Sal": "salt", "Isla Norte": "north"}
     islands = []
     for field in data["fields"]:
         name = str(field["name"])
@@ -80,7 +90,7 @@ def main():
         cx = sum(p[0] for p in points) / len(points)
         cz = sum(p[1] for p in points) / len(points)
         islands.append({
-            "id": "cay" if name == "Cayo de Pinos" else "salt",
+            "id": island_ids[name],
             "name_es": names[name][0],
             "name_en": names[name][1],
             "label": [round(cx, 1), round(cz, 1)],
@@ -94,8 +104,13 @@ def main():
             "half_x": float(site["half_x"]),
             "half_z": float(site["half_z"]),
         })
+    # The waterline meanders: sample the shared sines every ~14 m.
+    shore = [[round(501.3 + shore_shift(z), 1), z]
+             for z in range(-500, 901, 14)]
+    shore.append([round(501.3 + shore_shift(900.0), 1), 900])
     payload = {
         "sea": [500, -500, 1050, 900],
+        "shore": shore,
         "shore_x": 500,
         "beach": [492, -500, 503, 900],
         "pier": {"pos": [516, 693], "name_es": "Muelle Este", "name_en": "East Pier"},
