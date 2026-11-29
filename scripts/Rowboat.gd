@@ -15,7 +15,10 @@ const WAKE_LOOP_PATH := "res://andarporagua.mp3"
 var lake_center := Vector3.ZERO
 var lake_size := Vector2(150, 90)
 var lake_yaw := 0.0
+var boat_id := "lake"
 var occupant := 0
+var reserved_by := 0
+var pending_bot_restore := ""
 var occupant_standing := false
 var rowing_time := 0.0
 var rowing := false
@@ -73,14 +76,15 @@ func _ready() -> void:
 	col.position = Vector3(0, 0.49, 0.15)
 	add_child(col)
 	if not _dedicated():
-		visual = MODEL.instantiate()
+		visual = _visual_model().instantiate()
 		add_child(visual)
 		var players := visual.find_children("*", "AnimationPlayer", true, false)
 		if not players.is_empty():
 			animation_player = players[0]
 			animation_player.play("Animation")
 			animation_player.pause()
-		_create_water_fx()
+		if boat_id == "lake":
+			_create_water_fx()
 		# Neither hull nor wake belongs in the lake's cached reflection.
 		for part in find_children("*", "GeometryInstance3D", true, false):
 			part.layers = 1 << 17
@@ -89,9 +93,17 @@ func _ready() -> void:
 	_network_position = position
 	_network_yaw = rotation.y
 	if _networked() and not _authority():
-		var state: Dictionary = world.net.rowboat_state
+		var state: Dictionary = world.net.rowboat_state if boat_id == "lake" else world.net.east_boat_state
 		if not state.is_empty():
 			apply_network_state(state)
+		if boat_id == "east":
+			world.net.request_rowboat.rpc_id(1, "east:hello")
+
+func _visual_model() -> PackedScene:
+	return MODEL
+
+func _remote_action(action: String) -> void:
+	world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else "east:" + action)
 
 func _networked() -> bool:
 	return world != null and world.get("net") != null and world.net.is_connected
@@ -106,7 +118,34 @@ func local_peer() -> int:
 	return world.net.get_my_id() if _networked() else 1
 
 func get_interaction_text(_actor = null) -> String:
-	return "Bote ocupado" if occupant != 0 else "Entrar en bote - [F]"
+	if occupant != 0:
+		return "Bote ocupado"
+	return "Bote reservado por un superviviente" if reserved_by != 0 else "Entrar en bote - [F]"
+
+func _bot_proxy(peer_id: int) -> Node3D:
+	if not _authority():
+		return null
+	var manager = world.get("survivor_bot_mgr")
+	if manager == null or not manager.bots.has(peer_id):
+		return null
+	var proxy = manager.bots[peer_id].get("proxy")
+	return proxy if is_instance_valid(proxy) else null
+
+func reserve_for_bot(peer_id: int) -> bool:
+	var proxy := _bot_proxy(peer_id)
+	if proxy == null or not _peer_alive(peer_id) or occupant not in [0,peer_id] or reserved_by not in [0,peer_id]:
+		return false
+	if proxy.global_position.distance_to(global_position)>30.0:
+		return false
+	if reserved_by==0:
+		reserved_by=peer_id
+		_send_state()
+	return true
+
+func release_reservation(peer_id: int) -> void:
+	if _authority() and reserved_by==peer_id:
+		reserved_by=0
+		_send_state()
 
 func can_board_from(pos: Vector3) -> bool:
 	return pos.is_finite() and absf(pos.y - global_position.y) < 3.0 and Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z)) <= BOARD_REACH
@@ -124,13 +163,13 @@ func interact(actor: Node) -> void:
 	if _authority():
 		request_action(local_peer(), "enter")
 	else:
-		world.net.request_rowboat.rpc_id(1, "enter")
+		_remote_action("enter")
 
 func request_exit() -> void:
 	if _authority():
 		request_action(local_peer(), "exit")
 	else:
-		world.net.request_rowboat.rpc_id(1, "exit")
+		_remote_action("exit")
 
 func request_toggle_stand() -> void:
 	# Empty hands before asking to sit; a full inventory/back can refuse storage.
@@ -141,7 +180,7 @@ func request_toggle_stand() -> void:
 	if _authority():
 		request_action(local_peer(), "stand")
 	else:
-		world.net.request_rowboat.rpc_id(1, "stand")
+		_remote_action("stand")
 
 func _actor_for(peer_id: int) -> Node3D:
 	if peer_id == local_peer() and world.get("player") != null:
@@ -149,6 +188,9 @@ func _actor_for(peer_id: int) -> Node3D:
 	return world.remote_players.get(peer_id) if world.get("remote_players") != null else null
 
 func _peer_alive(peer_id: int) -> bool:
+	var bot := _bot_proxy(peer_id)
+	if bot != null:
+		return not bool(bot.get_meta("proxy_dead",false)) and float(bot.get_meta("proxy_health",100.0))>0.0
 	if not _networked():
 		return peer_id == 1 and world.player != null and not world.player.is_dead
 	if not world.net.players.has(peer_id):
@@ -172,13 +214,15 @@ func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
 		return
 	var now := Time.get_ticks_msec()
-	if now - int(_request_times.get(sender, -1000)) < 250:
+	if now - int(_request_times.get(sender, -1000)) < 250 and _bot_proxy(sender)==null:
 		return
 	_request_times[sender] = now
 	if action == "enter":
-		if occupant != 0:
+		if occupant != 0 or not pending_bot_restore.is_empty() or reserved_by not in [0,sender] or (world.has_method("occupied_boat") and world.occupied_boat(sender) != null):
 			return
-		var actor := _actor_for(sender)
+		var actor := _bot_proxy(sender)
+		if actor==null:
+			actor=_actor_for(sender)
 		var pos: Vector3 = actor.global_position if actor != null else world.net.players[sender].get("pos", Vector3.INF)
 		if not can_board_from(pos):
 			return
@@ -226,6 +270,9 @@ func water_local(pos: Vector3) -> Vector3:
 	return (pos - lake_center).rotated(Vector3.UP, -lake_yaw)
 
 func contains_hull(pos: Vector3) -> bool:
+	return contains_hull_at(pos,rotation.y)
+
+func contains_hull_at(pos: Vector3, _yaw: float) -> bool:
 	var p := water_local(pos)
 	var radii := lake_size * 0.425 - Vector2.ONE * HULL_MARGIN
 	return radii.x > 0 and radii.y > 0 and pow(p.x / radii.x, 2) + pow(p.z / radii.y, 2) <= 1.0
@@ -248,18 +295,24 @@ func simulate(delta: float) -> void:
 		# El ocupante camino mas alla de la borda: cae al agua ahi mismo.
 		exit_position = clamp_to_lake(global_position + global_basis * Vector3(_stand_offset.x, 0.0, _stand_offset.z))
 		_release_passenger()
+		_send_state()
 		return
 	var can_row := occupant != 0 and not occupant_standing
 	rowing = can_row and _axis.length_squared() > 0.01
 	var steer := _axis if can_row else Vector2.ZERO
 	var target_speed := -steer.y * MAX_SPEED
 	speed = move_toward(speed, target_speed, delta * (1.3 if rowing else 2.0))
-	rotation.y -= steer.x * delta * 0.7
+	if steer.x != 0.0:
+		var old_yaw := rotation.y
+		rotation.y -= steer.x * delta * 0.7
+		if boat_id == "east" and not contains_hull(global_position):
+			rotation.y = old_yaw
 	var proposed := global_position + global_basis.z * speed * delta
-	if contains_hull(proposed):
-		global_position = proposed
-	else:
-		speed = 0.0
+	if speed != 0:
+		if contains_hull(proposed):
+			global_position = proposed
+		else:
+			speed = 0.0
 	if rowing:
 		rowing_time = fposmod(rowing_time + delta, CYCLE)
 	else:
@@ -267,7 +320,7 @@ func simulate(delta: float) -> void:
 
 func _settle_rowing_time(delta: float) -> void:
 	# Sin entrada, remos y pose vuelven al reposo del ciclo en lugar de quedar
-	# congelados a media braçada. Soltar WASD = dejar de remar, seguir sentado.
+	# congelados a media braçada. Soltar las flechas deja al ocupante sentado.
 	var rest := 0.0 if rowing_time <= CYCLE * 0.5 else CYCLE
 	rowing_time = move_toward(rowing_time, rest, delta * 1.4)
 	if rowing_time >= CYCLE:
@@ -277,9 +330,13 @@ func _physics_process(delta: float) -> void:
 	if world.get("_scene_quitting") == true:
 		return
 	if _authority():
+		if reserved_by!=0 and pending_bot_restore.is_empty() and not _peer_alive(reserved_by):
+			reserved_by=0
+			_send_state()
 		if occupant != 0 and not _peer_alive(occupant):
 			exit_position = global_position if _occupant_dead() else return_position
 			_release_passenger()
+			_send_state()
 		if occupant == local_peer() and not _dedicated():
 			var inp := _local_input()
 			if occupant_standing:
@@ -290,7 +347,7 @@ func _physics_process(delta: float) -> void:
 			accept_input(occupant, inp)
 		simulate(delta)
 		_exit_timer -= delta
-		if _exit_timer <= 0:
+		if occupant != 0 and _exit_timer <= 0:
 			_exit_timer = 0.3
 			var shore := find_exit_position()
 			_can_exit = not shore.is_empty()
@@ -309,7 +366,7 @@ func _physics_process(delta: float) -> void:
 					send = Vector2(lo.x, lo.y)
 			world.net.rowboat_input.rpc_id(1, send)
 	_send_timer += delta
-	if _authority() and _send_timer >= 0.1:
+	if _authority() and _send_timer >= 0.1 and (boat_id == "lake" or occupant != 0):
 		_send_timer = 0.0
 		_send_state()
 
@@ -354,6 +411,9 @@ func _sync_passenger() -> void:
 		passenger.rotation.y = rotation.y + PI
 
 func _occupant_dead() -> bool:
+	var bot := _bot_proxy(occupant)
+	if bot != null and bool(bot.get_meta("proxy_dead",false)):
+		return true
 	var actor := _actor_for(occupant)
 	if actor != null and actor.get("is_dead") == true:
 		return true
@@ -377,31 +437,36 @@ func _release_passenger() -> void:
 	if _networked() and world.net.players.has(old_id):
 		world.net.players[old_id]["pos"] = exit_position
 		world.net.players[old_id]["anim"] = "dead" if was_dead else "idle"
+	if _authority():
 		var proxy: Node = world.server_proxies.get(old_id)
 		if proxy != null:
 			proxy.global_position = exit_position
 			proxy.set_meta("saved_pos", exit_position)
 
 func _sync_authoritative_position() -> void:
-	if occupant == 0 or not _networked() or not world.net.players.has(occupant):
+	if occupant == 0:
 		return
 	var authoritative_pos := to_global(_stand_offset) if occupant_standing else global_position
-	world.net.players[occupant]["pos"] = authoritative_pos
-	if not occupant_standing:
-		world.net.players[occupant]["rot"] = rotation.y + PI
+	if world.get("net")!=null and world.net.players.has(occupant):
+		world.net.players[occupant]["pos"] = authoritative_pos
+		if not occupant_standing:
+			world.net.players[occupant]["rot"] = rotation.y + PI
 	var proxy: Node = world.server_proxies.get(occupant)
 	if proxy != null:
 		proxy.global_position = authoritative_pos
 
 func find_exit_position() -> Dictionary:
-	var p := water_local(global_position)
+	return find_exit_at(global_position)
+
+func find_exit_at(at: Vector3) -> Dictionary:
+	var p := water_local(at)
 	var radii := lake_size * 0.425
 	var angle := atan2(p.z / radii.y, p.x / radii.x)
 	for offset in [0.0, 0.06, -0.06, 0.12, -0.12]:
 		var theta: float = angle + offset
 		var edge := Vector3(cos(theta) * (radii.x + 1.0), 0, sin(theta) * (radii.y + 1.0))
 		var pos := lake_center + edge.rotated(Vector3.UP, lake_yaw)
-		if Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z)) > BOARD_REACH:
+		if Vector2(pos.x, pos.z).distance_to(Vector2(at.x, at.z)) > BOARD_REACH:
 			continue
 		if world.get_river_depth_at(pos) > 0.02:
 			continue
@@ -411,19 +476,22 @@ func find_exit_position() -> Dictionary:
 		if ground.is_empty() or ground.normal.y < 0.8 or ground.position.y < lake_center.y - 0.15 or ground.position.y > lake_center.y + 1.5:
 			continue
 		pos.y = ground.position.y + 0.12
-		var body := CapsuleShape3D.new()
-		body.radius = 0.34
-		body.height = 1.75
-		var clearance := PhysicsShapeQueryParameters3D.new()
-		clearance.shape = body
-		clearance.transform = Transform3D(Basis.IDENTITY, pos + Vector3.UP * 0.9)
-		clearance.collision_mask = 1
-		clearance.exclude = [get_rid()]
-		if is_instance_valid(passenger):
-			clearance.exclude = [get_rid(), passenger.get_rid()]
-		if get_world_3d().direct_space_state.intersect_shape(clearance, 1).is_empty():
+		if _exit_clear(pos):
 			return {"position": pos}
 	return {}
+
+func _exit_clear(pos: Vector3) -> bool:
+	var body := CapsuleShape3D.new()
+	body.radius = .34
+	body.height = 1.75
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = body
+	clearance.transform.origin = pos + Vector3.UP*.9
+	clearance.collision_mask = 1
+	clearance.exclude = [get_rid()]
+	if is_instance_valid(passenger):
+		clearance.exclude = [get_rid(),passenger.get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(clearance,1).is_empty()
 
 func passenger_prompt() -> String:
 	var stand_hint := "E: sentarse" if occupant_standing else "E: ponerse de pie"
@@ -725,12 +793,25 @@ func _play_stroke_audio() -> void:
 		_oar_audio.play(2.0)
 		_oar_audio_remaining = 1.0
 
+func _snapshot() -> Dictionary:
+	_sequence += 1
+	var state := {"seq": _sequence, "pos": global_position, "yaw": rotation.y, "occupant": occupant, "reserved_by": reserved_by, "standing": occupant_standing, "offset": _stand_offset, "time": rowing_time, "rowing": rowing, "exit": exit_position, "can_exit": _can_exit}
+	if boat_id != "lake":
+		state["boat_id"] = boat_id
+	return state
+
+func send_snapshot(id: int) -> void:
+	world.net.sync_rowboat.rpc_id(id, _snapshot())
+
 func _send_state() -> void:
 	if not _networked() or not _authority():
 		return
-	_sequence += 1
-	var state := {"seq": _sequence, "pos": global_position, "yaw": rotation.y, "occupant": occupant, "standing": occupant_standing, "offset": _stand_offset, "time": rowing_time, "rowing": rowing, "exit": exit_position, "can_exit": _can_exit}
+	var state := _snapshot()
 	for id in world.net.players:
+		if world.net.players[id].get("is_ai_bot",false):
+			continue
+		if boat_id == "east" and not world.net.east_boat_peers.has(id):
+			continue
 		if id != local_peer() and not world.net.players[id].get("offline", false) and world.net.peer_alive(id):
 			world.net.sync_rowboat.rpc_id(id, state)
 
@@ -738,6 +819,7 @@ func apply_network_state(state: Dictionary) -> void:
 	if _authority() or int(state.get("seq", -1)) <= _last_sequence:
 		return
 	_last_sequence = int(state.seq)
+	reserved_by=int(state.get("reserved_by",0))
 	exit_position = state.exit
 	var next_occupant: int = state.occupant
 	if occupant != next_occupant:
@@ -753,7 +835,13 @@ func apply_network_state(state: Dictionary) -> void:
 	_can_exit = state.can_exit
 
 func save_state() -> Dictionary:
-	return {"x": global_position.x, "z": global_position.z, "yaw": rotation.y, "return": [return_position.x, return_position.y, return_position.z]}
+	var saved := {"x": global_position.x, "z": global_position.z, "yaw": rotation.y, "return": [return_position.x, return_position.y, return_position.z]}
+	var manager = world.get("survivor_bot_mgr")
+	if not pending_bot_restore.is_empty():
+		saved["bot_journey"]=pending_bot_restore
+	elif reserved_by!=0 and manager!=null and manager.has_method("save_boat_journey"):
+		saved["bot_journey"]=manager.save_boat_journey(self)
+	return saved
 
 func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if state.is_empty() or not _authority():
@@ -762,11 +850,12 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	var yaw := float(state.get("yaw", rotation.y))
 	if not pos.is_finite() or not is_finite(yaw):
 		return
-	global_position = clamp_to_lake(pos)
 	rotation.y = yaw
+	global_position = clamp_to_lake(pos)
 	var dry = state.get("return", [])
 	if dry is Array and dry.size() == 3:
 		return_position = Vector3(float(dry[0]), float(dry[1]), float(dry[2]))
+	pending_bot_restore=str(state.get("bot_journey",""))
 	if actor != null and not actor.is_dead:
 		occupant = local_peer()
 		_sync_passenger()

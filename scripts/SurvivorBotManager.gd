@@ -8,6 +8,8 @@ const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
 const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
+const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
+var boat_travel:=BoatTravel.new()
 
 # Gestor de Supervivientes IA (bots con modelo, ropa, inventario y acciones reales):
 # - Todos los supervivientes IA nacen HOSTILES hacia los jugadores: los cazan a
@@ -574,9 +576,14 @@ var force_memory_io := false
 
 func setup(main_world: Node) -> void:
 	world = main_world
+	if is_instance_valid(world.get("east_rowboat")) and (world.get("net")==null or not world.net.is_connected or world.net.is_host):
+		boat_travel.navigation.prepare(world)
 	_ai_load_memory()
 	spawn_all_bots()
 	_ai_save_live_status()
+
+func save_boat_journey(boat) -> String:
+	return boat_travel.save_journey(self,boat)
 
 static func is_bot_peer_id(pid: int) -> bool:
 	return pid >= 901 and pid <= 909
@@ -1138,6 +1145,10 @@ func _random_bot_spawn(cfg: Dictionary, avoid_pos: Vector3 = Vector3.INF) -> Vec
 				continue
 			if world.has_method("_is_near_river") and world._is_near_river(cand, 30.0):
 				continue
+			if world.has_method("resolve_spawn_point"):
+				cand=world.resolve_spawn_point(cand)
+				if cand==Vector3.INF:
+					continue
 			if _is_pos_blocked(cand, 0.7):
 				continue
 			var sep := _min_dist_to_survivors(cand)
@@ -1628,6 +1639,7 @@ func tick(delta: float) -> void:
 	if net != null and net.is_connected and not net.is_host:
 		_refresh_client_bot_avatars()
 		return
+	boat_travel.restore_pending(self)
 	var _pt := Time.get_ticks_usec()
 	if CombatProf.driver:
 		_combat_probe_driver(delta)
@@ -1926,6 +1938,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	var needs_started := Time.get_ticks_usec()
 	_maintain_bot_needs(b, delta)
 	_pbm("maintain_needs", needs_started)
+	if boat_travel.tick(self,b,delta):
+		return
 
 	# Sedentarismo: re-anchora al salir del radio (una salida reinicia la
 	# inquietud porque ya se movio) y acumula tiempo dentro. Es solo un
@@ -3049,7 +3063,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# necesidades ni encargos pendientes, el superviviente se refugia en casa
 	# y descansa — no vaga todo el dia arriba y abajo. Sale solo cuando
 	# necesita provisiones/loot o la IA tactica le marca un destino.
-	if not starving_or_parched and _bot_has_own_base(b) and not _bot_needs_outing(b):
+	if not starving_or_parched and not b.has("_boat_journey") and _bot_has_own_base(b) and not _bot_needs_outing(b):
 		var home_spot := _bot_fire_safe_spot(sh_pos, proxy.global_position.y, b)
 		var d_home := Vector2(proxy.global_position.x - home_spot.x, proxy.global_position.z - home_spot.z).length()
 		if d_home > 3.2:
@@ -3082,6 +3096,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# el bot queda orbitando el solar sin poder salir nunca a buscar.
 	# Las urgencias (amenazas, sed, hambre, equipo) van antes.
 	if str(b["shelter_id"]).is_empty() and not starving_or_parched \
+			and not b.has("_boat_journey") \
 			and float(b.get("hide_timer", 0.0)) <= 0.0 and not bool(b.get("sleeping", false)) \
 			and b.get("explore_target", Vector3.INF) == Vector3.INF:
 		var settle_pos := _bot_build_camp_pos(b)
@@ -3226,6 +3241,7 @@ func _explore_pois() -> Array:
 	# La azotea y la torre de agua del pueblo también son objetivos de equipamiento:
 	# contienen armas de fuego fijas aunque arquitectónicamente no sean tiendas militares.
 	_poi_cache.append({"pos": Vector3(41.0, 0.06, 745.0), "kind": "city"})
+	_poi_cache.append({"pos": preload("res://scripts/EastCoast.gd").DOOR + Vector3(0,0,2), "kind": "city"})
 	_poi_cache.append({"pos": Vector3(39.0, 12.66, 750.0), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "military"})
@@ -3259,6 +3275,10 @@ func _explore_pois() -> Array:
 	_poi_cache.append({"pos": hm_origin + HighMountainZone.TENT_A_OFFSET.rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	_poi_cache.append({"pos": hm_origin + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	_poi_cache.append({"pos": hm_origin + (HighMountainZone.COMMS_TOWER_OFFSET + Vector3(-6.8, 0.0, 3.4)).rotated(Vector3.UP, hm_yaw), "kind": "military"})
+	if is_instance_valid(world.get("east_rowboat")):
+		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
+			if int(tent.index)<2:
+				_poi_cache.append({"pos":tent.pos,"kind":"military"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
 	var wtc = world.get("_watchtower_climb")
@@ -3717,6 +3737,8 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	for pass_i in range(2):
 		for p in pois:
 			var pp: Vector3 = p["pos"]
+			if not boat_travel.can_visit(self,b,pp):
+				continue
 			var pid := _poi_id(p)
 			if unknown_only and (known.has(pid) or not _loc_merge_into(known, pid, pp).is_empty()):
 				continue
@@ -12074,6 +12096,7 @@ func _tick_loot_pickup(b: Dictionary, entry: Dictionary, delta: float) -> void:
 # si cambia de manos y enviar a los aliados desarmados a una base ya vacia.
 func _is_fixed_firearm_loot_id(id: String) -> bool:
 	return id.ends_with("loot_rifle") or id.ends_with("loot_m4") \
+		or (id.begins_with("coast_") and (id.ends_with("_tent_0_loot_0") or id.ends_with("_tent_1_loot_0"))) \
 		or id in ["clock_tower_roof_m4", "clock_tower_loot_7_5",
 			"summit_comms_top_m4", "summit_towerfoot_m4", "summit_tower_nest_rifle"]
 
@@ -13478,6 +13501,9 @@ func _bot_fish_resolve(b: Dictionary) -> void:
 
 func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 	var proxy: Node3D = b["proxy"]
+	var fishing_boat = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
+	if fishing_boat!=null and not fishing_boat.occupant_standing:
+		return false
 	b["fish_cd"] = maxf(0.0, float(b.get("fish_cd", 0.0)) - delta)
 	var st: Dictionary = b.get("_fish_state", {})
 	if not st.is_empty():
@@ -13491,9 +13517,9 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		# Hilo lanzado: sentado en la orilla con la caña esperando el picado.
 		st["t"] = float(st.get("t", 0.0)) + delta
 		b["_fish_state"] = st
-		b["sitting"] = true
+		b["sitting"] = fishing_boat==null
 		b["crouching"] = false
-		b["anim"] = "sit"
+		b["anim"] = "sit" if fishing_boat==null else "idle"
 		var rod_wait := _bot_rod_name(proxy)
 		if rod_wait.is_empty():
 			rod_wait = "Caña de pescar"
@@ -13520,7 +13546,11 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		return false
 	if not _bot_has_fishing_rod(proxy):
 		return false
-	var wp := _nearest_water_pos(proxy.global_position, b)
+	if fishing_boat==null and boat_travel.try_fishing_trip(self,b):
+		return true
+	var wp: Vector3=proxy.global_position if fishing_boat!=null else boat_travel.fishing_shore(self,b)
+	if wp==Vector3.INF:
+		wp=_nearest_water_pos(proxy.global_position, b)
 	if wp == Vector3.INF:
 		return false
 	var cur := proxy.global_position
@@ -13643,6 +13673,8 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = false) -> bool:
 	if world == null:
 		return false
+	if world.has_method("get_sea_depth_at") and world.get_sea_depth_at(pos)>.05:
+		return true
 	if not allow_deep and world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > FORD_MAX_DEPTH:
 		return true
 	# The wildlife exclusion disk is deliberately wider than the real tower.
@@ -13824,6 +13856,9 @@ func _bot_tent_defs() -> Array:
 	var yaw := deg_to_rad(HighMountainZone.BASE_YAW_DEG)
 	out.append({"id":"summit_tent_a", "pos":summit + HighMountainZone.TENT_A_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw + PI * .5})
 	out.append({"id":"summit_tent_b", "pos":summit + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw - PI * .5})
+	if is_instance_valid(world.get("east_rowboat")):
+		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
+			out.append({"id":tent.id,"pos":tent.pos,"yaw":deg_to_rad(tent.yaw)})
 	return out
 
 func _bot_tent_at(pos: Vector3, margin := 0.0) -> Dictionary:
@@ -14608,6 +14643,8 @@ func _move_bot_towards(b: Dictionary, raw_goal: Vector3, speed: float, delta: fl
 	_pbm("movement", started)
 
 func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delta: float, anim_name: String) -> void:
+	if boat_travel.travel(self,b,raw_goal,delta):
+		return
 	var proxy: Node3D = b["proxy"]
 	# Moverse implica estar de pie: si una rama de decision pone a correr a un
 	# bot sentado/dormido/tumbado sin levantarlo (la huida lo hacia), en los
@@ -14664,6 +14701,13 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		bot_nav_ref = world.get("bot_dry_nav")
 	if bot_nav_ref == null and world != null:
 		bot_nav_ref = world.get("wolf_nav")
+	var coastal_island:=BoatTravel.Navigation.island_at(cur)
+	if coastal_island!=0:
+		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
+	elif is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>350 and cur.z<900:
+		bot_nav_ref=boat_travel.navigation.island_nav(world,0)
+		if goal.x<465:
+			goal=Vector3(460,cur.y,clampf(goal.z,360,890))
 	if facade_route or in_building_3d or (on_mountain_3d and (cur.x < -235.0 and cur.z < -235.0)):
 		nav_guided = true
 	elif (flat_dist > 3.5 or direct_blocked) and bot_nav_ref != null:
@@ -15392,8 +15436,11 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	# Contato com agua = mesmo preco do jogador: empapa proporcional a
 	# profundidade, gasta energia vadeando e rouba calor do corpo.
 	var w_depth := 0.0
-	if world.has_method("get_river_depth_at"):
+	var aboard = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
+	if aboard==null and world.has_method("get_river_depth_at"):
 		w_depth = float(world.get_river_depth_at(pos))
+		if world.has_method("get_sea_depth_at"):
+			w_depth=maxf(w_depth,float(world.get_sea_depth_at(pos)))
 	if w_depth > 0.02:
 		var immersion := delta * (0.38 + w_depth * 0.55)
 		soak += immersion
@@ -15476,7 +15523,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	st.wetness = clampf(effective_wet, 0.0, 1.0)
 	var sleeping := bool(b.get("sleeping", false))
 	var anim_now := str(b["anim"])
-	var moving: bool = anim_now in ["walk", "run"] and not sleeping
+	var moving: bool = (anim_now in ["walk", "run"] or (aboard!=null and aboard.rowing)) and not sleeping
 	var sprinting: bool = anim_now == "run" and not sleeping
 	var carry_ratio := _bot_carry_ratio(b)
 	var sun := 1.0 - (float(dc.get("weather_darkness")) if dc != null else 0.0)

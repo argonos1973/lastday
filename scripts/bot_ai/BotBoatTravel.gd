@@ -1,0 +1,400 @@
+extends RefCounted
+## Server-owned transport. Land decisions still belong to SurvivorBotManager.
+const Coast=preload("res://scripts/EastCoast.gd")
+const Navigation=preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+const Interruptions=preload("res://scripts/bot_ai/BotInterruptionManager.gd")
+const VISIT_SECONDS:=180.0
+const JOURNEY_SECONDS:=600.0
+const RETRY_SECONDS:=90.0
+var navigation:=Navigation.new()
+
+func _boat(manager, id: String):
+	return manager.world.get("east_rowboat" if id=="east" else "lake_rowboat")
+
+func _available(boat, id: int) -> bool:
+	return is_instance_valid(boat) and boat.occupant in [0,id] and boat.reserved_by in [0,id]
+
+func _unsafe(manager, b: Dictionary) -> bool:
+	var st: SurvivalStats=b.get("vstats")
+	var thirst_limit:=maxf(55,Interruptions.thirst_vital_line(b)+15)
+	var trip: Dictionary=b.get("_boat_journey",{})
+	if not trip.is_empty() and not manager._bot_has_drink(b.proxy):
+		# Leave enough water in the body for the crossing and a freshwater
+		# approach on land, even after the carried bottle has been consumed.
+		var crossing: float=b.proxy.global_position.distance_to(trip.home_boat)*1.25/3.2
+		thirst_limit=maxf(thirst_limit,35+(crossing+60)*.2)
+	return manager._is_world_night() or manager._is_pre_night() or manager._bot_under_immediate_threat(b) \
+		or manager._bot_is_freezing(b) or float(b.get("health",100))<65 \
+		or float(b.get("thirst",100))<thirst_limit \
+		or float(b.get("hunger",100))<maxf(45,Interruptions.hunger_vital_line(b)+10) \
+		or (st!=null and (st.sleep<45 or st.body_temperature<36.0 or st.bleeding>0))
+
+func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
+	var cur: Vector3=b.proxy.global_position
+	var here:=Navigation.island_at(cur)
+	var there:=Navigation.island_at(goal)
+	if here==there:
+		return true
+	var boat=_boat(manager,"east")
+	if not _available(boat,int(b.bot_id)):
+		return false
+	if there==0 and b.has("_boat_journey"):
+		return true
+	if Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or _unsafe(manager,b):
+		return false
+	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
+		return false
+	if here==0 and not manager._bot_has_drink(b.proxy):
+		return false
+	var exit: Dictionary=boat.find_exit_position()
+	return not exit.is_empty() and Navigation.island_at(exit.position)==here \
+		and float(b.get("thirst",100))>=maxf(80,Interruptions.thirst_vital_line(b)+25) \
+		and float(b.get("hunger",100))>=maxf(65,Interruptions.hunger_vital_line(b)+20)
+
+func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
+	if bool(b.get("_boat_ground_leg",false)):
+		return false
+	var here:=Navigation.island_at(b.proxy.global_position)
+	var there:=Navigation.island_at(goal)
+	if here==there:
+		return false
+	if not can_visit(manager,b,goal):
+		manager._stop_bot_motion(b)
+		b["explore_target"]=Vector3.INF
+		return true
+	var boat=_boat(manager,"east")
+	var trip: Dictionary=b.get("_boat_journey",{})
+	if trip.is_empty():
+		trip={"boat_id":"east","home":b.proxy.global_position,"home_boat":boat.global_position,
+			"home_yaw":boat.rotation.y,"elapsed":0.0,"mode":"visit"}
+		b["_boat_journey"]=trip
+	trip["destination"]=goal
+	trip["stage"]="approach"
+	trip["returning"]=there==0
+	trip["safety_return"]=false
+	trip["ashore_seconds"]=0.0
+	return tick(manager,b,delta)
+
+func try_fishing_trip(manager, b: Dictionary) -> bool:
+	if b.has("_boat_journey") or _unsafe(manager,b) or not manager._bot_has_fishing_rod(b.proxy) \
+		or Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or int(b.get("team_leader_id",0))!=0:
+		return false
+	for id in ["lake","east"]:
+		var boat=_boat(manager,id)
+		if not _available(boat,int(b.bot_id)) or b.proxy.global_position.distance_to(boat.global_position)>35:
+			continue
+		var exit: Dictionary=boat.find_exit_position()
+		if exit.is_empty() or Navigation.island_at(exit.position)!=Navigation.island_at(b.proxy.global_position):
+			continue
+		var direction: Vector3=(boat.lake_center-boat.global_position).normalized() if id=="lake" else Vector3.RIGHT
+		var spot: Vector3=boat.global_position+direction*14
+		if not boat.contains_hull_at(spot,boat.rotation.y):
+			continue
+		b["_boat_journey"]={"boat_id":id,"home":exit.position,"home_boat":boat.global_position,
+			"home_yaw":boat.rotation.y,"destination":spot,"mode":"fish","stage":"approach",
+			"returning":false,"elapsed":0.0}
+		return true
+	return false
+
+func fishing_shore(manager, b: Dictionary) -> Vector3:
+	var cur: Vector3=b.proxy.global_position
+	if not Coast.BOUNDS.grow(25).has_point(Vector2(cur.x,cur.z)):
+		return Vector3.INF
+	var cached: Dictionary=b.get("_sea_fishing_spot",{})
+	if not cached.is_empty() and cur.distance_to(cached.origin)<12 \
+		and not manager._is_goal_blacklisted(b,cached.pos):
+		return cached.pos
+	var best:=Vector3.INF
+	var distance:=INF
+	for radius in [0.0,4.0,8.0,16.0,28.0,44.0]:
+		for i in 16:
+			var p: Vector3=cur+Vector3.RIGHT.rotated(Vector3.UP,TAU*i/16)*radius
+			p.y=manager._ground_y(p.x,p.z)
+			if p.y<Coast.WATER_Y or p.y>Coast.WATER_Y+1.3 or manager._is_pos_blocked(p) \
+				or Navigation.island_at(p)!=Navigation.island_at(cur) or manager._is_goal_blacklisted(b,p):
+				continue
+			for j in 8:
+				var wet:=p+Vector3.RIGHT.rotated(Vector3.UP,TAU*j/8)*5
+				if Coast.BOUNDS.has_point(Vector2(wet.x,wet.z)) and manager.world.get_sea_depth_at(wet)>.5:
+					var d:=cur.distance_squared_to(p)
+					if d<distance:
+						distance=d
+						best=p
+					break
+		if best!=Vector3.INF:
+			break
+	b["_sea_fishing_spot"]={"origin":cur,"pos":best}
+	return best
+
+func _walk(manager, b: Dictionary, goal: Vector3, delta: float) -> void:
+	b["_boat_ground_leg"]=true
+	manager._move_bot_towards(b,goal,3.5,delta,"walk")
+	b.erase("_boat_ground_leg")
+
+func _landing(boat, goal: Vector3, island: int) -> Dictionary:
+	var centre: Vector3=Coast.CAY if island==1 else Coast.SALT_ISLAND
+	var best: Dictionary={}
+	var best_score:=INF
+	for i in 40:
+		var outward:=Vector3.RIGHT.rotated(Vector3.UP,TAU*i/40)
+		var yaw:=atan2(-outward.x,-outward.z)
+		for r in range(170,20,-1):
+			var p:=centre+outward*r
+			p.y=Coast.MOORING.y
+			var depth:=Coast.EastCoastDepth.depth(p)
+			if depth<.32 or depth>1.8 or not boat.contains_hull_at(p,yaw):
+				continue
+			var exit: Dictionary=boat.find_exit_at(p)
+			if exit.is_empty() or Navigation.island_at(exit.position)!=island:
+				continue
+			var score: float=boat.global_position.distance_to(p)+exit.position.distance_to(goal)*.2
+			if score<best_score:
+				best_score=score
+				best={"boat":p,"shore":exit.position,"approach":p+outward*12}
+			break
+	return best
+
+func _plan(boat, trip: Dictionary) -> bool:
+	var landing: Dictionary={}
+	if bool(trip.returning):
+		var p: Vector3=trip.home_boat
+		var yaw: float=trip.home_yaw
+		landing={"boat":p,"shore":trip.home,"approach":p+Vector3(sin(yaw),0,cos(yaw))*14}
+	elif str(trip.mode)=="fish":
+		landing={"boat":trip.destination,"approach":trip.destination}
+	else:
+		landing=_landing(boat,trip.destination,Navigation.island_at(trip.destination))
+	if landing.is_empty():
+		return false
+	var path: Array=[]
+	if boat.boat_id=="east":
+		var departure: Vector3=boat.global_position
+		for sign_ in [1.0,-1.0]:
+			var candidate: Vector3=boat.global_position+boat.global_basis.z*12*sign_
+			if boat.contains_hull_at(candidate,boat.rotation.y):
+				departure=candidate
+				break
+		path=navigation.sea_path(departure,landing.approach)
+		if path.is_empty():
+			return false
+		path.push_front(departure)
+		path.append(landing.approach)
+	path.append(landing.boat)
+	trip["landing"]=landing
+	trip["path"]=path
+	trip["path_index"]=0
+	trip["stage"]="row"
+	trip["stalled"]=0.0
+	trip["last_boat_pos"]=boat.global_position
+	return true
+
+func _return(trip: Dictionary, safety:=true) -> void:
+	trip["returning"]=true
+	trip["safety_return"]=safety
+	trip["destination"]=trip.home
+	trip["stage"]="approach"
+	trip.erase("path")
+
+func _cancel(manager, b: Dictionary, boat) -> void:
+	if is_instance_valid(boat):
+		boat.release_reservation(int(b.bot_id))
+	b.erase("_boat_journey")
+	b.erase("_fish_state")
+	b["_boat_retry_until"]=Time.get_ticks_msec()+int(RETRY_SECONDS*1000)
+	b["explore_target"]=Vector3.INF
+	b["path"]=[]
+	b["path_timer"]=0.0
+	manager._stop_bot_motion(b)
+
+func tick(manager, b: Dictionary, delta: float) -> bool:
+	var trip: Dictionary=b.get("_boat_journey",{})
+	if trip.is_empty():
+		return false
+	var boat=_boat(manager,str(trip.boat_id))
+	if not _available(boat,int(b.bot_id)):
+		_cancel(manager,b,boat)
+		return false
+	trip["elapsed"]=float(trip.get("elapsed",0.0))+delta
+	var aboard: bool=boat.occupant==int(b.bot_id)
+	var danger:=_unsafe(manager,b)
+	if str(trip.stage)=="ashore":
+		trip["ashore_seconds"]=float(trip.get("ashore_seconds",0.0))+delta
+		if danger or float(trip.ashore_seconds)>=VISIT_SECONDS or float(trip.elapsed)>=JOURNEY_SECONDS:
+			_return(trip,danger)
+		else:
+			return false
+	if danger and not bool(trip.returning):
+		if not aboard and Navigation.island_at(b.proxy.global_position)==0:
+			_cancel(manager,b,boat)
+			return false
+		_return(trip)
+	if str(trip.stage)=="approach":
+		if not aboard:
+			if float(trip.elapsed)>JOURNEY_SECONDS and Navigation.island_at(b.proxy.global_position)==0:
+				_cancel(manager,b,boat)
+				return false
+			if manager._bot_under_immediate_threat(b):
+				return false
+			if manager._bot_try_bleeding_firstaid(b,delta):
+				b["_act"]="firstaid"
+				return true
+			var stats: SurvivalStats=b.get("vstats")
+			if stats!=null and stats.body_temperature<35.5:
+				return false
+			var exit: Dictionary=boat.find_exit_position()
+			if exit.is_empty():
+				_cancel(manager,b,boat)
+				return false
+			if b.proxy.global_position.distance_to(boat.global_position)<30 and not boat.reserve_for_bot(int(b.bot_id)):
+				_cancel(manager,b,boat)
+				return false
+			b["_act"]="board_boat"
+			if not boat.can_board_from(b.proxy.global_position):
+				var point: Vector3=exit.position
+				if boat.boat_id=="east" and boat.global_position.distance_to(Coast.MOORING)<20 \
+					and b.proxy.global_position.x<Coast.PIER.x-7:
+					point=Vector3(472,0,Coast.PIER.z) if b.proxy.global_position.x<470 else Coast.PIER+Vector3(-6,0,0)
+					point.y=manager._ground_y(point.x,point.z)
+				_walk(manager,b,point,delta)
+				return true
+			b["held_item"]=""
+			b.proxy.set_meta("saved_held_item","")
+			boat.request_action(int(b.bot_id),"enter")
+			if boat.occupant!=int(b.bot_id):
+				return true
+		if boat.occupant_standing:
+			b["held_item"]=""
+			b.proxy.set_meta("saved_held_item","")
+			boat.request_action(int(b.bot_id),"stand")
+			if boat.occupant_standing:
+				return true
+		if not _plan(boat,trip):
+			boat.accept_input(int(b.bot_id),Vector2.ZERO)
+			boat.request_action(int(b.bot_id),"exit")
+			if boat.occupant==0:
+				_cancel(manager,b,boat)
+			return true
+	if not aboard:
+		aboard=boat.occupant==int(b.bot_id)
+	if not aboard:
+		return false
+	b["pos"]=b.proxy.global_position
+	b["rot"]=boat.rotation.y+PI
+	b["sleeping"]=false
+	b["sitting"]=false
+	b["prone"]=false
+	b["crouching"]=false
+	b["is_aiming"]=false
+	b["torch_lit"]=false
+	b["anim"]="idle"
+	b.proxy.set_meta("torch_lit",false)
+	b["_act"]="boat_return" if bool(trip.returning) else "row_boat"
+	if str(trip.stage)=="fish":
+		boat.accept_input(int(b.bot_id),Vector2.ZERO)
+		if not boat.occupant_standing:
+			boat.request_action(int(b.bot_id),"stand")
+			return true
+		b["_act"]="fish"
+		manager._bot_try_fish(b,delta)
+		if not b.has("_fish_state") or (b["_fish_state"] as Dictionary).is_empty():
+			if float(b.get("fish_cd",0))>0 or not manager._bot_has_fishing_rod(b.proxy):
+				_return(trip,false)
+		return true
+	var path: Array=trip.get("path",[])
+	var index:=int(trip.get("path_index",0))
+	if index>=path.size():
+		boat.accept_input(int(b.bot_id),Vector2.ZERO)
+		if absf(boat.speed)>.2:
+			return true
+		if str(trip.mode)=="fish" and not bool(trip.returning):
+			trip["stage"]="fish"
+			return true
+		boat.request_action(int(b.bot_id),"exit")
+		if boat.occupant==0:
+			b["pos"]=b.proxy.global_position
+			b["path"]=[]
+			b["path_timer"]=0.0
+			if bool(trip.returning):
+				_cancel(manager,b,boat)
+			else:
+				trip["stage"]="ashore"
+				trip["ashore_seconds"]=0.0
+				b["explore_target"]=trip.destination
+		return true
+	var target: Vector3=path[index]
+	var direction: Vector3=target-boat.global_position
+	direction.y=0
+	var distance:=direction.length()
+	if distance<(.7 if index==path.size()-1 else 1.6):
+		trip["path_index"]=index+1
+		return true
+	var yaw:=atan2(direction.x,direction.z)
+	var difference:=wrapf(yaw-boat.rotation.y,-PI,PI)
+	var reverse:=absf(difference)>PI*.5
+	if reverse:
+		difference=wrapf(yaw+PI-boat.rotation.y,-PI,PI)
+	var throttle:=minf(1.0,distance/4.0) if absf(difference)<.5 else 0.0
+	if float(b.get("consume_anim_t",0.0))>0:
+		throttle=0
+	boat.accept_input(int(b.bot_id),Vector2(clampf(-difference*2.0,-1,1),throttle if reverse else -throttle))
+	b["held_item"]=""
+	b.proxy.set_meta("saved_held_item","")
+	if boat.global_position.distance_to(trip.last_boat_pos)>.2:
+		trip["last_boat_pos"]=boat.global_position
+		trip["stalled"]=0.0
+	else:
+		trip["stalled"]=float(trip.get("stalled",0.0))+delta
+	if float(trip.stalled)>15:
+		trip["stage"]="approach"
+	return true
+
+func save_journey(manager, boat) -> String:
+	if not manager.bots.has(boat.reserved_by):
+		return ""
+	var b: Dictionary=manager.bots[boat.reserved_by]
+	if not b.has("_boat_journey") or bool(b.proxy.get_meta("proxy_dead",false)):
+		return ""
+	var fields: Dictionary={}
+	for key in ["health","hunger","thirst","sick_timer","clothing","clothing_colors","held_item",
+		"backpack","shelter_id","shelter_pos","camp_spot"]:
+		if b.has(key):
+			fields[key]=b[key]
+	var metas: Dictionary={}
+	for key: StringName in b.proxy.get_meta_list():
+		if str(key).begins_with("saved_"):
+			metas[key]=b.proxy.get_meta(key)
+	return var_to_str({"id":int(b.bot_id),"pos":b.proxy.global_position,"fields":fields,
+		"stats":b.vstats.to_dict(),"metas":metas,"gun_ammo":b.proxy.get_meta("bot_gun_ammo",{}),
+		"trip":b["_boat_journey"],"aboard":boat.occupant==int(b.bot_id)})
+
+func restore_pending(manager) -> void:
+	for boat_id in ["lake","east"]:
+		var boat=_boat(manager,boat_id)
+		if not is_instance_valid(boat) or boat.pending_bot_restore.is_empty():
+			continue
+		var data: Variant=str_to_var(boat.pending_bot_restore)
+		boat.pending_bot_restore=""
+		if not (data is Dictionary) or not manager.bots.has(int(data.get("id",0))):
+			continue
+		var b: Dictionary=manager.bots[int(data.id)]
+		if not (data.get("trip") is Dictionary) or str(data.trip.get("boat_id",""))!=boat_id \
+			or not (data.get("pos") is Vector3) or not (data.pos as Vector3).is_finite() \
+			or boat.occupant not in [0,int(data.id)]:
+			continue
+		for key in data.get("fields",{}):
+			b[key]=data.fields[key]
+		for key in data.get("metas",{}):
+			b.proxy.set_meta(key,data.metas[key])
+		b.vstats.from_dict(data.get("stats",{}))
+		b.proxy.set_meta("bot_gun_ammo",data.get("gun_ammo",{}))
+		b.proxy.set_meta("proxy_dead",false)
+		b.proxy.set_meta("proxy_health",b.vstats.health)
+		b["_boat_journey"]=data.trip
+		b.proxy.global_position=boat.global_position if data.get("aboard",false) else data.pos
+		b["pos"]=b.proxy.global_position
+		boat.reserved_by=int(b.bot_id)
+		if bool(data.get("aboard",false)):
+			boat.occupant=int(b.bot_id)
+			b["_boat_journey"]["stage"]="approach"
+		manager._publish_bot_to_net_players(b)
+		boat._send_state()

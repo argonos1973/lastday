@@ -53,6 +53,7 @@ const CLOTHING_VISUALS := {
 const SOLDADO_MODEL := "res://assets/characters/adapted/soldado_parts.glb"
 const MilitaryJackets = preload("res://scripts/MilitaryJackets.gd")
 const AutumnClothes = preload("res://scripts/AutumnClothes.gd")
+const Coast = preload("res://scripts/EastCoast.gd")
 
 # Survival garments that are skinned to the Mixamo rig inside GameConst.PLAYER_MODEL.
 # item_name -> mesh node to show + Mixamo default meshes to hide while worn.
@@ -1942,6 +1943,8 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 		"Cargador de fusil":
 			visual_type = "ammo"
 			_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
+		Coast.SHELLS, Coast.SAMPLE:
+			_add_named_held_model(Coast.item_model(item_name), "HeldEvidence")
 		"Carne ensartada":
 			_build_third_person_can()
 		"Carne asada":
@@ -4725,6 +4728,8 @@ func _fit_held_prop_to_palm(item) -> void:
 		world_extent = 0.09
 	elif item_type == "ammo":
 		world_extent = 0.20
+	if item_name == Coast.SAMPLE:
+		world_extent = 1.04
 	if item_name.begins_with("Lata de "):
 		world_extent = 0.19
 		_hand_grip_curl = 0.85
@@ -5881,10 +5886,17 @@ func _sample_wading_depth(delta: float) -> void:
 
 func _update_water_sink(delta: float) -> void:
 	var target := -0.8 * _water_depth if is_in_water else 0.0
+	# Unlike the river's flat walk plane, the sea has a physical sloping bed.
+	if is_in_water and Coast.BOUNDS.has_point(Vector2(global_position.x,global_position.z)):
+		target = 0.0
 	_water_sink = lerpf(_water_sink, target, minf(1.0, delta * 5.0))
 
 func _query_river_depth() -> float:
 	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("get_sea_depth_at"):
+		var sea: float = scene.get_sea_depth_at(global_position)
+		if sea > 0:
+			return GameConst.wading_depth(scene, global_position, sea)
 	if scene != null and scene.has_method("get_river_depth_at"):
 		return GameConst.wading_depth(scene, global_position, float(scene.call("get_river_depth_at", global_position)))
 	return 0.0
@@ -9208,6 +9220,9 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 			var mag_path := "res://assets/models/weapons/m4_magazine.glb" if held_name == "Cargador de M4" else RIFLE_MAGAZINE_MODEL
 			if not _add_named_held_model(mag_path, "HeldRifleMagazine"):
 				_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
+			_clear_rifle_attachment()
+		"collectible", "ammo_shell":
+			_add_named_held_model(Coast.item_model(held_name), "HeldEvidence")
 			_clear_rifle_attachment()
 		_:
 			_build_third_person_pack()
@@ -12807,9 +12822,9 @@ func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
 	if main == null or is_dead or is_sleeping:
 		return null
-	var boat = main.get("lake_rowboat")
-	if is_instance_valid(boat) and boat.can_board_from(global_position):
-		return boat
+	for boat in [main.get("lake_rowboat"), main.get("east_rowboat")]:
+		if is_instance_valid(boat) and boat.can_board_from(global_position):
+			return boat
 	return null
 
 func _load_rowing_animation() -> void:
@@ -13435,7 +13450,10 @@ func _get_fishing_water_state() -> Dictionary:
 		var boat_main := get_tree().current_scene
 		if boat_main == null or not boat_main.has_method("get_river_depth_at"):
 			return result
-		if boat_main.get_river_depth_at(cast_pos) <= 0.05:
+		var depth: float = boat_main.get_river_depth_at(cast_pos)
+		if boat_main.has_method("get_sea_depth_at"):
+			depth=maxf(depth,boat_main.get_sea_depth_at(cast_pos))
+		if depth <= 0.05:
 			return result
 		result["near"] = true
 		result["facing"] = true

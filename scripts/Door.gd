@@ -11,7 +11,7 @@ const TEX_WOOD_FLOOR_DIFF := "res://assets/external/textures/wood_floor_deck/woo
 var _tween: Tween
 var _collision: CollisionShape3D
 
-func setup(label: String, size: Vector3, color: Color, open_angle: float, model_path: String = "") -> void:
+func setup(label: String, size: Vector3, color: Color, open_angle: float, model_path: String = "", collision_only := false) -> void:
 	display_name = label
 	open_yaw = open_angle
 	add_to_group("doors")
@@ -25,6 +25,8 @@ func setup(label: String, size: Vector3, color: Color, open_angle: float, model_
 	early_col.position = Vector3(size.x * 0.5, size.y * 0.5, 0.0)
 	add_child(early_col)
 	_collision = early_col
+	if collision_only:
+		return
 	var door_loaded := false
 	if model_path != "" and ResourceLoader.exists(model_path):
 		door_loaded = true

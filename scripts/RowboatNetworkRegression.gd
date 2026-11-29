@@ -16,6 +16,7 @@ func check(ok: bool, label: String) -> void:
 func run() -> void:
 	var server := OS.get_cmdline_user_args().has("--net-server")
 	var observer := OS.get_cmdline_user_args().has("--observer")
+	var dual := OS.get_cmdline_user_args().has("--two-boats")
 	var world := Fixtures.TestWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -56,18 +57,35 @@ func run() -> void:
 	boat.rotation.y = PI
 	world.lake_rowboat = boat
 	world.add_child(boat)
+	var east = BoatScript.new()
+	if dual:
+		# Place the test moorings within reach of the same initial character
+		# position; boat identity (not nearest-boat guessing) routes the RPC.
+		east.boat_id = "east"
+		east.lake_center = boat.lake_center
+		east.position = east.clamp_to_lake(boat.position+Vector3.RIGHT*1.5)
+		east.rotation.y = PI
+		world.east_rowboat = east
+		world.add_child(east)
+	else:
+		east.free()
 	var initial := boat.position
 	if server:
 		print("ROWBOAT_NETWORK_SERVER_READY")
 		var saw_occupant := false
 		var moved := false
+		var independent := false
 		for i in range(120):
 			await create_timer(0.1).timeout
 			saw_occupant = saw_occupant or boat.occupant != 0
 			moved = moved or boat.position.distance_to(initial) > 2.0
+			if dual and east.occupant and boat.occupant and east.occupant != boat.occupant:
+				independent = independent or east.position.z < initial.z-.6
 		check(saw_occupant, "ENet host accepted a real remote passenger")
 		check(moved, "ENet host simulated remote rowing input")
 		check(boat.occupant == 0, "Disconnect releases authoritative seat")
+		if dual:
+			check(independent and east.occupant==0,"Dos ocupantes reman simultaneamente y liberan ambas plazas")
 	else:
 		net.water_world_time = -10000.0 # Must be replaced by the server's fish clock.
 		boat.set_physics_process(false)
@@ -82,7 +100,14 @@ func run() -> void:
 		net.is_connected = true
 		var id := api.get_unique_id()
 		net.players[id] = {"pos": actor.position}
-		if observer:
+		if dual:
+			east.set_physics_process(false)
+			net.request_rowboat.rpc_id(1,"east:hello")
+		if OS.get_cmdline_user_args().has("--late"):
+			await create_timer(.6).timeout
+			check(not net.east_boat_state.is_empty() and east.occupant==0 and east.position.z<initial.z-.6,
+				"Union tardia recibe la posicion de la lancha vacia sin esperar a que se ocupe")
+		elif observer:
 			for i in range(50):
 				if boat.occupant != 0:
 					break
@@ -93,6 +118,14 @@ func run() -> void:
 			net.request_rowboat.rpc_id(1, "exit")
 			await create_timer(0.5).timeout
 			check(owner != 0 and owner != id and boat.occupant == owner, "Second ENet client cannot steal or release occupied boat")
+			if dual:
+				net.request_rowboat.rpc_id(1,"east:enter")
+				await create_timer(.3).timeout
+				check(east.occupant==id and actor.rowing_boat==east,"Segundo cliente ocupa la lancha independiente")
+				for i in 18:
+					net.rowboat_input.rpc_id(1,Vector2.UP)
+					await create_timer(.08).timeout
+				check(east.position.z < initial.z-.6,"Entrada de flechas aplicada a la lancha")
 		else:
 			await create_timer(0.3).timeout
 			net.request_rowboat.rpc_id(1, "enter")

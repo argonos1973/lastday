@@ -1,0 +1,136 @@
+"""Pack just the production meshes from the Blender study. Pillow, no external URI at runtime."""
+import copy
+import io
+import json
+import shutil
+import struct
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "tools/prototypes/coast/assets"
+DST = ROOT / "assets/models/environment/east_coast"
+
+
+def pack(source, target, select=None, collision=False):
+    data = (SRC / (source + ".glb")).read_bytes()
+    size = struct.unpack_from("<I", data, 12)[0]
+    old = json.loads(data[20:20+size])
+    raw = data[28+size:]
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}]}
+    binary = bytearray()
+    cache = {}
+
+    def store(key, val):
+        dest = doc.setdefault(key, [])
+        dest.append(val)
+        return len(dest)-1
+
+    def payload(v):
+        view = old["bufferViews"][v]
+        start = view.get("byteOffset", 0)
+        return raw[start:start+view["byteLength"]]
+
+    def view(content, stride=None):
+        binary.extend(b"\0" * (-len(binary) % 4))
+        result = {"buffer": 0, "byteOffset": len(binary), "byteLength": len(content)}
+        if stride:
+            result["byteStride"] = stride
+        binary.extend(content)
+        return store("bufferViews", result)
+
+    def use(key, i):
+        if (key, i) in cache:
+            return cache[key, i]
+        d = copy.deepcopy(old[key][i])
+        if key == "nodes":
+            if "children" in d:
+                d["children"] = [use("nodes", j) for j in d["children"]]
+            if "mesh" in d:
+                d["mesh"] = use("meshes", d["mesh"])
+            d["name"] = d["name"].removesuffix("-colonly").removesuffix("-col") + ("-colonly" if collision else "")
+        elif key == "meshes":
+            for p in d["primitives"]:
+                if collision:
+                    p["attributes"] = {"POSITION": p["attributes"]["POSITION"]}
+                    p.pop("material", None)
+                elif "material" in p:
+                    p["material"] = use("materials", p["material"])
+                p["attributes"] = {a: use("accessors", j) for a,j in p["attributes"].items()}
+                p["indices"] = use("accessors", p["indices"])
+        elif key == "accessors":
+            d["bufferView"] = use("bufferViews", d["bufferView"])
+        elif key == "bufferViews":
+            j = view(payload(i), d.get("byteStride"))
+            cache[key,i] = j
+            return j
+        elif key == "images":
+            img = Image.open(io.BytesIO(payload(d["bufferView"]))).convert("RGB")
+            out = io.BytesIO()
+            img.save(out, format="WEBP", quality=92, method=6,
+                     lossless=source=="exhibit" and not d["name"].endswith("_color"))
+            filename=d["name"]+".webp"
+            (DST/filename).write_bytes(out.getvalue())
+            d={"name":d["name"],"uri":filename,"mimeType":"image/webp"}
+        elif key == "textures":
+            d["extensions"] = {"EXT_texture_webp":{"source":use("images",d.pop("source"))}}
+            d["sampler"] = use("samplers",d["sampler"])
+            doc["extensionsUsed"] = doc["extensionsRequired"] = ["EXT_texture_webp"]
+        elif key == "materials":
+            if d.get("name") == "Suelo insular":
+                # Runtime uses the same source scans as the mainland. Do not
+                # distribute the fallback glTF texture a second time.
+                d={"name":"Suelo insular"}
+            for props in [d, d.get("pbrMetallicRoughness", {})]:
+                for k,t in props.items():
+                    if k.endswith("Texture"):
+                        t["index"] = use("textures",t["index"])
+        j = store(key, d)
+        cache[key,i] = j
+        return j
+
+    for i in old["scenes"][old["scene"]]["nodes"]:
+        if select is None or old["nodes"][i]["name"] in select:
+            doc["scenes"][0]["nodes"].append(use("nodes",i))
+    assert doc["scenes"][0]["nodes"]
+    doc["buffers"] = [{"byteLength":len(binary)}]
+    txt=json.dumps(doc,separators=(",",":")).encode()
+    txt+=b" "*(-len(txt)%4)
+    binary.extend(b"\0"*(-len(binary)%4))
+    result=struct.pack("<4sIIII",b"glTF",2,28+len(txt)+len(binary),len(txt),0x4e4f534a)+txt
+    (DST/(target+".glb")).write_bytes(result+struct.pack("<II",len(binary),0x004e4942)+binary)
+
+
+if __name__ == "__main__":
+    DST.mkdir(exist_ok=True)
+    pack("station","station")
+    pack("station","station_physics",{"StationShell-col","InteriorSolid-col"},True)
+    for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails"}),
+                        ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"})]:
+        pack("littoral",name,nodes)
+        pack("littoral",name+"_physics",{"MuelleEsteBase-colonly"} if name=="pier" else
+             {n for n in nodes if n.endswith("-col")},True)
+    pack("exhibit","exhibit")
+    pack("launch","launch")
+    pack("shell_box","shell_box")
+    pack("door","door")
+    # A Resource dependency is included automatically in every Godot export;
+    # a JSON opened by FileAccess alone would be absent from the final PCK.
+    (DST/"islands.tres").write_text('[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/json = '+
+                                   json.dumps((SRC/"islands.json").read_text())+'\n')
+    # The pilot runs the same water/fish code. Copy verbatim instead of keeping
+    # a simplified shader or a separate, drifting simulation implementation.
+    preview=SRC.parent
+    dependencies=[
+        "scripts/CoastLandscape.gd","scripts/RiverWater.gd","scripts/CombatProf.gd",
+        "scripts/FishController.gd","scripts/SimpleObjLoader.gd",
+        "shaders/fish_skin.gdshader","shaders/coast_ground.gdshader",
+        "assets/models/environment/east_coast/islands.tres",
+    ]
+    dependencies += ["assets/external/quaternius_fish_obj/OBJ/Fish%d.%s"%(i,ext)
+                     for i in (1,2,3) for ext in ("obj","mtl")]
+    for name in dependencies:
+        target=preview/name
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/name,target)

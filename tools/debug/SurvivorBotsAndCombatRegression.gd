@@ -255,6 +255,10 @@ class TestWorld extends "res://scripts/Main.gd":
 		return 0.4
 	func get_river_depth_at(pos: Vector3) -> float:
 		return water_depth if water_rect.has_point(Vector2(pos.x, pos.z)) else 0.0
+	func get_sea_depth_at(_pos: Vector3) -> float:
+		# This synthetic world only contains water_rect. Its dry fire fixture
+		# at (600,600) must not inherit the production ocean's depth.
+		return 0.0
 	func _is_on_road(pos: Vector3) -> bool:
 		return road_rect.has_point(Vector2(pos.x, pos.z))
 	func _is_player_in_house(pos: Vector3) -> bool:

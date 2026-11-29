@@ -318,6 +318,12 @@ func get_interaction_text(_player = null) -> String:
 			if now < ready:
 				return "%s - Fruta madurando (%ds)" % [display_name, int(ceil(ready - now))]
 			return "%s - [F] Recoger fruta" % display_name
+		"drink_seawater":
+			if _player!=null:
+				var error:=water_interaction_error(_player)
+				if not error.is_empty():
+					return error
+			return "Beber agua del mar (enferma) - [F]"
 		"drink_water":
 			if _player != null:
 				var water_error := water_interaction_error(_player)

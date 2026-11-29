@@ -35,6 +35,7 @@ const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
 
 const MAP_EXTENT := 500.0 # Legacy generation area: preserve existing density and spawn positions.
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
+const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
 const SurvivorBotManagerScript = preload("res://scripts/SurvivorBotManager.gd")
 
@@ -1840,7 +1841,11 @@ func _tick_drink_hold(delta: float) -> void:
 		_drink_hold_timer -= 1.0
 		_drink_hold_sips += 1
 		var _stats = _drink_hold_actor.stats
-		if _stats.thirst >= _stats.max_stat - 2.0:
+		if _drink_hold_source.action_type=="drink_seawater":
+			_stats.get_sick(20.0)
+			_stats.thirst=maxf(0,_stats.thirst-5.0)
+			_drink_hold_actor.notice.emit("El agua salada te ha enfermado y te deshidrata.")
+		elif _stats.thirst >= _stats.max_stat - 2.0:
 			_stats.overdrink_count += 1
 			if _stats.overdrink_count >= 3 and _stats.has_method("get_sick"):
 				_stats.get_sick(40.0)
@@ -2549,6 +2554,8 @@ func _load_server_world_state() -> void:
 	_built_shelters = (world_data.get("built_shelters", []) as Array).duplicate(true)
 	for door_name in world_data.get("open_doors", []):
 		_server_door_states[str(door_name)] = true
+	_pending_open_doors = world_data.get("open_doors", []).duplicate()
+	_apply_pending_doors()
 	# Campfire burn-down continues across restarts; timers store remaining ms.
 	var saved_cf_timers: Dictionary = world_data.get("campfire_fire_timers", {})
 	var now_ms := Time.get_ticks_msec()
@@ -2561,8 +2568,7 @@ func _load_server_world_state() -> void:
 	# and _restore_tamed_wolf rebinds it to the owner's new peer id on join.
 	_pending_tamed_wildlife.append_array(world_data.get("tamed_wildlife", []))
 	_apply_pending_tamed_wildlife()
-	if is_instance_valid(lake_rowboat):
-		lake_rowboat.restore_state(world_data.get("rowboat", {}), null)
+	SaveGameHooks.restore_boats(self, world_data)
 
 func _collect_server_players() -> Dictionary:
 	var out := {}
@@ -3083,7 +3089,11 @@ var _spawn_zones: Array = [
 	Vector3(85.0, 0.4, -180.0),
 	Vector3(-85.0, 0.4, 180.0),
 	Vector3(60.0, 0.4, 200.0),
-	Vector3(-60.0, 0.4, -200.0)
+	Vector3(-60.0, 0.4, -200.0),
+	# Outdoor city streets, dry mainland beaches, and the summit's open yard.
+	Vector3(9,0,652),Vector3(9,0,721),Vector3(9,0,814),Vector3(9,0,862),
+	Vector3(495,0,412),Vector3(495,0,562),Vector3(495,0,782),Vector3(495,0,852),
+	Vector3(-375,56,-360),Vector3(-385,56,-385),Vector3(-360,56,-375)
 ]
 
 func _distance_to_nearest_live_wolf(pos: Vector3) -> float:
@@ -3106,27 +3116,54 @@ func _get_random_spawn_pos() -> Vector3:
 		var zone: Vector3 = _spawn_zones[spawn_rng.randi() % _spawn_zones.size()]
 		var offset_x: float = spawn_rng.randf_range(-3.0, 3.0)
 		var offset_z: float = spawn_rng.randf_range(-3.0, 3.0)
-		var base_pos := Vector3(zone.x + offset_x, 0.0, zone.z + offset_z)
-		if _is_near_river(base_pos, 30.0):
+		var base_pos := resolve_spawn_point(Vector3(zone.x + offset_x, zone.y, zone.z + offset_z))
+		if base_pos==Vector3.INF:
 			continue
 		# Los lobos detectan al jugador a <60 m; exige el doble para que el
 		# personaje no aparezca dentro del radio de agresión de ninguno.
 		var wolf_dist := _distance_to_nearest_live_wolf(base_pos)
 		if wolf_dist >= 120.0:
-			var h := _get_ground_height(base_pos)
-			return Vector3(base_pos.x, h + 0.4, base_pos.z)
+			return base_pos
 		if wolf_dist > best_wolf_dist:
 			best_wolf_dist = wolf_dist
 			best_pos = base_pos
 	if best_wolf_dist >= 0.0:
-		var hb := _get_ground_height(best_pos)
-		return Vector3(best_pos.x, hb + 0.4, best_pos.z)
+		return best_pos
 	# Fallback: use center zone (safely inland) with ground height
 	var fb := Vector3(8.0, 0.0, 2.5)
 	if _is_near_river(fb, 30.0):
 		fb = Vector3(-35.0, 0.0, 40.0)
 	var h := _get_ground_height(fb)
 	return Vector3(fb.x, h + 0.4, fb.z)
+
+func resolve_spawn_point(candidate: Vector3) -> Vector3:
+	if _is_near_river(candidate,30.0) or get_sea_depth_at(candidate)>.05:
+		return Vector3.INF
+	var h:=_get_ground_height(candidate)
+	if HighMountainZone.in_bounds_xz(candidate.x,candidate.z):
+		h=maxf(h,HighMountainZone.ground_height_at(candidate))
+	if is_inside_tree():
+		var ground:=PhysicsRayQueryParameters3D.create(Vector3(candidate.x,h+1.2,candidate.z),
+			Vector3(candidate.x,h-1.2,candidate.z),1)
+		var hit:=get_world_3d().direct_space_state.intersect_ray(ground)
+		if not hit.is_empty():
+			if hit.normal.y<.8:
+				return Vector3.INF
+			h=hit.position.y
+	var pos:=Vector3(candidate.x,h+.4,candidate.z)
+	if _is_player_in_house(pos) or is_bot_blocked_at(pos,.65):
+		return Vector3.INF
+	if is_inside_tree():
+		var shape:=CapsuleShape3D.new()
+		shape.radius=.4
+		shape.height=1.8
+		var q:=PhysicsShapeQueryParameters3D.new()
+		q.shape=shape
+		q.transform.origin=Vector3(pos.x,h+1.05,pos.z)
+		q.collision_mask=1
+		if not get_world_3d().direct_space_state.intersect_shape(q,1).is_empty():
+			return Vector3.INF
+	return pos
 
 # Appearance args for restore_character_appearance, or [] when the record
 # carries none — the server character is bound to the one the player started
@@ -4096,6 +4133,8 @@ func _send_world_state_to_client(peer_id: int) -> void:
 		return
 	if net.is_host and (not net.players.has(peer_id) or net.players[peer_id].get("offline", false)):
 		return
+	if is_instance_valid(east_rowboat) and net.east_boat_peers.has(peer_id):
+		east_rowboat.send_snapshot(peer_id)
 	var open_doors: Array = []
 	# On dedicated server, doors don't exist as nodes — use the tracked state dictionary
 	if net.is_dedicated_server:
@@ -4220,7 +4259,7 @@ func _apply_pending_doors() -> void:
 		_pending_open_doors.erase(door_name)
 
 func _is_static_world_loot_id(action_id: String) -> bool:
-	for pfx in ["mushroom_", "house_loot_", "city_loot_", "barn_loot_", "remote_barn_", "tent_loot_", "remote_tent_", "city_tent", "loose_", "small_backpack_", "stone_", "wood_", "summit_", "hut_", "surv_"]:
+	for pfx in ["mushroom_", "house_loot_", "city_loot_", "barn_loot_", "remote_barn_", "tent_loot_", "remote_tent_", "city_tent", "loose_", "small_backpack_", "stone_", "wood_", "summit_", "hut_", "surv_", "coast_"]:
 		if action_id.begins_with(pfx):
 			return true
 	for entry in _dropped_items:
@@ -4238,7 +4277,8 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 	# server-known position, so the sender's proxy has to be within reach.
 	# (Static world-loot positions aren't tracked on the dedicated server;
 	# those ids are accepted but still deduped below.)
-	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id() and not _is_static_world_loot_id(action_id):
+	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id() \
+			and (action_id.begins_with("litoral_07_") or action_id.begins_with("coast_") or not _is_static_world_loot_id(action_id)):
 		var drop_pos := Vector3.INF
 		for entry in _dropped_items:
 			if str(entry.get("id", "")) == action_id:
@@ -4252,6 +4292,8 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 			var wa = world_actions_by_id.get(action_id)
 			if wa is Node3D and is_instance_valid(wa):
 				drop_pos = wa.global_position
+		if drop_pos==Vector3.INF and action_id.begins_with("coast_"):
+			return false
 		if drop_pos != Vector3.INF and not _sender_within(sender_id, drop_pos, 8.0):
 			return false
 	# The pickup enters the sender's inventory — record it so a quit before the
@@ -7283,17 +7325,19 @@ func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
 		_refresh_backpack_ui()
 
 func _is_water_drop_position(pos: Vector3) -> bool:
-	if not (has_method("get_river_depth_at") and float(get_river_depth_at(pos)) > 0.02):
+	if get_sea_depth_at(pos) <= .02 and get_river_depth_at(pos) <= .02:
 		return false
 	return not _pos_on_rowboat_deck(pos)
 
 # Dentro de la huella del casco y por encima de la linea de flotacion un drop
 # cae sobre la cubierta, no al agua (el raycast de suelo ignora prop_collision).
 func _pos_on_rowboat_deck(pos: Vector3) -> bool:
-	if not is_instance_valid(lake_rowboat):
-		return false
-	var local: Vector3 = lake_rowboat.global_transform.affine_inverse() * pos
-	return absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and pos.y > lake_rowboat.global_position.y + 0.3
+	for boat in [lake_rowboat, east_rowboat]:
+		if is_instance_valid(boat):
+			var local: Vector3 = boat.to_local(pos)
+			if absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3:
+				return true
+	return false
 
 func _play_water_drop_effect(pos: Vector3) -> void:
 	var splash_pos := pos
@@ -7694,6 +7738,9 @@ func _drop_paths_are_box_only(paths: Array) -> bool:
 	return true
 
 func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = "") -> Array:
+	var coast_model := Coast.item_model(item_name)
+	if not coast_model.is_empty():
+		return [coast_model]
 	if MilitaryJackets.VARIANTS.has(item_name):
 		return [MilitaryJackets.pickup_path(item_name)]
 	if AutumnClothes.VARIANTS.has(item_name):
@@ -8324,6 +8371,10 @@ func _create_map() -> void:
 	if _loading_label != null:
 		_set_loading_phase("Levantando la ciudad...")
 	await CityExpansion.create(self, is_server)
+	var coast_start := get_child_count()
+	Coast.create(self, is_server)
+	for i in range(coast_start,get_child_count()):
+		get_child(i).add_to_group("east_coast")
 	print("[GEN] cityexp=", Time.get_ticks_msec()-_gt, "ms")
 	_gt = Time.get_ticks_msec()
 	if _loading_label != null:
@@ -11950,6 +12001,15 @@ func _create_house_loot() -> void:
 		"jacket": tent_loot_pool[8], "food": tent_loot_pool[15],
 		"headlamp": headlamp,
 	})
+	Coast.Military.spawn_loot(self,{
+		"m4":m4_template,"m4_mag":m4_mag_template,"rifle":rifle_template,"mag":mag_template,
+		"vest":tent_loot_pool[18],"helmet":tent_loot_pool[14],"backpack":tent_loot_pool[19],
+		"pants":tent_loot_pool[3],"jacket":tent_loot_pool[8],"food":tent_loot_pool[15],"headlamp":headlamp,
+	},[house_loot_pool[0],house_loot_pool[3],house_loot_pool[4],house_loot_pool[5],
+		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
+		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
+		{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}])
 	# Water tower loot in the starting village (-43, 0, -48) and Clock Tower loot in the city (41, 0, 750)
 	var tower_rng := RandomNumberGenerator.new()
 	tower_rng.seed = _stable_loot_seed("towers_loot_v1")
@@ -13710,7 +13770,7 @@ func _execute_world_action(action, actor) -> void:
 				return
 			if actor.has_method("_start_fishing_near_water"):
 				actor._start_fishing_near_water()
-		"drink_water":
+		"drink_water", "drink_seawater":
 			var water_error := _water_action_error(action, actor)
 			if not water_error.is_empty():
 				actor.notice.emit(water_error)
@@ -13719,7 +13779,7 @@ func _execute_world_action(action, actor) -> void:
 			var in_hands = actor.get("hands")
 			if in_hands == null or not in_hands.has_method("has_item_in_hands") or not in_hands.has_item_in_hands():
 				held_dw = null
-			if held_dw != null and (held_dw.item_name == "Botella de plastico" or (held_dw.item_name in ["Botella de agua", "Botella de agua llena"] and held_dw.durability < held_dw.max_durability)):
+			if action.action_type=="drink_water" and held_dw != null and (held_dw.item_name == "Botella de plastico" or (held_dw.item_name in ["Botella de agua", "Botella de agua llena"] and held_dw.durability < held_dw.max_durability)):
 				_play_actor_action(actor, "plant", 5.0)
 				if actor.has_method("_play_bottle_fill_audio"):
 					actor._play_bottle_fill_audio(5.0, int(actor.get("_action_serial")))
@@ -15779,6 +15839,10 @@ func get_river_segments_for_minimap() -> Array:
 
 func get_structures_for_minimap() -> Array:
 	return [
+		{"pos": Coast.STATION, "color": Color.DARK_CYAN},
+		{"pos": Coast.PIER, "color": Color.SANDY_BROWN},
+		{"pos": Coast.CAY, "color": Color.DARK_SEA_GREEN},
+		{"pos": Coast.SALT_ISLAND, "color": Color.DARK_SEA_GREEN},
 		{"pos": Vector3(-25, 0, -18), "color": Color(0.5, 0.4, 0.3)},
 		{"pos": Vector3(-38, 0, 18), "color": Color(0.5, 0.4, 0.3)},
 		{"pos": Vector3(23, 0, 18), "color": Color(0.5, 0.4, 0.3)},
@@ -15861,6 +15925,8 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 	return 1.0 if get_river_depth_at(pos) <= 0.05 else 0.0
 
 func get_river_surface_y_at(world_pos: Vector3) -> float:
+	if Coast.BOUNDS.has_point(Vector2(world_pos.x,world_pos.z)):
+		return Coast.WATER_Y
 	# El agua se construye en la altura Y del segmento; exponerla evita que los
 	# efectos de lanzamiento queden bajo el plano o flotando sobre lagos/ríos.
 	for si: int in _candidate_river_segs(world_pos, 0.0):
@@ -15938,6 +16004,7 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if Coast.Military.inside_shelter(pos): return true
 	if CityExpansion.inside_building(pos): return true
 	if HighMountainZone.inside_summit_shelter(pos): return true
 	for hd in HOUSE_DATA:
@@ -17228,6 +17295,24 @@ func _clear_lake_granite_grass() -> void:
 
 var _rowboat_spawned := false
 var lake_rowboat: StaticBody3D
+var east_rowboat: StaticBody3D
+
+func east_ground_hit(pos: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(pos.x,64,pos.z),Vector3(pos.x,-12,pos.z),Coast.BED_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func get_sea_depth_at(pos: Vector3) -> float:
+	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		return 0
+	var hit := east_ground_hit(pos)
+	return maxf(0.0, Coast.WATER_Y-hit.position.y) if not hit.is_empty() else Coast.EastCoastDepth.depth(pos)
+
+func occupied_boat(peer_id: int):
+	if peer_id > 0:
+		for boat in [lake_rowboat, east_rowboat]:
+			if is_instance_valid(boat) and boat.occupant == peer_id:
+				return boat
+	return null
 
 func _create_lake_rowboat(center: Vector3, size: Vector2, yaw: float) -> void:
 	if _rowboat_spawned:
@@ -18335,6 +18420,11 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 	return false
 
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
+	if Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		for site: Dictionary in Coast.Military.sites():
+			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
+				return false
+		return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
 	if abs(pos.x) > MAP_EXTENT * 0.98 or (abs(pos.z) > MAP_EXTENT * 0.98 and not _is_in_southern_band(pos)):
 		return false
 	if CityExpansion.near_building(pos, 4.0):
@@ -18807,6 +18897,13 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
+	if Coast.BOUNDS.grow(max_distance).has_point(Vector2(pos.x,pos.z)):
+		for radius in [1.5,3.0,max_distance]:
+			for i in 24:
+				var q: Vector3=pos+Vector3.RIGHT.rotated(Vector3.UP,TAU*i/24)*radius
+				if get_sea_depth_at(q)>.4 and radius<nearest_distance:
+					nearest_distance=radius
+					nearest_point=Vector3(q.x,Coast.WATER_Y,q.z)
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var center: Vector3 = segment["center"]
@@ -19056,6 +19153,11 @@ var _ground_exclude_refresh := 0.0
 var _ground_exclude_count := -1
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
+	if Coast.BOUNDS.has_point(Vector2(x,z)):
+		var bed := east_ground_hit(Vector3(x,0,z))
+		if not bed.is_empty():
+			return bed.position.y
+		return Coast.Landscape.height_at(Vector3(x,0,z),Coast.LANDSCAPE_OFFSET)
 	# Hills from _generated_hills are the analytic terrain height. The physics
 	# raycast finds prop surfaces and hill collision meshes — but on the
 	# dedicated server there are no hill meshes, only the flat GroundCollision
@@ -19159,6 +19261,8 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _get_ground_height(pos: Vector3) -> float:
+	if Rect2(492,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+8,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
+		return Coast.EastCoastDepth.ground_height(pos)
 	var max_h := 0.0
 	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
 	for hill_idx in _hill_grid.get(hcell, []):
@@ -19588,6 +19692,7 @@ func _create_forest(data_only := false) -> void:
 	await _append_southern_growth(batch_transforms, all_tree_positions, forest_rng, data_only)
 	_append_city_avenue_trees(batch_transforms, all_tree_positions)
 	_append_northern_road_reforest(batch_transforms, all_tree_positions, data_only)
+	Coast.append_forest(self,batch_transforms,all_tree_positions)
 	if data_only:
 		_hide_depleted_forest_trees()
 		return

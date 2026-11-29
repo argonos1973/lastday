@@ -117,6 +117,8 @@ static func reasons(b: Dictionary, d: Dictionary, night: bool = false) -> Array:
 	# treating every warm_up/cool_off as urgent can prevent leaving camp.
 	if action != "rest" and act in ["freeze_march", "fire_rescue", "night_supplies", "firstaid", "water_escape", "need_light"]:
 		out.append("recovery")
+	if act in ["board_boat","boat_return"] and bool(b.get("_boat_journey",{}).get("safety_return",false)):
+		out.append("recovery")
 	if night and action not in ["rest", "return_home"] and act in ["rest", "rest_home"]:
 		out.append("night_refuge")
 	# A finite local food/water job can interrupt a strategic trip even above
