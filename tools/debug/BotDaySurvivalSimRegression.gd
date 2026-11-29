@@ -481,19 +481,25 @@ func _d14() -> void:
 
 func _d15() -> void:
 	print("D15: frio mojado y sueño bajo sin fuego ni refugio")
-	var env := _new_world(12.0, 15.0)
-	var mgr: DayMgr = env.mgr
-	var elena: Dictionary = mgr.bots[901]
-	_place_bot(elena, Vector3(0, .4, 0), {"health": 20.0, "hunger": 80.0, "thirst": 80.0,
-		"sleep": 6.0, "body_temperature": 35.1, "inventory": []})
-	elena.clothing = "Camiseta,Pantalones,Zapatillas"
-	elena.vstats.wetness = 1.0
-	var reps := simulate(env, [elena], {"dt": 1.0, "steps": 90, "advance_clock": false})
-	print("D15 hp=", elena.health, " temp=", elena.vstats.body_temperature,
-		" wet=", elena.vstats.wetness, " sleep=", elena.vstats.sleep, " acts=", reps[0].acts)
-	check(not elena.vstats.dead and elena.health > 0.0, "D15 sobrevive al frio sin quedar sentado esperando el colapso")
-	check(elena.vstats.body_temperature >= 35.4 and elena.vstats.wetness < .3,
-		"D15 se seca y recupera temperatura real")
+	for scenario in [[12.0, 80.0], [23.0, 80.0], [23.0, 35.0]]:
+		var hour: float = scenario[0]
+		var env := _new_world(hour, 15.0)
+		var elena: Dictionary = env.mgr.bots[901]
+		_place_bot(elena, Vector3(0, .4, 0), {"health": 20.0, "hunger": scenario[1], "thirst": 80.0,
+			"sleep": 6.0, "body_temperature": 35.1, "inventory": []})
+		elena.clothing = "Camiseta,Pantalones,Zapatillas"
+		elena.vstats.wetness = 1.0
+		if scenario[1] < 40.0:
+			var start: Vector3 = elena.proxy.global_position
+			env.mgr._tick_bot(elena, 1.0)
+			check(elena.proxy.global_position.distance_to(start) > 0.1,
+				"D15 sin luz se mueve para calentarse antes del colapso, aunque falte comida")
+		var reps := simulate(env, [elena], {"dt": 1.0, "steps": 90, "advance_clock": false})
+		print("D15 hour=", hour, " hunger=", scenario[1], " hp=", elena.health, " temp=", elena.vstats.body_temperature,
+			" wet=", elena.vstats.wetness, " sleep=", elena.vstats.sleep, " acts=", reps[0].acts)
+		check(not elena.vstats.dead and elena.health > 0.0, "D15 %.0fh sobrevive al frio sin esperar el colapso" % hour)
+		check(elena.vstats.body_temperature >= 35.4 and elena.vstats.wetness < .3,
+			"D15 %.0fh se seca y recupera temperatura real" % hour)
 
 func _d16() -> void:
 	print("D16: un escape del agua invalida la marcha termica de la otra orilla")

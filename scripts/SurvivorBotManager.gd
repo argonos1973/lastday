@@ -2100,11 +2100,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# agua fria drena temp mas rapido que el fuego la sube).
 	if world != null and world.has_method("get_river_depth_at"):
 		var cur_depth := float(world.get_river_depth_at(proxy.global_position))
-		# Ya mojado, un vado al tobillo no es una emergencia distinta de la
-		# orilla seca: tratarlo como escape absoluto oscilaba contra el objetivo
-		# que cruzaba ese mismo vado y dejaba al bot corriendo en el sitio.
-		var cold_water := cur_depth > WADE_DEPTH and _bot_cold_water_guard(b)
-		if cur_depth > FORD_MAX_DEPTH or cold_water:
+		if _bot_needs_water_escape(b, cur_depth):
+			var cold_water := _bot_cold_water_guard(b)
 			b["drink_at"] = Vector3.INF
 			b["drinking_timer"] = 0.0
 			b["crouching"] = false
@@ -13549,6 +13546,21 @@ const WADE_DEPTH := 0.55
 # corazon del lago (hasta 4 m) — queda fuera: ahi no llega ni el ciervo.
 const FORD_MAX_DEPTH := 2.55
 
+func _bot_needs_water_escape(b: Dictionary, depth: float) -> bool:
+	if depth > FORD_MAX_DEPTH:
+		return true
+	if depth <= 0.05 or not _bot_cold_water_guard(b):
+		return false
+	# Finish on dry land: cancelling at WADE_DEPTH let a fire on the other
+	# bank pull Elena back into the channel every time she reached 0.53 m.
+	if depth > WADE_DEPTH or b.has("_water_escape"):
+		return true
+	# A cold bot can also start/reload on that shallow lip without a prior
+	# escape. Road fords remain usable for directed trips to heat/shelter.
+	var proxy: Node3D = b.get("proxy")
+	return _bot_cold_disengage_temp_reached(b) and is_instance_valid(proxy) \
+		and not (world.has_method("_is_on_road") and world._is_on_road(proxy.global_position))
+
 # Punto cercano con agua vadeable o seca para salir de una zona profunda donde
 # _is_pos_blocked no dejaria dar ni un paso. Sondea en anillos y devuelve la
 # primera orilla alcanzable o la posicion menos profunda hallada.
@@ -15193,11 +15205,13 @@ func _bot_cold_water_guard(b: Dictionary) -> bool:
 func _bot_prefers_dry_nav(b: Dictionary) -> bool:
 	if not _bot_cold_water_guard(b):
 		return false
-	# La excepcion de rescate termico si permite un vado corto; para ese caso el
-	# grafo normal ponderado puede usarlo. El grafo seco es para viajes ordinarios
-	# frios/mojados, donde entrar en agua seria contradecir la regla de movimiento.
+	# Mild thermal recovery can use a short weighted ford. Near hypothermia
+	# use the dry graph even when heading to heat: otherwise each completed
+	# escape immediately replans through the same channel. Road fords remain
+	# open in the dry graph too.
 	var st: SurvivalStats = b.get("vstats")
-	return st == null or st.wetness < 0.30 or str(b.get("_act", "")) not in ["rest", "fire_rescue", "cold_escape"]
+	return st == null or st.wetness < 0.30 or _bot_cold_disengage_temp_reached(b) \
+		or str(b.get("_act", "")) not in ["rest", "fire_rescue", "cold_escape"]
 
 func _bot_cold_water_limit(b: Dictionary, depth_cur: float) -> float:
 	if _bot_is_freezing(b) or _bot_cold_water_guard(b):
@@ -16022,10 +16036,15 @@ func _bot_prepare_night_supplies(b: Dictionary, delta: float) -> bool:
 		return true
 	# No light must not trap a freezing bot in idle. Use the same final
 	# emergency movement as the ordinary refuge branch, after heat/refuge
-	# options fail; lethal exhaustion still takes the sleep path.
+	# options fail. The 4..8 sleep band still needs short warming movement
+	# while cold vetoes a nap; allow the nap as soon as it can persist.
 	var cold_stats: SurvivalStats = b.get("vstats")
-	if (cold_stats == null or cold_stats.sleep > 8.0) and _bot_freeze_march(b, delta):
-		return true
+	if _bot_is_freezing(b) and (cold_stats == null or cold_stats.sleep > 4.0):
+		if cold_stats != null and cold_stats.sleep <= 8.0 and not _bot_should_wake(b, true) \
+				and _bot_try_start_sleep(b, true):
+			return true
+		if _bot_freeze_march(b, delta):
+			return true
 	# Sin refugio ni luz ni nada alcanzable: dormir en el sitio gana a
 	# quedarse de pie hasta el amanecer — el desgaste dormido es x0.3 y
 	# el despertar de _bot_should_wake cubre hambre/sed letales y frio.
@@ -16088,13 +16107,13 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 	var wake_predator := _sensed_node(b, "_s_predator")
 	if b.get("aggro_target") != null or (wake_predator != null and InterruptionManager.predator_demands_response(b, wake_predator)) or b.get("_s_foe") != null:
 		return true
-	# Dormir dentro del rio no es descanso: si el agua pasa de vadeable
-	# (empujon, deriva de nav, respawn dentro) despierta al instante — el
-	# escape a lo somero va por encima de recuperar sueño.
+	# Use the same shore condition as the awake decision loop: a cold bot
+	# must not sleep through the last shallow stretch of its escape.
 	var proxy_sw: Node3D = b.get("proxy")
-	if proxy_sw != null and world != null and world.has_method("get_river_depth_at") \
-			and float(world.get_river_depth_at(proxy_sw.global_position)) > WADE_DEPTH:
-		return true
+	if proxy_sw != null and world != null and world.has_method("get_river_depth_at"):
+		var depth := float(world.get_river_depth_at(proxy_sw.global_position))
+		if depth > WADE_DEPTH or _bot_needs_water_escape(b, depth):
+			return true
 	if not (b.get("_ambush", {}) as Dictionary).is_empty():
 		return true # una emboscada activa lo saca de la cama
 	if float(b.get("hide_timer", 0.0)) > 0.0 or float(b.get("flee_until", 0.0)) > 0.0:

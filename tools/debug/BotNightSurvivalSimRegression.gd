@@ -62,6 +62,7 @@ class FakeNet extends Node:
 
 class SimWorld extends "res://scripts/Main.gd":
 	var water_rect := Rect2(100000.0, 100000.0, 8.0, 8.0)
+	var road_rect := Rect2()
 	var flat_water_depth := 1.0
 	var house_pts: Array = []
 	var river_segs: Array = []
@@ -107,7 +108,7 @@ class SimWorld extends "res://scripts/Main.gd":
 	func _is_in_open_house(_pos: Vector3) -> bool:
 		return false
 	func _is_on_road(_pos: Vector3) -> bool:
-		return false
+		return road_rect.has_point(Vector2(_pos.x, _pos.z))
 	func _is_near_built_shelter(pos: Vector3, _margin: float = 4.0) -> bool:
 		for sh in _built_shelters:
 			var sp = sh.get("pos")
@@ -938,8 +939,20 @@ func _s29() -> void:
 				pair[0].build_with_ford([], world.river_segs, pair[1])
 			else:
 				pair[0].build([], world.river_segs, pair[1])
-		for start in [Vector3(-18.8, .4, -61.5), Vector3(-16.4, .4, -63.4)]:
-			_place_bot(b, start, {"body_temperature": 33.7, "wetness": 1.0, "sleep": 55.0, "hunger": 79.0, "thirst": 72.0, "inventory": []})
+		# Elena died at the first shallow bank below WADE_DEPTH on 29/11.
+		# Include starting there without a retained escape, as after a reload.
+		for scenario in [[Vector3(-18.8, .4, -61.5), 55.0], [Vector3(-16.4, .4, -63.4), 55.0],
+				[Vector3(-59.573467, .075, -13.191019), 55.0], [Vector3(-59.573467, .075, -13.191019), 3.0],
+				[Vector3(23.137842, .075, -65.522407), 55.0], [Vector3(23.137842, .075, -65.522407), 3.0],
+				[Vector3(-59.573467, .075, -13.191019), 55.0, true]]:
+			var start: Vector3 = scenario[0]
+			var far_fire: bool = scenario.size() > 2
+			if far_fire:
+				var fp := Vector3(-50, .4, -14)
+				world._net_campfire_built("s29_heat", fp)
+				world._net_campfire_lit("s29_heat", "s29_heat", fp)
+			_place_bot(b, start, {"body_temperature": 33.7, "wetness": 1.0, "sleep": scenario[1], "hunger": 79.0, "thirst": 72.0, "inventory": []})
+			b.proxy.set_meta("proxy_health", b.vstats.health)
 			b.erase("_water_escape")
 			b["path"] = []
 			b["path_timer"] = 0.0
@@ -949,8 +962,47 @@ func _s29() -> void:
 				if world.get_river_depth_at(b.proxy.global_position) <= 0.05:
 					reached_bank = true
 					break
-			check(reached_bank, "S29 sale del cauce suroeste con grafo seco (native=%s start=%s pos=%s depth=%.2f)" %
-				[native_nav, start, b.proxy.global_position, world.get_river_depth_at(b.proxy.global_position)])
+			check(reached_bank, "S29 sale del cauce a tierra seca (native=%s sleep=%.0f fire=%s start=%s pos=%s depth=%.2f act=%s)" %
+				[native_nav, scenario[1], far_fire, start, b.proxy.global_position, world.get_river_depth_at(b.proxy.global_position), b.get("_act")])
+			if far_fire:
+				var reentered_cold := false
+				for tick in 200:
+					mgr._tick_bot(b, .1)
+					if b.vstats.body_temperature <= mgr.BOT_COLD_DISENGAGE_TEMP \
+							and world.get_river_depth_at(b.proxy.global_position) > mgr.WADE_DEPTH:
+						reentered_cold = true
+				check(not reentered_cold and not b.vstats.dead
+						and world.get_river_depth_at(b.proxy.global_position) <= .05,
+					"S29 el calor de la otra orilla no reinicia el bucle (native=%s pos=%s temp=%.2f hp=%.1f depth=%.2f reentered=%s)" %
+					[native_nav, b.proxy.global_position, b.vstats.body_temperature, b.vstats.health,
+					world.get_river_depth_at(b.proxy.global_position), reentered_cold])
+				world.expire_campfire("s29_heat")
+	# A shallow road crossing toward real heat remains usable; repeatedly
+	# escaping from its middle would replace the bank bug with a ford loop.
+	env = _new_world(15.0, {}, true)
+	env.dc.time_of_day = 14.0
+	world = env.world
+	mgr = env.mgr
+	b = mgr.bots[901]
+	world.water_rect = Rect2(-3, -2, 6, 4)
+	world.flat_water_depth = .45
+	world.road_rect = Rect2(-5, -3, 15, 6)
+	var fire := Vector3(8, .4, 0)
+	world._net_campfire_built("s29_ford_heat", fire)
+	world._net_campfire_lit("s29_ford_heat", "s29_ford_heat", fire)
+	_place_bot(b, Vector3(-2, .4, 0), {"body_temperature": 35.1, "wetness": 1.0, "inventory": []})
+	var crossed := false
+	var ford_progress := -2.0
+	for tick in 200:
+		mgr._tick_bot(b, .1)
+		if world.get_river_depth_at(b.proxy.global_position) > .05 and str(b.get("_act")) != "water_escape":
+			ford_progress = maxf(ford_progress, b.proxy.global_position.x)
+		if b.proxy.global_position.x > 3.0:
+			crossed = true
+			break
+	check(crossed and ford_progress > 2.0 and not b.vstats.dead,
+		"S29 conserva el cruce del vado hacia la fogata (pos=%s ford_x=%.2f act=%s)" %
+		[b.proxy.global_position, ford_progress, b.get("_act")])
 
 func _s28() -> void:
 	print("S28: sed aprendida rompe la formacion antes del borde letal")
