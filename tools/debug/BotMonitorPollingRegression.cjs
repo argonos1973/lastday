@@ -46,7 +46,7 @@ console.log('BotMonitorMapRegression errors=0');
 const mapSource = html.slice(html.indexOf('const MAP_MIN_SPAN'), html.indexOf('const CHAT_KIND'));
 const canvasContext = new Proxy({}, {get:(obj,key)=>obj[key] || (()=>{}), set:(obj,key,val)=>(obj[key]=val,true)});
 const canvas = {width:400,height:360,clientWidth:400,getContext:()=>canvasContext};
-const mapContext = {Math, JSON, Number, String, isFinite, BOT_COLORS:{},
+const mapContext = {Math, JSON, Number, String, isFinite, BOT_COLORS:{}, drawCoastMapLayer:()=>{},
  localStorage:{getItem:()=>null,setItem:()=>{}},
  document:{getElementById:id=>id==='mapCanvas' ? canvas : {}}};
 vm.createContext(mapContext);vm.runInContext(mapSource,mapContext);

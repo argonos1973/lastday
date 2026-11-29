@@ -12,6 +12,7 @@ outputs/
 FBX2glTF*
 
 # Downloaded/source archives and conversion leftovers
+tools/blender/sources/polyhaven_coast/
 *.zip
 *.blend
 *.blend1

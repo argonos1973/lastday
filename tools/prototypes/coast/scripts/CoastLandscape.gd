@@ -179,6 +179,9 @@ static func fish_specs(offset: Vector3, depth: Callable, east_only := true) -> A
 	var result: Array=[]
 	# Near the two landings, then distributed around the individual island shelves.
 	var centres := [Vector3(515,WATER_Y,698)] if east_only else [Vector3(34,WATER_Y,18),Vector3(-34,WATER_Y,-20)]
+	if east_only:
+		for z in range(-450,350,160):
+			centres.append(Vector3(515,WATER_Y,z))
 	for centre: Vector3 in centres:
 		for i in 20:
 			var p:=centre+Vector3(rng.randf_range(-3,3),0,rng.randf_range(-2,2))

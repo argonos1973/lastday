@@ -129,7 +129,7 @@ static func collect_player_data(player: Node) -> Dictionary:
 	data["rowboat_aboard"] = is_instance_valid(player.get("rowing_boat"))
 	if data["rowboat_aboard"]:
 		data["boat_id"] = player.rowing_boat.boat_id
-	data["rifle_ammo"] = {"initialized": player._rifle_ammo_initialized, "magazine": player._rifle_magazine, "reserve": player._rifle_reserve_ammo, "m4_initialized": player._m4_ammo_initialized, "m4_magazine": player._m4_magazine, "m4_reserve": player._m4_reserve_ammo}
+	data["rifle_ammo"] = player.rifle_ammo_state()
 	var anim := "idle"
 	if player.has_method("_get_current_anim"):
 		anim = player._get_current_anim()
@@ -510,6 +510,7 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 				player._stored_back_items[slot] = null
 	# Restore only an explicitly saved held item, including empty hands.
 	var ammo: Dictionary = data.get("rifle_ammo", {})
+	player.restore_shotgun_ammo(ammo)
 	player._rifle_ammo_initialized = bool(ammo.get("initialized", false))
 	player._rifle_magazine = clampi(int(ammo.get("magazine", 0)), 0, player.RIFLE_MAG_SIZE)
 	player._rifle_reserve_ammo = maxi(0, int(ammo.get("reserve", 0)))

@@ -4079,6 +4079,7 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 				player._stored_back_items[slot] = null
 	# Rifle magazine/reserve
 	var ammo: Dictionary = extra.get("rifle_ammo", {})
+	player.restore_shotgun_ammo(ammo)
 	if not ammo.is_empty():
 		player._rifle_ammo_initialized = bool(ammo.get("initialized", false))
 		player._rifle_magazine = clampi(int(ammo.get("magazine", 0)), 0, player.RIFLE_MAG_SIZE)
@@ -5806,14 +5807,7 @@ func _build_inventory_sync_extra(actual_held) -> Dictionary:
 		extra["back_items"] = back_items
 	if "_held_item_external" in player and player._held_item_external and actual_held != null:
 		extra["held_item_data"] = actual_held.to_dict()
-	extra["rifle_ammo"] = {
-		"initialized": player._rifle_ammo_initialized,
-		"magazine": player._rifle_magazine,
-		"reserve": player._rifle_reserve_ammo,
-		"m4_initialized": player._m4_ammo_initialized,
-		"m4_magazine": player._m4_magazine,
-		"m4_reserve": player._m4_reserve_ammo,
-	}
+	extra["rifle_ammo"] = player.rifle_ammo_state()
 	if player.stats != null and player.stats.has_method("to_dict"):
 		var stats_extra: Dictionary = player.stats.to_dict()
 		stats_extra.erase("health")
@@ -7932,6 +7926,8 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 			return [K_SURVIVAL + "box-large.glb", K_SURVIVAL + "box.glb"]
 
 func _get_drop_scale(item_name: String, item_type: String) -> float:
+	if not Coast.item_model(item_name).is_empty():
+		return 1.0
 	if MilitaryJackets.VARIANTS.has(item_name):
 		return 0.5
 	if AutumnClothes.VARIANTS.has(item_name):
@@ -17344,6 +17340,17 @@ func _apply_material_recursive(node: Node, mat: Material) -> void:
 func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, color: Color) -> void:
 	if CityExpansion.reserves_terrain(pos, maxf(radius_x, radius_z)): return
 	if _is_near_road(pos, maxf(radius_x, radius_z)+5.0): return
+	# The former eastern backdrop overlaps the new northern beach and sea.
+	# Reserve the whole visible footprint, including the irregular ridge edge.
+	var coast_margin:=maxf(radius_x,radius_z)*1.35
+	if Coast.BOUNDS.grow_individual(12,0,0,0).intersects(Rect2(
+			Vector2(pos.x-coast_margin,pos.z-coast_margin),Vector2.ONE*coast_margin*2)):
+		# Keep the old client generation stream stable when omitting the mesh.
+		# Dedicated terrain records never consumed these mesh-only draws.
+		if net==null or not net.is_dedicated_server:
+			for i in 6*18:
+				_world_rng.randf_range(.78,1.18)
+		return
 	if not node_name.contains("SnowCap"):
 		var hill_idx := _generated_hills.size()
 		_generated_hills.append({

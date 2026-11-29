@@ -18,7 +18,7 @@ static func near_building(pos: Vector3, margin: float) -> bool:
  return false
 
 static func inside_building(pos: Vector3) -> bool:
- if pos.y>=-.2 and pos.y<3.8 and preload("res://scripts/EastCoast.gd").station_contains(pos):return true
+ if preload("res://scripts/EastCoast.gd").station_shelters(pos):return true
  if preload("res://scripts/CityClockTower.gd").contains(pos):return true
  for definition in BLOCK.BUILDINGS:
   var offset: Vector3=pos-CENTER-definition.position

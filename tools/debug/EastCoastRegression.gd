@@ -20,6 +20,96 @@ func check(ok: bool, what: String) -> void:
 	print("PASS " if ok else "FAIL ",what)
 	errors += int(not ok)
 
+func walk(body: CharacterBody3D, target: Vector3) -> bool:
+	for frame in 300:
+		await physics_frame
+		var delta := target-body.position
+		if Vector2(delta.x,delta.z).length()<.16:
+			return absf(delta.y)<.22
+		var horizontal:=Vector3(delta.x,0,delta.z)
+		body.velocity=horizontal.normalized()*minf(3,horizontal.length()/body.get_physics_process_delta_time())+Vector3.DOWN*2
+		body.move_and_slide()
+	return false
+
+func architecture(world) -> void:
+	var door=world.get_node("litoral_07_door")
+	door.set_open(true,false)
+	await create_timer(.4).timeout
+	var body:=CharacterBody3D.new()
+	var shape:=CollisionShape3D.new()
+	var capsule:=CapsuleShape3D.new()
+	capsule.radius=.35
+	capsule.height=1.75
+	shape.shape=capsule
+	shape.position.y=.9
+	body.add_child(shape)
+	body.floor_snap_length=.4
+	world.add_child(body)
+	body.position=C.STATION+Vector3(0,.16,7)
+	var route: Array[Vector3]=[
+		Vector3(0,.15,3.9),Vector3(-6.14,.15,3.9),
+		Vector3(-6.14,3.95,-3.9),Vector3(-3.4,3.95,-3.9),
+		Vector3(-3.4,3.95,3.9),Vector3(-4.83,3.95,3.9),
+		Vector3(-4.83,7.75,-3.9),Vector3(-3.4,7.75,-3.9),
+		Vector3(0,7.75,-3.9)]
+	var reached:=true
+	for point in route:
+		if not await walk(body,C.STATION+point):
+			reached=false
+			print("STATION_ROUTE stopped=",body.position-C.STATION," target=",point)
+			break
+	check(reached,"Capsula real: entrada, segunda planta y azotea por ambas escaleras")
+	if reached:
+		route.reverse()
+		for point in route:
+			reached=reached and await walk(body,C.STATION+point)
+		reached=reached and await walk(body,C.STATION+Vector3(0,.15,7))
+		check(reached,"Regreso de azotea al exterior por las escaleras")
+	body.free()
+	var manager:=SurvivorBotManager.new()
+	manager.world=world
+	var proxy:=Node3D.new()
+	world.add_child(proxy)
+	for fallback in [false,true]:
+		world.bot_nav=NavPathfinding.new() if fallback else world._new_nav_pathfinding()
+		world.bot_nav.build(world.wildlife_blockers,[])
+		proxy.position=C.STATION+Vector3(0,.15,7)
+		var b: Dictionary={"proxy":proxy,"bot_id":901,"pos":proxy.position,"rot":0.0,
+			"health":100.0,"hunger":95.0,"thirst":95.0,"energy":100.0,
+			"path":[],"path_idx":0,"path_timer":0.0,"stuck_timer":0.0,"stuck_count":0,
+			"last_move_pos":proxy.position,"has_rifle":false,"avoid_t":0.0,"anim":"idle","_mem":{}}
+		for destination in [Vector3(4.1,.15,-1.2),Vector3(0,3.95,-2),Vector3(0,7.75,-3.9),Vector3(0,.15,8)]:
+			var target: Vector3=C.STATION+destination
+			var crossed:=false
+			var jumped:=false
+			for tick in 1400:
+				if proxy.position.distance_to(target)<.4:
+					break
+				var before:=proxy.position
+				manager._move_bot_towards(b,target,3.5,.05,"walk")
+				var q:=PhysicsRayQueryParameters3D.create(before+Vector3.UP*.85,proxy.position+Vector3.UP*.85,1)
+				var hit: Dictionary=world.get_world_3d().direct_space_state.intersect_ray(q)
+				if not crossed and proxy.position.distance_to(before)>.001 and not hit.is_empty():
+					print("STATION_CROSS ",before-C.STATION," -> ",proxy.position-C.STATION," hit=",hit.get("collider")," waypoint=",b.get("_interior_last_waypoint"))
+				if not jumped and absf(proxy.position.y-before.y)>.3:
+					print("STATION_JUMP ",before-C.STATION," -> ",proxy.position-C.STATION," waypoint=",b.get("_interior_last_waypoint"))
+				crossed=crossed or (proxy.position.distance_to(before)>.001 and not hit.is_empty())
+				jumped=jumped or absf(proxy.position.y-before.y)>.3
+				if tick%100==0:
+					await physics_frame
+			check(proxy.position.distance_to(target)<.4 and not crossed and not jumped,
+				"Bot navega comisaria %s fallback=%s sin cruzar muros ni saltos: %s"%[destination,fallback,proxy.position-C.STATION])
+			if proxy.position.distance_to(target)>=.4:
+				print("STATION_BOT waypoint=",b.get("_interior_last_waypoint")," block=",b.get("_last_step_block")," route=",b.get("_station_path"))
+				break
+	proxy.free()
+	manager.free()
+	for z in [-480,-200,0,300,850]:
+		var p:=Vector3(497,0,z)
+		var hit: Dictionary=world.east_ground_hit(p)
+		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520,0,z))>3,
+			"Playa y mar fisicos en Z=%d"%z)
+
 func run() -> void:
 	var world := CoastWorld.new()
 	root.add_child(world)
@@ -34,7 +124,28 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	var hills_before: int=world._generated_hills.size()
+	for dedicated in [true,false]:
+		world.net.is_dedicated_server=dedicated
+		var expected:=RandomNumberGenerator.new()
+		expected.state=world._world_rng.state
+		if not dedicated:
+			for i in 6*18:
+				expected.randf_range(.78,1.18)
+		world._create_mountain_peak("MountainPeak",Vector3(570,-.35,-400),70,50,24,-88,Color.DARK_GREEN)
+		check(world._generated_hills.size()==hills_before,
+			"La antigua montana de fondo no invade la playa norte (dedicado=%s)"%dedicated)
+		check(world._world_rng.state==expected.state,
+			"Reservar la costa conserva los sorteos del mundo (dedicado=%s)"%dedicated)
+	world.net.is_dedicated_server=not render
 	print("SETUP ms=", (Time.get_ticks_usec()-start)/1000.0)
+	if "--architecture-only" in OS.get_cmdline_user_args():
+		Engine.time_scale=8
+		await physics_frame
+		await architecture(world)
+		print("EastCoastRegression errors=",errors)
+		quit(int(errors>0))
+		return
 	var terrain: Node3D=load(C.DIR+"cay.glb").instantiate()
 	var mesh=terrain.find_children("*","MeshInstance3D",true,false)[0].mesh
 	var colors: PackedColorArray=mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
@@ -172,7 +283,8 @@ func run() -> void:
 	actor.inventory.items.append(Item.from_dict(shell.to_dict()))
 	actor._load_ammo_item(actor.inventory.items[0])
 	check(actor._first_ammo_item_index(false)==-1 and actor._first_ammo_item_index(true)==-1
-		and actor.inventory.items[0].quantity==4,"Los cartuchos restaurados no alimentan ningun fusil")
+		and actor.inventory.items[0].quantity==3 and actor._shotgun_reserve==1,
+		"Los cartuchos restaurados alimentan solo la escopeta")
 	actor.free()
 	if not render:
 		for id in [2,3]:

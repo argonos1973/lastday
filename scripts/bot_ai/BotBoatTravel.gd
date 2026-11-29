@@ -159,7 +159,24 @@ func _plan(boat, trip: Dictionary) -> bool:
 	if bool(trip.returning):
 		var p: Vector3=trip.home_boat
 		var yaw: float=trip.home_yaw
-		landing={"boat":p,"shore":trip.home,"approach":p+Vector3(sin(yaw),0,cos(yaw))*14}
+		# A boat can finish docking stern-first. Its saved heading alone does
+		# not tell us which side of the berth is open water.
+		var approach:=Vector3.INF
+		var best_depth:=-INF
+		for sign_ in [1.0,-1.0]:
+			var candidate: Vector3=p+Vector3(sin(yaw),0,cos(yaw))*14*sign_
+			var clear:=true
+			for step in range(1,6):
+				if not boat.contains_hull_at(p.lerp(candidate,step/5.0),yaw):
+					clear=false
+					break
+			var depth: float=Coast.EastCoastDepth.depth(candidate) if boat.boat_id=="east" else -candidate.distance_to(boat.lake_center)
+			if clear and depth>best_depth:
+				best_depth=depth
+				approach=candidate
+		if not approach.is_finite():
+			return false
+		landing={"boat":p,"shore":trip.home,"approach":approach}
 	elif str(trip.mode)=="fish":
 		landing={"boat":trip.destination,"approach":trip.destination}
 	else:

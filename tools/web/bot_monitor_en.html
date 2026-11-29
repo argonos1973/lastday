@@ -359,6 +359,8 @@
       <span><i class="dot" style="background:#d96b27"></i> Military / Tower</span>
       <span><i class="dot" style="background:#e8b84a"></i> ▲ Summit Base</span>
       <span><i class="dot" style="background:#f2f5f3"></i> ◆ Player</span>
+      <span><i class="dot" style="background:#1d6b7d"></i> Sea / coast</span>
+      <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
       <span class="map-ctl">
         <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
@@ -386,6 +388,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
+<script src="./coast_map_features.js"></script>
+<script src="./coast_map_overlay.js"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -679,6 +683,8 @@ function renderMap(data) {
   lastMapData = data;
 
   const toScreen = makeMapToScreen(W, H);
+
+  if (typeof drawCoastMapLayer === "function") drawCoastMapLayer(ctx, toScreen, mapView.halfSpan);
 
   // Zoom-adaptive grid (1/2/5 x 10^n step)
   const gstep = mapGridStep(mapView.halfSpan);

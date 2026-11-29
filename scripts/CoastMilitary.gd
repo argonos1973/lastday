@@ -121,26 +121,11 @@ static func _perimeter(world, site: Dictionary, server: bool) -> void:
 		world.add_child(instance)
 
 static func _helipad(world, pos: Vector3) -> void:
-	# Painted landing mark, not another elevated collision platform.
-	var st:=SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for rect: Rect2 in [Rect2(-3,-4,1,8),Rect2(2,-4,1,8),Rect2(-2,-.5,4,1)]:
-		var a:=Vector3(rect.position.x,0,rect.position.y)+pos
-		var b:=a+Vector3.RIGHT*rect.size.x
-		var c:=a+Vector3.BACK*rect.size.y
-		var d:=b+Vector3.BACK*rect.size.y
-		for p: Vector3 in [a,b,c,b,d,c]:
-			st.set_normal(Vector3.UP)
-			st.add_vertex(p)
-	var mat:=StandardMaterial3D.new()
-	mat.albedo_color=Color(.71,.69,.54)
-	mat.roughness=1
-	var mi:=MeshInstance3D.new()
-	mi.name="CoastHelipad"
-	mi.mesh=st.commit()
-	mi.material_override=mat
-	mi.visibility_range_end=160
-	world.add_child(mi)
+	var mark: Node3D=load("res://assets/models/environment/east_coast/helipad.glb").instantiate()
+	mark.position=pos
+	world.add_child(mark)
+	for mesh in mark.find_children("*","MeshInstance3D",true,false):
+		mesh.visibility_range_end=160
 
 static func spawn_loot(world, templates: Dictionary, beach_pool: Array) -> void:
 	for tent: Dictionary in tents():
@@ -173,6 +158,9 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array) -> void:
 					break
 			if not crowded:
 				positions.append(p)
+	# Append northern loot so the original beach/island IDs remain stable.
+	for z in range(-475,355,30):
+		positions.append(Vector3(497,0,z))
 	for i in positions.size():
 		var p: Vector3=positions[i]
 		p.y=world._get_ground_height(p) if p.x<500 else Landscape.height_at(p,OFFSET)

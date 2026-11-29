@@ -57,6 +57,9 @@ func _prepare_parts(actor, weapon: Node3D, root: Node3D) -> bool:
 	var model: Node3D = actor._rifle_model
 	var magazine := model.find_child("Magazine_defaultPolygonShader_0" if actor._mounted_rifle_is_m4 else "Cube_054_Mat2_0", true, false) as MeshInstance3D
 	var bolt := model.find_child("Reloader_defaultPolygonShader_0" if actor._mounted_rifle_is_m4 else "Cube_050_Mat1_0", true, false) as MeshInstance3D
+	if actor._mounted_rifle_item==preload("res://scripts/Shotgun.gd").NAME:
+		magazine=model.find_child("shell_geo0_lod1",true,false) as MeshInstance3D
+		bolt=model.find_child("pump_geo0_lod1",true,false) as MeshInstance3D
 	if magazine == null or bolt == null:
 		return false
 	var inverse := root.global_transform.affine_inverse()

@@ -7,13 +7,14 @@ import struct
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import coast_boatyard as yard
 import coast_islands as islands
+import coast_station_harbor as harbor
 
 ASSETS = ROOT / "tools/prototypes/coast/assets"
 OUT = ROOT / "outputs/coast"
@@ -144,90 +145,7 @@ def batch(label):
 
 
 group("01  Puesto de mareas")
-# Walls with real door and window openings; the collidable group excludes fittings.
-base = .85
-def wall(x,y,z,s,mat=lime):
-    box("Fabrica", (x,y,base+z),s,mat)
-
-wall(0,0,.075,(14,9,.15),rock)
-wall(0,4.4,1.9,(14,.25,3.8))
-for x in [-6.88,6.88]:
-    wall(x,0,1.9,(.24,8.8,3.8))
-for l,r in [(-7,-5.95),(-2.25,-1.1),(1.1,2.25),(5.95,7)]:
-    wall((l+r)/2,-4.4,1.9,(r-l,.28,3.8))
-for x in [-4.1,4.1]:
-    wall(x,-4.4,.57,(3.7,.28,1.14))
-    wall(x,-4.4,3.31,(3.7,.28,.98))
-    wall(x,-4.4,1.96,(3.7,.065,1.7),pane)
-wall(0,-4.4,3.24,(2.2,.28,1.12))
-wall(-3.65,1.25,1.65,(6.7,.2,3.3))
-wall(4.15,1.25,1.65,(5.7,.2,3.3))
-wall(1.2,2.85,1.6,(.16,3,3.2))
-wall(0,.12,3.88,(14.6,9.65,.20),teal)
-wall(0,-5.18,3.04,(4.5,1.45,.17),cream)
-wall(0,-5.16,.08,(4.8,1.5,.16),rock)
-batch("StationShell-col")
-for x in [-4.1,4.1]:
-    for dx in [-1.85,-.92,0,.92,1.85]:
-        box("Montante",(x+dx,-4.57,2.82),(.055,.11,1.77),teal)
-    for z in [1.99,3.22,3.66]:
-        box("Travesano",(x,-4.57,z),(3.8,.13,.07),cream)
-    box("Alfeizar",(x,-4.59,1.96),(4.0,.52,.12),cream)
-for x in [-6.65,6.65]:
-    rod("Bajante",(x,-4.57,.99),(x,-4.57,4.60),.07,brass)
-for side in [-1,1]:
-    box("Banda", (side*4.07,-4.553,1.62),(5.86,.025,.13),teal)
-box("Friso", (0,-4.76,4.29),(10.8,.22,.78),teal)
-text("COMISAR\u00cdA   /   LITORAL",0,-4.883,4.12,.50,cream)
-box("Placa",(-1.73,-4.565,2.6),(.74,.06,.92),rust)
-text("07",-1.73,-4.604,2.47,.43,cream)
-for x in [-1.53,1.53]:
-    rod("Luz",(x,-4.62,3.21),(x,-4.62,3.45),.12,cream)
-# Roof seams, raised radio hut and an asymmetrical signal mast.
-for x in range(-7,8):
-    box("Junta",(x,.12,4.85),(.028,9.6,.05),teal)
-box("Caseta",(-4,1.4,5.43),(3.4,2.4,1.28),lime)
-box("Visera",(-4,1.4,6.11),(3.65,2.7,.16),teal)
-for i in range(8):
-    box("Lamas",(-4,.18,4.99+i*.135),(2.56,.08,.05),dark)
-for i in range(4):
-    rod("Mastil",(5.3,2,4.85+i*.9),(5.3,2,5.75+i*.9),.095,rust if i%2 else cream)
-for x,y in [(4,.4),(6.5,2.8),(4.1,3.8)]:
-    rod("Tirante",(5.3,2,7.75),(x,y,4.84),.014,dark,n=5)
-for z,w in [(7.9,.8),(8.18,1.25),(8.46,.6)]:
-    rod("Antena",(5.3-w,2,z),(5.3+w,2,z),.023,dark,n=6)
-batch("StationFacing")
-
-group("02  Interior y archivo")
-box("Mostrador",(-3.5,-.4,1.56),(4.8,.88,1.08),teal)
-box("Cubierta",(-3.5,-.4,2.14),(5.0,1.04,.12),wood)
-for x in [-5.6,-4.55,-3.5,-2.45,-1.4]:
-    box("Panel",(x,-.852,1.55),(.036,.04,.94),cream)
-for x in [3.1,4.3,5.5]:
-    box("Banco",(x,-2.8,1.43),(1.02,.50,.15),wood)
-    box("Respaldo",(x,-2.99,1.77),(1.02,.09,.58),teal)
-    for dx in [-.40,.40]:
-        box("Pie",(x+dx,-2.8,1.19),(.06,.42,.36),dark)
-for x in [-5.5,-4.5,-3.5,-2.5]:
-    box("Archivo",(x,3.78,1.94),(.94,.72,1.88),teal)
-    for z in [1.32,1.88,2.44]:
-        box("Cajon",(x,3.40,z),(.86,.04,.49),rock)
-        box("Tirador",(x,3.36,z),(.23,.06,.035),brass)
-box("Mesa de inventario",(4.25,.68,1.54),(3.8,1.05,1.04),wood)
-batch("InteriorSolid-col")
-box("Tablon",(-3.4,1.11,3.08),(2.55,.08,1.02),wood)
-for i in range(7):
-    box("Parte",(-4.39+i*.31,1.055,3.04+RNG.uniform(-.14,.14)),(.25,.013,.38),cream)
-box("Rotulo archivo",(0,1.13,3.96),(1.31,.03,.32),teal)
-text("ARCHIVO",0,1.10,3.89,.20,cream)
-for i in range(3):
-    box("Caja de cartuchos",(5.3+i*.19,.73,2.12),(.18,.13,.11),rust)
-    box("Faja",(5.3+i*.19,.73,2.18),(.065,.13,.013),cream)
-for i in range(5):
-    x=4.94+i*.055
-    rod("Cartucho de muestra",(x,.42,2.064),(x,.42,2.081),.012,brass,n=12)
-    rod("Lacre",(x,.42,2.081),(x,.42,2.132),.012,rust,n=12)
-batch("InteriorDetail")
+harbor.build_station(ROOT, current, base_y=.85)
 
 group("03  Lancha de servicio")
 yard.launch(mesh)
@@ -248,7 +166,7 @@ for j in range(18):
         a=j*8+i; fs.append((a,a+1,a+9,a+8));ids.append(mid)
 mesh("Istmo-col",vs,fs,[wet,sand,grass],ids)["batched"] = True
 # Paths and windswept dune clumps are painted as geometry, not alpha cards.
-for lane,(a,b) in enumerate([((0,-5.9),(0,-12.8)), ((0,-12.8),(20,-13)), ((-8,-11),(-15,15)), ((-15,15),(-19,15))]):
+for lane,(a,b) in enumerate([((0,-6.8),(0,-12.8)), ((0,-12.8),(20,-13)), ((-8,-11),(-15,15)), ((-15,15),(-19,15))]):
     dx,dy=b[0]-a[0],b[1]-a[1]
     box("Camino consolidado",((a[0]+b[0])/2,(a[1]+b[1])/2,.866+lane*.004),
         (math.hypot(dx,dy),1.6,.014),sand,math.atan2(dy,dx))
@@ -265,12 +183,50 @@ for i in range(98):
             mesh("Barron",[(x+dx,y+dy,z),(x+dx+.09,y+dy,z),(x+dx*2+.12,y+dy*2,z+RNG.uniform(.36,.68))],
                  [(0,1,2)],[grass])
 batch("Dunas")
-for x,y in [(28,-13),(-28,15)]:
-    yard.landing(mesh,x,y)
+harbor.build_harbor_pier(ROOT, current, 28, -13, east=True)
+harbor.build_harbor_pier(ROOT, current, -28, 15, east=False)
 
 
 islands.build(mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal)
 islands.save_specs(ASSETS/"islands.json")
+
+group("11  Costa principal")
+harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
+harbor.build_seabed_and_water(current, palette["Arena de playa"], palette[sea])
+
+def _world_sea_depth(gx, gz):
+    # Match EastCoastDepth.depth across the full eastern sea (X 500..1050, Z -500..900)
+    floor_y = -6.0
+    for f in islands.FIELDS:
+        if f["name"] == "Faro del Oeste":
+            continue
+        fx = (gx - 510.0 - f["x"]) / f["step"]
+        fz = (gz - 684.0 - f["z"]) / f["step"]
+        nx, nz = f["nx"], f["nz"]
+        if 0 <= fx < nx - 1 and 0 <= fz < nz - 1:
+            ix, iz = int(math.floor(fx)), int(math.floor(fz))
+            tx, tz = fx - ix, fz - iz
+            hs = f["heights"]
+            i0 = iz * nx + ix
+            if tx >= tz:
+                h = hs[i0] * (1 - tx) + hs[i0 + 1] * (tx - tz) + hs[i0 + nx + 1] * tz
+            else:
+                h = hs[i0] * (1 - tz) + hs[i0 + nx] * (tz - tx) + hs[i0 + nx + 1] * tx
+            floor_y = max(floor_y, h)
+    if 488.0 <= gx <= 500.0:
+        if gx >= 492.0:
+            floor_y = max(floor_y, 0.11 + (0.56 - 0.11) * (gx - 492.0) / 8.0)
+    elif 500.0 < gx < 526.0:
+        if gx < 504.0:
+            floor_y = max(floor_y, 0.56 + (-0.35 - 0.56) * (gx - 500.0) / 4.0)
+        elif gx < 512.0:
+            floor_y = max(floor_y, -0.35 + (-2.0 + 0.35) * (gx - 504.0) / 8.0)
+        else:
+            floor_y = max(floor_y, -2.0 + (-6.0 + 2.0) * (gx - 512.0) / 14.0)
+    return max(0.0, 0.265 - floor_y)
+
+harbor.build_water_meshes(current, _world_sea_depth, palette[sea])
+harbor.build_helipad_mesh(current, palette[cream])
 
 group("05  Cantil")
 for i in range(9):
@@ -285,13 +241,20 @@ batch("Cantil-col")
 # finishes keep their own PBR response. No faces or silhouette detail removed.
 coatings = {}
 def consolidate(o):
-    if o.get("coast_blend"):
+    if o.get("coast_blend") or o.get("keep_materials") or o.get("col_only"):
         return
     me=o.data
+    if not me.materials:
+        return
     colors=me.color_attributes.new(name="Coating",type="BYTE_COLOR",domain="CORNER")
     for poly in me.polygons:
         old=me.materials[poly.material_index]
-        if old.name in (lime,wood,yard.TIMBER,"Arena de playa","Sotobosque","Granito insular"):
+        if old is None:
+            for li in poly.loop_indices:
+                colors.data[li].color=(1,1,1,1)
+            continue
+        has_tex=old.use_nodes and any(n.type=="TEX_IMAGE" for n in old.node_tree.nodes)
+        if has_tex or old.name in (lime,wood,yard.TIMBER,"Arena de playa","Sotobosque","Granito insular"):
             for li in poly.loop_indices:
                 colors.data[li].color=(1,1,1,1)
             continue
@@ -309,7 +272,10 @@ def consolidate(o):
         for li in poly.loop_indices:
             colors.data[li].color=old.diffuse_color
     for i,old in enumerate(me.materials):
-        if old.name not in (lime,wood,yard.TIMBER,"Arena de playa","Sotobosque","Granito insular"):
+        if old is None:
+            continue
+        has_tex=old.use_nodes and any(n.type=="TEX_IMAGE" for n in old.node_tree.nodes)
+        if not has_tex and old.name not in (lime,wood,yard.TIMBER,"Arena de playa","Sotobosque","Granito insular"):
             shader=next(n for n in old.node_tree.nodes if n.type=="BSDF_PRINCIPLED")
             me.materials[i]=coatings[shader.inputs["Metallic"].default_value]
     # Deduplicate slots too; the exporter otherwise emits one primitive per slot.
@@ -339,7 +305,7 @@ def export(name, cols):
     doc=json.loads(raw[20:20+length])
     for data in doc.get("meshes",[]):
         for prim in data["primitives"]:
-            if doc["materials"][prim["material"]]["name"]=="Suelo insular" and "COLOR_1" in prim["attributes"]:
+            if "material" in prim and doc["materials"][prim["material"]]["name"]=="Suelo insular" and "COLOR_1" in prim["attributes"]:
                 prim["attributes"]["COLOR_0"]=prim["attributes"].pop("COLOR_1")
     txt=json.dumps(doc,separators=(",",":")).encode()
     txt+=b" "*(-len(txt)%4)
@@ -348,16 +314,51 @@ def export(name, cols):
     stats[name] = {"meshes":len(objects),"triangles":sum(sum(len(p.vertices)-2 for p in o.data.polygons) for o in objects)}
 
 
-export("station",["01  Puesto de mareas","02  Interior y archivo"])
+export("station",["01  Puesto de mareas"])
 export("launch",["03  Lancha de servicio"])
 export("littoral",["04  Continente","Faro del Oeste","Cayo de Pinos","Bajo de Sal","05  Cantil"])
+export("coast_mainland",["11  Costa principal"])
 group("07  Caja precintada")
-box("Carton precintado",(0,0,.055),(.18,.13,.11),rust)
-box("Faja de inventario",(0,0,.112),(.065,.13,.006),cream)
-batch("Caja")
+bpy.ops.import_scene.gltf(filepath=str(ASSETS/"exhibit.glb"))
+imp_sh=[o for o in bpy.context.selected_objects]
+shell_mesh_src=next(o for o in imp_sh if o.name.startswith("shell_geo0_lod1"))
+shell_data=shell_mesh_src.data.copy()
+shell_data.transform(shell_mesh_src.matrix_world)
+sh_pts=[v.co.copy() for v in shell_data.vertices]
+sh_center=sum(sh_pts,Vector())/len(sh_pts)
+shell_data.transform(Matrix.Translation(-sh_center))
+shell_data.update()
+for o in imp_sh:
+    bpy.data.objects.remove(o,do_unlink=True)
+ammo_src=ROOT/"tools/blender/sources/polyhaven_coast/ammo_box/ammo_box_1k.gltf"
+b_sh=set(bpy.data.objects); b_im=set(bpy.data.images)
+bpy.ops.import_scene.gltf(filepath=str(ammo_src))
+imp_am=[o for o in set(bpy.data.objects)-b_sh]
+for im in set(bpy.data.images)-b_im:
+    if im.size[0]>512 or im.size[1]>512:
+        im.scale(min(im.size[0],512),min(im.size[1],512))
+    im.pack()
+am_meshes=[]
+for o in imp_am:
+    if o.type=="MESH":
+        md=o.data.copy(); md.transform(o.matrix_world); md.transform(Matrix.Scale(.85,4)); md.update()
+        ao=bpy.data.objects.new("CajaMunicion12g",md); current.objects.link(ao); ao["keep_materials"]=True; am_meshes.append(ao)
+for o in imp_am:
+    bpy.data.objects.remove(o,do_unlink=True)
+bpy.ops.object.select_all(action="DESELECT")
+for ao in am_meshes: ao.select_set(True)
+bpy.context.view_layer.objects.active=am_meshes[0]
+if len(am_meshes)>1: bpy.ops.object.join()
+bpy.context.object["keep_materials"]=True
+for sx,sy,ya in [(-.09,-.03,.18),(-.065,.02,-.12),(-.115,.035,.55),(0.08,-.04,-.35),(0.095,.03,.28)]:
+    so=bpy.data.objects.new("Cartucho12g",shell_data.copy())
+    current.objects.link(so)
+    so.location=(sx,sy,.012)
+    so.rotation_euler=(0,0,ya)
+    so["keep_materials"]=True
 export("shell_box",["07  Caja precintada"])
 for o in current.objects:
-    o.location+=Vector((3.1,.65,2.06))
+    o.location+=Vector((3.52,2.48,1.81))
 group("08  Puerta litoral")
 box("Hoja esmaltada",(1.10,0,1.25),(2.2,.13,2.5),teal)
 for side in [-1,1]:
@@ -373,12 +374,17 @@ for side in [-1,1]:
 batch("Hoja litoral")
 export("door",["08  Puerta litoral"])
 for o in current.objects:
-    o.location+=Vector((-1.10,-4.4,1.0))
+    o.location+=Vector((-1.10,-4.86,1.0))
 print("ART_BUDGET",json.dumps(stats))
-for o in groups["04  Continente"].objects:
-    if o.name.endswith("-colonly"):
-        o.hide_render=True
-        o.hide_set(True)
+for gname in ["01  Puesto de mareas","04  Continente","11  Costa principal"]:
+    for o in groups[gname].objects:
+        if o.name.endswith("-colonly"):
+            o.hide_render=True
+            o.hide_set(True)
+# Hide the production full-map beach/water duplicate in the compact pilot postcard renders
+for o in groups["11  Costa principal"].objects:
+    o.hide_render=True
+    o.hide_set(True)
 group("09  Bosque original")
 islands.blender_forest(ROOT,current)
 group("10  Bases militares")
@@ -398,7 +404,7 @@ for o in bpy.context.selected_objects:
     if o.parent is None:
         o.rotation_mode="XYZ"
         o.rotation_euler=(0,math.pi/2,math.pi/2)
-        o.location += Vector((4.25,.65,2.089))
+        o.location += Vector((4.15,2.45,1.83))
 data = bpy.data.lights.new("Sol costero","SUN")
 data.energy=3.3
 sun=bpy.data.objects.new("Sol costero",data); current.objects.link(sun)
@@ -408,8 +414,8 @@ data.energy=115
 data.shape="DISK"
 data.size=1.15
 desk_light=bpy.data.objects.new("Luz del inventario",data); current.objects.link(desk_light)
-desk_light.location=(4.3,-.1,4.15)
-desk_light.rotation_euler=(Vector((4.3,.7,2.13))-desk_light.location).to_track_quat("-Z","Y").to_euler()
+desk_light.location=(4.15,1.8,3.65)
+desk_light.rotation_euler=(Vector((4.15,2.5,1.82))-desk_light.location).to_track_quat("-Z","Y").to_euler()
 scene.world.use_nodes=True
 background=next(n for n in scene.world.node_tree.nodes if n.type=="BACKGROUND")
 background.inputs["Color"].default_value=(.63,.77,.82,1)
@@ -434,9 +440,9 @@ def photograph(name, pos, target, width):
 photograph("district",(455,-700,499),(75,35,1),930)
 photograph("isla",(125,-177,74),(290,-6,3),265)
 photograph("launch",(41,-22,4.2),(36,-16,.57),6.5)
-photograph("puerto",(43,-26,5.5),(32,-13.8,.88),14.8)
-photograph("inventario",(4.22,-.90,3.16),(4.42,.62,2.14),2.0)
-photograph("station",(12,-22,11),(0,-.6,2.9),20.8)
+photograph("puerto",(43,-26,6.2),(31,-13.5,1.5),16.5)
+photograph("inventario",(3.85,1.05,2.85),(4.05,2.52,1.82),2.2)
+photograph("station",(14,-24,13),(0,-.4,4.8),23.5)
 for area in bpy.context.screen.areas:
     if area.type=="VIEW_3D":
         area.spaces.active.region_3d.view_perspective="CAMERA"

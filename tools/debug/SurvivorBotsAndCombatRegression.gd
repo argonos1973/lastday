@@ -259,6 +259,12 @@ class TestWorld extends "res://scripts/Main.gd":
 		# This synthetic world only contains water_rect. Its dry fire fixture
 		# at (600,600) must not inherit the production ocean's depth.
 		return 0.0
+	func resolve_spawn_point(candidate: Vector3) -> Vector3:
+		# This flat fixture has no summit; SpawnVarietyRegression covers the
+		# physical mountain rather than accepting an analytic height in air.
+		if candidate.x < -210.0 and candidate.z < -210.0:
+			return Vector3.INF
+		return super(candidate)
 	func _is_on_road(pos: Vector3) -> bool:
 		return road_rect.has_point(Vector2(pos.x, pos.z))
 	func _is_player_in_house(pos: Vector3) -> bool:

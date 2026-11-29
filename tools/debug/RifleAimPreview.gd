@@ -16,8 +16,10 @@ func _initialize() -> void:
 func run() -> void:
 	var aiming := not ("--idle" in OS.get_cmdline_user_args())
 	var use_m4 := "--m4" in OS.get_cmdline_user_args()
+	var use_shotgun := "--shotgun" in OS.get_cmdline_user_args()
 	DirAccess.make_dir_recursive_absolute("res://build/tmp")
 	var prefix := "res://build/tmp/m4_aim" if use_m4 else "res://build/tmp/rifle_aim"
+	if use_shotgun: prefix="res://build/tmp/shotgun_"+("idle" if not aiming else "aim")
 	var requested_role := ""
 	var requested_phase := -1.0
 	for argument in OS.get_cmdline_user_args():
@@ -41,6 +43,7 @@ func run() -> void:
 	else:
 		actor.equip_clothing("Camiseta")
 	var w_name: String = actor.M4_NAME if use_m4 else "Rifle francotirador"
+	if use_shotgun: w_name=actor.Shotgun.NAME
 	actor._puppet_held = w_name
 	actor._update_puppet_held_item(w_name)
 	actor._rifle_in_hands = true
@@ -54,6 +57,10 @@ func run() -> void:
 		anim = actor._rifle_left_turn_animation
 	if "--turn-right" in OS.get_cmdline_user_args():
 		anim = actor._rifle_right_turn_animation
+	if "--fire" in OS.get_cmdline_user_args():
+		anim = actor._rifle_fire_animation
+		actor._is_firing=true
+		prefix+="_fire"
 	if not requested_role.is_empty():
 		anim = actor._motion(requested_role)
 		actor.is_crouching = requested_role.contains("crouch")

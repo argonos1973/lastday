@@ -12,7 +12,7 @@ func check(ok: bool, label: String):
 	if not ok:
 		errors += 1
 		push_error(label)
-func hand_contact(actor, skeleton: Skeleton3D, side: String) -> Vector3:
+static func hand_contact(actor, skeleton: Skeleton3D, side: String) -> Vector3:
 	var middle := skeleton.find_bone("mixamorig_" + side + "HandMiddle1")
 	var rig: Dictionary = actor._grip_rig_for(skeleton, skeleton.get_bone_parent(middle), side == "Left")
 	return skeleton.global_transform * skeleton.get_bone_global_pose(middle) * (rig["middle_pivot"] as Vector3)

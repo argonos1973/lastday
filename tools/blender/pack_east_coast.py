@@ -104,8 +104,9 @@ def pack(source, target, select=None, collision=False):
 
 if __name__ == "__main__":
     DST.mkdir(exist_ok=True)
-    pack("station","station")
-    pack("station","station_physics",{"StationShell-col","InteriorSolid-col"},True)
+    pack("station","station",{"StationShell-col","StationFacing","InteriorStation"})
+    pack("station","station_physics",{"StationShell-col","InteriorSolid-colonly",
+                                     "StairRamp_0-colonly","StairRamp_1-colonly"},True)
     for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails"}),
                         ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"})]:
         pack("littoral",name,nodes)
@@ -115,6 +116,10 @@ if __name__ == "__main__":
     pack("launch","launch")
     pack("shell_box","shell_box")
     pack("door","door")
+    pack("coast_mainland","mainland",{"PlayaContinental-col","PlayaContinentalDetails","FondoMarino"})
+    pack("coast_mainland","mainland_physics",{"PlayaContinental-col"},True)
+    pack("coast_mainland","sea",{"MarCostero","HorizonteMarino"})
+    pack("coast_mainland","helipad",{"Helipuerto"})
     # A Resource dependency is included automatically in every Godot export;
     # a JSON opened by FileAccess alone would be absent from the final PCK.
     (DST/"islands.tres").write_text('[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/json = '+

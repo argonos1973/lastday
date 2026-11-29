@@ -132,7 +132,10 @@ func _process(_delta: float) -> void:
 		wind_text = zoom_label + wind_text
 		queue_redraw()
 		var mags_left: int = int(ri.get("magazines_left", 0))
-		wind_text += "\nMunición: %d/%d · Cargadores: %d (%d) [R]" % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), mags_left, int(ri.get("reserve", 0))]
+		if str(ri.get("name",""))==preload("res://scripts/Shotgun.gd").NAME:
+			wind_text+="\nCartuchos: %d/%d · Reserva: %d [R]"%[int(ri.magazine),int(ri.mag_size),int(ri.reserve)]
+		else:
+			wind_text += "\nMunición: %d/%d · Cargadores: %d (%d) [R]" % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), mags_left, int(ri.get("reserve", 0))]
 	if _wind_label != null:
 		_wind_label.text = wind_text
 	# Breath hold status

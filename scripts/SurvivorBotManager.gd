@@ -1315,7 +1315,7 @@ func _spawn_bot(cfg: Dictionary) -> void:
 		"backpack": bp_str,
 		"held_item": held_str,
 		"is_aiming": false,
-		"has_rifle": held_str == "Fusil de asalto" or held_str == "Rifle francotirador",
+		"has_rifle": PlayerController._is_rifle_item_name(held_str),
 		"sleeping": false,
 		"sitting": false,
 		"prone": false,
@@ -1734,7 +1734,7 @@ func _bot_visual_has_rifle(b: Dictionary) -> bool:
 	# Network/puppet rifle state means "a firearm is physically in the hands".
 	# Deriving it from held_item avoids stale true flags when ignition, food or
 	# tools temporarily replace the firearm.
-	return str(b.get("held_item", "")) in ["Fusil de asalto", "Rifle francotirador"]
+	return PlayerController._is_rifle_item_name(str(b.get("held_item", "")))
 
 func _bot_effective_net_anim(b: Dictionary) -> String:
 	var raw := str(b.get("anim", "idle"))
@@ -3172,13 +3172,13 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			b["patrol_dwell"] = randf_range(3.0, 9.0)
 		var move_item := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 		b["held_item"] = move_item
-		b["has_rifle"] = move_item == "Fusil de asalto" or move_item == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(move_item)
 		proxy.set_meta("saved_held_item", move_item)
 		_move_bot_towards(b, goal, 3.4, delta, "walk")
 		return
 	var move_item := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 	b["held_item"] = move_item
-	b["has_rifle"] = move_item == "Fusil de asalto" or move_item == "Rifle francotirador"
+	b["has_rifle"] = PlayerController._is_rifle_item_name(move_item)
 	proxy.set_meta("saved_held_item", move_item)
 	_move_bot_travel(b, cur_target, flat_t, 3.5, 6.2, delta)
 
@@ -3242,6 +3242,9 @@ func _explore_pois() -> Array:
 	# contienen armas de fuego fijas aunque arquitectónicamente no sean tiendas militares.
 	_poi_cache.append({"pos": Vector3(41.0, 0.06, 745.0), "kind": "city"})
 	_poi_cache.append({"pos": preload("res://scripts/EastCoast.gd").DOOR + Vector3(0,0,2), "kind": "city"})
+	for level in [Vector3(4.1,.15,-1.2),Vector3(0,3.95,-2),Vector3(0,7.75,-3.9)]:
+		_poi_cache.append({"pos":preload("res://scripts/EastCoast.gd").STATION+level,
+			"kind":"military" if level.y<1 else "city"})
 	_poi_cache.append({"pos": Vector3(39.0, 12.66, 750.0), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "military"})
@@ -4221,7 +4224,7 @@ func _bot_back_items_sync(b: Dictionary) -> Array:
 			continue
 		# Legacy bot inventories often label rifles generically as "weapon";
 		# the visual builder needs the canonical type to choose the firearm mesh.
-		if nm in ["Fusil de asalto", "Rifle francotirador"]:
+		if PlayerController._is_rifle_item_name(nm):
 			tp = "weapon_rifle"
 		elif nm in ["Arco de madera", "Arco reforzado"]:
 			tp = "weapon_bow"
@@ -4306,7 +4309,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 	to_pred.y = 0.0
 
 	var weapon := _best_weapon_name(proxy)
-	var is_rifle := weapon == "Fusil de asalto" or weapon == "Rifle francotirador"
+	var is_rifle := PlayerController._is_rifle_item_name(weapon)
 	var melee_reach := 4.0 if weapon in ["Lanza", "Lanza de hueso", "Palo afilado", "Hacha"] else 3.5
 
 	# Si ya está a salvo en su refugio construido o dentro de una casa (donde
@@ -4329,7 +4332,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 			proxy.set_meta("saved_held_item", sweapon)
 			b["anim"] = "idle"
 			if float(b["shoot_cooldown"]) <= 0.0:
-				var kind_s := "m4" if _bot_gun_is_m4(sweapon) else ("sniper" if skind == "rifle" else skind)
+				var kind_s := _bot_gun_kind(sweapon) if skind=="rifle" else skind
 				if skind == "rifle" and _bot_fire_ready(b, predator, dist, true, delta, kind_s):
 					b["shoot_cooldown"] = 0.95 if sweapon == "Fusil de asalto" else 1.65
 					_bot_fire_rifle_at(b, predator, 68.0 if sweapon == "Fusil de asalto" else 145.0, sweapon)
@@ -4382,7 +4385,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 			b["rot"] = atan2(-to_pred.x, -to_pred.z)
 			proxy.rotation.y = float(b["rot"])
 		if float(b["shoot_cooldown"]) <= 0.0 \
-				and _bot_fire_ready(b, predator, dist, true, delta, "m4" if weapon == "Fusil de asalto" else "sniper"):
+				and _bot_fire_ready(b, predator, dist, true, delta, _bot_gun_kind(weapon)):
 			b["shoot_cooldown"] = 0.95 if weapon == "Fusil de asalto" else 1.65
 			var dmg := 68.0 if weapon == "Fusil de asalto" else 145.0
 			_bot_fire_rifle_at(b, predator, dmg, weapon)
@@ -5076,7 +5079,7 @@ func _hunt_prey(b: Dictionary, prey: Node3D, delta: float) -> void:
 				b["rot"] = atan2(-to_prey.x, -to_prey.z)
 				proxy.rotation.y = float(b["rot"])
 		var los_hunt := _has_clear_shot(proxy.global_position, ppos)
-		if _bot_fire_ready(b, prey, dist, los_hunt, delta, "m4" if weapon == "Fusil de asalto" else "sniper") 				and dist <= 45.0 and float(b["shoot_cooldown"]) <= 0.0:
+		if _bot_fire_ready(b, prey, dist, los_hunt, delta, _bot_gun_kind(weapon)) 				and dist <= 45.0 and float(b["shoot_cooldown"]) <= 0.0:
 			if to_prey.length_squared() > 0.001:
 				b["rot"] = atan2(-to_prey.x, -to_prey.z)
 				proxy.rotation.y = float(b["rot"])
@@ -5665,7 +5668,7 @@ func _find_ballistic_cover(b: Dictionary, foe: Node3D) -> Vector3:
 func _bot_fire_cover_peek(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	var proxy: Node3D = b["proxy"]
 	var weapon := _best_weapon_name(proxy)
-	if weapon not in ["Fusil de asalto", "Rifle francotirador"]:
+	if not PlayerController._is_rifle_item_name(weapon):
 		return false
 	if foe == null or not is_instance_valid(foe):
 		return false
@@ -5700,7 +5703,7 @@ func _bot_fire_cover_peek(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	# Passing eye positions here used to test a ray above the actual wall.
 	var clear := _has_clear_shot(proxy.global_position, fpos) and _bot_within_aim_sight(b, foe, dist, true)
 	b["is_aiming"] = clear
-	var aim_err := _bot_aim_tick(b, foe, dist, clear, delta, "m4" if _bot_gun_is_m4(weapon) else "sniper")
+	var aim_err := _bot_aim_tick(b, foe, dist, clear, delta, _bot_gun_kind(weapon))
 	if float(b.get("shoot_cooldown", 0.0)) <= 0.0 and clear and _bot_has_firing_heading(b, fpos) \
 			and aim_err <= _bot_trigger_tolerance_deg(b, dist) \
 			and float(_bot_aim_st(b)["settle"]) >= _bot_acquire_sec(b):
@@ -5883,7 +5886,7 @@ func _bot_night_watch_tick(b: Dictionary, delta: float) -> bool:
 	b["flashlight_on"] = false
 	var weapon := _best_weapon_name(proxy)
 	b["held_item"] = weapon
-	b["has_rifle"] = weapon in ["Fusil de asalto", "Rifle francotirador"]
+	b["has_rifle"] = PlayerController._is_rifle_item_name(weapon)
 	proxy.set_meta("saved_held_item", weapon)
 	proxy.set_meta("torch_lit", false)
 	proxy.set_meta("flashlight_on", false)
@@ -6214,7 +6217,7 @@ func notify_sound_event(actor_id: int, sound_pos: Vector3, kind: String, radius:
 				var rel := get_bot_relationship(int(bid), _actor_persist_key(actor_id))
 				var host_thr := 0.58 if shooter_faction == my_faction else 0.25
 				shooter_hostile = float(rel.get("hostility", 0.0)) > host_thr and (shooter_faction != my_faction or int(rel.get("attacked", 0)) > 0)
-			var has_gun := _best_weapon_name(proxy) in ["Fusil de asalto", "Rifle francotirador"]
+			var has_gun := PlayerController._is_rifle_item_name(_best_weapon_name(proxy))
 			var pers := _get_bot_personality(b)
 			var brave := float(pers.get("bravery", 0.5))
 			if shooter_hostile:
@@ -6639,7 +6642,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 			# Crouching belongs to actual cover/watch, not every trigger pause.
 			_bot_combat_step(b, foe, delta)
 		# Evaluar la mira después del movimiento y la postura de este tick.
-		var aim_err := _bot_aim_tick(b, foe, dist, clear_los, delta, "m4" if _bot_gun_is_m4(weapon) else "sniper")
+		var aim_err := _bot_aim_tick(b, foe, dist, clear_los, delta, _bot_gun_kind(weapon))
 		# El gatillo pide mira asentada (tiempo de adquisicion) y alineada
 		# dentro de la tolerancia de su personalidad — el agresivo suelta
 		# antes, el prudente espera la mira.
@@ -6862,6 +6865,8 @@ func _bot_aim_weapon_params(kind: String) -> Dictionary:
 			return {"speed": PlayerController.M4_MUZZLE_SPEED, "drag": BOT_BULLET_DRAG, "mag": 1.35, "primitive": false}
 		"sniper":
 			return {"speed": PlayerController.RIFLE_MUZZLE_SPEED, "drag": BOT_BULLET_DRAG, "mag": 4.0, "primitive": false}
+		"shotgun":
+			return {"speed":PlayerController.Shotgun.SPEED,"drag":BOT_BULLET_DRAG,"mag":1.45,"primitive":false}
 		"bow":
 			return {"speed": 80.0, "drag": 0.30, "mag": 1.45, "primitive": true}
 		_:
@@ -6960,7 +6965,7 @@ func _bot_aim_tick(b: Dictionary, foe: Node3D, dist: float, clear_los: bool, del
 		a["shock"] = minf(1.8, float(a["shock"]) + 0.25)
 		a["sample_t"] = 0.0
 		a["sample_pt"] = Vector3.INF
-	var rifle := kind == "m4" or kind == "sniper"
+	var rifle := kind in ["m4","sniper","shotgun"]
 	if str(a.get("kind", "")) != kind:
 		a["sample_t"] = 0.0
 	a["kind"] = kind
@@ -7119,7 +7124,7 @@ func _bot_fire_ready(b: Dictionary, target: Node3D, dist: float, clear_los: bool
 func _bot_shot_energy_cost(kind: String) -> float:
 	match kind:
 		"m4": return PlayerController.M4_ENERGY_COST
-		"sniper": return 3.0
+		"sniper","shotgun": return 3.0
 		"bow": return 3.5
 		_: return 6.0
 
@@ -7207,7 +7212,7 @@ func _bot_fire_rifle_round(b: Dictionary, target: Node3D, dmg: float, weapon: St
 		if CombatProf.enabled: CombatProf.mark("bot_fire.not_visible", _cpt)
 		return false
 	var is_m4 := _bot_gun_is_m4(weapon)
-	var kind := "m4" if is_m4 else "sniper"
+	var kind := _bot_gun_kind(weapon)
 	# El gatillo con cargador vacio inicia recarga sin pagar energia de tiro,
 	# igual que _shoot_rifle del jugador.
 	if _bot_gun_loaded(_bot_gun_ammo(proxy), weapon) <= 0:
@@ -7240,7 +7245,12 @@ func _bot_fire_rifle_round(b: Dictionary, target: Node3D, dmg: float, weapon: St
 	# capsulas de supervivientes deciden el impacto — la decision de acierto
 	# ya no existe.
 	var muzzle_speed := PlayerController.M4_MUZZLE_SPEED if is_m4 else PlayerController.RIFLE_MUZZLE_SPEED
-	_bot_launch_projectile(b, origin, dir, weapon, muzzle_speed, PlayerController.RIFLE_RANGE, dmg, false, "m4" if is_m4 else "rifle", BOT_BULLET_DRAG, shot_wind)
+	if weapon==PlayerController.Shotgun.NAME:
+		for pellet: Vector3 in PlayerController.Shotgun.pellet_directions(dir):
+			_bot_launch_projectile(b,origin,pellet,weapon,PlayerController.Shotgun.SPEED,
+				PlayerController.Shotgun.RANGE,PlayerController.Shotgun.DAMAGE,false,"rifle",BOT_BULLET_DRAG,shot_wind)
+	else:
+		_bot_launch_projectile(b, origin, dir, weapon, muzzle_speed, PlayerController.RIFLE_RANGE, dmg, false, "m4" if is_m4 else "rifle", BOT_BULLET_DRAG, shot_wind)
 	# Retroceso DESPUES de capturar la direccion (como el jugador): esta bala
 	# sale limpia y la siguiente paga el levantamiento — en rafaga M4 las
 	# balas 2 y 3 heredan el retroceso acumulado, sin re-apuntar perfecto.
@@ -7431,6 +7441,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.excluded = excl
 	projectile.drag_coeff = drag if drag >= 0.0 else _bot_projectile_drag(item_name)
 	projectile.launch_speed = speed
+	projectile.set_meta("shotgun",item_name==PlayerController.Shotgun.NAME)
 	projectile.align_flight = item_name.begins_with("Flecha") or item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]
 	projectile.spin_speed = 22.0 if is_bola else 0.0
 	(world as Node3D).add_child(projectile)
@@ -7438,7 +7449,8 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.look_at(origin + dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.97 else Vector3.FORWARD)
 	var bot_ref: Dictionary = b
 	projectile.impact.connect(func(collider, hit_pos: Vector3, _dist: float, _normal: Vector3):
-		_on_bot_projectile_impact(bot_ref, projectile, collider, hit_pos, dmg_base, is_bola, weapon_kind)
+		var damage: float=dmg_base*exp(-.025*_dist) if item_name==PlayerController.Shotgun.NAME else dmg_base
+		_on_bot_projectile_impact(bot_ref, projectile, collider, hit_pos, damage, is_bola, weapon_kind)
 		if not recover_item.is_empty():
 			_bot_recover_thrown_item(bot_ref, recover_item, hit_pos))
 	if not recover_item.is_empty():
@@ -7489,7 +7501,9 @@ func _on_bot_projectile_impact(b: Dictionary, projectile: Node3D, collider, hit_
 		return
 	# Energia residual del proyectil: igual que en el impacto del jugador
 	var energy := clampf(projectile.velocity.length() / maxf(projectile.launch_speed, 1.0), 0.45, 1.0)
-	var dmg := dmg_base * (2.2 if is_headshot else 1.0) * energy
+	var shotgun:=bool(projectile.get_meta("shotgun",false))
+	if shotgun: energy=1.0
+	var dmg := dmg_base * ((1.5 if shotgun else 2.2) if is_headshot else 1.0) * energy
 	# Paridad contra personajes humanos (jugador o superviviente): 55 cuerpo /
 	# 120 cabeza en arco y lanza, 18 plano en boleadoras. Las flechas fuera de
 	# la cabeza llevan "arco" (no letal: deja como minimo 1 HP); solo "arco_head"
@@ -8045,7 +8059,7 @@ func _tick_teammate_behavior(b: Dictionary, leader: Node3D, delta: float) -> voi
 	var mode := str(b.get("follow_mode", "follow"))
 	var weapon := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 	b["held_item"] = weapon
-	b["has_rifle"] = weapon == "Fusil de asalto" or weapon == "Rifle francotirador"
+	b["has_rifle"] = PlayerController._is_rifle_item_name(weapon)
 	proxy.set_meta("saved_held_item", weapon)
 	b["climb_route"] = []
 
@@ -8641,7 +8655,7 @@ func _bot_overwatch_fight(b: Dictionary, foe: Node3D, delta: float) -> bool:
 		proxy.rotation.y = float(b["rot"])
 	var clear := _has_clear_shot(cur, foe.global_position)
 	b["is_aiming"] = clear
-	var ow_kind := "m4" if weapon == "Fusil de asalto" else ("sniper" if wkind == "rifle" else wkind)
+	var ow_kind := _bot_gun_kind(weapon) if wkind=="rifle" else wkind
 	var ow_ready := _bot_fire_ready(b, foe, dist, clear, delta, ow_kind)
 	if ow_ready and float(b["shoot_cooldown"]) <= 0.0:
 		match wkind:
@@ -9148,7 +9162,7 @@ func _bot_has_ranged_weapon(proxy: Node3D) -> bool:
 
 # Arma de fuego realmente utilizable: la lleva encima Y le queda municion.
 func _bot_usable_gun(proxy: Node3D) -> String:
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0 and _bot_gun_any_ammo(proxy, w):
 			return w
 	return ""
@@ -11492,7 +11506,7 @@ func interact_with_bot(bot_id: int, sender_id: int, mode: String = "toggle") -> 
 		var best_w2 := _best_weapon_name(proxy)
 		if not best_w2.is_empty() and not bool(b["torch_lit"]):
 			b["held_item"] = best_w2
-			b["has_rifle"] = best_w2 == "Fusil de asalto" or best_w2 == "Rifle francotirador"
+			b["has_rifle"] = PlayerController._is_rifle_item_name(best_w2)
 			proxy.set_meta("saved_held_item", best_w2)
 		record_social_event(bot_id, sender_key, sender_name, "help", 0.35, "gave_" + gname)
 		_publish_bot_to_net_players(b)
@@ -11719,7 +11733,7 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 func _loot_priority(b: Dictionary, nm: String, tp: String) -> float:
 	if tp == "medical":
 		return 6.0
-	if tp in ["weapon", "weapon_rifle", "weapon_bow", "weapon_bola", "ammo"]:
+	if tp in ["weapon", "weapon_rifle", "weapon_bow", "weapon_bola", "ammo","ammo_shell"]:
 		return 6.0
 	if tp == "ammo_arrow":
 		return 5.5 if not _bot_best_bow(b["proxy"]).is_empty() else 3.0
@@ -11792,7 +11806,7 @@ func _is_loot_desirable(b: Dictionary, nm: String, tp: String, entry: Dictionary
 		return _bot_item_count(b["proxy"], nm) < 1
 	if tp == "ammo_arrow":
 		return _bot_arrow_count(b["proxy"]) < 20
-	if tp == "ammo":
+	if tp in ["ammo","ammo_shell"]:
 		return _bot_item_count(b["proxy"], nm) < 4
 	if tp == "medical":
 		return _bot_item_count(b["proxy"], nm) < 4
@@ -11879,7 +11893,7 @@ func _backpack_tier(nm: String) -> int:
 # Equipo vestible/usable: lo que la orden "equip" debe buscar en el suelo.
 func _is_gear_item(nm: String, tp: String) -> bool:
 	if tp in ["weapon", "weapon_rifle", "tool_axe", "tool_spear", "backpack", "clothing",
-			"ammo", "ammo_arrow"]:
+			"ammo", "ammo_arrow","ammo_shell"]:
 		return true
 	return PlayerController.CLOTHING_SLOTS.has(nm) or nm.begins_with("Mochila")
 
@@ -11897,7 +11911,7 @@ func _bot_loot_allowed_while_freezing(b: Dictionary, entry: Dictionary, desperat
 	var first_firearm := nm in GoalValidator.MILITARY_FIREARMS and st != null \
 		and st.body_temperature >= 35.7 and st.wetness <= 0.12 and st.sleep >= 20.0 \
 		and float(b.get("health", 100.0)) >= 65.0 \
-		and _bot_item_count(proxy, "Fusil de asalto") + _bot_item_count(proxy, "Rifle francotirador") == 0
+		and _bot_carried_firearm(proxy).is_empty()
 	if Vector2(proxy.global_position.x - lpos.x, proxy.global_position.z - lpos.z).length() > (20.0 if first_firearm else 10.0):
 		return false
 	if not InterruptionManager.dry_recovery_leg(world, proxy.global_position, lpos):
@@ -12192,7 +12206,7 @@ func _collect_loot_entry(b: Dictionary, entry: Dictionary) -> void:
 	var best_w := _best_weapon_name(proxy)
 	if not best_w.is_empty() and not bool(b["torch_lit"]):
 		b["held_item"] = best_w
-		b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 		proxy.set_meta("saved_held_item", best_w)
 
 	if world.has_method("_net_world_action_completed"):
@@ -12484,7 +12498,7 @@ func _bot_raid_shelter(b: Dictionary, sh_entry: Dictionary) -> int:
 		var best_w := _best_weapon_name(proxy)
 		if not best_w.is_empty() and not bool(b["torch_lit"]):
 			b["held_item"] = best_w
-			b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+			b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 			proxy.set_meta("saved_held_item", best_w)
 		record_bot_event(int(b["bot_id"]), "raid_shelter", sid, "shelter", _shelter_entry_pos(sh), "stolen:%d" % stolen)
 		_record_milestone(int(b["bot_id"]), "first_raid")
@@ -12574,22 +12588,22 @@ func _bot_shelter_weapon_usable(proxy: Node3D, item: Dictionary, contents: Array
 		return false
 	if nm in ["Arco de madera", "Arco reforzado"]:
 		return _bot_arrow_count(proxy) > 0
-	if nm in ["Fusil de asalto", "Rifle francotirador"]:
+	if PlayerController._is_rifle_item_name(nm):
 		# Inspect acquisition state without granting ammunition merely because
 		# the bot looked into a stash. Only actual first acquisition may seed it.
 		var ammo: Dictionary = proxy.get_meta("bot_gun_ammo", {})
 		if ammo.is_empty():
 			ammo = proxy.get_meta("saved_extra", {}).get("rifle_ammo", {})
-		var flag := "m4_initialized" if _bot_gun_is_m4(nm) else "initialized"
+		var flag := _bot_gun_initialized_key(nm)
 		var acquired := bool(ammo.get(flag, ammo.has(_bot_gun_loaded_key(nm)) or ammo.has(_bot_gun_reserve_key(nm))))
 		if not acquired or _bot_gun_any_ammo(proxy, nm):
 			return true
 		# La municion puede estar guardada junto al fusil: retirar ambos es
 		# precisamente para lo que sirve el alijo. No exigir que ya este encima.
-		var want_m4 := _bot_gun_is_m4(nm)
+		var want_weapon := nm
 		for stored in contents:
-			if stored is Dictionary and str(stored.get("type", "")) == "ammo" and int(stored.get("quantity", 1)) > 0 \
-					and PlayerController.ammo_item_is_m4(str(stored.get("name", ""))) == want_m4:
+			if stored is Dictionary and str(stored.get("type", "")) in ["ammo","ammo_shell"] and int(stored.get("quantity", 1)) > 0 \
+					and PlayerController.ammo_weapon_name(str(stored.get("name", ""))) == want_weapon:
 				return true
 		return false
 	return true
@@ -12687,7 +12701,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 			continue
 		# El fusil secundario tambien es equipo de campo, no un excedente
 		# automatico. Solo el ajuste de capacidad de abajo puede almacenarlo.
-		if nm in ["Fusil de asalto", "Rifle francotirador"]:
+		if PlayerController._is_rifle_item_name(nm):
 			if float(it.get("durability", 100.0)) > 0.0:
 				keep.append(it)
 			else:
@@ -12728,8 +12742,8 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 			kept_camo = true
 			keep.append(it)
 			continue
-		if tp in ["ammo", "ammo_arrow"]:
-			var keep_ammo := (tp == "ammo" and _bot_gun_wants_ammo_item(proxy, nm)) \
+		if tp in ["ammo", "ammo_arrow","ammo_shell"]:
+			var keep_ammo := (tp in ["ammo","ammo_shell"] and _bot_gun_wants_ammo_item(proxy, nm)) \
 				or (best_w in ["Arco de madera", "Arco reforzado"] and tp == "ammo_arrow")
 			if keep_ammo:
 				keep.append(it)
@@ -12843,7 +12857,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 		if idx < 0:
 			break
 		var excess: Dictionary = keep[idx]
-		if str(excess.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"] and int(excess.get("quantity", 1)) > 1:
+		if PlayerController._is_rifle_item_name(str(excess.get("name", ""))) and int(excess.get("quantity", 1)) > 1:
 			var single := excess.duplicate(true)
 			single["quantity"] = 1
 			store.append(single)
@@ -12855,10 +12869,10 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 	# transaccion, sin una retirada/deposito adicional en la siguiente visita.
 	var carried_calibres := []
 	for it in keep:
-		if str(it.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"]:
-			carried_calibres.append(_bot_gun_is_m4(str(it.name)))
+		if PlayerController._is_rifle_item_name(str(it.get("name", ""))):
+			carried_calibres.append(str(it.name))
 	for i in range(keep.size() - 1, -1, -1):
-		if str(keep[i].get("type", "")) == "ammo" and not carried_calibres.has(PlayerController.ammo_item_is_m4(str(keep[i].get("name", "")))):
+		if str(keep[i].get("type", "")) in ["ammo","ammo_shell"] and not carried_calibres.has(PlayerController.ammo_weapon_name(str(keep[i].get("name", "")))):
 			store.append(keep[i])
 			keep.remove_at(i)
 	return {"keep": keep, "store": store}
@@ -12899,7 +12913,7 @@ func _bot_sync_own_shelter_stash(b: Dictionary) -> int:
 func _bot_withdraw_firearm_with_room(b: Dictionary, inv: Array, contents: Array, index: int) -> Dictionary:
 	var gun: Dictionary = contents[index]
 	var nm := str(gun.get("name", ""))
-	if nm not in ["Fusil de asalto", "Rifle francotirador"]:
+	if not PlayerController._is_rifle_item_name(nm):
 		return {}
 	var current := _best_weapon_name(b["proxy"])
 	if not current.is_empty() and _bot_weapon_rank(current) <= _bot_weapon_rank(nm):
@@ -12963,7 +12977,7 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 			want_withdraw = true
 		elif tp in ["weapon", "weapon_rifle", "weapon_bow", "tool_axe", "tool_spear"] and _bot_stored_weapon_is_upgrade(proxy, cd, contents, b):
 			want_withdraw = true
-		elif tp == "ammo" and _bot_stash_wants_ammo_item(proxy, nm, contents, b):
+		elif tp in ["ammo","ammo_shell"] and _bot_stash_wants_ammo_item(proxy, nm, contents, b):
 			want_withdraw = true
 		elif nm == "Venda" and _bot_item_count(proxy, "Venda") == 0:
 			want_withdraw = true
@@ -13023,7 +13037,7 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 		_auto_equip_best_gear(b)
 		var best_w := _best_weapon_name(proxy)
 		b["held_item"] = best_w if not bool(b["torch_lit"]) else "Antorcha"
-		b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 		proxy.set_meta("saved_held_item", b["held_item"])
 	return moved
 
@@ -13794,6 +13808,8 @@ func _bot_tower_at(pos: Vector3, elevated_only: bool = false) -> Dictionary:
 	return {}
 
 func _is_in_any_building_3d(pos: Vector3) -> bool:
+	if preload("res://scripts/EastCoast.gd").station_contains(pos,.2):
+		return true
 	if not _bot_tower_at(pos).is_empty():
 		return true
 	if _is_in_clock_tower(pos, 0.35):
@@ -13913,6 +13929,10 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 	# Resolve the structure containing the actor before any destination type.
 	# A distant tent/clock-tower entrance must not pull a bot through the barn
 	# or house it is still inside.
+	var coast=preload("res://scripts/EastCoast.gd")
+	if coast.station_contains(cur,.25):
+		_try_open_building_door(b,cur,coast.DOOR)
+		return preload("res://scripts/bot_ai/BotStationNavigation.gd").waypoint(self,b,cur,goal)
 	var cur_ct := _is_in_clock_tower(cur, 0.25)
 	var goal_ct := _is_in_clock_tower(goal, 0.8)
 	if cur_ct:
@@ -13938,6 +13958,11 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 				return _resolve_door_approach_goal(b, cur, goal)
 
 	# Only an actor already outside approaches the destination's entrance.
+	if coast.station_contains(goal):
+		_try_open_building_door(b,cur,coast.DOOR)
+		if absf(cur.x-coast.STATION.x)<.7 and cur.z>coast.STATION.z+4.75 and cur.z<coast.STATION.z+7.4:
+			return coast.STATION+Vector3(0,.15,3)
+		return coast.STATION+Vector3(0,.15,6.8)
 	if goal_ct:
 		return _resolve_clock_tower_waypoint(b, cur, goal, false, true)
 	if goal_cb >= 0:
@@ -14702,12 +14727,12 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if bot_nav_ref == null and world != null:
 		bot_nav_ref = world.get("wolf_nav")
 	var coastal_island:=BoatTravel.Navigation.island_at(cur)
-	if coastal_island!=0:
+	if coastal_island!=0 and is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")):
 		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
-	elif is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>350 and cur.z<900:
+	elif is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
 		bot_nav_ref=boat_travel.navigation.island_nav(world,0)
 		if goal.x<465:
-			goal=Vector3(460,cur.y,clampf(goal.z,360,890))
+			goal=Vector3(460,cur.y,clampf(goal.z,BoatTravel.Coast.BOUNDS.position.y+10,BoatTravel.Coast.BOUNDS.end.y-10))
 	if facade_route or in_building_3d or (on_mountain_3d and (cur.x < -235.0 and cur.z < -235.0)):
 		nav_guided = true
 	elif (flat_dist > 3.5 or direct_blocked) and bot_nav_ref != null:
@@ -16231,19 +16256,24 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 		return true # amanecio con el deposito medio lleno
 	return false
 
-const BOT_WEAPON_ORDER := ["Fusil de asalto", "Rifle francotirador", "Arco reforzado", "Arco de madera",
+const BOT_WEAPON_ORDER := ["Fusil de asalto", "Rifle francotirador", PlayerController.Shotgun.NAME, "Arco reforzado", "Arco de madera",
 		"Lanza de hueso", "Lanza", "Hacha de piedra", "Hacha", "Cuchillo de hueso",
 		"Cuchillo de piedra", "Cuchillo", "Palo afilado"]
 
 func _best_weapon_name(proxy: Node3D) -> String:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
+	for item in inv:
+		if item is Dictionary and str(item.get("name",""))==PlayerController.Shotgun.LEGACY_NAME:
+			item["name"]=PlayerController.Shotgun.NAME
+			item["type"]="weapon_rifle"
+			item["weight"]=3.2
 	var arrows := -1
 	for w in BOT_WEAPON_ORDER:
 		for it in inv:
 			if it is Dictionary and str(it.get("name", "")) == w and int(it.get("quantity", 1)) > 0:
 				if it.has("durability") and float(it.get("durability", 100.0)) <= 0.0:
 					continue
-				if (w == "Fusil de asalto" or w == "Rifle francotirador") and not _bot_gun_any_ammo(proxy, w):
+				if PlayerController._is_rifle_item_name(w) and not _bot_gun_any_ammo(proxy, w):
 					break
 				if w == "Arco reforzado" or w == "Arco de madera":
 					if arrows < 0:
@@ -16257,7 +16287,7 @@ func _bot_weapon_rank(weapon: String) -> int:
 	return BOT_WEAPON_ORDER.find(weapon)
 
 func _bot_carried_firearm(proxy: Node3D) -> String:
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0:
 			return w
 	return ""
@@ -16268,13 +16298,13 @@ func _bot_stored_weapon_is_upgrade(proxy: Node3D, item: Dictionary, contents: Ar
 	var nm := str(item.get("name", ""))
 	if not _bot_shelter_weapon_usable(proxy, item, contents):
 		return false
-	if nm in ["Fusil de asalto", "Rifle francotirador"]:
+	if PlayerController._is_rifle_item_name(nm):
 		for carried in proxy.get_meta("saved_inventory", []):
 			if carried is Dictionary and str(carried.get("name", "")) == nm \
 					and int(carried.get("quantity", 1)) > 0 and float(carried.get("durability", 100.0)) > 0.0:
 				return false
 		var current := _best_weapon_name(proxy)
-		if not b.is_empty() and current in ["Fusil de asalto", "Rifle francotirador"] \
+		if not b.is_empty() and PlayerController._is_rifle_item_name(current) \
 				and _bot_weapon_rank(current) <= _bot_weapon_rank(nm):
 			var one := item.duplicate(true)
 			one["quantity"] = 1
@@ -16351,20 +16381,20 @@ func _bot_gun_ammo(proxy: Node3D) -> Dictionary:
 	# La dotacion inicial aparece una sola vez al adquirir ese fusil, como
 	# _initialize_rifle_ammo. Los estados antiguos sin flags ya representan
 	# municion real (incluidos ceros): nunca rellenarlos al restaurarlos.
-	for weapon in ["Fusil de asalto", "Rifle francotirador"]:
+	for weapon in PlayerController.Shotgun.GUNS:
 		var is_m4 := _bot_gun_is_m4(weapon)
-		var flag := "m4_initialized" if is_m4 else "initialized"
+		var flag := _bot_gun_initialized_key(weapon)
 		if not ammo.has(flag):
 			ammo[flag] = ammo.has(_bot_gun_loaded_key(weapon)) or ammo.has(_bot_gun_reserve_key(weapon))
 			changed = true
 		if bool(ammo[flag]) or _bot_item_count(proxy, weapon) <= 0:
 			continue
 		ammo[flag] = true
-		ammo[_bot_gun_loaded_key(weapon)] = _bot_gun_mag_size(weapon)
+		ammo[_bot_gun_loaded_key(weapon)] = 0 if weapon==PlayerController.Shotgun.NAME else _bot_gun_mag_size(weapon)
 		var reserve := _bot_gun_reserve(ammo, weapon)
 		# Como el jugador: el fusil trae su cargador, pero la reserva no se
 		# regala — solo la dotan los cargadores fisicos o el chaleco del mundo.
-		if not is_m4 and "Chaleco táctico" in str(proxy.get_meta("saved_clothing", "")).split(","):
+		if weapon==PlayerController.RIFLE_NAME and "Chaleco táctico" in str(proxy.get_meta("saved_clothing", "")).split(","):
 			reserve = maxi(reserve, BOT_SNIPER_MAG_SIZE * 5)
 		ammo[_bot_gun_reserve_key(weapon)] = reserve
 		changed = true
@@ -16381,13 +16411,22 @@ func _bot_gun_ammo_save(proxy: Node3D, ammo: Dictionary) -> void:
 func _bot_gun_is_m4(weapon: String) -> bool:
 	return weapon == "Fusil de asalto"
 
+func _bot_gun_kind(weapon: String) -> String:
+	return "shotgun" if weapon==PlayerController.Shotgun.NAME else ("m4" if _bot_gun_is_m4(weapon) else "sniper")
+
+func _bot_gun_initialized_key(weapon: String) -> String:
+	return "shotgun_initialized" if weapon==PlayerController.Shotgun.NAME else ("m4_initialized" if _bot_gun_is_m4(weapon) else "initialized")
+
 func _bot_gun_loaded_key(weapon: String) -> String:
+	if weapon==PlayerController.Shotgun.NAME: return "shotgun_magazine"
 	return "m4_magazine" if _bot_gun_is_m4(weapon) else "magazine"
 
 func _bot_gun_reserve_key(weapon: String) -> String:
+	if weapon==PlayerController.Shotgun.NAME: return "shotgun_reserve"
 	return "m4_reserve" if _bot_gun_is_m4(weapon) else "reserve"
 
 func _bot_gun_mag_size(weapon: String) -> int:
+	if weapon==PlayerController.Shotgun.NAME: return PlayerController.Shotgun.CAPACITY
 	return BOT_M4_MAG_SIZE if _bot_gun_is_m4(weapon) else BOT_SNIPER_MAG_SIZE
 
 func _bot_gun_loaded(ammo: Dictionary, weapon: String) -> int:
@@ -16400,14 +16439,12 @@ func _bot_gun_reserve(ammo: Dictionary, weapon: String) -> int:
 # resto, igual que PlayerController._load_ammo_item), o -1.
 func _bot_gun_ammo_item_idx(proxy: Node3D, weapon: String) -> int:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
-	var want_m4 := _bot_gun_is_m4(weapon)
 	for i in inv.size():
 		var it = inv[i]
-		if not (it is Dictionary) or str(it.get("type", "")) != "ammo" or int(it.get("quantity", 1)) <= 0:
+		if not (it is Dictionary) or str(it.get("type", "")) not in ["ammo","ammo_shell"] or int(it.get("quantity", 1)) <= 0:
 			continue
 		var n := str(it.get("name", ""))
-		var is_556 := PlayerController.ammo_item_is_m4(n)
-		if is_556 == want_m4:
+		if PlayerController.ammo_weapon_name(n)==weapon:
 			return i
 	return -1
 
@@ -16432,8 +16469,7 @@ func _bot_gun_load_ammo_item(proxy: Node3D, ammo: Dictionary, weapon: String) ->
 # True si el bot posee un arma de fuego del calibre de este item de
 # municion (para retirarla del refugio, como haria el jugador).
 func _bot_gun_wants_ammo_item(proxy: Node3D, item_name: String) -> bool:
-	var is_556 := PlayerController.ammo_item_is_m4(item_name)
-	return _bot_item_count(proxy, "Fusil de asalto" if is_556 else "Rifle francotirador") > 0
+	return _bot_item_count(proxy,PlayerController.ammo_weapon_name(item_name))>0
 
 # Variante para alijos: la municion tambien interesa cuando su fusil esta en
 # el propio alijo y va a retirarse; el orden interno de los huecos no debe
@@ -16441,7 +16477,7 @@ func _bot_gun_wants_ammo_item(proxy: Node3D, item_name: String) -> bool:
 func _bot_stash_wants_ammo_item(proxy: Node3D, item_name: String, contents: Array, b: Dictionary = {}) -> bool:
 	if _bot_gun_wants_ammo_item(proxy, item_name):
 		return true
-	var gun := "Fusil de asalto" if PlayerController.ammo_item_is_m4(item_name) else "Rifle francotirador"
+	var gun := PlayerController.ammo_weapon_name(item_name)
 	for stored in contents:
 		if stored is Dictionary and str(stored.get("name", "")) == gun \
 				and _bot_stored_weapon_is_upgrade(proxy, stored, contents, b):
@@ -16461,7 +16497,7 @@ func _bot_gun_prepare_shot(b: Dictionary, weapon: String) -> bool:
 	var proxy: Node3D = b["proxy"]
 	if not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)) \
 			or float(b.get("health", 100.0)) <= 0.0 or bool(b.get("gun_reloading", false)) \
-			or weapon not in ["Fusil de asalto", "Rifle francotirador"] \
+			or not PlayerController._is_rifle_item_name(weapon) \
 			or str(b.get("held_item", "")) != weapon or _bot_item_count(proxy, weapon) <= 0:
 		return false
 	var ammo := _bot_gun_ammo(proxy)
@@ -16477,7 +16513,7 @@ func _bot_start_gun_reload(b: Dictionary, weapon: String) -> bool:
 	var proxy: Node3D = b["proxy"]
 	if not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)) \
 			or float(b.get("health", 100.0)) <= 0.0 or bool(b.get("gun_reloading", false)) \
-			or weapon not in ["Fusil de asalto", "Rifle francotirador"] \
+			or not PlayerController._is_rifle_item_name(weapon) \
 			or str(b.get("held_item", "")) != weapon or _bot_item_count(proxy, weapon) <= 0 \
 			or _bot_is_moving(b) or bool(b.get("sleeping", false)):
 		return false
@@ -16489,10 +16525,10 @@ func _bot_start_gun_reload(b: Dictionary, weapon: String) -> bool:
 	if _bot_gun_reserve(ammo, weapon) <= 0:
 		return false
 	b["_gun_reload_weapon"] = weapon
-	b["_gun_reload_left"] = BOT_GUN_RELOAD_TIME
+	b["_gun_reload_left"] = PlayerController.Shotgun.INSERT_TIME if weapon==PlayerController.Shotgun.NAME else BOT_GUN_RELOAD_TIME
 	b["_gun_reload_origin"] = proxy.global_position
 	b["_gun_burst_revision"] = int(b.get("_gun_burst_revision", 0)) + 1
-	b["shoot_cooldown"] = BOT_GUN_RELOAD_TIME
+	b["shoot_cooldown"] = b["_gun_reload_left"]
 	b["gun_reloading"] = true
 	# Reloading also makes noise while crouched/prone, where no standing
 	# reload clip is sent to clients. The receiver deduplicates clip + event.
@@ -16531,6 +16567,8 @@ func _bot_tick_gun_reload(b: Dictionary, delta: float) -> void:
 	ammo[_bot_gun_reserve_key(weapon)] = _bot_gun_reserve(ammo, weapon) - rounds
 	_bot_gun_ammo_save(proxy, ammo)
 	_bot_cancel_gun_reload(b)
+	if weapon==PlayerController.Shotgun.NAME:
+		_bot_start_gun_reload(b,weapon)
 
 func _bot_best_thrown_weapon(proxy: Node3D) -> String:
 	for w in ["Lanza de hueso", "Lanza", "Palo afilado"]:
@@ -16542,7 +16580,7 @@ func _bot_best_thrown_weapon(proxy: Node3D) -> String:
 # flechas) > arrojadiza > melee. Un humano hace lo mismo.
 func _pick_fight_weapon(b: Dictionary, dist: float) -> Dictionary:
 	var proxy: Node3D = b["proxy"]
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0 and _bot_gun_any_ammo(proxy, w):
 			return {"kind": "rifle", "name": w}
 	if dist > 4.5:
@@ -16992,7 +17030,7 @@ func _bot_least_essential_index(b: Dictionary, inv: Array, required_firearm := "
 	var primary_rank := INF
 	for i in range(inv.size()):
 		var gun = inv[i]
-		if not (gun is Dictionary) or str(gun.get("name", "")) not in ["Fusil de asalto", "Rifle francotirador"] \
+		if not (gun is Dictionary) or not PlayerController._is_rifle_item_name(str(gun.get("name", ""))) \
 				or float(gun.get("durability", 100.0)) <= 0.0:
 			continue
 		var rank := float(_bot_weapon_rank(str(gun.name))) + (0.0 if _bot_gun_any_ammo(b["proxy"], str(gun.name)) else 10.0)
@@ -17017,10 +17055,10 @@ func _bot_least_essential_index(b: Dictionary, inv: Array, required_firearm := "
 		# el empate entre cuchillo, venda y fusil expulsaba el fusil por pesado.
 		if i == primary_i and int(it.get("quantity", 1)) <= 1:
 			sc += 20.0
-		elif str(it.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"]:
+		elif PlayerController._is_rifle_item_name(str(it.get("name", ""))):
 			sc = 1.0
-		elif not ammo_weapon.is_empty() and str(it.get("type", "")) == "ammo" \
-				and PlayerController.ammo_item_is_m4(str(it.get("name", ""))) == _bot_gun_is_m4(ammo_weapon):
+		elif not ammo_weapon.is_empty() and str(it.get("type", "")) in ["ammo","ammo_shell"] \
+				and PlayerController.ammo_weapon_name(str(it.get("name", ""))) == ammo_weapon:
 			sc += 18.0
 		if sc < best_score:
 			best_score = sc
@@ -17273,7 +17311,7 @@ func _bot_recipe_score(b: Dictionary, recipe: Dictionary) -> float:
 			"Flecha de madera": return 6.2
 			_: return 6.0
 	# Arcos: solo sin fusil y sin fabricar un arco inferior si ya tiene uno
-	var has_rifle := _bot_item_count(proxy, "Fusil de asalto") + _bot_item_count(proxy, "Rifle francotirador") > 0
+	var has_rifle := not _bot_carried_firearm(proxy).is_empty()
 	if otype == "weapon_bow":
 		if has_rifle or _bot_item_count(proxy, "Arco reforzado") > 0:
 			return -1.0
@@ -18850,6 +18888,7 @@ func _ai_situation_signature(b: Dictionary) -> String:
 	if proxy != null and is_instance_valid(proxy):
 		var am: Dictionary = _bot_gun_ammo(proxy)
 		ammo_n = int(am.get("m4_magazine", 0)) + int(am.get("m4_reserve", 0)) + int(am.get("magazine", 0)) + int(am.get("reserve", 0))
+		ammo_n+=int(am.get("shotgun_magazine",0))+int(am.get("shotgun_reserve",0))
 		for it in proxy.get_meta("saved_inventory", []):
 			if it is Dictionary and str((it as Dictionary).get("type", "")).begins_with("ammo"):
 				ammo_n += int((it as Dictionary).get("quantity", 1))

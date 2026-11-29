@@ -47,9 +47,9 @@ func island_nav(world, island: int) -> NavPathfinding:
 	nav._grid_size=144 if island==1 else 100
 	nav._grid_size_z=100 if island==1 else 80
 	if island==0:
-		nav.origin=Vector3(480,0,625)
+		nav.origin=Vector3(480,0,Coast.BOUNDS.get_center().y)
 		nav._grid_size=80
-		nav._grid_size_z=300
+		nav._grid_size_z=ceili(Coast.BOUNDS.size.y*.5)+12
 		nav.coastal_depth=func(p: Vector3) -> float:
 			return maxf(world.get_sea_depth_at(p),world.get_river_depth_at(p))
 	nav._z_offset=nav._grid_size_z/2

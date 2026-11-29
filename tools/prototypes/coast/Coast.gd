@@ -49,7 +49,7 @@ func _ready() -> void:
 	add_child(STATION.instantiate())
 	var prop := EXHIBIT.instantiate() as Node3D
 	add_child(prop)
-	prop.position = Vector3(4.25, 2.089, -.65)
+	prop.position = Vector3(4.15, 1.83, -2.45)
 	prop.basis = Basis(Vector3.UP,PI/2)*Basis(Vector3.FORWARD,PI/2)
 	for m in prop.find_children("*", "MeshInstance3D", true, false):
 		m.visibility_range_end = 18

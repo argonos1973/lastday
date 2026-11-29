@@ -31,9 +31,18 @@ func run() -> void:
 	world.player.set_physics_process(false)
 	# The independent benchmark camera must not look through the avatar's shoes.
 	world.player.hide()
-	for spec in [["fachada",C.STATION+Vector3(0,2,16),C.STATION+Vector3.UP*2],
-			["interior",C.STATION+Vector3(4,2,2),C.STATION+Vector3(4.25,1.23,-.65)],
+	if world.hud!=null:
+		world.hud.set_process(false)
+		world.hud.visible=false
+	if world._debug_overlay!=null:
+		world._debug_overlay.visible=false
+	if world._bot_ai_debug_overlay!=null:
+		world._bot_ai_debug_overlay.visible=false
+	for spec in [["fachada",C.STATION+Vector3(12,8,18),C.STATION+Vector3.UP*4],
+			["interior",C.STATION+Vector3(.8,1.75,3.5),C.STATION+Vector3(-2.7,1.2,-.6)],
+			["planta2",C.STATION+Vector3(-3.25,5.55,-3.85),C.STATION+Vector3(.5,4.9,.5)],
 			["muelle",C.PIER+Vector3(4,2,4),C.CAY],
+			["norte",Vector3(513,2.6,-400),Vector3(499,.3,-320)],
 			["isla",C.CAY+Vector3(-90,7,15),C.CAY+Vector3.UP*10],
 			["base_militar",C.CAY+Vector3(-58,13,43),C.CAY+Vector3.UP*5],
 			["campamento",C.SALT_ISLAND+Vector3(0,12,43),C.SALT_ISLAND+Vector3.UP*4],

@@ -90,6 +90,10 @@ const CLOTHING_STORAGE := {
 }
 
 static func create(new_name: String, new_type: String, new_weight: float, new_quantity := 1, new_use_value := 0.0):
+	if new_name in [preload("res://scripts/Shotgun.gd").NAME,preload("res://scripts/Shotgun.gd").LEGACY_NAME]:
+		new_name=preload("res://scripts/Shotgun.gd").NAME
+		new_type="weapon_rifle"
+		new_weight=3.2
 	var item = load("res://scripts/Item.gd").new()
 	item.item_name = new_name
 	item.item_type = new_type
