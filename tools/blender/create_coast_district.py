@@ -226,7 +226,7 @@ bpy.context.object["batched"] = True
 
 group("11  Costa principal")
 harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
-harbor.build_seabed_and_water(current, palette["Arena de playa"], palette[sea])
+harbor.build_seabed_and_water(current, palette[islands.TERRAIN], palette[sea])
 
 def _world_sea_depth(gx, gz):
     # Match EastCoastDepth.depth across the full eastern sea (X 500..1050, Z -500..900)

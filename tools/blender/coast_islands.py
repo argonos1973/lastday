@@ -33,6 +33,7 @@ for site in SITES_MILITARY:
 # Must match CoastLandscape.shore_shift: same sines, same pier pinning.
 def shore_shift(z):
     w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
+    w = 0.7*w + 3.0  # seaward bias: keep the waterline east of the x=500 ground box
     t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
     return w * t*t*(3-2*t)
 

@@ -764,25 +764,75 @@ def build_harbor_pier(root, collection, x, y, east=True):
     col_ob.hide_render = True
 
 
+# Cross-shore design profile, x relative to profile coordinate u=500 (the berm
+# crest). EastCoastDepth.ground_height and _world_sea_depth interpolate the
+# same control points; the waterline (h=0.265) sits at xl=1.3.
+SHORE_XS = [-12.0, -8.0, -3.0, 0.0, 4.0, 12.0, 26.0]
+SHORE_HS = [-0.04, 0.11, 0.44, 0.56, -0.35, -2.0, -6.0]
+# Mesh columns: dense over the berm, the beach face and the swash zone where
+# the silhouette is read, sparse over the deep shelf.
+SHORE_COLUMNS = [-12.0, -11.0, -10.0, -9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.2, -1.5, -0.9, -0.4,
+                 0.0, 0.35, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.2, 4.0, 5.5, 8.0, 12.0, 19.0, 26.0]
+SHORE_ROW_STEP = 2.0
+DRESS_CHUNK = 100.0
+
+
+def _smooth(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def shore_pin(gz):
+    """1 on open beach, 0 where the pier keeps the historic straight berm."""
+    return _smooth((abs(gz - 690.0) - 18.0) / 37.0)
+
+
+def shore_base_height(xl):
+    if xl <= SHORE_XS[0]:
+        return SHORE_HS[0]
+    for i in range(len(SHORE_XS) - 1):
+        if xl <= SHORE_XS[i + 1]:
+            t = (xl - SHORE_XS[i]) / (SHORE_XS[i + 1] - SHORE_XS[i])
+            return SHORE_HS[i] + (SHORE_HS[i + 1] - SHORE_HS[i]) * t
+    return SHORE_HS[-1]
+
+
+def beach_height(xl, gz):
+    """Design profile plus dry-sand relief: a low foredune swell, wind ridges
+    and beach cusps on the face. All of it fades out before the waterline and
+    near the pier, so depth, moorings and the wash ribbon keep the profile."""
+    dry = _smooth((xl + 11.0) / 3.0) * (1.0 - _smooth((xl + 0.2) / 1.2))
+    ridge = 0.05 * math.sin(gz * 0.21 + 1.7) * math.sin(gz * 0.057 + 0.4) + 0.025 * math.sin(gz * 0.83 + xl * 0.9)
+    hump = 0.07 * math.exp(-((xl + 4.5) / 2.2) ** 2) * (0.6 + 0.4 * math.sin(gz * 0.113 + 2.1))
+    cusp = 0.045 * math.cos(gz * math.tau / 6.5 + 1.3 * math.sin(gz * 0.05)) * math.exp(-((xl - 0.35) / 0.55) ** 2)
+    return shore_base_height(xl) + ((ridge + hump) * dry + cusp) * shore_pin(gz)
+
+
 def build_mainland_shore(collection, terrain_mat, rock_mat):
-    """Full-map eastern beach, dune berm & underwater shelf authored in Blender (no GDScript SurfaceTool).
-    Origin placed at world (500, 0, 0) in Godot -> spans world X 488..530, world Z -500..+900 (1400 m)!"""
-    # In Blender local coordinates (exported with origin (0,0,0) -> placed at world (500,0,0) in Godot):
-    # Godot X = 500 + x_local -> x_local in [-12, +30] (world X 488..530)
-    # Godot Z = -y_bl -> for world Z in [-500, +900], y_bl in [-900, +500]
-    xs = [-12.0, -8.0, -3.0, 0.0, 4.0, 12.0, 26.0]
-    hs = [-0.04, 0.11, 0.44, 0.56, -0.35, -2.0, -6.0]
-    nz = 176  # ~8 m longitudinal spacing over 1400 m -> 1050 quads = 2100 tris
-    nx = len(xs)
+    """Full-map eastern beach, berm & underwater shelf authored in Blender (no GDScript SurfaceTool).
+    Origin placed at world (500, 0, 0) in Godot; world Z -500..+900 (1400 m).
+    Godot X = 500 + x_local, Godot Z = -y_bl."""
+    nz = int(round(1400.0 / SHORE_ROW_STEP)) + 1
+    nx = len(SHORE_COLUMNS)
     verts = []
+    blend = []
     for j in range(nz):
         gz = -500.0 + 1400.0 * j / (nz - 1)  # Godot Z
-        y_bl = -gz
         shift = islands.shore_shift(gz)
-        for i, (xl, h) in enumerate(zip(xs, hs)):
+        for xl in SHORE_COLUMNS:
             # The waterline meanders: each column follows the shared sines so
             # the berm, foreshore and shelf all stay on the shifted profile.
-            verts.append((xl + shift, y_bl, h))
+            h = beach_height(xl, gz)
+            verts.append((xl + shift, -gz, h))
+            # r: forest floor on the inland edge. g: shingle patches at the
+            # foot of the beach face. b: wet sand, with a ragged upper limit
+            # like the mark the last wave left.
+            forest = max(0.0, min(1.0, (-7.5 - xl) / 3.5))
+            patch = 0.5 + 0.5 * math.sin(gz * 0.19 + 2.0 * math.sin(gz * 0.031))
+            shingle = 0.55 * _smooth((patch - 0.62) / 0.3) * math.exp(-((xl - 1.5) / 0.9) ** 2)
+            limit = 0.55 + 0.03 * math.sin(gz * 0.9) + 0.025 * math.sin(gz * 0.23 + 1.0)
+            wet = max(0.0, min(1.0, (limit - h) / 0.24))
+            blend.append((forest, shingle, wet, 1.0))
     faces = []
     for j in range(nz - 1):
         for i in range(nx - 1):
@@ -796,22 +846,64 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
     me.from_pydata(verts, [], faces)
     me.update()
     me.materials.append(terrain_mat)
-    uv = me.uv_layers.new(name="UVMap")
-    colors = me.color_attributes.new(name="CoastBlend", type="FLOAT_COLOR", domain="CORNER")
+    me.uv_layers.new(name="UVMap")
+    me.color_attributes.new(name="CoastBlend", type="FLOAT_COLOR", domain="CORNER")
+    # Adding a layer reallocates the mesh's attribute storage: a reference
+    # taken before the second layer existed writes its UVs over the first
+    # half of the colour layer (the southern 700 m of beach rendered as rock).
+    uv = me.uv_layers["UVMap"]
+    colors = me.color_attributes["CoastBlend"]
     for poly in me.polygons:
         poly.use_smooth = True
         for li in poly.loop_indices:
-            v = me.vertices[me.loops[li].vertex_index].co
-            # Blend into forest needles on the inland edge (x_local <= -8), pure sand on beach, wet near water
-            forest = max(0.0, min(1.0, (-7.0 - v.x) / 4.5))
-            rocky = 0.0
-            wet = max(0.0, min(1.0, (0.65 - v.z) / 0.8))
-            colors.data[li].color = (forest, rocky, wet, 1.0)
+            vi = me.loops[li].vertex_index
+            v = me.vertices[vi].co
+            colors.data[li].color = blend[vi]
             uv.data[li].uv = ((500.0 + v.x) * 0.45, (-v.y) * 0.45)
     ob = bpy.data.objects.new("PlayaContinental-col", me)
     collection.objects.link(ob)
     ob["batched"] = True
     ob["coast_blend"] = True
+
+    # The single sheet above is the collision surface. Rendering it as one
+    # 1.4 km mesh defeats frustum culling and LOD (all 39k triangles every
+    # frame, again in each shadow cascade), so the visible beach is the same
+    # lattice cut into 100 m pieces that keep the sheet's normals at the seams.
+    normals = [tuple(v.normal) for v in me.vertices]
+    rows_per_chunk = int(round(DRESS_CHUNK / SHORE_ROW_STEP))
+    for chunk in range(dressing_chunks()):
+        r0 = chunk * rows_per_chunk
+        r1 = min(nz - 1, r0 + rows_per_chunk)
+        if r0 >= r1:
+            break
+        ids = [j * nx + i for j in range(r0, r1 + 1) for i in range(nx)]
+        cfaces = []
+        for j in range(r1 - r0):
+            for i in range(nx - 1):
+                a = j * nx + i
+                cfaces.append((a, a + nx, a + nx + 1, a + 1))
+        cme = bpy.data.meshes.new("PlayaTramo_%02d" % chunk)
+        cme.from_pydata([verts[k] for k in ids], [], cfaces)
+        cme.update()
+        cme.materials.append(terrain_mat)
+        cme.uv_layers.new(name="UVMap")
+        cme.color_attributes.new(name="CoastBlend", type="FLOAT_COLOR", domain="CORNER")
+        cuv = cme.uv_layers["UVMap"]
+        ccol = cme.color_attributes["CoastBlend"]
+        for poly in cme.polygons:
+            poly.use_smooth = True
+            for li in poly.loop_indices:
+                vi = cme.loops[li].vertex_index
+                v = cme.vertices[vi].co
+                ccol.data[li].color = blend[ids[vi]]
+                cuv.data[li].uv = ((500.0 + v.x) * 0.45, (-v.y) * 0.45)
+        cme.normals_split_custom_set_from_vertices([normals[k] for k in ids])
+        cob = bpy.data.objects.new("PlayaTramo_%02d" % chunk, cme)
+        collection.objects.link(cob)
+        cob["batched"] = True
+        cob["coast_blend"] = True
+
+    build_beach_dressing(collection)
 
     # Coastal headland rock outcrops along the 1.4 km beach (visual detail mesh, clear of piers/spawns)
     rng = random.Random(5109)
@@ -846,6 +938,165 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
         det["keep_materials"] = True
 
 
+DRESS_KEEP_CLEAR = [690.0, -190.0, -395.0, -195.0, 15.0, 215.0, 412.0, 562.0, 782.0, 852.0]
+
+
+def dressing_chunks():
+    return int(math.ceil(1400.0 / DRESS_CHUNK))
+
+
+def build_beach_dressing(collection):
+    """Beach clutter that makes the strip read as a shore: a wrack line of
+    seaweed at the last high tide, pebbles and shells, bleached driftwood and
+    marram tufts on the foredune. One vertex-coloured mesh per 100 m so Godot
+    can range-cull it; nothing here has collision."""
+    mat = bpy.data.materials.new("Atrezo de playa")
+    mat.use_nodes = True
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    bsdf.inputs["Roughness"].default_value = 0.92
+    col = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+    col.layer_name = "Dress"
+    mat.node_tree.links.new(col.outputs["Color"], bsdf.inputs["Base Color"])
+
+    def on_sand(xl, gz, lift=0.0):
+        return (xl + islands.shore_shift(gz), -gz, beach_height(xl, gz) + lift)
+
+    for chunk in range(dressing_chunks()):
+        z0 = -500.0 + chunk * DRESS_CHUNK
+        z1 = min(900.0, z0 + DRESS_CHUNK)
+        rng = random.Random(7300 + chunk)
+        verts, faces, cols, up = [], [], [], []
+
+        def add(points, tris, colours, upward=False):
+            base = len(verts)
+            verts.extend(points)
+            cols.extend(colours)
+            up.extend([upward] * len(points))
+            faces.extend(tuple(base + i for i in t) for t in tris)
+
+        def open_beach(gz):
+            return shore_pin(gz) > 0.999
+
+        # Wrack line: ragged seaweed clumps along the top of the beach face.
+        gz = z0 + rng.uniform(0.0, 1.0)
+        while gz < z1:
+            if open_beach(gz) and rng.random() < 0.72:
+                xl0 = -0.85 + 0.2 * math.sin(gz * 0.37) + rng.uniform(-0.2, 0.2)
+                radius = rng.uniform(0.10, 0.30)
+                tone = rng.choice([(0.20, 0.21, 0.09), (0.26, 0.20, 0.11), (0.15, 0.18, 0.10), (0.31, 0.25, 0.15)])
+                n = 7
+                pts = [on_sand(xl0, gz, 0.045)]
+                shade = [tone]
+                for k in range(n):
+                    ang = math.tau * k / n + rng.uniform(-0.25, 0.25)
+                    r = radius * rng.uniform(0.6, 1.3)
+                    pts.append(on_sand(xl0 + math.cos(ang) * r * 0.7, gz + math.sin(ang) * r * 1.5, 0.014))
+                    shade.append(tuple(c * rng.uniform(0.7, 1.0) for c in tone))
+                # The rim runs counter-clockwise in (x, Godot z); Blender's y is
+                # -z, so the fan is listed reversed to face up after export.
+                add(pts, [(0, 1 + (k + 1) % n, 1 + k) for k in range(n)], shade, True)
+            gz += rng.uniform(0.5, 1.5)
+
+        # Pebbles and shells: squashed octahedra from the berm to the swash.
+        for _ in range(int((z1 - z0) * 2.6)):
+            gz = rng.uniform(z0, z1)
+            if not open_beach(gz):
+                continue
+            xl0 = rng.choice([rng.uniform(-6.0, 0.0), rng.uniform(-0.6, 2.1), rng.uniform(0.6, 2.4)])
+            big = rng.random() < 0.035
+            r = rng.uniform(0.13, 0.26) if big else rng.uniform(0.025, 0.075)
+            rx, ry, rz = r * rng.uniform(0.8, 1.3), r * rng.uniform(0.8, 1.3), r * rng.uniform(0.35, 0.6)
+            cx, cy, cz = on_sand(xl0, gz, rz * 0.45)
+            yaw = rng.uniform(0.0, math.tau)
+            ca, sa = math.cos(yaw), math.sin(yaw)
+            ring = [(rx, 0.0), (0.0, ry), (-rx, 0.0), (0.0, -ry)]
+            pts = [(cx, cy, cz + rz)] + [(cx + x * ca - y * sa, cy + x * sa + y * ca, cz) for x, y in ring] + [(cx, cy, cz - rz)]
+            tone = rng.choice([(0.42, 0.40, 0.37), (0.30, 0.29, 0.28), (0.55, 0.50, 0.42), (0.78, 0.74, 0.66),
+                               (0.36, 0.25, 0.18), (0.20, 0.21, 0.22)])
+            if xl0 > 0.9:
+                tone = tuple(c * 0.6 for c in tone)  # wet stones darken
+            tris = [(0, 1 + k, 1 + (k + 1) % 4) for k in range(4)] + [(5, 1 + (k + 1) % 4, 1 + k) for k in range(4)]
+            add(pts, tris, [tuple(c * 1.08 for c in tone)] + [tone] * 4 + [tuple(c * 0.6 for c in tone)])
+
+        # Driftwood: bleached trunks stranded above the wrack line.
+        for _ in range(int((z1 - z0) / 26.0)):
+            gz = rng.uniform(z0 + 3.0, z1 - 3.0)
+            if not open_beach(gz) or any(abs(gz - keep) < 10.0 for keep in DRESS_KEEP_CLEAR):
+                continue
+            xl0 = rng.uniform(-4.8, -0.9)
+            length = rng.uniform(1.4, 4.2)
+            yaw = rng.uniform(-0.55, 0.55) + (math.pi / 2 if rng.random() < 0.8 else 0.0)
+            r0, r1 = rng.uniform(0.07, 0.13), rng.uniform(0.035, 0.07)
+            tone = rng.choice([(0.66, 0.62, 0.55), (0.57, 0.52, 0.45), (0.72, 0.69, 0.63)])
+            n = 6
+            pts, shade = [], []
+            for end, (t, r) in enumerate([(-0.5, r0), (0.0, (r0 + r1) * 0.55), (0.5, r1)]):
+                xl = xl0 + math.cos(yaw) * length * t
+                zz = gz + math.sin(yaw) * length * t
+                centre = on_sand(xl, zz, r * 0.72)
+                # Ring around the trunk axis (direction (cos yaw, -sin yaw) in Blender x/y).
+                for k in range(n):
+                    ang = math.tau * k / n
+                    side = math.cos(ang) * r
+                    pts.append((centre[0] + math.sin(yaw) * side, centre[1] + math.cos(yaw) * side, centre[2] + math.sin(ang) * r))
+                    shade.append(tuple(c * (0.72 + 0.28 * max(0.0, math.sin(ang))) * rng.uniform(0.92, 1.05) for c in tone))
+            tris = []
+            for seg in range(2):
+                for k in range(n):
+                    a0, a1 = seg * n + k, seg * n + (k + 1) % n
+                    tris += [(a0, a1, a1 + n), (a0, a1 + n, a0 + n)]
+            for k in range(1, n - 1):
+                tris += [(0, k + 1, k), (2 * n, 2 * n + k, 2 * n + k + 1)]
+            add(pts, tris, shade)
+
+        # Marram tufts on the foredune, in drifts rather than an even lawn.
+        for _ in range(int((z1 - z0) * 1.7)):
+            gz = rng.uniform(z0, z1)
+            xl0 = rng.triangular(-10.8, -3.6, -7.4)
+            drift = 0.5 + 0.5 * math.sin(gz * 0.085 + 1.1 * math.sin(gz * 0.023) + xl0 * 0.35)
+            if not open_beach(gz) or rng.random() > 0.25 + 0.75 * drift:
+                continue
+            if any(abs(gz - keep) < 6.0 for keep in DRESS_KEEP_CLEAR):
+                continue
+            height = rng.uniform(0.28, 0.62)
+            for _blade in range(rng.randint(10, 15)):
+                ang = rng.uniform(0.0, math.tau)
+                lean = height * rng.uniform(0.12, 0.5)
+                h = height * rng.uniform(0.6, 1.0)
+                w = rng.uniform(0.010, 0.018)
+                ox, oz = rng.uniform(-0.07, 0.07), rng.uniform(-0.07, 0.07)
+                bx, by, bz = on_sand(xl0 + ox, gz + oz, -0.02)
+                dx, dy = math.cos(ang), math.sin(ang)
+                px, py = -dy * w, dx * w
+                pts = [(bx - px, by - py, bz), (bx + px, by + py, bz),
+                       (bx + dx * lean * 0.35 - px * 0.7, by + dy * lean * 0.35 - py * 0.7, bz + h * 0.58),
+                       (bx + dx * lean * 0.35 + px * 0.7, by + dy * lean * 0.35 + py * 0.7, bz + h * 0.58),
+                       (bx + dx * lean, by + dy * lean, bz + h)]
+                g = rng.uniform(0.85, 1.15)
+                add(pts, [(0, 1, 3), (0, 3, 2), (2, 3, 4)],
+                    [(0.20 * g, 0.22 * g, 0.10)] * 2 + [(0.40 * g, 0.42 * g, 0.20)] * 2 + [(0.68 * g, 0.63 * g, 0.38)], True)
+
+        if not faces:
+            continue
+        me = bpy.data.meshes.new("PlayaDressing_%02d" % chunk)
+        me.from_pydata(verts, [], faces)
+        me.update()
+        me.materials.append(mat)
+        layer = me.color_attributes.new(name="Dress", type="FLOAT_COLOR", domain="CORNER")
+        for poly in me.polygons:
+            poly.use_smooth = True
+            for li in poly.loop_indices:
+                layer.data[li].color = (*cols[me.loops[li].vertex_index], 1.0)
+        # Blades and seaweed are lit like the sand they stand on: two-sided
+        # slivers with their own normals flicker between lit and black.
+        me.normals_split_custom_set_from_vertices(
+            [(0.0, 0.0, 1.0) if up[v.index] else tuple(v.normal) for v in me.vertices])
+        ob = bpy.data.objects.new("PlayaDressing_%02d" % chunk, me)
+        collection.objects.link(ob)
+        ob["batched"] = True
+        ob["keep_materials"] = True
+
+
 def build_seabed_and_water(collection, sand_mat, sea_mat):
     """Blender-authored seabed & horizon skirt meshes so GDScript never builds procedural PlaneMesh/SurfaceTool."""
     # Seabed covering bounds Rect2(500, -500, 550, 1400) centered at (775, 200) -> local to (500, 0, 0) is x=+275, z=+200 (y_bl=-200)
@@ -858,31 +1109,44 @@ def build_seabed_and_water(collection, sand_mat, sea_mat):
     bed.scale = (550.0, 1400.0, 1.0)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     bed.data.materials.append(sand_mat)
-    uv = bed.data.uv_layers.active or bed.data.uv_layers.new(name="UVMap")
+    if not bed.data.uv_layers:
+        bed.data.uv_layers.new(name="UVMap")
+    # Same wet-sand blend as the deep end of the beach shelf it continues;
+    # without weights the terrain shader paints the whole seabed as rock and
+    # the shelf ends in a hard line. Layers are fetched after both exist.
+    bed.data.color_attributes.new(name="CoastBlend", type="FLOAT_COLOR", domain="CORNER")
+    uv = bed.data.uv_layers.active
+    blend = bed.data.color_attributes["CoastBlend"]
     for poly in bed.data.polygons:
         for li in poly.loop_indices:
             co = bed.data.vertices[bed.data.loops[li].vertex_index].co + bed.location
             uv.data[li].uv = (co.x / 3.0, -co.y / 3.0)
+            blend.data[li].color = (0.0, 0.0, 1.0, 1.0)
     bed["batched"] = True
-    bed["keep_materials"] = True
+    bed["coast_blend"] = True
 
 
 def build_water_meshes(collection, depth_fn, sea_mat):
     """Authored near-water grid (with lake-shader UV shore encoding) + 16 km horizon skirt,
     relative to world (500, WATER_Y, 0)."""
-    water_y = 0.265
-    # Near sea: world X 500..1050 (local x 0..550), world Z -500..900 (local y_bl -900..500)
-    nx = math.ceil(550.0 / 8.0) + 1
+    # Near sea: world X shoreline..1050, world Z -500..900 (local y_bl -900..500).
+    # The first 26 m follow the meandering waterline with dense columns, so
+    # the depth encoded in the UVs fades the water from clear shallows to
+    # deep sea over the real beach slope instead of across one 8 m cell.
+    strip = [-1.5, -0.6, 0.0, 0.4, 0.9, 1.5, 2.3, 3.3, 4.6, 6.2, 8.2, 11.0, 15.0, 20.0, 26.0]
+    grid_x = [36.0 + 8.0 * i for i in range(int((550.0 - 36.0) / 8.0) + 1)]
+    if grid_x[-1] < 550.0:
+        grid_x.append(550.0)
+    nx = len(strip) + len(grid_x)
     nz = math.ceil(1400.0 / 8.0) + 1
     verts, faces, uvs = [], [], []
     for j in range(nz):
         gz = -500.0 + 1400.0 * j / (nz - 1)
         yb = -gz
-        for i in range(nx):
-            xl = 550.0 * i / (nx - 1)
-            gx = 500.0 + xl
-            d = float(depth_fn(gx, gz))
-            wet = max(0.0, min(1.0, d / 3.0))
+        shore = 1.3 + islands.shore_shift(gz)
+        for xl in [shore + s for s in strip] + grid_x:
+            d = float(depth_fn(500.0 + xl, gz))
+            wet = max(0.0, min(1.0, d / 2.6))
             verts.append((xl, yb, 0.0))
             uvs.append((1.0 - wet * 0.5, 0.5))
     for j in range(nz - 1):

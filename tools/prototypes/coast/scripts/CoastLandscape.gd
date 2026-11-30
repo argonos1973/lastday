@@ -10,18 +10,43 @@ const WATER_Y := .265
 # the Blender shore mesh and into the map overlay, so it must stay in sync.
 static func shore_shift(z: float) -> float:
 	var w := 5.2*sin(z*0.011+1.3) + 3.1*sin(z*0.024+4.2) + 1.8*sin(z*0.047+0.6)
+	# Biased seaward (range -2.0..+7.2): the legacy mainland ground box ends at
+	# x=500 with its top at y=0.1, so a waterline further west leaves that box
+	# standing as an invisible underwater wall that swimmers can never climb.
+	w = 0.7*w + 3.0
 	# The pier and its berth keep the historic waterline.
 	return w * smoothstep(18.0, 55.0, absf(z-690.0))
 const Fish = preload("res://scripts/FishController.gd")
 const Water = preload("res://scripts/RiverWater.gd")
 static var _data: Dictionary = {}
 
+static var _ground_material: ShaderMaterial = null
+static var _dressing_material: StandardMaterial3D = null
+
 static func ground_material() -> ShaderMaterial:
+	# One instance for the mainland and the three islands: identical state
+	# lets the renderer keep the whole coast in one material batch.
+	if _ground_material != null:
+		return _ground_material
 	var mat:=ShaderMaterial.new()
 	mat.shader=preload("res://shaders/coast_ground.gdshader")
-	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/ganges_river_pebbles/textures/ganges_river_pebbles_diff_4k.jpg"))
+	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
+	mat.set_shader_parameter("sand_normal",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
 	mat.set_shader_parameter("forest_texture",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"))
 	mat.set_shader_parameter("rock_texture",load("res://assets/external/polyhaven/rock_07/textures/rock_07_diff_4k.jpg"))
+	_ground_material=mat
+	return mat
+
+static func dressing_material() -> StandardMaterial3D:
+	if _dressing_material != null:
+		return _dressing_material
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.vertex_color_is_srgb=false
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mat.roughness=.92
+	mat.specular_mode=BaseMaterial3D.SPECULAR_DISABLED
+	_dressing_material=mat
 	return mat
 
 static func rock_material() -> StandardMaterial3D:

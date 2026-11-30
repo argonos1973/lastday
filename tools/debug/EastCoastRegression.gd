@@ -156,6 +156,35 @@ func run() -> void:
 		forest_weight=forest_weight or color.r>.9
 	check(sand_weight and forest_weight,"Mezcla de playa y bosque conservada al importar")
 	terrain.free()
+	# Baked beach: 100 m visual pieces with blend weights in range (a stale
+	# layer reference once wrote UVs into them) and range-culled clutter.
+	var beach: Node3D=load(C.DIR+"mainland.glb").instantiate()
+	var pieces:=0
+	var clutter:=0
+	var weights_ok:=true
+	var wet_seen:=false
+	var dry_seen:=false
+	for m: MeshInstance3D in beach.find_children("*","MeshInstance3D",true,false):
+		var cols=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		if str(m.name).begins_with("PlayaTramo"):
+			pieces+=1
+			weights_ok=weights_ok and m.mesh.get_aabb().size.z<=101.0
+			for c: Color in cols:
+				weights_ok=weights_ok and c.r>=0 and c.r<=1 and c.g>=0 and c.g<=1 and c.b>=0 and c.b<=1
+				wet_seen=wet_seen or c.b>.95
+				dry_seen=dry_seen or (c.b<.05 and c.r<.05)
+		elif str(m.name).begins_with("PlayaDressing"):
+			clutter+=1
+			weights_ok=weights_ok and cols!=null and cols.size()>500 and m.mesh.get_aabb().size.z<=104.0
+	beach.free()
+	check(pieces==14 and clutter>=12 and weights_ok and wet_seen and dry_seen,
+		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces,clutter])
+	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
+			"rock_07/textures/rock_07_diff_4k.jpg","forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"]:
+		# The dummy renderer cannot report mip levels: read the import recipe.
+		var recipe:=FileAccess.get_file_as_string("res://assets/external/polyhaven/"+tex_path+".import")
+		check(recipe.contains("compress/mode=2") and recipe.contains("mipmaps/generate=true"),
+			"Textura costera comprimida en VRAM con mipmaps: "+tex_path.get_file())
 	var boat = world.east_rowboat
 	boat.set_physics_process(false)
 	await physics_frame
@@ -255,8 +284,51 @@ func run() -> void:
 				nz += 1
 			sum += v
 		travel_ok = nz == 2 and absf(sum-1.0) < 0.05
-	swell.queue_free()
 	check(strips_ok and travel_ok,"Oleaje de orilla: tiras instanciadas con crossfade de 16 morphs")
+	# A full-weight key must still be the 5.6 m plane: the Sketchfab copies
+	# whose targets subtract the base mesh collapse it into a 0.4 m blob.
+	var plane_ok:=false
+	if strips_ok:
+		var arrays: Array=swell._mesh.surface_get_arrays(0)
+		var shapes: Array=swell._mesh.surface_get_blend_shape_arrays(0)
+		plane_ok=arrays[Mesh.ARRAY_VERTEX].size()<=2000
+		for shape in [shapes[5],shapes[12]]:
+			var lo:=Vector3.INF
+			var hi:=-Vector3.INF
+			for v: Vector3 in shape[Mesh.ARRAY_VERTEX]:
+				lo=lo.min(v)
+				hi=hi.max(v)
+			plane_ok=plane_ok and hi.x-lo.x>5.2 and hi.z-lo.z>5.2 and hi.y-lo.y>.2 and hi.y-lo.y<1.2
+	check(plane_ok,"Oleaje: cada clave conserva el plano de 5,6 m con relieve de ola")
+	for i in 6:
+		await physics_frame
+	var wash_ok:=true
+	var wash_chunks:=0
+	for child in swell.get_children():
+		if not str(child.name).begins_with("ShoreWash"):
+			continue
+		wash_chunks+=1
+		var wa: Array=child.mesh.surface_get_arrays(0)
+		var wv: PackedVector3Array=wa[Mesh.ARRAY_VERTEX]
+		var wc: PackedColorArray=wa[Mesh.ARRAY_COLOR]
+		for i in range(0,wv.size(),7):
+			var bed: Dictionary=world.east_ground_hit(wv[i])
+			# The film rides just above the real sand or the sea surface,
+			# never buried and never floating; the harbour stays clear.
+			var floor_y:=maxf(bed.position.y if not bed.is_empty() else -9.0,C.WATER_Y)
+			if wc[i].a>.01 and (wv[i].y<floor_y+.005 or wv[i].y>floor_y+.08):
+				wash_ok=false
+			if absf(wv[i].z-690.0)<18.0 and wc[i].a>.01:
+				wash_ok=false
+	swell.queue_free()
+	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
+	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
+	# it turns that box into an invisible underwater wall for swimmers.
+	var shore_clear:=true
+	for zi in range(-500,901):
+		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>7.6:
+			shore_clear=false
+	check(shore_clear,"La orilla irregular nunca retrocede tras el borde del suelo continental")
 	var sampler_matches:=true
 	var terrain_names:=["Cayo de Pinos","Bajo de Sal","Isla Norte"]
 	for x in range(670,920,9):

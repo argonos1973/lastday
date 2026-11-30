@@ -40,6 +40,29 @@ def pack(source, target, select=None, collision=False):
         binary.extend(content)
         return store("bufferViews", result)
 
+    def colour(i):
+        # Blend weights and dressing tints need 8 bits, not 12-16 bytes of
+        # float per vertex: the beach alone carries ~100k coloured vertices.
+        if ("colour", i) in cache:
+            return cache["colour", i]
+        d = old["accessors"][i]
+        if d["componentType"] != 5126:
+            return use("accessors", i)
+        n = 3 if d["type"] == "VEC3" else 4
+        src = payload(d["bufferView"])
+        stride = old["bufferViews"][d["bufferView"]].get("byteStride", 4*n)
+        start = d.get("byteOffset", 0)
+        out = bytearray()
+        for k in range(d["count"]):
+            vals = struct.unpack_from("<%df" % n, src, start+k*stride)
+            out += bytes(max(0, min(255, round(c*255))) for c in vals)
+            if n == 3:
+                out.append(255)
+        j = store("accessors", {"bufferView": view(bytes(out)), "componentType": 5121, "normalized": True,
+                                "count": d["count"], "type": "VEC4"})
+        cache["colour", i] = j
+        return j
+
     def use(key, i):
         if (key, i) in cache:
             return cache[key, i]
@@ -57,7 +80,8 @@ def pack(source, target, select=None, collision=False):
                     p.pop("material", None)
                 elif "material" in p:
                     p["material"] = use("materials", p["material"])
-                p["attributes"] = {a: use("accessors", j) for a,j in p["attributes"].items()}
+                p["attributes"] = {a: (colour(j) if a == "COLOR_0" else use("accessors", j))
+                                   for a,j in p["attributes"].items()}
                 p["indices"] = use("accessors", p["indices"])
         elif key == "accessors":
             d["bufferView"] = use("bufferViews", d["bufferView"])
@@ -117,7 +141,8 @@ if __name__ == "__main__":
     pack("launch","launch")
     pack("shell_box","shell_box")
     pack("door","door")
-    pack("coast_mainland","mainland",{"PlayaContinental-col","PlayaContinentalDetails","FondoMarino"})
+    pack("coast_mainland","mainland",{"PlayaContinentalDetails","FondoMarino"}
+         | {"PlayaTramo_%02d" % i for i in range(14)} | {"PlayaDressing_%02d" % i for i in range(14)})
     pack("coast_mainland","mainland_physics",{"PlayaContinental-col"},True)
     pack("coast_mainland","sea",{"MarCostero","HorizonteMarino"})
     pack("coast_mainland","helipad",{"Helipuerto"})

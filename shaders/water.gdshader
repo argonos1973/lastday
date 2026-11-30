@@ -23,6 +23,9 @@ uniform vec3 foam_color : source_color = vec3(.55,.57,.50);
 uniform float mirror_strength = .35;
 uniform vec3 mirror_color : source_color = vec3(.62,.78,.97);
 uniform float mirror_fresnel_power = 5.0;
+// Sea only: clear tinted shallows over the beach shelf (0 keeps lake/river).
+uniform float shallow_strength = 0.0;
+uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 varying vec3 world_pos;
 
 void vertex() {
@@ -105,7 +108,16 @@ void fragment() {
     // Water IOR ~1.33: dielectric normal-incidence reflectance is about 2%.
     SPECULAR = .25;
     ALPHA = clamp(.12+absorption*(use_river_flow ? .57 : .74),.12,.88);
-    ALPHA = mix(ALPHA, .98, fresnel);
+    if (shallow_strength > 0.0) {
+        // Over the beach shelf the water stays clear enough to show the
+        // sand, takes a green-blue cast and thins out to nothing at the
+        // waterline instead of ending in an opaque mirror edge.
+        float thin = pow(1.0-absorption, 1.6) * shallow_strength;
+        ALBEDO = mix(ALBEDO, shallow_color, thin*.85);
+        ALPHA = mix(ALPHA, .98, fresnel*(1.0-thin*.6)) * smoothstep(0.0,.045,edge_dist);
+    } else {
+        ALPHA = mix(ALPHA, .98, fresnel);
+    }
     if (use_foam) {
         float contact = (1.0-smoothstep(.02,.16,edge_dist))*smoothstep(.001,.03,edge_dist);
         float flecks = smoothstep(.62,.82,texture(foam_texture,p*.9-flow*TIME*.12).r);

@@ -73,10 +73,22 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					m.material_override=Landscape.ground_material()
 				elif str(m.name).ends_with("Details"):
 					m.material_override=Landscape.rock_material()
+				elif name_=="mainland" and str(m.name).begins_with("PlayaDressing"):
+					# Baked beach clutter in 100 m chunks: vertex-coloured, lit
+					# from both sides (grass blades, seaweed) and range-culled.
+					m.material_override=Landscape.dressing_material()
+					m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					m.visibility_range_end=150
+					m.visibility_range_end_margin=20
+					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				elif name_=="mainland":
 					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.ground_material()
 					# Long shoreline bounds must not cull at their distant centre.
 					m.visibility_range_end=0
+					# Sand and seabed only receive shadows: a ground sheet
+					# drawn again in every cascade shades nothing.
+					if not str(m.name).ends_with("Details"):
+						m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
@@ -126,6 +138,9 @@ static func create(world, server: bool) -> void:
 		# RiverWater._ready duplicates/configures the lake material. Share the
 		# final instance, including later weather changes, across the horizon.
 		horizon.material_override=water.material_override
+		# The sea mesh encodes depth across the beach shelf in its UVs; only
+		# the near water takes the shallow tint (the horizon skirt is deep).
+		water.material_override.set_shader_parameter("shallow_strength",1.0)
 		Landscape.add_fish(world,Landscape.fish_specs(LANDSCAPE_OFFSET,Callable(EastCoastDepth,"depth")))
 	# Contain foot travel at the edge of the new seabed, not across the entrance.
 	for wall in [[Vector3(BOUNDS.end.x,-6.4,centre.y),Vector3(.4,12,BOUNDS.size.y)],

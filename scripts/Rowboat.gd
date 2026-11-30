@@ -786,10 +786,10 @@ func _update_oar_fx(delta: float, teleported: bool) -> void:
 		_oar_audio.position = (_oar_foam[0].position + _oar_foam[1].position) * 0.5
 		_play_stroke_audio()
 
-# objetocaeagua.mp3 holds three splashes whose attacks start at ~2.4/4.75/7.05 s;
-# rotating them keeps each stroke's sound glued to the blade entering the water
-# instead of always landing ~0.45 s late on the first sample.
-const OAR_SPLASH_OFFSETS := [2.32, 4.72, 7.02]
+# objetocaeagua.mp3 holds three splashes whose attacks start at 2.45/4.80/7.10 s
+# (10 ms RMS envelope); each stroke starts a hair before one of them so the
+# sound lands with the blade entering the water instead of ~0.45 s late.
+const OAR_SPLASH_OFFSETS := [2.43, 4.78, 7.08]
 var _oar_splash_idx := 0
 
 func _play_stroke_audio() -> void:

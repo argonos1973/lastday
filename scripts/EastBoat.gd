@@ -7,6 +7,7 @@ const Coast = preload("res://scripts/EastCoast.gd")
 var mooring := Coast.MOORING
 var rowboat_visual := false
 var _mooring_settled := false
+var _settle_tries := 0
 
 # Beach moorings come from the analytic shore profile but the hull check uses
 # the baked physics mesh plus Coast.BOUNDS — where shore_shift dips the berth
@@ -16,19 +17,31 @@ var _mooring_settled := false
 func settle_mooring() -> void:
 	if _mooring_settled:
 		return
-	_mooring_settled = true
 	if not rowboat_visual or world == null or not world.has_method("get_sea_depth_at"):
+		_mooring_settled = true
 		return
+	# The bed colliders only answer rays after their first physics step: a
+	# scan that sees no water anywhere is retried instead of being trusted.
+	_settle_tries += 1
 	var seaward := Vector3.RIGHT
 	var min_x: float = Coast.BOUNDS.grow(-3).position.x + .5
 	var probe := mooring
+	var wet := false
 	for i in 46:
-		if probe.x >= min_x and world.get_sea_depth_at(probe) >= .5 \
-				and world.get_sea_depth_at(probe - seaward*2.35) >= .5:
+		var depth: float = world.get_sea_depth_at(probe)
+		wet = wet or depth > 0.0
+		if probe.x >= min_x and depth >= .5 and world.get_sea_depth_at(probe - seaward*2.35) >= .5:
+			# Only a boat still resting on its analytic berth follows the
+			# correction: a restored save, a network snapshot or a rower may
+			# already have placed it elsewhere.
+			if occupant == 0 and position.distance_to(mooring) < .05:
+				position = probe
 			mooring = probe
-			position = probe
+			_mooring_settled = true
 			return
 		probe += seaward*.5
+	if wet or _settle_tries >= 120:
+		_mooring_settled = true
 
 func _physics_process(delta: float) -> void:
 	settle_mooring()

@@ -1,7 +1,7 @@
 {
   "source": "assets_src/water_waves.glb",
   "generator": "tools/blender/import_shore_waves.py",
-  "source_object": "Plane__CopyShape.001 (Sketchfab water waves, morph targets)",
+  "source_object": "Plane__CopyShape (Sketchfab water waves, morph targets)",
   "shape_keys": [
     "wave_00",
     "wave_01",
@@ -20,7 +20,7 @@
     "wave_14",
     "wave_15"
   ],
-  "verts": 6561,
-  "faces": 12800,
-  "bytes": 2761880
+  "verts": 625,
+  "faces": 576,
+  "bytes": 262592
 }

@@ -11,8 +11,10 @@ const WORLD_SEED := 1337
 const CHARACTER_WALK_SPEED := 4.0
 
 static func wading_speed_factor(depth: float) -> float:
-	# Beyond the river channel, keep forward movement possible in deep lakes.
-	return lerpf(0.72, 0.48, minf(depth, 2.5))
+	# Beyond the river channel, keep forward movement possible in deep lakes:
+	# the weight saturates at 1 m. Unclamped it extrapolated to 0.12 in >=2.5 m
+	# of water and swimmers crawled at 0.5 m/s without ever reaching the shore.
+	return lerpf(0.72, 0.48, clampf(depth, 0.0, 1.0))
 
 static func wading_depth(world: Node, feet: Vector3, channel_depth: float) -> float:
 	if channel_depth <= 0.02:
