@@ -94,6 +94,21 @@ var _collected_animal_tombstones: Dictionary = {}  # aid -> msec; skip re-creati
 var _puppet_absent_since: Dictionary = {}  # aid -> msec first missing from net.animals
 var world_actions_by_id := {}
 var _depleted_action_ids: Array = []
+# Membership lookups for _depleted_action_ids. The array can reach thousands
+# of ids in an old world and per-tick scans tested it with Array.has — an
+# O(n) string scan per candidate. This dictionary rebuilds lazily whenever
+# the array size changes (depletion only appends, or the array is replaced
+# wholesale on load before any query runs).
+var _depleted_id_set: Dictionary = {}
+var _depleted_id_set_size := -1
+
+func is_action_depleted(action_id: String) -> bool:
+	if _depleted_id_set_size != _depleted_action_ids.size():
+		_depleted_id_set.clear()
+		for aid_ in _depleted_action_ids:
+			_depleted_id_set[str(aid_)] = true
+		_depleted_id_set_size = _depleted_action_ids.size()
+	return _depleted_id_set.has(action_id)
 # Setas consumidas pendientes de rebrote: id -> {"pos": Vector3, "until": unix}.
 # El reloj del juego es tiempo real — una seta recogida rebrota al dia siguiente.
 const MUSHROOM_REGROW_SECONDS := 86400.0
@@ -1071,7 +1086,7 @@ func _cleanup_tent_rifle() -> void:
 	# Strip leftover world pickups whose fixed ID is already marked collected.
 	# Each tent keeps its own rifle until that specific pickup is taken.
 	for rifle_id in ["tent_loot_rifle", "remote_tent_loot_rifle", "city_tent_loot_rifle"]:
-		if not _depleted_action_ids.has(rifle_id):
+		if not is_action_depleted(rifle_id):
 			continue
 		if world_actions_by_id.has(rifle_id):
 			var action = world_actions_by_id[rifle_id]
@@ -1508,6 +1523,33 @@ func _process(delta: float) -> void:
 					for k in bseg.keys():
 						print("[PERF]   bot.%s: %d ms/s" % [k, int(bseg[k] / perf_seconds / 1000.0)])
 					bseg.clear()
+			# Census: which scripted nodes keep _process/_physics_process alive
+			# on the dedicated server. proc grew with world age, so bucket the
+			# callbacks once per dump instead of guessing the class.
+			var proc_classes: Dictionary = {}
+			var phys_classes: Dictionary = {}
+			var stack: Array = [self]
+			while not stack.is_empty():
+				var n: Node = stack.pop_back()
+				if n.is_processing() and n.get_script() != null:
+					var key := str(n.get_script().resource_path).get_file()
+					proc_classes[key] = int(proc_classes.get(key, 0)) + 1
+				if n.is_physics_processing() and n.get_script() != null:
+					var key := str(n.get_script().resource_path).get_file()
+					phys_classes[key] = int(phys_classes.get(key, 0)) + 1
+				stack.append_array(n.get_children())
+			var top := proc_classes.keys()
+			top.sort_custom(func(a, b): return proc_classes[a] > proc_classes[b])
+			var parts: PackedStringArray = []
+			for k in top.slice(0, 12):
+				parts.append("%s=%d" % [k, proc_classes[k]])
+			print("[PERF]   proc_nodes: %s" % ", ".join(parts))
+			var top2 := phys_classes.keys()
+			top2.sort_custom(func(a, b): return phys_classes[a] > phys_classes[b])
+			var parts2: PackedStringArray = []
+			for k in top2.slice(0, 12):
+				parts2.append("%s=%d" % [k, phys_classes[k]])
+			print("[PERF]   phys_nodes: %s" % ", ".join(parts2))
 		return
 	# Single player: respawn wildlife periodically (no net)
 	if net == null or not net.is_connected:
@@ -2544,7 +2586,7 @@ func _load_server_world_state() -> void:
 	var seen_drop_ids := {}
 	for i in range(_dropped_items.size() - 1, -1, -1):
 		var did: String = str(_dropped_items[i].get("id", ""))
-		if seen_drop_ids.has(did) or _depleted_action_ids.has(did):
+		if seen_drop_ids.has(did) or is_action_depleted(did):
 			_dropped_items.remove_at(i)
 		else:
 			seen_drop_ids[did] = true
@@ -4163,7 +4205,7 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 	for drop in dropped_items:
 		if not (drop is Dictionary) or bool(drop.get("static_loot", false)):
 			continue
-		if _depleted_action_ids.has(str(drop["id"])):
+		if is_action_depleted(str(drop["id"])):
 			continue
 		if not world_actions_by_id.has(str(drop["id"])):
 			var drop_at := str(drop.get("action_type", ""))
@@ -4277,7 +4319,7 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 	if net != null and net.is_host and sender_id != 0:
 		var claim_owner := int(_pickup_claims.get(action_id, 0))
 		var claim_active := claim_owner != 0 and claim_owner != sender_id and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
-		if _depleted_action_ids.has(action_id) or claim_active:
+		if is_action_depleted(action_id) or claim_active:
 			return false
 	# Host: a client-reported pickup must be plausible. Dynamic drops carry a
 	# server-known position, so the sender's proxy has to be within reach.
@@ -4306,7 +4348,7 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 	# next sync can't lose the item (it is already depleted from the world).
 	if net != null and net.is_host:
 		_saved_inventory_add(sender_id, action_id)
-	var changed := not _depleted_action_ids.has(action_id)
+	var changed := not is_action_depleted(action_id)
 	if changed:
 		_depleted_action_ids.append(action_id)
 	# Remove from _dropped_items so it doesn't sync to new clients
@@ -7645,7 +7687,7 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 
 func _track_dropped_item(entry: Dictionary) -> void:
 	var drop_id := str(entry.get("id", ""))
-	if _depleted_action_ids.has(drop_id) or _dropped_items.any(func(drop): return str(drop.get("id", "")) == drop_id):
+	if is_action_depleted(drop_id) or _dropped_items.any(func(drop): return str(drop.get("id", "")) == drop_id):
 		return
 	_dropped_items.append(entry)
 
@@ -7657,7 +7699,7 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 		var max_drop_reach := 145.0 if (item_type in ["ammo_arrow", "weapon_bola", "tool_spear"] or item_name in ["Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras"]) else 12.0
 		if drop_id.is_empty() or item_name.is_empty() or item_name.length() > 80 or not _sender_within(sender_id, pos, max_drop_reach):
 			return false
-	if _depleted_action_ids.has(drop_id):
+	if is_action_depleted(drop_id):
 		return false
 	if net != null and net.is_host:
 		# The drop left the sender's inventory — mirror that immediately so a
@@ -10572,7 +10614,7 @@ func _create_survival_objectives() -> void:
 		var wood_pos := Vector3(_world_rng.randf_range(-62, -28), 0.04, _world_rng.randf_range(12, 62))
 		var wood_rot_a := _world_rng.randf_range(0, 180)
 		var wood_rot_b := _world_rng.randf_range(0, 180)
-		if _depleted_action_ids.has("wood_%d" % i):
+		if is_action_depleted("wood_%d" % i):
 			continue
 		var log_a_name := "HarvestableLogA_%d" % i
 		var log_b_name := "HarvestableLogB_%d" % i
@@ -10615,7 +10657,7 @@ func _create_survival_objectives() -> void:
 			grass_draws.append(Vector4(
 				_world_rng.randf_range(-0.95, 0.95), _world_rng.randf_range(-0.30, 0.95),
 				_world_rng.randf_range(0.85, 1.45), _world_rng.randf()))
-		if _depleted_action_ids.has("stone_%d" % i):
+		if is_action_depleted("stone_%d" % i):
 			continue
 		var stone_visual_name := "StonePickup_%d" % i
 		if not is_ded:
@@ -10717,7 +10759,7 @@ func _create_harvestable_bush(pos: Vector3, bush_rng: RandomNumberGenerator, is_
 	var yaw := bush_rng.randf_range(0, 360)
 	var tint := bush_rng.randf()
 	var base_color := Color(0.05, 0.12, 0.045).lerp(Color(0.10, 0.17, 0.075), tint)
-	if _depleted_action_ids.has("fell_bush_%d" % bush_id):
+	if is_action_depleted("fell_bush_%d" % bush_id):
 		return
 	var meta_names := ""
 	if not is_ded:
@@ -11238,7 +11280,7 @@ func _create_world_action(id: String, action_type: String, label: String, pos: V
 	return action
 
 func _create_tool_pickup(id: String, action_type: String, label: String, model_path: String, pos: Vector3, scale_value: float, rot: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	if net == null or not net.is_dedicated_server:
@@ -11371,7 +11413,7 @@ func _create_stone_loot() -> void:
 		stone_idx += 1
 
 func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	var scale_value := 0.04
@@ -11410,6 +11452,7 @@ func _check_mushroom_regrow() -> void:
 			continue
 		_mushroom_regrow.erase(id)
 		_depleted_action_ids.erase(id)
+		_depleted_id_set_size = -1
 		var old = world_actions_by_id.get(id)
 		if old != null and is_instance_valid(old):
 			old.queue_free()
@@ -11424,6 +11467,7 @@ func _net_world_action_respawned(action_id: String, pos: Vector3) -> void:
 		return
 	_mushroom_regrow.erase(action_id)
 	_depleted_action_ids.erase(action_id)
+	_depleted_id_set_size = -1
 	var old = world_actions_by_id.get(action_id)
 	if old != null and is_instance_valid(old):
 		old.queue_free()
@@ -11436,7 +11480,7 @@ func _crop_id_for_pos(pos: Vector3) -> String:
 
 func _plant_crop(pos: Vector3, crop_state := "planted", growth := 0.0, crop_id := "", watered_until := 0.0, ready_unix := 0.0) -> String:
 	var id := crop_id if not crop_id.is_empty() else _crop_id_for_pos(pos)
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return ""
 	for c in _planted_crops:
 		if str(c.get("id", "")) == id:
@@ -11740,7 +11784,7 @@ func _create_house_loot() -> void:
 	var tent_ground_y := _get_exact_ground_y(tent_origin.x, tent_origin.z)
 	var tent_floor_y := tent_ground_y + 0.10
 	# Guarantee a rifle in each military tent — fixed IDs so they don't respawn
-	if not _depleted_action_ids.has("tent_loot_rifle"):
+	if not is_action_depleted("tent_loot_rifle"):
 		var rifle_data: Dictionary = rifle_template.duplicate()
 		rifle_data["pos"] = _find_pos_inside_tent(tent_origin, tent_half_w, tent_half_d, 35.0)
 		rifle_data["pos"].y = tent_floor_y
@@ -11754,7 +11798,7 @@ func _create_house_loot() -> void:
 	# Guarantee the camo boonie hat in each military tent — fixed ID like the rifle
 	# Consume the same random samples whether the fixed pickup was collected or not.
 	_find_pos_inside_house(tent_origin, tent_half_w, tent_half_d)
-	if not _depleted_action_ids.has("tent_loot_hat"):
+	if not is_action_depleted("tent_loot_hat"):
 		var hat_data: Dictionary = hat_template.duplicate()
 		hat_data["pos"] = tent_origin + Vector3(-1.8, 0.0, 1.0).rotated(Vector3.UP, deg_to_rad(35.0))
 		hat_data["pos"].y = tent_floor_y
@@ -11827,7 +11871,7 @@ func _create_house_loot() -> void:
 	var remote_tent_half_d := 5.5
 	var remote_tent_ground_y := _get_exact_ground_y(remote_tent_origin.x, remote_tent_origin.z)
 	var remote_tent_floor_y := remote_tent_ground_y + 0.10
-	if not _depleted_action_ids.has("remote_tent_loot_rifle"):
+	if not is_action_depleted("remote_tent_loot_rifle"):
 		var rt_rifle: Dictionary = rifle_template.duplicate()
 		rt_rifle["pos"] = _find_pos_inside_tent(remote_tent_origin, remote_tent_half_w, remote_tent_half_d, 120.0)
 		rt_rifle["pos"].y = remote_tent_floor_y
@@ -11864,7 +11908,7 @@ func _create_house_loot() -> void:
 	# Guarantee the camo boonie hat here too — fixed ID like the rifle
 	# Consume the same random samples whether the fixed pickup was collected or not.
 	_find_pos_inside_house(remote_tent_origin, remote_tent_half_w, remote_tent_half_d)
-	if not _depleted_action_ids.has("remote_tent_loot_hat"):
+	if not is_action_depleted("remote_tent_loot_hat"):
 		var rt_hat: Dictionary = hat_template.duplicate()
 		rt_hat["pos"] = remote_tent_origin + Vector3(-1.8, 0.0, 1.0).rotated(Vector3.UP, deg_to_rad(120.0))
 		rt_hat["pos"].y = remote_tent_floor_y
@@ -11913,7 +11957,7 @@ func _create_house_loot() -> void:
 	var city_tent_half_d := 5.5
 	var city_tent_ground_y := _get_exact_ground_y(city_tent_origin.x, city_tent_origin.z)
 	var city_tent_floor_y := city_tent_ground_y + 0.10
-	if not _depleted_action_ids.has("city_tent_loot_rifle"):
+	if not is_action_depleted("city_tent_loot_rifle"):
 		var ct_rifle: Dictionary = rifle_template.duplicate()
 		ct_rifle["pos"] = _find_pos_inside_tent(city_tent_origin, city_tent_half_w, city_tent_half_d, CITY_TENT_YAW)
 		ct_rifle["pos"].y = city_tent_floor_y
@@ -12555,7 +12599,7 @@ func _apply_camo_material_recursive(node: Node3D, base_color: Color) -> void:
 
 func _create_pickup_item(data: Dictionary) -> void:
 	var id := str(data["id"])
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var item_name := str(data["name"])
 	var item_type := str(data["type"])
@@ -12782,7 +12826,7 @@ func _pickup_and_swap_backpack(action, actor, bp_item) -> bool:
 	return true
 
 func _create_backpack_pickup(id: String, pos: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	if net == null or not net.is_dedicated_server:
@@ -12899,7 +12943,7 @@ func _apply_ground_pickup_pelt(drop: Dictionary, species: String) -> void:
 
 func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, weight: float, qty: int, use_value: float, fixed_id: String = "", action_type_override: String = "", wetness: float = 0.0, color: Color = Color(0, 0, 0, 0)) -> void:
 	var id := fixed_id if not fixed_id.is_empty() else "pickup_%s_%d" % [item_name.replace(" ", "_"), Time.get_ticks_msec() + randi() % 1000]
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	# Los llamadores pueden pasar una y heredada (altura del actor, y fija a 0) —
 	# fijar el pickup a la superficie real evita objetos enterrados o flotando.
@@ -13050,7 +13094,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			and int(_pickup_claims[action_id]) != sender_id:
 		return false
 	if net != null and net.is_dedicated_server:
-		if not action_id.is_empty() and not _depleted_action_ids.has(action_id):
+		if not action_id.is_empty() and not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for spawn in spawns:
 			var s: Dictionary = _sanitize_spawn_entry(spawn)
@@ -13099,7 +13143,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			cs_action.remove_meta("ready_unix")
 			cs_action.set_crop_state(cs_state, 0.0)
 	if not action_id.is_empty():
-		if not _depleted_action_ids.has(action_id):
+		if not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for di in range(_dropped_items.size() - 1, -1, -1):
 			if str(_dropped_items[di].get("id", "")) == action_id:
@@ -13279,7 +13323,7 @@ func _actor_still_reaches(action, actor, max_dist: float) -> bool:
 func _claim_world_pickup(action_id: String, sender: int) -> bool:
 	if action_id.is_empty():
 		return false
-	if _depleted_action_ids.has(action_id):
+	if is_action_depleted(action_id):
 		if net != null and net.is_host and sender != 0 and sender != net.get_my_id() and net.peer != null and net.peer_alive(sender):
 			net.item_picked_up.rpc_id(sender, action_id)
 		return false
@@ -13338,7 +13382,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 	var accepted: bool = _pickup_replies.get(id) == true
 	var cancelled := _pickup_actor_cancelled(actor, serial)
 	_pickup_replies.erase(id)
-	if cancelled or not accepted or not is_instance_valid(action) or _depleted_action_ids.has(id):
+	if cancelled or not accepted or not is_instance_valid(action) or is_action_depleted(id):
 		if net.is_connected:
 			net.release_pickup_claim.rpc_id(1, id)
 		if not cancelled and not accepted and net.is_connected:
@@ -13357,7 +13401,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 # El aviso solo aplica a una denegacion con la accion aun viva: si ya estaba
 # agotada el objeto desaparecio y el jugador lo ve por si mismo.
 func _notify_claim_denied(action, actor) -> void:
-	if is_instance_valid(action) and not _depleted_action_ids.has(str(action.action_id)) \
+	if is_instance_valid(action) and not is_action_depleted(str(action.action_id)) \
 			and actor != null and is_instance_valid(actor):
 		actor.notice.emit("Otro jugador esta usando esto.")
 
@@ -13601,7 +13645,7 @@ func _execute_world_action(action, actor) -> void:
 			var gut_action_id: String = action.action_id
 			_hide_action_visual(action)
 			action.mark_depleted()
-			if not _depleted_action_ids.has(gut_action_id):
+			if not is_action_depleted(gut_action_id):
 				_depleted_action_ids.append(gut_action_id)
 			for di in range(_dropped_items.size() - 1, -1, -1):
 				if str(_dropped_items[di].get("id", "")) == gut_action_id:
@@ -13687,7 +13731,7 @@ func _execute_world_action(action, actor) -> void:
 						if _cv != null:
 							_cv.queue_free()
 					action.mark_depleted()
-					if not _depleted_action_ids.has(action.action_id):
+					if not is_action_depleted(action.action_id):
 						_depleted_action_ids.append(action.action_id)
 					var rag_pos: Vector3 = action.position
 					var rag1_id := "pickup_Trapos_%d" % (Time.get_ticks_msec() + randi() % 1000)
@@ -13744,7 +13788,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.notice.emit("Recoges %s. Puedes cargar mas." % item.item_name)
 				_hide_action_visual(action)
 				action.mark_depleted()
-				if not _depleted_action_ids.has(action.action_id):
+				if not is_action_depleted(action.action_id):
 					_depleted_action_ids.append(action.action_id)
 				_save_world_change_silent()
 				_net_notify_pickup(action)
@@ -14068,7 +14112,7 @@ func _execute_world_action(action, actor) -> void:
 				if held.is_broken():
 					actor.notice.emit("Tu hacha se ha roto!")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			if not _legit_cut_trees.has(action.action_id):
 				_legit_cut_trees.append(action.action_id)
@@ -14122,7 +14166,7 @@ func _execute_world_action(action, actor) -> void:
 				if held_b.is_broken():
 					actor.notice.emit("Tu %s se ha roto!" % str(held_b.item_name))
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			_save_world_change_silent()
 			var bush_spawns: Array = [
@@ -14157,7 +14201,7 @@ func _execute_world_action(action, actor) -> void:
 			var planted_pos: Vector3 = action.position
 			_hide_action_visual(action)
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			# La semilla plantada deja de ser un drop rastreado.
 			var planted_pickup_id: String = action.action_id
@@ -14208,7 +14252,7 @@ func _execute_world_action(action, actor) -> void:
 				if held_l.is_broken():
 					actor.notice.emit("Tu hacha se ha roto!")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			var cutlog_spawns: Array = [
 				{"id": clog1_id, "name": "Tronco", "type": "resource", "pos": log_pos + Vector3(0.3, 0.06, 0.0), "weight": 1.2, "qty": 1, "use": 0.0},
@@ -14270,7 +14314,7 @@ func _execute_world_action(action, actor) -> void:
 			_build_player_cabin(action.position)
 			actor.notice.emit("Levantas una cabana basica. Ya tienes un refugio propio.")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			_save_world_change_silent()
 			if net != null and net.is_connected and not net.is_host:
@@ -14419,7 +14463,7 @@ func _net_notify_pickup(action) -> void:
 		net.item_picked_up.rpc(action.action_id)
 	# In single player or host, track depleted locally so it persists in save
 	var picked_id_local: String = action.action_id
-	if not _depleted_action_ids.has(picked_id_local):
+	if not is_action_depleted(picked_id_local):
 		_depleted_action_ids.append(picked_id_local)
 	# Remove from _dropped_items so it doesn't respawn / re-save as a ghost duplicate
 	var picked_action_id: String = action.action_id
@@ -14693,7 +14737,7 @@ func _execute_shelter_dismantle(action, actor) -> void:
 			_built_shelters.remove_at(i)
 	_hide_action_visual(action)
 	action.mark_depleted()
-	if not _depleted_action_ids.has(sh_id):
+	if not is_action_depleted(sh_id):
 		_depleted_action_ids.append(sh_id)
 	world_actions_by_id.erase(sh_id)
 	_save_world_change_silent()
@@ -15687,7 +15731,7 @@ func _activate_boulder(entry: Dictionary) -> void:
 	if col_node != null:
 		col_node.add_to_group("world_action_visual")
 	var stone_aid := "boulder_stone_%d" % boulder_id
-	if not _depleted_action_ids.has(stone_aid) and not world_actions_by_id.has(stone_aid):
+	if not is_action_depleted(stone_aid) and not world_actions_by_id.has(stone_aid):
 		var b_action = _create_world_action(stone_aid, "stone", "Piedras utiles", pos, Vector3(maxf(1.6, scale_value.x * 1.15), maxf(1.0, scale_value.y), maxf(1.6, scale_value.z * 1.15)), Color(0.31, 0.30, 0.26, 0.0), false, false)
 		if b_action != null:
 			b_action.set_meta("item_name", "Piedra")
@@ -16191,7 +16235,7 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 	if quantity == 0:
 		_hide_action_visual(action)
 		action.mark_depleted()
-		if not _depleted_action_ids.has(action_id):
+		if not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for index in range(_dropped_items.size() - 1, -1, -1):
 			if str(_dropped_items[index].get("id", "")) == action_id:
@@ -16274,7 +16318,7 @@ func _update_loot_wear() -> void:
 								_hide_action_visual(wa2)
 								wa2.mark_depleted()
 							world_actions_by_id.erase(entry_id)
-						if not _depleted_action_ids.has(entry_id):
+						if not is_action_depleted(entry_id):
 							_depleted_action_ids.append(entry_id)
 						continue
 		# La ropa en el suelo también se empapa bajo lluvia o nieve sin cobijo;
@@ -16317,7 +16361,7 @@ func _update_loot_wear() -> void:
 					wa_exp.mark_depleted()
 				world_actions_by_id.erase(drop_id)
 			# Mark as depleted so it doesn't respawn
-			if not _depleted_action_ids.has(drop_id):
+			if not is_action_depleted(drop_id):
 				_depleted_action_ids.append(drop_id)
 	if not removed_ids.is_empty():
 		# Tell connected clients to drop the visuals/actions too — otherwise
@@ -19966,7 +20010,7 @@ func _hide_depleted_forest_trees() -> void:
 	for key in _tree_grid.keys():
 		for entry in _tree_grid[key]:
 			var action_id := "fell_tree_%d" % entry.id
-			if _depleted_action_ids.has(action_id):
+			if is_action_depleted(action_id):
 				_hide_multimesh_tree_at(entry.pos)
 				_create_cut_tree_remains(entry.pos)
 
@@ -20582,7 +20626,7 @@ func _activate_tree(entry: Dictionary) -> void:
 	var action_id := "fell_tree_%d" % tree_id
 	var visual_name: String = entry.visual_name
 	# Skip trees that were already cut (from save)
-	if _depleted_action_ids.has(action_id):
+	if is_action_depleted(action_id):
 		entry.active = true
 		# Hide the tree visual and replace with stump
 		var tree_node := get_node_or_null(visual_name)
@@ -20632,7 +20676,7 @@ func _deactivate_tree(entry: Dictionary) -> void:
 		action.queue_free()
 		world_actions_by_id.erase(action_id)
 	# Free the individual visual if the tree is not cut (was only needed for interaction)
-	if not _depleted_action_ids.has(action_id):
+	if not is_action_depleted(action_id):
 		var is_multimesh: bool = entry.get("multimesh", true)
 		if is_multimesh:
 			var visual_name: String = entry.visual_name
@@ -20695,7 +20739,7 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 		made_visual = _create_living_tree_fallback(pos, visual_name)
 	if made_visual:
 		var action_id := "fell_tree_%d" % tree_id
-		var was_depleted := _depleted_action_ids.has(action_id)
+		var was_depleted := is_action_depleted(action_id)
 		if was_depleted:
 			# Tree was cut in a previous session — replace visual with stump
 			var tree_node := get_node_or_null(visual_name)

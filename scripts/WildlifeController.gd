@@ -4699,17 +4699,30 @@ func _is_position_allowed(pos: Vector3) -> bool:
 	_pp("pos_allowed", _t)
 	return _r
 
+# has_method/call every frame cost ~140 ms/s across all wildlife: resolve the
+# scene's method surface once per animal and keep direct method references.
+var _allow_fn_tamed: Callable = Callable()
+var _allow_fn_wolf: Callable = Callable()
+var _allow_fn_generic: Callable = Callable()
+var _allow_fn_blocker: Callable = Callable()
+var _allow_resolved := false
+
 func _is_position_allowed_impl(pos: Vector3) -> bool:
-	var scene := get_tree().current_scene
-	if animal_type == "wolf" and not tamed_to.is_empty() and scene != null and scene.has_method("is_tamed_wolf_allowed_at"):
-		return bool(scene.call("is_tamed_wolf_allowed_at", pos, self))
-	if (animal_type == "wolf" or animal_type == "bear") and scene != null and scene.has_method("is_wolf_allowed_at"):
-		return bool(scene.call("is_wolf_allowed_at", pos))
-	if scene != null and scene.has_method("is_wildlife_allowed_at"):
-		return bool(scene.call("is_wildlife_allowed_at", pos))
-	if scene != null and scene.has_method("_is_near_wildlife_blocker"):
-		if bool(scene.call("_is_near_wildlife_blocker", pos, 1.0)):
-			return false
+	if not _allow_resolved:
+		_allow_resolved = true
+		var scene := get_tree().current_scene
+		if scene != null:
+			for spec in [["is_tamed_wolf_allowed_at", "_allow_fn_tamed"], ["is_wolf_allowed_at", "_allow_fn_wolf"], ["is_wildlife_allowed_at", "_allow_fn_generic"], ["_is_near_wildlife_blocker", "_allow_fn_blocker"]]:
+				if scene.has_method(spec[0]):
+					set(spec[1], Callable(scene, spec[0]))
+	if animal_type == "wolf" and not tamed_to.is_empty() and _allow_fn_tamed.is_valid():
+		return bool(_allow_fn_tamed.call(pos, self))
+	if (animal_type == "wolf" or animal_type == "bear") and _allow_fn_wolf.is_valid():
+		return bool(_allow_fn_wolf.call(pos))
+	if _allow_fn_generic.is_valid():
+		return bool(_allow_fn_generic.call(pos))
+	if _allow_fn_blocker.is_valid() and bool(_allow_fn_blocker.call(pos, 1.0)):
+		return false
 	return true
 
 func _get_separation_vector() -> Vector3:
@@ -4747,10 +4760,17 @@ func _get_separation_vector_impl() -> Vector3:
 		return push.normalized()
 	return Vector3.ZERO
 
+var _avoidance_fn: Callable = Callable()
+var _avoidance_resolved := false
+
 func _get_avoidance_vector() -> Vector3:
-	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("get_wildlife_avoidance_vector_at"):
-		var result = scene.call("get_wildlife_avoidance_vector_at", global_position)
+	if not _avoidance_resolved:
+		_avoidance_resolved = true
+		var scene := get_tree().current_scene
+		if scene != null and scene.has_method("get_wildlife_avoidance_vector_at"):
+			_avoidance_fn = Callable(scene, "get_wildlife_avoidance_vector_at")
+	if _avoidance_fn.is_valid():
+		var result = _avoidance_fn.call(global_position)
 		if result is Vector3:
 			return result
 	return Vector3.ZERO
@@ -4782,13 +4802,17 @@ func _flee_distance() -> float:
 		return 0.0
 	return 16.0 if animal_type == "fox" else 13.0
 
+var _campfire_fn: Callable = Callable()
+var _campfire_resolved := false
+
 func _is_near_lit_campfire(pos: Vector3, radius: float) -> bool:
-	var scene := get_tree().current_scene
-	if scene == null:
-		return false
-	# Check campfire_positions on Main
-	if scene.has_method("get_lit_campfire_positions"):
-		for cf_pos in scene.get_lit_campfire_positions():
+	if not _campfire_resolved:
+		_campfire_resolved = true
+		var scene := get_tree().current_scene
+		if scene != null and scene.has_method("get_lit_campfire_positions"):
+			_campfire_fn = Callable(scene, "get_lit_campfire_positions")
+	if _campfire_fn.is_valid():
+		for cf_pos in _campfire_fn.call():
 			if pos.distance_to(cf_pos) < radius:
 				return true
 	return false

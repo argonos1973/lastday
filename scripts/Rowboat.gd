@@ -455,8 +455,23 @@ func _sync_authoritative_position() -> void:
 	if proxy != null:
 		proxy.global_position = authoritative_pos
 
+# Exit-position cache: the scan fans physics raycasts + shape queries, and the
+# bot travel logic asks several times per server tick while a journey runs.
+# The result can only change when the hull moves or someone blocks the spot,
+# so reuse it while the transform holds and re-scan every few hundred ms.
+var _exit_cache: Dictionary = {}
+const EXIT_CACHE_MSEC := 300
+
 func find_exit_position() -> Dictionary:
-	return find_exit_at(global_position)
+	var now := Time.get_ticks_msec()
+	var cached: Dictionary = _exit_cache
+	if not cached.is_empty() and now - int(cached.msec) < EXIT_CACHE_MSEC \
+			and cached.pos.distance_squared_to(global_position) < .0004 \
+			and absf(wrapf(cached.yaw - rotation.y, -PI, PI)) < .001:
+		return cached.result
+	var result := find_exit_at(global_position)
+	_exit_cache = {"pos": global_position, "yaw": rotation.y, "msec": now, "result": result}
+	return result
 
 func find_exit_at(at: Vector3) -> Dictionary:
 	var p := water_local(at)

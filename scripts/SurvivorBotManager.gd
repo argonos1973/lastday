@@ -1584,6 +1584,9 @@ var perf_seg := {}
 func _pbm(seg_name: String, t0: int) -> void:
 	perf_seg[seg_name] = int(perf_seg.get(seg_name, 0)) + (Time.get_ticks_usec() - t0)
 
+# Diagnostic probe: wraps a tick-cascade call and attributes its time. The
+# Callable indirection adds ~1us per call — used only on suspected hot sites.
+
 # --- CombatProf driver (LD_COMBAT_PROF): arms rifle bots on the local player
 # and dumps per-segment timings every 10 s. Inert in normal runs.
 var _cprof_armed := false
@@ -1666,8 +1669,12 @@ func tick(delta: float) -> void:
 		_tick_bot(b, delta)
 		if b.has("_ground_claim") and int(b.get("_ground_last_tick", -1)) != int(b.get("_ground_tick", 0)):
 			_cancel_bot_ground_pickup(b)
+		var _pst := Time.get_ticks_usec()
 		PlanManager.sync(self, b, Time.get_ticks_msec())
+		_pbm("plan_sync", _pst)
+		var _fmt := Time.get_ticks_usec()
 		_finish_bot_motion_tick(b,before,delta)
+		_pbm("finish_motion", _fmt)
 		_pbm("actor_%s" % bot_id, bot_started)
 	_pbm("tick_bot", _pt)
 	_sense_budget_active = false
@@ -1908,6 +1915,10 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["aggro_timer"] = maxf(0.0, float(b["aggro_timer"]) - delta)
 	if float(b["aggro_timer"]) <= 0.0:
 		b["aggro_target"] = null
+	var _ph0 := Time.get_ticks_usec()
+	_pbm("ph00", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# flee_until/hide_timer decaen aqui, no solo dentro de la rama de
 	# combate/descanso: si el enemigo desaparecia con la huida a medio,
 	# el flag quedaba clavado >0 para siempre — el bot no volvia a poder
@@ -1938,8 +1949,11 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	var needs_started := Time.get_ticks_usec()
 	_maintain_bot_needs(b, delta)
 	_pbm("maintain_needs", needs_started)
+	var _btt := Time.get_ticks_usec()
 	if boat_travel.tick(self,b,delta):
+		_pbm("boat_travel", _btt)
 		return
+	_pbm("boat_travel", _btt)
 
 	# Sedentarismo: re-anchora al salir del radio (una salida reinicia la
 	# inquietud porque ya se movio) y acumula tiempo dentro. Es solo un
@@ -1999,10 +2013,14 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			b["_roof_threat_msec"] = Time.get_ticks_msec()
 		_pbm("sense_threats", sense_started)
 		sense_started = Time.get_ticks_usec()
+		var _lt0 := Time.get_ticks_usec()
 		b["_s_leader"] = _resolve_team_leader(b)
+		_pbm("leader", _lt0)
 		var has_wolf := _bot_has_tamed_wolf(b)
 		b["_s_has_wolf"] = has_wolf
+		var _tw0 := Time.get_ticks_usec()
 		b["_s_tame_wolf"] = null if has_wolf else _find_tameable_wolf(b, 20.0)
+		_pbm("tame_scan", _tw0)
 		_note_bot_wolf_life(b, has_wolf)
 		if has_wolf:
 			_sync_bot_wolf_orders(b)
@@ -2020,7 +2038,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			and int(b.get("_ground_tick", 0)) - int(b.get("_fire_loot_tick", -100)) <= 30 \
 			and not _loot_claimed_by_other(b, fire_loot_id) \
 			and not _is_goal_blacklisted(b, _loot_entry_pos(b["_s_loot"])) \
-			and not ("_depleted_action_ids" in world and world._depleted_action_ids.has(fire_loot_id))
+			and not ("_depleted_action_ids" in world and world.is_action_depleted(fire_loot_id))
 		if not keep_fire_loot:
 			if not fire_loot_id.is_empty():
 				_loot_clear(b)
@@ -2031,8 +2049,12 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		# alla del radio de saqueo oportunista — antes de que se haga de noche.
 		if (b["_s_loot"] as Dictionary).is_empty() \
 				and (_is_pre_night() or _is_world_night()) and not _bot_night_fire_ready(b, proxy):
+			var _fp0 := Time.get_ticks_usec()
 			b["_s_loot"] = _find_fire_prep_loot(b, 60.0)
+			_pbm("prep_loot", _fp0)
+		var _rs0 := Time.get_ticks_usec()
 		b["_s_raid_shelter"] = _find_nearby_raidable_shelter(b, 38.0)
+		_pbm("raid_shelter", _rs0)
 		# Robo dirigido tras una negativa: el refugio de quien le nego ayuda
 		# tiene prioridad sobre cualquier otro alijo cercano (caduca en 5 min).
 		var steal_t: Dictionary = b.get("_steal_target", {})
@@ -2042,10 +2064,18 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 				b["_steal_target"] = {}
 			else:
 				b["_s_raid_shelter"] = st_sh
+		var _ob0 := Time.get_ticks_usec()
 		_observe_nearby_world(b)
+		_pbm("observe", _ob0)
+		var _fh0 := Time.get_ticks_usec()
 		_tick_fauna_hearing(b)
+		_pbm("hearing", _fh0)
+		var _sk0 := Time.get_ticks_usec()
 		_try_share_allied_knowledge(b, delta)
+		_pbm("share_know", _sk0)
+		var _su0 := Time.get_ticks_usec()
 		_bot_social_update(b)
+		_pbm("social", _su0)
 		# Orden de equipo "equip" o incursion propia: si no queda equipo suelto
 		# a mano, se da por cumplida — salvo que el bot siga desarmado con una
 		# base militar conocida y la incursion no este vetada por un fallo
@@ -2061,10 +2091,17 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b.erase("_velada_done") # velada nueva cada noche
 	if not _is_pre_night():
 		b["_prep_logged"] = false
+	var _vc0 := Time.get_ticks_usec()
 	_validate_shelter_claim(b)
+	_pbm("shelter_claim", _vc0)
+	var _tb0 := Time.get_ticks_usec()
 	_sync_team_base(b)
+	_pbm("team_base", _tb0)
 	var sh_pos: Vector3 = b["shelter_pos"]
 	var hiding_in_shelter: bool = float(b["hide_timer"]) > 0.0 and sh_pos != Vector3.INF and proxy.global_position.distance_to(sh_pos) < 2.6
+	_pbm("ph01", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Luz nocturna con antorcha — o antorcha de rescate cuando se esta
 	# helando: de dia tambien da calor real (ver _bot_survival_tick).
 	var has_headlamp := _bot_has_headlamp_worn(b)
@@ -2186,6 +2223,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 
 	# 2) Detectar amenazas inmediatas: lobos/osos hostiles cercanos
 	var predator := _sensed_node(b, "_s_predator")
+	_pbm("ph02", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# El lobo que estaba domesticando no es "un depredador mas" mientras no
 	# se revuelva: interrumpido por OTRA amenaza, no se le dispara ni se
 	# huye de el por inercia. Si se vuelve agresivo, cae aqui como cualquiera.
@@ -2322,6 +2362,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		_engage_foe(b, human_foe, delta)
 		return
 
+	_pbm("ph03", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Sleep damage starts below 10. Do not wait for optional jobs or a
 	# distant camp when the current spot is safe for an uninterrupted nap.
 	var vst_med: SurvivalStats = b.get("vstats")
@@ -2447,6 +2490,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["drink_giveup"] = maxf(0.0, float(b.get("drink_giveup", 0.0)) - delta)
 	var thirst_lessons := int((b.get("_mem", {}).get("death_lessons", {}) as Dictionary).get("dehydrated", 0))
 	var thirsty_line := 35.0 + (13.0 if bool(b.get("_mem", {}).get("scarcity", false)) else 0.0) + minf(18.0, float(thirst_lessons) * 6.0)
+	_pbm("ph04", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# En una planta superior la sed moderada ya es urgente operativa: aunque
 	# bajar sea posible, quedan escaleras/puerta/calle antes de la fuente.
 	# Empezar al 35 como en campo abierto consumia toda la reserva dentro del edificio.
@@ -2594,6 +2640,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		# el proximo escaneo de sed en ~4 s. Antes este return se ejecutaba
 		# siempre y el bot quedaba congelado en idle para siempre.
 
+	_pbm("ph05", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Hambre critica con carne/pescado ya cocinable en la mochila: convertir
 	# esa comida segura gana al forrajeo incierto y a las tareas de campamento.
 	# La rama general de cocina queda mucho mas abajo; sin esta excepcion un
@@ -2717,6 +2766,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		else:
 			_move_bot_towards(b, lpos, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
 		return
+
+	_pbm("ph06", _ph0)
+	_ph0 = Time.get_ticks_usec()
 
 	# 5a) Saqueo y desmontaje de refugios ajenos: roba lo util y si el refugio
 	# le sirve como material lo desmonta (3 s) para llevarse los 11 palos.
@@ -2857,6 +2909,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		else:
 			b["no_fire_spot"] = true
 		return
+
+	_pbm("ph07", _ph0)
+	_ph0 = Time.get_ticks_usec()
 
 	# De noche o con poca salud o emboscando (bandido), el superviviente vuelve a su refugio
 	# (o a la casa/fogata segura mas cercana si aun no construyo el suyo), cocina y descansa.
@@ -3053,6 +3108,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 				b["anim"] = "sit"
 		return
 
+	_pbm("ph08", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# 6b) Crafteo: sin urgencias, fabrica con los mismos RECIPES que un jugador
 	# (herramientas, armas, flechas, cuerda, ropa de piel, antorcha, comida...)
 	if _bot_try_craft(b, delta):
@@ -3124,6 +3182,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# tocado explore_target (forrajeo, encuentro o seguimiento de equipo). Las
 	# urgencias ya se han resuelto antes; si el flujo llega a explorar, el plan
 	# debe volver a poseer la navegacion en vez de heredar ese desvio.
+	_pbm("ph09", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	var active_dir := _ai_active_directive(b)
 	if str(active_dir.get("mode", "")) == "poi":
 		var forced_pin = active_dir.get("_dest_pos")
@@ -4798,8 +4859,10 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 					continue
 				candidates.append(Vector3(hc.x, _ground_y(hc.x, hc.y), hc.y))
 	var freezing_now := _bot_is_freezing(b)
-	var best := Vector3.INF
-	var best_score := INF
+	# Candidates score by distance plus a wet-leg penalty, so evaluate
+	# nearest-first and stop once the rest cannot win: the river-leg scan
+	# then runs on a few candidates instead of every house/campfire around.
+	var scored: Array = []
 	for cand in candidates:
 		var cpos: Vector3 = cand
 		var d := Vector2(cur.x - cpos.x, cur.z - cpos.z).length()
@@ -4810,6 +4873,15 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 			to_c.y = 0.0
 			if to_c.length_squared() > 0.01 and to_c.normalized().dot(to_threat.normalized()) > 0.25:
 				continue
+		scored.append([d, cpos])
+	scored.sort_custom(func(a, c): return a[0] < c[0])
+	var best := Vector3.INF
+	var best_score := INF
+	for entry in scored:
+		var d: float = entry[0]
+		if d >= best_score:
+			break
+		var cpos: Vector3 = entry[1]
 		var score := d
 		if (dry_roof_only or (freezing_now and not has_threat)) and not InterruptionManager.dry_recovery_leg(world, cur, cpos):
 			if dry_roof_only:
@@ -11694,7 +11766,6 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 	var r_sq := radius * radius
 	var best := {}
 	var best_score := -1.0
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
 	var claims_until: Dictionary = world.get("_pickup_claim_until") if "_pickup_claim_until" in world else {}
 	var now_ms := Time.get_ticks_msec()
@@ -11718,7 +11789,7 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 		if str(entry.get("name", "")) in GoalValidator.MILITARY_FIREARMS and b["_firearm_scan"].size() < 6:
 			firearm_probe = {"id": id, "distance": snappedf(offset.length(), 0.1), "reason": "available"}
 			b["_firearm_scan"].append(firearm_probe)
-		if id.is_empty() or depleted.has(id):
+		if id.is_empty() or world.is_action_depleted(id):
 			if not firearm_probe.is_empty():
 				firearm_probe["reason"] = "depleted"
 			continue
@@ -12115,7 +12186,7 @@ func _cancel_bot_ground_pickup(b: Dictionary) -> void:
 func _claim_bot_ground_pickup(b: Dictionary, id: String) -> bool:
 	if world == null or id.is_empty():
 		return false
-	if "_depleted_action_ids" in world and world._depleted_action_ids.has(id):
+	if "_depleted_action_ids" in world and world.is_action_depleted(id):
 		return false
 	if world.has_method("_claim_world_pickup") and not world._claim_world_pickup(id, int(b["bot_id"])):
 		return false
@@ -12204,7 +12275,7 @@ func _collect_loot_entry(b: Dictionary, entry: Dictionary) -> void:
 				entry = e2 # Use the actual garment moisture at pickup, not the sense snapshot.
 				still_there = true
 				break
-	if not still_there or ("_depleted_action_ids" in world and world._depleted_action_ids.has(id)):
+	if not still_there or ("_depleted_action_ids" in world and world.is_action_depleted(id)):
 		_loot_clear(b)
 		return
 	if not _bot_can_reach_loot((b["proxy"] as Node3D).global_position, _loot_entry_pos(entry)):
@@ -12605,7 +12676,7 @@ func _bot_dismantle_shelter_exec(b: Dictionary, sh_id: String) -> void:
 				world._hide_action_visual(act)
 			act.mark_depleted()
 		world.world_actions_by_id.erase(sh_id)
-	if "_depleted_action_ids" in world and not world._depleted_action_ids.has(sh_id):
+	if "_depleted_action_ids" in world and not world.is_action_depleted(sh_id):
 		world._depleted_action_ids.append(sh_id)
 	var net = world.get("net")
 	if net != null and net.is_host and net.peer != null:
@@ -20511,7 +20582,7 @@ func _ai_load_memory() -> void:
 				if location is Dictionary and location.get("firearm_ids_taken") is Array:
 					var still_taken: Array = []
 					for loot_id in location["firearm_ids_taken"]:
-						if world._depleted_action_ids.has(loot_id):
+						if world.is_action_depleted(loot_id):
 							still_taken.append(loot_id)
 					location["firearm_ids_taken"] = still_taken
 		_bot_apply_score_reset(mem)
@@ -21551,14 +21622,13 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 	var now := Time.get_unix_time_from_system()
 	# A failed trip vetoes its destination, not every meal on that block.
 	var veto_radius := 3.0 if float(b.get("hunger", 100.0)) < 14.0 else 18.0
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	# Setas primero. Reject distant candidates before memory/lighting queries.
 	_ensure_world_action_caches()
 	for aid in _cached_eat_ids:
 		var a = world.world_actions_by_id.get(aid)
 		if a == null or not is_instance_valid(a):
 			continue
-		if str(a.get("action_type")) != "eat_food" or depleted.has(aid):
+		if str(a.get("action_type")) != "eat_food" or world.is_action_depleted(aid):
 			continue
 		var d := proxy.global_position.distance_to(a.global_position)
 		if d >= best_d or _loot_claimed_by_other(b, str(aid)):
@@ -21589,7 +21659,7 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 			var a = world.world_actions_by_id.get(aid)
 			if a == null or not is_instance_valid(a):
 				continue
-			if str(a.get("action_type")) != "pick_fruit" or depleted.has(aid):
+			if str(a.get("action_type")) != "pick_fruit" or world.is_action_depleted(aid):
 				continue
 			if now < float(a.get_meta("fruit_ready_time", 0.0)):
 				continue
@@ -21619,7 +21689,7 @@ func _bot_forage_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	if kind == "eat":
 		# Revalidar: otro pudo comersela mientras caminaba
-		if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+		if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 			return
 		var use := float(st.get("use", 12.0))
 		var ename := str(action.get_meta("item_name", st.get("name", "comida")))
@@ -22293,7 +22363,7 @@ func _bot_try_gather_mats(b: Dictionary, delta: float, fire_rescue := false, sto
 		var held_g := _bot_axe_tool(proxy) if is_tree else tool
 		var tree_still_needed := not is_tree or (tronco_short and can_fell_tree)
 		if not (apos is Vector3) or (not indexed_tree and (act == null or not is_instance_valid(act))) or taken \
-				or (world != null and "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid)) \
+				or (world != null and "_depleted_action_ids" in world and world.is_action_depleted(aid)) \
 				or (kind_g in ["fell_bush", "wood"] and tool.is_empty()) or (is_tree and held_g.is_empty()) \
 				or not tree_still_needed:
 			_bot_release_gather_claim(b, st)
@@ -22389,7 +22459,6 @@ func _find_mat_target(b: Dictionary, radius: float, tool: String, need_palo: boo
 	if not camp.is_finite():
 		camp = proxy.global_position
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var best := {}
 	var best_score := INF
 	_ensure_world_action_caches()
@@ -22412,7 +22481,7 @@ func _find_mat_target(b: Dictionary, radius: float, tool: String, need_palo: boo
 			serves = can_fell_tree
 		elif atype == "stone":
 			serves = need_piedra and can_fit_stone
-		if not serves or claims.has(aid) or depleted.has(aid):
+		if not serves or claims.has(aid) or world.is_action_depleted(aid):
 			continue
 		var d := proxy.global_position.distance_to((a as Node3D).global_position)
 		if d > radius:
@@ -22449,7 +22518,7 @@ func _bot_fell_bush_complete(b: Dictionary, st: Dictionary) -> void:
 	var action = world.world_actions_by_id.get(aid) if "world_actions_by_id" in world else null
 	if action == null or not is_instance_valid(action):
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var tool := _bot_bush_tool(proxy)
 	if tool.is_empty():
@@ -22498,7 +22567,7 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	if int(b.get("_fire_tree_count", 0)) >= GameConst.BOT_MAX_TREES_PER_CAMPFIRE:
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var axe := _bot_axe_tool(proxy)
 	if axe.is_empty():
@@ -22536,7 +22605,7 @@ func _bot_node_collect_complete(b: Dictionary, st: Dictionary) -> void:
 	var act = world.world_actions_by_id.get(aid) if "world_actions_by_id" in world else null
 	if act == null or not is_instance_valid(act):
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var inv: Array = proxy.get_meta("saved_inventory", [])
 	var got := ""
@@ -22758,7 +22827,10 @@ func _bot_tick_night_fire_bootstrap(b: Dictionary, delta: float) -> bool:
 	if _bot_try_relight_campfire(b, delta):
 		b["_act"] = "fire_bootstrap"
 		return true
-	if not _bot_has_nearby_campfire(b) and _can_bot_build_campfire(proxy):
+	var _bt0 := Time.get_ticks_usec()
+	var buildable := not _bot_has_nearby_campfire(b) and _can_bot_build_campfire(proxy)
+	_pbm("bs_buildable", _bt0)
+	if buildable:
 		var spot := _find_nearby_campfire_spot(b, proxy.global_position)
 		if spot == Vector3.INF:
 			spot = proxy.global_position + Vector3(0.9, 0.0, 0.9)
@@ -22820,7 +22892,7 @@ func _bot_try_fire_material_pickup(b: Dictionary, delta: float, radius: float, m
 	var acceptable0 := _bot_fire_chain_item_name(nm0)
 	if not acceptable0:
 		entry = {}
-	if not entry.is_empty() and "_depleted_action_ids" in world and world._depleted_action_ids.has(str(entry.get("id", ""))):
+	if not entry.is_empty() and "_depleted_action_ids" in world and world.is_action_depleted(str(entry.get("id", ""))):
 		_loot_clear(b)
 		entry = {}
 	if entry.is_empty():
@@ -22870,7 +22942,6 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 	var need_trapos := _bot_item_count(proxy, "Trapos") < _bot_fire_rags_required(b, proxy)
 	var best := {}
 	var best_d := radius
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
 	var claims_until: Dictionary = world.get("_pickup_claim_until") if "_pickup_claim_until" in world else {}
 	var now_ms := Time.get_ticks_msec()
@@ -22878,7 +22949,7 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 		if not (entry is Dictionary):
 			continue
 		var id := str(entry.get("id", ""))
-		if id.is_empty() or depleted.has(id) or id.begins_with("bot_tame_meat_"):
+		if id.is_empty() or world.is_action_depleted(id) or id.begins_with("bot_tame_meat_"):
 			continue
 		var cowner := int(claims.get(id, 0))
 		if cowner != 0 and cowner != int(b["bot_id"]) and int(claims_until.get(id, 0)) > now_ms:
@@ -22923,14 +22994,21 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 func _bot_cuts_into_trapos(nm: String) -> bool:
 	return _bot_trapos_yield(nm) > 0
 
+var _trapos_yield_cache := {}
+
 func _bot_trapos_yield(nm: String) -> int:
-	if CraftingSystem._is_tool(nm):
-		return 0
+	# The recipe list is immutable at runtime: memoize per item name — this is
+	# called once per candidate in every dropped-item scan (400+ entries).
+	var cached = _trapos_yield_cache.get(nm, -1)
+	if cached is int and int(cached) >= 0:
+		return int(cached)
 	var best := 0
-	for r in CraftingSystem.RECIPES:
-		var out: Dictionary = r.get("output", {})
-		if str(out.get("name", "")) == "Trapos" and (r.get("inputs", {}) as Dictionary).has(nm):
-			best = maxi(best, int(out.get("quantity", 1)))
+	if not CraftingSystem._is_tool(nm):
+		for r in CraftingSystem.RECIPES:
+			var out: Dictionary = r.get("output", {})
+			if str(out.get("name", "")) == "Trapos" and (r.get("inputs", {}) as Dictionary).has(nm):
+				best = maxi(best, int(out.get("quantity", 1)))
+	_trapos_yield_cache[nm] = best
 	return best
 
 func _bot_medical_rag_potential(b: Dictionary, proxy: Node3D) -> int:

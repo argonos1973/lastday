@@ -65,7 +65,10 @@ static func dry_recovery_leg(world, from_pos: Vector3, to_pos: Vector3) -> bool:
 	if world == null or not world.has_method("get_river_depth_at"):
 		return true
 	var depth := float(world.get_river_depth_at(from_pos))
-	var samples := maxi(1, ceili(Vector2(to_pos.x - from_pos.x, to_pos.z - from_pos.z).length()))
+	# One depth query per metre was ~200 queries on a long refuge leg, per
+	# candidate, per tick. Rivers are >=8 m wide; a 2 m stride still lands
+	# inside any real crossing — same verdict, ~2x fewer terrain queries.
+	var samples := maxi(1, ceili(Vector2(to_pos.x - from_pos.x, to_pos.z - from_pos.z).length() / 2.0))
 	for i in range(1, samples + 1):
 		var next_depth := float(world.get_river_depth_at(from_pos.lerp(to_pos, float(i) / samples)))
 		# If already wet, permit an exit that does not lead deeper. Once dry,

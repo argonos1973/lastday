@@ -104,12 +104,12 @@ static func preload_saved_world_state(main: Node) -> void:
 		# Only keep fell_tree_* IDs that were legitimately cut
 		if str(action_id).begins_with("fell_tree_") and not legit_cut.has(action_id):
 			continue
-		if not main._depleted_action_ids.has(action_id):
+		if not main.is_action_depleted(action_id):
 			main._depleted_action_ids.append(action_id)
 	# Pre-load picked-up loot IDs so world generation can skip already-collected loot
 	var picked_up: Array = world_data.get("picked_up_loot_ids", [])
 	for loot_id in picked_up:
-		if not main._depleted_action_ids.has(loot_id):
+		if not main.is_action_depleted(loot_id):
 			main._depleted_action_ids.append(loot_id)
 	# Pre-load fruit tree cooldowns so they persist across sessions
 	var fruit_cooldowns: Dictionary = world_data.get("fruit_tree_cooldowns", {})
@@ -348,7 +348,7 @@ static func collect_world_data(main: Node) -> Dictionary:
 		if entry is Array:
 			for tree_entry in entry:
 				var aid := "fell_tree_%d" % tree_entry.id
-				if main.get("_depleted_action_ids").has(aid):
+				if main.is_action_depleted(aid):
 					cut_tree_positions.append([tree_entry.pos.x, tree_entry.pos.y, tree_entry.pos.z])
 	data["cut_tree_positions"] = cut_tree_positions
 	# Dead wildlife — persist corpses so they don't respawn alive
@@ -563,7 +563,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 				main._hide_action_visual(action)
 			action.mark_depleted()
 			main.world_actions_by_id.erase(action_id)
-		if not main._depleted_action_ids.has(action_id):
+		if not main.is_action_depleted(action_id):
 			main._depleted_action_ids.append(action_id)
 	# Fallback: use saved cut tree positions to hide any trees that weren't caught by ID matching
 	var cut_positions = data.get("cut_tree_positions", [])
@@ -585,7 +585,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 				main._apply_ground_craft_state(drop_id, int(drop.get("qty", 1)), float(drop.get("durability", 100.0)))
 			continue
 		# Skip if this item was already picked up (depleted)
-		if main._depleted_action_ids.has(drop_id):
+		if main.is_action_depleted(drop_id):
 			continue
 		var dpos_raw = drop.get("pos", [0.0, 0.06, 0.0])
 		var dpos: Vector3
@@ -642,7 +642,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	var saved_crops = data.get("planted_crops", [])
 	for c in saved_crops:
 		var c_id := str(c.get("id", ""))
-		if c_id.is_empty() or main._depleted_action_ids.has(c_id):
+		if c_id.is_empty() or main.is_action_depleted(c_id):
 			continue
 		var cpos_raw = c.get("pos", [0.0, 0.0, 0.0])
 		var cpos: Vector3
