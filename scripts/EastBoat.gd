@@ -6,6 +6,33 @@ const Coast = preload("res://scripts/EastCoast.gd")
 # the historic berth; beach boats are rowboats moored in the shallows.
 var mooring := Coast.MOORING
 var rowboat_visual := false
+var _mooring_settled := false
+
+# Beach moorings come from the analytic shore profile but the hull check uses
+# the baked physics mesh plus Coast.BOUNDS — where shore_shift dips the berth
+# below the shrunken bounds edge (outer beach z) the check fails forever and
+# the rower paddles in place. On first use, walk the mooring seaward until
+# the real depth floats the hull inside the allowed rect; the berth then stays.
+func settle_mooring() -> void:
+	if _mooring_settled:
+		return
+	_mooring_settled = true
+	if not rowboat_visual or world == null or not world.has_method("get_sea_depth_at"):
+		return
+	var seaward := Vector3.RIGHT
+	var min_x: float = Coast.BOUNDS.grow(-3).position.x + .5
+	var probe := mooring
+	for i in 46:
+		if probe.x >= min_x and world.get_sea_depth_at(probe) >= .5 \
+				and world.get_sea_depth_at(probe - seaward*2.35) >= .5:
+			mooring = probe
+			position = probe
+			return
+		probe += seaward*.5
+
+func _physics_process(delta: float) -> void:
+	settle_mooring()
+	super(delta)
 
 func _ready() -> void:
 	super()
@@ -17,6 +44,7 @@ func _visual_model() -> PackedScene:
 	return MODEL if rowboat_visual else load(Coast.DIR+"launch.glb")
 
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+	settle_mooring()
 	if not Coast.BOUNDS.grow(-3).has_point(Vector2(pos.x,pos.z)):
 		return false
 	var heading := Vector3(sin(yaw),0,cos(yaw))

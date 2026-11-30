@@ -40,7 +40,7 @@ func run() -> void:
 	check(actor.is_in_water and actor._water_depth > 0.8,
 		"lake centre samples swimmable depth: %.2f" % actor._water_depth)
 	check(actor._is_swimming, "swimming starts when water reaches the waist")
-	actor._water_depth = 0.7
+	actor._water_depth = 0.85
 	actor._update_swimming_state()
 	check(actor._is_swimming, "swimming holds through the hysteresis band")
 	actor._water_depth = 0.5

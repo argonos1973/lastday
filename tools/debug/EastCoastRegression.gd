@@ -226,6 +226,37 @@ func run() -> void:
 	check(boat.position.x>initial.x+40 and boat.position.x<C.CAY.x-8,"Viaje fisico y parada en la orilla: %s"%boat.position)
 	var exit: Dictionary = boat.find_exit_position()
 	check(not exit.is_empty() and world.get_sea_depth_at(exit.position)==0,"Desembarco seco en el cayo")
+	# Beach rowboats must float at their settled mooring: the analytic shore
+	# profile can disagree with the baked physics mesh near the outer z rows,
+	# and a dry berth jams the hull check forever.
+	var boats_float:=true
+	for id in world.east_boats:
+		var rb = world.east_boats[id]
+		rb.settle_mooring()
+		if not rb.contains_hull_at(rb.mooring, rb.rotation.y):
+			boats_float=false
+	check(boats_float,"Los cinco botes de playa flotan en su amarre corregido")
+	# Client swell: the strip instancing lives behind the `not server` branch,
+	# so the check instantiates it directly against the real shore profile.
+	var swell: Node = load("res://scripts/ShoreWaves.gd").new()
+	world.add_child(swell)
+	var strips_ok: bool = swell._strips.size() > 120 and swell._mesh != null \
+		and swell._mesh.get_blend_shape_count() == 16
+	var travel_ok := false
+	if strips_ok:
+		var probe_mi: MeshInstance3D = swell._strips[0].mi
+		for i in 40:
+			swell._process(0.1)
+		var nz := 0
+		var sum := 0.0
+		for i in range(16):
+			var v: float = probe_mi.get_blend_shape_value(i)
+			if v > 0.001:
+				nz += 1
+			sum += v
+		travel_ok = nz == 2 and absf(sum-1.0) < 0.05
+	swell.queue_free()
+	check(strips_ok and travel_ok,"Oleaje de orilla: tiras instanciadas con crossfade de 16 morphs")
 	var sampler_matches:=true
 	var terrain_names:=["Cayo de Pinos","Bajo de Sal","Isla Norte"]
 	for x in range(670,920,9):

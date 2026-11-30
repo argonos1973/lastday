@@ -55,6 +55,10 @@ func run() -> void:
 	await shot("costa-completa",Vector3(1220,720,900),Vector3(510,0,180),68)
 	await shot("playa-norte",Vector3(513,2.6,-400),Vector3(499,.3,-320),64)
 	await shot("orilla",Vector3(502,1.7,204),Vector3(508,.05,148),68)
+	var wave_z:=200.0
+	var wave_x:=503.0+C.shore_shift(200.0)
+	await shot("olas",Vector3(wave_x+9,1.9,wave_z-13),Vector3(wave_x-1,.12,wave_z+4),58)
+	await shot("olas-aerea",Vector3(wave_x+26,17,wave_z-30),Vector3(wave_x,0,wave_z+10),60)
 	var beach_row=world.east_boats.get("east3")
 	if beach_row!=null:
 		await shot("bote-playa",beach_row.position+Vector3(-5.6,2.7,5.4),beach_row.position+Vector3(0,.45,0),52)

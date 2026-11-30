@@ -667,11 +667,12 @@ var _max_fall_height := 0.0
 const FALL_SAFE_HEIGHT := 3.0
 const FALL_DAMAGE_SCALE := 9.0
 const FALL_WATER_FACTOR := 0.3
-# Nadar: el crawl arranca cuando el agua llega a la cintura y termina al volver
-# a pie. Mientras flota, la capsula busca la superficie; el modelo queda algo
-# mas hondo para que espalda y cabeza rompan la lamina.
-const SWIM_ENTER_DEPTH := 0.8
-const SWIM_EXIT_DEPTH := 0.55
+# Nadar: el crawl arranca cuando el agua llega a la cintura y termina cuando
+# los pies vuelven a tocar el lecho. La histeresis 0.8-0.9 m evita parpadear
+# en la orilla; mientras flota, la capsula busca la superficie pero no hunde
+# los pies por debajo de una cama al alcance.
+const SWIM_ENTER_DEPTH := 0.9
+const SWIM_EXIT_DEPTH := 0.8
 const SWIM_SUBMERGED := 1.42
 const SWIM_BODY_DRAFT := 1.5
 var third_person_ground_offset := 0.0
@@ -4533,10 +4534,12 @@ func _physics_process_impl(delta: float) -> void:
 			_jump_apex = false
 			_land_after_fall()
 	elif _is_swimming:
-		# Flotacion: la capsula busca quedar con los pies ~1.4 m bajo la lamina;
-		# en agua mas somera el lecho la sostiene y sigue el crawl a ras de fondo.
+		# Flotacion: la capsula busca quedar con los pies ~1.4 m bajo la lamina,
+		# pero nunca por debajo de un lecho al alcance — al vadear la costa los
+		# pies se acercan al fondo y el siguiente muestreo sale del estado.
 		var surface_y := _swim_surface_y()
-		var dy := (surface_y - SWIM_SUBMERGED) - global_position.y
+		var feet_depth := minf(SWIM_SUBMERGED, maxf(0.05, _water_depth - 0.06))
+		var dy := (surface_y - feet_depth) - global_position.y
 		velocity.y = clampf(dy * 4.0, -3.5, 3.5)
 		move_and_slide()
 	elif not is_on_floor():

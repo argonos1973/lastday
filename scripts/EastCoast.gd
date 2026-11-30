@@ -162,6 +162,8 @@ static func create(world, server: bool) -> void:
 	if not server:
 		var sea: Node = load("res://scripts/SeaAmbience.gd").new()
 		world.add_child(sea)
+		var waves: Node = load("res://scripts/ShoreWaves.gd").new()
+		world.add_child(waves)
 	for def in [["litoral_07_sample",SAMPLE,"weapon_rifle",3.2,1,Vector3(4.15,.98,-2.45)],
 			["litoral_07_shells",SHELLS,SHELL_TYPE,.07,4,Vector3(3.52,.98,-2.48)]]:
 		world._create_pickup_item({"id":def[0],"name":def[1],"type":def[2],"weight":def[3],"qty":def[4],
