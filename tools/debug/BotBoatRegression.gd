@@ -107,14 +107,17 @@ func run() -> void:
 		b.proxy.global_position=start
 		b["pos"]=start
 		mgr._mark_poi_visited(b,start)
-		var first:=mgr._ai_pick_poi(b,["wild"],[],false)
+		# Use the same only_kinds the production "explore" directive builds —
+		# beach/island POIs are kind "wild" and must stay in the candidate set.
+		var spec: Dictionary=mgr._situational_action_spec("explore",0.3,0.8,0.4,"city")
+		var first:=mgr._ai_pick_poi(b,spec.get("only_kinds",[]),[],false)
 		var shore: Vector3=first.get("pos",Vector3.ZERO)
 		check(shore.x>465 and shore.x<510,"Daylight exploration selects a mainland beach: "+str(shore))
 		var reached:=await route(mgr,b,shore,boat,260)
 		check(reached,"Walks from inland navigation to the actual beach")
 		if reached:
 			mgr._mark_poi_visited(b,shore)
-			var second:=mgr._ai_pick_poi(b,["wild"],[],false)
+			var second:=mgr._ai_pick_poi(b,spec.get("only_kinds",[]),[],false)
 			var island: Vector3=second.get("pos",Vector3.ZERO)
 			check(mgr.boat_travel.navigation.island_at(island)>0,"Next exploration selects an island: "+str(island))
 			mgr.boat_travel.travel(mgr,b,island,.05)

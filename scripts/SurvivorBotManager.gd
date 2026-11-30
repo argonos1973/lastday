@@ -3744,13 +3744,20 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	# no en las ruinas que ya se saquearon.
 	var expedition := _bot_can_expedition(b)
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
+	# Visits that actually count against the beach/island bonus: coastal
+	# military tents live in the same x-band regions, so region counts would
+	# suppress the beach for bots that only ever raided the shore camps.
 	var coast_visits := 0
 	var island_visits := 0
-	for region in region_counts:
-		if str(region).begins_with("3:"):
-			coast_visits += int(region_counts[region])
-		elif str(region).begins_with("4:"):
-			island_visits += int(region_counts[region])
+	for pid in visited:
+		var sid := str(pid)
+		if not sid.begins_with("wild:"):
+			continue
+		var px := int(sid.get_slice(":", 1))
+		if px > 600:
+			island_visits += 1
+		elif px > 460:
+			coast_visits += 1
 	var near_coast := proxy.global_position.x>455 and proxy.global_position.x<550
 	var passage := {}
 	var need_food := clampf((75.0 - float(b.get("hunger", 80.0))) / 55.0, 0.0, 1.0)
@@ -18672,7 +18679,7 @@ func _situational_action_spec(act: String, aggression: float, survival: float, b
 			return {"action": "avoid_zone", "target": az, "goal": "evade_known_danger_zone", "mode": "avoid", "avoid_kinds": [az]}
 		_:
 			var ek := "house" if survival >= bravery else "city"
-			return {"action": "explore", "target": ek, "goal": "explore_new_locations", "mode": "poi", "only_kinds": [ek]}
+			return {"action": "explore", "target": ek, "goal": "explore_new_locations", "mode": "poi", "only_kinds": [ek, "wild"]}
 
 # Motor de utilidad esperada local (BotUtilityAI.gd): U = p×beneficio − coste
 # − aversión×riesgo. Corre solo en los ciclos de decisión — nunca por tick —
@@ -19862,7 +19869,9 @@ func _ai_parse_decision(text: String, b: Dictionary = {}) -> Dictionary:
 	match action:
 		"explore":
 			out["mode"] = "poi"
-			out["only_kinds"] = [kind] if AI_POI_KINDS.has(kind) else []
+			# Wild stays in the candidate set: beach berm and island POIs are
+			# kind "wild", so house/city-only filters could never reach them.
+			out["only_kinds"] = ([kind, "wild"] if kind != "wild" else ["wild"]) if AI_POI_KINDS.has(kind) else []
 		"scavenge":
 			out["mode"] = "poi"
 			out["only_kinds"] = [kind] if AI_POI_KINDS.has(kind) and kind != "wild" and kind != "tower" else ["military", "city"]
