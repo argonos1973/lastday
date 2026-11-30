@@ -11697,10 +11697,10 @@ func _create_house_loot() -> void:
 	# Military tent loot — military-grade pool
 	var tent_loot_pool := [
 		{"name": "Chaqueta de campaña verde", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña verde")], "scale": 0.5, "rot": Vector3(90, 25, 0), "color": Color.WHITE},
-		{"name": "Chaqueta de campaña azul", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña azul")], "scale": 0.5, "rot": Vector3(90, 80, 0), "color": Color.WHITE},
+		{"name": "Chaqueta de campaña arena", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña arena")], "scale": 0.5, "rot": Vector3(90, 80, 0), "color": Color.WHITE},
 		{"name": "Chaqueta de campaña arena", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña arena")], "scale": 0.5, "rot": Vector3(90, 150, 0), "color": Color.WHITE},
 		# --- Standard green military ---
-		{"name": "Pantalones militares", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, -25, 0), "flat": false, "color": Color(0.12, 0.14, 0.10), "tint": Color(0.12, 0.14, 0.10)},
+		{"name": "Pantalones militares", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, -25, 0), "flat": false, "color": MaterialFactory.KHAKI, "tint": MaterialFactory.KHAKI},
 		# --- Woodland camo military ---
 		{"name": "Pantalones camuflaje", "type": "clothing", "weight": 0.8, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, 80, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		# --- Desert camo military ---
@@ -11709,7 +11709,7 @@ func _create_house_loot() -> void:
 		{"name": "Pantalones camuflaje desert", "type": "clothing", "weight": 0.6, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, 100, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
 		# --- Military jackets ---
 		{"name": "Chaqueta militar", "type": "clothing", "weight": 1.2, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, -40, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
-		{"name": "Chaqueta militar azul", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 70, 0), "flat": false, "color": Color(0.02, 0.04, 0.08), "tint": Color(0.02, 0.04, 0.08)},
+		{"name": "Chaqueta camuflaje", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 70, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		{"name": "Chaqueta camuflaje desert", "type": "clothing", "weight": 0.8, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 150, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
 		{"name": "Chaqueta camuflaje", "type": "clothing", "weight": 0.7, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 110, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		{"name": "Chaqueta camuflaje desert", "type": "clothing", "weight": 0.7, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 200, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
@@ -11926,7 +11926,7 @@ func _create_house_loot() -> void:
 	_create_pickup_item(city_tent_helmet)
 	var city_tent_loot := [
 		tent_loot_pool[0], # Chaqueta de campaña verde
-		tent_loot_pool[1], # Chaqueta de campaña azul
+		tent_loot_pool[1], # Chaqueta de campaña arena
 		tent_loot_pool[3], # Pantalones militares
 		tent_loot_pool[6], # Pantalones camuflaje desert
 		tent_loot_pool[12], # Guantes militares
@@ -12007,7 +12007,7 @@ func _create_house_loot() -> void:
 	Coast.Military.spawn_loot(self,{
 		"m4":m4_template,"m4_mag":m4_mag_template,"rifle":rifle_template,"mag":mag_template,
 		"vest":tent_loot_pool[18],"helmet":tent_loot_pool[14],"backpack":tent_loot_pool[19],
-		"pants":tent_loot_pool[3],"jacket":tent_loot_pool[8],"food":tent_loot_pool[15],"headlamp":headlamp,
+		"pants":tent_loot_pool[4],"jacket":tent_loot_pool[10],"food":tent_loot_pool[15],"headlamp":headlamp,
 	},[house_loot_pool[0],house_loot_pool[3],house_loot_pool[4],house_loot_pool[5],
 		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
 		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
@@ -12484,12 +12484,10 @@ func _collect_meshes_recursive(node: Node3D, result: Array) -> void:
 		for c in n.get_children():
 			stack.append(c)
 
-# Military clothing dropped on the ground keeps its variant look (black/blue
-# tints, woodland/desert camo) instead of the pickup GLB's default blue texture.
+# Saved legacy names use the current palette, not their old inventory tint.
 func _apply_military_drop_material(item_name: String, node: Node, drop_color: Color = Color(0, 0, 0, 0)) -> void:
 	if not (node is Node3D):
 		return
-	var military_solid_names := ["Pantalones militares", "Pantalones militares azules", "Pantalones militares negros II", "Guantes militares", "Chaqueta militar azul", "Chaqueta militar negra II"]
 	var military_camo_names := ["Pantalones camuflaje", "Pantalones camuflaje desert", "Chaqueta militar", "Chaqueta camuflaje", "Chaqueta camuflaje desert"]
 	if item_name == "Botas militares":
 		_apply_color_material_recursive(node as Node3D, drop_color if drop_color.a > 0.0 else Color(0.10, 0.10, 0.075))
@@ -12497,19 +12495,12 @@ func _apply_military_drop_material(item_name: String, node: Node, drop_color: Co
 		MilitaryJackets.apply_woodland_camo_recursive(node)
 	elif item_name == "Tela de camuflaje":
 		_apply_camo_net_material(node)
-	elif item_name in military_solid_names:
-		if item_name.findn("negra") >= 0 or item_name.findn("negros") >= 0:
-			_apply_color_material_recursive(node as Node3D, Color(0.02, 0.02, 0.02))
-		elif item_name.findn("azul") >= 0 or item_name.findn("azules") >= 0:
-			_apply_color_material_recursive(node as Node3D, Color(0.03, 0.05, 0.10))
-		elif drop_color.a > 0.0:
-			_apply_color_material_recursive(node as Node3D, drop_color)
-		else:
-			_apply_color_material_recursive(node as Node3D, Color(0.12, 0.14, 0.10))
+	elif item_name in MaterialFactory.KHAKI_UNIFORMS:
+		_apply_color_material_recursive(node as Node3D, MaterialFactory.KHAKI)
+	elif item_name == "Guantes militares":
+		_apply_color_material_recursive(node as Node3D, drop_color if drop_color.a>0.0 else Color(0.12,0.14,0.10))
 	elif item_name in military_camo_names:
-		if drop_color.a > 0.0 and item_name.findn("camuflaje") < 0 and not PlayerController.SURVIVAL_CLOTHING.get(item_name, {}).has("camo"):
-			_apply_color_material_recursive(node as Node3D, drop_color)
-		elif item_name.findn("desert") >= 0:
+		if item_name.findn("desert") >= 0:
 			_apply_camo_material_recursive(node as Node3D, Color(0.35, 0.30, 0.18))
 		else:
 			_apply_camo_material_recursive(node as Node3D, Color(0.20, 0.25, 0.15))
@@ -12524,14 +12515,14 @@ func _apply_fur_clothing_material(item_name: String, node: Node, pelt: String = 
 			MaterialFactory.apply_black_wolf_coat(node)
 		return
 	var fur_tints := {
-		"Chaqueta de piel": Color(0.29, 0.20, 0.12),
-		"Pantalones de piel": Color(0.26, 0.18, 0.11),
+		"Chaqueta de piel": MaterialFactory.KHAKI,
+		"Pantalones de piel": MaterialFactory.KHAKI,
 		"Botas de piel": Color(0.38, 0.27, 0.16),
 		"Guantes de piel": Color(0.32, 0.22, 0.13),
 		"Gorro de piel": Color(0.31, 0.22, 0.13),
 	}
 	if fur_tints.has(item_name):
-		var fur_mat := MaterialFactory.pelt_fur_material(pelt) if not pelt.is_empty() else null
+		var fur_mat := MaterialFactory.pelt_fur_material(pelt,item_name) if not pelt.is_empty() else null
 		if fur_mat != null:
 			var stack: Array = [node]
 			while not stack.is_empty():
@@ -13664,7 +13655,7 @@ func _execute_world_action(action, actor) -> void:
 			)
 			if str(item.item_type) == "clothing" and action.has_meta("item_color") and PlayerController.clothing_accepts_color(str(item.item_name)):
 				item.set_meta("clothing_color", action.get_meta("item_color"))
-			if item.item_type == "clothing":
+			if item.item_type == "clothing" or (item.item_type == "backpack" and action.get_meta("item_camo",false)):
 				item.set_meta("clothing_camo", bool(action.get_meta("item_camo", false)))
 			if action.has_meta("item_pelt"):
 				item.set_meta("pelt_species", str(action.get_meta("item_pelt")))
@@ -14536,7 +14527,7 @@ func _execute_world_action_collect(action, actor) -> void:
 			)
 			if str(item.item_type) == "clothing" and action.has_meta("item_color") and PlayerController.clothing_accepts_color(str(item.item_name)):
 				item.set_meta("clothing_color", action.get_meta("item_color"))
-			if item.item_type == "clothing":
+			if item.item_type == "clothing" or (item.item_type == "backpack" and action.get_meta("item_camo",false)):
 				item.set_meta("clothing_camo", bool(action.get_meta("item_camo", false)))
 			if action.has_meta("item_pelt"):
 				item.set_meta("pelt_species", str(action.get_meta("item_pelt")))

@@ -39,7 +39,7 @@ const BOT_CONFIGS := [
 		"hair_style": "ponytail",
 		"beard_stage": 0,
 		"top_color": Color(0.5, 0.45, 0.2),
-		"bottom_color": Color(0.2, 0.2, 0.5),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.35, 0.15, 0.1),
 		"hair_color": Color(0.65, 0.25, 0.1),
 		"skin_color": Color(0.82, 0.68, 0.55),
@@ -77,7 +77,7 @@ const BOT_CONFIGS := [
 		"hair_style": "long",
 		"beard_stage": 0,
 		"top_color": Color(0.6, 0.2, 0.3),
-		"bottom_color": Color(0.1, 0.15, 0.25),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.2, 0.2, 0.22),
 		"hair_color": Color(0.08, 0.06, 0.04),
 		"skin_color": Color(0.78, 0.65, 0.52),
@@ -153,7 +153,7 @@ const BOT_CONFIGS := [
 		"hair_style": "crop",
 		"beard_stage": 0,
 		"top_color": Color(0.2, 0.25, 0.12),
-		"bottom_color": Color(0.3, 0.3, 0.35),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.5, 0.25, 0.15),
 		"hair_color": Color(0.02, 0.02, 0.02),
 		"skin_color": Color(0.7, 0.58, 0.45),
@@ -3288,7 +3288,7 @@ func _explore_pois() -> Array:
 			var p := Vector3(494.0+EC.shore_shift(z),0,z)
 			p.y = _ground_y(p.x,p.z)
 			if not _is_pos_blocked(p):
-				_poi_cache.append({"pos":p,"kind":"wild"})
+				_poi_cache.append({"pos":p,"kind":"wild","beach":true})
 		# The depot's open front reads as a lootable shelter.
 		var dep: Dictionary = preload("res://scripts/CoastMilitary.gd").DEPOT
 		_poi_cache.append({"pos":Vector3(dep.pos),"kind":"house"})
@@ -3744,6 +3744,15 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	# no en las ruinas que ya se saquearon.
 	var expedition := _bot_can_expedition(b)
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
+	var coast_visits := 0
+	var island_visits := 0
+	for region in region_counts:
+		if str(region).begins_with("3:"):
+			coast_visits += int(region_counts[region])
+		elif str(region).begins_with("4:"):
+			island_visits += int(region_counts[region])
+	var near_coast := proxy.global_position.x>455 and proxy.global_position.x<550
+	var passage := {}
 	var need_food := clampf((75.0 - float(b.get("hunger", 80.0))) / 55.0, 0.0, 1.0)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -3754,7 +3763,12 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	for pass_i in range(2):
 		for p in pois:
 			var pp: Vector3 = p["pos"]
-			if not boat_travel.can_visit(self,b,pp):
+			var island := BoatTravel.Navigation.island_at(pp)
+			# All POIs on an island share boarding and provisions checks. Do
+			# not repeat the physics exit search for every tent in a single pick.
+			if not passage.has(island):
+				passage[island]=boat_travel.can_visit(self,b,pp)
+			if not passage[island]:
 				continue
 			var pid := _poi_id(p)
 			if unknown_only and (known.has(pid) or not _loc_merge_into(known, pid, pp).is_empty()):
@@ -3825,6 +3839,12 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 					break # one occupied sector, not a penalty per squad member
 			if expedition:
 				score += 600.0 / (1.0 + float(region_counts.get(_exploration_region(pp), 0)))
+				# First scout a strand on foot; once there, a nearby unvisited
+				# island is worth a crossing. The bonus decays with actual visits.
+				if not visited.is_empty() and p.get("beach",false) and not near_coast:
+					score += maxf(0,350.0-d*.30)/(1.0+coast_visits)
+				elif near_coast and island>0:
+					score += maxf(0,520.0-d*.55)/(1.0+island_visits)
 			score *= _ai_poi_memory_factor(b, pp, kind)
 			# Estado actual vs destino: el historial lo pesa memory_factor;
 			# esto penaliza lo que el cuerpo no puede pagar ahora (lejos sin

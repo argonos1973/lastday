@@ -8,7 +8,7 @@
 
 - Blender attribute layers: fetch `me.uv_layers[...]`/`me.color_attributes[...]` AFTER creating every layer. `build_mainland_shore` kept the UV reference from before the colour layer existed and its UV writes overwrote the first half of `CoastBlend`, so the southern 700 m of beach (z<~210) rendered as dark rock tiles instead of sand.
 
-- Beach rowboat moorings: `EastBoat.settle_mooring` walks the analytic berth seaward until `Coast.BOUNDS.grow(-3)` and the real `get_sea_depth_at` float centre and stern at >=0.5 m; otherwise `contains_hull_at` zeroes `speed` forever. A scan that finds no water at all (bed colliders not stepped yet) is retried on later ticks, and only an unoccupied boat still sitting on its analytic berth is moved — restored saves and network snapshots keep their position. `EastCoastRegression` asserts all five boats float; `BeachBoatStuckRepro.gd` rows each one.
+- Beach rowboat moorings need both hull clearance (centre >=0.50 m, stern >=0.30 m) and dry ground within the exit search (4.4 m). Requiring 0.50 m at the stern stranded all four beach berths 4.7 m offshore: bots could only board at the pier. Preserve restored/network positions. `EastCoastRegression` checks both conditions. `BotBoatRegression.gd -- --explore-coast` follows a prepared bot's own daytime POI choices from inland to the beach, into a beach boat and onto North Isle; run the normal mode too for the southern crossings, returns and contention.
 
 - Oar splash sync: `objetocaeagua.mp3` holds three splashes with onsets at 2.45/4.80/7.10 s (10 ms RMS envelope via ffmpeg); `Rowboat.OAR_SPLASH_OFFSETS` (2.43/4.78/7.08) rotates them so each stroke starts 20 ms before an onset, on the frame the blade begins to pull.
 

@@ -5,6 +5,9 @@ const Fixture=preload("res://tools/debug/EastCoastRegression.gd")
 var camera: Camera3D
 func _initialize() -> void: call_deferred("run")
 func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void:
+	var selected:=OS.get_cmdline_user_args()
+	if not selected.is_empty() and label_ not in selected:
+		return
 	camera.position=position
 	camera.fov=fov
 	camera.look_at(target)
@@ -73,11 +76,26 @@ func run() -> void:
 	await shot("playa-detalle",Vector3(wave_x+.3,.75,wave_z-2.6),Vector3(wave_x-.6,.42,wave_z+1.2),50)
 	var beach_row=world.east_boats.get("east3")
 	if beach_row!=null:
+		var painted:=false
+		for m in beach_row.visual.find_children("*","MeshInstance3D",true,false):
+			for i in m.mesh.get_surface_count():
+				var paint=m.get_surface_override_material(i)
+				if paint is ShaderMaterial and paint.get_shader_parameter("wood")!=null:
+					painted=true
+		if not painted:
+			push_error("Beach boat missing painted hull with baked wood")
+			quit(1)
+			return
 		await shot("bote-playa",beach_row.position+Vector3(-5.6,2.7,5.4),beach_row.position+Vector3(0,.45,0),52)
 	var east4=world.east_boats.get("east4")
 	if east4!=null:
 		await shot("botes-costa",east4.position+Vector3(38,26,2),east4.position+Vector3(-6,0,0),58)
 	await shot("isla-norte",C.NORTH_ISLAND+Vector3(-140,60,150),C.NORTH_ISLAND+Vector3.UP*5,58)
+	for i in C.ISLANDS.size():
+		var edge: Vector3=C.ISLANDS[i]
+		while C.Landscape.height_at(edge,C.LANDSCAPE_OFFSET)>C.WATER_Y:
+			edge.x-=.5
+		await shot("resaca-"+["cayo","sal","norte"][i],edge+Vector3(-15,6,-13),edge+Vector3(1,.2,5),57)
 	var tool_p:=Vector3(807,4.2,696)
 	await shot("herramientas",tool_p+Vector3(1.15,.95,1.25),tool_p+Vector3(0,.32,0),40)
 	var fruit_t:=C.NORTH_ISLAND+Vector3(6,0,34)
@@ -88,6 +106,11 @@ func run() -> void:
 	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
 	await shot("campamento",C.SALT_ISLAND+Vector3(2,23,48),C.SALT_ISLAND+Vector3.UP*3,58)
 	var tents:=C.Military.tents()
+	for id in world.coast_loot:
+		if world.coast_loot[id].name=="Chaqueta camuflaje":
+			var p: Vector3=world.coast_loot[id].pos
+			await shot("uniforme-isla",p+Vector3(.7,1.25,1.1),p+Vector3.UP*.28,45)
+			break
 	if not tents.is_empty():
 		var tent: Dictionary=tents[0]
 		var yaw:=deg_to_rad(float(tent.yaw))

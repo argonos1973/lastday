@@ -2985,7 +2985,7 @@ func _create_inventory_slot(index: int, item) -> void:
 			thumb3d.custom_minimum_size = Vector2(48, 42)
 			thumb3d.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			thumbnail.add_child(thumb3d)
-			thumb3d.set_model(model_paths, model_scale, Vector3.ZERO, frame_zoom, only_mesh, mesh_tint, mesh_camo, mesh_pelt, proc_kind_name)
+			thumb3d.set_model(model_paths, model_scale, Vector3.ZERO, frame_zoom, only_mesh, mesh_tint, mesh_camo, mesh_pelt, str(item.item_name) if not mesh_pelt.is_empty() else proc_kind_name)
 		else:
 			var thumb_icon := HudIconScript.new()
 			thumb_icon.custom_minimum_size = Vector2(36, 30)
@@ -3095,6 +3095,12 @@ func _clothing_thumbnail_colors(item) -> Dictionary:
 			result["pelt"] = pelt_sp
 	if bool(item.get_meta("clothing_camo", false)):
 		result["camo"] = PlayerController.SURVIVAL_CLOTHING.get(iname, {}).get("camo", Color(0.20, 0.25, 0.15))
+		return result
+	if iname in MaterialFactory.KHAKI_UNIFORMS:
+		result["tint"] = MaterialFactory.KHAKI
+		return result
+	if PlayerController.SURVIVAL_CLOTHING.get(iname, {}).has("camo"):
+		result["camo"] = PlayerController.SURVIVAL_CLOTHING[iname]["camo"]
 		return result
 	# Field jackets keep their authored materials on the character too.
 	if MilitaryJacketsScript.VARIANTS.has(iname):

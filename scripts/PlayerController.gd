@@ -2931,8 +2931,9 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 		var cloth_node: MeshInstance3D = _survival_body_nodes.get(DEFAULT_CLOTHING[item_name])
 		var camo := clothing_has_camo(item_name, source_item)
 		if cloth_node != null and camo:
-			var material := _clothing_material_for(str(cloth_node.name), Color.WHITE)
+			var material := _clothing_material_for(str(cloth_node.name), Color.WHITE).duplicate() as StandardMaterial3D
 			material.albedo_texture = _make_camo_texture()
+			material.albedo_color = Color.WHITE
 			cloth_node.material_override = material
 		if source_item != null and not _initializing:
 			source_item.set_meta("clothing_camo", camo)
@@ -3566,16 +3567,20 @@ func _create_custom_desnudo_meshes(character_scale: float = 1.0) -> void:
 static func soldier_pants_material(item_name: String, loot_color: Color, species: String) -> Material:
 	var cfg: Dictionary = SURVIVAL_CLOTHING[item_name]
 	if item_name in GameConst.PELT_FUR_ITEMS and not species.is_empty():
-		return MaterialFactory.pelt_fur_material(species)
+		return MaterialFactory.pelt_fur_material(species, item_name)
 	if cfg.has("camo"):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = MaterialFactory.make_camo_texture(cfg["camo"])
 		MaterialFactory.cloth_detail(mat, "soldier")
 		return mat
 	var tint: Color = loot_color if loot_color.a > 0.0 else cfg.get("tint", Color(0.15, 0.18, 0.12))
+	if item_name in MaterialFactory.KHAKI_UNIFORMS:
+		tint = MaterialFactory.KHAKI
 	return MaterialFactory.make_clothing_material("soldier", tint, -0.5)
 
 func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = Color(0, 0, 0, 0)) -> void:
+	if item_name in MaterialFactory.KHAKI_UNIFORMS:
+		loot_color = MaterialFactory.KHAKI
 	if not SURVIVAL_CLOTHING.has(item_name):
 		return
 	if item_name in ["Chaqueta de otoño", "Chaqueta militar digital"]:
@@ -3601,7 +3606,12 @@ func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = 
 		mi.visible = worn
 		if worn and item_name in ["Gorra militar", "Gorro de otoño"]:
 			preload("res://scripts/HeadwearFit.gd").tuck_hair_under_skinned_cap(third_person_model, mi)
-		if MilitaryJackets.VARIANTS.has(item_name) or AutumnClothes.VARIANTS.has(item_name):
+		if worn and item_name == "Chaleco táctico" and clothing_has_camo(item_name):
+			var carrier_mat:=StandardMaterial3D.new()
+			carrier_mat.albedo_texture=_make_camo_texture()
+			MaterialFactory.cloth_detail(carrier_mat,"soldier")
+			mi.material_override=carrier_mat
+		elif MilitaryJackets.VARIANTS.has(item_name) or AutumnClothes.VARIANTS.has(item_name):
 			# Preserve the distinct cloth, cuff and metal surfaces authored in Blender.
 			mi.material_override = null
 		elif worn and mesh_name == "soldier_legs":
@@ -3609,7 +3619,7 @@ func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = 
 		elif worn and item_name in GameConst.PELT_FUR_ITEMS and not str(_equipped_pelt.get(item_name, _active_pelt_species)).is_empty():
 			# Una prenda de piel recogida del suelo llega con clothing_color (el
 			# tinte plano del drop): el pelaje de SU especie siempre manda.
-			mi.material_override = _pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)))
+			mi.material_override = MaterialFactory.pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)),item_name)
 		elif worn and loot_color.a > 0.0 and not cfg.has("camo"):
 			mi.material_override = _clothing_material_for(mesh_name, loot_color)
 		elif worn and cfg.has("camo"):
@@ -9382,7 +9392,7 @@ func _build_held_clothing(item_name: String, held_item = null) -> void:
 			MaterialFactory.apply_black_wolf_coat(held_node)
 	elif item_name in GameConst.PELT_FUR_ITEMS and item_name != "Tocado de piel animal":
 		var sp2 := str(ref_item.get_meta("pelt_species", "")) if ref_item is Object and ref_item.has_meta("pelt_species") else ""
-		var fm := _pelt_fur_material(sp2) if not sp2.is_empty() else null
+		var fm := MaterialFactory.pelt_fur_material(sp2,item_name) if not sp2.is_empty() else null
 		if fm != null:
 			var _hm: Array = []
 			_collect_mesh_instances(held_node, _hm)
@@ -9427,6 +9437,8 @@ func _build_third_person_backpack() -> void:
 	bp_node.position = center_offset
 	if equipped_backpack == "Mochila militar":
 		bp_node.position.y -= 0.07
+		if clothing_has_camo(equipped_backpack):
+			MilitaryJackets.apply_woodland_camo_recursive(bp_node)
 	bp_node.rotation_degrees = Vector3(0, 180, 0)
 	third_person_back_item_root.add_child(bp_node)
 

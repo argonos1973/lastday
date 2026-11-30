@@ -30,7 +30,9 @@ func settle_mooring() -> void:
 	for i in 46:
 		var depth: float = world.get_sea_depth_at(probe)
 		wet = wet or depth > 0.0
-		if probe.x >= min_x and depth >= .5 and world.get_sea_depth_at(probe - seaward*2.35) >= .5:
+		# Keep the stern above its .27 m hull clearance, not .5 m: the
+		# latter pushes every beach berth beyond the dry boarding radius.
+		if probe.x >= min_x and depth >= .5 and world.get_sea_depth_at(probe - seaward*2.35) >= .30:
 			# Only a boat still resting on its analytic berth follows the
 			# correction: a restored save, a network snapshot or a rower may
 			# already have placed it elsewhere.
@@ -52,9 +54,30 @@ func _ready() -> void:
 	if visual:
 		for m in visual.find_children("*","MeshInstance3D",true,false):
 			m.visibility_range_end = 145
+			if rowboat_visual:
+				for i in m.mesh.get_surface_count():
+					var base := m.get_active_material(i) as StandardMaterial3D
+					if base and base.resource_name.contains("Wooden_Rowboat"):
+						var paint := ShaderMaterial.new()
+						paint.shader=preload("res://shaders/beach_boat_paint.gdshader")
+						paint.set_shader_parameter("wood",base.albedo_texture)
+						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d")]
+						paint.set_shader_parameter("enamel",finishes[int(boat_id.trim_prefix("east"))-2])
+						m.set_surface_override_material(i,paint)
 
 func _visual_model() -> PackedScene:
 	return MODEL if rowboat_visual else load(Coast.DIR+"launch.glb")
+
+func _process(delta: float) -> void:
+	super(delta)
+	if visual:
+		# Cosmetic only: reservations, seat, exit tests and network transforms
+		# stay on the authoritative hull. Keep motion small around a rower.
+		var t:=Time.get_ticks_msec()*.001
+		var phase:=position.x*.23+position.z*.072+t*.91
+		var amplitude:=1.0 if occupant==0 else .3
+		visual.position.y=(sin(phase)*.052+sin(position.z*.19-t*.68)*.018)*amplitude
+		visual.rotation.z=cos(phase)*.025*amplitude
 
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 	settle_mooring()

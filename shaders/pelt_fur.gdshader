@@ -9,6 +9,7 @@ render_mode cull_disabled;
 // (~1 hide across the chest/back) instead of tiling 100 times per meter.
 uniform sampler2D fur_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec3 tint : source_color = vec3(1.0);
+uniform bool dyed = false;
 uniform float fur_scale = 1.15;
 
 varying vec3 lp;
@@ -61,7 +62,7 @@ void fragment() {
 	NORMAL = normalize(NORMAL + vec3(-hx * 2.4, -hy * 1.6, 0.0));
 
 	float dorsal = mix(0.93, 1.04, smoothstep(0.0, 0.38, abs(lp.x)));
-	ALBEDO = fur * tint * dorsal;
+	ALBEDO = (dyed ? vec3(.4 + 1.6*dot(fur,vec3(.299,.587,.114))) : fur) * tint * dorsal;
 	ROUGHNESS = clamp(0.92 - (h0 - 0.45) * 0.22, 0.76, 0.98);
 	SPECULAR = 0.18;
 	RIM = 0.24;

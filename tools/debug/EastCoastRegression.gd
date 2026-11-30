@@ -213,6 +213,7 @@ func run() -> void:
 	var depot_count:=0
 	var tool_count:=0
 	var dry_loot:=true
+	var camo_count:=0
 	for id in world.coast_loot:
 		var entry: Dictionary=world.coast_loot[id]
 		if str(id).begins_with("coast_beach_"):
@@ -223,6 +224,9 @@ func run() -> void:
 			tool_count+=1
 		else:
 			military_count+=1
+			if entry.type in ["clothing","backpack"] and entry.get("camo",false) \
+					and world.world_actions_by_id[id].get_meta("item_camo",false):
+				camo_count+=1
 		dry_loot=dry_loot and world.get_sea_depth_at(entry.pos)==0
 		var floor_hit:=world.east_ground_hit(entry.pos)
 		# Loot under an authored shed roof (Deposito) sits on the island
@@ -234,6 +238,12 @@ func run() -> void:
 		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
 	check(military_count==48 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
 		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
+	var garments:=0
+	for id in world.coast_loot:
+		if "_tent_" in str(id) and world.coast_loot[id].type in ["clothing","backpack"] \
+				and world.coast_loot[id].name!=GameConst.HEADLAMP_ITEM_NAME:
+			garments+=1
+	check(camo_count==garments and garments>0,"Camuflaje en toda la ropa de las tiendas y en sus acciones de recogida")
 	check(world.world_actions_by_id.has("litoral_07_sample") and world.world_actions_by_id.has("litoral_07_shells"),"Ambos objetos registrados")
 	var door = world.get_node("litoral_07_door")
 	for open in [false,true]:
@@ -262,7 +272,8 @@ func run() -> void:
 	for id in world.east_boats:
 		var rb = world.east_boats[id]
 		rb.settle_mooring()
-		if not rb.contains_hull_at(rb.mooring, rb.rotation.y):
+		var landing: Dictionary=rb.find_exit_position()
+		if not rb.contains_hull_at(rb.mooring, rb.rotation.y) or landing.is_empty() or not rb.can_board_from(landing.position):
 			boats_float=false
 	check(boats_float,"Los cinco botes de playa flotan en su amarre corregido")
 	# Client swell: the strip instancing lives behind the `not server` branch,
@@ -304,7 +315,15 @@ func run() -> void:
 		await physics_frame
 	var wash_ok:=true
 	var wash_chunks:=0
+	var islands_wet: Dictionary={}
 	for child in swell.get_children():
+		if str(child.name).begins_with("IslandWash_"):
+			var a: Array=child.mesh.surface_get_arrays(0)
+			for i in range(0,a[Mesh.ARRAY_VERTEX].size(),swell.WASH_COLUMNS.size()):
+				var dry: Vector3=a[Mesh.ARRAY_VERTEX][i]
+				var wet: Vector3=a[Mesh.ARRAY_VERTEX][i+swell.WASH_COLUMNS.size()-1]
+				if world.get_sea_depth_at(dry)==0 and world.get_sea_depth_at(wet)>.1:
+					islands_wet[str(child.name).get_slice("_",1)]=true
 		if not str(child.name).begins_with("ShoreWash"):
 			continue
 		wash_chunks+=1
@@ -321,6 +340,7 @@ func run() -> void:
 			if absf(wv[i].z-690.0)<18.0 and wc[i].a>.01:
 				wash_ok=false
 	swell.queue_free()
+	check(islands_wet.size()==C.ISLANDS.size(),"La espuma cruza de arena seca a mar en las tres islas")
 	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
 	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
 	# it turns that box into an invisible underwater wall for swimmers.

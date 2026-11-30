@@ -142,7 +142,11 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 			weapons=["food","jacket","pants","backpack","helmet","headlamp"]
 		for i in weapons.size():
 			var local:=Vector3(-2.8+(i%3)*2.5,0,-3.5+floorf(float(i)/3)*6.0)
-			_put(world,"coast_"+str(tent.id)+"_loot_%d"%i,templates[weapons[i]],
+			var template: Dictionary=templates[weapons[i]]
+			if weapons[i] in ["vest","helmet","backpack"]:
+				template=template.duplicate()
+				template.merge({"tint":Color(.18,.22,.13),"color":Color(.18,.22,.13),"camo":true},true)
+			_put(world,"coast_"+str(tent.id)+"_loot_%d"%i,template,
 				tent.pos+local.rotated(Vector3.UP,deg_to_rad(tent.yaw)))
 	# Depot shelves: alternating canned food and full water bottles.
 	for i in depot_pool.size():

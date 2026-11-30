@@ -100,6 +100,32 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if "--explore-coast" in OS.get_cmdline_user_args():
+		# Start inland after an actual local visit. Do not give the bot an
+		# island goal or a boat: use the normal POI picker for both legs.
+		var start:=Vector3(360,0,-440)
+		b.proxy.global_position=start
+		b["pos"]=start
+		mgr._mark_poi_visited(b,start)
+		var first:=mgr._ai_pick_poi(b,["wild"],[],false)
+		var shore: Vector3=first.get("pos",Vector3.ZERO)
+		check(shore.x>465 and shore.x<510,"Daylight exploration selects a mainland beach: "+str(shore))
+		var reached:=await route(mgr,b,shore,boat,260)
+		check(reached,"Walks from inland navigation to the actual beach")
+		if reached:
+			mgr._mark_poi_visited(b,shore)
+			var second:=mgr._ai_pick_poi(b,["wild"],[],false)
+			var island: Vector3=second.get("pos",Vector3.ZERO)
+			check(mgr.boat_travel.navigation.island_at(island)>0,"Next exploration selects an island: "+str(island))
+			mgr.boat_travel.travel(mgr,b,island,.05)
+			var id:=str(b.get("_boat_journey",{}).get("boat_id",""))
+			check(id in Coast.BEACH_BOATS,"Selects a free beach boat: "+id)
+			if id in Coast.BEACH_BOATS:
+				check(await route(mgr,b,island,world.east_boats[id]),"Rows selected boat and walks ashore at island goal")
+		print("BOT_COAST_EXPLORATION_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
 	var goal: Vector3=Coast.Military.tents()[0].pos+Vector3(0,.1,0)
 	mgr.boat_travel.travel(mgr,b,goal,.05)
 	# Distant plans do not lock boats. Checkpoint the committed approach,
@@ -276,8 +302,10 @@ func check_contention_and_death(mgr, b: Dictionary, boat) -> void:
 	b.proxy.global_position=human.global_position
 	b.proxy.set_meta("saved_inventory",[{"name":"Botella de agua","type":"water","quantity":1,"use_value":35.0}])
 	boat.request_action(1,"enter")
-	check(boat.occupant==1 and not boat.reserve_for_bot(901) and not mgr.boat_travel.can_visit(mgr,b,Coast.CAY),
-		"Bots do not take a boat occupied by a human")
+	var alternate=mgr.boat_travel._pick_boat(mgr,b)
+	check(boat.occupant==1 and not boat.reserve_for_bot(901) and is_instance_valid(alternate) \
+		and alternate!=boat and alternate.occupant==0,
+		"Bot skips the human's occupied boat and finds another dry berth")
 	boat._request_times.erase(1)
 	boat.request_action(1,"exit")
 	b.proxy.global_position=boat.find_exit_position().position

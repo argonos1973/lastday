@@ -42,24 +42,25 @@ func _ready() -> void:
 	var idx := 0
 	while z <= Z_MAX:
 		if beach_mask(z) > 0.5:
-			var mi := MeshInstance3D.new()
-			mi.mesh = _mesh
-			mi.material_override = swell
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.visibility_range_end = RANGE_END
-			mi.visibility_range_end_margin = 12.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			# Alternating offshore rows, stretched along the beach: together
-			# with the edge fade the patches read as one band of breaking chop.
 			var row := idx % 2
-			mi.scale = Vector3(1.5, 0.85, 2.3)
-			mi.rotation.y = 0.0 if row == 0 else PI
-			mi.position = Vector3(Coast.shore_x(z) + (4.6 if row == 0 else 8.4), Coast.WATER_Y + 0.01, z)
-			add_child(mi)
-			_strips.append({"mi": mi, "phase": fposmod(idx*4.7, KEYS), "prev_k": -1, "prev_h": -1})
+			_add_breaker(swell, Vector3(Coast.shore_x(z) + (4.6 if row == 0 else 8.4), Coast.WATER_Y + 0.01, z), PI*row, idx)
 		z += SPACING
 		idx += 1
-	_build_wash.call_deferred()
+	_build_wash.call_deferred(swell)
+
+func _add_breaker(mat: Material, pos: Vector3, yaw: float, idx: int) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = RANGE_END
+	mi.visibility_range_end_margin = 12.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.scale = Vector3(1.5, .85, 2.3)
+	mi.rotation.y = yaw
+	mi.position = pos
+	add_child(mi)
+	_strips.append({"mi":mi,"phase":fposmod(idx*4.7,KEYS),"prev_k":-1,"prev_h":-1})
 
 func _foam_texture():
 	var sea: Material = MaterialFactory.make_river_water_material()
@@ -74,7 +75,7 @@ func _bed_y(world, x: float, z: float) -> float:
 			return hit.position.y
 	return Coast.EastCoastDepth.ground_height(Vector3(x, 0, z))
 
-func _build_wash() -> void:
+func _build_wash(swell: Material) -> void:
 	# Bed colliders answer rays only after their first physics step.
 	for i in 3:
 		if not is_inside_tree():
@@ -88,52 +89,86 @@ func _build_wash() -> void:
 	mat.shader = load("res://shaders/shore_wash.gdshader")
 	mat.set_shader_parameter("foam_texture", _foam_texture())
 	mat.render_priority = 2
-	var cols := WASH_COLUMNS.size()
 	var z := Z_MIN
 	while z < Z_MAX:
-		var verts := PackedVector3Array()
-		var uvs := PackedVector2Array()
-		var colors := PackedColorArray()
-		var normals := PackedVector3Array()
-		var indices := PackedInt32Array()
-		var rows := 0
+		var points := PackedVector3Array()
+		var directions := PackedVector3Array()
 		var z0 := z
-		while rows <= WASH_CHUNK_ROWS and z <= Z_MAX:
-			var shore: float = Coast.shore_x(z)
-			var mask := beach_mask(z)
-			for c in cols:
-				var s: float = WASH_COLUMNS[c]
-				var x := shore + s
-				var bed := _bed_y(world, x, z)
-				# Anything standing well above the swash zone is a structure.
-				var m := mask if bed < Coast.WATER_Y + 0.9 else 0.0
-				verts.append(Vector3(x, maxf(bed + 0.035, Coast.WATER_Y + 0.02), z))
-				uvs.append(Vector2(s, z))
-				colors.append(Color(1, 1, 1, m))
-				normals.append(Vector3.UP)
-			if rows > 0:
-				var a := rows * cols
-				for c in cols - 1:
-					indices.append_array([a-cols+c, a-cols+c+1, a+c, a-cols+c+1, a+c+1, a+c])
-			rows += 1
-			if rows <= WASH_CHUNK_ROWS:
+		while points.size() <= WASH_CHUNK_ROWS and z <= Z_MAX:
+			points.append(Vector3(Coast.shore_x(z),0,z))
+			directions.append(Vector3.RIGHT)
+			if points.size() <= WASH_CHUNK_ROWS:
 				z += WASH_ROW_STEP
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = verts
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_TEX_UV] = uvs
-		arrays[Mesh.ARRAY_COLOR] = colors
-		arrays[Mesh.ARRAY_INDEX] = indices
-		var band := ArrayMesh.new()
-		band.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var mi := MeshInstance3D.new()
-		mi.name = "ShoreWash_%d" % int(z0)
-		mi.mesh = band
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 260.0
-		add_child(mi)
+		_wash_chunk(world,mat,"ShoreWash_%d"%int(z0),points,directions,false)
+	for id in Coast.ISLANDS.size():
+		var center: Vector3 = Coast.ISLANDS[id]
+		var points := PackedVector3Array()
+		var directions := PackedVector3Array()
+		var last_breaker := Vector3.INF
+		for i in 161:
+			var dir := Vector3.RIGHT.rotated(Vector3.UP,-TAU*(i%160)/160.0)
+			# Stop at the FIRST wet sample; a longer ray can reach the next island.
+			var hi := 4.0
+			while hi < 180 and Coast.Landscape.height_at(center+dir*hi,Coast.LANDSCAPE_OFFSET)>Coast.WATER_Y:
+				hi += 4.0
+			var lo := hi-4
+			for step in 8:
+				var mid := (hi+lo)*.5
+				if Coast.Landscape.height_at(center+dir*mid,Coast.LANDSCAPE_OFFSET)>Coast.WATER_Y:
+					lo=mid
+				else:
+					hi=mid
+			var p := center+dir*hi
+			points.append(p)
+			directions.append(dir)
+			if i < 158 and last_breaker.distance_squared_to(p)>14*14:
+				var crest := p+dir*6
+				crest.y=Coast.WATER_Y+.01
+				var tangent := p-points[maxi(0,points.size()-2)]
+				_add_breaker(swell,crest,atan2(tangent.x,tangent.z) if tangent.length_squared()>.01 else atan2(-dir.z,dir.x),i)
+				last_breaker=p
+			if i>0 and i%20==0:
+				_wash_chunk(world,mat,"IslandWash_%d_%d"%[id,i],points,directions,true)
+				points=PackedVector3Array([p])
+				directions=PackedVector3Array([dir])
+
+func _wash_chunk(world, mat: Material, label_: String, points: PackedVector3Array, directions: PackedVector3Array, island: bool) -> void:
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var cols := WASH_COLUMNS.size()
+	for r in points.size():
+		var mask := 1.0 if island else beach_mask(points[r].z)
+		for c in cols:
+			var s: float = WASH_COLUMNS[c]
+			var p := points[r]+directions[r]*s
+			var bed := Coast.Landscape.height_at(p,Coast.LANDSCAPE_OFFSET) if island else _bed_y(world,p.x,p.z)
+			p.y=maxf(bed+.035,Coast.WATER_Y+.02)
+			verts.append(p)
+			uvs.append(Vector2(s,p.z))
+			colors.append(Color(1,1,1,mask*(1.0-smoothstep(.65,.9,bed-Coast.WATER_Y))))
+			normals.append(Vector3.UP)
+			if r>0 and c<cols-1:
+				var a := r*cols+c
+				indices.append_array([a-cols,a-cols+1,a,a-cols+1,a+1,a])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=verts
+	arrays[Mesh.ARRAY_NORMAL]=normals
+	arrays[Mesh.ARRAY_TEX_UV]=uvs
+	arrays[Mesh.ARRAY_COLOR]=colors
+	arrays[Mesh.ARRAY_INDEX]=indices
+	var band:=ArrayMesh.new()
+	band.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var mi:=MeshInstance3D.new()
+	mi.name=label_
+	mi.mesh=band
+	mi.material_override=mat
+	mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end=260
+	add_child(mi)
 
 func _process(delta: float) -> void:
 	# Blend-shape values are per MeshInstance3D, so each patch gets its own
@@ -144,12 +179,10 @@ func _process(delta: float) -> void:
 	var dt := _acc
 	_acc = 0.0
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	var cam_z := cam.global_position.z if cam != null else 0.0
-	var near_shore := cam == null or cam.global_position.x > Coast.BOUNDS.position.x - RANGE_END - 40.0
 	for s in _strips:
 		s.phase = fposmod(s.phase + dt*RATE, KEYS)
 		var mi: MeshInstance3D = s.mi
-		if cam != null and (not near_shore or absf(mi.position.z - cam_z) > RANGE_END + 30.0):
+		if cam != null and mi.global_position.distance_squared_to(cam.global_position)>pow(RANGE_END+30.0,2):
 			continue
 		var k := int(s.phase)
 		var hi: int = (k+1) % KEYS

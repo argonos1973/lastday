@@ -39,13 +39,14 @@ func _pick_boat(manager, b: Dictionary):
 	for boat in _sea_boats(manager):
 		if not _available(boat, int(b.bot_id)):
 			continue
+		var d: float = b.proxy.global_position.distance_squared_to(boat.global_position)
+		if d>=best_dist:
+			continue
 		var exit: Dictionary = boat.find_exit_position()
 		if exit.is_empty() or Navigation.island_at(exit.position) != here:
 			continue
-		var d: float = b.proxy.global_position.distance_squared_to(boat.global_position)
-		if d < best_dist:
-			best_dist = d
-			best = boat
+		best_dist = d
+		best = boat
 	return best
 
 func _unsafe(manager, b: Dictionary) -> bool:
@@ -377,12 +378,16 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 				trip["stage"]="ashore"
 				trip["ashore_seconds"]=0.0
 				b["explore_target"]=trip.destination
+		else:
+			# Braking can carry the hull just outside the dry landing radius.
+			trip["path_index"]=path.size()-1
 		return true
 	var target: Vector3=path[index]
 	var direction: Vector3=target-boat.global_position
 	direction.y=0
 	var distance:=direction.length()
-	if distance<(.7 if index==path.size()-1 else 1.6):
+	var final_dock := index==path.size()-1 and (bool(trip.returning) or str(trip.mode)!="fish")
+	if distance<(.7 if index==path.size()-1 else 1.6) and (not final_dock or not boat.find_exit_position().is_empty()):
 		trip["path_index"]=index+1
 		return true
 	var yaw:=atan2(direction.x,direction.z)

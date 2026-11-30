@@ -24,7 +24,7 @@ func run() -> void:
 		var boat = world.east_boats[id]
 		var start: Vector3 = boat.position
 		var ok: bool = boat.contains_hull(start)
-		print("BOAT ", id, " pos=", start, " contains_hull=", ok)
+		print("BOAT ", id, " pos=", start, " contains_hull=", ok," dry_exit=",boat.find_exit_position()," shore_x=",C.shore_x(start.z))
 		# Sample the 5 hull points' depths at spawn.
 		var yaw: float = boat.rotation.y
 		var heading := Vector3(sin(yaw), 0, cos(yaw))

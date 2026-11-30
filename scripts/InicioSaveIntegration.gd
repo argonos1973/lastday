@@ -323,13 +323,13 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 			elif nl == "soldier_torso":
 				m.visible = show_soldier_torso
 				if m.visible:
-					var _pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, ""))) if is_pelt_torso else null
+					var _pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")),torso_item) if is_pelt_torso else null
 					if _pf != null:
 						m.material_override = _pf
 					elif torso_item.find("camuflaje") >= 0 or torso_item == "Chaqueta militar":
 						_mat_camo(m, Color(0.32, 0.28, 0.16) if torso_item.find("desert") >= 0 else Color(0.18, 0.22, 0.13))
 					else:
-						_mat(m, _MILITARY_TINTS.get(torso_item, Color(0.2, 0.25, 0.12)))
+						_mat(m, MaterialFactory.KHAKI)
 			else:
 				m.visible = false
 		elif nl == "cube":
@@ -351,7 +351,7 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 		var pj := MilitaryJacketsScript.attach(model, "Chaqueta de campaña verde")
 		if pj != null:
 			pj.visible = true
-			var pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")))
+			var pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")),torso_item)
 			if pf != null:
 				pj.material_override = pf
 	for autumn_item in [torso_item, legs_item, feet_item, head_item]:
@@ -494,11 +494,6 @@ static func _add_preview_backpack(model: Node3D, backpack_name: String) -> void:
 	# el offset equivalente va sobre el mismo punto de anclaje.
 	bp.position = center_offset + Vector3(0.0, 2.6 - (0.07 if is_military else 0.0), -0.15)
 	_bind_preview_bone(model, bp, ["mixamorig:Spine2", "mixamorig:Spine1", "mixamorig:Spine", "mixamorig_Spine2", "mixamorig_Spine1", "mixamorig_Spine", "Spine2", "Spine1", "Spine"])
-
-const _MILITARY_TINTS := {
-	"Chaqueta militar azul": Color(0.02, 0.04, 0.08),
-	"Chaqueta militar negra II": Color(0.02, 0.02, 0.03),
-}
 
 static func _is_accessory_mesh(mi: MeshInstance3D) -> bool:
 	var p := mi.get_parent()
