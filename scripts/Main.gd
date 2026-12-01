@@ -6279,6 +6279,16 @@ func _on_player_died() -> void:
 		SaveSystemScript.delete_save()
 		if sgm != null and sgm.has_method("delete_save"):
 			sgm.delete_save()
+	# Cloud gaming: death ends the session. The marker file lands in the
+	# session's mounted home; the orchestrator reaps the container and frees
+	# the slot within seconds.
+	if GraphicsSettings.cloud_mode():
+		var home := OS.get_environment("HOME")
+		if not home.is_empty():
+			var marker := FileAccess.open(home + "/.cloud-player-died", FileAccess.WRITE)
+			if marker != null:
+				marker.store_string(str(Time.get_unix_time_from_system()))
+				marker.close()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().change_scene_to_file("res://scenes/Inicio.tscn")
 

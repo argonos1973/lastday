@@ -394,6 +394,11 @@ async def reaper(app):
         await asyncio.sleep(20)
         sync_states()
         for sess in list(SESSIONS.values()):
+            # Player death in the game drops a marker in the session home:
+            # the run is over, destroy the session so the slot frees at once.
+            if sess["state"] in ("starting", "running") and (STATE / "homes" / sess["id"] / ".cloud-player-died").exists():
+                destroy_session(sess, remove_home=True)
+                continue
             if sess["state"] in ("starting", "running") and now() - sess["last_activity"] > IDLE_SECONDS:
                 destroy_session(sess, remove_home=True)
             elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
