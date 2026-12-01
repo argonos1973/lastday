@@ -27,4 +27,4 @@ LOG=/tmp/lastday.log
       rm -f "$LOG.tmp"
     fi
   done ) &
-exec ./LastDay.x86_64 -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=100000 --cloud-tree-lod-exit=100000 >>"$LOG" 2>&1
+exec ./LastDay.x86_64 -- --cloud-mode --cloud-render-scale=0.85 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
