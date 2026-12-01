@@ -320,11 +320,27 @@ def upstream_headers(request, sess):
     headers["X-Forwarded-Proto"] = request.scheme
     return headers
 
+async def _ws_upstream_connect(request, sess, target):
+    # Selkies listens only after Xvfb/PipeWire/the app are up inside the
+    # container. A fresh session that is still booting would otherwise fail
+    # the player's first stream connection with connection refused.
+    attempts = 45 if sess["state"] == "starting" else 1
+    err = None
+    for _ in range(attempts):
+        try:
+            return await request.app["http"].ws_connect(target, headers=upstream_headers(request, sess), max_msg_size=8 * 1024 * 1024)
+        except Exception as exc:
+            err = exc
+            if sess["state"] in ("ended", "error", "exited", "missing"):
+                raise
+            await asyncio.sleep(1)
+    raise err
+
 async def proxy_ws(request, sess, target):
+    upstream = await _ws_upstream_connect(request, sess, target)
     outgoing = web.WebSocketResponse(protocols=(), max_msg_size=8 * 1024 * 1024)
     await outgoing.prepare(request)
-    timeout = ClientSession.timeout if False else None
-    async with request.app["http"].ws_connect(target, headers=upstream_headers(request, sess), max_msg_size=8 * 1024 * 1024) as upstream:
+    try:
         async def client_to_upstream():
             async for msg in outgoing:
                 sess["last_activity"] = now()
@@ -340,6 +356,9 @@ async def proxy_ws(request, sess, target):
         for task in pending: task.cancel()
         for task in done:
             if task.exception(): raise task.exception()
+    finally:
+        if not upstream.closed:
+            await upstream.close()
     return outgoing
 
 async def proxy_session(request):
@@ -353,15 +372,22 @@ async def proxy_session(request):
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await proxy_ws(request, sess, target)
     body = await request.read() if request.can_read_body else None
-    try:
-        async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
-            data = inject_control_hint(up.headers, await up.read())
-            headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
-            return web.Response(status=up.status, headers=headers, body=data)
-    except asyncio.TimeoutError:
-        return json_response({"error": "stream backend timeout"}, 504)
-    except Exception as exc:
-        return json_response({"error": "stream backend unavailable", "detail": str(exc)}, 502)
+    # Same boot race as the websocket path: retry while the session container
+    # is still starting instead of failing the first page load.
+    attempts = 45 if sess["state"] == "starting" else 1
+    for attempt in range(attempts):
+        try:
+            async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
+                data = inject_control_hint(up.headers, await up.read())
+                headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
+                return web.Response(status=up.status, headers=headers, body=data)
+        except asyncio.TimeoutError:
+            return json_response({"error": "stream backend timeout"}, 504)
+        except Exception as exc:
+            if sess["state"] in ("ended", "error", "exited", "missing") or attempt + 1 >= attempts:
+                return json_response({"error": "stream backend unavailable", "detail": str(exc)}, 502)
+            await asyncio.sleep(1)
+    return json_response({"error": "stream backend unavailable", "detail": "session never came up"}, 502)
 
 async def reaper(app):
     while True:
