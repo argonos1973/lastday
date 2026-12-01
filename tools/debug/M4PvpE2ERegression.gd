@@ -132,6 +132,16 @@ func _run() -> void:
 	await create_timer(0.8).timeout
 	var hp3: float = victim_proxy.get_meta("proxy_health", 100.0)
 	check(hp3 <= 100.0 - 55.0, "M4 headshot applies head damage (hp=%.2f)" % hp3)
+	# All pellets from one shell traverse the real damage RPC independently.
+	victim_proxy.set_meta("proxy_health",100.0)
+	for pellet in PlayerController.Shotgun.PELLETS:
+		shooter._apply_rifle_damage(body,puppet.global_position+Vector3.UP,10.0,Vector3.UP,false,true)
+	await create_timer(.8).timeout
+	var expected:=100.0-PlayerController.Shotgun.DAMAGE*PlayerController.Shotgun.PELLETS*exp(-.25)
+	check(absf(float(victim_proxy.get_meta("proxy_health"))-expected)<.01,
+		"Los ocho perdigones llegan por ENet con el dano de escopeta")
+	check(absf(float(victim_proxy.get_meta("saved_health"))-expected)<.01,
+		"El dano de escopeta persiste para la reconexion")
 	# --- 4) Self-hit is rejected ---
 	var self_puppet := TestPlayer.new()
 	self_puppet.is_puppet = true

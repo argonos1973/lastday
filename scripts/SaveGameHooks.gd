@@ -36,9 +36,7 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 		if server_save.is_empty():
 			return
 		apply_saved_world_data(main, server_save.get("world", {}))
-		if is_instance_valid(main.get("lake_rowboat")):
-			var boat_data: Dictionary = server_save.get("world", {}).get("rowboat", {})
-			main.lake_rowboat.restore_state(boat_data, null)
+		restore_boats(main, server_save.get("world", {}))
 		# Host (non-dedicated): restore own player saved under its client_id
 		if not main.net.is_dedicated_server and player != null and is_instance_valid(player):
 			var pdata: Dictionary = server_save.get("players", {}).get(str(main.net.client_id), {})
@@ -61,10 +59,9 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 		return
 	apply_saved_player_data(player, save_data.get("player", {}))
 	apply_saved_world_data(main, save_data.get("world", {}))
-	if is_instance_valid(main.get("lake_rowboat")):
-		var boat_data: Dictionary = save_data.get("world", {}).get("rowboat", {})
-		var aboard: bool = save_data.get("player", {}).get("rowboat_aboard", false)
-		main.lake_rowboat.restore_state(boat_data, player if aboard else null)
+	var pdata: Dictionary = save_data.get("player", {})
+	restore_boats(main, save_data.get("world", {}), player,
+		str(pdata.get("boat_id", "lake")) if pdata.get("rowboat_aboard", false) else "")
 	# Merge duplicate stacks (e.g. torches that were in separate slots)
 	if player != null and is_instance_valid(player) and player.inventory != null:
 		player.inventory.merge_stacks()
@@ -107,12 +104,12 @@ static func preload_saved_world_state(main: Node) -> void:
 		# Only keep fell_tree_* IDs that were legitimately cut
 		if str(action_id).begins_with("fell_tree_") and not legit_cut.has(action_id):
 			continue
-		if not main._depleted_action_ids.has(action_id):
+		if not main.is_action_depleted(action_id):
 			main._depleted_action_ids.append(action_id)
 	# Pre-load picked-up loot IDs so world generation can skip already-collected loot
 	var picked_up: Array = world_data.get("picked_up_loot_ids", [])
 	for loot_id in picked_up:
-		if not main._depleted_action_ids.has(loot_id):
+		if not main.is_action_depleted(loot_id):
 			main._depleted_action_ids.append(loot_id)
 	# Pre-load fruit tree cooldowns so they persist across sessions
 	var fruit_cooldowns: Dictionary = world_data.get("fruit_tree_cooldowns", {})
@@ -130,7 +127,9 @@ static func collect_player_data(player: Node) -> Dictionary:
 	data["pos"] = [player.global_position.x, player.global_position.y, player.global_position.z]
 	data["rot"] = player.rotation.y
 	data["rowboat_aboard"] = is_instance_valid(player.get("rowing_boat"))
-	data["rifle_ammo"] = {"initialized": player._rifle_ammo_initialized, "magazine": player._rifle_magazine, "reserve": player._rifle_reserve_ammo, "m4_initialized": player._m4_ammo_initialized, "m4_magazine": player._m4_magazine, "m4_reserve": player._m4_reserve_ammo}
+	if data["rowboat_aboard"]:
+		data["boat_id"] = player.rowing_boat.boat_id
+	data["rifle_ammo"] = player.rifle_ammo_state()
 	var anim := "idle"
 	if player.has_method("_get_current_anim"):
 		anim = player._get_current_anim()
@@ -210,10 +209,32 @@ static func collect_player_data(player: Node) -> Dictionary:
 			data["hair_style"] = str(gsess.get_meta("hair_style"))
 	return data
 
+static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
+	if is_instance_valid(main.get("lake_rowboat")):
+		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
+	var saved_boats: Dictionary = world.get("east_boats", {})
+	var live_boats = main.get("east_boats")
+	if live_boats is Dictionary:
+		for id in live_boats:
+			var boat = live_boats[id]
+			if is_instance_valid(boat):
+				var state: Dictionary = world.get("east_rowboat", {}) if id == "east" else saved_boats.get(id, {})
+				boat.restore_state(state, actor if aboard == id else null)
+
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
+	var boat_states := {}
+	var live_boats = main.get("east_boats")
+	if live_boats is Dictionary:
+		for id in live_boats:
+			var boat = live_boats[id]
+			if is_instance_valid(boat):
+				boat_states[id] = boat.save_state()
+				if id == "east":
+					data["east_rowboat"] = boat_states[id]
+	data["east_boats"] = boat_states
 	# Depleted action IDs (trees chopped, mushrooms eaten, etc.)
 	data["depleted_action_ids"] = main.get("_depleted_action_ids").duplicate()
 	# Dropped items in the world
@@ -327,7 +348,7 @@ static func collect_world_data(main: Node) -> Dictionary:
 		if entry is Array:
 			for tree_entry in entry:
 				var aid := "fell_tree_%d" % tree_entry.id
-				if main.get("_depleted_action_ids").has(aid):
+				if main.is_action_depleted(aid):
 					cut_tree_positions.append([tree_entry.pos.x, tree_entry.pos.y, tree_entry.pos.z])
 	data["cut_tree_positions"] = cut_tree_positions
 	# Dead wildlife — persist corpses so they don't respawn alive
@@ -503,6 +524,7 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 				player._stored_back_items[slot] = null
 	# Restore only an explicitly saved held item, including empty hands.
 	var ammo: Dictionary = data.get("rifle_ammo", {})
+	player.restore_shotgun_ammo(ammo)
 	player._rifle_ammo_initialized = bool(ammo.get("initialized", false))
 	player._rifle_magazine = clampi(int(ammo.get("magazine", 0)), 0, player.RIFLE_MAG_SIZE)
 	player._rifle_reserve_ammo = maxi(0, int(ammo.get("reserve", 0)))
@@ -541,7 +563,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 				main._hide_action_visual(action)
 			action.mark_depleted()
 			main.world_actions_by_id.erase(action_id)
-		if not main._depleted_action_ids.has(action_id):
+		if not main.is_action_depleted(action_id):
 			main._depleted_action_ids.append(action_id)
 	# Fallback: use saved cut tree positions to hide any trees that weren't caught by ID matching
 	var cut_positions = data.get("cut_tree_positions", [])
@@ -563,7 +585,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 				main._apply_ground_craft_state(drop_id, int(drop.get("qty", 1)), float(drop.get("durability", 100.0)))
 			continue
 		# Skip if this item was already picked up (depleted)
-		if main._depleted_action_ids.has(drop_id):
+		if main.is_action_depleted(drop_id):
 			continue
 		var dpos_raw = drop.get("pos", [0.0, 0.06, 0.0])
 		var dpos: Vector3
@@ -620,7 +642,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	var saved_crops = data.get("planted_crops", [])
 	for c in saved_crops:
 		var c_id := str(c.get("id", ""))
-		if c_id.is_empty() or main._depleted_action_ids.has(c_id):
+		if c_id.is_empty() or main.is_action_depleted(c_id):
 			continue
 		var cpos_raw = c.get("pos", [0.0, 0.0, 0.0])
 		var cpos: Vector3

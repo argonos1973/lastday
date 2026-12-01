@@ -9,6 +9,7 @@ static func reserves_terrain(pos: Vector3, radius: float = 0.0) -> bool:
  return pos.z+radius>440 and pos.z-radius<840 and pos.x+radius>-46 and pos.x-radius<138
 
 static func near_building(pos: Vector3, margin: float) -> bool:
+ if preload("res://scripts/EastCoast.gd").station_contains(pos,margin):return true
  if preload("res://scripts/CityClockTower.gd").contains(pos,margin):return true
  for definition in BLOCK.BUILDINGS:
   var offset: Vector3 = pos-CENTER-definition.position
@@ -17,6 +18,7 @@ static func near_building(pos: Vector3, margin: float) -> bool:
  return false
 
 static func inside_building(pos: Vector3) -> bool:
+ if preload("res://scripts/EastCoast.gd").station_shelters(pos):return true
  if preload("res://scripts/CityClockTower.gd").contains(pos):return true
  for definition in BLOCK.BUILDINGS:
   var offset: Vector3=pos-CENTER-definition.position

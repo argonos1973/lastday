@@ -255,6 +255,16 @@ class TestWorld extends "res://scripts/Main.gd":
 		return 0.4
 	func get_river_depth_at(pos: Vector3) -> float:
 		return water_depth if water_rect.has_point(Vector2(pos.x, pos.z)) else 0.0
+	func get_sea_depth_at(_pos: Vector3) -> float:
+		# This synthetic world only contains water_rect. Its dry fire fixture
+		# at (600,600) must not inherit the production ocean's depth.
+		return 0.0
+	func resolve_spawn_point(candidate: Vector3) -> Vector3:
+		# This flat fixture has no summit; SpawnVarietyRegression covers the
+		# physical mountain rather than accepting an analytic height in air.
+		if candidate.x < -210.0 and candidate.z < -210.0:
+			return Vector3.INF
+		return super(candidate)
 	func _is_on_road(pos: Vector3) -> bool:
 		return road_rect.has_point(Vector2(pos.x, pos.z))
 	func _is_player_in_house(pos: Vector3) -> bool:
@@ -977,8 +987,8 @@ func run() -> void:
 	mgr._move_bot_towards(carlos, ford_goal, 6.2, 0.1, "run")
 	var ford_step := ford_start.distance_to(carlos_proxy.global_position)
 	check(ford_step > 0.05 and ford_step <= player.walk_speed * 0.48 * 0.1 + 0.001
-		and carlos["anim"] == "walk" and not carlos_proxy.get_meta("sprinting"),
-		"A sprint entering one metre of water immediately slows to human wading pace")
+		and carlos["anim"] == "swim" and not carlos_proxy.get_meta("sprinting"),
+		"A sprint entering waist-deep water immediately slows to swim pace")
 	var wader := TestPlayer.new()
 	wader.is_puppet = true
 	world.add_child(wader)

@@ -67,6 +67,10 @@ class TestWorld extends "res://scripts/Main.gd":
 		return 0.4
 	func get_river_depth_at(pos: Vector3) -> float:
 		return water_depth if water_rect.has_point(Vector2(pos.x, pos.z)) else 0.0
+	func get_sea_depth_at(_pos: Vector3) -> float:
+		# The synthetic lifecycle world contains only water_rect, including
+		# test actors placed east of x=900. It does not generate a coastline.
+		return 0.0
 	func _is_on_road(pos: Vector3) -> bool:
 		return road_rect.has_point(Vector2(pos.x, pos.z))
 	func _is_player_in_house(_pos: Vector3) -> bool:

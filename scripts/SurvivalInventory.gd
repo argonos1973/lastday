@@ -197,6 +197,7 @@ func refresh() -> void:
 		return
 	var ground := nearby()
 	var state := str(player.inventory.to_array()) + str(player._equipped_slots) + str(player.get_held_item()) + str(player.equipped_backpack) + str(player._rifle_magazine) + ":" + str(player._rifle_reserve_ammo) + ":" + str(player._m4_magazine) + ":" + str(player._m4_reserve_ammo)
+	state+=":"+str(player._shotgun_magazine)+":"+str(player._shotgun_reserve)
 	for slot in range(2):
 		state += str(player.get_back_item_data(slot))
 	for action in ground:
@@ -299,6 +300,8 @@ func item_text(item, qty_override: int = -1, show_held_tag: bool = true) -> Stri
 	if item.item_type == "weapon_rifle" and player.has_method("get_rifle_info"):
 		var ri: Dictionary = player.get_rifle_info(str(item.item_name))
 		extra_ammo = "\nCargador: %d/%d · Cargadores: %d (%d balas) [R]" % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), int(ri.get("magazines_left", 0)), int(ri.get("reserve", 0))]
+		if item.item_name==preload("res://scripts/Shotgun.gd").NAME:
+			extra_ammo="\nCartuchos: %d/%d · Reserva: %d [R]"%[int(ri.magazine),int(ri.mag_size),int(ri.reserve)]
 	elif item.item_name == "Chaleco táctico" and player.has_method("get_rifle_info"):
 		var ri2: Dictionary = player.get_rifle_info()
 		extra_ammo = "\n%d cargadores de fusil (%d balas)" % [int(ri2.get("magazines_left", 0)), int(ri2.get("reserve", 0))]
@@ -365,7 +368,7 @@ func make_card(title: String, payload: Dictionary, destination: String):
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if item != null else HORIZONTAL_ALIGNMENT_LEFT
 	if item != null and item.item_type == "weapon_rifle" and player.has_method("get_rifle_info"):
 		var ri_card: Dictionary = player.get_rifle_info(str(item.item_name))
-		label.text += "\n%d/%d · %d carg." % [int(ri_card.get("magazine", 0)), int(ri_card.get("mag_size", 5)), int(ri_card.get("magazines_left", 0))]
+		label.text += ("\n%d/%d · %d cart." if item.item_name==preload("res://scripts/Shotgun.gd").NAME else "\n%d/%d · %d carg.") % [int(ri_card.get("magazine", 0)), int(ri_card.get("mag_size", 5)), int(ri_card.get("magazines_left", 0))]
 	elif item != null and item.item_name == "Chaleco táctico" and player.has_method("get_rifle_info"):
 		var ri_vest: Dictionary = player.get_rifle_info()
 		label.text += "\n%d cargadores (%d)" % [int(ri_vest.get("magazines_left", 0)), int(ri_vest.get("reserve", 0))]
@@ -773,8 +776,8 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 				add_action("Colgar en la espalda", func():
 					player._select_held_item(player.inventory.items.find(item))
 					player.store_held_on_back())
-			if item.item_type == "ammo":
-				add_action("Cargar en el fusil", func():
+			if item.item_type in ["ammo","ammo_shell"]:
+				add_action("Guardar cartuchos" if item.item_type=="ammo_shell" else "Cargar en el fusil", func():
 					player._use_inventory_index(player.inventory.items.find(item)))
 			if (item.item_type in ["weapon", "tool_axe"] or str(item.item_name) in ["Cuchillo", "Cuchillo de piedra", "Cuchillo de hueso", "Hacha", "Hacha de piedra", "Lanza", "Lanza de hueso", "Palo afilado"]) and float(item.durability) < float(item.max_durability) and player.inventory.has_item_name("Piedra", 1):
 				add_action("Afilar con piedra (+40% durabilidad)", func():

@@ -35,6 +35,7 @@ const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
 
 const MAP_EXTENT := 500.0 # Legacy generation area: preserve existing density and spawn positions.
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
+const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
 const SurvivorBotManagerScript = preload("res://scripts/SurvivorBotManager.gd")
 
@@ -93,6 +94,21 @@ var _collected_animal_tombstones: Dictionary = {}  # aid -> msec; skip re-creati
 var _puppet_absent_since: Dictionary = {}  # aid -> msec first missing from net.animals
 var world_actions_by_id := {}
 var _depleted_action_ids: Array = []
+# Membership lookups for _depleted_action_ids. The array can reach thousands
+# of ids in an old world and per-tick scans tested it with Array.has — an
+# O(n) string scan per candidate. This dictionary rebuilds lazily whenever
+# the array size changes (depletion only appends, or the array is replaced
+# wholesale on load before any query runs).
+var _depleted_id_set: Dictionary = {}
+var _depleted_id_set_size := -1
+
+func is_action_depleted(action_id: String) -> bool:
+	if _depleted_id_set_size != _depleted_action_ids.size():
+		_depleted_id_set.clear()
+		for aid_ in _depleted_action_ids:
+			_depleted_id_set[str(aid_)] = true
+		_depleted_id_set_size = _depleted_action_ids.size()
+	return _depleted_id_set.has(action_id)
 # Setas consumidas pendientes de rebrote: id -> {"pos": Vector3, "until": unix}.
 # El reloj del juego es tiempo real — una seta recogida rebrota al dia siguiente.
 const MUSHROOM_REGROW_SECONDS := 86400.0
@@ -1072,7 +1088,7 @@ func _cleanup_tent_rifle() -> void:
 	# Strip leftover world pickups whose fixed ID is already marked collected.
 	# Each tent keeps its own rifle until that specific pickup is taken.
 	for rifle_id in ["tent_loot_rifle", "remote_tent_loot_rifle", "city_tent_loot_rifle"]:
-		if not _depleted_action_ids.has(rifle_id):
+		if not is_action_depleted(rifle_id):
 			continue
 		if world_actions_by_id.has(rifle_id):
 			var action = world_actions_by_id[rifle_id]
@@ -1509,6 +1525,33 @@ func _process(delta: float) -> void:
 					for k in bseg.keys():
 						print("[PERF]   bot.%s: %d ms/s" % [k, int(bseg[k] / perf_seconds / 1000.0)])
 					bseg.clear()
+			# Census: which scripted nodes keep _process/_physics_process alive
+			# on the dedicated server. proc grew with world age, so bucket the
+			# callbacks once per dump instead of guessing the class.
+			var proc_classes: Dictionary = {}
+			var phys_classes: Dictionary = {}
+			var stack: Array = [self]
+			while not stack.is_empty():
+				var n: Node = stack.pop_back()
+				if n.is_processing() and n.get_script() != null:
+					var key := str(n.get_script().resource_path).get_file()
+					proc_classes[key] = int(proc_classes.get(key, 0)) + 1
+				if n.is_physics_processing() and n.get_script() != null:
+					var key := str(n.get_script().resource_path).get_file()
+					phys_classes[key] = int(phys_classes.get(key, 0)) + 1
+				stack.append_array(n.get_children())
+			var top := proc_classes.keys()
+			top.sort_custom(func(a, b): return proc_classes[a] > proc_classes[b])
+			var parts: PackedStringArray = []
+			for k in top.slice(0, 12):
+				parts.append("%s=%d" % [k, proc_classes[k]])
+			print("[PERF]   proc_nodes: %s" % ", ".join(parts))
+			var top2 := phys_classes.keys()
+			top2.sort_custom(func(a, b): return phys_classes[a] > phys_classes[b])
+			var parts2: PackedStringArray = []
+			for k in top2.slice(0, 12):
+				parts2.append("%s=%d" % [k, phys_classes[k]])
+			print("[PERF]   phys_nodes: %s" % ", ".join(parts2))
 		return
 	# Single player: respawn wildlife periodically (no net)
 	if net == null or not net.is_connected:
@@ -1842,7 +1885,11 @@ func _tick_drink_hold(delta: float) -> void:
 		_drink_hold_timer -= 1.0
 		_drink_hold_sips += 1
 		var _stats = _drink_hold_actor.stats
-		if _stats.thirst >= _stats.max_stat - 2.0:
+		if _drink_hold_source.action_type=="drink_seawater":
+			_stats.get_sick(20.0)
+			_stats.thirst=maxf(0,_stats.thirst-5.0)
+			_drink_hold_actor.notice.emit("El agua salada te ha enfermado y te deshidrata.")
+		elif _stats.thirst >= _stats.max_stat - 2.0:
 			_stats.overdrink_count += 1
 			if _stats.overdrink_count >= 3 and _stats.has_method("get_sick"):
 				_stats.get_sick(40.0)
@@ -2541,7 +2588,7 @@ func _load_server_world_state() -> void:
 	var seen_drop_ids := {}
 	for i in range(_dropped_items.size() - 1, -1, -1):
 		var did: String = str(_dropped_items[i].get("id", ""))
-		if seen_drop_ids.has(did) or _depleted_action_ids.has(did):
+		if seen_drop_ids.has(did) or is_action_depleted(did):
 			_dropped_items.remove_at(i)
 		else:
 			seen_drop_ids[did] = true
@@ -2551,6 +2598,8 @@ func _load_server_world_state() -> void:
 	_built_shelters = (world_data.get("built_shelters", []) as Array).duplicate(true)
 	for door_name in world_data.get("open_doors", []):
 		_server_door_states[str(door_name)] = true
+	_pending_open_doors = world_data.get("open_doors", []).duplicate()
+	_apply_pending_doors()
 	# Campfire burn-down continues across restarts; timers store remaining ms.
 	var saved_cf_timers: Dictionary = world_data.get("campfire_fire_timers", {})
 	var now_ms := Time.get_ticks_msec()
@@ -2563,8 +2612,7 @@ func _load_server_world_state() -> void:
 	# and _restore_tamed_wolf rebinds it to the owner's new peer id on join.
 	_pending_tamed_wildlife.append_array(world_data.get("tamed_wildlife", []))
 	_apply_pending_tamed_wildlife()
-	if is_instance_valid(lake_rowboat):
-		lake_rowboat.restore_state(world_data.get("rowboat", {}), null)
+	SaveGameHooks.restore_boats(self, world_data)
 
 func _collect_server_players() -> Dictionary:
 	var out := {}
@@ -3085,7 +3133,14 @@ var _spawn_zones: Array = [
 	Vector3(85.0, 0.4, -180.0),
 	Vector3(-85.0, 0.4, 180.0),
 	Vector3(60.0, 0.4, 200.0),
-	Vector3(-60.0, 0.4, -200.0)
+	Vector3(-60.0, 0.4, -200.0),
+	# Outdoor city streets, dry mainland beaches, and the summit's open yard.
+	Vector3(9,0,652),Vector3(9,0,721),Vector3(9,0,814),Vector3(9,0,862),
+	# Beach spawns follow the irregular waterline: x sits on the same berm
+	# point of the shifted profile (u≈495), never in the wet foreshore.
+	Vector3(495+Coast.shore_shift(412),0,412),Vector3(495+Coast.shore_shift(562),0,562),
+	Vector3(495+Coast.shore_shift(782),0,782),Vector3(495+Coast.shore_shift(852),0,852),
+	Vector3(-375,56,-360),Vector3(-385,56,-385),Vector3(-360,56,-375)
 ]
 
 func _distance_to_nearest_live_wolf(pos: Vector3) -> float:
@@ -3108,27 +3163,54 @@ func _get_random_spawn_pos() -> Vector3:
 		var zone: Vector3 = _spawn_zones[spawn_rng.randi() % _spawn_zones.size()]
 		var offset_x: float = spawn_rng.randf_range(-3.0, 3.0)
 		var offset_z: float = spawn_rng.randf_range(-3.0, 3.0)
-		var base_pos := Vector3(zone.x + offset_x, 0.0, zone.z + offset_z)
-		if _is_near_river(base_pos, 30.0):
+		var base_pos := resolve_spawn_point(Vector3(zone.x + offset_x, zone.y, zone.z + offset_z))
+		if base_pos==Vector3.INF:
 			continue
 		# Los lobos detectan al jugador a <60 m; exige el doble para que el
 		# personaje no aparezca dentro del radio de agresión de ninguno.
 		var wolf_dist := _distance_to_nearest_live_wolf(base_pos)
 		if wolf_dist >= 120.0:
-			var h := _get_ground_height(base_pos)
-			return Vector3(base_pos.x, h + 0.4, base_pos.z)
+			return base_pos
 		if wolf_dist > best_wolf_dist:
 			best_wolf_dist = wolf_dist
 			best_pos = base_pos
 	if best_wolf_dist >= 0.0:
-		var hb := _get_ground_height(best_pos)
-		return Vector3(best_pos.x, hb + 0.4, best_pos.z)
+		return best_pos
 	# Fallback: use center zone (safely inland) with ground height
 	var fb := Vector3(8.0, 0.0, 2.5)
 	if _is_near_river(fb, 30.0):
 		fb = Vector3(-35.0, 0.0, 40.0)
 	var h := _get_ground_height(fb)
 	return Vector3(fb.x, h + 0.4, fb.z)
+
+func resolve_spawn_point(candidate: Vector3) -> Vector3:
+	if _is_near_river(candidate,30.0) or get_sea_depth_at(candidate)>.05:
+		return Vector3.INF
+	var h:=_get_ground_height(candidate)
+	if HighMountainZone.in_bounds_xz(candidate.x,candidate.z):
+		h=maxf(h,HighMountainZone.ground_height_at(candidate))
+	if is_inside_tree():
+		var ground:=PhysicsRayQueryParameters3D.create(Vector3(candidate.x,h+1.2,candidate.z),
+			Vector3(candidate.x,h-1.2,candidate.z),1)
+		var hit:=get_world_3d().direct_space_state.intersect_ray(ground)
+		if not hit.is_empty():
+			if hit.normal.y<.8:
+				return Vector3.INF
+			h=hit.position.y
+	var pos:=Vector3(candidate.x,h+.4,candidate.z)
+	if _is_player_in_house(pos) or is_bot_blocked_at(pos,.65):
+		return Vector3.INF
+	if is_inside_tree():
+		var shape:=CapsuleShape3D.new()
+		shape.radius=.4
+		shape.height=1.8
+		var q:=PhysicsShapeQueryParameters3D.new()
+		q.shape=shape
+		q.transform.origin=Vector3(pos.x,h+1.05,pos.z)
+		q.collision_mask=1
+		if not get_world_3d().direct_space_state.intersect_shape(q,1).is_empty():
+			return Vector3.INF
+	return pos
 
 # Appearance args for restore_character_appearance, or [] when the record
 # carries none — the server character is bound to the one the player started
@@ -4044,6 +4126,7 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 				player._stored_back_items[slot] = null
 	# Rifle magazine/reserve
 	var ammo: Dictionary = extra.get("rifle_ammo", {})
+	player.restore_shotgun_ammo(ammo)
 	if not ammo.is_empty():
 		player._rifle_ammo_initialized = bool(ammo.get("initialized", false))
 		player._rifle_magazine = clampi(int(ammo.get("magazine", 0)), 0, player.RIFLE_MAG_SIZE)
@@ -4098,6 +4181,10 @@ func _send_world_state_to_client(peer_id: int) -> void:
 		return
 	if net.is_host and (not net.players.has(peer_id) or net.players[peer_id].get("offline", false)):
 		return
+	if net.east_boat_peers.has(peer_id):
+		for boat in east_boats.values():
+			if is_instance_valid(boat):
+				boat.send_snapshot(peer_id)
 	var open_doors: Array = []
 	# On dedicated server, doors don't exist as nodes — use the tracked state dictionary
 	if net.is_dedicated_server:
@@ -4120,7 +4207,7 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 	for drop in dropped_items:
 		if not (drop is Dictionary) or bool(drop.get("static_loot", false)):
 			continue
-		if _depleted_action_ids.has(str(drop["id"])):
+		if is_action_depleted(str(drop["id"])):
 			continue
 		if not world_actions_by_id.has(str(drop["id"])):
 			var drop_at := str(drop.get("action_type", ""))
@@ -4222,7 +4309,7 @@ func _apply_pending_doors() -> void:
 		_pending_open_doors.erase(door_name)
 
 func _is_static_world_loot_id(action_id: String) -> bool:
-	for pfx in ["mushroom_", "house_loot_", "city_loot_", "barn_loot_", "remote_barn_", "tent_loot_", "remote_tent_", "city_tent", "loose_", "small_backpack_", "stone_", "wood_", "summit_", "hut_", "surv_"]:
+	for pfx in ["mushroom_", "house_loot_", "city_loot_", "barn_loot_", "remote_barn_", "tent_loot_", "remote_tent_", "city_tent", "loose_", "small_backpack_", "stone_", "wood_", "summit_", "hut_", "surv_", "coast_"]:
 		if action_id.begins_with(pfx):
 			return true
 	for entry in _dropped_items:
@@ -4234,13 +4321,14 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 	if net != null and net.is_host and sender_id != 0:
 		var claim_owner := int(_pickup_claims.get(action_id, 0))
 		var claim_active := claim_owner != 0 and claim_owner != sender_id and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
-		if _depleted_action_ids.has(action_id) or claim_active:
+		if is_action_depleted(action_id) or claim_active:
 			return false
 	# Host: a client-reported pickup must be plausible. Dynamic drops carry a
 	# server-known position, so the sender's proxy has to be within reach.
 	# (Static world-loot positions aren't tracked on the dedicated server;
 	# those ids are accepted but still deduped below.)
-	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id() and not _is_static_world_loot_id(action_id):
+	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id() \
+			and (action_id.begins_with("litoral_07_") or action_id.begins_with("coast_") or not _is_static_world_loot_id(action_id)):
 		var drop_pos := Vector3.INF
 		for entry in _dropped_items:
 			if str(entry.get("id", "")) == action_id:
@@ -4254,13 +4342,15 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 			var wa = world_actions_by_id.get(action_id)
 			if wa is Node3D and is_instance_valid(wa):
 				drop_pos = wa.global_position
+		if drop_pos==Vector3.INF and action_id.begins_with("coast_"):
+			return false
 		if drop_pos != Vector3.INF and not _sender_within(sender_id, drop_pos, 8.0):
 			return false
 	# The pickup enters the sender's inventory — record it so a quit before the
 	# next sync can't lose the item (it is already depleted from the world).
 	if net != null and net.is_host:
 		_saved_inventory_add(sender_id, action_id)
-	var changed := not _depleted_action_ids.has(action_id)
+	var changed := not is_action_depleted(action_id)
 	if changed:
 		_depleted_action_ids.append(action_id)
 	# Remove from _dropped_items so it doesn't sync to new clients
@@ -5766,14 +5856,7 @@ func _build_inventory_sync_extra(actual_held) -> Dictionary:
 		extra["back_items"] = back_items
 	if "_held_item_external" in player and player._held_item_external and actual_held != null:
 		extra["held_item_data"] = actual_held.to_dict()
-	extra["rifle_ammo"] = {
-		"initialized": player._rifle_ammo_initialized,
-		"magazine": player._rifle_magazine,
-		"reserve": player._rifle_reserve_ammo,
-		"m4_initialized": player._m4_ammo_initialized,
-		"m4_magazine": player._m4_magazine,
-		"m4_reserve": player._m4_reserve_ammo,
-	}
+	extra["rifle_ammo"] = player.rifle_ammo_state()
 	if player.stats != null and player.stats.has_method("to_dict"):
 		var stats_extra: Dictionary = player.stats.to_dict()
 		stats_extra.erase("health")
@@ -7285,17 +7368,21 @@ func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
 		_refresh_backpack_ui()
 
 func _is_water_drop_position(pos: Vector3) -> bool:
-	if not (has_method("get_river_depth_at") and float(get_river_depth_at(pos)) > 0.02):
+	if get_sea_depth_at(pos) <= .02 and get_river_depth_at(pos) <= .02:
 		return false
 	return not _pos_on_rowboat_deck(pos)
 
 # Dentro de la huella del casco y por encima de la linea de flotacion un drop
 # cae sobre la cubierta, no al agua (el raycast de suelo ignora prop_collision).
 func _pos_on_rowboat_deck(pos: Vector3) -> bool:
-	if not is_instance_valid(lake_rowboat):
-		return false
-	var local: Vector3 = lake_rowboat.global_transform.affine_inverse() * pos
-	return absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and pos.y > lake_rowboat.global_position.y + 0.3
+	var boats := [lake_rowboat]
+	boats.append_array(east_boats.values())
+	for boat in boats:
+		if is_instance_valid(boat):
+			var local: Vector3 = boat.to_local(pos)
+			if absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3:
+				return true
+	return false
 
 func _play_water_drop_effect(pos: Vector3) -> void:
 	var splash_pos := pos
@@ -7602,7 +7689,7 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 
 func _track_dropped_item(entry: Dictionary) -> void:
 	var drop_id := str(entry.get("id", ""))
-	if _depleted_action_ids.has(drop_id) or _dropped_items.any(func(drop): return str(drop.get("id", "")) == drop_id):
+	if is_action_depleted(drop_id) or _dropped_items.any(func(drop): return str(drop.get("id", "")) == drop_id):
 		return
 	_dropped_items.append(entry)
 
@@ -7614,7 +7701,7 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 		var max_drop_reach := 145.0 if (item_type in ["ammo_arrow", "weapon_bola", "tool_spear"] or item_name in ["Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras"]) else 12.0
 		if drop_id.is_empty() or item_name.is_empty() or item_name.length() > 80 or not _sender_within(sender_id, pos, max_drop_reach):
 			return false
-	if _depleted_action_ids.has(drop_id):
+	if is_action_depleted(drop_id):
 		return false
 	if net != null and net.is_host:
 		# The drop left the sender's inventory — mirror that immediately so a
@@ -7696,6 +7783,9 @@ func _drop_paths_are_box_only(paths: Array) -> bool:
 	return true
 
 func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = "") -> Array:
+	var coast_model := Coast.item_model(item_name)
+	if not coast_model.is_empty():
+		return [coast_model]
 	if MilitaryJackets.VARIANTS.has(item_name):
 		return [MilitaryJackets.pickup_path(item_name)]
 	if AutumnClothes.VARIANTS.has(item_name):
@@ -7887,6 +7977,8 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 			return [K_SURVIVAL + "box-large.glb", K_SURVIVAL + "box.glb"]
 
 func _get_drop_scale(item_name: String, item_type: String) -> float:
+	if not Coast.item_model(item_name).is_empty():
+		return 1.0
 	if MilitaryJackets.VARIANTS.has(item_name):
 		return 0.5
 	if AutumnClothes.VARIANTS.has(item_name):
@@ -8326,6 +8418,10 @@ func _create_map() -> void:
 	if _loading_label != null:
 		_set_loading_phase("Levantando la ciudad...")
 	await CityExpansion.create(self, is_server)
+	var coast_start := get_child_count()
+	Coast.create(self, is_server)
+	for i in range(coast_start,get_child_count()):
+		get_child(i).add_to_group("east_coast")
 	print("[GEN] cityexp=", Time.get_ticks_msec()-_gt, "ms")
 	_gt = Time.get_ticks_msec()
 	if _loading_label != null:
@@ -10520,7 +10616,7 @@ func _create_survival_objectives() -> void:
 		var wood_pos := Vector3(_world_rng.randf_range(-62, -28), 0.04, _world_rng.randf_range(12, 62))
 		var wood_rot_a := _world_rng.randf_range(0, 180)
 		var wood_rot_b := _world_rng.randf_range(0, 180)
-		if _depleted_action_ids.has("wood_%d" % i):
+		if is_action_depleted("wood_%d" % i):
 			continue
 		var log_a_name := "HarvestableLogA_%d" % i
 		var log_b_name := "HarvestableLogB_%d" % i
@@ -10563,7 +10659,7 @@ func _create_survival_objectives() -> void:
 			grass_draws.append(Vector4(
 				_world_rng.randf_range(-0.95, 0.95), _world_rng.randf_range(-0.30, 0.95),
 				_world_rng.randf_range(0.85, 1.45), _world_rng.randf()))
-		if _depleted_action_ids.has("stone_%d" % i):
+		if is_action_depleted("stone_%d" % i):
 			continue
 		var stone_visual_name := "StonePickup_%d" % i
 		if not is_ded:
@@ -10665,7 +10761,7 @@ func _create_harvestable_bush(pos: Vector3, bush_rng: RandomNumberGenerator, is_
 	var yaw := bush_rng.randf_range(0, 360)
 	var tint := bush_rng.randf()
 	var base_color := Color(0.05, 0.12, 0.045).lerp(Color(0.10, 0.17, 0.075), tint)
-	if _depleted_action_ids.has("fell_bush_%d" % bush_id):
+	if is_action_depleted("fell_bush_%d" % bush_id):
 		return
 	var meta_names := ""
 	if not is_ded:
@@ -11186,7 +11282,7 @@ func _create_world_action(id: String, action_type: String, label: String, pos: V
 	return action
 
 func _create_tool_pickup(id: String, action_type: String, label: String, model_path: String, pos: Vector3, scale_value: float, rot: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	if net == null or not net.is_dedicated_server:
@@ -11319,7 +11415,7 @@ func _create_stone_loot() -> void:
 		stone_idx += 1
 
 func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	var scale_value := 0.04
@@ -11358,6 +11454,7 @@ func _check_mushroom_regrow() -> void:
 			continue
 		_mushroom_regrow.erase(id)
 		_depleted_action_ids.erase(id)
+		_depleted_id_set_size = -1
 		var old = world_actions_by_id.get(id)
 		if old != null and is_instance_valid(old):
 			old.queue_free()
@@ -11372,6 +11469,7 @@ func _net_world_action_respawned(action_id: String, pos: Vector3) -> void:
 		return
 	_mushroom_regrow.erase(action_id)
 	_depleted_action_ids.erase(action_id)
+	_depleted_id_set_size = -1
 	var old = world_actions_by_id.get(action_id)
 	if old != null and is_instance_valid(old):
 		old.queue_free()
@@ -11384,7 +11482,7 @@ func _crop_id_for_pos(pos: Vector3) -> String:
 
 func _plant_crop(pos: Vector3, crop_state := "planted", growth := 0.0, crop_id := "", watered_until := 0.0, ready_unix := 0.0) -> String:
 	var id := crop_id if not crop_id.is_empty() else _crop_id_for_pos(pos)
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return ""
 	for c in _planted_crops:
 		if str(c.get("id", "")) == id:
@@ -11645,10 +11743,10 @@ func _create_house_loot() -> void:
 	# Military tent loot — military-grade pool
 	var tent_loot_pool := [
 		{"name": "Chaqueta de campaña verde", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña verde")], "scale": 0.5, "rot": Vector3(90, 25, 0), "color": Color.WHITE},
-		{"name": "Chaqueta de campaña azul", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña azul")], "scale": 0.5, "rot": Vector3(90, 80, 0), "color": Color.WHITE},
+		{"name": "Chaqueta de campaña arena", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña arena")], "scale": 0.5, "rot": Vector3(90, 80, 0), "color": Color.WHITE},
 		{"name": "Chaqueta de campaña arena", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña arena")], "scale": 0.5, "rot": Vector3(90, 150, 0), "color": Color.WHITE},
 		# --- Standard green military ---
-		{"name": "Pantalones militares", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, -25, 0), "flat": false, "color": Color(0.12, 0.14, 0.10), "tint": Color(0.12, 0.14, 0.10)},
+		{"name": "Pantalones militares", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, -25, 0), "flat": false, "color": MaterialFactory.KHAKI, "tint": MaterialFactory.KHAKI},
 		# --- Woodland camo military ---
 		{"name": "Pantalones camuflaje", "type": "clothing", "weight": 0.8, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, 80, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		# --- Desert camo military ---
@@ -11657,7 +11755,7 @@ func _create_house_loot() -> void:
 		{"name": "Pantalones camuflaje desert", "type": "clothing", "weight": 0.6, "qty": 1, "use": 0.14, "paths": ["res://assets/characters/adapted/pickup_soldier_legs.glb"], "scale": 0.8, "rot": Vector3(0, 100, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
 		# --- Military jackets ---
 		{"name": "Chaqueta militar", "type": "clothing", "weight": 1.2, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, -40, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
-		{"name": "Chaqueta militar azul", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 70, 0), "flat": false, "color": Color(0.02, 0.04, 0.08), "tint": Color(0.02, 0.04, 0.08)},
+		{"name": "Chaqueta camuflaje", "type": "clothing", "weight": 1.0, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 70, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		{"name": "Chaqueta camuflaje desert", "type": "clothing", "weight": 0.8, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 150, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
 		{"name": "Chaqueta camuflaje", "type": "clothing", "weight": 0.7, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 110, 0), "flat": false, "color": Color(0.18, 0.22, 0.13), "tint": Color(0.18, 0.22, 0.13), "camo": true},
 		{"name": "Chaqueta camuflaje desert", "type": "clothing", "weight": 0.7, "qty": 1, "use": 0.16, "paths": ["res://assets/characters/adapted/pickup_soldier_torso.glb"], "scale": 0.8, "rot": Vector3(0, 200, 0), "flat": false, "color": Color(0.32, 0.28, 0.16), "tint": Color(0.32, 0.28, 0.16), "camo": true},
@@ -11688,7 +11786,7 @@ func _create_house_loot() -> void:
 	var tent_ground_y := _get_exact_ground_y(tent_origin.x, tent_origin.z)
 	var tent_floor_y := tent_ground_y + 0.10
 	# Guarantee a rifle in each military tent — fixed IDs so they don't respawn
-	if not _depleted_action_ids.has("tent_loot_rifle"):
+	if not is_action_depleted("tent_loot_rifle"):
 		var rifle_data: Dictionary = rifle_template.duplicate()
 		rifle_data["pos"] = _find_pos_inside_tent(tent_origin, tent_half_w, tent_half_d, 35.0)
 		rifle_data["pos"].y = tent_floor_y
@@ -11702,7 +11800,7 @@ func _create_house_loot() -> void:
 	# Guarantee the camo boonie hat in each military tent — fixed ID like the rifle
 	# Consume the same random samples whether the fixed pickup was collected or not.
 	_find_pos_inside_house(tent_origin, tent_half_w, tent_half_d)
-	if not _depleted_action_ids.has("tent_loot_hat"):
+	if not is_action_depleted("tent_loot_hat"):
 		var hat_data: Dictionary = hat_template.duplicate()
 		hat_data["pos"] = tent_origin + Vector3(-1.8, 0.0, 1.0).rotated(Vector3.UP, deg_to_rad(35.0))
 		hat_data["pos"].y = tent_floor_y
@@ -11775,7 +11873,7 @@ func _create_house_loot() -> void:
 	var remote_tent_half_d := 5.5
 	var remote_tent_ground_y := _get_exact_ground_y(remote_tent_origin.x, remote_tent_origin.z)
 	var remote_tent_floor_y := remote_tent_ground_y + 0.10
-	if not _depleted_action_ids.has("remote_tent_loot_rifle"):
+	if not is_action_depleted("remote_tent_loot_rifle"):
 		var rt_rifle: Dictionary = rifle_template.duplicate()
 		rt_rifle["pos"] = _find_pos_inside_tent(remote_tent_origin, remote_tent_half_w, remote_tent_half_d, 120.0)
 		rt_rifle["pos"].y = remote_tent_floor_y
@@ -11812,7 +11910,7 @@ func _create_house_loot() -> void:
 	# Guarantee the camo boonie hat here too — fixed ID like the rifle
 	# Consume the same random samples whether the fixed pickup was collected or not.
 	_find_pos_inside_house(remote_tent_origin, remote_tent_half_w, remote_tent_half_d)
-	if not _depleted_action_ids.has("remote_tent_loot_hat"):
+	if not is_action_depleted("remote_tent_loot_hat"):
 		var rt_hat: Dictionary = hat_template.duplicate()
 		rt_hat["pos"] = remote_tent_origin + Vector3(-1.8, 0.0, 1.0).rotated(Vector3.UP, deg_to_rad(120.0))
 		rt_hat["pos"].y = remote_tent_floor_y
@@ -11861,7 +11959,7 @@ func _create_house_loot() -> void:
 	var city_tent_half_d := 5.5
 	var city_tent_ground_y := _get_exact_ground_y(city_tent_origin.x, city_tent_origin.z)
 	var city_tent_floor_y := city_tent_ground_y + 0.10
-	if not _depleted_action_ids.has("city_tent_loot_rifle"):
+	if not is_action_depleted("city_tent_loot_rifle"):
 		var ct_rifle: Dictionary = rifle_template.duplicate()
 		ct_rifle["pos"] = _find_pos_inside_tent(city_tent_origin, city_tent_half_w, city_tent_half_d, CITY_TENT_YAW)
 		ct_rifle["pos"].y = city_tent_floor_y
@@ -11874,7 +11972,7 @@ func _create_house_loot() -> void:
 	_create_pickup_item(city_tent_helmet)
 	var city_tent_loot := [
 		tent_loot_pool[0], # Chaqueta de campaña verde
-		tent_loot_pool[1], # Chaqueta de campaña azul
+		tent_loot_pool[1], # Chaqueta de campaña arena
 		tent_loot_pool[3], # Pantalones militares
 		tent_loot_pool[6], # Pantalones camuflaje desert
 		tent_loot_pool[12], # Guantes militares
@@ -11952,6 +12050,41 @@ func _create_house_loot() -> void:
 		"jacket": tent_loot_pool[8], "food": tent_loot_pool[15],
 		"headlamp": headlamp,
 	})
+	Coast.Military.spawn_loot(self,{
+		"m4":m4_template,"m4_mag":m4_mag_template,"rifle":rifle_template,"mag":mag_template,
+		"vest":tent_loot_pool[18],"helmet":tent_loot_pool[14],"backpack":tent_loot_pool[19],
+		"pants":tent_loot_pool[4],"jacket":tent_loot_pool[10],"food":tent_loot_pool[15],"headlamp":headlamp,
+	},[house_loot_pool[0],house_loot_pool[3],house_loot_pool[4],house_loot_pool[5],
+		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
+		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
+		{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}],
+	# Almacén de la base del cayo: dos filas de comida enlatada y agua.
+	[{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de guiso","type":"food","weight":.5,"qty":1,"use":35.0,
+		"paths":[CANNED_FOOD_LOW_MODEL],"scale":.0005},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de guiso","type":"food","weight":.5,"qty":1,"use":35.0,
+		"paths":[CANNED_FOOD_LOW_MODEL],"scale":.0005},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+	{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+	{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}],
+	{"knife":{"name":"Cuchillo","type":"weapon","weight":.35,"qty":1,
+		"paths":[Q_WEAPONS+"Knife.gltf"],"scale":.55,"rot":Vector3(0,38,82)},
+	"axe":{"name":"Hacha","type":"tool_axe","weight":1.2,"qty":1,
+		"paths":["res://assets/models/props/simple_axe.glb"],"scale":1.2,
+		"rot":Vector3(0,45,0)}})
 	# Water tower loot in the starting village (-43, 0, -48) and Clock Tower loot in the city (41, 0, 750)
 	var tower_rng := RandomNumberGenerator.new()
 	tower_rng.seed = _stable_loot_seed("towers_loot_v1")
@@ -12397,12 +12530,10 @@ func _collect_meshes_recursive(node: Node3D, result: Array) -> void:
 		for c in n.get_children():
 			stack.append(c)
 
-# Military clothing dropped on the ground keeps its variant look (black/blue
-# tints, woodland/desert camo) instead of the pickup GLB's default blue texture.
+# Saved legacy names use the current palette, not their old inventory tint.
 func _apply_military_drop_material(item_name: String, node: Node, drop_color: Color = Color(0, 0, 0, 0)) -> void:
 	if not (node is Node3D):
 		return
-	var military_solid_names := ["Pantalones militares", "Pantalones militares azules", "Pantalones militares negros II", "Guantes militares", "Chaqueta militar azul", "Chaqueta militar negra II"]
 	var military_camo_names := ["Pantalones camuflaje", "Pantalones camuflaje desert", "Chaqueta militar", "Chaqueta camuflaje", "Chaqueta camuflaje desert"]
 	if item_name == "Botas militares":
 		_apply_color_material_recursive(node as Node3D, drop_color if drop_color.a > 0.0 else Color(0.10, 0.10, 0.075))
@@ -12410,19 +12541,12 @@ func _apply_military_drop_material(item_name: String, node: Node, drop_color: Co
 		MilitaryJackets.apply_woodland_camo_recursive(node)
 	elif item_name == "Tela de camuflaje":
 		_apply_camo_net_material(node)
-	elif item_name in military_solid_names:
-		if item_name.findn("negra") >= 0 or item_name.findn("negros") >= 0:
-			_apply_color_material_recursive(node as Node3D, Color(0.02, 0.02, 0.02))
-		elif item_name.findn("azul") >= 0 or item_name.findn("azules") >= 0:
-			_apply_color_material_recursive(node as Node3D, Color(0.03, 0.05, 0.10))
-		elif drop_color.a > 0.0:
-			_apply_color_material_recursive(node as Node3D, drop_color)
-		else:
-			_apply_color_material_recursive(node as Node3D, Color(0.12, 0.14, 0.10))
+	elif item_name in MaterialFactory.KHAKI_UNIFORMS:
+		_apply_color_material_recursive(node as Node3D, MaterialFactory.KHAKI)
+	elif item_name == "Guantes militares":
+		_apply_color_material_recursive(node as Node3D, drop_color if drop_color.a>0.0 else Color(0.12,0.14,0.10))
 	elif item_name in military_camo_names:
-		if drop_color.a > 0.0 and item_name.findn("camuflaje") < 0 and not PlayerController.SURVIVAL_CLOTHING.get(item_name, {}).has("camo"):
-			_apply_color_material_recursive(node as Node3D, drop_color)
-		elif item_name.findn("desert") >= 0:
+		if item_name.findn("desert") >= 0:
 			_apply_camo_material_recursive(node as Node3D, Color(0.35, 0.30, 0.18))
 		else:
 			_apply_camo_material_recursive(node as Node3D, Color(0.20, 0.25, 0.15))
@@ -12437,14 +12561,14 @@ func _apply_fur_clothing_material(item_name: String, node: Node, pelt: String = 
 			MaterialFactory.apply_black_wolf_coat(node)
 		return
 	var fur_tints := {
-		"Chaqueta de piel": Color(0.29, 0.20, 0.12),
-		"Pantalones de piel": Color(0.26, 0.18, 0.11),
+		"Chaqueta de piel": MaterialFactory.KHAKI,
+		"Pantalones de piel": MaterialFactory.KHAKI,
 		"Botas de piel": Color(0.38, 0.27, 0.16),
 		"Guantes de piel": Color(0.32, 0.22, 0.13),
 		"Gorro de piel": Color(0.31, 0.22, 0.13),
 	}
 	if fur_tints.has(item_name):
-		var fur_mat := MaterialFactory.pelt_fur_material(pelt) if not pelt.is_empty() else null
+		var fur_mat := MaterialFactory.pelt_fur_material(pelt,item_name) if not pelt.is_empty() else null
 		if fur_mat != null:
 			var stack: Array = [node]
 			while not stack.is_empty():
@@ -12477,7 +12601,7 @@ func _apply_camo_material_recursive(node: Node3D, base_color: Color) -> void:
 
 func _create_pickup_item(data: Dictionary) -> void:
 	var id := str(data["id"])
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var item_name := str(data["name"])
 	var item_type := str(data["type"])
@@ -12704,7 +12828,7 @@ func _pickup_and_swap_backpack(action, actor, bp_item) -> bool:
 	return true
 
 func _create_backpack_pickup(id: String, pos: Vector3) -> void:
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	var visual_name := "Pickup_" + id
 	if net == null or not net.is_dedicated_server:
@@ -12821,7 +12945,7 @@ func _apply_ground_pickup_pelt(drop: Dictionary, species: String) -> void:
 
 func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, weight: float, qty: int, use_value: float, fixed_id: String = "", action_type_override: String = "", wetness: float = 0.0, color: Color = Color(0, 0, 0, 0)) -> void:
 	var id := fixed_id if not fixed_id.is_empty() else "pickup_%s_%d" % [item_name.replace(" ", "_"), Time.get_ticks_msec() + randi() % 1000]
-	if _depleted_action_ids.has(id):
+	if is_action_depleted(id):
 		return
 	# Los llamadores pueden pasar una y heredada (altura del actor, y fija a 0) —
 	# fijar el pickup a la superficie real evita objetos enterrados o flotando.
@@ -12972,7 +13096,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			and int(_pickup_claims[action_id]) != sender_id:
 		return false
 	if net != null and net.is_dedicated_server:
-		if not action_id.is_empty() and not _depleted_action_ids.has(action_id):
+		if not action_id.is_empty() and not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for spawn in spawns:
 			var s: Dictionary = _sanitize_spawn_entry(spawn)
@@ -13021,7 +13145,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			cs_action.remove_meta("ready_unix")
 			cs_action.set_crop_state(cs_state, 0.0)
 	if not action_id.is_empty():
-		if not _depleted_action_ids.has(action_id):
+		if not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for di in range(_dropped_items.size() - 1, -1, -1):
 			if str(_dropped_items[di].get("id", "")) == action_id:
@@ -13201,7 +13325,7 @@ func _actor_still_reaches(action, actor, max_dist: float) -> bool:
 func _claim_world_pickup(action_id: String, sender: int) -> bool:
 	if action_id.is_empty():
 		return false
-	if _depleted_action_ids.has(action_id):
+	if is_action_depleted(action_id):
 		if net != null and net.is_host and sender != 0 and sender != net.get_my_id() and net.peer != null and net.peer_alive(sender):
 			net.item_picked_up.rpc_id(sender, action_id)
 		return false
@@ -13260,7 +13384,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 	var accepted: bool = _pickup_replies.get(id) == true
 	var cancelled := _pickup_actor_cancelled(actor, serial)
 	_pickup_replies.erase(id)
-	if cancelled or not accepted or not is_instance_valid(action) or _depleted_action_ids.has(id):
+	if cancelled or not accepted or not is_instance_valid(action) or is_action_depleted(id):
 		if net.is_connected:
 			net.release_pickup_claim.rpc_id(1, id)
 		if not cancelled and not accepted and net.is_connected:
@@ -13279,7 +13403,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 # El aviso solo aplica a una denegacion con la accion aun viva: si ya estaba
 # agotada el objeto desaparecio y el jugador lo ve por si mismo.
 func _notify_claim_denied(action, actor) -> void:
-	if is_instance_valid(action) and not _depleted_action_ids.has(str(action.action_id)) \
+	if is_instance_valid(action) and not is_action_depleted(str(action.action_id)) \
 			and actor != null and is_instance_valid(actor):
 		actor.notice.emit("Otro jugador esta usando esto.")
 
@@ -13523,7 +13647,7 @@ func _execute_world_action(action, actor) -> void:
 			var gut_action_id: String = action.action_id
 			_hide_action_visual(action)
 			action.mark_depleted()
-			if not _depleted_action_ids.has(gut_action_id):
+			if not is_action_depleted(gut_action_id):
 				_depleted_action_ids.append(gut_action_id)
 			for di in range(_dropped_items.size() - 1, -1, -1):
 				if str(_dropped_items[di].get("id", "")) == gut_action_id:
@@ -13577,7 +13701,7 @@ func _execute_world_action(action, actor) -> void:
 			)
 			if str(item.item_type) == "clothing" and action.has_meta("item_color") and PlayerController.clothing_accepts_color(str(item.item_name)):
 				item.set_meta("clothing_color", action.get_meta("item_color"))
-			if item.item_type == "clothing":
+			if item.item_type == "clothing" or (item.item_type == "backpack" and action.get_meta("item_camo",false)):
 				item.set_meta("clothing_camo", bool(action.get_meta("item_camo", false)))
 			if action.has_meta("item_pelt"):
 				item.set_meta("pelt_species", str(action.get_meta("item_pelt")))
@@ -13609,7 +13733,7 @@ func _execute_world_action(action, actor) -> void:
 						if _cv != null:
 							_cv.queue_free()
 					action.mark_depleted()
-					if not _depleted_action_ids.has(action.action_id):
+					if not is_action_depleted(action.action_id):
 						_depleted_action_ids.append(action.action_id)
 					var rag_pos: Vector3 = action.position
 					var rag1_id := "pickup_Trapos_%d" % (Time.get_ticks_msec() + randi() % 1000)
@@ -13666,7 +13790,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.notice.emit("Recoges %s. Puedes cargar mas." % item.item_name)
 				_hide_action_visual(action)
 				action.mark_depleted()
-				if not _depleted_action_ids.has(action.action_id):
+				if not is_action_depleted(action.action_id):
 					_depleted_action_ids.append(action.action_id)
 				_save_world_change_silent()
 				_net_notify_pickup(action)
@@ -13712,7 +13836,7 @@ func _execute_world_action(action, actor) -> void:
 				return
 			if actor.has_method("_start_fishing_near_water"):
 				actor._start_fishing_near_water()
-		"drink_water":
+		"drink_water", "drink_seawater":
 			var water_error := _water_action_error(action, actor)
 			if not water_error.is_empty():
 				actor.notice.emit(water_error)
@@ -13721,7 +13845,7 @@ func _execute_world_action(action, actor) -> void:
 			var in_hands = actor.get("hands")
 			if in_hands == null or not in_hands.has_method("has_item_in_hands") or not in_hands.has_item_in_hands():
 				held_dw = null
-			if held_dw != null and (held_dw.item_name == "Botella de plastico" or (held_dw.item_name in ["Botella de agua", "Botella de agua llena"] and held_dw.durability < held_dw.max_durability)):
+			if action.action_type=="drink_water" and held_dw != null and (held_dw.item_name == "Botella de plastico" or (held_dw.item_name in ["Botella de agua", "Botella de agua llena"] and held_dw.durability < held_dw.max_durability)):
 				_play_actor_action(actor, "plant", 5.0)
 				if actor.has_method("_play_bottle_fill_audio"):
 					actor._play_bottle_fill_audio(5.0, int(actor.get("_action_serial")))
@@ -13990,7 +14114,7 @@ func _execute_world_action(action, actor) -> void:
 				if held.is_broken():
 					actor.notice.emit("Tu hacha se ha roto!")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			if not _legit_cut_trees.has(action.action_id):
 				_legit_cut_trees.append(action.action_id)
@@ -14044,7 +14168,7 @@ func _execute_world_action(action, actor) -> void:
 				if held_b.is_broken():
 					actor.notice.emit("Tu %s se ha roto!" % str(held_b.item_name))
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			_save_world_change_silent()
 			var bush_spawns: Array = [
@@ -14079,7 +14203,7 @@ func _execute_world_action(action, actor) -> void:
 			var planted_pos: Vector3 = action.position
 			_hide_action_visual(action)
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			# La semilla plantada deja de ser un drop rastreado.
 			var planted_pickup_id: String = action.action_id
@@ -14130,7 +14254,7 @@ func _execute_world_action(action, actor) -> void:
 				if held_l.is_broken():
 					actor.notice.emit("Tu hacha se ha roto!")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			var cutlog_spawns: Array = [
 				{"id": clog1_id, "name": "Tronco", "type": "resource", "pos": log_pos + Vector3(0.3, 0.06, 0.0), "weight": 1.2, "qty": 1, "use": 0.0},
@@ -14192,7 +14316,7 @@ func _execute_world_action(action, actor) -> void:
 			_build_player_cabin(action.position)
 			actor.notice.emit("Levantas una cabana basica. Ya tienes un refugio propio.")
 			action.mark_depleted()
-			if not _depleted_action_ids.has(action.action_id):
+			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
 			_save_world_change_silent()
 			if net != null and net.is_connected and not net.is_host:
@@ -14341,7 +14465,7 @@ func _net_notify_pickup(action) -> void:
 		net.item_picked_up.rpc(action.action_id)
 	# In single player or host, track depleted locally so it persists in save
 	var picked_id_local: String = action.action_id
-	if not _depleted_action_ids.has(picked_id_local):
+	if not is_action_depleted(picked_id_local):
 		_depleted_action_ids.append(picked_id_local)
 	# Remove from _dropped_items so it doesn't respawn / re-save as a ghost duplicate
 	var picked_action_id: String = action.action_id
@@ -14449,7 +14573,7 @@ func _execute_world_action_collect(action, actor) -> void:
 			)
 			if str(item.item_type) == "clothing" and action.has_meta("item_color") and PlayerController.clothing_accepts_color(str(item.item_name)):
 				item.set_meta("clothing_color", action.get_meta("item_color"))
-			if item.item_type == "clothing":
+			if item.item_type == "clothing" or (item.item_type == "backpack" and action.get_meta("item_camo",false)):
 				item.set_meta("clothing_camo", bool(action.get_meta("item_camo", false)))
 			if action.has_meta("item_pelt"):
 				item.set_meta("pelt_species", str(action.get_meta("item_pelt")))
@@ -14615,7 +14739,7 @@ func _execute_shelter_dismantle(action, actor) -> void:
 			_built_shelters.remove_at(i)
 	_hide_action_visual(action)
 	action.mark_depleted()
-	if not _depleted_action_ids.has(sh_id):
+	if not is_action_depleted(sh_id):
 		_depleted_action_ids.append(sh_id)
 	world_actions_by_id.erase(sh_id)
 	_save_world_change_silent()
@@ -15609,7 +15733,7 @@ func _activate_boulder(entry: Dictionary) -> void:
 	if col_node != null:
 		col_node.add_to_group("world_action_visual")
 	var stone_aid := "boulder_stone_%d" % boulder_id
-	if not _depleted_action_ids.has(stone_aid) and not world_actions_by_id.has(stone_aid):
+	if not is_action_depleted(stone_aid) and not world_actions_by_id.has(stone_aid):
 		var b_action = _create_world_action(stone_aid, "stone", "Piedras utiles", pos, Vector3(maxf(1.6, scale_value.x * 1.15), maxf(1.0, scale_value.y), maxf(1.6, scale_value.z * 1.15)), Color(0.31, 0.30, 0.26, 0.0), false, false)
 		if b_action != null:
 			b_action.set_meta("item_name", "Piedra")
@@ -15781,6 +15905,10 @@ func get_river_segments_for_minimap() -> Array:
 
 func get_structures_for_minimap() -> Array:
 	return [
+		{"pos": Coast.STATION, "color": Color.DARK_CYAN},
+		{"pos": Coast.PIER, "color": Color.SANDY_BROWN},
+		{"pos": Coast.CAY, "color": Color.DARK_SEA_GREEN},
+		{"pos": Coast.SALT_ISLAND, "color": Color.DARK_SEA_GREEN},
 		{"pos": Vector3(-25, 0, -18), "color": Color(0.5, 0.4, 0.3)},
 		{"pos": Vector3(-38, 0, 18), "color": Color(0.5, 0.4, 0.3)},
 		{"pos": Vector3(23, 0, 18), "color": Color(0.5, 0.4, 0.3)},
@@ -15863,6 +15991,8 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 	return 1.0 if get_river_depth_at(pos) <= 0.05 else 0.0
 
 func get_river_surface_y_at(world_pos: Vector3) -> float:
+	if Coast.BOUNDS.has_point(Vector2(world_pos.x,world_pos.z)):
+		return Coast.WATER_Y
 	# El agua se construye en la altura Y del segmento; exponerla evita que los
 	# efectos de lanzamiento queden bajo el plano o flotando sobre lagos/ríos.
 	for si: int in _candidate_river_segs(world_pos, 0.0):
@@ -15940,6 +16070,7 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if Coast.Military.inside_shelter(pos): return true
 	if CityExpansion.inside_building(pos): return true
 	if HighMountainZone.inside_summit_shelter(pos): return true
 	for hd in HOUSE_DATA:
@@ -16106,7 +16237,7 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 	if quantity == 0:
 		_hide_action_visual(action)
 		action.mark_depleted()
-		if not _depleted_action_ids.has(action_id):
+		if not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for index in range(_dropped_items.size() - 1, -1, -1):
 			if str(_dropped_items[index].get("id", "")) == action_id:
@@ -16189,7 +16320,7 @@ func _update_loot_wear() -> void:
 								_hide_action_visual(wa2)
 								wa2.mark_depleted()
 							world_actions_by_id.erase(entry_id)
-						if not _depleted_action_ids.has(entry_id):
+						if not is_action_depleted(entry_id):
 							_depleted_action_ids.append(entry_id)
 						continue
 		# La ropa en el suelo también se empapa bajo lluvia o nieve sin cobijo;
@@ -16232,7 +16363,7 @@ func _update_loot_wear() -> void:
 					wa_exp.mark_depleted()
 				world_actions_by_id.erase(drop_id)
 			# Mark as depleted so it doesn't respawn
-			if not _depleted_action_ids.has(drop_id):
+			if not is_action_depleted(drop_id):
 				_depleted_action_ids.append(drop_id)
 	if not removed_ids.is_empty():
 		# Tell connected clients to drop the visuals/actions too — otherwise
@@ -17230,6 +17361,31 @@ func _clear_lake_granite_grass() -> void:
 
 var _rowboat_spawned := false
 var lake_rowboat: StaticBody3D
+var east_rowboat: StaticBody3D
+# Every salt-water boat keyed by boat_id ("east" = the authored pier launch,
+# "east2"… = beach rowboats). east_rowboat stays an alias of east_boats["east"].
+var east_boats: Dictionary = {}
+
+func east_ground_hit(pos: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(pos.x,64,pos.z),Vector3(pos.x,-12,pos.z),Coast.BED_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func get_sea_depth_at(pos: Vector3) -> float:
+	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		return 0
+	var hit := east_ground_hit(pos)
+	return maxf(0.0, Coast.WATER_Y-hit.position.y) if not hit.is_empty() else Coast.EastCoastDepth.depth(pos)
+
+func occupied_boat(peer_id: int):
+	if peer_id > 0:
+		var boats := [lake_rowboat]
+		boats.append_array(east_boats.values())
+		if is_instance_valid(east_rowboat) and not boats.has(east_rowboat):
+			boats.append(east_rowboat)
+		for boat in boats:
+			if is_instance_valid(boat) and boat.occupant == peer_id:
+				return boat
+	return null
 
 func _create_lake_rowboat(center: Vector3, size: Vector2, yaw: float) -> void:
 	if _rowboat_spawned:
@@ -17261,6 +17417,17 @@ func _apply_material_recursive(node: Node, mat: Material) -> void:
 func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, color: Color) -> void:
 	if CityExpansion.reserves_terrain(pos, maxf(radius_x, radius_z)): return
 	if _is_near_road(pos, maxf(radius_x, radius_z)+5.0): return
+	# The former eastern backdrop overlaps the new northern beach and sea.
+	# Reserve the whole visible footprint, including the irregular ridge edge.
+	var coast_margin:=maxf(radius_x,radius_z)*1.35
+	if Coast.BOUNDS.grow_individual(12,0,0,0).intersects(Rect2(
+			Vector2(pos.x-coast_margin,pos.z-coast_margin),Vector2.ONE*coast_margin*2)):
+		# Keep the old client generation stream stable when omitting the mesh.
+		# Dedicated terrain records never consumed these mesh-only draws.
+		if net==null or not net.is_dedicated_server:
+			for i in 6*18:
+				_world_rng.randf_range(.78,1.18)
+		return
 	if not node_name.contains("SnowCap"):
 		var hill_idx := _generated_hills.size()
 		_generated_hills.append({
@@ -18337,6 +18504,11 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 	return false
 
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
+	if Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		for site: Dictionary in Coast.Military.sites():
+			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
+				return false
+		return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
 	if abs(pos.x) > MAP_EXTENT * 0.98 or (abs(pos.z) > MAP_EXTENT * 0.98 and not _is_in_southern_band(pos)):
 		return false
 	if CityExpansion.near_building(pos, 4.0):
@@ -18809,6 +18981,13 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
+	if Coast.BOUNDS.grow(max_distance).has_point(Vector2(pos.x,pos.z)):
+		for radius in [1.5,3.0,max_distance]:
+			for i in 24:
+				var q: Vector3=pos+Vector3.RIGHT.rotated(Vector3.UP,TAU*i/24)*radius
+				if get_sea_depth_at(q)>.4 and radius<nearest_distance:
+					nearest_distance=radius
+					nearest_point=Vector3(q.x,Coast.WATER_Y,q.z)
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var center: Vector3 = segment["center"]
@@ -19058,6 +19237,11 @@ var _ground_exclude_refresh := 0.0
 var _ground_exclude_count := -1
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
+	if Coast.BOUNDS.has_point(Vector2(x,z)):
+		var bed := east_ground_hit(Vector3(x,0,z))
+		if not bed.is_empty():
+			return bed.position.y
+		return Coast.Landscape.height_at(Vector3(x,0,z),Coast.LANDSCAPE_OFFSET)
 	# Hills from _generated_hills are the analytic terrain height. The physics
 	# raycast finds prop surfaces and hill collision meshes — but on the
 	# dedicated server there are no hill meshes, only the flat GroundCollision
@@ -19161,6 +19345,10 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _get_ground_height(pos: Vector3) -> float:
+	# The shifted waterline can push the berm as far west as x≈480, so the
+	# coastal band starts there instead of at the historic 492.
+	if Rect2(480,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+28,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
+		return Coast.EastCoastDepth.ground_height(pos)
 	var max_h := 0.0
 	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
 	for hill_idx in _hill_grid.get(hcell, []):
@@ -19590,6 +19778,7 @@ func _create_forest(data_only := false) -> void:
 	await _append_southern_growth(batch_transforms, all_tree_positions, forest_rng, data_only)
 	_append_city_avenue_trees(batch_transforms, all_tree_positions)
 	_append_northern_road_reforest(batch_transforms, all_tree_positions, data_only)
+	Coast.append_forest(self,batch_transforms,all_tree_positions)
 	if data_only:
 		_hide_depleted_forest_trees()
 		return
@@ -19823,7 +20012,7 @@ func _hide_depleted_forest_trees() -> void:
 	for key in _tree_grid.keys():
 		for entry in _tree_grid[key]:
 			var action_id := "fell_tree_%d" % entry.id
-			if _depleted_action_ids.has(action_id):
+			if is_action_depleted(action_id):
 				_hide_multimesh_tree_at(entry.pos)
 				_create_cut_tree_remains(entry.pos)
 
@@ -20492,7 +20681,7 @@ func _activate_tree(entry: Dictionary) -> void:
 	var action_id := "fell_tree_%d" % tree_id
 	var visual_name: String = entry.visual_name
 	# Skip trees that were already cut (from save)
-	if _depleted_action_ids.has(action_id):
+	if is_action_depleted(action_id):
 		entry.active = true
 		# Hide the tree visual and replace with stump
 		var tree_node := get_node_or_null(visual_name)
@@ -20542,7 +20731,7 @@ func _deactivate_tree(entry: Dictionary) -> void:
 		action.queue_free()
 		world_actions_by_id.erase(action_id)
 	# Free the individual visual if the tree is not cut (was only needed for interaction)
-	if not _depleted_action_ids.has(action_id):
+	if not is_action_depleted(action_id):
 		var is_multimesh: bool = entry.get("multimesh", true)
 		if is_multimesh:
 			var visual_name: String = entry.visual_name
@@ -20605,7 +20794,7 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 		made_visual = _create_living_tree_fallback(pos, visual_name)
 	if made_visual:
 		var action_id := "fell_tree_%d" % tree_id
-		var was_depleted := _depleted_action_ids.has(action_id)
+		var was_depleted := is_action_depleted(action_id)
 		if was_depleted:
 			# Tree was cut in a previous session — replace visual with stump
 			var tree_node := get_node_or_null(visual_name)

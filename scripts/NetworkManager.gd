@@ -55,6 +55,10 @@ var pending_player_name := ""
 # player_id -> { "name": String, "pos": Vector3, "rot": float, "ready": bool }
 var players: Dictionary = {}
 var rowboat_state: Dictionary = {}
+var east_boat_state: Dictionary = {}
+# Latest snapshot per sea boat: "east" is the pier launch, "eastN" beach rowboats.
+var east_boat_states: Dictionary = {}
+var east_boat_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
 var _chat_group_seq := 0
 
@@ -582,6 +586,9 @@ func close_connection() -> void:
 	is_host = false
 	players.clear()
 	rowboat_state.clear()
+	east_boat_state.clear()
+	east_boat_states.clear()
+	east_boat_peers.clear()
 	chat_groups.clear()
 	_chat_group_seq = 0
 
@@ -613,6 +620,7 @@ func _kick_if_unregistered(id: int) -> void:
 		p.disconnect_peer(id)
 
 func _on_peer_disconnected(id: int) -> void:
+	east_boat_peers.erase(id)
 	_ws_congested_since.erase(id)
 	if is_host and id == _weather_source_peer:
 		_weather_source_peer = 0
@@ -909,9 +917,9 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 	else:
 		_last_inbound_ms = Time.get_ticks_msec()
 	var boat_scene := get_tree().current_scene
-	if is_host and boat_scene != null and is_instance_valid(boat_scene.get("lake_rowboat")):
-		var boat = boat_scene.lake_rowboat
-		if boat.occupant == id:
+	if is_host and boat_scene != null and boat_scene.has_method("occupied_boat"):
+		var boat = boat_scene.occupied_boat(id)
+		if boat != null:
 			pos = boat.global_position
 			rot = boat.rotation.y + PI
 			anim = "rowing/Stroke"
@@ -1637,8 +1645,33 @@ func request_rowboat(action: String) -> void:
 	if not _accepts_client_request(sender):
 		return
 	var scene := get_tree().current_scene
-	if scene != null and is_instance_valid(scene.get("lake_rowboat")):
-		scene.lake_rowboat.request_action(sender, action)
+	if scene == null:
+		return
+	# Legacy peers never announce east support: do not deliver extra
+	# vessels' transforms to a client which would apply them to the lake boat.
+	if action == "east:hello":
+		if east_boat_peers.has(sender):
+			return
+		east_boat_peers[sender] = true
+		var announced: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		for b in announced.values():
+			if is_instance_valid(b):
+				b.send_snapshot(sender)
+		if announced.is_empty() and is_instance_valid(scene.get("east_rowboat")):
+			scene.east_rowboat.send_snapshot(sender)
+		return
+	var key := action.get_slice(":", 0)
+	if key.begins_with("east"):
+		if not east_boat_peers.has(sender):
+			return
+		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		var vessel = boats.get(key, scene.get("east_rowboat") if key == "east" else null)
+		if is_instance_valid(vessel):
+			vessel.request_action(sender, action.trim_prefix(key + ":"))
+		return
+	var boat = scene.get("lake_rowboat")
+	if is_instance_valid(boat):
+		boat.request_action(sender, action)
 
 @rpc("any_peer", "unreliable_ordered")
 func rowboat_input(axis: Vector2) -> void:
@@ -1646,17 +1679,30 @@ func rowboat_input(axis: Vector2) -> void:
 	if not _accepts_client_request(sender) or not axis.is_finite():
 		return
 	var scene := get_tree().current_scene
-	if scene != null and is_instance_valid(scene.get("lake_rowboat")):
-		scene.lake_rowboat.accept_input(sender, axis)
+	if scene != null and scene.has_method("occupied_boat"):
+		var boat = scene.occupied_boat(sender)
+		if boat != null:
+			boat.accept_input(sender, axis)
 
 @rpc("authority", "reliable")
 func sync_rowboat(state: Dictionary) -> void:
 	if is_host:
 		return
-	rowboat_state = state
+	var boat_id := str(state.get("boat_id", "lake"))
+	if boat_id.begins_with("east"):
+		east_boat_states[boat_id] = state
+		if boat_id == "east":
+			east_boat_state = state
+	elif boat_id == "lake":
+		rowboat_state = state
+	else:
+		return
 	var scene := get_tree().current_scene
-	if scene != null and is_instance_valid(scene.get("lake_rowboat")):
-		scene.lake_rowboat.apply_network_state(state)
+	if scene != null:
+		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		var boat = boats.get(boat_id, scene.get("east_rowboat") if boat_id == "east" else scene.get("lake_rowboat"))
+		if is_instance_valid(boat):
+			boat.apply_network_state(state)
 
 func get_my_id() -> int:
 	if multiplayer == null or not multiplayer.has_multiplayer_peer():

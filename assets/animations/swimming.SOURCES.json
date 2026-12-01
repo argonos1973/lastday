@@ -1,0 +1,15 @@
+{
+  "source": "https://www.mixamo.com/",
+  "name": "Swimming",
+  "source_file": "assets_src/Swimming.fbx",
+  "source_sha256": "f280a1082efb2887f8590dc9a072a29921d4f8c53f89af2a2407a80c80b5775f",
+  "source_frames": [
+    1.0,
+    137.0
+  ],
+  "fps": 30,
+  "bones": 67,
+  "meshes": 0,
+  "adaptation": "Mesh/textures removed; rotation-only rebake keeps the stroke in place.",
+  "regenerate": "tools/blender/import_swimming.py"
+}

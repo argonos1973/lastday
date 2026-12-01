@@ -3,15 +3,20 @@
 const fs = require("fs"), path = require("path"), http = require("http"), assert = require("assert");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const snapshots = JSON.parse(fs.readFileSync("build/tmp/phase1-monitor-states.json", "utf8"));
+const coastPois = [
+  {kind:"military",pos:[773,4.2,675]},{kind:"military",pos:[795,4.2,675]},
+  {kind:"military",pos:[930,3.2,525]},{kind:"military",pos:[950,3.2,525]}
+];
+const withCoast = state => ({...state,pois:[...(state.pois || []),...coastPois]});
 let current = snapshots[0], polls = 0;
 const server = http.createServer((req,res)=>{
   const name = new URL(req.url,"http://localhost").pathname;
   if(name === "/status.json") {
     polls++;
     res.setHeader("Content-Type","application/json");
-    return res.end(JSON.stringify(current));
+    return res.end(JSON.stringify(withCoast(current)));
   }
-  const file = {"/": "bot_monitor.html", "/index_en.html":"bot_monitor_en.html", "/bot_plans.js":"bot_plans.js"}[name];
+  const file = {"/": "bot_monitor.html", "/index_en.html":"bot_monitor_en.html", "/bot_plans.js":"bot_plans.js", "/coast_map_features.js":"coast_map_features.js", "/coast_map_overlay.js":"coast_map_overlay.js"}[name];
   if(!file) {res.statusCode=404;return res.end();}
   res.setHeader("Content-Type",file.endsWith(".js")?"text/javascript":"text/html");
   res.end(fs.readFileSync(path.join("tools/web",file)));
@@ -41,6 +46,23 @@ const server = http.createServer((req,res)=>{
         }
       }
       assert(await page.locator("#mapCanvas").count(),"tactical map preserved");
+      const coastProbe = await page.evaluate(() => {
+        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d"), mv = eval("mapView");
+        const sample = (x,z) => {
+          const sx = ((x - mv.cx) / mv.halfSpan * 0.5 + 0.5) * (c.width - 24) + 12;
+          const sz = ((z - mv.cz) / mv.halfSpan * 0.5 + 0.5) * (c.height - 24) + 12;
+          return Array.from(ctx.getImageData(Math.round(sx), Math.round(sz), 1, 1).data);
+        };
+        return {halfSpan:mv.halfSpan,sea:sample(700,500),island:sample(850,640),beach:sample(498,500),
+          northSea:sample(700,-200),northBeach:sample(498,-200)};
+      });
+      assert(coastProbe.halfSpan >= 1000, "coastal POIs expand the tactical map extent");
+      assert(coastProbe.sea[2] > coastProbe.sea[0] && coastProbe.sea[1] > coastProbe.sea[0], "sea layer visible");
+      assert(coastProbe.island[1] > coastProbe.island[0] && coastProbe.island[1] > coastProbe.island[2], "island layer visible");
+      assert(coastProbe.beach[0] > coastProbe.beach[2], "beach layer visible");
+      assert(coastProbe.northSea[2]>coastProbe.northSea[0] && coastProbe.northSea[1]>coastProbe.northSea[0], "north sea visible");
+      assert(coastProbe.northBeach[0]>coastProbe.northBeach[2], "north beach visible");
+      await page.locator("#mapCanvas").screenshot({path:`outputs/coast/preview-monitor-${lang}.png`});
       assert(await page.locator(".plan-panel").count()===4,"all four NPC cards preserved");
       const recent = Array.from({length:8}, (_,i)=>({provider:"groq",model:`model-${i}`,http:200,started:1}));
       current={...current,timestamp:current.timestamp+1,groq:{...current.groq,recent_calls:recent}};

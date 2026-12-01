@@ -157,3 +157,24 @@ resumption of all four NPCs. Its `--only-s1`, `--only-s17`, `--only-s18` and
 `--only-s19` user arguments isolate the full cycle and thermal recovery cases
 (place them after `--`). S19 checks actual travel toward the strategic target
 after recovery, not only a plan-state transition.
+
+## Boats and coastal travel
+
+`BotBoatTravel` owns only transport while an authoritative bot approaches,
+rows or fishes from a boat. The coordinator still ticks survival and inventory
+care first. Ashore, ordinary sensing, looting, combat and recovery resume.
+Safety returns suspend strategic work through `BotInterruptionManager`;
+they must not become evidence that an island is unreachable.
+
+`BotCoastNavigation` builds bounded coastal graphs during world loading.
+Island tent waypoints use the same doorway rules as mainland tents. Boat
+movement uses the ordinary rowing inputs and physical landing queries.
+Reservations cover island visits, are enforced by the authority and are
+released on return or death. Saved journeys retain inventory and
+`bot_gun_ammo`, including partially filled magazines, without granting supplies.
+Marine fishing stays separate from potable-water selection.
+
+Run `tools/debug/BotBoatRegression.gd` normally and with `-- --fallback-nav`.
+It covers both islands, real pickups, boat fishing, a safety return using the
+survival loop, contested seats and restoration ashore and afloat. Keep the
+human `RowboatRegression` and ENet `RowboatNetworkRegression` checks passing.

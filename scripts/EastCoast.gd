@@ -1,0 +1,263 @@
+extends RefCounted
+
+const DIR := "res://assets/models/environment/east_coast/"
+const Landscape = preload("res://scripts/CoastLandscape.gd")
+const Military = preload("res://scripts/CoastMilitary.gd")
+const STATION := Vector3(25, 0, 630)
+const DOOR := STATION + Vector3(-1.1,.15,4.86)
+const PIER := Vector3(509,0,690)
+const LANDSCAPE_OFFSET := Vector3(510,0,684)
+const CAY := Vector3(800,0,690)
+const SALT_ISLAND := Vector3(940,0,529)
+const NORTH_ISLAND := Vector3(760,0,-301)
+const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND]
+const MOORING := Vector3(516,.065,693.0)
+# Floating rowboats moored just past the waterline, at profile u≈505
+# (pos.x = 505 + shore_shift(z)) so the bow stays wet and the stern shoreward.
+const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0}
+const BOUNDS := Rect2(500,-500,550,1400)
+const FLOOR_HEIGHT := 3.8
+const STATION_GROUND := .15
+const STATION_ROOF := STATION_GROUND+FLOOR_HEIGHT*2
+const WATER_Y := .265
+# Additional query-only bit: characters, dropped items and hulls cannot turn
+# open water into a temporary landing surface. Bodies retain layer 1 for feet.
+const BED_LAYER := 1 << 20
+const SAMPLE := preload("res://scripts/Shotgun.gd").NAME
+const SHELLS := "Cartuchos de corredera"
+const SHELL_TYPE := "ammo_shell"
+
+# The shoreline is no longer a straight line at x≈501: a sum of sines shifts
+# the whole profile east/west with z (single source: CoastLandscape).
+static func shore_shift(z: float) -> float:
+	return Landscape.shore_shift(z)
+
+static func shore_x(z: float) -> float:
+	return 501.3 + shore_shift(z)
+
+static func item_model(item_name: String) -> String:
+	match item_name:
+		SAMPLE, "Muestra de escopeta": return DIR + "exhibit.glb"
+		SHELLS: return DIR + "shell_box.glb"
+	return ""
+
+static func station_contains(pos: Vector3, margin := 0.0) -> bool:
+	return absf(pos.x-STATION.x) <= 7+margin and absf(pos.z-STATION.z) <= 5+margin
+
+static func station_shelters(pos: Vector3) -> bool:
+	var p:=pos-STATION
+	return station_contains(pos,-.2) and p.y>=-.2 and (p.y<STATION_ROOF-.15 \
+		or (p.x< -3.9 and p.z<3.3 and p.y<10.2))
+
+static func install_part(world, name_: String, origin: Vector3, server: bool, distance: float) -> void:
+	for suffix in ["_physics",""]:
+		if server and suffix.is_empty():
+			continue
+		var part: Node3D = load(DIR + name_ + suffix + ".glb").instantiate()
+		part.position = origin
+		world.add_child(part)
+		if suffix == "_physics" and name_ != "station":
+			for body in part.find_children("*","StaticBody3D",true,false):
+				body.collision_layer |= BED_LAYER
+		elif suffix == "_physics":
+			for body in part.find_children("*","StaticBody3D",true,false):
+				if str(body.name).begins_with("StairRamp"):
+					body.add_to_group("stair_surface")
+		if suffix.is_empty():
+			for m in part.find_children("*","MeshInstance3D",true,false):
+				m.visibility_range_end = 45 if str(m.name).begins_with("Interior") else distance
+				var terrain_names := {"cay":"Cayo de Pinos","salt_island":"Bajo de Sal","north_island":"Isla Norte"}
+				# Only the island heightfield takes the ground shader; rock
+				# outcrops take rock and authored structures keep materials.
+				if terrain_names.has(name_) and str(m.name) == terrain_names[name_]:
+					m.material_override=Landscape.ground_material()
+				elif str(m.name).ends_with("Details"):
+					m.material_override=Landscape.rock_material()
+				elif name_=="mainland" and str(m.name).begins_with("PlayaDressing"):
+					# Baked beach clutter in 100 m chunks: vertex-coloured, lit
+					# from both sides (grass blades, seaweed) and range-culled.
+					m.material_override=Landscape.dressing_material()
+					m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					m.visibility_range_end=150
+					m.visibility_range_end_margin=20
+					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				elif name_=="mainland":
+					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.ground_material()
+					# Long shoreline bounds must not cull at their distant centre.
+					m.visibility_range_end=0
+					# Sand and seabed only receive shadows: a ground sheet
+					# drawn again in every cascade shades nothing.
+					if not str(m.name).ends_with("Details"):
+						m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+static func create(world, server: bool) -> void:
+	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
+	install_part(world,"pier",PIER-Vector3(28,.15,13),server,160)
+	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
+	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
+	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)
+	Military.create(world,server)
+	var door := Door.new()
+	door.name = "litoral_07_door"
+	door.position = DOOR
+	world.add_child(door)
+	door.setup("Puerta de la comisaria",Vector3(2.2,2.5,.13),Color.DARK_SLATE_GRAY,-95,"",true)
+	if not server:
+		var leaf: Node3D = load(DIR+"door.glb").instantiate()
+		door.add_child(leaf)
+		for m in leaf.find_children("*","MeshInstance3D",true,false):
+			m.visibility_range_end = 120
+	var idx: int = world._register_wildlife_blocker(STATION,9)
+	world.wildlife_blockers[idx].merge({"door":door,"door_name":str(door.name),"door_pos":DOOR,
+		"door_center":STATION+Vector3(0,.15,4.86),"door_out_dir":Vector2.DOWN,
+		"house_bounds":Rect2(STATION.x-7,STATION.z-5,14,10)},true)
+	# Physical salt-water bed and a continuous apron from the old ground plane.
+	var centre := BOUNDS.get_center()
+	world._create_invisible_collision_box("EastSeabed",Vector3(centre.x,-6.4,centre.y),
+		Vector3(BOUNDS.size.x,.4,BOUNDS.size.y),1|BED_LAYER)
+	install_part(world,"mainland",Vector3(500,0,0),server,0)
+	if not server:
+		var art: Node3D=load(DIR+"sea.glb").instantiate()
+		var water:=Landscape.Water.new()
+		water.name="CoastalWater"
+		water.mesh=(art.find_child("MarCostero",true,false) as MeshInstance3D).mesh
+		water.position=Vector3(500,WATER_Y,0)
+		water.material_override=MaterialFactory.make_river_water_material()
+		water.scene_reflections_enabled=false
+		water.layers=1<<16
+		water.set_is_lake(true)
+		water.add_to_group("river_water")
+		water.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var horizon:=MeshInstance3D.new()
+		horizon.mesh=(art.find_child("HorizonteMarino",true,false) as MeshInstance3D).mesh
+		horizon.layers=water.layers
+		horizon.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		water.add_child(horizon)
+		art.free()
+		world.add_child(water)
+		# RiverWater._ready duplicates/configures the lake material. Share the
+		# final instance, including later weather changes, across the horizon.
+		horizon.material_override=water.material_override
+		# The sea mesh encodes depth across the beach shelf in its UVs; only
+		# the near water takes the shallow tint (the horizon skirt is deep).
+		water.material_override.set_shader_parameter("shallow_strength",1.0)
+		Landscape.add_fish(world,Landscape.fish_specs(LANDSCAPE_OFFSET,Callable(EastCoastDepth,"depth")))
+	# Contain foot travel at the edge of the new seabed, not across the entrance.
+	for wall in [[Vector3(BOUNDS.end.x,-6.4,centre.y),Vector3(.4,12,BOUNDS.size.y)],
+			[Vector3(centre.x,-6.4,BOUNDS.position.y),Vector3(BOUNDS.size.x,12,.4)],
+			[Vector3(centre.x,-6.4,BOUNDS.end.y),Vector3(BOUNDS.size.x,12,.4)]]:
+		world._create_invisible_collision_box("SeaLimit",wall[0],wall[1])
+	var boats: Dictionary = {}
+	var boat = load("res://scripts/EastBoat.gd").new()
+	boat.name = "EastLaunch"
+	boat.boat_id = "east"
+	boat.mooring = MOORING
+	boat.position = MOORING
+	boat.rotation.y = PI/2
+	boats["east"] = boat
+	world.add_child(boat)
+	# Extra rowboats moored along the beach use the animated lake-oars model
+	# instead of the authored pier launch: players get oar motion, splash and
+	# rowing sound exactly like the lake boat.
+	for id: String in BEACH_BOATS:
+		var zb: float = BEACH_BOATS[id]
+		var row = load("res://scripts/EastBoat.gd").new()
+		row.name = "EastRowboat" + id.trim_prefix("east")
+		row.boat_id = id
+		row.mooring = Vector3(505.0 + shore_shift(zb), MOORING.y, zb)
+		row.position = row.mooring
+		row.rotation.y = PI/2
+		row.rowboat_visual = true
+		boats[id] = row
+		world.add_child(row)
+	world.east_boats = boats
+	world.east_rowboat = boats["east"]
+	_create_saltwater_actions(world)
+	_create_island_orchards(world)
+	if not server:
+		var sea: Node = load("res://scripts/SeaAmbience.gd").new()
+		world.add_child(sea)
+		var waves: Node = load("res://scripts/ShoreWaves.gd").new()
+		world.add_child(waves)
+	for def in [["litoral_07_sample",SAMPLE,"weapon_rifle",3.2,1,Vector3(4.15,.98,-2.45)],
+			["litoral_07_shells",SHELLS,SHELL_TYPE,.07,4,Vector3(3.52,.98,-2.48)]]:
+		world._create_pickup_item({"id":def[0],"name":def[1],"type":def[2],"weight":def[3],"qty":def[4],
+			"pos":STATION+def[5],"floor_y":.98,"paths":[item_model(def[1])],"scale":1.0,
+			"rot":Vector3(0,90,90) if def[1]==SAMPLE else Vector3.ZERO})
+		var visual = world.get_node_or_null("Pickup_"+def[0])
+		if visual:
+			for m in visual.find_children("*","MeshInstance3D",true,false):
+				m.visibility_range_end = 20
+
+# A pure sampler is available during generation, before physics has registered
+# the imported collision shapes. It never marks the sea as drinking water.
+class EastCoastDepth:
+	static func depth(pos: Vector3) -> float:
+		return maxf(0,WATER_Y-ground_height(pos))
+	static func ground_height(pos: Vector3) -> float:
+		var floor_y:=Landscape.height_at(pos,LANDSCAPE_OFFSET)
+		# u is the cross-shore coordinate after the wavy waterline shift.
+		var u:=pos.x-Landscape.shore_shift(pos.z)
+		if u<488:
+			floor_y=maxf(floor_y,0.0)
+		elif u<492:
+			floor_y=maxf(floor_y,lerpf(-.04,.11,(u-488)/4))
+		elif u<=497:
+			floor_y=maxf(floor_y,lerpf(.11,.44,(u-492)/5))
+		elif u<=500:
+			floor_y=maxf(floor_y,lerpf(.44,.56,(u-497)/3))
+		elif u<504:
+			floor_y=maxf(floor_y,lerpf(.56,-.35,(u-500)/4))
+		elif u<526:
+			floor_y=maxf(floor_y,lerpf(-.35,-2,(u-504)/8) if u<512 else lerpf(-2,-6,(u-512)/14))
+		return floor_y
+
+static func append_forest(world, batches: Array, positions: Array) -> void:
+	for spec: Dictionary in Landscape.trees():
+		var t:=Landscape.tree_transform(spec,LANDSCAPE_OFFSET)
+		var variant:=int(spec.variant)
+		batches[variant].append(t)
+		positions.append(t.origin)
+		var tree_id:=absi(roundi(t.origin.x)*73856093 ^ roundi(t.origin.z)*19349663)
+		world._register_tree_in_grid({"pos":t.origin,"id":tree_id,"visual_name":"Tree_%d"%tree_id,
+			"active":false,"multimesh":true,"variant_idx":variant,"mm_transform":t})
+
+# Small orchards on every island: fruit trees double as food sources for
+# bots and players visiting by boat.
+static func _create_island_orchards(world) -> void:
+	var idx := 90
+	for isl: Vector3 in ISLANDS:
+		for off: Vector2 in [Vector2(-30,18),Vector2(24,-22),Vector2(6,34),Vector2(-14,-40),Vector2(38,10)]:
+			var pos := Vector3(isl.x+off.x,0,isl.z+off.y)
+			if world._can_place_ground_vegetation(pos):
+				world._create_fruit_tree(pos,idx)
+				idx += 1
+
+static func _create_saltwater_actions(world) -> void:
+	var points: Array=[]
+	# Keep existing action IDs stable for old saves; append the northern coast.
+	for z in range(355,897,6):
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+	for field: Dictionary in Landscape.data().fields:
+		if str(field.name)=="Faro del Oeste":
+			continue
+		for i in field.heights.size():
+			var h:=float(field.heights[i])
+			if h<-.25 or h>.28:
+				continue
+			var p:=Vector3(field.x+(i%int(field.nx))*field.step,WATER_Y,
+				field.z+floorf(float(i)/int(field.nx))*field.step)+LANDSCAPE_OFFSET
+			var near:=false
+			for other: Vector3 in points:
+				if p.distance_squared_to(other)<5.5*5.5:
+					near=true
+					break
+			if not near:
+				points.append(p)
+	for z in range(-495,355,6):
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+	for i in points.size():
+		var action=world._create_world_action("coast_seawater_%d"%i,"drink_seawater","Agua del mar",
+			points[i],Vector3(5,.5,5),Color(0,0,0,0),true,false)
+		action.set_meta("water_reach",3.5)
+		action.set_meta("drink_source","del mar")

@@ -50,6 +50,11 @@ func _ready() -> void:
 		_audio.play()
 
 func _process(delta: float) -> void:
+	# On the dedicated server there is no viewer or listener: skip the fly
+	# animation and the audio stream entirely.
+	if OS.has_feature("dedicated_server"):
+		set_process(false)
+		return
 	_t += delta
 	_cull_timer -= delta
 	if _cull_timer <= 0.0:

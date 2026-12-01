@@ -8,6 +8,8 @@ const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
 const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
+const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
+var boat_travel:=BoatTravel.new()
 
 # Gestor de Supervivientes IA (bots con modelo, ropa, inventario y acciones reales):
 # - Todos los supervivientes IA nacen HOSTILES hacia los jugadores: los cazan a
@@ -37,7 +39,7 @@ const BOT_CONFIGS := [
 		"hair_style": "ponytail",
 		"beard_stage": 0,
 		"top_color": Color(0.5, 0.45, 0.2),
-		"bottom_color": Color(0.2, 0.2, 0.5),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.35, 0.15, 0.1),
 		"hair_color": Color(0.65, 0.25, 0.1),
 		"skin_color": Color(0.82, 0.68, 0.55),
@@ -75,7 +77,7 @@ const BOT_CONFIGS := [
 		"hair_style": "long",
 		"beard_stage": 0,
 		"top_color": Color(0.6, 0.2, 0.3),
-		"bottom_color": Color(0.1, 0.15, 0.25),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.2, 0.2, 0.22),
 		"hair_color": Color(0.08, 0.06, 0.04),
 		"skin_color": Color(0.78, 0.65, 0.52),
@@ -151,7 +153,7 @@ const BOT_CONFIGS := [
 		"hair_style": "crop",
 		"beard_stage": 0,
 		"top_color": Color(0.2, 0.25, 0.12),
-		"bottom_color": Color(0.3, 0.3, 0.35),
+		"bottom_color": MaterialFactory.KHAKI,
 		"shoes_color": Color(0.5, 0.25, 0.15),
 		"hair_color": Color(0.02, 0.02, 0.02),
 		"skin_color": Color(0.7, 0.58, 0.45),
@@ -574,9 +576,14 @@ var force_memory_io := false
 
 func setup(main_world: Node) -> void:
 	world = main_world
+	if is_instance_valid(world.get("east_rowboat")) and (world.get("net")==null or not world.net.is_connected or world.net.is_host):
+		boat_travel.navigation.prepare(world)
 	_ai_load_memory()
 	spawn_all_bots()
 	_ai_save_live_status()
+
+func save_boat_journey(boat) -> String:
+	return boat_travel.save_journey(self,boat)
 
 static func is_bot_peer_id(pid: int) -> bool:
 	return pid >= 901 and pid <= 909
@@ -1138,6 +1145,10 @@ func _random_bot_spawn(cfg: Dictionary, avoid_pos: Vector3 = Vector3.INF) -> Vec
 				continue
 			if world.has_method("_is_near_river") and world._is_near_river(cand, 30.0):
 				continue
+			if world.has_method("resolve_spawn_point"):
+				cand=world.resolve_spawn_point(cand)
+				if cand==Vector3.INF:
+					continue
 			if _is_pos_blocked(cand, 0.7):
 				continue
 			var sep := _min_dist_to_survivors(cand)
@@ -1304,7 +1315,7 @@ func _spawn_bot(cfg: Dictionary) -> void:
 		"backpack": bp_str,
 		"held_item": held_str,
 		"is_aiming": false,
-		"has_rifle": held_str == "Fusil de asalto" or held_str == "Rifle francotirador",
+		"has_rifle": PlayerController._is_rifle_item_name(held_str),
 		"sleeping": false,
 		"sitting": false,
 		"prone": false,
@@ -1573,6 +1584,9 @@ var perf_seg := {}
 func _pbm(seg_name: String, t0: int) -> void:
 	perf_seg[seg_name] = int(perf_seg.get(seg_name, 0)) + (Time.get_ticks_usec() - t0)
 
+# Diagnostic probe: wraps a tick-cascade call and attributes its time. The
+# Callable indirection adds ~1us per call — used only on suspected hot sites.
+
 # --- CombatProf driver (LD_COMBAT_PROF): arms rifle bots on the local player
 # and dumps per-segment timings every 10 s. Inert in normal runs.
 var _cprof_armed := false
@@ -1628,6 +1642,7 @@ func tick(delta: float) -> void:
 	if net != null and net.is_connected and not net.is_host:
 		_refresh_client_bot_avatars()
 		return
+	boat_travel.restore_pending(self)
 	var _pt := Time.get_ticks_usec()
 	if CombatProf.driver:
 		_combat_probe_driver(delta)
@@ -1654,8 +1669,12 @@ func tick(delta: float) -> void:
 		_tick_bot(b, delta)
 		if b.has("_ground_claim") and int(b.get("_ground_last_tick", -1)) != int(b.get("_ground_tick", 0)):
 			_cancel_bot_ground_pickup(b)
+		var _pst := Time.get_ticks_usec()
 		PlanManager.sync(self, b, Time.get_ticks_msec())
+		_pbm("plan_sync", _pst)
+		var _fmt := Time.get_ticks_usec()
 		_finish_bot_motion_tick(b,before,delta)
+		_pbm("finish_motion", _fmt)
 		_pbm("actor_%s" % bot_id, bot_started)
 	_pbm("tick_bot", _pt)
 	_sense_budget_active = false
@@ -1722,7 +1741,7 @@ func _bot_visual_has_rifle(b: Dictionary) -> bool:
 	# Network/puppet rifle state means "a firearm is physically in the hands".
 	# Deriving it from held_item avoids stale true flags when ignition, food or
 	# tools temporarily replace the firearm.
-	return str(b.get("held_item", "")) in ["Fusil de asalto", "Rifle francotirador"]
+	return PlayerController._is_rifle_item_name(str(b.get("held_item", "")))
 
 func _bot_effective_net_anim(b: Dictionary) -> String:
 	var raw := str(b.get("anim", "idle"))
@@ -1896,6 +1915,10 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["aggro_timer"] = maxf(0.0, float(b["aggro_timer"]) - delta)
 	if float(b["aggro_timer"]) <= 0.0:
 		b["aggro_target"] = null
+	var _ph0 := Time.get_ticks_usec()
+	_pbm("ph00", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# flee_until/hide_timer decaen aqui, no solo dentro de la rama de
 	# combate/descanso: si el enemigo desaparecia con la huida a medio,
 	# el flag quedaba clavado >0 para siempre — el bot no volvia a poder
@@ -1926,6 +1949,11 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	var needs_started := Time.get_ticks_usec()
 	_maintain_bot_needs(b, delta)
 	_pbm("maintain_needs", needs_started)
+	var _btt := Time.get_ticks_usec()
+	if boat_travel.tick(self,b,delta):
+		_pbm("boat_travel", _btt)
+		return
+	_pbm("boat_travel", _btt)
 
 	# Sedentarismo: re-anchora al salir del radio (una salida reinicia la
 	# inquietud porque ya se movio) y acumula tiempo dentro. Es solo un
@@ -1985,10 +2013,14 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			b["_roof_threat_msec"] = Time.get_ticks_msec()
 		_pbm("sense_threats", sense_started)
 		sense_started = Time.get_ticks_usec()
+		var _lt0 := Time.get_ticks_usec()
 		b["_s_leader"] = _resolve_team_leader(b)
+		_pbm("leader", _lt0)
 		var has_wolf := _bot_has_tamed_wolf(b)
 		b["_s_has_wolf"] = has_wolf
+		var _tw0 := Time.get_ticks_usec()
 		b["_s_tame_wolf"] = null if has_wolf else _find_tameable_wolf(b, 20.0)
+		_pbm("tame_scan", _tw0)
 		_note_bot_wolf_life(b, has_wolf)
 		if has_wolf:
 			_sync_bot_wolf_orders(b)
@@ -2006,7 +2038,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			and int(b.get("_ground_tick", 0)) - int(b.get("_fire_loot_tick", -100)) <= 30 \
 			and not _loot_claimed_by_other(b, fire_loot_id) \
 			and not _is_goal_blacklisted(b, _loot_entry_pos(b["_s_loot"])) \
-			and not ("_depleted_action_ids" in world and world._depleted_action_ids.has(fire_loot_id))
+			and not ("_depleted_action_ids" in world and world.is_action_depleted(fire_loot_id))
 		if not keep_fire_loot:
 			if not fire_loot_id.is_empty():
 				_loot_clear(b)
@@ -2017,8 +2049,12 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		# alla del radio de saqueo oportunista — antes de que se haga de noche.
 		if (b["_s_loot"] as Dictionary).is_empty() \
 				and (_is_pre_night() or _is_world_night()) and not _bot_night_fire_ready(b, proxy):
+			var _fp0 := Time.get_ticks_usec()
 			b["_s_loot"] = _find_fire_prep_loot(b, 60.0)
+			_pbm("prep_loot", _fp0)
+		var _rs0 := Time.get_ticks_usec()
 		b["_s_raid_shelter"] = _find_nearby_raidable_shelter(b, 38.0)
+		_pbm("raid_shelter", _rs0)
 		# Robo dirigido tras una negativa: el refugio de quien le nego ayuda
 		# tiene prioridad sobre cualquier otro alijo cercano (caduca en 5 min).
 		var steal_t: Dictionary = b.get("_steal_target", {})
@@ -2028,10 +2064,18 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 				b["_steal_target"] = {}
 			else:
 				b["_s_raid_shelter"] = st_sh
+		var _ob0 := Time.get_ticks_usec()
 		_observe_nearby_world(b)
+		_pbm("observe", _ob0)
+		var _fh0 := Time.get_ticks_usec()
 		_tick_fauna_hearing(b)
+		_pbm("hearing", _fh0)
+		var _sk0 := Time.get_ticks_usec()
 		_try_share_allied_knowledge(b, delta)
+		_pbm("share_know", _sk0)
+		var _su0 := Time.get_ticks_usec()
 		_bot_social_update(b)
+		_pbm("social", _su0)
 		# Orden de equipo "equip" o incursion propia: si no queda equipo suelto
 		# a mano, se da por cumplida — salvo que el bot siga desarmado con una
 		# base militar conocida y la incursion no este vetada por un fallo
@@ -2047,10 +2091,17 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b.erase("_velada_done") # velada nueva cada noche
 	if not _is_pre_night():
 		b["_prep_logged"] = false
+	var _vc0 := Time.get_ticks_usec()
 	_validate_shelter_claim(b)
+	_pbm("shelter_claim", _vc0)
+	var _tb0 := Time.get_ticks_usec()
 	_sync_team_base(b)
+	_pbm("team_base", _tb0)
 	var sh_pos: Vector3 = b["shelter_pos"]
 	var hiding_in_shelter: bool = float(b["hide_timer"]) > 0.0 and sh_pos != Vector3.INF and proxy.global_position.distance_to(sh_pos) < 2.6
+	_pbm("ph01", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Luz nocturna con antorcha — o antorcha de rescate cuando se esta
 	# helando: de dia tambien da calor real (ver _bot_survival_tick).
 	var has_headlamp := _bot_has_headlamp_worn(b)
@@ -2100,11 +2151,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# agua fria drena temp mas rapido que el fuego la sube).
 	if world != null and world.has_method("get_river_depth_at"):
 		var cur_depth := float(world.get_river_depth_at(proxy.global_position))
-		# Ya mojado, un vado al tobillo no es una emergencia distinta de la
-		# orilla seca: tratarlo como escape absoluto oscilaba contra el objetivo
-		# que cruzaba ese mismo vado y dejaba al bot corriendo en el sitio.
-		var cold_water := cur_depth > WADE_DEPTH and _bot_cold_water_guard(b)
-		if cur_depth > FORD_MAX_DEPTH or cold_water:
+		if _bot_needs_water_escape(b, cur_depth):
+			var cold_water := _bot_cold_water_guard(b)
 			b["drink_at"] = Vector3.INF
 			b["drinking_timer"] = 0.0
 			b["crouching"] = false
@@ -2175,6 +2223,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 
 	# 2) Detectar amenazas inmediatas: lobos/osos hostiles cercanos
 	var predator := _sensed_node(b, "_s_predator")
+	_pbm("ph02", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# El lobo que estaba domesticando no es "un depredador mas" mientras no
 	# se revuelva: interrumpido por OTRA amenaza, no se le dispara ni se
 	# huye de el por inercia. Si se vuelve agresivo, cae aqui como cualquiera.
@@ -2311,6 +2362,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		_engage_foe(b, human_foe, delta)
 		return
 
+	_pbm("ph03", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Sleep damage starts below 10. Do not wait for optional jobs or a
 	# distant camp when the current spot is safe for an uninterrupted nap.
 	var vst_med: SurvivalStats = b.get("vstats")
@@ -2436,6 +2490,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["drink_giveup"] = maxf(0.0, float(b.get("drink_giveup", 0.0)) - delta)
 	var thirst_lessons := int((b.get("_mem", {}).get("death_lessons", {}) as Dictionary).get("dehydrated", 0))
 	var thirsty_line := 35.0 + (13.0 if bool(b.get("_mem", {}).get("scarcity", false)) else 0.0) + minf(18.0, float(thirst_lessons) * 6.0)
+	_pbm("ph04", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# En una planta superior la sed moderada ya es urgente operativa: aunque
 	# bajar sea posible, quedan escaleras/puerta/calle antes de la fuente.
 	# Empezar al 35 como en campo abierto consumia toda la reserva dentro del edificio.
@@ -2583,6 +2640,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		# el proximo escaneo de sed en ~4 s. Antes este return se ejecutaba
 		# siempre y el bot quedaba congelado en idle para siempre.
 
+	_pbm("ph05", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# Hambre critica con carne/pescado ya cocinable en la mochila: convertir
 	# esa comida segura gana al forrajeo incierto y a las tareas de campamento.
 	# La rama general de cocina queda mucho mas abajo; sin esta excepcion un
@@ -2706,6 +2766,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		else:
 			_move_bot_towards(b, lpos, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
 		return
+
+	_pbm("ph06", _ph0)
+	_ph0 = Time.get_ticks_usec()
 
 	# 5a) Saqueo y desmontaje de refugios ajenos: roba lo util y si el refugio
 	# le sirve como material lo desmonta (3 s) para llevarse los 11 palos.
@@ -2846,6 +2909,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		else:
 			b["no_fire_spot"] = true
 		return
+
+	_pbm("ph07", _ph0)
+	_ph0 = Time.get_ticks_usec()
 
 	# De noche o con poca salud o emboscando (bandido), el superviviente vuelve a su refugio
 	# (o a la casa/fogata segura mas cercana si aun no construyo el suyo), cocina y descansa.
@@ -3042,6 +3108,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 				b["anim"] = "sit"
 		return
 
+	_pbm("ph08", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	# 6b) Crafteo: sin urgencias, fabrica con los mismos RECIPES que un jugador
 	# (herramientas, armas, flechas, cuerda, ropa de piel, antorcha, comida...)
 	if _bot_try_craft(b, delta):
@@ -3052,7 +3121,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# necesidades ni encargos pendientes, el superviviente se refugia en casa
 	# y descansa — no vaga todo el dia arriba y abajo. Sale solo cuando
 	# necesita provisiones/loot o la IA tactica le marca un destino.
-	if not starving_or_parched and _bot_has_own_base(b) and not _bot_needs_outing(b):
+	if not starving_or_parched and not b.has("_boat_journey") and _bot_has_own_base(b) and not _bot_needs_outing(b):
 		var home_spot := _bot_fire_safe_spot(sh_pos, proxy.global_position.y, b)
 		var d_home := Vector2(proxy.global_position.x - home_spot.x, proxy.global_position.z - home_spot.z).length()
 		if d_home > 3.2:
@@ -3085,6 +3154,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# el bot queda orbitando el solar sin poder salir nunca a buscar.
 	# Las urgencias (amenazas, sed, hambre, equipo) van antes.
 	if str(b["shelter_id"]).is_empty() and not starving_or_parched \
+			and not b.has("_boat_journey") \
 			and float(b.get("hide_timer", 0.0)) <= 0.0 and not bool(b.get("sleeping", false)) \
 			and b.get("explore_target", Vector3.INF) == Vector3.INF:
 		var settle_pos := _bot_build_camp_pos(b)
@@ -3112,6 +3182,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# tocado explore_target (forrajeo, encuentro o seguimiento de equipo). Las
 	# urgencias ya se han resuelto antes; si el flujo llega a explorar, el plan
 	# debe volver a poseer la navegacion en vez de heredar ese desvio.
+	_pbm("ph09", _ph0)
+	_ph0 = Time.get_ticks_usec()
+
 	var active_dir := _ai_active_directive(b)
 	if str(active_dir.get("mode", "")) == "poi":
 		var forced_pin = active_dir.get("_dest_pos")
@@ -3160,13 +3233,13 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			b["patrol_dwell"] = randf_range(3.0, 9.0)
 		var move_item := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 		b["held_item"] = move_item
-		b["has_rifle"] = move_item == "Fusil de asalto" or move_item == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(move_item)
 		proxy.set_meta("saved_held_item", move_item)
 		_move_bot_towards(b, goal, 3.4, delta, "walk")
 		return
 	var move_item := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 	b["held_item"] = move_item
-	b["has_rifle"] = move_item == "Fusil de asalto" or move_item == "Rifle francotirador"
+	b["has_rifle"] = PlayerController._is_rifle_item_name(move_item)
 	proxy.set_meta("saved_held_item", move_item)
 	_move_bot_travel(b, cur_target, flat_t, 3.5, 6.2, delta)
 
@@ -3229,6 +3302,10 @@ func _explore_pois() -> Array:
 	# La azotea y la torre de agua del pueblo también son objetivos de equipamiento:
 	# contienen armas de fuego fijas aunque arquitectónicamente no sean tiendas militares.
 	_poi_cache.append({"pos": Vector3(41.0, 0.06, 745.0), "kind": "city"})
+	_poi_cache.append({"pos": preload("res://scripts/EastCoast.gd").DOOR + Vector3(0,0,2), "kind": "city"})
+	for level in [Vector3(4.1,.15,-1.2),Vector3(0,3.95,-2),Vector3(0,7.75,-3.9)]:
+		_poi_cache.append({"pos":preload("res://scripts/EastCoast.gd").STATION+level,
+			"kind":"military" if level.y<1 else "city"})
 	_poi_cache.append({"pos": Vector3(39.0, 12.66, 750.0), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "tower"})
 	_poi_cache.append({"pos": Vector3(39.6, 29.46, 750.8), "kind": "military"})
@@ -3262,6 +3339,24 @@ func _explore_pois() -> Array:
 	_poi_cache.append({"pos": hm_origin + HighMountainZone.TENT_A_OFFSET.rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	_poi_cache.append({"pos": hm_origin + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	_poi_cache.append({"pos": hm_origin + (HighMountainZone.COMMS_TOWER_OFFSET + Vector3(-6.8, 0.0, 3.4)).rotated(Vector3.UP, hm_yaw), "kind": "military"})
+	if is_instance_valid(world.get("east_rowboat")):
+		var EC = preload("res://scripts/EastCoast.gd")
+		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
+			if int(tent.index)<2:
+				_poi_cache.append({"pos":tent.pos,"kind":"military"})
+		# Berm walk every ~110 m: exploring the beach is a real destination.
+		for z in range(-430,871,108):
+			var p := Vector3(494.0+EC.shore_shift(z),0,z)
+			p.y = _ground_y(p.x,p.z)
+			if not _is_pos_blocked(p):
+				_poi_cache.append({"pos":p,"kind":"wild","beach":true})
+		# The depot's open front reads as a lootable shelter.
+		var dep: Dictionary = preload("res://scripts/CoastMilitary.gd").DEPOT
+		_poi_cache.append({"pos":Vector3(dep.pos),"kind":"house"})
+		for isl: Vector3 in EC.ISLANDS:
+			var p := Vector3(isl.x,0,isl.z)
+			p.y = _ground_y(p.x,p.z)
+			_poi_cache.append({"pos":p,"kind":"wild"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
 	var wtc = world.get("_watchtower_climb")
@@ -3710,6 +3805,22 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	# no en las ruinas que ya se saquearon.
 	var expedition := _bot_can_expedition(b)
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
+	# Visits that actually count against the beach/island bonus: coastal
+	# military tents live in the same x-band regions, so region counts would
+	# suppress the beach for bots that only ever raided the shore camps.
+	var coast_visits := 0
+	var island_visits := 0
+	for pid in visited:
+		var sid := str(pid)
+		if not sid.begins_with("wild:"):
+			continue
+		var px := int(sid.get_slice(":", 1))
+		if px > 600:
+			island_visits += 1
+		elif px > 460:
+			coast_visits += 1
+	var near_coast := proxy.global_position.x>455 and proxy.global_position.x<550
+	var passage := {}
 	var need_food := clampf((75.0 - float(b.get("hunger", 80.0))) / 55.0, 0.0, 1.0)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -3720,6 +3831,13 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	for pass_i in range(2):
 		for p in pois:
 			var pp: Vector3 = p["pos"]
+			var island := BoatTravel.Navigation.island_at(pp)
+			# All POIs on an island share boarding and provisions checks. Do
+			# not repeat the physics exit search for every tent in a single pick.
+			if not passage.has(island):
+				passage[island]=boat_travel.can_visit(self,b,pp)
+			if not passage[island]:
+				continue
 			var pid := _poi_id(p)
 			if unknown_only and (known.has(pid) or not _loc_merge_into(known, pid, pp).is_empty()):
 				continue
@@ -3789,6 +3907,12 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 					break # one occupied sector, not a penalty per squad member
 			if expedition:
 				score += 600.0 / (1.0 + float(region_counts.get(_exploration_region(pp), 0)))
+				# First scout a strand on foot; once there, a nearby unvisited
+				# island is worth a crossing. The bonus decays with actual visits.
+				if not visited.is_empty() and p.get("beach",false) and not near_coast:
+					score += maxf(0,350.0-d*.30)/(1.0+coast_visits)
+				elif near_coast and island>0:
+					score += maxf(0,520.0-d*.55)/(1.0+island_visits)
 			score *= _ai_poi_memory_factor(b, pp, kind)
 			# Estado actual vs destino: el historial lo pesa memory_factor;
 			# esto penaliza lo que el cuerpo no puede pagar ahora (lejos sin
@@ -4202,7 +4326,7 @@ func _bot_back_items_sync(b: Dictionary) -> Array:
 			continue
 		# Legacy bot inventories often label rifles generically as "weapon";
 		# the visual builder needs the canonical type to choose the firearm mesh.
-		if nm in ["Fusil de asalto", "Rifle francotirador"]:
+		if PlayerController._is_rifle_item_name(nm):
 			tp = "weapon_rifle"
 		elif nm in ["Arco de madera", "Arco reforzado"]:
 			tp = "weapon_bow"
@@ -4287,7 +4411,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 	to_pred.y = 0.0
 
 	var weapon := _best_weapon_name(proxy)
-	var is_rifle := weapon == "Fusil de asalto" or weapon == "Rifle francotirador"
+	var is_rifle := PlayerController._is_rifle_item_name(weapon)
 	var melee_reach := 4.0 if weapon in ["Lanza", "Lanza de hueso", "Palo afilado", "Hacha"] else 3.5
 
 	# Si ya está a salvo en su refugio construido o dentro de una casa (donde
@@ -4310,7 +4434,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 			proxy.set_meta("saved_held_item", sweapon)
 			b["anim"] = "idle"
 			if float(b["shoot_cooldown"]) <= 0.0:
-				var kind_s := "m4" if _bot_gun_is_m4(sweapon) else ("sniper" if skind == "rifle" else skind)
+				var kind_s := _bot_gun_kind(sweapon) if skind=="rifle" else skind
 				if skind == "rifle" and _bot_fire_ready(b, predator, dist, true, delta, kind_s):
 					b["shoot_cooldown"] = 0.95 if sweapon == "Fusil de asalto" else 1.65
 					_bot_fire_rifle_at(b, predator, 68.0 if sweapon == "Fusil de asalto" else 145.0, sweapon)
@@ -4363,7 +4487,7 @@ func _handle_predator_encounter(b: Dictionary, predator: Node3D, delta: float) -
 			b["rot"] = atan2(-to_pred.x, -to_pred.z)
 			proxy.rotation.y = float(b["rot"])
 		if float(b["shoot_cooldown"]) <= 0.0 \
-				and _bot_fire_ready(b, predator, dist, true, delta, "m4" if weapon == "Fusil de asalto" else "sniper"):
+				and _bot_fire_ready(b, predator, dist, true, delta, _bot_gun_kind(weapon)):
 			b["shoot_cooldown"] = 0.95 if weapon == "Fusil de asalto" else 1.65
 			var dmg := 68.0 if weapon == "Fusil de asalto" else 145.0
 			_bot_fire_rifle_at(b, predator, dmg, weapon)
@@ -4735,8 +4859,10 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 					continue
 				candidates.append(Vector3(hc.x, _ground_y(hc.x, hc.y), hc.y))
 	var freezing_now := _bot_is_freezing(b)
-	var best := Vector3.INF
-	var best_score := INF
+	# Candidates score by distance plus a wet-leg penalty, so evaluate
+	# nearest-first and stop once the rest cannot win: the river-leg scan
+	# then runs on a few candidates instead of every house/campfire around.
+	var scored: Array = []
 	for cand in candidates:
 		var cpos: Vector3 = cand
 		var d := Vector2(cur.x - cpos.x, cur.z - cpos.z).length()
@@ -4747,6 +4873,15 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 			to_c.y = 0.0
 			if to_c.length_squared() > 0.01 and to_c.normalized().dot(to_threat.normalized()) > 0.25:
 				continue
+		scored.append([d, cpos])
+	scored.sort_custom(func(a, c): return a[0] < c[0])
+	var best := Vector3.INF
+	var best_score := INF
+	for entry in scored:
+		var d: float = entry[0]
+		if d >= best_score:
+			break
+		var cpos: Vector3 = entry[1]
 		var score := d
 		if (dry_roof_only or (freezing_now and not has_threat)) and not InterruptionManager.dry_recovery_leg(world, cur, cpos):
 			if dry_roof_only:
@@ -5057,7 +5192,7 @@ func _hunt_prey(b: Dictionary, prey: Node3D, delta: float) -> void:
 				b["rot"] = atan2(-to_prey.x, -to_prey.z)
 				proxy.rotation.y = float(b["rot"])
 		var los_hunt := _has_clear_shot(proxy.global_position, ppos)
-		if _bot_fire_ready(b, prey, dist, los_hunt, delta, "m4" if weapon == "Fusil de asalto" else "sniper") 				and dist <= 45.0 and float(b["shoot_cooldown"]) <= 0.0:
+		if _bot_fire_ready(b, prey, dist, los_hunt, delta, _bot_gun_kind(weapon)) 				and dist <= 45.0 and float(b["shoot_cooldown"]) <= 0.0:
 			if to_prey.length_squared() > 0.001:
 				b["rot"] = atan2(-to_prey.x, -to_prey.z)
 				proxy.rotation.y = float(b["rot"])
@@ -5261,7 +5396,10 @@ func _bot_has_own_base(b: Dictionary) -> bool:
 # equipo, directivas tacticas de la IA, reencuentro social pendiente o la
 # necesidad de equipo basico (sin arma ni filo encima ni en el alijo).
 func _exploration_region(pos: Vector3) -> String:
-	return "%d:%d" % [clampi(int(floor((pos.x+480.0)/320.0)),0,2), clampi(int(floor((pos.z+500.0)/280.0)),0,4)]
+	# The coast band (x>460) and the islands (x>600) are their own regions so
+	# they count as new territory instead of folding into the SE cell.
+	var rx := 4 if pos.x > 600.0 else (3 if pos.x > 460.0 else clampi(int(floor((pos.x+480.0)/320.0)),0,2))
+	return "%d:%d" % [rx, clampi(int(floor((pos.z+500.0)/280.0)),0,4)]
 
 func _bot_can_expedition(b: Dictionary) -> bool:
 	if _world_day_phase() not in ["dawn", "day"] or _bot_is_freezing(b):
@@ -5646,7 +5784,7 @@ func _find_ballistic_cover(b: Dictionary, foe: Node3D) -> Vector3:
 func _bot_fire_cover_peek(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	var proxy: Node3D = b["proxy"]
 	var weapon := _best_weapon_name(proxy)
-	if weapon not in ["Fusil de asalto", "Rifle francotirador"]:
+	if not PlayerController._is_rifle_item_name(weapon):
 		return false
 	if foe == null or not is_instance_valid(foe):
 		return false
@@ -5681,7 +5819,7 @@ func _bot_fire_cover_peek(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	# Passing eye positions here used to test a ray above the actual wall.
 	var clear := _has_clear_shot(proxy.global_position, fpos) and _bot_within_aim_sight(b, foe, dist, true)
 	b["is_aiming"] = clear
-	var aim_err := _bot_aim_tick(b, foe, dist, clear, delta, "m4" if _bot_gun_is_m4(weapon) else "sniper")
+	var aim_err := _bot_aim_tick(b, foe, dist, clear, delta, _bot_gun_kind(weapon))
 	if float(b.get("shoot_cooldown", 0.0)) <= 0.0 and clear and _bot_has_firing_heading(b, fpos) \
 			and aim_err <= _bot_trigger_tolerance_deg(b, dist) \
 			and float(_bot_aim_st(b)["settle"]) >= _bot_acquire_sec(b):
@@ -5864,7 +6002,7 @@ func _bot_night_watch_tick(b: Dictionary, delta: float) -> bool:
 	b["flashlight_on"] = false
 	var weapon := _best_weapon_name(proxy)
 	b["held_item"] = weapon
-	b["has_rifle"] = weapon in ["Fusil de asalto", "Rifle francotirador"]
+	b["has_rifle"] = PlayerController._is_rifle_item_name(weapon)
 	proxy.set_meta("saved_held_item", weapon)
 	proxy.set_meta("torch_lit", false)
 	proxy.set_meta("flashlight_on", false)
@@ -6195,7 +6333,7 @@ func notify_sound_event(actor_id: int, sound_pos: Vector3, kind: String, radius:
 				var rel := get_bot_relationship(int(bid), _actor_persist_key(actor_id))
 				var host_thr := 0.58 if shooter_faction == my_faction else 0.25
 				shooter_hostile = float(rel.get("hostility", 0.0)) > host_thr and (shooter_faction != my_faction or int(rel.get("attacked", 0)) > 0)
-			var has_gun := _best_weapon_name(proxy) in ["Fusil de asalto", "Rifle francotirador"]
+			var has_gun := PlayerController._is_rifle_item_name(_best_weapon_name(proxy))
 			var pers := _get_bot_personality(b)
 			var brave := float(pers.get("bravery", 0.5))
 			if shooter_hostile:
@@ -6620,7 +6758,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 			# Crouching belongs to actual cover/watch, not every trigger pause.
 			_bot_combat_step(b, foe, delta)
 		# Evaluar la mira después del movimiento y la postura de este tick.
-		var aim_err := _bot_aim_tick(b, foe, dist, clear_los, delta, "m4" if _bot_gun_is_m4(weapon) else "sniper")
+		var aim_err := _bot_aim_tick(b, foe, dist, clear_los, delta, _bot_gun_kind(weapon))
 		# El gatillo pide mira asentada (tiempo de adquisicion) y alineada
 		# dentro de la tolerancia de su personalidad — el agresivo suelta
 		# antes, el prudente espera la mira.
@@ -6843,6 +6981,8 @@ func _bot_aim_weapon_params(kind: String) -> Dictionary:
 			return {"speed": PlayerController.M4_MUZZLE_SPEED, "drag": BOT_BULLET_DRAG, "mag": 1.35, "primitive": false}
 		"sniper":
 			return {"speed": PlayerController.RIFLE_MUZZLE_SPEED, "drag": BOT_BULLET_DRAG, "mag": 4.0, "primitive": false}
+		"shotgun":
+			return {"speed":PlayerController.Shotgun.SPEED,"drag":BOT_BULLET_DRAG,"mag":1.45,"primitive":false}
 		"bow":
 			return {"speed": 80.0, "drag": 0.30, "mag": 1.45, "primitive": true}
 		_:
@@ -6941,7 +7081,7 @@ func _bot_aim_tick(b: Dictionary, foe: Node3D, dist: float, clear_los: bool, del
 		a["shock"] = minf(1.8, float(a["shock"]) + 0.25)
 		a["sample_t"] = 0.0
 		a["sample_pt"] = Vector3.INF
-	var rifle := kind == "m4" or kind == "sniper"
+	var rifle := kind in ["m4","sniper","shotgun"]
 	if str(a.get("kind", "")) != kind:
 		a["sample_t"] = 0.0
 	a["kind"] = kind
@@ -7100,7 +7240,7 @@ func _bot_fire_ready(b: Dictionary, target: Node3D, dist: float, clear_los: bool
 func _bot_shot_energy_cost(kind: String) -> float:
 	match kind:
 		"m4": return PlayerController.M4_ENERGY_COST
-		"sniper": return 3.0
+		"sniper","shotgun": return 3.0
 		"bow": return 3.5
 		_: return 6.0
 
@@ -7188,7 +7328,7 @@ func _bot_fire_rifle_round(b: Dictionary, target: Node3D, dmg: float, weapon: St
 		if CombatProf.enabled: CombatProf.mark("bot_fire.not_visible", _cpt)
 		return false
 	var is_m4 := _bot_gun_is_m4(weapon)
-	var kind := "m4" if is_m4 else "sniper"
+	var kind := _bot_gun_kind(weapon)
 	# El gatillo con cargador vacio inicia recarga sin pagar energia de tiro,
 	# igual que _shoot_rifle del jugador.
 	if _bot_gun_loaded(_bot_gun_ammo(proxy), weapon) <= 0:
@@ -7221,7 +7361,12 @@ func _bot_fire_rifle_round(b: Dictionary, target: Node3D, dmg: float, weapon: St
 	# capsulas de supervivientes deciden el impacto — la decision de acierto
 	# ya no existe.
 	var muzzle_speed := PlayerController.M4_MUZZLE_SPEED if is_m4 else PlayerController.RIFLE_MUZZLE_SPEED
-	_bot_launch_projectile(b, origin, dir, weapon, muzzle_speed, PlayerController.RIFLE_RANGE, dmg, false, "m4" if is_m4 else "rifle", BOT_BULLET_DRAG, shot_wind)
+	if weapon==PlayerController.Shotgun.NAME:
+		for pellet: Vector3 in PlayerController.Shotgun.pellet_directions(dir):
+			_bot_launch_projectile(b,origin,pellet,weapon,PlayerController.Shotgun.SPEED,
+				PlayerController.Shotgun.RANGE,PlayerController.Shotgun.DAMAGE,false,"rifle",BOT_BULLET_DRAG,shot_wind)
+	else:
+		_bot_launch_projectile(b, origin, dir, weapon, muzzle_speed, PlayerController.RIFLE_RANGE, dmg, false, "m4" if is_m4 else "rifle", BOT_BULLET_DRAG, shot_wind)
 	# Retroceso DESPUES de capturar la direccion (como el jugador): esta bala
 	# sale limpia y la siguiente paga el levantamiento — en rafaga M4 las
 	# balas 2 y 3 heredan el retroceso acumulado, sin re-apuntar perfecto.
@@ -7412,6 +7557,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.excluded = excl
 	projectile.drag_coeff = drag if drag >= 0.0 else _bot_projectile_drag(item_name)
 	projectile.launch_speed = speed
+	projectile.set_meta("shotgun",item_name==PlayerController.Shotgun.NAME)
 	projectile.align_flight = item_name.begins_with("Flecha") or item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]
 	projectile.spin_speed = 22.0 if is_bola else 0.0
 	(world as Node3D).add_child(projectile)
@@ -7419,7 +7565,8 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.look_at(origin + dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.97 else Vector3.FORWARD)
 	var bot_ref: Dictionary = b
 	projectile.impact.connect(func(collider, hit_pos: Vector3, _dist: float, _normal: Vector3):
-		_on_bot_projectile_impact(bot_ref, projectile, collider, hit_pos, dmg_base, is_bola, weapon_kind)
+		var damage: float=dmg_base*exp(-.025*_dist) if item_name==PlayerController.Shotgun.NAME else dmg_base
+		_on_bot_projectile_impact(bot_ref, projectile, collider, hit_pos, damage, is_bola, weapon_kind)
 		if not recover_item.is_empty():
 			_bot_recover_thrown_item(bot_ref, recover_item, hit_pos))
 	if not recover_item.is_empty():
@@ -7470,7 +7617,9 @@ func _on_bot_projectile_impact(b: Dictionary, projectile: Node3D, collider, hit_
 		return
 	# Energia residual del proyectil: igual que en el impacto del jugador
 	var energy := clampf(projectile.velocity.length() / maxf(projectile.launch_speed, 1.0), 0.45, 1.0)
-	var dmg := dmg_base * (2.2 if is_headshot else 1.0) * energy
+	var shotgun:=bool(projectile.get_meta("shotgun",false))
+	if shotgun: energy=1.0
+	var dmg := dmg_base * ((1.5 if shotgun else 2.2) if is_headshot else 1.0) * energy
 	# Paridad contra personajes humanos (jugador o superviviente): 55 cuerpo /
 	# 120 cabeza en arco y lanza, 18 plano en boleadoras. Las flechas fuera de
 	# la cabeza llevan "arco" (no letal: deja como minimo 1 HP); solo "arco_head"
@@ -8026,7 +8175,7 @@ func _tick_teammate_behavior(b: Dictionary, leader: Node3D, delta: float) -> voi
 	var mode := str(b.get("follow_mode", "follow"))
 	var weapon := "Antorcha" if bool(b["torch_lit"]) else _best_weapon_name(proxy)
 	b["held_item"] = weapon
-	b["has_rifle"] = weapon == "Fusil de asalto" or weapon == "Rifle francotirador"
+	b["has_rifle"] = PlayerController._is_rifle_item_name(weapon)
 	proxy.set_meta("saved_held_item", weapon)
 	b["climb_route"] = []
 
@@ -8622,7 +8771,7 @@ func _bot_overwatch_fight(b: Dictionary, foe: Node3D, delta: float) -> bool:
 		proxy.rotation.y = float(b["rot"])
 	var clear := _has_clear_shot(cur, foe.global_position)
 	b["is_aiming"] = clear
-	var ow_kind := "m4" if weapon == "Fusil de asalto" else ("sniper" if wkind == "rifle" else wkind)
+	var ow_kind := _bot_gun_kind(weapon) if wkind=="rifle" else wkind
 	var ow_ready := _bot_fire_ready(b, foe, dist, clear, delta, ow_kind)
 	if ow_ready and float(b["shoot_cooldown"]) <= 0.0:
 		match wkind:
@@ -9129,7 +9278,7 @@ func _bot_has_ranged_weapon(proxy: Node3D) -> bool:
 
 # Arma de fuego realmente utilizable: la lleva encima Y le queda municion.
 func _bot_usable_gun(proxy: Node3D) -> String:
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0 and _bot_gun_any_ammo(proxy, w):
 			return w
 	return ""
@@ -11473,7 +11622,7 @@ func interact_with_bot(bot_id: int, sender_id: int, mode: String = "toggle") -> 
 		var best_w2 := _best_weapon_name(proxy)
 		if not best_w2.is_empty() and not bool(b["torch_lit"]):
 			b["held_item"] = best_w2
-			b["has_rifle"] = best_w2 == "Fusil de asalto" or best_w2 == "Rifle francotirador"
+			b["has_rifle"] = PlayerController._is_rifle_item_name(best_w2)
 			proxy.set_meta("saved_held_item", best_w2)
 		record_social_event(bot_id, sender_key, sender_name, "help", 0.35, "gave_" + gname)
 		_publish_bot_to_net_players(b)
@@ -11617,7 +11766,6 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 	var r_sq := radius * radius
 	var best := {}
 	var best_score := -1.0
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
 	var claims_until: Dictionary = world.get("_pickup_claim_until") if "_pickup_claim_until" in world else {}
 	var now_ms := Time.get_ticks_msec()
@@ -11641,7 +11789,7 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 		if str(entry.get("name", "")) in GoalValidator.MILITARY_FIREARMS and b["_firearm_scan"].size() < 6:
 			firearm_probe = {"id": id, "distance": snappedf(offset.length(), 0.1), "reason": "available"}
 			b["_firearm_scan"].append(firearm_probe)
-		if id.is_empty() or depleted.has(id):
+		if id.is_empty() or world.is_action_depleted(id):
 			if not firearm_probe.is_empty():
 				firearm_probe["reason"] = "depleted"
 			continue
@@ -11700,7 +11848,7 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 func _loot_priority(b: Dictionary, nm: String, tp: String) -> float:
 	if tp == "medical":
 		return 6.0
-	if tp in ["weapon", "weapon_rifle", "weapon_bow", "weapon_bola", "ammo"]:
+	if tp in ["weapon", "weapon_rifle", "weapon_bow", "weapon_bola", "ammo","ammo_shell"]:
 		return 6.0
 	if tp == "ammo_arrow":
 		return 5.5 if not _bot_best_bow(b["proxy"]).is_empty() else 3.0
@@ -11773,7 +11921,7 @@ func _is_loot_desirable(b: Dictionary, nm: String, tp: String, entry: Dictionary
 		return _bot_item_count(b["proxy"], nm) < 1
 	if tp == "ammo_arrow":
 		return _bot_arrow_count(b["proxy"]) < 20
-	if tp == "ammo":
+	if tp in ["ammo","ammo_shell"]:
 		return _bot_item_count(b["proxy"], nm) < 4
 	if tp == "medical":
 		return _bot_item_count(b["proxy"], nm) < 4
@@ -11860,7 +12008,7 @@ func _backpack_tier(nm: String) -> int:
 # Equipo vestible/usable: lo que la orden "equip" debe buscar en el suelo.
 func _is_gear_item(nm: String, tp: String) -> bool:
 	if tp in ["weapon", "weapon_rifle", "tool_axe", "tool_spear", "backpack", "clothing",
-			"ammo", "ammo_arrow"]:
+			"ammo", "ammo_arrow","ammo_shell"]:
 		return true
 	return PlayerController.CLOTHING_SLOTS.has(nm) or nm.begins_with("Mochila")
 
@@ -11878,7 +12026,7 @@ func _bot_loot_allowed_while_freezing(b: Dictionary, entry: Dictionary, desperat
 	var first_firearm := nm in GoalValidator.MILITARY_FIREARMS and st != null \
 		and st.body_temperature >= 35.7 and st.wetness <= 0.12 and st.sleep >= 20.0 \
 		and float(b.get("health", 100.0)) >= 65.0 \
-		and _bot_item_count(proxy, "Fusil de asalto") + _bot_item_count(proxy, "Rifle francotirador") == 0
+		and _bot_carried_firearm(proxy).is_empty()
 	if Vector2(proxy.global_position.x - lpos.x, proxy.global_position.z - lpos.z).length() > (20.0 if first_firearm else 10.0):
 		return false
 	if not InterruptionManager.dry_recovery_leg(world, proxy.global_position, lpos):
@@ -12038,7 +12186,7 @@ func _cancel_bot_ground_pickup(b: Dictionary) -> void:
 func _claim_bot_ground_pickup(b: Dictionary, id: String) -> bool:
 	if world == null or id.is_empty():
 		return false
-	if "_depleted_action_ids" in world and world._depleted_action_ids.has(id):
+	if "_depleted_action_ids" in world and world.is_action_depleted(id):
 		return false
 	if world.has_method("_claim_world_pickup") and not world._claim_world_pickup(id, int(b["bot_id"])):
 		return false
@@ -12077,6 +12225,7 @@ func _tick_loot_pickup(b: Dictionary, entry: Dictionary, delta: float) -> void:
 # si cambia de manos y enviar a los aliados desarmados a una base ya vacia.
 func _is_fixed_firearm_loot_id(id: String) -> bool:
 	return id.ends_with("loot_rifle") or id.ends_with("loot_m4") \
+		or (id.begins_with("coast_") and (id.ends_with("_tent_0_loot_0") or id.ends_with("_tent_1_loot_0"))) \
 		or id in ["clock_tower_roof_m4", "clock_tower_loot_7_5",
 			"summit_comms_top_m4", "summit_towerfoot_m4", "summit_tower_nest_rifle"]
 
@@ -12126,7 +12275,7 @@ func _collect_loot_entry(b: Dictionary, entry: Dictionary) -> void:
 				entry = e2 # Use the actual garment moisture at pickup, not the sense snapshot.
 				still_there = true
 				break
-	if not still_there or ("_depleted_action_ids" in world and world._depleted_action_ids.has(id)):
+	if not still_there or ("_depleted_action_ids" in world and world.is_action_depleted(id)):
 		_loot_clear(b)
 		return
 	if not _bot_can_reach_loot((b["proxy"] as Node3D).global_position, _loot_entry_pos(entry)):
@@ -12172,7 +12321,7 @@ func _collect_loot_entry(b: Dictionary, entry: Dictionary) -> void:
 	var best_w := _best_weapon_name(proxy)
 	if not best_w.is_empty() and not bool(b["torch_lit"]):
 		b["held_item"] = best_w
-		b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 		proxy.set_meta("saved_held_item", best_w)
 
 	if world.has_method("_net_world_action_completed"):
@@ -12464,7 +12613,7 @@ func _bot_raid_shelter(b: Dictionary, sh_entry: Dictionary) -> int:
 		var best_w := _best_weapon_name(proxy)
 		if not best_w.is_empty() and not bool(b["torch_lit"]):
 			b["held_item"] = best_w
-			b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+			b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 			proxy.set_meta("saved_held_item", best_w)
 		record_bot_event(int(b["bot_id"]), "raid_shelter", sid, "shelter", _shelter_entry_pos(sh), "stolen:%d" % stolen)
 		_record_milestone(int(b["bot_id"]), "first_raid")
@@ -12527,7 +12676,7 @@ func _bot_dismantle_shelter_exec(b: Dictionary, sh_id: String) -> void:
 				world._hide_action_visual(act)
 			act.mark_depleted()
 		world.world_actions_by_id.erase(sh_id)
-	if "_depleted_action_ids" in world and not world._depleted_action_ids.has(sh_id):
+	if "_depleted_action_ids" in world and not world.is_action_depleted(sh_id):
 		world._depleted_action_ids.append(sh_id)
 	var net = world.get("net")
 	if net != null and net.is_host and net.peer != null:
@@ -12554,22 +12703,22 @@ func _bot_shelter_weapon_usable(proxy: Node3D, item: Dictionary, contents: Array
 		return false
 	if nm in ["Arco de madera", "Arco reforzado"]:
 		return _bot_arrow_count(proxy) > 0
-	if nm in ["Fusil de asalto", "Rifle francotirador"]:
+	if PlayerController._is_rifle_item_name(nm):
 		# Inspect acquisition state without granting ammunition merely because
 		# the bot looked into a stash. Only actual first acquisition may seed it.
 		var ammo: Dictionary = proxy.get_meta("bot_gun_ammo", {})
 		if ammo.is_empty():
 			ammo = proxy.get_meta("saved_extra", {}).get("rifle_ammo", {})
-		var flag := "m4_initialized" if _bot_gun_is_m4(nm) else "initialized"
+		var flag := _bot_gun_initialized_key(nm)
 		var acquired := bool(ammo.get(flag, ammo.has(_bot_gun_loaded_key(nm)) or ammo.has(_bot_gun_reserve_key(nm))))
 		if not acquired or _bot_gun_any_ammo(proxy, nm):
 			return true
 		# La municion puede estar guardada junto al fusil: retirar ambos es
 		# precisamente para lo que sirve el alijo. No exigir que ya este encima.
-		var want_m4 := _bot_gun_is_m4(nm)
+		var want_weapon := nm
 		for stored in contents:
-			if stored is Dictionary and str(stored.get("type", "")) == "ammo" and int(stored.get("quantity", 1)) > 0 \
-					and PlayerController.ammo_item_is_m4(str(stored.get("name", ""))) == want_m4:
+			if stored is Dictionary and str(stored.get("type", "")) in ["ammo","ammo_shell"] and int(stored.get("quantity", 1)) > 0 \
+					and PlayerController.ammo_weapon_name(str(stored.get("name", ""))) == want_weapon:
 				return true
 		return false
 	return true
@@ -12667,7 +12816,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 			continue
 		# El fusil secundario tambien es equipo de campo, no un excedente
 		# automatico. Solo el ajuste de capacidad de abajo puede almacenarlo.
-		if nm in ["Fusil de asalto", "Rifle francotirador"]:
+		if PlayerController._is_rifle_item_name(nm):
 			if float(it.get("durability", 100.0)) > 0.0:
 				keep.append(it)
 			else:
@@ -12708,8 +12857,8 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 			kept_camo = true
 			keep.append(it)
 			continue
-		if tp in ["ammo", "ammo_arrow"]:
-			var keep_ammo := (tp == "ammo" and _bot_gun_wants_ammo_item(proxy, nm)) \
+		if tp in ["ammo", "ammo_arrow","ammo_shell"]:
+			var keep_ammo := (tp in ["ammo","ammo_shell"] and _bot_gun_wants_ammo_item(proxy, nm)) \
 				or (best_w in ["Arco de madera", "Arco reforzado"] and tp == "ammo_arrow")
 			if keep_ammo:
 				keep.append(it)
@@ -12823,7 +12972,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 		if idx < 0:
 			break
 		var excess: Dictionary = keep[idx]
-		if str(excess.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"] and int(excess.get("quantity", 1)) > 1:
+		if PlayerController._is_rifle_item_name(str(excess.get("name", ""))) and int(excess.get("quantity", 1)) > 1:
 			var single := excess.duplicate(true)
 			single["quantity"] = 1
 			store.append(single)
@@ -12835,10 +12984,10 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 	# transaccion, sin una retirada/deposito adicional en la siguiente visita.
 	var carried_calibres := []
 	for it in keep:
-		if str(it.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"]:
-			carried_calibres.append(_bot_gun_is_m4(str(it.name)))
+		if PlayerController._is_rifle_item_name(str(it.get("name", ""))):
+			carried_calibres.append(str(it.name))
 	for i in range(keep.size() - 1, -1, -1):
-		if str(keep[i].get("type", "")) == "ammo" and not carried_calibres.has(PlayerController.ammo_item_is_m4(str(keep[i].get("name", "")))):
+		if str(keep[i].get("type", "")) in ["ammo","ammo_shell"] and not carried_calibres.has(PlayerController.ammo_weapon_name(str(keep[i].get("name", "")))):
 			store.append(keep[i])
 			keep.remove_at(i)
 	return {"keep": keep, "store": store}
@@ -12879,7 +13028,7 @@ func _bot_sync_own_shelter_stash(b: Dictionary) -> int:
 func _bot_withdraw_firearm_with_room(b: Dictionary, inv: Array, contents: Array, index: int) -> Dictionary:
 	var gun: Dictionary = contents[index]
 	var nm := str(gun.get("name", ""))
-	if nm not in ["Fusil de asalto", "Rifle francotirador"]:
+	if not PlayerController._is_rifle_item_name(nm):
 		return {}
 	var current := _best_weapon_name(b["proxy"])
 	if not current.is_empty() and _bot_weapon_rank(current) <= _bot_weapon_rank(nm):
@@ -12943,7 +13092,7 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 			want_withdraw = true
 		elif tp in ["weapon", "weapon_rifle", "weapon_bow", "tool_axe", "tool_spear"] and _bot_stored_weapon_is_upgrade(proxy, cd, contents, b):
 			want_withdraw = true
-		elif tp == "ammo" and _bot_stash_wants_ammo_item(proxy, nm, contents, b):
+		elif tp in ["ammo","ammo_shell"] and _bot_stash_wants_ammo_item(proxy, nm, contents, b):
 			want_withdraw = true
 		elif nm == "Venda" and _bot_item_count(proxy, "Venda") == 0:
 			want_withdraw = true
@@ -13003,7 +13152,7 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 		_auto_equip_best_gear(b)
 		var best_w := _best_weapon_name(proxy)
 		b["held_item"] = best_w if not bool(b["torch_lit"]) else "Antorcha"
-		b["has_rifle"] = best_w == "Fusil de asalto" or best_w == "Rifle francotirador"
+		b["has_rifle"] = PlayerController._is_rifle_item_name(best_w)
 		proxy.set_meta("saved_held_item", b["held_item"])
 	return moved
 
@@ -13481,6 +13630,9 @@ func _bot_fish_resolve(b: Dictionary) -> void:
 
 func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 	var proxy: Node3D = b["proxy"]
+	var fishing_boat = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
+	if fishing_boat!=null and not fishing_boat.occupant_standing:
+		return false
 	b["fish_cd"] = maxf(0.0, float(b.get("fish_cd", 0.0)) - delta)
 	var st: Dictionary = b.get("_fish_state", {})
 	if not st.is_empty():
@@ -13494,9 +13646,9 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		# Hilo lanzado: sentado en la orilla con la caña esperando el picado.
 		st["t"] = float(st.get("t", 0.0)) + delta
 		b["_fish_state"] = st
-		b["sitting"] = true
+		b["sitting"] = fishing_boat==null
 		b["crouching"] = false
-		b["anim"] = "sit"
+		b["anim"] = "sit" if fishing_boat==null else "idle"
 		var rod_wait := _bot_rod_name(proxy)
 		if rod_wait.is_empty():
 			rod_wait = "Caña de pescar"
@@ -13523,7 +13675,11 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		return false
 	if not _bot_has_fishing_rod(proxy):
 		return false
-	var wp := _nearest_water_pos(proxy.global_position, b)
+	if fishing_boat==null and boat_travel.try_fishing_trip(self,b):
+		return true
+	var wp: Vector3=proxy.global_position if fishing_boat!=null else boat_travel.fishing_shore(self,b)
+	if wp==Vector3.INF:
+		wp=_nearest_water_pos(proxy.global_position, b)
 	if wp == Vector3.INF:
 		return false
 	var cur := proxy.global_position
@@ -13548,6 +13704,21 @@ const WADE_DEPTH := 0.55
 # calor, igual que el jugador humano). Solo el agua por encima de eso — el
 # corazon del lago (hasta 4 m) — queda fuera: ahi no llega ni el ciervo.
 const FORD_MAX_DEPTH := 2.55
+
+func _bot_needs_water_escape(b: Dictionary, depth: float) -> bool:
+	if depth > FORD_MAX_DEPTH:
+		return true
+	if depth <= 0.05 or not _bot_cold_water_guard(b):
+		return false
+	# Finish on dry land: cancelling at WADE_DEPTH let a fire on the other
+	# bank pull Elena back into the channel every time she reached 0.53 m.
+	if depth > WADE_DEPTH or b.has("_water_escape"):
+		return true
+	# A cold bot can also start/reload on that shallow lip without a prior
+	# escape. Road fords remain usable for directed trips to heat/shelter.
+	var proxy: Node3D = b.get("proxy")
+	return _bot_cold_disengage_temp_reached(b) and is_instance_valid(proxy) \
+		and not (world.has_method("_is_on_road") and world._is_on_road(proxy.global_position))
 
 # Punto cercano con agua vadeable o seca para salir de una zona profunda donde
 # _is_pos_blocked no dejaria dar ni un paso. Sondea en anillos y devuelve la
@@ -13631,6 +13802,8 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = false) -> bool:
 	if world == null:
 		return false
+	if world.has_method("get_sea_depth_at") and world.get_sea_depth_at(pos)>.05:
+		return true
 	if not allow_deep and world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > FORD_MAX_DEPTH:
 		return true
 	# The wildlife exclusion disk is deliberately wider than the real tower.
@@ -13750,6 +13923,8 @@ func _bot_tower_at(pos: Vector3, elevated_only: bool = false) -> Dictionary:
 	return {}
 
 func _is_in_any_building_3d(pos: Vector3) -> bool:
+	if preload("res://scripts/EastCoast.gd").station_contains(pos,.2):
+		return true
 	if not _bot_tower_at(pos).is_empty():
 		return true
 	if _is_in_clock_tower(pos, 0.35):
@@ -13812,6 +13987,9 @@ func _bot_tent_defs() -> Array:
 	var yaw := deg_to_rad(HighMountainZone.BASE_YAW_DEG)
 	out.append({"id":"summit_tent_a", "pos":summit + HighMountainZone.TENT_A_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw + PI * .5})
 	out.append({"id":"summit_tent_b", "pos":summit + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw - PI * .5})
+	if is_instance_valid(world.get("east_rowboat")):
+		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
+			out.append({"id":tent.id,"pos":tent.pos,"yaw":deg_to_rad(tent.yaw)})
 	return out
 
 func _bot_tent_at(pos: Vector3, margin := 0.0) -> Dictionary:
@@ -13866,6 +14044,10 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 	# Resolve the structure containing the actor before any destination type.
 	# A distant tent/clock-tower entrance must not pull a bot through the barn
 	# or house it is still inside.
+	var coast=preload("res://scripts/EastCoast.gd")
+	if coast.station_contains(cur,.25):
+		_try_open_building_door(b,cur,coast.DOOR)
+		return preload("res://scripts/bot_ai/BotStationNavigation.gd").waypoint(self,b,cur,goal)
 	var cur_ct := _is_in_clock_tower(cur, 0.25)
 	var goal_ct := _is_in_clock_tower(goal, 0.8)
 	if cur_ct:
@@ -13891,6 +14073,11 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 				return _resolve_door_approach_goal(b, cur, goal)
 
 	# Only an actor already outside approaches the destination's entrance.
+	if coast.station_contains(goal):
+		_try_open_building_door(b,cur,coast.DOOR)
+		if absf(cur.x-coast.STATION.x)<.7 and cur.z>coast.STATION.z+4.75 and cur.z<coast.STATION.z+7.4:
+			return coast.STATION+Vector3(0,.15,3)
+		return coast.STATION+Vector3(0,.15,6.8)
 	if goal_ct:
 		return _resolve_clock_tower_waypoint(b, cur, goal, false, true)
 	if goal_cb >= 0:
@@ -14596,6 +14783,8 @@ func _move_bot_towards(b: Dictionary, raw_goal: Vector3, speed: float, delta: fl
 	_pbm("movement", started)
 
 func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delta: float, anim_name: String) -> void:
+	if boat_travel.travel(self,b,raw_goal,delta):
+		return
 	var proxy: Node3D = b["proxy"]
 	# Moverse implica estar de pie: si una rama de decision pone a correr a un
 	# bot sentado/dormido/tumbado sin levantarlo (la huida lo hacia), en los
@@ -14652,6 +14841,13 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		bot_nav_ref = world.get("bot_dry_nav")
 	if bot_nav_ref == null and world != null:
 		bot_nav_ref = world.get("wolf_nav")
+	var coastal_island:=BoatTravel.Navigation.island_at(cur)
+	if coastal_island!=0 and is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")):
+		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
+	elif is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
+		bot_nav_ref=boat_travel.navigation.island_nav(world,0)
+		if goal.x<465:
+			goal=Vector3(460,cur.y,clampf(goal.z,BoatTravel.Coast.BOUNDS.position.y+10,BoatTravel.Coast.BOUNDS.end.y-10))
 	if facade_route or in_building_3d or (on_mountain_3d and (cur.x < -235.0 and cur.z < -235.0)):
 		nav_guided = true
 	elif (flat_dist > 3.5 or direct_blocked) and bot_nav_ref != null:
@@ -14828,6 +15024,14 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if wading > 0.0:
 		anim_name = "walk"
 		eff_speed = minf(speed, GameConst.CHARACTER_WALK_SPEED) * GameConst.wading_speed_factor(wading)
+	# A la cintura el bot nada como el jugador: animacion de crawl y el cuerpo
+	# sube a la lamina en vez de caminar por el fondo.
+	var boating := b.has("_boat_journey") or bool(b.get("sitting", false))
+	var swim_now := bool(b.get("_swim", false))
+	swim_now = wading > 0.55 and not boating if swim_now else wading >= 0.8 and not boating
+	b["_swim"] = swim_now
+	if swim_now:
+		anim_name = "swim"
 	# Sobrepeso: frena igual que al jugador humano (walk * (1 - carry * 0.2))
 	var carry_ratio := _bot_carry_ratio(b)
 	if carry_ratio > 0.0:
@@ -14917,6 +15121,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		new_pos.y = cur.y
 	else:
 		new_pos.y = gy
+		if swim_now and world != null and world.has_method("get_river_surface_y_at"):
+			new_pos.y = maxf(gy, float(world.get_river_surface_y_at(new_pos)) - 1.42)
 	proxy.global_position = new_pos
 	proxy.set_meta("saved_pos", new_pos)
 	b["pos"] = new_pos
@@ -15193,11 +15399,13 @@ func _bot_cold_water_guard(b: Dictionary) -> bool:
 func _bot_prefers_dry_nav(b: Dictionary) -> bool:
 	if not _bot_cold_water_guard(b):
 		return false
-	# La excepcion de rescate termico si permite un vado corto; para ese caso el
-	# grafo normal ponderado puede usarlo. El grafo seco es para viajes ordinarios
-	# frios/mojados, donde entrar en agua seria contradecir la regla de movimiento.
+	# Mild thermal recovery can use a short weighted ford. Near hypothermia
+	# use the dry graph even when heading to heat: otherwise each completed
+	# escape immediately replans through the same channel. Road fords remain
+	# open in the dry graph too.
 	var st: SurvivalStats = b.get("vstats")
-	return st == null or st.wetness < 0.30 or str(b.get("_act", "")) not in ["rest", "fire_rescue", "cold_escape"]
+	return st == null or st.wetness < 0.30 or _bot_cold_disengage_temp_reached(b) \
+		or str(b.get("_act", "")) not in ["rest", "fire_rescue", "cold_escape"]
 
 func _bot_cold_water_limit(b: Dictionary, depth_cur: float) -> float:
 	if _bot_is_freezing(b) or _bot_cold_water_guard(b):
@@ -15378,8 +15586,11 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	# Contato com agua = mesmo preco do jogador: empapa proporcional a
 	# profundidade, gasta energia vadeando e rouba calor do corpo.
 	var w_depth := 0.0
-	if world.has_method("get_river_depth_at"):
+	var aboard = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
+	if aboard==null and world.has_method("get_river_depth_at"):
 		w_depth = float(world.get_river_depth_at(pos))
+		if world.has_method("get_sea_depth_at"):
+			w_depth=maxf(w_depth,float(world.get_sea_depth_at(pos)))
 	if w_depth > 0.02:
 		var immersion := delta * (0.38 + w_depth * 0.55)
 		soak += immersion
@@ -15462,7 +15673,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	st.wetness = clampf(effective_wet, 0.0, 1.0)
 	var sleeping := bool(b.get("sleeping", false))
 	var anim_now := str(b["anim"])
-	var moving: bool = anim_now in ["walk", "run"] and not sleeping
+	var moving: bool = (anim_now in ["walk", "run"] or (aboard!=null and aboard.rowing)) and not sleeping
 	var sprinting: bool = anim_now == "run" and not sleeping
 	var carry_ratio := _bot_carry_ratio(b)
 	var sun := 1.0 - (float(dc.get("weather_darkness")) if dc != null else 0.0)
@@ -16022,10 +16233,15 @@ func _bot_prepare_night_supplies(b: Dictionary, delta: float) -> bool:
 		return true
 	# No light must not trap a freezing bot in idle. Use the same final
 	# emergency movement as the ordinary refuge branch, after heat/refuge
-	# options fail; lethal exhaustion still takes the sleep path.
+	# options fail. The 4..8 sleep band still needs short warming movement
+	# while cold vetoes a nap; allow the nap as soon as it can persist.
 	var cold_stats: SurvivalStats = b.get("vstats")
-	if (cold_stats == null or cold_stats.sleep > 8.0) and _bot_freeze_march(b, delta):
-		return true
+	if _bot_is_freezing(b) and (cold_stats == null or cold_stats.sleep > 4.0):
+		if cold_stats != null and cold_stats.sleep <= 8.0 and not _bot_should_wake(b, true) \
+				and _bot_try_start_sleep(b, true):
+			return true
+		if _bot_freeze_march(b, delta):
+			return true
 	# Sin refugio ni luz ni nada alcanzable: dormir en el sitio gana a
 	# quedarse de pie hasta el amanecer — el desgaste dormido es x0.3 y
 	# el despertar de _bot_should_wake cubre hambre/sed letales y frio.
@@ -16088,13 +16304,13 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 	var wake_predator := _sensed_node(b, "_s_predator")
 	if b.get("aggro_target") != null or (wake_predator != null and InterruptionManager.predator_demands_response(b, wake_predator)) or b.get("_s_foe") != null:
 		return true
-	# Dormir dentro del rio no es descanso: si el agua pasa de vadeable
-	# (empujon, deriva de nav, respawn dentro) despierta al instante — el
-	# escape a lo somero va por encima de recuperar sueño.
+	# Use the same shore condition as the awake decision loop: a cold bot
+	# must not sleep through the last shallow stretch of its escape.
 	var proxy_sw: Node3D = b.get("proxy")
-	if proxy_sw != null and world != null and world.has_method("get_river_depth_at") \
-			and float(world.get_river_depth_at(proxy_sw.global_position)) > WADE_DEPTH:
-		return true
+	if proxy_sw != null and world != null and world.has_method("get_river_depth_at"):
+		var depth := float(world.get_river_depth_at(proxy_sw.global_position))
+		if depth > WADE_DEPTH or _bot_needs_water_escape(b, depth):
+			return true
 	if not (b.get("_ambush", {}) as Dictionary).is_empty():
 		return true # una emboscada activa lo saca de la cama
 	if float(b.get("hide_timer", 0.0)) > 0.0 or float(b.get("flee_until", 0.0)) > 0.0:
@@ -16165,19 +16381,24 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 		return true # amanecio con el deposito medio lleno
 	return false
 
-const BOT_WEAPON_ORDER := ["Fusil de asalto", "Rifle francotirador", "Arco reforzado", "Arco de madera",
+const BOT_WEAPON_ORDER := ["Fusil de asalto", "Rifle francotirador", PlayerController.Shotgun.NAME, "Arco reforzado", "Arco de madera",
 		"Lanza de hueso", "Lanza", "Hacha de piedra", "Hacha", "Cuchillo de hueso",
 		"Cuchillo de piedra", "Cuchillo", "Palo afilado"]
 
 func _best_weapon_name(proxy: Node3D) -> String:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
+	for item in inv:
+		if item is Dictionary and str(item.get("name",""))==PlayerController.Shotgun.LEGACY_NAME:
+			item["name"]=PlayerController.Shotgun.NAME
+			item["type"]="weapon_rifle"
+			item["weight"]=3.2
 	var arrows := -1
 	for w in BOT_WEAPON_ORDER:
 		for it in inv:
 			if it is Dictionary and str(it.get("name", "")) == w and int(it.get("quantity", 1)) > 0:
 				if it.has("durability") and float(it.get("durability", 100.0)) <= 0.0:
 					continue
-				if (w == "Fusil de asalto" or w == "Rifle francotirador") and not _bot_gun_any_ammo(proxy, w):
+				if PlayerController._is_rifle_item_name(w) and not _bot_gun_any_ammo(proxy, w):
 					break
 				if w == "Arco reforzado" or w == "Arco de madera":
 					if arrows < 0:
@@ -16191,7 +16412,7 @@ func _bot_weapon_rank(weapon: String) -> int:
 	return BOT_WEAPON_ORDER.find(weapon)
 
 func _bot_carried_firearm(proxy: Node3D) -> String:
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0:
 			return w
 	return ""
@@ -16202,13 +16423,13 @@ func _bot_stored_weapon_is_upgrade(proxy: Node3D, item: Dictionary, contents: Ar
 	var nm := str(item.get("name", ""))
 	if not _bot_shelter_weapon_usable(proxy, item, contents):
 		return false
-	if nm in ["Fusil de asalto", "Rifle francotirador"]:
+	if PlayerController._is_rifle_item_name(nm):
 		for carried in proxy.get_meta("saved_inventory", []):
 			if carried is Dictionary and str(carried.get("name", "")) == nm \
 					and int(carried.get("quantity", 1)) > 0 and float(carried.get("durability", 100.0)) > 0.0:
 				return false
 		var current := _best_weapon_name(proxy)
-		if not b.is_empty() and current in ["Fusil de asalto", "Rifle francotirador"] \
+		if not b.is_empty() and PlayerController._is_rifle_item_name(current) \
 				and _bot_weapon_rank(current) <= _bot_weapon_rank(nm):
 			var one := item.duplicate(true)
 			one["quantity"] = 1
@@ -16285,20 +16506,20 @@ func _bot_gun_ammo(proxy: Node3D) -> Dictionary:
 	# La dotacion inicial aparece una sola vez al adquirir ese fusil, como
 	# _initialize_rifle_ammo. Los estados antiguos sin flags ya representan
 	# municion real (incluidos ceros): nunca rellenarlos al restaurarlos.
-	for weapon in ["Fusil de asalto", "Rifle francotirador"]:
+	for weapon in PlayerController.Shotgun.GUNS:
 		var is_m4 := _bot_gun_is_m4(weapon)
-		var flag := "m4_initialized" if is_m4 else "initialized"
+		var flag := _bot_gun_initialized_key(weapon)
 		if not ammo.has(flag):
 			ammo[flag] = ammo.has(_bot_gun_loaded_key(weapon)) or ammo.has(_bot_gun_reserve_key(weapon))
 			changed = true
 		if bool(ammo[flag]) or _bot_item_count(proxy, weapon) <= 0:
 			continue
 		ammo[flag] = true
-		ammo[_bot_gun_loaded_key(weapon)] = _bot_gun_mag_size(weapon)
+		ammo[_bot_gun_loaded_key(weapon)] = 0 if weapon==PlayerController.Shotgun.NAME else _bot_gun_mag_size(weapon)
 		var reserve := _bot_gun_reserve(ammo, weapon)
 		# Como el jugador: el fusil trae su cargador, pero la reserva no se
 		# regala — solo la dotan los cargadores fisicos o el chaleco del mundo.
-		if not is_m4 and "Chaleco táctico" in str(proxy.get_meta("saved_clothing", "")).split(","):
+		if weapon==PlayerController.RIFLE_NAME and "Chaleco táctico" in str(proxy.get_meta("saved_clothing", "")).split(","):
 			reserve = maxi(reserve, BOT_SNIPER_MAG_SIZE * 5)
 		ammo[_bot_gun_reserve_key(weapon)] = reserve
 		changed = true
@@ -16315,13 +16536,22 @@ func _bot_gun_ammo_save(proxy: Node3D, ammo: Dictionary) -> void:
 func _bot_gun_is_m4(weapon: String) -> bool:
 	return weapon == "Fusil de asalto"
 
+func _bot_gun_kind(weapon: String) -> String:
+	return "shotgun" if weapon==PlayerController.Shotgun.NAME else ("m4" if _bot_gun_is_m4(weapon) else "sniper")
+
+func _bot_gun_initialized_key(weapon: String) -> String:
+	return "shotgun_initialized" if weapon==PlayerController.Shotgun.NAME else ("m4_initialized" if _bot_gun_is_m4(weapon) else "initialized")
+
 func _bot_gun_loaded_key(weapon: String) -> String:
+	if weapon==PlayerController.Shotgun.NAME: return "shotgun_magazine"
 	return "m4_magazine" if _bot_gun_is_m4(weapon) else "magazine"
 
 func _bot_gun_reserve_key(weapon: String) -> String:
+	if weapon==PlayerController.Shotgun.NAME: return "shotgun_reserve"
 	return "m4_reserve" if _bot_gun_is_m4(weapon) else "reserve"
 
 func _bot_gun_mag_size(weapon: String) -> int:
+	if weapon==PlayerController.Shotgun.NAME: return PlayerController.Shotgun.CAPACITY
 	return BOT_M4_MAG_SIZE if _bot_gun_is_m4(weapon) else BOT_SNIPER_MAG_SIZE
 
 func _bot_gun_loaded(ammo: Dictionary, weapon: String) -> int:
@@ -16334,14 +16564,12 @@ func _bot_gun_reserve(ammo: Dictionary, weapon: String) -> int:
 # resto, igual que PlayerController._load_ammo_item), o -1.
 func _bot_gun_ammo_item_idx(proxy: Node3D, weapon: String) -> int:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
-	var want_m4 := _bot_gun_is_m4(weapon)
 	for i in inv.size():
 		var it = inv[i]
-		if not (it is Dictionary) or str(it.get("type", "")) != "ammo" or int(it.get("quantity", 1)) <= 0:
+		if not (it is Dictionary) or str(it.get("type", "")) not in ["ammo","ammo_shell"] or int(it.get("quantity", 1)) <= 0:
 			continue
 		var n := str(it.get("name", ""))
-		var is_556 := PlayerController.ammo_item_is_m4(n)
-		if is_556 == want_m4:
+		if PlayerController.ammo_weapon_name(n)==weapon:
 			return i
 	return -1
 
@@ -16366,8 +16594,7 @@ func _bot_gun_load_ammo_item(proxy: Node3D, ammo: Dictionary, weapon: String) ->
 # True si el bot posee un arma de fuego del calibre de este item de
 # municion (para retirarla del refugio, como haria el jugador).
 func _bot_gun_wants_ammo_item(proxy: Node3D, item_name: String) -> bool:
-	var is_556 := PlayerController.ammo_item_is_m4(item_name)
-	return _bot_item_count(proxy, "Fusil de asalto" if is_556 else "Rifle francotirador") > 0
+	return _bot_item_count(proxy,PlayerController.ammo_weapon_name(item_name))>0
 
 # Variante para alijos: la municion tambien interesa cuando su fusil esta en
 # el propio alijo y va a retirarse; el orden interno de los huecos no debe
@@ -16375,7 +16602,7 @@ func _bot_gun_wants_ammo_item(proxy: Node3D, item_name: String) -> bool:
 func _bot_stash_wants_ammo_item(proxy: Node3D, item_name: String, contents: Array, b: Dictionary = {}) -> bool:
 	if _bot_gun_wants_ammo_item(proxy, item_name):
 		return true
-	var gun := "Fusil de asalto" if PlayerController.ammo_item_is_m4(item_name) else "Rifle francotirador"
+	var gun := PlayerController.ammo_weapon_name(item_name)
 	for stored in contents:
 		if stored is Dictionary and str(stored.get("name", "")) == gun \
 				and _bot_stored_weapon_is_upgrade(proxy, stored, contents, b):
@@ -16395,7 +16622,7 @@ func _bot_gun_prepare_shot(b: Dictionary, weapon: String) -> bool:
 	var proxy: Node3D = b["proxy"]
 	if not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)) \
 			or float(b.get("health", 100.0)) <= 0.0 or bool(b.get("gun_reloading", false)) \
-			or weapon not in ["Fusil de asalto", "Rifle francotirador"] \
+			or not PlayerController._is_rifle_item_name(weapon) \
 			or str(b.get("held_item", "")) != weapon or _bot_item_count(proxy, weapon) <= 0:
 		return false
 	var ammo := _bot_gun_ammo(proxy)
@@ -16411,7 +16638,7 @@ func _bot_start_gun_reload(b: Dictionary, weapon: String) -> bool:
 	var proxy: Node3D = b["proxy"]
 	if not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)) \
 			or float(b.get("health", 100.0)) <= 0.0 or bool(b.get("gun_reloading", false)) \
-			or weapon not in ["Fusil de asalto", "Rifle francotirador"] \
+			or not PlayerController._is_rifle_item_name(weapon) \
 			or str(b.get("held_item", "")) != weapon or _bot_item_count(proxy, weapon) <= 0 \
 			or _bot_is_moving(b) or bool(b.get("sleeping", false)):
 		return false
@@ -16423,10 +16650,10 @@ func _bot_start_gun_reload(b: Dictionary, weapon: String) -> bool:
 	if _bot_gun_reserve(ammo, weapon) <= 0:
 		return false
 	b["_gun_reload_weapon"] = weapon
-	b["_gun_reload_left"] = BOT_GUN_RELOAD_TIME
+	b["_gun_reload_left"] = PlayerController.Shotgun.INSERT_TIME if weapon==PlayerController.Shotgun.NAME else BOT_GUN_RELOAD_TIME
 	b["_gun_reload_origin"] = proxy.global_position
 	b["_gun_burst_revision"] = int(b.get("_gun_burst_revision", 0)) + 1
-	b["shoot_cooldown"] = BOT_GUN_RELOAD_TIME
+	b["shoot_cooldown"] = b["_gun_reload_left"]
 	b["gun_reloading"] = true
 	# Reloading also makes noise while crouched/prone, where no standing
 	# reload clip is sent to clients. The receiver deduplicates clip + event.
@@ -16465,6 +16692,8 @@ func _bot_tick_gun_reload(b: Dictionary, delta: float) -> void:
 	ammo[_bot_gun_reserve_key(weapon)] = _bot_gun_reserve(ammo, weapon) - rounds
 	_bot_gun_ammo_save(proxy, ammo)
 	_bot_cancel_gun_reload(b)
+	if weapon==PlayerController.Shotgun.NAME:
+		_bot_start_gun_reload(b,weapon)
 
 func _bot_best_thrown_weapon(proxy: Node3D) -> String:
 	for w in ["Lanza de hueso", "Lanza", "Palo afilado"]:
@@ -16476,7 +16705,7 @@ func _bot_best_thrown_weapon(proxy: Node3D) -> String:
 # flechas) > arrojadiza > melee. Un humano hace lo mismo.
 func _pick_fight_weapon(b: Dictionary, dist: float) -> Dictionary:
 	var proxy: Node3D = b["proxy"]
-	for w in ["Fusil de asalto", "Rifle francotirador"]:
+	for w in PlayerController.Shotgun.GUNS:
 		if _bot_item_count(proxy, w) > 0 and _bot_gun_any_ammo(proxy, w):
 			return {"kind": "rifle", "name": w}
 	if dist > 4.5:
@@ -16926,7 +17155,7 @@ func _bot_least_essential_index(b: Dictionary, inv: Array, required_firearm := "
 	var primary_rank := INF
 	for i in range(inv.size()):
 		var gun = inv[i]
-		if not (gun is Dictionary) or str(gun.get("name", "")) not in ["Fusil de asalto", "Rifle francotirador"] \
+		if not (gun is Dictionary) or not PlayerController._is_rifle_item_name(str(gun.get("name", ""))) \
 				or float(gun.get("durability", 100.0)) <= 0.0:
 			continue
 		var rank := float(_bot_weapon_rank(str(gun.name))) + (0.0 if _bot_gun_any_ammo(b["proxy"], str(gun.name)) else 10.0)
@@ -16951,10 +17180,10 @@ func _bot_least_essential_index(b: Dictionary, inv: Array, required_firearm := "
 		# el empate entre cuchillo, venda y fusil expulsaba el fusil por pesado.
 		if i == primary_i and int(it.get("quantity", 1)) <= 1:
 			sc += 20.0
-		elif str(it.get("name", "")) in ["Fusil de asalto", "Rifle francotirador"]:
+		elif PlayerController._is_rifle_item_name(str(it.get("name", ""))):
 			sc = 1.0
-		elif not ammo_weapon.is_empty() and str(it.get("type", "")) == "ammo" \
-				and PlayerController.ammo_item_is_m4(str(it.get("name", ""))) == _bot_gun_is_m4(ammo_weapon):
+		elif not ammo_weapon.is_empty() and str(it.get("type", "")) in ["ammo","ammo_shell"] \
+				and PlayerController.ammo_weapon_name(str(it.get("name", ""))) == ammo_weapon:
 			sc += 18.0
 		if sc < best_score:
 			best_score = sc
@@ -17207,7 +17436,7 @@ func _bot_recipe_score(b: Dictionary, recipe: Dictionary) -> float:
 			"Flecha de madera": return 6.2
 			_: return 6.0
 	# Arcos: solo sin fusil y sin fabricar un arco inferior si ya tiene uno
-	var has_rifle := _bot_item_count(proxy, "Fusil de asalto") + _bot_item_count(proxy, "Rifle francotirador") > 0
+	var has_rifle := not _bot_carried_firearm(proxy).is_empty()
 	if otype == "weapon_bow":
 		if has_rifle or _bot_item_count(proxy, "Arco reforzado") > 0:
 			return -1.0
@@ -18521,7 +18750,7 @@ func _situational_action_spec(act: String, aggression: float, survival: float, b
 			return {"action": "avoid_zone", "target": az, "goal": "evade_known_danger_zone", "mode": "avoid", "avoid_kinds": [az]}
 		_:
 			var ek := "house" if survival >= bravery else "city"
-			return {"action": "explore", "target": ek, "goal": "explore_new_locations", "mode": "poi", "only_kinds": [ek]}
+			return {"action": "explore", "target": ek, "goal": "explore_new_locations", "mode": "poi", "only_kinds": [ek, "wild"]}
 
 # Motor de utilidad esperada local (BotUtilityAI.gd): U = p×beneficio − coste
 # − aversión×riesgo. Corre solo en los ciclos de decisión — nunca por tick —
@@ -18784,6 +19013,7 @@ func _ai_situation_signature(b: Dictionary) -> String:
 	if proxy != null and is_instance_valid(proxy):
 		var am: Dictionary = _bot_gun_ammo(proxy)
 		ammo_n = int(am.get("m4_magazine", 0)) + int(am.get("m4_reserve", 0)) + int(am.get("magazine", 0)) + int(am.get("reserve", 0))
+		ammo_n+=int(am.get("shotgun_magazine",0))+int(am.get("shotgun_reserve",0))
 		for it in proxy.get_meta("saved_inventory", []):
 			if it is Dictionary and str((it as Dictionary).get("type", "")).begins_with("ammo"):
 				ammo_n += int((it as Dictionary).get("quantity", 1))
@@ -19710,7 +19940,9 @@ func _ai_parse_decision(text: String, b: Dictionary = {}) -> Dictionary:
 	match action:
 		"explore":
 			out["mode"] = "poi"
-			out["only_kinds"] = [kind] if AI_POI_KINDS.has(kind) else []
+			# Wild stays in the candidate set: beach berm and island POIs are
+			# kind "wild", so house/city-only filters could never reach them.
+			out["only_kinds"] = ([kind, "wild"] if kind != "wild" else ["wild"]) if AI_POI_KINDS.has(kind) else []
 		"scavenge":
 			out["mode"] = "poi"
 			out["only_kinds"] = [kind] if AI_POI_KINDS.has(kind) and kind != "wild" and kind != "tower" else ["military", "city"]
@@ -20350,7 +20582,7 @@ func _ai_load_memory() -> void:
 				if location is Dictionary and location.get("firearm_ids_taken") is Array:
 					var still_taken: Array = []
 					for loot_id in location["firearm_ids_taken"]:
-						if world._depleted_action_ids.has(loot_id):
+						if world.is_action_depleted(loot_id):
 							still_taken.append(loot_id)
 					location["firearm_ids_taken"] = still_taken
 		_bot_apply_score_reset(mem)
@@ -21390,14 +21622,13 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 	var now := Time.get_unix_time_from_system()
 	# A failed trip vetoes its destination, not every meal on that block.
 	var veto_radius := 3.0 if float(b.get("hunger", 100.0)) < 14.0 else 18.0
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	# Setas primero. Reject distant candidates before memory/lighting queries.
 	_ensure_world_action_caches()
 	for aid in _cached_eat_ids:
 		var a = world.world_actions_by_id.get(aid)
 		if a == null or not is_instance_valid(a):
 			continue
-		if str(a.get("action_type")) != "eat_food" or depleted.has(aid):
+		if str(a.get("action_type")) != "eat_food" or world.is_action_depleted(aid):
 			continue
 		var d := proxy.global_position.distance_to(a.global_position)
 		if d >= best_d or _loot_claimed_by_other(b, str(aid)):
@@ -21428,7 +21659,7 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 			var a = world.world_actions_by_id.get(aid)
 			if a == null or not is_instance_valid(a):
 				continue
-			if str(a.get("action_type")) != "pick_fruit" or depleted.has(aid):
+			if str(a.get("action_type")) != "pick_fruit" or world.is_action_depleted(aid):
 				continue
 			if now < float(a.get_meta("fruit_ready_time", 0.0)):
 				continue
@@ -21458,7 +21689,7 @@ func _bot_forage_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	if kind == "eat":
 		# Revalidar: otro pudo comersela mientras caminaba
-		if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+		if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 			return
 		var use := float(st.get("use", 12.0))
 		var ename := str(action.get_meta("item_name", st.get("name", "comida")))
@@ -22132,7 +22363,7 @@ func _bot_try_gather_mats(b: Dictionary, delta: float, fire_rescue := false, sto
 		var held_g := _bot_axe_tool(proxy) if is_tree else tool
 		var tree_still_needed := not is_tree or (tronco_short and can_fell_tree)
 		if not (apos is Vector3) or (not indexed_tree and (act == null or not is_instance_valid(act))) or taken \
-				or (world != null and "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid)) \
+				or (world != null and "_depleted_action_ids" in world and world.is_action_depleted(aid)) \
 				or (kind_g in ["fell_bush", "wood"] and tool.is_empty()) or (is_tree and held_g.is_empty()) \
 				or not tree_still_needed:
 			_bot_release_gather_claim(b, st)
@@ -22228,7 +22459,6 @@ func _find_mat_target(b: Dictionary, radius: float, tool: String, need_palo: boo
 	if not camp.is_finite():
 		camp = proxy.global_position
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var best := {}
 	var best_score := INF
 	_ensure_world_action_caches()
@@ -22251,7 +22481,7 @@ func _find_mat_target(b: Dictionary, radius: float, tool: String, need_palo: boo
 			serves = can_fell_tree
 		elif atype == "stone":
 			serves = need_piedra and can_fit_stone
-		if not serves or claims.has(aid) or depleted.has(aid):
+		if not serves or claims.has(aid) or world.is_action_depleted(aid):
 			continue
 		var d := proxy.global_position.distance_to((a as Node3D).global_position)
 		if d > radius:
@@ -22288,7 +22518,7 @@ func _bot_fell_bush_complete(b: Dictionary, st: Dictionary) -> void:
 	var action = world.world_actions_by_id.get(aid) if "world_actions_by_id" in world else null
 	if action == null or not is_instance_valid(action):
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var tool := _bot_bush_tool(proxy)
 	if tool.is_empty():
@@ -22337,7 +22567,7 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	if int(b.get("_fire_tree_count", 0)) >= GameConst.BOT_MAX_TREES_PER_CAMPFIRE:
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var axe := _bot_axe_tool(proxy)
 	if axe.is_empty():
@@ -22375,7 +22605,7 @@ func _bot_node_collect_complete(b: Dictionary, st: Dictionary) -> void:
 	var act = world.world_actions_by_id.get(aid) if "world_actions_by_id" in world else null
 	if act == null or not is_instance_valid(act):
 		return
-	if "_depleted_action_ids" in world and (world._depleted_action_ids as Array).has(aid):
+	if "_depleted_action_ids" in world and world.is_action_depleted(aid):
 		return
 	var inv: Array = proxy.get_meta("saved_inventory", [])
 	var got := ""
@@ -22597,7 +22827,10 @@ func _bot_tick_night_fire_bootstrap(b: Dictionary, delta: float) -> bool:
 	if _bot_try_relight_campfire(b, delta):
 		b["_act"] = "fire_bootstrap"
 		return true
-	if not _bot_has_nearby_campfire(b) and _can_bot_build_campfire(proxy):
+	var _bt0 := Time.get_ticks_usec()
+	var buildable := not _bot_has_nearby_campfire(b) and _can_bot_build_campfire(proxy)
+	_pbm("bs_buildable", _bt0)
+	if buildable:
 		var spot := _find_nearby_campfire_spot(b, proxy.global_position)
 		if spot == Vector3.INF:
 			spot = proxy.global_position + Vector3(0.9, 0.0, 0.9)
@@ -22659,7 +22892,7 @@ func _bot_try_fire_material_pickup(b: Dictionary, delta: float, radius: float, m
 	var acceptable0 := _bot_fire_chain_item_name(nm0)
 	if not acceptable0:
 		entry = {}
-	if not entry.is_empty() and "_depleted_action_ids" in world and world._depleted_action_ids.has(str(entry.get("id", ""))):
+	if not entry.is_empty() and "_depleted_action_ids" in world and world.is_action_depleted(str(entry.get("id", ""))):
 		_loot_clear(b)
 		entry = {}
 	if entry.is_empty():
@@ -22709,7 +22942,6 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 	var need_trapos := _bot_item_count(proxy, "Trapos") < _bot_fire_rags_required(b, proxy)
 	var best := {}
 	var best_d := radius
-	var depleted: Array = world.get("_depleted_action_ids") if "_depleted_action_ids" in world else []
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
 	var claims_until: Dictionary = world.get("_pickup_claim_until") if "_pickup_claim_until" in world else {}
 	var now_ms := Time.get_ticks_msec()
@@ -22717,7 +22949,7 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 		if not (entry is Dictionary):
 			continue
 		var id := str(entry.get("id", ""))
-		if id.is_empty() or depleted.has(id) or id.begins_with("bot_tame_meat_"):
+		if id.is_empty() or world.is_action_depleted(id) or id.begins_with("bot_tame_meat_"):
 			continue
 		var cowner := int(claims.get(id, 0))
 		if cowner != 0 and cowner != int(b["bot_id"]) and int(claims_until.get(id, 0)) > now_ms:
@@ -22762,14 +22994,21 @@ func _find_fire_prep_loot(b: Dictionary, radius: float, materials_only := false,
 func _bot_cuts_into_trapos(nm: String) -> bool:
 	return _bot_trapos_yield(nm) > 0
 
+var _trapos_yield_cache := {}
+
 func _bot_trapos_yield(nm: String) -> int:
-	if CraftingSystem._is_tool(nm):
-		return 0
+	# The recipe list is immutable at runtime: memoize per item name — this is
+	# called once per candidate in every dropped-item scan (400+ entries).
+	var cached = _trapos_yield_cache.get(nm, -1)
+	if cached is int and int(cached) >= 0:
+		return int(cached)
 	var best := 0
-	for r in CraftingSystem.RECIPES:
-		var out: Dictionary = r.get("output", {})
-		if str(out.get("name", "")) == "Trapos" and (r.get("inputs", {}) as Dictionary).has(nm):
-			best = maxi(best, int(out.get("quantity", 1)))
+	if not CraftingSystem._is_tool(nm):
+		for r in CraftingSystem.RECIPES:
+			var out: Dictionary = r.get("output", {})
+			if str(out.get("name", "")) == "Trapos" and (r.get("inputs", {}) as Dictionary).has(nm):
+				best = maxi(best, int(out.get("quantity", 1)))
+	_trapos_yield_cache[nm] = best
 	return best
 
 func _bot_medical_rag_potential(b: Dictionary, proxy: Node3D) -> int:

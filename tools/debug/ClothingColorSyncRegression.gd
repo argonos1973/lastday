@@ -140,6 +140,11 @@ func run() -> void:
 	check(feet != null and feet.material_override is ShaderMaterial, "pelt boots keep their own fur shader")
 	var fj2: MeshInstance3D = puppet._survival_cloth_nodes.get("field_jacket_olive")
 	check(fj2 != null and fj2.material_override is ShaderMaterial, "pelt jacket keeps fur with other pelt items equipped")
+	for old_name in ["Chaqueta militar azul","Pantalones militares azules","Pantalones"]:
+		puppet.puppet_apply_visuals(old_name,"","",[Color.BLUE])
+		var garment: MeshInstance3D = puppet._survival_body_nodes.get("Bottoms") if old_name=="Pantalones" else puppet._survival_cloth_nodes.get(PlayerController.SURVIVAL_CLOTHING[old_name].mesh)
+		check(garment!=null and garment.visible and garment.material_override.albedo_color.is_equal_approx(MaterialFactory.KHAKI),
+			"Legacy blue inventory tint cannot recolor "+old_name)
 
 	world.free()
 	if failures == 0:

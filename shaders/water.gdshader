@@ -23,7 +23,17 @@ uniform vec3 foam_color : source_color = vec3(.55,.57,.50);
 uniform float mirror_strength = .35;
 uniform vec3 mirror_color : source_color = vec3(.62,.78,.97);
 uniform float mirror_fresnel_power = 5.0;
+// Sea only: clear tinted shallows over the beach shelf (0 keeps lake/river).
+uniform float shallow_strength = 0.0;
+uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 varying vec3 world_pos;
+
+// Two oblique wave trains, with a slowly bending primary front. Shared phase
+// keeps displacement, moving highlights and the windward face together.
+vec2 sea_phase(vec2 p) {
+    return vec2(dot(p,vec2(.23,.072))+TIME*.91+.65*sin(p.y*.068),
+                dot(p,vec2(.11,-.19))+TIME*.68);
+}
 
 void vertex() {
     world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
@@ -32,6 +42,13 @@ void vertex() {
         float wave = textureLod(foam_texture,world_pos.xz*.043+vec2(TIME*.018,-TIME*.013),0.0).r-.5;
         float swell = textureLod(foam_texture,world_pos.xz*.019+vec2(-TIME*.011,TIME*.015),0.0).r-.5;
         VERTEX.y += (wave*.65 + swell*.35) * wave_height;
+        if (shallow_strength > 0.0) {
+            vec2 phase = sea_phase(world_pos.xz);
+            float deep = smoothstep(.02,.85,1.0-length(UV-vec2(.5))*2.0);
+            // The coarse horizon skirt shares these edges, not the grid's subdivisions.
+            vec2 edge = min(world_pos.xz-vec2(500.,-500.),vec2(1050.,900.)-world_pos.xz);
+            VERTEX.y += deep*smoothstep(0.,24.,min(edge.x,edge.y))*(sin(phase.x)*.11+sin(phase.y)*.045);
+        }
     }
 }
 
@@ -68,6 +85,15 @@ void fragment() {
     // Procedural river/lake meshes have no tangent arrays. World-space
     // normals keep the animated ripples visible on those meshes as well.
     vec3 world_normal = normalize(vec3(-ripple.x*normal_scale,ripple.z,-ripple.y*normal_scale));
+    float sea_ridge = 0.0;
+    if (shallow_strength > 0.0) {
+        vec2 phase = sea_phase(p);
+        vec2 slope = vec2(.23,.072+.044*cos(p.y*.068))*.32*cos(phase.x)
+                   + vec2(.11,-.19)*.19*cos(phase.y);
+        float resolved = 1.0-smoothstep(85.,340.,length(VERTEX));
+        world_normal = normalize(world_normal-resolved*vec3(slope.x,0.,slope.y));
+        sea_ridge = resolved*smoothstep(.52,.92,sin(phase.x)*.70+sin(phase.y)*.30);
+    }
     NORMAL = normalize((VIEW_MATRIX*vec4(world_normal,0.0)).xyz);
     if (dot(NORMAL,VIEW) < 0.0) { NORMAL = -NORMAL; }
     // Depth approximation from mesh UVs: the river crosses the channel on
@@ -93,6 +119,7 @@ void fragment() {
     float broken = texture(foam_texture,(p-drift*.73)*1.37+vec2(.21,.61)).r;
     float crests = smoothstep(.60,.82,patch)*smoothstep(.56,.78,broken);
     ALBEDO = mix(ALBEDO,foam_color,crests*(use_river_flow ? .15 : .07));
+    ALBEDO = mix(ALBEDO,foam_color,sea_ridge*smoothstep(.43,.70,patch)*(.18+.27*broken));
     // Distant tiny ripples blend together instead of producing glittering aliasing.
     // Filter unresolved wave normals into roughness: sun highlights broaden
     // at distance rather than flickering as isolated white pixels.
@@ -105,7 +132,16 @@ void fragment() {
     // Water IOR ~1.33: dielectric normal-incidence reflectance is about 2%.
     SPECULAR = .25;
     ALPHA = clamp(.12+absorption*(use_river_flow ? .57 : .74),.12,.88);
-    ALPHA = mix(ALPHA, .98, fresnel);
+    if (shallow_strength > 0.0) {
+        // Over the beach shelf the water stays clear enough to show the
+        // sand, takes a green-blue cast and thins out to nothing at the
+        // waterline instead of ending in an opaque mirror edge.
+        float thin = pow(1.0-absorption, 1.6) * shallow_strength;
+        ALBEDO = mix(ALBEDO, shallow_color, thin*.85);
+        ALPHA = mix(ALPHA, .98, fresnel*(1.0-thin*.6)) * smoothstep(0.0,.045,edge_dist);
+    } else {
+        ALPHA = mix(ALPHA, .98, fresnel);
+    }
     if (use_foam) {
         float contact = (1.0-smoothstep(.02,.16,edge_dist))*smoothstep(.001,.03,edge_dist);
         float flecks = smoothstep(.62,.82,texture(foam_texture,p*.9-flow*TIME*.12).r);

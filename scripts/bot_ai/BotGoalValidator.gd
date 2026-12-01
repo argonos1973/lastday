@@ -122,6 +122,8 @@ static func bind_gear_target(m, b: Dictionary, d: Dictionary) -> bool:
 		var pos := Vector3(float(a[0]), float(a[1]), float(a[2]))
 		if not pos.is_finite() or m._is_goal_blacklisted(b, pos) or m._is_poi_unreachable(b, str(id)):
 			continue
+		if m.get("boat_travel")!=null and not m.boat_travel.can_visit(m,b,pos):
+			continue
 		var candidate := d.duplicate()
 		candidate["_dest_pos"] = pos
 		if m._ai_goal_recently_failed(b, candidate, ["timeout"]):
@@ -136,6 +138,8 @@ static func bind_gear_target(m, b: Dictionary, d: Dictionary) -> bool:
 			capacity = 1
 		elif pos.x < -200.0 and pos.z < -200.0:
 			capacity = 99
+		elif pos.x>600:
+			capacity = 1
 		if taken_n >= capacity:
 			continue
 		var dist: float = b["proxy"].global_position.distance_to(pos)

@@ -1,0 +1,153 @@
+extends RefCounted
+## Separate small coastal graphs; the mainland's native navigation is unchanged.
+const Coast=preload("res://scripts/EastCoast.gd")
+const SEA_CELL:=4.0
+const HULL_CLEARANCE:=3.2
+var _sea: AStarGrid2D
+var _islands: Dictionary={}
+
+static func island_at(pos: Vector3) -> int:
+	if not pos.is_finite() or pos.x<600:
+		return 0
+	if Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)<Coast.WATER_Y-.05:
+		return 0
+	var best := -1
+	var best_dist := INF
+	for i in Coast.ISLANDS.size():
+		var c: Vector3 = Coast.ISLANDS[i]
+		var d := Vector2(pos.x-c.x,pos.z-c.z).length_squared()
+		if d < best_dist:
+			best_dist = d
+			best = i+1
+	return best
+
+func prepare(world) -> void:
+	_build_sea()
+	for island in range(Coast.ISLANDS.size()+1):
+		island_nav(world,island)
+
+class IslandNav extends NavPathfinding:
+	var origin:=Vector3.ZERO
+	var coastal_depth: Callable
+	func world_to_grid(pos: Vector3) -> Vector2i:
+		return super(pos-origin)
+	func grid_to_world(cell: Vector2i) -> Vector3:
+		return super(cell)+origin
+	func _block_river_cells(_segments: Array, _road_test: Callable = Callable()) -> void:
+		for x in _grid_size:
+			for z in _grid_size_z:
+				var cell:=Vector2i(x,z)
+				var p:=grid_to_world(cell)
+				if coastal_depth.is_valid():
+					if float(coastal_depth.call(p))>.02:
+						_grid[cell]=true
+					continue
+				var h:=Coast.Landscape.height_at(p,Coast.LANDSCAPE_OFFSET)
+				if h<Coast.WATER_Y+.06:
+					_grid[cell]=true
+
+func island_nav(world, island: int) -> NavPathfinding:
+	if _islands.has(island):
+		return _islands[island]
+	var nav:=IslandNav.new()
+	# Island id 1..N maps to Coast.ISLANDS[id-1]; grid size follows land size.
+	const GRIDS := {1:Vector2i(144,100),2:Vector2i(100,80),3:Vector2i(130,110)}
+	if island>=1 and island<=Coast.ISLANDS.size():
+		nav.origin=Coast.ISLANDS[island-1]
+		var g: Vector2i=GRIDS.get(island,Vector2i(120,100))
+		nav._grid_size=g.x
+		nav._grid_size_z=g.y
+	if island==0:
+		nav.origin=Vector3(480,0,Coast.BOUNDS.get_center().y)
+		nav._grid_size=80
+		nav._grid_size_z=ceili(Coast.BOUNDS.size.y*.5)+12
+		nav.coastal_depth=func(p: Vector3) -> float:
+			return maxf(world.get_sea_depth_at(p),world.get_river_depth_at(p))
+	nav._z_offset=nav._grid_size_z/2
+	var blockers: Array=[]
+	var tents:=Coast.Military.tents()
+	for blocker: Dictionary in world.wildlife_blockers:
+		var relative: Vector3=blocker.pos-nav.origin
+		if absf(relative.x)>nav._grid_size+12 or absf(relative.z)>nav._grid_size_z+12:
+			continue
+		var tent_shell:=false
+		if bool(blocker.get("tent_open",false)):
+			for tent: Dictionary in tents:
+				if (tent.pos as Vector3).distance_squared_to(blocker.pos)<.1:
+					tent_shell=true
+					break
+		if not tent_shell:
+			blockers.append(blocker)
+	nav.build(blockers,[])
+	_islands[island]=nav
+	return nav
+
+func _safe_water(pos: Vector3) -> bool:
+	if not Coast.BOUNDS.grow(-HULL_CLEARANCE).has_point(Vector2(pos.x,pos.z)):
+		return false
+	for i in 9:
+		var p:=pos if i==8 else pos+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/8)*HULL_CLEARANCE
+		if Coast.EastCoastDepth.depth(p)<.32:
+			return false
+		if absf(p.x-Coast.PIER.x)<=10.5 and absf(p.z-Coast.PIER.z)<=1.5:
+			return false
+	return true
+
+func _build_sea() -> void:
+	if _sea!=null:
+		return
+	_sea=AStarGrid2D.new()
+	_sea.region=Rect2i(Vector2i.ZERO,Vector2i(ceilf(Coast.BOUNDS.size.x/SEA_CELL),ceilf(Coast.BOUNDS.size.y/SEA_CELL)))
+	_sea.offset=Coast.BOUNDS.position
+	_sea.cell_size=Vector2.ONE*SEA_CELL
+	_sea.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_sea.update()
+	for x in _sea.region.size.x:
+		for z in _sea.region.size.y:
+			var p:=Coast.BOUNDS.position+Vector2(x,z)*SEA_CELL
+			_sea.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y)))
+
+func _wet_cell(pos: Vector3) -> Vector2i:
+	var c:=Vector2i((Vector2(pos.x,pos.z)-Coast.BOUNDS.position)/SEA_CELL)
+	for r in range(11):
+		var best:=Vector2i(-1,-1)
+		var distance:=INF
+		for x in range(c.x-r,c.x+r+1):
+			for z in range(c.y-r,c.y+r+1):
+				var cell:=Vector2i(x,z)
+				if not _sea.region.has_point(cell) or _sea.is_point_solid(cell):
+					continue
+				var d: float=_sea.get_point_position(cell).distance_squared_to(Vector2(pos.x,pos.z))
+				if d<distance:
+					best=cell
+					distance=d
+		if best.x>=0:
+			return best
+	return Vector2i(-1,-1)
+
+func _water_line_clear(a: Vector2, b: Vector2) -> bool:
+	var steps:=maxi(1,ceili(a.distance_to(b)/(SEA_CELL*.5)))
+	for i in range(steps+1):
+		var c:=Vector2i((a.lerp(b,float(i)/steps)-Coast.BOUNDS.position)/SEA_CELL)
+		if not _sea.region.has_point(c) or _sea.is_point_solid(c):
+			return false
+	return true
+
+func sea_path(start: Vector3, goal: Vector3) -> Array:
+	_build_sea()
+	var a:=_wet_cell(start)
+	var b:=_wet_cell(goal)
+	if a.x<0 or b.x<0:
+		return []
+	var raw:=_sea.get_point_path(a,b)
+	var result: Array=[]
+	var i:=0
+	while i<raw.size():
+		result.append(Vector3(raw[i].x,Coast.MOORING.y,raw[i].y))
+		var next:=i+1
+		for j in range(i+2,raw.size()):
+			if not _water_line_clear(raw[i],raw[j]):
+				break
+			next=j
+		i=next
+	return result

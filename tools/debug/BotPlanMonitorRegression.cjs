@@ -22,6 +22,8 @@ for (const lang of ["es", "en"]) {
   const html = fs.readFileSync(`tools/web/bot_monitor${lang==="en"?"_en":""}.html`,"utf8");
   for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]);
   assert(html.includes('setInterval(pollStatus, 2000)'));
+  assert(html.includes('coast_map_features.js') && html.includes('coast_map_overlay.js'), 'coastal map scripts loaded');
+  assert(html.includes('drawCoastMapLayer(ctx, toScreen, mapView.halfSpan)'), 'coastal layer rendered under grid');
   for (const section of ["renderMap", "renderChat", "renderBots", "food_eaten", "relationships", "inventory", "ai_stats", "renderHeader"]) assert(html.includes(section), section);
 }
 const sleeping = carlos(states.find(s=>s.test_label==="sleeping"));
@@ -32,4 +34,11 @@ assert(sleeping.planning.plan.suspended_seconds>=8*3600);
 assert(sleeping.planning.plan.active_seconds<2);
 const all = states.flatMap(s=>carlos(s).planning.history);
 for(const type of ["plan_started","plan_suspended","plan_resumed","step_completed","plan_completed","plan_failed","plan_cancelled","loot_result"]) assert(all.some(e=>e.type===type),type);
+for (const file of ["coast_map_overlay.js", "coast_map_features.js"]) new vm.Script(fs.readFileSync(`tools/web/${file}`, "utf8"));
+const featureContext = {window:{}};
+vm.createContext(featureContext);
+vm.runInContext(fs.readFileSync("tools/web/coast_map_features.js", "utf8"), featureContext);
+const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
+assert(coastFeatures.islands.length === 2 && coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
+assert(coastFeatures.military_sites.length === 2 && coastFeatures.station && coastFeatures.pier, "coastal landmarks present");
 console.log("BotPlanMonitorRegression errors=0 (ES/EN, real Godot telemetry)");

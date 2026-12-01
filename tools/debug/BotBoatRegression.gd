@@ -1,0 +1,324 @@
+extends SceneTree
+
+const CoastTest=preload("res://tools/debug/EastCoastRegression.gd")
+const Coast=preload("res://scripts/EastCoast.gd")
+const Manager=preload("res://scripts/SurvivorBotManager.gd")
+const BotTests=preload("res://tools/debug/SurvivorBotsAndCombatRegression.gd")
+
+class TestManager extends Manager:
+	func _ai_memory_enabled() -> bool: return false
+	func _is_world_night() -> bool: return false
+	func _is_pre_night() -> bool: return false
+	func _random_bot_spawn(_cfg: Dictionary, _avoid: Vector3=Vector3.INF) -> Vector3:
+		return Vector3(495,.4,690)
+
+class Human extends Node3D:
+	var is_dead:=false
+
+var failures:=0
+func check(ok: bool, message: String) -> void:
+	print("PASS " if ok else "FAIL ",message)
+	failures+=int(not ok)
+func _initialize() -> void:
+	call_deferred("run")
+
+func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0) -> bool:
+	var elapsed:=0.0
+	var last_stage:=""
+	while elapsed<seconds:
+		var before: Vector3=b.proxy.global_position
+		var aboard_before: int=boat.occupant
+		if not mgr.boat_travel.tick(mgr,b,.05):
+			mgr._move_bot_towards(b,goal,3.5,.05,"walk")
+		boat._physics_process(.05)
+		b["pos"]=b.proxy.global_position
+		elapsed+=.05
+		var stage: String=str(b.get("_boat_journey",{}).get("stage","land"))
+		if stage!=last_stage or int(elapsed*20)%600==0:
+			print("ROUTE t=%.1f stage=%s bot=%s boat=%s yaw=%.2f axis=%s path=%s" %
+				[elapsed,stage,b.proxy.global_position,boat.global_position,boat.rotation.y,boat._axis,
+				b.get("_boat_journey",{}).get("path_index",-1)])
+			last_stage=stage
+		if b.proxy.global_position.distance_to(before)>5.2:
+			check(false,"No teleport during journey")
+			return false
+		if aboard_before==0 and boat.occupant==0 and mgr.world.get_sea_depth_at(b.proxy.global_position)>.06:
+			check(false,"No walking through the sea: "+str(b.proxy.global_position))
+			return false
+		if aboard_before==0 and boat.occupant==0 and b.proxy.global_position.distance_to(before)>1.0:
+			check(false,"No ground height jumps: "+str(b.proxy.global_position-before))
+			return false
+		if boat.occupant==0 and b.proxy.global_position.distance_to(goal)<2:
+			print("ARRIVED seconds=",elapsed)
+			return true
+		if int(elapsed*20)%100==0:
+			await physics_frame
+	return false
+
+func run() -> void:
+	var world:=CoastTest.CoastWorld.new()
+	root.add_child(world)
+	current_scene=world
+	world.net=BotTests.FakeNet.new()
+	world.net.is_connected=false
+	world.net.is_dedicated_server=true
+	world.add_child(world.net)
+	world.river_segments_data=[{"center":Vector3(250,.085,-307),"size":Vector2(150,90),"yaw":0.0}]
+	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
+	Coast.create(world,true)
+	world._create_house_loot()
+	world._create_lake_rowboat(Vector3(250,.085,-307),Vector2(150,90),0)
+	world.lake_rowboat.set_physics_process(false)
+	world.lake_rowboat.set_process(false)
+	var boat=world.east_rowboat
+	boat.set_physics_process(false)
+	boat.set_process(false)
+	await physics_frame
+	await physics_frame
+	var mgr:=TestManager.new()
+	world.survivor_bot_mgr=mgr
+	world.add_child(mgr)
+	mgr.world=world
+	var nav_started:=Time.get_ticks_usec()
+	mgr.boat_travel.navigation.prepare(world)
+	print("COAST_NAV_BUILD ms=",(Time.get_ticks_usec()-nav_started)/1000.0)
+	mgr._spawn_bot(mgr.BOT_CONFIGS[0])
+	var b: Dictionary=mgr.bots[901]
+	world.bot_nav=NavPathfinding.new() if "--fallback-nav" in OS.get_cmdline_user_args() else world._new_nav_pathfinding()
+	world.bot_nav.build([],[])
+	print("MAINLAND_NAV ",world.bot_nav.get_class()," script=",world.bot_nav.get_script())
+	b.proxy.position=Vector3(450,mgr._ground_y(450,690),690)
+	b["pos"]=b.proxy.position
+	b["hunger"]=100.0
+	b["thirst"]=100.0
+	b["health"]=100.0
+	b["backpack"]="Mochila militar"
+	b.proxy.set_meta("saved_backpack","Mochila militar")
+	b.proxy.set_meta("saved_inventory",[
+		{"name":"Caña de pescar","type":"tool_fishing","durability":12.0,"max_durability":12.0,"quantity":1,"weight":.5},
+		{"name":"Botella de agua","type":"water","quantity":2,"use_value":35.0,"weight":.6},
+		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
+	])
+	var home: Vector3=b.proxy.global_position
+	if "--explore-coast" in OS.get_cmdline_user_args():
+		# Start inland after an actual local visit. Do not give the bot an
+		# island goal or a boat: use the normal POI picker for both legs.
+		var start:=Vector3(360,0,-440)
+		b.proxy.global_position=start
+		b["pos"]=start
+		mgr._mark_poi_visited(b,start)
+		# Use the same only_kinds the production "explore" directive builds —
+		# beach/island POIs are kind "wild" and must stay in the candidate set.
+		var spec: Dictionary=mgr._situational_action_spec("explore",0.3,0.8,0.4,"city")
+		var first:=mgr._ai_pick_poi(b,spec.get("only_kinds",[]),[],false)
+		var shore: Vector3=first.get("pos",Vector3.ZERO)
+		check(shore.x>465 and shore.x<510,"Daylight exploration selects a mainland beach: "+str(shore))
+		var reached:=await route(mgr,b,shore,boat,260)
+		check(reached,"Walks from inland navigation to the actual beach")
+		if reached:
+			mgr._mark_poi_visited(b,shore)
+			var second:=mgr._ai_pick_poi(b,spec.get("only_kinds",[]),[],false)
+			var island: Vector3=second.get("pos",Vector3.ZERO)
+			check(mgr.boat_travel.navigation.island_at(island)>0,"Next exploration selects an island: "+str(island))
+			mgr.boat_travel.travel(mgr,b,island,.05)
+			var id:=str(b.get("_boat_journey",{}).get("boat_id",""))
+			check(id in Coast.BEACH_BOATS,"Selects a free beach boat: "+id)
+			if id in Coast.BEACH_BOATS:
+				check(await route(mgr,b,island,world.east_boats[id]),"Rows selected boat and walks ashore at island goal")
+		print("BOT_COAST_EXPLORATION_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
+	var goal: Vector3=Coast.Military.tents()[0].pos+Vector3(0,.1,0)
+	mgr.boat_travel.travel(mgr,b,goal,.05)
+	# Distant plans do not lock boats. Checkpoint the committed approach,
+	# once the actor is close enough to own the reservation, still on foot.
+	for step in 350:
+		mgr.boat_travel.tick(mgr,b,.05)
+		if boat.reserved_by==901:
+			break
+	var approach_save: Dictionary=boat.save_state()
+	var approach_position: Vector3=b.proxy.global_position
+	b.erase("_boat_journey")
+	boat.reserved_by=0
+	b.proxy.position=Vector3.ZERO
+	boat.restore_state(JSON.parse_string(JSON.stringify(approach_save)))
+	mgr.boat_travel.restore_pending(mgr)
+	check(b.get("_boat_journey",{}).get("stage")=="approach" and boat.occupant==0 \
+		and boat.reserved_by==901 and b.proxy.global_position.distance_to(approach_position)<.01,
+		"Restore while approaching keeps the actor on land and reserves the same boat")
+	var arrived:=await route(mgr,b,goal,boat)
+	check(arrived,"Bot rows from mainland, lands and enters the island tent")
+	check(boat.reserved_by==901 and boat.occupant==0,"Return boat remains reserved while ashore")
+	if arrived:
+		var rifle_id: String="coast_"+str(Coast.Military.tents()[0].id)+"_loot_0"
+		b["equip_mission"]=true
+		b["sense_t"]=0.0
+		for step in 500:
+			mgr._tick_bot(b,.05)
+			boat._physics_process(.05)
+			if step%100==0:
+				print("LOOT act=",b.get("_act")," pos=",b.proxy.global_position," selected=",b.get("_s_loot",{}).get("id"))
+			if world._depleted_action_ids.has(rifle_id):
+				break
+			if step%100==0:
+				await physics_frame
+		check(world._depleted_action_ids.has(rifle_id) and mgr._bot_item_count(b.proxy,"Fusil de asalto")==1,
+			"Actual decision and pickup loop loots the island rifle once")
+		var ashore: Vector3=b.proxy.global_position
+		mgr._spawn_bot(mgr.BOT_CONFIGS[1])
+		var other: Dictionary=mgr.bots[902]
+		other.proxy.global_position=boat.find_exit_position().position
+		check(not boat.reserve_for_bot(902),"Second bot cannot claim a reserved return boat")
+		boat.request_action(902,"enter")
+		check(boat.occupant==0,"Second bot cannot board the reserved boat")
+		other.proxy.set_meta("proxy_dead",true)
+		b.proxy.set_meta("bot_gun_ammo",{"initialized":true,"magazine":2,"reserve":7,"m4_initialized":true,"m4_magazine":9,"m4_reserve":11})
+		var saved: Dictionary=boat.save_state()
+		var inventory_before: Array=b.proxy.get_meta("saved_inventory").duplicate(true)
+		boat.reserved_by=0
+		b.erase("_boat_journey")
+		b.proxy.position=home
+		b.proxy.set_meta("saved_inventory",[])
+		b.proxy.set_meta("bot_gun_ammo",{})
+		boat.restore_state(JSON.parse_string(JSON.stringify(saved)))
+		mgr.boat_travel.restore_pending(mgr)
+		check(b.proxy.global_position.distance_to(ashore)<.01 and boat.reserved_by==901,
+			"World restore preserves the visiting bot and its return boat")
+		check(b.proxy.get_meta("saved_inventory")==inventory_before,"Restore preserves inventory without another grant")
+		check(b.proxy.get_meta("bot_gun_ammo").get("m4_magazine")==9 and b.proxy.get_meta("bot_gun_ammo").get("reserve")==7,
+			"Restore preserves both gun calibres without refilling magazines")
+		var camp_goal: Vector3=Coast.Military.tents().back().pos+Vector3(0,.1,0)
+		var camp_arrived:=await route(mgr,b,camp_goal,boat)
+		check(camp_arrived,"Bot leaves the first island, sails to the second and enters its tent")
+		var returned:=await route(mgr,b,home,boat)
+		check(returned and boat.reserved_by==0 and boat.occupant==0,"Bot boards again, rows home and releases the boat")
+		if returned:
+			await check_fishing_and_survival(mgr,b,boat)
+			await check_safety_return(mgr,b,boat)
+			await check_fishing_and_survival(mgr,b,world.lake_rowboat)
+			check_contention_and_death(mgr,b,boat)
+	print("BOT_BOAT_ERRORS=",failures)
+	world.free()
+	quit(int(failures>0))
+
+func check_fishing_and_survival(mgr, b: Dictionary, boat) -> void:
+	print("FISHING_BOAT ",boat.boat_id)
+	var berth: Vector3=boat.global_position
+	b.proxy.global_position=boat.find_exit_position().position
+	b["pos"]=b.proxy.global_position
+	b["_boat_retry_until"]=0
+	b["fish_cd"]=0.0
+	b["hunger"]=100.0
+	b["thirst"]=100.0
+	b["equip_mission"]=false
+	b.proxy.set_meta("saved_inventory",[{"name":"Caña de pescar","type":"tool_fishing","quantity":1,
+		"weight":.5,"durability":12.0,"max_durability":12.0}])
+	if boat.boat_id=="east":
+		check(mgr.boat_travel.fishing_shore(mgr,b)!=Vector3.INF,"Dry coastal fishing position is independent of drinking water")
+	check(mgr._bot_try_fish(b,.05) and b.has("_boat_journey"),"Normal fishing decision chooses an available nearby boat")
+	var stood:=false
+	var spent_rod:=false
+	var restored_mid_sea:=false
+	seed(1)
+	for step in 2200:
+		mgr.boat_travel.tick(mgr,b,.05)
+		boat._physics_process(.05)
+		stood=stood or boat.occupant_standing
+		if boat.occupant==901 and boat.global_position.distance_to(berth)>8 and not restored_mid_sea:
+			var before: Vector3=boat.global_position
+			var save: Dictionary=boat.save_state()
+			var hp: float=b.vstats.health
+			b.vstats.wetness=0.0
+			b.proxy.set_meta("saved_extra",{})
+			mgr._bot_survival_tick(b,1.0)
+			check(b.vstats.wetness==0.0 and b.vstats.health>=hp,"A seated bot stays dry and takes no immersion damage")
+			boat.occupant=0
+			boat.reserved_by=0
+			b.erase("_boat_journey")
+			b.proxy.position=Vector3.ZERO
+			boat.restore_state(JSON.parse_string(JSON.stringify(save)))
+			mgr.boat_travel.restore_pending(mgr)
+			check(boat.occupant==901 and boat.global_position.distance_to(before)<.01 \
+				and b.proxy.global_position.distance_to(boat.global_position)<.01,"Restore in open sea reattaches the live bot without teleporting the boat")
+			restored_mid_sea=true
+		for item: Dictionary in b.proxy.get_meta("saved_inventory",[]):
+			if str(item.get("type",""))=="tool_fishing":
+				spent_rod=spent_rod or float(item.get("durability",12))==9
+		if not b.has("_boat_journey"):
+			break
+		if step%100==0:
+			await physics_frame
+	check(stood and spent_rod,"Bot stands, waits for a bite and pays the normal rod durability cost")
+	check(mgr._bot_item_count(b.proxy,"Pez crudo")==1,"Seeded real fishing catch adds one fish to inventory")
+	check(boat.occupant==0 and boat.reserved_by==0 and not b.has("_boat_journey"),
+		"Fishing trip returns to dry shore and releases the boat")
+	b["_boat_retry_until"]=0
+	b["thirst"]=35.0
+	check(not mgr.boat_travel.can_visit(mgr,b,Coast.CAY),"A thirsty bot does not embark on an island expedition")
+	b["thirst"]=100.0
+
+func check_safety_return(mgr, b: Dictionary, boat) -> void:
+	b["_boat_retry_until"]=0
+	b.proxy.global_position=boat.find_exit_position().position
+	b.proxy.set_meta("saved_inventory",[{"name":"Botella de agua","type":"water","quantity":1,"use_value":35.0,"weight":.6}])
+	check(mgr.boat_travel.travel(mgr,b,Coast.CAY,.05),"Prepared bot starts another expedition")
+	for step in 1400:
+		mgr.boat_travel.tick(mgr,b,.05)
+		boat._physics_process(.05)
+		if boat.global_position.x>565:
+			break
+	var before: Vector3=boat.global_position
+	b["thirst"]=40.0
+	b.proxy.set_meta("saved_inventory",[])
+	mgr._tick_bot(b,.05)
+	check(bool(b.get("_boat_journey",{}).get("safety_return",false)) \
+		and boat.occupant==901 and boat.global_position.distance_to(before)<.3,
+		"Full decision loop turns back for thirst while keeping the bot aboard")
+	var reasons: Array=preload("res://scripts/bot_ai/BotInterruptionManager.gd").reasons(b,{"action":"explore"})
+	check(reasons.has("recovery"),"Safety crossing suspends the strategic plan instead of teaching a navigation failure")
+	var return_save: Dictionary=boat.save_state()
+	b.erase("_boat_journey")
+	boat.occupant=0
+	boat.reserved_by=0
+	boat.restore_state(JSON.parse_string(JSON.stringify(return_save)))
+	mgr.boat_travel.restore_pending(mgr)
+	check(boat.occupant==901 and bool(b.get("_boat_journey",{}).get("returning",false)),
+		"Restore during the return keeps the homeward destination and seat")
+	var returned:=false
+	for step in 1800:
+		mgr._tick_bot(b,.05)
+		boat._physics_process(.05)
+		if not b.has("_boat_journey"):
+			returned=boat.occupant==0 and mgr.world.get_sea_depth_at(b.proxy.global_position)<.05
+			break
+		if step%100==0:
+			await physics_frame
+	check(returned and b.health>0 and b.vstats.wetness==0,"Full survival loop returns to shore alive and dry")
+	b["thirst"]=100.0
+
+func check_contention_and_death(mgr, b: Dictionary, boat) -> void:
+	var human:=Human.new()
+	mgr.world.add_child(human)
+	mgr.world.player=human
+	human.global_position=boat.find_exit_position().position
+	b.proxy.global_position=human.global_position
+	b.proxy.set_meta("saved_inventory",[{"name":"Botella de agua","type":"water","quantity":1,"use_value":35.0}])
+	boat.request_action(1,"enter")
+	var alternate=mgr.boat_travel._pick_boat(mgr,b)
+	check(boat.occupant==1 and not boat.reserve_for_bot(901) and is_instance_valid(alternate) \
+		and alternate!=boat and alternate.occupant==0,
+		"Bot skips the human's occupied boat and finds another dry berth")
+	boat._request_times.erase(1)
+	boat.request_action(1,"exit")
+	b.proxy.global_position=boat.find_exit_position().position
+	check(boat.reserve_for_bot(901),"A free boat can be reserved by a nearby live bot")
+	boat.request_action(901,"enter")
+	boat._request_times.erase(1)
+	boat.request_action(1,"enter")
+	check(boat.occupant==901,"Human cannot replace the bot occupying the seat")
+	b.proxy.set_meta("proxy_dead",true)
+	boat._physics_process(.05)
+	check(boat.occupant==0 and boat.reserved_by==0,"Bot death releases both seat and reservation")
+	mgr.world.player=null
+	human.free()

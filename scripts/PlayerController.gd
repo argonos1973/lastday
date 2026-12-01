@@ -54,6 +54,7 @@ const CLOTHING_VISUALS := {
 const SOLDADO_MODEL := "res://assets/characters/adapted/soldado_parts.glb"
 const MilitaryJackets = preload("res://scripts/MilitaryJackets.gd")
 const AutumnClothes = preload("res://scripts/AutumnClothes.gd")
+const Coast = preload("res://scripts/EastCoast.gd")
 
 # Survival garments that are skinned to the Mixamo rig inside GameConst.PLAYER_MODEL.
 # item_name -> mesh node to show + Mixamo default meshes to hide while worn.
@@ -387,6 +388,7 @@ const SCOPE_MAGNIFICATIONS := [4.0, 8.0, 12.0, 16.0]
 var _scope_zoom_index := 0
 var _rifle_zero_range := 100.0
 const RIFLE_NAME := "Rifle francotirador"
+const Shotgun = preload("res://scripts/Shotgun.gd")
 const RIFLE_AMMO_TYPE := "7.62x54mm"
 const RIFLE_MAG_SIZE := GameConst.RIFLE_MAG_SIZE
 const RIFLE_DAMAGE := 260.0
@@ -666,6 +668,14 @@ var _max_fall_height := 0.0
 const FALL_SAFE_HEIGHT := 3.0
 const FALL_DAMAGE_SCALE := 9.0
 const FALL_WATER_FACTOR := 0.3
+# Nadar: el crawl arranca cuando el agua llega a la cintura y termina cuando
+# los pies vuelven a tocar el lecho. La histeresis 0.8-0.9 m evita parpadear
+# en la orilla; mientras flota, la capsula busca la superficie pero no hunde
+# los pies por debajo de una cama al alcance.
+const SWIM_ENTER_DEPTH := 0.9
+const SWIM_EXIT_DEPTH := 0.8
+const SWIM_SUBMERGED := 1.42
+const SWIM_BODY_DRAFT := 1.5
 var third_person_ground_offset := 0.0
 var third_person_has_real_idle := false
 var _pain_audio_player = null
@@ -824,6 +834,8 @@ var _rifle_ammo_initialized := false
 var _m4_magazine := 0
 var _m4_reserve_ammo := 0
 var _m4_ammo_initialized := false
+var _shotgun_magazine := 0
+var _shotgun_reserve := 0
 # Geometria de agarre/apuntado del arma en mano, en unidades del propio
 # modelo. Los valores por defecto son los del francotirador; al montar un
 # M4 se cargan sus medidas (espacio 0.01 x unidades crudas, ya volteado).
@@ -1099,6 +1111,7 @@ var _water_ripple_torus: TorusMesh
 var _water_sink := 0.0
 var _water_notice_cooldown := 0.0
 var _water_query_timer := 0.0
+var _is_swimming := false
 var _aim_screen_offset := Vector2.ZERO
 var is_puppet := false
 var _client_frame_profiler: Node = null
@@ -1425,6 +1438,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 				target = third_person_gather_animation
 			elif lower.find("fish") >= 0:
 				target = third_person_fish_animation
+			elif lower.find("swim") >= 0:
+				target = _motion("swim")
 			elif lower.find("interact") >= 0:
 				target = third_person_interact_animation
 			elif lower.find("dying") >= 0 or lower.find("dead") >= 0:
@@ -1563,7 +1578,8 @@ func puppet_apply_visuals(clothing: String, held_item: String, backpack: String,
 	# el item del meta, datagram desincronizado), el puppet seguia con las
 	# animaciones de rifle y las manos vacias. El visual obedece al flag.
 	var vis_held := held_item
-	if _has_rifle and not (vis_held in ["Fusil de asalto", "Rifle francotirador"]):
+	if vis_held==Shotgun.LEGACY_NAME: vis_held=Shotgun.NAME
+	if _has_rifle and not _is_rifle_item_name(vis_held):
 		vis_held = "Fusil de asalto"
 	# El rifle vive fuera de third_person_hand_item_root: si otra ruta lo libero
 	# sin cambiar _puppet_held (p.ej. el clear de equipo al vestir ropa), el
@@ -1876,7 +1892,7 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 		"Cuchillo":
 			visual_type = "weapon"
 			_build_third_person_knife()
-		"Rifle francotirador", M4_NAME:
+		"Rifle francotirador", M4_NAME, Shotgun.NAME:
 			visual_type = "weapon_rifle"
 			_build_third_person_rifle(item_name)
 		"Hacha":
@@ -1943,6 +1959,8 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 		"Cargador de fusil":
 			visual_type = "ammo"
 			_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
+		Coast.SHELLS, Coast.SAMPLE:
+			_add_named_held_model(Coast.item_model(item_name), "HeldEvidence")
 		"Carne ensartada":
 			_build_third_person_can()
 		"Carne asada":
@@ -2581,7 +2599,7 @@ func _use_inventory_index(index: int) -> void:
 		return
 	# Loose ammunition loads straight into the rifle reserve — there is no
 	# hands animation for it and "use" consumes one unit immediately.
-	if item_type == "ammo":
+	if item_type in ["ammo","ammo_shell"]:
 		_load_ammo_item(item, index)
 		return
 	# Food items: first put in hand, then eat with animation when used again
@@ -2919,8 +2937,9 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 		var cloth_node: MeshInstance3D = _survival_body_nodes.get(DEFAULT_CLOTHING[item_name])
 		var camo := clothing_has_camo(item_name, source_item)
 		if cloth_node != null and camo:
-			var material := _clothing_material_for(str(cloth_node.name), Color.WHITE)
+			var material := _clothing_material_for(str(cloth_node.name), Color.WHITE).duplicate() as StandardMaterial3D
 			material.albedo_texture = _make_camo_texture()
+			material.albedo_color = Color.WHITE
 			cloth_node.material_override = material
 		if source_item != null and not _initializing:
 			source_item.set_meta("clothing_camo", camo)
@@ -3554,16 +3573,20 @@ func _create_custom_desnudo_meshes(character_scale: float = 1.0) -> void:
 static func soldier_pants_material(item_name: String, loot_color: Color, species: String) -> Material:
 	var cfg: Dictionary = SURVIVAL_CLOTHING[item_name]
 	if item_name in GameConst.PELT_FUR_ITEMS and not species.is_empty():
-		return MaterialFactory.pelt_fur_material(species)
+		return MaterialFactory.pelt_fur_material(species, item_name)
 	if cfg.has("camo"):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = MaterialFactory.make_camo_texture(cfg["camo"])
 		MaterialFactory.cloth_detail(mat, "soldier")
 		return mat
 	var tint: Color = loot_color if loot_color.a > 0.0 else cfg.get("tint", Color(0.15, 0.18, 0.12))
+	if item_name in MaterialFactory.KHAKI_UNIFORMS:
+		tint = MaterialFactory.KHAKI
 	return MaterialFactory.make_clothing_material("soldier", tint, -0.5)
 
 func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = Color(0, 0, 0, 0)) -> void:
+	if item_name in MaterialFactory.KHAKI_UNIFORMS:
+		loot_color = MaterialFactory.KHAKI
 	if not SURVIVAL_CLOTHING.has(item_name):
 		return
 	if item_name in ["Chaqueta de otoño", "Chaqueta militar digital"]:
@@ -3589,7 +3612,12 @@ func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = 
 		mi.visible = worn
 		if worn and item_name in ["Gorra militar", "Gorro de otoño"]:
 			preload("res://scripts/HeadwearFit.gd").tuck_hair_under_skinned_cap(third_person_model, mi)
-		if MilitaryJackets.VARIANTS.has(item_name) or AutumnClothes.VARIANTS.has(item_name):
+		if worn and item_name == "Chaleco táctico" and clothing_has_camo(item_name):
+			var carrier_mat:=StandardMaterial3D.new()
+			carrier_mat.albedo_texture=_make_camo_texture()
+			MaterialFactory.cloth_detail(carrier_mat,"soldier")
+			mi.material_override=carrier_mat
+		elif MilitaryJackets.VARIANTS.has(item_name) or AutumnClothes.VARIANTS.has(item_name):
 			# Preserve the distinct cloth, cuff and metal surfaces authored in Blender.
 			mi.material_override = null
 		elif worn and mesh_name == "soldier_legs":
@@ -3597,7 +3625,7 @@ func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = 
 		elif worn and item_name in GameConst.PELT_FUR_ITEMS and not str(_equipped_pelt.get(item_name, _active_pelt_species)).is_empty():
 			# Una prenda de piel recogida del suelo llega con clothing_color (el
 			# tinte plano del drop): el pelaje de SU especie siempre manda.
-			mi.material_override = _pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)))
+			mi.material_override = MaterialFactory.pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)),item_name)
 		elif worn and loot_color.a > 0.0 and not cfg.has("camo"):
 			mi.material_override = _clothing_material_for(mesh_name, loot_color)
 		elif worn and cfg.has("camo"):
@@ -4338,6 +4366,7 @@ func _physics_process_impl(delta: float) -> void:
 		is_in_water = false
 		_water_depth = 0.0
 		_water_sink = 0.0
+		_is_swimming = false
 		if _boat_standing:
 			is_rowing = false
 			var boat_move := _boat_movement_input()
@@ -4520,6 +4549,15 @@ func _physics_process_impl(delta: float) -> void:
 			_jump_animation_timer = 0.0
 			_jump_apex = false
 			_land_after_fall()
+	elif _is_swimming:
+		# Flotacion: la capsula busca quedar con los pies ~1.4 m bajo la lamina,
+		# pero nunca por debajo de un lecho al alcance — al vadear la costa los
+		# pies se acercan al fondo y el siguiente muestreo sale del estado.
+		var surface_y := _swim_surface_y()
+		var feet_depth := minf(SWIM_SUBMERGED, maxf(0.05, _water_depth - 0.06))
+		var dy := (surface_y - feet_depth) - global_position.y
+		velocity.y = clampf(dy * 4.0, -3.5, 3.5)
+		move_and_slide()
 	elif not is_on_floor():
 		if not _is_falling_from_height:
 			_is_falling_from_height = true
@@ -4731,6 +4769,8 @@ func _fit_held_prop_to_palm(item) -> void:
 		world_extent = 0.09
 	elif item_type == "ammo":
 		world_extent = 0.20
+	if item_name == Coast.SAMPLE:
+		world_extent = 1.04
 	if item_name.begins_with("Lata de "):
 		world_extent = 0.19
 		_hand_grip_curl = 0.85
@@ -5884,13 +5924,45 @@ func _sample_wading_depth(delta: float) -> void:
 		_water_query_timer = 0.0
 		_water_depth = _query_river_depth()
 		is_in_water = _water_depth > 0.02
+		_update_swimming_state()
+
+func _update_swimming_state() -> void:
+	if is_puppet:
+		return
+	if _is_swimming:
+		if not is_in_water or _water_depth <= SWIM_EXIT_DEPTH or is_dead \
+				or is_sitting or is_prone or is_sleeping:
+			_is_swimming = false
+	elif is_in_water and _water_depth >= SWIM_ENTER_DEPTH \
+			and not is_dead and not is_sitting and not is_prone and not is_sleeping:
+		_is_swimming = true
+		# Aterrizar en agua cancela la caida: ni daño residual ni animacion de bajada.
+		is_jumping = false
+		_jump_apex = false
+		_is_falling_from_height = false
+		_max_fall_height = 0.0
+
+func _swim_surface_y() -> float:
+	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("get_river_surface_y_at"):
+		return float(scene.call("get_river_surface_y_at", global_position))
+	return global_position.y + _water_depth
 
 func _update_water_sink(delta: float) -> void:
 	var target := -0.8 * _water_depth if is_in_water else 0.0
+	# Unlike the river's flat walk plane, the sea has a physical sloping bed.
+	if is_in_water and Coast.BOUNDS.has_point(Vector2(global_position.x,global_position.z)):
+		target = 0.0
+	if _is_swimming:
+		target = 0.0
 	_water_sink = lerpf(_water_sink, target, minf(1.0, delta * 5.0))
 
 func _query_river_depth() -> float:
 	var scene := get_tree().current_scene
+	if scene != null and scene.has_method("get_sea_depth_at"):
+		var sea: float = scene.get_sea_depth_at(global_position)
+		if sea > 0:
+			return GameConst.wading_depth(scene, global_position, sea)
 	if scene != null and scene.has_method("get_river_depth_at"):
 		return GameConst.wading_depth(scene, global_position, float(scene.call("get_river_depth_at", global_position)))
 	return 0.0
@@ -7875,6 +7947,7 @@ func _select_held_item(index: int) -> void:
 	_sync_held_item()
 
 func restore_held_item(item_name: String, index: int, item_data: Dictionary = {}) -> void:
+	if item_name==Shotgun.LEGACY_NAME: item_name=Shotgun.NAME
 	clear_hands()
 	if inventory == null or item_name.is_empty():
 		return
@@ -9215,6 +9288,9 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 			if not _add_named_held_model(mag_path, "HeldRifleMagazine"):
 				_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
 			_clear_rifle_attachment()
+		"collectible", "ammo_shell":
+			_add_named_held_model(Coast.item_model(held_name), "HeldEvidence")
+			_clear_rifle_attachment()
 		_:
 			_build_third_person_pack()
 			_clear_rifle_attachment()
@@ -9322,7 +9398,7 @@ func _build_held_clothing(item_name: String, held_item = null) -> void:
 			MaterialFactory.apply_black_wolf_coat(held_node)
 	elif item_name in GameConst.PELT_FUR_ITEMS and item_name != "Tocado de piel animal":
 		var sp2 := str(ref_item.get_meta("pelt_species", "")) if ref_item is Object and ref_item.has_meta("pelt_species") else ""
-		var fm := _pelt_fur_material(sp2) if not sp2.is_empty() else null
+		var fm := MaterialFactory.pelt_fur_material(sp2,item_name) if not sp2.is_empty() else null
 		if fm != null:
 			var _hm: Array = []
 			_collect_mesh_instances(held_node, _hm)
@@ -9367,6 +9443,8 @@ func _build_third_person_backpack() -> void:
 	bp_node.position = center_offset
 	if equipped_backpack == "Mochila militar":
 		bp_node.position.y -= 0.07
+		if clothing_has_camo(equipped_backpack):
+			MilitaryJackets.apply_woodland_camo_recursive(bp_node)
 	bp_node.rotation_degrees = Vector3(0, 180, 0)
 	third_person_back_item_root.add_child(bp_node)
 
@@ -9715,7 +9793,7 @@ func _build_stored_back_visual(slot: int) -> void:
 	visual.scale = Vector3.ONE
 	if item_type == "weapon_rifle":
 		var r_basis := Basis.from_euler(Vector3(deg_to_rad(90.0), 0.0, deg_to_rad(-15.0)))
-		if str(data.get("name", "")) == M4_NAME:
+		if str(data.get("name", "")) in [M4_NAME,Shotgun.NAME]:
 			r_basis = r_basis * Basis(Vector3.UP, PI)
 		visual.basis = r_basis
 	elif item_type == "tool_fishing":
@@ -9731,6 +9809,7 @@ func _build_stored_back_visual(slot: int) -> void:
 	var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
 	if extent > 0.00001:
 		var target_extent := 1.45 if (item_type == "weapon_rifle" and str(data.get("name", "")) == M4_NAME) else (1.35 if (item_type == "weapon_bow" or item_name in ["Arco de madera", "Arco reforzado"]) else 1.65)
+		if item_name==Shotgun.NAME: target_extent=1.04/MIXAMO_CHARACTER_SCALE
 		var fit_scale := target_extent / extent
 		visual.scale = Vector3.ONE * fit_scale
 		visual.position = -bounds.get_center() * fit_scale
@@ -10302,6 +10381,7 @@ func _build_third_person_rifle(item_name := "") -> void:
 	_clear_rifle_attachment()
 	if CombatProf.enabled: CombatProf.mark("rifle_build.clear", _bpt)
 	var is_m4 := item_name == M4_NAME
+	_mounted_rifle_item=item_name
 	_mounted_rifle_is_m4 = is_m4
 	if is_m4:
 		# Medidas del M4 en el espacio del modelo volteado 180° (bocacha -Z,
@@ -10320,6 +10400,8 @@ func _build_third_person_rifle(item_name := "") -> void:
 		_rg_left_thumb = Vector3(-0.55, 0.65, -1.7)
 		_rg_right_grip = Vector3(0.5000, -0.5000, 1.2000)
 		_rg_left_grip = Vector3(-1.5, -0.5, -3.8)
+	if item_name==Shotgun.NAME:
+		Shotgun.grips(self)
 	var model := _load_external_node3d(_rifle_model_path_for(item_name))
 	if CombatProf.enabled: CombatProf.mark("rifle_build.model_load", _bpt)
 	if model == null:
@@ -10353,7 +10435,7 @@ func _build_third_person_rifle(item_name := "") -> void:
 	model.position = Vector3.ZERO
 	# El M4 lleva el canon al +Z; se voltea para coincidir con la convencion
 	# -Z que asumen todos los marcadores (culata = max Z, boca = min Z).
-	model.rotation_degrees = Vector3(0.0, 180.0, 0.0) if is_m4 else Vector3.ZERO
+	model.rotation_degrees = Vector3(0.0, 180.0, 0.0) if is_m4 or item_name==Shotgun.NAME else Vector3.ZERO
 	var skel_scale := skeleton.global_transform.basis.get_scale().x
 	var effective_scale := _rifle_weapon_scale() * skel_scale
 	# Model at scale 1.0; all scale goes on WeaponOffset (like previous working version)
@@ -10387,6 +10469,13 @@ func _build_third_person_rifle(item_name := "") -> void:
 		stock_y = combined_aabb.get_center().y
 		muzzle_x = combined_aabb.get_center().x
 		muzzle_y = combined_aabb.get_center().y
+	if item_name==Shotgun.NAME:
+		stock_x=0
+		stock_y=-.03
+		stock_z=.354
+		muzzle_x=0
+		muzzle_y=.047
+		muzzle_z=-.69
 	if CombatProf.enabled: CombatProf.mark("rifle_build.aabb", _bpt)
 	# 4. Reference markers inside RifleRoot (positions in model-local space, scaled by weapon_scale)
 	# RightGrip: centro de la empuñadura/palma, sobre el gatillo, ligeramente a la derecha del eje del rifle
@@ -11519,6 +11608,9 @@ func _free_parked_rifle() -> void:
 # Recolocar la montura aparcada del mismo rifle: mismo resultado visual que un
 # rebuild completo sin reconstruir nodos, IK ni correa.
 func _reattach_parked_rifle() -> bool:
+	# Rebuild measured contacts after another calibre has occupied the hands.
+	if _parked_rifle_item==Shotgun.NAME:
+		Shotgun.grips(self)
 	var ba: Node = _parked_rifle_nodes.get("bone_attachment")
 	if ba == null or not is_instance_valid(ba):
 		return false
@@ -12306,6 +12398,11 @@ func _compute_skeleton_ground_target_y(bob: float = 0.0) -> float:
 			if bn.find("Foot") >= 0 or bn.find("Toe") >= 0:
 				_cached_foot_bones.append(i)
 	var cur_anim: String = third_person_animation_player.current_animation if third_person_animation_player != null else ""
+	var swim_clip := _motion("swim")
+	if not swim_clip.is_empty() and cur_anim == swim_clip:
+		# Nadando, el "suelo" es la lamina: el cuerpo horizontal queda con la
+		# cadera algo sumergida y hombros/cabeza rompiendo la superficie.
+		return _swim_surface_y() - SWIM_BODY_DRAFT - global_position.y
 	if cur_anim != _prev_anim_name or _bone_update_pending:
 		_restore_aim_pitch_pose(skel)
 		skel.force_update_all_bone_transforms()
@@ -12441,6 +12538,14 @@ func _update_third_person_animation(moving: bool, delta: float) -> void:
 			third_person_action_animation = ""
 			third_person_action_start_offset = 0.0
 			_is_firing = false
+		if _is_swimming:
+			var swim_clip := _motion("swim")
+			if not swim_clip.is_empty():
+				if third_person_animation_player.current_animation != swim_clip or not third_person_animation_player.is_playing():
+					third_person_animation_player.play(swim_clip, 0.18)
+				third_person_animation_player.speed_scale = 1.0 if moving else 0.75
+				_turn_input = lerp(_turn_input, 0.0, delta * 7.0)
+				return
 		if not cosmetic_motion.is_empty():
 			if third_person_animation_player.current_animation != cosmetic_motion:
 				third_person_animation_player.play(cosmetic_motion, 0.06)
@@ -12714,7 +12819,7 @@ func _tick_cosmetic_rifle_motion(moving: bool, delta: float, climbing := false) 
 			var current := third_person_animation_player.current_animation
 			remote_action = remote_action or _is_rifle_reload_clip(current) or _is_rifle_fire_clip(current)
 	if not held_rifle or moving or climbing or is_jumping or _is_falling_from_height \
-			or is_sleeping or _is_aiming or third_person_action_timer > 0.0 or remote_action:
+			or is_sleeping or _is_aiming or third_person_action_timer > 0.0 or remote_action or _is_swimming:
 		_cosmetic_rifle_time = 0.0
 	elif not previous.is_empty() and previous != posture:
 		var transition := _motion(previous + "_to_" + posture)
@@ -12813,9 +12918,15 @@ func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
 	if main == null or is_dead or is_sleeping:
 		return null
-	var boat = main.get("lake_rowboat")
-	if is_instance_valid(boat) and boat.can_board_from(global_position):
-		return boat
+	var boats := [main.get("lake_rowboat")]
+	var east = main.get("east_boats")
+	if east is Dictionary:
+		boats.append_array(east.values())
+	elif is_instance_valid(main.get("east_rowboat")):
+		boats.append(main.get("east_rowboat"))
+	for boat in boats:
+		if is_instance_valid(boat) and boat.can_board_from(global_position):
+			return boat
 	return null
 
 func _load_rowing_animation() -> void:
@@ -12991,6 +13102,7 @@ func end_rowing(pos: Vector3) -> void:
 	is_in_water = false
 	_water_depth = 0.0
 	_water_sink = 0.0
+	_is_swimming = false
 	_is_falling_from_height = false
 	_fall_height = 0.0
 	_max_fall_height = 0.0
@@ -13441,7 +13553,10 @@ func _get_fishing_water_state() -> Dictionary:
 		var boat_main := get_tree().current_scene
 		if boat_main == null or not boat_main.has_method("get_river_depth_at"):
 			return result
-		if boat_main.get_river_depth_at(cast_pos) <= 0.05:
+		var depth: float = boat_main.get_river_depth_at(cast_pos)
+		if boat_main.has_method("get_sea_depth_at"):
+			depth=maxf(depth,boat_main.get_sea_depth_at(cast_pos))
+		if depth <= 0.05:
 			return result
 		result["near"] = true
 		result["facing"] = true
@@ -15101,7 +15216,7 @@ func _has_rifle_equipped() -> bool:
 # --- Perfil por arma: todo el comportamiento que cambia entre el
 # francotirador y el fusil de asalto se decide por el nombre del item.
 static func _is_rifle_item_name(item_name: String) -> bool:
-	return item_name == RIFLE_NAME or item_name == M4_NAME
+	return item_name in Shotgun.GUNS
 
 func _held_rifle_name() -> String:
 	if is_puppet:
@@ -15113,36 +15228,50 @@ func _held_is_m4() -> bool:
 	return _held_rifle_name() == M4_NAME
 
 func _rifle_mag_size() -> int:
+	if _held_rifle_name()==Shotgun.NAME: return Shotgun.CAPACITY
 	return M4_MAG_SIZE if _held_is_m4() else RIFLE_MAG_SIZE
 
 func _loaded_rounds() -> int:
+	if _held_rifle_name()==Shotgun.NAME: return _shotgun_magazine
 	return _m4_magazine if _held_is_m4() else _rifle_magazine
 
 func _set_loaded_rounds(v: int) -> void:
+	if _held_rifle_name()==Shotgun.NAME:
+		_shotgun_magazine=v
+		return
 	if _held_is_m4():
 		_m4_magazine = v
 	else:
 		_rifle_magazine = v
 
 func _reserve_rounds() -> int:
+	if _held_rifle_name()==Shotgun.NAME: return _shotgun_reserve
 	return _m4_reserve_ammo if _held_is_m4() else _rifle_reserve_ammo
 
 func _set_reserve_rounds(v: int) -> void:
+	if _held_rifle_name()==Shotgun.NAME:
+		_shotgun_reserve=v
+		return
 	if _held_is_m4():
 		_m4_reserve_ammo = v
 	else:
 		_rifle_reserve_ammo = v
 
 func _rifle_scope_mags() -> Array:
+	if _held_rifle_name()==Shotgun.NAME: return [1.45]
 	return M4_SCOPE_MAGNIFICATIONS if _held_is_m4() else SCOPE_MAGNIFICATIONS
 
 func _rifle_cooldown_time() -> float:
+	if _held_rifle_name()==Shotgun.NAME: return .85
 	return M4_COOLDOWN if _held_is_m4() else 1.5
 
 func _rifle_model_path_for(item_name: String) -> String:
+	if item_name==Shotgun.NAME: return Shotgun.MODEL
 	return M4_MODEL if item_name == M4_NAME else REAL_RIFLE_MODEL
 
 func _rifle_weapon_scale() -> float:
+	# The imported character skeleton is in centimetres; the shotgun is in metres.
+	if _mounted_rifle_item==Shotgun.NAME: return 100.0/MIXAMO_CHARACTER_SCALE
 	return weapon_scale * M4_SCALE_FACTOR if _mounted_rifle_is_m4 else weapon_scale
 
 func _current_spread_deg() -> float:
@@ -15310,6 +15439,8 @@ func _remove_scope_overlay() -> void:
 	_scope_overlay = null
 
 func _initialize_rifle_ammo() -> void:
+	# The station gun is empty. Only physical shells supply its tube/reserve.
+	if _held_rifle_name()==Shotgun.NAME: return
 	if _held_is_m4():
 		if _m4_ammo_initialized:
 			return
@@ -15334,6 +15465,9 @@ func _reload_rifle() -> void:
 	if is_dead or rifle == null or rifle.item_type != "weapon_rifle":
 		return
 	if _is_reloading:
+		return
+	if _held_rifle_name()==Shotgun.NAME:
+		await _reload_shotgun()
 		return
 	var mag_size := _rifle_mag_size()
 	var needed := mag_size - _loaded_rounds()
@@ -15399,12 +15533,65 @@ func _reload_rifle() -> void:
 	if main != null and main.has_method("_sync_local_player_inventory"):
 		main.call_deferred("_sync_local_player_inventory")
 
+func _reload_shotgun() -> void:
+	var rifle=get_held_item()
+	var revision:=_held_selection_revision
+	_is_reloading=true
+	_rifle_burst_revision+=1
+	while _shotgun_magazine<Shotgun.CAPACITY and get_held_item()==rifle and revision==_held_selection_revision:
+		var available:=_shotgun_reserve>0
+		for item in inventory.items:
+			available=available or (item.item_type=="ammo_shell" and item.quantity>0)
+		if not available:
+			break
+		var clip:=_pick_rifle_reload_animation()
+		if third_person_animation_player!=null and third_person_animation_player.has_animation(clip):
+			third_person_action_animation=clip
+			third_person_action_timer=Shotgun.INSERT_TIME
+			third_person_action_start_offset=0.0
+			third_person_animation_player.play(clip,.08)
+			third_person_animation_player.speed_scale=third_person_animation_player.get_animation(clip).length/Shotgun.INSERT_TIME
+		_play_reload_sound()
+		if not await _await_local_action(Shotgun.INSERT_TIME):
+			break
+		if is_dead or get_held_item()!=rifle or revision!=_held_selection_revision:
+			break
+		if _shotgun_reserve<=0:
+			for i in inventory.items.size():
+				var item=inventory.items[i]
+				if item.item_type=="ammo_shell" and item.quantity>0:
+					_shotgun_reserve+=ammo_item_rounds(str(item.item_name),float(item.use_value))
+					inventory.remove_index(i,1)
+					break
+		if _shotgun_reserve<=0:
+			break
+		_shotgun_reserve-=1
+		_shotgun_magazine+=1
+		var main:=get_tree().current_scene
+		if main!=null and main.has_method("_sync_local_player_inventory"):
+			main.call_deferred("_sync_local_player_inventory")
+	_is_reloading=false
+	notice.emit("Escopeta: %d/%d cartuchos · %d en reserva."%[_shotgun_magazine,Shotgun.CAPACITY,_shotgun_reserve])
+
+func rifle_ammo_state() -> Dictionary:
+	return {"initialized":_rifle_ammo_initialized,"magazine":_rifle_magazine,"reserve":_rifle_reserve_ammo,
+		"m4_initialized":_m4_ammo_initialized,"m4_magazine":_m4_magazine,"m4_reserve":_m4_reserve_ammo,
+		"shotgun_magazine":_shotgun_magazine,"shotgun_reserve":_shotgun_reserve}
+
+func restore_shotgun_ammo(ammo: Dictionary) -> void:
+	_shotgun_magazine=clampi(int(ammo.get("shotgun_magazine",0)),0,Shotgun.CAPACITY)
+	_shotgun_reserve=maxi(0,int(ammo.get("shotgun_reserve",0)))
+
 static func ammo_item_is_m4(item_name: String) -> bool:
 	return item_name.findn("5.56") >= 0 or item_name.findn("5,56") >= 0 or item_name.findn("m4") >= 0 or item_name.findn("asalto") >= 0
+
+static func ammo_weapon_name(item_name: String) -> String:
+	return Shotgun.NAME if Shotgun.is_shell(item_name) else (M4_NAME if ammo_item_is_m4(item_name) else RIFLE_NAME)
 
 static func ammo_item_rounds(item_name: String, use_value: float) -> int:
 	if use_value > 0.0:
 		return int(use_value)
+	if Shotgun.is_shell(item_name): return 1
 	return M4_MAG_SIZE if ammo_item_is_m4(item_name) else RIFLE_MAG_SIZE
 
 # Primer item de municion del inventario cuyo calibre sirve al fusil en
@@ -15421,10 +15608,18 @@ func _first_ammo_item_index(is_m4_caliber: bool) -> int:
 	return -1
 
 func _load_ammo_item(item, index := -1) -> void:
-	if item == null or inventory == null or str(item.item_type) != "ammo":
+	if item == null or inventory == null or str(item.item_type) not in ["ammo","ammo_shell"]:
 		return
 	var idx: int = index if index >= 0 else inventory.items.find(item)
 	if idx < 0:
+		return
+	if str(item.item_type)=="ammo_shell":
+		_shotgun_reserve+=ammo_item_rounds(str(item.item_name),float(item.use_value))
+		inventory.remove_index(idx,1)
+		notice.emit("Cartucho guardado. Reserva: %d."%_shotgun_reserve)
+		var shell_world:=get_tree().current_scene
+		if shell_world!=null and shell_world.has_method("_sync_local_player_inventory"):
+			shell_world.call_deferred("_sync_local_player_inventory")
 		return
 	# La 5.56 del M4 va a su propia reserva; el resto alimenta el 7.62 del
 	# francotirador. Los nombres de los items de municion deciden el calibre.
@@ -15447,6 +15642,11 @@ func _load_ammo_item(item, index := -1) -> void:
 		main.call_deferred("_sync_local_player_inventory")
 
 func get_rifle_info(weapon_name := "") -> Dictionary:
+	if (weapon_name if not weapon_name.is_empty() else _held_rifle_name())==Shotgun.NAME:
+		return {"name":Shotgun.NAME,"ammo_type":"Cartuchos 12","magazine":_shotgun_magazine,
+			"mag_size":Shotgun.CAPACITY,"reserve":_shotgun_reserve,"magazines_left":_shotgun_reserve,
+			"damage":Shotgun.DAMAGE*Shotgun.PELLETS,"range":Shotgun.RANGE,"magnification":1.45,
+			"zoom_fixed":true,"iron_sights":true,"zero_range":25.0,"scope_fov":40.0}
 	var is_m4 := _held_is_m4() if weapon_name.is_empty() else weapon_name == M4_NAME
 	if is_m4:
 		return {
@@ -15623,8 +15823,9 @@ func _shoot_rifle() -> void:
 	# Adjustable optical zero in ADS; in third-person hip-fire, converge the
 	# muzzle onto whatever is under the crosshair ray so the 6.5 m camera
 	# offset does not send close shots below the target.
-	var muzzle_speed := M4_MUZZLE_SPEED if _held_is_m4() else RIFLE_MUZZLE_SPEED
+	var muzzle_speed := Shotgun.SPEED if _held_rifle_name()==Shotgun.NAME else (M4_MUZZLE_SPEED if _held_is_m4() else RIFLE_MUZZLE_SPEED)
 	var converge_dist := _rifle_zero_range if _is_aiming and not is_m4_shot else 100.0
+	if _held_rifle_name()==Shotgun.NAME: converge_dist=25.0
 	# Scoped shots converge on whatever the crosshair actually touches, same
 	# as hip fire: a fixed zero left aimed shots dropping below targets past
 	# ~200 m. With no sight hit the manual zero (Alt+wheel) still applies.
@@ -15734,10 +15935,10 @@ func _report_local_rifle_shot(origin: Vector3, direction: Vector3, wind: Vector3
 			if net.peer_alive(pid):
 				net.player_shot_rifle.rpc_id(pid, 1, origin, direction, wind)
 
-func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal: Vector3 = Vector3.UP, is_m4 := false) -> void:
+func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal: Vector3 = Vector3.UP, is_m4 := false, shotgun := false) -> void:
 	var _cpt := Time.get_ticks_usec()
 	# Smooth energy loss; damage remains a game abstraction rather than a medical model.
-	var damage := (M4_DAMAGE if is_m4 else RIFLE_DAMAGE) * exp(-0.0002 * hit_dist)
+	var damage := (Shotgun.DAMAGE if shotgun else (M4_DAMAGE if is_m4 else RIFLE_DAMAGE)) * exp((-.025 if shotgun else -.0002)*hit_dist)
 	var is_headshot := false
 	if collider is Node3D:
 		var node: Node3D = collider as Node3D
@@ -15778,13 +15979,13 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 				# bodyshot deals 60 dmg (2 shots to kill a 100 HP player).
 				var pvp_dmg := ((M4_PVP_HEAD if is_headshot else M4_PVP_BODY) if is_m4
 					else (120.0 if is_headshot else 60.0))
-				_apply_rifle_target_damage(target_node, pvp_dmg * exp(-0.0002 * hit_dist))
+				_apply_rifle_target_damage(target_node, damage*(1.5 if is_headshot else 1.0) if shotgun else pvp_dmg * exp(-0.0002 * hit_dist))
 				_spawn_blood_splatter(hit_pos, 1.8 if is_headshot else 1.3)
 				_hit_marker(bool(target_node.get("is_dead")))
 				notice.emit("¡Disparo en la cabeza!" if is_headshot else "¡Impacto al jugador!")
 				return
 			if is_headshot:
-				_apply_rifle_target_damage(target_node, damage * 3.0)
+				_apply_rifle_target_damage(target_node, damage * (1.5 if shotgun else 3.0))
 			else:
 				_apply_rifle_target_damage(target_node, damage)
 			_spawn_blood_splatter(hit_pos)
@@ -15803,6 +16004,7 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 				var proxy_dmg := ((M4_PVP_HEAD if is_headshot else M4_PVP_BODY) if is_m4
 					else (120.0 if is_headshot else 60.0))
 				proxy_dmg *= exp(-0.0002 * hit_dist)
+				if shotgun: proxy_dmg=damage*(1.5 if is_headshot else 1.0)
 				var scene_node := get_tree().current_scene
 				if scene_node != null and scene_node.has_method("_net_damage_player"):
 					var my_id := 1
@@ -16398,7 +16600,28 @@ func play_rifle_shot_remote(_origin: Vector3, _dir: Vector3, wind: Vector3 = Vec
 	# Each RPC describes one actual round; never synthesize extra burst shots.
 
 func _launch_rifle_projectile(origin: Vector3, direction: Vector3, wind: Vector3, excluded: Array[RID], deal_damage: bool, is_m4 := false) -> void:
-	if direction.length_squared() < .001 or get_tree().current_scene == null: return
+	if direction.length_squared()<.001 or get_tree().current_scene==null: return
+	if _held_rifle_name()==Shotgun.NAME:
+		Shotgun.cycle(self)
+		for pellet_dir: Vector3 in Shotgun.pellet_directions(direction):
+			var pellet:=preload("res://scripts/RifleProjectile.gd").new()
+			pellet.velocity=pellet_dir*Shotgun.SPEED
+			pellet.wind_velocity=wind
+			pellet.max_distance=Shotgun.RANGE
+			pellet.excluded=excluded.duplicate()
+			get_tree().current_scene.add_child(pellet)
+			pellet.global_position=origin
+			if deal_damage:
+				pellet.impact.connect(_apply_rifle_damage.bind(false,true))
+			else:
+				pellet.impact.connect(func(collider, point: Vector3, _distance: float, normal: Vector3):
+					if not is_instance_valid(collider): return
+					var target: Node=collider as Node
+					while target!=null:
+						if _is_rifle_damage_target(target): return
+						target=target.get_parent()
+					_spawn_bullet_impact(point,normal,collider))
+		return
 	var _cpt := Time.get_ticks_usec()
 	var projectile := preload("res://scripts/RifleProjectile.gd").new()
 	projectile.velocity = direction.normalized()*(M4_MUZZLE_SPEED if is_m4 else RIFLE_MUZZLE_SPEED)

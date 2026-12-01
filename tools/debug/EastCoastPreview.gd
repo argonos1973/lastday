@@ -1,0 +1,188 @@
+extends SceneTree
+## No-HUD gallery using production meshes, physics, water, forest and loot.
+const C=preload("res://scripts/EastCoast.gd")
+const Fixture=preload("res://tools/debug/EastCoastRegression.gd")
+var camera: Camera3D
+func _initialize() -> void: call_deferred("run")
+func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void:
+	var selected:=OS.get_cmdline_user_args()
+	if not selected.is_empty() and label_ not in selected:
+		return
+	camera.position=position
+	camera.fov=fov
+	camera.look_at(target)
+	for i in 30: await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://outputs/coast/preview-"+label_+".png")
+	var vp:=root.get_viewport_rid()
+	print("PREVIEW ",label_," draws=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		" triangles=",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		" cpu_ms=",snappedf(RenderingServer.viewport_get_measured_render_time_cpu(vp)+RenderingServer.get_frame_setup_time_cpu(),.01),
+		" gpu_ms=",snappedf(RenderingServer.viewport_get_measured_render_time_gpu(vp),.01),
+		" vram_mb=",snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576.0,.1))
+func run() -> void:
+	root.size=Vector2i(1280,720)
+	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
+	var world:=Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene=world
+	world.net=Fixture.Fixtures.TestNetwork.new()
+	world.add_child(world.net)
+	world.net.is_connected=false
+	world._create_environment()
+	world._create_invisible_collision_box("Mainland",Vector3(0,-.1,200),Vector3(1000,.2,1400))
+	C.create(world,false)
+	var water:=world.get_node("CoastalWater") as MeshInstance3D
+	var horizon: MeshInstance3D
+	for child in water.get_children():
+		if child is MeshInstance3D:
+			horizon=child
+	if horizon==null or horizon.material_override!=water.material_override \
+			or water.material_override.get_shader_parameter("use_river_flow")!=false:
+		push_error("Sea and horizon must share the configured animated lake material")
+		quit(1)
+		return
+	world._world_rng.seed=GameConst.WORLD_SEED
+	world._create_house_loot()
+	world._load_forest_tree_pack()
+	var trees:=C.Landscape.preview_forest(world._forest_tree_meshes,true)
+	trees.position=C.LANDSCAPE_OFFSET
+	world.add_child(trees)
+	camera=Camera3D.new()
+	camera.far=2400
+	world.add_child(camera)
+	camera.make_current()
+	var door=world.get_node("litoral_07_door")
+	door.set_open(true,false)
+	await shot("comisaria",C.STATION+Vector3(14,10,19),C.STATION+Vector3(0,4,0))
+	await shot("recepcion",C.STATION+Vector3(.8,1.75,3.5),C.STATION+Vector3(-2.7,1.2,-.6),72)
+	await shot("escaleras",C.STATION+Vector3(-3.7,1.7,4.25),C.STATION+Vector3(-6.1,3,-1.5),72)
+	await shot("segunda-planta",C.STATION+Vector3(-3.25,5.55,-3.85),C.STATION+Vector3(.5,4.9,.5),76)
+	await shot("azotea",C.STATION+Vector3(5.8,10,4.3),C.STATION+Vector3(-4.8,8,-2),74)
+	await shot("inventario",C.STATION+Vector3(4.7,1.65,-1.2),C.STATION+Vector3(4,.98,-2.45),53)
+	await shot("muelle",Vector3(507,4.5,702),Vector3(512,.5,690),68)
+	await shot("costa-completa",Vector3(1220,720,900),Vector3(510,0,180),68)
+	await shot("playa-norte",Vector3(513,2.6,-400),Vector3(499,.3,-320),64)
+	await shot("orilla",Vector3(502,1.7,204),Vector3(508,.05,148),68)
+	var wave_z:=200.0
+	var wave_x:=C.shore_x(wave_z)
+	await shot("olas",Vector3(wave_x+12,1.9,wave_z-14),Vector3(wave_x+1,.12,wave_z+6),58)
+	await shot("olas-aerea",Vector3(wave_x+30,19,wave_z-32),Vector3(wave_x+3,0,wave_z+10),60)
+	await shot("olas-orilla",Vector3(wave_x-4.5,1.5,wave_z-7),Vector3(wave_x+2.5,.2,wave_z+5),62)
+	await shot("olas-cenital",Vector3(wave_x+3,26,wave_z),Vector3(wave_x+3.2,0,wave_z+.5),60)
+	# Beach read at eye level: along the strand, the foredune, from the surf.
+	await shot("playa-paseo",Vector3(wave_x-3.2,1.7,wave_z-18),Vector3(wave_x-.5,.5,wave_z+12),66)
+	await shot("playa-duna",Vector3(wave_x-5.0,1.15,wave_z+2.5),Vector3(wave_x-8.2,.45,wave_z+7.5),55)
+	await shot("playa-rompiente",Vector3(wave_x+7.5,1.2,wave_z-9),Vector3(wave_x-3,.3,wave_z+6),62)
+	await shot("playa-detalle",Vector3(wave_x+.3,.75,wave_z-2.6),Vector3(wave_x-.6,.42,wave_z+1.2),50)
+	var beach_row=world.east_boats.get("east3")
+	if beach_row!=null:
+		var painted:=false
+		for m in beach_row.visual.find_children("*","MeshInstance3D",true,false):
+			for i in m.mesh.get_surface_count():
+				var paint=m.get_surface_override_material(i)
+				if paint is ShaderMaterial and paint.get_shader_parameter("wood")!=null:
+					painted=true
+		if not painted:
+			push_error("Beach boat missing painted hull with baked wood")
+			quit(1)
+			return
+		await shot("bote-playa",beach_row.position+Vector3(-5.6,2.7,5.4),beach_row.position+Vector3(0,.45,0),52)
+	var east4=world.east_boats.get("east4")
+	if east4!=null:
+		await shot("botes-costa",east4.position+Vector3(38,26,2),east4.position+Vector3(-6,0,0),58)
+	await shot("isla-norte",C.NORTH_ISLAND+Vector3(-140,60,150),C.NORTH_ISLAND+Vector3.UP*5,58)
+	for i in C.ISLANDS.size():
+		var edge: Vector3=C.ISLANDS[i]
+		while C.Landscape.height_at(edge,C.LANDSCAPE_OFFSET)>C.WATER_Y:
+			edge.x-=.5
+		await shot("resaca-"+["cayo","sal","norte"][i],edge+Vector3(-15,6,-13),edge+Vector3(1,.2,5),57)
+	var tool_p:=Vector3(807,4.2,696)
+	await shot("herramientas",tool_p+Vector3(1.15,.95,1.25),tool_p+Vector3(0,.32,0),40)
+	var fruit_t:=C.NORTH_ISLAND+Vector3(6,0,34)
+	fruit_t.y=C.Landscape.height_at(fruit_t,C.LANDSCAPE_OFFSET)
+	await shot("frutales",fruit_t+Vector3(8,4.6,9),fruit_t+Vector3(0,2.6,0),52)
+	await shot("deposito",C.Military.DEPOT.pos+Vector3(.3,1.55,-4.35),C.Military.DEPOT.pos+Vector3(.3,.35,2.3),64)
+	await shot("islas-aerea",C.CAY+Vector3(-160,60,140),C.CAY+Vector3.UP*7)
+	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
+	await shot("campamento",C.SALT_ISLAND+Vector3(2,23,48),C.SALT_ISLAND+Vector3.UP*3,58)
+	var tents:=C.Military.tents()
+	for id in world.coast_loot:
+		if world.coast_loot[id].name=="Chaqueta camuflaje":
+			var p: Vector3=world.coast_loot[id].pos
+			await shot("uniforme-isla",p+Vector3(.7,1.25,1.1),p+Vector3.UP*.28,45)
+			break
+	if not tents.is_empty():
+		var tent: Dictionary=tents[0]
+		var yaw:=deg_to_rad(float(tent.yaw))
+		await shot("tienda-botin",tent.pos+Vector3(3.2,1.7,4).rotated(Vector3.UP,yaw),
+			tent.pos+Vector3(-1.1,.25,-.8).rotated(Vector3.UP,yaw),58)
+		var rifle: Vector3=tent.pos+Vector3(-2.8,.1,-3.5).rotated(Vector3.UP,yaw)
+		await shot("rifle-militar",rifle+Vector3(1.45,1.05,1.75).rotated(Vector3.UP,yaw),rifle,40)
+	for id in world.coast_loot:
+		if str(id).begins_with("coast_beach_loot_") and world.coast_loot[id].pos.x>600:
+			var pos: Vector3=world.coast_loot[id].pos
+			await shot("botin-playa",pos+Vector3(-2.2,1.55,-2.4),pos,45)
+			break
+	var boat=world.east_rowboat
+	boat.set_physics_process(false)
+	boat.position=Vector3(550,.065,693)
+	boat.rotation.y=PI/2
+	var human:=PlayerController.new()
+	human.is_puppet=true
+	world.add_child(human)
+	human.setup_as_puppet()
+	world.player=human
+	human.global_position=boat.global_position
+	boat.occupant=1
+	boat.passenger=null
+	boat._sync_passenger()
+	if boat.animation_player!=null: boat.animation_player.seek(.72,true)
+	human.update_rowing_pose(.72)
+	await shot("bote-remando",boat.position+Vector3(-4.7,2.6,4.8),boat.position+Vector3(0,.75,0),52)
+	var fish: Dictionary=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))[20]
+	await shot("peces-norte",fish.center+Vector3(1.5,1.8,2.3),fish.center,46)
+	var swim_spot:=Vector3(524,C.WATER_Y-1.42,742)
+	if world.get_sea_depth_at(swim_spot)>=1.2:
+		var swimmer:=PlayerController.new()
+		swimmer.is_puppet=true
+		world.add_child(swimmer)
+		swimmer.setup_as_puppet()
+		swimmer.puppet_apply(swim_spot,-2.2,"motion/swim")
+		swimmer.third_person_animation_player.seek(1.1,true)
+		swimmer._update_puppet_ground_alignment(1.0)
+		await shot("nadar",swim_spot+Vector3(-4.6,3.4,4.9),swim_spot+Vector3(0,.4,0),52)
+		swimmer.free()
+	# Swim exit: the same swimmer back on its feet in knee-deep water.
+	var wade_z:=742.0
+	var wade_x:=503.5+C.shore_shift(wade_z)
+	var wader:=PlayerController.new()
+	wader.is_puppet=true
+	world.add_child(wader)
+	wader.setup_as_puppet()
+	wader.puppet_apply(Vector3(wade_x,0,wade_z),-2.2,"walk")
+	wader.third_person_animation_player.seek(.4,true)
+	wader._update_puppet_ground_alignment(1.0)
+	await shot("nado-salida",Vector3(wade_x-4.2,1.8,wade_z+4.6),Vector3(wade_x,.55,wade_z),52)
+	wader.free()
+	# Settled moorings: the previously stranded boats now float in the shallows.
+	var east2=world.east_boats.get("east2")
+	if east2!=null:
+		await shot("bote-amarre-sur",east2.mooring+Vector3(-7.5,4.2,5.8),east2.mooring+Vector3(.4,.3,0),55)
+	var east5=world.east_boats.get("east5")
+	if east5!=null:
+		await shot("bote-amarre-norte",east5.mooring+Vector3(-7.5,4.2,5.8),east5.mooring+Vector3(.4,.3,0),55)
+	# Rowing effects: oar splash + wake trail after real simulate ticks.
+	var row4=world.east_boats.get("east4")
+	if row4!=null:
+		row4.occupant=1
+		for i in 220:
+			row4.accept_input(1,Vector2.UP)
+			row4.simulate(.025)
+		await shot("remada-estela",row4.position+Vector3(-6.8,3.4,5.6),row4.position+Vector3(.6,.35,0),55)
+		row4.occupant=0
+		row4.speed=0.0
+		row4.position=row4.mooring
+	world._scene_quitting=true
+	world.queue_free()
+	for i in 5: await process_frame
+	quit()

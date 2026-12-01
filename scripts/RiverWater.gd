@@ -5,6 +5,9 @@ var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
 var _is_lake := false
+# Configure before entering the tree. Wave animation and sky lighting do not
+# depend on a cubemap capture of the surrounding scene.
+var scene_reflections_enabled := true
 var _reflection: ReflectionProbe
 var _reflection_timer := 0.0
 var _captured_night_amount := 0.0
@@ -20,7 +23,7 @@ func _ready() -> void:
 	if material_override != null:
 		_material = material_override.duplicate()
 		material_override = _material
-	if _is_lake:
+	if _is_lake and scene_reflections_enabled:
 		layers = 1 << 19
 		_reflection = ReflectionProbe.new()
 		_reflection.name = "LakeReflection"
@@ -29,7 +32,7 @@ func _ready() -> void:
 		_reflection.position.y = 1.5
 		_reflection.max_distance = maxf(bounds.x, bounds.z) + 100.0
 		# Exclude grass, water and moving objects from the cached cubemap.
-		_reflection.cull_mask = 0xFFFFF & ~((1 << 19) | (1 << 18) | (1 << 17))
+		_reflection.cull_mask = 0xFFFFF & ~((1 << 19) | (1 << 18) | (1 << 17) | (1 << 16))
 		_reflection.reflection_mask = 1 << 19
 		_reflection.mesh_lod_threshold = 8.0
 		_reflection.box_projection = false
@@ -44,11 +47,11 @@ func _ready() -> void:
 		_reflection.global_transform = capture_transform
 		_captured_night_amount = _night_amount
 		_captured_cloud_darkness = _cloud_darkness
-		if _material is ShaderMaterial:
-			_material.set_shader_parameter("use_foam", false)
-			_material.set_shader_parameter("normal_scale", 0.24)
-			_material.set_shader_parameter("roughness_scale", 0.12)
-			_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
+	if _is_lake and _material is ShaderMaterial:
+		_material.set_shader_parameter("use_foam", false)
+		_material.set_shader_parameter("normal_scale", 0.24)
+		_material.set_shader_parameter("roughness_scale", 0.12)
+		_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
 	if _material is ShaderMaterial:
 		var direction := global_basis.x.normalized()
 		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))

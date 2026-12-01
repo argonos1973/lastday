@@ -1,0 +1,488 @@
+extends SceneTree
+
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const C = preload("res://scripts/EastCoast.gd")
+class CoastWorld extends Fixtures.TestWorld:
+	var coast_loot: Dictionary={}
+	func _create_pickup_item(data: Dictionary) -> void:
+		var id:=str(data.id)
+		if id.begins_with("coast_"):
+			coast_loot[id]=data.duplicate(true)
+		if id.begins_with("coast_") or id.begins_with("litoral_"):
+			super(data)
+
+var errors := 0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, what: String) -> void:
+	print("PASS " if ok else "FAIL ",what)
+	errors += int(not ok)
+
+func walk(body: CharacterBody3D, target: Vector3) -> bool:
+	for frame in 300:
+		await physics_frame
+		var delta := target-body.position
+		if Vector2(delta.x,delta.z).length()<.16:
+			return absf(delta.y)<.22
+		var horizontal:=Vector3(delta.x,0,delta.z)
+		body.velocity=horizontal.normalized()*minf(3,horizontal.length()/body.get_physics_process_delta_time())+Vector3.DOWN*2
+		body.move_and_slide()
+	return false
+
+func architecture(world) -> void:
+	var door=world.get_node("litoral_07_door")
+	door.set_open(true,false)
+	await create_timer(.4).timeout
+	var body:=CharacterBody3D.new()
+	var shape:=CollisionShape3D.new()
+	var capsule:=CapsuleShape3D.new()
+	capsule.radius=.35
+	capsule.height=1.75
+	shape.shape=capsule
+	shape.position.y=.9
+	body.add_child(shape)
+	body.floor_snap_length=.4
+	world.add_child(body)
+	body.position=C.STATION+Vector3(0,.16,7)
+	var route: Array[Vector3]=[
+		Vector3(0,.15,3.9),Vector3(-6.14,.15,3.9),
+		Vector3(-6.14,3.95,-3.9),Vector3(-3.4,3.95,-3.9),
+		Vector3(-3.4,3.95,3.9),Vector3(-4.83,3.95,3.9),
+		Vector3(-4.83,7.75,-3.9),Vector3(-3.4,7.75,-3.9),
+		Vector3(0,7.75,-3.9)]
+	var reached:=true
+	for point in route:
+		if not await walk(body,C.STATION+point):
+			reached=false
+			print("STATION_ROUTE stopped=",body.position-C.STATION," target=",point)
+			break
+	check(reached,"Capsula real: entrada, segunda planta y azotea por ambas escaleras")
+	if reached:
+		route.reverse()
+		for point in route:
+			reached=reached and await walk(body,C.STATION+point)
+		reached=reached and await walk(body,C.STATION+Vector3(0,.15,7))
+		check(reached,"Regreso de azotea al exterior por las escaleras")
+	body.free()
+	var manager:=SurvivorBotManager.new()
+	manager.world=world
+	var proxy:=Node3D.new()
+	world.add_child(proxy)
+	for fallback in [false,true]:
+		world.bot_nav=NavPathfinding.new() if fallback else world._new_nav_pathfinding()
+		world.bot_nav.build(world.wildlife_blockers,[])
+		proxy.position=C.STATION+Vector3(0,.15,7)
+		var b: Dictionary={"proxy":proxy,"bot_id":901,"pos":proxy.position,"rot":0.0,
+			"health":100.0,"hunger":95.0,"thirst":95.0,"energy":100.0,
+			"path":[],"path_idx":0,"path_timer":0.0,"stuck_timer":0.0,"stuck_count":0,
+			"last_move_pos":proxy.position,"has_rifle":false,"avoid_t":0.0,"anim":"idle","_mem":{}}
+		for destination in [Vector3(4.1,.15,-1.2),Vector3(0,3.95,-2),Vector3(0,7.75,-3.9),Vector3(0,.15,8)]:
+			var target: Vector3=C.STATION+destination
+			var crossed:=false
+			var jumped:=false
+			for tick in 1400:
+				if proxy.position.distance_to(target)<.4:
+					break
+				var before:=proxy.position
+				manager._move_bot_towards(b,target,3.5,.05,"walk")
+				var q:=PhysicsRayQueryParameters3D.create(before+Vector3.UP*.85,proxy.position+Vector3.UP*.85,1)
+				var hit: Dictionary=world.get_world_3d().direct_space_state.intersect_ray(q)
+				if not crossed and proxy.position.distance_to(before)>.001 and not hit.is_empty():
+					print("STATION_CROSS ",before-C.STATION," -> ",proxy.position-C.STATION," hit=",hit.get("collider")," waypoint=",b.get("_interior_last_waypoint"))
+				if not jumped and absf(proxy.position.y-before.y)>.3:
+					print("STATION_JUMP ",before-C.STATION," -> ",proxy.position-C.STATION," waypoint=",b.get("_interior_last_waypoint"))
+				crossed=crossed or (proxy.position.distance_to(before)>.001 and not hit.is_empty())
+				jumped=jumped or absf(proxy.position.y-before.y)>.3
+				if tick%100==0:
+					await physics_frame
+			check(proxy.position.distance_to(target)<.4 and not crossed and not jumped,
+				"Bot navega comisaria %s fallback=%s sin cruzar muros ni saltos: %s"%[destination,fallback,proxy.position-C.STATION])
+			if proxy.position.distance_to(target)>=.4:
+				print("STATION_BOT waypoint=",b.get("_interior_last_waypoint")," block=",b.get("_last_step_block")," route=",b.get("_station_path"))
+				break
+	proxy.free()
+	manager.free()
+	for z in [-480,-200,0,300,850]:
+		var p:=Vector3(497,0,z)
+		var hit: Dictionary=world.east_ground_hit(p)
+		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520,0,z))>3,
+			"Playa y mar fisicos en Z=%d"%z)
+
+func run() -> void:
+	var world := CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = Fixtures.TestNetwork.new()
+	world.add_child(world.net)
+	world.net.is_connected = false
+	var render := "--render" in OS.get_cmdline_user_args()
+	world.net.is_dedicated_server = not render
+	if render:
+		world._create_environment()
+	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
+	var start := Time.get_ticks_usec()
+	C.create(world,not render)
+	var hills_before: int=world._generated_hills.size()
+	for dedicated in [true,false]:
+		world.net.is_dedicated_server=dedicated
+		var expected:=RandomNumberGenerator.new()
+		expected.state=world._world_rng.state
+		if not dedicated:
+			for i in 6*18:
+				expected.randf_range(.78,1.18)
+		world._create_mountain_peak("MountainPeak",Vector3(570,-.35,-400),70,50,24,-88,Color.DARK_GREEN)
+		check(world._generated_hills.size()==hills_before,
+			"La antigua montana de fondo no invade la playa norte (dedicado=%s)"%dedicated)
+		check(world._world_rng.state==expected.state,
+			"Reservar la costa conserva los sorteos del mundo (dedicado=%s)"%dedicated)
+	world.net.is_dedicated_server=not render
+	print("SETUP ms=", (Time.get_ticks_usec()-start)/1000.0)
+	if "--architecture-only" in OS.get_cmdline_user_args():
+		Engine.time_scale=8
+		await physics_frame
+		await architecture(world)
+		print("EastCoastRegression errors=",errors)
+		quit(int(errors>0))
+		return
+	var terrain: Node3D=load(C.DIR+"cay.glb").instantiate()
+	var mesh=terrain.find_children("*","MeshInstance3D",true,false)[0].mesh
+	var colors: PackedColorArray=mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	var sand_weight:=false
+	var forest_weight:=false
+	for color in colors:
+		sand_weight=sand_weight or color.r<.1
+		forest_weight=forest_weight or color.r>.9
+	check(sand_weight and forest_weight,"Mezcla de playa y bosque conservada al importar")
+	terrain.free()
+	# Baked beach: 100 m visual pieces with blend weights in range (a stale
+	# layer reference once wrote UVs into them) and range-culled clutter.
+	var beach: Node3D=load(C.DIR+"mainland.glb").instantiate()
+	var pieces:=0
+	var clutter:=0
+	var weights_ok:=true
+	var wet_seen:=false
+	var dry_seen:=false
+	for m: MeshInstance3D in beach.find_children("*","MeshInstance3D",true,false):
+		var cols=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		if str(m.name).begins_with("PlayaTramo"):
+			pieces+=1
+			weights_ok=weights_ok and m.mesh.get_aabb().size.z<=101.0
+			for c: Color in cols:
+				weights_ok=weights_ok and c.r>=0 and c.r<=1 and c.g>=0 and c.g<=1 and c.b>=0 and c.b<=1
+				wet_seen=wet_seen or c.b>.95
+				dry_seen=dry_seen or (c.b<.05 and c.r<.05)
+		elif str(m.name).begins_with("PlayaDressing"):
+			clutter+=1
+			weights_ok=weights_ok and cols!=null and cols.size()>500 and m.mesh.get_aabb().size.z<=104.0
+	beach.free()
+	check(pieces==14 and clutter>=12 and weights_ok and wet_seen and dry_seen,
+		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces,clutter])
+	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
+			"rock_07/textures/rock_07_diff_4k.jpg","forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"]:
+		# The dummy renderer cannot report mip levels: read the import recipe.
+		var recipe:=FileAccess.get_file_as_string("res://assets/external/polyhaven/"+tex_path+".import")
+		check(recipe.contains("compress/mode=2") and recipe.contains("mipmaps/generate=true"),
+			"Textura costera comprimida en VRAM con mipmaps: "+tex_path.get_file())
+	var boat = world.east_rowboat
+	boat.set_physics_process(false)
+	await physics_frame
+	await physics_frame
+	world._world_rng.seed=GameConst.WORLD_SEED
+	world._create_house_loot()
+	await physics_frame
+	var tents:=C.Military.tents()
+	check(tents.size()==8 and C.Military.sites().size()==2,"Base grande de seis tiendas y campamento de dos")
+	var accessible:=true
+	var sheltered:=true
+	var level:=true
+	for tent: Dictionary in tents:
+		var yaw:=deg_to_rad(float(tent.yaw))
+		var p: Vector3=tent.pos+Vector3.UP
+		var door_ray:=PhysicsRayQueryParameters3D.create(p+Vector3(0,0,8).rotated(Vector3.UP,yaw),p,1)
+		var back_ray:=PhysicsRayQueryParameters3D.create(p+Vector3(0,0,-8).rotated(Vector3.UP,yaw),p,1)
+		accessible=accessible and world.get_world_3d().direct_space_state.intersect_ray(door_ray).is_empty() \
+			and not world.get_world_3d().direct_space_state.intersect_ray(back_ray).is_empty()
+		sheltered=sheltered and world._is_player_in_house(p) and not world._is_player_in_house(p+Vector3.UP*8)
+		level=level and absf(world.east_ground_hit(p).position.y-tent.pos.y)<.02
+	check(accessible and level,"Entradas de las ocho tiendas libres, paredes solidas y suelo nivelado")
+	check(sheltered,"Tiendas militares protegen del frio bajo su techo")
+	var military_count:=0
+	var beach_count:=0
+	var depot_count:=0
+	var tool_count:=0
+	var dry_loot:=true
+	var camo_count:=0
+	for id in world.coast_loot:
+		var entry: Dictionary=world.coast_loot[id]
+		if str(id).begins_with("coast_beach_"):
+			beach_count+=1
+		elif str(id).begins_with("coast_depot_"):
+			depot_count+=1
+		elif str(id).begins_with("coast_tool_"):
+			tool_count+=1
+		else:
+			military_count+=1
+			if entry.type in ["clothing","backpack"] and entry.get("camo",false) \
+					and world.world_actions_by_id[id].get_meta("item_camo",false):
+				camo_count+=1
+		dry_loot=dry_loot and world.get_sea_depth_at(entry.pos)==0
+		var floor_hit:=world.east_ground_hit(entry.pos)
+		# Loot under an authored shed roof (Deposito) sits on the island
+		# terrain, not on the roof the ray hits first.
+		var floor_y: float = floor_hit.get("position",Vector3.ZERO).y
+		var terrain_y: float = C.Landscape.height_at(entry.pos,C.LANDSCAPE_OFFSET)
+		if floor_y-terrain_y>2.0:
+			floor_y=terrain_y
+		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
+	check(military_count==48 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
+		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
+	var garments:=0
+	for id in world.coast_loot:
+		if "_tent_" in str(id) and world.coast_loot[id].type in ["clothing","backpack"] \
+				and world.coast_loot[id].name!=GameConst.HEADLAMP_ITEM_NAME:
+			garments+=1
+	check(camo_count==garments and garments>0,"Camuflaje en toda la ropa de las tiendas y en sus acciones de recogida")
+	check(world.world_actions_by_id.has("litoral_07_sample") and world.world_actions_by_id.has("litoral_07_shells"),"Ambos objetos registrados")
+	var door = world.get_node("litoral_07_door")
+	for open in [false,true]:
+		door.set_open(open,false)
+		await create_timer(.4).timeout
+		var ray := PhysicsRayQueryParameters3D.create(C.STATION+Vector3(0,1,6),C.STATION+Vector3(0,1,2))
+		var hit := world.get_world_3d().direct_space_state.intersect_ray(ray)
+		check(hit.is_empty() if open else hit.get("collider")==door,"Paso real por la puerta abierta=%s"%open)
+	check(world._is_player_in_house(C.STATION+Vector3.UP) and not world._is_player_in_house(C.STATION+Vector3.UP*8),"Abrigo solo bajo el techo")
+	check(world.get_sea_depth_at(C.CAY)==0 and world.get_river_depth_at(C.MOORING)==0,"Cayo seco y mar no potable")
+	check(not boat.find_exit_position().is_empty(),"Desembarco en el muelle")
+	var initial: Vector3 = boat.position
+	boat.occupant = 42
+	for i in 5500:
+		boat.accept_input(42,Vector2.UP)
+		boat.simulate(.025)
+		if i==400:
+			check(boat.find_exit_position().is_empty(),"Sin desembarco en mar abierto")
+	check(boat.position.x>initial.x+40 and boat.position.x<C.CAY.x-8,"Viaje fisico y parada en la orilla: %s"%boat.position)
+	var exit: Dictionary = boat.find_exit_position()
+	check(not exit.is_empty() and world.get_sea_depth_at(exit.position)==0,"Desembarco seco en el cayo")
+	# Beach rowboats must float at their settled mooring: the analytic shore
+	# profile can disagree with the baked physics mesh near the outer z rows,
+	# and a dry berth jams the hull check forever.
+	var boats_float:=true
+	for id in world.east_boats:
+		var rb = world.east_boats[id]
+		rb.settle_mooring()
+		var landing: Dictionary=rb.find_exit_position()
+		if not rb.contains_hull_at(rb.mooring, rb.rotation.y) or landing.is_empty() or not rb.can_board_from(landing.position):
+			boats_float=false
+	check(boats_float,"Los cinco botes de playa flotan en su amarre corregido")
+	# Client swell: the strip instancing lives behind the `not server` branch,
+	# so the check instantiates it directly against the real shore profile.
+	var swell: Node = load("res://scripts/ShoreWaves.gd").new()
+	world.add_child(swell)
+	var strips_ok: bool = swell._strips.size() > 120 and swell._mesh != null \
+		and swell._mesh.get_blend_shape_count() == 16
+	var travel_ok := false
+	if strips_ok:
+		var probe_mi: MeshInstance3D = swell._strips[0].mi
+		for i in 40:
+			swell._process(0.1)
+		var nz := 0
+		var sum := 0.0
+		for i in range(16):
+			var v: float = probe_mi.get_blend_shape_value(i)
+			if v > 0.001:
+				nz += 1
+			sum += v
+		travel_ok = nz == 2 and absf(sum-1.0) < 0.05
+	check(strips_ok and travel_ok,"Oleaje de orilla: tiras instanciadas con crossfade de 16 morphs")
+	# A full-weight key must still be the 5.6 m plane: the Sketchfab copies
+	# whose targets subtract the base mesh collapse it into a 0.4 m blob.
+	var plane_ok:=false
+	if strips_ok:
+		var arrays: Array=swell._mesh.surface_get_arrays(0)
+		var shapes: Array=swell._mesh.surface_get_blend_shape_arrays(0)
+		plane_ok=arrays[Mesh.ARRAY_VERTEX].size()<=2000
+		for shape in [shapes[5],shapes[12]]:
+			var lo:=Vector3.INF
+			var hi:=-Vector3.INF
+			for v: Vector3 in shape[Mesh.ARRAY_VERTEX]:
+				lo=lo.min(v)
+				hi=hi.max(v)
+			plane_ok=plane_ok and hi.x-lo.x>5.2 and hi.z-lo.z>5.2 and hi.y-lo.y>.2 and hi.y-lo.y<1.2
+	check(plane_ok,"Oleaje: cada clave conserva el plano de 5,6 m con relieve de ola")
+	for i in 6:
+		await physics_frame
+	var wash_ok:=true
+	var wash_chunks:=0
+	var islands_wet: Dictionary={}
+	for child in swell.get_children():
+		if str(child.name).begins_with("IslandWash_"):
+			var a: Array=child.mesh.surface_get_arrays(0)
+			for i in range(0,a[Mesh.ARRAY_VERTEX].size(),swell.WASH_COLUMNS.size()):
+				var dry: Vector3=a[Mesh.ARRAY_VERTEX][i]
+				var wet: Vector3=a[Mesh.ARRAY_VERTEX][i+swell.WASH_COLUMNS.size()-1]
+				if world.get_sea_depth_at(dry)==0 and world.get_sea_depth_at(wet)>.1:
+					islands_wet[str(child.name).get_slice("_",1)]=true
+		if not str(child.name).begins_with("ShoreWash"):
+			continue
+		wash_chunks+=1
+		var wa: Array=child.mesh.surface_get_arrays(0)
+		var wv: PackedVector3Array=wa[Mesh.ARRAY_VERTEX]
+		var wc: PackedColorArray=wa[Mesh.ARRAY_COLOR]
+		for i in range(0,wv.size(),7):
+			var bed: Dictionary=world.east_ground_hit(wv[i])
+			# The film rides just above the real sand or the sea surface,
+			# never buried and never floating; the harbour stays clear.
+			var floor_y:=maxf(bed.position.y if not bed.is_empty() else -9.0,C.WATER_Y)
+			if wc[i].a>.01 and (wv[i].y<floor_y+.005 or wv[i].y>floor_y+.08):
+				wash_ok=false
+			if absf(wv[i].z-690.0)<18.0 and wc[i].a>.01:
+				wash_ok=false
+	swell.queue_free()
+	check(islands_wet.size()==C.ISLANDS.size(),"La espuma cruza de arena seca a mar en las tres islas")
+	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
+	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
+	# it turns that box into an invisible underwater wall for swimmers.
+	var shore_clear:=true
+	for zi in range(-500,901):
+		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>7.6:
+			shore_clear=false
+	check(shore_clear,"La orilla irregular nunca retrocede tras el borde del suelo continental")
+	var sampler_matches:=true
+	var terrain_names:=["Cayo de Pinos","Bajo de Sal","Isla Norte"]
+	for x in range(670,920,9):
+		for z in range(620,760,13):
+			var p:=Vector3(x,0,z)
+			var hit: Dictionary=world.east_ground_hit(p)
+			# Only the island heightfield is compared; authored structures
+			# (Deposito shed) roof the ray at their own height.
+			if not hit.is_empty() and hit.position.y<8 and terrain_names.has(str(hit.get("collider").name)):
+				sampler_matches=sampler_matches and absf(hit.position.y-C.Landscape.height_at(p,C.LANDSCAPE_OFFSET))<.025
+	check(sampler_matches,"Relieve horneado coincide con el suelo fisico")
+	var specs:=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))
+	var safe_fish:=specs.size()>=64
+	for spec: Dictionary in specs:
+		var fish:=C.Landscape.Fish.new()
+		fish.center=spec.center
+		fish.length=spec.length
+		fish.width=spec.width
+		for t in range(0,600,7):
+			var p:=fish.pose_at(t)
+			safe_fish=safe_fish and world.get_sea_depth_at(p)>.25 and p.y<C.WATER_Y
+		fish.free()
+	check(safe_fish,"Peces bajo el agua y sobre el fondo durante diez minutos")
+	check(C.Landscape.trees().size()>80,"Bosque de escala real conservado fuera de las bases")
+	check(get_nodes_in_group("coastal_fish").size()==(specs.size() if render else 0),
+		"Peces visuales solo en el cliente")
+	var saved: Dictionary = boat.save_state()
+	var end: Vector3 = boat.position
+	boat.position=initial
+	SaveGameHooks.restore_boats(world,{"east_rowboat":saved})
+	check(boat.position.distance_to(end)<.01,"Restaurar posicion del bote costero")
+	boat.occupant = 0
+	var actor := Fixtures.TestPlayer.new()
+	world.add_child(actor)
+	actor.stats.set_process(false)
+	var ocean: WorldAction=world.world_actions_by_id["coast_seawater_0"]
+	actor.position=ocean.position+Vector3(-.8,.1,0)
+	actor.stats.health=100
+	actor.stats.thirst=80
+	world.handle_world_action(ocean,actor)
+	world._tick_drink_hold(1.01)
+	check(actor.stats.sick and actor.stats.thirst<80 and actor.stats.health<100,
+		"Beber agua marina enferma y deshidrata")
+	var restored:=SurvivalStats.new()
+	restored.from_dict(actor.stats.to_dict())
+	check(restored.sick and restored.sick_timer>0 and restored.thirst==actor.stats.thirst,
+		"Enfermedad por agua marina conservada al guardar y restaurar")
+	restored.free()
+	var health: float=actor.stats.health
+	var thirst: float=actor.stats.thirst
+	actor.position+=Vector3.LEFT*30
+	world._tick_drink_hold(1.01)
+	check(world._drink_hold_actor==null and actor.stats.health==health and actor.stats.thirst==thirst,
+		"Alejarse cancela la bebida antes del siguiente sorbo")
+	var manager:=SurvivorBotManager.new()
+	manager.world=world
+	manager._ensure_world_action_caches()
+	check(not manager._cached_drink_ids.has(ocean.action_id),"Los bots no consideran potable el mar")
+	manager.free()
+	actor.position=Vector3(560,1,693)
+	actor.rowing_boat=boat
+	actor._boat_standing=true
+	check(actor._get_fishing_water_state().near and world.get_river_depth_at(actor.position)==0,
+		"Se puede lanzar la cana desde el bote sin convertir el mar en agua dulce")
+	actor.rowing_boat=null
+	actor._boat_standing=false
+	check(world.get_nearest_fishing_water_point(C.PIER+Vector3.UP).valid,
+		"Pesca accesible desde el muelle")
+	var shell: Item = Item.create(C.SHELLS,C.SHELL_TYPE,.07,4)
+	actor.inventory.items.append(Item.from_dict(shell.to_dict()))
+	actor._load_ammo_item(actor.inventory.items[0])
+	check(actor._first_ammo_item_index(false)==-1 and actor._first_ammo_item_index(true)==-1
+		and actor.inventory.items[0].quantity==3 and actor._shotgun_reserve==1,
+		"Los cartuchos restaurados alimentan solo la escopeta")
+	actor.free()
+	if not render:
+		for id in [2,3]:
+			var proxy := Node3D.new()
+			world.add_child(proxy)
+			proxy.position = C.STATION+Vector3(3,1,0)
+			proxy.set_meta("saved_inventory",[])
+			world.server_proxies[id]=proxy
+		check(world._net_item_picked_up("litoral_07_shells",2) and not world._net_item_picked_up("litoral_07_shells",3)
+			and world.server_proxies[2].get_meta("saved_inventory")[0].type==C.SHELL_TYPE
+			and world.server_proxies[3].get_meta("saved_inventory").is_empty(),"Recogida simultanea: un solo inventario recibe los cartuchos")
+		var id:="coast_cay_base_tent_0_loot_0"
+		check(not world._net_item_picked_up(id,3),"Botin militar fuera de alcance rechazado por el servidor")
+		for peer in [2,3]:
+			world.server_proxies[peer].position=world.coast_loot[id].pos+Vector3.UP
+		check(world._net_item_picked_up(id,3) and not world._net_item_picked_up(id,2),
+			"Dos clientes no duplican el fusil de la isla")
+		var reload_world:=CoastWorld.new()
+		root.add_child(reload_world)
+		reload_world.net=Fixtures.TestNetwork.new()
+		reload_world.net.is_dedicated_server=true
+		reload_world.add_child(reload_world.net)
+		reload_world._depleted_action_ids=world._depleted_action_ids.duplicate()
+		reload_world._create_house_loot()
+		check(not reload_world.world_actions_by_id.has(id),"El fusil recogido sigue agotado al restaurar el mundo")
+		reload_world.free()
+	if render:
+		world._load_forest_tree_pack()
+		var trees:=C.Landscape.preview_forest(world._forest_tree_meshes,true)
+		trees.position=C.LANDSCAPE_OFFSET
+		world.add_child(trees)
+		var camera:=Camera3D.new()
+		world.add_child(camera)
+		for p in [C.STATION+Vector3(0,2,12),C.STATION+Vector3(4,2.1,2),C.PIER+Vector3(4,2,6),Vector3(0,2,0)]:
+			camera.position=p
+			camera.look_at(C.STATION+Vector3(4.25,1.22,-.65) if p.z<650 and p.z>600 else C.CAY)
+			for frame in 16:
+				await RenderingServer.frame_post_draw
+			print("FRAME ",p," draws=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+				" primitives=",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		boat.position = initial
+		camera.position = initial + Vector3(4.2,2.7,5.4)
+		camera.look_at(initial + Vector3(-.55,.6,-.45))
+		for frame in 16:
+			await RenderingServer.frame_post_draw
+		print("BERTH draws=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			" primitives=",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		root.get_texture().get_image().save_png("res://build/tmp/east-berth.png")
+		camera.position=C.CAY+Vector3(-160,60,140)
+		camera.look_at(C.CAY+Vector3.UP*7)
+		var sea=get_nodes_in_group("river_water")[0]
+		check((camera.cull_mask & sea.layers)!=0 and sea.material_override.shader.resource_path=="res://shaders/water.gdshader",
+			"Agua costera visible con el mismo shader del lago")
+		for frame in 30:
+			await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://build/tmp/east-island.png")
+		camera.position=Vector3(516,1.4,699)
+		camera.look_at(Vector3(516,-.4,698))
+		for frame in 30:
+			await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://build/tmp/east-fish.png")
+	print("EastCoastRegression errors=",errors)
+	quit(int(errors>0))
