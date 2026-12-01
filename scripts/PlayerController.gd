@@ -21,6 +21,7 @@ const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
 const GraphicsSettingsScript = preload("res://scripts/GraphicsSettings.gd")
 const RifleStrapScript = preload("res://scripts/RifleStrap.gd")
 const CharacterGrooming = preload("res://scripts/CharacterGrooming.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
 const REAL_BOTTLE_MODEL := "res://assets/external/kenney_survival_kit/Models/GLB format/bottle.glb"
 const REAL_PLASTIC_BOTTLE_MODEL := "res://assets/models/props/plastic_water_bottle.glb"
 const REAL_WOOD_MODEL := "res://assets/external/kenney_survival_kit/Models/GLB format/resource-wood.glb"
@@ -2121,7 +2122,7 @@ func _process(delta: float) -> void:
 	if _throw_charging:
 		_throw_charge_time = min(_throw_charge_time + delta, THROW_MAX_CHARGE_TIME)
 		var pct := int((_throw_charge_time / THROW_MAX_CHARGE_TIME) * 100.0)
-		notice.emit("Cargando lanzamiento... %d%%" % pct)
+		notice.emit(GameLang.t("Cargando lanzamiento... %d%%", "Charging throw... %d%%") % pct)
 		var ch_it = get_held_item()
 		var ch_spear := ch_it != null and str(ch_it.item_name) in ["Lanza", "Lanza de hueso", "Palo afilado"] and not _bow_aim_idle_animation.is_empty()
 		if not ch_spear:
@@ -2273,7 +2274,7 @@ func _tick_beard_growth(delta: float) -> void:
 				beard_mi.set_meta("headwear_original_visible", _beard_stage > 0)
 				beard_mi.visible = false
 		if grew and wanted_stage > 0 and wanted_stage < CharacterGrooming.BEARD_LABELS.size():
-			notice.emit("Te ha crecido la barba (%s)." % CharacterGrooming.BEARD_LABELS[wanted_stage])
+			notice.emit(GameLang.t("Te ha crecido la barba (%s).", "Your beard has grown (%s).") % CharacterGrooming.BEARD_LABELS[wanted_stage])
 		var scene := get_tree().current_scene if is_inside_tree() else null
 		if scene != null and scene.has_method("_send_character_appearance"):
 			scene._send_character_appearance()
@@ -2402,7 +2403,7 @@ func _input(event: InputEvent) -> void:
 			scene._close_loot_ui()
 		return
 	if event.is_action_pressed("toggle_inventory"):
-		notice.emit("Inventario alternado.")
+		notice.emit(GameLang.t("Inventario alternado.", "Inventory toggled."))
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		if is_on_floor() and not is_in_water and not is_jumping and stats.energy >= min_jump_stamina:
 			var base_jump := sprint_jump_force if is_sprinting else jump_force
@@ -2484,11 +2485,11 @@ func _input(event: InputEvent) -> void:
 			_craft_campfire()
 		if event.keycode == KEY_D and not is_sleeping:
 			start_sleep()
-			notice.emit("Durmiendo... pulsa D para despertar.")
+			notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
 			return
 		if event.keycode == KEY_D and is_sleeping:
 			stop_sleep()
-			notice.emit("Has despertado.")
+			notice.emit(GameLang.t("Has despertado.", "You woke up."))
 			return
 		if event.keycode == KEY_S and not is_sleeping:
 			_toggle_sit()
@@ -2508,7 +2509,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_J:
 			if not use_back_item():
-				notice.emit("No llevas nada en la espalda.")
+				notice.emit(GameLang.t("No llevas nada en la espalda.", "You carry nothing on your back."))
 			return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		# In cloud mode Escape also releases the browser's pointer lock. Re-locking
@@ -2557,7 +2558,7 @@ func _on_game_mouse_button_pressed(event: InputEventMouseButton) -> void:
 		var direction := 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 		if _is_aiming and event.alt_pressed and _has_rifle_equipped() and not _held_is_m4():
 			_rifle_zero_range = clampf(_rifle_zero_range+direction*50.0,50.0,RIFLE_RANGE)
-			notice.emit("Mira calibrada a %d m" % int(_rifle_zero_range))
+			notice.emit(GameLang.t("Mira calibrada a %d m", "Sight zeroed at %d m") % int(_rifle_zero_range))
 		elif _is_aiming:
 			_scope_zoom_index = clampi(_scope_zoom_index + direction, 0, _rifle_scope_mags().size()-1)
 			_update_scope_zoom()
@@ -2595,7 +2596,7 @@ func _use_inventory_index(index: int) -> void:
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
 	if item.has_method("is_broken") and item.is_broken() and item_type != "food" and item_type != "water":
-		notice.emit("%s esta roto y no se puede usar." % item_name)
+		notice.emit(GameLang.t("%s esta roto y no se puede usar.", "%s is broken and cannot be used.") % item_name)
 		return
 	# Loose ammunition loads straight into the rifle reserve — there is no
 	# hands animation for it and "use" consumes one unit immediately.
@@ -2608,7 +2609,7 @@ func _use_inventory_index(index: int) -> void:
 			_eat_held_item()
 		else:
 			_select_held_item(index)
-			notice.emit("Tienes %s en la mano. Pulsa usar de nuevo para comer." % item_name)
+			notice.emit(GameLang.t("Tienes %s en la mano. Pulsa usar de nuevo para comer.", "You are holding %s. Press use again to eat.") % item_name)
 		return
 	# Water items: first put in hand, then drink with animation when used again
 	if item_type == "water":
@@ -2616,12 +2617,12 @@ func _use_inventory_index(index: int) -> void:
 			_drink_held_item()
 		else:
 			_select_held_item(index)
-			notice.emit("Tienes %s en la mano. Pulsa usar de nuevo para beber." % item_name)
+			notice.emit(GameLang.t("Tienes %s en la mano. Pulsa usar de nuevo para beber.", "You are holding %s. Press use again to drink.") % item_name)
 		return
 	# Plastic bottle: put in hand, then fill at river
 	if item_name == "Botella de plastico":
 		_select_held_item(index)
-		notice.emit("Tienes la botella en la mano. Ve al rio y pulsa E para llenarla.")
+		notice.emit(GameLang.t("Tienes la botella en la mano. Ve al rio y pulsa E para llenarla.", "You are holding the bottle. Go to the river and press E to fill it."))
 		return
 	# Medicinas y ropa también pasan primero por la mano: evita que el botón
 	# "Usar" aplique el efecto desde el inventario sin feedback visual.
@@ -2631,7 +2632,7 @@ func _use_inventory_index(index: int) -> void:
 	if item_type == "medical":
 		if held_index != index or hands == null or not hands.has_item_in_hands():
 			_select_held_item(index)
-			notice.emit("Tienes %s en la mano. Pulsa usar de nuevo para usarlo." % item_name)
+			notice.emit(GameLang.t("Tienes %s en la mano. Pulsa usar de nuevo para usarlo.", "You are holding %s. Press use again to use it.") % item_name)
 			return
 	var used: bool = inventory.use_index(index, stats)
 	if used:
@@ -2915,7 +2916,7 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 				if item_ref != null:
 					item_ref.set_meta("vest_mags_granted", true)
 			var mags_count: int = int(ceil(float(_rifle_reserve_ammo) / float(RIFLE_MAG_SIZE)))
-			notice.emit("Chaleco táctico equipado: %d cargadores (%d balas) para el fusil [R para recargar]." % [mags_count, _rifle_reserve_ammo])
+			notice.emit(GameLang.t("Chaleco táctico equipado: %d cargadores (%d balas) para el fusil [R para recargar].", "Tactical vest equipped: %d magazines (%d rounds) for the rifle [R to reload].") % [mags_count, _rifle_reserve_ammo])
 			var main_v := get_tree().current_scene if is_inside_tree() else null
 			if main_v != null and main_v.has_method("_sync_local_player_inventory"):
 				main_v.call_deferred("_sync_local_player_inventory")
@@ -4101,7 +4102,7 @@ func _pack_backpack_drop_contents() -> Array:
 			inventory.remove_index(ri, int(item.quantity))
 	if not contents.is_empty():
 		inventory.changed.emit()
-		notice.emit("El resto de objetos quedan dentro de la mochila.")
+		notice.emit(GameLang.t("El resto de objetos quedan dentro de la mochila.", "The rest of the items stay inside the backpack."))
 	return contents
 
 func _drop_excess_items(count: int) -> void:
@@ -4139,7 +4140,7 @@ func _drop_excess_items(count: int) -> void:
 		inventory.remove_index(i, qty)
 		dropped += 1
 	if dropped > 0:
-		notice.emit("Se ha caido %d objeto(s) al perder capacidad." % dropped)
+		notice.emit(GameLang.t("Se ha caido %d objeto(s) al perder capacidad.", "%d item(s) fell when capacity was lost.") % dropped)
 		inventory.changed.emit()
 
 # Fracción del abrigo que retiene una prenda empapada (la humedad colapsa el
@@ -4288,7 +4289,7 @@ func _physics_process_impl(delta: float) -> void:
 						var wear_amount := 0.30 if (item.item_name in GameConst.PELT_FUR_ITEMS or item.item_name == "Tocado de piel animal") else 1.0
 						item.reduce_durability(wear_amount)
 						if item.is_broken():
-							notice.emit("%s se ha deteriorado y ya no sirve." % item.item_name)
+							notice.emit(GameLang.t("%s se ha deteriorado y ya no sirve.", "%s has degraded and is no longer usable.") % item.item_name)
 							_broken_indices.append(i)
 			# Drop and remove broken clothing from highest index to lowest
 			if not _broken_indices.is_empty():
@@ -4317,7 +4318,7 @@ func _physics_process_impl(delta: float) -> void:
 					var overflow_pos := global_position + (global_transform.basis * Vector3.FORWARD * 0.8) + Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
 					overflow_pos.y = global_position.y
 					if overflow_item != null:
-						notice.emit("Has perdido %s al romperse la ropa." % overflow_item.item_name)
+						notice.emit(GameLang.t("Has perdido %s al romperse la ropa.", "You lost %s when the clothing broke.") % overflow_item.item_name)
 						set_meta("last_dropped_wetness", float(overflow_item.wetness))
 						set_meta("last_dropped_pelt", str(overflow_item.get_meta("pelt_species", "")))
 						item_dropped.emit(str(overflow_item.item_name), str(overflow_item.item_type), float(overflow_item.weight), int(overflow_item.quantity), float(overflow_item.use_value), overflow_pos, Color(0, 0, 0, 0), false, float(overflow_item.spoilage))
@@ -4334,7 +4335,7 @@ func _physics_process_impl(delta: float) -> void:
 					var overflow_pos2 := global_position + (global_transform.basis * Vector3.FORWARD * 0.8) + Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
 					overflow_pos2.y = global_position.y
 					if overflow_item2 != null:
-						notice.emit("Has perdido %s al romperse la ropa." % overflow_item2.item_name)
+						notice.emit(GameLang.t("Has perdido %s al romperse la ropa.", "You lost %s when the clothing broke.") % overflow_item2.item_name)
 						set_meta("last_dropped_wetness", float(overflow_item2.wetness))
 						set_meta("last_dropped_pelt", str(overflow_item2.get_meta("pelt_species", "")))
 						item_dropped.emit(str(overflow_item2.item_name), str(overflow_item2.item_type), float(overflow_item2.weight), int(overflow_item2.quantity), float(overflow_item2.use_value), overflow_pos2, Color(0, 0, 0, 0), false, float(overflow_item2.spoilage))
@@ -4406,7 +4407,7 @@ func _physics_process_impl(delta: float) -> void:
 		stats.do_sleep(delta, is_sleeping_on_bed)
 		if stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
 			stop_sleep()
-			notice.emit("Has dormido. Te sientes descansado.")
+			notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
 			return
 		_update_backpack_socket()
 		_update_hand_socket()
@@ -5794,7 +5795,7 @@ func _update_water_state(delta: float) -> void:
 			stats.wetness = _effective_wetness()
 			stats.changed.emit()
 		if _water_notice_cooldown <= 0.0:
-			notice.emit("Te mojas. La ropa fria te roba calor.")
+			notice.emit(GameLang.t("Te mojas. La ropa fria te roba calor.", "You get wet. Cold clothes steal your heat."))
 			_water_notice_cooldown = 8.0
 	else:
 		if wetness <= 0.0 and not _any_equipped_wet():
@@ -5998,7 +5999,7 @@ func _update_barefoot(delta: float) -> void:
 		if stats.feet_wound >= FEET_WOUND_THRESHOLD:
 			if not _feet_wounded_notice:
 				_feet_wounded_notice = true
-				notice.emit("Tienes los pies heridos por ir descalzo. Cada paso duele.")
+				notice.emit(GameLang.t("Tienes los pies heridos por ir descalzo. Cada paso duele.", "Your feet are hurt from going barefoot. Every step hurts."))
 			stats.health = maxf(0.0, stats.health - (FEET_DPS_RUN if is_sprinting else FEET_DPS_WALK) * delta)
 			_feet_emit_timer += delta
 			if _feet_emit_timer >= 0.5:
@@ -6006,7 +6007,7 @@ func _update_barefoot(delta: float) -> void:
 				stats.changed.emit()
 			if _feet_notice_timer <= 0.0:
 				_feet_notice_timer = 25.0
-				notice.emit("Correr descalzo desgarra tus pies." if is_sprinting else "Caminar descalzo te daña los pies.")
+				notice.emit(GameLang.t("Correr descalzo desgarra tus pies.", "Running barefoot tears your feet.") if is_sprinting else GameLang.t("Caminar descalzo te daña los pies.", "Walking barefoot hurts your feet."))
 			if is_sprinting:
 				_feet_blood_timer -= delta
 				if _feet_blood_timer <= 0.0:
@@ -6040,7 +6041,7 @@ func _update_barefoot(delta: float) -> void:
 			stats.body_temperature = maxf(31.0, stats.body_temperature - (FEET_COLD_AMBIENT - ambient) * 0.0025 * feet_chill * delta)
 			if _feet_cold_notice_timer <= 0.0:
 				_feet_cold_notice_timer = 40.0
-				notice.emit("El frío cala en tus pies descalzos." if barefoot else "El calzado mojado te hiela los pies.")
+				notice.emit(GameLang.t("El frío cala en tus pies descalzos.", "The cold seeps into your bare feet.") if barefoot else GameLang.t("El calzado mojado te hiela los pies.", "Wet footwear freezes your feet."))
 
 func _create_body() -> void:
 	floor_max_angle = deg_to_rad(65.0)
@@ -7420,9 +7421,9 @@ func cancel_active_action(show_cancel_notice: bool = false) -> bool:
 			hud_node.hide_countdown()
 	if show_cancel_notice:
 		if was_sleeping:
-			notice.emit("Has despertado.")
+			notice.emit(GameLang.t("Has despertado.", "You woke up."))
 		elif not was_fishing:
-			notice.emit("Acción cancelada.")
+			notice.emit(GameLang.t("Acción cancelada.", "Action cancelled."))
 		else:
 			notice.emit("")
 	action_cancelled.emit()
@@ -8027,7 +8028,7 @@ func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 	if is_dead or is_sleeping:
 		return
 	if is_in_water:
-		notice.emit("No puedes dormir en el agua.")
+		notice.emit(GameLang.t("No puedes dormir en el agua.", "You cannot sleep in the water."))
 		return
 	_mark_action_started()
 	is_sleeping = true
@@ -8092,7 +8093,7 @@ func _cycle_held_item() -> void:
 	var next_index: int = (held_index + 1) % inventory.items.size() if get_held_item() != null else 0
 	_select_held_item(next_index)
 	var item = inventory.items[held_index]
-	notice.emit("En mano: %s." % item.item_name)
+	notice.emit(GameLang.t("En mano: %s.", "In hand: %s.") % item.item_name)
 
 func _craft_campfire() -> void:
 	if inventory == null or is_dead or is_performing_interruptible_action():
@@ -8104,19 +8105,19 @@ func _craft_campfire() -> void:
 				if r.get("output", {}).get("type", "") == "campfire":
 					if CraftingSystemScript.can_craft_with_ground(r, get_ground_crafting_tools(), main_node.get_nearby_ground_items(global_position)):
 						play_action_animation("plant", 2.0)
-						notice.emit("Crafteando fogata...")
+						notice.emit(GameLang.t("Crafteando fogata...", "Crafting campfire..."))
 						if not await _await_local_action(2.0):
 							return
 						if main_node.craft_ground_recipe(self, r):
-							notice.emit("Has crafteado una fogata. Enciendela con cerillas.")
+							notice.emit(GameLang.t("Has crafteado una fogata. Enciendela con cerillas.", "You crafted a campfire. Light it with matches."))
 						else:
 							notice.emit(CraftingSystemScript.craft_error)
 						return
 					break
 		if not inventory.has_item_name("Tronco", 2):
-			notice.emit("Necesitas 2 troncos para craftear una fogata.")
+			notice.emit(GameLang.t("Necesitas 2 troncos para craftear una fogata.", "You need 2 logs to craft a campfire."))
 		else:
-			notice.emit("Necesitas 1 palo para craftear una fogata.")
+			notice.emit(GameLang.t("Necesitas 1 palo para craftear una fogata.", "You need 1 stick to craft a campfire."))
 		return
 	var pos: Vector3 = global_position + (global_transform.basis * Vector3.FORWARD * 1.5)
 	# Keep the player's height: _on_item_dropped raycasts down from pos.y+0.5,
@@ -8125,13 +8126,13 @@ func _craft_campfire() -> void:
 	pos.y = global_position.y
 	var parent_node := get_parent()
 	if parent_node != null and parent_node.has_method("_is_water_drop_position") and parent_node._is_water_drop_position(pos):
-		notice.emit("No puedes hacer una fogata en el agua.")
+		notice.emit(GameLang.t("No puedes hacer una fogata en el agua.", "You cannot make a campfire in the water."))
 		return
 	play_action_animation("plant", 2.0)
-	notice.emit("Crafteando fogata...")
+	notice.emit(GameLang.t("Crafteando fogata...", "Crafting campfire..."))
 	# Show countdown via parent HUD
 	if parent_node != null and parent_node.get("hud") != null and parent_node.hud.has_method("show_countdown"):
-		parent_node.hud.show_countdown("Crafteando fogata", 2.0)
+		parent_node.hud.show_countdown(GameLang.t("Crafteando fogata", "Crafting campfire"), 2.0)
 	# Wait for animation then spawn campfire
 	if not await _await_local_action(2.0):
 		return
@@ -8140,7 +8141,7 @@ func _craft_campfire() -> void:
 	inventory.consume_item_name("Tronco", 2)
 	inventory.consume_item_name("Palo", 1)
 	item_dropped.emit("campfire", "campfire", 0.0, 1, 0.0, pos, Color(0, 0, 0, 0), false, 0.0)
-	notice.emit("Has crafteado una fogata. Enciendela con cerillas.")
+	notice.emit(GameLang.t("Has crafteado una fogata. Enciendela con cerillas.", "You crafted a campfire. Light it with matches."))
 
 func _craft_shelter() -> void:
 	get_parent().begin_shelter_placement(self, {}, false)
@@ -8166,18 +8167,18 @@ func craft_recipe(recipe: Dictionary, from_ground: bool = false) -> void:
 		if main == null or not main.has_method("craft_ground_recipe"):
 			return
 		if not CraftingSystemScript.can_craft_with_ground(recipe, get_ground_crafting_tools(), main.get_nearby_ground_items(global_position)):
-			notice.emit("No tienes los materiales cercanos necesarios.")
+			notice.emit(GameLang.t("No tienes los materiales cercanos necesarios.", "You do not have the needed materials nearby."))
 			return
 	elif not CraftingSystemScript.can_craft_with(recipe, inventory.items):
-		notice.emit("No tienes los materiales necesarios.")
+		notice.emit(GameLang.t("No tienes los materiales necesarios.", "You do not have the needed materials."))
 		return
 	var opening_can := str(out["name"]).contains("abierta")
 	var duration := 1.5 if opening_can else 2.0
 	play_action_animation("plant" if opening_can else "forage", duration)
-	notice.emit("Abriendo lata con cuchillo..." if opening_can else "Crafteando...")
+	notice.emit(GameLang.t("Abriendo lata con cuchillo...", "Opening can with knife...") if opening_can else GameLang.t("Crafteando...", "Crafting..."))
 	var craft_hud = main.get("hud") if main != null else null
 	if craft_hud != null and craft_hud.has_method("show_countdown"):
-		craft_hud.show_countdown("Abriendo lata" if opening_can else "Crafteando", duration)
+		craft_hud.show_countdown(GameLang.t("Abriendo lata", "Opening can") if opening_can else GameLang.t("Crafteando", "Crafting"), duration)
 	# Commit only after the interruptible action, using the current ingredients
 	# and capacity. Cancelling must not produce an item or wear out the tool.
 	if not await _await_local_action(duration):
@@ -8203,7 +8204,7 @@ func _post_craft_success(_recipe: Dictionary, out: Dictionary) -> void:
 	if (str(out.get("type", "")) == "weapon_bow" or str(out.get("name", "")) in ["Arco de madera", "Arco reforzado"]) and _find_free_back_slot() >= 0:
 		_store_inventory_item_type_on_back("weapon_bow", "el arco")
 	inventory.changed.emit()
-	notice.emit("Has crafteado: %s." % out["name"])
+	notice.emit(GameLang.t("Has crafteado: %s.", "You crafted: %s.") % out["name"])
 
 func _toggle_sit(silent := false) -> void:
 	var has_rifle := _has_rifle_equipped()
@@ -8218,7 +8219,7 @@ func _toggle_sit(silent := false) -> void:
 		elif not third_person_sit_animation.is_empty():
 			third_person_animation_player.play(third_person_sit_animation, 0.1)
 		if not silent:
-			notice.emit("Te levantas.")
+			notice.emit(GameLang.t("Te levantas.", "You get up."))
 	elif is_sitting:
 		if has_rifle and not _rifle_prone_animation.is_empty():
 			is_prone = true
@@ -8226,12 +8227,12 @@ func _toggle_sit(silent := false) -> void:
 			_sit_cooldown = 0.3
 			third_person_animation_player.play(_rifle_prone_animation, 0.1)
 			if not silent:
-				notice.emit("Te estiras. Pulsa S para levantarte.")
+				notice.emit(GameLang.t("Te estiras. Pulsa S para levantarte.", "You stretch. Press S to get up."))
 		else:
 			is_sitting = false
 			_sit_cooldown = 0.3
 			if not silent:
-				notice.emit("Te levantas.")
+				notice.emit(GameLang.t("Te levantas.", "You get up."))
 	else:
 		is_sitting = true
 		_sit_cooldown = 0.3
@@ -8240,19 +8241,19 @@ func _toggle_sit(silent := false) -> void:
 		elif not third_person_sit_animation.is_empty():
 			third_person_animation_player.play(third_person_sit_animation, 0.1)
 		if not silent:
-			notice.emit("Te sientas. Pulsa S para tumbarte.")
+			notice.emit(GameLang.t("Te sientas. Pulsa S para tumbarte.", "You sit down. Press S to lie down."))
 
 func _eat_held_item() -> void:
 	if _consumption_pending or is_dead:
 		return
 	var item = get_held_item()
 	if item == null or item.item_type != "food":
-		notice.emit("No tienes comida en la mano.")
+		notice.emit(GameLang.t("No tienes comida en la mano.", "You have no food in your hand."))
 		return
 	# Canned food must be opened with knife/axe before eating
 	if item.item_name.begins_with("Lata de ") and not item.item_name.ends_with(" abierta") and item.durability > 0.0:
 		if not _inventory_has_blade():
-			notice.emit("Necesitas un cuchillo o hacha para abrir la lata.")
+			notice.emit(GameLang.t("Necesitas un cuchillo o hacha para abrir la lata.", "You need a knife or axe to open the can."))
 			return
 		if item.quantity > 1:
 			# Split one can from the stack, open only that one
@@ -8265,7 +8266,7 @@ func _eat_held_item() -> void:
 				# No space — revert and put it back
 				item.quantity += 1
 				inventory.changed.emit()
-				notice.emit("No tienes espacio para la lata abierta.")
+				notice.emit(GameLang.t("No tienes espacio para la lata abierta.", "You have no room for the opened can."))
 				return
 			# Find the opened can and hold it
 			for i in range(inventory.items.size()):
@@ -8278,7 +8279,7 @@ func _eat_held_item() -> void:
 			item.max_durability = 100.0
 			item.item_name = item.item_name + " abierta"
 			inventory.changed.emit()
-		notice.emit("Abres la lata con el cuchillo. Ahora puedes comer.")
+		notice.emit(GameLang.t("Abres la lata con el cuchillo. Ahora puedes comer.", "You open the can with the knife. You can eat now."))
 		return
 	_start_consumption(item, "eat", 2.0)
 
@@ -8405,7 +8406,7 @@ func _start_consumption(item, animation: String, duration: float) -> void:
 	_consumption_is_drink = animation == "drink"
 	play_action_animation(animation, duration)
 	_play_consumption_audio(animation == "drink", duration, start_serial)
-	notice.emit("Bebiendo..." if animation == "drink" else "Comiendo...")
+	notice.emit(GameLang.t("Bebiendo...", "Drinking...") if animation == "drink" else GameLang.t("Comiendo...", "Eating..."))
 	var timer := Timer.new()
 	timer.one_shot = true
 	timer.wait_time = maxf(duration, 0.01)
@@ -8440,10 +8441,10 @@ func _drink_held_item() -> void:
 		return
 	var item = get_held_item()
 	if item == null or item.item_type != "water":
-		notice.emit("No tienes agua en la mano.")
+		notice.emit(GameLang.t("No tienes agua en la mano.", "You have no water in your hand."))
 		return
 	if item.is_broken():
-		notice.emit("La botella esta vacia.")
+		notice.emit(GameLang.t("La botella esta vacia.", "The bottle is empty."))
 		return
 	if third_person_hand_item_root != null:
 		for child in third_person_hand_item_root.get_children():
@@ -8461,7 +8462,7 @@ func _drop_held_item() -> void:
 		# the back visual behind or create a second copy on the ground.
 		if _drop_stored_back_item():
 			return
-		notice.emit("No tienes nada que soltar.")
+		notice.emit(GameLang.t("No tienes nada que soltar.", "You have nothing to drop."))
 		return
 	if _held_item_external:
 		var item_name := str(item.item_name)
@@ -8477,7 +8478,7 @@ func _drop_held_item() -> void:
 		_held_item_external = false
 		held_index = -1
 		_sync_held_item()
-		notice.emit("Sueltas %s." % item_name)
+		notice.emit(GameLang.t("Sueltas %s.", "You drop %s.") % item_name)
 		return
 	drop_inventory_item(inventory.items.find(item))
 
@@ -8485,7 +8486,7 @@ func _store_held_item() -> void:
 	_held_selection_revision += 1
 	var item = get_held_item()
 	if item == null:
-		notice.emit("No tienes nada en la mano.")
+		notice.emit(GameLang.t("No tienes nada en la mano.", "You have nothing in your hand."))
 		return
 	# Rifle, cana y palo afilado son equipo de espalda. Nunca se guardan como
 	# un objeto normal del inventario al pulsar H o el boton equivalente.
@@ -8497,7 +8498,7 @@ func _store_held_item() -> void:
 	# inventory-held items are already present and only need their visual cleared.
 	if _held_item_external:
 		if inventory == null or not inventory.add_item(item):
-			notice.emit("No hay espacio para guardar %s." % item.item_name)
+			notice.emit(GameLang.t("No hay espacio para guardar %s.", "No room to store %s.") % item.item_name)
 			return
 	_held_item_reference = null
 	_held_item_external = false
@@ -8521,7 +8522,7 @@ func _store_held_item() -> void:
 				child.free()
 		if (inventory != null or is_puppet) and not equip_has_bp and eq_bp_set:
 			_build_third_person_backpack()
-	notice.emit("Guardas %s en el inventario." % item.item_name)
+	notice.emit(GameLang.t("Guardas %s en el inventario.", "You store %s in the inventory.") % item.item_name)
 	_rifle_in_hands = false
 	_sync_third_person_equipment(null)
 	_update_crosshair(false)
@@ -8593,7 +8594,7 @@ func drop_inventory_item(index: int) -> void:
 		_held_item_external = false
 		held_index = -1
 	_sync_held_item()
-	notice.emit("Sueltas %s." % item_name)
+	notice.emit(GameLang.t("Sueltas %s.", "You drop %s.") % item_name)
 
 func _throw_animation_name() -> String:
 	return _motion("throw_object", third_person_attack_animation)
@@ -8623,10 +8624,10 @@ func _start_throw_animation() -> void:
 func _throw_held_item(charge: float) -> void:
 	var item = get_held_item()
 	if item == null:
-		notice.emit("No tienes nada en la mano para tirar.")
+		notice.emit(GameLang.t("No tienes nada en la mano para tirar.", "You have nothing in your hand to throw."))
 		return
 	if str(item.item_type) == "weapon_rifle":
-		notice.emit("No puedes tirar el rifle.")
+		notice.emit(GameLang.t("No puedes tirar el rifle.", "You cannot throw the rifle."))
 		return
 	if _consumption_pending or get_tree().current_scene == null:
 		return
@@ -8634,7 +8635,7 @@ func _throw_held_item(charge: float) -> void:
 	var thrown_visual := Node3D.new()
 	if not _try_spawn_item_visual(thrown_visual, item, str(item.item_name)):
 		thrown_visual.free()
-		notice.emit("No se ha podido preparar el modelo del objeto.")
+		notice.emit(GameLang.t("No se ha podido preparar el modelo del objeto.", "The item model could not be prepared."))
 		return
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
@@ -8694,7 +8695,7 @@ func _throw_held_item(charge: float) -> void:
 	# Fuerza de lanzamiento: la carga se escala, el peso la reduce
 	var weight_factor := 1.0 / (1.0 + item_weight * 0.5)
 	var throw_force: float = lerp(THROW_MIN_FORCE, THROW_MAX_FORCE, charge) * weight_factor
-	notice.emit("Tiras %s." % item_name)
+	notice.emit(GameLang.t("Tiras %s.", "You throw %s.") % item_name)
 	if third_person_animation_player != null and third_person_action_animation == _motion("throw_object"):
 		# Ordinary tossed cargo releases immediately on G-up. Show its
 		# follow-through now; aimed weapons retain their delayed release.
@@ -8796,7 +8797,7 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 		_spawn_water_splash(land_pos)
 		_spawn_water_ripples(land_pos)
 		_play_water_splash_sound(land_pos)
-		notice.emit("Cae al agua con un chapoteo.")
+		notice.emit(GameLang.t("Cae al agua con un chapoteo.", "It falls into the water with a splash."))
 		# Hundir el objeto visualmente
 		_sink_thrown_item(body, land_pos)
 		# El item se pierde en el agua (no se puede recuperar)
@@ -9507,6 +9508,9 @@ func _find_free_back_slot() -> int:
 func _back_shoulder_label(slot: int) -> String:
 	return "izquierdo" if slot == BACK_SLOT_LEFT else "derecho"
 
+func _back_shoulder_label_display(slot: int) -> String:
+	return GameLang.t("izquierdo", "left") if slot == BACK_SLOT_LEFT else GameLang.t("derecho", "right")
+
 func _is_back_only_item(item) -> bool:
 	if item == null:
 		return false
@@ -9577,7 +9581,7 @@ func _store_inventory_item_type_on_back(item_type: String, label: String) -> boo
 		inventory.items.remove_at(item_index)
 	_build_stored_back_visual(slot)
 	inventory.changed.emit()
-	notice.emit("Guardas %s en el hombro %s." % [label, _back_shoulder_label(slot)])
+	notice.emit(GameLang.t("Guardas %s en el hombro %s.", "You store %s on your %s shoulder.") % [label, _back_shoulder_label_display(slot)])
 	return true
 
 func can_store_item_on_back(item) -> bool:
@@ -9652,22 +9656,22 @@ func use_back_item(slot: int = -1) -> bool:
 	_held_item_reference = item
 	_held_item_external = true
 	_sync_held_item()
-	notice.emit("Usas %s desde el hombro %s." % [item.item_name, _back_shoulder_label(slot)])
+	notice.emit(GameLang.t("Usas %s desde el hombro %s.", "You use %s from your %s shoulder.") % [item.item_name, _back_shoulder_label_display(slot)])
 	return true
 
 func store_held_on_back(preferred_slot: int = -1) -> bool:
 	if not can_store_held_on_back():
 		if _back_slot_count() >= 2:
-			notice.emit("No hay un hombro libre para guardar ese objeto.")
+			notice.emit(GameLang.t("No hay un hombro libre para guardar ese objeto.", "No free shoulder to store that item."))
 		else:
-			notice.emit("Ese objeto necesita una sujecion valida para la espalda.")
+			notice.emit(GameLang.t("Ese objeto necesita una sujecion valida para la espalda.", "That item needs a valid back strap."))
 		return false
 	var item = get_held_item()
 	if item == null:
 		return false
 	var slot := preferred_slot if (preferred_slot >= 0 and preferred_slot < _stored_back_items.size() and not _is_back_slot_occupied(preferred_slot)) else _find_free_back_slot()
 	if slot < 0:
-		notice.emit("No hay un hombro libre para guardar ese objeto.")
+		notice.emit(GameLang.t("No hay un hombro libre para guardar ese objeto.", "No free shoulder to store that item."))
 		return false
 	_stored_back_items[slot] = _back_data_from_item(item)
 	# A back-mounted item is equipment, not an inventory stack. Remove the
@@ -9688,7 +9692,7 @@ func store_held_on_back(preferred_slot: int = -1) -> bool:
 	# Refresh all equipment flags after removing the held resource. This also
 	# prevents the fishing-rod state from rebuilding another hand prop.
 	_sync_held_item()
-	notice.emit("Guardas %s en el hombro %s." % [item.item_name, _back_shoulder_label(slot)])
+	notice.emit(GameLang.t("Guardas %s en el hombro %s.", "You store %s on your %s shoulder.") % [item.item_name, _back_shoulder_label_display(slot)])
 	return true
 
 func _drop_stored_back_item(slot: int = -1) -> bool:
@@ -9726,7 +9730,7 @@ func _drop_stored_back_item(slot: int = -1) -> bool:
 	var item_spoilage := float(data.get("spoilage", 0.0))
 	item_dropped.emit(item_name, item_type, item_weight, 1, item_use_value, drop_pos, drop_color, is_broken, item_spoilage)
 	_sync_held_item()
-	notice.emit("Sueltas %s del hombro %s." % [item_name, _back_shoulder_label(slot)])
+	notice.emit(GameLang.t("Sueltas %s del hombro %s.", "You drop %s from your %s shoulder.") % [item_name, _back_shoulder_label_display(slot)])
 	return true
 
 func _stored_rod_upright_rotation(visual: Node3D) -> Quaternion:
@@ -12964,7 +12968,7 @@ func prepare_to_row() -> bool:
 	if get_held_item() != null:
 		_store_held_item()
 		if get_held_item() != null:
-			notice.emit("Necesitas las manos libres para sentarte a remar.")
+			notice.emit(GameLang.t("Necesitas las manos libres para sentarte a remar.", "You need your hands free to sit and row."))
 			return false
 	return true
 
@@ -13156,11 +13160,11 @@ func _interact() -> void:
 			if bool(fishing_state.get("facing", false)):
 				_start_fishing_near_water()
 			else:
-				notice.emit("Mira hacia el agua para poder pescar.")
+				notice.emit(GameLang.t("Mira hacia el agua para poder pescar.", "Look towards the water to fish."))
 			return
 	var target = _get_interaction_target()
 	if target == null:
-		notice.emit("No hay nada al alcance.")
+		notice.emit(GameLang.t("No hay nada al alcance.", "Nothing within reach."))
 		return
 	if camera != null:
 		var tw := create_tween()
@@ -13170,7 +13174,7 @@ func _interact() -> void:
 
 func _start_fishing_near_water() -> void:
 	if not _has_fishing_rod_in_hand():
-		notice.emit("Necesitas una caña de pescar en la mano.")
+		notice.emit(GameLang.t("Necesitas una caña de pescar en la mano.", "You need a fishing rod in your hand."))
 		return
 	if _is_fishing:
 		return
@@ -13179,18 +13183,18 @@ func _start_fishing_near_water() -> void:
 	var fishing_state := _get_fishing_water_state()
 	if not bool(fishing_state.get("near", false)):
 		_can_fish_near_water = false
-		notice.emit("Acércate a la orilla de un lago o río para pescar.")
+		notice.emit(GameLang.t("Acércate a la orilla de un lago o río para pescar.", "Get close to the shore of a lake or river to fish."))
 		return
 	if not bool(fishing_state.get("facing", false)):
 		_can_fish_near_water = false
-		notice.emit("Mira hacia el agua para poder pescar.")
+		notice.emit(GameLang.t("Mira hacia el agua para poder pescar.", "Look towards the water to fish."))
 		return
 	var held = get_held_item()
 	if held == null or str(held.item_type) != "tool_fishing":
-		notice.emit("Necesitas una caña de pescar en la mano.")
+		notice.emit(GameLang.t("Necesitas una caña de pescar en la mano.", "You need a fishing rod in your hand."))
 		return
 	if held.has_method("is_broken") and held.is_broken():
-		notice.emit("Tu caña de pescar esta rota y no se puede usar.")
+		notice.emit(GameLang.t("Tu caña de pescar esta rota y no se puede usar.", "Your fishing rod is broken and cannot be used."))
 		return
 	var main := get_tree().current_scene
 	if main == null:
@@ -13206,9 +13210,9 @@ func _start_fishing_near_water() -> void:
 	elif not _rod_cast_animation.is_empty():
 		fish_start_duration = 1.6
 		play_action_animation("fish", fish_start_duration)
-	notice.emit("Lanzas el hilo...")
+	notice.emit(GameLang.t("Lanzas el hilo...", "You cast the line..."))
 	if main.get("hud") != null and main.hud.has_method("show_countdown"):
-		main.hud.show_countdown("Lanzando", fish_start_duration)
+		main.hud.show_countdown(GameLang.t("Lanzando", "Casting"), fish_start_duration)
 	await get_tree().create_timer(fish_start_duration).timeout
 	if session != _fishing_session:
 		return
@@ -13226,7 +13230,7 @@ func _start_fishing_near_water() -> void:
 		third_person_animation_player.speed_scale = 1.0
 		_activate_rod_visual_overlay(THIRD_PERSON_EXTERNAL_ROD_IDLE_ANIMATION)
 	if main.get("hud") != null and main.hud.has_method("show_countdown"):
-		main.hud.show_countdown("Pescando", FISHING_IDLE_DURATION)
+		main.hud.show_countdown(GameLang.t("Pescando", "Fishing"), FISHING_IDLE_DURATION)
 	await get_tree().create_timer(FISHING_IDLE_DURATION).timeout
 	if session != _fishing_session:
 		return
@@ -13243,7 +13247,7 @@ func _start_fishing_near_water() -> void:
 		var end_duration := end_animation.length if end_animation != null else 4.04
 		play_action_animation("fish_end", end_duration)
 		if main.get("hud") != null and main.hud.has_method("show_countdown"):
-			main.hud.show_countdown("Recogiendo", end_duration)
+			main.hud.show_countdown(GameLang.t("Recogiendo", "Reeling in"), end_duration)
 		await get_tree().create_timer(end_duration).timeout
 	if session != _fishing_session:
 		return
@@ -13259,19 +13263,19 @@ func _start_fishing_near_water() -> void:
 			# En la barca el pez va directo al inventario; sin hueco cae en cubierta.
 			stored = inventory.add_item(ItemScript.create("Pez crudo", "food", 0.55, 1, 24.0))
 		if stored:
-			notice.emit("Pescas un pez.")
+			notice.emit(GameLang.t("Pescas un pez.", "You catch a fish."))
 		else:
 			# Drop the fish on the ground instead of adding to inventory
 			var drop_pos := global_position + (-global_basis.z * (0.6 if on_boat else 0.8))
 			drop_pos.y = global_position.y + 0.05 if on_boat else 0.1
 			item_dropped.emit("Pez crudo", "food", 0.55, 1, 24.0, drop_pos, Color(0, 0, 0, 0), false, 0.0)
-			notice.emit("Pescas un pez. Lo dejas en la barca." if on_boat else "Pescas un pez. Lo has dejado en el suelo.")
+			notice.emit(GameLang.t("Pescas un pez. Lo dejas en la barca.", "You catch a fish. You leave it in the boat.") if on_boat else GameLang.t("Pescas un pez. Lo has dejado en el suelo.", "You catch a fish. You left it on the ground."))
 	else:
-		notice.emit("No pica nada.")
+		notice.emit(GameLang.t("No pica nada.", "Nothing is biting."))
 	if held != null and held.has_method("reduce_durability"):
 		held.reduce_durability(3.0)
 		if held.is_broken():
-			notice.emit("Tu caña de pescar se ha roto!")
+			notice.emit(GameLang.t("Tu caña de pescar se ha roto!", "Your fishing rod has broken!"))
 	_is_fishing = false
 	_is_fishing_idle = false
 	_deactivate_rod_visual_overlay()
@@ -13374,10 +13378,10 @@ func _update_interaction_prompt() -> void:
 		_is_near_fishing_shore = bool(fishing_state.get("near", false))
 		_can_fish_near_water = _is_near_fishing_shore and bool(fishing_state.get("facing", false))
 		if _can_fish_near_water:
-			prompt_changed.emit("Pescar - [F]")
+			prompt_changed.emit(GameLang.t("Pescar - [F]", "Fish - [F]"))
 			return
 		if _is_near_fishing_shore:
-			prompt_changed.emit("Mira hacia el agua para pescar")
+			prompt_changed.emit(GameLang.t("Mira hacia el agua para pescar", "Look towards the water to fish"))
 			return
 	_can_fish_near_water = false
 	_is_near_fishing_shore = false
@@ -13387,8 +13391,8 @@ func _update_interaction_prompt() -> void:
 	if feed_peer != null:
 		var held_f = get_held_item()
 		var peer_label := _get_remote_player_display_name(feed_peer)
-		var action_verb := "Dar de beber" if str(held_f.item_type) == "water" else "Dar de comer"
-		prompt_changed.emit("%s (%s) a %s - [F]" % [action_verb, str(held_f.item_name), peer_label])
+		var action_verb := GameLang.t("Dar de beber", "Give a drink") if str(held_f.item_type) == "water" else GameLang.t("Dar de comer", "Give food")
+		prompt_changed.emit(GameLang.t("%s (%s) a %s - [F]", "%s (%s) to %s - [F]") % [action_verb, str(held_f.item_name), peer_label])
 		return
 	# Primero: acciones del mundo (WorldAction) apuntadas con la mirada
 	var target = _get_interaction_target()
@@ -13398,7 +13402,7 @@ func _update_interaction_prompt() -> void:
 		elif target.has_method("get_interaction_text"):
 			prompt_changed.emit(target.call("get_interaction_text", self))
 		else:
-			prompt_changed.emit("Pulsa F para interactuar")
+			prompt_changed.emit(GameLang.t("Pulsa F para interactuar", "Press F to interact"))
 		return
 	prompt_changed.emit("")
 
@@ -13506,8 +13510,8 @@ func _give_food_or_drink_to_player(target_puppet: Node3D) -> void:
 		return
 	play_action_animation("give", 1.4)
 	_sync_held_item()
-	var verb := "Le das de beber" if itype == "water" else "Le das de comer"
-	notice.emit("%s (%s) a %s." % [verb, iname, peer_label])
+	var verb := GameLang.t("Le das de beber", "You give a drink") if itype == "water" else GameLang.t("Le das de comer", "You give food")
+	notice.emit(GameLang.t("%s (%s) a %s.", "%s (%s) to %s.") % [verb, iname, peer_label])
 	var main := get_tree().current_scene if get_tree() != null else null
 	if main != null:
 		var net_node = main.get("net")
@@ -13787,28 +13791,27 @@ func _toggle_flashlight() -> void:
 		_ensure_flashlight_node()
 		flashlight.visible = not flashlight.visible
 		_sync_headlamp_light_pose()
-		var lang := preload("res://scripts/GameLang.gd")
-		notice.emit(lang.t("Linterna frontal encendida.", "Tactical headlamp on.") if flashlight.visible else lang.t("Linterna frontal apagada.", "Tactical headlamp off."))
+		notice.emit(GameLang.t("Linterna frontal encendida.", "Tactical headlamp on.") if flashlight.visible else GameLang.t("Linterna frontal apagada.", "Tactical headlamp off."))
 		return
 	var held = get_held_item()
 	if held != null and str(held.item_type) == "tool_torch":
 		if held.is_broken():
-			notice.emit("La antorcha está gastada.")
+			notice.emit(GameLang.t("La antorcha está gastada.", "The torch is spent."))
 			return
 		if torch_light.visible:
 			torch_light.visible = false
 			held.set_meta("torch_lit", false)
-			notice.emit("Antorcha apagada.")
+			notice.emit(GameLang.t("Antorcha apagada.", "Torch extinguished."))
 			return
 		if not inventory.has_item_name("Cerillas"):
 			if not inventory.has_item_name("Palo", 2):
-				notice.emit("Necesitas cerillas o 2 palos para encender la antorcha.")
+				notice.emit(GameLang.t("Necesitas cerillas o 2 palos para encender la antorcha.", "You need matches or 2 sticks to light the torch."))
 				return
 			play_action_animation("forage", 8.0)
-			notice.emit("Frotando palos para encender antorcha... (8s)")
+			notice.emit(GameLang.t("Frotando palos para encender antorcha... (8s)", "Rubbing sticks to light torch... (8s)"))
 			var _hud = get_parent().get("hud") if get_parent() != null else null
 			if _hud != null and _hud.has_method("show_countdown"):
-				_hud.show_countdown("Encendiendo antorcha con palos", 8.0)
+				_hud.show_countdown(GameLang.t("Encendiendo antorcha con palos", "Lighting torch with sticks"), 8.0)
 			if not await _await_local_action(8.0):
 				return
 			if not inventory.has_item_name("Palo", 2) or get_held_item() != held:
@@ -13818,35 +13821,35 @@ func _toggle_flashlight() -> void:
 			torch_light.visible = true
 			held = _split_torch_for_lighting(held)
 			held.set_meta("torch_lit", true)
-			notice.emit("Antorcha encendida frotando palos.")
+			notice.emit(GameLang.t("Antorcha encendida frotando palos.", "Torch lit by rubbing sticks."))
 			return
 		inventory.consume_match_charge()
 		inventory.changed.emit()
 		torch_light.visible = true
 		held = _split_torch_for_lighting(held)
 		held.set_meta("torch_lit", true)
-		notice.emit("Antorcha encendida con cerillas.")
+		notice.emit(GameLang.t("Antorcha encendida con cerillas.", "Torch lit with matches."))
 		return
 	if not inventory.has_item_type("tool"):
-		notice.emit(preload("res://scripts/GameLang.gd").t("No llevas una linterna frontal equipada.", "You have no headlamp equipped."))
+		notice.emit(GameLang.t("No llevas una linterna frontal equipada.", "You have no headlamp equipped."))
 		return
 	if flashlight.visible:
 		flashlight.visible = false
 		_sync_headlamp_light_pose()
 		_sync_held_item()
-		notice.emit("Linterna apagada.")
+		notice.emit(GameLang.t("Linterna apagada.", "Flashlight off."))
 		return
 	if flashlight_charge <= 0.0:
 		if inventory.consume_one_type("battery"):
 			flashlight_charge = 90.0
-			notice.emit("Pilas colocadas.")
+			notice.emit(GameLang.t("Pilas colocadas.", "Batteries installed."))
 		else:
-			notice.emit("No quedan pilas.")
+			notice.emit(GameLang.t("No quedan pilas.", "No batteries left."))
 			return
 	flashlight.visible = true
 	_sync_headlamp_light_pose()
 	_sync_held_item()
-	notice.emit("Linterna encendida.")
+	notice.emit(GameLang.t("Linterna encendida.", "Flashlight on."))
 
 func _update_flashlight(delta: float) -> void:
 	if flashlight == null:
@@ -13862,7 +13865,7 @@ func _update_flashlight(delta: float) -> void:
 		if flashlight_charge <= 0.0:
 			flashlight.visible = false
 			_sync_held_item()
-			notice.emit("La linterna se queda sin pilas.")
+			notice.emit(GameLang.t("La linterna se queda sin pilas.", "The flashlight runs out of batteries."))
 
 var _torch_arm_active := false
 var _torch_arm_bone_idx := -1
@@ -14814,7 +14817,7 @@ func _update_torch(delta: float) -> void:
 	if held.is_broken():
 		if torch_light.visible:
 			torch_light.visible = false
-			notice.emit("La antorcha se ha apagado.")
+			notice.emit(GameLang.t("La antorcha se ha apagado.", "The torch has gone out."))
 		held.set_meta("torch_lit", false)
 		# Transform broken torch into a stick
 		held.item_name = "Palo"
@@ -14840,7 +14843,7 @@ func _update_torch(delta: float) -> void:
 			stats.changed.emit()
 		if held.is_broken():
 			torch_light.visible = false
-			notice.emit("La antorcha se ha apagado.")
+			notice.emit(GameLang.t("La antorcha se ha apagado.", "The torch has gone out."))
 			held.item_name = "Palo"
 			held.item_type = "resource"
 			_sync_held_item()
@@ -14889,7 +14892,7 @@ func _land_after_fall() -> void:
 	_pain_sound_timer = 1.5
 	apply_damage(damage)
 	if not is_dead:
-		notice.emit("Te has hecho dano al caer.")
+		notice.emit(GameLang.t("Te has hecho dano al caer.", "You hurt yourself in the fall."))
 		_play_fall_damage_sound()
 
 func apply_damage(amount: float, cause: String = "") -> void:
@@ -14899,7 +14902,7 @@ func apply_damage(amount: float, cause: String = "") -> void:
 	if CombatProf.enabled: CombatProf.event("damage.player")
 	if is_sleeping:
 		stop_sleep()
-		notice.emit("Te han despertado!")
+		notice.emit(GameLang.t("Te han despertado!", "You have been woken up!"))
 	# Attacks wear equipped clothing. Notify condition separately so a bite
 	# cannot rebuild the held weapon, rifle sling, IK and backpack mid-combat.
 	if amount >= 10.0:
@@ -14916,7 +14919,7 @@ func apply_damage(amount: float, cause: String = "") -> void:
 					item.reduce_durability(3.0)
 					if not was_broken and item.is_broken():
 						any_broken = true
-						notice.emit("%s se ha roto por el ataque!" % item.item_name)
+						notice.emit(GameLang.t("%s se ha roto por el ataque!", "%s broke from the attack!") % item.item_name)
 		if any_broken:
 			# Only condition changed: rebuilding rifle/sling/IK here caused
 			# a hitch on the bite that broke a garment. Contents are unchanged.
@@ -14970,10 +14973,10 @@ func apply_damage(amount: float, cause: String = "") -> void:
 	var wound := SurvivalStats.wound_severity(cause)
 	if stats.has_method("apply_bleeding") and wound > 0.0:
 		stats.apply_bleeding(wound)
-		notice.emit("¡Estás sangrando! Usa una venda antes de desangrarte.")
+		notice.emit(GameLang.t("¡Estás sangrando! Usa una venda antes de desangrarte.", "You are bleeding! Use a bandage before you bleed out."))
 	_play_damage_audio(cause)
 	stats.changed.emit()
-	notice.emit("Has recibido dano.")
+	notice.emit(GameLang.t("Has recibido dano.", "You have taken damage."))
 	_spawn_blood_splatter()
 	if CombatProf.enabled: CombatProf.mark("pc.apply_damage", _cpt)
 
@@ -14981,7 +14984,7 @@ func _melee_attack() -> void:
 	if is_dead or _attack_cooldown > 0.0:
 		return
 	if stats.energy < 5.0:
-		notice.emit("Estas demasiado cansado para atacar.")
+		notice.emit(GameLang.t("Estas demasiado cansado para atacar.", "You are too tired to attack."))
 		return
 	# Determine damage and energy cost based on held item
 	var held = get_held_item()
@@ -15047,10 +15050,10 @@ func _melee_attack() -> void:
 					energy_cost = 6.0
 			_:
 				# Resources and other items cannot be used to attack
-				notice.emit("No puedes atacar con %s." % str(held.item_name))
+				notice.emit(GameLang.t("No puedes atacar con %s.", "You cannot attack with %s.") % str(held.item_name))
 				return
 	if held != null and held.has_method("is_broken") and held.is_broken():
-		notice.emit("%s esta roto y no se puede usar." % str(held.item_name))
+		notice.emit(GameLang.t("%s esta roto y no se puede usar.", "%s is broken and cannot be used.") % str(held.item_name))
 		return
 	stats.energy = max(0.0, stats.energy - energy_cost)
 	stats.changed.emit()
@@ -15203,7 +15206,7 @@ func _resolve_melee_strike(base_damage: float, is_knife: bool, attack_range: flo
 		if held != null and held.has_method("reduce_durability"):
 			held.reduce_durability(5.0)
 			if held.is_broken():
-				notice.emit("%s se ha roto!" % str(held.item_name))
+				notice.emit(GameLang.t("%s se ha roto!", "%s has broken!") % str(held.item_name))
 
 func _has_rifle_equipped() -> bool:
 	if not _rifle_in_hands:
@@ -15377,11 +15380,11 @@ func _toggle_aim() -> void:
 				third_person_animation_player.play(_bow_aim_idle_animation, 0.15)
 				third_person_animation_player.speed_scale = 1.0
 			var ac := _count_inventory_arrows()
-			notice.emit("Apuntando con arco (%d flechas). Clic izq: disparar." % ac if ac > 0 else "No tienes flechas en el inventario.")
+			notice.emit(GameLang.t("Apuntando con arco (%d flechas). Clic izq: disparar.", "Aiming with bow (%d arrows). Left click: shoot.") % ac if ac > 0 else GameLang.t("No tienes flechas en el inventario.", "No arrows in your inventory."))
 		elif _has_throwable_weapon_equipped():
 			var h_it = get_held_item()
 			var h_nm := str(h_it.item_name) if h_it != null else "arma"
-			notice.emit("Apuntando con %s. Clic izq: lanzar." % h_nm)
+			notice.emit(GameLang.t("Apuntando con %s. Clic izq: lanzar.", "Aiming with %s. Left click: throw.") % h_nm)
 			_throw_aim_hold = true
 			_throw_aim_frozen = false
 			if h_nm in ["Lanza", "Lanza de hueso", "Palo afilado"] and not _bow_aim_idle_animation.is_empty():
@@ -15472,7 +15475,7 @@ func _reload_rifle() -> void:
 	var mag_size := _rifle_mag_size()
 	var needed := mag_size - _loaded_rounds()
 	if needed <= 0:
-		notice.emit("Cargador lleno (%d/%d). Reserva: %d cargadores (%d balas)." % [_loaded_rounds(), mag_size, get_vest_magazines_count(), _reserve_rounds()])
+		notice.emit(GameLang.t("Cargador lleno (%d/%d). Reserva: %d cargadores (%d balas).", "Magazine full (%d/%d). Reserve: %d magazines (%d rounds).") % [_loaded_rounds(), mag_size, get_vest_magazines_count(), _reserve_rounds()])
 		return
 	# La recarga vuelca los cargadores fisicos del inventario cuando la
 	# reserva no cubre el cargador — igual que la recarga de los bots.
@@ -15493,12 +15496,12 @@ func _reload_rifle() -> void:
 		if main_early != null and main_early.has_method("_sync_local_player_inventory"):
 			main_early.call_deferred("_sync_local_player_inventory")
 	if _reserve_rounds() <= 0:
-		notice.emit("Sin cargadores ni munición de reserva.")
+		notice.emit(GameLang.t("Sin cargadores ni munición de reserva.", "No magazines or reserve ammo."))
 		return
 	_is_reloading = true
 	_rifle_burst_revision += 1
 	var selection_revision := _held_selection_revision
-	notice.emit("Recargando fusil...")
+	notice.emit(GameLang.t("Recargando fusil...", "Reloading rifle..."))
 	_play_reload_sound()
 	# Posture affects presentation only; ammo still transfers after the same
 	# authoritative 2.2-second action, with the existing cancellation rules.
@@ -15523,7 +15526,7 @@ func _reload_rifle() -> void:
 	_set_loaded_rounds(_loaded_rounds() + to_load)
 	_is_reloading = false
 	var mags_left := get_vest_magazines_count()
-	notice.emit("Fusil recargado: %d/%d en cargador · %d cargadores en reserva (%d balas)." % [_loaded_rounds(), mag_size, mags_left, _reserve_rounds()])
+	notice.emit(GameLang.t("Fusil recargado: %d/%d en cargador · %d cargadores en reserva (%d balas).", "Rifle reloaded: %d/%d in magazine · %d magazines in reserve (%d rounds).") % [_loaded_rounds(), mag_size, mags_left, _reserve_rounds()])
 	var main := get_tree().current_scene
 	if main != null and main.get("hud") != null:
 		if main.hud.has_method("_update_equipment_labels"):
@@ -15571,7 +15574,7 @@ func _reload_shotgun() -> void:
 		if main!=null and main.has_method("_sync_local_player_inventory"):
 			main.call_deferred("_sync_local_player_inventory")
 	_is_reloading=false
-	notice.emit("Escopeta: %d/%d cartuchos · %d en reserva."%[_shotgun_magazine,Shotgun.CAPACITY,_shotgun_reserve])
+	notice.emit(GameLang.t("Escopeta: %d/%d cartuchos · %d en reserva.", "Shotgun: %d/%d shells · %d in reserve.")%[_shotgun_magazine,Shotgun.CAPACITY,_shotgun_reserve])
 
 func rifle_ammo_state() -> Dictionary:
 	return {"initialized":_rifle_ammo_initialized,"magazine":_rifle_magazine,"reserve":_rifle_reserve_ammo,
@@ -15616,7 +15619,7 @@ func _load_ammo_item(item, index := -1) -> void:
 	if str(item.item_type)=="ammo_shell":
 		_shotgun_reserve+=ammo_item_rounds(str(item.item_name),float(item.use_value))
 		inventory.remove_index(idx,1)
-		notice.emit("Cartucho guardado. Reserva: %d."%_shotgun_reserve)
+		notice.emit(GameLang.t("Cartucho guardado. Reserva: %d.", "Shell stored. Reserve: %d.")%_shotgun_reserve)
 		var shell_world:=get_tree().current_scene
 		if shell_world!=null and shell_world.has_method("_sync_local_player_inventory"):
 			shell_world.call_deferred("_sync_local_player_inventory")
@@ -15631,7 +15634,7 @@ func _load_ammo_item(item, index := -1) -> void:
 		_m4_reserve_ammo += rounds
 	else:
 		_rifle_reserve_ammo += rounds
-	notice.emit("Munición guardada: +%d balas de reserva (%d en total). Mantén el fusil en las manos y pulsa [R] para recargar." % [rounds, _m4_reserve_ammo if is_556 else _rifle_reserve_ammo])
+	notice.emit(GameLang.t("Munición guardada: +%d balas de reserva (%d en total). Mantén el fusil en las manos y pulsa [R] para recargar.", "Ammo stored: +%d reserve rounds (%d total). Keep the rifle in your hands and press [R] to reload.") % [rounds, _m4_reserve_ammo if is_556 else _rifle_reserve_ammo])
 	var main := get_tree().current_scene
 	if main != null and main.get("hud") != null:
 		if main.hud.has_method("_update_equipment_labels"):
@@ -15733,15 +15736,15 @@ func _shoot_rifle() -> void:
 		return
 	if _loaded_rounds() <= 0:
 		if _reserve_rounds() > 0:
-			notice.emit("Cargador vacío. Recargando... (o pulsa [R])")
+			notice.emit(GameLang.t("Cargador vacío. Recargando... (o pulsa [R])", "Magazine empty. Reloading... (or press [R])"))
 			_reload_rifle()
 		else:
-			notice.emit("Sin munición. No quedan cargadores ni balas de reserva.")
+			notice.emit(GameLang.t("Sin munición. No quedan cargadores ni balas de reserva.", "No ammo. No magazines or reserve rounds left."))
 		return
 	var is_m4_shot := _held_is_m4()
 	var energy_cost := M4_ENERGY_COST if is_m4_shot else 3.0
 	if stats.energy < energy_cost:
-		notice.emit("Estas demasiado cansado para disparar.")
+		notice.emit(GameLang.t("Estas demasiado cansado para disparar.", "You are too tired to shoot."))
 		return
 	var burst_rounds := mini(M4_BURST_ROUNDS, _loaded_rounds()) if is_m4_shot else 1
 	# Consume only rounds that actually leave the barrel.
@@ -15982,7 +15985,7 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 				_apply_rifle_target_damage(target_node, damage*(1.5 if is_headshot else 1.0) if shotgun else pvp_dmg * exp(-0.0002 * hit_dist))
 				_spawn_blood_splatter(hit_pos, 1.8 if is_headshot else 1.3)
 				_hit_marker(bool(target_node.get("is_dead")))
-				notice.emit("¡Disparo en la cabeza!" if is_headshot else "¡Impacto al jugador!")
+				notice.emit(GameLang.t("¡Disparo en la cabeza!", "Headshot!") if is_headshot else GameLang.t("¡Impacto al jugador!", "Player hit!"))
 				return
 			if is_headshot:
 				_apply_rifle_target_damage(target_node, damage * (1.5 if shotgun else 3.0))
@@ -16692,15 +16695,15 @@ func _shoot_bow() -> void:
 	if is_dead or camera == null or held == null or not _has_bow_equipped():
 		return
 	if held.has_method("is_broken") and held.is_broken():
-		notice.emit("Tu %s está roto." % str(held.item_name))
+		notice.emit(GameLang.t("Tu %s está roto.", "Your %s is broken.") % str(held.item_name))
 		return
 	if _shoot_cooldown > 0.0 or _bow_release_item != null:
 		return
 	if stats.energy < 3.5:
-		notice.emit("Estás demasiado cansado para tensar el arco.")
+		notice.emit(GameLang.t("Estás demasiado cansado para tensar el arco.", "You are too tired to draw the bow."))
 		return
 	if _count_inventory_arrows() <= 0:
-		notice.emit("No tienes flechas en el inventario.")
+		notice.emit(GameLang.t("No tienes flechas en el inventario.", "No arrows in your inventory."))
 		return
 	_bow_release_item = held
 	_bow_release_revision = _held_selection_revision
@@ -16738,7 +16741,7 @@ func _finish_bow_shot() -> void:
 	var arrow_name := _peek_best_arrow_name()
 	if arrow_name.is_empty():
 		_bow_release_item = null
-		notice.emit("No tienes flechas en el inventario.")
+		notice.emit(GameLang.t("No tienes flechas en el inventario.", "No arrows in your inventory."))
 		return
 	var aim_point := camera.get_viewport().get_visible_rect().size * 0.5 + (Vector2.ZERO if _is_aiming else _aim_screen_offset)
 	var cam_ray_origin := camera.project_ray_origin(aim_point)
@@ -16813,7 +16816,7 @@ func _throw_aimed_weapon() -> void:
 	if _shoot_cooldown > 0.0 or _throw_release_item != null or _throw_charging:
 		return
 	if stats.energy < 6.0:
-		notice.emit("Estás demasiado cansado para lanzar.")
+		notice.emit(GameLang.t("Estás demasiado cansado para lanzar.", "You are too tired to throw."))
 		return
 	# Capturar la dirección en el clic; la lanza sale del brazo cuando el
 	# swing llega al punto de suelta, igual que al soltar la tecla G.
@@ -16893,7 +16896,7 @@ func _finish_aimed_throw() -> void:
 		throw_dir = -camera.global_basis.z
 	_launch_primitive_projectile(release_origin, throw_dir, proj_speed, GameConst.THROW_MAX_DISTANCE, exclude_arr, base_dmg, item_name, item_type, item_weight, item_use, is_bola)
 	_play_primitive_release_sound(false)
-	notice.emit("Lanzas %s." % item_name)
+	notice.emit(GameLang.t("Lanzas %s.", "You throw %s.") % item_name)
 	var main := get_tree().current_scene
 	if main != null and main.has_method("_sync_local_player_inventory"):
 		main.call_deferred("_sync_local_player_inventory")
@@ -17108,7 +17111,7 @@ func _on_primitive_projectile_impact(collider, hit_pos: Vector3, hit_dist: float
 			if "is_crouching" in target_node and not bool(target_node.get("is_prone")) and not bool(target_node.get("is_sitting")):
 				target_node.set("is_crouching", true)
 			_attach_bola_snare_visual(target_node as Node3D, 6.0)
-			notice.emit("¡Boleadoras! Has trabado a la presa (6s).")
+			notice.emit(GameLang.t("¡Boleadoras! Has trabado a la presa (6s).", "Bolas! You snared the prey (6s)."))
 		if target_node.is_in_group("remote_player") or target_node.is_in_group("net_player_proxy") or target_node.is_in_group("ai_survivor_bot"):
 			var is_arrow := item_name.begins_with("Flecha")
 			var pvp_dmg := (18.0 if is_bola else (120.0 if is_headshot else 55.0))
@@ -17117,7 +17120,7 @@ func _on_primitive_projectile_impact(collider, hit_pos: Vector3, hit_dist: float
 			var wtag := "bola" if is_bola else (("arco_head" if is_headshot else "arco") if is_arrow else "lanza")
 			_apply_rifle_target_damage(target_node, pvp_dmg, wtag)
 			if not is_bola:
-				notice.emit("¡Impacto en la cabeza!" if is_headshot else "¡Impacto al jugador!")
+				notice.emit(GameLang.t("¡Impacto en la cabeza!", "Head hit!") if is_headshot else GameLang.t("¡Impacto al jugador!", "Player hit!"))
 		elif is_bola and target_node is WildlifeController and target_node.is_puppet:
 			var network := get_node_or_null("/root/NetworkManager")
 			if network != null and network.is_connected:

@@ -5,6 +5,7 @@ const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
 const HudIconScript = preload("res://scripts/HudIcon.gd")
 const ItemThumbnail3DScript = preload("res://scripts/ItemThumbnail3D.gd")
 const MilitaryJacketsScript = preload("res://scripts/MilitaryJackets.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
 
 var player
 var day_cycle
@@ -240,7 +241,7 @@ func _process(delta: float) -> void:
 			_update_players_list()
 	var multi_active := can_use_chat()
 	if players_hint != null and not players_list_visible:
-		players_hint.text = "[P] Jugadores  ·  [T / Enter] Chat  ·  [V] Micro" if multi_active else "[P] Jugadores"
+		players_hint.text = GameLang.t("[P] Jugadores  ·  [T / Enter] Chat  ·  [V] Micro", "[P] Players  ·  [T / Enter] Chat  ·  [V] Mic") if multi_active else GameLang.t("[P] Jugadores", "[P] Players")
 	if not multi_active:
 		if voice_mic_active:
 			set_voice_mic_active(false)
@@ -265,7 +266,7 @@ func _build_players_panel() -> void:
 	var is_mp: bool = net != null and net.has_method("join_game") and (net.get("is_connected") or net.get("peer") != null)
 	# Tiny hint below the clock panel — multiplayer only.
 	players_hint = Label.new()
-	players_hint.text = "[P] Jugadores  ·  [T / Enter] Chat  ·  [V] Micro  ·  [Y] Info  ·  [U] Stats"
+	players_hint.text = GameLang.t("[P] Jugadores  ·  [T / Enter] Chat  ·  [V] Micro  ·  [Y] Info  ·  [U] Stats", "[P] Players  ·  [T / Enter] Chat  ·  [V] Mic  ·  [Y] Info  ·  [U] Stats")
 	players_hint.position = Vector2(20, 54)
 	players_hint.add_theme_font_size_override("font_size", 12)
 	players_hint.add_theme_color_override("font_color", Color(0.6, 0.62, 0.55, 0.8))
@@ -350,11 +351,11 @@ func _update_players_list() -> void:
 				continue
 			var pname := str(pdata.get("char_name", ""))
 			if pname.is_empty():
-				pname = str(pdata.get("name", "Jugador"))
+				pname = str(pdata.get("name", GameLang.t("Jugador", "Player")))
 			var dead := str(pdata.get("anim", "")).begins_with("dead")
 			if int(pid) == my_id:
 				var line := Label.new()
-				line.text = "• %s (tú)%s" % [pname, " †" if dead else ""]
+				line.text = GameLang.t("• %s (tú)%s", "• %s (you)%s") % [pname, " †" if dead else ""]
 				line.add_theme_font_size_override("font_size", 15)
 				line.add_theme_color_override("font_color", Color(0.5, 0.48, 0.42) if dead else Color(0.9, 0.9, 0.84))
 				line.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -382,20 +383,20 @@ func _update_players_list() -> void:
 	var all_groups := _all_chat_groups()
 	if not all_groups.is_empty():
 		var gtitle := Label.new()
-		gtitle.text = "GRUPOS (clic para unirte / abrir)"
+		gtitle.text = GameLang.t("GRUPOS (clic para unirte / abrir)", "GROUPS (click to join / open)")
 		gtitle.add_theme_font_size_override("font_size", 12)
 		gtitle.add_theme_color_override("font_color", Color(0.66, 0.78, 0.56))
 		players_list_box.add_child(gtitle)
 		var my_id2: int = net.get_my_id() if (net != null and net.has_method("get_my_id")) else -1
 		for g in all_groups:
 			var gid := str(g.get("id", ""))
-			var gname := str(g.get("name", "Grupo"))
+			var gname := str(g.get("name", GameLang.t("Grupo", "Group")))
 			var members: Array = g.get("members", [])
 			var joined := members.has(my_id2)
 			var gbtn := Button.new()
 			gbtn.flat = true
 			gbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			gbtn.text = "• 👥 %s (%d)%s" % [gname, members.size(), "" if joined else "  [Unirse]"]
+			gbtn.text = "• 👥 %s (%d)%s" % [gname, members.size(), "" if joined else GameLang.t("  [Unirse]", "  [Join]")]
 			gbtn.add_theme_font_size_override("font_size", 14)
 			gbtn.add_theme_color_override("font_color", Color(0.68, 0.95, 0.78) if joined else Color(0.84, 0.88, 0.78))
 			gbtn.add_theme_color_override("font_hover_color", Color(1.0, 0.90, 0.50))
@@ -410,7 +411,7 @@ func _update_players_list() -> void:
 			players_list_box.add_child(gbtn)
 	if other_count >= 1:
 		var grp_btn := Button.new()
-		grp_btn.text = "+ Crear grupo"
+		grp_btn.text = GameLang.t("+ Crear grupo", "+ Create group")
 		grp_btn.add_theme_font_size_override("font_size", 12)
 		grp_btn.pressed.connect(func():
 			players_list_visible = false
@@ -421,7 +422,7 @@ func _update_players_list() -> void:
 			open_chat_group_builder()
 		)
 		players_list_box.add_child(grp_btn)
-	title.text = "JUGADORES (%d) — clic en nombre para chatear" % count if other_count >= 1 else "JUGADORES (%d)" % count
+	title.text = GameLang.t("JUGADORES (%d) — clic en nombre para chatear", "PLAYERS (%d) — click a name to chat") % count if other_count >= 1 else GameLang.t("JUGADORES (%d)", "PLAYERS (%d)") % count
 
 func _online_players_count() -> int:
 	var net = get_node_or_null("/root/NetworkManager")
@@ -454,7 +455,7 @@ func _other_online_peers() -> Array:
 		if pdata is Dictionary and not bool(pdata.get("offline", false)):
 			var pname := str(pdata.get("char_name", ""))
 			if pname.is_empty():
-				pname = str(pdata.get("name", "Jugador_%d" % int(pid)))
+				pname = str(pdata.get("name", GameLang.t("Jugador_%d", "Player_%d") % int(pid)))
 			out.append({"id": int(pid), "name": pname})
 	return out
 
@@ -541,13 +542,13 @@ func _build_chat_panel() -> void:
 	header.add_theme_constant_override("separation", 8)
 	vbox.add_child(header)
 	var title := Label.new()
-	title.text = "COMUNICACIONES"
+	title.text = GameLang.t("COMUNICACIONES", "COMMS")
 	title.add_theme_font_size_override("font_size", 14)
 	title.add_theme_color_override("font_color", Color(0.91, 0.82, 0.48))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var channel_badge := Label.new()
-	channel_badge.text = "RADIO · PRIVADO"
+	channel_badge.text = GameLang.t("RADIO · PRIVADO", "RADIO · PRIVATE")
 	channel_badge.add_theme_font_size_override("font_size", 10)
 	channel_badge.add_theme_color_override("font_color", Color(0.66, 0.76, 0.62))
 	header.add_child(channel_badge)
@@ -590,7 +591,7 @@ func _build_chat_panel() -> void:
 
 	chat_input = LineEdit.new()
 	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chat_input.placeholder_text = "Selecciona un jugador o grupo con el ratón..."
+	chat_input.placeholder_text = GameLang.t("Selecciona un jugador o grupo con el ratón...", "Select a player or group with the mouse...")
 	chat_input.max_length = 160
 	chat_input.add_theme_font_size_override("font_size", 13)
 	chat_input.add_theme_color_override("font_color", Color(0.95, 0.96, 0.90))
@@ -602,7 +603,7 @@ func _build_chat_panel() -> void:
 	chat_input_row.add_child(chat_input)
 
 	chat_mic_btn = Button.new()
-	chat_mic_btn.text = "🎙 HABLAR [V]"
+	chat_mic_btn.text = GameLang.t("🎙 HABLAR [V]", "🎙 TALK [V]")
 	chat_mic_btn.add_theme_font_size_override("font_size", 11)
 	chat_mic_btn.custom_minimum_size.x = 116
 	_style_comms_button(chat_mic_btn, false, Color(0.76, 0.86, 0.70))
@@ -610,7 +611,7 @@ func _build_chat_panel() -> void:
 	chat_input_row.add_child(chat_mic_btn)
 
 	chat_close_btn = Button.new()
-	chat_close_btn.text = "CERRAR [Esc]"
+	chat_close_btn.text = GameLang.t("CERRAR [Esc]", "CLOSE [Esc]")
 	chat_close_btn.add_theme_font_size_override("font_size", 11)
 	_style_comms_button(chat_close_btn, false, Color(0.82, 0.83, 0.77))
 	chat_close_btn.pressed.connect(close_chat)
@@ -674,7 +675,7 @@ func _confirm_create_chat_group() -> void:
 	if chat_group_name_input != null:
 		gname = chat_group_name_input.text.strip_edges()
 	if gname.is_empty():
-		show_notice("Escribe un nombre para el grupo.", 3.0)
+		show_notice(GameLang.t("Escribe un nombre para el grupo.", "Enter a name for the group."), 3.0)
 		if chat_group_name_input != null:
 			chat_group_name_input.grab_focus()
 		return
@@ -725,7 +726,7 @@ func _refresh_chat_target_ui() -> void:
 	for g in my_groups:
 		if str(g.get("id", "")) == chat_target_group_id:
 			valid_grp = true
-			target_label = str(g.get("name", "Grupo"))
+			target_label = str(g.get("name", GameLang.t("Grupo", "Group")))
 			break
 	if not valid_dm and not valid_grp:
 		chat_target_group_id = ""
@@ -734,13 +735,13 @@ func _refresh_chat_target_ui() -> void:
 			target_label = str(others[0]["name"])
 		elif not my_groups.is_empty():
 			chat_target_group_id = str(my_groups[0].get("id", ""))
-			target_label = str(my_groups[0].get("name", "Grupo"))
+			target_label = str(my_groups[0].get("name", GameLang.t("Grupo", "Group")))
 		else:
 			chat_target_peer_id = 0
 	for c in chat_target_row.get_children():
 		c.queue_free()
 	var to_lbl := Label.new()
-	to_lbl.text = "CANAL"
+	to_lbl.text = GameLang.t("CANAL", "CHANNEL")
 	to_lbl.add_theme_font_size_override("font_size", 10)
 	to_lbl.add_theme_color_override("font_color", Color(0.61, 0.68, 0.56))
 	chat_target_row.add_child(to_lbl)
@@ -756,7 +757,7 @@ func _refresh_chat_target_ui() -> void:
 		chat_target_row.add_child(pbtn)
 	for g in all_groups:
 		var gid: String = str(g.get("id", ""))
-		var gname: String = str(g.get("name", "Grupo"))
+		var gname: String = str(g.get("name", GameLang.t("Grupo", "Group")))
 		var members: Array = g.get("members", [])
 		var joined := members.has(my_id)
 		var gbtn := Button.new()
@@ -766,13 +767,13 @@ func _refresh_chat_target_ui() -> void:
 		elif joined:
 			gbtn.text = "👥 %s (%d)" % [gname, members.size()]
 		else:
-			gbtn.text = "👥 %s [Unirse]" % gname
+			gbtn.text = GameLang.t("👥 %s [Unirse]", "👥 %s [Join]") % gname
 		gbtn.add_theme_font_size_override("font_size", 11)
 		_style_comms_button(gbtn, gsel, Color(0.69, 0.92, 0.70) if joined else Color(0.90, 0.78, 0.48))
 		gbtn.pressed.connect(func(): join_or_select_chat_group(gid))
 		chat_target_row.add_child(gbtn)
 	var new_grp_btn := Button.new()
-	new_grp_btn.text = "+ Crear grupo"
+	new_grp_btn.text = GameLang.t("+ Crear grupo", "+ Create group")
 	new_grp_btn.add_theme_font_size_override("font_size", 11)
 	_style_comms_button(new_grp_btn, false, Color(0.84, 0.88, 0.78))
 	new_grp_btn.pressed.connect(func():
@@ -791,24 +792,24 @@ func _refresh_chat_target_ui() -> void:
 		gact_row.add_theme_constant_override("separation", 6)
 		chat_group_builder_box.add_child(gact_row)
 		chat_group_name_input = LineEdit.new()
-		chat_group_name_input.placeholder_text = "Nombre del nuevo grupo..."
+		chat_group_name_input.placeholder_text = GameLang.t("Nombre del nuevo grupo...", "New group name...")
 		chat_group_name_input.max_length = 32
 		chat_group_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		chat_group_name_input.add_theme_font_size_override("font_size", 12)
 		chat_group_name_input.text_submitted.connect(func(_t): _confirm_create_chat_group())
 		gact_row.add_child(chat_group_name_input)
 		var create_btn := Button.new()
-		create_btn.text = "Crear"
+		create_btn.text = GameLang.t("Crear", "Create")
 		create_btn.add_theme_font_size_override("font_size", 12)
 		create_btn.pressed.connect(_confirm_create_chat_group)
 		gact_row.add_child(create_btn)
 
 	if not chat_target_group_id.is_empty():
-		chat_input.placeholder_text = "Escribir a %s... [Enter: enviar · Esc: salir]" % target_label
+		chat_input.placeholder_text = GameLang.t("Escribir a %s... [Enter: enviar · Esc: salir]", "Write to %s... [Enter: send · Esc: leave]") % target_label
 	elif chat_target_peer_id > 0:
-		chat_input.placeholder_text = "Escribir a %s... [Enter: enviar · Esc: salir]" % target_label
+		chat_input.placeholder_text = GameLang.t("Escribir a %s... [Enter: enviar · Esc: salir]", "Write to %s... [Enter: send · Esc: leave]") % target_label
 	else:
-		chat_input.placeholder_text = "Selecciona un jugador o crea un grupo con el ratón..."
+		chat_input.placeholder_text = GameLang.t("Selecciona un jugador o crea un grupo con el ratón...", "Select a player or create a group with the mouse...")
 
 func open_chat(initial_target_peer_id: int = -1, initial_group_id: String = "") -> void:
 	if chat_panel == null or chat_input == null:
@@ -920,14 +921,14 @@ func _render_active_conversation() -> void:
 		var msg := str(entry.get("text", ""))
 		var tname := str(entry.get("target", ""))
 		var gid := str(entry.get("group_id", ""))
-		sender_lbl.text = "TÚ" if is_self else sname.to_upper()
+		sender_lbl.text = GameLang.t("TÚ", "YOU") if is_self else sname.to_upper()
 		sender_lbl.add_theme_font_size_override("font_size", 10)
 		sender_lbl.add_theme_color_override("font_color", Color(0.91, 0.78, 0.40) if is_self else (Color(0.64, 0.83, 0.68) if not gid.is_empty() else Color(0.78, 0.83, 0.74)))
 		sender_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sender_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		meta_row.add_child(sender_lbl)
 		var context_lbl := Label.new()
-		context_lbl.text = ("GRUPO · " + (tname if not tname.is_empty() else "Grupo")) if not gid.is_empty() else ("A " + tname if is_self and not tname.is_empty() else "")
+		context_lbl.text = (GameLang.t("GRUPO · ", "GROUP · ") + (tname if not tname.is_empty() else GameLang.t("Grupo", "Group"))) if not gid.is_empty() else (GameLang.t("A ", "To ") + tname if is_self and not tname.is_empty() else "")
 		context_lbl.add_theme_font_size_override("font_size", 9)
 		context_lbl.add_theme_color_override("font_color", Color(0.62, 0.67, 0.58))
 		context_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -998,7 +999,7 @@ func _active_voice_target_label() -> String:
 	if not chat_target_group_id.is_empty():
 		for g in _my_chat_groups():
 			if str(g.get("id", "")) == chat_target_group_id:
-				return "👥 " + str(g.get("name", "Grupo"))
+				return "👥 " + str(g.get("name", GameLang.t("Grupo", "Group")))
 	if chat_target_peer_id > 0:
 		for entry in _other_online_peers():
 			if int(entry["id"]) == chat_target_peer_id:
@@ -1071,7 +1072,7 @@ func set_voice_mic_active(active: bool) -> void:
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
 		_refresh_chat_target_ui()
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
-		show_notice("Selecciona primero un jugador o únete a un grupo en el chat.", 3.0)
+		show_notice(GameLang.t("Selecciona primero un jugador o únete a un grupo en el chat.", "Select a player or join a group in the chat first."), 3.0)
 		return
 	if active and DisplayServer.get_name() != "headless":
 		var reason := _voice_capture_unavailable_reason()
@@ -1099,9 +1100,9 @@ func set_voice_mic_active(active: bool) -> void:
 		if _mic_capture != null:
 			_mic_capture.clear_buffer()
 	if chat_mic_btn != null:
-		chat_mic_btn.text = "🔴 EN DIRECTO [V]" if voice_mic_active else "🎙 HABLAR [V]"
+		chat_mic_btn.text = GameLang.t("🔴 EN DIRECTO [V]", "🔴 LIVE [V]") if voice_mic_active else GameLang.t("🎙 HABLAR [V]", "🎙 TALK [V]")
 		_style_comms_button(chat_mic_btn, voice_mic_active, Color(1.0, 0.58, 0.48) if voice_mic_active else Color(0.76, 0.86, 0.70))
-		chat_mic_btn.tooltip_text = "Micrófono abierto hacia %s. Pulsa V para silenciar." % _active_voice_target_label() if voice_mic_active else "Mantén el micrófono cerrado hasta pulsar V. Puedes escuchar sin micrófono."
+		chat_mic_btn.tooltip_text = GameLang.t("Micrófono abierto hacia %s. Pulsa V para silenciar.", "Microphone open towards %s. Press V to mute.") % _active_voice_target_label() if voice_mic_active else GameLang.t("Mantén el micrófono cerrado hasta pulsar V. Puedes escuchar sin micrófono.", "Microphone stays muted until you press V. You can listen without a microphone.")
 
 func _voice_gate_accepts_packet(peak: float) -> bool:
 	if peak >= 0.012:
@@ -1165,15 +1166,15 @@ func _process_voice_chat(delta: float) -> void:
 		var unavailable := _voice_capture_unavailable_reason()
 		if voice_mic_active:
 			var target_lbl := _active_voice_target_label()
-			lines.append("MICRÓFONO ABIERTO · %s" % target_lbl)
+			lines.append(GameLang.t("MICRÓFONO ABIERTO · %s", "MIC OPEN · %s") % target_lbl)
 		elif unavailable.to_lower().contains("micrófono"):
-			lines.append("ESCUCHANDO · micrófono no disponible")
+			lines.append(GameLang.t("ESCUCHANDO · micrófono no disponible", "LISTENING · microphone unavailable"))
 		elif not unavailable.is_empty():
-			lines.append("AUDIO NO DISPONIBLE")
+			lines.append(GameLang.t("AUDIO NO DISPONIBLE", "AUDIO UNAVAILABLE"))
 		else:
-			lines.append("VOZ LISTA · pulsa V para hablar")
+			lines.append(GameLang.t("VOZ LISTA · pulsa V para hablar", "VOICE READY · press V to talk"))
 		if not speaking_parts.is_empty():
-			lines.append("EN CANAL: %s" % ", ".join(PackedStringArray(speaking_parts)))
+			lines.append(GameLang.t("EN CANAL: %s", "ON CHANNEL: %s") % ", ".join(PackedStringArray(speaking_parts)))
 		voice_status_label.text = "\n".join(PackedStringArray(lines))
 		voice_status_label.visible = can_use_chat()
 		if voice_status_panel != null:
@@ -1404,7 +1405,7 @@ func _build_craft_panel() -> void:
 	hint_row.add_theme_constant_override("separation", 14)
 	_craft_hint.add_child(hint_row)
 	_craft_label(hint_row, "[K]", 18, Color(0.78, 0.86, 0.55), false)
-	_craft_label(hint_row, "Crafteo del suelo", 16, Color(0.92, 0.93, 0.85), false)
+	_craft_label(hint_row, GameLang.t("Crafteo del suelo", "Ground crafting"), 16, Color(0.92, 0.93, 0.85), false)
 	_craft_backdrop = ColorRect.new()
 	_craft_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_craft_backdrop.color = Color(0.015, 0.025, 0.02, 0.68)
@@ -1435,27 +1436,27 @@ func _build_craft_panel() -> void:
 	var titles := VBoxContainer.new()
 	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(titles)
-	_craft_label(titles, "SUPERVIVENCIA  /  FABRICACIÓN", 11, Color(0.66, 0.75, 0.47))
-	_craft_label(titles, "Crafteo del suelo", 24, Color(0.94, 0.94, 0.86))
-	var close := _craft_button("Cerrar  [K / Esc]")
+	_craft_label(titles, GameLang.t("SUPERVIVENCIA  /  FABRICACIÓN", "SURVIVAL  /  CRAFTING"), 11, Color(0.66, 0.75, 0.47))
+	_craft_label(titles, GameLang.t("Crafteo del suelo", "Ground crafting"), 24, Color(0.94, 0.94, 0.86))
+	var close := _craft_button(GameLang.t("Cerrar  [K / Esc]", "Close  [K / Esc]"))
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(toggle_craft_panel)
 	heading.add_child(close)
-	_craft_label(vbox, "Solo cuentan los materiales que estan en el suelo a menos de 5 m. Lo fabricado se queda en el suelo; el inventario no se utiliza.", 12, Color(0.69, 0.75, 0.68))
+	_craft_label(vbox, GameLang.t("Solo cuentan los materiales que estan en el suelo a menos de 5 m. Lo fabricado se queda en el suelo; el inventario no se utiliza.", "Only materials lying on the ground within 5 m count. Crafted items stay on the ground; the inventory is not used."), 12, Color(0.69, 0.75, 0.68))
 	var materials_box := PanelContainer.new()
 	materials_box.add_theme_stylebox_override("panel", _panel_style(Color(0.09, 0.12, 0.095), Color(0.20, 0.27, 0.19), 1))
 	vbox.add_child(materials_box)
 	var materials_list := VBoxContainer.new()
 	materials_list.add_theme_constant_override("separation", 6)
 	materials_box.add_child(materials_list)
-	_craft_label(materials_list, "MATERIALES EN EL SUELO", 12, Color(0.73, 0.80, 0.55))
+	_craft_label(materials_list, GameLang.t("MATERIALES EN EL SUELO", "MATERIALS ON THE GROUND"), 12, Color(0.73, 0.80, 0.55))
 	_craft_materials = _craft_label(materials_list, "", 14, Color(0.9, 0.91, 0.84))
 	_craft_materials.max_lines_visible = 2
 	_craft_tool = _craft_label(materials_list, "", 13, Color(0.69, 0.75, 0.68))
 	var section := HBoxContainer.new()
 	vbox.add_child(section)
 	_craft_count = _craft_label(section, "", 13, Color(0.78, 0.84, 0.58))
-	var refresh := _craft_button("Actualizar materiales")
+	var refresh := _craft_button(GameLang.t("Actualizar materiales", "Refresh materials"))
 	refresh.pressed.connect(_update_craft_panel)
 	section.add_child(refresh)
 	var scroll := ScrollContainer.new()
@@ -1467,7 +1468,7 @@ func _build_craft_panel() -> void:
 	craft_panel_items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	craft_panel_items.add_theme_constant_override("separation", 7)
 	scroll.add_child(craft_panel_items)
-	_craft_label(vbox, "Herramienta: en la mano o en el suelo · Los materiales del inventario y de la mochila no cuentan.", 12, Color(0.62, 0.69, 0.61))
+	_craft_label(vbox, GameLang.t("Herramienta: en la mano o en el suelo · Los materiales del inventario y de la mochila no cuentan.", "Tool: in hand or on the ground · Materials in the inventory and backpack do not count."), 12, Color(0.62, 0.69, 0.61))
 	root.resized.connect(_layout_craft_panel)
 	_layout_craft_panel()
 
@@ -1598,9 +1599,9 @@ func _update_craft_panel() -> void:
 	for entry in ground_items:
 		ground_totals[entry.name] = int(ground_totals.get(entry.name, 0)) + int(entry.quantity)
 	var ground_summary := _format_material_summary(ground_totals)
-	_craft_materials.text = "En el suelo: %s" % ground_summary if not ground_summary.is_empty() else "No hay materiales en el suelo."
+	_craft_materials.text = GameLang.t("En el suelo: %s", "On the ground: %s") % ground_summary if not ground_summary.is_empty() else GameLang.t("No hay materiales en el suelo.", "No materials on the ground.")
 	_craft_materials.tooltip_text = _craft_materials.text
-	_craft_tool.text = "Herramienta disponible: %s" % tool_names[0] if not tool_names.is_empty() else "Sin herramienta en la mano ni en el suelo."
+	_craft_tool.text = GameLang.t("Herramienta disponible: %s", "Tool available: %s") % tool_names[0] if not tool_names.is_empty() else GameLang.t("Sin herramienta en la mano ni en el suelo.", "No tool in hand or on the ground.")
 	var recipes: Array = []
 	var ready_count := 0
 	for recipe in CraftingSystemScript.RECIPES:
@@ -1623,14 +1624,14 @@ func _update_craft_panel() -> void:
 		if ready:
 			ready_count += 1
 	recipes.sort_custom(func(a, b): return a.ready and not b.ready)
-	_craft_count.text = "%d DISPONIBLES  /  %d RECETAS" % [ready_count, recipes.size()]
+	_craft_count.text = GameLang.t("%d DISPONIBLES  /  %d RECETAS", "%d AVAILABLE  /  %d RECIPES") % [ready_count, recipes.size()]
 	if recipes.is_empty():
 		var empty := VBoxContainer.new()
 		empty.add_theme_constant_override("separation", 12)
 		craft_panel_items.add_child(empty)
-		_craft_label(empty, "Prepara tu zona de trabajo", 22, Color(0.85, 0.88, 0.75))
-		_craft_label(empty, "Deja troncos, palos, piedras, trapos u otros materiales a tus pies y pulsa Actualizar materiales.", 16, Color(0.65, 0.73, 0.65))
-		_craft_label(empty, "Ejemplo: 2 troncos + 1 palo = Fogata · 11 palos = Refugio · 3 piedras + 1 cuerda = Boleadoras.", 14, Color(0.73, 0.80, 0.55))
+		_craft_label(empty, GameLang.t("Prepara tu zona de trabajo", "Prepare your work area"), 22, Color(0.85, 0.88, 0.75))
+		_craft_label(empty, GameLang.t("Deja troncos, palos, piedras, trapos u otros materiales a tus pies y pulsa Actualizar materiales.", "Drop logs, sticks, stones, rags or other materials at your feet and press Refresh materials."), 16, Color(0.65, 0.73, 0.65))
+		_craft_label(empty, GameLang.t("Ejemplo: 2 troncos + 1 palo = Fogata · 11 palos = Refugio · 3 piedras + 1 cuerda = Boleadoras.", "Example: 2 logs + 1 stick = Campfire · 11 sticks = Shelter · 3 stones + 1 rope = Bolas."), 14, Color(0.73, 0.80, 0.55))
 	for entry in recipes:
 		_build_ground_recipe_card(entry.recipe, entry.ready, inv_items, ground_items)
 
@@ -1671,15 +1672,15 @@ func _build_ground_recipe_card(recipe: Dictionary, ready: bool, tools: Array, gr
 		var pill := PanelContainer.new()
 		pill.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.19, 0.12) if enough else Color(0.23, 0.13, 0.10), Color(0, 0, 0, 0), 0))
 		ingredients.add_child(pill)
-		var input_label: String = "Cuchillo / hacha" if input_name == "Cuchillo" else input_name
+		var input_label: String = GameLang.t("Cuchillo / hacha", "Knife / axe") if input_name == "Cuchillo" else input_name
 		_craft_label(pill, "%s  %d/%d" % [input_label, have, needed], 11, Color(0.77, 0.85, 0.61) if enough else Color(0.91, 0.65, 0.49), false)
-	var button := _craft_button("Fabricar" if ready else "Faltan recursos")
+	var button := _craft_button(GameLang.t("Fabricar", "Craft") if ready else GameLang.t("Faltan recursos", "Missing materials"))
 	button.custom_minimum_size = Vector2(108, 30)
 	button.add_theme_font_size_override("font_size", 12)
 	button.disabled = not ready
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.set_meta("recipe", recipe)
-	button.tooltip_text = "El resultado se deja en el suelo. Las herramientas pierden durabilidad." if ready else "Acerca los materiales que faltan o equipa la herramienta. No se usa el inventario."
+	button.tooltip_text = GameLang.t("El resultado se deja en el suelo. Las herramientas pierden durabilidad.", "The result is left on the ground. Tools lose durability.") if ready else GameLang.t("Acerca los materiales que faltan o equipa la herramienta. No se usa el inventario.", "Bring the missing materials closer or equip the tool. The inventory is not used.")
 	button.pressed.connect(_on_craft_panel_recipe_pressed.bind(recipe))
 	row.add_child(button)
 
@@ -1773,7 +1774,7 @@ func _build_real_clock_panel() -> void:
 	clock_panel.add_child(bar)
 
 	_clock_toggle_btn = _make_hud_toggle_button("[-]", Callable(self, "toggle_clock_panel"))
-	_clock_toggle_btn.tooltip_text = "Ocultar / mostrar barra de información [Y]"
+	_clock_toggle_btn.tooltip_text = GameLang.t("Ocultar / mostrar barra de información [Y]", "Hide / show info bar [Y]")
 	bar.add_child(_clock_toggle_btn)
 
 	_clock_details_row = HBoxContainer.new()
@@ -1939,33 +1940,33 @@ func _on_weather_received(result: int, response_code: int, _headers: PackedStrin
 			_weather_loading = false
 	# Keep the last complete observation when the service temporarily fails.
 	if _real_temp_parsed == -999.0:
-		_real_temp = "Sin datos"
+		_real_temp = GameLang.t("Sin datos", "No data")
 	_weather_retry_timer = 15.0
 
 func _weather_code_to_desc(code: int) -> String:
-	if code == 0: return "Despejado"
-	if code == 1: return "Mayormente despejado"
-	if code == 2: return "Parcialmente nublado"
-	if code == 3: return "Cubierto"
-	if code in [45, 48]: return "Niebla"
-	if code in [51, 53, 55]: return "Llovizna"
-	if code in [56, 57]: return "Llovizna helada"
-	if code in [61, 63, 65]: return "Lluvia"
-	if code in [66, 67]: return "Lluvia helada"
-	if code in [71, 73, 75]: return "Nieve"
-	if code == 77: return "Nieve granulada"
-	if code in [80, 81, 82]: return "Aguaceros"
-	if code in [85, 86]: return "Aguaceros de nieve"
-	if code == 95: return "Tormenta"
-	if code in [96, 99]: return "Tormenta con granizo"
-	return "Nublado"
+	if code == 0: return GameLang.t("Despejado", "Clear")
+	if code == 1: return GameLang.t("Mayormente despejado", "Mostly clear")
+	if code == 2: return GameLang.t("Parcialmente nublado", "Partly cloudy")
+	if code == 3: return GameLang.t("Cubierto", "Overcast")
+	if code in [45, 48]: return GameLang.t("Niebla", "Fog")
+	if code in [51, 53, 55]: return GameLang.t("Llovizna", "Drizzle")
+	if code in [56, 57]: return GameLang.t("Llovizna helada", "Freezing drizzle")
+	if code in [61, 63, 65]: return GameLang.t("Lluvia", "Rain")
+	if code in [66, 67]: return GameLang.t("Lluvia helada", "Freezing rain")
+	if code in [71, 73, 75]: return GameLang.t("Nieve", "Snow")
+	if code == 77: return GameLang.t("Nieve granulada", "Snow grains")
+	if code in [80, 81, 82]: return GameLang.t("Aguaceros", "Showers")
+	if code in [85, 86]: return GameLang.t("Aguaceros de nieve", "Snow showers")
+	if code == 95: return GameLang.t("Tormenta", "Thunderstorm")
+	if code in [96, 99]: return GameLang.t("Tormenta con granizo", "Thunderstorm with hail")
+	return GameLang.t("Nublado", "Cloudy")
 
 func toggle_clock_panel() -> void:
 	_clock_collapsed = not _clock_collapsed
 	if _clock_details_row != null:
 		_clock_details_row.visible = not _clock_collapsed
 	if _clock_toggle_btn != null:
-		_clock_toggle_btn.text = "[+] Hora / Clima [Y]" if _clock_collapsed else "[-]"
+		_clock_toggle_btn.text = GameLang.t("[+] Hora / Clima [Y]", "[+] Time / Weather [Y]") if _clock_collapsed else "[-]"
 	if clock_panel != null:
 		clock_panel.size = Vector2.ZERO
 		clock_panel.reset_size()
@@ -1984,21 +1985,21 @@ func _update_real_clock() -> void:
 	if real_clock_label == null or player == null or player.stats == null or day_cycle == null:
 		return
 	var day_num: int = player.stats.get_survival_days() + 1 if player.stats.has_method("get_survival_days") else 1
-	real_clock_label.text = "DIA %d · %s" % [day_num, day_cycle.get_hour_text()]
+	real_clock_label.text = GameLang.t("DIA %d · %s", "DAY %d · %s") % [day_num, day_cycle.get_hour_text()]
 	if survival_label != null:
 		var survival_seconds: float = player.stats.survival_seconds if "survival_seconds" in player.stats else 0.0
 		var total_seconds: int = int(survival_seconds)
 		var hrs: int = total_seconds / 3600
 		var mins: int = (total_seconds / 60) % 60
 		var secs: int = total_seconds % 60
-		survival_label.text = "Sup: %02d:%02d:%02d" % [hrs, mins, secs]
+		survival_label.text = GameLang.t("Sup: %02d:%02d:%02d", "Surv: %02d:%02d:%02d") % [hrs, mins, secs]
 	if temp_label != null:
 		var ambient: float = _real_temp_parsed if _real_temp_parsed != -999.0 else day_cycle.get_ambient_temperature()
 		var weather_text := " " + _real_weather_desc if not _real_weather_desc.is_empty() else ""
-		temp_label.text = "Amb: %.0f°C%s · Cuerpo: %.1f°C (%s)" % [ambient, weather_text, player.stats.body_temperature, player.stats.get_thermal_state()]
+		temp_label.text = GameLang.t("Amb: %.0f°C%s · Cuerpo: %.1f°C (%s)", "Amb: %.0f°C%s · Body: %.1f°C (%s)") % [ambient, weather_text, player.stats.body_temperature, player.stats.get_thermal_state()]
 	if hand_stats_label != null:
 		var held_item = player.get_held_item() if player.has_method("get_held_item") else null
-		var hand_str := "Mano: %s" % (str(held_item.item_name) if held_item != null else "vacía")
+		var hand_str := GameLang.t("Mano: %s", "Hand: %s") % (str(held_item.item_name) if held_item != null else GameLang.t("vacía", "empty"))
 		if player.has_method("get_rifle_info"):
 			var has_rifle: bool = held_item != null and str(held_item.item_type) == "weapon_rifle"
 			var has_vest: bool = "_equipped_slots" in player and str(player._equipped_slots.get("chaleco", "")) == "Chaleco táctico"
@@ -2009,11 +2010,11 @@ func _update_real_clock() -> void:
 				var res_rounds: int = int(ri.get("reserve", 0))
 				var mags_left: int = int(ri.get("magazines_left", int(ceil(float(res_rounds) / float(maxi(1, mag_max))))))
 				if has_rifle:
-					hand_str += " · Carg: %d/%d · Chaleco: %d (%d) [R]" % [mag_cur, mag_max, mags_left, res_rounds]
+					hand_str += GameLang.t(" · Carg: %d/%d · Chaleco: %d (%d) [R]", " · Mag: %d/%d · Vest: %d (%d) [R]") % [mag_cur, mag_max, mags_left, res_rounds]
 				else:
-					hand_str += " · Chaleco: %d carg. (%d)" % [mags_left, res_rounds]
+					hand_str += GameLang.t(" · Chaleco: %d carg. (%d)", " · Vest: %d mags (%d)") % [mags_left, res_rounds]
 			elif held_item != null and str(held_item.item_type) == "weapon_bow" and player.has_method("_count_inventory_arrows"):
-				hand_str += " · Flechas: %d" % int(player._count_inventory_arrows())
+				hand_str += GameLang.t(" · Flechas: %d", " · Arrows: %d") % int(player._count_inventory_arrows())
 		hand_stats_label.text = hand_str
 
 func _build_status_panel() -> void:
@@ -2044,7 +2045,7 @@ func _build_status_panel() -> void:
 	status_panel.add_child(line)
 
 	_stats_toggle_btn = _make_hud_toggle_button("[-]", Callable(self, "toggle_status_panel"))
-	_stats_toggle_btn.tooltip_text = "Ocultar / mostrar barra de stats [U]"
+	_stats_toggle_btn.tooltip_text = GameLang.t("Ocultar / mostrar barra de stats [U]", "Hide / show stats bar [U]")
 	line.add_child(_stats_toggle_btn)
 
 	var sick_badge := PanelContainer.new()
@@ -2054,7 +2055,7 @@ func _build_status_panel() -> void:
 	sick_badge.add_theme_stylebox_override("panel", _panel_style(Color(0.25, 0.055, 0.04, 0.96), Color(0.9, 0.22, 0.12), 1))
 	line.add_child(sick_badge)
 	var sick_text := Label.new()
-	sick_text.text = "! ENFERMO"
+	sick_text.text = GameLang.t("! ENFERMO", "! SICK")
 	sick_text.add_theme_font_size_override("font_size", 9)
 	sick_text.add_theme_color_override("font_color", Color(1.0, 0.69, 0.55))
 	sick_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2068,7 +2069,7 @@ func _build_status_panel() -> void:
 	bleed_badge.add_theme_stylebox_override("panel", _panel_style(Color(0.30, 0.02, 0.02, 0.96), Color(0.95, 0.10, 0.08), 1))
 	line.add_child(bleed_badge)
 	var bleed_text := Label.new()
-	bleed_text.text = "! SANGRANDO"
+	bleed_text.text = GameLang.t("! SANGRANDO", "! BLEEDING")
 	bleed_text.add_theme_font_size_override("font_size", 9)
 	bleed_text.add_theme_color_override("font_color", Color(1.0, 0.62, 0.55))
 	bleed_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2082,13 +2083,13 @@ func _build_status_panel() -> void:
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(grid)
 	_status_grid = grid
-	_add_vital_icon(grid, "health", "heart", "SALUD")
-	_add_vital_icon(grid, "blood", "blood", "SANGRE")
-	_add_vital_icon(grid, "hunger", "apple", "HAMBRE")
-	_add_vital_icon(grid, "thirst", "drop", "SED")
-	_add_vital_icon(grid, "temp", "thermometer", "CUERPO")
-	_add_vital_icon(grid, "energy", "bolt", "ENERGÍA")
-	_add_vital_icon(grid, "sleep", "bed", "SUEÑO")
+	_add_vital_icon(grid, "health", "heart", GameLang.t("SALUD", "HEALTH"))
+	_add_vital_icon(grid, "blood", "blood", GameLang.t("SANGRE", "BLOOD"))
+	_add_vital_icon(grid, "hunger", "apple", GameLang.t("HAMBRE", "HUNGER"))
+	_add_vital_icon(grid, "thirst", "drop", GameLang.t("SED", "THIRST"))
+	_add_vital_icon(grid, "temp", "thermometer", GameLang.t("CUERPO", "BODY"))
+	_add_vital_icon(grid, "energy", "bolt", GameLang.t("ENERGÍA", "ENERGY"))
+	_add_vital_icon(grid, "sleep", "bed", GameLang.t("SUEÑO", "SLEEP"))
 	status_panel.reset_size()
 
 func _add_vital_icon(parent: GridContainer, key: String, shape: String, label_text: String) -> void:
@@ -2291,7 +2292,7 @@ func _update_status_icons() -> void:
 	_set_vital_value("health", _vital_state(health_ratio))
 	if is_bleeding:
 		var cuts: int = maxi(1, int(round(bleed_sev)))
-		_set_vital_value("blood", ("SANGRANDO x%d" % cuts) if cuts > 1 else "SANGRANDO")
+		_set_vital_value("blood", (GameLang.t("SANGRANDO x%d", "BLEEDING x%d") % cuts) if cuts > 1 else GameLang.t("SANGRANDO", "BLEEDING"))
 	else:
 		_set_vital_value("blood", _vital_state(blood_ratio))
 	_set_vital_value("hunger", _vital_state(hunger_ratio))
@@ -2308,16 +2309,16 @@ func _set_vital_value(key: String, value: String) -> void:
 
 func _vital_state(ratio: float) -> String:
 	if ratio <= 0.20:
-		return "CRÍTICO"
+		return GameLang.t("CRÍTICO", "CRITICAL")
 	if ratio <= 0.40:
-		return "BAJO"
-	return "ESTABLE"
+		return GameLang.t("BAJO", "LOW")
+	return GameLang.t("ESTABLE", "STABLE")
 
 func _temperature_state(body_temperature: float) -> String:
 	if body_temperature < 35.0:
-		return "FRÍO"
+		return GameLang.t("FRÍO", "COLD")
 	if body_temperature > 37.5:
-		return "CALOR"
+		return GameLang.t("CALOR", "HOT")
 	return "NORMAL"
 
 func _build_inventory_panel() -> void:
@@ -2352,7 +2353,7 @@ func _build_legacy_inventory_panel() -> void:
 	box.add_child(title_row)
 
 	var title := Label.new()
-	title.text = "INVENTARIO"
+	title.text = GameLang.t("INVENTARIO", "INVENTORY")
 	title.custom_minimum_size = Vector2(480, 32)
 	title.add_theme_font_size_override("font_size", 24)
 	title.add_theme_color_override("font_color", Color(0.86, 0.87, 0.80))
@@ -2376,14 +2377,14 @@ func _build_legacy_inventory_panel() -> void:
 	left.custom_minimum_size = Vector2(250, 420)
 	left.mouse_filter = Control.MOUSE_FILTER_PASS
 	columns.add_child(left)
-	_add_inventory_section_title(left, "EQUIPO")
-	equipment_hand_label = _add_equipment_line(left, "Manos", "Vacio")
+	_add_inventory_section_title(left, GameLang.t("EQUIPO", "EQUIPMENT"))
+	equipment_hand_label = _add_equipment_line(left, GameLang.t("Manos", "Hands"), GameLang.t("Vacio", "Empty"))
 	_hand_store_button = Button.new()
-	_hand_store_button.text = "Guardar lo que llevo en la mano [H]"
+	_hand_store_button.text = GameLang.t("Guardar lo que llevo en la mano [H]", "Store what I carry in hand [H]")
 	_hand_store_button.pressed.connect(func(): player._store_held_item(); _update_inventory())
 	left.add_child(_hand_store_button)
-	equipment_clothing_label = _add_equipment_line(left, "Ropa", "Sin abrigo")
-	equipment_backpack_label = _add_equipment_line(left, "Mochila", "Sin mochila")
+	equipment_clothing_label = _add_equipment_line(left, GameLang.t("Ropa", "Clothing"), GameLang.t("Sin abrigo", "No coat"))
+	equipment_backpack_label = _add_equipment_line(left, GameLang.t("Mochila", "Backpack"), GameLang.t("Sin mochila", "No backpack"))
 	for back_slot in range(2):
 		var back_button := Button.new()
 		back_button.custom_minimum_size = Vector2(230, 38)
@@ -2404,7 +2405,7 @@ func _build_legacy_inventory_panel() -> void:
 	cat_row.mouse_filter = Control.MOUSE_FILTER_PASS
 	right.add_child(cat_row)
 	var categories := ["all", "food", "water", "tool", "weapon", "clothing", "resource", "medical"]
-	var cat_labels := {"all": "Todo", "food": "Comida", "water": "Agua", "tool": "Herram.", "weapon": "Armas", "clothing": "Ropa", "resource": "Mat.", "medical": "Medic."}
+	var cat_labels := {"all": GameLang.t("Todo", "All"), "food": GameLang.t("Comida", "Food"), "water": GameLang.t("Agua", "Water"), "tool": GameLang.t("Herram.", "Tools"), "weapon": GameLang.t("Armas", "Weapons"), "clothing": GameLang.t("Ropa", "Cloth."), "resource": GameLang.t("Mat.", "Mats"), "medical": GameLang.t("Medic.", "Meds")}
 	for cat in categories:
 		var btn := Button.new()
 		btn.text = cat_labels[cat]
@@ -2419,14 +2420,14 @@ func _build_legacy_inventory_panel() -> void:
 
 	# Sort button
 	_inv_sort_button = Button.new()
-	_inv_sort_button.text = "Ordenar: Tipo"
+	_inv_sort_button.text = GameLang.t("Ordenar: Tipo", "Sort: Type")
 	_inv_sort_button.add_theme_font_size_override("font_size", 12)
 	_inv_sort_button.custom_minimum_size = Vector2(120, 24)
 	_inv_sort_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	_inv_sort_button.pressed.connect(_cycle_sort_mode)
 	cat_row.add_child(_inv_sort_button)
 
-	_add_inventory_section_title(right, "INVENTARIO")
+	_add_inventory_section_title(right, GameLang.t("INVENTARIO", "INVENTORY"))
 
 	inventory_grid = GridContainer.new()
 	inventory_grid.columns = 5
@@ -2465,8 +2466,8 @@ func _set_category_filter(cat: String) -> void:
 
 func _cycle_sort_mode() -> void:
 	_inv_sort_mode = (_inv_sort_mode + 1) % 4
-	var labels := ["Ninguno", "Tipo", "Nombre", "Peso"]
-	_inv_sort_button.text = "Ordenar: %s" % labels[_inv_sort_mode]
+	var labels := [GameLang.t("Ninguno", "None"), GameLang.t("Tipo", "Type"), GameLang.t("Nombre", "Name"), GameLang.t("Peso", "Weight")]
+	_inv_sort_button.text = GameLang.t("Ordenar: %s", "Sort: %s") % labels[_inv_sort_mode]
 	_update_inventory()
 
 func _get_filtered_sorted_items() -> Array:
@@ -2516,24 +2517,24 @@ func _show_inv_tooltip(item, slot_rect: Rect2) -> void:
 		return
 	var lines: Array = []
 	lines.append(item.item_name)
-	lines.append("Tipo: %s" % str(item.item_type))
-	lines.append("Peso: %.2f kg (x%d = %.2f)" % [float(item.weight), int(item.quantity), float(item.weight) * int(item.quantity)])
+	lines.append(GameLang.t("Tipo: %s", "Type: %s") % str(item.item_type))
+	lines.append(GameLang.t("Peso: %.2f kg (x%d = %.2f)", "Weight: %.2f kg (x%d = %.2f)") % [float(item.weight), int(item.quantity), float(item.weight) * int(item.quantity)])
 	if item.has_method("durability_pct") and item.item_type != "food" and item.item_type != "water":
 		var pct := int(item.durability_pct() * 100.0)
 		if pct < 100:
-			lines.append("Durabilidad: %d%%" % pct)
+			lines.append(GameLang.t("Durabilidad: %d%%", "Durability: %d%%") % pct)
 	if (item.item_name == "Botella de agua" or item.item_name == "Botella de agua llena") and item.has_method("durability_pct"):
-		lines.append("Agua: %d%%" % int(item.durability_pct() * 100.0))
+		lines.append(GameLang.t("Agua: %d%%", "Water: %d%%") % int(item.durability_pct() * 100.0))
 	if item.item_name.begins_with("Lata de ") and item.item_name.ends_with(" abierta") and item.has_method("durability_pct"):
-		lines.append("Comida: %d%%" % int(item.durability_pct() * 100.0))
+		lines.append(GameLang.t("Comida: %d%%", "Food: %d%%") % int(item.durability_pct() * 100.0))
 	if item.has_method("is_perishable") and item.is_perishable():
-		lines.append("Estado: %s" % item.spoil_state_label())
+		lines.append(GameLang.t("Estado: %s", "Condition: %s") % item.spoil_state_label())
 	if item.has_method("get_spoilage_rate") and item.get_spoilage_rate() > 0.0:
-		lines.append("Caduca en ~%.0f min" % ((100.0 - float(item.spoilage)) / float(item.get_spoilage_rate()) / 60.0))
+		lines.append(GameLang.t("Caduca en ~%.0f min", "Expires in ~%.0f min") % ((100.0 - float(item.spoilage)) / float(item.get_spoilage_rate()) / 60.0))
 	if item.has_method("is_wet") and item.is_wet():
-		lines.append("Humedad: %d%% (%s)" % [int(float(item.wetness) * 100.0), item.wet_state_label()])
+		lines.append(GameLang.t("Humedad: %d%% (%s)", "Wetness: %d%% (%s)") % [int(float(item.wetness) * 100.0), item.wet_state_label()])
 	if item.storage_capacity > 0:
-		lines.append("Almacenamiento: +%d slots" % item.storage_capacity)
+		lines.append(GameLang.t("Almacenamiento: +%d slots", "Storage: +%d slots") % item.storage_capacity)
 	_inv_tooltip_label.text = "\n".join(lines)
 	_inv_tooltip.visible = true
 	_inv_tooltip.position = Vector2(slot_rect.position.x + slot_rect.size.x + 6, slot_rect.position.y)
@@ -2584,7 +2585,7 @@ func _add_equipment_line(parent: VBoxContainer, left_text: String, right_text: S
 
 func _add_inventory_hint(parent: VBoxContainer) -> void:
 	var label := Label.new()
-	label.text = "Clic izq en objeto para ver opciones.\nClic der para soltar directamente.\nClic medio para mover objetos.\nTAB abre/cierra la mochila."
+	label.text = GameLang.t("Clic izq en objeto para ver opciones.\nClic der para soltar directamente.\nClic medio para mover objetos.\nTAB abre/cierra la mochila.", "Left-click an item for options.\nRight-click to drop it directly.\nMiddle-click to move items.\nTAB opens/closes the backpack.")
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size", 13)
 	label.add_theme_color_override("font_color", Color(0.64, 0.66, 0.59))
@@ -2592,7 +2593,7 @@ func _add_inventory_hint(parent: VBoxContainer) -> void:
 	parent.add_child(label)
 
 	var craft_btn := Button.new()
-	craft_btn.text = "Craftear Fogata (2 Troncos + 1 Palo + Cerillas)"
+	craft_btn.text = GameLang.t("Craftear Fogata (2 Troncos + 1 Palo + Cerillas)", "Craft Campfire (2 Logs + 1 Stick + Matches)")
 	craft_btn.add_theme_font_size_override("font_size", 14)
 	craft_btn.custom_minimum_size = Vector2(230, 36)
 	craft_btn.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -2847,7 +2848,7 @@ func _update_inventory() -> void:
 	for child in inventory_grid.get_children():
 		inventory_grid.remove_child(child)
 		child.queue_free()
-	inventory_weight_label.text = "PESO %.1f / %.1f KG" % [
+	inventory_weight_label.text = GameLang.t("PESO %.1f / %.1f KG", "WEIGHT %.1f / %.1f KG") % [
 		player._get_total_carry_weight() if player.has_method("_get_total_carry_weight") else player.inventory.get_total_weight(),
 		player.inventory.max_weight
 	]
@@ -2859,7 +2860,7 @@ func _update_inventory() -> void:
 
 func _update_equipment_labels() -> void:
 	if equipment_hand_label != null:
-		var hand_text := "Vacio"
+		var hand_text := GameLang.t("Vacio", "Empty")
 		var held_item = player.get_held_item()
 		if _hand_store_button != null:
 			_hand_store_button.disabled = held_item == null
@@ -2869,29 +2870,29 @@ func _update_equipment_labels() -> void:
 			if player.has_method("get_rifle_info") and player.has_method("_has_rifle_equipped") and player._has_rifle_equipped():
 				var ri: Dictionary = player.get_rifle_info()
 				var mags_left: int = int(ri.get("magazines_left", int(ceil(float(int(ri.get("reserve", 0))) / 5.0))))
-				hand_text += "\nCargador: %d/%d · Cargadores: %d (%d balas) [R]" % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), mags_left, int(ri.get("reserve", 0))]
-		equipment_hand_label.text = "Manos\n%s" % hand_text
+				hand_text += GameLang.t("\nCargador: %d/%d · Cargadores: %d (%d balas) [R]", "\nMagazine: %d/%d · Magazines: %d (%d rounds) [R]") % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), mags_left, int(ri.get("reserve", 0))]
+		equipment_hand_label.text = GameLang.t("Manos\n%s", "Hands\n%s") % hand_text
 	if equipment_clothing_label != null:
 		var parts: Array = []
 		if "_equipped_slots" in player:
 			for slot in player._equipped_slots:
 				parts.append(str(player._equipped_slots[slot]))
 		if parts.is_empty():
-			var clothing_text := "Sin ropa"
+			var clothing_text := GameLang.t("Sin ropa", "No clothing")
 			if not player.equipped_clothing.is_empty():
 				clothing_text = player.equipped_clothing
 			parts.append(clothing_text)
-		equipment_clothing_label.text = "Ropa\n%s" % "\n".join(parts)
+		equipment_clothing_label.text = GameLang.t("Ropa\n%s", "Clothing\n%s") % "\n".join(parts)
 	if equipment_backpack_label != null:
-		var backpack_text := "Sin mochila"
+		var backpack_text := GameLang.t("Sin mochila", "No backpack")
 		if not player.equipped_backpack.is_empty():
 			backpack_text = player.equipped_backpack
-		var cap_text := "Slots: %d | Peso: %.1f/%.1f kg" % [
+		var cap_text := GameLang.t("Slots: %d | Peso: %.1f/%.1f kg", "Slots: %d | Weight: %.1f/%.1f kg") % [
 			player.inventory.max_slots,
 			player._get_total_carry_weight() if player.has_method("_get_total_carry_weight") else player.inventory.get_total_weight(),
 			player.inventory.max_weight
 		]
-		equipment_backpack_label.text = "Mochila\n%s\n%s" % [backpack_text, cap_text]
+		equipment_backpack_label.text = GameLang.t("Mochila\n%s\n%s", "Backpack\n%s\n%s") % [backpack_text, cap_text]
 	_update_back_item_buttons()
 
 func _update_back_item_buttons() -> void:
@@ -2900,12 +2901,12 @@ func _update_back_item_buttons() -> void:
 	for slot in range(_back_use_buttons.size()):
 		var button := _back_use_buttons[slot]
 		var data: Dictionary = player.get_back_item_data(slot)
-		var shoulder := "izquierdo" if slot == 0 else "derecho"
+		var shoulder := GameLang.t("izquierdo", "left") if slot == 0 else GameLang.t("derecho", "right")
 		if data.is_empty():
-			button.text = "Hombro %s: vacío" % shoulder
+			button.text = GameLang.t("Hombro %s: vacío", "Shoulder %s: empty") % shoulder
 			button.disabled = true
 		else:
-			button.text = "Usar %s (%s) [J]" % [str(data.get("name", "Objeto")), shoulder]
+			button.text = GameLang.t("Usar %s (%s) [J]", "Use %s (%s) [J]") % [str(data.get("name", GameLang.t("Objeto", "Item"))), shoulder]
 			button.disabled = false
 
 func _on_use_back_item_pressed(slot: int) -> void:
@@ -3005,18 +3006,18 @@ func _create_inventory_slot(index: int, item) -> void:
 		label.text = "-"
 		label.add_theme_color_override("font_color", Color(0.36, 0.38, 0.34))
 	else:
-		var held_label := "EN MANO\n" if player != null and player.has_method("get_held_item") and player.get_held_item() == item else ""
+		var held_label := GameLang.t("EN MANO\n", "IN HAND\n") if player != null and player.has_method("get_held_item") and player.get_held_item() == item else ""
 		label.text = "%s%s\nx%d" % [held_label, item.item_name, item.quantity]
 		if (item.item_name == "Botella de agua" or item.item_name == "Botella de agua llena") and item.has_method("durability_pct"):
 			var wpct := int(item.durability_pct() * 100.0)
-			label.text += "\nAgua: %d%%" % wpct
+			label.text += GameLang.t("\nAgua: %d%%", "\nWater: %d%%") % wpct
 			if wpct < 25:
 				label.add_theme_color_override("font_color", Color(0.96, 0.40, 0.30))
 			elif wpct < 50:
 				label.add_theme_color_override("font_color", Color(0.92, 0.78, 0.30))
 		elif item.item_name.begins_with("Lata de ") and item.item_name.ends_with(" abierta") and item.has_method("durability_pct"):
 			var cpct := int(item.durability_pct() * 100.0)
-			label.text += "\nComida: %d%%" % cpct
+			label.text += GameLang.t("\nComida: %d%%", "\nFood: %d%%") % cpct
 			if cpct < 25:
 				label.add_theme_color_override("font_color", Color(0.96, 0.40, 0.30))
 			elif cpct < 50:
@@ -3193,7 +3194,7 @@ func _set_prompt(text: String) -> void:
 		dot_size = 6.0
 	if text.to_lower().find("talar") >= 0:
 		span = 30.0
-	elif text.to_lower().find("pescar") >= 0:
+	elif text.to_lower().find("pescar") >= 0 or text.to_lower().find("fish") >= 0:
 		span = 28.0
 	elif text.to_lower().find("plantar") >= 0 or text.to_lower().find("cosechar") >= 0:
 		span = 26.0
@@ -3236,7 +3237,7 @@ func _get_crosshair_action_color(text: String, active: bool) -> Color:
 		return Color(0.45, 0.95, 0.45, 0.96)
 	if lower.find("plantar") >= 0:
 		return Color(0.45, 0.82, 0.35, 0.96)
-	if lower.find("pescar") >= 0:
+	if lower.find("pescar") >= 0 or lower.find("fish") >= 0:
 		return Color(0.35, 0.72, 1.0, 0.96)
 	if lower.find("talar") >= 0:
 		return Color(1.0, 0.60, 0.26, 0.96)
@@ -3452,14 +3453,14 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(name_label)
 	var use_btn := Button.new()
-	use_btn.text = "Usar"
+	use_btn.text = GameLang.t("Usar", "Use")
 	use_btn.add_theme_font_size_override("font_size", 14)
 	use_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(use_btn)
 	var interactive_btn := Button.new()
 	interactive_btn.visible = false
 	var item_is_held: bool = player.get_held_item() == item
-	interactive_btn.text = "Guardar en inventario" if item_is_held else "Usar"
+	interactive_btn.text = GameLang.t("Guardar en inventario", "Store in inventory") if item_is_held else GameLang.t("Usar", "Use")
 	interactive_btn.add_theme_font_size_override("font_size", 14)
 	interactive_btn.custom_minimum_size = Vector2(220, 30)
 	interactive_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3467,7 +3468,7 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 	# Add Beber button for water items
 	if str(item.item_type) == "water":
 		var drink_btn := Button.new()
-		drink_btn.text = "Beber"
+		drink_btn.text = GameLang.t("Beber", "Drink")
 		drink_btn.add_theme_font_size_override("font_size", 14)
 		drink_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(drink_btn)
@@ -3475,7 +3476,7 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 	# Add Comer button for food items
 	if str(item.item_type) == "food":
 		var eat_btn := Button.new()
-		eat_btn.text = "Comer"
+		eat_btn.text = GameLang.t("Comer", "Eat")
 		eat_btn.add_theme_font_size_override("font_size", 14)
 		eat_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(eat_btn)
@@ -3489,9 +3490,9 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 			if has_matches or has_sticks:
 				var light_btn := Button.new()
 				if has_matches:
-					light_btn.text = "Encender con cerillas"
+					light_btn.text = GameLang.t("Encender con cerillas", "Light with matches")
 				else:
-					light_btn.text = "Encender con 2 palos (8s)"
+					light_btn.text = GameLang.t("Encender con 2 palos (8s)", "Light with 2 sticks (8s)")
 				light_btn.add_theme_font_size_override("font_size", 14)
 				light_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				vbox.add_child(light_btn)
@@ -3512,7 +3513,7 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 				break
 		if has_knife:
 			var cut_btn := Button.new()
-			cut_btn.text = "Cortar en trapos"
+			cut_btn.text = GameLang.t("Cortar en trapos", "Cut into rags")
 			cut_btn.add_theme_font_size_override("font_size", 14)
 			cut_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			vbox.add_child(cut_btn)
@@ -3524,18 +3525,18 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 		can_hang = player.get_held_item() == item and player.can_store_held_on_back()
 	if can_hang:
 		var back_btn := Button.new()
-		back_btn.text = "Guardar en espalda"
+		back_btn.text = GameLang.t("Guardar en espalda", "Store on back")
 		back_btn.add_theme_font_size_override("font_size", 14)
 		back_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(back_btn)
 		_context_menu_has_back = true
 	var drop_btn := Button.new()
-	drop_btn.text = "Soltar"
+	drop_btn.text = GameLang.t("Soltar", "Drop")
 	drop_btn.add_theme_font_size_override("font_size", 14)
 	drop_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(drop_btn)
 	var store_btn := Button.new()
-	store_btn.text = "Guardar en inventario"
+	store_btn.text = GameLang.t("Guardar en inventario", "Store in inventory")
 	store_btn.visible = false
 	store_btn.custom_minimum_size = Vector2(220, 30)
 	store_btn.add_theme_font_size_override("font_size", 14)
@@ -3552,7 +3553,7 @@ func _show_context_menu(slot_index: int, slot_rect: Rect2) -> void:
 		if CraftingSystemScript._can_craft(recipe, player.inventory.items):
 			var recipe_label = CraftingSystemScript.get_recipe_label(recipe)
 			var combine_btn := Button.new()
-			combine_btn.text = "Combinar: %s" % recipe_label
+			combine_btn.text = GameLang.t("Combinar: %s", "Combine: %s") % recipe_label
 			combine_btn.add_theme_font_size_override("font_size", 13)
 			combine_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			combine_btn.custom_minimum_size = Vector2(220, 30)
@@ -3748,7 +3749,7 @@ func _on_use_pressed() -> void:
 		player.equip_clothing(str(item.item_name), _inv_color, item)
 	elif itype == "backpack":
 		player.equip_backpack(str(item.item_name))
-		player.notice.emit("Te equipas %s. Puedes cargar mas." % item.item_name)
+		player.notice.emit(GameLang.t("Te equipas %s. Puedes cargar mas.", "You equip %s. You can carry more.") % item.item_name)
 	else:
 		player._select_held_item(real_idx)
 	selected_slot_index = -1
@@ -3761,7 +3762,7 @@ func _on_interactive_pressed() -> void:
 	if real_idx < 0 or real_idx >= player.inventory.items.size():
 		return
 	player._select_held_item(real_idx)
-	player.notice.emit("Tienes %s en la mano." % player.inventory.items[real_idx].item_name)
+	player.notice.emit(GameLang.t("Tienes %s en la mano.", "You are holding %s.") % player.inventory.items[real_idx].item_name)
 	selected_slot_index = -1
 	_close_context_menu()
 	if inventory_visible:

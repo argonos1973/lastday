@@ -3,6 +3,7 @@ extends Node3D
 const ShadowQuality = preload("res://scripts/ShadowQuality.gd")
 const GraphicsSettings = preload("res://scripts/GraphicsSettings.gd")
 const ClientFrameProfilerScript = preload("res://scripts/ClientFrameProfiler.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
 var _shadow_quality: int = ShadowQuality.selected()
 
 const PlayerControllerScript = preload("res://scripts/PlayerController.gd")
@@ -589,52 +590,52 @@ const _LOADING_TEX_3 := preload("res://assets/loading/04_lago_camiseta_amarilla.
 const _LOADING_TEXTURES: Array[Texture2D] = [_LOADING_TEX_0, _LOADING_TEX_1, _LOADING_TEX_2, _LOADING_TEX_3]
 
 const _LOADING_TIPS := [
-	"Tala arboles con el hacha para obtener troncos.",
-	"Talla un tronco con el cuchillo o el hacha para obtener 2 palos.",
-	"Afila un palo con el cuchillo para hacer un palo afilado.",
-	"Combina un palo afilado con una piedra para fabricar una lanza.",
-	"Combina un palo afilado con carne cruda para ensartarla y poder cocinarla.",
-	"Trenza dos trapos para hacer una cuerda.",
-	"Combina una cuerda con un palo afilado para fabricar una caña de pescar de tres usos.",
-	"Combina un palo afilado con carne cruda para crear una caña de pescar con cebo.",
-	"Combina un palo con trapos para fabricar una antorcha.",
-	"Combina 2 troncos y 1 palo para construir una fogata.",
-	"Necesitas 11 palos para construir un refugio.",
-	"Usa las cerillas para encender la fogata.",
-	"Cocina la carne ensartada en una hoguera para obtener carne cocinada.",
-	"Combina el cuchillo con una lata para abrirla y poder comer su contenido.",
-	"Corta ropa vieja con el cuchillo para obtener trapos.",
-	"Bebe agua del rio o del lago para mantener tu sed a raya.",
-	"Llena una botella de plastico en el rio para obtener una botella de agua.",
-	"Puedes pescar en las zonas de pesca del rio con una caña.",
-	"Recoge naranjas e higos de los arboles frutales.",
-	"Corta arbustos para obtener bayas silvestres y semillas.",
-	"Planta semillas en un huerto y vuelve mas tarde para cosechar verduras.",
-	"Destaza los animales muertos para obtener carne cruda.",
-	"Ensarta la carne cruda de lobo en un palo afilado antes de cocinarla.",
-	"El hacha se gasta con el uso, cuidala para que no se rompa.",
-	"Los lobos atacan en manada, mantente alerta cerca del bosque.",
-	"La noche es peligrosa, prepara una hoguera antes de que oscurezca.",
-	"Viste ropa para protegerte del frio y la lluvia.",
-	"Busca piedras y troncos para construir tu campamento.",
-	"El hambre y la sed bajan tu salud, mantente alimentado.",
-	"Las hogueras tambien ahuyentan a los animales salvajes.",
-	"Guarda comida enlatada para emergencias, no perece.",
-	"El fuego se apaga con la lluvia, busca refugio para cocinar.",
-	"Mantente alejado de los lobos heridos, son mas peligrosos.",
-	"No corras en la oscuridad, puedes caer en una pendiente.",
-	"La lluvia moja la ropa y aumenta el riesgo de hipotermia.",
-	"Construye cerca del agua pero no demasiado cerca del bosque.",
-	"Sube a zonas altas para orientarte y divisar el terreno.",
-	"El frio extremo baja tu salud sin que te des cuenta.",
-	"Corta arbustos para despejar el camino alrededor de tu refugio.",
-	"Guarda palos y piedras, siempre los necesitaras para construir.",
-	"El amanecer es el momento mas seguro para explorar.",
-	"No te adentres en el bosque sin un arma o una hoguera cerca.",
-	"Si ves lobos acechando, enciende una hoguera para ahuyentarlos.",
-	"La niebla reduce la visibilidad, lleva una antorcha para guiarte.",
-	"Sigue los rastros de animales para encontrar presas.",
-	"Un buen campamento necesita paredes, suelo y techo."
+	["Tala arboles con el hacha para obtener troncos.", "Fell trees with the axe to get logs."],
+	["Talla un tronco con el cuchillo o el hacha para obtener 2 palos.", "Carve a log with the knife or the axe to get 2 sticks."],
+	["Afila un palo con el cuchillo para hacer un palo afilado.", "Sharpen a stick with the knife to make a sharp stick."],
+	["Combina un palo afilado con una piedra para fabricar una lanza.", "Combine a sharp stick with a stone to craft a spear."],
+	["Combina un palo afilado con carne cruda para ensartarla y poder cocinarla.", "Combine a sharp stick with raw meat to skewer it for cooking."],
+	["Trenza dos trapos para hacer una cuerda.", "Braid two rags to make a rope."],
+	["Combina una cuerda con un palo afilado para fabricar una caña de pescar de tres usos.", "Combine a rope with a sharp stick to craft a three-use fishing rod."],
+	["Combina un palo afilado con carne cruda para crear una caña de pescar con cebo.", "Combine a sharp stick with raw meat to make a baited fishing rod."],
+	["Combina un palo con trapos para fabricar una antorcha.", "Combine a stick with rags to craft a torch."],
+	["Combina 2 troncos y 1 palo para construir una fogata.", "Combine 2 logs and 1 stick to build a campfire."],
+	["Necesitas 11 palos para construir un refugio.", "You need 11 sticks to build a shelter."],
+	["Usa las cerillas para encender la fogata.", "Use the matches to light the campfire."],
+	["Cocina la carne ensartada en una hoguera para obtener carne cocinada.", "Cook the skewered meat on a campfire to get cooked meat."],
+	["Combina el cuchillo con una lata para abrirla y poder comer su contenido.", "Combine the knife with a can to open it and eat its contents."],
+	["Corta ropa vieja con el cuchillo para obtener trapos.", "Cut old clothing with the knife to get rags."],
+	["Bebe agua del rio o del lago para mantener tu sed a raya.", "Drink water from the river or the lake to keep your thirst at bay."],
+	["Llena una botella de plastico en el rio para obtener una botella de agua.", "Fill a plastic bottle in the river to get a bottle of water."],
+	["Puedes pescar en las zonas de pesca del rio con una caña.", "You can fish in the river fishing spots with a rod."],
+	["Recoge naranjas e higos de los arboles frutales.", "Pick oranges and figs from the fruit trees."],
+	["Corta arbustos para obtener bayas silvestres y semillas.", "Cut bushes to get wild berries and seeds."],
+	["Planta semillas en un huerto y vuelve mas tarde para cosechar verduras.", "Plant seeds in a garden bed and come back later to harvest vegetables."],
+	["Destaza los animales muertos para obtener carne cruda.", "Gut dead animals to get raw meat."],
+	["Ensarta la carne cruda de lobo en un palo afilado antes de cocinarla.", "Skewer raw wolf meat on a sharp stick before cooking it."],
+	["El hacha se gasta con el uso, cuidala para que no se rompa.", "The axe wears out with use; take care of it so it does not break."],
+	["Los lobos atacan en manada, mantente alerta cerca del bosque.", "Wolves attack in packs; stay alert near the forest."],
+	["La noche es peligrosa, prepara una hoguera antes de que oscurezca.", "Night is dangerous; prepare a campfire before dark."],
+	["Viste ropa para protegerte del frio y la lluvia.", "Wear clothes to protect yourself from the cold and the rain."],
+	["Busca piedras y troncos para construir tu campamento.", "Look for stones and logs to build your camp."],
+	["El hambre y la sed bajan tu salud, mantente alimentado.", "Hunger and thirst lower your health; stay fed."],
+	["Las hogueras tambien ahuyentan a los animales salvajes.", "Campfires also scare wild animals away."],
+	["Guarda comida enlatada para emergencias, no perece.", "Save canned food for emergencies; it does not perish."],
+	["El fuego se apaga con la lluvia, busca refugio para cocinar.", "Fire goes out in the rain; find shelter to cook."],
+	["Mantente alejado de los lobos heridos, son mas peligrosos.", "Stay away from wounded wolves; they are more dangerous."],
+	["No corras en la oscuridad, puedes caer en una pendiente.", "Do not run in the dark; you can fall down a slope."],
+	["La lluvia moja la ropa y aumenta el riesgo de hipotermia.", "Rain wets your clothes and raises the risk of hypothermia."],
+	["Construye cerca del agua pero no demasiado cerca del bosque.", "Build near water but not too close to the forest."],
+	["Sube a zonas altas para orientarte y divisar el terreno.", "Climb high ground to orient yourself and survey the terrain."],
+	["El frio extremo baja tu salud sin que te des cuenta.", "Extreme cold lowers your health without you noticing."],
+	["Corta arbustos para despejar el camino alrededor de tu refugio.", "Cut bushes to clear the path around your shelter."],
+	["Guarda palos y piedras, siempre los necesitaras para construir.", "Keep sticks and stones; you will always need them for building."],
+	["El amanecer es el momento mas seguro para explorar.", "Dawn is the safest time to explore."],
+	["No te adentres en el bosque sin un arma o una hoguera cerca.", "Do not venture into the forest without a weapon or a campfire nearby."],
+	["Si ves lobos acechando, enciende una hoguera para ahuyentarlos.", "If you see wolves prowling, light a campfire to scare them off."],
+	["La niebla reduce la visibilidad, lleva una antorcha para guiarte.", "Fog reduces visibility; carry a torch to guide you."],
+	["Sigue los rastros de animales para encontrar presas.", "Follow animal tracks to find prey."],
+	["Un buen campamento necesita paredes, suelo y techo.", "A good camp needs walls, floor and roof."]
 ]
 
 
@@ -666,7 +667,7 @@ func _create_loading_overlay() -> void:
 	root.add_child(_loading_rect)
 	# Loading text (centered)
 	_loading_label = Label.new()
-	_loading_label.text = "Generando mundo..."
+	_loading_label.text = GameLang.t("Generando mundo...", "Generating world...")
 	_loading_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -939,7 +940,7 @@ func _ready() -> void:
 		if _offline_death_notice_pending:
 			_try_show_offline_death_notice()
 		else:
-			hud.show_notice("Haz clic en la ventana para capturar el raton. Sobrevive.")
+			hud.show_notice(GameLang.t("Haz clic en la ventana para capturar el raton. Sobrevive.", "Click on the window to capture the mouse. Survive."))
 	if OS.get_environment("LD_CLIENT_PROFILE") == "1" and (net == null or not net.is_dedicated_server):
 		_client_profiler = ClientFrameProfilerScript.new()
 		add_child(_client_profiler)
@@ -1059,9 +1060,35 @@ const _LOADING_PHASE_TARGET := {
 	"Preparando gráficos...": 0.99,
 }
 
+func _loading_phase_display(text: String) -> String:
+	match text:
+		"Generando mundo...":
+			return GameLang.t("Generando mundo...", "Generating world...")
+		"Generando terreno...":
+			return GameLang.t("Generando terreno...", "Generating terrain...")
+		"Construyendo casas...":
+			return GameLang.t("Construyendo casas...", "Building houses...")
+		"Generando vegetacion...":
+			return GameLang.t("Generando vegetacion...", "Generating vegetation...")
+		"Plantando bosque...":
+			return GameLang.t("Plantando bosque...", "Planting forest...")
+		"Levantando la ciudad...":
+			return GameLang.t("Levantando la ciudad...", "Raising the city...")
+		"Esculpindo la montaña...":
+			return GameLang.t("Esculpindo la montaña...", "Sculpting the mountain...")
+		"Plantando la hojarasca...":
+			return GameLang.t("Plantando la hojarasca...", "Planting leaf litter...")
+		"Generando fauna...":
+			return GameLang.t("Generando fauna...", "Generating wildlife...")
+		"Preparando entorno cercano...":
+			return GameLang.t("Preparando entorno cercano...", "Preparing nearby environment...")
+		"Preparando gráficos...":
+			return GameLang.t("Preparando gráficos...", "Preparing graphics...")
+	return text
+
 func _set_loading_phase(text: String) -> void:
 	if _loading_label != null:
-		_loading_label.text = text
+		_loading_label.text = _loading_phase_display(text)
 	if _LOADING_PHASE_TARGET.has(text):
 		_loading_bar_target = _LOADING_PHASE_TARGET[text]
 	_loading_phase += 1
@@ -1076,11 +1103,11 @@ func _get_next_tip() -> String:
 		_tip_pool = _LOADING_TIPS.duplicate()
 		_tip_pool.shuffle()
 		_tip_index = 0
-	var tip: String = _tip_pool[_tip_index]
+	var tip: Array = _tip_pool[_tip_index]
 	_tip_index += 1
 	if _tip_index >= _tip_pool.size():
 		_tip_pool.clear()
-	return tip
+	return GameLang.t(tip[0], tip[1])
 
 func _cleanup_tent_rifle() -> void:
 	if player == null or not is_instance_valid(player) or player.inventory == null:
@@ -1127,7 +1154,7 @@ func _process_loading_countdown(delta: float) -> void:
 		return
 	var secs := ceili(_loading_countdown)
 	if _loading_label != null:
-		_loading_label.text = "Iniciando... %d" % secs
+		_loading_label.text = GameLang.t("Iniciando... %d", "Starting... %d") % secs
 
 func _exit_tree() -> void:
 	# Force final state + inventory sync before disconnecting
@@ -1210,14 +1237,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_quit_final_sent = false
 			_seat_player_for_logout()
 			if hud != null and hud.has_method("show_countdown"):
-				hud.show_countdown("Saliendo del juego (ESC para cancelar)", 5.0)
+				hud.show_countdown(GameLang.t("Saliendo del juego (ESC para cancelar)", "Quitting game (ESC to cancel)"), 5.0)
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _quit_active:
 		_quit_active = false
 		_quit_countdown = 0.0
 		_quit_final_sent = false
 		if hud != null:
-			hud.show_notice("Salida cancelada.")
+			hud.show_notice(GameLang.t("Salida cancelada.", "Quit cancelled."))
 			if "countdown_timer" in hud:
 				hud.countdown_timer = 0.0
 			if hud.countdown_label != null:
@@ -1747,7 +1774,7 @@ func _tick_campfire_fires() -> void:
 					action.set_meta("torch_durability", 0.0)
 					action.remove_meta("fire_name")
 					if player != null:
-						player.notice.emit("La antorcha se ha apagado.")
+						player.notice.emit(GameLang.t("La antorcha se ha apagado.", "The torch has gone out."))
 				else:
 					var visual_name := str(action.get_meta("visual_name", ""))
 					if not visual_name.is_empty():
@@ -1788,7 +1815,7 @@ func _tick_campfire_fires() -> void:
 				if _built_campfires[i] is Dictionary and _built_campfires[i].get("id", "") == expired_action_id:
 					_built_campfires.remove_at(i)
 		if not is_torch and player != null:
-			player.notice.emit("La fogata se ha apagado.")
+			player.notice.emit(GameLang.t("La fogata se ha apagado.", "The campfire has gone out."))
 		_save_world_change_silent()
 
 func get_lit_campfire_positions() -> Array:
@@ -1817,7 +1844,7 @@ func _apply_campfire_effect(player_node: Node3D, delta: float) -> void:
 			player_node.stats.health -= 5.0 * delta
 			emit_stats = true
 			if randf() < delta * 2.0:
-				player_node.notice.emit("Te quemas al estar demasiado cerca del fuego.")
+				player_node.notice.emit(GameLang.t("Te quemas al estar demasiado cerca del fuego.", "You burn yourself for being too close to the fire."))
 		elif dist_sq < 16.0 and dy < 2.5:
 			var dist: float = sqrt(dist_sq)
 			var warmth_factor: float = 1.0 - (dist - 0.6) / 3.4
@@ -1888,15 +1915,15 @@ func _tick_drink_hold(delta: float) -> void:
 		if _drink_hold_source.action_type=="drink_seawater":
 			_stats.get_sick(20.0)
 			_stats.thirst=maxf(0,_stats.thirst-5.0)
-			_drink_hold_actor.notice.emit("El agua salada te ha enfermado y te deshidrata.")
+			_drink_hold_actor.notice.emit(GameLang.t("El agua salada te ha enfermado y te deshidrata.", "The salt water has made you sick and dehydrates you."))
 		elif _stats.thirst >= _stats.max_stat - 2.0:
 			_stats.overdrink_count += 1
 			if _stats.overdrink_count >= 3 and _stats.has_method("get_sick"):
 				_stats.get_sick(40.0)
 				_stats.overdrink_count = 0
-				_drink_hold_actor.notice.emit("Has bebido demasiada agua. Te sientes mal.")
+				_drink_hold_actor.notice.emit(GameLang.t("Has bebido demasiada agua. Te sientes mal.", "You drank too much water. You feel sick."))
 			else:
-				_drink_hold_actor.notice.emit("No tienes sed pero bebes de todas formas. Te sientes hinchado.")
+				_drink_hold_actor.notice.emit(GameLang.t("No tienes sed pero bebes de todas formas. Te sientes hinchado.", "You are not thirsty but drink anyway. You feel bloated."))
 		else:
 			var _ot_river: float = float(_stats.thirst)
 			var _ohp_river: float = float(_stats.health)
@@ -1904,8 +1931,8 @@ func _tick_drink_hold(delta: float) -> void:
 			if _stats.thirst > 35.0:
 				_stats.health = min(_stats.max_health, _stats.health + max(1.0, 5.0 * 0.15))
 			var _r_river: String = _drink_hold_actor.inventory._fmt_restore(0.0, 0.0, _ot_river, float(_stats.thirst), _ohp_river, float(_stats.health))
-			var _drink_source: String = str(_drink_hold_actor.get_meta("drink_source", "del rio"))
-			_drink_hold_actor.notice.emit("Bebes agua %s.%s" % [_drink_source, _r_river])
+			var _drink_source: String = str(_drink_hold_actor.get_meta("drink_source", GameLang.t("del rio", "from the river")))
+			_drink_hold_actor.notice.emit(GameLang.t("Bebes agua %s.%s", "You drink water %s.%s") % [_drink_source, _r_river])
 		_stats.changed.emit()
 		_play_actor_action(_drink_hold_actor, "plant", 1.2)
 		if _drink_hold_actor.has_method("_play_consumption_audio"):
@@ -1933,9 +1960,9 @@ func _tick_world_actions(delta: float) -> void:
 				# each client grows crops locally so every farmer gets the ping.
 				if action.action_state != _crop_prev_state:
 					if action.action_state == "ready" and player != null and is_instance_valid(player):
-						player.notice.emit("Un cultivo del huerto esta listo para recolectar.")
+						player.notice.emit(GameLang.t("Un cultivo del huerto esta listo para recolectar.", "A garden crop is ready to harvest."))
 					elif action.action_state == "rotten" and player != null and is_instance_valid(player):
-						player.notice.emit("Un cultivo del huerto se ha podrido.")
+						player.notice.emit(GameLang.t("Un cultivo del huerto se ha podrido.", "A garden crop has rotted."))
 				# Ripe/rotten transitions carry the ready timestamp so saves and
 				# late-join syncs reproduce the same spoilage window.
 				if action.action_state in ["ready", "rotten"]:
@@ -2142,13 +2169,13 @@ func _update_weather_effects(delta: float) -> void:
 		var was_dry: bool = player.stats.wetness <= 0.02
 		player.apply_precipitation_wetness(wet_gain)
 		if was_dry and player.stats.wetness > 0.05:
-			player.notice.emit("La ropa se empapa. El frío cala.")
+			player.notice.emit(GameLang.t("La ropa se empapa. El frío cala.", "Your clothes get soaked. The cold seeps in."))
 	# Storm lightning and thunder
 	_storm_active = storm
 	if storm:
 		if not _storm_notice_sent:
 			_storm_notice_sent = true
-			player.notice.emit("Tormenta electrica! Busca refugio.")
+			player.notice.emit(GameLang.t("Tormenta electrica! Busca refugio.", "Thunderstorm! Seek shelter."))
 		_lightning_cooldown -= weather_elapsed
 		if _lightning_cooldown <= 0.0:
 			_lightning_flash = 1.0
@@ -2184,7 +2211,7 @@ func _apply_network_weather(observation: Dictionary) -> void:
 		return
 	hud._real_weather_code = int(observation.get("weather_code", -1))
 	hud._real_temp_parsed = float(observation.get("temperature", -999.0))
-	hud._real_temp = "%.0f°C" % hud._real_temp_parsed if hud._real_temp_parsed > -999.0 else "Sin datos"
+	hud._real_temp = "%.0f°C" % hud._real_temp_parsed if hud._real_temp_parsed > -999.0 else GameLang.t("Sin datos", "No data")
 	hud._real_weather_desc = hud._weather_code_to_desc(hud._real_weather_code)
 	hud._real_rain = float(observation.get("rain", 0.0))
 	hud._real_snow = float(observation.get("snow", 0.0))
@@ -2306,7 +2333,7 @@ func _extinguish_fires_in_rain(elapsed: float) -> void:
 		if not _is_loot_sheltered(cf_pos) and not fire_name.is_empty():
 			_extinguish_fire_by_name(fire_name)
 			if player != null:
-				player.notice.emit("La lluvia ha apagado tu fogata.")
+				player.notice.emit(GameLang.t("La lluvia ha apagado tu fogata.", "The rain has put out your campfire."))
 	# Extinguish player torch
 	if player != null and player.has_method("get_held_item"):
 		var held = player.get_held_item()
@@ -2316,7 +2343,7 @@ func _extinguish_fires_in_rain(elapsed: float) -> void:
 				held.set_meta("torch_durability", 0.0)
 				if player.has_method("_clear_torch_attachment"):
 					player._clear_torch_attachment()
-				player.notice.emit("La lluvia ha apagado tu antorcha.")
+				player.notice.emit(GameLang.t("La lluvia ha apagado tu antorcha.", "The rain has put out your torch."))
 
 func _extinguish_fire_by_name(fire_name: String) -> void:
 	# Find and remove the fire visual + its WorldAction
@@ -2375,56 +2402,56 @@ func _tick_stat_warnings(delta: float, p) -> void:
 		msg = "Te sientes muy debil. Necesitas curarte urgente."
 		key = "health_critical"
 	elif s.body_temperature > 39.0:
-		msg = "Tienes mucha fiebre. Busca sombra y agua fresca."
+		msg = GameLang.t("Tienes mucha fiebre. Busca sombra y agua fresca.", "You have a high fever. Find shade and cool water.")
 		key = "temp_hot_critical"
 	elif s.body_temperature < 34.5:
-		msg = "Estas congelandote. Busca abrigo o fuego."
+		msg = GameLang.t("Estas congelandote. Busca abrigo o fuego.", "You are freezing. Find shelter or fire.")
 		key = "temp_cold_critical"
 	elif s.thirst < 10.0:
-		msg = "Tienes muchisima sed. Bebe agua pronto."
+		msg = GameLang.t("Tienes muchisima sed. Bebe agua pronto.", "You are extremely thirsty. Drink water soon.")
 		key = "thirst_critical"
 	elif s.hunger < 10.0:
-		msg = "Te mueres de hambre. Come algo ya."
+		msg = GameLang.t("Te mueres de hambre. Come algo ya.", "You are starving. Eat something now.")
 		key = "hunger_critical"
 	elif s.sleep < 10.0:
-		msg = "Estas exhausto. Necesitas dormir."
+		msg = GameLang.t("Estas exhausto. Necesitas dormir.", "You are exhausted. You need to sleep.")
 		key = "sleep_critical"
 	elif s.body_temperature > 37.8 and s.body_temperature <= 39.0:
-		msg = "Tienes calor. Bebe agua y descansa a la sombra."
+		msg = GameLang.t("Tienes calor. Bebe agua y descansa a la sombra.", "You are hot. Drink water and rest in the shade.")
 		key = "temp_hot"
 	elif s.body_temperature < 35.4 and s.body_temperature >= 34.5:
-		msg = "Tienes frio. Abrigate o acercate al fuego."
+		msg = GameLang.t("Tienes frio. Abrigate o acercate al fuego.", "You are cold. Dress warm or get close to a fire.")
 		key = "temp_cold"
 	elif s.thirst < 25.0:
-		msg = "Te entra sed. Bebe agua."
+		msg = GameLang.t("Te entra sed. Bebe agua.", "You are getting thirsty. Drink water.")
 		key = "thirst_low"
 	elif s.hunger < 25.0:
-		msg = "Te entra hambre. Come algo."
+		msg = GameLang.t("Te entra hambre. Come algo.", "You are getting hungry. Eat something.")
 		key = "hunger_low"
 	elif s.sleep < 25.0:
-		msg = "Te entra sueno. Descansa o duerme."
+		msg = GameLang.t("Te entra sueno. Descansa o duerme.", "You are getting sleepy. Rest or sleep.")
 		key = "sleep_low"
 	elif s.sleep < 60.0:
-		msg = "Empiezas a tener sueno. Descansa pronto."
+		msg = GameLang.t("Empiezas a tener sueno. Descansa pronto.", "You are starting to feel sleepy. Rest soon.")
 		key = "sleep_moderate"
 	elif s.energy < 15.0:
-		msg = "Estas muy cansado. Deja de correr y descansa."
+		msg = GameLang.t("Estas muy cansado. Deja de correr y descansa.", "You are very tired. Stop running and rest.")
 		key = "energy_low"
 	elif s.sick:
-		msg = "Te sientes enfermo. Cuidate."
+		msg = GameLang.t("Te sientes enfermo. Cuidate.", "You feel sick. Take care of yourself.")
 		key = "sick"
 	# Independent sleep warning: not blocked by the elif chain above
 	if key.begins_with("sleep") == false:
 		var sleep_msg := ""
 		var sleep_key := ""
 		if s.sleep < 10.0:
-			sleep_msg = "Estas exhausto. Necesitas dormir."
+			sleep_msg = GameLang.t("Estas exhausto. Necesitas dormir.", "You are exhausted. You need to sleep.")
 			sleep_key = "sleep_critical"
 		elif s.sleep < 30.0:
-			sleep_msg = "Te entra sueno. Descansa o duerme."
+			sleep_msg = GameLang.t("Te entra sueno. Descansa o duerme.", "You are getting sleepy. Rest or sleep.")
 			sleep_key = "sleep_low"
 		elif s.sleep < 60.0:
-			sleep_msg = "Empiezas a tener sueno. Descansa pronto."
+			sleep_msg = GameLang.t("Empiezas a tener sueno. Descansa pronto.", "You are starting to feel sleepy. Rest soon.")
 			sleep_key = "sleep_moderate"
 		if sleep_msg != "":
 			var sleep_cooldown: float = 20.0 if _stat_warning_cooldowns.has(sleep_key) else 12.0
@@ -2675,11 +2702,11 @@ func sleep_at_shelter() -> void:
 	player.stats.rest(6.0)
 	day_cycle.skip_to_morning()
 	save_current_game()
-	hud.show_notice("Duermes unas horas. Amanece frio y silencioso.")
+	hud.show_notice(GameLang.t("Duermes unas horas. Amanece frio y silencioso.", "You sleep for a few hours. Dawn breaks cold and silent."))
 
 func listen_radio() -> void:
 	var message: String = radio.listen()
-	hud.show_notice("Radio: \"%s\"" % message)
+	hud.show_notice(GameLang.t("Radio: \"%s\"", "Radio: \"%s\"") % message)
 
 func _setup_tca_sky_params(sky_material: ShaderMaterial) -> void:
 	sky_material.set_shader_parameter("sky_top_color", Color(0.34, 0.62, 0.95, 1))
@@ -2782,7 +2809,7 @@ func _create_day_night() -> void:
 	day_cycle.night_started.connect(func() -> void:
 		var message: String = radio.emit_night_message()
 		if hud != null:
-			hud.show_notice("La radio crepita: \"%s\"" % message)
+			hud.show_notice(GameLang.t("La radio crepita: \"%s\"", "The radio crackles: \"%s\"") % message)
 	)
 
 func _create_player() -> void:
@@ -2857,10 +2884,10 @@ func _on_player_list_updated() -> void:
 	if not _player_list_seeded:
 		_player_list_seeded = true
 		if not names_new.is_empty():
-			hud.show_notice("En el servidor: %s" % ", ".join(PackedStringArray(names_new)), 6.0)
+			hud.show_notice(GameLang.t("En el servidor: %s", "On the server: %s") % ", ".join(PackedStringArray(names_new)), 6.0)
 		return
 	for pname in names_new:
-		hud.show_notice("%s se ha conectado" % pname, 4.0)
+		hud.show_notice(GameLang.t("%s se ha conectado", "%s has connected") % pname, 4.0)
 
 func _on_remote_player_connected(id: int) -> void:
 	if net == null:
@@ -3562,7 +3589,7 @@ func _net_apply_damage(amount: float, weapon: String = "") -> void:
 				player._attach_bola_snare_visual(player, 6.0)
 			if player.has_method("_play_hit_reaction"):
 				player._play_hit_reaction(true)
-			player.notice.emit("¡Boleadoras! Te han trabado las piernas (6s, -%d HP)." % int(round(amount)))
+			player.notice.emit(GameLang.t("¡Boleadoras! Te han trabado las piernas (6s, -%d HP).", "Bolas! Your legs have been snared (6s, -%d HP).") % int(round(amount)))
 		elif weapon in ["rifle", "m4"] and player.has_method("_play_shot_reaction"):
 			player._play_shot_reaction()
 		elif weapon in ["melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza"] and player.has_method("_play_hit_reaction"):
@@ -3570,7 +3597,7 @@ func _net_apply_damage(amount: float, weapon: String = "") -> void:
 			player._play_hit_reaction(weapon == "melee", force_hurt)
 		if weapon in ["rifle", "m4"]:
 			player._recoil_pitch -= deg_to_rad(5.5)
-			player.notice.emit("¡Impacto de fusil recibido! (-%d HP)" % int(round(amount)))
+			player.notice.emit(GameLang.t("¡Impacto de fusil recibido! (-%d HP)", "Rifle hit taken! (-%d HP)") % int(round(amount)))
 	if CombatProf.enabled: CombatProf.mark("dmg.net_apply", _cpt)
 
 func _net_player_hit_event(peer_id: int, kind: String, pos: Vector3) -> void:
@@ -3643,44 +3670,44 @@ func _death_notice_text() -> String:
 	var weapon := _death_weapon
 	_death_killer = ""
 	_death_weapon = ""
-	var tail := "Volviendo a la pantalla de inicio..."
+	var tail := GameLang.t("Volviendo a la pantalla de inicio...", "Returning to the title screen...")
 	# Sin atribución del servidor (fauna/muerte local): el último golpe
 	# recibido revela el arma — una mordedura reciente delata al animal.
 	if killer.is_empty() and weapon.is_empty() and Time.get_ticks_msec() - _last_hit_msec < 15000:
 		weapon = _last_hit_weapon
 		killer = _weapon_death_attacker(weapon)
 	if not killer.is_empty():
-		return "Te ha matado %s (%s). %s" % [killer, _weapon_death_label(weapon), tail]
+		return GameLang.t("Te ha matado %s (%s). %s", "You were killed by %s (%s). %s") % [killer, _weapon_death_label(weapon), tail]
 	if not weapon.is_empty():
-		return "Te han matado (%s). %s" % [_weapon_death_label(weapon), tail]
+		return GameLang.t("Te han matado (%s). %s", "You were killed (%s). %s") % [_weapon_death_label(weapon), tail]
 	var env := _environmental_death_label()
 	if not env.is_empty():
-		return "Has muerto %s. %s" % [env, tail]
-	return "Has muerto. %s" % tail
+		return GameLang.t("Has muerto %s. %s", "You died %s. %s") % [env, tail]
+	return GameLang.t("Has muerto. %s", "You died. %s") % tail
 
 func _weapon_death_attacker(weapon: String) -> String:
 	match weapon:
-		"wolf_bite": return "un lobo"
-		"bear_bite": return "un oso"
+		"wolf_bite": return GameLang.t("un lobo", "a wolf")
+		"bear_bite": return GameLang.t("un oso", "a bear")
 		_:
 			if weapon.ends_with("_bite"):
-				return "un animal"
+				return GameLang.t("un animal", "an animal")
 	return ""
 
 func _weapon_death_label(weapon: String) -> String:
 	match weapon:
-		"rifle": return "rifle francotirador"
-		"m4": return "fusil de asalto"
-		"melee": return "cuerpo a cuerpo"
-		"bola": return "boleadoras"
-		"arco_head": return "flecha en la cabeza"
-		"arco", "arco_madera", "arrow", "flecha": return "flecha"
-		"lanza", "spear": return "lanza"
-		"wolf_bite": return "mordiscos"
-		"bear_bite": return "zarpazos"
+		"rifle": return GameLang.t("rifle francotirador", "sniper rifle")
+		"m4": return GameLang.t("fusil de asalto", "assault rifle")
+		"melee": return GameLang.t("cuerpo a cuerpo", "melee")
+		"bola": return GameLang.t("boleadoras", "bolas")
+		"arco_head": return GameLang.t("flecha en la cabeza", "arrow to the head")
+		"arco", "arco_madera", "arrow", "flecha": return GameLang.t("flecha", "arrow")
+		"lanza", "spear": return GameLang.t("lanza", "spear")
+		"wolf_bite": return GameLang.t("mordiscos", "bites")
+		"bear_bite": return GameLang.t("zarpazos", "claw slashes")
 		_:
 			if weapon.ends_with("_bite"):
-				return "mordiscos"
+				return GameLang.t("mordiscos", "bites")
 	return weapon
 
 func _environmental_death_label() -> String:
@@ -3688,19 +3715,19 @@ func _environmental_death_label() -> String:
 		return ""
 	var st: SurvivalStats = player.stats
 	if st.body_temperature < 35.4:
-		return "de frío (hipotermia)"
+		return GameLang.t("de frío (hipotermia)", "from cold (hypothermia)")
 	if st.body_temperature > 39.0:
-		return "por golpe de calor"
+		return GameLang.t("por golpe de calor", "from heat stroke")
 	if st.thirst <= 0.0:
-		return "de sed"
+		return GameLang.t("de sed", "from thirst")
 	if st.hunger <= 0.0:
-		return "de hambre"
+		return GameLang.t("de hambre", "from hunger")
 	if st.bleeding > 0.0 or st.blood <= 0.0:
-		return "desangrado"
+		return GameLang.t("desangrado", "bled out")
 	if st.sick:
-		return "por enfermedad"
+		return GameLang.t("por enfermedad", "from sickness")
 	if st.sleep <= 10.0:
-		return "de agotamiento"
+		return GameLang.t("de agotamiento", "from exhaustion")
 	return ""
 
 func _net_force_death(cause: String = "") -> void:
@@ -3763,7 +3790,7 @@ func _try_show_offline_death_notice() -> void:
 	# Wait until the loading overlay is gone too — a notice shown during load
 	# is invisible and the generic welcome notice would overwrite it anyway.
 	if hud != null and _loading_overlay == null:
-		hud.show_notice("Tu personaje murio mientras estabas desconectado. Empiezas de cero; tu equipo quedo donde cayo el cuerpo.", 8.0)
+		hud.show_notice(GameLang.t("Tu personaje murio mientras estabas desconectado. Empiezas de cero; tu equipo quedo donde cayo el cuerpo.", "Your character died while you were offline. You start over; your gear was left where the body fell."), 8.0)
 		_offline_death_notice_pending = false
 
 func _send_character_appearance() -> void:
@@ -4747,17 +4774,17 @@ func _net_receive_fed_by_player(giver_name: String, item_name: String, item_type
 		player.stats.add_hot_food(1)
 	player.stats.changed.emit()
 	# El receptor se queda en idle: quien ofrece la comida es el que gesticula.
-	var verb := "te ha dado de beber" if item_type == "water" else "te ha dado de comer"
+	var verb := GameLang.t("te ha dado de beber", "gave you a drink") if item_type == "water" else GameLang.t("te ha dado de comer", "gave you food")
 	var parts: Array[String] = []
 	var gh := int(round(float(player.stats.hunger) - oh))
 	var gt := int(round(float(player.stats.thirst) - ot))
 	var ghp := int(round(float(player.stats.health) - ohp))
 	if gh > 0:
-		parts.append("+%d hambre" % gh)
+		parts.append(GameLang.t("+%d hambre", "+%d hunger") % gh)
 	if gt > 0:
-		parts.append("+%d sed" % gt)
+		parts.append(GameLang.t("+%d sed", "+%d thirst") % gt)
 	if ghp > 0:
-		parts.append("+%d salud" % ghp)
+		parts.append(GameLang.t("+%d salud", "+%d health") % ghp)
 	var suffix := (" (" + ", ".join(parts) + ")") if not parts.is_empty() else ""
 	player.notice.emit("%s %s: %s%s." % [giver_name, verb, item_name, suffix])
 	if net != null and net.is_connected and has_method("_sync_local_player_inventory"):
@@ -6326,7 +6353,7 @@ func _show_wolf_orders(wolf: Node) -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	_wolf_menu.add_child(vbox)
 	var title := Label.new()
-	title.text = "Lobo domesticado - Órdenes"
+	title.text = GameLang.t("Lobo domesticado - Órdenes", "Tamed wolf - Orders")
 	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", Color(0.85, 0.82, 0.5))
 	vbox.add_child(title)
@@ -6337,7 +6364,7 @@ func _show_wolf_orders(wolf: Node) -> void:
 		row.add_theme_constant_override("separation", 8)
 		vbox.add_child(row)
 		var lbl := Label.new()
-		lbl.text = row_def[0]
+		lbl.text = GameLang.t("Salud", "Health") if row_def[0] == "Salud" else GameLang.t("Comida", "Food")
 		lbl.custom_minimum_size = Vector2(58, 0)
 		lbl.add_theme_font_size_override("font_size", 13)
 		lbl.add_theme_color_override("font_color", Color(0.78, 0.80, 0.68))
@@ -6356,7 +6383,7 @@ func _show_wolf_orders(wolf: Node) -> void:
 	_update_wolf_menu_stats()
 	var sep := HSeparator.new()
 	vbox.add_child(sep)
-	for order in [["Seguir", "follow"], ["Quieto (guardar zona)", "stay"], ["Patrullar", "patrol"], ["Dejar de atacar", "cease"]]:
+	for order in [[GameLang.t("Seguir", "Follow"), "follow"], [GameLang.t("Quieto (guardar zona)", "Stay (guard area)"), "stay"], [GameLang.t("Patrullar", "Patrol"), "patrol"], [GameLang.t("Dejar de atacar", "Stop attacking"), "cease"]]:
 		var btn := Button.new()
 		btn.text = order[0]
 		var m: String = order[1]
@@ -6366,23 +6393,23 @@ func _show_wolf_orders(wolf: Node) -> void:
 	var targets := _wolf_attack_targets()
 	if targets.is_empty():
 		var none := Label.new()
-		none.text = "Sin objetivos cerca para atacar."
+		none.text = GameLang.t("Sin objetivos cerca para atacar.", "No targets nearby to attack.")
 		none.add_theme_color_override("font_color", Color(0.6, 0.6, 0.55))
 		vbox.add_child(none)
 	else:
 		var att_lbl := Label.new()
-		att_lbl.text = "Atacar a:"
+		att_lbl.text = GameLang.t("Atacar a:", "Attack:")
 		att_lbl.add_theme_font_size_override("font_size", 15)
 		att_lbl.add_theme_color_override("font_color", Color(0.82, 0.80, 0.72))
 		vbox.add_child(att_lbl)
 		for t in targets:
 			var tbtn := Button.new()
-			tbtn.text = "Atacar: " + str(t["label"])
+			tbtn.text = GameLang.t("Atacar: ", "Attack: ") + str(t["label"])
 			var tname: String = t["id"]
 			tbtn.pressed.connect(func(): _wolf_order_send("attack", tname))
 			vbox.add_child(tbtn)
 	var close_btn := Button.new()
-	close_btn.text = "Cerrar [ESC]"
+	close_btn.text = GameLang.t("Cerrar [ESC]", "Close [ESC]")
 	close_btn.pressed.connect(_close_wolf_orders)
 	vbox.add_child(close_btn)
 	hud.add_child(_wolf_menu)
@@ -6437,31 +6464,31 @@ func _update_wolf_menu_stats() -> void:
 		_wolf_status_label.text = _wolf_status_text(wolf)
 
 func _wolf_status_text(wolf: Node) -> String:
-	var mode_es: String = {"follow": "siguiéndote", "stay": "quieto en la zona", "patrol": "patrullando"}.get(str(wolf.get("_follow_mode")), "")
+	var mode_es: String = {"follow": GameLang.t("siguiéndote", "following you"), "stay": GameLang.t("quieto en la zona", "holding the area"), "patrol": GameLang.t("patrullando", "patrolling")}.get(str(wolf.get("_follow_mode")), "")
 	var st: String = str(wolf.get("_state"))
 	# El puppet remoto no corre la IA: su actividad se lee del anim sincronizado.
 	if bool(wolf.get("is_puppet")) or st.is_empty() or st == "patrol":
 		st = str(wolf.get("current_anim_keyword"))
 	var act_es: String = {
-		"follow": "acompañándote", "guard": "guardando la zona", "patrol": "patrullando",
-		"chase_prey": "cazando presa", "chase_player": "persiguiendo a alguien",
-		"fight_wolf": "peleando", "eating": "comiendo", "eat": "comiendo",
-		"investigate": "investigando", "seek_corpse": "buscando comida",
-		"wary": "receloso", "wary_torch": "receloso", "flee": "huyendo",
-		"retreat": "retirándose", "bear_warn": "intimidando",
-		"attack": "atacando", "bite": "mordiendo", "walk": "caminando",
-		"trot": "trotando", "run": "corriendo", "sit": "sentado",
-		"lie": "tumbado", "idle": "en espera", "dead": "muerto", "growl": "gruñendo",
+		"follow": GameLang.t("acompañándote", "accompanying you"), "guard": GameLang.t("guardando la zona", "guarding the area"), "patrol": GameLang.t("patrullando", "patrolling"),
+		"chase_prey": GameLang.t("cazando presa", "hunting prey"), "chase_player": GameLang.t("persiguiendo a alguien", "chasing someone"),
+		"fight_wolf": GameLang.t("peleando", "fighting"), "eating": GameLang.t("comiendo", "eating"), "eat": GameLang.t("comiendo", "eating"),
+		"investigate": GameLang.t("investigando", "investigating"), "seek_corpse": GameLang.t("buscando comida", "looking for food"),
+		"wary": GameLang.t("receloso", "wary"), "wary_torch": GameLang.t("receloso", "wary"), "flee": GameLang.t("huyendo", "fleeing"),
+		"retreat": GameLang.t("retirándose", "retreating"), "bear_warn": GameLang.t("intimidando", "intimidating"),
+		"attack": GameLang.t("atacando", "attacking"), "bite": GameLang.t("mordiendo", "biting"), "walk": GameLang.t("caminando", "walking"),
+		"trot": GameLang.t("trotando", "trotting"), "run": GameLang.t("corriendo", "running"), "sit": GameLang.t("sentado", "sitting"),
+		"lie": GameLang.t("tumbado", "lying down"), "idle": GameLang.t("en espera", "idle"), "dead": GameLang.t("muerto", "dead"), "growl": GameLang.t("gruñendo", "growling"),
 	}.get(st, "")
 	var parts: Array = []
 	if not mode_es.is_empty():
-		parts.append("Orden: " + mode_es)
+		parts.append(GameLang.t("Orden: ", "Order: ") + mode_es)
 	if not act_es.is_empty() and act_es != mode_es:
 		parts.append(act_es)
 	if player != null and is_instance_valid(player):
 		parts.append("a %d m" % int(player.global_position.distance_to(wolf.global_position)))
 	if float(wolf.get("_wolf_hunger")) < float(wolf.get("_wolf_hunger_threshold")):
-		parts.append("¡hambriento!")
+		parts.append(GameLang.t("¡hambriento!", "hungry!"))
 	return " · ".join(parts)
 
 # Silbido (tecla X): una pulsación llama al lobo — viene y sigue sin atacar;
@@ -6522,11 +6549,11 @@ func _open_wolf_menu() -> void:
 	var wolf := _my_tamed_wolf()
 	if wolf == null:
 		if player != null and player.has_signal("notice"):
-			player.notice.emit("No tienes ningún lobo domesticado.")
+			player.notice.emit(GameLang.t("No tienes ningún lobo domesticado.", "You have no tamed wolf."))
 		return
 	if player.global_position.distance_to(wolf.global_position) > 45.0:
 		if player.has_signal("notice"):
-			player.notice.emit("El lobo está demasiado lejos — acércate o llámalo con el silbido [X].")
+			player.notice.emit(GameLang.t("El lobo está demasiado lejos — acércate o llámalo con el silbido [X].", "The wolf is too far — get closer or call it with the whistle [X]."))
 		return
 	_show_wolf_orders(wolf)
 
@@ -6542,15 +6569,15 @@ func _whistle_to_wolf() -> void:
 	var wolf := _my_tamed_wolf()
 	if wolf == null:
 		if player != null and player.has_signal("notice"):
-			player.notice.emit("No tienes ningún lobo domesticado.")
+			player.notice.emit(GameLang.t("No tienes ningún lobo domesticado.", "You have no tamed wolf."))
 		return
 	if player.global_position.distance_to(wolf.global_position) > 90.0:
 		if player.has_signal("notice"):
-			player.notice.emit("El lobo está demasiado lejos para oír el silbido.")
+			player.notice.emit(GameLang.t("El lobo está demasiado lejos para oír el silbido.", "The wolf is too far to hear the whistle."))
 		return
 	_send_wolf_mode(wolf, "whistle_aggro" if double else "whistle_recall")
 	if player != null and player.has_signal("notice"):
-		player.notice.emit("¡Silbido doble! ¡El lobo ataca a lo que tenga cerca!" if double else "¡Silbido! El lobo viene a tu lado.")
+		player.notice.emit(GameLang.t("¡Silbido doble! ¡El lobo ataca a lo que tenga cerca!", "Double whistle! The wolf attacks whatever is near!") if double else GameLang.t("¡Silbido! El lobo viene a tu lado.", "Whistle! The wolf comes to your side."))
 
 # Órdenes sin objetivo (hold/free del menú, silbido): puppet → RPC al servidor,
 # lobo real (SP/host) → apply_command directo, igual que _wolf_order_send.
@@ -6609,7 +6636,7 @@ func _wolf_attack_targets() -> Array:
 		if not candidates.has(animal):
 			candidates.append(animal)
 	var seen_animals := {}
-	var species_es := {"wolf": "Lobo", "bear": "Oso", "deer": "Ciervo", "fox": "Zorro"}
+	var species_es := {"wolf": GameLang.t("Lobo", "Wolf"), "bear": GameLang.t("Oso", "Bear"), "deer": GameLang.t("Ciervo", "Deer"), "fox": GameLang.t("Zorro", "Fox")}
 	for p in candidates:
 		if not is_instance_valid(p) or not (p is WildlifeController) or p._is_dead or p == _wolf_menu_wolf:
 			continue
@@ -6652,13 +6679,13 @@ func _show_loot_ui() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	_loot_panel.add_child(vbox)
 	var title := Label.new()
-	title.text = "Cuerpo del jugador - [I] para cerrar"
+	title.text = GameLang.t("Cuerpo del jugador - [I] para cerrar", "Player body - [I] to close")
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.85, 0.82, 0.5))
 	vbox.add_child(title)
 	if _loot_items.is_empty():
 		var empty := Label.new()
-		empty.text = "No hay nada que coger."
+		empty.text = GameLang.t("No hay nada que coger.", "Nothing to take.")
 		empty.add_theme_color_override("font_color", Color(0.6, 0.6, 0.55))
 		vbox.add_child(empty)
 	else:
@@ -6675,7 +6702,7 @@ func _show_loot_ui() -> void:
 			name_label.add_theme_color_override("font_color", Color(0.82, 0.80, 0.72))
 			row.add_child(name_label)
 			var take_btn := Button.new()
-			take_btn.text = "Coger"
+			take_btn.text = GameLang.t("Coger", "Take")
 			take_btn.custom_minimum_size = Vector2(80, 28)
 			var idx := i
 			take_btn.pressed.connect(func(): _take_loot_item(idx))
@@ -6714,10 +6741,10 @@ func _net_add_looted_item(item_data: Dictionary) -> void:
 		var added: bool = player.inventory.add_item(item)
 		if added:
 			if hud != null:
-				hud.show_notice("Has cogido: %s" % item.item_name)
+				hud.show_notice(GameLang.t("Has cogido: %s", "You took: %s") % item.item_name)
 		else:
 			if hud != null:
-				hud.show_notice("No puedes cargar mas peso.")
+				hud.show_notice(GameLang.t("No puedes cargar mas peso.", "You cannot carry more weight."))
 	else:
 		if player.has_node("Inventory"):
 			var inv = player.get_node("Inventory")
@@ -6793,18 +6820,18 @@ func _refresh_backpack_ui() -> void:
 	top_bar.add_theme_constant_override("separation", 14)
 	root_vbox.add_child(top_bar)
 	var title := Label.new()
-	title.text = ("REFUGIO — ALMACENAMIENTO" if is_shelter else str(_backpack_action.display_name).to_upper())
+	title.text = (GameLang.t("REFUGIO — ALMACENAMIENTO", "SHELTER — STORAGE") if is_shelter else str(_backpack_action.display_name).to_upper())
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color(0.92, 0.94, 0.88))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(title)
 	var cap_badge := Label.new()
-	cap_badge.text = "CAPACIDAD: %d / %d ESPACIOS" % [contents.size(), max_cap]
+	cap_badge.text = GameLang.t("CAPACIDAD: %d / %d ESPACIOS", "CAPACITY: %d / %d SLOTS") % [contents.size(), max_cap]
 	cap_badge.add_theme_font_size_override("font_size", 15)
 	cap_badge.add_theme_color_override("font_color", Color(0.74, 0.84, 0.56) if contents.size() < max_cap else Color(0.92, 0.45, 0.32))
 	top_bar.add_child(cap_badge)
 	var close_btn := Button.new()
-	close_btn.text = "CERRAR [TAB / K]"
+	close_btn.text = GameLang.t("CERRAR [TAB / K]", "CLOSE [TAB / K]")
 	close_btn.pressed.connect(func(): _close_backpack_ui())
 	top_bar.add_child(close_btn)
 	# Two side-by-side columns: Left = Shelter/Container Grid, Right = Player Inventory Grid
@@ -6822,7 +6849,7 @@ func _refresh_backpack_ui() -> void:
 	var left_head := HBoxContainer.new()
 	left_col.add_child(left_head)
 	var head := Label.new()
-	head.text = "%s   (%d / %d objetos)" % [("CONTENIDO DEL REFUGIO" if is_shelter else "CONTENIDO DE LA MOCHILA"), contents.size(), max_cap]
+	head.text = GameLang.t("%s   (%d / %d objetos)", "%s   (%d / %d items)") % [(GameLang.t("CONTENIDO DEL REFUGIO", "SHELTER CONTENTS") if is_shelter else GameLang.t("CONTENIDO DE LA MOCHILA", "BACKPACK CONTENTS")), contents.size(), max_cap]
 	head.add_theme_font_size_override("font_size", 16)
 	head.add_theme_color_override("font_color", Color(0.82, 0.86, 0.72))
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6866,7 +6893,7 @@ func _refresh_backpack_ui() -> void:
 		sp_style.set_border_width_all(1)
 		slot_panel.add_theme_stylebox_override("panel", sp_style)
 		var plus_lbl := Label.new()
-		plus_lbl.text = "+\nLIBRE"
+		plus_lbl.text = GameLang.t("+\nLIBRE", "+\nFREE")
 		plus_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		plus_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		plus_lbl.add_theme_font_size_override("font_size", 11)
@@ -6883,7 +6910,7 @@ func _refresh_backpack_ui() -> void:
 	var head2 := Label.new()
 	var inv_stored: int = int(player.inventory.get_stored_count()) if (player != null and player.inventory != null and player.inventory.has_method("get_stored_count")) else 0
 	var inv_max: int = int(player.inventory.max_slots) if (player != null and player.inventory != null) else 0
-	head2.text = "TU INVENTARIO   (%d / %d espacios)" % [inv_stored, inv_max]
+	head2.text = GameLang.t("TU INVENTARIO   (%d / %d espacios)", "YOUR INVENTORY   (%d / %d slots)") % [inv_stored, inv_max]
 	head2.add_theme_font_size_override("font_size", 16)
 	head2.add_theme_color_override("font_color", Color(0.82, 0.86, 0.72))
 	right_col.add_child(head2)
@@ -6911,7 +6938,7 @@ func _refresh_backpack_ui() -> void:
 			igrid.add_child(_make_dayz_stash_card(it, {}, {"inv_index": idx} if can_store_more else {}, func(): _backpack_store(idx), "stash_index", func(d): _backpack_take(int(d["stash_index"]))))
 		if not any:
 			var empty2 := Label.new()
-			empty2.text = "No llevas objetos en los bolsillos para guardar."
+			empty2.text = GameLang.t("No llevas objetos en los bolsillos para guardar.", "You carry nothing in your pockets to store.")
 			empty2.add_theme_color_override("font_color", Color(0.6, 0.6, 0.55))
 			igrid.add_child(empty2)
 	# Las columnas enteras aceptan drops: soltar sobre hueco libre o zona vacía
@@ -6923,7 +6950,7 @@ func _refresh_backpack_ui() -> void:
 	_stash_make_drop_zone(iscroll, "stash_index", true, func(d): _backpack_take(int(d["stash_index"])))
 	_stash_make_drop_zone(igrid, "stash_index", true, func(d): _backpack_take(int(d["stash_index"])))
 	var footer := Label.new()
-	footer.text = "ARRASTRA un objeto de una columna a la otra (o DOBLE CLIC) para transferirlo entre tu inventario y el %s (%d/%d max)." % [("refugio" if is_shelter else "contenedor"), contents.size(), max_cap]
+	footer.text = GameLang.t("ARRASTRA un objeto de una columna a la otra (o DOBLE CLIC) para transferirlo entre tu inventario y el %s (%d/%d max).", "DRAG an item from one column to the other (or DOUBLE-CLICK) to transfer it between your inventory and the %s (%d/%d max).") % [(GameLang.t("refugio", "shelter") if is_shelter else GameLang.t("contenedor", "container")), contents.size(), max_cap]
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.58, 0.64, 0.56))
 	root_vbox.add_child(footer)
@@ -7040,7 +7067,7 @@ func _make_dayz_stash_card(item, fallback_dict, drag_payload: Dictionary, on_act
 		fallback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(fallback_lbl)
 	var hint := Label.new()
-	hint.text = "Arrastrar / doble clic"
+	hint.text = GameLang.t("Arrastrar / doble clic", "Drag / double-click")
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 9)
 	hint.add_theme_color_override("font_color", Color(0.42, 0.48, 0.40))
@@ -7202,7 +7229,7 @@ func _backpack_take(item_index: int) -> void:
 		return
 	if player == null or player.inventory == null or not player.inventory.add_item(item):
 		if player != null:
-			player.notice.emit("No tienes espacio para sacarlo.")
+			player.notice.emit(GameLang.t("No tienes espacio para sacarlo.", "You have no room to take it out."))
 		return
 	contents = contents.duplicate(true)
 	var rem := int(contents[item_index].get("quantity", 1)) - 1
@@ -7242,7 +7269,7 @@ func _backpack_store(inv_index: int) -> void:
 	var cd: Dictionary = single.to_dict()
 	var drop_id := str(action.action_id)
 	if cur_contents.size() >= max_cap and not _stash_can_merge(cur_contents, cd):
-		player.notice.emit("El %s está lleno (%d/%d objetos)." % [("refugio" if str(action.action_type) == "shelter" else "contenedor"), cur_contents.size(), max_cap])
+		player.notice.emit(GameLang.t("El %s está lleno (%d/%d objetos).", "The %s is full (%d/%d items).") % [(GameLang.t("refugio", "shelter") if str(action.action_type) == "shelter" else GameLang.t("contenedor", "container")), cur_contents.size(), max_cap])
 		return
 	if net != null and net.is_connected and not net.is_host:
 		player.inventory.remove_index(inv_index, 1)
@@ -7359,13 +7386,13 @@ func _net_backpack_give(item_dict: Dictionary) -> void:
 	if item == null:
 		return
 	if player.inventory != null and player.inventory.add_item(item):
-		player.notice.emit("Recibes %s del alijo." % item.item_name)
+		player.notice.emit(GameLang.t("Recibes %s del alijo.", "You receive %s from the stash.") % item.item_name)
 	else:
 		var dpos: Vector3 = player.global_position + (player.global_transform.basis * Vector3.FORWARD * 0.8)
 		player.set_meta("last_dropped_wetness", float(item.wetness))
 		player.set_meta("last_dropped_pelt", str(item.get_meta("pelt_species", "")))
 		player.item_dropped.emit(str(item.item_name), str(item.item_type), float(item.weight), int(item.quantity), float(item.use_value), dpos, Color(0, 0, 0, 0), false, float(item.spoilage))
-		player.notice.emit("Sin espacio: %s cae al suelo." % item.item_name)
+		player.notice.emit(GameLang.t("Sin espacio: %s cae al suelo.", "No room: %s falls to the ground.") % item.item_name)
 
 # Cliente: el host publica el contenido actualizado de la mochila.
 func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
@@ -7495,7 +7522,7 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 	# al soltarlo en vez de dejar basura visual en el mundo.
 	if _drop_paths_are_box_only(_get_drop_model_paths(item_name, item_type, drop_pelt)):
 		if player != null and player.has_signal("notice"):
-			player.notice.emit("%s se ha perdido: no tiene forma física." % item_name)
+			player.notice.emit(GameLang.t("%s se ha perdido: no tiene forma física.", "%s is lost: it has no physical form.") % item_name)
 		return
 	var drop_id := "drop_%d_%d" % [Time.get_ticks_msec(), randi() % 1000]
 	_spawn_dropped_item_visual(drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, broken, spoilage, pending_contents, drop_wetness, drop_camo, drop_pelt)
@@ -12762,7 +12789,7 @@ func _pickup_and_swap_backpack(action, actor, bp_item) -> bool:
 		actor.equipped_backpack = prev_bp_name
 		var stored_now: int = actor.inventory.get_stored_count() if actor.inventory.has_method("get_stored_count") else actor.inventory.items.size()
 		if stored_now > new_slots:
-			actor.notice.emit("No tienes espacio en el inventario.")
+			actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
 			return false
 	var old_bp_item = null
 	var old_bp_packed: Array = []
@@ -13329,7 +13356,7 @@ func _actor_still_reaches(action, actor, max_dist: float) -> bool:
 		return false
 	if a3.global_position.distance_to(t3.global_position) <= max_dist:
 		return true
-	actor.notice.emit("Te has alejado demasiado.")
+	actor.notice.emit(GameLang.t("Te has alejado demasiado.", "You have moved too far away."))
 	return false
 
 func _claim_world_pickup(action_id: String, sender: int) -> bool:
@@ -13403,7 +13430,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 				# el socket medio roto esto rechazaba TODO fingiendo que otro
 				# jugador usaba cada objeto.
 				if actor != null and is_instance_valid(actor):
-					actor.notice.emit("Sin respuesta del servidor — revisa tu conexión.")
+					actor.notice.emit(GameLang.t("Sin respuesta del servidor — revisa tu conexión.", "No response from the server — check your connection."))
 			else:
 				_notify_claim_denied(action, actor)
 		return false
@@ -13415,7 +13442,7 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 func _notify_claim_denied(action, actor) -> void:
 	if is_instance_valid(action) and not is_action_depleted(str(action.action_id)) \
 			and actor != null and is_instance_valid(actor):
-		actor.notice.emit("Otro jugador esta usando esto.")
+		actor.notice.emit(GameLang.t("Otro jugador esta usando esto.", "Another player is using this."))
 
 # Liberamos por id guardado, no por la accion: el nodo puede haberse liberado
 # durante la ejecucion (carne podrida, descarga de chunk) y el claim quedaria
@@ -13461,7 +13488,7 @@ func _await_actor_action(actor, duration: float) -> bool:
 
 func _water_action_error(action, actor) -> String:
 	if not is_instance_valid(action):
-		return "Ya no puedes alcanzar el agua."
+		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
 	return action.water_interaction_error(actor)
 
 func _await_water_fill(action, actor, bottle, duration: float) -> bool:
@@ -13473,7 +13500,7 @@ func _await_water_fill(action, actor, bottle, duration: float) -> bool:
 		remaining -= step
 		var error := _water_action_error(action, actor)
 		if error.is_empty() and (actor.inventory == null or not actor.inventory.items.has(bottle) or actor.get_held_item() != bottle):
-			error = "Debes mantener la botella en la mano."
+			error = GameLang.t("Debes mantener la botella en la mano.", "You must keep the bottle in your hand.")
 		if not error.is_empty():
 			actor.cancel_active_action(false)
 			actor.notice.emit(error)
@@ -13510,7 +13537,7 @@ func _await_ground_pickup(action, actor) -> bool:
 			str(action.get_meta("item_type", fallback[1])))
 	_play_actor_action(actor, "pickup", PlayerController.GroundGesture.DURATION)
 	if hud != null:
-		hud.show_countdown(preload("res://scripts/GameLang.gd").t("Recogiendo", "Picking up"), PlayerController.GroundGesture.DURATION)
+		hud.show_countdown(GameLang.t("Recogiendo", "Picking up"), PlayerController.GroundGesture.DURATION)
 	var start_pos: Vector3 = actor.global_position
 	var remaining := PlayerController.GroundGesture.DURATION
 	while remaining > 0.0:
@@ -13554,14 +13581,14 @@ func _execute_world_action(action, actor) -> void:
 		"gut_wolf":
 			if action.get_meta("gutted", false):
 				var an_name: String = action.get_meta("item_name", "Animal muerto")
-				actor.notice.emit("El %s ya esta vacio." % an_name.to_lower().replace(" muerto", ""))
+				actor.notice.emit(GameLang.t("El %s ya esta vacio.", "The %s is already empty.") % an_name.to_lower().replace(" muerto", ""))
 				return
 			var held_g = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_g == null or (held_g.item_type not in ["weapon", "tool_axe"] and held_g.item_name not in ["Hacha", "Hacha de piedra", "Piedra afilada"]):
-				actor.notice.emit("Necesitas tener un cuchillo o hacha en la mano para destripar.")
+				actor.notice.emit(GameLang.t("Necesitas tener un cuchillo o hacha en la mano para destripar.", "You need a knife or axe in your hand to gut."))
 				return
 			if held_g.has_method("is_broken") and held_g.is_broken():
-				actor.notice.emit("Tu %s esta roto y no se puede usar." % str(held_g.item_name))
+				actor.notice.emit(GameLang.t("Tu %s esta roto y no se puede usar.", "Your %s is broken and cannot be used.") % str(held_g.item_name))
 				return
 			var animal_kind: String = action.get_meta("animal_type", "wolf")
 			var an_lower := "lobo"
@@ -13602,7 +13629,7 @@ func _execute_world_action(action, actor) -> void:
 					hide_name = "Piel de lobo negro" if str(action.get_meta("item_name", "")) == "Lobo negro muerto" else "Piel de lobo"
 			_play_actor_action(actor, "plant", 5.0)
 			if hud != null:
-				hud.show_countdown("Destripando %s" % an_lower, 5.0)
+				hud.show_countdown(GameLang.t("Destripando %s", "Gutting %s") % an_lower, 5.0)
 			if not await _await_actor_action(actor, 5.0): return
 			if not _actor_still_reaches(action, actor, 15.0):
 				return
@@ -13649,11 +13676,11 @@ func _execute_world_action(action, actor) -> void:
 			var sinew_id := "gut_sinew_%d_%d" % [Time.get_ticks_msec(), _drop_seq]
 			_spawn_ground_pickup("Tendón", "resource", sinew_pos, 0.06, sinew_qty, 0.0, sinew_id)
 			gut_spawns.append({"id": sinew_id, "name": "Tendón", "type": "resource", "pos": sinew_pos, "weight": 0.06, "qty": sinew_qty, "use": 0.0})
-			actor.notice.emit("Destripas %s: +%d carne, %d piel, %d hueso y %d tendón." % [an_lower, meat_qty, hide_qty, bone_qty, sinew_qty])
+			actor.notice.emit(GameLang.t("Destripas %s: +%d carne, %d piel, %d hueso y %d tendón.", "You gut %s: +%d meat, %d hide, %d bone and %d sinew.") % [an_lower, meat_qty, hide_qty, bone_qty, sinew_qty])
 			if held_g != null and held_g.has_method("reduce_durability"):
 				held_g.reduce_durability(6.0)
 				if held_g.is_broken():
-					actor.notice.emit("Tu %s se ha roto!" % str(held_g.item_name))
+					actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_g.item_name))
 			var gut_action_id: String = action.action_id
 			_hide_action_visual(action)
 			action.mark_depleted()
@@ -13678,7 +13705,7 @@ func _execute_world_action(action, actor) -> void:
 				int(action.get_meta("item_quantity")),
 				float(action.get_meta("item_use_value"))
 			)
-			_finish_pickup_action(action, actor, meat_item, "Recoges %s." % meat_item.item_name)
+			_finish_pickup_action(action, actor, meat_item, GameLang.t("Recoges %s.", "You pick up %s.") % meat_item.item_name)
 		"pickup_torch":
 			var torch_dur := float(action.get_meta("torch_durability", 0.0))
 			var torch_item = ItemScript.create("Antorcha", "tool_torch", 0.3, maxi(1, int(action.get_meta("item_quantity", 1))), 0.0)
@@ -13700,7 +13727,7 @@ func _execute_world_action(action, actor) -> void:
 				if torch_fire_positions[i] is Vector3 and (torch_fire_positions[i] as Vector3).distance_to(torch_pos) < 1.5:
 					torch_fire_positions.remove_at(i)
 					break
-			_finish_pickup_action(action, actor, torch_item, "Recoges la antorcha.")
+			_finish_pickup_action(action, actor, torch_item, GameLang.t("Recoges la antorcha.", "You pick up the torch."))
 		"pickup_item":
 			var item = ItemScript.create(
 				str(action.get_meta("item_name", action.display_name)),
@@ -13727,9 +13754,9 @@ func _execute_world_action(action, actor) -> void:
 					_play_actor_action(actor, "forage", 3.0)
 					if audio_system != null and audio_system.has_method("play_chop_loop_at"):
 						audio_system.play_chop_loop_at(action.position, 3.0)
-					actor.notice.emit("Cortando ropa para trapos... (3s)")
+					actor.notice.emit(GameLang.t("Cortando ropa para trapos... (3s)", "Cutting clothing into rags... (3s)"))
 					if hud != null:
-						hud.show_countdown("Cortando ropa", 3.0)
+						hud.show_countdown(GameLang.t("Cortando ropa", "Cutting clothing"), 3.0)
 					var cut_ok := await _await_actor_action(actor, 3.0)
 					if audio_system != null and audio_system.has_method("stop_chop"):
 						audio_system.stop_chop()
@@ -13753,8 +13780,8 @@ func _execute_world_action(action, actor) -> void:
 					if _held != null and _held.has_method("reduce_durability"):
 						_held.reduce_durability(4.0)
 						if _held.is_broken():
-							actor.notice.emit("Tu %s se ha roto!" % str(_held.item_name))
-					actor.notice.emit("Cortas la ropa en trapos. Recogelos del suelo.")
+							actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(_held.item_name))
+					actor.notice.emit(GameLang.t("Cortas la ropa en trapos. Recogelos del suelo.", "You cut the clothing into rags. Pick them up from the ground."))
 					_save_world_change_silent()
 					var rag_spawns: Array = [
 						{"id": rag1_id, "name": "Trapos", "type": "resource", "pos": rag_pos + Vector3(0.2, 0.06, 0.0), "weight": 0.05, "qty": 1, "use": 0.0},
@@ -13776,7 +13803,7 @@ func _execute_world_action(action, actor) -> void:
 						actor._equipped_slots[eq_slot] = prev_worn
 						var stored_now: int = actor.inventory.get_stored_count() if actor.inventory.has_method("get_stored_count") else actor.inventory.items.size()
 						if stored_now > new_slots:
-							actor.notice.emit("No tienes espacio en el inventario.")
+							actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
 							return
 				if not eq_slot.is_empty():
 					item.set_meta("equipped_slot", eq_slot)
@@ -13789,7 +13816,7 @@ func _execute_world_action(action, actor) -> void:
 				# equip_clothing con el item realmente llevado.
 				actor.equip_clothing(item.item_name, _eq_color, added_item)
 				if item.item_name != "Chaleco táctico":
-					actor.notice.emit("Equipas %s." % item.item_name)
+					actor.notice.emit(GameLang.t("Equipas %s.", "You equip %s.") % item.item_name)
 				_hide_action_visual(action)
 				action.mark_depleted()
 				_save_world_change_silent()
@@ -13797,7 +13824,7 @@ func _execute_world_action(action, actor) -> void:
 			elif str(item.item_type) == "backpack" and actor.has_method("equip_backpack"):
 				if not _pickup_and_swap_backpack(action, actor, item):
 					return
-				actor.notice.emit("Recoges %s. Puedes cargar mas." % item.item_name)
+				actor.notice.emit(GameLang.t("Recoges %s. Puedes cargar mas.", "You pick up %s. You can carry more.") % item.item_name)
 				_hide_action_visual(action)
 				action.mark_depleted()
 				if not is_action_depleted(action.action_id):
@@ -13805,7 +13832,7 @@ func _execute_world_action(action, actor) -> void:
 				_save_world_change_silent()
 				_net_notify_pickup(action)
 			else:
-				_finish_pickup_action(action, actor, item, "Recoges %s." % item.item_name)
+				_finish_pickup_action(action, actor, item, GameLang.t("Recoges %s.", "You pick up %s.") % item.item_name)
 		"eat_food":
 			await _execute_world_action_eat(action, actor)
 		"forage":
@@ -13814,7 +13841,7 @@ func _execute_world_action(action, actor) -> void:
 				return
 			if randf() < 0.65:
 				actor.inventory.add_item(ItemScript.create("Semillas", "seed", 0.02, 2, 0.0))
-			actor.notice.emit("Recolectas bayas silvestres.")
+			actor.notice.emit(GameLang.t("Recolectas bayas silvestres.", "You gather wild berries."))
 			_hide_action_visual(action)
 			action.mark_depleted()
 			_save_world_change_silent()
@@ -13822,7 +13849,7 @@ func _execute_world_action(action, actor) -> void:
 		"wood":
 			if not actor.inventory.add_item(ItemScript.create("Tronco", "resource", 1.2, 2, 0.0)):
 				return
-			actor.notice.emit("Recoges troncos para construir.")
+			actor.notice.emit(GameLang.t("Recoges troncos para construir.", "You gather logs for building."))
 			_hide_action_visual(action)
 			action.mark_depleted()
 			_save_world_change_silent()
@@ -13831,7 +13858,7 @@ func _execute_world_action(action, actor) -> void:
 			var stone_qty: int = maxi(1, int(action.get_meta("item_quantity", 3)))
 			if not actor.inventory.add_item(ItemScript.create("Piedra", "resource", 0.45, stone_qty, 0.0)):
 				return
-			actor.notice.emit("Recoges piedras utiles.")
+			actor.notice.emit(GameLang.t("Recoges piedras utiles.", "You gather useful stones."))
 			_hide_action_visual(action)
 			action.mark_depleted()
 			_save_world_change_silent()
@@ -13839,10 +13866,10 @@ func _execute_world_action(action, actor) -> void:
 		"fish":
 			var held_f = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_f == null or str(held_f.item_type) != "tool_fishing":
-				actor.notice.emit("Necesitas una caña de pescar en la mano.")
+				actor.notice.emit(GameLang.t("Necesitas una caña de pescar en la mano.", "You need a fishing rod in your hand."))
 				return
 			if held_f.has_method("is_broken") and held_f.is_broken():
-				actor.notice.emit("Tu caña de pescar esta rota y no se puede usar.")
+				actor.notice.emit(GameLang.t("Tu caña de pescar esta rota y no se puede usar.", "Your fishing rod is broken and cannot be used."))
 				return
 			if actor.has_method("_start_fishing_near_water"):
 				actor._start_fishing_near_water()
@@ -13859,9 +13886,9 @@ func _execute_world_action(action, actor) -> void:
 				_play_actor_action(actor, "plant", 5.0)
 				if actor.has_method("_play_bottle_fill_audio"):
 					actor._play_bottle_fill_audio(5.0, int(actor.get("_action_serial")))
-				actor.notice.emit("Llenando botella %s..." % action.get_meta("drink_source", "del rio"))
+				actor.notice.emit(GameLang.t("Llenando botella %s...", "Filling bottle %s...") % action.get_meta("drink_source", GameLang.t("del rio", "from the river")))
 				if hud != null:
-					hud.show_countdown("Llenando botella", 5.0)
+					hud.show_countdown(GameLang.t("Llenando botella", "Filling bottle"), 5.0)
 				if not await _await_water_fill(action, actor, held_dw, 5.0):
 					return
 				if actor.has_method("_stop_consumption_audio"):
@@ -13869,32 +13896,32 @@ func _execute_world_action(action, actor) -> void:
 				var filled = actor.inventory.refill_water_bottle(held_dw)
 				if filled != null:
 					actor._select_held_item(actor.inventory.items.find(filled))
-					actor.notice.emit("Has llenado la botella de agua. Puedes beber de ella.")
+					actor.notice.emit(GameLang.t("Has llenado la botella de agua. Puedes beber de ella.", "You filled the bottle with water. You can drink from it."))
 				return
 			if _drink_hold_actor != null:
 				return
 			_drink_hold_actor = actor
 			_drink_hold_source = action
-			_drink_hold_actor.set_meta("drink_source", action.get_meta("drink_source", "del rio"))
+			_drink_hold_actor.set_meta("drink_source", action.get_meta("drink_source", GameLang.t("del rio", "from the river")))
 			_drink_hold_timer = 0.0
 			_drink_hold_sips = 0
 			_play_actor_action(actor, "plant", _DRINK_HOLD_TIME)
 			if actor.has_method("_play_consumption_audio"):
 				actor.set("_interact_busy", true)
 				actor._play_consumption_audio(true, _DRINK_HOLD_TIME, int(actor.get("_action_serial")))
-			actor.notice.emit("Bebiendo agua %s. Muévete para parar." % action.get_meta("drink_source", "del rio"))
+			actor.notice.emit(GameLang.t("Bebiendo agua %s. Muévete para parar.", "Drinking water %s. Move to stop.") % action.get_meta("drink_source", GameLang.t("del rio", "from the river")))
 		"light_campfire":
 			if not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH):
 				return
 			if action.get_meta("lit", false):
-				actor.notice.emit("La fogata ya esta encendida.")
+				actor.notice.emit(GameLang.t("La fogata ya esta encendida.", "The campfire is already lit."))
 				return
 			var held_m = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_m != null and held_m.item_name == "Cerillas" and not held_m.is_broken():
 				_play_actor_action(actor, "plant", GameConst.CAMPFIRE_MATCH_SECONDS)
-				actor.notice.emit("Encendiendo fogata con cerillas...")
+				actor.notice.emit(GameLang.t("Encendiendo fogata con cerillas...", "Lighting campfire with matches..."))
 				if hud != null:
-					hud.show_countdown("Encendiendo fogata", GameConst.CAMPFIRE_MATCH_SECONDS)
+					hud.show_countdown(GameLang.t("Encendiendo fogata", "Lighting campfire"), GameConst.CAMPFIRE_MATCH_SECONDS)
 				if not await _await_actor_action(actor, GameConst.CAMPFIRE_MATCH_SECONDS):
 					return
 				if not is_instance_valid(action) or not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH) or action.get_meta("lit", false):
@@ -13904,9 +13931,9 @@ func _execute_world_action(action, actor) -> void:
 				actor.inventory.changed.emit()
 			elif actor.inventory != null and actor.inventory.has_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS):
 				_play_actor_action(actor, "forage", GameConst.CAMPFIRE_STICK_SECONDS)
-				actor.notice.emit("Frotando palos para encender fogata... (8s)")
+				actor.notice.emit(GameLang.t("Frotando palos para encender fogata... (8s)", "Rubbing sticks to light campfire... (8s)"))
 				if hud != null:
-					hud.show_countdown("Encendiendo fogata con palos", GameConst.CAMPFIRE_STICK_SECONDS)
+					hud.show_countdown(GameLang.t("Encendiendo fogata con palos", "Lighting campfire with sticks"), GameConst.CAMPFIRE_STICK_SECONDS)
 				if not await _await_actor_action(actor, GameConst.CAMPFIRE_STICK_SECONDS):
 					return
 				if not is_instance_valid(action) or not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH) or action.get_meta("lit", false):
@@ -13916,7 +13943,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.inventory.consume_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS)
 				actor.inventory.changed.emit()
 			else:
-				actor.notice.emit("Necesitas cerillas o 2 palos para encender la fogata.")
+				actor.notice.emit(GameLang.t("Necesitas cerillas o 2 palos para encender la fogata.", "You need matches or 2 sticks to light the campfire."))
 				return
 			var fire_name := "CampfireFire_%d" % randi()
 			_create_campfire_fire(action.position + Vector3(0, 0.15, 0), fire_name)
@@ -13928,12 +13955,12 @@ func _execute_world_action(action, actor) -> void:
 			action.repeatable = true
 			_lit_campfires.append({"id": action.action_id, "fire_name": fire_name, "pos": action.position})
 			_save_world_change_silent()
-			actor.notice.emit("Has encendido la fogata. Durara 5 minutos.")
+			actor.notice.emit(GameLang.t("Has encendido la fogata. Durara 5 minutos.", "You lit the campfire. It will last 5 minutes."))
 			if net != null and net.is_connected and not net.is_host:
 				net.campfire_lit.rpc_id(1, action.action_id, fire_name, action.position)
 		"cook":
 			if not action.get_meta("lit", false):
-				actor.notice.emit("La fogata no esta encendida.")
+				actor.notice.emit(GameLang.t("La fogata no esta encendida.", "The campfire is not lit."))
 				return
 			var held_c = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if (held_c == null or (held_c.item_name != "Carne ensartada" and held_c.item_name != "Pez ensartado")) and actor.inventory != null and actor.has_method("_select_held_item"):
@@ -13945,7 +13972,7 @@ func _execute_world_action(action, actor) -> void:
 						held_c = actor.get_held_item()
 						break
 			if held_c == null or (held_c.item_name != "Carne ensartada" and held_c.item_name != "Pez ensartado"):
-				actor.notice.emit("Necesitas tener carne o pez ensartado en la mano para cocinar.")
+				actor.notice.emit(GameLang.t("Necesitas tener carne o pez ensartado en la mano para cocinar.", "You need skewered meat or fish in your hand to cook."))
 				return
 			var is_fish: bool = held_c.item_name == "Pez ensartado"
 			var raw_name := "Carne ensartada" if not is_fish else "Pez ensartado"
@@ -13954,9 +13981,9 @@ func _execute_world_action(action, actor) -> void:
 				actor._sync_held_item()
 			action.set_meta("cooking", true)
 			_play_actor_action(actor, "cook", 10.0)
-			actor.notice.emit("Cocinando en la fogata...")
+			actor.notice.emit(GameLang.t("Cocinando en la fogata...", "Cooking on the campfire..."))
 			if hud != null:
-				hud.show_countdown("Cocinando", 10.0)
+				hud.show_countdown(GameLang.t("Cocinando", "Cooking"), 10.0)
 			var cook_ok := await _await_actor_action(actor, 10.0)
 			if is_instance_valid(action):
 				action.set_meta("cooking", false)
@@ -13965,7 +13992,7 @@ func _execute_world_action(action, actor) -> void:
 			# Revalidar: el jugador sigue teniendo el item ensartado en la mano?
 			var held_after = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_after == null or held_after.item_name != raw_name:
-				actor.notice.emit("Ya no tienes %s en la mano." % raw_name.to_lower())
+				actor.notice.emit(GameLang.t("Ya no tienes %s en la mano.", "You no longer have %s in your hand.") % raw_name.to_lower())
 				return
 			# Comprobar espacio ANTES de consumir el crudo para no perderlo
 			var sp := str(held_c.get_meta("species", "")) if held_c.has_meta("species") else ""
@@ -13985,7 +14012,7 @@ func _execute_world_action(action, actor) -> void:
 						can_hold = true
 						break
 			if not can_hold:
-				actor.notice.emit("No tienes espacio para %s cocinado." % ("el pez" if is_fish else "la carne"))
+				actor.notice.emit(GameLang.t("No tienes espacio para %s cocinado.", "You have no room for the cooked %s.") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
 				return
 			# Consumir el item ensartado (el palo afilado ya esta integrado en el)
 			var cooked := false
@@ -14001,38 +14028,38 @@ func _execute_world_action(action, actor) -> void:
 					actor.inventory.changed.emit()
 					if actor.has_method("_sync_held_item"):
 						actor._sync_held_item()
-					actor.notice.emit("Has cocinado %s. Seguro para comer. Caliente!" % ("el pez" if is_fish else "la carne"))
+					actor.notice.emit(GameLang.t("Has cocinado %s. Seguro para comer. Caliente!", "You cooked %s. Safe to eat. Hot!") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
 				else:
 					actor.inventory.changed.emit()
-					actor.notice.emit("No tienes espacio para %s cocinado." % ("el pez" if is_fish else "la carne"))
+					actor.notice.emit(GameLang.t("No tienes espacio para %s cocinado.", "You have no room for the cooked %s.") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
 		"hunt":
 			_play_actor_action(actor, "interact", 1.0)
 			if hud != null:
-				hud.show_countdown("Cazando", 1.0)
+				hud.show_countdown(GameLang.t("Cazando", "Hunting"), 1.0)
 			if not await _await_actor_action(actor, 1.0): return
 			if randf() < 0.48:
 				if actor.inventory.add_item(ItemScript.create("Carne cruda", "food", 0.75, 1, 30.0)):
-					actor.notice.emit("Sigues el rastro y consigues carne.")
+					actor.notice.emit(GameLang.t("Sigues el rastro y consigues carne.", "You follow the trail and get meat."))
 			else:
-				actor.notice.emit("El animal escapa entre la maleza.")
+				actor.notice.emit(GameLang.t("El animal escapa entre la maleza.", "The animal escapes into the undergrowth."))
 		"axe_tool":
-			_finish_pickup_action(action, actor, ItemScript.create("Hacha", "tool_axe", 1.2, 1, 0.0), "Recoges un hacha. Ya puedes talar arboles.")
+			_finish_pickup_action(action, actor, ItemScript.create("Hacha", "tool_axe", 1.2, 1, 0.0), GameLang.t("Recoges un hacha. Ya puedes talar arboles.", "You pick up an axe. You can now fell trees."))
 		"matches_tool":
 			var matches_item = ItemScript.create("Cerillas", "tool_matches", 0.1, 1, 0.0)
-			_finish_pickup_action(action, actor, matches_item, "Recoges una caja de cerillas (10 usos).")
+			_finish_pickup_action(action, actor, matches_item, GameLang.t("Recoges una caja de cerillas (10 usos).", "You pick up a box of matches (10 uses)."))
 		"hoe_tool":
-			_finish_pickup_action(action, actor, ItemScript.create("Azada", "tool_hoe", 0.9, 1, 0.0), "Recoges una azada para cultivar.")
+			_finish_pickup_action(action, actor, ItemScript.create("Azada", "tool_hoe", 0.9, 1, 0.0), GameLang.t("Recoges una azada para cultivar.", "You pick up a hoe for farming."))
 		"shovel_tool":
-			_finish_pickup_action(action, actor, ItemScript.create("Pala", "tool_shovel", 1.0, 1, 0.0), "Recoges una pala.")
+			_finish_pickup_action(action, actor, ItemScript.create("Pala", "tool_shovel", 1.0, 1, 0.0), GameLang.t("Recoges una pala.", "You pick up a shovel."))
 		"hammer_tool":
-			_finish_pickup_action(action, actor, ItemScript.create("Martillo", "tool_hammer", 1.0, 1, 0.0), "Recoges un martillo.")
+			_finish_pickup_action(action, actor, ItemScript.create("Martillo", "tool_hammer", 1.0, 1, 0.0), GameLang.t("Recoges un martillo.", "You pick up a hammer."))
 		"pickaxe_tool":
-			_finish_pickup_action(action, actor, ItemScript.create("Pico", "tool_pickaxe", 1.35, 1, 0.0), "Recoges un pico.")
+			_finish_pickup_action(action, actor, ItemScript.create("Pico", "tool_pickaxe", 1.35, 1, 0.0), GameLang.t("Recoges un pico.", "You pick up a pickaxe."))
 		"backpack_pickup":
 			var bp_item = ItemScript.create("Mochila pequena", "backpack", 0.8, 1, 0.0)
 			if not _pickup_and_swap_backpack(action, actor, bp_item):
 				return
-			actor.notice.emit("Recoges una mochila pequena. Puedes cargar mas.")
+			actor.notice.emit(GameLang.t("Recoges una mochila pequena. Puedes cargar mas.", "You pick up a small backpack. You can carry more."))
 			_hide_action_visual(action)
 			action.mark_depleted()
 			_save_world_change_silent()
@@ -14044,12 +14071,12 @@ func _execute_world_action(action, actor) -> void:
 			var ready_time: float = float(action.get_meta("fruit_ready_time", 0.0))
 			if now < ready_time:
 				var remaining := int(ceil(ready_time - now))
-				actor.notice.emit("El arbol aun no tiene fruta madura. (%ds)" % remaining)
+				actor.notice.emit(GameLang.t("El arbol aun no tiene fruta madura. (%ds)", "The tree has no ripe fruit yet. (%ds)") % remaining)
 				return
 			_play_actor_action(actor, "pick_fruit", 3.0)
-			actor.notice.emit("Recolectando fruta...")
+			actor.notice.emit(GameLang.t("Recolectando fruta...", "Gathering fruit..."))
 			if hud != null:
-				hud.show_countdown("Recolectando fruta", 3.0)
+				hud.show_countdown(GameLang.t("Recolectando fruta", "Gathering fruit"), 3.0)
 			if not await _await_actor_action(actor, 3.0):
 				return
 			if not is_instance_valid(action):
@@ -14078,25 +14105,25 @@ func _execute_world_action(action, actor) -> void:
 				_spawn_dropped_item_visual(drop_id, fruit_name, fruit_type, fruit_weight, 1, fruit_use, fpos, Color(0, 0, 0, 0), false, 0.0)
 				if net != null and net.is_connected and not net.is_host:
 					net.item_dropped.rpc_id(1, drop_id, fruit_name, fruit_type, fruit_weight, 1, fruit_use, fpos, Color(0, 0, 0, 0))
-			actor.notice.emit("Recoges %d %ss del suelo." % [fruit_qty, fruit_name.to_lower()])
+			actor.notice.emit(GameLang.t("Recoges %d %ss del suelo.", "You pick up %d %ss from the ground.") % [fruit_qty, fruit_name.to_lower()])
 			# Set cooldown: 300 seconds (5 minutes real time)
 			action.set_meta("fruit_ready_time", now + 300.0)
 			_save_world_change_silent()
 		"fell_tree":
 			var held = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held == null or (actor.has_method("has_axe_in_hand") and not actor.has_axe_in_hand()) or (not actor.has_method("has_axe_in_hand") and held.item_name != "Hacha"):
-				actor.notice.emit("Necesitas tener el hacha en la mano para talar.")
+				actor.notice.emit(GameLang.t("Necesitas tener el hacha en la mano para talar.", "You need the axe in your hand to fell."))
 				return
 			if held.has_method("is_broken") and held.is_broken():
-				actor.notice.emit("Tu hacha esta rota y no se puede usar.")
+				actor.notice.emit(GameLang.t("Tu hacha esta rota y no se puede usar.", "Your axe is broken and cannot be used."))
 				return
 			_play_actor_action(actor, "chop", 10.0)
 			if audio_system != null and audio_system.has_method("play_chop_loop_at"):
 				audio_system.play_chop_loop_at(action.position, 10.0)
 			_attract_wolves_to_noise(action.position, 45.0)
-			actor.notice.emit("Taland arbol... (10s)")
+			actor.notice.emit(GameLang.t("Taland arbol... (10s)", "Felling tree... (10s)"))
 			if hud != null:
-				hud.show_countdown("Talando arbol", 10.0)
+				hud.show_countdown(GameLang.t("Talando arbol", "Felling tree"), 10.0)
 			var fell_ok := await _await_actor_action(actor, 10.0)
 			if audio_system != null and audio_system.has_method("stop_chop"):
 				audio_system.stop_chop()
@@ -14118,11 +14145,11 @@ func _execute_world_action(action, actor) -> void:
 			_spawn_ground_pickup("Tronco", "resource", tree_pos + Vector3(1.5, 0.06, -0.2), 1.2, 1, 0.0, log2_id)
 			_spawn_ground_pickup("Tronco", "resource", tree_pos + Vector3(0.5, 0.06, 0.8), 1.2, 1, 0.0, log3_id)
 			_spawn_ground_pickup("Tronco", "resource", tree_pos + Vector3(2.0, 0.06, 0.1), 1.2, 1, 0.0, log4_id)
-			actor.notice.emit("Talas el arbol. Recoge los troncos del suelo.")
+			actor.notice.emit(GameLang.t("Talas el arbol. Recoge los troncos del suelo.", "You fell the tree. Pick up the logs from the ground."))
 			if held != null and held.has_method("reduce_durability"):
 				held.reduce_durability(10.0)
 				if held.is_broken():
-					actor.notice.emit("Tu hacha se ha roto!")
+					actor.notice.emit(GameLang.t("Tu hacha se ha roto!", "Your axe has broken!"))
 			action.mark_depleted()
 			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
@@ -14140,18 +14167,18 @@ func _execute_world_action(action, actor) -> void:
 		"fell_bush":
 			var held_b = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_b == null or str(held_b.item_name) not in ["Cuchillo", "Cuchillo de piedra", "Cuchillo de hueso", "Piedra afilada", "Hacha", "Hacha de piedra"]:
-				actor.notice.emit("Necesitas tener un cuchillo o hacha en la mano para cortar.")
+				actor.notice.emit(GameLang.t("Necesitas tener un cuchillo o hacha en la mano para cortar.", "You need a knife or axe in your hand to cut."))
 				return
 			if held_b.has_method("is_broken") and held_b.is_broken():
-				actor.notice.emit("Tu %s esta roto y no se puede usar." % str(held_b.item_name))
+				actor.notice.emit(GameLang.t("Tu %s esta roto y no se puede usar.", "Your %s is broken and cannot be used.") % str(held_b.item_name))
 				return
 			_play_actor_action(actor, "forage", 5.0)
 			if audio_system != null and audio_system.has_method("play_chop_loop_at"):
 				audio_system.play_chop_loop_at(action.position, 5.0)
 			_attract_wolves_to_noise(action.position, 30.0)
-			actor.notice.emit("Cortando arbusto... (5s)")
+			actor.notice.emit(GameLang.t("Cortando arbusto... (5s)", "Cutting bush... (5s)"))
 			if hud != null:
-				hud.show_countdown("Cortando arbusto", 5.0)
+				hud.show_countdown(GameLang.t("Cortando arbusto", "Cutting bush"), 5.0)
 			var bush_ok := await _await_actor_action(actor, 5.0)
 			if audio_system != null and audio_system.has_method("stop_chop"):
 				audio_system.stop_chop()
@@ -14172,11 +14199,11 @@ func _execute_world_action(action, actor) -> void:
 			_spawn_ground_pickup("Palo", "resource", bush_pos + Vector3(-0.3, 0.06, 0.2), 0.3, 1, 0.0, stick2_id)
 			_spawn_ground_pickup("Palo", "resource", bush_pos + Vector3(0.1, 0.06, -0.3), 0.3, 1, 0.0, stick3_id)
 			_spawn_ground_pickup("Semillas", "resource", bush_pos + Vector3(-0.15, 0.05, -0.25), 0.05, 1, 0.0, seeds_id)
-			actor.notice.emit("Cortas el arbusto. Recoge los palos y las semillas del suelo.")
+			actor.notice.emit(GameLang.t("Cortas el arbusto. Recoge los palos y las semillas del suelo.", "You cut the bush. Pick up the sticks and seeds from the ground."))
 			if held_b != null and held_b.has_method("reduce_durability"):
 				held_b.reduce_durability(5.0)
 				if held_b.is_broken():
-					actor.notice.emit("Tu %s se ha roto!" % str(held_b.item_name))
+					actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_b.item_name))
 			action.mark_depleted()
 			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
@@ -14194,18 +14221,18 @@ func _execute_world_action(action, actor) -> void:
 			if held_s == null or not (str(held_s.get("item_type")) in ["tool_hoe", "tool_shovel"]):
 				# Sin azada o pala las semillas se recogen como un objeto normal.
 				var seeds_item = ItemScript.create("Semillas", "resource", 0.05, int(action.get_meta("item_quantity", 1)), 0.0)
-				_finish_pickup_action(action, actor, seeds_item, "Coges las semillas.")
+				_finish_pickup_action(action, actor, seeds_item, GameLang.t("Coges las semillas.", "You take the seeds."))
 				return
 			if held_s.has_method("is_broken") and held_s.is_broken():
-				actor.notice.emit("Tu %s esta rota y no se puede usar." % str(held_s.item_name))
+				actor.notice.emit(GameLang.t("Tu %s esta rota y no se puede usar.", "Your %s is broken and cannot be used.") % str(held_s.item_name))
 				return
 			if get_river_depth_at(action.position) > 0.0 or not _can_place_ground_vegetation(action.position, -1.0):
-				actor.notice.emit("Este terreno no sirve para plantar.")
+				actor.notice.emit(GameLang.t("Este terreno no sirve para plantar.", "This ground is no good for planting."))
 				return
 			_play_actor_action(actor, "dig", 4.0)
-			actor.notice.emit("Plantando semillas... (4s)")
+			actor.notice.emit(GameLang.t("Plantando semillas... (4s)", "Planting seeds... (4s)"))
 			if hud != null:
-				hud.show_countdown("Plantando semillas", 4.0)
+				hud.show_countdown(GameLang.t("Plantando semillas", "Planting seeds"), 4.0)
 			if not await _await_actor_action(actor, 4.0):
 				return
 			if not _actor_still_reaches(action, actor, 15.0):
@@ -14223,26 +14250,26 @@ func _execute_world_action(action, actor) -> void:
 			_plant_crop(planted_pos)
 			held_s.reduce_durability(4.0) if held_s.has_method("reduce_durability") else null
 			if held_s.has_method("is_broken") and held_s.is_broken():
-				actor.notice.emit("Tu %s se ha roto!" % str(held_s.item_name))
-			actor.notice.emit("Plantas las semillas. La cosecha estara lista en unos minutos.")
+				actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_s.item_name))
+			actor.notice.emit(GameLang.t("Plantas las semillas. La cosecha estara lista en unos minutos.", "You plant the seeds. The harvest will be ready in a few minutes."))
 			_save_world_change_silent()
 			if net != null and net.is_connected and not net.is_host:
 				net.world_action_completed.rpc_id(1, action.action_id, [], "planted_crop", planted_pos)
 		"cut_log":
 			var held_l = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_l == null or (actor.has_method("has_axe_in_hand") and not actor.has_axe_in_hand()) or (not actor.has_method("has_axe_in_hand") and held_l.item_name != "Hacha"):
-				actor.notice.emit("Necesitas tener el hacha en la mano para cortar el tronco.")
+				actor.notice.emit(GameLang.t("Necesitas tener el hacha en la mano para cortar el tronco.", "You need the axe in your hand to cut the log."))
 				return
 			if held_l.has_method("is_broken") and held_l.is_broken():
-				actor.notice.emit("Tu hacha esta rota y no se puede usar.")
+				actor.notice.emit(GameLang.t("Tu hacha esta rota y no se puede usar.", "Your axe is broken and cannot be used."))
 				return
 			_play_actor_action(actor, "chop", 3.0)
 			if audio_system != null and audio_system.has_method("play_chop_loop_at"):
 				audio_system.play_chop_loop_at(action.position, 3.0)
 			_attract_wolves_to_noise(action.position, 35.0)
-			actor.notice.emit("Cortando tronco...")
+			actor.notice.emit(GameLang.t("Cortando tronco...", "Cutting log..."))
 			if hud != null:
-				hud.show_countdown("Cortando tronco", 3.0)
+				hud.show_countdown(GameLang.t("Cortando tronco", "Cutting log"), 3.0)
 			var log_ok := await _await_actor_action(actor, 3.0)
 			if audio_system != null and audio_system.has_method("stop_chop"):
 				audio_system.stop_chop()
@@ -14258,11 +14285,11 @@ func _execute_world_action(action, actor) -> void:
 			_spawn_ground_pickup("Tronco", "resource", log_pos + Vector3(0.3, 0.06, 0.0), 1.2, 1, 0.0, clog1_id)
 			_spawn_ground_pickup("Tronco", "resource", log_pos + Vector3(-0.3, 0.06, 0.2), 1.2, 1, 0.0, clog2_id)
 			_spawn_ground_pickup("Tronco", "resource", log_pos + Vector3(0.0, 0.06, -0.3), 1.2, 1, 0.0, clog3_id)
-			actor.notice.emit("Cortas el tronco en troncos mas pequenos. Recogelos del suelo.")
+			actor.notice.emit(GameLang.t("Cortas el tronco en troncos mas pequenos. Recogelos del suelo.", "You cut the log into smaller logs. Pick them up from the ground."))
 			if held_l != null and held_l.has_method("reduce_durability"):
 				held_l.reduce_durability(8.0)
 				if held_l.is_broken():
-					actor.notice.emit("Tu hacha se ha roto!")
+					actor.notice.emit(GameLang.t("Tu hacha se ha roto!", "Your axe has broken!"))
 			action.mark_depleted()
 			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
@@ -14279,7 +14306,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.start_sleep()
 			else:
 				_play_actor_action(actor, "sleep", 8.0)
-			actor.notice.emit("Durmiendo... pulsa D para despertar.")
+			actor.notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
 			# Wait until sleep AND energy are full, or the player wakes up —
 			# matches the controller's auto-wake which expects both stats.
 			var sleep_seconds := 0
@@ -14293,21 +14320,21 @@ func _execute_world_action(action, actor) -> void:
 					var rem: float = maxf(1.0, maxf(
 						(actor.stats.max_stat - actor.stats.sleep) / 5.0,
 						(actor.stats.max_stat - actor.stats.energy) / 3.8))
-					hud.show_countdown("Durmiendo", rem)
+					hud.show_countdown(GameLang.t("Durmiendo", "Sleeping"), rem)
 				await get_tree().create_timer(1.0).timeout
 				if _scene_quitting: return
 			var finished_sleep: bool = float(actor.stats.sleep) >= float(actor.stats.max_stat) and float(actor.stats.energy) >= float(actor.stats.max_stat)
 			if actor.has_method("stop_sleep") and bool(actor.get("is_sleeping")):
 				actor.stop_sleep()
 			if finished_sleep:
-				actor.notice.emit("Has dormido. Te sientes descansado.")
+				actor.notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
 		"build_cabin":
 			if not actor.inventory.has_item_name("Tronco", 6) or not actor.inventory.has_item_name("Piedra", 4):
-				actor.notice.emit("Faltan materiales: 6 troncos y 4 piedra.")
+				actor.notice.emit(GameLang.t("Faltan materiales: 6 troncos y 4 piedra.", "Missing materials: 6 logs and 4 stone."))
 				return
 			_play_actor_action(actor, "interact", 3.0)
 			if hud != null:
-				hud.show_countdown("Construyendo cabana", 3.0)
+				hud.show_countdown(GameLang.t("Construyendo cabana", "Building cabin"), 3.0)
 			if not await _await_actor_action(actor, 3.0):
 				return
 			if not _actor_still_reaches(action, actor, 15.0):
@@ -14321,10 +14348,10 @@ func _execute_world_action(action, actor) -> void:
 					if _it != null and str(_it.item_name) == "Martillo" and _it.has_method("reduce_durability"):
 						_it.reduce_durability(10.0)
 						if _it.is_broken():
-							actor.notice.emit("Tu Martillo se ha roto!")
+							actor.notice.emit(GameLang.t("Tu Martillo se ha roto!", "Your Hammer has broken!"))
 						break
 			_build_player_cabin(action.position)
-			actor.notice.emit("Levantas una cabana basica. Ya tienes un refugio propio.")
+			actor.notice.emit(GameLang.t("Levantas una cabana basica. Ya tienes un refugio propio.", "You raise a basic cabin. You now have a shelter of your own."))
 			action.mark_depleted()
 			if not is_action_depleted(action.action_id):
 				_depleted_action_ids.append(action.action_id)
@@ -14335,7 +14362,7 @@ func _execute_world_action(action, actor) -> void:
 			if bool(action.get_meta("camo_covered", false)):
 				_play_actor_action(actor, "forage", 1.5)
 				if hud != null:
-					hud.show_countdown("Retirando tela de camuflaje", 1.5)
+					hud.show_countdown(GameLang.t("Retirando tela de camuflaje", "Removing camouflage netting"), 1.5)
 				if not await _await_actor_action(actor, 1.5) or not is_instance_valid(action):
 					return
 				if not _actor_still_reaches(action, actor, 15.0):
@@ -14350,9 +14377,9 @@ func _execute_world_action(action, actor) -> void:
 					c_drop = _settle_drop_pos(c_drop) + Vector3(0.0, 0.06, 0.0)
 					_spawn_ground_pickup("Tela de camuflaje", "material", c_drop, 0.8, 1, 0.0)
 					_dropped_items.append({"id": "uncamo_net_%d" % Time.get_ticks_msec(), "name": "Tela de camuflaje", "type": "material", "weight": 0.8, "qty": 1, "use": 0.0, "pos": [c_drop.x, c_drop.y, c_drop.z]})
-					actor.notice.emit("Quitas la tela de camuflaje. No cabía en el inventario y ha quedado en el suelo.")
+					actor.notice.emit(GameLang.t("Quitas la tela de camuflaje. No cabía en el inventario y ha quedado en el suelo.", "You remove the camouflage netting. It did not fit in the inventory and was left on the ground."))
 				else:
-					actor.notice.emit("Quitas la tela de camuflaje del refugio.")
+					actor.notice.emit(GameLang.t("Quitas la tela de camuflaje del refugio.", "You remove the camouflage netting from the shelter."))
 				if actor.has_method("refresh_carry_capacity"):
 					actor.refresh_carry_capacity()
 				actor.inventory.changed.emit()
@@ -14366,7 +14393,7 @@ func _execute_world_action(action, actor) -> void:
 			if _player_has_camo_net(actor):
 				_play_actor_action(actor, "forage", 1.8)
 				if hud != null:
-					hud.show_countdown("Cubriendo refugio con tela de camuflaje", 1.8)
+					hud.show_countdown(GameLang.t("Cubriendo refugio con tela de camuflaje", "Covering shelter with camouflage netting"), 1.8)
 				if not await _await_actor_action(actor, 1.8) or not is_instance_valid(action):
 					return
 				if not _actor_still_reaches(action, actor, 15.0):
@@ -14375,7 +14402,7 @@ func _execute_world_action(action, actor) -> void:
 					return
 				var camo_sh_id := str(action.action_id)
 				_apply_shelter_camo_state(camo_sh_id, true)
-				actor.notice.emit("Cubres el refugio con la tela de camuflaje. Protege mejor del frío.")
+				actor.notice.emit(GameLang.t("Cubres el refugio con la tela de camuflaje. Protege mejor del frío.", "You cover the shelter with the camouflage netting. It protects better from the cold."))
 				if net != null and net.is_connected:
 					if net.is_host:
 						net.shelter_camo_changed.rpc(camo_sh_id, true)
@@ -14383,7 +14410,7 @@ func _execute_world_action(action, actor) -> void:
 						net.shelter_camo_changed.rpc_id(1, camo_sh_id, true)
 						call_deferred("_sync_local_player_inventory")
 				return
-			actor.notice.emit("Necesitas una Tela de camuflaje para cubrir el refugio (usa [C] para pieles o [N] para desmontar).")
+			actor.notice.emit(GameLang.t("Necesitas una Tela de camuflaje para cubrir el refugio (usa [C] para pieles o [N] para desmontar).", "You need a Camouflage netting to cover the shelter (use [C] for hides or [N] to dismantle)."))
 
 #endregion
 
@@ -14396,18 +14423,18 @@ func _play_actor_action(actor, action_name: String, duration: float) -> void:
 func _do_fishing_action(actor, held_item, duration := 2.0) -> void:
 	var fish_chance := 0.72 if held_item.item_type == "tool_fishing" else 0.48
 	if hud != null:
-		hud.show_countdown("Pescando", duration)
+		hud.show_countdown(GameLang.t("Pescando", "Fishing"), duration)
 	await get_tree().create_timer(duration).timeout
 	if _scene_quitting: return
 	if randf() < fish_chance:
 		if actor.inventory.add_item(ItemScript.create("Pez crudo", "food", 0.55, 1, 24.0)):
-			actor.notice.emit("Pescas un pez pequeno.")
+			actor.notice.emit(GameLang.t("Pescas un pez pequeno.", "You catch a small fish."))
 	else:
-		actor.notice.emit("No pica nada.")
+		actor.notice.emit(GameLang.t("No pica nada.", "Nothing is biting."))
 	if held_item != null and held_item.has_method("reduce_durability"):
 		held_item.reduce_durability(3.0)
 		if held_item.is_broken():
-			actor.notice.emit("Tu %s se ha roto!" % str(held_item.item_name))
+			actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_item.item_name))
 
 func _attract_wolves_to_noise(pos: Vector3, radius: float = 40.0) -> void:
 	for node in get_tree().get_nodes_in_group("wildlife"):
@@ -14439,7 +14466,7 @@ func _grant_vest_magazines(action, actor, item_name: String, item_obj = null) ->
 	if item_obj != null:
 		item_obj.set_meta("vest_mags_granted", true)
 	var total_mags: int = int(ceil(float(actor._rifle_reserve_ammo) / float(actor.RIFLE_MAG_SIZE)))
-	actor.notice.emit("El chaleco viene con 5 cargadores llenos (+%d balas, %d cargadores en reserva). Pulsa [R] con el fusil para recargar." % [rounds, total_mags])
+	actor.notice.emit(GameLang.t("El chaleco viene con 5 cargadores llenos (+%d balas, %d cargadores en reserva). Pulsa [R] con el fusil para recargar.", "The vest comes with 5 full magazines (+%d rounds, %d magazines in reserve). Press [R] with the rifle to reload.") % [rounds, total_mags])
 
 func _receive_pickup_item(actor, item) -> bool:
 	if actor.has_method("receive_pickup_item"):
@@ -14518,7 +14545,7 @@ func _execute_world_action_collect(action, actor) -> void:
 				"fox": animal_label = "zorro"
 				"bear": animal_label = "oso"
 			if action.get_meta("gutted", false):
-				actor.notice.emit("El %s ya esta vacio, no hay nada que coger." % animal_label)
+				actor.notice.emit(GameLang.t("El %s ya esta vacio, no hay nada que coger.", "The %s is already empty, nothing to take.") % animal_label)
 				return
 			var has_backpack := false
 			if actor.get("equipped_backpack") != null and not str(actor.get("equipped_backpack")).is_empty():
@@ -14529,15 +14556,15 @@ func _execute_world_action_collect(action, actor) -> void:
 						has_backpack = true
 						break
 			if not has_backpack:
-				actor.notice.emit("Necesitas una mochila para cargar el %s entero." % animal_label)
+				actor.notice.emit(GameLang.t("Necesitas una mochila para cargar el %s entero.", "You need a backpack to carry the whole %s.") % animal_label)
 				return
 			var wolf_item = ItemScript.create(corpse_item_name, "material", 8.0, 1, 0.0)
 			if actor.get("equipped_backpack") != null and not str(actor.get("equipped_backpack")).is_empty():
 				wolf_item.cargo_location = "backpack"
 			if not actor.inventory.add_item(wolf_item):
-				actor.notice.emit("No puedes cargar con el %s, demasiado peso." % animal_label)
+				actor.notice.emit(GameLang.t("No puedes cargar con el %s, demasiado peso.", "You cannot carry the %s, too heavy.") % animal_label)
 				return
-			actor.notice.emit("Coges el %s entero." % animal_label)
+			actor.notice.emit(GameLang.t("Coges el %s entero.", "You take the whole %s.") % animal_label)
 			_hide_action_visual(action)
 			action.mark_depleted()
 			_save_world_change_silent()
@@ -14550,7 +14577,7 @@ func _execute_world_action_collect(action, actor) -> void:
 				int(action.get_meta("item_quantity", 1)),
 				float(action.get_meta("item_use_value", 15.0))
 			)
-			_finish_pickup_action(action, actor, raw_meat_item, "Coges %s." % raw_meat_item.item_name)
+			_finish_pickup_action(action, actor, raw_meat_item, GameLang.t("Coges %s.", "You take %s.") % raw_meat_item.item_name)
 		"eat_food":
 			var eat_item = ItemScript.create(
 				str(action.get_meta("item_name")),
@@ -14569,7 +14596,7 @@ func _execute_world_action_collect(action, actor) -> void:
 				eat_item.max_durability = float(action.get_meta("item_max_durability"))
 				if action.has_meta("item_durability"):
 					eat_item.durability = float(action.get_meta("item_durability"))
-			_finish_pickup_action(action, actor, eat_item, "Coges %s." % eat_item.item_name)
+			_finish_pickup_action(action, actor, eat_item, GameLang.t("Coges %s.", "You take %s.") % eat_item.item_name)
 		"pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "plant_seeds":
 			if not action.has_meta("item_name"):
 				await _execute_world_action(action, actor)
@@ -14606,12 +14633,12 @@ func _execute_world_action_collect(action, actor) -> void:
 			if str(item.item_type) == "backpack" and actor.has_method("equip_backpack"):
 				if not _pickup_and_swap_backpack(action, actor, item):
 					return
-				actor.notice.emit("Recoges %s. Puedes cargar mas." % item.item_name)
+				actor.notice.emit(GameLang.t("Recoges %s. Puedes cargar mas.", "You pick up %s. You can carry more.") % item.item_name)
 			elif str(item.item_type) == "clothing":
 				if not _receive_pickup_item(actor, item):
-					actor.notice.emit("No tienes espacio en el inventario.")
+					actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
 					return
-				actor.notice.emit("Coges %s." % item.item_name)
+				actor.notice.emit(GameLang.t("Coges %s.", "You take %s.") % item.item_name)
 				# Las metas de munición deben caer sobre la copia guardada
 				# (duplicate_stack), no sobre el objeto temporal.
 				var stored_item = actor.inventory.items.back() if not actor.inventory.items.is_empty() else item
@@ -14619,7 +14646,7 @@ func _execute_world_action_collect(action, actor) -> void:
 			elif not _receive_pickup_item(actor, item):
 				return
 			else:
-				actor.notice.emit("Coges %s." % item.item_name)
+				actor.notice.emit(GameLang.t("Coges %s.", "You take %s.") % item.item_name)
 			if actor.has_method("refresh_carry_capacity"):
 				actor.refresh_carry_capacity()
 			_hide_action_visual(action)
@@ -14630,7 +14657,7 @@ func _execute_world_action_collect(action, actor) -> void:
 			if bool(action.get_meta("pelt_lined", false)):
 				_play_actor_action(actor, "forage", 1.8)
 				if hud != null:
-					hud.show_countdown("Retirando pieles del suelo", 1.8)
+					hud.show_countdown(GameLang.t("Retirando pieles del suelo", "Removing floor hides"), 1.8)
 				if not await _await_actor_action(actor, 1.8) or not is_instance_valid(action):
 					return
 				if not _actor_still_reaches(action, actor, 15.0):
@@ -14645,9 +14672,9 @@ func _execute_world_action_collect(action, actor) -> void:
 					p_drop = _settle_drop_pos(p_drop) + Vector3(0.0, 0.06, 0.0)
 					_spawn_ground_pickup("Piel de lobo", "resource", p_drop, 0.65, 4, 0.0)
 					_dropped_items.append({"id": "unline_pelts_%d" % Time.get_ticks_msec(), "name": "Piel de lobo", "type": "resource", "weight": 0.65, "qty": 4, "use": 0.0, "pos": [p_drop.x, p_drop.y, p_drop.z]})
-					actor.notice.emit("Quitas las 4 pieles del suelo. No cabían en el inventario y han quedado en el suelo.")
+					actor.notice.emit(GameLang.t("Quitas las 4 pieles del suelo. No cabían en el inventario y han quedado en el suelo.", "You remove the 4 floor hides. They did not fit in the inventory and were left on the ground."))
 				else:
-					actor.notice.emit("Quitas las 4 pieles del suelo del refugio.")
+					actor.notice.emit(GameLang.t("Quitas las 4 pieles del suelo del refugio.", "You remove the 4 floor hides from the shelter."))
 				if actor.has_method("refresh_carry_capacity"):
 					actor.refresh_carry_capacity()
 				actor.inventory.changed.emit()
@@ -14659,11 +14686,11 @@ func _execute_world_action_collect(action, actor) -> void:
 						call_deferred("_sync_local_player_inventory")
 				return
 			if not _player_has_pelts(actor, 4):
-				actor.notice.emit("Necesitas 4 pieles en el inventario para forrar el suelo del refugio.")
+				actor.notice.emit(GameLang.t("Necesitas 4 pieles en el inventario para forrar el suelo del refugio.", "You need 4 hides in your inventory to line the shelter floor."))
 				return
 			_play_actor_action(actor, "forage", 3.0)
 			if hud != null:
-				hud.show_countdown("Forrando refugio con piel", 3.0)
+				hud.show_countdown(GameLang.t("Forrando refugio con piel", "Lining shelter with hide"), 3.0)
 			if not await _await_actor_action(actor, 3.0) or not is_instance_valid(action):
 				return
 			if not _actor_still_reaches(action, actor, 15.0):
@@ -14672,7 +14699,7 @@ func _execute_world_action_collect(action, actor) -> void:
 				return
 			var lined_id := str(action.action_id)
 			_apply_shelter_lining_state(lined_id, true)
-			actor.notice.emit("Forras el suelo del refugio con piel. Ahora protege mejor del frío.")
+			actor.notice.emit(GameLang.t("Forras el suelo del refugio con piel. Ahora protege mejor del frío.", "You line the shelter floor with hide. It now protects better from the cold."))
 			if net != null and net.is_connected:
 				if net.is_host:
 					net.shelter_lined.rpc(lined_id, true)
@@ -14703,17 +14730,17 @@ func _execute_shelter_dismantle(action, actor) -> void:
 		return
 	var stash_contents: Array = action.get_meta("contents", [])
 	if not stash_contents.is_empty():
-		actor.notice.emit("El refugio tiene objetos dentro. Sacalos con [K] antes de desmontarlo.")
+		actor.notice.emit(GameLang.t("El refugio tiene objetos dentro. Sacalos con [K] antes de desmontarlo.", "The shelter has items inside. Take them out with [K] before dismantling it."))
 		return
 	if bool(action.get_meta("camo_covered", false)):
-		actor.notice.emit("Retira primero la tela de camuflaje con [F] antes de desmontar el refugio.")
+		actor.notice.emit(GameLang.t("Retira primero la tela de camuflaje con [F] antes de desmontar el refugio.", "Remove the camouflage netting with [F] before dismantling the shelter."))
 		return
 	if bool(action.get_meta("pelt_lined", false)):
-		actor.notice.emit("Retira primero las pieles del suelo con [C] antes de desmontar el refugio.")
+		actor.notice.emit(GameLang.t("Retira primero las pieles del suelo con [C] antes de desmontar el refugio.", "Remove the floor hides with [C] before dismantling the shelter."))
 		return
 	_play_actor_action(actor, "forage", 3.0)
 	if hud != null:
-		hud.show_countdown("Desmontando refugio", 3.0)
+		hud.show_countdown(GameLang.t("Desmontando refugio", "Dismantling shelter"), 3.0)
 	if not await _await_actor_action(actor, 3.0) or not is_instance_valid(action):
 		return
 	if not _actor_still_reaches(action, actor, 15.0):
@@ -14738,9 +14765,9 @@ func _execute_shelter_dismantle(action, actor) -> void:
 		drop_pos = _settle_drop_pos(drop_pos) + Vector3(0.0, 0.06, 0.0)
 		_spawn_ground_pickup("Palo", "material", drop_pos, 0.3, 11, 0.0)
 		_dropped_items.append({"id": "dismantle_palos_%d" % Time.get_ticks_msec(), "name": "Palo", "type": "material", "weight": 0.3, "qty": 11, "use": 0.0, "pos": [drop_pos.x, drop_pos.y, drop_pos.z]})
-		actor.notice.emit("No tienes espacio o peso para 11 palos. Los has dejado en el suelo.")
+		actor.notice.emit(GameLang.t("No tienes espacio o peso para 11 palos. Los has dejado en el suelo.", "You have no room or strength for 11 sticks. You left them on the ground."))
 	else:
-		actor.notice.emit("Desmontas el refugio. Recuperas 11 palos.")
+		actor.notice.emit(GameLang.t("Desmontas el refugio. Recuperas 11 palos.", "You dismantle the shelter. You recover 11 sticks."))
 	if actor.has_method("refresh_carry_capacity"):
 		actor.refresh_carry_capacity()
 	actor.inventory.changed.emit()
@@ -14787,7 +14814,7 @@ func _execute_world_action_eat(action, actor) -> void:
 			if actor.has_method("_play_consumption_audio"):
 				actor._play_consumption_audio(false, 1.2, int(actor.get("_action_serial")))
 			if hud != null:
-				hud.show_countdown("Comiendo", 1.2)
+				hud.show_countdown(GameLang.t("Comiendo", "Eating"), 1.2)
 			var food_value := float(action.get_meta("item_use_value")) if action.has_meta("item_use_value") else 18.0
 			var eaten_name := str(action.get_meta("item_name")) if action.has_meta("item_name") else "algo"
 			var food_spoilage2 := 0.0
@@ -14810,26 +14837,26 @@ func _execute_world_action_eat(action, actor) -> void:
 				var can_max := float(action.get_meta("item_max_durability", 100.0))
 				var can_dur := float(action.get_meta("item_durability", can_max))
 				if can_dur <= 0.0:
-					actor.notice.emit("La lata esta vacia.")
+					actor.notice.emit(GameLang.t("La lata esta vacia.", "The can is empty."))
 					return
 				var bite := minf(can_max * 0.5, can_dur)
 				eat_scale = bite / can_max
 				can_new_dur = can_dur - bite
 			if food_spoilage2 >= 100.0 and actor.stats.has_method("get_sick"):
 				actor.stats.get_sick(80.0)
-				actor.notice.emit("Comes comida podrida. Te sientes muy mal del estomago.")
+				actor.notice.emit(GameLang.t("Comes comida podrida. Te sientes muy mal del estomago.", "You eat rotten food. Your stomach feels terrible."))
 			elif food_spoilage2 >= 50.0 and actor.stats.has_method("get_sick"):
 				actor.stats.get_sick(30.0)
-				actor.notice.emit("Comes comida en mal estado. Te sientes mal.")
+				actor.notice.emit(GameLang.t("Comes comida en mal estado. Te sientes mal.", "You eat spoiled food. You feel sick."))
 			var overate: bool = actor.stats.hunger >= actor.stats.max_stat - 2.0
 			if overate:
 				actor.stats.overeat_count += 1
 				if actor.stats.overeat_count >= 3 and actor.stats.has_method("get_sick"):
 					actor.stats.get_sick(45.0)
 					actor.stats.overeat_count = 0
-					actor.notice.emit("Has comido demasiado. Te sientes mal del estomago.")
+					actor.notice.emit(GameLang.t("Has comido demasiado. Te sientes mal del estomago.", "You ate too much. Your stomach feels bad."))
 				else:
-					actor.notice.emit("No tienes mas hambre pero comes de todas formas. Te sientes pesado.")
+					actor.notice.emit(GameLang.t("No tienes mas hambre pero comes de todas formas. Te sientes pesado.", "You are not hungry anymore but eat anyway. You feel heavy."))
 			if not overate or is_portioned_can:
 				var _oh_eat2: float = float(actor.stats.hunger)
 				var _ot_eat2: float = float(actor.stats.thirst)
@@ -14842,11 +14869,11 @@ func _execute_world_action_eat(action, actor) -> void:
 					var can_max2 := float(action.get_meta("item_max_durability", 100.0))
 					var left_pct := int(clampf(can_new_dur / can_max2, 0.0, 1.0) * 100.0)
 					if can_new_dur <= 0.0:
-						actor.notice.emit("Comes el ultimo trozo de %s.%s" % [eaten_name, _r_eat2])
+						actor.notice.emit(GameLang.t("Comes el ultimo trozo de %s.%s", "You eat the last piece of %s.%s") % [eaten_name, _r_eat2])
 					else:
-						actor.notice.emit("Comes un poco de %s. Queda %d%%.%s" % [eaten_name, left_pct, _r_eat2])
+						actor.notice.emit(GameLang.t("Comes un poco de %s. Queda %d%%.%s", "You eat some of the %s. %d%% left.%s") % [eaten_name, left_pct, _r_eat2])
 				else:
-					actor.notice.emit("Comes %s.%s" % [eaten_name, _r_eat2])
+					actor.notice.emit(GameLang.t("Comes %s.%s", "You eat %s.%s") % [eaten_name, _r_eat2])
 			actor.stats.changed.emit()
 			if is_portioned_can:
 				var can_qty := int(action.get_meta("item_quantity", 1))
@@ -14873,7 +14900,7 @@ func _execute_world_action_eat(action, actor) -> void:
 				_net_notify_pickup(action)
 			_save_world_change_silent()
 			if eaten_name == "Carne humana":
-				actor.notice.emit("La carne humana esta en mal estado... te sientes muy mal.")
+				actor.notice.emit(GameLang.t("La carne humana esta en mal estado... te sientes muy mal.", "The human flesh is spoiled... you feel very sick."))
 				actor.stats.health = 0.0
 				actor.stats.changed.emit()
 				if actor.has_method("die"):
@@ -14883,7 +14910,7 @@ func _execute_world_action_eat(action, actor) -> void:
 			if actor.has_method("_play_consumption_audio"):
 				actor._play_consumption_audio(false, 3.0, int(actor.get("_action_serial")))
 			if hud != null:
-				hud.show_countdown("Comiendo carne cruda", 3.0)
+				hud.show_countdown(GameLang.t("Comiendo carne cruda", "Eating raw meat"), 3.0)
 			var raw_food_value := float(action.get_meta("item_use_value")) if action.has_meta("item_use_value") else 15.0
 			var raw_eaten_name := str(action.get_meta("item_name", "carne cruda"))
 			if not await _await_actor_action(actor, 3.0):
@@ -14903,7 +14930,7 @@ func _execute_world_action_eat(action, actor) -> void:
 				actor.stats.get_sick(60.0)
 			actor.stats.changed.emit()
 			var _r_raw: String = actor.inventory._fmt_restore(_oh_raw, float(actor.stats.hunger), _ot_raw, float(actor.stats.thirst), _ohp_raw, float(actor.stats.health))
-			actor.notice.emit("Comes %s. Te sientes mal del estomago.%s" % [raw_eaten_name, _r_raw])
+			actor.notice.emit(GameLang.t("Comes %s. Te sientes mal del estomago.%s", "You eat %s. Your stomach feels bad.%s") % [raw_eaten_name, _r_raw])
 			_save_world_change_silent()
 			_net_notify_pickup(action)
 
@@ -14923,7 +14950,7 @@ func _handle_farm_plot(action, actor) -> void:
 				action.set_meta("farm_busy", true)
 				_play_actor_action(actor, "plant", 2.0)
 				if hud != null:
-					hud.show_countdown("Regando", 2.0)
+					hud.show_countdown(GameLang.t("Regando", "Watering"), 2.0)
 				var water_ok := await _await_actor_action(actor, 2.0)
 				if is_instance_valid(action):
 					action.remove_meta("farm_busy")
@@ -14942,16 +14969,16 @@ func _handle_farm_plot(action, actor) -> void:
 				for c in _planted_crops:
 					if str(c.get("id", "")) == action.action_id:
 						c["watered_until"] = float(action.get_meta("watered_until", 0.0))
-				actor.notice.emit("Riegas el cultivo. La tierra humeda acelera el crecimiento.")
+				actor.notice.emit(GameLang.t("Riegas el cultivo. La tierra humeda acelera el crecimiento.", "You water the crop. Moist soil speeds up growth."))
 				_save_world_change_silent()
 				_net_notify_crop_state(action, "crop_watered")
 				return
-			actor.notice.emit("El cultivo aun esta creciendo.")
+			actor.notice.emit(GameLang.t("El cultivo aun esta creciendo.", "The crop is still growing."))
 		"ready":
 			action.set_meta("farm_busy", true)
 			_play_actor_action(actor, "plant", 1.25)
 			if hud != null:
-				hud.show_countdown("Recolectando", 1.25)
+				hud.show_countdown(GameLang.t("Recolectando", "Harvesting"), 1.25)
 			var ready_ok := await _await_actor_action(actor, 1.25)
 			if is_instance_valid(action):
 				action.remove_meta("farm_busy")
@@ -14966,14 +14993,14 @@ func _handle_farm_plot(action, actor) -> void:
 			if randf() < 0.55:
 				actor.inventory.add_item(ItemScript.create("Semillas", "seed", 0.02, 1, 0.0))
 			action.set_crop_state("empty", 0.0)
-			actor.notice.emit("Recolectas verduras y recuperas algunas semillas.")
+			actor.notice.emit(GameLang.t("Recolectas verduras y recuperas algunas semillas.", "You harvest vegetables and recover some seeds."))
 			_save_world_change_silent()
 			_net_notify_crop_state(action, "crop_harvested")
 		"rotten":
 			action.set_meta("farm_busy", true)
 			_play_actor_action(actor, "plant", 1.25)
 			if hud != null:
-				hud.show_countdown("Limpiando bancal", 1.25)
+				hud.show_countdown(GameLang.t("Limpiando bancal", "Clearing the bed"), 1.25)
 			var rot_ok := await _await_actor_action(actor, 1.25)
 			if is_instance_valid(action):
 				action.remove_meta("farm_busy")
@@ -14986,24 +15013,24 @@ func _handle_farm_plot(action, actor) -> void:
 			if randf() < 0.3:
 				actor.inventory.add_item(ItemScript.create("Semillas", "seed", 0.02, 1, 0.0))
 			action.set_crop_state("empty", 0.0)
-			actor.notice.emit("El cultivo se habia podrido. Limpias el bancal.")
+			actor.notice.emit(GameLang.t("El cultivo se habia podrido. Limpias el bancal.", "The crop had rotted. You clear the bed."))
 			_save_world_change_silent()
 			_net_notify_crop_state(action, "crop_harvested")
 		_:
 			if not actor.inventory.has_item_name("Azada") and not actor.inventory.has_item_name("Pala") and not actor.inventory.has_item_name("Azada de piedra"):
-				actor.notice.emit("Necesitas una azada o una pala para preparar la tierra.")
+				actor.notice.emit(GameLang.t("Necesitas una azada o una pala para preparar la tierra.", "You need a hoe or a shovel to prepare the soil."))
 				return
 			var _farm_held = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if _farm_held != null and _farm_held.has_method("is_broken") and _farm_held.is_broken():
-				actor.notice.emit("Tu %s esta roto y no se puede usar." % str(_farm_held.item_name))
+				actor.notice.emit(GameLang.t("Tu %s esta roto y no se puede usar.", "Your %s is broken and cannot be used.") % str(_farm_held.item_name))
 				return
 			if not actor.inventory.has_item_name("Semillas"):
-				actor.notice.emit("Necesitas semillas. Recolecta bayas o busca comida.")
+				actor.notice.emit(GameLang.t("Necesitas semillas. Recolecta bayas o busca comida.", "You need seeds. Gather berries or look for food."))
 				return
 			action.set_meta("farm_busy", true)
 			_play_actor_action(actor, "dig", 1.35)
 			if hud != null:
-				hud.show_countdown("Plantando semillas", 1.35)
+				hud.show_countdown(GameLang.t("Plantando semillas", "Planting seeds"), 1.35)
 			var plant_ok := await _await_actor_action(actor, 1.35)
 			if is_instance_valid(action):
 				action.remove_meta("farm_busy")
@@ -15016,14 +15043,14 @@ func _handle_farm_plot(action, actor) -> void:
 			if not _actor_still_reaches(action, actor, 15.0):
 				return
 			if not actor.inventory.consume_item_name("Semillas", 1):
-				actor.notice.emit("Necesitas semillas. Recolecta bayas o busca comida.")
+				actor.notice.emit(GameLang.t("Necesitas semillas. Recolecta bayas o busca comida.", "You need seeds. Gather berries or look for food."))
 				return
 			if _farm_held != null and _farm_held.has_method("reduce_durability"):
 				_farm_held.reduce_durability(5.0)
 				if _farm_held.is_broken():
-					actor.notice.emit("Tu %s se ha roto!" % str(_farm_held.item_name))
+					actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(_farm_held.item_name))
 			action.set_crop_state("planted", 0.0)
-			actor.notice.emit("Plantas semillas. Vuelve cuando hayan crecido.")
+			actor.notice.emit(GameLang.t("Plantas semillas. Vuelve cuando hayan crecido.", "You plant seeds. Come back when they have grown."))
 			_save_world_change_silent()
 			_net_notify_crop_state(action, "crop_replanted")
 
@@ -23048,7 +23075,7 @@ func _load_if_available() -> void:
 						_hide_action_visual(world_actions_by_id[id])
 						if world_actions_by_id[id].action_type == "fell_tree":
 							_create_cut_tree_remains(world_actions_by_id[id].position)
-	hud.show_notice("Partida cargada.")
+	hud.show_notice(GameLang.t("Partida cargada.", "Game loaded."))
 
 func _migrate_old_starting_inventory(data: Dictionary) -> void:
 	if not (data.get("player", null) is Dictionary):
