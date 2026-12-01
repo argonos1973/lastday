@@ -15,4 +15,16 @@ cd /opt/lastday
 # Godot writes its user configuration below the isolated home mounted for this session.
 # No game arguments are injected: the unmodified client presents its normal menu and
 # its official-server button connects to the persistent multiplayer world.
-exec ./LastDay.x86_64 -- --cloud-mode 1>&2
+# Godot on llvmpipe emits warnings every frame; unbounded they filled the host disk
+# in long sessions and froze the stream. Keep only the tail of the log.
+LOG=/tmp/lastday.log
+: > "$LOG"
+( while :; do
+    sleep 120
+    sz=$(stat -c%s "$LOG" 2>/dev/null || echo 0)
+    if [ "$sz" -gt 20000000 ]; then
+      tail -c 4000000 "$LOG" > "$LOG.tmp" 2>/dev/null && cat "$LOG.tmp" > "$LOG" 2>/dev/null
+      rm -f "$LOG.tmp"
+    fi
+  done ) &
+exec ./LastDay.x86_64 -- --cloud-mode >>"$LOG" 2>&1
