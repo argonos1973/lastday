@@ -261,6 +261,9 @@ void fragment(){
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(440,360)
 	viewport.transparent_bg = true
+	viewport.msaa_3d = Viewport.MSAA_4X
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = 2.0
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	viewport_container.add_child(viewport)
 	var light := DirectionalLight3D.new()
