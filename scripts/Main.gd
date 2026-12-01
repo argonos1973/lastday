@@ -20036,6 +20036,10 @@ var _tree_mm_slots: Dictionary = {}
 var _forest_lod_batches: Array = []
 const CLOUD_TREE_LOD_ENTER := 30.0
 const CLOUD_TREE_LOD_EXIT := 44.0
+# Distancias de impostor configurables (--cloud-tree-lod-enter/exit): en hosts
+# con GPU real se ponen enormes y todos los lotes van siempre detallados.
+var _cloud_lod_enter := -1.0
+var _cloud_lod_exit := -1.0
 
 static func _tree_mm_slot_key(pos: Vector3) -> Vector2i:
 	return Vector2i(int(round(pos.x * 20.0)), int(round(pos.z * 20.0)))
@@ -20273,6 +20277,9 @@ func _update_forest_visibility() -> void:
 	# leaves visibility is enforced here, after the generic batch visibility
 	# pass, so imposter batches never draw their detailed leaves.
 	if GraphicsSettings.cloud_mode() and not _forest_lod_batches.is_empty():
+		if _cloud_lod_enter < 0.0:
+			_cloud_lod_enter = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-enter", CLOUD_TREE_LOD_ENTER, 5.0, 100000.0)
+			_cloud_lod_exit = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-exit", CLOUD_TREE_LOD_EXIT, 5.0, 100000.0)
 		for batch: Dictionary in _forest_lod_batches:
 			var trunk_mmi: MultiMeshInstance3D = batch.trunk
 			var leaves_mmi: MultiMeshInstance3D = batch.leaves
@@ -20281,9 +20288,9 @@ func _update_forest_visibility() -> void:
 			var nearest: float = Vector2(ppos.x - batch.center.x, ppos.z - batch.center.z).length() - float(batch.radius)
 			var want_detailed: bool = batch.detailed
 			if batch.detailed:
-				if nearest > CLOUD_TREE_LOD_EXIT:
+				if nearest > _cloud_lod_exit:
 					want_detailed = false
-			elif nearest < CLOUD_TREE_LOD_ENTER:
+			elif nearest < _cloud_lod_enter:
 				want_detailed = true
 			if want_detailed != batch.detailed:
 				batch.detailed = want_detailed
