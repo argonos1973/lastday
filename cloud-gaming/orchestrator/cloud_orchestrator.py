@@ -155,8 +155,13 @@ def create_container(sess):
         "-e", "SELKIES_APP_RESTART=true", "-e", "SELKIES_SESSION_SWITCH=false",
         "-e", "SELKIES_FILE_MANAGER_ENABLED=false",
         "-e", f"DISPLAY_SIZEW={profile['w']}", "-e", f"DISPLAY_SIZEH={profile['h']}",
-        "-e", "SELKIES_ENABLE_RESIZE=false|locked",
-        "-e", f"SELKIES_MANUAL_WIDTH={profile['w']}", "-e", f"SELKIES_MANUAL_HEIGHT={profile['h']}",
+        # The X display follows the browser window size (upstream default),
+        # so the video always fills the viewport instead of sitting centered
+        # at a fixed resolution. CSS scaling keeps the remote resolution at
+        # CSS-pixel size on retina displays instead of device pixels, which
+        # would multiply GPU and encoder cost for no visible gain in a game.
+        "-e", "SELKIES_ENABLE_RESIZE=true|locked",
+        "-e", "SELKIES_USE_CSS_SCALING=true|locked",
         "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
         "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
         # Let Selkies choose raw motion per browser/platform (off on macOS)
