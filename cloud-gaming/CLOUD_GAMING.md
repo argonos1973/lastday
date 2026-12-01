@@ -87,6 +87,16 @@ curl http://127.0.0.1:8095/api/status
 
 La interfaz local queda en `http://192.168.1.23:8095/` durante la validación.
 
+### Despliegue en el portátil (192.168.1.52, Linux Mint 22.2)
+
+Instalado el 2026-12-01 con el cliente `258cd153` (SHA-256 `df2cdb0a…`). Diferencias frente al flujo estándar:
+
+- `docker.io` 29.1.3 de los repos de Ubuntu + `python3.12-venv` se instalaron con apt; el usuario entra en el grupo `docker`.
+- **El servicio `--user` no sirve cuando el usuario se une al grupo `docker` sin cerrar sesión**: el gestor systemd del usuario conserva los grupos de cuando arrancó, y `SupplementaryGroups` no está permitido en unidades `--user` (fallo `216/GROUP`). El orquestador corre como **servicio de sistema** `/etc/systemd/system/lastday-cloud-orchestrator.service` con `User=sami` + `SupplementaryGroups=docker` — mismo env y rutas que la unidad `--user`.
+- Disco 138 GB al ~96-99 % antes de empezar: la imagen Selkies (~2,3 GB) + el cliente (~2,6 GB) + contenedores apenas dejan margen; conviene vigilar `df -h` antes de actualizar el ejecutable.
+
+Validado en .52: sesión `minimo` creada por API, contenedor healthy, captura `/api/screenshot` con el menú real del juego, flujo `/play/<sid>/<token>` → cookie → stream 200, HTTPS local 8443 activo y handshake WebSocket `101` desde dentro del contenedor hacia `wss://servidor.cronicasdesupervivencia.com`.
+
 
 ## Controles del navegador
 
