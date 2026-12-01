@@ -6,12 +6,6 @@ const I18N = {
     "lbl-sessions": "sessions",
     "lbl-available": "available",
     "lbl-latency": "web latency",
-    quality: "Initial quality",
-    "q-minimo": "Minimum · 30 FPS · 8 Mbps",
-    "q-bajo": "Low · 30 FPS · 12 Mbps",
-    "q-medio": "Medium · 30 FPS · 16 Mbps",
-    "q-alto": "High · 30 FPS · 20 Mbps",
-    "q-maximo": "Maximum · 60 FPS · 25 Mbps",
     play: "PLAY NOW",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
     starting: "starting session…",
@@ -39,12 +33,6 @@ const I18N = {
     "lbl-sessions": "sesiones",
     "lbl-available": "disponibles",
     "lbl-latency": "latencia web",
-    quality: "Calidad inicial",
-    "q-minimo": "Mínimo · 30 FPS · 8 Mbps",
-    "q-bajo": "Bajo · 30 FPS · 12 Mbps",
-    "q-medio": "Medio · 30 FPS · 16 Mbps",
-    "q-alto": "Alto · 30 FPS · 20 Mbps",
-    "q-maximo": "Máximo · 60 FPS · 25 Mbps",
     play: "JUGAR AHORA",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
     starting: "iniciando sesión…",
@@ -128,7 +116,7 @@ $("play").addEventListener("click", async () => {
     const r = await api("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ profile: $("quality").value })
+      body: JSON.stringify({})
     });
     if (r.queued) { $("message").textContent = t("full") + r.position; return; }
     $("home").classList.add("hidden");
