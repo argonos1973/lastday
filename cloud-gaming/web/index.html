@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -7,46 +7,50 @@
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
+<nav class="lang-bar">
+  <button data-lang="en" class="lang-btn active">EN</button>
+  <button data-lang="es" class="lang-btn">ES</button>
+</nav>
 <main id="home" class="hero">
   <section class="panel hero-panel">
-    <p class="eyebrow">supervivencia multijugador</p>
+    <p class="eyebrow" data-i18n="eyebrow">multiplayer survival</p>
     <h1>LAST DAY</h1>
-    <p class="tagline">Juega desde el navegador. Sin descargas.</p>
+    <p class="tagline" data-i18n="tagline">Play from your browser. No downloads.</p>
     <div class="status-grid">
-      <div><strong id="server-state">…</strong><span>servidor</span></div>
-      <div><strong id="players">…</strong><span>sesiones</span></div>
-      <div><strong id="available">…</strong><span>disponibles</span></div>
-      <div><strong id="latency">…</strong><span>latencia web</span></div>
+      <div><strong id="server-state">…</strong><span data-i18n="lbl-server">server</span></div>
+      <div><strong id="players">…</strong><span data-i18n="lbl-sessions">sessions</span></div>
+      <div><strong id="available">…</strong><span data-i18n="lbl-available">available</span></div>
+      <div><strong id="latency">…</strong><span data-i18n="lbl-latency">web latency</span></div>
     </div>
-    <label class="quality">Calidad inicial
+    <label class="quality"><span data-i18n="quality">Initial quality</span>
       <select id="quality">
-        <option value="minimo">Mínimo · 960×540 · 30 FPS</option>
-        <option value="bajo" selected>Bajo · 1280×720 · 30 FPS</option>
-        <option value="medio">Medio · 1600×900 · 30 FPS</option>
-        <option value="alto">Alto · 1080p · 30 FPS</option>
-        <option value="maximo">Máximo · 1080p · 60 FPS</option>
+        <option value="minimo" data-i18n="q-minimo">Minimum · 720p · 8 Mbps</option>
+        <option value="bajo" selected data-i18n="q-bajo">Low · 720p · 12 Mbps</option>
+        <option value="medio" data-i18n="q-medio">Medium · 900p · 16 Mbps</option>
+        <option value="alto" data-i18n="q-alto">High · 1080p · 20 Mbps</option>
+        <option value="maximo" data-i18n="q-maximo">Maximum · 1080p · 60 FPS</option>
       </select>
     </label>
-    <button id="play" class="primary">JUGAR AHORA</button>
+    <button id="play" class="primary" data-i18n="play">PLAY NOW</button>
     <p id="message" class="message"></p>
-    <p class="small">Prueba local experimental. El mundo persistente es el servidor oficial actual.</p>
+    <p class="small" data-i18n="disclaimer">Experimental public beta. The persistent world is the official server.</p>
   </section>
 </main>
 <section id="player" class="player hidden">
   <header class="toolbar">
     <div class="brand">LAST DAY <span>CLOUD</span></div>
-    <div id="stream-status" class="stream-status">iniciando sesión…</div>
+    <div id="stream-status" class="stream-status" data-i18n="starting">starting session…</div>
     <div class="controls">
-      <button id="fullscreen" title="Pantalla completa">Pantalla completa</button>
-      <button id="mute" title="Volumen del streaming">Volumen</button>
-      <button id="mic" title="Micrófono dentro del juego">Micrófono</button>
-      <button id="end" class="danger">Finalizar sesión</button>
+      <button id="fullscreen" data-i18n="fullscreen">Fullscreen</button>
+      <button id="mute" data-i18n="volume">Volume</button>
+      <button id="mic" data-i18n="mic">Microphone</button>
+      <button id="end" class="danger" data-i18n="end">End session</button>
     </div>
   </header>
   <div id="stream-box" class="stream-box">
     <iframe id="stream" title="Last Day Cloud" allow="autoplay; fullscreen; microphone; gamepad; clipboard-read; clipboard-write" allowfullscreen></iframe>
   </div>
-  <p class="hint">Controles: las flechas mueven al personaje. Para girar la cámara correctamente pulsa Ctrl+Shift+X (modo juego); mantén Escape dos segundos o repite Ctrl+Shift+X para salir. Sin ese modo el puntero se detiene en los bordes del navegador. Audio, micrófono y calidad están en el menú lateral de Selkies.</p>
+  <p class="hint" data-i18n="hint">Controls: arrow keys move the character. To turn the camera properly press Ctrl+Shift+X (game mode); hold Escape for two seconds or repeat Ctrl+Shift+X to exit. Without game mode the pointer stops at the browser edges. Audio, microphone and quality are in the Selkies side menu.</p>
 </section>
 <script src="/assets/app.js"></script>
 </body>
