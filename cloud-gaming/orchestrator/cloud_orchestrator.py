@@ -30,7 +30,7 @@ TLS_KEY = env("LD_CLOUD_TLS_KEY", str(Path.home() / "lastday-cloud" / "secrets" 
 MAX_SESSIONS = envint("LD_CLOUD_MAX_SESSIONS", 2)
 PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
-IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 900)
+IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
