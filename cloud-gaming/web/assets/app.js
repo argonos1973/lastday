@@ -78,6 +78,29 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
   refresh();
 }));
 
+
+// Fixed remote resolution with local scaling: bounded GPU cost server-side,
+// video always fills the window regardless of its size. Sent over postMessage
+// to the same-origin Selkies client; retried because the listener attaches
+// after the stream connects.
+function configureStream() {
+  const frame = $("stream");
+  const send = () => {
+    if (!frame.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
+      frame.contentWindow.postMessage({ type: "setManualResolution", width: 1600, height: 900 }, location.origin);
+      frame.contentWindow.postMessage({ type: "setScaleLocally", value: true }, location.origin);
+    } catch (e) {}
+  };
+  let tries = 0;
+  const timer = setInterval(() => {
+    send();
+    if (++tries >= 10) clearInterval(timer);
+  }, 1500);
+  frame.addEventListener("load", send);
+}
+
 const $ = id => document.getElementById(id);
 let refreshTimer = null, latencyTimer = null;
 
@@ -123,6 +146,7 @@ $("play").addEventListener("click", async () => {
     $("player").classList.remove("hidden");
     $("stream-status").textContent = tf("status-line", { p: r.session.profile, s: r.session.state });
     $("stream").src = r.play_url;
+    configureStream();
     latencyTimer = setInterval(async () => {
       const t0 = performance.now();
       try {
