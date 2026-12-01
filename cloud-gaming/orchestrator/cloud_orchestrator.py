@@ -35,7 +35,7 @@ PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PROFILES = {
-    "minimo":  {"w": 960, "h": 540, "fps": 30, "bitrate": 3000},
+    "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 3500},
     "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 5000},
     "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 8000},
     "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 10000},
