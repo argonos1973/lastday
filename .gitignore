@@ -54,3 +54,4 @@ version.txt
 
 # Unused generated asset (tools/blender/create_broken_city_road.py); regenerable, not referenced yet.
 assets/models/environment/city/broken_road*
+app_userdata/
