@@ -1,6 +1,56 @@
 extends RefCounted
 ## Low curled leaves supplement the canopy texture at walking distance.
+const Cache := preload("res://scripts/CloudLitterCache.gd")
+const Graphics := preload("res://scripts/GraphicsSettings.gd")
+
 static func build(world: Node3D, trees: Array) -> void:
+	var clusters_per_tree := maxi(1, roundi(72.0 * Graphics.vegetation_density_factor()))
+	var buffers := {}
+	if Graphics.cloud_mode():
+		var path := OS.get_environment("LD_CLOUD_LITTER_CACHE")
+		if path.is_empty():
+			path = OS.get_executable_path().get_base_dir().path_join(Cache.FILE_NAME)
+		if FileAccess.file_exists(path):
+			buffers = Cache.read_cells(path, Cache.layout_key(world, trees, clusters_per_tree))
+			if buffers.is_empty():
+				push_warning("[LITTER] Incompatible cache; generating leaf litter normally")
+			else:
+				print("[LITTER] cache hit cells=", buffers.size())
+	var batches := {}
+	if buffers.is_empty():
+		batches = await _place_clusters(world, trees, clusters_per_tree)
+	var mesh := _leaf_mesh()
+	var material := _leaf_material()
+	var distance := Graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, 55.0) if Graphics.cloud_mode() else 55.0
+	var slice_start := Time.get_ticks_usec()
+	for key: Vector2i in (batches if buffers.is_empty() else buffers):
+		if Time.get_ticks_usec()-slice_start >= 10000:
+			await world.get_tree().process_frame
+			slice_start=Time.get_ticks_usec()
+		var node := MultiMeshInstance3D.new()
+		node.name="ForestLeafLitter_%s_%s"%[key.x,key.y]
+		node.position=Vector3((key.x+.5)*16,0,(key.y+.5)*16)
+		node.multimesh=MultiMesh.new()
+		node.multimesh.transform_format=MultiMesh.TRANSFORM_3D
+		node.multimesh.use_colors=true
+		node.multimesh.mesh=mesh
+		if not buffers.is_empty():
+			var buffer: PackedFloat32Array = buffers[key]
+			node.multimesh.instance_count = buffer.size() / Cache.FLOATS_PER_INSTANCE
+			node.multimesh.buffer = buffer
+		else:
+			node.multimesh.instance_count=batches[key].size()
+			for i in range(batches[key].size()):
+				var transform: Transform3D=batches[key][i][0]
+				transform.origin-=node.position
+				node.multimesh.set_instance_transform(i,transform)
+				node.multimesh.set_instance_color(i,batches[key][i][1])
+		node.material_override=material
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.visibility_range_end=distance
+		world.add_child(node)
+
+static func _leaf_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Five broadleaf silhouettes (beach, oak, birch, aspen, linden-like)
@@ -56,7 +106,9 @@ static func build(world: Node3D, trees: Array) -> void:
 				st.set_color(tone)
 				st.add_vertex(leaf_basis*(raw*leaf_scale)+offset+lift)
 	st.generate_normals()
-	var mesh := st.commit()
+	return st.commit()
+
+static func _leaf_material() -> ShaderMaterial:
 	var shader := Shader.new()
 	shader.code = """shader_type spatial;
 render_mode cull_disabled;
@@ -71,11 +123,13 @@ void fragment(){
 """
 	var material := ShaderMaterial.new()
 	material.shader = shader
+	return material
+
+static func _place_clusters(world: Node3D, trees: Array, cluster_count: int) -> Dictionary:
 	# Reuse one query and exclusion list: one probe gives both height and
 	# normal, instead of five probes per cluster. Never clamp to the analytic
 	# hill: its smoothed profile differs from the rendered mesh.
-	var graphics := preload("res://scripts/GraphicsSettings.gd")
-	var cluster_count := maxi(1, int(round(72.0 * graphics.vegetation_density_factor())))
+	var analytic_ground := Graphics.cloud_mode()
 	var query := PhysicsRayQueryParameters3D.new()
 	query.collision_mask = 1
 	var excluded: Array[RID] = []
@@ -101,7 +155,7 @@ void fragment(){
 			var color := Color(rng.randf_range(.86,1.0),rng.randf_range(.82,1.0),rng.randf_range(.76,1.0))
 			if not world._can_place_ground_vegetation(pos): continue
 			var normal := Vector3.UP
-			if graphics.cloud_mode():
+			if analytic_ground:
 				# The analytic hill function mirrors the rendered terrain mesh.  In
 				# cloud mode avoid one physics raycast per cluster; those probes were
 				# a dominant world-generation cost on the single-socket test server.
@@ -130,24 +184,4 @@ void fragment(){
 			var key := Vector2i(floori(pos.x/16),floori(pos.z/16))
 			if not batches.has(key): batches[key]=[]
 			batches[key].append([Transform3D(basis.scaled(Vector3.ONE*scale_value),pos),color])
-	for key: Vector2i in batches:
-		if Time.get_ticks_usec()-slice_start >= 10000:
-			await world.get_tree().process_frame
-			slice_start=Time.get_ticks_usec()
-		var node := MultiMeshInstance3D.new()
-		node.name="ForestLeafLitter_%s_%s"%[key.x,key.y]
-		node.position=Vector3((key.x+.5)*16,0,(key.y+.5)*16)
-		node.multimesh=MultiMesh.new()
-		node.multimesh.transform_format=MultiMesh.TRANSFORM_3D
-		node.multimesh.use_colors=true
-		node.multimesh.mesh=mesh
-		node.multimesh.instance_count=batches[key].size()
-		for i in range(batches[key].size()):
-			var transform: Transform3D=batches[key][i][0]
-			transform.origin-=node.position
-			node.multimesh.set_instance_transform(i,transform)
-			node.multimesh.set_instance_color(i,batches[key][i][1])
-		node.material_override=material
-		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.visibility_range_end=graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, 55.0) if graphics.cloud_mode() else 55.0
-		world.add_child(node)
+	return batches

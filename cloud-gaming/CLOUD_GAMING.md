@@ -268,3 +268,35 @@ ambos. Para probar la compresión por separado, se codificaron los mismos 60
 fotogramas a 30 Hz con H.264 VAAPI; el SSIM de luminancia frente al original
 pasó de 0,697 a 12 Mbps a 0,717 a 16 Mbps. No es una captura del navegador
 ni una garantía de rendimiento para todas las zonas del mapa.
+
+### Caché de hojarasca al entrar
+
+Las sesiones cloud leen `forest-litter.cache` junto a `LastDay.x86_64` en
+`/opt/lastday` (montaje de solo lectura). Son los mismos buffers de posición,
+orientación, escala y color de las hojas; no hay personajes, inventarios,
+árboles interactivos ni partidas guardadas. No se reserva una tercera sesión.
+La versión del juego, la densidad y la disposición de terreno y árboles deben
+coincidir. Si falta el archivo o falla su validación se genera como antes.
+
+Preparar el archivo **antes** de publicar, con el editor Linux 4.7 contra el
+cliente exportado, un render Vulkan real y un `HOME` temporal sin partidas.
+Ejecutar en un entorno de pruebas sin red, con el directorio de la versión
+nueva como directorio actual. La salida debe ser un archivo nuevo:
+
+```sh
+/opt/godot/godot --main-pack "$PWD/LastDay.x86_64" \
+  --rendering-driver vulkan --rendering-method mobile --audio-driver Dummy \
+  --script res://tools/debug/BakeCloudLitter.gd -- \
+  --cloud-mode --client-visuals --cloud-detail=1 --cloud-visibility=1 \
+  --cloud-vegetation-density=1 --cloud-render-scale=1 --cloud-lod-threshold=2 \
+  --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 \
+  --bake-output="$PWD/forest-litter.cache"
+```
+
+Verificar `[LITTER_BAKE] ... result=OK`, el SHA-256 del archivo y, en otra
+entrada, `[LITTER] cache hit`, `[GEN] litter` y `[GEN] entry_to_control`
+(desde que empieza la carga del mundo hasta que admite movimiento). Publicar
+el directorio completo con el ejecutable y el archivo juntos. La prueba
+`CloudLitterCacheRegression.gd` usa un archivo temporal nuevo indicado en
+`LD_CLOUD_LITTER_CACHE`; ejecutar con Vulkan y `-- --cloud-mode
+--cloud-vegetation-density=1`.

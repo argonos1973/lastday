@@ -808,6 +808,7 @@ func _ready() -> void:
 				_match_proxy_to_client(pid, sweep_cid)
 		return
 	# Create loading overlay FIRST, before any heavy initialization
+	var entry_started := Time.get_ticks_msec()
 	_create_loading_overlay()
 	# Give the renderer time to display the overlay before heavy work
 	await get_tree().create_timer(0.1).timeout
@@ -936,6 +937,8 @@ func _ready() -> void:
 		_loading_label = null
 		_loading_bg = null
 		_loading_tip_label = null
+	if GraphicsSettings.cloud_mode():
+		print("[GEN] entry_to_control=", Time.get_ticks_msec() - entry_started, "ms")
 	if hud != null:
 		if _offline_death_notice_pending:
 			_try_show_offline_death_notice()
