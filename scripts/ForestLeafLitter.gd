@@ -106,6 +106,7 @@ static func _leaf_mesh() -> ArrayMesh:
 				st.set_color(tone)
 				st.add_vertex(leaf_basis*(raw*leaf_scale)+offset+lift)
 	st.generate_normals()
+	st.index()
 	return st.commit()
 
 static func _leaf_material() -> ShaderMaterial:

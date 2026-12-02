@@ -21310,6 +21310,7 @@ func _build_grass_variant_mesh(variant_seed: int, coarse: bool = false) -> Array
 	var surface := SurfaceTool.new()
 	surface.create_from(mesh, 0)
 	surface.generate_normals()
+	surface.index()
 	return surface.commit()
 
 func _ensure_grass_batches() -> void:
@@ -21341,7 +21342,7 @@ func _ensure_wind_shader() -> void:
 	_wind_shader = Shader.new()
 	_wind_shader.code = """
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, diffuse_burley;
+render_mode cull_disabled, depth_draw_opaque, diffuse_burley, world_vertex_coords;
 
 uniform sampler2D albedo_tex : filter_linear_mipmap, repeat_enable;
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -21352,14 +21353,13 @@ uniform float time_var = 0.0;
 varying vec2 world_xz;
 
 void vertex() {
-	world_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	world_xz = VERTEX.xz;
 	float height_factor = UV.y * UV.y;
 	float wind_phase = dot(world_xz, vec2(0.7, 0.45)) * wind_frequency + time_var * wind_speed;
 	float gust = sin(wind_phase) + 0.35 * sin(wind_phase * 0.43 + time_var * 0.7);
-	vec3 wind = vec3(gust, 0.0, gust * 0.45) * wind_strength * height_factor;
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * wind;
+	VERTEX.xz += vec2(1.0, 0.45) * (gust * wind_strength * height_factor);
 	float distance_to_camera = distance(MODEL_MATRIX[3].xz, CAMERA_POSITION_WORLD.xz);
-	VERTEX.y *= 1.0 - smoothstep(48.0, 68.0, distance_to_camera);
+	VERTEX.y = mix(VERTEX.y, MODEL_MATRIX[3].y, smoothstep(48.0, 68.0, distance_to_camera));
 }
 
 void fragment() {
@@ -21371,13 +21371,16 @@ void fragment() {
 	NORMAL = normalize((FRONT_FACING ? NORMAL : -NORMAL) + (VIEW_MATRIX * vec4(0.0, 0.18, 0.0, 0.0)).xyz);
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
-	BACKLIGHT = ALBEDO * 0.28 * UV.y;
+	BACKLIGHT = ALBEDO * 0.16 * UV.y;
 }
 """
 
 const GRASS_VISIBLE_RADIUS := 50.0
 const GRASS_HIDE_RADIUS := 70.0
 const GRASS_LOD_RADIUS := 32.0
+## Bound a batch to roughly the detail ring so an adjacent tuft cannot keep
+## an entire distant field on its near mesh.
+const GRASS_GRID_CELL := 30.0
 const TALL_GRASS_LOD_RADIUS := 20.0
 const TALL_GRASS_GRID_CELL := 24.0
 var _grass_vis_timer: float = 0.0
@@ -21389,6 +21392,49 @@ var _grass_far_meshes: Dictionary = {}
 var _grass_visibility_focus := Vector2.INF
 var _grass_visibility_detail := -1.0
 var _grass_visibility_count := -1
+const GRASS_VISIBILITY_CELL := 64.0
+var _grass_cell_index := {}
+var _grass_candidates: Array = []
+var _grass_focus_cell := Vector2i.ZERO
+var _grass_cell_margin := -1
+var _grass_max_radius := 0.0
+
+func _grass_cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / GRASS_VISIBILITY_CELL), floori(p.z / GRASS_VISIBILITY_CELL))
+
+## Only visit cells that can intersect the outer hide radius. Retiring the
+## previous neighborhood preserves visibility hysteresis even after a teleport.
+func _grass_neighborhood(focus: Vector3, hide_radius: float) -> Array:
+	var rebuild := _grass_visibility_count != _grass_batch_nodes.size()
+	if rebuild:
+		_grass_visibility_count = _grass_batch_nodes.size()
+		_grass_cell_index.clear()
+		_grass_max_radius = 0.0
+		_grass_candidates = range(_grass_visibility_count)
+		for i: int in _grass_candidates:
+			var key := _grass_cell(_grass_batch_centers[i])
+			if not _grass_cell_index.has(key):
+				_grass_cell_index[key] = []
+			_grass_cell_index[key].append(i)
+			if i < _grass_batch_radii.size():
+				_grass_max_radius = maxf(_grass_max_radius, _grass_batch_radii[i])
+	var cell := _grass_cell(focus)
+	var margin := ceili((hide_radius + _grass_max_radius) / GRASS_VISIBILITY_CELL)
+	if not rebuild and cell == _grass_focus_cell and margin == _grass_cell_margin:
+		return _grass_candidates
+	_grass_focus_cell = cell
+	_grass_cell_margin = margin
+	for i: int in _grass_candidates:
+		var offset := (_grass_cell(_grass_batch_centers[i]) - cell).abs()
+		if maxi(offset.x, offset.y) > margin and is_instance_valid(_grass_batch_nodes[i]):
+			_grass_batch_nodes[i].visible = false
+	_grass_candidates = []
+	for x in range(cell.x - margin, cell.x + margin + 1):
+		for z in range(cell.y - margin, cell.y + margin + 1):
+			var indices = _grass_cell_index.get(Vector2i(x, z))
+			if indices != null:
+				_grass_candidates.append_array(indices)
+	return _grass_candidates
 
 func _update_grass_visibility() -> void:
 	if _grass_batch_nodes.is_empty():
@@ -21404,11 +21450,10 @@ func _update_grass_visibility() -> void:
 		return
 	_grass_visibility_focus = focus
 	_grass_visibility_detail = detail
-	_grass_visibility_count = _grass_batch_nodes.size()
 	var hide_base := GRASS_HIDE_RADIUS * detail
 	var show_base := GRASS_VISIBLE_RADIUS * detail
 	var any_visible := false
-	for i in range(_grass_batch_nodes.size()):
+	for i: int in _grass_neighborhood(ppos, hide_base):
 		var node: MultiMeshInstance3D = _grass_batch_nodes[i]
 		if not is_instance_valid(node):
 			continue
@@ -21461,7 +21506,8 @@ func _queue_grass_instance(pos: Vector3, height: float, radius: float, color: Co
 	var variant := grass_rng.randi() % GRASS_BATCH_VARIANTS
 	var basis := Basis(Vector3.UP, grass_rng.randf_range(0.0, TAU)).scaled(Vector3(radius, height, radius))
 	(grass_batch_transforms[variant] as Array).append(Transform3D(basis, pos))
-	(grass_batch_colors[variant] as Array).append(color.lerp(Color(0.35, 0.33, 0.16), grass_rng.randf_range(0.08, 0.28)))
+	var tint := color.lerp(Color(0.35, 0.33, 0.16), grass_rng.randf_range(0.08, 0.28))
+	(grass_batch_colors[variant] as Array).append(MaterialFactory.grass_pigment(tint))
 
 func _ensure_tall_grass_batches() -> void:
 	if not _tall_grass_meshes.is_empty():
@@ -21487,6 +21533,7 @@ func _ensure_tall_grass_batches() -> void:
 		return
 	_tall_grass_material = StandardMaterial3D.new()
 	_tall_grass_material.roughness = 0.95
+	_tall_grass_material.metallic_specular = 0.15
 	_tall_grass_material.metallic = 0.0
 	_tall_grass_material.vertex_color_use_as_albedo = true
 	_tall_grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -21536,7 +21583,7 @@ func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color) ->
 		return
 	basis = basis.scaled(Vector3.ONE * lerpf(.45,1.0,verge))
 	(_tall_grass_transforms[variant] as Array).append(Transform3D(basis, pos))
-	(_tall_grass_colors[variant] as Array).append(color)
+	(_tall_grass_colors[variant] as Array).append(MaterialFactory.grass_pigment(color))
 
 # Collapses every queued grass tuft into a handful of MultiMeshInstance3D nodes
 # (one per variant) instead of thousands of individual MeshInstance3D draw calls.
@@ -21544,17 +21591,14 @@ func _flush_grass_batches() -> void:
 	_clear_lake_granite_grass()
 	if grass_batch_meshes.is_empty():
 		return
-	# Coarser chunks lower per-frame render-server overhead; per-instance geometry,
-	# colors and world-space placement stay unchanged.
 	const GRASS_BATCH_SIZE := 1200
-	const GRID_CELL := 75.0
 	for variant in range(grass_batch_meshes.size()):
 		var transforms: Array = grass_batch_transforms[variant]
 		var colors: Array = grass_batch_colors[variant]
 		if transforms.is_empty():
 			continue
 		# Sort by spatial grid cell so batches contain nearby instances
-		var spatial_batches := _spatial_instance_batches(transforms, GRID_CELL, GRASS_BATCH_SIZE)
+		var spatial_batches := _spatial_instance_batches(transforms, GRASS_GRID_CELL, GRASS_BATCH_SIZE)
 		for b in range(spatial_batches.size()):
 			var indices: Array = spatial_batches[b]
 			var start := 0

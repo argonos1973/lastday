@@ -394,6 +394,12 @@ static func clothing_kind_for_mesh(mesh_name: String) -> String:
 		return "top"
 	return ""
 
+## Field grass uses linear instance colors. Keep dry blades warmer than
+## reeds while bringing both down from display-bright green in direct sun.
+static func grass_pigment(tint: Color) -> Color:
+	var olive := Color(lerpf(tint.r, tint.g, .28), lerpf(tint.g, tint.r, .24), lerpf(tint.b, tint.g, .18), tint.a)
+	return olive.lerp(olive.srgb_to_linear(), .66)
+
 static func make_grass_blade_material() -> StandardMaterial3D:
 	if _mat_cache.has("grass_blade"):
 		return _mat_cache["grass_blade"]

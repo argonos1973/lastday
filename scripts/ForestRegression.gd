@@ -145,16 +145,25 @@ func run() -> void:
 	world._queue_tall_grass_instance(dry_point, 1.0, Color.YELLOW)
 	check(world.has_method("_clear_lake_granite_grass"), "Lake granite clears intersecting vegetation")
 	if world.has_method("_clear_lake_granite_grass"):
+		var vegetation := [[world.grass_batch_transforms, world.grass_batch_colors], [world._tall_grass_transforms, world._tall_grass_colors]]
+		var dry_colors := {}
+		for kind in vegetation.size():
+			var pair: Array = vegetation[kind]
+			for variant in pair[0].size():
+				for i in pair[0][variant].size():
+					if pair[0][variant][i].origin.is_equal_approx(dry_point):
+						dry_colors[kind] = pair[1][variant][i]
 		world.call("_clear_lake_granite_grass")
 		var grass_counts: Array[int] = []
 		var colors_aligned := true
-		for pair in [[world.grass_batch_transforms, world.grass_batch_colors], [world._tall_grass_transforms, world._tall_grass_colors]]:
+		for kind in vegetation.size():
+			var pair: Array = vegetation[kind]
 			var count := 0
 			for variant in range(pair[0].size()):
 				count += pair[0][variant].size()
 				colors_aligned = colors_aligned and pair[0][variant].size() == pair[1][variant].size()
 				for i in range(pair[0][variant].size()):
-					colors_aligned = colors_aligned and pair[0][variant][i].origin.is_equal_approx(dry_point) and pair[1][variant][i].r > .8
+					colors_aligned = colors_aligned and pair[0][variant][i].origin.is_equal_approx(dry_point) and pair[1][variant][i] == dry_colors.get(kind)
 			grass_counts.append(count)
 		check(grass_counts == [1, 1], "Grass and reeds avoid slabs but remain on dry soil")
 		check(colors_aligned, "Vegetation pruning keeps transforms and colors aligned")

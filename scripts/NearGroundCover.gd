@@ -93,7 +93,7 @@ func _build_chunk(cell: Vector2i, quality: float) -> bool:
 		height *= lerpf(.45,1.0,verge)
 		radius *= lerpf(.55,1.0,verge)
 		transforms.append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(radius,height,radius)),pos-origin))
-		colors.append(Color(.20,.29,.105).lerp(Color(.32,.35,.17),density*.6))
+		colors.append(MaterialFactory.grass_pigment(Color(.20,.29,.105).lerp(Color(.32,.35,.17),density*.6)))
 	if int(job.next) < CANDIDATES_PER_CELL: return false
 	var node: MultiMeshInstance3D = _pool.pop_back() if not _pool.is_empty() else MultiMeshInstance3D.new()
 	if node.multimesh == null:
