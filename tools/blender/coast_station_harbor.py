@@ -101,21 +101,19 @@ class Builder:
         self._prop_cache = {}
         self.mats = {
             "brick": make_pbr_tex_mat("StationBrick", root / "assets/external/textures/red_brick_03/red_brick_03_diff_4k.jpg", (0.86, 0.78, 0.72), 0.90),
-            "plaster": make_pbr_tex_mat("StationPlaster", root / "assets/textures/city_interior/facade_lime_0.png", (0.86, 0.87, 0.84), 0.88),
-            "navy_wall": make_pbr_tex_mat("StationNavyPlaster", root / "assets/textures/city_interior/facade_lime_0.png", (0.20, 0.34, 0.46), 0.82),
+            "plaster": make_pbr_tex_mat("StationPlaster", root / "assets/textures/city_interior/facade_lime_0.png", (1.04, 1.00, 0.94), 0.91),
             "concrete": make_pbr_tex_mat("StationConcrete", root / "assets/external/textures/concrete_floor_02/concrete_floor_02_diff_4k.jpg", (0.72, 0.72, 0.70), 0.90),
             "floor": make_pbr_tex_mat("StationFloor", root / "assets/textures/city_interior/floor_ruin.png", (0.92, 0.88, 0.82), 0.84),
             "ceiling": make_pbr_tex_mat("StationCeiling", root / "assets/textures/city_interior/ceiling_ruin.png", (0.94, 0.94, 0.90), 0.92),
-            "wall_in_0": make_pbr_tex_mat("StationWallIn0", root / "assets/textures/city_interior/wallpaper_ruin_3.png", (0.94, 0.96, 0.98), 0.90),
+            "wall_in_0": make_pbr_tex_mat("StationWallIn0", root / "assets/textures/city_interior/wallpaper_ruin_3.png", (1.20, 0.90, 0.64), 0.90),
             "wall_in_1": make_pbr_tex_mat("StationWallIn1", root / "assets/textures/city_interior/wallpaper_ruin_0.png", (0.92, 0.94, 0.90), 0.90),
             "wood": make_pbr_tex_mat("StationOak", root / "assets/external/textures/wood_floor_deck/wood_floor_deck_diff_4k.jpg", (0.62, 0.46, 0.31), 0.78),
             "rust": make_pbr_tex_mat("StationRust", root / "assets/external/textures/rusty_metal_03/rusty_metal_03_diff_4k.jpg", (0.76, 0.74, 0.72), 0.72, 0.35),
             "steel": make_solid_mat("StationSteel", (0.14, 0.16, 0.18), 0.46, 0.72),
-            "police_blue": make_solid_mat("PoliceEnamel", (0.06, 0.17, 0.30), 0.38, 0.18),
+            "enamel": make_solid_mat("StationOxideEnamel", (0.115, 0.047, 0.029), 0.54, 0.18),
             "cream": make_solid_mat("PoliceCream", (0.86, 0.84, 0.76), 0.62, 0.0),
             "brass": make_solid_mat("PoliceBrass", (0.68, 0.52, 0.22), 0.36, 0.82),
-            "glass": make_solid_mat("PoliceGlass", (0.20, 0.30, 0.34), 0.18, 0.22),
-            "beacon_blue": make_solid_mat("BeaconBlue", (0.12, 0.42, 0.86), 0.22, 0.10),
+            "amber": make_solid_mat("StationAmber", (0.62, 0.31, 0.075), 0.30, 0.10),
         }
 
     def gpos(self, p):
@@ -222,14 +220,12 @@ class Builder:
                 self.box("Shell", name + "HeadW", ((l + r) * 0.5, y0 + (head + height) * 0.5, z), (r - l, height - head, thick), "plaster")
             # Frame + window trim
             for jx in (l + 0.035, r - 0.035):
-                self.box("Detail", name + "Jamb", (jx, y0 + (sill + head) * 0.5, z), (0.08, head - sill, thick + 0.08), "police_blue", 1.5)
+                self.box("Detail", name + "Jamb", (jx, y0 + (sill + head) * 0.5, z), (0.08, head - sill, thick + 0.08), "enamel", 1.5)
             self.box("Detail", name + "LintelTrim", ((l + r) * 0.5, y0 + head + 0.05, z), (r - l + 0.22, 0.11, thick + 0.12), "concrete", 2.0)
             if sill > 0.25:
                 self.box("Detail", name + "StoneSill", ((l + r) * 0.5, y0 + sill - 0.03, z), (r - l + 0.24, 0.09, thick + 0.18), "concrete", 2.0)
-                # Mullion + partial coastal glass
-                self.box("Detail", name + "MullionH", ((l + r) * 0.5, y0 + (sill + head) * 0.52, z), (r - l - 0.08, 0.055, 0.07), "police_blue", 1.2)
-                self.box("Detail", name + "MullionV", ((l + r) * 0.5, y0 + (sill + head) * 0.5, z), (0.055, head - sill - 0.08, 0.07), "police_blue", 1.2)
-                self.box("Detail", name + "Pane", ((l + r) * 0.5, y0 + (sill + head) * 0.5, z), (r - l - 0.12, head - sill - 0.12, 0.022), "glass", 2.0)
+                self.box("Detail", name + "Transom", ((l + r) * 0.5, y0 + head - 0.38, z), (r - l - 0.08, 0.06, 0.09), "enamel")
+                self.box("Detail", name + "MullionV", ((l + r) * 0.5, y0 + (sill + head) * 0.5, z), (0.055, head - sill - 0.08, 0.07), "enamel")
             cur = r
         if cur < x_max - 0.01:
             self.box("Shell", name + "PierEnd", ((cur + x_max) * 0.5, y0 + height * 0.5, z), (x_max - cur, height, thick), ext_mat)
@@ -252,12 +248,12 @@ class Builder:
             if head < height - 0.02:
                 self.box("Shell", name + "HeadW", (x, y0 + (head + height) * 0.5, (l + r) * 0.5), (thick, height - head, r - l), "plaster")
             for jz in (l + 0.035, r - 0.035):
-                self.box("Detail", name + "Jamb", (x, y0 + (sill + head) * 0.5, jz), (thick + 0.08, head - sill, 0.08), "police_blue", 1.5)
+                self.box("Detail", name + "Jamb", (x, y0 + (sill + head) * 0.5, jz), (thick + 0.08, head - sill, 0.08), "enamel", 1.5)
             self.box("Detail", name + "LintelTrim", (x, y0 + head + 0.05, (l + r) * 0.5), (thick + 0.12, 0.11, r - l + 0.22), "concrete", 2.0)
             if sill > 0.25:
                 self.box("Detail", name + "StoneSill", (x, y0 + sill - 0.03, (l + r) * 0.5), (thick + 0.18, 0.09, r - l + 0.24), "concrete", 2.0)
-                self.box("Detail", name + "MullionV", (x, y0 + (sill + head) * 0.5, (l + r) * 0.5), (0.07, head - sill - 0.08, 0.055), "police_blue", 1.2)
-                self.box("Detail", name + "Pane", (x, y0 + (sill + head) * 0.5, (l + r) * 0.5), (0.022, head - sill - 0.12, r - l - 0.12), "glass", 2.0)
+                self.box("Detail", name + "MullionV", (x, y0 + (sill + head) * 0.5, (l + r) * 0.5), (0.07, head - sill - 0.08, 0.055), "enamel")
+                self.box("Detail", name + "Transom", (x, y0 + head - 0.38, (l + r) * 0.5), (0.09, 0.06, r - l - 0.08), "enamel")
             cur = r
         if cur < z_max - 0.01:
             self.box("Shell", name + "PierEnd", (x, y0 + height * 0.5, (cur + z_max) * 0.5), (thick, height, z_max - cur), ext_mat)
@@ -351,7 +347,7 @@ def build_station(root, collection, base_y=0.0):
             pass
 
     # 3. Exterior walls — Level 0 (y=0.14..3.94) & Level 1 (y=3.94..7.74)
-    # Ground floor: coastal stone/plaster lower band + classic brick & police blue trim
+    # Warm limewash and brick stay visible between the deep window reveals.
     b.wall_x("Front0", 0.14, FH, 4.86, -HX, HX,
              [(-4.2, 1.9, 0.95, 2.85), (0.0, 2.2, 0.01, 2.65), (3.8, 2.4, 0.95, 2.85)],
              "brick", "wall_in_0")
@@ -442,7 +438,7 @@ def build_station(root, collection, base_y=0.0):
     # Stairhead weather hood on the roof (covers stairwell from rain while leaving south-east / east exit 2.5 m tall)
     # Columns + sloped concrete roof at y = 10.35 over x in [-6.9, -3.9], z in [-4.95, +3.35]
     b.box("Shell", "StairHoodRoof", (-5.40, 10.32, -0.80), (3.15, 0.18, 8.45), "concrete")
-    b.box("Detail", "StairHoodFascia", (-5.40, 10.42, -0.80), (3.28, 0.10, 8.58), "police_blue")
+    b.box("Detail", "StairHoodFascia", (-5.40, 10.42, -0.80), (3.28, 0.10, 8.58), "enamel")
     # Hood west wall & south wall (north/east open onto the roof deck at x=-3.9, z in [-4.8, -1.8])
     b.box("Shell", "StairHoodWest", (-6.86, 9.05, -0.80), (0.22, 2.55, 8.30), "plaster")
     b.box("Shell", "StairHoodNorth", (-5.40, 9.05, -4.86), (3.05, 2.55, 0.22), "plaster")
@@ -456,24 +452,27 @@ def build_station(root, collection, base_y=0.0):
         b.box("Detail", "CorniceBandW", (-7.05, level_y, 0.0), (0.18, 0.20, 10.28), "concrete", 2.0)
         b.box("Detail", "CorniceBandE", (7.05, level_y, 0.0), (0.18, 0.20, 10.28), "concrete", 2.0)
     # Rusticated corner pilasters
+    for side in (-1, 1):
+        b.box("Detail", "SidePlinth", (side * 6.99, .46, 0), (.14, .60, 10.02), "brick", 2.0)
+        b.box("Detail", "SideCoping", (side * 7.01, .78, 0), (.18, .08, 10.08), "concrete")
+        b.box("Detail", "FrontCoping", (side * 4.10, .78, 4.99), (5.78, .08, .18), "concrete")
     for cx in (-6.94, 6.94):
         for cz in (-4.94, 4.94):
             b.box("Detail", "CornerPilaster", (cx, 4.46, cz), (0.34, 8.64, 0.34), "concrete", 2.0)
             b.box("Detail", "CornerCap", (cx, 8.85, cz), (0.42, 0.14, 0.42), "concrete", 2.0)
     # Portico canopy & twin columns framing main entrance (z = +5.0..+6.3)
     b.box("Shell", "PorticoCanopy", (0.0, 3.32, 5.72), (5.0, 0.22, 1.55), "concrete")
-    b.box("Detail", "PorticoTrim", (0.0, 3.44, 5.76), (5.16, 0.12, 1.64), "police_blue")
+    b.box("Detail", "PorticoTrim", (0.0, 3.44, 5.76), (5.16, 0.12, 1.64), "enamel")
     for px in (-2.05, 2.05):
         b.box("Shell", "PorticoCol", (px, 1.72, 6.28), (0.28, 3.10, 0.28), "concrete")
-        b.box("Detail", "PorticoBase", (px, 0.26, 6.28), (0.38, 0.24, 0.38), "police_blue")
-    # Classic Police Fascia Sign + Shield + Blue Beacons
-    b.box("Detail", "SignBoardBack", (0.0, 4.42, 5.06), (8.8, 0.72, 0.10), "police_blue", bevel=0.015)
-    b.box("Detail", "SignBoardBorder", (0.0, 4.42, 5.03), (9.0, 0.82, 0.06), "cream")
+        b.box("Detail", "PorticoBase", (px, 0.26, 6.28), (0.38, 0.24, 0.38), "enamel")
+    b.box("Detail", "SignBoardBack", (0.0, 4.42, 5.06), (8.8, 0.72, 0.10), "enamel", bevel=0.015)
+    b.box("Detail", "SignBoardBorder", (0.0, 4.42, 5.03), (9.0, 0.82, 0.06), "brass")
     b.text3d("COMISARÍA MARÍTIMA · 07", (0.0, 4.42, 5.12), 0.38, "cream", 0.0)
-    b.box("Detail", "BadgePlaque", (-1.58, 2.18, 5.03), (0.46, 0.56, 0.06), "police_blue", bevel=0.01)
+    b.box("Detail", "BadgePlaque", (-1.58, 2.18, 5.03), (0.46, 0.56, 0.06), "enamel", bevel=0.01)
     b.text3d("07", (-1.58, 2.16, 5.07), 0.24, "brass", 0.0)
     for lx in (-1.45, 1.45):
-        b.cyl("Detail", "BlueGlobe", (lx, 2.75, 5.14), (lx, 2.98, 5.14), 0.10, "beacon_blue", 12)
+        b.cyl("Detail", "EntryGlobe", (lx, 2.75, 5.14), (lx, 2.98, 5.14), 0.10, "amber", 12)
         b.cyl("Detail", "GlobeMount", (lx, 2.72, 5.00), (lx, 2.75, 5.14), 0.04, "steel", 8)
     # Downspouts
     for dx in (-6.55, 6.55):
@@ -497,12 +496,12 @@ def build_station(root, collection, base_y=0.0):
     b.box("Shell", "ArmoryWallE", (4.84, 0.14 + 1.85, -0.35), (3.76, 3.70, 0.20), "plaster")
     b.box("Shell", "ArmoryWallLintel", (2.18, 0.14 + 3.15, -0.35), (1.56, 1.10, 0.20), "plaster")
     b.box("Shell", "ArmoryDivider", (1.28, 0.14 + 1.85, -2.55), (0.20, 3.70, 4.40), "plaster")
-    b.box("Detail", "ArmorySign", (2.18, 2.86, -0.22), (1.35, 0.28, 0.04), "police_blue")
+    b.box("Detail", "ArmorySign", (2.18, 2.86, -0.22), (1.35, 0.28, 0.04), "enamel")
     b.text3d("ARMERÍA", (2.18, 2.86, -0.19), 0.15, "cream", 0.0)
     # Ground floor Security Grille Bars on Armory upper half (visual character)
     for gx in [3.5, 4.0, 4.5, 5.0, 5.5, 6.0]:
         b.cyl("Detail", "GrilleBar", (gx, 1.45, 1.85), (gx, 2.85, 1.85), 0.016, "steel", 6)
-    b.box("Shell", "CounterHalfWall", (4.75, 0.75, 1.85), (3.6, 1.22, 0.24), "navy_wall")
+    b.box("Shell", "CounterHalfWall", (4.75, 0.75, 1.85), (3.6, 1.22, 0.24), "brick")
     b.box("Detail", "CounterOakTop", (4.75, 1.39, 1.85), (3.75, 0.08, 0.44), "wood", 1.8, bevel=0.012)
 
     # Upper floor: Captain's Briefing / Radio Office on east side, open archway at z in [+0.4, +2.1]

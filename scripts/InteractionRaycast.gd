@@ -13,8 +13,6 @@ class_name InteractionRaycast
 
 var _cached_interactables: Array = []
 var _interactable_cache_timer := -1
-var _cached_fell_trees: Array = []
-var _fell_tree_cache_timer := -1
 
 func _ready() -> void:
 	target_position = Vector3(0.0, 0.0, -interaction_distance)
@@ -78,10 +76,8 @@ func _find_interactable_owner(node: Object) -> Object:
 	return null
 
 func _collect_child_collision_rids(node: Node, rids: Array[RID]) -> void:
-	for child in node.get_children():
-		if child is CollisionObject3D:
-			rids.append((child as CollisionObject3D).get_rid())
-		_collect_child_collision_rids(child, rids)
+	for child in node.find_children("*", "CollisionObject3D", true, false):
+		rids.append((child as CollisionObject3D).get_rid())
 
 func _is_close_enough(player: Node3D, target: Object) -> bool:
 	if player == null or not target is Node3D:
@@ -121,19 +117,6 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 		_cached_interactables = player.get_tree().get_nodes_in_group("interactable").filter(func(node: Node): return not node is WorldAction)
 	var player_pos := player.global_position
 	var candidates := WorldAction.get_nearby_interactables(player_pos)
-	# Safety net: ensure fell_tree actions are always checked. Trees are rare
-	# (only a few active near the player at any time) so scanning them directly
-	# is cheap and guards against any spatial-index timing edge case.
-	var _has_fell_tree := false
-	for _c in candidates:
-		if _c is WorldAction and (_c as WorldAction).action_type == "fell_tree":
-			_has_fell_tree = true
-			break
-	if not _has_fell_tree:
-		if _fell_tree_cache_timer < 0 or now >= _fell_tree_cache_timer:
-			_fell_tree_cache_timer = now + 500
-			_cached_fell_trees = player.get_tree().get_nodes_in_group(WorldAction.TREE_GROUP)
-		candidates.append_array(_cached_fell_trees)
 	candidates.append_array(_cached_interactables)
 	# Tree-order comparisons walk ancestors. Sorting every distant bed, door
 	# and container in the city at 10 Hz cost several milliseconds per prompt.

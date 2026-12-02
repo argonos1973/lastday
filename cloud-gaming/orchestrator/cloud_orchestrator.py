@@ -63,14 +63,17 @@ def make_cookie(sid):
     raw = f"{sid}.{exp}.{SESSIONS[sid]['token']}"
     return f"{raw}.{sign(raw)}"
 
-def cookie_session(request):
-    raw = request.cookies.get(COOKIE, "")
+def cookie_session(request, expected_sid=None):
+    raw = request.cookies.get(f"{COOKIE}_{expected_sid}", "") if expected_sid else ""
+    raw = raw or request.cookies.get(COOKIE, "")
     parts = raw.split(".")
     if len(parts) != 4: return None
     sid, exp, token, mac = parts
     body = ".".join(parts[:3])
     sess = SESSIONS.get(sid)
-    if not sess or int(exp or 0) < now() or not hmac.compare_digest(mac, sign(body)):
+    if not sess or (expected_sid and sid != expected_sid) or not exp.isascii() or not exp.isdigit() or len(exp) > 12:
+        return None
+    if int(exp) < now() or not hmac.compare_digest(mac, sign(body)):
         return None
     if not hmac.compare_digest(token, sess["token"]):
         return None
@@ -82,7 +85,7 @@ def json_response(data, status=200):
 def public_session(s):
     return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
             "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
-            "port": s["port"], "container": s["container"]}
+            "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}"}
 
 def check_config():
     if not (GAME_DIR / "LastDay.x86_64").exists():
@@ -98,25 +101,31 @@ def check_config():
     SECRET = SECRET_FILE.read_bytes().strip()
 
 def free_port():
-    used = {s["port"] for s in SESSIONS.values()}
+    used = {s["port"] for s in SESSIONS.values() if s["state"] not in ("ended", "error")}
     for port in range(PORT_BASE, PORT_END + 1):
         if port not in used: return port
     return None
 
 def inspect_container(name):
-    p = docker(["inspect", name, "--format", "{{json .State}}"], 8)
-    if p.returncode: return {}
+    try: p = docker(["inspect", name, "--format", "{{json .State}}"], 8)
+    except (OSError, subprocess.SubprocessError): return None
+    if p.returncode: return {} if "no such" in p.stderr.lower() else None
     try: return json.loads(p.stdout)
-    except json.JSONDecodeError: return {}
+    except json.JSONDecodeError: return None
 
-def sync_states():
+async def sync_states():
     for s in list(SESSIONS.values()):
-        st = inspect_container(s["container"])
+        state = s["state"]
+        if state not in ("starting", "running", "exited", "missing"):
+            continue
+        st = await asyncio.to_thread(inspect_container, s["container"])
+        if s["state"] != state or st is None:
+            continue
         if not st:
-            if s["state"] not in ("ended", "error"): s["state"] = "missing"
+            s["state"] = "missing"
         elif st.get("Running"):
-            if s["state"] in ("starting", "missing"): s["state"] = "running"
-        elif s["state"] not in ("ended", "error"):
+            s["state"] = "running" if st.get("Health", {}).get("Status") == "healthy" or s.get("stream_ready") else "starting"
+        else:
             s["state"] = "exited"
             s["exit_code"] = st.get("ExitCode")
 
@@ -192,20 +201,34 @@ def create_container(sess):
     sess["state"] = "starting"
     return True
 
-def destroy_session(sess, remove_home=False):
-    docker(["rm", "-fv", sess["container"]], 10)
+async def destroy_session(sess, remove_home=False):
+    if sess["state"] in ("creating", "stopping"):
+        raise web.HTTPConflict(text="session operation already in progress")
+    if sess["state"] in ("ended", "error"):
+        return
+    state = sess["state"]
+    sess["state"] = "stopping"
+    try:
+        p = await asyncio.to_thread(docker, ["rm", "-fv", sess["container"]], 10)
+        if p.returncode and "no such container" not in p.stderr.lower():
+            raise RuntimeError("could not stop session container")
+    except Exception:
+        sess["state"] = state
+        raise
     sess["state"] = "ended"
     sess["ended"] = now()
     if remove_home:
-        shutil.rmtree(STATE / "homes" / sess["id"], ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, STATE / "homes" / sess["id"], ignore_errors=True)
+
+def occupied_slots():
+    return sum(s["state"] in ("creating", "starting", "running", "stopping") for s in SESSIONS.values())
 
 async def api_status(request):
-    sync_states()
-    active = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
+    active = occupied_slots()
     return json_response({
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
-        "sessions_active": len(active), "sessions_available": max(0, MAX_SESSIONS - len(active)),
-        "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES),
+        "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
+        "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
         "transport": "selkies-websocket-tcp", "time": now(),
     })
@@ -217,9 +240,7 @@ async def api_create(request):
     except Exception: data = {}
     profile = data.get("profile", "bajo")
     if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
-    sync_states()
-    active = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
-    if len(active) >= MAX_SESSIONS:
+    if occupied_slots() >= MAX_SESSIONS:
         qid = secrets.token_hex(4)
         QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})
         return json_response({"queued": True, "queue_id": qid, "position": len(QUEUE)}, 202)
@@ -227,12 +248,20 @@ async def api_create(request):
     port = free_port()
     if port is None: return json_response({"error": "no local streaming ports available"}, 503)
     sess = {"id": sid, "token": secrets.token_urlsafe(32), "profile": profile, "port": port,
-            "container": f"lastday-cloud-{sid}", "state": "new", "created": now(), "last_activity": now(),
+            "container": f"lastday-cloud-{sid}", "state": "creating", "created": now(), "last_activity": now(),
             "remote": request.remote}
     SESSIONS[sid] = sess
-    if not create_container(sess):
-        return json_response({"error": "session container failed", "detail": sess.get("error", "")}, 500)
-    return json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
+    try:
+        ok = await asyncio.to_thread(create_container, sess)
+    except (OSError, subprocess.SubprocessError):
+        # A timed-out Docker call can still have started a container.
+        sess["state"] = "starting"
+        ok = False
+    if not ok:
+        return json_response({"error": "session container failed"}, 500)
+    response = json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
+    response.set_cookie(f"{COOKIE}_{sid}", make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
+    return response
 
 async def play(request):
     sid, token = request.match_info["sid"], request.match_info["token"]
@@ -245,10 +274,12 @@ async def play(request):
     return response
 
 async def api_delete_my_session(request):
-    sess = cookie_session(request)
+    sess = cookie_session(request, request.match_info.get("sid"))
     if not sess: return json_response({"error": "no authenticated session"}, 401)
-    destroy_session(sess, remove_home=False)
-    return json_response({"ended": sess["id"]})
+    await destroy_session(sess, remove_home=False)
+    response = json_response({"ended": sess["id"]})
+    response.del_cookie(f"{COOKIE}_{sess['id']}")
+    return response
 
 
 async def end_play(request):
@@ -256,13 +287,12 @@ async def end_play(request):
     response = web.HTTPFound("/")
     response.del_cookie(COOKIE)
     if sess and request.query.get("destroy") == "1":
-        destroy_session(sess)
+        await destroy_session(sess)
     return response
 
 async def api_my_session(request):
-    sess = cookie_session(request)
+    sess = cookie_session(request, request.match_info.get("sid"))
     if not sess: return json_response({"authenticated": False}, 401)
-    sync_states()
     return json_response({"authenticated": True, "session": public_session(sess)})
 
 async def admin_auth(request):
@@ -281,7 +311,7 @@ async def require_admin(request):
 
 async def admin_status(request):
     await require_admin(request)
-    sync_states()
+    await sync_states()
     load = os.getloadavg() if hasattr(os, "getloadavg") else [0, 0, 0]
     mem = {}
     try:
@@ -291,7 +321,7 @@ async def admin_status(request):
     stats = []
     names = [s["container"] for s in SESSIONS.values() if s["state"] in ("starting", "running")]
     if names:
-        p = docker(["stats", "--no-stream", "--format", "{{json .}}", *names], 8)
+        p = await asyncio.to_thread(docker, ["stats", "--no-stream", "--format", "{{json .}}", *names], 8)
         for line in p.stdout.splitlines():
             try: stats.append(json.loads(line))
             except json.JSONDecodeError: pass
@@ -304,7 +334,7 @@ async def admin_delete_session(request):
     await require_admin(request)
     sess = SESSIONS.get(request.match_info["sid"])
     if not sess: raise web.HTTPNotFound()
-    destroy_session(sess, remove_home=request.query.get("remove_home") == "1")
+    await destroy_session(sess, remove_home=request.query.get("remove_home") == "1")
     return json_response({"ended": sess["id"]})
 
 async def static_index(request):
@@ -338,7 +368,7 @@ async def _ws_upstream_connect(request, sess, target):
     # Selkies listens only after Xvfb/PipeWire/the app are up inside the
     # container. A fresh session that is still booting would otherwise fail
     # the player's first stream connection with connection refused.
-    attempts = 45 if sess["state"] == "starting" else 1
+    attempts = 45 if now() - sess["created"] < 45 else 1
     err = None
     for _ in range(attempts):
         try:
@@ -379,8 +409,8 @@ async def proxy_session(request):
     parts = request.path.split("/")
     if len(parts) < 3 or parts[1] != "s": raise web.HTTPNotFound()
     sess = SESSIONS.get(parts[2])
-    if not sess or sess["state"] in ("ended", "error"): raise web.HTTPNotFound()
-    if cookie_session(request) != sess: raise web.HTTPUnauthorized(text="invalid or expired cloud session")
+    if not sess or sess["state"] not in ("starting", "running"): raise web.HTTPNotFound()
+    if cookie_session(request, sess["id"]) != sess: raise web.HTTPUnauthorized(text="invalid or expired cloud session")
     sess["last_activity"] = now()
     target = f"http://127.0.0.1:{sess['port']}{request.rel_url}"
     if request.headers.get("Upgrade", "").lower() == "websocket":
@@ -388,11 +418,14 @@ async def proxy_session(request):
     body = await request.read() if request.can_read_body else None
     # Same boot race as the websocket path: retry while the session container
     # is still starting instead of failing the first page load.
-    attempts = 45 if sess["state"] == "starting" else 1
+    attempts = 45 if request.method in ("GET", "HEAD") and now() - sess["created"] < 45 else 1
     for attempt in range(attempts):
         try:
             async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
                 data = inject_control_hint(up.headers, await up.read())
+                if up.status == 200 and sess["state"] == "starting":
+                    sess["stream_ready"] = True
+                    sess["state"] = "running"
                 headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
                 return web.Response(status=up.status, headers=headers, body=data)
         except asyncio.TimeoutError:
@@ -406,17 +439,21 @@ async def proxy_session(request):
 async def reaper(app):
     while True:
         await asyncio.sleep(20)
-        sync_states()
+        await sync_states()
         for sess in list(SESSIONS.values()):
-            # Player death in the game drops a marker in the session home:
-            # the run is over, destroy the session so the slot frees at once.
-            if sess["state"] in ("starting", "running") and (STATE / "homes" / sess["id"] / ".cloud-player-died").exists():
-                destroy_session(sess, remove_home=True)
-                continue
-            if sess["state"] in ("starting", "running") and now() - sess["last_activity"] > IDLE_SECONDS:
-                destroy_session(sess, remove_home=True)
+            if sess["state"] in ("starting", "running"):
+                died = (STATE / "homes" / sess["id"] / ".cloud-player-died").exists()
+                if not died and now() - sess["last_activity"] <= IDLE_SECONDS:
+                    continue
+                remove_home = True
             elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
-                destroy_session(sess, remove_home=False)
+                remove_home = False
+            else:
+                continue
+            try:
+                await destroy_session(sess, remove_home)
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                print(f"[lastday-cloud] could not retire {sess['id']}; will retry")
         # Admit one queued player when capacity becomes free. Queue entries are informational;
         # the client polls and starts a new request, so this intentionally does not hold resources.
         QUEUE[:] = [q for q in QUEUE if now() - q["created"] < 3600]
@@ -438,6 +475,8 @@ def make_app():
     app.router.add_get("/api/status", api_status)
     app.router.add_post("/api/session", api_create)
     app.router.add_delete("/api/session", api_delete_my_session)
+    app.router.add_get("/api/session/{sid}", api_my_session)
+    app.router.add_delete("/api/session/{sid}", api_delete_my_session)
     app.router.add_get("/api/my-session", api_my_session)
     app.router.add_get("/api/admin/status", admin_status)
     app.router.add_delete("/api/admin/session/{sid}", admin_delete_session)

@@ -107,6 +107,22 @@ func run() -> void:
 	# El connection_failed rezagado del cierre local no deshace el estado.
 	menu._on_net_failed()
 	check(not menu._closing_status,"Late connection_failed from status close is swallowed")
+	menu._mp_locked=true
+	menu._status_poll=true
+	menu._on_net_failed()
+	check(menu._mp_locked and not menu._status_poll,"A failed idle poll keeps the last known character")
+	menu._on_play()
+	var attempted := menu.joins
+	menu._on_net_failed()
+	menu._on_play()
+	await create_timer(1.1).timeout
+	check(menu.joins==attempted+1 and menu._play_requested,"A transient Play failure retries once without a duplicate click")
+	menu._on_net_failed()
+	check(not menu._play_requested and not menu._joining,"A second failure returns control to the player")
+	menu._on_play()
+	menu._on_auth_rejected("full")
+	menu._on_net_failed()
+	check(not menu._joining and not menu._play_requested,"A rejected registration is not retried")
 	menu.queue_free()
 	await process_frame
 	print("INICIO_ONLINE errors=",errors)

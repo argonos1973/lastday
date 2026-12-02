@@ -45,6 +45,10 @@ Cada sesión recibe:
 - acceso de solo lectura al ejecutable común;
 - acceso a `/dev/dri` cuando esté disponible.
 
+La portada espera a que responda el vídeo antes de mostrarlo. **Reconectar vídeo** reabre el mismo contenedor; tras recargar la pestaña, **Jugar** recupera su sesión si sigue activa. Cada pestaña recuerda únicamente el identificador, y el orquestador comprueba su cookie HTTP-only específica para consultar, transmitir o cerrar esa sesión. Cerrar una no cierra la de otra pestaña.
+
+`/api/status` y la consulta de una sesión leen el estado en memoria. El supervisor comprueba Docker en segundo plano; la creación, la retirada y las estadísticas de los contenedores no bloquean el bucle que reenvía el vídeo. Una plaza se reserva antes de lanzar Docker y no se reutiliza hasta que termina la retirada.
+
 La ventana se ejecuta como aplicación única maximizada (`SELKIES_WM=true`), con escritorio bloqueado (`SELKIES_DESKTOP=false|locked`), sin menús ni atajos del gestor de ventanas. La imagen base no incluye terminal ni escritorio.
 
 ## Hardware comprobado el 2026-11-28

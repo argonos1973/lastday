@@ -25,6 +25,13 @@ func run() -> void:
 		var branch := Node3D.new()
 		world.add_child(branch)
 		target(branch, Vector3(80 + i % 40, 0, -80 - i / 40))
+	# A city street without nearby trees must not scan the forest every prompt.
+	for i in 2400:
+		var tree := WorldAction.new()
+		tree.action_type = "fell_tree"
+		tree.position = Vector3(100 + i % 60, 0, -100 - i / 60)
+		tree.add_to_group("interactable")
+		world.add_child(tree)
 	var first := target(world, Vector3(0, 0, -.4))
 	var last := target(world, Vector3(0, 0, -.4))
 	target(world, Vector3(0, 3.9, -.1))
@@ -60,12 +67,24 @@ func run() -> void:
 	var started := Time.get_ticks_usec()
 	for i in 100:
 		check(ray._find_nearest_interactable(player) == wide, "stable selection with 1200 distant props")
+	var elapsed := Time.get_ticks_usec() - started
 	var shelter := WorldAction.new()
 	world.add_child(shelter)
 	shelter.setup("shelter_fallback", "shelter", "Refugio", Vector3(2.0, 1.5, 3.0), Color.WHITE, true, false)
 	shelter.global_position = Vector3(0, 0, -1.4)
 	await physics_frame
 	check(ray._find_nearest_interactable(player) == shelter, "nearby shelter enters fallback selection")
-	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", (Time.get_ticks_usec() - started) / 100000.0)
+	shelter.free()
+	wide.free()
+	var sapling := WorldAction.new()
+	sapling.action_type = "fell_tree"
+	sapling.position = Vector3(90, 0, -90)
+	sapling.add_to_group("interactable")
+	world.add_child(sapling)
+	sapling.position = Vector3(0, 0, -1.8)
+	check(ray._find_nearest_interactable(player) == sapling, "tree moved into reach is available in the same tick")
+	sapling.position = Vector3(90, 0, -90)
+	check(ray._find_nearest_interactable(player) == null, "tree moved out of reach leaves the cell")
+	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", elapsed / 100000.0)
 	world.free()
 	quit(1 if failures else 0)

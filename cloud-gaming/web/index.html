@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Last Day Cloud</title>
-<link rel="stylesheet" href="/assets/style.css?v=native1080">
+<link rel="stylesheet" href="/assets/style.css?v=stream-ready2">
 </head>
 <body>
 <nav class="lang-bar">
@@ -29,6 +29,7 @@
       </select>
     </label>
     <button id="play" class="primary" data-i18n="play">PLAY NOW</button>
+    <button id="resume" hidden data-i18n="resume">Resume my game</button>
     <p id="message" class="message"></p>
     <p class="small" data-i18n="disclaimer">Experimental public beta. The persistent world is the official server.</p>
   </section>
@@ -41,6 +42,7 @@
       <button id="touch-mode" hidden data-i18n="touchGame">Game controls</button>
       <button id="fullscreen" data-i18n="fullscreen">Fullscreen</button>
       <button id="enlarge" aria-pressed="false" data-i18n="enlarge">Enlarge image</button>
+      <button id="retry-video" data-i18n="retryVideo">Reconnect video</button>
       <button id="mute" data-i18n="volume">Volume</button>
       <button id="mic" data-i18n="mic">Microphone</button>
       <button id="end" class="danger" data-i18n="end">End session</button>
@@ -58,6 +60,6 @@
   <p class="hint" data-i18n="hint">Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.</p>
 </section>
 <script src="/assets/tablet.js?v=touch1"></script>
-<script src="/assets/app.js?v=native1080"></script>
+<script src="/assets/app.js?v=stream-ready2"></script>
 </body>
 </html>

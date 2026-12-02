@@ -105,9 +105,10 @@ func architecture(world) -> void:
 	proxy.free()
 	manager.free()
 	for z in [-480,-200,0,300,850]:
-		var p:=Vector3(497,0,z)
+		var shift := C.shore_shift(z)
+		var p:=Vector3(497+shift,0,z)
 		var hit: Dictionary=world.east_ground_hit(p)
-		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520,0,z))>3,
+		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520+shift,0,z))>3,
 			"Playa y mar fisicos en Z=%d"%z)
 
 func run() -> void:

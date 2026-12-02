@@ -36,6 +36,7 @@ var _status_timer := 0.0
 # personaje "vivo" en el mundo (queda aparcado offline, como al desconectar).
 var _status_poll := false
 var _closing_status := false
+var _play_retry_used := false
 
 var _char_index := 0
 var _char_name_label: Label = null
@@ -771,6 +772,8 @@ func _connect_menu_server() -> void:
 
 func _on_play() -> void:
 	if _started: return
+	if not _play_requested:
+		_play_retry_used = false
 	_play_requested = true
 	if _session_ready:
 		_maybe_start_game()
@@ -824,8 +827,7 @@ func _begin_join(target: String) -> void:
 			_set_picker_locked(false)
 			_clamp_to_selectable_card()
 	else:
-		_joining = false
-		_status_label.text = GameLang.t("No se pudo conectar. Pulsa Jugar para reintentar.", "Could not connect. Press Play to retry.")
+		_on_net_failed()
 
 # El servidor pide el nombre solo cuando la conexion abre un personaje nuevo:
 # con un personaje vivo en el registro del servidor se entra directo con el
@@ -1185,17 +1187,34 @@ func _on_net_failed() -> void:
 	if _closing_status:
 		_closing_status = false
 		return
+	var passive := _status_poll and not _play_requested and not _rejected
+	var retry := _online_menu and _play_requested and _joining and not _play_retry_used and not _rejected
+	_status_poll = false
 	_joining = false
 	_session_ready = false
-	_play_requested = false
 	_name_request_pending = false
 	if _name_panel != null: _name_panel.hide()
+	_net = null
+	if passive:
+		_status_label.text = GameLang.t("Pulsa Jugar para comprobar la conexión.", "Press Play to check the connection.")
+		return
+	if retry:
+		_play_retry_used = true
+		_joining = true
+		_status_label.text = GameLang.t("Reintentando la conexión al mundo...", "Reconnecting to the world...")
+		get_tree().create_timer(1.0).timeout.connect(_retry_play_connection)
+		return
+	_play_requested = false
 	if _status_label != null and not _rejected:
 		_status_label.text = GameLang.t("Servidor no disponible. Pulsa Jugar para reintentar.", "Server unavailable. Press Play to retry.")
 	_set_picker_locked(false)
 	_mode = ""
 	_exit_join_pick()
-	_net = null
+
+func _retry_play_connection() -> void:
+	if _play_requested and _joining and not _started and _net == null:
+		_joining = false
+		_connect_menu_server()
 
 func _start_game() -> void:
 	if _started:

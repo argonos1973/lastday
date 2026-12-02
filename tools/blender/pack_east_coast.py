@@ -94,7 +94,11 @@ def pack(source, target, select=None, collision=False):
             out = io.BytesIO()
             img.save(out, format="WEBP", quality=92, method=6,
                      lossless=source=="exhibit" and not d["name"].endswith("_color"))
-            filename=d["name"]+".webp"
+            # Blender can export several baked tints with the source image's name.
+            name = d["name"]
+            if any(other["name"] == name for other in old["images"][:i]):
+                name = f"{source}_{name}_{i}"
+            filename=name+".webp"
             (DST/filename).write_bytes(out.getvalue())
             d={"name":d["name"],"uri":filename,"mimeType":"image/webp"}
         elif key == "textures":

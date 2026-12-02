@@ -401,18 +401,21 @@ export("shell_box",["07  Caja precintada"])
 for o in current.objects:
     o.location+=Vector((3.52,2.48,1.81))
 group("08  Puerta litoral")
-box("Hoja esmaltada",(1.10,0,1.25),(2.2,.13,2.5),teal)
+station_enamel = finish("Esmalte al oxido", (.115,.047,.029), .18)
+box("Panel inferior",(1.10,0,.695),(2.2,.13,1.39),station_enamel)
+box("Dintel",(1.10,0,2.275),(2.2,.13,.45),station_enamel)
+for x in [.20,2.00]:
+    box("Larguero",(x,0,1.72),(.40,.13,.66),station_enamel)
+for x in [.46,.77,1.08,1.39,1.70]:
+    box("Montante",(x,0,1.72),(.031,.045,.66),station_enamel)
 for side in [-1,1]:
     y=side*.073
     for z in [.13,1.05,2.36]:
         box("Travesano",(1.10,y,z),(2.10,.025,.07),cream)
-    box("Mirilla",(1.10,y,1.72),(1.40,.027,.66),dark)
-    for x in [.46,.77,1.08,1.39,1.70]:
-        box("Montante",(x,side*.095,1.72),(.029,.033,.66),teal)
     box("Placa",(1.93,y,1.16),(.14,.033,.27),brass)
     box("Tirador",(1.87,side*.124,1.18),(.23,.063,.045),brass)
     box("Zocalo",(1.10,y,.30),(1.88,.023,.23),rock)
-batch("Hoja litoral")
+batch("Hoja litoral")["keep_materials"] = True
 export("door",["08  Puerta litoral"])
 for o in current.objects:
     o.location+=Vector((-1.10,-4.86,1.0))

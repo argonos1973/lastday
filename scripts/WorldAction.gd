@@ -35,13 +35,14 @@ var _interaction_spatial := false
 
 func _enter_tree() -> void:
 	set_notify_transform(true)
+	set_notify_local_transform(true)
 	_update_interaction_index()
 
 func _exit_tree() -> void:
 	_remove_interaction_index()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_TRANSFORM_CHANGED:
+	if what == NOTIFICATION_TRANSFORM_CHANGED or what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
 		_update_interaction_index()
 
 func _update_interaction_index() -> void:

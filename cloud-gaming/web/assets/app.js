@@ -12,6 +12,10 @@ const I18N = {
     balanced: "900p · Lower bandwidth",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
     starting: "starting session…",
+    retryVideo: "Reconnect video",
+    videoUnavailable: "Video is not ready. Reconnect video to retry in this same session.",
+    existingSession: "You have a game open in this browser. Resume it here, or use a private window for a second player.",
+    resume: "Resume my game",
     fullscreen: "Fullscreen",
     enlarge: "Enlarge image",
     volume: "Volume",
@@ -48,6 +52,10 @@ const I18N = {
     balanced: "900p · Menor consumo",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
     starting: "iniciando sesión…",
+    retryVideo: "Reconectar vídeo",
+    videoUnavailable: "El vídeo no está listo. Pulsa Reconectar vídeo para reintentar en esta misma sesión.",
+    existingSession: "Ya tienes una partida abierta en este navegador. Retómala aquí o usa una ventana privada para un segundo jugador.",
+    resume: "Retomar mi partida",
     fullscreen: "Pantalla completa",
     enlarge: "Ampliar imagen",
     volume: "Volumen",
@@ -135,29 +143,30 @@ function configureStream({ width, height }) {
 }
 
 const $ = id => document.getElementById(id);
-let refreshTimer = null, latencyTimer = null;
+let refreshTimer = null, activeSession = null, launchUrl = null, videoState = "idle";
+let scopedSessions = null;
+const tabKey = "ldcloud-session";
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", ...opts });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({ error: r.statusText }))).error || r.statusText);
+  const r = await fetch(path, { credentials: "same-origin", cache: "no-store", ...opts });
+  if (!r.ok) {
+    const e = new Error((await r.json().catch(() => ({ error: r.statusText }))).error || r.statusText);
+    e.status = r.status;
+    throw e;
+  }
   return r.json();
 }
 
-async function ping() {
+async function refresh() {
   const t0 = performance.now();
   try {
-    await api("/api/status");
-    $("latency").textContent = Math.round(performance.now() - t0) + " ms";
-  } catch { $("latency").textContent = "—"; }
-}
-
-async function refresh() {
-  try {
     const s = await api("/api/status");
+    scopedSessions = Boolean(s.scoped_sessions);
+    $("latency").textContent = Math.round(performance.now() - t0) + " ms";
     $("server-state").textContent = s.public_access ? t("online") : t("closed");
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
-    if (s.queue) $("message").textContent = t("queue") + s.queue;
+    if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
   } catch (e) {
     $("server-state").textContent = "ERROR";
     $("message").textContent = e.message;
@@ -165,6 +174,85 @@ async function refresh() {
 }
 
 let queueTimer = null;
+
+function controlUrl(s) {
+  return s.scoped ? `/api/session/${s.id}` : "/api/my-session";
+}
+
+async function connectVideo() {
+  if (videoState === "connecting") return;
+  videoState = "connecting";
+  $("retry-video").disabled = true;
+  $("stream-status").textContent = t("starting");
+  const path = `/s/${activeSession.id}/`, until = performance.now() + 45000;
+  do {
+    try {
+      const r = await fetch(launchUrl || path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000) });
+      if (r.ok && r.headers.get("Content-Type")?.includes("text/html")) {
+        $("stream").src = path;
+        launchUrl = null;
+        videoState = "ready";
+        break;
+      }
+      if (r.status === 401 || r.status === 404) break;
+    } catch { /* cold backend or transient gateway error */ }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  } while (performance.now() < until);
+  if (videoState === "connecting") videoState = "failed";
+  $("stream-status").textContent = videoState === "ready"
+    ? tf("status-line", { p: activeSession.profile, s: "running" }) : t("videoUnavailable");
+  $("retry-video").disabled = false;
+}
+
+function openPlayer(s, url) {
+  clearInterval(refreshTimer);
+  activeSession = { id: s.id, profile: s.profile, scoped: Boolean(s.control_url) };
+  launchUrl = url;
+  sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
+  $("home").classList.add("hidden");
+  $("player").querySelector(".toolbar").append(document.querySelector(".lang-bar"));
+  $("player").classList.remove("hidden");
+  configureStream(streamSizes[s.profile] || streamSizes.medio);
+  connectVideo();
+  if (!activeSession.scoped) return;
+  setInterval(async () => {
+    if (videoState !== "ready") return;
+    const t0 = performance.now();
+    try {
+      const { session } = await api(controlUrl(activeSession));
+      if (session.id !== s.id || !["running", "starting"].includes(session.state)) throw new Error();
+      $("stream-status").textContent = tf("status-line-ms", { p: s.profile, s: session.state, ms: Math.round(performance.now() - t0) });
+    } catch { $("stream-status").textContent = t("unauthenticated"); }
+  }, 10000);
+}
+
+async function resumeTab() {
+  const saved = JSON.parse(sessionStorage.getItem(tabKey) || "null");
+  if (!saved || !/^[0-9a-f]{8}$/.test(saved.id)) return false;
+  try {
+    const { session } = await api(controlUrl(saved));
+    if (session.id === saved.id && ["running", "starting"].includes(session.state)) {
+      openPlayer(session);
+      return true;
+    }
+  } catch (e) {
+    if (![401, 404].includes(e.status)) throw e;
+  }
+  sessionStorage.removeItem(tabKey);
+  return false;
+}
+
+async function legacySession() {
+  if (scopedSessions === null) scopedSessions = Boolean((await api("/api/status")).scoped_sessions);
+  if (scopedSessions) return null;
+  try {
+    const { session } = await api("/api/my-session");
+    return ["starting", "running"].includes(session.state) ? session : null;
+  } catch (e) {
+    if (e.status === 401 || e.status === 404) return null;
+    throw e;
+  }
+}
 
 async function createSession() {
   const r = await api("/api/session", {
@@ -192,31 +280,36 @@ async function createSession() {
     return;
   }
   if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
-  $("home").classList.add("hidden");
-  $("player").classList.remove("hidden");
-  $("stream-status").textContent = tf("status-line", { p: r.session.profile, s: r.session.state });
-  configureStream(streamSizes[r.session.profile]);
-  $("stream").src = r.play_url;
-  latencyTimer = setInterval(async () => {
-    const t0 = performance.now();
-    try {
-      const me = await api("/api/my-session");
-      $("stream-status").textContent = tf("status-line-ms", { p: me.session.profile, s: me.session.state, ms: Math.round(performance.now() - t0) });
-    } catch { $("stream-status").textContent = t("unauthenticated"); }
-  }, 5000);
+  openPlayer(r.session, r.session.control_url ? null : r.play_url);
 }
 
+$("retry-video").addEventListener("click", () => connectVideo());
 $("play").addEventListener("click", async () => {
   const btn = $("play");
   btn.disabled = true;
   $("message").textContent = t("creating");
   try {
-    await createSession();
+    if (await resumeTab()) return;
+    const existing = await legacySession();
+    if (existing) {
+      $("message").textContent = t("existingSession");
+      $("resume").hidden = false;
+    } else {
+      $("resume").hidden = true;
+      await createSession();
+    }
   } catch (e) {
     if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
     $("message").textContent = e.message;
   }
   finally { btn.disabled = queueTimer !== null; }
+});
+$("resume").addEventListener("click", async () => {
+  try {
+    const existing = await legacySession();
+    if (existing) openPlayer(existing);
+    else { $("resume").hidden = true; $("message").textContent = t("unauthenticated"); }
+  } catch (e) { $("message").textContent = e.message; }
 });
 
 $("fullscreen").addEventListener("click", () => {
@@ -232,11 +325,19 @@ $("mute").addEventListener("click", () => alert(t("volume-help")));
 $("mic").addEventListener("click", () => alert(t("mic-help")));
 $("end").addEventListener("click", async () => {
   if (!confirm(t("end-confirm"))) return;
-  try { await api("/api/session", { method: "DELETE" }); } catch (e) {}
-  location.href = "/end?destroy=1";
+  try {
+    const url = controlUrl(activeSession);
+    const { session } = await api(url);
+    if (session.id === activeSession.id) {
+      await api(activeSession.scoped ? url : "/api/session", { method: "DELETE" });
+    }
+  } catch (e) {
+    if (![401, 404].includes(e.status)) { $("stream-status").textContent = e.message; return; }
+  }
+  sessionStorage.removeItem(tabKey);
+  location.assign("/");
 });
 
 applyLang();
 refresh();
-ping();
 refreshTimer = setInterval(refresh, 5000);
