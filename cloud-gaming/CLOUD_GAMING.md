@@ -118,14 +118,21 @@ Validación del arreglo (`95755e18`): la regresión gráfica del controlador pas
 |---|---:|---:|---:|
 | `minimo` | 1280×720 | 30 | 8 Mbps |
 | `bajo` | 1280×720 | 30 | 12 Mbps |
-| `medio` (web) | 1600×900 | 30 | 16 Mbps |
-| `alto` | 1920×1080 | 30 | 20 Mbps |
+| `medio` (alternativa web) | 1600×900 | 30 | 16 Mbps |
+| `alto` (web por defecto) | 1920×1080 | 30 | 20 Mbps |
 | `maximo` | 1920×1080 | 60 | 25 Mbps |
 
-La portada pide `medio` tanto al entrar como al salir de la cola. También fija
-1600×900 en el reproductor. La API sin perfil conserva `bajo`. El objetivo de
-vídeo es fijo; dos conexiones web necesitan unos 32 Mbps de subida en total,
-más audio y transporte. No es una medida del caudal que recibe el navegador.
+La portada ofrece Full HD por defecto y 900p para conexiones más lentas. El
+lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
+la ventana: maximizar X11 por sí solo no garantiza que la partida ocupe todo
+el fotograma. El reproductor usa la resolución de la sesión admitida. En
+ventana y en pantalla completa no amplía los píxeles físicos salvo que el
+jugador active **Ampliar imagen**. Esta opción solo cambia el tamaño en la
+pantalla; no cambia el vídeo ni reinicia el juego.
+
+La API sin perfil conserva `bajo`. Dos conexiones Full HD tienen como objetivo
+40 Mbps de vídeo en total, más audio y transporte; no es una medición del
+caudal recibido. Se mantienen dos plazas, Vulkan Mobile, FXAA y escala 3D 1.
 
 ## Seguridad aplicada
 
@@ -258,7 +265,7 @@ iGPU MTL compartida, 14 hilos, 15 GB RAM):
 ### Nitidez dentro del mundo
 
 Con `canvas_items`, el área lógica del HUD puede ser 1280×720 aunque el
-framebuffer mida 1600×900; el perfil registra `ui_size`, `window_px` y
+framebuffer mida 1920×1080; el perfil registra `ui_size`, `window_px` y
 `scale_3d` por separado. El viewport del mundo cloud usa FXAA, sin reducir
 la escala ni multisamplear toda la escena. La vista local no cambia.
 
@@ -268,6 +275,18 @@ ambos. Para probar la compresión por separado, se codificaron los mismos 60
 fotogramas a 30 Hz con H.264 VAAPI; el SSIM de luminancia frente al original
 pasó de 0,697 a 12 Mbps a 0,717 a 16 Mbps. No es una captura del navegador
 ni una garantía de rendimiento para todas las zonas del mapa.
+
+Para verificar Full HD hay que entrar en el mundo y contrastar tres puntos:
+`window_px=(1920, 1080) scale_3d=1.00` en `[CLIENT_PROFILE]`, captura Selkies
+1920×1080 en VAAPI y `videoWidth`/`videoHeight` del vídeo que decodifica
+Chrome. Un canvas o un escritorio X11 de 1920×1080 también pueden contener
+un juego de 1280×720 rodeado de negro. La resolución se negocia al cargar
+Selkies y solo se reintenta mientras no coincida: pedir el mismo tamaño
+repetidamente limpia el descodificador.
+
+En el portátil, el giro de la aldea de prueba alcanzó 30 fps a 1080p. Una
+partida local aislada en el bosque a esa misma resolución registró 22–28 fps
+con otra sesión abierta en el menú. No mide dos jugadores en el bosque.
 
 ### Caché de hojarasca al entrar
 

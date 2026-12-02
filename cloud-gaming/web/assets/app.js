@@ -7,9 +7,13 @@ const I18N = {
     "lbl-available": "available",
     "lbl-latency": "web latency",
     play: "PLAY NOW",
+    streamResolution: "Video resolution",
+    fullHD: "1080p · Full HD",
+    balanced: "900p · Lower bandwidth",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
     starting: "starting session…",
     fullscreen: "Fullscreen",
+    enlarge: "Enlarge image",
     volume: "Volume",
     mic: "Microphone",
     end: "End session",
@@ -39,9 +43,13 @@ const I18N = {
     "lbl-available": "disponibles",
     "lbl-latency": "latencia web",
     play: "JUGAR AHORA",
+    streamResolution: "Resolución del vídeo",
+    fullHD: "1080p · Full HD",
+    balanced: "900p · Menor consumo",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
     starting: "iniciando sesión…",
     fullscreen: "Pantalla completa",
+    enlarge: "Ampliar imagen",
     volume: "Volumen",
     mic: "Micrófono",
     end: "Finalizar sesión",
@@ -89,34 +97,41 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
 }));
 
 
-const streamSize = { width: 1600, height: 900 };
-function sizePlayer() {
-  // Cap physical pixels, not CSS pixels: a Retina window otherwise upscales the stream.
-  $("player").style.setProperty("--native-width", `${streamSize.width / window.devicePixelRatio}px`);
-}
+const streamSizes = { alto: { width: 1920, height: 1080 }, medio: { width: 1600, height: 900 } };
 
-function configureStream() {
+function configureStream({ width, height }) {
+  // One video pixel per physical display pixel, including fullscreen on Retina.
+  const sizePlayer = () => $("player").style.setProperty("--native-width", `${width / window.devicePixelRatio}px`);
   sizePlayer();
   window.addEventListener("resize", sizePlayer);
+  document.addEventListener("fullscreenchange", sizePlayer);
   const frame = $("stream");
   installTabletControls(frame);
-  const send = () => {
-    if (!frame.contentWindow) return;
-    try {
-      frame.contentWindow.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
-      frame.contentWindow.postMessage({ type: "setManualResolution", ...streamSize }, location.origin);
-      frame.contentWindow.postMessage({ type: "setScaleLocally", value: true }, location.origin);
-    } catch (e) {}
-  };
-  // Start retries after Selkies loads; a cold container can take longer than the retry window.
+  let timer;
   frame.addEventListener("load", () => {
-    send();
-    let tries = 0;
-    const timer = setInterval(() => {
-      send();
-      if (++tries >= 10) clearInterval(timer);
-    }, 1500);
-  }, { once: true });
+    clearInterval(timer);
+    const until = performance.now() + 45000;
+    let configured = false;
+    const sync = () => {
+      if (performance.now() >= until) return clearInterval(timer);
+      const child = frame.contentWindow;
+      if (!frame.contentDocument || !child?.webrtcInput?.inputAttached) return;
+      if (!configured) {
+        child.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
+        child.postMessage({ type: "setScaleLocally", value: true }, location.origin);
+        configured = true;
+      }
+      const canvas = frame.contentDocument.getElementById("videoCanvas");
+      // Reapplying the same size clears Selkies' video decoder and its current frame.
+      if (child.manual_resolution && canvas?.width === width && canvas.height === height) {
+        clearInterval(timer);
+      } else {
+        child.postMessage({ type: "setManualResolution", width, height }, location.origin);
+      }
+    };
+    timer = setInterval(sync, 1000);
+    sync();
+  });
 }
 
 const $ = id => document.getElementById(id);
@@ -155,8 +170,7 @@ async function createSession() {
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    // Start the encoder at the player's native 1600x900, 30 fps and 16 Mbps.
-    body: JSON.stringify({ profile: "medio" })
+    body: JSON.stringify({ profile: $("stream-profile")?.value || "alto" })
   });
   if (r.queued) {
     // No slot free: poll until one opens and retry automatically, so a
@@ -181,7 +195,7 @@ async function createSession() {
   $("home").classList.add("hidden");
   $("player").classList.remove("hidden");
   $("stream-status").textContent = tf("status-line", { p: r.session.profile, s: r.session.state });
-  configureStream();
+  configureStream(streamSizes[r.session.profile]);
   $("stream").src = r.play_url;
   latencyTimer = setInterval(async () => {
     const t0 = performance.now();
@@ -209,6 +223,10 @@ $("fullscreen").addEventListener("click", () => {
   const el = $("player");
   if (document.fullscreenElement) document.exitFullscreen();
   else el.requestFullscreen();
+});
+$("enlarge")?.addEventListener("click", () => {
+  const enlarged = $("player").classList.toggle("enlarged");
+  $("enlarge").setAttribute("aria-pressed", String(enlarged));
 });
 $("mute").addEventListener("click", () => alert(t("volume-help")));
 $("mic").addEventListener("click", () => alert(t("mic-help")));

@@ -12,9 +12,9 @@ while [ "$n" -lt 100 ]; do
 done
 mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.cache"
 cd /opt/lastday
-# Godot writes its user configuration below the isolated home mounted for this session.
-# No game arguments are injected: the unmodified client presents its normal menu and
-# its official-server button connects to the persistent multiplayer world.
+# Godot must create its own framebuffer at the capture size. Maximizing the
+# X11 window alone can leave a 720p game in one corner of a 1080p video.
+resolution="${DISPLAY_SIZEW:-1600}x${DISPLAY_SIZEH:-900}"
 # Godot on llvmpipe emits warnings every frame; unbounded they filled the host disk
 # in long sessions and froze the stream. Keep only the tail of the log.
 LOG=/tmp/lastday.log
@@ -32,4 +32,4 @@ LOG=/tmp/lastday.log
 # village: gpu p95 24 ms vs 53-66 ms with two sessions sharing the chip,
 # render_cpu 7 ms vs 17 ms), which is what makes two simultaneous sessions
 # viable. Fall back by dropping the two rendering flags if artifacts appear.
-exec ./LastDay.x86_64 --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
+exec ./LastDay.x86_64 --resolution "$resolution" --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
