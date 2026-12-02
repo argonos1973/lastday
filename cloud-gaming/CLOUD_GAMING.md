@@ -112,17 +112,20 @@ Regresión de navegador: `test/test_game_controls.cjs` usa Chrome y `puppeteer-c
 
 Validación del arreglo (`95755e18`): la regresión gráfica del controlador pasa en modo cloud y escritorio; la exportación Linux termina sin errores de scripts. En Chrome contra el HP se verifican los estados de captura y los mensajes reales del WebSocket, con `raw=false` en Mac. La revisión de capturas del intento integral detectó que el juego había vuelto al selector de personaje antes del giro; ese intento no se cuenta como validación visual de cámara/inventario dentro del mundo. Queda pendiente confirmar la sensación con el ratón físico del usuario. El rendimiento bajo del renderizado es un problema separado y sigue abierto.
 
-## Perfiles iniciales
+## Perfiles de vídeo
 
-| perfil | resolución | FPS | bitrate inicial |
+| perfil | resolución inicial | FPS | objetivo CBR por sesión |
 |---|---:|---:|---:|
-| `480p30` | 854×480 | 30 | 1.8 Mbps |
-| `720p30` | 1280×720 | 30 | 3.5 Mbps |
-| `720p60` | 1280×720 | 60 | 6 Mbps |
-| `1080p30` | 1920×1080 | 30 | 6 Mbps |
-| `1080p60` | 1920×1080 | 60 | 10 Mbps |
+| `minimo` | 1280×720 | 30 | 8 Mbps |
+| `bajo` | 1280×720 | 30 | 12 Mbps |
+| `medio` (web) | 1600×900 | 30 | 16 Mbps |
+| `alto` | 1920×1080 | 30 | 20 Mbps |
+| `maximo` | 1920×1080 | 60 | 25 Mbps |
 
-Son valores configurados, no mediciones. La resolución queda fijada al perfil elegido con `SELKIES_ENABLE_RESIZE=false|locked` y dimensiones manuales: si el navegador es mayor, el vídeo se escala localmente en vez de obligar al servidor a renderizar y codificar más píxeles. Esto corrige el caso observado en el que una ventana cercana a 1080p elevaba la sesión `720p30` hasta 1920×1080 manteniendo solo 3,5 Mbps. Selkies adapta el bitrate a la congestión; el rendimiento real se documentará tras pruebas locales.
+La portada pide `medio` tanto al entrar como al salir de la cola. También fija
+1600×900 en el reproductor. La API sin perfil conserva `bajo`. El objetivo de
+vídeo es fijo; dos conexiones web necesitan unos 32 Mbps de subida en total,
+más audio y transporte. No es una medida del caudal que recibe el navegador.
 
 ## Seguridad aplicada
 
@@ -251,3 +254,17 @@ iGPU MTL compartida, 14 hilos, 15 GB RAM):
   2,1 GHz (cpu12-13). Activación del segundo slot: drop-in systemd con
   LD_CLOUD_MAX_SESSIONS=2, LD_CLOUD_CPUSET=0-11, LD_CLOUD_CPUS=3.0 mediante
   `bin/enable-two-sessions.sh` (requiere sudo en el portátil).
+
+### Nitidez dentro del mundo
+
+Con `canvas_items`, el área lógica del HUD puede ser 1280×720 aunque el
+framebuffer mida 1600×900; el perfil registra `ui_size`, `window_px` y
+`scale_3d` por separado. El viewport del mundo cloud usa FXAA, sin reducir
+la escala ni multisamplear toda la escena. La vista local no cambia.
+
+Prueba aislada en la Intel MTL a 1600×900 con dos clientes, la misma aldea
+de prueba y un giro de cámara (1,2 M de primitivas): FXAA mantuvo 30 fps en
+ambos. Para probar la compresión por separado, se codificaron los mismos 60
+fotogramas a 30 Hz con H.264 VAAPI; el SSIM de luminancia frente al original
+pasó de 0,697 a 12 Mbps a 0,717 a 16 Mbps. No es una captura del navegador
+ni una garantía de rendimiento para todas las zonas del mapa.

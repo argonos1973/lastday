@@ -155,7 +155,8 @@ async function createSession() {
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({})
+    // Start the encoder at the player's native 1600x900, 30 fps and 16 Mbps.
+    body: JSON.stringify({ profile: "medio" })
   });
   if (r.queued) {
     // No slot free: poll until one opens and retry automatically, so a

@@ -20928,7 +20928,11 @@ func _cloud_select_atlas_imposter(bg_instances: Array, detail_aabb: AABB) -> Arr
 				d_cy + (v.y - bg_cy) * sz,
 				d_zmin + (v.z - bg_zmin) * sz)
 		arrays[Mesh.ARRAY_VERTEX] = vertices
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		# The atlas stores a third UV set in a float custom channel. Without
+		# its format Godot expects bytes and silently leaves the tree empty.
+		out.add_surface_from_arrays(src.surface_get_primitive_type(surf_idx), arrays, [], {}, src.surface_get_format(surf_idx))
+		if out.get_surface_count() != surf_idx + 1:
+			return null # Let the caller use the volumetric fallback.
 		out.surface_set_material(surf_idx, src.surface_get_material(surf_idx))
 	return out
 

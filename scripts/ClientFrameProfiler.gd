@@ -127,7 +127,7 @@ func _print_report() -> void:
 	if _world != null and _world.get("net") != null:
 		connected = bool(_world.get("net").get("is_connected"))
 		is_host = bool(_world.get("net").get("is_host"))
-	print("[CLIENT_PROFILE] connected=%s host=%s fps=%.1f frame_p50/p95/p99/max=%.2f/%.2f/%.2f/%.2fms spikes>50=%d spikes>100=%d render_cpu_p95/max=%.2f/%.2fms render_gpu_p95=%.2fms process_p95=%.2fms physics_p95=%.2fms navigation_p95=%.3fms drawcalls_p95=%.0f primitives_p95=%.0f nodes=%d physics_active=%d memory_static=%.0fMB pos=(%.1f,%.1f,%.1f) renderer=%s viewport=%s" % [
+	print("[CLIENT_PROFILE] connected=%s host=%s fps=%.1f frame_p50/p95/p99/max=%.2f/%.2f/%.2f/%.2fms spikes>50=%d spikes>100=%d render_cpu_p95/max=%.2f/%.2fms render_gpu_p95=%.2fms process_p95=%.2fms physics_p95=%.2fms navigation_p95=%.3fms drawcalls_p95=%.0f primitives_p95=%.0f nodes=%d physics_active=%d memory_static=%.0fMB pos=(%.1f,%.1f,%.1f) renderer=%s ui_size=%s window_px=%s scale_3d=%.2f" % [
 		connected, is_host, Engine.get_frames_per_second(),
 		_percentile(frame, .50), _percentile(frame, .95), _percentile(frame, .99), float(frame.max()) if not frame.is_empty() else 0.0, over_50, over_100,
 		_percentile(_samples.render_cpu_ms, .95), float((_samples.render_cpu_ms as Array).max()) if not (_samples.render_cpu_ms as Array).is_empty() else 0.0, _percentile(_samples.render_gpu_ms, .95),
@@ -135,7 +135,7 @@ func _print_report() -> void:
 		_percentile(_samples.draw_calls, .95), _percentile(_samples.primitives, .95),
 		int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)),
 		float(OS.get_static_memory_usage()) / 1048576.0, world_pos.x, world_pos.y, world_pos.z,
-		RenderingServer.get_current_rendering_method(), str(get_viewport().get_visible_rect().size),
+		RenderingServer.get_current_rendering_method(), get_viewport().get_visible_rect().size, get_window().size, get_viewport().scaling_3d_scale,
 	])
 	var ranked: Array = []
 	for label: String in _sections:
