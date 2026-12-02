@@ -7842,7 +7842,15 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	mem["last_death_weapon"] = death_weapon if not death_weapon.is_empty() else death_kind
 	mem["last_death_unix"] = int(Time.get_unix_time_from_system())
 	var dlog: Array = mem.get("death_log", [])
-	dlog.append({"by": killer_name, "kind": death_kind, "weapon": mem["last_death_weapon"], "t": int(Time.get_unix_time_from_system())})
+	var entry := {"by": killer_name, "kind": death_kind, "weapon": mem["last_death_weapon"], "t": mem["last_death_unix"],
+		"act": str(b.get("_act", "")), "sleep_veto": str(b.get("_sleep_veto", "")), "sleeping": bool(b.get("sleeping", false)),
+		"pos": [snappedf(dp.x, 0.1), snappedf(dp.y, 0.1), snappedf(dp.z, 0.1)]}
+	# The died signal runs inside SurvivalStats.tick, before b's reserves are copied back.
+	var vitals: SurvivalStats = b.get("vstats")
+	if vitals != null:
+		entry.merge({"sleep": snappedf(vitals.sleep, 0.1), "hunger": snappedf(vitals.hunger, 0.1),
+			"thirst": snappedf(vitals.thirst, 0.1), "temperature": snappedf(vitals.body_temperature, 0.1)})
+	dlog.append(entry)
 	while dlog.size() > 8:
 		dlog.pop_front()
 	mem["death_log"] = dlog
@@ -21524,13 +21532,23 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 	# reafirmaba cada ~1.2 s y la exploracion ordinaria lo reemplazaba por POIs
 	# contradictorios hasta morir de hambre en ruta.
 	var trip: Dictionary = b.get("_food_trip", {})
-	if not trip.is_empty():
+	if not trip.is_empty() and allow_poi_trip:
 		var tpos = trip.get("pos")
 		if not (tpos is Vector3) or (tpos as Vector3) == Vector3.INF or _is_goal_blacklisted(b, tpos) or not _bot_supply_goal_allowed(b, tpos):
 			b.erase("_food_trip")
 		else:
 			var trip_flat := Vector2(proxy.global_position.x - (tpos as Vector3).x, proxy.global_position.z - (tpos as Vector3).z).length()
 			if trip_flat > 7.0:
+				# A POI is a fallback, not a known meal. Keep walking between scans,
+				# but switch to actual food within local reach when it appears.
+				b["_forage_scan"] = float(b.get("_forage_scan", 0.0)) - delta
+				if float(b["_forage_scan"]) <= 0.0:
+					b["_forage_scan"] = 1.2 + fmod(float(int(b["bot_id"])) * 0.31, 0.5)
+					var local_meal := _find_forage_target(b, 30.0)
+					if not local_meal.is_empty():
+						b.erase("_food_trip")
+						b["_forage"] = local_meal
+						return _bot_try_forage(b, 0.0)
 				b["sitting"] = false
 				b["crouching"] = false
 				b["explore_target"] = tpos

@@ -332,10 +332,15 @@ func _menu_button_style(color: Color, border := Color(0,0,0,0)) -> StyleBoxFlat:
 
 # Engranaje pequeño de opciones de rendimiento: esquina inferior
 # izquierda; el panel se posiciona encima en _relayout_menu.
+func _options_tooltip() -> String:
+	if GraphicsSettings.cloud_mode():
+		return GameLang.t("Idioma", "Language")
+	return GameLang.t("Opciones de rendimiento", "Performance options")
+
 func _build_options_button() -> void:
 	var gear := Button.new()
 	gear.text = "⚙"
-	gear.tooltip_text = GameLang.t("Opciones de rendimiento", "Performance options")
+	gear.tooltip_text = _options_tooltip()
 	gear.custom_minimum_size = Vector2(34, 30)
 	gear.add_theme_font_size_override("font_size", 17)
 	gear.add_theme_color_override("font_color", Color(.82,.85,.83))
@@ -385,12 +390,17 @@ func _build_options_panel() -> void:
 	_options_panel.add_child(box)
 
 	var title := Label.new()
-	title.text = GameLang.t("RENDIMIENTO", "PERFORMANCE")
+	title.text = GameLang.t("IDIOMA", "LANGUAGE") if GraphicsSettings.cloud_mode() else GameLang.t("RENDIMIENTO", "PERFORMANCE")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.9, 0.85, 0.5))
 	box.add_child(title)
 
+	if not GraphicsSettings.cloud_mode():
+		_add_performance_options(box)
+	_add_language_option(box)
+
+func _add_performance_options(box: VBoxContainer) -> void:
 	var screen_options := OptionButton.new()
 	for label in GameLang.opt_list("screen"):
 		screen_options.add_item(label)
@@ -486,6 +496,7 @@ func _build_options_panel() -> void:
 
 	box.add_child(vsync_check)
 
+func _add_language_option(box: VBoxContainer) -> void:
 	var lang_options := OptionButton.new()
 	for label in GameLang.opt_list("lang"):
 		lang_options.add_item(label)
@@ -509,7 +520,7 @@ func _retranslate() -> void:
 	if _btn_play != null:
 		_btn_play.text = GameLang.t("JUGAR   →", "PLAY   →")
 	if _btn_options != null:
-		_btn_options.tooltip_text = GameLang.t("Opciones de rendimiento", "Performance options")
+		_btn_options.tooltip_text = _options_tooltip()
 	if _char_title_label != null:
 		_char_title_label.text = GameLang.t("TU SUPERVIVIENTE · SERVIDOR", "YOUR SURVIVOR · SERVER") if _mp_locked else GameLang.t("ELIGE TU SUPERVIVIENTE", "CHOOSE YOUR SURVIVOR")
 	if _status_label != null:

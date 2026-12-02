@@ -1079,6 +1079,14 @@ func _s30() -> void:
 	check(committed, "S30 el enfriamiento del escaneo no devuelve el control a explorar")
 	check((b.get("_food_trip", {}) as Dictionary).get("pos", Vector3.INF) == goal, "S30 el destino no se reemplaza entre escaneos")
 	check(Vector2((b["proxy"] as Node3D).global_position.x - start.x, (b["proxy"] as Node3D).global_position.z - start.z).length() > 0.5, "S30 el compromiso produce avance real (pos=%s)" % str((b["proxy"] as Node3D).global_position))
+	var hunger_before := float(b.hunger)
+	_spawn_food_action(env.world, "s30_meal", b.proxy.global_position + Vector3(3, 0, 0))
+	for i in 100:
+		mgr._bot_try_forage(b, 0.1)
+		if float(b.hunger) > hunger_before:
+			break
+	check(float(b.hunger) > hunger_before and not b.has("_food_trip"),
+		"S30 come la seta que aparece en ruta sin esperar a llegar al destino lejano")
 
 func run() -> void:
 	seed(911)
