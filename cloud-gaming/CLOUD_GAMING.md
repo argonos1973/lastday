@@ -224,3 +224,30 @@ Conclusión: el objetivo de streaming 1280×720/30 está casi alcanzado en esta 
 - La memoria sigue alta por assets/texturas/GEM compartidos, aunque ya no golpea el límite.
 - El bitrate en movimiento supera el objetivo de 5 Mbps pese a `target_mbps=5`; hay que distinguir picos/ráfagas del controlador de congestión antes de corregir encoder.
 - Falta una versión visualmente mejor del LOD de árboles: idealmente malla detallada cerca y simplificada lejos, o LODs reales generados por superficie.
+
+## Medición de dos sesiones simultáneas (2026-12-02)
+
+Experimento con dos contenedores idénticos a producción (1600x900, calidad
+nativa) entrando al mundo a la vez en el portátil .52 (Core Ultra 5 125U,
+iGPU MTL compartida, 14 hilos, 15 GB RAM):
+
+- gl_compatibility, misma vista pesada estática (aldea, ~7M primitivas):
+  solo 26-28 fps / gpu p95 27 ms; con la segunda sesión activa 20-25 fps /
+  gpu p95 53-66 ms. La contención de GPU es aditiva: es el único cuello de
+  botella real (CPU load ~2,4 de 14 hilos; RAM 4,3-5,5 GB por contenedor;
+  64 °C sostenidos, sin estrangulamiento térmico; la iGPU ya corre a su
+  pico de 1850 MHz solicitados).
+- **Vulkan Forward Mobile es la palanca decisiva sin pérdida de calidad**:
+  la misma vista rinde a 27-30 fps CON la segunda sesión compitiendo, gpu
+  p95 ~24 ms y render_cpu 7 ms frente a 17 ms con GL. Sin errores de
+  shaders y captura de framebuffer visualmente idéntica. El lanzador usa
+  `--rendering-driver vulkan --rendering-method mobile` (va antes del
+  separador `--`); revertir es quitar esos dos flags.
+- Ojo: en el experimento los modos un jugador simulan bots localmente
+  (survivor_bot_manager hasta 25 ms de proceso); en producción el cliente
+  se conecta al servidor .23 y ese coste no existe — los fps reales de
+  producción serán iguales o mejores.
+- cpuset 0-11 mantiene los hilos del juego fuera de los núcleos LP-E de
+  2,1 GHz (cpu12-13). Activación del segundo slot: drop-in systemd con
+  LD_CLOUD_MAX_SESSIONS=2, LD_CLOUD_CPUSET=0-11, LD_CLOUD_CPUS=3.0 mediante
+  `bin/enable-two-sessions.sh` (requiere sudo en el portátil).
