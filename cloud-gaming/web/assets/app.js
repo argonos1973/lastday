@@ -13,12 +13,17 @@ const I18N = {
     volume: "Volume",
     mic: "Microphone",
     end: "End session",
-    hint: "Controls: arrow keys move the character. To turn the camera properly press Ctrl+Shift+X (game mode); hold Escape for two seconds or repeat Ctrl+Shift+X to exit. Without game mode the pointer stops at the browser edges. Audio, microphone and quality are in the Selkies side menu.",
+    hint: "Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.",
+    touchGame: "Game controls", touchMenus: "Menu controls",
+    touchMenuHint: "Tap directly on a menu button. After joining the world, tap Game controls.",
+    touchGameHint: "Drag on the left to walk and on the right to look. Switch to Menu controls to tap menus.",
+    jump: "Jump", interact: "Interact", inventory: "Inventory", attack: "Attack",
     online: "ONLINE",
     closed: "CLOSED",
     queue: "Queue position: ",
     creating: "Creating an isolated session…",
     full: "Server full. Queue position: ",
+    waiting: "Server full. Waiting for a free slot…",
     "status-line": "profile {p} · {s}",
     "status-line-ms": "profile {p} · {s} · web {ms} ms",
     unauthenticated: "session not authenticated or ended",
@@ -40,12 +45,17 @@ const I18N = {
     volume: "Volumen",
     mic: "Micrófono",
     end: "Finalizar sesión",
-    hint: "Controles: las flechas mueven al personaje. Para girar la cámara correctamente pulsa Ctrl+Shift+X (modo juego); mantén Escape dos segundos o repite Ctrl+Shift+X para salir. Sin ese modo el puntero se detiene en los bordes del navegador. Audio, micrófono y calidad están en el menú lateral de Selkies.",
+    hint: "Usa las flechas para moverte. Pulsa «Activar ratón para jugar» para girar la cámara. Pulsa Esc para liberar el ratón.",
+    touchGame: "Controles de juego", touchMenus: "Controles de menú",
+    touchMenuHint: "Toca directamente los botones del menú. Al entrar en el mundo, pulsa Controles de juego.",
+    touchGameHint: "Arrastra a la izquierda para caminar y a la derecha para mirar. Usa Controles de menú para tocar los menús.",
+    jump: "Saltar", interact: "Interactuar", inventory: "Inventario", attack: "Atacar",
     online: "EN LÍNEA",
     closed: "CERRADO",
     queue: "Posición en cola: ",
     creating: "Creando una sesión aislada…",
     full: "Servidor lleno. Posición en cola: ",
+    waiting: "Servidor lleno. Esperando una plaza libre…",
     "status-line": "perfil {p} · {s}",
     "status-line-ms": "perfil {p} · {s} · web {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
@@ -79,26 +89,34 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
 }));
 
 
-// Fixed remote resolution with local scaling: bounded GPU cost server-side,
-// video always fills the window regardless of its size. Sent over postMessage
-// to the same-origin Selkies client; retried because the listener attaches
-// after the stream connects.
+const streamSize = { width: 1600, height: 900 };
+function sizePlayer() {
+  // Cap physical pixels, not CSS pixels: a Retina window otherwise upscales the stream.
+  $("player").style.setProperty("--native-width", `${streamSize.width / window.devicePixelRatio}px`);
+}
+
 function configureStream() {
+  sizePlayer();
+  window.addEventListener("resize", sizePlayer);
   const frame = $("stream");
+  installTabletControls(frame);
   const send = () => {
     if (!frame.contentWindow) return;
     try {
       frame.contentWindow.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
-      frame.contentWindow.postMessage({ type: "setManualResolution", width: 1600, height: 900 }, location.origin);
+      frame.contentWindow.postMessage({ type: "setManualResolution", ...streamSize }, location.origin);
       frame.contentWindow.postMessage({ type: "setScaleLocally", value: true }, location.origin);
     } catch (e) {}
   };
-  let tries = 0;
-  const timer = setInterval(() => {
+  // Start retries after Selkies loads; a cold container can take longer than the retry window.
+  frame.addEventListener("load", () => {
     send();
-    if (++tries >= 10) clearInterval(timer);
-  }, 1500);
-  frame.addEventListener("load", send);
+    let tries = 0;
+    const timer = setInterval(() => {
+      send();
+      if (++tries >= 10) clearInterval(timer);
+    }, 1500);
+  }, { once: true });
 }
 
 const $ = id => document.getElementById(id);
@@ -131,31 +149,59 @@ async function refresh() {
   }
 }
 
+let queueTimer = null;
+
+async function createSession() {
+  const r = await api("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({})
+  });
+  if (r.queued) {
+    // No slot free: poll until one opens and retry automatically, so a
+    // waiting player is admitted without having to click again.
+    $("message").textContent = tf("waiting", { n: r.position });
+    if (!queueTimer) {
+      queueTimer = setInterval(async () => {
+        try {
+          const s = await api("/api/status");
+          if (s.sessions_available > 0) {
+            clearInterval(queueTimer);
+            queueTimer = null;
+            $("message").textContent = t("creating");
+            await createSession();
+          }
+        } catch { /* transient, next tick retries */ }
+      }, 8000);
+    }
+    return;
+  }
+  if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+  $("home").classList.add("hidden");
+  $("player").classList.remove("hidden");
+  $("stream-status").textContent = tf("status-line", { p: r.session.profile, s: r.session.state });
+  configureStream();
+  $("stream").src = r.play_url;
+  latencyTimer = setInterval(async () => {
+    const t0 = performance.now();
+    try {
+      const me = await api("/api/my-session");
+      $("stream-status").textContent = tf("status-line-ms", { p: me.session.profile, s: me.session.state, ms: Math.round(performance.now() - t0) });
+    } catch { $("stream-status").textContent = t("unauthenticated"); }
+  }, 5000);
+}
+
 $("play").addEventListener("click", async () => {
   const btn = $("play");
   btn.disabled = true;
   $("message").textContent = t("creating");
   try {
-    const r = await api("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({})
-    });
-    if (r.queued) { $("message").textContent = t("full") + r.position; return; }
-    $("home").classList.add("hidden");
-    $("player").classList.remove("hidden");
-    $("stream-status").textContent = tf("status-line", { p: r.session.profile, s: r.session.state });
-    $("stream").src = r.play_url;
-    configureStream();
-    latencyTimer = setInterval(async () => {
-      const t0 = performance.now();
-      try {
-        const me = await api("/api/my-session");
-        $("stream-status").textContent = tf("status-line-ms", { p: me.session.profile, s: me.session.state, ms: Math.round(performance.now() - t0) });
-      } catch { $("stream-status").textContent = t("unauthenticated"); }
-    }, 5000);
-  } catch (e) { $("message").textContent = e.message; }
-  finally { btn.disabled = false; }
+    await createSession();
+  } catch (e) {
+    if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+    $("message").textContent = e.message;
+  }
+  finally { btn.disabled = queueTimer !== null; }
 });
 
 $("fullscreen").addEventListener("click", () => {

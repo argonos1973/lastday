@@ -20,7 +20,7 @@
   let captureError = "";
   function refresh() {
     const input = window.webrtcInput;
-    const ready = !!(input && input.inputAttached && typeof input.enterGamingMode === "function");
+    const ready = !!(input?.inputAttached && typeof input.element?.requestPointerLock === "function");
     // Fullscreen alone says nothing about whether motion is relative.
     const locked = !!(ready && document.pointerLockElement === input.element);
     button.hidden = locked;
@@ -30,7 +30,7 @@
     if (locked) {
       captureRequested = false;
       captureError = "";
-      status.textContent = "Ratón capturado · Flechas: moverse · Ctrl+Shift+X: liberar";
+      status.textContent = "Ratón capturado · Flechas: moverse · Esc: liberar";
     } else if (!ready) {
       status.textContent = "Conectando los controles…";
     } else if (!window.isSecureContext) {
@@ -47,16 +47,17 @@
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "keydown", "keyup"]) {
     panel.addEventListener(type, event => event.stopPropagation());
   }
-  button.addEventListener("click", event => {
+  button.addEventListener("click", async event => {
     event.stopPropagation();
     const input = window.webrtcInput;
     if (!input || !input.inputAttached) return;
     captureError = "";
     captureRequested = true;
-    // Must run inside the real click, before an await consumes user activation.
-    // enterGamingMode also re-arms a lost pointer lock while fullscreen is active.
+    // Selkies already handles relative motion on pointerlockchange. Its
+    // enterGamingMode() also requests fullscreen, which is a separate control.
     try {
-      input.enterGamingMode();
+      input.element.focus({ preventScroll: true });
+      await input.element.requestPointerLock();
     } catch (error) {
       captureRequested = false;
       captureError = "No se pudo capturar el ratón. Prueba con Chrome o Edge.";

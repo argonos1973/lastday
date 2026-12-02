@@ -27,4 +27,9 @@ LOG=/tmp/lastday.log
       rm -f "$LOG.tmp"
     fi
   done ) &
-exec ./LastDay.x86_64 -- --cloud-mode --cloud-render-scale=0.85 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
+# Vulkan Forward Mobile on the Intel iGPU renders the same scene at roughly
+# half the GPU/CPU-frame cost of gl_compatibility (measured in the spawn
+# village: gpu p95 24 ms vs 53-66 ms with two sessions sharing the chip,
+# render_cpu 7 ms vs 17 ms), which is what makes two simultaneous sessions
+# viable. Fall back by dropping the two rendering flags if artifacts appear.
+exec ./LastDay.x86_64 --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1

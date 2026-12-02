@@ -18,7 +18,12 @@ WorkingDirectory=$APP_DIR
 Environment=LD_CLOUD_BIND=0.0.0.0
 Environment=LD_CLOUD_PORT=8095
 Environment=LD_CLOUD_TLS_PORT=8443
-Environment=LD_CLOUD_MAX_SESSIONS=1
+Environment=LD_CLOUD_MAX_SESSIONS=2
+# Two sessions share one integrated GPU; keep session threads off the slow
+# low-power E-cores (cpu12-13 on the Core Ultra 5 125U) and leave some burst
+# headroom over the measured ~1.3 cores steady use per session.
+Environment=LD_CLOUD_CPUSET=0-11
+Environment=LD_CLOUD_CPUS=3.0
 Environment=LD_CLOUD_GAME_DIR=$HOME_CLOUD/game
 Environment=LD_CLOUD_STATE_DIR=$HOME_CLOUD/state
 Environment=LD_CLOUD_ADMIN_PASSWORD_FILE=$HOME_CLOUD/secrets/admin-password

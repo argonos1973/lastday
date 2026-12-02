@@ -62,7 +62,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     frames = [];
     await page.click("#ld-controls-hint button");
     await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element
-      && !!document.fullscreenElement, { timeout: 10000 });
+      && !document.fullscreenElement, { timeout: 10000 });
     assert(!frames.some(frame => Number(frame.split(",")[3]) !== 0), "capture click leaked a button into the game");
     console.log("capture: OK; no game click");
     await wait(500);
@@ -82,11 +82,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     await page.screenshot({ path: path.join(out, "after-turn.png") });
     async function release() {
       if (!await page.evaluate(() => window.webrtcInput.gamingMode || !!document.pointerLockElement)) return;
-      await page.keyboard.down("Control");
-      await page.keyboard.down("Shift");
-      await page.keyboard.press("KeyX");
-      await page.keyboard.up("Shift");
-      await page.keyboard.up("Control");
+      await page.evaluate(() => document.exitPointerLock());
       await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     }
     await release();
@@ -102,7 +98,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     console.log("recapture: OK");
     await release();
     // A refused browser capture must never claim that the mouse is captured.
-    await page.evaluate(() => { window.webrtcInput.enterGamingMode = () => {}; });
+    await page.evaluate(() => { window.webrtcInput.element.requestPointerLock = () => {}; });
     await page.click("#ld-controls-hint button");
     await page.waitForFunction(() => document.getElementById("ld-controls-hint").textContent.includes("No se pudo capturar"));
     console.log("refused capture feedback: OK");

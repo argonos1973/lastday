@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Last Day Cloud</title>
-<link rel="stylesheet" href="/assets/style.css?v=20251201d">
+<link rel="stylesheet" href="/assets/style.css?v=touch1">
 </head>
 <body>
 <nav class="lang-bar">
@@ -32,6 +32,7 @@
     <div class="brand">LAST DAY <span>CLOUD</span></div>
     <div id="stream-status" class="stream-status" data-i18n="starting">starting session…</div>
     <div class="controls">
+      <button id="touch-mode" hidden data-i18n="touchGame">Game controls</button>
       <button id="fullscreen" data-i18n="fullscreen">Fullscreen</button>
       <button id="mute" data-i18n="volume">Volume</button>
       <button id="mic" data-i18n="mic">Microphone</button>
@@ -41,8 +42,15 @@
   <div id="stream-box" class="stream-box">
     <iframe id="stream" title="Last Day Cloud" allow="autoplay; fullscreen; microphone; gamepad; clipboard-read; clipboard-write" allowfullscreen></iframe>
   </div>
-  <p class="hint" data-i18n="hint">Controls: arrow keys move the character. To turn the camera properly press Ctrl+Shift+X (game mode); hold Escape for two seconds or repeat Ctrl+Shift+X to exit. Without game mode the pointer stops at the browser edges. Audio, microphone and quality are in the Selkies side menu.</p>
+  <div id="touch-actions" class="controls" hidden>
+    <button data-action="jump" data-i18n="jump">Jump</button>
+    <button data-action="interact" data-i18n="interact">Interact</button>
+    <button data-action="attack" data-i18n="attack">Attack</button>
+    <button data-action="inventory" data-i18n="inventory">Inventory</button>
+  </div>
+  <p class="hint" data-i18n="hint">Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.</p>
 </section>
-<script src="/assets/app.js?v=20251201d"></script>
+<script src="/assets/tablet.js?v=touch1"></script>
+<script src="/assets/app.js?v=queue1"></script>
 </body>
 </html>

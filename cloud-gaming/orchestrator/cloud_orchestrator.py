@@ -140,6 +140,13 @@ def create_container(sess):
         "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
         "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "6656m"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
         "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    ]
+    # Optional cpuset (e.g. "0-11") keeps session threads off slow low-power
+    # cores on heterogeneous CPUs; empty means free scheduling.
+    cpuset = env("LD_CLOUD_CPUSET", "")
+    if cpuset:
+        cmd += ["--cpuset-cpus", cpuset]
+    cmd += [
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
         "-v", f"{SUPPORT}:/opt/lastday-cloud-support:ro",
@@ -160,8 +167,12 @@ def create_container(sess):
         # local scaling via postMessage (bounded GPU cost, video fills any
         # window). Without that, the default follows the browser window.
         "-e", "SELKIES_ENABLE_RESIZE=true|locked",
-        "-e", f"SELKIES_FRAMERATE={profile['fps']}", "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}",
-        "-e", "SELKIES_CONGESTION_CONTROL=true", "-e", "SELKIES_ENCODER=h264enc",
+        "-e", f"SELKIES_FRAMERATE={profile['fps']}",
+        # Pin the encoder target: through the tunnel the WebSocket controller
+        # repeatedly cut 900p streams to ~0.2 Mbps and remembered that rate.
+        "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}-{profile['bitrate']}",
+        "-e", "SELKIES_RATE_CONTROL_MODE=cbr", "-e", "SELKIES_CONGESTION_CONTROL=false",
+        "-e", "SELKIES_ENCODER=h264enc",
         # Let Selkies choose raw motion per browser/platform (off on macOS)
         # and retain the player's own preference instead of locking it globally.
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "SELKIES_ENABLE_METRICS_HTTP=true",
@@ -303,7 +314,7 @@ async def admin_page(request):
     return web.FileResponse(WEB / "admin.html")
 
 
-CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=1" defer></script>"""
+CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=windowed" defer></script>"""
 
 def inject_control_hint(response_headers, data):
     if "text/html" not in response_headers.get("Content-Type", "").lower():
