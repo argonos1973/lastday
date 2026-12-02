@@ -42,6 +42,7 @@ var _char_name_label: Label = null
 var _char_title_label: Label = null
 var _char_preview_anchor: Node3D = null
 var _char_preview_cam: Camera3D = null
+var _btn_preview_zoom: Button = null
 var _btn_prev: Button = null
 var _btn_next: Button = null
 var _btn_enter: Button = null
@@ -67,6 +68,7 @@ var _prejoin_card_id := ""
 static var _auto_launch_consumed := false
 
 const REMY_PREVIEW_SCENE := "res://assets/characters/Remy.glb"
+const PREVIEW_PORTRAIT_SIZE := Vector2i(336, 470)
 const CharacterGrooming = preload("res://scripts/CharacterGrooming.gd")
 var CHAR_CONFIGS := [
 	{"id": "remy", "name": "Remy", "hair_style": "short", "top": Color(0.3, 0.4, 0.6), "bottom": Color(0.15, 0.12, 0.1), "shoes": Color(0.6, 0.5, 0.2), "hair": Color(0.35, 0.22, 0.12), "skin": Color(0.85, 0.72, 0.58)},
@@ -249,23 +251,26 @@ void fragment(){
 	_char_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_char_name_label = _menu_label(character,"",32,Color(.94,.94,.87))
 	_char_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var viewport_container := SubViewportContainer.new()
-	viewport_container.custom_minimum_size = Vector2(440,360)
-	viewport_container.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	viewport_container.mouse_default_cursor_shape = Control.CURSOR_DRAG
-	viewport_container.gui_input.connect(func(event: InputEvent):
+	# Keep the full-resolution render until the card is drawn. Supersampling
+	# inside a small SubViewport still handed the UI a 440x360 texture.
+	var portrait := TextureRect.new()
+	portrait.custom_minimum_size.y = PREVIEW_PORTRAIT_SIZE.y
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	portrait.mouse_filter = Control.MOUSE_FILTER_STOP
+	portrait.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	portrait.gui_input.connect(func(event: InputEvent):
 		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			for model in _char_preview_anchor.get_children():
 				if model is Node3D: model.rotate_y(event.relative.x*.008))
-	character.add_child(viewport_container)
+	character.add_child(portrait)
 	var viewport := SubViewport.new()
-	viewport.size = Vector2i(440,360)
+	viewport.size = PREVIEW_PORTRAIT_SIZE * 2
 	viewport.transparent_bg = true
 	viewport.msaa_3d = Viewport.MSAA_4X
-	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	viewport.scaling_3d_scale = 2.0
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	viewport_container.add_child(viewport)
+	portrait.add_child(viewport)
+	portrait.texture = viewport.get_texture()
 	var light := DirectionalLight3D.new()
 	light.light_color = Color(1,.92,.80)
 	light.light_energy = 1.35
@@ -278,6 +283,11 @@ void fragment(){
 	fill.look_at_from_position(Vector3(-2,1,2),Vector3.ZERO)
 	_char_preview_cam = Camera3D.new()
 	_char_preview_cam.fov = 42
+	var studio := Environment.new()
+	studio.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	studio.ambient_light_color = Color(.90,.94,1)
+	studio.ambient_light_energy = .38
+	_char_preview_cam.environment = studio
 	viewport.add_child(_char_preview_cam)
 	_char_preview_anchor = Node3D.new()
 	viewport.add_child(_char_preview_anchor)
@@ -299,10 +309,20 @@ void fragment(){
 			_btn_next=button
 			button.pressed.connect(_on_char_next)
 		nav.add_child(button)
+	_btn_preview_zoom = Button.new()
+	_btn_preview_zoom.toggle_mode = true
+	_btn_preview_zoom.add_theme_stylebox_override("normal",_menu_button_style(Color(.07,.10,.09,.6),Color(.46,.52,.43,.6)))
+	_btn_preview_zoom.add_theme_stylebox_override("pressed",_menu_button_style(Color(.18,.24,.18,.85),Color(.46,.52,.43,.6)))
+	_btn_preview_zoom.add_theme_stylebox_override("hover",_menu_button_style(Color(.27,.33,.23,.85)))
+	_btn_preview_zoom.toggled.connect(_frame_preview)
+	nav.add_child(_btn_preview_zoom)
+	nav.move_child(_btn_preview_zoom, 1)
+	_frame_preview(false)
 	_update_char_view()
 	var win := get_window()
 	if win != null and not win.size_changed.is_connected(_relayout_menu):
 		win.size_changed.connect(_relayout_menu)
+	_char_panel_node.minimum_size_changed.connect(_relayout_menu)
 	_build_options_button()
 	_build_options_panel()
 	_relayout_menu()
@@ -521,6 +541,8 @@ func _retranslate() -> void:
 		_btn_play.text = GameLang.t("JUGAR   →", "PLAY   →")
 	if _btn_options != null:
 		_btn_options.tooltip_text = _options_tooltip()
+	if _btn_preview_zoom != null:
+		_frame_preview(_btn_preview_zoom.button_pressed)
 	if _char_title_label != null:
 		_char_title_label.text = GameLang.t("TU SUPERVIVIENTE · SERVIDOR", "YOUR SURVIVOR · SERVER") if _mp_locked else GameLang.t("ELIGE TU SUPERVIVIENTE", "CHOOSE YOUR SURVIVOR")
 	if _status_label != null:
@@ -565,7 +587,8 @@ func _relayout_menu() -> void:
 		_menu_panel.position = Vector2(margin,screen.y-(_menu_panel.get_combined_minimum_size().y*ui_scale)-56*ui_scale)
 	if _char_panel_node != null:
 		_char_panel_node.scale = Vector2.ONE*ui_scale
-		_char_panel_node.position = Vector2(screen.x-margin-440*ui_scale,maxf(screen.y*.32,screen.y-(_char_panel_node.get_combined_minimum_size().y*ui_scale)-24*ui_scale))
+		var panel_size := _char_panel_node.get_combined_minimum_size() * ui_scale
+		_char_panel_node.position = Vector2(screen.x-margin-panel_size.x, maxf(0.0, screen.y-panel_size.y-24*ui_scale))
 	if _options_panel != null:
 		var oh := _options_panel.get_combined_minimum_size().y
 		_options_panel.position = Vector2(
@@ -1470,6 +1493,13 @@ func _find_animation_player(root: Node) -> AnimationPlayer:
 			return result
 	return null
 
+func _frame_preview(close_up: bool) -> void:
+	# Both rigs are fitted to the same height by _fit_char_preview.
+	var focus := Vector3(0, .62, 0) if close_up else Vector3.ZERO
+	var distance := 1.10 if close_up else 3.0
+	_char_preview_cam.look_at_from_position(focus + Vector3.BACK * distance, focus)
+	_btn_preview_zoom.text = GameLang.t("Cuerpo entero", "Full body") if close_up else GameLang.t("Ver rostro", "View face")
+
 func _fit_char_preview(model: Node3D, is_saved: bool = false) -> void:
 	await get_tree().process_frame
 	if not is_instance_valid(model):
@@ -1511,9 +1541,6 @@ func _fit_char_preview(model: Node3D, is_saved: bool = false) -> void:
 				model.scale = Vector3.ONE * s
 				var mid_y := (smin_y + smax_y) * 0.5
 				model.position.y = -mid_y * s
-		if _char_preview_cam != null:
-			_char_preview_cam.position = Vector3(0.0, 0.0, 3.0)
-			_char_preview_cam.look_at_from_position(_char_preview_cam.position, Vector3.ZERO)
 		return
 	var meshes: Array = []
 	_collect_meshes(model, meshes)
@@ -1552,9 +1579,6 @@ func _fit_char_preview(model: Node3D, is_saved: bool = false) -> void:
 			if min_y < 999999.0:
 				var mid_y := (min_y + max_y) * 0.5
 				model.position.y = -mid_y
-	if _char_preview_cam != null:
-		_char_preview_cam.position = Vector3(0.0, 0.0, 3.0)
-		_char_preview_cam.look_at_from_position(_char_preview_cam.position, Vector3.ZERO)
 
 func _collect_meshes(root: Node, result: Array) -> void:
 	if root is MeshInstance3D:
@@ -1577,7 +1601,6 @@ func _apply_preview_colors(model: Node3D, cfg: Dictionary, meter_units := false)
 	var top_val: Variant = cfg.get("top", Color(0.5, 0.5, 0.5))
 	var bottom_val: Variant = cfg.get("bottom", Color(0.3, 0.3, 0.3))
 	var shoes_color: Color = cfg.get("shoes", Color(0.15, 0.15, 0.15))
-	var hair_color: Color = cfg.get("hair", Color(0.2, 0.15, 0.1))
 	var skin_color: Color = cfg.get("skin", Color(0.8, 0.7, 0.6))
 	var camo_tex := _make_camo_texture()
 	var meshes: Array = []
@@ -1604,19 +1627,15 @@ func _apply_preview_colors(model: Node3D, cfg: Dictionary, meter_units := false)
 			else:
 				mesh_inst.material_override = MaterialFactory.make_clothing_material(cloth_kind, Color(0.2, 0.25, 0.12), -999.0, us)
 			continue
-		var mat := StandardMaterial3D.new()
-		mat.roughness = 0.8
-		if name_lower.find("hair") >= 0:
-			mat.albedo_color = hair_color
-		elif name_lower.find("desnudo") >= 0 or name_lower.find("body") >= 0 or name_lower.find("skin") >= 0 or name_lower.find("head") >= 0:
+		# Remy's face and skin share the Body atlas. Eyes, lashes and hair
+		# keep their authored inputs for CharacterGrooming; saved characters
+		# get their skin tint when the equipment pass chooses the body parts.
+		if name_lower == "body":
+			var original := mesh_inst.get_active_material(0) as StandardMaterial3D
+			var mat := original.duplicate() as StandardMaterial3D if original else StandardMaterial3D.new()
 			mat.albedo_color = skin_color
-		elif name_lower.find("eyes") >= 0:
-			mat.albedo_color = Color(0.2, 0.15, 0.1)
-		elif name_lower.find("eyelashes") >= 0:
-			mat.albedo_color = Color(0.1, 0.05, 0.03)
-		else:
-			mat.albedo_color = skin_color
-		mesh_inst.material_override = mat
+			MaterialFactory.skin_detail(mat)
+			mesh_inst.material_override = mat
 
 func _apply_preview_grooming(model: Node3D, cfg: Dictionary) -> void:
 	var hair_color: Color = cfg.get("hair", Color(0.2, 0.15, 0.1))

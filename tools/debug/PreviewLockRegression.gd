@@ -31,6 +31,13 @@ func _ok(cond: bool, msg: String) -> void:
 		_failures += 1
 		push_error("FAIL: %s" % msg)
 
+func _check_preview_atlas(model: Node3D, part: String) -> void:
+	var mesh := model.find_child(part, true, false) as MeshInstance3D
+	var source := mesh.mesh.surface_get_material(0) as StandardMaterial3D if mesh else null
+	var shown := mesh.get_active_material(0) as StandardMaterial3D if mesh else null
+	_ok(source != null and source.albedo_texture != null and shown != null
+		and shown.albedo_texture == source.albedo_texture, "%s keeps its authored atlas in the picker" % part)
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -116,6 +123,14 @@ func _run() -> void:
 	root.add_child(inicio)
 	_ok(inicio._btn_prev != null and inicio._btn_next != null, "nav buttons exist")
 	_ok(not inicio._mp_locked, "picker starts unlocked")
+	var base_preview := inicio._char_preview_anchor.get_child(-1) as Node3D
+	_check_preview_atlas(base_preview, "Body")
+	_check_preview_atlas(base_preview, "Eyes")
+	var full_view: Transform3D = inicio._char_preview_cam.transform
+	inicio._btn_preview_zoom.button_pressed = true
+	var face_view: Transform3D = inicio._char_preview_cam.transform
+	_ok(face_view.origin.z < full_view.origin.z and face_view.origin.y > full_view.origin.y,
+		"Face view frames closer and higher without changing the model")
 	var free_title := str(inicio._char_title_label.text)
 	var free_count: int = inicio.CHAR_CONFIGS.size()
 	inicio._char_index = 1
@@ -143,6 +158,10 @@ func _run() -> void:
 	_ok(str(inicio.CHAR_CONFIGS[locked_idx].get("name", "")) == "Sami", "locked card uses server name")
 	_ok(inicio.CHAR_CONFIGS[locked_idx].get("server_pd") != null, "locked card embeds live equipment payload")
 	_ok(inicio._btn_prev.disabled and inicio._btn_next.disabled, "nav buttons disabled while locked")
+	_ok(inicio._btn_preview_zoom.is_visible_in_tree() and inicio._char_preview_cam.transform.is_equal_approx(face_view),
+		"Reclaimed character keeps the selected view and can still be inspected")
+	inicio._btn_preview_zoom.button_pressed = false
+	_ok(inicio._char_preview_cam.transform.is_equal_approx(full_view), "Full body restores the outfit framing")
 	_ok(str(inicio._char_title_label.text).find("SERVIDOR") >= 0, "title shows server-character state")
 	# Nav guard: arrows must not move the card while locked.
 	inicio._on_char_next()
@@ -175,6 +194,7 @@ func _run() -> void:
 	starter["equipped_clothing"] = "Camiseta,Pantalones,Zapatillas"
 	inicio._on_server_character_locked(starter)
 	var dressed := inicio._char_preview_anchor.get_child(-1) as Node3D
+	_check_preview_atlas(dressed, "Eyes")
 	for part in ["HeadMesh", "Desnudo_arms", "Desnudo_hands", "Body_legs"]:
 		var skin_mesh := dressed.find_child(part, true, false) as MeshInstance3D
 		var mat := skin_mesh.get_active_material(0) as StandardMaterial3D if skin_mesh != null else null
@@ -191,8 +211,17 @@ func _run() -> void:
 	var pants_model := inicio._char_preview_anchor.get_child(-1) as Node3D
 	var military := pants_model.find_child("soldier_legs", true, false) as MeshInstance3D
 	var pants_mat := military.get_active_material(0) as StandardMaterial3D
-	_ok(military.visible and pants_mat.albedo_color.is_equal_approx(Color(0.12, 0.14, 0.10)),
-		"Military pants use the restored garment tint rather than olive or a spare")
+	_ok(military.visible and pants_mat.albedo_color.is_equal_approx(MaterialFactory.KHAKI),
+		"Recovered military pants keep the same uniform khaki as in the world")
+	# The first worn pair still wins over a spare's different fabric.
+	var everyday := starter.duplicate(true)
+	everyday["bottom_camo"] = false
+	everyday["inventory"] = [{"name":"Pantalones"}, {"name":"Pantalones", "clothing_camo":true}]
+	inicio._on_server_character_locked(everyday)
+	var bottoms := inicio._char_preview_anchor.get_child(-1).find_child("Bottoms", true, false) as MeshInstance3D
+	var bottoms_mat := bottoms.get_active_material(0) as StandardMaterial3D
+	_ok(bottoms.visible and bottoms_mat.albedo_texture == load("res://assets/textures/clothing/garment_bottom_albedo.png"),
+		"A spare pair of camo pants cannot change the fabric of the worn pair")
 	pants_payload["equipped_clothing"] = "Pantalones cargo con rodilleras"
 	inicio._on_server_character_locked(pants_payload)
 	pants_model = inicio._char_preview_anchor.get_child(-1)
