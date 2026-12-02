@@ -388,6 +388,7 @@ func _take_damage_impl(amount: float, from_knife: bool, attacker: Node = null) -
 				_play_animation_by_name("gallop" if animal_type == "deer" else "run")
 				_alert_nearby_herd(_flee_origin, 42.0)
 			elif animal_type == "wolf" and tamed_to.is_empty() and threat_is_player:
+				_interrupt_wild_wolf_meal()
 				_alert_nearby_pack(threat_node)
 		_current_path.clear()
 		_path_index = 0
@@ -821,6 +822,8 @@ func _process_body(delta: float) -> void:
 						_consume_meat_pickup(_wolf_eating_target)
 				_wolf_eating_target = null
 			return
+	if animal_type == "wolf" and _state == "flee" and _prey_flee_timer > 0.0 and _prey_flee_timer <= delta:
+		_state = "retreat"
 	_prey_flee_timer = max(0.0, _prey_flee_timer - delta)
 	_flee_stamina = _flee_stamina + delta if _prey_flee_timer > 0.0 else 0.0
 	_seek_corpse_timer = max(0.0, _seek_corpse_timer - delta)
@@ -913,6 +916,17 @@ func _process_body(delta: float) -> void:
 			_path_failed_empty = _current_path.is_empty()
 			_path_index = 0
 			_path_recalc_timer = 0.45 if (_prey_flee_timer > 0.0 or _state in ["flee", "wary", "seek_corpse", "chase_prey", "chase_player", "fight_wolf"]) else 1.2
+			# A partial route can end at the near bank. Do not lead a pack back
+			# to that same endpoint indefinitely while on a patrol circuit.
+			if animal_type == "wolf" and tamed_to.is_empty() and _state == "patrol" and _prey_flee_timer <= 0.0 \
+					and patrol_points.size() > 1 and (pack == null or pack.guide() == self):
+				var end: Vector3 = global_position if _current_path.is_empty() else _current_path.back()
+				if _flat_dist2(end, target) > 4.0:
+					target_index = (target_index + 1) % patrol_points.size()
+					_current_path.clear()
+					_path_failed_empty = true
+					_wander_offset = Vector3.ZERO
+					return
 	if use_direct_chase:
 		move_target = direct_goal
 	elif (_prey_flee_timer > 0.0 or _state == "flee") and (animal_type == "deer" or animal_type == "fox") and _direct_route_allowed(target):
@@ -1006,6 +1020,8 @@ func _flee_from_gunshot_react(pos: Vector3, dist: float) -> void:
 		_play_wolf_sound("growl")
 		return
 	var is_prey := animal_type == "deer" or animal_type == "fox"
+	if animal_type == "wolf" and tamed_to.is_empty():
+		_interrupt_wild_wolf_meal()
 	_prey_flee_timer = 11.0 if is_prey else 8.0
 	_flee_stamina = 0.0
 	_flee_origin = pos
@@ -1023,12 +1039,17 @@ func _flee_from_gunshot_react(pos: Vector3, dist: float) -> void:
 		_play_animation_by_name("gallop" if animal_type == "deer" else "run")
 		_alert_nearby_herd(pos, 34.0)
 
+func _interrupt_wild_wolf_meal() -> void:
+	_wolf_eating_timer = 0.0
+	_wolf_eating_target = null
+	_claimed_meat = null
+
 func _retreat_from_player() -> Dictionary:
 	var away := global_position - _player.global_position
 	away.y = 0.0
 	if away.length_squared() < 0.0001:
 		away = Vector3.RIGHT
-	_retreat_target = _clamp_flee_goal(global_position, away, 30.0)
+	_retreat_target = _wolf_escape_goal(_player.global_position, away) if animal_type == "wolf" else _clamp_flee_goal(global_position, away, 30.0)
 	_state = "retreat"
 	_chase_target = null
 	_chase_cooldown = 10.0
@@ -1084,14 +1105,25 @@ func _wolf_ai(delta: float) -> Dictionary:
 			var np := _find_nearest_proxy()
 			if np != null:
 				threat_pos = np.global_position
-		if threat_pos.is_finite() and global_position.distance_to(threat_pos) < 130.0:
+		if threat_pos.is_finite() and (animal_type == "wolf" or global_position.distance_to(threat_pos) < 130.0):
 			var away := global_position - threat_pos
 			away.y = 0.0
 			if away.length() < 0.01:
 				away = Vector3.RIGHT
-			target = _clamp_flee_goal(global_position, away, 35.0)
+			if animal_type == "wolf":
+				_flee_commit_t = maxf(0.0, _flee_commit_t - delta)
+				if _state != "flee" or not _flee_commit_threat.is_finite() or _flee_commit_threat.distance_squared_to(threat_pos) > 64.0 \
+						or (_flee_commit_t <= 0.0 and _flat_distance_to(_retreat_target) < 2.0):
+					_retreat_target = _wolf_escape_goal(threat_pos, away)
+					_flee_commit_threat = threat_pos
+					_flee_commit_t = 2.0
+					_path_recalc_timer = 0.0
+				target = _retreat_target
+				_state = "flee"
+			else:
+				target = _clamp_flee_goal(global_position, away, 35.0)
+				_state = "patrol"
 			speed = move_speed * 2.8
-			_state = "patrol"
 			_chase_target = null
 			_chase_cooldown = 10.0
 			_play_animation_by_name("run")
@@ -1130,7 +1162,7 @@ func _wolf_ai(delta: float) -> Dictionary:
 			return {"target": global_position, "speed": 0.0}
 	if _state == "retreat":
 		if _chase_cooldown > 0.0:
-			if global_position.distance_to(_retreat_target) < 1.6:
+			if _flat_distance_to(_retreat_target) < 1.6:
 				_route_waiting = true
 				_play_animation_by_name("idle")
 				return {"target": global_position, "speed": 0.0}
@@ -1866,6 +1898,18 @@ func _get_flank_sign() -> float:
 	if _flank_sign == 0.0:
 		_flank_sign = 1.0 if (get_instance_id() % 2 == 0) else -1.0
 	return _flank_sign
+
+func _wolf_escape_goal(threat: Vector3, away: Vector3) -> Vector3:
+	# Dry ground on the far bank is not an exit; validate the whole escape leg.
+	var start := global_position
+	var sign_side := _get_flank_sign()
+	for distance: float in [30.0, 12.0, 5.0]:
+		for degrees: float in [0.0, 45.0, -45.0, 75.0, -75.0, 90.0, -90.0, 115.0, -115.0]:
+			var dir := away.rotated(Vector3.UP, deg_to_rad(degrees * sign_side))
+			var goal := _clamp_flee_goal(start, dir, distance)
+			if goal.distance_squared_to(threat) > start.distance_squared_to(threat) and _direct_route_allowed(goal):
+				return goal
+	return start
 
 # Un objetivo de huida fuera del mapa se recorta a +/-GameConst.WORLD_LIMIT y el animal se queda
 # clavado contra el límite. Si el destino sale del área jugable, se gira la

@@ -4,6 +4,7 @@ class_name ItemThumbnail3D
 var _viewport: SubViewport
 var _cam: Camera3D
 var _model_root: Node3D
+var detailed_still := false
 
 func _ready() -> void:
 	stretch = true
@@ -14,7 +15,21 @@ func _ready() -> void:
 	_viewport.transparent_bg = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.own_world_3d = true
-	add_child(_viewport)
+	if detailed_still:
+		# A direct child of a stretching SubViewportContainer is restricted to
+		# the logical card size. Keep the higher-resolution texture until draw.
+		var image := TextureRect.new()
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(image)
+		image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		image.add_child(_viewport)
+		image.texture = _viewport.get_texture()
+		resized.connect(_resize_still)
+		_resize_still()
+	else:
+		add_child(_viewport)
 
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-50, 35, 0)
@@ -27,12 +42,23 @@ func _ready() -> void:
 	_viewport.add_child(light2)
 
 	_cam = Camera3D.new()
+	if detailed_still:
+		var studio := Environment.new()
+		studio.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		studio.ambient_light_color = Color(0.92, 0.94, 1.0)
+		studio.ambient_light_energy = 0.38
+		_cam.environment = studio
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_cam.size = 1.0
 	_viewport.add_child(_cam)
 
 	_model_root = Node3D.new()
 	_viewport.add_child(_model_root)
+
+func _resize_still() -> void:
+	var target := size * minf(2.0, 1024.0 / maxf(1.0, maxf(size.x, size.y)))
+	_viewport.size = Vector2i(target.ceil()).max(Vector2i(2, 2))
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func set_model(paths: Array, scale_value: float = 1.0, extra_rotation_deg: Vector3 = Vector3.ZERO, frame_zoom: float = 1.0, only_mesh_name: String = "", tint: Color = Color(0, 0, 0, 0), camo: Color = Color(0, 0, 0, 0), pelt_species: String = "", proc_kind: String = "") -> void:
 	if _model_root == null:

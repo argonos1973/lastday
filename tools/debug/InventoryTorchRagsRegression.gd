@@ -106,7 +106,8 @@ func _init() -> void:
 	var looted_camo = ItemScript.create("Pantalones camuflaje", "clothing", 0.4, 1, 0.0)
 	looted_camo.set_meta("clothing_color", Color(0.8, 0.7, 0.3))
 	var lc := hud._clothing_thumbnail_colors(looted_camo)
-	check(lc["tint"] == Color(0.8, 0.7, 0.3) and lc["camo"].a == 0.0, "loot color overrides camo like the worn path")
+	var worn_camo: StandardMaterial3D = PlayerController.soldier_pants_material(looted_camo.item_name, looted_camo.get_meta("clothing_color"), "")
+	check(lc["tint"].a == 0.0 and lc["camo"].a > 0.0 and MaterialFactory.make_camo_texture(lc["camo"]) == worn_camo.albedo_texture, "Loot tint does not replace the worn camouflage print")
 
 	var jacket = ItemScript.create("Chaqueta de campaña verde", "clothing", 0.6, 1, 0.0)
 	jacket.set_meta("clothing_color", Color(1, 0, 0))
@@ -115,11 +116,13 @@ func _init() -> void:
 
 	var blue_pants = ItemScript.create("Pantalones militares azules", "clothing", 0.4, 1, 0.0)
 	var bp := hud._clothing_thumbnail_colors(blue_pants)
-	check(bp["tint"] == Color(0.02, 0.04, 0.08), "military variant tint matches worn config")
+	var worn_variant: StandardMaterial3D = PlayerController.soldier_pants_material(blue_pants.item_name, Color.TRANSPARENT, "")
+	check(bp["tint"] == worn_variant.albedo_color, "Military variant thumbnail matches the actual worn material")
 
 	var plain_soldier = ItemScript.create("Pantalones militares", "clothing", 0.4, 1, 0.0)
 	var ps := hud._clothing_thumbnail_colors(plain_soldier)
-	check(ps["tint"] == Color(0.15, 0.18, 0.12), "plain soldier pants use the worn default green")
+	var worn_plain: StandardMaterial3D = PlayerController.soldier_pants_material(plain_soldier.item_name, Color.TRANSPARENT, "")
+	check(ps["tint"] == worn_plain.albedo_color, "Plain soldier pants match the worn uniform")
 
 	# --- Thumbnail tint applied to the model ----------------------------------
 	var thumb := ItemThumbnailScript.new()

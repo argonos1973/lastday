@@ -72,6 +72,38 @@ func run() -> void:
 	world.nav.build([], [{"center": Vector3.ZERO, "size": Vector2(1200, 12), "yaw": 0.0}])
 	path = world.nav.find_path(Vector3(0, 0, -20), Vector3(0, 0, 20))
 	check(not path.is_empty() and path.back().z < 0.0, "Disconnected target must stop on reachable shore")
+	var runner := Wolf.new()
+	world.add_child(runner)
+	runner.set_process(false)
+	runner.animal_type = "wolf"
+	runner.move_speed = 2.0
+	runner._wolf_hunger = 95.0
+	runner.position = Vector3(0, 0, -11)
+	runner.patrol_points = [Vector3(0, 0, 30), Vector3(30, 0, -25)]
+	runner._wander_timer = 60.0
+	runner._process(1.0 / 30.0)
+	check(runner.target_index == 1, "Patrol skips a waypoint on a disconnected bank instead of camping at the partial endpoint")
+	var threat := Vector3(0, 0, -25)
+	runner.flee_from_gunshot(threat, 50.0)
+	var crossed := false
+	for frame in range(180):
+		runner._process(1.0 / 30.0)
+		crossed = crossed or runner.position.z > 0.0 or not world.is_wildlife_allowed_at(runner.position)
+	var escaped := runner.position.distance_to(threat)
+	check(escaped > 24.0, "A shot towards the river sends the wolf along its own bank")
+	for frame in range(150):
+		runner._process(1.0 / 30.0)
+		crossed = crossed or runner.position.z > 0.0 or not world.is_wildlife_allowed_at(runner.position)
+	check(runner.position.distance_to(threat) >= escaped - 1.0, "Wolf does not immediately return to the blocked patrol target after panic")
+	check(not crossed, "Escape stays on the reachable side for the entire run")
+	runner.position = Vector3(0, 0, -11)
+	player.position = Vector3(0, 0, -155)
+	runner._wolf_eating_timer = 7.0
+	runner.take_damage(5.0, false, player)
+	for frame in range(120):
+		runner._process(1.0 / 30.0)
+	check(runner._state == "flee" and absf(runner.position.x) > 10.0 and runner.position.z < 0.0, "A distant confirmed hit interrupts feeding and triggers same-bank flight")
+	runner.free()
 	player.position = Vector3(0, 0, 20)
 	wolf.position = Vector3(0, 0, -20)
 	wolf._current_path.clear()

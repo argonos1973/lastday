@@ -397,6 +397,7 @@ func make_card(title: String, payload: Dictionary, destination: String):
 
 func add_item_thumbnail(parent: Control, item) -> void:
 	var thumbnail = preload("res://scripts/ItemThumbnail3D.gd").new()
+	thumbnail.detailed_still = true
 	thumbnail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	thumbnail.ready.connect(func():
 		var paths: Array = []
@@ -413,7 +414,6 @@ func add_item_thumbnail(parent: Control, item) -> void:
 			colors.tint = Color(0.05, 0.05, 0.05)
 		thumbnail.set_model(paths, scale_value, Vector3.ZERO, 1.0, only_mesh, colors.tint, colors.camo, str(colors.get("pelt", "")), "rag" if item.item_name == "Trapos" else str(item.item_name))
 		thumbnail._viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-		thumbnail.resized.connect(func(): thumbnail._viewport.render_target_update_mode = SubViewport.UPDATE_ONCE)
 	, CONNECT_ONE_SHOT)
 	parent.add_child(thumbnail)
 
@@ -431,6 +431,7 @@ func update_portrait() -> void:
 		portrait.queue_free()
 	portrait_signature = current
 	portrait = preload("res://scripts/ItemThumbnail3D.gd").new()
+	portrait.detailed_still = true
 	portrait.custom_minimum_size = Vector2(0, 290)
 	equipment.add_child(portrait)
 	portrait.mouse_filter = Control.MOUSE_FILTER_STOP

@@ -237,7 +237,6 @@ func run() -> void:
 	screen.search.text = ""
 	screen.request_refresh(true)
 	if "--preview" in OS.get_cmdline_user_args():
-		root.size = Vector2i(1280, 800)
 		await create_timer(2.0).timeout
 		var source_hand: Node3D = player.third_person_hand_item_root
 		var preview_hand: Node3D = screen.portrait._model_root.get_child(0).get_node("HandsSocket")
@@ -249,13 +248,18 @@ func run() -> void:
 			check(copy != null and copy.mesh == mesh.mesh and copy.visible == mesh.visible, "Portrait matches held mesh: " + str(source_hand.get_path_to(mesh)))
 		check(player.third_person_back_item_root.get_child_count() > 0, "Preview fixture wears a real backpack")
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("/tmp/lastday_inventory_preview.png")
+		check(screen.portrait._viewport.size.y >= int(screen.portrait.size.y * 1.5), "Portrait keeps enough source pixels for Full HD")
+		check(screen.portrait._viewport.render_target_update_mode in [SubViewport.UPDATE_ONCE, SubViewport.UPDATE_DISABLED], "Static portrait requests a single render, not continuous updates")
+		var out_dir := OS.get_environment("TMPDIR")
+		if out_dir.is_empty():
+			out_dir = ProjectSettings.globalize_path("res://build/tmp")
+		print("Inventory preview: window=", root.size, " portrait=", screen.portrait.size, " framebuffer=", screen.portrait._viewport.size, " display_scale=", screen.portrait.get_screen_transform().get_scale())
+		root.get_texture().get_image().save_png(out_dir.path_join("lastday_inventory_preview.png"))
 		screen.portrait_yaw = 2.5
 		screen._position_portrait_camera()
 		await process_frame
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("/tmp/lastday_inventory_back_preview.png")
-		print("Preview: /tmp/lastday_inventory_preview.png; /tmp/lastday_inventory_back_preview.png")
+		root.get_texture().get_image().save_png(out_dir.path_join("lastday_inventory_back_preview.png"))
 	print("Inventory regression: %d failures" % failures)
 	world.queue_free()
 	await process_frame
