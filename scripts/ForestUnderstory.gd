@@ -28,6 +28,7 @@ static func mesh_for(broad: bool) -> ArrayMesh:
 					var tip: Vector3 = center + side*width*sign_value + direction*.075 + Vector3.DOWN*.025
 					leaf(st,center,tip,direction,.026*(1.0-.65*t),Color(.20,.32,.105).lerp(Color(.34,.40,.17),t*.5))
 	st.generate_normals()
+	st.index()
 	return st.commit()
 
 static func bramble_mesh() -> ArrayMesh:
@@ -48,6 +49,7 @@ static func bramble_mesh() -> ArrayMesh:
 					var tip: Vector3 = center + side*sign_value*.18 + direction*.10 + Vector3.UP*.04
 					leaf(st,center,tip,direction,.065,Color(.18,.29,.10))
 	st.generate_normals()
+	st.index()
 	return st.commit()
 
 static func leaf(st: SurfaceTool, base: Vector3, tip: Vector3, side: Vector3, width: float, color: Color) -> void:
@@ -56,7 +58,7 @@ static func leaf(st: SurfaceTool, base: Vector3, tip: Vector3, side: Vector3, wi
 	for segment in range(steps):
 		var t0 := float(segment)/float(steps)
 		var t1 := float(segment+1)/float(steps)
-		var widths := Vector2(pow(sin(t0*PI),.75),pow(sin(t1*PI),.75))*width
+		var widths := Vector2(pow(sin(t0*PI),.75),0.0 if segment == steps-1 else pow(sin(t1*PI),.75))*width
 		var c0 := base.lerp(tip,t0)
 		var c1 := base.lerp(tip,t1)
 		if width > .02:
@@ -66,7 +68,16 @@ static func leaf(st: SurfaceTool, base: Vector3, tip: Vector3, side: Vector3, wi
 		var asymmetry := 1.0 + .10*sin(base.x*17.0+base.y*23.0+base.z*11.0)
 		var points := [c0-side*widths.x*asymmetry,c0+Vector3.UP*widths.x*.22,c0+side*widths.x/asymmetry,
 			c1-side*widths.y*asymmetry,c1+Vector3.UP*widths.y*.22,c1+side*widths.y/asymmetry]
-		for tri in [[0,1,3],[1,4,3],[1,2,4],[2,5,4]]:
+		# The outer and midrib vertices coincide at each tip. Only emit
+		# the two triangles that have area there; keep all four in between.
+		var triangles: Array
+		if segment == 0:
+			triangles = [[1,4,3],[2,5,4]]
+		elif segment == steps-1:
+			triangles = [[0,1,3],[1,2,4]]
+		else:
+			triangles = [[0,1,3],[1,4,3],[1,2,4],[2,5,4]]
+		for tri in triangles:
 			for index in tri:
 				st.set_color(color * (1.06 if index%3 == 1 else 1.0))
 				st.set_uv(Vector2(float(index%3)*.5,t0 if index<3 else t1))

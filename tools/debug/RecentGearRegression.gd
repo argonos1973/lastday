@@ -34,6 +34,11 @@ var errors := 0
 func check(ok: bool, label: String):
 	print("PASS " if ok else "FAIL ", label)
 	if not ok: errors += 1
+func has_plaid_fabric(garment: MeshInstance3D) -> bool:
+	if garment == null or garment.mesh == null or garment.mesh.get_surface_count() == 0:
+		return false
+	var cloth := garment.get_active_material(0) as StandardMaterial3D
+	return cloth != null and cloth.albedo_texture != null and "Plaid_fabric_baked" in cloth.albedo_texture.resource_path
 func _initialize(): call_deferred("run")
 func run():
 	var world := World.new()
@@ -58,6 +63,10 @@ func run():
 		var garment: MeshInstance3D = actor._survival_cloth_nodes.get("field_jacket_plaid" if i==0 else "field_jacket_plate_carrier")
 		check(garment != null and garment.is_visible_in_tree(), "new garment visible on character %d" % i)
 		check(garment != null and garment.skin != null and garment.get_node(garment.skeleton)==skel, "garment bound to live skeleton %d" % i)
+		if i == 0:
+			check(has_plaid_fabric(garment), "Equipped plaid jacket keeps its baked fabric")
+			actor.puppet_apply_visuals("Chaqueta de cuadros", "", "", [Color.OLIVE])
+			check(has_plaid_fabric(garment), "Remote clothing tint cannot replace the plaid")
 		if garment != null:
 			for b in garment.skin.get_bind_count():
 				check(skel.find_bone(garment.skin.get_bind_name(b)) >= 0, "valid garment bone %d/%d" % [i,b])
@@ -88,6 +97,11 @@ func run():
 			for mi in visual.find_children("*","MeshInstance3D",true,false):
 				if mi.is_visible_in_tree() and mi.mesh!=null: visible_count+=1
 			check(visible_count>0,e[0]+" has visible loot mesh")
+			if e[0] == "Chaqueta de cuadros":
+				var plaid := false
+				for mi: MeshInstance3D in visual.find_children("*","MeshInstance3D",true,false):
+					plaid = plaid or (mi.is_visible_in_tree() and has_plaid_fabric(mi))
+				check(plaid, "Dropped plaid jacket keeps its baked fabric")
 	if "--preview" in OS.get_cmdline_user_args():
 		var env := WorldEnvironment.new()
 		env.environment=Environment.new();env.environment.background_mode=Environment.BG_COLOR;env.environment.background_color=Color(.13,.16,.19);env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.environment.ambient_light_color=Color.WHITE;env.environment.ambient_light_energy=.65
