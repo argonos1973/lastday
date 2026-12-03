@@ -1,5 +1,8 @@
 extends Control
 
+const GameLang = preload("res://scripts/GameLang.gd")
+const Pump = preload("res://scripts/Shotgun.gd")
+
 # Telescopic scope overlay. Masks the screen corners with black leaving a
 # clear circular view in the center, and draws a reticle (crosshair + dot).
 # Also shows wind direction/strength and breath hold status.
@@ -14,15 +17,19 @@ var _hud_update_accum := 0.0
 var _scope_fov := 15.0
 var _magnification := 4.0
 var _iron_sights := false
+var _sight_item := ""
 var _ads_viewport_container: SubViewportContainer = null
 var _ads_viewport: SubViewport = null
 var _ads_gun_rig: Node3D = null
 var _ads_flash_light: OmniLight3D = null
+var _ads_pump: Node3D = null
 var _ads_recoil := 0.0
 
 func muzzle_flash() -> void:
 	_flash = 1.0
 	_ads_recoil = 1.0
+	if is_instance_valid(_ads_pump):
+		Pump.animate_pump(_ads_pump)
 	if _ads_flash_light != null and is_instance_valid(_ads_flash_light):
 		_ads_flash_light.light_energy = 5.5
 	queue_redraw()
@@ -33,17 +40,34 @@ func _sync_from_player() -> void:
 		return
 	var player = scene.get_node_or_null("Player")
 	if player != null and is_instance_valid(player) and player.has_method("get_rifle_info"):
-		var ri: Dictionary = player.get_rifle_info()
-		_scope_fov = float(ri.get("scope_fov", 15.0))
-		_magnification = float(ri.get("magnification", 4.0))
-		_iron_sights = bool(ri.get("iron_sights", false))
+		_apply_profile(player.get_rifle_info())
+
+func _apply_profile(ri: Dictionary) -> void:
+	_scope_fov = float(ri.get("scope_fov", 15.0))
+	_magnification = float(ri.get("magnification", 4.0))
+	_iron_sights = bool(ri.get("iron_sights", false))
+	var item := str(ri.get("name", "")) if _iron_sights else ""
+	if item == _sight_item:
+		return
+	_sight_item = item
+	if is_instance_valid(_ads_viewport_container):
+		_ads_viewport_container.hide()
+		_ads_viewport_container.queue_free()
+		_ads_viewport_container = null
+		_ads_viewport = null
+		_ads_gun_rig = null
+		_ads_flash_light = null
+		_ads_pump = null
+		_flash = 0.0
+		_ads_recoil = 0.0
+	_ensure_ads_viewport()
+	queue_redraw()
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_viewport().size_changed.connect(_on_vp_size_changed)
 	_sync_from_player()
-	_ensure_ads_viewport()
 	# Wind indicator label
 	_wind_label = Label.new()
 	_wind_label.name = "WindIndicator"
@@ -70,7 +94,6 @@ func _ready() -> void:
 	add_child(_breath_label)
 
 func _process(_delta: float) -> void:
-	_ensure_ads_viewport()
 	if _flash > 0.0 or _ads_recoil > 0.0:
 		_flash = maxf(0.0, _flash - _delta * 7.0)
 		_ads_recoil = maxf(0.0, _ads_recoil - _delta * 11.0)
@@ -121,18 +144,18 @@ func _process(_delta: float) -> void:
 	var wind_text := "Viento: %.1f m/s %s" % [strength, compass]
 	if player.has_method("get_rifle_info"):
 		var ri: Dictionary = player.get_rifle_info()
-		_scope_fov = float(ri.get("scope_fov", 15.0))
-		_magnification = float(ri.get("magnification",4.0))
-		_iron_sights = bool(ri.get("iron_sights", false))
+		_apply_profile(ri)
 		var zoom_label := "%.0f× · Cero %d m · Rueda: aumentos · Alt+rueda: distancia\n" % [_magnification,int(ri.get("zero_range",100.0))]
-		if _iron_sights:
+		if _sight_item == Pump.NAME:
+			zoom_label = GameLang.t("Escopeta de corredera · Mira abierta\n", "Pump shotgun · Open sight\n")
+		elif _iron_sights:
 			zoom_label = "Punto de mira · Cero 100 m\n"
 		elif bool(ri.get("zoom_fixed", false)):
 			zoom_label = "%.0f× fija · Cero 100 m\n" % _magnification
 		wind_text = zoom_label + wind_text
 		queue_redraw()
 		var mags_left: int = int(ri.get("magazines_left", 0))
-		if str(ri.get("name",""))==preload("res://scripts/Shotgun.gd").NAME:
+		if _sight_item == Pump.NAME:
 			wind_text+="\nCartuchos: %d/%d · Reserva: %d [R]"%[int(ri.magazine),int(ri.mag_size),int(ri.reserve)]
 		else:
 			wind_text += "\nMunición: %d/%d · Cargadores: %d (%d) [R]" % [int(ri.get("magazine", 0)), int(ri.get("mag_size", 5)), mags_left, int(ri.get("reserve", 0))]
@@ -151,16 +174,13 @@ func _process(_delta: float) -> void:
 		_breath_label.add_theme_color_override("font_color", Color(0.85, 0.6, 0.6, 0.9))
 	else:
 		_breath_label.text = "Shift: aguantar"
-	_ensure_ads_viewport()
 
 func _on_vp_size_changed() -> void:
 	_ensure_ads_viewport()
 	queue_redraw()
 
 func _ensure_ads_viewport() -> void:
-	if not _iron_sights:
-		if _ads_viewport_container != null and is_instance_valid(_ads_viewport_container):
-			_ads_viewport_container.visible = false
+	if _sight_item.is_empty():
 		return
 	var vp_sz := get_viewport_rect().size
 	if vp_sz.x < 2.0 or vp_sz.y < 2.0:
@@ -170,7 +190,7 @@ func _ensure_ads_viewport() -> void:
 		_ads_viewport_container.size = vp_sz
 		return
 	_ads_viewport_container = SubViewportContainer.new()
-	_ads_viewport_container.name = "M4AdsViewportContainer"
+	_ads_viewport_container.name = "AdsViewportContainer"
 	_ads_viewport_container.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_ads_viewport_container.size = vp_sz
 	_ads_viewport_container.stretch = true
@@ -182,7 +202,7 @@ func _ensure_ads_viewport() -> void:
 	move_child(_ads_viewport_container, 0)
 
 	_ads_viewport = SubViewport.new()
-	_ads_viewport.name = "M4AdsViewport"
+	_ads_viewport.name = "AdsViewport"
 	_ads_viewport.size = Vector2i(int(vp_sz.x), int(vp_sz.y))
 	_ads_viewport.transparent_bg = true
 	_ads_viewport.own_world_3d = true
@@ -225,9 +245,32 @@ func _ensure_ads_viewport() -> void:
 	root3d.add_child(fill_light)
 
 	_ads_gun_rig = Node3D.new()
-	_ads_gun_rig.name = "M4AdsRig"
 	root3d.add_child(_ads_gun_rig)
+	if _sight_item == Pump.NAME:
+		_build_pump_view(root3d)
+	elif _sight_item == PlayerController.M4_NAME:
+		_build_m4_view(root3d)
 
+func _build_pump_view(root3d: Node3D) -> void:
+	_ads_gun_rig.name = "PumpAdsRig"
+	var prop := (load(Pump.MODEL) as PackedScene).instantiate() as Node3D
+	_ads_gun_rig.add_child(prop)
+	_ads_pump = prop.find_child("pump", true, false)
+	var cam := Camera3D.new()
+	cam.name = "AdsCamera3D"
+	cam.near = 0.02
+	cam.fov = 40.0
+	root3d.add_child(cam)
+	cam.look_at_from_position(Pump.ADS_EYE, Pump.SIGHT_TIP, Vector3.UP)
+	_ads_flash_light = OmniLight3D.new()
+	_ads_flash_light.light_color = Color(1.0, 0.72, 0.32)
+	_ads_flash_light.light_energy = 0.0
+	_ads_flash_light.omni_range = 1.3
+	_ads_gun_rig.add_child(_ads_flash_light)
+	_ads_flash_light.position = prop.find_child("muzzle", true, false).position
+
+func _build_m4_view(root3d: Node3D) -> void:
+	_ads_gun_rig.name = "M4AdsRig"
 	# Scale the internal M4 hierarchy by 10x so vertices live in normal meter
 	# units (~1.8 m long) instead of 0.01x centimeters (avoids near-clip plane culling).
 	var gun_scale_root := Node3D.new()
@@ -294,8 +337,7 @@ func _ensure_ads_viewport() -> void:
 	cam.look_at_from_position(cam_pos, target_pos, Vector3.UP)
 
 func _draw_iron_sights(vp_size: Vector2, center: Vector2) -> void:
-	# Subtle edge vignette to focus the eye when aiming down sights while the
-	# 3D SubViewport renders the real M4 receiver, rail, rear peep & post.
+	# The transparent viewport draws the equipped prop; this layer only adds the vignette.
 	var h := minf(vp_size.x, vp_size.y)
 	var vig_r := vp_size.length() * 0.46
 	for i in range(6):

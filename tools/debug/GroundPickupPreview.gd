@@ -1,5 +1,5 @@
 extends SceneTree
-# Isolated rendered preview/check. -- --rifle or --sniper samples a picked-up
+# Isolated rendered preview/check. -- --rifle, --sniper or --shotgun samples a picked-up
 # gun; --check-only validates without writing PNG frames. --continuous uses
 # 20 Hz state packets, a 60 Hz animator and the real crossfades/ground alignment.
 class Actor extends "res://scripts/PlayerController.gd":
@@ -13,7 +13,7 @@ class World extends "res://scripts/Main.gd":
 func _initialize(): call_deferred("run")
 func run():
 	var args := OS.get_cmdline_user_args()
-	var gun := "--rifle" in args or "--sniper" in args
+	var gun := "--rifle" in args or "--sniper" in args or "--shotgun" in args
 	var capture := not "--check-only" in args
 	var continuous := "--continuous" in args
 	var fps := 60 if continuous else 30
@@ -32,6 +32,8 @@ func run():
 	var clothing := "Camiseta,Pantalones cargo con rodilleras,Botas militares"
 	actor.puppet_apply_visuals(clothing, "", "")
 	var item_name: String = (actor.RIFLE_NAME if "--sniper" in args else actor.M4_NAME) if gun else "Seta amanita"
+	if "--shotgun" in args:
+		item_name = actor.Shotgun.NAME
 	var item_type := "weapon_rifle" if gun else "food"
 	var ap: AnimationPlayer = actor.third_person_animation_player
 	if continuous:
@@ -69,8 +71,11 @@ func run():
 		world._spawn_ground_pickup(item_name, item_type, Vector3(0.03,0.03,-0.76), 3.5, 1, 0.0, "preview_meal")
 	else:
 		world._create_mushroom_pickup("preview_meal", Vector3(0.03,0.03,-0.76))
-	var directory := "res://build/tmp/ground_pickup_preview" + ("_sniper" if "--sniper" in args else "_m4" if gun else "")
+	var directory := "res://build/tmp/ground_pickup_preview" + ("_shotgun" if "--shotgun" in args else "_sniper" if "--sniper" in args else "_m4" if gun else "")
 	if continuous: directory += "_continuous"
+	for arg in args:
+		if arg.begins_with("--out="):
+			directory = arg.trim_prefix("--out=")
 	if capture:
 		DirAccess.make_dir_recursive_absolute(directory)
 	var skeleton: Skeleton3D = actor._find_skeleton(actor.third_person_model)

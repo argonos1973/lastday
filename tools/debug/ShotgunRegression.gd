@@ -5,7 +5,6 @@ const Grip=preload("res://tools/debug/RifleGripRegression.gd")
 const BotTests=preload("res://tools/debug/BotGunAmmoRegression.gd")
 const Projectile=preload("res://scripts/RifleProjectile.gd")
 class Actor extends Storage.Actor:
-	func _create_scope_overlay() -> void: pass
 	func _report_local_rifle_shot(_a: Vector3,_b: Vector3,_c: Vector3) -> void: pass
 class Target extends StaticBody3D:
 	var damage:=0.0
@@ -16,12 +15,18 @@ func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ",label)
 	errors+=int(not ok)
 func _initialize() -> void: call_deferred("run")
+func visible_gun_length(actor) -> float:
+	for node in actor.third_person_model.find_children("*", "Node3D", true, false):
+		if node.has_node("FrontSightBead") and node.is_visible_in_tree():
+			return actor._hierarchy_local_aabb(node).size.z * node.global_basis.get_scale().z
+	return 0.0
 func run() -> void:
 	root.size=Vector2i(960,540)
 	var world:=Storage.World.new()
 	root.add_child(world)
 	current_scene=world
 	var actor:=Actor.new()
+	actor.name = "Player"
 	world.add_child(actor)
 	actor.stats=SurvivalStats.new()
 	actor.inventory=Inventory.new()
@@ -41,7 +46,15 @@ func run() -> void:
 	var skel: Skeleton3D=actor._find_skeleton(actor.third_person_model)
 	var bounds:=actor._hierarchy_local_aabb(actor._rifle_root)
 	var length: float=bounds.size.z*actor._rifle_root.global_basis.get_scale().z
-	check(length>1.0 and length<1.2,"Longitud fisica de la escopeta en metros: "+str(length))
+	check(absf(length-S.LENGTH)<0.005 and length>1.40 and length<1.48,
+		"Longitud proporcionada al personaje de 2.5 m: "+str(length))
+	var dropped: Node3D=load(S.MODEL).instantiate()
+	world.add_child(dropped)
+	var drops=load("res://scripts/Main.gd").new()
+	var ground_length: float=actor._hierarchy_local_aabb(dropped).size.z*drops._get_drop_scale(S.NAME,"weapon_rifle")
+	check(absf(ground_length-length)<0.005,"El modelo del suelo conserva el tamano al equiparlo")
+	dropped.free()
+	drops.free()
 	var clipper: AnimationPlayer=actor.third_person_animation_player
 	var worst:=0.0
 	for role in ["stand_idle","walk_forward","run_forward","crouch_idle","prone_idle","stand_aim_idle"]:
@@ -63,6 +76,17 @@ func run() -> void:
 				var distance:=Grip.hand_contact(actor,skel,side).distance_to(actor._rifle_weapon_offset.global_transform*marker)
 				worst=maxf(worst,distance)
 		check(worst<.035,"Manos en agarres reales: "+role+" max="+str(worst))
+	var visible_hand:=S.hand_mesh(actor)
+	for left in [false,true]:
+		var hand:=skel.find_bone("mixamorig_"+("Left" if left else "Right")+"Hand")
+		check(actor._grip_rig_for(skel,hand,left).get("source_mesh")==visible_hand.mesh,
+			"El agarre mide la malla visible "+String(visible_hand.name))
+	var shoulder := skel.to_global(skel.get_bone_global_pose(actor._ik_right_upper_arm_idx).origin)
+	check(shoulder.distance_to(actor._rifle_stock_ref.global_position) < 0.12,
+		"La culata queda junto al hombro, no anclada al visor de un rifle")
+	check(actor._rifle_model.to_local(actor._strap_barrel_marker.global_position).z > 0.52 and
+		actor._rifle_model.to_local(actor._strap_stock_marker.global_position).z < -0.20,
+		"La correa no intercambia los extremos del modelo")
 	actor.is_crouching=false
 	actor.is_prone=false
 	actor._is_aiming=false
@@ -72,7 +96,37 @@ func run() -> void:
 	actor.camera.make_current()
 	actor._toggle_aim()
 	check(actor._is_aiming and actor.get_rifle_info().iron_sights and actor.camera.fov<actor._camera_fov,"Apuntado con mira abierta y zoom propio")
+	var overlay = actor._scope_overlay
+	var ads_model := overlay.find_child("pump", true, false) as Node3D
+	check(ads_model != null and overlay.find_child("M4AdsRig", true, false) == null and
+		overlay._ads_gun_rig.get_child(0).scene_file_path == S.MODEL,
+		"La vista del jugador dibuja el GLB de la corredera, no las piezas del M4")
+	var bead:=overlay.find_child("FrontSightBead",true,false) as MeshInstance3D
+	var sight_camera: Camera3D=overlay._ads_viewport.get_camera_3d()
+	check(bead!=null and sight_camera!=null and
+		sight_camera.unproject_position(bead.global_position).distance_to(Vector2(overlay._ads_viewport.size)*0.5)<0.5,
+		"El grano delantero real coincide con el centro de apuntado")
+	check(S.hand_mesh(actor)==visible_hand,"Ocultar el cuerpo en ADS no cambia la piel seleccionada")
 	actor._toggle_aim()
+	var pump := actor._rifle_model.find_child("pump", true, false) as Node3D
+	var rest := pump.position
+	var offhand := pump.get_node("grip_offhand") as Node3D
+	var left_in_pump := offhand.to_local(actor._rifle_weapon_offset.to_global(actor._rg_left_knuckle))
+	S.cycle(actor)
+	var cycle: Tween = pump.get_meta("pump_tween")
+	cycle.pause()
+	cycle.custom_step(0.35)
+	check(pump.position.distance_to(rest) > 0.08 and offhand.to_local(actor._rifle_weapon_offset.to_global(actor._rg_left_knuckle)).distance_to(left_in_pump) < 0.001,
+		"La mano izquierda viaja con la pieza animada")
+	check(actor.store_held_on_back(),"Se puede colgar durante la animacion")
+	check(absf(visible_gun_length(actor)-length)<0.005,"La escopeta conserva su longitud en la espalda")
+	var body_hand:=actor._find_mesh_in_third_person("Body_hands")
+	check(body_hand.mesh==body_hand.get_meta("pump_original_hand")[0],
+		"Guardar el arma restaura la malla original del personaje")
+	check(actor.use_back_item(0),"Se puede volver a equipar durante la animacion")
+	pump = actor._rifle_model.find_child("pump", true, false)
+	check(pump.position.distance_to(rest) < 0.001 and actor._rifle_left_hand_grip.position.distance_to(S.LEFT_GRIP) < 0.001,
+		"Volver a equipar restaura el modelo y la mano juntos")
 	actor.inventory.add_item(Item.create(S.SHELLS,"ammo_shell",.07,4))
 	actor._rifle_reserve_ammo=13
 	actor._m4_reserve_ammo=21
@@ -125,6 +179,11 @@ func run() -> void:
 	await create_timer(.1).timeout
 	check(actor._shotgun_magazine==4 and actor.inventory.has_item_name(S.SHELLS,2),
 		"Cancelar recarga conserva el cartucho insertado y los dos pendientes")
+	actor.equip_clothing("Guantes militares")
+	var gloves:=S.hand_mesh(actor)
+	check(gloves.name=="cloth_hands" and actor._grip_rig_for(skel,actor._ik_rh_idx,false).get("source_mesh")==gloves.mesh,
+		"Cambiar guantes invalida los pivotes de la piel anterior")
+	actor.unequip_clothing("Guantes militares")
 	actor.is_puppet=true
 	actor._has_rifle=true
 	actor.puppet_apply_visuals("",S.NAME,"")
@@ -150,6 +209,10 @@ func run() -> void:
 		"El bot consume solo un cartucho por disparo")
 	manager.free()
 	bot_world.free()
+	if is_instance_valid(actor._shoot_audio_player):
+		actor._shoot_audio_player.stop()
+		actor._shoot_audio_player.stream = null
+		await create_timer(0.1).timeout
 	actor.stats.free()
 	world.free()
 	print("ShotgunRegression errors=",errors)

@@ -37,7 +37,7 @@ static func shore_x(z: float) -> float:
 
 static func item_model(item_name: String) -> String:
 	match item_name:
-		SAMPLE, "Muestra de escopeta": return DIR + "exhibit.glb"
+		SAMPLE, "Muestra de escopeta": return preload("res://scripts/Shotgun.gd").MODEL
 		SHELLS: return DIR + "shell_box.glb"
 	return ""
 

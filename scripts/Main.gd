@@ -8020,6 +8020,8 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 			return [K_SURVIVAL + "box-large.glb", K_SURVIVAL + "box.glb"]
 
 func _get_drop_scale(item_name: String, item_type: String) -> float:
+	if item_name in [preload("res://scripts/Shotgun.gd").NAME, preload("res://scripts/Shotgun.gd").LEGACY_NAME]:
+		return preload("res://scripts/Shotgun.gd").PRESENTATION_SCALE
 	if not Coast.item_model(item_name).is_empty():
 		return 1.0
 	if MilitaryJackets.VARIANTS.has(item_name):

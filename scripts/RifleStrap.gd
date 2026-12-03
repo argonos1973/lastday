@@ -566,7 +566,13 @@ func _skinned_body(model: Node3D, skel: Skeleton3D) -> Array:
 # Both carry modes use the same physical fore-end and buttstock anchors,
 # expressed in the source rifle's space (barrel -Z). Snap on these parts only;
 # the imported model also contains decorative straps and scope geometry.
-static func attach_swivels(barrel: Node3D, stock: Node3D, rifle: Node3D) -> void:
+static func attach_swivels(barrel: Node3D, stock: Node3D, rifle: Node3D, item_name := "") -> void:
+	if item_name == preload("res://scripts/Shotgun.gd").NAME:
+		# This GLB faces +Z. Using the sniper's reversed, much larger mesh
+		# coordinates swapped the two ends and stretched the strap over the hands.
+		barrel.global_position = rifle.to_global(Vector3(0.013, 0.010, 0.597))
+		stock.global_position = rifle.to_global(Vector3(0.014, -0.070, -0.310))
+		return
 	var is_m4 := rifle != null and rifle.find_child("Front_Barrel", true, false) != null
 	# For the M4, rifle's local +Z is the barrel and -Z is the buttstock (its
 	# parent applies the 180° Y flip so the assembly faces -Z like the sniper).

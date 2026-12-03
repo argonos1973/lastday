@@ -843,6 +843,11 @@ var _shotgun_reserve := 0
 var _rg_eye := RIFLE_AIM_EYE
 var _rg_right_knuckle := RIFLE_AIM_RIGHT_KNUCKLE
 var _rg_left_knuckle := RIFLE_AIM_LEFT_KNUCKLE
+var _rg_right_fingers := RIFLE_AIM_RIGHT_FINGERS
+var _rg_right_palm := RIFLE_AIM_RIGHT_PALM
+var _rg_left_fingers := SNIPER_AIM_LEFT_FINGERS
+var _rg_left_palm := RIFLE_AIM_LEFT_PALM
+var _rg_left_curl := 1.0
 var _rg_left_thumb := Vector3(-0.55, 0.65, -1.7)
 var _rg_right_grip := Vector3(0.5000, -0.5000, 1.2000)
 var _rg_left_grip := Vector3(-1.5, -0.5, -3.8)
@@ -4771,7 +4776,7 @@ func _fit_held_prop_to_palm(item) -> void:
 	elif item_type == "ammo":
 		world_extent = 0.20
 	if item_name == Coast.SAMPLE:
-		world_extent = 1.04
+		world_extent = Shotgun.LENGTH
 	if item_name.begins_with("Lata de "):
 		world_extent = 0.19
 		_hand_grip_curl = 0.85
@@ -5578,6 +5583,9 @@ func _seat_m4_rest_pose(skel: Skeleton3D, char_basis: Basis, rh_idx: int, lh_idx
 		var fwd_weight := 0.62 if running else 0.54
 		barrel_dir = (char_fwd * fwd_weight - char_right * 0.76 + char_up * pitch_down).normalized()
 		target_rk = sh_pos + char_right * 0.01 + char_up * (-0.30 + bob_y) + char_fwd * (0.28 + bob_fwd)
+		if _mounted_rifle_item == Shotgun.NAME:
+			barrel_dir = (char_fwd * 0.64 - char_right * 0.56 + char_up * (pitch_down - 0.18)).normalized()
+			target_rk = sh_pos + char_right * 0.09 + char_up * (-0.27 + bob_y) + char_fwd * (0.25 + bob_fwd)
 	var v_local_dir := Vector3(0.0, 0.0, -1.0)
 	var axis := v_local_dir.cross(barrel_dir)
 	var angle := v_local_dir.angle_to(barrel_dir)
@@ -5620,13 +5628,12 @@ func _solve_m4_rest_arms(skel: Skeleton3D, wo_xf: Transform3D, save_poses: bool)
 	var w2s := skel_inv.basis * wo_xf.basis
 	if rh >= 0 and rua >= 0 and rfa >= 0:
 		_grip_hand(skel, rua, rfa, rh, false,
-			skel_inv * (wo_xf * _rg_right_knuckle), w2s * RIFLE_AIM_RIGHT_FINGERS, w2s * RIFLE_AIM_RIGHT_PALM, w2s * RIFLE_AIM_RIGHT_ELBOW)
+			skel_inv * (wo_xf * _rg_right_knuckle), w2s * _rg_right_fingers, w2s * _rg_right_palm, w2s * RIFLE_AIM_RIGHT_ELBOW)
 	# Turn clips raise the support elbow; use the weapon-relative down pole
 	# in rest poses too, instead of inheriting that animated bend plane.
 	if lh >= 0 and lua >= 0 and lfa >= 0:
-		var fingers := RIFLE_AIM_LEFT_FINGERS if _mounted_rifle_is_m4 else SNIPER_AIM_LEFT_FINGERS
 		_grip_hand(skel, lua, lfa, lh, true,
-			skel_inv * (wo_xf * _rg_left_knuckle), w2s * fingers, w2s * RIFLE_AIM_LEFT_PALM, w2s * RIFLE_AIM_LEFT_ELBOW)
+			skel_inv * (wo_xf * _rg_left_knuckle), w2s * _rg_left_fingers, w2s * _rg_left_palm, w2s * RIFLE_AIM_LEFT_ELBOW, true, _rg_left_curl)
 		var lrig := _grip_rig_for(skel, lh, true)
 		if lrig.has("thumb_child") and lrig["thumb_child"] >= 0:
 			var thumb: int = lrig["thumb"]
@@ -9828,7 +9835,7 @@ func _build_stored_back_visual(slot: int) -> void:
 	var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
 	if extent > 0.00001:
 		var target_extent := 1.45 if (item_type == "weapon_rifle" and str(data.get("name", "")) == M4_NAME) else (1.35 if (item_type == "weapon_bow" or item_name in ["Arco de madera", "Arco reforzado"]) else 1.65)
-		if item_name==Shotgun.NAME: target_extent=1.04/MIXAMO_CHARACTER_SCALE
+		if item_name==Shotgun.NAME: target_extent=Shotgun.LENGTH/MIXAMO_CHARACTER_SCALE
 		var fit_scale := target_extent / extent
 		visual.scale = Vector3.ONE * fit_scale
 		visual.position = -bounds.get_center() * fit_scale
@@ -9872,7 +9879,9 @@ func _build_rifle_on_back() -> void:
 	# Rotate: barrel up (+Y), stock down (-Y). The sniper barrel points -Z;
 	# the M4's points +Z, so post-multiply a 180° Y flip in model space first.
 	var back_rot := Basis.from_euler(Vector3(deg_to_rad(90.0), 0.0, deg_to_rad(-15.0)))
-	if back_rifle_name == M4_NAME:
+	if back_rifle_name == Shotgun.NAME:
+		back_scale = Shotgun.LENGTH / (MIXAMO_CHARACTER_SCALE * model_length)
+	if back_rifle_name in [M4_NAME, Shotgun.NAME]:
 		back_rot = back_rot * Basis(Vector3.UP, PI)
 	model.basis = back_rot.scaled(Vector3.ONE * back_scale)
 	model.position = -(model.basis * raw_aabb.get_center())
@@ -9896,7 +9905,7 @@ func _build_rifle_on_back() -> void:
 	_strap_stock_marker.position = stock_local
 	_rifle_on_back.add_child(_strap_stock_marker)
 	_rifle_on_back.force_update_transform()
-	RifleStrapScript.attach_swivels(_strap_barrel_marker, _strap_stock_marker, model)
+	RifleStrapScript.attach_swivels(_strap_barrel_marker, _strap_stock_marker, model, back_rifle_name)
 	_strap_barrel_marker.force_update_transform()
 	_strap_stock_marker.force_update_transform()
 	# Create BoneAttachment3D guide points on torso for natural chest curve
@@ -10385,24 +10394,18 @@ func _clear_rifle_on_back() -> void:
 				else:
 					child.free()
 
-func _build_third_person_rifle(item_name := "") -> void:
-	if third_person_hand_item_root == null or not is_instance_valid(third_person_hand_item_root):
-		return
-	if item_name.is_empty():
-		item_name = _held_rifle_name()
-	var _bpt := Time.get_ticks_usec()
-	# La montura de este mismo rifle puede estar aparcada de un equipado
-	# anterior (o del clear del propio _update_puppet_held_item): recolocarla
-	# son microsegundos frente a los ~45 ms de reconstruirla.
-	if _parked_rifle_item == item_name and _reattach_parked_rifle():
-		if CombatProf.enabled: CombatProf.mark("rifle_build.park_reattach", _bpt)
-		return
-	_clear_rifle_attachment()
-	if CombatProf.enabled: CombatProf.mark("rifle_build.clear", _bpt)
+func _set_rifle_grip_profile(item_name: String) -> void:
+	_grip_rig.clear()
+	Shotgun.fit_wrists(self, item_name == Shotgun.NAME)
 	var is_m4 := item_name == M4_NAME
-	_mounted_rifle_item=item_name
-	_mounted_rifle_is_m4 = is_m4
-	if is_m4:
+	_rg_right_fingers = RIFLE_AIM_RIGHT_FINGERS
+	_rg_right_palm = RIFLE_AIM_RIGHT_PALM
+	_rg_left_fingers = RIFLE_AIM_LEFT_FINGERS if is_m4 else SNIPER_AIM_LEFT_FINGERS
+	_rg_left_palm = RIFLE_AIM_LEFT_PALM
+	_rg_left_curl = 1.0
+	if item_name == Shotgun.NAME:
+		Shotgun.grips(self)
+	elif is_m4:
 		# Medidas del M4 en el espacio del modelo volteado 180° (bocacha -Z,
 		# culata +Z): guardamanos Front_Barrel en z≈-0.024, empuñadura Grip
 		# en z≈0.052, linea del punto de mira real (Iron_Sight) en y≈0.0621.
@@ -10419,8 +10422,22 @@ func _build_third_person_rifle(item_name := "") -> void:
 		_rg_left_thumb = Vector3(-0.55, 0.65, -1.7)
 		_rg_right_grip = Vector3(0.5000, -0.5000, 1.2000)
 		_rg_left_grip = Vector3(-1.5, -0.5, -3.8)
-	if item_name==Shotgun.NAME:
-		Shotgun.grips(self)
+
+func _build_third_person_rifle(item_name := "") -> void:
+	if third_person_hand_item_root == null or not is_instance_valid(third_person_hand_item_root):
+		return
+	if item_name.is_empty():
+		item_name = _held_rifle_name()
+	var _bpt := Time.get_ticks_usec()
+	if _parked_rifle_item == item_name and _reattach_parked_rifle():
+		if CombatProf.enabled: CombatProf.mark("rifle_build.park_reattach", _bpt)
+		return
+	_clear_rifle_attachment()
+	if CombatProf.enabled: CombatProf.mark("rifle_build.clear", _bpt)
+	var is_m4 := item_name == M4_NAME
+	_mounted_rifle_item = item_name
+	_mounted_rifle_is_m4 = is_m4
+	_set_rifle_grip_profile(item_name)
 	var model := _load_external_node3d(_rifle_model_path_for(item_name))
 	if CombatProf.enabled: CombatProf.mark("rifle_build.model_load", _bpt)
 	if model == null:
@@ -10489,9 +10506,9 @@ func _build_third_person_rifle(item_name := "") -> void:
 		muzzle_x = combined_aabb.get_center().x
 		muzzle_y = combined_aabb.get_center().y
 	if item_name==Shotgun.NAME:
-		stock_x=0
-		stock_y=-.03
-		stock_z=.354
+		stock_x = Shotgun.STOCK.x
+		stock_y = Shotgun.STOCK.y
+		stock_z = Shotgun.STOCK.z
 		muzzle_x=0
 		muzzle_y=.047
 		muzzle_z=-.69
@@ -10535,7 +10552,7 @@ func _build_third_person_rifle(item_name := "") -> void:
 	_strap_stock_marker.name = "StrapStockPoint"
 	_strap_stock_marker.position = Vector3(stock_x, stock_y + 0.05, stock_z * 0.90 + muzzle_z * 0.10)
 	_rifle_root.add_child(_strap_stock_marker)
-	RifleStrapScript.attach_swivels(_strap_barrel_marker, _strap_stock_marker, model)
+	RifleStrapScript.attach_swivels(_strap_barrel_marker, _strap_stock_marker, model, item_name)
 	if CombatProf.enabled: CombatProf.mark("rifle_build.swivels", _bpt)
 
 	_build_rifle_strap()
@@ -10874,7 +10891,16 @@ func _try_place_rifle_aiming(skel: Skeleton3D, s: float) -> bool:
 	var by := bz.cross(bx).normalized()
 	var b := Basis(bx, by, bz).scaled(Vector3.ONE * s)
 	var o := eye - b * _rg_eye
-	if _m4_camera_ready() and not _is_aiming:
+	if _mounted_rifle_item == Shotgun.NAME:
+		# No telescope on this prop: seating it by the sight pushed the rear
+		# through the avatar's face. Anchor the mesh to the animated torso.
+		var arm := _ik_right_upper_arm_idx
+		if arm < 0:
+			arm = skel.find_bone(_resolve_bone_name_safe("mixamorig:RightArm", skel))
+		if arm >= 0:
+			var socket := skel.to_global(skel.get_bone_global_pose(arm).origin)
+			o = socket + global_basis.orthonormalized() * Vector3(-0.015, 0.040, -0.07) - b * Shotgun.STOCK
+	elif _m4_camera_ready() and not _is_aiming:
 		# Camera aim pivots about the shoulder; ADS keeps its separate eye relief.
 		var shoulder_idx := skel.find_bone(_resolve_bone_name_safe("mixamorig:RightShoulder", skel))
 		if shoulder_idx >= 0:
@@ -10909,11 +10935,10 @@ func _solve_aim_arms() -> void:
 	if _ik_lh_idx >= 0 and _ik_upper_arm_idx >= 0 and _ik_forearm_idx >= 0:
 		# Sniper support uses a slightly diagonal palm, keeping the wrist
 		# behind the knuckles without stretching the sniper's forearm.
-		var left_fingers := RIFLE_AIM_LEFT_FINGERS if _mounted_rifle_is_m4 else SNIPER_AIM_LEFT_FINGERS
 		_grip_hand(skel, _ik_upper_arm_idx, _ik_forearm_idx, _ik_lh_idx, true,
-			skel_inv * (wo_xf * _rg_left_knuckle), w2s * left_fingers, w2s * RIFLE_AIM_LEFT_PALM, w2s * RIFLE_AIM_LEFT_ELBOW)
+			skel_inv * (wo_xf * _rg_left_knuckle), w2s * _rg_left_fingers, w2s * _rg_left_palm, w2s * RIFLE_AIM_LEFT_ELBOW, true, _rg_left_curl)
 		var rig := _grip_rig_for(skel, _ik_lh_idx, true)
-		if rig.has("thumb_child") and rig["thumb_child"] >= 0:
+		if _mounted_rifle_item != Shotgun.NAME and rig.has("thumb_child") and rig["thumb_child"] >= 0:
 			var thumb: int = rig["thumb"]
 			var thumb_pose := skel.get_bone_global_pose(thumb)
 			var pivot: Vector3 = rig["pivots"].get(thumb, Vector3.ZERO)
@@ -10926,7 +10951,7 @@ func _solve_aim_arms() -> void:
 			skel.set_bone_global_pose(thumb, Transform3D(basis, base - basis * pivot))
 	if _ik_rh_idx >= 0 and _ik_right_upper_arm_idx >= 0 and _ik_right_forearm_idx >= 0:
 		_grip_hand(skel, _ik_right_upper_arm_idx, _ik_right_forearm_idx, _ik_rh_idx, false,
-			skel_inv * (wo_xf * _rg_right_knuckle), w2s * RIFLE_AIM_RIGHT_FINGERS, w2s * RIFLE_AIM_RIGHT_PALM, w2s * RIFLE_AIM_RIGHT_ELBOW)
+			skel_inv * (wo_xf * _rg_right_knuckle), w2s * _rg_right_fingers, w2s * _rg_right_palm, w2s * RIFLE_AIM_RIGHT_ELBOW)
 
 static func _anatomical_frame(fingers: Vector3, palm: Vector3) -> Basis:
 	var f := fingers.normalized()
@@ -10989,9 +11014,15 @@ func _grip_rig_for(skel: Skeleton3D, hand_idx: int, is_left: bool) -> Dictionary
 	if _grip_rig_skel != skel:
 		_grip_rig.clear()
 		_grip_rig_skel = skel
+	var skin_mesh: MeshInstance3D = Shotgun.hand_mesh(self) if _mounted_rifle_item == Shotgun.NAME else null
 	if _grip_rig.has(hand_idx):
-		return _grip_rig[hand_idx]
+		var cached: Dictionary = _grip_rig[hand_idx]
+		if skin_mesh == null or (cached.get("source_mesh") == skin_mesh.mesh and cached.get("source_skin") == skin_mesh.skin):
+			return cached
 	var rig := {}
+	if skin_mesh != null:
+		rig["source_mesh"] = skin_mesh.mesh
+		rig["source_skin"] = skin_mesh.skin
 	_grip_rig[hand_idx] = rig
 	var skin_pivots := _grip_skin_pivots(skel)
 	var middle1 := -1
@@ -11050,9 +11081,11 @@ func _grip_rig_for(skel: Skeleton3D, hand_idx: int, is_left: bool) -> Dictionary
 					rest_basis, deg_to_rad(curl_table[key][depth]), skin_pivots.get(b, Vector3.ZERO)])
 			b = kids[0]
 	rig["fingers"] = fingers
+	if _mounted_rifle_item == Shotgun.NAME:
+		Shotgun.fit_hand_rig(self, skel, hand_idx, is_left, rig)
 	return rig
 
-func _grip_hand(skel: Skeleton3D, ua_idx: int, fa_idx: int, hand_idx: int, is_left: bool, knuckle_s: Vector3, fingers_s: Vector3, palm_s: Vector3, elbow_s: Vector3 = Vector3.ZERO, curl_fingers := true) -> void:
+func _grip_hand(skel: Skeleton3D, ua_idx: int, fa_idx: int, hand_idx: int, is_left: bool, knuckle_s: Vector3, fingers_s: Vector3, palm_s: Vector3, elbow_s: Vector3 = Vector3.ZERO, curl_fingers := true, curl_scale := 1.0) -> void:
 	# Orient the hand from its anatomical frame onto the grip frame, derive the
 	# wrist from the knuckle target, IK the arm there, then pose the fingers.
 	var rig := _grip_rig_for(skel, hand_idx, is_left)
@@ -11075,7 +11108,9 @@ func _grip_hand(skel: Skeleton3D, ua_idx: int, fa_idx: int, hand_idx: int, is_le
 	var fa_twisted := (Basis(axis_s, clampf(twist * RIFLE_AIM_FOREARM_TWIST, -0.12, 0.12)) * fa.basis).orthonormalized().scaled_local(fa_scale)
 	skel.set_bone_global_pose(fa_idx, Transform3D(fa_twisted, fa.origin))
 	skel.set_bone_global_pose(hand_idx, Transform3D(hand_basis, wrist_origin))
-	_apply_grip_fingers(skel, rig, curl_fingers)
+	_apply_grip_fingers(skel, rig, curl_fingers, curl_scale)
+	if _mounted_rifle_item == Shotgun.NAME and curl_fingers:
+		Shotgun.pose_digits(self, skel, rig, knuckle_s, fingers_s, palm_s, is_left)
 
 func _apply_grip_fingers(skel: Skeleton3D, rig: Dictionary, curl_fingers := true, curl_scale := 1.0) -> void:
 	# Absolute flexion from rest: the animated finger pose is replaced, so the
@@ -11146,13 +11181,13 @@ func _solve_arm_chain(skel: Skeleton3D, ua_idx: int, fa_idx: int, hand_idx: int,
 	if forearm_hint.length_squared() > 0.0001:
 		var ideal := (target_clamped - forearm_hint.normalized() * len2 - root_pos).slide(dir_to_target)
 		if ideal.length_squared() > 0.000001:
-			perp = perp.lerp(ideal.normalized(), RIFLE_AIM_ELBOW_STEER).normalized()
+			perp = perp.lerp(ideal.normalized(), 0.85 if _mounted_rifle_item == Shotgun.NAME else RIFLE_AIM_ELBOW_STEER).normalized()
 	# Pole bias: pull the elbow toward an explicit out/down direction so the
 	# firing arm doesn't flare its elbow above the shoulder line.
 	if elbow_hint.length_squared() > 0.0001:
 		var pole := elbow_hint.slide(dir_to_target)
 		if pole.length_squared() > 0.000001:
-			perp = perp.lerp(pole.normalized(), RIFLE_AIM_ELBOW_POLE).normalized()
+			perp = perp.lerp(pole.normalized(), 0.30 if _mounted_rifle_item == Shotgun.NAME else RIFLE_AIM_ELBOW_POLE).normalized()
 	var new_mid := root_pos + dir_to_target * a + perp * h
 	# Use one hinge plane for both bones. Independently swinging their animated
 	# orientations preserved unrelated rolls and twisted the elbow skin.
@@ -11446,6 +11481,8 @@ func _log_ik_diagnostics(skel: Skeleton3D) -> void:
 	# ])
 
 func _clear_rifle_attachment() -> void:
+	if _mounted_rifle_item == Shotgun.NAME:
+		Shotgun.fit_wrists(self, false)
 	_rifle_action_grip.clear()
 	if is_instance_valid(_ik_skel):
 		for entry in _m4_saved_left_arm_poses:
@@ -11539,6 +11576,9 @@ func _park_rifle_attachment() -> bool:
 		return false
 	if _mounted_rifle_item.is_empty():
 		return false
+	if _mounted_rifle_item == Shotgun.NAME:
+		Shotgun.reset_pump(_rifle_model.find_child("pump", true, false))
+		Shotgun.pump_hand(self, 0.0)
 	_free_parked_rifle()
 	for ik in [_rifle_left_arm_ik, _rifle_right_arm_ik]:
 		if ik != null and is_instance_valid(ik):
@@ -11627,9 +11667,6 @@ func _free_parked_rifle() -> void:
 # Recolocar la montura aparcada del mismo rifle: mismo resultado visual que un
 # rebuild completo sin reconstruir nodos, IK ni correa.
 func _reattach_parked_rifle() -> bool:
-	# Rebuild measured contacts after another calibre has occupied the hands.
-	if _parked_rifle_item==Shotgun.NAME:
-		Shotgun.grips(self)
 	var ba: Node = _parked_rifle_nodes.get("bone_attachment")
 	if ba == null or not is_instance_valid(ba):
 		return false
@@ -11644,6 +11681,7 @@ func _reattach_parked_rifle() -> bool:
 	var is_m4 := _parked_rifle_is_m4
 	_mounted_rifle_item = _parked_rifle_item
 	_mounted_rifle_is_m4 = is_m4
+	_set_rifle_grip_profile(_mounted_rifle_item)
 	_parked_rifle_item = ""
 	_parked_rifle_is_m4 = false
 	_rifle_bone_attachment = nodes.get("bone_attachment")
@@ -15289,7 +15327,7 @@ func _rifle_model_path_for(item_name: String) -> String:
 
 func _rifle_weapon_scale() -> float:
 	# The imported character skeleton is in centimetres; the shotgun is in metres.
-	if _mounted_rifle_item==Shotgun.NAME: return 100.0/MIXAMO_CHARACTER_SCALE
+	if _mounted_rifle_item==Shotgun.NAME: return 100.0 * Shotgun.PRESENTATION_SCALE / MIXAMO_CHARACTER_SCALE
 	return weapon_scale * M4_SCALE_FACTOR if _mounted_rifle_is_m4 else weapon_scale
 
 func _current_spread_deg() -> float:

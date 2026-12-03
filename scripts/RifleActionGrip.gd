@@ -138,7 +138,10 @@ func apply(actor, skeleton: Skeleton3D) -> bool:
 	var support_target := _support_target(phase, transform * (actor._rg_left_knuckle as Vector3), magazine,
 		magazine - gun_basis.y.normalized() * _pull_distance, pouch, bolt, bolt + gun_basis.z.normalized() * 0.04)
 	var latch_grip := smoothstep(0.55, 0.64, phase) * (1.0 - smoothstep(0.76, 0.94, phase))
-	var hold_frame: Basis = actor._anatomical_frame(actor.RIFLE_AIM_LEFT_FINGERS, actor.RIFLE_AIM_LEFT_PALM)
+	var hold_fingers: Vector3 = actor.RIFLE_AIM_LEFT_FINGERS
+	if actor._mounted_rifle_item == preload("res://scripts/Shotgun.gd").NAME:
+		hold_fingers = actor._rg_left_fingers
+	var hold_frame: Basis = actor._anatomical_frame(hold_fingers, actor._rg_left_palm)
 	var latch_frame: Basis = actor._anatomical_frame(Vector3.FORWARD, Vector3.DOWN)
 	var hand_basis := hold_frame.slerp(latch_frame, latch_grip)
 	var fingers: Vector3 = w2s * hand_basis.x
@@ -152,10 +155,10 @@ func apply(actor, skeleton: Skeleton3D) -> bool:
 		actor._m4_saved_left_arm_poses.append([bone, skeleton.get_bone_pose(bone)])
 	actor._grip_hand(skeleton, actor._ik_right_upper_arm_idx, actor._ik_right_forearm_idx, actor._ik_rh_idx, false,
 		inverse * (transform * (actor._rg_right_knuckle as Vector3)),
-		w2s * (actor.RIFLE_AIM_RIGHT_FINGERS as Vector3), w2s * (actor.RIFLE_AIM_RIGHT_PALM as Vector3),
+		w2s * (actor._rg_right_fingers as Vector3), w2s * (actor._rg_right_palm as Vector3),
 		w2s * (actor.RIFLE_AIM_RIGHT_ELBOW as Vector3))
 	actor._grip_hand(skeleton, actor._ik_upper_arm_idx, actor._ik_forearm_idx, actor._ik_lh_idx, true,
-		inverse * support_target, fingers, palm, elbow)
+		inverse * support_target, fingers, palm, elbow, true, lerpf(actor._rg_left_curl, 1.0, latch_grip))
 	if phase >= 0.08 and phase <= 0.55:
 		var contact: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(left.middle) * left.middle_pivot
 		for part in _magazine:
