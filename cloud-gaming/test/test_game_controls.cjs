@@ -22,6 +22,19 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   });
   try {
     const page = await browser.newPage();
+    if (process.env.CLOUD_COOKIES_FILE) {
+      await page.setCookie(...JSON.parse(fs.readFileSync(process.env.CLOUD_COOKIES_FILE,"utf8")));
+    }
+    if (process.env.CLOUD_LOCAL_CONTROLS === "1") {
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        const name = path.basename(new URL(request.url()).pathname);
+        if (["game-controls.js", "tablet.js"].includes(name)) {
+          return request.respond({contentType:"application/javascript", body:fs.readFileSync(path.join(__dirname,"../web/assets",name),"utf8")});
+        }
+        request.continue();
+      });
+    }
     let frames = [];
     async function watchSocket(client) {
       client.on("Network.webSocketFrameSent", event => {
@@ -41,6 +54,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       await wait(1000); // A restarted container can precede its HTTP listener.
     }
     await page.waitForFunction(() => window.webrtcInput?.inputAttached, { timeout: 30000 });
+    if (process.env.CLOUD_LOCAL_CONTROLS === "1" && !await page.$("#ld-controls-hint")) {
+      await page.addScriptTag({path:path.join(__dirname,"../web/assets/tablet.js")});
+      await page.addScriptTag({path:path.join(__dirname,"../web/assets/game-controls.js")});
+    }
     await wait(2500);
     console.log("initial", await page.evaluate(() => ({
       locked: !!document.pointerLockElement,
@@ -49,10 +66,6 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       inputElement: window.webrtcInput.element.id,
       trackpad: window.webrtcInput._trackpadMode,
     })));
-    if (process.env.CLOUD_LOCAL_CONTROLS === "1") {
-      await page.evaluate(() => document.getElementById("ld-controls-hint")?.remove());
-      await page.addScriptTag({ path: path.join(__dirname, "../web/assets/game-controls.js") });
-    }
     await page.waitForSelector("#ld-controls-hint button:enabled");
     await page.screenshot({ path: path.join(out, "before.png") });
     const activation = await page.$eval("#ld-controls-hint button", button => {
@@ -86,6 +99,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     }
     await page.keyboard.press("Tab");
+    assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element), "inventory released browser capture");
+    await page.keyboard.press("Tab");
+    assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element), "inventory close lost capture");
+    console.log("inventory Tab cycle: browser capture retained");
+    await release();
     await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     await page.waitForFunction(() => !document.querySelector("#ld-controls-hint button").hidden);
     frames = [];

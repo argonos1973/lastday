@@ -8575,6 +8575,7 @@ func _create_map() -> void:
 					_send_world_state_to_client(pid)
 			_pending_world_state.clear()
 	if not is_server:
+		await Coast.append_ground_cover(self)
 		await _flush_grass_batches()
 		await get_tree().process_frame
 		await _flush_prop_batches()
@@ -18572,6 +18573,13 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
 	if Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		if short_grass:
+			if Coast.Landscape.wear_at(pos,Coast.LANDSCAPE_OFFSET)>.44:
+				return false
+			for footprint: Rect2 in Coast.Military.ground_cover_clearances():
+				if footprint.has_point(Vector2(pos.x,pos.z)):
+					return false
+			return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
 		for site: Dictionary in Coast.Military.sites():
 			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
 				return false
@@ -21596,14 +21604,15 @@ func _build_tall_grass_imposter() -> ArrayMesh:
 	surface.generate_normals()
 	return surface.commit()
 
-func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color) -> void:
+func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color, rng: RandomNumberGenerator = null) -> void:
 	_ensure_tall_grass_batches()
 	if _tall_grass_meshes.is_empty():
 		_queue_grass_instance(pos, scale_val, scale_val * 0.5, color)
 		return
-	var variant := _world_rng.randi() % _tall_grass_meshes.size()
-	var s := scale_val * _world_rng.randf_range(0.85, 1.15)
-	var basis := Basis(Vector3.UP, _world_rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+	var scatter_rng:=rng if rng!=null else _world_rng
+	var variant := scatter_rng.randi() % _tall_grass_meshes.size()
+	var s := scale_val * scatter_rng.randf_range(0.85, 1.15)
+	var basis := Basis(Vector3.UP, scatter_rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
 	var verge := _road_verge_growth(pos)
 	if verge < .5:
 		_queue_grass_instance(pos, scale_val*.45, .24, color)

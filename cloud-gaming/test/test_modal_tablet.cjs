@@ -15,6 +15,8 @@ window.webrtcInput={element:canvas,inputAttached:true,
   _calculateTouchCoordinates(e){this.x=e.clientX;this.y=e.clientY},
   _sendPointer:fields=>events.push(fields)};
 document.querySelector('#ld-controls-hint button').onclick=()=>window.webrtcInput.enterGamingMode();
+window.inventoryVisible=false;
+addEventListener('keydown', e=>{if(e.key==='Tab' && !e.repeat){inventoryVisible=!inventoryVisible;e.preventDefault()}},true);
 onmessage=e=>{if(e.data.type==='setManualResolution'){
   canvas.width=e.data.width;canvas.height=e.data.height;window.manual_resolution=true;}}
 </script>`;
@@ -72,14 +74,14 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       });
       assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
       assert.equal(await remote.evaluate(() => !!document.fullscreenElement), false);
+      // Native Godot cursor modes must not release browser pointer lock.
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await page.keyboard.press("Tab");
+        assert(await remote.evaluate(() => window.inventoryVisible && document.pointerLockElement === window.webrtcInput.element));
+        await page.keyboard.press("Tab");
+        assert(await remote.evaluate(() => !window.inventoryVisible && document.pointerLockElement === window.webrtcInput.element));
+      }
       assert(!(await events()).some(e => e[0] === "gaming"));
-      await page.keyboard.press("Tab");
-      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
-      await page.frameLocator("#stream").locator("#ld-controls-hint button").click();
-      await page.waitForFunction(() => {
-        const stream = document.querySelector("#stream"), input = stream.contentWindow.webrtcInput;
-        return stream.contentDocument.pointerLockElement === input.element;
-      });
       assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
       assert.equal(await remote.evaluate(() => !!document.fullscreenElement), false);
       await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
@@ -87,6 +89,8 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
     }
     await page.waitForSelector("[data-action=jump]:enabled");
     if (opts.hasTouch) {
+      await page.click("[data-action=sprint]");
+      assert.equal(await page.locator("[data-action=sprint]").getAttribute("aria-pressed"), "true");
       const cdp = await page.context().newCDPSession(page);
       const send = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints});
       const move = await page.locator("#move-pad").boundingBox(), look = await page.locator("#look-pad").boundingBox();
@@ -100,11 +104,20 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert(sent.some(e=>e[0]==="m2" && e[1]>0));
       assert(!sent.some(e=>e[0]==="m"));
       await remote.tap();
-      assert.deepEqual((await events()).filter(e=>e[0]==="m").map(e=>e[3]), [0,1,0]);
+      assert.deepEqual((await events()).filter(e=>e[0]==="m").map(e=>e[3]), [1,0]);
+      const image = await remote.boundingBox(), beforeDrag = (await events()).length;
+      const finger = {x:image.x+image.width*.2,y:image.y+image.height*.4,id:3};
+      await send("touchStart", [finger]);
+      await send("touchMove", [{...finger,x:finger.x+48,y:finger.y+18}]);
+      await send("touchEnd", []);
+      const drag = (await events()).slice(beforeDrag);
+      assert.deepEqual(drag.filter(e=>e[0]==="m").map(e=>e[3]),[1,1,0]);
+      assert(!drag.some(e=>e[0]==="key" || e[0]==="m2"), "inventory drag must not move the player/camera");
     }
     for (const action of ["jump","interact","attack","inventory"]) await page.click(`[data-action=${action}]`);
     assert.deepEqual((await events()).filter(e=>e[0]==="tap").map(e=>e[1]), [32,102,65289]);
     assert((await events()).some(e=>e[0]==="m2" && e[3]===1));
+    assert.equal(await page.locator("[data-action=sprint]").getAttribute("aria-pressed"), "false");
     if (hybrid) {
       await remote.click();
       assert(await page.locator("#touch-deck").isVisible());

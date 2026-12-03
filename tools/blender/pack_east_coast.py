@@ -1,5 +1,6 @@
 """Pack just the production meshes from the Blender study. Pillow, no external URI at runtime."""
 import copy
+import argparse
 import io
 import json
 import shutil
@@ -11,9 +12,12 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "tools/prototypes/coast/assets"
 DST = ROOT / "assets/models/environment/east_coast"
+TARGETS = set()
 
 
 def pack(source, target, select=None, collision=False):
+    if TARGETS and target not in TARGETS:
+        return
     data = (SRC / (source + ".glb")).read_bytes()
     size = struct.unpack_from("<I", data, 12)[0]
     old = json.loads(data[20:20+size])
@@ -133,6 +137,10 @@ def pack(source, target, select=None, collision=False):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--assets", help="Comma-separated production asset names; default: all")
+    args = parser.parse_args()
+    TARGETS = set(args.assets.split(",")) if args.assets else set()
     DST.mkdir(exist_ok=True)
     pack("station","station",{"StationShell-col","StationFacing","InteriorStation"})
     pack("station","station_physics",{"StationShell-col","InteriorSolid-colonly",
@@ -164,7 +172,17 @@ if __name__ == "__main__":
         "scripts/FishController.gd","scripts/SimpleObjLoader.gd",
         "shaders/fish_skin.gdshader","shaders/coast_ground.gdshader",
         "assets/models/environment/east_coast/islands.tres",
+        "assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg",
+        "assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg.import",
+        "assets/textures/dirt_road/Ground038_1K-JPG_NormalGL.jpg",
+        "assets/textures/dirt_road/Ground038_1K-JPG_NormalGL.jpg.import",
     ]
+    for texture in (
+        "aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg",
+        "aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
+        "forest_leaves_02/textures/forest_leaves_02_nor_gl_2k.jpg",
+    ):
+        dependencies += ["assets/external/polyhaven/"+texture+ext for ext in ("",".import")]
     dependencies += ["assets/external/quaternius_fish_obj/OBJ/Fish%d.%s"%(i,ext)
                      for i in (1,2,3) for ext in ("obj","mtl")]
     for name in dependencies:

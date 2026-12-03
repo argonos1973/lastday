@@ -16,6 +16,24 @@ static func sites() -> Array:
 # mesh in the island GLB): two shelf rows of food and drink plus tools.
 const DEPOT := {"pos": Vector3(786,4.2,700), "yaw": 0.0}
 
+static var _cover_clearances: Array[Rect2]=[]
+
+static func ground_cover_clearances() -> Array[Rect2]:
+	if not _cover_clearances.is_empty():
+		return _cover_clearances
+	for tent: Dictionary in tents():
+		_cover_clearances.append(Rect2(Vector2(tent.pos.x-4.8,tent.pos.z-6.3),Vector2(9.6,12.6)))
+	_cover_clearances.append(Rect2(Vector2(DEPOT.pos.x-4.1,DEPOT.pos.z-3.1),Vector2(8.2,6.2)))
+	for site: Dictionary in sites():
+		var large:=str(site.id)=="cay_base"
+		for i in 2:
+			var corner:=Vector2(-site.half_x+7 if i==0 else site.half_x-7,
+				site.half_z-7 if i==0 or not large else -site.half_z+7)
+			_cover_clearances.append(Rect2(Vector2(site.origin.x,site.origin.z)+corner-Vector2.ONE*3.6,Vector2.ONE*7.2))
+		if large:
+			_cover_clearances.append(Rect2(Vector2(site.origin.x+10,site.origin.z-10),Vector2.ONE*20))
+	return _cover_clearances
+
 static func loot_approach(id: String, pos: Vector3) -> Vector3:
 	# Reach shelves from the clear aisle instead of trying to stand on the
 	# item's support. Ordinary ground pickups keep their existing target.

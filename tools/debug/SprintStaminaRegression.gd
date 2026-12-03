@@ -88,6 +88,33 @@ func _initialize() -> void:
 	player._update_sprint_state(FWD)
 	check(not player.is_sprinting and not player._sprint_double_tap, "releasing forward drops the latch")
 
+	# The tablet sends the existing sprint action rather than a double tap.
+	Input.action_press("move_forward")
+	await process_frame
+	player._sprint_double_tap = false
+	Input.action_press("sprint")
+	player._update_sprint_state(FWD)
+	check(player.is_sprinting, "held sprint action starts running from the tablet")
+	player.stats.energy = 7.0
+	player._update_sprint_state(FWD)
+	check(player.is_sprinting, "held sprint continues below its initial energy threshold")
+	player.stats.energy = 3.0
+	player._update_sprint_state(FWD)
+	check(not player.is_sprinting, "held sprint stops at exhaustion")
+	player.stats.energy = 50.0
+	player._update_sprint_state(FWD)
+	check(not player.is_sprinting, "held button does not pulse between run and walk on recovery")
+	Input.action_release("sprint")
+	player._update_sprint_state(FWD)
+	Input.action_press("sprint")
+	player._update_sprint_state(FWD)
+	check(player.is_sprinting, "release and re-press sprint after recovery")
+	player.is_crouching = true
+	player._update_sprint_state(FWD)
+	check(not player.is_sprinting, "sprint action respects crouching")
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+
 	player.free()
 	scene.free()
 	if failures == 0:

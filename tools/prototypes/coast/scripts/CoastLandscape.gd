@@ -33,6 +33,20 @@ static func ground_material() -> ShaderMaterial:
 	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
 	mat.set_shader_parameter("sand_normal",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
 	mat.set_shader_parameter("forest_texture",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"))
+	mat.set_shader_parameter("forest_normal",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_nor_gl_2k.jpg"))
+	mat.set_shader_parameter("soil_texture",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+	mat.set_shader_parameter("soil_normal",load("res://assets/textures/dirt_road/Ground038_1K-JPG_NormalGL.jpg"))
+	# Keep this material self-contained for the standalone coastal study.
+	var noise:=FastNoiseLite.new()
+	noise.seed=1337
+	noise.frequency=.035
+	noise.fractal_octaves=3
+	var variation:=NoiseTexture2D.new()
+	variation.width=256
+	variation.height=256
+	variation.seamless=true
+	variation.noise=noise
+	mat.set_shader_parameter("variation",variation)
 	mat.set_shader_parameter("rock_texture",load("res://assets/external/polyhaven/rock_07/textures/rock_07_diff_4k.jpg"))
 	_ground_material=mat
 	return mat
@@ -78,9 +92,17 @@ static func data() -> Dictionary:
 	return _data
 
 static func height_at(pos: Vector3, offset := Vector3.ZERO) -> float:
+	return _sample_field(pos,offset,"heights",-6.0)
+
+static func wear_at(pos: Vector3, offset := Vector3.ZERO) -> float:
+	return _sample_field(pos,offset,"wear",0.0)/255.0
+
+static func _sample_field(pos: Vector3, offset: Vector3, channel: String, empty: float) -> float:
 	var p := pos-offset
-	var highest:=-6.0
+	var highest:=empty
 	for field: Dictionary in data().fields:
+		if not field.has(channel):
+			continue
 		var x := (p.x-float(field.x))/float(field.step)
 		var z := (p.z-float(field.z))/float(field.step)
 		var nx := int(field.nx)
@@ -89,7 +111,7 @@ static func height_at(pos: Vector3, offset := Vector3.ZERO) -> float:
 		var i := floori(z)*nx+floori(x)
 		var fx := x-floorf(x)
 		var fz := z-floorf(z)
-		var h: Array = field.heights
+		var h: Array = field[channel]
 		# The source mesh is triangulated before export. Interpolate that same
 		# diagonal so feet, shore tests and the cached water depth agree.
 		if fx >= fz:

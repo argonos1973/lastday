@@ -826,7 +826,8 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
             # r: forest floor on the inland edge. g: shingle patches at the
             # foot of the beach face. b: wet sand, with a ragged upper limit
             # like the mark the last wave left.
-            forest = max(0.0, min(1.0, (-7.5 - xl) / 3.5))
+            fringe = .8*math.sin(gz*.095) + .45*math.sin(gz*.23+1.4)
+            forest = _smooth((-2.2-xl+fringe)/9.8)
             patch = 0.5 + 0.5 * math.sin(gz * 0.19 + 2.0 * math.sin(gz * 0.031))
             shingle = 0.55 * _smooth((patch - 0.62) / 0.3) * math.exp(-((xl - 1.5) / 0.9) ** 2)
             limit = 0.55 + 0.03 * math.sin(gz * 0.9) + 0.025 * math.sin(gz * 0.23 + 1.0)

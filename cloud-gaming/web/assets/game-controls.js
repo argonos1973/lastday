@@ -18,9 +18,18 @@
 
   let captureRequested = false;
   let captureError = "";
+  // A direct session needs the same controller as the embedding modal.
+  let install = window.installWindowedMouseCapture || window.parent?.installWindowedMouseCapture;
+  if (!install) {
+    const bridge = document.createElement("script");
+    bridge.src = "/assets/tablet.js?v=inventory-touch4";
+    bridge.onload = () => { install = window.installWindowedMouseCapture; refresh(); };
+    document.head.append(bridge);
+  }
   function refresh() {
     const input = window.webrtcInput;
-    const ready = !!(input?.inputAttached && typeof input.element?.requestPointerLock === "function");
+    install?.(input);
+    const ready = !!(input?.inputAttached && input.ldWindowedCapture && typeof input.element?.requestPointerLock === "function");
     // Fullscreen alone says nothing about whether motion is relative.
     const locked = !!(ready && document.pointerLockElement === input.element);
     button.hidden = locked;
@@ -30,7 +39,7 @@
     if (locked) {
       captureRequested = false;
       captureError = "";
-      status.textContent = "Ratón capturado · Flechas: moverse · Esc: liberar";
+      status.textContent = "Ratón capturado · Flechas: moverse · Tab: inventario · Esc: liberar";
     } else if (!ready) {
       status.textContent = "Conectando los controles…";
     } else if (!window.isSecureContext) {
@@ -57,7 +66,7 @@
     // enterGamingMode() also requests fullscreen, which is a separate control.
     try {
       input.element.focus({ preventScroll: true });
-      await input.element.requestPointerLock();
+      await input.enterGamingMode();
     } catch (error) {
       captureRequested = false;
       captureError = "No se pudo capturar el ratón. Prueba con Chrome o Edge.";
@@ -73,15 +82,6 @@
   });
   document.addEventListener("pointerlockchange", refresh);
   document.addEventListener("fullscreenchange", refresh);
-  // Let Selkies send both halves of Tab to Godot. Only release our stream's
-  // relative pointer; closing inventory never recaptures without a click.
-  window.addEventListener("keyup", event => {
-    const target = document.pointerLockElement;
-    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
-        && target && target === window.webrtcInput?.element) {
-      document.exitPointerLock();
-    }
-  }, true);
   // Selkies attaches/replaces its input after connecting and reconnecting.
   setInterval(refresh, 500);
   refresh();

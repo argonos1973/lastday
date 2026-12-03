@@ -20,6 +20,67 @@ func check(ok: bool, what: String) -> void:
 	print("PASS " if ok else "FAIL ",what)
 	errors += int(not ok)
 
+func ground_cover(world) -> void:
+	var rng_state: int=world._world_rng.state
+	var actions: int=world.world_actions_by_id.size()
+	var bodies: int=world.find_children("*","StaticBody3D",true,false).size()
+	world.net.is_dedicated_server=true
+	await C.append_ground_cover(world)
+	check(world.grass_batch_transforms.is_empty(),"El dedicado no genera vegetacion decorativa")
+	world.net.is_dedicated_server=false
+	await physics_frame
+	await C.append_ground_cover(world)
+	check(world._world_rng.state==rng_state and world.world_actions_by_id.size()==actions \
+		and world.find_children("*","StaticBody3D",true,false).size()==bodies,
+		"La cubierta vegetal conserva RNG, botin y colisiones del mundo")
+	var counts: Array[int]=[0,0,0]
+	var clear:=true
+	var grounded:=true
+	var paths_clear:=true
+	var all_batches: Array=world.grass_batch_transforms+world._tall_grass_transforms
+	for batch: Array in all_batches:
+		for t: Transform3D in batch:
+			var p:=t.origin
+			for rect: Rect2 in C.Military.ground_cover_clearances():
+				clear=clear and not rect.has_point(Vector2(p.x,p.z))
+			if p.x<600:
+				continue
+			var h:=C.Landscape.height_at(p,C.LANDSCAPE_OFFSET)
+			grounded=grounded and h>=.75 and absf(p.y-h-.008)<.002
+			paths_clear=paths_clear and C.Landscape.wear_at(p,C.LANDSCAPE_OFFSET)<.88
+			for i in C.ISLANDS.size():
+				var island: Vector3=C.ISLANDS[i]
+				if Vector2(p.x-island.x,p.z-island.z).length()<60:
+					counts[i]+=1
+	check(counts.min()>100,"Vegetacion en las tres islas: %s"%str(counts))
+	check(clear and paths_clear,"Tiendas, deposito, torres, helipuerto y caminos despejados")
+	check(grounded,"Vegetacion sobre el terreno triangular real y fuera del agua")
+	var small_clear:=true
+	for rect: Rect2 in C.Military.ground_cover_clearances():
+		var p:=rect.get_center()
+		small_clear=small_clear and not world._can_place_ground_vegetation(Vector3(p.x,0,p.y),.8,true)
+	check(small_clear,"El detalle cercano tambien respeta los accesos militares")
+	var terrain: Node3D=load(C.DIR+"cay.glb").instantiate()
+	var wear_ok:=false
+	for mesh: MeshInstance3D in terrain.find_children("*","MeshInstance3D",true,false):
+		if str(mesh.name)!="Cayo de Pinos":
+			continue
+		var arrays:=mesh.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var uv=arrays[Mesh.ARRAY_TEX_UV2]
+		if not uv is PackedVector2Array or uv.size()!=vertices.size():
+			break
+		var min_wear:=1.0
+		var max_wear:=0.0
+		var max_error:=0.0
+		for i in vertices.size():
+			min_wear=minf(min_wear,uv[i].x)
+			max_wear=maxf(max_wear,uv[i].x)
+			max_error=maxf(max_error,absf(uv[i].x-C.Landscape.wear_at(vertices[i])))
+		wear_ok=min_wear<.01 and max_wear>.9 and max_error<.006
+	terrain.free()
+	check(wear_ok,"UV2 conserva el desgaste real tras exportar Blender, empaquetar e importar")
+
 func walk(body: CharacterBody3D, target: Vector3) -> bool:
 	for frame in 300:
 		await physics_frame
@@ -140,6 +201,11 @@ func run() -> void:
 			"Reservar la costa conserva los sorteos del mundo (dedicado=%s)"%dedicated)
 	world.net.is_dedicated_server=not render
 	print("SETUP ms=", (Time.get_ticks_usec()-start)/1000.0)
+	if "--cover-only" in OS.get_cmdline_user_args():
+		await ground_cover(world)
+		print("EastCoastRegression errors=",errors)
+		quit(int(errors>0))
+		return
 	if "--architecture-only" in OS.get_cmdline_user_args():
 		Engine.time_scale=8
 		await physics_frame

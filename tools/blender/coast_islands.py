@@ -63,6 +63,28 @@ def height(x,y,rx,ry,h,mil=None):
     return natural
 
 
+def compound_wear(x, z, mil):
+    """Foot traffic on the unchanged plateau; also sampled by client groundcover."""
+    if mil is None:
+        return 0.0
+    site = SITES_MILITARY[mil]
+    edge = max(abs(x)-site["half_x"], abs(z)-site["half_z"])
+    t = max(0.0, min(1.0, (edge+2.0)/6.0))
+    yard = 1.0-t*t*(3.0-2.0*t)
+    # The main lane connects the gates, with short spurs to the tent doors.
+    lane = abs(z) if mil == 0 else abs(x)
+    for tx, _, tz, yaw in site["tents"]:
+        door_z = tz + (-5.8 if yaw else 5.8)
+        nearest_z = max(min(0.0, door_z), min(max(0.0, door_z), z))
+        lane = min(lane, math.hypot(x-tx, z-nearest_z))
+    if mil == 0:
+        lane = min(lane, math.hypot(x+14.0, z-max(0.0, min(7.6, z))))
+    t = max(0.0, min(1.0, (lane-1.0)/2.0))
+    path = 1.0-t*t*(3.0-2.0*t)
+    patches = .52 + .12*math.sin(x*.21+math.sin(z*.31)) + .10*math.cos(z*.17-x*.14)
+    return yard * (patches*(1-path) + .98*path)
+
+
 def ground_material(root,palette):
     """An atlas of existing scans; colour weights blend in geometry at the strand."""
     scans=[
@@ -145,22 +167,34 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
         obj=make_mesh(name+"-col",verts,faces,[TERRAIN])
         obj["batched"]=True
         obj["coast_blend"]=True
-        colors=obj.data.color_attributes.new(name="CoastBlend",type="FLOAT_COLOR",domain="CORNER")
+        obj.data.color_attributes.new(name="CoastBlend",type="FLOAT_COLOR",domain="CORNER")
+        # Opaque glTF materials discard vertex alpha. A second UV channel
+        # preserves the traffic mask without making the ground transparent.
+        obj.data.uv_layers.new(name="GroundWear")
+        obj.data.uv_layers.active_index=0
+        obj.data.uv_layers[0].active_render=True
+        colors=obj.data.color_attributes["CoastBlend"]
+        uv=obj.data.uv_layers[0]
+        wear_uv=obj.data.uv_layers["GroundWear"]
         for p in obj.data.polygons:
             p.use_smooth=True
             for li in p.loop_indices:
                 v=obj.data.vertices[obj.data.loops[li].vertex_index].co
                 z=v.z
-                patch=math.sin(v.x*.11+math.sin(v.y*.08))*.20
-                forest=max(0,min(1,(z-1.1+patch)/1.5))
+                patch=.35*math.sin(v.x*.13+math.sin(v.y*.09))+.18*math.cos(v.y*.23)
+                t=max(0,min(1,(z-.65+patch)/3.2))
+                forest=t*t*(3-2*t)
                 steep=max(abs(height(v.x-cx+1,v.y-cy,rx,ry,h,mil)-z),abs(height(v.x-cx,v.y-cy+1,rx,ry,h,mil)-z))
                 rocky=max(0,min(1,(steep-.26)*2.4))*min(1,max(0,(z-2)/2))
                 wet=max(0,min(1,(.65-z)/.8))
                 colors.data[li].color=(forest,rocky,wet,1)
-                obj.data.uv_layers.active.data[li].uv=(v.x*.45,v.y*.45)
+                uv.data[li].uv=(v.x*.45,v.y*.45)
+                wear_uv.data[li].uv=(compound_wear(v.x-cx,-(v.y-cy),mil),0)
         # Reorder rows into Godot +Z; match the exact triangle diagonal on sampling.
         FIELDS.append({"name":name,"x":ox,"z":-(oy+(ny-1)*STEP),"nx":nx,"nz":ny,"step":STEP,
-                       "heights":[round(verts[j*nx+i][2],4) for j in reversed(range(ny)) for i in range(nx)]})
+                       "heights":[round(verts[j*nx+i][2],4) for j in reversed(range(ny)) for i in range(nx)],
+                       "wear":[round(compound_wear(verts[j*nx+i][0]-cx,-(verts[j*nx+i][1]-cy),mil)*255)
+                               for j in reversed(range(ny)) for i in range(nx)]})
         rng=random.Random(8300+int(cx))
         trees=[]
         for _ in range(1100):

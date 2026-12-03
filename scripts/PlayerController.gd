@@ -1063,6 +1063,7 @@ var _puppet_naked_pending := false
 var _puppet_naked_timer := 0.0
 var is_sprinting := false
 var _sprint_double_tap := false
+var _sprint_hold_exhausted := false
 var _last_forward_press_time := 0.0
 const DOUBLE_TAP_WINDOW := 0.3
 var is_crouching := false
@@ -4240,7 +4241,17 @@ func _update_sprint_state(input_dir: Vector2) -> void:
 	# pasa directo a paso normal hasta un nuevo doble-tap de avance.
 	if _sprint_double_tap and stats.energy <= 4.0:
 		_sprint_double_tap = false
-	is_sprinting = _sprint_double_tap and not is_crouching and stats.energy > 4.0 and input_dir.length() > 0.1
+	# The web tablet holds the existing sprint action (Shift). Keep the PC
+	# double tap, and require a new press after exhaustion in either mode.
+	var sprint_held := Input.is_action_pressed("sprint")
+	if not sprint_held:
+		_sprint_hold_exhausted = false
+	elif stats.energy <= 4.0:
+		_sprint_hold_exhausted = true
+	var hold_requested: bool = sprint_held and forward_held and not _sprint_hold_exhausted \
+		and (stats.energy > 10.0 or is_sprinting)
+	is_sprinting = (_sprint_double_tap or hold_requested) and not is_crouching \
+		and stats.energy > 4.0 and input_dir.length() > 0.1
 
 #endregion
 

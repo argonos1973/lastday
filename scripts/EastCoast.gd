@@ -1,4 +1,5 @@
 extends RefCounted
+const GraphicsSettings=preload("res://scripts/GraphicsSettings.gd")
 
 const DIR := "res://assets/models/environment/east_coast/"
 const Landscape = preload("res://scripts/CoastLandscape.gd")
@@ -228,6 +229,85 @@ static func append_forest(world, batches: Array, positions: Array) -> void:
 		var tree_id:=absi(roundi(t.origin.x)*73856093 ^ roundi(t.origin.z)*19349663)
 		world._register_tree_in_grid({"pos":t.origin,"id":tree_id,"visual_name":"Tree_%d"%tree_id,
 			"active":false,"multimesh":true,"variant_idx":variant,"mm_transform":t})
+
+## Client-only groundcover uses the world's spatial batches, wind and distance
+## LOD. Fixed candidates and a private RNG keep quality changes out of gameplay.
+static func append_ground_cover(world) -> void:
+	if world.net != null and world.net.is_dedicated_server:
+		return
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=GameConst.WORLD_SEED ^ 0xC0A57
+	var quality:=GraphicsSettings.vegetation_density_factor()*clampf(GraphicsSettings.detail_factor()/1.35,.35,1.0)
+	var clear:=Military.ground_cover_clearances()
+	var regions: Array[Rect2]=[]
+	for field: Dictionary in Landscape.data().fields:
+		if str(field.name)!="Faro del Oeste":
+			regions.append(Rect2(Vector2(field.x+LANDSCAPE_OFFSET.x,field.z+LANDSCAPE_OFFSET.z),
+				Vector2((field.nx-1)*field.step,(field.nz-1)*field.step)))
+	# Coordinates in the last region are metres inland of the irregular shore.
+	regions.append(Rect2(-18,-488,16,1376))
+	var count:=0
+	var slice_start:=Time.get_ticks_usec()
+	for region_index in regions.size():
+		var region:=regions[region_index]
+		var mainland:=region_index==regions.size()-1
+		var spacing:=1.25
+		for iz in ceili(region.size.y/spacing):
+			for ix in ceili(region.size.x/spacing):
+				if Time.get_ticks_usec()-slice_start>25000:
+					await world.get_tree().process_frame
+					slice_start=Time.get_ticks_usec()
+				var p:=Vector3(region.position.x+(ix+rng.randf())*spacing,0,
+					region.position.y+(iz+rng.randf())*spacing)
+				# Consume every candidate's samples before any quality/placement veto.
+				var density_roll:=rng.randf()
+				var quality_roll:=rng.randf()
+				var size_roll:=rng.randf()
+				var width_roll:=rng.randf()
+				var tint_roll:=rng.randf()
+				var kind_roll:=rng.randf()
+				if quality_roll>quality:
+					continue
+				var shore_cover:=1.0
+				if mainland:
+					var inland:=p.x
+					p.x+=500+shore_shift(p.z)
+					if station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
+						continue
+					shore_cover=1.0-smoothstep(-13.0,-2.0,inland)
+					p.y=world._get_exact_ground_y(p.x,p.z)
+				else:
+					p.y=Landscape.height_at(p,LANDSCAPE_OFFSET)
+					if p.y<.75:
+						continue
+					shore_cover=smoothstep(.75,2.8,p.y)
+					var slope:=maxf(absf(Landscape.height_at(p+Vector3.RIGHT,LANDSCAPE_OFFSET)-p.y),
+						absf(Landscape.height_at(p+Vector3.BACK,LANDSCAPE_OFFSET)-p.y))
+					if slope>.72:
+						continue
+				var blocked:=false
+				for footprint: Rect2 in clear:
+					if footprint.has_point(Vector2(p.x,p.z)):
+						blocked=true
+						break
+				if blocked:
+					continue
+				var wear:=0.0 if mainland else Landscape.wear_at(p,LANDSCAPE_OFFSET)
+				var patch: float=world._ground_patch_density(p)
+				var density:=lerpf(.18,.94,patch)*lerpf(.12,1.0,shore_cover)*(1.0-smoothstep(.44,.88,wear))
+				if density_roll>density:
+					continue
+				p.y+=.008
+				var tint:=Color(.20,.30,.10).lerp(Color(.36,.40,.18),tint_roll)
+				tint=tint.lerp(Color(.42,.40,.23),1.0-shore_cover)
+				if kind_roll<.075 and patch>.55 and wear<.35:
+					var tuft_rng:=RandomNumberGenerator.new()
+					tuft_rng.seed=hash(p)
+					world._queue_tall_grass_instance(p,lerpf(.30,.52,size_roll),tint,tuft_rng)
+				else:
+					world._queue_grass_instance(p,lerpf(.18,.40,size_roll),lerpf(.35,.65,width_roll),tint)
+				count+=1
+	print("[COAST_COVER] clumps=",count," quality=",snappedf(quality,.01))
 
 # Small orchards on every island: fruit trees double as food sources for
 # bots and players visiting by boat.

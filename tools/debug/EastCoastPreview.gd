@@ -12,7 +12,28 @@ func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void
 	camera.position=position
 	camera.fov=fov
 	camera.look_at(target)
-	for i in 30: await RenderingServer.frame_post_draw
+	var world=current_scene
+	world.player.position=camera.position
+	world._update_grass_visibility()
+	for i in 30:
+		world._update_near_ground_cover()
+		await RenderingServer.frame_post_draw
+	while is_instance_valid(world._near_ground_cover) and not world._near_ground_cover.pending.is_empty():
+		world._update_near_ground_cover()
+		await RenderingServer.frame_post_draw
+	if "--measure" in selected:
+		var cpu: Array[float]=[]
+		var gpu: Array[float]=[]
+		var started:=Time.get_ticks_usec()
+		for i in 120:
+			await RenderingServer.frame_post_draw
+			cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())+RenderingServer.get_frame_setup_time_cpu())
+			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
+		var fps:=120.0*1000000.0/(Time.get_ticks_usec()-started)
+		cpu.sort()
+		gpu.sort()
+		print("COAST_MEASURE ",JSON.stringify({"view":label_,"fps":fps,"cpu_median_ms":cpu[60],
+			"cpu_p95_ms":cpu[114],"gpu_median_ms":gpu[60],"gpu_p95_ms":gpu[114]}))
 	root.get_texture().get_image().save_png(output_dir+"/preview-"+label_+".png")
 	var vp:=root.get_viewport_rid()
 	print("PREVIEW ",label_," draws=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
@@ -58,6 +79,17 @@ func run() -> void:
 	var trees:=C.Landscape.preview_forest(world._forest_tree_meshes,true)
 	trees.position=C.LANDSCAPE_OFFSET
 	world.add_child(trees)
+	var tree_positions: Array=[]
+	for spec: Dictionary in C.Landscape.trees():
+		tree_positions.append(C.Landscape.tree_transform(spec,C.LANDSCAPE_OFFSET).origin)
+	await world._build_forest_understory_multimeshes(tree_positions)
+	# The same script can compare an older exported pack lacking this method.
+	if "--baseline" not in OS.get_cmdline_user_args():
+		var coast:=C.new()
+		await coast.call("append_ground_cover",world)
+	await world._flush_grass_batches()
+	world.player=Node3D.new()
+	world.add_child(world.player)
 	camera=Camera3D.new()
 	camera.far=2400
 	world.add_child(camera)
@@ -118,6 +150,13 @@ func run() -> void:
 	await shot("almacen-frente",C.Military.DEPOT.pos+Vector3(.4,1.8,-8),C.Military.DEPOT.pos+Vector3(0,1.5,0),62)
 	await shot("islas-aerea",C.CAY+Vector3(-160,60,140),C.CAY+Vector3.UP*7)
 	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
+	await shot("base-suelo",C.CAY+Vector3(-35,5.9,0),C.CAY+Vector3(-9,4.4,6),66)
+	var undergrowth:=C.CAY+Vector3(-61,0,28)
+	undergrowth.y=C.Landscape.height_at(undergrowth,C.LANDSCAPE_OFFSET)
+	await shot("sotobosque",undergrowth+Vector3(0,1.65,0),undergrowth+Vector3(11,.7,-4),66)
+	var dune:=C.CAY+Vector3(-85,0,25)
+	dune.y=C.Landscape.height_at(dune,C.LANDSCAPE_OFFSET)
+	await shot("transicion-isla",dune+Vector3(-3,2.2,4),undergrowth+Vector3(0,1,0),66)
 	await shot("campamento",C.SALT_ISLAND+Vector3(2,23,48),C.SALT_ISLAND+Vector3.UP*3,58)
 	var tents:=C.Military.tents()
 	for id in world.coast_loot:
