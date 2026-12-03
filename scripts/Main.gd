@@ -922,6 +922,9 @@ func _ready() -> void:
 			if _scene_quitting: return
 		await _prepare_world_entry_render()
 		if _scene_quitting: return
+		if GraphicsSettings.cloud_mode() and is_instance_valid(player):
+			await player.warm_water_step(get_viewport().get_camera_3d())
+			if _scene_quitting: return
 	# Wait for an actual rendered frame, including the last near-detail batch,
 	# before exposing the scene. process_frame resumes BEFORE rendering.
 	if DisplayServer.get_name() != "headless":

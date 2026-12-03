@@ -8967,8 +8967,23 @@ func _get_water_audio():
 		owner_node = owner_node.get_parent()
 	return null
 
-func _spawn_water_splash(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO) -> void:
-	var scene := get_tree().current_scene
+## Draw the real wading effects behind the loading overlay. Creating the
+## resources alone does not compile the particle and transparent draw paths.
+func warm_water_step(camera: Camera3D) -> void:
+	if camera == null or DisplayServer.get_name() == "headless":
+		return
+	var holder := Node3D.new()
+	add_child(holder)
+	var pos := camera.to_global(Vector3(0, -0.35, -2.5))
+	_spawn_water_splash(pos, 0.8, Vector3.FORWARD, holder)
+	_spawn_water_ripples(pos, 0.8, Vector3.FORWARD, holder)
+	for frame in 8:
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+	holder.free()
+
+func _spawn_water_splash(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO, parent: Node3D = null) -> void:
+	var scene := parent if parent != null else get_tree().current_scene
 	if scene == null:
 		return
 	strength = clampf(strength, 0.1, 1.0)
@@ -9018,8 +9033,8 @@ func _spawn_water_splash(at_pos: Vector3, strength: float = 1.0, motion: Vector3
 	cleanup.tween_callback(particles.queue_free)
 
 # Ondas concéntricas en el agua: anillos que se expanden y se desvanecen
-func _spawn_water_ripples(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO) -> void:
-	var scene := get_tree().current_scene
+func _spawn_water_ripples(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO, parent: Node3D = null) -> void:
+	var scene := parent if parent != null else get_tree().current_scene
 	if scene == null:
 		return
 	strength = clampf(strength, 0.1, 1.0)
@@ -9063,7 +9078,7 @@ void fragment() {
 		mat.shader = _water_ripple_shader
 		var travel := lerpf(0.45, 1.65, strength) * (1.0 - float(i) * 0.12)
 		mat.set_shader_parameter("travel", travel)
-		mat.set_shader_parameter("phase", randf_range(0.0, TAU))
+		mat.set_shader_parameter("phase", randf_range(0.0, TAU) if parent == null else float(i))
 		mat.set_shader_parameter("opacity", lerpf(0.30, 0.55, strength) / (1.0 + float(i) * 0.4))
 		ring.material_override = mat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
