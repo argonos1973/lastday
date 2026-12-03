@@ -23,7 +23,9 @@ class Net extends Node:
 	var animals := {}
 class World extends "res://scripts/Main.gd":
 	func _ready(): set_process(false); set_physics_process(false)
-	func _exit_tree(): pass
+	func _exit_tree():
+		_quit_final_sent = true
+		super._exit_tree()
 	func _world_entry_render_positions(original_position: Vector3) -> Array[Vector3]:
 		return [Vector3(20, 2, 20), original_position]
 	func _update_near_ground_cover():
@@ -31,15 +33,29 @@ class World extends "res://scripts/Main.gd":
 	func update_cover_real(): super._update_near_ground_cover()
 func _initialize(): call_deferred("run")
 func run():
+	var previous_mute := AudioServer.is_bus_mute(0)
+	AudioServer.set_bus_mute(0, false)
 	var world := World.new(); root.add_child(world); current_scene = world
 	world.net=Net.new();world.add_child(world.net)
 	world.player=Player.new();world.add_child(world.player)
 	world._near_ground_cover=Cover.new();world.add_child(world._near_ground_cover)
-	world._loading_overlay=CanvasLayer.new();world.add_child(world._loading_overlay)
+	world._create_loading_overlay()
+	world._hold_loading_audio()
 	var avatars := []
 	for i in 4:
 		var avatar := Avatar.new();world.add_child(avatar);avatars.append(avatar);world._pending_puppets.append(avatar)
 	var errors := 0
+	var audio := AudioSystem.new()
+	world.add_child(audio)
+	audio.set_process(false)
+	var previous_volume := AudioServer.get_bus_volume_db(0)
+	AudioServer.set_bus_volume_db(0, -6.0)
+	audio.setup(world.player, null)
+	if not is_equal_approx(AudioServer.get_bus_volume_db(0), -6.0):
+		errors += 1;push_error("Starting ambience must preserve the user's Master volume")
+	AudioServer.set_bus_volume_db(0, previous_volume)
+	if not AudioServer.is_bus_mute(0):
+		errors += 1;push_error("World construction and render preparation must be silent")
 	world._process_pending_puppets();world._process_pending_puppets()
 	var count := 0
 	for avatar in avatars: count += avatar.setups
@@ -106,11 +122,38 @@ func run():
 	world._entry_render_focus = Vector3.INF
 	camera.global_transform = original_view
 	world._grass_batch_nodes.clear()
+	var sea := preload("res://scripts/SeaAmbience.gd").new()
+	world.add_child(sea)
+	sea.set_process(false)
+	world.player.position = Vector3(preload("res://scripts/EastCoast.gd").shore_x(437), .2, 437)
+	sea._process(.31)
+	if sea._player.playing:
+		errors += 1;push_error("Surf must not start while the loading overlay covers the world")
+	world._loading_countdown = .001
+	world._process_loading_countdown(.01)
+	sea._process(.31)
+	if AudioServer.is_bus_mute(0) or not sea._player.playing or sea._player.volume_db > -19.0:
+		errors += 1;push_error("Completing loading restores sound and starts quieter surf at the shore")
+	world.player.position.x -= 200
+	sea._process(.31)
+	if sea._player.playing:
+		errors += 1;push_error("The surf must still stop inland")
+	AudioServer.set_bus_mute(0, true)
+	world._create_loading_overlay()
+	world._loading_countdown = .001
+	world._process_loading_countdown(.01)
+	if not AudioServer.is_bus_mute(0):
+		errors += 1;push_error("Loading must preserve the user's existing mute preference")
+	AudioServer.set_bus_mute(0, false)
+	world._create_loading_overlay()
 	world._near_ground_cover.pending=[1,2,3]
 	world._scene_quitting=true
 	await world._prepare_world_entry_details()
 	await world._prepare_world_entry_render()
 	if world._near_ground_cover.pending.size()!=3: errors+=1;push_error("Disconnect/quit cancels the entry preparation")
 	world.queue_free();for i in 4:await process_frame
+	if AudioServer.is_bus_mute(0):
+		errors += 1;push_error("Leaving during loading must not leave the menu muted")
+	AudioServer.set_bus_mute(0, previous_mute)
 	print("WORLD_ENTRY errors=",errors)
 	quit(1 if errors else 0)

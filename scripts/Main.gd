@@ -572,6 +572,8 @@ var _world_rng := RandomNumberGenerator.new()
 var _terrain_rng := RandomNumberGenerator.new()
 
 var _loading_overlay: CanvasLayer = null
+var _loading_audio_held := false
+var _loading_audio_was_muted := false
 var _loading_label: Label = null
 var _loading_bg: TextureRect = null
 var _loading_tip_label: Label = null
@@ -640,6 +642,7 @@ const _LOADING_TIPS := [
 
 
 func _create_loading_overlay() -> void:
+	_hold_loading_audio()
 	_loading_overlay = CanvasLayer.new()
 	_loading_overlay.name = "LoadingOverlay"
 	_loading_overlay.layer = 100
@@ -720,6 +723,19 @@ func _create_loading_overlay() -> void:
 	var win := get_window()
 	if win != null and not win.size_changed.is_connected(_on_loading_window_resized):
 		win.size_changed.connect(_on_loading_window_resized)
+
+func _hold_loading_audio() -> void:
+	if _loading_audio_held:
+		return
+	_loading_audio_was_muted = AudioServer.is_bus_mute(0)
+	_loading_audio_held = true
+	AudioServer.set_bus_mute(0, true)
+
+func _release_loading_audio() -> void:
+	if not _loading_audio_held:
+		return
+	AudioServer.set_bus_mute(0, _loading_audio_was_muted)
+	_loading_audio_held = false
 
 func _loading_scale_factor() -> float:
 	var w := 1280.0
@@ -940,6 +956,7 @@ func _ready() -> void:
 		_loading_label = null
 		_loading_bg = null
 		_loading_tip_label = null
+	_release_loading_audio()
 	if GraphicsSettings.cloud_mode():
 		print("[GEN] entry_to_control=", Time.get_ticks_msec() - entry_started, "ms")
 	if hud != null:
@@ -1156,6 +1173,7 @@ func _process_loading_countdown(delta: float) -> void:
 		_loading_bg = null
 		_loading_tip_label = null
 		_loading_bar = null
+		_release_loading_audio()
 		_try_show_offline_death_notice()
 		return
 	var secs := ceili(_loading_countdown)
@@ -1163,6 +1181,7 @@ func _process_loading_countdown(delta: float) -> void:
 		_loading_label.text = GameLang.t("Iniciando... %d", "Starting... %d") % secs
 
 func _exit_tree() -> void:
+	_release_loading_audio()
 	# Force final state + inventory sync before disconnecting
 	if net != null and net.is_connected and not net.is_dedicated_server:
 		if not _quit_final_sent:

@@ -2,6 +2,7 @@ extends Node
 ## Surf ambience for the open sea: one loop whose volume follows the local
 ## player's distance to the irregular waterline (and goes quiet inland).
 const Coast = preload("res://scripts/EastCoast.gd")
+const SHORE_VOLUME_DB := -20.0
 
 var _player: AudioStreamPlayer
 var _timer := 0.0
@@ -22,6 +23,10 @@ func _process(delta: float) -> void:
 		return
 	_timer = 0.3
 	var world = get_parent()
+	if world != null and world.get("_loading_overlay") != null:
+		if _player.playing:
+			_player.stop()
+		return
 	var player = world.get("player") if world != null else null
 	var dist := INF
 	if is_instance_valid(player):
@@ -34,7 +39,7 @@ func _process(delta: float) -> void:
 		if _player.playing:
 			_player.stop()
 		return
-	var vol := lerpf(-11.0, -80.0, clampf((dist - 14.0) / 70.0, 0.0, 1.0))
+	var vol := lerpf(SHORE_VOLUME_DB, -80.0, clampf((dist - 14.0) / 70.0, 0.0, 1.0))
 	_player.volume_db = vol
 	if vol > -79.0 and not _player.playing:
 		_player.play()

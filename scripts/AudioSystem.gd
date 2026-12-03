@@ -131,10 +131,8 @@ var _cached_campfire_audio: Dictionary = {}
 func setup(new_player, new_day_cycle) -> void:
 	player = new_player
 	day_cycle = new_day_cycle
-	var master_index := AudioServer.get_bus_index("Master")
-	if master_index >= 0:
-		AudioServer.set_bus_mute(master_index, false)
-		AudioServer.set_bus_volume_db(master_index, 0.0)
+	# Master belongs to user settings and the world's loading gate. Starting
+	# ambient streams must not unmute an in-progress load or reset its volume.
 	_create_players()
 	_load_audio()
 
