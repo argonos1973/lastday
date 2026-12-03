@@ -7,9 +7,14 @@ const I18N = {
     "lbl-available": "available",
     "lbl-latency": "web latency",
     play: "PLAY NOW",
-    streamResolution: "Video resolution",
+    streamResolution: "Game resolution",
+    autoQuality: "Auto · Smooth",
+    light: "720p · Light",
     fullHD: "1080p · Full HD",
-    balanced: "900p · Lower bandwidth",
+    balanced: "900p · Balanced",
+    profileNote: "Auto starts the game at 720p or 900p to fit the player. Resolution stays fixed for that session.",
+    hide: "Hide game", options: "Options",
+    hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
     starting: "starting session…",
     retryVideo: "Reconnect video",
@@ -22,9 +27,9 @@ const I18N = {
     mic: "Microphone",
     end: "End session",
     hint: "Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.",
-    touchGame: "Game controls", touchMenus: "Menu controls",
-    touchMenuHint: "Tap directly on a menu button. After joining the world, tap Game controls.",
-    touchGameHint: "Drag on the left to walk and on the right to look. Switch to Menu controls to tap menus.",
+    touchMode: "Touch controls", move: "Move", look: "Look",
+    touchHint: "Tap menus directly. Drag the stick to walk and swipe the camera pad to look.",
+    touchWaiting: "Touch controls will be ready when the video connects.",
     jump: "Jump", interact: "Interact", inventory: "Inventory", attack: "Attack",
     online: "ONLINE",
     closed: "CLOSED",
@@ -32,8 +37,8 @@ const I18N = {
     creating: "Creating an isolated session…",
     full: "Server full. Queue position: ",
     waiting: "Server full. Waiting for a free slot…",
-    "status-line": "profile {p} · {s}",
-    "status-line-ms": "profile {p} · {s} · web {ms} ms",
+    sessionReady: "Session ready",
+    "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "session not authenticated or ended",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
     "mic-help": "Enable the microphone from the streaming side menu when the browser asks for it.",
@@ -47,9 +52,14 @@ const I18N = {
     "lbl-available": "disponibles",
     "lbl-latency": "latencia web",
     play: "JUGAR AHORA",
-    streamResolution: "Resolución del vídeo",
+    streamResolution: "Resolución del juego",
+    autoQuality: "Automático · Fluidez",
+    light: "720p · Ligero",
     fullHD: "1080p · Full HD",
-    balanced: "900p · Menor consumo",
+    balanced: "900p · Equilibrado",
+    profileNote: "Automático inicia el juego a 720p o 900p según el espacio del vídeo. La resolución se mantiene durante esa sesión.",
+    hide: "Ocultar partida", options: "Opciones",
+    hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
     starting: "iniciando sesión…",
     retryVideo: "Reconectar vídeo",
@@ -62,9 +72,9 @@ const I18N = {
     mic: "Micrófono",
     end: "Finalizar sesión",
     hint: "Usa las flechas para moverte. Pulsa «Activar ratón para jugar» para girar la cámara. Pulsa Esc para liberar el ratón.",
-    touchGame: "Controles de juego", touchMenus: "Controles de menú",
-    touchMenuHint: "Toca directamente los botones del menú. Al entrar en el mundo, pulsa Controles de juego.",
-    touchGameHint: "Arrastra a la izquierda para caminar y a la derecha para mirar. Usa Controles de menú para tocar los menús.",
+    touchMode: "Controles táctiles", move: "Mover", look: "Cámara",
+    touchHint: "Toca los menús directamente. Arrastra el mando para caminar y desliza el dedo en Cámara para mirar.",
+    touchWaiting: "Los controles táctiles estarán listos cuando conecte el vídeo.",
     jump: "Saltar", interact: "Interactuar", inventory: "Inventario", attack: "Atacar",
     online: "EN LÍNEA",
     closed: "CERRADO",
@@ -72,8 +82,8 @@ const I18N = {
     creating: "Creando una sesión aislada…",
     full: "Servidor lleno. Posición en cola: ",
     waiting: "Servidor lleno. Esperando una plaza libre…",
-    "status-line": "perfil {p} · {s}",
-    "status-line-ms": "perfil {p} · {s} · web {ms} ms",
+    sessionReady: "Sesión lista",
+    "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
     "mic-help": "Activa el micrófono desde el menú lateral del streaming cuando el navegador lo solicite.",
@@ -81,7 +91,7 @@ const I18N = {
   }
 };
 
-let LANG = localStorage.getItem("ldcloud-lang") || "en";
+let LANG = localStorage.getItem("ldcloud-lang") || (navigator.language.startsWith("es") ? "es" : "en");
 if (!I18N[LANG]) LANG = "en";
 
 function t(key) { return (I18N[LANG] && I18N[LANG][key]) || I18N.en[key] || key; }
@@ -105,47 +115,55 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
 }));
 
 
-const streamSizes = { alto: { width: 1920, height: 1080 }, medio: { width: 1600, height: 900 } };
-
-function configureStream({ width, height }) {
-  // One video pixel per physical display pixel, including fullscreen on Retina.
-  const sizePlayer = () => $("player").style.setProperty("--native-width", `${width / window.devicePixelRatio}px`);
-  sizePlayer();
-  window.addEventListener("resize", sizePlayer);
-  document.addEventListener("fullscreenchange", sizePlayer);
-  const frame = $("stream");
-  installTabletControls(frame);
-  let timer;
-  frame.addEventListener("load", () => {
-    clearInterval(timer);
-    const until = performance.now() + 45000;
-    let configured = false;
-    const sync = () => {
-      if (performance.now() >= until) return clearInterval(timer);
-      const child = frame.contentWindow;
-      if (!frame.contentDocument || !child?.webrtcInput?.inputAttached) return;
-      if (!configured) {
-        child.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
-        child.postMessage({ type: "setScaleLocally", value: true }, location.origin);
-        configured = true;
-      }
-      const canvas = frame.contentDocument.getElementById("videoCanvas");
-      // Reapplying the same size clears Selkies' video decoder and its current frame.
-      if (child.manual_resolution && canvas?.width === width && canvas.height === height) {
-        clearInterval(timer);
-      } else {
-        child.postMessage({ type: "setManualResolution", width, height }, location.origin);
-      }
-    };
-    timer = setInterval(sync, 1000);
-    sync();
-  });
-}
-
 const $ = id => document.getElementById(id);
-let refreshTimer = null, activeSession = null, launchUrl = null, videoState = "idle";
+const modal = $("player-modal"), frame = $("stream"), profileSelect = $("stream-profile");
+const langBar = document.querySelector(".lang-bar");
+const tablet = installTabletControls(frame, toggleFullscreen);
+const heights = { minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
+let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer;
 let scopedSessions = null;
 const tabKey = "ldcloud-session";
+const profileKey = "ldcloud-quality";
+const savedProfile = localStorage.getItem(profileKey);
+if ([...profileSelect.options].some(o => o.value === savedProfile)) profileSelect.value = savedProfile;
+profileSelect.onchange = () => localStorage.setItem(profileKey, profileSelect.value);
+
+function requestedProfile() {
+  if (profileSelect.value !== "auto") return profileSelect.value;
+  const box = $("stream-box").getBoundingClientRect();
+  const pixels = Math.min(box.width, box.height * 16 / 9) * window.devicePixelRatio;
+  return pixels <= 1280 ? "bajo" : "medio";
+}
+
+function showResolution(profile) {
+  const height = heights[profile], width = height * 16 / 9;
+  $("stream-resolution").textContent = `${width} × ${height}`;
+  $("player").style.setProperty("--native-width", `${width / window.devicePixelRatio}px`);
+}
+window.addEventListener("resize", () => { if (activeSession) showResolution(activeSession.profile); });
+frame.addEventListener("load", () => {
+  clearInterval(syncTimer);
+  if (!modal.open || videoState !== "ready" || !activeSession) return;
+  const height = heights[activeSession.profile], width = height * 16 / 9;
+  const until = performance.now() + 45000;
+  let configured = false;
+  const sync = () => {
+    if (performance.now() >= until) return clearInterval(syncTimer);
+    const doc = frame.contentDocument, child = doc?.defaultView;
+    if (!child?.webrtcInput?.inputAttached) return;
+    if (!configured) {
+      child.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
+      child.postMessage({ type: "setScaleLocally", value: true }, location.origin);
+      configured = true;
+    }
+    const canvas = doc.getElementById("videoCanvas");
+    // Setting the same resolution again clears Selkies' decoder.
+    if (child.manual_resolution && canvas?.width === width && canvas.height === height) clearInterval(syncTimer);
+    else child.postMessage({ type: "setManualResolution", width, height }, location.origin);
+  };
+  syncTimer = setInterval(sync, 1000);
+  sync();
+});
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: "same-origin", cache: "no-store", ...opts });
@@ -180,7 +198,8 @@ function controlUrl(s) {
 }
 
 async function connectVideo() {
-  if (videoState === "connecting") return;
+  if (!activeSession || !modal.open || videoState === "connecting") return;
+  const own = ++attempt;
   videoState = "connecting";
   $("retry-video").disabled = true;
   $("stream-status").textContent = t("starting");
@@ -188,8 +207,9 @@ async function connectVideo() {
   do {
     try {
       const r = await fetch(launchUrl || path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000) });
+      if (own !== attempt) return;
       if (r.ok && r.headers.get("Content-Type")?.includes("text/html")) {
-        $("stream").src = path;
+        frame.src = path;
         launchUrl = null;
         videoState = "ready";
         break;
@@ -197,38 +217,79 @@ async function connectVideo() {
       if (r.status === 401 || r.status === 404) break;
     } catch { /* cold backend or transient gateway error */ }
     await new Promise(resolve => setTimeout(resolve, 1000));
+    if (own !== attempt) return;
   } while (performance.now() < until);
   if (videoState === "connecting") videoState = "failed";
-  $("stream-status").textContent = videoState === "ready"
-    ? tf("status-line", { p: activeSession.profile, s: "running" }) : t("videoUnavailable");
+  $("stream-status").textContent = t(videoState === "ready" ? "sessionReady" : "videoUnavailable");
   $("retry-video").disabled = false;
 }
 
+function showModal() {
+  if (!modal.open) {
+    $("option-list").append(langBar);
+    modal.showModal();
+    tablet.start();
+  }
+}
 function openPlayer(s, url) {
-  clearInterval(refreshTimer);
   activeSession = { id: s.id, profile: s.profile, scoped: Boolean(s.control_url) };
   launchUrl = url;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
-  $("home").classList.add("hidden");
-  $("player").querySelector(".toolbar").append(document.querySelector(".lang-bar"));
-  $("player").classList.remove("hidden");
-  configureStream(streamSizes[s.profile] || streamSizes.medio);
+  showModal();
+  showResolution(s.profile);
+  $("hide-player").disabled = false;
+  $("end").disabled = false;
   connectVideo();
-  if (!activeSession.scoped) return;
-  setInterval(async () => {
-    if (videoState !== "ready") return;
-    const t0 = performance.now();
-    try {
-      const { session } = await api(controlUrl(activeSession));
-      if (session.id !== s.id || !["running", "starting"].includes(session.state)) throw new Error();
-      $("stream-status").textContent = tf("status-line-ms", { p: s.profile, s: session.state, ms: Math.round(performance.now() - t0) });
-    } catch { $("stream-status").textContent = t("unauthenticated"); }
-  }, 10000);
 }
+
+setInterval(async () => {
+  if (!modal.open || !activeSession?.scoped || videoState !== "ready") return;
+  const own = attempt, t0 = performance.now();
+  try {
+    const { session } = await api(controlUrl(activeSession));
+    if (own !== attempt) return;
+    if (session.id !== activeSession.id || !["running", "starting"].includes(session.state)) throw new Error();
+    $("stream-status").textContent = tf("status-line-ms", { s: t(session.state === "running" ? "sessionReady" : "starting"), ms: Math.round(performance.now() - t0) });
+  } catch { if (own === attempt) $("stream-status").textContent = t("unauthenticated"); }
+}, 10000);
+
+modal.addEventListener("cancel", e => {
+  // Escape inside the game releases the mouse or closes inventory, not the whole player.
+  if (!activeSession || document.activeElement === frame) e.preventDefault();
+});
+modal.addEventListener("close", () => {
+  if (modal.open) return;
+  ++attempt;
+  videoState = "idle";
+  clearInterval(syncTimer);
+  tablet.stop();
+  frame.contentDocument?.exitPointerLock?.();
+  frame.removeAttribute("src");
+  $("options").open = false;
+  $("home").before(langBar);
+  if (activeSession) {
+    $("play").hidden = true;
+    profileSelect.disabled = true;
+    $("resume").hidden = false;
+    $("message").textContent = t("hiddenGame");
+    $("resume").focus();
+  }
+  refresh();
+});
+$("hide-player").onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  modal.close();
+};
 
 async function resumeTab() {
   const saved = JSON.parse(sessionStorage.getItem(tabKey) || "null");
   if (!saved || !/^[0-9a-f]{8}$/.test(saved.id)) return false;
+  if (activeSession?.id === saved.id && !activeSession.scoped && launchUrl) {
+    // A hidden legacy stream may not have finished exchanging its launch URL for a cookie.
+    showModal();
+    connectVideo();
+    return true;
+  }
   try {
     const { session } = await api(controlUrl(saved));
     if (session.id === saved.id && ["running", "starting"].includes(session.state)) {
@@ -254,32 +315,41 @@ async function legacySession() {
   }
 }
 
-async function createSession() {
+function waitForSlot(profile) {
+  queueTimer = setTimeout(async () => {
+    let available = false;
+    try { available = (await api("/api/status")).sessions_available > 0; }
+    catch { /* A failed status read does not create a session. */ }
+    if (!available) return waitForSlot(profile);
+    queueTimer = null;
+    try { await createSession(profile); }
+    catch (e) {
+      if (modal.open) modal.close();
+      $("play").disabled = false;
+      $("message").textContent = e.message;
+    }
+  }, 8000);
+}
+
+async function createSession(profile) {
+  showModal();
+  profile ||= requestedProfile();
+  showResolution(profile);
+  $("stream-status").textContent = t("creating");
+  $("retry-video").disabled = $("end").disabled = $("hide-player").disabled = true;
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile: $("stream-profile")?.value || "alto" })
+    body: JSON.stringify({ profile })
   });
   if (r.queued) {
+    modal.close();
     // No slot free: poll until one opens and retry automatically, so a
     // waiting player is admitted without having to click again.
     $("message").textContent = tf("waiting", { n: r.position });
-    if (!queueTimer) {
-      queueTimer = setInterval(async () => {
-        try {
-          const s = await api("/api/status");
-          if (s.sessions_available > 0) {
-            clearInterval(queueTimer);
-            queueTimer = null;
-            $("message").textContent = t("creating");
-            await createSession();
-          }
-        } catch { /* transient, next tick retries */ }
-      }, 8000);
-    }
+    if (!queueTimer) waitForSlot(profile);
     return;
   }
-  if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
   openPlayer(r.session, r.session.control_url ? null : r.play_url);
 }
 
@@ -293,30 +363,43 @@ $("play").addEventListener("click", async () => {
     const existing = await legacySession();
     if (existing) {
       $("message").textContent = t("existingSession");
+      $("play").hidden = profileSelect.disabled = true;
       $("resume").hidden = false;
     } else {
       $("resume").hidden = true;
       await createSession();
     }
   } catch (e) {
-    if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+    if (modal.open && !activeSession) modal.close();
     $("message").textContent = e.message;
   }
   finally { btn.disabled = queueTimer !== null; }
 });
 $("resume").addEventListener("click", async () => {
+  $("resume").disabled = true;
   try {
-    const existing = await legacySession();
-    if (existing) openPlayer(existing);
-    else { $("resume").hidden = true; $("message").textContent = t("unauthenticated"); }
+    if (await resumeTab()) return;
+    const existing = !activeSession && await legacySession();
+    if (existing) { openPlayer(existing); return; }
+    activeSession = null;
+    profileSelect.disabled = false;
+    $("resume").hidden = true;
+    $("play").hidden = $("play").disabled = false;
+    $("message").textContent = t("unauthenticated");
   } catch (e) { $("message").textContent = e.message; }
+  finally { $("resume").disabled = false; }
 });
 
-$("fullscreen").addEventListener("click", () => {
+$("fullscreen").hidden = !document.fullscreenEnabled;
+async function toggleFullscreen() {
+  if (!document.fullscreenEnabled) return;
   const el = $("player");
-  if (document.fullscreenElement) document.exitFullscreen();
-  else el.requestFullscreen();
-});
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await el.requestFullscreen();
+  } catch (e) { $("stream-status").textContent = e.message; }
+}
+$("fullscreen").addEventListener("click", toggleFullscreen);
 $("enlarge")?.addEventListener("click", () => {
   const enlarged = $("player").classList.toggle("enlarged");
   $("enlarge").setAttribute("aria-pressed", String(enlarged));
@@ -340,4 +423,4 @@ $("end").addEventListener("click", async () => {
 
 applyLang();
 refresh();
-refreshTimer = setInterval(refresh, 5000);
+setInterval(() => { if (!modal.open) refresh(); }, 5000);

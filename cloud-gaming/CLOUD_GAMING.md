@@ -49,6 +49,8 @@ La portada espera a que responda el vídeo antes de mostrarlo. **Reconectar víd
 
 `/api/status` y la consulta de una sesión leen el estado en memoria. El supervisor comprueba Docker en segundo plano; la creación, la retirada y las estadísticas de los contenedores no bloquean el bucle que reenvía el vídeo. Una plaza se reserva antes de lanzar Docker y no se reutiliza hasta que termina la retirada.
 
+Al cerrar una plaza, el orquestador guarda `state/performance/<id>.json` fuera de la carpeta de la sesión, sin exponerlo en la web. Incluye el motivo de cierre, las ventanas medidas de juego conectado (FPS mínimos, peor fotograma y recuentos de tirones) y, si Selkies todavía responde, sus contadores de vídeo. Un episodio de omisión no es un número de fotogramas perdidos. `null` indica que la fuente no estaba disponible y `windows: 0` que no hubo muestras de juego en el registro leído. Se leen como máximo los últimos 4 MiB del log actual; no se guardan posiciones, contenido del juego ni credenciales.
+
 La ventana se ejecuta como aplicación única maximizada (`SELKIES_WM=true`), con escritorio bloqueado (`SELKIES_DESKTOP=false|locked`), sin menús ni atajos del gestor de ventanas. La imagen base no incluye terminal ni escritorio.
 
 ## Hardware comprobado el 2026-11-28
@@ -104,9 +106,15 @@ Validado en .52: sesión `minimo` creada por API, contenedor healthy, captura `/
 
 ## Controles del navegador
 
-Last Day usa las flechas para mover al personaje. Con el mundo cargado, pulsa **Activar ratón para jugar** en la franja superior. El botón activa el modo juego de Selkies desde el clic real del usuario, necesario para que el navegador autorice la captura. La franja solo indica **Ratón capturado** cuando `pointerLockElement` corresponde al control de entrada del stream; estar en pantalla completa no basta. El clic del botón no se envía al juego. Se libera con `Ctrl+Shift+X`; el botón reaparece para recuperar la captura. Los menús conservan el cursor normal cuando se libera.
+La partida se abre en una modal sobre la portada. **Ocultar partida** desconecta el vídeo, pero no finaliza la sesión: **Retomar mi partida** vuelve a la misma plaza mientras no haya caducado. **Opciones → Finalizar sesión** sí libera la plaza. En escritorio, **Activar ratón para jugar** captura el movimiento relativo sin ampliar la pestaña. **Pantalla completa** es un control independiente del reproductor. `Tab` abre el inventario y libera el ratón; al cerrar el inventario, otro clic en **Activar ratón para jugar** recupera la cámara. Selkies muestra la forma que envía X11; el lanzador configura una flecha incluso cuando la imagen Linux no tiene un tema de cursores instalado.
 
-El atajo `Ctrl+Shift+X` y el modo juego del menú de Selkies siguen disponibles. Sin captura, el ratón envía posiciones absolutas y se detiene en los bordes del navegador. `Ctrl+Shift+clic izquierdo` captura solo el cursor y `Ctrl+Shift+F` activa pantalla completa. Se requiere HTTPS (o localhost); la franja avisa si falta y muestra un error si el navegador rechaza la captura.
+En una pantalla táctil, también con un trackpad conectado, el mando **Mover**, la superficie **Cámara** y las cuatro acciones aparecen debajo del vídeo. Un toque en el vídeo pulsa el menú; arrastrar en la mitad izquierda permite caminar y en la derecha, mirar. Llevar el mando hacia el extremo superior hace correr. **Controles táctiles** permite mostrar u ocultar el panel en cualquier navegador, sin depender de que se identifique como tablet. La pantalla completa pertenece al reproductor completo e incluye los controles; el iframe no puede ampliarse por separado y taparlos.
+
+`node test/test_modal_tablet.cjs` (Playwright en `NODE_PATH`, Chrome en `CHROME_BIN`) comprueba tablet, móvil, pantalla híbrida con puntero fino y escritorio. Usa admisión y vídeo locales: comprueba dos contactos simultáneos, liberación de teclas al cancelar, toque de menú sin doble clic, captura de ratón sin pantalla completa, resolución admitida, pantalla completa del padre y una sola creación de plaza al ocultar y retomar.
+
+Last Day usa las flechas para mover al personaje. El clic del botón de captura no se envía al juego; el navegador lo usa para autorizar el bloqueo del puntero. La franja solo indica **Ratón capturado** cuando `pointerLockElement` corresponde al control de entrada del stream. También se puede salir de la captura con `Esc`.
+
+Dentro de la modal, `Ctrl+Shift+X`, `Ctrl+Shift+clic izquierdo` y **Activar ratón para jugar** capturan el cursor sin cambiar el tamaño de la ventana; `Ctrl+Shift+F` usa la pantalla completa del reproductor completo. Sin captura, el ratón envía posiciones absolutas y se detiene en los bordes del navegador. Se requiere HTTPS (o localhost); la franja avisa si falta y muestra un error si el navegador rechaza la captura.
 
 No se fuerza `SELKIES_RAW_POINTER_MOTION=true|locked`: Selkies aplica su valor por plataforma y permite la preferencia del jugador. En Mac el valor predeterminado es sin movimiento crudo: forzarlo elimina la aceleración local y puede hacer que movimientos lentos resulten demasiado pequeños. Esto no cambia la sensibilidad ni el controlador del cliente de escritorio.
 
@@ -118,15 +126,27 @@ Validación del arreglo (`95755e18`): la regresión gráfica del controlador pas
 
 ## Perfiles de vídeo
 
-| perfil | resolución inicial | FPS | objetivo CBR por sesión |
+| perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|
-| `minimo` | 1280×720 | 30 | 8 Mbps |
-| `bajo` | 1280×720 | 30 | 12 Mbps |
-| `medio` (alternativa web) | 1600×900 | 30 | 16 Mbps |
-| `alto` (web por defecto) | 1920×1080 | 30 | 20 Mbps |
-| `maximo` | 1920×1080 | 60 | 25 Mbps |
+| `minimo` | 1280×720 | 30 | 2,5–8 Mbps |
+| `bajo` | 1280×720 | 30 | 3–12 Mbps |
+| `medio` | 1600×900 | 30 | 4–16 Mbps |
+| `alto` | 1920×1080 | 30 | 5–20 Mbps |
+| `maximo` | 1920×1080 | 60 | 6–25 Mbps |
 
-La portada ofrece Full HD por defecto y 900p para conexiones más lentas. El
+Selkies arranca conservadoramente y ajusta el bitrate dentro de ese rango según
+el caudal que aguante cada camino. Dos sesiones comparten la subida disponible
+en lugar de descartar fotogramas contra dos objetivos fijos. El valor alto del
+rango sigue disponible cuando una sola sesión o el camino lo permite.
+
+Validación aislada con dos clientes `medio` (1600×900) detrás de un límite
+compartido de 12 Mbps: ambos conservaron una mediana de 30 FPS y la conexión
+quedó en `ok`. Con una imagen sintética de alto movimiento, la latencia
+terminó entre 10 y 33 ms tras picos iniciales de 110 ms; no hubo nuevos
+episodios de bloqueo en el último minuto. La prueba mide el reparto adaptativo,
+no el caudal exacto que Cloudflare dará a cada jugador.
+
+**Automático · Fluidez** elige `bajo` si el vídeo de la modal ocupa hasta 1280 píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio que deja el mando); en otro caso elige `medio`. Se decide **antes** de crear la sesión. La selección manual admite 720p, 900p y 1080p y se recuerda en ese navegador. Girar la tablet, ampliar la imagen o retomar una sesión no cambia su resolución. El
 lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
 la ventana: maximizar X11 por sí solo no garantiza que la partida ocupe todo
 el fotograma. El reproductor usa la resolución de la sesión admitida. En
@@ -134,9 +154,12 @@ ventana y en pantalla completa no amplía los píxeles físicos salvo que el
 jugador active **Ampliar imagen**. Esta opción solo cambia el tamaño en la
 pantalla; no cambia el vídeo ni reinicia el juego.
 
-La API sin perfil conserva `bajo`. Dos conexiones Full HD tienen como objetivo
-40 Mbps de vídeo en total, más audio y transporte; no es una medición del
-caudal recibido. Se mantienen dos plazas, Vulkan Mobile, FXAA y escala 3D 1.
+La API sin perfil conserva `bajo`. Dos conexiones Full HD pueden llegar como
+máximo a 40 Mbps de vídeo en total, más audio y transporte, pero el control de
+congestión reparte el caudal real disponible. Se mantienen dos plazas, Vulkan
+Mobile, FXAA y escala 3D 1.
+
+Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos codificadores H.264**: misma aldea, giro de 150 fotogramas y límite de 30 FPS. El peor p95 de GPU entre ambas plazas fue **36,2 ms a 1080p**, **18,2 ms a 900p** y **14,8 ms a 720p** (dos pasadas a 1080p y 720p, una a 900p). En esa escena los dos clientes dieron 30 FPS a 720p y 900p; no es una medición del bosque ni de la latencia desde la tablet.
 
 ## Seguridad aplicada
 
@@ -323,3 +346,13 @@ el directorio completo con el ejecutable y el archivo juntos. La prueba
 `CloudLitterCacheRegression.gd` usa un archivo temporal nuevo indicado en
 `LD_CLOUD_LITTER_CACHE`; ejecutar con Vulkan y `-- --cloud-mode
 --cloud-vegetation-density=1`.
+
+### Retención del cliente en el portátil
+
+`~/lastday-cloud/game/` contiene la única versión para sesiones nuevas. En producción, preparar y verificar ejecutable, biblioteca y caché en un directorio hermano. Bajo un bloqueo exclusivo en `~/lastday-cloud/.release.lock`, intercambiar ambos directorios de forma atómica y renombrar el desplazado a `game-retained-before-<hash de la versión nueva>`. No sobrescribir un ejecutable en uso. Los contenedores abiertos siguen viendo el directorio que ya montaron.
+
+`python3 ~/lastday-cloud/app/bin/prune_cloud_clients.py` muestra los ejecutables retirables; `--apply` los elimina. El recolector compara dispositivo e inodo **dentro del contenedor**: tras el intercambio, `docker inspect` aún puede mostrar la ruta `game` aunque la sesión use la versión anterior. Si no consigue identificar un montaje, no borra nada. Solo retira `LastDay.x86_64` de directorios de versiones antiguas, nunca bibliotecas, cachés o carpetas de jugadores. Para ejecutarlo sin depender del inicio de sesión, el portátil tiene esta entrada en el `crontab` del usuario con acceso a Docker:
+
+```cron
+*/2 * * * * /usr/bin/systemd-cat --identifier=lastday-cloud-client-retention /usr/bin/python3 "$HOME/lastday-cloud/app/bin/prune_cloud_clients.py" --apply
+```

@@ -10,6 +10,11 @@ while [ "$n" -lt 100 ]; do
   n=$((n + 1))
   sleep 0.2
 done
+# Without a cursor theme, Godot inherits X11's root X in menus. Selkies
+# streams that actual shape; changing it here preserves hidden/captured mode.
+if command -v xsetroot >/dev/null 2>&1; then
+  xsetroot -display "${DISPLAY:-:20}" -cursor_name left_ptr || :
+fi
 mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.cache"
 cd /opt/lastday
 # Godot must create its own framebuffer at the capture size. Maximizing the

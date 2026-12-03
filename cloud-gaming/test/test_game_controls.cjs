@@ -85,7 +85,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       await page.evaluate(() => document.exitPointerLock());
       await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     }
-    await release();
+    await page.keyboard.press("Tab");
+    await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     await page.waitForFunction(() => !document.querySelector("#ld-controls-hint button").hidden);
     frames = [];
     await page.mouse.move(300, 400);

@@ -73,6 +73,15 @@
   });
   document.addEventListener("pointerlockchange", refresh);
   document.addEventListener("fullscreenchange", refresh);
+  // Let Selkies send both halves of Tab to Godot. Only release our stream's
+  // relative pointer; closing inventory never recaptures without a click.
+  window.addEventListener("keyup", event => {
+    const target = document.pointerLockElement;
+    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+        && target && target === window.webrtcInput?.element) {
+      document.exitPointerLock();
+    }
+  }, true);
   // Selkies attaches/replaces its input after connecting and reconnecting.
   setInterval(refresh, 500);
   refresh();

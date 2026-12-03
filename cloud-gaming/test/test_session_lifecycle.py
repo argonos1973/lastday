@@ -1,8 +1,11 @@
 """Exercise cold starts, concurrent admission and two tabs on a private loopback proxy."""
 import asyncio
 import importlib.util
+import json
 import socket
 import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -13,13 +16,17 @@ from aiohttp.test_utils import TestClient, TestServer
 
 spec = importlib.util.spec_from_file_location("cloud", Path(__file__).resolve().parents[1] / "orchestrator/cloud_orchestrator.py")
 cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cloud)
+with patch.object(sys, "path", [str(Path(spec.origin).parent), *sys.path]):
+    spec.loader.exec_module(cloud)
 
 
 class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         cloud.SESSIONS.clear()
         cloud.QUEUE.clear()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.patch("STATE", Path(scratch.name))
         self.patch("SECRET", b"test key")
         self.patch("check_config", lambda: None)
         self.patch("PUBLIC_ACCESS", True)
@@ -45,6 +52,33 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
     async def open(self):
         r = await self.client.post("/api/session", json={"profile": "alto"})
         return await r.json()
+
+    async def test_teardown_archives_game_and_video_before_removing_home(self):
+        sess = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        async def metrics(request):
+            self.assertEqual(request.path, f"/s/{sess['id']}/api/metrics")
+            self.assertEqual(request.headers["Authorization"], "Basic dWJ1bnR1OmZpeHR1cmU=")
+            return web.Response(text='fps_hist_count 4\nfps 28\nwebsockets_gate_events{event="triggered",display="primary"} 2\n')
+        backend = web.Application()
+        backend.router.add_get("/s/{sid}/api/metrics", metrics)
+        stream = TestServer(backend)
+        await stream.start_server()
+        self.addAsyncCleanup(stream.close)
+        sess["port"] = stream.port
+        home = cloud.STATE / "homes" / sess["id"]
+        logs = home / ".local/share/godot/app_userdata/Un dia mas/logs"
+        logs.mkdir(parents=True)
+        row = ("[CLIENT_PROFILE] connected=true host=false fps=20.0 frame_p50/p95/p99/max=40/50/55/85ms "
+               "spikes>50=3 spikes>100=0 render_cpu_p95/max=8/17ms render_gpu_p95=43ms private-player-data\n")
+        (logs / "godot.log").write_text(row + row + row.replace("connected=true", "connected=false"))
+        await cloud.destroy_session(sess, remove_home=True, reason="idle")
+        report = json.loads((cloud.STATE / "performance" / (sess["id"] + ".json")).read_text())
+        self.assertFalse(home.exists())
+        self.assertEqual(report["game"]["windows"], 2)
+        self.assertEqual(report["game"]["frames_over_50ms"], 6)
+        self.assertEqual(report["video"]["backpressure_episodes"], 2)
+        self.assertEqual(report["reason"], "idle")
+        self.assertNotIn("private-player-data", str(report))
 
     async def test_tabs_resume_and_close_only_their_own_slot_and_ports_are_reusable(self):
         one, two, queued = await asyncio.gather(self.open(), self.open(), self.open())

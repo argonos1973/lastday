@@ -8,6 +8,7 @@ bound to loopback and are reachable only through this process.
 from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
 import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, subprocess, time
 from pathlib import Path
+from session_performance import archive as archive_performance
 
 def env(name, default):
     return os.environ.get(name, default)
@@ -35,11 +36,11 @@ PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PROFILES = {
-    "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 8000},
-    "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 12000},
-    "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 16000},
-    "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 20000},
-    "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 25000},
+    "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 8000, "min_bitrate": 2500},
+    "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 12000, "min_bitrate": 3000},
+    "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 16000, "min_bitrate": 4000},
+    "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 20000, "min_bitrate": 5000},
+    "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 25000, "min_bitrate": 6000},
 }
 SESSIONS = {}
 QUEUE = []
@@ -177,10 +178,10 @@ def create_container(sess):
         # window). Without that, the default follows the browser window.
         "-e", "SELKIES_ENABLE_RESIZE=true|locked",
         "-e", f"SELKIES_FRAMERATE={profile['fps']}",
-        # Pin the encoder target: through the tunnel the WebSocket controller
-        # repeatedly cut 900p streams to ~0.2 Mbps and remembered that rate.
-        "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']}-{profile['bitrate']}",
-        "-e", "SELKIES_RATE_CONTROL_MODE=cbr", "-e", "SELKIES_CONGESTION_CONTROL=false",
+        # Let Selkies steer the CBR target to what each path carries. A fixed
+        # target saturated the tunnel as soon as two sessions ran together.
+        "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']},{profile['min_bitrate']}-{profile['bitrate']}",
+        "-e", "SELKIES_RATE_CONTROL_MODE=cbr", "-e", "SELKIES_CONGESTION_CONTROL=true",
         "-e", "SELKIES_ENCODER=h264enc",
         # Let Selkies choose raw motion per browser/platform (off on macOS)
         # and retain the player's own preference instead of locking it globally.
@@ -201,13 +202,18 @@ def create_container(sess):
     sess["state"] = "starting"
     return True
 
-async def destroy_session(sess, remove_home=False):
+async def destroy_session(sess, remove_home=False, reason="user"):
     if sess["state"] in ("creating", "stopping"):
         raise web.HTTPConflict(text="session operation already in progress")
     if sess["state"] in ("ended", "error"):
         return
     state = sess["state"]
     sess["state"] = "stopping"
+    try:
+        await asyncio.to_thread(archive_performance, STATE, sess, reason)
+    except Exception as exc:
+        # A metrics or disk failure must never strand a cloud slot.
+        print(f"[lastday-cloud] performance summary unavailable for {sess['id']}: {type(exc).__name__}", flush=True)
     try:
         p = await asyncio.to_thread(docker, ["rm", "-fv", sess["container"]], 10)
         if p.returncode and "no such container" not in p.stderr.lower():
@@ -334,7 +340,7 @@ async def admin_delete_session(request):
     await require_admin(request)
     sess = SESSIONS.get(request.match_info["sid"])
     if not sess: raise web.HTTPNotFound()
-    await destroy_session(sess, remove_home=request.query.get("remove_home") == "1")
+    await destroy_session(sess, remove_home=request.query.get("remove_home") == "1", reason="admin")
     return json_response({"ended": sess["id"]})
 
 async def static_index(request):
@@ -344,7 +350,7 @@ async def admin_page(request):
     return web.FileResponse(WEB / "admin.html")
 
 
-CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=windowed" defer></script>"""
+CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=windowed-capture1" defer></script>"""
 
 def inject_control_hint(response_headers, data):
     if "text/html" not in response_headers.get("Content-Type", "").lower():
@@ -446,12 +452,14 @@ async def reaper(app):
                 if not died and now() - sess["last_activity"] <= IDLE_SECONDS:
                     continue
                 remove_home = True
+                reason = "player_died" if died else "idle"
             elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
                 remove_home = False
+                reason = sess["state"]
             else:
                 continue
             try:
-                await destroy_session(sess, remove_home)
+                await destroy_session(sess, remove_home, reason)
             except (OSError, subprocess.SubprocessError, RuntimeError):
                 print(f"[lastday-cloud] could not retire {sess['id']}; will retry")
         # Admit one queued player when capacity becomes free. Queue entries are informational;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Last Day Cloud</title>
-<link rel="stylesheet" href="/assets/style.css?v=stream-ready2">
+<link rel="stylesheet" href="/assets/style.css?v=modal-touch3">
 </head>
 <body>
 <nav class="lang-bar">
@@ -22,44 +22,66 @@
       <div><strong id="available">…</strong><span data-i18n="lbl-available">available</span></div>
       <div><strong id="latency">…</strong><span data-i18n="lbl-latency">web latency</span></div>
     </div>
-    <label class="quality" for="stream-profile"><span data-i18n="streamResolution">Video resolution</span>
+    <label class="quality" for="stream-profile"><span data-i18n="streamResolution">Game resolution</span>
       <select id="stream-profile">
-        <option value="alto" selected data-i18n="fullHD">1080p · Full HD</option>
-        <option value="medio" data-i18n="balanced">900p · Lower bandwidth</option>
+        <option value="auto" selected data-i18n="autoQuality">Auto · Smooth</option>
+        <option value="bajo" data-i18n="light">720p · Light</option>
+        <option value="medio" data-i18n="balanced">900p · Balanced</option>
+        <option value="alto" data-i18n="fullHD">1080p · Full HD</option>
       </select>
     </label>
+    <p class="small profile-note" data-i18n="profileNote">Auto starts the game at 720p or 900p to fit the player. Resolution stays fixed for that session.</p>
     <button id="play" class="primary" data-i18n="play">PLAY NOW</button>
-    <button id="resume" hidden data-i18n="resume">Resume my game</button>
-    <p id="message" class="message"></p>
+    <button id="resume" class="primary" hidden data-i18n="resume">Resume my game</button>
+    <p id="message" class="message" aria-live="polite"></p>
     <p class="small" data-i18n="disclaimer">Experimental public beta. The persistent world is the official server.</p>
   </section>
 </main>
-<section id="player" class="player hidden">
+<dialog id="player-modal" aria-labelledby="player-title">
+<section id="player" class="player">
   <header class="toolbar">
-    <div class="brand">LAST DAY <span>CLOUD</span></div>
-    <div id="stream-status" class="stream-status" data-i18n="starting">starting session…</div>
+    <div class="brand" id="player-title" tabindex="-1" autofocus>LAST DAY <span>CLOUD</span></div>
+    <output id="stream-resolution"></output>
     <div class="controls">
-      <button id="touch-mode" hidden data-i18n="touchGame">Game controls</button>
       <button id="fullscreen" data-i18n="fullscreen">Fullscreen</button>
-      <button id="enlarge" aria-pressed="false" data-i18n="enlarge">Enlarge image</button>
-      <button id="retry-video" data-i18n="retryVideo">Reconnect video</button>
-      <button id="mute" data-i18n="volume">Volume</button>
-      <button id="mic" data-i18n="mic">Microphone</button>
-      <button id="end" class="danger" data-i18n="end">End session</button>
+      <details id="options">
+        <summary data-i18n="options">Options</summary>
+        <div id="option-list">
+          <button id="enlarge" aria-pressed="false" data-i18n="enlarge">Enlarge image</button>
+          <button id="mute" data-i18n="volume">Volume</button>
+          <button id="mic" data-i18n="mic">Microphone</button>
+          <button id="end" class="danger" data-i18n="end">End session</button>
+        </div>
+      </details>
+      <button id="hide-player" data-i18n="hide">Hide game</button>
     </div>
   </header>
   <div id="stream-box" class="stream-box">
-    <iframe id="stream" title="Last Day Cloud" allow="autoplay; fullscreen; microphone; gamepad; clipboard-read; clipboard-write" allowfullscreen></iframe>
+    <iframe id="stream" title="Last Day Cloud" allow="autoplay; microphone; gamepad; clipboard-read; clipboard-write; fullscreen 'none'"></iframe>
   </div>
-  <div id="touch-actions" class="controls" hidden>
-    <button data-action="jump" data-i18n="jump">Jump</button>
-    <button data-action="interact" data-i18n="interact">Interact</button>
-    <button data-action="attack" data-i18n="attack">Attack</button>
-    <button data-action="inventory" data-i18n="inventory">Inventory</button>
+  <div id="touch-deck" hidden>
+    <div class="pad-unit"><div id="move-pad" class="touch-pad" role="group" aria-labelledby="move-label"><i class="stick"></i></div><span id="move-label" data-i18n="move">Move</span></div>
+    <div id="touch-actions" class="controls">
+      <button data-action="jump" data-i18n="jump">Jump</button>
+      <button data-action="interact" data-i18n="interact">Interact</button>
+      <button data-action="attack" data-i18n="attack">Attack</button>
+      <button data-action="inventory" data-i18n="inventory">Inventory</button>
+    </div>
+    <div class="pad-unit"><div id="look-pad" class="touch-pad" role="group" aria-labelledby="look-label"></div><span id="look-label" data-i18n="look">Look</span></div>
   </div>
-  <p class="hint" data-i18n="hint">Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.</p>
+  <footer class="session-footer">
+    <div class="session-text">
+      <div id="stream-status" class="stream-status" data-i18n="starting">starting session…</div>
+      <p class="hint" data-i18n="hint">Use the arrow keys to move. Click the mouse capture button to turn the camera. Press Esc to release the mouse.</p>
+    </div>
+    <div class="controls">
+      <button id="touch-mode" aria-controls="touch-deck" aria-pressed="false" data-i18n="touchMode">Touch controls</button>
+      <button id="retry-video" data-i18n="retryVideo">Reconnect video</button>
+    </div>
+  </footer>
 </section>
-<script src="/assets/tablet.js?v=touch1"></script>
-<script src="/assets/app.js?v=stream-ready2"></script>
+</dialog>
+<script src="/assets/tablet.js?v=modal-touch3"></script>
+<script src="/assets/app.js?v=modal-touch3"></script>
 </body>
 </html>
