@@ -80,14 +80,25 @@ func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
 		return false
 	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
 		return false
-	# A canteen or bottle (even empty) is enough: the bot fills up before the
-	# crossing and the safety return brings it back if thirst drops.
-	if here==0 and not manager._bot_has_drink(b.proxy) and manager._bot_container_count(b.proxy)<=0:
-		return false
+	# Reserve enough hydration for both legs before choosing an island.
+	# An empty container cannot extend that budget. The return guard keeps
+	# checking the actual position and thirst throughout the visit.
+	if here==0 and not manager._bot_has_drink(b.proxy):
+		if float(b.get("thirst",100))<_unprovisioned_thirst_needed(b,boat,there):
+			return false
 	var exit: Dictionary=boat.find_exit_position()
 	return not exit.is_empty() and Navigation.island_at(exit.position)==here \
 		and float(b.get("thirst",100))>=maxf(60,Interruptions.thirst_vital_line(b)+15) \
 		and float(b.get("hunger",100))>=maxf(50,Interruptions.hunger_vital_line(b)+10)
+
+func _unprovisioned_thirst_needed(b: Dictionary, boat, island: int) -> float:
+	var approach: float=b.proxy.global_position.distance_to(boat.global_position)/3.5
+	# The POI picker caches admission per island: use its centre for every
+	# destination on it, including the walk inland after docking.
+	var crossing: float=boat.global_position.distance_to(Coast.ISLANDS[island-1])/3.2
+	# A short scouting stop, a minute to reach fresh water on return and the
+	# same 35-point reserve used by _unsafe. Long visits need carried drinks.
+	return 35.0+(approach+crossing*2.0+10.0+60.0)*.2
 
 func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if bool(b.get("_boat_ground_leg",false)):

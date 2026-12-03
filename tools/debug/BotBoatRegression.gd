@@ -22,7 +22,7 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 
-func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0) -> bool:
+func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=false) -> bool:
 	var elapsed:=0.0
 	var last_stage:=""
 	while elapsed<seconds:
@@ -32,6 +32,8 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0) -> bool:
 			mgr._move_bot_towards(b,goal,3.5,.05,"walk")
 		boat._physics_process(.05)
 		b["pos"]=b.proxy.global_position
+		if survival:
+			mgr._bot_survival_tick(b,.05)
 		elapsed+=.05
 		var stage: String=str(b.get("_boat_journey",{}).get("stage","land"))
 		if stage!=last_stage or int(elapsed*20)%600==0:
@@ -100,6 +102,12 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if "--without-water" in OS.get_cmdline_user_args():
+		await check_unprovisioned_trip(mgr,b,world)
+		print("BOT_BOAT_WATER_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
 	if "--explore-coast" in OS.get_cmdline_user_args():
 		# Start inland after an actual local visit. Do not give the bot an
 		# island goal or a boat: use the normal POI picker for both legs.
@@ -201,6 +209,55 @@ func run() -> void:
 	print("BOT_BOAT_ERRORS=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func check_unprovisioned_trip(mgr, b: Dictionary, world) -> void:
+	var boat=world.east_boats["east2"]
+	boat.set_physics_process(false)
+	boat.set_process(false)
+	var home:=Vector3(496,0,-430)
+	home.y=mgr._ground_y(home.x,home.z)
+	b.proxy.global_position=home
+	b["pos"]=home
+	b.proxy.set_meta("saved_inventory",[])
+	b.vstats.thirst=100.0
+	b.vstats.hunger=100.0
+	b.vstats.sleep=100.0
+	var goal: Vector3=Coast.NORTH_ISLAND
+	goal.y=mgr._ground_y(goal.x,goal.z)
+	var allowed: bool=mgr.boat_travel.can_visit(mgr,b,goal)
+	check(allowed,"A hydrated bot can scout a nearby island without owning a bottle")
+	b.proxy.set_meta("saved_inventory",[{"name":"Botella de plastico","type":"misc","quantity":1,"weight":.1}])
+	check(mgr.boat_travel.can_visit(mgr,b,goal)==allowed,"An empty bottle supplies no extra drinking reserve")
+	b.proxy.set_meta("saved_inventory",[])
+	b["thirst"]=70.0
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Insufficient round-trip hydration keeps the bot ashore")
+	b["thirst"]=100.0
+	check(not mgr.boat_travel.can_visit(mgr,b,Coast.SALT_ISLAND),"A long crossing still requires carried water")
+	b["health"]=50.0
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"A healthy water budget never overrides low health")
+	b["health"]=100.0
+	b.vstats.sleep=20.0
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Exhausted bots still cannot sail")
+	b.vstats.sleep=100.0
+	if not allowed:
+		return
+	mgr.boat_travel.travel(mgr,b,goal,.05)
+	var arrived:=await route(mgr,b,goal,boat,400,true)
+	check(arrived,"Actual survival and rowing ticks reach the island without carried drinks")
+	if not arrived:
+		return
+	for step in 4000:
+		mgr._bot_survival_tick(b,.05)
+		mgr.boat_travel.tick(mgr,b,.05)
+		boat._physics_process(.05)
+		if b.get("_boat_journey",{}).get("returning",false):
+			break
+		if step%100==0: await physics_frame
+	check(b.get("_boat_journey",{}).get("returning",false),"The visit ends while hydration still covers the return")
+	check(await route(mgr,b,home,boat,400,true),"Unprovisioned visitor returns to the mainland with survival active")
+	check(float(b.thirst)>35 and float(b.health)>0,"The real round trip leaves a drinking reserve")
+	check(boat.occupant==0 and boat.reserved_by==0,"Return releases the boat for another actor")
+	check(mgr._bot_container_count(b.proxy)==0,"Travel does not grant bottles or water")
 
 func check_fishing_and_survival(mgr, b: Dictionary, boat) -> void:
 	print("FISHING_BOAT ",boat.boat_id)
