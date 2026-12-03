@@ -72,6 +72,7 @@ func island_nav(world, island: int) -> NavPathfinding:
 			continue
 		var tent_shell:=false
 		if bool(blocker.get("tent_open",false)):
+			tent_shell=(blocker.pos as Vector3).distance_squared_to(Coast.Military.DEPOT.pos)<.1
 			for tent: Dictionary in tents:
 				if (tent.pos as Vector3).distance_squared_to(blocker.pos)<.1:
 					tent_shell=true

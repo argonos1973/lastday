@@ -3,6 +3,7 @@ extends SceneTree
 const C=preload("res://scripts/EastCoast.gd")
 const Fixture=preload("res://tools/debug/EastCoastRegression.gd")
 var camera: Camera3D
+var output_dir:="res://outputs/coast"
 func _initialize() -> void: call_deferred("run")
 func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void:
 	var selected:=OS.get_cmdline_user_args()
@@ -12,7 +13,7 @@ func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void
 	camera.fov=fov
 	camera.look_at(target)
 	for i in 30: await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://outputs/coast/preview-"+label_+".png")
+	root.get_texture().get_image().save_png(output_dir+"/preview-"+label_+".png")
 	var vp:=root.get_viewport_rid()
 	print("PREVIEW ",label_," draws=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		" triangles=",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
@@ -20,6 +21,9 @@ func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void
 		" gpu_ms=",snappedf(RenderingServer.viewport_get_measured_render_time_gpu(vp),.01),
 		" vram_mb=",snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576.0,.1))
 func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			output_dir=arg.trim_prefix("--preview-output=")
 	root.size=Vector2i(1280,720)
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
 	var world:=Fixture.CoastWorld.new()
@@ -43,6 +47,13 @@ func run() -> void:
 		return
 	world._world_rng.seed=GameConst.WORLD_SEED
 	world._create_house_loot()
+	for id in world.coast_loot:
+		if str(id).begins_with("coast_depot_") or str(id) in ["coast_tool_0","coast_tool_1"]:
+			var model:=world.get_node_or_null("Pickup_"+str(id)) as Node3D
+			if model==null or absf(NodeUtils.get_node_world_aabb_min_y(model)-float(world.coast_loot[id].pos.y))>.025:
+				push_error("Depot pickup must rest on its authored support: "+str(id))
+				quit(1)
+				return
 	world._load_forest_tree_pack()
 	var trees:=C.Landscape.preview_forest(world._forest_tree_meshes,true)
 	trees.position=C.LANDSCAPE_OFFSET
@@ -102,6 +113,9 @@ func run() -> void:
 	fruit_t.y=C.Landscape.height_at(fruit_t,C.LANDSCAPE_OFFSET)
 	await shot("frutales",fruit_t+Vector3(8,4.6,9),fruit_t+Vector3(0,2.6,0),52)
 	await shot("deposito",C.Military.DEPOT.pos+Vector3(.3,1.55,-4.35),C.Military.DEPOT.pos+Vector3(.3,.35,2.3),64)
+	await shot("almacen-exterior",C.Military.DEPOT.pos+Vector3(-9,5,-10),C.Military.DEPOT.pos+Vector3(0,1.2,0),55)
+	await shot("almacen-interior",C.Military.DEPOT.pos+Vector3(-.8,1.7,-2.1),C.Military.DEPOT.pos+Vector3(.2,1.1,1.8),72)
+	await shot("almacen-frente",C.Military.DEPOT.pos+Vector3(.4,1.8,-8),C.Military.DEPOT.pos+Vector3(0,1.5,0),62)
 	await shot("islas-aerea",C.CAY+Vector3(-160,60,140),C.CAY+Vector3.UP*7)
 	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
 	await shot("campamento",C.SALT_ISLAND+Vector3(2,23,48),C.SALT_ISLAND+Vector3.UP*3,58)
@@ -124,6 +138,10 @@ func run() -> void:
 			await shot("botin-playa",pos+Vector3(-2.2,1.55,-2.4),pos,45)
 			break
 	var boat=world.east_rowboat
+	if boat.animation_player==null or boat._oars.size()!=2 or boat._oars.has(null):
+		push_error("Pier launch must retain both animated oars and their water contacts")
+		quit(1)
+		return
 	boat.set_physics_process(false)
 	boat.position=Vector3(550,.065,693)
 	boat.rotation.y=PI/2
@@ -136,9 +154,13 @@ func run() -> void:
 	boat.occupant=1
 	boat.passenger=null
 	boat._sync_passenger()
+	boat.rowing_time=.72
 	if boat.animation_player!=null: boat.animation_player.seek(.72,true)
 	human.update_rowing_pose(.72)
 	await shot("bote-remando",boat.position+Vector3(-4.7,2.6,4.8),boat.position+Vector3(0,.75,0),52)
+	boat.rowing_time=1.5
+	human.update_rowing_pose(1.5)
+	await shot("bote-remos-retorno",boat.position+Vector3(-4.7,2.6,4.8),boat.position+Vector3(0,.75,0),52)
 	var fish: Dictionary=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))[20]
 	await shot("peces-norte",fish.center+Vector3(1.5,1.8,2.3),fish.center,46)
 	var swim_spot:=Vector3(524,C.WATER_Y-1.42,742)

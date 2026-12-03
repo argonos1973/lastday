@@ -177,21 +177,11 @@ def launch(make_mesh):
     for y in (-2.07,1.99):
         a=width(y)*.90
         s.beam((-a,y,.69),(a,y,.69),.19,.045,1)
-    for side in [-1,1]:
-        x=side*width(.13)
-        s.tube([(x+side*(j-2)*.019,.13,.75-.064*math.sin(j*math.pi/4)) for j in range(5)],.009,BRASS)
-    # A matched pair of stowed oars, with tapered looms, leather collars and blades.
+    # The runtime supplies the animated oars and their original grip rig.
+    # Raised outriggers bridge the narrower launch rail to those rowlocks.
     for side in (-1,1):
-        a=Vector((side*.40,-1.72,.56))
-        vec=Vector((side*.085,1,.018))
-        s.tube([a+vec*t for t in (0,.25,.34,1.50,2.16)], [.022,.023,.033,.027,.019],TIMBER,10,finish=1)
-        s.tube([a+vec*.93,a+vec*1.14],.036,TIMBER,10,finish=6)
-        for k,(t,h,wh,wn) in enumerate([(2.10,2.28,.023,.073),(2.28,2.73,.073,.087),(2.73,2.80,.087,.062)]):
-            p,q=a+vec*t,a+vec*h
-            for sign in (-1,1):
-                dx=Vector((sign,0,0))
-                s.strip(p+dx*wh,q+dx*wn,q+Vector((0,0,.022)),p+Vector((0,0,.022)),3 if k==2 else 1,t/2,h/2)
-            s.strip(p-Vector((wh,0,0)),q-Vector((wn,0,0)),q+Vector((wn,0,0)),p+Vector((wh,0,0)),1,t/2,h/2)
+        s.beam((side*.82,.407,.73),(side*1.04,.407,.86),.11,.085,1)
+        s.tube([(side*.84,.30,.66),(side*1.04,.407,.87)],.018,BRASS,8)
     # Painter coiled inside the bow, not a permanent cable stretched to land.
     s.tube([(.035+( .09+.001*j)*math.cos(j*.40),-1.28+(.075+.001*j)*math.sin(j*.40),.505)
             for j in range(45)],.012,ROPE,6)

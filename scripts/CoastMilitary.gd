@@ -16,6 +16,15 @@ static func sites() -> Array:
 # mesh in the island GLB): two shelf rows of food and drink plus tools.
 const DEPOT := {"pos": Vector3(786,4.2,700), "yaw": 0.0}
 
+static func loot_approach(id: String, pos: Vector3) -> Vector3:
+	# Reach shelves from the clear aisle instead of trying to stand on the
+	# item's support. Ordinary ground pickups keep their existing target.
+	if id.begins_with("coast_depot_loot_"):
+		return Vector3(pos.x,DEPOT.pos.y+.02,DEPOT.pos.z+.9)
+	if id in ["coast_tool_0","coast_tool_1"]:
+		return DEPOT.pos+Vector3(2.0,.02,-1.48)
+	return pos
+
 static func tents() -> Array:
 	var result: Array=[]
 	for site: Dictionary in sites():
@@ -27,6 +36,9 @@ static func tents() -> Array:
 	return result
 
 static func inside_shelter(pos: Vector3) -> bool:
+	var depot_local: Vector3=pos-DEPOT.pos
+	if absf(depot_local.x)<3.5 and absf(depot_local.z)<2.45 and depot_local.y>=-.2 and depot_local.y<3.0:
+		return true
 	for tent: Dictionary in tents():
 		var p: Vector3=(pos-tent.pos).rotated(Vector3.UP,-deg_to_rad(tent.yaw))
 		if absf(p.x)<4.1 and absf(p.z)<5.6 and p.y>=-.2 and p.y<3.4:
@@ -69,6 +81,17 @@ static func create(world, server: bool) -> void:
 	# The depot shed has an open front, so it registers like the open tents.
 	var di: int=world._register_wildlife_blocker(DEPOT.pos,4.6)
 	world.wildlife_blockers[di]["tent_open"]=true
+	if not server:
+		var lamp:=OmniLight3D.new()
+		lamp.name="DepotInteriorLight"
+		lamp.position=DEPOT.pos+Vector3(0,2.35,1.85)
+		lamp.light_color=Color(1.0,.83,.64)
+		lamp.light_energy=.8
+		lamp.omni_range=7.0
+		lamp.distance_fade_enabled=true
+		lamp.distance_fade_begin=45
+		lamp.distance_fade_length=20
+		world.add_child(lamp)
 
 static func _visual(world, file: String, name_: String, pos: Vector3, scale: Vector3, yaw: float, distance: float) -> void:
 	if world._try_instance_external_scene([PROPS+file],name_,pos,scale,Vector3(0,yaw,0),false,0):
@@ -150,13 +173,19 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 				tent.pos+local.rotated(Vector3.UP,deg_to_rad(tent.yaw)))
 	# Depot shelves: alternating canned food and full water bottles.
 	for i in depot_pool.size():
-		var local:=Vector3(-2.4+float(i%5)*1.2,0,-1.4+floorf(float(i)/5)*2.4)
-		_put(world,"coast_depot_loot_%d"%i,depot_pool[i],
-			DEPOT.pos+local.rotated(Vector3.UP,deg_to_rad(float(DEPOT.yaw))))
+		var rack:=floori(float(i%8)/2.0)
+		var local:=Vector3(-2.7+rack*1.8+(-.22 if i%2==0 else .22),
+			.60 if i<8 else 1.10,1.92)
+		var supply: Dictionary=depot_pool[i].duplicate()
+		# The bottles fit between the half-metre shelf levels.
+		if str(supply.get("type",""))=="water":
+			supply["scale"]=float(supply.get("scale",.42))*.60
+		_put(world,"coast_depot_loot_%d"%i,supply,
+			DEPOT.pos+local.rotated(Vector3.UP,deg_to_rad(float(DEPOT.yaw))),true)
 	# Knives and axes across the camps, the depot and the northern island.
 	var tool_spots: Array=[]
 	if not tools.is_empty():
-		for spec in [["knife",Vector3(784.6,4.2,697.8)],["axe",Vector3(787.4,4.2,702.6)],
+		for spec in [["knife",DEPOT.pos+Vector3(2.95,.77,-1.75)],["axe",DEPOT.pos+Vector3(2.95,.77,-1.2)],
 				["knife",Vector3(769,0,662)],["axe",Vector3(807,4.2,696)],
 				["knife",Vector3(936,0,524)],["axe",Vector3(944,0,535)],
 				["knife",Vector3(756,0,-292)],["axe",Vector3(765,0,-310)]]:
@@ -166,7 +195,7 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 			tool_spots.append({"pos":p,"template":tools[str(spec[0])]})
 	for i in tool_spots.size():
 		var s: Dictionary=tool_spots[i]
-		_put(world,"coast_tool_%d"%i,s.template,s.pos)
+		_put(world,"coast_tool_%d"%i,s.template,s.pos,i<2)
 	# Stable source pool ordering and isolated RNG: existing inland loot is not rerolled.
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=0xC0A57B34
@@ -196,9 +225,11 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 		p.y=world._get_ground_height(p)
 		_put(world,"coast_beach_loot_%d"%i,beach_pool[rng.randi_range(0,beach_pool.size()-1)],p)
 
-static func _put(world, id: String, template: Dictionary, pos: Vector3) -> void:
+static func _put(world, id: String, template: Dictionary, pos: Vector3, fixed_floor:=false) -> void:
 	var item:=template.duplicate(true)
 	item["id"]=id
 	item["pos"]=pos+Vector3.UP*.06
 	item["floor_y"]=pos.y+.06
+	if fixed_floor:
+		item["fixed_floor"]=true
 	world._create_pickup_item(item)

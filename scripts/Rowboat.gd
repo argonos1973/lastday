@@ -76,7 +76,7 @@ func _ready() -> void:
 	col.position = Vector3(0, 0.49, 0.15)
 	add_child(col)
 	if not _dedicated():
-		visual = _visual_model().instantiate()
+		visual = _create_visual()
 		add_child(visual)
 		var players := visual.find_children("*", "AnimationPlayer", true, false)
 		if not players.is_empty():
@@ -101,6 +101,9 @@ func _ready() -> void:
 
 func _visual_model() -> PackedScene:
 	return MODEL
+
+func _create_visual() -> Node3D:
+	return _visual_model().instantiate()
 
 func _remote_action(action: String) -> void:
 	world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else boat_id + ":" + action)

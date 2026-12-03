@@ -102,6 +102,18 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if "--depot-loot" in OS.get_cmdline_user_args():
+		await check_depot_loot(mgr,b,world)
+		print("BOT_DEPOT_LOOT_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
+	if "--loot-on-arrival" in OS.get_cmdline_user_args():
+		await check_arrival_loot(mgr,b,world,boat)
+		print("BOT_ISLAND_LOOT_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
 	if "--without-water" in OS.get_cmdline_user_args():
 		await check_unprovisioned_trip(mgr,b,world)
 		print("BOT_BOAT_WATER_ERRORS=",failures)
@@ -209,6 +221,105 @@ func run() -> void:
 	print("BOT_BOAT_ERRORS=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func check_depot_loot(mgr, b: Dictionary, world) -> void:
+	b.proxy.global_position=Coast.Military.DEPOT.pos+Vector3(-6,.03,0)
+	b["pos"]=b.proxy.global_position
+	b["sense_t"]=0.0
+	b.proxy.set_meta("saved_inventory",[])
+	# Keep actual pickups and geometry, isolating the depot's supplies so the
+	# bot does not choose a rifle in a neighbouring tent instead.
+	var supplies: Array=[]
+	for entry in world._dropped_items:
+		if str(entry.get("id","")).begins_with("coast_depot_") \
+				or str(entry.get("id","")) in ["coast_tool_0","coast_tool_1"]:
+			supplies.append(entry)
+	world._dropped_items=supplies.duplicate()
+	var food:=false
+	var water:=false
+	var stays_on_floor:=true
+	for step in 1800:
+		var previous_y: float=b.proxy.global_position.y
+		mgr._tick_bot(b,.05)
+		stays_on_floor=stays_on_floor and absf(b.proxy.global_position.y-previous_y)<.6 \
+			and b.proxy.global_position.y<Coast.Military.DEPOT.pos.y+1.0
+		for entry in supplies:
+			if world.is_action_depleted(str(entry.id)):
+				food=food or entry.type=="food"
+				water=water or entry.type=="water"
+		if food and water: break
+		if step%100==0: await physics_frame
+	check(food and water,"Walks into the depot and physically collects food and water from shelves")
+	check(stays_on_floor,"Depot approach stays on the floor instead of jumping onto the roof")
+	check(mgr._bot_has_drink(b.proxy),"Collected shelf water reaches the inventory")
+	if not food or not water:
+		print("DEPOT_BLOCK pos=",b.proxy.global_position," act=",b.get("_act")," selected=",b.get("_s_loot",{}))
+		print("DEPOT_INV ",b.proxy.get_meta("saved_inventory",[]))
+		for entry in supplies:
+			var p: Vector3=mgr._loot_entry_pos(entry)
+			var q:=PhysicsRayQueryParameters3D.create(b.proxy.global_position+Vector3.UP*1.2,p+Vector3.UP*.15,5)
+			var hit: Dictionary=world.get_world_3d().direct_space_state.intersect_ray(q)
+			print("DEPOT_ITEM ",entry.id," taken=",world.is_action_depleted(str(entry.id)),
+				" wall=",mgr._wall_between(b.proxy.global_position,p),
+				" ray=",hit.get("collider")," forbidden=",mgr._is_goal_blacklisted(b,p))
+
+func check_arrival_loot(mgr, b: Dictionary, world, boat) -> void:
+	var goal: Vector3=Coast.CAY
+	goal.y=mgr._ground_y(goal.x,goal.z)
+	b["equip_mission"]=false
+	mgr.boat_travel.travel(mgr,b,goal,.05)
+	for step in 6000:
+		mgr.boat_travel.tick(mgr,b,.05)
+		boat._physics_process(.05)
+		if b.get("_boat_journey",{}).get("stage")=="ashore":
+			break
+		if step%100==0: await physics_frame
+	check(b.get("_boat_journey",{}).get("stage")=="ashore","Exploring visitor really disembarks on the cay")
+	var all_drops: Array=world._dropped_items
+	var island_gear: Array=[]
+	for entry in all_drops:
+		if str(entry.get("id","")).begins_with("coast_cay_base_tent_") and entry.get("type")=="weapon_rifle":
+			island_gear.append(entry)
+	world._dropped_items=island_gear
+	var pick: Dictionary=mgr._find_nearby_valuable_loot(b,120.0)
+	check(not pick.is_empty(),"A visitor on the beach finds reachable loot on the raised base yard")
+	world._dropped_items=all_drops
+	if pick.is_empty():
+		return
+	var chosen_pos: Vector3=mgr._loot_entry_pos(pick)
+	check(mgr.boat_travel.navigation.island_at(chosen_pos)==1,"The arrival search stays on the current island")
+	check(not b.get("equip_mission",false),"Exploration needs no forced equipment mission to loot")
+	b["sense_t"]=0.0
+	var collected:=false
+	for step in 4000:
+		mgr._tick_bot(b,.05)
+		boat._physics_process(.05)
+		if not mgr._bot_usable_gun(b.proxy).is_empty() or mgr._bot_item_count(b.proxy,"Fusil de asalto")>0 \
+				or mgr._bot_item_count(b.proxy,"Rifle de francotirador")>0:
+			collected=true
+			break
+		if step%400==0:
+			print("ISLAND_LOOT act=",b.get("_act")," pos=",b.proxy.global_position,
+				" selected=",b.get("_s_loot",{}).get("id"))
+		if step%100==0: await physics_frame
+	check(collected,"Normal decisions walk into the base and collect useful island equipment")
+	var consumed:=0
+	for entry in island_gear:
+		if world.is_action_depleted(str(entry.id)): consumed+=1
+	check(consumed>0,"Collected gear depletes its real world pickup")
+	var before_return: int=world._depleted_action_ids.size()
+	b["health"]=40.0
+	var stats: SurvivalStats=b.get("vstats")
+	if stats!=null: stats.health=40.0
+	mgr.boat_travel.tick(mgr,b,.05)
+	check(bool(b.get("_boat_journey",{}).get("returning",false)) and mgr._bot_island_visit(b)==0,
+		"Survival danger stops the island loot visit and requests return")
+	check(world._depleted_action_ids.size()==before_return,"The safety interruption collects no extra loot")
+	b["health"]=100.0
+	if stats!=null: stats.health=100.0
+	var home:=Vector3(450,mgr._ground_y(450,690),690)
+	var back:=await route(mgr,b,home,boat,360,true)
+	check(back and boat.reserved_by==0 and boat.occupant==0,"A loaded visitor returns and releases the boat")
 
 func check_unprovisioned_trip(mgr, b: Dictionary, world) -> void:
 	var boat=world.east_boats["east2"]

@@ -98,7 +98,9 @@ def pack(source, target, select=None, collision=False):
             name = d["name"]
             if any(other["name"] == name for other in old["images"][:i]):
                 name = f"{source}_{name}_{i}"
-            filename=name+".webp"
+            # The island depot has its own baked tints of the station scans.
+            # Do not overwrite the station's textures when packing this asset.
+            filename=("cay_" if target=="cay" else "")+name+".webp"
             (DST/filename).write_bytes(out.getvalue())
             d={"name":d["name"],"uri":filename,"mimeType":"image/webp"}
         elif key == "textures":
@@ -135,12 +137,12 @@ if __name__ == "__main__":
     pack("station","station",{"StationShell-col","StationFacing","InteriorStation"})
     pack("station","station_physics",{"StationShell-col","InteriorSolid-colonly",
                                      "StairRamp_0-colonly","StairRamp_1-colonly"},True)
-    for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails","Deposito-col"}),
+    for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails","Deposito-col","DepositoAcabados"}),
                         ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"}),
                         ("north_island",{"Isla Norte-col","Isla NorteDetails"})]:
         pack("littoral",name,nodes)
         pack("littoral",name+"_physics",{"MuelleEsteBase-colonly"} if name=="pier" else
-             {n for n in nodes if n.endswith("-col")},True)
+             {n for n in nodes if n.endswith("-col")} | ({"DepositoMuebles-colonly"} if name=="cay" else set()),True)
     pack("exhibit","exhibit")
     pack("launch","launch")
     pack("shell_box","shell_box")

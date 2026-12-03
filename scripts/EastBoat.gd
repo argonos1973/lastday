@@ -68,6 +68,18 @@ func _ready() -> void:
 func _visual_model() -> PackedScene:
 	return MODEL if rowboat_visual else load(Coast.DIR+"launch.glb")
 
+func _create_visual() -> Node3D:
+	if rowboat_visual:
+		return super()
+	# Keep the rowing rig, grip coordinates and splash contacts shared with
+	# the lake boat, replacing only its hull with the authored pier launch.
+	var rig := MODEL.instantiate()
+	for part in rig.find_children("*","MeshInstance3D",true,false):
+		if str(part.name) not in ["OarLeft","OarRight","paddle holder"]:
+			part.free()
+	rig.add_child(_visual_model().instantiate())
+	return rig
+
 func _process(delta: float) -> void:
 	super(delta)
 	if visual:

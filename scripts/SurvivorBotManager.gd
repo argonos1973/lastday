@@ -2042,7 +2042,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		if not keep_fire_loot:
 			if not fire_loot_id.is_empty():
 				_loot_clear(b)
-			b["_s_loot"] = _find_nearby_valuable_loot(b, 28.0)
+			b["_s_loot"] = _find_nearby_valuable_loot(b, 120.0 if _bot_island_visit(b)>0 else 28.0)
 		_pbm("sense_loot", loot_started)
 		# Preparacion nocturna: al caer la tarde, quien no tiene el fuego ni la
 		# luz resueltos sale a por lo que le falta (trapos, palos, troncos) mas
@@ -2717,7 +2717,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# 4d) Pesca en la orilla: el pez cocinado es la comida mas nutritiva del
 	# juego — con caña (o materiales para hacerla) y agua a mano se sienta a
 	# pescar igual que un jugador humano.
-	if (not _bot_is_freezing(b) or desperate_food) and (leader == null or desperate_food or _bot_vital_break(b)) and _bot_try_fish(b, delta):
+	if not (_bot_island_visit(b)>0 and not (b.get("_s_loot",{}) as Dictionary).is_empty()) \
+			and (not _bot_is_freezing(b) or desperate_food) and (leader == null or desperate_food or _bot_vital_break(b)) and _bot_try_fish(b, delta):
 		b["_act"] = "fish"
 		return
 
@@ -2764,7 +2765,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			_stop_bot_motion(b)
 			_tick_loot_pickup(b, loot_action, delta)
 		else:
-			_move_bot_towards(b, lpos, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
+			var approach:=preload("res://scripts/CoastMilitary.gd").loot_approach(str(loot_action.get("id","")),lpos)
+			_move_bot_towards(b, approach, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
 		return
 
 	_pbm("ph06", _ph0)
@@ -11765,12 +11767,21 @@ func _sensed_node(b: Dictionary, key: String) -> Node3D:
 		return null
 	return n as Node3D
 
+func _bot_island_visit(b: Dictionary) -> int:
+	var trip: Dictionary=b.get("_boat_journey",{})
+	var proxy=b.get("proxy")
+	if str(trip.get("stage",""))!="ashore" or bool(trip.get("returning",false)) \
+			or str(trip.get("mode",""))!="visit" or not is_instance_valid(proxy):
+		return 0
+	return BoatTravel.Navigation.island_at(proxy.global_position)
+
 func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 	b["_firearm_scan"] = []
 	if world == null or not ("_dropped_items" in world):
 		return {}
 	var proxy: Node3D = b["proxy"]
 	var origin := proxy.global_position
+	var visit_island := _bot_island_visit(b)
 	var r_sq := radius * radius
 	var best := {}
 	var best_score := -1.0
@@ -11788,9 +11799,13 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 		var dy_loot := absf(offset.y)
 		var flat_sq := offset.x * offset.x + offset.z * offset.z
 		# Upper floors remain reachable when beside/inside their building.
-		if dy_loot > 2.4 and flat_sq > 18.0 * 18.0:
+		# Island camps sit on raised terrain. Their supplies remain reachable
+		# from the beach through the normal island navigation graph.
+		if visit_island==0 and dy_loot > 2.4 and flat_sq > 18.0 * 18.0:
 			continue
 		if offset.length_squared() > r_sq and not (dy_loot > 2.4 and flat_sq <= 18.0 * 18.0):
+			continue
+		if visit_island>0 and BoatTravel.Navigation.island_at(pos)!=visit_island:
 			continue
 		var id := str(entry.get("id", ""))
 		var firearm_probe := {}
@@ -13998,12 +14013,17 @@ func _bot_tent_defs() -> Array:
 	if is_instance_valid(world.get("east_rowboat")):
 		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
 			out.append({"id":tent.id,"pos":tent.pos,"yaw":deg_to_rad(tent.yaw)})
+		# The open depot uses the same doorway routing, with its actual smaller
+		# footprint and north-facing entrance.
+		out.append({"id":"coast_depot","pos":BoatTravel.Navigation.Coast.Military.DEPOT.pos,
+			"yaw":PI,"half_w":3.7,"half_d":2.55,"gap_half":2.2})
 	return out
 
 func _bot_tent_at(pos: Vector3, margin := 0.0) -> Dictionary:
 	for tent in _bot_tent_defs():
 		var local := (pos - (tent["pos"] as Vector3)).rotated(Vector3.UP, -float(tent["yaw"]))
-		if absf(local.y) < 4.2 and absf(local.x) <= 4.5 + margin and absf(local.z) <= 6.0 + margin:
+		if absf(local.y) < 4.2 and absf(local.x) <= float(tent.get("half_w",4.5)) + margin \
+				and absf(local.z) <= float(tent.get("half_d",6.0)) + margin:
 			var hit := (tent as Dictionary).duplicate()
 			hit["local"] = local
 			return hit
@@ -14022,14 +14042,16 @@ func _resolve_tent_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
 		return goal
 	if not cur_tent.is_empty() and (goal_tent.is_empty() or str(cur_tent.get("id", "")) != str(goal_tent.get("id", ""))):
 		var lc0: Vector3 = cur_tent.get("local", Vector3.ZERO)
-		if absf(lc0.x) > 1.45 or lc0.z < 4.7:
-			return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, 5.2))
-		return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, 8.3))
+		var depth:=float(cur_tent.get("half_d",6.0))
+		if absf(lc0.x) > 1.45 or lc0.z < depth-1.3:
+			return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, depth-.8))
+		return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, depth+2.3))
 	if not goal_tent.is_empty() and (cur_tent.is_empty() or str(cur_tent.get("id", "")) != str(goal_tent.get("id", ""))):
 		var lg0 := (cur - (goal_tent["pos"] as Vector3)).rotated(Vector3.UP, -float(goal_tent["yaw"]))
-		if lg0.z > 5.65 and absf(lg0.x) <= 1.75:
-			return _bot_tent_world(goal_tent, Vector3(0.0, goal.y - (goal_tent["pos"] as Vector3).y, 4.4))
-		return _bot_tent_world(goal_tent, Vector3(0.0, .1, 8.4))
+		var depth:=float(goal_tent.get("half_d",6.0))
+		if lg0.z > depth-.35 and absf(lg0.x) <= 1.75:
+			return _bot_tent_world(goal_tent, Vector3(0.0, goal.y - (goal_tent["pos"] as Vector3).y, depth-1.6))
+		return _bot_tent_world(goal_tent, Vector3(0.0, .1, depth+2.4))
 	return goal
 
 func _resolve_building_interior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> Vector3:
@@ -14583,8 +14605,11 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 		var yaw := float(tent["yaw"])
 		var la := (Vector3(pa.x, 0.0, pa.y) - origin).rotated(Vector3.UP, -yaw)
 		var lb := (Vector3(pb.x, 0.0, pb.y) - origin).rotated(Vector3.UP, -yaw)
-		var rect := Rect2(-4.8, -6.3, 9.6, 12.6)
-		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect, [{"edge": 2, "at": 0.0, "half": 2.0}]):
+		var half_w:=float(tent.get("half_w",4.5))+.3
+		var half_d:=float(tent.get("half_d",6.0))+.3
+		var rect := Rect2(-half_w, -half_d, half_w*2, half_d*2)
+		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect,
+				[{"edge": 2, "at": 0.0, "half": float(tent.get("gap_half",2.0))}]):
 			return true
 	if world != null and ("wildlife_blockers" in world):
 		for blk in world.wildlife_blockers:

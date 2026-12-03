@@ -15,6 +15,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import coast_boatyard as yard
 import coast_islands as islands
 import coast_station_harbor as harbor
+import coast_depot as depot
 
 ASSETS = ROOT / "tools/prototypes/coast/assets"
 OUT = ROOT / "outputs/coast"
@@ -26,6 +27,7 @@ bpy.ops.object.delete()
 groups = {}
 stats = {}
 palette = {}
+EXPORT_ASSETS = set(next((a.split("=",1)[1] for a in sys.argv if a.startswith("--assets=")), "").split(",")) - {""}
 
 
 def finish(name, rgb, metallic=0, texture=None):
@@ -190,39 +192,7 @@ harbor.build_harbor_pier(ROOT, current, -28, 15, east=False)
 islands.build(mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal)
 islands.save_specs(ASSETS/"islands.json")
 
-# Supply depot shed inside the big cay's base yard. Open south front so bots
-# and players walk straight in; walls/shelves stay a single "Deposito-col"
-# node exported inside the island GLB. World origin (786, 4.2, 700) matches
-# CoastMilitary.DEPOT -> Blender (276, -16, 4.2).
-current = groups["Cayo de Pinos"]
-dx, dy, dz = 276.0, -16.0, 4.2
-_depot = []
-def depot_piece(o):
-    _depot.append(o)
-    return o
-depot_piece(box("DepotBack",(dx,dy-2.55,dz+1.5),(7.4,.18,3.0),wood))
-for s in (-1,1):
-    depot_piece(box("DepotSide",(dx+3.6*s,dy,dz+1.5),(.18,5.1,3.0),wood))
-    depot_piece(box("DepotFront",(dx+2.95*s,dy+2.55,dz+1.5),(1.5,.18,3.0),wood))
-depot_piece(box("DepotRoof",(dx,dy,dz+3.09),(7.9,5.8,.16),teal))
-depot_piece(box("DepotLip",(dx,dy+2.7,dz+2.75),(7.9,.12,.5),rust))
-for s in (-1,1):
-    depot_piece(rod("DepotPost",(dx+3.7*s,dy+2.7,dz),(dx+3.7*s,dy+2.7,dz+3.08),.07,dark,n=8))
-for shelf,(sx,sy) in enumerate([(dx-1.6,dy-1.9),(dx+2.0,dy-1.9)]):
-    for lvl in range(3):
-        depot_piece(box("DepotShelf",(sx,sy,dz+.48+lvl*.62),(3.0,.55,.06),dark))
-    for px in (-1.45,1.45):
-        for py in (-.24,.24):
-            depot_piece(rod("DepotUpright",(sx+px,sy+py,dz),(sx+px,sy+py,dz+1.72),.035,dark,n=6))
-for c,p in enumerate([(dx-2.8,dy+.9),(dx+2.6,dy+1.3)]):
-    depot_piece(rod("DepotCrate",(p[0],p[1],dz),(p[0],p[1],dz+.62),.5,wood,.44,10))
-bpy.ops.object.select_all(action="DESELECT")
-for o in _depot:
-    o.select_set(True)
-bpy.context.view_layer.objects.active = _depot[0]
-bpy.ops.object.join()
-bpy.context.object.name = "Deposito-col"
-bpy.context.object["batched"] = True
+depot.build(ROOT, groups["Cayo de Pinos"])
 
 group("11  Costa principal")
 harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
@@ -331,6 +301,8 @@ def consolidate(o):
 
 
 def export(name, cols):
+    if EXPORT_ASSETS and name not in EXPORT_ASSETS:
+        return
     bpy.ops.object.select_all(action="DESELECT")
     objects=[o for c in cols for o in groups[c].objects]
     for o in objects:
@@ -420,6 +392,8 @@ export("door",["08  Puerta litoral"])
 for o in current.objects:
     o.location+=Vector((-1.10,-4.86,1.0))
 print("ART_BUDGET",json.dumps(stats))
+if "--export-only" in sys.argv:
+    sys.exit(0)
 for gname in ["01  Puesto de mareas","04  Continente","11  Costa principal"]:
     for o in groups[gname].objects:
         if o.name.endswith("-colonly"):

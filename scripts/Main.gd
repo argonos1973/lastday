@@ -12691,7 +12691,10 @@ func _create_pickup_item(data: Dictionary) -> void:
 		# Rayo desde justo encima de la posición pedida: si se lanza desde muy alto,
 		# dentro de una casa golpea la colisión del tejado y el objeto acaba en el
 		# tejado en lugar de en el suelo interior.
-		var real_ground_y := NodeUtils.raycast_ground_y(space_state, pos, pos.y + 2.0)
+		# Authored furniture pickups already identify their supporting shelf.
+		# Nearby interaction boxes must not lift them onto one another.
+		var real_ground_y := float(data["floor_y"]) if bool(data.get("fixed_floor",false)) \
+			else NodeUtils.raycast_ground_y(space_state, pos, pos.y + 2.0)
 		if data.has("floor_y"):
 			real_ground_y = maxf(real_ground_y, float(data["floor_y"]))
 		var spawned := false

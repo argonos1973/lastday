@@ -58,7 +58,10 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 		world.add_child(part)
 		if suffix == "_physics" and name_ != "station":
 			for body in part.find_children("*","StaticBody3D",true,false):
-				body.collision_layer |= BED_LAYER
+				# Buildings are solid, but their roofs/shelves are not terrain.
+				# The coastal ground probe must see the island beneath the depot.
+				if not str(body.name).begins_with("Deposito"):
+					body.collision_layer |= BED_LAYER
 		elif suffix == "_physics":
 			for body in part.find_children("*","StaticBody3D",true,false):
 				if str(body.name).begins_with("StairRamp"):
@@ -89,6 +92,10 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					# drawn again in every cascade shades nothing.
 					if not str(m.name).ends_with("Details"):
 						m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				elif str(m.name)=="DepositoAcabados":
+					m.visibility_range_end=90
+					m.visibility_range_end_margin=15
+					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
