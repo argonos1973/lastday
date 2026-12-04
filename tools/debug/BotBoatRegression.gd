@@ -344,6 +344,32 @@ func check_unprovisioned_trip(mgr, b: Dictionary, world) -> void:
 	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Insufficient round-trip hydration keeps the bot ashore")
 	b["thirst"]=100.0
 	check(not mgr.boat_travel.can_visit(mgr,b,Coast.SALT_ISLAND),"A long crossing still requires carried water")
+	# Presupuesto provisionado: el agua embotellada suma al total del viaje.
+	# Una sola botella (45) no alcanza para Salt, pero si para Norte con sed
+	# media; dos botellas ya abren el cruce largo. Y un sorbo suelto ya no
+	# desactiva el calculo: el presupuesto se aplica siempre.
+	b["thirst"]=55.0
+	b.proxy.set_meta("saved_inventory",[{"name":"Botella de agua llena","type":"water","quantity":1,"use_value":45.0,"weight":.5}])
+	check(not mgr.boat_travel.can_visit(mgr,b,Coast.SALT_ISLAND),"One bottle cannot waive the long-crossing budget")
+	check(mgr.boat_travel.can_visit(mgr,b,goal),"Body plus one full bottle covers the short crossing")
+	# El presupuesto incluye el paseo hasta el embarque: para la isla larga el
+	# bot esta en la playa de en frente, no a 900 m al norte. Con dos
+	# recipientes llenos el cruce largo se abre; sin ellos queda vetado.
+	var south_home:=Vector3(496,0,470)
+	south_home.y=mgr._ground_y(south_home.x,south_home.z)
+	b.proxy.global_position=south_home
+	b["pos"]=south_home
+	check(not mgr.boat_travel.can_visit(mgr,b,Coast.SALT_ISLAND),"The long crossing stays shut without carried water")
+	b.proxy.set_meta("saved_inventory",[
+		{"name":"Botella de agua llena","type":"water","quantity":1,"use_value":45.0,"weight":.5},
+		{"name":"Cantimplora","type":"water","quantity":1,"use_value":55.0,"weight":.7}])
+	check(mgr.boat_travel.can_visit(mgr,b,Coast.SALT_ISLAND),"Two full containers open the long crossing")
+	b.proxy.global_position=home
+	b["pos"]=home
+	b["thirst"]=10.0
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"A dehydrated body cannot depart even provisioned")
+	b["thirst"]=100.0
+	b.proxy.set_meta("saved_inventory",[])
 	b["health"]=50.0
 	check(not mgr.boat_travel.can_visit(mgr,b,goal),"A healthy water budget never overrides low health")
 	b["health"]=100.0

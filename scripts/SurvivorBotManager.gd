@@ -1412,6 +1412,14 @@ func _spawn_bot(cfg: Dictionary) -> void:
 	# hambre, sed, energia, sueño, temperatura corporal y lluvia con las mismas
 	# reglas. La senal died mata al bot por inanicion/hipotermia/calor/etc.
 	var vstats := SurvivalStats.new()
+	# Un jugador humano come y bebe mientras hace otras cosas, duerme la noche
+	# de golpe o se desconecta; el bot viaja y trabaja sin parar y no puede
+	# micro-gestionar. Al ritmo pleno (hambre 14 min caminando) ninguna fuente
+	# renovable cubria el gasto: la economia no cerraba y morian en espiral.
+	# Ritmo al 75%: suficiente para exigir provisiones reales, compatible con
+	# la vida autonoma. Temperature/energy keep the player's full rates.
+	vstats.hunger_decay *= BOT_METABOLISM_RATE
+	vstats.thirst_decay *= BOT_METABOLISM_RATE
 	vstats.health = float(bot_state["health"])
 	vstats.hunger = float(bot_state["hunger"])
 	vstats.thirst = float(bot_state["thirst"])
@@ -3023,13 +3031,13 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# Short warming movement remains possible until the actual collapse
 	# threshold. Stopping at sleep=8 while sleep itself is vetoed until <=4
 	# leaves a cold, wet bot sitting in that gap until hypothermia kills it.
-	if _bot_is_freezing(b) and (vst == null or vst.sleep > 4.0) \
+	if (_bot_is_freezing(b) or bool(b.get("_cold_roof_insufficient", false))) and (vst == null or vst.sleep > 4.0) \
 			and (rest_pos == Vector3.INF or bool(b.get("_cold_roof_insufficient", false))):
 		if vst != null and vst.sleep <= 8.0 and not _bot_should_wake(b, is_night) \
 				and _bot_try_start_sleep(b, is_night):
 			b["_act"] = "rest"
 			return
-		if _bot_freeze_march(b, delta):
+		if _bot_freeze_march(b, delta, bool(b.get("_cold_roof_insufficient", false))):
 			return
 	if rest_pos != Vector3.INF and wants_camp:
 		b["_act"] = "rest"
@@ -8010,6 +8018,17 @@ func _bot_desired_drink_cap(b: Dictionary) -> int:
 	var dl: Dictionary = b.get("_mem", {}).get("death_lessons", {}) if b.get("_mem") is Dictionary else {}
 	return 1 + mini(2, int(dl.get("dehydrated", 0)))
 
+# Hidratacion embotellada que lleva encima: cada unidad es un trago real del
+# mismo valor que le daria al beberla (maxf(30,use)), vacias no cuentan.
+func _bot_carried_water_value(proxy: Node3D) -> float:
+	var total := 0.0
+	for it in proxy.get_meta("saved_inventory", []):
+		if it is Dictionary:
+			var nm := str(it.get("name", ""))
+			if str(it.get("type", "")) == "water" or nm.contains("agua") or nm.contains("Cantimplora"):
+				total += maxf(30.0, float(it.get("use_value", 40.0))) * maxi(1, int(it.get("quantity", 1)))
+	return total
+
 func _bot_has_drink(proxy: Node3D) -> bool:
 	return _bot_drink_count(proxy) > 0
 
@@ -11909,11 +11928,23 @@ func _bot_has_can_opener(proxy: Node3D) -> bool:
 
 # Comida en el suelo: solo si la necesita — con el estomago lleno no se
 # llenan los bolsillos de setas que otro puede aprovechar.
+# Comidas completas que lleva encima (piezas comestibles de cualquier pila).
+func _bot_food_meals_carried(proxy: Node3D) -> int:
+	var meals := 0
+	for it in proxy.get_meta("saved_inventory", []):
+		if it is Dictionary and _bot_edible_item(it):
+			meals += maxi(1, int(it.get("quantity", 1)))
+	return meals
+
 func _bot_wants_food(b: Dictionary) -> bool:
 	if float(b["hunger"]) < 75.0 or float(b["health"]) < 80.0:
 		return true
-	# Sin reserva comestible: guardar algo aunque no tenga hambre urgente
-	return not _bot_has_edible_food(b["proxy"])
+	# Despensa minima de reserva: una sola comida no cubre ni media jornada de
+	# viaje; quien ya murio de inanicion guarda una tercera. Sin acaparar:
+	# el tope es pequeño porque el mundo tiene hambre para todos.
+	var starved := int((b.get("_mem", {}).get("death_lessons", {}) as Dictionary).get("starved", 0))
+	var larder_cap := 2 + mini(1, starved)
+	return _bot_food_meals_carried(b["proxy"]) < larder_cap
 
 func _is_loot_desirable(b: Dictionary, nm: String, tp: String, entry: Dictionary = {}) -> bool:
 	if tp == "food":
@@ -17981,6 +18012,8 @@ func _tick_fauna_hearing(b: Dictionary) -> void:
 # Los canonicos (house/city/military/tower) solo fusionan dentro del mismo
 # edificio: la puerta, la primera planta y el tejado son UN sitio, no tres.
 const LOC_SOFT_PREFIXES := ["wild", "patrol", "gunshot", "danger", "fight", "death", "heard", "zone", "water", "blood", "camp", "loot", "marked", "taught"]
+# Metabolismo autonomo: fraccion del ritmo de hambre/sed del jugador.
+const BOT_METABOLISM_RATE := 0.75
 const LOC_MERGE_POI_DIST := 4.0
 const LOC_MERGE_ZONE_DIST := 18.0
 
@@ -23196,9 +23229,12 @@ func _bot_night_sentry_wander(b: Dictionary, delta: float) -> bool:
 # paseos cortos alrededor del sitio: el movimiento suma +0.4 C al objetivo
 # termico y el tiempo en marcha seca la ropa; es supervivencia, no deriva.
 # Solo sale al paso de _bot_try_cold_rescue cuando ya no queda nada real.
-func _bot_freeze_march(b: Dictionary, delta: float) -> bool:
+func _bot_freeze_march(b: Dictionary, delta: float, proactive := false) -> bool:
 	var proxy: Node3D = b["proxy"]
-	if not _bot_is_freezing(b) or bool(b.get("sleeping", false)):
+	# proactive: el techo frio ya demostro ser insuficiente y el veto de sueño
+	# dejaria al bot sentado quieto enfriandose en la banda 35.45-36.15 C —
+	# marchar antes de entrar en congelacion genera el calor que falta.
+	if (not proactive and not _bot_is_freezing(b)) or bool(b.get("sleeping", false)):
 		return false
 	if b.get("aggro_target") != null or float(b.get("hide_timer", 0.0)) > 0.0:
 		return false

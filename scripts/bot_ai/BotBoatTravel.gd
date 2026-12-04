@@ -81,17 +81,24 @@ func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
 	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
 		return false
 	# Reserve enough hydration for both legs before choosing an island.
-	# An empty container cannot extend that budget. The return guard keeps
+	# The budget counts the body plus the water actually carried: an empty
+	# container adds nothing and a single sip no longer waives the check —
+	# every crossing must close its numbers before departure instead of
+	# turning back thirsty in the middle of the sea. The return guard keeps
 	# checking the actual position and thirst throughout the visit.
-	if here==0 and not manager._bot_has_drink(b.proxy):
-		if float(b.get("thirst",100))<_unprovisioned_thirst_needed(b,boat,there):
-			return false
+	var thirst_now:=float(b.get("thirst",100))
+	var carried: float=manager._bot_carried_water_value(b.proxy)
+	if here==0 and thirst_now+carried<_trip_hydration_needed(b,boat,there):
+		return false
 	var exit: Dictionary=boat.find_exit_position()
 	return not exit.is_empty() and Navigation.island_at(exit.position)==here \
-		and float(b.get("thirst",100))>=maxf(60,Interruptions.thirst_vital_line(b)+15) \
+		and thirst_now+carried>=maxf(60,Interruptions.thirst_vital_line(b)+15) \
+		and thirst_now>=Interruptions.thirst_vital_line(b)+5.0 \
 		and float(b.get("hunger",100))>=maxf(50,Interruptions.hunger_vital_line(b)+10)
 
-func _unprovisioned_thirst_needed(b: Dictionary, boat, island: int) -> float:
+# Total hydration (body + carried water) a departure must budget for a round
+# trip: berth walk, both sea legs, a scouting stop and the freshwater return.
+func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
 	var approach: float=b.proxy.global_position.distance_to(boat.global_position)/3.5
 	# The POI picker caches admission per island: use its centre for every
 	# destination on it, including the walk inland after docking.
