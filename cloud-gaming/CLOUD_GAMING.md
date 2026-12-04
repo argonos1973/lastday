@@ -351,11 +351,11 @@ el directorio completo con el ejecutable y el archivo juntos. La prueba
 `LD_CLOUD_LITTER_CACHE`; ejecutar con Vulkan y `-- --cloud-mode
 --cloud-vegetation-density=1`.
 
-### Retención del cliente en el portátil
+### Cliente único en el portátil
 
-`~/lastday-cloud/game/` contiene la única versión para sesiones nuevas. En producción, preparar y verificar ejecutable, biblioteca y caché en un directorio hermano. Bajo un bloqueo exclusivo en `~/lastday-cloud/.release.lock`, intercambiar ambos directorios de forma atómica y renombrar el desplazado a `game-retained-before-<hash de la versión nueva>`. No sobrescribir un ejecutable en uso. Los contenedores abiertos siguen viendo el directorio que ya montaron.
+`~/lastday-cloud/game/` es la única instalación persistente. No conservar clientes antiguos, ni en `game-retained-before-*` ni en directorios de QA. Montar la versión candidata en las pruebas en vez de copiar el ejecutable a cada prueba. Preparar y verificar el ejecutable, ambas rutas de la biblioteca y la caché en `~/lastday-cloud/game-next-<revision>/`. Con cero sesiones y sin cola, ejecutar `python3 ~/lastday-cloud/app/bin/activate_cloud_client.py <revision> <sha256-cliente> <sha256-biblioteca> <sha256-cache>`. El activador verifica hashes y montajes, intercambia los directorios de forma atómica y elimina inmediatamente la versión desplazada sin reiniciar la web. Si durante el intercambio se inicia una sesión y monta la versión anterior, el activador indica la ruta aún en uso: retirarla solo después de que termine esa sesión y de comprobar su inodo. No usar los activadores antiguos guardados en informes de QA. Verificar `/api/status` tras la activación.
 
-`python3 ~/lastday-cloud/app/bin/prune_cloud_clients.py` muestra los ejecutables retirables; `--apply` los elimina. El recolector compara dispositivo e inodo **dentro del contenedor**: tras el intercambio, `docker inspect` aún puede mostrar la ruta `game` aunque la sesión use la versión anterior. Si no consigue identificar un montaje, no borra nada. Solo retira `LastDay.x86_64` de directorios de versiones antiguas, nunca bibliotecas, cachés o carpetas de jugadores. Para ejecutarlo sin depender del inicio de sesión, el portátil tiene esta entrada en el `crontab` del usuario con acceso a Docker:
+El recolector heredado `prune_cloud_clients.py` sigue siendo una salvaguarda para archivos anteriores; no crea copias. El activador ya no depende de su tarea periódica para retirar el cliente reemplazado:
 
 ```cron
 */2 * * * * /usr/bin/systemd-cat --identifier=lastday-cloud-client-retention /usr/bin/python3 "$HOME/lastday-cloud/app/bin/prune_cloud_clients.py" --apply
