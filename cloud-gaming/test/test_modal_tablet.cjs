@@ -142,12 +142,113 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
   } finally { await page.close(); }
 }
 
+async function exerciseSessionEnd(browser, { scoped = true, status = 200, hidden = false, duringConnect = false } = {}) {
+  const page = await browser.newPage({viewport:{width:1160,height:720}, locale:"es-ES"});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  let session = null, terminal = false, unavailable = false, creates = 0, deletes = 0, checks = 0;
+  let holdCheck = false, releaseHeld, sawHeld;
+  const held = new Promise(resolve => { sawHeld = resolve; });
+  await page.route(`${origin}/**`, async route => {
+    const req = route.request(), pathname = new URL(req.url()).pathname;
+    if (pathname === "/api/status") return route.fulfill({json:{
+      scoped_sessions:scoped, public_access:true, sessions_active:terminal ? 0 : Number(!!session),
+      sessions_available:2, max_sessions:2, queue:0
+    }});
+    if (pathname === "/api/session" && req.method() === "POST") {
+      creates++;
+      session = {id:creates === 1 ? "aa00ff22" : "bb11ee33", state:"running", profile:req.postDataJSON().profile};
+      if (scoped) session.control_url = `/api/session/${session.id}`;
+      terminal = duringConnect && creates === 1;
+      return route.fulfill({json:{session}});
+    }
+    if (pathname.startsWith("/api/session/") || pathname === "/api/my-session") {
+      checks++;
+      if (req.method() === "DELETE") deletes++;
+      if (!session) return route.fulfill({status:401,json:{authenticated:false}});
+      if (holdCheck) {
+        holdCheck = false;
+        await new Promise(resolve => { releaseHeld = resolve; sawHeld(); });
+        return route.fulfill({status:401,json:{authenticated:false}});
+      }
+      if (unavailable) return route.fulfill({status:503,json:{error:"temporary outage"}});
+      if (terminal && status !== 200) return route.fulfill({status,json:{authenticated:false}});
+      return route.fulfill({json:{session:{...session,state:terminal ? "ended" : "running"}}});
+    }
+    if (pathname.startsWith("/s/")) {
+      return route.fulfill(terminal ? {status:404,body:"404: Not Found"} : {contentType:"text/html",body});
+    }
+    return route.fulfill({path:path.join(web,pathname === "/" ? "index.html" : pathname)});
+  });
+  try {
+    await page.goto(origin);
+    await page.selectOption("#stream-profile","medio");
+    await page.click("#play");
+    if (!duringConnect) {
+      await page.waitForFunction(() => document.querySelector("#stream").contentDocument?.querySelector("canvas")?.height === 900);
+      if (hidden) {
+        await page.click("#hide-player");
+        await page.waitForSelector("#resume:visible");
+      } else {
+        await page.waitForFunction(() => document.querySelector("#stream").contentWindow.webrtcInput.ldWindowedCapture);
+        await page.click("#fullscreen");
+        await page.waitForFunction(() => document.fullscreenElement);
+        await page.frameLocator("#stream").locator("#ld-controls-hint button").click();
+        await page.waitForFunction(() => document.querySelector("#stream").contentDocument.pointerLockElement);
+      }
+      if (scoped && status === 200 && !hidden) {
+        holdCheck = true;
+        await held;
+      }
+      terminal = true; // The real death reaper retires the slot independently of the web page.
+    }
+    await page.waitForFunction(() => !document.querySelector("#player-modal").open &&
+      !document.querySelector("#play").hidden && !document.querySelector("#play").disabled &&
+      sessionStorage.getItem("ldcloud-session") === null, null, {timeout:14000});
+    await page.waitForFunction(() => !document.fullscreenElement);
+    assert.equal(await page.locator("#stream").getAttribute("src"),null);
+    assert.equal(await page.locator("#resume").isVisible(),false);
+    assert.equal(await page.locator("#stream-profile").isEnabled(),true);
+    assert.equal(await page.locator("#stream-profile").inputValue(),"medio");
+    assert.equal(creates,1,"returning home must not allocate a new cloud slot");
+    assert.equal(deletes,0,"only the server retires the dead session; other slots remain untouched");
+    assert.match(await page.locator("#message").textContent(),/finalizado/);
+    await page.click("#play");
+    await page.waitForFunction(() => document.querySelector("#stream").getAttribute("src") === "/s/bb11ee33/");
+    assert.equal(creates,2,"the user can explicitly start a fresh game");
+    if (releaseHeld) {
+      releaseHeld();
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator("#player-modal").evaluate(el=>el.open),true,
+        "a late response from the ended session must not close the new game");
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")).id),"bb11ee33");
+    }
+    const before = checks;
+    unavailable = true;
+    await page.waitForFunction(() => document.querySelector("#stream-status").textContent.includes("Reintentando"), null, {timeout:14000});
+    assert(checks > before);
+    assert.equal(await page.locator("#player-modal").evaluate(el=>el.open),true);
+    assert.equal(await page.locator("#stream").getAttribute("src"),"/s/bb11ee33/");
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")).id),"bb11ee33");
+    unavailable = false;
+    await page.waitForFunction(() => document.querySelector("#stream-status").textContent.includes("Sesión lista"), null, {timeout:14000});
+    assert.deepEqual(errors,[]);
+    console.log("PASS session end", {scoped,status,hidden,duringConnect});
+  } finally { releaseHeld?.(); await page.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
-    await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
-    await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");
-    await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
-    await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"alto","alto");
+    if (!process.argv.includes("--lifecycle-only")) {
+      await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
+      await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");
+      await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
+      await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"alto","alto");
+    }
+    await exerciseSessionEnd(browser);
+    await exerciseSessionEnd(browser,{status:401,hidden:true});
+    await exerciseSessionEnd(browser,{scoped:false,status:404});
+    await exerciseSessionEnd(browser,{status:404,duringConnect:true});
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

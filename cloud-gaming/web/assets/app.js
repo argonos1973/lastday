@@ -40,6 +40,8 @@ const I18N = {
     sessionReady: "Session ready",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "session not authenticated or ended",
+    sessionEnded: "This session has ended or is no longer available. You can start a new game.",
+    sessionCheckFailed: "Unable to check the session. Retrying…",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
     "mic-help": "Enable the microphone from the streaming side menu when the browser asks for it.",
     "end-confirm": "End the session and free its resources?"
@@ -85,6 +87,8 @@ const I18N = {
     sessionReady: "Sesión lista",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
+    sessionEnded: "La sesión ha finalizado o ya no está disponible. Puedes iniciar otra partida.",
+    sessionCheckFailed: "No se ha podido comprobar la sesión. Reintentando…",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
     "mic-help": "Activa el micrófono desde el menú lateral del streaming cuando el navegador lo solicite.",
     "end-confirm": "¿Finalizar la sesión y liberar sus recursos?"
@@ -214,7 +218,13 @@ async function connectVideo() {
         videoState = "ready";
         break;
       }
-      if (r.status === 401 || r.status === 404) break;
+      if (r.status === 401 || r.status === 404) {
+        // A stream 404 can also be a cold backend. Only the session API
+        // can confirm that this player's slot has actually ended.
+        await checkSession(own);
+        if (own !== attempt) return;
+        break;
+      }
     } catch { /* cold backend or transient gateway error */ }
     await new Promise(resolve => setTimeout(resolve, 1000));
     if (own !== attempt) return;
@@ -242,16 +252,51 @@ function openPlayer(s, url) {
   connectVideo();
 }
 
-setInterval(async () => {
-  if (!modal.open || !activeSession?.scoped || videoState !== "ready") return;
-  const own = attempt, t0 = performance.now();
+function returnToStart() {
+  ++attempt; // Late probes for this session must not change a new game.
+  activeSession = launchUrl = null;
+  videoState = "idle";
+  clearTimeout(queueTimer);
+  queueTimer = null;
+  sessionStorage.removeItem(tabKey);
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (modal.open) modal.close();
+  $("resume").hidden = true;
+  $("play").hidden = $("play").disabled = profileSelect.disabled = false;
+  $("retry-video").disabled = $("end").disabled = true;
+  $("stream-status").textContent = "";
+  $("message").textContent = t("sessionEnded");
+  $("play").focus();
+  refresh();
+}
+
+async function checkSession(own = attempt) {
+  const watched = activeSession, t0 = performance.now();
+  if (!watched) return;
   try {
-    const { session } = await api(controlUrl(activeSession));
-    if (own !== attempt) return;
-    if (session.id !== activeSession.id || !["running", "starting"].includes(session.state)) throw new Error();
-    $("stream-status").textContent = tf("status-line-ms", { s: t(session.state === "running" ? "sessionReady" : "starting"), ms: Math.round(performance.now() - t0) });
-  } catch { if (own === attempt) $("stream-status").textContent = t("unauthenticated"); }
-}, 10000);
+    const { session } = await api(controlUrl(watched), {signal:AbortSignal.timeout(8000)});
+    if (own !== attempt || watched !== activeSession) return;
+    if (!session) throw new Error("missing session response");
+    if (session.id !== watched.id || !["running", "starting"].includes(session.state)) {
+      returnToStart();
+      return;
+    }
+    if (modal.open && videoState === "ready") {
+      $("stream-status").textContent = tf("status-line-ms", { s: t(session.state === "running" ? "sessionReady" : "starting"), ms: Math.round(performance.now() - t0) });
+    }
+  } catch (e) {
+    if (own !== attempt || watched !== activeSession) return;
+    if ([401, 404].includes(e.status)) returnToStart();
+    else if (modal.open) $("stream-status").textContent = t("sessionCheckFailed");
+  }
+}
+
+setInterval(() => {
+  if (!activeSession || videoState === "connecting") return;
+  // Legacy launch URLs must finish exchanging their token for a cookie first.
+  if (!activeSession.scoped && launchUrl) return;
+  checkSession();
+}, 3000);
 
 modal.addEventListener("cancel", e => {
   // Escape inside the game releases the mouse or closes inventory, not the whole player.
@@ -381,11 +426,7 @@ $("resume").addEventListener("click", async () => {
     if (await resumeTab()) return;
     const existing = !activeSession && await legacySession();
     if (existing) { openPlayer(existing); return; }
-    activeSession = null;
-    profileSelect.disabled = false;
-    $("resume").hidden = true;
-    $("play").hidden = $("play").disabled = false;
-    $("message").textContent = t("unauthenticated");
+    returnToStart();
   } catch (e) { $("message").textContent = e.message; }
   finally { $("resume").disabled = false; }
 });
