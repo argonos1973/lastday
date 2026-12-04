@@ -35,6 +35,9 @@ IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
+PLAYER_COOKIE = "ldc_player"
+PLAYER_COOKIE_MAX_AGE = 400 * 24 * 3600
+PLAYERS_FILE = STATE / "players.json"
 PROFILES = {
     "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 8000, "min_bitrate": 2500},
     "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 12000, "min_bitrate": 3000},
@@ -80,13 +83,53 @@ def cookie_session(request, expected_sid=None):
         return None
     return sess
 
+def load_players():
+    try: return json.loads(PLAYERS_FILE.read_text())
+    except Exception: return {}
+
+def save_players(players):
+    tmp = PLAYERS_FILE.with_name(PLAYERS_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(players))
+    tmp.replace(PLAYERS_FILE)
+
+def make_player_cookie(pid):
+    return f"{pid}.{sign('player:' + pid)}"
+
+def cookie_player(request):
+    raw = request.cookies.get(PLAYER_COOKIE, "")
+    pid, _, mac = raw.partition(".")
+    if not pid or not mac or len(pid) > 64 or not hmac.compare_digest(mac, sign("player:" + pid)):
+        return None
+    return pid
+
+def set_player_cookie(response, pid):
+    response.set_cookie(PLAYER_COOKIE, make_player_cookie(pid), max_age=PLAYER_COOKIE_MAX_AGE, httponly=True, samesite="Lax")
+
+# client_id is the game's own character token (user://client_id.txt inside the
+# session home). The cloud home is ephemeral, so the id is bound to the
+# long-lived ldc_player cookie here — the character follows the browser, like
+# the on-disk file does for the local client.
+def player_client_id(pid):
+    players = load_players()
+    cid = str(players.get(pid, {}).get("client_id", ""))
+    if not cid:
+        cid = f"{secrets.randbelow(2**31)}_{int(now() * 1000) % 100000}"
+        players.setdefault(pid, {})["client_id"] = cid
+        save_players(players)
+    return cid
+
+def live_player_session(pid):
+    return next((s for s in SESSIONS.values()
+                 if s.get("player_id") == pid and s["state"] in ("creating", "starting", "running")), None)
+
 def json_response(data, status=200):
     return web.json_response(data, status=status)
 
 def public_session(s):
     return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
             "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
-            "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}"}
+            "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}",
+            "player_id": s.get("player_id", "")}
 
 def check_config():
     if not (GAME_DIR / "LastDay.x86_64").exists():
@@ -139,6 +182,11 @@ def create_container(sess):
     shutil.copy2(SUPPORT / "autostart", openbox / "autostart")
     # The host service and the image both use uid/gid 1000 on this deployment;
     # the directories created above therefore already belong to the session user.
+    cid = str(sess.get("client_id", ""))
+    if cid:
+        gdir = home / ".local/share/godot/app_userdata/Un dia mas"
+        gdir.mkdir(parents=True, exist_ok=True)
+        (gdir / "client_id.txt").write_text(cid)
     passwd = secrets.token_urlsafe(24)
     sess["stream_password"] = passwd
     sess["computer_use_token"] = secrets.token_urlsafe(32)
@@ -223,6 +271,20 @@ async def destroy_session(sess, remove_home=False, reason="user"):
         raise
     sess["state"] = "ended"
     sess["ended"] = now()
+    # Learn back the id the game actually used — a session started before
+    # players.json existed (or one whose file was regenerated) still binds its
+    # character to the player cookie for the next session.
+    pid = sess.get("player_id", "")
+    try:
+        cid_file = STATE / "homes" / sess["id"] / ".local/share/godot/app_userdata/Un dia mas/client_id.txt"
+        cid = cid_file.read_text().strip() if cid_file.exists() else ""
+        if pid and cid:
+            players = load_players()
+            if str(players.get(pid, {}).get("client_id", "")) != cid:
+                players.setdefault(pid, {})["client_id"] = cid
+                save_players(players)
+    except OSError:
+        pass
     if remove_home:
         await asyncio.to_thread(shutil.rmtree, STATE / "homes" / sess["id"], ignore_errors=True)
 
@@ -231,13 +293,16 @@ def occupied_slots():
 
 async def api_status(request):
     active = occupied_slots()
-    return json_response({
+    resp = json_response({
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
         "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
         "transport": "selkies-websocket-tcp", "time": now(),
     })
+    if cookie_player(request) is None:
+        set_player_cookie(resp, secrets.token_hex(12))
+    return resp
 
 async def api_create(request):
     if not PUBLIC_ACCESS: return json_response({"error": "public access disabled"}, 403)
@@ -246,6 +311,17 @@ async def api_create(request):
     except Exception: data = {}
     profile = data.get("profile", "bajo")
     if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
+    pid = cookie_player(request) or secrets.token_hex(12)
+    existing = live_player_session(pid)
+    if existing is not None:
+        # Same browser asking again (new tab, lost tab state): hand back the
+        # live session instead of spawning a second container that would fight
+        # for the same client_id on the world server.
+        response = json_response({"queued": False, "resumed": True, "session": public_session(existing),
+                                  "play_url": f"/play/{existing['id']}/{existing['token']}"})
+        response.set_cookie(f"{COOKIE}_{existing['id']}", make_cookie(existing["id"]), max_age=12 * 3600, httponly=True, samesite="Lax")
+        set_player_cookie(response, pid)
+        return response
     if occupied_slots() >= MAX_SESSIONS:
         qid = secrets.token_hex(4)
         QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})
@@ -255,7 +331,7 @@ async def api_create(request):
     if port is None: return json_response({"error": "no local streaming ports available"}, 503)
     sess = {"id": sid, "token": secrets.token_urlsafe(32), "profile": profile, "port": port,
             "container": f"lastday-cloud-{sid}", "state": "creating", "created": now(), "last_activity": now(),
-            "remote": request.remote}
+            "remote": request.remote, "player_id": pid, "client_id": player_client_id(pid)}
     SESSIONS[sid] = sess
     try:
         ok = await asyncio.to_thread(create_container, sess)
@@ -267,6 +343,7 @@ async def api_create(request):
         return json_response({"error": "session container failed"}, 500)
     response = json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
     response.set_cookie(f"{COOKIE}_{sid}", make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
+    set_player_cookie(response, pid)
     return response
 
 async def play(request):
@@ -298,6 +375,10 @@ async def end_play(request):
 
 async def api_my_session(request):
     sess = cookie_session(request, request.match_info.get("sid"))
+    if not sess:
+        pid = cookie_player(request)
+        if pid:
+            sess = live_player_session(pid)
     if not sess: return json_response({"authenticated": False}, 401)
     return json_response({"authenticated": True, "session": public_session(sess)})
 

@@ -18,4 +18,6 @@ assert '("authorization", "cookie", "accept-encoding")' in orch.read_text(), "pr
 assert "SELKIES_CONGESTION_CONTROL=true" in orch.read_text(), "two cloud sessions need adaptive video bitrate"
 assert "min_bitrate" in orch.read_text() and "{profile['bitrate']}-{profile['bitrate']}" not in orch.read_text(), "video bitrate must stay a range, not a fixed target"
 assert "dev-tls.crt" in (root / "bin" / "ensure_dev_tls.sh").read_text()
+assert 'PLAYER_COOKIE = "ldc_player"' in orch.read_text(), "player identity cookie binds the character across sessions"
+assert "players.json" in orch.read_text() and "client_id.txt" in orch.read_text(), "orchestrator must inject client_id.txt per player"
 print("orchestrator static checks: ok")
