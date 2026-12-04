@@ -1185,7 +1185,9 @@ func _close_status_connection() -> void:
 
 func _on_net_failed() -> void:
 	if _closing_status:
-		_closing_status = false
+		# El cierre deliberado de una consulta de estado puede emitir mas de una
+		# señal de fallo (server_disconnected + connection_failed tardio por la
+		# pila WSS): se tragan todas — solo _begin_join rearma los fallos reales.
 		return
 	var passive := _status_poll and not _play_requested and not _rejected
 	var retry := _online_menu and _play_requested and _joining and not _play_retry_used and not _rejected
