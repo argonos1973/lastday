@@ -5959,6 +5959,28 @@ func run() -> void:
 		tot_visits += int(e3.get("visits", 0))
 	check(is_equal_approx(max_risk, 0.6) and tot_visits == 7,
 		"10G5b: fusion conserva risk max y visitas (risk=%f visits=%d)" % [max_risk, tot_visits])
+	var borders := {"known_locations": {
+		"house:first": {"pos": [2.0, 0.0, 0.0], "visits": 1, "loot_score": 0.2},
+		"house:second": {"pos": [-2.0, 9.0, 0.0], "visits": 2},
+		"house:middle": {"pos": [0.0, 100.0, 0.0], "visits": 3, "combat_risk": 0.8, "loot_score": 0.9},
+		"wild:left": {"pos": [-18.0, 0.0, 0.0], "visits": 1},
+		"wild:edge": {"pos": [0.0, 0.0, 0.0], "visits": 1},
+		"wild:near": {"pos": [0.1, 0.0, 0.0], "visits": 2},
+		"patrol:other": {"pos": [0.0, 0.0, 0.0], "visits": 1},
+		"house:unknown": {"visits": 8},
+	}}
+	mgr._compact_known_locations(borders)
+	var bk: Dictionary = borders.known_locations
+	check(bk.size() == 6 and int(bk["house:first"].visits) == 4 and int(bk["house:second"].visits) == 2,
+		"10G5c: empate conserva la primera entrada, cruzando celda negativa e ignorando altura")
+	check(is_equal_approx(float(bk["house:first"].combat_risk), 0.8) and is_equal_approx(float(bk["house:first"].loot_score), 0.9),
+		"10G5d: compactacion conserva el maximo riesgo de combate y valor del botin")
+	check(bk.has("wild:left") and int(bk["wild:edge"].visits) == 3 and bk.has("patrol:other") and bk.has("house:unknown"),
+		"10G5e: radio estricto, prefijos separados y memoria sin posicion conservada")
+	var compacted_once: Dictionary = bk.duplicate(true)
+	mgr._compact_known_locations(borders)
+	check(borders.known_locations == compacted_once,
+		"10G5f: guardar repetidamente no cambia la memoria compactada")
 	mgr._memory.erase(777)
 
 	# ==================== 10H: Voz humano->bot + ensenanzas ====================

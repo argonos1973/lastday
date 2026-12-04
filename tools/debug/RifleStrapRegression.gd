@@ -36,12 +36,39 @@ func run() -> void:
 	actor.setup_as_puppet()
 	actor.equip_clothing("Camiseta")
 	actor._build_rifle_on_back()
+	check(actor._rifle_on_back_strap != null and actor._rifle_on_back_strap.get_child_count() == 0,
+		"Carry handle does not instantiate the unused hidden sling skeleton")
 	var model: Node3D = actor.third_person_model
 	var started := Time.get_ticks_usec()
 	actor._update_rifle_strap(1.0 / 30.0)
 	var build_ms := (Time.get_ticks_usec() - started) / 1000.0
 	var sys = actor._rifle_strap_system
 	check(sys != null and sys._route.size() == sys.BODY_POINTS, "Body route is solved")
+	var solved_route: Array = sys._route
+	var old_marker: Node3D = actor._strap_barrel_marker
+	var replacement := Marker3D.new()
+	old_marker.get_parent().add_child(replacement)
+	replacement.transform = old_marker.transform
+	actor._strap_barrel_marker = replacement
+	actor._update_rifle_strap(1.0 / 30.0)
+	check(is_same(sys._route, solved_route), "A replacement weapon anchor reuses the same fitted body route")
+	actor._strap_barrel_marker = old_marker
+	replacement.free()
+	var other := Actor.new()
+	root.add_child(other)
+	other.position = Vector3(315, 12, -420)
+	other.stats = preload("res://scripts/SurvivalStats.gd").new()
+	other.inventory = preload("res://scripts/Inventory.gd").new()
+	other.add_child(other.inventory)
+	other.setup_as_puppet()
+	other.equip_clothing("Camiseta")
+	other._build_rifle_on_back()
+	other._update_rifle_strap(1.0 / 30.0)
+	check(is_same(other._rifle_strap_system._route, solved_route),
+		"An identical rig at another world position reuses the fitted route")
+	other._clear_rifle_on_back()
+	other.stats.free()
+	other.free()
 	var strap := model.find_child("ProceduralStrapMesh", false, false) as MeshInstance3D
 	check(strap != null and strap.mesh != null, "Band mesh exists")
 	var expected_rings: int = sys.BODY_POINTS + sys.CONNECTOR_POINTS * 2

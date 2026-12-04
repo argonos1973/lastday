@@ -103,6 +103,19 @@ func run() -> void:
 	await process_frame
 	check(puppet._stored_back_visuals[0] == null and puppet._stored_back_visuals[1] == null,
 		"cleared shoulder sync removes remote back weapons")
+	# Repeated full state packets must retain the held mount as well as the
+	# backpack, while a genuinely different weapon still replaces the mesh.
+	puppet.puppet_apply_visuals("Camiseta,Pantalones,Zapatillas", "Fusil de asalto", "Mochila militar")
+	await process_frame
+	var held: Node3D = puppet._rifle_model
+	var worn_pack := bp_root.get_node_or_null("BackpackAsset")
+	for packet in 100:
+		puppet.puppet_apply_visuals("Camiseta,Pantalones,Zapatillas", "Fusil de asalto", "Mochila militar")
+	check(puppet._rifle_model == held and bp_root.get_node_or_null("BackpackAsset") == worn_pack,
+		"100 identical equipment packets reuse the held weapon and backpack")
+	puppet.puppet_apply_visuals("Camiseta,Pantalones,Zapatillas", PlayerScript.Shotgun.NAME, "Mochila militar")
+	check(puppet._mounted_rifle_item == PlayerScript.Shotgun.NAME and puppet._rifle_model != held,
+		"a changed held weapon still updates the remote model")
 
 	# Local equip of the socket "Mochila" registers equipped_backpack so it
 	# gains capacity and travels in sync_player_state.

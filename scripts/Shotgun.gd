@@ -62,27 +62,18 @@ static func fit_hand_rig(actor, skel: Skeleton3D, hand: int, left: bool, rig: Di
 	var centers := {}
 	var counts := {}
 	var prefix := "mixamorig_" + ("Left" if left else "Right") + "Hand"
-	for surface in mesh.mesh.get_surface_count():
-		var arrays := mesh.mesh.surface_get_arrays(surface)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
-		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
-		var stride := int(weights.size() / vertices.size())
-		for v in vertices.size():
-			var best := 0
-			for k in range(1, stride):
-				if weights[v * stride + k] > weights[v * stride + best]:
-					best = k
-			var bind := bones[v * stride + best]
-			var name_ := String(mesh.skin.get_bind_name(bind))
-			if not name_.begins_with(prefix) or name_ == prefix:
-				continue
-			var b := skel.find_bone(name_)
-			if b < 0:
-				continue
-			var p := skel.get_bone_global_rest(b) * mesh.skin.get_bind_pose(bind) * vertices[v]
-			centers[b] = (centers.get(b, Vector3.ZERO) as Vector3) + p
-			counts[b] = int(counts.get(b, 0)) + 1
+	var centroids := preload("res://scripts/SkinnedHandGeometry.gd").centroids(mesh.mesh)
+	for bind in centroids:
+		var name_ := String(mesh.skin.get_bind_name(bind))
+		if not name_.begins_with(prefix) or name_ == prefix:
+			continue
+		var b := skel.find_bone(name_)
+		if b < 0:
+			continue
+		var count: int = centroids[bind][1]
+		var p: Vector3 = skel.get_bone_global_rest(b) * mesh.skin.get_bind_pose(bind) * (centroids[bind][0] as Vector3)
+		centers[b] = (centers.get(b, Vector3.ZERO) as Vector3) + p * count
+		counts[b] = int(counts.get(b, 0)) + count
 	for b in centers:
 		centers[b] /= counts[b]
 	var middle: int = rig.middle
@@ -237,15 +228,20 @@ static func fit_wrists(actor, enabled: bool) -> void:
 		mesh.skin = original[1]
 		mesh.material_override = original[2]
 		return
-	if _hand_skin.is_empty():
-		var source: Node3D = load("res://assets/characters/adapted/shotgun_hands.glb").instantiate()
-		var hand := source.find_child("Body_hands", true, false) as MeshInstance3D
-		_hand_skin = {"mesh": hand.mesh, "skin": hand.skin}
-		source.free()
+	prepare_hands()
 	var material := mesh.get_active_material(0)
 	mesh.mesh = _hand_skin.mesh
 	mesh.skin = _hand_skin.skin
 	mesh.material_override = material
+
+static func prepare_hands() -> void:
+	if not _hand_skin.is_empty():
+		return
+	var source: Node3D = load("res://assets/characters/adapted/shotgun_hands.glb").instantiate()
+	var hand := source.find_child("Body_hands", true, false) as MeshInstance3D
+	_hand_skin = {"mesh": hand.mesh, "skin": hand.skin}
+	preload("res://scripts/SkinnedHandGeometry.gd").centroids(hand.mesh)
+	source.free()
 
 static func cycle(actor) -> void:
 	if not is_instance_valid(actor._rifle_model):

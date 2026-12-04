@@ -16,6 +16,27 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	# Cached rest vertices must follow edits, including duplicated resources.
+	var geometry := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0,1,0),Vector3(1,2,0),Vector3(0,3,1)])
+	geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var probe := MeshInstance3D.new()
+	probe.mesh = geometry
+	var fitter = preload("res://scripts/HeadwearFit.gd")
+	check(fitter.upper_bounds(probe, Transform3D.IDENTITY, 0.0).end.y == 3.0, "Initial fitting bounds")
+	var copy := geometry.duplicate() as ArrayMesh
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0,1,0),Vector3(1,2,0),Vector3(0,6,1)])
+	copy.clear_surfaces()
+	copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	probe.mesh = copy
+	check(fitter.upper_bounds(probe, Transform3D.IDENTITY, 0.0).end.y == 6.0, "A modified duplicate cannot reuse the source fitting cache")
+	geometry.clear_surfaces()
+	geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	probe.mesh = geometry
+	check(fitter.upper_bounds(probe, Transform3D.IDENTITY, 0.0).end.y == 6.0, "Mesh edits invalidate cached fitting bounds")
+	probe.free()
 	var actor := Actor.new()
 	root.add_child(actor)
 	actor.stats = preload("res://scripts/SurvivalStats.gd").new()

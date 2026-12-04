@@ -13,8 +13,8 @@ extends RefCounted
 # so the band rests on the shirt/jacket instead of sinking into it.
 # Every wrapped point is skinned to its three nearest torso bones; per
 # update only those rigid transforms run, plus the exact rifle anchors
-# at both ends. The route is rebuilt when the worn torso garment or the
-# rifle instance changes.
+# at both ends. Routes are shared by matching garment geometry, bind frames
+# and carry side; switching weapons still updates their real endpoints.
 # ================================================================
 
 var player: Node
@@ -55,6 +55,41 @@ const BONE_NAMES := {
 
 static var _webbing_material: StandardMaterial3D = null
 static var _metal_material: StandardMaterial3D = null
+const ROUTE_CACHE_LIMIT := 32
+const MESH_VERSION := &"_sling_mesh_version"
+static var _route_cache := {}
+
+static func _mesh_version(mesh: Mesh) -> int:
+	var version: Dictionary = mesh.get_meta(MESH_VERSION, {})
+	if int(version.get("owner", 0)) != mesh.get_instance_id():
+		version = {"owner": mesh.get_instance_id(), "version": 0}
+		mesh.set_meta(MESH_VERSION, version)
+		mesh.changed.connect(_mesh_changed.bind(weakref(mesh)))
+	return int(version.version)
+
+static func _mesh_changed(reference: WeakRef) -> void:
+	var mesh := reference.get_ref() as Mesh
+	if mesh != null:
+		var version: Dictionary = mesh.get_meta(MESH_VERSION, {})
+		version["version"] = int(version.get("version", 0)) + 1
+
+# Seed both shoulder sides and held carry for the current body/garment during
+# loading. This reads the local model; it never equips an item or moves a bone.
+static func prepare(actor: Node) -> void:
+	var model: Node3D = actor.third_person_model
+	if model == null:
+		return
+	var system = new()
+	system.player = actor
+	var skeleton: Skeleton3D = system._find_character_skeleton(model)
+	var spine: int = system._bone("spine2", "spine1")
+	if skeleton == null or spine < 0:
+		return
+	var rest: Transform3D = system._rest_model(model, skeleton, spine)
+	var pose: Transform3D = system._pose_model(model, skeleton, spine)
+	for carry in [0, -1, 1]:
+		var anchor: Vector3 = pose * rest.affine_inverse() * (rest.origin + Vector3(float(carry), 0, 0))
+		system._build_route(model, skeleton, anchor, Vector3.ZERO, carry == 0)
 
 var _skeleton: Skeleton3D = null
 var _skeleton_children := -1
@@ -102,7 +137,7 @@ func _update_rifle_strap(delta: float) -> void:
 	var signature := _current_signature(skel) + ("|held" if held else "|back")
 	if signature != _signature:
 		_signature = signature
-		_route.clear()
+		_route = []
 		_previous = PackedVector3Array()
 	if _route.is_empty():
 		_build_route(model, skel, barrel, stock, held)
@@ -176,11 +211,22 @@ func _current_signature(_skel: Skeleton3D) -> String:
 	parts.append(str(rifle.get_instance_id()) if rifle != null and is_instance_valid(rifle) else "0")
 	for mi in _candidates:
 		if is_instance_valid(mi) and mi.visible and mi.mesh != null:
-			parts.append("%s:%d:%d" % [mi.name, mi.mesh.get_instance_id(), mi.material_override.get_instance_id() if mi.material_override != null else 0])
+			parts.append("%s:%d:%d:%s" % [mi.name, mi.mesh.get_instance_id(), _mesh_version(mi.mesh), _grow_in_model(mi)])
 	return "|".join(parts)
 
+func _relative_transform(model: Node3D, node: Node3D) -> Transform3D:
+	# Composing the local chain avoids cancellation of large world coordinates.
+	# Identical rigs then have identical bind frames wherever they stand.
+	var frame := Transform3D.IDENTITY
+	var current: Node = node
+	while current != null and current != model:
+		if current is Node3D:
+			frame = current.transform * frame
+		current = current.get_parent()
+	return frame if current == model else model.global_transform.affine_inverse() * node.global_transform
+
 func _rest_model(model: Node3D, skel: Skeleton3D, idx: int) -> Transform3D:
-	return model.global_transform.affine_inverse() * skel.global_transform * skel.get_bone_global_rest(idx)
+	return _relative_transform(model, skel) * skel.get_bone_global_rest(idx)
 
 func _pose_model(model: Node3D, skel: Skeleton3D, idx: int) -> Transform3D:
 	return model.global_transform.affine_inverse() * skel.global_transform * skel.get_bone_global_pose(idx)
@@ -191,7 +237,7 @@ func _bone(key: String, fallback: String = "") -> int:
 	return int(_bones.get(fallback, -1))
 
 func _build_route(model: Node3D, skel: Skeleton3D, barrel: Vector3, _stock: Vector3, held: bool = false) -> void:
-	_route.clear()
+	_route = []
 	var spine := _bone("spine", "spine1")
 	var spine1 := _bone("spine1", "spine2")
 	var spine2 := _bone("spine2", "spine1")
@@ -224,6 +270,27 @@ func _build_route(model: Node3D, skel: Skeleton3D, barrel: Vector3, _stock: Vect
 	var right := front.cross(Vector3.UP).normalized()
 	# The sling goes over the shoulder on the rifle's muzzle side.
 	var side := 1.0 if (rest_barrel - torso_center).dot(right) >= 0.0 else -1.0
+	# The body route depends on geometry, bind frames and carry side, not on
+	# the weapon instance or garment colour. Endpoints still follow the actual
+	# barrel/stock every update. Include bone indices for differently ordered rigs.
+	var cache_key: Array = [held, 0.0 if held else side]
+	for role in roles:
+		cache_key.append([int(roles[role]), rest[role]])
+	for mi in _candidates:
+		if is_instance_valid(mi) and mi.visible and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			cache_key.append([mi.mesh, _mesh_version(mi.mesh), _layer_of(str(mi.name)),
+				_grow_in_model(mi), _rest_mesh_to_model(model, mi)])
+	if _route_cache.has(cache_key):
+		var cached: Dictionary = _route_cache[cache_key]
+		_route = cached.route
+		_grid = cached.grid
+		_rest_body_points = cached.points
+		_spine_axis = cached.spine
+		_radial_limit_y = cached.radial_limit
+		_surface_clearance = cached.clearance
+		if CombatProf.enabled: CombatProf.event("rifle.strap_route_reused")
+		return
+	if CombatProf.enabled: CombatProf.event("rifle.strap_route_solved")
 	var near := right * side
 	var near_key := "right" if near.dot(Vector3.LEFT) > 0.0 else "left"
 	var far_key := "left" if near_key == "right" else "right"
@@ -319,6 +386,10 @@ func _build_route(model: Node3D, skel: Skeleton3D, barrel: Vector3, _stock: Vect
 		for k in entry.w.size():
 			entry.w[k] = float(entry.w[k]) / total
 		_route.append(entry)
+	if _route_cache.size() >= ROUTE_CACHE_LIMIT:
+		_route_cache.erase(_route_cache.keys()[0])
+	_route_cache[cache_key] = {"route": _route, "grid": _grid, "points": _rest_body_points,
+		"spine": _spine_axis, "radial_limit": _radial_limit_y, "clearance": _surface_clearance}
 
 static func _closest_on_polyline(line: PackedVector3Array, p: Vector3) -> Vector3:
 	var best := line[0]
@@ -332,7 +403,7 @@ static func _closest_on_polyline(line: PackedVector3Array, p: Vector3) -> Vector
 	return best
 
 func _build_surface(rest: Dictionary, hip: Vector3, neck_pos: Vector3, s2: Vector3, near: Vector3) -> void:
-	_grid.clear()
+	_grid = {}
 	var spine_axis := PackedVector3Array([hip, rest["spine"].origin, rest["spine1"].origin, s2, neck_pos])
 	_spine_axis = spine_axis
 	_radial_limit_y = neck_pos.y
@@ -389,14 +460,14 @@ func _build_surface(rest: Dictionary, hip: Vector3, neck_pos: Vector3, s2: Vecto
 func _rest_mesh_to_model(model: Node3D, mi: MeshInstance3D) -> Transform3D:
 	var skel := _skeleton
 	if mi.skin == null or mi.skin.get_bind_count() == 0 or skel == null:
-		return model.global_transform.affine_inverse() * mi.global_transform
+		return _relative_transform(model, mi)
 	var bone := mi.skin.get_bind_bone(0)
 	var bind_name := String(mi.skin.get_bind_name(0))
 	if not bind_name.is_empty():
 		bone = skel.find_bone(bind_name)
 	if bone < 0:
-		return model.global_transform.affine_inverse() * mi.global_transform
-	return model.global_transform.affine_inverse() * skel.global_transform * skel.get_bone_global_rest(bone) * mi.skin.get_bind_pose(0)
+		return _relative_transform(model, mi)
+	return _relative_transform(model, skel) * skel.get_bone_global_rest(bone) * mi.skin.get_bind_pose(0)
 
 # Garment materials inflate the rendered surface with grow, applied in the
 # skinned MeshInstance's local units (Armature-scaled, ~0.01 of the model):
@@ -408,7 +479,7 @@ func _grow_in_model(mi: MeshInstance3D) -> float:
 	if mat == null or not mat.grow:
 		return 0.0
 	var model: Node3D = player.third_person_model
-	var scale := (model.global_transform.affine_inverse() * mi.global_transform).basis.get_scale()
+	var scale := _relative_transform(model, mi).basis.get_scale()
 	return maxf(0.0, mat.grow_amount) * maxf(scale.x, maxf(scale.y, scale.z))
 
 # Nearest-surface frame: inverse-distance blend of the closest vertices.

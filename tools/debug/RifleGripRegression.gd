@@ -29,7 +29,29 @@ func check_pivots(actor, skeleton: Skeleton3D) -> void:
 			var expected := rest.origin + rest.basis * (entry[4] as Vector3) - pose.basis * (entry[4] as Vector3)
 			check(pose.origin.distance_to(expected) < 0.001, "Held finger pivots stay compensated without accumulation")
 func _initialize(): call_deferred("run")
+func check_bind_centroids() -> void:
+	var geometry := preload("res://scripts/SkinnedHandGeometry.gd")
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(1,2,3),Vector3(3,2,1),Vector3(9,8,7)])
+	arrays[Mesh.ARRAY_BONES] = PackedInt32Array([0,1,0,0, 0,1,0,0, 0,1,0,0])
+	arrays[Mesh.ARRAY_WEIGHTS] = PackedFloat32Array([.5,.5,0,0, .75,.25,0,0, .2,.8,0,0])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var centers := geometry.centroids(mesh)
+	check(centers[0] == [Vector3(2,2,2),2] and centers[1] == [Vector3(9,8,7),1],
+		"Dominant bind centroids retain counts and first-weight tie behavior")
+	var copy := mesh.duplicate() as ArrayMesh
+	arrays[Mesh.ARRAY_VERTEX][2] = Vector3.ONE
+	copy.clear_surfaces()
+	copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	check(geometry.centroids(copy)[1][0] == Vector3.ONE and geometry.centroids(mesh)[1][0] == Vector3(9,8,7),
+		"A changed duplicate cannot borrow another mesh's centroid cache")
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	check(geometry.centroids(mesh)[1][0] == Vector3.ONE, "Editing geometry invalidates cached bind centroids")
 func run():
+	check_bind_centroids()
 	var actor := Actor.new()
 	root.add_child(actor)
 	actor.stats = preload("res://scripts/SurvivalStats.gd").new()

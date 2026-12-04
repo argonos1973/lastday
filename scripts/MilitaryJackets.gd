@@ -76,9 +76,18 @@ static func attach(character: Node3D, item_name: String) -> MeshInstance3D:
 static func apply_woodland_camo_to_mesh(mesh_inst: MeshInstance3D) -> void:
 	if mesh_inst == null or mesh_inst.mesh == null:
 		return
-	var dup_mesh := mesh_inst.mesh.duplicate() as Mesh
+	var source := mesh_inst.mesh
+	if source.get_meta("_woodland_camo_ready", false):
+		return
+	var cached: Dictionary = source.get_meta("_woodland_camo_mesh", {})
+	if int(cached.get("owner", 0)) == source.get_instance_id():
+		mesh_inst.mesh = cached.mesh
+		return
+	var dup_mesh := source.duplicate() as Mesh
 	if dup_mesh == null:
 		return
+	if dup_mesh.has_meta("_woodland_camo_mesh"):
+		dup_mesh.remove_meta("_woodland_camo_mesh")
 	var camo_tex: Texture2D = MaterialFactory.make_camo_texture(Color(0.18, 0.22, 0.13))
 	for s in range(mini(2, dup_mesh.get_surface_count())):
 		var mat := StandardMaterial3D.new()
@@ -89,7 +98,15 @@ static func apply_woodland_camo_to_mesh(mesh_inst: MeshInstance3D) -> void:
 		mat.metallic = 0.0
 		mat.metallic_specular = 0.18
 		dup_mesh.surface_set_material(s, mat)
+	dup_mesh.set_meta("_woodland_camo_ready", true)
+	source.set_meta("_woodland_camo_mesh", {"owner": source.get_instance_id(), "mesh": dup_mesh})
+	source.changed.connect(_invalidate_camo_mesh.bind(weakref(source)), CONNECT_ONE_SHOT)
 	mesh_inst.mesh = dup_mesh
+
+static func _invalidate_camo_mesh(reference: WeakRef) -> void:
+	var mesh := reference.get_ref() as Mesh
+	if mesh != null:
+		mesh.remove_meta("_woodland_camo_mesh")
 
 static func apply_woodland_camo_recursive(node: Node) -> void:
 	if node == null:

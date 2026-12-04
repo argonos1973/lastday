@@ -32,6 +32,50 @@ class World extends "res://scripts/Main.gd":
 		if not _near_ground_cover.pending.is_empty(): _near_ground_cover.pending.pop_front()
 	func update_cover_real(): super._update_near_ground_cover()
 func _initialize(): call_deferred("run")
+func check_equipment_preparation(world: Node3D) -> int:
+	if DisplayServer.get_name() == "headless":
+		return 0
+	var errors := 0
+	var old_camera := root.get_camera_3d()
+	var old_mouse := Input.mouse_mode
+	var actor := preload("res://scripts/PlayerController.gd").new()
+	world.add_child(actor)
+	actor.set_process(false)
+	actor.set_physics_process(false)
+	await process_frame
+	actor.camera.make_current()
+	var snapshot := func() -> Array:
+		return [actor.inventory.items.map(func(item): return item.to_dict()),
+			actor._equipped_slots.duplicate(true), actor.equipped_backpack,
+			actor._has_rifle, actor._mounted_rifle_item, actor.global_transform, Input.mouse_mode]
+	var before: Array = snapshot.call()
+	actor.prepare_combat_effects()
+	actor.begin_combat_render_warmup()
+	var holder: Node3D = actor._combat_warm_holder
+	actor.begin_combat_render_warmup()
+	if actor._combat_warm_holder != holder:
+		errors += 1;push_error("Repeated equipment preparation must reuse its holder")
+	var previews := holder.find_children("EquipmentWarmup*", "", false, false)
+	if previews.size() != 2:
+		errors += 1;push_error("Both common animated equipment variants must be prepared")
+	for preview in previews:
+		if preview.inventory != null or preview.equipment != null or preview.is_in_group("remote_player") or preview.collision_layer != 0 or preview.collision_mask != 0:
+			errors += 1;push_error("Preparation avatars must have no inventory, network identity or active collision")
+		for hitbox in preview.find_children("*", "CollisionObject3D", true, false):
+			if hitbox.collision_layer != 0 or hitbox.collision_mask != 0:
+				errors += 1;push_error("Preparation hitboxes must not affect the world")
+	for frame in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	if snapshot.call() != before or root.get_camera_3d() != actor.camera:
+		errors += 1;push_error("Equipment preparation must preserve the real player and input")
+	actor.finish_combat_render_warmup()
+	if is_instance_valid(holder) or actor._combat_warm_holder != null:
+		errors += 1;push_error("Equipment preparation must release every temporary avatar")
+	actor.free()
+	if is_instance_valid(old_camera): old_camera.make_current()
+	Input.mouse_mode = old_mouse
+	return errors
 func run():
 	var previous_mute := AudioServer.is_bus_mute(0)
 	AudioServer.set_bus_mute(0, false)
@@ -45,6 +89,7 @@ func run():
 	for i in 4:
 		var avatar := Avatar.new();world.add_child(avatar);avatars.append(avatar);world._pending_puppets.append(avatar)
 	var errors := 0
+	errors += await check_equipment_preparation(world)
 	var audio := AudioSystem.new()
 	world.add_child(audio)
 	audio.set_process(false)

@@ -891,9 +891,8 @@ var _stored_back_items: Array = [null, null]
 var _stored_back_visuals: Array = [null, null]
 var _rifle_on_back_strap: Node3D = null
 var _strap_skeleton: Skeleton3D = null
-# Bolsa estatica de escenas del sling desmontadas: instanciarla son ~40-50 ms
-# por build dentro del RPC de disparo (el congelamiento del primer tiro). Los
-# clears la devuelven aqui y la proxima build de CUALQUIER puppet la reutiliza.
+# Reusable invisible carry handles; the old hidden skinned sling is not built.
+# The visible worn band is produced by RifleStrapScript.
 static var _sling_root_pool: Array = []
 const SLING_POOL_MAX := 8
 var _strap_barrel_marker: Marker3D = null
@@ -10081,15 +10080,10 @@ func _build_rifle_strap() -> void:
 		if sling_root.get_parent() != null:
 			sling_root.get_parent().remove_child(sling_root)
 	else:
-		# Load the rigged sling asset
-		var sling_scene := load("res://assets/models/props/rifle_sling_unfolded.tscn") as PackedScene
-		if sling_scene == null:
-			push_warning("RIFLE STRAP: could not load rifle_sling_unfolded.tscn")
-			return
-		sling_root = sling_scene.instantiate() as Node3D
-		if sling_root == null:
-			push_warning("RIFLE STRAP: sling scene root is not Node3D")
-			return
+		# RifleStrap owns the visible fitted band. The old skinned asset stayed
+		# hidden, but instantiating its skeleton still stalled every new mount.
+		# Keep the lightweight lifecycle handle used by parking/back carry.
+		sling_root = Node3D.new()
 		sling_root.name = "RifleSlingRoot"
 	sling_root.visible = false # The fitted procedural band owns the visible sling.
 	third_person_model.add_child(sling_root)
@@ -10099,78 +10093,8 @@ func _build_rifle_strap() -> void:
 	sling_root.scale = Vector3.ONE
 	_rifle_on_back_strap = sling_root
 	if CombatProf.enabled: CombatProf.mark("strap.scene", _spt)
-	# Find the skeleton and mesh inside
 	_strap_skeleton = null
-	var strap_mi: MeshInstance3D = null
-	for child in sling_root.get_children():
-		if child is Skeleton3D:
-			_strap_skeleton = child as Skeleton3D
-		elif child is MeshInstance3D:
-			strap_mi = child as MeshInstance3D
-			child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	if _strap_skeleton == null:
-		push_warning("RIFLE STRAP: no Skeleton3D found in sling scene")
-	elif strap_mi != null and not sling_root.has_meta("strap_ready"):
-		# PASO 1: assign skeleton and skin for GPU skinning
-		strap_mi.skeleton = NodePath("../SlingSkeleton")
-		strap_mi.skin = _create_strap_skin()
-
-		var strap_mat := StandardMaterial3D.new()
-		strap_mat.resource_name = "MilitaryRifleSlingMaterial"
-		strap_mat.albedo_texture = _create_strap_texture()
-		strap_mat.roughness = 0.65
-		strap_mat.metallic = 0.15
-		strap_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		strap_mi.material_override = strap_mat
-		strap_mi.custom_aabb = AABB(Vector3(-10.0, -10.0, -10.0), Vector3(20.0, 20.0, 20.0))
-		sling_root.set_meta("strap_ready", true)
-
-	# Do NOT create Skin resource / CPU skinning cache — want pure rest pose
 	_strap_mesh_cached = false
-	if CombatProf.enabled: CombatProf.mark("strap.res", _spt)
-	# PASO 2: Align SlingMesh AABB center with real chest bone position
-	if strap_mi != null and _strap_skeleton != null:
-		var char_skel: Skeleton3D = _spine_skeleton if _spine_skeleton != null and is_instance_valid(_spine_skeleton) else _find_skeleton(third_person_model)
-		if char_skel != null and is_instance_valid(char_skel):
-			var chest_bone_idx := -1
-			for bn in ["mixamorig_Spine2", "mixamorig_Spine1", "mixamorig_Spine", "Spine2", "Spine1", "Spine"]:
-				chest_bone_idx = char_skel.find_bone(bn)
-				if chest_bone_idx >= 0:
-					break
-			if chest_bone_idx >= 0:
-				var chest_data := _get_chest_target_from_mesh()
-				var chest_world: Vector3 = chest_data["chest"]
-				var front_world: Vector3 = chest_data.get("front_world", Vector3.INF)
-				var torso_mi: MeshInstance3D = chest_data.get("torso_mi", null)
-				if chest_world == Vector3.INF or front_world == Vector3.INF:
-					push_warning("[STRAP] Could not find torso mesh for chest reference")
-				else:
-					# === FASE 1: Rigid placement using VISUAL reference, NOT AABB ===
-					# Known visual chest surface: (0.011, 1.798, -0.0342)
-					# Do NOT use Tops AABB for depth — it's unreliable for skinned mesh
-					var forward_dir := (third_person_model.global_basis * Vector3.BACK).normalized()
-					var chest_surface_world := Vector3(0.011, 1.798, -0.0342) + forward_dir * 0.025
-					# Align SlingMesh AABB CENTER to chest_surface_world
-					var aabb: AABB = strap_mi.get_aabb()
-					var sling_center_local: Vector3 = aabb.get_center()
-					var sling_center_world: Vector3 = strap_mi.to_global(sling_center_local)
-					var current_global := sling_root.global_position
-					var correction := chest_surface_world - sling_center_world
-					var new_global := current_global + correction
-					sling_root.global_position = new_global
-					sling_root.force_update_transform()
-					# Store for debug capture
-					_strap_test_positions = [new_global]
-					# === FASE 2: ===
-					_strap_skeleton.reset_bone_poses()
-					_strap_skeleton.force_update_all_bone_transforms()
-					for b in range(_strap_skeleton.get_bone_count()):
-						pass
-			else:
-				push_warning("[STRAP] Could not find chest bone for alignment")
-		else:
-			push_warning("[STRAP] Could not find character skeleton for alignment")
-	if CombatProf.enabled: CombatProf.mark("strap.chest", _spt)
 
 func _setup_strap_reference_visuals(strap_root: Node3D, strap_mi: MeshInstance3D) -> void:
 	if strap_root == null or not is_instance_valid(strap_root) or strap_mi == null or not is_instance_valid(strap_mi):
@@ -10989,29 +10913,18 @@ func _grip_skin_pivots(skel: Skeleton3D) -> Dictionary:
 		return pivots
 	var sums := {}
 	var counts := {}
-	for surface in mesh.mesh.get_surface_count():
-		var arrays := mesh.mesh.surface_get_arrays(surface)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
-		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
-		if weights.is_empty() or vertices.is_empty():
+	var centroids := preload("res://scripts/SkinnedHandGeometry.gd").centroids(mesh.mesh)
+	for bind in centroids:
+		var name := String(mesh.skin.get_bind_name(bind))
+		var bone := skel.find_bone(name) if not name.is_empty() else mesh.skin.get_bind_bone(bind)
+		if bone >= 0 and bone < skel.get_bone_count():
+			name = skel.get_bone_name(bone)
+		if bone < 0 or not name.contains("Hand") or name.ends_with("Hand"):
 			continue
-		var stride := int(weights.size() / vertices.size())
-		for v in vertices.size():
-			var best := 0
-			for k in range(1, stride):
-				if weights[v * stride + k] > weights[v * stride + best]:
-					best = k
-			var bind := bones[v * stride + best]
-			var name := String(mesh.skin.get_bind_name(bind))
-			var bone := skel.find_bone(name) if not name.is_empty() else mesh.skin.get_bind_bone(bind)
-			if bone >= 0 and bone < skel.get_bone_count():
-				name = skel.get_bone_name(bone)
-			if bone < 0 or not name.contains("Hand") or name.ends_with("Hand"):
-				continue
-			var point := mesh.skin.get_bind_pose(bind) * vertices[v]
-			sums[bone] = sums.get(bone, Vector3.ZERO) + point
-			counts[bone] = counts.get(bone, 0) + 1
+		var count: int = centroids[bind][1]
+		var point: Vector3 = mesh.skin.get_bind_pose(bind) * (centroids[bind][0] as Vector3)
+		sums[bone] = sums.get(bone, Vector3.ZERO) + point * count
+		counts[bone] = counts.get(bone, 0) + count
 	for bone in sums:
 		var children := skel.get_bone_children(bone)
 		if not children.is_empty():
@@ -16223,27 +16136,33 @@ func prepare_combat_effects() -> void:
 	# un load() frio dentro del RPC de disparo eran ~100 ms de parseo GLB en
 	# pleno combate (el congelamiento del primer tiro). _model_cache es
 	# estatico: calentarlo una vez cubre puppets y proyectiles de la sesion.
-	for _wpath in [M4_MODEL, REAL_RIFLE_MODEL, M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
+	var warm_paths: Array = [M4_MODEL, REAL_RIFLE_MODEL, _rifle_model_path_for(Shotgun.NAME),
+			M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
 			WOODEN_BOW_MODEL, REINFORCED_BOW_MODEL,
 			ARROW_WOOD_MODEL, ARROW_STONE_MODEL, ARROW_BONE_MODEL,
-			REAL_AXE_MODEL, REAL_TORCH_MODEL]:
+			REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_PLASTIC_BOTTLE_MODEL, REAL_BACKPACK_MODEL,
+			GameConst.MILITARY_BACKPACK_MODEL, GameConst.MILITARY_HELMET_MODEL]
+	# These same shared resources are used when a remote survivor finds gear.
+	# Warm assets only: do not equip the local player or alter their inventory.
+	for variant in MilitaryJackets.VARIANTS.values():
+		warm_paths.append(MilitaryJackets.DIRECTORY + "military_jacket_" + str(variant) + ".glb")
+	for _wpath in warm_paths:
 		var _warm := _load_external_node3d(_wpath)
 		if _warm != null:
+			if _wpath == REAL_PLASTIC_BOTTLE_MODEL:
+				_fix_bottle_materials(_warm)
+			elif _wpath == GameConst.MILITARY_HELMET_MODEL:
+				for mesh in _warm.find_children("*", "MeshInstance3D", true, false):
+					if mesh.mesh != null:
+						preload("res://scripts/HeadwearFit.gd")._surface_arrays(mesh.mesh)
 			_warm.free()
-	# La textura procedural de la correa del rifle son ~70 ms de set_pixel la
-	# primera vez — generarla aqui deja el primer rifle visual en milisegundos.
-	_create_strap_texture()
-	# La escena rigged de la correa tarda ~40-50 ms en instanciarse; dejar unas
-	# ya hechas en la bolsa compartida elimina el tirón del primer rifle visual.
-	var _sling_ps := load("res://assets/models/props/rifle_sling_unfolded.tscn") as PackedScene
-	if _sling_ps != null:
-		while _sling_root_pool.size() < 3:
-			var _sling := _sling_ps.instantiate() as Node3D
-			if _sling == null:
-				break
-			_sling.name = "RifleSlingRoot"
-			_sling.visible = false
-			_sling_root_pool.append(_sling)
+	for kind in ["soldier", "mboots", "gloves"]:
+		MaterialFactory.make_clothing_material(kind, Color.WHITE)
+	MaterialFactory.make_camo_texture(Color(0.18, 0.22, 0.13))
+	Shotgun.prepare_hands()
+	var hand_mesh := _find_mesh_in_third_person("Desnudo_hands")
+	if hand_mesh != null and hand_mesh.mesh != null:
+		preload("res://scripts/SkinnedHandGeometry.gd").centroids(hand_mesh.mesh)
 	if not is_instance_valid(_pain_audio_player):
 		_pain_audio_player = _make_action_sound_player("PainSound")
 	if not is_instance_valid(_shot_audio_player):
@@ -16281,12 +16200,54 @@ func begin_combat_render_warmup() -> void:
 	_combat_warm_holder.global_position = spot
 	# Armas que aparecen en manos de puppets sin aviso (el RPC de disparo las
 	# instanciaba en pleno intercambio): un frame dibujadas basta para compilar.
-	for wpath in [M4_MODEL, REAL_RIFLE_MODEL, M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
+	var warm_paths := [M4_MODEL, REAL_RIFLE_MODEL, _rifle_model_path_for(Shotgun.NAME), M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
 			WOODEN_BOW_MODEL, REINFORCED_BOW_MODEL, ARROW_WOOD_MODEL, ARROW_STONE_MODEL,
-			ARROW_BONE_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL]:
+			ARROW_BONE_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_PLASTIC_BOTTLE_MODEL,
+			REAL_BACKPACK_MODEL, GameConst.MILITARY_BACKPACK_MODEL, GameConst.MILITARY_HELMET_MODEL,
+			"res://assets/characters/adapted/shotgun_hands.glb"]
+	for variant in MilitaryJackets.VARIANTS.values():
+		warm_paths.append(MilitaryJackets.DIRECTORY + "military_jacket_" + str(variant) + ".glb")
+	# Imported models have very different units. Seat every one inside the
+	# actual viewport so its pipeline really draws behind the loading overlay.
+	if is_instance_valid(camera):
+		_combat_warm_holder.global_transform = camera.global_transform
+		_combat_warm_holder.translate_object_local(Vector3(0, 0, -3.0))
+	for index in warm_paths.size():
+		var wpath: String = warm_paths[index]
 		var wm: Node3D = _load_external_node3d(wpath)
 		if wm != null:
 			_combat_warm_holder.add_child(wm)
+			if wpath == REAL_PLASTIC_BOTTLE_MODEL:
+				_fix_bottle_materials(wm)
+			elif wpath == GameConst.MILITARY_BACKPACK_MODEL or wpath.ends_with("military_jacket_olive.glb"):
+				MilitaryJackets.apply_woodland_camo_recursive(wm)
+			var bounds := _local_aabb_in(wm, wm, false)
+			var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+			var model_scale := 0.42 / maxf(extent, 0.001)
+			wm.scale *= model_scale
+			wm.position = Vector3((index % 5 - 2) * 0.5, (2 - int(index / 5)) * 0.5, 0) - wm.basis * bounds.get_center()
+	# Use isolated visual puppets for skinned hands/clothing and the procedural
+	# sling: their vertex formats/pipelines differ from the imported gun alone.
+	# No inventory, input, network identity, active collision or player mutations.
+	var outfits := ["Camiseta,Pantalones,Zapatillas",
+		"Chaqueta de campaña verde,Pantalones militares,Botas militares,Guantes militares,Casco militar"]
+	for index in outfits.size():
+		var avatar = get_script().new()
+		avatar.name = "EquipmentWarmup" + str(index)
+		avatar.is_puppet = true
+		_combat_warm_holder.add_child(avatar)
+		avatar.position = Vector3(-0.7 if index == 0 else 0.7, -1.15, 0.15)
+		avatar.setup_as_puppet()
+		avatar.remove_from_group("remote_player")
+		avatar.collision_layer = 0
+		avatar.collision_mask = 0
+		for hitbox in avatar.find_children("*", "CollisionObject3D", true, false):
+			hitbox.collision_layer = 0
+			hitbox.collision_mask = 0
+		avatar.puppet_set_rifle(true)
+		avatar.puppet_apply_visuals(outfits[index], M4_NAME if index == 0 else Shotgun.NAME, "")
+		avatar.puppet_apply(avatar.global_position, avatar.global_rotation.y, "idle")
+		RifleStrapScript.prepare(avatar)
 	# Fogonazo (variante de luz posicional), polvo/astillas/chispas, sangre y
 	# el decal del agujero de bala en sus dos variantes (suelo y pared).
 	_combat_warm_holes_before = _bullet_holes.size()

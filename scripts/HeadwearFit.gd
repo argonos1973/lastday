@@ -27,6 +27,27 @@ const TUCK_SHRINK := {
 	"Tocado de piel animal": 0.68,
 }
 
+const FIT_ARRAYS := &"_headwear_fit_arrays"
+
+# Rest vertices are shared by all instances of an imported mesh. Reading
+# surface arrays back from the renderer for every wearer stalls the render
+# thread (especially the many separate pieces of the military helmet).
+static func _surface_arrays(mesh: Mesh) -> Array:
+	var cached: Dictionary = mesh.get_meta(FIT_ARRAYS, {})
+	if int(cached.get("owner", 0)) != mesh.get_instance_id():
+		var surfaces := []
+		for surface in mesh.get_surface_count():
+			surfaces.append(mesh.surface_get_arrays(surface))
+		cached = {"owner": mesh.get_instance_id(), "surfaces": surfaces}
+		mesh.set_meta(FIT_ARRAYS, cached)
+		mesh.changed.connect(_invalidate_fit_arrays.bind(weakref(mesh)), CONNECT_ONE_SHOT)
+	return cached.surfaces
+
+static func _invalidate_fit_arrays(reference: WeakRef) -> void:
+	var mesh := reference.get_ref() as Mesh
+	if mesh != null:
+		mesh.remove_meta(FIT_ARRAYS)
+
 # Shared by the saved-character preview and the animated actor.
 static func fit_pelt(model: Node3D, hat: Node3D, species: String = "") -> bool:
 	return seat_on_scalp(model, hat, "Tocado de piel animal", 0.52, 0.35, species)
@@ -208,8 +229,11 @@ static func _tuck_hair(model: Node3D, brim_height: float, shrink: float = 0.0, u
 			hair.set_meta("headwear_original_mesh", hair.mesh)
 		var original: Mesh = hair.get_meta("headwear_original_mesh")
 		var tucked := ArrayMesh.new()
+		var surfaces := _surface_arrays(original)
 		for surface in range(original.get_surface_count()):
-			var arrays := original.surface_get_arrays(surface)
+			# The cached arrays belong to the immutable source. Keep both the
+			# array slots and edited vertex data private to this hairstyle.
+			var arrays: Array = surfaces[surface].duplicate()
 			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
 			if upper_only and original.surface_get_primitive_type(surface) == Mesh.PRIMITIVE_TRIANGLES:
 				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
@@ -279,8 +303,8 @@ static func _find_skeleton(root: Node) -> Skeleton3D:
 static func upper_bounds(mesh: MeshInstance3D, frame: Transform3D, cutoff: float) -> AABB:
 	var bounds := AABB()
 	var first := true
-	for surface in range(mesh.mesh.get_surface_count()):
-		var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+	for arrays: Array in _surface_arrays(mesh.mesh):
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		for vertex in vertices:
 			var point := frame * vertex
 			if point.y < cutoff:

@@ -20650,13 +20650,37 @@ func _compact_known_locations(mem: Dictionary) -> void:
 	if known.size() < 2:
 		return
 	var out := {}
+	# The periodic save used to compare every remembered place with every
+	# preceding one, even across unrelated prefixes and opposite map corners.
+	# Index only retained entries; merging never moves their position. Keep
+	# insertion order for equal-distance ties, as _loc_merge_into does.
+	var cells_by_prefix := {}
+	var order := {}
 	for lid in known.keys():
 		var e: Dictionary = known[lid]
 		if not (e is Dictionary):
 			continue
 		var ep = e.get("pos", null)
 		if ep is Array and (ep as Array).size() >= 3:
-			var merged := _loc_merge_into(out, str(lid), Vector3(float(ep[0]), float(ep[1]), float(ep[2])))
+			var pos := Vector3(float(ep[0]), float(ep[1]), float(ep[2]))
+			if not Vector2(pos.x, pos.z).is_finite():
+				out[str(lid)] = e
+				continue
+			var prefix := str(lid).get_slice(":", 0)
+			var radius := _loc_merge_dist(str(lid))
+			var cell := Vector2i(floori(pos.x / radius), floori(pos.z / radius))
+			if not cells_by_prefix.has(prefix):
+				cells_by_prefix[prefix] = {}
+			var cells: Dictionary = cells_by_prefix[prefix]
+			var candidates: Array = []
+			for dz in range(-1, 2):
+				for dx in range(-1, 2):
+					candidates.append_array(cells.get(cell + Vector2i(dx, dz), []))
+			candidates.sort_custom(func(a, b): return int(order[a]) < int(order[b]))
+			var nearby := {}
+			for id in candidates:
+				nearby[id] = out[id]
+			var merged := _loc_merge_into(nearby, str(lid), pos)
 			if not merged.is_empty():
 				var tgt: Dictionary = out[merged]
 				tgt["visits"] = int(tgt.get("visits", 0)) + int(e.get("visits", 0))
@@ -20665,6 +20689,10 @@ func _compact_known_locations(mem: Dictionary) -> void:
 				tgt["loot_score"] = maxf(float(tgt.get("loot_score", 0.0)), float(e.get("loot_score", 0.0)))
 				out[merged] = tgt
 				continue
+			if not cells.has(cell):
+				cells[cell] = []
+			cells[cell].append(str(lid))
+		order[str(lid)] = out.size()
 		out[str(lid)] = e
 	mem["known_locations"] = out
 
