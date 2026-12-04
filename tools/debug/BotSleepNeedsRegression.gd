@@ -7,6 +7,8 @@ class FakeDayCycle extends Node:
  var time_of_day := 20.0
 class FakeWorld extends Node:
  var day_cycle: Node = null
+ var world_actions_by_id: Dictionary = {}
+ func is_action_depleted(_id: String) -> bool: return false
 var errors := 0
 func check(ok: bool, label: String):
  if not ok:
@@ -21,6 +23,15 @@ func run():
  stage.add_child(manager)
  var proxy := Node3D.new()
  stage.add_child(proxy)
+ var fdc := FakeDayCycle.new()
+ var fworld := FakeWorld.new()
+ fworld.day_cycle = fdc
+ stage.add_child(fworld)
+ stage.add_child(fdc)
+ manager.world = fworld
+ var meal := Node3D.new()
+ stage.add_child(meal)
+ fworld.world_actions_by_id["food"] = meal
  proxy.set_meta("saved_inventory", [{"name":"Antorcha", "quantity":1}])
  var stats := SurvivalStats.new()
  stats.sleep = 35.0
@@ -79,12 +90,6 @@ func run():
  # La velada: anochecido pero antes de su hora de acostarse, un bot
  # descansado y con luz sigue en pie haciendo vida de campamento; pasada
  # su hora duerme — y sin luz ni techo duerme al anochecer como antes.
- var fdc := FakeDayCycle.new()
- var fworld := FakeWorld.new()
- fworld.day_cycle = fdc
- stage.add_child(fworld)
- stage.add_child(fdc)
- manager.world = fworld
  var prev_night := GameConst.NIGHT_START
  GameConst.NIGHT_START = 19.9
  b.sleeping = false

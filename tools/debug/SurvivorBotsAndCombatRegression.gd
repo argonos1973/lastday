@@ -4537,24 +4537,26 @@ func run() -> void:
 	fresh_b["proxy"].set_meta("saved_inventory", [])
 	check(mgr._bot_try_start_sleep(fresh_b, false) and bool(fresh_b["sleeping"]),
 		"SpawnReal 10x1: sueño letal sin despensa -> siesta de emergencia donde esta")
-	# La siesta letal no se rompe al primer gruñido de tripa: el hambre solo
-	# lo saca de la cama cuando la expedicion letal se desbloquea (<14).
+	# Hunger cannot wake a collapsed survivor before a brief sleep buffer.
 	vs.body_temperature = 36.6
 	fresh_b["hunger"] = 15.0
 	fresh_b["thirst"] = 12.0
 	check(not mgr._bot_should_wake(fresh_b, false),
 		"SpawnReal 10x1b: la siesta letal aguanta por encima del borde de expedicion")
 	fresh_b["hunger"] = 10.0
-	check(mgr._bot_should_wake(fresh_b, false),
-		"SpawnReal 10x1c: el borde de expedicion (<14) lo despierta para intentarlo")
+	check(not mgr._bot_should_wake(fresh_b, false),
+		"SpawnReal 10x1c: hambre urgente mantiene la siesta hasta recuperar sueño")
 	fresh_b["hunger"] = 3.0
+	check(not mgr._bot_should_wake(fresh_b, false),
+		"SpawnReal 10x1d: sin comida inmediata completa la siesta breve")
+	vs.sleep = 12.1
 	check(mgr._bot_should_wake(fresh_b, false),
-		"SpawnReal 10x1d: al borde de inanicion despierta para el ultimo intento")
+		"SpawnReal 10x1e: con reserva de sueño despierta para buscar comida")
+	vs.sleep = 3.0
 	fresh_b["sleeping"] = false
-	# Y al borde tampoco entra: dormir con hambre/sed ~3 es solo morir dormido.
 	fresh_b["thirst"] = 3.0
-	check(not mgr._bot_try_start_sleep(fresh_b, false),
-		"SpawnReal 10x1d: hambre y sed letales impiden entrar en la siesta")
+	check(mgr._bot_try_start_sleep(fresh_b, false) and not mgr._bot_should_wake(fresh_b, false),
+		"SpawnReal 10x1f: necesidades letales no crean un bucle de colapso y despertar")
 	fresh_b["hunger"] = 80.0
 	fresh_b["thirst"] = 80.0
 	fresh_b["sleeping"] = false
@@ -7959,8 +7961,8 @@ func run() -> void:
 	vst_med.hunger = 8.0
 	vst_med.thirst = 60.0
 	vst_med.body_temperature = 36.6
-	check(not mgr._bot_try_start_sleep(b_med, false),
-		"10W0: con hambre 8 no empieza una siesta que se interrumpe de inmediato")
+	check(mgr._bot_try_start_sleep(b_med, false) and not mgr._bot_should_wake(b_med, false),
+		"10W0: con hambre 8 completa una siesta breve sin despertar inmediatamente")
 	# 10W1: igual pero CON comida en la mochila -> primero come, no se duerme
 	mgr._respawn_bot(mgr.bots[903])
 	b_med = mgr.bots[903]

@@ -2377,7 +2377,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# distant camp when the current spot is safe for an uninterrupted nap.
 	var vst_med: SurvivalStats = b.get("vstats")
 	if vst_med != null and vst_med.sleep < 10.0 \
-			and not _bot_is_freezing(b) and not _bot_night_supply_emergency(b) \
+			and not _bot_is_freezing(b) and (not _bot_night_supply_emergency(b) or _bot_supply_nap_needed(b)) \
 			and (b.get("_fire_ignition", {}) as Dictionary).is_empty() \
 			and float(b.get("consume_anim_t", 0.0)) <= 0.0 and not _bot_under_immediate_threat(b) \
 			and not _bot_should_wake(b, is_night) \
@@ -9117,6 +9117,12 @@ func _bot_social_update(b: Dictionary) -> void:
 
 	# 2) Formar equipo: convivir cerca sin agresiones sube la confianza hasta
 	#    que alguien se ofrece a seguir al bot con mejor perfil de lider
+	# Social sensing runs before survival decisions. It must not overwrite a
+	# provisioning leg or start following someone while reserves are critical.
+	var seeking_supplies := _bot_vital_break(b) or not (b.get("_forage", {}) as Dictionary).is_empty() \
+		or not (b.get("_food_trip", {}) as Dictionary).is_empty()
+	if seeking_supplies:
+		b["_meet_id"] = 0
 	if lid <= 0:
 		var already_leading := _bot_team_role(b) == "leader"
 		var my_faction := str(b.get("faction", ""))
@@ -9157,7 +9163,7 @@ func _bot_social_update(b: Dictionary) -> void:
 			if odist > BOT_TEAM_FORM_DIST:
 				# Iman social: lejos para convivir pero al alcance — un bot que
 				# quiere compañia viaja a reunirse con su aliado potencial.
-				if (not already_leading or oid == promised_id) and civil and _bot_wants_company(b, rel_out) and odist < meet_dist:
+				if not seeking_supplies and (not already_leading or oid == promised_id) and civil and _bot_wants_company(b, rel_out) and odist < meet_dist:
 					meet_dist = odist
 					meet_id = oid
 				continue
@@ -9166,7 +9172,7 @@ func _bot_social_update(b: Dictionary) -> void:
 				record_social_event(oid, my_key, str(b.get("name", my_key)), "ally", 0.05, "convive")
 				rel_out = get_bot_relationship(my_id, okey)
 				rel_in = get_bot_relationship(oid, my_key)
-			if already_leading:
+			if already_leading or seeking_supplies:
 				continue # quien ya lidera un equipo no se subordina a otro (evita ciclos)
 			var mutual := minf(float(rel_out.get("trust", 0.0)), float(rel_in.get("trust", 0.0)))
 			if mutual < form_trust:
@@ -16041,7 +16047,7 @@ func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
 	# murio asi: amenaza activa + sueño 0 y ni el colapso podia tumbarlo).
 	# El aggro en plena pelea sigue bloqueando: no se duerme peleando.
 	# No iniciar la siesta que el umbral de expedicion despertaria al siguiente tick.
-	if _bot_night_supply_emergency(b):
+	if _bot_night_supply_emergency(b) and not _bot_supply_nap_needed(b):
 		b["_sleep_veto"] = "needs"
 		return false
 	var collapse := st != null and not st.dead and st.sleep <= 4.0
@@ -16191,6 +16197,24 @@ func _bot_supply_goal_lit(b: Dictionary, goal: Vector3) -> bool:
 
 func _bot_night_supply_emergency(b: Dictionary) -> bool:
 	return float(b.get("hunger", 100.0)) < 14.0 or float(b.get("thirst", 100.0)) < 10.0
+
+# A collapsed, hungry survivor needs two seconds of real sleep before a
+# provisioning walk, not a permanent needs veto. Start at collapse (<=4) and
+# hold the nap until sleep clears the exhaustion damage band (>12): waking at
+# 8 left the survivor taking sleep damage again within twenty seconds.
+# Immediate food/drink still wins over this brief nap.
+func _bot_supply_nap_needed(b: Dictionary) -> bool:
+	var st: SurvivalStats = b.get("vstats")
+	var proxy: Node3D = b.get("proxy")
+	if st == null or st.dead or proxy == null or st.sleep > (12.0 if bool(b.get("sleeping", false)) else 4.0) \
+			or not _bot_night_supply_emergency(b):
+		return false
+	if float(b.get("hunger", 100.0)) < 14.0 and (_bot_has_edible_food(proxy) or not _find_forage_target(b, 2.0).is_empty()):
+		return false
+	if float(b.get("thirst", 100.0)) < 10.0 and (_bot_has_drink(proxy) \
+			or proxy.global_position.distance_to(b.get("drink_at", Vector3.INF)) <= 2.0):
+		return false
+	return true
 
 func _bot_supply_goal_allowed(b: Dictionary, goal: Vector3) -> bool:
 	if _bot_supply_goal_lit(b, goal):
@@ -16383,7 +16407,7 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 		var st_w: SurvivalStats = b.get("vstats")
 		if st_w == null or st_w.sleep > 4.0:
 			return true
-	if _bot_needs_food_or_water(b):
+	if _bot_needs_food_or_water(b) and not _bot_supply_nap_needed(b):
 		var nap: SurvivalStats = b.get("vstats")
 		# A short exhaustion nap is allowed, but never until starvation.
 		# Siesta letal sin despensa (colapso con sueño~0 y mochila vacia):
@@ -21567,6 +21591,17 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 	# Objetivo en curso: caminar hasta el, esperar el tiempo de la accion y rematar
 	var st: Dictionary = b.get("_forage", {})
 	if not st.is_empty():
+		var action = world.world_actions_by_id.get(str(st.get("id", ""))) if world != null else null
+		var available: bool = action != null and is_instance_valid(action) \
+			and not world.is_action_depleted(str(st.get("id", "")))
+		if available and str(st.get("kind", "")) == "fruit":
+			available = Time.get_unix_time_from_system() >= float(action.get_meta("fruit_ready_time", 0.0))
+		if not available:
+			_cancel_bot_ground_pickup(b)
+			b["_forage"] = {}
+			b["_forage_scan"] = 0.0
+			st = {}
+	if not st.is_empty():
 		var apos = st.get("pos")
 		if not (apos is Vector3) or (apos as Vector3) == Vector3.INF or not _bot_supply_goal_allowed(b, apos):
 			b["_forage"] = {}
@@ -21575,9 +21610,19 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 		var eat_job := str(st.get("kind", "")) == "eat"
 		var out_of_reach := eat_job and flat <= 2.0 and not _bot_can_reach_loot(proxy.global_position, apos)
 		if flat > 2.0 or (out_of_reach and _bot_forage_has_interior_route(proxy.global_position, apos)):
+			# A selected meal is not a reason to ignore a much closer one
+			# encountered en route (especially along a winding mountain road).
+			b["_forage_scan"] = float(b.get("_forage_scan", 0.0)) - delta
+			if flat > 12.0 and float(b["_forage_scan"]) <= 0.0:
+				b["_forage_scan"] = 1.2 + fmod(float(int(b["bot_id"])) * 0.31, 0.5)
+				var nearby := _find_forage_target(b, minf(30.0, flat * 0.5))
+				if not nearby.is_empty() and str(nearby.get("id", "")) != str(st.get("id", "")):
+					_cancel_bot_ground_pickup(b)
+					b["_forage"] = nearby
+					return _bot_try_forage(b, 0.0)
 			b["sitting"] = false
 			b["crouching"] = false
-			_move_bot_towards(b, apos, 4.8 if flat > 9.0 else 3.8, delta, "run" if flat > 9.0 else "walk")
+			_move_bot_travel(b, apos, flat, 3.8, 4.8, delta)
 			return true
 		st["t"] = float(st.get("t", 0.0)) + delta
 		b["anim"] = "idle"
@@ -21638,7 +21683,7 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 				b["sitting"] = false
 				b["crouching"] = false
 				b["explore_target"] = tpos
-				_move_bot_towards(b, tpos, 4.8 if trip_flat > 9.0 else 3.8, delta, "run" if hunger < 26.0 else "walk")
+				_move_bot_travel(b, tpos, trip_flat, 3.8, 4.8, delta)
 				return true
 			_mark_poi_visited(b, tpos)
 			b.erase("_food_trip")
@@ -21691,7 +21736,7 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 				b["sitting"] = false
 				b["crouching"] = false
 				b["sleeping"] = false
-				_move_bot_towards(b, fpos, 4.8, delta, "run" if hunger < 26.0 else "walk")
+				_move_bot_travel(b, fpos, proxy.global_position.distance_to(fpos), 3.8, 4.8, delta)
 				return true
 		return false
 	b["_forage"] = target
@@ -21726,6 +21771,11 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 	var now := Time.get_unix_time_from_system()
 	# A failed trip vetoes its destination, not every meal on that block.
 	var veto_radius := 3.0 if float(b.get("hunger", 100.0)) < 14.0 else 18.0
+	# Straight-line distance lies on real relief: a fruit tree "20 m" below a
+	# 55 m cliff is a 130 m descent, not a snack. Weight each candidate with
+	# an elevation penalty over 8 m so food on the bot's own shelf wins.
+	var elev_cost := func(p: Vector3) -> float:
+		return maxf(0.0, absf(p.y - proxy.global_position.y) - 8.0) * 4.0
 	# Setas primero. Reject distant candidates before memory/lighting queries.
 	_ensure_world_action_caches()
 	for aid in _cached_eat_ids:
@@ -21734,7 +21784,7 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 			continue
 		if str(a.get("action_type")) != "eat_food" or world.is_action_depleted(aid):
 			continue
-		var d := proxy.global_position.distance_to(a.global_position)
+		var d: float = proxy.global_position.distance_to(a.global_position) + float(elev_cost.call(a.global_position))
 		if d >= best_d or _loot_claimed_by_other(b, str(aid)):
 			continue
 		if not _bot_food_ready(str(a.get_meta("item_name", "comida"))):
@@ -21754,31 +21804,29 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 			best_d = d
 			best = {"kind": "eat", "id": str(aid), "pos": a.global_position, "t": 0.0, "t_need": 1.2,
 				"use": float(a.get_meta("item_use_value", 12.0)), "name": str(a.get_meta("item_name", "comida"))}
-	# Fruit needs an extra three-second harvest. When starving, compare that
-	# time with the run to the nearest ready meal (4.8 m/s).
-	if best.is_empty() or float(b.get("hunger", 100.0)) < 14.0:
-		if not best.is_empty():
-			best_d -= 3.0 * 4.8
-		for aid in _cached_fruit_ids:
-			var a = world.world_actions_by_id.get(aid)
-			if a == null or not is_instance_valid(a):
-				continue
-			if str(a.get("action_type")) != "pick_fruit" or world.is_action_depleted(aid):
-				continue
-			if now < float(a.get_meta("fruit_ready_time", 0.0)):
-				continue
-			var d2 := proxy.global_position.distance_to(a.global_position)
-			if d2 >= best_d or _loot_claimed_by_other(b, str(aid)):
-				continue
-			if (_is_goal_blacklisted(b, a.global_position, veto_radius) or not _bot_supply_goal_allowed(b, a.global_position)):
-				continue
-			if _bot_is_freezing(b) and float(b.get("hunger", 100.0)) >= 14.0 \
-					and not InterruptionManager.dry_recovery_leg(world, proxy.global_position, a.global_position):
-				continue
-			if d2 < best_d:
-				best_d = d2
-				best = {"kind": "fruit", "id": str(aid), "pos": a.global_position, "t": 0.0, "t_need": 3.0,
-					"fruit": str(a.get_meta("fruit_type_name", "Higo"))}
+	# Compare the whole search, not only when already starving. Three seconds
+	# of harvesting is cheaper than ignoring a nearby tree for a distant meal.
+	var harvest_cost := 3.0 * 3.8
+	var best_cost := radius + harvest_cost if best.is_empty() else best_d
+	for aid in _cached_fruit_ids:
+		var a = world.world_actions_by_id.get(aid)
+		if a == null or not is_instance_valid(a):
+			continue
+		if str(a.get("action_type")) != "pick_fruit" or world.is_action_depleted(aid):
+			continue
+		if now < float(a.get_meta("fruit_ready_time", 0.0)):
+			continue
+		var d2: float = proxy.global_position.distance_to(a.global_position) + float(elev_cost.call(a.global_position))
+		if d2 >= radius or d2 + harvest_cost >= best_cost or _loot_claimed_by_other(b, str(aid)):
+			continue
+		if (_is_goal_blacklisted(b, a.global_position, veto_radius) or not _bot_supply_goal_allowed(b, a.global_position)):
+			continue
+		if _bot_is_freezing(b) and float(b.get("hunger", 100.0)) >= 14.0 \
+				and not InterruptionManager.dry_recovery_leg(world, proxy.global_position, a.global_position):
+			continue
+		best_cost = d2 + harvest_cost
+		best = {"kind": "fruit", "id": str(aid), "pos": a.global_position, "t": 0.0, "t_need": 3.0,
+			"fruit": str(a.get_meta("fruit_type_name", "Higo"))}
 	return best
 
 func _bot_forage_complete(b: Dictionary, st: Dictionary) -> void:

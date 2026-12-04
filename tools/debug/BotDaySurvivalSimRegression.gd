@@ -473,11 +473,14 @@ func _d14() -> void:
 		for tick in 5: mgr._tick_bot(kael, .2)
 		check(not bool(kael.sleeping) and kael.proxy.global_position.x > .1,
 			"D14 tras la siesta retoma el camino hacia el agua")
-		# The existing final supply attempt still outranks sleep at thirst <10.
+		# Thirst below 10 also allows the brief nap when the source is distant.
 		_place_bot(kael, Vector3(0, .4, 0), {"hunger": 48.0, "thirst": 9.0, "sleep": 3.0, "inventory": []})
 		kael.drink_at = water
 		mgr._tick_bot(kael, .2)
-		check(not bool(kael.sleeping), "D14 la expedicion con sed <10 sigue despierta")
+		check(bool(kael.sleeping), "D14 la sed urgente no impide recuperar sueño antes de caminar")
+		for tick in 12: mgr._tick_bot(kael, .2)
+		check(not bool(kael.sleeping) and kael.proxy.global_position.x > .1,
+			"D14 tras recuperar sueño reanuda tambien la expedicion con sed <10")
 
 func _d15() -> void:
 	print("D15: frio mojado y sueño bajo sin fuego ni refugio")
@@ -517,9 +520,95 @@ func _d16() -> void:
 	check(Interruptions.dry_recovery_leg(w, start, end),
 		"D16 no vuelve a entrar al agua por conservar un destino de la otra orilla")
 
+func _d17() -> void:
+	print("D17: comida cercana, objetivos agotados y marcha de aprovisionamiento")
+	var env := _new_world(15.0, 22.0)
+	var mgr: DayMgr = env.mgr
+	var b: Dictionary = mgr.bots[901]
+	_place_bot(b, Vector3(0, .4, 0), {"hunger": 35.0, "inventory": []})
+	_spawn_food(env.world, "d17_far", Vector3(180, .4, 0))
+	var tree := WorldActionScript.new()
+	tree.setup("d17_fruit", "pick_fruit", "Higuera", Vector3.ONE, Color.WHITE, false, false)
+	env.world.add_child(tree)
+	tree.position = Vector3(5, .4, 0)
+	tree.set_meta("fruit_type_name", "Higo")
+	env.world.world_actions_by_id["d17_fruit"] = tree
+	check(str(mgr._find_forage_target(b, 200.0).get("id", "")) == "d17_fruit",
+		"D17 recolectar a 5 m gana a perseguir una seta a 180 m")
+	tree.set_meta("fruit_ready_time", Time.get_unix_time_from_system() + 300.0)
+	b.hunger = 20.0
+	mgr._bot_try_forage(b, .1)
+	check(str(b.get("_forage", {}).get("id", "")) == "d17_far", "D17 inicia un viaje real a comida disponible")
+	mgr._bot_try_forage(b, .1)
+	check(b.anim == "walk", "D17 el hambriento no triplica el gasto corriendo a buscar comida")
+	# Another survivor collects the selected meal while this bot is en route.
+	env.world._net_world_action_completed("d17_far", [], "", Vector3.ZERO)
+	_spawn_food(env.world, "d17_near", b.proxy.global_position + Vector3(3, 0, 0))
+	var hunger_before := float(b.hunger)
+	for i in 100:
+		mgr._tick_bot(b, .1)
+		if env.world.is_action_depleted("d17_near"):
+			break
+	check(env.world.is_action_depleted("d17_near") and b.hunger > hunger_before,
+		"D17 abandona comida recogida por otro y come la alternativa cercana")
+	# A valid distant target must also yield to a substantially closer meal.
+	env = _new_world(15.0, 22.0)
+	mgr = env.mgr
+	b = mgr.bots[901]
+	_place_bot(b, Vector3(0, .4, 0), {"hunger": 20.0, "inventory": []})
+	b["_forage"] = {}
+	b["_forage_scan"] = 0.0
+	_spawn_food(env.world, "d17_detour", Vector3(170, .4, 0))
+	mgr._bot_try_forage(b, .1)
+	check(str(b.get("_forage", {}).get("id", "")) == "d17_detour", "D17 el desvio comienza con una comida lejana elegida")
+	_spawn_food(env.world, "d17_on_route", Vector3(4, .4, 0))
+	for i in 100:
+		mgr._tick_bot(b, .1)
+		if env.world.is_action_depleted("d17_on_route"):
+			break
+	check(env.world.is_action_depleted("d17_on_route") and not env.world.is_action_depleted("d17_detour"),
+		"D17 aprovecha comida al paso sin completar un viaje lejano innecesario")
+	# Social updates run independently of the survival decision each sense tick.
+	var ally: Dictionary = mgr.bots[902]
+	_place_bot(ally, Vector3(-80, .4, 0), {})
+	mgr._chat_touch_rel(901, "bot_902", "Carlos")["trust"] = .9
+	mgr._chat_touch_rel(902, "bot_901", "Elena")["trust"] = .9
+	b.hunger = 10.0
+	b["explore_target"] = Vector3(170, .4, 0)
+	b["_soc_t"] = 0.0
+	b["_meet_id"] = 902
+	mgr._bot_social_update(b)
+	check(b.explore_target == Vector3(170, .4, 0) and int(b.get("_meet_id", 0)) == 0,
+		"D17 la busqueda de compania no sustituye el aprovisionamiento urgente")
+
+func _d18() -> void:
+	print("D18: hambre y sueño letales, siesta breve seguida de comida real")
+	for hour in [15.0, 23.0]:
+		var env := _new_world(hour, 22.0)
+		var b: Dictionary = env.mgr.bots[902]
+		_place_bot(b, Vector3(0, .4, 0), {"health": 20.0, "hunger": 12.0, "thirst": 90.0,
+			"sleep": 0.0, "inventory": [{"name": "Antorcha", "type": "tool_torch", "quantity": 1, "durability": 600.0}]})
+		_spawn_food(env.world, "d18_meal", Vector3(100, .4, 0), 45.0)
+		var slept := false
+		for i in 900:
+			env.mgr._tick_bot(b, .1)
+			slept = slept or bool(b.sleeping)
+			if b.vstats.dead or env.world.is_action_depleted("d18_meal"):
+				break
+		print("D18 hour=", hour, " slept=", slept, " hp=", b.health, " hunger=", b.hunger, " sleep=", b.vstats.sleep)
+		check(slept, "D18 %.0fh el hambre no veta toda recuperacion del sueño" % hour)
+		check(not b.vstats.dead and env.world.is_action_depleted("d18_meal") and b.hunger > 20.0,
+			"D18 %.0fh despierta, llega y come antes de morir" % hour)
+
 func run() -> void:
 	seed(4242)
 	var t0 := Time.get_ticks_msec()
+	if "--food-survival" in OS.get_cmdline_user_args():
+		_d17()
+		_d18()
+		print("BotDaySurvivalSimRegression food errors=%d" % failures)
+		quit(1 if failures else 0)
+		return
 	if "--only-d16" in OS.get_cmdline_user_args():
 		_d16()
 		print("BotDaySurvivalSimRegression D16 errors=%d" % failures)
@@ -980,6 +1069,8 @@ func run() -> void:
 	_d14()
 	_d15()
 	_d16()
+	_d17()
+	_d18()
 
 	print("BotDaySurvivalSimRegression errors=%d (%.1f s)" % [failures, (Time.get_ticks_msec() - t0) / 1000.0])
 	for key in ["world", "net"]:
