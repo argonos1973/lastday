@@ -129,3 +129,30 @@ ensayos se distinguen de los errores de ejecución. Los perfiles de mundo
 completo tienen además un fallo de cierre del harness reproducido en el
 paquete anterior; solo se acepta después de guardar y completar las medidas,
 nunca durante el recorrido.
+
+## Validación del paquete publicado (`48c8c94c`)
+
+El paquete exportado final repitió el mismo recorrido de 130 segundos dentro de
+un streaming Selkies privado real a 1600×900/30 (TCP, codificador VAAPI H264 con
+captura zero-copy confirmada en el registro), con la caché de vegetación horneada
+del propio paquete:
+
+- 3901 fotogramas en 130 s (**30 FPS**), p50 33,33 ms, p95 33,62 ms, máximo 74,0 ms.
+- GPU p50 18,50 ms, p95 22,97 ms; CPU p95 7,88 ms.
+- Navegador durante el recorrido: mediana **29,97 FPS** de vídeo, mínimo 29,1,
+  latencia de entrada ~7 ms, dimensiones de vídeo 1600×900 confirmadas.
+- Las cuatro texturas aparecen con mipmaps dentro del paquete final y el registro
+  muestra `MOUNTAIN_BUILD 48c8c94c` (`video/results.json`, `route-meta.json`,
+  `game.log` y `encoder.txt` en `build/tmp/cloud-montana-pausas/video/`).
+
+La entrada al mundo con el paquete final pasó en el mismo hardware con caché
+caliente (`entry_to_control` comparable al paquete anterior, 157,9 s en frío de
+proceso) y las pruebas de bake/lobo/entrada no mostraron errores de ejecución;
+los únicos errores posteriores al volcado de resultados son los avisos de
+liberación del renderer ya presentes en el paquete anterior.
+
+Controles con el paquete final (orquestador privado, HUD real): cursor nativo en
+el inventario con captura conservada, cierre con Tab y con el botón Cerrar,
+cámara al salir, tableta con movimiento+cámara simultáneos, Shift real con carrera
+(`--expect-sprint`), cancelación de toques y toque de menú; la regresión de cable
+`test_game_controls.cjs` pasó contra la sesión privada.
