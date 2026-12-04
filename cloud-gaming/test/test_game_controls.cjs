@@ -112,6 +112,20 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     await wait(300);
     assert(frames.some(frame => frame.startsWith("m,")), "absolute pointer did not return");
     console.log("release: OK; absolute pointer restored");
+    // The first gesture aimed at the image captures the mouse by itself.
+    frames = [];
+    await page.mouse.click(640, 360);
+    await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element, { timeout: 10000 });
+    assert(!frames.some(frame => Number(frame.split(",")[3]) !== 0), "image capture click leaked a button into the game");
+    console.log("image click capture: OK; no game click");
+    await release();
+    // A game key press does the same without consuming the key.
+    await page.evaluate(() => window.webrtcInput.element.focus());
+    frames = [];
+    await page.keyboard.press("w");
+    await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element, { timeout: 10000 });
+    console.log("key capture: OK");
+    await release();
     await page.click("#ld-controls-hint button");
     await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element);
     console.log("recapture: OK");

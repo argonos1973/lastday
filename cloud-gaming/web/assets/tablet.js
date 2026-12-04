@@ -8,6 +8,51 @@ function installWindowedMouseCapture(input) {
     input.element.focus({ preventScroll: true });
     return input.element.requestPointerLock();
   };
+  const doc = input.element.ownerDocument;
+  // The game's own key surface is an editable field by design; only inputs
+  // outside it (the stream's settings) should not trigger a capture.
+  const editable = target => {
+    const field = target?.closest?.("input,textarea,select,[contenteditable]");
+    return !!field && field !== input.element && !input.element.contains(field);
+  };
+  const capture = () => {
+    if (!input.inputAttached || !doc.contains(input.element)) return;
+    if (doc.pointerLockElement === input.element) return;
+    try {
+      const request = input.enterGamingMode();
+      if (request?.catch) request.catch(() => {});
+    } catch {
+      // Without a recent user gesture the browser refuses the lock; the
+      // gesture listeners below retry on the first real click or key.
+    }
+  };
+  // Browsers grant pointer lock only from a user gesture, so the first
+  // gesture aimed at the game captures the mouse by itself instead of
+  // needing a separate control. A click on the image is consumed so it
+  // never reaches the game as a stray shot; keys still pass through.
+  let lastPointerType = "mouse";
+  // Selkies stops key propagation at the window, so all listeners must sit
+  // there rather than on the document, in the capture phase.
+  const win = doc.defaultView;
+  const swallow = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "contextmenu"];
+  for (const type of swallow) {
+    win.addEventListener(type, event => {
+      if (event.pointerType !== undefined) lastPointerType = event.pointerType || "mouse";
+      if (event.pointerType === undefined ? lastPointerType !== "mouse" : event.pointerType !== "mouse") return;
+      const gameSurface = event.target === input.element || input.element.contains(event.target);
+      if (!gameSurface || doc.pointerLockElement === input.element) return;
+      if (type === "pointerdown") capture();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+  win.addEventListener("keydown", event => {
+    if (event.repeat || editable(event.target)) return;
+    capture();
+  }, true);
+  // No automatic request without a gesture: it would steal every click from
+  // the surrounding page controls and the session-start activation almost
+  // never survives until the stream attaches.
 }
 
 // The remote game sees Linux, not the tablet. Buttons and pads live beside

@@ -22,7 +22,7 @@
   let install = window.installWindowedMouseCapture || window.parent?.installWindowedMouseCapture;
   if (!install) {
     const bridge = document.createElement("script");
-    bridge.src = "/assets/tablet.js?v=inventory-touch4";
+    bridge.src = "/assets/tablet.js?v=mouse-auto1";
     bridge.onload = () => { install = window.installWindowedMouseCapture; refresh(); };
     document.head.append(bridge);
   }
@@ -48,7 +48,7 @@
     } else {
       status.textContent = captureError || (captureRequested
         ? "Activando el ratón…"
-        : "Cuando estés en la partida, activa el ratón para girar la cámara.");
+        : "El ratón se activa solo: haz clic en la imagen o pulsa una tecla.");
     }
   }
 

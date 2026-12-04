@@ -85,6 +85,25 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
       assert.equal(await remote.evaluate(() => !!document.fullscreenElement), false);
       await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
+      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      // The first gesture aimed at the game captures the mouse by itself and
+      // is swallowed so it never reaches the game as a stray shot.
+      const before = (await events()).length;
+      await remote.click();
+      await page.waitForFunction(() => {
+        const stream = document.querySelector("#stream");
+        return stream.contentDocument.pointerLockElement === stream.contentWindow.webrtcInput.element;
+      });
+      assert.deepEqual((await events()).slice(before), [], "capture click leaked into the game");
+      await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
+      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      await remote.press("w");
+      await page.waitForFunction(() => {
+        const stream = document.querySelector("#stream");
+        return stream.contentDocument.pointerLockElement === stream.contentWindow.webrtcInput.element;
+      });
+      await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
+      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
       await page.click("#touch-mode");
     }
     await page.waitForSelector("[data-action=jump]:enabled");
@@ -123,6 +142,9 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert(await page.locator("#touch-deck").isVisible());
     }
     if (!opts.isMobile) {
+      // A mouse click on the game image captures the pointer; release it
+      // before reaching the page controls, as a player does with Esc.
+      await page.evaluate(() => document.querySelector("#stream").contentDocument?.exitPointerLock());
       await page.click("#fullscreen");
       await page.waitForFunction(()=>document.fullscreenElement?.id==="player");
       assert(await page.locator("#touch-deck").isVisible());
