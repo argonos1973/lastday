@@ -172,6 +172,123 @@ func architecture(world) -> void:
 		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520+shift,0,z))>3,
 			"Playa y mar fisicos en Z=%d"%z)
 
+func homestead(world: CoastWorld) -> void:
+	await physics_frame
+	await physics_frame
+	var actor := Fixtures.TestPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	actor.stats.set_process(false)
+	actor.item_dropped.connect(world._on_item_dropped)
+	actor.hands = PlayerHands.new()
+	actor.add_child(actor.hands)
+	Engine.time_scale = 12
+	var house := world.get_node("NorthHouseCollision")
+	var bodies := house.find_children("*","StaticBody3D",true,false)
+	check(not bodies.is_empty() and not (bodies[0].collision_layer & C.BED_LAYER),
+		"La casa tiene paredes fisicas sin convertir su techo en suelo de la isla")
+	var manager := SurvivorBotManager.new()
+	manager.world = world
+	for key: String in ["cay","salt","north","cay_beach","north_beach"]:
+		var action: WorldAction = world.world_actions_by_id["coast_pump_"+key]
+		actor.position = action.position + Vector3(0,-.8,1.0)
+		actor.rotation.y = 0
+		actor.stats.thirst = 30
+		world.handle_world_action(action,actor)
+		world._tick_drink_hold(1.01)
+		check(actor.stats.thirst == 35 and not actor.stats.sick, "Agua potable: "+key)
+		var water := manager._nearest_water_pos(actor.position)
+		check(Vector2(water.x,water.z).distance_to(Vector2(action.position.x,action.position.z)) < 3.0,
+			"El bot encuentra la fuente cercana: "+key)
+		actor.position += Vector3.BACK*5
+		world._tick_drink_hold(1.01)
+	manager.free()
+	var tap: WorldAction = world.world_actions_by_id["coast_pump_north"]
+	actor.position = tap.position + Vector3(0,-.8,1)
+	var bottle: Item = Item.create("Botella de plastico","resource",.1)
+	actor.inventory.items.append(bottle)
+	actor._held_item_reference = bottle
+	actor.hands.current_item = bottle
+	await world.handle_world_action(tap,actor)
+	check(actor.inventory.get_item_count("Botella de agua llena") == 1, "Rellenar la botella con agua de la bomba")
+	world._create_house_loot()
+	var rods := 0
+	for key: String in world.world_actions_by_id:
+		if key.begins_with("coast_beach_rod_"):
+			var a: WorldAction = world.world_actions_by_id[key]
+			if a.get_meta("item_type") == "tool_fishing" and not world._is_water_drop_position(a.position):
+				rods += 1
+	check(rods == 8, "Ocho canas utilizables en tierra seca")
+	var knife: Item = Item.create("Cuchillo","weapon",.35)
+	actor.inventory.items.append(knife)
+	actor._held_item_reference = knife
+	for island_i in 3:
+		var p := C.Supplies.on_island(C.Supplies.SHRUBS[island_i*6])
+		var id := "fell_bush_%d" % absi(roundi(p.x)*73856093 ^ roundi(p.z)*19349663)
+		actor.position = p
+		await world.handle_world_action(world.world_actions_by_id[id], actor)
+		var seeds := false
+		for drop in world._dropped_items:
+			if drop.name == "Semillas" and absf(drop.pos[0]-p.x)<1 and absf(drop.pos[2]-p.z)<1:
+				seeds = world.world_actions_by_id.has(drop.id)
+		check(seeds and world.is_action_depleted(id), "Cortar deja semillas recogibles en isla %d"%island_i)
+	var pickup: WorldAction = world.world_actions_by_id["coast_beach_rod_north"]
+	actor.position = pickup.position
+	actor._held_item_reference = null
+	await world._execute_world_action(pickup,actor)
+	var rod: Item
+	for item in actor.inventory.items:
+		if item.item_type == "tool_fishing":
+			rod = item
+	check(rod != null and world.is_action_depleted(pickup.action_id), "Recoger la cana de la playa la retira del mundo")
+	if rod == null:
+		return
+	var z := 120.0
+	var points := [Vector3(500+C.shore_shift(z),0,z)]
+	for center: Vector3 in C.ISLANDS:
+		var p := center
+		while world.get_sea_depth_at(p + Vector3.LEFT*.5) <= 0:
+			p.x -= .5
+		points.append(p)
+	points.append(C.MOORING + Vector3.RIGHT*40)
+	for i in points.size():
+		var p: Vector3 = points[i]
+		var afloat := i == points.size()-1
+		p.y = world._get_ground_height(p) if not afloat else C.WATER_Y+.5
+		actor.global_position = p
+		actor.rotation.y = -PI/2 if i==0 else PI/2
+		if afloat:
+			var boat = world.east_rowboat
+			boat.position = p-Vector3.UP*.5
+			boat.set_physics_process(false)
+			boat.set_process(false)
+			actor.rowing_boat = boat
+			actor._boat_standing = false
+			check(not actor._get_fishing_water_state().near, "No pesca sentado a los remos")
+			actor._boat_standing = true
+		var before: int = world._dropped_items.size()
+		var previous := rod.durability
+		var caught := false
+		for attempt in 4:
+			if not actor.inventory.items.has(rod):
+				actor.use_back_item()
+				rod = actor.get_held_item()
+			seed(14+i+attempt)
+			actor._held_item_reference = rod
+			actor._has_fishing_rod = true
+			await actor._start_fishing_near_water()
+			if afloat:
+				caught = actor.inventory.get_item_count("Pez crudo") > 0
+			elif world._dropped_items.size() > before:
+				var last: Dictionary = world._dropped_items.back()
+				caught = last.name=="Pez crudo" and world.world_actions_by_id.has(last.id) and not world._is_water_drop_position(last.pos)
+			if caught:
+				break
+		check(caught and rod.durability < previous, "Captura real y desgaste: %s" % ["playa","cayo","sal","norte","bote"][i])
+	Engine.time_scale = 1
+	world.player = null
+	actor.free()
+
 func run() -> void:
 	var world := CoastWorld.new()
 	root.add_child(world)
@@ -186,6 +303,11 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	if "--homestead" in OS.get_cmdline_user_args():
+		await homestead(world)
+		print("EastCoastRegression homestead errors=",errors)
+		quit(int(errors>0))
+		return
 	var hills_before: int=world._generated_hills.size()
 	for dedicated in [true,false]:
 		world.net.is_dedicated_server=dedicated

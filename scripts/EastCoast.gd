@@ -4,6 +4,7 @@ const GraphicsSettings=preload("res://scripts/GraphicsSettings.gd")
 const DIR := "res://assets/models/environment/east_coast/"
 const Landscape = preload("res://scripts/CoastLandscape.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
+const Supplies = preload("res://scripts/CoastSupplies.gd")
 const STATION := Vector3(25, 0, 630)
 const DOOR := STATION + Vector3(-1.1,.15,4.86)
 const PIER := Vector3(509,0,690)
@@ -182,6 +183,7 @@ static func create(world, server: bool) -> void:
 	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)
 	_create_island_orchards(world)
+	Supplies.create(world, server)
 	if not server:
 		var sea: Node = load("res://scripts/SeaAmbience.gd").new()
 		world.add_child(sea)
@@ -239,6 +241,8 @@ static func append_ground_cover(world) -> void:
 	rng.seed=GameConst.WORLD_SEED ^ 0xC0A57
 	var quality:=GraphicsSettings.vegetation_density_factor()*clampf(GraphicsSettings.detail_factor()/1.35,.35,1.0)
 	var clear:=Military.ground_cover_clearances()
+	clear = clear.duplicate()
+	clear.append_array(Supplies.clearances())
 	var regions: Array[Rect2]=[]
 	for field: Dictionary in Landscape.data().fields:
 		if str(field.name)!="Faro del Oeste":

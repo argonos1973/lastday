@@ -1,0 +1,94 @@
+extends RefCounted
+
+const Landscape = preload("res://scripts/CoastLandscape.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
+const OFFSET := Vector3(510, 0, 684)
+const DIR := "res://assets/models/environment/east_coast/"
+const HOUSE := Vector2(703, -269.5)
+const PUMPS := {
+	"cay_beach": Vector2(728,712.5), "salt": Vector2(937,506.5), "north_beach": Vector2(673,-311.5),
+	"cay": Vector2(781,695), "north": Vector2(696,-263),
+}
+const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(700, -263.5)}
+const SHRUBS := [
+	Vector2(773,655.5), Vector2(746,667.5), Vector2(740,691.5), Vector2(746,721.5), Vector2(806,727.5), Vector2(839,736.5),
+	Vector2(943,494.5), Vector2(901,506.5), Vector2(898,515.5), Vector2(907,527.5), Vector2(967,542.5), Vector2(916,551.5),
+	Vector2(694,-329.5), Vector2(709,-320.5), Vector2(727,-308.5), Vector2(712,-287.5), Vector2(787,-275.5), Vector2(724,-248.5),
+]
+
+static func on_island(xz: Vector2) -> Vector3:
+	var p := Vector3(xz.x, 0, xz.y)
+	p.y = Landscape.height_at(p, OFFSET)
+	return p
+
+static var _clearances: Array[Rect2] = []
+static func clearances() -> Array[Rect2]:
+	if _clearances.is_empty():
+		_clearances.append(Rect2(HOUSE - Vector2(4.6,4.9), Vector2(9.2,10.8)))
+		for p: Vector2 in PUMPS.values():
+			_clearances.append(Rect2(p - Vector2.ONE * 1.1, Vector2.ONE * 2.2))
+	return _clearances
+
+static func create(world, server: bool) -> void:
+	var p := on_island(HOUSE)
+	# Sink the sill slightly into the rise. The original flat diorama ground
+	# is absent; the same authored porch and walls collide in both builds.
+	p.y -= .06
+	var shell: Node3D = load(DIR+"north_house_physics.glb").instantiate()
+	shell.name = "NorthHouseCollision"
+	shell.position = p
+	world.add_child(shell)
+	world._register_wildlife_blocker(p, 4.5)
+	if not server:
+		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)
+	for key: String in PUMPS:
+		_pump(world, server, key, on_island(PUMPS[key]))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0xC0A573
+	for point: Vector2 in SHRUBS:
+		world._create_harvestable_bush(on_island(point), rng, server)
+
+static func _visual(world, asset: String, label: String, p: Vector3, distance: float) -> void:
+	var model: Node3D = load(DIR+asset+".glb").instantiate()
+	model.name = label
+	model.position = p
+	world.add_child(model)
+	for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
+		mesh.visibility_range_end = distance
+		mesh.visibility_range_end_margin = 12.0
+
+static func _pump(world, server: bool, key: String, p: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.name = "CoastPumpBody_" + key
+	body.position = p
+	var ring := CylinderShape3D.new()
+	ring.height = .82
+	ring.radius = .69
+	var collision := CollisionShape3D.new()
+	collision.shape = ring
+	collision.position.y = .33
+	body.add_child(collision)
+	world.add_child(body)
+	world._register_wildlife_blocker(p, .75)
+	var action = world._create_world_action("coast_pump_"+key, "drink_water", "Fuente de mano",
+		p+Vector3(0,.85,.35), Vector3(1.55,1.65,1.55), Color.TRANSPARENT, true, false)
+	action.set_meta("water_reach", 2.4)
+	action.set_meta("water_requires_facing", true)
+	action.set_meta("drink_source", GameLang.t("de la fuente", "from the pump"))
+	if not server:
+		_visual(world, "hand_pump", "CoastPump_"+key, p, 85.0)
+
+static func spawn_rods(world) -> void:
+	# New IDs, not extra rolls in the existing beach pool: no reroll on load.
+	for z in [-315, 105, 452, 678, 821]:
+		var p := Vector3(498 + Landscape.shore_shift(z), 0, z)
+		p.y = world._get_ground_height(p)
+		_rod(world, "mainland_%d" % z, p)
+	for key: String in ISLAND_RODS:
+		_rod(world, key, on_island(ISLAND_RODS[key]))
+
+static func _rod(world, key: String, p: Vector3) -> void:
+	world._create_pickup_item({"id":"coast_beach_rod_"+key, "name":"Caña de pescar",
+		"type":"tool_fishing", "weight":.6, "qty":1, "use":0.0, "pos":p+Vector3.UP*.06,
+		"floor_y":p.y+.06, "paths":["res://assets/models/props/cana_de_pescar.glb"],
+		"scale":1.0, "rot":Vector3(82, float(absi(key.hash()) % 180), 0)})

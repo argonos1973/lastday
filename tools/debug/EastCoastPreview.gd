@@ -87,6 +87,7 @@ func run() -> void:
 	if "--baseline" not in OS.get_cmdline_user_args():
 		var coast:=C.new()
 		await coast.call("append_ground_cover",world)
+	await world._flush_bush_multimeshes()
 	await world._flush_grass_batches()
 	world.player=Node3D.new()
 	world.add_child(world.player)
@@ -144,6 +145,10 @@ func run() -> void:
 	var fruit_t:=C.NORTH_ISLAND+Vector3(6,0,34)
 	fruit_t.y=C.Landscape.height_at(fruit_t,C.LANDSCAPE_OFFSET)
 	await shot("frutales",fruit_t+Vector3(8,4.6,9),fruit_t+Vector3(0,2.6,0),52)
+	var pump := C.Supplies.on_island(C.Supplies.PUMPS.cay)
+	await shot("fuente-cayo",pump+Vector3(-2.4,1.94,-3.3),pump+Vector3.UP*.88,42)
+	var house := C.Supplies.on_island(C.Supplies.HOUSE)
+	await shot("casa-norte",house+Vector3(-12,3.4,15),house+Vector3.UP*1.6,55)
 	await shot("deposito",C.Military.DEPOT.pos+Vector3(.3,1.55,-4.35),C.Military.DEPOT.pos+Vector3(.3,.35,2.3),64)
 	await shot("almacen-exterior",C.Military.DEPOT.pos+Vector3(-9,5,-10),C.Military.DEPOT.pos+Vector3(0,1.2,0),55)
 	await shot("almacen-interior",C.Military.DEPOT.pos+Vector3(-.8,1.7,-2.1),C.Military.DEPOT.pos+Vector3(.2,1.1,1.8),72)

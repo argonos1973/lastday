@@ -10833,7 +10833,7 @@ func _create_harvestable_bush(pos: Vector3, bush_rng: RandomNumberGenerator, is_
 	var meta_names := ""
 	if not is_ded:
 		if not model_path.is_empty():
-			var final_y := pos.y + pos.y - _bush_unit_offset(model_path) * s
+			var final_y := pos.y - _bush_unit_offset(model_path) * s
 			_pending_bushes.append({"path": model_path, "pos": pos, "t": Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(yaw), 0)).scaled(Vector3.ONE * s), Vector3(pos.x, final_y, pos.z))})
 			meta_names = visual_name
 		else:
@@ -12152,6 +12152,7 @@ func _create_house_loot() -> void:
 	"axe":{"name":"Hacha","type":"tool_axe","weight":1.2,"qty":1,
 		"paths":["res://assets/models/props/simple_axe.glb"],"scale":1.2,
 		"rot":Vector3(0,45,0)}})
+	Coast.Supplies.spawn_rods(self)
 	# Water tower loot in the starting village (-43, 0, -48) and Clock Tower loot in the city (41, 0, 750)
 	var tower_rng := RandomNumberGenerator.new()
 	tower_rng.seed = _stable_loot_seed("towers_loot_v1")
@@ -18581,6 +18582,9 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 			for footprint: Rect2 in Coast.Military.ground_cover_clearances():
 				if footprint.has_point(Vector2(pos.x,pos.z)):
 					return false
+			for footprint: Rect2 in Coast.Supplies.clearances():
+				if footprint.has_point(Vector2(pos.x,pos.z)):
+					return false
 			return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
 		for site: Dictionary in Coast.Military.sites():
 			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
@@ -19067,13 +19071,16 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
-	if Coast.BOUNDS.grow(max_distance).has_point(Vector2(pos.x,pos.z)):
+	if absf(pos.y - Coast.WATER_Y) < 3.0 and Coast.BOUNDS.grow(max_distance).has_point(Vector2(pos.x,pos.z)):
 		for radius in [1.5,3.0,max_distance]:
+			if radius >= nearest_distance or radius > max_distance:
+				continue
 			for i in 24:
 				var q: Vector3=pos+Vector3.RIGHT.rotated(Vector3.UP,TAU*i/24)*radius
-				if get_sea_depth_at(q)>.4 and radius<nearest_distance:
+				if get_sea_depth_at(q)>.4:
 					nearest_distance=radius
 					nearest_point=Vector3(q.x,Coast.WATER_Y,q.z)
+					break
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var center: Vector3 = segment["center"]

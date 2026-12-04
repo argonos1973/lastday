@@ -384,6 +384,17 @@ func _local_input() -> Vector2:
 		return Vector2.ZERO
 	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 
+# Presentation only. Sample the swell in world space so turning or orbiting
+# the camera does not restart a wave. Lake chop is smaller than open sea.
+func view_swell(seconds: float) -> Transform3D:
+	var phase := position.x*.23 + position.z*.072 + seconds*.91
+	var cross_wave := position.z*.19 - seconds*.68
+	var strength := (.48 if boat_id == "lake" else 1.0) * smoothstep(.04,MAX_SPEED,_fx_speed)
+	var up := Vector3(-cos(phase)*.022, 1, -cos(cross_wave)*.014).normalized()
+	up = global_basis.inverse() * Vector3.UP.slerp(up,strength)
+	return Transform3D(Basis(Quaternion(Vector3.UP,up)),
+		Vector3.UP * (sin(phase)*.10 + sin(cross_wave)*.035) * strength)
+
 func _process(delta: float) -> void:
 	if not _authority():
 		global_position = global_position.lerp(_network_position, 1.0 - exp(-delta * 18.0))

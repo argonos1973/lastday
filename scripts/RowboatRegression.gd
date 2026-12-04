@@ -14,6 +14,9 @@ class TestWorld extends MainScript:
 		pass
 
 class TestBoat extends BoatScript:
+	var wave_seconds := 0.0
+	func view_swell(_seconds: float) -> Transform3D:
+		return super(wave_seconds)
 	func _send_state() -> void:
 		pass
 
@@ -98,6 +101,18 @@ func run() -> void:
 	check(not boat.can_board_from(Vector3(NAN, 0, 0)), "Reject non-finite positions")
 	boat.request_action(1, "enter")
 	check(boat.occupant == 1 and actor.rowing_boat == boat, "Enter boat attaches local character")
+	var seat_view := actor._rowing_camera_transform
+	var hull_before := boat.transform
+	check(boat.view_swell(0).is_equal_approx(Transform3D.IDENTITY), "No wave motion at the mooring")
+	boat._fx_speed = BoatScript.MAX_SPEED
+	boat._process(0)
+	var first_view := actor.camera.global_transform
+	boat.wave_seconds = 1.65
+	boat._process(0)
+	check(first_view.origin.distance_to(actor.camera.global_position) > .005 and
+		first_view.basis.y.angle_to(actor.camera.global_basis.y) > .001 and boat.transform == hull_before,
+		"Waves move and tilt the camera without moving the physical boat")
+	boat._fx_speed = 0.0
 	check(actor.third_person_animation_player.has_animation("rowing/Stroke"), "Blender animation retargeted")
 	var skeleton := actor._find_skeleton(actor.third_person_model)
 	var max_grip_error := 0.0
@@ -261,6 +276,7 @@ func run() -> void:
 	boat._request_times.clear()
 	boat.request_action(1, "exit")
 	check(boat.occupant == 0 and actor.rowing_boat == null, "Exit releases controls and passenger")
+	check(actor.camera.transform.is_equal_approx(seat_view), "Disembarking restores the camera without residual wave tilt")
 	check(world.get_river_depth_at(actor.position) == 0, "Exit lands on dry terrain")
 	boat._request_times.clear()
 	boat.request_action(1, "enter")

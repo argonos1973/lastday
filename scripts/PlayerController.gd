@@ -809,6 +809,7 @@ const HOLD_THRESHOLD := 0.3
 var _can_fish_near_water := false
 var _is_near_fishing_shore := false
 var _fishing_water_cache_pos := Vector3.INF
+var _fishing_water_cache_dir := Vector3.ZERO
 var _fishing_water_cache := {"near": false, "facing": false, "point": Vector3.ZERO}
 var _rod_socket_keyframes: Array = []
 var _rod_base_position := Vector3.ZERO
@@ -12971,6 +12972,7 @@ func begin_rowing(boat: Node3D) -> void:
 		return
 	_load_rowing_animation()
 	rowing_boat = boat
+	_fishing_water_cache_pos = Vector3.INF
 	_rowing_model_transform = third_person_model.transform
 	if camera != null:
 		_rowing_camera_transform = camera.transform
@@ -13026,17 +13028,18 @@ func update_rowing_pose(time: float) -> void:
 	_update_hand_socket()
 	_update_head_worn_items()
 	if camera != null and not is_puppet:
-		var desired := rowing_boat.to_global(Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist))
-		var pivot := global_position + Vector3.UP * (1.45 if _boat_standing else 0.9)
+		var view: Transform3D = rowing_boat.global_transform * rowing_boat.view_swell(Time.get_ticks_msec()*.001)
+		var desired := view * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
+		var pivot := view * (rowing_boat.to_local(global_position) + Vector3.UP * (1.45 if _boat_standing else 0.9))
 		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
 		query.exclude = [get_rid(), rowing_boat.get_rid()]
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
 		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * 0.2
 		if _boat_standing:
 			var fwd := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
-			camera.look_at(pivot + fwd * 6.0)
+			camera.look_at(pivot + fwd * 6.0, view.basis.y)
 		else:
-			camera.look_at(pivot)
+			camera.look_at(pivot, view.basis.y)
 
 func _set_boat_standing(standing: bool) -> void:
 	_boat_standing = standing
@@ -13124,7 +13127,7 @@ func _interact() -> void:
 	if _interact_busy:
 		return
 	var boat_target := _nearby_rowboat()
-	if boat_target != null:
+	if boat_target != null and not (_has_fishing_rod_in_hand() and _get_fishing_water_state().facing):
 		boat_target.interact(self)
 		return
 	var feed_target := _find_nearby_feedable_player()
@@ -13160,7 +13163,7 @@ func _start_fishing_near_water() -> void:
 	var fishing_state := _get_fishing_water_state()
 	if not bool(fishing_state.get("near", false)):
 		_can_fish_near_water = false
-		notice.emit(GameLang.t("Acércate a la orilla de un lago o río para pescar.", "Get close to the shore of a lake or river to fish."))
+		notice.emit(GameLang.t("Acércate a la orilla del mar, de un lago o de un río para pescar.", "Approach the sea, a lake or a river to fish."))
 		return
 	if not bool(fishing_state.get("facing", false)):
 		_can_fish_near_water = false
@@ -13243,8 +13246,14 @@ func _start_fishing_near_water() -> void:
 			notice.emit(GameLang.t("Pescas un pez.", "You catch a fish."))
 		else:
 			# Drop the fish on the ground instead of adding to inventory
-			var drop_pos := global_position + (-global_basis.z * (0.6 if on_boat else 0.8))
-			drop_pos.y = global_position.y + 0.05 if on_boat else 0.1
+			# Land a shore catch at the angler's feet, not in front of them
+			# in the surf (the normal drop handler discards submerged items).
+			var drop_pos := global_position + Vector3.UP*.05
+			if on_boat:
+				var deck_point := rowing_boat.to_local(drop_pos - global_basis.z*.6)
+				deck_point.x = clampf(deck_point.x,-.85,.85)
+				deck_point.z = clampf(deck_point.z,-2.4,2.5)
+				drop_pos = rowing_boat.to_global(deck_point)
 			item_dropped.emit("Pez crudo", "food", 0.55, 1, 24.0, drop_pos, Color(0, 0, 0, 0), false, 0.0)
 			notice.emit(GameLang.t("Pescas un pez. Lo dejas en la barca.", "You catch a fish. You leave it in the boat.") if on_boat else GameLang.t("Pescas un pez. Lo has dejado en el suelo.", "You catch a fish. You left it on the ground."))
 	else:
@@ -13343,7 +13352,7 @@ func _update_interaction_prompt() -> void:
 		prompt_changed.emit(boat_text if _boat_prompt_timer > 0.0 else "")
 		return
 	var boat_target := _nearby_rowboat()
-	if boat_target != null:
+	if boat_target != null and not (_has_fishing_rod_in_hand() and _get_fishing_water_state().facing):
 		prompt_changed.emit(boat_target.get_interaction_text(self))
 		return
 	if is_sleeping:
@@ -13543,16 +13552,26 @@ func _get_fishing_water_state() -> Dictionary:
 		result["facing"] = true
 		result["point"] = Vector3(cast_pos.x, boat_main.get_river_surface_y_at(cast_pos), cast_pos.z)
 		return result
-	# Cache: only recompute the expensive nearest-water scan when the player has
-	# moved more than 0.5m or rotated since the last call. Facing is recomputed
-	# from the cached point cheaply every call so the prompt stays responsive.
 	var pos := global_position
-	if _fishing_water_cache_pos.distance_squared_to(pos) > 0.25:
+	var main := get_tree().current_scene
+	var facing_dir := -global_basis.z
+	facing_dir.y = 0
+	facing_dir = facing_dir.normalized()
+	var coastal := absf(pos.y - Coast.WATER_Y) < 3.0 and Coast.BOUNDS.grow(8.0).has_point(Vector2(pos.x,pos.z))
+	if _fishing_water_cache_pos.distance_squared_to(pos) > 0.25 or (coastal and _fishing_water_cache_dir.dot(facing_dir) < .985):
 		_fishing_water_cache_pos = pos
-		var main := get_tree().current_scene
 		if main == null or not main.has_method("get_nearest_fishing_water_point"):
 			_fishing_water_cache = result
 			return result
+		_fishing_water_cache_dir = facing_dir
+		# Cast into the sea ahead, not necessarily towards the single nearest
+		# sample on a curved island beach. No new rays for a stationary cast.
+		if coastal and main.has_method("get_sea_depth_at"):
+			for distance: float in [4.0, 6.0, 8.0]:
+				var q := pos + facing_dir * distance
+				if main.get_sea_depth_at(q) > .4:
+					_fishing_water_cache = {"near":true, "facing":true, "point":Vector3(q.x,Coast.WATER_Y,q.z)}
+					return _fishing_water_cache
 		var water_info: Dictionary = main.get_nearest_fishing_water_point(pos, 5.0)
 		if not bool(water_info.get("valid", false)):
 			_fishing_water_cache = result
@@ -13567,12 +13586,8 @@ func _get_fishing_water_state() -> Dictionary:
 	to_water.y = 0.0
 	if to_water.length_squared() < 0.0001:
 		return result
-	var forward := global_transform.basis * Vector3.FORWARD
-	forward.y = 0.0
-	if forward.length_squared() < 0.0001:
-		return result
 	result["near"] = true
-	result["facing"] = forward.normalized().dot(to_water.normalized()) >= 0.25
+	result["facing"] = facing_dir.dot(to_water.normalized()) >= 0.25
 	result["point"] = water_point
 	return result
 
