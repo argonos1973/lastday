@@ -17,6 +17,8 @@ class TestBoat extends BoatScript:
 	var wave_seconds := 0.0
 	func view_swell(_seconds: float) -> Transform3D:
 		return super(wave_seconds)
+	func _update_water_fx(delta: float) -> void:
+		_emit_water_fx(delta, _sample_water_velocity(delta))
 	func _send_state() -> void:
 		pass
 
@@ -104,15 +106,6 @@ func run() -> void:
 	var seat_view := actor._rowing_camera_transform
 	var hull_before := boat.transform
 	check(boat.view_swell(0).is_equal_approx(Transform3D.IDENTITY), "No wave motion at the mooring")
-	boat._fx_speed = BoatScript.MAX_SPEED
-	boat._process(0)
-	var first_view := actor.camera.global_transform
-	boat.wave_seconds = 1.65
-	boat._process(0)
-	check(first_view.origin.distance_to(actor.camera.global_position) > .005 and
-		first_view.basis.y.angle_to(actor.camera.global_basis.y) > .001 and boat.transform == hull_before,
-		"Waves move and tilt the camera without moving the physical boat")
-	boat._fx_speed = 0.0
 	check(actor.third_person_animation_player.has_animation("rowing/Stroke"), "Blender animation retargeted")
 	var skeleton := actor._find_skeleton(actor.third_person_model)
 	var max_grip_error := 0.0
@@ -130,9 +123,18 @@ func run() -> void:
 	var shore := boat.find_exit_position()
 	check(not shore.is_empty(), "Safe disembark point on shore")
 	var original := boat.position
+	var peak := 0.0
+	var level_view := boat.global_basis.inverse() * actor.camera.global_basis.y
+	var camera_tilt := 0.0
 	for i in range(120):
 		boat.accept_input(1, Vector2(0, -1))
 		boat.simulate(1.0 / 60.0)
+		boat.wave_seconds += 1.0 / 60.0
+		boat._process(1.0 / 60.0)
+		peak = maxf(peak, absf(boat.visual.position.y))
+		camera_tilt = maxf(camera_tilt, level_view.angle_to(boat.global_basis.inverse() * actor.camera.global_basis.y))
+	check(peak > .025 and camera_tilt > .004 and boat.basis.is_equal_approx(hull_before.basis)
+		and is_equal_approx(boat.position.y, hull_before.origin.y), "Real rowing lifts the hull and tilts the camera, not the collider")
 	check(boat.position.distance_to(original) > 2.0, "Forward rowing moves boat")
 	check(boat.speed <= BoatScript.MAX_SPEED, "Speed capped")
 	boat.accept_input(999, Vector2(1, 1))

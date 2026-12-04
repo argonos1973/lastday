@@ -95,6 +95,9 @@ const COOKED_MEAT := {
 	"ave": ["Carne asada de ave", 30.0, 0.35],
 }
 const COOKED_FISH := ["Pez cocinado", 50.0, 0.35]
+# One raw catch has the same physical length on the line, in hand and as loot.
+const CATCH_LENGTH := .32
+const FISH_PROP_LENGTH := 2.95 # nose to tail in fish.glb model units (local Z)
 
 # -- Shared asset paths ----------------------------------------------------
 # Adapted character (Mixamo body + survival clothing skinned to the same rig).

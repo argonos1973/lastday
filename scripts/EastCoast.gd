@@ -133,6 +133,7 @@ static func create(world, server: bool) -> void:
 		water.position=Vector3(500,WATER_Y,0)
 		water.material_override=MaterialFactory.make_river_water_material()
 		water.scene_reflections_enabled=false
+		water.open_sea=true
 		water.layers=1<<16
 		water.set_is_lake(true)
 		water.add_to_group("river_water")
@@ -147,9 +148,6 @@ static func create(world, server: bool) -> void:
 		# RiverWater._ready duplicates/configures the lake material. Share the
 		# final instance, including later weather changes, across the horizon.
 		horizon.material_override=water.material_override
-		# The sea mesh encodes depth across the beach shelf in its UVs; only
-		# the near water takes the shallow tint (the horizon skirt is deep).
-		water.material_override.set_shader_parameter("shallow_strength",1.0)
 		Landscape.add_fish(world,Landscape.fish_specs(LANDSCAPE_OFFSET,Callable(EastCoastDepth,"depth")))
 	# Contain foot travel at the edge of the new seabed, not across the entrance.
 	for wall in [[Vector3(BOUNDS.end.x,-6.4,centre.y),Vector3(.4,12,BOUNDS.size.y)],

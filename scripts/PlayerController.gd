@@ -9342,7 +9342,8 @@ func _add_named_held_model(path: String, label: String) -> bool:
 	var target := 0.16
 	if label == "HeldMatches": target = 0.13
 	elif label == "HeldClothing": target = 0.25
-	elif label == "HeldFish" or label == "HeldMeat" or label == "HeldFig": target = 0.18
+	elif label == "HeldFish": target = GameConst.CATCH_LENGTH / third_person_hand_item_root.global_basis.get_scale().x
+	elif label == "HeldMeat" or label == "HeldFig": target = 0.18
 	node.scale *= target / extent
 	node.position = -bounds.get_center() * node.scale
 	return true
@@ -13022,13 +13023,23 @@ func update_rowing_pose(time: float) -> void:
 	var standing := bool(rowing_boat.get("occupant_standing"))
 	if standing != _boat_standing:
 		_set_boat_standing(standing)
+	var base := rowing_boat.global_transform
+	var swell: Transform3D = rowing_boat.hull_swell
+	var view := base * swell
+	# Tilt only the rendered rider around the hull centre, including a rider
+	# standing away from the seat. Never feed that offset back into input/sync.
+	var rest := _rowing_model_transform if standing else Transform3D(
+		Basis(Vector3.UP, PI).scaled(_rowing_model_transform.basis.get_scale()), Vector3.ZERO)
+	third_person_model.global_transform = view * base.affine_inverse() * global_transform * rest
 	if not standing and third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
 		third_person_animation_player.seek(time, true)
 	_update_backpack_socket()
 	_update_hand_socket()
 	_update_head_worn_items()
 	if camera != null and not is_puppet:
-		var view: Transform3D = rowing_boat.global_transform * rowing_boat.view_swell(Time.get_ticks_msec()*.001)
+		# Follow the heave, but only part of the tilt so the hull can also
+		# be seen rocking against the horizon rather than locking to the view.
+		view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
 		var desired := view * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
 		var pivot := view * (rowing_boat.to_local(global_position) + Vector3.UP * (1.45 if _boat_standing else 0.9))
 		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
@@ -14428,6 +14439,12 @@ func _register_rod_visual_overlay(key: String, instance: Node3D, anim_player: An
 	instance.scale = Vector3.ONE
 	instance.visible = false
 	third_person_model.add_child(instance)
+	if key == THIRD_PERSON_EXTERNAL_ROD_FISH_END_ANIMATION:
+		var hooked := instance.find_child("Pez_capturado", true, false) as Node3D
+		if hooked != null:
+			var length := _hierarchy_local_aabb(hooked).size.y * hooked.global_basis.get_scale().y
+			if length > .001:
+				hooked.scale *= GameConst.CATCH_LENGTH / length
 	anim_player.play(source_animation)
 	anim_player.seek(0.0, true)
 	anim_player.pause()

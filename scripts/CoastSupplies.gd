@@ -6,8 +6,7 @@ const OFFSET := Vector3(510, 0, 684)
 const DIR := "res://assets/models/environment/east_coast/"
 const HOUSE := Vector2(703, -269.5)
 const PUMPS := {
-	"cay_beach": Vector2(728,712.5), "salt": Vector2(937,506.5), "north_beach": Vector2(673,-311.5),
-	"cay": Vector2(781,695), "north": Vector2(696,-263),
+	"cay": Vector2(781,695), "salt": Vector2(937,506.5), "north": Vector2(696,-263),
 }
 const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(700, -263.5)}
 const SHRUBS := [

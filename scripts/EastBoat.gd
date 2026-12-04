@@ -80,16 +80,16 @@ func _create_visual() -> Node3D:
 	rig.add_child(_visual_model().instantiate())
 	return rig
 
-func _process(delta: float) -> void:
-	super(delta)
-	if visual:
-		# Cosmetic only: reservations, seat, exit tests and network transforms
-		# stay on the authoritative hull. Keep motion small around a rower.
-		var t:=Time.get_ticks_msec()*.001
-		var phase:=position.x*.23+position.z*.072+t*.91
-		var amplitude:=1.0 if occupant==0 else .3
-		visual.position.y=(sin(phase)*.052+sin(position.z*.19-t*.68)*.018)*amplitude
-		visual.rotation.z=cos(phase)*.025*amplitude
+func view_swell(seconds: float) -> Transform3D:
+	var depth := Coast.EastCoastDepth.depth(global_position)
+	var deep := smoothstep(.02, .85, depth / 2.6)
+	var edge := Vector2(global_position.x, global_position.z) - Coast.BOUNDS.position
+	var far_edge := Coast.BOUNDS.size - edge
+	deep *= smoothstep(0, 24, minf(minf(edge.x, edge.y), minf(far_edge.x, far_edge.y)))
+	# The sea carries a drifting boat too. Only damp motion at its actual berth.
+	var offshore := smoothstep(.5, 7.0, global_position.distance_to(mooring))
+	var strength := lerpf(.12 if occupant == 0 else 0.0, 1.0, offshore)
+	return Swell.pose(global_position, global_basis, seconds, deep * strength)
 
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 	settle_mooring()

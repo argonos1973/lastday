@@ -8082,7 +8082,7 @@ func _get_drop_scale(item_name: String, item_type: String) -> float:
 			if item_name == "Carne cruda de lobo":
 				return 1.0
 			if item_name == "Pez crudo":
-				return 0.3
+				return GameConst.CATCH_LENGTH / GameConst.FISH_PROP_LENGTH
 			if item_name == "Verduras":
 				return 1.2
 			if item_name == "Naranja":

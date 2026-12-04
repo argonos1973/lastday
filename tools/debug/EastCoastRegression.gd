@@ -189,7 +189,14 @@ func homestead(world: CoastWorld) -> void:
 		"La casa tiene paredes fisicas sin convertir su techo en suelo de la isla")
 	var manager := SurvivorBotManager.new()
 	manager.world = world
-	for key: String in ["cay","salt","north","cay_beach","north_beach"]:
+	var pumps := [0,0,0]
+	for action: WorldAction in world.world_actions_by_id.values():
+		if action.action_type == "drink_water":
+			var island := preload("res://scripts/bot_ai/BotCoastNavigation.gd").island_at(action.position)
+			if island > 0:
+				pumps[island-1] += 1
+	check(pumps == [1,1,1], "Una sola fuente potable por isla: "+str(pumps))
+	for key: String in ["cay","salt","north"]:
 		var action: WorldAction = world.world_actions_by_id["coast_pump_"+key]
 		actor.position = action.position + Vector3(0,-.8,1.0)
 		actor.rotation.y = 0
@@ -282,12 +289,73 @@ func homestead(world: CoastWorld) -> void:
 			elif world._dropped_items.size() > before:
 				var last: Dictionary = world._dropped_items.back()
 				caught = last.name=="Pez crudo" and world.world_actions_by_id.has(last.id) and not world._is_water_drop_position(last.pos)
+				if caught and i == 0:
+					var mesh := world.get_node("Pickup_"+str(last.id)) as Node3D
+					var dropped := actor._hierarchy_local_aabb(mesh).size.z * mesh.global_basis.get_scale().z
+					var hook := actor.third_person_model.find_child("Pez_capturado", true, false) as Node3D
+					check(hook != null, "La animacion de captura tiene el pez en el anzuelo")
+					if hook != null:
+						var hooked := actor._hierarchy_local_aabb(hook).size.y * hook.global_basis.get_scale().y
+						check(absf(dropped-hooked)<.01 and dropped>.25 and dropped<.40,
+							"Longitud anzuelo/suelo: %.1f / %.1f cm" % [hooked*100,dropped*100])
+					actor._create_third_person_item_slots()
+					actor._build_held_food("Pez crudo")
+					var in_hand := actor.third_person_hand_item_root.get_node("HeldFish") as Node3D
+					var held_length := actor._hierarchy_local_aabb(in_hand).size.z * in_hand.global_basis.get_scale().z
+					check(absf(held_length-dropped)<.01, "El pez en la mano mantiene el tamano de la captura")
 			if caught:
 				break
 		check(caught and rod.durability < previous, "Captura real y desgaste: %s" % ["playa","cayo","sal","norte","bote"][i])
 	Engine.time_scale = 1
 	world.player = null
 	actor.free()
+
+func sea_trial(world: CoastWorld) -> void:
+	var actor := Fixtures.TestPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	actor.set_physics_process(false)
+	actor.camera.make_current()
+	await physics_frame
+	await physics_frame
+	for id: String in ["east","east2"]:
+		var boat = world.east_boats[id]
+		boat.set_physics_process(false)
+		boat.set_process(false)
+		boat.position = Vector3(580,C.MOORING.y,690)
+		boat.rotation.y = PI/2
+		actor.position = boat.position
+		boat.request_action(1,"enter")
+		var trough := INF
+		var crest := -INF
+		var tilt := 0.0
+		var camera_tilt := 0.0
+		var grip_error := 0.0
+		var physical := true
+		var skel := actor._find_skeleton(actor.third_person_model)
+		for i in 240:
+			boat.accept_input(1, Vector2(0,-1))
+			boat.simulate(1.0/30)
+			var flat: Transform3D = boat.transform
+			boat._process(1.0/30)
+			physical = physical and flat.is_equal_approx(boat.transform) and absf(flat.origin.y-C.MOORING.y)<.001
+			trough = minf(trough, boat.visual.position.y)
+			crest = maxf(crest, boat.visual.position.y)
+			tilt = maxf(tilt, boat.visual.basis.y.angle_to(Vector3.UP))
+			var level_forward: Vector3 = (boat.global_basis * Vector3(0,-2.6,7)).normalized()
+			camera_tilt = maxf(camera_tilt, level_forward.angle_to(-actor.camera.global_basis.z))
+			if i%15 == 0:
+				skel.force_update_all_bone_transforms()
+				var oar: Node3D = boat._oars[0]
+				var target: Vector3 = oar.to_global(Vector3(.731112,.368468,.543565)) + boat.visual.global_basis*Vector3(0,.02,-.14)
+				var wrist := skel.global_transform * skel.get_bone_global_pose(skel.find_bone("mixamorig_RightHand")).origin
+				grip_error = maxf(grip_error,wrist.distance_to(target))
+			if DisplayServer.get_name() != "headless":
+				await RenderingServer.frame_post_draw
+		print("TRAVESIA ",id," heave_m=",crest-trough," hull_deg=",rad_to_deg(tilt)," camera_deg=",rad_to_deg(camera_tilt)," grip_m=",grip_error)
+		check(boat.position.x>598 and physical and crest-trough>.24 and tilt>deg_to_rad(2)
+			and camera_tilt>deg_to_rad(.8) and grip_error<.05, "Barca, remero y camara cabalgan el oleaje: "+id)
+		boat._release_passenger()
 
 func run() -> void:
 	var world := CoastWorld.new()
@@ -303,6 +371,13 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	if "--sea-trial" in OS.get_cmdline_user_args() and render:
+		await sea_trial(world)
+		print("EastCoastRegression sea-trial errors=",errors)
+		world.queue_free()
+		await process_frame
+		quit(int(errors>0))
+		return
 	if "--homestead" in OS.get_cmdline_user_args():
 		await homestead(world)
 		print("EastCoastRegression homestead errors=",errors)

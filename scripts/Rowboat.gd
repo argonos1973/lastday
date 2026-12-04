@@ -1,6 +1,7 @@
 extends StaticBody3D
 
 const MODEL := preload("res://assets/models/props/rowboat_animated.glb")
+const Swell := preload("res://scripts/SeaSwell.gd")
 const CYCLE := 2.0
 const MAX_SPEED := 3.2
 const HULL_MARGIN := 3.0
@@ -29,6 +30,7 @@ var exit_position := Vector3.ZERO
 var return_position := Vector3.ZERO
 var world: Node
 var visual: Node3D
+var hull_swell := Transform3D.IDENTITY
 var animation_player: AnimationPlayer
 var passenger: Node3D
 var companion_id := ""
@@ -387,13 +389,8 @@ func _local_input() -> Vector2:
 # Presentation only. Sample the swell in world space so turning or orbiting
 # the camera does not restart a wave. Lake chop is smaller than open sea.
 func view_swell(seconds: float) -> Transform3D:
-	var phase := position.x*.23 + position.z*.072 + seconds*.91
-	var cross_wave := position.z*.19 - seconds*.68
-	var strength := (.48 if boat_id == "lake" else 1.0) * smoothstep(.04,MAX_SPEED,_fx_speed)
-	var up := Vector3(-cos(phase)*.022, 1, -cos(cross_wave)*.014).normalized()
-	up = global_basis.inverse() * Vector3.UP.slerp(up,strength)
-	return Transform3D(Basis(Quaternion(Vector3.UP,up)),
-		Vector3.UP * (sin(phase)*.10 + sin(cross_wave)*.035) * strength)
+	var underway := smoothstep(.04, 1.1, _fx_speed)
+	return Swell.pose(global_position, global_basis, seconds, underway * .32)
 
 func _process(delta: float) -> void:
 	if not _authority():
@@ -403,13 +400,17 @@ func _process(delta: float) -> void:
 			rowing_time = fposmod(rowing_time + delta, CYCLE)
 		elif occupant != 0:
 			_settle_rowing_time(delta)
+	var teleported := _sample_water_velocity(delta) if visual != null else false
+	if visual != null:
+		hull_swell = view_swell(Swell.seconds())
+		visual.transform = hull_swell
 	_sync_passenger()
 	if animation_player != null:
 		animation_player.seek(rowing_time, true)
 	if is_instance_valid(passenger):
 		passenger.update_rowing_pose(rowing_time)
 	_sync_companion()
-	_update_water_fx(delta)
+	_emit_water_fx(delta, teleported)
 
 func _sync_passenger() -> void:
 	if occupant == 0:
@@ -816,9 +817,9 @@ func _load_fx_stream(path: String) -> AudioStream:
 			return mp3
 	return null
 
-func _update_water_fx(delta: float) -> void:
-	if _wake == null or delta <= 0.0:
-		return
+func _sample_water_velocity(delta: float) -> bool:
+	if delta <= 0.0:
+		return false
 	var displacement := global_position - _fx_prev_pos
 	displacement.y = 0
 	_fx_prev_pos = global_position
@@ -826,13 +827,18 @@ func _update_water_fx(delta: float) -> void:
 	var velocity := displacement / delta
 	_fx_velocity = Vector3.ZERO if teleported else _fx_velocity.lerp(velocity, 1.0 - exp(-delta * 12.0))
 	_fx_speed = minf(_fx_velocity.length(), MAX_SPEED)
+	return teleported
+
+func _emit_water_fx(delta: float, teleported: bool) -> void:
+	if _wake == null or delta <= 0.0:
+		return
 	var moving := _fx_speed > 0.18
 	var strength := clampf(_fx_speed / MAX_SPEED, 0.0, 1.0)
 	# The imported hull's pointed bow is +Z; its flat transom is -Z.
 	var travel := 1.0 if _fx_velocity.dot(global_basis.z) >= 0 else -1.0
 	_wake.position.z = -2.5 * travel
 	if _surface_wake != null:
-		_surface_wake.advance(delta, to_global(Vector3(0, WATER_Y + 0.01, -2.4 * travel)), global_basis.x, strength if moving else 0.0, teleported)
+		_surface_wake.advance(delta, visual.to_global(Vector3(0, WATER_Y + 0.01, -2.4 * travel)), global_basis.x, strength if moving else 0.0, teleported)
 	_wake.emitting = moving
 	_wake.amount_ratio = maxf(0.05, strength * strength)
 	var wake_mat := _wake.process_material as ParticleProcessMaterial
@@ -883,9 +889,11 @@ func _update_oar_fx(delta: float, teleported: bool) -> void:
 		var blade_velocity: Vector3 = _blade_velocities[i]
 		_previous_blades[i] = blade
 		var depth := pivot.y - blade.y
-		var contact := pivot.lerp(blade, clampf((pivot.y - WATER_Y) / maxf(depth, 0.001), 0.0, 1.0))
-		contact.y = WATER_Y
-		var pulling := rowing and not teleported and blade.y < WATER_Y and blade_velocity.z > 0.15 and blade_velocity.length() < 6.0
+		var up := hull_swell.basis.y
+		var water_y := hull_swell.origin.y + WATER_Y - (up.x * blade.x + up.z * blade.z) / up.y
+		var contact := pivot.lerp(blade, clampf((pivot.y - water_y) / maxf(depth, 0.001), 0.0, 1.0))
+		contact.y = water_y
+		var pulling := rowing and not teleported and blade.y < water_y and blade_velocity.z > 0.15 and blade_velocity.length() < 6.0
 		var force := clampf(blade_velocity.length() / 2.0, 0.15, 1.0)
 		var spray := _oar_splash_l if i == 0 else _oar_splash_r
 		spray.position = contact

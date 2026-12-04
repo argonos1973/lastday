@@ -25,14 +25,16 @@ uniform vec3 mirror_color : source_color = vec3(.62,.78,.97);
 uniform float mirror_fresnel_power = 5.0;
 // Sea only: clear tinted shallows over the beach shelf (0 keeps lake/river).
 uniform float shallow_strength = 0.0;
+uniform vec4 sea_wave_a;
+uniform vec4 sea_wave_b;
+uniform float sea_seconds = 0.0;
 uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 varying vec3 world_pos;
 
-// Two oblique wave trains, with a slowly bending primary front. Shared phase
-// keeps displacement, moving highlights and the windward face together.
+// Same phase and height gradient as SeaSwell.pose on the rendered hull.
 vec2 sea_phase(vec2 p) {
-    return vec2(dot(p,vec2(.23,.072))+TIME*.91+.65*sin(p.y*.068),
-                dot(p,vec2(.11,-.19))+TIME*.68);
+    return vec2(dot(p,sea_wave_a.xy)+sea_seconds*sea_wave_a.z,
+                dot(p,sea_wave_b.xy)+sea_seconds*sea_wave_b.z);
 }
 
 void vertex() {
@@ -47,7 +49,7 @@ void vertex() {
             float deep = smoothstep(.02,.85,1.0-length(UV-vec2(.5))*2.0);
             // The coarse horizon skirt shares these edges, not the grid's subdivisions.
             vec2 edge = min(world_pos.xz-vec2(500.,-500.),vec2(1050.,900.)-world_pos.xz);
-            VERTEX.y += deep*smoothstep(0.,24.,min(edge.x,edge.y))*(sin(phase.x)*.11+sin(phase.y)*.045);
+            VERTEX.y += deep*smoothstep(0.,24.,min(edge.x,edge.y))*dot(sin(phase),vec2(sea_wave_a.w,sea_wave_b.w));
         }
     }
 }
@@ -88,8 +90,8 @@ void fragment() {
     float sea_ridge = 0.0;
     if (shallow_strength > 0.0) {
         vec2 phase = sea_phase(p);
-        vec2 slope = vec2(.23,.072+.044*cos(p.y*.068))*.32*cos(phase.x)
-                   + vec2(.11,-.19)*.19*cos(phase.y);
+        vec2 slope = sea_wave_a.xy*sea_wave_a.w*cos(phase.x)
+                   + sea_wave_b.xy*sea_wave_b.w*cos(phase.y);
         float resolved = 1.0-smoothstep(85.,340.,length(VERTEX));
         world_normal = normalize(world_normal-resolved*vec3(slope.x,0.,slope.y));
         sea_ridge = resolved*smoothstep(.52,.92,sin(phase.x)*.70+sin(phase.y)*.30);
@@ -119,7 +121,7 @@ void fragment() {
     float broken = texture(foam_texture,(p-drift*.73)*1.37+vec2(.21,.61)).r;
     float crests = smoothstep(.60,.82,patch)*smoothstep(.56,.78,broken);
     ALBEDO = mix(ALBEDO,foam_color,crests*(use_river_flow ? .15 : .07));
-    ALBEDO = mix(ALBEDO,foam_color,sea_ridge*smoothstep(.43,.70,patch)*(.18+.27*broken));
+    ALBEDO = mix(ALBEDO,foam_color,sea_ridge*smoothstep(.36,.67,patch)*(.32+.36*broken));
     // Distant tiny ripples blend together instead of producing glittering aliasing.
     // Filter unresolved wave normals into roughness: sun highlights broaden
     // at distance rather than flickering as isolated white pixels.

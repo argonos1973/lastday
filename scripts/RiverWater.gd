@@ -1,6 +1,8 @@
 extends MeshInstance3D
 class_name RiverWater
 
+const Swell = preload("res://scripts/SeaSwell.gd")
+var open_sea := false
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
@@ -53,6 +55,9 @@ func _ready() -> void:
 		_material.set_shader_parameter("roughness_scale", 0.12)
 		_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
 	if _material is ShaderMaterial:
+		if open_sea:
+			Swell.configure(_material)
+			_material.set_shader_parameter("shallow_strength", 1.0)
 		var direction := global_basis.x.normalized()
 		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
@@ -68,10 +73,12 @@ func _ready() -> void:
 	_update_mirror()
 	# Shader TIME already animates river flow. Only legacy UV animation and
 	# lake reflection maintenance need a CPU callback.
-	set_process(_reflection != null or _material is StandardMaterial3D)
+	set_process(open_sea or _reflection != null or _material is StandardMaterial3D)
 
 func _process(delta: float) -> void:
 	_time += delta
+	if open_sea and _material is ShaderMaterial:
+		_material.set_shader_parameter("sea_seconds", Swell.seconds())
 	if _reflection != null:
 		_reflection_timer += delta
 		var camera := get_viewport().get_camera_3d()
