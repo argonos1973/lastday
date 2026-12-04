@@ -9,6 +9,13 @@ const PUMPS := {
 	"cay": Vector2(781,695), "salt": Vector2(937,506.5), "north": Vector2(696,-263),
 }
 const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(700, -263.5)}
+const SEA_Y := .265
+# Floating marker buoys off each island's west shore (seabed sampled ~1-3 m).
+const BUOYS := [
+	Vector2(687,648.6), Vector2(696,690), Vector2(696,731.4),
+	Vector2(872,510), Vector2(884,545), Vector2(893,565),
+	Vector2(659,-338.8), Vector2(667,-301), Vector2(671,-263.2),
+]
 const SHRUBS := [
 	Vector2(773,655.5), Vector2(746,667.5), Vector2(740,691.5), Vector2(746,721.5), Vector2(806,727.5), Vector2(839,736.5),
 	Vector2(943,494.5), Vector2(901,506.5), Vector2(898,515.5), Vector2(907,527.5), Vector2(967,542.5), Vector2(916,551.5),
@@ -46,6 +53,8 @@ static func create(world, server: bool) -> void:
 	rng.seed = 0xC0A573
 	for point: Vector2 in SHRUBS:
 		world._create_harvestable_bush(on_island(point), rng, server)
+	if not server:
+		_buoys(world)
 
 static func _visual(world, asset: String, label: String, p: Vector3, distance: float) -> void:
 	var model: Node3D = load(DIR+asset+".glb").instantiate()
@@ -91,3 +100,20 @@ static func _rod(world, key: String, p: Vector3) -> void:
 		"type":"tool_fishing", "weight":.6, "qty":1, "use":0.0, "pos":p+Vector3.UP*.06,
 		"floor_y":p.y+.06, "paths":["res://assets/models/props/cana_de_pescar.glb"],
 		"scale":1.0, "rot":Vector3(82, float(absi(key.hash()) % 180), 0)})
+
+static func _buoys(world) -> void:
+	var i := 0
+	for xz: Vector2 in BUOYS:
+		i += 1
+		var buoy: Node3D = load("res://scripts/CoastBuoy.gd").new()
+		buoy.name = "CoastBuoy_%d" % i
+		buoy.anchor = Vector3(xz.x, SEA_Y-.35, xz.y)
+		buoy.position = buoy.anchor
+		buoy.rotation.y = deg_to_rad(float((i*137) % 360))
+		var model: Node3D = load(DIR+"wooden_buoy.glb").instantiate()
+		buoy.visual = model
+		buoy.add_child(model)
+		for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
+			mesh.visibility_range_end = 150.0
+			mesh.visibility_range_end_margin = 12.0
+		world.add_child(buoy)

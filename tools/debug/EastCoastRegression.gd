@@ -226,6 +226,8 @@ func homestead(world: CoastWorld) -> void:
 			if a.get_meta("item_type") == "tool_fishing" and not world._is_water_drop_position(a.position):
 				rods += 1
 	check(rods == 8, "Ocho canas utilizables en tierra seca")
+	check(world.find_children("CoastBuoy_*","Node3D",true,false).is_empty(),
+		"El dedicado no genera boyas decorativas")
 	var knife: Item = Item.create("Cuchillo","weapon",.35)
 	actor.inventory.items.append(knife)
 	actor._held_item_reference = knife
@@ -356,6 +358,23 @@ func sea_trial(world: CoastWorld) -> void:
 		check(boat.position.x>598 and physical and crest-trough>.24 and tilt>deg_to_rad(2)
 			and camera_tilt>deg_to_rad(.8) and grip_error<.05, "Barca, remero y camara cabalgan el oleaje: "+id)
 		boat._release_passenger()
+	var buoys := 0
+	var wet := true
+	var moves := false
+	for child: Node in world.get_children():
+		if not child.name.begins_with("CoastBuoy_"):
+			continue
+		buoys += 1
+		var b := child as Node3D
+		wet = wet and world.get_sea_depth_at(b.position) > .5
+		wet = wet and b.find_children("*","StaticBody3D",true,false).is_empty()
+		var first: Transform3D = b.get("visual").transform
+		b.get("visual").transform = Transform3D.IDENTITY
+		b._process(1.0/30)
+		var next: Transform3D = b.get("visual").transform
+		moves = moves or not first.is_equal_approx(next) or not next.is_equal_approx(Transform3D.IDENTITY)
+	check(buoys == 9 and wet, "Nueve boyas flotantes sin fisica frente a las islas: %d" % buoys)
+	check(moves, "Las boyas siguen el oleaje")
 
 func run() -> void:
 	var world := CoastWorld.new()
