@@ -142,6 +142,7 @@ var _follow_owner_id := 0
 var _follow_owner_pos := Vector3.ZERO
 var _follow_sample_time := 0.0
 var _follow_owner_speed := 0.0
+var riding_boat: Node3D
 var _hit_flash_timer := 0.0
 var _gutted := false
 var _corpse_body: CollisionObject3D = null
@@ -256,7 +257,7 @@ func setup_puppet(kind: String) -> void:
 	if animal_type in ["wolf", "bear"]:
 		_prepare_animal_voice()
 
-func puppet_apply(pos: Vector3, rot_y: float, anim: String, dead: bool, gutted: bool, rot_left: float = -1.0) -> void:
+func puppet_apply(pos: Vector3, rot_y: float, anim: String, dead: bool, gutted: bool, rot_left: float = -1.0, aboard := false) -> void:
 	if dead and not _is_dead:
 		_network_motion.push(self, pos, rot_y, true)
 		_is_dead = true
@@ -275,6 +276,10 @@ func puppet_apply(pos: Vector3, rot_y: float, anim: String, dead: bool, gutted: 
 	if _is_dead:
 		if rot_left > 0.0:
 			_rot_timer = rot_left
+		return
+	# The hull owns this transform. Ignore delayed aboard animal packets
+	# after landing too, so they cannot pull the wolf back into the sea.
+	if aboard or is_instance_valid(riding_boat):
 		return
 	_network_motion.push(self, pos, rot_y, false, anim.to_lower())
 	if not dead:
@@ -527,8 +532,7 @@ func _escape_if_trapped_impl(delta: float) -> bool:
 	dir = dir.normalized()
 	var step := minf(move_speed * 2.2 * delta, global_position.distance_to(safe))
 	var next_pos := global_position + dir * step
-	next_pos.x = clamp(next_pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-	next_pos.z = clamp(next_pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+	next_pos = _clamp_movement_position(next_pos)
 	global_position = next_pos
 	_snap_to_terrain()
 	_current_path.clear()
@@ -567,6 +571,15 @@ func _process_body(delta: float) -> void:
 		pack = null
 		if not _is_dead:
 			pack_id = ""
+	if is_instance_valid(riding_boat) and not _is_dead:
+		if not is_puppet:
+			_update_predator_hunger(delta)
+		if not _is_dead:
+			_state = "boat"
+			_play_animation_by_name("sit")
+			_update_animation_speed(0.0)
+			_update_tamed_visuals()
+		return
 	if not is_puppet and not tamed_to.is_empty() and not _is_dead and _state in ["follow", "guard"] and current_anim_keyword in ["idle", "sit", "lie"] and _threat_player == null:
 		_tamed_rest_time += delta
 	else:
@@ -748,41 +761,11 @@ func _process_body(delta: float) -> void:
 		return
 	if animal_type == "wolf" or animal_type == "bear":
 		_update_wolf_sounds(delta)
+		_update_predator_hunger(delta)
 		if animal_type == "bear":
-			# Wild bears forage in their territory and never starve to death on their own
-			_wolf_hunger = max(15.0, _wolf_hunger - delta * 0.03)
 			if _wolf_eating_timer > 0.0 and _player != null and is_instance_valid(_player) and global_position.distance_to(_player.global_position) < 40.0:
 				_wolf_eating_timer = 0.0
 				_wolf_eating_target = null
-		else:
-			var drain := 0.15 if _wolf_hunger < 1.0 else 0.035
-			var hunger_floor := 0.0
-			if not tamed_to.is_empty():
-				var own_h := _resolve_owner()
-				if own_h == null or bool(own_h.get_meta("disconnected", false)):
-					# Dueño ausente (desconectado o aún sin proxy tras reinicio):
-					# el lobo guarda su sitio y gasta poquísima comida, con suelo
-					# para que jamás muera de inanición esperando.
-					hunger_floor = 20.0
-					drain = OFFLINE_HUNGER_DRAIN
-				if _wolf_hunger >= (20.0 if hunger_floor > 0.0 else 50.0) and _wolf_foe == null and _threat_player == null and health < max_health:
-					health = min(max_health, health + delta * 1.5)
-			_wolf_hunger = max(hunger_floor, _wolf_hunger - delta * drain)
-		if _wolf_hunger <= 0.0:
-			health = max(0.0, health - delta * 5.0)
-			if health <= 0.0 and not _is_dead:
-				_is_dead = true
-				_hit_flash_timer = 2.0
-				# Igual que una muerte por daño: sin _rot_timer el cadáver
-				# desaparece al frame siguiente en vez de pudrirse 300 s.
-				_rot_timer = 300.0
-				if _animation_player != null:
-					_animation_player.stop()
-				_release_owner_record()
-				_lie_corpse_flat()
-				var scene := get_tree().current_scene
-				if scene != null and scene.has_method("_note_wildlife_death"):
-					scene._note_wildlife_death(animal_type, global_position)
 		if _wolf_eating_timer > 0.0:
 			if _wolf_eating_target != null and (not is_instance_valid(_wolf_eating_target) \
 					or _wolf_eating_target.is_queued_for_deletion() or _wolf_eating_target.get("_gutted") == true \
@@ -877,8 +860,7 @@ func _process_body(delta: float) -> void:
 			var wander_radius := randf_range(2.0, 6.0)
 			_wander_offset = Vector3(cos(wander_angle) * wander_radius, 0.0, sin(wander_angle) * wander_radius)
 		target += _wander_offset
-	target.x = clamp(target.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-	target.z = clamp(target.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+	target = _clamp_movement_position(target)
 	# Active chase: the cached path is recomputed every ~1.2s, so waypoints
 	# always trail a moving target by several meters. Inside the closing
 	# distance steer straight at the live target — and never let the
@@ -3095,11 +3077,101 @@ func _animal_bite_clear(target: Vector3, victim: Node3D = null) -> bool:
 		query.exclude = [victim.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
+func begin_boat_ride(boat: Node3D) -> void:
+	riding_boat = boat
+	_current_path.clear()
+	_path_index = 0
+	_path_recalc_timer = 0.0
+	_network_motion.samples.clear()
+	_tamed_move_speed = 0.0
+	_water_depth = 0.0
+	_water_sink = 0.0
+	_track_started = false
+	if is_instance_valid(_visual_root):
+		_visual_root.position.y = 0.0
+	_animal_bite_target = null
+	_cancel_player_bite()
+	_wolf_foe = null
+	_ordered_prey = null
+	_threat_player = null
+	_chase_target = null
+	_whistle_aggro_until = 0
+	_wolf_eating_timer = 0.0
+	_wolf_eating_target = null
+	_claimed_meat = null
+	if not _is_dead:
+		_state = "boat"
+		_play_animation_by_name("sit")
+
+func end_boat_ride(shore: Vector3) -> void:
+	riding_boat = null
+	if not is_inside_tree():
+		return # Scene teardown can remove the animal before its boat.
+	global_position = shore
+	_current_path.clear()
+	_path_index = 0
+	_path_recalc_timer = 0.0
+	_network_motion.samples.clear()
+	_track_started = false
+	_tamed_move_speed = 0.0
+	_follow_owner_id = 0
+	_water_query_timer = .25
+	_stagger_timer = 0.0
+	_stay_pos = shore
+	if not _is_dead:
+		if not is_puppet:
+			# If the owner later dies, the wolf's new territory is here,
+			# rather than its pre-voyage patrol on the other side of the sea.
+			patrol_points = [shore, _safe_follow_spot(shore, 3.0)]
+			target_index = 0
+		_state = "follow" if _follow_mode == "follow" else "guard"
+		_puppet_desired_anim = "idle"
+		_play_animation_by_name("idle")
+
+func _update_predator_hunger(delta: float) -> void:
+	if animal_type == "bear":
+		# Wild bears forage in their territory rather than starving.
+		_wolf_hunger = max(15.0, _wolf_hunger - delta * 0.03)
+	else:
+		var drain := 0.15 if _wolf_hunger < 1.0 else 0.035
+		var hunger_floor := 0.0
+		if not tamed_to.is_empty():
+			var own_h := _resolve_owner()
+			if own_h == null or bool(own_h.get_meta("disconnected", false)):
+				hunger_floor = 20.0
+				drain = OFFLINE_HUNGER_DRAIN
+			if _wolf_hunger >= (20.0 if hunger_floor > 0.0 else 50.0) and _wolf_foe == null and _threat_player == null and health < max_health:
+				health = min(max_health, health + delta * 1.5)
+		_wolf_hunger = max(hunger_floor, _wolf_hunger - delta * drain)
+	if _wolf_hunger <= 0.0:
+		health = max(0.0, health - delta * 5.0)
+		if health <= 0.0 and not _is_dead:
+			_is_dead = true
+			_hit_flash_timer = 2.0
+			_rot_timer = 300.0
+			if _animation_player != null:
+				_animation_player.stop()
+			_release_owner_record()
+			_lie_corpse_flat()
+			var scene := get_tree().current_scene
+			if scene != null and scene.has_method("_note_wildlife_death"):
+				scene._note_wildlife_death(animal_type, global_position)
+
 func _tamed_ai(delta: float) -> Dictionary:
 	_house_direct_goal = false
 	var owner := _resolve_owner()
 	_update_follow_owner_speed(owner, delta)
 	var owner_anchor: Vector3 = owner.global_position if owner != null else global_position
+	var scene := get_tree().current_scene
+	if _follow_mode == "follow" and owner != null and scene != null and scene.has_method("occupied_boat"):
+		var peer_id := int(tamed_to) if tamed_to != "local" else (int(scene.net.get_my_id()) if scene.get("net") != null else 1)
+		var owner_boat = scene.occupied_boat(peer_id)
+		if is_instance_valid(owner_boat):
+			# A companion left ashore approaches the boarding spot, not the
+			# moving hull. Catch-up must never teleport a land animal to sea.
+			_state = "follow"
+			return {"handled": true, "target": owner_boat.return_position,
+				"speed": move_speed * 2.0 if global_position.distance_to(owner_boat.return_position) > 2.0 else 0.0}
 	var leash_anchor: Vector3 = _stay_pos if _follow_mode in ["stay", "patrol"] else owner_anchor
 	# Desenganche: no perseguir amenazas o presas lejos del dueno/puesto — vuelve a su lado.
 	if _threat_player != null and (not is_instance_valid(_threat_player) or _threat_player.global_position.distance_to(leash_anchor) > 55.0):
@@ -3315,6 +3387,9 @@ func _tamed_ai(delta: float) -> Dictionary:
 		_play_animation_by_name("idle")
 		return {"handled": true, "target": global_position, "speed": 0.0}
 	if od > 75.0:
+		if scene != null and scene.has_method("can_tamed_wolf_catch_up") and not scene.can_tamed_wolf_catch_up(global_position, owner.global_position):
+			_play_animation_by_name("idle")
+			return {"handled": true, "target": global_position, "speed": 0.0}
 		# Catch-up: a esa distancia nadie lo ve reaparecer; busca un punto
 		# permitido junto al dueno para no aparecer dentro de un muro o casa cerrada.
 		global_position = _safe_follow_spot(owner.global_position, 2.8)
@@ -4461,8 +4536,7 @@ func _begin_unstuck_burst() -> void:
 		var clearance := 0.0
 		for step in range(1, 7):
 			var probe := global_position + dir * float(step) * 1.2
-			probe.x = clamp(probe.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-			probe.z = clamp(probe.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+			probe = _clamp_movement_position(probe)
 			if not _is_position_allowed(probe):
 				break
 			clearance = float(step) * 1.2
@@ -4559,8 +4633,7 @@ func _move_towards_impl(target_pos: Vector3, speed: float, delta: float, turn_sp
 		speed *= lerp(0.72, 0.32, clamp(_water_depth, 0.0, 1.0))
 	var step := minf(speed * delta, global_position.distance_to(target_pos))
 	var next_pos: Vector3 = global_position + dir * step
-	next_pos.x = clamp(next_pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-	next_pos.z = clamp(next_pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+	next_pos = _clamp_movement_position(next_pos)
 	if not _is_position_allowed(next_pos):
 		if not _move_with_avoidance(dir, speed, delta, turn_speed):
 			return
@@ -4701,14 +4774,12 @@ func _move_with_avoidance(dir: Vector3, speed: float, delta: float, turn_speed: 
 		candidate = candidate.normalized()
 		var step_dist := speed * delta
 		var next_pos: Vector3 = global_position + candidate * step_dist
-		next_pos.x = clamp(next_pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-		next_pos.z = clamp(next_pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+		next_pos = _clamp_movement_position(next_pos)
 		if not _is_position_allowed(next_pos):
 			continue
 		# Anticipación a distancia fija: permite esquivar antes de chocar
 		var lookahead: Vector3 = global_position + candidate * 1.2
-		lookahead.x = clamp(lookahead.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-		lookahead.z = clamp(lookahead.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+		lookahead = _clamp_movement_position(lookahead)
 		if not _is_position_allowed(lookahead):
 			if fallback_dir.length() < 0.01:
 				fallback_dir = candidate
@@ -4729,6 +4800,14 @@ func _move_with_avoidance(dir: Vector3, speed: float, delta: float, turn_speed: 
 
 func _is_path_clear(_next_pos: Vector3, _candidate: Vector3) -> bool:
 	return true
+
+func _clamp_movement_position(pos: Vector3) -> Vector3:
+	if animal_type == "wolf" and (not tamed_to.is_empty() or global_position.x > GameConst.WORLD_LIMIT):
+		var scene := get_tree().current_scene
+		if scene != null and scene.has_method("clamp_tamed_wolf_position"):
+			return scene.clamp_tamed_wolf_position(pos)
+	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT),
+		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
 
 func _direct_route_allowed(goal: Vector3) -> bool:
 	var steps := maxi(1, int(ceil(global_position.distance_to(goal) / 0.5)))
@@ -4830,8 +4909,7 @@ func _find_safe_patrol_points(source_points: Array) -> Array:
 			var angle := TAU * float(i) / 24.0
 			var radius := 6.0 + float(i % 4) * 4.0
 			var candidate := center_pos + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-			candidate.x = clamp(candidate.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+			candidate = _clamp_movement_position(candidate)
 			if _is_position_allowed(candidate):
 				safe_points.append(candidate)
 				break
@@ -4940,6 +5018,8 @@ func _request_path(start: Vector3, goal: Vector3) -> Array:
 
 func _request_path_impl(start: Vector3, goal: Vector3) -> Array:
 	var scene := get_tree().current_scene
+	if animal_type == "wolf" and (not tamed_to.is_empty() or start.x > GameConst.WORLD_LIMIT) and scene != null and scene.has_method("find_path_tamed_wolf"):
+		return scene.find_path_tamed_wolf(start, goal)
 	if animal_type == "wolf" and not tamed_to.is_empty() and scene != null and scene.has_method("find_path_wildlife"):
 		# El nav de presas deja los rios transitables y tambien abre los vanos
 		# de puerta: el domesticado puede cruzar el agua siguiendo a su dueno.

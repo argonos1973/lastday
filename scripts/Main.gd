@@ -6129,6 +6129,8 @@ func _broadcast_animals() -> void:
 			data[aid]["pk"] = animal.pack_id
 			data[aid]["alpha"] = animal.is_pack_leader()
 			data[aid]["black"] = animal.black_coat
+			if is_instance_valid(animal.riding_boat):
+				data[aid]["aboard"] = true
 	net.animals = data
 	var all_recipients: Array[int] = net.snapshot_recipients()
 	_animal_debug_timer += 1
@@ -6244,7 +6246,7 @@ func _update_puppet_animals(unlimited: bool = false) -> void:
 					if new_hp < p.health - 0.5 and p.has_method("notify_puppet_damaged"):
 						p.notify_puppet_damaged()
 					p.health = new_hp
-				p.puppet_apply(Vector3(d.get("x", 0.0), d.get("y", 0.0), d.get("z", 0.0)), d.get("r", 0.0), str(d.get("a", "walk")), bool(d.get("d", false)), bool(d.get("g", false)), float(d.get("rt", -1.0)))
+				p.puppet_apply(Vector3(d.get("x", 0.0), d.get("y", 0.0), d.get("z", 0.0)), d.get("r", 0.0), str(d.get("a", "walk")), bool(d.get("d", false)), bool(d.get("g", false)), float(d.get("rt", -1.0)), bool(d.get("aboard", false)))
 	# Remove puppets that no longer exist on the server. Dead/gutted corpses get
 	# a grace window: the gutted broadcast's cleanup arrives ~5 s after the
 	# server stopped sending the entry. Past that window an absent corpse is a
@@ -18685,7 +18687,7 @@ func _is_in_no_grass_area(pos: Vector3, extra_margin := 0.0) -> bool:
 	return false
 
 func is_wolf_allowed_at(pos: Vector3) -> bool:
-	return not _is_near_wildlife_blocker(pos, 0.0) and not _is_inside_river_band(pos, 1.2)
+	return _is_coastal_wildlife_ground(pos) and not _is_near_wildlife_blocker(pos, 0.0) and not _is_inside_river_band(pos, 1.2)
 
 func is_wildlife_allowed_at(pos: Vector3) -> bool:
 	if _is_near_wildlife_blocker(pos, 0.0):
@@ -18697,7 +18699,16 @@ func is_wildlife_allowed_at(pos: Vector3) -> bool:
 
 # Movimiento del lobo domesticado: puede cruzar rios y entrar en casas con la
 # puerta abierta cuando el dueno esta dentro; lagos y muros siguen vedados.
+func _is_coastal_wildlife_ground(pos: Vector3) -> bool:
+	if Coast.BOUNDS.has_point(Vector2(pos.x, pos.z)):
+		var ground := east_ground_hit(pos)
+		if ground.is_empty() or ground.position.y < Coast.WATER_Y + .005 or ground.normal.y < .65:
+			return false
+	return true
+
 func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
+	if not _is_coastal_wildlife_ground(pos):
+		return false
 	if _is_near_lake(pos, 1.2):
 		return false
 	var p := Vector2(pos.x, pos.z)
@@ -23198,6 +23209,27 @@ func _new_nav_pathfinding():
 		return ClassDB.instantiate("LastDayNav")
 	print("[NAV] LastDayNav extension not loaded — using GDScript NavPathfinding fallback")
 	return NavPathfindingScript.new()
+
+var _tamed_coast_navigation: RefCounted
+
+func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
+	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, Coast.BOUNDS.end.x - 2.0),
+		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
+
+func can_tamed_wolf_catch_up(start: Vector3, goal: Vector3) -> bool:
+	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+	return CoastNav.island_at(start) == CoastNav.island_at(goal) and is_tamed_wolf_allowed_at(goal)
+
+func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
+	if maxf(start.x, goal.x) > GameConst.WORLD_LIMIT:
+		const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+		var island := CoastNav.island_at(start)
+		if island != CoastNav.island_at(goal):
+			return []
+		if _tamed_coast_navigation == null:
+			_tamed_coast_navigation = CoastNav.new()
+		return _tamed_coast_navigation.island_nav(self, island).find_path(start, goal)
+	return find_path_wildlife(start, goal)
 
 func find_path_wolf(start: Vector3, goal: Vector3) -> Array:
 	if wolf_nav == null:

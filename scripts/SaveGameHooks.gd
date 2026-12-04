@@ -379,12 +379,19 @@ static func collect_world_data(main: Node) -> Dictionary:
 			continue
 		var stay_v = node.get("_stay_pos")
 		var stay: Vector3 = stay_v if stay_v is Vector3 else node.global_position
+		# Human boat seats are released across dedicated-server restarts.
+		# Keep their wolves on the last safe shore too. A local save restores
+		# the occupied boat and reattaches its named companion after loading.
+		var saved_pos: Vector3 = node.global_position
+		if is_instance_valid(node.riding_boat):
+			saved_pos = node.riding_boat.companion_shore_position(node.riding_boat.return_position)
+			stay = saved_pos
 		tamed_wildlife.append({
 			"name": node.name,
 			"owner": str(node.get("tamed_to")),
 			"black": node.black_coat,
 			"owner_client_id": node._owner_client_id,
-			"pos": [node.global_position.x, node.global_position.y, node.global_position.z],
+			"pos": [saved_pos.x, saved_pos.y, saved_pos.z],
 			"mode": str(node.get("_follow_mode")),
 			"stay_pos": [stay.x, stay.y, stay.z],
 			"health": float(node.get("health")),

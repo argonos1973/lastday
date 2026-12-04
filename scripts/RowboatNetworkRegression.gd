@@ -17,6 +17,7 @@ func run() -> void:
 	var server := OS.get_cmdline_user_args().has("--net-server")
 	var observer := OS.get_cmdline_user_args().has("--observer")
 	var dual := OS.get_cmdline_user_args().has("--two-boats")
+	var with_wolf := OS.get_cmdline_user_args().has("--wolf")
 	var world := Fixtures.TestWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -39,6 +40,31 @@ func run() -> void:
 			return
 		api.peer_connected.connect(func(id: int): net.players[id] = {"pos": Vector3(260, 0.2, -268), "anim": "idle"})
 		api.peer_disconnected.connect(func(id: int): net.players[id]["offline"] = true)
+		if with_wolf:
+			api.peer_connected.connect(func(id: int):
+				var proxy := Node3D.new()
+				world.add_child(proxy)
+				proxy.position = Vector3(260,.2,-268)
+				proxy.set_meta("peer_id",id)
+				proxy.set_meta("client_id","boat-test-"+str(id))
+				proxy.set_meta("has_real_pos",true)
+				proxy.add_to_group("net_player_proxy")
+				world.server_proxies[id] = proxy
+				if not world.has_node("BoatWolf"):
+					var wolf := WildlifeController.new()
+					wolf.name = "BoatWolf"
+					world.add_child(wolf)
+					wolf.setup("wolf",[Vector3(262,.2,-266),Vector3(266,.2,-264)])
+					wolf.tamed_to = str(id)
+					wolf._owner_node = proxy
+					wolf._owner_client_id = str(proxy.get_meta("client_id"))
+					wolf._wolf_hunger = 100.0
+					wolf._orders_cease = true
+			)
+			api.peer_disconnected.connect(func(id: int):
+				if world.server_proxies.has(id):
+					world.server_proxies[id].set_meta("disconnected",true)
+			)
 	else:
 		if net.peer.create_client("127.0.0.1", TEST_PORT) != OK:
 			quit(1)
@@ -70,22 +96,39 @@ func run() -> void:
 	else:
 		east.free()
 	var initial := boat.position
+	if with_wolf:
+		var sync := Timer.new()
+		sync.wait_time = .1
+		sync.timeout.connect(func():
+			if server: world._broadcast_animals()
+			else: world._update_puppet_animals(true)
+		)
+		world.add_child(sync)
+		sync.start()
 	if server:
 		print("ROWBOAT_NETWORK_SERVER_READY")
 		var saw_occupant := false
 		var moved := false
 		var independent := false
+		var carried_wolf := false
 		for i in range(400):
 			await create_timer(0.1).timeout
 			saw_occupant = saw_occupant or boat.occupant != 0
 			moved = moved or boat.position.distance_to(initial) > 2.0
 			if dual and east.occupant and boat.occupant and east.occupant != boat.occupant:
 				independent = independent or east.position.z < initial.z-.6
+			if with_wolf:
+				carried_wolf = carried_wolf or (boat.companion_id == "BoatWolf" and boat.occupant != 0)
 		check(saw_occupant, "ENet host accepted a real remote passenger")
 		check(moved, "ENet host simulated remote rowing input")
 		check(boat.occupant == 0, "Disconnect releases authoritative seat")
 		if dual:
 			check(independent and east.occupant==0,"Dos ocupantes reman simultaneamente y liberan ambas plazas")
+		if with_wolf:
+			var wolf = world.get_node_or_null("BoatWolf")
+			check(carried_wolf and is_instance_valid(wolf) and wolf.riding_boat == null
+				and world.get_river_depth_at(wolf.position) <= .02,
+				"ENet mantiene el vinculo y deja al lobo en seco tras salir/desconectar")
 	else:
 		net.water_world_time = -10000.0 # Must be replaced by the server's fish clock.
 		boat.set_physics_process(false)
@@ -118,6 +161,17 @@ func run() -> void:
 			net.request_rowboat.rpc_id(1, "exit")
 			await create_timer(0.5).timeout
 			check(owner != 0 and owner != id and boat.occupant == owner, "Second ENet client cannot steal or release occupied boat")
+			if with_wolf:
+				await verify_wolf_on_deck(world,boat,"observador")
+				for i in 160:
+					if boat.occupant == 0:
+						break
+					await create_timer(.1).timeout
+				await create_timer(.4).timeout
+				var wolf = world.puppet_animals.get("BoatWolf")
+				check(is_instance_valid(wolf) and wolf.riding_boat == null
+					and world.get_river_depth_at(wolf.position) <= .02,
+					"El segundo jugador ve desembarcar al lobo")
 			if dual:
 				net.request_rowboat.rpc_id(1,"east:enter")
 				await create_timer(.3).timeout
@@ -139,10 +193,33 @@ func run() -> void:
 				await create_timer(0.1).timeout
 			check(boat.position.distance_to(initial) > 2.0, "ENet client receives moving boat snapshots")
 			check(net.water_world_time >= 0.0, "ENet client receives authoritative fish animation clock")
+			if with_wolf:
+				await verify_wolf_on_deck(world,boat,"dueno")
 			net.rowboat_input.rpc_id(1, Vector2.ZERO)
 			net.request_rowboat.rpc_id(1, "exit")
 			await create_timer(0.3).timeout
 			check(boat.occupant == id, "ENet host rejects deep-water exit")
+			if with_wolf:
+				for i in 70:
+					if boat._can_exit:
+						break
+					net.rowboat_input.rpc_id(1,Vector2.DOWN)
+					await create_timer(.1).timeout
+				net.rowboat_input.rpc_id(1,Vector2.ZERO)
+				net.request_rowboat.rpc_id(1,"exit")
+				await create_timer(.5).timeout
+				var wolf = world.puppet_animals.get("BoatWolf")
+				check(boat.occupant == 0 and is_instance_valid(wolf) and wolf.riding_boat == null
+					and wolf.position.distance_to(actor.position) < 6.0,
+					"El dueno y el lobo desembarcan juntos mediante RPC")
+				# A second crossing ends with a real transport disconnect.
+				net.request_rowboat.rpc_id(1,"enter")
+				await create_timer(.5).timeout
+				for i in 25:
+					net.rowboat_input.rpc_id(1,Vector2.UP)
+					await create_timer(.1).timeout
+				check(boat.occupant == id and is_instance_valid(wolf) and wolf.riding_boat == boat,
+					"Reembarque real antes de desconectar en el agua")
 			if dual:
 				# Keep the lake seat through the observer's independent
 				# rowing window so the server samples both boats occupied.
@@ -153,3 +230,19 @@ func run() -> void:
 	await process_frame
 	print("ROWBOAT_NETWORK_ERRORS=", errors)
 	quit(1 if errors else 0)
+
+func verify_wolf_on_deck(world, boat, label_: String) -> void:
+	for i in 20:
+		if is_instance_valid(boat.companion):
+			break
+		await create_timer(.1).timeout
+	var stable := is_instance_valid(boat.companion)
+	for frame in 30:
+		await process_frame
+		if is_instance_valid(boat.companion):
+			stable = stable and boat.companion.riding_boat == boat \
+				and boat.companion.current_anim_keyword == "sit" \
+				and boat.companion.position.distance_to(boat.visual.to_global(boat.COMPANION_SEAT)) < .002
+		else:
+			stable = false
+	check(stable, "Lobo sentado y estable sobre el casco interpolado: " + label_)

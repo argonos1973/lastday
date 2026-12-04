@@ -7,6 +7,8 @@ const HULL_MARGIN := 3.0
 const BOARD_REACH := 4.6
 const WATER_Y := 0.24
 const STAND_Y := 0.5
+const COMPANION_SEAT := Vector3(0, 0.5, 1.55)
+const COMPANION_REACH := 9.0
 # El sync_player_state llega a ~20 Hz; 8 s sin actividad = transporte muerto.
 const PEER_TIMEOUT_MS := 8000
 const OAR_SPLASH_PATH := "res://objetocaeagua.mp3"
@@ -29,6 +31,9 @@ var world: Node
 var visual: Node3D
 var animation_player: AnimationPlayer
 var passenger: Node3D
+var companion_id := ""
+var companion: Node3D
+var companion_exit := Vector3.ZERO
 var _axis := Vector2.ZERO
 var _stand_offset := Vector3.ZERO
 var _input_age := 0.0
@@ -238,6 +243,7 @@ func request_action(sender: int, action: String) -> void:
 		occupant_standing = false
 		_input_age = 0.0
 		_sync_passenger()
+		_board_companion(sender)
 	elif action == "exit" and occupant == sender:
 		var shore := find_exit_position()
 		if shore.is_empty():
@@ -391,6 +397,7 @@ func _process(delta: float) -> void:
 		animation_player.seek(rowing_time, true)
 	if is_instance_valid(passenger):
 		passenger.update_rowing_pose(rowing_time)
+	_sync_companion()
 	_update_water_fx(delta)
 
 func _sync_passenger() -> void:
@@ -428,6 +435,9 @@ func _occupant_dead() -> bool:
 func _release_passenger() -> void:
 	var was_dead := _occupant_dead()
 	var old_id := occupant
+	if _authority() and not companion_id.is_empty():
+		companion_exit = companion_shore_position(exit_position)
+	_release_companion()
 	occupant = 0
 	_axis = Vector2.ZERO
 	_stand_offset = Vector3.ZERO
@@ -445,6 +455,90 @@ func _release_passenger() -> void:
 		if proxy != null:
 			proxy.global_position = exit_position
 			proxy.set_meta("saved_pos", exit_position)
+
+func _companion_belongs_to(wolf: Node, peer_id: int) -> bool:
+	return str(wolf.get("tamed_to")) == str(peer_id) or (
+		str(wolf.get("tamed_to")) == "local" and peer_id == local_peer() and not _dedicated())
+
+func _board_companion(peer_id: int) -> void:
+	# One bonded wolf per player. Never collect a wild animal, another
+	# player's companion, or a wolf deliberately left guarding a position.
+	for wolf in get_tree().get_nodes_in_group("wildlife"):
+		if not wolf is WildlifeController or wolf.is_puppet or wolf._is_dead:
+			continue
+		if wolf.animal_type != "wolf" or wolf._follow_mode != "follow" or not _companion_belongs_to(wolf, peer_id):
+			continue
+		if is_instance_valid(wolf.riding_boat) or wolf.global_position.distance_to(return_position) > COMPANION_REACH:
+			continue
+		# The player's boarding point can lie just inside the wolf's wider
+		# shoreline margin. Reach its dry approach, then step into the hull.
+		var approach: Vector3 = wolf.global_position.move_toward(return_position,
+			maxf(0.0, wolf.global_position.distance_to(return_position) - 1.0))
+		if not wolf._direct_route_allowed(approach):
+			continue
+		companion_id = str(wolf.name)
+		companion = wolf
+		companion.begin_boat_ride(self)
+		_sync_companion()
+		break
+
+func _sync_companion() -> void:
+	if occupant == 0 or companion_id.is_empty():
+		return
+	if not is_instance_valid(companion):
+		# Animal and boat snapshots can arrive in either order, including
+		# when joining a crossing already in progress.
+		var puppets = world.get("puppet_animals")
+		if not _authority() and puppets is Dictionary:
+			companion = puppets.get(companion_id)
+		else:
+			for wolf in get_tree().get_nodes_in_group("wildlife"):
+				if wolf is WildlifeController and not wolf.is_puppet and str(wolf.name) == companion_id:
+					companion = wolf
+					break
+		if not is_instance_valid(companion):
+			return
+		if _authority() and not _companion_belongs_to(companion, occupant):
+			companion_id = ""
+			companion = null
+			return
+	if companion.riding_boat != self:
+		companion.begin_boat_ride(self)
+	# Use the same rendered transform as the hull, without independently
+	# interpolating the wolf through the water on observers.
+	var hull: Node3D = visual if is_instance_valid(visual) else self
+	companion.global_position = hull.to_global(COMPANION_SEAT)
+	companion.rotation.y = rotation.y
+
+func companion_shore_position(preferred: Vector3) -> Vector3:
+	var anchor := preferred
+	if not _companion_dry(anchor):
+		var shore := find_exit_position()
+		# A disconnect/fall overboard must not strand a land animal at sea.
+		anchor = shore.position if not shore.is_empty() else return_position
+	for i in 12:
+		var probe := anchor + Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 12.0) * 1.25
+		var query := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * 2, probe - Vector3.UP * 3, 1)
+		query.exclude = [get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty() or hit.normal.y < .8 or absf(hit.position.y - anchor.y) > .65:
+			continue
+		probe = hit.position
+		if not _companion_dry(probe):
+			continue
+		if _exit_clear(probe) and (not world.has_method("is_tamed_wolf_allowed_at") or world.is_tamed_wolf_allowed_at(probe, companion)):
+			return probe
+	return anchor # The player's already-validated landing remains the fallback.
+
+func _companion_dry(pos: Vector3) -> bool:
+	return (not world.has_method("get_river_depth_at") or world.get_river_depth_at(pos) <= .02) and (
+		not world.has_method("get_sea_depth_at") or world.get_sea_depth_at(pos) <= .02)
+
+func _release_companion() -> void:
+	if is_instance_valid(companion):
+		companion.end_boat_ride(companion_exit)
+	companion = null
+	companion_id = ""
 
 func _sync_authoritative_position() -> void:
 	if occupant == 0:
@@ -821,6 +915,8 @@ func _play_stroke_audio() -> void:
 func _snapshot() -> Dictionary:
 	_sequence += 1
 	var state := {"seq": _sequence, "pos": global_position, "yaw": rotation.y, "occupant": occupant, "reserved_by": reserved_by, "standing": occupant_standing, "offset": _stand_offset, "time": rowing_time, "rowing": rowing, "exit": exit_position, "can_exit": _can_exit}
+	state["wolf"] = companion_id
+	state["wolf_exit"] = companion_exit
 	if boat_id != "lake":
 		state["boat_id"] = boat_id
 	return state
@@ -846,10 +942,15 @@ func apply_network_state(state: Dictionary) -> void:
 	_last_sequence = int(state.seq)
 	reserved_by=int(state.get("reserved_by",0))
 	exit_position = state.exit
+	companion_exit = state.get("wolf_exit", exit_position)
 	var next_occupant: int = state.occupant
 	if occupant != next_occupant:
 		_release_passenger()
 		occupant = next_occupant
+	var next_companion := str(state.get("wolf", ""))
+	if companion_id != next_companion:
+		_release_companion()
+		companion_id = next_companion
 	_network_position = state.pos
 	_network_yaw = state.yaw
 	occupant_standing = bool(state.get("standing", false))
@@ -861,6 +962,8 @@ func apply_network_state(state: Dictionary) -> void:
 
 func save_state() -> Dictionary:
 	var saved := {"x": global_position.x, "z": global_position.z, "yaw": rotation.y, "return": [return_position.x, return_position.y, return_position.z]}
+	if not companion_id.is_empty():
+		saved["wolf"] = companion_id
 	var manager = world.get("survivor_bot_mgr")
 	if not pending_bot_restore.is_empty():
 		saved["bot_journey"]=pending_bot_restore
@@ -883,8 +986,12 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	pending_bot_restore=str(state.get("bot_journey",""))
 	if actor != null and not actor.is_dead:
 		occupant = local_peer()
+		companion_id = str(state.get("wolf", ""))
 		_sync_passenger()
 
 func _exit_tree() -> void:
+	if is_instance_valid(companion):
+		companion_exit = return_position
+		_release_companion()
 	if is_instance_valid(passenger) and passenger.is_inside_tree():
 		passenger.end_rowing(return_position)
