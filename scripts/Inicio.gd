@@ -30,6 +30,13 @@ var _scan_subnet := "192.168.0"
 # peticion de nombre): el menu revalida equipo/supervivencia/muerte
 # reconectando cada pocos segundos mientras esta en reposo.
 const SERVER_STATUS_INTERVAL := 30.0
+# Una consulta pasiva que falla no debe esperar al intervalo completo: la red
+# del contenedor tarda unos segundos en abrir la primera WSS, asi que reintenta
+# rapido unas veces y luego vuelve a la cadencia normal.
+const SERVER_STATUS_RETRY_DELAY := 4.0
+const SERVER_STATUS_RETRY_MAX := 3
+var _status_retry_pending := false
+var _status_retries_left := SERVER_STATUS_RETRY_MAX
 var _status_timer := 0.0
 # El menu no mantiene sesion: cada consulta es una conexion transitoria que se
 # cierra al recibir el estado — entre consultas no ocupa slot ni deja al
@@ -667,6 +674,14 @@ func _tick_server_status(delta: float) -> void:
 		_status_timer = 0.0
 		_connect_menu_server()
 
+# Reintento rapido de la consulta pasiva tras un fallo: solo si el menu sigue
+# en reposo — una entrada del jugador o una consulta en curso lo cancelan.
+func _retry_status_probe() -> void:
+	_status_retry_pending = false
+	if not _online_menu or _started or _play_requested or _joining or _name_request_pending:
+		return
+	_connect_menu_server()
+
 func _start_active_scan() -> void:
 	_scanning = true
 	_scan_index = 1
@@ -988,6 +1003,7 @@ func _load_saved_ip() -> String:
 	return ""
 
 func _on_net_connected() -> void:
+	_status_retries_left = SERVER_STATUS_RETRY_MAX
 	if _status_label != null:
 		_status_label.text = GameLang.t("Conectado, cargando...", "Connected, loading...")
 	# En join el mundo solo arranca tras _sync_player_list (registro aceptado):
@@ -1199,6 +1215,10 @@ func _on_net_failed() -> void:
 	_net = null
 	if passive:
 		_status_label.text = GameLang.t("Pulsa Jugar para comprobar la conexión.", "Press Play to check the connection.")
+		if _status_retries_left > 0 and not _status_retry_pending:
+			_status_retries_left -= 1
+			_status_retry_pending = true
+			get_tree().create_timer(SERVER_STATUS_RETRY_DELAY).timeout.connect(_retry_status_probe)
 		return
 	if retry:
 		_play_retry_used = true
