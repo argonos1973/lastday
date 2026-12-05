@@ -16,6 +16,8 @@ const I18N = {
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
+    playerLink: "Your survivor link (opens your character from any browser — keep it private):",
+    copyLink: "Copy link", linkCopied: "Copied!",
     starting: "starting session…",
     retryVideo: "Reconnect video",
     videoUnavailable: "Video is not ready. Reconnect video to retry in this same session.",
@@ -63,6 +65,8 @@ const I18N = {
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
+    playerLink: "Tu enlace de superviviente (abre tu personaje desde cualquier navegador — guárdalo en privado):",
+    copyLink: "Copiar enlace", linkCopied: "¡Copiado!",
     starting: "iniciando sesión…",
     retryVideo: "Reconectar vídeo",
     videoUnavailable: "El vídeo no está listo. Pulsa Reconectar vídeo para reintentar en esta misma sesión.",
@@ -124,7 +128,7 @@ const modal = $("player-modal"), frame = $("stream"), profileSelect = $("stream-
 const langBar = document.querySelector(".lang-bar");
 const tablet = installTabletControls(frame, toggleFullscreen);
 const heights = { minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
-let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer;
+let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, playerLink = null;
 let scopedSessions = null;
 const tabKey = "ldcloud-session";
 const profileKey = "ldcloud-quality";
@@ -189,6 +193,10 @@ async function refresh() {
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
     if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
+    if (s.player_link) {
+      playerLink = location.origin + s.player_link;
+      $("player-link-wrap").hidden = false;
+    }
   } catch (e) {
     $("server-state").textContent = "ERROR";
     $("message").textContent = e.message;
@@ -431,6 +439,17 @@ $("resume").addEventListener("click", async () => {
   finally { $("resume").disabled = false; }
 });
 
+$("copy-link").addEventListener("click", async () => {
+  if (!playerLink) return;
+  try { await navigator.clipboard.writeText(playerLink); }
+  catch {
+    const ta = document.createElement("textarea");
+    ta.value = playerLink; document.body.append(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+  }
+  $("link-copied").hidden = false;
+  setTimeout(() => { $("link-copied").hidden = true; }, 2500);
+});
 $("fullscreen").hidden = !document.fullscreenEnabled;
 async function toggleFullscreen() {
   if (!document.fullscreenEnabled) return;

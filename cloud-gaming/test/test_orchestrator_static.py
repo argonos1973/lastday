@@ -20,4 +20,5 @@ assert "min_bitrate" in orch.read_text() and "{profile['bitrate']}-{profile['bit
 assert "dev-tls.crt" in (root / "bin" / "ensure_dev_tls.sh").read_text()
 assert 'PLAYER_COOKIE = "ldc_player"' in orch.read_text(), "player identity cookie binds the character across sessions"
 assert "players.json" in orch.read_text() and "client_id.txt" in orch.read_text(), "orchestrator must inject client_id.txt per player"
+assert '"/p/{token}"' in orch.read_text() and "player_link" in orch.read_text(), "signed player link must carry identity across browsers"
 print("orchestrator static checks: ok")

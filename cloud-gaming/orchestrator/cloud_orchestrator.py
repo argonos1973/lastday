@@ -95,12 +95,14 @@ def save_players(players):
 def make_player_cookie(pid):
     return f"{pid}.{sign('player:' + pid)}"
 
-def cookie_player(request):
-    raw = request.cookies.get(PLAYER_COOKIE, "")
+def player_token_pid(raw):
     pid, _, mac = raw.partition(".")
     if not pid or not mac or len(pid) > 64 or not hmac.compare_digest(mac, sign("player:" + pid)):
         return None
     return pid
+
+def cookie_player(request):
+    return player_token_pid(request.cookies.get(PLAYER_COOKIE, ""))
 
 def set_player_cookie(response, pid):
     response.set_cookie(PLAYER_COOKIE, make_player_cookie(pid), max_age=PLAYER_COOKIE_MAX_AGE, httponly=True, samesite="Lax")
@@ -293,15 +295,20 @@ def occupied_slots():
 
 async def api_status(request):
     active = occupied_slots()
+    # The signed link is the portable form of the identity: it survives cookie
+    # loss and crosses browsers/profiles, which the cookie alone cannot.
+    pid = cookie_player(request)
+    fresh = pid is None
+    if fresh: pid = secrets.token_hex(12)
     resp = json_response({
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
         "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
         "transport": "selkies-websocket-tcp", "time": now(),
+        "player_link": f"/p/{make_player_cookie(pid)}",
     })
-    if cookie_player(request) is None:
-        set_player_cookie(resp, secrets.token_hex(12))
+    if fresh: set_player_cookie(resp, pid)
     return resp
 
 async def api_create(request):
@@ -311,7 +318,9 @@ async def api_create(request):
     except Exception: data = {}
     profile = data.get("profile", "bajo")
     if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
-    pid = cookie_player(request) or secrets.token_hex(12)
+    pid = cookie_player(request)
+    print(f"[lastday-cloud] session create: player {pid[:8] if pid else 'new'} {'reused' if pid else 'minted'}", flush=True)
+    pid = pid or secrets.token_hex(12)
     existing = live_player_session(pid)
     if existing is not None:
         # Same browser asking again (new tab, lost tab state): hand back the
@@ -345,6 +354,20 @@ async def api_create(request):
     response.set_cookie(f"{COOKIE}_{sid}", make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
     set_player_cookie(response, pid)
     return response
+
+async def api_claim_player(request):
+    # /p/<token> binds this browser to the player the link carries: the cookie
+    # is scoped to one browser/origin, the signed link is what crosses to any
+    # other browser, profile or device. Whoever holds the link is that player,
+    # so it must be kept private like a password.
+    pid = player_token_pid(request.match_info["token"])
+    if pid is None:
+        print("[lastday-cloud] player link claim rejected", flush=True)
+        raise web.HTTPFound("/")
+    print(f"[lastday-cloud] player link claim: {pid[:8]}", flush=True)
+    resp = web.HTTPFound("/")
+    set_player_cookie(resp, pid)
+    return resp
 
 async def play(request):
     sid, token = request.match_info["sid"], request.match_info["token"]
@@ -567,6 +590,7 @@ def make_app():
     app.router.add_get("/api/session/{sid}", api_my_session)
     app.router.add_delete("/api/session/{sid}", api_delete_my_session)
     app.router.add_get("/api/my-session", api_my_session)
+    app.router.add_get("/p/{token}", api_claim_player)
     app.router.add_get("/api/admin/status", admin_status)
     app.router.add_delete("/api/admin/session/{sid}", admin_delete_session)
     app.router.add_get("/play/{sid}/{token}", play)
