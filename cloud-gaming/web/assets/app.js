@@ -42,6 +42,7 @@ const I18N = {
     sessionReady: "Session ready",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "session not authenticated or ended",
+    claimed: "Identity linked to this browser. Press PLAY — your server character appears in the online menu.",
     sessionEnded: "This session has ended or is no longer available. You can start a new game.",
     sessionCheckFailed: "Unable to check the session. Retrying…",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
@@ -91,6 +92,7 @@ const I18N = {
     sessionReady: "Sesión lista",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
+    claimed: "Identidad vinculada a este navegador. Pulsa JUGAR — tu personaje del servidor aparecerá en el menú online.",
     sessionEnded: "La sesión ha finalizado o ya no está disponible. Puedes iniciar otra partida.",
     sessionCheckFailed: "No se ha podido comprobar la sesión. Reintentando…",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
@@ -481,6 +483,10 @@ $("end").addEventListener("click", async () => {
   location.assign("/");
 });
 
+if (new URLSearchParams(location.search).has("claimed")) {
+  history.replaceState(null, "", "/");
+  $("message").textContent = t("claimed");
+}
 applyLang();
 refresh();
 setInterval(() => { if (!modal.open) refresh(); }, 5000);

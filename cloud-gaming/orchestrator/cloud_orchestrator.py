@@ -365,7 +365,7 @@ async def api_claim_player(request):
         print("[lastday-cloud] player link claim rejected", flush=True)
         raise web.HTTPFound("/")
     print(f"[lastday-cloud] player link claim: {pid[:8]}", flush=True)
-    resp = web.HTTPFound("/")
+    resp = web.HTTPFound("/?claimed=1")
     set_player_cookie(resp, pid)
     return resp
 
