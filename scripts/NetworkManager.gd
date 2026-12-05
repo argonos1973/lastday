@@ -430,10 +430,10 @@ func _process(_delta: float) -> void:
 	if not is_host and multiplayer.has_multiplayer_peer():
 		if peer is WebSocketMultiplayerPeer and not _ws_hb_armed:
 			var wcl := peer as WebSocketMultiplayerPeer
-			# La lista de peers vive en la API de alto nivel: el peer WS solo
-			# expone get_peer(id), no get_peers().
-			for pid in multiplayer.get_peers():
-				var c = wcl.get_peer(pid)
+			# Other players are relayed through peer 1; they have no direct
+			# WebSocket on a client, even when the high-level API lists them.
+			if wcl.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+				var c = wcl.get_peer(1)
 				if c != null and c.get_ready_state() == WebSocketPeer.STATE_OPEN:
 					c.heartbeat_interval = 60.0
 					_ws_hb_armed = true
@@ -561,6 +561,7 @@ func close_connection() -> void:
 	_has_buffered_restore = false
 	_buffered_world_state.clear()
 	_has_buffered_world_state = false
+	_buffered_regrowth_events.clear()
 	_buffered_appearance.clear()
 	_has_buffered_appearance = false
 	animals.clear()
@@ -997,6 +998,7 @@ var _buffered_restore: Array = []
 var _has_buffered_restore := false
 var _buffered_world_state: Array = []
 var _has_buffered_world_state := false
+var _buffered_regrowth_events: Array = []
 var _buffered_appearance: Array = []
 var _has_buffered_appearance := false
 
@@ -1489,12 +1491,31 @@ func world_action_completed(action_id: String, spawns: Array, extra_visual: Stri
 	if scene != null and scene.has_method("_net_world_action_completed"):
 		scene._net_world_action_completed(action_id, spawns, extra_visual, extra_pos)
 
-# Servidor -> clientes: una accion agotada vuelve a estar disponible (rebrote de setas).
+# Resource deadlines and completion share the reliable channel with world state.
+# Preserve their order while the client builds its forest and applies its snapshot.
+@rpc("authority", "call_remote", "reliable")
+func resource_regrowth_started(action_id: String, pos: Vector3, started: float, until: float, server_now: float) -> void:
+	_dispatch_regrowth_event("_net_resource_regrowth_started", [action_id, pos, started, until, server_now])
+
 @rpc("authority", "call_remote", "reliable")
 func world_action_respawned(action_id: String, pos: Vector3) -> void:
+	_dispatch_regrowth_event("_net_world_action_respawned", [action_id, pos])
+
+func _dispatch_regrowth_event(method: String, args: Array) -> void:
 	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("_net_world_action_respawned"):
-		scene._net_world_action_respawned(action_id, pos)
+	if scene != null and scene.has_method(method) and scene.get("_world_resources_ready") == true:
+		scene.callv(method, args)
+	else:
+		_buffered_regrowth_events.append({"method": method, "args": args, "received_msec": Time.get_ticks_msec()})
+
+func flush_regrowth_events(scene: Node) -> void:
+	var events := _buffered_regrowth_events
+	_buffered_regrowth_events = []
+	for event: Dictionary in events:
+		var args: Array = event.args
+		if event.method == "_net_resource_regrowth_started":
+			args[4] = float(args[4]) + maxf(0.0, (Time.get_ticks_msec() - int(event.received_msec)) * .001)
+		scene.callv(event.method, args)
 
 # Client tells server it built a campfire (server relays to all other clients)
 @rpc("any_peer", "reliable")
@@ -1608,14 +1629,16 @@ func campfire_lit(action_id: String, fire_name: String, pos: Vector3) -> void:
 
 # Server sends world state to a newly connected client
 @rpc("authority", "reliable")
-func sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Array, lit_campfires: Array, open_doors: Array, shelters: Array, planted_crops: Array = []) -> void:
+func sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Array, lit_campfires: Array, open_doors: Array, shelters: Array, planted_crops: Array = [], regrowth: Dictionary = {}) -> void:
 	_last_inbound_ms = Time.get_ticks_msec()
 	_world_state_seen = true
+	if not regrowth.is_empty():
+		regrowth["received_msec"] = Time.get_ticks_msec()
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_sync_world_state") and scene.get("player") != null:
-		scene._net_sync_world_state(depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops)
+		scene._net_sync_world_state(depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops, regrowth)
 	elif not is_host:
-		_buffered_world_state = [depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops]
+		_buffered_world_state = [depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops, regrowth]
 		_has_buffered_world_state = true
 
 # Client tells server a door was toggled (server relays to all other clients)

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MainScript = preload("res://scripts/Main.gd")
+const Growth = preload("res://scripts/TreeRegrowth.gd")
 
 class TestWorld extends MainScript:
 	func _ready() -> void:
@@ -197,14 +198,16 @@ func run() -> void:
 		check(shore_material.get_shader_parameter("shore_normal") is Texture2D and shore_material.get_shader_parameter("shore_roughness") is Texture2D, "Granite imports normal and roughness maps")
 		check(shore_material.get_shader_parameter("leaf_albedo") == MaterialFactory.make_forest_ground_material().get_shader_parameter("leaf_albedo"), "Rock feet use the same leaf texture as the terrain")
 	check(MaterialFactory.make_forest_rock_material().get_shader_parameter("shore_blend") != true, "Lake material does not alter other forest rocks")
+	var camera: Camera3D
 	if OS.get_cmdline_user_args().has("--preview"):
-		await preview(world)
+		camera = await preview(world)
+	await regrowth(world, batches[0][0], camera)
 	print("FOREST_ERRORS=", errors)
 	world.queue_free()
 	await process_frame
 	quit(1 if errors > 0 else 0)
 
-func preview(world: Node3D) -> void:
+func preview(world: Node3D) -> Camera3D:
 	root.size = Vector2i(1280, 800)
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
@@ -233,6 +236,73 @@ func preview(world: Node3D) -> void:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var path := "/tmp/lastday_forest_before.png" if OS.get_cmdline_user_args().has("--before") else "/tmp/lastday_forest_preview.png"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			path = arg.trim_prefix("--preview-output=")+"/forest-preview.png"
 	check(root.get_texture().get_image().save_png(path) == OK, "Forest preview saved: " + path)
 	print("FOREST_DRAW_CALLS=", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 	print("FOREST_PRIMITIVES=", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	return camera
+
+func regrowth(world: Node3D, original: Transform3D, camera: Camera3D) -> void:
+	var pos := original.origin
+	var id := "fell_tree_987654321001"
+	var entry := {"id":987654321001, "pos":pos, "visual_name":"GrowthTestTree",
+		"variant_idx":0, "mm_transform":original, "multimesh":true, "active":false}
+	world._register_tree_in_grid(entry)
+	var viewer := Node3D.new()
+	world.add_child(viewer)
+	viewer.position = pos
+	world.player = viewer
+	world._create_forest_collision([pos])
+	world._update_forest_collision(true)
+	world._activate_tree(entry)
+	check(world.world_actions_by_id.has(id), "Original tree can be chopped")
+	check(world._net_world_action_completed(id, [], "tree_remains", pos), "Real felling starts tree regeneration")
+	await process_frame
+	var cycle: Dictionary = world._tree_regrow[id]
+	var slots: Array = world._tree_mm_slots[world._tree_mm_slot_key(pos)]
+	var previous_size := 0.0
+	var output := "res://build/tmp"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			output = arg.trim_prefix("--preview-output=")
+	if camera != null:
+		var bounds: AABB = original*(slots[0][0] as MultiMesh).mesh.get_aabb()
+		var height := maxf(8.0, bounds.size.y)
+		camera.position = pos+Vector3(-height*1.1, height*.5, -height*1.3)
+		camera.look_at(pos+Vector3.UP*height*.4)
+		camera.fov = 55.0
+	for hours in [0,12,36,72]:
+		var now: float = float(cycle.started)+hours*3600.0
+		world._regrowth_clock_offset = now-Time.get_unix_time_from_system()
+		Growth.tick(world, now, true)
+		if hours < 72:
+			world._activate_tree(entry)
+			check(world.is_action_depleted(id) and not world.world_actions_by_id.has(id),
+				"Young tree stays unavailable at %d hours" % hours)
+		if DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+			var transform: Transform3D = slots[0][0].get_instance_transform(int(slots[0][1]))
+			var size := transform.basis.get_scale().length()
+			check(size > previous_size and transform.origin.is_equal_approx(pos),
+				"Authored tree grows in place at %d hours" % hours)
+			previous_size = size
+			if camera != null:
+				root.get_texture().get_image().save_png(output+"/tree-%02dh.png" % hours)
+	check(not world.is_action_depleted(id) and not world._cut_remains_nodes.has(Growth.remains_key(pos)),
+		"Mature tree clears depletion and decorative stump nodes")
+	await physics_frame
+	await physics_frame
+	var ray := PhysicsRayQueryParameters3D.create(pos+Vector3(-1,3,0), pos+Vector3(1,3,0), 1)
+	check(not world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),
+		"Mature tree restores physical trunk collision in the active streaming cell")
+	world._activate_tree(entry)
+	check(world.world_actions_by_id.has(id) and not world.world_actions_by_id[id].depleted,
+		"Mature tree creates a new usable chopping action")
+	world._net_world_action_completed(id, [], "tree_remains", pos)
+	check(world._tree_regrow.has(id) and float(world._tree_regrow[id].started) >= float(cycle.until),
+		"Chopping the mature tree starts the next full cycle")
+	world.player = null
+	viewer.free()
+	world._regrowth_clock_offset = 0.0

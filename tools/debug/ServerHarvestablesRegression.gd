@@ -1,4 +1,5 @@
 extends SceneTree
+const Growth = preload("res://scripts/TreeRegrowth.gd")
 # Regresion: el servidor dedicado debe crear las mismas acciones cosechables
 # (pick_fruit, fell_bush) que el cliente — con los mismos ids, porque los ids
 # son el contrato de sincronizacion (depleted_action_ids viaja por red).
@@ -181,6 +182,45 @@ func run() -> void:
 		check(ded.raycast_distant_props(eye, target_eye).is_empty(), "felled tree no longer blocks the analytical sight line")
 		check(manager._has_clear_shot(proxy.global_position, hidden_wolf.global_position), "felled tree reopens the shared bot shot line")
 		check(manager._bot_within_aim_sight(bot, hidden_wolf, 6.0), "bot can reacquire aim after the occluding tree falls")
+		var cycle: Dictionary = ded._tree_regrow.get(selected.id, {})
+		check(not cycle.is_empty() and absf(float(cycle.until)-float(cycle.started)-72*3600) < .001,
+			"an authoritative bot cut starts a 72-hour growth cycle")
+		var before_growth_nodes := ded.get_child_count()
+		Growth.tick(ded, float(cycle.started)+36*3600, true)
+		check(ded.is_action_depleted(selected.id) and ded.get_child_count() == before_growth_nodes
+			and ded._find_bot_tree_target(tree_pos, 1.0, tree_pos).is_empty(),
+			"half-grown server trees stay unavailable without allocating graphical nodes")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(ded)))
+		var restored := HarvestWorld.new()
+		restored.net = FakeNet.new()
+		restored.net.is_dedicated_server = true
+		root.add_child(restored)
+		SaveGameHooks.apply_saved_world_data(restored, saved)
+		restored._register_tree_in_grid(ded._tree_entry_for_action(selected.id).duplicate())
+		check(absf(float(restored._tree_regrow[selected.id].started)-float(cycle.started)) < .001
+			and absf(float(restored._tree_regrow[selected.id].until)-float(cycle.until)) < .001,
+			"loading the saved cut before forest generation preserves its growth clock")
+		Growth.tick(restored, float(cycle.until)+1.0, true)
+		check(not restored.is_action_depleted(selected.id) and not restored._legit_cut_trees.has(selected.id)
+			and restored._find_bot_tree_target(tree_pos, 1.0, tree_pos).get("id", "") == selected.id,
+			"a tree whose growth finished while offline becomes harvestable after loading")
+		restored.free()
+		Growth.tick(ded, float(cycle.until)+1.0, true)
+		check(not ded.raycast_distant_props(eye, target_eye).is_empty(),
+			"the mature trunk restores authoritative sight-line collision")
+		check(not ded._cut_remains_positions.has(Growth.remains_key(tree_pos))
+			and ded._dropped_items.filter(func(drop): return str(drop.id).begins_with("pickup_Tronco_" + str(selected.id))).size() == 4,
+			"maturity removes the stump marker while preserving uncollected logs")
+		var previous_logs: Array = ded._dropped_items.filter(func(drop): return str(drop.id).begins_with("pickup_Tronco_" + str(selected.id)))
+		ded._net_item_picked_up(previous_logs[0].id)
+		bot["_fire_tree_count"] = 0 # A new camp can request another tree.
+		manager._bot_fell_tree_complete(bot, selected)
+		check(ded.is_action_depleted(selected.id) and ded._tree_regrow.has(selected.id)
+			and float(proxy.get_meta("saved_inventory")[0].durability) == 30.0,
+			"the same tree can be chopped again and starts a fresh growth cycle")
+		check(ded._dropped_items.filter(func(drop): return str(drop.id).begins_with("pickup_Tronco_" + str(selected.id))).size() == 7
+			and ded.is_action_depleted(previous_logs[0].id),
+			"a new harvest creates four new logs without resurrecting the collected log")
 		hidden_wolf.free()
 		cold.free()
 

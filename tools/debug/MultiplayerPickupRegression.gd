@@ -12,6 +12,14 @@ class ProbeNet extends "res://scripts/NetworkManager.gd":
 	var gifts: Array = []
 	var client_world: Node
 
+	func _dispatch_regrowth_event(method: String, args: Array) -> void:
+		# Each in-process peer has its own game scene, while SceneTree has one.
+		var previous := get_tree().current_scene
+		if is_instance_valid(client_world):
+			get_tree().current_scene = client_world
+		super(method, args)
+		get_tree().current_scene = previous
+
 	func _on_connected_to_server() -> void:
 		is_connected = true
 		var id := multiplayer.get_unique_id()
@@ -86,6 +94,7 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 		var view := TestMain.new()
 		root.add_child(view)
 		view.net = peer
+		view._world_resources_ready = true
 		peer.client_world = view
 		clients.append(view)
 		meshes.append(tree_fixture(view, peer == a))
@@ -156,12 +165,16 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 		"save/load retains the cut tree and visible remains")
 	check(restored.world_actions_by_id.has(logs[2].id) and not restored.world_actions_by_id.has(logs[0].id),
 		"save/load restores only uncollected logs")
+	check(absf(float(restored._tree_regrow.fell_tree_987654.until)-float(main._tree_regrow.fell_tree_987654.until)) < .001,
+		"save/load preserves the authoritative tree growth deadline")
 	var late := TestMain.new()
 	root.add_child(late)
 	tree_fixture(late, true)
-	late._net_sync_world_state(main._depleted_action_ids.duplicate(), main._dropped_items.duplicate(true), [], [], [])
+	late._net_sync_world_state(main._depleted_action_ids.duplicate(), main._dropped_items.duplicate(true), [], [], [], [], [], main._resource_regrowth_state())
 	check(late._hidden_tree_transforms.has(Vector3(60,0,60)) and late._cut_remains_positions.size() == 1 and late.world_actions_by_id.has(logs[3].id),
 		"late world sync hides an activated tree and restores remaining logs")
+	check(absf(float(late._tree_regrow.fell_tree_987654.until)-float(main._tree_regrow.fell_tree_987654.until)) < .001,
+		"a late join receives the same growth cycle")
 	check(manager._bot_build_and_light_campfire(bot, Vector3(63,0,60)),
 		"two acquired logs and one stick build the real campfire")
 	check(manager._bot_item_count(proxy, "Tronco") == 0 and manager._bot_item_count(proxy, "Palo") == 0,
@@ -175,6 +188,7 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	await create_timer(0.2).timeout
 	check(clients.all(func(view): return view.world_actions_by_id.has(bot.campfire_id) and view.world_actions_by_id[bot.campfire_id].get_meta("lit", false)),
 		"both real clients receive the completed campfire ignition")
+	await check_resource_regrowth(main, a, b, clients)
 	for peer in [a, b]:
 		peer.client_world = null
 	for view in clients:
@@ -185,6 +199,58 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	proxy.free()
 	manager.free()
 	main.net.is_dedicated_server = old_dedicated
+
+func wait_for(predicate: Callable) -> bool:
+	var deadline := Time.get_ticks_msec()+3000
+	while Time.get_ticks_msec() < deadline:
+		if predicate.call():
+			return true
+		await process_frame
+	return bool(predicate.call())
+
+func check_resource_regrowth(main, a: ProbeNet, b: ProbeNet, clients: Array) -> void:
+	var id := "fell_tree_987654"
+	var now := Time.get_unix_time_from_system()
+	var cycle: Dictionary = main._tree_regrow[id]
+	cycle.started = now-36*3600.0
+	cycle.until = now+36*3600.0
+	clients[1]._world_resources_ready = false
+	clients[0]._regrowth_clock_offset = 86400.0
+	main.net.resource_regrowth_started.rpc(id, Vector3(60,0,60), cycle.started, cycle.until, now)
+	check(await wait_for(func(): return (absf(float(clients[0]._tree_regrow[id].started)-float(cycle.started)) < .001
+		and b._buffered_regrowth_events.size() == 1)), "growth deadlines reach live peers and buffer during loading")
+	check(absf(clients[0]._regrowth_clock_offset) < 1.0,
+		"server time corrects a client's skewed growth clock")
+	main.TreeRegrowth.tick(main, float(cycle.until)+1.0, true)
+	check(await wait_for(func(): return not clients[0].is_action_depleted(id) and b._buffered_regrowth_events.size() == 2),
+		"authoritative maturity travels through the real multiplayer transport")
+	check(clients[1].is_action_depleted(id), "loading peer waits until its snapshot is applied")
+	clients[1]._world_resources_ready = true
+	current_scene = clients[1]
+	b.flush_regrowth_events(clients[1])
+	current_scene = main
+	check(not clients[1].is_action_depleted(id) and clients[1]._tree_regrow.is_empty(),
+		"buffered growth and maturity replay in order after loading")
+	var mushroom := "mushroom_888"
+	var pos := Vector3(67,0,60)
+	for view in clients:
+		view._create_mushroom_pickup(mushroom, pos)
+	main._create_mushroom_pickup(mushroom, pos)
+	clients[1]._world_resources_ready = false
+	main._net_item_picked_up(mushroom)
+	var first_until: float = main._mushroom_regrow[mushroom].until
+	main._mushroom_regrow[mushroom].until = now-1.0
+	main._check_mushroom_regrow()
+	main._net_item_picked_up(mushroom)
+	check(await wait_for(func(): return b._buffered_regrowth_events.size() == 3),
+		"mushroom pickup, respawn, and pickup queue in network order")
+	clients[1]._world_resources_ready = true
+	current_scene = clients[1]
+	b.flush_regrowth_events(clients[1])
+	current_scene = main
+	check(clients[1].is_action_depleted(mushroom) and not clients[1].world_actions_by_id.has(mushroom)
+		and float(clients[1]._mushroom_regrow[mushroom].until) >= first_until,
+		"loading cannot resurrect a mushroom that another player picked again")
 
 class Actor extends Node3D:
 	signal notice(message: String)
@@ -234,6 +300,7 @@ func run() -> void:
 	root.add_child(main)
 	current_scene = main
 	main.net = server
+	main._world_resources_ready = true
 	var a := probe("PickupA")
 	var b := probe("PickupB")
 	await create_timer(0.6).timeout
@@ -259,10 +326,15 @@ func run() -> void:
 		# Stop polling the receiver while filling the OS/TCP buffers. Production
 		# must stop adding poses before the WebSocket's 4 MB queue is exhausted.
 		multiplayer_poll = false
+		var snapshot := {"_gen":0,"_total":1,"deer_test":{"t":"deer","x":1.0,"padding":"x".repeat(80000)}}
+		var packet_bound := var_to_bytes(snapshot).size()+256 # RPC/WebSocket framing.
 		for generation in 256:
 			if not server.can_send_snapshot(aid): break
-			server.sync_animals.rpc_id(aid, {"_gen":generation,"_total":1,"deer_test":{"t":"deer","x":1.0,"padding":"x".repeat(80000)}})
-		check((server.peer as WebSocketMultiplayerPeer).get_peer(aid).get_current_outbound_buffered_amount() < 200000, "snapshot backlog stays bounded")
+			snapshot["_gen"] = generation
+			server.sync_animals.rpc_id(aid, snapshot)
+		var queued_bytes: int = (server.peer as WebSocketMultiplayerPeer).get_peer(aid).get_current_outbound_buffered_amount()
+		check(queued_bytes < int(server.SNAPSHOT_QUEUE_LIMIT)+packet_bound,
+			"snapshot backlog stops within one packet of the configured limit (%d bytes)" % queued_bytes)
 		check(not server.can_send_snapshot(aid), "queued wildlife snapshot applies backpressure")
 		check(server.can_send_snapshot(bid), "slow client does not block healthy client")
 		multiplayer_poll = true

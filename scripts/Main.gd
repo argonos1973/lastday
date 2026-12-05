@@ -10,6 +10,7 @@ const PlayerControllerScript = preload("res://scripts/PlayerController.gd")
 const MilitaryJackets = preload("res://scripts/MilitaryJackets.gd")
 const AutumnClothes = preload("res://scripts/AutumnClothes.gd")
 const SaveGameHooks = preload("res://scripts/SaveGameHooks.gd")
+const TreeRegrowth = preload("res://scripts/TreeRegrowth.gd")
 const HUDScript = preload("res://scripts/HUD.gd")
 const DayNightCycleScript = preload("res://scripts/DayNightCycle.gd")
 const RadioSystemScript = preload("res://scripts/RadioSystem.gd")
@@ -115,6 +116,9 @@ func is_action_depleted(action_id: String) -> bool:
 const MUSHROOM_REGROW_SECONDS := 86400.0
 var _mushroom_regrow: Dictionary = {}
 var _mushroom_regrow_timer := 0.0
+var _world_resources_ready := false
+var _tree_regrow: Dictionary = {}
+var _regrowth_clock_offset := 0.0
 var _pickup_claims: Dictionary = {}
 var _pickup_replies: Dictionary = {}
 var _pickup_claim_until: Dictionary = {}
@@ -191,6 +195,7 @@ var _forest_multimesh_centers: Array[Vector3] = []
 var _forest_multimesh_radii: Array[float] = []
 var _hidden_tree_transforms: Dictionary = {} # Vector3 pos key -> original Transform3D
 var _cut_remains_positions: Dictionary = {} # Vector3 rounded pos -> bool (prevent duplicate stumps)
+var _cut_remains_nodes: Dictionary = {}
 const FOREST_MM_VISIBLE_RADIUS := 560.0
 const FOREST_MM_HIDE_RADIUS := 600.0
 var _forest_collision_grid: Dictionary = {} # cell_key -> Array[Vector3]
@@ -805,6 +810,8 @@ func _ready() -> void:
 		SaveGameHooks.preload_saved_world_state(self)
 		await _create_map()
 		_load_server_world_state()
+		_world_resources_ready = true
+		_tick_resource_regrowth()
 		# Headless has no vsync: without a cap the idle loop spins _process as
 		# fast as possible and pins a core forever. Physics is fixed at 60 Hz,
 		# so capping idle iterations to 60 matches the sim rate for free. The cap
@@ -884,6 +891,10 @@ func _ready() -> void:
 	_apply_pending_doors()
 	_apply_pending_restore()
 	SaveGameHooks.maybe_load_saved_game(self, player)
+	_world_resources_ready = true
+	if net != null and net.has_method("flush_regrowth_events"):
+		net.flush_regrowth_events(self)
+	_tick_resource_regrowth()
 	_apply_pending_dead_wildlife()
 	_apply_pending_tamed_wildlife()
 	# If no save existed, create one now with the initial player state.
@@ -1404,6 +1415,11 @@ func _update_near_ground_cover() -> void:
 func _process(delta: float) -> void:
 	if _scene_quitting:
 		return
+	if _world_resources_ready:
+		_mushroom_regrow_timer += delta
+		if _mushroom_regrow_timer >= 60.0:
+			_mushroom_regrow_timer = 0.0
+			_tick_resource_regrowth()
 	if _server_save_dirty:
 		_pump_server_save()
 	if _cinematic_active:
@@ -1522,12 +1538,6 @@ func _process(delta: float) -> void:
 			_wildlife_respawn_timer = 0.0
 			_check_wildlife_respawn()
 		_pm("wild_respawn", _pt)
-		_mushroom_regrow_timer += delta
-		_pt = Time.get_ticks_usec()
-		if _mushroom_regrow_timer >= 60.0:
-			_mushroom_regrow_timer = 0.0
-			_check_mushroom_regrow()
-		_pm("mushroom_regrow", _pt)
 		_door_cache_timer += delta
 		_pt = Time.get_ticks_usec()
 		if _door_cache_timer >= 1.0:
@@ -1611,10 +1621,6 @@ func _process(delta: float) -> void:
 		if _wildlife_respawn_timer >= 30.0:
 			_wildlife_respawn_timer = 0.0
 			_check_wildlife_respawn()
-		_mushroom_regrow_timer += delta
-		if _mushroom_regrow_timer >= 60.0:
-			_mushroom_regrow_timer = 0.0
-			_check_mushroom_regrow()
 	if net != null and net.is_connected and not net.is_host:
 		profile_started = Time.get_ticks_usec() if client_profiler != null else 0
 		_update_puppet_animals()
@@ -4043,7 +4049,8 @@ func _apply_pending_restore() -> void:
 			var wb: Array = net._buffered_world_state
 			net._has_buffered_world_state = false
 			net._buffered_world_state = []
-			_net_sync_world_state(wb[0], wb[1], wb[2], wb[3], wb[4], wb[5], wb[6] if wb.size() > 6 else [])
+			_net_sync_world_state(wb[0], wb[1], wb[2], wb[3], wb[4], wb[5],
+				wb[6] if wb.size() > 6 else [], wb[7] if wb.size() > 7 else {})
 		if net._has_buffered_appearance:
 			var ab: Array = net._buffered_appearance
 			net._has_buffered_appearance = false
@@ -4251,9 +4258,17 @@ func _send_world_state_to_client(peer_id: int) -> void:
 	for d in _dropped_items:
 		if d is Dictionary and not bool(d.get("static_loot", false)):
 			dyn_drops.append(d)
-	net.sync_world_state.rpc_id(peer_id, _depleted_action_ids, dyn_drops, _built_campfires, _lit_campfires, open_doors, _built_shelters, _planted_crops)
+	if _world_resources_ready:
+		_tick_resource_regrowth()
+	net.sync_world_state.rpc_id(peer_id, _depleted_action_ids, dyn_drops, _built_campfires,
+		_lit_campfires, open_doors, _built_shelters, _planted_crops, _resource_regrowth_state())
 
-func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Array, lit_campfires: Array, open_doors: Array, shelters: Array = [], planted_crops: Array = []) -> void:
+func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Array, lit_campfires: Array, open_doors: Array, shelters: Array = [], planted_crops: Array = [], regrowth: Dictionary = {}) -> void:
+	if not regrowth.is_empty():
+		var buffered_seconds := maxf(0.0, (Time.get_ticks_msec() - int(regrowth.get("received_msec", Time.get_ticks_msec()))) * .001)
+		_regrowth_clock_offset = float(regrowth.server_unix) + buffered_seconds - Time.get_unix_time_from_system()
+		_tree_regrow = SaveGameHooks.decode_regrowth(regrowth.get("trees", {}))
+		_mushroom_regrow = SaveGameHooks.decode_regrowth(regrowth.get("mushrooms", {}))
 	for action_id in depleted_ids:
 		_net_item_picked_up(str(action_id))
 	for drop in dropped_items:
@@ -11483,6 +11498,12 @@ func _create_stone_loot() -> void:
 
 func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
 	if is_action_depleted(id):
+		# Old saves have depletion IDs but no deadline. Start their first
+		# persisted cycle when the deterministic generator finds the position.
+		_track_mushroom_depleted(id, pos)
+		return
+	var existing = world_actions_by_id.get(id)
+	if is_instance_valid(existing) and not existing.depleted:
 		return
 	var visual_name := "Pickup_" + id
 	var scale_value := 0.04
@@ -11511,15 +11532,24 @@ func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
 	action.set_meta("item_use_value", 12.0)
 
 func _track_mushroom_depleted(action_id: String, pos: Vector3) -> void:
-	_mushroom_regrow[action_id] = {"pos": pos, "until": Time.get_unix_time_from_system() + MUSHROOM_REGROW_SECONDS}
+	if _mushroom_regrow.has(action_id):
+		return
+	var now := _regrowth_now()
+	_mushroom_regrow[action_id] = {"pos": pos, "started": now, "until": now + MUSHROOM_REGROW_SECONDS}
+	if _world_resources_ready and net != null and net.is_connected and net.is_host:
+		net.resource_regrowth_started.rpc(action_id, pos, now, now + MUSHROOM_REGROW_SECONDS, now)
 
-func _check_mushroom_regrow() -> void:
+func _check_mushroom_regrow() -> bool:
+	if net != null and not net.is_host and (net.is_connected or _mp_session):
+		return false
 	var now := Time.get_unix_time_from_system()
+	var changed := false
 	for id in _mushroom_regrow.keys():
 		var entry: Dictionary = _mushroom_regrow[id]
 		if now < float(entry.get("until", 0.0)):
 			continue
 		_mushroom_regrow.erase(id)
+		changed = true
 		_depleted_action_ids.erase(id)
 		_depleted_id_set_size = -1
 		var old = world_actions_by_id.get(id)
@@ -11530,11 +11560,53 @@ func _check_mushroom_regrow() -> void:
 		_create_mushroom_pickup(id, pos)
 		if net != null and net.is_connected and net.is_host:
 			net.world_action_respawned.rpc(id, pos)
+	return changed
+
+func _regrowth_now() -> float:
+	return Time.get_unix_time_from_system() + _regrowth_clock_offset
+
+func _resource_regrowth_state() -> Dictionary:
+	return {"trees": SaveGameHooks.encode_regrowth(_tree_regrow),
+		"mushrooms": SaveGameHooks.encode_regrowth(_mushroom_regrow), "server_unix": _regrowth_now()}
+
+func _tick_resource_regrowth() -> void:
+	var authority: bool = net == null or net.is_host or (not net.is_connected and not _mp_session)
+	var changed := _check_mushroom_regrow()
+	changed = TreeRegrowth.tick(self, _regrowth_now(), authority) or changed
+	if changed and authority:
+		_save_world_change_silent()
+
+func _track_tree_depleted(action_id: String, pos: Vector3, broadcast := true) -> void:
+	var now := _regrowth_now()
+	var started := TreeRegrowth.start(self, action_id, pos, now)
+	if started and broadcast and _world_resources_ready and net != null and net.is_connected and net.is_host:
+		net.resource_regrowth_started.rpc(action_id, pos, now, now + TreeRegrowth.GROW_SECONDS, now)
+	if _world_resources_ready:
+		TreeRegrowth.show_growth(self, action_id, TreeRegrowth.fraction(_tree_regrow[action_id], now))
+
+func _net_resource_regrowth_started(action_id: String, pos: Vector3, started: float, until: float, server_now: float) -> void:
+	var tree := action_id.begins_with("fell_tree_")
+	if not tree and not action_id.begins_with("mushroom_"):
+		return
+	_regrowth_clock_offset = server_now - Time.get_unix_time_from_system()
+	var entries: Dictionary = _tree_regrow if tree else _mushroom_regrow
+	entries[action_id] = {"pos": pos, "started": started, "until": until}
+	if tree and not _legit_cut_trees.has(action_id):
+		_legit_cut_trees.append(action_id)
+	_net_item_picked_up(action_id)
+	if tree and _world_resources_ready:
+		TreeRegrowth.show_growth(self, action_id, TreeRegrowth.fraction(_tree_regrow[action_id], _regrowth_now()))
 
 func _net_world_action_respawned(action_id: String, pos: Vector3) -> void:
+	if action_id.begins_with("fell_tree_"):
+		TreeRegrowth.finish(self, action_id)
+		return
 	if not action_id.begins_with("mushroom_"):
 		return
 	_mushroom_regrow.erase(action_id)
+	var existing = world_actions_by_id.get(action_id)
+	if not is_action_depleted(action_id) and is_instance_valid(existing) and not existing.depleted:
+		return
 	_depleted_action_ids.erase(action_id)
 	_depleted_id_set_size = -1
 	var old = world_actions_by_id.get(action_id)
@@ -13370,6 +13442,7 @@ func _hide_remote_felled_tree(action_id: String) -> void:
 	_create_cut_tree_remains(entry.pos)
 	var visual_name := str(entry.get("visual_name", ""))
 	if visual_name.is_empty():
+		_track_tree_depleted(action_id, entry.pos)
 		return
 	var tree_node := get_node_or_null(visual_name)
 	if tree_node != null and is_instance_valid(tree_node):
@@ -13378,6 +13451,7 @@ func _hide_remote_felled_tree(action_id: String) -> void:
 	var col_node := get_node_or_null(visual_name + "_Collision")
 	if col_node != null and is_instance_valid(col_node):
 		col_node.queue_free()
+	_track_tree_depleted(action_id, entry.pos)
 
 # Reserve consumable world actions before applying any local effects. The reliable
 # commit/release RPCs share a channel, so another claimant cannot overtake commit.
@@ -20121,6 +20195,7 @@ func _hide_depleted_forest_trees() -> void:
 			if is_action_depleted(action_id):
 				_hide_multimesh_tree_at(entry.pos)
 				_create_cut_tree_remains(entry.pos)
+	TreeRegrowth.tick(self, _regrowth_now(), false)
 
 func _spatial_instance_batches(transforms: Array, cell_size: float, batch_size: int) -> Array:
 	var cells: Dictionary = {}
@@ -20431,6 +20506,24 @@ func _remove_felled_tree_collision(pos: Vector3) -> void:
 				shape.set_deferred("disabled", true)
 				shape.queue_free()
 
+func _restore_felled_tree_collision(pos: Vector3) -> void:
+	var tree_key := _tree_mm_slot_key(pos)
+	_felled_tree_positions.erase(tree_key)
+	var cell := Vector2i(int(pos.x/_forest_collision_grid_size), int(pos.z/_forest_collision_grid_size))
+	var body = _forest_collision_active_cells.get(cell)
+	if not is_instance_valid(body):
+		return
+	for child in body.get_children():
+		if child is CollisionShape3D and _tree_mm_slot_key(child.position) == tree_key:
+			return
+	var shape := CylinderShape3D.new()
+	shape.radius = .28
+	shape.height = 6.0
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	collision.position = pos + Vector3.UP * shape.height * .5
+	body.add_child(collision)
+
 func _update_forest_collision(unlimited: bool = false) -> void:
 	if player == null or not is_instance_valid(player):
 		return
@@ -20612,6 +20705,9 @@ func _register_tree_in_grid(entry: Dictionary) -> void:
 	_tree_grid[key].append(entry)
 	if entry.has("id"):
 		_tree_entries_by_id[int(entry.id)] = entry
+		var action_id := "fell_tree_%d" % int(entry.id)
+		if is_action_depleted(action_id):
+			_track_tree_depleted(action_id, entry.pos, false)
 
 func _tree_entry_for_action(action_id: String) -> Dictionary:
 	if not action_id.begins_with("fell_tree_"):
@@ -20802,6 +20898,8 @@ func _activate_tree(entry: Dictionary) -> void:
 			tree_node.visible = false
 		_hide_multimesh_tree_at(entry.pos)
 		_create_cut_tree_remains(entry.pos)
+		if _tree_regrow.has(action_id):
+			TreeRegrowth.show_growth(self, action_id, TreeRegrowth.fraction(_tree_regrow[action_id], _regrowth_now()))
 		return
 	var collision_name := visual_name + "_Collision"
 	var pos: Vector3 = entry.pos
@@ -20867,11 +20965,13 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 	var visual_name := "Tree_%d" % tree_id
 	var collision_name := visual_name + "_Collision"
 	var made_visual := false
+	var variant_idx := -1
 	if _forest_tree_meshes.is_empty():
 		_load_forest_tree_pack()
 	if not made_visual and not _forest_tree_meshes.is_empty():
 		var source_rng: RandomNumberGenerator = _world_rng if rng == null else rng
-		var entry = _forest_tree_meshes[source_rng.randi() % _forest_tree_meshes.size()]
+		variant_idx = source_rng.randi() % _forest_tree_meshes.size()
+		var entry = _forest_tree_meshes[variant_idx]
 		var src_mesh: ArrayMesh = entry.mesh
 		var branch_mesh: ArrayMesh = entry.get("branch_mesh", null)
 		var base_height: float = entry.get("height", entry.aabb.size.z)
@@ -20908,6 +21008,12 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 	if made_visual:
 		var action_id := "fell_tree_%d" % tree_id
 		var was_depleted := is_action_depleted(action_id)
+		var original_visual := get_node_or_null(visual_name) as Node3D
+		var tree_entry := {"pos": pos, "visual_name": visual_name, "id": tree_id,
+			"active": is_interactive and not was_depleted, "multimesh": false, "variant_idx": variant_idx,
+			"mm_transform": original_visual.transform if original_visual != null else Transform3D.IDENTITY}
+		_tree_registry.append(tree_entry)
+		_register_tree_in_grid(tree_entry)
 		if was_depleted:
 			# Tree was cut in a previous session — replace visual with stump
 			var tree_node := get_node_or_null(visual_name)
@@ -20915,6 +21021,7 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 				tree_node.queue_free()
 			_create_cut_tree_remains(pos)
 		elif is_interactive:
+			_active_tree_entries.append(tree_entry)
 			_register_wildlife_blocker(pos, 2.0)
 			var collision := _create_tree_collision(collision_name, pos)
 			collision.add_to_group("world_action_visual")
@@ -20927,10 +21034,6 @@ func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void
 			else:
 				action.set_meta("visual_name", visual_name)
 			action.set_meta("collision_name", collision_name)
-		else:
-			var _tree_entry := {"pos": pos, "visual_name": visual_name, "id": tree_id, "active": false, "multimesh": false}
-			_tree_registry.append(_tree_entry)
-			_register_tree_in_grid(_tree_entry)
 
 func _tree_shadow_enabled(pos: Vector3) -> bool:
 	if player != null and is_instance_valid(player):
@@ -21204,6 +21307,7 @@ func _create_cut_tree_remains(pos: Vector3) -> void:
 	_cut_remains_positions[pos_key] = true
 	if net != null and net.is_dedicated_server:
 		return
+	var first_child := get_child_count()
 	var _remains_rng := RandomNumberGenerator.new()
 	_remains_rng.seed = int(round(pos.x * 100.0)) ^ int(round(pos.z * 100.0))
 	var stump := _create_static_cylinder("CutTreeStump", pos, 0.32, 0.55, Color(0.18, 0.105, 0.045))
@@ -21225,6 +21329,10 @@ func _create_cut_tree_remains(pos: Vector3) -> void:
 		var branch_pos := pos + Vector3(_remains_rng.randf_range(-0.7, 0.7), 0.10, _remains_rng.randf_range(-0.7, 0.7))
 		_create_visual_cylinder("CutTreeBranch", branch_pos, _remains_rng.randf_range(0.035, 0.06), _remains_rng.randf_range(0.7, 1.15), Color(0.13, 0.075, 0.035), Vector3(90, _remains_rng.randf_range(0, 180), _remains_rng.randf_range(-12, 12)))
 	_spawn_wood_chips(pos + Vector3(0, 1.5, 0))
+	var nodes: Array[Node] = []
+	for index in range(first_child, get_child_count()):
+		nodes.append(get_child(index))
+	_cut_remains_nodes[pos_key] = nodes
 
 func _spawn_wood_chips(origin: Vector3) -> void:
 	var particles := CPUParticles3D.new()

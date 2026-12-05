@@ -6,22 +6,24 @@ extends SceneTree
 # _net_world_action_respawned).
 
 const WorldActionScript = preload("res://scripts/WorldAction.gd")
+const Saves = preload("res://scripts/SaveGameHooks.gd")
+
+class FakeNet extends RefCounted:
+	var is_dedicated_server := true
+	var is_connected := false
+	var is_host := false
 
 class TestWorld extends "res://scripts/Main.gd":
 	var pickup_calls: Array = []
-	func _ready() -> void: pass
+	func _ready() -> void: net = FakeNet.new()
 	func _process(_delta: float) -> void: pass
 	func _exit_tree() -> void: pass
-	# Sustituye la creacion real (GLB, suelo, seeds) por una WorldAction minima.
+	func _save_world_change_silent() -> void: pass
 	func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
-		if _depleted_action_ids.has(id):
-			return
-		pickup_calls.append({"id": id, "pos": pos})
-		var a = WorldActionScript.new()
-		a.setup(id, "eat_food", "Seta amanita", Vector3(0.2, 0.2, 0.2), Color(0.8, 0.15, 0.1), false, false)
-		add_child(a)
-		a.global_position = pos
-		world_actions_by_id[id] = a
+		var previous = world_actions_by_id.get(id)
+		super(id, pos)
+		if world_actions_by_id.get(id) != previous:
+			pickup_calls.append({"id": id, "pos": pos})
 
 var failures := 0
 
@@ -71,6 +73,28 @@ func run() -> void:
 	world._check_mushroom_regrow()
 	check(world.pickup_calls.is_empty() and world._depleted_action_ids.has("mushroom_0"),
 		"El tick no rebrota antes de tiempo")
+	var deadline: float = entry.until
+	mush.mark_depleted()
+	check(float(world._mushroom_regrow.mushroom_0.until) == deadline,
+		"Una notificacion repetida no retrasa el rebrote")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(Saves.collect_world_data(world)))
+	var restored := TestWorld.new()
+	root.add_child(restored)
+	current_scene = restored
+	restored._create_mushroom_pickup("mushroom_0", pos)
+	Saves.apply_saved_world_data(restored, saved)
+	check(absf(float(restored._mushroom_regrow.mushroom_0.until)-deadline) < .001
+		and restored._mushroom_regrow.mushroom_0.pos.is_equal_approx(pos),
+		"Guardar en JSON y cargar conserva el plazo y la posicion")
+	restored._check_mushroom_regrow()
+	check(restored.is_action_depleted("mushroom_0"), "Cargar no adelanta el rebrote")
+	restored._mushroom_regrow.mushroom_0.until = Time.get_unix_time_from_system()-1.0
+	restored._check_mushroom_regrow()
+	check(not restored.is_action_depleted("mushroom_0")
+		and restored.world_actions_by_id.mushroom_0.get_meta("item_name") == "Seta amanita",
+		"La seta vencida tras cerrar la partida vuelve a poder recogerse")
+	restored.queue_free()
+	current_scene = world
 
 	# Cumplidas las 24 h: misma posicion, accion nueva y estado limpio.
 	entry["until"] = Time.get_unix_time_from_system() - 1.0
@@ -94,6 +118,18 @@ func run() -> void:
 		"El cliente recrea la seta al recibir el rebrote")
 	client._net_world_action_respawned("stone_5", Vector3(9, 0, 9))
 	check(client.pickup_calls.size() == 1, "El cliente ignora rebrotes que no son setas")
+	client._net_world_action_respawned("mushroom_9", Vector3(3, 0, 3))
+	check(client.pickup_calls.size() == 1, "Un mensaje repetido no duplica la seta")
+	client.net.is_connected = true
+	client._mushroom_regrow["mushroom_10"] = {"pos": Vector3.ZERO, "until": 1.0}
+	client._depleted_action_ids.append("mushroom_10")
+	client._check_mushroom_regrow()
+	check(client.is_action_depleted("mushroom_10"), "El cliente espera la reposicion autorizada por el servidor")
+	client.net.is_connected = false
+	client._depleted_action_ids.append("mushroom_11")
+	client._create_mushroom_pickup("mushroom_11", Vector3(5, 0, 5))
+	check(client._mushroom_regrow.has("mushroom_11") and client.is_action_depleted("mushroom_11"),
+		"Una partida antigua inicia un ciclo persistente sin reponer la seta de golpe")
 
 	client.queue_free()
 	world.queue_free()

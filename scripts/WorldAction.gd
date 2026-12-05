@@ -193,6 +193,8 @@ func mark_depleted() -> void:
 			main._depleted_action_ids.append(action_id)
 		if action_id.begins_with("mushroom_") and main.has_method("_track_mushroom_depleted"):
 			main._track_mushroom_depleted(action_id, global_position)
+		elif action_id.begins_with("fell_tree_") and main.has_method("_track_tree_depleted"):
+			main._track_tree_depleted(action_id, global_position)
 
 func set_crop_state(state: String, new_growth := 0.0) -> void:
 	action_state = state

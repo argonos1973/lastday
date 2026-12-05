@@ -22726,9 +22726,11 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	var offsets: Array = [Vector3(1.0, 0.06, 0.3), Vector3(1.5, 0.06, -0.2), Vector3(0.5, 0.06, 0.8), Vector3(2.0, 0.06, 0.1)]
 	var spawns: Array = []
+	world._drop_seq += 1
+	var harvest_id := "%d_%d" % [int(Time.get_unix_time_from_system()*1000.0), int(world._drop_seq)]
 	for off in offsets:
-		# El arbol se agota una sola vez: ids estables y distintos por tronco.
-		spawns.append({"id": "pickup_Tronco_%s_%d" % [aid, spawns.size()], "name": "Tronco", "type": "resource", "pos": pos + off, "weight": 1.2, "qty": 1, "use": 0.0})
+		# A regrown tree has a new harvest; old log IDs remain depleted.
+		spawns.append({"id": "pickup_Tronco_%s_%s_%d" % [aid, harvest_id, spawns.size()], "name": "Tronco", "type": "resource", "pos": pos + off, "weight": 1.2, "qty": 1, "use": 0.0})
 	if not world.has_method("_net_world_action_completed") or world._net_world_action_completed(aid, spawns, "tree_remains", pos, 0) == false:
 		return
 	b["_fire_tree_count"] = int(b.get("_fire_tree_count", 0)) + 1

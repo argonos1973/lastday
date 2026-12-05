@@ -93,6 +93,10 @@ static func preload_saved_world_state(main: Node) -> void:
 		if save_data.is_empty():
 			return
 	var world_data: Dictionary = save_data.get("world", {})
+	if world_data.has("mushroom_regrow"):
+		main._mushroom_regrow = decode_regrowth(world_data.mushroom_regrow)
+	if world_data.has("tree_regrow"):
+		main._tree_regrow = decode_regrowth(world_data.tree_regrow)
 	# Pre-load depleted action IDs so world generation can skip cut trees
 	var depleted = world_data.get("depleted_action_ids", [])
 	# Load legitimately cut tree IDs to filter out fake fell_tree_* from _deactivate_tree bug
@@ -221,8 +225,35 @@ static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, a
 				var state: Dictionary = world.get("east_rowboat", {}) if id == "east" else saved_boats.get(id, {})
 				boat.restore_state(state, actor if aboard == id else null)
 
+## Preserve absolute deadlines and positions through the JSON save format.
+static func encode_regrowth(entries: Dictionary) -> Dictionary:
+	var result := {}
+	for id in entries:
+		var entry: Dictionary = entries[id].duplicate()
+		var pos: Vector3 = entry.pos
+		entry.pos = [pos.x, pos.y, pos.z]
+		result[id] = entry
+	return result
+
+static func decode_regrowth(entries: Dictionary) -> Dictionary:
+	var result := {}
+	for id in entries:
+		if not entries[id] is Dictionary:
+			continue
+		var entry: Dictionary = entries[id].duplicate()
+		var pos = entry.get("pos")
+		if pos is Array and pos.size() == 3:
+			pos = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+		if not pos is Vector3 or not pos.is_finite() or float(entry.get("until", 0.0)) <= 0.0:
+			continue
+		entry.pos = pos
+		result[str(id)] = entry
+	return result
+
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
+	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
+	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
 	var boat_states := {}
@@ -553,6 +584,10 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	if data.is_empty():
 		return
+	if data.has("mushroom_regrow"):
+		main._mushroom_regrow = decode_regrowth(data.mushroom_regrow)
+	if data.has("tree_regrow"):
+		main._tree_regrow = decode_regrowth(data.tree_regrow)
 	# Depleted action IDs — remove from world
 	var depleted = data.get("depleted_action_ids", [])
 	var legit_cut: Array = data.get("legit_cut_trees", [])
