@@ -7,6 +7,7 @@ shader_type spatial;
 //    with a foam lip, then drains back,
 //  - the sand it covered stays dark and glossy until the next wave.
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+#include "boat_water_mask.gdshaderinc"
 
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
 uniform vec3 foam_color : source_color = vec3(.88,.90,.88);
@@ -26,6 +27,7 @@ void vertex() {
 }
 
 void fragment() {
+    if (inside_boat(world_pos)) { discard; }
     float s = UV.x;
     float z = world_pos.z;
     // Along-shore phase warp: fronts arrive as wavy lines, never all at once.

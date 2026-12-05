@@ -24,12 +24,14 @@ var _mesh: ArrayMesh = null
 var _strips: Array = []
 var _acc := 0.0
 var _wash_built := false
+var _water_materials: Array[ShaderMaterial] = []
 
 # The harbour keeps its quay: no beach surf where the pier pins the shoreline.
 static func beach_mask(z: float) -> float:
 	return smoothstep(20.0, 48.0, absf(z - PIER_Z))
 
 func _ready() -> void:
+	process_priority = 110
 	var holder: Node3D = STRIP.instantiate()
 	_mesh = holder.find_children("*","MeshInstance3D",true,false)[0].mesh
 	holder.free()
@@ -38,6 +40,7 @@ func _ready() -> void:
 	swell.shader = load("res://shaders/shore_swell.gdshader")
 	swell.set_shader_parameter("foam_texture", foam_tex)
 	swell.render_priority = 1
+	_water_materials.append(swell)
 	var z := Z_MIN
 	var idx := 0
 	while z <= Z_MAX:
@@ -89,6 +92,7 @@ func _build_wash(swell: Material) -> void:
 	mat.shader = load("res://shaders/shore_wash.gdshader")
 	mat.set_shader_parameter("foam_texture", _foam_texture())
 	mat.render_priority = 2
+	_water_materials.append(mat)
 	var z := Z_MIN
 	while z < Z_MAX:
 		var points := PackedVector3Array()
@@ -171,6 +175,9 @@ func _wash_chunk(world, mat: Material, label_: String, points: PackedVector3Arra
 	add_child(mi)
 
 func _process(delta: float) -> void:
+	var boats := get_tree().get_nodes_in_group("water_boats")
+	for material in _water_materials:
+		preload("res://scripts/BoatWaterMask.gd").apply(material, boats)
 	# Blend-shape values are per MeshInstance3D, so each patch gets its own
 	# phase; only the ones the camera can see are advanced.
 	_acc += delta

@@ -149,6 +149,8 @@ func run() -> void:
 	await shot("fuente-cayo",pump+Vector3(-2.4,1.94,-3.3),pump+Vector3.UP*.88,42)
 	var house := C.Supplies.on_island(C.Supplies.HOUSE)
 	await shot("casa-norte",house+Vector3(-12,3.4,15),house+Vector3.UP*1.6,55)
+	await shot("casa-norte-acceso",house+Vector3(-1.56,1.9,6.7),house+Vector3(-1.56,1.6,1.3),66)
+	await shot("casa-norte-interior",house+Vector3(-1.56,1.9,2.4),house+Vector3(.3,1.5,-1),72)
 	var buoy_p := Vector3(C.Supplies.BUOYS[4].x,C.WATER_Y,C.Supplies.BUOYS[4].y)
 	await shot("boyas-sal",buoy_p+Vector3(-7.5,1.5,-7.5),buoy_p+Vector3(0,.35,0),54)
 	await shot("deposito",C.Military.DEPOT.pos+Vector3(.3,1.55,-4.35),C.Military.DEPOT.pos+Vector3(.3,.35,2.3),64)

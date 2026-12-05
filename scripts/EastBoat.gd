@@ -8,6 +8,7 @@ var mooring := Coast.MOORING
 var rowboat_visual := false
 var _mooring_settled := false
 var _settle_tries := 0
+var _sea_surface: Swell.SurfaceSampler
 
 # Beach moorings come from the analytic shore profile but the hull check uses
 # the baked physics mesh plus Coast.BOUNDS — where shore_shift dips the berth
@@ -52,6 +53,10 @@ func _physics_process(delta: float) -> void:
 func _ready() -> void:
 	super()
 	if visual:
+		var water := world.get_node_or_null("CoastalWater")
+		if water != null:
+			_sea_surface = water.get("sea_surface")
+		_surface_wake.surface_height = Callable(self,"surface_height_at")
 		for m in visual.find_children("*","MeshInstance3D",true,false):
 			m.visibility_range_end = 145
 			if rowboat_visual:
@@ -80,16 +85,34 @@ func _create_visual() -> Node3D:
 	rig.add_child(_visual_model().instantiate())
 	return rig
 
-func view_swell(seconds: float) -> Transform3D:
-	var depth := Coast.EastCoastDepth.depth(global_position)
+func surface_height_at(point: Vector3) -> float:
+	if _sea_surface != null:
+		var sampled := _sea_surface.height_at(point,_water_seconds)
+		if is_finite(sampled):
+			return sampled
+	var depth := Coast.EastCoastDepth.depth(point)
 	var deep := smoothstep(.02, .85, depth / 2.6)
-	var edge := Vector2(global_position.x, global_position.z) - Coast.BOUNDS.position
+	var edge := Vector2(point.x, point.z) - Coast.BOUNDS.position
 	var far_edge := Coast.BOUNDS.size - edge
 	deep *= smoothstep(0, 24, minf(minf(edge.x, edge.y), minf(far_edge.x, far_edge.y)))
-	# The sea carries a drifting boat too. Only damp motion at its actual berth.
-	var offshore := smoothstep(.5, 7.0, global_position.distance_to(mooring))
-	var strength := lerpf(.12 if occupant == 0 else 0.0, 1.0, offshore)
-	return Swell.pose(global_position, global_basis, seconds, deep * strength)
+	return Coast.WATER_Y + Swell.height(point, _water_seconds, deep)
+
+func view_swell(seconds: float) -> Transform3D:
+	_water_seconds = seconds
+	# A mooring constrains drift, not buoyancy. Sample the hull footprint so
+	# the bow and stern follow a wave together instead of pivoting at a point.
+	var fore := surface_height_at(global_position + global_basis.z*2.0)
+	var aft := surface_height_at(global_position - global_basis.z*2.0)
+	var port := surface_height_at(global_position - global_basis.x*.7)
+	var starboard := surface_height_at(global_position + global_basis.x*.7)
+	var up := Vector3((port-starboard)/1.4, 1, (aft-fore)/4.0).normalized()
+	return Transform3D(Basis(Quaternion(Vector3.UP,up)),
+		Vector3(0,(fore+aft+port+starboard)*.25-Coast.WATER_Y,0))
+
+func bow_foam_offset(side: float, travel: float) -> Vector3:
+	if rowboat_visual:
+		return super(side,travel)
+	return Vector3(side*(.18 if travel>0 else .70),WATER_Y,2.12 if travel>0 else -2.07)
 
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 	settle_mooring()

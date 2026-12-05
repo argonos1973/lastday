@@ -31,6 +31,7 @@ var return_position := Vector3.ZERO
 var world: Node
 var visual: Node3D
 var hull_swell := Transform3D.IDENTITY
+var _water_seconds := 0.0
 var animation_player: AnimationPlayer
 var passenger: Node3D
 var companion_id := ""
@@ -83,6 +84,7 @@ func _ready() -> void:
 	col.position = Vector3(0, 0.49, 0.15)
 	add_child(col)
 	if not _dedicated():
+		add_to_group("water_boats")
 		visual = _create_visual()
 		add_child(visual)
 		var players := visual.find_children("*", "AnimationPlayer", true, false)
@@ -392,6 +394,19 @@ func view_swell(seconds: float) -> Transform3D:
 	var underway := smoothstep(.04, 1.1, _fx_speed)
 	return Swell.pose(global_position, global_basis, seconds, underway * .32)
 
+func surface_height_at(point: Vector3) -> float:
+	var p := to_local(point)
+	var up := hull_swell.basis.y
+	return global_position.y + hull_swell.origin.y + WATER_Y - (up.x*p.x+up.z*p.z)/up.y
+
+func _water_contact(local_point: Vector3) -> Vector3:
+	var p := visual.to_global(local_point)
+	p.y = surface_height_at(p)
+	return to_local(p)
+
+func bow_foam_offset(side: float, travel: float) -> Vector3:
+	return Vector3(side*(.32 if travel>0 else .65),WATER_Y,2.55 if travel>0 else -2.35)
+
 func _process(delta: float) -> void:
 	if not _authority():
 		global_position = global_position.lerp(_network_position, 1.0 - exp(-delta * 18.0))
@@ -402,7 +417,8 @@ func _process(delta: float) -> void:
 			_settle_rowing_time(delta)
 	var teleported := _sample_water_velocity(delta) if visual != null else false
 	if visual != null:
-		hull_swell = view_swell(Swell.seconds())
+		_water_seconds = Swell.seconds()
+		hull_swell = view_swell(_water_seconds)
 		visual.transform = hull_swell
 	_sync_passenger()
 	if animation_player != null:
@@ -836,9 +852,9 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 	var strength := clampf(_fx_speed / MAX_SPEED, 0.0, 1.0)
 	# The imported hull's pointed bow is +Z; its flat transom is -Z.
 	var travel := 1.0 if _fx_velocity.dot(global_basis.z) >= 0 else -1.0
-	_wake.position.z = -2.5 * travel
+	_wake.position = _water_contact(Vector3(0,WATER_Y,-2.5*travel))
 	if _surface_wake != null:
-		_surface_wake.advance(delta, visual.to_global(Vector3(0, WATER_Y + 0.01, -2.4 * travel)), global_basis.x, strength if moving else 0.0, teleported)
+		_surface_wake.advance(delta, to_global(_wake.position)+Vector3.UP*.02, global_basis.x, strength if moving else 0.0, teleported)
 	_wake.emitting = moving
 	_wake.amount_ratio = maxf(0.05, strength * strength)
 	var wake_mat := _wake.process_material as ParticleProcessMaterial
@@ -848,7 +864,7 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 	for i in range(_bow_foam.size()):
 		var side := -1.0 if i == 0 else 1.0
 		var foam := _bow_foam[i]
-		foam.position = Vector3(side * (0.32 if travel > 0 else 0.65), WATER_Y, 2.55 if travel > 0 else -2.35)
+		foam.position = _water_contact(bow_foam_offset(side,travel))
 		foam.emitting = moving
 		foam.amount_ratio = maxf(0.05, strength)
 		var mat := foam.process_material as ParticleProcessMaterial
@@ -857,12 +873,15 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 		mat.initial_velocity_max = 0.3 + strength * 0.65
 		var spray := _bow_spray[i]
 		spray.position = foam.position
+		var contact := to_global(foam.position)
+		var ahead := contact + global_basis.z * travel
+		var impact := clampf(.45 + (surface_height_at(ahead)-contact.y)*4.0,.15,1.0)
 		spray.emitting = moving and strength > 0.3
-		spray.amount_ratio = maxf(0.05, strength * strength)
+		spray.amount_ratio = maxf(0.05, strength * strength * impact)
 		var spray_mat := spray.process_material as ParticleProcessMaterial
 		spray_mat.direction = Vector3(side * 0.7, 0.65, -travel * 0.5).normalized()
 		spray_mat.initial_velocity_min = 0.3 + strength * 0.3
-		spray_mat.initial_velocity_max = 0.5 + strength * 0.75
+		spray_mat.initial_velocity_max = 0.5 + strength * 0.75 + impact*.35
 	if _wake_audio != null and _wake_audio.stream != null:
 		var target := lerpf(-24.0, -8.0, strength) if moving else -80.0
 		_wake_audio.volume_db = lerpf(_wake_audio.volume_db, target, 1.0 - exp(-delta * 4.0))
@@ -889,8 +908,7 @@ func _update_oar_fx(delta: float, teleported: bool) -> void:
 		var blade_velocity: Vector3 = _blade_velocities[i]
 		_previous_blades[i] = blade
 		var depth := pivot.y - blade.y
-		var up := hull_swell.basis.y
-		var water_y := hull_swell.origin.y + WATER_Y - (up.x * blade.x + up.z * blade.z) / up.y
+		var water_y := surface_height_at(to_global(blade)) - global_position.y
 		var contact := pivot.lerp(blade, clampf((pivot.y - water_y) / maxf(depth, 0.001), 0.0, 1.0))
 		contact.y = water_y
 		var pulling := rowing and not teleported and blade.y < water_y and blade_velocity.z > 0.15 and blade_velocity.length() < 6.0

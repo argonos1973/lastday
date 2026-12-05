@@ -86,10 +86,13 @@ func walk(body: CharacterBody3D, target: Vector3) -> bool:
 		await physics_frame
 		var delta := target-body.position
 		if Vector2(delta.x,delta.z).length()<.16:
+			if absf(delta.y)>=.22:
+				print("WALK_HEIGHT position=",body.position," target=",target)
 			return absf(delta.y)<.22
 		var horizontal:=Vector3(delta.x,0,delta.z)
 		body.velocity=horizontal.normalized()*minf(3,horizontal.length()/body.get_physics_process_delta_time())+Vector3.DOWN*2
 		body.move_and_slide()
+	print("WALK_BLOCKED position=",body.position," target=",target)
 	return false
 
 func architecture(world) -> void:
@@ -187,6 +190,7 @@ func homestead(world: CoastWorld) -> void:
 	var bodies := house.find_children("*","StaticBody3D",true,false)
 	check(not bodies.is_empty() and not (bodies[0].collision_layer & C.BED_LAYER),
 		"La casa tiene paredes fisicas sin convertir su techo en suelo de la isla")
+	await house_entry(world)
 	var manager := SurvivorBotManager.new()
 	manager.world = world
 	var pumps := [0,0,0]
@@ -219,6 +223,19 @@ func homestead(world: CoastWorld) -> void:
 	await world.handle_world_action(tap,actor)
 	check(actor.inventory.get_item_count("Botella de agua llena") == 1, "Rellenar la botella con agua de la bomba")
 	world._create_house_loot()
+	actor._held_item_reference = null
+	for item_name in ["Semillas","Azada","Pala"]:
+		for id: String in world.coast_loot:
+			var data: Dictionary = world.coast_loot[id]
+			if not id.begins_with("coast_beach_loot_") or data.name != item_name:
+				continue
+			var action: WorldAction = world.world_actions_by_id[id]
+			actor.position = action.position
+			var before: int = actor.inventory.get_item_count(item_name)
+			await world._execute_world_action(action,actor)
+			check(actor.inventory.get_item_count(item_name) == before+int(data.qty) and world.is_action_depleted(id),
+				"Recoger el suministro de playa con su cantidad real: "+item_name)
+			break
 	var rods := 0
 	for key: String in world.world_actions_by_id:
 		if key.begins_with("coast_beach_rod_"):
@@ -312,18 +329,68 @@ func homestead(world: CoastWorld) -> void:
 	world.player = null
 	actor.free()
 
+func house_entry(world: CoastWorld) -> void:
+	var house: Node3D = world.get_node("NorthHouseCollision")
+	var body := CharacterBody3D.new()
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .35
+	capsule.height = 1.75
+	shape.shape = capsule
+	shape.position.y = .9
+	body.add_child(shape)
+	body.floor_snap_length = .4
+	world.add_child(body)
+	var start := house.position + Vector3(-1.56, 0, 6.6)
+	start.y = world.east_ground_hit(start).position.y + .04
+	body.position = start
+	for local: Vector3 in [Vector3(-1.56,.40,4.3),Vector3(-1.56,.47,2.6),Vector3(0,.46,0)]:
+		check(await walk(body,house.position+local), "Entrar andando en casa norte: "+str(local))
+	var space := world.get_world_3d().direct_space_state
+	var p := house.position
+	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3(4,1.5,0),p+Vector3(0,1.5,0),1)).is_empty(),
+		"La entrada abierta conserva las paredes de la casa")
+	check(world._is_player_in_house(p+Vector3(0,.5,0)) and not world._is_player_in_house(p+Vector3(0,5,0))
+		and not world._is_player_in_house(p+Vector3(-1.56,.5,4.3)), "Abrigo solo dentro de casa, no sobre el techo ni en el porche")
+	for i in 40:
+		await physics_frame
+		body.velocity = Vector3(3,-2,0)
+		body.move_and_slide()
+	check(body.position.x>p.x+2.2 and body.position.x<p.x+2.8,
+		"La pared detiene al jugador tambien desde el interior")
+	check(await walk(body,house.position+Vector3(-1.56,.47,2.6))
+		and await walk(body,house.position+Vector3(-1.56,.40,4.3))
+		and await walk(body,start), "Salir andando de la casa norte hasta la isla")
+	body.free()
+
 func sea_trial(world: CoastWorld) -> void:
 	var actor := Fixtures.TestPlayer.new()
 	world.add_child(actor)
 	world.player = actor
 	actor.set_physics_process(false)
 	actor.camera.make_current()
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	var output := "res://build/tmp"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			output = arg.trim_prefix("--preview-output=")
 	await physics_frame
 	await physics_frame
 	for id: String in ["east","east2"]:
 		var boat = world.east_boats[id]
 		boat.set_physics_process(false)
 		boat.set_process(false)
+		var mooring_error := 0.0
+		var mooring_transform: Transform3D = boat.transform
+		var water := world.get_node("CoastalWater")
+		for i in 120:
+			var t := i*.1
+			var pose: Transform3D = boat.view_swell(t)
+			var surface: float = water.sea_surface.height_at(boat.global_position,t)
+			mooring_error = maxf(mooring_error,absf(C.WATER_Y+pose.origin.y-surface))
+		check(mooring_error<.08 and boat.transform.is_equal_approx(mooring_transform),
+			"Amarre sigue el agua renderizada sin mover la fisica: %s (error %.3f m)" % [id,mooring_error])
 		boat.position = Vector3(580,C.MOORING.y,690)
 		boat.rotation.y = PI/2
 		actor.position = boat.position
@@ -334,7 +401,11 @@ func sea_trial(world: CoastWorld) -> void:
 		var camera_tilt := 0.0
 		var grip_error := 0.0
 		var physical := true
+		var foam_error := 0.0
+		var wake_error := 0.0
+		var sprayed := false
 		var skel := actor._find_skeleton(actor.third_person_model)
+		camera.make_current()
 		for i in 240:
 			boat.accept_input(1, Vector2(0,-1))
 			boat.simulate(1.0/30)
@@ -346,6 +417,13 @@ func sea_trial(world: CoastWorld) -> void:
 			tilt = maxf(tilt, boat.visual.basis.y.angle_to(Vector3.UP))
 			var level_forward: Vector3 = (boat.global_basis * Vector3(0,-2.6,7)).normalized()
 			camera_tilt = maxf(camera_tilt, level_forward.angle_to(-actor.camera.global_basis.z))
+			for foam: GPUParticles3D in boat._bow_foam:
+				foam_error = maxf(foam_error,absf(foam.global_position.y-boat.surface_height_at(foam.global_position)))
+			for sample: Dictionary in boat._surface_wake.samples:
+				wake_error = maxf(wake_error,absf(sample.pos.y-boat.surface_height_at(sample.pos)-.02))
+			sprayed = sprayed or (boat._bow_spray[0].emitting and boat._bow_spray[0].amount_ratio>.1)
+			camera.position = boat.visual.to_global(Vector3(4.6,2.9,5.0))
+			camera.look_at(boat.visual.global_position+Vector3.UP*.35)
 			if i%15 == 0:
 				skel.force_update_all_bone_transforms()
 				var oar: Node3D = boat._oars[0]
@@ -354,10 +432,18 @@ func sea_trial(world: CoastWorld) -> void:
 				grip_error = maxf(grip_error,wrist.distance_to(target))
 			if DisplayServer.get_name() != "headless":
 				await RenderingServer.frame_post_draw
+				if i in [120,200]:
+					root.get_texture().get_image().save_png(output+"/sea-trial-%s-%d.png"%[id,i])
 		print("TRAVESIA ",id," heave_m=",crest-trough," hull_deg=",rad_to_deg(tilt)," camera_deg=",rad_to_deg(camera_tilt)," grip_m=",grip_error)
 		check(boat.position.x>598 and physical and crest-trough>.24 and tilt>deg_to_rad(2)
 			and camera_tilt>deg_to_rad(.8) and grip_error<.05, "Barca, remero y camara cabalgan el oleaje: "+id)
+		check(foam_error<.01 and wake_error<.01 and sprayed,
+			"Espuma y estela sobre el oleaje, con salpicadura en proa: %s (%.4f / %.4f m)" % [id,foam_error,wake_error])
+		check(int(water.material_override.get_shader_parameter("boat_count")) == 5,
+			"Agua y cascos de las cinco barcas costeras sincronizados")
 		boat._release_passenger()
+	actor.camera.make_current()
+	camera.free()
 	var buoys := 0
 	var wet := true
 	var moves := false
@@ -497,10 +583,13 @@ func run() -> void:
 	var tool_count:=0
 	var dry_loot:=true
 	var camo_count:=0
+	var beach_items := {}
 	for id in world.coast_loot:
 		var entry: Dictionary=world.coast_loot[id]
 		if str(id).begins_with("coast_beach_"):
 			beach_count+=1
+			var name_: String = entry.name
+			beach_items[name_] = int(beach_items.get(name_,0))+1
 		elif str(id).begins_with("coast_depot_"):
 			depot_count+=1
 		elif str(id).begins_with("coast_tool_"):
@@ -521,6 +610,11 @@ func run() -> void:
 		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
 	check(military_count==48 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
 		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
+	var bottles := int(beach_items.get("Botella de plastico",0))+int(beach_items.get("Botella de agua llena",0))
+	var food := int(beach_items.get("Lata de guiso",0))+int(beach_items.get("Lata de atun",0))
+	check(bottles < beach_count*.16 and food > beach_count*.40 and beach_items.get("Semillas",0)>=8
+		and beach_items.get("Azada",0)>=4 and beach_items.get("Pala",0)>=4,
+		"Reparto de playa: "+str(beach_items))
 	var garments:=0
 	for id in world.coast_loot:
 		if "_tent_" in str(id) and world.coast_loot[id].type in ["clothing","backpack"] \

@@ -9,6 +9,7 @@ var distance_along := 0.0
 var last_sample := Vector3.ZERO
 var last_strength := 0.0
 var track := 0
+var surface_height: Callable
 
 func _ready() -> void:
 	top_level = true
@@ -51,6 +52,15 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 func _rebuild() -> void:
 	var surface := mesh as ImmediateMesh
 	surface.clear_surfaces()
+	if surface_height.is_valid():
+		for sample in samples:
+			var p: Vector3 = sample.pos
+			var right: Vector3 = sample.right
+			right.y = 0
+			p.y = surface_height.call(p) + .02
+			right.y = (float(surface_height.call(p+right))-float(surface_height.call(p-right)))*.5
+			sample.pos = p
+			sample.right = right
 	if samples.size() < 2:
 		return
 	# Two widening pairs of crests plus broken turbulence down the middle.

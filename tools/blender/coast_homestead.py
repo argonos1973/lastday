@@ -4,8 +4,9 @@ import sys
 from pathlib import Path
 
 import bpy
+import bmesh
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coast_station_harbor import Builder, make_pbr_tex_mat, make_solid_mat
@@ -20,6 +21,76 @@ def export(name, objects):
         obj.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(OUT / (name + ".glb")), use_selection=True,
                               export_animations=False, export_yup=True)
+
+
+def open_front_door(solid):
+    """Swing the authored door out of the doorway, retaining its atlas UVs."""
+    panel = [v for v in solid.data.vertices
+             if -2.062 < v.co.x < -1.059 and 3.012 < -v.co.y < 3.088
+             and .488 < v.co.z < 2.618]
+    if len(panel) < 8:
+        raise RuntimeError("North house front door no longer matches the source mesh")
+    hinge = Vector((-2.061, -3.05, .489))
+    turn = Matrix.Rotation(math.radians(-105), 3, "Z")
+    for vertex in panel:
+        vertex.co = hinge + turn @ (vertex.co - hinge)
+    solid.data.update()
+    # The source uses closed display recesses behind both door panels.
+    # Keep the jambs and sills at the facades, opening their backs to the room.
+    bm = bmesh.new()
+    bm.from_mesh(solid.data)
+    for left, right, lo, hi, cut, front in [
+            (-2.16, -.96, 1.04, 3.31, 2.92, True),
+            (.80, 2.00, -3.25, -.98, -2.86, False)]:
+        def in_recess(vertex):
+            p = vertex.co
+            return left <= p.x <= right and .40 <= p.z <= 2.64 and lo <= -p.y <= hi
+        faces = [f for f in bm.faces if all(in_recess(v) for v in f.verts)]
+        geom = set(faces)
+        for face in faces:
+            geom.update(face.edges)
+            geom.update(face.verts)
+        bmesh.ops.bisect_plane(bm, geom=list(geom), dist=.00001,
+                              plane_co=(0, -cut, 0), plane_no=(0, 1, 0))
+        remove = [f for f in bm.faces if all(in_recess(v) and
+                  (-v.co.y <= cut+.0001 if front else -v.co.y >= cut-.0001) for v in f.verts)]
+        bmesh.ops.delete(bm, geom=remove, context="FACES")
+    bm.to_mesh(solid.data)
+    bm.free()
+    # The log walls are thin sheets. Their inner faces must remain visible.
+    for material in solid.data.materials:
+        material.use_backface_culling = False
+
+
+def entry_walkway():
+    """A continuous plank approach bridges the porch lip and the door sill."""
+    material = make_pbr_tex_mat(
+        "NorthHouseEntryWood",
+        ROOT / "assets/external/textures/wood_floor_deck/wood_floor_deck_diff_4k.jpg",
+        (.48, .37, .26), .9, size=512)
+    objects = []
+    for label, front_z, front_y, back_z, back_y, left, right in [
+            ("Ramp", 6.4, -.2, 4.7, .40, -2.26, -.86),
+            ("Porch", 4.7, .40, 3.5, .40, -2.26, -.86),
+            ("Sill", 3.5, .40, 2.7, .49, -2.26, -.86),
+            ("Floor", 2.86, .49, -2.85, .49, -2.98, 2.82)]:
+        # Godot coordinates are converted to Blender x,-z,y.
+        points = [(x, -z, y) for x in [left, right]
+                  for z, y0 in [(front_z, front_y), (back_z, back_y)]
+                  for y in [y0-.07, y0]]
+        mesh = bpy.data.meshes.new("Entry"+label)
+        mesh.from_pydata(points, [], [(1, 5, 7, 3), (0, 2, 6, 4), (0, 4, 5, 1),
+                                      (2, 3, 7, 6), (0, 1, 3, 2), (4, 6, 7, 5)])
+        mesh.materials.append(material)
+        uv = mesh.uv_layers.new(name="UVMap")
+        for face in mesh.polygons:
+            for loop in face.loop_indices:
+                vertex = mesh.vertices[mesh.loops[loop].vertex_index].co
+                uv.data[loop].uv = (vertex.x*.7, vertex.y*.7)
+        obj = bpy.data.objects.new("NorthEntry"+label, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        objects.append(obj)
+    return objects
 
 
 def build_house():
@@ -43,12 +114,18 @@ def build_house():
             factor = 1024 / max(w, h)
             image.scale(round(w * factor), round(h * factor))
             image.pack()
+    solid = next(o for o in house if "Alpha" not in o.name)
+    open_front_door(solid)
+    walkway = entry_walkway()
+    house.extend(walkway)
     export("north_house", house)
     # Exclude the diorama ground and alpha cards (grass), not the porch.
-    solid = next(o for o in house if "Alpha" not in o.name)
     solid.name = "WesternHouse-colonly"
     solid.data.materials.clear()
-    export("north_house_physics", [solid])
+    for obj in walkway:
+        obj.name += "-colonly"
+        obj.data.materials.clear()
+    export("north_house_physics", [solid, *walkway])
 
 
 def build_pump():
@@ -115,5 +192,7 @@ def build_pump():
     export("hand_pump", [pump])
 
 
-build_house()
-build_pump()
+if __name__ == "__main__":
+    build_house()
+    if "--house-only" not in sys.argv:
+        build_pump()

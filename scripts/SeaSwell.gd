@@ -4,6 +4,66 @@ extends RefCounted
 const WAVE_A := Vector4(.166, .07, 1.03, .38)
 const WAVE_B := Vector4(.064, -.18, .83, .17)
 
+## Samples the triangles actually displaced by water.gdshader. Evaluating
+## the sine at the boat alone misses interpolation across the 8 m sea grid.
+class SurfaceSampler extends RefCounted:
+	const CELL_SIZE := 8.0
+	var points := PackedVector3Array()
+	var strengths := PackedFloat32Array()
+	var indices := PackedInt32Array()
+	var cells: Dictionary = {}
+
+	func _init(mesh: Mesh, placement: Transform3D) -> void:
+		var arrays := mesh.surface_get_arrays(0)
+		points = arrays[Mesh.ARRAY_VERTEX].duplicate()
+		indices = arrays[Mesh.ARRAY_INDEX]
+		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		strengths.resize(points.size())
+		for i in points.size():
+			points[i] = placement * points[i]
+			var p := points[i]
+			# Same shore-depth and horizon-edge fades as water.gdshader.
+			var edge := minf(minf(p.x-500,1050-p.x),minf(p.z+500,900-p.z))
+			strengths[i] = smoothstep(.02,.85,1.0-uv[i].distance_to(Vector2(.5,.5))*2.0) \
+				* smoothstep(0,24,edge)
+		for offset in range(0,indices.size(),3):
+			var a := points[indices[offset]]
+			var b := points[indices[offset+1]]
+			var c := points[indices[offset+2]]
+			var lo := Vector2(minf(a.x,minf(b.x,c.x)),minf(a.z,minf(b.z,c.z)))
+			var hi := Vector2(maxf(a.x,maxf(b.x,c.x)),maxf(a.z,maxf(b.z,c.z)))
+			for x in range(floori(lo.x/CELL_SIZE),floori(hi.x/CELL_SIZE)+1):
+				for z in range(floori(lo.y/CELL_SIZE),floori(hi.y/CELL_SIZE)+1):
+					var key := Vector2i(x,z)
+					if not cells.has(key):
+						cells[key] = PackedInt32Array()
+					cells[key].append(offset)
+
+	func height_at(position: Vector3, t: float) -> float:
+		var key := Vector2i(floori(position.x/CELL_SIZE),floori(position.z/CELL_SIZE))
+		var p := Vector2(position.x,position.z)
+		for offset: int in cells.get(key,PackedInt32Array()):
+			var ia := indices[offset]
+			var ib := indices[offset+1]
+			var ic := indices[offset+2]
+			var a := Vector2(points[ia].x,points[ia].z)
+			var b := Vector2(points[ib].x,points[ib].z)
+			var c := Vector2(points[ic].x,points[ic].z)
+			var area := (b-a).cross(c-a)
+			if absf(area)<.000001:
+				continue
+			var wa := (b-p).cross(c-p)/area
+			var wb := (c-p).cross(a-p)/area
+			var wc := 1.0-wa-wb
+			if minf(wa,minf(wb,wc)) >= -.00001:
+				return _vertex_height(ia,t)*wa + _vertex_height(ib,t)*wb + _vertex_height(ic,t)*wc
+		return NAN
+
+	func _vertex_height(i: int, t: float) -> float:
+		var p := points[i]
+		return p.y + (sin(p.x*WAVE_A.x+p.z*WAVE_A.y+t*WAVE_A.z)*WAVE_A.w \
+			+ sin(p.x*WAVE_B.x+p.z*WAVE_B.y+t*WAVE_B.z)*WAVE_B.w)*strengths[i]
+
 static func seconds() -> float:
 	return Time.get_ticks_msec() * .001
 
@@ -11,6 +71,11 @@ static func configure(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("sea_wave_a", WAVE_A)
 	mat.set_shader_parameter("sea_wave_b", WAVE_B)
 	mat.set_shader_parameter("sea_seconds", seconds())
+
+static func height(pos: Vector3, t: float, strength: float) -> float:
+	var a := pos.x * WAVE_A.x + pos.z * WAVE_A.y + t * WAVE_A.z
+	var b := pos.x * WAVE_B.x + pos.z * WAVE_B.y + t * WAVE_B.z
+	return (sin(a)*WAVE_A.w + sin(b)*WAVE_B.w)*strength
 
 static func pose(pos: Vector3, yaw_basis: Basis, t: float, strength: float) -> Transform3D:
 	var a := pos.x * WAVE_A.x + pos.z * WAVE_A.y + t * WAVE_A.z

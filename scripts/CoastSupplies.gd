@@ -27,10 +27,17 @@ static func on_island(xz: Vector2) -> Vector3:
 	p.y = Landscape.height_at(p, OFFSET)
 	return p
 
+static func inside_house(pos: Vector3) -> bool:
+	var local := Vector2(pos.x,pos.z)-HOUSE
+	if local.x <= -2.9 or local.x >= 2.8 or absf(local.y) >= 2.9:
+		return false
+	var height := pos.y-on_island(HOUSE).y+.06
+	return height > .2 and height < 3.35
+
 static var _clearances: Array[Rect2] = []
 static func clearances() -> Array[Rect2]:
 	if _clearances.is_empty():
-		_clearances.append(Rect2(HOUSE - Vector2(4.6,4.9), Vector2(9.2,10.8)))
+		_clearances.append(Rect2(HOUSE - Vector2(4.6,4.9), Vector2(9.2,11.6)))
 		for p: Vector2 in PUMPS.values():
 			_clearances.append(Rect2(p - Vector2.ONE * 1.1, Vector2.ONE * 2.2))
 	return _clearances
@@ -44,6 +51,10 @@ static func create(world, server: bool) -> void:
 	shell.name = "NorthHouseCollision"
 	shell.position = p
 	world.add_child(shell)
+	for shape: CollisionShape3D in shell.find_children("*","CollisionShape3D",true,false):
+		if shape.shape is ConcavePolygonShape3D:
+			# The authored wall sheets also stop movement from inside the room.
+			shape.shape.backface_collision = true
 	world._register_wildlife_blocker(p, 4.5)
 	if not server:
 		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)

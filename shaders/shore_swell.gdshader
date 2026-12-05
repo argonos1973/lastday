@@ -3,6 +3,7 @@ shader_type spatial;
 // the water raised above the surface is drawn, crests carry foam, and the
 // square outline fades out so neighbouring patches merge into one surf zone.
 render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
+#include "boat_water_mask.gdshaderinc"
 
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
 uniform vec3 water_color : source_color = vec3(.085,.21,.23);
@@ -22,6 +23,7 @@ void vertex() {
 }
 
 void fragment() {
+    if (inside_boat(world_pos)) { discard; }
     vec2 a = abs(local_xz);
     float fade = (1.0 - smoothstep(.45,.97,a.x)) * (1.0 - smoothstep(.45,.97,a.y));
     float body = smoothstep(crest_low, crest_high, height);

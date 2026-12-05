@@ -12117,15 +12117,27 @@ func _create_house_loot() -> void:
 		"jacket": tent_loot_pool[8], "food": tent_loot_pool[15],
 		"headlamp": headlamp,
 	})
+	# Coastal weights: half food, then seeds and cultivation tools; bottles
+	# occupy two of 24 slots. This pool uses the coast's own RNG and IDs.
+	var beach_seeds := {"name":"Semillas","type":"resource","weight":.05,"qty":3,"use":0.0,
+		"paths":[FARMING_DIR+"farm_seed_pouch.glb"],"scale":1.0,"rot":Vector3(0,35,0)}
+	var beach_pool: Array = []
+	for i in 6:
+		beach_pool.append_array([house_loot_pool[4],house_loot_pool[5]])
+	for i in 4:
+		beach_pool.append(beach_seeds)
+	for i in 2:
+		beach_pool.append_array([house_loot_pool[17],house_loot_pool[18]])
+	beach_pool.append_array([house_loot_pool[0],house_loot_pool[3],
+		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
+		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
+		{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}])
 	Coast.Military.spawn_loot(self,{
 		"m4":m4_template,"m4_mag":m4_mag_template,"rifle":rifle_template,"mag":mag_template,
 		"vest":tent_loot_pool[18],"helmet":tent_loot_pool[14],"backpack":tent_loot_pool[19],
 		"pants":tent_loot_pool[4],"jacket":tent_loot_pool[10],"food":tent_loot_pool[15],"headlamp":headlamp,
-	},[house_loot_pool[0],house_loot_pool[3],house_loot_pool[4],house_loot_pool[5],
-		{"name":"Cerillas","type":"tool_matches","weight":.05,"qty":1,
-		"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005},
-		{"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
-		"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02}],
+	},beach_pool,
 	# Almacén de la base del cayo: dos filas de comida enlatada y agua.
 	[{"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
 		"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
@@ -16141,6 +16153,7 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if Coast.Supplies.inside_house(pos): return true
 	if Coast.Military.inside_shelter(pos): return true
 	if CityExpansion.inside_building(pos): return true
 	if HighMountainZone.inside_summit_shelter(pos): return true

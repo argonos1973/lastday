@@ -2,7 +2,9 @@ extends MeshInstance3D
 class_name RiverWater
 
 const Swell = preload("res://scripts/SeaSwell.gd")
+const BoatMask = preload("res://scripts/BoatWaterMask.gd")
 var open_sea := false
+var sea_surface: Swell.SurfaceSampler
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
@@ -22,6 +24,8 @@ func set_is_lake(value: bool) -> void:
 	_is_lake = value
 
 func _ready() -> void:
+	# Hull presentation runs at 100. Mask the same transform that is drawn.
+	process_priority = 110
 	if material_override != null:
 		_material = material_override.duplicate()
 		material_override = _material
@@ -58,6 +62,7 @@ func _ready() -> void:
 		if open_sea:
 			Swell.configure(_material)
 			_material.set_shader_parameter("shallow_strength", 1.0)
+			sea_surface = Swell.SurfaceSampler.new(mesh,global_transform)
 		var direction := global_basis.x.normalized()
 		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
@@ -77,6 +82,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if (open_sea or _is_lake) and _material is ShaderMaterial:
+		BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
 		_material.set_shader_parameter("sea_seconds", Swell.seconds())
 	if _reflection != null:

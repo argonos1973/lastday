@@ -2,6 +2,7 @@ shader_type spatial;
 // Do not write the water plane into the depth buffer: fish and the riverbed
 // must remain visible through the transparent surface.
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+#include "boat_water_mask.gdshaderinc"
 
 uniform sampler2D water_noise_1 : repeat_enable, filter_linear_mipmap;
 uniform sampler2D water_noise_2 : repeat_enable, filter_linear_mipmap;
@@ -52,9 +53,11 @@ void vertex() {
             VERTEX.y += deep*smoothstep(0.,24.,min(edge.x,edge.y))*dot(sin(phase),vec2(sea_wave_a.w,sea_wave_b.w));
         }
     }
+    world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 }
 
 void fragment() {
+    if (inside_boat(world_pos)) { discard; }
     vec2 flow = current_direction * flow_speed * flow_direction_multiplier;
     if (!use_river_flow) { flow = vec2(.14,.09); }
     vec2 p = world_pos.xz;
