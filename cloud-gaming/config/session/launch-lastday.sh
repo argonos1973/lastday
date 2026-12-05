@@ -10,6 +10,19 @@ while [ "$n" -lt 100 ]; do
   n=$((n + 1))
   sleep 0.2
 done
+# Godot 4.7 can strand the audio mutex if Pulse replaces auto_null during
+# playback. Wait for the permanent Selkies sink, not just the Pulse socket.
+audio_driver=Dummy
+n=0
+while [ "$n" -lt 20 ]; do
+  if timeout 1 wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null | grep -Fq 'node.name = "output"'; then
+    export PULSE_SINK=output
+    audio_driver=PulseAudio
+    break
+  fi
+  sleep 0.25
+  n=$((n + 1))
+done
 # Without a cursor theme, Godot inherits X11's root X in menus. Selkies
 # streams that actual shape; changing it here preserves hidden/captured mode.
 if command -v xsetroot >/dev/null 2>&1; then
@@ -24,6 +37,9 @@ resolution="${DISPLAY_SIZEW:-1600}x${DISPLAY_SIZEH:-900}"
 # in long sessions and froze the stream. Keep only the tail of the log.
 LOG=/tmp/lastday.log
 : > "$LOG"
+if [ "$audio_driver" = Dummy ]; then
+  echo "Last Day: session audio output unavailable; starting without sound" >>"$LOG"
+fi
 ( while :; do
     sleep 120
     sz=$(stat -c%s "$LOG" 2>/dev/null || echo 0)
@@ -37,4 +53,4 @@ LOG=/tmp/lastday.log
 # village: gpu p95 24 ms vs 53-66 ms with two sessions sharing the chip,
 # render_cpu 7 ms vs 17 ms), which is what makes two simultaneous sessions
 # viable. Fall back by dropping the two rendering flags if artifacts appear.
-exec ./LastDay.x86_64 --resolution "$resolution" --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
+exec ./LastDay.x86_64 --resolution "$resolution" --audio-driver "$audio_driver" --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1

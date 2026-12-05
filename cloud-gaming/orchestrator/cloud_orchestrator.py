@@ -210,6 +210,7 @@ def create_container(sess):
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
         "-v", f"{SUPPORT}:/opt/lastday-cloud-support:ro",
+        "-v", f"{SUPPORT}/60-lastday-output.conf:/etc/pipewire/pipewire-pulse.conf.d/60-lastday-output.conf:ro",
         "-v", f"{home}:/home/ubuntu",
         "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
         "-e", "SELKIES_MODE=websockets", "-e", "SELKIES_ENABLE_DUAL_MODE=false",
