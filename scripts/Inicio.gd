@@ -289,6 +289,15 @@ void fragment(){
 	fill.light_energy = .65
 	viewport.add_child(fill)
 	fill.look_at_from_position(Vector3(-2,1,2),Vector3.ZERO)
+	# Rear studio lights keep dark fur readable against the forest backdrop
+	# while the garment retains its actual color and material.
+	for side in [-1, 1]:
+		var rim := DirectionalLight3D.new()
+		rim.light_color = Color(.90,.94,1)
+		rim.light_energy = 1.1
+		rim.light_specular = 0.0
+		viewport.add_child(rim)
+		rim.look_at_from_position(Vector3(side * 2,2,-3),Vector3.ZERO)
 	_char_preview_cam = Camera3D.new()
 	_char_preview_cam.fov = 42
 	var studio := Environment.new()

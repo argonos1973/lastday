@@ -158,8 +158,9 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 			seen_pants[iname] = true
 			if inv_item.has("clothing_camo"):
 				inv_camo[iname] = inv_item["clothing_camo"]
-			if not pelt_species.has(iname) and inv_item.has("pelt_species"):
-				pelt_species[iname] = str(inv_item["pelt_species"])
+		if iname in GameConst.PELT_FUR_ITEMS and not pelt_species.has(iname):
+			# Older saves keep the species only on the first matching inventory item.
+			pelt_species[iname] = str(inv_item.get("pelt_species", ""))
 		if inv_item.has("clothing_color") and PlayerController.clothing_accepts_color(iname):
 			var cc = inv_item["clothing_color"]
 			if cc is Array and cc.size() >= 3:
@@ -323,10 +324,7 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 			elif nl == "soldier_torso":
 				m.visible = show_soldier_torso
 				if m.visible:
-					var _pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")),torso_item) if is_pelt_torso else null
-					if _pf != null:
-						m.material_override = _pf
-					elif torso_item.find("camuflaje") >= 0 or torso_item == "Chaqueta militar":
+					if torso_item.find("camuflaje") >= 0 or torso_item == "Chaqueta militar":
 						_mat_camo(m, Color(0.32, 0.28, 0.16) if torso_item.find("desert") >= 0 else Color(0.18, 0.22, 0.13))
 					else:
 						_mat(m, MaterialFactory.KHAKI)
@@ -351,7 +349,7 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 		var pj := MilitaryJacketsScript.attach(model, "Chaqueta de campaña verde")
 		if pj != null:
 			pj.visible = true
-			var pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")),torso_item)
+			var pf := MaterialFactory.pelt_fur_material(str(pelt_species.get(torso_item, "")))
 			if pf != null:
 				pj.material_override = pf
 	for autumn_item in [torso_item, legs_item, feet_item, head_item]:

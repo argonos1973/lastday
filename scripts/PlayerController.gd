@@ -3580,7 +3580,7 @@ func _create_custom_desnudo_meshes(character_scale: float = 1.0) -> void:
 static func soldier_pants_material(item_name: String, loot_color: Color, species: String) -> Material:
 	var cfg: Dictionary = SURVIVAL_CLOTHING[item_name]
 	if item_name in GameConst.PELT_FUR_ITEMS and not species.is_empty():
-		return MaterialFactory.pelt_fur_material(species, item_name)
+		return MaterialFactory.pelt_fur_material(species)
 	if cfg.has("camo"):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = MaterialFactory.make_camo_texture(cfg["camo"])
@@ -3632,7 +3632,7 @@ func _wear_survival_clothing(item_name: String, worn: bool, loot_color: Color = 
 		elif worn and item_name in GameConst.PELT_FUR_ITEMS and not str(_equipped_pelt.get(item_name, _active_pelt_species)).is_empty():
 			# Una prenda de piel recogida del suelo llega con clothing_color (el
 			# tinte plano del drop): el pelaje de SU especie siempre manda.
-			mi.material_override = MaterialFactory.pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)),item_name)
+			mi.material_override = MaterialFactory.pelt_fur_material(str(_equipped_pelt.get(item_name, _active_pelt_species)))
 		elif worn and loot_color.a > 0.0 and not cfg.has("camo"):
 			mi.material_override = _clothing_material_for(mesh_name, loot_color)
 		elif worn and cfg.has("camo"):
@@ -9433,7 +9433,7 @@ func _build_held_clothing(item_name: String, held_item = null) -> void:
 			MaterialFactory.apply_black_wolf_coat(held_node)
 	elif item_name in GameConst.PELT_FUR_ITEMS and item_name != "Tocado de piel animal":
 		var sp2 := str(ref_item.get_meta("pelt_species", "")) if ref_item is Object and ref_item.has_meta("pelt_species") else ""
-		var fm := MaterialFactory.pelt_fur_material(sp2,item_name) if not sp2.is_empty() else null
+		var fm := MaterialFactory.pelt_fur_material(sp2) if not sp2.is_empty() else null
 		if fm != null:
 			var _hm: Array = []
 			_collect_mesh_instances(held_node, _hm)

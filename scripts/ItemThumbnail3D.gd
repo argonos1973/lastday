@@ -130,7 +130,7 @@ func set_model(paths: Array, scale_value: float = 1.0, extra_rotation_deg: Vecto
 	# node-space AABB sits elsewhere, so the viewport culls it to a blank
 	# icon. Flatten them to static copies that render the bind pose.
 	_flatten_skinned_meshes(inst)
-	var pelt_mat := MaterialFactory.pelt_fur_material(pelt_species,proc_kind) if not pelt_species.is_empty() else null
+	var pelt_mat := MaterialFactory.pelt_fur_material(pelt_species) if not pelt_species.is_empty() else null
 	if proc_kind == "Lobo negro muerto" or (proc_kind == "Tocado de piel animal" and pelt_species == "lobo negro"):
 		MaterialFactory.apply_black_wolf_coat(inst)
 		pelt_mat = null

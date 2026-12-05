@@ -12629,14 +12629,14 @@ func _apply_fur_clothing_material(item_name: String, node: Node, pelt: String = 
 			MaterialFactory.apply_black_wolf_coat(node)
 		return
 	var fur_tints := {
-		"Chaqueta de piel": MaterialFactory.KHAKI,
-		"Pantalones de piel": MaterialFactory.KHAKI,
+		"Chaqueta de piel": PlayerController.SURVIVAL_CLOTHING["Chaqueta de piel"]["tint"],
+		"Pantalones de piel": PlayerController.SURVIVAL_CLOTHING["Pantalones de piel"]["tint"],
 		"Botas de piel": Color(0.38, 0.27, 0.16),
 		"Guantes de piel": Color(0.32, 0.22, 0.13),
 		"Gorro de piel": Color(0.31, 0.22, 0.13),
 	}
 	if fur_tints.has(item_name):
-		var fur_mat := MaterialFactory.pelt_fur_material(pelt,item_name) if not pelt.is_empty() else null
+		var fur_mat := MaterialFactory.pelt_fur_material(pelt)
 		if fur_mat != null:
 			var stack: Array = [node]
 			while not stack.is_empty():

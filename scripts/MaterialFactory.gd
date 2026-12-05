@@ -6,8 +6,7 @@ static var _tex_cache: Dictionary = {}
 const CAMO_WOODLAND: Texture2D = preload("res://assets/textures/clothing/camouflage_woodland.png")
 const KHAKI := Color(0.40, 0.37, 0.22)
 const KHAKI_UNIFORMS := ["Pantalones", "Pantalones militares", "Pantalones militares azules",
-	"Pantalones militares negros II", "Chaqueta militar azul", "Chaqueta militar negra II",
-	"Pantalones de piel", "Chaqueta de piel"]
+	"Pantalones militares negros II", "Chaqueta militar azul", "Chaqueta militar negra II"]
 const CAMO_DESERT: Texture2D = preload("res://assets/textures/clothing/camouflage_desert.png")
 
 const POLY_GRASS_DRY_DIFF := "res://assets/external/polyhaven/grass_medium_01/textures/grass_medium_01_dry_diff_4k.png"
@@ -71,30 +70,25 @@ static func apply_black_wolf_coat(root: Node) -> void:
 	for child in root.get_children():
 		apply_black_wolf_coat(child)
 
-static func pelt_fur_material(species: String, garment := "") -> Material:
+static func pelt_fur_material(species: String) -> Material:
 	if species.is_empty():
 		return null
-	var dyed := garment in ["Pantalones de piel","Chaqueta de piel"]
-	var key := species + (":khaki" if dyed else "")
-	if _pelt_mat_cache.has(key):
-		return _pelt_mat_cache[key]
+	if _pelt_mat_cache.has(species):
+		return _pelt_mat_cache[species]
 	var tex := _pelt_fur_texture(species)
 	if tex == null:
-		_pelt_mat_cache[key] = null
+		_pelt_mat_cache[species] = null
 		return null
 	var sm := ShaderMaterial.new()
 	var sh: Shader = load("res://shaders/pelt_fur.gdshader")
 	if sh == null:
-		_pelt_mat_cache[key] = null
+		_pelt_mat_cache[species] = null
 		return null
 	sm.shader = sh
 	sm.set_shader_parameter("fur_tex", tex)
-	if dyed:
-		sm.set_shader_parameter("dyed", true)
-		sm.set_shader_parameter("tint", KHAKI)
-	elif species == "lobo negro":
+	if species == "lobo negro":
 		sm.set_shader_parameter("tint", BLACK_WOLF_TINT)
-	_pelt_mat_cache[key] = sm
+	_pelt_mat_cache[species] = sm
 	return sm
 
 static func _pelt_fur_texture(species: String) -> Texture2D:

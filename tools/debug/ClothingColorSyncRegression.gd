@@ -140,6 +140,26 @@ func run() -> void:
 	check(feet != null and feet.material_override is ShaderMaterial, "pelt boots keep their own fur shader")
 	var fj2: MeshInstance3D = puppet._survival_cloth_nodes.get("field_jacket_olive")
 	check(fj2 != null and fj2.material_override is ShaderMaterial, "pelt jacket keeps fur with other pelt items equipped")
+	# A reclaimed outfit uses the same undyed hide as the raw pelt. The wire
+	# label wins over a spare; older saves carry the species only in inventory.
+	puppet.puppet_apply_visuals("Chaqueta de piel|oso,Pantalones de piel|lobo negro", "", "")
+	var bear := MaterialFactory.pelt_fur_material("oso") as ShaderMaterial
+	check(bear != null and bear.get_shader_parameter("fur_tex") == load(GameConst.PELT_FUR_TEXTURES["oso"])
+		and fj2.get_active_material(0) == bear, "reclaimed bear jacket wears the bear hide, not uniform khaki")
+	var legs: MeshInstance3D = puppet._survival_cloth_nodes.get("soldier_legs")
+	var black_wolf := MaterialFactory.pelt_fur_material("lobo negro") as ShaderMaterial
+	check(black_wolf != null and legs.get_active_material(0) == black_wolf
+		and black_wolf.get_shader_parameter("tint") == MaterialFactory.BLACK_WOLF_TINT, "pelt trousers keep the black wolf coat")
+	for label in ["Chaqueta de piel|oso", "Chaqueta de piel"]:
+		var preview := (load(GameConst.PLAYER_MODEL) as PackedScene).instantiate() as Node3D
+		world.add_child(preview)
+		var first_species := "zorro" if "|" in label else "oso"
+		InicioSaveIntegration.apply_saved_equipment_preview(preview, {"server_pd": {
+			"clothing": label, "inventory": [{"name": "Chaqueta de piel", "pelt_species": first_species},
+				{"name": "Chaqueta de piel", "pelt_species": "ciervo"}]}})
+		var jacket := preview.find_child("field_jacket_olive", true, false) as MeshInstance3D
+		check(jacket != null and jacket.visible and jacket.get_active_material(0) == bear, "preview restores bear fur: " + label)
+		preview.free()
 	for old_name in ["Chaqueta militar azul","Pantalones militares azules","Pantalones"]:
 		puppet.puppet_apply_visuals(old_name,"","",[Color.BLUE])
 		var garment: MeshInstance3D = puppet._survival_body_nodes.get("Bottoms") if old_name=="Pantalones" else puppet._survival_cloth_nodes.get(PlayerController.SURVIVAL_CLOTHING[old_name].mesh)
