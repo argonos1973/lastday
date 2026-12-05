@@ -2740,7 +2740,10 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# follower cae al pipeline normal (la directiva dirige su exploracion),
 	# ejecuta el encargo y reengancha al leader al expirar. El leader sigue
 	# decidiendo el destino macro — solo cuentan encargos dentro de su orbita.
-	if leader != null and not desperate_team_break and _bot_ai_errand_target(b, leader) == Vector3.INF:
+	if leader != null and not desperate_team_break and _bot_ai_errand_target(b, leader) == Vector3.INF 			and not _bot_corpse_recovery_active(b):
+		# La romeria al cadaver propio rompe la formacion como haria un jugador:
+		# recuperar el rifle y la mochila vale la separacion temporal — al
+		# terminar la mision el seguimiento se reanuda solo.
 		b["_act"] = "team"
 		_tick_teammate_behavior(b, leader, delta)
 		return
@@ -2774,7 +2777,13 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			_tick_loot_pickup(b, loot_action, delta)
 		else:
 			var approach:=preload("res://scripts/CoastMilitary.gd").loot_approach(str(loot_action.get("id","")),lpos)
-			_move_bot_towards(b, approach, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
+			var loot_dist := Vector2(proxy.global_position.x - approach.x, proxy.global_position.z - approach.z).length()
+			if not roof_wary and loot_dist > 30.0:
+				# Botin lejano (isla, cadaver propio): el sprint continuo se
+				# agota antes de llegar — paso de viaje con trote dosificado.
+				_move_bot_travel(b, approach, loot_dist, 3.8, 6.2, delta)
+			else:
+				_move_bot_towards(b, approach, 4.6 if roof_wary else 6.2, delta, "walk" if roof_wary else "run")
 		return
 
 	_pbm("ph06", _ph0)
@@ -3688,6 +3697,17 @@ func _abandon_unreachable_goal(b: Dictionary, goal: Vector3, nav_reason: String 
 	if not sl.is_empty():
 		var sl_pos := _loot_entry_pos(sl)
 		kept.append({"pos": sl_pos, "until": now_s + 240.0})
+		var sl_id := str(sl.get("id", ""))
+		if sl_id.begins_with("death_loot_%d_" % int(b.get("bot_id", 0))):
+			# La ruta al cadaver no existe (agua, interior sellado, malla rota):
+			# un tropiezo aislado puede ser transitorio — al tercer bloqueo la
+			# romeria se da por imposible y la mision termina.
+			var cm: Dictionary = b.get("_mem", {})
+			if cm is Dictionary and cm.get("corpse_loot", {}) is Dictionary:
+				var cl_ab: Dictionary = cm["corpse_loot"]
+				cl_ab["fails"] = int(cl_ab.get("fails", 0)) + 1
+				if int(cl_ab["fails"]) >= 3:
+					cm.erase("corpse_loot")
 		_loot_clear(b)
 	b["_unreachable"] = kept
 	b["path"] = []
@@ -7901,6 +7921,10 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	b["respawn_timer"] = 0.0
 	if world.has_method("_release_dead_owner_wolves"):
 		world._release_dead_owner_wolves(bot_id, str(b["client_id"]), proxy, false)
+	# Inventario del cadaver ANTES de soltarlo: si el bot cayo bien equipado,
+	# su proxima vida recordara que el botin sigue en el suelo y volvera a
+	# por el. Un cuerpo con solo harapos no merece la romeria.
+	_record_corpse_loot_memory(mem, proxy)
 	if world.has_method("_drop_player_loot"):
 		world._drop_player_loot(bot_id, proxy)
 	proxy.set_meta("death_broadcasted", true)
@@ -11813,6 +11837,12 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 	var claims: Dictionary = world.get("_pickup_claims") if "_pickup_claims" in world else {}
 	var claims_until: Dictionary = world.get("_pickup_claim_until") if "_pickup_claim_until" in world else {}
 	var now_ms := Time.get_ticks_msec()
+	# Recuperacion del cadaver propio: un bot bien equipado que murio vuelve a
+	# por el botin de su cuerpo aunque caiga muy lejos del radio oportunista.
+	# El veto de navegacion o la desaparicion de esos drops cierran la mision.
+	var corpse_active := _bot_corpse_recovery_active(b)
+	var corpse_prefix := "death_loot_%d_" % int(b.get("bot_id", 0))
+	var corpse_seen := false
 	for entry in world._dropped_items:
 		if not (entry is Dictionary):
 			continue
@@ -11823,16 +11853,18 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 		var offset := pos - origin
 		var dy_loot := absf(offset.y)
 		var flat_sq := offset.x * offset.x + offset.z * offset.z
+		var id := str(entry.get("id", ""))
+		var own_corpse := corpse_active and id.begins_with(corpse_prefix)
 		# Upper floors remain reachable when beside/inside their building.
 		# Island camps sit on raised terrain. Their supplies remain reachable
 		# from the beach through the normal island navigation graph.
-		if visit_island==0 and dy_loot > 2.4 and flat_sq > 18.0 * 18.0:
-			continue
-		if offset.length_squared() > r_sq and not (dy_loot > 2.4 and flat_sq <= 18.0 * 18.0):
-			continue
+		if not own_corpse:
+			if visit_island==0 and dy_loot > 2.4 and flat_sq > 18.0 * 18.0:
+				continue
+			if offset.length_squared() > r_sq and not (dy_loot > 2.4 and flat_sq <= 18.0 * 18.0):
+				continue
 		if visit_island>0 and BoatTravel.Navigation.island_at(pos)!=visit_island:
 			continue
-		var id := str(entry.get("id", ""))
 		var firearm_probe := {}
 		if str(entry.get("name", "")) in GoalValidator.MILITARY_FIREARMS and b["_firearm_scan"].size() < 6:
 			firearm_probe = {"id": id, "distance": snappedf(offset.length(), 0.1), "reason": "available"}
@@ -11841,6 +11873,8 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 			if not firearm_probe.is_empty():
 				firearm_probe["reason"] = "depleted"
 			continue
+		if id.begins_with(corpse_prefix):
+			corpse_seen = true
 		# Pieza fichada por un compañero: elegir otra en vez de amontonarse
 		# todos sobre el mismo drop.
 		var cowner := int(claims.get(id, 0))
@@ -11886,11 +11920,124 @@ func _find_nearby_valuable_loot(b: Dictionary, radius: float) -> Dictionary:
 		# Un superviviente prioriza: arma/medicina > comida > equipo > materiales
 		# > reserva de agua. La distancia y el cambio de planta desempatan.
 		var priority := 6.5 if dry_upgrade else _loot_priority(b, nm, tp)
+		if own_corpse:
+			# El equipo de su propio cadaver es la mision: gana a botin comun
+			# de la misma clase para que la ruta no se desvie pieza a pieza.
+			# La mochila cae primero — sin ella el resto no cabe encima.
+			priority += 1.0
+			if tp == "backpack":
+				priority += 2.0
 		var score := priority * 1000.0 - sqrt(flat_sq) - dy_loot * 14.0
 		if score > best_score:
 			best_score = score
 			best = entry
+	# Sin drops de su cadaver en el mundo — recogidos, robados o podridos — la
+	# mision de recuperacion termino; no se limpia de noche/congelado porque la
+	# puerta de horario solo suspende el viaje, no lo cancela.
+	if corpse_active and not corpse_seen:
+		(b.get("_mem", {}) as Dictionary).erase("corpse_loot")
 	return best
+
+# Valor del equipo que cae con un cadaver: decide si la romeria de
+# recuperacion merece el riesgo. Armas de fuego, herramientas reales,
+# mochila y ropa militar/piel pesan; lo crafteable o perecedero apenas suma.
+func _corpse_gear_piece_value(nm: String, tp: String) -> float:
+	if tp == "weapon_rifle":
+		return 4.0
+	if tp == "weapon_bow":
+		return 2.5
+	if tp in ["weapon", "weapon_bola"]:
+		return 0.6 if nm.contains("de piedra") or nm.contains("de hueso") else 1.5
+	if tp in ["tool_axe", "tool_spear"]:
+		return 1.0 if nm.contains("de piedra") else 2.0
+	if tp in ["tool_hoe", "tool_shovel", "tool_fishing"]:
+		return 1.5
+	if tp == "backpack":
+		return 2.0
+	if tp in ["ammo", "ammo_shell", "ammo_arrow", "tool_matches", "tool_torch"]:
+		return 0.5
+	if tp == "clothing":
+		if nm == "Chaleco táctico":
+			return 1.5
+		if nm.contains("militar") or nm.contains("camuflaje") or nm.contains("piel") or nm.contains("Piel"):
+			return 1.0
+		return 0.2
+	if tp == "medical":
+		return 0.3
+	return 0.1
+
+func _corpse_gear_value(proxy: Node3D) -> float:
+	var total := 0.0
+	var counted := {}
+	var pieces: Array = []
+	for it in proxy.get_meta("saved_inventory", []):
+		if it is Dictionary:
+			pieces.append(it)
+	var extra: Dictionary = proxy.get_meta("saved_extra", {})
+	for be in extra.get("back_items", []):
+		if be is Dictionary:
+			pieces.append(be)
+	var held = extra.get("held_item_data", null)
+	if held is Dictionary:
+		pieces.append(held)
+	var worn_data: Dictionary = extra.get("worn_clothing", {})
+	for label in str(proxy.get_meta("saved_clothing", "")).split(",", false):
+		var cname := str(label.split("|", true, 1)[0])
+		if cname.is_empty():
+			continue
+		pieces.append(worn_data.get(cname, {"name": cname, "type": "clothing"}))
+	var bp := str(proxy.get_meta("saved_backpack", ""))
+	if not bp.is_empty():
+		pieces.append({"name": bp, "type": "backpack"})
+	for piece in pieces:
+		var nm := str(piece.get("name", piece.get("item_name", "")))
+		var tp := str(piece.get("type", piece.get("item_type", "")))
+		if nm.is_empty():
+			continue
+		# La misma pieza no vale dos veces por vivir en inventario y equipo.
+		var key := nm + "|" + tp
+		if tp in ["backpack", "clothing"] and counted.has(key):
+			continue
+		counted[key] = true
+		total += _corpse_gear_piece_value(nm, tp) * maxi(1, mini(3, int(piece.get("quantity", 1))))
+	return total
+
+# Umbral de "bien equipado": un rifle solo, un arco con flechas o un hacha
+# con mochila ya justifican el viaje; un cuchillo y dos setas no.
+const CORPSE_RECOVERY_MIN_GEAR := 3.0
+# El botin de cadaver se pudre en el mundo a las 8 h reales; pasado ese plazo
+# la memoria deja de proponer el viaje aunque nada lo limpiara antes.
+const CORPSE_RECOVERY_MAX_AGE := 8.0 * 3600.0
+
+func _record_corpse_loot_memory(mem: Dictionary, proxy: Node3D) -> void:
+	var gear := _corpse_gear_value(proxy)
+	if gear < CORPSE_RECOVERY_MIN_GEAR:
+		mem.erase("corpse_loot")
+		return
+	var dp: Vector3 = proxy.global_position
+	mem["corpse_loot"] = {"pos": [dp.x, dp.y, dp.z], "unix": int(Time.get_unix_time_from_system()), "gear": snappedf(gear, 0.1)}
+
+# Puerta horaria y fisica del viaje de recuperacion: el bot no sale a ciegas
+# de noche sin luz ni se echa al monte helado o agotado — la mision espera a
+# que amanezca o se recupere, igual que haria un jugador. La necesidad vital
+# y las amenazas ya mandan antes en el tick por su propio orden.
+func _bot_corpse_recovery_active(b: Dictionary) -> bool:
+	var mem: Dictionary = b.get("_mem", {})
+	if not (mem is Dictionary):
+		return false
+	var cl: Dictionary = mem.get("corpse_loot", {}) if mem.get("corpse_loot", {}) is Dictionary else {}
+	if cl.is_empty():
+		return false
+	if int(cl.get("unix", 0)) <= 0 or Time.get_unix_time_from_system() - float(int(cl.get("unix", 0))) > CORPSE_RECOVERY_MAX_AGE:
+		return false
+	if _bot_is_freezing(b) or _bot_is_exhausted(b):
+		return false
+	if _is_world_night() or _is_pre_night():
+		var proxy: Node3D = b.get("proxy")
+		var lit := bool(b.get("torch_lit", false)) or bool(b.get("flashlight_on", false)) or _bot_has_headlamp_worn(b)
+		if not lit and proxy != null and not _bot_has_item(proxy, "Antorcha"):
+			return false
+	return true
 
 # Peso de saqueo por clase: lo vital para sobrevivir y defenderse primero.
 func _loot_priority(b: Dictionary, nm: String, tp: String) -> float:
@@ -20643,7 +20790,7 @@ func _ai_load_memory() -> void:
 		for field in PlanDiagnostics.MEMORY_FIELDS:
 			if sd.has(field):
 				mem[field] = sd[field]
-		for field in ["identity", "personality", "deaths", "last_death_cause", "last_death_killer", "last_death_weapon", "last_death_unix", "death_log", "killers", "bad_camp_spots", "base_raided", "gear_learned", "scarcity", "zone_yield", "death_spots", "death_lessons", "experience", "events", "events_summary", "known_locations", "observed_players", "relationships", "strategies", "pending_goals", "sessions", "stats", "ai_stats", "farm_plots", "milestones", "shelter", "score_reset_v", "failed_goals", "unreachable_pois", "exploration_regions"]:
+		for field in ["identity", "personality", "deaths", "last_death_cause", "last_death_killer", "last_death_weapon", "last_death_unix", "death_log", "killers", "bad_camp_spots", "base_raided", "gear_learned", "scarcity", "zone_yield", "death_spots", "death_lessons", "experience", "events", "events_summary", "known_locations", "observed_players", "relationships", "strategies", "pending_goals", "sessions", "stats", "ai_stats", "farm_plots", "milestones", "shelter", "score_reset_v", "failed_goals", "unreachable_pois", "exploration_regions", "corpse_loot"]:
 			if sd.has(field):
 				mem[field] = sd[field]
 		mem["strategy_evidence_v"] = int(sd.get("strategy_evidence_v", 0))
@@ -20771,7 +20918,7 @@ func _ai_save_memory() -> void:
 		for field in PlanDiagnostics.MEMORY_FIELDS:
 			if mem.has(field):
 				sd[field] = mem[field]
-		for field in ["identity", "personality", "deaths", "last_death_cause", "last_death_killer", "last_death_weapon", "last_death_unix", "death_log", "killers", "bad_camp_spots", "base_raided", "gear_learned", "scarcity", "zone_yield", "death_spots", "death_lessons", "experience", "events", "events_summary", "known_locations", "observed_players", "relationships", "strategies", "pending_goals", "sessions", "stats", "ai_stats", "farm_plots", "milestones", "shelter", "score_reset_v", "failed_goals", "unreachable_pois", "exploration_regions"]:
+		for field in ["identity", "personality", "deaths", "last_death_cause", "last_death_killer", "last_death_weapon", "last_death_unix", "death_log", "killers", "bad_camp_spots", "base_raided", "gear_learned", "scarcity", "zone_yield", "death_spots", "death_lessons", "experience", "events", "events_summary", "known_locations", "observed_players", "relationships", "strategies", "pending_goals", "sessions", "stats", "ai_stats", "farm_plots", "milestones", "shelter", "score_reset_v", "failed_goals", "unreachable_pois", "exploration_regions", "corpse_loot"]:
 			if mem.has(field):
 				sd[field] = mem[field]
 		var lp = mem.get("last_death_pos", Vector3.INF)
