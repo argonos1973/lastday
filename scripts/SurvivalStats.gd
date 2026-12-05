@@ -28,6 +28,12 @@ var wetness := 0.0
 # whether a roof alone can really recover them or must be combined with fire.
 var thermal_target := 36.6
 var thermal_rest_target := 36.6
+# Estomago: la comida ingerida pasa a digerirse poco a poco y mientras quede
+# contenido el hambre apenas baja — asi una lata de guiso o una pieza de carne
+# sostienen mucho mas que una seta o una fruta. stomach es el volumen actual y
+# stomach_rate el ritmo de digestion ponderado de lo que contiene.
+var stomach := 0.0
+var stomach_rate := 0.02
 var sick := false
 var sick_timer := 0.0
 var dead := false
@@ -54,6 +60,44 @@ func add_hot_food(charges: int) -> void:
 	hot_food_charges = max(hot_food_charges, charges)
 	hot_food_temp_bonus = 2.5
 	changed.emit()
+
+const STOMACH_CAPACITY := 30.0
+
+# Digestion por tipo de alimento: {bulk, rate} — bulk es lo que llena el
+# estomago por racion y rate lo rapido que se vacia (unidades/segundo). La
+# carne y el pescado son lo que mas dura; luego los guisos de lata; las setas
+# y la fruta pasan en un par de minutos.
+static func food_digestion(nm: String) -> Dictionary:
+	var base := nm.trim_suffix(" abierta")
+	if base.contains("Carne asada") or base.contains("Pescado asado") or base == "Carne seca" 			or base.contains("cocinado") or base.contains("asado"):
+		return {"bulk": 22.0, "rate": 0.011}
+	if base.begins_with("Carne cruda") or base.begins_with("Pescado crudo"):
+		return {"bulk": 14.0, "rate": 0.012}
+	if base.begins_with("Lata de ") or base.contains("guiso") or base.contains("Guiso") or base.contains("estofado"):
+		return {"bulk": 16.0, "rate": 0.015}
+	if base.begins_with("Seta"):
+		return {"bulk": 4.0, "rate": 0.045}
+	if base in ["Naranja", "Higo", "Uvas", "Manzana", "Baya", "Bayas", "Moras"] or base.contains("fruta"):
+		return {"bulk": 5.0, "rate": 0.04}
+	return {"bulk": 8.0, "rate": 0.025}
+
+func add_food_to_stomach(nm: String, portion: float = 1.0) -> void:
+	if dead or portion <= 0.0:
+		return
+	var dig := food_digestion(nm)
+	var bulk: float = float(dig["bulk"]) * portion
+	var rate: float = float(dig["rate"])
+	# El ritmo de digestion es la media ponderada del contenido: el estofado
+	# de hace una hora no desaparece por comerte una mora encima.
+	stomach_rate = (stomach_rate * stomach + rate * bulk) / maxf(0.01, stomach + bulk)
+	stomach = minf(STOMACH_CAPACITY, stomach + bulk)
+	changed.emit()
+
+# Factor de vaciado del hambre segun lo lleno que este el estomago: con la
+# digestion en curso el cuerpo apenas pierde saciedad; a estomago vacio el
+# hambre cae a su ritmo normal.
+func satiation_factor() -> float:
+	return 1.0 - 0.85 * minf(1.0, stomach / 15.0)
 
 func consume_food(value: float) -> void:
 	if dead:
@@ -92,7 +136,9 @@ func tick(delta: float, sprinting: bool, ambient_temperature: float, sheltered: 
 	if body_temperature < 36.0:
 		temp_hunger_mult = 1.0 + (36.0 - body_temperature) * 0.3
 	var night_drain := NIGHT_DRAIN_MULT if night else 1.0
-	hunger = max(0.0, hunger - hunger_decay * delta * move_multiplier * sprint_multiplier * 0.5 * sleep_factor * shelter_factor * temp_hunger_mult * night_drain)
+	if stomach > 0.0:
+		stomach = maxf(0.0, stomach - stomach_rate * delta)
+	hunger = max(0.0, hunger - hunger_decay * delta * move_multiplier * sprint_multiplier * 0.5 * sleep_factor * shelter_factor * temp_hunger_mult * night_drain * satiation_factor())
 	if hunger < max_stat - 10.0:
 		overeat_count = 0
 	thirst = max(0.0, thirst - thirst_decay * delta * sprint_multiplier * move_multiplier * sleep_factor * shelter_factor * temp_thirst_mult * night_drain)
@@ -364,6 +410,8 @@ func to_dict() -> Dictionary:
 		"hot_food_temp_bonus": hot_food_temp_bonus,
 		"survival_seconds": survival_seconds,
 		"overeat_count": overeat_count,
+		"stomach": stomach,
+		"stomach_rate": stomach_rate,
 		"overdrink_count": overdrink_count,
 		"feet_wound": feet_wound,
 		"dead": dead
@@ -387,6 +435,8 @@ func from_dict(data: Dictionary) -> void:
 	hot_food_temp_bonus = float(data.get("hot_food_temp_bonus", 0.0))
 	survival_seconds = float(data.get("survival_seconds", 0.0))
 	overeat_count = int(data.get("overeat_count", 0))
+	stomach = float(data.get("stomach", 0.0))
+	stomach_rate = float(data.get("stomach_rate", 0.02))
 	overdrink_count = int(data.get("overdrink_count", 0))
 	feet_wound = float(data.get("feet_wound", 0.0))
 	dead = bool(data.get("dead", health <= 0.0))

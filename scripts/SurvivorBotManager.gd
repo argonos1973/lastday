@@ -4097,6 +4097,9 @@ func _maintain_bot_needs(b: Dictionary, delta: float) -> void:
 			b["hunger"] = minf(100.0, float(b["hunger"]) + gain_h)
 			b["thirst"] = minf(100.0, float(b["thirst"]) + gain_t)
 			b["health"] = minf(100.0, float(b["health"]) + gain_hp)
+			var vst_eat: SurvivalStats = b.get("vstats")
+			if vst_eat != null:
+				vst_eat.add_food_to_stomach(nm, 1.0)
 			var new_hp := minf(100.0, float(b["health"]))
 			proxy.set_meta("proxy_health", new_hp)
 			proxy.set_meta("saved_health", new_hp)

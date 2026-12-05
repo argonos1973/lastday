@@ -165,6 +165,10 @@ func use_index(index: int, stats) -> bool:
 			elif item.is_perishable() and item.spoil_state() == 1 and stats.has_method("get_sick"):
 				stats.get_sick(30.0)
 				item_used.emit("Comes comida en mal estado. Te sientes mal.")
+			# Lo comido pasa al estomago y se digiere a su ritmo: carne y pescado
+			# saciando durante mucho rato, fruta y setas solo un par de minutos.
+			if stats.has_method("add_food_to_stomach"):
+				stats.add_food_to_stomach(item.item_name, 0.5 if item.item_name.begins_with("Lata de ") else 1.0)
 			# Overeat check: eating when already full
 			if stats.hunger >= stats.max_stat - 2.0:
 				stats.overeat_count += 1
