@@ -10987,7 +10987,6 @@ func _create_wildlife() -> void:
 			await get_tree().process_frame
 			_world_rng.state = _saved_rng_state
 	# Birds: flocks roaming the entire map from spread-out starting zones
-	var bird_always_allowed := func(_pos: Vector3) -> bool: return true
 	var bird_start_zones := [
 		Vector3(-400, 0, -400), Vector3(400, 0, 400),
 		Vector3(-400, 0, 400), Vector3(400, 0, -400),
@@ -10997,12 +10996,8 @@ func _create_wildlife() -> void:
 	]
 	for bs in bird_start_zones:
 		_bird_flock_counter += 1
-		var bird_route := WildlifeRoutes.build_roaming_route(_world_rng, bs, 40, 150.0, 300.0, bird_always_allowed)
-		# Primer destino en el lado opuesto del mapa: la bandada cruza el centro en su primer vuelo
-		var far := Vector3(-bs.x, 0.0, -bs.z) + Vector3(_world_rng.randf_range(-60.0, 60.0), 0.0, _world_rng.randf_range(-60.0, 60.0))
-		far.x = clampf(far.x, -440.0, 440.0)
-		far.z = clampf(far.z, -440.0, 880.0)
-		bird_route.push_front(far)
+		# La ruta cruza el mapa entero con visitas a las islas del este.
+		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bs)
 		var flock_size := 2
 		for i in range(flock_size):
 			var offset := Vector3(_world_rng.randf_range(-8, 8), 0.0, _world_rng.randf_range(-8, 8))
@@ -11119,15 +11114,12 @@ func _check_wildlife_respawn() -> void:
 		_wildlife_mark_replaced("bear")
 	# Respawn birds if population drops below threshold
 	if alive_bird < 3 and _wildlife_respawn_ready("bird"):
-		var bird_always_allowed := func(_pos: Vector3) -> bool: return true
 		var bird_start := Vector3(randf_range(-350, 350), 0.0, randf_range(-350.0, 850.0))
 		for _r in range(24):
 			if _far_from_death_sites("bird", bird_start):
 				break
 			bird_start = Vector3(randf_range(-350, 350), 0.0, randf_range(-350.0, 850.0))
-		var bird_route := WildlifeRoutes.build_roaming_route(_world_rng, bird_start, 30, 100.0, 200.0, bird_always_allowed)
-		var far := Vector3(randf_range(-440.0, 440.0), 0.0, randf_range(-440.0, 880.0))
-		bird_route.push_front(far)
+		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bird_start)
 		var flock_size := 1
 		_bird_flock_counter += 1
 		for i in range(flock_size):

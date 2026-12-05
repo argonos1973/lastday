@@ -1,8 +1,9 @@
 extends SceneTree
 
 class World extends Node3D:
-	func _get_exact_ground_y(_x: float, _z: float) -> float:
-		return 0.0
+	func _get_exact_ground_y(x: float, _z: float) -> float:
+		# East of the shore the sea bed sits metres below the water surface.
+		return -8.0 if x > 500.0 else 12.0
 
 class Bird extends BirdController:
 	func _build_bird() -> void:
@@ -70,6 +71,40 @@ func run() -> void:
 			min_z = minf(min_z, point.z)
 			max_z = maxf(max_z, point.z)
 	check(max_x - min_x > 500.0 and max_z - min_z > 500.0, "Routes across generations span most of the map")
+	# Island coverage: over generations the flock must visit every island area
+	var bird_script = load("res://scripts/BirdController.gd")
+	var coast = load("res://scripts/EastCoast.gd")
+	birds[0]._route_generation = 0
+	var visited := {}
+	var in_range := true
+	for gen in range(10):
+		birds[0]._regenerate_route()
+		for point in birds[0].patrol_points:
+			if point.x < -445.0 or point.x > 1005.0:
+				in_range = false
+			for isl in coast.ISLANDS:
+				if Vector2(point.x - isl.x, point.z - isl.z).length() < 120.0:
+					visited[isl] = true
+	check(visited.size() == coast.ISLANDS.size(), "Routes across generations visit every island (%d/%d)" % [visited.size(), coast.ISLANDS.size()])
+	check(in_range, "All waypoints stay inside the extended bird range")
+	# The far-first leg crosses the sea regularly: some generations start at an island
+	var sea_starts := 0
+	birds[0]._route_generation = 0
+	for gen in range(10):
+		birds[0]._regenerate_route()
+		if (birds[0].patrol_points[0] as Vector3).x > 600.0:
+			sea_starts += 1
+	check(sea_starts >= 2, "Some generations open with a sea crossing (%d/10)" % sea_starts)
+	# Boundary force: quiet over the open sea inside bounds, pushing back outside
+	birds[0].global_position = Vector3(800, 50, 529)
+	check(birds[0]._compute_boundary_force() == Vector3.ZERO, "No boundary force over the sea inside bounds")
+	birds[0].global_position = Vector3(1060, 50, 529)
+	check(birds[0]._compute_boundary_force().x < 0.0, "Boundary force pushes back at the eastern rim")
+	birds[0].global_position = Vector3(-500, 50, 0)
+	check(birds[0]._compute_boundary_force().x > 0.0, "Boundary force pushes back at the western rim")
+	# Flight height over the sea references the water surface, not the deep bed
+	check(absf(birds[0]._flight_base_y(800.0, 529.0) - coast.WATER_Y) < 0.001, "Flight height over the sea references the water surface")
+	check(absf(birds[0]._flight_base_y(0.0, 0.0) - 12.0) < 0.001, "Flight height inland still uses the terrain")
 	world.free()
 	if failures == 0:
 		print("PASS: bird flocks roam new routes across the whole map")

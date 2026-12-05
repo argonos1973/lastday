@@ -14,7 +14,7 @@ static func build_circular_route(rng: RandomNumberGenerator, radius: float, angl
 		route.append(pos)
 	return route
 
-static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_points: int, step_min: float, step_max: float, is_allowed: Callable, include_start := false) -> Array:
+static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_points: int, step_min: float, step_max: float, is_allowed: Callable, include_start := false, x_range := Vector2.ZERO) -> Array:
 	var route: Array = []
 	var cursor := start
 	if include_start:
@@ -24,14 +24,17 @@ static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_
 	var heading := rng.randf_range(0.0, TAU)
 	var limit := GameConst.WORLD_LIMIT
 	var limit_z := GameConst.WORLD_LIMIT_Z
+	# x_range != Vector2.ZERO amplia el corredor en x (pajaros sobre mar e islas)
+	var x_min := -limit if x_range == Vector2.ZERO else x_range.x
+	var x_max := limit if x_range == Vector2.ZERO else x_range.y
 	for _i in range(num_points):
 		heading += rng.randf_range(-0.9, 0.9)
 		var step := rng.randf_range(step_min, step_max)
 		var candidate := cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
-		if abs(candidate.x) > limit or candidate.z < -limit or candidate.z > limit_z:
+		if candidate.x < x_min or candidate.x > x_max or candidate.z < -limit or candidate.z > limit_z:
 			heading = atan2(-cursor.z, -cursor.x) + rng.randf_range(-0.6, 0.6)
 			candidate = cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
-		candidate.x = clamp(candidate.x, -limit, limit)
+		candidate.x = clamp(candidate.x, x_min, x_max)
 		candidate.z = clamp(candidate.z, -limit, limit_z)
 		if not is_allowed.call(candidate):
 			candidate = find_allowed_near(candidate, 26.0, is_allowed)
