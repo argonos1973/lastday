@@ -2705,6 +2705,12 @@ func _collect_server_players() -> Dictionary:
 					pid2 = any_pid
 					break
 		if pid2 > 0 and net.players.has(pid2):
+			var vessel = occupied_boat(pid2)
+			if vessel != null and not bool(pdata["dead"]):
+				# Human seats use connection IDs, so a dedicated restart
+				# restores each sailor at their own safe embarkation point.
+				var shore: Vector3 = vessel.return_position_for(pid2)
+				pdata["pos"] = [shore.x, shore.y, shore.z]
 			var npd: Dictionary = net.players[pid2]
 			var Grooming = preload("res://scripts/CharacterGrooming.gd")
 			pdata["char_name"] = Grooming.base_name_from_identity(str(npd.get("char_name", npd.get("name", ""))))
@@ -2932,6 +2938,10 @@ func _on_remote_player_connected(id: int) -> void:
 		_spawn_remote_player(id)
 
 func _on_remote_player_disconnected(id: int) -> void:
+	if net != null and net.is_host:
+		var vessel = occupied_boat(id)
+		if vessel != null:
+			vessel.release_disconnected_peer(id)
 	# On client: don't remove puppet if player is still in list as offline
 	if net != null and not net.is_host and net.players.has(id) and net.players[id].get("offline", false):
 		# Player is offline but kept in list — update puppet position and keep it
@@ -7447,10 +7457,8 @@ func _pos_on_rowboat_deck(pos: Vector3) -> bool:
 	var boats := [lake_rowboat]
 	boats.append_array(east_boats.values())
 	for boat in boats:
-		if is_instance_valid(boat):
-			var local: Vector3 = boat.to_local(pos)
-			if absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3:
-				return true
+		if is_instance_valid(boat) and boat.deck_contains(boat.to_local(pos)):
+			return true
 	return false
 
 func _play_water_drop_effect(pos: Vector3) -> void:
@@ -11665,7 +11673,6 @@ func _create_house_loot() -> void:
 		{"name": "Hacha", "type": "tool_axe", "weight": 1.2, "qty": 1, "use": 0.0, "paths": ["res://assets/models/props/simple_axe.glb"], "scale": 1.2, "rot": Vector3(0, 45, 0), "color": Color(0.10, 0.095, 0.07), "rare": true},
 		{"name": "Sombrero de pescador", "type": "clothing", "weight": 0.2, "qty": 1, "use": 0.07, "paths": [GameConst.FISHERMANS_HAT_MODEL], "scale": 1.0, "rot": Vector3(0, 20, 0), "color": Color(0.12, 0.10, 0.08), "rare": true},
 		{"name": "Botella de plastico", "type": "misc", "weight": 0.1, "qty": 1, "use": 0.0, "paths": [PLASTIC_BOTTLE_MODEL], "scale": 0.02, "rot": Vector3(0, 20, 0), "color": Color(0.15, 0.18, 0.20)},
-		{"name": "Botella de plastico", "type": "misc", "weight": 0.1, "qty": 1, "use": 0.0, "paths": [PLASTIC_BOTTLE_MODEL], "scale": 0.02, "rot": Vector3(0, 110, 0), "color": Color(0.15, 0.18, 0.20)},
 		{"name": "Lata de guiso", "type": "food", "weight": 0.5, "qty": 1, "use": 35.0, "paths": [CANNED_FOOD_LOW_MODEL], "scale": 0.0005, "rot": Vector3(0, 30, 0), "color": Color(0.38, 0.28, 0.15)},
 		{"name": "Lata de atun", "type": "food", "weight": 0.3, "qty": 1, "use": 18.0, "paths": [FOOD_CAN_415G_MODEL], "scale": 1.35, "rot": Vector3(0, -45, 0), "color": Color(0.42, 0.30, 0.12)},
 		{"name": "Lata de guiso", "type": "food", "weight": 0.5, "qty": 1, "use": 35.0, "paths": [CANNED_FOOD_LOW_MODEL], "scale": 0.0005, "rot": Vector3(0, 70, 0), "color": Color(0.35, 0.25, 0.10)},
@@ -11694,6 +11701,10 @@ func _create_house_loot() -> void:
 		{"name": "Pasamontañas", "type": "clothing", "weight": 0.25, "qty": 1, "use": 0.0, "paths": ["res://assets/characters/adapted/civil/pickup_balaclava.glb"], "scale": 0.5, "rot": Vector3.ZERO, "color": Color.TRANSPARENT, "rare": true},
 		{"name": "Pasamontañas navideño", "type": "clothing", "weight": 0.25, "qty": 1, "use": 0.0, "paths": ["res://assets/characters/adapted/civil/pickup_balaclava_navideno.glb"], "scale": 0.5, "rot": Vector3.ZERO, "color": Color.TRANSPARENT, "rare": true},
 	]
+	# Weighted entries follow the indexed templates used by the other pools.
+	var extra_bottle: Dictionary = house_loot_pool[3].duplicate()
+	extra_bottle.rot = Vector3(0, 110, 0)
+	house_loot_pool.append(extra_bottle)
 	# Separate stream and IDs: an old depleted house ID must still refer to the same item.
 	var hl_rng := RandomNumberGenerator.new()
 	hl_rng.seed = _stable_loot_seed("residential_headlamps")
@@ -17524,7 +17535,7 @@ func occupied_boat(peer_id: int):
 		if is_instance_valid(east_rowboat) and not boats.has(east_rowboat):
 			boats.append(east_rowboat)
 		for boat in boats:
-			if is_instance_valid(boat) and boat.occupant == peer_id:
+			if is_instance_valid(boat) and (boat.occupant == peer_id or (boat.has_method("has_crew") and boat.has_crew(peer_id))):
 				return boat
 	return null
 

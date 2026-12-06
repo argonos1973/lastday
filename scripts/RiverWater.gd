@@ -60,9 +60,9 @@ func _ready() -> void:
 		_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
 	if _material is ShaderMaterial:
 		if open_sea:
-			Swell.configure(_material)
 			_material.set_shader_parameter("shallow_strength", 1.0)
 			sea_surface = Swell.SurfaceSampler.new(mesh,global_transform)
+			sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 		var direction := global_basis.x.normalized()
 		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
@@ -85,7 +85,7 @@ func _process(delta: float) -> void:
 	if (open_sea or _is_lake) and _material is ShaderMaterial:
 		BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
-		_material.set_shader_parameter("sea_seconds", Swell.seconds())
+		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 	if _reflection != null:
 		_reflection_timer += delta
 		var camera := get_viewport().get_camera_3d()

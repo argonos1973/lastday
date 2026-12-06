@@ -177,6 +177,14 @@ static func create(world, server: bool) -> void:
 		row.rowboat_visual = true
 		boats[id] = row
 		world.add_child(row)
+	# The sloop lies alongside the north face of the pier, bow to the sea.
+	var sloop = load("res://scripts/Sailboat.gd").new()
+	sloop.name = "EastSailboat"
+	sloop.boat_id = "eastsail"
+	sloop.position = sloop.BERTH
+	sloop.rotation.y = PI/2
+	boats["eastsail"] = sloop
+	world.add_child(sloop)
 	world.east_boats = boats
 	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)

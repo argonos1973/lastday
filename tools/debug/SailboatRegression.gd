@@ -1,0 +1,724 @@
+extends SceneTree
+## Sailboat physics, berth, crew and autopilot checks on the real coast.
+##   Godot --headless --path . --script res://tools/debug/SailboatRegression.gd [-- --polar]
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const C = preload("res://scripts/EastCoast.gd")
+const Wind = preload("res://scripts/SeaWind.gd")
+const DT := 1.0 / 60.0
+const OPEN_WATER := Vector3(700, .065, 300)
+
+class VisualPlayer extends Fixtures.PlayerScript:
+	func _ready() -> void:
+		super()
+		set_process(false)
+		set_physics_process(false)
+		set_process_input(false)
+	func _capture_mouse() -> void:
+		pass
+
+class SailNetwork extends Node:
+	var is_connected := true
+	var is_host := true
+	var is_dedicated_server := true
+	var peer = null
+	var rowboat_state: Dictionary = {}
+	var east_boat_states: Dictionary = {}
+	var east_boat_peers: Dictionary = {}
+	var sailboat_peers: Dictionary = {}
+	var authoritative_weather: Dictionary = {}
+	var players := {1: {"pos": Vector3.ZERO}, 2: {"pos": Vector3.ZERO}, 3: {"pos": Vector3.ZERO}, 4: {"pos": Vector3.ZERO}}
+	func get_my_id() -> int:
+		return 1
+	func peer_alive(_id: int) -> bool:
+		return true
+
+var errors := 0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, what: String) -> void:
+	print("PASS " if ok else "FAIL ", what)
+	errors += int(not ok)
+
+func wind(speed: float, from_deg: float) -> void:
+	Wind.test_reading = Vector2(speed, from_deg)
+	Wind.steady = true
+
+## Places the boat so the true wind comes from `twa` degrees off the bow
+## (positive = from port) and returns the boat's yaw.
+func aim(boat, twa: float, from_deg: float) -> float:
+	var from := deg_to_rad(from_deg)
+	var wind_from := Vector3(sin(from), 0, -cos(from))
+	var wind_yaw := atan2(wind_from.x, wind_from.z)
+	return wrapf(wind_yaw - deg_to_rad(twa), -PI, PI)
+
+func reset(boat, pos: Vector3, yaw: float) -> void:
+	boat.global_position = pos
+	boat.rotation.y = yaw
+	boat.velocity = Vector3.ZERO
+	boat.yaw_rate = 0.0
+	boat.heel = 0.0
+	boat.set("_heel_rate", 0.0)
+	boat.rudder = 0.0
+	boat.boom = 0.0
+	boat.jib = 0.0
+	boat.hoist = 1.0
+	boat.board = 1.0
+	boat.bumps = 0
+	boat.gybes = 0
+
+func hold_heading(boat, yaw: float) -> void:
+	var error := wrapf(yaw - boat.rotation.y, -PI, PI)
+	boat.accept_input(1, Vector2(-clampf(error * 3.0 - boat.yaw_rate, -1, 1), 0))
+
+func sail(boat, seconds: float, yaw: float) -> Dictionary:
+	var heel_peak := 0.0
+	var speeds := []
+	for i in int(seconds / DT):
+		hold_heading(boat, yaw)
+		boat.simulate(DT)
+		heel_peak = maxf(heel_peak, absf(boat.heel))
+		if i * DT > seconds - 10.0:
+			speeds.append(boat.velocity.dot(Vector3(sin(boat.rotation.y), 0, cos(boat.rotation.y))))
+	var mean := 0.0
+	for v in speeds:
+		mean += float(v)
+	mean /= maxf(speeds.size(), 1)
+	var fwd := Vector3(sin(boat.rotation.y), 0, cos(boat.rotation.y))
+	var side := Vector3(cos(boat.rotation.y), 0, -sin(boat.rotation.y))
+	var leeway := rad_to_deg(atan2(absf(boat.velocity.dot(side)), maxf(absf(boat.velocity.dot(fwd)), .01)))
+	return {"speed": mean, "heel": rad_to_deg(heel_peak), "leeway": leeway, "sheet": boat.sheet, "boom": rad_to_deg(boat.boom)}
+
+func run() -> void:
+	if "--net-server" in OS.get_cmdline_user_args() or "--net-client" in OS.get_cmdline_user_args():
+		await network_trial()
+		return
+	var render := "--render" in OS.get_cmdline_user_args()
+	var world := Fixtures.TestWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = SailNetwork.new()
+	world.net.is_dedicated_server = not render
+	world.add_child(world.net)
+	world._create_invisible_collision_box("OldGround", Vector3(0, -.1, 300), Vector3(1000, .2, 1400))
+	C.create(world, not render)
+	var actor: Node3D = VisualPlayer.new() if render else Fixtures.TestPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	for i in 4:
+		await physics_frame
+	var boat = world.east_boats.get("eastsail")
+	check(boat != null and boat.has_method("rider_pose"), "El velero existe en la costa como bote del este")
+	if boat == null:
+		quit(1)
+		return
+	boat.set_physics_process(false)
+	boat.set_process(false)
+	if render:
+		await presentation(world, boat, actor)
+		world._scene_quitting = true
+		world._quit_final_sent = true
+		world.net.is_connected = false
+		print("SAILBOAT_VISUAL_ERRORS=", errors)
+		quit(int(errors > 0))
+		return
+	# --- Berth -------------------------------------------------------------
+	check(boat.global_position.distance_to(boat.BERTH) < .01, "Amarrado en su atraque junto al muelle")
+	check(boat.contains_hull_at(boat.global_position, boat.rotation.y), "El casco flota en el atraque")
+	var exit: Dictionary = boat.find_exit_position()
+	check(not exit.is_empty() and exit.position.y > .6 and absf(exit.position.z - C.PIER.z) < 1.3,
+		"Se desembarca sobre la tablazón del muelle: %s" % str(exit))
+	check(not exit.is_empty() and boat.can_board_from(exit.position), "Se embarca desde el muelle")
+	var launch = world.east_boats["east"]
+	check(launch.global_position.distance_to(boat.global_position) > 5.0, "No invade el atraque de la lancha")
+	var pier_point := Vector3(512.5, .8, 689.6)
+	check(boat.boarding_distance(pier_point) < launch.boarding_distance(pier_point),
+		"En el lado norte del muelle el embarque prioriza el velero")
+	# --- Polar ---------------------------------------------------------------
+	var polar := {}
+	for tws in [5.1, 7.7, 10.3]:
+		for twa in [30.0, 45.0, 60.0, 90.0, 120.0, 150.0, 180.0]:
+			wind(tws, 270.0)
+			var yaw := aim(boat, twa, 270.0)
+			reset(boat, OPEN_WATER, yaw)
+			boat.occupant = 1
+			boat.autotrim = true
+			var result := sail(boat, 70.0, yaw)
+			polar["%d/%d" % [int(tws * 10), int(twa)]] = result
+			print("POLAR tws=%.1f twa=%3d speed=%.2f heel=%.1f leeway=%.1f sheet=%.2f boom=%.0f" %
+				[tws, twa, result.speed, result.heel, result.leeway, result.sheet, result.boom])
+	check(polar["77/30"].speed < 1.2, "Proa al viento (30 grados) el velero apenas avanza")
+	check(polar["77/45"].speed > 2.0, "Ciñendo a 45 grados avanza")
+	check(polar["77/90"].speed > 3.6 and polar["77/90"].speed < 5.4, "Través con 15 nudos: %.2f m/s" % polar["77/90"].speed)
+	check(polar["77/180"].speed > 1.6 and polar["77/180"].speed < polar["77/90"].speed, "Empopada más lenta que el través")
+	check(polar["51/90"].speed < polar["77/90"].speed and polar["77/90"].speed < polar["103/90"].speed,
+		"Más viento, más velocidad")
+	check(polar["77/90"].heel > 4.0 and polar["77/90"].heel < 24.0, "Escora razonable al través: %.1f" % polar["77/90"].heel)
+	check(polar["103/60"].heel < 34.0, "Con viento fuerte la escora se mantiene bajo control")
+	check(polar["77/60"].leeway < 9.0, "La orza limita la deriva: %.1f" % polar["77/60"].leeway)
+	check(polar["77/180"].boom > 60.0 or polar["77/180"].boom < -60.0, "En popa la botavara va abierta")
+	check(absf(polar["77/45"].boom) < 25.0, "Ciñendo la botavara va cazada")
+	# --- Steering --------------------------------------------------------------
+	wind(7.7, 270.0)
+	var start_yaw := aim(boat, 90.0, 270.0)
+	reset(boat, OPEN_WATER, start_yaw)
+	sail(boat, 25.0, start_yaw)
+	for i in int(5.0 / DT):
+		boat.accept_input(1, Vector2(-1, 0))
+		boat.simulate(DT)
+	var turned := rad_to_deg(absf(wrapf(boat.rotation.y - start_yaw, -PI, PI)))
+	check(turned > 35.0, "El timón gira el barco en marcha: %.0f grados en 5 s" % turned)
+	# --- Tack ------------------------------------------------------------------
+	var close_port := aim(boat, 50.0, 270.0)
+	reset(boat, OPEN_WATER, close_port)
+	sail(boat, 30.0, close_port)
+	var side_before: float = boat.windward
+	var boom_before: float = boat.boom
+	var target := aim(boat, -50.0, 270.0)
+	var tacked := false
+	for i in int(25.0 / DT):
+		hold_heading(boat, target)
+		boat.simulate(DT)
+		if signf(boat.boom) != signf(boom_before) and absf(boat.boom) > .15 and boat.windward != side_before:
+			tacked = true
+	check(tacked, "Virada por avante: la botavara y la banda de barlovento cambian")
+	check(boat.velocity.length() > 1.0, "Sale de la virada navegando: %.2f m/s" % boat.velocity.length())
+	# --- Gybe ------------------------------------------------------------------
+	var broad := aim(boat, 150.0, 270.0)
+	reset(boat, OPEN_WATER, broad)
+	sail(boat, 25.0, broad)
+	var other := aim(boat, -150.0, 270.0)
+	for i in int(20.0 / DT):
+		hold_heading(boat, other)
+		boat.simulate(DT)
+	check(boat.gybes >= 1, "Trasluchada detectada al cruzar la popa (%d)" % boat.gybes)
+	# --- In irons --------------------------------------------------------------
+	var irons := aim(boat, 0.0, 270.0)
+	reset(boat, OPEN_WATER, irons)
+	for i in int(15.0 / DT):
+		boat.accept_input(1, Vector2(1, 0))
+		boat.simulate(DT)
+	var twa_after := rad_to_deg(absf(wrapf(boat.rotation.y - irons, -PI, PI)))
+	check(twa_after > 45.0, "Con el timón a una banda sale de proa al viento (%.0f grados)" % twa_after)
+	# --- Shallow water ---------------------------------------------------------
+	wind(7.7, 90.0)
+	var shoreward := aim(boat, 150.0, 90.0)
+	reset(boat, Vector3(540, .065, 300), shoreward)
+	var grounded := false
+	for i in int(60.0 / DT):
+		hold_heading(boat, shoreward)
+		boat.simulate(DT)
+		if not boat.contains_hull_at(boat.global_position, boat.rotation.y):
+			grounded = true
+	check(not grounded, "Nunca entra en agua demasiado somera")
+	check(world.get_sea_depth_at(boat.global_position) >= boat.MIN_DEPTH, "Se detiene antes de varar: profundidad %.2f m" % world.get_sea_depth_at(boat.global_position))
+	check(boat.bumps >= 1, "El roce con el fondo se registra para sonido y efectos")
+	check(boat.board < .5, "La orza se recoge en aguas someras (%.2f)" % boat.board)
+	# --- Unmanned ----------------------------------------------------------------
+	wind(10.3, 270.0)
+	reset(boat, boat.BERTH, PI / 2)
+	boat.occupant = 0
+	boat.hoist = 0.0
+	var moored: Vector3 = boat.global_position
+	for i in int(60.0 / DT):
+		boat.simulate(DT)
+	check(boat.global_position.distance_to(moored) < .05 and boat.hoist < .01,
+		"Sin nadie a bordo sigue amarrado y con las velas recogidas (deriva %.3f m)" % boat.global_position.distance_to(moored))
+	# --- Crew ----------------------------------------------------------------------
+	actor.global_position = exit.position
+	world.net.players[1]["pos"] = exit.position
+	for id in [2, 3, 4]:
+		world.net.players[id]["pos"] = exit.position + Vector3(.3 * id, 0, 0)
+	boat.request_action(1, "enter")
+	check(boat.occupant == 1, "El primero en subir toma el timón")
+	for id in [2, 3]:
+		boat.set("_request_times", {})
+		boat.request_action(id, "enter")
+	check(boat.crew.count(2) == 1 and boat.crew.count(3) == 1, "Dos pasajeros se sientan en la bancada: %s" % str(boat.crew))
+	check(world.occupied_boat(2) == boat, "El mundo localiza al pasajero en el velero")
+	boat.request_action(4, "enter")
+	check(boat.crew.has(4) and boat._crew_count() == 3, "Tercer pasajero")
+	world.net.players[5] = {"pos": exit.position}
+	boat.request_action(5, "enter")
+	check(not boat.crew.has(5) and boat.occupant != 5, "Con tres pasajeros el velero está completo")
+	boat.set("_request_times", {})
+	boat.request_action(2, "helm")
+	check(boat.occupant == 1 and boat.crew.has(2), "Con patrón no se puede tomar el timón")
+	boat.set("_request_times", {})
+	boat.request_action(1, "helm")
+	check(boat.occupant == 2 and boat.crew.count(1) == 1 and boat._crew_count() == 3,
+		"Con las cuatro plazas ocupadas el patrón intercambia asiento con un pasajero")
+	boat.set("_request_times", {})
+	boat.request_action(2, "helm")
+	check(boat.occupant == 1 and boat.crew.count(2) == 1 and boat._crew_count() == 3,
+		"El intercambio completo se puede devolver sin duplicar plazas")
+	boat.set("_request_times", {})
+	boat.request_action(3, "exit")
+	check(not boat.crew.has(3), "Un pasajero baja al muelle")
+	boat.set("_request_times", {})
+	boat.request_action(1, "helm")
+	check(boat.occupant == 0 and boat.crew.has(1), "El patrón cede el timón y pasa a la bancada")
+	boat.set("_request_times", {})
+	boat.request_action(2, "helm")
+	check(boat.occupant == 2 and not boat.crew.has(2), "Un pasajero toma el timón libre")
+	var seat_a: Vector3 = boat._seat_origin(0)
+	boat.set("_side_blend", -boat.get("_side_blend"))
+	check(signf(boat._seat_origin(0).x) != signf(seat_a.x), "Los asientos cambian de banda al virar")
+	world.net.players[4]["offline"] = true
+	boat._release_dead_crew()
+	check(not boat.crew.has(4), "Un pasajero desconectado libera su asiento")
+	check(not boat.reserve_for_bot(99), "Con pasajeros a bordo un bot no puede reservarlo")
+	for id in boat.crew.duplicate():
+		if int(id) != 0:
+			boat.set("_request_times", {})
+			boat.request_action(int(id), "exit")
+	boat.set("_request_times", {})
+	boat.request_action(2, "exit")
+	check(boat.occupant == 0 and boat._crew_count() == 0, "Todos bajan en el muelle")
+	check_saved_crew(world, boat, actor, exit.position)
+	# --- Autopilot ---------------------------------------------------------------
+	wind(7.7, 270.0)
+	var start := Vector3(840, .065, 250)
+	var mark := Vector3(720, .065, 230)   # 120 m almost dead upwind (wind from the west)
+	reset(boat, start, PI / 2)
+	boat.occupant = 1
+	boat.autotrim = true
+	var tacks := 0
+	var last_tack: float = 0.0
+	var arrived := false
+	for i in int(240.0 / DT):
+		var input: Vector2 = boat.autopilot_input(mark, true)
+		if boat.get("_ap_tack") != last_tack and last_tack != 0.0:
+			tacks += 1
+		last_tack = boat.get("_ap_tack")
+		boat.accept_input(1, input)
+		boat.simulate(DT)
+		if Vector2(boat.global_position.x - mark.x, boat.global_position.z - mark.z).length() < 6.0:
+			arrived = true
+			break
+	check(arrived, "El piloto ciñe en bordadas hasta una marca a barlovento (%s)" % str(boat.global_position))
+	check(tacks >= 1, "El piloto vira al menos una vez (%d)" % tacks)
+	print("SAILBOAT_ERRORS=", errors)
+	Wind.test_reading = Vector2(-1, 0)
+	Wind.steady = false
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	world.net.is_connected = false
+	quit(int(errors > 0))
+
+func check_saved_crew(world, boat, actor, shore: Vector3) -> void:
+	var dedicated: bool = world.net.is_dedicated_server
+	world.net.is_dedicated_server = false
+	actor.position = shore
+	boat.set("_request_times", {})
+	boat.request_action(1, "enter")
+	boat.set("_request_times", {})
+	boat.request_action(1, "helm")
+	boat.position = OPEN_WATER
+	boat.sheet = .23
+	boat.autotrim = true
+	boat.board = .48
+	boat.boom = -.36
+	boat.jib = -.28
+	boat.hoist = .7
+	boat._sync_crew()
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(boat.save_state()))
+	boat._leave_crew(1, true)
+	check(actor.rowing_boat == null and actor._sailing_ik.is_empty(),
+		"Al bajar se liberan los contactos del esqueleto")
+	world.net.is_dedicated_server = true
+	var restored = boat.get_script().new()
+	world.add_child(restored)
+	restored.set_process(false)
+	restored.set_physics_process(false)
+	world.east_boats.eastsail = restored
+	world.net.is_dedicated_server = false
+	restored.restore_state(saved, actor)
+	check(restored.has_crew(1) and restored.occupant == 0 and actor.rowing_boat == restored
+		and restored.position.distance_to(OPEN_WATER) < .01,
+		"Un guardado local recupera al pasajero en su bancada en mar abierto")
+	check(restored.return_position_for(1).distance_to(shore) < .01
+		and is_equal_approx(restored.sheet, .23) and is_equal_approx(restored.board, .48)
+		and is_equal_approx(restored.boom, -.36) and is_equal_approx(restored.hoist, .7)
+		and restored.autotrim, "Se recuperan controles, aparejo y punto de regreso a tierra")
+	restored.restore_state(saved, actor)
+	check(restored.crew.count(1) == 1 and actor._sailing_ik.size() == 2,
+		"Restaurar de nuevo no duplica plazas ni modificadores de contacto")
+	world.net.is_dedicated_server = true
+	check(not restored.save_state().has("local_crew_seat"),
+		"El guardado dedicado no conserva identificadores efímeros de tripulantes")
+	world.net.is_dedicated_server = false
+	restored._leave_crew(1, true)
+	saved.erase("local_crew_seat")
+	saved.erase("local_crew_return")
+	restored.restore_state(saved, actor)
+	check(restored.occupant == 1 and restored._crew_count() == 0 and actor.rowing_boat == restored,
+		"El guardado local también recupera al patrón")
+	restored.free()
+	world.east_boats.eastsail = boat
+	world.net.is_dedicated_server = dedicated
+
+func presentation(world, boat, actor) -> void:
+	## Exercise the real retargeting and skeleton modifiers on the real sea.
+	root.size = Vector2i(1280, 720)
+	root.audio_listener_enable_3d = true
+	var audio_bus := AudioServer.bus_count
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(audio_bus, "SailingRegression")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 1.0
+	AudioServer.add_bus_effect(audio_bus, capture)
+	for value in boat._audio.values():
+		if value is AudioStreamPlayer3D:
+			value.bus = "SailingRegression"
+	check(AudioServer.get_driver_name() != "Dummy", "La prueba usa una salida de audio real")
+	print("SAILING_AUDIO_DRIVER=", AudioServer.get_driver_name())
+	var overlay := CanvasLayer.new()
+	world.add_child(overlay)
+	var panel := Control.new()
+	overlay.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var instruments := preload("res://scripts/SailingInstruments.gd").new()
+	instruments.player = actor
+	panel.add_child(instruments)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_SKY
+	env.environment.sky = Sky.new()
+	var sky := ProceduralSkyMaterial.new()
+	sky.sky_top_color = Color(.16, .39, .63)
+	sky.sky_horizon_color = Color(.72, .81, .86)
+	sky.ground_horizon_color = sky.sky_horizon_color
+	env.environment.sky.sky_material = sky
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color(.75, .85, 1)
+	env.environment.ambient_light_energy = .75
+	world.add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-45, -35, 0)
+	sun.light_energy = 1.25
+	sun.shadow_enabled = true
+	world.add_child(sun)
+	var camera := Camera3D.new()
+	camera.fov = 58
+	world.add_child(camera)
+	camera.make_current()
+	wind(7.7, 270)
+	boat.global_position = OPEN_WATER
+	boat.rotation.y = aim(boat, 65, 270)
+	actor.global_position = boat.global_position
+	boat.request_action(1, "enter")
+	check(actor.third_person_animation_player.has_animation("sailing/HelmPort")
+		and actor.third_person_animation_player.has_animation("sailing/CrewStarboard"),
+		"Las cuatro posturas de Blender se importan y adaptan al personaje")
+	var sailors: Array = [actor]
+	for id in [2, 3, 4]:
+		var crew := VisualPlayer.new()
+		world.add_child(crew)
+		crew.is_puppet = true
+		crew.global_position = boat.global_position
+		world.remote_players[id] = crew
+		boat.request_action(id, "enter")
+		sailors.append(crew)
+	camera.make_current()
+	check(boat._crew_count() == 3, "Patrón y tres personajes reales a bordo")
+	var measured := {}
+	var details := {}
+	for sailor in sailors:
+		var skeleton: Skeleton3D = sailor._find_skeleton(sailor.third_person_model)
+		skeleton.skeleton_updated.connect(func():
+			var pose: Dictionary = boat.rider_pose(sailor)
+			if pose.is_empty():
+				return
+			var contact := 0.0
+			var limbs := {}
+			for hand: String in ["Left", "Right"]:
+				var bone := skeleton.find_bone(sailor._resolve_mixamo_bone_name(skeleton, "mixamorig_%sHand" % hand))
+				var wrist := skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin
+				var target: Vector3 = boat.visual.to_global(pose[hand.to_lower()])
+				var grip: Dictionary = sailor._grip_rig_for(skeleton, bone, hand == "Left")
+				var knuckle: Vector3 = skeleton.global_transform * (skeleton.get_bone_global_pose(bone) * (grip.knuckle as Vector3))
+				var arm := skeleton.find_bone(sailor._resolve_mixamo_bone_name(skeleton, "mixamorig_%sArm" % hand))
+				var fore := skeleton.find_bone(sailor._resolve_mixamo_bone_name(skeleton, "mixamorig_%sForeArm" % hand))
+				var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(arm).origin
+				var elbow := skeleton.global_transform * skeleton.get_bone_global_pose(fore).origin
+				limbs[hand] = {"error": knuckle.distance_to(target), "reach": shoulder.distance_to(elbow) + elbow.distance_to(wrist),
+					"distance": shoulder.distance_to(target), "shoulder": boat.visual.to_local(shoulder), "target": pose[hand.to_lower()]}
+				contact = maxf(contact, knuckle.distance_to(target))
+			var feet := []
+			for side: String in ["Left", "Right"]:
+				var foot := skeleton.find_bone(sailor._resolve_mixamo_bone_name(skeleton, "mixamorig_%sFoot" % side))
+				feet.append(boat.visual.to_local(skeleton.global_transform * skeleton.get_bone_global_pose(foot).origin))
+			limbs["feet"] = feet
+			measured[sailor.get_instance_id()] = contact
+			details[sailor.get_instance_id()] = limbs
+		)
+	boat.hoist = 1.0
+	boat.sail_fill = .9
+	var max_contact := 0.0
+	var foot_contact := 0.0
+	for side in [1.0, -1.0]:
+		for hike in [0.0, 1.0]:
+			boat.windward = side
+			boat._side_blend = side
+			boat.hike = hike
+			boat.heel = -side * .2 * hike
+			boat.rudder = side * .4
+			boat.boom = -side * .55
+			boat.jib = -side * .4
+			boat.sail_fill = -side * .9
+			for frame in 48:
+				boat.rudder = sin(TAU * float(maxi(0, frame - 12)) / 35.0) * boat.MAX_RUDDER
+				boat._process(1.0 / 60.0)
+				camera.global_position = boat.visual.to_global(Vector3(-side * 4.5, 3, -3.7))
+				camera.look_at(boat.visual.to_global(Vector3(side * .6, 1.25, -1.15)))
+				await process_frame
+				if frame >= 12:
+					for value in measured.values():
+						max_contact = maxf(max_contact, float(value))
+			for value in measured.values():
+				max_contact = maxf(max_contact, float(value))
+			for limb_data in details.values():
+				for foot: Vector3 in limb_data.feet:
+					foot_contact = maxf(foot_contact, absf(foot.y - .54))
+			for sailor in [sailors[0], sailors[1]]:
+				print("SAILING_CONTACT side=", side, " hike=", hike, " helm=", sailor == actor,
+					" limbs=", details.get(sailor.get_instance_id(), {}))
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("res://build/tmp/sailboat/godot_crew_%s_%d.png" %
+				["port" if side > 0 else "starboard", int(hike)])
+			if side > 0 and hike == 1:
+				camera.global_position = boat.visual.to_global(Vector3(-1.8, 2.8, -3.5))
+				camera.look_at(boat.visual.to_global(Vector3(.85, 1.1, -1.95)))
+				await RenderingServer.frame_post_draw
+				root.get_texture().get_image().save_png("res://build/tmp/sailboat/godot_helm_detail.png")
+	check(measured.size() == 4 and max_contact < .12,
+		"Manos en caña, escota y apoyos, ambas bandas y posturas (error %.3f m)" % max_contact)
+	check(foot_contact < .015, "Los pies se apoyan en la bañera en todas las posturas (error %.3f m)" % foot_contact)
+	var fixed_camera: Transform3D = actor.camera.global_transform
+	actor._top_camera = true
+	boat._process(1.0 / 60.0)
+	check(actor.camera.global_transform.is_equal_approx(fixed_camera),
+		"La cámara del velero respeta las vistas 1–6")
+	actor._top_camera = false
+	boat.autotrim = true
+	boat.hoist = 1.0
+	var yaw: float = boat.rotation.y
+	for frame in 210:
+		if frame == 170:
+			capture.clear_buffer()
+		hold_heading(boat, yaw)
+		boat.simulate(1.0 / 30.0)
+		boat._process(1.0 / 30.0)
+		camera.global_position = boat.global_transform * Vector3(-12, 7, -10)
+		camera.look_at(boat.global_position + Vector3.UP * 3.4)
+		await process_frame
+	check(boat._fx_speed > 1 and boat._surface_wake.samples.size() > 10,
+		"El velero navega y deja una estela sobre la superficie real")
+	instruments._process(1.0)
+	check(instruments.visible and bool(instruments.status.helm) and float(instruments.status.speed) > 1
+		and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(instruments.get_global_rect()),
+		"El panel muestra viento, velocidad, escora y controles dentro de la pantalla")
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://build/tmp/sailboat/godot_underway.png")
+	var samples := capture.get_buffer(capture.get_frames_available())
+	var peak := 0.0
+	for sample in samples:
+		peak = maxf(peak, maxf(absf(sample.x), absf(sample.y)))
+	check(boat._audio.wind.playing and boat._audio.rush.playing and peak > .0005 and peak < .98,
+		"Viento y agua producen audio en el mezclador con margen (pico %.4f)" % peak)
+	check(boat._audio.creak_streams.size() == 3 and boat._audio.slap_streams.size() == 3
+		and boat._audio.ping_streams.size() == 2 and boat._audio.luff.stream != null
+		and boat._audio.gybe.stream != null, "Están disponibles los sonidos de velas, madera, cabos y golpes de agua")
+	var saved_quitting: bool = world._scene_quitting
+	world._scene_quitting = true
+	boat._update_sail_audio(.1)
+	check(not boat._audio.wind.playing and not boat._audio.rush.playing and not boat._audio.luff.playing,
+		"Los bucles se detienen al abandonar el mundo")
+	world._scene_quitting = saved_quitting
+	for value in boat._audio.values():
+		if value is AudioStreamPlayer3D:
+			value.bus = "Master"
+	AudioServer.remove_bus(audio_bus)
+	print("SAILBOAT_RENDER speed=", boat._fx_speed, " contact=", max_contact)
+	for sailor in sailors:
+		sailor._clear_sailing_ik()
+
+func wait_for(condition: Callable, seconds: float, label: String) -> bool:
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000)
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await create_timer(.025).timeout
+	var ok := bool(condition.call())
+	check(ok, label)
+	return ok
+
+## Real ENet peers exercise the existing RPCs, including an older coastal
+## client which never announces sailing support. Run server, skipper, crew,
+## and --legacy clients as separate processes on loopback port 15574.
+func network_trial() -> void:
+	var args := OS.get_cmdline_user_args()
+	var server := "--net-server" in args
+	var crew_client := "--crew" in args
+	var legacy := "--legacy" in args
+	var world := Fixtures.TestWorld.new()
+	root.add_child(world)
+	current_scene = world
+	var net = root.get_node("NetworkManager")
+	var api := root.get_multiplayer()
+	for signal_name in ["peer_connected", "peer_disconnected", "connected_to_server", "server_disconnected", "connection_failed"]:
+		for connection in api.get_signal_connection_list(signal_name):
+			api.disconnect(signal_name, connection.callable)
+	world.net = net
+	net.is_host = server
+	net.is_connected = server
+	net.is_dedicated_server = server
+	net.players.clear()
+	net.peer = ENetMultiplayerPeer.new()
+	var counts := {"connected": 0, "gone": 0}
+	if server:
+		net.peer.set_bind_ip("127.0.0.1")
+		if net.peer.create_server(15574, 4) != OK:
+			check(false, "Puerto ENet disponible")
+			quit(1)
+			return
+		api.peer_connected.connect(func(id: int):
+			counts.connected += 1
+			net.players[id] = {"pos": OPEN_WATER, "anim": "idle", "name": "Sailing test"}
+			var proxy := Node3D.new()
+			world.add_child(proxy)
+			proxy.position = OPEN_WATER
+			proxy.set_meta("peer_id", id)
+			proxy.set_meta("client_id", "sailing-test-" + str(id))
+			world.server_proxies[id] = proxy
+		)
+		api.peer_disconnected.connect(func(id: int):
+			counts.gone += 1
+			net._on_peer_disconnected(id)
+		)
+		net.player_disconnected.connect(world._on_remote_player_disconnected)
+	else:
+		if net.peer.create_client("127.0.0.1", 15574) != OK:
+			quit(1)
+			return
+	api.multiplayer_peer = net.peer
+	world.river_segments_data = [{"center": Vector3(250, .085, -307), "size": Vector2(150, 90), "yaw": 0.0}]
+	var lake := Fixtures.BoatScript.new()
+	lake.position = Vector3(260, .325, -280)
+	lake.lake_center = Vector3(250, .085, -307)
+	world.lake_rowboat = lake
+	world.add_child(lake)
+	var initial_lake := lake.position
+	var boat
+	var actor
+	if not legacy:
+		C.create(world, server)
+		boat = world.east_boats.eastsail
+		if server:
+			boat.position = OPEN_WATER
+			boat.rotation.y = aim(boat, 65, 270)
+			boat.set_physics_process(false)
+			wind(7.7, 270)
+		else:
+			actor = Fixtures.TestPlayer.new()
+			world.player = actor
+			world.add_child(actor)
+			actor.position = OPEN_WATER
+	if server:
+		print("SAIL_NETWORK_READY")
+		var first := 0
+		var sailed := false
+		var exchanged := false
+		var unauthorized_input := false
+		var had_crew := false
+		var started := false
+		var deadline := Time.get_ticks_msec() + 30000
+		while Time.get_ticks_msec() < deadline:
+			if boat.occupant != 0 and first == 0:
+				first = boat.occupant
+			started = started or boat._crew_count() > 0
+			if started:
+				boat._physics_process(.05)
+			had_crew = had_crew or boat._crew_count() > 0
+			sailed = sailed or boat.position.distance_to(OPEN_WATER) > 2
+			exchanged = exchanged or (boat.occupant != 0 and boat.occupant != first)
+			if not exchanged and boat.occupant == first:
+				unauthorized_input = unauthorized_input or absf(boat.rudder) > .04
+			if counts.connected >= 3 and counts.gone >= 3:
+				break
+			await create_timer(.05).timeout
+		check(had_crew and sailed, "ENet: tripulación sincronizada y movimiento del servidor")
+		check(exchanged, "ENet: intercambio del timón entre dos clientes")
+		check(not unauthorized_input, "ENet: el pasajero no puede dirigir el barco")
+		check(boat.occupant == 0 and boat._crew_count() == 0 and net.sailboat_peers.is_empty(),
+			"ENet: las desconexiones liberan todas las plazas y capacidades")
+		var saved: Dictionary = world._collect_server_players()
+		check(saved.size() == 3, "Las desconexiones conservan los tres personajes")
+	else:
+		if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
+				8, "ENet: conexión al servidor"):
+			quit(1)
+			return
+		net.is_connected = true
+		var id: int = net.get_my_id()
+		if legacy:
+			net.request_rowboat.rpc_id(1, "east:hello")
+			await create_timer(10).timeout
+			check(not net.east_boat_states.has("eastsail") and lake.position.distance_to(initial_lake) < .01,
+				"Un cliente costero antiguo no recibe el velero ni mueve su bote del lago")
+		else:
+			net.request_rowboat.rpc_id(1, "eastsail:hello")
+			await wait_for(func(): return net.east_boat_states.has("eastsail"), 5, "Se recibe el estado inicial del velero")
+			if crew_client:
+				await wait_for(func(): return boat.occupant != 0, 6, "El patrón ocupa el timón")
+			net.request_rowboat.rpc_id(1, "eastsail:enter")
+			await wait_for(func(): return actor.rowing_boat == boat and world.occupied_boat(id) == boat,
+				5, "El cliente queda sentado en su plaza")
+			var stale: Dictionary = net.east_boat_states.get("eastsail", {}).duplicate(true)
+			await create_timer(.3).timeout
+			if crew_client:
+				net.rowboat_input.rpc_id(1, Vector2.ONE)
+				await wait_for(func(): return boat.occupant == 0, 12, "El patrón cede el timón")
+				net.request_rowboat.rpc_id(1, "eastsail:helm")
+				await wait_for(func(): return boat.occupant == id, 4, "El pasajero toma el timón")
+				var yaw: float = boat.rotation.y
+				for frame in 40:
+					net.rowboat_input.rpc_id(1, Vector2(.7, 0))
+					await create_timer(.05).timeout
+				check(absf(wrapf(boat.rotation.y - yaw, -PI, PI)) > .1,
+					"El nuevo patrón gobierna el rumbo desde su cliente")
+				net.request_rowboat.rpc_id(1, "eastsail:exit")
+				await create_timer(.3).timeout
+				check(boat.occupant == id, "El servidor rechaza bajar en mar abierto")
+			else:
+				net.request_rowboat.rpc_id(1, "eastsail:trim")
+				await wait_for(func(): return boat._crew_count() > 0, 8, "Llega el otro tripulante")
+				for frame in 150:
+					net.rowboat_input.rpc_id(1, Vector2.ZERO)
+					await create_timer(.05).timeout
+					if boat.position.distance_to(OPEN_WATER) > 2 and boat.hoist > .9 and boat.autotrim:
+						break
+				check(boat.position.distance_to(OPEN_WATER) > 2 and boat.hoist > .9 and boat.autotrim,
+					"El cliente ve el avance, la izada y el trimado (distancia %.2f m, izada %.2f, auto %s)" %
+					[boat.position.distance_to(OPEN_WATER), boat.hoist, boat.autotrim])
+				net.request_rowboat.rpc_id(1, "eastsail:helm")
+				await wait_for(func(): return boat.occupant not in [0, id] and boat.has_crew(id),
+					5, "El antiguo patrón conserva una plaza al ceder el timón")
+				await wait_for(func(): return boat.occupant == 0, 6, "La desconexión del patrón deja libre el timón")
+				net.request_rowboat.rpc_id(1, "eastsail:helm")
+				await wait_for(func(): return boat.occupant == id and boat._crew_count() == 0,
+					4, "El tripulante restante recupera el timón")
+				boat.apply_network_state(stale)
+				check(boat.occupant == id and boat._crew_count() == 0 and actor.rowing_boat == boat,
+					"Un estado atrasado no expulsa ni duplica a la tripulación")
+				net.sync_rowboat({"boat_id": "east_unknown", "seq": 99999, "pos": Vector3.ZERO})
+				check(lake.position == initial_lake, "Un identificador desconocido no se aplica al bote del lago")
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	net.is_connected = false
+	net.peer.close()
+	net.peer = null
+	api.multiplayer_peer = null
+	print("SAIL_NETWORK_ERRORS=", errors)
+	world.free()
+	quit(int(errors > 0))

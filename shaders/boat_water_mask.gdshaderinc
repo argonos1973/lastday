@@ -1,14 +1,22 @@
 // Match the launch's authored cross sections (coast_boatyard.hull). Cut only
 // inside the planking; the surrounding water still reaches the outside hull.
 uniform int boat_count = 0;
-uniform vec4 boat_rows[18];
-uniform float boat_kinds[6];
+uniform vec4 boat_rows[21];
+uniform float boat_kinds[7];
 
 bool inside_boat(vec3 world_point) {
 	for (int i = 0; i < boat_count; i++) {
 		vec4 p = vec4(world_point, 1.0);
 		vec3 local = vec3(dot(boat_rows[i*3], p), dot(boat_rows[i*3+1], p),
 			dot(boat_rows[i*3+2], p));
+		if (boat_kinds[i] > 1.5) {
+			// Dry cockpit above the sole. The benches and foredeck occlude
+			// the lower water outside the footwell themselves.
+			float cockpit_width = mix(.58,1.08,smoothstep(.68,.86,local.y));
+			if (local.z > -3.38 && local.z < 1.1 && local.y > .37 &&
+					local.y < 1.18 && abs(local.x) < cockpit_width) { return true; }
+			continue;
+		}
 		if (abs(local.x) > 1.1 || abs(local.z) > 2.8 || local.y < -.25 || local.y > .92) {
 			continue;
 		}

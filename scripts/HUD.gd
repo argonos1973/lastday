@@ -171,6 +171,9 @@ func setup(new_player, new_day_cycle, new_main_node = null) -> void:
 	main_node = new_main_node
 	add_to_group("hud")
 	_build_ui()
+	var sailing := preload("res://scripts/SailingInstruments.gd").new()
+	sailing.player = player
+	root.add_child(sailing)
 	_apply_aim_layout()
 	player.prompt_changed.connect(_set_prompt)
 	player.notice.connect(show_notice)

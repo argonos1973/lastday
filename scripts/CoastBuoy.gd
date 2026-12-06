@@ -9,4 +9,5 @@ var visual: Node3D = null
 func _process(_delta: float) -> void:
 	if visual == null:
 		return
-	visual.transform = Swell.pose(anchor, global_basis, Swell.seconds(), .85)
+	var t := Swell.seconds()
+	visual.transform = Swell.pose(anchor, global_basis, t, .85, Swell.wind_scale(get_tree().current_scene, t))

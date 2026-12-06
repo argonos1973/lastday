@@ -439,8 +439,10 @@ func sea_trial(world: CoastWorld) -> void:
 			and camera_tilt>deg_to_rad(.8) and grip_error<.05, "Barca, remero y camara cabalgan el oleaje: "+id)
 		check(foam_error<.01 and wake_error<.01 and sprayed,
 			"Espuma y estela sobre el oleaje, con salpicadura en proa: %s (%.4f / %.4f m)" % [id,foam_error,wake_error])
-		check(int(water.material_override.get_shader_parameter("boat_count")) == 5,
-			"Agua y cascos de las cinco barcas costeras sincronizados")
+		var kinds = water.material_override.get_shader_parameter("boat_kinds")
+		check(int(water.material_override.get_shader_parameter("boat_count")) == 6
+			and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
+			"El agua respeta las cinco barcas costeras y la bañera del velero")
 		boat._release_passenger()
 	actor.camera.make_current()
 	camera.free()
@@ -652,7 +654,7 @@ func run() -> void:
 		var landing: Dictionary=rb.find_exit_position()
 		if not rb.contains_hull_at(rb.mooring, rb.rotation.y) or landing.is_empty() or not rb.can_board_from(landing.position):
 			boats_float=false
-	check(boats_float,"Los cinco botes de playa flotan en su amarre corregido")
+	check(boats_float,"Las barcas y el velero flotan y permiten embarcar desde su amarre")
 	# Client swell: the strip instancing lives behind the `not server` branch,
 	# so the check instantiates it directly against the real shore profile.
 	var swell: Node = load("res://scripts/ShoreWaves.gd").new()

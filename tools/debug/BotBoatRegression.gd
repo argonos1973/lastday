@@ -16,6 +16,7 @@ class Human extends Node3D:
 	var is_dead:=false
 
 var failures:=0
+var route_seconds := 0.0
 func check(ok: bool, message: String) -> void:
 	print("PASS " if ok else "FAIL ",message)
 	failures+=int(not ok)
@@ -41,8 +42,10 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=fa
 				[elapsed,stage,b.proxy.global_position,boat.global_position,boat.rotation.y,boat._axis,
 				b.get("_boat_journey",{}).get("path_index",-1)])
 			last_stage=stage
-		if b.proxy.global_position.distance_to(before)>5.2:
-			check(false,"No teleport during journey")
+		var boarding: bool = aboard_before != boat.occupant
+		var reach: float = boat.HALF_LENGTH * 2 + boat.BOARD_DISTANCE if boarding and boat.has_method("rider_pose") else 5.2
+		if b.proxy.global_position.distance_to(before)>reach:
+			check(false,"Movement stays within sailing speed or the hull's boarding reach")
 			return false
 		if aboard_before==0 and boat.occupant==0 and mgr.world.get_sea_depth_at(b.proxy.global_position)>.06:
 			check(false,"No walking through the sea: "+str(b.proxy.global_position))
@@ -52,6 +55,7 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=fa
 			return false
 		if boat.occupant==0 and b.proxy.global_position.distance_to(goal)<2:
 			print("ARRIVED seconds=",elapsed)
+			route_seconds = elapsed
 			return true
 		if int(elapsed*20)%100==0:
 			await physics_frame
@@ -72,9 +76,13 @@ func run() -> void:
 	world._create_lake_rowboat(Vector3(250,.085,-307),Vector2(150,90),0)
 	world.lake_rowboat.set_physics_process(false)
 	world.lake_rowboat.set_process(false)
-	var boat=world.east_rowboat
-	boat.set_physics_process(false)
-	boat.set_process(false)
+	var sailing := "--sail" in OS.get_cmdline_user_args()
+	var boat = world.east_boats["eastsail"] if sailing else world.east_rowboat
+	for vessel in world.east_boats.values():
+		vessel.set_physics_process(false)
+		vessel.set_process(false)
+		if (sailing and vessel != boat) or (not sailing and vessel.boat_id == "eastsail"):
+			vessel.reserved_by = 999
 	await physics_frame
 	await physics_frame
 	var mgr:=TestManager.new()
@@ -102,6 +110,12 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if sailing:
+		await check_sailing_trip(mgr, b, world, boat)
+		print("BOT_SAILING_ERRORS=", failures)
+		world.free()
+		quit(int(failures > 0))
+		return
 	if "--depot-loot" in OS.get_cmdline_user_args():
 		await check_depot_loot(mgr,b,world)
 		print("BOT_DEPOT_LOOT_ERRORS=",failures)
@@ -227,6 +241,64 @@ func run() -> void:
 	print("BOT_BOAT_ERRORS=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
+	var wind_source = preload("res://scripts/SeaWind.gd")
+	var speed := 4.2 if "--light-wind" in OS.get_cmdline_user_args() else 7.7
+	var limit := 300.0 * 7.7 / speed
+	wind_source.test_reading = Vector2(speed, 90)
+	wind_source.steady = true
+	var landing: Dictionary = boat.find_exit_position()
+	check(not landing.is_empty(), "El velero tiene un acceso seco desde el muelle")
+	if landing.is_empty():
+		return
+	var home: Vector3 = landing.position
+	b.proxy.global_position = home
+	b["pos"] = home
+	var goal: Vector3 = Coast.CAY + Vector3(-20, 0, 35)
+	goal.y = mgr._ground_y(goal.x, goal.z)
+	var island: int = mgr.boat_travel.navigation.island_at(goal)
+	var launch = world.east_rowboat
+	var supplies: Array = b.proxy.get_meta("saved_inventory").duplicate(true)
+	b.proxy.set_meta("saved_inventory", [])
+	var sail_budget: float = mgr.boat_travel._trip_hydration_needed(b, boat, island)
+	var row_budget: float = mgr.boat_travel._trip_hydration_needed(b, launch, island)
+	b["thirst"] = minf(100.0, (sail_budget + row_budget) * .5)
+	launch.reserved_by = 0
+	check(mgr.boat_travel._pick_boat(mgr, b, island) == launch,
+		"Un velero más cercano no oculta una lancha cuyo presupuesto de agua sí alcanza")
+	launch.reserved_by = 999
+	b["thirst"] = 100.0
+	b.proxy.set_meta("saved_inventory", supplies)
+	check(mgr.boat_travel.can_visit(mgr, b, goal), "El presupuesto de agua cubre la travesía a vela")
+	mgr.boat_travel.travel(mgr, b, goal, .05)
+	check(str(b.get("_boat_journey", {}).get("boat_id", "")) == "eastsail",
+		"El bot elige el velero disponible sin ocupar los botes reservados")
+	var arrived := await route(mgr, b, goal, boat, limit)
+	var outbound_seconds := route_seconds
+	check(arrived and boat.occupant == 0 and boat.reserved_by == 901,
+		"El bot ciñe hasta el cayo, arría las velas, desembarca y conserva el bote de vuelta")
+	if arrived:
+		var saved: Dictionary = boat.save_state()
+		var ashore: Vector3 = b.proxy.global_position
+		var inventory: Array = b.proxy.get_meta("saved_inventory").duplicate(true)
+		b.erase("_boat_journey")
+		boat.reserved_by = 0
+		boat.sheet = 0.0
+		boat.restore_state(JSON.parse_string(JSON.stringify(saved)))
+		mgr.boat_travel.restore_pending(mgr)
+		check(b.proxy.global_position.distance_to(ashore) < .01 and boat.reserved_by == 901
+			and b.proxy.get_meta("saved_inventory") == inventory
+			and is_equal_approx(boat.sheet, float(saved.sailing.sheet)),
+			"El guardado recupera viaje, inventario, reserva y escota")
+		wind_source.test_reading = Vector2(speed, 270)
+		var returned := await route(mgr, b, home, boat, limit)
+		check(returned and boat.occupant == 0 and boat.reserved_by == 0,
+			"El bot vuelve contra el viento, desembarca en el muelle y libera el velero")
+		check(returned and sail_budget >= 35.0 + (outbound_seconds + route_seconds + 60.0) * .2,
+			"El presupuesto de sed cubre las maniobras, la caminata y el regreso al agua potable")
+	wind_source.test_reading = Vector2(-1, 0)
+	wind_source.steady = false
 
 func check_unprepared_trip(mgr, b: Dictionary, world) -> void:
 	var boat=world.east_boats["east4"]

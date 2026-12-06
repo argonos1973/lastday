@@ -162,6 +162,27 @@ func release_reservation(peer_id: int) -> void:
 func can_board_from(pos: Vector3) -> bool:
 	return pos.is_finite() and absf(pos.y - global_position.y) < 3.0 and Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z)) <= BOARD_REACH
 
+# Ranks boats a player could board from the same spot (pier berths overlap).
+func boarding_distance(pos: Vector3) -> float:
+	return Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z))
+
+# Hull footprint (boat-local) where a drop lands on the deck, not in the water.
+func deck_contains(local: Vector3) -> bool:
+	return absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3
+
+func companion_seat() -> Vector3:
+	return COMPANION_SEAT
+
+func return_position_for(_peer_id: int) -> Vector3:
+	return return_position
+
+func release_disconnected_peer(peer_id: int) -> void:
+	if not _authority() or occupant != peer_id:
+		return
+	exit_position = global_position if _occupant_dead() else return_position
+	_release_passenger()
+	_send_state()
+
 func interact(actor: Node) -> void:
 	if actor == null or actor.get("is_dead") == true or not can_board_from(actor.global_position):
 		return
@@ -347,9 +368,7 @@ func _physics_process(delta: float) -> void:
 			reserved_by=0
 			_send_state()
 		if occupant != 0 and not _peer_alive(occupant):
-			exit_position = global_position if _occupant_dead() else return_position
-			_release_passenger()
-			_send_state()
+			release_disconnected_peer(occupant)
 		if occupant == local_peer() and not _dedicated():
 			var inp := _local_input()
 			if occupant_standing:
@@ -535,7 +554,7 @@ func _sync_companion() -> void:
 	# Use the same rendered transform as the hull, without independently
 	# interpolating the wolf through the water on observers.
 	var hull: Node3D = visual if is_instance_valid(visual) else self
-	companion.global_position = hull.to_global(COMPANION_SEAT)
+	companion.global_position = hull.to_global(companion_seat())
 	companion.rotation.y = rotation.y
 
 func companion_shore_position(preferred: Vector3) -> Vector3:
@@ -958,8 +977,12 @@ func _snapshot() -> Dictionary:
 		state["boat_id"] = boat_id
 	return state
 
+func can_sync_to(id: int) -> bool:
+	return boat_id == "lake" or world.net.east_boat_peers.has(id)
+
 func send_snapshot(id: int) -> void:
-	world.net.sync_rowboat.rpc_id(id, _snapshot())
+	if can_sync_to(id):
+		world.net.sync_rowboat.rpc_id(id, _snapshot())
 
 func _send_state() -> void:
 	if not _networked() or not _authority():
@@ -968,7 +991,7 @@ func _send_state() -> void:
 	for id in world.net.players:
 		if world.net.players[id].get("is_ai_bot",false):
 			continue
-		if boat_id != "lake" and not world.net.east_boat_peers.has(id):
+		if not can_sync_to(id):
 			continue
 		if id != local_peer() and not world.net.players[id].get("offline", false) and world.net.peer_alive(id):
 			world.net.sync_rowboat.rpc_id(id, state)

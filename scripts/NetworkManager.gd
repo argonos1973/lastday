@@ -56,9 +56,10 @@ var pending_player_name := ""
 var players: Dictionary = {}
 var rowboat_state: Dictionary = {}
 var east_boat_state: Dictionary = {}
-# Latest snapshot per sea boat: "east" is the pier launch, "eastN" beach rowboats.
+# Latest snapshot per sea boat: launch, beach rowboats, and the sailing sloop.
 var east_boat_states: Dictionary = {}
 var east_boat_peers: Dictionary = {}
+var sailboat_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
 var _chat_group_seq := 0
 
@@ -590,6 +591,7 @@ func close_connection() -> void:
 	east_boat_state.clear()
 	east_boat_states.clear()
 	east_boat_peers.clear()
+	sailboat_peers.clear()
 	chat_groups.clear()
 	_chat_group_seq = 0
 
@@ -622,6 +624,7 @@ func _kick_if_unregistered(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	east_boat_peers.erase(id)
+	sailboat_peers.erase(id)
 	_ws_congested_since.erase(id)
 	if is_host and id == _weather_source_peer:
 		_weather_source_peer = 0
@@ -1670,6 +1673,18 @@ func request_rowboat(action: String) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
+	# Older coastal clients apply an unknown boat ID to their lake boat.
+	# A sloop announces itself separately before it can receive its snapshots.
+	if action == "eastsail:hello":
+		if sailboat_peers.has(sender):
+			return
+		east_boat_peers[sender] = true
+		sailboat_peers[sender] = true
+		var fleet: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		for vessel in fleet.values():
+			if is_instance_valid(vessel):
+				vessel.send_snapshot(sender)
+		return
 	# Legacy peers never announce east support: do not deliver extra
 	# vessels' transforms to a client which would apply them to the lake boat.
 	if action == "east:hello":
@@ -1689,7 +1704,7 @@ func request_rowboat(action: String) -> void:
 			return
 		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
 		var vessel = boats.get(key, scene.get("east_rowboat") if key == "east" else null)
-		if is_instance_valid(vessel):
+		if is_instance_valid(vessel) and vessel.can_sync_to(sender):
 			vessel.request_action(sender, action.trim_prefix(key + ":"))
 		return
 	var boat = scene.get("lake_rowboat")
@@ -1723,7 +1738,9 @@ func sync_rowboat(state: Dictionary) -> void:
 	var scene := get_tree().current_scene
 	if scene != null:
 		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
-		var boat = boats.get(boat_id, scene.get("east_rowboat") if boat_id == "east" else scene.get("lake_rowboat"))
+		var fallback = scene.get("lake_rowboat") if boat_id == "lake" else (
+			scene.get("east_rowboat") if boat_id == "east" else null)
+		var boat = boats.get(boat_id, fallback)
 		if is_instance_valid(boat):
 			boat.apply_network_state(state)
 

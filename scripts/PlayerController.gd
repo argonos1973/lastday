@@ -656,6 +656,33 @@ var _rowing_view_yaw := 0.0
 var _rowing_view_height := 3.5
 var _rowing_view_dist := 7.0
 var _rowing_animation := "rowing/Stroke"
+const SAILING_ANIMATIONS := "res://assets/animations/sailing.glb"
+# Pelvis height above the bench surface for the seated sailing clips.
+const SAIL_HIP_LIFT := 0.1
+# Per arm: TwoBoneIK3D plus its target/pole markers while riding the sloop.
+var _sailing_ik: Dictionary = {}
+var _sailing_contacts: SkeletonModifier3D
+var _sailing_contact_pose: Dictionary = {}
+var _sailing_contact_view := Transform3D.IDENTITY
+var _sailing_contact_seat := Transform3D.IDENTITY
+
+## Keep the soles level with the cockpit after the leg IK has placed the
+## ankles. The original foot rest basis includes the Mixamo bone-axis tilt.
+class SailingContactPose extends SkeletonModifier3D:
+	var actor: Node3D
+	var bones: Array[int] = []
+	var rest_bases: Array[Basis] = []
+	func _process_modification() -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null:
+			return
+		for i in bones.size():
+			var pose := skeleton.get_bone_global_pose(bones[i])
+			pose.basis = rest_bases[i]
+			skeleton.set_bone_global_pose(bones[i], pose)
+		if is_instance_valid(actor):
+			actor._apply_sailing_hand_contacts(skeleton)
+
 var _boat_prompt_shown := ""
 var _boat_prompt_timer := 0.0
 const BOAT_PROMPT_SECONDS := 5.0
@@ -2353,10 +2380,10 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			if event.pressed:
 				if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-					_rowing_view_dist = clampf(_rowing_view_dist - 0.8, 3.0, 14.0)
+					_rowing_view_dist = clampf(_rowing_view_dist - 0.8, 3.0, 22.0 if _is_sailing() else 14.0)
 					return
 				elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-					_rowing_view_dist = clampf(_rowing_view_dist + 0.8, 3.0, 14.0)
+					_rowing_view_dist = clampf(_rowing_view_dist + 0.8, 3.0, 22.0 if _is_sailing() else 14.0)
 					return
 				elif event.button_index == MOUSE_BUTTON_LEFT and _boat_standing and _has_fishing_rod_in_hand() and not _is_fishing:
 					_start_fishing_near_water()
@@ -2374,6 +2401,9 @@ func _input(event: InputEvent) -> void:
 			return
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
 			rowing_boat.request_toggle_stand()
+			return
+		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R and _is_sailing():
+			rowing_boat.request_toggle_autotrim()
 			return
 		if not _boat_standing:
 			return
@@ -7919,11 +7949,17 @@ func _load_gltf_node3d(path: String) -> Node3D:
 	return null
 
 func _request_stand_for_items() -> void:
+	# En el velero no se navega de pie: E cede el timon, nunca debe dispararse aqui.
+	if _is_sailing():
+		return
 	# Sacar equipo remando te pone de pie automaticamente en lugar de bloquearse.
 	if is_instance_valid(rowing_boat) and not _boat_standing and not bool(rowing_boat.get("occupant_standing")):
 		rowing_boat.request_toggle_stand()
 
 func _select_held_item(index: int) -> void:
+	if _is_sailing():
+		notice.emit(GameLang.t("En el velero necesitas las manos para navegar.", "On the sailboat your hands are busy sailing."))
+		return
 	if is_instance_valid(rowing_boat) and not _boat_standing:
 		_request_stand_for_items()
 	if inventory == null or index < 0 or index >= inventory.items.size():
@@ -9639,6 +9675,8 @@ func get_back_item_data(slot: int) -> Dictionary:
 	return data.duplicate(true) if data is Dictionary else {}
 
 func use_back_item(slot: int = -1) -> bool:
+	if _is_sailing():
+		return false
 	_request_stand_for_items()
 	if slot < 0:
 		# El atajo usa primero el hombro derecho, que es el ultimo ocupado.
@@ -12907,10 +12945,197 @@ func _nearby_rowboat() -> Node3D:
 		boats.append_array(east.values())
 	elif is_instance_valid(main.get("east_rowboat")):
 		boats.append(main.get("east_rowboat"))
+	var best: Node3D = null
+	var best_distance := INF
 	for boat in boats:
 		if is_instance_valid(boat) and boat.can_board_from(global_position):
-			return boat
-	return null
+			var distance: float = boat.boarding_distance(global_position)
+			if distance < best_distance:
+				best = boat
+				best_distance = distance
+	return best
+
+func _is_sailing() -> bool:
+	return is_instance_valid(rowing_boat) and rowing_boat.has_method("rider_pose")
+
+func _load_sailing_animations() -> void:
+	if third_person_animation_player == null or third_person_animation_player.has_animation_library("sailing"):
+		return
+	if not ResourceLoader.exists(SAILING_ANIMATIONS):
+		return
+	var source: Node = (load(SAILING_ANIMATIONS) as PackedScene).instantiate()
+	var source_player := _find_animation_player(source)
+	var source_skeleton := _find_skeleton(source)
+	var target_skeleton := _find_skeleton(third_person_model)
+	if source_player != null and source_skeleton != null and target_skeleton != null:
+		var library := AnimationLibrary.new()
+		for clip_name: StringName in source_player.get_animation_list():
+			var animation: Animation = source_player.get_animation(clip_name).duplicate(true)
+			for i in range(animation.get_track_count() - 1, -1, -1):
+				var bone := _extract_mixamo_bone_name(str(animation.track_get_path(i)))
+				if bone.is_empty() or (animation.track_get_type(i) != Animation.TYPE_ROTATION_3D and not bone.ends_with("Hips")):
+					animation.remove_track(i)
+			_retarget_rotation_tracks_with_source(animation, target_skeleton, source_skeleton)
+			_retarget_animation_to_character_skeleton(animation)
+			animation.loop_mode = Animation.LOOP_NONE
+			library.add_animation(clip_name, animation)
+		third_person_animation_player.add_animation_library("sailing", library)
+	source.free()
+
+# Contact modifiers adapt the authored poses to each character's proportions.
+# Hands follow the rig and benches; feet stay on the sole under the straps.
+func _ensure_sailing_ik() -> void:
+	if not _sailing_ik.is_empty() or third_person_model == null:
+		return
+	var skeleton := _find_skeleton(third_person_model)
+	if skeleton == null:
+		return
+	var feet := SailingContactPose.new()
+	feet.actor = self
+	for spec: Array in [["Left", "UpLeg", "Leg", "Foot"], ["Right", "UpLeg", "Leg", "Foot"]]:
+		var side: String = spec[0]
+		var leg: bool = spec[3] == "Foot"
+		var key := side.to_lower() + ("_foot" if leg else "")
+		var arm := _resolve_mixamo_bone_name(skeleton, "mixamorig_" + side + str(spec[1]))
+		var fore := _resolve_mixamo_bone_name(skeleton, "mixamorig_" + side + str(spec[2]))
+		var hand := _resolve_mixamo_bone_name(skeleton, "mixamorig_" + side + str(spec[3]))
+		if arm.is_empty() or fore.is_empty() or hand.is_empty():
+			continue
+		var ik := TwoBoneIK3D.new()
+		ik.name = "SailIK_" + key
+		skeleton.add_child(ik)
+		ik.setting_count = 1
+		ik.set_root_bone_name(0, arm)
+		ik.set_middle_bone_name(0, fore)
+		ik.set_end_bone_name(0, hand)
+		var target := Marker3D.new()
+		target.name = "SailTarget_" + key
+		skeleton.add_child(target)
+		var pole := Marker3D.new()
+		pole.name = "SailPole_" + key
+		skeleton.add_child(pole)
+		ik.set_target_node(0, ik.get_path_to(target))
+		ik.set_pole_node(0, ik.get_path_to(pole))
+		ik.influence = 0.0
+		_sailing_ik[key] = {"ik": ik, "target": target, "pole": pole}
+		if leg:
+			var bone := skeleton.find_bone(hand)
+			feet.bones.append(bone)
+			feet.rest_bases.append(skeleton.get_bone_global_rest(bone).basis)
+	feet.name = "SailContactPose"
+	skeleton.add_child(feet)
+	_sailing_contacts = feet
+
+func _clear_sailing_ik() -> void:
+	if is_instance_valid(_sailing_contacts):
+		_sailing_contacts.influence = 0.0
+		_sailing_contacts.queue_free()
+	_sailing_contacts = null
+	_sailing_contact_pose.clear()
+	_restore_grip_origins()
+	for side: String in _sailing_ik:
+		var entry: Dictionary = _sailing_ik[side]
+		(entry.ik as SkeletonModifier3D).influence = 0.0
+		for key: String in ["ik", "target", "pole"]:
+			var node: Node = entry.get(key)
+			if is_instance_valid(node):
+				node.queue_free()
+	_sailing_ik.clear()
+
+func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) -> void:
+	_sailing_contact_pose = pose
+	_sailing_contact_view = view
+	_sailing_contact_seat = seat
+	for side: String in _sailing_ik:
+		var entry: Dictionary = _sailing_ik[side]
+		var ik: SkeletonModifier3D = entry.ik
+		if not is_instance_valid(ik):
+			continue
+		if not pose.has(side):
+			ik.influence = 0.0
+			continue
+		var target_world: Vector3 = view * (pose[side] as Vector3)
+		(entry.target as Node3D).global_position = target_world
+		if side.ends_with("_foot"):
+			(entry.pole as Node3D).global_position = target_world.lerp(seat.origin, .5) + seat.basis.z * .6 + seat.basis.y * .3
+		else:
+			var outward := seat.basis.x * (1.0 if side == "left" else -1.0)
+			(entry.pole as Node3D).global_position = target_world.lerp(seat.origin, .5) + outward * .45 - seat.basis.y * .25 - seat.basis.z * .15
+		ik.influence = move_toward(ik.influence, 1.0, .08)
+
+## Reuse the character's anatomical grip solver for palm contact, finger
+## flexion, and wrist orientation around the tiller, sheets, and gunwale.
+func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
+	var pose := _sailing_contact_pose
+	if pose.is_empty():
+		return
+	var inverse := skeleton.global_transform.affine_inverse()
+	for side: String in ["Left", "Right"]:
+		var key := side.to_lower()
+		if not pose.has(key):
+			continue
+		var upper := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sArm" % side))
+		var fore := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sForeArm" % side))
+		var hand := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sHand" % side))
+		if upper < 0 or fore < 0 or hand < 0:
+			continue
+		var contact: Vector3 = _sailing_contact_view * (pose[key] as Vector3)
+		var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
+		var palm := (-_sailing_contact_view.basis.y).slide(axis).normalized()
+		if palm.length_squared() < .1:
+			palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
+		var fingers := axis.cross(palm).normalized()
+		var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(upper).origin
+		if fingers.dot(contact - shoulder) < 0:
+			fingers = -fingers
+		var outward := _sailing_contact_seat.basis.x * (1.0 if side == "Left" else -1.0)
+		var elbow := outward * .45 - _sailing_contact_seat.basis.y * .25
+		_grip_hand(skeleton, upper, fore, hand, side == "Left",
+			inverse * (contact - palm * .025), inverse.basis * fingers, inverse.basis * palm,
+			inverse.basis * elbow, true, .95 if bool(pose.helm) else .35)
+
+func _update_sailing_pose() -> void:
+	var pose: Dictionary = rowing_boat.rider_pose(self)
+	if pose.is_empty() or third_person_model == null:
+		return
+	var view: Transform3D = rowing_boat.global_transform * (rowing_boat.hull_swell as Transform3D)
+	var player := third_person_animation_player
+	if player != null:
+		var clip := "sailing/" + str(pose.clip)
+		if not player.has_animation(clip):
+			clip = _rowing_animation
+		if player.assigned_animation != clip:
+			player.play(clip)
+			player.pause()
+		if player.has_animation(clip):
+			var length := player.get_animation(clip).length
+			player.seek(clampf(float(pose.t), 0.0, 1.0) * length if clip != _rowing_animation else 0.0, true)
+	var seat: Transform3D = view * (pose.seat as Transform3D)
+	var scale := _rowing_model_transform.basis.get_scale()
+	third_person_model.global_transform = Transform3D(seat.basis.scaled(scale), seat.origin)
+	var skeleton := _find_skeleton(third_person_model)
+	if skeleton != null:
+		var hips := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_Hips"))
+		if hips >= 0:
+			var hips_world := skeleton.global_transform * skeleton.get_bone_global_pose(hips).origin
+			third_person_model.global_position += seat.origin + seat.basis.y * SAIL_HIP_LIFT - hips_world
+	_update_sailing_ik(pose, view, seat)
+	_update_backpack_socket()
+	_update_hand_socket()
+	_update_head_worn_items()
+	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
+	if camera != null and not is_puppet and not debug_view:
+		# Follow the hull but only part of its heel and pitch: the sail and
+		# the horizon visibly lean without rolling the whole screen.
+		var base: Transform3D = rowing_boat.global_transform
+		var follow := Transform3D(base.basis * Basis.IDENTITY.slerp((rowing_boat.hull_swell as Transform3D).basis, .3), view.origin)
+		var desired := follow * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
+		var pivot := follow * Vector3(0, 2.1, -.6)
+		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
+		query.exclude = [get_rid(), rowing_boat.get_rid()]
+		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
+		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * 0.2
+		camera.look_at(pivot, Vector3.UP.slerp(follow.basis.y, .5))
 
 func _load_rowing_animation() -> void:
 	if third_person_animation_player == null or third_person_animation_player.has_animation(_rowing_animation):
@@ -12971,15 +13196,19 @@ func _cancel_boat_actions() -> void:
 func begin_rowing(boat: Node3D) -> void:
 	if is_instance_valid(rowing_boat) or is_dead or third_person_model == null:
 		return
-	_load_rowing_animation()
+	var sailing := boat.has_method("rider_pose")
+	if sailing:
+		_load_sailing_animations()
+	else:
+		_load_rowing_animation()
 	rowing_boat = boat
 	_fishing_water_cache_pos = Vector3.INF
 	_rowing_model_transform = third_person_model.transform
 	if camera != null:
 		_rowing_camera_transform = camera.transform
 	_rowing_view_yaw = PI
-	_rowing_view_height = 3.5
-	_rowing_view_dist = 7.0
+	_rowing_view_height = 4.6 if sailing else 3.5
+	_rowing_view_dist = 11.0 if sailing else 7.0
 	_boat_standing = false
 	_boat_local_offset = Vector2.ZERO
 	is_sleeping = false
@@ -13013,12 +13242,17 @@ func begin_rowing(boat: Node3D) -> void:
 	var rowing_skeleton := _find_skeleton(third_person_model)
 	if rowing_skeleton != null:
 		rowing_skeleton.reset_bone_poses()
-	if third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
+	if sailing:
+		_ensure_sailing_ik()
+	elif third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
 		third_person_animation_player.play(_rowing_animation)
 		third_person_animation_player.pause()
 
 func update_rowing_pose(time: float) -> void:
 	if not is_instance_valid(rowing_boat):
+		return
+	if _is_sailing():
+		_update_sailing_pose()
 		return
 	var standing := bool(rowing_boat.get("occupant_standing"))
 	if standing != _boat_standing:
@@ -13089,6 +13323,7 @@ func _set_boat_standing(standing: bool) -> void:
 
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
+	_clear_sailing_ik()
 	rowing_boat = null
 	_boat_standing = false
 	is_rowing = false

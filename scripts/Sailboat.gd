@@ -1,0 +1,1353 @@
+extends "res://scripts/EastBoat.gd"
+## 7.2 m sloop moored at the east pier. A skipper steers (A/D) and trims the
+## sheet (W/S, R = automatic trim); up to three passengers ride on the
+## windward bench and cross the cockpit when the boat tacks. It reuses the
+## rowboat's occupancy, reservation, network, save and companion plumbing;
+## the sailing physics runs on the authority only and observers render the
+## synced sail state. Bots skipper it through autopilot_input().
+##
+## Conventions (boat-local): +X port, +Y up, +Z bow, design waterline y=.20.
+## rotation.y grows when the bow turns to port. boom/jib > 0: swung to port.
+## heel > 0: mast leaning to port. rudder > 0: steering the bow to port.
+const Wind := preload("res://scripts/SeaWind.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
+const SAIL_SHADER := preload("res://shaders/sail.gdshader")
+const SAILBOAT_MODEL := "res://assets/models/props/sailboat.glb"
+const WOOD_TEXTURE := "res://assets/models/props/rowboat_animated_rowboat_wood_diff_2k.jpg"
+const BERTH := Vector3(512.5, .065, 685.15)
+const CREW_SEATS := 3
+const MASS := 950.0
+const SAIL_AREA := 19.0
+const AIR_DENSITY := 1.225
+const BOOM_MIN := .087
+const BOOM_MAX := 1.43
+const JIB_MIN := .17
+const JIB_MAX := 1.25
+const MAX_RUDDER := .56
+const RUDDER_RATE := 1.7
+const SHEET_RATE := .33
+const DRAG_LINEAR := .04
+const DRAG_QUADRATIC := .03
+const HULL_SPEED := 3.6
+const WAVE_DRAG := .35
+const TOP_SPEED := 7.0
+const HALF_LENGTH := 3.25
+const WATERLINE := .2
+const HALF_BEAM := 1.05
+const MIN_DEPTH := .45
+const BOARD_DISTANCE := 3.2
+const SEAT_Y := .80
+const HELM_Z := -1.95
+const CREW_Z := [-1.30, -.68, -.06]
+const SHEET_BLOCK := Vector3(0, .47, -1.2)
+const BOOM_SHEET_POINT := Vector3(0, -.05, -2.0)
+const SAIL_AUDIO_DIR := "res://assets/audio/sailing/"
+
+var velocity := Vector3.ZERO
+var yaw_rate := 0.0
+var rudder := 0.0
+var sheet := .65
+var boom := 0.0
+var jib := 0.0
+var heel := 0.0
+var luff := 0.0
+var sail_fill := 0.0
+var hoist := 0.0
+var board := 1.0
+var hike := 0.0
+var windward := -1.0
+var autotrim := false
+var awa := 0.0
+var aws := 0.0
+var crew: Array = [0, 0, 0]
+var crew_return: Dictionary = {}
+var crew_exit: Dictionary = {}
+var crew_actors: Dictionary = {}
+var gybes := 0
+var bumps := 0
+var _heel_rate := 0.0
+var _side_blend := -1.0
+var _ap_tack := 0.0
+var _ap_coast := false
+var _ap_stop := false
+var _ap_departing := false
+var _grip_axis := Vector3.RIGHT
+var _net_velocity := Vector3.ZERO
+var _net_age := 0.0
+var _target: Dictionary = {}
+var _sail_send_timer := 0.0
+var _seen_gybes := 0
+var _seen_bumps := 0
+var _vis_pitch := 0.0
+var _vis_roll := 0.0
+var _vis_heave := 0.0
+var _vis_pitch_rate := 0.0
+var _last_view_seconds := -1.0
+var _boom_node: Node3D
+var _jib_node: Node3D
+var _rudder_node: Node3D
+var _extension_node: Node3D
+var _board_node: Node3D
+var _vane_node: Node3D
+var _fenders: Node3D
+var _main_material: ShaderMaterial
+var _jib_material: ShaderMaterial
+var _jib_rest_basis := Basis.IDENTITY
+var _tiller_end_rest := Vector3(0, -.08, 1.4)
+var _rudder_rest := Vector3(0, 1.06, -3.66)
+var _ropes: Dictionary = {}
+var _grip_local := Vector3.ZERO
+var _sheet_hand_local := Vector3.ZERO
+var _fx: Dictionary = {}
+var _audio: Dictionary = {}
+var _creak_timer := 2.0
+var _slap_timer := 1.0
+var _ping_timer := 4.0
+var _prev_pitch := 0.0
+var _audio_rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	mooring = BERTH
+	super()
+	if _networked() and not _authority():
+		_remote_action("hello")
+	for child in get_children():
+		if child is CollisionShape3D and child.shape is BoxShape3D:
+			(child.shape as BoxShape3D).size = Vector3(2.3, .95, 7.0)
+			child.position = Vector3(0, .55, .05)
+	if visual != null:
+		for m in visual.find_children("*", "MeshInstance3D", true, false):
+			var mesh_name := str(m.name)
+			m.visibility_range_end = 420.0 if mesh_name in ["MainSail", "JibSail", "Rig", "Hull", "BoomMesh"] else 160.0
+		_surface_wake.set("wake_scale", 1.7)
+
+func _flat(v: Vector3) -> Vector3:
+	v.y = 0.0
+	return v.normalized() if v.length_squared() > 1e-8 else Vector3.FORWARD
+
+#region Visual
+func _create_visual() -> Node3D:
+	var model: Node3D = load(SAILBOAT_MODEL).instantiate()
+	_boom_node = model.find_child("Boom", true, false)
+	_jib_node = model.find_child("Jib", true, false)
+	_rudder_node = model.find_child("Rudder", true, false)
+	_extension_node = model.find_child("TillerExtension", true, false)
+	_board_node = model.find_child("Centerboard", true, false)
+	_vane_node = model.find_child("Windvane", true, false)
+	_fenders = model.find_child("Fenders", true, false)
+	if _jib_node != null:
+		_jib_rest_basis = _jib_node.basis
+	if _rudder_node != null:
+		_rudder_rest = _rudder_node.position
+		var tiller := _rudder_node.find_child("TillerEnd", true, false) as Node3D
+		if tiller != null:
+			_tiller_end_rest = tiller.position
+	var wood: Texture2D = load(WOOD_TEXTURE) if ResourceLoader.exists(WOOD_TEXTURE) else null
+	var finishes: Dictionary = {}
+	for m: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		for i in m.mesh.get_surface_count():
+			var base := m.mesh.surface_get_material(i) as StandardMaterial3D
+			if base == null:
+				continue
+			var key := str(base.resource_name)
+			if str(m.name) in ["MainSail", "JibSail"]:
+				var sail := ShaderMaterial.new()
+				sail.shader = SAIL_SHADER
+				var is_jib := str(m.name) == "JibSail"
+				sail.set_shader_parameter("jib", 1.0 if is_jib else 0.0)
+				sail.set_shader_parameter("chord_foot", 2.4 if is_jib else 3.2)
+				sail.set_shader_parameter("chord_head", .08 if is_jib else .3)
+				sail.set_shader_parameter("span", 6.4 if is_jib else 7.24)
+				sail.set_shader_parameter("luff_y", Vector2(.16, 6.55) if is_jib else Vector2(.06, 7.3))
+				sail.set_shader_parameter("luff_z", -.05 if is_jib else -.07)
+				sail.set_shader_parameter("twist", .25 if is_jib else .35)
+				m.set_surface_override_material(i, sail)
+				if is_jib:
+					_jib_material = sail
+				else:
+					_main_material = sail
+				continue
+			if not finishes.has(key):
+				var finish := base.duplicate() as StandardMaterial3D
+				if key in ["SB_Teak", "SB_Spar"] and wood != null:
+					finish.albedo_texture = wood
+					finish.albedo_color = Color(1.0, .78, .58) if key == "SB_Teak" else Color(1.0, .9, .74)
+					finish.uv1_scale = Vector3(.9, .9, .9) if key == "SB_Teak" else Vector3(2.5, .35, 1)
+					finish.roughness = .48 if key == "SB_Teak" else .36
+				elif key == "SB_Topside":
+					finish.roughness = .28
+					finish.clearcoat_enabled = true
+					finish.clearcoat = .35
+				finishes[key] = finish
+			m.set_surface_override_material(i, finishes[key])
+	for rope_name in ["mainsheet", "mainsheet_tail", "jib_sheet", "lazy_sheet"]:
+		var rope := MeshInstance3D.new()
+		rope.name = "Rope_" + rope_name
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = .0075
+		cylinder.bottom_radius = .0075
+		cylinder.height = 1.0
+		cylinder.radial_segments = 5
+		cylinder.rings = 1
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(.78, .72, .58)
+		mat.roughness = .9
+		cylinder.material = mat
+		rope.mesh = cylinder
+		rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		model.add_child(rope)
+		_ropes[rope_name] = rope
+	return model
+
+func _set_rope(rope_name: String, a: Vector3, b: Vector3, sag := 0.0) -> void:
+	var rope: MeshInstance3D = _ropes.get(rope_name)
+	if rope == null:
+		return
+	var mid := (a + b) * .5 + Vector3.DOWN * sag
+	var axis := b - a
+	var length := axis.length()
+	if length < .01:
+		rope.visible = false
+		return
+	rope.visible = true
+	var y := axis / length
+	var x := y.cross(Vector3.FORWARD if absf(y.z) < .9 else Vector3.RIGHT).normalized()
+	var z := x.cross(y).normalized()
+	rope.transform = Transform3D(Basis(x, y * length, z), mid)
+
+func _update_rig(delta: float) -> void:
+	if _boom_node != null:
+		_boom_node.rotation = Vector3(0, -boom, 0)
+	if _jib_node != null:
+		_jib_node.basis = _jib_rest_basis * Basis(Vector3.UP, -jib)
+	var seconds := Wind.seconds()
+	for mat in [_main_material, _jib_material]:
+		if mat != null:
+			mat.set_shader_parameter("fill", sail_fill)
+			mat.set_shader_parameter("luff", luff)
+			mat.set_shader_parameter("hoist", hoist)
+			mat.set_shader_parameter("sail_time", seconds)
+	if _rudder_node != null:
+		_rudder_node.rotation = Vector3(0, -rudder, 0)
+	var tiller_end := _rudder_rest + Basis(Vector3.UP, -rudder) * _tiller_end_rest
+	if _board_node != null:
+		_board_node.rotation = Vector3(lerpf(1.45, 0.0, board), 0, 0)
+	if _vane_node != null:
+		var from_local := Vector3(sin(awa), 0, cos(awa))
+		_vane_node.rotation.y = lerp_angle(_vane_node.rotation.y, atan2(from_local.x, from_local.z), 1.0 - exp(-delta * 6.0))
+	if _fenders != null:
+		_fenders.visible = hoist < .02 and velocity.length() < .3 and global_position.distance_to(BERTH) < 3.0
+	# Tiller extension: from the tiller end toward the skipper's aft hand.
+	var side := signf(_side_blend) if absf(_side_blend) > .01 else windward
+	var helm_seat := _seat_origin(-1)
+	var hiking := hike * absf(_side_blend)
+	var rest_hand := helm_seat + Vector3(-side * lerpf(.30, .15, hiking), .42, -.24)
+	var direction := (rest_hand - tiller_end)
+	var extension_length := clampf(direction.length(), .55, 1.8)
+	if occupant == 0:
+		direction = Vector3(0, -.15, 1)
+		extension_length = .74
+	direction = direction.normalized()
+	_grip_axis = direction
+	_grip_local = tiller_end + direction * extension_length
+	if _extension_node != null:
+		var up := Vector3.UP if absf(direction.y) < .95 else Vector3.RIGHT
+		var x := up.cross(direction).normalized()
+		# Telescopic extension lets the skipper retain a bent arm while
+		# hiking or moving the tiller to either side of the cockpit.
+		_extension_node.transform = Transform3D(Basis(x, direction.cross(x).normalized(),
+			direction * (extension_length / .74)), tiller_end)
+	# Center mainsheet: boom -> floor block -> skipper's forward hand.
+	var boom_point := Basis(Vector3.UP, -boom) * BOOM_SHEET_POINT + Vector3(0, 1.95, 1.18)
+	_set_rope("mainsheet", boom_point, SHEET_BLOCK, 0.0)
+	_sheet_hand_local = helm_seat + Vector3(side * lerpf(-.32, .08, hiking), .42, .30)
+	if occupant != 0:
+		_set_rope("mainsheet_tail", SHEET_BLOCK, _sheet_hand_local, .04)
+	else:
+		_set_rope("mainsheet_tail", SHEET_BLOCK, SHEET_BLOCK + Vector3(.18, -.04, .25), 0.0)
+	if _jib_node != null:
+		var clew := _jib_node.transform * Vector3(0, 1.0, -2.24)
+		var lee := 1.0 if jib >= 0.0 else -1.0
+		var fairlead := Vector3(lee * .92, .97, -.45)
+		var lazy := Vector3(-lee * .92, .97, -.45)
+		_set_rope("jib_sheet", clew, fairlead, 0.0)
+		_set_rope("lazy_sheet", clew, lazy, .35 * hoist)
+		(_ropes["lazy_sheet"] as Node3D).visible = hoist > .1
+		(_ropes["jib_sheet"] as Node3D).visible = hoist > .1
+#endregion
+
+#region Occupancy
+func _crew_count() -> int:
+	var total := 0
+	for id in crew:
+		total += int(int(id) != 0)
+	return total
+
+func has_crew(peer_id: int) -> bool:
+	return peer_id != 0 and crew.has(peer_id)
+
+func carries(peer_id: int) -> bool:
+	return peer_id != 0 and (occupant == peer_id or crew.has(peer_id))
+
+func get_interaction_text(_actor = null) -> String:
+	if reserved_by != 0 and occupant != reserved_by:
+		return GameLang.t("Velero reservado por un superviviente", "Sailboat reserved by a survivor")
+	if occupant == 0:
+		return GameLang.t("Subir al velero al timón - [F]", "Board the sailboat at the helm - [F]")
+	if _crew_count() < CREW_SEATS and _bot_proxy(occupant) == null:
+		return GameLang.t("Subir al velero como pasajero - [F]", "Board the sailboat as a passenger - [F]")
+	return GameLang.t("Velero completo", "Sailboat full")
+
+func boarding_distance(pos: Vector3) -> float:
+	return _boarding_distance_local(to_local(pos))
+
+func _boarding_distance_local(local: Vector3) -> float:
+	var nearest := Vector3(clampf(local.x, -HALF_BEAM, HALF_BEAM), 0, clampf(local.z, -3.5, 3.6))
+	return Vector2(local.x - nearest.x, local.z - nearest.z).length()
+
+func can_board_from(pos: Vector3) -> bool:
+	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 and boarding_distance(pos) <= BOARD_DISTANCE
+
+func interact(actor: Node) -> void:
+	if actor == null or actor.get("is_dead") == true or not can_board_from(actor.global_position):
+		return
+	if actor.get("is_sleeping") == true or actor.get("_interact_busy") == true or actor.get("_consumption_pending") == true:
+		return
+	if actor.get_held_item() != null:
+		actor._store_held_item()
+		if actor.get_held_item() != null:
+			actor.notice.emit(GameLang.t("Guarda el objeto de las manos antes de subir al velero.", "Put away what you are holding before boarding."))
+			return
+	if _authority():
+		request_action(local_peer(), "enter")
+	else:
+		_remote_action("enter")
+
+func request_toggle_stand() -> void:
+	if _authority():
+		request_action(local_peer(), "helm")
+	else:
+		_remote_action("helm")
+
+func request_toggle_autotrim() -> void:
+	if _authority():
+		request_action(local_peer(), "trim")
+	else:
+		_remote_action("trim")
+
+func reserve_for_bot(peer_id: int) -> bool:
+	return _crew_count() == 0 and super(peer_id)
+
+func request_action(sender: int, action: String) -> void:
+	if not _authority() or not _peer_alive(sender):
+		return
+	var departing_bot := action == "enter" and occupant == 0 and _bot_proxy(sender) != null
+	match action:
+		"stand":
+			return
+		"trim":
+			if occupant == sender and _rate_ok(sender):
+				autotrim = not autotrim
+				_send_state()
+			return
+		"helm":
+			_swap_helm(sender)
+			return
+		"enter":
+			if occupant != 0 and not crew.has(sender):
+				_board_crew(sender)
+				return
+		"exit":
+			if crew.has(sender):
+				_leave_crew(sender)
+				return
+	super(sender, action)
+	if departing_bot and occupant == sender:
+		_ap_departing = true
+		_ap_tack = 0.0
+
+func _rate_ok(sender: int) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - int(_request_times.get(sender, -1000)) < 250:
+		return false
+	_request_times[sender] = now
+	return true
+
+func _board_crew(sender: int) -> void:
+	if not _rate_ok(sender) or _crew_count() >= CREW_SEATS or reserved_by not in [0, occupant] \
+			or _bot_proxy(occupant) != null or not pending_bot_restore.is_empty():
+		return
+	if world.has_method("occupied_boat") and world.occupied_boat(sender) != null:
+		return
+	var actor := _actor_for(sender)
+	var pos: Vector3 = actor.global_position if actor != null else world.net.players[sender].get("pos", Vector3.INF)
+	if not can_board_from(pos):
+		return
+	if actor != null and (actor.get("is_sleeping") == true or actor.get("_interact_busy") == true or actor.get("_consumption_pending") == true):
+		return
+	var seat := crew.find(0)
+	crew[seat] = sender
+	crew_return[sender] = pos
+	crew_exit.erase(sender)
+	_sync_crew()
+	_send_state()
+
+func _leave_crew(sender: int, forced := false) -> void:
+	var seat := crew.find(sender)
+	if seat < 0:
+		return
+	var exit_pos := Vector3.INF
+	if forced:
+		exit_pos = crew_return.get(sender, global_position)
+	else:
+		var shore := find_exit_position()
+		if shore.is_empty():
+			return
+		exit_pos = shore.position
+	crew[seat] = 0
+	crew_exit[sender] = exit_pos
+	_detach_crew(sender, exit_pos)
+	if _networked() and world.net.players.has(sender):
+		world.net.players[sender]["pos"] = exit_pos
+	var proxy: Node = world.server_proxies.get(sender) if world.get("server_proxies") != null else null
+	if proxy != null:
+		proxy.global_position = exit_pos
+		proxy.set_meta("saved_pos", exit_pos)
+	crew_return.erase(sender)
+	_send_state()
+
+func _swap_helm(sender: int) -> void:
+	if not _rate_ok(sender):
+		return
+	if crew.has(sender) and occupant == 0 and reserved_by == 0 and pending_bot_restore.is_empty():
+		var seat := crew.find(sender)
+		crew[seat] = 0
+		return_position = crew_return.get(sender, return_position)
+		crew_return.erase(sender)
+		crew_actors.erase(sender)
+		occupant = sender
+		_axis = Vector2.ZERO
+		occupant_standing = false
+		_input_age = 0.0
+		_sync_passenger()
+		_send_state()
+	elif occupant == sender and companion_id.is_empty() and _bot_proxy(sender) == null:
+		# With every bench occupied, exchange places with the first sailor.
+		if _crew_count() == CREW_SEATS:
+			var next := int(crew[0])
+			var next_return: Vector3 = crew_return.get(next, return_position)
+			crew[0] = sender
+			crew_return.erase(next)
+			crew_return[sender] = return_position
+			if is_instance_valid(passenger):
+				crew_actors[sender] = passenger
+			passenger = crew_actors.get(next)
+			crew_actors.erase(next)
+			occupant = next
+			return_position = next_return
+			_axis = Vector2.ZERO
+			_input_age = 0.0
+			_sync_passenger()
+			_sync_crew()
+			_send_state()
+			return
+		var seat := crew.find(0)
+		crew[seat] = sender
+		crew_return[sender] = return_position
+		if is_instance_valid(passenger):
+			crew_actors[sender] = passenger
+		passenger = null
+		occupant = 0
+		autotrim = false
+		_axis = Vector2.ZERO
+		_send_state()
+
+func _release_dead_crew() -> void:
+	for id in crew.duplicate():
+		if int(id) != 0 and not _peer_alive(int(id)):
+			var actor := _actor_for(int(id))
+			var dead: bool = actor != null and actor.get("is_dead") == true
+			crew_return[int(id)] = global_position if dead else crew_return.get(int(id), global_position)
+			_leave_crew(int(id), true)
+
+func return_position_for(peer_id: int) -> Vector3:
+	return crew_return.get(peer_id, return_position)
+
+func release_disconnected_peer(peer_id: int) -> void:
+	if not _authority():
+		return
+	if crew.has(peer_id):
+		_leave_crew(peer_id, true)
+	else:
+		super(peer_id)
+
+func _detach_crew(peer_id: int, exit_pos: Vector3) -> void:
+	var actor = crew_actors.get(peer_id)
+	crew_actors.erase(peer_id)
+	if is_instance_valid(actor) and actor != passenger and actor.get("rowing_boat") == self:
+		if actor.is_inside_tree():
+			actor.end_rowing(exit_pos)
+		else:
+			actor.rowing_boat = null
+
+func _sync_crew() -> void:
+	for id in crew_actors.keys():
+		if not crew.has(id):
+			_detach_crew(int(id), crew_exit.get(id, crew_return.get(id, global_position)))
+	for seat in CREW_SEATS:
+		var id := int(crew[seat])
+		if id == 0:
+			continue
+		var actor := _actor_for(id)
+		if actor == null or actor.get("third_person_model") == null or actor.get("is_dead") == true:
+			continue
+		if crew_actors.get(id) != actor:
+			crew_actors[id] = actor
+			if actor.get("rowing_boat") != self:
+				actor.begin_rowing(self)
+		actor.global_position = to_global(_seat_origin(seat))
+		actor.rotation.y = rotation.y + PI
+
+func _sync_passenger() -> void:
+	if occupant == 0:
+		return
+	var actor := _actor_for(occupant)
+	if actor == null or actor.get("third_person_model") == null or actor.get("is_dead") == true:
+		return
+	if passenger != actor:
+		passenger = actor
+		if actor.get("rowing_boat") != self:
+			passenger.begin_rowing(self)
+	passenger.global_position = to_global(_seat_origin(-1))
+	passenger.rotation.y = rotation.y + PI
+
+func _sync_authoritative_position() -> void:
+	var riders := {occupant: -1} if occupant != 0 else {}
+	for seat in CREW_SEATS:
+		if int(crew[seat]) != 0:
+			riders[int(crew[seat])] = seat
+	for id: int in riders:
+		var pos := to_global(_seat_origin(int(riders[id])))
+		if world.get("net") != null and world.net.players.has(id):
+			world.net.players[id]["pos"] = pos
+			world.net.players[id]["rot"] = rotation.y + PI
+		var proxy: Node = world.server_proxies.get(id) if world.get("server_proxies") != null else null
+		if proxy != null:
+			proxy.global_position = pos
+
+func _physics_process(delta: float) -> void:
+	if world.get("_scene_quitting") == true:
+		return
+	if _authority():
+		_release_dead_crew()
+	super(delta)
+	if _authority() and occupant == 0 and _crew_count() > 0 and _exit_timer <= 0:
+		_exit_timer = .3
+		_can_exit = not find_exit_position().is_empty()
+	if _authority() and _networked() and occupant == 0:
+		_sail_send_timer += delta
+		if _sail_send_timer >= .1 and (_crew_count() > 0 or velocity.length() > .05 or (hoist > .001 and hoist < .999)):
+			_sail_send_timer = 0.0
+			_send_state()
+
+func _exit_tree() -> void:
+	for id in crew_actors.keys():
+		_detach_crew(int(id), crew_return.get(id, return_position))
+	super()
+#endregion
+
+#region Hull geometry
+func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+	if not Coast.BOUNDS.grow(-3).has_point(Vector2(pos.x, pos.z)):
+		return false
+	var heading := Vector3(sin(yaw), 0, cos(yaw))
+	var side := Vector3(cos(yaw), 0, -sin(yaw))
+	# Keel clearance follows create_sailboat.section with a 3 cm margin.
+	# The flared sides need only surface clearance; their bottom is above
+	# the waterline. Include the transom corners in pier contact checks.
+	for sample: Array in [[0.0, 0.0, MIN_DEPTH], [3.6, 0.0, .04], [-3.5, 0.0, .12],
+			[-3.5, .98, .04], [-3.5, -.98, .04], [0.0, 1.2, .04], [0.0, -1.2, .04],
+			[1.8, 0.0, .38], [-1.9, 0.0, .36], [1.8, .8, .04], [1.8, -.8, .04],
+			[-1.9, 1.15, .04], [-1.9, -1.15, .04]]:
+		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
+		if absf(point.x - Coast.PIER.x) <= 10.4 and absf(point.z - Coast.PIER.z) <= 1.4:
+			return false
+		if world.get_sea_depth_at(point) < float(sample[2]):
+			return false
+	return true
+
+func clamp_to_lake(pos: Vector3) -> Vector3:
+	return Vector3(pos.x, mooring.y, pos.z) if contains_hull_at(pos, rotation.y) else mooring
+
+func settle_mooring() -> void:
+	_mooring_settled = true
+
+func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
+	if world.get_sea_depth_at(at) > 3.0 and at.x > Coast.PIER.x + 20:
+		return {}
+	var yaw := rotation.y if is_nan(heading_yaw) else heading_yaw
+	var heading := Vector3(sin(yaw), 0, cos(yaw))
+	var side := Vector3(cos(yaw), 0, -sin(yaw))
+	var candidates: Array = []
+	for lateral in [1.7, 2.3, 2.9, 3.4, 4.15]:
+		for along in [0.0, -1.4, 1.4, -2.6, 2.6]:
+			for s in [1.0, -1.0]:
+				candidates.append(at + side * s * lateral + heading * along)
+	for ahead in [4.0, 4.8, 5.6]:
+		candidates.append(at + heading * ahead)
+		candidates.append(at - heading * ahead)
+	# Dry ground first; a knee-deep wade ashore only when nothing dry is in reach.
+	var bot := _bot_skipper()
+	for wade in [false, true]:
+		for p: Vector3 in candidates:
+			var offset := p - at
+			if _boarding_distance_local(Vector3(side.dot(offset), 0, heading.dot(offset))) > BOARD_DISTANCE - .04:
+				continue
+			var hit: Dictionary = world.east_ground_hit(p)
+			if hit.is_empty() or hit.normal.y < .8 or hit.position.y > 1.5:
+				continue
+			var depth: float = Coast.WATER_Y - hit.position.y
+			if depth > ((.05 if bot else .35) if wade else -.015):
+				continue
+			var pos: Vector3 = hit.position + Vector3.UP * .08
+			if bot and world.get_sea_depth_at(pos) > .06:
+				continue
+			if _exit_clear(pos):
+				return {"position": pos}
+	return {}
+
+func deck_contains(local: Vector3) -> bool:
+	return absf(local.x) <= 1.12 and local.z >= -3.5 and local.z <= 3.55 and local.y > .3
+
+func companion_seat() -> Vector3:
+	return Vector3(0, 1.32, 2.35)
+
+func _seat_origin(seat: int) -> Vector3:
+	var side := _side_blend
+	var crossing := 1.0 - absf(side)
+	var reach := hike * (1.0 - crossing)
+	var z: float = HELM_Z if seat < 0 else float(CREW_Z[clampi(seat, 0, CREW_SEATS - 1)])
+	return Vector3(side * lerpf(.82, 1.0, reach), SEAT_Y + .14 * reach - .06 * crossing, z)
+#endregion
+
+#region Physics (authority)
+func accept_input(sender: int, axis: Vector2) -> void:
+	if not _authority() or sender != occupant or occupant == 0 or not axis.is_finite():
+		return
+	_input_age = 0.0
+	_axis = Vector2(clampf(axis.x, -1.0, 1.0), clampf(axis.y, -1.0, 1.0))
+
+func _bot_skipper() -> bool:
+	return occupant != 0 and _bot_proxy(occupant) != null
+
+static func lift_coefficient(alpha: float) -> float:
+	if alpha < .38:
+		return 1.45 * sin(alpha / .38 * PI * .5)
+	return 1.45 * cos(clampf((alpha - .38) / (PI * .5 - .38), 0.0, 1.0) * PI * .5)
+
+static func drag_coefficient(alpha: float) -> float:
+	return .07 + 1.25 * sin(alpha) * sin(alpha)
+
+## Aerodynamic force per unit dynamic pressure and area for a sail whose
+## boom sits at `boom_angle`. Lift is normal to the flow on the side the
+## cloth is pushed toward (away from the face the wind strikes), so a beam
+## reach drives forward and a backed sail pushes the bow off. Pointing too
+## high (apparent wind under ~20 degrees) lets the jib backwind the main and
+## the drive collapses: the no-go zone.
+static func sail_force(flow: Vector3, fwd: Vector3, port: Vector3, boom_angle: float, attack: float) -> Vector3:
+	var chord := -fwd * cos(boom_angle) + port * sin(boom_angle)
+	var face := Vector3.UP.cross(chord)
+	if face.dot(flow) < 0.0:
+		face = -face
+	var lift_dir := face - flow * face.dot(flow)
+	lift_dir = lift_dir.normalized() if lift_dir.length_squared() > 1e-8 else Vector3.ZERO
+	var apparent := absf(atan2(-flow.dot(port), -flow.dot(fwd)))
+	var pointing := smoothstep(.35, .6, apparent)
+	return lift_dir * lift_coefficient(attack) * pointing + flow * drag_coefficient(attack) * lerpf(.6, 1.0, pointing)
+
+## Sheet setting that holds the boom ~20 degrees inside the streaming angle.
+static func trimmed_sheet(free_angle: float) -> float:
+	var wanted := clampf(absf(free_angle) - .36, BOOM_MIN, BOOM_MAX)
+	return clampf(inverse_lerp(BOOM_MIN, BOOM_MAX, wanted), 0.0, 1.0)
+
+func simulate(delta: float) -> void:
+	_input_age += delta
+	if (_input_age > .5 and not _bot_skipper()) or occupant == 0:
+		_axis = Vector2.ZERO
+	var helm := occupant != 0
+	var bot := _bot_skipper()
+	var anchored := not (helm or _crew_count() > 0) or (bot and _ap_stop)
+	var desired_hoist := (.25 if bot and _ap_coast else 1.0) if helm and not anchored else 0.0
+	hoist = move_toward(hoist, desired_hoist, delta * (.5 if desired_hoist > hoist else .8))
+	rudder = move_toward(rudder, -_axis.x * MAX_RUDDER if helm else 0.0, delta * RUDDER_RATE)
+	var fwd := _flat(global_basis.z)
+	var port := _flat(global_basis.x)
+	var air := Wind.velocity(world, Wind.seconds()) - velocity
+	aws = air.length()
+	var air_side := air.dot(port)
+	var air_fwd := air.dot(fwd)
+	awa = atan2(-air_side, -air_fwd)
+	var free := atan2(air_side, -air_fwd)
+	if helm and _ap_coast and _bot_skipper():
+		sheet = move_toward(sheet, 1.0, delta * SHEET_RATE * 2.0)
+	elif helm and (autotrim or _bot_skipper()):
+		sheet = move_toward(sheet, trimmed_sheet(free), delta * SHEET_RATE * 1.4)
+	elif helm:
+		sheet = clampf(sheet + _axis.y * SHEET_RATE * delta, 0.0, 1.0)
+	else:
+		sheet = move_toward(sheet, 1.0, delta * .5)
+	var limit := lerpf(BOOM_MIN, BOOM_MAX, sheet)
+	var before := boom
+	boom = move_toward(boom, clampf(free, -limit, limit) if hoist > .05 else 0.0, delta * (.9 + aws * .22))
+	if before != 0.0 and signf(before) != signf(boom) and absf(awa) > 1.9 and hoist > .5 and aws > 3.0:
+		gybes += 1
+	var jib_limit := lerpf(JIB_MIN, JIB_MAX, sheet)
+	jib = move_toward(jib, clampf(free, -jib_limit, jib_limit) if hoist > .05 else 0.0, delta * (1.2 + aws * .25))
+	var alpha := wrapf(free - boom, -PI, PI)
+	var attack := absf(alpha)
+	var flog := (1.0 - smoothstep(.05, .22, attack)) * hoist
+	luff = lerpf(luff, flog, 1.0 - exp(-delta * 5.0))
+	sail_fill = lerpf(sail_fill, signf(alpha) * smoothstep(.05, .3, attack) * hoist, 1.0 - exp(-delta * 4.0))
+	var force := Vector3.ZERO
+	if aws > .05:
+		var flow := air / aws
+		var dynamic := .5 * AIR_DENSITY * aws * aws
+		force = sail_force(flow, fwd, port, boom, attack) * dynamic * SAIL_AREA * hoist * pow(cos(heel), 1.5)
+		force += flow * dynamic * 1.4
+	var underway := helm or _crew_count() > 0
+	if anchored:
+		# An empty boat lies to its mooring or anchor: no windage creep.
+		force = Vector3.ZERO
+	var u := velocity.dot(fwd)
+	var w := velocity.dot(port)
+	var resistance := DRAG_LINEAR * u + DRAG_QUADRATIC * u * absf(u) + WAVE_DRAG * signf(u) * pow(maxf(absf(u) - HULL_SPEED, 0.0), 2.0)
+	u += (force.dot(fwd) / MASS - resistance) * delta
+	if anchored:
+		u = move_toward(u, 0.0, delta * .7)
+	if underway or velocity.length_squared() > 1e-6:
+		var depth: float = world.get_sea_depth_at(global_position)
+		board = move_toward(board, clampf((depth - .7) / .9, 0.0, 1.0), delta * .5)
+	w += force.dot(port) / MASS * delta
+	w *= exp(-delta * lerpf(1.1, 3.8, board))
+	if anchored:
+		w = move_toward(w, 0.0, delta * .7)
+	velocity = fwd * u + port * w
+	var riders := _crew_count() + int(helm)
+	var leeward_heel := absf(heel)
+	hike = lerpf(hike, clampf((leeward_heel - .07) / .2, 0.0, 1.0) if riders > 0 else 0.0, 1.0 - exp(-delta * 1.5))
+	var righting := 12500.0 + 1150.0 * hike * riders
+	var target_heel := asin(clampf(force.dot(port) * 2.4 / righting, -.6, .6))
+	_heel_rate += ((target_heel - heel) * 10.0 - _heel_rate * 4.5) * delta
+	heel = clampf(heel + _heel_rate * delta, -.62, .62)
+	if hoist > .3:
+		if boom > .14:
+			windward = -1.0
+		elif boom < -.14:
+			windward = 1.0
+	_side_blend = move_toward(_side_blend, windward, delta * .8)
+	# Steerage grows with flow over the blade; at a standstill sculling the
+	# tiller still swings the bow so a boat caught head to wind can escape.
+	var steer := rudder * (u * .115 + .16) - heel * .03 * clampf(u, 0.0, 4.0)
+	yaw_rate = lerpf(yaw_rate, steer, 1.0 - exp(-delta * 2.2))
+	if absf(yaw_rate) > 1e-5:
+		var yaw := rotation.y + yaw_rate * delta
+		if contains_hull_at(global_position, yaw):
+			rotation.y = yaw
+		else:
+			yaw_rate = 0.0
+	var proposed := global_position + velocity * delta
+	if velocity.length_squared() > 1e-8:
+		if contains_hull_at(proposed, rotation.y):
+			global_position = Vector3(proposed.x, mooring.y, proposed.z)
+		else:
+			if velocity.length() > .8:
+				bumps += 1
+			# A glancing contact keeps its tangential motion. Canceling the
+			# whole velocity traps a sailing boat against a lee shore: the
+			# wind presses it inland before the keel can build steerage.
+			var x_step := global_position + Vector3(velocity.x * delta, 0, 0)
+			var z_step := global_position + Vector3(0, 0, velocity.z * delta)
+			var slide_x := absf(velocity.x) > .001 and contains_hull_at(x_step, rotation.y)
+			var slide_z := absf(velocity.z) > .001 and contains_hull_at(z_step, rotation.y)
+			if slide_x and (not slide_z or absf(velocity.x) > absf(velocity.z)):
+				global_position = x_step
+				velocity.z = 0.0
+			elif slide_z:
+				global_position = z_step
+				velocity.x = 0.0
+			else:
+				velocity *= -.12
+			yaw_rate *= .3
+	speed = velocity.dot(fwd)
+	rowing = false
+#endregion
+
+#region Autopilot (bots)
+const PILOT_WIND_ANGLE := .87
+
+## Passage budgets include tacks and the lower windward speed in light air.
+func passage_speed_estimate() -> float:
+	return clampf(Wind.mean(world, Wind.seconds()).x * .22, 1.0, 2.2)
+
+## Find a sailing departure with room to turn and a clear hull corridor.
+## A clear endpoint alone can lie beyond a sandbar or a projecting bank.
+func departure_waypoint() -> Vector3:
+	var from := Wind.from_direction(world, Wind.seconds())
+	var wind_yaw := atan2(from.x, from.z)
+	var best := Vector3.INF
+	var best_score := -INF
+	for offset in [0.0, .35, -.35, .7, -.7, 1.05, -1.05, PI * .5, -PI * .5, PI]:
+		var heading: float = rotation.y + float(offset)
+		var relative := wrapf(heading - wind_yaw, -PI, PI)
+		if absf(relative) < PILOT_WIND_ANGLE:
+			heading = wind_yaw + (1.0 if relative >= 0 else -1.0) * PILOT_WIND_ANGLE
+		var turn := wrapf(heading - rotation.y, -PI, PI)
+		var steps := maxi(1, ceili(absf(turn) / .12))
+		var clear := true
+		for step in range(steps + 1):
+			if not contains_hull_at(global_position, rotation.y + turn * float(step) / steps):
+				clear = false
+				break
+		if not clear:
+			continue
+		var destination := global_position + Vector3(sin(heading), 0, cos(heading)) * 12.0
+		for step in range(1, 7):
+			if not contains_hull_at(global_position.lerp(destination, float(step) / 6), heading):
+				clear = false
+				break
+		if clear:
+			# Favor deeper water over following the bank. With the board
+			# raised, leeway can pin a nearly parallel course to a lee shore.
+			var score: float = world.get_sea_depth_at(destination) - absf(turn) * .15
+			if score > best_score:
+				best = destination
+				best_score = score
+	return best
+
+## Choose a sailable final leg to a dry landing. An upwind berth needs an
+## oblique approach with turning room before the pier, rather than a tack
+## alongside it. Small berth adjustments preserve access as the wind veers.
+func docking_route(berth: Vector3, shore: Vector3) -> Dictionary:
+	var from := Wind.from_direction(world, Wind.seconds())
+	var wind_yaw := atan2(from.x, from.z)
+	var toward_shore := shore - berth
+	toward_shore.y = 0
+	toward_shore = toward_shore.normalized()
+	var best := {}
+	var best_score := INF
+	for offset in [0.0, .75, 1.5, 2.25, -.75]:
+		var p: Vector3 = berth + toward_shore * float(offset)
+		for i in 24:
+			var heading := TAU * i / 24.0
+			if absf(wrapf(heading - wind_yaw, -PI, PI)) < PILOT_WIND_ANGLE + .15:
+				continue
+			var approach := p - Vector3(sin(heading), 0, cos(heading)) * 26.0
+			var score := global_position.distance_to(approach) + absf(float(offset)) * 3.0
+			if score >= best_score:
+				continue
+			var clear := true
+			for step in range(14):
+				if not contains_hull_at(p.lerp(approach, step / 13.0), heading):
+					clear = false
+					break
+			if not clear or find_exit_at(p, heading).is_empty():
+				continue
+			best = {"boat": p, "shore": shore, "approach": approach}
+			best_score = score
+	return best
+
+## Input for a bot skipper sailing toward `target`: beats to windward in
+## tacks when the mark lies inside the no-go cone, tacks early when shallow
+## water lies ahead and eases the sheets to coast into the final berth.
+func autopilot_input(target: Vector3, final: bool) -> Vector2:
+	_ap_stop = false
+	var to := target - global_position
+	to.y = 0.0
+	var distance := to.length()
+	var bearing := atan2(to.x, to.z)
+	var from := Wind.from_direction(world, Wind.seconds())
+	var wind_yaw := atan2(from.x, from.z)
+	var rel := wrapf(bearing - wind_yaw, -PI, PI)
+	var close := PILOT_WIND_ANGLE
+	var heading := bearing
+	if absf(rel) < close and distance > 6.0:
+		if _ap_tack == 0.0:
+			var current := wrapf(rotation.y - wind_yaw, -PI, PI)
+			_ap_tack = 1.0 if current >= 0.0 else -1.0
+		if _ap_tack > 0.0 and rel < -(close - .12):
+			_ap_tack = -1.0
+		elif _ap_tack < 0.0 and rel > close - .12:
+			_ap_tack = 1.0
+		heading = wind_yaw + _ap_tack * close
+		var ahead := global_position + Vector3(sin(heading), 0, cos(heading)) * 16.0
+		if not contains_hull_at(ahead, heading):
+			_ap_tack = -_ap_tack
+			heading = wind_yaw + _ap_tack * close
+	else:
+		_ap_tack = 0.0
+	var u := velocity.dot(_flat(global_basis.z))
+	_ap_coast = final and distance < u * u / .6 + 5.0
+	var error := wrapf(heading - rotation.y, -PI, PI)
+	if _ap_departing:
+		# Keep the mooring until the tiller has swung the bow onto its
+		# departure course. Hoisting head to wind at a lee berth otherwise
+		# blows the hull ashore before it has any steerage.
+		_ap_stop = absf(error) > .15
+		if not _ap_stop:
+			_ap_departing = false
+	return Vector2(-clampf(error * 2.4 - yaw_rate * .8, -1.0, 1.0), 0.0)
+
+## Douse the sails and stop at the selected landing before the bot disembarks.
+func autopilot_stop() -> void:
+	_ap_stop = true
+	_axis = Vector2.ZERO
+#endregion
+
+#region Network
+func can_sync_to(id: int) -> bool:
+	var announced = world.net.get("sailboat_peers")
+	return announced is Dictionary and announced.has(id)
+
+func _snapshot() -> Dictionary:
+	var state := super()
+	state["sail"] = [boom, jib, rudder, heel, sheet, luff, hoist, board, hike, windward, sail_fill,
+		velocity.x, velocity.z, yaw_rate, awa, aws, 1.0 if autotrim else 0.0, float(gybes), float(bumps)]
+	state["crew"] = crew.duplicate()
+	var exits := {}
+	for id in crew_exit:
+		exits[id] = crew_exit[id]
+	state["crew_exit"] = exits
+	return state
+
+func apply_network_state(state: Dictionary) -> void:
+	if _authority() or int(state.get("seq", -1)) <= _last_sequence:
+		return
+	var before := _last_sequence
+	var old_occupant := occupant
+	var next_crew: Array = state.get("crew", [0, 0, 0])
+	if old_occupant != 0 and next_crew.has(old_occupant):
+		# Skipper moved to a passenger seat: keep the rider aboard.
+		if is_instance_valid(passenger):
+			crew_actors[old_occupant] = passenger
+		passenger = null
+	super(state)
+	if _authority() or _last_sequence == before:
+		return
+	var promoted := int(state.get("occupant", 0))
+	if promoted != 0 and crew_actors.has(promoted):
+		passenger = crew_actors[promoted]
+		crew_actors.erase(promoted)
+	var exits = state.get("crew_exit", {})
+	if exits is Dictionary:
+		for id in exits:
+			crew_exit[int(id)] = exits[id]
+	if next_crew.size() == CREW_SEATS:
+		crew = next_crew.duplicate()
+	var sail = state.get("sail")
+	if sail is Array and sail.size() >= 19:
+		_target = {"boom": float(sail[0]), "jib": float(sail[1]), "rudder": float(sail[2]), "heel": float(sail[3]),
+			"luff": float(sail[5]), "hoist": float(sail[6]), "board": float(sail[7]), "hike": float(sail[8]),
+			"fill": float(sail[10]), "awa": float(sail[14])}
+		sheet = float(sail[4])
+		windward = float(sail[9])
+		_net_velocity = Vector3(float(sail[11]), 0, float(sail[12]))
+		yaw_rate = float(sail[13])
+		aws = float(sail[15])
+		autotrim = float(sail[16]) > .5
+		gybes = int(sail[17])
+		bumps = int(sail[18])
+		_net_age = 0.0
+	_sync_crew()
+
+func save_state() -> Dictionary:
+	var saved := super()
+	saved["sailing"] = {"sheet": sheet, "autotrim": autotrim, "board": board,
+		"boom": boom, "jib": jib, "heel": heel, "hoist": hoist}
+	# Peer IDs have no meaning after reconnecting. A local save can restore
+	# its one player in a bench seat; dedicated saves return humans to shore.
+	if not _dedicated() and crew.has(local_peer()):
+		var dry: Vector3 = return_position_for(local_peer())
+		saved["local_crew_seat"] = crew.find(local_peer())
+		saved["local_crew_return"] = [dry.x, dry.y, dry.z]
+	return saved
+
+func restore_state(state: Dictionary, actor: Node3D = null) -> void:
+	if not _authority() or state.is_empty():
+		return
+	var seat := clampi(int(state.get("local_crew_seat", -1)), -1, CREW_SEATS - 1)
+	super(state, actor if seat < 0 else null)
+	var sailing = state.get("sailing", {})
+	if sailing is Dictionary:
+		for spec in [["sheet", 0.0, 1.0], ["board", 0.0, 1.0]]:
+			var value := float(sailing.get(spec[0], get(spec[0])))
+			if is_finite(value):
+				set(spec[0], clampf(value, spec[1], spec[2]))
+		autotrim = bool(sailing.get("autotrim", false))
+		if actor != null or not pending_bot_restore.is_empty():
+			for spec in [["boom", -BOOM_MAX, BOOM_MAX], ["jib", -JIB_MAX, JIB_MAX],
+					["heel", -.62, .62], ["hoist", 0.0, 1.0]]:
+				var value := float(sailing.get(spec[0], 0.0))
+				if is_finite(value):
+					set(spec[0], clampf(value, spec[1], spec[2]))
+	if actor != null and not actor.is_dead and seat >= 0:
+		crew[seat] = local_peer()
+		var dry = state.get("local_crew_return", [])
+		if dry is Array and dry.size() == 3:
+			var point := Vector3(float(dry[0]), float(dry[1]), float(dry[2]))
+			crew_return[local_peer()] = point if point.is_finite() else return_position
+		_sync_crew()
+
+func _ease_to_target(delta: float) -> void:
+	if _target.is_empty():
+		return
+	var k := 1.0 - exp(-delta * 9.0)
+	boom = lerp_angle(boom, _target.boom, k)
+	jib = lerp_angle(jib, _target.jib, k)
+	rudder = lerpf(rudder, _target.rudder, k)
+	heel = lerpf(heel, _target.heel, 1.0 - exp(-delta * 6.0))
+	luff = lerpf(luff, _target.luff, k)
+	hoist = lerpf(hoist, _target.hoist, k)
+	board = lerpf(board, _target.board, k)
+	hike = lerpf(hike, _target.hike, k)
+	sail_fill = lerpf(sail_fill, _target.fill, k)
+	awa = lerp_angle(awa, _target.awa, k)
+	velocity = _net_velocity
+	_side_blend = move_toward(_side_blend, windward, delta * .8)
+#endregion
+
+#region Presentation
+func _process(delta: float) -> void:
+	if not _authority():
+		_net_age += delta
+		var lead := minf(_net_age, .3)
+		var predicted := _network_position + _net_velocity * lead
+		global_position = global_position.lerp(Vector3(predicted.x, _network_position.y, predicted.z), 1.0 - exp(-delta * 10.0))
+		rotation.y = lerp_angle(rotation.y, _network_yaw + yaw_rate * lead, 1.0 - exp(-delta * 10.0))
+		_ease_to_target(delta)
+	var teleported := _sample_water_velocity(delta) if visual != null else false
+	if visual != null:
+		_water_seconds = Swell.seconds()
+		hull_swell = view_swell(_water_seconds)
+		visual.transform = hull_swell
+		_update_rig(delta)
+	_sync_passenger()
+	if is_instance_valid(passenger):
+		passenger.update_rowing_pose(0.0)
+	_sync_crew()
+	for id in crew_actors:
+		var actor = crew_actors[id]
+		if is_instance_valid(actor):
+			actor.update_rowing_pose(0.0)
+	_sync_companion()
+	if visual != null:
+		_emit_sail_fx(delta, teleported)
+		_update_sail_audio(delta)
+
+func view_swell(seconds: float) -> Transform3D:
+	var dt := clampf(seconds - _last_view_seconds, 0.0, .1) if _last_view_seconds >= 0.0 else 0.0
+	_last_view_seconds = seconds
+	_water_seconds = seconds
+	var f := global_basis.z
+	var s := global_basis.x
+	var fore := surface_height_at(global_position + f * 2.9)
+	var aft := surface_height_at(global_position - f * 2.9)
+	var port_h := surface_height_at(global_position + s * 1.0)
+	var stbd := surface_height_at(global_position - s * 1.0)
+	var u := velocity.dot(_flat(f))
+	var squat := .018 * clampf(u / 5.0, 0.0, 1.0)
+	var target_pitch := atan2(fore - aft, 5.8) + squat
+	var target_roll := atan2(port_h - stbd, 2.0) * .8
+	var heave := (fore + aft + port_h + stbd) * .25 - Coast.WATER_Y
+	if dt <= 0.0:
+		_vis_pitch = target_pitch
+		_vis_roll = target_roll
+		_vis_heave = heave
+	else:
+		# A heavier hull lags the swell slightly instead of locking to it.
+		_vis_pitch_rate += ((target_pitch - _vis_pitch) * 30.0 - _vis_pitch_rate * 8.0) * dt
+		_vis_pitch += _vis_pitch_rate * dt
+		_vis_roll = lerpf(_vis_roll, target_roll, 1.0 - exp(-dt * 4.0))
+		_vis_heave = lerpf(_vis_heave, heave, 1.0 - exp(-dt * 7.0))
+	var basis := Basis(Vector3.BACK, _vis_roll - heel) * Basis(Vector3.RIGHT, -_vis_pitch)
+	return Transform3D(basis, Vector3(0, _vis_heave, 0))
+
+func surface_height_at(point: Vector3) -> float:
+	return super(point)
+
+func _sample_water_velocity(delta: float) -> bool:
+	if delta <= 0.0:
+		return false
+	var displacement := global_position - _fx_prev_pos
+	displacement.y = 0
+	_fx_prev_pos = global_position
+	var teleported := displacement.length() > maxf(1.5, TOP_SPEED * delta * 3.0)
+	var measured := displacement / delta
+	_fx_velocity = Vector3.ZERO if teleported else _fx_velocity.lerp(measured, 1.0 - exp(-delta * 10.0))
+	_fx_speed = minf(_fx_velocity.length(), TOP_SPEED)
+	return teleported
+
+## Seat, clip and hand targets (visual-local) for a rider of this boat.
+func rider_pose(actor: Node) -> Dictionary:
+	var helm := actor == passenger
+	var seat := -1
+	if not helm:
+		for id in crew_actors:
+			if crew_actors[id] == actor:
+				seat = crew.find(int(id))
+		if seat < 0:
+			return {}
+	var side := _side_blend
+	var s := signf(side) if absf(side) > .01 else windward
+	var crossing := 1.0 - absf(side)
+	var origin := _seat_origin(seat)
+	var facing := Vector3(-s * (.86 if helm else .97), 0, .5 if helm else .24).normalized()
+	var x_axis := Vector3.UP.cross(facing).normalized()
+	var pose := {"seat": Transform3D(Basis(x_axis, Vector3.UP, facing), origin),
+		"clip": ("Helm" if helm else "Crew") + ("Port" if s > 0.0 else "Starboard"),
+		"t": hike * (1.0 - crossing), "helm": helm, "side": s}
+	var aft_hand := "right" if s > 0.0 else "left"
+	var fwd_hand := "left" if s > 0.0 else "right"
+	if helm:
+		pose[aft_hand] = _grip_local
+		pose[fwd_hand] = _sheet_hand_local
+		pose[aft_hand + "_axis"] = _grip_axis
+		pose[fwd_hand + "_axis"] = (_sheet_hand_local - SHEET_BLOCK).normalized()
+	else:
+		var z := origin.z
+		pose[aft_hand] = Vector3(s * lerpf(.6, .98, hike * absf(side)),
+			SEAT_Y + .03 + .13 * hike * absf(side), z - .32)
+		pose[fwd_hand] = Vector3(s * 1.1, 1.0, z + .25)
+	var hiking := hike * absf(side)
+	var feet := Vector3(s * lerpf(.40 if helm else .50, .52 if helm else .56, hiking),
+		.54, origin.z + (.27 if helm else .12))
+	var span := lerpf(.20, .16, hiking)
+	pose["left_foot"] = feet + x_axis * span
+	pose["right_foot"] = feet - x_axis * span
+	return pose
+
+func passenger_prompt() -> String:
+	var me := local_peer()
+	if crew.has(me):
+		var helm_hint: String = GameLang.t(" | E: tomar el timón", " | E: take the helm") if occupant == 0 else ""
+		var exit_hint: String = GameLang.t("F: bajar del velero", "F: leave the sailboat") if _can_exit else GameLang.t("Acércate a la orilla para bajar", "Get close to shore to leave")
+		return exit_hint + helm_hint
+	var trim: String = GameLang.t("R: trimado automático (ON)", "R: auto trim (ON)") if autotrim else GameLang.t("W/S: cazar/soltar escota | R: trimado automático", "W/S: sheet in/out | R: auto trim")
+	var exit_text: String = GameLang.t("F: bajar", "F: leave") if _can_exit else GameLang.t("Acércate a la orilla para bajar", "Get close to shore to leave")
+	var pass_helm: String = GameLang.t(" | E: ceder el timón", " | E: hand over the helm") if _crew_count() > 0 and companion_id.is_empty() else ""
+	return GameLang.t("A/D: timón | ", "A/D: rudder | ") + trim + " | " + exit_text + pass_helm
+
+## Instrument values for the HUD of a rider of this boat.
+func sailing_status() -> Dictionary:
+	# The boom streams opposite to where the apparent wind comes from.
+	var best := trimmed_sheet(-awa)
+	var trim_state := "luffing" if luff > .4 else ("overtrimmed" if sheet < best - .15 else "good")
+	if hoist < .5:
+		trim_state = "stowed"
+	return {"awa": awa, "aws": aws, "speed": velocity.length(), "sheet": sheet, "autotrim": autotrim,
+		"heel": heel, "luff": luff, "trim": trim_state, "helm": occupant == local_peer()}
+#endregion
+
+#region Water FX
+func _create_water_fx() -> void:
+	_audio_rng.randomize()
+	_surface_wake = preload("res://scripts/RowboatWake.gd").new()
+	_surface_wake.name = "SurfaceWake"
+	add_child(_surface_wake)
+	_foam_texture = _water_particle_texture(false)
+	_ripple_texture = _water_particle_texture(true)
+	_wake = _make_foam(160, 4.0)
+	_wake.name = "WakeFx"
+	(_wake.process_material as ParticleProcessMaterial).emission_box_extents = Vector3(.75, 0, .2)
+	add_child(_wake)
+	for i in 2:
+		var suffix := "L" if i == 0 else "R"
+		var foam := _make_foam(70, 2.2)
+		foam.name = "BowFoam" + suffix
+		add_child(foam)
+		_bow_foam.append(foam)
+		var spray := _make_spray(60, .8, false)
+		spray.name = "BowSpray" + suffix
+		var spray_mat := spray.process_material as ParticleProcessMaterial
+		spray_mat.scale_min = .03
+		spray_mat.scale_max = .075
+		add_child(spray)
+		_bow_spray.append(spray)
+		var wash := _make_foam(60, 2.6)
+		wash.name = "SideWash" + suffix
+		add_child(wash)
+		_fx["wash" + suffix] = wash
+	var slam := _make_spray(140, 1.1, true)
+	slam.name = "BowSlam"
+	var slam_mat := slam.process_material as ParticleProcessMaterial
+	slam_mat.spread = 55.0
+	slam_mat.initial_velocity_min = 1.6
+	slam_mat.initial_velocity_max = 3.6
+	slam_mat.scale_min = .035
+	slam_mat.scale_max = .09
+	slam_mat.emission_box_extents = Vector3(.6, .05, .25)
+	add_child(slam)
+	_fx["slam"] = slam
+	var rail := _make_spray(50, .7, false)
+	rail.name = "RailSpray"
+	add_child(rail)
+	_fx["rail"] = rail
+	for spec: Array in [["wind", "wind_loop", 9.0, 70.0, Vector3(0, 5.0, .5)], ["rush", "hull_rush_loop", 5.0, 50.0, Vector3(0, .3, 1.0)],
+			["luff", "sail_luff_loop", 6.0, 70.0, Vector3(0, 4.0, -.2)], ["creak", "", 3.0, 30.0, Vector3(0, .9, -1.0)],
+			["slap", "", 4.0, 45.0, Vector3(0, .25, 2.5)], ["ping", "", 3.0, 40.0, Vector3(0, 6.0, 1.25)],
+			["gybe", "gybe_bang", 6.0, 70.0, Vector3(0, 2.0, -.5)]]:
+		var player := AudioStreamPlayer3D.new()
+		player.name = "Sail" + str(spec[0]).capitalize() + "Audio"
+		player.unit_size = float(spec[2])
+		player.max_distance = float(spec[3])
+		player.position = spec[4]
+		var stream_name := str(spec[1])
+		if stream_name == "wind_loop":
+			player.stream = _load_fx_stream("res://assets/external/audio/wind_loop.wav")
+		elif not stream_name.is_empty():
+			player.stream = _load_fx_stream(SAIL_AUDIO_DIR + stream_name + ".wav")
+		if stream_name.ends_with("_loop") and player.stream is AudioStreamWAV:
+			var wav := player.stream as AudioStreamWAV
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			if wav.loop_end <= wav.loop_begin:
+				wav.loop_end = int(wav.get_length() * wav.mix_rate)
+		player.volume_db = -80.0
+		add_child(player)
+		_audio[spec[0]] = player
+	_audio["creak_streams"] = _variants("rigging_creak", 3)
+	_audio["slap_streams"] = _variants("wave_slap", 3)
+	_audio["ping_streams"] = _variants("rope_ping", 2)
+
+func _variants(base: String, count: int) -> Array:
+	var result: Array = []
+	for i in count:
+		var stream := _load_fx_stream(SAIL_AUDIO_DIR + base + "_%d.wav" % (i + 1))
+		if stream != null:
+			result.append(stream)
+	return result
+
+func _emit_water_fx(_delta: float, _teleported: bool) -> void:
+	pass
+
+func _water_point(local: Vector3) -> Vector3:
+	var p := visual.to_global(local)
+	p.y = surface_height_at(p)
+	return to_local(p)
+
+func _emit_sail_fx(delta: float, teleported: bool) -> void:
+	if _wake == null or delta <= 0.0:
+		return
+	var moving := _fx_speed > .25
+	var strength := clampf(_fx_speed / 5.5, 0.0, 1.0)
+	var travel := 1.0 if _fx_velocity.dot(global_basis.z) >= 0.0 else -1.0
+	_wake.position = _water_point(Vector3(0, WATERLINE, -3.45 * travel))
+	if _surface_wake != null:
+		_surface_wake.advance(delta, to_global(_wake.position) + Vector3.UP * .02, global_basis.x, strength if moving else 0.0, teleported)
+	_wake.emitting = moving
+	_wake.amount_ratio = maxf(.05, strength * strength)
+	var wake_mat := _wake.process_material as ParticleProcessMaterial
+	wake_mat.direction = Vector3(0, 0, -travel)
+	wake_mat.initial_velocity_min = .1 + strength * .2
+	wake_mat.initial_velocity_max = .25 + strength * .5
+	var pitch_rate := (_vis_pitch - _prev_pitch) / delta
+	_prev_pitch = _vis_pitch
+	for i in _bow_foam.size():
+		var side := 1.0 if i == 0 else -1.0
+		var foam: GPUParticles3D = _bow_foam[i]
+		foam.position = _water_point(Vector3(side * .28, WATERLINE, 3.05 if travel > 0 else -3.3))
+		foam.emitting = moving
+		foam.amount_ratio = maxf(.05, strength)
+		var foam_mat := foam.process_material as ParticleProcessMaterial
+		foam_mat.direction = Vector3(side * .9, 0, -travel).normalized()
+		foam_mat.initial_velocity_min = .2 + strength * .5
+		foam_mat.initial_velocity_max = .4 + strength * 1.1
+		var spray: GPUParticles3D = _bow_spray[i]
+		spray.position = foam.position + Vector3.UP * .05
+		# The leeward bow buries itself when heeled: more spray on that side.
+		var lee := clampf(.6 + side * heel * 3.0, .25, 1.6)
+		spray.emitting = moving and strength > .35
+		spray.amount_ratio = clampf(strength * strength * lee, .05, 1.0)
+		var spray_mat := spray.process_material as ParticleProcessMaterial
+		spray_mat.direction = Vector3(side * .75, .7, -travel * .45).normalized()
+		spray_mat.initial_velocity_min = .4 + strength * .6
+		spray_mat.initial_velocity_max = .8 + strength * 1.6
+		var wash: GPUParticles3D = _fx["wash" + ("L" if i == 0 else "R")]
+		wash.position = _water_point(Vector3(side * 1.12, WATERLINE, .2))
+		wash.emitting = moving and strength > .2
+		wash.amount_ratio = maxf(.05, strength * lee * .8)
+		(wash.process_material as ParticleProcessMaterial).direction = Vector3(side * .4, 0, -travel).normalized()
+	var slam: GPUParticles3D = _fx["slam"]
+	if moving and strength > .45 and pitch_rate < -.32 and not slam.emitting:
+		slam.position = _water_point(Vector3(0, WATERLINE + .1, 3.1))
+		slam.amount_ratio = clampf(strength * absf(pitch_rate) * 1.4, .3, 1.0)
+		slam.restart()
+		_play_variant("slap", _audio.get("slap_streams", []), lerpf(-10.0, -3.0, strength))
+	var rail: GPUParticles3D = _fx["rail"]
+	var lee_side := signf(heel) if absf(heel) > .01 else 1.0
+	rail.position = _water_point(Vector3(lee_side * 1.15, WATERLINE + .15, -.6))
+	rail.emitting = moving and absf(heel) > .3 and strength > .4
+	rail.amount_ratio = clampf((absf(heel) - .3) * 4.0 * strength, .05, 1.0)
+	(rail.process_material as ParticleProcessMaterial).direction = Vector3(lee_side * .6, .8, -.4).normalized()
+
+func _play_variant(key: String, streams: Array, volume: float) -> void:
+	var player: AudioStreamPlayer3D = _audio.get(key)
+	if player == null or streams.is_empty():
+		return
+	player.stream = streams[_audio_rng.randi_range(0, streams.size() - 1)]
+	player.volume_db = volume + _audio_rng.randf_range(-2.0, 1.0)
+	player.pitch_scale = _audio_rng.randf_range(.9, 1.1)
+	player.play()
+
+func _loop_level(key: String, target_db: float, pitch: float, delta: float) -> void:
+	var player: AudioStreamPlayer3D = _audio.get(key)
+	if player == null or player.stream == null:
+		return
+	player.volume_db = lerpf(player.volume_db, target_db, 1.0 - exp(-delta * 3.0))
+	player.pitch_scale = pitch
+	if player.volume_db > -50.0 and not player.playing:
+		player.play(_audio_rng.randf() * maxf(player.stream.get_length() - .1, 0.0))
+	elif player.volume_db < -55.0 and player.playing:
+		player.stop()
+
+func _update_sail_audio(delta: float) -> void:
+	if _audio.is_empty():
+		return
+	if world.get("_loading_overlay") != null or bool(world.get("_scene_quitting")):
+		for value in _audio.values():
+			if value is AudioStreamPlayer3D:
+				value.stop()
+				value.volume_db = -80.0
+		_seen_gybes = gybes
+		_seen_bumps = bumps
+		return
+	var manned := occupant != 0 or _crew_count() > 0
+	var near := hoist > .05 or manned
+	var wind_level := clampf((aws - 2.0) / 10.0, 0.0, 1.0)
+	_loop_level("wind", lerpf(-26.0, -9.0, wind_level) if near else -80.0, lerpf(.85, 1.2, wind_level), delta)
+	var strength := clampf(_fx_speed / 5.5, 0.0, 1.0)
+	_loop_level("rush", lerpf(-28.0, -6.0, strength) if _fx_speed > .3 else -80.0, lerpf(.8, 1.15, strength), delta)
+	_loop_level("luff", lerpf(-30.0, -7.0, luff * wind_level) if luff > .12 and hoist > .3 else -80.0, lerpf(.9, 1.15, wind_level), delta)
+	if gybes != _seen_gybes:
+		_seen_gybes = gybes
+		var bang: AudioStreamPlayer3D = _audio.get("gybe")
+		if bang != null and bang.stream != null:
+			bang.volume_db = lerpf(-8.0, 0.0, wind_level)
+			bang.play()
+	if bumps != _seen_bumps:
+		_seen_bumps = bumps
+		_play_variant("creak", _audio.get("creak_streams", []), -2.0)
+	if not manned:
+		return
+	_creak_timer -= delta * (1.0 + absf(_heel_rate) * 6.0 + absf(_vis_pitch_rate) * 3.0)
+	if _creak_timer <= 0.0:
+		_creak_timer = _audio_rng.randf_range(3.0, 8.0)
+		_play_variant("creak", _audio.get("creak_streams", []), lerpf(-20.0, -10.0, absf(heel) / .5))
+	_slap_timer -= delta
+	if _slap_timer <= 0.0:
+		_slap_timer = _audio_rng.randf_range(1.2, 3.5) / (1.0 + strength)
+		_play_variant("slap", _audio.get("slap_streams", []), lerpf(-24.0, -12.0, strength))
+	_ping_timer -= delta * (.5 + wind_level)
+	if _ping_timer <= 0.0:
+		_ping_timer = _audio_rng.randf_range(4.0, 11.0)
+		if luff > .25 or hoist < .5:
+			_play_variant("ping", _audio.get("ping_streams", []), lerpf(-26.0, -14.0, wind_level))
+#endregion

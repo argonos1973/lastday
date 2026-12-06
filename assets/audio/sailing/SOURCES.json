@@ -1,0 +1,128 @@
+{
+  "sources": {
+    "ruido_de_mar.mp3": {
+      "origin": "Existing project recording; original license unchanged",
+      "sha256": "874e7e62143a8101696760b7cbb3988bd7f8170434116ca0d99f4b3fee86c984"
+    },
+    "andarporagua.mp3": {
+      "origin": "Existing project recording; original license unchanged",
+      "sha256": "9304e23db1b2d87d15051b6ae646e4eb56e1ac0ce722daf6b840bb69b6001761"
+    },
+    "objetocaeagua.mp3": {
+      "origin": "Existing project recording; original license unchanged",
+      "sha256": "581dea08c166bc89e9d4922e98e3d5f298aac0d218b73425d6f507933e2d7c88"
+    },
+    "abrirpuerta.mp3": {
+      "origin": "Existing project recording; original license unchanged",
+      "sha256": "c80651118889a2c8418defeeae36504586bffcef2b88ff0439c809df75edfc80"
+    },
+    "cerrarpuerta.mp3": {
+      "origin": "Existing project recording; original license unchanged",
+      "sha256": "9e292c5c4e59f25649701d17be8dab2c3d1192bc19f21439de34d32a37bd4c13"
+    }
+  },
+  "clips": {
+    "open_sea_loop": {
+      "duration": 13.6,
+      "peak_dbfs": -10,
+      "format": "24 kHz mono PCM16",
+      "loop": true,
+      "source": "ruido_de_mar.mp3",
+      "start": 5,
+      "filters": "highpass=f=75,lowpass=f=2600"
+    },
+    "hull_rush_loop": {
+      "duration": 9.6,
+      "peak_dbfs": -8,
+      "format": "24 kHz mono PCM16",
+      "loop": true,
+      "source": "andarporagua.mp3",
+      "start": 0.4,
+      "filters": "highpass=f=90,lowpass=f=3800,acompressor=threshold=0.08:ratio=3:attack=20:release=180"
+    },
+    "gybe_bang": {
+      "duration": 0.7,
+      "peak_dbfs": -6,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "cerrarpuerta.mp3",
+      "start": 0,
+      "filters": "silenceremove=start_periods=1:start_threshold=-35dB:start_silence=0.01,lowpass=f=2200,atrim=duration=0.7"
+    },
+    "wave_slap_1": {
+      "duration": 0.9,
+      "peak_dbfs": -6,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "objetocaeagua.mp3",
+      "start": 2.43,
+      "filters": "highpass=f=80,lowpass=f=4200"
+    },
+    "wave_slap_2": {
+      "duration": 0.9,
+      "peak_dbfs": -6,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "objetocaeagua.mp3",
+      "start": 4.78,
+      "filters": "highpass=f=80,lowpass=f=4200"
+    },
+    "wave_slap_3": {
+      "duration": 0.9,
+      "peak_dbfs": -6,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "objetocaeagua.mp3",
+      "start": 7.08,
+      "filters": "highpass=f=80,lowpass=f=4200"
+    },
+    "rigging_creak_1": {
+      "duration": 1.2,
+      "peak_dbfs": -9,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "abrirpuerta.mp3",
+      "start": 0.1,
+      "filters": "asetrate=48000*0.76,aresample=24000,highpass=f=150,lowpass=f=2200,silenceremove=start_periods=1:start_threshold=-38dB:start_silence=0.01,atrim=duration=1.2"
+    },
+    "rigging_creak_2": {
+      "duration": 1.2,
+      "peak_dbfs": -9,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "abrirpuerta.mp3",
+      "start": 0.1,
+      "filters": "asetrate=48000*0.88,aresample=24000,highpass=f=150,lowpass=f=2200,silenceremove=start_periods=1:start_threshold=-38dB:start_silence=0.01,atrim=duration=1.2"
+    },
+    "rigging_creak_3": {
+      "duration": 1.2,
+      "peak_dbfs": -9,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "abrirpuerta.mp3",
+      "start": 0.1,
+      "filters": "asetrate=48000*1.05,aresample=24000,highpass=f=150,lowpass=f=2200,silenceremove=start_periods=1:start_threshold=-38dB:start_silence=0.01,atrim=duration=1.2"
+    },
+    "sail_luff_loop": {
+      "duration": 7.6,
+      "peak_dbfs": -9,
+      "format": "24 kHz mono PCM16",
+      "loop": true,
+      "source": "Original procedural cloth flutter; seed 7419"
+    },
+    "rope_ping_1": {
+      "duration": 0.75,
+      "peak_dbfs": -12,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "Original damped rope harmonics and friction"
+    },
+    "rope_ping_2": {
+      "duration": 0.75,
+      "peak_dbfs": -12,
+      "format": "24 kHz mono PCM16",
+      "loop": false,
+      "source": "Original damped rope harmonics and friction"
+    }
+  }
+}

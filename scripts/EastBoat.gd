@@ -95,7 +95,7 @@ func surface_height_at(point: Vector3) -> float:
 	var edge := Vector2(point.x, point.z) - Coast.BOUNDS.position
 	var far_edge := Coast.BOUNDS.size - edge
 	deep *= smoothstep(0, 24, minf(minf(edge.x, edge.y), minf(far_edge.x, far_edge.y)))
-	return Coast.WATER_Y + Swell.height(point, _water_seconds, deep)
+	return Coast.WATER_Y + Swell.height(point, _water_seconds, deep, Swell.wind_scale(world, _water_seconds))
 
 func view_swell(seconds: float) -> Transform3D:
 	_water_seconds = seconds

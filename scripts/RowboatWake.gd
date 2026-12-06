@@ -10,6 +10,8 @@ var last_sample := Vector3.ZERO
 var last_strength := 0.0
 var track := 0
 var surface_height: Callable
+# Larger hulls (the sloop) throw proportionally wider and longer crests.
+var wake_scale := 1.0
 
 func _ready() -> void:
 	top_level = true
@@ -81,13 +83,13 @@ func _rebuild() -> void:
 func _append_vertex(surface: ImmediateMesh, sample: Dictionary, band: float, edge: float) -> void:
 	var age: float = clock - float(sample.born)
 	var fade := smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.8, LIFETIME, age))
-	var width := 0.13 + age * 0.055
-	var expansion := 0.48 + age * (0.32 + float(sample.strength) * 0.18)
+	var width := (0.13 + age * 0.055) * wake_scale
+	var expansion := (0.48 + age * (0.32 + float(sample.strength) * 0.18)) * wake_scale
 	if absf(band) == 2.0:
 		expansion *= 1.48
 		fade *= 0.32
 	if band == 0.0:
-		width = 0.4 + age * 0.1
+		width = (0.4 + age * 0.1) * wake_scale
 		fade *= 0.65 * (1.0 - smoothstep(1.0, 5.0, age))
 	var center: Vector3 = sample.pos + sample.right * signf(band) * expansion
 	surface.surface_set_normal(Vector3.UP)

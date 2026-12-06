@@ -1,7 +1,7 @@
 extends RefCounted
 ## Water surfaces exclude the dry volume inside each rendered hull. The mask
 ## follows presentation heave/roll, without changing collision or network state.
-const MAX_BOATS := 6
+const MAX_BOATS := 7
 
 static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 	var rows := PackedVector4Array()
@@ -17,7 +17,7 @@ static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 		for axis in 3:
 			rows[count*3+axis] = Vector4(inverse.basis.x[axis], inverse.basis.y[axis],
 				inverse.basis.z[axis], inverse.origin[axis])
-		kinds[count] = 1.0 if boat.get("boat_id") == "east" else 0.0
+		kinds[count] = 2.0 if boat.has_method("rider_pose") else (1.0 if boat.get("boat_id") == "east" else 0.0)
 		count += 1
 		if count == MAX_BOATS:
 			break

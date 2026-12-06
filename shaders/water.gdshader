@@ -29,6 +29,8 @@ uniform float shallow_strength = 0.0;
 uniform vec4 sea_wave_a;
 uniform vec4 sea_wave_b;
 uniform float sea_seconds = 0.0;
+uniform float sea_state = 0.0;
+uniform vec2 sea_wind = vec2(1.0, 0.0);
 uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 varying vec3 world_pos;
 
@@ -96,11 +98,20 @@ void fragment() {
         vec2 slope = sea_wave_a.xy*sea_wave_a.w*cos(phase.x)
                    + sea_wave_b.xy*sea_wave_b.w*cos(phase.y);
         float resolved = 1.0-smoothstep(85.,340.,length(VERTEX));
-        world_normal = normalize(world_normal-resolved*vec3(slope.x,0.,slope.y));
-        sea_ridge = resolved*smoothstep(.52,.92,sin(phase.x)*.70+sin(phase.y)*.30);
+        float open_water = smoothstep(.02,.85,1.0-length(UV-vec2(.5))*2.0);
+        vec2 wind_dir = normalize(sea_wind+vec2(.0001));
+        vec2 cross_wind = vec2(-wind_dir.y,wind_dir.x);
+        vec2 chop_uv = vec2(dot(p,wind_dir)*.36-sea_seconds*.7,dot(p,cross_wind)*.82);
+        vec2 chop = texture(water_noise_2,chop_uv).xy*2.0-1.0;
+        slope += (wind_dir*chop.x+cross_wind*chop.y*.35)*sea_state*.16;
+        world_normal = normalize(world_normal-resolved*open_water*vec3(slope.x,0.,slope.y));
+        sea_ridge = resolved*open_water*smoothstep(mix(.82,.42,sea_state),.96,
+            sin(phase.x)*.70+sin(phase.y)*.30)*smoothstep(.08,.8,sea_state);
     }
     NORMAL = normalize((VIEW_MATRIX*vec4(world_normal,0.0)).xyz);
-    if (dot(NORMAL,VIEW) < 0.0) { NORMAL = -NORMAL; }
+    // Ripple normals can face away at grazing angles. Flipping those normals
+    // turns lit water black; choose the surface side from the camera height.
+    if (INV_VIEW_MATRIX[3].y < world_pos.y) { NORMAL = -NORMAL; }
     // Depth approximation from mesh UVs: the river crosses the channel on
     // UV.y 0..1 and the lake runs from center (.5,.5) to the rim, so the
     // shoreline needs no depth texture (unavailable in Compatibility).

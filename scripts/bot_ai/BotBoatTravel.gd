@@ -28,16 +28,27 @@ func _sea_boats(manager) -> Array:
 	return result
 
 func _available(boat, id: int) -> bool:
-	return is_instance_valid(boat) and boat.occupant in [0,id] and boat.reserved_by in [0,id]
+	return is_instance_valid(boat) and boat.occupant in [0,id] and boat.reserved_by in [0,id] \
+		and (not boat.has_method("rider_pose") or boat._crew_count() == 0)
+
+## A sailing passage budgets for beating to windward, not just hull speed.
+func _passage_speed(boat) -> float:
+	return boat.passage_speed_estimate() if is_instance_valid(boat) and boat.has_method("passage_speed_estimate") else 3.2
 
 # Nearest free sea boat on this bot's side: beach moorings give several
 # candidates, so pick the closest that still has a valid shore exit.
-func _pick_boat(manager, b: Dictionary):
+func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := false):
 	var here := Navigation.island_at(b.proxy.global_position)
 	var best = null
 	var best_dist := INF
+	var carried: float = manager._bot_carried_water_value(b.proxy)
+	var hydration := float(b.get("thirst", 100)) + carried
+	if assume_prepared:
+		hydration = 100.0 + carried + 45.0 * _empty_bottles(b.proxy)
 	for boat in _sea_boats(manager):
 		if not _available(boat, int(b.bot_id)):
+			continue
+		if here == 0 and destination > 0 and hydration < _trip_hydration_needed(b, boat, destination):
 			continue
 		var d: float = b.proxy.global_position.distance_squared_to(boat.global_position)
 		if d>=best_dist:
@@ -56,7 +67,8 @@ func _unsafe(manager, b: Dictionary, skip_thirst:=false) -> bool:
 	if not trip.is_empty() and not manager._bot_has_drink(b.proxy):
 		# Leave enough water in the body for the crossing and a freshwater
 		# approach on land, even after the carried bottle has been consumed.
-		var crossing: float=b.proxy.global_position.distance_to(trip.home_boat)*1.25/3.2
+		var vessel = _boat(manager, str(trip.boat_id))
+		var crossing: float=b.proxy.global_position.distance_to(trip.home_boat)*1.25/_passage_speed(vessel)
 		thirst_limit=maxf(thirst_limit,35+(crossing+60)*.2)
 	return manager._is_world_night() or manager._is_pre_night() or manager._bot_under_immediate_threat(b) \
 		or manager._bot_is_freezing(b) or float(b.get("health",100))<65 \
@@ -84,7 +96,7 @@ func can_visit(manager, b: Dictionary, goal: Vector3, assume_prepared:=false) ->
 	if here==there:
 		return true
 	var trip: Dictionary=b.get("_boat_journey",{})
-	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b)
+	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b,there,assume_prepared)
 	if not _available(boat,int(b.bot_id)):
 		return false
 	if there==0 and b.has("_boat_journey"):
@@ -118,7 +130,7 @@ func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
 	var approach: float=b.proxy.global_position.distance_to(boat.global_position)/3.5
 	# The POI picker caches admission per island: use its centre for every
 	# destination on it, including the walk inland after docking.
-	var crossing: float=boat.global_position.distance_to(Coast.ISLANDS[island-1])/3.2
+	var crossing: float=boat.global_position.distance_to(Coast.ISLANDS[island-1])/_passage_speed(boat)
 	# A short scouting stop, a minute to reach fresh water on return and the
 	# same 35-point reserve used by _unsafe. Long visits need carried drinks.
 	return 35.0+(approach+crossing*2.0+10.0+60.0)*.2
@@ -164,7 +176,7 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 		b["explore_target"]=Vector3.INF
 		return true
 	var trip: Dictionary=b.get("_boat_journey",{})
-	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b)
+	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b,there)
 	if not is_instance_valid(boat):
 		return false
 	if trip.is_empty():
@@ -186,6 +198,8 @@ func try_fishing_trip(manager, b: Dictionary) -> bool:
 	var candidates: Array = [_boat(manager, "lake")]
 	candidates.append_array(_sea_boats(manager))
 	for boat in candidates:
+		if is_instance_valid(boat) and boat.has_method("autopilot_input"):
+			continue
 		if not _available(boat,int(b.bot_id)) or b.proxy.global_position.distance_to(boat.global_position)>35:
 			continue
 		var exit: Dictionary=boat.find_exit_position()
@@ -249,7 +263,7 @@ func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 			var depth:=Coast.EastCoastDepth.depth(p)
 			if depth<.32 or depth>1.8 or not boat.contains_hull_at(p,yaw):
 				continue
-			var exit: Dictionary=boat.find_exit_at(p)
+			var exit: Dictionary=boat.find_exit_at(p, yaw) if boat.has_method("autopilot_input") else boat.find_exit_at(p)
 			if exit.is_empty() or Navigation.island_at(exit.position)!=island:
 				continue
 			var score: float=boat.global_position.distance_to(p)+exit.position.distance_to(goal)*.2
@@ -264,24 +278,27 @@ func _plan(boat, trip: Dictionary) -> bool:
 	if bool(trip.returning):
 		var p: Vector3=trip.home_boat
 		var yaw: float=trip.home_yaw
-		# A boat can finish docking stern-first. Its saved heading alone does
-		# not tell us which side of the berth is open water.
-		var approach:=Vector3.INF
-		var best_depth:=-INF
-		for sign_ in [1.0,-1.0]:
-			var candidate: Vector3=p+Vector3(sin(yaw),0,cos(yaw))*14*sign_
-			var clear:=true
-			for step in range(1,6):
-				if not boat.contains_hull_at(p.lerp(candidate,step/5.0),yaw):
-					clear=false
-					break
-			var depth: float=Coast.EastCoastDepth.depth(candidate) if str(boat.boat_id).begins_with("east") else -candidate.distance_to(boat.lake_center)
-			if clear and depth>best_depth:
-				best_depth=depth
-				approach=candidate
-		if not approach.is_finite():
-			return false
-		landing={"boat":p,"shore":trip.home,"approach":approach}
+		if boat.has_method("docking_route"):
+			landing = boat.docking_route(p, trip.home)
+		else:
+			# A boat can dock stern-first; its saved heading alone does
+			# not identify the side of the berth with open water.
+			var approach:=Vector3.INF
+			var best_depth:=-INF
+			for sign_ in [1.0,-1.0]:
+				var candidate: Vector3=p+Vector3(sin(yaw),0,cos(yaw))*14*sign_
+				var clear:=true
+				for step in range(1,6):
+					if not boat.contains_hull_at(p.lerp(candidate,step/5.0),yaw):
+						clear=false
+						break
+				var depth: float=Coast.EastCoastDepth.depth(candidate) if str(boat.boat_id).begins_with("east") else -candidate.distance_to(boat.lake_center)
+				if clear and depth>best_depth:
+					best_depth=depth
+					approach=candidate
+			if not approach.is_finite():
+				return false
+			landing={"boat":p,"shore":trip.home,"approach":approach}
 	elif str(trip.mode)=="fish":
 		landing={"boat":trip.destination,"approach":trip.destination}
 	else:
@@ -291,11 +308,16 @@ func _plan(boat, trip: Dictionary) -> bool:
 	var path: Array=[]
 	if str(boat.boat_id).begins_with("east"):
 		var departure: Vector3=boat.global_position
-		for sign_ in [1.0,-1.0]:
-			var candidate: Vector3=boat.global_position+boat.global_basis.z*12*sign_
-			if boat.contains_hull_at(candidate,boat.rotation.y):
-				departure=candidate
-				break
+		if boat.has_method("departure_waypoint"):
+			departure = boat.departure_waypoint()
+			if not departure.is_finite():
+				return false
+		else:
+			for sign_ in [1.0,-1.0]:
+				var candidate: Vector3=boat.global_position+boat.global_basis.z*12*sign_
+				if boat.contains_hull_at(candidate,boat.rotation.y):
+					departure=candidate
+					break
 		path=navigation.sea_path(departure,landing.approach)
 		if path.is_empty():
 			return false
@@ -424,7 +446,10 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		return true
 	var path: Array=trip.get("path",[])
 	var index:=int(trip.get("path_index",0))
+	var sailing: bool = boat.has_method("autopilot_input")
 	if index>=path.size():
+		if sailing:
+			boat.autopilot_stop()
 		boat.accept_input(int(b.bot_id),Vector2.ZERO)
 		if absf(boat.speed)>.2:
 			return true
@@ -451,7 +476,20 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	direction.y=0
 	var distance:=direction.length()
 	var final_dock := index==path.size()-1 and (bool(trip.returning) or str(trip.mode)!="fish")
-	if distance<(.7 if index==path.size()-1 else 1.6) and (not final_dock or not boat.find_exit_position().is_empty()):
+	var capture := (5.5 if index == path.size() - 1 else 8.0) if sailing else (.7 if index==path.size()-1 else 1.6)
+	var can_advance := distance < capture
+	if can_advance and sailing and index + 1 < path.size():
+		var next_leg: Vector3 = path[index + 1] - boat.global_position
+		next_leg.y = 0
+		var next_heading := atan2(next_leg.x, next_leg.z)
+		var lookahead := minf(next_leg.length(), 24.0)
+		var steps := maxi(1, ceili(lookahead / 2.0))
+		for step in range(steps + 1):
+			var p: Vector3 = boat.global_position + next_leg.normalized() * lookahead * float(step) / steps
+			if not boat.contains_hull_at(p, next_heading):
+				can_advance = false
+				break
+	if can_advance and (not final_dock or not boat.find_exit_position().is_empty()):
 		trip["path_index"]=index+1
 		return true
 	var yaw:=atan2(direction.x,direction.z)
@@ -462,7 +500,10 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	var throttle:=minf(1.0,distance/4.0) if absf(difference)<.5 else 0.0
 	if float(b.get("consume_anim_t",0.0))>0:
 		throttle=0
-	boat.accept_input(int(b.bot_id),Vector2(clampf(-difference*2.0,-1,1),throttle if reverse else -throttle))
+	if sailing:
+		boat.accept_input(int(b.bot_id), boat.autopilot_input(target, final_dock or index >= path.size() - 2))
+	else:
+		boat.accept_input(int(b.bot_id),Vector2(clampf(-difference*2.0,-1,1),throttle if reverse else -throttle))
 	b["held_item"]=""
 	b.proxy.set_meta("saved_held_item","")
 	if boat.global_position.distance_to(trip.last_boat_pos)>.2:

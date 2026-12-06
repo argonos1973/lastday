@@ -1,0 +1,80 @@
+extends Control
+## Local sailing instruments: apparent wind, speed, heel, and sheet guidance.
+## A rider reads the vessel's synchronized state; this control never steers it.
+const Lang = preload("res://scripts/GameLang.gd")
+var player: Node
+var status: Dictionary = {}
+var _timer := 0.0
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	offset_left = -318
+	offset_right = -16
+	offset_top = -92
+	offset_bottom = 92
+	visible = false
+
+func _process(delta: float) -> void:
+	_timer -= delta
+	if _timer > 0.0:
+		return
+	_timer = .1
+	var boat = player.get("rowing_boat") if is_instance_valid(player) else null
+	visible = is_instance_valid(boat) and boat.has_method("sailing_status")
+	if visible:
+		status = boat.sailing_status()
+		queue_redraw()
+
+func _draw() -> void:
+	if status.is_empty():
+		return
+	draw_style_box(_panel_style(), Rect2(Vector2.ZERO, size))
+	var font := ThemeDB.fallback_font
+	var ink := Color(.88, .94, .96)
+	var center := Vector2(49, 49)
+	draw_arc(center, 33, 0, TAU, 48, Color(.48, .65, .71), 1.2, true)
+	var no_go := PackedVector2Array([center])
+	for i in range(-35, 36, 5):
+		no_go.append(center + Vector2(sin(deg_to_rad(i)), -cos(deg_to_rad(i))) * 32)
+	draw_colored_polygon(no_go, Color(.7, .27, .2, .28))
+	draw_colored_polygon(PackedVector2Array([
+		center + Vector2(0, -18), center + Vector2(-5, 10),
+		center + Vector2(0, 6), center + Vector2(5, 10)]), ink)
+	var awa := float(status.awa)
+	var from := Vector2(-sin(awa), -cos(awa))
+	var across := Vector2(-from.y, from.x)
+	draw_line(center + from * 38, center + from * 23, Color("#eac56d"), 2, true)
+	draw_colored_polygon(PackedVector2Array([
+		center + from * 19, center + from * 27 + across * 4,
+		center + from * 27 - across * 4]), Color("#eac56d"))
+	draw_string(font, Vector2(94, 28), "%.1f kn" % (float(status.speed) * 1.94384),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 23, ink)
+	draw_string(font, Vector2(94, 49), Lang.t("Viento aparente %.1f kn", "Apparent wind %.1f kn") %
+		(float(status.aws) * 1.94384), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+	draw_string(font, Vector2(94, 69), Lang.t("Escora %.0f° · Escota %.0f%%", "Heel %.0f° · Sheet %.0f%%") %
+		[absf(rad_to_deg(float(status.heel))), (1.0 - float(status.sheet)) * 100],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+	var advice := Lang.t("Velas con presión", "Sails drawing")
+	match str(status.trim):
+		"luffing": advice = Lang.t("Las velas flamean: caza o cambia de rumbo", "Sails luffing: sheet in or turn away")
+		"overtrimmed": advice = Lang.t("Afloja un poco la escota", "Ease the sheet a little")
+		"stowed": advice = Lang.t("Velas recogidas", "Sails stowed")
+	draw_string(font, Vector2(12, 99), advice, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#eac56d"))
+	var controls := Lang.t("Pasajero · E: tomar el timón libre", "Crew · E: take the free helm")
+	if bool(status.helm):
+		controls = Lang.t("A/D: timón · W/S: escota · R: automático", "A/D: steer · W/S: sheet · R: auto trim")
+	draw_string(font, Vector2(12, 122), controls, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink)
+	var auto := Lang.t("Automático activado", "Auto trim on") if bool(status.autotrim) else Lang.t("Trimado manual", "Manual trim")
+	if bool(status.helm):
+		auto += Lang.t(" · E: ceder el timón", " · E: give up the helm")
+	draw_string(font, Vector2(12, 145), auto,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(.65, .78, .82))
+	draw_string(font, Vector2(12, 168), Lang.t("F: bajar junto a la orilla", "F: leave near shore"),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(.65, .78, .82))
+
+func _panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(.025, .055, .07, .87)
+	style.set_corner_radius_all(8)
+	return style

@@ -3,6 +3,7 @@ extends RefCounted
 ## wave vectors (radians/metre), frequencies (radians/second) and amplitudes.
 const WAVE_A := Vector4(.166, .07, 1.03, .38)
 const WAVE_B := Vector4(.064, -.18, .83, .17)
+const Wind = preload("res://scripts/SeaWind.gd")
 
 ## Samples the triangles actually displaced by water.gdshader. Evaluating
 ## the sine at the boat alone misses interpolation across the 8 m sea grid.
@@ -12,6 +13,7 @@ class SurfaceSampler extends RefCounted:
 	var strengths := PackedFloat32Array()
 	var indices := PackedInt32Array()
 	var cells: Dictionary = {}
+	var wave_scale := 1.0
 
 	func _init(mesh: Mesh, placement: Transform3D) -> void:
 		var arrays := mesh.surface_get_arrays(0)
@@ -62,27 +64,38 @@ class SurfaceSampler extends RefCounted:
 	func _vertex_height(i: int, t: float) -> float:
 		var p := points[i]
 		return p.y + (sin(p.x*WAVE_A.x+p.z*WAVE_A.y+t*WAVE_A.z)*WAVE_A.w \
-			+ sin(p.x*WAVE_B.x+p.z*WAVE_B.y+t*WAVE_B.z)*WAVE_B.w)*strengths[i]
+			+ sin(p.x*WAVE_B.x+p.z*WAVE_B.y+t*WAVE_B.z)*WAVE_B.w)*strengths[i]*wave_scale
 
 static func seconds() -> float:
 	return Time.get_ticks_msec() * .001
 
-static func configure(mat: ShaderMaterial) -> void:
-	mat.set_shader_parameter("sea_wave_a", WAVE_A)
-	mat.set_shader_parameter("sea_wave_b", WAVE_B)
-	mat.set_shader_parameter("sea_seconds", seconds())
+static func wind_scale(world, t: float) -> float:
+	return lerpf(.55, 1.7, Wind.sea_state(world, t)) if world != null else 1.0
 
-static func height(pos: Vector3, t: float, strength: float) -> float:
+## Long swell keeps its phase as the weather veers; wind controls its height
+## and the shader's shorter chop. Return the exact scale used by the sampler.
+static func configure(mat: ShaderMaterial, world = null) -> float:
+	var t := seconds()
+	var scale := wind_scale(world, t)
+	var air := Wind.velocity(world, t).normalized()
+	mat.set_shader_parameter("sea_wave_a", Vector4(WAVE_A.x, WAVE_A.y, WAVE_A.z, WAVE_A.w * scale))
+	mat.set_shader_parameter("sea_wave_b", Vector4(WAVE_B.x, WAVE_B.y, WAVE_B.z, WAVE_B.w * scale))
+	mat.set_shader_parameter("sea_seconds", t)
+	mat.set_shader_parameter("sea_state", Wind.sea_state(world, t))
+	mat.set_shader_parameter("sea_wind", Vector2(air.x, air.z))
+	return scale
+
+static func height(pos: Vector3, t: float, strength: float, scale := 1.0) -> float:
 	var a := pos.x * WAVE_A.x + pos.z * WAVE_A.y + t * WAVE_A.z
 	var b := pos.x * WAVE_B.x + pos.z * WAVE_B.y + t * WAVE_B.z
-	return (sin(a)*WAVE_A.w + sin(b)*WAVE_B.w)*strength
+	return (sin(a)*WAVE_A.w + sin(b)*WAVE_B.w)*strength*scale
 
-static func pose(pos: Vector3, yaw_basis: Basis, t: float, strength: float) -> Transform3D:
+static func pose(pos: Vector3, yaw_basis: Basis, t: float, strength: float, scale := 1.0) -> Transform3D:
 	var a := pos.x * WAVE_A.x + pos.z * WAVE_A.y + t * WAVE_A.z
 	var b := pos.x * WAVE_B.x + pos.z * WAVE_B.y + t * WAVE_B.z
-	var da := cos(a) * WAVE_A.w * strength
-	var db := cos(b) * WAVE_B.w * strength
+	var da := cos(a) * WAVE_A.w * strength * scale
+	var db := cos(b) * WAVE_B.w * strength * scale
 	var up := Vector3(-WAVE_A.x * da - WAVE_B.x * db, 1, -WAVE_A.y * da - WAVE_B.y * db)
 	var local_up := yaw_basis.inverse() * up.normalized()
 	return Transform3D(Basis(Quaternion(Vector3.UP, local_up)),
-		Vector3.UP * (sin(a) * WAVE_A.w + sin(b) * WAVE_B.w) * strength)
+		Vector3.UP * (sin(a) * WAVE_A.w + sin(b) * WAVE_B.w) * strength * scale)
