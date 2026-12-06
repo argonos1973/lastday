@@ -13036,7 +13036,11 @@ func update_rowing_pose(time: float) -> void:
 	_update_backpack_socket()
 	_update_hand_socket()
 	_update_head_worn_items()
-	if camera != null and not is_puppet:
+	# The rowing follow owns the camera every frame, so it must yield while a
+	# number-key debug view is active — otherwise those views never appear
+	# on the water no matter how often 1-6 are pressed.
+	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
+	if camera != null and not is_puppet and not debug_view:
 		# Follow the heave, but only part of the tilt so the hull can also
 		# be seen rocking against the horizon rather than locking to the view.
 		view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
