@@ -792,21 +792,18 @@ func _ready() -> void:
 		day_cycle = DayNightCycleScript.new()
 		day_cycle.name = "DayNightCycle"
 		add_child(day_cycle)
-		# Each server boot is a fresh world: drops, doors, loot, corpses and
-		# player records only live for the session. Delete the previous save
-		# before the world-state preload so clean quits and crashes alike
-		# restart clean. Reconnects within the session still use the
-		# in-memory _server_saved_players baseline.
-		# keep_world.flag carries the world over a restart (deploys); it is
-		# consumed here so it only shields a single boot.
+		# The server world is persistent: the autosave survives every boot so
+		# drops, doors, loot, corpses and player records carry over restarts —
+		# crucially the crash-and-respawn cycle, where a wipe would erase the
+		# world out from under its players. A fresh world is an explicit
+		# operator action: delete the save file while the server is stopped.
+		# keep_world.flag is still consumed so a stale one never lingers.
 		var keep_flag := "user://keep_world.flag"
-		var keep_world := FileAccess.file_exists(keep_flag)
-		if keep_world:
+		if FileAccess.file_exists(keep_flag):
 			DirAccess.remove_absolute(keep_flag)
-			print("[SERVER] keep_world.flag presente: conservando la partida anterior")
 		var sgm_boot = get_node_or_null("/root/SaveGameManager")
-		if not keep_world and sgm_boot != null and sgm_boot.has_method("delete_server_save"):
-			sgm_boot.delete_server_save()
+		if sgm_boot != null and sgm_boot.has_method("has_server_save") and sgm_boot.has_server_save():
+			print("[SERVER] Partida anterior encontrada: recuperando el mundo")
 		SaveGameHooks.preload_saved_world_state(self)
 		await _create_map()
 		_load_server_world_state()
@@ -3147,18 +3144,11 @@ func _request_server_shutdown() -> void:
 		return
 	_server_shutdown_started = true
 	_wait_pending_server_save()
-	# The server world is per-session: on shutdown the save is deleted so no
-	# doors/drops/loot/player records ever reach the next boot. Mid-session
-	# autosaves still run (60 s timer + 'save' command) for in-session state.
-	# keep_world.flag skips the wipe — it is NOT consumed here: the next boot
-	# must still see it to skip its own delete, and consumes it there.
-	if FileAccess.file_exists("user://keep_world.flag"):
-		print("[SERVER] keep_world.flag presente: conservando la partida al cerrar")
-	else:
-		print("[SERVER] Cerrando: eliminando mundo de la sesión...")
-		var sgm := get_node_or_null("/root/SaveGameManager")
-		if sgm != null and sgm.has_method("delete_server_save"):
-			sgm.delete_server_save()
+	# The world persists across restarts, so a graceful shutdown writes a final
+	# snapshot instead of wiping: nothing since the last 60 s autosave is lost.
+	print("[SERVER] Cerrando: guardando el mundo...")
+	_save_server_world()
+	_wait_pending_server_save()
 	get_tree().quit()
 
 func _notification(what: int) -> void:
