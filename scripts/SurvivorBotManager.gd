@@ -2518,7 +2518,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	var trip_leg: Dictionary = b.get("_trip_water_leg", {})
 	var trip_drink := not trip_leg.is_empty() and str(trip_leg.get("done", "")) == "" and trip_leg.get("pos") is Vector3
 	if (float(b["thirst"]) < thirsty_line or prevent_drink or trip_drink) and (not _bot_is_freezing(b) or float(b["thirst"]) < 22.0) \
-			and (float(b["thirst"]) < 18.0 or float(b.get("drink_giveup", 0.0)) <= 0.0 or trip_drink) and not _bot_has_drink(proxy) and (leader == null or _bot_vital_break(b) or prevent_drink or trip_drink):
+			and (float(b["thirst"]) < 18.0 or float(b.get("drink_giveup", 0.0)) <= 0.0 or trip_drink) and (not _bot_has_drink(proxy) or bool(trip_leg.get("boat_prep", false))) and (leader == null or _bot_vital_break(b) or prevent_drink or trip_drink):
 		b["_act"] = "drink"
 		if b["drink_at"] == Vector3.INF:
 			if trip_drink:
@@ -3864,8 +3864,10 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			var island := BoatTravel.Navigation.island_at(pp)
 			# All POIs on an island share boarding and provisions checks. Do
 			# not repeat the physics exit search for every tent in a single pick.
+			# Admission here is feasibility, not readiness: the strict hydration
+			# numbers run at departure, and a bot short of water prepares first.
 			if not passage.has(island):
-				passage[island]=boat_travel.can_visit(self,b,pp)
+				passage[island]=boat_travel.can_visit(self,b,pp,true)
 			if not passage[island]:
 				continue
 			var pid := _poi_id(p)
@@ -20510,7 +20512,7 @@ func _bot_trip_water_member_tick(b: Dictionary, leg: Dictionary, delta: float) -
 		leg["done"] = "failed"
 		b["_trip_water_leg"] = leg
 		return false
-	if _bot_has_drink(proxy) or float(b.get("thirst", 100.0)) >= 95.0:
+	if (not bool(leg.get("boat_prep", false)) and _bot_has_drink(proxy)) or float(b.get("thirst", 100.0)) >= 95.0:
 		b.erase("_trip_water_leg")
 		return false
 	if _is_water_blacklisted(b, target as Vector3) or _is_goal_blacklisted(b, target as Vector3, 8.0):

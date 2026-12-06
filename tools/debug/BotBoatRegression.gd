@@ -149,6 +149,12 @@ func run() -> void:
 		world.free()
 		quit(int(failures>0))
 		return
+	if "--unprepared" in OS.get_cmdline_user_args():
+		await check_unprepared_trip(mgr,b,world)
+		print("BOT_BOAT_UNPREPARED_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
 	var goal: Vector3=Coast.Military.tents()[0].pos+Vector3(0,.1,0)
 	mgr.boat_travel.travel(mgr,b,goal,.05)
 	# Distant plans do not lock boats. Checkpoint the committed approach,
@@ -221,6 +227,66 @@ func run() -> void:
 	print("BOT_BOAT_ERRORS=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func check_unprepared_trip(mgr, b: Dictionary, world) -> void:
+	var boat=world.east_boats["east4"]
+	boat.set_physics_process(false)
+	boat.set_process(false)
+	var home:=Vector3(470,0,530)
+	home.y=mgr._ground_y(home.x,home.z)
+	b.proxy.global_position=home
+	b["pos"]=home
+	b.proxy.set_meta("saved_inventory",[
+		{"name":"Botella de plastico","type":"misc","quantity":1,"weight":.1},
+		{"name":"Lata de guiso","type":"food","quantity":2,"use_value":35.0,"weight":.5}])
+	b["thirst"]=75.0
+	b["hunger"]=100.0
+	b["health"]=100.0
+	b.vstats.thirst=75.0
+	b.vstats.hunger=100.0
+	b.vstats.sleep=100.0
+	var goal: Vector3=Coast.CAY
+	goal.y=mgr._ground_y(goal.x,goal.z)
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Strict admission still refuses a thirsty unprepared bot")
+	check(mgr.boat_travel.can_visit(mgr,b,goal,true),"Prepared feasibility keeps the same island pickable")
+	mgr.boat_travel.travel(mgr,b,goal,.05)
+	var leg: Dictionary=b.get("_trip_water_leg",{})
+	check(bool(leg.get("boat_prep",false)) and leg.get("pos") is Vector3,
+		"Refusal triggers the preparation leg instead of dropping the goal: "+str(leg))
+	# The mechanism chain under test: refusal → preparation walk → drink →
+	# refilled bottle → strict admission now passes → journey creation. The
+	# long approach walk, boarding, rowing and landing are existing machinery
+	# covered by the explore-coast and normal modes of this regression.
+	var drank:=false
+	var refilled:=false
+	var admitted_after:=false
+	var journey_started:=false
+	for step in 4000:
+		if b.get("_boat_journey",{}).is_empty():
+			b["explore_target"]=goal
+		mgr._tick_bot(b,.05)
+		boat._physics_process(.05)
+		drank=drank or float(b.get("thirst",0.0))>=99.0
+		for it in b.proxy.get_meta("saved_inventory",[]):
+			if it is Dictionary and str(it.get("name",""))=="Botella de agua llena":
+				refilled=true
+		if float(b.get("thirst",0.0))>=99.0 and mgr.boat_travel.can_visit(mgr,b,goal):
+			admitted_after=true
+		if not b.get("_boat_journey",{}).is_empty():
+			journey_started=true
+			break
+		if step%200==0:
+			print("PREP t=%.1f act=%s pos=%s thirst=%.1f leg=%s journey=%s" %
+				[step*.05,str(b.get("_act")),b.proxy.global_position,float(b.get("thirst",0.0)),
+				not b.get("_trip_water_leg",{}).is_empty(),str(b.get("_boat_journey",{}).get("stage",""))])
+		if step%100==0:
+			await physics_frame
+	print("PREP_END pos=",b.proxy.global_position," thirst=",b.get("thirst")," leg=",b.get("_trip_water_leg",{}),
+		" journey=",b.get("_boat_journey",{})," inv=",b.proxy.get_meta("saved_inventory",[]))
+	check(drank,"Preparation walks to fresh water and drinks the body full")
+	check(refilled,"The same drink refills the carried empty bottle")
+	check(admitted_after,"Strict admission passes once the bot is watered")
+	check(journey_started,"The crossing itself starts after preparing (no human ordering)")
 
 func check_depot_loot(mgr, b: Dictionary, world) -> void:
 	b.proxy.global_position=Coast.Military.DEPOT.pos+Vector3(-6,.03,0)

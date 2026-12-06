@@ -49,7 +49,7 @@ func _pick_boat(manager, b: Dictionary):
 		best = boat
 	return best
 
-func _unsafe(manager, b: Dictionary) -> bool:
+func _unsafe(manager, b: Dictionary, skip_thirst:=false) -> bool:
 	var st: SurvivalStats=b.get("vstats")
 	var thirst_limit:=maxf(45,Interruptions.thirst_vital_line(b)+10)
 	var trip: Dictionary=b.get("_boat_journey",{})
@@ -60,11 +60,24 @@ func _unsafe(manager, b: Dictionary) -> bool:
 		thirst_limit=maxf(thirst_limit,35+(crossing+60)*.2)
 	return manager._is_world_night() or manager._is_pre_night() or manager._bot_under_immediate_threat(b) \
 		or manager._bot_is_freezing(b) or float(b.get("health",100))<65 \
-		or float(b.get("thirst",100))<thirst_limit \
+		or (not skip_thirst and float(b.get("thirst",100))<thirst_limit) \
 		or float(b.get("hunger",100))<maxf(40,Interruptions.hunger_vital_line(b)+8) \
 		or (st!=null and (st.sleep<38 or st.body_temperature<36.0 or st.bleeding>0))
 
-func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
+# Fillable empties riding in the pack: only the plastic bottle is refillable
+# at a shore for certain, so canteens and drinks already full do not count.
+func _empty_bottles(proxy) -> int:
+	var total:=0
+	for it in proxy.get_meta("saved_inventory",[]):
+		if it is Dictionary and str(it.get("name",""))=="Botella de plastico":
+			total+=int(it.get("quantity",1))
+	return total
+
+# assume_prepared evaluates admission as it will stand after a preparation
+# drink (full body, every empty bottle topped up) instead of right now. The
+# POI picker uses it to judge whether an island is reachable at all; the
+# departure itself always runs the strict numbers.
+func can_visit(manager, b: Dictionary, goal: Vector3, assume_prepared:=false) -> bool:
 	var cur: Vector3=b.proxy.global_position
 	var here:=Navigation.island_at(cur)
 	var there:=Navigation.island_at(goal)
@@ -76,7 +89,7 @@ func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
 		return false
 	if there==0 and b.has("_boat_journey"):
 		return true
-	if Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or _unsafe(manager,b):
+	if Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or _unsafe(manager,b,assume_prepared):
 		return false
 	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
 		return false
@@ -88,12 +101,15 @@ func can_visit(manager, b: Dictionary, goal: Vector3) -> bool:
 	# checking the actual position and thirst throughout the visit.
 	var thirst_now:=float(b.get("thirst",100))
 	var carried: float=manager._bot_carried_water_value(b.proxy)
-	if here==0 and thirst_now+carried<_trip_hydration_needed(b,boat,there):
+	var hydration:=thirst_now+carried
+	if assume_prepared:
+		hydration=100.0+carried+45.0*_empty_bottles(b.proxy)
+	if here==0 and hydration<_trip_hydration_needed(b,boat,there):
 		return false
 	var exit: Dictionary=boat.find_exit_position()
 	return not exit.is_empty() and Navigation.island_at(exit.position)==here \
-		and thirst_now+carried>=maxf(60,Interruptions.thirst_vital_line(b)+15) \
-		and thirst_now>=Interruptions.thirst_vital_line(b)+5.0 \
+		and (assume_prepared or thirst_now+carried>=maxf(60,Interruptions.thirst_vital_line(b)+15)) \
+		and (assume_prepared or thirst_now>=Interruptions.thirst_vital_line(b)+5.0) \
 		and float(b.get("hunger",100))>=maxf(50,Interruptions.hunger_vital_line(b)+10)
 
 # Total hydration (body + carried water) a departure must budget for a round
@@ -107,6 +123,27 @@ func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
 	# same 35-point reserve used by _unsafe. Long visits need carried drinks.
 	return 35.0+(approach+crossing*2.0+10.0+60.0)*.2
 
+# Strict admission failed for a mainland bot aiming at an island. When the
+# prepared numbers can close (the only deficit is drinkable water), send the
+# bot to fill up instead of dropping the destination: the existing trip-water
+# leg walks it to the source, where the drink action refills every bottle and
+# leaves the body full — after which the strict check passes on its own.
+# Attempts are capped so a trip that still cannot close gives up for good.
+func _prepare_for_crossing(manager, b: Dictionary, goal: Vector3) -> bool:
+	var leg: Dictionary=b.get("_trip_water_leg",{})
+	if not leg.is_empty() and str(leg.get("done",""))=="" and not bool(leg.get("failed",false)):
+		return bool(leg.get("boat_prep",false))
+	if int(b.get("_boat_prep_attempts",0))>=2:
+		return false
+	if not can_visit(manager,b,goal,true):
+		return false
+	var wp: Vector3=manager._nearest_water_pos(b.proxy.global_position,b)
+	if wp==Vector3.INF:
+		return false
+	b["_trip_water_leg"]={"pos":wp,"until":Time.get_ticks_msec()+300000,"boat_prep":true}
+	b["_boat_prep_attempts"]=int(b.get("_boat_prep_attempts",0))+1
+	return true
+
 func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if bool(b.get("_boat_ground_leg",false)):
 		return false
@@ -115,6 +152,14 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if here==there:
 		return false
 	if not can_visit(manager,b,goal):
+		# A fit mainland bot blocked only by the strict hydration numbers does
+		# not abandon the crossing: like a player, it first walks to fresh
+		# water, drinks its fill and tops up every bottle — the preparation
+		# leg owns the next ticks and the island target survives. Anything
+		# else (night, weather, wounds, no boat) cancels the trip as before.
+		if here==0 and there>0 and _prepare_for_crossing(manager,b,goal):
+			manager._stop_bot_motion(b)
+			return true
 		manager._stop_bot_motion(b)
 		b["explore_target"]=Vector3.INF
 		return true
@@ -126,6 +171,7 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 		trip={"boat_id":str(boat.boat_id),"home":b.proxy.global_position,"home_boat":boat.global_position,
 			"home_yaw":boat.rotation.y,"elapsed":0.0,"mode":"visit"}
 		b["_boat_journey"]=trip
+		b.erase("_boat_prep_attempts")
 	trip["destination"]=goal
 	trip["stage"]="approach"
 	trip["returning"]=there==0

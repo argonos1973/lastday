@@ -122,7 +122,10 @@ static func bind_gear_target(m, b: Dictionary, d: Dictionary) -> bool:
 		var pos := Vector3(float(a[0]), float(a[1]), float(a[2]))
 		if not pos.is_finite() or m._is_goal_blacklisted(b, pos) or m._is_poi_unreachable(b, str(id)):
 			continue
-		if m.get("boat_travel")!=null and not m.boat_travel.can_visit(m,b,pos):
+		# Feasibility, not instant readiness: reaching the target may legitimately
+		# start with a preparation drink before casting off — the strict numbers
+		# are enforced at departure by BotBoatTravel.travel.
+		if m.get("boat_travel")!=null and not m.boat_travel.can_visit(m,b,pos,true):
 			continue
 		var candidate := d.duplicate()
 		candidate["_dest_pos"] = pos
