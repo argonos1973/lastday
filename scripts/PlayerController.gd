@@ -2405,6 +2405,14 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R and _is_sailing():
 			rowing_boat.request_toggle_autotrim()
 			return
+		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_D:
+			if is_sleeping:
+				stop_sleep()
+				notice.emit(GameLang.t("Has despertado.", "You woke up."))
+			else:
+				start_sleep()
+				notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
+			return
 		if not _boat_standing:
 			return
 		# De pie en la barca el resto de entradas corren como si estuviera en tierra.
@@ -4417,6 +4425,23 @@ func _physics_process_impl(delta: float) -> void:
 		_water_depth = 0.0
 		_water_sink = 0.0
 		_is_swimming = false
+		if is_sleeping:
+			is_rowing = false
+			is_moving = false
+			stats.do_sleep(delta, false)
+			if stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
+				stop_sleep()
+				notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
+			_boat_prompt_timer = maxf(0.0, _boat_prompt_timer - delta)
+			_update_interaction_prompt()
+			_update_flashlight(delta)
+			_update_torch(delta)
+			_update_backpack_socket()
+			_update_hand_socket()
+			_update_torch_hand_socket()
+			_update_drink_hand_socket()
+			_update_head_worn_items()
+			return
 		if _boat_standing:
 			is_rowing = false
 			var boat_move := _boat_movement_input()

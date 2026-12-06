@@ -9,15 +9,16 @@ Admite **un patrón y tres pasajeros**.
 | Tecla | Acción |
 | --- | --- |
 | **F**, desde tierra cerca del casco | Subir al timón si está libre, o a una plaza de pasajero |
-| **A / D**, o flechas izquierda/derecha | Gobernar con la caña |
-| **W / S**, o flechas arriba/abajo | Cazar / aflojar la escota |
+| **Flechas izquierda/derecha** | Gobernar con la caña |
+| **Flechas arriba/abajo** | Cazar / aflojar la escota |
 | **R** | Activar o desactivar el trimado automático |
 | **E**, siendo patrón | Ceder el timón; con las cuatro plazas ocupadas, intercambiar puesto con el primer pasajero |
 | **E**, siendo pasajero | Tomar el timón libre |
 | **F**, a bordo | Desembarcar cuando existe una salida segura a tierra |
+| **D** | Dormir o despertar a bordo |
 | **1–6** | Usar las vistas de cámara existentes |
 
-Para empezar, sube con **F**, activa **R** y gobierna con **A/D**. Las velas se
+Para empezar, sube con **F**, activa **R** y gobierna con las flechas. Las velas se
 izan al ocupar el timón. El indicador muestra la velocidad, el viento aparente,
 la escora y el trimado. El sector rojo señala el rumbo demasiado cercano al
 viento: para avanzar hacia barlovento hay que hacer bordadas.

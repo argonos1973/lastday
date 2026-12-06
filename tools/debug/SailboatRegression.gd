@@ -356,6 +356,16 @@ func run() -> void:
 	sailor.inventory.add_item(axe)
 	sailor._select_held_item(sailor.inventory.items.size() - 1)
 	check(sailor.get_held_item() == null, "Las armas y herramientas siguen bloqueadas al timon")
+	sailor.start_sleep()
+	check(sailor.is_sleeping, "El patrón puede entrar en sueño a bordo")
+	sailor.stats.sleep = 20.0
+	sailor.stats.energy = 20.0
+	for frame in 120:
+		sailor._physics_process(DT)
+	check(sailor.stats.sleep > 25.0 and sailor.stats.energy > 23.0,
+		"Dormir a bordo recupera sueño y energía: %.1f/%.1f" % [sailor.stats.sleep, sailor.stats.energy])
+	sailor.stop_sleep()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	sailor.rowing_boat = null
 	boat.occupant = 0
 	sailor.queue_free()
