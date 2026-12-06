@@ -2639,6 +2639,9 @@ func _use_inventory_index(index: int) -> void:
 	if item_type in ["ammo","ammo_shell"]:
 		_load_ammo_item(item, index)
 		return
+	if _is_sailing() and item_type in ["food", "water", "medical"]:
+		_consume_aboard(item)
+		return
 	# Food items: first put in hand, then eat with animation when used again
 	if item_type == "food":
 		if held_index == index and hands != null and hands.has_item_in_hands():
@@ -8452,13 +8455,14 @@ func _play_bottle_fill_audio(duration: float, serial: int) -> void:
 	if _action_serial == serial:
 		_stop_consumption_audio()
 
-func _start_consumption(item, animation: String, duration: float) -> void:
+func _start_consumption(item, animation: String, duration: float, body_animation := true) -> void:
 	if _consumption_pending or is_dead or stats == null:
 		return
 	var start_serial := _mark_action_started()
 	_consumption_pending = true
 	_consumption_is_drink = animation == "drink"
-	play_action_animation(animation, duration)
+	if body_animation:
+		play_action_animation(animation, duration)
 	_play_consumption_audio(animation == "drink", duration, start_serial)
 	notice.emit(GameLang.t("Bebiendo...", "Drinking...") if animation == "drink" else GameLang.t("Comiendo...", "Eating..."))
 	var timer := Timer.new()
@@ -8489,6 +8493,53 @@ func _start_consumption(item, animation: String, duration: float) -> void:
 	)
 	add_child(timer)
 	timer.start()
+
+# Eating or drinking seated on the sailboat: the item never reaches the
+# hands (they are busy with the rig), so consumption runs by inventory
+# identity while the left arm IK carries the hand — and the bottle, for
+# drinks — to the mouth. The body keeps the seated sailing pose.
+func _consume_aboard(item) -> bool:
+	if not _is_sailing() or item == null or _consumption_pending or is_dead or stats == null:
+		return false
+	var kind := ""
+	if str(item.item_type) == "water":
+		kind = "drink"
+	elif str(item.item_type) == "food":
+		kind = "eat"
+	elif str(item.item_type) == "medical":
+		if inventory == null:
+			return false
+		var index: int = inventory.items.find(item)
+		if index >= 0 and inventory.use_index(index, stats):
+			stats.changed.emit()
+			notice.emit(GameLang.t("Aplicas %s.", "You apply %s.") % str(item.item_name))
+			return true
+		return false
+	if kind.is_empty():
+		return false
+	if item.has_method("is_broken") and item.is_broken():
+		notice.emit(GameLang.t("La botella esta vacia.", "The bottle is empty."))
+		return true
+	if kind == "drink":
+		_build_third_person_drink_bottle_left_hand()
+	_start_consumption(item, kind, _drink_animation_length if kind == "drink" else 2.0, false)
+	return true
+
+# Mouth target for the aboard-consumption left-hand IK: the real head bone
+# plus a small forward offset, so the hand actually reaches the face.
+func _sailing_mouth_target(seat: Transform3D) -> Vector3:
+	var fallback := seat.origin + seat.basis.z * .25 + seat.basis.y * 1.3
+	if third_person_model == null:
+		return fallback
+	var skeleton := _find_skeleton(third_person_model)
+	if skeleton == null:
+		return fallback
+	var head := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_Head"))
+	if head < 0:
+		return fallback
+	var head_pos: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(head).origin
+	var forward := (-third_person_model.global_transform.basis.z).normalized()
+	return head_pos + forward * .15 - Vector3.UP * .03
 
 func _drink_held_item() -> void:
 	if _consumption_pending or is_dead:
@@ -13051,6 +13102,14 @@ func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) 
 		var ik: SkeletonModifier3D = entry.ik
 		if not is_instance_valid(ik):
 			continue
+		if _consumption_pending and side == "left":
+			# Eating/drinking aboard: the left hand leaves the rig and reaches
+			# the mouth. The right hand keeps the tiller or sheet.
+			var mouth := _sailing_mouth_target(seat)
+			(entry.target as Node3D).global_position = mouth
+			(entry.pole as Node3D).global_position = mouth.lerp(seat.origin, .5) - seat.basis.x * .45 - seat.basis.y * .2
+			ik.influence = move_toward(ik.influence, 1.0, .08)
+			continue
 		if not pose.has(side):
 			ik.influence = 0.0
 			continue
@@ -13073,6 +13132,8 @@ func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 	for side: String in ["Left", "Right"]:
 		var key := side.to_lower()
 		if not pose.has(key):
+			continue
+		if _consumption_pending and key == "left":
 			continue
 		var upper := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sArm" % side))
 		var fore := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sForeArm" % side))

@@ -792,6 +792,12 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 					var index: int = player.inventory.items.find(item)
 					if index < 0:
 						return
+					if player._is_sailing():
+						# Seated at the rig the hands never free up: consume
+						# straight from the inventory instead of the held path.
+						player._consume_aboard(item)
+						hud.toggle_inventory()
+						return
 					player._select_held_item(index)
 					hud.toggle_inventory()
 					# One click actually consumes: route straight to the held

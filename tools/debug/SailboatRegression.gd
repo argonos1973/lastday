@@ -299,6 +299,56 @@ func run() -> void:
 			break
 	check(arrived, "El piloto ciñe en bordadas hasta una marca a barlovento (%s)" % str(boat.global_position))
 	check(tacks >= 1, "El piloto vira al menos una vez (%d)" % tacks)
+	# --- Aboard consumption ---------------------------------------------------
+	# Seated at the rig the hands never come free: eating and drinking must run
+	# straight from the inventory. Regression for the lethal block where a
+	# sailor could not drink at all and died of thirst mid-crossing.
+	reset(boat, OPEN_WATER, aim(boat, 90.0, 270.0))
+	boat.occupant = 1
+	var sailor = Fixtures.TestPlayer.new()
+	world.add_child(sailor)
+	for i in 2:
+		await physics_frame
+	sailor.rowing_boat = boat
+	check(sailor._is_sailing(), "El patron de pruebas cuenta como navegando")
+	var bottle = Fixtures.ItemScript.create("Botella de agua llena", "water", .5, 1, 60.0)
+	sailor.inventory.add_item(bottle)
+	sailor.stats.thirst = 40.0
+	var idx := -1
+	for i in sailor.inventory.items.size():
+		if str(sailor.inventory.items[i].item_type) == "water":
+			idx = i
+	check(idx >= 0, "La botella entra en el inventario")
+	sailor._use_inventory_index(idx)
+	check(sailor._consumption_pending, "Beber desde el inventario arranca a bordo del velero")
+	var waited := 0.0
+	while sailor._consumption_pending and waited < 4.0:
+		await physics_frame
+		waited += DT
+	check(not sailor._consumption_pending, "El trago termina")
+	check(sailor.stats.thirst > 50.0, "La sed sube tras beber a bordo: %.1f" % sailor.stats.thirst)
+	var berries = Fixtures.ItemScript.create("Moras", "food", .1, 1, 12.0)
+	sailor.inventory.add_item(berries)
+	sailor.stats.hunger = 40.0
+	var food_idx := -1
+	for i in sailor.inventory.items.size():
+		if str(sailor.inventory.items[i].item_type) == "food":
+			food_idx = i
+	sailor._use_inventory_index(food_idx)
+	check(sailor._consumption_pending, "Comer tambien arranca a bordo del velero")
+	waited = 0.0
+	while sailor._consumption_pending and waited < 4.0:
+		await physics_frame
+		waited += DT
+	check(sailor.stats.hunger > 45.0, "El hambre sube tras comer a bordo: %.1f" % sailor.stats.hunger)
+	var axe = Fixtures.ItemScript.create("Hacha", "tool_axe", 1.5, 1, 0.0)
+	sailor.inventory.add_item(axe)
+	sailor._select_held_item(sailor.inventory.items.size() - 1)
+	check(sailor.get_held_item() == null, "Las armas y herramientas siguen bloqueadas al timon")
+	sailor.rowing_boat = null
+	boat.occupant = 0
+	sailor.queue_free()
+
 	print("SAILBOAT_ERRORS=", errors)
 	Wind.test_reading = Vector2(-1, 0)
 	Wind.steady = false

@@ -31,6 +31,16 @@ Las velas se recogen cuando queda libre el timón. Un barco vacío queda
 amarrado. En este velero se navega sentado; los bots siguen utilizando las
 barcas de remo para pescar de pie.
 
+## Comer y beber a bordo
+
+Se puede comer, beber y curarse desde el inventario sin soltar la plaza,
+tanto en el timón como de pasajero. Al usar un alimento, una botella o un
+botiquín, el personaje suelta los mandos con la mano izquierda unos segundos
+y se lleva la mano a la boca; la derecha sigue en la caña o la escota.
+Mientras dura el trago o el bocado el barco no responde a la caña ni a la
+escota, así que conviene hacerlo con rumbo libre o mar abierto. Las armas y
+las herramientas siguen sin poder empuñarse a bordo.
+
 ## Viento, mar y sonido
 
 El viento parte de la meteorología de la sesión y cambia gradualmente.
