@@ -135,6 +135,17 @@ func run() -> void:
 	var pier_point := Vector3(512.5, .8, 689.6)
 	check(boat.boarding_distance(pier_point) < launch.boarding_distance(pier_point),
 		"En el lado norte del muelle el embarque prioriza el velero")
+	var pier_centre := Vector3(512.5, .835, 690.0)
+	actor.global_position = pier_centre
+	world.net.players[1]["pos"] = pier_centre
+	check(boat.can_board_from(pier_centre), "El centro transitable del muelle queda dentro del embarque")
+	check(actor._nearby_rowboat() == boat, "La tecla F selecciona el velero desde el centro del muelle")
+	actor._interact()
+	check(boat.occupant == 1 and actor.rowing_boat == boat, "F sube al timón desde el centro del muelle")
+	boat.set("_request_times", {})
+	boat.request_action(1, "exit")
+	check(boat.occupant == 0 and actor.rowing_boat == null, "La comprobación de embarque baja de nuevo al muelle")
+	check(not boat.can_board_from(Vector3(512.5, .835, 691.18)), "El alcance no permite subir desde la barandilla opuesta del muelle")
 	# --- Polar ---------------------------------------------------------------
 	var polar := {}
 	for tws in [5.1, 7.7, 10.3]:

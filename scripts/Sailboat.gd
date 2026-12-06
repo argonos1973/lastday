@@ -15,6 +15,7 @@ const SAIL_SHADER := preload("res://shaders/sail.gdshader")
 const SAILBOAT_MODEL := "res://assets/models/props/sailboat.glb"
 const WOOD_TEXTURE := "res://assets/models/props/rowboat_animated_rowboat_wood_diff_2k.jpg"
 const BERTH := Vector3(512.5, .065, 685.15)
+const PIER_BOARD_DISTANCE := 4.2
 const CREW_SEATS := 3
 const MASS := 950.0
 const SAIL_AREA := 19.0
@@ -306,7 +307,7 @@ func _boarding_distance_local(local: Vector3) -> float:
 	return Vector2(local.x - nearest.x, local.z - nearest.z).length()
 
 func can_board_from(pos: Vector3) -> bool:
-	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 and boarding_distance(pos) <= BOARD_DISTANCE
+	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 and boarding_distance(pos) <= PIER_BOARD_DISTANCE
 
 func interact(actor: Node) -> void:
 	if actor == null or actor.get("is_dead") == true or not can_board_from(actor.global_position):
