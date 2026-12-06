@@ -273,10 +273,21 @@ func regrowth(world: Node3D, original: Transform3D, camera: Camera3D) -> void:
 		camera.position = pos+Vector3(-height*1.1, height*.5, -height*1.3)
 		camera.look_at(pos+Vector3.UP*height*.4)
 		camera.fov = 55.0
+	var rkey: Vector3 = Growth.remains_key(pos)
+	var stump_nodes := func() -> Array:
+		var out: Array = []
+		for n in world._cut_remains_nodes.get(rkey, []):
+			if is_instance_valid(n) and n.get_meta("tree_stump", false):
+				out.append(n)
+		return out
+	check(not stump_nodes.call().is_empty(), "Fresh felling shows the stump")
 	for hours in [0,12,36,72]:
 		var now: float = float(cycle.started)+hours*3600.0
 		world._regrowth_clock_offset = now-Time.get_unix_time_from_system()
 		Growth.tick(world, now, true)
+		if hours == 12:
+			check(stump_nodes.call().is_empty(), "Stump is gone once the sapling grows at %d hours" % hours)
+			check(not world._cut_remains_nodes.get(rkey, []).is_empty(), "Fallen logs stay as deadfall at %d hours" % hours)
 		if hours < 72:
 			world._activate_tree(entry)
 			check(world.is_action_depleted(id) and not world.world_actions_by_id.has(id),

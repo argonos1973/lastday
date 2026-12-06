@@ -21306,6 +21306,7 @@ func _create_cut_tree_remains(pos: Vector3) -> void:
 	_remains_rng.seed = int(round(pos.x * 100.0)) ^ int(round(pos.z * 100.0))
 	var stump := _create_static_cylinder("CutTreeStump", pos, 0.32, 0.55, Color(0.18, 0.105, 0.045))
 	stump.add_to_group("cut_tree_remains")
+	stump.set_meta("tree_stump", true)
 	for ch in stump.get_children():
 		if ch is MeshInstance3D:
 			(ch as MeshInstance3D).material_override = MaterialFactory.make_log_bark_material()
@@ -21313,6 +21314,7 @@ func _create_cut_tree_remains(pos: Vector3) -> void:
 	var stump_top := get_node_or_null("CutTreeStumpTop") as MeshInstance3D
 	if stump_top != null:
 		stump_top.material_override = MaterialFactory.make_log_end_material()
+		stump_top.set_meta("tree_stump", true)
 	var yaw_a := _remains_rng.randf_range(0.0, 180.0)
 	var yaw_b := yaw_a + _remains_rng.randf_range(42.0, 86.0)
 	if not _try_instance_external_scene([SURVIVAL_TOOL_MODELS["wood"]], "CutTreeLogAssetA", pos + Vector3(0.72, 0.12, 0.18), Vector3.ONE * 0.75, Vector3(0, yaw_a, 0), true, pos.y + 0.06):

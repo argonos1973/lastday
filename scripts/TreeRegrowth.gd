@@ -5,6 +5,12 @@ extends RefCounted
 
 const GROW_SECONDS := 72.0 * 3600.0
 
+# The stump only tells "this tree was just felled". Once the sapling starts
+# showing the two visuals would overlap, so the stump and its cut surface are
+# removed early in the cycle; the fallen logs and branches stay as deadfall
+# until the tree matures.
+const STUMP_CLEAR_PROGRESS := 0.03
+
 static func start(world: Node, id: String, pos: Vector3, now: float) -> bool:
 	if world._tree_regrow.has(id):
 		return false
@@ -38,6 +44,8 @@ static func show_growth(world: Node, id: String, progress: float) -> void:
 	if tree.is_empty():
 		return
 	var pos: Vector3 = tree.pos
+	if progress >= STUMP_CLEAR_PROGRESS:
+		_clear_stump_remains(world, pos)
 	var scale_value := maxf(.0001, smoothstep(0.0, 1.0, progress))
 	if _scale_batch(world, pos, scale_value):
 		return
@@ -107,6 +115,29 @@ static func finish(world: Node, id: String) -> bool:
 			world._create_individual_tree_visual(visual_name, pos, int(tree.get("variant_idx", -1)),
 				tree.get("mm_transform", Transform3D.IDENTITY))
 	return true
+
+static func _clear_stump_remains(world: Node, pos: Vector3) -> void:
+	var key := remains_key(pos)
+	var nodes: Array = world._cut_remains_nodes.get(key, [])
+	if nodes.is_empty():
+		return
+	var kept: Array = []
+	var changed := false
+	for node in nodes:
+		if not is_instance_valid(node):
+			changed = true
+			continue
+		if node.get_meta("tree_stump", false):
+			world.remove_child(node)
+			node.queue_free()
+			changed = true
+		else:
+			kept.append(node)
+	if changed:
+		if kept.is_empty():
+			world._cut_remains_nodes.erase(key)
+		else:
+			world._cut_remains_nodes[key] = kept
 
 static func remains_key(pos: Vector3) -> Vector3:
 	return Vector3(round(pos.x*10.0)*.1, round(pos.y*10.0)*.1, round(pos.z*10.0)*.1)
