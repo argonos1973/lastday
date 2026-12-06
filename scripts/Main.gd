@@ -136,6 +136,10 @@ var _pending_fruit_types: Dictionary = {}
 var _built_campfires: Array = []
 var _planted_crops: Array = []
 var _built_shelters: Array = []
+# Locally built shelters awaiting the server's confirmation. Only networked
+# client builds land here; single-player and host builds are authoritative.
+var _pending_shelters: Dictionary = {}
+const SHELTER_CONFIRM_TIMEOUT_MSEC := 5000
 var _lit_campfires: Array = []
 var _server_door_states: Dictionary = {}
 # Posición de las puertas interactivas para validar toggles en el servidor
@@ -1412,6 +1416,7 @@ func _update_near_ground_cover() -> void:
 func _process(delta: float) -> void:
 	if _scene_quitting:
 		return
+	_process_pending_shelters()
 	if _world_resources_ready:
 		_mushroom_regrow_timer += delta
 		if _mushroom_regrow_timer >= 60.0:
@@ -7532,6 +7537,10 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 		var yaw: float = float(player.get_meta("shelter_placement_yaw", 0.0)) if player != null else 0.0
 		_spawn_player_shelter_with_id(sh_id, pos, yaw)
 		if net != null and net.is_connected and not net.is_host:
+			# The server may still reject the build (distance audit, dead
+			# socket). Until its answer arrives the shelter is a preview that
+			# must not survive a save or be trusted as storage.
+			_pending_shelters[sh_id] = {"pos": pos, "yaw": yaw, "deadline_msec": Time.get_ticks_msec() + SHELTER_CONFIRM_TIMEOUT_MSEC}
 			net.shelter_built.rpc_id(1, sh_id, pos, yaw)
 		elif net != null and net.is_connected and net.is_host and net.peer != null:
 			net.shelter_built.rpc(sh_id, pos, yaw)
@@ -15512,14 +15521,62 @@ func _apply_shelter_camouflage(sh_id: String) -> void:
 
 func _net_shelter_built(sh_id: String, pos: Vector3, sender_id: int = 0, yaw: float = 0.0) -> bool:
 	if not pos.is_finite() or not is_finite(yaw):
+		print("[SHELTER] Rejected build %s from %d: non-finite payload" % [sh_id, sender_id])
 		return false
 	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id():
 		if not _sender_within(sender_id, pos, 15.0):
+			var sp := _server_proxy_for_sender(sender_id)
+			print("[SHELTER] Rejected build %s from %d at %s: proxy %s too far" % [sh_id, sender_id, str(pos), str(sp.global_position) if sp != null else "missing"])
 			return false
 	if world_actions_by_id.has(sh_id):
 		return true
 	_spawn_player_shelter_with_id(sh_id, pos, yaw)
 	return true
+
+func _net_shelter_build_result(sh_id: String, ok: bool) -> void:
+	var pending: Dictionary = _pending_shelters.get(sh_id, {})
+	_pending_shelters.erase(sh_id)
+	if ok or pending.is_empty():
+		return
+	# Ghost build: the server refused it, so the shelter never persisted.
+	# Tear the local copy down and hand the materials back — silent loss is
+	# the defect this protocol exists to close.
+	_remove_local_shelter(sh_id)
+	_refund_shelter_materials()
+	if player != null and player.has_method("notice"):
+		player.notice.emit(GameLang.t("El servidor rechazo la construccion del refugio. Materiales devueltos.", "The server rejected the shelter build. Materials refunded."))
+
+func _remove_local_shelter(sh_id: String) -> void:
+	for i in range(_built_shelters.size() - 1, -1, -1):
+		if _built_shelters[i] is Dictionary and str(_built_shelters[i].get("id", "")) == sh_id:
+			_built_shelters.remove_at(i)
+	var vis := get_node_or_null("PlayerShelter_%s" % sh_id)
+	if vis != null:
+		remove_child(vis)
+		vis.queue_free()
+	var action = world_actions_by_id.get(sh_id)
+	if is_instance_valid(action):
+		action.queue_free()
+	world_actions_by_id.erase(sh_id)
+
+func _refund_shelter_materials() -> void:
+	if player == null or player.inventory == null:
+		return
+	var ItemScript = preload("res://scripts/Item.gd")
+	player.inventory.add_item(ItemScript.create("Palo", "material", 0.3, 11, 0.0))
+	player.inventory.changed.emit()
+
+func _process_pending_shelters() -> void:
+	if _pending_shelters.is_empty():
+		return
+	var now_ms := Time.get_ticks_msec()
+	for sh_id in _pending_shelters.keys():
+		if int(_pending_shelters[sh_id].get("deadline_msec", 0)) < now_ms:
+			_pending_shelters.erase(sh_id)
+			_remove_local_shelter(sh_id)
+			_refund_shelter_materials()
+			if player != null and player.has_method("notice"):
+				player.notice.emit(GameLang.t("El servidor no confirmo la construccion del refugio. Materiales devueltos.", "The server did not confirm the shelter build. Materials refunded."))
 
 func _net_shelter_dismantled(sh_id: String, sender_id: int = 0) -> bool:
 	# Never tear down a stocked stash: items inside would be deleted.
