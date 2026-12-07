@@ -191,7 +191,14 @@ func run() -> void:
 	check(arrived,"Bot rows from mainland, lands and enters the island tent")
 	check(boat.reserved_by==901 and boat.occupant==0,"Return boat remains reserved while ashore")
 	if arrived:
-		var rifle_id: String="coast_"+str(Coast.Military.tents()[0].id)+"_loot_0"
+		# The tent stocks both rifle systems. Let the normal loot selector choose
+		# one, then match the depleted world ID to that exact inventory item.
+		var tent_prefix := "coast_%s_loot_" % Coast.Military.tents()[0].id
+		var rifles := {}
+		for entry: Dictionary in world._dropped_items:
+			if str(entry.id).begins_with(tent_prefix) and entry.get("type") == "weapon_rifle":
+				rifles[entry.id] = entry.name
+		var rifle_ids := rifles.keys()
 		b["equip_mission"]=true
 		b["sense_t"]=0.0
 		for step in 500:
@@ -199,12 +206,18 @@ func run() -> void:
 			boat._physics_process(.05)
 			if step%100==0:
 				print("LOOT act=",b.get("_act")," pos=",b.proxy.global_position," selected=",b.get("_s_loot",{}).get("id"))
-			if world._depleted_action_ids.has(rifle_id):
+			if rifle_ids.any(world.is_action_depleted):
 				break
 			if step%100==0:
 				await physics_frame
-		check(world._depleted_action_ids.has(rifle_id) and mgr._bot_item_count(b.proxy,"Fusil de asalto")==1,
-			"Actual decision and pickup loop loots the island rifle once")
+		var taken := rifle_ids.filter(world.is_action_depleted)
+		var guns_carried := 0
+		for item: Dictionary in b.proxy.get_meta("saved_inventory", []):
+			if item.get("type") == "weapon_rifle":
+				guns_carried += int(item.get("quantity", 1))
+		check(taken.size() == 1 and world._depleted_action_ids.count(taken[0]) == 1 and guns_carried == 1
+				and mgr._bot_item_count(b.proxy, rifles[taken[0]]) == 1,
+			"Actual decision and pickup loop depletes one tent rifle and carries that rifle exactly once: %s" % str(taken))
 		var ashore: Vector3=b.proxy.global_position
 		mgr._spawn_bot(mgr.BOT_CONFIGS[1])
 		var other: Dictionary=mgr.bots[902]
@@ -311,20 +324,37 @@ func check_unprepared_trip(mgr, b: Dictionary, world) -> void:
 	b.proxy.set_meta("saved_inventory",[
 		{"name":"Botella de plastico","type":"misc","quantity":1,"weight":.1},
 		{"name":"Lata de guiso","type":"food","quantity":2,"use_value":35.0,"weight":.5}])
-	b["thirst"]=75.0
+	var hydrated := "--hydrated" in OS.get_cmdline_user_args()
+	var initial_thirst := 96.0 if hydrated else 75.0
+	b["thirst"]=initial_thirst
 	b["hunger"]=100.0
 	b["health"]=100.0
-	b.vstats.thirst=75.0
+	b.vstats.thirst=initial_thirst
 	b.vstats.hunger=100.0
 	b.vstats.sleep=100.0
-	var goal: Vector3=Coast.CAY
+	var goal: Vector3=Coast.SALT_ISLAND if hydrated else Coast.CAY
+	if hydrated:
+		for other in world.east_boats.values():
+			if other != boat:
+				other.reserved_by = 999
+		check(mgr.boat_travel._trip_hydration_needed(b, boat, 2) > 100,
+			"La travesía larga necesita agua embotellada incluso con el cuerpo al máximo")
 	goal.y=mgr._ground_y(goal.x,goal.z)
-	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Strict admission still refuses a thirsty unprepared bot")
+	check(not mgr.boat_travel.can_visit(mgr,b,goal),"Strict admission refuses a bot short of total provisions")
 	check(mgr.boat_travel.can_visit(mgr,b,goal,true),"Prepared feasibility keeps the same island pickable")
+	if hydrated:
+		# A previous failed expedition to another island must not spend this
+		# island's attempts. The same island becomes eligible after cooldown.
+		var now := Time.get_ticks_msec()
+		b["_boat_water_retries"] = {1:{"count":2,"until":now + 300000},2:{"count":2,"until":now + 300000}}
+		check(not mgr.boat_travel._prepare_for_crossing(mgr,b,goal),"El mismo destino respeta el límite de reintentos")
+		b["_boat_water_retries"][2]["until"] = now - 1
 	mgr.boat_travel.travel(mgr,b,goal,.05)
 	var leg: Dictionary=b.get("_trip_water_leg",{})
 	check(bool(leg.get("boat_prep",false)) and leg.get("pos") is Vector3,
 		"Refusal triggers the preparation leg instead of dropping the goal: "+str(leg))
+	check(leg.has("pos") and mgr.boat_travel.navigation.island_at(leg.pos) == 0,
+		"Busca agua en tierra firme antes de embarcar, aunque una bomba isleña esté más cerca")
 	# The mechanism chain under test: refusal → preparation walk → drink →
 	# refilled bottle → strict admission now passes → journey creation. The
 	# long approach walk, boarding, rowing and landing are existing machinery
@@ -433,7 +463,7 @@ func check_arrival_loot(mgr, b: Dictionary, world, boat) -> void:
 		mgr._tick_bot(b,.05)
 		boat._physics_process(.05)
 		if not mgr._bot_usable_gun(b.proxy).is_empty() or mgr._bot_item_count(b.proxy,"Fusil de asalto")>0 \
-				or mgr._bot_item_count(b.proxy,"Rifle de francotirador")>0:
+				or mgr._bot_item_count(b.proxy,"Rifle francotirador")>0:
 			collected=true
 			break
 		if step%400==0:
