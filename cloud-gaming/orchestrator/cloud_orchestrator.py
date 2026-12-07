@@ -101,7 +101,8 @@ def cookie_player(request):
 
 def secure_request(request):
     # Reverse proxies terminate public TLS at the edge; local TLS is also used.
-    return request.secure or request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https"
+    return request.secure or (request.remote in ("127.0.0.1", "::1") and
+            request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https")
 
 def check_origin(request):
     origin = request.headers.get("Origin", "")
