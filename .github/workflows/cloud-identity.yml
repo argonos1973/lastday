@@ -29,3 +29,20 @@ jobs:
           python -m unittest -v cloud-gaming/test/test_session_lifecycle.py
       - name: Verify browser script syntax
         run: node --check cloud-gaming/web/assets/app.js
+
+  browser-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright and browser
+        run: |
+          npm install --no-save playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Test account registration and cloud game in Chrome
+        run: |
+          export NODE_PATH="$GITHUB_WORKSPACE/node_modules"
+          export CHROME_BIN="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node cloud-gaming/test/test_modal_tablet.cjs
