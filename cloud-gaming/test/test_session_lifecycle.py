@@ -1,5 +1,6 @@
 """Exercise cold starts, concurrent admission and two tabs on a private loopback proxy."""
 import asyncio
+import secrets
 import importlib.util
 import json
 import socket
@@ -11,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp import ClientSession, web
+from aiohttp import ClientSession, web, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
 spec = importlib.util.spec_from_file_location("cloud", Path(__file__).resolve().parents[1] / "orchestrator/cloud_orchestrator.py")
@@ -29,6 +30,10 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.patch("STATE", Path(scratch.name))
         self.patch("PLAYERS_FILE", Path(scratch.name) / "players.json")
         self.patch("SECRET", b"test key")
+        self.patch("ACCOUNTS", cloud.AccountStore(Path(scratch.name) / "accounts.sqlite3"))
+        self.patch("ACCOUNTS_FILE", Path(scratch.name) / "accounts.sqlite3")
+        cloud.AUTH_THROTTLE.clear()
+        self.account_counter = 0
         self.patch("check_config", lambda: None)
         self.patch("PUBLIC_ACCESS", True)
         self.patch("MAX_SESSIONS", 2)
@@ -50,8 +55,25 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         s.update(state="starting", stream_password="fixture")
         return True
 
+    async def register(self, username=None):
+        self.account_counter += 1
+        username = username or f"player{self.account_counter}"
+        await self.client.get("/api/status")
+        r = await self.client.post("/api/account/register",
+                                   json={"username": username, "password": "un-test-password-very-long"})
+        self.assertEqual(r.status, 200, await r.text())
+        return username
+
+    async def login(self, username):
+        r = await self.client.post("/api/account/login",
+                                   json={"username": username, "password": "un-test-password-very-long"})
+        self.assertEqual(r.status, 200, await r.text())
+
     async def open(self):
-        r = await self.client.post("/api/session", json={"profile": "alto", "new_survivor": True})
+        status = await (await self.client.get("/api/status")).json()
+        if not status.get("account"):
+            await self.register()
+        r = await self.client.post("/api/session", json={"profile": "alto"})
         return await r.json()
 
     async def test_teardown_archives_game_and_video_before_removing_home(self):
@@ -82,31 +104,146 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private-player-data", str(report))
 
     async def test_tabs_resume_and_close_only_their_own_slot_and_ports_are_reusable(self):
-        one, two, queued = await asyncio.gather(self.open(), self.open(), self.open())
-        sessions = [r["session"] for r in (one, two, queued) if not r["queued"]]
-        self.assertEqual(len(sessions), 2)
-        a, b = sessions
+        alice = await self.register("alice")
+        a = (await self.open())["session"]
+        self.client.session.cookie_jar.clear()
+        bob = await self.register("bob")
+        b = (await self.open())["session"]
+        self.assertNotEqual(a["id"], b["id"])
         self.assertNotEqual(a["port"], b["port"])
-        for s in sessions:
-            r = await self.client.get(s["control_url"])
-            self.assertEqual((await r.json())["session"]["id"], s["id"])
+        # A foreign account cannot inspect or close another player's slot.
+        r = await self.client.get(a["control_url"])
+        self.assertEqual(r.status, 401)
+        self.client.session.cookie_jar.clear()
+        carol = await self.register("carol")
+        r = await self.client.post("/api/session", json={"profile": "alto"})
+        self.assertEqual(r.status, 202)
+        self.assertTrue((await r.json())["queued"])
+        self.assertEqual(len(cloud.SESSIONS), 2)
+        await self.login(bob)
+        # Logging in alone is not a controller lease. PLAY takes it over.
+        self.assertEqual((await self.client.get(b["control_url"])).status, 401)
+        resumed = await self.open()
+        self.assertTrue(resumed["resumed"])
+        self.assertEqual(resumed["session"]["id"], b["id"])
         r = await self.client.delete(b["control_url"])
         self.assertEqual((await r.json())["ended"], b["id"])
-        self.assertEqual(cloud.SESSIONS[a["id"]]["state"], "starting")
+        await self.login(carol)
         replacement = (await self.open())["session"]
         self.assertEqual(replacement["port"], b["port"])
+        await self.login(alice)
+        resumed = await self.open()
+        self.assertEqual(resumed["session"]["id"], a["id"])
         async with ClientSession() as stranger:
             response = await stranger.get(self.client.make_url(replacement["control_url"]))
             self.assertEqual(response.status, 401)
+
+    async def test_cross_browser_takes_over_same_survivor_without_second_container(self):
+        await self.register("crossbrowser")
+        a = (await self.open())["session"]
+        self.assertEqual(len(cloud.SESSIONS), 1)
+        browser_b = TestClient(TestServer(cloud.make_app()))
+        await browser_b.start_server()
+        self.addAsyncCleanup(browser_b.close)
+        login = await browser_b.post("/api/account/login",
+                                     json={"username": "crossbrowser", "password": "un-test-password-very-long"})
+        self.assertEqual(login.status, 200)
+        # Merely signing in from another browser must not steal control.
+        self.assertEqual((await browser_b.get(a["control_url"])).status, 401)
+        resumed = await browser_b.post("/api/session", json={"profile": "medio"})
+        self.assertEqual(resumed.status, 200)
+        payload = await resumed.json()
+        self.assertTrue(payload["resumed"])
+        self.assertEqual(payload["session"]["id"], a["id"])
+        self.assertEqual(payload["session"]["profile"], a["profile"])
+        self.assertEqual(len(cloud.SESSIONS), 1)
+        self.assertEqual((await self.client.get(a["control_url"])).status, 401)
+        self.assertEqual((await browser_b.get(a["control_url"])).status, 200)
+        original_cid = cloud.SESSIONS[a["id"]]["client_id"]
+        # The former browser can reclaim later, but still gets the SAME body.
+        old = await self.client.post("/api/session", json={"profile": "alto"})
+        self.assertTrue((await old.json())["resumed"])
+        self.assertEqual(cloud.SESSIONS[a["id"]]["client_id"], original_cid)
+        self.assertEqual((await browser_b.get(a["control_url"])).status, 401)
+
+    async def test_migrating_legacy_link_preserves_existing_server_character(self):
+        # The old browser owns a persistent client ID before accounts existed.
+        old = await (await self.client.get("/api/status")).json()
+        link = old["player_link"]
+        self.assertEqual(link, "")  # no unbound legacy character yet
+        # The signed link is generated by the current unauthenticated cookie.
+        status_cookie = self.client.session.cookie_jar.filter_cookies(self.client.make_url("/")).get("ldc_player")
+        self.assertIsNotNone(status_cookie)
+        pid = cloud.player_token_pid(status_cookie.value)
+        original_cid = "existing_character_948"
+        cloud.save_players({pid: {"client_id": original_cid}})
+        recovery = await (await self.client.get("/api/status")).json()
+        self.assertIn("/p/", recovery["player_link"])
+        browser_b = TestClient(TestServer(cloud.make_app()))
+        await browser_b.start_server()
+        self.addAsyncCleanup(browser_b.close)
+        claimed = await browser_b.get(recovery["player_link"])
+        self.assertEqual(claimed.status, 200)
+        registration = await browser_b.post("/api/account/register",
+                  json={"username":"legacyplayer","password":"un-test-password-very-long"})
+        self.assertEqual(registration.status, 200, await registration.text())
+        account = (await browser_b.get("/api/status"))
+        self.assertEqual((await account.json())["account"]["username"], "legacyplayer")
+        self.assertEqual(cloud.player_client_id(pid), original_cid)
+        game = await browser_b.post("/api/session", json={"profile":"alto"})
+        self.assertEqual((await game.json())["session"]["player_id"], pid)
+        self.assertEqual(next(iter(cloud.SESSIONS.values()))["client_id"], original_cid)
+        # Once the account exists, the legacy link can no longer be claimed.
+        another = TestClient(TestServer(cloud.make_app()))
+        await another.start_server()
+        self.addAsyncCleanup(another.close)
+        rejected = await another.get(recovery["player_link"])
+        self.assertEqual(rejected.status, 200)
+        self.assertEqual((await (await another.get("/api/status")).json())["account"], None)
+
+    async def test_handoff_closes_previous_browsers_live_websocket(self):
+        await self.register("sameidentity")
+        a = (await self.open())["session"]
+        async def upstream(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    await ws.send_str(msg.data)
+            return ws
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", upstream)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        cloud.SESSIONS[a["id"]]["port"] = server.port
+        ws_a = await self.client.ws_connect(f"/s/{a['id']}/ws")
+        await ws_a.send_str("hello")
+        self.assertEqual(await asyncio.wait_for(ws_a.receive_str(), 2), "hello")
+        browser_b = TestClient(TestServer(cloud.make_app()))
+        await browser_b.start_server()
+        self.addAsyncCleanup(browser_b.close)
+        login = await browser_b.post("/api/account/login",
+                                     json={"username":"sameidentity","password":"un-test-password-very-long"})
+        self.assertEqual(login.status, 200)
+        transfer = await asyncio.wait_for(
+            browser_b.post("/api/session", json={"profile":"alto"}), 5)
+        self.assertTrue((await transfer.json())["resumed"])
+        self.assertEqual(len(cloud.SESSIONS), 1)
+        message = await asyncio.wait_for(ws_a.receive(), 5)
+        self.assertIn(message.type, (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED))
+        self.assertEqual((await self.client.get(a["control_url"])).status, 401)
+        self.assertEqual((await browser_b.get(a["control_url"])).status, 200)
+        await ws_a.close()
 
     async def test_status_reports_unbound_then_bound_survivor_identity(self):
         r = await self.client.get("/api/status")
         self.assertFalse((await r.json())["identity_bound"])
         r = await self.client.post("/api/session", json={"profile": "alto"})
-        self.assertEqual(r.status, 409)
-        self.assertEqual((await r.json())["code"], "new_survivor_confirmation_required")
+        self.assertEqual(r.status, 401)
+        self.assertEqual((await r.json())["error"], "account_required")
         self.assertEqual(len(cloud.SESSIONS), 0)
-        await self.open()
+        await self.register()
         r = await self.client.get("/api/status")
         self.assertTrue((await r.json())["identity_bound"])
 
@@ -154,6 +291,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         # the orchestrator correctly resumes the first player's live session
         # instead of exercising concurrent container creation.
         self.client.session.cookie_jar.clear()
+        await self.register("otherbrowser")
         slow = threading.Event()
         release = threading.Event()
 

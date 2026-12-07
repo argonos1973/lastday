@@ -16,8 +16,20 @@ const I18N = {
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
-    playerLink: "Your survivor link (opens your character from any browser — keep it private):",
+    playerLink: "Old survivor recovery link (use it before registering):",
     copyLink: "Copy link", linkCopied: "Copied!",
+    accountSignIn: "Sign in to your survivor",
+    accountRegister: "Create a survivor account",
+    accountHelp: "One account, one survivor. Sign in from any browser to continue your character.",
+    accountUser: "Username",
+    accountPassword: "Password",
+    accountCreateLink: "Create an account",
+    accountLoginLink: "Already registered? Sign in",
+    accountLegacy: "Already have an old survivor? Open its private survivor link before registering to keep your progress.",
+    accountConnected: "Signed in as",
+    accountLogout: "Sign out",
+    accountSuccess: "You can now continue your existing survivor.",
+    accountRequired: "Sign in to your account before playing.",
     identityWarningTitle: "This browser is not linked to a survivor",
     identityWarningBody: "If you already have a server character, do not press PLAY here. Open your private survivor link in this browser first; otherwise the cloud will create a new character.",
     identityNewConfirm: "I am a new player — create a new survivor.",
@@ -46,7 +58,7 @@ const I18N = {
     sessionReady: "Session ready",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "session not authenticated or ended",
-    claimed: "Identity linked to this browser. Press PLAY — your server character appears in the online menu.",
+    claimed: "Existing survivor linked. Create an account to preserve this character across browsers.",
     sessionEnded: "This session has ended or is no longer available. You can start a new game.",
     sessionCheckFailed: "Unable to check the session. Retrying…",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
@@ -70,8 +82,20 @@ const I18N = {
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
-    playerLink: "Tu enlace de superviviente (abre tu personaje desde cualquier navegador — guárdalo en privado):",
+    playerLink: "Enlace privado de recuperación del superviviente antiguo (úsalo antes de registrarte):",
     copyLink: "Copiar enlace", linkCopied: "¡Copiado!",
+    accountSignIn: "Entrar con tu superviviente",
+    accountRegister: "Crear cuenta de superviviente",
+    accountHelp: "Una cuenta, un superviviente. Entra desde cualquier navegador para continuar con tu personaje.",
+    accountUser: "Usuario",
+    accountPassword: "Contraseña",
+    accountCreateLink: "Crear una cuenta",
+    accountLoginLink: "¿Ya tienes cuenta? Entrar",
+    accountLegacy: "¿Ya tienes un superviviente antiguo? Abre su enlace privado antes de registrarte para conservar todo su progreso.",
+    accountConnected: "Conectado como",
+    accountLogout: "Cerrar sesión",
+    accountSuccess: "Ya puedes continuar con el mismo superviviente.",
+    accountRequired: "Entra en tu cuenta antes de jugar.",
     identityWarningTitle: "Este navegador no está vinculado a un superviviente",
     identityWarningBody: "Si ya tienes un personaje en el servidor, no pulses JUGAR aquí. Abre antes tu enlace privado de superviviente en este navegador; si no, cloud creará un personaje nuevo.",
     identityNewConfirm: "Soy un jugador nuevo: crear un superviviente nuevo.",
@@ -100,7 +124,7 @@ const I18N = {
     sessionReady: "Sesión lista",
     "status-line-ms": "{s} · web {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
-    claimed: "Identidad vinculada a este navegador. Pulsa JUGAR — tu personaje del servidor aparecerá en el menú online.",
+    claimed: "Superviviente antiguo recuperado. Registra una cuenta para conservar este personaje en cualquier navegador.",
     sessionEnded: "La sesión ha finalizado o ya no está disponible. Puedes iniciar otra partida.",
     sessionCheckFailed: "No se ha podido comprobar la sesión. Reintentando…",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
@@ -129,6 +153,7 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
   LANG = b.dataset.lang;
   localStorage.setItem("ldcloud-lang", LANG);
   applyLang();
+  renderAccountMode();
   refresh();
 }));
 
@@ -146,15 +171,55 @@ const savedProfile = localStorage.getItem(profileKey);
 if ([...profileSelect.options].some(o => o.value === savedProfile)) profileSelect.value = savedProfile;
 profileSelect.onchange = () => localStorage.setItem(profileKey, profileSelect.value);
 
-let identityUnbound = false;
-function updateIdentityWarning() {
-  $("identity-warning").hidden = !identityUnbound;
-  if (!identityUnbound) $("new-survivor").checked = false;
+let accountReady = false, registerMode = false;
+function renderAccount(account) {
+  accountReady = Boolean(account);
+  $("account-panel").hidden = accountReady;
+  $("account-active").hidden = !accountReady;
+  $("account-name").textContent = account?.username || "";
+  if (!activeSession && !modal.open) $("play").hidden = !accountReady;
+  if (!accountReady) $("resume").hidden = true;
 }
-function markIdentityBound() {
-  identityUnbound = false;
-  updateIdentityWarning();
+
+function renderAccountMode() {
+  $("account-title").textContent = t(registerMode ? "accountRegister" : "accountSignIn");
+  $("account-submit").textContent = t(registerMode ? "accountRegister" : "accountSignIn");
+  $("account-switch").textContent = t(registerMode ? "accountLoginLink" : "accountCreateLink");
+  $("account-password").autocomplete = registerMode ? "new-password" : "current-password";
+  $("account-password").minLength = registerMode ? 12 : 1;
 }
+$("account-switch").addEventListener("click", () => {
+  registerMode = !registerMode;
+  $("account-message").textContent = "";
+  renderAccountMode();
+});
+$("account-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("account-submit").disabled = true;
+  $("account-message").textContent = "";
+  try {
+    await api("/api/account/" + (registerMode ? "register" : "login"), {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        username: $("account-username").value,
+        password: $("account-password").value
+      })
+    });
+    $("account-password").value = "";
+    await refresh();
+    $("account-message").textContent = t("accountSuccess");
+  } catch(err) {
+    $("account-message").textContent = err.message;
+  } finally { $("account-submit").disabled = false; }
+});
+$("account-logout").addEventListener("click", async () => {
+  if (activeSession) { $("message").textContent = t("end"); return; }
+  try {
+    await api("/api/account/logout", {method:"POST"});
+    sessionStorage.removeItem(tabKey);
+    await refresh();
+  } catch(err) { $("message").textContent = err.message; }
+});
 
 function requestedProfile() {
   if (profileSelect.value !== "auto") return profileSelect.value;
@@ -213,15 +278,9 @@ async function refresh() {
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
     if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
-    if (s.player_link) {
-      playerLink = location.origin + s.player_link;
-      $("player-link-wrap").hidden = false;
-    }
-    if (s.identity_bound === true) markIdentityBound();
-    else if (s.identity_bound === false) {
-      identityUnbound = true;
-      updateIdentityWarning();
-    }
+    playerLink = s.player_link ? location.origin + s.player_link : null;
+    $("player-link-wrap").hidden = !playerLink;
+    renderAccount(s.account);
   } catch (e) {
     $("server-state").textContent = "ERROR";
     $("message").textContent = e.message;
@@ -404,11 +463,7 @@ function waitForSlot(profile) {
     catch (e) {
       if (modal.open) modal.close();
       $("play").disabled = false;
-      if (e.message === "new_survivor_confirmation_required") {
-        identityUnbound = true;
-        updateIdentityWarning();
-        $("message").textContent = t("identityNeeded");
-      } else $("message").textContent = e.message;
+      $("message").textContent = e.message;
     }
   }, 8000);
 }
@@ -422,7 +477,7 @@ async function createSession(profile) {
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile, new_survivor: $("new-survivor").checked })
+    body: JSON.stringify({ profile })
   });
   if (r.queued) {
     modal.close();
@@ -432,15 +487,13 @@ async function createSession(profile) {
     if (!queueTimer) waitForSlot(profile);
     return;
   }
-  markIdentityBound();
   openPlayer(r.session, r.session.control_url ? null : r.play_url);
 }
 
 $("retry-video").addEventListener("click", () => connectVideo());
 $("play").addEventListener("click", async () => {
-  if (identityUnbound && !$("new-survivor").checked) {
-    updateIdentityWarning();
-    $("message").textContent = t("identityNeeded");
+  if (!accountReady) {
+    $("message").textContent = t("accountRequired");
     return;
   }
   const btn = $("play");
@@ -459,11 +512,7 @@ $("play").addEventListener("click", async () => {
     }
   } catch (e) {
     if (modal.open && !activeSession) modal.close();
-    if (e.message === "new_survivor_confirmation_required") {
-      identityUnbound = true;
-      updateIdentityWarning();
-      $("message").textContent = t("identityNeeded");
-    } else $("message").textContent = e.message;
+    $("message").textContent = e.message;
   }
   finally { btn.disabled = queueTimer !== null; }
 });
@@ -478,9 +527,6 @@ $("resume").addEventListener("click", async () => {
   finally { $("resume").disabled = false; }
 });
 
-$("new-survivor").addEventListener("change", () => {
-  if ($("new-survivor").checked) $("message").textContent = "";
-});
 $("copy-link").addEventListener("click", async () => {
   if (!playerLink) return;
   try { await navigator.clipboard.writeText(playerLink); }
@@ -526,7 +572,9 @@ $("end").addEventListener("click", async () => {
 if (new URLSearchParams(location.search).has("claimed")) {
   history.replaceState(null, "", "/");
   $("message").textContent = t("claimed");
+  registerMode = true;
 }
 applyLang();
+renderAccountMode();
 refresh();
 setInterval(() => { if (!modal.open) refresh(); }, 5000);
