@@ -76,6 +76,7 @@ var _grip_axis := Vector3.RIGHT
 var _net_velocity := Vector3.ZERO
 var _net_age := 0.0
 var _target: Dictionary = {}
+var _pinned_time := 0.0
 var _sail_send_timer := 0.0
 var _seen_gybes := 0
 var _seen_bumps := 0
@@ -760,6 +761,7 @@ func simulate(delta: float) -> void:
 	if motion.length_squared() > 1e-8:
 		if contains_hull_at(proposed, rotation.y):
 			global_position = _float_at(proposed)
+			_pinned_time = 0.0
 		else:
 			if velocity.length() > .8:
 				bumps += 1
@@ -773,12 +775,34 @@ func simulate(delta: float) -> void:
 			if slide_x and (not slide_z or absf(motion.x) > absf(motion.z)):
 				global_position = _float_at(x_step)
 				velocity.z = 0.0
+				_pinned_time = 0.0
 			elif slide_z:
 				global_position = _float_at(z_step)
 				velocity.x = 0.0
+				_pinned_time = 0.0
 			else:
 				velocity *= -.12
+				_pinned_time += delta
 			yaw_rate *= .3
+	else:
+		_pinned_time = 0.0
+	# In knee-deep marginal water the crew can fend the hull off the bottom
+	# with the boat hook. This matters most in the estuary: a pinned hull can
+	# lie parallel to a straight channel with the stream pressing it into a
+	# contour that neither the rudder nor the sails can cross. Once the bow
+	# reaches genuinely deeper water the normal sailing physics takes over.
+	if underway and not (bot and _ap_stop) and _pinned_time > 1.5 and velocity.length() < .8:
+		var depth_now := _hull_depth(global_position)
+		if depth_now > .03 and depth_now < 1.35:
+			var probe := .75
+			var gradient := Vector2(
+				_hull_depth(global_position + Vector3(probe, 0, 0)) - _hull_depth(global_position - Vector3(probe, 0, 0)),
+				_hull_depth(global_position + Vector3(0, 0, probe)) - _hull_depth(global_position - Vector3(0, 0, probe)))
+			if gradient.length_squared() > 1e-6:
+				var push := Vector3(gradient.x, 0.0, gradient.y).normalized()
+				var push_step := global_position + push * delta * .42
+				if contains_hull_at(push_step, rotation.y):
+					global_position = _float_at(push_step)
 	speed = velocity.dot(fwd)
 	rowing = false
 #endregion

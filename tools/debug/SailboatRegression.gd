@@ -67,6 +67,7 @@ func reset(boat, pos: Vector3, yaw: float) -> void:
 	boat.board = 1.0
 	boat.bumps = 0
 	boat.gybes = 0
+	boat.set("_pinned_time", 0.0)
 
 func hold_heading(boat, yaw: float) -> void:
 	var error := wrapf(yaw - boat.rotation.y, -PI, PI)
@@ -102,6 +103,8 @@ func run() -> void:
 	world.net.is_dedicated_server = not render
 	world.add_child(world.net)
 	world._create_invisible_collision_box("OldGround", Vector3(0, -.1, 300), Vector3(1000, .2, 1400))
+	world.river_segments_data = world._default_river_segments()
+	world._create_river_ground(render)
 	C.create(world, not render)
 	var actor: Node3D = VisualPlayer.new() if render else Fixtures.TestPlayer.new()
 	world.add_child(actor)
@@ -226,6 +229,24 @@ func run() -> void:
 	check(world.get_sea_depth_at(boat.global_position) >= boat.MIN_DEPTH, "Se detiene antes de varar: profundidad %.2f m" % world.get_sea_depth_at(boat.global_position))
 	check(boat.bumps >= 1, "El roce con el fondo se registra para sonido y efectos")
 	check(boat.board < .5, "La orza se recoge en aguas someras (%.2f)" % boat.board)
+	# --- Pinned in the estuary --------------------------------------------------
+	# Production hull pose: the straightest part of the outlet, one side barely
+	# afloat. The current is exactly axis-aligned there and used to be cancelled
+	# forever by the same shallow contour. A crewed hull must instead fend off
+	# toward deeper water and become sailable again.
+	wind(4.2, 270.0)
+	var pinned := Vector3(470.678833007812, .065, -228.77473449707)
+	var pinned_yaw := -1.71612846851349
+	reset(boat, pinned, pinned_yaw)
+	boat.occupant = 1
+	for i in int(15.0 / DT):
+		boat.accept_input(1, Vector2.ZERO)
+		boat.simulate(DT)
+	check(boat.global_position.distance_to(pinned) > 2.0,
+		"El velero desvarado en el estuario alcanza agua navegable: %s" % str(boat.global_position))
+	check(boat.contains_hull_at(boat.global_position, boat.rotation.y), "Tras desvarar el casco sigue en agua válida")
+	check(boat._hull_depth(boat.global_position) > boat.MIN_DEPTH,
+		"La maniobra deja el casco en agua suficiente: %.2f m" % boat._hull_depth(boat.global_position))
 	# --- Unmanned ----------------------------------------------------------------
 	wind(10.3, 270.0)
 	reset(boat, boat.BERTH, PI / 2)

@@ -48,6 +48,9 @@ El viento parte de la meteorología de la sesión y cambia gradualmente.
 La simulación mantiene una brisa media de 4,2–12 m/s, con ráfagas, para que
 las travesías sigan siendo posibles. La mayor y el foque generan sustentación
 y arrastre a partir del viento aparente. La orza se retrae en poca profundidad.
+Si el casco queda apoyado contra un bajo fondo y ni la caña ni la vela consiguen
+sacarlo, la tripulación tarda unos segundos en apartarlo lentamente hacia agua
+más profunda; esa maniobra solo sirve para desvarar y no sustituye a la vela.
 
 El casco, sus ocupantes y la cámara siguen la superficie de agua renderizada.
 La estela, la espuma y las salpicaduras acompañan el movimiento; las máscaras
