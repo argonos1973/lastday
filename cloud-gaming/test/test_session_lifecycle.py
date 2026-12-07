@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp import ClientSession, web
+from aiohttp import ClientSession, web, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
 spec = importlib.util.spec_from_file_location("cloud", Path(__file__).resolve().parents[1] / "orchestrator/cloud_orchestrator.py")
@@ -165,6 +165,41 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await old.json())["resumed"])
         self.assertEqual(cloud.SESSIONS[a["id"]]["client_id"], original_cid)
         self.assertEqual((await browser_b.get(a["control_url"])).status, 401)
+
+    async def test_handoff_closes_previous_browsers_live_websocket(self):
+        await self.register("sameidentity")
+        a = (await self.open())["session"]
+        async def upstream(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    await ws.send_str(msg.data)
+            return ws
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", upstream)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        cloud.SESSIONS[a["id"]]["port"] = server.port
+        ws_a = await self.client.ws_connect(f"/s/{a['id']}/ws")
+        await ws_a.send_str("hello")
+        self.assertEqual(await asyncio.wait_for(ws_a.receive_str(), 2), "hello")
+        browser_b = TestClient(TestServer(cloud.make_app()))
+        await browser_b.start_server()
+        self.addAsyncCleanup(browser_b.close)
+        login = await browser_b.post("/api/account/login",
+                                     json={"username":"sameidentity","password":"un-test-password-very-long"})
+        self.assertEqual(login.status, 200)
+        transfer = await asyncio.wait_for(
+            browser_b.post("/api/session", json={"profile":"alto"}), 5)
+        self.assertTrue((await transfer.json())["resumed"])
+        self.assertEqual(len(cloud.SESSIONS), 1)
+        message = await asyncio.wait_for(ws_a.receive(), 5)
+        self.assertIn(message.type, (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED))
+        self.assertEqual((await self.client.get(a["control_url"])).status, 401)
+        self.assertEqual((await browser_b.get(a["control_url"])).status, 200)
+        await ws_a.close()
 
     async def test_status_reports_unbound_then_bound_survivor_identity(self):
         r = await self.client.get("/api/status")
