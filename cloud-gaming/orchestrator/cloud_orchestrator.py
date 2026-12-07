@@ -33,13 +33,24 @@ PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
 IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
+# Configuración local persistente en STATE/local-config.json (no vive en el
+# árbol de la app, sobrevive a los despliegues y no exige editar systemd).
+# Las variables de entorno tienen prioridad sobre el archivo.
+def load_local_config():
+    try:
+        data = json.loads((STATE / "local-config.json").read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+LOCAL_CONFIG = load_local_config()
 # URL del servidor de juego que reciben las sesiones (LD_SERVER_URL dentro del
 # contenedor). En la misma LAN que el servidor dedicado evita el rodeo por el
 # túnel: ws://192.168.x.y:8081. Vacío = el cliente usa el wss público.
-GAME_SERVER_URL = env("LD_CLOUD_SERVER_URL", "")
+GAME_SERVER_URL = env("LD_CLOUD_SERVER_URL", "") or str(LOCAL_CONFIG.get("server_url", ""))
 # URL local HTTPS del propio orquestador, anunciada en /api/status para que la
 # portada ofrezca acceso directo sin Cloudflare a quien esté en la misma red.
-LAN_URL = env("LD_CLOUD_LAN_URL", "").rstrip("/")
+LAN_URL = (env("LD_CLOUD_LAN_URL", "") or str(LOCAL_CONFIG.get("lan_url", ""))).rstrip("/")
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PLAYER_COOKIE = "ldc_player"
