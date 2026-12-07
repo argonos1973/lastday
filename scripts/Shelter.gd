@@ -24,9 +24,6 @@ func interact(player) -> void:
 		"stash":
 			if main.has_method("toggle_stash_item"):
 				main.toggle_stash_item()
-		"radio":
-			if main.has_method("listen_radio"):
-				main.listen_radio()
 
 func get_interaction_text(_player = null) -> String:
 	return "%s - E" % display_name
