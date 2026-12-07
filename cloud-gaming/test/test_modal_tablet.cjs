@@ -265,8 +265,7 @@ async function exerciseIdentityGuard(browser) {
   page.on("pageerror", e => errors.push(e.message));
   const sid = "1d000001", control = `/api/session/${sid}`;
   let creates = 0, bound = false;
-  const origin = "http://lastday.local";
-  await page.route("**/*", route => {
+  await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
     if (pathname === "/api/status") return route.fulfill({json:{
       scoped_sessions:true, public_access:true, sessions_active:0, sessions_available:2,
@@ -286,9 +285,7 @@ async function exerciseIdentityGuard(browser) {
     }
     if (pathname === control) return route.fulfill({json:{session:{id:sid,state:"running",control_url:control}}});
     if (pathname === `/s/${sid}/`) return route.fulfill({contentType:"text/html",body});
-    if (pathname === "/assets/app.js") return route.continue();
-    if (pathname === "/assets/style.css") return route.continue();
-    return route.continue();
+    return route.fulfill({path:path.join(web, pathname === "/" ? "index.html" : pathname)});
   });
   try {
     await page.goto(origin);
