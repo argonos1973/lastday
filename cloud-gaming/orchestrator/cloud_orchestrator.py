@@ -301,12 +301,19 @@ async def api_status(request):
     pid = cookie_player(request)
     fresh = pid is None
     if fresh: pid = secrets.token_hex(12)
+    # A cookie minted by this status response is not yet a survivor identity:
+    # the durable game client_id only exists after the player link/session has
+    # been bound. The landing page uses this to stop before accidentally
+    # creating a fresh character in a browser that merely lost its cookies.
+    players = load_players()
+    identity_bound = bool(str(players.get(pid, {}).get("client_id", "")))
     resp = json_response({
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
         "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
         "transport": "selkies-websocket-tcp", "time": now(),
+        "identity_bound": identity_bound,
         "player_link": f"/p/{make_player_cookie(pid)}",
     })
     if fresh: set_player_cookie(resp, pid)
@@ -332,6 +339,12 @@ async def api_create(request):
         response.set_cookie(f"{COOKIE}_{existing['id']}", make_cookie(existing["id"]), max_age=12 * 3600, httponly=True, samesite="Lax")
         set_player_cookie(response, pid)
         return response
+    # The browser warning is only UX. Admission itself must also refuse to
+    # mint a character silently: otherwise a fast click, stale script or direct
+    # API request can still strand an existing player behind a fresh client_id.
+    players = load_players()
+    if not str(players.get(pid, {}).get("client_id", "")) and not bool(data.get("new_survivor")):
+        return json_response({"error": "new_survivor_confirmation_required", "code": "new_survivor_confirmation_required"}, 409)
     if occupied_slots() >= MAX_SESSIONS:
         qid = secrets.token_hex(4)
         QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})

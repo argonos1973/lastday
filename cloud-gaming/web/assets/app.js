@@ -18,6 +18,10 @@ const I18N = {
     disclaimer: "Experimental public beta. The persistent world is the official server.",
     playerLink: "Your survivor link (opens your character from any browser — keep it private):",
     copyLink: "Copy link", linkCopied: "Copied!",
+    identityWarningTitle: "This browser is not linked to a survivor",
+    identityWarningBody: "If you already have a server character, do not press PLAY here. Open your private survivor link in this browser first; otherwise the cloud will create a new character.",
+    identityNewConfirm: "I am a new player — create a new survivor.",
+    identityNeeded: "Confirm a new survivor, or open your private survivor link first.",
     starting: "starting session…",
     retryVideo: "Reconnect video",
     videoUnavailable: "Video is not ready. Reconnect video to retry in this same session.",
@@ -68,6 +72,10 @@ const I18N = {
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
     playerLink: "Tu enlace de superviviente (abre tu personaje desde cualquier navegador — guárdalo en privado):",
     copyLink: "Copiar enlace", linkCopied: "¡Copiado!",
+    identityWarningTitle: "Este navegador no está vinculado a un superviviente",
+    identityWarningBody: "Si ya tienes un personaje en el servidor, no pulses JUGAR aquí. Abre antes tu enlace privado de superviviente en este navegador; si no, cloud creará un personaje nuevo.",
+    identityNewConfirm: "Soy un jugador nuevo: crear un superviviente nuevo.",
+    identityNeeded: "Confirma un superviviente nuevo o abre antes tu enlace privado.",
     starting: "iniciando sesión…",
     retryVideo: "Reconectar vídeo",
     videoUnavailable: "El vídeo no está listo. Pulsa Reconectar vídeo para reintentar en esta misma sesión.",
@@ -138,6 +146,16 @@ const savedProfile = localStorage.getItem(profileKey);
 if ([...profileSelect.options].some(o => o.value === savedProfile)) profileSelect.value = savedProfile;
 profileSelect.onchange = () => localStorage.setItem(profileKey, profileSelect.value);
 
+let identityUnbound = false;
+function updateIdentityWarning() {
+  $("identity-warning").hidden = !identityUnbound;
+  if (!identityUnbound) $("new-survivor").checked = false;
+}
+function markIdentityBound() {
+  identityUnbound = false;
+  updateIdentityWarning();
+}
+
 function requestedProfile() {
   if (profileSelect.value !== "auto") return profileSelect.value;
   const box = $("stream-box").getBoundingClientRect();
@@ -198,6 +216,11 @@ async function refresh() {
     if (s.player_link) {
       playerLink = location.origin + s.player_link;
       $("player-link-wrap").hidden = false;
+    }
+    if (s.identity_bound === true) markIdentityBound();
+    else if (s.identity_bound === false) {
+      identityUnbound = true;
+      updateIdentityWarning();
     }
   } catch (e) {
     $("server-state").textContent = "ERROR";
@@ -381,7 +404,11 @@ function waitForSlot(profile) {
     catch (e) {
       if (modal.open) modal.close();
       $("play").disabled = false;
-      $("message").textContent = e.message;
+      if (e.message === "new_survivor_confirmation_required") {
+        identityUnbound = true;
+        updateIdentityWarning();
+        $("message").textContent = t("identityNeeded");
+      } else $("message").textContent = e.message;
     }
   }, 8000);
 }
@@ -395,7 +422,7 @@ async function createSession(profile) {
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile })
+    body: JSON.stringify({ profile, new_survivor: $("new-survivor").checked })
   });
   if (r.queued) {
     modal.close();
@@ -405,11 +432,17 @@ async function createSession(profile) {
     if (!queueTimer) waitForSlot(profile);
     return;
   }
+  markIdentityBound();
   openPlayer(r.session, r.session.control_url ? null : r.play_url);
 }
 
 $("retry-video").addEventListener("click", () => connectVideo());
 $("play").addEventListener("click", async () => {
+  if (identityUnbound && !$("new-survivor").checked) {
+    updateIdentityWarning();
+    $("message").textContent = t("identityNeeded");
+    return;
+  }
   const btn = $("play");
   btn.disabled = true;
   $("message").textContent = t("creating");
@@ -426,7 +459,11 @@ $("play").addEventListener("click", async () => {
     }
   } catch (e) {
     if (modal.open && !activeSession) modal.close();
-    $("message").textContent = e.message;
+    if (e.message === "new_survivor_confirmation_required") {
+      identityUnbound = true;
+      updateIdentityWarning();
+      $("message").textContent = t("identityNeeded");
+    } else $("message").textContent = e.message;
   }
   finally { btn.disabled = queueTimer !== null; }
 });
@@ -441,6 +478,9 @@ $("resume").addEventListener("click", async () => {
   finally { $("resume").disabled = false; }
 });
 
+$("new-survivor").addEventListener("change", () => {
+  if ($("new-survivor").checked) $("message").textContent = "";
+});
 $("copy-link").addEventListener("click", async () => {
   if (!playerLink) return;
   try { await navigator.clipboard.writeText(playerLink); }

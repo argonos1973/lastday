@@ -8,6 +8,7 @@
 .lang-bar{position:fixed;top:14px;right:16px;z-index:20;display:flex;gap:6px}.lang-btn{background:rgba(8,14,13,.75);color:var(--muted);border:1px solid var(--line);padding:6px 12px;border-radius:4px;cursor:pointer;font-size:13px;letter-spacing:.08em;backdrop-filter:blur(6px)}.lang-btn:hover{color:var(--text);border-color:var(--accent2)}.lang-btn.active{color:var(--accent);border-color:var(--accent);font-weight:700}
 
 .profile-note{margin:-7px 0 19px}
+.identity-warning{border:1px solid rgba(216,166,81,.48);background:rgba(80,48,12,.26);border-radius:5px;margin:0 0 16px;padding:12px 14px}.identity-warning strong{color:var(--accent);display:block;margin-bottom:6px}.identity-warning p{color:#dccfb5;font-size:13px;line-height:1.35;margin:0 0 10px}.identity-warning label{display:flex;align-items:flex-start;gap:8px;color:var(--text);font-size:13px;cursor:pointer}.identity-warning input{margin-top:2px;accent-color:var(--accent)}
 body:has(#player-modal[open]){overflow:hidden}
 #player-modal{width:min(94vw,1500px);max-width:none;max-height:none;margin:auto;padding:0;overflow:hidden;color:var(--text);background:var(--bg);border:1px solid #536449;border-radius:8px;box-shadow:0 24px 90px #000b}
 #player-modal::backdrop{background:rgba(2,7,4,.72)}

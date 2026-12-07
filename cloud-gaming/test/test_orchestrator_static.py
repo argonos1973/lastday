@@ -21,4 +21,8 @@ assert "dev-tls.crt" in (root / "bin" / "ensure_dev_tls.sh").read_text()
 assert 'PLAYER_COOKIE = "ldc_player"' in orch.read_text(), "player identity cookie binds the character across sessions"
 assert "players.json" in orch.read_text() and "client_id.txt" in orch.read_text(), "orchestrator must inject client_id.txt per player"
 assert '"/p/{token}"' in orch.read_text() and "player_link" in orch.read_text(), "signed player link must carry identity across browsers"
+assert '"identity_bound": identity_bound' in orch.read_text(), "status must tell the landing page whether this browser is bound to a survivor"
+app = (root / "web" / "assets" / "app.js").read_text()
+assert "identityWarningTitle" in app and "new-survivor" in app, "unbound browsers must confirm before creating a new survivor"
+assert "new_survivor_confirmation_required" in orch.read_text(), "admission must reject silently minted survivor identities"
 print("orchestrator static checks: ok")

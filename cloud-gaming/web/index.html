@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Last Day Cloud</title>
-<link rel="stylesheet" href="/assets/style.css?v=inventory-touch4">
+<link rel="stylesheet" href="/assets/style.css?v=identity-guard1">
 </head>
 <body>
 <nav class="lang-bar">
@@ -31,6 +31,11 @@
       </select>
     </label>
     <p class="small profile-note" data-i18n="profileNote">Auto starts the game at 720p or 900p to fit the player. Resolution stays fixed for that session.</p>
+    <div id="identity-warning" class="identity-warning" hidden>
+      <strong data-i18n="identityWarningTitle">This browser is not linked to a survivor</strong>
+      <p data-i18n="identityWarningBody">If you already have a server character, do not press PLAY here. Open your private survivor link in this browser first; otherwise the cloud will create a new character.</p>
+      <label><input id="new-survivor" type="checkbox"> <span data-i18n="identityNewConfirm">I am a new player — create a new survivor.</span></label>
+    </div>
     <button id="play" class="primary" data-i18n="play">PLAY NOW</button>
     <button id="resume" class="primary" hidden data-i18n="resume">Resume my game</button>
     <p id="message" class="message" aria-live="polite"></p>
@@ -85,6 +90,6 @@
 </section>
 </dialog>
 <script src="/assets/tablet.js?v=mouse-auto1"></script>
-<script src="/assets/app.js?v=session-end3"></script>
+<script src="/assets/app.js?v=identity-guard1"></script>
 </body>
 </html>

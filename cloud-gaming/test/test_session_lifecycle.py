@@ -27,6 +27,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.patch("STATE", Path(scratch.name))
+        self.patch("PLAYERS_FILE", Path(scratch.name) / "players.json")
         self.patch("SECRET", b"test key")
         self.patch("check_config", lambda: None)
         self.patch("PUBLIC_ACCESS", True)
@@ -50,7 +51,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         return True
 
     async def open(self):
-        r = await self.client.post("/api/session", json={"profile": "alto"})
+        r = await self.client.post("/api/session", json={"profile": "alto", "new_survivor": True})
         return await r.json()
 
     async def test_teardown_archives_game_and_video_before_removing_home(self):
@@ -98,6 +99,17 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
             response = await stranger.get(self.client.make_url(replacement["control_url"]))
             self.assertEqual(response.status, 401)
 
+    async def test_status_reports_unbound_then_bound_survivor_identity(self):
+        r = await self.client.get("/api/status")
+        self.assertFalse((await r.json())["identity_bound"])
+        r = await self.client.post("/api/session", json={"profile": "alto"})
+        self.assertEqual(r.status, 409)
+        self.assertEqual((await r.json())["code"], "new_survivor_confirmation_required")
+        self.assertEqual(len(cloud.SESSIONS), 0)
+        await self.open()
+        r = await self.client.get("/api/status")
+        self.assertTrue((await r.json())["identity_bound"])
+
     async def test_cold_stream_retries_the_same_port_even_if_reported_running(self):
         async def page(_request):
             return web.Response(text="SELKIES", content_type="text/html")
@@ -138,6 +150,10 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         a = (await self.open())["session"]
         cloud.SESSIONS[a["id"]]["port"] = server.port
         ws = await self.client.ws_connect(f"/s/{a['id']}/ws")
+        # The second admission must belong to another player cookie; otherwise
+        # the orchestrator correctly resumes the first player's live session
+        # instead of exercising concurrent container creation.
+        self.client.session.cookie_jar.clear()
         slow = threading.Event()
         release = threading.Event()
 

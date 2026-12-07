@@ -259,10 +259,51 @@ async function exerciseSessionEnd(browser, { scoped = true, status = 200, hidden
   } finally { releaseHeld?.(); await page.close(); }
 }
 
+async function exerciseIdentityGuard(browser) {
+  const page = await browser.newPage({viewport:{width:1160,height:720}, locale:"es-ES"});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const sid = "1d000001", control = `/api/session/${sid}`;
+  let creates = 0, bound = false;
+  await page.route(`${origin}/**`, async route => {
+    const req = route.request(), pathname = new URL(req.url()).pathname;
+    if (pathname === "/api/status") return route.fulfill({json:{
+      scoped_sessions:true, public_access:true, sessions_active:0, sessions_available:2,
+      max_sessions:2, queue:0, identity_bound:bound, player_link:"/p/fixture"
+    }});
+    if (pathname === "/api/session" && req.method() === "POST") {
+      creates++;
+      bound = Boolean(req.postDataJSON().new_survivor);
+      return route.fulfill({json:{session:{id:sid,state:"running",profile:req.postDataJSON().profile,control_url:control}}});
+    }
+    if (pathname === control) return route.fulfill({json:{session:{id:sid,state:"running",control_url:control}}});
+    if (pathname === `/s/${sid}/`) return route.fulfill({contentType:"text/html",body});
+    return route.fulfill({path:path.join(web,pathname === "/" ? "index.html" : pathname)});
+  });
+  try {
+    await page.goto(origin);
+    await page.waitForSelector("#identity-warning:visible");
+    await page.click("#play");
+    await page.waitForTimeout(150);
+    assert.equal(creates,0,"an unbound browser must not allocate a fresh survivor silently");
+    assert.equal(await page.locator("#player-modal").evaluate(el=>el.open),false);
+    assert.match(await page.locator("#message").textContent(),/Confirma un superviviente nuevo/);
+    await page.check("#new-survivor");
+    await page.click("#play");
+    await page.waitForSelector("#player-modal:modal");
+    assert.equal(creates,1,"explicit confirmation still admits a genuinely new player");
+    await page.waitForFunction(() => document.querySelector("#identity-warning").hidden);
+    assert.equal(await page.locator("#identity-warning").isHidden(),true);
+    assert.deepEqual(errors,[]);
+    console.log("PASS identity guard");
+  } finally { await page.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     if (!process.argv.includes("--lifecycle-only")) {
+      await exerciseIdentityGuard(browser);
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
       await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
