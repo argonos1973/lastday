@@ -586,6 +586,7 @@ func run() -> void:
 	var dry_loot:=true
 	var camo_count:=0
 	var beach_items := {}
+	var military_items := {}
 	for id in world.coast_loot:
 		var entry: Dictionary=world.coast_loot[id]
 		if str(id).begins_with("coast_beach_"):
@@ -598,6 +599,7 @@ func run() -> void:
 			tool_count+=1
 		else:
 			military_count+=1
+			military_items[entry.name]=int(military_items.get(entry.name,0))+1
 			if entry.type in ["clothing","backpack"] and entry.get("camo",false) \
 					and world.world_actions_by_id[id].get_meta("item_camo",false):
 				camo_count+=1
@@ -610,8 +612,11 @@ func run() -> void:
 		if floor_y-terrain_y>2.0:
 			floor_y=terrain_y
 		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
-	check(military_count==48 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
+	check(military_count==72 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
 		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
+	check(int(military_items.get("Rifle francotirador",0))==6 and int(military_items.get("Fusil de asalto",0))==6
+		and int(military_items.get("Cargador de fusil",0))==10 and int(military_items.get("Cargador de M4",0))==12,
+		"Las bases insulares guardan rifles y cargadores extra: "+str(military_items))
 	var bottles := int(beach_items.get("Botella de plastico",0))+int(beach_items.get("Botella de agua llena",0))
 	var food := int(beach_items.get("Lata de guiso",0))+int(beach_items.get("Lata de atun",0))
 	check(bottles < beach_count*.16 and food > beach_count*.40 and beach_items.get("Semillas",0)>=8

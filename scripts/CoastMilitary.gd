@@ -189,6 +189,13 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 				template.merge({"tint":Color(.18,.22,.13),"color":Color(.18,.22,.13),"camo":true},true)
 			_put(world,"coast_"+str(tent.id)+"_loot_%d"%i,template,
 				tent.pos+local.rotated(Vector3.UP,deg_to_rad(tent.yaw)))
+		# Cada tienda guarda además el otro sistema de fusil y dos cargadores.
+		# Los ids se añaden al final para no renumerar el botín existente.
+		var extra_keys: Array=["rifle","mag","mag"] if int(tent.index)%2==0 else ["m4","m4_mag","m4_mag"]
+		var extra_locals: Array=[Vector3(3.15,0,-1.7),Vector3(2.75,0,-.25),Vector3(2.75,0,.55)]
+		for extra_i in extra_keys.size():
+			_put(world,"coast_"+str(tent.id)+"_loot_%d"%(weapons.size()+extra_i),templates[extra_keys[extra_i]],
+				tent.pos+extra_locals[extra_i].rotated(Vector3.UP,deg_to_rad(tent.yaw)))
 	# Depot shelves: alternating canned food and full water bottles.
 	for i in depot_pool.size():
 		var rack:=floori(float(i%8)/2.0)

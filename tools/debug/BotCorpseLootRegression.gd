@@ -101,6 +101,15 @@ func run() -> void:
 	check(drops.size() >= 7, "corpse gear drops on the ground (%d pickups)" % drops.size())
 	check(proxy.get_meta("loot_dropped", false), "inventory cleared by the drop, snapshot was taken before")
 
+	# El botin de una muerte no tiene temporizador de limpieza: incluso con el
+	# desgaste heredado al borde del antiguo limite, el tick conserva el drop.
+	for corpse_entry in drops:
+		corpse_entry["wear"] = 99.9
+	var persistent_count := corpse_drops(world, 901).size()
+	world._update_loot_wear()
+	check(corpse_drops(world, 901).size() == persistent_count,
+		"death loot persists instead of expiring on the cleanup timer")
+
 	# --- 2) Tras el respawn (>=220 m), el escaneo elige el botin del cadaver
 	# mucho mas alla del radio oportunista, y la mochila va primero ---
 	mgr._respawn_bot(b)
@@ -288,7 +297,7 @@ func run() -> void:
 	dc.time_of_day = 12.0
 
 	# --- 8) Persistencia: la mision de recuperacion sobrevive a un reinicio
-	# del servidor (el botin de cadaver dura 8 h reales en el mundo).
+	# del servidor (el botin de cadaver persiste en el mundo).
 	var tmp_mem := "user://botcorpse_test_mem.json"
 	mgr.memory_path = tmp_mem
 	mgr.force_memory_io = true

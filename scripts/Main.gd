@@ -16489,8 +16489,9 @@ func _attach_flies_to_drop(drop_id: String) -> void:
 	target.add_child(swarm)
 
 func _update_loot_wear() -> void:
-	# Wear rate: 0.33 per tick (every 5s) when exposed (~25min),
-	# 8 hours (28800s) for dead player loot (death_loot_*).
+	# Wear rate: 0.33 per tick (every 5s) when exposed (~25min).
+	# Death loot has no cleanup timer: a dead survivor's equipment remains
+	# in the persistent world until someone picks it up.
 	var removed_ids: Array = []
 	for i in range(_dropped_items.size() - 1, -1, -1):
 		var entry: Dictionary = _dropped_items[i]
@@ -16566,10 +16567,10 @@ func _update_loot_wear() -> void:
 				var wa_wet = world_actions_by_id[entry_id_str]
 				if wa_wet != null and is_instance_valid(wa_wet):
 					wa_wet.set_meta("item_wetness", wet_new)
-		if bool(entry.get("static_loot", false)) or (not is_death_loot and _is_loot_sheltered(pos)):
+		if bool(entry.get("static_loot", false)) or is_death_loot or _is_loot_sheltered(pos):
 			continue
 		var wear: float = float(entry.get("wear", 0.0))
-		var rate := (500.0 / DEATH_LOOT_LIFETIME_SECONDS) if is_death_loot else 0.33
+		var rate := 0.33
 		wear += rate
 		entry["wear"] = wear
 		if wear >= 100.0:
