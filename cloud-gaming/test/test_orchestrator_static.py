@@ -23,6 +23,11 @@ assert "players.json" in orch.read_text() and "client_id.txt" in orch.read_text(
 assert '"/p/{token}"' in orch.read_text() and "player_link" in orch.read_text(), "signed player link must carry identity across browsers"
 assert '"identity_bound": identity_bound' in orch.read_text(), "status must tell the landing page whether this browser is bound to a survivor"
 app = (root / "web" / "assets" / "app.js").read_text()
-assert "identityWarningTitle" in app and "new-survivor" in app, "unbound browsers must confirm before creating a new survivor"
-assert "new_survivor_confirmation_required" in orch.read_text(), "admission must reject silently minted survivor identities"
+assert "account-form" in (root / "web" / "index.html").read_text(), "account login is required"
+assert "accountRequired" in app and "account-register" not in app, "the browser uses one account per player"
+assert 'ACCOUNT_COOKIE = "ldc_account"' in orch.read_text(), "durable account authentication"
+assert 'CONTROL_COOKIE = "ldc_control"' in orch.read_text(), "exclusive session controller"
+assert "SELKIES_ENABLE_SHARING=false" in orch.read_text(), "only one browser can control one game"
+assert '"/api/account/login"' in orch.read_text() and '"/api/account/register"' in orch.read_text()
+assert "new_survivor_confirmation_required" not in orch.read_text(), "old guest admission was removed"
 print("orchestrator static checks: ok")
