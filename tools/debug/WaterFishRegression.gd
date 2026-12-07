@@ -93,13 +93,19 @@ func run() -> void:
         for spec in specs:
             var fish := Fish.new()
             fish.setup(spec.center,spec.along,spec.across,spec.length,spec.width,spec.seed,spec.species)
-            species[fish.species] = true
             small = small and fish.body_length >= .17 and fish.body_length < .48
             var visual := fish.get_child(0) as Node3D
             if visual is MeshInstance3D:
                 actual_scale = actual_scale and is_equal_approx(visual.get_aabb().size.z*visual.scale.z,fish.body_length)
+                if not species.has(fish.species):
+                    var original := Fish.Loader.new().load_node3d(Fish.MODEL_PATHS[fish.species],Fish.COLORS[fish.species]) as MeshInstance3D
+                    check(visual.mesh.get_faces().size() == original.mesh.get_faces().size(), "fish batching preserves body and fins")
+                    check(visual.mesh.get_surface_count() == 1 and visual.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+                            "each fish draws once without submerged shadow passes")
+                    original.free()
             else:
                 actual_scale = false
+            species[fish.species] = true
             for t in range(0,600,3):
                 var p := fish.pose_at(float(t))
                 contained = contained and world.get_river_depth_at(p)>.05
@@ -150,6 +156,29 @@ func run() -> void:
     check(reach.material_override == bend.material_override, "Hull masks are shared through a river bend")
     check(reach.is_processing() and not bend.is_processing(), "Only one segment updates the shared hulls")
     check(reach.material_override.get_shader_parameter("flow_direction_multiplier") > 0, "Ripples follow the downstream segment axis")
+    var sea := RiverWater.new()
+    sea.mesh = PlaneMesh.new()
+    sea.material_override = world._water_surface_material()
+    sea.shared_channel_material = true
+    sea.scene_reflections_enabled = false
+    sea.open_sea = true
+    sea.set_is_lake(true)
+    root.add_child(sea)
+    var sea_material := sea.material_override as ShaderMaterial
+    check(sea_material == reach.material_override, "Sea and river retain the same material after ready")
+    var sea_color: Color = sea_material.get_shader_parameter("water_color")
+    var late_reach := RiverWater.new()
+    late_reach.mesh = PlaneMesh.new()
+    late_reach.material_override = MaterialFactory.make_river_water_material()
+    world._share_river_surface(late_reach)
+    root.add_child(late_reach)
+    check(sea_material.get_shader_parameter("water_color") == sea_color and not sea_material.get_shader_parameter("use_river_flow"),
+            "Late river generation cannot overwrite the sea's material settings")
+    check(is_equal_approx(sea_material.get_shader_parameter("shallow_strength"),1.0)
+            and is_equal_approx(sea_material.get_shader_parameter("river_normal_scale"),.48),
+            "Shared material retains both sea shallows and running-water normals")
+    late_reach.free()
+    sea.free()
     reach.free()
     bend.free()
     _check_fish_distance()

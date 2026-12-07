@@ -1,5 +1,6 @@
 extends RefCounted
 ## Blender-authored gravel/grass modules. Local +Z points away from water.
+const Mouth = preload("res://scripts/RiverMouth.gd")
 static var _meshes: Array = []
 static var _meshes_loaded := false
 
@@ -42,6 +43,9 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 				pos = center + along * (float(i + .5) * size.x / count - size.x * .5) + outward * (size.y * .5 + .12)
 			# Real banks alternate cobble bars with open grass/mud reaches.
 			if rng.randf() < .28:
+				continue
+			# Approaching the sea the banks are sand, not cobble and turf.
+			if Mouth.sand_weight(pos.x, pos.z) > .35:
 				continue
 			# At river joints the neighbouring channel may cover this bank.
 			# Leave that part open rather than putting grass and rocks in midwater.

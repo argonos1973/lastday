@@ -317,7 +317,7 @@ func _inside_boating_bounds(pos: Vector3) -> bool:
 		return true
 	# The playable sea is inset 3 m to clear its perimeter walls. Only its
 	# western mouth has no wall; its full width joins the freshwater bed.
-	if Coast.BOUNDS.has_point(point) and absf(pos.z - Coast.Mouth.Z) < Coast.Mouth.HALF_WIDTH:
+	if Coast.BOUNDS.has_point(point) and absf(pos.z - Coast.Mouth.Z) < Coast.Mouth.half_width_at(pos.x):
 		return pos.x < Coast.Mouth.COAST_ORIGIN_X + 3.0
 	return world.get_river_depth_at(pos) > 0.0
 

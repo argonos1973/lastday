@@ -63,7 +63,10 @@ static func _add_reach(result: Array, controls: Array, reach: String, width: flo
 		elif reach == "inlet": t = minf(1.0, distance[i]/(distance[-1]-36.0))
 		elif spring: t = .76*minf(1.0, distance[i]/120.0)+.24*t
 		heights.append(lerpf(start_y, end_y, t))
-		widths.append(width * (lerpf(.55,1.0,smoothstep(0,65,distance[i])) if spring else 1.0))
+		if reach == "outlet":
+			widths.append(2.0*Mouth.half_width_at(points[i].x))
+		else:
+			widths.append(width * (lerpf(.55,1.0,smoothstep(0,65,distance[i])) if spring else 1.0))
 	for i in range(points.size()-1):
 		var p := points[i]
 		var q := points[i+1]
@@ -91,9 +94,121 @@ static func sample(s: Dictionary, p: Vector2) -> Vector3:
 	var delta := p-Vector2(s.center.x,s.center.z)+.5*axis
 	var t := clampf(delta.dot(axis)*float(s.inv_len2), 0.0, 1.0)
 	var width := lerpf(s.wa,s.wb,t)
+	# The mouth's bell is curved; the beach cut uses the same exact width.
+	if s.reach == "outlet" and p.x > Mouth.FLARE_START_X:
+		width = Mouth.half_width_at(p.x)
 	var lateral := (delta - t*axis).length()
 	var depth := lerpf(s.depth_a,s.depth_b,t)*(1.0-smoothstep(.5,1.0,lateral/width))
 	return Vector3(s.center.y+(t-.5)*(s.b.y-s.a.y),depth,lateral-width)
+
+## Consecutive sections of a reach merged into one mesh per ~chunk_length m:
+## one draw call instead of one per chord. Rows at the joints are shared, so
+## UV.x (metres along the reach), UV2.x (metres across) and the per-vertex
+## downstream direction (COLOR.rg, alpha 0 marks running water) stay
+## continuous through bends. Sections past `seam_x` belong to the sea mesh.
+static func water_chunks(segments: Array, chunk_length := 110.0, seam_x := Mouth.SURFACE_SEAM_X) -> Array:
+	var chunks := []
+	var reach := ""
+	var along := 0.0
+	var current: Dictionary = {}
+	for s: Dictionary in segments:
+		if not s.has("axis"):
+			continue
+		if s.reach != reach:
+			reach = s.reach
+			along = 0.0
+			current = {}
+		var length := Vector2(s.axis).length()
+		if s.reach == "outlet" and s.a.x >= seam_x - .01:
+			along += length
+			continue
+		if current.is_empty() or float(current.length) >= chunk_length:
+			current = {"reach": reach, "length": 0.0, "parts": []}
+			chunks.append(current)
+		current.parts.append({"s": s, "along": along})
+		current.length = float(current.length) + length
+		along += length
+	var result := []
+	for chunk: Dictionary in chunks:
+		result.append(_chunk_mesh(chunk.parts))
+	return result
+
+static func _chunk_mesh(parts: Array) -> Dictionary:
+	const COLUMNS := 6
+	var origin := Vector3.ZERO
+	for part: Dictionary in parts:
+		origin += Vector3(part.s.a) + Vector3(part.s.b)
+	origin /= 2.0 * parts.size()
+	origin.y = 0.0
+	var verts := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var add_row := func(endpoint: Vector3, normal: Vector2, radius: float, along_m: float) -> void:
+		var flow := Color(normal.y*.5+.5, -normal.x*.5+.5, 0.0, 0.0)
+		for j in range(COLUMNS+1):
+			var side := 2.0*float(j)/COLUMNS-1.0
+			verts.append(endpoint+Vector3(normal.x,0,normal.y)*side*radius-origin)
+			uv.append(Vector2(along_m, float(j)/COLUMNS))
+			uv2.append(Vector2(side*radius, 0.0))
+			colors.append(flow)
+			normals.append(Vector3.UP)
+	for k in range(parts.size()):
+		var s: Dictionary = parts[k].s
+		var start_along: float = parts[k].along
+		var length := Vector2(s.axis).length()
+		if k == 0:
+			add_row.call(Vector3(s.a), Vector2(s.normal_a), float(s.wa), start_along)
+		# Straight estuary sections get extra rows so the water edge follows
+		# the mouth's curved bell instead of chords between sections.
+		var steps := 1
+		if s.reach == "outlet" and maxf(s.a.x, s.b.x) > Mouth.FLARE_START_X:
+			steps = maxi(1, ceili(length/1.5))
+		for step in range(1, steps+1):
+			var f := float(step)/steps
+			var row := verts.size() / (COLUMNS+1) - 1
+			var at := Vector3(s.a).lerp(Vector3(s.b), f)
+			var radius := float(s.wb) if step == steps else Mouth.half_width_at(at.x)
+			add_row.call(at, Vector2(s.normal_a).lerp(Vector2(s.normal_b), f).normalized(), radius, start_along+length*f)
+			for j in range(COLUMNS):
+				var a := row*(COLUMNS+1)+j
+				var b := a+COLUMNS+1
+				idx.append_array([a,b,a+1,a+1,b,b+1])
+	# Append the spring cap after all channel rows: inserting it between rows
+	# would make the next section connect to the cap instead of its shared bank.
+	var first: Dictionary = parts[0].s
+	if first.spring:
+		var forward := Vector3(first.axis.x,0,first.axis.y).normalized()
+		var lateral := Vector3(first.normal_a.x,0,first.normal_a.y)
+		var head := Vector3(first.a)
+		var flow := colors[0]
+		var centre := verts.size()
+		verts.append(head-origin)
+		uv.append(Vector2(parts[0].along,.5))
+		uv2.append(Vector2.ZERO)
+		colors.append(flow)
+		normals.append(Vector3.UP)
+		for j in range(13):
+			var phi := PI * j / 12.0
+			verts.append(head+(-forward*sin(phi)+lateral*cos(phi))*float(first.wa)-origin)
+			uv.append(Vector2(parts[0].along-sin(phi)*float(first.wa),.5+.5*cos(phi)))
+			uv2.append(Vector2(cos(phi)*float(first.wa),0.0))
+			colors.append(flow)
+			normals.append(Vector3.UP)
+			if j > 0: idx.append_array([centre,centre+j,centre+j+1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return {"origin": origin, "mesh": mesh, "reach": parts[0].s.reach}
 
 ## Rotate the shared end rows back into each segment's local frame. Bent
 ## sections meet edge-to-edge instead of drawing overlapping rounded planes.

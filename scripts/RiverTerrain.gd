@@ -26,12 +26,15 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 	body.name = "GroundCollision"
 	body.collision_mask = 3
 	world.add_child(body)
-	var mat: StandardMaterial3D
+	var mat: ShaderMaterial
 	if render:
-		mat = StandardMaterial3D.new()
-		mat.albedo_texture = load("res://assets/external/polyhaven/ganges_river_pebbles/textures/ganges_river_pebbles_diff_4k.jpg")
-		mat.vertex_color_use_as_albedo = true
-		mat.roughness = 1.0
+		mat = ShaderMaterial.new()
+		mat.shader = preload("res://shaders/river_bed.gdshader")
+		mat.set_shader_parameter("pebble_texture", load("res://assets/external/polyhaven/ganges_river_pebbles/textures/ganges_river_pebbles_diff_4k.jpg"))
+		# The estuary bed borrows the beach's own sand so both surfaces meet unseen.
+		var beach: ShaderMaterial = preload("res://scripts/CoastLandscape.gd").ground_material()
+		for key in ["sand_texture", "sand_normal", "sand_gain"]:
+			mat.set_shader_parameter(key, beach.get_shader_parameter(key))
 	var nx := ceili(2.0*extent/TILE)
 	for iz in range(ceili(float(south+extent)/TILE)):
 		var dry_start := -1
@@ -79,6 +82,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
+	var wetness := PackedVector2Array()
 	var drawn := PackedByteArray()
 	var indices := PackedInt32Array()
 	for iz in range(GRID):
@@ -87,11 +91,28 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			var p := corner + Vector2(ix,iz)
 			var section := bed(world,p,candidates)
 			heights[i] = lerpf(.1,section.x,section.y)
+			# The imported beach (and its own collision) covers the mouth. Keep
+			# this bed just beneath it so the visible sand is what you stand on.
+			var beach := p.x >= Course.Mouth.BEACH_COVER_X
+			if beach:
+				heights[i] = section.x - .01 if section.y > 0.0 and section.x < Course.Mouth.WATER_Y else -1.0
 			if material == null: continue
-			verts.append(Vector3(ix,lerpf(-.05,section.x,section.y)-.012,iz))
+			var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
+			verts.append(Vector3(ix,lerpf(-.05,section.x,section.y)-.012-under_beach,iz))
 			uvs.append(p/3.0)
-			colors.append(Color(.58,.56,.44).lerp(Color(.13,.15,.13),smoothstep(-.05,2.4,-section.x)))
-			drawn.append(1 if section.y > 0.0 else 0)
+			var tint := Color(.58,.56,.44).lerp(Color(.13,.15,.13),smoothstep(-.05,2.4,-section.x))
+			tint.a = Course.Mouth.sand_weight(p.x, p.y)
+			colors.append(tint)
+			# Estuary sand darkens under water and just above the water's edge.
+			var wet := 0.0
+			if tint.a > 0.0:
+				var edge := INF
+				for s: Dictionary in candidates:
+					if s.has("reach"):
+						edge = minf(edge, Course.sample(s, p).z)
+				wet = Course.Mouth.bank_wetness(edge)
+			wetness.append(Vector2(wet, section.y))
+			drawn.append(1 if section.y > 0.0 and not beach else 0)
 	var cs := CollisionShape3D.new()
 	var shape := HeightMapShape3D.new()
 	shape.map_width = GRID
@@ -114,6 +135,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	for i in range(verts.size()):
 		surface.set_color(colors[i])
 		surface.set_uv(uvs[i])
+		surface.set_uv2(wetness[i])
 		surface.add_vertex(verts[i])
 	for i in indices: surface.add_index(i)
 	surface.generate_normals()
@@ -123,4 +145,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	visible_bed.mesh = surface.commit()
 	visible_bed.material_override = material
 	visible_bed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Far beyond this the surface above is a grazing mirror that hides the bed.
+	visible_bed.visibility_range_end = 320.0
+	visible_bed.visibility_range_end_margin = 30.0
 	body.add_child(visible_bed)

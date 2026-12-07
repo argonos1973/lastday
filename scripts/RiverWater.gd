@@ -26,6 +26,21 @@ static var _next_capture_msec := 0
 func set_is_lake(value: bool) -> void:
 	_is_lake = value
 
+## Running-water look for channel meshes; legacy river materials also keep it
+## in the still-water uniforms.
+static func configure_running_water(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("river_water_color", Color(0.042, 0.088, 0.078))
+	material.set_shader_parameter("river_normal_scale", 0.48)
+	material.set_shader_parameter("river_roughness_scale", 0.14)
+	material.set_shader_parameter("river_wave_height", .045)
+	material.set_shader_parameter("river_flow_speed", .48)
+	material.set_shader_parameter("river_mirror_strength", 0.35)
+
+# Generated reaches only draw with the shared surface material; the sea (or a
+# legacy standalone segment) owns its uniforms.
+func _owns_material_settings() -> bool:
+	return open_sea or not shared_channel_material
+
 func _ready() -> void:
 	# Hull presentation runs at 100. Mask the same transform that is drawn.
 	process_priority = 110
@@ -56,6 +71,10 @@ func _ready() -> void:
 		_reflection.global_transform = capture_transform
 		_captured_night_amount = _night_amount
 		_captured_cloud_darkness = _cloud_darkness
+	if _material is ShaderMaterial and not _owns_material_settings():
+		_update_mirror()
+		set_process(updates_channel_hulls)
+		return
 	if _is_lake and _material is ShaderMaterial:
 		_material.set_shader_parameter("use_foam", false)
 		_material.set_shader_parameter("normal_scale", 0.24)
@@ -76,6 +95,7 @@ func _ready() -> void:
 			_material.set_shader_parameter("roughness_scale", 0.14)
 			_material.set_shader_parameter("water_color", Color(0.042, 0.088, 0.078))
 			_material.set_shader_parameter("use_foam", true)
+			configure_running_water(_material)
 		_material.set_shader_parameter("night_amount", _night_amount)
 	_update_mirror()
 	# Shader TIME already animates river flow. Only legacy UV animation and
@@ -85,7 +105,11 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	if (updates_channel_hulls or open_sea or _is_lake) and _material is ShaderMaterial:
-		BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
+		# The sea and the reaches can share one material: upload once per frame.
+		var frame := Engine.get_process_frames()
+		if int(_material.get_meta("boat_mask_frame", -1)) != frame:
+			_material.set_meta("boat_mask_frame", frame)
+			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
 		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 	if _reflection != null:
@@ -135,4 +159,5 @@ func _update_mirror() -> void:
 	var mirror_col: Color = Color(0.02, 0.03, 0.05).lerp(Color(0.62, 0.78, 0.97), day_amount)
 	mirror_col = mirror_col.lerp(Color(.29,.32,.34) * day_amount + Color(.009,.012,.016) * (1.0-day_amount), _cloud_darkness)
 	mat.set_shader_parameter("mirror_color", mirror_col)
-	mat.set_shader_parameter("mirror_strength", 0.38 if _is_lake else 0.35)
+	if _owns_material_settings():
+		mat.set_shader_parameter("mirror_strength", 0.38 if _is_lake else 0.35)

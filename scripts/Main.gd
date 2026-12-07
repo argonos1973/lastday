@@ -2018,20 +2018,30 @@ var _cached_river_water: Array = []
 var _river_water_cache_dirty := true
 var _channel_material: ShaderMaterial
 
+# One surface material for every generated reach and, when the coast exists,
+# the sea itself: the estuary blend is then the same shader evaluation on both
+# sides of the seam instead of two materials meeting at a line.
+func _water_surface_material() -> ShaderMaterial:
+	if _channel_material == null:
+		const Course = preload("res://scripts/RiverCourse.gd")
+		_channel_material = (MaterialFactory.make_river_water_material() as ShaderMaterial).duplicate()
+		var radii: Vector2 = Course.LAKE_SIZE * .425
+		_channel_material.set_shader_parameter("lake_cutout", Vector4(Course.LAKE.x, Course.LAKE.z, radii.x, radii.y))
+		_channel_material.set_shader_parameter("use_river_flow", false)
+		_channel_material.set_shader_parameter("flow_direction_multiplier", 1.0)
+		_channel_material.set_shader_parameter("river_mouth_seam", Course.Mouth.WAVE_SEAM)
+		_channel_material.set_shader_parameter("estuary", Course.Mouth.estuary_uniform())
+		RiverWater.configure_running_water(_channel_material)
+	return _channel_material
+
 func _share_river_surface(water: RiverWater) -> void:
 	if not water.material_override is ShaderMaterial:
 		return
-	if _channel_material == null:
-		const Course = preload("res://scripts/RiverCourse.gd")
-		_channel_material = water.material_override.duplicate()
-		var radii: Vector2 = Course.LAKE_SIZE * .425
-		_channel_material.set_shader_parameter("lake_cutout", Vector4(Course.LAKE.x, Course.LAKE.z, radii.x, radii.y))
-		_channel_material.set_shader_parameter("flow_direction_multiplier", 1.0)
-		_channel_material.set_shader_parameter("river_mouth_seam", Course.Mouth.WAVE_SEAM)
-		# One hull-mask upload serves every chord, including overlaps at bends.
-		water.updates_channel_hulls = true
+	var first := _channel_material == null
 	water.shared_channel_material = true
-	water.material_override = _channel_material
+	water.material_override = _water_surface_material()
+	# One hull-mask upload serves every chord, including overlaps at bends.
+	water.updates_channel_hulls = first
 
 func _update_water_night_amount() -> void:
 	if day_cycle == null:
@@ -16003,6 +16013,15 @@ func _create_polyhaven_boulder(pos: Vector3, scale_value: Vector3) -> void:
 		_create_invisible_collision_box("PolyhavenBoulderCollision", pos, Vector3(scale_value.x * 0.92, scale_value.y, scale_value.z * 0.92))
 
 func _create_mountain_river() -> void:
+	for chunk: Dictionary in RiverCourse.water_chunks(river_segments_data):
+		var reach := RiverWaterScript.new()
+		reach.name = "MountainRiverWater"
+		reach.position = chunk.origin
+		reach.mesh = chunk.mesh
+		reach.material_override = MaterialFactory.make_river_water_material()
+		_share_river_surface(reach)
+		reach.add_to_group("river_water")
+		add_child(reach)
 	for i in range(river_segments_data.size()):
 		var segment: Dictionary = river_segments_data[i]
 		var center: Vector3 = segment.center
@@ -16011,17 +16030,16 @@ func _create_mountain_river() -> void:
 		var lake: bool = segment.reach == "lake"
 		if not lake and segment.reach == "outlet" and segment.a.x >= RiverCourse.Mouth.SURFACE_SEAM_X-.01:
 			continue # The coastal water mesh starts at this same cross section.
-		var surface := RiverWaterScript.new()
-		surface.name = "MountainRiverWater"
-		surface.position = center
-		surface.rotation_degrees.y = yaw
-		surface.mesh = _make_lake_mesh(size) if lake else RiverCourse.water_mesh(segment)
-		surface.material_override = MaterialFactory.make_river_water_material()
-		surface.set_is_lake(lake)
-		if not lake:
-			_share_river_surface(surface)
-		surface.add_to_group("river_water")
-		add_child(surface)
+		if lake:
+			var surface := RiverWaterScript.new()
+			surface.name = "MountainRiverWater"
+			surface.position = center
+			surface.rotation_degrees.y = yaw
+			surface.mesh = _make_lake_mesh(size)
+			surface.material_override = MaterialFactory.make_river_water_material()
+			surface.set_is_lake(true)
+			surface.add_to_group("river_water")
+			add_child(surface)
 		preload("res://scripts/RiverbankDetails.gd").create(self,center,size,yaw)
 		_scatter_shore_props(center,size,yaw)
 		_create_fish_school(center,size,yaw)

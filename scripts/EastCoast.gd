@@ -132,7 +132,12 @@ static func create(world, server: bool) -> void:
 		water.name="CoastalWater"
 		water.mesh=(art.find_child("MarCostero",true,false) as MeshInstance3D).mesh
 		water.position=Vector3(500,WATER_Y,0)
-		water.material_override=MaterialFactory.make_river_water_material()
+		# Reaches and sea share one material so the estuary has no seam.
+		if world.has_method("_water_surface_material"):
+			water.material_override=world._water_surface_material()
+			water.shared_channel_material=true
+		else:
+			water.material_override=MaterialFactory.make_river_water_material()
 		water.scene_reflections_enabled=false
 		water.open_sea=true
 		water.river_mouth_seam = Mouth.WAVE_SEAM
@@ -229,7 +234,7 @@ class EastCoastDepth:
 		elif u<526:
 			floor_y=maxf(floor_y,lerpf(-.35,-2,(u-504)/8) if u<512 else lerpf(-2,-6,(u-512)/14))
 		if u >= 465.0 and u <= 526.0:
-			return Mouth.cut_height(pos.z, floor_y)
+			return Mouth.cut_height(pos.x, pos.z, floor_y)
 		return floor_y
 
 static func append_forest(world, batches: Array, positions: Array) -> void:
@@ -286,7 +291,7 @@ static func append_ground_cover(world) -> void:
 				if mainland:
 					var inland:=p.x
 					p.x+=500+shore_shift(p.z)
-					if absf(p.z - Mouth.Z) < Mouth.BANK_WIDTH or station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
+					if absf(p.z - Mouth.Z) < Mouth.cut_extent(p.x) or station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
 						continue
 					shore_cover=1.0-smoothstep(-13.0,-2.0,inland)
 					p.y=world._get_exact_ground_y(p.x,p.z)

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Run on the actual imported coastal art and collider, independently of world generation.
 const Mouth := preload("res://scripts/RiverMouth.gd")
+const Swell := preload("res://scripts/SeaSwell.gd")
 const DIR := "res://assets/models/environment/east_coast/"
 var errors := 0
 
@@ -34,17 +35,34 @@ func _run() -> void:
 	var dry_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(dry_berm+Vector3.UP*6, dry_berm+Vector3.DOWN*10))
 	check(not dry_hit.is_empty() and dry_hit.position.y > Mouth.WATER_Y, "Beach berm beyond the cut must remain dry")
 	var art: Node3D = load(DIR+"estuary_mainland.glb").instantiate()
-	var mesh: Mesh = art.find_child("PlayaTramo_02", true, false).mesh
+	var beach: MeshInstance3D = art.find_child("PlayaTramo_02", true, false)
+	var mesh: Mesh = beach.mesh
 	var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var compared := 0
 	for v in vertices:
-		if absf(v.z-Mouth.Z) > 8 or v.x < -8 or v.x > 8:
+		var p := beach.transform * v + Vector3.RIGHT * Mouth.COAST_ORIGIN_X
+		if absf(p.z-Mouth.Z) > Mouth.BANK_WIDTH or p.x < 488 or p.x > 526:
 			continue
-		var p := v + Vector3.RIGHT * Mouth.COAST_ORIGIN_X
+		# The uncut deep shelf ends on the separate seabed collider; compare
+		# the channel and banks carved into this imported beach instead.
+		if p.y < Mouth.WATER_Y-Mouth.DEPTH-.1:
+			continue
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*6, p+Vector3.DOWN*10))
-		check(not hit.is_empty() and absf(hit.position.y-p.y) < 0.03, "Beach art and collision differ at %s" % p)
+		check(not hit.is_empty() and absf(hit.position.y-p.y) < 0.03, "Beach art and collision differ at %s (hit %s)" % [p, hit.get("position", "none")])
 		compared += 1
 	check(compared > 30, "No visible beach vertices tested")
+	# The navigable opening widens through the beach; its exposed banks must
+	# still have real collision at the same height as the visible sand.
+	check(Mouth.half_width_at(500.0) > Mouth.half_width_at(475.0) + 3.0, "Mouth did not open towards the sea")
+	var bank_checks := 0
+	for x in [494.0, 496.5, 499.0]:
+		for direction in [-1.0, 1.0]:
+			var edge := Mouth.half_width_at(x)
+			for offset in [1.5, 3.0, 5.0]:
+				var p := Vector3(x, 0, Mouth.Z+direction*(edge+offset))
+				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*6, p+Vector3.DOWN*10))
+				check(not hit.is_empty() and hit.position.y >= Mouth.WATER_Y-.12, "Missing dry bank at %s" % p)
+				bank_checks += 1
 	art.free()
 	var water: Node3D = load(DIR+"estuary_sea.glb").instantiate()
 	var surface: Mesh = water.find_child("MarCostero", true, false).mesh
@@ -58,7 +76,14 @@ func _run() -> void:
 			seam_uv = arrays[Mesh.ARRAY_TEX_UV][i]
 	check(absf(first_column + Mouth.COAST_ORIGIN_X - Mouth.SURFACE_SEAM_X) < 0.05 and seam_uv.x < 0.6,
 			"First visible seawater row must match the river endpoint at full channel depth")
+	var sampler := Swell.SurfaceSampler.new(surface, Transform3D(Basis.IDENTITY, Vector3(Mouth.COAST_ORIGIN_X,Mouth.WATER_Y,0)))
+	for time in [0.0, 1.7, 13.0, 41.0]:
+		for side in [-8.0, 0.0, 8.0]:
+			var at := Vector3(Mouth.SURFACE_SEAM_X, Mouth.WATER_Y, Mouth.Z+side)
+			check(absf(sampler.height_at(at, time)-Mouth.WATER_Y) < .001, "Swell opens a gap at the river seam")
+	var offshore := Vector3(540, Mouth.WATER_Y, Mouth.Z)
+	check(absf(sampler.height_at(offshore, 1.7)-sampler.height_at(offshore,13.0)) > .01, "Seam pin suppressed open-sea swell")
 	water.free()
 	world.free()
-	print("RiverMouthRegression: ", compared, " mesh/collision samples; minimum navigable depth ", shallowest, " m; errors=", errors)
+	print("RiverMouthRegression: ", compared, " mesh/collision samples, ", bank_checks, " bank checks; minimum navigable depth ", shallowest, " m; errors=", errors)
 	quit(1 if errors else 0)

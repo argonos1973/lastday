@@ -46,5 +46,68 @@ func _initialize() -> void:
 		for name_ in ["headwater","south_fork"]:
 			for s: Dictionary in reaches[name_]:
 				check(Course.sample(s,prop).z > 2.0, "Container in the stream at %s" % prop)
-	print("RiverCourseRegression: %d springs, %d reaches, %.0f m of channels, %d failures" % [springs,reaches.size(),length,failures])
+	var chunks := _check_water_chunks(reaches)
+	print("RiverCourseRegression: %d springs, %d reaches, %.0f m of channels, %d surface chunks, %d failures" % [springs,reaches.size(),length,chunks,failures])
 	quit(1 if failures else 0)
+
+func _area(mesh: Mesh) -> float:
+	var arrays := mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var area := 0.0
+	for i in range(0, indices.size(), 3):
+		var a := vertices[indices[i]]
+		var b := vertices[indices[i+1]]
+		var c := vertices[indices[i+2]]
+		area += absf((b-a).cross(c-a).y) * .5
+	return area
+
+func _check_water_chunks(reaches: Dictionary) -> int:
+	var chunks := Course.water_chunks(Course.segments())
+	check(chunks.size() <= 20, "River surfaces must remain spatially batched")
+	var areas := {}
+	var endpoints := {}
+	for chunk: Dictionary in chunks:
+		var mesh: Mesh = chunk.mesh
+		check(mesh.get_surface_count() == 1, "Each water chunk should use one draw")
+		check(mesh.get_aabb().size.length() < 150.0, "Water chunks must remain small enough to cull")
+		areas[chunk.reach] = float(areas.get(chunk.reach, 0.0)) + _area(mesh)
+		var arrays := mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var across: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		var flow: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var start := INF
+		var end := -INF
+		for u in uv:
+			start = minf(start, u.x)
+			end = maxf(end, u.x)
+		var by_reach: Dictionary = endpoints.get(chunk.reach, {})
+		for i in vertices.size():
+			check(is_zero_approx(flow[i].a), "Running water must carry its mesh flag")
+			if chunk.reach == "outlet":
+				var p: Vector3 = vertices[i] + chunk.origin
+				check(p.x <= Course.Mouth.SURFACE_SEAM_X + .001, "River surface overlaps the sea")
+				if p.x > Course.Mouth.FLARE_START_X and (uv[i].y < .001 or uv[i].y > .999):
+					check(absf(absf(p.z-Course.Mouth.Z)-Course.Mouth.half_width_at(p.x)) < .002,
+							"Water edge leaves the carved estuary bank")
+			if not (is_equal_approx(uv[i].x, start) or is_equal_approx(uv[i].x, end)):
+				continue
+			var key := Vector2(snappedf(uv[i].x,.001), uv[i].y)
+			var position: Vector3 = vertices[i] + chunk.origin
+			if by_reach.has(key):
+				var previous: Dictionary = by_reach[key]
+				check(position.distance_to(previous.position) < .001, "Gap between batched surface rows")
+				check(across[i].is_equal_approx(previous.across) and flow[i].is_equal_approx(previous.flow),
+						"Flow jumps at a chunk boundary")
+			by_reach[key] = {"position": position, "across": across[i], "flow": flow[i]}
+		endpoints[chunk.reach] = by_reach
+	# Outside the newly curved mouth, batching must preserve the full old
+	# surface area, including both spring caps and every section after them.
+	for reach in ["headwater", "south_fork", "inlet"]:
+		var original_area := 0.0
+		for segment: Dictionary in reaches[reach]:
+			original_area += _area(Course.water_mesh(segment))
+		check(absf(float(areas.get(reach,0.0))-original_area) < .02,
+				"Batching changed water coverage on %s" % reach)
+	return chunks.size()

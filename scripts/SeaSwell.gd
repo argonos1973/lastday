@@ -9,6 +9,8 @@ const Wind = preload("res://scripts/SeaWind.gd")
 ## the sine at the boat alone misses interpolation across the 8 m sea grid.
 class SurfaceSampler extends RefCounted:
 	const CELL_SIZE := 8.0
+	# The shader pins the swell along the river seam; so does the hull sampler.
+	const Mouth = preload("res://scripts/RiverMouth.gd")
 	var points := PackedVector3Array()
 	var strengths := PackedFloat32Array()
 	var indices := PackedInt32Array()
@@ -26,8 +28,9 @@ class SurfaceSampler extends RefCounted:
 			var p := points[i]
 			# Same shore-depth and horizon-edge fades as water.gdshader.
 			var edge := minf(minf(p.x-500,1050-p.x),minf(p.z+500,900-p.z))
+			var seam := Vector2(absf(p.x-Mouth.WAVE_SEAM.x),absf(p.z-Mouth.WAVE_SEAM.y))
 			strengths[i] = smoothstep(.02,.85,1.0-uv[i].distance_to(Vector2(.5,.5))*2.0) \
-				* smoothstep(0,24,edge)
+				* smoothstep(0,24,edge) * smoothstep(.05,4.0,maxf(seam.x,seam.y-Mouth.WAVE_SEAM.z))
 		for offset in range(0,indices.size(),3):
 			var a := points[indices[offset]]
 			var b := points[indices[offset+1]]
