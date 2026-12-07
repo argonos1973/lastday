@@ -33,6 +33,13 @@ PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
 IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
+# URL del servidor de juego que reciben las sesiones (LD_SERVER_URL dentro del
+# contenedor). En la misma LAN que el servidor dedicado evita el rodeo por el
+# túnel: ws://192.168.x.y:8081. Vacío = el cliente usa el wss público.
+GAME_SERVER_URL = env("LD_CLOUD_SERVER_URL", "")
+# URL local HTTPS del propio orquestador, anunciada en /api/status para que la
+# portada ofrezca acceso directo sin Cloudflare a quien esté en la misma red.
+LAN_URL = env("LD_CLOUD_LAN_URL", "").rstrip("/")
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PLAYER_COOKIE = "ldc_player"
@@ -241,6 +248,8 @@ def create_container(sess):
         "-e", f"LD_CLIENT_PROFILE={env('LD_CLOUD_CLIENT_PROFILE', '1')}",
         "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",
     ]
+    if GAME_SERVER_URL:
+        cmd += ["-e", f"LD_SERVER_URL={GAME_SERVER_URL}"]
     if Path("/dev/dri").exists():
         cmd += ["--device", "/dev/dri"]
         if render_group: cmd += ["--group-add", render_group]
@@ -307,7 +316,7 @@ async def api_status(request):
     # creating a fresh character in a browser that merely lost its cookies.
     players = load_players()
     identity_bound = bool(str(players.get(pid, {}).get("client_id", "")))
-    resp = json_response({
+    payload = {
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
         "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
@@ -315,7 +324,12 @@ async def api_status(request):
         "transport": "selkies-websocket-tcp", "time": now(),
         "identity_bound": identity_bound,
         "player_link": f"/p/{make_player_cookie(pid)}",
-    })
+    }
+    # URL local HTTPS del orquestador: la portada la sondea y, si el navegador
+    # está en la misma red, ofrece el acceso directo que evita Cloudflare.
+    if LAN_URL:
+        payload["lan_url"] = LAN_URL
+    resp = json_response(payload)
     if fresh: set_player_cookie(resp, pid)
     return resp
 

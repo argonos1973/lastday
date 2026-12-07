@@ -51,7 +51,10 @@ const I18N = {
     sessionCheckFailed: "Unable to check the session. Retrying…",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
     "mic-help": "Enable the microphone from the streaming side menu when the browser asks for it.",
-    "end-confirm": "End the session and free its resources?"
+    "end-confirm": "End the session and free its resources?",
+    lanTitle: "Fast local connection available",
+    lanBody: "This device is on the server's own network. Direct access skips the internet round trip.",
+    lanUse: "Play with low latency"
   },
   es: {
     eyebrow: "supervivencia multijugador",
@@ -105,7 +108,10 @@ const I18N = {
     sessionCheckFailed: "No se ha podido comprobar la sesión. Reintentando…",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
     "mic-help": "Activa el micrófono desde el menú lateral del streaming cuando el navegador lo solicite.",
-    "end-confirm": "¿Finalizar la sesión y liberar sus recursos?"
+    "end-confirm": "¿Finalizar la sesión y liberar sus recursos?",
+    lanTitle: "Conexión local rápida disponible",
+    lanBody: "Este dispositivo está en la propia red del servidor. El acceso directo evita el rodeo por internet.",
+    lanUse: "Jugar con baja latencia"
   }
 };
 
@@ -203,6 +209,22 @@ async function api(path, opts = {}) {
   return r.json();
 }
 
+let lanProbeAt = 0;
+async function probeLan(lanUrl, playerLinkPath) {
+  // La sonda solo resuelve si el navegador alcanza el orquestador local y ya
+  // aceptó su certificado HTTPS autofirmado; en cualquier otro caso el banner
+  // permanece oculto y el acceso vía Cloudflare sigue siendo el camino.
+  const now = performance.now();
+  if (now - lanProbeAt < 30000) return;
+  lanProbeAt = now;
+  try {
+    if (new URL(lanUrl).host === location.host) return;
+    await fetch(lanUrl + "/api/status", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(2500) });
+  } catch { return; }
+  $("lan-link").href = lanUrl + (playerLinkPath || "/");
+  $("lan-banner").hidden = false;
+}
+
 async function refresh() {
   const t0 = performance.now();
   try {
@@ -217,6 +239,7 @@ async function refresh() {
       playerLink = location.origin + s.player_link;
       $("player-link-wrap").hidden = false;
     }
+    if (s.lan_url) probeLan(s.lan_url, s.player_link);
     if (s.identity_bound === true) markIdentityBound();
     else if (s.identity_bound === false) {
       identityUnbound = true;

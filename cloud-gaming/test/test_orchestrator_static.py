@@ -25,4 +25,8 @@ assert '"identity_bound": identity_bound' in orch.read_text(), "status must tell
 app = (root / "web" / "assets" / "app.js").read_text()
 assert "identityWarningTitle" in app and "new-survivor" in app, "unbound browsers must confirm before creating a new survivor"
 assert "new_survivor_confirmation_required" in orch.read_text(), "admission must reject silently minted survivor identities"
+assert "LD_SERVER_URL" in orch.read_text() and "LD_CLOUD_SERVER_URL" in orch.read_text(), "sessions need the configurable game-server URL override for LAN direct play"
+assert '"lan_url"' in orch.read_text() and "LAN_URL" in orch.read_text(), "status must advertise the optional local HTTPS access"
+assert "probeLan" in app and "lan-banner" in app, "landing must probe and offer the direct local access when reachable"
+assert "no-cors" in app, "the LAN probe only tests reachability; it must not depend on CORS"
 print("orchestrator static checks: ok")

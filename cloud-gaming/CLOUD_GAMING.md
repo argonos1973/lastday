@@ -18,6 +18,15 @@ Sunshine queda descartado para esta plataforma porque su cliente natural es Moon
 
 La primera versión usa el transporte WebSocket de Selkies. Es TCP y puede atravesar un proxy HTTP/HTTPS. La documentación oficial de Cloudflare indica que Cloudflare Tunnel es un off-ramp para aplicaciones y no debe asumirse como transporte directo del UDP efímero de WebRTC. WebRTC se evaluará después con rango de puertos controlado, UDP mux o TURN; no forma parte de la primera prueba.
 
+## Acceso directo por LAN (2026-12-07)
+
+Todo el tráfico público atraviesa Cloudflare Tunnel, pero en la red del propio servidor ese rodeo cuesta ~25-30 ms de latencia base (medido: 10,7 ms RTT contenedor→servidor de juego por el túnel frente a 0,33 ms por LAN; el navegador local suma otros 11-19 ms por extremo). Dos mecanismos lo evitan cuando el jugador está en casa:
+
+1. **Juego contenedor→servidor dedicado por LAN.** El servidor dedicado escucha además en la interfaz LAN (`LD_SERVER_BIND=0.0.0.0` en un drop-in systemd de .23) y el orquestador inyecta `LD_SERVER_URL=ws://192.168.1.23:8081` en los contenedores cuando `LD_CLOUD_SERVER_URL` está configurado. El cliente del juego acepta `--server-url` o `LD_SERVER_URL` como sustituto de la URL oficial; la contraseña embebida sigue aplicando porque es el mismo servidor por un camino más barato. Sin la variable, todo sigue yendo por el wss público como antes.
+2. **Navegador→orquestador por LAN.** El orquestador sirve HTTPS local en el puerto 8443 con el certificado autofirmado de `bin/ensure_dev_tls.sh` (ya existía de la prueba de concepto). Con `LD_CLOUD_LAN_URL=https://192.168.1.52:8443` configurado, `/api/status` lo anuncia y la portada lo sondea con un fetch `no-cors`: solo si el navegador lo alcanza y ya aceptó el certificado aparece el banner de acceso directo, que enlaza con el enlace firmado del superviviente para trasladar la identidad. La primera visita hay que hacerla a mano y aceptar la advertencia del navegador una vez.
+
+El reinicio del orquestador no reconcilia sesiones vivas: los contenedores quedan huérfanos aunque sigan corriendo. Solo se reinicia con cero sesiones activas.
+
 ## Arquitectura
 
 ```text

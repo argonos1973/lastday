@@ -26,10 +26,25 @@ const SPAWN_POS := Vector3(8.0, 0.4, 2.5)
 # Servidor público: WebSocket local al que solo llega cloudflared.
 const WS_PORT := 8081
 const WS_BIND := "127.0.0.1"
-const OFFICIAL_SERVER_URL := "wss://servidor.cronicasdesupervivencia.com"
+# URL del servidor oficial. Por defecto es el wss público a través de
+# Cloudflare; `--server-url` o LD_SERVER_URL lo sustituyen (las sesiones cloud
+# lo usan para alcanzar el mismo servidor por la LAN, sin el rodeo del túnel).
+static var OFFICIAL_SERVER_URL := _load_official_url()
 # Cargada de res://server_secret.cfg (versionada por decisión de proyecto).
 # El cliente la envía solo al entrar por "Servidor oficial" — el jugador no la ve.
 static var OFFICIAL_SERVER_PASSWORD := _load_official_password()
+
+static func _load_official_url() -> String:
+	for src in [OS.get_cmdline_args(), OS.get_cmdline_user_args()]:
+		var i: int = src.find("--server-url")
+		if i >= 0 and i + 1 < src.size():
+			var v := String(src[i + 1]).strip_edges()
+			if v.begins_with("ws://") or v.begins_with("wss://"):
+				return v
+	var env := OS.get_environment("LD_SERVER_URL").strip_edges()
+	if env.begins_with("ws://") or env.begins_with("wss://"):
+		return env
+	return "wss://servidor.cronicasdesupervivencia.com"
 
 static func _load_official_password() -> String:
 	var cfg := ConfigFile.new()
@@ -43,6 +58,7 @@ var is_connected := false
 var is_dedicated_server := false
 var _broadcast_server: PacketPeerUDP = null
 var _probe_listener: PacketPeerUDP = null
+var _ws_bind_active := WS_BIND
 var _broadcast_timer := 0.0
 var client_id := ""
 var _public_server := false
@@ -114,7 +130,14 @@ func start_dedicated_server(from_retry: bool = false) -> bool:
 	var err := OK
 	var bind_port := GameConst.GAME_PORT
 	if _public_server:
-		# Solo cloudflared (mismo host) alcanza este socket — sin UDP ni LAN.
+		# Por defecto solo cloudflared (mismo host) alcanza este socket — sin UDP
+		# ni LAN. `--server-bind` o LD_SERVER_BIND abren la escucha a la LAN para
+		# que las sesiones cloud de la misma red eviten el rodeo por el túnel.
+		var bind := _arg_value("--server-bind")
+		if bind.is_empty():
+			bind = OS.get_environment("LD_SERVER_BIND").strip_edges()
+		if bind.is_empty():
+			bind = WS_BIND
 		var ws := WebSocketMultiplayerPeer.new()
 		# El burst de sync_world_state supera los 64 KB por defecto: al desbordar
 		# el buffer de salida el socket queda roto y los replies (pickup_claim,
@@ -123,10 +146,11 @@ func start_dedicated_server(from_retry: bool = false) -> bool:
 		ws.inbound_buffer_size = 4 * 1024 * 1024
 		if "max_queued_packets" in ws:
 			ws.max_queued_packets = 32768
-		err = ws.create_server(WS_PORT, WS_BIND)
+		err = ws.create_server(WS_PORT, bind)
 		bind_port = WS_PORT
 		if err == OK:
 			peer = ws
+			_ws_bind_active = bind
 	else:
 		var enet := ENetMultiplayerPeer.new()
 		err = enet.create_server(GameConst.GAME_PORT, MAX_PLAYERS)
@@ -147,7 +171,7 @@ func start_dedicated_server(from_retry: bool = false) -> bool:
 	is_dedicated_server = true
 	_dedicated_bind_retries = 0
 	if _public_server:
-		print("[SERVER] Público WebSocket en %s:%d" % [WS_BIND, WS_PORT])
+		print("[SERVER] Público WebSocket en %s:%d" % [_ws_bind_active, WS_PORT])
 	else:
 		_start_broadcast()
 	return true
