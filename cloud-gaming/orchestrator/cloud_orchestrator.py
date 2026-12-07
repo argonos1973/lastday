@@ -28,14 +28,16 @@ PORT = envint("LD_CLOUD_PORT", 8095)
 TLS_PORT = envint("LD_CLOUD_TLS_PORT", 8443)
 TLS_CERT = env("LD_CLOUD_TLS_CERT", str(Path.home() / "lastday-cloud" / "secrets" / "dev-tls.crt"))
 TLS_KEY = env("LD_CLOUD_TLS_KEY", str(Path.home() / "lastday-cloud" / "secrets" / "dev-tls.key"))
-MAX_SESSIONS = envint("LD_CLOUD_MAX_SESSIONS", 2)
 PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
 IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 # Configuración local persistente en STATE/local-config.json (no vive en el
 # árbol de la app, sobrevive a los despliegues y no exige editar systemd).
-# Las variables de entorno tienen prioridad sobre el archivo.
+# Es la configuración operativa específica de esta máquina: las claves que
+# define ganan al entorno genérico de la unidad systemd, de modo que ajustes
+# como el número de plazas o el cpuset no dependen de editar la unidad con
+# root. El entorno se aplica solo para las claves que el archivo no define.
 def load_local_config():
     try:
         data = json.loads((STATE / "local-config.json").read_text())
@@ -44,13 +46,20 @@ def load_local_config():
         return {}
 
 LOCAL_CONFIG = load_local_config()
+
+def cfg(key, env_name, default=""):
+    if key in LOCAL_CONFIG:
+        return str(LOCAL_CONFIG[key])
+    return env(env_name, default)
+
 # URL del servidor de juego que reciben las sesiones (LD_SERVER_URL dentro del
 # contenedor). En la misma LAN que el servidor dedicado evita el rodeo por el
 # túnel: ws://192.168.x.y:8081. Vacío = el cliente usa el wss público.
-GAME_SERVER_URL = env("LD_CLOUD_SERVER_URL", "") or str(LOCAL_CONFIG.get("server_url", ""))
+GAME_SERVER_URL = cfg("server_url", "LD_CLOUD_SERVER_URL")
 # URL local HTTPS del propio orquestador, anunciada en /api/status para que la
 # portada ofrezca acceso directo sin Cloudflare a quien esté en la misma red.
-LAN_URL = (env("LD_CLOUD_LAN_URL", "") or str(LOCAL_CONFIG.get("lan_url", ""))).rstrip("/")
+LAN_URL = cfg("lan_url", "LD_CLOUD_LAN_URL").rstrip("/")
+MAX_SESSIONS = int(cfg("max_sessions", "LD_CLOUD_MAX_SESSIONS", "2"))
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PLAYER_COOKIE = "ldc_player"
@@ -216,12 +225,12 @@ def create_container(sess):
         except OSError: render_group = ""
     cmd = [
         "run", "-d", "--init", "--name", sess["container"], "--hostname", f"lastday-{sid}",
-        "--shm-size=2g", "--memory", env("LD_CLOUD_MEMORY", "6656m"), "--cpus", env("LD_CLOUD_CPUS", "2.5"),
+        "--shm-size=2g", "--memory", cfg("memory", "LD_CLOUD_MEMORY", "6656m"), "--cpus", cfg("cpus", "LD_CLOUD_CPUS", "2.5"),
         "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     ]
     # Optional cpuset (e.g. "0-11") keeps session threads off slow low-power
     # cores on heterogeneous CPUs; empty means free scheduling.
-    cpuset = env("LD_CLOUD_CPUSET", "")
+    cpuset = cfg("cpuset", "LD_CLOUD_CPUSET")
     if cpuset:
         cmd += ["--cpuset-cpus", cpuset]
     cmd += [

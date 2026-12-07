@@ -29,4 +29,6 @@ assert "LD_SERVER_URL" in orch.read_text() and "LD_CLOUD_SERVER_URL" in orch.rea
 assert '"lan_url"' in orch.read_text() and "LAN_URL" in orch.read_text(), "status must advertise the optional local HTTPS access"
 assert "probeLan" in app and "lan-banner" in app, "landing must probe and offer the direct local access when reachable"
 assert "no-cors" in app, "the LAN probe only tests reachability; it must not depend on CORS"
+assert 'def cfg(key, env_name, default="")' in orch.read_text(), "machine-specific local-config.json keys must win over the generic unit environment"
+assert 'cfg("max_sessions", "LD_CLOUD_MAX_SESSIONS"' in orch.read_text() and 'cfg("cpuset", "LD_CLOUD_CPUSET")' in orch.read_text(), "session slots and container resources must be configurable without editing systemd"
 print("orchestrator static checks: ok")
