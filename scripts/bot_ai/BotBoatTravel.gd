@@ -3,6 +3,7 @@ extends RefCounted
 const Coast=preload("res://scripts/EastCoast.gd")
 const Navigation=preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const Interruptions=preload("res://scripts/bot_ai/BotInterruptionManager.gd")
+const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 const VISIT_SECONDS:=180.0
 const JOURNEY_SECONDS:=600.0
 const RETRY_SECONDS:=90.0
@@ -140,29 +141,122 @@ func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
 # bot to fill up instead of dropping the destination: the existing trip-water
 # leg walks it to the source, where the drink action refills every bottle and
 # leaves the body full — after which the strict check passes on its own.
-# Attempts are capped so a trip that still cannot close gives up for good.
+# Bound retries for each island. A failed water source must not prevent a
+# later expedition to another island, or a fresh attempt after its cooldown.
 func _prepare_for_crossing(manager, b: Dictionary, goal: Vector3) -> bool:
+	return can_visit(manager, b, goal, true) and _start_boat_water_prep(manager, b, Navigation.island_at(goal))
+
+func _start_boat_water_prep(manager, b: Dictionary, route_key: int) -> bool:
+	var now := Time.get_ticks_msec()
 	var leg: Dictionary=b.get("_trip_water_leg",{})
-	if not leg.is_empty() and str(leg.get("done",""))=="" and not bool(leg.get("failed",false)):
+	if not leg.is_empty() and now <= int(leg.get("until",now)) and str(leg.get("done",""))=="" and not bool(leg.get("failed",false)):
 		return bool(leg.get("boat_prep",false))
-	if int(b.get("_boat_prep_attempts",0))>=2:
-		return false
-	if not can_visit(manager,b,goal,true):
+	var retries: Dictionary = b.get("_boat_water_retries", {})
+	var attempt: Dictionary = retries.get(route_key, {})
+	var count := int(attempt.get("count", 0)) if now < int(attempt.get("until", 0)) else 0
+	if count >= 2:
 		return false
 	var wp: Vector3=manager._nearest_water_pos(b.proxy.global_position,b)
 	if wp==Vector3.INF:
 		return false
-	b["_trip_water_leg"]={"pos":wp,"until":Time.get_ticks_msec()+300000,"boat_prep":true}
-	b["_boat_prep_attempts"]=int(b.get("_boat_prep_attempts",0))+1
+	var deadline := now + 300000
+	b["_trip_water_leg"]={"pos":wp,"until":deadline,"boat_prep":true}
+	retries[route_key] = {"count":count + 1,"until":deadline + int(RETRY_SECONDS * 1000)}
+	b["_boat_water_retries"] = retries
 	return true
+
+# A river passage is an optional excursion between two dry points on the
+# mainland. Ordinary walking, recovery and unavailable boats keep their
+# existing ground route.
+func _river_boat(manager, b: Dictionary, port: int, assume_prepared := false):
+	if manager.world == null or port == 0 or b.has("_boat_journey") or bool(b.get("sleeping", false)) \
+			or int(b.get("team_leader_id", 0)) != 0 or Time.get_ticks_msec() < int(b.get("_boat_retry_until", 0)):
+		return null
+	var lake = manager.world.get("lake_rowboat")
+	# Older scenarios may have a lake and a beach without a connecting river.
+	if not is_instance_valid(lake) or not River.exists_in(manager.world) or _unsafe(manager, b, assume_prepared):
+		return null
+	var hydration: float = manager._bot_carried_water_value(b.proxy)
+	hydration += 100.0 + 45.0 * _empty_bottles(b.proxy) if assume_prepared else float(b.get("thirst",100))
+	var candidates: Array = [lake]
+	candidates.append_array(_sea_boats(manager))
+	var chosen = null
+	var best := INF
+	for boat in candidates:
+		if not _available(boat, int(b.bot_id)) or boat.has_method("autopilot_input") \
+				or River.port_near(boat.global_position, River.ACCESS_RADIUS) != port:
+			continue
+		var d: float = b.proxy.global_position.distance_to(boat.global_position)
+		if d >= best or boat.find_exit_position().is_empty():
+			continue
+		# Budget the actual river bends plus both shore approaches and return.
+		var seconds := d / 3.5 + 2.0 * navigation.river.crossing_distance() / _passage_speed(boat)
+		var need := 35.0 + (seconds + 70.0) * .2
+		if hydration < need:
+			continue
+		chosen = boat
+		best = d
+	return chosen
+
+func river_destination(manager, b: Dictionary) -> int:
+	var port := River.port_near(b.proxy.global_position, River.ACCESS_RADIUS)
+	if port == 0 or _river_boat(manager, b, port, true) == null:
+		return 0
+	return River.BEACH if port == River.LAKE else River.LAKE
+
+func _river_travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
+	var trip: Dictionary = b.get("_boat_journey", {})
+	if not trip.is_empty():
+		if str(trip.get("mode", "")) == "river" and str(trip.stage) == "ashore" \
+				and goal.distance_to(trip.destination) > River.ACCESS_RADIUS:
+			_return(trip, false)
+			return tick(manager, b, delta)
+		return false
+	if str(b.get("_act", "")) != "explore":
+		return false
+	var dest := River.port_near(goal, 2.0)
+	if dest == 0:
+		return false
+	var origin := River.port_near(b.proxy.global_position, River.ACCESS_RADIUS)
+	if origin == 0 or origin == dest:
+		return false
+	var boat = _river_boat(manager, b, origin)
+	if boat == null:
+		if _river_boat(manager, b, origin, true) != null and _start_boat_water_prep(manager, b, -dest):
+			var leg: Dictionary = b["_trip_water_leg"]
+			leg["river_origin"] = origin
+			leg["river_goal"] = goal
+			manager._stop_bot_motion(b)
+			return true
+		return false
+	_start_river_journey(b, boat, dest, goal)
+	return tick(manager, b, delta)
+
+# A detour to freshwater can take a bot outside the berth's ordinary
+# discovery radius. Recheck the original port upon refill, before the
+# actor walks towards the opposite coast or a different landing.
+func resume_river_after_refill(manager, b: Dictionary, leg: Dictionary) -> void:
+	var goal: Vector3 = leg.river_goal
+	var boat = _river_boat(manager, b, int(leg.river_origin))
+	if is_instance_valid(boat):
+		_start_river_journey(b, boat, River.port_near(goal, 2.0), goal)
+
+func _start_river_journey(b: Dictionary, boat, dest: int, goal: Vector3) -> void:
+	(b.get("_boat_water_retries", {}) as Dictionary).erase(-dest)
+	b["_boat_journey"] = {"boat_id": str(boat.boat_id), "home": boat.find_exit_position().position,
+			"home_boat": boat.global_position, "home_yaw": boat.rotation.y, "mode":"river", "river_port":dest,
+			"elapsed":0.0, "destination":goal, "stage":"approach", "returning":false, "safety_return":false}
 
 func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if bool(b.get("_boat_ground_leg",false)):
 		return false
+	var current: Dictionary = b.get("_boat_journey", {})
+	if str(current.get("mode", "")) == "river":
+		return _river_travel(manager, b, goal, delta)
 	var here:=Navigation.island_at(b.proxy.global_position)
 	var there:=Navigation.island_at(goal)
 	if here==there:
-		return false
+		return _river_travel(manager, b, goal, delta)
 	if not can_visit(manager,b,goal):
 		# A fit mainland bot blocked only by the strict hydration numbers does
 		# not abandon the crossing: like a player, it first walks to fresh
@@ -183,7 +277,8 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 		trip={"boat_id":str(boat.boat_id),"home":b.proxy.global_position,"home_boat":boat.global_position,
 			"home_yaw":boat.rotation.y,"elapsed":0.0,"mode":"visit"}
 		b["_boat_journey"]=trip
-		b.erase("_boat_prep_attempts")
+		var water_retries: Dictionary = b.get("_boat_water_retries", {})
+		water_retries.erase(there)
 	trip["destination"]=goal
 	trip["stage"]="approach"
 	trip["returning"]=there==0
@@ -299,6 +394,8 @@ func _plan(boat, trip: Dictionary) -> bool:
 			if not approach.is_finite():
 				return false
 			landing={"boat":p,"shore":trip.home,"approach":approach}
+	elif str(trip.mode) == "river":
+		landing = River.landing(boat, int(trip.river_port))
 	elif str(trip.mode)=="fish":
 		landing={"boat":trip.destination,"approach":trip.destination}
 	else:
@@ -306,13 +403,13 @@ func _plan(boat, trip: Dictionary) -> bool:
 	if landing.is_empty():
 		return false
 	var path: Array=[]
-	if str(boat.boat_id).begins_with("east"):
+	if str(boat.boat_id).begins_with("east") or str(trip.mode) == "river":
 		var departure: Vector3=boat.global_position
 		if boat.has_method("departure_waypoint"):
 			departure = boat.departure_waypoint()
 			if not departure.is_finite():
 				return false
-		else:
+		elif str(trip.mode) != "river" or not boat.find_exit_position().is_empty():
 			for sign_ in [1.0,-1.0]:
 				var candidate: Vector3=boat.global_position+boat.global_basis.z*12*sign_
 				if boat.contains_hull_at(candidate,boat.rotation.y):

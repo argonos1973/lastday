@@ -1,6 +1,8 @@
 extends RefCounted
 ## Separate small coastal graphs; the mainland's native navigation is unchanged.
 const Coast=preload("res://scripts/EastCoast.gd")
+const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
+var river := River.new()
 const SEA_CELL:=4.0
 const HULL_CLEARANCE:=3.2
 var _sea: AStarGrid2D
@@ -135,6 +137,31 @@ func _water_line_clear(a: Vector2, b: Vector2) -> bool:
 	return true
 
 func sea_path(start: Vector3, goal: Vector3) -> Array:
+	var inland_start := start.x < Coast.BOUNDS.position.x
+	var inland_goal := goal.x < Coast.BOUNDS.position.x
+	if not inland_start and not inland_goal:
+		return _open_sea_path(start, goal)
+	var points := river.channel()
+	var first := river.station(start) if inland_start else points.size() - 1
+	var last := river.station(goal) if inland_goal else points.size() - 1
+	if first < 0 or last < 0:
+		return []
+	var path: Array = []
+	if not inland_start:
+		path = _open_sea_path(start, points.back())
+		if path.is_empty():
+			return []
+	var step := 1 if last >= first else -1
+	for i in range(first, last + step, step):
+		path.append(points[i])
+	if not inland_goal:
+		var coast_leg := _open_sea_path(points.back(), goal)
+		if coast_leg.is_empty():
+			return []
+		path.append_array(coast_leg)
+	return path
+
+func _open_sea_path(start: Vector3, goal: Vector3) -> Array:
 	_build_sea()
 	var a:=_wet_cell(start)
 	var b:=_wet_cell(goal)

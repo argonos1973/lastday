@@ -145,10 +145,13 @@ func city_drink_escape(city: Node3D) -> void:
 	b["drink_walk_t"] = 0.0
 	b["_bad_water"] = []
 	var c3_descended := false
+	var returned_to_camp := false
 	var c3_min_dist := INF
 	for tick in 650:
 		manager._tick_bot(b, .1)
 		var c3pos: Vector3 = b.proxy.global_position
+		if b.get("_act") == "settle" and b.get("drink_at", Vector3.INF) == fountain_pos:
+			returned_to_camp = true
 		c3_min_dist = minf(c3_min_dist, Vector2(c3pos.x - fountain_pos.x, c3pos.z - fountain_pos.z).length())
 		if c3pos.y < 1.0:
 			c3_descended = true
@@ -158,6 +161,7 @@ func city_drink_escape(city: Node3D) -> void:
 			await physics_frame
 	print("city03 upstairs drink escape: pos=%s act=%s descended=%s min_dist=%.2f thirst=%.1f" % [b.proxy.global_position, b.get("_act"), c3_descended, c3_min_dist, float(b["thirst"])])
 	check(c3_descended, "city_03 upper floor: critical thirst descends the stairs")
+	check(not returned_to_camp, "city_03 upper floor: the fountain trip continues after descending")
 	check(float(b["thirst"]) >= 95.0 or c3_min_dist < 4.0,
 		"city_03 upper floor: critical thirst reaches the fountain after descending (min_d=%.2f thirst=%.1f)" % [c3_min_dist, float(b["thirst"])])
 	# Carlos's later death occurred only half a metre away, on the room side

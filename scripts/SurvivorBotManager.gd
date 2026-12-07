@@ -982,7 +982,12 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 	# un acceso no vetado aunque este mas lejos.
 	var desperate := not b.is_empty() and float(b.get("thirst", 100.0)) < 18.0
 	var cands: Array = []
+	var land := BoatTravel.Navigation.island_at(from)
 	var add_cand := func(target_pt: Vector3) -> void:
+		# Refilling is a walking leg. A closer pump across open sea cannot
+		# provision the boat the actor would need to reach that very pump.
+		if BoatTravel.Navigation.island_at(target_pt) != land:
+			return
 		var d := Vector2(from.x - target_pt.x, from.z - target_pt.z).length()
 		if d >= 650.0:
 			return
@@ -2504,7 +2509,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# En una planta superior la sed moderada ya es urgente operativa: aunque
 	# bajar sea posible, quedan escaleras/puerta/calle antes de la fuente.
 	# Empezar al 35 como en campo abierto consumia toda la reserva dentro del edificio.
-	if proxy.global_position.y > 1.8 and _find_city_building_for_pos(proxy.global_position, 0.35) >= 0:
+	var continuing_water_trip: bool = b.get("_act", "") == "drink" and b.get("drink_at", Vector3.INF) != Vector3.INF
+	if continuing_water_trip or (proxy.global_position.y > 1.8 and _find_city_building_for_pos(proxy.global_position, 0.35) >= 0):
+		# Finish a trip started upstairs even after the descent crosses 1.8 m.
 		thirsty_line = maxf(thirsty_line, 52.0)
 	# Sed preventiva: quien ya se deshidrato una vez no pasa de largo junto
 	# a una fuente — con sed moderada y agua a tiro se desvia a beber y a
@@ -2516,7 +2523,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			prevent_drink = true
 			b["drink_at"] = wp_pre
 	var trip_leg: Dictionary = b.get("_trip_water_leg", {})
-	var trip_drink := not trip_leg.is_empty() and str(trip_leg.get("done", "")) == "" and trip_leg.get("pos") is Vector3
+	var trip_drink := not trip_leg.is_empty() and str(trip_leg.get("done", "")) == "" and not bool(trip_leg.get("failed", false)) and trip_leg.get("pos") is Vector3
 	if (float(b["thirst"]) < thirsty_line or prevent_drink or trip_drink) and (not _bot_is_freezing(b) or float(b["thirst"]) < 22.0) \
 			and (float(b["thirst"]) < 18.0 or float(b.get("drink_giveup", 0.0)) <= 0.0 or trip_drink) and (not _bot_has_drink(proxy) or bool(trip_leg.get("boat_prep", false))) and (leader == null or _bot_vital_break(b) or prevent_drink or trip_drink):
 		b["_act"] = "drink"
@@ -2642,6 +2649,10 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 					if refilled_n > 0:
 						_bot_add_inventory_item(inv_w, {"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": refilled_n, "use_value": 45.0})
 						proxy.set_meta("saved_inventory", inv_w)
+					if trip_drink and bool(trip_leg.get("boat_prep", false)):
+						b.erase("_trip_water_leg")
+						if trip_leg.has("river_goal"):
+							boat_travel.resume_river_after_refill(self, b, trip_leg)
 				return
 		# Sin agua localizable (drink_at == INF): NO parar al bot — sigue con
 		# su vida (forrajeo, saqueo, explorar) y reintenta localizar agua en
@@ -3175,7 +3186,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	if str(b["shelter_id"]).is_empty() and not starving_or_parched \
 			and not b.has("_boat_journey") \
 			and float(b.get("hide_timer", 0.0)) <= 0.0 and not bool(b.get("sleeping", false)) \
-			and b.get("explore_target", Vector3.INF) == Vector3.INF:
+			and b.get("explore_target", Vector3.INF) == Vector3.INF \
+			and not (float(b.get("explore_dwell", 0.0)) > 0.0 and _bot_can_expedition(b)):
 		var settle_pos := _bot_build_camp_pos(b)
 		if settle_pos != Vector3.INF:
 			var d_settle := Vector2(proxy.global_position.x - settle_pos.x, proxy.global_position.z - settle_pos.z).length()
@@ -3205,7 +3217,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	_ph0 = Time.get_ticks_usec()
 
 	var active_dir := _ai_active_directive(b)
-	if str(active_dir.get("mode", "")) == "poi":
+	if str(active_dir.get("mode", "")) == "poi" and (not bool(active_dir.get("_visit_done", false))
+			or (active_dir.get("goal", "") == "gear_up_at_military_base" and float(b["explore_dwell"]) <= 0.0)):
 		var forced_pin = active_dir.get("_dest_pos")
 		if forced_pin is Vector3 and (forced_pin as Vector3) != Vector3.INF and not _is_goal_blacklisted(b, forced_pin):
 			var old_target: Vector3 = b.get("explore_target", Vector3.INF)
@@ -3225,14 +3238,19 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b["explore_target"] = Vector3.INF
 		b["explore_dwell"] = randf_range(5.0, 12.0)
 		cur_target = Vector3.INF
-	if cur_target == Vector3.INF and float(b.get("explore_dwell", 0.0)) <= 0.0:
+	if float(b.get("explore_dwell", 0.0)) > 0.0:
+		b["explore_dwell"] = maxf(0.0, float(b["explore_dwell"]) - delta)
+		if float(b["explore_dwell"]) > 0.0:
+			b["anim"] = "idle"
+			b["_act"] = "dwell"
+			return
+	# Choose the next leg as the stop ends, before settlement can claim an
+	# apparently idle bot. Survival and deliberate trips home run above.
+	if cur_target == Vector3.INF:
 		b["explore_target"] = _choose_explore_target(b)
 		cur_target = b["explore_target"]
-	if float(b.get("explore_dwell", 0.0)) > 0.0:
-		b["explore_dwell"] = float(b["explore_dwell"]) - delta
-		b["anim"] = "idle"
-		b["_act"] = "dwell"
-		return
+		if cur_target != Vector3.INF:
+			flat_t = Vector2(proxy.global_position.x - cur_target.x, proxy.global_position.z - cur_target.z).length()
 	if cur_target == Vector3.INF:
 		# Sin POIs en el mundo (tests): patrulla heredada del config
 		var patrol: Array = b["patrol"]
@@ -3360,6 +3378,11 @@ func _explore_pois() -> Array:
 	_poi_cache.append({"pos": hm_origin + (HighMountainZone.COMMS_TOWER_OFFSET + Vector3(-6.8, 0.0, 3.4)).rotated(Vector3.UP, hm_yaw), "kind": "military"})
 	if is_instance_valid(world.get("east_rowboat")):
 		var EC = preload("res://scripts/EastCoast.gd")
+		if is_instance_valid(world.get("lake_rowboat")) and BoatTravel.River.exists_in(world):
+			for port in [BoatTravel.River.LAKE, BoatTravel.River.BEACH]:
+				var bank := BoatTravel.River.shore(port)
+				bank.y = _ground_y(bank.x, bank.z)
+				_poi_cache.append({"pos":bank, "kind":"wild", "river_port":port})
 		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
 			if int(tent.index)<2:
 				_poi_cache.append({"pos":tent.pos,"kind":"military"})
@@ -3405,12 +3428,15 @@ func _mark_poi_visited(b: Dictionary, pos: Vector3) -> void:
 		var pp: Vector3 = p["pos"]
 		if Vector2(pos.x - pp.x, pos.z - pp.z).length() < 12.0 and (pp.y < 2.2 or absf(pos.y - pp.y) < 2.4):
 			var id := _poi_id(p)
-			if not visited.has(id):
-				visited.append(id)
+			if visited.has(id):
+				visited.erase(id)
+			else:
 				var regions: Dictionary = mem.get("exploration_regions", {})
 				var region := _exploration_region(pp)
 				regions[region] = int(regions.get(region, 0)) + 1
 				mem["exploration_regions"] = regions
+			# Oldest visit first. Only a physical arrival changes this order.
+			visited.append(id)
 			observe_location(bid, id, str(p.get("kind", "wild")), pp, "observed", true)
 			record_strategy_outcome(bid, "explore_" + str(p.get("kind", "wild")), true, 0.04)
 			# Plan del asesor por tipo de POI: visitarlo marca _visit_done y el
@@ -3551,17 +3577,28 @@ func _mark_poi_unreachable(b: Dictionary, pos: Vector3, cause: String, nav_reaso
 		var ue: Dictionary = un[uk]
 		if now_u - float(ue.get("t", 0.0)) >= UNREACHABLE_VETO_TTL:
 			un.erase(uk)
+	# A tower and its equipment POI can occupy exactly the same position.
+	# Attribute one failed movement to the closest site on its floor. At
+	# identical coordinates the plan's explicit destination breaks the tie.
+	var nearest: Dictionary = {}
+	var nearest_distance := INF
+	var intended_id := str(b.get("ai_directive", {}).get("_dest_id", ""))
 	for p in _explore_pois():
 		var pp: Vector3 = p["pos"]
-		if Vector2(pos.x - pp.x, pos.z - pp.z).length() < 14.0 and (pp.y < 2.2 or absf(pos.y - pp.y) < 2.6):
-			var id := _poi_id(p)
-			var e: Dictionary = un.get(id, {})
-			e["n"] = int(e.get("n", 0)) + 1
-			e["t"] = Time.get_unix_time_from_system()
-			e["cause"] = cause
-			un[id] = e
-			record_bot_event(int(b.get("bot_id", 0)), "goal_unreachable", "", str(p.get("kind", "wild")), pp, cause)
-			break
+		if absf(pos.y - pp.y) >= 2.6 or Vector2(pos.x - pp.x, pos.z - pp.z).length_squared() >= 196.0:
+			continue
+		var distance := pos.distance_squared_to(pp)
+		if distance < nearest_distance or (is_equal_approx(distance, nearest_distance) and _poi_id(p) == intended_id):
+			nearest = p
+			nearest_distance = distance
+	if not nearest.is_empty():
+		var id := _poi_id(nearest)
+		var e: Dictionary = un.get(id, {})
+		e["n"] = int(e.get("n", 0)) + 1
+		e["t"] = now_u
+		e["cause"] = cause
+		un[id] = e
+		record_bot_event(int(b.get("bot_id", 0)), "goal_unreachable", "", str(nearest["kind"]), nearest["pos"], cause)
 	while un.size() > 24:
 		var oldest := ""
 		var old_t := INF
@@ -3688,16 +3725,18 @@ func _abandon_unreachable_goal(b: Dictionary, goal: Vector3, nav_reason: String 
 		kept.append({"pos": goal, "until": now_s + 240.0})
 		_mark_poi_unreachable(b, goal, "nav_blocked", nav_reason)
 	var et: Vector3 = b.get("explore_target", Vector3.INF)
-	if et != Vector3.INF:
-		kept.append({"pos": et, "until": now_s + 240.0})
-		_mark_poi_unreachable(b, et, "nav_blocked", nav_reason)
+	# The movement command reports its own destination. A failure while
+	# fetching water provides no evidence about the pending expedition.
+	if et.is_finite() and et.distance_squared_to(goal) < 4.0:
 		b["explore_target"] = Vector3.INF
 		b["explore_dwell"] = 0.0
 	var sl: Dictionary = b.get("_s_loot", {})
-	if not sl.is_empty():
-		var sl_pos := _loot_entry_pos(sl)
-		kept.append({"pos": sl_pos, "until": now_s + 240.0})
-		var sl_id := str(sl.get("id", ""))
+	var sl_pos := _loot_entry_pos(sl)
+	var sl_id := str(sl.get("id", ""))
+	if not sl.is_empty() and (sl_pos.distance_squared_to(goal) < 4.0 or
+			preload("res://scripts/CoastMilitary.gd").loot_approach(sl_id, sl_pos).distance_squared_to(goal) < 4.0):
+		if not sl_pos.is_equal_approx(goal):
+			kept.append({"pos": sl_pos, "until": now_s + 240.0})
 		if sl_id.begins_with("death_loot_%d_" % int(b.get("bot_id", 0))):
 			# La ruta al cadaver no existe (agua, interior sellado, malla rota):
 			# un tropiezo aislado puede ser transitorio — al tercer bloqueo la
@@ -3834,6 +3873,7 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	# El hambre empuja hacia el monte: ahi estan la caza, las setas y la fruta,
 	# no en las ruinas que ya se saquearon.
 	var expedition := _bot_can_expedition(b)
+	var river_port := boat_travel.river_destination(self, b) if expedition else 0
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
 	# Visits that actually count against the beach/island bonus: coastal
 	# military tents live in the same x-band regions, so region counts would
@@ -3857,7 +3897,9 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	var best := Vector3.INF
 	var best_score := -1e9
 	var best_p: Dictionary = {}
-	# Dos pasadas: primero solo sitios no visitados; si ya los vio todos, cualquiera.
+	# Once the eligible sites are exhausted, a healthy expedition rotates
+	# through them in visit order. A planning query never consumes a visit.
+	var oldest_visit := visited.size()
 	for pass_i in range(2):
 		for p in pois:
 			var pp: Vector3 = p["pos"]
@@ -3938,6 +3980,8 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 					score -= 180.0
 					break # one occupied sector, not a penalty per squad member
 			if expedition:
+				if river_port != 0 and int(p.get("river_port", 0)) == river_port and not visited.has(pid):
+					score += 650.0
 				score += 600.0 / (1.0 + float(region_counts.get(_exploration_region(pp), 0)))
 				# First scout a strand on foot; once there, a nearby unvisited
 				# island is worth a crossing. The bonus decays with actual visits.
@@ -3950,14 +3994,13 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			# esto penaliza lo que el cuerpo no puede pagar ahora (lejos sin
 			# energia/reservas) y el historial de combate de ESA zona.
 			score *= _ai_poi_state_factor(b, pid, d)
-			if score > best_score:
+			var visit_order := visited.find(pid) if pass_i == 1 and expedition else -1
+			if visit_order < oldest_visit or (visit_order == oldest_visit and score > best_score):
+				oldest_visit = visit_order
 				best_score = score
 				best = pp
 				best_p = p
 		if best != Vector3.INF:
-			if pass_i == 1:
-				visited.clear()
-				mem["visited"] = visited
 			break
 	if best == Vector3.INF:
 		return {}
@@ -10798,6 +10841,7 @@ func _known_water_pos(b: Dictionary) -> Vector3:
 	var desperate := float(b.get("thirst", 100.0)) < 18.0
 	var best := Vector3.INF
 	var best_d := 420.0
+	var land := BoatTravel.Navigation.island_at(proxy.global_position)
 	for lid in known.keys():
 		var e = known[lid]
 		if not (e is Dictionary) or (str(lid).get_slice(":", 0) != "water" and str(e.get("kind", "")) != "water"):
@@ -10806,6 +10850,8 @@ func _known_water_pos(b: Dictionary) -> Vector3:
 		if not (ep is Array) or (ep as Array).size() < 3:
 			continue
 		var p := Vector3(float(ep[0]), float(ep[1]), float(ep[2]))
+		if BoatTravel.Navigation.island_at(p) != land:
+			continue
 		var d := proxy.global_position.distance_to(p)
 		if d < best_d and not _is_water_blacklisted(b, p) and (desperate or _bot_supply_goal_allowed(b, p)):
 			best_d = d
@@ -14030,24 +14076,6 @@ func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = fals
 		return true
 	return false
 
-func _can_leave_building_margin(from_pos: Vector3, to_pos: Vector3) -> bool:
-	if world == null or not ("wildlife_blockers" in world) or not world.has_method("is_bot_blocked_at"):
-		return false
-	# A bot may already be in the conservative nav halo after a door closes
-	# or after fleeing. Permit parallel/outward movement, never deeper into
-	# the building. Real collision rays still run below.
-	if world.is_bot_blocked_at(to_pos,-.45): return false
-	var a := Vector2(from_pos.x,from_pos.z)
-	var z := Vector2(to_pos.x,to_pos.z)
-	for blk in world.wildlife_blockers:
-		if not (blk is Dictionary) or not blk.has("house_bounds"): continue
-		var wall: Rect2 = blk.house_bounds
-		if wall.has_point(a) or not wall.grow(.9).has_point(a): continue
-		var near_a := Vector2(clampf(a.x,wall.position.x,wall.end.x),clampf(a.y,wall.position.y,wall.end.y))
-		var near_z := Vector2(clampf(z.x,wall.position.x,wall.end.x),clampf(z.y,wall.position.y,wall.end.y))
-		if z.distance_to(near_z) >= a.distance_to(near_a)-.001: return true
-	return false
-
 func _mark_step_block(branch: String, from_pos: Vector3, to_pos: Vector3, extra: Dictionary = {}) -> void:
 	var d := {"branch": branch, "from": from_pos, "to": to_pos}
 	if world != null and world.has_method("get_river_depth_at"):
@@ -14063,7 +14091,8 @@ func _is_step_blocked(from_pos: Vector3, to_pos: Vector3, allow_deep: bool = fal
 		if _is_pos_blocked(to_pos,-.45,allow_deep):
 			_mark_step_block("pos_blocked_core", from_pos, to_pos)
 			return true
-		if not _can_leave_building_margin(from_pos,to_pos):
+		var origin := Vector2(from_pos.x, from_pos.z)
+		if not world.has_method("is_bot_blocked_at") or world.is_bot_blocked_at(to_pos, 0.42, origin):
 			_mark_step_block("pos_blocked_margin", from_pos, to_pos)
 			return true
 	elif _is_pos_blocked(from_pos,0.42,allow_deep) and _wall_between(from_pos,to_pos):
@@ -15291,12 +15320,17 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		_stop_bot_motion(b)
 		return
 	# Si el paso frontal choca contra un obstaculo/agua, tantear angulos libres
-	if front_blocked and not _is_pos_blocked(cur, 0.25, deep_now):
+	# A bot already in a clearance margin also needs the steering probes.
+	# Each candidate still has to clear the core, walls, water and all margins.
+	if front_blocked and not _is_pos_blocked(cur, -0.45, deep_now):
 		var sign_pref := float(b.get("avoid_sign", 1.0))
 		var steered := false
+		var candidates := PackedVector3Array()
 		for deg in [28.0, -28.0, 56.0, -56.0, 88.0, -88.0, 125.0, -125.0]:
-			var ang := deg_to_rad(deg * sign_pref)
-			var cand_dir := dir.rotated(Vector3.UP, ang)
+			candidates.append(dir.rotated(Vector3.UP, deg_to_rad(deg * sign_pref)))
+		if step_diag.get("branch", "") == "pos_blocked_margin" and world.has_method("bot_margin_tangents"):
+			candidates.append_array(world.bot_margin_tangents(cur, 0.42))
+		for cand_dir in candidates:
 			var cand_pos := cur + cand_dir * step
 			if not _is_step_blocked(cur, cand_pos, deep_now) \
 					and (freeze_wet_limit < 0.0 or float(world.get_river_depth_at(cand_pos)) <= freeze_wet_limit):
@@ -15333,6 +15367,13 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 			step = minf(step, wet_speed * (1.0 - carry_ratio * 0.2) * delta)
 			new_pos = cur + chosen_dir * step
 	var gy := _ground_y(new_pos.x, new_pos.z, cur.y)
+	# On a listen server the sky probe can see the TOP of a barricade
+	# while a grounded actor is stepping out of its padding. The local
+	# foot probe reaches only 1.15 m above the actor; stay at the current
+	# height if there is no walkable step to that surface.
+	if gy > cur.y + 1.15 and not in_building_3d and world != null \
+			and world.has_method("is_bot_blocked_at") and world.is_bot_blocked_at(cur, 0.42):
+		gy = cur.y
 	if front_blocked:
 		new_pos.y = cur.y
 	elif on_stair_segment or (in_building_3d and absf(next_goal.y - cur.y) > 0.01):
@@ -20512,7 +20553,9 @@ func _bot_trip_water_member_tick(b: Dictionary, leg: Dictionary, delta: float) -
 		leg["done"] = "failed"
 		b["_trip_water_leg"] = leg
 		return false
-	if (not bool(leg.get("boat_prep", false)) and _bot_has_drink(proxy)) or float(b.get("thirst", 100.0)) >= 95.0:
+	# A sailor can already be hydrated while the return leg still needs
+	# bottled water. Finish boat preparation at the actual shore refill.
+	if not bool(leg.get("boat_prep", false)) and (_bot_has_drink(proxy) or float(b.get("thirst", 100.0)) >= 95.0):
 		b.erase("_trip_water_leg")
 		return false
 	if _is_water_blacklisted(b, target as Vector3) or _is_goal_blacklisted(b, target as Vector3, 8.0):
@@ -20645,6 +20688,14 @@ func _bot_trip_water_abort(b: Dictionary, hold: Dictionary, reason: String, now:
 func _bot_trip_water_tick(b: Dictionary, delta: float) -> bool:
 	var leg = b.get("_trip_water_leg", {})
 	if leg is Dictionary and not (leg as Dictionary).is_empty():
+		# Squad water legs report failure to their leader. Solo boat
+		# preparations have no leader to collect a failed or expired leg.
+		if bool(leg.get("boat_prep", false)) and (bool(leg.get("failed", false)) or str(leg.get("done", "")) == "failed" or Time.get_ticks_msec() > int(leg.get("until", 0))):
+			b.erase("_trip_water_leg")
+			if b.get("drink_at") == leg.get("pos"):
+				b["drink_at"] = Vector3.INF
+				b.erase("_reported_water")
+			return false
 		return _bot_trip_water_member_tick(b, leg as Dictionary, delta)
 	var hold = b.get("_trip_water", {})
 	if hold is Dictionary and not (hold as Dictionary).is_empty():
@@ -20833,7 +20884,17 @@ func _ai_load_memory() -> void:
 			mem["last_death_pos"] = Vector3(float(lp[0]), float(lp[1]), float(lp[2]))
 		else:
 			mem["last_death_pos"] = Vector3.INF
-		mem["visited"] = [] # cada sesión regenera el loot de las casas
+		# Older saves tracked observed and actually visited sites together.
+		# Only evidence of a physical visit belongs in the exploration history.
+		if sd.get("visited") is Array:
+			mem["visited"] = sd["visited"]
+		else:
+			var restored_visits: Array = []
+			var known: Dictionary = mem.get("known_locations", {})
+			for location in known:
+				if known[location] is Dictionary and int(known[location].get("visits", 0)) > 0:
+					restored_visits.append(location)
+			mem["visited"] = restored_visits
 		mem["sessions"] = int(mem.get("sessions", 0)) + 1
 		if bots.has(bid):
 			bots[bid]["_mem"] = mem
@@ -20918,7 +20979,7 @@ func _ai_save_memory() -> void:
 	for bid in _memory.keys():
 		var mem: Dictionary = _ensure_bot_memory(int(bid))
 		_ai_prune_and_summarize_memories(mem)
-		var sd := {}
+		var sd := {"visited": mem.get("visited", [])}
 		sd["strategy_evidence_v"] = int(mem.get("strategy_evidence_v", 1))
 		for field in PlanDiagnostics.MEMORY_FIELDS:
 			if mem.has(field):

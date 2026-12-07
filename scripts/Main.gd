@@ -18913,7 +18913,9 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # Movimiento del bot: mismos bloqueos que la fauna (_is_near_wildlife_blocker)
 # pero con la puerta abierta el vano, la burbuja de aproximacion y el interior
 # son transitables — los bots abren puertas y exploran casas como un jugador.
-func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0) -> bool:
+# When the actor is already in clearance padding, it may follow the edge or
+# retreat. Check that against each overlapping obstacle in the spatial index.
+func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
 	for idx in _blocker_grid.get(cell, []):
@@ -18922,30 +18924,57 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0) -> bool:
 		var door_is_open := _check_door_open(blocker.get("door", null), blocker)
 		if blocker.has("house_bounds"):
 			var bounds: Rect2 = blocker["house_bounds"]
-			# El exterior (>0.45 m fuera de los muros reales) es acera/patio libre
-			# para que el bot pueda acercarse hasta la puerta cerrada (~2 m) y
-			# abrirla sin quedar frenado a 4 m por el halo de lobos (grow(3.5)).
-			if bounds.grow(0.45 + extra_margin).has_point(p):
-				# Closing a door must not freeze a bot already inside the room.
-				# Only the doorway requires it to be open; wall/door bodies are
-				# still checked by the bot's swept movement probes.
-				if bounds.grow(-0.45).has_point(p):
-					continue
-				if door_is_open and _bot_house_pos_ok(p, bounds, blocker_pos, blocker):
-					continue
-				return true
-			continue
-		if blocker.get("tent_open", false) == true:
-			continue
-		var radius := float(blocker.get("radius", 1.8)) + extra_margin
-		if p.distance_to(Vector2(blocker_pos.x, blocker_pos.z)) <= radius:
-			if door_is_open:
-				var local_x := pos.x - blocker_pos.x
-				var local_z := pos.z - blocker_pos.z
-				if abs(local_x) <= 3.0 and local_z >= -5.5 and local_z <= 10.0:
-					continue
-			return true
+			# A closed door still permits movement inside. Only the exterior
+			# facade and the closed doorway belong to the wall padding.
+			if not bounds.grow(0.45 + extra_margin).has_point(p) or bounds.grow(-0.45).has_point(p):
+				continue
+			if door_is_open and _bot_house_pos_ok(p, bounds, blocker_pos, blocker):
+				continue
+		else:
+			if blocker.get("tent_open", false):
+				continue
+			var centre := Vector2(blocker_pos.x, blocker_pos.z)
+			if p.distance_to(centre) > float(blocker.get("radius", 1.8)) + extra_margin:
+				continue
+			if door_is_open and absf(pos.x - centre.x) <= 3.0 and pos.z - centre.y >= -5.5 and pos.z - centre.y <= 10.0:
+				continue
+		if margin_origin.is_finite():
+			var outward := _bot_margin_normal(blocker, margin_origin, extra_margin)
+			# Sub-millimetre tolerance for a tangent rounded to world coordinates.
+			if not outward.is_zero_approx() and outward.dot(p - margin_origin) >= -0.00005:
+				continue
+		return true
 	return false
+
+func _bot_margin_normal(blocker: Dictionary, point: Vector2, margin: float) -> Vector2:
+	if blocker.has("house_bounds"):
+		var bounds: Rect2 = blocker.house_bounds
+		if not bounds.grow(0.45 + margin).has_point(point):
+			return Vector2.ZERO
+		return (point - point.clamp(bounds.position, bounds.end)).normalized()
+	var centre: Vector3 = blocker.pos
+	var offset := point - Vector2(centre.x, centre.z)
+	if offset.length() > float(blocker.get("radius", 1.8)) + margin:
+		return Vector2.ZERO
+	return offset.normalized()
+
+# Two overlapping clearance rings can admit only their common tangent.
+# Sample exact geometry for that case; every candidate still goes through
+# the movement controller's normal water, obstacle and physics checks.
+func bot_margin_tangents(pos: Vector3, margin: float) -> PackedVector3Array:
+	var directions := PackedVector3Array()
+	var point := Vector2(pos.x, pos.z)
+	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
+	for idx in _blocker_grid.get(cell, []):
+		var blocker: Dictionary = wildlife_blockers[idx]
+		if blocker.get("tent_open", false):
+			continue
+		var outward := _bot_margin_normal(blocker, point, margin)
+		if not outward.is_zero_approx():
+			var tangent := Vector3(-outward.y, 0.0, outward.x)
+			directions.append(tangent)
+			directions.append(-tangent)
+	return directions
 
 # Posiciones transitables del bot dentro de una casa con la puerta abierta:
 # el interior libre (bounds.grow(-0.45)) y el pasillo recto del vano de la
