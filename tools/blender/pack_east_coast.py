@@ -133,7 +133,10 @@ def pack(source, target, select=None, collision=False):
     txt+=b" "*(-len(txt)%4)
     binary.extend(b"\0"*(-len(binary)%4))
     result=struct.pack("<4sIIII",b"glTF",2,28+len(txt)+len(binary),len(txt),0x4e4f534a)+txt
-    (DST/(target+".glb")).write_bytes(result+struct.pack("<II",len(binary),0x004e4942)+binary)
+    # The estuary has its own Godot import settings. Distinct source paths
+    # also invalidate pre-river caches when an existing checkout is updated.
+    filename = "estuary_" + target if target in {"mainland", "mainland_physics", "sea"} else target
+    (DST/(filename+".glb")).write_bytes(result+struct.pack("<II",len(binary),0x004e4942)+binary)
 
 
 if __name__ == "__main__":

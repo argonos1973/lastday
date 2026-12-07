@@ -162,6 +162,7 @@ var _progress_timer := 0.0
 # Profundidad de agua (rios/lagos): afecta velocidad y hundimiento visual, igual que el jugador
 var _water_depth := 0.0
 var _water_sink := 0.0
+var _physical_waterbed := false
 var _water_query_timer := 0.0
 
 # Huellas: contador de distancia recorrida y lado alterno de la pisada.
@@ -4604,11 +4605,12 @@ func _update_water_depth_impl(delta: float) -> void:
 	if _water_query_timer >= 0.25:
 		_water_query_timer = 0.0
 		var scene := get_tree().current_scene
+		_physical_waterbed = scene != null and scene.has_method("has_physical_riverbed") and scene.has_physical_riverbed()
 		if scene != null and scene.has_method("get_river_depth_at"):
 			_water_depth = float(scene.call("get_river_depth_at", global_position))
 		else:
 			_water_depth = 0.0
-	var target_sink: float = -clamp(_water_depth, 0.0, 1.4) * 0.35
+	var target_sink: float = 0.0 if _physical_waterbed else -clampf(_water_depth, 0.0, 1.4) * 0.35
 	_water_sink = lerp(_water_sink, target_sink, clampf(delta * 5.0, 0.0, 1.0))
 	if _visual_root != null and is_instance_valid(_visual_root):
 		_visual_root.position.y = _water_sink

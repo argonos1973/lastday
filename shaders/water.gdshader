@@ -16,7 +16,8 @@ uniform float beers_law = .8;
 uniform bool use_vertex_waves = true;
 uniform float wave_height = .025;
 uniform bool use_river_flow = true;
-uniform vec2 current_direction = vec2(1.0,0.0);
+// All reaches share one material. Their local +X axis always points downstream.
+uniform vec4 lake_cutout = vec4(0.0); // XZ centre and radii; enabled for connected river reaches.
 uniform float flow_speed = .35;
 uniform float flow_direction_multiplier = -1.0;
 uniform bool use_foam = true;
@@ -26,6 +27,8 @@ uniform vec3 mirror_color : source_color = vec3(.62,.78,.97);
 uniform float mirror_fresnel_power = 5.0;
 // Sea only: clear tinted shallows over the beach shelf (0 keeps lake/river).
 uniform float shallow_strength = 0.0;
+// XZ position and half-span of the river/sea mesh seam (zero disables it).
+uniform vec3 river_mouth_seam = vec3(0.0);
 uniform vec4 sea_wave_a;
 uniform vec4 sea_wave_b;
 uniform float sea_seconds = 0.0;
@@ -33,6 +36,7 @@ uniform float sea_state = 0.0;
 uniform vec2 sea_wind = vec2(1.0, 0.0);
 uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 varying vec3 world_pos;
+varying flat vec2 current_direction;
 
 // Same phase and height gradient as SeaSwell.pose on the rendered hull.
 vec2 sea_phase(vec2 p) {
@@ -41,12 +45,20 @@ vec2 sea_phase(vec2 p) {
 }
 
 void vertex() {
+    current_direction = normalize(MODEL_MATRIX[0].xz + vec2(.000001, 0.0));
     world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
     if (use_vertex_waves) {
         // Low-frequency noise avoids the long parallel ridges of sine waves.
         float wave = textureLod(foam_texture,world_pos.xz*.043+vec2(TIME*.018,-TIME*.013),0.0).r-.5;
         float swell = textureLod(foam_texture,world_pos.xz*.019+vec2(-TIME*.011,TIME*.015),0.0).r-.5;
-        VERTEX.y += (wave*.65 + swell*.35) * wave_height;
+        float wave_weight = 1.0;
+        if (river_mouth_seam.z > 0.0) {
+            // The sea and channel have different vertex spacing. Pin both
+            // edge rows to mean level so the displaced surfaces stay joined.
+            vec2 d = abs(world_pos.xz - river_mouth_seam.xy);
+            wave_weight = smoothstep(.05, 4.0, max(d.x, d.y - river_mouth_seam.z));
+        }
+        VERTEX.y += (wave*.65 + swell*.35) * wave_height * wave_weight;
         if (shallow_strength > 0.0) {
             vec2 phase = sea_phase(world_pos.xz);
             float deep = smoothstep(.02,.85,1.0-length(UV-vec2(.5))*2.0);
@@ -59,6 +71,7 @@ void vertex() {
 }
 
 void fragment() {
+    if (lake_cutout.z > 0.0 && length((world_pos.xz-lake_cutout.xy)/lake_cutout.zw) < .999) { discard; }
     if (inside_boat(world_pos)) { discard; }
     vec2 flow = current_direction * flow_speed * flow_direction_multiplier;
     if (!use_river_flow) { flow = vec2(.14,.09); }

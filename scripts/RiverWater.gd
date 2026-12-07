@@ -4,11 +4,14 @@ class_name RiverWater
 const Swell = preload("res://scripts/SeaSwell.gd")
 const BoatMask = preload("res://scripts/BoatWaterMask.gd")
 var open_sea := false
+var river_mouth_seam := Vector3.ZERO
 var sea_surface: Swell.SurfaceSampler
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
 var _is_lake := false
+var shared_channel_material := false
+var updates_channel_hulls := false
 # Configure before entering the tree. Wave animation and sky lighting do not
 # depend on a cubemap capture of the surrounding scene.
 var scene_reflections_enabled := true
@@ -27,7 +30,7 @@ func _ready() -> void:
 	# Hull presentation runs at 100. Mask the same transform that is drawn.
 	process_priority = 110
 	if material_override != null:
-		_material = material_override.duplicate()
+		_material = material_override if shared_channel_material else material_override.duplicate()
 		material_override = _material
 	if _is_lake and scene_reflections_enabled:
 		layers = 1 << 19
@@ -60,11 +63,10 @@ func _ready() -> void:
 		_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
 	if _material is ShaderMaterial:
 		if open_sea:
+			_material.set_shader_parameter("river_mouth_seam", river_mouth_seam)
 			_material.set_shader_parameter("shallow_strength", 1.0)
 			sea_surface = Swell.SurfaceSampler.new(mesh,global_transform)
 			sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
-		var direction := global_basis.x.normalized()
-		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
 		_material.set_shader_parameter("wave_height", .026 if _is_lake else .045)
 		_material.set_shader_parameter("flow_speed", .35 if _is_lake else .48)
@@ -78,11 +80,11 @@ func _ready() -> void:
 	_update_mirror()
 	# Shader TIME already animates river flow. Only legacy UV animation and
 	# lake reflection maintenance need a CPU callback.
-	set_process(open_sea or _reflection != null or _material is StandardMaterial3D)
+	set_process(updates_channel_hulls or open_sea or _reflection != null or _material is StandardMaterial3D)
 
 func _process(delta: float) -> void:
 	_time += delta
-	if (open_sea or _is_lake) and _material is ShaderMaterial:
+	if (updates_channel_hulls or open_sea or _is_lake) and _material is ShaderMaterial:
 		BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
 		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)

@@ -559,7 +559,7 @@ func _exit_tree() -> void:
 
 #region Hull geometry
 func contains_hull_at(pos: Vector3, yaw: float) -> bool:
-	if not Coast.BOUNDS.grow(-3).has_point(Vector2(pos.x, pos.z)):
+	if not _inside_boating_bounds(pos):
 		return false
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
 	var side := Vector3(cos(yaw), 0, -sin(yaw))
@@ -573,12 +573,9 @@ func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
 		if absf(point.x - Coast.PIER.x) <= 10.4 and absf(point.z - Coast.PIER.z) <= 1.4:
 			return false
-		if world.get_sea_depth_at(point) < float(sample[2]):
+		if _hull_depth(point) < float(sample[2]):
 			return false
 	return true
-
-func clamp_to_lake(pos: Vector3) -> Vector3:
-	return Vector3(pos.x, mooring.y, pos.z) if contains_hull_at(pos, rotation.y) else mooring
 
 func settle_mooring() -> void:
 	_mooring_settled = true
@@ -604,14 +601,14 @@ func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 			var offset := p - at
 			if _boarding_distance_local(Vector3(side.dot(offset), 0, heading.dot(offset))) > BOARD_DISTANCE - .04:
 				continue
-			var hit: Dictionary = world.east_ground_hit(p)
+			var hit := _shore_hit(p)
 			if hit.is_empty() or hit.normal.y < .8 or hit.position.y > 1.5:
 				continue
-			var depth: float = Coast.WATER_Y - hit.position.y
+			var depth: float = world.get_river_surface_y_at(at) - hit.position.y
 			if depth > ((.05 if bot else .35) if wade else -.015):
 				continue
 			var pos: Vector3 = hit.position + Vector3.UP * .08
-			if bot and world.get_sea_depth_at(pos) > .06:
+			if bot and _hull_depth(pos) > .06:
 				continue
 			if _exit_clear(pos):
 				return {"position": pos}
@@ -726,7 +723,7 @@ func simulate(delta: float) -> void:
 	if anchored:
 		u = move_toward(u, 0.0, delta * .7)
 	if underway or velocity.length_squared() > 1e-6:
-		var depth: float = world.get_sea_depth_at(global_position)
+		var depth := _hull_depth(global_position)
 		board = move_toward(board, clampf((depth - .7) / .9, 0.0, 1.0), delta * .5)
 	w += force.dot(port) / MASS * delta
 	w *= exp(-delta * lerpf(1.1, 3.8, board))
@@ -756,25 +753,28 @@ func simulate(delta: float) -> void:
 			rotation.y = yaw
 		else:
 			yaw_rate = 0.0
-	var proposed := global_position + velocity * delta
-	if velocity.length_squared() > 1e-8:
+	var motion := velocity
+	if not anchored:
+		motion += world.get_river_current_at(global_position)
+	var proposed := global_position + motion * delta
+	if motion.length_squared() > 1e-8:
 		if contains_hull_at(proposed, rotation.y):
-			global_position = Vector3(proposed.x, mooring.y, proposed.z)
+			global_position = _float_at(proposed)
 		else:
 			if velocity.length() > .8:
 				bumps += 1
 			# A glancing contact keeps its tangential motion. Canceling the
 			# whole velocity traps a sailing boat against a lee shore: the
 			# wind presses it inland before the keel can build steerage.
-			var x_step := global_position + Vector3(velocity.x * delta, 0, 0)
-			var z_step := global_position + Vector3(0, 0, velocity.z * delta)
-			var slide_x := absf(velocity.x) > .001 and contains_hull_at(x_step, rotation.y)
-			var slide_z := absf(velocity.z) > .001 and contains_hull_at(z_step, rotation.y)
-			if slide_x and (not slide_z or absf(velocity.x) > absf(velocity.z)):
-				global_position = x_step
+			var x_step := global_position + Vector3(motion.x * delta, 0, 0)
+			var z_step := global_position + Vector3(0, 0, motion.z * delta)
+			var slide_x := absf(motion.x) > .001 and contains_hull_at(x_step, rotation.y)
+			var slide_z := absf(motion.z) > .001 and contains_hull_at(z_step, rotation.y)
+			if slide_x and (not slide_z or absf(motion.x) > absf(motion.z)):
+				global_position = _float_at(x_step)
 				velocity.z = 0.0
 			elif slide_z:
-				global_position = z_step
+				global_position = _float_at(z_step)
 				velocity.x = 0.0
 			else:
 				velocity *= -.12
@@ -819,7 +819,7 @@ func departure_waypoint() -> Vector3:
 		if clear:
 			# Favor deeper water over following the bank. With the board
 			# raised, leeway can pin a nearly parallel course to a lee shore.
-			var score: float = world.get_sea_depth_at(destination) - absf(turn) * .15
+			var score: float = _hull_depth(destination) - absf(turn) * .15
 			if score > best_score:
 				best = destination
 				best_score = score
@@ -1058,7 +1058,7 @@ func view_swell(seconds: float) -> Transform3D:
 	var squat := .018 * clampf(u / 5.0, 0.0, 1.0)
 	var target_pitch := atan2(fore - aft, 5.8) + squat
 	var target_roll := atan2(port_h - stbd, 2.0) * .8
-	var heave := (fore + aft + port_h + stbd) * .25 - Coast.WATER_Y
+	var heave := (fore + aft + port_h + stbd) * .25 - (global_position.y + FLOAT_OFFSET)
 	if dt <= 0.0:
 		_vis_pitch = target_pitch
 		_vis_roll = target_roll
@@ -1073,7 +1073,9 @@ func view_swell(seconds: float) -> Transform3D:
 	return Transform3D(basis, Vector3(0, _vis_heave, 0))
 
 func surface_height_at(point: Vector3) -> float:
-	return super(point)
+	if Coast.BOUNDS.has_point(Vector2(point.x, point.z)):
+		return _sea_height_at(point)
+	return world.get_river_surface_y_at(point)
 
 func _sample_water_velocity(delta: float) -> bool:
 	if delta <= 0.0:

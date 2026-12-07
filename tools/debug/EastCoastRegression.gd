@@ -529,7 +529,7 @@ func run() -> void:
 	terrain.free()
 	# Baked beach: 100 m visual pieces with blend weights in range (a stale
 	# layer reference once wrote UVs into them) and range-culled clutter.
-	var beach: Node3D=load(C.DIR+"mainland.glb").instantiate()
+	var beach: Node3D=load(C.DIR+"estuary_mainland.glb").instantiate()
 	var pieces:=0
 	var clutter:=0
 	var weights_ok:=true

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://b2scohe0mvmb1"
-path="res://.godot/imported/mainland.glb-b5061000fcf8284b4a8cb276fbca0fe0.scn"
+uid="uid://bxcrnlvjllxrs"
+path="res://.godot/imported/estuary_sea.glb-e5479962d07bd3a83d306b2519a96f76.scn"
 
 [deps]
 
-source_file="res://assets/models/environment/east_coast/mainland.glb"
-dest_files=["res://.godot/imported/mainland.glb-b5061000fcf8284b4a8cb276fbca0fe0.scn"]
+source_file="res://assets/models/environment/east_coast/estuary_sea.glb"
+dest_files=["res://.godot/imported/estuary_sea.glb-e5479962d07bd3a83d306b2519a96f76.scn"]
 
 [params]
 
@@ -24,7 +24,7 @@ nodes/import_as_skeleton_bones=false
 nodes/use_name_suffixes=true
 nodes/use_node_type_suffixes=true
 meshes/ensure_tangents=true
-meshes/generate_lods=true
+meshes/generate_lods=false
 meshes/create_shadow_meshes=true
 meshes/light_baking=1
 meshes/lightmap_texel_size=0.2
@@ -35,7 +35,7 @@ animation/fps=30
 animation/trimming=false
 animation/remove_immutable_tracks=true
 animation/import_rest_as_RESET=false
-import_script/path=""
+import_script/path="res://tools/blender/CoastalMouthImport.gd"
 materials/extract=0
 materials/extract_format=0
 materials/extract_path=""

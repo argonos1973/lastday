@@ -1,6 +1,8 @@
 extends StaticBody3D
 
 const MODEL := preload("res://assets/models/props/rowboat_animated.glb")
+const Coast = preload("res://scripts/EastCoast.gd")
+const FLOAT_OFFSET := .2
 const Swell := preload("res://scripts/SeaSwell.gd")
 const CYCLE := 2.0
 const MAX_SPEED := 3.2
@@ -32,6 +34,7 @@ var world: Node
 var visual: Node3D
 var hull_swell := Transform3D.IDENTITY
 var _water_seconds := 0.0
+var _sea_surface: Swell.SurfaceSampler
 var animation_player: AnimationPlayer
 var passenger: Node3D
 var companion_id := ""
@@ -306,19 +309,59 @@ func water_local(pos: Vector3) -> Vector3:
 func contains_hull(pos: Vector3) -> bool:
 	return contains_hull_at(pos,rotation.y)
 
-func contains_hull_at(pos: Vector3, _yaw: float) -> bool:
-	var p := water_local(pos)
-	var radii := lake_size * 0.425 - Vector2.ONE * HULL_MARGIN
-	return radii.x > 0 and radii.y > 0 and pow(p.x / radii.x, 2) + pow(p.z / radii.y, 2) <= 1.0
+# The western side of the sea bounds opens only wherever the river actually
+# carries enough water. The other three limits still protect the edge of the map.
+func _inside_boating_bounds(pos: Vector3) -> bool:
+	var point := Vector2(pos.x, pos.z)
+	if Coast.BOUNDS.grow(-3).has_point(point):
+		return true
+	# The playable sea is inset 3 m to clear its perimeter walls. Only its
+	# western mouth has no wall; its full width joins the freshwater bed.
+	if Coast.BOUNDS.has_point(point) and absf(pos.z - Coast.Mouth.Z) < Coast.Mouth.HALF_WIDTH:
+		return pos.x < Coast.Mouth.COAST_ORIGIN_X + 3.0
+	return world.get_river_depth_at(pos) > 0.0
+
+func _hull_depth(point: Vector3) -> float:
+	if Coast.BOUNDS.has_point(Vector2(point.x, point.z)):
+		var sea: float = world.get_sea_depth_at(point)
+		if sea >= .5:
+			return sea
+		return maxf(sea, world.get_river_depth_at(point))
+	return world.get_river_depth_at(point)
+
+func _float_at(pos: Vector3) -> Vector3:
+	pos.y = world.get_river_surface_y_at(pos) - FLOAT_OFFSET
+	return pos
+
+func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+	if not pos.is_finite() or world == null or not _inside_boating_bounds(pos):
+		return false
+	var heading := Vector3(sin(yaw), 0, cos(yaw))
+	var side := Vector3(cos(yaw), 0, -sin(yaw))
+	var offshore := Coast.BOUNDS.has_point(Vector2(pos.x, pos.z))
+	for offset: Vector3 in [Vector3.ZERO, heading * 2.35, -heading * 2.35, side, -side]:
+		var point := pos + offset
+		if absf(point.x - Coast.PIER.x) <= 10.25 and absf(point.z - Coast.PIER.z) <= 1.22:
+			return false
+		# The pointed ends rise clear of the keel. The original lake berth
+		# floats in shallow water; retain the verified .27 m offshore draft.
+		var draft := .27 if offshore or offset == Vector3.ZERO else .15
+		if _hull_depth(point) < draft:
+			return false
+	return true
 
 func clamp_to_lake(pos: Vector3) -> Vector3:
+	if world != null and contains_hull(pos):
+		return _float_at(pos)
+	# Before the world exists (new boat) or for an invalid legacy save,
+	# project back inside its original lake as before.
 	var p := water_local(pos)
 	var radii := lake_size * 0.425 - Vector2.ONE * HULL_MARGIN
 	var radius := Vector2(p.x / radii.x, p.z / radii.y).length()
 	if radius > 1.0:
 		p.x /= radius
 		p.z /= radius
-	p.y = -0.20
+	p.y = -FLOAT_OFFSET
 	return lake_center + p.rotated(Vector3.UP, lake_yaw)
 
 func simulate(delta: float) -> void:
@@ -327,7 +370,7 @@ func simulate(delta: float) -> void:
 		_axis = Vector2.ZERO
 	if occupant != 0 and occupant_standing and _offset_overboard(_stand_offset):
 		# El ocupante camino mas alla de la borda: cae al agua ahi mismo.
-		exit_position = clamp_to_lake(global_position + global_basis * Vector3(_stand_offset.x, 0.0, _stand_offset.z))
+		exit_position = _float_at(global_position + global_basis * Vector3(_stand_offset.x, 0.0, _stand_offset.z))
 		_release_passenger()
 		_send_state()
 		return
@@ -339,12 +382,15 @@ func simulate(delta: float) -> void:
 	if steer.x != 0.0:
 		var old_yaw := rotation.y
 		rotation.y -= steer.x * delta * 0.7
-		if boat_id != "lake" and not contains_hull(global_position):
+		if not contains_hull(global_position):
 			rotation.y = old_yaw
-	var proposed := global_position + global_basis.z * speed * delta
-	if speed != 0:
+	var motion := global_basis.z * speed
+	if occupant != 0:
+		motion += world.get_river_current_at(global_position)
+	if not motion.is_zero_approx():
+		var proposed := global_position + motion * delta
 		if contains_hull(proposed):
-			global_position = proposed
+			global_position = _float_at(proposed)
 		else:
 			speed = 0.0
 	if rowing:
@@ -410,10 +456,42 @@ func _local_input() -> Vector2:
 # Presentation only. Sample the swell in world space so turning or orbiting
 # the camera does not restart a wave. Lake chop is smaller than open sea.
 func view_swell(seconds: float) -> Transform3D:
+	if Coast.BOUNDS.has_point(Vector2(global_position.x, global_position.z)):
+		return _sea_swell(seconds)
 	var underway := smoothstep(.04, 1.1, _fx_speed)
 	return Swell.pose(global_position, global_basis, seconds, underway * .32)
 
+func _sea_height_at(point: Vector3) -> float:
+	if _sea_surface == null:
+		var water := world.get_node_or_null("CoastalWater")
+		if water != null:
+			_sea_surface = water.get("sea_surface")
+	if _sea_surface != null:
+		var sampled := _sea_surface.height_at(point,_water_seconds)
+		if is_finite(sampled):
+			return sampled
+	var depth := Coast.EastCoastDepth.depth(point)
+	var deep := smoothstep(.02, .85, depth / 2.6)
+	var edge := Vector2(point.x, point.z) - Coast.BOUNDS.position
+	var far_edge := Coast.BOUNDS.size - edge
+	deep *= smoothstep(0, 24, minf(minf(edge.x, edge.y), minf(far_edge.x, far_edge.y)))
+	return Coast.WATER_Y + Swell.height(point, _water_seconds, deep, Swell.wind_scale(world, _water_seconds))
+
+func _sea_swell(seconds: float) -> Transform3D:
+	_water_seconds = seconds
+	# A mooring constrains drift, not buoyancy. Sample the hull footprint so
+	# the bow and stern follow a wave together instead of pivoting at a point.
+	var fore := surface_height_at(global_position + global_basis.z*2.0)
+	var aft := surface_height_at(global_position - global_basis.z*2.0)
+	var port := surface_height_at(global_position - global_basis.x*.7)
+	var starboard := surface_height_at(global_position + global_basis.x*.7)
+	var up := Vector3((port-starboard)/1.4, 1, (aft-fore)/4.0).normalized()
+	return Transform3D(Basis(Quaternion(Vector3.UP,up)),
+		Vector3(0,(fore+aft+port+starboard)*.25-(global_position.y + FLOAT_OFFSET),0))
+
 func surface_height_at(point: Vector3) -> float:
+	if Coast.BOUNDS.has_point(Vector2(point.x, point.z)):
+		return _sea_height_at(point)
 	var p := to_local(point)
 	var up := hull_swell.basis.y
 	return global_position.y + hull_swell.origin.y + WATER_Y - (up.x*p.x+up.z*p.z)/up.y
@@ -618,6 +696,8 @@ func find_exit_position() -> Dictionary:
 	return result
 
 func find_exit_at(at: Vector3) -> Dictionary:
+	if boat_id != "lake":
+		return _find_bank_exit(at)
 	var p := water_local(at)
 	var radii := lake_size * 0.425
 	var angle := atan2(p.z / radii.y, p.x / radii.x)
@@ -632,11 +712,43 @@ func find_exit_at(at: Vector3) -> Dictionary:
 		var query := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 8.0, pos - Vector3.UP * 3.0, 1)
 		query.exclude = [get_rid()]
 		var ground := get_world_3d().direct_space_state.intersect_ray(query)
-		if ground.is_empty() or ground.normal.y < 0.8 or ground.position.y < lake_center.y - 0.15 or ground.position.y > lake_center.y + 1.5:
+		if ground.is_empty() or ground.normal.y < 0.8 or ground.position.y < lake_center.y - .65 or ground.position.y > lake_center.y + 1.5:
 			continue
 		pos.y = ground.position.y + 0.12
 		if _exit_clear(pos):
 			return {"position": pos}
+	return _find_bank_exit(at) if Vector2(p.x / radii.x, p.z / radii.y).length() > .84 else {}
+
+func _shore_hit(point: Vector3) -> Dictionary:
+	if Coast.BOUNDS.has_point(Vector2(point.x, point.z)):
+		return world.east_ground_hit(point)
+	var q := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 3.0, point - Vector3.UP * 5.0, 1)
+	q.exclude = [get_rid()]
+	if is_instance_valid(passenger):
+		q.exclude = [get_rid(), passenger.get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+func _find_bank_exit(at: Vector3) -> Dictionary:
+	if at.x > Coast.PIER.x + 15 and world.get_sea_depth_at(at) > 1.8:
+		return {}
+	var waterline: float = world.get_river_surface_y_at(at)
+	for radius: float in [2.4, 3.5, 4.4]:
+		for i in 12:
+			var point := at + Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 12) * radius
+			var coastal := Coast.BOUNDS.has_point(Vector2(point.x, point.z))
+			if not coastal and world.get_river_depth_at(point) > .02:
+				continue
+			var hit := _shore_hit(point)
+			if hit.is_empty() or hit.normal.y < .8:
+				continue
+			# Inland ground can lie just below the rendered waterline outside
+			# the river mask. Coastal piers and beach are physically above it.
+			var min_height := waterline + (.015 if coastal else -.65)
+			if hit.position.y < min_height or hit.position.y > waterline + 1.5:
+				continue
+			var pos: Vector3 = hit.position + Vector3.UP * .08
+			if _exit_clear(pos):
+				return {"position": pos}
 	return {}
 
 func _exit_clear(pos: Vector3) -> bool:

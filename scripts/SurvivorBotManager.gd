@@ -991,7 +991,7 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 			return
 		cands.append({"pos":target_pt, "d":d, "retry_at":retry_at})
 	for seg in world._default_river_segments():
-		if not (seg is Dictionary):
+		if not (seg is Dictionary) or not bool(seg.get("potable", true)):
 			continue
 		var c: Vector3 = seg.get("center", Vector3.ZERO)
 		var sz: Vector2 = seg.get("size", Vector2.ZERO)

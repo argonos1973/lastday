@@ -2,6 +2,7 @@ extends RefCounted
 const GraphicsSettings=preload("res://scripts/GraphicsSettings.gd")
 
 const DIR := "res://assets/models/environment/east_coast/"
+const Mouth = preload("res://scripts/RiverMouth.gd")
 const Landscape = preload("res://scripts/CoastLandscape.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
@@ -78,7 +79,7 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					m.material_override=Landscape.ground_material()
 				elif str(m.name).ends_with("Details"):
 					m.material_override=Landscape.rock_material()
-				elif name_=="mainland" and str(m.name).begins_with("PlayaDressing"):
+				elif name_=="estuary_mainland" and str(m.name).begins_with("PlayaDressing"):
 					# Baked beach clutter in 100 m chunks: vertex-coloured, lit
 					# from both sides (grass blades, seaweed) and range-culled.
 					m.material_override=Landscape.dressing_material()
@@ -86,7 +87,7 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					m.visibility_range_end=150
 					m.visibility_range_end_margin=20
 					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-				elif name_=="mainland":
+				elif name_=="estuary_mainland":
 					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.ground_material()
 					# Long shoreline bounds must not cull at their distant centre.
 					m.visibility_range_end=0
@@ -124,9 +125,9 @@ static func create(world, server: bool) -> void:
 	var centre := BOUNDS.get_center()
 	world._create_invisible_collision_box("EastSeabed",Vector3(centre.x,-6.4,centre.y),
 		Vector3(BOUNDS.size.x,.4,BOUNDS.size.y),1|BED_LAYER)
-	install_part(world,"mainland",Vector3(500,0,0),server,0)
+	install_part(world,"estuary_mainland",Vector3(500,0,0),server,0)
 	if not server:
-		var art: Node3D=load(DIR+"sea.glb").instantiate()
+		var art: Node3D=load(DIR+"estuary_sea.glb").instantiate()
 		var water:=Landscape.Water.new()
 		water.name="CoastalWater"
 		water.mesh=(art.find_child("MarCostero",true,false) as MeshInstance3D).mesh
@@ -134,6 +135,7 @@ static func create(world, server: bool) -> void:
 		water.material_override=MaterialFactory.make_river_water_material()
 		water.scene_reflections_enabled=false
 		water.open_sea=true
+		water.river_mouth_seam = Mouth.WAVE_SEAM
 		water.layers=1<<16
 		water.set_is_lake(true)
 		water.add_to_group("river_water")
@@ -226,6 +228,8 @@ class EastCoastDepth:
 			floor_y=maxf(floor_y,lerpf(.56,-.35,(u-500)/4))
 		elif u<526:
 			floor_y=maxf(floor_y,lerpf(-.35,-2,(u-504)/8) if u<512 else lerpf(-2,-6,(u-512)/14))
+		if u >= 465.0 and u <= 526.0:
+			return Mouth.cut_height(pos.z, floor_y)
 		return floor_y
 
 static func append_forest(world, batches: Array, positions: Array) -> void:
@@ -282,7 +286,7 @@ static func append_ground_cover(world) -> void:
 				if mainland:
 					var inland:=p.x
 					p.x+=500+shore_shift(p.z)
-					if station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
+					if absf(p.z - Mouth.Z) < Mouth.BANK_WIDTH or station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
 						continue
 					shore_cover=1.0-smoothstep(-13.0,-2.0,inland)
 					p.y=world._get_exact_ground_y(p.x,p.z)

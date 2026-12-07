@@ -22,6 +22,8 @@ const ItemScript = preload("res://scripts/Item.gd")
 const ItemThumbnail3DScript = preload("res://scripts/ItemThumbnail3D.gd")
 const AudioSystemScript = preload("res://scripts/AudioSystem.gd")
 const WorldActionScript = preload("res://scripts/WorldAction.gd")
+const RiverCourse = preload("res://scripts/RiverCourse.gd")
+const RiverTerrain = preload("res://scripts/RiverTerrain.gd")
 const RiverWaterScript = preload("res://scripts/RiverWater.gd")
 const FishControllerScript = preload("res://scripts/FishController.gd")
 const WildlifeControllerScript = preload("res://scripts/WildlifeController.gd")
@@ -2014,6 +2016,22 @@ func _update_celestial_follow() -> void:
 
 var _cached_river_water: Array = []
 var _river_water_cache_dirty := true
+var _channel_material: ShaderMaterial
+
+func _share_river_surface(water: RiverWater) -> void:
+	if not water.material_override is ShaderMaterial:
+		return
+	if _channel_material == null:
+		const Course = preload("res://scripts/RiverCourse.gd")
+		_channel_material = water.material_override.duplicate()
+		var radii: Vector2 = Course.LAKE_SIZE * .425
+		_channel_material.set_shader_parameter("lake_cutout", Vector4(Course.LAKE.x, Course.LAKE.z, radii.x, radii.y))
+		_channel_material.set_shader_parameter("flow_direction_multiplier", 1.0)
+		_channel_material.set_shader_parameter("river_mouth_seam", Course.Mouth.WAVE_SEAM)
+		# One hull-mask upload serves every chord, including overlaps at bends.
+		water.updates_channel_hulls = true
+	water.shared_channel_material = true
+	water.material_override = _channel_material
 
 func _update_water_night_amount() -> void:
 	if day_cycle == null:
@@ -8390,9 +8408,9 @@ func _create_map() -> void:
 	_hill_grid.clear()
 	_road_segments = _generate_road_segments() # Reserve the real route before generating relief.
 	river_segments_data = _default_river_segments()
-	_create_invisible_collision_box("GroundCollision", Vector3(0, -0.1, (CityExpansion.SOUTH_LIMIT-MAP_EXTENT)*.5), Vector3(MAP_EXTENT * 2.0, 0.2, MAP_EXTENT+CityExpansion.SOUTH_LIMIT))
 	var is_client: bool = net != null and net.is_connected and not net.is_host and not net.is_dedicated_server
 	var is_server: bool = net != null and net.is_dedicated_server
+	_create_river_ground(not is_server)
 	if not is_server:
 		_create_leafy_floor_ground()
 		if _loading_label != null:
@@ -8622,10 +8640,8 @@ var _road_segments: Array = []:
 		_road_cells_valid = false
 
 func _road_waypoints() -> Array:
-	# Curved road from south to north, avoiding river crossings.
-	# River inner loop crosses x~9 near z=-52 and z=70.
-	# Tributary south runs near x=8-20 from z=70 to z=385.
-	# Road curves west to avoid those areas.
+	# The road stays west of the southern tributary between the village
+	# and city. Its established crossings keep their shallow ford profiles.
 	return [
 		Vector3(9, 0, -200),
 		Vector3(9, 0, -120),
@@ -10722,9 +10738,19 @@ func _create_survival_objectives() -> void:
 			_mark_world_action_visual(log_b_name)
 		var wood_action = _create_world_action("wood_%d" % i, "wood", "Troncos aprovechables", wood_pos, Vector3(1.9, 0.8, 1.2), Color(0.20, 0.12, 0.055), false, false)
 		wood_action.set_meta("visual_name", log_a_name + "|" + log_b_name)
-	var stone_bank_segments := [0, 4, 9, 13]
-	for i in range(4):
-		var seg: Dictionary = river_segments_data[stone_bank_segments[i % stone_bank_segments.size()]]
+	# The four persistent starter pickups belong beside the village. Chord
+	# indices move when a headwater is added or a bend is resampled.
+	var village_banks := [Vector2(-69,-54), Vector2(-19,-57), Vector2(39,-65), Vector2(71,-19)]
+	for i in range(village_banks.size()):
+		var anchor: Vector2 = village_banks[i]
+		var seg: Dictionary = river_segments_data[0]
+		var nearest := INF
+		for candidate in river_segments_data:
+			var midpoint: Vector3 = candidate.center
+			var distance := anchor.distance_squared_to(Vector2(midpoint.x, midpoint.z))
+			if distance < nearest:
+				seg = candidate
+				nearest = distance
 		var seg_center: Vector3 = seg["center"]
 		var seg_size: Vector2 = seg["size"]
 		var seg_angle := deg_to_rad(float(seg["yaw"]))
@@ -10737,7 +10763,7 @@ func _create_survival_objectives() -> void:
 		var pos_out := seg_center + along_off - seg_across * bank_dist
 		# Place on the land side that is closer to the map centre (playable interior).
 		var stone_pos: Vector3 = pos_in if Vector2(pos_in.x, pos_in.z).length() < Vector2(pos_out.x, pos_out.z).length() else pos_out
-		stone_pos.y = 0.04
+		stone_pos.y = _get_ground_height(stone_pos) + 0.04
 		var stone_scale := _world_rng.randf_range(0.11, 0.16)
 		var stone_rot := _world_rng.randf_range(0, 180)
 		# Draw the grass tuft params up front so a depleted id skips creation
@@ -10877,6 +10903,7 @@ func _create_river_drink_zones() -> void:
 	var segments := _default_river_segments()
 	for i in range(segments.size()):
 		var seg: Dictionary = segments[i]
+		if not bool(seg.get("potable",true)): continue
 		var center: Vector3 = seg["center"]
 		var size: Vector2 = seg["size"]
 		var yaw: float = float(seg["yaw"])
@@ -10894,7 +10921,8 @@ func _create_river_drink_zones() -> void:
 				var ex: float = cos(theta) * half_l * ellipse_scale
 				var ez: float = sin(theta) * half_w * ellipse_scale
 				var zone_pos := center + along * ex + across * ez
-				zone_pos.y = 0.05
+				if _lake_channel_opening(zone_pos): continue
+				zone_pos.y = center.y
 				var action = _create_world_action(
 					"drink_%d_%d" % [i, j], "drink_water", "Orilla del lago",
 					zone_pos, Vector3(3.0, 0.5, 3.0), Color(0.08, 0.22, 0.48, 0.0), true, false
@@ -15779,7 +15807,7 @@ func _create_rocky_foothills() -> void:
 			height = _terrain_rng.randf_range(0.8, 2.8) # Muy suaves y caminables
 		
 		# Now check river with actual hill radius as margin
-		if _is_near_river(pos, max(radius_x, radius_z) + 5.0):
+		if _is_near_river(pos, maxf(radius_x, radius_z) * 1.35 + 5.0):
 			continue
 		
 		# Color de tierra verdosa para las colinas
@@ -15975,27 +16003,51 @@ func _create_polyhaven_boulder(pos: Vector3, scale_value: Vector3) -> void:
 		_create_invisible_collision_box("PolyhavenBoulderCollision", pos, Vector3(scale_value.x * 0.92, scale_value.y, scale_value.z * 0.92))
 
 func _create_mountain_river() -> void:
-	var segments := _default_river_segments()
-	river_segments_data = segments.duplicate(true)
-	for segment in segments:
-		var center: Vector3 = segment["center"]
-		var size: Vector2 = segment["size"]
-		var yaw: float = float(segment["yaw"])
-		await _create_river_segment(center, size, yaw)
-		_decorate_river_area(center, size, yaw)
-		await _create_dense_river_bank_vegetation(center, size, yaw)
-		_create_river_seam_cover(center, size, yaw)
-		_create_fish_school(center, size, yaw)
-	# Extra tall grass around lake segments (large sizes indicate lake)
-	for segment in segments:
-		var center: Vector3 = segment["center"]
-		var size: Vector2 = segment["size"]
-		var yaw: float = float(segment["yaw"])
-		if size.x >= 60.0:
-			await _create_lake_bank_tall_grass(center, size, yaw)
-			await _create_lake_shore_rocks(center, size, yaw)
-			_create_lake_granite_shore(center, size, yaw)
-			_create_lake_rowboat(center, size, yaw)
+	for i in range(river_segments_data.size()):
+		var segment: Dictionary = river_segments_data[i]
+		var center: Vector3 = segment.center
+		var size: Vector2 = segment.size
+		var yaw: float = segment.yaw
+		var lake: bool = segment.reach == "lake"
+		if not lake and segment.reach == "outlet" and segment.a.x >= RiverCourse.Mouth.SURFACE_SEAM_X-.01:
+			continue # The coastal water mesh starts at this same cross section.
+		var surface := RiverWaterScript.new()
+		surface.name = "MountainRiverWater"
+		surface.position = center
+		surface.rotation_degrees.y = yaw
+		surface.mesh = _make_lake_mesh(size) if lake else RiverCourse.water_mesh(segment)
+		surface.material_override = MaterialFactory.make_river_water_material()
+		surface.set_is_lake(lake)
+		if not lake:
+			_share_river_surface(surface)
+		surface.add_to_group("river_water")
+		add_child(surface)
+		preload("res://scripts/RiverbankDetails.gd").create(self,center,size,yaw)
+		_scatter_shore_props(center,size,yaw)
+		_create_fish_school(center,size,yaw)
+		if bool(segment.get("spring",false)):
+			_create_spring_rocks(segment)
+		if lake:
+			await _create_lake_bank_tall_grass(center,size,yaw)
+			await _create_lake_shore_rocks(center,size,yaw)
+			_create_lake_granite_shore(center,size,yaw)
+			_create_lake_rowboat(center,size,yaw)
+		if i % 12 == 11:
+			await get_tree().process_frame
+	_river_water_cache_dirty = true
+
+func _create_spring_rocks(s: Dictionary) -> void:
+	# The water emerges between two rock lips at the foot of a short seep bank.
+	var head: Vector3 = s.a
+	var forward := Vector3(s.axis.x,0,s.axis.y).normalized()
+	var side := Vector3(-forward.z,0,forward.x)
+	for i in range(7):
+		var phi := lerpf(-PI*.49,PI*.49,i/6.0)
+		var pos := head + (-forward*cos(phi)+side*sin(phi))*(float(s.wa)+.35)
+		pos.y = _get_ground_height(pos) + .18
+		var scale_value := Vector3(1.2+.25*cos(phi),.9+.5*cos(phi),1.15)
+		_create_textured_visual_sphere("SpringOutcrop",pos,scale_value,MaterialFactory.POLY_ROCK_07_DIFF,Color(.25,.24,.22))
+
 
 func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
 	var t2 := t * t
@@ -16007,106 +16059,20 @@ func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) 
 		(-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
 	)
 
-func _generate_spline_segments(points: Array, spacing: float, width: float, is_closed: bool) -> Array:
-	var segments: Array = []
-	var n := points.size()
-	if n < 3:
-		return segments
-	var sample_pos: Array[Vector3] = []
-	var sample_yaw: Array[float] = []
-	var subdiv := 14
-	var loop_count := n if is_closed else n - 1
-	for i in range(loop_count):
-		var p0: Vector3 = points[(i - 1 + n) % n] if is_closed else points[max(0, i - 1)]
-		var p1: Vector3 = points[i]
-		var p2: Vector3 = points[(i + 1) % n] if is_closed else points[min(n - 1, i + 1)]
-		var p3: Vector3 = points[(i + 2) % n] if is_closed else points[min(n - 1, i + 2)]
-		for j in range(subdiv):
-			var t := float(j) / float(subdiv)
-			var pos := _catmull_rom(p0, p1, p2, p3, t)
-			var t2: float = min(1.0, t + 0.01)
-			var pos_next := _catmull_rom(p0, p1, p2, p3, t2)
-			var tangent := (pos_next - pos).normalized()
-			var yaw := rad_to_deg(atan2(-tangent.z, tangent.x))
-			sample_pos.append(pos)
-			sample_yaw.append(yaw)
-	var accum := 0.0
-	var last_idx := 0
-	for i in range(1, sample_pos.size()):
-		accum += sample_pos[i].distance_to(sample_pos[i - 1])
-		if accum >= spacing:
-			var mid := (last_idx + i) / 2
-			segments.append({
-				"center": Vector3(sample_pos[mid].x, 0.085, sample_pos[mid].z),
-				"size": Vector2(spacing + 1.5, width),
-				"yaw": sample_yaw[mid]
-			})
-			accum = 0.0
-			last_idx = i
-	return segments
+var _riverbed_installed := false
+var _default_watercourses: Array = []
+
+func has_physical_riverbed() -> bool:
+	return _riverbed_installed
+
+func _create_river_ground(render: bool) -> void:
+	RiverTerrain.build(self,render,int(MAP_EXTENT),int(CityExpansion.SOUTH_LIMIT))
+	_riverbed_installed = true
 
 func _default_river_segments() -> Array:
-	# Inner river — meandering closed loop around the play area
-	var inner_points := [
-		Vector3(-72, 0, -50), Vector3(-50, 0, -68), Vector3(-28, 0, -52), Vector3(-8, 0, -66),
-		Vector3(12, 0, -52), Vector3(32, 0, -68), Vector3(52, 0, -54), Vector3(68, 0, -42),
-		Vector3(72, 0, -22), Vector3(60, 0, -5), Vector3(72, 0, 12), Vector3(58, 0, 32),
-		Vector3(70, 0, 50), Vector3(50, 0, 68), Vector3(28, 0, 56), Vector3(8, 0, 70),
-		Vector3(-12, 0, 56), Vector3(-32, 0, 70), Vector3(-52, 0, 58), Vector3(-70, 0, 48),
-		Vector3(-62, 0, 28), Vector3(-72, 0, 8), Vector3(-58, 0, -12), Vector3(-70, 0, -32)
-	]
-	var segments := _generate_spline_segments(inner_points, 14.0, 6.0, true)
-	# Connecting river — meandering path from inner river (east side) to the lake
-	var connector_points := [
-		Vector3(72, 0, -42), Vector3(95, 0, -65), Vector3(105, 0, -95), Vector3(130, 0, -110),
-		Vector3(145, 0, -140), Vector3(170, 0, -155), Vector3(180, 0, -185), Vector3(205, 0, -205),
-		Vector3(210, 0, -235), Vector3(230, 0, -265)
-	]
-	segments.append_array(_generate_spline_segments(connector_points, 14.0, 5.5, false))
-	# Outer river — large curved perimeter loop with meanders
-	var outer_points := [
-		# North side (west to east)
-		Vector3(-350, 0, -120), Vector3(-280, 0, -135), Vector3(-200, 0, -125), Vector3(-120, 0, -140),
-		Vector3(-40, 0, -130), Vector3(40, 0, -145), Vector3(120, 0, -130), Vector3(200, 0, -140),
-		Vector3(280, 0, -125), Vector3(350, 0, -135),
-		# East side (north to south)
-		Vector3(385, 0, -80), Vector3(375, 0, -10), Vector3(390, 0, 60), Vector3(380, 0, 130),
-		Vector3(395, 0, 200), Vector3(380, 0, 270), Vector3(390, 0, 340),
-		# South side (east to west)
-		Vector3(340, 0, 385), Vector3(260, 0, 395), Vector3(180, 0, 385), Vector3(100, 0, 395),
-		Vector3(20, 0, 385), Vector3(-60, 0, 395), Vector3(-140, 0, 385), Vector3(-220, 0, 395),
-		Vector3(-300, 0, 385),
-		# West side (south to north)
-		Vector3(-385, 0, 340), Vector3(-375, 0, 270), Vector3(-390, 0, 200), Vector3(-380, 0, 130),
-		Vector3(-395, 0, 60), Vector3(-375, 0, -10), Vector3(-390, 0, -80),
-	]
-	segments.append_array(_generate_spline_segments(outer_points, 45.0, 7.0, true))
-	# Tributary 1: north — from inner river to outer river
-	var trib_north := [
-		Vector3(-8, 0, -66), Vector3(-15, 0, -90), Vector3(-30, 0, -110), Vector3(-40, 0, -130)
-	]
-	segments.append_array(_generate_spline_segments(trib_north, 14.0, 5.5, false))
-	# Tributary 2: east — from inner river to outer river
-	var trib_east := [
-		Vector3(72, 0, 12), Vector3(120, 0, 15), Vector3(180, 0, 10), Vector3(240, 0, 12),
-		Vector3(300, 0, 8), Vector3(375, 0, -10)
-	]
-	segments.append_array(_generate_spline_segments(trib_east, 14.0, 5.5, false))
-	# Tributary 3: south — from inner river to outer river
-	var trib_south := [
-		Vector3(8, 0, 70), Vector3(15, 0, 120), Vector3(10, 0, 180), Vector3(20, 0, 240),
-		Vector3(15, 0, 300), Vector3(20, 0, 385)
-	]
-	segments.append_array(_generate_spline_segments(trib_south, 14.0, 5.5, false))
-	# Tributary 4: west — from inner river to outer river
-	var trib_west := [
-		Vector3(-72, 0, 8), Vector3(-120, 0, 5), Vector3(-180, 0, 12), Vector3(-240, 0, 8),
-		Vector3(-300, 0, 15), Vector3(-375, 0, -10)
-	]
-	segments.append_array(_generate_spline_segments(trib_west, 14.0, 5.5, false))
-	# Lake in the northeast valley
-	segments.append({"center": Vector3(250, 0.085, -307), "size": Vector2(150, 90), "yaw": 0.0})
-	return segments
+	if _default_watercourses.is_empty():
+		_default_watercourses = RiverCourse.segments()
+	return _default_watercourses
 
 func get_river_segments_for_minimap() -> Array:
 	return _default_river_segments()
@@ -16137,34 +16103,69 @@ func get_hud():
 
 #region API PÚBLICA DEL MUNDO
 func get_river_depth_at(world_pos: Vector3) -> float:
-	for si: int in _candidate_river_segs(world_pos, 0.0):
-		var segment: Dictionary = river_segments_data[si]
-		var center: Vector3 = segment["center"]
-		var size: Vector2 = segment["size"]
-		var yaw: float = float(segment["yaw"])
-		var angle := deg_to_rad(yaw)
-		var along := Vector3(cos(angle), 0.0, -sin(angle))
-		var across := Vector3(sin(angle), 0.0, cos(angle))
-		var offset := world_pos - center
-		var local_forward := offset.dot(along)
-		var local_side := offset.dot(across)
-		var half_length := size.x * 0.5
-		var half_width := size.y * 0.5
-		if size.x >= 60.0:
-			# Shared ellipse used by the rendered surface and vegetation exclusion.
-			var ellipse_rx: float = half_length * 0.85
-			var ellipse_rz: float = half_width * 0.85
-			var norm_f: float = local_forward / max(0.01, ellipse_rx)
-			var norm_s: float = local_side / max(0.01, ellipse_rz)
-			var ellipse_dist: float = sqrt(norm_f * norm_f + norm_s * norm_s)
-			if ellipse_dist <= 1.0:
-				var depth_val: float = 1.0 - ellipse_dist
-				return clamp(depth_val * 5.5, 0.18, 4.0)
-		else:
-			if absf(local_forward) <= half_length and absf(local_side) <= half_width:
-				var side_depth: float = 1.0 - absf(local_side) / max(0.01, half_width)
-				var length_depth: float = 1.0 - absf(local_forward) / max(0.01, half_length)
-				return _ford_depth_cap(world_pos, clamp(min(side_depth, length_depth) * 3.0, 0.18, 2.5))
+	var p := Vector2(world_pos.x,world_pos.z)
+	var depth := 0.0
+	for i: int in _candidate_river_segs(world_pos,0.0):
+		var s: Dictionary = river_segments_data[i]
+		if not s.has("reach"):
+			depth = maxf(depth,_legacy_river_depth(s,world_pos))
+			continue
+		if s.reach == "outlet" and p.x >= RiverCourse.SEA_JOIN_X: continue
+		var section := RiverCourse.sample(s,p)
+		var d := section.y
+		if d > 0.0 and s.reach == "headwater" and HighMountainZone.in_bounds_xz(p.x,p.y):
+			d = minf(d,maxf(0.0,section.x-HighMountainZone.ground_height_at(world_pos)))
+		if d > FORD_DEPTH and s.reach != "outlet" and s.reach != "lake":
+			d = _ford_depth_cap(world_pos,d)
+		depth = maxf(depth,d)
+	return depth
+
+func get_river_current_at(pos: Vector3) -> Vector3:
+	var p := Vector2(pos.x,pos.z)
+	if p.x >= RiverCourse.SEA_JOIN_X: return Vector3.ZERO
+	var strongest := 0.0
+	var current := Vector2.ZERO
+	for i: int in _candidate_river_segs(pos,0.0):
+		var s: Dictionary = river_segments_data[i]
+		if not s.has("axis"): continue
+		var section := RiverCourse.sample(s,p)
+		if section.y <= strongest: continue
+		strongest = section.y
+		var axis: Vector2 = s.axis
+		current = axis.normalized() * .25 * smoothstep(0.0,.65,section.y)
+	if strongest == 0.0: return Vector3.ZERO
+	var lake_offset := (p-Vector2(RiverCourse.LAKE.x,RiverCourse.LAKE.z))/(RiverCourse.LAKE_SIZE*.425)
+	current *= smoothstep(.86,1.04,lake_offset.length())
+	current *= 1.0-smoothstep(490.0,RiverCourse.SEA_JOIN_X,p.x)
+	return Vector3(current.x,0,current.y)
+
+func _legacy_river_depth(segment: Dictionary, world_pos: Vector3) -> float:
+	var center: Vector3 = segment["center"]
+	var size: Vector2 = segment["size"]
+	var yaw: float = float(segment["yaw"])
+	var angle := deg_to_rad(yaw)
+	var along := Vector3(cos(angle), 0.0, -sin(angle))
+	var across := Vector3(sin(angle), 0.0, cos(angle))
+	var offset := world_pos - center
+	var local_forward := offset.dot(along)
+	var local_side := offset.dot(across)
+	var half_length := size.x * 0.5
+	var half_width := size.y * 0.5
+	if size.x >= 60.0:
+		# Shared ellipse used by the rendered surface and vegetation exclusion.
+		var ellipse_rx: float = half_length * 0.85
+		var ellipse_rz: float = half_width * 0.85
+		var norm_f: float = local_forward / max(0.01, ellipse_rx)
+		var norm_s: float = local_side / max(0.01, ellipse_rz)
+		var ellipse_dist: float = sqrt(norm_f * norm_f + norm_s * norm_s)
+		if ellipse_dist <= 1.0:
+			var depth_val: float = 1.0 - ellipse_dist
+			return clamp(depth_val * 5.5, 0.18, 4.0)
+	else:
+		if absf(local_forward) <= half_length and absf(local_side) <= half_width:
+			var side_depth: float = 1.0 - absf(local_side) / max(0.01, half_width)
+			var length_depth: float = 1.0 - absf(local_forward) / max(0.01, half_length)
+			return _ford_depth_cap(world_pos, clamp(min(side_depth, length_depth) * 3.0, 0.18, 2.5))
 	return 0.0
 
 ## Roads always meet the river at wading fords: the carriageway sits almost at
@@ -16199,24 +16200,21 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 	return 1.0 if get_river_depth_at(pos) <= 0.05 else 0.0
 
 func get_river_surface_y_at(world_pos: Vector3) -> float:
-	if Coast.BOUNDS.has_point(Vector2(world_pos.x,world_pos.z)):
-		return Coast.WATER_Y
-	# El agua se construye en la altura Y del segmento; exponerla evita que los
-	# efectos de lanzamiento queden bajo el plano o flotando sobre lagos/ríos.
-	for si: int in _candidate_river_segs(world_pos, 0.0):
-		var segment: Dictionary = river_segments_data[si]
-		var center: Vector3 = segment["center"]
-		var size: Vector2 = segment["size"]
-		var yaw := deg_to_rad(float(segment["yaw"]))
-		var along := Vector3(cos(yaw), 0.0, -sin(yaw))
-		var across := Vector3(sin(yaw), 0.0, cos(yaw))
-		var offset := world_pos - center
-		var f := offset.dot(along) / maxf(size.x * 0.5, 0.01)
-		var s := offset.dot(across) / maxf(size.y * 0.5, 0.01)
-		var inside := sqrt(f * f + s * s) <= 0.85 if size.x >= 60.0 else absf(f) <= 1.0 and absf(s) <= 1.0
-		if inside:
-			return center.y
-	return 0.085
+	var p := Vector2(world_pos.x,world_pos.z)
+	if Coast.BOUNDS.has_point(p): return Coast.WATER_Y
+	var depth := 0.0
+	var elevation := .085
+	for i: int in _candidate_river_segs(world_pos,0.0):
+		var s: Dictionary = river_segments_data[i]
+		var section: Vector3
+		if s.has("reach"):
+			section = RiverCourse.sample(s,p)
+		else:
+			section = Vector3(s.center.y,_legacy_river_depth(s,world_pos),0.0)
+		if section.y > depth:
+			depth = section.y
+			elevation = section.x
+	return elevation
 
 func get_nearest_river_audio_point(world_pos: Vector3) -> Dictionary:
 	var best_pos := Vector3.ZERO
@@ -17409,6 +17407,13 @@ func _create_lake_shore_rocks(center: Vector3, size: Vector2, yaw: float) -> voi
 # erratic boulders and a craggy outcrop point (reference photo direction).
 # The GLBs keep their baked wet/dry granite materials — no rock override.
 # Convention: local -Z dips underwater, +Z faces land, origin at waterline.
+func _lake_channel_opening(pos: Vector3) -> bool:
+	for i: int in _candidate_river_segs(pos,4.0):
+		var segment: Dictionary = river_segments_data[i]
+		if segment.has("axis") and RiverCourse.sample(segment,Vector2(pos.x,pos.z)).z < 4.0:
+			return true
+	return false
+
 func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> void:
 	var first_rock := get_child_count()
 	var saved_rng := _world_rng
@@ -17443,6 +17448,7 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		pos.y = water_y + _world_rng.randf_range(0.02, 0.14)
 		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-18.0, 18.0)
 		var sc := _world_rng.randf_range(0.75, 1.35)
+		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_SLABS, _world_rng), "LakeGraniteSlab%d" % i, pos, Vector3(sc, sc * _world_rng.randf_range(0.65, 1.15), sc), Vector3(0, yaw_deg, 0), false, 0.0)
 
 	for i in range(28):
@@ -17463,6 +17469,7 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 			# renders as a dark wet ring and reads as a hole, not a rock.
 			pos.y = water_y + _world_rng.randf_range(-0.02, 0.08)
 		var sc := _world_rng.randf_range(0.5, 1.35)
+		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_BOULDERS, _world_rng), "LakeGraniteBoulder%d" % i, pos, Vector3.ONE * sc, Vector3(0, _world_rng.randf_range(0, 360), 0), false, 0.0)
 
 	var outcrop_theta := -.65 + _world_rng.randf_range(-.15, .15)
@@ -17481,6 +17488,7 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		pos.y = water_y - _world_rng.randf_range(0.10, 0.25)
 		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-22.0, 22.0)
 		var sc := _world_rng.randf_range(1.25, 1.6)
+		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_OUTCROPS, _world_rng), "LakeGraniteOutcrop%d" % j, pos, Vector3.ONE * sc, Vector3(0, yaw_deg, 0), false, 0.0)
 	_world_rng = saved_rng
 	var shapes := {}
@@ -17629,7 +17637,7 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 	# The former eastern backdrop overlaps the new northern beach and sea.
 	# Reserve the whole visible footprint, including the irregular ridge edge.
 	var coast_margin:=maxf(radius_x,radius_z)*1.35
-	if Coast.BOUNDS.grow_individual(12,0,0,0).intersects(Rect2(
+	if (node_name == "MountainPeak" and _is_near_river(pos,coast_margin+1.0)) or Coast.BOUNDS.grow_individual(12,0,0,0).intersects(Rect2(
 			Vector2(pos.x-coast_margin,pos.z-coast_margin),Vector2.ONE*coast_margin*2)):
 		# Keep the old client generation stream stable when omitting the mesh.
 		# Dedicated terrain records never consumed these mesh-only draws.
@@ -18778,6 +18786,8 @@ func _river_cell_index() -> Dictionary:
 		var co := absf(cos(angle))
 		var sn := absf(sin(angle))
 		var extent := Vector2(co*hx+sn*hz, sn*hx+co*hz)
+		if seg.has("axis"):
+			extent = .5 * Vector2(seg.axis).abs() + Vector2.ONE * (maxf(seg.wa,seg.wb)+RIVER_MAX_MARGIN+1.0)
 		var min_c := Vector2i(((Vector2(c.x,c.z)-extent)/RIVER_CELL_SIZE).floor())
 		var max_c := Vector2i(((Vector2(c.x,c.z)+extent)/RIVER_CELL_SIZE).floor())
 		for cy in range(min_c.y, max_c.y+1):
@@ -18799,6 +18809,9 @@ func _candidate_river_segs(pos: Vector3, margin: float) -> Array:
 func _is_inside_river_band(pos: Vector3, margin: float) -> bool:
 	for si: int in _candidate_river_segs(pos, margin):
 		var segment: Dictionary = river_segments_data[si]
+		if segment.has("reach"):
+			if RiverCourse.sample(segment,Vector2(pos.x,pos.z)).z <= margin: return true
+			continue
 		var center: Vector3 = segment["center"]
 		var size: Vector2 = segment["size"]
 		var yaw: float = float(segment["yaw"])
@@ -19163,6 +19176,9 @@ func _is_near_river(pos: Vector3, margin: float) -> bool:
 	var p := Vector2(pos.x, pos.z)
 	for si: int in _candidate_river_segs(pos, margin):
 		var segment: Dictionary = river_segments_data[si]
+		if segment.has("reach"):
+			if RiverCourse.sample(segment,Vector2(pos.x,pos.z)).z <= margin: return true
+			continue
 		var center: Vector3 = segment["center"]
 		var size: Vector2 = segment["size"]
 		var yaw: float = deg_to_rad(float(segment["yaw"]))
@@ -19472,12 +19488,11 @@ func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
 		var bed := east_ground_hit(Vector3(x,0,z))
 		if not bed.is_empty():
 			return bed.position.y
-		return Coast.Landscape.height_at(Vector3(x,0,z),Coast.LANDSCAPE_OFFSET)
+		return Coast.EastCoastDepth.ground_height(Vector3(x,0,z))
 	# Hills from _generated_hills are the analytic terrain height. The physics
 	# raycast finds prop surfaces and hill collision meshes — but on the
-	# dedicated server there are no hill meshes, only the flat GroundCollision
-	# plane (top at y=0), so the ray can never beat the analytic height and the
-	# whole scan is wasted — skip it there.
+	# dedicated server the analytic hills and carved channel bed supply the
+	# same terrain elevations, without raycasting for each wildlife step.
 	var analytic_y := _get_ground_height(Vector3(x, 0.0, z))
 	if net != null and net.is_dedicated_server:
 		return analytic_y
@@ -19580,6 +19595,15 @@ func _get_ground_height(pos: Vector3) -> float:
 	# coastal band starts there instead of at the historic 492.
 	if Rect2(480,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+28,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
 		return Coast.EastCoastDepth.ground_height(pos)
+	if not river_segments_data.is_empty():
+		var candidates := _candidate_river_segs(pos,3.0)
+		if not candidates.is_empty():
+			var bed := RiverTerrain.bed(self,Vector2(pos.x,pos.z),candidates,true)
+			if bed.y > 0.0:
+				var ground := lerpf(.1,bed.x,bed.y)
+				if HighMountainZone.in_bounds_xz(pos.x,pos.z):
+					ground = maxf(ground,HighMountainZone.ground_height_at(pos))
+				return ground
 	var max_h := 0.0
 	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
 	for hill_idx in _hill_grid.get(hcell, []):
@@ -22571,7 +22595,7 @@ func _make_water_channel_mask() -> ImageTexture:
 		var angle := deg_to_rad(float(segment.yaw))
 		var forward := Vector2(cos(angle), -sin(angle))
 		var side := Vector2(sin(angle), cos(angle))
-		var radius := size.length() * .5 + 4.0
+		var radius := size.length() * .5 + size.y*.5 + 4.0 if segment.has("axis") else size.length()*.5 + 4.0
 		var min_x := clampi(int((center.x-radius+MAP_EXTENT)/pixel_size),0,RESOLUTION-1)
 		var max_x := clampi(int((center.x+radius+MAP_EXTENT)/pixel_size),0,RESOLUTION-1)
 		var min_z := clampi(int((center.z-radius+MAP_EXTENT)/pixel_size),0,RESOLUTION-1)
@@ -22585,6 +22609,9 @@ func _make_water_channel_mask() -> ImageTexture:
 				# bajo el agua — las "rayas" paralelas al cauce.
 				var inside := local.length() < .425 if size.x >= 60.0 else absf(offset.dot(forward))<size.x*.5+1.5 and absf(offset.dot(side))<size.y*.5+1.1
 				var edge_distance := (local.length()-.425)*minf(size.x,size.y) if size.x>=60.0 else maxf(absf(offset.dot(forward))-size.x*.5-1.5,absf(offset.dot(side))-size.y*.5-1.1)
+				if segment.has("reach"):
+					edge_distance = RiverCourse.sample(segment,offset+Vector2(center.x,center.z)).z
+					inside = edge_distance < .7
 				var damp := 1.0-smoothstep(0.0,3.5,edge_distance)
 				if inside or damp > 0.0:
 					var previous := image.get_pixel(x,z)

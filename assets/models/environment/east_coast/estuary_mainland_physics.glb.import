@@ -4,12 +4,12 @@ importer="scene"
 importer_version=1
 type="PackedScene"
 uid="uid://lv8llvanuwix"
-path="res://.godot/imported/mainland_physics.glb-ff94484c9838eee4ebd1c322fef177b9.scn"
+path="res://.godot/imported/estuary_mainland_physics.glb-b59256f058c6c9a1c8c4ad7c57bd8236.scn"
 
 [deps]
 
-source_file="res://assets/models/environment/east_coast/mainland_physics.glb"
-dest_files=["res://.godot/imported/mainland_physics.glb-ff94484c9838eee4ebd1c322fef177b9.scn"]
+source_file="res://assets/models/environment/east_coast/estuary_mainland_physics.glb"
+dest_files=["res://.godot/imported/estuary_mainland_physics.glb-b59256f058c6c9a1c8c4ad7c57bd8236.scn"]
 
 [params]
 
@@ -35,7 +35,7 @@ animation/fps=30
 animation/trimming=false
 animation/remove_immutable_tracks=true
 animation/import_rest_as_RESET=false
-import_script/path=""
+import_script/path="res://tools/blender/CoastalMouthImport.gd"
 materials/extract=0
 materials/extract_format=0
 materials/extract_path=""

@@ -896,9 +896,26 @@ func _s29() -> void:
 	env.dc.time_of_day = 14.0
 	var world: SimWorld = env.world
 	var mgr: SurvivorBotManagerScript = env.mgr
-	var main_ref = load("res://scripts/Main.gd").new()
-	world.river_segs = main_ref._default_river_segments()
-	main_ref.free()
+	# Replay the banks at the recorded incidents. Their overlapping ends were
+	# part of the November map and are essential to reproducing the reversal.
+	for bank: Vector4 in [
+		Vector4(-31.037901, -53.008743, 6.0, -29.443711),
+		Vector4(-19.288631, -57.370262, 6.0, 46.366430),
+		Vector4(-8.000000, -66.000000, 6.0, -1.223785),
+		Vector4(4.857142, -55.934036, 6.0, -43.829952),
+		Vector4(16.285713, -53.985424, 6.0, 39.363656),
+		Vector4(27.714285, -66.014580, 6.0, 38.471937),
+		Vector4(39.306850, -65.131927, 6.0, -36.264659),
+		Vector4(-68.991257, 2.285714, 6.0, 49.347670),
+		Vector4(-58.845482, -9.142857, 6.0, 63.318353),
+		Vector4(-63.000000, -22.125000, 6.0, 129.245579),
+		Vector4(-9.256559, -71.224495, 5.5, 102.839136),
+		Vector4(281.763855, 10.338192, 5.5, 5.416614),
+		Vector4(295.252380, 8.731049, 5.5, 8.317995),
+		Vector4(310.583099, 6.005831, 5.5, 11.815848),
+	]:
+		world.river_segs.append({"center": Vector3(bank.x, .085, bank.y),
+			"size": Vector2(15.5, bank.z), "yaw": bank.w})
 	var b: Dictionary = mgr.bots[902]
 	_place_bot(b, Vector3(302.9, 0.4, 8.8), {"body_temperature": 34.9, "wetness": 1.0, "sleep": 55.0, "hunger": 58.0, "thirst": 65.0, "inventory": []})
 	var p0: Vector3 = (b["proxy"] as Node3D).global_position

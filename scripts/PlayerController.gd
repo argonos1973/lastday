@@ -6027,9 +6027,12 @@ func _swim_surface_y() -> float:
 
 func _update_water_sink(delta: float) -> void:
 	var target := -0.8 * _water_depth if is_in_water else 0.0
-	# Unlike the river's flat walk plane, the sea has a physical sloping bed.
-	if is_in_water and Coast.BOUNDS.has_point(Vector2(global_position.x,global_position.z)):
-		target = 0.0
+	# Real beds already lower the feet. Keep the legacy visual offset only
+	# in standalone scenes that still use a flat walk plane.
+	if is_in_water:
+		var scene := get_tree().current_scene
+		if Coast.BOUNDS.has_point(Vector2(global_position.x,global_position.z)) or (scene != null and scene.has_method("has_physical_riverbed") and scene.has_physical_riverbed()):
+			target = 0.0
 	if _is_swimming:
 		target = 0.0
 	_water_sink = lerpf(_water_sink, target, minf(1.0, delta * 5.0))

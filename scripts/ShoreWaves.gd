@@ -28,7 +28,7 @@ var _water_materials: Array[ShaderMaterial] = []
 
 # The harbour keeps its quay: no beach surf where the pier pins the shoreline.
 static func beach_mask(z: float) -> float:
-	return smoothstep(20.0, 48.0, absf(z - PIER_Z))
+	return smoothstep(20.0, 48.0, absf(z - PIER_Z)) * smoothstep(Coast.Mouth.HALF_WIDTH, Coast.Mouth.BANK_WIDTH + 6.0, absf(z - Coast.Mouth.Z))
 
 func _ready() -> void:
 	process_priority = 110
