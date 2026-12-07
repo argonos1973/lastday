@@ -40,8 +40,7 @@ Opcion desde Godot:
 - Ciclo de dia y noche de 10 minutos reales.
 - Frio aumentado durante la noche.
 - Linterna que consume pilas.
-- Refugio con cama, guardado, baul y radio.
-- Radio con mensajes nocturnos aleatorios.
+- Refugio con cama, guardado y baul.
 - NPC humano hostil que patrulla, advierte, persigue y ataca.
 - Guardado de posicion, estadisticas, inventario, hora, baul y contenedores ya saqueados.
 - Sonidos incluidos: pasos en hierba, grava/carretera y madera, ambiente de dia, ambiente de noche y viento.

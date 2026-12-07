@@ -13,7 +13,6 @@ const SaveGameHooks = preload("res://scripts/SaveGameHooks.gd")
 const TreeRegrowth = preload("res://scripts/TreeRegrowth.gd")
 const HUDScript = preload("res://scripts/HUD.gd")
 const DayNightCycleScript = preload("res://scripts/DayNightCycle.gd")
-const RadioSystemScript = preload("res://scripts/RadioSystem.gd")
 const SaveSystemScript = preload("res://scripts/SaveSystem.gd")
 const NPCControllerScript = preload("res://scripts/NPCController.gd")
 const LootContainerScript = preload("res://scripts/LootContainer.gd")
@@ -51,7 +50,6 @@ var survivor_bot_mgr: Node = null
 var _announced_player_ids: Dictionary = {}
 var _player_list_seeded := false
 var day_cycle
-var radio
 var audio_system
 var celestial: Node3D = null
 var containers_by_id := {}
@@ -2566,8 +2564,6 @@ func _build_save_data() -> Dictionary:
 	}
 	if player != null:
 		data["player"] = player.to_dict()
-	if radio != null:
-		data["radio"] = radio.to_dict()
 	return data
 
 func _save_world_change_silent() -> void:
@@ -2771,10 +2767,6 @@ func sleep_at_shelter() -> void:
 	save_current_game()
 	hud.show_notice(GameLang.t("Duermes unas horas. Amanece frio y silencioso.", "You sleep for a few hours. Dawn breaks cold and silent."))
 
-func listen_radio() -> void:
-	var message: String = radio.listen()
-	hud.show_notice(GameLang.t("Radio: \"%s\"", "Radio: \"%s\"") % message)
-
 func _setup_tca_sky_params(sky_material: ShaderMaterial) -> void:
 	sky_material.set_shader_parameter("sky_top_color", Color(0.34, 0.62, 0.95, 1))
 	sky_material.set_shader_parameter("sky_mid_color", Color(0.55, 0.75, 0.98, 1))
@@ -2869,15 +2861,6 @@ func _create_day_night() -> void:
 	if celestial != null:
 		day_cycle.star_field = celestial.star_field
 		day_cycle.moon_field = celestial.moon_field
-
-	radio = RadioSystemScript.new()
-	radio.name = "RadioSystem"
-	add_child(radio)
-	day_cycle.night_started.connect(func() -> void:
-		var message: String = radio.emit_night_message()
-		if hud != null:
-			hud.show_notice(GameLang.t("La radio crepita: \"%s\"", "The radio crackles: \"%s\"") % message)
-	)
 
 func _create_player() -> void:
 	player = PlayerControllerScript.new()
@@ -23402,8 +23385,6 @@ func _load_if_available() -> void:
 		player.from_dict(data["player"])
 	if data.get("day_cycle", null) is Dictionary:
 		day_cycle.from_dict(data["day_cycle"])
-	if data.get("radio", null) is Dictionary:
-		radio.from_dict(data["radio"])
 	if data.get("containers", null) is Array:
 		for raw_container in data["containers"]:
 			if raw_container is Dictionary:

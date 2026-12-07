@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Last Day Cloud</title>
-<link rel="stylesheet" href="/assets/style.css?v=lan-access1">
+<link rel="stylesheet" href="/assets/style.css?v=account-lan1">
 </head>
 <body>
 <nav class="lang-bar">
@@ -36,16 +36,30 @@
       <p data-i18n="lanBody">This device is on the server's own network. Direct access skips the internet round trip.</p>
       <a id="lan-link" class="lan-link" href="#" data-i18n="lanUse">Play with low latency</a>
     </div>
-    <div id="identity-warning" class="identity-warning" hidden>
-      <strong data-i18n="identityWarningTitle">This browser is not linked to a survivor</strong>
-      <p data-i18n="identityWarningBody">If you already have a server character, do not press PLAY here. Open your private survivor link in this browser first; otherwise the cloud will create a new character.</p>
-      <label><input id="new-survivor" type="checkbox"> <span data-i18n="identityNewConfirm">I am a new player — create a new survivor.</span></label>
+    <section id="account-panel" class="account-panel" aria-label="Player account">
+      <h2 id="account-title" data-i18n="accountSignIn">Sign in to your survivor</h2>
+      <p data-i18n="accountHelp" class="small">One account, one survivor. Sign in from any browser to continue your character.</p>
+      <form id="account-form" autocomplete="on">
+        <label for="account-username" data-i18n="accountUser">Username</label>
+        <input id="account-username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+        <label for="account-password" data-i18n="accountPassword">Password</label>
+        <input id="account-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+        <button id="account-submit" class="primary" type="submit" data-i18n="accountSignIn">Sign in</button>
+      </form>
+      <button id="account-switch" type="button" data-i18n="accountCreateLink">Create an account</button>
+      <p id="account-message" class="message" aria-live="polite"></p>
+      <p class="small" data-i18n="accountLegacy">Already have an old survivor? Open its private survivor link before creating your account to keep your progress.</p>
+    </section>
+    <div id="account-active" hidden>
+      <span data-i18n="accountConnected">Signed in as</span> <strong id="account-name"></strong>
+      <button id="account-logout" type="button" data-i18n="accountLogout">Sign out</button>
+>>>>>>> origin/feat/superviviente-identidad-portable
     </div>
-    <button id="play" class="primary" data-i18n="play">PLAY NOW</button>
+    <button id="play" class="primary" data-i18n="play" hidden>PLAY NOW</button>
     <button id="resume" class="primary" hidden data-i18n="resume">Resume my game</button>
     <p id="message" class="message" aria-live="polite"></p>
     <p class="small" data-i18n="disclaimer">Experimental public beta. The persistent world is the official server.</p>
-    <p class="small" id="player-link-wrap" hidden><span data-i18n="playerLink">Your survivor link (opens your character from any browser — keep it private):</span>
+    <p class="small" id="player-link-wrap" hidden><span data-i18n="playerLink">Private legacy survivor link (use it to register your existing character):</span>
       <button id="copy-link" type="button" data-i18n="copyLink">Copy link</button><span id="link-copied" hidden data-i18n="linkCopied">Copied!</span></p>
   </section>
 </main>
@@ -94,7 +108,7 @@
   </footer>
 </section>
 </dialog>
-<script src="/assets/tablet.js?v=lan-access1"></script>
-<script src="/assets/app.js?v=lan-access1"></script>
+<script src="/assets/tablet.js?v=account-lan1"></script>
+<script src="/assets/app.js?v=account-lan1"></script>
 </body>
 </html>

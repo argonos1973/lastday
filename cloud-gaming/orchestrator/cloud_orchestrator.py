@@ -9,6 +9,7 @@ from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
 import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, subprocess, time
 from pathlib import Path
 from session_performance import archive as archive_performance
+from account_identity import AccountStore, AccountError, SESSION_LIFETIME
 
 def env(name, default):
     return os.environ.get(name, default)
@@ -63,6 +64,10 @@ MAX_SESSIONS = int(cfg("max_sessions", "LD_CLOUD_MAX_SESSIONS", "2"))
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PLAYER_COOKIE = "ldc_player"
+ACCOUNT_COOKIE = "ldc_account"
+CONTROL_COOKIE = "ldc_control"
+ACCOUNTS = None
+AUTH_THROTTLE = {}
 PLAYER_COOKIE_MAX_AGE = 400 * 24 * 3600
 PLAYERS_FILE = STATE / "players.json"
 PROFILES = {
@@ -75,6 +80,7 @@ PROFILES = {
 SESSIONS = {}
 QUEUE = []
 SECRET_FILE = STATE / "cookie-secret"
+ACCOUNTS_FILE = STATE / "accounts.sqlite3"
 SECRET = b""
 
 def sh(args, timeout=15):
@@ -95,21 +101,10 @@ def make_cookie(sid):
     return f"{raw}.{sign(raw)}"
 
 def cookie_session(request, expected_sid=None):
-    raw = request.cookies.get(f"{COOKIE}_{expected_sid}", "") if expected_sid else ""
-    raw = raw or request.cookies.get(COOKIE, "")
-    parts = raw.split(".")
-    if len(parts) != 4: return None
-    sid, exp, token, mac = parts
-    body = ".".join(parts[:3])
-    sess = SESSIONS.get(sid)
-    if not sess or (expected_sid and sid != expected_sid) or not exp.isascii() or not exp.isdigit() or len(exp) > 12:
-        return None
-    if int(exp) < now() or not hmac.compare_digest(mac, sign(body)):
-        return None
-    if not hmac.compare_digest(token, sess["token"]):
-        return None
-    return sess
-
+    # A browser's old session cookie is never sufficient to control a game;
+    # every stream requires the account AND current exclusive controller lease.
+    return verified_session(request, expected_sid)
+    
 def load_players():
     try: return json.loads(PLAYERS_FILE.read_text())
     except Exception: return {}
@@ -131,8 +126,65 @@ def player_token_pid(raw):
 def cookie_player(request):
     return player_token_pid(request.cookies.get(PLAYER_COOKIE, ""))
 
-def set_player_cookie(response, pid):
-    response.set_cookie(PLAYER_COOKIE, make_player_cookie(pid), max_age=PLAYER_COOKIE_MAX_AGE, httponly=True, samesite="Lax")
+def secure_request(request):
+    # Reverse proxies terminate public TLS at the edge; local TLS is also used.
+    return request.secure or (request.remote in ("127.0.0.1", "::1") and
+            request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https")
+
+def check_origin(request):
+    origin = request.headers.get("Origin", "")
+    if origin:
+        from urllib.parse import urlsplit
+        try:
+            parsed = urlsplit(origin)
+            if parsed.netloc.lower() != request.host.lower() or parsed.scheme not in ("https", "http"):
+                raise web.HTTPForbidden(text="cross-origin request")
+        except ValueError:
+            raise web.HTTPForbidden(text="invalid origin")
+    # Cloudflare Tunnel forwards requests from loopback after HTTPS termination.
+    # Refuse public credentials on plain HTTP outside loopback, including LAN.
+    if not secure_request(request) and request.remote not in ("127.0.0.1", "::1"):
+        raise web.HTTPForbidden(text="account operations require HTTPS")
+
+def set_player_cookie(response, pid, request=None):
+    response.set_cookie(PLAYER_COOKIE, make_player_cookie(pid), max_age=PLAYER_COOKIE_MAX_AGE,
+                        httponly=True, samesite="Lax", secure=secure_request(request) if request else False)
+
+def authenticated_account(request):
+    return ACCOUNTS.authenticated(request.cookies.get(ACCOUNT_COOKIE, "")) if ACCOUNTS is not None else None
+
+def set_account_cookie(response, token, request):
+    response.set_cookie(ACCOUNT_COOKIE, token, max_age=SESSION_LIFETIME,
+                        httponly=True, samesite="Lax", secure=secure_request(request))
+
+def set_control_cookie(response, token, request):
+    response.set_cookie(CONTROL_COOKIE, token, max_age=12 * 3600,
+                        httponly=True, samesite="Lax", secure=secure_request(request))
+
+def control_digest(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+def verified_session(request, sid=None):
+    account = authenticated_account(request)
+    if not account:
+        return None
+    sess = SESSIONS.get(sid) if sid is not None else None
+    if sess is None and sid is None:
+        sess = next((s for s in SESSIONS.values()
+                     if s.get("player_id") == account["player_id"] and s["state"] in ("starting", "running", "creating")), None)
+    if sess is None or sess.get("player_id") != account["player_id"]:
+        return None
+    token = request.cookies.get(CONTROL_COOKIE, "")
+    if not token or not hmac.compare_digest(control_digest(token), sess.get("controller_hash", "")):
+        return None
+    return sess
+
+async def revoke_stream_control(sess):
+    sockets = list(sess.get("streams", ()))
+    for ws in sockets:
+        if not ws.closed:
+            await ws.close(code=1008, message=b"control transferred")
+
 
 # client_id is the game's own character token (user://client_id.txt inside the
 # session home). The cloud home is ephemeral, so the id is bound to the
@@ -161,6 +213,7 @@ def public_session(s):
             "player_id": s.get("player_id", "")}
 
 def check_config():
+    global ACCOUNTS
     if not (GAME_DIR / "LastDay.x86_64").exists():
         raise RuntimeError(f"missing game executable: {GAME_DIR / 'LastDay.x86_64'}")
     if shutil.which("docker") is None:
@@ -172,6 +225,7 @@ def check_config():
         SECRET_FILE.chmod(0o600)
     global SECRET
     SECRET = SECRET_FILE.read_bytes().strip()
+    ACCOUNTS = AccountStore(ACCOUNTS_FILE)
 
 def free_port():
     used = {s["port"] for s in SESSIONS.values() if s["state"] not in ("ended", "error")}
@@ -248,6 +302,7 @@ def create_container(sess):
         "-e", "SELKIES_WM_MAXIMIZE=true|locked", "-e", "SELKIES_WM_MENUS=false",
         "-e", "SELKIES_WM_KEYBINDS=false", "-e", "SELKIES_WM_DECORATIONS=false",
         "-e", "SELKIES_APP_RESTART=true", "-e", "SELKIES_SESSION_SWITCH=false",
+        "-e", "SELKIES_ENABLE_SHARING=false",
         "-e", "SELKIES_FILE_MANAGER_ENABLED=false",
         "-e", f"DISPLAY_SIZEW={profile['w']}", "-e", f"DISPLAY_SIZEH={profile['h']}",
         # Resize machinery stays enabled so each client can choose its
@@ -327,7 +382,8 @@ async def api_status(request):
     active = occupied_slots()
     # The signed link is the portable form of the identity: it survives cookie
     # loss and crosses browsers/profiles, which the cookie alone cannot.
-    pid = cookie_player(request)
+    account = authenticated_account(request)
+    pid = account["player_id"] if account else cookie_player(request)
     fresh = pid is None
     if fresh: pid = secrets.token_hex(12)
     # A cookie minted by this status response is not yet a survivor identity:
@@ -335,7 +391,7 @@ async def api_status(request):
     # been bound. The landing page uses this to stop before accidentally
     # creating a fresh character in a browser that merely lost its cookies.
     players = load_players()
-    identity_bound = bool(str(players.get(pid, {}).get("client_id", "")))
+    identity_bound = account is not None
     payload = {
         "service": "lastday-cloud", "public_access": PUBLIC_ACCESS,
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
@@ -343,42 +399,48 @@ async def api_status(request):
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
         "transport": "selkies-websocket-tcp", "time": now(),
         "identity_bound": identity_bound,
-        "player_link": f"/p/{make_player_cookie(pid)}",
+        "account_required": True,
+        "account": {"username": account["username"]} if account else None,
+        # Legacy migration only: an existing signed link can be used to bind
+        # an old survivor to a new account. No such link is exposed afterwards.
+        "player_link": f"/p/{make_player_cookie(pid)}" if not account and bool(str(players.get(pid, {}).get("client_id", ""))) else "",
     }
     # URL local HTTPS del orquestador: la portada la sondea y, si el navegador
     # está en la misma red, ofrece el acceso directo que evita Cloudflare.
     if LAN_URL:
         payload["lan_url"] = LAN_URL
     resp = json_response(payload)
-    if fresh: set_player_cookie(resp, pid)
+    if fresh: set_player_cookie(resp, pid, request)
     return resp
 
 async def api_create(request):
+    check_origin(request)
     if not PUBLIC_ACCESS: return json_response({"error": "public access disabled"}, 403)
+    account = authenticated_account(request)
+    if not account:
+        return json_response({"error": "account_required"}, 401)
     try:
         data = await request.json()
     except Exception: data = {}
     profile = data.get("profile", "bajo")
     if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
-    pid = cookie_player(request)
-    print(f"[lastday-cloud] session create: player {pid[:8] if pid else 'new'} {'reused' if pid else 'minted'}", flush=True)
-    pid = pid or secrets.token_hex(12)
+    pid = account["player_id"]
     existing = live_player_session(pid)
     if existing is not None:
         # Same browser asking again (new tab, lost tab state): hand back the
         # live session instead of spawning a second container that would fight
         # for the same client_id on the world server.
+        # A new browser takes over the SAME running Godot/Selkies process.
+        # Old live WebSockets are forcibly closed, not just prevented from
+        # reconnecting. This eliminates simultaneous keyboard/mouse control.
+        control = secrets.token_urlsafe(32)
+        existing["controller_hash"] = control_digest(control)
+        await revoke_stream_control(existing)
         response = json_response({"queued": False, "resumed": True, "session": public_session(existing),
                                   "play_url": f"/play/{existing['id']}/{existing['token']}"})
-        response.set_cookie(f"{COOKIE}_{existing['id']}", make_cookie(existing["id"]), max_age=12 * 3600, httponly=True, samesite="Lax")
-        set_player_cookie(response, pid)
+        set_control_cookie(response, control, request)
+        set_player_cookie(response, pid, request)
         return response
-    # The browser warning is only UX. Admission itself must also refuse to
-    # mint a character silently: otherwise a fast click, stale script or direct
-    # API request can still strand an existing player behind a fresh client_id.
-    players = load_players()
-    if not str(players.get(pid, {}).get("client_id", "")) and not bool(data.get("new_survivor")):
-        return json_response({"error": "new_survivor_confirmation_required", "code": "new_survivor_confirmation_required"}, 409)
     if occupied_slots() >= MAX_SESSIONS:
         qid = secrets.token_hex(4)
         QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})
@@ -386,7 +448,9 @@ async def api_create(request):
     sid = secrets.token_hex(4)
     port = free_port()
     if port is None: return json_response({"error": "no local streaming ports available"}, 503)
-    sess = {"id": sid, "token": secrets.token_urlsafe(32), "profile": profile, "port": port,
+    control = secrets.token_urlsafe(32)
+    sess = {"id": sid, "token": secrets.token_urlsafe(32), "controller_hash": control_digest(control),
+            "streams": set(), "profile": profile, "port": port,
             "container": f"lastday-cloud-{sid}", "state": "creating", "created": now(), "last_activity": now(),
             "remote": request.remote, "player_id": pid, "client_id": player_client_id(pid)}
     SESSIONS[sid] = sess
@@ -399,9 +463,78 @@ async def api_create(request):
     if not ok:
         return json_response({"error": "session container failed"}, 500)
     response = json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
-    response.set_cookie(f"{COOKIE}_{sid}", make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
-    set_player_cookie(response, pid)
+    set_control_cookie(response, control, request)
+    set_player_cookie(response, pid, request)
     return response
+
+# Authenticated accounts are the only way to allocate a cloud game.
+# Each account maps to exactly one survivor; signing in on another device
+# adopts the same client_id through the existing players.json mapping.
+def auth_rate_limit(request, username):
+    # Rate-limit attempts against a particular account; a Tunnel proxy can
+    # present every visitor as 127.0.0.1, so a global IP throttle is unsafe.
+    key = (request.remote or "unknown", username.strip().lower()[:32])
+    recent = [t for t in AUTH_THROTTLE.get(key, []) if now() - t < 300]
+    if len(recent) >= 20:
+        raise web.HTTPTooManyRequests(text="Too many authentication attempts")
+    recent.append(now())
+    AUTH_THROTTLE[key] = recent
+    if len(AUTH_THROTTLE) > 1024:
+        AUTH_THROTTLE.clear()
+
+async def read_credentials(request):
+    check_origin(request)
+    try:
+        data = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(text="invalid JSON")
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest(text="invalid credentials")
+    username = str(data.get("username", ""))
+    auth_rate_limit(request, username)
+    password = data.get("password", "")
+    if not isinstance(password, str) or len(password) > 128:
+        raise web.HTTPBadRequest(text="invalid password")
+    return username, password
+
+async def api_register_account(request):
+    username, password = await read_credentials(request)
+    # A new account adopts an existing legacy survivor if the visitor holds
+    # their signed player link/cookie. Otherwise the newly-minted identity is
+    # bound once and cannot acquire a second character.
+    pid = cookie_player(request)
+    if not pid:
+        return json_response({"error": "open the game homepage first"}, 409)
+    try:
+        account = ACCOUNTS.register(username, password, pid)
+    except AccountError as e:
+        return json_response({"error": str(e)}, 409)
+    token = ACCOUNTS.issue_login(pid)
+    resp = json_response({"account": {"username": account["username"]}})
+    set_account_cookie(resp, token, request)
+    set_player_cookie(resp, pid, request)
+    return resp
+
+async def api_login_account(request):
+    username, password = await read_credentials(request)
+    account = ACCOUNTS.login(username, password)
+    if not account:
+        return json_response({"error": "Usuario o contrasena incorrectos"}, 401)
+    token = ACCOUNTS.issue_login(account["player_id"])
+    resp = json_response({"account": {"username": account["username"]}})
+    set_account_cookie(resp, token, request)
+    set_player_cookie(resp, account["player_id"], request)
+    resp.del_cookie(CONTROL_COOKIE)
+    return resp
+
+async def api_logout_account(request):
+    check_origin(request)
+    ACCOUNTS.revoke_login(request.cookies.get(ACCOUNT_COOKIE, ""))
+    resp = json_response({"ok": True})
+    resp.del_cookie(ACCOUNT_COOKIE)
+    resp.del_cookie(CONTROL_COOKIE)
+    resp.del_cookie(PLAYER_COOKIE)
+    return resp
 
 async def api_claim_player(request):
     # /p/<token> binds this browser to the player the link carries: the cookie
@@ -413,21 +546,24 @@ async def api_claim_player(request):
         print("[lastday-cloud] player link claim rejected", flush=True)
         raise web.HTTPFound("/")
     print(f"[lastday-cloud] player link claim: {pid[:8]}", flush=True)
+    if ACCOUNTS.account_for_player(pid):
+        raise web.HTTPFound("/?login=1")
     resp = web.HTTPFound("/?claimed=1")
-    set_player_cookie(resp, pid)
+    set_player_cookie(resp, pid, request)
     return resp
 
 async def play(request):
     sid, token = request.match_info["sid"], request.match_info["token"]
-    sess = SESSIONS.get(sid)
+    sess = verified_session(request, sid)
     if not sess or sess["state"] in ("ended", "error") or not hmac.compare_digest(token, sess["token"]):
         raise web.HTTPNotFound()
     sess["last_activity"] = now()
     response = web.HTTPFound(f"/s/{sid}/")
-    response.set_cookie(COOKIE, make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax")
+    response.set_cookie(COOKIE, make_cookie(sid), max_age=12 * 3600, httponly=True, samesite="Lax", secure=secure_request(request))
     return response
 
 async def api_delete_my_session(request):
+    check_origin(request)
     sess = cookie_session(request, request.match_info.get("sid"))
     if not sess: return json_response({"error": "no authenticated session"}, 401)
     await destroy_session(sess, remove_home=False)
@@ -446,10 +582,6 @@ async def end_play(request):
 
 async def api_my_session(request):
     sess = cookie_session(request, request.match_info.get("sid"))
-    if not sess:
-        pid = cookie_player(request)
-        if pid:
-            sess = live_player_session(pid)
     if not sess: return json_response({"authenticated": False}, 401)
     return json_response({"authenticated": True, "session": public_session(sess)})
 
@@ -542,6 +674,7 @@ async def proxy_ws(request, sess, target):
     upstream = await _ws_upstream_connect(request, sess, target)
     outgoing = web.WebSocketResponse(protocols=(), max_msg_size=8 * 1024 * 1024)
     await outgoing.prepare(request)
+    sess.setdefault("streams", set()).add(outgoing)
     try:
         async def client_to_upstream():
             async for msg in outgoing:
@@ -559,6 +692,7 @@ async def proxy_ws(request, sess, target):
         for task in done:
             if task.exception(): raise task.exception()
     finally:
+        sess.get("streams", set()).discard(outgoing)
         if not upstream.closed:
             await upstream.close()
     return outgoing
@@ -598,6 +732,7 @@ async def reaper(app):
     while True:
         await asyncio.sleep(20)
         await sync_states()
+        ACCOUNTS.prune_logins()
         for sess in list(SESSIONS.values()):
             if sess["state"] in ("starting", "running"):
                 died = (STATE / "homes" / sess["id"] / ".cloud-player-died").exists()
@@ -633,6 +768,9 @@ def make_app():
     app.router.add_get("/admin", admin_page)
     app.router.add_static("/assets/", WEB / "assets", show_index=False)
     app.router.add_get("/api/status", api_status)
+    app.router.add_post("/api/account/register", api_register_account)
+    app.router.add_post("/api/account/login", api_login_account)
+    app.router.add_post("/api/account/logout", api_logout_account)
     app.router.add_post("/api/session", api_create)
     app.router.add_delete("/api/session", api_delete_my_session)
     app.router.add_get("/api/session/{sid}", api_my_session)

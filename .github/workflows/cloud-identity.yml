@@ -1,0 +1,48 @@
+name: Cloud survivor identity
+
+on:
+  pull_request:
+    paths:
+      - "cloud-gaming/**"
+      - ".github/workflows/cloud-identity.yml"
+  push:
+    branches:
+      - feat/superviviente-identidad-portable
+    paths:
+      - "cloud-gaming/**"
+      - ".github/workflows/cloud-identity.yml"
+
+jobs:
+  identity-and-lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install cloud orchestrator dependencies
+        run: python -m pip install -r cloud-gaming/orchestrator/requirements.txt
+      - name: Validate session orchestration and identity
+        run: |
+          python cloud-gaming/test/test_orchestrator_static.py
+          python -m unittest -v cloud-gaming/test/test_account_identity.py
+          python -m unittest -v cloud-gaming/test/test_session_lifecycle.py
+      - name: Verify browser script syntax
+        run: node --check cloud-gaming/web/assets/app.js
+
+  browser-ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright and browser
+        run: |
+          npm install --no-save playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Test account registration and cloud game in Chrome
+        run: |
+          export NODE_PATH="$GITHUB_WORKSPACE/node_modules"
+          export CHROME_BIN="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node cloud-gaming/test/test_modal_tablet.cjs

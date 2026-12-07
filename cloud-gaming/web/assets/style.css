@@ -64,3 +64,17 @@ body:has(#player-modal[open]){overflow:hidden}
   #touch-deck{padding:3px 8px}.pad-unit{display:flex;gap:5px}.touch-pad,#look-pad{width:82px;height:72px}
   .session-footer .hint{display:none}
 }
+
+/* One durable account; credentials never live in localStorage. */
+.account-panel{border:1px solid var(--line);border-radius:5px;padding:16px;margin:12px 0 18px;background:rgba(5,14,10,.5)}
+.account-panel h2{font-size:19px;font-weight:600;margin:0 0 7px}
+.account-panel .small{line-height:1.55}
+#account-form{display:grid;grid-template-columns:1fr;gap:7px;margin:12px 0}
+#account-form label{color:var(--muted);font-size:13px}
+#account-form input{font:inherit;width:100%;min-width:0;background:#0b1210;color:var(--text);border:1px solid var(--line);padding:11px 12px;border-radius:4px}
+#account-form input:focus-visible{outline:2px solid var(--accent2)}
+#account-form .primary{margin-top:8px;letter-spacing:.04em}
+#account-switch,#account-logout{font:inherit;background:#18231e;color:var(--text);border:1px solid var(--line);padding:8px 12px;border-radius:4px;cursor:pointer}
+#account-active{display:flex;align-items:center;gap:9px;justify-content:space-between;margin:9px 0 14px;color:var(--muted);font-size:13px}
+#account-active strong{color:var(--text)}
+@media(max-width:620px){.hero-panel{padding:24px}.account-panel{padding:12px}}
