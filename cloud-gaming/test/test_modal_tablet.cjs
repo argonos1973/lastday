@@ -31,7 +31,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
   let creates = 0, ends = 0, probes = 0;
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
-    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_available:2, max_sessions:2}});
+    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_available:2, max_sessions:2, account:{username:"testplayer"}}});
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
       session.profile = req.postDataJSON().profile;
@@ -175,7 +175,7 @@ async function exerciseSessionEnd(browser, { scoped = true, status = 200, hidden
     const req = route.request(), pathname = new URL(req.url()).pathname;
     if (pathname === "/api/status") return route.fulfill({json:{
       scoped_sessions:scoped, public_access:true, sessions_active:terminal ? 0 : Number(!!session),
-      sessions_available:2, max_sessions:2, queue:0
+      sessions_available:2, max_sessions:2, queue:0, account:{username:"testplayer"}
     }});
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
@@ -265,37 +265,46 @@ async function exerciseIdentityGuard(browser) {
   page.on("pageerror", e => errors.push(e.message));
   const sid = "1d000001", control = `/api/session/${sid}`;
   let creates = 0, bound = false;
-  await page.route(`${origin}/**`, async route => {
+  const origin = "http://lastday.local";
+  await page.route("**/*", route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
     if (pathname === "/api/status") return route.fulfill({json:{
       scoped_sessions:true, public_access:true, sessions_active:0, sessions_available:2,
-      max_sessions:2, queue:0, identity_bound:bound, player_link:"/p/fixture"
+      max_sessions:2, queue:0, identity_bound:bound, account:bound ? {username:"testplayer"} : null
     }});
+    if (pathname === "/api/account/register" && req.method() === "POST") {
+      const body = req.postDataJSON();
+      assert.equal(body.username,"testplayer");
+      assert(body.password.length >= 12);
+      bound = true;
+      return route.fulfill({json:{account:{username:"testplayer"}}});
+    }
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
-      bound = Boolean(req.postDataJSON().new_survivor);
+      assert(bound, "a game must never be created before account registration");
       return route.fulfill({json:{session:{id:sid,state:"running",profile:req.postDataJSON().profile,control_url:control}}});
     }
     if (pathname === control) return route.fulfill({json:{session:{id:sid,state:"running",control_url:control}}});
     if (pathname === `/s/${sid}/`) return route.fulfill({contentType:"text/html",body});
-    return route.fulfill({path:path.join(web,pathname === "/" ? "index.html" : pathname)});
+    if (pathname === "/assets/app.js") return route.continue();
+    if (pathname === "/assets/style.css") return route.continue();
+    return route.continue();
   });
   try {
     await page.goto(origin);
-    await page.waitForSelector("#identity-warning:visible");
-    await page.click("#play");
-    await page.waitForTimeout(150);
-    assert.equal(creates,0,"an unbound browser must not allocate a fresh survivor silently");
-    assert.equal(await page.locator("#player-modal").evaluate(el=>el.open),false);
-    assert.match(await page.locator("#message").textContent(),/Confirma un superviviente nuevo/);
-    await page.check("#new-survivor");
+    await page.waitForSelector("#account-panel:visible");
+    assert.equal(await page.locator("#play").isVisible(), false);
+    assert.equal(creates, 0, "unauthenticated browser must not create another survivor");
+    await page.click("#account-switch");
+    await page.fill("#account-username", "testplayer");
+    await page.fill("#account-password", "long-test-password-123");
+    await page.click("#account-submit");
+    await page.waitForSelector("#account-active:visible");
     await page.click("#play");
     await page.waitForSelector("#player-modal:modal");
-    assert.equal(creates,1,"explicit confirmation still admits a genuinely new player");
-    await page.waitForFunction(() => document.querySelector("#identity-warning").hidden);
-    assert.equal(await page.locator("#identity-warning").isHidden(),true);
+    assert.equal(creates, 1, "registered account creates exactly one active game");
     assert.deepEqual(errors,[]);
-    console.log("PASS identity guard");
+    console.log("PASS account identity guard");
   } finally { await page.close(); }
 }
 
