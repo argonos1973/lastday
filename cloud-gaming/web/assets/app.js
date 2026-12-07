@@ -213,7 +213,7 @@ $("account-form").addEventListener("submit", async e => {
   } finally { $("account-submit").disabled = false; }
 });
 $("account-logout").addEventListener("click", async () => {
-  if (activeSession) { $("account-message").textContent = t("accountRequired"); return; }
+  if (activeSession) { $("message").textContent = t("end"); return; }
   try {
     await api("/api/account/logout", {method:"POST"});
     sessionStorage.removeItem(tabKey);
