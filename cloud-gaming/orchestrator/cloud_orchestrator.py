@@ -78,22 +78,6 @@ def cookie_session(request, expected_sid=None):
     # every stream requires the account AND current exclusive controller lease.
     return verified_session(request, expected_sid)
     
-def _legacy_cookie_session_unused(request, expected_sid=None):
-    raw = request.cookies.get(f"{COOKIE}_{expected_sid}", "") if expected_sid else ""
-    raw = raw or request.cookies.get(COOKIE, "")
-    parts = raw.split(".")
-    if len(parts) != 4: return None
-    sid, exp, token, mac = parts
-    body = ".".join(parts[:3])
-    sess = SESSIONS.get(sid)
-    if not sess or (expected_sid and sid != expected_sid) or not exp.isascii() or not exp.isdigit() or len(exp) > 12:
-        return None
-    if int(exp) < now() or not hmac.compare_digest(mac, sign(body)):
-        return None
-    if not hmac.compare_digest(token, sess["token"]):
-        return None
-    return sess
-
 def load_players():
     try: return json.loads(PLAYERS_FILE.read_text())
     except Exception: return {}
@@ -451,10 +435,12 @@ async def api_create(request):
 # Authenticated accounts are the only way to allocate a cloud game.
 # Each account maps to exactly one survivor; signing in on another device
 # adopts the same client_id through the existing players.json mapping.
-def auth_rate_limit(request):
-    key = request.remote or "unknown"
+def auth_rate_limit(request, username):
+    # Rate-limit attempts against a particular account; a Tunnel proxy can
+    # present every visitor as 127.0.0.1, so a global IP throttle is unsafe.
+    key = (request.remote or "unknown", username.strip().lower()[:32])
     recent = [t for t in AUTH_THROTTLE.get(key, []) if now() - t < 300]
-    if len(recent) >= 30:
+    if len(recent) >= 20:
         raise web.HTTPTooManyRequests(text="Too many authentication attempts")
     recent.append(now())
     AUTH_THROTTLE[key] = recent
@@ -463,7 +449,6 @@ def auth_rate_limit(request):
 
 async def read_credentials(request):
     check_origin(request)
-    auth_rate_limit(request)
     try:
         data = await request.json()
     except Exception:
@@ -471,6 +456,7 @@ async def read_credentials(request):
     if not isinstance(data, dict):
         raise web.HTTPBadRequest(text="invalid credentials")
     username = str(data.get("username", ""))
+    auth_rate_limit(request, username)
     password = data.get("password", "")
     if not isinstance(password, str) or len(password) > 128:
         raise web.HTTPBadRequest(text="invalid password")
