@@ -192,6 +192,13 @@ static func create(world, server: bool) -> void:
 	sloop.rotation.y = PI/2
 	boats["eastsail"] = sloop
 	world.add_child(sloop)
+var large = load("res://scripts/LargeSailboat.gd").new()
+large.name = "EastLargeSailboat"
+large.boat_id = "eastlarge"
+large.position = large.LARGE_BERTH
+large.rotation.y = PI / 2
+boats["eastlarge"] = large
+world.add_child(large)
 	world.east_boats = boats
 	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)
