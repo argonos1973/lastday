@@ -8,6 +8,9 @@ const HOUSE := Vector2(703, -269.5)
 const PUMPS := {
 	"cay": Vector2(781,695), "salt": Vector2(937,506.5), "north": Vector2(696,-263),
 }
+# A mainland pump beside the pier gives expeditions a practical place to fill
+# bottles before boarding; the island pumps remain the return-side supplies.
+const MAINLAND_PUMPS := {"pier": Vector2(498.8,684.5)}
 const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(700, -263.5)}
 const SEA_Y := .265
 # Floating marker buoys off each island's west shore (seabed sampled ~1-3 m).
@@ -60,6 +63,13 @@ static func create(world, server: bool) -> void:
 		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)
 	for key: String in PUMPS:
 		_pump(world, server, key, on_island(PUMPS[key]))
+	for key: String in MAINLAND_PUMPS:
+		var xz: Vector2 = MAINLAND_PUMPS[key]
+		var pump_pos := Vector3(xz.x, 0, xz.y)
+		pump_pos.y = world._get_ground_height(pump_pos)
+		if pump_pos.y < -2.0:
+			pump_pos.y = .52
+		_pump(world, server, key, pump_pos)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xC0A573
 	for point: Vector2 in SHRUBS:

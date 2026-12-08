@@ -77,6 +77,7 @@ var _net_velocity := Vector3.ZERO
 var _net_age := 0.0
 var _target: Dictionary = {}
 var _pinned_time := 0.0
+var _ap_error := 0.0
 var _sail_send_timer := 0.0
 var _seen_gybes := 0
 var _seen_bumps := 0
@@ -785,13 +786,16 @@ func simulate(delta: float) -> void:
 				_pinned_time += delta
 			yaw_rate *= .3
 	else:
-		_pinned_time = 0.0
+		if not (bot and _ap_departing):
+			_pinned_time = 0.0
+	if bot and _ap_departing and _ap_stop and absf(_ap_error) > .15 and absf(yaw_rate) < .04:
+		_pinned_time += delta
 	# In knee-deep marginal water the crew can fend the hull off the bottom
 	# with the boat hook. This matters most in the estuary: a pinned hull can
 	# lie parallel to a straight channel with the stream pressing it into a
 	# contour that neither the rudder nor the sails can cross. Once the bow
 	# reaches genuinely deeper water the normal sailing physics takes over.
-	if underway and not (bot and _ap_stop) and _pinned_time > 1.5 and velocity.length() < .8:
+	if underway and not (bot and _ap_stop and not _ap_departing) and _pinned_time > 1.5 and velocity.length() < .8:
 		var depth_now := _hull_depth(global_position)
 		if depth_now > .03 and depth_now < 1.35:
 			var probe := .75
@@ -847,7 +851,33 @@ func departure_waypoint() -> Vector3:
 			if score > best_score:
 				best = destination
 				best_score = score
-	return best
+	if best.is_finite():
+		return best
+	# A marginal landing can leave the keel unable to swing in place even
+	# though a few metres along the moored heading there is enough water to
+	# turn. Use that first offshoring waypoint as the departure; the boat-hook
+	# push below can cover it head to wind, then the ordinary sea path turns.
+	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
+	var push_best := Vector3.INF
+	var push_score := -INF
+	for sign_ in [1.0, -1.0]:
+		for dist in [4.0, 6.0, 8.0, 10.0, 12.0]:
+			var candidate: Vector3 = global_position + fwd * float(dist) * float(sign_)
+			var corridor := true
+			for step in range(1, 7):
+				if not contains_hull_at(global_position.lerp(candidate, float(step) / 6.0), rotation.y):
+					corridor = false
+					break
+			if not corridor:
+				continue
+			var depth: float = _hull_depth(candidate)
+			if depth < .72:
+				continue
+			var score: float = depth - float(dist) * .025
+			if score > push_score:
+				push_best = candidate
+				push_score = score
+	return push_best
 
 ## Choose a sailable final leg to a dry landing. An upwind berth needs an
 ## oblique approach with turning room before the pier, rather than a tack
@@ -913,6 +943,7 @@ func autopilot_input(target: Vector3, final: bool) -> Vector2:
 	var u := velocity.dot(_flat(global_basis.z))
 	_ap_coast = final and distance < u * u / .6 + 5.0
 	var error := wrapf(heading - rotation.y, -PI, PI)
+	_ap_error = error
 	if _ap_departing:
 		# Keep the mooring until the tiller has swung the bow onto its
 		# departure course. Hoisting head to wind at a lee berth otherwise

@@ -3890,7 +3890,8 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			island_visits += 1
 		elif px > 460:
 			coast_visits += 1
-	var near_coast := proxy.global_position.x>455 and proxy.global_position.x<550
+	var shore_x := BoatTravel.Coast.shore_x(proxy.global_position.z)
+	var near_coast := proxy.global_position.x>shore_x-85.0 and proxy.global_position.x<shore_x+45.0
 	var passage := {}
 	var need_food := clampf((75.0 - float(b.get("hunger", 80.0))) / 55.0, 0.0, 1.0)
 	var rng := RandomNumberGenerator.new()
@@ -5483,7 +5484,7 @@ func _exploration_region(pos: Vector3) -> String:
 func _bot_can_expedition(b: Dictionary) -> bool:
 	if _world_day_phase() not in ["dawn", "day"] or _bot_is_freezing(b):
 		return false
-	if float(b.get("health",100.0)) < 65.0 or _bot_energy(b) < 55.0 or float(b.get("hunger",100.0)) < 65.0 or float(b.get("thirst",100.0)) < 65.0:
+	if float(b.get("health",100.0)) < 65.0 or _bot_energy(b) < 55.0 or float(b.get("hunger",100.0)) < 65.0 or float(b.get("thirst",100.0)) < 45.0:
 		return false
 	var directive := _ai_active_directive(b)
 	return str(directive.get("action", "")) not in ["rest", "return_home", "fortify_camp", "avoid_zone"]
@@ -15029,6 +15030,13 @@ func _exterior_nav_start(cur: Vector3, path: Array) -> int:
 		best = index
 	return best
 
+func _cross_sea_goal_viable(b: Dictionary, goal: Vector3) -> bool:
+	if bool(b.get("_boat_ground_leg", false)) or not goal.is_finite():
+		return false
+	var here := BoatTravel.Navigation.island_at((b.get("proxy") as Node3D).global_position)
+	var there := BoatTravel.Navigation.island_at(goal)
+	return there > 0 and here != there and boat_travel.can_visit(self, b, goal, true)
+
 func _move_bot_towards(b: Dictionary, raw_goal: Vector3, speed: float, delta: float, anim_name: String) -> void:
 	var started := Time.get_ticks_usec()
 	_move_bot_towards_impl(b, raw_goal, speed, delta, anim_name)
@@ -15095,6 +15103,9 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if bot_nav_ref == null and world != null:
 		bot_nav_ref = world.get("wolf_nav")
 	var coastal_island:=BoatTravel.Navigation.island_at(cur)
+	var goal_island:=BoatTravel.Navigation.island_at(raw_goal)
+	if coastal_island==0 and goal_island>0 and cur.x>600.0:
+		coastal_island=goal_island
 	if coastal_island!=0 and is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")):
 		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
 	elif is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
@@ -15147,7 +15158,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 						b["path_timer"] = 1.8
 						path = b["path"]
 				if path.is_empty():
-					_abandon_unreachable_goal(b, raw_goal, "path_empty")
+					if not _cross_sea_goal_viable(b, raw_goal):
+						_abandon_unreachable_goal(b, raw_goal, "path_empty")
 					_stop_bot_motion(b)
 					return
 		var pidx := int(b["path_idx"])
@@ -15215,7 +15227,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 						b["_water_block_count"] = 0
 						return
 				b["_water_block_count"] = 0
-				_abandon_unreachable_goal(b, raw_goal, "deep_water")
+				if not _cross_sea_goal_viable(b, raw_goal):
+					_abandon_unreachable_goal(b, raw_goal, "deep_water")
 			return
 	else:
 		# Fuera del bloqueo de orilla (rodeando, en tierra o ya cruzando): cada
@@ -21172,6 +21185,25 @@ func _ai_memory_summary(mem: Dictionary) -> Dictionary:
 # Expone personalidad, objetivo actual, última decisión de Qwen, recuerdos
 # relevantes, confianza hacia jugadores, peticiones/tokens y estado de Groq.
 
+func _debug_safe_value(v):
+	if v is Vector3:
+		return [snappedf((v as Vector3).x,0.1),snappedf((v as Vector3).y,0.1),snappedf((v as Vector3).z,0.1)]
+	if v is Vector2:
+		return [snappedf((v as Vector2).x,0.1),snappedf((v as Vector2).y,0.1)]
+	if v is Dictionary:
+		var out: Dictionary={}
+		for key in (v as Dictionary).keys():
+			out[str(key)]=_debug_safe_value((v as Dictionary)[key])
+		return out
+	if v is Array:
+		var arr: Array=[]
+		for item in (v as Array):
+			arr.append(_debug_safe_value(item))
+		return arr
+	if v is bool or v is int or v is float or v is String or v == null:
+		return v
+	return str(v)
+
 func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 	if not bots.has(bot_id):
 		return {}
@@ -21210,6 +21242,9 @@ func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 		"last_plan_result": str(b.get("_plan_last_result", "")),
 		"ai_stats": (mem.get("ai_stats", {}) as Dictionary).duplicate(true),
 		"planning": PlanDiagnostics.snapshot(b, Time.get_ticks_msec()),
+		"boat_last_rejection": _debug_safe_value((b.get("_boat_last_rejection", {}) as Dictionary).duplicate(true)),
+		"boat_rejections": _debug_safe_value((b.get("_boat_rejections", []) as Array).duplicate(true)),
+		"last_nav_block": _debug_safe_value((b.get("_last_nav_block", {}) as Dictionary).duplicate(true)),
 		"blocked": int(b.get("_stuck_count", 0)) > 0 or int(b.get("_water_block_count", 0)) > 0 or not (b.get("_unreachable", []) as Array).is_empty(),
 		"failed_goals": (mem.get("failed_goals", {}) as Dictionary).size(),
 		"unreachable_pois": (mem.get("unreachable_pois", {}) as Dictionary).size(),

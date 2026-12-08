@@ -5,8 +5,10 @@ const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 var river := River.new()
 const SEA_CELL:=4.0
 const HULL_CLEARANCE:=3.2
+const ISLAND_MAX_RADIUS:=175.0
 var _sea: AStarGrid2D
 var _islands: Dictionary={}
+var _open_sea_cache: Dictionary={}
 
 static func island_at(pos: Vector3) -> int:
 	if not pos.is_finite() or pos.x<600:
@@ -15,10 +17,14 @@ static func island_at(pos: Vector3) -> int:
 		return 0
 	var best := -1
 	var best_dist := INF
+	var max_dist_sq := ISLAND_MAX_RADIUS * ISLAND_MAX_RADIUS
 	for i in Coast.ISLANDS.size():
 		var c: Vector3 = Coast.ISLANDS[i]
 		var d := Vector2(pos.x-c.x,pos.z-c.z).length_squared()
-		if d < best_dist:
+		# The islands are finite landing authorities, not a partition of every
+		# dry/eastern cell. Without a radius an isolated sandbar or future
+		# mainland shelf could be assigned to the wrong island graph forever.
+		if d <= max_dist_sq and d < best_dist:
 			best_dist = d
 			best = i+1
 	return best
@@ -167,6 +173,13 @@ func _open_sea_path(start: Vector3, goal: Vector3) -> Array:
 	var b:=_wet_cell(goal)
 	if a.x<0 or b.x<0:
 		return []
+	# The sea graph and bathymetry are static during a session. Boats ask for
+	# the same berth/island corridors repeatedly, and the line-of-sight
+	# simplifier below samples every candidate segment; cache by wet endpoint
+	# cell instead of paying that quadratic scan on every bot plan.
+	var key := "%d:%d>%d:%d" % [a.x,a.y,b.x,b.y]
+	if _open_sea_cache.has(key):
+		return (_open_sea_cache[key] as Array).duplicate()
 	var raw:=_sea.get_point_path(a,b)
 	var result: Array=[]
 	var i:=0
@@ -178,4 +191,7 @@ func _open_sea_path(start: Vector3, goal: Vector3) -> Array:
 				break
 			next=j
 		i=next
+	if _open_sea_cache.size()>256:
+		_open_sea_cache.clear()
+	_open_sea_cache[key]=result.duplicate()
 	return result

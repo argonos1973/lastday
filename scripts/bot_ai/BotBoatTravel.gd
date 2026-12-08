@@ -8,6 +8,33 @@ const VISIT_SECONDS:=180.0
 const JOURNEY_SECONDS:=600.0
 const RETRY_SECONDS:=90.0
 var navigation:=Navigation.new()
+var _landing_cache: Dictionary={}
+
+func _pos_array(pos: Vector3) -> Array:
+	return [snappedf(pos.x,0.1),snappedf(pos.y,0.1),snappedf(pos.z,0.1)]
+
+func _note_rejection(b: Dictionary, reason: String, details: Dictionary={}) -> void:
+	if reason.is_empty() or b.is_empty():
+		return
+	var now_ms:=Time.get_ticks_msec()
+	var key:=reason+"|"+str(details.get("island",""))+"|"+str(details.get("boat",""))+"|"+str(details.get("phase",""))
+	if str(b.get("_boat_reject_key",""))==key and now_ms-int(b.get("_boat_reject_ms",0))<5000:
+		return
+	b["_boat_reject_key"]=key
+	b["_boat_reject_ms"]=now_ms
+	var entry:={"t":float(now_ms)/1000.0,"reason":reason,
+		"thirst":snappedf(float(b.get("thirst",0.0)),0.1),
+		"hunger":snappedf(float(b.get("hunger",0.0)),0.1),
+		"health":snappedf(float(b.get("health",0.0)),0.1)}
+	for k in details.keys():
+		var v=details[k]
+		entry[k]=_pos_array(v) if v is Vector3 else v
+	var log: Array = b.get("_boat_rejections",[])
+	log.append(entry)
+	while log.size()>12:
+		log.pop_front()
+	b["_boat_rejections"]=log
+	b["_boat_last_rejection"]=entry.duplicate(true)
 
 func _boat(manager, id: String):
 	if id == "lake":
@@ -38,7 +65,7 @@ func _passage_speed(boat) -> float:
 
 # Nearest free sea boat on this bot's side: beach moorings give several
 # candidates, so pick the closest that still has a valid shore exit.
-func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := false):
+func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := false, trace = null):
 	var here := Navigation.island_at(b.proxy.global_position)
 	var best = null
 	var best_dist := INF
@@ -47,22 +74,28 @@ func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := fal
 	if assume_prepared:
 		hydration = 100.0 + carried + 45.0 * _empty_bottles(b.proxy)
 	for boat in _sea_boats(manager):
+		var boat_id := str(boat.boat_id)
 		if not _available(boat, int(b.bot_id)):
+			if trace is Array: trace.append({"boat":boat_id,"reason":"unavailable"})
 			continue
 		if here == 0 and destination > 0 and hydration < _trip_hydration_needed(b, boat, destination):
+			if trace is Array: trace.append({"boat":boat_id,"reason":"hydration_budget",
+				"need":snappedf(_trip_hydration_needed(b, boat, destination),0.1),
+				"hydration":snappedf(hydration,0.1)})
 			continue
 		var d: float = b.proxy.global_position.distance_squared_to(boat.global_position)
 		if d>=best_dist:
+			if trace is Array: trace.append({"boat":boat_id,"reason":"farther"})
 			continue
 		var exit: Dictionary = boat.find_exit_position()
 		if exit.is_empty() or Navigation.island_at(exit.position) != here:
+			if trace is Array: trace.append({"boat":boat_id,"reason":"no_same_land_exit"})
 			continue
 		best_dist = d
 		best = boat
 	return best
 
-func _unsafe(manager, b: Dictionary, skip_thirst:=false) -> bool:
-	var st: SurvivalStats=b.get("vstats")
+func _thirst_limit(manager, b: Dictionary) -> float:
 	var thirst_limit:=maxf(45,Interruptions.thirst_vital_line(b)+10)
 	var trip: Dictionary=b.get("_boat_journey",{})
 	if not trip.is_empty() and not manager._bot_has_drink(b.proxy):
@@ -71,11 +104,37 @@ func _unsafe(manager, b: Dictionary, skip_thirst:=false) -> bool:
 		var vessel = _boat(manager, str(trip.boat_id))
 		var crossing: float=b.proxy.global_position.distance_to(trip.home_boat)*1.25/_passage_speed(vessel)
 		thirst_limit=maxf(thirst_limit,35+(crossing+60)*.2)
-	return manager._is_world_night() or manager._is_pre_night() or manager._bot_under_immediate_threat(b) \
-		or manager._bot_is_freezing(b) or float(b.get("health",100))<65 \
-		or (not skip_thirst and float(b.get("thirst",100))<thirst_limit) \
-		or float(b.get("hunger",100))<maxf(40,Interruptions.hunger_vital_line(b)+8) \
-		or (st!=null and (st.sleep<38 or st.body_temperature<36.0 or st.bleeding>0))
+	return thirst_limit
+
+func _unsafe_reason(manager, b: Dictionary, skip_thirst:=false, feasibility:=false) -> String:
+	if manager._is_world_night():
+		return "night"
+	if manager._is_pre_night():
+		return "pre_night"
+	if manager._bot_under_immediate_threat(b):
+		return "threat"
+	if manager._bot_is_freezing(b):
+		return "freezing"
+	if feasibility:
+		return ""
+	var st: SurvivalStats=b.get("vstats")
+	if float(b.get("health",100))<65:
+		return "health_low"
+	if not skip_thirst and float(b.get("thirst",100))<_thirst_limit(manager,b):
+		return "return_water_low"
+	if float(b.get("hunger",100))<maxf(40,Interruptions.hunger_vital_line(b)+8):
+		return "hunger_low"
+	if st!=null:
+		if st.sleep<38:
+			return "sleep_low"
+		if st.body_temperature<36.0:
+			return "cold"
+		if st.bleeding>0:
+			return "bleeding"
+	return ""
+
+func _unsafe(manager, b: Dictionary, skip_thirst:=false) -> bool:
+	return not _unsafe_reason(manager,b,skip_thirst).is_empty()
 
 # Fillable empties riding in the pack: only the plastic bottle is refillable
 # at a shore for certain, so canteens and drinks already full do not count.
@@ -91,21 +150,35 @@ func _empty_bottles(proxy) -> int:
 # POI picker uses it to judge whether an island is reachable at all; the
 # departure itself always runs the strict numbers.
 func can_visit(manager, b: Dictionary, goal: Vector3, assume_prepared:=false) -> bool:
+	var reason:=_can_visit_reason(manager,b,goal,assume_prepared)
+	if not reason.is_empty():
+		_note_rejection(b,reason,{"goal":goal,"assume_prepared":assume_prepared,
+			"island":Navigation.island_at(goal)})
+	return reason.is_empty()
+
+func _can_visit_reason(manager, b: Dictionary, goal: Vector3, assume_prepared:=false) -> String:
 	var cur: Vector3=b.proxy.global_position
 	var here:=Navigation.island_at(cur)
 	var there:=Navigation.island_at(goal)
 	if here==there:
-		return true
+		return ""
 	var trip: Dictionary=b.get("_boat_journey",{})
-	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b,there,assume_prepared)
+	var pick_trace: Array=[]
+	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b,there,assume_prepared,pick_trace)
 	if not _available(boat,int(b.bot_id)):
-		return false
+		for rejected in pick_trace:
+			if str((rejected as Dictionary).get("reason",""))=="hydration_budget":
+				return "hydration_budget"
+		return "boat_unavailable"
 	if there==0 and b.has("_boat_journey"):
-		return true
-	if Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or _unsafe(manager,b,assume_prepared):
-		return false
+		return ""
+	if Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)):
+		return "retry_cooldown"
 	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
-		return false
+		return "team_or_sleeping"
+	var safety:=_unsafe_reason(manager,b,assume_prepared,assume_prepared)
+	if not safety.is_empty():
+		return safety
 	# Reserve enough hydration for both legs before choosing an island.
 	# The budget counts the body plus the water actually carried: an empty
 	# container adds nothing and a single sip no longer waives the check —
@@ -118,12 +191,22 @@ func can_visit(manager, b: Dictionary, goal: Vector3, assume_prepared:=false) ->
 	if assume_prepared:
 		hydration=100.0+carried+45.0*_empty_bottles(b.proxy)
 	if here==0 and hydration<_trip_hydration_needed(b,boat,there):
-		return false
+		return "hydration_budget"
 	var exit: Dictionary=boat.find_exit_position()
-	return not exit.is_empty() and Navigation.island_at(exit.position)==here \
-		and (assume_prepared or thirst_now+carried>=maxf(60,Interruptions.thirst_vital_line(b)+15)) \
-		and (assume_prepared or thirst_now>=Interruptions.thirst_vital_line(b)+5.0) \
-		and float(b.get("hunger",100))>=maxf(50,Interruptions.hunger_vital_line(b)+10)
+	if exit.is_empty() or Navigation.island_at(exit.position)!=here:
+		return "no_same_land_exit"
+	if assume_prepared:
+		return ""
+	if thirst_now+carried<maxf(60,Interruptions.thirst_vital_line(b)+15):
+		return "carried_water_low"
+	if thirst_now<Interruptions.thirst_vital_line(b)+5.0:
+		return "body_water_low"
+	if float(b.get("hunger",100))<maxf(50,Interruptions.hunger_vital_line(b)+10):
+		return "hunger_low_departure"
+	return ""
+
+func _deferrable_refusal(reason: String) -> bool:
+	return ["night","pre_night","threat","freezing","health_low","hunger_low","sleep_low","cold","bleeding","team_or_sleeping","hunger_low_departure"].has(reason)
 
 # Total hydration (body + carried water) a departure must budget for a round
 # trip: berth walk, both sea legs, a scouting stop and the freshwater return.
@@ -257,7 +340,9 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	var there:=Navigation.island_at(goal)
 	if here==there:
 		return _river_travel(manager, b, goal, delta)
-	if not can_visit(manager,b,goal):
+	var refusal:=_can_visit_reason(manager,b,goal)
+	if not refusal.is_empty():
+		_note_rejection(b,refusal,{"goal":goal,"island":there,"phase":"departure"})
 		# A fit mainland bot blocked only by the strict hydration numbers does
 		# not abandon the crossing: like a player, it first walks to fresh
 		# water, drinks its fill and tops up every bottle — the preparation
@@ -267,6 +352,8 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 			manager._stop_bot_motion(b)
 			return true
 		manager._stop_bot_motion(b)
+		if _deferrable_refusal(refusal):
+			return true
 		b["explore_target"]=Vector3.INF
 		return true
 	var trip: Dictionary=b.get("_boat_journey",{})
@@ -347,6 +434,12 @@ func _walk(manager, b: Dictionary, goal: Vector3, delta: float) -> void:
 
 func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 	var centre: Vector3 = Coast.ISLANDS[island-1] if island >= 1 and island <= Coast.ISLANDS.size() else goal
+	var bp: Vector3=boat.global_position
+	var key:="%s:%d:%d:%d:%d:%d" % [str(boat.boat_id),island,int(goal.x/8.0),int(goal.z/8.0),int(bp.x/4.0),int(bp.z/4.0)]
+	var now_ms:=Time.get_ticks_msec()
+	var cached: Dictionary=_landing_cache.get(key,{})
+	if not cached.is_empty() and now_ms<int(cached.get("until",0)):
+		return (cached.get("value",{}) as Dictionary).duplicate(true)
 	var best: Dictionary={}
 	var best_score:=INF
 	for i in 40:
@@ -362,13 +455,18 @@ func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 			if exit.is_empty() or Navigation.island_at(exit.position)!=island:
 				continue
 			var score: float=boat.global_position.distance_to(p)+exit.position.distance_to(goal)*.2
+			if boat.has_method("autopilot_input"):
+				score+=maxf(0.0,1.0-depth)*30.0
 			if score<best_score:
 				best_score=score
 				best={"boat":p,"shore":exit.position,"approach":p+outward*12}
 			break
+	if _landing_cache.size()>64:
+		_landing_cache.clear()
+	_landing_cache[key]={"until":now_ms+20000,"value":best.duplicate(true)}
 	return best
 
-func _plan(boat, trip: Dictionary) -> bool:
+func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 	var landing: Dictionary={}
 	if bool(trip.returning):
 		var p: Vector3=trip.home_boat
@@ -392,6 +490,7 @@ func _plan(boat, trip: Dictionary) -> bool:
 					best_depth=depth
 					approach=candidate
 			if not approach.is_finite():
+				_note_rejection(b,"return_approach_none",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination)})
 				return false
 			landing={"boat":p,"shore":trip.home,"approach":approach}
 	elif str(trip.mode) == "river":
@@ -401,6 +500,8 @@ func _plan(boat, trip: Dictionary) -> bool:
 	else:
 		landing=_landing(boat,trip.destination,Navigation.island_at(trip.destination))
 	if landing.is_empty():
+		_note_rejection(b,"landing_none",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),
+			"goal":trip.destination,"returning":bool(trip.returning)})
 		return false
 	var path: Array=[]
 	if str(boat.boat_id).begins_with("east") or str(trip.mode) == "river":
@@ -408,6 +509,8 @@ func _plan(boat, trip: Dictionary) -> bool:
 		if boat.has_method("departure_waypoint"):
 			departure = boat.departure_waypoint()
 			if not departure.is_finite():
+				_note_rejection(b,"departure_none",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),
+					"pos":boat.global_position,"returning":bool(trip.returning)})
 				return false
 		elif str(trip.mode) != "river" or not boat.find_exit_position().is_empty():
 			for sign_ in [1.0,-1.0]:
@@ -417,6 +520,8 @@ func _plan(boat, trip: Dictionary) -> bool:
 					break
 		path=navigation.sea_path(departure,landing.approach)
 		if path.is_empty():
+			_note_rejection(b,"sea_path_empty",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),
+				"pos":departure,"goal":landing.approach,"returning":bool(trip.returning)})
 			return false
 		path.push_front(departure)
 		path.append(landing.approach)
@@ -509,7 +614,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			boat.request_action(int(b.bot_id),"stand")
 			if boat.occupant_standing:
 				return true
-		if not _plan(boat,trip):
+		if not _plan(boat,trip,b):
 			boat.accept_input(int(b.bot_id),Vector2.ZERO)
 			boat.request_action(int(b.bot_id),"exit")
 			if boat.occupant==0:
