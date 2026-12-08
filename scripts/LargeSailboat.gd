@@ -149,6 +149,11 @@ func _create_visual() -> Node3D:
 	# The parent animates the outer transform with swell every frame.
 	var rig := super()
 	rig.scale = HULL_SCALE
+	# El camarote ocupa la mitad de proa: el foque sube 0,7 m estilo yankee
+	# para que su borda no atraviese el techo (0,56 en unidades del rig,
+	# que va escalado 1,25 en y).
+	if is_instance_valid(_jib_node):
+		_jib_node.position.y += 0.56
 	var assembly := Node3D.new()
 	assembly.add_child(rig)
 	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()

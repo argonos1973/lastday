@@ -49,7 +49,9 @@ func _sea_boats(manager) -> Array:
 	var boats = manager.world.get("east_boats")
 	if boats is Dictionary:
 		for boat in boats.values():
-			if is_instance_valid(boat):
+			# Los bots solo usan botes de remos: los veleros (eastsail,
+			# eastlarge) son embarcaciones de los jugadores.
+			if is_instance_valid(boat) and not boat.has_method("autopilot_input"):
 				result.append(boat)
 	if result.is_empty() and is_instance_valid(manager.world.get("east_rowboat")):
 		result.append(manager.world.east_rowboat)

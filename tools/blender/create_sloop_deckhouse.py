@@ -73,29 +73,29 @@ def ring(name, p, radius, thickness, mat, axis):
 
 
 for s in (-1, 1):
-    x = s * 1.10
-    wall = box("Coachroof side", (x, 1.89, 2.42), (.095, 1.48, 2.98), cream)
-    for z in (1.48, 2.42, 3.36):
-        cutter = rod("Cut", (x-.2, 2.07, z), (x+.2, 2.07, z), .22, steel, 36)
+    x = s * 0.80
+    wall = box("Coachroof side", (x, 1.65, 1.92), (.095, 1.00, 2.10), cream)
+    for z in (1.25, 1.92, 2.59):
+        cutter = rod("Cut", (x-.2, 1.82, z), (x+.2, 1.82, z), .22, steel, 36)
         mod = wall.modifiers.new("Opening", "BOOLEAN")
         mod.object, mod.operation = cutter, "DIFFERENCE"
         bpy.context.view_layer.objects.active = wall
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
-        ring("Portlight", (x+s*.052, 2.07, z), .225, .034, brass, (1, 0, 0))
-    box("Sheer trim", (x+s*.051, 1.53, 2.42), (.045, .09, 3.02), wood)
-    box("Berth", (s*.7, 1.37, 2.67), (.62, .18, 2.1), green, .075)
-    box("Bolster", (s*.7, 1.49, 3.40), (.54, .14, .39), linen, .06)
-    for z in (1.24, 2.45, 3.60):
-        rod("Stanchion", (s*.87, 2.7, z), (s*.87, 2.83, z), .026, brass)
-    rod("Handrail", (s*.87, 2.83, 1.17), (s*.87, 2.83, 3.67), .046, wood)
-box("Coachroof", (0, 2.65, 2.42), (2.40, .16, 3.17), green, .07)
-box("Roof cap", (0, 2.73, 2.42), (2.31, .07, 3.10), cream, .035)
-box("Forward bulkhead", (0, 1.89, 3.91), (2.20, 1.48, .08), cream)
-box("Aft bulkhead", (-.46, 1.89, .95), (1.28, 1.48, .11), wood)
-box("Companionway jamb", (1.05, 1.89, .95), (.12, 1.48, .13), wood)
-for y in (1.55, 1.67, 1.79, 1.91):
-    box("Louvre", (-.46, y, .876), (.74, .052, .045), brass)
+        ring("Portlight", (x+s*.052, 1.82, z), .225, .034, brass, (1, 0, 0))
+    box("Sheer trim", (x+s*.051, 1.24, 1.92), (.045, .09, 2.14), wood)
+    box("Berth", (s*.52, 1.30, 2.10), (.50, .18, 1.72), green, .075)
+    box("Bolster", (s*.52, 1.42, 2.72), (.44, .14, .34), linen, .06)
+    for z in (1.05, 1.92, 2.79):
+        rod("Stanchion", (s*.64, 2.21, z), (s*.64, 2.33, z), .026, brass)
+    rod("Handrail", (s*.64, 2.33, 1.00), (s*.64, 2.33, 2.84), .046, wood)
+box("Coachroof", (0, 2.13, 1.92), (1.72, .14, 2.24), green, .07)
+box("Roof cap", (0, 2.20, 1.92), (1.63, .06, 2.18), cream, .035)
+box("Forward bulkhead", (0, 1.65, 2.96), (1.62, 1.00, .08), cream)
+box("Aft bulkhead", (-.34, 1.65, .90), (0.96, 1.00, .11), wood)
+box("Companionway jamb", (0.78, 1.65, .90), (.12, 1.00, .13), wood)
+for y in (1.38, 1.50, 1.62, 1.74):
+    box("Louvre", (-.34, y, .836), (.56, .052, .045), brass)
 box("Hatch coaming", (0, .70, -.55), (.95, .2, .75), green)
 for i in range(6):
     box("Hatch slat", (-.385+i*.154, .82, -.55), (.144, .06, .70), wood, .008)
