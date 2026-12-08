@@ -76,6 +76,7 @@ var east_boat_state: Dictionary = {}
 var east_boat_states: Dictionary = {}
 var east_boat_peers: Dictionary = {}
 var sailboat_peers: Dictionary = {}
+var cruiser_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
 var _chat_group_seq := 0
 
@@ -616,6 +617,7 @@ func close_connection() -> void:
 	east_boat_states.clear()
 	east_boat_peers.clear()
 	sailboat_peers.clear()
+	cruiser_peers.clear()
 	chat_groups.clear()
 	_chat_group_seq = 0
 
@@ -649,6 +651,7 @@ func _kick_if_unregistered(id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	east_boat_peers.erase(id)
 	sailboat_peers.erase(id)
+	cruiser_peers.erase(id)
 	_ws_congested_since.erase(id)
 	if is_host and id == _weather_source_peer:
 		_weather_source_peer = 0
@@ -1712,6 +1715,14 @@ func request_rowboat(action: String) -> void:
 		return
 	# Older coastal clients apply an unknown boat ID to their lake boat.
 	# A sloop announces itself separately before it can receive its snapshots.
+	if action == "eastlarge:hello":
+		if not cruiser_peers.has(sender):
+			cruiser_peers[sender] = true
+			var fleet: Dictionary = scene.get("east_boats")
+			for id in ["eastlarge", "easttender"]:
+				if is_instance_valid(fleet.get(id)):
+					fleet[id].send_snapshot(sender)
+		return
 	if action == "eastsail:hello":
 		if sailboat_peers.has(sender):
 			return

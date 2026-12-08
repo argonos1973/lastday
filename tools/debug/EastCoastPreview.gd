@@ -97,6 +97,13 @@ func run() -> void:
 	camera.make_current()
 	var door=world.get_node("litoral_07_door")
 	door.set_open(true,false)
+	if "velero-crucero" in OS.get_cmdline_user_args():
+		var ship = world.east_boats.eastlarge
+		var p: Vector3 = ship.global_position
+		await shot("velero-crucero",p+Vector3(11,8,-19),p+Vector3(3,3.6,0),49)
+		await shot("cubierta-crucero",p+Vector3(8,4,-7),p+Vector3(-.8,1.5,0),43)
+		quit()
+		return
 	await shot("comisaria",C.STATION+Vector3(14,10,19),C.STATION+Vector3(0,4,0))
 	await shot("recepcion",C.STATION+Vector3(.8,1.75,3.5),C.STATION+Vector3(-2.7,1.2,-.6),72)
 	await shot("escaleras",C.STATION+Vector3(-3.7,1.7,4.25),C.STATION+Vector3(-6.1,3,-1.5),72)

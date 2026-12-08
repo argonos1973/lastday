@@ -1,8 +1,8 @@
 // Match the launch's authored cross sections (coast_boatyard.hull). Cut only
 // inside the planking; the surrounding water still reaches the outside hull.
 uniform int boat_count = 0;
-uniform vec4 boat_rows[21];
-uniform float boat_kinds[7];
+uniform vec4 boat_rows[27];
+uniform float boat_kinds[9];
 
 bool inside_boat(vec3 world_point) {
 	for (int i = 0; i < boat_count; i++) {

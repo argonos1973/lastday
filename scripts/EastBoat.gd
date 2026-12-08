@@ -7,6 +7,19 @@ var rowboat_visual := false
 var _mooring_settled := false
 var _settle_tries := 0
 
+func can_sync_to(id: int) -> bool:
+	if boat_id == "easttender":
+		var peers = world.net.get("cruiser_peers")
+		return peers is Dictionary and peers.has(id)
+	return super(id)
+
+func passenger_prompt() -> String:
+	var text := super()
+	var ship = world.east_boats.get("eastlarge")
+	if is_instance_valid(ship) and global_position.distance_to(ship.global_position) < ship.TOW_BREAK_DISTANCE:
+		text += preload("res://scripts/GameLang.gd").t(" | J: pasar al velero", " | J: board cruiser")
+	return text
+
 # Beach moorings come from the analytic shore profile but the hull check uses
 # the baked physics mesh plus Coast.BOUNDS — where shore_shift dips the berth
 # below the shrunken bounds edge (outer beach z) the check fails forever and
@@ -61,7 +74,7 @@ func _ready() -> void:
 						paint.shader=preload("res://shaders/beach_boat_paint.gdshader")
 						paint.set_shader_parameter("wood",base.albedo_texture)
 						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d")]
-						paint.set_shader_parameter("enamel",finishes[int(boat_id.trim_prefix("east"))-2])
+						paint.set_shader_parameter("enamel", Color("#28605b") if boat_id == "easttender" else finishes[int(boat_id.trim_prefix("east"))-2])
 						m.set_surface_override_material(i,paint)
 
 func _visual_model() -> PackedScene:

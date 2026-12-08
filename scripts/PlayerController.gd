@@ -2376,7 +2376,30 @@ func _input(event: InputEvent) -> void:
 			return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
+	if not is_instance_valid(rowing_boat) and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
+		var fleet = get_parent().get("east_boats")
+		var cruiser = fleet.get("eastlarge") if fleet is Dictionary else null
+		if is_instance_valid(cruiser) and cruiser.can_board_from(global_position):
+			cruiser.interact(self)
+			get_viewport().set_input_as_handled()
+			return
 	if is_instance_valid(rowing_boat):
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
+			var ship = get_parent().east_boats.get("eastlarge") if get_parent().get("east_boats") is Dictionary else null
+			if is_instance_valid(ship) and (ship == rowing_boat or not rowing_boat.has_method("rider_pose")):
+				ship.deck_command("tender")
+				get_viewport().set_input_as_handled()
+				return
+		if event is InputEventKey and event.pressed and not event.echo and rowing_boat.has_method("deck_command"):
+			var command := ""
+			match event.keycode:
+				KEY_G: command = "anchor_up" if rowing_boat.anchored else "anchor_down"
+				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
+				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
+			if not command.is_empty():
+				rowing_boat.deck_command(command)
+				get_viewport().set_input_as_handled()
+				return
 		if event is InputEventMouseMotion:
 			_rowing_view_yaw -= event.relative.x * mouse_sensitivity
 			_rowing_view_height = clampf(_rowing_view_height + event.relative.y * 0.015, 1.5, 6.0)
@@ -4432,7 +4455,7 @@ func _physics_process_impl(delta: float) -> void:
 		if is_sleeping:
 			is_rowing = false
 			is_moving = false
-			stats.do_sleep(delta, false)
+			stats.do_sleep(delta, rowing_boat.has_method("is_sleeping_aboard") and rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()))
 			if stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
 				stop_sleep()
 				notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
@@ -13255,6 +13278,20 @@ func _update_sailing_pose() -> void:
 		return
 	var view: Transform3D = rowing_boat.global_transform * (rowing_boat.hull_swell as Transform3D)
 	var player := third_person_animation_player
+	if pose.get("bunk", false):
+		if not _sailing_ik.is_empty():
+			_clear_sailing_ik()
+		var pillow: Vector3 = pose.seat.origin
+		third_person_model.global_transform = view * Transform3D(Basis(Vector3.UP, PI).scaled(_rowing_model_transform.basis.get_scale()), pillow)
+		if player != null and player.has_animation(third_person_sleep_animation) and player.current_animation != third_person_sleep_animation:
+			player.play(third_person_sleep_animation)
+		if camera != null and not is_puppet:
+			var side := signf(pillow.x)
+			camera.global_position = view * (pillow + Vector3(0,.58,0))
+			camera.look_at(view * (pillow + Vector3(side, .59, -.18)), view.basis.y)
+		return
+	if rowing_boat.has_method("deck_command") and _sailing_ik.is_empty():
+		_ensure_sailing_ik()
 	if player != null:
 		var clip := "sailing/" + str(pose.clip)
 		if not player.has_animation(clip):

@@ -204,10 +204,21 @@ static func create(world, server: bool) -> void:
 	large.name = "EastLargeSailboat"
 	large.boat_id = "eastlarge"
 	large.position = large.LARGE_BERTH
-	large.rotation.y = PI / 2
+	large.rotation.y = -PI / 2
 	boats["eastlarge"] = large
 	world.add_child(large)
+	var tender = load("res://scripts/EastBoat.gd").new()
+	tender.name = "EastTender"
+	tender.boat_id = "easttender"
+	tender.rowboat_visual = true
+	tender.mooring = large.position - large.basis.z * 11.0
+	tender.position = tender.mooring
+	tender.rotation.y = large.rotation.y
+	boats[tender.boat_id] = tender
+	world.add_child(tender)
 	world.east_boats = boats
+	if large._authority():
+		large.tow_boat(tender)
 	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)
 	_create_island_orchards(world)

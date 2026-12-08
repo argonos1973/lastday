@@ -56,7 +56,7 @@ func _sea_boats(manager) -> Array:
 	return result
 
 func _available(boat, id: int) -> bool:
-	return is_instance_valid(boat) and boat.occupant in [0,id] and boat.reserved_by in [0,id] \
+	return is_instance_valid(boat) and not boat.has_meta("towed_by_large") and boat.occupant in [0,id] and boat.reserved_by in [0,id] \
 		and (not boat.has_method("rider_pose") or boat._crew_count() == 0)
 
 ## A sailing passage budgets for beating to windward, not just hull speed.

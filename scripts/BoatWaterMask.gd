@@ -1,7 +1,7 @@
 extends RefCounted
 ## Water surfaces exclude the dry volume inside each rendered hull. The mask
 ## follows presentation heave/roll, without changing collision or network state.
-const MAX_BOATS := 7
+const MAX_BOATS := 9
 
 static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 	var rows := PackedVector4Array()
@@ -13,7 +13,8 @@ static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 		var visual := boat.get("visual") as Node3D
 		if not is_instance_valid(visual) or not visual.is_visible_in_tree():
 			continue
-		var inverse := visual.global_transform.affine_inverse()
+		var transform: Transform3D = boat.water_mask_transform() if boat.has_method("water_mask_transform") else visual.global_transform
+		var inverse := transform.affine_inverse()
 		for axis in 3:
 			rows[count*3+axis] = Vector4(inverse.basis.x[axis], inverse.basis.y[axis],
 				inverse.basis.z[axis], inverse.origin[axis])

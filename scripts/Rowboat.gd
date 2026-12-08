@@ -650,7 +650,7 @@ func _physics_process(delta: float) -> void:
 					send = Vector2(lo.x, lo.y)
 			world.net.rowboat_input.rpc_id(1, send)
 	_send_timer += delta
-	if _authority() and _send_timer >= 0.1 and (boat_id == "lake" or occupant != 0):
+	if _authority() and _send_timer >= 0.1 and (boat_id == "lake" or occupant != 0 or has_meta("towed_by_large")):
 		_send_timer = 0.0
 		_send_state()
 

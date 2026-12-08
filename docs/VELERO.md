@@ -6,6 +6,16 @@ Admite **un patrón y tres pasajeros**.
 
 ## Controles
 
+El crucero grande comparte el aparejo del Esperanza. Desde la pasarela del
+muelle, **J** permite elegirlo aunque la lancha de remos esté más cerca.
+Con el barco casi parado, **G** echa o leva el ancla y **B** ocupa una de
+las dos literas. **K** abre la bodega: doble clic o arrastrar para trasladar
+objetos entre el inventario y los 24 espacios de carga (600 kg en total).
+**Y** suelta el remolque o vuelve a atar un bote vacío cercano. **J** pasa
+del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
+parado, **J** regresa al timón libre y **Y** recoge el bote. El auxiliar
+es una barca del juego con remos, ocupación y posición persistentes.
+
 | Tecla | Acción |
 | --- | --- |
 | **F**, desde tierra cerca del casco | Subir al timón si está libre, o a una plaza de pasajero |

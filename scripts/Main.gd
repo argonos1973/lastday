@@ -1327,6 +1327,13 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		if event.keycode == KEY_K and not player.is_sleeping:
+			if is_instance_valid(player.rowing_boat) and player.rowing_boat.has_method("hold_to_dict"):
+				var vessel = player.rowing_boat
+				if net != null and net.is_connected and not net.is_host:
+					vessel.deck_command("hold_open")
+				_toggle_backpack_ui(vessel)
+				get_viewport().set_input_as_handled()
+				return
 			if _loot_panel != null:
 				_close_loot_ui()
 			var k_target = player._get_aimed_interaction_target() if player.has_method("_get_aimed_interaction_target") else null
@@ -6841,6 +6848,8 @@ const SHELTER_STASH_CAPACITY := 100
 const BACKPACK_STASH_CAPACITY := 12
 
 func _stash_capacity_for(action) -> int:
+	if is_instance_valid(action) and action.has_method("hold_to_dict"):
+		return action.HOLD_SLOTS
 	if action != null and is_instance_valid(action) and str(action.action_type) == "shelter":
 		return SHELTER_STASH_CAPACITY
 	return BACKPACK_STASH_CAPACITY
@@ -7182,6 +7191,10 @@ func _stash_item_state(item) -> Array:
 	return [" · ".join(parts), color]
 
 func _set_backpack_entry_contents(drop_id: String, contents: Array) -> void:
+	var vessel = east_boats.get("eastlarge")
+	if is_instance_valid(vessel) and drop_id == vessel.HOLD_ID:
+		vessel.hold_from_dict({"items": contents})
+		return
 	for e in _dropped_items:
 		if str(e.get("id", "")) == drop_id:
 			e["contents"] = contents
@@ -7259,6 +7272,9 @@ func _broadcast_backpack_contents(drop_id: String, contents: Array) -> void:
 
 # Coger un objeto de la mochila tirada → inventario.
 func _backpack_take(item_index: int) -> void:
+	if is_instance_valid(_backpack_action) and _backpack_action.has_method("hold_to_dict") and player.rowing_boat != _backpack_action:
+		_close_backpack_ui()
+		return
 	if is_instance_valid(_backpack_action) and is_instance_valid(player) and player.global_position.distance_to(_backpack_action.global_position) > 8.0:
 		_close_backpack_ui()
 		return
@@ -7326,6 +7342,11 @@ func _backpack_store(inv_index: int) -> void:
 	single.cargo_location = ""
 	var cd: Dictionary = single.to_dict()
 	var drop_id := str(action.action_id)
+	if action.has_method("hold_to_dict"):
+		if player.rowing_boat != action or Inventory.is_equipment_item(item) or single.weight > action.hold_free_weight():
+			return
+		if net != null and net.is_connected and not net.is_host:
+			_sync_local_player_inventory()
 	if cur_contents.size() >= max_cap and not _stash_can_merge(cur_contents, cd):
 		player.notice.emit(GameLang.t("El %s está lleno (%d/%d objetos).", "The %s is full (%d/%d items).") % [(GameLang.t("refugio", "shelter") if str(action.action_type) == "shelter" else GameLang.t("contenedor", "container")), cur_contents.size(), max_cap])
 		return
@@ -7345,6 +7366,10 @@ func _backpack_store(inv_index: int) -> void:
 # Host: un cliente saca un objeto de la mochila.
 func _net_backpack_take(sender_id: int, drop_id: String, item_index: int, expected_contents: Array = []) -> void:
 	var action = world_actions_by_id.get(drop_id)
+	if drop_id == "eastlarge_hold":
+		action = east_boats.get("eastlarge")
+		if not is_instance_valid(action) or not action.carries(sender_id):
+			return
 	var contents: Array = []
 	var found := false
 	if action != null and is_instance_valid(action):
@@ -7402,6 +7427,27 @@ func _net_backpack_store(sender_id: int, drop_id: String, item_dict: Dictionary)
 	if nm.is_empty() or nm.length() > 80 or str(item_dict.get("type", "")) == "backpack":
 		return
 	var action = world_actions_by_id.get(drop_id)
+	if drop_id == "eastlarge_hold":
+		action = east_boats.get("eastlarge")
+		if not is_instance_valid(action) or not action.carries(sender_id) or int(item_dict.get("quantity", 0)) != 1:
+			return
+		# Only transfer a unit present in the sender's last inventory, with its actual condition.
+		var proxy := _server_proxy_for_sender(sender_id)
+		var matched := false
+		if is_instance_valid(proxy):
+			for raw in proxy.get_meta("saved_inventory", []):
+				var one = ItemScript.from_dict(raw)
+				one.quantity = 1
+				one.stack_separated = false
+				one.cargo_location = ""
+				if one.to_dict() == item_dict:
+					matched = true
+					break
+		if not matched:
+			return
+		if float(item_dict.weight) > action.hold_free_weight():
+			net.backpack_give.rpc_id(sender_id, item_dict)
+			return
 	var drop_pos := _backpack_drop_pos(drop_id, action)
 	if drop_pos == Vector3.INF:
 		return
