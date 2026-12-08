@@ -41,9 +41,9 @@ extends "res://scripts/Sailboat.gd"
 ##   TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo.
 ##     is_sheltered() / shelter_factor() son la interfaz que el sistema
 ##     de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
-##   TODO MODEL: no existe un modelo 3D de velero grande en el repo
-##     (solo res://assets/models/props/sailboat.glb). Se reutiliza el
-##     del sloop escalado x1,6 como placeholder (ver _ready()).
+##   TODO MODEL: modelo propio en res://assets/models/props/large_sailboat.glb
+##     (generado en workspace, 12,5 m, casco/camarote/mástil/vela). _ready()
+##     lo instancia si existe; si no, cae al sloop escalado x1,6.
 
 const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
@@ -114,9 +114,17 @@ func _ready() -> void:
 		if child is CollisionShape3D and child.shape is BoxShape3D:
 			(child.shape as BoxShape3D).size = Vector3(3.9, 1.2, 12.6)
 			child.position = Vector3(0, .55, .05)
-	# TODO MODEL: reutilizar el modelo del sloop escalado hasta que exista
-	# un modelo propio (res://assets/models/props/large_sailboat.glb).
-	if visual != null:
+	# Modelo propio: res://assets/models/props/large_sailboat.glb (12,5 m,
+	# ya a escala real: NO se escala). Si el archivo no está (por ejemplo,
+	# en una rama sin el modelo), se cae al placeholder del sloop x1,6.
+	var large_model: PackedScene = load("res://assets/models/props/large_sailboat.glb")
+	if large_model != null:
+		if visual != null:
+			visual.visible = false
+		var large_visual: Node3D = large_model.instantiate()
+		large_visual.name = "LargeVisual"
+		add_child(large_visual)
+	elif visual != null:
 		visual.scale = Vector3(1.6, 1.25, 1.75)
 	_tow_rope = _make_rope_mesh("TowRope")
 	_anchor_visual = _make_rope_mesh("AnchorChain")
@@ -232,6 +240,11 @@ func _seat_origin(seat: int) -> Vector3:
 	if seat >= CREW_SEATS:
 		return BUNK_POS[clampi(seat - CREW_SEATS, 0, BUNKS - 1)]
 	return super(seat)
+
+
+func is_at_helm(peer_id: int) -> bool:
+	# Quien gobierna el barco es el occupant (asiento -1, timón).
+	return occupant != 0 and occupant == peer_id
 
 
 func station_position(station: String) -> Vector3:
@@ -741,7 +754,12 @@ func passage_speed_estimate() -> float:
 
 
 func accept_input(sender: int, axis: Vector2) -> void:
+	# Timón: solo quien está al timón (occupant, asiento -1) gobierna el
+	# barco. Ni los pasajeros de la bañera ni quien duerme en el camarote
+	# pueden moverlo. Fondeado, el timón no responde (ancla echada).
 	if anchored:
+		return
+	if occupant != 0 and sender != occupant:
 		return
 	super(sender, axis)
 
@@ -770,6 +788,30 @@ func request_action(sender: int, action: String) -> void:
 		"wake":
 			if _rate_ok(sender):
 				wake_up(sender)
+			return
+		# Timón: subir al timón es la acción "helm" del sloop (se pasa al
+		# padre, que embarca al actor como occupant / timonel). "take_helm"
+		# es el alias en claro para la UI. Sin timonel no hay gobierno:
+		# accept_input() solo acepta al occupant.
+		"helm":
+			super(sender, "helm")
+			return
+		"take_helm":
+			super(sender, "helm")
+			return
+		# Camarote: "cabin" / "use_bunk" acuestan en una litera libre
+		# (igual que "sleep"); "galley" usa la cocina del camarote.
+		"cabin":
+			if _rate_ok(sender):
+				sleep_in_cabin(sender)
+			return
+		"use_bunk":
+			if _rate_ok(sender):
+				sleep_in_cabin(sender)
+			return
+		"galley":
+			if _rate_ok(sender):
+				use_galley(sender)
 			return
 		"hold_open":
 			# La UI de bodega se abre desde el jugador; aquí solo se valida
