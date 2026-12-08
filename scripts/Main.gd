@@ -7959,15 +7959,15 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 		"tool_matches":
 			return ["res://assets/models/props/box_of_matches_north_korea_1955.glb"]
 		"food":
-			if item_name.begins_with("Carne cruda") or item_name == "Carne seca":
+			if item_name.begins_with("Carne cruda") or item_name in ["Carne seca", "Carne humana"]:
 				return ["res://assets/models/props/cc0_-_raw_meat_4.glb"]
-			if item_name == "Carne ensartada" or item_name == "Carne cocinada" or item_name == "Carne asada en palo":
+			if item_name in ["Carne ensartada", "Carne cocinada"] or item_name.begins_with("Carne asada"):
 				return ["res://assets/models/props/skewer_meat.tscn", "res://assets/models/props/cc0_-_raw_meat_4.glb"]
 			if item_name == "Pez ensartado" or item_name == "Pez cocinado":
 				return ["res://assets/models/props/skewer_fish.tscn", "res://assets/models/props/fish.glb"]
 			if item_name == "Pez crudo":
 				return ["res://assets/models/props/fish.glb"]
-			if item_name == "Bayas" or item_name == "Verduras":
+			if item_name in ["Bayas", "Bayas silvestres", "Verduras"]:
 				return [FARMING_DIR + "farm_berries.glb"]
 			if item_name == "Naranja":
 				return ["res://assets/models/props/fruit/apple.glb"]
@@ -7975,11 +7975,13 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 				return ["res://assets/models/props/fruit/fig.glb"]
 			if item_name.begins_with("Seta"):
 				return ["res://assets/models/environment/mushrooms/amanita_muscaria_mushroom.glb"]
-			if item_name.begins_with("Lata de guiso"):
-				return [CANNED_FOOD_LOW_MODEL]
 			if item_name.begins_with("Lata de atun"):
 				return [FOOD_CAN_415G_MODEL]
-			return [CANNED_FOOD_LOW_MODEL, FOOD_CAN_415G_MODEL]
+			# Only cans get the millimetre scale in _get_drop_scale. Unknown
+			# foods must use the small procedural fallback, never a 270 m can.
+			if item_name.begins_with("Lata de "):
+				return [CANNED_FOOD_LOW_MODEL]
+			return []
 		"backpack":
 			if item_name == "Mochila militar":
 				return [GameConst.MILITARY_BACKPACK_MODEL]
