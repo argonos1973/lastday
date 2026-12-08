@@ -41,9 +41,10 @@ extends "res://scripts/Sailboat.gd"
 ##   TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo.
 ##     is_sheltered() / shelter_factor() son la interfaz que el sistema
 ##     de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
-##   TODO MODEL: modelo propio en res://assets/models/props/large_sailboat.glb
-##     (generado en workspace, 12,5 m, casco/camarote/mástil/vela). _ready()
-##     lo instancia si existe; si no, cae al sloop escalado x1,6.
+##   Modelo visual: el usuario prefiere el aspecto SIN el .glb propio, así
+##     que se reutiliza el modelo del sloop escalado x1,6 (ver _ready()).
+##     El archivo large_sailboat.glb existe en el workspace pero NO se usa
+##     ni se sube al repo.
 
 const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
@@ -114,17 +115,10 @@ func _ready() -> void:
 		if child is CollisionShape3D and child.shape is BoxShape3D:
 			(child.shape as BoxShape3D).size = Vector3(3.9, 1.2, 12.6)
 			child.position = Vector3(0, .55, .05)
-	# Modelo propio: res://assets/models/props/large_sailboat.glb (12,5 m,
-	# ya a escala real: NO se escala). Si el archivo no está (por ejemplo,
-	# en una rama sin el modelo), se cae al placeholder del sloop x1,6.
-	var large_model: PackedScene = load("res://assets/models/props/large_sailboat.glb")
-	if large_model != null:
-		if visual != null:
-			visual.visible = false
-		var large_visual: Node3D = large_model.instantiate()
-		large_visual.name = "LargeVisual"
-		add_child(large_visual)
-	elif visual != null:
+	# Sin modelo propio: se reutiliza el modelo del sloop escalado x1,6.
+	# El usuario prefiere este aspecto al del .glb propio, así que NO se
+	# carga large_sailboat.glb aunque exista en assets/models/props/.
+	if visual != null:
 		visual.scale = Vector3(1.6, 1.25, 1.75)
 	_tow_rope = _make_rope_mesh("TowRope")
 	_anchor_visual = _make_rope_mesh("AnchorChain")
@@ -196,7 +190,7 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 			[3.0, 0.0, .65], [-3.2, 0.0, .62], [3.0, 1.4, .04], [3.0, -1.4, .04],
 			[-3.2, 1.9, .04], [-3.2, -1.9, .04]]:
 		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
-		if EastCoastRef.pier_hull_blocked(point):
+		if absf(point.x - EastCoastRef.PIER.x) <= 11.5 and absf(point.z - EastCoastRef.PIER.z) <= 1.6:
 			return false
 		if _hull_depth(point) < float(sample[2]):
 			return false
@@ -524,7 +518,7 @@ func can_tow(boat: Node) -> bool:
 	# El bote debe estar vacío y no estar ya remolcado por otro barco.
 	# Si alguien sube a él mientras está atado, _update_tow() lo suelta
 	# en vez de arrastrarlo con tripulante (ver abajo).
-	if int(boat.get("occupant") if boat.get("occupant") != null else 0) != 0:
+	if int(boat.get("occupant", 0)) != 0:
 		return false
 	if bool(boat.get_meta("towed_by_large", false)):
 		return false
@@ -540,7 +534,7 @@ func tow_boat(boat: Node) -> bool:
 	if not _authority() or not can_tow(boat):
 		return false
 	towed_boat = boat
-	towed_boat_id = str(boat.get("boat_id") if boat.get("boat_id") != null else "")
+	towed_boat_id = str(boat.get("boat_id", ""))
 	# Marcar el bote como remolcado (meta, no toca Rowboat.gd): así otro
 	# velero no puede atarlo a la vez y can_tow() lo rechaza.
 	boat.set_meta("towed_by_large", boat_id)
@@ -588,14 +582,14 @@ func _update_tow(delta: float) -> void:
 	# Si alguien sube al bote remolcado, NO se lo arrastra con
 	# tripulante: se suelta la cuerda y el bote queda usable solo.
 	# Es la forma de "usarlo solo" sin pasar por la acción de soltar.
-	if int(towed_boat.get("occupant") if towed_boat.get("occupant") != null else 0) != 0:
+	if int(towed_boat.get("occupant", 0)) != 0:
 		release_tow("tripulante subió al bote remolcado")
 		return
 	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
 	# El bote sigue a la popa, a TOW_ROPE_LENGTH, con retardo: se mueve
 	# hacia su punto ideal, no se teletransporta.
 	var target: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH)
-	var distance: float = towed_boat.global_position.distance_to(global_position)
+	var distance := towed_boat.global_position.distance_to(global_position)
 	if distance > TOW_BREAK_DISTANCE:
 		release_tow("cuerda rota por distancia")
 		return
@@ -604,7 +598,7 @@ func _update_tow(delta: float) -> void:
 		# Aguas demasiado someras para el bote: no lo arrastres a tierra.
 		# Se queda donde está; si la distancia crece, la cuerda romperá.
 		return
-	var step: Vector3 = towed_boat.global_position.lerp(target, 1.0 - exp(-delta * 1.6))
+	var step := towed_boat.global_position.lerp(target, 1.0 - exp(-delta * 1.6))
 	if towed_boat.has_method("_float_at"):
 		step = towed_boat._float_at(step)
 	towed_boat.global_position = step
