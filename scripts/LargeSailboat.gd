@@ -488,6 +488,15 @@ func use_galley(peer_id: int) -> bool:
 
 
 # ================================================================ remolque
+# Ciclo completo del bote remolcado (pedido por el usuario):
+#   atar -> remolcar -> soltar -> usar el bote solo -> volver a atarlo.
+# Mientras está remolcado el bote NO se puede usar: _update_tow() lo
+# arrastra por la cuerda y cualquier intento de subir a él lo suelta
+# (ver _update_tow). Al soltarlo, el bote queda flotando donde está,
+# con sus controles y su embarque intactos, listo para usar solo.
+# Para volver a atarlo basta con acercarlo a <= TOW_ATTACH_DISTANCE
+# (12 m), bajar de él (occupant == 0) y llamar a tow_boat() otra vez.
+# can_tow() ya no exige nada más: ni reserva previa, ni estado especial.
 func can_tow(boat: Node) -> bool:
 	if boat == null or boat == self:
 		return false
@@ -499,7 +508,12 @@ func can_tow(boat: Node) -> bool:
 		return false
 	if not boat.has_method("hull_contact_half_length"):
 		return false
+	# El bote debe estar vacío y no estar ya remolcado por otro barco.
+	# Si alguien sube a él mientras está atado, _update_tow() lo suelta
+	# en vez de arrastrarlo con tripulante (ver abajo).
 	if int(boat.get("occupant", 0)) != 0:
+		return false
+	if bool(boat.get_meta("towed_by_large", false)):
 		return false
 	if global_position.distance_to(boat.global_position) > TOW_ATTACH_DISTANCE:
 		return false
@@ -508,10 +522,15 @@ func can_tow(boat: Node) -> bool:
 
 func tow_boat(boat: Node) -> bool:
 	# Atar un bote por popa con una cuerda. Devuelve false si no se puede.
+	# Se puede volver a atar el mismo bote después de haberlo usado solo:
+	# solo hay que acercarlo, bajar de él y llamar a tow_boat() de nuevo.
 	if not _authority() or not can_tow(boat):
 		return false
 	towed_boat = boat
 	towed_boat_id = str(boat.get("boat_id", ""))
+	# Marcar el bote como remolcado (meta, no toca Rowboat.gd): así otro
+	# velero no puede atarlo a la vez y can_tow() lo rechaza.
+	boat.set_meta("towed_by_large", boat_id)
 	if boat.has_method("reserve_for_bot"):
 		pass  # el remolque no reserva el bote: sigue siendo abordable
 	_send_state()
@@ -519,8 +538,15 @@ func tow_boat(boat: Node) -> bool:
 
 
 func release_tow(reason := "") -> bool:
+	# Soltar el bote. El bote queda EXACTAMENTE donde está, flotando,
+	# sin cuerda y sin ninguna marca de remolque: se puede subir a él
+	# y usarlo solo (remo, embarque, guardado) como cualquier bote.
 	if towed_boat == null and towed_boat_id.is_empty():
 		return false
+	if towed_boat != null and is_instance_valid(towed_boat):
+		towed_boat.remove_meta("towed_by_large")
+		# No se toca su posición, su rotación ni su ocupante: queda
+		# usable en el sitio donde se soltó.
 	towed_boat = null
 	towed_boat_id = ""
 	_pending_tow_id = ""
@@ -532,6 +558,10 @@ func release_tow(reason := "") -> bool:
 	return true
 
 
+func is_towing() -> bool:
+	return towed_boat != null and is_instance_valid(towed_boat)
+
+
 func _tow_point_world() -> Vector3:
 	return to_global(Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4))
 
@@ -541,6 +571,12 @@ func _update_tow(delta: float) -> void:
 		return
 	if not is_instance_valid(towed_boat):
 		release_tow("bote remolcado destruido")
+		return
+	# Si alguien sube al bote remolcado, NO se lo arrastra con
+	# tripulante: se suelta la cuerda y el bote queda usable solo.
+	# Es la forma de "usarlo solo" sin pasar por la acción de soltar.
+	if int(towed_boat.get("occupant", 0)) != 0:
+		release_tow("tripulante subió al bote remolcado")
 		return
 	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
 	# El bote sigue a la popa, a TOW_ROPE_LENGTH, con retardo: se mueve
@@ -773,6 +809,7 @@ func _resolve_pending_tow() -> void:
 		if is_instance_valid(boat) and can_tow(boat):
 			towed_boat = boat
 			towed_boat_id = _pending_tow_id
+			boat.set_meta("towed_by_large", boat_id)
 			_pending_tow_id = ""
 
 
