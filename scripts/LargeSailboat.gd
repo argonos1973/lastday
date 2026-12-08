@@ -1,0 +1,888 @@
+extends "res://scripts/Sailboat.gd"
+
+## Velero grande habitable — "LargeSailboat".
+##
+## Modelo base: el sloop actual (scripts/Sailboat.gd, HEAD 2ea2aae):
+##   - 7,2 m de eslora, 950 kg, 19 m2 de vela, TOP_SPEED 7,0 m/s,
+##     BERTH (512.5, .065, 685.15), timonel + 3 tripulantes (CREW_SEATS),
+##     física de vela en simulate(), autopilot_input(), docking_route(),
+##     ocupación/reserva/red/guardado heredados de Rowboat.gd / EastBoat.gd.
+## Este barco hereda TODO eso y añade, sin tocar Sailboat.gd:
+##   1. Casco mayor (12,5 m, 3,7 m de manga, calado 0,85 m, 3.200 kg).
+##   2. Bodega persistente (peso + slots) con store_item / take_item / list.
+##   3. Camarote habitable: 2 literas, cocina, refugio; se duerme a bordo.
+##   4. Remolque de un bote de remos por popa (tow_boat / release_tow).
+##   5. Ancla (drop_anchor / raise_anchor) con fondo máximo por la cadena.
+##
+## Convenciones (iguales que el sloop): +X babor, +Y arriba, +Z proa,
+## rotation.y crece cuando la proa gira a babor. La popa es -Z, la proa +Z.
+## El camarote está a proa de la bañera (z +1,2 .. +5,0); la bodega, bajo
+## la cubierta, se abre por la escotilla de la bañera (z -0,6).
+##
+## NOTA DE ALCANCE — física heredada: Sailboat.simulate() usa las
+## constantes del sloop (MASS 950, TOP_SPEED 7,0, HULL_SPEED 3,6...).
+## GDScript no permite redefinir una const del padre, así que la masa /
+## velocidad del casco grande se aplican como límites POST-paso en
+## _physics_process() (_apply_large_boat_limits): velocidad máxima propia,
+## ancla fija y arrastre del remolque. Para una física nativa completa
+## habría que convertir esas const en vars en Sailboat.gd (ver
+## INTEGRACION.md, punto 4). El barco es navegable y coherente sin eso.
+##
+## TODO (sistemas que NO existen verificados en el repo — no inventados):
+##   TODO SLEEP-API: no se encontró en el repo una API de sueño del
+##     superviviente (solo actor.get("is_sleeping")). sleep_in_cabin()
+##     registra el descanso y aplica la recuperación SOLO si el actor
+##     expone gain_sleep / restore_sleep / set("sleep", ...); si no,
+##     deja el tiempo descansado en meta y avisa. Conectar aquí la API
+##     real cuando exista.
+##   TODO COOKING-API: no se encontró un sistema de cocina / fogón en el
+##     repo. use_galley() marca la estación y cocina SOLO si el actor o
+##     el mundo exponen cook_item(); si no, devuelve false con aviso.
+##   TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo.
+##     is_sheltered() / shelter_factor() son la interfaz que el sistema
+##     de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
+##   TODO MODEL: no existe un modelo 3D de velero grande en el repo
+##     (solo res://assets/models/props/sailboat.glb). Se reutiliza el
+##     del sloop escalado x1,6 como placeholder (ver _ready()).
+
+const ItemScript = preload("res://scripts/Item.gd")
+const EastCoastRef = preload("res://scripts/EastCoast.gd")
+
+# ------------------------------------------------------------------ casco
+const LARGE_BERTH := Vector3(525.0, .065, 690.0)  # ver INTEGRACION.md: verificar profundidad >= 1,5 m
+const LARGE_LENGTH := 12.5
+const LARGE_BEAM := 3.7
+const LARGE_HALF_LENGTH := 6.25
+const LARGE_HALF_BEAM := 1.85
+const LARGE_DRAFT := 0.85          # calado: MIN_DEPTH del sloop era .45
+const LARGE_MASS := 3200.0         # sloop: 950 kg
+const LARGE_SAIL_AREA := 34.0      # sloop: 19 m2
+const LARGE_TOP_SPEED := 6.2       # sloop: 7,0 m/s — más grande, más estable, algo más lento
+const LARGE_HULL_SPEED := 4.8      # sloop: 3,6 m/s
+const LARGE_CREW_TOTAL := 6        # timonel + 3 en bañera + 2 en literas
+const LARGE_BOARD_DISTANCE := 5.5  # sloop: PIER_BOARD_DISTANCE 4,2
+
+# ------------------------------------------------------------------ bodega
+const HOLD_SLOTS := 24
+const HOLD_MAX_WEIGHT := 600.0     # kg
+const HOLD_HEAVY_FRACTION := 0.75  # a partir de aquí la carga frena el barco
+const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,75
+
+# ------------------------------------------------------------------ camarote
+const BUNKS := 2
+const BUNK_POS := [Vector3(-0.95, .95, 3.4), Vector3(0.95, .95, 4.4)]
+const GALLEY_POS := Vector3(0.95, .95, 1.6)
+const HOLD_HATCH_POS := Vector3(0.0, .85, -0.6)
+const CABIN_BOUNDS := Rect2(-1.4, 1.2, 2.8, 3.8)  # x, z locales del camarote
+const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
+const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
+
+# ------------------------------------------------------------------ remolque
+const TOW_ROPE_LENGTH := 9.0       # distancia popa -> proa del bote remolcado
+const TOW_ATTACH_DISTANCE := 12.0  # hay que estar a <= 12 m del bote para atarlo
+const TOW_BREAK_DISTANCE := 18.0   # si se aleja más, la cuerda se rompe
+const TOW_SPEED_FACTOR := 0.88     # remolcar un bote frena un 12 %
+
+# ------------------------------------------------------------------ ancla
+const ANCHOR_CHAIN := 15.0         # metros de cadena
+const ANCHOR_MIN_DEPTH := 0.8      # menos agua: no hay donde fondear
+const ANCHOR_MAX_DEPTH := 12.0     # más fondo: la cadena no llega (ANCLAR FALLA)
+const ANCHOR_MAX_SPEED := 0.5      # para echar el ancla hay que ir casi parado
+
+# ------------------------------------------------------------------ estado
+var hold_items: Array = []         # Array[Item]; Item es class_name de Item.gd
+var anchored := false
+var anchor_position := Vector3.INF
+var anchor_yaw := 0.0
+var anchor_depth := 0.0
+var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
+var towed_boat_id := ""
+var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
+var _pending_tow_id := ""
+var _tow_rope: MeshInstance3D = null
+var _anchor_visual: MeshInstance3D = null
+
+
+func _ready() -> void:
+	super()
+	# Sailboat._ready() pone mooring = BERTH (el amarre del sloop); el
+	# grande usa el suyo, así que se asigna DESPUÉS de super().
+	mooring = LARGE_BERTH
+	# El sloop pone la caja de colisión a 2,3 x 0,95 x 7,0; el casco grande
+	# necesita la suya: 3,9 x 1,2 x 12,6, centrada como en Sailboat._ready().
+	for child in get_children():
+		if child is CollisionShape3D and child.shape is BoxShape3D:
+			(child.shape as BoxShape3D).size = Vector3(3.9, 1.2, 12.6)
+			child.position = Vector3(0, .55, .05)
+	# TODO MODEL: reutilizar el modelo del sloop escalado hasta que exista
+	# un modelo propio (res://assets/models/props/large_sailboat.glb).
+	if visual != null:
+		visual.scale = Vector3(1.6, 1.25, 1.75)
+	_tow_rope = _make_rope_mesh("TowRope")
+	_anchor_visual = _make_rope_mesh("AnchorChain")
+
+
+func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
+	var rope := MeshInstance3D.new()
+	rope.name = mesh_name
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = .02
+	cylinder.bottom_radius = .02
+	cylinder.height = 1.0
+	cylinder.radial_segments = 5
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(.55, .48, .32)
+	mat.roughness = .95
+	cylinder.material = mat
+	rope.mesh = cylinder
+	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rope.visible = false
+	add_child(rope)
+	return rope
+
+
+# ================================================================ casco
+# La geometría del casco es la del sloop escalada: los mismos puntos de
+# muestreo de contains_hull_at(), con el calado y la eslora grandes.
+
+func hull_contact_half_length() -> float:
+	return LARGE_HALF_LENGTH + LARGE_HALF_BEAM  # cápsula de BoatCollision.gd
+
+
+func hull_contact_radius() -> float:
+	return LARGE_HALF_BEAM
+
+
+func hull_mass() -> float:
+	return LARGE_MASS
+
+
+func collision_velocity() -> Vector3:
+	return velocity
+
+
+func add_collision_velocity(delta_v: Vector3) -> void:
+	if not delta_v.is_finite():
+		return
+	velocity += delta_v
+	velocity.y = 0.0
+	if velocity.length() > _current_top_speed():
+		velocity = velocity.normalized() * _current_top_speed()
+
+
+func deck_contains(local: Vector3) -> bool:
+	return absf(local.x) <= LARGE_HALF_BEAM and local.z >= -LARGE_HALF_LENGTH \
+		and local.z <= LARGE_HALF_LENGTH and local.y > .3
+
+
+func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> bool:
+	if not _inside_boating_bounds(pos):
+		return false
+	var heading := Vector3(sin(yaw), 0, cos(yaw))
+	var side := Vector3(cos(yaw), 0, -sin(yaw))
+	# Mismo patrón que Sailboat.contains_hull_at() (L1143-1181): centro con
+	# el calado completo, extremos y costados con calado parcial. Escala
+	# 12,5 m de eslora / 3,7 m de manga; el calado es LARGE_DRAFT (0,85).
+	for sample: Array in [[0.0, 0.0, LARGE_DRAFT], [6.0, 0.0, .04], [-5.9, 0.0, .12],
+			[-5.9, 1.7, .04], [-5.9, -1.7, .04], [0.0, 2.0, .04], [0.0, -2.0, .04],
+			[3.0, 0.0, .65], [-3.2, 0.0, .62], [3.0, 1.4, .04], [3.0, -1.4, .04],
+			[-3.2, 1.9, .04], [-3.2, -1.9, .04]]:
+		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
+		if absf(point.x - EastCoastRef.PIER.x) <= 11.5 and absf(point.z - EastCoastRef.PIER.z) <= 1.6:
+			return false
+		if _hull_depth(point) < float(sample[2]):
+			return false
+	if not ignore_contacts and not _contacts_clear(pos, yaw, .045):
+		return false
+	return true
+
+
+func boarding_distance(pos: Vector3) -> float:
+	return _boarding_distance_local(to_local(pos))
+
+
+func _boarding_distance_local(local: Vector3) -> float:
+	var nearest := Vector3(clampf(local.x, -LARGE_HALF_BEAM, LARGE_HALF_BEAM), 0,
+		clampf(local.z, -LARGE_HALF_LENGTH, LARGE_HALF_LENGTH))
+	return Vector2(local.x - nearest.x, local.z - nearest.z).length()
+
+
+func can_board_from(pos: Vector3) -> bool:
+	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 \
+		and boarding_distance(pos) <= LARGE_BOARD_DISTANCE
+
+
+func get_interaction_text(_actor = null) -> String:
+	if reserved_by != 0 and occupant != reserved_by:
+		return GameLang.t("Velero grande reservado por un superviviente", "Large sailboat reserved by a survivor")
+	if anchored:
+		return GameLang.t("Velero grande fondeado - [F] subir", "Large sailboat at anchor - [F] board")
+	if occupant == 0:
+		return GameLang.t("Subir al velero grande al timón - [F]", "Board the large sailboat at the helm - [F]")
+	if _crew_count() < CREW_SEATS and _bot_proxy(occupant) == null:
+		return GameLang.t("Subir al velero grande como pasajero - [F]", "Board the large sailboat as a passenger - [F]")
+	if sleepers.size() < BUNKS:
+		return GameLang.t("Subir al velero grande a dormir en el camarote - [F]", "Board the large sailboat to sleep in the cabin - [F]")
+	return GameLang.t("Velero grande completo", "Large sailboat full")
+
+
+func _seat_origin(seat: int) -> Vector3:
+	# Asientos heredados: -1 timón, 0..2 bañera (Sailboat._seat_origin).
+	# Asientos nuevos: 3 y 4 son las literas del camarote.
+	if seat >= CREW_SEATS:
+		return BUNK_POS[clampi(seat - CREW_SEATS, 0, BUNKS - 1)]
+	return super(seat)
+
+
+func station_position(station: String) -> Vector3:
+	# Posiciones / estaciones a bordo, en local del barco. Las usa el
+	# jugador, los bots y la UI para ir a un punto concreto del barco.
+	match station:
+		"helm":
+			return _seat_origin(-1)
+		"deck":
+			return Vector3(0, .85, 0.0)
+		"galley":
+			return GALLEY_POS
+		"hold_hatch":
+			return HOLD_HATCH_POS
+		"bunk_0":
+			return BUNK_POS[0]
+		"bunk_1":
+			return BUNK_POS[1]
+		"tow_point":
+			return Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4)
+		"anchor":
+			return Vector3(0, .4, LARGE_HALF_LENGTH - 0.3)
+		_:
+			return Vector3.ZERO
+
+
+func is_sheltered(local_pos: Vector3) -> bool:
+	# Dentro del camarote (x, z locales) el superviviente está a cubierto.
+	return CABIN_BOUNDS.has_point(Vector2(local_pos.x, local_pos.z))
+
+
+func shelter_factor(peer_id: int) -> float:
+	# TODO WEATHER-API: el sistema de clima/frío debe consultar esto para
+	# no aplicar lluvia ni enfriamiento a quien duerma o esté en camarote.
+	var actor := _actor_for(peer_id)
+	if actor == null:
+		return 0.0
+	return 1.0 if is_sheltered(to_local(actor.global_position)) else 0.0
+
+
+# ================================================================ bodega
+func hold_weight() -> float:
+	var total := 0.0
+	for item in hold_items:
+		if item != null:
+			total += float(item.weight) * maxi(1, int(item.quantity))
+	return total
+
+
+func hold_free_weight() -> float:
+	return maxf(0.0, HOLD_MAX_WEIGHT - hold_weight())
+
+
+func hold_load_fraction() -> float:
+	return clampf(hold_weight() / HOLD_MAX_WEIGHT, 0.0, 1.0)
+
+
+func hold_is_full() -> bool:
+	return hold_items.size() >= HOLD_SLOTS or hold_free_weight() <= 0.0
+
+
+func store_item(item: Item) -> bool:
+	# Meter una cosa en la bodega. Devuelve false si no cabe (slots o peso).
+	if item == null:
+		return false
+	if hold_items.size() >= HOLD_SLOTS:
+		return false
+	var item_weight := float(item.weight) * maxi(1, int(item.quantity))
+	if item_weight > hold_free_weight():
+		return false
+	# Apilar con un objeto igual si el juego lo permite (Item.can_stack_with).
+	for stored in hold_items:
+		if stored != null and stored.can_stack_with(item):
+			stored.quantity += int(item.quantity)
+			_send_state()
+			return true
+	hold_items.append(item)
+	_send_state()
+	return true
+
+
+func take_item(item_name: String, quantity := 1) -> Item:
+	# Sacar una cosa de la bodega por nombre. Devuelve el Item o null.
+	for i in hold_items.size():
+		var stored = hold_items[i]
+		if stored == null or str(stored.item_name) != item_name:
+			continue
+		var wanted := maxi(1, quantity)
+		if int(stored.quantity) <= wanted:
+			hold_items.remove_at(i)
+			_send_state()
+			return stored
+		var part = stored.duplicate_stack()
+		part.quantity = wanted
+		stored.quantity -= wanted
+		_send_state()
+		return part
+	return null
+
+
+func list_hold() -> Array:
+	# Lista plana para la UI: [{"name":..., "type":..., "qty":..., "weight":...}]
+	var result: Array = []
+	for item in hold_items:
+		if item == null:
+			continue
+		result.append({
+			"name": str(item.item_name),
+			"type": str(item.item_type),
+			"qty": int(item.quantity),
+			"weight": float(item.weight) * maxi(1, int(item.quantity)),
+		})
+	return result
+
+
+func hold_to_dict() -> Dictionary:
+	var items_data: Array = []
+	for item in hold_items:
+		if item != null:
+			items_data.append(item.to_dict())  # Item.to_dict() verificado
+	return {"slots": HOLD_SLOTS, "max_weight": HOLD_MAX_WEIGHT, "items": items_data}
+
+
+func hold_from_dict(data: Dictionary) -> void:
+	hold_items.clear()
+	var items_data = data.get("items", [])
+	if items_data is Array:
+		for entry in items_data:
+			if entry is Dictionary:
+				var item = ItemScript.from_dict(entry)  # Item.from_dict() verificado
+				if item != null and hold_items.size() < HOLD_SLOTS:
+					hold_items.append(item)
+
+
+# ================================================================ camarote
+func free_bunk() -> int:
+	for i in BUNKS:
+		if not _bunk_taken(i):
+			return i
+	return -1
+
+
+func _bunk_taken(bunk: int) -> bool:
+	for sleeper in sleepers.values():
+		if sleeper is Dictionary and int(sleeper.get("bunk", -1)) == bunk:
+			return true
+	return false
+
+
+func can_sleep(peer_id: int) -> bool:
+	if not carries(peer_id):
+		return false
+	if velocity.length() > SLEEP_MIN_SPEED and not anchored:
+		return false
+	return free_bunk() >= 0
+
+
+func sleep_in_cabin(peer_id: int) -> bool:
+	# Acostarse en una litera libre. Solo a bordo y casi parado o fondeado.
+	if not _authority():
+		return false
+	if sleepers.has(peer_id):
+		return true
+	if not can_sleep(peer_id):
+		return false
+	var bunk := free_bunk()
+	if bunk < 0:
+		return false
+	sleepers[peer_id] = {"bunk": bunk, "seconds": 0.0}
+	_send_state()
+	return true
+
+
+func wake_up(peer_id: int) -> bool:
+	if not sleepers.has(peer_id):
+		return false
+	sleepers.erase(peer_id)
+	_send_state()
+	return true
+
+
+func is_sleeping_aboard(peer_id: int) -> bool:
+	return sleepers.has(peer_id)
+
+
+func _tick_sleepers(delta: float) -> void:
+	# Cada tick, quien duerme en litera recupera sueño (si la API existe)
+	# y se le coloca en su litera. Si el barco arranca sin ancla, se le
+	# despierta: no se duerme navegando.
+	if sleepers.is_empty():
+		return
+	for peer_id in sleepers.keys():
+		var data = sleepers[peer_id]
+		if not data is Dictionary:
+			continue
+		if velocity.length() > SLEEP_MIN_SPEED and not anchored:
+			wake_up(int(peer_id))
+			continue
+		data["seconds"] = float(data.get("seconds", 0.0)) + delta * SLEEP_RATE
+		_apply_sleep_recovery(int(peer_id), delta)
+
+
+func _apply_sleep_recovery(peer_id: int, delta: float) -> void:
+	# TODO SLEEP-API: en el repo solo se verificó actor.get("is_sleeping")
+	# (Sailboat.gd L618, L756). No hay una API de sueño leída. Se prueba
+	# la interfaz mínima más probable y, si no existe, se guarda el
+	# descanso en meta para que el sistema de sueño lo consuma después.
+	var actor := _actor_for(peer_id)
+	if actor == null:
+		return
+	if actor.has_method("gain_sleep"):
+		actor.gain_sleep(delta * SLEEP_RATE)
+	elif actor.has_method("restore_sleep"):
+		actor.restore_sleep(delta * SLEEP_RATE)
+	elif actor.get("sleep") != null:
+		actor.set("sleep", clampf(float(actor.get("sleep")) + delta * SLEEP_RATE, 0.0, 100.0))
+	else:
+		actor.set_meta("cabin_rest_seconds",
+			float(actor.get_meta("cabin_rest_seconds", 0.0)) + delta * SLEEP_RATE)
+
+
+func _sync_sleepers() -> void:
+	# Como _sync_crew() del sloop: coloca a cada durmiente en su litera y
+	# lo suelta si se baja, muere o desconecta.
+	for peer_id in sleepers.keys():
+		var actor := _actor_for(int(peer_id))
+		if actor == null or actor.get("is_dead") == true:
+			sleepers.erase(peer_id)
+			continue
+		var bunk := int((sleepers[peer_id] as Dictionary).get("bunk", 0))
+		if actor.get("rowing_boat") != self:
+			actor.begin_rowing(self)
+		actor.global_position = to_global(BUNK_POS[clampi(bunk, 0, BUNKS - 1)])
+		actor.rotation.y = rotation.y + PI
+
+
+func use_galley(peer_id: int) -> bool:
+	# Cocinar / comer en la cocina del camarote.
+	# TODO COOKING-API: no se encontró un sistema de cocina en el repo.
+	# Hoy solo valida estar a bordo y junto a la cocina; la cocción real
+	# se hace cuando el actor o el mundo expongan cook_item().
+	if not carries(peer_id):
+		return false
+	var actor := _actor_for(peer_id)
+	if actor == null:
+		return false
+	if to_local(actor.global_position).distance_to(GALLEY_POS) > 1.6:
+		return false
+	if actor.has_method("cook_item"):
+		return bool(actor.cook_item())
+	if world != null and world.has_method("cook_item"):
+		return bool(world.cook_item(actor, self))
+	return false
+
+
+# ================================================================ remolque
+func can_tow(boat: Node) -> bool:
+	if boat == null or boat == self:
+		return false
+	if towed_boat != null:
+		return false
+	# Solo botes de remos: un velero (sloop o grande) tiene autopilot_input;
+	# un Rowboat / EastBoat, no. Así no se puede remolcar otro velero.
+	if boat.has_method("autopilot_input"):
+		return false
+	if not boat.has_method("hull_contact_half_length"):
+		return false
+	if int(boat.get("occupant", 0)) != 0:
+		return false
+	if global_position.distance_to(boat.global_position) > TOW_ATTACH_DISTANCE:
+		return false
+	return true
+
+
+func tow_boat(boat: Node) -> bool:
+	# Atar un bote por popa con una cuerda. Devuelve false si no se puede.
+	if not _authority() or not can_tow(boat):
+		return false
+	towed_boat = boat
+	towed_boat_id = str(boat.get("boat_id", ""))
+	if boat.has_method("reserve_for_bot"):
+		pass  # el remolque no reserva el bote: sigue siendo abordable
+	_send_state()
+	return true
+
+
+func release_tow(reason := "") -> bool:
+	if towed_boat == null and towed_boat_id.is_empty():
+		return false
+	towed_boat = null
+	towed_boat_id = ""
+	_pending_tow_id = ""
+	if _tow_rope != null:
+		_tow_rope.visible = false
+	if not reason.is_empty():
+		push_warning("LargeSailboat: remolque soltado (%s)" % reason)
+	_send_state()
+	return true
+
+
+func _tow_point_world() -> Vector3:
+	return to_global(Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4))
+
+
+func _update_tow(delta: float) -> void:
+	if towed_boat == null:
+		return
+	if not is_instance_valid(towed_boat):
+		release_tow("bote remolcado destruido")
+		return
+	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
+	# El bote sigue a la popa, a TOW_ROPE_LENGTH, con retardo: se mueve
+	# hacia su punto ideal, no se teletransporta.
+	var target: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH)
+	var distance := towed_boat.global_position.distance_to(global_position)
+	if distance > TOW_BREAK_DISTANCE:
+		release_tow("cuerda rota por distancia")
+		return
+	if not towed_boat.has_method("contains_hull_at") \
+			or not towed_boat.contains_hull_at(target, rotation.y, true):
+		# Aguas demasiado someras para el bote: no lo arrastres a tierra.
+		# Se queda donde está; si la distancia crece, la cuerda romperá.
+		return
+	var step := towed_boat.global_position.lerp(target, 1.0 - exp(-delta * 1.6))
+	if towed_boat.has_method("_float_at"):
+		step = towed_boat._float_at(step)
+	towed_boat.global_position = step
+	towed_boat.rotation.y = lerp_angle(towed_boat.rotation.y, rotation.y, 1.0 - exp(-delta * 1.2))
+	_update_tow_rope()
+
+
+func _update_tow_rope() -> void:
+	if _tow_rope == null:
+		return
+	if towed_boat == null or not is_instance_valid(towed_boat):
+		_tow_rope.visible = false
+		return
+	_set_rope_mesh(_tow_rope, _tow_point_world(), towed_boat.global_position + Vector3(0, .4, 0), .6)
+
+
+func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) -> void:
+	# Igual que Sailboat._set_rope(), pero a/b llegan en mundo: se pasan a
+	# local del barco antes de calcular, porque rope.transform es local.
+	if rope == null:
+		return
+	var a_local := to_local(a)
+	var b_local := to_local(b)
+	var mid := (a_local + b_local) * .5 + Vector3.DOWN * sag
+	var axis := b_local - a_local
+	var length := axis.length()
+	if length < .01:
+		rope.visible = false
+		return
+	rope.visible = true
+	var y := axis / length
+	var x := y.cross(Vector3.FORWARD if absf(y.z) < .9 else Vector3.RIGHT).normalized()
+	var z := x.cross(y).normalized()
+	rope.transform = Transform3D(Basis(x, y * length, z), mid)
+
+
+# ================================================================ ancla
+func anchor_depth_here() -> float:
+	# Misma lógica de profundidad que el código actual: Rowboat._hull_depth
+	# (L980-992) usa world.get_sea_depth_at() en mar abierto y
+	# world.get_river_depth_at() fuera de Coast.BOUNDS.
+	return _hull_depth(global_position)
+
+
+func can_drop_anchor() -> bool:
+	if anchored:
+		return false
+	if velocity.length() > ANCHOR_MAX_SPEED:
+		return false
+	var depth := anchor_depth_here()
+	return depth >= ANCHOR_MIN_DEPTH and depth <= ANCHOR_MAX_DEPTH
+
+
+func drop_anchor(peer_id := 0) -> bool:
+	# Echar el ancla: fija el barco y bloquea la navegación.
+	if not _authority() or not can_drop_anchor():
+		return false
+	anchored = true
+	anchor_position = global_position
+	anchor_yaw = rotation.y
+	anchor_depth = anchor_depth_here()
+	velocity = Vector3.ZERO
+	yaw_rate = 0.0
+	if _anchor_visual != null:
+		_anchor_visual.visible = true
+	_send_state()
+	return true
+
+
+func raise_anchor(peer_id := 0) -> bool:
+	# Levar el ancla: vuelve a poder navegar.
+	if not _authority() or not anchored:
+		return false
+	anchored = false
+	anchor_position = Vector3.INF
+	anchor_depth = 0.0
+	if _anchor_visual != null:
+		_anchor_visual.visible = false
+	_send_state()
+	return true
+
+
+func anchor_status() -> Dictionary:
+	return {
+		"anchored": anchored,
+		"depth": anchor_depth,
+		"max_depth": ANCHOR_MAX_DEPTH,
+		"chain": ANCHOR_CHAIN,
+		"can_drop": can_drop_anchor(),
+	}
+
+
+func _check_anchor() -> void:
+	# Si el fondo es demasiado profundo, el ancla no agarra y se suelta.
+	# (El barco solo puede haber llegado allí remolcado o empujado.)
+	if not anchored:
+		return
+	if anchor_depth_here() > ANCHOR_MAX_DEPTH:
+		anchored = false
+		anchor_position = Vector3.INF
+		if _anchor_visual != null:
+			_anchor_visual.visible = false
+		_send_state()
+
+
+# ================================================================ velocidad
+func _current_top_speed() -> float:
+	# Tope propio del casco grande, frenado por la carga y el remolque.
+	var top := LARGE_TOP_SPEED
+	var load := hold_load_fraction()
+	if load > HOLD_HEAVY_FRACTION:
+		var over := (load - HOLD_HEAVY_FRACTION) / (1.0 - HOLD_HEAVY_FRACTION)
+		top *= lerpf(1.0, HOLD_SLOWEST_FACTOR, over)
+	if towed_boat != null:
+		top *= TOW_SPEED_FACTOR
+	return top
+
+
+func _apply_large_boat_limits(_delta: float) -> void:
+	# Límites post-paso sobre la física heredada del sloop (ver nota
+	# inicial): el ancla fija el barco, la carga y el remolque frenan.
+	if anchored:
+		if anchor_position.is_finite():
+			global_position = Vector3(anchor_position.x, global_position.y, anchor_position.z)
+			rotation.y = anchor_yaw
+		velocity = Vector3.ZERO
+		yaw_rate = 0.0
+		return
+	var top := _current_top_speed()
+	if velocity.length() > top:
+		velocity = velocity.normalized() * top
+
+
+# ================================================================ autopiloto
+func autopilot_input(target: Vector3, final: bool) -> Vector2:
+	# Con el ancla echada el piloto automático no navega.
+	if anchored:
+		return Vector2.ZERO
+	return super(target, final)
+
+
+func passage_speed_estimate() -> float:
+	# Como Sailboat.passage_speed_estimate() (L1651-1653), un poco más
+	# lento por el casco grande y la carga. Lo usa BotBoatTravel para
+	# presupuestar la travesía: el velero grande gasta más sed que el sloop.
+	return clampf(Wind.mean(world, Wind.seconds()).x * .20, 0.9, 2.0)
+
+
+func accept_input(sender: int, axis: Vector2) -> void:
+	if anchored:
+		return
+	super(sender, axis)
+
+
+# ================================================================ acciones
+func request_action(sender: int, action: String) -> void:
+	if not _authority() or not _peer_alive(sender):
+		return
+	match action:
+		"anchor_down":
+			if _rate_ok(sender):
+				drop_anchor(sender)
+			return
+		"anchor_up":
+			if _rate_ok(sender):
+				raise_anchor(sender)
+			return
+		"tow_release":
+			if _rate_ok(sender):
+				release_tow("soltado por la tripulación")
+			return
+		"sleep":
+			if _rate_ok(sender):
+				sleep_in_cabin(sender)
+			return
+		"wake":
+			if _rate_ok(sender):
+				wake_up(sender)
+			return
+		"hold_open":
+			# La UI de bodega se abre desde el jugador; aquí solo se valida
+			# estar a bordo. El listado lo da list_hold().
+			if _rate_ok(sender) and carries(sender):
+				pass
+			return
+	super(sender, action)
+
+
+func reserve_for_bot(peer_id: int) -> bool:
+	# Un bot solo reserva el velero grande si no hay nadie a bordo y no
+	# está fondeado con gente durmiendo: hereda la regla del sloop.
+	return _crew_count() == 0 and sleepers.is_empty() and super(peer_id)
+
+
+# ================================================================ proceso
+func _physics_process(delta: float) -> void:
+	super(delta)
+	if not _authority():
+		return
+	_check_anchor()
+	_apply_large_boat_limits(delta)
+	_tick_sleepers(delta)
+	_update_tow(delta)
+	# El bote remolcado puede haberse perdido entre guardados.
+	if towed_boat == null and not _pending_tow_id.is_empty():
+		_resolve_pending_tow()
+
+
+func _resolve_pending_tow() -> void:
+	if world == null:
+		return
+	var fleet = world.get("east_boats")
+	if fleet is Dictionary and fleet.has(_pending_tow_id):
+		var boat = fleet[_pending_tow_id]
+		if is_instance_valid(boat) and can_tow(boat):
+			towed_boat = boat
+			towed_boat_id = _pending_tow_id
+			_pending_tow_id = ""
+
+
+func _process(delta: float) -> void:
+	super(delta)
+	_sync_sleepers()
+	_update_tow_rope()
+	if _anchor_visual != null and anchored:
+		_set_rope_mesh(_anchor_visual,
+			to_global(Vector3(0, .4, LARGE_HALF_LENGTH - 0.3)),
+			global_position + Vector3(0, -anchor_depth, 0), 0.0)
+
+
+func _exit_tree() -> void:
+	# Al desaparecer el barco, el remolque se suelta y los durmientes
+	# vuelven a su posición de retorno como la tripulación del sloop.
+	release_tow("barco eliminado")
+	for peer_id in sleepers.keys():
+		wake_up(int(peer_id))
+	super()
+
+
+# ================================================================ red / guardado
+func _snapshot() -> Dictionary:
+	var state := super()
+	state["large"] = {
+		"anchored": anchored,
+		"hold_weight": hold_weight(),
+		"hold_slots": hold_items.size(),
+		"tow": towed_boat_id,
+		"sleepers": sleepers.keys(),
+	}
+	return state
+
+
+func apply_network_state(state: Dictionary) -> void:
+	super(state)
+	var large = state.get("large", {})
+	if large is Dictionary:
+		anchored = bool(large.get("anchored", anchored))
+		towed_boat_id = str(large.get("tow", towed_boat_id))
+		if not towed_boat_id.is_empty() and towed_boat == null:
+			_pending_tow_id = towed_boat_id
+
+
+func save_state() -> Dictionary:
+	# Rowboat.save_state() guarda x/z/yaw/return (+ bot_journey); el sloop
+	# añade "sailing" y la litera local. Aquí se añade bodega, ancla,
+	# remolque y sueño. to_dict() de la bodega usa Item.to_dict().
+	var saved := super()
+	saved["large_hold"] = hold_to_dict()
+	saved["large_anchor"] = {
+		"anchored": anchored,
+		"depth": anchor_depth,
+		"yaw": anchor_yaw,
+		"pos": [anchor_position.x, anchor_position.y, anchor_position.z] \
+			if anchor_position.is_finite() else [],
+	}
+	saved["large_tow"] = towed_boat_id
+	var sleep_data: Array = []
+	for peer_id in sleepers.keys():
+		var data = sleepers[peer_id]
+		if data is Dictionary:
+			sleep_data.append({"peer": int(peer_id), "bunk": int(data.get("bunk", 0)),
+				"seconds": float(data.get("seconds", 0.0))})
+	saved["large_sleepers"] = sleep_data
+	return saved
+
+
+func restore_state(state: Dictionary, actor: Node3D = null) -> void:
+	if not _authority() or state.is_empty():
+		return
+	super(state, actor)
+	if state.has("large_hold") and state["large_hold"] is Dictionary:
+		hold_from_dict(state["large_hold"])
+	var anchor_data = state.get("large_anchor", {})
+	if anchor_data is Dictionary:
+		anchored = bool(anchor_data.get("anchored", false))
+		anchor_depth = float(anchor_data.get("depth", 0.0))
+		anchor_yaw = float(anchor_data.get("yaw", rotation.y))
+		var pos = anchor_data.get("pos", [])
+		if pos is Array and pos.size() == 3:
+			anchor_position = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+		else:
+			anchor_position = Vector3.INF
+		# Un ancla guardada solo vale si el fondo sigue siendo válido.
+		if anchored and (not anchor_position.is_finite() or anchor_depth > ANCHOR_MAX_DEPTH):
+			anchored = false
+			anchor_position = Vector3.INF
+		if _anchor_visual != null:
+			_anchor_visual.visible = anchored
+	# El remolque se reata en el primer _physics_process, cuando los
+	# barcos de east_boats ya existen (ver _resolve_pending_tow()).
+	_pending_tow_id = str(state.get("large_tow", ""))
+	towed_boat_id = _pending_tow_id
+	sleepers.clear()
+	var sleep_data = state.get("large_sleepers", [])
+	if sleep_data is Array:
+		for entry in sleep_data:
+			if entry is Dictionary:
+				sleepers[int(entry.get("peer", 0))] = {
+					"bunk": clampi(int(entry.get("bunk", 0)), 0, BUNKS - 1),
+					"seconds": float(entry.get("seconds", 0.0)),
+				}
+
+
+# Alias en español para la API de bodega pedida (store/take/list).
+func to_dict() -> Dictionary:
+	return save_state()
+
+
+func from_dict(data: Dictionary) -> void:
+	restore_state(data)
