@@ -75,6 +75,24 @@ const BUNK_POS := [Vector3(-0.95, .95, 3.4), Vector3(0.95, .95, 4.4)]
 const GALLEY_POS := Vector3(0.95, .95, 1.6)
 const HOLD_HATCH_POS := Vector3(0.0, .85, -0.6)
 const CABIN_BOUNDS := Rect2(-1.4, 1.2, 2.8, 3.8)  # x, z locales del camarote
+# Ojos de buey REALES: 3 por banda, como en el preview (y 1,58;
+# z 2,0 / 2,95 / 3,9), aberturas redondas en las paredes laterales
+# del camarote, no pegatinas. Cada uno con aro de latón y cristal
+# transparente (alpha 0,25). En el modelo .glb la pared tiene un
+# hueco real detrás del cristal; en el modelo del sloop escalado
+# (el que se usa en el juego) no hay pared de camarote que tape la
+# vista, así que mirar por ellos funciona igual: desde dentro del
+# camarote se ve fuera.
+# Puerta del camarote: en la cara de popa (z=1,3) pero DESPLAZADA A
+# ESTRIBOR (x 0,3..1,25, centro x 0,78), NO en el centro. En el
+# preview la puerta estaba centrada y el mástil (z=0,85, x=0) quedaba
+# justo delante de ella y bloqueaba el paso desde la bañera. Con la
+# puerta a estribor el mástil queda 0,78 m a babor de su centro y el
+# paso queda libre; el mástil se mantiene en su sitio del preview.
+const PORTLIGHT_POS := [Vector3(-1.25, 1.58, 2.0), Vector3(-1.25, 1.58, 2.95), Vector3(-1.25, 1.58, 3.9), Vector3(1.25, 1.58, 2.0), Vector3(1.25, 1.58, 2.95), Vector3(1.25, 1.58, 3.9)]
+const PORTLIGHT_RADIUS := 0.30
+const CABIN_DOOR_POS := Vector3(0.78, 1.4, 1.3)  # puerta, desplazada a estribor
+const MAST_POS := Vector3(0.0, 0.0, 0.85)  # posición del preview; no tapa la puerta
 const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
 
@@ -268,6 +286,43 @@ func station_position(station: String) -> Vector3:
 func is_sheltered(local_pos: Vector3) -> bool:
 	# Dentro del camarote (x, z locales) el superviviente está a cubierto.
 	return CABIN_BOUNDS.has_point(Vector2(local_pos.x, local_pos.z))
+
+
+func nearest_portlight(local_pos: Vector3) -> Vector3:
+	# Ojo de buey más cercano a una posición local del barco.
+	var best: Vector3 = PORTLIGHT_POS[0]
+	var best_d := local_pos.distance_to(best)
+	for p in PORTLIGHT_POS:
+		var d := local_pos.distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
+
+
+func can_look_out(peer_id: int) -> bool:
+	# Mirar por un ojo de buey: hay que estar dentro del camarote.
+	var actor := _actor_for(peer_id)
+	if actor == null:
+		return false
+	return is_sheltered(to_local(actor.global_position))
+
+
+func look_out_direction(peer_id: int) -> Vector3:
+	# Dirección (global) desde el personaje hacia fuera por su ojo de
+	# buey más cercano: la cámara / vista del jugador debe apuntar por
+	# ahí. El cristal es transparente y la pared tiene un hueco real,
+	# así que nada tapa la vista.
+	var actor := _actor_for(peer_id)
+	if actor == null:
+		return Vector3.ZERO
+	var local := to_local(actor.global_position)
+	var port := nearest_portlight(local)
+	var dir_local := (port - local)
+	dir_local.y = 0.0
+	if dir_local.length() < 0.01:
+		dir_local = Vector3(signf(port.x), 0, 0)
+	return (global_transform.basis * dir_local.normalized())
 
 
 func shelter_factor(peer_id: int) -> float:
@@ -806,6 +861,17 @@ func request_action(sender: int, action: String) -> void:
 		"galley":
 			if _rate_ok(sender):
 				use_galley(sender)
+			return
+		# Ojo de buey: desde dentro del camarote se mira fuera por él.
+		# No abre ninguna ventana nueva: solo valida estar en el
+		# camarote y devuelve la dirección por look_out_direction().
+		"look_out":
+			if _rate_ok(sender) and can_look_out(sender):
+				pass
+			return
+		"porthole":
+			if _rate_ok(sender) and can_look_out(sender):
+				pass
 			return
 		"hold_open":
 			# La UI de bodega se abre desde el jugador; aquí solo se valida
