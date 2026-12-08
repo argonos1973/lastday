@@ -76,7 +76,7 @@ func run() -> void:
 	world.add_child(proxy)
 	var b: Dictionary = {"proxy": proxy, "bot_id": 901, "pos": Vector3(250, -1.335, -307), "rot": 0.0,
 		"health": 100.0, "hunger": 95.0, "thirst": 95.0, "energy": 100.0,
-		"path": [], "path_idx": 0, "path_timer": 0.0, "stuck_timer": 0.0, "stuck_count": 0,
+		"path": [], "path_idx": 0, "path_timer": 0.0, "stuck_timer": 0.0, "_stuck_count": 0,
 		"last_move_pos": Vector3(250, -1.335, -307), "has_rifle": false, "avoid_t": 0.0, "anim": "walk", "_mem": {}}
 	proxy.position = b["pos"]
 	for i in range(6):

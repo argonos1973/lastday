@@ -140,7 +140,7 @@ func architecture(world) -> void:
 		proxy.position=C.STATION+Vector3(0,.15,7)
 		var b: Dictionary={"proxy":proxy,"bot_id":901,"pos":proxy.position,"rot":0.0,
 			"health":100.0,"hunger":95.0,"thirst":95.0,"energy":100.0,
-			"path":[],"path_idx":0,"path_timer":0.0,"stuck_timer":0.0,"stuck_count":0,
+			"path":[],"path_idx":0,"path_timer":0.0,"stuck_timer":0.0,"_stuck_count":0,
 			"last_move_pos":proxy.position,"has_rifle":false,"avoid_t":0.0,"anim":"idle","_mem":{}}
 		for destination in [Vector3(4.1,.15,-1.2),Vector3(0,3.95,-2),Vector3(0,7.75,-3.9),Vector3(0,.15,8)]:
 			var target: Vector3=C.STATION+destination

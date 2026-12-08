@@ -30,7 +30,7 @@ func check_clearance_escape(village: Village, manager: SurvivorBotManager, actor
 	actor.position = start
 	var goal := centre - Vector3(6, 0, 6)
 	var state := {"bot_id": 902, "proxy": actor, "path": [], "path_timer": 0.0, "path_idx": 0,
-		"rot": 0.0, "stuck_timer": 0.0, "stuck_count": 0, "avoid_t": 0.0, "avoid_sign": 1.0}
+		"rot": 0.0, "stuck_timer": 0.0, "_stuck_count": 0, "avoid_t": 0.0, "avoid_sign": 1.0}
 	var min_radius := 1000.0
 	for tick in 280:
 		manager._move_bot_towards(state, goal, 3.8, 0.05, "walk")
@@ -64,7 +64,7 @@ func check_clearance_escape(village: Village, manager: SurvivorBotManager, actor
 
 	actor.position = start
 	state = {"bot_id": 902, "proxy": actor, "path": [], "path_timer": 0.0, "path_idx": 0,
-		"rot": 0.0, "stuck_timer": 0.0, "stuck_count": 0, "avoid_t": 0.0}
+		"rot": 0.0, "stuck_timer": 0.0, "_stuck_count": 0, "avoid_t": 0.0}
 	var target := start - Vector3.RIGHT * 8.0
 	for tick in 200:
 		manager._move_bot_towards(state, target, 3.8, 0.05, "walk")
@@ -101,7 +101,7 @@ func check_military_perimeter_escape(manager: SurvivorBotManager) -> void:
 			pathfinder = "GDScript" if navigator is NavPathfinding else navigator.get_class()
 		actor.position = start
 		var state := {"bot_id": 902, "proxy": actor, "path": [], "path_timer": 0.0, "path_idx": 0,
-			"rot": 0.0, "stuck_timer": 0.0, "stuck_count": 0, "avoid_t": 0.0, "avoid_sign": 1.0, "_act": "drink"}
+			"rot": 0.0, "stuck_timer": 0.0, "_stuck_count": 0, "avoid_t": 0.0, "avoid_sign": 1.0, "_act": "drink"}
 		var highest := actor.position.y
 		var min_outside := INF
 		var distance_closed := 0.0
@@ -151,7 +151,7 @@ func run() -> void:
 	actor.position = inside
 	var crossings := 0
 	var state := {"bot_id": 904, "proxy": actor, "path": [], "path_timer": 0.0, "path_idx": 0,
-		"rot": 0.0, "stuck_timer": 0.0, "stuck_count": 0}
+		"rot": 0.0, "stuck_timer": 0.0, "_stuck_count": 0}
 	for i in 160:
 		var was_inside := village._is_player_in_house(actor.position)
 		manager._move_bot_towards(state, outside, 3.8, 0.1, "walk")

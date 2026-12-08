@@ -52,7 +52,7 @@ func test_shared_fire() -> void:
  z.set_meta("saved_inventory", kit.duplicate(true))
  var owner := {"proxy":a,"bot_id":901,"hunger":30.0,"thirst":30.0}
  var guest := {"proxy":z,"bot_id":902,"hunger":30.0,"thirst":30.0,"path":[],"path_idx":0,"path_timer":0.0,
-  "rot":0.0,"anim":"idle","stuck_count":0,"stuck_timer":0.0,"shelter_pos":Vector3.INF}
+  "rot":0.0,"anim":"idle","_stuck_count":0,"stuck_timer":0.0,"shelter_pos":Vector3.INF}
  guest["team_leader_id"] = 901
  mgr.bots = {901:owner,902:guest}
  mgr._bot_prepare_night_supplies(owner,0.1)
@@ -209,7 +209,7 @@ func run():
  proxy.global_position = Vector3(0,0,0)
  var b4 := {"proxy":proxy,"bot_id":904,"hunger":30.0,"thirst":30.0,"campfire_id":"","campfire_pos":Vector3.INF,
    "shelter_id":"","shelter_pos":Vector3.INF,"sitting":false,"anim":"idle","path_timer":0.0,"rot":0.0,"path":[],"_path_goal":Vector3.INF,
-   "path_idx":0,"stuck_count":0,"stuck_timer":0.0}
+   "path_idx":0,"_stuck_count":0,"stuck_timer":0.0}
  check(not manager._bot_night_home_walk(b4,.1), "no refuge means no home walk")
  world._lit_campfires = [{"id":"f2","pos":Vector3(25,0,0)}]
  world.world_actions_by_id["f2"] = {"position":Vector3(25,0,0)}
@@ -261,7 +261,7 @@ func run():
  proxy.set_meta("saved_inventory", [])
  var b6 := {"proxy":proxy,"bot_id":907,"hunger":30.0,"thirst":30.0,"campfire_id":"cf_dead","campfire_pos":Vector3(2,0,0),
   "shelter_id":"","shelter_pos":Vector3.INF,"sitting":false,"anim":"idle","path_timer":0.0,"rot":0.0,"path":[],"_path_goal":Vector3.INF,
-  "path_idx":0,"stuck_count":0,"stuck_timer":0.0}
+  "path_idx":0,"_stuck_count":0,"stuck_timer":0.0}
  check(manager._bot_prepare_night_supplies(b6,.1), "no materials -> holds position (need_light)")
  check(b6["campfire_id"] == "" and b6["campfire_pos"] == Vector3.INF, "dead campfire reference is cleaned")
  # Hipotermia sin refugio ni luz: la ronda nocturna queda cancelada —

@@ -1371,7 +1371,8 @@ func _spawn_bot(cfg: Dictionary) -> void:
 		"alive_flush_msec": Time.get_ticks_msec(),
 		"energy": 100.0,
 		"stuck_timer": 0.0,
-		"stuck_count": 0,
+		"_stuck_count": 0,
+		"_water_block_count": 0,
 		"last_move_pos": spawn_pos,
 		"flee_until": 0.0,
 		"gut_target": null,
@@ -15068,7 +15069,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if goal != previous_waypoint and previous_waypoint.is_finite() and cur.distance_to(previous_waypoint) < .45:
 		b["macro_timer"] = 0.0
 		b["macro_pos"] = cur
-		b["stuck_count"] = 0
+		b["_stuck_count"] = 0
+		b["_water_block_count"] = 0
 	b["_interior_last_waypoint"] = goal
 	var on_mountain_3d: bool = road_goal != raw_goal or (cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0)
 	var flat_dist := Vector2(goal.x - cur.x, goal.z - cur.z).length()
@@ -15102,6 +15104,11 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	if facade_route or in_building_3d or (on_mountain_3d and (cur.x < -235.0 and cur.z < -235.0)):
 		nav_guided = true
 	elif (flat_dist > 3.5 or direct_blocked) and bot_nav_ref != null:
+		if bot_nav_ref.has_method("is_built") and not bot_nav_ref.is_built():
+			# Malla aun en construccion: esperar parado. Caminar en recta
+			# atravesaria casas/muros/rio y abandonar vetaria objetivos validos.
+			_stop_bot_motion(b)
+			return
 		var path: Array = b["path"]
 		var prev_pgoal: Vector3 = b.get("_path_goal", Vector3.INF) if b.get("_path_goal") is Vector3 else Vector3.INF
 		var goal_shifted: bool = prev_pgoal == Vector3.INF or Vector2(goal.x - prev_pgoal.x, goal.z - prev_pgoal.z).length() > 2.5
@@ -15185,8 +15192,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		if surf_y - ty < 0.5:
 			_stop_bot_motion(b)
 			b["path"] = []
-			b["stuck_count"] = int(b["stuck_count"]) + 1
-			if int(b["stuck_count"]) >= 2:
+			b["_water_block_count"] = int(b.get("_water_block_count", 0)) + 1
+			if int(b["_water_block_count"]) >= 2:
 				# Orilla equivocada != destino inalcanzable: un rodeo por el
 				# flanco (puente/vado) antes de vetar el sitio para siempre.
 				var last_det2: Vector3 = b.get("_detour_goal", Vector3.INF)
@@ -15198,11 +15205,15 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 						b["_path_goal"] = detour2
 						b["path_idx"] = 0
 						b["path_timer"] = 1.8
-						b["stuck_count"] = 0
+						b["_water_block_count"] = 0
 						return
-				b["stuck_count"] = 0
+				b["_water_block_count"] = 0
 				_abandon_unreachable_goal(b, raw_goal, "deep_water")
 			return
+	else:
+		# Fuera del bloqueo de orilla (rodeando, en tierra o ya cruzando): cada
+		# encuentro con agua profunda empieza con el contador a cero.
+		b["_water_block_count"] = 0
 	var to_next := Vector3(next_goal.x - cur.x, 0.0, next_goal.z - cur.z)
 	var d := to_next.length()
 	var vertical_ladder := in_building_3d and d < .25 and absf(next_goal.y-cur.y) > .3 and not _bot_tower_at(cur).is_empty()
@@ -15424,6 +15435,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var gp: Dictionary = b.get("_goal_prog", {})
 	if gp.get("g") != raw_goal:
 		gp = {"g": raw_goal, "best": INF, "grace": 0}
+		b["_stuck_count"] = 0
+		b["_water_block_count"] = 0
 	var _goal_dist_now := cur.distance_to(raw_goal)
 	if _goal_dist_now < float(gp.get("best", INF)) - 6.0:
 		gp["best"] = _goal_dist_now
@@ -15438,8 +15451,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		b["last_move_pos"] = new_pos
 		b["stuck_timer"] = 0.0
 		if window_moved < 0.75:
-			b["stuck_count"] = int(b["stuck_count"]) + 1
-			var level := int(b["stuck_count"])
+			b["_stuck_count"] = int(b.get("_stuck_count", 0)) + 1
+			var level := int(b["_stuck_count"])
 			if level == 1:
 				var side := Vector3(-chosen_dir.z, 0.0, chosen_dir.x) * float(b.get("avoid_sign", 1.0))
 				var detour := _sanitize_ground_point(cur + side * 4.5)
@@ -15450,7 +15463,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 				b["path"] = []
 				b["path_timer"] = 0.0
 			else:
-				b["stuck_count"] = 0
+				b["_stuck_count"] = 0
 				gp["grace"] = int(gp.get("grace", 0)) + 1
 				if int(gp["grace"]) >= 2:
 					gp["grace"] = 0
@@ -15459,7 +15472,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 					b["path"] = []
 					b["path_timer"] = 0.0
 		else:
-			b["stuck_count"] = 0
+			b["_stuck_count"] = 0
 	# Detector de oscilacion (macro-progreso 3D cada 6 s): usa distancia 3D para
 	# que subir escaleras en zigzag (donde X/Z vuelve al mismo rellano un piso
 	# mas arriba) nunca se confunda con un bucle en el sitio.
@@ -21190,7 +21203,7 @@ func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 		"last_plan_result": str(b.get("_plan_last_result", "")),
 		"ai_stats": (mem.get("ai_stats", {}) as Dictionary).duplicate(true),
 		"planning": PlanDiagnostics.snapshot(b, Time.get_ticks_msec()),
-		"blocked": int(b.get("stuck_count", 0)) > 0 or not (b.get("_unreachable", []) as Array).is_empty(),
+		"blocked": int(b.get("_stuck_count", 0)) > 0 or int(b.get("_water_block_count", 0)) > 0 or not (b.get("_unreachable", []) as Array).is_empty(),
 		"failed_goals": (mem.get("failed_goals", {}) as Dictionary).size(),
 		"unreachable_pois": (mem.get("unreachable_pois", {}) as Dictionary).size(),
 		# Detalle acotado de los vetos vigentes para el monitor — los mismos

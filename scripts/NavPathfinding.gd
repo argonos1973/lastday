@@ -8,6 +8,7 @@ var _grid_size_z := 700 # Z span: -500..+900 m — includes the southern extensi
 var _z_offset := 250 # world z = -500 maps to grid row 0.
 var _cell_size := 2.0
 var _built := false
+var _unbuilt_warned := false
 var _door_open_cache: Dictionary = {}
 var _search := AStarGrid2D.new()
 var _regions := PackedInt32Array()
@@ -216,9 +217,15 @@ func is_cell_blocked(cell: Vector2i) -> bool:
 		return false
 	return true
 
+func is_built() -> bool:
+	return _built
+
 func find_path(start: Vector3, goal: Vector3) -> Array:
 	if not _built:
-		return [goal]
+		if not _unbuilt_warned:
+			_unbuilt_warned = true
+			print("[NAV] find_path solicitado antes de build(); devolviendo camino vacio")
+		return []
 	var start_cell := world_to_grid(start)
 	var goal_cell := world_to_grid(goal)
 	if is_cell_blocked(goal_cell):

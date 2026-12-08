@@ -60,7 +60,7 @@ func run() -> void:
 			var goal:=Vector3(465,0,562) if not outward else Vector3(495,0,562)
 			proxy.position=start
 			var b: Dictionary={"proxy":proxy,"bot_id":999,"path_timer":0.0,"path":[],"path_idx":0,
-				"macro_timer":0.0,"macro_pos":start,"stuck_count":0,"stuck_timer":0.0,"avoid_t":0.0,
+				"macro_timer":0.0,"macro_pos":start,"_stuck_count":0,"stuck_timer":0.0,"avoid_t":0.0,
 				"avoid_sign":1.0,"energy":100.0,"sleep":100.0,"thirst":100.0,"health":100.0,"_mem":{},
 				"last_move_pos":start,"anim":"idle","rot":0.0,"cfg":{"name":"Prueba"}}
 			for tick in 500:

@@ -63,7 +63,7 @@ func bot(p: Node3D, id: int = 901) -> Dictionary:
 		"health": 100.0, "hunger": 90.0, "thirst": 90.0, "energy": 100.0,
 		"anim": "idle", "has_rifle": true, "held_item": "Fusil de asalto",
 		"path": [], "path_idx": 0, "path_timer": 0.0, "stuck_timer": 0.0,
-		"stuck_count": 0, "last_move_pos": p.position, "strafe_dir": 1.0,
+		"_stuck_count": 0, "last_move_pos": p.position, "strafe_dir": 1.0,
 		"strafe_timer": 0.0, "shoot_cooldown": 0.0, "attack_cooldown": 0.0,
 		"_mem": {"personality": {}, "stats": {}}}
 
@@ -137,7 +137,7 @@ func run() -> void:
 	for i in 20:
 		manager._move_bot_towards(b, Vector3(0, 0, -20), 6.4, 0.1, "run")
 		if not b.path.is_empty() and b.path[0] != proxy.position: recovery_detour = true
-	check(b.stuck_count >= 1 and recovery_detour, "blocked bot still plans a nonzero recovery detour")
+	check(b._stuck_count >= 1 and recovery_detour, "blocked bot still plans a nonzero recovery detour")
 	manager.obstacle = "front"
 	b = bot(proxy)
 	manager._move_bot_towards(b, Vector3(0, 0, -20), 3.0, 0.1, "walk")

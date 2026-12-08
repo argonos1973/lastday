@@ -53,7 +53,7 @@ func bot(p: Node3D, id: int = 901) -> Dictionary:
 		"health": 100.0, "hunger": 90.0, "thirst": 90.0, "energy": 100.0,
 		"anim": "idle", "has_rifle": false, "held_item": "Piedra afilada",
 		"path": [], "path_idx": 0, "path_timer": 0.0, "stuck_timer": 0.0,
-		"stuck_count": 0, "last_move_pos": p.position, "strafe_dir": 1.0,
+		"_stuck_count": 0, "last_move_pos": p.position, "strafe_dir": 1.0,
 		"strafe_timer": 0.0, "shoot_cooldown": 0.0, "attack_cooldown": 0.0,
 		"shelter_pos": Vector3(200, 0, 200), "flee_until": 0.0,
 		"_mem": {"personality": {}, "stats": {}}}

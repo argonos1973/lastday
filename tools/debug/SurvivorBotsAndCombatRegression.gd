@@ -930,16 +930,16 @@ func run() -> void:
 	carlos["pos"] = carlos_proxy.global_position
 	carlos["last_move_pos"] = carlos_proxy.global_position
 	carlos["stuck_timer"] = 0.0
-	carlos["stuck_count"] = 0
+	carlos["_stuck_count"] = 0
 	for i in range(25):
 		mgr._move_bot_towards(carlos, Vector3(-20.0, 0.375, -50.0), 3.4, 0.1, "walk")
-	check(int(carlos["stuck_count"]) == 0,
-		"Caminar libremente durante >2s no activa falso positivo de atasco (stuck_count=%d)" % int(carlos["stuck_count"]))
+	check(int(carlos["_stuck_count"]) == 0,
+		"Caminar libremente durante >2s no activa falso positivo de atasco (_stuck_count=%d)" % int(carlos["_stuck_count"]))
 	carlos_proxy.global_position = Vector3(-50.0, 0.375, -50.0)
 	carlos["pos"] = carlos_proxy.global_position
 	carlos["patrol"] = [Vector3(-60.0, 0.375, -60.0), Vector3(-40.0, 0.375, -40.0)]
 	carlos["patrol_idx"] = 0
-	carlos["stuck_count"] = 0
+	carlos["_stuck_count"] = 0
 	world.water_rect = Rect2(-62.0, -62.0, 6.0, 6.0) # el punto de patrulla esta en el agua
 	world.water_depth = 3.0 # intransitable (>FORD_MAX_DEPTH=2.55): corazon de lago, ni el ciervo la cruza
 	var idx_before := int(carlos["patrol_idx"])
@@ -956,7 +956,7 @@ func run() -> void:
 	carlos["pos"] = carlos_proxy.global_position
 	carlos["patrol"] = [Vector3(-60.0, 0.375, -60.0), Vector3(-40.0, 0.375, -40.0)]
 	carlos["patrol_idx"] = 0
-	carlos["stuck_count"] = 0
+	carlos["_stuck_count"] = 0
 	carlos["_speed"] = 0.0
 	for i in range(6):
 		mgr._move_bot_towards(carlos, carlos["patrol"][0], 3.4, 0.2, "walk")
@@ -2067,7 +2067,7 @@ func run() -> void:
 	elena_proxy.global_position = Vector3(0.0, 0.375, 0.0)
 	elena["pos"] = elena_proxy.global_position
 	elena["path"] = []
-	elena["stuck_count"] = 0
+	elena["_stuck_count"] = 0
 	# Rio somero (0.3 m) entre el bot y el objetivo: debe cruzar, no atascarse
 	world.water_rect = Rect2(4.0, -5.0, 2.0, 10.0)
 	world.water_depth = 0.3
@@ -2080,15 +2080,15 @@ func run() -> void:
 	# junto a la orilla para alcanzarla durante la ventana de la prueba.
 	elena_proxy.global_position = Vector3(2.0, 0.375, 0.0)
 	elena["path"] = []
-	elena["stuck_count"] = 0
+	elena["_stuck_count"] = 0
 	elena["_speed"] = 0.0
 	elena["_mdir"] = Vector3.ZERO
 	world.water_rect = Rect2(4.0, -5.0, 3.0, 10.0)
 	world.water_depth = 3.0
 	for i in range(8):
 		mgr._move_bot_towards(elena, Vector3(12.0, 0.375, 0.0), 3.4, 0.1, "walk")
-	check(int(elena["stuck_count"]) > 0 or elena_proxy.global_position.x < 4.0,
-		"El agua profunda sigue bloqueando al bot (stuck=%d, x=%.1f)" % [int(elena["stuck_count"]), elena_proxy.global_position.x])
+	check(int(elena["_stuck_count"]) > 0 or elena_proxy.global_position.x < 4.0,
+		"El agua profunda sigue bloqueando al bot (stuck=%d, x=%.1f)" % [int(elena["_stuck_count"]), elena_proxy.global_position.x])
 	world.water_rect = Rect2(100000.0, 100000.0, 4.0, 4.0)
 	world.water_depth = 1.0
 
@@ -3033,7 +3033,7 @@ func run() -> void:
 	elena["path"] = []
 	elena["path_timer"] = 0.0
 	elena["stuck_timer"] = 0.0
-	elena["stuck_count"] = 0
+	elena["_stuck_count"] = 0
 	for i in range(3):
 		mgr._move_bot_towards(elena, Vector3(60.0, 0.4, 60.0), 4.0, 0.1, "walk")
 		if bool(world._server_door_states.get("Casa prueba Door", false)):
@@ -3137,7 +3137,7 @@ func run() -> void:
 		elena["path"] = []
 		elena["path_timer"] = 0.0
 		elena["stuck_timer"] = 0.0
-		elena["stuck_count"] = 0
+		elena["_stuck_count"] = 0
 		elena["macro_timer"] = 0.0
 		elena["macro_pos"] = elena_proxy.global_position
 		var escape_goal := Vector3(60.0 + exit_side * 20.0, 0.4, 60.0)
@@ -3930,7 +3930,7 @@ func run() -> void:
 	fresh_b["path"] = []
 	fresh_b["path_timer"] = 0.0
 	fresh_b["stuck_timer"] = 0.0
-	fresh_b["stuck_count"] = 0
+	fresh_b["_stuck_count"] = 0
 	fresh_b["macro_timer"] = 0.0
 	fresh_b["macro_pos"] = fresh_b["pos"]
 	for i in range(120):
@@ -3958,7 +3958,7 @@ func run() -> void:
 	fresh_b["path"] = []
 	fresh_b["path_timer"] = 0.0
 	fresh_b["stuck_timer"] = 0.0
-	fresh_b["stuck_count"] = 0
+	fresh_b["_stuck_count"] = 0
 	fresh_b["macro_timer"] = 0.0
 	fresh_b["macro_pos"] = fresh_b["pos"]
 	for i in range(160):
@@ -8647,7 +8647,7 @@ func run() -> void:
 	b_hyp["pos"] = p_hyp.global_position
 	b_hyp["_speed"] = 0.0
 	b_hyp["_mdir"] = Vector3.ZERO
-	b_hyp["stuck_count"] = 0
+	b_hyp["_stuck_count"] = 0
 	b_hyp["_act"] = "wander"
 	st_hyp.body_temperature = 34.9
 	for i5b in range(6):
@@ -8713,7 +8713,7 @@ func run() -> void:
 	b_hyp["path"] = []
 	b_hyp["path_timer"] = 0.0
 	b_hyp["path_idx"] = 0
-	b_hyp["stuck_count"] = 0
+	b_hyp["_stuck_count"] = 0
 	b_hyp["stuck_timer"] = 0.0
 	b_hyp["macro_timer"] = 0.0
 	b_hyp["macro_pos"] = start5e
