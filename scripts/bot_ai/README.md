@@ -158,19 +158,6 @@ resumption of all four NPCs. Its `--only-s1`, `--only-s17`, `--only-s18` and
 (place them after `--`). S19 checks actual travel toward the strategic target
 after recovery, not only a plan-state transition.
 
-## Movement and navigation
-
-`BotMovement` owns the step-by-step bot locomotion extracted from
-`SurvivorBotManager`: player-like inertia, exterior navmesh guidance, 3D
-waypoints for buildings/towers/mountain roads, wading and deep-water veto with
-per-goal detour before blacklisting, and the stuck detectors (2 s window and
-macro oscillation). `SurvivorBotManager` keeps thin delegators so its public
-API is unchanged; the module receives the manager as first parameter (`m`) and
-shared state stays in the bot dictionaries or on the manager itself — nothing
-is duplicated. `_stuck_count` (2 s window) and `_water_block_count` (deep-water
-edge, per tick) are independent counters, both reset on waypoint reach, goal
-change and leaving the water block.
-
 ## Boats and coastal travel
 
 `BotBoatTravel` owns only transport while an authoritative bot approaches,
