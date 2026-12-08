@@ -666,6 +666,11 @@ func _tow_point_world() -> Vector3:
 	return to_global(Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4))
 
 
+func tender_abeam_position() -> Vector3:
+	# Costado despejado del muelle: con la proa al este el lado franco es -x local.
+	return global_position - global_basis.z * 2.0 - global_basis.x * (LARGE_HALF_BEAM + 2.3)
+
+
 func _update_tow(delta: float) -> void:
 	if towed_boat == null:
 		return
@@ -679,9 +684,11 @@ func _update_tow(delta: float) -> void:
 		release_tow("tripulante subió al bote remolcado")
 		return
 	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
-	# El bote sigue a la popa, a TOW_ROPE_LENGTH, con retardo: se mueve
-	# hacia su punto ideal, no se teletransporta.
-	var target: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH)
+	# Parado o fondeado el auxiliar se recoge al costado (como un bote
+	# amarrado a la aleta); navegando pasa a popa a TOW_ROPE_LENGTH.
+	var moving := clampf(velocity.length() / 1.5, 0.0, 1.0)
+	var aft: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH)
+	var target: Vector3 = tender_abeam_position().lerp(aft, moving)
 	var distance: float = towed_boat.global_position.distance_to(global_position)
 	if distance > TOW_BREAK_DISTANCE:
 		release_tow("cuerda rota por distancia")
