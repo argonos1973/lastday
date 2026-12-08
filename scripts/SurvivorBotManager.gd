@@ -15192,6 +15192,13 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		if surf_y - ty < 0.5:
 			_stop_bot_motion(b)
 			b["path"] = []
+			# El contador es por objetivo: un destino realmente nuevo empieza a
+			# cero (tolerancia ante jitter). Esta rama retorna antes del reinicio
+			# generico por cambio de meta.
+			var wbg: Vector3 = b.get("_water_block_goal", Vector3.INF)
+			if not wbg.is_finite() or Vector2(raw_goal.x - wbg.x, raw_goal.z - wbg.z).length() > 2.0:
+				b["_water_block_count"] = 0
+				b["_water_block_goal"] = raw_goal
 			b["_water_block_count"] = int(b.get("_water_block_count", 0)) + 1
 			if int(b["_water_block_count"]) >= 2:
 				# Orilla equivocada != destino inalcanzable: un rodeo por el

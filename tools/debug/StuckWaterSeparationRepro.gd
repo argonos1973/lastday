@@ -75,10 +75,25 @@ func run() -> void:
 	# --- B1b: segundo tick seguido en la orilla SI dispara rodeo/abandono ---
 	manager._move_bot_towards(b1, edge_goal, 3.8, 0.05, "walk")
 	manager._move_bot_towards(b1, edge_goal, 3.8, 0.05, "walk")
-	var abandoned := not (b1.get("_unreachable", []) as Array).is_empty()
-	var detoured := not (b1.get("path", []) as Array).is_empty() or int(b1.get("_water_block_count", 0)) == 0
-	check(abandoned or detoured,
-		"B1: dos ticks seguidos ante agua profunda disparan rodeo o abandono (unreachable=%s)" % str(abandoned))
+	var veto_a := false
+	for entry in b1.get("_unreachable", []):
+		if entry is Dictionary and Vector2((entry.pos as Vector3).x - edge_goal.x, (entry.pos as Vector3).z - edge_goal.z).length() < 1.0:
+			veto_a = true
+	check(veto_a, "B1: dos ticks seguidos ante agua vetan el objetivo correcto A")
+	var b4 := make_bot(actor, Vector3(99.0, 0, 90))
+	manager._move_bot_towards(b4, edge_goal, 3.8, 0.05, "walk")
+	check(int(b4.get("_water_block_count", 0)) == 1, "B1: primer bloqueo hacia A (count=1)")
+	var goal_b := Vector3(135, 0, 95)
+	manager._move_bot_towards(b4, goal_b, 3.8, 0.05, "walk")
+	check(int(b4.get("_water_block_count", 0)) == 1 and (b4.get("_unreachable", []) as Array).is_empty(),
+		"B1: el primer intento hacia B no hereda el veto de A (count=%d vetos=%d)" % [int(b4.get("_water_block_count", 0)), (b4.get("_unreachable", []) as Array).size()])
+	manager._move_bot_towards(b4, goal_b, 3.8, 0.05, "walk")
+	manager._move_bot_towards(b4, goal_b, 3.8, 0.05, "walk")
+	var veto_b := false
+	for entry in b4.get("_unreachable", []):
+		if entry is Dictionary and Vector2((entry.pos as Vector3).x - goal_b.x, (entry.pos as Vector3).z - goal_b.z).length() < 1.0:
+			veto_b = true
+	check(veto_b, "B1: el segundo intento seguido hacia B si veta B")
 
 	# --- B1c: bot sin atascos que se aleja de la orilla resetea el contador de agua ---
 	var b3 := make_bot(actor, Vector3(99.0, 0, 90))
