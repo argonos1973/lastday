@@ -175,6 +175,40 @@ func architecture(world) -> void:
 		check(not hit.is_empty() and hit.position.y>.3 and world.get_sea_depth_at(Vector3(520+shift,0,z))>3,
 			"Playa y mar fisicos en Z=%d"%z)
 
+
+func dock_access(world: CoastWorld) -> void:
+	var bodies := world.get_node("dock_pier_physics").find_children("*","StaticBody3D",true,false)
+	check(bodies.size() >= 19, "El embarcadero nuevo importa colisiones de caseta, pasillos y rampa")
+	var make_walker := func() -> CharacterBody3D:
+		var body := CharacterBody3D.new()
+		var shape := CollisionShape3D.new()
+		var capsule := CapsuleShape3D.new()
+		capsule.radius = .35
+		capsule.height = 1.75
+		shape.shape = capsule
+		shape.position.y = .9
+		body.add_child(shape)
+		body.floor_snap_length = .45
+		world.add_child(body)
+		body.position = Vector3(500,1,690)
+		return body
+	var ends := {}
+	for side in ["north","south"]:
+		var body: CharacterBody3D = make_walker.call()
+		var lane := 694.8 if side == "north" else 684.0
+		var route := [Vector3(500.5,.55,690),Vector3(503.3,.55,690),Vector3(505.3,.68,690),Vector3(505.4,.68,lane)]
+		route.append(Vector3(510.7,.68,695.8) if side == "north" else Vector3(512.3,.68,684.5))
+		var complete := true
+		for point: Vector3 in route:
+			complete = complete and await walk(body,point)
+		check(complete, "Subir por la rampa del embarcadero y recorrer el costado "+side)
+		ends[side] = body.position
+		body.free()
+	var east: Node3D = world.east_boats["east"]
+	var sail: Node3D = world.east_boats["eastsail"]
+	check(east.can_board_from(ends["north"]), "El bote del embarcadero se aborda desde el costado norte")
+	check(sail.can_board_from(ends["south"]), "El velero se aborda desde el costado sur")
+
 func homestead(world: CoastWorld) -> void:
 	await physics_frame
 	await physics_frame
@@ -191,6 +225,7 @@ func homestead(world: CoastWorld) -> void:
 	check(not bodies.is_empty() and not (bodies[0].collision_layer & C.BED_LAYER),
 		"La casa tiene paredes fisicas sin convertir su techo en suelo de la isla")
 	await house_entry(world)
+	await dock_access(world)
 	var manager := SurvivorBotManager.new()
 	manager.world = world
 	var pumps := [0,0,0]
@@ -341,25 +376,25 @@ func house_entry(world: CoastWorld) -> void:
 	body.add_child(shape)
 	body.floor_snap_length = .4
 	world.add_child(body)
-	var start := house.position + Vector3(-1.56, 0, 6.6)
+	var start := house.position + Vector3(-1.95, 0, 8.25)
 	start.y = world.east_ground_hit(start).position.y + .04
 	body.position = start
-	for local: Vector3 in [Vector3(-1.56,.40,4.3),Vector3(-1.56,.47,2.6),Vector3(0,.46,0)]:
+	for local: Vector3 in [Vector3(-1.95,.50,5.38),Vector3(-1.95,.59,3.25),Vector3(0,.58,0)]:
 		check(await walk(body,house.position+local), "Entrar andando en casa norte: "+str(local))
 	var space := world.get_world_3d().direct_space_state
 	var p := house.position
-	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3(4,1.5,0),p+Vector3(0,1.5,0),1)).is_empty(),
+	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3(5.4,1.9,0),p+Vector3(0,1.9,0),1)).is_empty(),
 		"La entrada abierta conserva las paredes de la casa")
 	check(world._is_player_in_house(p+Vector3(0,.5,0)) and not world._is_player_in_house(p+Vector3(0,5,0))
-		and not world._is_player_in_house(p+Vector3(-1.56,.5,4.3)), "Abrigo solo dentro de casa, no sobre el techo ni en el porche")
+		and not world._is_player_in_house(p+Vector3(-1.95,.63,5.38)), "Abrigo solo dentro de casa, no sobre el techo ni en el porche")
 	for i in 40:
 		await physics_frame
 		body.velocity = Vector3(3,-2,0)
 		body.move_and_slide()
-	check(body.position.x>p.x+2.2 and body.position.x<p.x+2.8,
+	check(body.position.x>p.x+2.75 and body.position.x<p.x+3.5,
 		"La pared detiene al jugador tambien desde el interior")
-	check(await walk(body,house.position+Vector3(-1.56,.47,2.6))
-		and await walk(body,house.position+Vector3(-1.56,.40,4.3))
+	check(await walk(body,house.position+Vector3(-1.95,.59,3.25))
+		and await walk(body,house.position+Vector3(-1.95,.50,5.38))
 		and await walk(body,start), "Salir andando de la casa norte hasta la isla")
 	body.free()
 

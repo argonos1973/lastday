@@ -563,6 +563,22 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	trip["elapsed"]=float(trip.get("elapsed",0.0))+delta
 	var aboard: bool=boat.occupant==int(b.bot_id)
 	var danger:=_unsafe(manager,b)
+	if str(trip.stage)=="dock_exit":
+		var pos: Vector3=b.proxy.global_position
+		if pos.x<500.4 and absf(pos.z-Coast.PIER.z)<2.5:
+			_cancel(manager,b,boat)
+			return false
+		var lane_z: float = 695.8 if str(trip.boat_id)=="east" else 684.5
+		var point: Vector3
+		if pos.x>506.0:
+			point=Vector3(505.4,0,lane_z)
+		elif absf(pos.z-Coast.PIER.z)>.55:
+			point=Vector3(505.3,0,Coast.PIER.z)
+		else:
+			point=Vector3(500.2,0,Coast.PIER.z)
+		point.y=manager._ground_y(point.x,point.z,pos.y)
+		_walk(manager,b,point,delta)
+		return true
 	if str(trip.stage)=="ashore":
 		trip["ashore_seconds"]=float(trip.get("ashore_seconds",0.0))+delta
 		if danger or float(trip.ashore_seconds)>=VISIT_SECONDS or float(trip.elapsed)>=JOURNEY_SECONDS:
@@ -597,10 +613,22 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			b["_act"]="board_boat"
 			if not boat.can_board_from(b.proxy.global_position):
 				var point: Vector3=exit.position
-				if boat.boat_id=="east" and boat.global_position.distance_to(Coast.MOORING)<20 \
-					and b.proxy.global_position.x<Coast.PIER.x-7:
-					point=Vector3(472,0,Coast.PIER.z) if b.proxy.global_position.x<470 else Coast.PIER+Vector3(-6,0,0)
-					point.y=manager._ground_y(point.x,point.z)
+				var pier_boat: bool = (boat.boat_id=="east" and boat.global_position.distance_to(Coast.MOORING)<20) \
+					or (boat.boat_id=="eastsail" and boat.global_position.distance_to(Vector3(514.0,.065,680.0))<20)
+				if pier_boat:
+					# La caseta del embarcadero no es una superficie plana: los bots entran por
+					# la rampa central y rodean el casco por el pasillo lateral de su amarre.
+					var lane_z: float = 695.8 if boat.boat_id=="east" else 684.5
+					var pos: Vector3=b.proxy.global_position
+					if pos.x<470:
+						point=Vector3(472,0,Coast.PIER.z)
+					elif pos.x<502.5:
+						point=Vector3(503,0,690)
+					elif pos.x<505.1 and absf(pos.z-690)<1.8:
+						point=Vector3(505.3,0,690)
+					elif pos.x<506.0 and absf(pos.z-lane_z)>.55:
+						point=Vector3(505.4,0,lane_z)
+					point.y=manager._ground_y(point.x,point.z,pos.y)
 				_walk(manager,b,point,delta)
 				return true
 			b["held_item"]=""
@@ -664,7 +692,15 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			b["path"]=[]
 			b["path_timer"]=0.0
 			if bool(trip.returning):
-				_cancel(manager,b,boat)
+				var pos: Vector3=b.proxy.global_position
+				if str(trip.boat_id) in ["east","eastsail"] and pos.x>500.0 and pos.z>680.0 and pos.z<700.0:
+					# The crossing is complete as soon as the skipper is standing
+					# on the pier. Keep only the short walk-off in the journey;
+					# another bot may use the moored boat meanwhile.
+					boat.release_reservation(int(b.bot_id))
+					trip["stage"]="dock_exit"
+				else:
+					_cancel(manager,b,boat)
 			else:
 				trip["stage"]="ashore"
 				trip["ashore_seconds"]=0.0

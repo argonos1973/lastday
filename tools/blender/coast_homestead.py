@@ -13,6 +13,7 @@ from coast_station_harbor import Builder, make_pbr_tex_mat, make_solid_mat
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "assets/models/environment/east_coast"
+HOUSE_SCALE = 1.25
 
 
 def export(name, objects):
@@ -118,6 +119,9 @@ def build_house():
     open_front_door(solid)
     walkway = entry_walkway()
     house.extend(walkway)
+    growth = Matrix.Scale(HOUSE_SCALE, 4)
+    for obj in house:
+        obj.data.transform(growth)
     export("north_house", house)
     # Exclude the diorama ground and alpha cards (grass), not the porch.
     solid.name = "WesternHouse-colonly"

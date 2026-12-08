@@ -531,7 +531,7 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 	var offshore := Coast.BOUNDS.has_point(Vector2(pos.x, pos.z))
 	for offset: Vector3 in [Vector3.ZERO, heading * 2.35, -heading * 2.35, side, -side]:
 		var point := pos + offset
-		if absf(point.x - Coast.PIER.x) <= 10.25 and absf(point.z - Coast.PIER.z) <= 1.22:
+		if Coast.pier_hull_blocked(point):
 			return false
 		# The pointed ends rise clear of the keel. The original lake berth
 		# floats in shallow water; retain the verified .27 m offshore draft.

@@ -98,7 +98,7 @@ func _safe_water(pos: Vector3) -> bool:
 		var p:=pos if i==8 else pos+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/8)*HULL_CLEARANCE
 		if Coast.EastCoastDepth.depth(p)<.32:
 			return false
-		if absf(p.x-Coast.PIER.x)<=10.5 and absf(p.z-Coast.PIER.z)<=1.5:
+		if p.x>=499.0 and p.x<=516.0 and p.z>=682.5 and p.z<=696.9:
 			return false
 	return true
 

@@ -132,25 +132,25 @@ func run() -> void:
 	check(boat.global_position.distance_to(boat.BERTH) < .01, "Amarrado en su atraque junto al muelle")
 	check(boat.contains_hull_at(boat.global_position, boat.rotation.y), "El casco flota en el atraque")
 	var exit: Dictionary = boat.find_exit_position()
-	check(not exit.is_empty() and exit.position.y > .6 and absf(exit.position.z - C.PIER.z) < 1.3,
-		"Se desembarca sobre la tablazón del muelle: %s" % str(exit))
+	check(not exit.is_empty() and exit.position.y > .6 and exit.position.x > 508.0 and exit.position.z > 683.0 and exit.position.z < 686.0,
+		"Se desembarca sobre el costado sur del embarcadero: %s" % str(exit))
 	check(not exit.is_empty() and boat.can_board_from(exit.position), "Se embarca desde el muelle")
 	var launch = world.east_boats["east"]
 	check(launch.global_position.distance_to(boat.global_position) > 5.0, "No invade el atraque de la lancha")
-	var pier_point := Vector3(512.5, .8, 689.6)
+	var pier_point: Vector3 = exit.position
 	check(boat.boarding_distance(pier_point) < launch.boarding_distance(pier_point),
-		"En el lado norte del muelle el embarque prioriza el velero")
-	var pier_centre := Vector3(512.5, .835, 690.0)
+		"En el costado sur del embarcadero el embarque prioriza el velero")
+	var pier_centre: Vector3 = exit.position
 	actor.global_position = pier_centre
 	world.net.players[1]["pos"] = pier_centre
 	check(boat.can_board_from(pier_centre), "El centro transitable del muelle queda dentro del embarque")
 	check(actor._nearby_rowboat() == boat, "La tecla F selecciona el velero desde el centro del muelle")
 	actor._interact()
-	check(boat.occupant == 1 and actor.rowing_boat == boat, "F sube al timón desde el centro del muelle")
+	check(boat.occupant == 1 and actor.rowing_boat == boat, "F sube al timón desde el costado del embarcadero")
 	boat.set("_request_times", {})
 	boat.request_action(1, "exit")
 	check(boat.occupant == 0 and actor.rowing_boat == null, "La comprobación de embarque baja de nuevo al muelle")
-	check(not boat.can_board_from(Vector3(512.5, .835, 691.18)), "El alcance no permite subir desde la barandilla opuesta del muelle")
+	check(not boat.can_board_from(Vector3(512.1, .68, 694.8)), "El alcance no permite subir al velero desde el costado opuesto del embarcadero")
 	# --- Polar ---------------------------------------------------------------
 	var polar := {}
 	for tws in [5.1, 7.7, 10.3]:

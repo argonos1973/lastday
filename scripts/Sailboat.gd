@@ -14,7 +14,7 @@ const GameLang = preload("res://scripts/GameLang.gd")
 const SAIL_SHADER := preload("res://shaders/sail.gdshader")
 const SAILBOAT_MODEL := "res://assets/models/props/sailboat.glb"
 const WOOD_TEXTURE := "res://assets/models/props/rowboat_animated_rowboat_wood_diff_2k.jpg"
-const BERTH := Vector3(512.5, .065, 685.15)
+const BERTH := Vector3(514.0, .065, 680.0)
 const PIER_BOARD_DISTANCE := 4.2
 const CREW_SEATS := 3
 const MASS := 950.0
@@ -72,6 +72,8 @@ var _ap_tack := 0.0
 var _ap_coast := false
 var _ap_stop := false
 var _ap_departing := false
+var _ap_pushoff := 0.0
+var _ap_pushoff_dir := Vector3.ZERO
 var _grip_axis := Vector3.RIGHT
 var _net_velocity := Vector3.ZERO
 var _net_age := 0.0
@@ -368,6 +370,9 @@ func request_action(sender: int, action: String) -> void:
 	if departing_bot and occupant == sender:
 		_ap_departing = true
 		_ap_tack = 0.0
+		if _hull_depth(global_position) < 4.0:
+			_ap_pushoff = 13.0
+			_ap_pushoff_dir = _flat(global_basis.z)
 
 func _rate_ok(sender: int) -> bool:
 	var now := Time.get_ticks_msec()
@@ -602,7 +607,7 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 			[1.8, 0.0, .38], [-1.9, 0.0, .36], [1.8, .8, .04], [1.8, -.8, .04],
 			[-1.9, 1.15, .04], [-1.9, -1.15, .04]]:
 		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
-		if absf(point.x - Coast.PIER.x) <= 10.4 and absf(point.z - Coast.PIER.z) <= 1.4:
+		if Coast.pier_hull_blocked(point):
 			return false
 		if _hull_depth(point) < float(sample[2]):
 			return false
@@ -703,6 +708,17 @@ static func trimmed_sheet(free_angle: float) -> float:
 
 func simulate(delta: float) -> void:
 	_input_age += delta
+	# A crewed departure from the pier can be pushed straight off the timbers
+	# with the boat hook while the sails are still down. Without this small
+	# offshoring motion a head-to-wind sloop has no steerage and its stern
+	# cannot sweep clear of the hut before the first tack.
+	if _ap_pushoff > 0.0 and _bot_skipper():
+		var push_step := global_position + _ap_pushoff_dir * delta * .52
+		if contains_hull_at(push_step, rotation.y, true):
+			global_position = _float_at(push_step)
+			_ap_pushoff = maxf(0.0, _ap_pushoff - delta * .52)
+		else:
+			_ap_pushoff = 0.0
 	_hull_impact_cooldown = maxf(0.0, _hull_impact_cooldown - delta)
 	_apply_external_push(delta)
 	if (_input_age > .5 and not _bot_skipper()) or occupant == 0:
@@ -859,7 +875,7 @@ func departure_waypoint() -> Vector3:
 	var from := Wind.from_direction(world, Wind.seconds())
 	var wind_yaw := atan2(from.x, from.z)
 	var best := Vector3.INF
-	var best_score := -INF
+	var best_score: float = -INF
 	for offset in [0.0, .35, -.35, .7, -.7, 1.05, -1.05, PI * .5, -PI * .5, PI]:
 		var heading: float = rotation.y + float(offset)
 		var relative := wrapf(heading - wind_yaw, -PI, PI)
@@ -932,7 +948,7 @@ func docking_route(berth: Vector3, shore: Vector3) -> Dictionary:
 			if absf(wrapf(heading - wind_yaw, -PI, PI)) < PILOT_WIND_ANGLE + .15:
 				continue
 			var approach := p - Vector3(sin(heading), 0, cos(heading)) * 26.0
-			var score := global_position.distance_to(approach) + absf(float(offset)) * 3.0
+			var score: float = global_position.distance_to(approach) + absf(float(offset)) * 3.0
 			if score >= best_score:
 				continue
 			var clear := true
@@ -963,7 +979,30 @@ func autopilot_input(target: Vector3, final: bool) -> Vector2:
 	if absf(rel) < close and distance > 6.0:
 		if _ap_tack == 0.0:
 			var current := wrapf(rotation.y - wind_yaw, -PI, PI)
-			_ap_tack = 1.0 if current >= 0.0 else -1.0
+			var first_side: float = 1.0 if current >= 0.0 else -1.0
+			# Exactly head to wind either side looks equally good to the angle
+			# test, but a berth may leave room to swing only one way (the new
+			# pier hut sits on the positive side). Pick the side the hull can
+			# physically rotate toward before committing to the tack.
+			var best_side: float = first_side
+			var best_score := -INF
+			for side in [first_side, -first_side]:
+				var trial: float = wind_yaw + side * close
+				if not contains_hull_at(global_position, trial, true):
+					continue
+				var ahead: Vector3 = global_position + Vector3(sin(trial), 0, cos(trial)) * 12.0
+				var corridor := true
+				for step in range(1, 7):
+					if not contains_hull_at(global_position.lerp(ahead, float(step) / 6.0), trial, true):
+						corridor = false
+						break
+				if not corridor:
+					continue
+				var score := _hull_depth(ahead) - absf(wrapf(trial - rotation.y, -PI, PI)) * .05
+				if score > best_score:
+					best_score = score
+					best_side = side
+			_ap_tack = best_side
 		if _ap_tack > 0.0 and rel < -(close - .12):
 			_ap_tack = -1.0
 		elif _ap_tack < 0.0 and rel > close - .12:

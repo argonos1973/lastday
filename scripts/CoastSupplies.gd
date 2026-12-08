@@ -11,7 +11,7 @@ const PUMPS := {
 # A mainland pump beside the pier gives expeditions a practical place to fill
 # bottles before boarding; the island pumps remain the return-side supplies.
 const MAINLAND_PUMPS := {"pier": Vector2(498.8,684.5)}
-const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(700, -263.5)}
+const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(697.2, -259.5)}
 const SEA_Y := .265
 # Floating marker buoys off each island's west shore (seabed sampled ~1-3 m).
 const BUOYS := [
@@ -32,15 +32,15 @@ static func on_island(xz: Vector2) -> Vector3:
 
 static func inside_house(pos: Vector3) -> bool:
 	var local := Vector2(pos.x,pos.z)-HOUSE
-	if local.x <= -2.9 or local.x >= 2.8 or absf(local.y) >= 2.9:
+	if local.x <= -3.63 or local.x >= 3.5 or absf(local.y) >= 3.63:
 		return false
 	var height := pos.y-on_island(HOUSE).y+.06
-	return height > .2 and height < 3.35
+	return height > .2 and height < 4.2
 
 static var _clearances: Array[Rect2] = []
 static func clearances() -> Array[Rect2]:
 	if _clearances.is_empty():
-		_clearances.append(Rect2(HOUSE - Vector2(4.6,4.9), Vector2(9.2,11.6)))
+		_clearances.append(Rect2(HOUSE - Vector2(5.7,7.4), Vector2(11.4,15.9)))
 		for p: Vector2 in PUMPS.values():
 			_clearances.append(Rect2(p - Vector2.ONE * 1.1, Vector2.ONE * 2.2))
 	return _clearances
@@ -58,7 +58,7 @@ static func create(world, server: bool) -> void:
 		if shape.shape is ConcavePolygonShape3D:
 			# The authored wall sheets also stop movement from inside the room.
 			shape.shape.backface_collision = true
-	world._register_wildlife_blocker(p, 4.5)
+	world._register_wildlife_blocker(p, 6.0)
 	if not server:
 		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)
 	for key: String in PUMPS:

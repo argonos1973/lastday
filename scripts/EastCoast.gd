@@ -14,7 +14,7 @@ const CAY := Vector3(800,0,690)
 const SALT_ISLAND := Vector3(940,0,529)
 const NORTH_ISLAND := Vector3(760,0,-301)
 const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND]
-const MOORING := Vector3(516,.065,693.0)
+const MOORING := Vector3(514.5,.065,698.0)
 # Floating rowboats moored just past the waterline, at profile u≈505
 # (pos.x = 505 + shore_shift(z)) so the bow stays wet and the stern shoreward.
 const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0}
@@ -32,6 +32,13 @@ const SHELL_TYPE := "ammo_shell"
 
 # The shoreline is no longer a straight line at x≈501: a sum of sines shifts
 # the whole profile east/west with z (single source: CoastLandscape).
+
+# Approximate waterline footprint of the stilted pier hut. Boats are moved
+# kinematically, so their hull probes need this authored obstruction even
+# though the walking collision itself is a normal physics GLB.
+static func pier_hull_blocked(point: Vector3) -> bool:
+	return point.x >= 499.0 and point.x <= 516.2 and point.z >= 682.4 and point.z <= 696.9
+
 static func shore_shift(z: float) -> float:
 	return Landscape.shore_shift(z)
 
@@ -52,12 +59,13 @@ static func station_shelters(pos: Vector3) -> bool:
 	return station_contains(pos,-.2) and p.y>=-.2 and (p.y<STATION_ROOF-.15 \
 		or (p.x< -3.9 and p.z<3.3 and p.y<10.2))
 
-static func install_part(world, name_: String, origin: Vector3, server: bool, distance: float) -> void:
+static func install_part(world, name_: String, origin: Vector3, server: bool, distance: float, yaw := 0.0) -> void:
 	for suffix in ["_physics",""]:
 		if server and suffix.is_empty():
 			continue
 		var part: Node3D = load(DIR + name_ + suffix + ".glb").instantiate()
 		part.position = origin
+		part.rotation.y = yaw
 		world.add_child(part)
 		if suffix == "_physics" and name_ != "station":
 			for body in part.find_children("*","StaticBody3D",true,false):
@@ -102,7 +110,7 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
-	install_part(world,"pier",PIER-Vector3(28,.15,13),server,160)
+	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
 	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)
