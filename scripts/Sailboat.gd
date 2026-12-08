@@ -560,7 +560,36 @@ func _exit_tree() -> void:
 #endregion
 
 #region Hull geometry
-func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+func hull_contact_half_length() -> float:
+	return 3.50
+
+func hull_contact_radius() -> float:
+	return 1.05
+
+func hull_mass() -> float:
+	return MASS
+
+func collision_velocity() -> Vector3:
+	var result := velocity
+	result.y = 0.0
+	return result
+
+func add_collision_velocity(delta_v: Vector3) -> void:
+	if not delta_v.is_finite():
+		return
+	velocity += delta_v
+	velocity.y = 0.0
+	if velocity.length() > TOP_SPEED:
+		velocity = velocity.normalized() * TOP_SPEED
+
+func add_collision_yaw_rate(delta_w: float) -> void:
+	if is_finite(delta_w):
+		yaw_rate = clampf(yaw_rate + delta_w, -1.25, 1.25)
+
+func _register_hull_impact(_strength: float) -> void:
+	bumps += 1
+
+func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> bool:
 	if not _inside_boating_bounds(pos):
 		return false
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
@@ -577,6 +606,8 @@ func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 			return false
 		if _hull_depth(point) < float(sample[2]):
 			return false
+	if not ignore_contacts and not _contacts_clear(pos, yaw, .045):
+		return false
 	return true
 
 func settle_mooring() -> void:
@@ -672,11 +703,14 @@ static func trimmed_sheet(free_angle: float) -> float:
 
 func simulate(delta: float) -> void:
 	_input_age += delta
+	_hull_impact_cooldown = maxf(0.0, _hull_impact_cooldown - delta)
+	_apply_external_push(delta)
 	if (_input_age > .5 and not _bot_skipper()) or occupant == 0:
 		_axis = Vector2.ZERO
 	var helm := occupant != 0
 	var bot := _bot_skipper()
-	var anchored := not (helm or _crew_count() > 0) or (bot and _ap_stop)
+	var externally_pushed := not _external_push.is_zero_approx()
+	var anchored := (not (helm or _crew_count() > 0) or (bot and _ap_stop)) and not externally_pushed
 	var desired_hoist := (.25 if bot and _ap_coast else 1.0) if helm and not anchored else 0.0
 	hoist = move_toward(hoist, desired_hoist, delta * (.5 if desired_hoist > hoist else .8))
 	rudder = move_toward(rudder, -_axis.x * MAX_RUDDER if helm else 0.0, delta * RUDDER_RATE)
@@ -751,7 +785,7 @@ func simulate(delta: float) -> void:
 	yaw_rate = lerpf(yaw_rate, steer, 1.0 - exp(-delta * 2.2))
 	if absf(yaw_rate) > 1e-5:
 		var yaw := rotation.y + yaw_rate * delta
-		if contains_hull_at(global_position, yaw):
+		if contains_hull_at(global_position, yaw, true):
 			rotation.y = yaw
 		else:
 			yaw_rate = 0.0
@@ -760,7 +794,7 @@ func simulate(delta: float) -> void:
 		motion += world.get_river_current_at(global_position)
 	var proposed := global_position + motion * delta
 	if motion.length_squared() > 1e-8:
-		if contains_hull_at(proposed, rotation.y):
+		if contains_hull_at(proposed, rotation.y, true):
 			global_position = _float_at(proposed)
 			_pinned_time = 0.0
 		else:
@@ -771,8 +805,8 @@ func simulate(delta: float) -> void:
 			# wind presses it inland before the keel can build steerage.
 			var x_step := global_position + Vector3(motion.x * delta, 0, 0)
 			var z_step := global_position + Vector3(0, 0, motion.z * delta)
-			var slide_x := absf(motion.x) > .001 and contains_hull_at(x_step, rotation.y)
-			var slide_z := absf(motion.z) > .001 and contains_hull_at(z_step, rotation.y)
+			var slide_x := absf(motion.x) > .001 and contains_hull_at(x_step, rotation.y, true)
+			var slide_z := absf(motion.z) > .001 and contains_hull_at(z_step, rotation.y, true)
 			if slide_x and (not slide_z or absf(motion.x) > absf(motion.z)):
 				global_position = _float_at(x_step)
 				velocity.z = 0.0
@@ -805,8 +839,9 @@ func simulate(delta: float) -> void:
 			if gradient.length_squared() > 1e-6:
 				var push := Vector3(gradient.x, 0.0, gradient.y).normalized()
 				var push_step := global_position + push * delta * .42
-				if contains_hull_at(push_step, rotation.y):
+				if contains_hull_at(push_step, rotation.y, true):
 					global_position = _float_at(push_step)
+	_resolve_hull_contacts(delta)
 	speed = velocity.dot(fwd)
 	rowing = false
 #endregion

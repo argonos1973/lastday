@@ -4,6 +4,8 @@ extends SceneTree
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const C = preload("res://scripts/EastCoast.gd")
 const Wind = preload("res://scripts/SeaWind.gd")
+const HullContact = preload("res://scripts/BoatCollision.gd")
+const Supplies = preload("res://scripts/CoastSupplies.gd")
 const DT := 1.0 / 60.0
 const OPEN_WATER := Vector3(700, .065, 300)
 
@@ -229,6 +231,104 @@ func run() -> void:
 	check(world.get_sea_depth_at(boat.global_position) >= boat.MIN_DEPTH, "Se detiene antes de varar: profundidad %.2f m" % world.get_sea_depth_at(boat.global_position))
 	check(boat.bumps >= 1, "El roce con el fondo se registra para sonido y efectos")
 	check(boat.board < .5, "La orza se recoge en aguas someras (%.2f)" % boat.board)
+	# --- Hull contacts ------------------------------------------------------------
+	wind(0.0, 270.0)
+	var row_a = world.east_boats["east2"]
+	var row_b = world.east_boats["east3"]
+	for vessel in [row_a, row_b]:
+		vessel.set_physics_process(false)
+		vessel.set_process(false)
+	var row_a_home: Vector3 = row_a.global_position
+	var row_a_yaw: float = row_a.rotation.y
+	var row_b_home: Vector3 = row_b.global_position
+	var row_b_yaw: float = row_b.rotation.y
+	# A moving sloop gives way to the lighter rowboat instead of passing through it.
+	reset(boat, Vector3(700, .065, 300), PI / 2)
+	boat.occupant = 1
+	boat.hoist = 0.0
+	boat.velocity = Vector3(2.5, 0, 0)
+	row_a.global_position = Vector3(707, .065, 300)
+	row_a.rotation.y = PI / 2
+	row_a.occupant = 0
+	row_a.speed = 0.0
+	row_a.drift_velocity = Vector3.ZERO
+	for i in int(5.0 / DT):
+		boat.simulate(DT)
+		row_a.simulate(DT)
+	var after_contact := HullContact.capsule_contact(boat.global_position, boat.rotation.y,
+		boat.hull_contact_half_length(), boat.hull_contact_radius(), row_a.global_position,
+		row_a.rotation.y, row_a.hull_contact_half_length(), row_a.hull_contact_radius())
+	check(row_a.global_position.x > 707.4, "El choque velero-bote empuja la barca ligera: %s" % str(row_a.global_position))
+	check(boat.velocity.length() < 2.1, "El velero pierde energía en el choque: %.2f m/s" % boat.velocity.length())
+	check(boat.bumps >= 1, "El choque contra otro casco se registra para el crujido")
+	check(after_contact.is_empty() or float(after_contact.get("penetration", 0.0)) < .025,
+		"La separación resuelve la penetración entre cascos")
+	# Rowboats exchange momentum with each other too, including unmanned hulls.
+	row_a.global_position = Vector3(700, .065, 340)
+	row_a.rotation.y = PI / 2
+	row_a.speed = 0.0
+	row_a.drift_velocity = Vector3(2.0, 0, 0)
+	row_b.global_position = Vector3(704.5, .065, 340)
+	row_b.rotation.y = PI / 2
+	row_b.speed = 0.0
+	row_b.drift_velocity = Vector3.ZERO
+	for i in int(4.0 / DT):
+		row_a.simulate(DT)
+		row_b.simulate(DT)
+	check(row_b.global_position.x > 704.8, "El choque entre botes transfiere movimiento al segundo casco: %s" % str(row_b.global_position))
+	# The middle Cay buoy is a fixed mooring in navigable water. The sloop can
+	# touch it and glance off, but its hull never occupies the buoy.
+	reset(boat, Vector3(682, .065, 700), PI / 2)
+	boat.occupant = 1
+	boat.hoist = 0.0
+	boat.velocity = Vector3(2.2, 0, 0)
+	boat.bumps = 0
+	var buoy: Vector2 = Supplies.BUOYS[1]
+	for i in int(10.0 / DT):
+		boat.simulate(DT)
+	var buoy_contact := HullContact.capsule_circle_contact(boat.global_position, boat.rotation.y,
+		boat.hull_contact_half_length(), boat.hull_contact_radius(), buoy, .58)
+	check(boat.bumps >= 1, "El velero registra el choque con la boya")
+	check(boat.global_position.x < 695.6, "La boya detiene el casco antes de atravesarla: %s" % str(boat.global_position))
+	check(buoy_contact.is_empty() or float(buoy_contact.get("penetration", 0.0)) < .025,
+		"El contacto con la boya queda resuelto fuera del obstáculo")
+	# A person astern can walk the empty sloop into deeper water; the force is
+	# weak, but sustained pressure must overcome the mooring idealization.
+	reset(boat, Vector3(700, .065, 300), PI / 2)
+	boat.occupant = 0
+	boat.hoist = 0.0
+	boat.velocity = Vector3.ZERO
+	var pusher := Vector3(695.8, 1.0, 300)
+	check(boat.accept_external_push(1, Vector3.RIGHT, 1.0, pusher), "La posición de popa acepta un empuje humano")
+	for i in int(4.0 / DT):
+		if i % 6 == 0:
+			pusher.x = boat.global_position.x - 4.2
+			boat.accept_external_push(1, Vector3.RIGHT, 1.0, pusher)
+		boat.simulate(DT)
+	check(boat.global_position.x > 700.15 and boat.velocity.x > .08,
+		"El empuje sostenido mueve el velero amarrado: pos=%s v=%.2f" % [str(boat.global_position), boat.velocity.x])
+	# The donated Mixamo pushing take is available as a shared in-place motion.
+	var motions: Dictionary = actor._motion_animations
+	if motions.is_empty():
+		motions = preload("res://scripts/CharacterMotionLibrary.gd").install(actor)
+		actor._motion_animations = motions
+	check(str(motions.get("push", "")) == "motion/push", "La animación Pushing.fbx queda registrada como motion/push")
+	actor._pushing_boat = boat
+	actor._pushing_boat_timer = 1.0
+	actor._update_third_person_animation(true, DT)
+	check(actor.third_person_animation_player.current_animation == "motion/push", "Empujar el velero usa la animación de empuje")
+	actor._clear_boat_push()
+	# Restore the beach boats for the independent mooring and bot tests.
+	row_a.global_position = row_a_home
+	row_a.rotation.y = row_a_yaw
+	row_a.speed = 0.0
+	row_a.drift_velocity = Vector3.ZERO
+	row_a.drift_yaw_rate = 0.0
+	row_b.global_position = row_b_home
+	row_b.rotation.y = row_b_yaw
+	row_b.speed = 0.0
+	row_b.drift_velocity = Vector3.ZERO
+	row_b.drift_yaw_rate = 0.0
 	# --- Pinned in the estuary --------------------------------------------------
 	# Production hull pose: the straightest part of the outlet, one side barely
 	# afloat. The current is exactly axis-aligned there and used to be cancelled

@@ -15,7 +15,7 @@ const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "
 const SEA_Y := .265
 # Floating marker buoys off each island's west shore (seabed sampled ~1-3 m).
 const BUOYS := [
-	Vector2(687,648.6), Vector2(696,690), Vector2(696,731.4),
+	Vector2(687,648.6), Vector2(688,700), Vector2(696,731.4),
 	Vector2(872,510), Vector2(884,545), Vector2(893,565),
 	Vector2(659,-338.8), Vector2(667,-301), Vector2(671,-263.2),
 ]

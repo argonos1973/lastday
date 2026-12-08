@@ -84,9 +84,14 @@ func bow_foam_offset(side: float, travel: float) -> Vector3:
 		return super(side,travel)
 	return Vector3(side*(.18 if travel>0 else .70),WATER_Y,2.12 if travel>0 else -2.07)
 
-func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+func hull_mass() -> float:
+	# The authored pier launch is a heavier double-ended workboat; the beach
+	# rowboats keep the light skiff response.
+	return 280.0 if rowboat_visual else 430.0
+
+func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> bool:
 	settle_mooring()
-	return super(pos, yaw)
+	return super(pos, yaw, ignore_contacts)
 
 func clamp_to_lake(pos: Vector3) -> Vector3:
 	return _float_at(pos) if contains_hull(pos) else mooring

@@ -1,0 +1,15 @@
+{
+  "source": "https://www.mixamo.com/",
+  "name": "Pushing",
+  "source_file": "assets_src/Pushing.fbx",
+  "source_sha256": "8474879d8a38c1d468d58cf442d7247a56ede36cce0d2090cd3101f63fb0034b",
+  "source_frames": [
+    1.0,
+    81.0
+  ],
+  "fps": 30,
+  "bones": 67,
+  "meshes": 0,
+  "adaptation": "Mesh/textures removed; rotation-only rebake keeps the push in place.",
+  "regenerate": "tools/blender/import_pushing.py"
+}

@@ -2,6 +2,8 @@ extends StaticBody3D
 
 const MODEL := preload("res://assets/models/props/rowboat_animated.glb")
 const Coast = preload("res://scripts/EastCoast.gd")
+const Supplies = preload("res://scripts/CoastSupplies.gd")
+const HullContact = preload("res://scripts/BoatCollision.gd")
 const FLOAT_OFFSET := .2
 const Swell := preload("res://scripts/SeaSwell.gd")
 const CYCLE := 2.0
@@ -28,6 +30,8 @@ var occupant_standing := false
 var rowing_time := 0.0
 var rowing := false
 var speed := 0.0
+var drift_velocity := Vector3.ZERO
+var drift_yaw_rate := 0.0
 var exit_position := Vector3.ZERO
 var return_position := Vector3.ZERO
 var world: Node
@@ -61,6 +65,9 @@ var _wake_audio: AudioStreamPlayer3D
 var _fx_prev_pos := Vector3.ZERO
 var _fx_speed := 0.0
 var _fx_velocity := Vector3.ZERO
+var _external_push := Vector3.ZERO
+var _external_push_age := 999.0
+var _hull_impact_cooldown := 0.0
 var _bow_foam: Array[GPUParticles3D] = []
 var _bow_spray: Array[GPUParticles3D] = []
 var _oar_foam: Array[GPUParticles3D] = []
@@ -172,6 +179,189 @@ func boarding_distance(pos: Vector3) -> float:
 # Hull footprint (boat-local) where a drop lands on the deck, not in the water.
 func deck_contains(local: Vector3) -> bool:
 	return absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3
+
+# Contact model used by the kinematic fleet. The rowboat family is not a
+# rigid body: rowing, sailing, swelling, boarding and network interpolation
+# remain authoritative. These hooks only add momentum exchange when two
+# waterline hull capsules (or a moored buoy) actually meet.
+func hull_contact_half_length() -> float:
+	return 2.65
+
+func hull_contact_radius() -> float:
+	return .92
+
+func hull_mass() -> float:
+	return 280.0
+
+func collision_velocity() -> Vector3:
+	var result := global_basis.z * speed + drift_velocity
+	if occupant != 0 and world != null:
+		result += world.get_river_current_at(global_position)
+	result.y = 0.0
+	return result
+
+func add_collision_velocity(delta_v: Vector3) -> void:
+	if not delta_v.is_finite():
+		return
+	drift_velocity += delta_v
+	drift_velocity.y = 0.0
+	if drift_velocity.length() > 2.8:
+		drift_velocity = drift_velocity.normalized() * 2.8
+
+func add_collision_yaw_rate(delta_w: float) -> void:
+	if is_finite(delta_w):
+		drift_yaw_rate = clampf(drift_yaw_rate + delta_w, -1.1, 1.1)
+
+func _fleet_boats() -> Array:
+	var result: Array = []
+	if world == null:
+		return result
+	var seen := {}
+	var lake = world.get("lake_rowboat")
+	if is_instance_valid(lake):
+		result.append(lake)
+		seen[lake.get_instance_id()] = true
+	var fleet = world.get("east_boats")
+	if fleet is Dictionary:
+		for vessel in fleet.values():
+			if is_instance_valid(vessel) and not seen.has(vessel.get_instance_id()):
+				result.append(vessel)
+				seen[vessel.get_instance_id()] = true
+	elif is_instance_valid(world.get("east_rowboat")) and not seen.has(world.east_rowboat.get_instance_id()):
+		result.append(world.east_rowboat)
+	return result
+
+func _hull_contacts_at(pos: Vector3, yaw: float, padding := 0.0) -> Array:
+	var contacts: Array = []
+	if not pos.is_finite() or not is_finite(yaw):
+		return contacts
+	var half_length := hull_contact_half_length()
+	var radius := hull_contact_radius() + padding * .5
+	for vessel in _fleet_boats():
+		if vessel == self or not is_instance_valid(vessel) or not vessel.has_method("hull_contact_half_length"):
+			continue
+		var contact := HullContact.capsule_contact(pos, yaw, half_length, radius,
+			vessel.global_position, vessel.rotation.y, vessel.hull_contact_half_length(),
+			vessel.hull_contact_radius() + padding * .5)
+		if not contact.is_empty():
+			contact["other"] = vessel
+			contacts.append(contact)
+	# Marker buoys are client visuals, but their moorings are fixed world
+	# obstacles. The constants are the authoritative positions on dedicated
+	# servers too, where no CoastBuoy node exists.
+	for xz: Vector2 in Supplies.BUOYS:
+		var contact := HullContact.capsule_circle_contact(pos, yaw, half_length, radius,
+			xz, .58 + padding * .5)
+		if not contact.is_empty():
+			contact["buoy"] = xz
+			contacts.append(contact)
+	return contacts
+
+func _contacts_clear(pos: Vector3, yaw: float, padding := 0.0) -> bool:
+	return _hull_contacts_at(pos, yaw, padding).is_empty()
+
+func _move_collision_correction(offset: Vector3) -> bool:
+	if not offset.is_finite() or offset.length_squared() < .00000001:
+		return true
+	var candidate := global_position + offset
+	if not contains_hull_at(candidate, rotation.y, true):
+		return false
+	global_position = _float_at(candidate)
+	return true
+
+func _register_hull_impact(_strength: float) -> void:
+	pass
+
+func _hull_inertia() -> float:
+	var length := hull_contact_half_length() * 2.0
+	var beam := hull_contact_radius() * 2.0
+	return hull_mass() * (length * length + beam * beam) / 12.0
+
+func _apply_collision_torque(contact_pos: Vector3, impulse: Vector3) -> void:
+	var r := contact_pos - global_position
+	var torque := r.z * impulse.x - r.x * impulse.z
+	add_collision_yaw_rate(torque / maxf(_hull_inertia(), 1.0) * .35)
+
+func _resolve_hull_contacts(_delta: float) -> void:
+	if not _authority() or world == null or not is_inside_tree():
+		return
+	for contact in _hull_contacts_at(global_position, rotation.y):
+		var penetration := float(contact.get("penetration", 0.0))
+		if penetration < .008:
+			continue
+		var normal: Vector3 = contact.get("normal", Vector3.ZERO)
+		normal.y = 0.0
+		if normal.length_squared() < .000001:
+			continue
+		normal = normal.normalized()
+		var other = contact.get("other")
+		var inv_self := 1.0 / maxf(hull_mass(), 1.0)
+		var inv_other := 0.0 if other == null else 1.0 / maxf(other.hull_mass(), 1.0)
+		var inv_total := inv_self + inv_other
+		if inv_total <= 0.0:
+			continue
+		# Positional correction is mass-weighted and never drives either hull
+		# into shallow water or the pier. If one side cannot move, the other
+		# tries to absorb the remaining separation.
+		var correction := minf(penetration + .012, .48)
+		var self_share := correction * inv_self / inv_total
+		var other_share := correction * inv_other / inv_total
+		var self_moved := _move_collision_correction(normal * self_share)
+		var other_moved := true
+		if other != null and other_share > 0.0:
+			other_moved = other._move_collision_correction(-normal * other_share)
+		if not self_moved and other != null and other_share > 0.0:
+			other._move_collision_correction(-normal * self_share)
+		elif not other_moved:
+			_move_collision_correction(normal * other_share)
+		var va := collision_velocity()
+		var vb: Vector3 = Vector3.ZERO if other == null else other.collision_velocity()
+		var closing: float = (va - vb).dot(normal)
+		if closing >= -.025:
+			continue
+		var restitution := .08 if other == null else .16
+		var impulse_size: float = -(1.0 + restitution) * closing / inv_total
+		var impulse: Vector3 = normal * impulse_size
+		add_collision_velocity(impulse * inv_self)
+		_apply_collision_torque(contact.get("contact", global_position), impulse)
+		if other != null:
+			other.add_collision_velocity(-impulse * inv_other)
+			other._apply_collision_torque(contact.get("contact", other.global_position), -impulse)
+		var impact := absf(closing) + penetration * 2.0
+		if impact > .45 and _hull_impact_cooldown <= 0.0:
+			_hull_impact_cooldown = .45
+			_register_hull_impact(impact)
+
+func accept_external_push(sender: int, direction: Vector3, intensity: float, actor_pos: Vector3) -> bool:
+	if not _authority() or not direction.is_finite() or not actor_pos.is_finite() or not is_finite(intensity):
+		return false
+	if sender == 0 or not _peer_alive(sender) or (has_method("carries") and bool(call("carries", sender))):
+		return false
+	direction.y = 0.0
+	if direction.length_squared() < .04:
+		return false
+	if HullContact.capsule_surface_distance(global_position, rotation.y,
+			hull_contact_half_length(), hull_contact_radius(), actor_pos) > .88:
+		return false
+	var depth := _hull_depth(actor_pos)
+	var surface: float = world.get_river_surface_y_at(actor_pos)
+	var supported: bool = actor_pos.y > surface + .25
+	if not supported and depth > 1.18:
+		return false
+	var leverage := 1.0 if supported else (.68 if depth > .62 else 1.0)
+	_external_push = direction.normalized() * clampf(intensity, 0.0, 1.0) * leverage
+	_external_push_age = 0.0
+	return true
+
+func _apply_external_push(delta: float) -> void:
+	_external_push_age += delta
+	if _external_push_age > .34:
+		_external_push = Vector3.ZERO
+	if _external_push.is_zero_approx():
+		return
+	# 125 N-ish normalized impulse: light rowboats answer clearly, while the
+	# 950 kg sloop only gathers steerage after a sustained push.
+	add_collision_velocity(_external_push * (125.0 / maxf(hull_mass(), 1.0)) * delta)
 
 func companion_seat() -> Vector3:
 	return COMPANION_SEAT
@@ -333,7 +523,7 @@ func _float_at(pos: Vector3) -> Vector3:
 	pos.y = world.get_river_surface_y_at(pos) - FLOAT_OFFSET
 	return pos
 
-func contains_hull_at(pos: Vector3, yaw: float) -> bool:
+func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> bool:
 	if not pos.is_finite() or world == null or not _inside_boating_bounds(pos):
 		return false
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
@@ -348,6 +538,8 @@ func contains_hull_at(pos: Vector3, yaw: float) -> bool:
 		var draft := .27 if offshore or offset == Vector3.ZERO else .15
 		if _hull_depth(point) < draft:
 			return false
+	if not ignore_contacts and not _contacts_clear(pos, yaw, .045):
+		return false
 	return true
 
 func clamp_to_lake(pos: Vector3) -> Vector3:
@@ -366,6 +558,12 @@ func clamp_to_lake(pos: Vector3) -> Vector3:
 
 func simulate(delta: float) -> void:
 	_input_age += delta
+	_hull_impact_cooldown = maxf(0.0, _hull_impact_cooldown - delta)
+	_apply_external_push(delta)
+	drift_velocity *= exp(-delta * 1.15)
+	if drift_velocity.length_squared() < .0001:
+		drift_velocity = Vector3.ZERO
+	drift_yaw_rate *= exp(-delta * 1.8)
 	if _input_age > 0.5 or occupant == 0:
 		_axis = Vector2.ZERO
 	if occupant != 0 and occupant_standing and _offset_overboard(_stand_offset):
@@ -382,17 +580,25 @@ func simulate(delta: float) -> void:
 	if steer.x != 0.0:
 		var old_yaw := rotation.y
 		rotation.y -= steer.x * delta * 0.7
-		if not contains_hull(global_position):
+		if not contains_hull_at(global_position, rotation.y, true):
 			rotation.y = old_yaw
-	var motion := global_basis.z * speed
+	if absf(drift_yaw_rate) > .0001:
+		var drift_yaw := rotation.y + drift_yaw_rate * delta
+		if contains_hull_at(global_position, drift_yaw, true):
+			rotation.y = drift_yaw
+		else:
+			drift_yaw_rate = 0.0
+	var motion := global_basis.z * speed + drift_velocity
 	if occupant != 0:
 		motion += world.get_river_current_at(global_position)
 	if not motion.is_zero_approx():
 		var proposed := global_position + motion * delta
-		if contains_hull(proposed):
+		if contains_hull_at(proposed, rotation.y, true):
 			global_position = _float_at(proposed)
 		else:
 			speed = 0.0
+			drift_velocity = Vector3.ZERO
+	_resolve_hull_contacts(delta)
 	if rowing:
 		rowing_time = fposmod(rowing_time + delta, CYCLE)
 	else:

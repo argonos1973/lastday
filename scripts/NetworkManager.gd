@@ -1759,6 +1759,30 @@ func rowboat_input(axis: Vector2) -> void:
 		if boat != null:
 			boat.accept_input(sender, axis)
 
+@rpc("any_peer", "unreliable_ordered")
+func rowboat_push(boat_id: String, direction: Vector3, intensity: float) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not _accepts_client_request(sender) or not direction.is_finite() or not is_finite(intensity):
+		return
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var vessel = null
+	if boat_id == "lake":
+		vessel = scene.get("lake_rowboat")
+	elif boat_id.begins_with("east"):
+		var fleet: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
+		vessel = fleet.get(boat_id, scene.get("east_rowboat") if boat_id == "east" else null)
+	if not is_instance_valid(vessel) or not vessel.has_method("accept_external_push"):
+		return
+	var data: Dictionary = players.get(sender, {})
+	var pos: Vector3 = data.get("pos", Vector3.INF)
+	var proxy = scene.get("server_proxies").get(sender) if scene.get("server_proxies") != null else null
+	if proxy != null:
+		pos = proxy.global_position
+	if pos.is_finite():
+		vessel.accept_external_push(sender, direction, intensity, pos)
+
 @rpc("authority", "reliable")
 func sync_rowboat(state: Dictionary) -> void:
 	if is_host:

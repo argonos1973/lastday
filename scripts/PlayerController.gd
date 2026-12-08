@@ -1146,6 +1146,10 @@ var _water_sink := 0.0
 var _water_notice_cooldown := 0.0
 var _water_query_timer := 0.0
 var _is_swimming := false
+var _pushing_boat: Node3D = null
+var _pushing_boat_timer := 0.0
+var _pushing_send_timer := 0.0
+var _pushing_direction := Vector3.ZERO
 var _aim_screen_offset := Vector2.ZERO
 var is_puppet := false
 var _client_frame_profiler: Node = null
@@ -4648,6 +4652,7 @@ func _physics_process_impl(delta: float) -> void:
 		move_and_slide()
 		velocity.y = 0.0
 
+	_update_boat_push(input_dir, direction, delta)
 	_update_barefoot(delta)
 	traversal_started = Time.get_ticks_usec() if CombatProf.enabled else 0
 	_update_walk_motion(delta, input_dir.length())
@@ -12638,6 +12643,13 @@ func _update_third_person_animation(moving: bool, delta: float) -> void:
 			third_person_action_animation = ""
 			third_person_action_start_offset = 0.0
 			_is_firing = false
+		if _boat_push_active():
+			var push_clip := _motion("push")
+			if not push_clip.is_empty():
+				if third_person_animation_player.current_animation != push_clip or not third_person_animation_player.is_playing():
+					third_person_animation_player.play(push_clip, 0.12)
+				third_person_animation_player.speed_scale = 1.0
+				return
 		if _is_swimming:
 			var swim_clip := _motion("swim")
 			if not swim_clip.is_empty():
@@ -13013,6 +13025,60 @@ func _loop_third_person_animation(animation_name: String) -> void:
 	var length := animation.length
 	if length > 0.0 and third_person_animation_player.current_animation_position >= length - 0.05:
 		third_person_animation_player.play(animation_name, 0.25)
+
+func _boat_push_active() -> bool:
+	return is_instance_valid(_pushing_boat) and _pushing_boat_timer > 0.0
+
+func _clear_boat_push() -> void:
+	_pushing_boat = null
+	_pushing_boat_timer = 0.0
+	_pushing_send_timer = 0.0
+	_pushing_direction = Vector3.ZERO
+
+func _update_boat_push(input_dir: Vector2, direction: Vector3, delta: float) -> void:
+	_pushing_boat_timer = maxf(0.0, _pushing_boat_timer - delta)
+	_pushing_send_timer = maxf(0.0, _pushing_send_timer - delta)
+	if is_puppet or is_dead or is_sleeping or is_sitting or is_prone or _is_swimming \
+			or input_dir.length_squared() < .04 or direction.length_squared() < .04 or get_held_item() != null:
+		if _pushing_boat_timer <= 0.0:
+			_clear_boat_push()
+		return
+	var move_dir := direction.normalized()
+	var best_boat: Node3D = null
+	var best_normal := Vector3.ZERO
+	var best_alignment := 0.0
+	for index in get_slide_collision_count():
+		var hit := get_slide_collision(index)
+		if hit == null:
+			continue
+		var body = hit.get_collider()
+		if body == null or not body.has_method("accept_external_push"):
+			continue
+		var normal := hit.get_normal()
+		normal.y = 0.0
+		if normal.length_squared() < .0001:
+			continue
+		normal = normal.normalized()
+		var alignment := move_dir.dot(-normal)
+		if alignment > best_alignment:
+			best_alignment = alignment
+			best_boat = body
+			best_normal = normal
+	if best_boat == null or best_alignment < .34:
+		if _pushing_boat_timer <= 0.0:
+			_clear_boat_push()
+		return
+	_pushing_boat = best_boat
+	_pushing_boat_timer = .18
+	_pushing_direction = -best_normal
+	var intensity := clampf(input_dir.length(), 0.0, 1.0) * clampf(best_alignment, 0.0, 1.0)
+	if bool(best_boat.call("_authority")):
+		best_boat.accept_external_push(int(best_boat.call("local_peer")), _pushing_direction, intensity, global_position)
+	elif _pushing_send_timer <= 0.0:
+		_pushing_send_timer = .1
+		var main := get_tree().current_scene
+		if main != null and main.get("net") != null and main.net.has_method("rowboat_push"):
+			main.net.rowboat_push.rpc_id(1, str(best_boat.get("boat_id")), _pushing_direction, intensity)
 
 func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
@@ -13681,6 +13747,10 @@ func _open_pointed_container(target) -> void:
 
 #region INTERACCIÓN Y UI
 func _update_interaction_prompt() -> void:
+	if _boat_push_active():
+		var sailing := _pushing_boat.has_method("rider_pose")
+		prompt_changed.emit(GameLang.t("Empujando el velero", "Pushing the sailboat") if sailing else GameLang.t("Empujando el bote", "Pushing the boat"))
+		return
 	if is_instance_valid(rowing_boat):
 		# El aviso del bote se muestra unos segundos y luego se oculta solo;
 		# reaparece cuando cambia el estado (entrar, sentarse, poder salir...).

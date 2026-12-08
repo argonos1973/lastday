@@ -4,7 +4,7 @@ extends RefCounted
 
 const SOURCE := "res://assets/animations/mixamo/character_motions.glb"
 const SOURCES := [SOURCE, "res://assets/animations/eat_fruit.glb", "res://assets/animations/ground_pickup.glb",
-	"res://assets/animations/swimming.glb"]
+	"res://assets/animations/swimming.glb", "res://assets/animations/pushing.glb"]
 const PREFIX := "motion/"
 const DIRECTIONS := ["forward", "forward_right", "right", "backward_right",
 	"backward", "backward_left", "left", "forward_left"]
@@ -16,7 +16,7 @@ static func is_locomotion(role: String) -> bool:
 			"turn_left", "turn_right", "crouch_turn_left", "crouch_turn_right", "prone_turn_left", "prone_turn_right"]
 
 static func is_loop(role: String) -> bool:
-	return role.ends_with("_idle") or role in ["crouch_aim_idle", "jump_air", "injured_walk", "dig", "eat_fruit", "swim"] \
+	return role.ends_with("_idle") or role in ["crouch_aim_idle", "jump_air", "injured_walk", "dig", "eat_fruit", "swim", "push"] \
 		or role.begins_with("walk_") or role.begins_with("run_") or role.begins_with("crouch_walk_")
 
 static func direction(local_motion: Vector3) -> String:
