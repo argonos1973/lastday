@@ -84,12 +84,14 @@ personajes se guardan en la misma carpeta. Se puede cambiar la ubicación con
 `--preview-output=/ruta` en la galería. Las previews necesitan renderizador
 gráfico y los GLB del proyecto descargados correctamente (Git LFS).
 
-**Regeneración del GLB de cabina:** el código de movimiento ya tiene el paso
-de compañía y los pasillos revisados. La geometría original de
-`sloop_deckhouse.glb` contiene un coaming delantero de una pieza que cubre
-visualmente parte de ese paso. Se ha corregido **la fuente**
-`tools/blender/create_sloop_deckhouse.py` para dejar hueco en la
-compañía, pero **hay que exportar el GLB otra vez** para que se vea en juego:
+**Apertura visual del acceso al camarote:** el GLB original tenía el
+mamparo delantero de una sola pieza. En ejecución, el shader
+`shaders/cruiser_coaming_passage.gdshader` recorta el acceso sobre el material
+de esmalte claro para que el personaje no atraviese una pared visible.
+También se ha corregido la geometría fuente
+`tools/blender/create_sloop_deckhouse.py` para que una futura exportación
+lleve la apertura modelada. **La reexportación se recomienda**, pero ya no
+es requisito para probar el recorrido de esta rama. Para consolidarla:
 
 ```bash
 blender --background --factory-startup --python tools/blender/create_sloop_deckhouse.py
@@ -97,8 +99,9 @@ git add assets/models/props/sloop_deckhouse.glb
 ```
 
 El nuevo casco se genera directamente en Godot y no necesita exportación.
-La modificación de la fuente Blender sí requiere reexportar; no afirmar que
-el interior visual está terminado antes de esa operación y de las capturas.
+El recorte de la puerta se aplica al GLB actual con shader; aun así,
+validar visualmente el paso y las manos/los pies del personaje en el motor.
+Los esquemas fuera de Godot no sustituyen esas capturas.
 
 **No desplegar desde estas pruebas.** Revalidar en Godot con un cliente local
 y en servidor dedicado antes de publicar la rama.

@@ -326,6 +326,14 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 				continue
 			var finish := base.duplicate() as StandardMaterial3D
 			var material_name := base.resource_name.to_lower()
+			# Los GLB antiguos tenían un mamparo delantero ENTERO a z=-.85.
+			# El shader recorta el acceso de la compañía sin exigir que el
+			# jugador regenere el modelo binario antes de probar esta rama.
+			if material_name.find("ivory") >= 0:
+				var passage := ShaderMaterial.new()
+				passage.shader = preload("res://shaders/cruiser_coaming_passage.gdshader")
+				mesh_node.set_surface_override_material(surface, passage)
+				continue
 			if material_name.find("petrol") >= 0:
 				finish.albedo_color = Color(.90, .92, .93)
 				finish.roughness = .38
