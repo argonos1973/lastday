@@ -650,6 +650,7 @@ var is_sitting := false
 var rowing_boat: Node3D
 var _boat_local_offset := Vector2.ZERO
 var _boat_standing := false
+var _boat_forced_crouch := false
 var _rowing_model_transform := Transform3D.IDENTITY
 var _rowing_camera_transform := Transform3D.IDENTITY
 var _rowing_view_yaw := 0.0
@@ -4472,11 +4473,22 @@ func _physics_process_impl(delta: float) -> void:
 			return
 		if _boat_standing:
 			is_rowing = false
+			var low_headroom: bool = rowing_boat.has_method("boat_local_requires_crouch") and rowing_boat.boat_local_requires_crouch(_boat_local_offset)
+			if low_headroom:
+				_boat_forced_crouch = true
+				is_crouching = true
+			elif _boat_forced_crouch:
+				_boat_forced_crouch = false
+				is_crouching = false
+			elif Input.is_action_just_pressed("crouch"):
+				is_crouching = not is_crouching
+			_update_crouch_collision()
 			var boat_move := _boat_movement_input()
 			is_moving = boat_move.length_squared() > 0.001
+			var boat_speed := .85 if is_crouching else 1.6
 			var desired_offset := Vector2(
-				_boat_local_offset.x + boat_move.x * 1.6 * delta,
-				_boat_local_offset.y + boat_move.y * 1.6 * delta)
+				_boat_local_offset.x + boat_move.x * boat_speed * delta,
+				_boat_local_offset.y + boat_move.y * boat_speed * delta)
 			if rowing_boat.has_method("clamp_boat_local_move"):
 				_boat_local_offset = rowing_boat.clamp_boat_local_move(_boat_local_offset, desired_offset)
 			else:
@@ -13409,6 +13421,7 @@ func begin_rowing(boat: Node3D) -> void:
 	_rowing_view_height = 4.6 if sailing else 3.5
 	_rowing_view_dist = 11.0 if sailing else 7.0
 	_boat_standing = false
+	_boat_forced_crouch = false
 	_boat_local_offset = Vector2.ZERO
 	is_sleeping = false
 	is_sitting = false

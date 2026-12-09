@@ -28,17 +28,12 @@ extends "res://scripts/Sailboat.gd"
 ## habría que convertir esas const en vars en Sailboat.gd (ver
 ## INTEGRACION.md, punto 4). El barco es navegable y coherente sin eso.
 ##
-## TODO (sistemas que NO existen verificados en el repo — no inventados):
-##   TODO COOKING-API: no se encontró un sistema de cocina / fogón en el
-##     repo. use_galley() marca la estación y cocina SOLO si el actor o
-##     el mundo exponen cook_item(); si no, devuelve false con aviso.
-##   TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo.
-##     is_sheltered() / shelter_factor() son la interfaz que el sistema
-##     de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
-##   Modelo visual: el usuario prefiere el aspecto SIN el .glb propio, así
-##     que se reutiliza el modelo del sloop escalado x1,9/1,45/2,1 (ver _ready()).
-##     El archivo large_sailboat.glb existe en el workspace pero NO se usa
-##     ni se sube al repo.
+## TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo;
+##   is_sheltered() / shelter_factor() son la interfaz que el sistema
+##   de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
+## Modelo visual: casco exterior, mástil, velas y partes animadas del sloop
+## escalados x1,9/1,70/2,1; cubierta, cockpit bajo, caseta integrada,
+## compañía con escaleras e interior propios en sloop_deckhouse.glb.
 
 const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
@@ -46,7 +41,7 @@ const EastCoastRef = preload("res://scripts/EastCoast.gd")
 # ------------------------------------------------------------------ casco
 const LARGE_BERTH := Vector3(524.2, .065, 694.8)
 const LEGACY_LARGE_BERTH := Vector3(523.0, .065, 694.8)
-const HULL_SCALE := Vector3(1.9, 1.45, 2.1)
+const HULL_SCALE := Vector3(1.9, 1.70, 2.1)
 const HOLD_ID := "eastlarge_hold"
 var action_id := HOLD_ID
 var action_type := "ship_hold"
@@ -77,17 +72,16 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
-const BUNK_POS := [Vector3(-.84, 1.48, 2.85), Vector3(.84, 1.48, 2.85)]
-const GALLEY_POS := Vector3(-.82, 1.42, 1.12)
+const BUNK_POS := [Vector3(-1.0, .94, 4.05), Vector3(1.0, .94, 4.05)]
+const GALLEY_POS := Vector3(-.68, 1.0, 1.48)
 const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
-const CABIN_BOUNDS := Rect2(-1.25, .95, 2.5, 3.45)  # x, z locales del camarote
-# Ojos de buey REALES: 3 por banda (y 2,02; z 1,4 / 2,65 / 3,9),
-# aberturas redondas en las paredes laterales del camarote, no pegatinas.
-# Puerta de popa desplazada a estribor: el mástil atraviesa el camarote
-# en z=2,62 y el paso central quedaría bloqueado si la puerta fuera centrada.
-const PORTLIGHT_POS := [Vector3(-1.31, 2.02, 1.40), Vector3(-1.31, 2.02, 2.65), Vector3(-1.31, 2.02, 3.90), Vector3(1.31, 2.02, 1.40), Vector3(1.31, 2.02, 2.65), Vector3(1.31, 2.02, 3.90)]
+const CABIN_BOUNDS := Rect2(-1.34, .82, 2.68, 4.08)  # x, z locales del camarote
+# Ventanales laterales bajos en la caseta integrada; sus posiciones sirven
+# para orientar la vista desde dentro. La compañía de popa va desplazada a
+# estribor porque el mástil atraviesa el camarote en z=2,62.
+const PORTLIGHT_POS := [Vector3(-1.43, 1.95, 1.65), Vector3(-1.43, 1.95, 3.68), Vector3(1.43, 1.95, 1.65), Vector3(1.43, 1.95, 3.68)]
 const PORTLIGHT_RADIUS := 0.265
-const CABIN_DOOR_POS := Vector3(.66, 1.6, .8)  # puerta, desplazada a estribor
+const CABIN_DOOR_POS := Vector3(.55, 1.0, .8)  # compañía baja, desplazada a estribor
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
 const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
@@ -142,6 +136,13 @@ func _create_visual() -> Node3D:
 	# The parent animates the outer transform with swell every frame.
 	var rig := super()
 	rig.scale = HULL_SCALE
+	# Del sloop solo se reutilizan casco exterior, mástil, velas y partes
+	# animadas. Su cubierta/bañera de 7 m tapaba la compañía del crucero;
+	# la cubierta visible de este barco la genera sloop_deckhouse.glb.
+	for part_name in ["DeckAndRails", "Cockpit", "Hardware"]:
+		var part := rig.find_child(part_name, true, false)
+		if part != null:
+			part.visible = false
 	# Con rueda de timón no hay caña que accionar: se retira la extensión
 	# telescópica del agarre (el brazo va integrado en la malla del timón).
 	if is_instance_valid(_extension_node):
@@ -158,9 +159,44 @@ func _create_visual() -> Node3D:
 	assembly.add_child(rig)
 	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
 	assembly.add_child(fittings)
+	_apply_cruiser_finish(fittings)
 	_wheel = fittings.find_child("Wheel", true, false)
 	_anchor = fittings.find_child("Anchor", true, false)
 	return assembly
+
+
+
+func _apply_cruiser_finish(fittings: Node3D) -> void:
+	# El GLB de cubierta/camarote es procedural y comparte la textura de teca
+	# del sloop; sin este pase la cubierta nueva se veía como resina plana.
+	var wood: Texture2D = load(WOOD_TEXTURE) if ResourceLoader.exists(WOOD_TEXTURE) else null
+	for mesh_node: MeshInstance3D in fittings.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh_node.mesh.get_surface_count():
+			var base := mesh_node.get_surface_override_material(surface) as StandardMaterial3D
+			if base == null:
+				base = mesh_node.mesh.surface_get_material(surface) as StandardMaterial3D
+			if base == null:
+				continue
+			var finish := base.duplicate() as StandardMaterial3D
+			var material_name := base.resource_name.to_lower()
+			if material_name.find("iroko") >= 0 and wood != null:
+				finish.albedo_texture = wood
+				finish.albedo_color = Color(1.0, .72, .48)
+				finish.uv1_scale = Vector3(.75, .75, .75)
+				finish.roughness = .52
+			elif material_name.find("smoked") >= 0:
+				finish.albedo_color = Color(.018, .055, .075, .72)
+				finish.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				finish.roughness = .12
+			mesh_node.set_surface_override_material(surface, finish)
+	var cabin_light := OmniLight3D.new()
+	cabin_light.name = "CabinLight"
+	cabin_light.position = Vector3(.15, 1.65, 2.65)
+	cabin_light.light_color = Color(1.0, .78, .55)
+	cabin_light.light_energy = .55
+	cabin_light.omni_range = 4.2
+	cabin_light.shadow_enabled = false
+	fittings.add_child(cabin_light)
 
 
 func water_mask_transform() -> Transform3D:
@@ -320,19 +356,32 @@ func is_at_helm(peer_id: int) -> bool:
 	return occupant != 0 and occupant == peer_id and not occupant_standing
 
 
+func _cabin_rect_blocked(local: Vector2, center: Vector2, half: Vector2, margin := .25) -> bool:
+	return absf(local.x - center.x) <= half.x + margin and absf(local.y - center.y) <= half.y + margin
+
+
 func _cabin_floor_walkable(local: Vector2) -> bool:
-	if local.y < .95 or local.y > 4.25:
+	# Los límites y muebles se evalúan sobre el centro del cuerpo, con un
+	# margen aproximado de medio cuerpo (.25 m). Así la colisión representa el
+	# hueco real, no solo un punto infinitamente fino.
+	if local.y < .95 or local.y > 4.65 or absf(local.x) > 1.08:
 		return false
-	# Pasillo central; los extremos permiten rodear las literas sin atravesarlas.
-	# El palo baja por el centro del camarote; hay que rodearlo por los lados.
-	if absf(local.x) <= .16 and absf(local.y - 2.62) <= .18:
-		return false
-	if absf(local.x) <= .45:
+	# Escalones de la compañía, en el lado de estribor.
+	if local.y < 1.48 and local.x >= -.02 and local.x <= 1.08:
 		return true
-	# El mueble de cocina ocupa babor-popa; no se puede atravesar al entrar.
-	if local.y < 1.55 and local.x < -.38:
+	# El mástil baja por el salón; se rodea por estribor.
+	if Vector2(local.x, local.y - MAST_POS.z).length() <= .42:
 		return false
-	return (local.y < 1.75 or local.y > 3.85) and absf(local.x) <= 1.0
+	# Cocina de babor-popa, sofá de babor y literas de proa.
+	if _cabin_rect_blocked(local, Vector2(-.94, 1.48), Vector2(.38, .36)):
+		return false
+	if _cabin_rect_blocked(local, Vector2(-1.00, 2.20), Vector2(.33, .525)):
+		return false
+	if _cabin_rect_blocked(local, Vector2(-1.00, 4.10), Vector2(.34, .85)):
+		return false
+	if _cabin_rect_blocked(local, Vector2(1.00, 4.10), Vector2(.34, .85)):
+		return false
+	return true
 
 
 func boat_local_walkable(local: Vector2) -> bool:
@@ -340,14 +389,14 @@ func boat_local_walkable(local: Vector2) -> bool:
 	# y cubierta de proa. Los huecos entre zonas son paredes, mamparos o borda.
 	if local.y >= -6.35 and local.y <= .82 and absf(local.x) <= 1.42:
 		return true
-	if local.y >= .68 and local.y <= 1.05 and local.x >= .28 and local.x <= 1.04:
+	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
 		return true
 	if _cabin_floor_walkable(local):
 		return true
-	if local.y >= .75 and local.y <= 4.55 and absf(local.x) >= 1.28 and absf(local.x) <= 1.98:
+	if local.y >= .75 and local.y <= 5.00 and absf(local.x) >= 1.52 and absf(local.x) <= 1.98:
 		return true
-	if local.y > 4.55 and local.y <= 7.15:
-		var width := lerpf(1.75, .28, inverse_lerp(4.55, 7.15, local.y))
+	if local.y > 5.00 and local.y <= 7.15:
+		var width := lerpf(1.65, .28, inverse_lerp(5.00, 7.15, local.y))
 		return absf(local.x) <= width
 	return false
 
@@ -366,13 +415,30 @@ func _offset_overboard(off: Vector3) -> bool:
 
 
 func boat_deck_height(local: Vector2) -> float:
-	if _cabin_floor_walkable(local) or (local.y >= .68 and local.y <= 1.05 and local.x >= .28 and local.x <= 1.04):
-		return .60
-	if local.y > 4.55:
-		return lerpf(1.48, 1.76, inverse_lerp(4.55, 7.15, local.y))
-	if local.y >= .75 and absf(local.x) >= 1.28:
-		return 1.38 + .035 * local.y
-	return .62
+	# Compañía con escalones: cockpit .68 -> .54/.40/.26 -> piso .12.
+	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
+		if local.y < .81:
+			return .68
+		if local.y < 1.01:
+			return .54
+		if local.y < 1.21:
+			return .40
+		if local.y < 1.45:
+			return .26
+		return .12
+	if _cabin_floor_walkable(local):
+		return .12
+	if local.y > 5.00:
+		return lerpf(1.78, 2.10, inverse_lerp(5.00, 7.15, local.y))
+	if local.y >= .75 and absf(local.x) >= 1.52:
+		return 1.56 + .04 * local.y
+	return .68
+
+
+func boat_local_requires_crouch(local: Vector2) -> bool:
+	# El lintel bajo de la compañía obliga a agacharse en el tramo de la puerta
+	# y los primeros escalones; dentro del camarote ya hay más de 2 m libres.
+	return local.x >= -.08 and local.x <= 1.18 and local.y >= .55 and local.y <= 1.34
 
 
 func request_toggle_stand() -> void:
@@ -680,7 +746,7 @@ func use_galley(peer_id: int) -> bool:
 		return false
 	if to_local(actor.global_position).distance_to(GALLEY_POS) > 1.6:
 		return false
-	if get_meta("galley_cooking", null) != null:
+	if has_meta("galley_cooking") and get_meta("galley_cooking") != null:
 		return false
 	var held = actor.get_held_item() if actor.has_method("get_held_item") else null
 	if (held == null or (held.item_name != "Carne ensartada" and held.item_name != "Pez ensartado")) and actor.has_method("_select_held_item"):

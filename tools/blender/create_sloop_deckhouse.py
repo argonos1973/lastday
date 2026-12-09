@@ -25,6 +25,8 @@ wood = material("Varnished iroko", (.32, .115, .038))
 brass = material("Weathered brass", (.68, .42, .14), .74)
 steel = material("Galvanized steel", (.26, .32, .34), .78)
 linen = material("Sailcloth", (.72, .66, .46), rough=.85)
+glass = material("Smoked glazing", (.025, .075, .095), .15, .12)
+deckpaint = material("Oyster deck", (.78, .76, .68), rough=.68)
 
 
 def point(x, y, z):
@@ -72,40 +74,194 @@ def ring(name, p, radius, thickness, mat, axis):
     return o
 
 
+# The big cruiser reuses the sloop's outer hull/rig, but not its cockpit or
+# deck: those were sized for the 7 m boat and their forward cockpit bulkhead
+# landed exactly in the cruiser companionway. These grids rebuild a cruiser
+# deck in final ship-local metres, following the scaled sloop sheer.
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def smooth_table(table, t):
+    for (t0, v0), (t1, v1) in zip(table, table[1:]):
+        if t <= t1:
+            u = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
+            u = u * u * (3 - 2 * u)
+            return lerp(v0, v1, u)
+    return table[-1][1]
+
+
+BASE_HALF_BEAM = [(0.0, .98), (.15, 1.12), (.35, 1.20), (.50, 1.19), (.65, 1.08),
+                  (.80, .82), (.92, .45), (1.0, .015)]
+BASE_SHEER = [(0.0, 1.00), (.25, .96), (.45, .94), (.65, .98), (.80, 1.06),
+              (.92, 1.16), (1.0, 1.24)]
+BASE_Z_STERN = -3.55
+BASE_Z_BOW = 3.65
+SCALE_X = 1.9
+SCALE_Y = 1.70
+SCALE_Z = 2.1
+
+
+def base_t_at_z(z):
+    return ((z / SCALE_Z) - BASE_Z_STERN) / (BASE_Z_BOW - BASE_Z_STERN)
+
+
+def hull_beam(z):
+    return max(smooth_table(BASE_HALF_BEAM, clamp01(base_t_at_z(z))) * SCALE_X - .07, .02)
+
+
+def hull_sheer(z):
+    return smooth_table(BASE_SHEER, clamp01(base_t_at_z(z))) * SCALE_Y
+
+
+def clamp01(v):
+    return max(0.0, min(1.0, v))
+
+
+def grid_mesh(name, rows, mat, flip=False):
+    verts = []
+    uv_vals = []
+    faces = []
+    for row in rows:
+        for p in row:
+            uv_vals.append((p[0] * .55, p[2] * .55))
+        verts.extend(point(*p) for p in row)
+    offsets = []
+    count = 0
+    for row in rows:
+        offsets.append(count)
+        count += len(row)
+    for r in range(len(rows) - 1):
+        row_len = min(len(rows[r]), len(rows[r + 1]))
+        for c in range(row_len - 1):
+            q = (offsets[r] + c, offsets[r] + c + 1,
+                 offsets[r + 1] + c + 1, offsets[r + 1] + c)
+            faces.append(tuple(reversed(q)) if flip else q)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([Vector(v) for v in verts], [], faces)
+    me.materials.append(mat)
+    uv_layer = me.uv_layers.new(name="UVMap")
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            uv_layer.data[li].uv = uv_vals[me.loops[li].vertex_index]
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def full_deck_panel(name, z0, z1, samples=20, columns=8):
+    rows = []
+    for i in range(samples + 1):
+        z = lerp(z0, z1, i / samples)
+        beam = hull_beam(z)
+        sheer = hull_sheer(z)
+        row = []
+        for j in range(columns + 1):
+            x = lerp(-beam, beam, j / columns)
+            camber = .045 * (1.0 - (x / max(beam, .01)) ** 2)
+            row.append((x, sheer + camber, z))
+        rows.append(row)
+    return grid_mesh(name, rows, deckpaint, True)
+
+
+def side_deck_panel(name, z0, z1, x_inner, side, samples=18):
+    rows = []
+    for i in range(samples + 1):
+        z = lerp(z0, z1, i / samples)
+        outer = hull_beam(z)
+        inner = min(abs(x_inner), max(outer - .08, .02))
+        sheer = hull_sheer(z)
+        rows.append([(side * inner, sheer + .025, z), (side * outer, sheer + .015, z)])
+    return grid_mesh(name, rows, deckpaint, side > 0)
+
+
+def gunwale_caps():
+    for side in (-1, 1):
+        rows = []
+        for i in range(49):
+            z = lerp(-7.45, 7.55, i / 48)
+            outer = hull_beam(z) + .025
+            inner = max(hull_beam(z) - .12, .01)
+            y = hull_sheer(z)
+            rows.append([(side * outer, y - .07, z), (side * outer, y + .025, z),
+                         (side * inner, y + .025, z), (side * inner, y - .025, z)])
+        grid_mesh("Cruiser gunwale", rows, wood, side < 0)
+
+
+def build_cruiser_deck():
+    # Cockpit moderno solo en popa: z -5.8..-.85. La caseta empieza en z .75.
+    full_deck_panel("Aft deck", -7.45, -5.8, 8)
+    full_deck_panel("Fore cockpit deck", -.85, .75, 8)
+    full_deck_panel("Foredeck", 4.72, 7.48, 20)
+    for side in (-1, 1):
+        side_deck_panel("Cockpit side deck", -5.8, -.85, 1.34, side)
+        side_deck_panel("Cabin side deck", .75, 4.72, 1.49, side)
+    gunwale_caps()
+    # Bañera hundida y bancos laterales. El centro queda libre para gobernar y caminar.
+    box("Cockpit sole", (0, .625, -3.32), (2.55, .09, 4.85), wood, .018)
+    for side in (-1, 1):
+        box("Cockpit bench", (side*1.10, .91, -3.32), (.48, .48, 4.50), wood, .035)
+        box("Cockpit bench cushion", (side*1.10, 1.18, -3.32), (.44, .08, 4.38), linen, .025)
+        box("Cockpit side coaming", (side*1.34, 1.12, -3.32), (.08, .96, 4.85), cream, .018)
+    box("Cockpit forward coaming", (0, 1.12, -.85), (2.72, .96, .10), cream, .018)
+    box("Cockpit aft coaming", (0, 1.12, -5.80), (2.72, .96, .10), cream, .018)
+
+
+build_cruiser_deck()
+
 for s in (-1, 1):
-    x = s * 1.30
-    wall = box("Coachroof side", (x, 1.65, 2.60), (.11, 2.15, 3.65), cream)
-    for z in (1.40, 2.65, 3.90):
-        cutter = rod("Cut", (x-.24, 2.02, z), (x+.24, 2.02, z), .26, steel, 36)
-        mod = wall.modifiers.new("Opening", "BOOLEAN")
+    x = s * 1.42
+    # Los costados llegan hasta el piso bajo del camarote; desde fuera quedan
+    # enterrados en el casco y solo se ve una caseta baja tipo crucero moderno.
+    wall = box("Coachroof side", (x, 1.20, 2.875), (.11, 2.30, 4.25), cream)
+    for z, length in ((1.65, 1.20), (3.68, 1.55)):
+        cutter = box("Window cut", (x, 1.95, z), (.48, .42, length), steel, 0)
+        mod = wall.modifiers.new("Window opening", "BOOLEAN")
         mod.object, mod.operation = cutter, "DIFFERENCE"
         bpy.context.view_layer.objects.active = wall
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
-        ring("Portlight", (x+s*.058, 2.02, z), .265, .038, brass, (1, 0, 0))
-    box("Sheer trim", (x+s*.055, 1.15, 2.60), (.05, .10, 3.73), wood)
-    box("Berth", (s*.84, 1.30, 2.85), (.68, .18, 2.00), green, .075)
-    box("Bolster", (s*.84, 1.43, 3.62), (.58, .15, .40), linen, .06)
-    for z in (1.05, 2.60, 4.15):
-        rod("Stanchion", (s*1.12, 3.00, z), (s*1.12, 3.17, z), .030, brass)
-    rod("Handrail", (s*1.12, 3.17, 1.00), (s*1.12, 3.17, 4.22), .050, wood)
-box("Coachroof", (0, 2.82, 2.60), (2.72, .18, 3.80), green, .08)
-box("Roof cap", (0, 2.93, 2.60), (2.58, .08, 3.66), cream, .04)
-ring("Mast collar", (0, 3.00, 2.62), .17, .038, brass, (0, 1, 0))
-box("Forward bulkhead", (0, 1.65, 4.45), (2.60, 2.15, .10), cream)
-box("Aft bulkhead port", (-.55, 1.65, .78), (1.50, 2.15, .11), wood)
-box("Aft bulkhead starboard", (1.21, 1.65, .78), (.18, 2.15, .11), wood)
-box("Companionway lintel", (.66, 2.60, .78), (.88, .20, .12), wood)
-box("Companionway jamb", (1.09, 1.63, .78), (.08, 2.05, .13), wood)
-box("Companionway jamb", (.23, 1.63, .78), (.08, 2.05, .13), wood)
-for y in (1.38, 1.52, 1.66, 1.80):
-    box("Louvre", (-.55, y, .715), (.76, .055, .045), brass)
-box("Cabin sole", (0, .55, 2.60), (2.42, .09, 3.55), wood, .018)
-box("Galley cabinet", (-.82, .94, 1.12), (.78, .72, .72), wood, .035)
-box("Galley worktop", (-.82, 1.325, 1.12), (.84, .08, .78), cream, .025)
-box("Galley stove", (-.95, 1.39, 1.18), (.38, .045, .34), steel, .018)
-ring("Galley sink", (-.58, 1.39, 1.02), .15, .028, brass, (0, 1, 0))
-box("Galley locker", (-1.15, 1.86, 1.12), (.24, .78, .72), wood, .025)
+        box("Window glass", (x+s*.064, 1.95, z), (.025, .36, length-.10), glass, .012)
+    box("Sheer trim", (x+s*.055, .88, 2.875), (.05, .10, 4.33), wood)
+    for z in (1.05, 2.80, 4.55):
+        rod("Stanchion", (s*1.24, 2.52, z), (s*1.24, 2.66, z), .030, brass)
+    rod("Handrail", (s*1.24, 2.66, 1.00), (s*1.24, 2.66, 4.72), .050, wood)
+box("Coachroof", (0, 2.44, 2.875), (3.08, .18, 4.38), green, .08)
+box("Roof cap", (0, 2.54, 2.875), (2.94, .08, 4.24), cream, .04)
+ring("Mast collar", (0, 2.55, 2.62), .17, .038, brass, (0, 1, 0))
+rod("Cabin mast column", (0, .12, 2.62), (0, 2.36, 2.62), .128, wood, 20)
+ring("Mast boot", (0, .18, 2.62), .17, .035, brass, (0, 1, 0))
+box("Forward bulkhead", (0, 1.20, 4.95), (2.96, 2.30, .10), cream)
+# Puerta baja de compañía: hay que agacharse al pasar. El hueco es ancho para
+# el personaje del juego, pero el lintel queda a altura de crucero real.
+box("Aft bulkhead port", (-.765, 1.20, .78), (1.43, 2.30, .11), wood)
+box("Aft bulkhead starboard", (1.315, 1.20, .78), (.33, 2.30, .11), wood)
+box("Companionway lintel", (.55, 1.90, .78), (1.28, .24, .12), wood)
+box("Companionway jamb", (1.15, .98, .78), (.08, 1.76, .13), wood)
+box("Companionway jamb", (-.05, .98, .78), (.08, 1.76, .13), wood)
+for y in (.88, 1.02, 1.16, 1.30):
+    box("Louvre", (-.76, y, .715), (.72, .055, .045), brass)
+# Escalones de la compañía: cockpit .68 -> .54/.40/.26 -> piso .12.
+for z, top in ((.91, .54), (1.11, .40), (1.31, .26)):
+    box("Companionway step", (.55, top-.06, z), (1.10, .12, .20), wood, .018)
+for side in (-1, 1):
+    rod("Companionway handrail", (.55+side*.49, .42, .82), (.55+side*.49, .92, 1.46), .022, brass)
+# Piso interior bajo, dentro del casco. La distribución deja el paso franco
+# por estribor: cocina a babor-popa, pequeño sofá a babor y dos literas de
+# proa separadas por un pasillo central. El mástil queda en la parte abierta.
+box("Cabin sole", (0, .075, 2.85), (2.62, .09, 4.00), wood, .018)
+box("Galley cabinet", (-.94, .51, 1.48), (.76, .78, .72), wood, .035)
+box("Galley worktop", (-.94, .925, 1.48), (.82, .08, .78), cream, .025)
+box("Galley stove", (-1.04, .985, 1.54), (.38, .045, .34), steel, .018)
+ring("Galley sink", (-.68, .985, 1.38), .15, .028, brass, (0, 1, 0))
+box("Galley locker", (-1.25, 1.48, 1.48), (.22, .78, .72), wood, .025)
+box("Port settee base", (-1.00, .36, 2.20), (.66, .48, 1.05), wood, .045)
+box("Port settee cushion", (-1.00, .66, 2.20), (.64, .12, 1.00), linen, .055)
+box("Port backrest", (-1.28, .90, 2.20), (.10, .55, 1.05), green, .035)
+for s in (-1, 1):
+    box("Forward berth", (s*1.00, .42, 4.10), (.68, .48, 1.70), green, .075)
+    box("Berth cushion", (s*1.00, .72, 4.10), (.64, .12, 1.64), linen, .055)
+    box("Bolster", (s*1.00, .88, 4.72), (.56, .18, .34), linen, .06)
 box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
 for i in range(7):
     box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)

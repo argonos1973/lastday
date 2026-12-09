@@ -102,6 +102,10 @@ func run() -> void:
 		var p: Vector3 = ship.global_position
 		await shot("velero-crucero",p+Vector3(11,8,-19),p+Vector3(3,3.6,0),49)
 		await shot("cubierta-crucero",p+Vector3(8,4,-7),p+Vector3(-.8,1.5,0),43)
+		await shot("crucero-compania",ship.to_global(Vector3(.55,1.55,-.45)),ship.to_global(Vector3(.55,.65,1.45)),58)
+		await shot("crucero-escaleras",ship.to_global(Vector3(.55,1.35,.30)),ship.to_global(Vector3(.55,.20,1.42)),54)
+		await shot("crucero-camarote",ship.to_global(Vector3(.72,1.48,1.32)),ship.to_global(Vector3(-.15,.65,3.95)),62)
+		await shot("crucero-literas",ship.to_global(Vector3(0,1.40,2.22)),ship.to_global(Vector3(0,.65,4.35)),58)
 		quit()
 		return
 	await shot("comisaria",C.STATION+Vector3(14,10,19),C.STATION+Vector3(0,4,0))

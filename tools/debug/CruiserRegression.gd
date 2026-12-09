@@ -65,9 +65,65 @@ func occupied_helm() -> void:
 	world.net.is_connected = false
 	quit(int(errors > 0))
 
+func cabin_preview() -> void:
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	var sailing = preload("res://tools/debug/SailboatRegression.gd")
+	world.net = sailing.SailNetwork.new()
+	world.net.is_dedicated_server = false
+	world.add_child(world.net)
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	world.add_child(ship)
+	ship.set_physics_process(false)
+	ship.set_process(false)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-52,42,0)
+	world.add_child(light)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.WHITE
+	env.environment.ambient_light_energy = .75
+	world.add_child(env)
+	var stair_actor = sailing.VisualPlayer.new()
+	world.add_child(stair_actor)
+	stair_actor.global_position = ship.to_global(Vector3(.55,.40,1.10))
+	stair_actor.rotation.y = PI
+	stair_actor.is_crouching = true
+	stair_actor._update_crouch_collision()
+	if not stair_actor.third_person_sneak_animation.is_empty():
+		stair_actor.third_person_animation_player.play(stair_actor.third_person_sneak_animation)
+	var cabin_actor = sailing.VisualPlayer.new()
+	world.add_child(cabin_actor)
+	cabin_actor.global_position = ship.to_global(Vector3(.38,.12,2.10))
+	cabin_actor.rotation.y = PI * .82
+	if not cabin_actor.third_person_idle_animation.is_empty():
+		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_idle_animation)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	camera.make_current()
+	for frame in 8:
+		await process_frame
+	camera.position = Vector3(.55,1.55,-.35)
+	camera.look_at(Vector3(.35,.65,2.15))
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://outputs/coast/crucero-personas-compania.png")
+	camera.position = Vector3(.72,1.55,1.45)
+	camera.look_at(Vector3(-.10,.72,4.20))
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-camarote.png")
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	world.net.is_connected = false
+	quit(0)
+
 func run() -> void:
 	if "--helm-preview" in OS.get_cmdline_user_args():
 		await occupied_helm()
+		return
+	if "--cabin-preview" in OS.get_cmdline_user_args():
+		await cabin_preview()
 		return
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -102,19 +158,30 @@ func run() -> void:
 	check(not world.player.is_sleeping, "Helm seat is not inside the cabin")
 	check(ship.boat_local_walkable(Vector2(0, -5.2))
 		and ship.boat_local_walkable(Vector2(.62, .85))
-		and ship.boat_local_walkable(Vector2(-.35, 2.5))
+		and ship.boat_local_walkable(Vector2(.55, 2.2))
+		and ship.boat_local_walkable(Vector2(0, 3.5))
 		and ship.boat_local_walkable(Vector2(1.62, 2.5))
 		and ship.boat_local_walkable(Vector2(0, 5.2)), "Cockpit, cabin, side decks and foredeck walkable")
 	check(not ship.boat_local_walkable(Vector2(1.2, 2.5))
-		and ship.clamp_boat_local_move(Vector2(-.35, 2.5), Vector2(1.6, 2.5)).x < 1.0,
+		and ship.clamp_boat_local_move(Vector2(0, 3.5), Vector2(1.6, 3.5)).x < 1.0,
 		"Cabin walls and berths block walking")
-	check(ship.boat_local_path_clear(Vector2(0, -5.2), Vector2(.65, .85))
-		and ship.boat_local_path_clear(Vector2(.65, .85), Vector2(-.35, 2.5)),
-		"Companionway connects cockpit to cabin")
+	var companion_route := [Vector2(0, -5.2), Vector2(.55, .75), Vector2(.55, 1.45), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]
+	var companion_clear := true
+	for ri in range(companion_route.size() - 1):
+		companion_clear = companion_clear and ship.boat_local_path_clear(companion_route[ri], companion_route[ri + 1])
+	check(companion_clear, "Companionway stairs connect cockpit to cabin")
+	check(absf(ship.boat_deck_height(Vector2(.55, .90)) - .54) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.10)) - .40) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.30)) - .26) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.60)) - .12) < .01,
+		"Companionway has real descending steps")
+	check(ship.boat_local_requires_crouch(Vector2(.55, .95))
+		and not ship.boat_local_requires_crouch(Vector2(.55, 1.65)),
+		"Low companionway forces crouching only at the door")
 	ship._request_times.clear()
 	ship.request_action(1, "stand")
 	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
-	var cabin_local := Vector3(-.35, ship.boat_deck_height(Vector2(-.35, 2.5)), 2.5)
+	var cabin_local := Vector3(0, ship.boat_deck_height(Vector2(0, 3.30)), 3.30)
 	ship._stand_offset = cabin_local
 	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
 	world.player.global_position = ship.to_global(cabin_local)
@@ -125,7 +192,7 @@ func run() -> void:
 	ship.wake_up(1)
 	ship._sync_sleepers()
 	check(ship.occupant_standing and ship._stand_offset.z > 2.0, "Wake up standing inside cabin")
-	var galley_local := Vector3(-.2, ship.boat_deck_height(Vector2(-.2, 1.45)), 1.45)
+	var galley_local := Vector3(.10, ship.boat_deck_height(Vector2(.10, 1.70)), 1.70)
 	ship._stand_offset = galley_local
 	world.player._boat_local_offset = Vector2(galley_local.x, galley_local.z)
 	world.player._boat_standing = true
