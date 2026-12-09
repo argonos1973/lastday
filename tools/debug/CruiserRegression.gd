@@ -30,8 +30,8 @@ func occupied_helm() -> void:
 	actor.begin_rowing(ship)
 	var camera := Camera3D.new()
 	world.add_child(camera)
-	camera.position = Vector3(.58,2.04,-2.45)
-	camera.look_at(Vector3(0,1.55,-4.08))
+	camera.position = Vector3(.72,2.35,-3.15)
+	camera.look_at(Vector3(0,1.75,-4.9))
 	camera.make_current()
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-52,42,0)
@@ -49,7 +49,7 @@ func occupied_helm() -> void:
 			var rig: Dictionary = actor._grip_rig_for(skeleton,bone,side == "Left")
 			var grip := skeleton.global_transform * (skeleton.get_bone_global_pose(bone) * (rig.knuckle as Vector3))
 			var offset := ship._wheel.to_local(grip)
-			errors_by_hand[side] = Vector2(Vector2(offset.x,offset.y).length()-.34,offset.z).length()
+			errors_by_hand[side] = Vector2(Vector2(offset.x,offset.y).length()-ship.WHEEL_RADIUS,offset.z).length()
 	)
 	for angle: float in [-ship.MAX_RUDDER,ship.MAX_RUDDER,0.0]:
 		ship.rudder = angle
@@ -111,6 +111,13 @@ func run() -> void:
 	world._backpack_take(0)
 	check(ship.hold_weight() == 0 and world.player.inventory.get_item_count("Test cargo") == 2, "Withdraw without duplicating cargo")
 	var saved: Dictionary = ship.save_state()
+	var legacy_saved: Dictionary = saved.duplicate(true)
+	legacy_saved["x"] = ship.LEGACY_LARGE_BERTH.x
+	legacy_saved["z"] = ship.LEGACY_LARGE_BERTH.z
+	ship.restore_state(legacy_saved)
+	check(ship.position.distance_to(ship.LARGE_BERTH) < .01, "Migrate factory berth to enlarged hull")
+	ship.restore_state(saved)
+	ship._resolve_pending_tow()
 	ship._request_times.clear()
 	check(ship.transfer_tender(1) and tender.occupant == 1 and not ship.is_towing(), "Transfer to free rowing boat")
 	ship._request_times.clear()

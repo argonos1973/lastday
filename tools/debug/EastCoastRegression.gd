@@ -704,6 +704,10 @@ func run() -> void:
 	# and a dry berth jams the hull check forever.
 	var boats_float:=true
 	for id in world.east_boats:
+		# El auxiliar del crucero queda en el costado franco y se usa por el
+		# trasbordo directo cubierto en CruiserRegression; no tiene orilla seca.
+		if id == "easttender":
+			continue
 		var rb = world.east_boats[id]
 		rb.settle_mooring()
 		var landing: Dictionary=rb.find_exit_position()

@@ -36,7 +36,7 @@ extends "res://scripts/Sailboat.gd"
 ##     is_sheltered() / shelter_factor() son la interfaz que el sistema
 ##     de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
 ##   Modelo visual: el usuario prefiere el aspecto SIN el .glb propio, así
-##     que se reutiliza el modelo del sloop escalado x1,6 (ver _ready()).
+##     que se reutiliza el modelo del sloop escalado x1,9/1,45/2,1 (ver _ready()).
 ##     El archivo large_sailboat.glb existe en el workspace pero NO se usa
 ##     ni se sube al repo.
 
@@ -44,8 +44,9 @@ const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
 
 # ------------------------------------------------------------------ casco
-const LARGE_BERTH := Vector3(523.0, .065, 694.8)
-const HULL_SCALE := Vector3(1.6, 1.25, 1.75)
+const LARGE_BERTH := Vector3(524.2, .065, 694.8)
+const LEGACY_LARGE_BERTH := Vector3(523.0, .065, 694.8)
+const HULL_SCALE := Vector3(1.9, 1.45, 2.1)
 const HOLD_ID := "eastlarge_hold"
 var action_id := HOLD_ID
 var action_type := "ship_hold"
@@ -54,17 +55,19 @@ var _wheel: Node3D
 var _anchor: Node3D
 var _local_bunk := false
 var _last_tender_id := "easttender"
-const LARGE_LENGTH := 12.5
-const LARGE_BEAM := 3.7
-const LARGE_HALF_LENGTH := 6.25
-const LARGE_HALF_BEAM := 1.85
-const LARGE_DRAFT := 0.85          # calado: MIN_DEPTH del sloop era .45
-const LARGE_MASS := 3200.0         # sloop: 950 kg
-const LARGE_SAIL_AREA := 34.0      # sloop: 19 m2
-const LARGE_TOP_SPEED := 6.2       # sloop: 7,0 m/s — más grande, más estable, algo más lento
-const LARGE_HULL_SPEED := 4.8      # sloop: 3,6 m/s
+const LARGE_LENGTH := 15.1
+const LARGE_BEAM := 4.55
+const LARGE_HALF_LENGTH := 7.55
+const LARGE_HALF_BEAM := 2.27
+const LARGE_DRAFT := 1.0          # calado: MIN_DEPTH del sloop era .45
+const LARGE_MASS := 6500.0         # sloop: 950 kg
+const LARGE_SAIL_AREA := 46.0      # sloop: 19 m2
+const LARGE_TOP_SPEED := 6.5       # sloop: 7,0 m/s — más grande, más estable, algo más lento
+const LARGE_HULL_SPEED := 5.3      # sloop: 3,6 m/s
 const LARGE_CREW_TOTAL := 6        # timonel + 3 en bañera + 2 en literas
 const LARGE_BOARD_DISTANCE := 5.5  # sloop: PIER_BOARD_DISTANCE 4,2
+const WHEEL_POS := Vector3(0, 1.78, -4.70)
+const WHEEL_RADIUS := 0.42
 
 # ------------------------------------------------------------------ bodega
 const HOLD_SLOTS := 24
@@ -74,35 +77,25 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
-const BUNK_POS := [Vector3(-.70, 1.48, 2.67), Vector3(.70, 1.48, 2.67)]
-const GALLEY_POS := Vector3(0.95, .95, 1.6)
-const HOLD_HATCH_POS := Vector3(0.0, .85, -0.6)
-const CABIN_BOUNDS := Rect2(-1.4, 1.2, 2.8, 3.8)  # x, z locales del camarote
-# Ojos de buey REALES: 3 por banda, como en el preview (y 1,58;
-# z 2,0 / 2,95 / 3,9), aberturas redondas en las paredes laterales
-# del camarote, no pegatinas. Cada uno con aro de latón y cristal
-# transparente (alpha 0,25). En el modelo .glb la pared tiene un
-# hueco real detrás del cristal; en el modelo del sloop escalado
-# (el que se usa en el juego) no hay pared de camarote que tape la
-# vista, así que mirar por ellos funciona igual: desde dentro del
-# camarote se ve fuera.
-# Puerta del camarote: en la cara de popa (z=1,3) pero DESPLAZADA A
-# ESTRIBOR (x 0,3..1,25, centro x 0,78), NO en el centro. En el
-# preview la puerta estaba centrada y el mástil (z=0,85, x=0) quedaba
-# justo delante de ella y bloqueaba el paso desde la bañera. Con la
-# puerta a estribor el mástil queda 0,78 m a babor de su centro y el
-# paso queda libre; el mástil se mantiene en su sitio del preview.
-const PORTLIGHT_POS := [Vector3(-1.25, 1.58, 2.0), Vector3(-1.25, 1.58, 2.95), Vector3(-1.25, 1.58, 3.9), Vector3(1.25, 1.58, 2.0), Vector3(1.25, 1.58, 2.95), Vector3(1.25, 1.58, 3.9)]
-const PORTLIGHT_RADIUS := 0.30
-const CABIN_DOOR_POS := Vector3(0.78, 1.4, 1.3)  # puerta, desplazada a estribor
-const MAST_POS := Vector3(0.0, 0.0, 0.85)  # posición del preview; no tapa la puerta
+const BUNK_POS := [Vector3(-.84, 1.48, 2.85), Vector3(.84, 1.48, 2.85)]
+const GALLEY_POS := Vector3(0.85, 1.1, 1.45)
+const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
+const CABIN_BOUNDS := Rect2(-1.25, .95, 2.5, 3.45)  # x, z locales del camarote
+# Ojos de buey REALES: 3 por banda (y 2,02; z 1,4 / 2,65 / 3,9),
+# aberturas redondas en las paredes laterales del camarote, no pegatinas.
+# Puerta de popa desplazada a estribor: el mástil atraviesa el camarote
+# en z=2,62 y el paso central quedaría bloqueado si la puerta fuera centrada.
+const PORTLIGHT_POS := [Vector3(-1.31, 2.02, 1.40), Vector3(-1.31, 2.02, 2.65), Vector3(-1.31, 2.02, 3.90), Vector3(1.31, 2.02, 1.40), Vector3(1.31, 2.02, 2.65), Vector3(1.31, 2.02, 3.90)]
+const PORTLIGHT_RADIUS := 0.265
+const CABIN_DOOR_POS := Vector3(0.63, 1.6, .8)  # puerta, desplazada a estribor
+const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
 const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
 
 # ------------------------------------------------------------------ remolque
 const TOW_ROPE_LENGTH := 9.0       # distancia popa -> proa del bote remolcado
 const TOW_ATTACH_DISTANCE := 12.0  # hay que estar a <= 12 m del bote para atarlo
-const TOW_BREAK_DISTANCE := 18.0   # si se aleja más, la cuerda se rompe
+const TOW_BREAK_DISTANCE := 22.0   # si se aleja más, la cuerda se rompe
 const TOW_SPEED_FACTOR := 0.88     # remolcar un bote frena un 12 %
 
 # ------------------------------------------------------------------ ancla
@@ -131,12 +124,12 @@ func _ready() -> void:
 	# grande usa el suyo, así que se asigna DESPUÉS de super().
 	mooring = LARGE_BERTH
 	# El sloop pone la caja de colisión a 2,3 x 0,95 x 7,0; el casco grande
-	# necesita la suya: 3,9 x 1,2 x 12,6, centrada como en Sailboat._ready().
+	# necesita la suya: 4,7 x 1,35 x 15,2, centrada como en Sailboat._ready().
 	for child in get_children():
 		if child is CollisionShape3D and child.shape is BoxShape3D:
-			(child.shape as BoxShape3D).size = Vector3(3.9, 1.2, 12.6)
+			(child.shape as BoxShape3D).size = Vector3(4.7, 1.35, 15.2)
 			child.position = Vector3(0, .55, .05)
-	# Sin modelo propio: se reutiliza el modelo del sloop escalado x1,6.
+	# Sin modelo propio: se reutiliza el modelo del sloop escalado 1,9/1,45/2,1.
 	# El usuario prefiere este aspecto al del .glb propio, así que NO se
 	# carga large_sailboat.glb aunque exista en assets/models/props/.
 	set_meta("contents", [])
@@ -153,11 +146,14 @@ func _create_visual() -> Node3D:
 	# telescópica del agarre (el brazo va integrado en la malla del timón).
 	if is_instance_valid(_extension_node):
 		_extension_node.visible = false
-	# El camarote ocupa la mitad de proa: el foque sube 0,7 m estilo yankee
-	# para que su borda no atraviese el techo (0,56 en unidades del rig,
-	# que va escalado 1,25 en y).
+	# El camarote ocupa la mitad de proa: el foque sube 1,1 m estilo yankee
+	# para que su borda no atraviese el techo (0,76 en unidades del rig,
+	# que va escalado 1,45 en y).
 	if is_instance_valid(_jib_node):
-		_jib_node.position.y += 0.56
+		_jib_node.position.y += 0.76
+	# La botavara del crucero va alta, por encima del camarote.
+	if is_instance_valid(_boom_node):
+		_boom_node.position.y += 0.35
 	var assembly := Node3D.new()
 	assembly.add_child(rig)
 	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
@@ -246,11 +242,11 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 	var side := Vector3(cos(yaw), 0, -sin(yaw))
 	# Mismo patrón que Sailboat.contains_hull_at() (L1143-1181): centro con
 	# el calado completo, extremos y costados con calado parcial. Escala
-	# 12,5 m de eslora / 3,7 m de manga; el calado es LARGE_DRAFT (0,85).
-	for sample: Array in [[0.0, 0.0, LARGE_DRAFT], [6.0, 0.0, .04], [-5.9, 0.0, .12],
-			[-5.9, 1.7, .04], [-5.9, -1.7, .04], [0.0, 2.0, .04], [0.0, -2.0, .04],
-			[3.0, 0.0, .65], [-3.2, 0.0, .62], [3.0, 1.4, .04], [3.0, -1.4, .04],
-			[-3.2, 1.9, .04], [-3.2, -1.9, .04]]:
+	# 15,1 m de eslora / 4,55 m de manga; el calado es LARGE_DRAFT (1,0).
+	for sample: Array in [[0.0, 0.0, LARGE_DRAFT], [7.2, 0.0, .04], [-7.1, 0.0, .14],
+			[-7.1, 2.05, .04], [-7.1, -2.05, .04], [0.0, 2.4, .04], [0.0, -2.4, .04],
+			[3.6, 0.0, .75], [-3.8, 0.0, .72], [3.6, 1.7, .04], [3.6, -1.7, .04],
+			[-3.8, 2.3, .04], [-3.8, -2.3, .04]]:
 		var point: Vector3 = pos + heading * float(sample[0]) + side * float(sample[1])
 		if EastCoastRef.pier_hull_blocked(point):
 			return false
@@ -297,7 +293,7 @@ func _seat_origin(seat: int) -> Vector3:
 	if sleepers.has(id):
 		return BUNK_POS[int(sleepers[id].bunk)]
 	if seat < 0:
-		return Vector3(0, 1.04, -4.13)
+		return Vector3(0, 1.12, -5.15)
 	return super(seat) * HULL_SCALE
 
 func rider_pose(actor: Node) -> Dictionary:
@@ -317,10 +313,10 @@ func rider_pose(actor: Node) -> Dictionary:
 			var side := 1.0 if hand == "left" else -1.0
 			var angle := side * .45 - rudder * 2.6
 			var radial := Vector3(side * cos(angle), side * sin(angle), 0)
-			pose[hand] = Vector3(0,1.52,-3.69) + .34 * radial
+			pose[hand] = WHEEL_POS + WHEEL_RADIUS * radial
 			pose[hand+"_axis"] = Vector3(-radial.y,radial.x,0)
 			pose[hand+"_palm"] = -radial
-			pose[hand+"_foot"] = Vector3(side * .20,.55,-3.85)
+			pose[hand+"_foot"] = Vector3(side * .20,.65,-4.95)
 	return pose
 
 
@@ -1050,8 +1046,8 @@ func _process(delta: float) -> void:
 		_anchor_visual.visible = anchored
 	if _anchor_visual != null and anchored:
 		_set_rope_mesh(_anchor_visual,
-			to_global(Vector3(0, 1.26, 5.2)),
-			to_global(Vector3(0, -anchor_depth, 5.2)), 0.0)
+			to_global(Vector3(0, 1.5, 6.85)),
+			to_global(Vector3(0, -anchor_depth, 6.85)), 0.0)
 
 
 func _exit_tree() -> void:
@@ -1118,6 +1114,12 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if not _authority() or state.is_empty():
 		return
 	super(state, actor)
+	# El casco grande creció en 2026-12: un casco guardado exactamente en
+	# el antiguo amarre de 12,5 m queda demasiado metido bajo la pasarela.
+	# Solo se migra ese amarre de fábrica; cualquier posición navegada se conserva.
+	if position.distance_to(LEGACY_LARGE_BERTH) < .35:
+		position = LARGE_BERTH
+		mooring = LARGE_BERTH
 	if state.has("large_hold") and state["large_hold"] is Dictionary:
 		hold_from_dict(state["large_hold"])
 	var anchor_data = state.get("large_anchor", {})

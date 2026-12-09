@@ -17641,7 +17641,13 @@ func get_sea_depth_at(pos: Vector3) -> float:
 	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
 		return 0
 	var hit := east_ground_hit(pos)
-	return maxf(0.0, Coast.WATER_Y-hit.position.y) if not hit.is_empty() else Coast.EastCoastDepth.depth(pos)
+	# Las pasarelas del muelle están en BED_LAYER para caminar, pero son
+	# estructuras sobre el agua, no fondo marino: bajo ellas la profundidad
+	# real sigue siendo la batimetría. Sin esta distinción, peces y pesca
+	# desaparecen alrededor de cualquier pasarela.
+	if hit.is_empty() or hit.position.y > Coast.WATER_Y + .2:
+		return Coast.EastCoastDepth.depth(pos)
+	return maxf(0.0, Coast.WATER_Y-hit.position.y)
 
 func occupied_boat(peer_id: int):
 	if peer_id > 0:

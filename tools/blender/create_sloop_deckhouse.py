@@ -73,44 +73,48 @@ def ring(name, p, radius, thickness, mat, axis):
 
 
 for s in (-1, 1):
-    x = s * 0.80
-    wall = box("Coachroof side", (x, 1.65, 1.92), (.095, 1.00, 2.10), cream)
-    for z in (1.25, 1.92, 2.59):
-        cutter = rod("Cut", (x-.2, 1.82, z), (x+.2, 1.82, z), .22, steel, 36)
+    x = s * 1.30
+    wall = box("Coachroof side", (x, 1.95, 2.60), (.11, 1.55, 3.65), cream)
+    for z in (1.40, 2.65, 3.90):
+        cutter = rod("Cut", (x-.24, 2.02, z), (x+.24, 2.02, z), .26, steel, 36)
         mod = wall.modifiers.new("Opening", "BOOLEAN")
         mod.object, mod.operation = cutter, "DIFFERENCE"
         bpy.context.view_layer.objects.active = wall
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
-        ring("Portlight", (x+s*.052, 1.82, z), .225, .034, brass, (1, 0, 0))
-    box("Sheer trim", (x+s*.051, 1.24, 1.92), (.045, .09, 2.14), wood)
-    box("Berth", (s*.52, 1.30, 2.10), (.50, .18, 1.72), green, .075)
-    box("Bolster", (s*.52, 1.42, 2.72), (.44, .14, .34), linen, .06)
-    for z in (1.05, 1.92, 2.79):
-        rod("Stanchion", (s*.64, 2.21, z), (s*.64, 2.33, z), .026, brass)
-    rod("Handrail", (s*.64, 2.33, 1.00), (s*.64, 2.33, 2.84), .046, wood)
-box("Coachroof", (0, 2.13, 1.92), (1.72, .14, 2.24), green, .07)
-box("Roof cap", (0, 2.20, 1.92), (1.63, .06, 2.18), cream, .035)
-box("Forward bulkhead", (0, 1.65, 2.96), (1.62, 1.00, .08), cream)
-box("Aft bulkhead", (-.34, 1.65, .90), (0.96, 1.00, .11), wood)
-box("Companionway jamb", (0.78, 1.65, .90), (.12, 1.00, .13), wood)
-for y in (1.38, 1.50, 1.62, 1.74):
-    box("Louvre", (-.34, y, .836), (.56, .052, .045), brass)
-box("Hatch coaming", (0, .70, -.55), (.95, .2, .75), green)
-for i in range(6):
-    box("Hatch slat", (-.385+i*.154, .82, -.55), (.144, .06, .70), wood, .008)
-rod("Hatch pull", (-.17, .87, -.76), (.17, .87, -.76), .022, brass)
-box("Binnacle", (0, .98, -3.58), (.24, .90, .27), green)
-wheel_parts = [ring("Helm", (0, 1.52, -3.69), .34, .038, wood, (0, 0, 1))]
+        ring("Portlight", (x+s*.058, 2.02, z), .265, .038, brass, (1, 0, 0))
+    box("Sheer trim", (x+s*.055, 1.15, 2.60), (.05, .10, 3.73), wood)
+    box("Berth", (s*.84, 1.30, 2.85), (.68, .18, 2.00), green, .075)
+    box("Bolster", (s*.84, 1.43, 3.62), (.58, .15, .40), linen, .06)
+    for z in (1.05, 2.60, 4.15):
+        rod("Stanchion", (s*1.12, 3.00, z), (s*1.12, 3.17, z), .030, brass)
+    rod("Handrail", (s*1.12, 3.17, 1.00), (s*1.12, 3.17, 4.22), .050, wood)
+box("Coachroof", (0, 2.82, 2.60), (2.72, .18, 3.80), green, .08)
+box("Roof cap", (0, 2.93, 2.60), (2.58, .08, 3.66), cream, .04)
+ring("Mast collar", (0, 3.00, 2.62), .17, .038, brass, (0, 1, 0))
+box("Forward bulkhead", (0, 1.95, 4.45), (2.60, 1.55, .10), cream)
+box("Aft bulkhead port", (-.55, 1.95, .78), (1.50, 1.55, .11), wood)
+box("Aft bulkhead starboard", (1.21, 1.95, .78), (.18, 1.55, .11), wood)
+box("Companionway lintel", (.62, 2.52, .78), (.76, .20, .12), wood)
+box("Companionway jamb", (1.00, 1.82, .78), (.10, 1.35, .13), wood)
+box("Companionway jamb", (.25, 1.82, .78), (.10, 1.35, .13), wood)
+for y in (1.38, 1.52, 1.66, 1.80):
+    box("Louvre", (-.55, y, .715), (.76, .055, .045), brass)
+box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
+for i in range(7):
+    box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)
+rod("Hatch pull", (-.20, 1.02, -1.24), (.20, 1.02, -1.24), .024, brass)
+box("Binnacle", (0, 1.15, -4.58), (.30, 1.05, .32), green)
+wheel_parts = [ring("Helm", (0, 1.78, -4.70), .42, .042, wood, (0, 0, 1))]
 for i in range(8):
     a = i * math.tau / 8
-    wheel_parts.append(rod("Spoke", (0, 1.52, -3.69),
-                           (.40*math.cos(a), 1.52+.40*math.sin(a), -3.69), .021, brass))
-anchor_parts = [rod("Stock", (-.30, 1.26, 5.24), (.30, 1.26, 5.24), .035, steel),
-                rod("Shank", (0, 1.26, 4.95), (0, 1.26, 5.84), .048, steel),
-                ring("Shackle", (0, 1.26, 4.95), .078, .02, brass, (0, 1, 0))]
+    wheel_parts.append(rod("Spoke", (0, 1.78, -4.70),
+                           (.48*math.cos(a), 1.78+.48*math.sin(a), -4.70), .023, brass))
+anchor_parts = [rod("Stock", (-.38, 1.50, 6.92), (.38, 1.50, 6.92), .040, steel),
+                rod("Shank", (0, 1.50, 6.55), (0, 1.50, 7.62), .055, steel),
+                ring("Shackle", (0, 1.50, 6.55), .09, .022, brass, (0, 1, 0))]
 for s in (-1, 1):
-    anchor_parts.append(rod("Fluke", (0, 1.26, 5.84), (s*.36, 1.38, 5.48), .062, steel))
+    anchor_parts.append(rod("Fluke", (0, 1.50, 7.62), (s*.45, 1.65, 7.18), .070, steel))
 
 
 def combine(parts, name, pivot=None):
@@ -128,7 +132,7 @@ def combine(parts, name, pivot=None):
     return obj
 
 
-wheel = combine(wheel_parts, "Wheel", (0, 1.52, -3.69))
-anchor = combine(anchor_parts, "Anchor", (0, 1.26, 5.2))
+wheel = combine(wheel_parts, "Wheel", (0, 1.78, -4.70))
+anchor = combine(anchor_parts, "Anchor", (0, 1.50, 6.85))
 combine([o for o in bpy.context.scene.objects if o not in (wheel, anchor)], "Deckhouse")
 bpy.ops.export_scene.gltf(filepath=str(OUT), export_format="GLB")
