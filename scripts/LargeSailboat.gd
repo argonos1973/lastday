@@ -72,10 +72,10 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
-const BUNK_POS := [Vector3(-.89, .94, 4.00), Vector3(.89, .94, 4.00)]
+const BUNK_POS := [Vector3(-.89, .94, 4.15), Vector3(.89, .94, 4.15)]
 const GALLEY_POS := Vector3(-.68, 1.0, 1.48)
 const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
-const CABIN_BOUNDS := Rect2(-1.34, .82, 2.68, 4.08)  # x, z locales del camarote
+const CABIN_BOUNDS := Rect2(-1.34, .82, 2.68, 4.48)  # x, z locales del camarote
 # Ventanales laterales bajos en la caseta integrada; sus posiciones sirven
 # para orientar la vista desde dentro. La compañía de popa va desplazada a
 # estribor porque el mástil atraviesa el camarote en z=2,62.
@@ -321,7 +321,7 @@ func bunk_pose_position(bunk: int) -> Vector3:
 	# y desplazada hacia el casco, no con el centro del esqueleto sobre el centro
 	# geométrico de la litera.
 	var center: Vector3 = BUNK_POS[clampi(bunk, 0, BUNKS - 1)]
-	return Vector3(center.x + signf(center.x) * .50, .78, center.z - .35)
+	return Vector3(center.x + signf(center.x) * .48, .78, center.z - .25)
 
 
 func _seat_origin(seat: int) -> Vector3:
@@ -386,9 +386,9 @@ func _cabin_floor_walkable(local: Vector2) -> bool:
 		return false
 	if _cabin_rect_blocked(local, Vector2(-1.00, 2.20), Vector2(.33, .525)):
 		return false
-	if _cabin_rect_blocked(local, Vector2(-.89, 4.00), Vector2(.45, .95), .10):
+	if _cabin_rect_blocked(local, Vector2(-.89, 4.15), Vector2(.45, 1.10), .10):
 		return false
-	if _cabin_rect_blocked(local, Vector2(.89, 4.00), Vector2(.45, .95), .10):
+	if _cabin_rect_blocked(local, Vector2(.89, 4.15), Vector2(.45, 1.10), .10):
 		return false
 	return true
 

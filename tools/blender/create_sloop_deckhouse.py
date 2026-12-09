@@ -213,7 +213,7 @@ for s in (-1, 1):
     x = s * 1.42
     # Los costados llegan hasta el piso bajo del camarote; desde fuera quedan
     # enterrados en el casco y solo se ve una caseta baja tipo crucero moderno.
-    wall = box("Coachroof side", (x, 1.20, 2.875), (.11, 2.30, 4.25), cream)
+    wall = box("Coachroof side", (x, 1.20, 3.075), (.11, 2.30, 4.65), cream)
     for z, length in ((1.65, 1.20), (3.68, 1.55)):
         cutter = box("Window cut", (x, 1.95, z), (.48, .42, length), steel, 0)
         mod = wall.modifiers.new("Window opening", "BOOLEAN")
@@ -222,16 +222,16 @@ for s in (-1, 1):
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
         box("Window glass", (x+s*.064, 1.95, z), (.025, .36, length-.10), glass, .012)
-    box("Sheer trim", (x+s*.055, .88, 2.875), (.05, .10, 4.33), wood)
+    box("Sheer trim", (x+s*.055, .88, 3.075), (.05, .10, 4.73), wood)
     for z in (1.05, 2.80, 4.55):
         rod("Stanchion", (s*1.24, 2.52, z), (s*1.24, 2.66, z), .030, brass)
-    rod("Handrail", (s*1.24, 2.66, 1.00), (s*1.24, 2.66, 4.72), .050, wood)
-box("Coachroof", (0, 2.44, 2.875), (3.08, .18, 4.38), green, .08)
-box("Roof cap", (0, 2.54, 2.875), (2.94, .08, 4.24), cream, .04)
+    rod("Handrail", (s*1.24, 2.66, 1.00), (s*1.24, 2.66, 5.10), .050, wood)
+box("Coachroof", (0, 2.44, 3.075), (3.08, .18, 4.65), green, .08)
+box("Roof cap", (0, 2.54, 3.075), (2.94, .08, 4.52), cream, .04)
 ring("Mast collar", (0, 2.55, 2.62), .17, .038, brass, (0, 1, 0))
 rod("Cabin mast column", (0, .12, 2.62), (0, 2.36, 2.62), .128, wood, 20)
 ring("Mast boot", (0, .18, 2.62), .17, .035, brass, (0, 1, 0))
-box("Forward bulkhead", (0, 1.20, 4.95), (2.96, 2.30, .10), cream)
+box("Forward bulkhead", (0, 1.20, 5.35), (2.96, 2.30, .10), cream)
 # Puerta baja de compañía: hay que agacharse al pasar. El hueco es ancho para
 # el personaje del juego, pero el lintel queda a altura de crucero real.
 box("Aft bulkhead port", (-.765, 1.20, .78), (1.43, 2.30, .11), wood)
@@ -249,7 +249,7 @@ for side in (-1, 1):
 # Piso interior bajo, dentro del casco. La distribución deja el paso franco
 # por estribor: cocina a babor-popa, pequeño sofá a babor y dos literas de
 # proa separadas por un pasillo central. El mástil queda en la parte abierta.
-box("Cabin sole", (0, .075, 2.85), (2.62, .09, 4.00), wood, .018)
+box("Cabin sole", (0, .075, 3.05), (2.62, .09, 4.40), wood, .018)
 box("Galley cabinet", (-.94, .51, 1.48), (.76, .78, .72), wood, .035)
 box("Galley worktop", (-.94, .925, 1.48), (.82, .08, .78), cream, .025)
 box("Galley stove", (-1.04, .985, 1.54), (.38, .045, .34), steel, .018)
@@ -259,9 +259,9 @@ box("Port settee base", (-1.00, .36, 2.20), (.66, .48, 1.05), wood, .045)
 box("Port settee cushion", (-1.00, .66, 2.20), (.64, .12, 1.00), linen, .055)
 box("Port backrest", (-1.28, .90, 2.20), (.10, .55, 1.05), green, .035)
 for s in (-1, 1):
-    box("Forward berth", (s*.89, .42, 4.00), (.90, .48, 1.90), green, .075)
-    box("Berth cushion", (s*.89, .72, 4.00), (.86, .12, 1.84), linen, .055)
-    box("Bolster", (s*.89, .88, 4.72), (.78, .18, .34), linen, .06)
+    box("Forward berth", (s*.89, .42, 4.15), (.90, .48, 2.20), green, .075)
+    box("Berth cushion", (s*.89, .72, 4.15), (.86, .12, 2.14), linen, .055)
+    box("Bolster", (s*.89, .88, 5.03), (.78, .18, .34), linen, .06)
 box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
 for i in range(7):
     box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)

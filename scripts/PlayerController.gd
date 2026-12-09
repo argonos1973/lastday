@@ -13314,7 +13314,7 @@ func _update_sailing_pose() -> void:
 		if not _sailing_ik.is_empty():
 			_clear_sailing_ik()
 		var pillow: Vector3 = pose.seat.origin
-		var bunk_yaw := deg_to_rad(-58.0 * signf(pillow.x))
+		var bunk_yaw := deg_to_rad(-68.0 * signf(pillow.x))
 		third_person_model.global_transform = view * Transform3D(Basis(Vector3.UP, bunk_yaw).scaled(_rowing_model_transform.basis.get_scale()), pillow)
 		if player != null and player.has_animation(third_person_sleep_animation):
 			if player.current_animation != third_person_sleep_animation:
@@ -13322,7 +13322,7 @@ func _update_sailing_pose() -> void:
 			# La toma externa termina recogida sobre sí misma en su último tramo.
 			# En una litera ese fotograma compacto evita que las piernas estiradas
 			# sobresalgan por el pie de la cama durante el bucle completo.
-			player.seek(4.0, true)
+			player.seek(4.1, true)
 			player.pause()
 		if camera != null and not is_puppet:
 			var side := signf(pillow.x)
