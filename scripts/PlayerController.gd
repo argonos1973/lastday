@@ -13314,8 +13314,12 @@ func _update_sailing_pose() -> void:
 		if not _sailing_ik.is_empty():
 			_clear_sailing_ik()
 		var pillow: Vector3 = pose.seat.origin
-		var bunk_yaw := deg_to_rad(-68.0 * signf(pillow.x))
-		third_person_model.global_transform = view * Transform3D(Basis(Vector3.UP, bunk_yaw).scaled(_rowing_model_transform.basis.get_scale()), pillow)
+		# Mirror the curled pose across the aisle; reversing its yaw alone
+		# puts the starboard sleeper's head at the foot of the mattress.
+		var bunk_basis := Basis(Vector3.UP, deg_to_rad(68.0)).rotated(Vector3.RIGHT, deg_to_rad(-3.4))
+		if pillow.x > 0:
+			bunk_basis = Basis.FLIP_X * bunk_basis
+		third_person_model.global_transform = view * Transform3D(bunk_basis * Basis.from_scale(_rowing_model_transform.basis.get_scale()), pillow)
 		if player != null and player.has_animation(third_person_sleep_animation):
 			if player.current_animation != third_person_sleep_animation:
 				player.play(third_person_sleep_animation)

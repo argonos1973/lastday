@@ -321,7 +321,7 @@ func bunk_pose_position(bunk: int) -> Vector3:
 	# y desplazada hacia el casco, no con el centro del esqueleto sobre el centro
 	# geométrico de la litera.
 	var center: Vector3 = BUNK_POS[clampi(bunk, 0, BUNKS - 1)]
-	return Vector3(center.x + signf(center.x) * .48, .78, center.z - .25)
+	return Vector3(center.x + signf(center.x) * .46, .806, center.z - .22)
 
 
 func _seat_origin(seat: int) -> Vector3:

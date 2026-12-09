@@ -25,6 +25,7 @@ wood = material("Varnished iroko", (.32, .115, .038))
 brass = material("Weathered brass", (.68, .42, .14), .74)
 steel = material("Galvanized steel", (.26, .32, .34), .78)
 linen = material("Sailcloth", (.72, .66, .46), rough=.85)
+pillowcase = material("Sea mist cotton", (.24, .37, .38), rough=.9)
 glass = material("Smoked glazing", (.025, .075, .095), .15, .12)
 deckpaint = material("Oyster deck", (.78, .76, .68), rough=.68)
 
@@ -261,7 +262,8 @@ box("Port backrest", (-1.28, .90, 2.20), (.10, .55, 1.05), green, .035)
 for s in (-1, 1):
     box("Forward berth", (s*.89, .42, 4.15), (.90, .48, 2.20), green, .075)
     box("Berth cushion", (s*.89, .72, 4.15), (.86, .12, 2.14), linen, .055)
-    box("Bolster", (s*.89, .88, 5.03), (.78, .18, .34), linen, .06)
+    # Low compressed pillow under the cheek; leave the forward hand on the mattress.
+    box("Bolster", (s*.96, .812, 4.99), (.55, .064, .28), pillowcase, .032)
 box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
 for i in range(7):
     box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)

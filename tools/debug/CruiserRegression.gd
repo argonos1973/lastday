@@ -65,6 +65,37 @@ func occupied_helm() -> void:
 	world.net.is_connected = false
 	quit(int(errors > 0))
 
+func _cheek_height(actor, ship: Node3D, sk: Skeleton3D, bone: int, pillow_x: float) -> float:
+	var lowest := INF
+	for node in actor.third_person_model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if not mesh.is_visible_in_tree() or mesh.skin == null or mesh.mesh == null:
+			continue
+		var binds := {}
+		for i in mesh.skin.get_bind_count():
+			if mesh.skin.get_bind_name(i) == sk.get_bone_name(bone) or mesh.skin.get_bind_bone(i) == bone:
+				binds[i] = true
+		if binds.is_empty():
+			continue
+		var posed := mesh.bake_mesh_from_current_skeleton_pose()
+		for s in posed.get_surface_count():
+			var source := mesh.mesh.surface_get_arrays(s)
+			if source[Mesh.ARRAY_BONES] == null:
+				continue
+			var vertices: PackedVector3Array = posed.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = source[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = source[Mesh.ARRAY_WEIGHTS]
+			var stride := indices.size() / vertices.size()
+			for v in vertices.size():
+				for j in stride:
+					var k := v * stride + j
+					if weights[k] > .5 and binds.has(indices[k]):
+						var p := ship.to_local(mesh.to_global(vertices[v]))
+						if absf(p.x - pillow_x) < .25 and absf(p.z - 4.99) < .13:
+							lowest = minf(lowest, p.y)
+						break
+	return lowest
+
 func cabin_preview() -> void:
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -123,17 +154,34 @@ func cabin_preview() -> void:
 	camera.look_at(Vector3(-.10,.72,4.20))
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-camarote.png")
-	camera.position = Vector3(.38,1.30,2.72)
-	camera.look_at(Vector3(-.98,.72,4.10))
-	for frame in 12:
-		bunk_actor._update_sailing_pose()
-		await process_frame
-	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-litera.png")
+	stair_actor.hide()
+	cabin_actor.hide()
+	var sk: Skeleton3D = bunk_actor._find_skeleton(bunk_actor.third_person_model)
+	for berth in 2:
+		ship.sleepers[1].bunk = berth
+		var center: Vector3 = ship.BUNK_POS[berth]
+		camera.position = Vector3(-center.x * .80, 1.91, 4.68)
+		camera.look_at(Vector3(center.x, .98, 4.12))
+		for frame in 4:
+			bunk_actor._update_sailing_pose()
+			await process_frame
+		var bone := sk.find_bone(bunk_actor._resolve_mixamo_bone_name(sk, "mixamorig_Head"))
+		var head := ship.to_local(sk.to_global(sk.get_bone_global_pose(bone).origin))
+		check(absf(head.x - center.x) < .25 and absf(head.z - 4.99) < .16 and head.y > .98 and head.y < 1.05,
+				"Head rests over pillow in bunk %d: %s" % [berth, head])
+		var cheek := _cheek_height(bunk_actor, ship, sk, bone, signf(center.x) * .96)
+		check(absf(cheek - .844) < .018, "Head mesh contacts pillow in bunk %d: y=%.3f" % [berth, cheek])
+		await RenderingServer.frame_post_draw
+		var filename := "crucero-persona-litera" if berth == 0 else "crucero-persona-litera-estribor"
+		root.get_texture().get_image().save_png("res://outputs/coast/%s.png" % filename)
+		camera.position = Vector3(-center.x * .10, 1.16, 5.18)
+		camera.look_at(Vector3(center.x, .96, 4.91))
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://outputs/coast/%s-cabeza.png" % filename)
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
-	quit(0)
+	quit(int(errors > 0))
 
 func run() -> void:
 	if "--helm-preview" in OS.get_cmdline_user_args():
