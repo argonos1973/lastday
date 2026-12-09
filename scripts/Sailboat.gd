@@ -516,6 +516,19 @@ func _sync_crew() -> void:
 		actor.global_position = to_global(_seat_origin(seat))
 		actor.rotation.y = rotation.y + PI
 
+func _standing_sync_offset(actor: Node) -> Vector3:
+	# `_stand_offset` es solo el punto donde el timonel se levantó. Mientras
+	# camina, PlayerController lleva el desplazamiento real en `_boat_local_offset`;
+	# reteletransportarlo al punto inicial impedía llegar al camarote y dormir.
+	var off := _stand_offset
+	var lo = actor.get("_boat_local_offset") if actor != null else null
+	if lo is Vector2 and bool(actor.get("_boat_standing")):
+		var local := Vector2(lo.x, lo.y)
+		var deck_y := boat_deck_height(local) if has_method("boat_deck_height") else off.y
+		off = Vector3(lo.x, deck_y, lo.y)
+	return off
+
+
 func _sync_passenger() -> void:
 	if occupant == 0:
 		return
@@ -527,7 +540,7 @@ func _sync_passenger() -> void:
 		if actor.get("rowing_boat") != self:
 			passenger.begin_rowing(self)
 	if occupant_standing:
-		passenger.global_position = to_global(_stand_offset)
+		passenger.global_position = to_global(_standing_sync_offset(actor))
 	else:
 		passenger.global_position = to_global(_seat_origin(-1))
 		passenger.rotation.y = rotation.y + PI
@@ -539,7 +552,8 @@ func _sync_authoritative_position() -> void:
 			riders[int(crew[seat])] = seat
 	for id: int in riders:
 		var seat := int(riders[id])
-		var pos := to_global(_stand_offset) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
+		var actor := _actor_for(id)
+		var pos := to_global(_standing_sync_offset(actor)) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
 		if world.get("net") != null and world.net.players.has(id):
 			world.net.players[id]["pos"] = pos
 			world.net.players[id]["rot"] = rotation.y + PI

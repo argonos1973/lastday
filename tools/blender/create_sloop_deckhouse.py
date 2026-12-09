@@ -259,9 +259,9 @@ box("Port settee base", (-1.00, .36, 2.20), (.66, .48, 1.05), wood, .045)
 box("Port settee cushion", (-1.00, .66, 2.20), (.64, .12, 1.00), linen, .055)
 box("Port backrest", (-1.28, .90, 2.20), (.10, .55, 1.05), green, .035)
 for s in (-1, 1):
-    box("Forward berth", (s*1.00, .42, 4.10), (.68, .48, 1.70), green, .075)
-    box("Berth cushion", (s*1.00, .72, 4.10), (.64, .12, 1.64), linen, .055)
-    box("Bolster", (s*1.00, .88, 4.72), (.56, .18, .34), linen, .06)
+    box("Forward berth", (s*.89, .42, 4.00), (.90, .48, 1.90), green, .075)
+    box("Berth cushion", (s*.89, .72, 4.00), (.86, .12, 1.84), linen, .055)
+    box("Bolster", (s*.89, .88, 4.72), (.78, .18, .34), linen, .06)
 box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
 for i in range(7):
     box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)

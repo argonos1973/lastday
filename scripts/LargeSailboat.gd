@@ -72,7 +72,7 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
-const BUNK_POS := [Vector3(-1.0, .94, 4.05), Vector3(1.0, .94, 4.05)]
+const BUNK_POS := [Vector3(-.89, .94, 4.00), Vector3(.89, .94, 4.00)]
 const GALLEY_POS := Vector3(-.68, 1.0, 1.48)
 const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
 const CABIN_BOUNDS := Rect2(-1.34, .82, 2.68, 4.08)  # x, z locales del camarote
@@ -315,6 +315,15 @@ func get_interaction_text(_actor = null) -> String:
 	return GameLang.t("Velero grande completo", "Large sailboat full")
 
 
+func bunk_pose_position(bunk: int) -> Vector3:
+	# Posición del cuerpo dormido sobre el colchón real (su cara superior está
+	# en y=.78). La pose fetal de la animación queda mejor ligeramente en diagonal
+	# y desplazada hacia el casco, no con el centro del esqueleto sobre el centro
+	# geométrico de la litera.
+	var center: Vector3 = BUNK_POS[clampi(bunk, 0, BUNKS - 1)]
+	return Vector3(center.x + signf(center.x) * .50, .78, center.z - .35)
+
+
 func _seat_origin(seat: int) -> Vector3:
 	# Asientos heredados: -1 timón, 0..2 bañera (Sailboat._seat_origin).
 	# Asientos nuevos: 3 y 4 son las literas del camarote.
@@ -322,7 +331,7 @@ func _seat_origin(seat: int) -> Vector3:
 		return BUNK_POS[clampi(seat - CREW_SEATS, 0, BUNKS - 1)]
 	var id := occupant if seat < 0 else int(crew[seat])
 	if sleepers.has(id):
-		return BUNK_POS[int(sleepers[id].bunk)]
+		return bunk_pose_position(int(sleepers[id].bunk))
 	if seat < 0:
 		return Vector3(0, 1.12, -5.15)
 	return super(seat) * HULL_SCALE
@@ -377,9 +386,9 @@ func _cabin_floor_walkable(local: Vector2) -> bool:
 		return false
 	if _cabin_rect_blocked(local, Vector2(-1.00, 2.20), Vector2(.33, .525)):
 		return false
-	if _cabin_rect_blocked(local, Vector2(-1.00, 4.10), Vector2(.34, .85)):
+	if _cabin_rect_blocked(local, Vector2(-.89, 4.00), Vector2(.45, .95), .10):
 		return false
-	if _cabin_rect_blocked(local, Vector2(1.00, 4.10), Vector2(.34, .85)):
+	if _cabin_rect_blocked(local, Vector2(.89, 4.00), Vector2(.45, .95), .10):
 		return false
 	return true
 
@@ -682,19 +691,28 @@ func sleep_in_cabin(peer_id: int) -> bool:
 		return false
 	sleepers[peer_id] = {"bunk": bunk, "seconds": 0.0}
 	if peer_id == occupant:
-		# Al despertar el tripulante sigue de pie en el pasillo del camarote,
-		# no reaparece en el timón. La pose dormida sí usa la litera exacta.
-		occupant_standing = true
-		var aisle_x := signf(BUNK_POS[bunk].x) * .32
-		_stand_offset = Vector3(aisle_x, boat_deck_height(Vector2(aisle_x, BUNK_POS[bunk].z)), BUNK_POS[bunk].z)
+		# Mientras duerme no está de pie: la sincronización y la pose usan la
+		# litera exacta. Al despertar volverá al pasillo junto a esa litera.
+		occupant_standing = false
 	_send_state()
 	return true
+
+
+func _bunk_aisle_position(bunk: int) -> Vector3:
+	var aisle_x := signf(BUNK_POS[clampi(bunk, 0, BUNKS - 1)].x) * .16
+	var z: float = BUNK_POS[clampi(bunk, 0, BUNKS - 1)].z
+	return Vector3(aisle_x, boat_deck_height(Vector2(aisle_x, z)), z)
 
 
 func wake_up(peer_id: int) -> bool:
 	if not sleepers.has(peer_id):
 		return false
+	var data = sleepers[peer_id]
 	sleepers.erase(peer_id)
+	if peer_id == occupant:
+		occupant_standing = true
+		var bunk := int(data.get("bunk", 0)) if data is Dictionary else 0
+		_stand_offset = _bunk_aisle_position(bunk)
 	_send_state()
 	return true
 
@@ -1206,12 +1224,22 @@ func transfer_tender(sender: int) -> bool:
 	return true
 
 
+func _standing_position_for(peer_id: int) -> Vector3:
+	# `_stand_offset` es el punto donde el timonel se levantó; no se mueve al
+	# caminar. Para acciones/contexto hay que mirar la posición real del actor.
+	var actual := _actor_local_on_deck(peer_id)
+	if actual.is_finite() and boat_local_walkable(Vector2(actual.x, actual.z)):
+		return actual
+	return _stand_offset
+
+
 func passenger_prompt() -> String:
 	var controls := "K: bodega"
 	if occupant_standing and occupant == local_peer():
-		if is_sheltered(_stand_offset) and _nearest_free_bunk(_stand_offset) >= 0:
-			controls += GameLang.t(" | B: dormir", " | B: sleep")
-		if _stand_offset.distance_to(GALLEY_POS) <= 1.6:
+		var stand_local := _standing_position_for(local_peer())
+		if is_sheltered(stand_local) and _nearest_free_bunk(stand_local) >= 0:
+			controls += GameLang.t(" | B/D: dormir en litera", " | B/D: sleep in bunk")
+		if stand_local.distance_to(GALLEY_POS) <= 1.6:
 			controls += GameLang.t(" | C: cocina", " | C: galley")
 	elif is_at_helm(local_peer()):
 		controls += GameLang.t(" | G: ancla | Y: remolque | J: al bote", " | G: anchor | Y: tow | J: board tender")

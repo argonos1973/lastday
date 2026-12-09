@@ -100,6 +100,16 @@ func cabin_preview() -> void:
 	cabin_actor.rotation.y = PI * .82
 	if not cabin_actor.third_person_idle_animation.is_empty():
 		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_idle_animation)
+	var bunk_actor = sailing.VisualPlayer.new()
+	world.add_child(bunk_actor)
+	world.player = bunk_actor
+	ship.occupant = 1
+	ship.passenger = bunk_actor
+	ship.occupant_standing = false
+	ship.sleepers[1] = {"bunk": 0, "seconds": 0.0}
+	bunk_actor.begin_rowing(ship)
+	bunk_actor.start_sleep()
+	bunk_actor._update_sailing_pose()
 	var camera := Camera3D.new()
 	world.add_child(camera)
 	camera.make_current()
@@ -113,6 +123,13 @@ func cabin_preview() -> void:
 	camera.look_at(Vector3(-.10,.72,4.20))
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-camarote.png")
+	camera.position = Vector3(.38,1.30,2.72)
+	camera.look_at(Vector3(-.98,.72,4.10))
+	for frame in 12:
+		bunk_actor._update_sailing_pose()
+		await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-litera.png")
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
@@ -182,16 +199,29 @@ func run() -> void:
 	ship.request_action(1, "stand")
 	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
 	var cabin_local := Vector3(0, ship.boat_deck_height(Vector2(0, 3.30)), 3.30)
-	ship._stand_offset = cabin_local
+	# El servidor solo conoce el punto donde el timonel se levantó; al caminar
+	# por el barco la posición real está en el PlayerController. La ayuda y la
+	# tecla de dormir deben usar esa posición real, no el punto inicial.
+	ship._stand_offset = Vector3(0, ship.boat_deck_height(Vector2(0, -5.15)), -5.15)
 	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
+	world.player._boat_standing = true
 	world.player.global_position = ship.to_global(cabin_local)
+	check(ship.passenger_prompt().contains("B/D: dormir"), "Cabin prompt follows the walking position")
+	ship._request_times.clear()
+	world.player._boat_sleep_key_pressed()
+	ship._sync_sleepers()
+	check(world.player.is_sleeping and ship.sleepers.has(1) and not ship.occupant_standing and ship._seat_origin(-1) == ship.bunk_pose_position(0), "D key rests in actual cabin bunk")
+	ship.wake_up(1)
+	world.player.stop_sleep()
+	ship._sync_sleepers()
+	check(ship.occupant_standing and ship._stand_offset.z > 2.0, "Wake up standing inside cabin")
 	ship._request_times.clear()
 	ship.request_action(1, "cabin")
 	ship._sync_sleepers()
-	check(world.player.is_sleeping and ship._seat_origin(-1) == ship.BUNK_POS[0], "Rest in actual cabin bunk")
+	check(world.player.is_sleeping and not ship.occupant_standing and ship._seat_origin(-1) == ship.bunk_pose_position(0), "Direct bunk command still rests in cabin")
 	ship.wake_up(1)
+	world.player.stop_sleep()
 	ship._sync_sleepers()
-	check(ship.occupant_standing and ship._stand_offset.z > 2.0, "Wake up standing inside cabin")
 	var galley_local := Vector3(.10, ship.boat_deck_height(Vector2(.10, 1.70)), 1.70)
 	ship._stand_offset = galley_local
 	world.player._boat_local_offset = Vector2(galley_local.x, galley_local.z)

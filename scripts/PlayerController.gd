@@ -2361,6 +2361,24 @@ func _ready() -> void:
 	_initializing = false
 	_recalculate_carry_capacity()
 
+func _boat_sleep_key_pressed() -> void:
+	if is_sleeping:
+		stop_sleep()
+		notice.emit(GameLang.t("Has despertado.", "You woke up."))
+	elif is_instance_valid(rowing_boat) and rowing_boat.has_method("sleep_in_cabin"):
+		# En el crucero D no es dormir de pie donde uno esté: usa las
+		# literas del camarote. El servidor vuelve a validar la orden.
+		var me: int = rowing_boat.local_peer() if rowing_boat.has_method("local_peer") else 1
+		if _boat_standing and rowing_boat.has_method("can_sleep") and rowing_boat.can_sleep(me):
+			rowing_boat.deck_command("cabin")
+			notice.emit(GameLang.t("Durmiendo en la litera... pulsa D para despertar.", "Sleeping in the bunk... press D to wake up."))
+		else:
+			notice.emit(GameLang.t("Acércate a una litera libre del camarote para dormir.", "Get close to a free cabin bunk to sleep."))
+	else:
+		start_sleep()
+		notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
+
+
 func _input(event: InputEvent) -> void:
 	if get_parent().has_node("ShelterPlacement") and not event is InputEventMouseMotion:
 		return
@@ -2435,12 +2453,7 @@ func _input(event: InputEvent) -> void:
 			rowing_boat.request_toggle_autotrim()
 			return
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_D:
-			if is_sleeping:
-				stop_sleep()
-				notice.emit(GameLang.t("Has despertado.", "You woke up."))
-			else:
-				start_sleep()
-				notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
+			_boat_sleep_key_pressed()
 			return
 		if not _boat_standing:
 			return
@@ -13301,9 +13314,16 @@ func _update_sailing_pose() -> void:
 		if not _sailing_ik.is_empty():
 			_clear_sailing_ik()
 		var pillow: Vector3 = pose.seat.origin
-		third_person_model.global_transform = view * Transform3D(Basis(Vector3.UP, PI).scaled(_rowing_model_transform.basis.get_scale()), pillow)
-		if player != null and player.has_animation(third_person_sleep_animation) and player.current_animation != third_person_sleep_animation:
-			player.play(third_person_sleep_animation)
+		var bunk_yaw := deg_to_rad(-58.0 * signf(pillow.x))
+		third_person_model.global_transform = view * Transform3D(Basis(Vector3.UP, bunk_yaw).scaled(_rowing_model_transform.basis.get_scale()), pillow)
+		if player != null and player.has_animation(third_person_sleep_animation):
+			if player.current_animation != third_person_sleep_animation:
+				player.play(third_person_sleep_animation)
+			# La toma externa termina recogida sobre sí misma en su último tramo.
+			# En una litera ese fotograma compacto evita que las piernas estiradas
+			# sobresalgan por el pie de la cama durante el bucle completo.
+			player.seek(4.0, true)
+			player.pause()
 		if camera != null and not is_puppet:
 			var side := signf(pillow.x)
 			camera.global_position = view * (pillow + Vector3(0,.58,0))
