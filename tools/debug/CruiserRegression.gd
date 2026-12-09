@@ -386,7 +386,7 @@ func run() -> void:
 	skiff.rotation.y = PI / 2
 	skiff.speed = 0.0
 	skiff.drift_velocity = Vector3.ZERO
-	var before_skiff := skiff.global_position.x
+	var before_skiff: float = skiff.global_position.x
 	for step in 18:
 		ship.simulate(.15)
 		ship._apply_large_boat_limits(.15)
