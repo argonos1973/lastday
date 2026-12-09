@@ -132,7 +132,7 @@ func run() -> void:
 	check(boat.global_position.distance_to(boat.BERTH) < .01, "Amarrado en su atraque junto al muelle")
 	check(boat.contains_hull_at(boat.global_position, boat.rotation.y), "El casco flota en el atraque")
 	var exit: Dictionary = boat.find_exit_position()
-	check(not exit.is_empty() and exit.position.y > .6 and exit.position.x > 508.0 and exit.position.z > 683.0 and exit.position.z < 686.0,
+	check(not exit.is_empty() and exit.position.y > .6 and exit.position.x > 508.0 and exit.position.z > 682.1 and exit.position.z < 684.4,
 		"Se desembarca sobre el costado sur del embarcadero: %s" % str(exit))
 	check(not exit.is_empty() and boat.can_board_from(exit.position), "Se embarca desde el muelle")
 	var launch = world.east_boats["east"]

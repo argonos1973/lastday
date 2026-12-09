@@ -37,7 +37,8 @@ const SHELL_TYPE := "ammo_shell"
 # kinematically, so their hull probes need this authored obstruction even
 # though the walking collision itself is a normal physics GLB.
 static func pier_hull_blocked(point: Vector3) -> bool:
-	return point.x >= 499.0 and point.x <= 516.2 and point.z >= 682.4 and point.z <= 696.9
+	return (point.x >= 498.0 and point.x <= 515 and point.z >= 681.65 and point.z <= 696.9) \
+		or (point.x >= 515 and point.x <= 518.2 and point.z >= 685.7 and point.z <= 687)
 
 static func shore_shift(z: float) -> float:
 	return Landscape.shore_shift(z)
@@ -111,10 +112,6 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
 	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
-	# Escalera del embarcadero: la boca de la escalera deja un hueco en la
-	# cubierta alta exactamente donde desembarca el vuelo. Plancha fina a
-	# la altura del suelo de la caseta (1,4) para continuar el paso.
-	world._create_invisible_collision_box("DockStairLanding",Vector3(511.9,1.12,690.65),Vector3(2.8,.28,3.0))
 	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)

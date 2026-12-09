@@ -13259,7 +13259,7 @@ func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 			continue
 		var contact: Vector3 = _sailing_contact_view * (pose[key] as Vector3)
 		var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
-		var palm := (-_sailing_contact_view.basis.y).slide(axis).normalized()
+		var palm := (_sailing_contact_view.basis * (pose.get(key + "_palm", Vector3.DOWN) as Vector3)).slide(axis).normalized()
 		if palm.length_squared() < .1:
 			palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
 		var fingers := axis.cross(palm).normalized()

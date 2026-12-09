@@ -9,25 +9,19 @@ SRC = ROOT / "assets_src/dock_pier.glb"
 OUT = ROOT / "assets/models/environment/east_coast"
 PREFIX = "VALVoodoohut_MainB.Shape_"
 
-COLLISION_PARTS = (
-    "FloorDock", "FloorInside", "FlrCrrdr",
-    "VdHWalls", "FenceH", "FenceV",
-    "Bases1a", "Bases2a", "Bases2b", "Bases3", "Bases4",
-)
+# Grow inland rather than moving the outer walkways across existing berths.
+FIT = Matrix.Translation((-.8, -1.9, -.12)) @ Matrix.Diagonal((1.12, 1.32, 1.25, 1))
+COLLISION_PARTS = ("VdHWalls", "FenceH", "FenceV")
 
 
-def stair_ramp():
-    # The authored stair is a decorative row of separated round treads.  A
-    # capsule catches on every lip, so collision uses one thin smooth sheet
-    # following the same central flight (no vertical end face to act as a wall).
-    x0, x1 = -1.08, 1.08
-    y0, y1 = 2.35, 10.66
-    z0, z1 = 0.30, 1.20
-    verts = [(x0,y0,z0),(x1,y0,z0),(x1,y1,z1),(x0,y1,z1)]
-    mesh = bpy.data.meshes.new("StairRamp")
+def surface(name, x0, x1, y0, y1, heights):
+    corners = [(x0,y0), (x1,y0), (x1,y1), (x0,y1)]
+    verts = [(x,y,z) for (x,y),z in zip(corners, heights)]
+    mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], [(0,1,2,3)])
+    mesh.transform(FIT)
     mesh.update()
-    obj = bpy.data.objects.new("StairRamp-colonly", mesh)
+    obj = bpy.data.objects.new(name + "-colonly", mesh)
     bpy.context.collection.objects.link(obj)
     return obj
 
@@ -62,6 +56,11 @@ for obj in list(bpy.context.scene.objects):
     obj.matrix_world = Matrix.Identity(4)
     obj.data.transform(transform)
     obj.name = short_name(obj.name)
+    if "VdHWalls_Doors" in obj.name:
+        # Closed decorative door leaves; keep jambs/walls and leave entries open.
+        bpy.data.objects.remove(obj, do_unlink=True)
+        continue
+    obj.data.transform(FIT)
     objects.append(obj)
 
 export("dock_pier", objects)
@@ -74,6 +73,15 @@ for obj in objects:
     obj.name += "-colonly"
     obj.data.materials.clear()
     collision.append(obj)
-collision.append(stair_ramp())
+collision.extend([
+    surface("ShoreGangway", -1.34, 1.34, -.92, 3.5, (.31,.31,.49,.49)),
+    surface("FrontDeck", -6.68, 6.68, 3.09, 6.18, (.49,)*4),
+    surface("PortGallery", 4.04, 6.68, 6.12, 11.48, (.49,)*4),
+    surface("StarboardGallery", -6.68, -4.04, 6.12, 11.48, (.49,)*4),
+    surface("HutFloor", -4.14, 4.14, 5.84, 11.63, (1.22,)*4),
+    surface("FrontStairRamp", -.65, .65, 4.60, 5.84, (.49,.49,1.22,1.22)),
+    surface("SideStairRamp", 4.14, 5.38, 9.45, 10.55, (1.22,.49,.49,1.22)),
+    surface("RearLanding", -3.04, -2.14, 11.41, 14.21, (1.22,1.22,.53,.53)),
+])
 export("dock_pier_physics", collision)
 print("DOCK_VISUAL_OBJECTS", len(objects), "DOCK_COLLISION_OBJECTS", len(collision))

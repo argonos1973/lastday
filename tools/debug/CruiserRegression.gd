@@ -10,7 +10,65 @@ func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
 	errors += int(not ok)
 
+func occupied_helm() -> void:
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	var sailing = preload("res://tools/debug/SailboatRegression.gd")
+	world.net = sailing.SailNetwork.new()
+	world.net.is_dedicated_server = false
+	world.add_child(world.net)
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	world.add_child(ship)
+	ship.set_physics_process(false)
+	ship.set_process(false)
+	var actor = sailing.VisualPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	ship.occupant = 1
+	ship.passenger = actor
+	actor.begin_rowing(ship)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	camera.position = Vector3(.58,2.04,-2.45)
+	camera.look_at(Vector3(0,1.55,-4.08))
+	camera.make_current()
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-52,42,0)
+	world.add_child(light)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.WHITE
+	world.add_child(env)
+	var skeleton: Skeleton3D = actor._find_skeleton(actor.third_person_model)
+	var errors_by_hand := {}
+	skeleton.skeleton_updated.connect(func():
+		for side in ["Left","Right"]:
+			var bone := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton,"mixamorig_"+side+"Hand"))
+			var rig: Dictionary = actor._grip_rig_for(skeleton,bone,side == "Left")
+			var grip := skeleton.global_transform * (skeleton.get_bone_global_pose(bone) * (rig.knuckle as Vector3))
+			var offset := ship._wheel.to_local(grip)
+			errors_by_hand[side] = Vector2(Vector2(offset.x,offset.y).length()-.34,offset.z).length()
+	)
+	for angle: float in [-ship.MAX_RUDDER,ship.MAX_RUDDER,0.0]:
+		ship.rudder = angle
+		for frame in 20:
+			ship._process(1.0/60)
+			await process_frame
+		check(errors_by_hand.size()==2 and errors_by_hand.values().max()<.10,
+				"Both hands touch the wheel at rudder %.2f: %s" % [angle,errors_by_hand])
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://outputs/coast/timon-con-personaje.png")
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	world.net.is_connected = false
+	quit(int(errors > 0))
+
 func run() -> void:
+	if "--helm-preview" in OS.get_cmdline_user_args():
+		await occupied_helm()
+		return
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
 	current_scene = world

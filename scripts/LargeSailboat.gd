@@ -297,7 +297,7 @@ func _seat_origin(seat: int) -> Vector3:
 	if sleepers.has(id):
 		return BUNK_POS[int(sleepers[id].bunk)]
 	if seat < 0:
-		return Vector3(0, 1.04, -4.24)
+		return Vector3(0, 1.04, -4.13)
 	return super(seat) * HULL_SCALE
 
 func rider_pose(actor: Node) -> Dictionary:
@@ -309,11 +309,18 @@ func rider_pose(actor: Node) -> Dictionary:
 		pose["bunk"] = true
 	elif actor == passenger:
 		pose.seat = Transform3D(Basis.IDENTITY, _seat_origin(-1))
-		var hand_y := 1.52 + .16 * sin(-rudder * 2.6)
-		pose["left"] = Vector3(-.29, hand_y, -3.69)
-		pose["right"] = Vector3(.29, 3.04-hand_y, -3.69)
-		pose.left_foot = Vector3(-.20, .55, -3.95)
-		pose.right_foot = Vector3(.20, .55, -3.95)
+		# The model faces +Z: its anatomical left is +X. The sloop's
+		# asymmetric tiller/sheet grips and windward hiking pose do not apply.
+		pose.t = 0.0
+		pose.clip = "CrewPort"
+		for hand: String in ["left","right"]:
+			var side := 1.0 if hand == "left" else -1.0
+			var angle := side * .45 - rudder * 2.6
+			var radial := Vector3(side * cos(angle), side * sin(angle), 0)
+			pose[hand] = Vector3(0,1.52,-3.69) + .34 * radial
+			pose[hand+"_axis"] = Vector3(-radial.y,radial.x,0)
+			pose[hand+"_palm"] = -radial
+			pose[hand+"_foot"] = Vector3(side * .20,.55,-3.85)
 	return pose
 
 

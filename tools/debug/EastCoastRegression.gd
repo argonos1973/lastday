@@ -93,6 +93,9 @@ func walk(body: CharacterBody3D, target: Vector3) -> bool:
 		body.velocity=horizontal.normalized()*minf(3,horizontal.length()/body.get_physics_process_delta_time())+Vector3.DOWN*2
 		body.move_and_slide()
 	print("WALK_BLOCKED position=",body.position," target=",target)
+	for i in body.get_slide_collision_count():
+		var hit := body.get_slide_collision(i)
+		print("  contact ",hit.get_collider().name," at ",hit.get_position()," normal ",hit.get_normal())
 	return false
 
 func architecture(world) -> void:
@@ -177,8 +180,6 @@ func architecture(world) -> void:
 
 
 func dock_access(world: CoastWorld) -> void:
-	var bodies := world.get_node("dock_pier_physics").find_children("*","StaticBody3D",true,false)
-	check(bodies.size() >= 19, "El embarcadero nuevo importa colisiones de caseta, pasillos y rampa")
 	var make_walker := func() -> CharacterBody3D:
 		var body := CharacterBody3D.new()
 		var shape := CollisionShape3D.new()
@@ -189,15 +190,16 @@ func dock_access(world: CoastWorld) -> void:
 		shape.position.y = .9
 		body.add_child(shape)
 		body.floor_snap_length = .45
+		body.floor_max_angle = deg_to_rad(65)
 		world.add_child(body)
-		body.position = Vector3(500,1,690)
+		body.position = Vector3(496.5,1.2,689.2)
 		return body
 	var ends := {}
 	for side in ["north","south"]:
 		var body: CharacterBody3D = make_walker.call()
-		var lane := 694.8 if side == "north" else 684.0
-		var route := [Vector3(500.5,.55,690),Vector3(503.3,.55,690),Vector3(505.3,.68,690),Vector3(505.4,.68,lane)]
-		route.append(Vector3(510.7,.68,695.8) if side == "north" else Vector3(512.3,.68,684.5))
+		var lane := 695.2 if side == "north" else 683.2
+		var route := [Vector3(501,.55,689.2),Vector3(504.8,.71,689.2),Vector3(504.8,.71,lane)]
+		route.append(Vector3(510.7,.68,695.8) if side == "north" else Vector3(512.3,.68,683.2))
 		var complete := true
 		for point: Vector3 in route:
 			complete = complete and await walk(body,point)
@@ -208,6 +210,17 @@ func dock_access(world: CoastWorld) -> void:
 	var sail: Node3D = world.east_boats["eastsail"]
 	check(east.can_board_from(ends["north"]), "El bote del embarcadero se aborda desde el costado norte")
 	check(sail.can_board_from(ends["south"]), "El velero se aborda desde el costado sur")
+	var walker: CharacterBody3D = make_walker.call()
+	# Shore -> front door -> rear gangway -> side door -> boarding gallery.
+	for target in [Vector3(505.6,.71,689.2), Vector3(509,1.62,689.2),
+			Vector3(512.7,1.62,686.3), Vector3(516.6,1.15,686.3),
+			Vector3(512.7,1.62,686.3), Vector3(512.6,1.62,692.4),
+			Vector3(512.6,.71,695.3), Vector3(512.6,1.62,692.4)]:
+		var reached := await walk(walker,target)
+		check(reached, "Cruzar el recinto y sus accesos sin saltar: "+str(target))
+		if not reached:
+			break
+	walker.free()
 
 func homestead(world: CoastWorld) -> void:
 	await physics_frame
@@ -225,7 +238,9 @@ func homestead(world: CoastWorld) -> void:
 	check(not bodies.is_empty() and not (bodies[0].collision_layer & C.BED_LAYER),
 		"La casa tiene paredes fisicas sin convertir su techo en suelo de la isla")
 	await house_entry(world)
+	Engine.time_scale = 1
 	await dock_access(world)
+	Engine.time_scale = 12
 	var manager := SurvivorBotManager.new()
 	manager.world = world
 	var pumps := [0,0,0]
