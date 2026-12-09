@@ -9,10 +9,11 @@ const I18N = {
     play: "PLAY NOW",
     streamResolution: "Game resolution",
     autoQuality: "Auto · Smooth",
+    slow: "Slow connection · 480p",
     light: "720p · Light",
     fullHD: "1080p · Full HD",
     balanced: "900p · Balanced",
-    profileNote: "Auto starts the game at 720p or 900p to fit the player. Resolution stays fixed for that session.",
+    profileNote: "Auto starts at 720p or 900p and can lower the stream resolution when the link worsens. Use Slow connection for a difficult network.",
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
@@ -37,6 +38,7 @@ const I18N = {
     starting: "starting session…",
     retryVideo: "Reconnect video",
     videoUnavailable: "Video is not ready. Reconnect video to retry in this same session.",
+    resizeFailed: "The stream did not confirm this size.",
     existingSession: "You have a game open in this browser. Resume it here, or use a private window for a second player.",
     resume: "Resume my game",
     fullscreen: "Fullscreen",
@@ -78,10 +80,11 @@ const I18N = {
     play: "JUGAR AHORA",
     streamResolution: "Resolución del juego",
     autoQuality: "Automático · Fluidez",
+    slow: "Conexión lenta · 480p",
     light: "720p · Ligero",
     fullHD: "1080p · Full HD",
     balanced: "900p · Equilibrado",
-    profileNote: "Automático inicia el juego a 720p o 900p según el espacio del vídeo. La resolución se mantiene durante esa sesión.",
+    profileNote: "Automático inicia a 720p o 900p y puede bajar la resolución del vídeo si el enlace empeora. Usa Conexión lenta para una red difícil.",
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
@@ -106,6 +109,7 @@ const I18N = {
     starting: "iniciando sesión…",
     retryVideo: "Reconectar vídeo",
     videoUnavailable: "El vídeo no está listo. Pulsa Reconectar vídeo para reintentar en esta misma sesión.",
+    resizeFailed: "El vídeo no ha confirmado esta resolución.",
     existingSession: "Ya tienes una partida abierta en este navegador. Retómala aquí o usa una ventana privada para un segundo jugador.",
     resume: "Retomar mi partida",
     fullscreen: "Pantalla completa",
@@ -168,8 +172,10 @@ const $ = id => document.getElementById(id);
 const modal = $("player-modal"), frame = $("stream"), profileSelect = $("stream-profile");
 const langBar = document.querySelector(".lang-bar");
 const tablet = installTabletControls(frame, toggleFullscreen);
-const heights = { minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
-let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, playerLink = null;
+const heights = { lento: 480, minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
+const widths = { 480: 854, 720: 1280, 900: 1600, 1080: 1920 };
+let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, adaptTimer, playerLink = null;
+let wantedHeight = 720, ceiling = 720, poor = 0, healthy = 0, lastAdjustment = 0;
 let scopedSessions = null;
 const tabKey = "ldcloud-session";
 const profileKey = "ldcloud-quality";
@@ -231,37 +237,93 @@ function requestedProfile() {
   if (profileSelect.value !== "auto") return profileSelect.value;
   const box = $("stream-box").getBoundingClientRect();
   const pixels = Math.min(box.width, box.height * 16 / 9) * window.devicePixelRatio;
+  if (navigator.connection?.saveData || /^(slow-2g|2g)$/.test(navigator.connection?.effectiveType)) return "lento";
   return pixels <= 1280 ? "bajo" : "medio";
 }
 
-function showResolution(profile) {
-  const height = heights[profile], width = height * 16 / 9;
-  $("stream-resolution").textContent = `${width} × ${height}`;
+function showResolution(height, pending = false) {
+  const width = widths[height];
+  $("stream-resolution").textContent = `${width} × ${height}${pending ? " …" : ""}`;
   $("player").style.setProperty("--native-width", `${width / window.devicePixelRatio}px`);
 }
-window.addEventListener("resize", () => { if (activeSession) showResolution(activeSession.profile); });
-frame.addEventListener("load", () => {
+window.addEventListener("resize", () => {
+  if (activeSession && wantedHeight) $("player").style.setProperty("--native-width", `${widths[wantedHeight] / window.devicePixelRatio}px`);
+});
+
+function syncSize(configure) {
   clearInterval(syncTimer);
   if (!modal.open || videoState !== "ready" || !activeSession) return;
-  const height = heights[activeSession.profile], width = height * 16 / 9;
+  const height = wantedHeight, width = widths[height];
   const until = performance.now() + 45000;
-  let configured = false;
+  let sent = 0, tries = 0;
   const sync = () => {
-    if (performance.now() >= until) return clearInterval(syncTimer);
+    if (performance.now() >= until) {
+      $("stream-resolution").textContent = frame.contentWindow?.stream_client?.resolution || "—";
+      $("stream-status").textContent = t("resizeFailed");
+      return clearInterval(syncTimer);
+    }
     const doc = frame.contentDocument, child = doc?.defaultView;
     if (!child?.webrtcInput?.inputAttached) return;
-    if (!configured) {
+    if (configure) {
       child.postMessage({ type: "setUseCssScaling", value: false }, location.origin);
       child.postMessage({ type: "setScaleLocally", value: true }, location.origin);
-      configured = true;
+      configure = false;
     }
-    const canvas = doc.getElementById("videoCanvas");
+    const canvas = doc.getElementById("videoCanvas"), video = doc.querySelector("video");
+    const exact = (canvas?.width === width && canvas.height === height)
+      || (video?.videoWidth === width && video.videoHeight === height);
     // Setting the same resolution again clears Selkies' decoder.
-    if (child.manual_resolution && canvas?.width === width && canvas.height === height) clearInterval(syncTimer);
-    else child.postMessage({ type: "setManualResolution", width, height }, location.origin);
+    if (child.manual_resolution && exact) {
+      showResolution(height);
+      clearInterval(syncTimer);
+    } else if (!tries || (tries < 2 && performance.now() - sent >= 8000)) {
+      child.postMessage({ type: "setManualResolution", width, height }, location.origin);
+      sent = performance.now();
+      tries++;
+    }
   };
   syncTimer = setInterval(sync, 1000);
   sync();
+}
+
+function changeHeight(height) {
+  if (!activeSession || !widths[height] || wantedHeight === height) return;
+  wantedHeight = height;
+  activeSession.height = height;
+  sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
+  lastAdjustment = performance.now();
+  poor = healthy = 0;
+  showResolution(height, true);
+  syncSize(false);
+}
+
+function adaptResolution() {
+  const child = frame.contentDocument?.defaultView, client = child?.stream_client;
+  const fps = child?.fps;
+  if (document.hidden || !child?.webrtcInput?.inputAttached || !client?.resolution
+      || !(fps > 0) || !["ok", "poor"].includes(client.connection)) { poor = healthy = 0; return; }
+  const target = activeSession.profile === "maximo" ? 60 : 30;
+  const slow = client.connection === "poor" || fps < target * .75;
+  poor = slow ? poor + 1 : 0;
+  healthy = !slow && fps >= target * .90 ? healthy + 1 : 0;
+  if (performance.now() - lastAdjustment < 15000) return;
+  const steps = [480, 720, 900, 1080], i = steps.indexOf(wantedHeight);
+  if (poor >= 3 && i > 0) changeHeight(steps[i-1]);
+  else if (healthy >= 20 && wantedHeight < ceiling) changeHeight(steps[i+1]);
+}
+
+function startAdaptation() {
+  clearInterval(adaptTimer);
+  lastAdjustment = performance.now();
+  poor = healthy = 0;
+  if (activeSession?.auto && modal.open && videoState === "ready") adaptTimer = setInterval(adaptResolution, 3000);
+}
+
+frame.addEventListener("load", () => {
+  syncSize(true);
+  // Selkies adapts bitrate first; resolution follows only after sustained poor
+  // samples so one lost window does not reset the decoder.
+  startAdaptation();
 });
 
 async function api(path, opts = {}) {
@@ -356,12 +418,15 @@ function showModal() {
     tablet.start();
   }
 }
-function openPlayer(s, url) {
-  activeSession = { id: s.id, profile: s.profile, scoped: Boolean(s.control_url) };
+function openPlayer(s, url, saved = null) {
+  ceiling = heights[s.profile] || 720;
+  wantedHeight = widths[saved?.height] ? Number(saved.height) : ceiling;
+  activeSession = { id: s.id, profile: s.profile, scoped: Boolean(s.control_url),
+    height: wantedHeight, auto: saved ? saved.auto === true : profileSelect.value === "auto" };
   launchUrl = url;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
   showModal();
-  showResolution(s.profile);
+  showResolution(wantedHeight, true);
   $("hide-player").disabled = false;
   $("end").disabled = false;
   connectVideo();
@@ -422,6 +487,7 @@ modal.addEventListener("close", () => {
   ++attempt;
   videoState = "idle";
   clearInterval(syncTimer);
+  clearInterval(adaptTimer);
   tablet.stop();
   frame.contentDocument?.exitPointerLock?.();
   frame.removeAttribute("src");
@@ -453,7 +519,7 @@ async function resumeTab() {
   try {
     const { session } = await api(controlUrl(saved));
     if (session.id === saved.id && ["running", "starting"].includes(session.state)) {
-      openPlayer(session);
+      openPlayer(session, null, saved);
       return true;
     }
   } catch (e) {
@@ -494,7 +560,7 @@ function waitForSlot(profile) {
 async function createSession(profile) {
   showModal();
   profile ||= requestedProfile();
-  showResolution(profile);
+  showResolution(heights[profile], true);
   $("stream-status").textContent = t("creating");
   $("retry-video").disabled = $("end").disabled = $("hide-player").disabled = true;
   const r = await api("/api/session", {

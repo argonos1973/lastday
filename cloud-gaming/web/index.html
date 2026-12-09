@@ -25,12 +25,13 @@
     <label class="quality" for="stream-profile"><span data-i18n="streamResolution">Game resolution</span>
       <select id="stream-profile">
         <option value="auto" selected data-i18n="autoQuality">Auto · Smooth</option>
+        <option value="lento" data-i18n="slow">Slow connection · 480p</option>
         <option value="bajo" data-i18n="light">720p · Light</option>
         <option value="medio" data-i18n="balanced">900p · Balanced</option>
         <option value="alto" data-i18n="fullHD">1080p · Full HD</option>
       </select>
     </label>
-    <p class="small profile-note" data-i18n="profileNote">Auto starts the game at 720p or 900p to fit the player. Resolution stays fixed for that session.</p>
+    <p class="small profile-note" data-i18n="profileNote">Auto starts at 720p or 900p and can lower the stream resolution when the link worsens. Use Slow connection for a difficult network.</p>
     <div id="lan-banner" class="lan-banner" hidden>
       <strong data-i18n="lanTitle">Fast local connection available</strong>
       <p data-i18n="lanBody">This device is on the server's own network. Direct access skips the internet round trip.</p>
@@ -108,6 +109,6 @@
 </section>
 </dialog>
 <script src="/assets/tablet.js?v=account-lan1"></script>
-<script src="/assets/app.js?v=account-lan1"></script>
+<script src="/assets/app.js?v=adaptive-video1"></script>
 </body>
 </html>

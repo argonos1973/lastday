@@ -71,11 +71,12 @@ AUTH_THROTTLE = {}
 PLAYER_COOKIE_MAX_AGE = 400 * 24 * 3600
 PLAYERS_FILE = STATE / "players.json"
 PROFILES = {
-    "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 8000, "min_bitrate": 2500},
-    "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 12000, "min_bitrate": 3000},
-    "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 16000, "min_bitrate": 4000},
-    "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 20000, "min_bitrate": 5000},
-    "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 25000, "min_bitrate": 6000},
+    "lento":   {"w": 854, "h": 480, "fps": 30, "bitrate": 4500, "min_bitrate": 800},
+    "minimo":  {"w": 1280, "h": 720, "fps": 30, "bitrate": 8000, "min_bitrate": 1200},
+    "bajo":    {"w": 1280, "h": 720, "fps": 30, "bitrate": 12000, "min_bitrate": 1500},
+    "medio":   {"w": 1600, "h": 900, "fps": 30, "bitrate": 16000, "min_bitrate": 2000},
+    "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 20000, "min_bitrate": 2500},
+    "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 25000, "min_bitrate": 3000},
 }
 SESSIONS = {}
 QUEUE = []

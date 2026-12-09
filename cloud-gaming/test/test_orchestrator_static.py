@@ -36,6 +36,9 @@ assert 'CONTROL_COOKIE = "ldc_control"' in orch.read_text(), "exclusive session 
 assert "SELKIES_ENABLE_SHARING=false" in orch.read_text(), "only one browser can control one game"
 assert '"/api/account/login"' in orch.read_text() and '"/api/account/register"' in orch.read_text()
 assert "new_survivor_confirmation_required" not in orch.read_text(), "old guest admission was removed"
+assert '"lento"' in orch.read_text() and '"min_bitrate": 800' in orch.read_text(), "slow links need a 480p profile with a low adaptive bitrate floor"
+assert 'value="lento"' in (root / "web" / "index.html").read_text(), "players must be able to choose the slow-connection profile"
+assert "adaptResolution" in app and "changeHeight" in app and "setManualResolution" in app, "auto mode must adjust stream resolution without replacing the session"
 for file in root.rglob("*"):
     if file.is_file() and file.suffix in (".py", ".js", ".html", ".css", ".md", ".cjs", ".sh", ".yml"):
         for line in file.read_text(errors="ignore").splitlines():

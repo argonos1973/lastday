@@ -145,11 +145,12 @@ La comprobación gráfica debe usar el `HUD` y `PlayerController` reales: abrir 
 
 | perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|
-| `minimo` | 1280×720 | 30 | 2,5–8 Mbps |
-| `bajo` | 1280×720 | 30 | 3–12 Mbps |
-| `medio` | 1600×900 | 30 | 4–16 Mbps |
-| `alto` | 1920×1080 | 30 | 5–20 Mbps |
-| `maximo` | 1920×1080 | 60 | 6–25 Mbps |
+| `lento` | 854×480 | 30 | 0,8–4,5 Mbps |
+| `minimo` | 1280×720 | 30 | 1,2–8 Mbps |
+| `bajo` | 1280×720 | 30 | 1,5–12 Mbps |
+| `medio` | 1600×900 | 30 | 2–16 Mbps |
+| `alto` | 1920×1080 | 30 | 2,5–20 Mbps |
+| `maximo` | 1920×1080 | 60 | 3–25 Mbps |
 
 Selkies arranca conservadoramente y ajusta el bitrate dentro de ese rango según
 el caudal que aguante cada camino. Dos sesiones comparten la subida disponible
@@ -163,10 +164,10 @@ terminó entre 10 y 33 ms tras picos iniciales de 110 ms; no hubo nuevos
 episodios de bloqueo en el último minuto. La prueba mide el reparto adaptativo,
 no el caudal exacto que Cloudflare dará a cada jugador.
 
-**Automático · Fluidez** elige `bajo` si el vídeo de la modal ocupa hasta 1280 píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio que deja el mando); en otro caso elige `medio`. Se decide **antes** de crear la sesión. La selección manual admite 720p, 900p y 1080p y se recuerda en ese navegador. Girar la tablet, ampliar la imagen o retomar una sesión no cambia su resolución. El
+**Automático · Fluidez** elige `bajo` si el vídeo de la modal ocupa hasta 1280 píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio que deja el mando); en otro caso elige `medio`. Si el navegador declara ahorro de datos o una red 2G elige `lento`. Se decide **antes** de crear la sesión. La selección manual admite 480p, 720p, 900p y 1080p y se recuerda en ese navegador. En una sesión creada como automática, tres muestras malas separadas por 3 s bajan un escalón de resolución (1080→900→720→480) sin sustituir contenedor ni partida; veinte muestras buenas permiten recuperar un escalón hasta el techo inicial, nunca por encima. Selkies sigue controlando primero el bitrate. Girar la tablet o ampliar la imagen no cambia esa decisión. El
 lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
 la ventana: maximizar X11 por sí solo no garantiza que la partida ocupe todo
-el fotograma. El reproductor usa la resolución de la sesión admitida. En
+el fotograma. El reproductor usa la resolución efectiva de la sesión. En
 ventana y en pantalla completa no amplía los píxeles físicos salvo que el
 jugador active **Ampliar imagen**. Esta opción solo cambia el tamaño en la
 pantalla; no cambia el vídeo ni reinicia el juego.

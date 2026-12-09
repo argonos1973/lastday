@@ -17,13 +17,17 @@ window.webrtcInput={element:canvas,inputAttached:true,
 document.querySelector('#ld-controls-hint button').onclick=()=>window.webrtcInput.enterGamingMode();
 window.inventoryVisible=false;
 addEventListener('keydown', e=>{if(e.key==='Tab' && !e.repeat){inventoryVisible=!inventoryVisible;e.preventDefault()}},true);
+window.fps=30;
+window.stream_client={transport:'websockets',codec:'h264',resolution:'1280x720',connection:'ok'};
 onmessage=e=>{if(e.data.type==='setManualResolution'){
-  canvas.width=e.data.width;canvas.height=e.data.height;window.manual_resolution=true;}}
+  canvas.width=e.data.width;canvas.height=e.data.height;window.manual_resolution=true;
+  stream_client.resolution=canvas.width+'x'+canvas.height;}}
 </script>`;
 
 async function exercise(browser, opts, profile, expected, hybrid = false) {
   const page = await browser.newPage({ ...opts, locale: "es-ES" });
   const errors = [];
+  if (hybrid) await page.clock.install();
   page.on("pageerror", e => errors.push(e.message));
   if (hybrid) await page.addInitScript(() => Object.defineProperty(navigator, "maxTouchPoints", {get: () => 5}));
   const sid = "aa00ff22", url = `/api/session/${sid}`;
@@ -62,6 +66,19 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       return c?.height === h && c.width === h * 16 / 9;
     }, height);
     await pixels();
+    if (hybrid && profile === "auto") {
+      const child = page.frames().find(f => f.url().endsWith(`/s/${sid}/`));
+      await child.evaluate(() => { stream_client.connection = "poor"; });
+      await page.clock.runFor(19000);
+      assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
+        "sustained poor websockets must lower automatic resolution to 480p");
+      await child.evaluate(() => { stream_client.connection = "ok"; });
+      await page.clock.runFor(30000);
+      assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
+        "brief good samples must not oscillate the decoder");
+      await page.clock.runFor(35000);
+      await pixels();
+    }
     const remote = page.frameLocator("#stream").locator("canvas");
     assert.equal(await remote.evaluate(() => document.fullscreenEnabled), false);
     const events = () => remote.evaluate(() => window.events);
