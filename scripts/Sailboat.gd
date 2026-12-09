@@ -526,8 +526,11 @@ func _sync_passenger() -> void:
 		passenger = actor
 		if actor.get("rowing_boat") != self:
 			passenger.begin_rowing(self)
-	passenger.global_position = to_global(_seat_origin(-1))
-	passenger.rotation.y = rotation.y + PI
+	if occupant_standing:
+		passenger.global_position = to_global(_stand_offset)
+	else:
+		passenger.global_position = to_global(_seat_origin(-1))
+		passenger.rotation.y = rotation.y + PI
 
 func _sync_authoritative_position() -> void:
 	var riders := {occupant: -1} if occupant != 0 else {}
@@ -535,7 +538,8 @@ func _sync_authoritative_position() -> void:
 		if int(crew[seat]) != 0:
 			riders[int(crew[seat])] = seat
 	for id: int in riders:
-		var pos := to_global(_seat_origin(int(riders[id])))
+		var seat := int(riders[id])
+		var pos := to_global(_stand_offset) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
 		if world.get("net") != null and world.net.players.has(id):
 			world.net.players[id]["pos"] = pos
 			world.net.players[id]["rot"] = rotation.y + PI

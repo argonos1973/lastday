@@ -8,7 +8,7 @@ extends "res://scripts/Sailboat.gd"
 ##     física de vela en simulate(), autopilot_input(), docking_route(),
 ##     ocupación/reserva/red/guardado heredados de Rowboat.gd / EastBoat.gd.
 ## Este barco hereda TODO eso y añade, sin tocar Sailboat.gd:
-##   1. Casco mayor (12,5 m, 3,7 m de manga, calado 0,85 m, 3.200 kg).
+##   1. Casco mayor (15,1 m, 4,55 m de manga, calado 1,0 m, 6.500 kg).
 ##   2. Bodega persistente (peso + slots) con store_item / take_item / list.
 ##   3. Camarote habitable: 2 literas, cocina, refugio; se duerme a bordo.
 ##   4. Remolque de un bote de remos por popa (tow_boat / release_tow).
@@ -78,7 +78,7 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
 const BUNK_POS := [Vector3(-.84, 1.48, 2.85), Vector3(.84, 1.48, 2.85)]
-const GALLEY_POS := Vector3(0.85, 1.1, 1.45)
+const GALLEY_POS := Vector3(-.82, 1.42, 1.12)
 const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
 const CABIN_BOUNDS := Rect2(-1.25, .95, 2.5, 3.45)  # x, z locales del camarote
 # Ojos de buey REALES: 3 por banda (y 2,02; z 1,4 / 2,65 / 3,9),
@@ -87,7 +87,7 @@ const CABIN_BOUNDS := Rect2(-1.25, .95, 2.5, 3.45)  # x, z locales del camarote
 # en z=2,62 y el paso central quedaría bloqueado si la puerta fuera centrada.
 const PORTLIGHT_POS := [Vector3(-1.31, 2.02, 1.40), Vector3(-1.31, 2.02, 2.65), Vector3(-1.31, 2.02, 3.90), Vector3(1.31, 2.02, 1.40), Vector3(1.31, 2.02, 2.65), Vector3(1.31, 2.02, 3.90)]
 const PORTLIGHT_RADIUS := 0.265
-const CABIN_DOOR_POS := Vector3(0.63, 1.6, .8)  # puerta, desplazada a estribor
+const CABIN_DOOR_POS := Vector3(.66, 1.6, .8)  # puerta, desplazada a estribor
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
 const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
@@ -185,16 +185,11 @@ func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
 	var rope := MeshInstance3D.new()
 	rope.name = mesh_name
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = .02
-	cylinder.bottom_radius = .02
-	cylinder.height = 1.0
-	cylinder.radial_segments = 5
+	rope.mesh = ArrayMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(.55, .48, .32)
 	mat.roughness = .95
-	cylinder.material = mat
-	rope.mesh = cylinder
+	rope.set_meta("rope_material", mat)
 	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rope.visible = false
 	add_child(rope)
@@ -322,7 +317,71 @@ func rider_pose(actor: Node) -> Dictionary:
 
 func is_at_helm(peer_id: int) -> bool:
 	# Quien gobierna el barco es el occupant (asiento -1, timón).
-	return occupant != 0 and occupant == peer_id
+	return occupant != 0 and occupant == peer_id and not occupant_standing
+
+
+func _cabin_floor_walkable(local: Vector2) -> bool:
+	if local.y < .95 or local.y > 4.25:
+		return false
+	# Pasillo central; los extremos permiten rodear las literas sin atravesarlas.
+	# El palo baja por el centro del camarote; hay que rodearlo por los lados.
+	if absf(local.x) <= .16 and absf(local.y - 2.62) <= .18:
+		return false
+	if absf(local.x) <= .45:
+		return true
+	# El mueble de cocina ocupa babor-popa; no se puede atravesar al entrar.
+	if local.y < 1.55 and local.x < -.38:
+		return false
+	return (local.y < 1.75 or local.y > 3.85) and absf(local.x) <= 1.0
+
+
+func boat_local_walkable(local: Vector2) -> bool:
+	# Bañera, pasillo de la compañía, interior del camarote, pasillos laterales
+	# y cubierta de proa. Los huecos entre zonas son paredes, mamparos o borda.
+	if local.y >= -6.35 and local.y <= .82 and absf(local.x) <= 1.42:
+		return true
+	if local.y >= .68 and local.y <= 1.05 and local.x >= .28 and local.x <= 1.04:
+		return true
+	if _cabin_floor_walkable(local):
+		return true
+	if local.y >= .75 and local.y <= 4.55 and absf(local.x) >= 1.28 and absf(local.x) <= 1.98:
+		return true
+	if local.y > 4.55 and local.y <= 7.15:
+		var width := lerpf(1.75, .28, inverse_lerp(4.55, 7.15, local.y))
+		return absf(local.x) <= width
+	return false
+
+
+func boat_local_path_clear(from: Vector2, to: Vector2) -> bool:
+	# Los extremos por sí solos permitirían saltar del camarote a la cubierta
+	# lateral atravesando el costado; la trayectoria también debe ser caminable.
+	for i in range(1, 9):
+		if not boat_local_walkable(from.lerp(to, float(i) / 8.0)):
+			return false
+	return true
+
+
+func _offset_overboard(off: Vector3) -> bool:
+	return absf(off.x) > 2.08 or off.z < -6.55 or off.z > 7.25
+
+
+func boat_deck_height(local: Vector2) -> float:
+	if _cabin_floor_walkable(local) or (local.y >= .68 and local.y <= 1.05 and local.x >= .28 and local.x <= 1.04):
+		return .60
+	if local.y > 4.55:
+		return lerpf(1.48, 1.76, inverse_lerp(4.55, 7.15, local.y))
+	if local.y >= .75 and absf(local.x) >= 1.28:
+		return 1.38 + .035 * local.y
+	return .62
+
+
+func request_toggle_stand() -> void:
+	# En el crucero E no intercambia el timón: el timonel se levanta y puede
+	# caminar por cubierta o entrar al camarote. Al pulsar E de nuevo vuelve.
+	if _authority():
+		request_action(local_peer(), "stand")
+	else:
+		_remote_action("stand")
 
 
 func station_position(station: String) -> Vector3:
@@ -514,12 +573,33 @@ func _bunk_taken(bunk: int) -> bool:
 	return false
 
 
+func _nearest_free_bunk(local: Vector3, max_distance := 1.45) -> int:
+	var best := -1
+	var best_distance := max_distance
+	for i in BUNKS:
+		if _bunk_taken(i):
+			continue
+		var flat := Vector2(local.x - BUNK_POS[i].x, local.z - BUNK_POS[i].z).length()
+		if flat < best_distance:
+			best_distance = flat
+			best = i
+	return best
+
+
+func _actor_local_on_deck(peer_id: int) -> Vector3:
+	var actor := _actor_for(peer_id)
+	return to_local(actor.global_position) if actor != null else Vector3.INF
+
+
 func can_sleep(peer_id: int) -> bool:
 	if not carries(peer_id):
 		return false
 	if velocity.length() > SLEEP_MIN_SPEED and not anchored:
 		return false
-	return free_bunk() >= 0
+	if peer_id == occupant and not occupant_standing:
+		return false
+	var local := _actor_local_on_deck(peer_id)
+	return is_sheltered(local) and _nearest_free_bunk(local) >= 0
 
 
 func sleep_in_cabin(peer_id: int) -> bool:
@@ -530,10 +610,17 @@ func sleep_in_cabin(peer_id: int) -> bool:
 		return true
 	if not can_sleep(peer_id):
 		return false
-	var bunk := free_bunk()
+	var local := _actor_local_on_deck(peer_id)
+	var bunk := _nearest_free_bunk(local)
 	if bunk < 0:
 		return false
 	sleepers[peer_id] = {"bunk": bunk, "seconds": 0.0}
+	if peer_id == occupant:
+		# Al despertar el tripulante sigue de pie en el pasillo del camarote,
+		# no reaparece en el timón. La pose dormida sí usa la litera exacta.
+		occupant_standing = true
+		var aisle_x := signf(BUNK_POS[bunk].x) * .32
+		_stand_offset = Vector3(aisle_x, boat_deck_height(Vector2(aisle_x, BUNK_POS[bunk].z)), BUNK_POS[bunk].z)
 	_send_state()
 	return true
 
@@ -582,22 +669,105 @@ func _sync_sleepers() -> void:
 
 
 func use_galley(peer_id: int) -> bool:
-	# Cocinar / comer en la cocina del camarote.
-	# TODO COOKING-API: no se encontró un sistema de cocina en el repo.
-	# Hoy solo valida estar a bordo y junto a la cocina; la cocción real
-	# se hace cuando el actor o el mundo expongan cook_item().
+	# Fogón del camarote: misma transacción de carne/pez ensartado que una
+	# fogata encendida, pero exige estar físicamente junto a la cocina.
 	if not carries(peer_id):
 		return false
+	if peer_id == occupant and not occupant_standing:
+		return false
 	var actor := _actor_for(peer_id)
-	if actor == null:
+	if actor == null or actor.inventory == null:
 		return false
 	if to_local(actor.global_position).distance_to(GALLEY_POS) > 1.6:
 		return false
-	if actor.has_method("cook_item"):
-		return bool(actor.cook_item())
-	if world != null and world.has_method("cook_item"):
-		return bool(world.cook_item(actor, self))
-	return false
+	if get_meta("galley_cooking", null) != null:
+		return false
+	var held = actor.get_held_item() if actor.has_method("get_held_item") else null
+	if (held == null or (held.item_name != "Carne ensartada" and held.item_name != "Pez ensartado")) and actor.has_method("_select_held_item"):
+		for i in range(actor.inventory.items.size()):
+			var it = actor.inventory.items[i]
+			if it != null and (str(it.item_name) == "Carne ensartada" or str(it.item_name) == "Pez ensartado"):
+				actor._select_held_item(i)
+				held = actor.get_held_item()
+				break
+	if held == null or (held.item_name != "Carne ensartada" and held.item_name != "Pez ensartado"):
+		if actor.has_signal("notice"):
+			actor.notice.emit(GameLang.t("Necesitas carne o pez ensartado para usar la cocina.", "You need skewered meat or fish to use the galley."))
+		return false
+	set_meta("galley_cooking", true)
+	_cook_in_galley(peer_id, actor, held)
+	return true
+
+
+func _cook_in_galley(peer_id: int, actor, held) -> void:
+	# Temporizador explícito: descartar el retorno de una función con await no
+	# garantiza que continúe en GDScript, y la comida no puede depender de eso.
+	var state := {
+		"peer": peer_id,
+		"actor": actor,
+		"fish": held.item_name == "Pez ensartado",
+		"raw": "Pez ensartado" if held.item_name == "Pez ensartado" else "Carne ensartada",
+		"species": str(held.get_meta("species", "")) if held.has_meta("species") else "",
+		"serial": int(actor.get("_action_serial")) if "_action_serial" in actor else 0,
+	}
+	set_meta("galley_cooking", state)
+	if world.has_method("_play_actor_action"):
+		world._play_actor_action(actor, "cook", 10.0)
+	if actor.has_signal("notice"):
+		actor.notice.emit(GameLang.t("Cocinando en la cocina del camarote...", "Cooking in the cabin galley..."))
+	var timer := Timer.new()
+	timer.wait_time = 10.0
+	timer.one_shot = true
+	add_child(timer)
+	timer.timeout.connect(_finish_cook_in_galley.bind(state, timer))
+	timer.start()
+
+
+func _finish_cook_in_galley(state: Dictionary, timer: Timer) -> void:
+	if is_instance_valid(timer):
+		timer.queue_free()
+	set_meta("galley_cooking", null)
+	var peer_id := int(state.get("peer", 0))
+	var actor = state.get("actor")
+	if actor == null or not is_instance_valid(actor) or not carries(peer_id):
+		return
+	if "_action_serial" in actor and int(actor.get("_action_serial")) != int(state.get("serial", 0)):
+		return
+	if actor.get("is_dead") == true:
+		return
+	if peer_id == occupant and not occupant_standing:
+		return
+	if to_local(actor.global_position).distance_to(GALLEY_POS) > 1.8:
+		return
+	var raw_name := str(state.get("raw", ""))
+	var held_after = actor.get_held_item() if actor.has_method("get_held_item") else null
+	if held_after == null or held_after.item_name != raw_name:
+		return
+	var is_fish := bool(state.get("fish", false))
+	var sp := str(state.get("species", ""))
+	var row = GameConst.COOKED_FISH if is_fish else GameConst.COOKED_MEAT.get(sp, GameConst.COOKED_MEAT[""])
+	var cooked_item = ItemScript.create(str(row[0]), "food", float(row[2]), 1, float(row[1]))
+	var removed := false
+	for i in range(actor.inventory.items.size()):
+		if actor.inventory.items[i] != null and actor.inventory.items[i].item_name == raw_name:
+			actor.inventory.remove_index(i)
+			removed = true
+			break
+	if not removed:
+		return
+	if actor.inventory.add_item(cooked_item):
+		var stats = actor.get("stats")
+		if stats != null and stats.has_method("add_hot_food"):
+			stats.add_hot_food(2)
+		if actor.has_signal("notice"):
+			actor.notice.emit(GameLang.t("Has cocinado %s en la cocina.", "You cooked %s in the galley.") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
+	else:
+		# No debe perderse el crudo si la mochila se llenó durante la espera.
+		actor.inventory.add_item(held_after)
+	if actor.inventory.has_signal("changed"):
+		actor.inventory.changed.emit()
+	if actor.has_method("_sync_held_item"):
+		actor._sync_held_item()
 
 
 # ================================================================ remolque
@@ -678,6 +848,18 @@ func _tow_point_world() -> Vector3:
 	return to_global(Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4))
 
 
+func _tow_ship_attachment_world() -> Vector3:
+	if towed_boat == null or velocity.length() >= .6:
+		return _tow_point_world()
+	var tender_local := to_local(towed_boat.global_position)
+	var side := signf(tender_local.x)
+	if side == 0.0:
+		side = 1.0
+	# Fondeado, el cabo del auxiliar va a una cornamusa de costado como un
+	# cabo de amarre normal; en marcha se remolca desde popa.
+	return to_global(Vector3(side * LARGE_HALF_BEAM * .82, .78, -.55))
+
+
 func tender_abeam_position() -> Vector3:
 	# Costado despejado del muelle: con la proa al este el lado franco es -x local.
 	return global_position - global_basis.z * 2.0 - global_basis.x * (LARGE_HALF_BEAM + 2.3)
@@ -699,7 +881,7 @@ func _update_tow(delta: float) -> void:
 	# Parado o fondeado el auxiliar se recoge al costado (como un bote
 	# amarrado a la aleta); navegando pasa a popa a TOW_ROPE_LENGTH.
 	var moving := clampf(velocity.length() / 1.5, 0.0, 1.0)
-	var aft: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH)
+	var aft: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH + 2.0)
 	var target: Vector3 = tender_abeam_position().lerp(aft, moving)
 	var distance: float = towed_boat.global_position.distance_to(global_position)
 	if distance > TOW_BREAK_DISTANCE:
@@ -726,27 +908,74 @@ func _update_tow_rope() -> void:
 	if towed_boat == null or not is_instance_valid(towed_boat):
 		_tow_rope.visible = false
 		return
-	_set_rope_mesh(_tow_rope, _tow_point_world(), towed_boat.global_position + Vector3(0, .4, 0), .6)
+	var tender_bow: Vector3 = towed_boat.global_position + towed_boat.global_basis.z * 1.9 + Vector3(0, .35, 0)
+	var ship_point := _tow_ship_attachment_world()
+	var span := ship_point.distance_to(tender_bow)
+	var slack := maxf(0.0, TOW_ROPE_LENGTH + 2.0 - span)
+	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.12 + slack * .12, .14, .55))
 
 
 func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) -> void:
-	# Igual que Sailboat._set_rope(), pero a/b llegan en mundo: se pasan a
-	# local del barco antes de calcular, porque rope.transform es local.
+	# Tube of nine rings in ship-local space. Sag makes the tow painter dip
+	# naturally instead of looking like a rigid wooden pole; sag 0 remains a
+	# straight chain for the anchor.
 	if rope == null:
 		return
 	var a_local := to_local(a)
 	var b_local := to_local(b)
-	var mid := (a_local + b_local) * .5
-	var axis := b_local - a_local
-	var length := axis.length()
-	if length < .01:
+	if a_local.distance_squared_to(b_local) < .0001:
 		rope.visible = false
 		return
+	const SIDES := 6
+	const RINGS := 9
+	const RADIUS := .022
+	var points: Array[Vector3] = []
+	for i in RINGS:
+		var t := float(i) / float(RINGS - 1)
+		var p := a_local.lerp(b_local, t)
+		p.y -= sin(t * PI) * sag
+		points.append(p)
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for i in RINGS:
+		var previous: Vector3 = points[maxi(0, i - 1)]
+		var next: Vector3 = points[mini(RINGS - 1, i + 1)]
+		var tangent := (next - previous).normalized()
+		var reference := Vector3.UP if absf(tangent.y) < .9 else Vector3.FORWARD
+		var side := tangent.cross(reference).normalized()
+		var up := side.cross(tangent).normalized()
+		for j in SIDES:
+			var angle := TAU * float(j) / float(SIDES)
+			var normal := (side * cos(angle) + up * sin(angle)).normalized()
+			normals.append(normal)
+			vertices.append(points[i] + normal * RADIUS)
+	for i in RINGS - 1:
+		for j in SIDES:
+			var nxt := (j + 1) % SIDES
+			var r0 := i * SIDES + j
+			var r1 := i * SIDES + nxt
+			var r2 := (i + 1) * SIDES + j
+			var r3 := (i + 1) * SIDES + nxt
+			indices.append_array([r0, r2, r1, r1, r2, r3])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := rope.mesh as ArrayMesh
+	if mesh == null:
+		mesh = ArrayMesh.new()
+		rope.mesh = mesh
+	if mesh.get_surface_count() > 0:
+		mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material = rope.get_meta("rope_material", null)
+	if material is Material:
+		mesh.surface_set_material(0, material)
+	rope.transform = Transform3D.IDENTITY
 	rope.visible = true
-	var y := axis / length
-	var x := y.cross(Vector3.FORWARD if absf(y.z) < .9 else Vector3.RIGHT).normalized()
-	var z := x.cross(y).normalized()
-	rope.transform = Transform3D(Basis(x, y * length, z), mid)
+
 
 
 # ================================================================ ancla
@@ -912,8 +1141,13 @@ func transfer_tender(sender: int) -> bool:
 
 
 func passenger_prompt() -> String:
-	var controls := GameLang.t("K: bodega | B: litera", "K: hold | B: bunk")
-	if is_at_helm(local_peer()):
+	var controls := "K: bodega"
+	if occupant_standing and occupant == local_peer():
+		if is_sheltered(_stand_offset) and _nearest_free_bunk(_stand_offset) >= 0:
+			controls += GameLang.t(" | B: dormir", " | B: sleep")
+		if _stand_offset.distance_to(GALLEY_POS) <= 1.6:
+			controls += GameLang.t(" | C: cocina", " | C: galley")
+	elif is_at_helm(local_peer()):
 		controls += GameLang.t(" | G: ancla | Y: remolque | J: al bote", " | G: anchor | Y: tow | J: board tender")
 	return super() + "\n" + controls
 
@@ -924,6 +1158,26 @@ func request_action(sender: int, action: String) -> void:
 	if action in ["anchor_down","anchor_up","tow_attach","tow_release"] and not is_at_helm(sender):
 		return
 	match action:
+		"stand":
+			if occupant == sender and not sleepers.has(sender) and _rate_ok(sender):
+				var actor := _actor_for(sender)
+				var helm := _seat_origin(-1)
+				if occupant_standing:
+					# Volver a sentarse exige regresar junto a la rueda; no hay
+					# teletransporte desde el camarote o la proa al timón.
+					var helm_distance := Vector2(_stand_offset.x - helm.x, _stand_offset.z - helm.z).length()
+					if helm_distance > 1.2:
+						return
+					if actor != null and not bool(actor.get("is_puppet")) and not actor.prepare_to_row():
+						return
+				occupant_standing = not occupant_standing
+				_axis = Vector2.ZERO
+				if occupant_standing:
+					_stand_offset = Vector3(helm.x, boat_deck_height(Vector2(helm.x, helm.z)), helm.z)
+				else:
+					_stand_offset = Vector3.ZERO
+				_send_state()
+			return
 		"tender":
 			transfer_tender(sender)
 			return

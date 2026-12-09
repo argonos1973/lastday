@@ -2396,6 +2396,7 @@ func _input(event: InputEvent) -> void:
 				KEY_G: command = "anchor_up" if rowing_boat.anchored else "anchor_down"
 				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
+				KEY_C: command = "galley"
 			if not command.is_empty():
 				rowing_boat.deck_command(command)
 				get_viewport().set_input_as_handled()
@@ -2674,7 +2675,7 @@ func _use_inventory_index(index: int) -> void:
 	if item_type in ["ammo","ammo_shell"]:
 		_load_ammo_item(item, index)
 		return
-	if _is_sailing() and item_type in ["food", "water", "medical"]:
+	if _is_sailing() and not _boat_standing and item_type in ["food", "water", "medical"]:
 		_consume_aboard(item)
 		return
 	# Food items: first put in hand, then eat with animation when used again
@@ -4473,9 +4474,15 @@ func _physics_process_impl(delta: float) -> void:
 			is_rowing = false
 			var boat_move := _boat_movement_input()
 			is_moving = boat_move.length_squared() > 0.001
-			_boat_local_offset.x = clampf(_boat_local_offset.x + boat_move.x * 1.6 * delta, -1.0, 1.0)
-			_boat_local_offset.y = clampf(_boat_local_offset.y + boat_move.y * 1.6 * delta, -2.6, 2.7)
-			global_position = rowing_boat.to_global(Vector3(_boat_local_offset.x, 0.5, _boat_local_offset.y))
+			var desired_offset := Vector2(
+				_boat_local_offset.x + boat_move.x * 1.6 * delta,
+				_boat_local_offset.y + boat_move.y * 1.6 * delta)
+			if rowing_boat.has_method("clamp_boat_local_move"):
+				_boat_local_offset = rowing_boat.clamp_boat_local_move(_boat_local_offset, desired_offset)
+			else:
+				_boat_local_offset = desired_offset
+			var deck_y: float = rowing_boat.boat_deck_height(_boat_local_offset) if rowing_boat.has_method("boat_deck_height") else 0.5
+			global_position = rowing_boat.to_global(Vector3(_boat_local_offset.x, deck_y, _boat_local_offset.y))
 			var facing := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
 			rotation.y = atan2(-facing.x, -facing.z)
 			_update_third_person_animation(is_moving, delta)
@@ -8016,7 +8023,7 @@ func _request_stand_for_items() -> void:
 		rowing_boat.request_toggle_stand()
 
 func _select_held_item(index: int) -> void:
-	if _is_sailing():
+	if _is_sailing() and not _boat_standing:
 		notice.emit(GameLang.t("En el velero necesitas las manos para navegar.", "On the sailboat your hands are busy sailing."))
 		return
 	if is_instance_valid(rowing_boat) and not _boat_standing:
@@ -9782,7 +9789,7 @@ func get_back_item_data(slot: int) -> Dictionary:
 	return data.duplicate(true) if data is Dictionary else {}
 
 func use_back_item(slot: int = -1) -> bool:
-	if _is_sailing():
+	if _is_sailing() and not _boat_standing:
 		return false
 	_request_stand_for_items()
 	if slot < 0:
@@ -13443,10 +13450,10 @@ func begin_rowing(boat: Node3D) -> void:
 func update_rowing_pose(time: float) -> void:
 	if not is_instance_valid(rowing_boat):
 		return
-	if _is_sailing():
+	var standing := bool(rowing_boat.get("occupant_standing"))
+	if _is_sailing() and not standing:
 		_update_sailing_pose()
 		return
-	var standing := bool(rowing_boat.get("occupant_standing"))
 	if standing != _boat_standing:
 		_set_boat_standing(standing)
 	var base := rowing_boat.global_transform
@@ -13485,7 +13492,8 @@ func update_rowing_pose(time: float) -> void:
 func _set_boat_standing(standing: bool) -> void:
 	_boat_standing = standing
 	if standing:
-		_boat_local_offset = Vector2.ZERO
+		var initial_offset = rowing_boat.get("_stand_offset") if is_instance_valid(rowing_boat) else null
+		_boat_local_offset = Vector2(initial_offset.x, initial_offset.z) if initial_offset is Vector3 else Vector2.ZERO
 		if third_person_model != null:
 			third_person_model.transform = _rowing_model_transform
 		if third_person_animation_player != null and not third_person_idle_animation.is_empty():

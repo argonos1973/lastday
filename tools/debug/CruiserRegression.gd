@@ -99,9 +99,55 @@ func run() -> void:
 	ship._request_times.clear()
 	ship.request_action(1, "cabin")
 	ship._sync_sleepers()
+	check(not world.player.is_sleeping, "Helm seat is not inside the cabin")
+	check(ship.boat_local_walkable(Vector2(0, -5.2))
+		and ship.boat_local_walkable(Vector2(.62, .85))
+		and ship.boat_local_walkable(Vector2(-.35, 2.5))
+		and ship.boat_local_walkable(Vector2(1.62, 2.5))
+		and ship.boat_local_walkable(Vector2(0, 5.2)), "Cockpit, cabin, side decks and foredeck walkable")
+	check(not ship.boat_local_walkable(Vector2(1.2, 2.5))
+		and ship.clamp_boat_local_move(Vector2(-.35, 2.5), Vector2(1.6, 2.5)).x < 1.0,
+		"Cabin walls and berths block walking")
+	check(ship.boat_local_path_clear(Vector2(0, -5.2), Vector2(.65, .85))
+		and ship.boat_local_path_clear(Vector2(.65, .85), Vector2(-.35, 2.5)),
+		"Companionway connects cockpit to cabin")
+	ship._request_times.clear()
+	ship.request_action(1, "stand")
+	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
+	var cabin_local := Vector3(-.35, ship.boat_deck_height(Vector2(-.35, 2.5)), 2.5)
+	ship._stand_offset = cabin_local
+	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
+	world.player.global_position = ship.to_global(cabin_local)
+	ship._request_times.clear()
+	ship.request_action(1, "cabin")
+	ship._sync_sleepers()
 	check(world.player.is_sleeping and ship._seat_origin(-1) == ship.BUNK_POS[0], "Rest in actual cabin bunk")
 	ship.wake_up(1)
 	ship._sync_sleepers()
+	check(ship.occupant_standing and ship._stand_offset.z > 2.0, "Wake up standing inside cabin")
+	var galley_local := Vector3(-.2, ship.boat_deck_height(Vector2(-.2, 1.45)), 1.45)
+	ship._stand_offset = galley_local
+	world.player._boat_local_offset = Vector2(galley_local.x, galley_local.z)
+	world.player._boat_standing = true
+	world.player.global_position = ship.to_global(galley_local)
+	var skewer = Item.create("Carne ensartada", "food", .45, 1, 8.0)
+	world.player.inventory.add_item(skewer)
+	for si in range(world.player.inventory.items.size()):
+		if str(world.player.inventory.items[si].item_name) == "Carne ensartada":
+			world.player._select_held_item(si)
+			break
+	ship._request_times.clear()
+	check(ship.use_galley(1), "Galley accepts skewered food beside stove")
+	for child in ship.get_children():
+		if child is Timer:
+			child.timeout.emit()
+	await ship.get_tree().process_frame
+	var cooked := false
+	for it in world.player.inventory.items:
+		if it != null and str(it.item_name) == "Carne cocinada":
+			cooked = true
+	check(cooked, "Galley cooks skewered food")
+	world.player.inventory.items.clear()
 	var item = Item.create("Test cargo","resource",.5,2,0)
 	world.player.inventory.add_item(item)
 	world._backpack_action = ship
@@ -133,7 +179,7 @@ func run() -> void:
 	check(not ship.anchored, "Weigh anchor")
 	ship.global_position = Vector3(650,.065,420)
 	ship.rotation.y = 0
-	tender.global_position = ship.global_position - ship.global_basis.z * 11.0
+	tender.global_position = ship.global_position - ship.global_basis.z * (ship.LARGE_HALF_LENGTH + ship.TOW_ROPE_LENGTH + 2.0)
 	var stern_start: Vector3 = tender.global_position
 	var bow_start: Vector3 = ship.global_position
 	ship.Wind.test_reading = Vector2(8,90)

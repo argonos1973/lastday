@@ -74,7 +74,7 @@ def ring(name, p, radius, thickness, mat, axis):
 
 for s in (-1, 1):
     x = s * 1.30
-    wall = box("Coachroof side", (x, 1.95, 2.60), (.11, 1.55, 3.65), cream)
+    wall = box("Coachroof side", (x, 1.65, 2.60), (.11, 2.15, 3.65), cream)
     for z in (1.40, 2.65, 3.90):
         cutter = rod("Cut", (x-.24, 2.02, z), (x+.24, 2.02, z), .26, steel, 36)
         mod = wall.modifiers.new("Opening", "BOOLEAN")
@@ -92,14 +92,20 @@ for s in (-1, 1):
 box("Coachroof", (0, 2.82, 2.60), (2.72, .18, 3.80), green, .08)
 box("Roof cap", (0, 2.93, 2.60), (2.58, .08, 3.66), cream, .04)
 ring("Mast collar", (0, 3.00, 2.62), .17, .038, brass, (0, 1, 0))
-box("Forward bulkhead", (0, 1.95, 4.45), (2.60, 1.55, .10), cream)
-box("Aft bulkhead port", (-.55, 1.95, .78), (1.50, 1.55, .11), wood)
-box("Aft bulkhead starboard", (1.21, 1.95, .78), (.18, 1.55, .11), wood)
-box("Companionway lintel", (.62, 2.52, .78), (.76, .20, .12), wood)
-box("Companionway jamb", (1.00, 1.82, .78), (.10, 1.35, .13), wood)
-box("Companionway jamb", (.25, 1.82, .78), (.10, 1.35, .13), wood)
+box("Forward bulkhead", (0, 1.65, 4.45), (2.60, 2.15, .10), cream)
+box("Aft bulkhead port", (-.55, 1.65, .78), (1.50, 2.15, .11), wood)
+box("Aft bulkhead starboard", (1.21, 1.65, .78), (.18, 2.15, .11), wood)
+box("Companionway lintel", (.66, 2.60, .78), (.88, .20, .12), wood)
+box("Companionway jamb", (1.09, 1.63, .78), (.08, 2.05, .13), wood)
+box("Companionway jamb", (.23, 1.63, .78), (.08, 2.05, .13), wood)
 for y in (1.38, 1.52, 1.66, 1.80):
     box("Louvre", (-.55, y, .715), (.76, .055, .045), brass)
+box("Cabin sole", (0, .55, 2.60), (2.42, .09, 3.55), wood, .018)
+box("Galley cabinet", (-.82, .94, 1.12), (.78, .72, .72), wood, .035)
+box("Galley worktop", (-.82, 1.325, 1.12), (.84, .08, .78), cream, .025)
+box("Galley stove", (-.95, 1.39, 1.18), (.38, .045, .34), steel, .018)
+ring("Galley sink", (-.58, 1.39, 1.02), .15, .028, brass, (0, 1, 0))
+box("Galley locker", (-1.15, 1.86, 1.12), (.24, .78, .72), wood, .025)
 box("Hatch coaming", (0, .82, -1.0), (1.10, .22, .85), green)
 for i in range(7):
     box("Hatch slat", (-.45+i*.15, .96, -1.0), (.14, .065, .78), wood, .008)

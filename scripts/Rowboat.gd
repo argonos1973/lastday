@@ -436,6 +436,30 @@ func _peer_alive(peer_id: int) -> bool:
 	var proxy: Node = world.server_proxies.get(peer_id)
 	return proxy == null or not proxy.get_meta("proxy_dead", false)
 
+func boat_local_walkable(local: Vector2) -> bool:
+	return absf(local.x) <= 1.0 and local.y >= -2.6 and local.y <= 2.7
+
+
+func boat_local_path_clear(_from: Vector2, _to: Vector2) -> bool:
+	return true
+
+
+func clamp_boat_local_move(current: Vector2, desired: Vector2) -> Vector2:
+	if boat_local_walkable(desired) and boat_local_path_clear(current, desired):
+		return desired
+	var sideways := Vector2(desired.x, current.y)
+	if boat_local_walkable(sideways) and boat_local_path_clear(current, sideways):
+		return sideways
+	var along := Vector2(current.x, desired.y)
+	if boat_local_walkable(along) and boat_local_path_clear(current, along):
+		return along
+	return current
+
+
+func boat_deck_height(local: Vector2) -> float:
+	return STAND_Y
+
+
 func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
 		return
@@ -486,7 +510,8 @@ func accept_input(sender: int, axis: Vector2) -> void:
 		# De pie en el casco el vector lleva el desplazamiento local del
 		# ocupante (x = bordo, y = proa-popa), no la direccion de remo. Se
 		# permite pasar de la borda: simulate() lo detecta como caida al agua.
-		_stand_offset = Vector3(clampf(axis.x, -1.0, 1.0), STAND_Y, clampf(axis.y, -2.6, 2.7))
+		var clamped := clamp_boat_local_move(Vector2(_stand_offset.x, _stand_offset.z), Vector2(axis.x, axis.y))
+		_stand_offset = Vector3(clamped.x, boat_deck_height(clamped), clamped.y)
 	else:
 		_axis = axis.limit_length(1.0)
 
@@ -745,7 +770,7 @@ func _sync_passenger() -> void:
 		if actor == world.get("player"):
 			var lo = actor.get("_boat_local_offset")
 			if lo is Vector2:
-				off = Vector3(lo.x, STAND_Y, lo.y)
+				off = Vector3(lo.x, boat_deck_height(Vector2(lo.x, lo.y)), lo.y)
 		passenger.global_position = global_position + global_basis * off
 	else:
 		passenger.global_position = global_position
