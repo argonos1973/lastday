@@ -331,6 +331,10 @@ func _resolve_hull_contacts(_delta: float) -> void:
 		if impact > .45 and _hull_impact_cooldown <= 0.0:
 			_hull_impact_cooldown = .45
 			_register_hull_impact(impact)
+		# El barco embestido también debe oír y registrar el golpe.
+		if other != null and impact > .45 and other._hull_impact_cooldown <= 0.0:
+			other._hull_impact_cooldown = .45
+			other._register_hull_impact(impact)
 
 func accept_external_push(sender: int, direction: Vector3, intensity: float, actor_pos: Vector3) -> bool:
 	if not _authority() or not direction.is_finite() or not actor_pos.is_finite() or not is_finite(intensity):
@@ -613,16 +617,28 @@ func simulate(delta: float) -> void:
 			rotation.y = drift_yaw
 		else:
 			drift_yaw_rate = 0.0
-	var motion := global_basis.z * speed + drift_velocity
+	# Integración por tramos: el solver de contactos no puede evitar un
+	# atravesamiento si un bote rápido cruza un casco completo en un frame.
+	# Recalcular la velocidad entre subpasos aplica inmediatamente el impulso.
+	var initial_motion := global_basis.z * speed + drift_velocity
 	if occupant != 0:
-		motion += world.get_river_current_at(global_position)
-	if not motion.is_zero_approx():
-		var proposed := global_position + motion * delta
+		initial_motion += world.get_river_current_at(global_position)
+	var steps := clampi(ceili(initial_motion.length() * delta / .24), 1, 24)
+	var step_delta := delta / float(steps)
+	for step in steps:
+		var motion := global_basis.z * speed + drift_velocity
+		if occupant != 0:
+			motion += world.get_river_current_at(global_position)
+		if motion.length_squared() <= .00000001:
+			break
+		var proposed := global_position + motion * step_delta
 		if contains_hull_at(proposed, rotation.y, true):
 			global_position = _float_at(proposed)
+			_resolve_hull_contacts(step_delta)
 		else:
 			speed = 0.0
 			drift_velocity = Vector3.ZERO
+			break
 	_resolve_hull_contacts(delta)
 	if rowing:
 		rowing_time = fposmod(rowing_time + delta, CYCLE)

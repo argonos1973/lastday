@@ -6184,6 +6184,10 @@ func _update_barefoot(delta: float) -> void:
 
 func _create_body() -> void:
 	floor_max_angle = deg_to_rad(65.0)
+	# La rampa y los módulos escaneados del muelle tienen pequeñas juntas.
+	# El mismo snap de la regresión del embarcadero evita perder el suelo
+	# durante un paso normal; no añade suelo ficticio sobre el agua.
+	floor_snap_length = 0.45
 	_collision_shape = CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.35
@@ -13310,6 +13314,7 @@ func _update_sailing_pose() -> void:
 		return
 	var view: Transform3D = rowing_boat.global_transform * (rowing_boat.hull_swell as Transform3D)
 	var player := third_person_animation_player
+	var standing_helm := bool(pose.get("standing_helm", false))
 	if pose.get("bunk", false):
 		if not _sailing_ik.is_empty():
 			_clear_sailing_ik()
@@ -13340,20 +13345,31 @@ func _update_sailing_pose() -> void:
 	if rowing_boat.has_method("deck_command") and _sailing_ik.is_empty():
 		_ensure_sailing_ik()
 	if player != null:
-		var clip := "sailing/" + str(pose.clip)
-		if not player.has_animation(clip):
-			clip = _rowing_animation
-		if player.assigned_animation != clip:
-			player.play(clip)
-			player.pause()
-		if player.has_animation(clip):
-			var length := player.get_animation(clip).length
-			player.seek(clampf(float(pose.t), 0.0, 1.0) * length if clip != _rowing_animation else 0.0, true)
+		if standing_helm:
+			# Crucero: timonel de PIE. Las poses de vela del balandro flexionan
+			# las caderas para sentarse y no deben reutilizarse en el pedestal.
+			if not third_person_idle_animation.is_empty() and player.has_animation(third_person_idle_animation):
+				if player.assigned_animation != third_person_idle_animation:
+					player.play(third_person_idle_animation)
+					player.pause()
+				player.seek(0.0, true)
+			else:
+				player.stop()
+		else:
+			var clip := "sailing/" + str(pose.clip)
+			if not player.has_animation(clip):
+				clip = _rowing_animation
+			if player.assigned_animation != clip:
+				player.play(clip)
+				player.pause()
+			if player.has_animation(clip):
+				var length := player.get_animation(clip).length
+				player.seek(clampf(float(pose.t), 0.0, 1.0) * length if clip != _rowing_animation else 0.0, true)
 	var seat: Transform3D = view * (pose.seat as Transform3D)
 	var scale := _rowing_model_transform.basis.get_scale()
 	third_person_model.global_transform = Transform3D(seat.basis.scaled(scale), seat.origin)
 	var skeleton := _find_skeleton(third_person_model)
-	if skeleton != null:
+	if skeleton != null and not standing_helm:
 		var hips := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_Hips"))
 		if hips >= 0:
 			var hips_world := skeleton.global_transform * skeleton.get_bone_global_pose(hips).origin
@@ -13518,21 +13534,44 @@ func update_rowing_pose(time: float) -> void:
 		# Follow the heave, but only part of the tilt so the hull can also
 		# be seen rocking against the horizon rather than locking to the view.
 		view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
-		var desired := view * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
-		var pivot := view * (rowing_boat.to_local(global_position) + Vector3.UP * (1.45 if _boat_standing else 0.9))
+		var local_actor: Vector3 = rowing_boat.to_local(global_position)
+		var pivot := view * (local_actor + Vector3.UP * (1.35 if _boat_standing else .9))
+		var in_cabin: bool = _boat_standing and rowing_boat.has_method("is_sheltered") and rowing_boat.is_sheltered(local_actor)
+		var desired: Vector3
+		if in_cabin:
+			# Cámara corta dentro del camarote. Nunca atraviesa paredes ni
+			# techo ni se queda abandonada atrás cuando el jugador camina.
+			var short_orbit := Vector3(sin(_rowing_view_yaw) * 1.75, 1.55, cos(_rowing_view_yaw) * 1.75)
+			var cabin_camera := local_actor + short_orbit
+			cabin_camera.x = clampf(cabin_camera.x, -.92, .92)
+			cabin_camera.y = clampf(cabin_camera.y, 1.0, 2.12)
+			cabin_camera.z = clampf(cabin_camera.z, 1.18, 4.68)
+			desired = view * cabin_camera
+		elif _boat_standing:
+			# En cubierta la cámara sigue el cuerpo, no el origen del barco.
+			var follow_offset := Vector3(sin(_rowing_view_yaw) * minf(_rowing_view_dist, 5.5),
+				minf(_rowing_view_height, 3.2), cos(_rowing_view_yaw) * minf(_rowing_view_dist, 5.5))
+			desired = view * (local_actor + follow_offset)
+		else:
+			desired = view * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist,
+				_rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
 		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
 		query.exclude = [get_rid(), rowing_boat.get_rid()]
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
-		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * 0.2
+		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * .2
 		if _boat_standing:
 			var fwd := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
-			camera.look_at(pivot + fwd * 6.0, view.basis.y)
+			camera.look_at(pivot + fwd * (.65 if in_cabin else 2.5), view.basis.y)
 		else:
 			camera.look_at(pivot, view.basis.y)
 
 func _set_boat_standing(standing: bool) -> void:
 	_boat_standing = standing
 	if standing:
+		# Soltar la rueda libera los IK que dejaban las manos pegadas al
+		# aro incluso después de caminar hacia el camarote.
+		if _is_sailing() and not _sailing_ik.is_empty():
+			_clear_sailing_ik()
 		var initial_offset = rowing_boat.get("_stand_offset") if is_instance_valid(rowing_boat) else null
 		_boat_local_offset = Vector2(initial_offset.x, initial_offset.z) if initial_offset is Vector3 else Vector2.ZERO
 		if third_person_model != null:

@@ -28,6 +28,9 @@ func occupied_helm() -> void:
 	ship.occupant = 1
 	ship.passenger = actor
 	actor.begin_rowing(ship)
+	var standing_pose: Dictionary = ship.rider_pose(actor)
+	check(bool(standing_pose.get("standing_helm", false)) and standing_pose.seat.origin.y < .8,
+		"Wheel uses a standing animation and feet on the cockpit sole")
 	var camera := Camera3D.new()
 	world.add_child(camera)
 	camera.position = Vector3(.72,2.35,-3.15)
@@ -214,6 +217,15 @@ func run() -> void:
 	world.player.position = landing.position
 	ship.request_action(1, "enter")
 	check(ship.occupant == 1, "Board from walkway")
+	# Las plazas de tripulación se sitúan en los bancos reales del crucero;
+	# ampliar las coordenadas del balandro colocaba a los personajes fuera.
+	var crew_fit := true
+	for seat in 3:
+		var spot: Vector3 = ship._seat_origin(seat)
+		crew_fit = crew_fit and absf(spot.x) >= .9 and absf(spot.x) <= 1.2
+		crew_fit = crew_fit and absf(spot.y - 1.22) < .02
+		crew_fit = crew_fit and spot.z >= -5.55 and spot.z <= -1.05
+	check(crew_fit, "All three crew seats fit the actual cockpit benches")
 	ship._request_times.clear()
 	ship.request_action(1, "anchor_down")
 	check(ship.anchored, "Helmsman drops anchor")
@@ -246,7 +258,24 @@ func run() -> void:
 	ship._request_times.clear()
 	ship.request_action(1, "stand")
 	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
+	# Moverse hasta la compañía no debe permitir teletransporte de vuelta
+	# al timón al pulsar E: el servidor verifica la posición ACTUAL.
 	var cabin_local := Vector3(0, ship.boat_deck_height(Vector2(0, 3.30)), 3.30)
+	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
+	world.player._boat_standing = true
+	world.player.global_position = ship.to_global(cabin_local)
+	ship._request_times.clear()
+	ship.request_action(1, "stand")
+	check(ship.occupant_standing, "E cannot teleport from cabin back to the wheel")
+	# Desde los pasillos se llega a proa; los bancos de la bañera bloquean
+	# pasar a través de su madera aunque el casco sea cinemático.
+	check(not ship.boat_local_walkable(Vector2(1.05, -3.32))
+		and ship.boat_local_walkable(Vector2(1.65, 1.15))
+		and ship.boat_local_walkable(Vector2(.18, 5.85)),
+		"Walk corridors respect benches, side decks and bow")
+	check(absf(ship.LARGE_LENGTH - 2.0 * ship.hull_contact_half_length()) < .01 and
+		ship.LARGE_BEAM >= 2.0 * ship.hull_contact_radius() - .02,
+		"Cruiser scale fits its 15.1 x 4.55 m floating footprint")
 	# El servidor solo conoce el punto donde el timonel se levantó; al caminar
 	# por el barco la posición real está en el PlayerController. La ayuda y la
 	# tecla de dormir deben usar esa posición real, no el punto inicial.
@@ -337,6 +366,59 @@ func run() -> void:
 		ship._update_tow(.05)
 	check(ship.global_position.distance_to(bow_start) > 2 and absf(ship.rotation.y) > .1, "Rudder changes course underway")
 	check(ship.towed_boat == tender and tender.global_position.distance_to(stern_start) > 2 and tender.global_position.distance_to(ship.global_position) < ship.TOW_BREAK_DISTANCE, "Tender follows sailing hull")
+	ship.Wind.test_reading = Vector2.ZERO
+	ship.Wind.steady = true
+	ship.release_tow()
+	# Colisión a pasos lentos (150 ms): barco grande contra bote ligero.
+	# Verifica transferencia de momento y evita que uno atraviese al otro.
+	var skiff = world.east_boats["east2"]
+	skiff.set_physics_process(false)
+	ship.set_physics_process(false)
+	ship.global_position = Vector3(700, .065, 300)
+	ship.rotation.y = PI / 2
+	ship.velocity = Vector3(6.2, 0, 0)
+	ship.yaw_rate = 0.0
+	ship.rudder = 0.0
+	ship.hoist = 0.0
+	ship.anchored = false
+	ship.bumps = 0
+	skiff.global_position = Vector3(715.0, .065, 300)
+	skiff.rotation.y = PI / 2
+	skiff.speed = 0.0
+	skiff.drift_velocity = Vector3.ZERO
+	var before_skiff := skiff.global_position.x
+	for step in 18:
+		ship.simulate(.15)
+		ship._apply_large_boat_limits(.15)
+		skiff.simulate(.15)
+	var overlap := preload("res://scripts/BoatCollision.gd").capsule_contact(
+		ship.global_position, ship.rotation.y, ship.hull_contact_half_length(), ship.hull_contact_radius(),
+		skiff.global_position, skiff.rotation.y, skiff.hull_contact_half_length(), skiff.hull_contact_radius())
+	check(skiff.global_position.x > before_skiff + .10,
+		"Cruiser impact pushes the rowing boat, even with 150 ms frames")
+	check(overlap.is_empty() or float(overlap.get("penetration", 0.0)) < .05,
+		"Large cruiser and rowing boat finish separated")
+	check(ship.bumps > 0, "Large cruiser records an audible hull impact")
+	# Dos barcas pequeñas sin tripulación también intercambian velocidad.
+	var skiff_b = world.east_boats["east3"]
+	skiff_b.set_physics_process(false)
+	skiff.global_position = Vector3(700, .065, 345)
+	skiff.rotation.y = PI / 2
+	skiff.speed = 0.0
+	skiff.drift_velocity = Vector3(2.4, 0, 0)
+	skiff_b.global_position = Vector3(706.2, .065, 345)
+	skiff_b.rotation.y = PI / 2
+	skiff_b.speed = 0.0
+	skiff_b.drift_velocity = Vector3.ZERO
+	for step in 24:
+		skiff.simulate(.15)
+		skiff_b.simulate(.15)
+	check(skiff_b.global_position.x > 706.3, "Unmanned rowing boats exchange impulse")
+	var skiff_overlap := preload("res://scripts/BoatCollision.gd").capsule_contact(
+		skiff.global_position, skiff.rotation.y, skiff.hull_contact_half_length(), skiff.hull_contact_radius(),
+		skiff_b.global_position, skiff_b.rotation.y, skiff_b.hull_contact_half_length(), skiff_b.hull_contact_radius())
+	check(skiff_overlap.is_empty() or float(skiff_overlap.get("penetration", 0.0)) < .05,
+		"Rowing boats cannot remain interpenetrating")
 	ship.Wind.test_reading = Vector2(-1,0)
 	ship.Wind.steady = false
 	print("CRUISER_ERRORS=", errors)

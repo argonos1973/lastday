@@ -823,39 +823,53 @@ func simulate(delta: float) -> void:
 			rotation.y = yaw
 		else:
 			yaw_rate = 0.0
+	# Subpasos contra otros cascos: a velocidad alta o con frames lentos
+	# una sola prueba al final del movimiento permite atravesar una barca.
+	# El agua/fondo/pier se siguen comprobando con el muestreo original.
 	var motion := velocity
 	if not anchored:
 		motion += world.get_river_current_at(global_position)
-	var proposed := global_position + motion * delta
-	if motion.length_squared() > 1e-8:
+	var steps := clampi(ceili(motion.length() * delta / .24), 1, 24)
+	var step_delta := delta / float(steps)
+	var moved := false
+	for step in steps:
+		motion = velocity
+		if not anchored:
+			motion += world.get_river_current_at(global_position)
+		if motion.length_squared() <= 1e-8:
+			break
+		var proposed := global_position + motion * step_delta
 		if contains_hull_at(proposed, rotation.y, true):
 			global_position = _float_at(proposed)
 			_pinned_time = 0.0
+			moved = true
 		else:
 			if velocity.length() > .8:
 				bumps += 1
-			# A glancing contact keeps its tangential motion. Canceling the
-			# whole velocity traps a sailing boat against a lee shore: the
-			# wind presses it inland before the keel can build steerage.
-			var x_step := global_position + Vector3(motion.x * delta, 0, 0)
-			var z_step := global_position + Vector3(0, 0, motion.z * delta)
+			# Mantener el deslizamiento por la orilla también con subpasos.
+			# Esto evita encallar el barco de vela al rozar el fondo.
+			var x_step := global_position + Vector3(motion.x * step_delta, 0, 0)
+			var z_step := global_position + Vector3(0, 0, motion.z * step_delta)
 			var slide_x := absf(motion.x) > .001 and contains_hull_at(x_step, rotation.y, true)
 			var slide_z := absf(motion.z) > .001 and contains_hull_at(z_step, rotation.y, true)
 			if slide_x and (not slide_z or absf(motion.x) > absf(motion.z)):
 				global_position = _float_at(x_step)
 				velocity.z = 0.0
 				_pinned_time = 0.0
+				moved = true
 			elif slide_z:
 				global_position = _float_at(z_step)
 				velocity.x = 0.0
 				_pinned_time = 0.0
+				moved = true
 			else:
 				velocity *= -.12
-				_pinned_time += delta
-			yaw_rate *= .3
-	else:
-		if not (bot and _ap_departing):
-			_pinned_time = 0.0
+				_pinned_time += step_delta
+				yaw_rate *= .3
+				break
+		_resolve_hull_contacts(step_delta)
+	if not moved and motion.length_squared() <= 1e-8 and not (bot and _ap_departing):
+		_pinned_time = 0.0
 	if bot and _ap_departing and _ap_stop and absf(_ap_error) > .15 and absf(yaw_rate) < .04:
 		_pinned_time += delta
 	# In knee-deep marginal water the crew can fend the hull off the bottom

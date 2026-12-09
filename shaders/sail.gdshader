@@ -16,6 +16,7 @@ uniform float chord_head = .25;
 uniform float span = 7.2;        // luff length (m)
 uniform float twist = .35;       // extra leeward opening aloft
 uniform float jib = 0.0;         // 1 = roller-furling jib, 0 = mainsail on a boom
+uniform float cruiser_stripes = 0.0; // 1 = red lower panels only on the large cruiser
 uniform vec2 luff_y = vec2(.06, 7.3);  // node-space height of the luff at foot/head
 uniform float luff_z = -.06;           // node-space depth of the luff line
 
@@ -92,6 +93,15 @@ void fragment() {
 		1.0 - smoothstep(.0, .10, length(UV - vec2(1.0, 0.0)))), 1.0 - smoothstep(.0, .06, length(UV - vec2(0.0, 1.0))));
 	col *= 1.0 - .06 * corner;
 	col *= mix(.92, 1.0, smoothstep(0.0, .25, UV.y));
+	if (cruiser_stripes > 0.5) {
+		// Fotografía de referencia: paño blanco y banda roja inferior,
+		// separada por dos filetes blancos. UV.y siempre es altura de vela,
+		// incluso con el shader de curvatura, trimado y flameo activos.
+		float red_lower = 1.0 - smoothstep(.205, .218, UV.y);
+		float white_line_a = smoothstep(.105, .112, UV.y) - smoothstep(.122, .129, UV.y);
+		float white_line_b = smoothstep(.185, .191, UV.y) - smoothstep(.197, .203, UV.y);
+		col = mix(col, vec3(.64, .040, .053), red_lower * (1.0 - max(white_line_a, white_line_b)));
+	}
 	ALBEDO = col * (1.0 - .25 * stowed);
 	ROUGHNESS = .78;
 	SPECULAR = .25;

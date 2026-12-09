@@ -7,7 +7,14 @@ var output_dir:="res://outputs/coast"
 func _initialize() -> void: call_deferred("run")
 func shot(label_: String, position: Vector3, target: Vector3, fov:=62.0) -> void:
 	var selected:=OS.get_cmdline_user_args()
-	if not selected.is_empty() and label_ not in selected:
+	# Una galería es un conjunto de vistas, no solo el nombre de la
+	# primera imagen. Los parámetros --preview-output tampoco filtran tomas.
+	var group := "velero-crucero" in selected or "muelle-preview" in selected or "choques-preview" in selected
+	var named := []
+	for arg in selected:
+		if not arg.begins_with("--"):
+			named.append(arg)
+	if not named.is_empty() and label_ not in named and not group:
 		return
 	camera.position=position
 	camera.fov=fov
@@ -45,6 +52,7 @@ func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-output="):
 			output_dir=arg.trim_prefix("--preview-output=")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output_dir))
 	root.size=Vector2i(1280,720)
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
 	var world:=Fixture.CoastWorld.new()
@@ -99,13 +107,44 @@ func run() -> void:
 	door.set_open(true,false)
 	if "velero-crucero" in OS.get_cmdline_user_args():
 		var ship = world.east_boats.eastlarge
-		var p: Vector3 = ship.global_position
-		await shot("velero-crucero",p+Vector3(11,8,-19),p+Vector3(3,3.6,0),49)
-		await shot("cubierta-crucero",p+Vector3(8,4,-7),p+Vector3(-.8,1.5,0),43)
+		await shot("velero-crucero", ship.to_global(Vector3(13, 8, -18)), ship.to_global(Vector3(0, 3.8, 0)), 49)
+		await shot("crucero-proa", ship.to_global(Vector3(1.0, 5.0, 17)), ship.to_global(Vector3(0, 2.7, 0)), 53)
+		await shot("crucero-popa", ship.to_global(Vector3(0, 4.7, -16)), ship.to_global(Vector3(0, 2.2, 0)), 53)
+		await shot("cubierta-crucero", ship.to_global(Vector3(8, 4, -7)), ship.to_global(Vector3(-.8, 1.5, 0)), 43)
 		await shot("crucero-compania",ship.to_global(Vector3(.55,1.55,-.45)),ship.to_global(Vector3(.55,.65,1.45)),58)
 		await shot("crucero-escaleras",ship.to_global(Vector3(.55,1.35,.30)),ship.to_global(Vector3(.55,.20,1.42)),54)
 		await shot("crucero-camarote",ship.to_global(Vector3(.72,1.48,1.32)),ship.to_global(Vector3(-.15,.65,3.95)),62)
 		await shot("crucero-literas",ship.to_global(Vector3(0,1.40,2.22)),ship.to_global(Vector3(0,.65,4.35)),58)
+		quit()
+		return
+	if "muelle-preview" in OS.get_cmdline_user_args():
+		await shot("muelle-desde-tierra", Vector3(494, 4.0, 700), Vector3(509, .8, 690), 55)
+		await shot("muelle-pasarela", Vector3(511, 5.0, 680), Vector3(508, 1.0, 691), 55)
+		await shot("muelle-embarque", Vector3(528, 7.0, 700), Vector3(513, 1.6, 692), 51)
+		quit()
+		return
+	if "choques-preview" in OS.get_cmdline_user_args():
+		var cruiser = world.east_boats.eastlarge
+		var skiff = world.east_boats.east2
+		for vessel in [cruiser, skiff]:
+			vessel.set_physics_process(false)
+		cruiser.release_tow()
+		cruiser.global_position = Vector3(700, .065, 300)
+		cruiser.rotation.y = PI / 2
+		cruiser.occupant = 1
+		cruiser.velocity = Vector3(5.5, 0, 0)
+		cruiser.hoist = 0.0
+		skiff.global_position = Vector3(715, .065, 300)
+		skiff.rotation.y = PI / 2
+		skiff.speed = 0.0
+		skiff.drift_velocity = Vector3.ZERO
+		await shot("choque-antes", Vector3(712, 9.0, 279), Vector3(709, 1.5, 300), 48)
+		for tick in 17:
+			cruiser.simulate(.15)
+			cruiser._apply_large_boat_limits(.15)
+			skiff.simulate(.15)
+		await shot("choque-despues", Vector3(712, 9.0, 279), Vector3(709, 1.5, 300), 48)
+		print("HULL_PREVIEW cruiser_bumps=", cruiser.bumps, " skiff=", skiff.global_position)
 		quit()
 		return
 	await shot("comisaria",C.STATION+Vector3(14,10,19),C.STATION+Vector3(0,4,0))

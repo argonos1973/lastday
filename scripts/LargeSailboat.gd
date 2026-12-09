@@ -63,6 +63,16 @@ const LARGE_CREW_TOTAL := 6        # timonel + 3 en bañera + 2 en literas
 const LARGE_BOARD_DISTANCE := 5.5  # sloop: PIER_BOARD_DISTANCE 4,2
 const WHEEL_POS := Vector3(0, 1.78, -4.70)
 const WHEEL_RADIUS := 0.42
+# Perfiles del crucero en metros; se mantiene la misma planta que la cubierta
+# habitable y la máscara de agua. El nuevo casco no modifica la colisión.
+const CRUISER_STERN := -7.45
+const CRUISER_BOW := 7.55
+const CRUISER_BEAM_PROFILE := [Vector2(0.0, .98), Vector2(.15, 1.12), Vector2(.35, 1.20),
+	Vector2(.50, 1.19), Vector2(.65, 1.08), Vector2(.80, .82), Vector2(.92, .45), Vector2(1.0, .015)]
+const CRUISER_SHEER_PROFILE := [Vector2(0.0, 1.00), Vector2(.25, .96), Vector2(.45, .94),
+	Vector2(.65, .98), Vector2(.80, 1.06), Vector2(.92, 1.16), Vector2(1.0, 1.24)]
+const CRUISER_KEEL_PROFILE := [Vector2(0.0, .12), Vector2(.20, -.12), Vector2(.45, -.22),
+	Vector2(.70, -.18), Vector2(.85, -.02), Vector2(.95, .25), Vector2(1.0, .55)]
 
 # ------------------------------------------------------------------ bodega
 const HOLD_SLOTS := 24
@@ -123,11 +133,13 @@ func _ready() -> void:
 		if child is CollisionShape3D and child.shape is BoxShape3D:
 			(child.shape as BoxShape3D).size = Vector3(4.7, 1.35, 15.2)
 			child.position = Vector3(0, .55, .05)
-	# Sin modelo propio: se reutiliza el modelo del sloop escalado 1,9/1,45/2,1.
-	# El usuario prefiere este aspecto al del .glb propio, así que NO se
-	# carga large_sailboat.glb aunque exista en assets/models/props/.
+	# Casco nuevo procedural con la misma silueta de cubierta y huella de
+	# colisión. Los aparejos y muebles originales siguen intactos.
 	set_meta("contents", [])
 	if visual != null:
+		for part: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
+			if str(part.name) in ["RedAntifouling", "WhiteBootStripe", "WhiteTopside", "RoundedTransom", "SafetyRail"]:
+				part.visibility_range_end = 420.0
 		_tow_rope = _make_rope_mesh("TowRope")
 		_anchor_visual = _make_rope_mesh("AnchorChain")
 
@@ -136,10 +148,10 @@ func _create_visual() -> Node3D:
 	# The parent animates the outer transform with swell every frame.
 	var rig := super()
 	rig.scale = HULL_SCALE
-	# Del sloop solo se reutilizan casco exterior, mástil, velas y partes
-	# animadas. Su cubierta/bañera de 7 m tapaba la compañía del crucero;
-	# la cubierta visible de este barco la genera sloop_deckhouse.glb.
-	for part_name in ["DeckAndRails", "Cockpit", "Hardware"]:
+	# El casco antiguo se ampliaba de 7 a 15 metros: daba una popa demasiado
+	# cuadrada. Conservamos mástil, velas, orza y timón animados, pero el casco
+	# exterior ahora tiene sus propias secciones suaves, manga y acabado.
+	for part_name in ["Hull", "DeckAndRails", "Cockpit", "Hardware"]:
 		var part := rig.find_child(part_name, true, false)
 		if part != null:
 			part.visible = false
@@ -157,6 +169,15 @@ func _create_visual() -> Node3D:
 		_boom_node.position.y += 0.35
 	var assembly := Node3D.new()
 	assembly.add_child(rig)
+	var new_hull := _create_cruiser_hull()
+	assembly.add_child(new_hull)
+	_add_cruiser_lifelines(assembly)
+	# Pintura del crucero de la referencia: casco blanco, obra viva roja,
+	# cubierta clara y dos franjas rojas en la base de las velas.
+	for cloth in [_main_material, _jib_material]:
+		if cloth != null:
+			cloth.set_shader_parameter("cruiser_stripes", 1.0)
+			cloth.set_shader_parameter("cloth", Color(.98, .98, .97))
 	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
 	assembly.add_child(fittings)
 	_apply_cruiser_finish(fittings)
@@ -164,6 +185,132 @@ func _create_visual() -> Node3D:
 	_anchor = fittings.find_child("Anchor", true, false)
 	return assembly
 
+
+func _cruiser_profile(profile: Array, t: float) -> float:
+	for i in range(profile.size() - 1):
+		var a: Vector2 = profile[i]
+		var b: Vector2 = profile[i + 1]
+		if t <= b.x:
+			var w := clampf((t - a.x) / maxf(.001, b.x - a.x), 0.0, 1.0)
+			w = w * w * (3.0 - 2.0 * w)
+			return lerpf(a.y, b.y, w)
+	return (profile[-1] as Vector2).y
+
+
+func _cruiser_hull_point(z: float, height_fraction: float, side: float) -> Vector3:
+	var t := clampf((z - CRUISER_STERN) / (CRUISER_BOW - CRUISER_STERN), 0.0, 1.0)
+	var beam := maxf(.02, _cruiser_profile(CRUISER_BEAM_PROFILE, t) * HULL_SCALE.x - .07)
+	var sheer := _cruiser_profile(CRUISER_SHEER_PROFILE, t) * HULL_SCALE.y
+	var keel := _cruiser_profile(CRUISER_KEEL_PROFILE, t) * HULL_SCALE.y - .15
+	var f := clampf(height_fraction, 0.0, 1.0)
+	return Vector3(side * beam * pow(sin(f * PI * .5), .82), lerpf(keel, sheer, pow(f, 1.05)), z)
+
+
+func _hull_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+	for p in [a, b, c]:
+		st.set_uv(Vector2(p.z * .16, p.y * .28))
+		st.add_vertex(p)
+
+
+func _cruiser_hull_band(name_: String, bottom: float, top: float, paint: Color) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for section in 48:
+		var z0 := lerpf(CRUISER_STERN, CRUISER_BOW, float(section) / 48.0)
+		var z1 := lerpf(CRUISER_STERN, CRUISER_BOW, float(section + 1) / 48.0)
+		for side in [-1.0, 1.0]:
+			for row in 8:
+				var f0 := lerpf(bottom, top, float(row) / 8.0)
+				var f1 := lerpf(bottom, top, float(row + 1) / 8.0)
+				var a := _cruiser_hull_point(z0, f0, side)
+				var b := _cruiser_hull_point(z0, f1, side)
+				var c := _cruiser_hull_point(z1, f1, side)
+				var d := _cruiser_hull_point(z1, f0, side)
+				if side > 0.0:
+					_hull_face(st, a, b, c)
+					_hull_face(st, a, c, d)
+				else:
+					_hull_face(st, a, c, b)
+					_hull_face(st, a, d, c)
+	st.generate_normals()
+	var out := MeshInstance3D.new()
+	out.name = name_
+	out.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = paint
+	mat.roughness = .33
+	mat.metallic = .04
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	out.set_surface_override_material(0, mat)
+	return out
+
+
+func _create_cruiser_hull() -> Node3D:
+	var hull := Node3D.new()
+	hull.name = "CruiserWhiteHull"
+	hull.add_child(_cruiser_hull_band("RedAntifouling", .0, .40, Color(.58, .055, .074)))
+	hull.add_child(_cruiser_hull_band("WhiteBootStripe", .40, .455, Color(.94, .94, .93)))
+	hull.add_child(_cruiser_hull_band("WhiteTopside", .455, 1.0, Color(.96, .97, .97)))
+	# Cerramos la popa: sin esta tapa se ve el interior del casco al mirar
+	# el velero desde detrás, especialmente con el oleaje.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center := Vector3(0, .72, CRUISER_STERN)
+	for side in [-1.0, 1.0]:
+		for i in 16:
+			var p0 := _cruiser_hull_point(CRUISER_STERN, float(i) / 16.0, side)
+			var p1 := _cruiser_hull_point(CRUISER_STERN, float(i + 1) / 16.0, side)
+			_hull_face(st, center, p0, p1)
+	st.generate_normals()
+	var transom := MeshInstance3D.new()
+	transom.name = "RoundedTransom"
+	transom.mesh = st.commit()
+	var finish := StandardMaterial3D.new()
+	finish.albedo_color = Color(.96, .97, .97)
+	finish.cull_mode = BaseMaterial3D.CULL_DISABLED
+	transom.set_surface_override_material(0, finish)
+	hull.add_child(transom)
+	return hull
+
+
+func _cruiser_rail(parent: Node3D, a: Vector3, b: Vector3, thickness: float) -> void:
+	var axis := b - a
+	var length := axis.length()
+	if length <= .001:
+		return
+	var up := axis / length
+	var x := up.cross(Vector3.FORWARD if absf(up.z) < .9 else Vector3.RIGHT).normalized()
+	var z := x.cross(up).normalized()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = thickness
+	mesh.bottom_radius = thickness
+	mesh.height = length
+	mesh.radial_segments = 8
+	var node := MeshInstance3D.new()
+	node.name = "SafetyRail"
+	node.mesh = mesh
+	node.transform = Transform3D(Basis(x, up, z), (a + b) * .5)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(.68, .71, .73)
+	steel.metallic = .75
+	steel.roughness = .3
+	node.material_override = steel
+	parent.add_child(node)
+
+
+func _add_cruiser_lifelines(parent: Node3D) -> void:
+	# Guardamancebos bajos como en la fotografía: dejan libre el acceso
+	# al pozo de la bañera y no invaden las pasarelas del camarote.
+	for side in [-1.0, 1.0]:
+		var previous := Vector3.INF
+		for station in [-6.4, -4.3, -1.7, 1.3, 3.8, 5.9]:
+			var edge := _cruiser_hull_point(float(station), 1.0, side)
+			var base := edge + Vector3(0, .04, 0)
+			var cap := base + Vector3.UP * .58
+			_cruiser_rail(parent, base, cap, .023)
+			if previous.is_finite():
+				_cruiser_rail(parent, previous, cap, .010)
+			previous = cap
 
 
 func _apply_cruiser_finish(fittings: Node3D) -> void:
@@ -179,7 +326,13 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 				continue
 			var finish := base.duplicate() as StandardMaterial3D
 			var material_name := base.resource_name.to_lower()
-			if material_name.find("iroko") >= 0 and wood != null:
+			if material_name.find("petrol") >= 0:
+				finish.albedo_color = Color(.90, .92, .93)
+				finish.roughness = .38
+			elif material_name.find("ivory") >= 0 or material_name.find("oyster") >= 0:
+				finish.albedo_color = Color(.96, .96, .94)
+				finish.roughness = .46
+			elif material_name.find("iroko") >= 0 and wood != null:
 				finish.albedo_texture = wood
 				finish.albedo_color = Color(1.0, .72, .48)
 				finish.uv1_scale = Vector3(.75, .75, .75)
@@ -333,8 +486,14 @@ func _seat_origin(seat: int) -> Vector3:
 	if sleepers.has(id):
 		return bunk_pose_position(int(sleepers[id].bunk))
 	if seat < 0:
-		return Vector3(0, 1.12, -5.15)
-	return super(seat) * HULL_SCALE
+		# Pies en el piso real (y=.68), detrás del pedestal de la rueda.
+		return Vector3(0, .68, -5.35)
+	# Las plazas del balandro NO deben escalarse x1.9: los tripulantes
+	# acababan colgando fuera de la borda, por encima de la teca.
+	# La altura se mide sobre el cojín real (top ~=1.22), no el agua.
+	var side := signf(_side_blend) if absf(_side_blend) > .01 else windward
+	var crew_z := [-4.12, -2.88, -1.65]
+	return Vector3(side * 1.06, 1.22, float(crew_z[clampi(seat, 0, CREW_SEATS - 1)]))
 
 func rider_pose(actor: Node) -> Dictionary:
 	var pose := super(actor)
@@ -345,10 +504,12 @@ func rider_pose(actor: Node) -> Dictionary:
 		pose["bunk"] = true
 	elif actor == passenger:
 		pose.seat = Transform3D(Basis.IDENTITY, _seat_origin(-1))
-		# The model faces +Z: its anatomical left is +X. The sloop's
-		# asymmetric tiller/sheet grips and windward hiking pose do not apply.
+		# No reutilizar CrewPort: es una animación SENTADA del balandro.
+		# El jugador usa idle erguido y contactos IK en manos y pies.
+		pose.standing_helm = true
+		pose.helm = true
 		pose.t = 0.0
-		pose.clip = "CrewPort"
+		pose.clip = "StandingHelm"
 		for hand: String in ["left","right"]:
 			var side := 1.0 if hand == "left" else -1.0
 			var angle := side * .45 - rudder * 2.6
@@ -356,7 +517,7 @@ func rider_pose(actor: Node) -> Dictionary:
 			pose[hand] = WHEEL_POS + WHEEL_RADIUS * radial
 			pose[hand+"_axis"] = Vector3(-radial.y,radial.x,0)
 			pose[hand+"_palm"] = -radial
-			pose[hand+"_foot"] = Vector3(side * .20,.65,-4.95)
+			pose[hand+"_foot"] = Vector3(side * .22, .68, -5.35)
 	return pose
 
 
@@ -394,9 +555,18 @@ func _cabin_floor_walkable(local: Vector2) -> bool:
 
 
 func boat_local_walkable(local: Vector2) -> bool:
-	# Bañera, pasillo de la compañía, interior del camarote, pasillos laterales
-	# y cubierta de proa. Los huecos entre zonas son paredes, mamparos o borda.
-	if local.y >= -6.35 and local.y <= .82 and absf(local.x) <= 1.42:
+	# El centro de la bañera es un pasillo real: no podemos caminar a través
+	# de los bancos laterales, aunque su mesh no tenga colisión física.
+	if local.y >= -6.35 and local.y < -5.55 and absf(local.x) <= 1.34:
+		return true
+	if local.y >= -5.55 and local.y < -.95 and absf(local.x) <= .51:
+		return true
+	if local.y >= -.95 and local.y <= .82 and absf(local.x) <= 1.42:
+		return true
+	# Conexión continua cockpit -> pasillos laterales en el encuentro con
+	# cubierta del camarote. Sin este tramo el jugador quedaba encerrado
+	# en la bañera por una separación lógica de apenas 10 cm.
+	if local.y >= .55 and local.y <= .80 and absf(local.x) <= 1.98:
 		return true
 	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
 		return true
@@ -424,6 +594,12 @@ func _offset_overboard(off: Vector3) -> bool:
 
 
 func boat_deck_height(local: Vector2) -> float:
+	# Pasarela entre bañera y cubierta lateral: elevar de forma gradual
+	# los pies hacia el pasillo sin un teletransporte vertical de 90 cm.
+	if local.y >= .55 and local.y <= .82 and absf(local.x) > 1.12:
+		var along := smoothstep(.55, .79, local.y)
+		var across := smoothstep(1.12, 1.64, absf(local.x))
+		return lerpf(.68, 1.56 + .04 * local.y, across * along)
 	# Compañía con escalones: cockpit .68 -> .54/.40/.26 -> piso .12.
 	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
 		if local.y < .81:
@@ -1237,12 +1413,16 @@ func passenger_prompt() -> String:
 	var controls := "K: bodega"
 	if occupant_standing and occupant == local_peer():
 		var stand_local := _standing_position_for(local_peer())
+		var wheel_distance := Vector2(stand_local.x, stand_local.z).distance_to(Vector2(0, -5.35))
+		if wheel_distance <= 1.2:
+			controls += GameLang.t(" | E: volver al timón", " | E: take the wheel")
 		if is_sheltered(stand_local) and _nearest_free_bunk(stand_local) >= 0:
 			controls += GameLang.t(" | B/D: dormir en litera", " | B/D: sleep in bunk")
 		if stand_local.distance_to(GALLEY_POS) <= 1.6:
 			controls += GameLang.t(" | C: cocina", " | C: galley")
 	elif is_at_helm(local_peer()):
-		controls += GameLang.t(" | G: ancla | Y: remolque | J: al bote", " | G: anchor | Y: tow | J: board tender")
+		controls += GameLang.t(" | E: dejar el timón y caminar | G: ancla | Y: remolque | J: al bote",
+			" | E: leave wheel and walk | G: anchor | Y: tow | J: tender")
 	return super() + "\n" + controls
 
 
@@ -1257,9 +1437,11 @@ func request_action(sender: int, action: String) -> void:
 				var actor := _actor_for(sender)
 				var helm := _seat_origin(-1)
 				if occupant_standing:
-					# Volver a sentarse exige regresar junto a la rueda; no hay
-					# teletransporte desde el camarote o la proa al timón.
-					var helm_distance := Vector2(_stand_offset.x - helm.x, _stand_offset.z - helm.z).length()
+					# El punto inicial de levantarse NO indica dónde está
+					# después de caminar. Comprobar la posición real evita
+					# volver al timón desde una litera o desde la proa.
+					var current := _standing_position_for(sender)
+					var helm_distance := Vector2(current.x - helm.x, current.z - helm.z).length()
 					if helm_distance > 1.2:
 						return
 					if actor != null and not bool(actor.get("is_puppet")) and not actor.prepare_to_row():

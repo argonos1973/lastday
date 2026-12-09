@@ -19,8 +19,8 @@ def material(name, rgb, metal=0, rough=.42):
     return m
 
 
-cream = material("Ivory enamel", (.86, .80, .61))
-green = material("Petrol enamel", (.023, .115, .112))
+cream = material("Ivory enamel", (.94, .94, .93))
+green = material("Petrol enamel", (.73, .77, .77))
 wood = material("Varnished iroko", (.32, .115, .038))
 brass = material("Weathered brass", (.68, .42, .14), .74)
 steel = material("Galvanized steel", (.26, .32, .34), .78)
@@ -204,7 +204,11 @@ def build_cruiser_deck():
         box("Cockpit bench", (side*1.10, .91, -3.32), (.48, .48, 4.50), wood, .035)
         box("Cockpit bench cushion", (side*1.10, 1.18, -3.32), (.44, .08, 4.38), linen, .025)
         box("Cockpit side coaming", (side*1.34, 1.12, -3.32), (.08, .96, 4.85), cream, .018)
-    box("Cockpit forward coaming", (0, 1.12, -.85), (2.72, .96, .10), cream, .018)
+    # Dividir el mamparo frontal: el original lo cerraba a lo ancho y el
+    # personaje atravesaba un muro visible de camino a la compañía.
+    # El acceso libre x=.03..1.15 coincide con los escalones del camarote.
+    box("Cockpit forward coaming port", (-.695, 1.12, -.85), (1.33, .96, .10), cream, .018)
+    box("Cockpit forward coaming starboard", (1.255, 1.12, -.85), (.21, .96, .10), cream, .018)
     box("Cockpit aft coaming", (0, 1.12, -5.80), (2.72, .96, .10), cream, .018)
 
 

@@ -180,6 +180,13 @@ func architecture(world) -> void:
 
 
 func dock_access(world: CoastWorld) -> void:
+	# La cápsula REAL del jugador necesita el mismo snap que la utilizada
+	# en las pruebas. Sin él se desengancha de las juntas del embarcadero.
+	var real_actor := PlayerController.new()
+	real_actor._create_body()
+	check(real_actor.floor_snap_length >= .44 and real_actor.floor_max_angle >= deg_to_rad(64),
+		"Actual player keeps footing over pier joints and the shore ramp")
+	real_actor.free()
 	var make_walker := func() -> CharacterBody3D:
 		var body := CharacterBody3D.new()
 		var shape := CollisionShape3D.new()
