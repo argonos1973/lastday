@@ -13326,8 +13326,12 @@ func _update_sailing_pose() -> void:
 			player.pause()
 		if camera != null and not is_puppet:
 			var side := signf(pillow.x)
-			camera.global_position = view * (pillow + Vector3(0,.58,0))
-			camera.look_at(view * (pillow + Vector3(side, .59, -.18)), view.basis.y)
+			var inward := -side
+			# La cámara no puede usar la raíz de la pose: queda junto al costado
+			# del casco y se metería en la pared. Desde el pasillo se ve el cuerpo
+			# entero en la litera sin atravesar el mástil ni el mamparo.
+			camera.global_position = view * (pillow + Vector3(inward * .72, .92, -.68))
+			camera.look_at(view * (pillow + Vector3(inward * .10, .12, .30)), view.basis.y)
 		return
 	if rowing_boat.has_method("deck_command") and _sailing_ik.is_empty():
 		_ensure_sailing_ik()
