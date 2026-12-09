@@ -149,6 +149,10 @@ func _create_visual() -> Node3D:
 	# The parent animates the outer transform with swell every frame.
 	var rig := super()
 	rig.scale = HULL_SCALE
+	# Con rueda de timón no hay caña que accionar: se retira la extensión
+	# telescópica del agarre (el brazo va integrado en la malla del timón).
+	if is_instance_valid(_extension_node):
+		_extension_node.visible = false
 	# El camarote ocupa la mitad de proa: el foque sube 0,7 m estilo yankee
 	# para que su borda no atraviese el techo (0,56 en unidades del rig,
 	# que va escalado 1,25 en y).
