@@ -38,8 +38,12 @@ func _run() -> void:
 	var beach: MeshInstance3D = art.find_child("PlayaTramo_02", true, false)
 	var mesh: Mesh = beach.mesh
 	var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 	var compared := 0
-	for v in vertices:
+	var submerged_floor := 0
+	var floor_is_wet_sand := true
+	for i in vertices.size():
+		var v := vertices[i]
 		var p := beach.transform * v + Vector3.RIGHT * Mouth.COAST_ORIGIN_X
 		if absf(p.z-Mouth.Z) > Mouth.BANK_WIDTH or p.x < 488 or p.x > 526:
 			continue
@@ -50,7 +54,12 @@ func _run() -> void:
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*6, p+Vector3.DOWN*10))
 		check(not hit.is_empty() and absf(hit.position.y-p.y) < 0.03, "Beach art and collision differ at %s (hit %s)" % [p, hit.get("position", "none")])
 		compared += 1
+		if p.x < 498 and absf(p.z-Mouth.Z) < 3 and p.y < -2.0:
+			submerged_floor += 1
+			floor_is_wet_sand = floor_is_wet_sand and colors[i].a < .01 and colors[i].b > .99
 	check(compared > 30, "No visible beach vertices tested")
+	check(submerged_floor > 0 and floor_is_wet_sand,
+		"Carved estuary floor must remain wet sand inland of the beach waterline")
 	# The navigable opening widens through the beach; its exposed banks must
 	# still have real collision at the same height as the visible sand.
 	check(Mouth.half_width_at(500.0) > Mouth.half_width_at(475.0) + 3.0, "Mouth did not open towards the sea")

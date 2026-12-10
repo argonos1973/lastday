@@ -1,7 +1,9 @@
 # Desembocadura: continuidad y coste de render
 
-La salida oriental del lago desemboca en el mar sin el rectángulo de otro
-color que aparecía al cruzar la playa. El cauce se abre entre X=474 y X=504,
+El lago, los ríos y el mar utilizan la misma tonalidad y respuesta de reflejos.
+Las entradas y salidas del lago conservan la profundidad del cauce también
+en la transparencia del agua, sin dibujar el borde circular del lago sobre
+el canal. El cauce se abre entre X=474 y X=504,
 de 16 a 30 m de anchura. El fondo navegable conserva 2,40 m de profundidad.
 
 ## Superficies y terreno
@@ -9,15 +11,27 @@ de 16 a 30 m de anchura. El fondo navegable conserva 2,40 m de profundidad.
 - `RiverMouth` define la apertura, el lecho y las orillas para la geometría,
   la colisión importada, las consultas de profundidad y la espuma de costa.
   Las orillas enlazan con la playa a lo largo de cinco metros.
-- Río y mar comparten material. La corriente pierde intensidad durante los
-  últimos 34 m y el color se difunde hasta 48 m mar adentro. El lago conserva
-  su material y su reflejo independientes.
+- Lago, río y mar comparten material, color, absorción y rugosidad. La
+  ondulación de corriente se suaviza durante los últimos 34 m hasta el mar
+  y durante 18 m al acercarse al lago. Los patrones usan coordenadas y fase
+  comunes en las uniones; el viento mantiene el oleaje y la espuma del mar.
+- Las mallas interiores guardan la profundidad del lecho dividida entre cuatro
+  en `COLOR.b`. El shader la recupera multiplicando por cuatro. Esto conserva tanto los
+  canales abiertos en el lago como los vados poco profundos. `COLOR.rg`
+  guarda la dirección de corriente, alfa 0 identifica cauces y alfa .5 el
+  lago; el umbral .25 tolera la cuantización a RGBA8.
+- El reflejo del lago sigue siendo una captura cacheada y afecta también al
+  río contiguo. Todas las superficies de agua comparten su capa de reflexión.
 - Las dos filas que se encuentran en X=498,3 permanecen al nivel medio del
   agua. `SeaSwell.SurfaceSampler` respeta la misma transición para que casco,
   pasajeros y cámara sigan la superficie visible.
 - El lecho pasa de grava a la misma arena y normales de la playa. La humedad
   de las dos mallas sigue la distancia a la orilla. Bajo la playa importada
   se retira la superficie duplicada y su colisión queda por debajo.
+- El fondo recortado de la playa lleva alfa 0 en el color de vértice. Esta
+  marca mantiene la arena húmeda bajo el canal aunque quede al interior del
+  cordón de playa. La arena baja fuera del canal sigue seca; no se utiliza
+  únicamente la altura para decidir qué está mojado.
 - La costa se recorta al importar. Se regeneran las normales y los LOD de
   la arena, conservando la cuadrícula original del mar para el oleaje.
   No se modifican los GLB fuente.
@@ -66,9 +80,11 @@ de las tres escenas: la caché del editor puede conservar el recorte anterior.
 ```sh
 export TMPDIR=/Volumes/copia/Temporales/lastday_tmp
 GODOT=work/godot4.7/Godot.app/Contents/MacOS/Godot
-touch assets/models/environment/east_coast/estuary_mainland.glb \
-      assets/models/environment/east_coast/estuary_mainland_physics.glb \
-      assets/models/environment/east_coast/estuary_sea.glb
+# Retirar solo las cachés de estas escenas: cambiar el mtime del GLB no basta
+# cuando su contenido conserva el mismo hash y solo cambió el postimportador.
+rm -f .godot/imported/estuary_mainland.glb-* \
+      .godot/imported/estuary_mainland_physics.glb-* \
+      .godot/imported/estuary_sea.glb-*
 "$GODOT" --headless --path . --import
 "$GODOT" --headless --path . --script tools/debug/RiverCourseRegression.gd
 "$GODOT" --headless --path . --script tools/debug/RiverMouthRegression.gd
@@ -87,3 +103,12 @@ orillas, continuidad del oleaje y navegación real lago↔mar con ambos botes.
 El calado mínimo medido en la playa es 2,396 m y en el recorrido físico 2,40 m.
 La prueba gráfica de costa conserva el seguimiento de casco/remero/cámara,
 las máscaras de agua de los siete barcos y las boyas.
+
+Para revisar toda la continuidad, usar `RiverMouthPreview -- --rivers`.
+Incluye `lago-entrada-union`, `lago-salida-union`, `lago-salida-barca`,
+`boca-aerea`, `boca-barca` y `playa-control`; admite los mismos filtros de
+tomas, `--fast` y `--measure`. `WaterFishRegression` verifica la profundidad
+codificada de ambas aperturas, los vados y la propiedad del material compartido.
+`RiverMouthRegression` comprueba la marca de arena mojada en el GLB importado.
+`ForestRegression`, con renderizador, compara los píxeles del fondo fluvial
+y de la playa sumergida y conserva la comprobación del borde seco bosque/playa.

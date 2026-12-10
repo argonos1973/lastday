@@ -150,7 +150,7 @@ static func create(world, server: bool) -> void:
 		water.scene_reflections_enabled=false
 		water.open_sea=true
 		water.river_mouth_seam = Mouth.WAVE_SEAM
-		water.layers=1<<16
+		water.layers=RiverWater.WATER_LAYER
 		water.set_is_lake(true)
 		water.add_to_group("river_water")
 		water.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

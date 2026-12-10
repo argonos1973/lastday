@@ -93,6 +93,10 @@ void fragment() {
 		vec2 coast_p = world_position.xz;
 		float inland = coastal_x(coast_p);
 		float sand_weight = coastal_sand_weight(coast_p,inland);
+		// Imported river-mouth cuts carry alpha 0. Their floor continues
+		// the wet riverbed, including on the inland side of the beach berm.
+		float channel_floor = coastal_mesh ? 1.0-COLOR.a : 0.0;
+		sand_weight = max(sand_weight,channel_floor);
 		vec2 macro_uv = coast_p/27.0;
 		vec2 detail_uv = mat2(vec2(.8,.6),vec2(-.6,.8))*coast_p/3.1;
 		vec3 detail_sand = texture(beach_albedo,detail_uv).rgb;
@@ -105,6 +109,7 @@ void fragment() {
 		// Low ground behind the berm is dry. Height alone used to paint
 		// the whole inland overlap as wet sand, revealing the mesh boundary.
 		float wet = (1.0-smoothstep(.30,.57,world_position.y))*smoothstep(-1.8,-.4,inland);
+		wet = max(wet,COLOR.b*channel_floor);
 		sand *= mix(vec3(1.0),vec3(.50,.47,.44),wet);
 		ALBEDO = mix(ALBEDO,sand,sand_weight);
 		vec2 bump = (texture(beach_normal,macro_uv).rg*2.0-1.0)*.55

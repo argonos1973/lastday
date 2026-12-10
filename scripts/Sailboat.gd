@@ -522,7 +522,7 @@ func _standing_sync_offset(actor: Node) -> Vector3:
 	# reteletransportarlo al punto inicial impedía llegar al camarote y dormir.
 	var off := _stand_offset
 	var lo = actor.get("_boat_local_offset") if actor != null else null
-	if lo is Vector2 and bool(actor.get("_boat_standing")):
+	if lo is Vector2 and bool(actor.get("_boat_standing")) and not bool(actor.get("is_puppet")):
 		var local := Vector2(lo.x, lo.y)
 		var deck_y := boat_deck_height(local) if has_method("boat_deck_height") else off.y
 		off = Vector3(lo.x, deck_y, lo.y)
@@ -686,6 +686,9 @@ func _seat_origin(seat: int) -> Vector3:
 
 #region Physics (authority)
 func accept_input(sender: int, axis: Vector2) -> void:
+	if occupant_standing:
+		super(sender, axis)
+		return
 	if not _authority() or sender != occupant or occupant == 0 or not axis.is_finite():
 		return
 	_input_age = 0.0
@@ -724,6 +727,9 @@ static func trimmed_sheet(free_angle: float) -> float:
 	var wanted := clampf(absf(free_angle) - .36, BOOM_MIN, BOOM_MAX)
 	return clampf(inverse_lerp(BOOM_MIN, BOOM_MAX, wanted), 0.0, 1.0)
 
+func _desired_hoist(helm: bool, moored: bool, bot: bool) -> float:
+	return (.25 if bot and _ap_coast else 1.0) if helm and not moored else 0.0
+
 func simulate(delta: float) -> void:
 	_input_age += delta
 	# A crewed departure from the pier can be pushed straight off the timbers
@@ -745,7 +751,7 @@ func simulate(delta: float) -> void:
 	var bot := _bot_skipper()
 	var externally_pushed := not _external_push.is_zero_approx()
 	var anchored := (not (helm or _crew_count() > 0) or (bot and _ap_stop)) and not externally_pushed
-	var desired_hoist := (.25 if bot and _ap_coast else 1.0) if helm and not anchored else 0.0
+	var desired_hoist := _desired_hoist(helm, anchored, bot)
 	hoist = move_toward(hoist, desired_hoist, delta * (.5 if desired_hoist > hoist else .8))
 	rudder = move_toward(rudder, -_axis.x * MAX_RUDDER if helm else 0.0, delta * RUDDER_RATE)
 	var fwd := _flat(global_basis.z)

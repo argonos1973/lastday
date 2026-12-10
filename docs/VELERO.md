@@ -14,10 +14,13 @@ El patrón puede echar o levar el ancla con **G**, tanto al timón como caminand
 por el barco. Para echarla hay que bajar de 0,5 m/s y tener entre 0,8 y 12 m
 de fondo en la proa; aparece un aviso si la velocidad o la profundidad lo impiden.
 La cadena sale por el rodillo de proa, el ancla baja al fondo y permanece fija
-mientras el casco se balancea. **B** ocupa una de las dos literas.
+mientras el casco se balancea. **F**, **B** o **D**, junto a una litera libre,
+permiten acostarse si el barco está parado o fondeado; **B/D** despiertan.
 **K** abre la bodega: doble clic o arrastrar para trasladar
 objetos entre el inventario y los 24 espacios de carga (600 kg en total).
-**Y** suelta el remolque o vuelve a atar un bote vacío cercano. **J** pasa
+**Y** suelta el remolque o vuelve a atar un bote vacío cercano, también mientras
+el patrón camina por cubierta. Ambos barcos deben ir a menos de 0,5 m/s.
+La cuerda solo se dibuja mientras existe un auxiliar amarrado. **J** pasa
 del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
 parado, **J** regresa al timón libre y **Y** recoge el bote. El auxiliar
 es una barca del juego con remos, ocupación y posición persistentes.
@@ -28,6 +31,15 @@ se agacha automáticamente en la entrada y mantiene esa postura dentro del
 camarote, también al despertar. Los escalones a
 ambos lados de esa entrada dan acceso a las cubiertas laterales y a proa.
 Para volver a gobernar hay que acercarse a la rueda y pulsar **E**.
+
+**Mayús+R** iza o arría las velas del Aurora, también desde cubierta.
+El crucero empieza con las velas recogidas y echar el ancla las recoge.
+Al levarla, hay que izarlas para navegar. Esta elección se conserva en la
+partida y se sincroniza con los demás jugadores. **R** sigue controlando
+el trimado automático. El panel de instrumentos mantiene visibles estas
+acciones, el amarre, el ancla y las opciones del camarote.
+
+La tabla y el izado automático siguientes corresponden al balandro Esperanza:
 
 | Tecla | Acción |
 | --- | --- |
@@ -64,6 +76,12 @@ y se lleva la mano a la boca; la derecha sigue en la caña o la escota.
 Mientras dura el trago o el bocado el barco no responde a la caña ni a la
 escota, así que conviene hacerlo con rumbo libre o mar abierto. Las armas y
 las herramientas siguen sin poder empuñarse a bordo.
+
+En el Aurora también se puede comer y beber caminando por cubierta o dentro
+del camarote. En el camarote se mantiene el cuerpo agachado durante el bocado
+para no atravesar el techo. Las latas cerradas necesitan un cuchillo o hacha
+en el inventario: el primer **Comer** abre una lata y el siguiente consume
+una porción. No hace falta empuñar la herramienta mientras se ocupa el timón.
 
 ## Viento, mar y sonido
 
@@ -154,6 +172,11 @@ Sus modos gráficos verifican las manos en la rueda, varios ciclos de **E**,
 el apoyo de los pies, la cabeza contra el techo exportado y ambas almohadas.
 También comprueban las escotas durante las dos amuras, **G** desde el camarote,
 el contacto del ancla con el fondo, su recogida y el estado enviado al cliente.
+Comprueban además el menú real **Comer**, las cantidades al abrir latas,
+la mano en la boca sin levantar el cuerpo, **Mayús+R**, el amarre con **Y**
+desde cubierta y la desaparición de la cuerda al recibir el estado remoto.
+La prueba de posición del camarote envía coordenadas de caminata al servidor,
+incluido el barco fondeado, antes de solicitar la litera.
 
 La prueba ENet de `SailboatRegression.gd` usa el puerto local 15574. Arrancar
 un proceso con `-- --net-server`, esperar `SAIL_NETWORK_READY` y lanzar tres

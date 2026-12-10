@@ -76,9 +76,11 @@ func _carve_beach(vertices: PackedVector3Array, arrays: Array, placement: Transf
 		var h := Mouth.cut_height(p.x, p.z, p.y)
 		if h >= p.y:
 			continue
-		# Match the upstream sand: wet below the waterline, dry up the bank.
+		# Alpha marks carved ground separately from the low, dry inland
+		# beach. The mainland shader must keep this submerged channel sandy
+		# and wet even where its ordinary beach-side wetness mask is zero.
 		var wet := Mouth.bank_wetness(absf(p.z-Mouth.Z)-Mouth.half_width_at(p.x))
-		colors[i] = colors[i].lerp(Color(0, 0, wet), clampf((p.y-h)*2.0, 0.0, 1.0))
+		colors[i] = colors[i].lerp(Color(0, 0, wet, 0), clampf((p.y-h)*2.0, 0.0, 1.0))
 		vertices[i] = inverse * Vector3(p.x, h, p.z)
 		carved[i] = Vector3.ZERO
 	# The cut surface defines its own shading: rebuild those vertex normals from

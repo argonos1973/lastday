@@ -677,10 +677,11 @@ class SailingContactPose extends SkeletonModifier3D:
 		var skeleton := get_skeleton()
 		if skeleton == null:
 			return
-		for i in bones.size():
-			var pose := skeleton.get_bone_global_pose(bones[i])
-			pose.basis = rest_bases[i]
-			skeleton.set_bone_global_pose(bones[i], pose)
+		if is_instance_valid(actor) and not actor._boat_standing:
+			for i in bones.size():
+				var pose := skeleton.get_bone_global_pose(bones[i])
+				pose.basis = rest_bases[i]
+				skeleton.set_bone_global_pose(bones[i], pose)
 		if is_instance_valid(actor):
 			actor._apply_sailing_hand_contacts(skeleton)
 
@@ -2419,6 +2420,9 @@ func _input(event: InputEvent) -> void:
 				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
 				KEY_C: command = "galley"
+				KEY_R:
+					if event.shift_pressed:
+						command = "sails_raise" if rowing_boat.sails_lowered else "sails_lower"
 			if not command.is_empty():
 				rowing_boat.deck_command(command)
 				get_viewport().set_input_as_handled()
@@ -2441,6 +2445,10 @@ func _input(event: InputEvent) -> void:
 			if not _boat_standing:
 				return
 		elif event.is_action_pressed("interact") and not event.is_echo():
+			if rowing_boat.has_method("can_sleep") and rowing_boat.can_sleep(rowing_boat.local_peer()):
+				rowing_boat.deck_command("cabin")
+				get_viewport().set_input_as_handled()
+				return
 			# Con la caña en la mano, F lanza el hilo como en la orilla; para
 			# salir hay que sentarse primero (E) o guardar la caña.
 			if _boat_standing and _has_fishing_rod_in_hand():
@@ -2692,7 +2700,7 @@ func _use_inventory_index(index: int) -> void:
 	if item_type in ["ammo","ammo_shell"]:
 		_load_ammo_item(item, index)
 		return
-	if _is_sailing() and not _boat_standing and item_type in ["food", "water", "medical"]:
+	if _uses_sailing_consumption_pose() and item_type in ["food", "water", "medical"]:
 		_consume_aboard(item)
 		return
 	# Food items: first put in hand, then eat with animation when used again
@@ -8404,36 +8412,31 @@ func _eat_held_item() -> void:
 		return
 	# Canned food must be opened with knife/axe before eating
 	if item.item_name.begins_with("Lata de ") and not item.item_name.ends_with(" abierta") and item.durability > 0.0:
-		if not _inventory_has_blade():
-			notice.emit(GameLang.t("Necesitas un cuchillo o hacha para abrir la lata.", "You need a knife or axe to open the can."))
-			return
-		if item.quantity > 1:
-			# Split one can from the stack, open only that one
-			item.quantity -= 1
-			var opened = ItemScript.create(item.item_name + " abierta", item.item_type, item.weight, 1, item.use_value)
-			opened.durability = 100.0
-			opened.max_durability = 100.0
-			inventory.changed.emit()
-			if not inventory.add_item(opened):
-				# No space — revert and put it back
-				item.quantity += 1
-				inventory.changed.emit()
-				notice.emit(GameLang.t("No tienes espacio para la lata abierta.", "You have no room for the opened can."))
-				return
-			# Find the opened can and hold it
-			for i in range(inventory.items.size()):
-				if inventory.items[i].item_name == item.item_name + " abierta" and inventory.items[i].quantity == 1:
-					held_index = i
-					break
-			_select_held_item(held_index)
-		else:
-			item.durability = 100.0
-			item.max_durability = 100.0
-			item.item_name = item.item_name + " abierta"
-			inventory.changed.emit()
-		notice.emit(GameLang.t("Abres la lata con el cuchillo. Ahora puedes comer.", "You open the can with the knife. You can eat now."))
+		_open_food_can(item)
 		return
 	_start_consumption(item, "eat", 2.0)
+
+
+func _open_food_can(item) -> void:
+	if not _inventory_has_blade():
+		notice.emit(GameLang.t("Necesitas un cuchillo o hacha para abrir la lata.", "You need a knife or axe to open the can."))
+		return
+	# Keep the selected unit's identity, including spoilage and cargo metadata.
+	# Split the unopened remainder without merging it into a different stack.
+	if item.quantity > 1 and not inventory.split_stack(item, item.quantity - 1):
+		notice.emit(GameLang.t("No tienes espacio para la lata abierta.", "You have no room for the opened can."))
+		return
+	item.durability = 100.0
+	item.max_durability = 100.0
+	item.item_name += " abierta"
+	inventory.changed.emit()
+	if get_held_item() == item:
+		_sync_held_item()
+	notice.emit(GameLang.t("Abres la lata con el cuchillo. Ahora puedes comer.", "You open the can with the knife. You can eat now."))
+
+
+func _uses_sailing_consumption_pose() -> bool:
+	return _is_sailing() and (not _boat_standing or _boat_forced_crouch)
 
 var _consumption_audio: AudioStreamPlayer3D
 # Contact window measured in Drinking.glb: raising/lowering the bottle is
@@ -8470,7 +8473,7 @@ func _play_consumption_audio(drinking: bool, duration: float, serial: int) -> vo
 		or (is_puppet and _puppet_action_audio_kind in ["drink", "eat"]) \
 		or (not drinking and third_person_action_timer > 0.0 and third_person_action_animation == third_person_eat_animation)
 	var pose_clip := third_person_drink_animation if drinking else third_person_eat_animation
-	if pose_action and third_person_animation_player != null and not pose_clip.is_empty():
+	if pose_action and not _uses_sailing_consumption_pose() and third_person_animation_player != null and not pose_clip.is_empty():
 		_play_pose_consumption_audio(drinking, serial)
 		return
 	var paths := ["res://BEBER.mp3"] if drinking else ["res://assets/audio/consumption/eat_00.ogg", "res://assets/audio/consumption/eat_01.ogg", "res://assets/audio/consumption/eat_02.ogg"]
@@ -8594,12 +8597,15 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 # identity while the left arm IK carries the hand — and the bottle, for
 # drinks — to the mouth. The body keeps the seated sailing pose.
 func _consume_aboard(item) -> bool:
-	if not _is_sailing() or item == null or _consumption_pending or is_dead or stats == null:
+	if not _is_sailing() or item == null or _consumption_pending or is_dead or is_sleeping or stats == null:
 		return false
 	var kind := ""
 	if str(item.item_type) == "water":
 		kind = "drink"
 	elif str(item.item_type) == "food":
+		if item.item_name.begins_with("Lata de ") and not item.item_name.ends_with(" abierta") and item.durability > 0.0:
+			_open_food_can(item)
+			return true
 		kind = "eat"
 	elif str(item.item_type) == "medical":
 		if inventory == null:
@@ -13282,34 +13288,44 @@ func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) 
 ## flexion, and wrist orientation around the tiller, sheets, and gunwale.
 func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 	var pose := _sailing_contact_pose
-	if pose.is_empty():
+	if pose.is_empty() and not _consumption_pending:
 		return
 	var inverse := skeleton.global_transform.affine_inverse()
 	for side: String in ["Left", "Right"]:
 		var key := side.to_lower()
-		if not pose.has(key):
-			continue
-		if _consumption_pending and key == "left":
+		var eating := _consumption_pending and key == "left"
+		if not pose.has(key) and not eating:
 			continue
 		var upper := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sArm" % side))
 		var fore := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sForeArm" % side))
 		var hand := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sHand" % side))
 		if upper < 0 or fore < 0 or hand < 0:
 			continue
-		var contact: Vector3 = _sailing_contact_view * (pose[key] as Vector3)
-		var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
-		var palm := (_sailing_contact_view.basis * (pose.get(key + "_palm", Vector3.DOWN) as Vector3)).slide(axis).normalized()
-		if palm.length_squared() < .1:
-			palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
-		var fingers := axis.cross(palm).normalized()
-		var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(upper).origin
-		if fingers.dot(contact - shoulder) < 0:
-			fingers = -fingers
+		var contact: Vector3
+		var palm: Vector3
+		var fingers: Vector3
+		if eating:
+			var progress := 1.0 - _active_consumption_timer.time_left / _active_consumption_timer.wait_time if is_instance_valid(_active_consumption_timer) else .5
+			var reach := smoothstep(0.0, .18, progress) * (1.0 - smoothstep(.80, 1.0, progress))
+			var rest: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(hand).origin
+			contact = rest.lerp(_sailing_mouth_target(_sailing_contact_seat), reach)
+			palm = third_person_model.global_basis.z.normalized()
+			fingers = _sailing_contact_seat.basis.y.normalized()
+		else:
+			contact = _sailing_contact_view * (pose[key] as Vector3)
+			var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
+			palm = (_sailing_contact_view.basis * (pose.get(key + "_palm", Vector3.DOWN) as Vector3)).slide(axis).normalized()
+			if palm.length_squared() < .1:
+				palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
+			fingers = axis.cross(palm).normalized()
+			var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(upper).origin
+			if fingers.dot(contact - shoulder) < 0:
+				fingers = -fingers
 		var outward := _sailing_contact_seat.basis.x * (1.0 if side == "Left" else -1.0)
 		var elbow := outward * .45 - _sailing_contact_seat.basis.y * .25
 		_grip_hand(skeleton, upper, fore, hand, side == "Left",
 			inverse * (contact - palm * .025), inverse.basis * fingers, inverse.basis * palm,
-			inverse.basis * elbow, true, .95 if bool(pose.helm) else .35)
+			inverse.basis * elbow, true, .95 if bool(pose.get("helm", false)) else .35)
 
 func _update_sailing_pose() -> void:
 	var pose: Dictionary = rowing_boat.rider_pose(self)
@@ -13538,6 +13554,15 @@ func update_rowing_pose(time: float) -> void:
 		if support_y != INF:
 			var local_feet: Vector3 = base.affine_inverse() * global_position
 			third_person_model.global_position += view.basis.y * (local_feet.y + .025 - support_y)
+		if _consumption_pending and _boat_forced_crouch:
+			# Keep the crouched body under the roof while the free hand reaches
+			# the mouth; the standing eating clip would raise the head through it.
+			_ensure_sailing_ik()
+			_sailing_contact_pose.clear()
+			_sailing_contact_seat = third_person_model.global_transform.orthonormalized()
+			_sailing_contact_view = view
+		elif not _sailing_ik.is_empty():
+			_clear_sailing_ik()
 	if not standing and third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
 		third_person_animation_player.seek(time, true)
 	_update_backpack_socket()

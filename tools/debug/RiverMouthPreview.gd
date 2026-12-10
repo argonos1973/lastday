@@ -16,8 +16,13 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func _shots() -> Array:
+	var z := Mouth.Z
+	var seam := Mouth.SURFACE_SEAM_X
 	if "--rivers" in OS.get_cmdline_user_args():
 		return [
+			["lago-salida-union", Vector3(326,13,-284), Vector3(312,.42,-307), 57.0],
+			["lago-salida-barca", Vector3(304,1.8,-307), Vector3(332,.42,-304), 66.0],
+			["lago-entrada-union", Vector3(249,13,-250), Vector3(233,.42,-270), 57.0],
 			["rio-pueblo", Vector3(23,2.2,98), Vector3(13,.5,122), 68.0],
 			["rio-vado", Vector3(17,2.4,374), Vector3(1,.6,391), 68.0],
 			["rio-bosque", Vector3(-77,2.2,-52), Vector3(-60,.6,-66), 68.0],
@@ -25,6 +30,9 @@ func _shots() -> Array:
 			["rio-salida-lago", Vector3(328,2.4,-290), Vector3(343,.4,-297), 68.0],
 			["lago-ribera", Vector3(265,2.2,-261), Vector3(270,.4,-273), 68.0],
 			["rio-cenital", Vector3(14,32,121), Vector3(14,.1,120), 68.0],
+			["boca-aerea", Vector3(seam + 26.0,28.0,z + 34.0), Vector3(seam - 6.0,0.0,z), 60.0],
+			["boca-barca", Vector3(seam - 12.0,1.55,z + .6), Vector3(seam + 30.0,.15,z - 1.5), 66.0],
+			["playa-control", Vector3(Coast.shore_x(200.0) + .5,1.75,222.0), Vector3(Coast.shore_x(200.0) - .5,.2,200.0), 64.0],
 		]
 	if "--beach" in OS.get_cmdline_user_args():
 		return [
@@ -34,8 +42,6 @@ func _shots() -> Array:
 			["bosque-playa-norte", Vector3(507,21,-363), Vector3(484,0,-330), 64.0],
 			["bosque-playa-sur", Vector3(513,25,582), Vector3(482,0,618), 64.0],
 		]
-	var z := Mouth.Z
-	var seam := Mouth.SURFACE_SEAM_X
 	return [
 		["boca-playa", Vector3(seam + 2.0, 1.75, z + 22.0), Vector3(seam + 1.0, .2, z), 64.0],
 		["boca-rio", Vector3(seam - 30.0, 2.1, z + 7.0), Vector3(seam + 14.0, .1, z - 1.0), 64.0],
@@ -224,17 +230,30 @@ func _shot(label: String, pos: Vector3, target: Vector3, fov: float) -> void:
 		var cpu: Array[float] = []
 		var gpu: Array[float] = []
 		var draws: Array[float] = []
+		var frame_ms: Array[float] = []
+		var over_50 := 0
+		var over_100 := 0
 		var started := Time.get_ticks_usec()
+		var previous := started
 		for i in 180:
 			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			var elapsed := (now-previous)*.001
+			previous = now
+			frame_ms.append(elapsed)
+			if elapsed > 50.0: over_50 += 1
+			if elapsed > 100.0: over_100 += 1
 			cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu())
 			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
 			draws.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		cpu.sort()
 		gpu.sort()
 		draws.sort()
+		frame_ms.sort()
 		row.merge({"fps": 180.0 * 1000000.0 / (Time.get_ticks_usec() - started), "cpu_median_ms": cpu[90], "cpu_p95_ms": cpu[171],
-			"gpu_median_ms": gpu[90], "gpu_p95_ms": gpu[171], "draws_median": draws[90]})
+			"gpu_median_ms": gpu[90], "gpu_p95_ms": gpu[171], "draws_median": draws[90],
+			"frame_p95_ms": frame_ms[171], "frame_max_ms": frame_ms.back(),
+			"frames_over_50_ms": over_50, "frames_over_100_ms": over_100})
 	row.merge({"draws": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
 		"objects": Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)})

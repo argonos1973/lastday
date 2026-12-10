@@ -71,6 +71,37 @@ func coast_transition(world: Node3D, forest: ShaderMaterial) -> void:
 			Vector3(samples[1].r,samples[1].g,samples[1].b)))
 	check(darkest>.015 and max_difference<.015,
 		"Forest and beach pixels meet continuously, including canopy and sand: delta=%.5f" % max_difference)
+	# The mouth's carved floor is underwater even on the inland side of the
+	# berm. Compare the riverbed and actual mainland shader at the same point.
+	var bed := ShaderMaterial.new()
+	bed.shader = preload("res://shaders/river_bed.gdshader")
+	var sand := preload("res://scripts/CoastLandscape.gd").ground_material()
+	for parameter in ["sand_texture","sand_normal","sand_gain"]:
+		bed.set_shader_parameter(parameter,sand.get_shader_parameter(parameter))
+	var wetness := PackedVector2Array()
+	wetness.resize(colors.size())
+	wetness.fill(Vector2.ONE)
+	arrays[Mesh.ARRAY_TEX_UV2] = wetness
+	max_difference = 0.0
+	for x in [486.0,488.0,494.0,500.0]:
+		patch.position = Vector3(x,-2.135,-235)
+		camera.position = patch.position+Vector3.UP*3
+		camera.look_at(patch.position,Vector3.FORWARD)
+		var samples: Array[Color] = []
+		for material in [bed,coast]:
+			colors.fill(Color.WHITE if material == bed else Color(0,0,1,0))
+			arrays[Mesh.ARRAY_COLOR] = colors
+			mesh = ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+			patch.mesh = mesh
+			patch.material_override = material
+			for i in 4:
+				await RenderingServer.frame_post_draw
+			samples.append(viewport.get_texture().get_image().get_pixel(16,16))
+		max_difference = maxf(max_difference,Vector3(samples[0].r,samples[0].g,samples[0].b).distance_to(
+			Vector3(samples[1].r,samples[1].g,samples[1].b)))
+	check(max_difference < .015,
+		"Riverbed and submerged estuary sand meet without a bright patch: delta=%.5f" % max_difference)
 	viewport.free()
 
 func run() -> void:

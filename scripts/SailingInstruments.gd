@@ -24,6 +24,9 @@ func _process(delta: float) -> void:
 	visible = is_instance_valid(boat) and boat.has_method("sailing_status")
 	if visible:
 		status = boat.sailing_status()
+		var height := 128 + 19 * (status.deck_controls as PackedStringArray).size() if status.has("deck_controls") else 184
+		offset_top = -height * .5
+		offset_bottom = height * .5
 		queue_redraw()
 
 func _draw() -> void:
@@ -61,6 +64,12 @@ func _draw() -> void:
 		"overtrimmed": advice = Lang.t("Afloja un poco la escota", "Ease the sheet a little")
 		"stowed": advice = Lang.t("Velas recogidas", "Sails stowed")
 	draw_string(font, Vector2(12, 99), advice, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#eac56d"))
+	if status.has("deck_controls"):
+		var y := 123.0
+		for text: String in status.deck_controls:
+			draw_string(font, Vector2(12, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink)
+			y += 19.0
+		return
 	var controls := Lang.t("Pasajero · E: tomar el timón libre", "Crew · E: take the free helm")
 	if bool(status.helm):
 		controls = Lang.t("A/D: timón · W/S: escota · R: automático", "A/D: steer · W/S: sheet · R: auto trim")

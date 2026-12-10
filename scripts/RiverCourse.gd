@@ -104,9 +104,9 @@ static func sample(s: Dictionary, p: Vector2) -> Vector3:
 ## Consecutive sections of a reach merged into one mesh per ~chunk_length m:
 ## one draw call instead of one per chord. Rows at the joints are shared, so
 ## UV.x (metres along the reach), UV2.x (metres across) and the per-vertex
-## downstream direction (COLOR.rg, alpha 0 marks running water) stay
+## downstream direction (COLOR.rg, alpha 0 marks running water, B = depth/4) stay
 ## continuous through bends. Sections past `seam_x` belong to the sea mesh.
-static func water_chunks(segments: Array, chunk_length := 110.0, seam_x := Mouth.SURFACE_SEAM_X) -> Array:
+static func water_chunks(segments: Array, chunk_length := 110.0, seam_x := Mouth.SURFACE_SEAM_X, depth_at: Callable = Callable()) -> Array:
 	var chunks := []
 	var reach := ""
 	var along := 0.0
@@ -130,10 +130,10 @@ static func water_chunks(segments: Array, chunk_length := 110.0, seam_x := Mouth
 		along += length
 	var result := []
 	for chunk: Dictionary in chunks:
-		result.append(_chunk_mesh(chunk.parts))
+		result.append(_chunk_mesh(chunk.parts, depth_at))
 	return result
 
-static func _chunk_mesh(parts: Array) -> Dictionary:
+static func _chunk_mesh(parts: Array, depth_at: Callable) -> Dictionary:
 	const COLUMNS := 6
 	var origin := Vector3.ZERO
 	for part: Dictionary in parts:
@@ -146,13 +146,16 @@ static func _chunk_mesh(parts: Array) -> Dictionary:
 	var colors := PackedColorArray()
 	var normals := PackedVector3Array()
 	var idx := PackedInt32Array()
-	var add_row := func(endpoint: Vector3, normal: Vector2, radius: float, along_m: float) -> void:
+	var add_row := func(endpoint: Vector3, normal: Vector2, radius: float, along_m: float, centre_depth: float) -> void:
 		var flow := Color(normal.y*.5+.5, -normal.x*.5+.5, 0.0, 0.0)
 		for j in range(COLUMNS+1):
 			var side := 2.0*float(j)/COLUMNS-1.0
-			verts.append(endpoint+Vector3(normal.x,0,normal.y)*side*radius-origin)
+			var point := endpoint+Vector3(normal.x,0,normal.y)*side*radius
+			verts.append(point-origin)
 			uv.append(Vector2(along_m, float(j)/COLUMNS))
 			uv2.append(Vector2(side*radius, 0.0))
+			var depth: float = depth_at.call(point) if depth_at.is_valid() else centre_depth*(1.0-smoothstep(.5,1.0,absf(side)))
+			flow.b = clampf(depth/4.0, 0.0, 1.0)
 			colors.append(flow)
 			normals.append(Vector3.UP)
 	for k in range(parts.size()):
@@ -160,7 +163,7 @@ static func _chunk_mesh(parts: Array) -> Dictionary:
 		var start_along: float = parts[k].along
 		var length := Vector2(s.axis).length()
 		if k == 0:
-			add_row.call(Vector3(s.a), Vector2(s.normal_a), float(s.wa), start_along)
+			add_row.call(Vector3(s.a), Vector2(s.normal_a), float(s.wa), start_along, float(s.depth_a))
 		# Straight estuary sections get extra rows so the water edge follows
 		# the mouth's curved bell instead of chords between sections.
 		var steps := 1
@@ -171,7 +174,7 @@ static func _chunk_mesh(parts: Array) -> Dictionary:
 			var row := verts.size() / (COLUMNS+1) - 1
 			var at := Vector3(s.a).lerp(Vector3(s.b), f)
 			var radius := float(s.wb) if step == steps else Mouth.half_width_at(at.x)
-			add_row.call(at, Vector2(s.normal_a).lerp(Vector2(s.normal_b), f).normalized(), radius, start_along+length*f)
+			add_row.call(at, Vector2(s.normal_a).lerp(Vector2(s.normal_b), f).normalized(), radius, start_along+length*f, lerpf(s.depth_a,s.depth_b,f))
 			for j in range(COLUMNS):
 				var a := row*(COLUMNS+1)+j
 				var b := a+COLUMNS+1
@@ -184,6 +187,7 @@ static func _chunk_mesh(parts: Array) -> Dictionary:
 		var lateral := Vector3(first.normal_a.x,0,first.normal_a.y)
 		var head := Vector3(first.a)
 		var flow := colors[0]
+		flow.b = clampf(float(depth_at.call(head) if depth_at.is_valid() else first.depth_a)/4.0, 0.0, 1.0)
 		var centre := verts.size()
 		verts.append(head-origin)
 		uv.append(Vector2(parts[0].along,.5))
@@ -192,9 +196,11 @@ static func _chunk_mesh(parts: Array) -> Dictionary:
 		normals.append(Vector3.UP)
 		for j in range(13):
 			var phi := PI * j / 12.0
-			verts.append(head+(-forward*sin(phi)+lateral*cos(phi))*float(first.wa)-origin)
+			var point := head+(-forward*sin(phi)+lateral*cos(phi))*float(first.wa)
+			verts.append(point-origin)
 			uv.append(Vector2(parts[0].along-sin(phi)*float(first.wa),.5+.5*cos(phi)))
 			uv2.append(Vector2(cos(phi)*float(first.wa),0.0))
+			flow.b = clampf(float(depth_at.call(point))/4.0, 0.0, 1.0) if depth_at.is_valid() else 0.0
 			colors.append(flow)
 			normals.append(Vector3.UP)
 			if j > 0: idx.append_array([centre,centre+j,centre+j+1])

@@ -2023,9 +2023,8 @@ var _cached_river_water: Array = []
 var _river_water_cache_dirty := true
 var _channel_material: ShaderMaterial
 
-# One surface material for every generated reach and, when the coast exists,
-# the sea itself: the estuary blend is then the same shader evaluation on both
-# sides of the seam instead of two materials meeting at a line.
+# One surface material for the lake, generated reaches and sea. Each joining
+# mesh evaluates the same world-space colour, reflection and wave phase.
 func _water_surface_material() -> ShaderMaterial:
 	if _channel_material == null:
 		const Course = preload("res://scripts/RiverCourse.gd")
@@ -16044,7 +16043,7 @@ func _create_polyhaven_boulder(pos: Vector3, scale_value: Vector3) -> void:
 		_create_invisible_collision_box("PolyhavenBoulderCollision", pos, Vector3(scale_value.x * 0.92, scale_value.y, scale_value.z * 0.92))
 
 func _create_mountain_river() -> void:
-	for chunk: Dictionary in RiverCourse.water_chunks(river_segments_data):
+	for chunk: Dictionary in RiverCourse.water_chunks(river_segments_data, 110.0, RiverCourse.Mouth.SURFACE_SEAM_X, get_river_depth_at):
 		var reach := RiverWaterScript.new()
 		reach.name = "MountainRiverWater"
 		reach.position = chunk.origin
@@ -16066,9 +16065,10 @@ func _create_mountain_river() -> void:
 			surface.name = "MountainRiverWater"
 			surface.position = center
 			surface.rotation_degrees.y = yaw
-			surface.mesh = _make_lake_mesh(size)
+			surface.mesh = _make_lake_mesh(size, center, yaw)
 			surface.material_override = MaterialFactory.make_river_water_material()
 			surface.set_is_lake(true)
+			_share_river_surface(surface)
 			surface.add_to_group("river_water")
 			add_child(surface)
 		_scatter_shore_props(center,size,yaw)
@@ -16799,10 +16799,11 @@ func _create_river_segment(center: Vector3, size: Vector2, yaw: float) -> void:
 	await _create_river_edge_blend(center, size, yaw)
 	_create_river_end_blend(center, size, yaw)
 
-func _make_lake_mesh(size: Vector2) -> ArrayMesh:
+func _make_lake_mesh(size: Vector2, center := Vector3.INF, yaw := 0.0) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 	var radial_steps := 128
 	var ring_steps := 24
@@ -16812,6 +16813,7 @@ func _make_lake_mesh(size: Vector2) -> ArrayMesh:
 	vertices.append(Vector3(0.0, 0.0, 0.0))
 	normals.append(Vector3.UP)
 	uvs.append(Vector2(0.5, 0.5))
+	colors.append(Color(0.5, 0.5, 1.0, 0.5))
 	# Match swimming, boat bounds, tree exclusion and the terrain cutout.
 	# An independently wobbled surface previously extended over dry land/trees.
 	# Generate rings from center to edge
@@ -16825,6 +16827,13 @@ func _make_lake_mesh(size: Vector2) -> ArrayMesh:
 			vertices.append(Vector3(x, 0.0, z))
 			normals.append(Vector3.UP)
 			uvs.append(Vector2(0.5 + cos(angle) * ring_t * 0.5, 0.5 + sin(angle) * ring_t * 0.5))
+			# Encode the same depth used by the bed and boats, including the
+			# openings. A radial-only approximation painted a shallow circular
+			# rim over the deep inlet/outlet even where the bed was already open.
+			var depth := clampf((1.0 - ring_t) * 5.5, .18, 4.0)
+			if center.is_finite():
+				depth = get_river_depth_at(center + Vector3(x, 0, z).rotated(Vector3.UP, deg_to_rad(yaw)))
+			colors.append(Color(0.5, 0.5, clampf(depth / 4.0, 0.0, 1.0), 0.5))
 	# Build triangles: fan from center, then rings
 	for i in range(radial_steps):
 		indices.append(0)
@@ -16845,6 +16854,7 @@ func _make_lake_mesh(size: Vector2) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

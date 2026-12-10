@@ -7,30 +7,30 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 uniform sampler2D water_noise_1 : repeat_enable, filter_linear_mipmap;
 uniform sampler2D water_noise_2 : repeat_enable, filter_linear_mipmap;
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
-// Still-water look (lake, sea). Legacy river materials (use_river_flow) also
-// mirror their values here.
-uniform vec3 water_color : source_color = vec3(.055,.105,.085);
+// One optical response for the sea, lake and river. Only flow/wind change.
+uniform vec3 water_color : source_color = vec3(.026,.075,.085);
 uniform vec3 night_water_color : source_color = vec3(.009,.018,.025);
 uniform float night_amount = 0.0;
-uniform float normal_scale = .22;
-uniform float roughness_scale = .18;
-uniform float beers_law = .8;
+uniform float normal_scale = .28;
+uniform float roughness_scale = .16;
+uniform float beers_law = 1.0;
 uniform bool use_vertex_waves = true;
-uniform float wave_height = .025;
+uniform float wave_height = .026;
 // Legacy: every mesh of this material is a river segment whose local +X axis
 // points downstream. Otherwise only generated channel meshes (vertex alpha 0,
 // downstream direction in RG, metres along/across in UV.x/UV2.x) flow.
+// Generated lake vertices have alpha .5; both encode depth/4 in COLOR.b.
 uniform bool use_river_flow = true;
 uniform vec4 lake_cutout = vec4(0.0); // XZ centre and radii; enabled for connected river reaches.
 uniform float flow_speed = .35;
 uniform float flow_direction_multiplier = -1.0;
 uniform bool use_foam = true;
 uniform vec3 foam_color : source_color = vec3(.55,.57,.50);
-uniform float mirror_strength = .35;
+uniform float mirror_strength = .36;
 uniform vec3 mirror_color : source_color = vec3(.62,.78,.97);
 uniform float mirror_fresnel_power = 5.0;
-// Sea only: clear tinted shallows over the beach shelf (0 keeps lake/river).
-uniform float shallow_strength = 0.0;
+// Clear shallows over the actual bed, including the lake's open connections.
+uniform float shallow_strength = 1.0;
 // XZ position and half-span of the river/sea mesh seam (zero disables it).
 uniform vec3 river_mouth_seam = vec3(0.0);
 uniform vec4 sea_wave_a;
@@ -39,24 +39,19 @@ uniform float sea_seconds = 0.0;
 uniform float sea_state = 0.0;
 uniform vec2 sea_wind = vec2(1.0, 0.0);
 uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
-// Running-water look, used by river meshes.
-uniform vec3 river_water_color : source_color = vec3(.042,.088,.078);
-uniform float river_normal_scale = .48;
-uniform float river_roughness_scale = .14;
-uniform float river_wave_height = .045;
+// Running-water motion, using the same palette and reflective response.
+uniform float river_normal_scale = .40;
 uniform float river_flow_speed = .48;
-uniform float river_mirror_strength = .35;
 // Estuary shared by the channel and the sea: x = seam X, y = channel centre Z,
 // z = water half-width at the seam (0 disables), w = channel depth.
 uniform vec4 estuary = vec4(0.0);
-// x = metres upstream where the current fades into the sea surface,
-// y = plume reach offshore, z = river tint left at the seam.
-uniform vec3 estuary_shape = vec3(34.0, 48.0, .5);
+uniform float estuary_blend_length = 34.0;
 varying vec3 world_pos;
 varying flat vec2 model_direction;
 varying vec2 channel_direction;
 varying float channel_mesh;
 varying vec2 channel_lateral;
+varying float surface_depth;
 
 // Same phase and height gradient as SeaSwell.pose on the rendered hull.
 vec2 sea_phase(vec2 p) {
@@ -67,27 +62,22 @@ vec2 sea_phase(vec2 p) {
 // 1 upstream, 0 where the channel reaches the sea seam.
 float estuary_current(vec2 p) {
     if (estuary.z <= 0.0 || abs(p.y-estuary.y) > estuary.z+40.0) { return 1.0; }
-    return 1.0-smoothstep(estuary.x-estuary_shape.x, estuary.x-1.5, p.x);
+    return 1.0-smoothstep(estuary.x-estuary_blend_length, estuary.x-1.5, p.x);
 }
 
-// River colour weight shared by both meshes: identical at the seam, then a
-// fading plume that spreads offshore.
-float estuary_tint(vec2 p, bool channel) {
-    if (estuary.z <= 0.0) { return channel ? 1.0 : 0.0; }
-    float side = abs(p.y-estuary.y);
-    float offshore = max(p.x-estuary.x, 0.0);
-    float spread = estuary.z+offshore*.9;
-    float plume = estuary_shape.z*(1.0-smoothstep(spread*.55, spread, side))
-        *(1.0-smoothstep(0.0, estuary_shape.y, offshore));
-    if (!channel) { return plume; }
-    return mix(plume, 1.0, 1.0-smoothstep(estuary.x-estuary_shape.x, estuary.x, p.x));
+// Signed metres from the lake rim; both surfaces must agree at its openings.
+float lake_edge(vec2 p) {
+    if (lake_cutout.z <= 0.0) { return 10000.0; }
+    return (length((p-lake_cutout.xy)/lake_cutout.zw)-1.0)*min(lake_cutout.z,lake_cutout.w);
 }
 
 void vertex() {
     model_direction = normalize(MODEL_MATRIX[0].xz + vec2(.000001, 0.0));
-    channel_mesh = use_river_flow ? 1.0 : 1.0-step(.5, COLOR.a);
+    // Leave room for RGBA8 quantisation: lake alpha .5 becomes 127/255.
+    channel_mesh = use_river_flow ? 1.0 : 1.0-step(.25, COLOR.a);
     channel_direction = COLOR.rg*2.0-1.0;
     channel_lateral = vec2(UV.x, UV2.x);
+    surface_depth = COLOR.a < .75 ? COLOR.b*4.0 : -1.0;
     world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
     if (use_vertex_waves) {
         // Low-frequency noise avoids the long parallel ridges of sine waves.
@@ -100,8 +90,10 @@ void vertex() {
             vec2 d = abs(world_pos.xz - river_mouth_seam.xy);
             wave_weight = smoothstep(.05, 4.0, max(d.x, d.y - river_mouth_seam.z));
         }
-        float flowing = channel_mesh*estuary_current(world_pos.xz);
-        VERTEX.y += (wave*.65 + swell*.35) * mix(wave_height, use_river_flow ? wave_height : river_wave_height, flowing) * wave_weight;
+        // The lake fan and channel grid have different spacing. Keep their
+        // boundary triangles at mean level while their micro-ripples continue.
+        wave_weight *= smoothstep(8.0,16.0,abs(lake_edge(world_pos.xz)));
+        VERTEX.y += (wave*.65 + swell*.35) * wave_height * wave_weight;
         if (shallow_strength > 0.0 && channel_mesh < .5) {
             vec2 phase = sea_phase(world_pos.xz);
             float deep = smoothstep(.02,.85,1.0-length(UV-vec2(.5))*2.0);
@@ -114,20 +106,24 @@ void vertex() {
 }
 
 void fragment() {
-    if (lake_cutout.z > 0.0 && length((world_pos.xz-lake_cutout.xy)/lake_cutout.zw) < .999) { discard; }
+    if (channel_mesh > .5 && lake_cutout.z > 0.0 && length((world_pos.xz-lake_cutout.xy)/lake_cutout.zw) < .9997) { discard; }
     if (inside_boat(world_pos)) { discard; }
     vec2 p = world_pos.xz;
     bool channel = channel_mesh > .5;
     bool generated = channel && !use_river_flow;
     // How much of the surface still reads as running water.
-    float riv = channel ? estuary_current(p) : 0.0;
-    float tint_mix = estuary_tint(p, channel);
-    // Depth approximation from mesh UVs: the river crosses the channel on
-    // UV.y 0..1 and still water runs from center (.5,.5) to the rim, so the
-    // shoreline needs no depth texture (unavailable in Compatibility).
-    float edge_dist = channel
+    float riv = channel ? estuary_current(p)*smoothstep(0.0,18.0,lake_edge(p)) : 0.0;
+    // Legacy meshes and the sea shelf encode a depth approximation in UVs.
+    // Generated inland water uses the bed's sampled depth, so the lake's
+    // circular rim cannot paint a false shallow shelf across the deep outlet.
+    float uv_depth = channel
         ? min(UV.y, 1.0-UV.y)*2.0
         : 1.0 - clamp(length(UV-vec2(.5))*2.0, 0.0, 1.0);
+    float edge_dist = surface_depth >= 0.0 ? clamp(surface_depth/2.6,0.0,1.0) : uv_depth;
+    float shore_coverage = smoothstep(0.0,.045,uv_depth);
+    if (surface_depth >= 0.0) {
+        shore_coverage = max(shore_coverage,smoothstep(.18,.60,surface_depth));
+    }
     if (estuary.z > 0.0) {
         // Both meshes read the same analytic cross section along the seam.
         float side = abs(p.y-estuary.y);
@@ -167,7 +163,6 @@ void fragment() {
     float still_patch = 0.0;
     float still_broken = 0.0;
     float still_flecks = 0.0;
-    float still_tone = 0.0;
     if (riv < .999) {
         mat2 turn = mat2(vec2(.6,.8),vec2(-.8,.6));
         vec2 breeze = vec2(.14,.09)*TIME;
@@ -180,7 +175,6 @@ void fragment() {
         still_patch = texture(foam_texture,(p-drift)*.42).r;
         still_broken = texture(foam_texture,(p-drift*.73)*1.37+vec2(.21,.61)).r;
         still_flecks = smoothstep(.64,.84,texture(foam_texture,p*1.1-breeze*.15).r);
-        still_tone = n1.x;
     }
     vec2 slopes = mix(still_slopes, river_slopes, riv);
     vec3 ripple = normalize(vec3(slopes,1.0));
@@ -189,19 +183,20 @@ void fragment() {
     float n_scale = mix(normal_scale, use_river_flow ? normal_scale : river_normal_scale, riv);
     vec3 world_normal = normalize(vec3(-ripple.x*n_scale,ripple.z,-ripple.y*n_scale));
     float sea_ridge = 0.0;
-    float shallow = shallow_strength*(1.0-riv);
+    float shallow = shallow_strength;
     float open_water = smoothstep(.02,.85,edge_dist);
-    if (shallow > 0.0) {
+    float offshore = estuary.z > 0.0 ? smoothstep(estuary.x-estuary_blend_length,estuary.x+12.0,p.x) : 1.0;
+    if (shallow > 0.0 && offshore > .001) {
         vec2 phase = sea_phase(p);
         vec2 slope = sea_wave_a.xy*sea_wave_a.w*cos(phase.x)
                    + sea_wave_b.xy*sea_wave_b.w*cos(phase.y);
         float resolved = 1.0-smoothstep(85.,340.,length(VERTEX));
         vec2 wind_dir = normalize(sea_wind+vec2(.0001));
         vec2 cross_wind = vec2(-wind_dir.y,wind_dir.x);
-        vec2 chop_uv = vec2(dot(p,wind_dir)*.36-sea_seconds*.7,dot(p,cross_wind)*.82);
+        vec2 chop_uv = vec2(dot(p,wind_dir)*.26-sea_seconds*.7,dot(p,cross_wind)*.65);
         vec2 chop = texture(water_noise_2,chop_uv).xy*2.0-1.0;
         slope += (wind_dir*chop.x+cross_wind*chop.y*.35)*sea_state*.16;
-        float sea_w = resolved*open_water*(1.0-riv);
+        float sea_w = resolved*open_water*(1.0-riv)*offshore;
         world_normal = normalize(world_normal-sea_w*vec3(slope.x,0.,slope.y));
         sea_ridge = sea_w*smoothstep(mix(.82,.42,sea_state),.96,
             sin(phase.x)*.70+sin(phase.y)*.30)*smoothstep(.08,.8,sea_state);
@@ -212,42 +207,40 @@ void fragment() {
     if (INV_VIEW_MATRIX[3].y < world_pos.y) { NORMAL = -NORMAL; }
     float absorption = 1.0-exp(-edge_dist*beers_law*4.5);
     float fresnel = pow(1.0-clamp(dot(normalize(NORMAL),normalize(VIEW)),0.0,1.0),mirror_fresnel_power);
-    vec3 river_col = use_river_flow ? water_color : river_water_color;
-    vec3 tint = mix(mix(water_color, river_col, tint_mix),night_water_color,night_amount);
+    vec3 tint = mix(water_color,night_water_color,night_amount);
     vec3 shallow_tint = tint * vec3(1.45, 1.55, 1.25);
-    vec3 still_body = mix(shallow_tint, tint, absorption) * (1.0 + (still_tone + broad.y) * .05);
-    vec3 body_tint = mix(still_body, tint, riv);
+    vec3 body_tint = mix(shallow_tint, tint, absorption) * (1.0 + broad.y * .04);
     // Reflection probes and the sky supply the actual reflected light. Keep
     // the colour fallback subtle so it does not paint a blue glow on the water.
-    float mirror = mix(mirror_strength, use_river_flow ? mirror_strength : river_mirror_strength, riv);
-    ALBEDO = mix(body_tint, mirror_color, fresnel * mirror * .12);
+    ALBEDO = mix(body_tint, mirror_color, fresnel * mirror_strength * .12);
     // Sparse advected highlights make the current readable even in diffuse
     // lighting, where moving reflection normals alone are nearly invisible.
     float patch = mix(still_patch, river_patch, riv);
     float broken = mix(still_broken, river_broken, riv);
     float crests = smoothstep(.60,.82,patch)*smoothstep(.56,.78,broken);
-    ALBEDO = mix(ALBEDO,foam_color,crests*mix(.07,.15,riv));
-    ALBEDO = mix(ALBEDO,foam_color,sea_ridge*smoothstep(.36,.67,patch)*(.32+.36*broken));
+    ALBEDO = mix(ALBEDO,foam_color,crests*mix(.04,.10,riv));
+    float sea_foam = sea_ridge*smoothstep(.36,.67,patch)*(.32+.36*broken);
+    ALBEDO = mix(ALBEDO,foam_color,sea_foam);
     // Distant tiny ripples blend together instead of producing glittering aliasing.
     // Filter unresolved wave normals into roughness: sun highlights broaden
     // at distance rather than flickering as isolated white pixels.
     vec3 dx_normal = dFdx(world_normal);
     vec3 dy_normal = dFdy(world_normal);
     float normal_variance = min(.12, (dot(dx_normal,dx_normal)+dot(dy_normal,dy_normal))*.5);
-    float r_scale = mix(roughness_scale, use_river_flow ? roughness_scale : river_roughness_scale, riv);
-    float base_roughness = r_scale + distant*mix(.06,.10,riv);
+    float base_roughness = roughness_scale + distant*.08;
     ROUGHNESS = clamp(sqrt(base_roughness*base_roughness+normal_variance), .08, .5);
+    ROUGHNESS = mix(ROUGHNESS,.55,sea_foam);
     METALLIC = 0.0;
     // Water IOR ~1.33: dielectric normal-incidence reflectance is about 2%.
     SPECULAR = .25;
-    float alpha = clamp(.12+absorption*mix(.74,.57,riv),.12,.88);
+    float alpha = clamp(.12+absorption*.74,.12,.88);
     if (shallow > 0.0) {
-        // Over the beach shelf the water stays clear enough to show the
-        // sand, takes a green-blue cast and thins out to nothing at the
+        // Over shallow beds the water stays clear enough to show the
+        // bottom, takes a green-blue cast and thins out to nothing at the
         // waterline instead of ending in an opaque mirror edge.
         float thin = pow(1.0-absorption, 1.6) * shallow;
         ALBEDO = mix(ALBEDO, shallow_color, thin*.85);
-        float shelf = mix(alpha, .98, fresnel*(1.0-thin*.6)) * smoothstep(0.0,.045,edge_dist);
+        float shelf = mix(alpha, .98, fresnel*(1.0-thin*.6)) * shore_coverage;
         ALPHA = mix(mix(alpha, .98, fresnel), shelf, shallow/max(shallow_strength, .0001));
     } else {
         ALPHA = mix(alpha, .98, fresnel);

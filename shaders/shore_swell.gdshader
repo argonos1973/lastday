@@ -6,7 +6,7 @@ render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 #include "boat_water_mask.gdshaderinc"
 
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
-uniform vec3 water_color : source_color = vec3(.085,.21,.23);
+uniform vec3 water_color : source_color = vec3(.026,.075,.085);
 uniform vec3 foam_color : source_color = vec3(.88,.90,.88);
 uniform float half_size = 2.82;
 uniform float crest_low = .02;
@@ -31,6 +31,6 @@ void fragment() {
     float foam = smoothstep(crest_high*.75, crest_high*1.5, height) * smoothstep(.30,.58, n + body*.22);
     ALBEDO = mix(water_color, foam_color, foam);
     ALPHA = fade * clamp(body*.50 + foam*.85, 0.0, 1.0);
-    SPECULAR = .5;
-    ROUGHNESS = mix(.10,.55,foam);
+    SPECULAR = .25;
+    ROUGHNESS = mix(.16,.55,foam);
 }

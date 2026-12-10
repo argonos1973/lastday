@@ -123,6 +123,7 @@ var anchor_depth := 0.0
 var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
 var towed_boat_id := ""
 var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
+var sails_lowered := true
 var _pending_tow_id := ""
 var _tow_rope: MeshInstance3D = null
 var _anchor_visual: MultiMeshInstance3D
@@ -151,6 +152,7 @@ func _ready() -> void:
 			if str(part.name) in ["TimberHull", "RoundedTransom", "SafetyRail"]:
 				part.visibility_range_end = 420.0
 		_tow_rope = _make_rope_mesh("TowRope")
+		_tow_rope.visible = false
 		_create_anchor_chain()
 
 
@@ -913,14 +915,26 @@ func _actor_local_on_deck(peer_id: int) -> Vector3:
 
 
 func can_sleep(peer_id: int) -> bool:
+	return sleep_block_reason(peer_id).is_empty()
+
+
+func sleep_block_reason(peer_id: int) -> String:
 	if not carries(peer_id):
-		return false
+		return GameLang.t("Sube al Aurora para usar las literas.", "Board Aurora to use the bunks.")
 	if velocity.length() > SLEEP_MIN_SPEED and not anchored:
-		return false
+		return GameLang.t("Fondea o detén el barco para dormir.", "Anchor or stop the boat before sleeping.")
 	if peer_id == occupant and not occupant_standing:
-		return false
+		return GameLang.t("Pulsa E para dejar el timón y acércate a una litera.",
+			"Press E to leave the wheel and walk to a bunk.")
 	var local := _actor_local_on_deck(peer_id)
-	return is_sheltered(local) and _nearest_free_bunk(local) >= 0
+	if not is_sheltered(local):
+		return GameLang.t("Entra en el camarote y acércate a una litera.",
+			"Enter the cabin and approach a bunk.")
+	if free_bunk() < 0:
+		return GameLang.t("Las dos literas están ocupadas.", "Both bunks are occupied.")
+	if _nearest_free_bunk(local) < 0:
+		return GameLang.t("Acércate a una litera libre.", "Approach an empty bunk.")
+	return ""
 
 
 func sleep_in_cabin(peer_id: int) -> bool:
@@ -1109,7 +1123,7 @@ func _finish_cook_in_galley(state: Dictionary, timer: Timer) -> void:
 # con sus controles y su embarque intactos, listo para usar solo.
 # Para volver a atarlo basta con acercarlo a <= TOW_ATTACH_DISTANCE
 # (12 m), bajar de él (occupant == 0) y llamar a tow_boat() otra vez.
-# can_tow() ya no exige nada más: ni reserva previa, ni estado especial.
+# Ambos barcos deben estar casi parados; no se exige una reserva previa.
 func can_tow(boat: Node) -> bool:
 	if boat == null or boat == self:
 		return false
@@ -1125,6 +1139,8 @@ func can_tow(boat: Node) -> bool:
 	# Si alguien sube a él mientras está atado, _update_tow() lo suelta
 	# en vez de arrastrarlo con tripulante (ver abajo).
 	if boat.get("occupant") != 0 or boat.get("reserved_by") != 0:
+		return false
+	if velocity.length() > .5 or absf(float(boat.get("speed"))) > .5:
 		return false
 	if boat.has_meta("towed_by_large"):
 		return false
@@ -1238,13 +1254,16 @@ func _update_tow(delta: float) -> void:
 func _update_tow_rope() -> void:
 	if _tow_rope == null:
 		return
-	if towed_boat == null or not is_instance_valid(towed_boat):
+	if towed_boat_id.is_empty() or not is_instance_valid(towed_boat):
 		_tow_rope.visible = false
 		return
 	var tender_visual = towed_boat.get("visual")
 	var tender_bow: Vector3 = (tender_visual if is_instance_valid(tender_visual) else towed_boat).to_global(Vector3(0,.48,1.9))
 	var ship_point := _tow_ship_attachment_world()
 	var span := ship_point.distance_to(tender_bow)
+	if span > TOW_BREAK_DISTANCE:
+		_tow_rope.visible = false
+		return
 	var slack := maxf(0.0, TOW_ROPE_LENGTH + 2.0 - span)
 	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.20 + slack * .13, .20, .70))
 
@@ -1436,6 +1455,7 @@ func drop_anchor(peer_id := 0) -> bool:
 	if not _authority() or not can_drop_anchor():
 		return false
 	anchored = true
+	sails_lowered = true
 	anchor_position = global_position
 	anchor_yaw = rotation.y
 	anchor_depth = anchor_depth_here()
@@ -1466,7 +1486,15 @@ func anchor_status() -> Dictionary:
 	}
 
 func can_operate_anchor(peer_id: int) -> bool:
+	return can_operate_deck(peer_id)
+
+
+func can_operate_deck(peer_id: int) -> bool:
 	return peer_id != 0 and occupant == peer_id and not sleepers.has(peer_id)
+
+
+func _desired_hoist(helm: bool, moored: bool, bot: bool) -> float:
+	return 0.0 if sails_lowered or anchored else super(helm, moored, bot)
 
 
 func anchor_block_reason() -> String:
@@ -1537,7 +1565,7 @@ func accept_input(sender: int, axis: Vector2) -> void:
 	# Timón: solo quien está al timón (occupant, asiento -1) gobierna el
 	# barco. Ni los pasajeros de la bañera ni quien duerme en el camarote
 	# pueden moverlo. Fondeado, el timón no responde (ancla echada).
-	if anchored or sleepers.has(sender):
+	if (anchored and not occupant_standing) or sleepers.has(sender):
 		return
 	if occupant != 0 and sender != occupant:
 		return
@@ -1546,18 +1574,34 @@ func accept_input(sender: int, axis: Vector2) -> void:
 
 # ================================================================ acciones
 func deck_command(action: String) -> void:
+	var reason := ""
 	if action in ["anchor_down", "anchor_up"]:
-		var reason := ""
 		if not can_operate_anchor(local_peer()):
 			reason = GameLang.t("El patrón controla el ancla desde el timón o la cubierta.",
 				"The skipper operates the anchor from the wheel or the deck.")
 		elif action == "anchor_down":
 			reason = anchor_block_reason()
-		if not reason.is_empty():
-			var actor := _actor_for(local_peer())
-			if actor != null and actor.has_signal("notice"):
-				actor.notice.emit(reason)
-			return
+	elif action in ["tow_attach", "tow_release", "sails_lower", "sails_raise"]:
+		if not can_operate_deck(local_peer()):
+			reason = GameLang.t("El patrón controla las velas y el amarre del auxiliar.",
+				"The skipper controls the sails and the tender's line.")
+		elif action == "tow_attach":
+			if velocity.length() > .5:
+				reason = GameLang.t("Detén el Aurora antes de amarrar el bote.", "Stop Aurora before attaching the tender.")
+			else:
+				var found := false
+				for boat in _fleet_boats():
+					found = found or can_tow(boat)
+				if not found:
+					reason = GameLang.t("Acerca un bote vacío y parado al Aurora para amarrarlo.",
+						"Bring an empty, stopped rowboat alongside Aurora to attach it.")
+	elif action in ["cabin", "sleep", "use_bunk"]:
+		reason = sleep_block_reason(local_peer())
+	if not reason.is_empty():
+		var actor := _actor_for(local_peer())
+		if actor != null and actor.has_signal("notice"):
+			actor.notice.emit(reason)
+		return
 	if _authority():
 		request_action(local_peer(), action)
 	else:
@@ -1604,25 +1648,49 @@ func _standing_position_for(peer_id: int) -> Vector3:
 	return _stand_offset
 
 
-func passenger_prompt() -> String:
-	var controls := "K: bodega"
+func deck_controls() -> PackedStringArray:
+	var controls := PackedStringArray()
+	if sleepers.has(local_peer()):
+		return PackedStringArray([GameLang.t("B/D: despertar", "B/D: wake up")])
+	if can_operate_deck(local_peer()):
+		controls.append(GameLang.t("Mayús+R: izar velas", "Shift+R: raise sails") if sails_lowered \
+			else GameLang.t("Mayús+R: arriar velas", "Shift+R: lower sails"))
+		controls.append(GameLang.t("Y: amarrar bote cercano", "Y: attach nearby rowboat") if towed_boat_id.is_empty() \
+			else GameLang.t("Y: soltar bote · J: pasar al bote", "Y: release tender · J: board tender"))
 	if can_operate_anchor(local_peer()):
-		controls += GameLang.t(" | G: levar ancla", " | G: weigh anchor") if anchored else GameLang.t(" | G: echar ancla", " | G: drop anchor")
+		controls.append(GameLang.t("G: levar ancla", "G: weigh anchor") if anchored else GameLang.t("G: echar ancla", "G: drop anchor"))
 	if occupant_standing and occupant == local_peer():
 		var stand_local := _standing_position_for(local_peer())
 		if boat_local_requires_crouch(Vector2(stand_local.x,stand_local.z)):
-			controls += GameLang.t(" | Techo bajo: agachado", " | Low ceiling: crouching")
+			controls.append(GameLang.t("Techo bajo: agachado", "Low ceiling: crouching"))
 		var wheel_distance := Vector2(stand_local.x, stand_local.z).distance_to(Vector2(0, -5.35))
 		if wheel_distance <= 1.2:
-			controls += GameLang.t(" | E: volver al timón", " | E: take the wheel")
+			controls.append(GameLang.t("E: volver al timón", "E: take the wheel"))
 		if is_sheltered(stand_local) and _nearest_free_bunk(stand_local) >= 0:
-			controls += GameLang.t(" | B/D: dormir en litera", " | B/D: sleep in bunk")
+			controls.append(GameLang.t("F/B/D: dormir en litera", "F/B/D: sleep in bunk"))
 		if stand_local.distance_to(GALLEY_POS) <= 1.6:
-			controls += GameLang.t(" | C: cocina", " | C: galley")
+			controls.append(GameLang.t("C: cocina", "C: galley"))
 	elif is_at_helm(local_peer()):
-		controls += GameLang.t(" | E: dejar el timón y caminar | Y: remolque | J: al bote",
-			" | E: leave wheel and walk | Y: tow | J: tender")
-	return VESSEL_NAME + " · " + super() + "\n" + controls
+		controls.append(GameLang.t("E: dejar el timón y caminar", "E: leave wheel and walk"))
+	controls.append(GameLang.t("K: bodega · Tab: inventario", "K: hold · Tab: inventory"))
+	return controls
+
+
+func sailing_status() -> Dictionary:
+	var state := super()
+	state["deck_controls"] = deck_controls()
+	return state
+
+
+func passenger_prompt() -> String:
+	var help := " | ".join(deck_controls())
+	if sleepers.has(local_peer()):
+		return VESSEL_NAME + " · " + help
+	var navigation := super()
+	if occupant_standing and occupant == local_peer():
+		navigation = GameLang.t("WASD: caminar · F: bajar junto a la orilla",
+			"WASD: walk · F: leave near shore")
+	return VESSEL_NAME + " · " + navigation + "\n" + help
 
 
 func request_action(sender: int, action: String) -> void:
@@ -1630,9 +1698,14 @@ func request_action(sender: int, action: String) -> void:
 		return
 	if action in ["anchor_down","anchor_up"] and not can_operate_anchor(sender):
 		return
-	if action in ["tow_attach","tow_release"] and not is_at_helm(sender):
+	if action in ["tow_attach","tow_release","sails_lower","sails_raise"] and not can_operate_deck(sender):
 		return
 	match action:
+		"sails_lower", "sails_raise":
+			if _rate_ok(sender):
+				sails_lowered = action == "sails_lower"
+				_send_state()
+			return
 		"stand":
 			if occupant == sender and not sleepers.has(sender) and _rate_ok(sender):
 				var actor := _actor_for(sender)
@@ -1788,6 +1861,7 @@ func _snapshot() -> Dictionary:
 	var state := super()
 	state["large"] = {
 		"anchored": anchored,
+		"sails_lowered": sails_lowered,
 		"depth": anchor_depth,
 		"anchor_position": anchor_position if anchor_position.is_finite() else global_position,
 		"anchor_yaw": anchor_yaw,
@@ -1806,6 +1880,7 @@ func apply_network_state(state: Dictionary) -> void:
 	var large = state.get("large", {})
 	if large is Dictionary:
 		anchored = bool(large.get("anchored", anchored))
+		sails_lowered = bool(large.get("sails_lowered", anchored or hoist < .05))
 		anchor_depth = float(large.get("depth", 0))
 		var fixed = large.get("anchor_position", state.pos)
 		anchor_position = fixed if anchored and fixed is Vector3 and fixed.is_finite() else Vector3.INF
@@ -1813,6 +1888,7 @@ func apply_network_state(state: Dictionary) -> void:
 		sleepers = large.get("bunks", {})
 		towed_boat_id = str(large.get("tow", towed_boat_id))
 		towed_boat = world.east_boats.get(towed_boat_id)
+		_update_tow_rope()
 
 
 func save_state() -> Dictionary:
@@ -1829,6 +1905,7 @@ func save_state() -> Dictionary:
 			if anchor_position.is_finite() else [],
 	}
 	saved["large_tow"] = towed_boat_id
+	saved["large_sails_lowered"] = sails_lowered
 	var sleep_data: Array = []
 	for peer_id in sleepers.keys():
 		var data = sleepers[peer_id]
@@ -1843,6 +1920,7 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if not _authority() or state.is_empty():
 		return
 	super(state, actor)
+	sails_lowered = bool(state.get("large_sails_lowered", hoist < .05))
 	# El casco grande creció en 2026-12: un casco guardado exactamente en
 	# el antiguo amarre de 12,5 m queda demasiado metido bajo la pasarela.
 	# Solo se migra ese amarre de fábrica; cualquier posición navegada se conserva.

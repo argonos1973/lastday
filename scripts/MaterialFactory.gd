@@ -414,28 +414,28 @@ static func make_river_water_material() -> Material:
 	var tres = load("res://shaders/river_water.tres")
 	if tres is ShaderMaterial:
 		mat = (tres as ShaderMaterial).duplicate()
-		mat.set_shader_parameter("wave_height", 0.06)
+		mat.set_shader_parameter("wave_height", 0.026)
 		mat.set_shader_parameter("flow_speed", 0.35)
 		mat.set_shader_parameter("night_amount", 0.0)
 		mat.set_shader_parameter("night_water_color", Color(0.012, 0.035, 0.060))
 		mat.set_shader_parameter("mirror_color", Color(0.62, 0.78, 0.97))
-		mat.set_shader_parameter("mirror_strength", 0.35)
+		mat.set_shader_parameter("mirror_strength", 0.36)
 		mat.set_shader_parameter("mirror_fresnel_power", 3.0)
 	if mat == null:
 		var shader = load("res://shaders/water.gdshader")
 		if shader is Shader:
 			mat = ShaderMaterial.new()
 			mat.shader = shader
-			mat.set_shader_parameter("water_color", Color(0.055, 0.105, 0.085))
+			mat.set_shader_parameter("water_color", Color(0.026, 0.075, 0.085))
 			mat.set_shader_parameter("use_vertex_waves", true)
 			mat.set_shader_parameter("use_river_flow", true)
 			mat.set_shader_parameter("flow_direction_multiplier", -1.0)
 			mat.set_shader_parameter("use_foam", true)
 			mat.set_shader_parameter("night_amount", 0.0)
 			mat.set_shader_parameter("night_water_color", Color(0.012, 0.035, 0.060))
-			mat.set_shader_parameter("beers_law", 0.8)
+			mat.set_shader_parameter("beers_law", 1.0)
 			mat.set_shader_parameter("mirror_color", Color(0.62, 0.78, 0.97))
-			mat.set_shader_parameter("mirror_strength", 0.35)
+			mat.set_shader_parameter("mirror_strength", 0.36)
 			mat.set_shader_parameter("mirror_fresnel_power", 3.0)
 	_mat_cache["river_water"] = mat
 	return mat

@@ -137,6 +137,7 @@ func run() -> void:
         var pixel := Vector2i((Vector2(origin.x,origin.z)/1000.0+Vector2(.5,.5))*4096.0)
         check(mask.get_pixelv(pixel).r>.5,"terrain exposes underwater channel")
         check(mask.get_pixel(0,0).r<.5,"dry terrain remains intact")
+    var river_appearance := {}
     for is_lake in [false,true]:
         var water := RiverWater.new()
         water.mesh = PlaneMesh.new()
@@ -144,9 +145,12 @@ func run() -> void:
         water.set_is_lake(is_lake)
         root.add_child(water)
         var material := water.material_override as ShaderMaterial
-        check(is_equal_approx(material.get_shader_parameter("normal_scale"),.24 if is_lake else .48),"calm lake normals without changing river flow")
-        check(is_equal_approx(material.get_shader_parameter("roughness_scale"),.12 if is_lake else .14),"lake reflection roughness stays separate from rivers")
-        check(material.get_shader_parameter("use_foam") == not is_lake,"lake is foam-free and river keeps foam")
+        for parameter in ["water_color", "normal_scale", "roughness_scale", "mirror_strength", "shallow_strength", "wave_height", "use_foam"]:
+            if not is_lake:
+                river_appearance[parameter] = material.get_shader_parameter(parameter)
+            else:
+                check(material.get_shader_parameter(parameter) == river_appearance[parameter],
+                        "Lake and river retain the same %s" % parameter)
         if is_lake:
             check(water._reflection.update_mode == ReflectionProbe.UPDATE_ONCE,"lake reflections remain cached")
         water.set_night_amount(.2,0.0)
@@ -154,6 +158,41 @@ func run() -> void:
         water.set_night_amount(.2,1.0)
         check(material.get_shader_parameter("mirror_color") != clear_reflection,"cloud-only change updates water reflection")
         water.free()
+    const Course = preload("res://scripts/RiverCourse.gd")
+    world.river_segments_data = Course.segments()
+    var connected_lake := world._make_lake_mesh(Course.LAKE_SIZE, Course.LAKE)
+    var lake_arrays := connected_lake.surface_get_arrays(0)
+    var lake_vertices: PackedVector3Array = lake_arrays[Mesh.ARRAY_VERTEX]
+    var lake_depths: PackedColorArray = lake_arrays[Mesh.ARRAY_COLOR]
+    var outlet_depths := 0
+    var inlet_depths := 0
+    var connected_depth := true
+    var opening_samples := []
+    for i in lake_vertices.size():
+        var p := lake_vertices[i] + Course.LAKE
+        var rim := Vector2(lake_vertices[i].x / (Course.LAKE_SIZE.x * .425),
+                lake_vertices[i].z / (Course.LAKE_SIZE.y * .425)).length()
+        if rim < .999:
+            continue
+        if p.x > 312 and absf(p.z + 307) < 3.0:
+            outlet_depths += 1
+            opening_samples.append([p, lake_depths[i].b * 4.0])
+            connected_depth = connected_depth and lake_depths[i].b * 4.0 > 2.3
+        if p.x > 229 and p.x < 236 and p.z > -273 and p.z < -269:
+            inlet_depths += 1
+            opening_samples.append([p, lake_depths[i].b * 4.0])
+            connected_depth = connected_depth and lake_depths[i].b * 4.0 > 1.55
+    check(connected_depth and inlet_depths > 0 and outlet_depths > 0,
+            "Lake surface preserves deep inlet/outlet openings instead of a circular shallow rim: %s" % [opening_samples])
+    var channel_depths := true
+    for chunk: Dictionary in Course.water_chunks(world.river_segments_data,110.0,Course.Mouth.SURFACE_SEAM_X,world.get_river_depth_at):
+        var arrays: Array = chunk.mesh.surface_get_arrays(0)
+        var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+        var depths: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+        for i in vertices.size():
+            var p: Vector3 = chunk.origin + vertices[i]
+            channel_depths = channel_depths and absf(depths[i].b * 4.0 - world.get_river_depth_at(p)) < .025
+    check(channel_depths,"Rendered river depth follows the same bed as lake passages and shallow road fords")
     check(Network.accepts_player_state(true,42,42),"server accepts own player")
     check(not Network.accepts_player_state(true,42,43),"server rejects impersonation")
     check(Network.accepts_player_state(false,1,42),"client accepts server relay")
@@ -178,6 +217,16 @@ func run() -> void:
     root.add_child(sea)
     var sea_material := sea.material_override as ShaderMaterial
     check(sea_material == reach.material_override, "Sea and river retain the same material after ready")
+    var lake := RiverWater.new()
+    lake.mesh = PlaneMesh.new()
+    lake.material_override = MaterialFactory.make_river_water_material()
+    lake.set_is_lake(true)
+    world._share_river_surface(lake)
+    root.add_child(lake)
+    check(lake.material_override == sea_material and lake.is_processing(),
+            "Connected lake shares the sea material while maintaining its cached reflection")
+    check(lake._reflection.reflection_mask & reach.layers and lake._reflection.reflection_mask & sea.layers,
+            "The lake reflection also covers the adjoining river and sea surfaces")
     var sea_color: Color = sea_material.get_shader_parameter("water_color")
     var late_reach := RiverWater.new()
     late_reach.mesh = PlaneMesh.new()
@@ -187,8 +236,9 @@ func run() -> void:
     check(sea_material.get_shader_parameter("water_color") == sea_color and not sea_material.get_shader_parameter("use_river_flow"),
             "Late river generation cannot overwrite the sea's material settings")
     check(is_equal_approx(sea_material.get_shader_parameter("shallow_strength"),1.0)
-            and is_equal_approx(sea_material.get_shader_parameter("river_normal_scale"),.48),
-            "Shared material retains both sea shallows and running-water normals")
+            and float(sea_material.get_shader_parameter("river_normal_scale")) > 0.0,
+            "Shared material retains clear shallows and downstream ripple normals")
+    lake.free()
     late_reach.free()
     sea.free()
     reach.free()
