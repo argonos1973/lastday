@@ -31,6 +31,9 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 		mat = ShaderMaterial.new()
 		mat.shader = preload("res://shaders/river_bed.gdshader")
 		mat.set_shader_parameter("pebble_texture", load("res://assets/external/polyhaven/ganges_river_pebbles/textures/ganges_river_pebbles_diff_4k.jpg"))
+		var woodland := preload("res://scripts/MaterialFactory.gd").make_forest_ground_material()
+		for pair in [["bank_soil","soil_albedo"],["bank_leaves","leaf_albedo"],["bank_variation","variation"]]:
+			mat.set_shader_parameter(pair[0],woodland.get_shader_parameter(pair[1]))
 		# The estuary bed borrows the beach's own sand so both surfaces meet unseen.
 		var beach: ShaderMaterial = preload("res://scripts/CoastLandscape.gd").ground_material()
 		for key in ["sand_texture", "sand_normal", "sand_gain"]:
@@ -99,18 +102,17 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			if material == null: continue
 			var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
 			verts.append(Vector3(ix,lerpf(-.05,section.x,section.y)-.012-under_beach,iz))
-			uvs.append(p/3.0)
+			# Fine gravel rather than a three-metre enlargement of the scan.
+			uvs.append(p)
 			var tint := Color(.58,.56,.44).lerp(Color(.13,.15,.13),smoothstep(-.05,2.4,-section.x))
 			tint.a = Course.Mouth.sand_weight(p.x, p.y)
 			colors.append(tint)
-			# Estuary sand darkens under water and just above the water's edge.
-			var wet := 0.0
-			if tint.a > 0.0:
-				var edge := INF
-				for s: Dictionary in candidates:
-					if s.has("reach"):
-						edge = minf(edge, Course.sample(s, p).z)
-				wet = Course.Mouth.bank_wetness(edge)
+			# The same wet/dry edge controls earthy banks inland and sand at sea.
+			var edge := INF
+			for s: Dictionary in candidates:
+				if s.has("reach"):
+					edge = minf(edge, Course.sample(s, p).z)
+			var wet := Course.Mouth.bank_wetness(edge)
 			wetness.append(Vector2(wet, section.y))
 			drawn.append(1 if section.y > 0.0 and not beach else 0)
 	var cs := CollisionShape3D.new()

@@ -21,9 +21,9 @@ func run() -> void:
         var plants: Array = banks.placements(world,origin,size,37.0)
         check(plants == banks.placements(world,origin,size,37.0) and world._world_rng.state == bank_rng,
                 "Riparian plants are deterministic without advancing gameplay RNG")
-        check(plants[3].size() > 4 and plants[4].size() > 0, "Both river and lake margins contain tall sedges and shrubs")
+        check(plants[0].size() > 4 and plants[1].size() > 0, "Both river and lake margins contain tall sedges and shrubs")
         var dry_roots := true
-        for variant in [3,4]:
+        for variant in [0,1]:
             for transform: Transform3D in plants[variant]:
                 dry_roots = dry_roots and world.get_river_depth_at(transform.origin) <= .02
                 dry_roots = dry_roots and absf(transform.origin.y-world._get_ground_height(transform.origin)) < .025

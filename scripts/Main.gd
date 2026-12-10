@@ -16071,7 +16071,6 @@ func _create_mountain_river() -> void:
 			surface.set_is_lake(true)
 			surface.add_to_group("river_water")
 			add_child(surface)
-		preload("res://scripts/RiverbankDetails.gd").create(self,center,size,yaw)
 		_scatter_shore_props(center,size,yaw)
 		_create_fish_school(center,size,yaw)
 		if bool(segment.get("spring",false)):
@@ -16083,6 +16082,7 @@ func _create_mountain_river() -> void:
 			_create_lake_rowboat(center,size,yaw)
 		if i % 12 == 11:
 			await get_tree().process_frame
+	preload("res://scripts/RiverbankDetails.gd").create_course(self)
 	_river_water_cache_dirty = true
 
 func _create_spring_rocks(s: Dictionary) -> void:

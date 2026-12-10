@@ -5,6 +5,9 @@ render_mode diffuse_burley;
 // into the beach's own sand (coast_ground.gdshader) where vertex alpha rises,
 // so the estuary bed continues into the carved beach without a texture seam.
 uniform sampler2D pebble_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bank_soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bank_leaves : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bank_variation : filter_linear_mipmap, repeat_enable;
 uniform sampler2D sand_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D sand_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 sand_gain = vec3(1.14,1.16,1.10);
@@ -22,6 +25,22 @@ void fragment() {
 	ALBEDO = gravel;
 	ROUGHNESS = 1.0;
 	SPECULAR = .5;
+	if (UV2.x < .99 && sand_w < 1.0) {
+		// Exposed banks are earth and litter; coarse gravel no longer coats
+		// their whole slope. World-space scales match the surrounding forest.
+		vec2 p = world_position.xz;
+		float patches = texture(bank_variation,p*.009).r;
+		float detail = texture(bank_variation,p*.057+vec2(.31)).r;
+		vec3 leaves = texture(bank_leaves,p*.45).rgb
+			*mix(vec3(.78,.78,.69),vec3(.88,.87,.77),smoothstep(.25,.75,patches));
+		vec3 soil = texture(bank_soil,p*.32).rgb*vec3(.65,.58,.47);
+		float exposed = smoothstep(.47,.69,patches+detail*.16)*.8;
+		vec3 ground = mix(leaves,soil,exposed)*mix(.74,1.02,patches)
+			*mix(.72,1.05,smoothstep(.22,.78,detail));
+		float earth = 1.0-smoothstep(.08,.92,UV2.x+(detail-.5)*.22);
+		ALBEDO = mix(gravel,ground,earth);
+		SPECULAR = mix(.5,.20,earth);
+	}
 	if (sand_w > .002) {
 		vec2 p = world_position.xz;
 		// Sandy banks break up into the forest floor in irregular drifts
@@ -37,7 +56,7 @@ void fragment() {
 		// Submerged and freshly washed sand is dark and glossy, like the beach;
 		// UV2.x fades from the water's edge up the bank.
 		float wet = UV2.x;
-		ALBEDO = mix(gravel, sand*mix(vec3(1.0),vec3(.50,.47,.44),wet), sand_w);
+		ALBEDO = mix(ALBEDO, sand*mix(vec3(1.0),vec3(.50,.47,.44),wet), sand_w);
 		ROUGHNESS = mix(1.0, mix(.95,.30,wet), sand_w);
 		SPECULAR = mix(.5, mix(.12,.55,wet), sand_w);
 		vec2 n_macro = texture(sand_normal,macro_uv).rg*2.0-1.0;

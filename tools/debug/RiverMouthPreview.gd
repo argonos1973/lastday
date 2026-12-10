@@ -16,6 +16,16 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func _shots() -> Array:
+	if "--rivers" in OS.get_cmdline_user_args():
+		return [
+			["rio-pueblo", Vector3(23,2.2,98), Vector3(13,.5,122), 68.0],
+			["rio-vado", Vector3(17,2.4,374), Vector3(1,.6,391), 68.0],
+			["rio-bosque", Vector3(-77,2.2,-52), Vector3(-60,.6,-66), 68.0],
+			["rio-confluencia", Vector3(80,2.2,-34), Vector3(66,.64,-46), 68.0],
+			["rio-salida-lago", Vector3(328,2.4,-290), Vector3(343,.4,-297), 68.0],
+			["lago-ribera", Vector3(265,2.2,-261), Vector3(270,.4,-273), 68.0],
+			["rio-cenital", Vector3(14,32,121), Vector3(14,.1,120), 68.0],
+		]
 	if "--beach" in OS.get_cmdline_user_args():
 		return [
 			["bosque-playa-aerea", Vector3(511,34,188), Vector3(481,0,220), 64.0],
