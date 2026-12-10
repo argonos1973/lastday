@@ -20,9 +20,9 @@ func _shots() -> Array:
 	var seam := Mouth.SURFACE_SEAM_X
 	if "--rivers" in OS.get_cmdline_user_args():
 		return [
-			["lago-salida-union", Vector3(326,13,-284), Vector3(312,.42,-307), 57.0],
+			["lago-salida-union", Vector3(315,30,-306), Vector3(312,.42,-307), 57.0],
 			["lago-salida-barca", Vector3(304,1.8,-307), Vector3(332,.42,-304), 66.0],
-			["lago-entrada-union", Vector3(249,13,-250), Vector3(233,.42,-270), 57.0],
+			["lago-entrada-union", Vector3(240,30,-272), Vector3(237,.42,-269), 57.0],
 			["rio-pueblo", Vector3(23,2.2,98), Vector3(13,.5,122), 68.0],
 			["rio-vado", Vector3(17,2.4,374), Vector3(1,.6,391), 68.0],
 			["rio-bosque", Vector3(-77,2.2,-52), Vector3(-60,.6,-66), 68.0],
