@@ -113,16 +113,21 @@ codificada de ambas aperturas, los vados y la propiedad del material compartido.
 ## Puentes y riberas
 
 Los cruces de carretera del norte del pueblo (8, −65) y de acceso a la ciudad
-(8, 385,5) tienen puentes peatonales de madera, con rampas curvas y barandillas.
+(8, 385,5) usan el modelo de troncos `wooden_bridge.glb` facilitado por el
+usuario: arco sencillo, corteza y extremos irregulares, sin barandillas ni
+pilares. Miden 18 × 2,2 m, frente a los 30 × 3,2 m anteriores. El arco termina
+en la ribera seca y mantiene espacio para la barca con su remero.
 El perfil de `assets/models/environment/river_bridges/profile.json` alimenta
 tanto el generador Blender `tools/blender/create_river_bridges.py` como las
-colisiones y alturas de apoyo de `RiverBridges.gd`. El modelo comparte dos
-materiales; la textura de madera de Poly Haven se reduce a 1.024 px con
-mipmaps y compresión GPU.
+colisiones y alturas de apoyo de `RiverBridges.gd`. El generador repite los
+troncos originales para conservar un diámetro natural, en lugar de estirar
+todo el modelo. Troncos y vigas comparten un material con los mapas de corteza
+originales a 1.024 px, mipmaps y compresión GPU. La atribución CC-BY de askei
+está en `assets/models/environment/river_bridges/LICENSE.md`.
 
 La navegación conduce a las rampas y a la franja central. Los vados físicos
-siguen bajo la estructura; los bloqueos de peatones junto a las barandillas
-no alteran las consultas de profundidad ni la navegación de botes. La ribera
+siguen bajo la estructura; las indicaciones de navegación junto a los bordes
+abiertos no crean barreras físicas ni alteran la profundidad del río. La ribera
 se extiende a seis metros por lado para suavizar su unión con el terreno,
 con tierra, grava fina y grupos de vegetación.
 

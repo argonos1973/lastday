@@ -2,21 +2,21 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://nnl6pdcjjatg"
-path.s3tc="res://.godot/imported/timber_footbridge_wood_floor_deck_diff_4k.jpg-265f8824585d3f9452ebbcf742b1fdfc.s3tc.ctex"
-path.etc2="res://.godot/imported/timber_footbridge_wood_floor_deck_diff_4k.jpg-265f8824585d3f9452ebbcf742b1fdfc.etc2.ctex"
+uid="uid://dosevnu0aeuxh"
+path.s3tc="res://.godot/imported/timber_footbridge_BridgeBark_Image_2.png-d9ed968c745990fb95da348d06c05cc7.s3tc.ctex"
+path.etc2="res://.godot/imported/timber_footbridge_BridgeBark_Image_2.png-d9ed968c745990fb95da348d06c05cc7.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "1c73ffd3abad79d3f24b52dac033c2f0"
+"md5": "761ebc6b198c8fdea7ae70905caf900e"
 }
 
 [deps]
 
-source_file="res://assets/models/environment/river_bridges/timber_footbridge_wood_floor_deck_diff_4k.jpg"
-dest_files=["res://.godot/imported/timber_footbridge_wood_floor_deck_diff_4k.jpg-265f8824585d3f9452ebbcf742b1fdfc.s3tc.ctex", "res://.godot/imported/timber_footbridge_wood_floor_deck_diff_4k.jpg-265f8824585d3f9452ebbcf742b1fdfc.etc2.ctex"]
+source_file="res://assets/models/environment/river_bridges/timber_footbridge_BridgeBark_Image_2.png"
+dest_files=["res://.godot/imported/timber_footbridge_BridgeBark_Image_2.png-d9ed968c745990fb95da348d06c05cc7.s3tc.ctex", "res://.godot/imported/timber_footbridge_BridgeBark_Image_2.png-d9ed968c745990fb95da348d06c05cc7.etc2.ctex"]
 
 [params]
 
@@ -26,7 +26,7 @@ compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=1
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

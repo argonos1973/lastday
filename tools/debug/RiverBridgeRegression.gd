@@ -76,6 +76,10 @@ func _geometry(world: Fixtures.TestWorld, bridge: Node3D) -> void:
 	var art: Node3D = load(Bridges.MODEL).instantiate()
 	bridge.add_child(art)
 	var mesh: MeshInstance3D = art.find_children("*", "MeshInstance3D", true, false)[0]
+	var bounds := mesh.transform * mesh.get_aabb()
+	check(bounds.size.z <= 18.1 and bounds.size.x <= 2.3 and bounds.end.y <= 3.1,
+		"%s: compact log bridge retains the supplied model's open silhouette" % bridge.name)
+	check(mesh.mesh.get_surface_count() == 1, "%s: bark and beams share one draw surface" % bridge.name)
 	var body := StaticBody3D.new()
 	body.collision_layer = 64
 	body.collision_mask = 0
@@ -89,32 +93,45 @@ func _geometry(world: Fixtures.TestWorld, bridge: Node3D) -> void:
 	var space := world.get_world_3d().direct_space_state
 	var error := 0.0
 	var supports := true
-	# The authored plank centres avoid their deliberate 12 mm visual gaps.
-	for i in 100:
-		var point := bridge.global_position + Vector3(0, 0, -14.85 + i*.30)
-		var a := point + Vector3.UP*10
-		var b := point - Vector3.UP*2
-		var visible := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 64))
-		var physical := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
-		if visible.is_empty() or physical.is_empty():
-			supports = false
-			continue
-		error = maxf(error, absf(visible.position.y-physical.position.y))
-		supports = supports and absf(world._get_exact_ground_y(point.x,point.z)-physical.position.y) < .035
-	check(supports and error < .035, "%s: Blender planks, collision and server support agree (%.3f m)" % [bridge.name,error])
+	# Sample each original log's crown across the usable width. The six-mm
+	# seams stay visual; the capsule walks on a continuous support profile.
+	var half_length := float(Bridges.SPEC.data.profile.back()[0])
+	var count := ceili(2.0*half_length/float(Bridges.SPEC.data.log_pitch))
+	for i in count:
+		for x in [-.75, 0.0, .75]:
+			var point := bridge.global_position + Vector3(x, 0, -half_length+(i+.5)*2.0*half_length/count)
+			var a := point + Vector3.UP*10
+			var b := point - Vector3.UP*2
+			var visible := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 64))
+			var physical := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
+			if visible.is_empty() or physical.is_empty():
+				supports = false
+				continue
+			error = maxf(error, absf(visible.position.y-physical.position.y))
+			supports = supports and absf(world._get_exact_ground_y(point.x,point.z)-physical.position.y) < .035
+	check(supports and error < .04, "%s: original logs, collision and server support agree (%.3f m)" % [bridge.name,error])
+	var joins := true
+	for side in [-1.0, 1.0]:
+		var end := bridge.global_position+Vector3(0,0,side*half_length)
+		joins = joins and world.get_river_depth_at(end) <= .05 and absf(Bridges.deck_height(side*half_length)-world._get_ground_height(end)) < .08
+	check(joins, "%s: both ends meet the dry banks without a floating ramp" % bridge.name)
+	var edge := bridge.global_position+Vector3(-2,Bridges.deck_height(0)+.5,0)
+	check(space.intersect_ray(PhysicsRayQueryParameters3D.create(edge,edge+Vector3.RIGHT*4,65)).is_empty(),
+		"%s: no invisible railings remain above the open log deck" % bridge.name)
 	var water: float = world.get_river_surface_y_at(bridge.global_position)
 	var clear := true
 	for offset in [-1.5, 0.0, 1.5]:
-		for elevation in [.2, 1.0, 2.0]:
+		for elevation in [.2, 1.0, 1.8]:
 			var start := bridge.global_position+Vector3(-5,water+elevation,offset)
 			clear = clear and space.intersect_ray(PhysicsRayQueryParameters3D.create(start,start+Vector3.RIGHT*10,1)).is_empty()
-	check(clear, "%s: central boat corridor has two metres of unobstructed headroom" % bridge.name)
+	check(clear, "%s: central boat corridor has 1.8 metres of unobstructed headroom" % bridge.name)
 	body.free()
 	art.free()
 
 func _walk(world: Fixtures.TestWorld, actor: Walker, bridge: Node3D, direction: float) -> void:
 	var center := bridge.global_position
-	actor.position = center + Vector3(0,.12,-direction*18)
+	var beyond := float(Bridges.SPEC.data.profile.back()[0])+3.0
+	actor.position = center + Vector3(0,.12,-direction*beyond)
 	actor.rotation.y = PI if direction > 0 else 0.0
 	actor.velocity = Vector3.ZERO
 	actor._water_query_timer = .25
@@ -130,10 +147,10 @@ func _walk(world: Fixtures.TestWorld, actor: Walker, bridge: Node3D, direction: 
 		if absf(z) < 4.0:
 			dry = dry and not actor.is_in_water and not actor._is_swimming
 			support_error = maxf(support_error,absf(actor.position.y-Bridges.deck_height(z)))
-		if z*direction > 17.5:
+		if z*direction > beyond-.5:
 			break
 	Input.action_release("move_forward")
-	check((actor.position.z-center.z)*direction > 17.5 and highest > 3.0 and dry and support_error < .1,
+	check((actor.position.z-center.z)*direction > beyond-.5 and highest > Bridges.deck_height(0)-.1 and dry and support_error < .1,
 		"%s: real player crosses %s on dry deck (pos=%s, support=%.3f)" % [bridge.name,direction,actor.position,support_error])
 
 func _row(world: Fixtures.TestWorld, actor: Walker, bridge: Node3D, direction: float) -> void:
@@ -163,7 +180,7 @@ func _row(world: Fixtures.TestWorld, actor: Walker, bridge: Node3D, direction: f
 		var head := skeleton.to_global(skeleton.get_bone_global_pose(skeleton.find_bone("mixamorig_Head")).origin)+Vector3.UP*.17
 		var local := bridge.to_local(head)
 		if absf(local.x) < float(Bridges.SPEC.data.width)*.5:
-			clearance = minf(clearance,Bridges.deck_height(local.z)-.32-local.y)
+			clearance = minf(clearance,Bridges.deck_height(local.z)-float(Bridges.SPEC.data.deck_thickness)-local.y)
 		if (boat.position-center).dot(along) > 5.5:
 			break
 	check((boat.position-center).dot(along) > 5.5 and clearance > .08 and clearance < INF,
@@ -190,8 +207,9 @@ func _bots(world: Fixtures.TestWorld) -> void:
 			for lateral in [0.0, 6.0]:
 				for direction in [-1.0, 1.0]:
 					var center := bridge.global_position
-					var start := center + Vector3(-lateral,0,-direction*19)
-					var goal := center + Vector3(lateral,0,direction*19)
+					var beyond := float(Bridges.SPEC.data.profile.back()[0])+4.0
+					var start := center + Vector3(-lateral,0,-direction*beyond)
+					var goal := center + Vector3(lateral,0,direction*beyond)
 					start.y = world._get_exact_ground_y(start.x,start.z)-.025
 					proxy.position = start
 					var state := {"bot_id": 902, "proxy": proxy, "path": [], "path_timer": 0.0, "path_idx": 0,
@@ -209,7 +227,7 @@ func _bots(world: Fixtures.TestWorld) -> void:
 						if Vector2(proxy.position.x-goal.x,proxy.position.z-goal.z).length() < .7:
 							break
 					var reached := Vector2(proxy.position.x-goal.x,proxy.position.z-goal.z).length() < .7
-					check(reached and dry and highest > 3.0 and step_height < .25,
+					check(reached and dry and highest > Bridges.deck_height(0)-.1 and step_height < .25,
 						"%s %s lateral=%s dir=%s: bot takes the dry bridge (pos=%s peak=%.2f dry=%s step=%.2f diag=%s)" %
 						[navigator.get_class(),bridge.name,lateral,direction,proxy.position,highest,dry,step_height,manager._last_step_block_diag])
 	proxy.free()

@@ -55,35 +55,21 @@ static func create(world: Node3D, render: bool) -> Array[Node3D]:
 		deck.name = "WoodBridgeDeck"
 		deck.collision_mask = 3
 		bridge.add_child(deck)
-		var rails := StaticBody3D.new()
-		rails.name = "WoodBridgeRails"
-		rails.collision_mask = 3
-		rails.add_to_group("prop_collision")
-		bridge.add_child(rails)
 		var profile: Array = SPEC.data.profile
 		for i in range(1, profile.size()):
 			var a := Vector2(profile[i-1][0], profile[i-1][1])
 			var b := Vector2(profile[i][0], profile[i][1])
 			_add_prism(deck, -float(SPEC.data.width)*.5, float(SPEC.data.width)*.5,
 				a, b, -float(SPEC.data.deck_thickness), 0.0)
-			for side in [-1, 1]:
-				var x: float = side * float(SPEC.data.rail_x)
-				_add_prism(rails, x-.07, x+.07, a, b, 0.0, float(SPEC.data.rail_height))
-		# Bank-side supports leave the central channel completely open.
-		for z in [-12.0, -6.0, 6.0, 12.0]:
-			for side in [-1, 1]:
-				var x := float(side) * 1.42
-				_add_prism(rails, x-.12, x+.12, Vector2(z-.12,-.2), Vector2(z+.12,-.2),
-					0.0, deck_height(z)+.05)
 		# Existing native and GDScript grids both use two-metre cells.
-		# Small rail blockers close the side columns without sealing the
-		# entrance or the centre lane. Boats use the actual 3D colliders.
+		# Route around the open deck edges to the entrances. These are only
+		# navigation hints: the rustic bridge has no physical railings/piles.
 		var start := floori((origin.z+float(profile.front()[0]))/2.0)
 		var end := ceili((origin.z+float(profile.back()[0]))/2.0)
 		for station in range(start, end+1):
 			for side in [-1, 1]:
 				world._register_wildlife_blocker(
-					Vector3(origin.x+side*float(SPEC.data.rail_x),0,station*2.0), .55)
+					Vector3(origin.x+side*(float(SPEC.data.width)*.5+.6),0,station*2.0), .55)
 		bridges.append(bridge)
 	return bridges
 
