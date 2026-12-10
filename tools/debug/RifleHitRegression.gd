@@ -11,6 +11,11 @@ class TestWorld extends Node3D:
 	# _hit_marker reaches for current_scene.hud — stub it to keep output clean.
 	var hud = null
 
+class LocalVictim extends PlayerController:
+	func _ready() -> void: pass
+	func _process(_delta: float) -> void: pass
+	func _physics_process(_delta: float) -> void: pass
+
 var failures := 0
 
 func check(cond: bool, msg: String) -> void:
@@ -79,7 +84,73 @@ func run() -> void:
 		shooter._apply_rifle_damage(head_area, head_area.global_position, 1.0)
 		check("¡Disparo en la cabeza!" in notices, "head hit reports '¡Disparo en la cabeza!'")
 
+	await check_local_firearm_hits(world, shooter)
 	world.free()
+	await process_frame
 	if failures == 0:
 		print("PASS: rifle point-blank and location damage verified")
 	quit(1 if failures else 0)
+
+func check_local_firearm_hits(world: Node3D, shooter: PlayerController) -> void:
+	var victim := LocalVictim.new()
+	victim.stats = SurvivalStats.new()
+	victim.add_child(victim.stats)
+	victim.inventory = Inventory.new()
+	victim.add_child(victim.inventory)
+	victim.collision_layer = 0
+	victim.collision_mask = 0
+	world.add_child(victim)
+	victim.position = Vector3(4, 0, 0)
+	var body := Area3D.new()
+	body.name = "BodyHitbox"
+	body.collision_layer = 4
+	body.collision_mask = 0
+	body.monitoring = false
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.5, 1.0, 0.5)
+	collision.shape = shape
+	body.add_child(collision)
+	victim.add_child(body)
+	body.position.y = 1.1
+	await physics_frame
+	await physics_frame
+	var before := PlayerController._bullet_holes.size()
+	var contacted := [false]
+	shooter._launch_rifle_projectile(Vector3(4, 1.1, -3), Vector3.BACK, Vector3.ZERO, [], false, true)
+	var projectile := world.get_child(world.get_child_count() - 1)
+	projectile.impact.connect(func(collider, _point: Vector3, _distance: float, _normal: Vector3):
+		contacted[0] = collider == body)
+	for frame in 6:
+		await physics_frame
+	check(contacted[0], "remote visual bullet physically reaches the local body hitbox")
+	check(PlayerController._bullet_holes.size() == before,
+		"local body hit leaves no permanent wall mark on the character")
+	shooter._spawn_bullet_impact(body.global_position, Vector3.FORWARD, body)
+	check(PlayerController._bullet_holes.size() == before,
+		"surface impact entry point also rejects a living character's child hitbox")
+	var wall := StaticBody3D.new()
+	world.add_child(wall)
+	before = PlayerController._bullet_holes.size()
+	shooter._spawn_bullet_impact(Vector3(8, 1, 0), Vector3.FORWARD, wall)
+	check(PlayerController._bullet_holes.size() == before + 1, "ordinary wall impacts still leave a bullet mark")
+	for weapon in ["rifle", "m4"]:
+		victim.stats.health = 100.0
+		victim.stats.blood = 100.0
+		victim.stats.bleeding = 0.0
+		victim.apply_damage(20.0, weapon)
+		check(victim.stats.health == 80.0 and victim.stats.bleeding > 0.0,
+			weapon + " hit applies immediate damage and opens a bleeding wound")
+		victim.stats.tick(3.0, false, 22.0, true)
+		check(victim.stats.blood < 100.0 and victim.stats.health <= 80.0,
+			weapon + " wound loses blood and blocks health regeneration")
+		var restored := SurvivalStats.new()
+		restored.from_dict(victim.stats.to_dict())
+		check(restored.bleeding > 0.0 and restored.blood == victim.stats.blood,
+			weapon + " wound and blood survive the normal save payload")
+		restored.free()
+		var bandage = Item.create("Venda", "medical", 0.1, 1, 15.0)
+		victim.inventory.items.append(bandage)
+		victim.inventory.use_index(victim.inventory.items.find(bandage), victim.stats)
+		check(victim.stats.bleeding == 0.0 and not victim.inventory.items.has(bandage),
+			weapon + " wound stops bleeding after consuming a real bandage")

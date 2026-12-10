@@ -19,6 +19,8 @@ class LootWorld extends Node3D:
 	var _pickup_claims := {}
 	var _pickup_claim_until := {}
 	var world_actions_by_id := {}
+	func is_action_depleted(id: String) -> bool:
+		return _depleted_action_ids.has(id)
 
 class WaterWorld extends LootWorld:
 	var water_queries := 0

@@ -573,6 +573,7 @@ signal item_dropped(item_name: String, item_type: String, item_weight: float, it
 static var _model_cache: Dictionary = {}
 static var _audio_cache: Dictionary = {}
 var stats
+var _puppet_bleeding := 0.0
 var inventory
 var equipment
 var hands
@@ -2019,6 +2020,7 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 
 #region PROCESO PRINCIPAL (_process + input)
 func _process(delta: float) -> void:
+	_update_bleeding_visuals(delta)
 	if _ground_gesture != null:
 		if is_dead:
 			end_ground_gesture()
@@ -6168,12 +6170,6 @@ func _update_barefoot(delta: float) -> void:
 		stats.feet_wound = maxf(0.0, stats.feet_wound - recovery * delta)
 		if stats.feet_wound < FEET_WOUND_THRESHOLD:
 			_feet_wounded_notice = false
-	# Las heridas sangrantes gotean sangre al suelo mientras siguen abiertas.
-	if float(stats.get("bleeding") if stats.get("bleeding") != null else 0.0) > 0.0:
-		_bleed_drip_timer -= delta
-		if _bleed_drip_timer <= 0.0:
-			_bleed_drip_timer = 2.4
-			_spawn_blood_splatter(global_position + Vector3(0, 0.06, 0), 0.4)
 	# Calzado mojado enfría los pies como ir descalzo, en proporción a su
 	# humedad (hasta un 65% del efecto); seco o mojado en charcos cuenta igual.
 	var feet_cover_wet := 0.0
@@ -15440,10 +15436,8 @@ func _update_torch(delta: float) -> void:
 #region VIDA, DAÑO Y COMBATE
 func take_damage(amount: float, from_knife: bool = false, weapon: String = "melee") -> void:
 	if is_puppet:
-		if weapon in ["rifle", "m4"]:
-			_play_shot_reaction()
-		else:
-			_play_hit_reaction(weapon == "melee")
+		# The authoritative hit event supplies the reaction once the server
+		# accepts this request. A cosmetic intersection alone is not a hit.
 		var scene_node := get_tree().current_scene if is_inside_tree() else null
 		var net_node := scene_node.get_node_or_null("/root/NetworkManager") if scene_node != null else null
 		var peer_id: int = get_meta("peer_id", 0)
@@ -15514,6 +15508,7 @@ func apply_damage(amount: float, cause: String = "") -> void:
 	# fuera de la cabeza deja como minimo 1 HP.
 	var nonlethal_arrow := cause in ["arco", "arco_madera", "arrow", "flecha"]
 	var min_hp := minf(1.0, stats.health) if (nonlethal_arrow and stats.health > 0.0) else 0.0
+	var health_before: float = stats.health
 	stats.health = max(min_hp, stats.health - amount)
 	if cause == "melee" or cause.ends_with("_bite") or cause in ["rifle", "m4", "arco", "arco_head", "lanza", "bola"]:
 		is_sitting = false
@@ -15554,10 +15549,10 @@ func apply_damage(amount: float, cause: String = "") -> void:
 					dmg_hud.toggle_inventory()
 				if dmg_hud.get("craft_panel_visible") == true and dmg_hud.has_method("toggle_craft_panel"):
 					dmg_hud.toggle_craft_panel()
-	# Mordiscos y armas blancas abren heridas sangrantes (DayZ): la sangre
-	# drena salud hasta vendarla — el daño del golpe es solo el principio.
-	var wound := SurvivalStats.wound_severity(cause)
-	if stats.has_method("apply_bleeding") and wound > 0.0:
+	# Las heridas abiertas pierden sangre hasta vendarse. Se usa el daño
+	# sufrido para que cada perdigón no equivalga a un impacto de rifle.
+	var wound := SurvivalStats.wound_severity(cause, maxf(0.0, health_before - stats.health))
+	if stats.health > 0.0 and stats.health < health_before and wound > 0.0:
 		stats.apply_bleeding(wound)
 		notice.emit(GameLang.t("¡Estás sangrando! Usa una venda antes de desangrarte.", "You are bleeding! Use a bandage before you bleed out."))
 	_play_damage_audio(cause)
@@ -16528,6 +16523,7 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 	var _cpt := Time.get_ticks_usec()
 	# Smooth energy loss; damage remains a game abstraction rather than a medical model.
 	var damage := (Shotgun.DAMAGE if shotgun else (M4_DAMAGE if is_m4 else RIFLE_DAMAGE)) * exp((-.025 if shotgun else -.0002)*hit_dist)
+	var weapon_kind := "m4" if is_m4 else "rifle"
 	var is_headshot := false
 	if collider is Node3D:
 		var node: Node3D = collider as Node3D
@@ -16562,21 +16558,21 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 					break
 				walked = walked.get_parent()
 		if target_node != null:
-			var is_player_target := target_node.is_in_group("remote_player") or target_node.is_in_group("net_player_proxy")
+			var is_player_target := target_node is PlayerController or target_node.is_in_group("remote_player") or target_node.is_in_group("net_player_proxy")
 			if is_player_target:
 				# PvP rifle balance: headshot is a lethal 1-shot kill (120 dmg),
 				# bodyshot deals 60 dmg (2 shots to kill a 100 HP player).
 				var pvp_dmg := ((M4_PVP_HEAD if is_headshot else M4_PVP_BODY) if is_m4
 					else (120.0 if is_headshot else 60.0))
-				_apply_rifle_target_damage(target_node, damage*(1.5 if is_headshot else 1.0) if shotgun else pvp_dmg * exp(-0.0002 * hit_dist))
+				_apply_rifle_target_damage(target_node, damage*(1.5 if is_headshot else 1.0) if shotgun else pvp_dmg * exp(-0.0002 * hit_dist), weapon_kind)
 				_spawn_blood_splatter(hit_pos, 1.8 if is_headshot else 1.3)
 				_hit_marker(bool(target_node.get("is_dead")))
 				notice.emit(GameLang.t("¡Disparo en la cabeza!", "Headshot!") if is_headshot else GameLang.t("¡Impacto al jugador!", "Player hit!"))
 				return
 			if is_headshot:
-				_apply_rifle_target_damage(target_node, damage * (1.5 if shotgun else 3.0))
+				_apply_rifle_target_damage(target_node, damage * (1.5 if shotgun else 3.0), weapon_kind)
 			else:
-				_apply_rifle_target_damage(target_node, damage)
+				_apply_rifle_target_damage(target_node, damage, weapon_kind)
 			_spawn_blood_splatter(hit_pos)
 			_hit_marker(bool(target_node.get("_is_dead")))
 			return
@@ -16631,12 +16627,12 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 	if CombatProf.enabled: CombatProf.mark("pc.apply_rifle_damage", _cpt)
 
 func _is_rifle_damage_target(node: Node) -> bool:
-	return node.is_in_group("wildlife") or node.is_in_group("npc") or node.is_in_group("net_player_proxy") or node.is_in_group("remote_player")
+	return node is PlayerController or node.is_in_group("wildlife") or node.is_in_group("npc") or node.is_in_group("net_player_proxy") or node.is_in_group("remote_player")
 
 func _apply_rifle_target_damage(target: Node, amount: float, weapon_kind: String = "rifle") -> void:
 	# Remote-player puppets report the weapon so the server can validate the
 	# shot distance per weapon type; NPCs use their own two-arg signature.
-	if target.is_in_group("remote_player"):
+	if target is PlayerController or target.is_in_group("remote_player"):
 		target.take_damage(amount, false, weapon_kind)
 	elif target.is_in_group("net_player_proxy"):
 		var peer_id: int = target.get_meta("peer_id", 0)
@@ -16734,6 +16730,7 @@ func _prepare_blood_effects() -> Node3D:
 
 func prepare_combat_effects() -> void:
 	_prepare_muzzle_flash().warm_up()
+	_prepare_casing_effects()
 	var pool := _prepare_blood_effects()
 	if pool != null: pool.warm_up()
 	var impacts := _prepare_impact_effects()
@@ -16781,6 +16778,7 @@ func prepare_combat_effects() -> void:
 	preload("res://scripts/WildlifeAudio.gd").prepare()
 	# Small shared audio assets are decoded during loading, not the first bite.
 	for path in [M4_SHOOT_SOUND, RIFLE_RELOAD_SOUND, "res://assets/audio/disparo.wav", "res://assets/audio/punch_swing.wav", "res://assets/audio/recibirdisparo.mp3", "res://assets/audio/punch_impact.wav",
+			Shotgun.FIRE_SOUND, Shotgun.PUMP_SOUND, Shotgun.INSERT_SOUND,
 		"res://assets/external/audio/downloaded/pain1.wav", "res://assets/external/audio/downloaded/pain2.wav",
 		"res://assets/external/audio/downloaded/pain3.wav"]:
 		_load_audio_stream(path)
@@ -16895,6 +16893,32 @@ func _spawn_blood_splatter(at_pos: Vector3 = Vector3.ZERO, strength: float = 1.0
 		pool.burst(pos, strength)
 	if CombatProf.enabled: CombatProf.mark("fx.blood", _cpt)
 
+func puppet_set_bleeding(amount: float) -> void:
+	_puppet_bleeding = clampf(amount, 0.0, 5.0) if is_finite(amount) else 0.0
+
+func _update_bleeding_visuals(delta: float) -> void:
+	var bleeding: float = _puppet_bleeding if is_puppet else (stats.bleeding if stats != null else 0.0)
+	if is_dead or bleeding <= 0.0:
+		_bleed_drip_timer = 0.0
+		return
+	_bleed_drip_timer -= delta
+	if _bleed_drip_timer > 0.0:
+		return
+	_bleed_drip_timer = lerpf(1.6, 0.8, clampf(bleeding / 5.0, 0.0, 1.0))
+	var net_node := get_tree().root.get_node_or_null("NetworkManager")
+	if net_node != null and net_node.get("is_dedicated_server") == true:
+		return
+	var view := get_viewport().get_camera_3d()
+	if view != null and view.global_position.distance_squared_to(global_position) > 40.0 * 40.0:
+		return
+	var height := 0.22 if is_prone or is_sleeping else (0.55 if is_crouching or is_sitting else 1.0)
+	var pool := _prepare_blood_effects()
+	if pool != null:
+		# Start outside the clothing silhouette; drops inside the thigh were
+		# completely hidden by the character during their downward flight.
+		pool.burst(global_position + Vector3.UP * height + global_basis.x * 0.34,
+			0.12 + bleeding * 0.035, true)
+
 # --- Impactos en superficies no vivas ---
 static var _bullet_hole_texture: Texture2D = null
 static var _soft_particle_texture: Texture2D = null
@@ -16954,6 +16978,8 @@ func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, collider) -> vo
 	var surface: Node = collider as Node
 	for i in 6:
 		if surface == null: break
+		if _is_rifle_damage_target(surface):
+			return
 		names += String(surface.name).to_lower()+"|"
 		surface = surface.get_parent()
 	var water := "water" in names or "agua" in names
@@ -17111,6 +17137,29 @@ func _prepare_muzzle_flash() -> Node3D:
 		add_child(flash)
 	return flash
 
+func _prepare_casing_effects() -> Node3D:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return null
+	var effects := scene.get_node_or_null("CombatCasingEffects")
+	if effects == null:
+		effects = preload("res://scripts/CombatCasingEffects.gd").new()
+		effects.name = "CombatCasingEffects"
+		scene.add_child(effects)
+	return effects
+
+func _eject_firearm_case(origin: Vector3, direction: Vector3, is_m4: bool) -> void:
+	var net_node := get_tree().root.get_node_or_null("NetworkManager")
+	if net_node != null and net_node.get("is_dedicated_server") == true:
+		return
+	var shotgun := _held_rifle_name() == Shotgun.NAME
+	var kind := "shotgun" if shotgun else ("m4" if is_m4 else "rifle")
+	var effects := _prepare_casing_effects()
+	if effects != null:
+		var port := origin - direction.normalized() * (0.75 if shotgun else 0.55) + Vector3.UP * 0.02
+		var excluded: Array[RID] = [get_rid()]
+		effects.eject(kind, port, direction, velocity, excluded, 0.35 if shotgun else (0.0 if is_m4 else 0.26))
+
 func _spawn_muzzle_flash(at_pos: Vector3, dir: Vector3) -> void:
 	if get_tree().current_scene == null:
 		return
@@ -17137,7 +17186,8 @@ func _play_shoot_sound(is_m4 := false) -> void:
 		# the rifle's own max reach (320 m, matches the server reach check).
 		_shoot_audio_player = _make_action_sound_player("ShootSound", 55.0, 320.0)
 	var use_m4 := is_m4 or _held_is_m4()
-	var stream := _load_audio_stream(M4_SHOOT_SOUND if use_m4 else "res://assets/audio/disparo.wav")
+	var shotgun := _held_rifle_name() == Shotgun.NAME
+	var stream := _load_audio_stream(Shotgun.FIRE_SOUND if shotgun else (M4_SHOOT_SOUND if use_m4 else "res://assets/audio/disparo.wav"))
 	if stream == null:
 		return
 	if _shoot_audio_player.stream != stream:
@@ -17145,20 +17195,33 @@ func _play_shoot_sound(is_m4 := false) -> void:
 	# El M4 suena una vez por bala real: las voces se solapan para que cada
 	# cola de eco siga sonando bajo el tiro siguiente y la ultima se oiga entera.
 	_shoot_audio_player.max_polyphony = M4_SHOT_VOICES if use_m4 else 1
-	_shoot_audio_player.volume_db = 1.0 if use_m4 else 3.0
-	_shoot_audio_player.pitch_scale = randf_range(0.98, 1.02) if use_m4 else randf_range(0.95, 1.05)
+	_shoot_audio_player.volume_db = 1.0 if use_m4 or shotgun else 3.0
+	_shoot_audio_player.pitch_scale = randf_range(0.98, 1.02) if use_m4 or shotgun else randf_range(0.95, 1.05)
 	_shoot_audio_player.play()
 
 var _last_reload_audio_msec := -10000
+var _shotgun_pump_audio: Node
+
+func _play_shotgun_pump_sound() -> void:
+	var stream := _load_audio_stream(Shotgun.PUMP_SOUND)
+	if stream == null:
+		return
+	if not is_instance_valid(_shotgun_pump_audio):
+		_shotgun_pump_audio = _make_action_sound_player("PumpSound", 3.0, 22.0)
+	_shotgun_pump_audio.stream = stream
+	_shotgun_pump_audio.volume_db = -4.0
+	_shotgun_pump_audio.pitch_scale = randf_range(0.98, 1.02)
+	_shotgun_pump_audio.play()
 
 func _play_reload_sound() -> void:
 	var now := Time.get_ticks_msec()
-	if is_puppet and now-_last_reload_audio_msec < 1700 and is_instance_valid(_reload_audio_player) and _reload_audio_player.playing: return
+	var shotgun := _held_rifle_name() == Shotgun.NAME
+	if is_puppet and now-_last_reload_audio_msec < (600 if shotgun else 1700) and is_instance_valid(_reload_audio_player) and _reload_audio_player.playing: return
 	_last_reload_audio_msec = now
 	if _reload_audio_player == null:
 		# Cerrojo/cargador: se oye cerca, nada que ver con el alcance de un tiro.
 		_reload_audio_player = _make_action_sound_player("ReloadSound", 8.0, 60.0)
-	var stream := _load_audio_stream(RIFLE_RELOAD_SOUND)
+	var stream := _load_audio_stream(Shotgun.INSERT_SOUND if shotgun else RIFLE_RELOAD_SOUND)
 	if stream == null:
 		return
 	if _reload_audio_player.stream != stream:
@@ -17166,6 +17229,11 @@ func _play_reload_sound() -> void:
 	_reload_audio_player.volume_db = 0.0
 	_reload_audio_player.pitch_scale = randf_range(0.95, 1.05)
 	_reload_audio_player.play()
+	if shotgun and is_puppet and _puppet_action_audio_kind == "reload":
+		get_tree().create_timer(Shotgun.INSERT_TIME).timeout.connect(func():
+			if is_instance_valid(self) and not is_dead and _last_reload_audio_msec == now \
+					and _puppet_action_audio_kind == "reload" and _held_rifle_name() == Shotgun.NAME:
+				_play_reload_sound())
 
 func _play_puppet_chop_sound() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -17238,6 +17306,7 @@ func play_rifle_shot_remote(_origin: Vector3, _dir: Vector3, wind: Vector3 = Vec
 
 func _launch_rifle_projectile(origin: Vector3, direction: Vector3, wind: Vector3, excluded: Array[RID], deal_damage: bool, is_m4 := false) -> void:
 	if direction.length_squared()<.001 or get_tree().current_scene==null: return
+	_eject_firearm_case(origin, direction, is_m4)
 	if _held_rifle_name()==Shotgun.NAME:
 		Shotgun.cycle(self)
 		for pellet_dir: Vector3 in Shotgun.pellet_directions(direction):

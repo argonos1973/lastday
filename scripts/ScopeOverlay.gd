@@ -96,10 +96,11 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if _flash > 0.0 or _ads_recoil > 0.0:
 		_flash = maxf(0.0, _flash - _delta * 7.0)
-		_ads_recoil = maxf(0.0, _ads_recoil - _delta * 11.0)
+		var pump_shot := _sight_item == Pump.NAME
+		_ads_recoil = maxf(0.0, _ads_recoil - _delta * (8.0 if pump_shot else 11.0))
 		if _ads_gun_rig != null and is_instance_valid(_ads_gun_rig):
-			_ads_gun_rig.position = Vector3(0.0, -0.005 * _ads_recoil, -0.042 * _ads_recoil)
-			_ads_gun_rig.rotation_degrees = Vector3(-0.65 * _ads_recoil, 0.0, 0.0)
+			_ads_gun_rig.position = Vector3(0.0, -0.008 if pump_shot else -0.005, -0.07 if pump_shot else -0.042) * _ads_recoil
+			_ads_gun_rig.rotation_degrees = Vector3((-2.0 if pump_shot else -0.65) * _ads_recoil, 0.0, 0.0)
 		if _ads_flash_light != null and is_instance_valid(_ads_flash_light):
 			_ads_flash_light.light_energy = 5.5 * _flash
 		queue_redraw()

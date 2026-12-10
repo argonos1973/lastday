@@ -5,8 +5,11 @@ const LEGACY_NAME := "Muestra de escopeta"
 const MODEL := "res://assets/models/weapons/pump_shotgun.tscn"
 const PRESENTATION_SCALE := 1.38
 const LENGTH := 1.0434 * PRESENTATION_SCALE
-const SIGHT_TIP := Vector3(0, 0.0625, 0.672)
+const SIGHT_TIP := Vector3(0, 0.06525, 0.672)
 const ADS_EYE := Vector3(0, 0.095, -0.26)
+const FIRE_SOUND := "res://assets/audio/shotgun_fire.wav"
+const PUMP_SOUND := "res://assets/audio/shotgun_pump.wav"
+const INSERT_SOUND := "res://assets/audio/shotgun_insert.wav"
 const SHELLS := "Cartuchos de corredera"
 const CAPACITY := 5
 const PELLETS := 8
@@ -244,6 +247,12 @@ static func prepare_hands() -> void:
 	source.free()
 
 static func cycle(actor) -> void:
+	if actor.is_inside_tree():
+		var selection: int = actor._held_selection_revision
+		actor.get_tree().create_timer(0.18).timeout.connect(func():
+			if is_instance_valid(actor) and not actor.is_dead and actor._held_selection_revision == selection \
+					and actor._held_rifle_name() == NAME:
+				actor._play_shotgun_pump_sound())
 	if not is_instance_valid(actor._rifle_model):
 		return
 	var pump := actor._rifle_model.find_child("pump", true, false) as Node3D

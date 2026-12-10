@@ -2,6 +2,9 @@ extends SceneTree
 class World extends Node3D:
 	var hud = null
 	var survivor_bot_mgr = null
+	var submerged := false
+	func get_river_depth_at(_point: Vector3) -> float: return 1.0 if submerged else 0.0
+	func get_river_surface_y_at(_point: Vector3) -> float: return 0.5
 class Listener extends Node:
 	var origins: Array[Vector3] = []
 	func notify_sound_event(id: int, origin: Vector3, kind: String, radius: float):
@@ -100,5 +103,59 @@ func run():
 	actor._play_shoot_sound(false)
 	check(shot_player.max_polyphony == 1,"Sniper shot keeps a single voice")
 	shot_player.stop();shot_player.stream=null
+	await casing_contacts(scene, actor)
 	actor.stats.free();scene.free()
 	print("RIFLE_BURST_ERRORS=",errors);quit(1 if errors else 0)
+
+func casing_contacts(scene: Node3D, actor: PlayerController) -> void:
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "ConcreteFloor"
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(12, 0.1, 12)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	floor_body.add_child(collision)
+	scene.add_child(floor_body)
+	floor_body.position.y = -0.05
+	await physics_frame
+	await physics_frame
+	var effects = actor._prepare_casing_effects()
+	var contacts: Array = []
+	effects.case_landed.connect(func(kind: String, point: Vector3, hard: bool):
+		contacts.append([kind, point, hard]))
+	actor._eject_firearm_case(Vector3(0, 1.4, 0), Vector3.FORWARD, true)
+	actor._eject_firearm_case(Vector3(0, 1.4, 0), Vector3.FORWARD, false)
+	await create_timer(0.1).timeout
+	check(contacts.is_empty() and effects.voice_cursor == 0, "Cases make no landing sound while still in the air")
+	await create_timer(1.3).timeout
+	check(contacts.size() == 2 and effects.voice_cursor == 2, "M4 and rifle cases each sound once on real floor contact, not on every bounce")
+	check(contacts.all(func(event): return event[2] and absf(event[1].y) < 0.01),
+		"Hard-floor sound originates at the contacted surface")
+	check(effects.voices[0].stream != null and effects.voices[1].stream != null and
+		effects.voices[0].stream.resource_path.contains("casing_hard") and effects.voices[1].stream.resource_path.contains("casing_hard"),
+		"Hard-floor cases use the recorded metal impacts")
+	floor_body.name = "GroundCollision"
+	var no_bodies: Array[RID] = []
+	effects.eject("m4", Vector3(0, 1, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
+	await create_timer(1.2).timeout
+	check(contacts.size() == 3 and not contacts.back()[2] and effects.voices[2].stream == effects.soft_sound,
+		"Earth uses a quiet, muffled case impact")
+	scene.submerged = true
+	effects.eject("rifle", Vector3(0, 1, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
+	await create_timer(1.2).timeout
+	check(contacts.size() == 4 and effects.voice_cursor == 3, "Cases reaching a riverbed do not make an underwater metal clink")
+	floor_body.name = "WoodBridgeDeck"
+	floor_body.position.y = 1.0
+	await physics_frame
+	await physics_frame
+	effects.eject("rifle", Vector3(0, 2, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
+	await create_timer(1.2).timeout
+	check(contacts.size() == 5 and effects.voice_cursor == 4 and contacts.back()[2],
+		"A case on a bridge above a river still makes its dry landing sound")
+	for count in 100:
+		effects.eject("m4", Vector3(0, 2, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
+	check(effects.slots.m4.size() == effects.CAPACITY and effects.voices.size() == 8,
+		"Sustained fire reuses bounded cases and audio voices")
+	for voice: AudioStreamPlayer3D in effects.voices:
+		voice.stop()
+		voice.stream = null

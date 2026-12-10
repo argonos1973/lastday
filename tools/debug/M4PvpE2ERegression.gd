@@ -119,6 +119,8 @@ func _run() -> void:
 	await create_timer(0.8).timeout
 	var hp1: float = victim_proxy.get_meta("proxy_health", 100.0)
 	check(absf(hp1 - 72.0) < 0.01, "puppet body damage reaches server proxy (hp=%.2f)" % hp1)
+	check(is_equal_approx(float(victim_proxy.get_meta("saved_extra", {}).get("stats_extra", {}).get("bleeding", 0.0)), 0.7),
+		"Validated bullet wound is saved before any victim acknowledgement or disconnect")
 	# --- 2) Full _apply_rifle_damage path on the BodyHitbox Area3D ---
 	var shooter := TestPlayer.new()
 	root.add_child(shooter)
@@ -134,6 +136,7 @@ func _run() -> void:
 	check(hp3 <= 100.0 - 55.0, "M4 headshot applies head damage (hp=%.2f)" % hp3)
 	# All pellets from one shell traverse the real damage RPC independently.
 	victim_proxy.set_meta("proxy_health",100.0)
+	victim_proxy.set_meta("saved_extra", {"stats_extra": {"blood": 73.0, "bleeding": 0.0}})
 	for pellet in PlayerController.Shotgun.PELLETS:
 		shooter._apply_rifle_damage(body,puppet.global_position+Vector3.UP,10.0,Vector3.UP,false,true)
 	await create_timer(.8).timeout
@@ -142,6 +145,17 @@ func _run() -> void:
 		"Los ocho perdigones llegan por ENet con el dano de escopeta")
 	check(absf(float(victim_proxy.get_meta("saved_health"))-expected)<.01,
 		"El dano de escopeta persiste para la reconexion")
+	var saved_wound: Dictionary = victim_proxy.get_meta("saved_extra").stats_extra
+	check(absf(float(saved_wound.bleeding) - (100.0 - expected) / 40.0) < 0.01 and saved_wound.blood == 73.0,
+		"Perdigones abren heridas proporcionales sin vaciar la sangre ni crear ocho heridas de rifle")
+	# The real pose RPC also carries the visible wound and its bandaged state.
+	for bleeding in [1.25, NAN, 0.0]:
+		net.sync_player_state.rpc_id(1, client_id, Vector3(11, 0, 10), 0.0, "idle", "", "", "",
+			false, false, false, false, false, false, false, false, [], [], bleeding)
+		await create_timer(0.15).timeout
+		var expected_bleed := 1.25 if not is_finite(bleeding) else float(bleeding)
+		check(probe.players[client_id].get("bleeding", -1.0) == expected_bleed,
+			"Pose sync relays bleeding, rejects non-finite input and clears it after a bandage")
 	# --- 4) Self-hit is rejected ---
 	var self_puppet := TestPlayer.new()
 	self_puppet.is_puppet = true

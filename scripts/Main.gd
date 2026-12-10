@@ -23,6 +23,8 @@ const AudioSystemScript = preload("res://scripts/AudioSystem.gd")
 const WorldActionScript = preload("res://scripts/WorldAction.gd")
 const RiverCourse = preload("res://scripts/RiverCourse.gd")
 const RiverTerrain = preload("res://scripts/RiverTerrain.gd")
+const RiverBridges = preload("res://scripts/RiverBridges.gd")
+var _river_bridges: Array[Node3D] = []
 const RiverWaterScript = preload("res://scripts/RiverWater.gd")
 const FishControllerScript = preload("res://scripts/FishController.gd")
 const WildlifeControllerScript = preload("res://scripts/WildlifeController.gd")
@@ -4550,7 +4552,8 @@ func _play_incoming_shot(at_pos: Vector3, shooter: Node = null, shooter_id: int 
 	if now - _incoming_shot_last < (0.08 if is_m4 else 0.55):
 		return
 	_incoming_shot_last = now
-	var path := "res://assets/audio/m4_disparo.mp3" if is_m4 else "res://assets/audio/disparo.wav"
+	var path := PlayerControllerScript.Shotgun.FIRE_SOUND if held == PlayerControllerScript.Shotgun.NAME \
+		else ("res://assets/audio/m4_disparo.mp3" if is_m4 else "res://assets/audio/disparo.wav")
 	var stream := PlayerControllerScript._load_audio_stream(path)
 	if stream == null:
 		return
@@ -5273,6 +5276,17 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 	# saved_health is what a reconnect restores — server-applied damage must
 	# land there too or a quick disconnect heals the player for free.
 	proxy.set_meta("saved_health", hp)
+	var wound := SurvivalStats.wound_severity(weapon, maxf(0.0, prev_hp - hp))
+	if hp > 0.0 and wound > 0.0:
+		# Persist the wound on the validated hit, even if the owner disconnects
+		# before its next inventory/stat snapshot reaches the server.
+		var extra: Dictionary = proxy.get_meta("saved_extra", {}).duplicate(true)
+		var wounds: Dictionary = extra.get("stats_extra", {}).duplicate(true)
+		wounds["bleeding"] = clampf(float(wounds.get("bleeding", 0.0)) + wound, 0.0, 5.0)
+		extra["stats_extra"] = wounds
+		proxy.set_meta("saved_extra", extra)
+		if net != null and net.players.has(target_peer_id):
+			net.players[target_peer_id]["bleeding"] = wounds["bleeding"]
 	if hp <= 0.0:
 		proxy.set_meta("proxy_dead", true)
 		proxy.remove_from_group("net_player_proxy")
@@ -5728,7 +5742,7 @@ func _update_server_proxies(delta: float) -> void:
 			# Check if peer is actually still connected before sending RPC
 			if net.peer != null and not net.peer_alive(connected_pid):
 				continue
-			net.sync_player_state.rpc_id(connected_pid, pid, offline_proxy.global_position, net.players[pid].get("rot", 0.0), net.players[pid].get("anim", "idle"), off_clothing, off_held, off_backpack, false, false, net.players[pid].get("sleeping", false), net.players[pid].get("sitting", false), net.players[pid].get("prone", false), net.players[pid].get("crouching", false), false, false, off_colors, net.players[pid].get("back_items", []))
+			net.sync_player_state.rpc_id(connected_pid, pid, offline_proxy.global_position, net.players[pid].get("rot", 0.0), net.players[pid].get("anim", "idle"), off_clothing, off_held, off_backpack, false, false, net.players[pid].get("sleeping", false), net.players[pid].get("sitting", false), net.players[pid].get("prone", false), net.players[pid].get("crouching", false), false, false, off_colors, net.players[pid].get("back_items", []), net.players[pid].get("bleeding", 0.0))
 	# Disconnected proxies keep the body in the world (wolves can still attack
 	# it) and their survival stats decay very slowly offline — logging out
 	# slows survival pressure ~25x rather than freezing it, and must never
@@ -5892,7 +5906,7 @@ func _sync_local_player_state() -> void:
 	if player.flashlight != null:
 		flashlight_on_flag = player.flashlight.visible
 	var public_back_items: Array = player.public_back_items_data() if player.has_method("public_back_items_data") else []
-	net.sync_player_state.rpc(my_id, pos, rot, anim, clothing, held, backpack, aim_flag, rifle_flag, sleeping_flag, sitting_flag, prone_flag, crouching_flag, torch_lit_flag, flashlight_on_flag, clothing_colors, public_back_items)
+	net.sync_player_state.rpc(my_id, pos, rot, anim, clothing, held, backpack, aim_flag, rifle_flag, sleeping_flag, sitting_flag, prone_flag, crouching_flag, torch_lit_flag, flashlight_on_flag, clothing_colors, public_back_items, float(player.stats.bleeding))
 
 func _sync_local_player_inventory() -> void:
 	if net == null or player == null or not net.is_connected:
@@ -6026,6 +6040,8 @@ func _update_remote_players() -> void:
 		var remote_torch_lit: bool = data.get("torch_lit", false)
 		var remote_flashlight_on: bool = data.get("flashlight_on", false)
 		var remote_back_items: Array = data.get("back_items", [])
+		if rp.has_method("puppet_set_bleeding"):
+			rp.puppet_set_bleeding(float(data.get("bleeding", 0.0)))
 		# LOD visual por distancia: a mas de 90 m el puppet ocupa unos pocos
 		# pixeles — se saltan las actualizaciones de manos/armas/mochila/
 		# apariencia (todas idempotentes y con cambio-gate, asi que al volver
@@ -16117,6 +16133,7 @@ func has_physical_riverbed() -> bool:
 func _create_river_ground(render: bool) -> void:
 	RiverTerrain.build(self,render,int(MAP_EXTENT),int(CityExpansion.SOUTH_LIMIT))
 	_riverbed_installed = true
+	_river_bridges = RiverBridges.create(self, render)
 
 func _default_river_segments() -> Array:
 	if _default_watercourses.is_empty():
@@ -16217,9 +16234,8 @@ func _legacy_river_depth(segment: Dictionary, world_pos: Vector3) -> float:
 			return _ford_depth_cap(world_pos, clamp(min(side_depth, length_depth) * 3.0, 0.18, 2.5))
 	return 0.0
 
-## Roads always meet the river at wading fords: the carriageway sits almost at
-## water level, so the crossing reads (and plays) as a shallow flooded road
-## instead of a swim — consistent across every road/river junction.
+## Road beds remain shallow fords below the new pedestrian bridges.
+## Keep the physical channel available to boats independently of foot routing.
 const FORD_DEPTH := 0.45
 func _ford_depth_cap(pos: Vector3, depth: float) -> float:
 	if depth > FORD_DEPTH and _is_on_road(pos):
@@ -16227,6 +16243,9 @@ func _ford_depth_cap(pos: Vector3, depth: float) -> float:
 	return depth
 
 func _is_bot_river_ford(pos: Vector3) -> float:
+	var crossing := RiverBridges.crossing_cell(_river_bridges, pos)
+	if crossing >= 0 and get_river_depth_at(pos) > .05:
+		return 1.0 if crossing == 1 else 0.0
 	# Coste de agua para la nav de los bots, no una puerta binaria: la
 	# carretera/vado y la ribera seca cuestan 1; el agua profunda sigue siendo
 	# transitable cuando no hay alternativa, pero el A* paga por entrar en ella.
@@ -16241,6 +16260,9 @@ func _is_bot_river_ford(pos: Vector3) -> float:
 	return 1.0 + depth * 8.0
 
 func _is_bot_river_dry_cell(pos: Vector3) -> float:
+	var crossing := RiverBridges.crossing_cell(_river_bridges, pos)
+	if crossing >= 0 and get_river_depth_at(pos) > .05:
+		return 1.0 if crossing == 1 else 0.0
 	# Grafo seco paralelo: los vados de carretera permanecen abiertos, pero el
 	# agua fuera de ellos es infranqueable para un bot frio/mojado. Esto evita
 	# planificar un atajo que _bot_cold_water_limit tendria que vetar al pie.
@@ -19589,6 +19611,9 @@ var _ground_exclude_refresh := 0.0
 var _ground_exclude_count := -1
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
+	var bridge_y := RiverBridges.surface_height(_river_bridges, Vector3(x,0,z), from_y)
+	if bridge_y != -INF:
+		return bridge_y
 	if Coast.BOUNDS.has_point(Vector2(x,z)):
 		var bed := east_ground_hit(Vector3(x,0,z))
 		if not bed.is_empty():
@@ -19701,7 +19726,7 @@ func _get_ground_height(pos: Vector3) -> float:
 	if Rect2(480,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+28,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
 		return Coast.EastCoastDepth.ground_height(pos)
 	if not river_segments_data.is_empty():
-		var candidates := _candidate_river_segs(pos,3.0)
+		var candidates := _candidate_river_segs(pos,RiverCourse.BANK)
 		if not candidates.is_empty():
 			var bed := RiverTerrain.bed(self,Vector2(pos.x,pos.z),candidates,true)
 			if bed.y > 0.0:

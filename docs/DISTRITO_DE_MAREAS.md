@@ -20,6 +20,21 @@ Cada disparo consume un cartucho y lanza ocho perdigones físicos a 380 m/s, con
 
 `ShotgunRegression` verifica migración, escala, manos en las posturas, mira, recarga completa e interrumpida, persistencia, consumo, impactos, cobertura, espalda, réplica y munición de bots. `M4PvpE2ERegression` verifica también que los ocho impactos llegan por ENet y actualizan la vida persistente.
 
+La mira incorpora un grano naranja, una base mate y una banda superior de
+alineación, conservando el encuadre y los agarres. Disparo, inserción y bombeo
+tienen grabaciones independientes; guardar el arma cancela el bombeo pendiente.
+Los casquillos del M4 y del rifle suenan al tocar el suelo, con variantes
+metálicas y amortiguadas para tierra. Una caída al lecho sumergido queda muda;
+la cubierta de un puente sobre el río sigue siendo una superficie seca.
+
+Las balas provocan sangrado proporcional al daño recibido. El servidor guarda
+la herida antes de esperar la respuesta de la víctima; el goteo se muestra
+también en personajes remotos y cesa tras vendarse o morir. Los impactos sobre
+personajes utilizan efectos temporales; las marcas de pared quedan reservadas
+al entorno. `RifleHitRegression` comprueba daño, guardado y consumo de vendas;
+`RifleBurstRegression` comprueba contacto, sonido y límites de los casquillos.
+Las fuentes de audio están documentadas en `assets/audio/FIREARMS_LICENSES.md`.
+
 ## Recursos del rediseño
 
 La comisaría tiene **107.849 triángulos / 33 materiales**, el muelle **35.294 / 14** y la lancha **7.248 / 3** antes de los LOD automáticos. Las colisiones independientes tienen 1.320 triángulos en la comisaría y 24 en el muelle. No se construyen muebles ni puertos mediante geometría GDScript.

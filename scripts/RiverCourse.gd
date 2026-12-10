@@ -25,7 +25,7 @@ const OUTLET := [
 	Vector2(284,-307), Vector2(310,-307), Vector2(325,-305), Vector2(347,-295),
 	Vector2(366,-277), Vector2(388,-273), Vector2(413,-255), Vector2(437,-239),
 	Vector2(465,-235), Vector2(483,-235), Vector2(Mouth.SURFACE_SEAM_X, Mouth.Z), Vector2(505,-235), Vector2(526,-235)]
-const BANK := 3.0
+const BANK := 6.0
 
 static func segments() -> Array:
 	var result := []

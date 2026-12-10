@@ -109,6 +109,28 @@ Incluye `lago-entrada-union`, `lago-salida-union`, `lago-salida-barca`,
 `boca-aerea`, `boca-barca` y `playa-control`; admite los mismos filtros de
 tomas, `--fast` y `--measure`. `WaterFishRegression` verifica la profundidad
 codificada de ambas aperturas, los vados y la propiedad del material compartido.
+
+## Puentes y riberas
+
+Los cruces de carretera del norte del pueblo (8, −65) y de acceso a la ciudad
+(8, 385,5) tienen puentes peatonales de madera, con rampas curvas y barandillas.
+El perfil de `assets/models/environment/river_bridges/profile.json` alimenta
+tanto el generador Blender `tools/blender/create_river_bridges.py` como las
+colisiones y alturas de apoyo de `RiverBridges.gd`. El modelo comparte dos
+materiales; la textura de madera de Poly Haven se reduce a 1.024 px con
+mipmaps y compresión GPU.
+
+La navegación conduce a las rampas y a la franja central. Los vados físicos
+siguen bajo la estructura; los bloqueos de peatones junto a las barandillas
+no alteran las consultas de profundidad ni la navegación de botes. La ribera
+se extiende a seis metros por lado para suavizar su unión con el terreno,
+con tierra, grava fina y grupos de vegetación.
+
+`RiverBridgeRegression` compara el modelo exportado con las colisiones, cruza
+con la cápsula real y con ambos navegadores de bots y comprueba el hueco bajo
+el puente. Las tomas `puente-pueblo`, `puente-paso`, `puente-ciudad`,
+`rio-pueblo` y `rio-bosque` permiten revisar el conjunto; usar el mundo completo
+para detectar interferencias con árboles, farolas y contenedores existentes.
 `RiverMouthRegression` comprueba la marca de arena mojada en el GLB importado.
 `ForestRegression`, con renderizador, compara los píxeles del fondo fluvial
 y de la playa sumergida y conserva la comprobación del borde seco bosque/playa.

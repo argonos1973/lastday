@@ -1565,6 +1565,7 @@ func _publish_bot_to_net_players(b: Dictionary) -> void:
 		"held_item": str(b["held_item"]),
 		"equipped_backpack": str(b["backpack"]),
 		"back_items": _bot_back_items_sync(b),
+		"bleeding": b.vstats.bleeding if b.get("vstats") != null else 0.0,
 		"is_aiming": bool(b.get("is_aiming", false)),
 		"has_rifle": _bot_visual_has_rifle(b),
 		"sleeping": bool(b["sleeping"]),
@@ -1848,7 +1849,8 @@ func _broadcast_bots() -> void:
 					_bot_clothing_sync(b), str(b["held_item"]), str(b["backpack"]),
 					bool(b.get("is_aiming", false)), _bot_visual_has_rifle(b),
 					bool(b["sleeping"]), bool(b.get("sitting", false)), bool(b["prone"]), bool(b.get("crouching", false)),
-					bool(b["torch_lit"]), bool(b["flashlight_on"]), b["clothing_colors"], _bot_back_items_sync(b)
+					bool(b["torch_lit"]), bool(b["flashlight_on"]), b["clothing_colors"], _bot_back_items_sync(b),
+					net.players[bot_id].get("bleeding", 0.0)
 				)
 	if (net == null or not net.is_connected) and world.has_method("_update_remote_players"):
 		world._update_remote_players()
@@ -7770,7 +7772,7 @@ func on_bot_damaged(bot_id: int, amount: float, attacker_id: int, weapon: String
 		if hp <= 1.0 and attacker_id > 0 and _bot_survivor_combat_cause(weapon):
 			b["_fatal_attack"] = {"id": attacker_id, "weapon": weapon, "t": Time.get_ticks_msec()}
 	var st: SurvivalStats = b.get("vstats")
-	var wound := SurvivalStats.wound_severity(weapon)
+	var wound := SurvivalStats.wound_severity(weapon, maxf(0.0, prev_hp - hp))
 	if hp > 0.0 and hp < prev_hp and st != null and wound > 0.0:
 		st.apply_bleeding(wound)
 	# Recibir un impacto descompone la punteria (jugador: _recoil_pitch en

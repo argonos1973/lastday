@@ -50,7 +50,7 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 			# floated above the bank's slope and formed rectangular grassy ledges.
 			var plant_count := rng.randi_range(3,8) if rng.randf() < .8 else 0
 			for plant in range(plant_count):
-				var root_pos := pos + Vector3.UP.cross(outward) * rng.randf_range(-2.8,2.8) + outward * rng.randf_range(.8,3.8)
+				var root_pos := pos + Vector3.UP.cross(outward) * rng.randf_range(-2.8,2.8) + outward * rng.randf_range(1.0,5.8)
 				if Mouth.sand_weight(root_pos.x,root_pos.z) > .35 \
 						or float(world.call("get_river_depth_at",root_pos)) > .02 \
 						or not bool(world.call("_can_place_ground_vegetation",root_pos,-1.0)):

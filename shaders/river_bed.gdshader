@@ -37,6 +37,13 @@ void fragment() {
 		float exposed = smoothstep(.47,.69,patches+detail*.16)*.8;
 		vec3 ground = mix(leaves,soil,exposed)*mix(.74,1.02,patches)
 			*mix(.72,1.05,smoothstep(.22,.78,detail));
+		// Broad, fine alluvium on the low bank, broken up by soil and litter
+		// toward the grass. Its scale is independent of the submerged bed.
+		vec3 fine_gravel = texture(pebble_texture,p*1.7).rgb*vec3(.76,.74,.66);
+		vec3 fine_sand = texture(sand_texture,p*.72).rgb*vec3(.70,.69,.61);
+		vec3 alluvium = mix(fine_sand,fine_gravel,.55);
+		float bar = smoothstep(.18,.74,UV2.y+(patches-.5)*.26);
+		ground = mix(ground,alluvium,bar*.92);
 		float earth = 1.0-smoothstep(.08,.92,UV2.x+(detail-.5)*.22);
 		ALBEDO = mix(gravel,ground,earth);
 		SPECULAR = mix(.5,.20,earth);

@@ -3,9 +3,18 @@ extends Node3D
 ## Recycling keeps particle buffers alive instead of allocating on every hit.
 const CAPACITY := 8
 var slots: Array[Dictionary] = []
+var spray_material: Material
+var drip_material: ParticleProcessMaterial
 
 func configure(drop_material: Material, drop_mesh: Mesh, mist_material: Material, mist_mesh: Mesh) -> void:
 	if not slots.is_empty(): return
+	spray_material = drop_material
+	drip_material = drop_material.duplicate()
+	drip_material.direction = Vector3.DOWN
+	drip_material.spread = 18.0
+	drip_material.initial_velocity_min = 0.1
+	drip_material.initial_velocity_max = 0.35
+	drip_material.gravity = Vector3(0, -9.81, 0)
 	for i in range(CAPACITY):
 		var pair: Array[GPUParticles3D] = []
 		for is_mist in [false,true]:
@@ -34,13 +43,18 @@ func warm_up() -> void:
 			particles.restart()
 			particles.emitting = true
 
-func burst(at: Vector3, strength: float) -> bool:
+func burst(at: Vector3, strength: float, dripping := false) -> bool:
 	var now := Time.get_ticks_msec()
 	for slot in slots:
 		if now < int(slot.available_at): continue
-		slot.available_at = now + 1100
+		slot.available_at = now + (1300 if dripping else 1100)
 		for i in range(2):
 			var particles: GPUParticles3D = slot.pair[i]
+			if i == 0:
+				particles.process_material = drip_material if dripping else spray_material
+				particles.explosiveness = 0.5 if dripping else 1.0
+			elif dripping:
+				continue
 			particles.global_position = at
 			var desired := maxf(2 if i else 4, (14 if i else 40)*strength)
 			particles.amount_ratio = clampf(desired/float(particles.amount),0.0,1.0)

@@ -133,6 +133,10 @@ func run() -> void:
 	await actor._reload_rifle()
 	check(actor._shotgun_magazine==4 and actor._shotgun_reserve==0 and not actor.inventory.has_item_name(S.SHELLS),
 		"Recarga cuatro cartuchos fisicos uno a uno")
+	check(not is_instance_valid(actor._shotgun_pump_audio),
+		"Guardar y reequipar cancela el sonido pendiente de la corredera anterior")
+	check(actor._reload_audio_player.stream.resource_path == S.INSERT_SOUND,
+		"La insercion reproduce su grabacion propia")
 	check(actor._rifle_reserve_ammo==13 and actor._m4_reserve_ammo==21,"Calibres M4 y francotirador intactos")
 	var saved:=actor.rifle_ammo_state()
 	actor._shotgun_magazine=0
@@ -151,6 +155,8 @@ func run() -> void:
 	await physics_frame
 	var before:=actor._shotgun_magazine
 	actor._shoot_rifle()
+	check(actor._shoot_audio_player.stream.resource_path == S.FIRE_SOUND,
+		"El disparo de escopeta utiliza su grabacion propia")
 	var count:=0
 	for node in world.get_children():
 		if node is Projectile: count+=1
@@ -158,6 +164,8 @@ func run() -> void:
 	actor._shoot_rifle()
 	check(actor._shotgun_magazine==before-1,"La corredera impide repetir antes del ciclo")
 	for i in 15: await physics_frame
+	check(is_instance_valid(actor._shotgun_pump_audio) and actor._shotgun_pump_audio.stream.resource_path == S.PUMP_SOUND,
+		"La corredera reproduce su sonido tras el disparo")
 	check(target.damage>20 and target.damage<=80,"Perdigones fisicos impactan y pierden energia con distancia: "+str(target.damage))
 	target.damage=0
 	var wall:=StaticBody3D.new()
