@@ -10,8 +10,12 @@ El crucero de 15,1 m se llama **Aurora**; el balandro pequeño conserva el
 nombre **Esperanza**. El Aurora lleva una rueda de timón, camarote habitable,
 dos literas, cocina y bodega. Desde la pasarela del
 muelle, **J** permite elegirlo aunque la lancha de remos esté más cerca.
-Con el barco casi parado, **G** echa o leva el ancla y **B** ocupa una de
-las dos literas. **K** abre la bodega: doble clic o arrastrar para trasladar
+El patrón puede echar o levar el ancla con **G**, tanto al timón como caminando
+por el barco. Para echarla hay que bajar de 0,5 m/s y tener entre 0,8 y 12 m
+de fondo en la proa; aparece un aviso si la velocidad o la profundidad lo impiden.
+La cadena sale por el rodillo de proa, el ancla baja al fondo y permanece fija
+mientras el casco se balancea. **B** ocupa una de las dos literas.
+**K** abre la bodega: doble clic o arrastrar para trasladar
 objetos entre el inventario y los 24 espacios de carga (600 kg en total).
 **Y** suelta el remolque o vuelve a atar un bote vacío cercano. **J** pasa
 del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
@@ -20,7 +24,8 @@ es una barca del juego con remos, ocupación y posición persistentes.
 
 En el Aurora, **E** deja la rueda para caminar. Se rodea el pedestal por un
 lado y se avanza por el centro de la bañera hasta el camarote. El personaje
-se agacha automáticamente al pasar por la entrada baja. Los escalones a
+se agacha automáticamente en la entrada y mantiene esa postura dentro del
+camarote, también al despertar. Los escalones a
 ambos lados de esa entrada dan acceso a las cubiertas laterales y a proa.
 Para volver a gobernar hay que acercarse a la rueda y pulsar **E**.
 
@@ -100,11 +105,19 @@ y `assets/animations/sailing.glb`. Las posturas se adaptan al esqueleto Mixamo
 real; Godot resuelve el contacto final de manos y pies.
 `tools/blender/create_sloop_deckhouse.py` genera la cubierta y el camarote del
 Aurora en metros finales, con paredes y literas que siguen el estrechamiento
-del casco. `-- --save-blend --render` guarda la escena editable y su vista en
-`outputs/coast/aurora.blend` y `aurora-blender.png`. El piso interior está en
+del casco. El casco y los suelos conservan madera natural, con remates de iroko;
+el camarote es marfil y la cubierta exterior tiene acabado antideslizante claro.
+`-- --save-blend --render` guarda `aurora.blend` y `aurora-blender.png` en
+`build/tmp/aurora-preview`; `--preview-output=<directorio>` cambia ese destino.
+El piso interior está en
 y=0,60; la bañera, en y=0,68. `LargeSailboat` comparte esos perfiles y limita
 el paso por muebles, mástil, pedestal y ancla. El ajuste de la animación de
 marcha usa el plano del casco renderizado, incluido su balanceo.
+Las escotas se calculan desde la botavara y el foque animados y pasan por los
+herrajes del techo antes de bajar a los winches. Las barandillas se dibujan
+como una sola malla y las cuerdas conservan su malla mientras sus puntos no
+cambian. El acabado reutiliza la textura de madera existente con mipmaps,
+sin cargar otra copia de 2k. La cadena alterna eslabones en un único MultiMesh.
 
 `tools/blender/import_dock_pier.py` reconstruye las pasarelas y la rampa corta
 que une los tablones bajos con la galería. Sus superficies visibles y de
@@ -137,8 +150,10 @@ Escribe sus imágenes en `build/tmp/sailboat/`.
 
 La regresión del Aurora compara las zonas caminables con rayos contra el GLB
 exportado, además de comprobar la cocina, literas, bodega, remolque y guardado.
-Sus modos gráficos verifican las manos en la rueda, el apoyo de los pies
-durante marcha y agachado y el contacto de la cabeza con ambas almohadas.
+Sus modos gráficos verifican las manos en la rueda, varios ciclos de **E**,
+el apoyo de los pies, la cabeza contra el techo exportado y ambas almohadas.
+También comprueban las escotas durante las dos amuras, **G** desde el camarote,
+el contacto del ancla con el fondo, su recogida y el estado enviado al cliente.
 
 La prueba ENet de `SailboatRegression.gd` usa el puerto local 15574. Arrancar
 un proceso con `-- --net-server`, esperar `SAIL_NETWORK_READY` y lanzar tres

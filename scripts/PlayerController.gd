@@ -2108,7 +2108,10 @@ func _process(delta: float) -> void:
 			_critical_sound_timer = 0.0
 	# Detectar hold de F y G por polling (mas fiable que eventos)
 	var f_held := Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) or _boat_standing)
-	var g_held := Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) or _boat_standing)
+	# G operates the cruiser's anchor even while walking; it must not also
+	# discard/throw the item in the skipper's hand.
+	var g_held := Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
+		or (_boat_standing and not rowing_boat.has_method("deck_command")))
 	# F: press ya llama _interact() en _input; aqui solo track hold para guardar
 	if f_held and not _f_holding:
 		_f_holding = true
@@ -13508,11 +13511,11 @@ func update_rowing_pose(time: float) -> void:
 	if not is_instance_valid(rowing_boat):
 		return
 	var standing := bool(rowing_boat.get("occupant_standing"))
+	if standing != _boat_standing:
+		_set_boat_standing(standing)
 	if _is_sailing() and not standing:
 		_update_sailing_pose()
 		return
-	if standing != _boat_standing:
-		_set_boat_standing(standing)
 	var base := rowing_boat.global_transform
 	var swell: Transform3D = rowing_boat.hull_swell
 	var view := base * swell
@@ -13591,11 +13594,20 @@ func _set_boat_standing(standing: bool) -> void:
 			_clear_sailing_ik()
 		var initial_offset = rowing_boat.get("_stand_offset") if is_instance_valid(rowing_boat) else null
 		_boat_local_offset = Vector2(initial_offset.x, initial_offset.z) if initial_offset is Vector3 else Vector2.ZERO
+		_boat_forced_crouch = rowing_boat.has_method("boat_local_requires_crouch") and rowing_boat.boat_local_requires_crouch(_boat_local_offset)
+		is_crouching = _boat_forced_crouch
+		_update_crouch_collision()
 		if third_person_model != null:
 			third_person_model.transform = _rowing_model_transform
 		if third_person_animation_player != null and not third_person_idle_animation.is_empty():
-			third_person_animation_player.play(third_person_idle_animation, 0.15)
+			var clip := third_person_sneak_animation if is_crouching and not third_person_sneak_animation.is_empty() else third_person_idle_animation
+			third_person_animation_player.play(clip, 0.0 if _boat_forced_crouch else .15)
+			if _boat_forced_crouch:
+				third_person_animation_player.advance(0.0)
 	else:
+		_boat_forced_crouch = false
+		is_crouching = false
+		_update_crouch_collision()
 		if not is_puppet:
 			if _is_aiming:
 				_toggle_aim()

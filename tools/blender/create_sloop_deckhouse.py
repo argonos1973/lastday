@@ -24,16 +24,24 @@ def material(name, rgb, metal=0, rough=.42):
     return m
 
 
-cream = material("Ivory enamel", (.94, .94, .93))
+cream = material("Warm ivory paint", (.82, .80, .72), rough=.65)
 green = material("Petrol upholstery", (.045, .15, .18), rough=.8)
-wood = material("Varnished iroko", (.40, .23, .105), rough=.55)
+wood = material("Varnished iroko trim", (.40, .23, .105), rough=.55)
+planking = material("Iroko planking", (.48, .28, .12), rough=.62)
 brass = material("Weathered brass", (.68, .42, .14), .74)
 steel = material("Galvanized steel", (.26, .32, .34), .78)
 linen = material("Sailcloth", (.72, .66, .46), rough=.85)
 pillowcase = material("Sea mist cotton", (.24, .37, .38), rough=.9)
 glass = material("Smoked glazing", (.025, .075, .095), .15, .12)
-deckpaint = material("Oyster deck", (.90, .89, .82), rough=.68)
+deckpaint = material("Oyster nonslip deck", (.70, .68, .60), rough=.82)
 seam = material("Teak caulking", (.055, .043, .026), rough=.95)
+wood_image = bpy.data.images.load(str(OUT.parent / "rowboat_animated_rowboat_wood_diff_2k.jpg"),
+                                 check_existing=True)
+for finish in (planking,):
+    texture = finish.node_tree.nodes.new("ShaderNodeTexImage")
+    texture.image = wood_image
+    shader = next(n for n in finish.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    finish.node_tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
 
 
 def point(x, y, z):
@@ -57,6 +65,12 @@ def box(name, p, dims, mat, r=.025):
     o.data.materials.append(mat)
     if r:
         bevel(o, r)
+    if mat == planking:
+        uv = o.data.uv_layers.active
+        for face in o.data.polygons:
+            for loop in face.loop_indices:
+                p = o.matrix_world @ o.data.vertices[o.data.loops[loop].vertex_index].co
+                uv.data[loop].uv = (-p.y * .33, p.x * .65)
     return o
 
 
@@ -150,13 +164,15 @@ def clamp01(v):
     return max(0.0, min(1.0, v))
 
 
-def grid_mesh(name, rows, mat, flip=False):
+def grid_mesh(name, rows, mat, flip=False, uv_plane="deck"):
     verts = []
     uv_vals = []
     faces = []
     for row in rows:
         for p in row:
-            uv_vals.append((p[0] * .55, p[2] * .55))
+            uv_vals.append((p[2] * .33, p[0] * .65) if uv_plane == "deck"
+                           else (p[2] * .33, p[1] * .65) if uv_plane == "side"
+                           else (p[0] * .33, p[1] * .65))
         verts.extend(point(*p) for p in row)
     offsets = []
     count = 0
@@ -228,7 +244,7 @@ def build_cruiser_deck():
         side_deck_panel("Cockpit side deck", -5.8, .78, 1.44, side)
         side_deck_panel("Cabin side deck", .78, 5.20, cabin_beam, side)
     gunwale_caps()
-    box("Cockpit sole", (0, .635, -2.51), (2.88, .09, 6.58), wood, .018)
+    box("Cockpit sole", (0, .635, -2.51), (2.88, .09, 6.58), planking, .018)
     for x in range(-9, 10):
         box("Cockpit caulking", (x * .145, .681, -2.51), (.006, .002, 6.54), seam, 0)
     for side in (-1, 1):
@@ -265,7 +281,7 @@ for s in (-1, 1):
                 cap = roof_y(cabin_beam(z)*.88, z)
                 rows.append([(s*wall_x(z, min(y,cap)), min(y,cap), z) for y in (ya,yb)])
             obj = grid_mesh("Swept portlight" if window else "Fitted cabin liner", rows,
-                            glass if window else cream, s > 0)
+                            glass if window else cream, s > 0, "side")
             for face in obj.data.polygons:
                 face.use_smooth = True
     # Handrails follow the roof taper, with short feet rather than a heavy fence.
@@ -295,7 +311,7 @@ bpy.ops.object.modifier_apply(modifier=solid.name)
 # Tapered forward end: no full-width rectangular panel outside the bow.
 grid_mesh("Forward bulkhead", [[(-wall_x(5.2,y),y,5.2), (wall_x(5.2,y),y,5.2)]
                                for y in [.6,1.25,1.78,2.05,roof_y(cabin_beam(5.2)*.88,5.2)]],
-          cream)
+          cream, uv_plane="front")
 ring("Mast collar", (0, roof_y(0,2.62)+.02, 2.62), .17, .026, steel, (0, 1, 0))
 rod("Cabin mast column", (0, .60, 2.62), (0, 2.66, 2.62), .128, wood, 20)
 ring("Mast boot", (0, .65, 2.62), .17, .025, brass, (0, 1, 0))
@@ -317,7 +333,7 @@ for side in (-1, 1):
 # Piso interior bajo, dentro del casco. La distribución deja el paso franco
 # por estribor: cocina a babor-popa, pequeño sofá a babor y dos literas de
 # proa separadas por un pasillo central. El mástil queda en la parte abierta.
-grid_mesh("Cabin sole", [[(-floor_beam(z),.60,z),(floor_beam(z),.60,z)] for z in z_rows], wood, True)
+grid_mesh("Cabin sole", [[(-floor_beam(z),.60,z),(floor_beam(z),.60,z)] for z in z_rows], planking, True)
 for i in range(-7,8):
     x = i*.16
     for a,b in zip(z_rows,z_rows[1:]):
@@ -357,11 +373,22 @@ for i in range(8):
     a = i * math.tau / 8
     wheel_parts.append(rod("Spoke", (0, 1.78, -4.70),
                            (.48*math.cos(a), 1.78+.48*math.sin(a), -4.70), .023, brass))
-anchor_parts = [rod("Stock", (-.38, 2.05, 6.92), (.38, 2.05, 6.92), .040, steel),
-                rod("Shank", (0, 2.05, 6.55), (0, 2.05, 7.62), .055, steel),
-                ring("Shackle", (0, 2.05, 6.55), .09, .022, brass, (0, 1, 0))]
+# A stock anchor carried over the stem roller. The shackle is the animation
+# pivot; Godot rotates the shank down and keeps the crown on the seabed.
+anchor_parts = [box("Forged anchor shank", (0, 2.14, 7.67), (.065, .085, .84), steel, .014),
+                rod("Anchor crown", (-.32, 2.14, 8.08), (.32, 2.14, 8.08), .050, steel),
+                ring("Anchor shackle", (0, 2.14, 7.25), .063, .014, steel, (1, 0, 0))]
 for s in (-1, 1):
-    anchor_parts.append(rod("Fluke", (0, 2.05, 7.62), (s*.45, 2.20, 7.18), .070, steel))
+    fluke = grid_mesh("Forged anchor fluke",
+                     [[(s*.03, 2.12, 8.08), (s*.43, 2.12, 8.12)],
+                      [(s*.26, 2.24, 7.56), (s*.32, 2.24, 7.56)]], steel, s > 0)
+    thickness = fluke.modifiers.new("Forged plate", "SOLIDIFY")
+    thickness.thickness = .025
+    bpy.context.view_layer.objects.active = fluke
+    bpy.ops.object.modifier_apply(modifier=thickness.name)
+    bevel(fluke, .008)
+    anchor_parts.append(fluke)
+    box("Bow roller cheek", (s*.12, 2.10, 7.43), (.045, .16, .72), steel, .018)
     for z in (-5.95, -.55, 5.55):
         x = s * (hull_beam(z)-.15)
         y = deck_y(x,z)
@@ -383,6 +410,21 @@ for s in (-1, 1):
         v.co=point(s*(hull_x(y,z)+.012+tz),y,z)
 rod("Stern towing cleat foot",(0,deck_y(0,-7.23),-7.23),(0,deck_y(0,-7.23)+.09,-7.23),.028,steel,10)
 rod("Stern towing cleat",(-.16,deck_y(0,-7.23)+.09,-7.23),(.16,deck_y(0,-7.23)+.09,-7.23),.026,steel,10)
+rod("Stem chain roller", (-.11, 2.12, 7.74), (.11, 2.12, 7.74), .055, brass)
+box("Windlass mounting", (0, 2.04, 6.65), (.38, .10, .48), wood)
+rod("Windlass spindle", (-.22, 2.20, 6.65), (.22, 2.20, 6.65), .10, steel)
+for x in (-.17, .17):
+    ring("Windlass gypsy", (x, 2.20, 6.65), .12, .018, brass, (1, 0, 0))
+# Sheets run over the coachroof, through outboard guides, then to the cockpit.
+ring("Mainsheet traveller block", (0, 2.90, 1.05), .07, .018, steel, (1, 0, 0))
+for side in (-1, 1):
+    rod("Traveller pedestal", (side*.55, roof_y(side*.55,1.05), 1.05),
+        (side*.55, 2.80, 1.05), .024, steel)
+    rod("Traveller rail", (side*.55, 2.80, 1.05), (0, 2.80, 1.05), .024, steel)
+    ring("Sheet turning block", (side*1.40, 2.90, .50), .055, .014, steel, (1,0,0))
+    rod("Turning block stand", (side*1.40, deck_y(side*1.40,.50), .50),
+        (side*1.40, 2.84, .50), .022, steel)
+    rod("Sheet winch", (side*1.40, 1.78, -.65), (side*1.40, 1.94, -.65), .09, brass)
 
 
 def combine(parts, name, pivot=None):
@@ -401,15 +443,24 @@ def combine(parts, name, pivot=None):
 
 
 wheel = combine(wheel_parts, "Wheel", (0, 1.78, -4.70))
-anchor = combine(anchor_parts, "Anchor", (0, 2.05, 6.85))
+anchor = combine(anchor_parts, "Anchor", (0, 2.14, 7.25))
 combine([o for o in bpy.context.scene.objects if o not in (wheel, anchor)], "Deckhouse")
+# Runtime uses this same already-imported wood scan. Avoid embedding a second
+# 2k texture in the GLB; keep the image links for the Blender inspection scene.
+wood_links = []
+for finish in (planking,):
+    for link in list(finish.node_tree.links):
+        if link.to_socket.name == "Base Color":
+            wood_links.append((finish, link.from_socket, link.to_socket))
+            finish.node_tree.links.remove(link)
 bpy.ops.export_scene.gltf(filepath=str(OUT), export_format="GLB")
+for finish, source, target in wood_links:
+    finish.node_tree.links.new(source, target)
 
 if "--save-blend" in sys.argv:
     # Section-matched exterior for inspection; not a second exported hull.
-    red = material("Hull antifouling", (.32,.045,.025), rough=.6)
     for s in (-1,1):
-        for low, high, mat in [(0,.28,red),(.28,1,cream)]:
+        for low, high, mat in [(0,1,planking)]:
             rows=[]
             for i in range(65):
                 z=lerp(-7.45,7.55,i/64)
@@ -419,7 +470,7 @@ if "--save-blend" in sys.argv:
                 rows.append([(s*hull_beam(z)*math.sin(f*math.pi*.5)**.82,
                               lerp(keel,hull_sheer(z),f**1.05),z)
                              for f in [lerp(low,high,j/8) for j in range(9)]])
-            hull=grid_mesh("Preview hull",rows,mat,s>0)
+            hull=grid_mesh("Preview hull",rows,mat,s>0,"side")
             for face in hull.data.polygons: face.use_smooth=True
     scene=bpy.context.scene
     bpy.ops.object.camera_add(location=point(11,8,-13))
@@ -440,7 +491,12 @@ if "--save-blend" in sys.argv:
     scene.render.resolution_x=1400
     scene.render.resolution_y=1000
     scene.render.resolution_percentage=100
-    scene.render.filepath=str(OUT.parents[3]/"outputs/coast/aurora-blender.png")
-    bpy.ops.wm.save_as_mainfile(filepath=str(OUT.parents[3]/"outputs/coast/aurora.blend"))
+    preview = OUT.parents[3] / "build/tmp/aurora-preview"
+    for arg in sys.argv:
+        if arg.startswith("--preview-output="):
+            preview = Path(arg.split("=", 1)[1])
+    preview.mkdir(parents=True, exist_ok=True)
+    scene.render.filepath=str(preview/"aurora-blender.png")
+    bpy.ops.wm.save_as_mainfile(filepath=str(preview/"aurora.blend"))
     if "--render" in sys.argv:
         bpy.ops.render.render(write_still=True)

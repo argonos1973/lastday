@@ -107,10 +107,10 @@ func run() -> void:
 	door.set_open(true,false)
 	if "velero-crucero" in OS.get_cmdline_user_args():
 		var ship = world.east_boats.eastlarge
-		await shot("velero-crucero", ship.to_global(Vector3(13, 8, -18)), ship.to_global(Vector3(0, 3.8, 0)), 49)
+		await shot("velero-crucero", ship.to_global(Vector3(13, 8, 18)), ship.to_global(Vector3(0, 3.8, 0)), 49)
 		await shot("crucero-proa", ship.to_global(Vector3(1.0, 5.0, 17)), ship.to_global(Vector3(0, 2.7, 0)), 53)
-		await shot("crucero-popa", ship.to_global(Vector3(0, 4.7, -16)), ship.to_global(Vector3(0, 2.2, 0)), 53)
-		await shot("cubierta-crucero", ship.to_global(Vector3(8, 4, -7)), ship.to_global(Vector3(-.8, 1.5, 0)), 43)
+		await shot("crucero-popa", ship.to_global(Vector3(0, 12, -16)), ship.to_global(Vector3(0, 2.2, 0)), 53)
+		await shot("cubierta-crucero", ship.to_global(Vector3(8, 6, 1)), ship.to_global(Vector3(-.8, 1.5, 0)), 43)
 		var tender = world.east_boats.easttender
 		var painter: Vector3 = ship._tow_ship_attachment_world().lerp(tender.visual.to_global(Vector3(0,.48,1.9)),.5)
 		await shot("crucero-cabo",ship.to_global(Vector3(-6,3,2.5)),painter,48)
@@ -118,6 +118,16 @@ func run() -> void:
 		await shot("crucero-escaleras",ship.to_global(Vector3(.55,1.55,.30)),ship.to_global(Vector3(.55,.60,1.42)),54)
 		await shot("crucero-camarote",ship.to_global(Vector3(.72,2.05,1.32)),ship.to_global(Vector3(-.15,1.1,3.95)),62)
 		await shot("crucero-literas",ship.to_global(Vector3(.45,1.95,2.22)),ship.to_global(Vector3(0,1.3,4.35)),58)
+		if "--skip-anchor-preview" not in OS.get_cmdline_user_args() and ship.drop_anchor():
+			while ship._anchor_progress < .999:
+				await RenderingServer.frame_post_draw
+			await shot("crucero-cadena",ship.to_global(Vector3(2.5,.6,10)),ship._anchor.global_position.lerp(ship.visual.to_global(ship.ANCHOR_ROLLER),.60),53)
+			await shot("crucero-ancla-fondo",ship._anchor.global_position+ship.global_basis*Vector3(1.4,.2,1.3),ship._anchor.global_position+Vector3(0,-.45,0),52)
+			ship.raise_anchor()
+			while ship._anchor_progress > .001:
+				await RenderingServer.frame_post_draw
+		if "--skip-anchor-preview" not in OS.get_cmdline_user_args():
+			await shot("crucero-ancla-recogida",ship.to_global(Vector3(2.5,3.5,9.6)),ship.visual.to_global(Vector3(0,2.05,7.45)),52)
 		quit()
 		return
 	if "muelle-preview" in OS.get_cmdline_user_args():

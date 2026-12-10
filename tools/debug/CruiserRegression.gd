@@ -10,6 +10,123 @@ func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
 	errors += int(not ok)
 
+func capture(filename: String) -> void:
+	var directory := "res://build/tmp/aurora-preview"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			directory = arg.trim_prefix("--preview-output=")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
+	root.get_texture().get_image().save_png(directory.path_join(filename))
+
+func press_boat_key(actor, code: Key) -> void:
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.pressed = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor._input(key)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func body_top(actor, ship: Node3D) -> Vector3:
+	var top := Vector3(0, -INF, 0)
+	for node in actor.third_person_model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if not mesh.is_visible_in_tree() or mesh.skin == null or mesh.mesh == null:
+			continue
+		var posed := mesh.bake_mesh_from_current_skeleton_pose()
+		var local: Transform3D = ship.visual.global_transform.affine_inverse() * mesh.global_transform
+		for surface in posed.get_surface_count():
+			for vertex: Vector3 in posed.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
+				var point: Vector3 = local * vertex
+				if point.y > top.y:
+					top = point
+	return top
+
+func rig_and_anchor_preview(world, ship, actor, camera: Camera3D) -> void:
+	ship.hoist = 1.0
+	var crossings := []
+	for boom: float in [-ship.BOOM_MAX,0.0,ship.BOOM_MAX]:
+		for jib: float in [-.7,0.0,.7]:
+			ship.boom = boom
+			ship.jib = jib
+			ship._process(1.0/60)
+			for line_name: String in ship._ropes:
+				var rope: MeshInstance3D = ship._ropes[line_name]
+				var local: Transform3D = ship.visual.global_transform.affine_inverse() * rope.global_transform
+				for vertex: Vector3 in rope.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+					var p := local * vertex
+					if p.z > .80 and p.z < 5.18 and absf(p.x) < ship.cabin_half_width(p.z)-.02 \
+							and p.y > .65 and p.y < 2.66:
+						crossings.append("%s %.2f/%.2f" % [line_name,boom,jib])
+						break
+	check(crossings.is_empty(),"Actual sheet tubes clear the cabin over both tacks: %s" % [crossings])
+	ship.boom = .48
+	ship.jib = .20
+	ship._process(1.0/60)
+	camera.position = Vector3(13,8,-18)
+	camera.look_at(Vector3(0,3.8,0))
+	camera.fov = 49
+	await RenderingServer.frame_post_draw
+	capture("aurora-aparejo.png")
+
+	ship.global_position = ship.LARGE_BERTH
+	ship.rotation.y = .35
+	camera.position = ship.to_global(Vector3(13,8,-18))
+	camera.look_at(ship.to_global(Vector3(0,3.8,0)))
+	ship.velocity = Vector3(1,0,0)
+	press_boat_key(actor,KEY_G)
+	check(not ship.anchored,"G refuses to deploy an anchor while moving too fast")
+	ship.velocity = Vector3.ZERO
+	ship._request_times.clear()
+	press_boat_key(actor,KEY_G)
+	check(ship.anchored,"G deploys the anchor after leaving the wheel")
+	for frame in 160:
+		ship._process(1.0/60)
+		await process_frame
+	var anchor: MeshInstance3D = ship._anchor
+	var bounds: AABB = anchor.global_transform * anchor.get_aabb()
+	var bed: float = ship.anchor_position.y-ship.anchor_depth
+	check(absf(bounds.position.y-bed)<.08,
+		"Blender anchor crown rests on the seabed: bottom %.3f, bed %.3f" % [bounds.position.y,bed])
+	var fixed: Transform3D = anchor.global_transform
+	ship.visual.transform = Transform3D(Basis.from_euler(Vector3(.09,0,-.14)),Vector3(0,.18,0))
+	ship._update_anchor_visual(0)
+	check(anchor.global_transform.is_equal_approx(fixed),"Deployed anchor stays on the bottom under hull heave and roll")
+	var chain: MultiMesh = ship._anchor_visual.multimesh
+	var last_link: Vector3 = ship._anchor_visual.to_global(chain.get_instance_transform(chain.visible_instance_count-1).origin)
+	check(chain.visible_instance_count>10 and last_link.distance_to(anchor.global_position)<.07,
+		"Interlocking chain reaches the actual anchor shackle")
+	camera.position = anchor.global_position+Vector3(1.4,.2,1.3)
+	camera.look_at(anchor.global_position+Vector3(0,-.45,0))
+	camera.fov = 52
+	await RenderingServer.frame_post_draw
+	capture("ancla-desplegada.png")
+
+	# Round trip the real wire packet and apply it as a client whose smoothed
+	# hull is still behind the server. The anchor's fixed pose must agree.
+	var snapshot: Dictionary = bytes_to_var(var_to_bytes(ship._snapshot()))
+	snapshot.seq = ship._last_sequence+1
+	var ship_transform: Transform3D = ship.global_transform
+	world.net.is_host = false
+	ship.global_position += Vector3(.5,0,-.3)
+	ship.anchor_position = Vector3.INF
+	ship.anchor_yaw = 0.0
+	ship.apply_network_state(snapshot)
+	ship._update_anchor_visual(0)
+	check(anchor.global_transform.is_equal_approx(fixed),"Client snapshot preserves the seabed anchor despite hull interpolation")
+	world.net.is_host = true
+	ship.global_transform = ship_transform
+	ship._request_times.clear()
+	press_boat_key(actor,KEY_G)
+	check(not ship.anchored,"G weighs anchor from the cabin")
+	for frame in 160:
+		ship._process(1.0/60)
+		await process_frame
+	check(anchor.transform.is_equal_approx(ship._anchor_home),"Anchor returns to its authored bow-roller cradle")
+	camera.position = ship.to_global(Vector3(2.5,3.5,9.6))
+	camera.look_at(ship.visual.to_global(Vector3(0,2.05,7.45)))
+	await RenderingServer.frame_post_draw
+	capture("ancla-recogida.png")
+
 func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
 	# Use the exported triangles as an independent oracle. A scripted height
 	# can be internally consistent while putting the player below the visible deck.
@@ -96,10 +213,75 @@ func occupied_helm() -> void:
 		check(errors_by_hand.size()==2 and errors_by_hand.values().max()<.10,
 				"Both hands touch the wheel at rudder %.2f: %s" % [angle,errors_by_hand])
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://outputs/coast/timon-con-personaje.png")
-	ship.occupant_standing = true
-	ship._stand_offset = ship._seat_origin(-1)
+	capture("timon-con-personaje.png")
+	press_boat_key(actor,KEY_E)
+	check(ship.occupant_standing, "E releases the wheel through the real input handler")
 	actor.update_rowing_pose(0.0)
+	# The first release worked; the next release retained the wheel contacts
+	# because returning to the helm never reset the actor's standing flag.
+	for cycle in 2:
+		ship._request_times.clear()
+		press_boat_key(actor,KEY_E)
+		ship._process(1.0/60)
+		await process_frame
+		check(not ship.occupant_standing and not actor._boat_standing,
+			"Returning to the wheel clears walking state, cycle %d" % cycle)
+		ship._request_times.clear()
+		press_boat_key(actor,KEY_E)
+		ship._process(1.0/60)
+		await process_frame
+		check(ship.occupant_standing and actor._sailing_ik.is_empty(),
+			"Repeated E releases the wheel contacts, cycle %d" % cycle)
+	for frame in 45:
+		actor._physics_process_impl(1.0/60)
+		ship._process(1.0/60)
+		await process_frame
+	var relaxed := true
+	for side: String in ["Left","Right"]:
+		var hand := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton,"mixamorig_"+side+"Hand"))
+		var shoulder := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton,"mixamorig_"+side+"Arm"))
+		var hand_y: float = skeleton.to_global(skeleton.get_bone_global_pose(hand).origin).y
+		var shoulder_y: float = skeleton.to_global(skeleton.get_bone_global_pose(shoulder).origin).y
+		print("CRUISER_ARM ",side," hand_below_shoulder=",shoulder_y-hand_y)
+		relaxed = relaxed and shoulder_y-hand_y > .35
+	check(relaxed and actor._sailing_ik.is_empty(), "Hands relax below the shoulders after leaving the wheel")
+	await RenderingServer.frame_post_draw
+	capture("despues-de-E.png")
+
+	var roof: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
+	world.add_child(roof)
+	roof.position = Vector3(0,30,0)
+	for mesh: MeshInstance3D in roof.find_children("*","MeshInstance3D",true,false):
+		var body := StaticBody3D.new()
+		body.collision_layer = 1 << 19
+		body.collision_mask = 0
+		var shape := CollisionShape3D.new()
+		shape.shape = mesh.mesh.create_trimesh_shape()
+		body.add_child(shape)
+		mesh.add_child(body)
+	await physics_frame
+	for point: Vector2 in [Vector2(.55,1.1),Vector2(.55,1.6),Vector2(.55,2.9),Vector2(0,4.4)]:
+		actor._boat_local_offset = point
+		actor.is_crouching = false
+		for frame in 40:
+			actor._physics_process_impl(1.0/60)
+			ship._process(1.0/60)
+			await process_frame
+		var top := body_top(actor,ship)
+		# Ray from the actual head, so a berth beneath the leaning head is
+		# not mistaken for a ceiling. A head above the roof finds no hit.
+		var start := top + Vector3.UP * 30
+		var query := PhysicsRayQueryParameters3D.create(start,Vector3(top.x,34,top.z),1 << 19)
+		query.hit_back_faces = true
+		var ceiling := world.get_world_3d().direct_space_state.intersect_ray(query)
+		check(not ceiling.is_empty() and top.y < float(ceiling.position.y)-30-.015,
+			"Head stays under Blender's ceiling at %s: head %.3f, ceiling %s, crouch %s" %
+			[point,top.y,ceiling.get("position",Vector3.ZERO).y-30,actor.is_crouching])
+		camera.position = Vector3(-4,3.8,7)
+		camera.look_at(Vector3(0,2,2.5))
+		await RenderingServer.frame_post_draw
+		capture("camarote-cabeza-%.1f.png" % point.y)
+	roof.queue_free()
 	for point: Vector2 in [Vector2(.45,-3.5), Vector2(1.75,1.8), Vector2(.55,1.1), Vector2(.55,2.0)]:
 		actor._boat_local_offset = point
 		var floor_y: float = ship.boat_deck_height(point)
@@ -123,6 +305,7 @@ func occupied_helm() -> void:
 			highest = maxf(highest,support)
 		check(lowest > -.04 and highest < .11,
 			"Walking animation stays on the rendered deck at %s: %.3f..%.3f m" % [point,lowest,highest])
+	await rig_and_anchor_preview(world,ship,actor,camera)
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
@@ -192,8 +375,9 @@ func cabin_preview() -> void:
 	world.add_child(cabin_actor)
 	cabin_actor.global_position = ship.to_global(Vector3(.38,.60,2.10))
 	cabin_actor.rotation.y = PI * .82
-	if not cabin_actor.third_person_idle_animation.is_empty():
-		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_idle_animation)
+	cabin_actor.is_crouching = true
+	if not cabin_actor.third_person_sneak_animation.is_empty():
+		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_sneak_animation)
 	var bunk_actor = sailing.VisualPlayer.new()
 	world.add_child(bunk_actor)
 	world.player = bunk_actor
@@ -212,11 +396,11 @@ func cabin_preview() -> void:
 	camera.position = Vector3(.55,1.55,-.35)
 	camera.look_at(Vector3(.35,.65,2.15))
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://outputs/coast/crucero-personas-compania.png")
+	capture("crucero-personas-compania.png")
 	camera.position = Vector3(.72,1.95,1.45)
 	camera.look_at(Vector3(-.10,1.2,4.20))
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-camarote.png")
+	capture("crucero-persona-camarote.png")
 	stair_actor.hide()
 	cabin_actor.hide()
 	var sk: Skeleton3D = bunk_actor._find_skeleton(bunk_actor.third_person_model)
@@ -236,11 +420,18 @@ func cabin_preview() -> void:
 		check(absf(cheek - 1.3175) < .018, "Head mesh contacts pillow in bunk %d: y=%.3f" % [berth, cheek])
 		await RenderingServer.frame_post_draw
 		var filename := "crucero-persona-litera" if berth == 0 else "crucero-persona-litera-estribor"
-		root.get_texture().get_image().save_png("res://outputs/coast/%s.png" % filename)
+		capture("%s.png" % filename)
 		camera.position = Vector3(-center.x * .10, 1.64, 5.05)
 		camera.look_at(Vector3(center.x, 1.44, 4.72))
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("res://outputs/coast/%s-cabeza.png" % filename)
+		capture("%s-cabeza.png" % filename)
+	ship.wake_up(1)
+	bunk_actor.stop_sleep()
+	ship._sync_sleepers()
+	bunk_actor.update_rowing_pose(0)
+	await process_frame
+	check(bunk_actor.is_crouching and body_top(bunk_actor,ship).y<2.4,
+		"Waking in the cabin starts below the ceiling on the first frame")
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
@@ -316,11 +507,21 @@ func run() -> void:
 		"Shallow companionway meets the raised cabin sole")
 	await authored_walk_surfaces(world, ship)
 	check(ship.boat_local_requires_crouch(Vector2(.55, .95))
-		and not ship.boat_local_requires_crouch(Vector2(.55, 1.65)),
-		"Low companionway forces crouching only at the door")
+		and ship.boat_local_requires_crouch(Vector2(.55, 1.65))
+		and ship.boat_local_requires_crouch(Vector2(0, 4.4))
+		and not ship.boat_local_requires_crouch(Vector2(1.8, 1.65)),
+		"Low cabin retains crouching until the player reaches the open deck")
 	ship._request_times.clear()
 	ship.request_action(1, "stand")
 	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
+	ship._request_times.clear()
+	ship.request_action(1,"anchor_up")
+	check(not ship.anchored,"Walking skipper can weigh anchor")
+	ship._request_times.clear()
+	ship.request_action(1,"anchor_down")
+	check(ship.anchored,"Walking skipper can drop anchor")
+	ship.request_action(2,"anchor_up")
+	check(ship.anchored,"Other peers cannot operate the skipper's anchor")
 	# Moverse hasta la compañía no debe permitir teletransporte de vuelta
 	# al timón al pulsar E: el servidor verifica la posición ACTUAL.
 	var cabin_local := Vector3(0, ship.boat_deck_height(Vector2(0, 3.30)), 3.30)

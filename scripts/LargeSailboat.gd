@@ -109,6 +109,10 @@ const ANCHOR_CHAIN := 15.0         # metros de cadena
 const ANCHOR_MIN_DEPTH := 0.8      # menos agua: no hay donde fondear
 const ANCHOR_MAX_DEPTH := 12.0     # más fondo: la cadena no llega (ANCLAR FALLA)
 const ANCHOR_MAX_SPEED := 0.5      # para echar el ancla hay que ir casi parado
+const ANCHOR_DROP_Z := 8.20
+const ANCHOR_CROWN_OFFSET := .90
+const ANCHOR_WINDLASS := Vector3(0, 2.20, 6.65)
+const ANCHOR_ROLLER := Vector3(0, 2.18, 7.74)
 
 # ------------------------------------------------------------------ estado
 var hold_items: Array = []         # Array[Item]; Item es class_name de Item.gd
@@ -121,7 +125,11 @@ var towed_boat_id := ""
 var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
 var _pending_tow_id := ""
 var _tow_rope: MeshInstance3D = null
-var _anchor_visual: MeshInstance3D = null
+var _anchor_visual: MultiMeshInstance3D
+var _anchor_home := Transform3D.IDENTITY
+var _anchor_fixed := Transform3D.IDENTITY
+var _anchor_progress := 0.0
+var _anchor_view_initialized := false
 
 
 func _ready() -> void:
@@ -140,10 +148,10 @@ func _ready() -> void:
 	set_meta("contents", [])
 	if visual != null:
 		for part: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
-			if str(part.name) in ["RedAntifouling", "WhiteBootStripe", "WhiteTopside", "RoundedTransom", "SafetyRail"]:
+			if str(part.name) in ["TimberHull", "RoundedTransom", "SafetyRail"]:
 				part.visibility_range_end = 420.0
 		_tow_rope = _make_rope_mesh("TowRope")
-		_anchor_visual = _make_rope_mesh("AnchorChain")
+		_create_anchor_chain()
 
 
 func _create_visual() -> Node3D:
@@ -185,7 +193,41 @@ func _create_visual() -> Node3D:
 	_apply_cruiser_finish(fittings)
 	_wheel = fittings.find_child("Wheel", true, false)
 	_anchor = fittings.find_child("Anchor", true, false)
+	if _anchor != null:
+		_anchor_home = _anchor.transform
+	var fibre := ShaderMaterial.new()
+	fibre.shader = preload("res://shaders/tow_rope.gdshader")
+	for rope: MeshInstance3D in _ropes.values():
+		rope.mesh = ArrayMesh.new()
+		rope.material_override = null
+		rope.set_meta("rope_material", fibre)
+		rope.visibility_range_end = 120.0
 	return assembly
+
+
+func _set_rope(rope_name: String, _a: Vector3, _b: Vector3, _sag := 0.0) -> void:
+	# Called by the inherited rig animation. The cruiser has roof-mounted
+	# blocks and cockpit winches, not the little sloop's floor/hand anchors.
+	var rope: MeshInstance3D = _ropes.get(rope_name)
+	if rope == null or _boom_node == null or _jib_node == null:
+		return
+	var rig := rope.get_parent() as Node3D
+	var from_ship := rig.transform.affine_inverse()
+	var traveller := from_ship * Vector3(0, 2.90, 1.05)
+	var route := PackedVector3Array()
+	match rope_name:
+		"mainsheet":
+			var from_boom := rig.global_transform.affine_inverse() * _boom_node.global_transform
+			route = PackedVector3Array([from_boom * BOOM_SHEET_POINT, traveller])
+		"mainsheet_tail":
+			route = PackedVector3Array([traveller, from_ship * Vector3(1.40,2.90,.50),
+				from_ship * Vector3(1.40,1.94,-.65)])
+		"jib_sheet", "lazy_sheet":
+			var side := (1.0 if jib >= 0.0 else -1.0) * (-1.0 if rope_name == "lazy_sheet" else 1.0)
+			var from_jib := rig.global_transform.affine_inverse() * _jib_node.global_transform
+			route = PackedVector3Array([from_jib * Vector3(0,1.0,-2.24),
+				from_ship * Vector3(side*1.40,2.90,.50), from_ship * Vector3(side*1.40,1.94,-.65)])
+	_set_rope_path(rope, route, .025 if rope_name == "lazy_sheet" else .008, .008)
 
 
 func _cruiser_profile(profile: Array, t: float) -> float:
@@ -208,9 +250,9 @@ func _cruiser_hull_point(z: float, height_fraction: float, side: float) -> Vecto
 	return Vector3(side * beam * pow(sin(f * PI * .5), .82), lerpf(keel, sheer, pow(f, 1.05)), z)
 
 
-func _hull_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+func _hull_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, transom := false) -> void:
 	for p in [a, b, c]:
-		st.set_uv(Vector2(p.z * .16, p.y * .28))
+		st.set_uv(Vector2((p.x if transom else p.z) * .33, p.y * .65))
 		st.add_vertex(p)
 
 
@@ -240,8 +282,9 @@ func _cruiser_hull_band(name_: String, bottom: float, top: float, paint: Color) 
 	out.mesh = st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = paint
-	mat.roughness = .33
-	mat.metallic = .04
+	mat.albedo_texture = load(WOOD_TEXTURE)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.roughness = .58
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	out.set_surface_override_material(0, mat)
 	return out
@@ -249,10 +292,8 @@ func _cruiser_hull_band(name_: String, bottom: float, top: float, paint: Color) 
 
 func _create_cruiser_hull() -> Node3D:
 	var hull := Node3D.new()
-	hull.name = "CruiserWhiteHull"
-	hull.add_child(_cruiser_hull_band("RedAntifouling", .0, .40, Color(.58, .055, .074)))
-	hull.add_child(_cruiser_hull_band("WhiteBootStripe", .40, .455, Color(.94, .94, .93)))
-	hull.add_child(_cruiser_hull_band("WhiteTopside", .455, 1.0, Color(.96, .97, .97)))
+	hull.name = "CruiserTimberHull"
+	hull.add_child(_cruiser_hull_band("TimberHull", .0, 1.0, Color.WHITE))
 	# Cerramos la popa: sin esta tapa se ve el interior del casco al mirar
 	# el velero desde detrás, especialmente con el oleaje.
 	var st := SurfaceTool.new()
@@ -262,20 +303,22 @@ func _create_cruiser_hull() -> Node3D:
 		for i in 16:
 			var p0 := _cruiser_hull_point(CRUISER_STERN, float(i) / 16.0, side)
 			var p1 := _cruiser_hull_point(CRUISER_STERN, float(i + 1) / 16.0, side)
-			_hull_face(st, center, p0, p1)
+			_hull_face(st, center, p0, p1, true)
 	st.generate_normals()
 	var transom := MeshInstance3D.new()
 	transom.name = "RoundedTransom"
 	transom.mesh = st.commit()
 	var finish := StandardMaterial3D.new()
-	finish.albedo_color = Color(.96, .97, .97)
+	finish.albedo_texture = load(WOOD_TEXTURE)
+	finish.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	finish.roughness = .58
 	finish.cull_mode = BaseMaterial3D.CULL_DISABLED
 	transom.set_surface_override_material(0, finish)
 	hull.add_child(transom)
 	return hull
 
 
-func _cruiser_rail(parent: Node3D, a: Vector3, b: Vector3, thickness: float) -> void:
+func _cruiser_rail(batch: SurfaceTool, a: Vector3, b: Vector3, thickness: float) -> void:
 	var axis := b - a
 	var length := axis.length()
 	if length <= .001:
@@ -288,31 +331,34 @@ func _cruiser_rail(parent: Node3D, a: Vector3, b: Vector3, thickness: float) -> 
 	mesh.bottom_radius = thickness
 	mesh.height = length
 	mesh.radial_segments = 8
-	var node := MeshInstance3D.new()
-	node.name = "SafetyRail"
-	node.mesh = mesh
-	node.transform = Transform3D(Basis(x, up, z), (a + b) * .5)
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(.68, .71, .73)
-	steel.metallic = .75
-	steel.roughness = .3
-	node.material_override = steel
-	parent.add_child(node)
+	mesh.rings = 1
+	batch.append_from(mesh, 0, Transform3D(Basis(x, up, z), (a + b) * .5))
 
 
 func _add_cruiser_lifelines(parent: Node3D) -> void:
 	# Guardamancebos bajos como en la fotografía: dejan libre el acceso
 	# al pozo de la bañera y no invaden las pasarelas del camarote.
+	var batch := SurfaceTool.new()
+	batch.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for side in [-1.0, 1.0]:
 		var previous := Vector3.INF
 		for station in [-6.4, -4.3, -1.7, 1.3, 3.8, 5.9]:
 			var edge := _cruiser_hull_point(float(station), 1.0, side)
 			var base := edge + Vector3(0, .04, 0)
 			var cap := base + Vector3.UP * .58
-			_cruiser_rail(parent, base, cap, .023)
+			_cruiser_rail(batch, base, cap, .023)
 			if previous.is_finite():
-				_cruiser_rail(parent, previous, cap, .010)
+				_cruiser_rail(batch, previous, cap, .010)
 			previous = cap
+	var rail := MeshInstance3D.new()
+	rail.name = "SafetyRail"
+	rail.mesh = batch.commit()
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(.68, .71, .73)
+	steel.metallic = .75
+	steel.roughness = .3
+	rail.material_override = steel
+	parent.add_child(rail)
 
 
 func _apply_cruiser_finish(fittings: Node3D) -> void:
@@ -331,14 +377,10 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 			if material_name.find("petrol") >= 0:
 				finish.albedo_color = Color(.045, .15, .18)
 				finish.roughness = .8
-			elif material_name.find("ivory") >= 0 or material_name.find("oyster") >= 0:
-				finish.albedo_color = Color(.96, .96, .94)
-				finish.roughness = .46
-			elif material_name.find("iroko") >= 0 and wood != null:
+			elif material_name.find("planking") >= 0 and wood != null:
 				finish.albedo_texture = wood
-				finish.albedo_color = Color(.58, .56, .47)
-				finish.uv1_scale = Vector3(.75, .75, .75)
-				finish.roughness = .52
+				finish.albedo_color = Color.WHITE
+				finish.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			elif material_name.find("smoked") >= 0:
 				finish.albedo_color = Color(.018, .055, .075, .72)
 				finish.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -586,6 +628,9 @@ func side_deck_height(local: Vector2) -> float:
 
 
 func boat_local_walkable(local: Vector2) -> bool:
+	# Leave room around the windlass instead of walking through its spindle.
+	if absf(local.x) < .42 and local.y >= 6.30 and local.y <= 7.0:
+		return false
 	if local.y < -5.55 or local.y > 7.0 or absf(local.x) > deck_half_width(local.y) - .20:
 		return false
 	if local.y > 6.32 and absf(local.x) < .27:
@@ -643,9 +688,11 @@ func boat_deck_height(local: Vector2) -> float:
 
 
 func boat_local_requires_crouch(local: Vector2) -> bool:
-	# El lintel bajo de la compañía obliga a agacharse en el tramo de la puerta
-	# y los primeros escalones; dentro del camarote ya hay más de 2 m libres.
-	return local.x >= -.08 and local.x <= 1.18 and local.y >= .55 and local.y <= 1.34
+	# El personaje erguido mide unos 2,7 m en las unidades del juego; el
+	# camarote tiene 1,8–2 m libres. No puede levantarse al pasar la puerta.
+	var doorway := local.x >= -.08 and local.x <= 1.18 and local.y >= .55 and local.y <= 1.34
+	var cabin := local.y >= .78 and local.y <= 5.20 and absf(local.x) < cabin_half_width(local.y)
+	return doorway or cabin
 
 
 func request_toggle_stand() -> void:
@@ -676,7 +723,7 @@ func station_position(station: String) -> Vector3:
 		"tow_point":
 			return Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4)
 		"anchor":
-			return Vector3(0, .4, LARGE_HALF_LENGTH - 0.3)
+			return Vector3(0, side_deck_height(Vector2(0,6.15)), 6.15)
 		_:
 			return Vector3.ZERO
 
@@ -1207,31 +1254,46 @@ func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) ->
 	# fibres and a smooth hanging curve. Physics stays on the authoritative boats.
 	if rope == null:
 		return
-	var a_local := to_local(a)
-	var b_local := to_local(b)
-	if a_local.distance_squared_to(b_local) < .0001:
+	_set_rope_path(rope, PackedVector3Array([to_local(a),to_local(b)]), sag, .022)
+
+
+func _set_rope_path(rope: MeshInstance3D, route: PackedVector3Array, sag: float, radius: float) -> void:
+	if route.size() < 2 or route[0].distance_squared_to(route[-1]) < .0001:
 		rope.visible = false
 		return
+	var previous_route: PackedVector3Array = rope.get_meta("route_points", PackedVector3Array())
+	var unchanged := previous_route.size() == route.size() and is_equal_approx(sag, float(rope.get_meta("route_sag", -1.0)))
+	if unchanged:
+		for i in route.size():
+			if previous_route[i].distance_squared_to(route[i]) > .000025:
+				unchanged = false
+				break
+	if unchanged:
+		rope.visible = true
+		return
+	rope.set_meta("route_points", route)
+	rope.set_meta("route_sag", sag)
 	const SIDES := 8
-	const RINGS := 25
-	const RADIUS := .022
 	var points: Array[Vector3] = []
-	for i in RINGS:
-		var t := float(i) / float(RINGS - 1)
-		var p := a_local.lerp(b_local, t)
-		p.y -= sin(t * PI) * sag
-		points.append(p)
+	for segment in route.size() - 1:
+		var divisions := clampi(ceili(route[segment].distance_to(route[segment+1]) / .40), 4, 24)
+		for i in divisions:
+			var t := float(i) / divisions
+			var p := route[segment].lerp(route[segment+1],t)
+			p.y -= sin(t*PI)*sag
+			points.append(p)
+	points.append(route[-1])
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
 	var indices := PackedInt32Array()
 	var uv := PackedVector2Array()
 	var along := 0.0
-	for i in RINGS:
+	for i in points.size():
 		if i > 0:
 			along += points[i].distance_to(points[i-1])
 		var previous: Vector3 = points[maxi(0, i - 1)]
-		var next: Vector3 = points[mini(RINGS - 1, i + 1)]
+		var next: Vector3 = points[mini(points.size() - 1, i + 1)]
 		var tangent := (next - previous).normalized()
 		var reference := Vector3.UP if absf(tangent.y) < .9 else Vector3.FORWARD
 		var side := tangent.cross(reference).normalized()
@@ -1241,9 +1303,9 @@ func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) ->
 			var normal := (side * cos(angle) + up * sin(angle)).normalized()
 			normals.append(normal)
 			tangents.append_array(PackedFloat32Array([tangent.x,tangent.y,tangent.z,1.0]))
-			vertices.append(points[i] + normal * RADIUS)
+			vertices.append(points[i] + normal * radius)
 			uv.append(Vector2(along, float(j) / SIDES))
-	for i in RINGS - 1:
+	for i in points.size() - 1:
 		for j in SIDES:
 			var r0 := i * (SIDES + 1) + j
 			var r1 := r0 + 1
@@ -1274,10 +1336,90 @@ func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) ->
 
 # ================================================================ ancla
 func anchor_depth_here() -> float:
-	# Misma lógica de profundidad que el código actual: Rowboat._hull_depth
-	# (L980-992) usa world.get_sea_depth_at() en mar abierto y
-	# world.get_river_depth_at() fuera de Coast.BOUNDS.
-	return _hull_depth(global_position)
+	# The anchor lands beyond the stem, which can have a very different
+	# depth from the hull centre near a sloping beach.
+	return _hull_depth(to_global(Vector3(0,0,ANCHOR_DROP_Z)))
+
+
+func _create_anchor_chain() -> void:
+	_anchor_visual = MultiMeshInstance3D.new()
+	_anchor_visual.name = "AnchorChain"
+	var link := TorusMesh.new()
+	link.inner_radius = .016
+	link.outer_radius = .025
+	link.rings = 10
+	link.ring_segments = 6
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(.32,.35,.38)
+	steel.metallic = .8
+	steel.roughness = .48
+	link.material = steel
+	var chain := MultiMesh.new()
+	chain.transform_format = MultiMesh.TRANSFORM_3D
+	chain.mesh = link
+	chain.instance_count = ceili(ANCHOR_CHAIN/.052)+16
+	chain.visible_instance_count = 0
+	_anchor_visual.multimesh = chain
+	_anchor_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_anchor_visual.visibility_range_end = 80.0
+	add_child(_anchor_visual)
+
+
+func _update_anchor_visual(delta: float) -> void:
+	if _anchor == null or _anchor_visual == null:
+		return
+	if not _anchor_view_initialized:
+		_anchor_progress = 1.0 if anchored else 0.0
+		_anchor_view_initialized = true
+	if anchored:
+		var heading := Basis(Vector3.UP,anchor_yaw)
+		var origin := anchor_position if anchor_position.is_finite() else global_position
+		_anchor_fixed = Transform3D(heading * Basis(Vector3.RIGHT,PI*.5) * _anchor_home.basis,
+			origin + heading * Vector3(0,-anchor_depth+ANCHOR_CROWN_OFFSET,ANCHOR_DROP_Z))
+	_anchor_progress = move_toward(_anchor_progress,1.0 if anchored else 0.0,delta/2.4)
+	var stowed: Transform3D = visual.global_transform * _anchor_home
+	if _anchor_progress <= .001:
+		_anchor.transform = _anchor_home
+	else:
+		# First swing out over the stem, then lower vertically. At full scope
+		# the anchor is fixed to the bottom while the bow rocks above it.
+		var swung := Transform3D(visual.global_basis * Basis(Vector3.RIGHT,PI*.5) * _anchor_home.basis,
+			visual.to_global(Vector3(0,_anchor_home.origin.y,ANCHOR_DROP_Z)))
+		_anchor.global_transform = stowed.interpolate_with(swung,_anchor_progress/.25) if _anchor_progress < .25 \
+			else swung.interpolate_with(_anchor_fixed,(_anchor_progress-.25)/.75)
+	var camera := get_viewport().get_camera_3d()
+	if camera != null and camera.global_position.distance_squared_to(global_position) > 85.0*85.0:
+		return
+	var points := PackedVector3Array([to_local(visual.to_global(ANCHOR_WINDLASS))])
+	if _anchor_progress > .001:
+		points.append(to_local(visual.to_global(ANCHOR_ROLLER)))
+	points.append(to_local(_anchor.global_position))
+	var total := 0.0
+	var lengths: Array[float] = []
+	var bounds := AABB(points[0],Vector3.ZERO)
+	for i in points.size()-1:
+		lengths.append(points[i].distance_to(points[i+1]))
+		total += lengths[-1]
+		bounds = bounds.expand(points[i+1])
+	var chain := _anchor_visual.multimesh
+	var count := mini(chain.instance_count,maxi(2,ceili(total/.052)))
+	chain.visible_instance_count = count
+	chain.custom_aabb = bounds.grow(.20)
+	var segment := 0
+	var offset := 0.0
+	for i in count:
+		var distance := total*(float(i)+.5)/count
+		while segment < lengths.size()-1 and distance > offset+lengths[segment]:
+			offset += lengths[segment]
+			segment += 1
+		var t := clampf((distance-offset)/maxf(.001,lengths[segment]),0,1)
+		var along := (points[segment+1]-points[segment]).normalized()
+		var across := along.cross(Vector3.UP if absf(along.y)<.9 else Vector3.FORWARD).normalized()
+		var basis := Basis(across,along.cross(across),along) * Basis(Vector3.BACK,(i%2)*PI*.5)
+		var point := points[segment].lerp(points[segment+1],t)
+		point.y -= sin(t*PI)*minf(.07,lengths[segment]*.015)
+		chain.set_instance_transform(i,Transform3D(basis * Basis.from_scale(Vector3(1,1,1.6)),point))
+	_anchor_visual.visible = true
 
 
 func can_drop_anchor() -> bool:
@@ -1299,8 +1441,6 @@ func drop_anchor(peer_id := 0) -> bool:
 	anchor_depth = anchor_depth_here()
 	velocity = Vector3.ZERO
 	yaw_rate = 0.0
-	if _anchor_visual != null:
-		_anchor_visual.visible = true
 	_send_state()
 	return true
 
@@ -1312,8 +1452,6 @@ func raise_anchor(peer_id := 0) -> bool:
 	anchored = false
 	anchor_position = Vector3.INF
 	anchor_depth = 0.0
-	if _anchor_visual != null:
-		_anchor_visual.visible = false
 	_send_state()
 	return true
 
@@ -1327,6 +1465,21 @@ func anchor_status() -> Dictionary:
 		"can_drop": can_drop_anchor(),
 	}
 
+func can_operate_anchor(peer_id: int) -> bool:
+	return peer_id != 0 and occupant == peer_id and not sleepers.has(peer_id)
+
+
+func anchor_block_reason() -> String:
+	if velocity.length() > ANCHOR_MAX_SPEED:
+		return GameLang.t("Reduce la velocidad para echar el ancla.", "Slow down before dropping anchor.")
+	var depth := anchor_depth_here()
+	if depth > ANCHOR_MAX_DEPTH:
+		return GameLang.t("Fondo demasiado profundo: %.1f m (máximo %.0f m).",
+			"Water too deep: %.1f m (maximum %.0f m).") % [depth, ANCHOR_MAX_DEPTH]
+	if depth < ANCHOR_MIN_DEPTH:
+		return GameLang.t("No hay suficiente agua para echar el ancla.", "Not enough water to drop anchor.")
+	return ""
+
 
 func _check_anchor() -> void:
 	# Si el fondo es demasiado profundo, el ancla no agarra y se suelta.
@@ -1334,11 +1487,7 @@ func _check_anchor() -> void:
 	if not anchored:
 		return
 	if anchor_depth_here() > ANCHOR_MAX_DEPTH:
-		anchored = false
-		anchor_position = Vector3.INF
-		if _anchor_visual != null:
-			_anchor_visual.visible = false
-		_send_state()
+		raise_anchor()
 
 
 # ================================================================ velocidad
@@ -1397,6 +1546,18 @@ func accept_input(sender: int, axis: Vector2) -> void:
 
 # ================================================================ acciones
 func deck_command(action: String) -> void:
+	if action in ["anchor_down", "anchor_up"]:
+		var reason := ""
+		if not can_operate_anchor(local_peer()):
+			reason = GameLang.t("El patrón controla el ancla desde el timón o la cubierta.",
+				"The skipper operates the anchor from the wheel or the deck.")
+		elif action == "anchor_down":
+			reason = anchor_block_reason()
+		if not reason.is_empty():
+			var actor := _actor_for(local_peer())
+			if actor != null and actor.has_signal("notice"):
+				actor.notice.emit(reason)
+			return
 	if _authority():
 		request_action(local_peer(), action)
 	else:
@@ -1445,8 +1606,12 @@ func _standing_position_for(peer_id: int) -> Vector3:
 
 func passenger_prompt() -> String:
 	var controls := "K: bodega"
+	if can_operate_anchor(local_peer()):
+		controls += GameLang.t(" | G: levar ancla", " | G: weigh anchor") if anchored else GameLang.t(" | G: echar ancla", " | G: drop anchor")
 	if occupant_standing and occupant == local_peer():
 		var stand_local := _standing_position_for(local_peer())
+		if boat_local_requires_crouch(Vector2(stand_local.x,stand_local.z)):
+			controls += GameLang.t(" | Techo bajo: agachado", " | Low ceiling: crouching")
 		var wheel_distance := Vector2(stand_local.x, stand_local.z).distance_to(Vector2(0, -5.35))
 		if wheel_distance <= 1.2:
 			controls += GameLang.t(" | E: volver al timón", " | E: take the wheel")
@@ -1455,15 +1620,17 @@ func passenger_prompt() -> String:
 		if stand_local.distance_to(GALLEY_POS) <= 1.6:
 			controls += GameLang.t(" | C: cocina", " | C: galley")
 	elif is_at_helm(local_peer()):
-		controls += GameLang.t(" | E: dejar el timón y caminar | G: ancla | Y: remolque | J: al bote",
-			" | E: leave wheel and walk | G: anchor | Y: tow | J: tender")
+		controls += GameLang.t(" | E: dejar el timón y caminar | Y: remolque | J: al bote",
+			" | E: leave wheel and walk | Y: tow | J: tender")
 	return VESSEL_NAME + " · " + super() + "\n" + controls
 
 
 func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
 		return
-	if action in ["anchor_down","anchor_up","tow_attach","tow_release"] and not is_at_helm(sender):
+	if action in ["anchor_down","anchor_up"] and not can_operate_anchor(sender):
+		return
+	if action in ["tow_attach","tow_release"] and not is_at_helm(sender):
 		return
 	match action:
 		"stand":
@@ -1604,14 +1771,7 @@ func _process(delta: float) -> void:
 	_update_tow_rope()
 	if _wheel != null:
 		_wheel.rotation.z = -rudder * 2.6
-	if _anchor != null:
-		_anchor.position.y = -anchor_depth if anchored else 2.05
-	if _anchor_visual != null:
-		_anchor_visual.visible = anchored
-	if _anchor_visual != null and anchored:
-		_set_rope_mesh(_anchor_visual,
-			to_global(Vector3(0, 1.5, 6.85)),
-			to_global(Vector3(0, -anchor_depth, 6.85)), 0.0)
+	_update_anchor_visual(delta)
 
 
 func _exit_tree() -> void:
@@ -1629,6 +1789,8 @@ func _snapshot() -> Dictionary:
 	state["large"] = {
 		"anchored": anchored,
 		"depth": anchor_depth,
+		"anchor_position": anchor_position if anchor_position.is_finite() else global_position,
+		"anchor_yaw": anchor_yaw,
 		"hold_weight": hold_weight(),
 		"hold_slots": hold_items.size(),
 		"tow": towed_boat_id,
@@ -1645,6 +1807,9 @@ func apply_network_state(state: Dictionary) -> void:
 	if large is Dictionary:
 		anchored = bool(large.get("anchored", anchored))
 		anchor_depth = float(large.get("depth", 0))
+		var fixed = large.get("anchor_position", state.pos)
+		anchor_position = fixed if anchored and fixed is Vector3 and fixed.is_finite() else Vector3.INF
+		anchor_yaw = float(large.get("anchor_yaw",state.yaw))
 		sleepers = large.get("bunks", {})
 		towed_boat_id = str(large.get("tow", towed_boat_id))
 		towed_boat = world.east_boats.get(towed_boat_id)
