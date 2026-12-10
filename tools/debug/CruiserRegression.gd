@@ -199,9 +199,12 @@ func rig_and_anchor_preview(world, ship, actor, camera: Camera3D) -> void:
 	root.add_child(instruments)
 	await process_frame
 	instruments._process(.2)
-	check(" ".join(instruments.status.deck_controls).contains("Y: soltar bote")
-		and " ".join(instruments.status.deck_controls).contains("Mayús+R"),
-		"Persistent instrument panel exposes the tender and sail controls")
+	const UILang = preload("res://scripts/GameLang.gd")
+	var displayed_controls := " ".join(instruments.status.deck_controls)
+	check(instruments.visible
+		and displayed_controls.contains(UILang.t("Y: soltar bote", "Y: release tender"))
+		and displayed_controls.contains(UILang.t("Mayús+R", "Shift+R")),
+		"Persistent instrument panel exposes the tender and sail controls (%s)" % UILang.lang())
 	await RenderingServer.frame_post_draw
 	capture("aurora-controles-y-remolque.png")
 	instruments.queue_free()
