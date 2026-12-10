@@ -76,7 +76,8 @@ def video(sess):
     fields = {"fps_hist_count": "browser_fps_samples", "fps": "last_browser_fps",
               "latency": "last_browser_latency_ms"}
     out = {}
-    for line in raw.decode(errors="replace").splitlines():
+    lines = raw.decode(errors="replace").splitlines()
+    for line in lines:
         parts = line.split()
         if len(parts) != 2:
             continue
@@ -97,7 +98,78 @@ def video(sess):
     if not out.get("browser_fps_samples"):
         out.pop("last_browser_fps", None)
         out.pop("last_browser_latency_ms", None)
+    out.update(webrtc_summary(lines))
     return out or None
+
+
+def webrtc_summary(lines):
+    """Distill the flattened client WebRTC statistics of the last report.
+
+    Selkies embeds the browser's RTCStatsReport in the labels of a single
+    webrtc_statistics_info metric, flattened as "<type>[-<id>].<field>" keys.
+    The report survives the client disconnecting, so the teardown scrape still
+    sees it; loss and frame counts are cumulative over the session, the round
+    trip time is the final sample plus whatever mean the pair accumulated.
+    """
+    line = next((l for l in lines if l.startswith("webrtc_statistics_info{")), "")
+    if not line or "}" not in line:
+        return {}
+    inner = line[line.index("{") + 1:line.rindex("}")]
+    objects = {}
+    for key, value in re.findall(r'([A-Za-z0-9_.-]+)="((?:[^"\\]|\\.)*)"', inner):
+        m = re.match(r"^([a-z-]+?)(?:-([A-Z][A-Za-z0-9_]*))?\.(\w+)$", key)
+        if not m:
+            continue
+        typ, oid, field = m.groups()
+        objects.setdefault((typ, oid or ""), {})[field] = value
+
+    def number(text):
+        try:
+            n = float(text)
+        except (TypeError, ValueError):
+            return None
+        return n if math.isfinite(n) and n >= 0 else None
+
+    out = {}
+    videos = [o for (t, _), o in objects.items() if t == "inbound-rtp" and o.get("kind") == "video"]
+    if videos:
+        stream = max(videos, key=lambda o: number(o.get("bytesReceived")) or 0)
+        for field, key in (("bytesReceived", "webrtc_video_bytes"), ("packetsReceived", "webrtc_packets_received"),
+                           ("packetsLost", "webrtc_packets_lost"), ("framesReceived", "webrtc_frames_received"),
+                           ("framesDecoded", "webrtc_frames_decoded"), ("framesDropped", "webrtc_frames_dropped"),
+                           ("framesPerSecond", "webrtc_frames_per_second")):
+            n = number(stream.get(field))
+            if n is not None:
+                out[key] = n
+        jitter = number(stream.get("jitter"))
+        if jitter is not None:
+            out["webrtc_jitter_ms"] = round(jitter * 1000, 2)
+        lost, received = number(stream.get("packetsLost")), number(stream.get("packetsReceived"))
+        if lost is not None and received is not None and received + lost > 0:
+            out["webrtc_packet_loss_percent"] = round(100 * lost / (received + lost), 2)
+        if stream.get("decoderImplementation"):
+            out["webrtc_decoder"] = stream["decoderImplementation"][:64]
+    for (t, _), o in objects.items():
+        if t == "codec" and str(o.get("mimeType", "")).startswith("video/") and "webrtc_codec" not in out:
+            out["webrtc_codec"] = o["mimeType"].split("/", 1)[1][:32]
+    # While the client is connected its nominated pair carries the traffic
+    # counters; the final report after a disconnect zeroes them and drops the
+    # nomination, so fall back to the worst round trip of any working pair.
+    pairs = [o for (t, _), o in objects.items() if t == "candidate-pair" and o.get("state") == "succeeded"]
+    if pairs:
+        pair = max(pairs, key=lambda o: number(o.get("bytesReceived")) or 0)
+        rtts = [n for n in (number(o.get("currentRoundTripTime")) for o in pairs) if n is not None]
+        rtt = number(pair.get("currentRoundTripTime"))
+        if rtts and (rtt is None or not (number(pair.get("bytesReceived")) or 0)):
+            # No traffic anywhere means the media pair can no longer be told
+            # apart; the worst working round trip is the honest upper bound.
+            rtt = max(rtts)
+        if rtt is not None:
+            out["webrtc_rtt_ms_last"] = round(rtt * 1000, 1)
+        total, count = number(pair.get("totalRoundTripTime")), number(pair.get("responsesReceived"))
+        if total is not None and count:
+            out["webrtc_rtt_ms_mean"] = round(1000 * total / count, 1)
+    return out
 
 
 def archive(state, sess, reason):

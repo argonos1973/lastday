@@ -143,14 +143,15 @@ La comprobación gráfica debe usar el `HUD` y `PlayerController` reales: abrir 
 
 ## Perfiles de vídeo
 
-### WebRTC desde Internet sin abrir puertos (opcional)
+### WebRTC desde Internet sin abrir puertos
 
-Por defecto se mantiene WebSocket. Para probar Cloudflare Realtime TURN en
-un orquestador privado, crear una **TURN key** en Realtime (no el token del
-túnel). Guardar `{"uid":"...","secret":"..."}` en un archivo modo 0600 del
+Producción ya opera con Cloudflare Realtime TURN activo (`turn_key_file` en
+`state/local-config.json` de `.52`). El mecanismo para otro orquestador es el
+mismo: crear una **TURN key** en Realtime (no el token del
+túnel), guardar `{"uid":"...","secret":"..."}` en un archivo modo 0600 del
 usuario del orquestador, fuera del repositorio, de `web` y de los volúmenes
-de los contenedores. `LD_CLOUD_TURN_KEY_FILE` o `turn_key_file` en
-`state/local-config.json` indica su ruta. No se publican puertos UDP locales.
+de los contenedores, y apuntar a su ruta con `LD_CLOUD_TURN_KEY_FILE` o
+`turn_key_file` en `state/local-config.json`. No se publican puertos UDP locales.
 
 El host pide credenciales válidas 12 horas al admitir una partida nueva.
 Si falla, arranca con WebSocket. Si funciona, Selkies arranca en WebRTC con
@@ -162,6 +163,44 @@ comprobar en `chrome://webrtc-internals` el par ICE seleccionado (`relay`,
 transporte UDP), vídeo/entrada y el cambio a WebSocket en la misma plaza.
 Comparar latencia bajo carga con el mismo perfil y la misma red. Retirar
 `turn_key_file` y reiniciar sin sesiones activas devuelve el modo anterior.
+
+En la práctica el relay casi no se usa: al negociar ICE completo, los dos
+extremos se envían UDP simultáneamente y el mapeo temporal que cada NAT crea
+con su propio tráfico saliente deja pasar el del otro (*hole punching*), así
+que el vídeo suele ir directo navegador↔host sin tocar el router. TURN queda
+para NAT simétrico/CGNAT estricto, típico de datos móviles. En la primera
+sesión real el candidato relay no llegó a alojarse (`TURN allocation timed
+out` en el log) porque el par directo ganó antes; es benigno mientras el
+directo funcione, pero conviene verificar el relay de vez en cuando desde una
+red que lo necesite.
+
+### Codec AV1 por hardware (2026-12-10)
+
+El orquestador arranca las plazas con `SELKIES_ENCODER=av1enc`. La GPU del
+host (Intel Meteor Lake, `/dev/dri`) codifica H.264, HEVC, VP9 y **AV1** por
+VA-API — la sonda de pixelflux lo confirma al arrancar (`Render node 0 encodes
+H264, VP9, AV1, H265 on vaapi`) — y AV1 alcanza la misma imagen con
+aproximadamente la mitad de bitrate que H.264, que es lo que escasea en las
+conexiones congestionadas de tarde/noche. Selkies ofrece primero el codec de
+la pantalla y un navegador que no decodifique AV1 por WebRTC contesta con el
+siguiente que entienda (H.264 por hardware igualmente), así que no hay pérdida
+de compatibilidad. `encoder` en `local-config.json` es la escotilla de
+retroceso sin redesplegar. Verificado end-to-end: Chrome negocia `video/AV1`,
+31 fps a 720p, y decodifica incluso por software sin coste relevante a esa
+tasa.
+
+### Telemetría WebRTC por sesión
+
+El resumen `state/performance/<id>.json` recoge además las claves `webrtc_*`
+cuando la plaza usó WebRTC: codec negociado, bytes/paquetes y fotogramas
+acumulados de vídeo, porcentaje de pérdida, jitter, fps reportados por el
+navegador y RTT del par ICE (último y medio de los sondeos de consentimiento).
+Salen de las etiquetas de la métrica `webrtc_statistics_info`, que Selkies
+rellena con el RTCStatsReport del navegador y conserva después de la
+desconexión. Los contadores de flujo son acumulados de sesión; el RTT es la
+última muestra del par nominado (o la peor de los pares vivos si el informe
+final llegó tras cortarse ICE). Las plazas en WebSocket no tienen esa métrica
+y mantienen solo `backpressure_episodes`/`omitted_frame_runs`.
 
 | perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|

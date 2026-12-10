@@ -317,7 +317,13 @@ def create_container(sess):
         # target saturated the tunnel as soon as two sessions ran together.
         "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']},{profile['min_bitrate']}-{profile['bitrate']}",
         "-e", "SELKIES_RATE_CONTROL_MODE=cbr", "-e", "SELKIES_CONGESTION_CONTROL=true",
-        "-e", "SELKIES_ENCODER=h264enc",
+        # AV1 leads the offer: the Intel iGPU encodes it in hardware and it
+        # reaches the same picture at roughly half the H.264 bitrate, which is
+        # what congested evening links run out of. Browsers without AV1 WebRTC
+        # decode answer with the next codec they handle and the display moves
+        # to it, so H.264 remains the automatic fallback. The local override
+        # (encoder in local-config.json) is the rollback hatch.
+        "-e", f"SELKIES_ENCODER={cfg('encoder', 'LD_CLOUD_ENCODER', 'av1enc') or 'av1enc'}",
         # Let Selkies choose raw motion per browser/platform (off on macOS)
         # and retain the player's own preference instead of locking it globally.
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "SELKIES_ENABLE_METRICS_HTTP=true",
