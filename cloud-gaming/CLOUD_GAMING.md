@@ -143,6 +143,26 @@ La comprobación gráfica debe usar el `HUD` y `PlayerController` reales: abrir 
 
 ## Perfiles de vídeo
 
+### WebRTC desde Internet sin abrir puertos (opcional)
+
+Por defecto se mantiene WebSocket. Para probar Cloudflare Realtime TURN en
+un orquestador privado, crear una **TURN key** en Realtime (no el token del
+túnel). Guardar `{"uid":"...","secret":"..."}` en un archivo modo 0600 del
+usuario del orquestador, fuera del repositorio, de `web` y de los volúmenes
+de los contenedores. `LD_CLOUD_TURN_KEY_FILE` o `turn_key_file` en
+`state/local-config.json` indica su ruta. No se publican puertos UDP locales.
+
+El host pide credenciales válidas 12 horas al admitir una partida nueva.
+Si falla, arranca con WebSocket. Si funciona, Selkies arranca en WebRTC con
+ICE completo y conserva el cambio a WebSocket en su interfaz. Para partidas
+de más de 12 horas se requiere reconectar por WebSocket o iniciar una nueva
+sesión; no hay renovación automática de credenciales. El relay puede generar
+costes por tráfico. Antes de activar en producción, probar desde otra red,
+comprobar en `chrome://webrtc-internals` el par ICE seleccionado (`relay`,
+transporte UDP), vídeo/entrada y el cambio a WebSocket en la misma plaza.
+Comparar latencia bajo carga con el mismo perfil y la misma red. Retirar
+`turn_key_file` y reiniciar sin sesiones activas devuelve el modo anterior.
+
 | perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|
 | `lento` | 854×480 | 30 | 0,8–4,5 Mbps |

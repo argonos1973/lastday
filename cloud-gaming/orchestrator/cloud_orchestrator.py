@@ -10,6 +10,7 @@ import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, s
 from pathlib import Path
 from session_performance import archive as archive_performance
 from account_identity import AccountStore, AccountError, SESSION_LIFETIME
+from turn_relay import transport_args
 
 def env(name, default):
     return os.environ.get(name, default)
@@ -295,7 +296,7 @@ def create_container(sess):
         "-v", f"{SUPPORT}/60-lastday-output.conf:/etc/pipewire/pipewire-pulse.conf.d/60-lastday-output.conf:ro",
         "-v", f"{home}:/home/ubuntu",
         "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
-        "-e", "SELKIES_MODE=websockets", "-e", "SELKIES_ENABLE_DUAL_MODE=false",
+        *transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home),
         "-e", f"SELKIES_SUBFOLDER=/s/{sid}",
         "-e", "SELKIES_ENABLE_BASIC_AUTH=true", "-e", "SELKIES_BASIC_AUTH_USER=ubuntu",
         "-e", f"SELKIES_BASIC_AUTH_PASSWORD={passwd}", "-e", f"PASSWD={passwd}",
@@ -398,7 +399,8 @@ async def api_status(request):
         "sessions_active": active, "sessions_available": max(0, MAX_SESSIONS - active),
         "max_sessions": MAX_SESSIONS, "queue": len(QUEUE), "profiles": sorted(PROFILES), "scoped_sessions": True,
         "multiplayer_server": "wss://servidor.cronicasdesupervivencia.com",
-        "transport": "selkies-websocket-tcp", "time": now(),
+        "transport": ("selkies-webrtc-turn-dual" if cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE")
+                      else "selkies-websocket-tcp"), "time": now(),
         "identity_bound": identity_bound,
         "account_required": True,
         "account": {"username": account["username"]} if account else None,

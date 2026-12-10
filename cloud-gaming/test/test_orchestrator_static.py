@@ -39,6 +39,9 @@ assert "new_survivor_confirmation_required" not in orch.read_text(), "old guest 
 assert '"lento"' in orch.read_text() and '"min_bitrate": 800' in orch.read_text(), "slow links need a 480p profile with a low adaptive bitrate floor"
 assert 'value="lento"' in (root / "web" / "index.html").read_text(), "players must be able to choose the slow-connection profile"
 assert "adaptResolution" in app and "changeHeight" in app and "setManualResolution" in app, "auto mode must adjust stream resolution without replacing the session"
+turn = (root / "orchestrator" / "turn_relay.py").read_text()
+assert "SELKIES_ENABLE_DUAL_MODE=true" in turn and "SELKIES_WEBRTC_ICE_LITE=false" in turn, "optional TURN must keep websocket fallback"
+assert "User-Agent" in turn and "turn_key_file" in orch.read_text(), "Cloudflare TURN needs a browser-like UA and remains disabled without a key file"
 for file in root.rglob("*"):
     if file.is_file() and file.suffix in (".py", ".js", ".html", ".css", ".md", ".cjs", ".sh", ".yml"):
         for line in file.read_text(errors="ignore").splitlines():
