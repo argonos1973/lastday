@@ -201,6 +201,9 @@ desconexión. Los contadores de flujo son acumulados de sesión; el RTT es la
 última muestra del par nominado (o la peor de los pares vivos si el informe
 final llegó tras cortarse ICE). Las plazas en WebSocket no tienen esa métrica
 y mantienen solo `backpressure_episodes`/`omitted_frame_runs`.
+`SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked` es obligatorio en el arranque:
+sin ese ajuste el navegador no envía `_stats_video` y el archivo solo tendría
+fps/latencia agregada, sin codec, RTT ni pérdida.
 
 | perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|

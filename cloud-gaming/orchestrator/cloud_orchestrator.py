@@ -327,6 +327,9 @@ def create_container(sess):
         # Let Selkies choose raw motion per browser/platform (off on macOS)
         # and retain the player's own preference instead of locking it globally.
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "SELKIES_ENABLE_METRICS_HTTP=true",
+        # The browser only streams its RTCStatsReport when this setting is on;
+        # without it the teardown archive has no RTT/loss/codec evidence.
+        "-e", "SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked",
         "-e", "TZ=Europe/Madrid",
         "-e", f"LD_CLIENT_PROFILE={env('LD_CLOUD_CLIENT_PROFILE', '1')}",
         "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",

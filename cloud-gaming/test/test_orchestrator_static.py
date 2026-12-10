@@ -43,6 +43,7 @@ turn = (root / "orchestrator" / "turn_relay.py").read_text()
 assert "SELKIES_ENABLE_DUAL_MODE=true" in turn and "SELKIES_WEBRTC_ICE_LITE=false" in turn, "optional TURN must keep websocket fallback"
 assert "User-Agent" in turn and "turn_key_file" in orch.read_text(), "Cloudflare TURN needs a browser-like UA and remains disabled without a key file"
 assert "SELKIES_ENCODER={cfg('encoder'" in orch.read_text() and "'av1enc'" in orch.read_text(), "hardware AV1 leads the codec offer with a local-config rollback hatch"
+assert "SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked" in orch.read_text(), "sessions must opt browsers into sending RTCStatsReport"
 perf = (root / "orchestrator" / "session_performance.py").read_text()
 assert "webrtc_summary" in perf and "webrtc_codec" in perf and "webrtc_packet_loss_percent" in perf, "the teardown archive must distill the client WebRTC statistics"
 assert "webrtc_statistics_info{" in perf, "the WebRTC statistics live in the info metric labels"
