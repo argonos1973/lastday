@@ -98,10 +98,8 @@ static func create(world: Node3D, server: bool) -> Node3D:
   # Cars and plaza are shared with dedicated-server collision setup.
  return district
 
-# The road crosses the river where the old bridge used to be: the carriageway
-# dips under the waterline as a flooded ford. A worn gravel apron fades over
-# the asphalt into both banks and shore stones mark each waterline, so the
-# crossing reads as a natural ford instead of a road ending in water.
+# The original ford remains below the footbridge. Its gravel apron and shore
+# stones follow the bed and banks, never the pedestrian deck above them.
 static func _ford(world: Node3D) -> void:
  if world.river_segments_data.is_empty() or world._road_segments.is_empty():
   return
@@ -134,7 +132,7 @@ static func _ford(world: Node3D) -> void:
    var x_fade := smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u)
    var r_d: float = float(world.get_river_depth_at(Vector3(xx, 0.0, zz)))
    var lift := 0.012 if r_d <= 0.0 else 0.004
-   var yy: float = float(world._get_exact_ground_y(xx, zz)) + lift
+   var yy: float = float(world._road_ground_y(xx, zz)) + lift
    st.set_color(Color(1, 1, 1, 0.90 * z_fade * x_fade))
    st.set_uv(Vector2(u * half_w * 2.0 / 3.8, zz / 3.8))
    st.set_normal(Vector3.UP)
@@ -156,7 +154,7 @@ static func _ford(world: Node3D) -> void:
    var xx := CENTER.x + side * rng.randf_range(3.3, 5.8)
    var zz: float = zw + rng.randf_range(-1.6, 1.6)
    var pos := Vector3(xx, 0.0, zz)
-   pos.y = world._get_exact_ground_y(xx, zz) + 0.01
+   pos.y = world._road_ground_y(xx, zz) + 0.01
    if rng.randf() < 0.55:
     world._try_instance_external_scene(NodeUtils.shuffled_paths(world.SHORE_PEBBLES, rng), "ShorePebblePatch", pos, Vector3.ONE * rng.randf_range(0.6, 1.15), Vector3(0, rng.randf_range(0, 360), 0), false, 0.0)
    else:

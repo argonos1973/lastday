@@ -305,6 +305,9 @@ func _fast_world() -> void:
 	world.river_segments_data = world._default_river_segments()
 	world._create_river_ground(true)
 	world._create_leafy_floor_ground()
+	if "--rivers" in OS.get_cmdline_user_args():
+		world._create_road()
+		await preload("res://scripts/CityExpansion.gd")._ford(world)
 	Coast.create(world, false)
 	world._world_rng.seed = GameConst.WORLD_SEED
 	await world._create_mountain_river()

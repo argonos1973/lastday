@@ -31,7 +31,7 @@ func run() -> void:
 	check(world._river_bridges.size() == 2, "Both road crossings have a physical bridge")
 	for bridge: Node3D in world._river_bridges:
 		await _geometry(world, bridge)
-	_roads(world)
+	await _roads(world)
 	var actor := Walker.new()
 	world.add_child(actor)
 	world.player = actor
@@ -53,12 +53,15 @@ func run() -> void:
 
 func _roads(world: Fixtures.TestWorld) -> void:
 	world._create_road()
+	await preload("res://scripts/CityExpansion.gd")._ford(world)
 	var north := INF
 	var max_lift := 0.0
 	var samples := 0
 	for segment: Dictionary in world._road_segments:
 		north = minf(north,segment.center.z)
-	for road in world.find_children("DirtRoad_*","MeshInstance3D",false,false):
+	var overlays := world.find_children("DirtRoad_*","MeshInstance3D",false,false)
+	overlays.append(world.get_node("FordGravel"))
+	for road in overlays:
 		var vertices: PackedVector3Array = road.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		for point in vertices:
 			if Bridges.surface_height(world._river_bridges,point) == -INF:
@@ -67,7 +70,7 @@ func _roads(world: Fixtures.TestWorld) -> void:
 			max_lift = maxf(max_lift,point.y-world._get_ground_height(point))
 	check(north < -100.0, "Bridge height cannot truncate the northern road's terrain slope scan")
 	check(samples > 100 and max_lift < .04,
-		"Actual road mesh stays on the bed under both bridges (samples=%d lift=%.3f)" % [samples,max_lift])
+		"Actual road and ford meshes stay on the bed under both bridges (samples=%d lift=%.3f)" % [samples,max_lift])
 
 func _geometry(world: Fixtures.TestWorld, bridge: Node3D) -> void:
 	var art: Node3D = load(Bridges.MODEL).instantiate()
