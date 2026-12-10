@@ -14062,7 +14062,7 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = false) -> bool:
 	if world == null:
 		return false
-	if world.has_method("get_sea_depth_at") and world.get_sea_depth_at(pos)>.05:
+	if world.has_method("get_sea_walk_depth_at") and world.get_sea_walk_depth_at(pos)>.05:
 		return true
 	if not allow_deep and world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > FORD_MAX_DEPTH:
 		return true
@@ -15887,6 +15887,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 		w_depth = float(world.get_river_depth_at(pos))
 		if world.has_method("get_sea_depth_at"):
 			w_depth=maxf(w_depth,float(world.get_sea_depth_at(pos)))
+		w_depth = GameConst.wading_depth(world, pos, w_depth)
 	if w_depth > 0.02:
 		var immersion := delta * (0.38 + w_depth * 0.55)
 		soak += immersion

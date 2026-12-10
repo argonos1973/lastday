@@ -45,7 +45,8 @@ const HULL_SCALE := Vector3(1.9, 1.70, 2.1)
 const HOLD_ID := "eastlarge_hold"
 var action_id := HOLD_ID
 var action_type := "ship_hold"
-var display_name := "Bodega del velero"
+var display_name := "Bodega del Aurora"
+const VESSEL_NAME := "Aurora"
 var _wheel: Node3D
 var _anchor: Node3D
 var _local_bunk := false
@@ -82,10 +83,11 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 
 # ------------------------------------------------------------------ camarote
 const BUNKS := 2
-const BUNK_POS := [Vector3(-.89, .94, 4.15), Vector3(.89, .94, 4.15)]
-const GALLEY_POS := Vector3(-.68, 1.0, 1.48)
-const HOLD_HATCH_POS := Vector3(0.0, .95, -1.0)
-const CABIN_BOUNDS := Rect2(-1.34, .82, 2.68, 4.48)  # x, z locales del camarote
+const CABIN_SOLE := .60
+const COCKPIT_SOLE := .68
+const BUNK_POS := [Vector3(-.69, 1.25, 4.0), Vector3(.69, 1.25, 4.0)]
+const GALLEY_POS := Vector3(-.68, 1.48, 1.48)
+const HOLD_HATCH_POS := Vector3(0.0, .70, -1.0)
 # Ventanales laterales bajos en la caseta integrada; sus posiciones sirven
 # para orientar la vista desde dentro. La compañía de popa va desplazada a
 # estribor porque el mástil atraviesa el camarote en z=2,62.
@@ -151,7 +153,7 @@ func _create_visual() -> Node3D:
 	# El casco antiguo se ampliaba de 7 a 15 metros: daba una popa demasiado
 	# cuadrada. Conservamos mástil, velas, orza y timón animados, pero el casco
 	# exterior ahora tiene sus propias secciones suaves, manga y acabado.
-	for part_name in ["Hull", "DeckAndRails", "Cockpit", "Hardware"]:
+	for part_name in ["Hull", "DeckAndRails", "Cockpit", "Hardware", "QuarterNamePort", "QuarterNameStarboard"]:
 		var part := rig.find_child(part_name, true, false)
 		if part != null:
 			part.visible = false
@@ -326,23 +328,15 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 				continue
 			var finish := base.duplicate() as StandardMaterial3D
 			var material_name := base.resource_name.to_lower()
-			# Los GLB antiguos tenían un mamparo delantero ENTERO a z=-.85.
-			# El shader recorta el acceso de la compañía sin exigir que el
-			# jugador regenere el modelo binario antes de probar esta rama.
-			if material_name.find("ivory") >= 0:
-				var passage := ShaderMaterial.new()
-				passage.shader = preload("res://shaders/cruiser_coaming_passage.gdshader")
-				mesh_node.set_surface_override_material(surface, passage)
-				continue
 			if material_name.find("petrol") >= 0:
-				finish.albedo_color = Color(.90, .92, .93)
-				finish.roughness = .38
+				finish.albedo_color = Color(.045, .15, .18)
+				finish.roughness = .8
 			elif material_name.find("ivory") >= 0 or material_name.find("oyster") >= 0:
 				finish.albedo_color = Color(.96, .96, .94)
 				finish.roughness = .46
 			elif material_name.find("iroko") >= 0 and wood != null:
 				finish.albedo_texture = wood
-				finish.albedo_color = Color(1.0, .72, .48)
+				finish.albedo_color = Color(.58, .56, .47)
 				finish.uv1_scale = Vector3(.75, .75, .75)
 				finish.roughness = .52
 			elif material_name.find("smoked") >= 0:
@@ -386,7 +380,14 @@ func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(.55, .48, .32)
 	mat.roughness = .95
-	rope.set_meta("rope_material", mat)
+	if mesh_name == "TowRope":
+		var fibre := ShaderMaterial.new()
+		fibre.shader = preload("res://shaders/tow_rope.gdshader")
+		rope.set_meta("rope_material", fibre)
+	else:
+		mat.albedo_color = Color(.22,.25,.26)
+		mat.metallic = .7
+		rope.set_meta("rope_material", mat)
 	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rope.visible = false
 	add_child(rope)
@@ -466,23 +467,21 @@ func can_board_from(pos: Vector3) -> bool:
 
 func get_interaction_text(_actor = null) -> String:
 	if reserved_by != 0 and occupant != reserved_by:
-		return GameLang.t("Velero grande reservado por un superviviente", "Large sailboat reserved by a survivor")
+		return GameLang.t("Aurora · crucero reservado por un superviviente", "Aurora · cruising yacht reserved by a survivor")
 	if anchored:
-		return GameLang.t("Velero grande fondeado - [F] subir", "Large sailboat at anchor - [F] board")
+		return GameLang.t("Aurora · fondeado - [F] subir", "Aurora · at anchor - [F] board")
 	if occupant == 0:
-		return GameLang.t("Subir al velero grande al timón - [F]", "Board the large sailboat at the helm - [F]")
+		return GameLang.t("Aurora · [F] subir al timón", "Aurora · [F] board at the helm")
 	if _crew_count() < CREW_SEATS and _bot_proxy(occupant) == null:
-		return GameLang.t("Subir al velero grande como pasajero - [F]", "Board the large sailboat as a passenger - [F]")
-	return GameLang.t("Velero grande completo", "Large sailboat full")
+		return GameLang.t("Aurora · [F] subir como pasajero", "Aurora · [F] board as a passenger")
+	return GameLang.t("Aurora · completo", "Aurora · full")
 
 
 func bunk_pose_position(bunk: int) -> Vector3:
-	# Posición del cuerpo dormido sobre el colchón real (su cara superior está
-	# en y=.78). La pose fetal de la animación queda mejor ligeramente en diagonal
-	# y desplazada hacia el casco, no con el centro del esqueleto sobre el centro
-	# geométrico de la litera.
+	# Seat the curled clip's cheek on the pillow at y=1.3175,
+	# x=+/-.61, z=4.72; the skeleton root is offset from that contact.
 	var center: Vector3 = BUNK_POS[clampi(bunk, 0, BUNKS - 1)]
-	return Vector3(center.x + signf(center.x) * .46, .806, center.z - .22)
+	return Vector3(signf(center.x) * 1.07, 1.276, 3.66)
 
 
 func _seat_origin(seat: int) -> Vector3:
@@ -495,7 +494,7 @@ func _seat_origin(seat: int) -> Vector3:
 		return bunk_pose_position(int(sleepers[id].bunk))
 	if seat < 0:
 		# Pies en el piso real (y=.68), detrás del pedestal de la rueda.
-		return Vector3(0, .68, -5.35)
+		return Vector3(0, .68, -5.10)
 	# Las plazas del balandro NO deben escalarse x1.9: los tripulantes
 	# acababan colgando fuera de la borda, por encima de la teca.
 	# La altura se mide sobre el cojín real (top ~=1.22), no el agua.
@@ -520,12 +519,14 @@ func rider_pose(actor: Node) -> Dictionary:
 		pose.clip = "StandingHelm"
 		for hand: String in ["left","right"]:
 			var side := 1.0 if hand == "left" else -1.0
-			var angle := side * .45 - rudder * 2.6
+			# Regrip the upper rim rather than dragging a hand under the
+			# wheel at full rudder, beyond the standing character's reach.
+			var angle := side * .45 + clampf(-rudder * 2.6, -.35, .35)
 			var radial := Vector3(side * cos(angle), side * sin(angle), 0)
 			pose[hand] = WHEEL_POS + WHEEL_RADIUS * radial
 			pose[hand+"_axis"] = Vector3(-radial.y,radial.x,0)
 			pose[hand+"_palm"] = -radial
-			pose[hand+"_foot"] = Vector3(side * .22, .68, -5.35)
+			pose[hand+"_foot"] = Vector3(side * .22, .68, -5.10)
 	return pose
 
 
@@ -542,10 +543,10 @@ func _cabin_floor_walkable(local: Vector2) -> bool:
 	# Los límites y muebles se evalúan sobre el centro del cuerpo, con un
 	# margen aproximado de medio cuerpo (.25 m). Así la colisión representa el
 	# hueco real, no solo un punto infinitamente fino.
-	if local.y < .95 or local.y > 4.65 or absf(local.x) > 1.08:
+	if local.y < .95 or local.y > 4.72 or absf(local.x) > cabin_floor_half_width(local.y) - .20:
 		return false
 	# Escalones de la compañía, en el lado de estribor.
-	if local.y < 1.48 and local.x >= -.02 and local.x <= 1.08:
+	if local.y < 1.48 and local.x >= .21 and local.x <= .92:
 		return true
 	# El mástil baja por el salón; se rodea por estribor.
 	if Vector2(local.x, local.y - MAST_POS.z).length() <= .42:
@@ -555,44 +556,67 @@ func _cabin_floor_walkable(local: Vector2) -> bool:
 		return false
 	if _cabin_rect_blocked(local, Vector2(-1.00, 2.20), Vector2(.33, .525)):
 		return false
-	if _cabin_rect_blocked(local, Vector2(-.89, 4.15), Vector2(.45, 1.10), .10):
-		return false
-	if _cabin_rect_blocked(local, Vector2(.89, 4.15), Vector2(.45, 1.10), .10):
+	if local.y >= 3.10 and absf(local.x) > .20:
 		return false
 	return true
 
 
+func deck_half_width(z: float) -> float:
+	var t := clampf((z - CRUISER_STERN) / (CRUISER_BOW - CRUISER_STERN), 0.0, 1.0)
+	return maxf(.02, _cruiser_profile(CRUISER_BEAM_PROFILE, t) * HULL_SCALE.x - .07)
+
+
+func cabin_half_width(z: float) -> float:
+	return minf(1.44, deck_half_width(z) - .56)
+
+
+func cabin_floor_half_width(z: float) -> float:
+	var t := clampf((z - CRUISER_STERN) / (CRUISER_BOW - CRUISER_STERN), 0.0, 1.0)
+	var sheer := _cruiser_profile(CRUISER_SHEER_PROFILE, t) * HULL_SCALE.y
+	var keel := _cruiser_profile(CRUISER_KEEL_PROFILE, t) * HULL_SCALE.y - .15
+	var fraction := pow(clampf((CABIN_SOLE - keel) / (sheer - keel), 0.0, 1.0), 1.0 / 1.05)
+	var inside := deck_half_width(z) * pow(sin(fraction * PI * .5), .82) - .075
+	return minf(cabin_half_width(z) - .06, inside)
+
+
+func side_deck_height(local: Vector2) -> float:
+	var t := clampf((local.y - CRUISER_STERN) / (CRUISER_BOW - CRUISER_STERN), 0.0, 1.0)
+	var sheer := _cruiser_profile(CRUISER_SHEER_PROFILE, t) * HULL_SCALE.y
+	return sheer + .045 * (1.0 - pow(local.x / deck_half_width(local.y), 2))
+
+
 func boat_local_walkable(local: Vector2) -> bool:
-	# El centro de la bañera es un pasillo real: no podemos caminar a través
-	# de los bancos laterales, aunque su mesh no tenga colisión física.
-	if local.y >= -6.35 and local.y < -5.55 and absf(local.x) <= 1.34:
+	if local.y < -5.55 or local.y > 7.0 or absf(local.x) > deck_half_width(local.y) - .20:
+		return false
+	if local.y > 6.32 and absf(local.x) < .27:
+		return false # Anchor and bow roller.
+	# Cockpit benches, wheel pedestal and cabin furniture are solid. The
+	# steps at the front of the well are the only crossing to the side decks.
+	if local.y < -1.20 and absf(local.x) <= .51:
+		if absf(local.x) < .34 and absf(local.y + 4.58) < .36:
+			return false
 		return true
-	if local.y >= -5.55 and local.y < -.95 and absf(local.x) <= .51:
+	if local.y >= -1.20 and local.y < .68 and absf(local.x) <= .68:
 		return true
-	if local.y >= -.95 and local.y <= .82 and absf(local.x) <= 1.42:
+	if local.y >= -.20 and local.y <= .44:
 		return true
-	# Conexión continua cockpit -> pasillos laterales en el encuentro con
-	# cubierta del camarote. Sin este tramo el jugador quedaba encerrado
-	# en la bañera por una separación lógica de apenas 10 cm.
-	if local.y >= .55 and local.y <= .80 and absf(local.x) <= 1.98:
-		return true
-	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
+	if local.y >= .68 and local.y <= 1.48 and local.x >= .21 and local.x <= .92:
 		return true
 	if _cabin_floor_walkable(local):
 		return true
-	if local.y >= .75 and local.y <= 5.00 and absf(local.x) >= 1.52 and absf(local.x) <= 1.98:
+	if local.y < .78 and absf(local.x) >= 1.64:
 		return true
-	if local.y > 5.00 and local.y <= 7.15:
-		var width := lerpf(1.65, .28, inverse_lerp(5.00, 7.15, local.y))
-		return absf(local.x) <= width
-	return false
+	if local.y <= 5.20:
+		return absf(local.x) >= cabin_half_width(local.y) + .20
+	return true
 
 
 func boat_local_path_clear(from: Vector2, to: Vector2) -> bool:
 	# Los extremos por sí solos permitirían saltar del camarote a la cubierta
 	# lateral atravesando el costado; la trayectoria también debe ser caminable.
-	for i in range(1, 9):
-		if not boat_local_walkable(from.lerp(to, float(i) / 8.0)):
+	var steps := maxi(1, ceili(from.distance_to(to) / .08))
+	for i in range(1, steps + 1):
+		if not boat_local_walkable(from.lerp(to, float(i) / steps)):
 			return false
 	return true
 
@@ -602,30 +626,20 @@ func _offset_overboard(off: Vector3) -> bool:
 
 
 func boat_deck_height(local: Vector2) -> float:
-	# Pasarela entre bañera y cubierta lateral: elevar de forma gradual
-	# los pies hacia el pasillo sin un teletransporte vertical de 90 cm.
-	if local.y >= .55 and local.y <= .82 and absf(local.x) > 1.12:
-		var along := smoothstep(.55, .79, local.y)
-		var across := smoothstep(1.12, 1.64, absf(local.x))
-		return lerpf(.68, 1.56 + .04 * local.y, across * along)
-	# Compañía con escalones: cockpit .68 -> .54/.40/.26 -> piso .12.
-	if local.y >= .68 and local.y <= 1.48 and local.x >= -.02 and local.x <= 1.12:
-		if local.y < .81:
-			return .68
+	if local.y >= -.20 and local.y <= .44 and absf(local.x) > .715 and absf(local.x) < 1.575:
+		var step := clampi(int(floor((absf(local.x) - .715) / .21)) + 1, 1, 4)
+		return lerpf(COCKPIT_SOLE, side_deck_height(Vector2(1.57, .10)), float(step) / 4)
+	if local.y >= .68 and local.y <= 1.48 and local.x >= .21 and local.x <= .92:
 		if local.y < 1.01:
-			return .54
-		if local.y < 1.21:
-			return .40
-		if local.y < 1.45:
-			return .26
-		return .12
+			return .68
+		if local.y < 1.25:
+			return .64
+		return CABIN_SOLE
 	if _cabin_floor_walkable(local):
-		return .12
-	if local.y > 5.00:
-		return lerpf(1.78, 2.10, inverse_lerp(5.00, 7.15, local.y))
-	if local.y >= .75 and absf(local.x) >= 1.52:
-		return 1.56 + .04 * local.y
-	return .68
+		return CABIN_SOLE
+	if local.y > 5.20 or absf(local.x) >= (1.575 if local.y < .78 else cabin_half_width(local.y) + .20):
+		return side_deck_height(local)
+	return COCKPIT_SOLE
 
 
 func boat_local_requires_crouch(local: Vector2) -> bool:
@@ -668,8 +682,9 @@ func station_position(station: String) -> Vector3:
 
 
 func is_sheltered(local_pos: Vector3) -> bool:
-	# Dentro del camarote (x, z locales) el superviviente está a cubierto.
-	return CABIN_BOUNDS.has_point(Vector2(local_pos.x, local_pos.z))
+	return local_pos.z >= .78 and local_pos.z <= 5.20 \
+		and absf(local_pos.x) < cabin_half_width(local_pos.z) \
+		and local_pos.y < 2.35
 
 
 func nearest_portlight(local_pos: Vector3) -> Vector3:
@@ -1113,7 +1128,8 @@ func is_towing() -> bool:
 
 
 func _tow_point_world() -> Vector3:
-	return to_global(Vector3(0, .55, -LARGE_HALF_LENGTH - 0.4))
+	var attachment := Vector3(0, side_deck_height(Vector2(0,-7.23)) + .09, -7.23)
+	return visual.to_global(attachment) if is_instance_valid(visual) else to_global(attachment)
 
 
 func _tow_ship_attachment_world() -> Vector3:
@@ -1125,7 +1141,9 @@ func _tow_ship_attachment_world() -> Vector3:
 		side = 1.0
 	# Fondeado, el cabo del auxiliar va a una cornamusa de costado como un
 	# cabo de amarre normal; en marcha se remolca desde popa.
-	return to_global(Vector3(side * LARGE_HALF_BEAM * .82, .78, -.55))
+	var x := side * (deck_half_width(-.55) - .15)
+	var attachment := Vector3(x, side_deck_height(Vector2(x,-.55)) + .09, -.55)
+	return visual.to_global(attachment) if is_instance_valid(visual) else to_global(attachment)
 
 
 func tender_abeam_position() -> Vector3:
@@ -1176,17 +1194,17 @@ func _update_tow_rope() -> void:
 	if towed_boat == null or not is_instance_valid(towed_boat):
 		_tow_rope.visible = false
 		return
-	var tender_bow: Vector3 = towed_boat.global_position + towed_boat.global_basis.z * 1.9 + Vector3(0, .35, 0)
+	var tender_visual = towed_boat.get("visual")
+	var tender_bow: Vector3 = (tender_visual if is_instance_valid(tender_visual) else towed_boat).to_global(Vector3(0,.48,1.9))
 	var ship_point := _tow_ship_attachment_world()
 	var span := ship_point.distance_to(tender_bow)
 	var slack := maxf(0.0, TOW_ROPE_LENGTH + 2.0 - span)
-	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.12 + slack * .12, .14, .55))
+	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.20 + slack * .13, .20, .70))
 
 
 func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) -> void:
-	# Tube of nine rings in ship-local space. Sag makes the tow painter dip
-	# naturally instead of looking like a rigid wooden pole; sag 0 remains a
-	# straight chain for the anchor.
+	# A slack painter follows both rendered hulls, with metre-scaled twisted
+	# fibres and a smooth hanging curve. Physics stays on the authoritative boats.
 	if rope == null:
 		return
 	var a_local := to_local(a)
@@ -1194,8 +1212,8 @@ func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) ->
 	if a_local.distance_squared_to(b_local) < .0001:
 		rope.visible = false
 		return
-	const SIDES := 6
-	const RINGS := 9
+	const SIDES := 8
+	const RINGS := 25
 	const RADIUS := .022
 	var points: Array[Vector3] = []
 	for i in RINGS:
@@ -1205,32 +1223,40 @@ func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) ->
 		points.append(p)
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
+	var tangents := PackedFloat32Array()
 	var indices := PackedInt32Array()
+	var uv := PackedVector2Array()
+	var along := 0.0
 	for i in RINGS:
+		if i > 0:
+			along += points[i].distance_to(points[i-1])
 		var previous: Vector3 = points[maxi(0, i - 1)]
 		var next: Vector3 = points[mini(RINGS - 1, i + 1)]
 		var tangent := (next - previous).normalized()
 		var reference := Vector3.UP if absf(tangent.y) < .9 else Vector3.FORWARD
 		var side := tangent.cross(reference).normalized()
 		var up := side.cross(tangent).normalized()
-		for j in SIDES:
+		for j in SIDES + 1:
 			var angle := TAU * float(j) / float(SIDES)
 			var normal := (side * cos(angle) + up * sin(angle)).normalized()
 			normals.append(normal)
+			tangents.append_array(PackedFloat32Array([tangent.x,tangent.y,tangent.z,1.0]))
 			vertices.append(points[i] + normal * RADIUS)
+			uv.append(Vector2(along, float(j) / SIDES))
 	for i in RINGS - 1:
 		for j in SIDES:
-			var nxt := (j + 1) % SIDES
-			var r0 := i * SIDES + j
-			var r1 := i * SIDES + nxt
-			var r2 := (i + 1) * SIDES + j
-			var r3 := (i + 1) * SIDES + nxt
+			var r0 := i * (SIDES + 1) + j
+			var r1 := r0 + 1
+			var r2 := (i + 1) * (SIDES + 1) + j
+			var r3 := r2 + 1
 			indices.append_array([r0, r2, r1, r1, r2, r3])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
 	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_TEX_UV] = uv
 	var mesh := rope.mesh as ArrayMesh
 	if mesh == null:
 		mesh = ArrayMesh.new()
@@ -1431,7 +1457,7 @@ func passenger_prompt() -> String:
 	elif is_at_helm(local_peer()):
 		controls += GameLang.t(" | E: dejar el timón y caminar | G: ancla | Y: remolque | J: al bote",
 			" | E: leave wheel and walk | G: anchor | Y: tow | J: tender")
-	return super() + "\n" + controls
+	return VESSEL_NAME + " · " + super() + "\n" + controls
 
 
 func request_action(sender: int, action: String) -> void:
@@ -1579,7 +1605,7 @@ func _process(delta: float) -> void:
 	if _wheel != null:
 		_wheel.rotation.z = -rudder * 2.6
 	if _anchor != null:
-		_anchor.position.y = -anchor_depth if anchored else 1.26
+		_anchor.position.y = -anchor_depth if anchored else 2.05
 	if _anchor_visual != null:
 		_anchor_visual.visible = anchored
 	if _anchor_visual != null and anchored:

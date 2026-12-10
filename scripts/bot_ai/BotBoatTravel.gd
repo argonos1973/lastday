@@ -515,11 +515,21 @@ func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 					"pos":boat.global_position,"returning":bool(trip.returning)})
 				return false
 		elif str(trip.mode) != "river" or not boat.find_exit_position().is_empty():
+			# A returning rowboat may face shore. Check the whole departure
+			# corridor and prefer deeper water rather than taking the first
+			# endpoint that fits; that could send it back into the pier.
+			var best_depth := -INF
 			for sign_ in [1.0,-1.0]:
 				var candidate: Vector3=boat.global_position+boat.global_basis.z*12*sign_
-				if boat.contains_hull_at(candidate,boat.rotation.y):
+				var clear := true
+				for step in range(1,7):
+					if not boat.contains_hull_at(boat.global_position.lerp(candidate,step/6.0),boat.rotation.y):
+						clear = false
+						break
+				var depth: float = Coast.EastCoastDepth.depth(candidate) if str(boat.boat_id).begins_with("east") else -candidate.distance_to(boat.lake_center)
+				if clear and depth > best_depth:
 					departure=candidate
-					break
+					best_depth=depth
 		path=navigation.sea_path(departure,landing.approach)
 		if path.is_empty():
 			_note_rejection(b,"sea_path_empty",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),

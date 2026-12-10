@@ -172,8 +172,8 @@ func run() -> void:
 
 	var camera := Camera3D.new()
 	world.add_child(camera)
-	camera.position = Vector3(-3.4, 1.0, 4.6)
-	camera.look_at(Vector3(0.5, -0.1, 2.2))
+	camera.position = Vector3(-7.0, 2.7, 8.0)
+	camera.look_at(Vector3(1.0, .35, 1.0))
 	if lake_preview:
 		var foreground: Vector3 = seg.center + Vector3(-30,0,33)
 		camera.position = foreground + Vector3(0,2.0,0)

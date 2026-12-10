@@ -84,8 +84,15 @@ func run() -> void:
 	var granite_texture := world_rock_material.get_shader_parameter("rock_albedo") as Texture2D
 	check(granite_texture != null and granite_texture.resource_path.contains("lake_granite"), "World rocks share the lake granite surface")
 	check(world._get_drop_model_paths("Piedra", "resource")[0].begins_with(GameConst.LAKE_DIR), "Collectable stones use the same granite family")
-	for path in world.REAL_ROCK_MODELS + world.SHORE_FLATSTONES:
-		check(str(path).begins_with(GameConst.LAKE_DIR), "Scattered and shore rock variants use granite")
+	for path in world.REAL_ROCK_MODELS:
+		check(str(path).begins_with(GameConst.LAKE_DIR), "Scattered rock variants use granite")
+	for path in world.SHORE_FLATSTONES:
+		var pebble: Node3D = load(path).instantiate()
+		world.add_child(pebble)
+		var bounds := NodeUtils.compute_node_world_aabb(pebble)
+		check(bounds.size.y < .55 and maxf(bounds.size.x,bounds.size.z) < 1.8,
+			"Small shore stones do not instantiate multi-metre lake shelves")
+		pebble.free()
 	var lake_center := Vector3(250, .085, -307)
 	var lake_size := Vector2(150, 90)
 	world.river_segments_data = [{"center": lake_center, "size": lake_size, "yaw": 0.0}]
@@ -117,8 +124,8 @@ func run() -> void:
 		slab_count += int(str(node.name).begins_with("LakeGraniteSlab"))
 		boulder_count += int(str(node.name).begins_with("LakeGraniteBoulder"))
 		outcrop_count += int(str(node.name).begins_with("LakeGraniteOutcrop"))
-	check(slab_count >= 10 and slab_count < 30, "Rock shelves form broken groups rather than a solid ring")
-	check(boulder_count == 28 and outcrop_count == 2, "Lake granite assets all instantiate")
+	check(slab_count >= 3 and slab_count < 15, "Rock shelves leave most of the lake margin open for plants")
+	check(boulder_count >= 8 and boulder_count <= 12 and outcrop_count == 2, "Sparse lake granite landmarks instantiate")
 	await physics_frame
 	await physics_frame
 	var solid_rocks := 0

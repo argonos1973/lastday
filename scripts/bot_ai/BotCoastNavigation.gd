@@ -70,7 +70,7 @@ func island_nav(world, island: int) -> NavPathfinding:
 		nav._grid_size=80
 		nav._grid_size_z=ceili(Coast.BOUNDS.size.y*.5)+12
 		nav.coastal_depth=func(p: Vector3) -> float:
-			return maxf(world.get_sea_depth_at(p),world.get_river_depth_at(p))
+			return maxf(world.get_sea_walk_depth_at(p),world.get_river_depth_at(p))
 	nav._z_offset=nav._grid_size_z/2
 	var blockers: Array=[]
 	var tents:=Coast.Military.tents()

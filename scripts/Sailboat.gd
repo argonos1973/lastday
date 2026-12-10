@@ -664,7 +664,7 @@ func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 			if depth > ((.05 if bot else .35) if wade else -.015):
 				continue
 			var pos: Vector3 = hit.position + Vector3.UP * .08
-			if bot and _hull_depth(pos) > .06:
+			if bot and world.get_sea_walk_depth_at(pos) > .06:
 				continue
 			if _exit_clear(pos):
 				return {"position": pos}
@@ -973,7 +973,7 @@ func docking_route(berth: Vector3, shore: Vector3) -> Dictionary:
 	toward_shore = toward_shore.normalized()
 	var best := {}
 	var best_score := INF
-	for offset in [0.0, .75, 1.5, 2.25, -.75]:
+	for offset in [0.0, .75, 1.5, 2.25, -.75, -1.5, -2.25]:
 		var p: Vector3 = berth + toward_shore * float(offset)
 		for i in 24:
 			var heading := TAU * i / 24.0

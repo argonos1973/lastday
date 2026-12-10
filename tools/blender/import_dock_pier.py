@@ -63,6 +63,16 @@ for obj in list(bpy.context.scene.objects):
     obj.data.transform(FIT)
     objects.append(obj)
 
+landing = surface("GangwayLanding", -1.34, 1.34, 2.30, 3.12, (.326,.326,.49,.49))
+landing.name = "GangwayLanding"
+deck = next(o for o in objects if "FloorDock" in o.name)
+landing.data.materials.append(deck.data.materials[0])
+uv = landing.data.uv_layers.new(name="UVMap")
+for poly in landing.data.polygons:
+    for loop in poly.loop_indices:
+        p = landing.data.vertices[landing.data.loops[loop].vertex_index].co
+        uv.data[loop].uv = (p.x*.5,p.y*.5)
+objects.append(landing)
 export("dock_pier", objects)
 
 collision = []
@@ -74,7 +84,10 @@ for obj in objects:
     obj.data.materials.clear()
     collision.append(obj)
 collision.extend([
-    surface("ShoreGangway", -1.34, 1.34, -.92, 3.5, (.31,.31,.49,.49)),
+    # The imported boards are horizontal at .326, not a ramp rising all
+    # the way to .49: a mismatched surface left the feet above the timber.
+    surface("ShoreGangway", -1.34, 1.34, -.92, 2.30, (.326,)*4),
+    surface("GangwayLanding", -1.34, 1.34, 2.30, 3.12, (.326,.326,.49,.49)),
     surface("FrontDeck", -6.68, 6.68, 3.09, 6.18, (.49,)*4),
     surface("PortGallery", 4.04, 6.68, 6.12, 11.48, (.49,)*4),
     surface("StarboardGallery", -6.68, -4.04, 6.12, 11.48, (.49,)*4),

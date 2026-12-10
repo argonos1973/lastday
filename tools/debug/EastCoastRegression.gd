@@ -180,9 +180,15 @@ func architecture(world) -> void:
 
 
 func dock_access(world: CoastWorld) -> void:
+	var gallery := Vector3(510,.71,695.2)
+	check(world.get_sea_depth_at(gallery) > .5 and is_zero_approx(world.get_sea_walk_depth_at(gallery)),
+		"Pier is dry navigation above real sea depth for fish and boats")
+	check(world.get_sea_walk_depth_at(Vector3(510,0,697.5)) > .5,
+		"Water beside the gallery stays blocked to walking")
 	# La cápsula REAL del jugador necesita el mismo snap que la utilizada
 	# en las pruebas. Sin él se desengancha de las juntas del embarcadero.
-	var real_actor := PlayerController.new()
+	var real_actor := Fixtures.TestPlayer.new()
+	world.add_child(real_actor)
 	real_actor._create_body()
 	check(real_actor.floor_snap_length >= .44 and real_actor.floor_max_angle >= deg_to_rad(64),
 		"Actual player keeps footing over pier joints and the shore ramp")
@@ -228,6 +234,39 @@ func dock_access(world: CoastWorld) -> void:
 		if not reached:
 			break
 	walker.free()
+	# A collision-only walker misses the real bug: the water sampler used
+	# to switch to swimming on the low shore gangway and pull feet below it.
+	var player := Fixtures.TestPlayer.new()
+	world.add_child(player)
+	var previous_player = world.player
+	world.player = player
+	player._create_body()
+	player.stats.set_process(false)
+	player.position = Vector3(496.5,.7,689.2)
+	var dry := true
+	var reached_all := true
+	for target: Vector3 in [Vector3(501,.51,689.2),Vector3(504.8,.71,689.2),
+			Vector3(504.8,.71,695.2),Vector3(510.7,.71,695.2)]:
+		var arrived := false
+		for frame in 700:
+			var flat := Vector2(target.x-player.position.x,target.z-player.position.z)
+			if flat.length() < .23:
+				arrived = true
+				break
+			player.rotation.y = atan2(-flat.x,-flat.y)
+			Input.action_press("move_forward")
+			await physics_frame
+			player._physics_process_impl(1.0/60.0)
+			dry = dry and not player._is_swimming and not player.is_in_water
+		Input.action_release("move_forward")
+		reached_all = reached_all and arrived
+		if not arrived:
+			print("DOCK_PLAYER_STUCK ",player.position," target=",target)
+			break
+	check(reached_all and dry and player.position.y > .60,
+		"Real player reaches the berth on the gangways without swimming or sinking")
+	world.player = previous_player
+	player.free()
 
 func homestead(world: CoastWorld) -> void:
 	await physics_frame
@@ -535,6 +574,13 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	if "--dock-only" in OS.get_cmdline_user_args():
+		await physics_frame
+		await physics_frame
+		await dock_access(world)
+		print("EastCoastRegression dock errors=",errors)
+		quit(int(errors>0))
+		return
 	if "--sea-trial" in OS.get_cmdline_user_args() and render:
 		await sea_trial(world)
 		print("EastCoastRegression sea-trial errors=",errors)

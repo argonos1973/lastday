@@ -20,8 +20,15 @@ static func wading_depth(world: Node, feet: Vector3, channel_depth: float) -> fl
 	if channel_depth <= 0.02:
 		return 0.0
 	# The channel query uses X/Z only; a deck above the water is dry.
-	if world.has_method("get_river_surface_y_at") and feet.y > float(world.get_river_surface_y_at(feet)) + 0.5:
-		return 0.0
+	if world.has_method("get_river_surface_y_at"):
+		var clearance := feet.y - float(world.get_river_surface_y_at(feet))
+		if clearance > .5:
+			return 0.0
+		# Low pier boards need the physical support check. Lowering the
+		# general threshold would also hide immersion on uneven river banks.
+		if clearance > .04 and world.has_method("get_sea_walk_depth_at") \
+				and world.get_sea_depth_at(feet) > .02 and world.get_sea_walk_depth_at(feet) <= .02:
+			return 0.0
 	return channel_depth
 
 const CAMPFIRE_INPUTS := {"Tronco": 2, "Palo": 1}

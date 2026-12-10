@@ -13521,6 +13521,20 @@ func update_rowing_pose(time: float) -> void:
 	var rest := _rowing_model_transform if standing else Transform3D(
 		Basis(Vector3.UP, PI).scaled(_rowing_model_transform.basis.get_scale()), Vector3.ZERO)
 	third_person_model.global_transform = view * base.affine_inverse() * global_transform * rest
+	if standing:
+		# The swell transform replaces the animation's ground correction.
+		# Restore support in the rendered hull's frame (not world Y), including
+		# the large hip-height change while entering the low companionway.
+		_compute_skeleton_ground_target_y()
+		var skeleton := _anim_skel_cache
+		var support_y := INF
+		var inverse_view := view.affine_inverse()
+		for bone in _cached_foot_bones:
+			var foot: Vector3 = inverse_view * (skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin)
+			support_y = minf(support_y, foot.y)
+		if support_y != INF:
+			var local_feet: Vector3 = base.affine_inverse() * global_position
+			third_person_model.global_position += view.basis.y * (local_feet.y + .025 - support_y)
 	if not standing and third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
 		third_person_animation_player.seek(time, true)
 	_update_backpack_socket()
@@ -13546,6 +13560,9 @@ func update_rowing_pose(time: float) -> void:
 			cabin_camera.x = clampf(cabin_camera.x, -.92, .92)
 			cabin_camera.y = clampf(cabin_camera.y, 1.0, 2.12)
 			cabin_camera.z = clampf(cabin_camera.z, 1.18, 4.68)
+			if rowing_boat.has_method("cabin_half_width"):
+				var cabin_width: float = minf(.92, rowing_boat.cabin_half_width(cabin_camera.z) - .20)
+				cabin_camera.x = clampf(cabin_camera.x, -cabin_width, cabin_width)
 			desired = view * cabin_camera
 		elif _boat_standing:
 			# En cubierta la cámara sigue el cuerpo, no el origen del barco.

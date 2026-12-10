@@ -6,7 +6,9 @@ Admite **un patrón y tres pasajeros**.
 
 ## Controles
 
-El crucero grande comparte el aparejo del Esperanza. Desde la pasarela del
+El crucero de 15,1 m se llama **Aurora**; el balandro pequeño conserva el
+nombre **Esperanza**. El Aurora lleva una rueda de timón, camarote habitable,
+dos literas, cocina y bodega. Desde la pasarela del
 muelle, **J** permite elegirlo aunque la lancha de remos esté más cerca.
 Con el barco casi parado, **G** echa o leva el ancla y **B** ocupa una de
 las dos literas. **K** abre la bodega: doble clic o arrastrar para trasladar
@@ -15,6 +17,12 @@ objetos entre el inventario y los 24 espacios de carga (600 kg en total).
 del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
 parado, **J** regresa al timón libre y **Y** recoge el bote. El auxiliar
 es una barca del juego con remos, ocupación y posición persistentes.
+
+En el Aurora, **E** deja la rueda para caminar. Se rodea el pedestal por un
+lado y se avanza por el centro de la bañera hasta el camarote. El personaje
+se agacha automáticamente al pasar por la entrada baja. Los escalones a
+ambos lados de esa entrada dan acceso a las cubiertas laterales y a proa.
+Para volver a gobernar hay que acercarse a la rueda y pulsar **E**.
 
 | Tecla | Acción |
 | --- | --- |
@@ -70,11 +78,10 @@ que suenan de forma ocasional.
 
 ## Bots, guardado y multijugador
 
-Los bots pueden reservar el velero, preparar agua, embarcar y navegar a las
-islas. Comprueban el espacio para salir de la costa, ciñen con bordadas y
-escogen una aproximación al muelle que puedan recorrer a vela. Desembarcan,
-conservan la reserva durante la visita y liberan el barco al volver.
-El presupuesto de agua tiene en cuenta la menor velocidad con brisa floja.
+Los bots usan las barcas de remo para las expediciones y la pesca; los
+veleros están reservados para los jugadores. Los modos de regresión
+`--sail` habilitan el velero solo en su entorno de prueba para conservar
+la verificación del piloto automático, las bordadas y el presupuesto de agua.
 
 El servidor controla navegación, asientos y acciones. Un pasajero no puede
 gobernar ni quitarle el puesto al patrón. Las desconexiones liberan la plaza
@@ -91,6 +98,19 @@ Los generadores de Blender son `tools/blender/create_sailboat.py` y
 `tools/blender/create_sailing_poses.py`. Exportan `assets/models/props/sailboat.glb`
 y `assets/animations/sailing.glb`. Las posturas se adaptan al esqueleto Mixamo
 real; Godot resuelve el contacto final de manos y pies.
+`tools/blender/create_sloop_deckhouse.py` genera la cubierta y el camarote del
+Aurora en metros finales, con paredes y literas que siguen el estrechamiento
+del casco. `-- --save-blend --render` guarda la escena editable y su vista en
+`outputs/coast/aurora.blend` y `aurora-blender.png`. El piso interior está en
+y=0,60; la bañera, en y=0,68. `LargeSailboat` comparte esos perfiles y limita
+el paso por muebles, mástil, pedestal y ancla. El ajuste de la animación de
+marcha usa el plano del casco renderizado, incluido su balanceo.
+
+`tools/blender/import_dock_pier.py` reconstruye las pasarelas y la rampa corta
+que une los tablones bajos con la galería. Sus superficies visibles y de
+colisión coinciden. La consulta de inmersión considera secos los pies que
+ya están por encima del agua, aunque debajo del embarcadero haya mar profundo.
+
 `tools/audio/build_sailing_audio.py` genera los sonidos de
 `assets/audio/sailing/`; `SOURCES.json` registra sus fuentes.
 
@@ -102,6 +122,10 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --check-only --script scripts/Main.gd
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd
 "$GODOT_SAIL" --path . --script tools/debug/SailboatRegression.gd -- --render
+"$GODOT_SAIL" --headless --path . --script tools/debug/CruiserRegression.gd
+"$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --helm-preview
+"$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --cabin-preview
+"$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --dock-only
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail --light-wind
 ```
@@ -110,6 +134,11 @@ La prueba gráfica necesita un renderizador y una salida de audio reales.
 Captura las cuatro plazas en ambas bandas, ambas posturas y todo el recorrido
 del timón, verifica el panel, las cámaras, la estela y el mezclador.
 Escribe sus imágenes en `build/tmp/sailboat/`.
+
+La regresión del Aurora compara las zonas caminables con rayos contra el GLB
+exportado, además de comprobar la cocina, literas, bodega, remolque y guardado.
+Sus modos gráficos verifican las manos en la rueda, el apoyo de los pies
+durante marcha y agachado y el contacto de la cabeza con ambas almohadas.
 
 La prueba ENet de `SailboatRegression.gd` usa el puerto local 15574. Arrancar
 un proceso con `-- --net-server`, esperar `SAIL_NETWORK_READY` y lanzar tres

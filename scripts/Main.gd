@@ -17024,7 +17024,7 @@ func _create_river_pebble_cluster(pos: Vector3, along: Vector3, across: Vector3,
 
 const SHORE_TEX_DIR := "res://assets/textures/shore/"
 const SHORE_DRIFTWOOD := [GameConst.RIVERBANK_DIR + "shore_driftwood_a.glb", GameConst.RIVERBANK_DIR + "shore_driftwood_b.glb"]
-const SHORE_FLATSTONES := [GameConst.LAKE_DIR + "lake_slab_0.glb", GameConst.LAKE_DIR + "lake_slab_1.glb", GameConst.LAKE_DIR + "lake_boulder_0.glb"]
+const SHORE_FLATSTONES := [GameConst.RIVERBANK_DIR + "shore_flatstone_a.glb", GameConst.RIVERBANK_DIR + "shore_flatstone_b.glb", GameConst.RIVERBANK_DIR + "shore_flatstone_c.glb"]
 const SHORE_PEBBLES := [GameConst.RIVERBANK_DIR + "shore_pebbles_a.glb"]
 const LAKE_GRANITE_SLABS := [GameConst.LAKE_DIR + "lake_slab_0.glb", GameConst.LAKE_DIR + "lake_slab_1.glb", GameConst.LAKE_DIR + "lake_slab_2.glb"]
 const LAKE_GRANITE_BOULDERS := [GameConst.LAKE_DIR + "lake_boulder_0.glb", GameConst.LAKE_DIR + "lake_boulder_1.glb", GameConst.LAKE_DIR + "lake_boulder_2.glb"]
@@ -17476,11 +17476,11 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 	var rz: float = size.y * 0.5 * 0.85
 	var water_y := center.y
 
-	var slab_count := int(round(PI * (rx + rz) / 8.5))
+	var slab_count := int(round(PI * (rx + rz) / 15.0))
 	for i in range(slab_count):
 		var theta := float(i) / float(slab_count) * TAU + _world_rng.randf_range(-0.06, 0.06)
 		var exposure := sin(theta * 3.0 + .8) + .45 * cos(theta * 7.0)
-		if exposure < -.55 or _world_rng.randf() < .08:
+		if exposure < .25 or _world_rng.randf() < .18:
 			continue
 		var ex: float = cos(theta) * rx
 		var ez: float = sin(theta) * rz
@@ -17497,11 +17497,11 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		# little per-plate height jitter leaves visible seams between slabs.
 		pos.y = water_y + _world_rng.randf_range(0.02, 0.14)
 		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-18.0, 18.0)
-		var sc := _world_rng.randf_range(0.75, 1.35)
+		var sc := _world_rng.randf_range(0.45, .70)
 		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_SLABS, _world_rng), "LakeGraniteSlab%d" % i, pos, Vector3(sc, sc * _world_rng.randf_range(0.65, 1.15), sc), Vector3(0, yaw_deg, 0), false, 0.0)
 
-	for i in range(28):
+	for i in range(12):
 		var theta := _world_rng.randf() * TAU
 		var ex: float = cos(theta) * rx
 		var ez: float = sin(theta) * rz
@@ -17518,7 +17518,7 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 			# Waterline boulders sit mostly above the surface — a sunk one
 			# renders as a dark wet ring and reads as a hole, not a rock.
 			pos.y = water_y + _world_rng.randf_range(-0.02, 0.08)
-		var sc := _world_rng.randf_range(0.5, 1.35)
+		var sc := _world_rng.randf_range(0.38, .72)
 		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_BOULDERS, _world_rng), "LakeGraniteBoulder%d" % i, pos, Vector3.ONE * sc, Vector3(0, _world_rng.randf_range(0, 360), 0), false, 0.0)
 
@@ -17537,7 +17537,7 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		var pos := center + along * (ex + nx * off) + across * (ez + nz * off)
 		pos.y = water_y - _world_rng.randf_range(0.10, 0.25)
 		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-22.0, 22.0)
-		var sc := _world_rng.randf_range(1.25, 1.6)
+		var sc := _world_rng.randf_range(.55, .80)
 		if _lake_channel_opening(pos): continue
 		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_OUTCROPS, _world_rng), "LakeGraniteOutcrop%d" % j, pos, Vector3.ONE * sc, Vector3(0, yaw_deg, 0), false, 0.0)
 	_world_rng = saved_rng
@@ -17646,6 +17646,16 @@ func get_sea_depth_at(pos: Vector3) -> float:
 	# real sigue siendo la batimetría. Sin esta distinción, peces y pesca
 	# desaparecen alrededor de cualquier pasarela.
 	if hit.is_empty() or hit.position.y > Coast.WATER_Y + .2:
+		return Coast.EastCoastDepth.depth(pos)
+	return maxf(0.0, Coast.WATER_Y-hit.position.y)
+
+func get_sea_walk_depth_at(pos: Vector3) -> float:
+	# Navigation needs the walkable surface, while fish and boats need the
+	# actual seabed. Treat the raised pier as land without filling in its sea.
+	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
+		return 0.0
+	var hit := east_ground_hit(pos)
+	if hit.is_empty():
 		return Coast.EastCoastDepth.depth(pos)
 	return maxf(0.0, Coast.WATER_Y-hit.position.y)
 

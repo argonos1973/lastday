@@ -111,10 +111,13 @@ func run() -> void:
 		await shot("crucero-proa", ship.to_global(Vector3(1.0, 5.0, 17)), ship.to_global(Vector3(0, 2.7, 0)), 53)
 		await shot("crucero-popa", ship.to_global(Vector3(0, 4.7, -16)), ship.to_global(Vector3(0, 2.2, 0)), 53)
 		await shot("cubierta-crucero", ship.to_global(Vector3(8, 4, -7)), ship.to_global(Vector3(-.8, 1.5, 0)), 43)
+		var tender = world.east_boats.easttender
+		var painter: Vector3 = ship._tow_ship_attachment_world().lerp(tender.visual.to_global(Vector3(0,.48,1.9)),.5)
+		await shot("crucero-cabo",ship.to_global(Vector3(-6,3,2.5)),painter,48)
 		await shot("crucero-compania",ship.to_global(Vector3(.55,1.55,-.45)),ship.to_global(Vector3(.55,.65,1.45)),58)
-		await shot("crucero-escaleras",ship.to_global(Vector3(.55,1.35,.30)),ship.to_global(Vector3(.55,.20,1.42)),54)
-		await shot("crucero-camarote",ship.to_global(Vector3(.72,1.48,1.32)),ship.to_global(Vector3(-.15,.65,3.95)),62)
-		await shot("crucero-literas",ship.to_global(Vector3(0,1.40,2.22)),ship.to_global(Vector3(0,.65,4.35)),58)
+		await shot("crucero-escaleras",ship.to_global(Vector3(.55,1.55,.30)),ship.to_global(Vector3(.55,.60,1.42)),54)
+		await shot("crucero-camarote",ship.to_global(Vector3(.72,2.05,1.32)),ship.to_global(Vector3(-.15,1.1,3.95)),62)
+		await shot("crucero-literas",ship.to_global(Vector3(.45,1.95,2.22)),ship.to_global(Vector3(0,1.3,4.35)),58)
 		quit()
 		return
 	if "muelle-preview" in OS.get_cmdline_user_args():

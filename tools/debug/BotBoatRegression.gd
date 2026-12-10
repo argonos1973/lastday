@@ -4,6 +4,13 @@ const CoastTest=preload("res://tools/debug/EastCoastRegression.gd")
 const Coast=preload("res://scripts/EastCoast.gd")
 const Manager=preload("res://scripts/SurvivorBotManager.gd")
 const BotTests=preload("res://tools/debug/SurvivorBotsAndCombatRegression.gd")
+const Travel=preload("res://scripts/bot_ai/BotBoatTravel.gd")
+
+# Production reserves sailing vessels for players. Exercise the retained
+# sailing autopilot explicitly in these modes without changing that policy.
+class SailingTravel extends Travel:
+	func _sea_boats(manager) -> Array:
+		return super(manager) + [manager.world.east_boats.eastsail]
 
 class TestManager extends Manager:
 	func _ai_memory_enabled() -> bool: return false
@@ -47,10 +54,11 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=fa
 		if b.proxy.global_position.distance_to(before)>reach:
 			check(false,"Movement stays within sailing speed or the hull's boarding reach")
 			return false
-		if aboard_before==0 and boat.occupant==0 and mgr.world.get_sea_depth_at(b.proxy.global_position)>.06:
+		if aboard_before==0 and boat.occupant==0 and mgr.world.get_sea_walk_depth_at(b.proxy.global_position)>.06:
 			check(false,"No walking through the sea: "+str(b.proxy.global_position))
 			return false
 		if aboard_before==0 and boat.occupant==0 and b.proxy.global_position.distance_to(before)>1.0:
+			print("BOAT_REJECTION ",b.get("_boat_last_rejection",{}))
 			check(false,"No ground height jumps: "+str(b.proxy.global_position-before))
 			return false
 		if boat.occupant==0 and b.proxy.global_position.distance_to(goal)<2:
@@ -89,6 +97,9 @@ func run() -> void:
 	world.survivor_bot_mgr=mgr
 	world.add_child(mgr)
 	mgr.world=world
+	if sailing:
+		check(not mgr.boat_travel._sea_boats(mgr).has(boat), "Production reserves sailboats for players")
+		mgr.boat_travel=SailingTravel.new()
 	var nav_started:=Time.get_ticks_usec()
 	mgr.boat_travel.navigation.prepare(world)
 	print("COAST_NAV_BUILD ms=",(Time.get_ticks_usec()-nav_started)/1000.0)
@@ -271,7 +282,9 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	check(not landing.is_empty(), "El velero tiene un acceso seco desde el muelle")
 	if landing.is_empty():
 		return
-	var home: Vector3 = landing.position
+	# A voyage returns through dock_exit to land. Start there too, rather
+	# than asking the completed return to walk back onto the pier.
+	var home := Vector3(495,mgr._ground_y(495,690),690)
 	b.proxy.global_position = home
 	b["pos"] = home
 	var goal: Vector3 = Coast.CAY + Vector3(-20, 0, 35)
@@ -689,6 +702,9 @@ func check_fishing_and_survival(mgr, b: Dictionary, boat) -> void:
 			break
 		if step%100==0:
 			await physics_frame
+	if not stood or not spent_rod:
+		print("FISH_INCOMPLETE boat=",boat.global_position," speed=",boat.speed,
+			" journey=",b.get("_boat_journey",{})," state=",b.get("_fish_state",{}))
 	check(stood and spent_rod,"Bot stands, waits for a bite and pays the normal rod durability cost")
 	check(mgr._bot_item_count(b.proxy,"Pez crudo")==1,"Seeded real fishing catch adds one fish to inventory")
 	check(boat.occupant==0 and boat.reserved_by==0 and not b.has("_boat_journey"),
@@ -730,7 +746,7 @@ func check_safety_return(mgr, b: Dictionary, boat) -> void:
 		mgr._tick_bot(b,.05)
 		boat._physics_process(.05)
 		if not b.has("_boat_journey"):
-			returned=boat.occupant==0 and mgr.world.get_sea_depth_at(b.proxy.global_position)<.05
+			returned=boat.occupant==0 and mgr.world.get_sea_walk_depth_at(b.proxy.global_position)<.05
 			break
 		if step%100==0:
 			await physics_frame

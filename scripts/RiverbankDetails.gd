@@ -1,6 +1,8 @@
 extends RefCounted
 ## Blender-authored gravel/grass modules. Local +Z points away from water.
 const Mouth = preload("res://scripts/RiverMouth.gd")
+const ASSETS := ["riverbank_reference_0", "riverbank_reference_1", "riverbank_reference_2",
+	"riparian_sedge", "riparian_willow"]
 static var _meshes: Array = []
 static var _meshes_loaded := false
 
@@ -8,15 +10,20 @@ static func _load_meshes() -> void:
 	if _meshes_loaded:
 		return
 	_meshes_loaded = true
-	_meshes.resize(3)
-	for variant in range(3):
-		var scene: PackedScene = load(GameConst.RIVERBANK_DIR + "riverbank_reference_%d.glb" % variant)
+	_meshes.resize(ASSETS.size())
+	for variant in ASSETS.size():
+		var scene: PackedScene = load(GameConst.RIVERBANK_DIR + ASSETS[variant] + ".glb")
 		if scene == null:
 			continue
 		var source := scene.instantiate()
 		var parts := source.find_children("*", "MeshInstance3D", true, false)
 		if not parts.is_empty():
 			_meshes[variant] = (parts[0] as MeshInstance3D).mesh
+			if variant >= 3:
+				var foliage := ShaderMaterial.new()
+				foliage.shader = preload("res://shaders/riparian_foliage.gdshader")
+				foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 4 else Color(.12,.19,.055))
+				_meshes[variant].surface_set_material(0, foliage)
 		source.free()
 
 static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float) -> Array:
@@ -24,7 +31,7 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 	rng.seed = hash([center, size, yaw])
 	var along := Vector3(cos(deg_to_rad(yaw)), 0, -sin(deg_to_rad(yaw)))
 	var across := Vector3(sin(deg_to_rad(yaw)), 0, cos(deg_to_rad(yaw)))
-	var batches: Array = [[], [], []]
+	var batches: Array = [[], [], [], [], []]
 	var lake := size.x >= 60.0
 	var rx := size.x * .43
 	var rz := size.y * .43
@@ -41,6 +48,19 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 			else:
 				outward = across * float(side)
 				pos = center + along * (float(i + .5) * size.x / count - size.x * .5) + outward * (size.y * .5 + .12)
+			# Plant roots individually on the real dry bank. The old six-metre
+			# modules alone could not cover sloping banks or supply tall growth.
+			for plant in range(9):
+				var root_pos := pos + Vector3.UP.cross(outward) * rng.randf_range(-2.8,2.8) + outward * rng.randf_range(.8,3.8)
+				if Mouth.sand_weight(root_pos.x,root_pos.z) > .35 \
+						or float(world.call("get_river_depth_at",root_pos)) > .02 \
+						or not bool(world.call("_can_place_ground_vegetation",root_pos,-1.0)):
+					continue
+				root_pos.y = float(world.call("_get_ground_height",root_pos)) + .008
+				var shrub := plant == 0 and rng.randf() < .7
+				var scale := rng.randf_range(.75,1.20)
+				var plant_basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*scale)
+				batches[4 if shrub else 3].append(Transform3D(plant_basis,root_pos))
 			# Real banks alternate cobble bars with open grass/mud reaches.
 			if rng.randf() < .28:
 				continue
@@ -70,7 +90,7 @@ static func create(world: Node3D, center: Vector3, size: Vector2, yaw: float) ->
 	root.name = "ReferenceRiverbanks"
 	world.add_child(root)
 	var batches := placements(world, center, size, yaw)
-	for variant in range(3):
+	for variant in ASSETS.size():
 		if batches[variant].is_empty() or _meshes[variant] == null:
 			continue
 		var multi := MultiMesh.new()
@@ -84,5 +104,6 @@ static func create(world: Node3D, center: Vector3, size: Vector2, yaw: float) ->
 		node.multimesh = multi
 		node.visibility_range_end = 110.0
 		node.visibility_range_end_margin = 15.0
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(node)
 	return root

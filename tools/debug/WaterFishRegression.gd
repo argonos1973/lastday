@@ -10,12 +10,24 @@ func check(value: bool, label: String) -> void:
     if not value: failures += 1
 func run() -> void:
     var world := Main.new()
+    var banks = preload("res://scripts/RiverbankDetails.gd")
     for size in [Vector2(14,5.5),Vector2(150,90)]:
         var origin := Vector3(32,.085,-24)
         var specs := Fish.school_specs(origin,size,37.0)
         check(specs == Fish.school_specs(origin,size,37.0),"deterministic school " + str(size))
         check(specs.size() >= (36 if size.x>60 else 7),"population includes lake")
         world.river_segments_data = [{"center":origin,"size":size,"yaw":37.0}]
+        var bank_rng: int = world._world_rng.state
+        var plants: Array = banks.placements(world,origin,size,37.0)
+        check(plants == banks.placements(world,origin,size,37.0) and world._world_rng.state == bank_rng,
+                "Riparian plants are deterministic without advancing gameplay RNG")
+        check(plants[3].size() > 4 and plants[4].size() > 0, "Both river and lake margins contain tall sedges and shrubs")
+        var dry_roots := true
+        for variant in [3,4]:
+            for transform: Transform3D in plants[variant]:
+                dry_roots = dry_roots and world.get_river_depth_at(transform.origin) <= .02
+                dry_roots = dry_roots and absf(transform.origin.y-world._get_ground_height(transform.origin)) < .025
+        check(dry_roots,"Riparian roots follow dry ground and leave boat channels open")
         if size.x > 60:
             var bands := [0,0,0]
             for spec in specs:

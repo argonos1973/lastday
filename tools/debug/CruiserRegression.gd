@@ -10,6 +10,40 @@ func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
 	errors += int(not ok)
 
+func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
+	# Use the exported triangles as an independent oracle. A scripted height
+	# can be internally consistent while putting the player below the visible deck.
+	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
+	world.add_child(fittings)
+	fittings.position = Vector3(0, 30, 0)
+	for part: MeshInstance3D in fittings.find_children("*", "MeshInstance3D", true, false):
+		var body := StaticBody3D.new()
+		var collision := CollisionShape3D.new()
+		collision.shape = part.mesh.create_trimesh_shape()
+		body.add_child(collision)
+		part.add_child(body)
+	await physics_frame
+	await physics_frame
+	var missing := []
+	var samples := 0
+	for zi in range(-27, 35):
+		for xi in range(-10, 11):
+			var p := Vector2(xi * .20, zi * .20 + .013)
+			if not ship.boat_local_walkable(p):
+				continue
+			var feet: Vector3 = fittings.to_global(Vector3(p.x, ship.boat_deck_height(p), p.y))
+			var query := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * .34, feet - Vector3.UP * .08, 1)
+			var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
+			samples += 1
+			if hit.is_empty() or absf(hit.position.y - feet.y) > .045:
+				missing.append(p)
+	check(missing.is_empty(), "Walkable feet match Blender's deck, steps and cabin (%d samples; mismatches %s)" % [samples, missing.slice(0,12)])
+	check(not ship.boat_local_path_clear(Vector2(.55,2.2), Vector2(1.8,2.2)),
+		"Cabin wall cannot be crossed to reach the side deck")
+	check(not ship.boat_local_walkable(Vector2(1.8,5.0)) and not ship.boat_local_walkable(Vector2(0,-6.2)),
+		"Bow taper and aft coaming prevent walking beyond the real well")
+	fittings.queue_free()
+
 func occupied_helm() -> void:
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -63,6 +97,32 @@ func occupied_helm() -> void:
 				"Both hands touch the wheel at rudder %.2f: %s" % [angle,errors_by_hand])
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://outputs/coast/timon-con-personaje.png")
+	ship.occupant_standing = true
+	ship._stand_offset = ship._seat_origin(-1)
+	actor.update_rowing_pose(0.0)
+	for point: Vector2 in [Vector2(.45,-3.5), Vector2(1.75,1.8), Vector2(.55,1.1), Vector2(.55,2.0)]:
+		actor._boat_local_offset = point
+		var floor_y: float = ship.boat_deck_height(point)
+		actor.global_position = ship.to_global(Vector3(point.x,floor_y,point.y))
+		actor.is_crouching = ship.boat_local_requires_crouch(point)
+		var lowest := INF
+		var highest := -INF
+		for frame in 45:
+			actor._update_third_person_animation(true,1.0/60)
+			ship._process(1.0/60)
+			await process_frame
+			if frame < 15:
+				continue
+			var support := INF
+			for i in skeleton.get_bone_count():
+				var bone_name := str(skeleton.get_bone_name(i))
+				if bone_name.contains("Foot") or bone_name.contains("Toe"):
+					var foot := ship.visual.to_local(skeleton.to_global(skeleton.get_bone_global_pose(i).origin))
+					support = minf(support,foot.y-floor_y)
+			lowest = minf(lowest,support)
+			highest = maxf(highest,support)
+		check(lowest > -.04 and highest < .11,
+			"Walking animation stays on the rendered deck at %s: %.3f..%.3f m" % [point,lowest,highest])
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
@@ -94,7 +154,7 @@ func _cheek_height(actor, ship: Node3D, sk: Skeleton3D, bone: int, pillow_x: flo
 					var k := v * stride + j
 					if weights[k] > .5 and binds.has(indices[k]):
 						var p := ship.to_local(mesh.to_global(vertices[v]))
-						if absf(p.x - pillow_x) < .25 and absf(p.z - 4.99) < .13:
+						if absf(p.x - pillow_x) < .22 and absf(p.z - 4.72) < .13:
 							lowest = minf(lowest, p.y)
 						break
 	return lowest
@@ -122,7 +182,7 @@ func cabin_preview() -> void:
 	world.add_child(env)
 	var stair_actor = sailing.VisualPlayer.new()
 	world.add_child(stair_actor)
-	stair_actor.global_position = ship.to_global(Vector3(.55,.40,1.10))
+	stair_actor.global_position = ship.to_global(Vector3(.55,.64,1.10))
 	stair_actor.rotation.y = PI
 	stair_actor.is_crouching = true
 	stair_actor._update_crouch_collision()
@@ -130,7 +190,7 @@ func cabin_preview() -> void:
 		stair_actor.third_person_animation_player.play(stair_actor.third_person_sneak_animation)
 	var cabin_actor = sailing.VisualPlayer.new()
 	world.add_child(cabin_actor)
-	cabin_actor.global_position = ship.to_global(Vector3(.38,.12,2.10))
+	cabin_actor.global_position = ship.to_global(Vector3(.38,.60,2.10))
 	cabin_actor.rotation.y = PI * .82
 	if not cabin_actor.third_person_idle_animation.is_empty():
 		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_idle_animation)
@@ -153,8 +213,8 @@ func cabin_preview() -> void:
 	camera.look_at(Vector3(.35,.65,2.15))
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://outputs/coast/crucero-personas-compania.png")
-	camera.position = Vector3(.72,1.55,1.45)
-	camera.look_at(Vector3(-.10,.72,4.20))
+	camera.position = Vector3(.72,1.95,1.45)
+	camera.look_at(Vector3(-.10,1.2,4.20))
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://outputs/coast/crucero-persona-camarote.png")
 	stair_actor.hide()
@@ -163,22 +223,22 @@ func cabin_preview() -> void:
 	for berth in 2:
 		ship.sleepers[1].bunk = berth
 		var center: Vector3 = ship.BUNK_POS[berth]
-		camera.position = Vector3(-center.x * .80, 1.91, 4.68)
-		camera.look_at(Vector3(center.x, .98, 4.12))
+		camera.position = Vector3(-center.x * .70, 2.20, 4.60)
+		camera.look_at(Vector3(center.x, 1.45, 4.12))
 		for frame in 4:
 			bunk_actor._update_sailing_pose()
 			await process_frame
 		var bone := sk.find_bone(bunk_actor._resolve_mixamo_bone_name(sk, "mixamorig_Head"))
 		var head := ship.to_local(sk.to_global(sk.get_bone_global_pose(bone).origin))
-		check(absf(head.x - center.x) < .25 and absf(head.z - 4.99) < .16 and head.y > .98 and head.y < 1.05,
+		check(absf(head.x - signf(center.x)*.61) < .22 and absf(head.z - 4.72) < .16 and head.y > 1.44 and head.y < 1.53,
 				"Head rests over pillow in bunk %d: %s" % [berth, head])
-		var cheek := _cheek_height(bunk_actor, ship, sk, bone, signf(center.x) * .96)
-		check(absf(cheek - .844) < .018, "Head mesh contacts pillow in bunk %d: y=%.3f" % [berth, cheek])
+		var cheek := _cheek_height(bunk_actor, ship, sk, bone, signf(center.x) * .61)
+		check(absf(cheek - 1.3175) < .018, "Head mesh contacts pillow in bunk %d: y=%.3f" % [berth, cheek])
 		await RenderingServer.frame_post_draw
 		var filename := "crucero-persona-litera" if berth == 0 else "crucero-persona-litera-estribor"
 		root.get_texture().get_image().save_png("res://outputs/coast/%s.png" % filename)
-		camera.position = Vector3(-center.x * .10, 1.16, 5.18)
-		camera.look_at(Vector3(center.x, .96, 4.91))
+		camera.position = Vector3(-center.x * .10, 1.64, 5.05)
+		camera.look_at(Vector3(center.x, 1.44, 4.72))
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("res://outputs/coast/%s-cabeza.png" % filename)
 	world._scene_quitting = true
@@ -237,21 +297,24 @@ func run() -> void:
 		and ship.boat_local_walkable(Vector2(.62, .85))
 		and ship.boat_local_walkable(Vector2(.55, 2.2))
 		and ship.boat_local_walkable(Vector2(0, 3.5))
-		and ship.boat_local_walkable(Vector2(1.62, 2.5))
-		and ship.boat_local_walkable(Vector2(0, 5.2)), "Cockpit, cabin, side decks and foredeck walkable")
+		and ship.boat_local_walkable(Vector2(1.70, 2.5))
+		and ship.boat_local_walkable(Vector2(0, 5.45)), "Cockpit, cabin, side decks and foredeck walkable")
 	check(not ship.boat_local_walkable(Vector2(1.2, 2.5))
 		and ship.clamp_boat_local_move(Vector2(0, 3.5), Vector2(1.6, 3.5)).x < 1.0,
 		"Cabin walls and berths block walking")
-	var companion_route := [Vector2(0, -5.2), Vector2(.55, .75), Vector2(.55, 1.45), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]
+	var companion_route := [Vector2(0,-5.2), Vector2(.45,-5.2), Vector2(.45,-1.25),
+		Vector2(.55,.75), Vector2(.55,1.45), Vector2(.65,2.20),
+		Vector2(.42,2.85), Vector2(.15,3.20), Vector2(0,3.55)]
 	var companion_clear := true
 	for ri in range(companion_route.size() - 1):
 		companion_clear = companion_clear and ship.boat_local_path_clear(companion_route[ri], companion_route[ri + 1])
 	check(companion_clear, "Companionway stairs connect cockpit to cabin")
-	check(absf(ship.boat_deck_height(Vector2(.55, .90)) - .54) < .01
-		and absf(ship.boat_deck_height(Vector2(.55, 1.10)) - .40) < .01
-		and absf(ship.boat_deck_height(Vector2(.55, 1.30)) - .26) < .01
-		and absf(ship.boat_deck_height(Vector2(.55, 1.60)) - .12) < .01,
-		"Companionway has real descending steps")
+	check(absf(ship.boat_deck_height(Vector2(.55, .90)) - .68) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.10)) - .64) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.30)) - .60) < .01
+		and absf(ship.boat_deck_height(Vector2(.55, 1.60)) - .60) < .01,
+		"Shallow companionway meets the raised cabin sole")
+	await authored_walk_surfaces(world, ship)
 	check(ship.boat_local_requires_crouch(Vector2(.55, .95))
 		and not ship.boat_local_requires_crouch(Vector2(.55, 1.65)),
 		"Low companionway forces crouching only at the door")
