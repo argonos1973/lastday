@@ -8833,6 +8833,14 @@ func _is_near_road(pos: Vector3, margin: float) -> bool:
 			return true
 	return false
 
+func _road_ground_y(x: float, z: float) -> float:
+	# Road paving follows the bed beneath pedestrian bridges. Sampling their
+	# deck raised asphalt into walls and could prematurely end the slope scan.
+	var point := Vector3(x,0,z)
+	if RiverBridges.surface_height(_river_bridges, point) != -INF:
+		return _get_ground_height(point)
+	return _get_exact_ground_y(x,z)
+
 func _create_road() -> void:
 	var road_width := 10.0
 	var seg_length := 10.0
@@ -8840,21 +8848,21 @@ func _create_road() -> void:
 	if _road_segments.is_empty():
 		return
 	# Scan terrain to find where hills/mountains start — filter segments by slope
-	var base_y := _get_exact_ground_y(ROAD_CENTER_X, 0.0)
+	var base_y := _road_ground_y(ROAD_CENTER_X, 0.0)
 	var max_slope := 3.0
 	var road_z_start := ROAD_START_Z
 	var road_z_end := ROAD_END_Z
 	var _zi := 0
 	while _zi < 500:
 		var z_test := -float(_zi) * seg_length
-		if abs(_get_exact_ground_y(ROAD_CENTER_X, z_test) - base_y) > max_slope:
+		if abs(_road_ground_y(ROAD_CENTER_X, z_test) - base_y) > max_slope:
 			road_z_start = z_test + seg_length
 			break
 		_zi += 1
 	_zi = 0
 	while _zi < 500:
 		var z_test := float(_zi) * seg_length
-		if abs(_get_exact_ground_y(ROAD_CENTER_X, z_test) - base_y) > max_slope:
+		if abs(_road_ground_y(ROAD_CENTER_X, z_test) - base_y) > max_slope:
 			road_z_end = z_test - seg_length
 			break
 		_zi += 1
@@ -8919,7 +8927,7 @@ func _create_road() -> void:
 							break
 				var edge_lip := smoothstep(0.75, 1.0, absf(t_w * 2.0 - 1.0))
 				var deck_lift := lerpf(0.036, 0.004, maxf(river_prox, edge_lip * 0.85))
-				var gy: float = _get_exact_ground_y(world_pos.x, world_pos.z) + deck_lift
+				var gy: float = _road_ground_y(world_pos.x, world_pos.z) + deck_lift
 				st.set_color(Color(river_prox, submerged, 0.0, 1.0))
 				st.set_uv(Vector2(world_pos.x,world_pos.z) * 0.5)
 				st.set_uv2(Vector2(t_w * 2.0 - 1.0, world_pos.z))
@@ -8975,7 +8983,7 @@ func _create_road() -> void:
 			var streetlight_pos := _find_roadside_pole_spot(center, across, -1.0, half_w, _placed_roadside_lights, 20.0)
 			if is_finite(streetlight_pos.x):
 				light_accum = 0.0
-				var light_y := _get_exact_ground_y(streetlight_pos.x, streetlight_pos.z)
+				var light_y := _road_ground_y(streetlight_pos.x, streetlight_pos.z)
 				_placed_roadside_lights.append(streetlight_pos)
 				_spawn_external(Q_ENV + "StreetLights.gltf", "RoadLight_%d" % lights_placed, Vector3(streetlight_pos.x, light_y, streetlight_pos.z), Vector3.ONE, Vector3(0, light_yaw, 0), Vector3(0.5, 4.0, 0.5))
 				lights_placed += 1
@@ -9024,7 +9032,7 @@ func _create_road() -> void:
 					var edge_pos: Vector3 = center + across * side * (float(seg["size"].y) * 0.5 - 0.1 + offset_across) + along * t_along
 					if _is_near_river(edge_pos, 2.0):
 						continue
-					var pos := Vector3(edge_pos.x, _get_exact_ground_y(edge_pos.x, edge_pos.z) + 0.02, edge_pos.z)
+					var pos := Vector3(edge_pos.x, _road_ground_y(edge_pos.x, edge_pos.z) + 0.02, edge_pos.z)
 					var density_fade := 1.0 - t
 					var h := _world_rng.randf_range(0.15, 0.35) * density_fade
 					var r := _world_rng.randf_range(0.18, 0.38)

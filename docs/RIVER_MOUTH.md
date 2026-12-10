@@ -126,6 +126,10 @@ no alteran las consultas de profundidad ni la navegación de botes. La ribera
 se extiende a seis metros por lado para suavizar su unión con el terreno,
 con tierra, grava fina y grupos de vegetación.
 
+La carretera utiliza el lecho del terreno bajo los puentes, sin proyectarse
+sobre sus cubiertas. La regresión comprueba los vértices de la carretera real,
+además del paso de la cápsula y del bote con su remero animado.
+
 `RiverBridgeRegression` compara el modelo exportado con las colisiones, cruza
 con la cápsula real y con ambos navegadores de bots y comprueba el hueco bajo
 el puente. Las tomas `puente-pueblo`, `puente-paso`, `puente-ciudad`,
