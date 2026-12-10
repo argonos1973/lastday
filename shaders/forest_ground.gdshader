@@ -15,8 +15,26 @@ uniform float leaf_scale = 0.45;
 uniform bool cut_water_channels = false;
 uniform sampler2D water_channel_mask : filter_nearest, repeat_disable;
 uniform float terrain_extent = 500.0;
+uniform bool coastal_transition = false;
+uniform bool coastal_mesh = false;
+uniform sampler2D beach_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D beach_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 world_position;
 varying vec3 world_normal;
+
+// Shared by the flat mainland and the authored beach. Keep these placement
+// equations in sync with CoastLandscape.mainland_sand_weight.
+float coastal_x(vec2 p) {
+	float w = 5.2*sin(p.y*.011+1.3) + 3.1*sin(p.y*.024+4.2) + 1.8*sin(p.y*.047+.6);
+	float shift = (.7*w+3.0)*smoothstep(18.0,55.0,abs(p.y-690.0));
+	return p.x-500.0-shift;
+}
+
+float coastal_sand_weight(vec2 p, float inland) {
+	float edge = -18.0 + 4.0*sin(p.y*.037+.8) + 2.5*sin(p.y*.109+2.4);
+	float fingers = 1.2*sin(p.x*.43+p.y*.19)*sin(p.y*.31-p.x*.17);
+	return smoothstep(-8.0,7.0,inland-edge+fingers);
+}
 
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -71,4 +89,29 @@ void fragment() {
 	ROUGHNESS = mix(clamp(texture(leaf_roughness, uv).r, 0.68, 0.96), 0.98, exposed);
 	ROUGHNESS = max(.65, ROUGHNESS-wet_bank*.18);
 	SPECULAR = mix(.20,.28,wet_bank);
+	if (coastal_transition && world_position.x > 460.0) {
+		vec2 coast_p = world_position.xz;
+		float inland = coastal_x(coast_p);
+		float sand_weight = coastal_sand_weight(coast_p,inland);
+		vec2 macro_uv = coast_p/27.0;
+		vec2 detail_uv = mat2(vec2(.8,.6),vec2(-.6,.8))*coast_p/3.1;
+		vec3 detail_sand = texture(beach_albedo,detail_uv).rgb;
+		float fine = dot(detail_sand,vec3(.30,.55,.15));
+		vec3 sand = texture(beach_albedo,macro_uv).rgb*vec3(1.14,1.16,1.10)
+			*mix(.84,1.12,smoothstep(.25,.75,fine));
+		if (coastal_mesh) {
+			sand = mix(sand,texture(rock_albedo,coast_p*.32).rgb*.85,COLOR.g);
+		}
+		// Low ground behind the berm is dry. Height alone used to paint
+		// the whole inland overlap as wet sand, revealing the mesh boundary.
+		float wet = (1.0-smoothstep(.30,.57,world_position.y))*smoothstep(-1.8,-.4,inland);
+		sand *= mix(vec3(1.0),vec3(.50,.47,.44),wet);
+		ALBEDO = mix(ALBEDO,sand,sand_weight);
+		vec2 bump = (texture(beach_normal,macro_uv).rg*2.0-1.0)*.55
+			+(texture(beach_normal,detail_uv).rg*2.0-1.0)*.75;
+		vec3 sand_n = normalize(world_normal+vec3(bump.x,0.0,-bump.y)*.32*mix(1.0,.35,wet));
+		NORMAL = normalize(mix(NORMAL,(VIEW_MATRIX*vec4(sand_n,0.0)).xyz,sand_weight));
+		ROUGHNESS = mix(ROUGHNESS,mix(.95,.30,wet),sand_weight);
+		SPECULAR = mix(SPECULAR,mix(.12,.55,wet),sand_weight);
+	}
 }

@@ -21,6 +21,58 @@ func check(ok: bool, label: String) -> void:
 	if not ok:
 		errors += 1
 
+func coast_transition(world: Node3D, forest: ShaderMaterial) -> void:
+	# Render the same small patch with each production material. Different
+	# textures, canopy masks or blend coordinates recreate the hard seam.
+	var coast := preload("res://scripts/CoastLandscape.gd").mainland_ground_material()
+	preload("res://scripts/ForestFloorCover.gd").apply(world,[Vector3(488,0,200)])
+	var viewport := SubViewport.new()
+	viewport.size=Vector2i(32,32)
+	viewport.own_world_3d=true
+	viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := WorldEnvironment.new()
+	environment.environment=Environment.new()
+	environment.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color=Color.WHITE
+	environment.environment.ambient_light_energy=1.0
+	viewport.add_child(environment)
+	var plane := PlaneMesh.new()
+	var arrays := plane.surface_get_arrays(0)
+	var colors := PackedColorArray()
+	colors.resize(arrays[Mesh.ARRAY_VERTEX].size())
+	colors.fill(Color(1,0,0,1))
+	arrays[Mesh.ARRAY_COLOR]=colors
+	var patch := MeshInstance3D.new()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	patch.mesh=mesh
+	viewport.add_child(patch)
+	var camera := Camera3D.new()
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.size=1
+	viewport.add_child(camera)
+	camera.make_current()
+	var max_difference := 0.0
+	var darkest := 1.0
+	for x in [477.0,486.0,491.0,497.0]:
+		patch.position=Vector3(x,.15,200)
+		camera.position=patch.position+Vector3.UP*3
+		camera.look_at(patch.position,Vector3.FORWARD)
+		var samples: Array[Color]=[]
+		for material in [forest,coast]:
+			patch.material_override=material
+			for i in 4:
+				await RenderingServer.frame_post_draw
+			var pixel := viewport.get_texture().get_image().get_pixel(16,16)
+			samples.append(pixel)
+			darkest=minf(darkest,maxf(pixel.r,maxf(pixel.g,pixel.b)))
+		max_difference=maxf(max_difference,Vector3(samples[0].r,samples[0].g,samples[0].b).distance_to(
+			Vector3(samples[1].r,samples[1].g,samples[1].b)))
+	check(darkest>.015 and max_difference<.015,
+		"Forest and beach pixels meet continuously, including canopy and sand: delta=%.5f" % max_difference)
+	viewport.free()
+
 func run() -> void:
 	var world := TestWorld.new()
 	root.add_child(world)
@@ -30,6 +82,8 @@ func run() -> void:
 	var ground := world.get_node("TerrainSurface") as MeshInstance3D
 	check(ground.material_override is ShaderMaterial, "Ground uses blended forest material")
 	check(world.get_node_or_null("TerrainSurfaceDirt") == null, "No overlapping transparent ground layer")
+	if DisplayServer.get_name() != "headless":
+		await coast_transition(world, ground.material_override)
 	world._ensure_grass_batches()
 	for mesh in world.grass_batch_meshes:
 		var arrays: Array = mesh.surface_get_arrays(0)

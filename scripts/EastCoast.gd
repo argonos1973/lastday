@@ -97,7 +97,7 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					m.visibility_range_end_margin=20
 					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				elif name_=="estuary_mainland":
-					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.ground_material()
+					m.material_override=Landscape.rock_material() if str(m.name).ends_with("Details") else Landscape.mainland_ground_material()
 					# Long shoreline bounds must not cull at their distant centre.
 					m.visibility_range_end=0
 					# Sand and seabed only receive shadows: a ground sheet
@@ -291,7 +291,7 @@ static func append_ground_cover(world) -> void:
 			regions.append(Rect2(Vector2(field.x+LANDSCAPE_OFFSET.x,field.z+LANDSCAPE_OFFSET.z),
 				Vector2((field.nx-1)*field.step,(field.nz-1)*field.step)))
 	# Coordinates in the last region are metres inland of the irregular shore.
-	regions.append(Rect2(-18,-488,16,1376))
+	regions.append(Rect2(-32,-488,30,1376))
 	var count:=0
 	var slice_start:=Time.get_ticks_usec()
 	for region_index in regions.size():
@@ -320,8 +320,10 @@ static func append_ground_cover(world) -> void:
 					p.x+=500+shore_shift(p.z)
 					if absf(p.z - Mouth.Z) < Mouth.cut_extent(p.x) or station_contains(p,5.0) or (absf(p.z-690)<32 and inland> -17):
 						continue
-					shore_cover=1.0-smoothstep(-13.0,-2.0,inland)
+					shore_cover=1.0-Landscape.mainland_sand_weight(p)
 					p.y=world._get_exact_ground_y(p.x,p.z)
+					if p.y>1.0 or world._is_near_road(p,1.0) or shore_cover<.04:
+						continue
 				else:
 					p.y=Landscape.height_at(p,LANDSCAPE_OFFSET)
 					if p.y<.75:
@@ -346,10 +348,18 @@ static func append_ground_cover(world) -> void:
 				p.y+=.008
 				var tint:=Color(.20,.30,.10).lerp(Color(.36,.40,.18),tint_roll)
 				tint=tint.lerp(Color(.42,.40,.23),1.0-shore_cover)
-				if kind_roll<.075 and patch>.55 and wear<.35:
+				if mainland and kind_roll<.045 and patch>.55 and shore_cover>.18 and shore_cover<.88:
+					# Decorative scrub uses the existing bush batches without
+					# adding harvest actions or consuming the gameplay RNG.
+					var path: String = world.REAL_BUSH_MODELS[0]
+					var scale_value := lerpf(.15,.25,size_roll)
+					var root: Vector3 = p-Vector3.UP*(world._bush_unit_offset(path)*scale_value)
+					var basis := Basis(Vector3.UP,width_roll*TAU).scaled(Vector3.ONE*scale_value)
+					world._pending_bushes.append({"path":path,"pos":p,"t":Transform3D(basis,root)})
+				elif kind_roll<(.18 if mainland else .075) and patch>.55 and wear<.35:
 					var tuft_rng:=RandomNumberGenerator.new()
 					tuft_rng.seed=hash(p)
-					world._queue_tall_grass_instance(p,lerpf(.30,.52,size_roll),tint,tuft_rng)
+					world._queue_tall_grass_instance(p,lerpf(.45,.78,size_roll) if mainland else lerpf(.30,.52,size_roll),tint,tuft_rng)
 				else:
 					world._queue_grass_instance(p,lerpf(.18,.40,size_roll),lerpf(.35,.65,width_roll),tint)
 				count+=1

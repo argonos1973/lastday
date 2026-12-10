@@ -638,11 +638,17 @@ func run() -> void:
 	var weights_ok:=true
 	var wet_seen:=false
 	var dry_seen:=false
+	var inland_dry:=true
 	for m: MeshInstance3D in beach.find_children("*","MeshInstance3D",true,false):
 		var cols=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 		if str(m.name).begins_with("PlayaTramo"):
 			pieces+=1
 			weights_ok=weights_ok and m.mesh.get_aabb().size.z<=101.0
+			var vertices: PackedVector3Array=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			for i in vertices.size():
+				var p: Vector3=m.transform*vertices[i]
+				if p.x-C.shore_shift(p.z)<-2 and absf(p.z-C.Mouth.Z)>C.Mouth.BANK_WIDTH+5:
+					inland_dry=inland_dry and cols[i].b<.01
 			for c: Color in cols:
 				weights_ok=weights_ok and c.r>=0 and c.r<=1 and c.g>=0 and c.g<=1 and c.b>=0 and c.b<=1
 				wet_seen=wet_seen or c.b>.95
@@ -653,6 +659,7 @@ func run() -> void:
 	beach.free()
 	check(pieces==14 and clutter>=12 and weights_ok and wet_seen and dry_seen,
 		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces,clutter])
+	check(inland_dry,"La franja interior detras de la duna no se pinta como arena mojada")
 	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
 			"rock_07/textures/rock_07_diff_4k.jpg","forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"]:
 		# The dummy renderer cannot report mip levels: read the import recipe.

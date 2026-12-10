@@ -18,6 +18,7 @@ static func apply(world: Node3D, positions: Array) -> void:
 					image.set_pixel(x,z,Color(cover,0,0))
 	var texture := ImageTexture.create_from_image(image)
 	var materials: Array = [preload("res://scripts/MaterialFactory.gd").make_forest_ground_material()]
+	materials.append(preload("res://scripts/CoastLandscape.gd").mainland_ground_material())
 	if world._cached_leafy_material != null: materials.append(world._cached_leafy_material)
 	var south := world.get_node_or_null("SouthernTerrain") as MeshInstance3D
 	if south != null: materials.append(south.material_override)

@@ -22662,6 +22662,7 @@ func _create_leafy_floor_ground() -> void:
 	mesh.size = Vector2(MAP_EXTENT * 2.0, MAP_EXTENT * 2.0)
 	mesh_instance.mesh = mesh
 	_cached_leafy_material = MaterialFactory.make_forest_ground_material().duplicate()
+	_cached_leafy_material.set_shader_parameter("coastal_transition", true)
 	_cached_leafy_material.set_shader_parameter("cut_water_channels", true)
 	_cached_leafy_material.set_shader_parameter("terrain_extent", MAP_EXTENT)
 	_cached_leafy_material.set_shader_parameter("water_channel_mask", _make_water_channel_mask())
@@ -22676,6 +22677,7 @@ func _create_leafy_floor_ground() -> void:
 	extension.position = Vector3(0,0.003,(MAP_EXTENT+CityExpansion.SOUTH_LIMIT)*.5)
 	extension.material_override = MaterialFactory.make_forest_ground_material().duplicate()
 	(extension.material_override as ShaderMaterial).set_shader_parameter("cut_water_channels", false)
+	(extension.material_override as ShaderMaterial).set_shader_parameter("coastal_transition", true)
 	extension.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(extension)
 

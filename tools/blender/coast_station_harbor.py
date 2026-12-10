@@ -832,6 +832,8 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
             shingle = 0.55 * _smooth((patch - 0.62) / 0.3) * math.exp(-((xl - 1.5) / 0.9) ** 2)
             limit = 0.55 + 0.03 * math.sin(gz * 0.9) + 0.025 * math.sin(gz * 0.23 + 1.0)
             wet = max(0.0, min(1.0, (limit - h) / 0.24))
+            # The low inland apron is behind the berm, not below the tide.
+            wet *= _smooth((xl + 1.8) / 1.4)
             blend.append((forest, shingle, wet, 1.0))
     faces = []
     for j in range(nz - 1):

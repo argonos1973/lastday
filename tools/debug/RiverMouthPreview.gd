@@ -16,6 +16,14 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func _shots() -> Array:
+	if "--beach" in OS.get_cmdline_user_args():
+		return [
+			["bosque-playa-aerea", Vector3(511,34,188), Vector3(481,0,220), 64.0],
+			["bosque-playa-paseo", Vector3(492,1.85,190), Vector3(493,.6,232), 68.0],
+			["bosque-playa-tierra", Vector3(506,2.0,212), Vector3(474,1,221), 67.0],
+			["bosque-playa-norte", Vector3(507,21,-363), Vector3(484,0,-330), 64.0],
+			["bosque-playa-sur", Vector3(513,25,582), Vector3(482,0,618), 64.0],
+		]
 	var z := Mouth.Z
 	var seam := Mouth.SURFACE_SEAM_X
 	return [

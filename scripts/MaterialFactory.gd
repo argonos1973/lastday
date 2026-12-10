@@ -209,6 +209,8 @@ static func make_forest_ground_material() -> ShaderMaterial:
 	material.set_shader_parameter("leaf_roughness", load_texture(base + "rough_2k.jpg"))
 	material.set_shader_parameter("soil_albedo", load_texture(POLY_ROCKY_TERRAIN_DIFF))
 	material.set_shader_parameter("variation", forest_variation_texture())
+	material.set_shader_parameter("beach_albedo", load_texture("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
+	material.set_shader_parameter("beach_normal", load_texture("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
 	_mat_cache["forest_ground"] = material
 	return material
 
