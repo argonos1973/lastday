@@ -151,7 +151,17 @@ mismo: crear una **TURN key** en Realtime (no el token del
 túnel), guardar `{"uid":"...","secret":"..."}` en un archivo modo 0600 del
 usuario del orquestador, fuera del repositorio, de `web` y de los volúmenes
 de los contenedores, y apuntar a su ruta con `LD_CLOUD_TURN_KEY_FILE` o
-`turn_key_file` en `state/local-config.json`. No se publican puertos UDP locales.
+`turn_key_file` en `state/local-config.json`.
+
+En modo WebRTC, si `lan_url` contiene una IPv4 privada literal, cada sesión
+publica un puerto UDP únicamente en esa dirección LAN, con el mismo número que su puerto TCP
+de proxy (por defecto, 18100–18119). Selkies usa ese puerto como mux de ICE y
+anuncia la dirección LAN en sus candidatos host; la dirección interna del
+puente Docker no es alcanzable desde otro equipo de la red. El HTTP del
+contenedor sigue publicado solo en loopback. No hace falta abrir puertos en
+el router para el acceso LAN. Las conexiones externas conservan STUN, TURN
+y la alternativa WebSocket; se comprueba el par ICE seleccionado para saber
+qué ruta está utilizando cada navegador.
 
 El host pide credenciales válidas 12 horas al admitir una partida nueva.
 Si falla, arranca con WebSocket. Si funciona, Selkies arranca en WebRTC con

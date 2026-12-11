@@ -296,7 +296,7 @@ def create_container(sess):
         "-v", f"{SUPPORT}/60-lastday-output.conf:/etc/pipewire/pipewire-pulse.conf.d/60-lastday-output.conf:ro",
         "-v", f"{home}:/home/ubuntu",
         "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
-        *transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home),
+        *transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home, LAN_URL, sess["port"]),
         "-e", f"SELKIES_SUBFOLDER=/s/{sid}",
         "-e", "SELKIES_ENABLE_BASIC_AUTH=true", "-e", "SELKIES_BASIC_AUTH_USER=ubuntu",
         "-e", f"SELKIES_BASIC_AUTH_PASSWORD={passwd}", "-e", f"PASSWD={passwd}",

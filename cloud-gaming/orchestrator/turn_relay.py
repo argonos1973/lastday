@@ -1,11 +1,33 @@
 """Prepare per-session ICE configuration without exposing the TURN key to Docker."""
 import json
 import re
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-def transport_args(key_file, home):
+def _lan_ice_args(lan_url, port):
+    """Expose one ICE UDP socket on the configured private LAN address.
+
+    Docker's bridge address is unreachable from LAN browsers. The mapped
+    socket and advertised host candidate must have the same address/port;
+    STUN and TURN candidates remain available for browsers outside the LAN.
+    HTTP continues to use its separate loopback-only TCP publication.
+    """
+    try:
+        address = IPv4Address(urlsplit(lan_url).hostname or "")
+    except ValueError:
+        return []
+    networks = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    if not any(address in IPv4Network(network) for network in networks) or not 1024 <= port <= 65535:
+        return []
+    return ["-p", f"{address}:{port}:{port}/udp",
+            "-e", f"SELKIES_WEBRTC_PUBLIC_IP={address}",
+            "-e", f"SELKIES_WEBRTC_UDP_MUX_PORT={port}"]
+
+
+def transport_args(key_file, home, lan_url="", port=0):
     websocket = ["-e", "SELKIES_MODE=websockets", "-e", "SELKIES_ENABLE_DUAL_MODE=false"]
     if not key_file:
         return websocket
@@ -38,4 +60,5 @@ def transport_args(key_file, home):
         return websocket
     return ["-e", "SELKIES_MODE=webrtc", "-e", "SELKIES_ENABLE_DUAL_MODE=true",
             "-e", "SELKIES_WEBRTC_ICE_LITE=false",
-            "-e", "SELKIES_RTC_CONFIG_JSON=/home/ubuntu/.config/turn-ice.json"]
+            "-e", "SELKIES_RTC_CONFIG_JSON=/home/ubuntu/.config/turn-ice.json",
+            *_lan_ice_args(lan_url, port)]
