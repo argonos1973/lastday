@@ -116,12 +116,29 @@ def webrtc_summary(lines):
         return {}
     inner = line[line.index("{") + 1:line.rindex("}")]
     objects = {}
-    for key, value in re.findall(r'([A-Za-z0-9_.-]+)="((?:[^"\\]|\\.)*)"', inner):
-        m = re.match(r"^([a-z-]+?)(?:-([A-Z][A-Za-z0-9_]*))?\.(\w+)$", key)
-        if not m:
+    # Browser report ids can contain characters outside Prometheus' usual
+    # label-name alphabet. Parse the label boundary instead of guessing that
+    # alphabet, then split the flattened key at its final dot. The object id is
+    # also present as a field, so even the first (unsuffixed) object of a type
+    # can still be matched back to candidate-pair local/remoteCandidateId.
+    labels = re.findall(r'([^=]+?)="((?:[^"\\]|\\.)*)"(?:,|$)', inner)
+    types = ("candidate-pair", "local-candidate", "remote-candidate", "inbound-rtp",
+             "outbound-rtp", "data-channel", "codec", "transport")
+    for key, value in labels:
+        key = key.strip()
+        base, dot, field = key.rpartition(".")
+        if not dot or not base or not field:
             continue
-        typ, oid, field = m.groups()
-        objects.setdefault((typ, oid or ""), {})[field] = value
+        typ = oid = ""
+        for candidate in types:
+            if base == candidate:
+                typ = candidate
+                break
+            if base.startswith(candidate + "-"):
+                typ, oid = candidate, base[len(candidate) + 1:]
+                break
+        if typ:
+            objects.setdefault((typ, oid), {})[field] = value
 
     def number(text):
         try:
@@ -157,10 +174,17 @@ def webrtc_summary(lines):
     # nomination, so fall back to the worst round trip of any working pair.
     pairs = [o for (t, _), o in objects.items() if t == "candidate-pair" and o.get("state") == "succeeded"]
     if pairs:
-        pair = max(pairs, key=lambda o: number(o.get("bytesReceived")) or 0)
+        selected_ids = {o.get("selectedCandidatePairId") for (t, _), o in objects.items()
+                        if t == "transport" and o.get("selectedCandidatePairId")}
+        nominated = [o for o in pairs
+                     if str(o.get("nominated", "")).lower() == "true"
+                     or str(o.get("selected", "")).lower() == "true"
+                     or o.get("id") in selected_ids]
+        pair = max(nominated or pairs, key=lambda o: number(o.get("bytesReceived")) or 0)
+        pair_traffic = number(pair.get("bytesReceived")) or 0
         rtts = [n for n in (number(o.get("currentRoundTripTime")) for o in pairs) if n is not None]
         rtt = number(pair.get("currentRoundTripTime"))
-        if rtts and (rtt is None or not (number(pair.get("bytesReceived")) or 0)):
+        if rtts and (rtt is None or not pair_traffic):
             # No traffic anywhere means the media pair can no longer be told
             # apart; the worst working round trip is the honest upper bound.
             rtt = max(rtts)
@@ -169,6 +193,45 @@ def webrtc_summary(lines):
         total, count = number(pair.get("totalRoundTripTime")), number(pair.get("responsesReceived"))
         if total is not None and count:
             out["webrtc_rtt_ms_mean"] = round(1000 * total / count, 1)
+
+        # Archive the selected ICE path without addresses. host/srflx/prflx mean
+        # direct UDP in practice here; relay on either end means TURN. When the
+        # post-disconnect report has forgotten which pair carried media, omit
+        # these fields rather than guessing from an idle pair.
+        if nominated or pair_traffic:
+            def candidate(kind, ident):
+                if not ident:
+                    return None
+                for (t, oid), o in objects.items():
+                    if t == kind and (o.get("id") == ident or oid == ident):
+                        return o
+                return None
+
+            def clean(value):
+                text = re.sub(r"[^a-z0-9_-]", "", str(value or "").lower())[:24]
+                return text or None
+
+            local = candidate("local-candidate", pair.get("localCandidateId"))
+            remote = candidate("remote-candidate", pair.get("remoteCandidateId"))
+            local_type = clean((local or {}).get("candidateType"))
+            remote_type = clean((remote or {}).get("candidateType"))
+            local_protocol = clean((local or {}).get("protocol"))
+            remote_protocol = clean((remote or {}).get("protocol"))
+            relay_protocol = clean((local or {}).get("relayProtocol") or (remote or {}).get("relayProtocol"))
+            for key, value in (("webrtc_local_candidate_type", local_type),
+                               ("webrtc_remote_candidate_type", remote_type),
+                               ("webrtc_local_protocol", local_protocol),
+                               ("webrtc_remote_protocol", remote_protocol)):
+                if value:
+                    out[key] = value
+            protocols = [p for p in (local_protocol, remote_protocol) if p]
+            if "relay" in (local_type, remote_type):
+                proto = relay_protocol or next((p for typ, p in
+                                                ((local_type, local_protocol), (remote_type, remote_protocol))
+                                                if typ == "relay" and p), None) or (protocols[0] if protocols else "")
+                out["webrtc_media_path"] = "turn-" + proto if proto else "turn"
+            elif protocols:
+                out["webrtc_media_path"] = protocols[0] + "-direct"
     return out
 
 

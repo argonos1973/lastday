@@ -199,7 +199,12 @@ Salen de las etiquetas de la métrica `webrtc_statistics_info`, que Selkies
 rellena con el RTCStatsReport del navegador y conserva después de la
 desconexión. Los contadores de flujo son acumulados de sesión; el RTT es la
 última muestra del par nominado (o la peor de los pares vivos si el informe
-final llegó tras cortarse ICE). Las plazas en WebSocket no tienen esa métrica
+final llegó tras cortarse ICE). Cuando el informe conserva el par que llevó
+tráfico, el resumen archiva también el tipo de candidato local/remoto
+(`host`, `srflx`, `prflx` o `relay`), su protocolo y `webrtc_media_path`
+(`udp-direct`, `tcp-direct`, `turn-udp` o `turn-tcp`), sin guardar direcciones
+IP. Si ICE ya se había desmontado y ese par es ambiguo, esos campos se omiten
+en lugar de adivinarlos. Las plazas en WebSocket no tienen esa métrica
 y mantienen solo `backpressure_episodes`/`omitted_frame_runs`.
 `SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked` es obligatorio en el arranque:
 sin ese ajuste el navegador no envía `_stats_video` y el archivo solo tendría
