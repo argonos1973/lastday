@@ -3,6 +3,10 @@ extends RefCounted
 const Mouth = preload("res://scripts/RiverMouth.gd")
 const Bridges = preload("res://scripts/RiverBridges.gd")
 const ASSETS := ["riparian_sedge", "riparian_willow"]
+const GRASS_TINTS := [
+	Color(.68,.83,.72), Color(.87,1.0,.80),
+	Color(1.0,.94,.64), Color(.78,.93,1.0),
+]
 static var _meshes: Array = []
 static var _meshes_loaded := false
 
@@ -21,7 +25,7 @@ static func _load_meshes() -> void:
 			_meshes[variant] = (parts[0] as MeshInstance3D).mesh
 			var foliage := ShaderMaterial.new()
 			foliage.shader = preload("res://shaders/riparian_foliage.gdshader")
-			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.12,.19,.055))
+			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.14,.24,.085))
 			_meshes[variant].surface_set_material(0, foliage)
 		source.free()
 
@@ -79,24 +83,28 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 	if not lake and include_grass:
 		var grass_rng := RandomNumberGenerator.new()
 		grass_rng.seed = hash([center,size,yaw,61421])
-		var stations := maxi(1,ceili(size.x/.85))
-		# Overlapping, jittered tufts cover the six-metre bank rather than
-		# isolated patches. Each root still samples its own physical terrain.
+		var stations := maxi(1,ceili(size.x/1.25))
+		# Loose groups and small gaps break up the bank. Short and medium
+		# tufts predominate, with occasional tall growth beside the water.
 		for side in [-1.0,1.0]:
 			for i in stations:
-				for row in 7:
-					var distance := (i+.5)*size.x/stations-size.x*.5+grass_rng.randf_range(-.22,.22)
+				for row in 5:
+					var distance := (i+.5)*size.x/stations-size.x*.5+grass_rng.randf_range(-.42,.42)
 					var station := center+along*distance
+					var density := .80+.14*sin(station.x*.17+station.z*.11)
+					if grass_rng.randf() > density*(.70 if row == 4 else 1.0):
+						continue
 					var fringe := .45+.48*sin(station.x*.13+station.z*.11)+.24*sin(station.z*.37-station.x*.09)
-					var offset := .65+row*.82+grass_rng.randf_range(-.18,.18)+maxf(row-3.0,0.0)/3.0*fringe
+					var offset := .70+row*1.05+grass_rng.randf_range(-.32,.32)+float(row)/4.0*fringe
 					var pos: Vector3 = center+along*distance+across*side*(size.y*.5+offset)
 					if not _can_plant(world,pos):
 						continue
 					pos.y = float(world.call("_get_ground_height",pos))+.008
-					var width := grass_rng.randf_range(1.08,1.38)
-					# Shorter, irregular outer tufts merge into the forest
-					# floor instead of forming a straight vertical hedge.
-					var tall := grass_rng.randf_range(1.05,1.42)*(1.0-.45*pow(float(row)/6.0,4.0))
+					var width := grass_rng.randf_range(.75,1.12)
+					var growth := grass_rng.randf()
+					var tall := grass_rng.randf_range(.32,.54) if growth < .40 else (
+						grass_rng.randf_range(.55,.84) if growth < .85 else grass_rng.randf_range(.90,1.16))
+					tall *= 1.0-.22*pow(float(row)/4.0,3.0)
 					var basis := Basis(Vector3.UP,grass_rng.randf()*TAU).scaled(Vector3(width,tall,width))
 					batches[0].append(Transform3D(basis,pos))
 	return batches
@@ -149,12 +157,16 @@ static func _build_batches(world, batches: Array, harvestable := false) -> Node3
 			var origin := Vector3((cell.x+.5)*48.0,0,(cell.y+.5)*48.0)
 			var multi := MultiMesh.new()
 			multi.transform_format = MultiMesh.TRANSFORM_3D
+			multi.use_colors = variant == 0
 			multi.mesh = _meshes[variant]
 			multi.instance_count = cells[cell].size()
 			for i in range(multi.instance_count):
 				var local: Transform3D = cells[cell][i]
 				local.origin -= origin
 				multi.set_instance_transform(i,local)
+				if variant == 0:
+					var tone := posmod(hash(cells[cell][i].origin),GRASS_TINTS.size())
+					multi.set_instance_color(i,GRASS_TINTS[tone])
 			var node := MultiMeshInstance3D.new()
 			node.name = "BankVariant%d_%d_%d" % [variant,cell.x,cell.y]
 			node.position = origin

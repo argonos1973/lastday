@@ -47,11 +47,14 @@ red. El servidor utiliza la misma sección de la desembocadura que el cliente.
 
 ## Hierba alta y arbustos
 
-Las riberas del río tienen una franja de unos seis metros de hierba alta,
-con matas superpuestas de aproximadamente 1,4–1,9 m de altura. Cada raíz
-se apoya en el terreno real; las carreteras y los accesos a los puentes
-quedan libres. Se conservan los lotes espaciales de 48 m, sin sombras ni
-colisiones por planta.
+Las riberas del río tienen grupos de hierba repartidos en una franja de unos
+seis metros, con pequeños claros y bastante menos densidad que la antigua
+franja continua. Predominan matas bajas y medianas, de unos 0,35–1,1 m, junto
+a algunas altas de hasta 1,55 m. Cuatro tonos de verde se mezclan por mata
+mediante el color de instancia, sin duplicar materiales ni lotes de dibujo.
+Cada raíz se apoya en el terreno real; las carreteras y los accesos a los
+puentes quedan libres. Se conservan los lotes espaciales de 48 m, sin sombras
+ni colisiones por planta.
 
 Los sauces bajos de ríos y lago se pueden cortar con cuchillo o hacha
 en la mano, mediante la interacción habitual. El corte consume cinco

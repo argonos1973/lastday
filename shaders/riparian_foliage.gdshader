@@ -10,9 +10,10 @@ void vertex() {
 	VERTEX.z += cos(TIME*.9+world.x*.25)*.035*VERTEX.y;
 }
 void fragment() {
-	ALBEDO = leaf_color.rgb * mix(.72,1.12,clamp(blade_height,0.0,1.3));
+	vec3 foliage_color = leaf_color.rgb * COLOR.rgb;
+	ALBEDO = foliage_color * mix(.72,1.12,clamp(blade_height,0.0,1.3));
 	NORMAL = normalize(NORMAL * .55 + (VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz * .45);
 	ROUGHNESS = .95;
 	SPECULAR = .12;
-	BACKLIGHT = leaf_color.rgb * .22;
+	BACKLIGHT = foliage_color * .22;
 }

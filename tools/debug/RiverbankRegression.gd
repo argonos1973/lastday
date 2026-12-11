@@ -51,6 +51,9 @@ func run() -> void:
 		var sides := [0,0]
 		var placed_count := 0
 		var rendered_count := 0
+		var grass_colors := {}
+		var min_height := INF
+		var max_height := 0.0
 		for node in bank.get_children():
 			var mm: MultiMesh = node.multimesh
 			check(mm.mesh.get_aabb().size.x < 3.0, "Individual plants replace rigid six-metre bank shelves")
@@ -59,6 +62,11 @@ func run() -> void:
 			for i in mm.instance_count:
 				var pos: Vector3 = node.transform * mm.get_instance_transform(i).origin
 				check(absf(pos.y-world._get_ground_height(pos)-.008) < .001,"Batched roots remain grounded on an uneven bank")
+				if str(node.name).begins_with("BankVariant0_"):
+					grass_colors[mm.get_instance_color(i).to_html()] = true
+					var height := mm.get_instance_transform(i).basis.get_scale().y * mm.mesh.get_aabb().size.y
+					min_height = minf(min_height,height)
+					max_height = maxf(max_height,height)
 		for batch in batches:
 			for t: Transform3D in batch:
 				var side := (t.origin-center).dot(across)
@@ -78,8 +86,12 @@ func run() -> void:
 						nearest = minf(nearest,Vector2(point.x-t.origin.x,point.z-t.origin.z).length())
 					samples += 1
 					covered += int(nearest < .9)
-		check(float(covered)/samples > .97,"Dense tall tufts cover almost all of both banks")
-		check(batches[0].size() > 400,"A thirty-metre reach has a continuous tall-grass strip")
+		check(float(covered)/samples > .50 and float(covered)/samples < .95,
+			"Riverbanks retain planted groups and small clearings")
+		check(batches[0].size() > 120 and batches[0].size() < 280,
+			"A thirty-metre reach has moderate grass density instead of a continuous wall")
+		check(grass_colors.size() >= 3 and min_height < .70 and max_height > 1.15,
+			"Rendered grass batches mix green tones and short, medium and tall tufts")
 		check(Banks.placements(world,center,Vector2(30,8),yaw,false)[1] == batches[1],
 			"Authoritative shrubs are independent of cosmetic grass generation")
 		bank.free()
@@ -98,7 +110,7 @@ func run() -> void:
 	course.free()
 	world.road = true
 	var path := Banks.create(world,Vector3(150,0,-130),Vector2(30,8),0)
-	check(path.get_child_count() == 0,"Dense vegetation keeps road approaches clear")
+	check(path.get_child_count() == 0,"Bank vegetation keeps road approaches clear")
 	path.free()
 	world.road = false
 	var bridge := Node3D.new()
@@ -113,7 +125,7 @@ func run() -> void:
 	world.free()
 	await harvest_regression()
 	if errors == 0:
-		print("PASS: dense grounded banks, clear approaches, cuttable shrubs, observer depletion and saved cuts")
+		print("PASS: varied grounded banks, clear approaches, cuttable shrubs, observer depletion and saved cuts")
 	print("RIVERBANK_ERRORS=",errors)
 	quit(1 if errors else 0)
 
