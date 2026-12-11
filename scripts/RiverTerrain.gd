@@ -7,6 +7,7 @@ const GRID := TILE + 1
 const Course = preload("res://scripts/RiverCourse.gd")
 
 static func build(world, render: bool, extent: int, south: int) -> void:
+	world._river_ground_tiles.clear()
 	var tiles := {}
 	for s: Dictionary in world.river_segments_data:
 		var center := Vector2(s.center.x,s.center.z)
@@ -79,6 +80,22 @@ static func bed(world, p: Vector2, candidates: Array, indexed := false) -> Vecto
 			bank_height = maxf(bank_height, weight*(v.x+.08))
 	return Vector2(wet_floor if wet_floor != INF else bank_height,influence)
 
+## Sample the actual collision triangles. Analytic ford edges can change depth
+## inside a grid cell; using them directly makes server-driven actors jump.
+static func surface_height(tiles: Dictionary, p: Vector2, extent: float) -> float:
+	var corner := Vector2i(((p+Vector2.ONE*extent)/TILE).floor())*TILE-Vector2i.ONE*int(extent)
+	var heights: PackedFloat32Array = tiles.get(corner,PackedFloat32Array())
+	if heights.is_empty():
+		return -INF
+	var local := p-Vector2(corner)
+	var cell := Vector2i(local.floor())
+	var fraction := local-Vector2(cell)
+	var i := cell.y*GRID+cell.x
+	if fraction.x+fraction.y <= 1.0:
+		return heights[i]+fraction.x*(heights[i+1]-heights[i])+fraction.y*(heights[i+GRID]-heights[i])
+	return heights[i+GRID+1]+(1.0-fraction.x)*(heights[i+GRID]-heights[i+GRID+1]) \
+		+(1.0-fraction.y)*(heights[i+1]-heights[i+GRID+1])
+
 static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Array, material: Material) -> void:
 	var heights := PackedFloat32Array()
 	heights.resize(GRID*GRID)
@@ -120,6 +137,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	shape.map_width = GRID
 	shape.map_depth = GRID
 	shape.map_data = heights
+	world._river_ground_tiles[Vector2i(corner)] = heights
 	cs.shape = shape
 	cs.position = Vector3(corner.x+TILE*.5,0,corner.y+TILE*.5)
 	body.add_child(cs)

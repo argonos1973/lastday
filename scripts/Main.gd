@@ -23,8 +23,6 @@ const AudioSystemScript = preload("res://scripts/AudioSystem.gd")
 const WorldActionScript = preload("res://scripts/WorldAction.gd")
 const RiverCourse = preload("res://scripts/RiverCourse.gd")
 const RiverTerrain = preload("res://scripts/RiverTerrain.gd")
-const RiverBridges = preload("res://scripts/RiverBridges.gd")
-var _river_bridges: Array[Node3D] = []
 const RiverWaterScript = preload("res://scripts/RiverWater.gd")
 const FishControllerScript = preload("res://scripts/FishController.gd")
 const WildlifeControllerScript = preload("res://scripts/WildlifeController.gd")
@@ -8837,11 +8835,6 @@ func _is_near_road(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _road_ground_y(x: float, z: float) -> float:
-	# Road paving follows the bed beneath pedestrian bridges. Sampling their
-	# deck raised asphalt into walls and could prematurely end the slope scan.
-	var point := Vector3(x,0,z)
-	if RiverBridges.surface_height(_river_bridges, point) != -INF:
-		return _get_ground_height(point)
 	return _get_exact_ground_y(x,z)
 
 func _create_road() -> void:
@@ -16137,6 +16130,7 @@ func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) 
 	)
 
 var _riverbed_installed := false
+var _river_ground_tiles: Dictionary = {}
 var _default_watercourses: Array = []
 
 func has_physical_riverbed() -> bool:
@@ -16145,7 +16139,6 @@ func has_physical_riverbed() -> bool:
 func _create_river_ground(render: bool) -> void:
 	RiverTerrain.build(self,render,int(MAP_EXTENT),int(CityExpansion.SOUTH_LIMIT))
 	_riverbed_installed = true
-	_river_bridges = RiverBridges.create(self, render)
 
 func _default_river_segments() -> Array:
 	if _default_watercourses.is_empty():
@@ -16246,8 +16239,7 @@ func _legacy_river_depth(segment: Dictionary, world_pos: Vector3) -> float:
 			return _ford_depth_cap(world_pos, clamp(min(side_depth, length_depth) * 3.0, 0.18, 2.5))
 	return 0.0
 
-## Road beds remain shallow fords below the new pedestrian bridges.
-## Keep the physical channel available to boats independently of foot routing.
+## Shallow road fords share their physical bed with the water depth query.
 const FORD_DEPTH := 0.45
 func _ford_depth_cap(pos: Vector3, depth: float) -> float:
 	if depth > FORD_DEPTH and _is_on_road(pos):
@@ -16255,9 +16247,6 @@ func _ford_depth_cap(pos: Vector3, depth: float) -> float:
 	return depth
 
 func _is_bot_river_ford(pos: Vector3) -> float:
-	var crossing := RiverBridges.crossing_cell(_river_bridges, pos)
-	if crossing >= 0 and get_river_depth_at(pos) > .05:
-		return 1.0 if crossing == 1 else 0.0
 	# Coste de agua para la nav de los bots, no una puerta binaria: la
 	# carretera/vado y la ribera seca cuestan 1; el agua profunda sigue siendo
 	# transitable cuando no hay alternativa, pero el A* paga por entrar en ella.
@@ -16272,9 +16261,6 @@ func _is_bot_river_ford(pos: Vector3) -> float:
 	return 1.0 + depth * 8.0
 
 func _is_bot_river_dry_cell(pos: Vector3) -> float:
-	var crossing := RiverBridges.crossing_cell(_river_bridges, pos)
-	if crossing >= 0 and get_river_depth_at(pos) > .05:
-		return 1.0 if crossing == 1 else 0.0
 	# Grafo seco paralelo: los vados de carretera permanecen abiertos, pero el
 	# agua fuera de ellos es infranqueable para un bot frio/mojado. Esto evita
 	# planificar un atajo que _bot_cold_water_limit tendria que vetar al pie.
@@ -19623,9 +19609,6 @@ var _ground_exclude_refresh := 0.0
 var _ground_exclude_count := -1
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
-	var bridge_y := RiverBridges.surface_height(_river_bridges, Vector3(x,0,z), from_y)
-	if bridge_y != -INF:
-		return bridge_y
 	if Coast.BOUNDS.has_point(Vector2(x,z)):
 		var bed := east_ground_hit(Vector3(x,0,z))
 		if not bed.is_empty():
@@ -19742,7 +19725,9 @@ func _get_ground_height(pos: Vector3) -> float:
 		if not candidates.is_empty():
 			var bed := RiverTerrain.bed(self,Vector2(pos.x,pos.z),candidates,true)
 			if bed.y > 0.0:
-				var ground := lerpf(.1,bed.x,bed.y)
+				var ground := RiverTerrain.surface_height(_river_ground_tiles,Vector2(pos.x,pos.z),MAP_EXTENT)
+				if ground == -INF:
+					ground = lerpf(.1,bed.x,bed.y)
 				if HighMountainZone.in_bounds_xz(pos.x,pos.z):
 					ground = maxf(ground,HighMountainZone.ground_height_at(pos))
 				return ground

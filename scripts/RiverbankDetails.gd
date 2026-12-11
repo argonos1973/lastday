@@ -1,7 +1,6 @@
 extends RefCounted
 ## Individually grounded riparian plants, batched across adjacent reaches.
 const Mouth = preload("res://scripts/RiverMouth.gd")
-const Bridges = preload("res://scripts/RiverBridges.gd")
 const ASSETS := ["riparian_sedge", "riparian_willow"]
 const GRASS_TINTS := [
 	Color(.68,.83,.72), Color(.87,1.0,.80),
@@ -36,13 +35,6 @@ static func _can_plant(world: Node3D, pos: Vector3) -> bool:
 		return false
 	if world.has_method("_is_on_road") and bool(world.call("_is_on_road",pos)):
 		return false
-	var bridges = world.get("_river_bridges")
-	if bridges is Array:
-		for bridge: Node3D in bridges:
-			var local := bridge.to_local(pos)
-			if absf(local.x) < float(Bridges.SPEC.data.width)*.5+1.5 \
-					and absf(local.z) < float(Bridges.SPEC.data.profile.back()[0])+2.0:
-				return false
 	return true
 
 static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float, include_grass := true) -> Array:

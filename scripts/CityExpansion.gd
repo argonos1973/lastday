@@ -98,8 +98,7 @@ static func create(world: Node3D, server: bool) -> Node3D:
   # Cars and plaza are shared with dedicated-server collision setup.
  return district
 
-# The original ford remains below the footbridge. Its gravel apron and shore
-# stones follow the bed and banks, never the pedestrian deck above them.
+## Dress the shallow road crossing with gravel and stones on its bed and banks.
 static func _ford(world: Node3D) -> void:
  if world.river_segments_data.is_empty() or world._road_segments.is_empty():
   return

@@ -491,9 +491,10 @@ const TORCH_CROUCH_TURN_RIGHT_FBX := "res://assets/animations/Crouch Torch Turn 
 const TORCH_CROUCH_IDLE_FBX := "res://assets/animations/Crouch Torch Idle 01.glb"
 const TORCH_CROUCH_WALK_FBX := "res://assets/animations/Crouch Torch Walk Forward.glb"
 const DRINK_ANIMATION_GLB := "res://assets/animations/Drinking.glb"
-const PUNCH_ANIMATION_GLB := "res://assets/animations/Cross Punch.glb"
-const MELEE_DEATH_ANIMATION_GLB := "res://assets/animations/Standing Death Forward 02.glb"
-const HIT_ANIMATION_GLB := "res://assets/animations/Head Hit.glb"
+## Combat donor rigs retain animation data without uploading character textures.
+const PUNCH_ANIMATION_GLB := "res://assets/animations/punch_rig.scn"
+const MELEE_DEATH_ANIMATION_GLB := "res://assets/animations/melee_death_rig.scn"
+const HIT_ANIMATION_GLB := "res://assets/animations/melee_hit_rig.scn"
 const SHOT_ANIMATION_GLB := "res://assets/animations/RecibirDisparo.glb"
 const GIVE_FOOD_ANIMATION_GLB := "res://assets/animations/GiveFood.glb"
 const BOW_SHOOT_ANIMATION_GLB := "res://assets/animations/BowShoot.glb"

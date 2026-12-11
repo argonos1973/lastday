@@ -4,7 +4,6 @@ const Banks = preload("res://scripts/RiverbankDetails.gd")
 class World extends Node3D:
 	var blocked := false
 	var road := false
-	var _river_bridges: Array[Node3D] = []
 	var river_segments_data: Array = []
 	func _is_on_road(_pos: Vector3) -> bool:
 		return road
@@ -113,12 +112,6 @@ func run() -> void:
 	check(path.get_child_count() == 0,"Bank vegetation keeps road approaches clear")
 	path.free()
 	world.road = false
-	var bridge := Node3D.new()
-	world.add_child(bridge)
-	bridge.position = Vector3(150,0,-130)
-	world._river_bridges.append(bridge)
-	check(not Banks._can_plant(world,bridge.position+Vector3(0,0,10)),
-		"Bridge entrances retain a dry clear approach beyond the last log")
 	world.blocked = true
 	var joint := Banks.create(world, Vector3.ZERO, Vector2(30,8), 0)
 	check(joint.get_child_count() == 0, "Overlapping water at a junction suppresses bank props")
