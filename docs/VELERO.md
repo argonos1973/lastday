@@ -20,9 +20,9 @@ permiten acostarse si el barco está parado o fondeado; **B/D** despiertan.
 objetos entre el inventario y los 24 espacios de carga (600 kg en total).
 **Y** suelta el remolque o vuelve a atar un bote vacío cercano, también mientras
 el patrón camina por cubierta. Ambos barcos deben ir a menos de 0,5 m/s.
-La cuerda solo se dibuja mientras existe un auxiliar amarrado. **J** pasa
+La cuerda solo se dibuja mientras existe un auxiliar amarrado. **Mayús+J** pasa
 del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
-parado, **J** regresa al timón libre y **Y** recoge el bote. El auxiliar
+parado, **Mayús+J** regresa al timón libre y **Y** recoge el bote. El auxiliar
 es una barca del juego con remos, ocupación y posición persistentes.
 
 En el Aurora, **E** deja la rueda para caminar. Se rodea el pedestal por un
@@ -32,12 +32,19 @@ camarote, también al despertar. Los escalones a
 ambos lados de esa entrada dan acceso a las cubiertas laterales y a proa.
 Para volver a gobernar hay que acercarse a la rueda y pulsar **E**.
 
-**Mayús+R** iza o arría las velas del Aurora, también desde cubierta.
-El crucero empieza con las velas recogidas y echar el ancla las recoge.
-Al levarla, hay que izarlas para navegar. Esta elección se conserva en la
-partida y se sincroniza con los demás jugadores. **R** sigue controlando
-el trimado automático. El panel de instrumentos mantiene visibles estas
-acciones, el amarre, el ancla y las opciones del camarote.
+On Aurora, **J** equips an item from a shoulder, and the inventory's **Use**
+action equips the selected item. Using equipment at the wheel releases the helm
+before equipping it. **Right mouse** aims, **left mouse** fires, and **R** reloads
+an equipped firearm. **S** changes the sitting/prone posture; movement or **E**
+gets up without returning to the wheel. Drinking preserves seated and crouched
+postures and shows the bottle in the animated hand to other players.
+
+**Shift+R** raises or lowers Aurora's sails, including while walking on deck.
+The cruiser starts with its sails lowered, and anchoring lowers them.
+After weighing anchor, raise the sails to resume sailing. This choice is saved
+and synchronized with other players. With no firearm equipped, **R** controls
+automatic sail trim. The instrument panel keeps the sail, tow, anchor,
+and cabin controls visible.
 
 La tabla y el izado automático siguientes corresponden al balandro Esperanza:
 
@@ -74,14 +81,20 @@ tanto en el timón como de pasajero. Al usar un alimento, una botella o un
 botiquín, el personaje suelta los mandos con la mano izquierda unos segundos
 y se lleva la mano a la boca; la derecha sigue en la caña o la escota.
 Mientras dura el trago o el bocado el barco no responde a la caña ni a la
-escota, así que conviene hacerlo con rumbo libre o mar abierto. Las armas y
-las herramientas siguen sin poder empuñarse a bordo.
+escota, así que conviene hacerlo con rumbo libre o mar abierto.
+Esperanza keeps its seated sailing controls; Aurora allows weapons and tools
+after leaving its wheel.
 
 En el Aurora también se puede comer y beber caminando por cubierta o dentro
 del camarote. En el camarote se mantiene el cuerpo agachado durante el bocado
 para no atravesar el techo. Las latas cerradas necesitan un cuchillo o hacha
 en el inventario: el primer **Comer** abre una lata y el siguiente consume
 una porción. No hace falta empuñar la herramienta mientras se ocupa el timón.
+
+In Aurora's cabin, **F**, **B**, or **D** starts resting at a free bunk.
+**B/D** wakes the character onto the cabin aisle, still crouched below the roof.
+If sleep and energy were already full, resting continues until interrupted;
+otherwise, reaching full rest wakes the character automatically.
 
 ## Viento, mar y sonido
 
@@ -154,8 +167,12 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd
 "$GODOT_SAIL" --path . --script tools/debug/SailboatRegression.gd -- --render
 "$GODOT_SAIL" --headless --path . --script tools/debug/CruiserRegression.gd
+"$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --actions
 "$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --helm-preview
 "$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --cabin-preview
+# Run these in separate terminals; wait for CRUISER_NETWORK_READY before the client.
+"$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-server
+"$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-client
 "$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --dock-only
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail --light-wind

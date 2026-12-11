@@ -27,7 +27,7 @@ func warm_up() -> void:
 
 func burst(at: Vector3, direction: Vector3, muzzle: Node3D = null) -> void:
 	marker = weakref(muzzle) if is_instance_valid(muzzle) else null
-	global_position = muzzle.global_position if is_instance_valid(muzzle) else at
+	global_position = muzzle.global_position if is_instance_valid(muzzle) and muzzle.is_inside_tree() else at
 	remaining = .15
 	light.light_energy = 5.0
 	set_process(true)
@@ -36,7 +36,7 @@ func _process(delta: float) -> void:
 	if not is_inside_tree():
 		return
 	var muzzle = marker.get_ref() if marker != null else null
-	if is_instance_valid(muzzle):
+	if is_instance_valid(muzzle) and muzzle.is_inside_tree():
 		global_position = muzzle.global_position
 	elif remaining <= 0.0 and is_instance_valid(owner_body):
 		# En reposo acompaña al portador a la altura del pecho.

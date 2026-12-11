@@ -104,6 +104,19 @@ func run():
 	check(shot_player.max_polyphony == 1,"Sniper shot keeps a single voice")
 	shot_player.stop();shot_player.stream=null
 	await casing_contacts(scene, actor)
+	var flash := preload("res://scripts/CombatMuzzleFlash.gd").new()
+	actor.add_child(flash)
+	actor._rifle_muzzle.position = Vector3(2, 1.4, -3)
+	flash.burst(actor._rifle_muzzle.global_position, Vector3.FORWARD, actor._rifle_muzzle)
+	var fired_at: Vector3 = flash.global_position
+	actor.remove_child(actor._rifle_muzzle)
+	flash._process(.02)
+	check(flash.global_position.is_equal_approx(fired_at),
+		"Stowing a cached weapon leaves its last flash at the fired position")
+	flash._process(.2)
+	check(flash.light.light_energy == 0 and flash.marker == null,
+		"A detached muzzle expires without reading a transform outside the tree")
+	actor._rifle_muzzle.free()
 	actor.stats.free();scene.free()
 	print("RIFLE_BURST_ERRORS=",errors);quit(1 if errors else 0)
 

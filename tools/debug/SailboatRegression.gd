@@ -745,12 +745,93 @@ func wait_for(condition: Callable, seconds: float, label: String) -> bool:
 	check(ok, label)
 	return ok
 
+## Exercise Aurora's accepted equipment and bunk transitions through real RPCs.
+## The graphical cruiser fixture covers keys and bone poses; this pair checks
+## that equipment waits for authority and that walking reaches the server's bunk.
+func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionary) -> void:
+	var net = world.net
+	if server:
+		print("CRUISER_NETWORK_READY")
+		var stood := false
+		var slept := false
+		var woke := false
+		var deadline := Time.get_ticks_msec() + 40000
+		while Time.get_ticks_msec() < deadline:
+			boat._physics_process(.05)
+			stood = stood or boat.occupant_standing
+			slept = slept or not boat.sleepers.is_empty()
+			woke = woke or (slept and boat.sleepers.is_empty() and boat.occupant_standing)
+			if counts.connected > 0 and counts.gone > 0:
+				break
+			await create_timer(.05).timeout
+		check(stood and slept and woke,
+			"ENet: server accepted leaving the wheel, sleeping in a bunk, and waking (%s/%s/%s)" % [stood, slept, woke])
+		check(counts.gone > 0 and boat.occupant == 0 and boat.sleepers.is_empty(),
+			"ENet: disconnect releases the cruiser and its bunk")
+		return
+	if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
+			8, "ENet: cruiser client connected"):
+		return
+	net.is_connected = true
+	var id: int = net.get_my_id()
+	net.request_rowboat.rpc_id(1, "east:hello")
+	net.request_rowboat.rpc_id(1, "eastlarge:hello")
+	if not await wait_for(func(): return net.east_boat_states.has("eastlarge"), 5, "ENet: cruiser snapshot received"):
+		return
+	net.request_rowboat.rpc_id(1, "eastlarge:enter")
+	if not await wait_for(func(): return actor.rowing_boat == boat, 5, "ENet: the player boards the wheel"):
+		return
+	actor.set_process(true)
+	actor.set_physics_process(true)
+	actor.stats.sleep = 100.0
+	actor.stats.energy = 100.0
+	check(actor.receive_pickup_item(Fixtures.ItemScript.create("Rifle francotirador", "weapon_rifle", 4.0, 1, 0.0)),
+		"ENet: receive a shoulder weapon")
+	# Boarding and helm changes share the server's action cooldown.
+	await create_timer(.3).timeout
+	check(actor.use_back_item() and actor.get_held_item() == null and not actor._boat_standing,
+		"ENet: the equipment request leaves inventory unchanged before the standing reply")
+	if not await wait_for(func(): return actor._boat_standing and actor._has_rifle_equipped(), 4,
+			"ENet: the accepted standing reply equips the selected weapon"):
+		return
+	actor._store_held_item()
+	for point: Vector2 in [Vector2(.45, -5.1), Vector2(.45, -1.25), Vector2(.55, .75),
+			Vector2(.55, 1.45), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]:
+		actor._boat_local_offset = point
+		if not await wait_for(func(): return Vector2(boat._stand_offset.x, boat._stand_offset.z).distance_to(point) < .04,
+				2, "ENet: server confirms deck position %s" % point):
+			return
+	check(boat.can_sleep(id), "ENet: the cabin prompt recognizes a reachable bunk")
+	actor._boat_sleep_key_pressed()
+	if not await wait_for(func(): return actor.is_sleeping and boat.is_sleeping_aboard(id), 4,
+			"ENet: the cabin request receives the sleeping snapshot"):
+		return
+	var stable := true
+	var until := Time.get_ticks_msec() + 750
+	while Time.get_ticks_msec() < until:
+		stable = stable and actor.is_sleeping and actor.is_sleeping_on_bed and boat.is_sleeping_aboard(id)
+		await process_frame
+	check(stable and bool(boat.rider_pose(actor).get("bunk", false)),
+		"ENet: a fully rested player keeps the visible bunk pose over repeated snapshots")
+	actor._boat_sleep_key_pressed()
+	await wait_for(func(): return not actor.is_sleeping and not boat.is_sleeping_aboard(id) and actor._boat_standing,
+		4, "ENet: waking releases the bunk and restores walking")
+	check(actor.is_crouching and boat.is_sheltered(boat.to_local(actor.global_position)),
+		"ENet: the waking player remains below the cabin roof")
+	stable = true
+	until = Time.get_ticks_msec() + 750
+	while Time.get_ticks_msec() < until:
+		stable = stable and not actor.is_sleeping and actor._boat_standing and not boat.is_sleeping_aboard(id)
+		await process_frame
+	check(stable, "ENet: repeated post-wake snapshots keep walking enabled")
+
 ## Real ENet peers exercise the existing RPCs, including an older coastal
 ## client which never announces sailing support. Run server, skipper, crew,
 ## and --legacy clients as separate processes on loopback port 15574.
 func network_trial() -> void:
 	var args := OS.get_cmdline_user_args()
 	var server := "--net-server" in args
+	var cruiser := "--cruiser" in args
 	var crew_client := "--crew" in args
 	var legacy := "--legacy" in args
 	var world := Fixtures.TestWorld.new()
@@ -805,18 +886,22 @@ func network_trial() -> void:
 	var actor
 	if not legacy:
 		C.create(world, server)
-		boat = world.east_boats.eastsail
+		boat = world.east_boats.eastlarge if cruiser else world.east_boats.eastsail
 		if server:
+			if cruiser:
+				boat.release_tow()
 			boat.position = OPEN_WATER
 			boat.rotation.y = aim(boat, 65, 270)
 			boat.set_physics_process(false)
 			wind(7.7, 270)
 		else:
-			actor = Fixtures.TestPlayer.new()
+			actor = VisualPlayer.new() if cruiser else Fixtures.TestPlayer.new()
 			world.player = actor
 			world.add_child(actor)
 			actor.position = OPEN_WATER
-	if server:
+	if cruiser:
+		await cruiser_network_actions(world, boat, actor, server, counts)
+	elif server:
 		print("SAIL_NETWORK_READY")
 		var first := 0
 		var sailed := false

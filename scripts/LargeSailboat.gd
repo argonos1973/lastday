@@ -909,7 +909,11 @@ func _nearest_free_bunk(local: Vector3, max_distance := 1.45) -> int:
 	return best
 
 
+## A dedicated server has no rendered player. Its accepted walking offset is
+## the authoritative position for deck actions, including bunk proximity.
 func _actor_local_on_deck(peer_id: int) -> Vector3:
+	if _authority() and _networked() and peer_id != local_peer() and peer_id == occupant and occupant_standing:
+		return _stand_offset
 	var actor := _actor_for(peer_id)
 	return to_local(actor.global_position) if actor != null else Vector3.INF
 
@@ -1005,7 +1009,7 @@ func _sync_sleepers() -> void:
 	if in_bunk != _local_bunk:
 		_local_bunk = in_bunk
 		if in_bunk:
-			actor.start_sleep()
+			actor.start_sleep(actor.global_position, true)
 		elif actor.is_sleeping:
 			actor.stop_sleep()
 	elif in_bunk and not actor.is_sleeping:
@@ -1639,9 +1643,9 @@ func transfer_tender(sender: int) -> bool:
 	return true
 
 
+## Local actions follow the walker's live offset; server actions use the
+## accepted deck position even when no rendered actor exists.
 func _standing_position_for(peer_id: int) -> Vector3:
-	# `_stand_offset` es el punto donde el timonel se levantó; no se mueve al
-	# caminar. Para acciones/contexto hay que mirar la posición real del actor.
 	var actual := _actor_local_on_deck(peer_id)
 	if actual.is_finite() and boat_local_walkable(Vector2(actual.x, actual.z)):
 		return actual
@@ -1656,7 +1660,7 @@ func deck_controls() -> PackedStringArray:
 		controls.append(GameLang.t("Mayús+R: izar velas", "Shift+R: raise sails") if sails_lowered \
 			else GameLang.t("Mayús+R: arriar velas", "Shift+R: lower sails"))
 		controls.append(GameLang.t("Y: amarrar bote cercano", "Y: attach nearby rowboat") if towed_boat_id.is_empty() \
-			else GameLang.t("Y: soltar bote · J: pasar al bote", "Y: release tender · J: board tender"))
+			else GameLang.t("Y: soltar bote · Mayús+J: pasar al bote", "Y: release tender · Shift+J: board tender"))
 	if can_operate_anchor(local_peer()):
 		controls.append(GameLang.t("G: levar ancla", "G: weigh anchor") if anchored else GameLang.t("G: echar ancla", "G: drop anchor"))
 	if occupant_standing and occupant == local_peer():
@@ -1706,7 +1710,9 @@ func request_action(sender: int, action: String) -> void:
 				sails_lowered = action == "sails_lower"
 				_send_state()
 			return
-		"stand":
+		"stand", "leave_helm":
+			if action == "leave_helm" and occupant_standing:
+				return
 			if occupant == sender and not sleepers.has(sender) and _rate_ok(sender):
 				var actor := _actor_for(sender)
 				var helm := _seat_origin(-1)

@@ -64,6 +64,8 @@ func run() -> void:
 	check(cold_sleeper.health <= 60.0 + 0.001, "Hypothermic sleeping must not heal, got %f" % cold_sleeper.health)
 	if failures == 0:
 		print("PASS: sleep drains slower — day %.4f/s, night %.4f/s (3x day)" % [day_rate, night_rate])
+	for stats in [day, night, tired, sleeper, sick_sleeper, cold_sleeper]:
+		stats.free()
 	quit(1 if failures else 0)
 
 func _keep_alive(s) -> void:

@@ -21,11 +21,235 @@ func capture(filename: String) -> void:
 func press_boat_key(actor, code: Key, shift := false) -> void:
 	var key := InputEventKey.new()
 	key.keycode = code
+	key.physical_keycode = code
 	key.pressed = true
 	key.shift_pressed = shift
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	actor._input(key)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func advance_aboard(actor, ship, frames: int) -> void:
+	for frame in frames:
+		actor._physics_process_impl(1.0 / 60.0)
+		actor._process(1.0 / 60.0)
+		ship._process(1.0 / 60.0)
+		await process_frame
+
+func onboard_actions() -> void:
+	Engine.max_fps = 60
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	var sailing = preload("res://tools/debug/SailboatRegression.gd")
+	world.net = sailing.SailNetwork.new()
+	world.net.is_connected = false
+	world.net.is_dedicated_server = false
+	world.add_child(world.net)
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	world.add_child(ship)
+	world.east_boats["eastlarge"] = ship
+	ship.set_process(false)
+	ship.set_physics_process(false)
+	ship.anchored = true
+	var actor = sailing.VisualPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	ship.occupant = 1
+	ship.passenger = actor
+	actor.begin_rowing(ship)
+	var hud := preload("res://scripts/HUD.gd").new()
+	hud.player = actor
+	world.add_child(hud)
+	var light := DirectionalLight3D.new()
+	world.add_child(light)
+	light.rotation_degrees = Vector3(-50, 30, 0)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color.WHITE
+	world.add_child(environment)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	camera.position = Vector3(.95, 3.1, -3.0)
+	camera.look_at(Vector3(0, 2.5, -5.1))
+	camera.make_current()
+	await advance_aboard(actor, ship, 10)
+	actor.stats.thirst = 20.0
+	var bottle = Item.create("Botella de agua", "water", .5, 1, 20.0)
+	actor.inventory.add_item(bottle)
+	bottle = actor.inventory.items.back()
+	var skeleton: Skeleton3D = actor._find_skeleton(actor.third_person_model)
+	var contact := {"gap": INF, "bottle": false, "socket_gap": 0.0, "front": false}
+	skeleton.skeleton_updated.connect(func():
+		if actor._consumption_pending or (actor.is_puppet and actor._puppet_action_audio_kind == "drink"):
+			var hand := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton, "mixamorig_LeftHand"))
+			var mouth: Vector3 = actor._sailing_mouth_target(actor.third_person_model.global_transform)
+			contact.gap = minf(contact.gap, skeleton.to_global(skeleton.get_bone_global_pose(hand).origin).distance_to(mouth))
+			contact.bottle = contact.bottle or (is_instance_valid(actor._drink_hand_root) and actor._drink_hand_root.get_child_count() > 0)
+			if actor._sailing_consumption_progress() > .3 and actor._sailing_consumption_progress() < .7:
+				var wrist: Vector3 = skeleton.to_global(skeleton.get_bone_global_pose(hand).origin)
+				var head := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton, "mixamorig_Head"))
+				var head_position: Vector3 = skeleton.to_global(skeleton.get_bone_global_pose(head).origin)
+				contact.front = contact.front or (wrist - head_position).dot(actor.third_person_model.global_basis.z.normalized()) > .03
+				contact.socket_gap = maxf(contact.socket_gap, wrist.distance_to(actor._drink_hand_root.global_position))
+	)
+	hud.selected_slot_index = actor.inventory.items.find(bottle)
+	hud._on_drink_pressed()
+	check(actor._consumption_pending, "Beber from the actual inventory menu starts at the wheel")
+	var deadline := Time.get_ticks_msec() + 15000
+	var captured := false
+	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+		if not captured and actor._sailing_consumption_progress() > .4 and DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+			capture("acciones-bebiendo-timon.png")
+			captured = true
+	check(actor.stats.thirst > 20.0 and bottle.durability < 100.0, "Drinking aboard consumes water and restores thirst")
+	check(contact.bottle and float(contact.gap) < .25, "Drinking visibly carries a bottle to the mouth: %.3f" % contact.gap)
+	check(contact.front and float(contact.socket_gap) < .25,
+		"The sip stays in front of the face and the bottle follows the rendered hand: %.3f" % contact.socket_gap)
+	actor.cancel_active_action()
+	actor.is_puppet = true
+	contact.gap = INF
+	contact.bottle = false
+	contact.front = false
+	contact.socket_gap = 0.0
+	for frame in int(actor._drink_animation_length * 35):
+		if frame % 6 == 0:
+			actor.puppet_apply(actor.global_position, actor.rotation.y, "drink")
+		await advance_aboard(actor, ship, 1)
+	check(contact.bottle and float(contact.gap) < .25, "Repeated remote pose packets show the same bottle and sip without restarting: %.3f" % contact.gap)
+	check(contact.front and float(contact.socket_gap) < .25, "The remote bottle follows the final modified hand")
+	actor.puppet_apply(actor.global_position, actor.rotation.y, "idle")
+	await advance_aboard(actor, ship, 2)
+	check(actor._drink_hand_root.get_child_count() == 0 and not actor._consumption_audio.playing,
+		"A remote completed sip removes the bottle and stops its audio")
+	actor.is_puppet = false
+
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_E)
+	await advance_aboard(actor, ship, 2)
+	actor._boat_local_offset = Vector2(.45, -2.0)
+	await advance_aboard(actor, ship, 2)
+	press_boat_key(actor, KEY_S)
+	check(actor.is_sitting, "S sits down on the deck")
+	var seated_position: Vector2 = actor._boat_local_offset
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.action_press("move_forward")
+	await advance_aboard(actor, ship, 5)
+	check(actor._boat_local_offset.distance_to(seated_position) < .01, "Sitting never slides over the deck during the posture transition")
+	await advance_aboard(actor, ship, 30)
+	Input.action_release("move_forward")
+	check(not actor.is_sitting and not actor.is_prone, "Movement stands up from a seated deck posture")
+	press_boat_key(actor, KEY_S)
+	press_boat_key(actor, KEY_E)
+	check(not actor.is_sitting and actor._boat_standing and ship.occupant_standing,
+		"E stands up from the deck without trying to teleport to the wheel")
+
+	var rifle = Item.create("Rifle francotirador", "weapon_rifle", 4.0, 1, 0.0)
+	check(actor.receive_pickup_item(rifle), "Acquire a rifle for the shoulder shortcut")
+	check(actor.get_held_item() == null and actor._stored_back_items.any(func(data): return not data.is_empty()), "Rifle starts on a shoulder")
+	press_boat_key(actor, KEY_J)
+	await advance_aboard(actor, ship, 2)
+	check(actor._has_rifle_equipped(), "J equips the shoulder weapon while walking aboard")
+	if actor.get_held_item() == null:
+		actor.use_back_item()
+	actor._rifle_magazine = 0
+	actor._rifle_reserve_ammo = 5
+	press_boat_key(actor, KEY_R)
+	check(actor._is_reloading, "R reloads an equipped weapon on deck")
+	actor.cancel_active_action()
+	actor._store_held_item()
+	actor._boat_local_offset = Vector2(0, -5.10)
+	await advance_aboard(actor, ship, 3)
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_E)
+	await advance_aboard(actor, ship, 3)
+	check(not actor._boat_standing, "Return to the wheel before using the equipment menu")
+	var shoulder: int = actor.BACK_SLOT_LEFT if actor._is_back_slot_occupied(actor.BACK_SLOT_LEFT) else actor.BACK_SLOT_RIGHT
+	hud._on_use_back_item_pressed(shoulder)
+	await advance_aboard(actor, ship, 30)
+	check(actor._has_rifle_equipped() and actor._boat_standing and ship.occupant_standing,
+		"Using equipment immediately after taking the wheel survives the action cooldown and waits for confirmation")
+	ship._request_times.clear()
+	ship.request_action(1, "leave_helm")
+	check(actor._has_rifle_equipped() and ship.occupant_standing, "A repeated release request cannot retake the wheel or stow the weapon")
+	var aim := InputEventMouseButton.new()
+	aim.button_index = MOUSE_BUTTON_RIGHT
+	aim.pressed = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor._input(aim)
+	await advance_aboard(actor, ship, 18)
+	check(actor._is_aiming and absf(actor.camera.position.z) < .5, "Weapon aiming uses the player's eye rather than the boat chase camera")
+	var pitch: float = actor._pitch
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(30, -150)
+	actor._input(motion)
+	await advance_aboard(actor, ship, 2)
+	check(actor._pitch > pitch and absf(actor.camera.rotation.x - actor._pitch) < .06,
+		"Mouse movement controls vertical aim aboard")
+	actor._rifle_magazine = 2
+	actor._shoot_cooldown = 0
+	var shot := InputEventMouseButton.new()
+	shot.button_index = MOUSE_BUTTON_LEFT
+	shot.pressed = true
+	actor._input(shot)
+	check(actor._rifle_magazine == 1, "The normal fire input shoots an equipped rifle aboard")
+	actor._cancel_aim()
+	actor.cancel_active_action()
+	actor._store_held_item()
+
+	actor._boat_local_offset = Vector2(0, 3.4)
+	await advance_aboard(actor, ship, 40)
+	actor.stats.thirst = 20.0
+	contact.gap = INF
+	contact.bottle = false
+	var cabin_top: float = body_top(actor, ship).y
+	var max_cabin_top := cabin_top
+	hud.selected_slot_index = actor.inventory.items.find(bottle)
+	hud._on_drink_pressed()
+	check(actor._consumption_pending, "Beber starts from the actual inventory menu in the cabin")
+	deadline = Time.get_ticks_msec() + 15000
+	captured = false
+	camera.position = Vector3(.65, 1.95, 1.65)
+	camera.look_at(Vector3(0, 1.8, 3.4))
+	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+		max_cabin_top = maxf(max_cabin_top, body_top(actor, ship).y)
+		if not captured and actor._sailing_consumption_progress() > .4 and DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+			capture("acciones-bebiendo-camarote.png")
+			captured = true
+	check(actor.stats.thirst > 20.0 and actor.is_crouching and max_cabin_top <= cabin_top + .15,
+		"Drinking restores thirst without standing through the cabin roof")
+	check(contact.bottle and float(contact.gap) < .25, "The crouched drinking hand and bottle reach the mouth: %.3f" % contact.gap)
+	actor.stats.sleep = 100.0
+	actor.stats.energy = 100.0
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_F)
+	await advance_aboard(actor, ship, 45)
+	check(actor.is_sleeping and ship.is_sleeping_aboard(1), "F lies in the cabin bunk and remains resting even when already rested")
+	check(bool(ship.rider_pose(actor).get("bunk", false)), "The occupied bunk owns the visible sleeping pose")
+	if DisplayServer.get_name() != "headless":
+		actor.camera.make_current()
+		await RenderingServer.frame_post_draw
+		capture("acciones-litera.png")
+	press_boat_key(actor, KEY_D)
+	await advance_aboard(actor, ship, 3)
+	check(not actor.is_sleeping and not ship.is_sleeping_aboard(1) and actor._boat_standing,
+		"D wakes up onto the cabin aisle")
+	actor.stats.sleep = 99.0
+	actor.stats.energy = 99.0
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_F)
+	await advance_aboard(actor, ship, 120)
+	check(not actor.is_sleeping and not ship.is_sleeping_aboard(1) and actor.stats.sleep == 100.0,
+		"Sleep still finishes automatically after actually recovering missing rest")
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	world.net.is_connected = false
+	print("CRUISER_ACTION_ERRORS=", errors)
+	quit(int(errors > 0))
 
 func inventory_meals(world, ship) -> void:
 	var actor = world.player
@@ -592,6 +816,9 @@ func cabin_preview() -> void:
 	quit(int(errors > 0))
 
 func run() -> void:
+	if "--actions" in OS.get_cmdline_user_args():
+		await onboard_actions()
+		return
 	if "--helm-preview" in OS.get_cmdline_user_args():
 		await occupied_helm()
 		return

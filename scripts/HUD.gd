@@ -3799,8 +3799,11 @@ func _on_drink_pressed() -> void:
 	var item = player.inventory.items[real_idx]
 	if str(item.item_type) != "water":
 		return
-	player._select_held_item(real_idx)
-	player._drink_held_item()
+	if player._uses_sailing_consumption_pose():
+		player._consume_aboard(item)
+	else:
+		player._select_held_item(real_idx)
+		player._drink_held_item()
 	selected_slot_index = -1
 	_close_context_menu()
 	if inventory_visible:
