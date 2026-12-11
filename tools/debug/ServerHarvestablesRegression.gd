@@ -50,6 +50,7 @@ func run() -> void:
 	root.add_child(ded)
 	ded._military_tent_pos = Vector3(200.0, 0.0, 200.0)
 	ded.HOUSE_FOOTPRINTS.append({"origin": ded._military_tent_pos, "w": 9.0, "d": 12.0})
+	ded.river_segments_data = ded._default_river_segments()
 	ded._create_fruit_trees()
 	ded._create_harvestable_bushes()
 
@@ -58,6 +59,7 @@ func run() -> void:
 	root.add_child(client)
 	client._military_tent_pos = Vector3(200.0, 0.0, 200.0)
 	client.HOUSE_FOOTPRINTS.append({"origin": client._military_tent_pos, "w": 9.0, "d": 12.0})
+	client.river_segments_data = client._default_river_segments()
 	client._create_fruit_trees()
 	client._create_harvestable_bushes()
 
@@ -82,6 +84,15 @@ func run() -> void:
 		if not d["fell_bush"].has(aid):
 			missing_on_ded += 1
 	check(missing_on_ded == 0, "every client fell_bush id exists on the server")
+	var river_bushes := 0
+	var river_mismatches := 0
+	for aid: String in c["fell_bush"]:
+		if aid.begins_with("fell_bush_river_"):
+			river_bushes += 1
+			if not d["fell_bush"].has(aid) or c["fell_bush"][aid].position.distance_to(d["fell_bush"][aid].position) > .001:
+				river_mismatches += 1
+	check(river_bushes > 100 and river_mismatches == 0,"Riverside shrub IDs and roots match client/server")
+	check(ded._bush_mm_entries.is_empty(),"Dedicated riverside harvestables allocate no plant render batches")
 
 	# Metas que consumen los bots en _find_forage_target/_bot_forage_complete.
 	var some_fruit = d["pick_fruit"].values()[0]

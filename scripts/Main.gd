@@ -10918,6 +10918,7 @@ func _create_harvestable_bushes() -> void:
 		spos.y = _get_exact_ground_y(spos.x, spos.z)
 		_create_harvestable_bush(spos, bush_rng, is_ded)
 		south_placed += 1
+	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_ded)
 
 # Un arbusto cosechable: consume los mismos draws de bush_rng en cliente y
 # servidor (shuffle -> scale -> yaw / base_color) para que la posicion del

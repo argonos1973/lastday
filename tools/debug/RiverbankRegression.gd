@@ -3,13 +3,29 @@ const Banks = preload("res://scripts/RiverbankDetails.gd")
 
 class World extends Node3D:
 	var blocked := false
+	var road := false
+	var _river_bridges: Array[Node3D] = []
 	var river_segments_data: Array = []
+	func _is_on_road(_pos: Vector3) -> bool:
+		return road
 	func get_river_depth_at(_pos: Vector3) -> float:
 		return 1.0 if blocked else 0.0
 	func _can_place_ground_vegetation(_pos: Vector3, _margin: float, _short_grass := false) -> bool:
 		return true
 	func _get_ground_height(pos: Vector3) -> float:
 		return .3 + .2*sin(pos.x*.11) + .15*cos(pos.z*.19)
+
+class HarvestWorld extends "res://scripts/Main.gd":
+	var saves := 0
+	func _ready() -> void: set_process(false)
+	func _exit_tree() -> void: pass
+	func _save_world_change_silent() -> void: saves += 1
+
+class Actor extends Node3D:
+	signal notice(message: String)
+	var held: Item
+	var is_dead := false
+	func get_held_item(): return held
 
 var errors := 0
 func check(ok: bool, msg: String) -> void:
@@ -50,6 +66,22 @@ func run() -> void:
 				placed_count += 1
 		check(sides[0] > 0 and sides[1] > 0, "Both river banks receive rooted plants")
 		check(rendered_count == placed_count, "Spatial batching retains every selected plant")
+		var along := Vector3(cos(deg_to_rad(yaw)),0,-sin(deg_to_rad(yaw)))
+		var covered := 0
+		var samples := 0
+		for side in [-1.0,1.0]:
+			for x in range(-14,15,2):
+				for offset in [1.0,2.0,3.0,4.0,5.0]:
+					var point: Vector3 = center+along*x+across*side*(4.0+offset)
+					var nearest := INF
+					for t: Transform3D in batches[0]:
+						nearest = minf(nearest,Vector2(point.x-t.origin.x,point.z-t.origin.z).length())
+					samples += 1
+					covered += int(nearest < .9)
+		check(float(covered)/samples > .97,"Dense tall tufts cover almost all of both banks")
+		check(batches[0].size() > 400,"A thirty-metre reach has a continuous tall-grass strip")
+		check(Banks.placements(world,center,Vector2(30,8),yaw,false)[1] == batches[1],
+			"Authoritative shrubs are independent of cosmetic grass generation")
 		bank.free()
 	var lake := Banks.create(world, Vector3.ZERO, Vector2(150,90), 0)
 	var count := 0
@@ -64,11 +96,89 @@ func run() -> void:
 	var course := Banks.create_course(world)
 	check(course.get_child_count() < world.river_segments_data.size()*2, "Adjacent reaches share spatial batches instead of separate draw objects")
 	course.free()
+	world.road = true
+	var path := Banks.create(world,Vector3(150,0,-130),Vector2(30,8),0)
+	check(path.get_child_count() == 0,"Dense vegetation keeps road approaches clear")
+	path.free()
+	world.road = false
+	var bridge := Node3D.new()
+	world.add_child(bridge)
+	bridge.position = Vector3(150,0,-130)
+	world._river_bridges.append(bridge)
+	check(not Banks._can_plant(world,bridge.position+Vector3(0,0,10)),
+		"Bridge entrances retain a dry clear approach beyond the last log")
 	world.blocked = true
 	var joint := Banks.create(world, Vector3.ZERO, Vector2(30,8), 0)
 	check(joint.get_child_count() == 0, "Overlapping water at a junction suppresses bank props")
 	world.free()
+	await harvest_regression()
 	if errors == 0:
-		print("PASS: rooted banks, rotated segments, bounded lake coverage, shared batches, open river junctions")
+		print("PASS: dense grounded banks, clear approaches, cuttable shrubs, observer depletion and saved cuts")
 	print("RIVERBANK_ERRORS=",errors)
 	quit(1 if errors else 0)
+
+func harvest_world(depleted: Array = []) -> HarvestWorld:
+	var world := HarvestWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world._depleted_action_ids.assign(depleted)
+	world.river_segments_data = world._default_river_segments()
+	Banks.create_harvestable_bushes(world,false)
+	return world
+
+func harvest_regression() -> void:
+	var world := harvest_world()
+	check(world.world_actions_by_id.size() > 100,"Production river and lake banks offer cuttable shrubs")
+	if world.world_actions_by_id.is_empty():
+		world.free()
+		return
+	var ids: Array = world.world_actions_by_id.keys()
+	var cut_ids: Array = []
+	var actor := Actor.new()
+	world.add_child(actor)
+	for tool in ["Cuchillo","Hacha"]:
+		var id: String = ids[cut_ids.size()]
+		var action: WorldAction = world.world_actions_by_id[id]
+		actor.position = action.position
+		check(WorldAction.get_nearby_interactables(actor.position,3.0).has(action),
+			"The normal interaction index exposes the riverside bush")
+		check(action.collision_layer == 0,"Cuttable bushes do not obstruct bank traversal")
+		actor.held = null
+		var drops_before: int = world._dropped_items.size()
+		await world._execute_world_action(action,actor)
+		check(not action.depleted and world._dropped_items.size() == drops_before,
+			"Empty hands cannot cut a bush or create extra resources")
+		actor.held = Item.create(tool,"tool_axe" if tool == "Hacha" else "weapon",.8,1,0.0)
+		var durability: float = actor.held.durability
+		var entry: Dictionary = world._bush_mm_entries[world._bush_pos_key(action.position)]
+		var old_transform: Transform3D = entry.mmis[0].multimesh.get_instance_transform(entry.inst)
+		await world._execute_world_action(action,actor)
+		check(action.depleted and world.is_action_depleted(id),"Cutting with "+tool+" depletes the actual bush")
+		check(actor.held.durability < durability,"Cutting wears the held tool")
+		var hidden: Transform3D = entry.mmis[0].multimesh.get_instance_transform(entry.inst)
+		check(hidden.basis.get_scale().length() < .001 and hidden.origin.is_equal_approx(old_transform.origin),
+			"Only the cut bush disappears from its shared render batch")
+		cut_ids.append(id)
+	var sticks := 0
+	var seeds := 0
+	for drop: Dictionary in world._dropped_items:
+		sticks += int(drop.name == "Palo")
+		seeds += int(drop.name == "Semillas")
+	check(sticks == 6 and seeds == 2 and world.saves == 2,
+		"Two real cuts save depletion and produce six sticks and two seed drops")
+	var observer := harvest_world()
+	var untouched_id: String = ids[2]
+	for id: String in cut_ids:
+		var action: WorldAction = observer.world_actions_by_id[id]
+		var entry: Dictionary = observer._bush_mm_entries[observer._bush_pos_key(action.position)]
+		observer._net_world_action_completed(id,[], "",Vector3.ZERO)
+		check(observer.is_action_depleted(id) and entry.mmis[0].multimesh.get_instance_transform(entry.inst).basis.get_scale().length() < .001,
+			"Replicated depletion hides the same riverside bush for an observer")
+	check(not observer.is_action_depleted(untouched_id),"Neighbouring bushes remain available")
+	var restored := harvest_world(world._depleted_action_ids)
+	for id: String in cut_ids:
+		check(not restored.world_actions_by_id.has(id),"Saved cuts stay absent when the world is rebuilt")
+	check(restored.world_actions_by_id.has(untouched_id),"Uncut bushes survive a world rebuild")
+	world.free()
+	observer.free()
+	restored.free()

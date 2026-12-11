@@ -45,6 +45,25 @@ de dibujarse a más de 320 m; las colisiones siguen activas.
 No cambian los identificadores de barcos, asientos, partidas ni mensajes de
 red. El servidor utiliza la misma sección de la desembocadura que el cliente.
 
+## Hierba alta y arbustos
+
+Las riberas del río tienen una franja de unos seis metros de hierba alta,
+con matas superpuestas de aproximadamente 1,4–1,9 m de altura. Cada raíz
+se apoya en el terreno real; las carreteras y los accesos a los puentes
+quedan libres. Se conservan los lotes espaciales de 48 m, sin sombras ni
+colisiones por planta.
+
+Los sauces bajos de ríos y lago se pueden cortar con cuchillo o hacha
+en la mano, mediante la interacción habitual. El corte consume cinco
+segundos, desgasta la herramienta y deja tres palos y semillas. Desaparece
+solo ese arbusto para todos los jugadores y el corte se conserva al guardar
+y volver a entrar. La hierba alta sigue siendo vegetación visual.
+
+`RiverbankRegression` comprueba cobertura, raíces, accesos, cortes reales,
+desgaste, recursos, observadores y reconstrucción con cortes guardados.
+`ServerHarvestablesRegression` compara posiciones e identificadores
+de los arbustos entre cliente y servidor.
+
 ## Medición
 
 Apple M2, Godot 4.7, Compatibility, 1280×720, sin VSync. Comparación con

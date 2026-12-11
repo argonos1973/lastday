@@ -311,6 +311,7 @@ func _fast_world() -> void:
 	Coast.create(world, false)
 	world._world_rng.seed = GameConst.WORLD_SEED
 	await world._create_mountain_river()
+	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(world,false)
 	await world._flush_prop_batches()
 	world._load_forest_tree_pack()
 	var trees: Node3D = Coast.Landscape.preview_forest(world._forest_tree_meshes, true)

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Individually grounded riparian plants, batched across adjacent reaches.
 const Mouth = preload("res://scripts/RiverMouth.gd")
+const Bridges = preload("res://scripts/RiverBridges.gd")
 const ASSETS := ["riparian_sedge", "riparian_willow"]
 static var _meshes: Array = []
 static var _meshes_loaded := false
@@ -24,7 +25,23 @@ static func _load_meshes() -> void:
 			_meshes[variant].surface_set_material(0, foliage)
 		source.free()
 
-static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float) -> Array:
+static func _can_plant(world: Node3D, pos: Vector3) -> bool:
+	if Mouth.sand_weight(pos.x,pos.z) > .35 \
+			or float(world.call("get_river_depth_at",pos)) > .02 \
+			or not bool(world.call("_can_place_ground_vegetation",pos,-1.0)):
+		return false
+	if world.has_method("_is_on_road") and bool(world.call("_is_on_road",pos)):
+		return false
+	var bridges = world.get("_river_bridges")
+	if bridges is Array:
+		for bridge: Node3D in bridges:
+			var local := bridge.to_local(pos)
+			if absf(local.x) < float(Bridges.SPEC.data.width)*.5+1.5 \
+					and absf(local.z) < float(Bridges.SPEC.data.profile.back()[0])+2.0:
+				return false
+	return true
+
+static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float, include_grass := true) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([center, size, yaw])
 	var along := Vector3(cos(deg_to_rad(yaw)), 0, -sin(deg_to_rad(yaw)))
@@ -46,20 +63,42 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 			else:
 				outward = across * float(side)
 				pos = center + along * (float(i + .5) * size.x / count - size.x * .5) + outward * (size.y * .5 + .12)
-			# Leave open muddy reaches between clumps. Six-metre flat modules
-			# floated above the bank's slope and formed rectangular grassy ledges.
+			# Shrubs keep a separate, sparse layout. Their IDs and positions
+			# never depend on the density or rendering of the tall grass.
 			var plant_count := rng.randi_range(3,8) if rng.randf() < .8 else 0
 			for plant in range(plant_count):
 				var root_pos := pos + Vector3.UP.cross(outward) * rng.randf_range(-2.8,2.8) + outward * rng.randf_range(1.0,5.8)
-				if Mouth.sand_weight(root_pos.x,root_pos.z) > .35 \
-						or float(world.call("get_river_depth_at",root_pos)) > .02 \
-						or not bool(world.call("_can_place_ground_vegetation",root_pos,-1.0)):
+				if not _can_plant(world,root_pos):
 					continue
 				root_pos.y = float(world.call("_get_ground_height",root_pos)) + .008
 				var shrub := plant == 0 and rng.randf() < .7
 				var scale := rng.randf_range(.75,1.20) if shrub else rng.randf_range(.55,1.05)
 				var plant_basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*scale)
-				batches[1 if shrub else 0].append(Transform3D(plant_basis,root_pos))
+				if shrub or (lake and include_grass):
+					batches[1 if shrub else 0].append(Transform3D(plant_basis,root_pos))
+	if not lake and include_grass:
+		var grass_rng := RandomNumberGenerator.new()
+		grass_rng.seed = hash([center,size,yaw,61421])
+		var stations := maxi(1,ceili(size.x/.85))
+		# Overlapping, jittered tufts cover the six-metre bank rather than
+		# isolated patches. Each root still samples its own physical terrain.
+		for side in [-1.0,1.0]:
+			for i in stations:
+				for row in 7:
+					var distance := (i+.5)*size.x/stations-size.x*.5+grass_rng.randf_range(-.22,.22)
+					var station := center+along*distance
+					var fringe := .45+.48*sin(station.x*.13+station.z*.11)+.24*sin(station.z*.37-station.x*.09)
+					var offset := .65+row*.82+grass_rng.randf_range(-.18,.18)+maxf(row-3.0,0.0)/3.0*fringe
+					var pos: Vector3 = center+along*distance+across*side*(size.y*.5+offset)
+					if not _can_plant(world,pos):
+						continue
+					pos.y = float(world.call("_get_ground_height",pos))+.008
+					var width := grass_rng.randf_range(1.08,1.38)
+					# Shorter, irregular outer tufts merge into the forest
+					# floor instead of forming a straight vertical hedge.
+					var tall := grass_rng.randf_range(1.05,1.42)*(1.0-.45*pow(float(row)/6.0,4.0))
+					var basis := Basis(Vector3.UP,grass_rng.randf()*TAU).scaled(Vector3(width,tall,width))
+					batches[0].append(Transform3D(basis,pos))
 	return batches
 
 static func create(world: Node3D, center: Vector3, size: Vector2, yaw: float) -> Node3D:
@@ -71,14 +110,31 @@ static func create_course(world) -> Node3D:
 		if segment.reach == "outlet" and segment.a.x >= Mouth.SURFACE_SEAM_X-.01:
 			continue
 		var placed := placements(world,segment.center,segment.size,segment.yaw)
-		for variant in ASSETS.size():
-			batches[variant].append_array(placed[variant])
+		batches[0].append_array(placed[0])
 	return _build_batches(world,batches)
 
-static func _build_batches(world: Node3D, batches: Array) -> Node3D:
+## Shared gameplay pass, called on clients and dedicated servers after the
+## terrain/road/house layout exists. Cutting uses the ordinary fell_bush action.
+static func create_harvestable_bushes(world, dedicated: bool) -> Node3D:
+	var transforms := []
+	for segment: Dictionary in world.river_segments_data:
+		if segment.reach == "outlet" and segment.a.x >= Mouth.SURFACE_SEAM_X-.01:
+			continue
+		for transform: Transform3D in placements(world,segment.center,segment.size,segment.yaw,false)[1]:
+			var pos := transform.origin
+			var id := "fell_bush_river_%d_%d" % [roundi(pos.x*10.0),roundi(pos.z*10.0)]
+			if world.world_actions_by_id.has(id) or world.is_action_depleted(id):
+				continue
+			var action = world._create_world_action(id,"fell_bush","Arbusto",pos,
+				Vector3(1.4,1.2,1.4),Color(.08,.14,.05),false,false)
+			action.set_meta("visual_name","" if dedicated else "RiverbankBush_"+id)
+			transforms.append(transform)
+	return null if dedicated else _build_batches(world,[[],transforms],true)
+
+static func _build_batches(world, batches: Array, harvestable := false) -> Node3D:
 	_load_meshes()
 	var root := Node3D.new()
-	root.name = "ReferenceRiverbanks"
+	root.name = "ReferenceRiverbanksShrubs" if harvestable else "ReferenceRiverbanks"
 	world.add_child(root)
 	for variant in ASSETS.size():
 		if batches[variant].is_empty() or _meshes[variant] == null:
@@ -107,4 +163,10 @@ static func _build_batches(world: Node3D, batches: Array) -> Node3D:
 			node.visibility_range_end_margin = 15.0
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(node)
+			if harvestable and variant == 1:
+				for i in multi.instance_count:
+					var transform: Transform3D = cells[cell][i]
+					world._bush_mm_entries[world._bush_pos_key(transform.origin)] = {
+						"mmis":[node], "inst":i, "t":transform, "pos":transform.origin,
+						"path":GameConst.RIVERBANK_DIR+ASSETS[1]+".glb"}
 	return root
