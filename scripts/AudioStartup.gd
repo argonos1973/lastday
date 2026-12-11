@@ -15,6 +15,41 @@ static func has_no_desktop_microphone(platform: String, devices: PackedStringArr
 	# "Default" is an alias, not evidence that a capture device exists.
 	return platform in ["macOS", "Linux", "Windows"] and devices.size() <= 1
 
+static func process_engine_arguments(command_line: PackedByteArray) -> PackedStringArray:
+	var result := PackedStringArray()
+	var start := 0
+	var executable := true
+	for i in range(command_line.size()):
+		if command_line[i] != 0:
+			continue
+		var argument := command_line.slice(start, i).get_string_from_utf8()
+		start = i + 1
+		if executable:
+			executable = false
+			continue
+		if argument == "--" or argument == "++":
+			break
+		result.append(argument)
+	return result
+
+static func engine_arguments() -> PackedStringArray:
+	# Godot consumes renderer, resolution and audio-driver options. Recover
+	# Linux's original argv so an audio retry retains the cloud renderer and
+	# an explicitly requested Dummy driver never triggers that retry.
+	if OS.get_name() == "Linux":
+		var file := FileAccess.open("/proc/self/cmdline", FileAccess.READ)
+		if file != null:
+			var command_line := PackedByteArray()
+			# procfs reports a zero file size; read until EOF instead.
+			while not file.eof_reached():
+				var chunk := file.get_buffer(4096)
+				if chunk.is_empty():
+					break
+				command_line.append_array(chunk)
+			if not command_line.is_empty():
+				return process_engine_arguments(command_line)
+	return OS.get_cmdline_args()
+
 static func restart_arguments(engine_args: PackedStringArray, user_args: PackedStringArray, source_project: String = "") -> PackedStringArray:
 	var result := engine_args.duplicate()
 	# Godot consumes --path before get_cmdline_args(). A source checkout must
@@ -54,7 +89,7 @@ static func needs_local_audio_route_restart(platform: String, runtime_path: Stri
 
 func _ready() -> void:
 	input_enabled_at_boot = bool(ProjectSettings.get_setting("audio/driver/enable_input", false))
-	var args := OS.get_cmdline_args()
+	var args := engine_arguments()
 	# Tests/tools must never rewrite a real user's preferences or relaunch.
 	if Engine.is_editor_hint() or OS.has_feature("dedicated_server") or args.has("--script") or args.has("-s"):
 		return

@@ -24,6 +24,15 @@ func _initialize() -> void:
 	var restarted := Startup.restart_arguments(PackedStringArray(["res://test.tscn"]), PackedStringArray(["--join", "test-server"]), "/source/game")
 	check(restarted == PackedStringArray(["res://test.tscn", "--path", "/source/game", "--", "--join", "test-server"]), "recovery preserves the source project and user arguments")
 	check(Startup.restart_arguments(PackedStringArray(), PackedStringArray()).is_empty(), "exported client restarts without a source path")
+	var cloud_engine_args := PackedStringArray(["--resolution", "1920x1080", "--rendering-driver", "vulkan", "--rendering-method", "mobile", "--audio-driver", "Dummy"])
+	for separator in ["--", "++"]:
+		var command_line := PackedByteArray()
+		for argument in PackedStringArray(["/path with spaces/LastDay.x86_64"]) + cloud_engine_args + PackedStringArray([separator, "--cloud-mode"]):
+			command_line.append_array(argument.to_utf8_buffer())
+			command_line.append(0)
+		var recovered := Startup.process_engine_arguments(command_line)
+		check(recovered == cloud_engine_args, "Linux argv retains cloud renderer, resolution and explicit Dummy before " + separator)
+		check(Startup.restart_arguments(recovered, PackedStringArray(["--cloud-mode"])) == cloud_engine_args + PackedStringArray(["--", "--cloud-mode"]), "audio recovery retains engine options without duplicating user options")
 	var path := ProjectSettings.globalize_path("res://build/tmp/lastday_audio_settings_%d.cfg" % OS.get_process_id())
 	var cfg := ConfigFile.new()
 	cfg.set_value("other", "preserved", 42)
