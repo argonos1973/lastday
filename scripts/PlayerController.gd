@@ -1625,7 +1625,8 @@ func puppet_apply_visuals(clothing: String, held_item: String, backpack: String,
 	# El rifle vive fuera de third_person_hand_item_root: si otra ruta lo libero
 	# sin cambiar _puppet_held (p.ej. el clear de equipo al vestir ropa), el
 	# check de nombre no lo reconstruiria nunca. Reconstruir si falta.
-	var rifle_visual_missing := _is_rifle_item_name(vis_held) and not is_instance_valid(_rifle_root)
+	# A ground gesture temporarily owns the hand slot and hides the rifle.
+	var rifle_visual_missing := _ground_gesture == null and _is_rifle_item_name(vis_held) and not is_instance_valid(_rifle_root)
 	if vis_held != _puppet_held or rifle_visual_missing:
 		_puppet_held = vis_held
 		_update_puppet_held_item(vis_held)
@@ -4944,6 +4945,7 @@ func _fit_held_prop_to_palm(item) -> void:
 
 func _held_handle_center(root: Node3D, axis: int, fallback: Vector3, tolerance: float) -> Vector3:
 	# A blade/head makes the full AABB off-centre. Locate the handle section.
+	# Shared rest arrays avoid a GPU readback each time a survivor picks it up.
 	var total := Vector3.ZERO
 	var count := 0
 	var pending: Array = []
@@ -4955,8 +4957,7 @@ func _held_handle_center(root: Node3D, axis: int, fallback: Vector3, tolerance: 
 		var node: Node3D = entry[0]
 		var transform: Transform3D = entry[1]
 		if node is MeshInstance3D and node.mesh != null:
-			for surface in range(node.mesh.get_surface_count()):
-				var arrays: Array = node.mesh.surface_get_arrays(surface)
+			for arrays: Array in preload("res://scripts/HeadwearFit.gd")._surface_arrays(node.mesh):
 				if arrays.is_empty():
 					continue
 				for vertex in arrays[Mesh.ARRAY_VERTEX]:
@@ -16746,7 +16747,7 @@ func prepare_combat_effects() -> void:
 			M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
 			WOODEN_BOW_MODEL, REINFORCED_BOW_MODEL,
 			ARROW_WOOD_MODEL, ARROW_STONE_MODEL, ARROW_BONE_MODEL,
-			REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_PLASTIC_BOTTLE_MODEL, REAL_BACKPACK_MODEL,
+			REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_WOOD_STICK_MODEL, REAL_PLASTIC_BOTTLE_MODEL, REAL_BACKPACK_MODEL,
 			GameConst.MILITARY_BACKPACK_MODEL, GameConst.MILITARY_HELMET_MODEL]
 	# These same shared resources are used when a remote survivor finds gear.
 	# Warm assets only: do not equip the local player or alter their inventory.
@@ -16757,7 +16758,7 @@ func prepare_combat_effects() -> void:
 		if _warm != null:
 			if _wpath == REAL_PLASTIC_BOTTLE_MODEL:
 				_fix_bottle_materials(_warm)
-			elif _wpath == GameConst.MILITARY_HELMET_MODEL:
+			elif _wpath in [GameConst.MILITARY_HELMET_MODEL, REAL_WOOD_STICK_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL]:
 				for mesh in _warm.find_children("*", "MeshInstance3D", true, false):
 					if mesh.mesh != null:
 						preload("res://scripts/HeadwearFit.gd")._surface_arrays(mesh.mesh)
@@ -16809,7 +16810,7 @@ func begin_combat_render_warmup() -> void:
 	# instanciaba en pleno intercambio): un frame dibujadas basta para compilar.
 	var warm_paths := [M4_MODEL, REAL_RIFLE_MODEL, _rifle_model_path_for(Shotgun.NAME), M4_MAGAZINE_MODEL, RIFLE_MAGAZINE_MODEL,
 			WOODEN_BOW_MODEL, REINFORCED_BOW_MODEL, ARROW_WOOD_MODEL, ARROW_STONE_MODEL,
-			ARROW_BONE_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_PLASTIC_BOTTLE_MODEL,
+			ARROW_BONE_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL, REAL_WOOD_STICK_MODEL, REAL_PLASTIC_BOTTLE_MODEL,
 			REAL_BACKPACK_MODEL, GameConst.MILITARY_BACKPACK_MODEL, GameConst.MILITARY_HELMET_MODEL,
 			"res://assets/characters/adapted/shotgun_hands.glb"]
 	for variant in MilitaryJackets.VARIANTS.values():

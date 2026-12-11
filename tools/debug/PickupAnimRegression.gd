@@ -226,6 +226,26 @@ func _test_pickup_hand_dimensions() -> void:
 			"%s keeps real mesh and dimensions in hand (longest=%.2f)" % [pair[0], longest])
 		actor.end_ground_gesture()
 
+	var clothing := "Camiseta,Pantalones,Zapatillas"
+	puppet.puppet_set_rifle(true)
+	puppet.puppet_apply_visuals(clothing, puppet.M4_NAME, "Mochila militar")
+	var packet: String = puppet.GroundGesture.packet("pickup", "remote_stick", "Palo", "resource")
+	puppet.puppet_apply(Vector3.ZERO, 0.0, packet)
+	var held_prop: Node = puppet.third_person_hand_item_root.get_child(0)
+	var worn_pack: Node = puppet.third_person_back_item_root.get_node("BackpackAsset")
+	for tick in range(20):
+		packet = puppet.GroundGesture.packet("pickup", "remote_stick", "Palo", "resource", tick * 0.05)
+		puppet.puppet_apply(Vector3.ZERO, 0.0, packet)
+		puppet.puppet_apply_visuals(clothing, puppet.M4_NAME, "Mochila militar")
+	check(is_instance_valid(held_prop) and puppet.third_person_hand_item_root.get_child(0) == held_prop,
+		"unchanged armed snapshots preserve the temporary pickup prop")
+	check(is_instance_valid(worn_pack) and puppet.third_person_back_item_root.get_node("BackpackAsset") == worn_pack,
+		"unchanged armed snapshots preserve the worn backpack during pickup")
+	puppet.puppet_apply(Vector3.ZERO, 0.0, "idle")
+	check(puppet._ground_gesture == null and is_instance_valid(puppet._rifle_root)
+		and puppet._mounted_rifle_item == puppet.M4_NAME,
+		"ending the pickup restores the synchronized rifle")
+
 	puppet.free()
 	actor.free()
 	world.free()

@@ -50,8 +50,48 @@ func check_bind_centroids() -> void:
 	mesh.clear_surfaces()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	check(geometry.centroids(mesh)[1][0] == Vector3.ONE, "Editing geometry invalidates cached bind centroids")
+func check_handle_geometry() -> void:
+	var actor := Actor.new()
+	var holder := Node3D.new()
+	var visual := MeshInstance3D.new()
+	holder.add_child(visual)
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0,0,0),Vector3(0,2,0),Vector3(0,1,3),
+		Vector3(1,4,2),Vector3(1,6,2),Vector3(1,5,5)])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	visual.mesh = mesh
+	check(actor._held_handle_center(holder, 0, Vector3.ZERO, .01) == Vector3(0,1,1),
+		"Handle contact uses only the selected grip section")
+	check(actor._held_handle_center(holder, 0, Vector3.RIGHT, .01) == Vector3(1,5,3),
+		"Shared geometry supports a different grip section")
+	visual.position = Vector3(2,1,-1)
+	check(actor._held_handle_center(holder, 0, Vector3(2,0,0), .01) == Vector3(2,2,0),
+		"Shared handle geometry retains each instance's transform")
+	visual.position = Vector3.ZERO
+	var copy := mesh.duplicate() as ArrayMesh
+	for vertex in range(3):
+		arrays[Mesh.ARRAY_VERTEX][vertex] += Vector3(0,10,0)
+	copy.clear_surfaces()
+	copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	visual.mesh = copy
+	check(actor._held_handle_center(holder, 0, Vector3.ZERO, .01) == Vector3(0,11,1),
+		"A changed duplicate cannot borrow another tool's handle geometry")
+	visual.mesh = mesh
+	check(actor._held_handle_center(holder, 0, Vector3.ZERO, .01) == Vector3(0,1,1),
+		"Editing a duplicate preserves the original tool's grip")
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	check(actor._held_handle_center(holder, 0, Vector3.ZERO, .01) == Vector3(0,11,1),
+		"Editing the original mesh refreshes its handle geometry")
+	holder.free()
+	actor.free()
+
 func run():
 	check_bind_centroids()
+	check_handle_geometry()
 	var actor := Actor.new()
 	root.add_child(actor)
 	actor.stats = preload("res://scripts/SurvivalStats.gd").new()

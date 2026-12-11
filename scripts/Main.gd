@@ -4323,9 +4323,11 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 				if color_arr is Array and color_arr.size() >= 4:
 					drop_color = Color(float(color_arr[0]), float(color_arr[1]), float(color_arr[2]), float(color_arr[3]))
 				_spawn_dropped_item_visual(str(drop["id"]), str(drop["name"]), str(drop["type"]), float(drop["weight"]), int(drop["qty"]), float(drop["use"]), dpos, drop_color, false, float(drop.get("spoilage", 0.0)), drop.get("contents", []), float(drop.get("wetness", 0.0)), bool(drop.get("camo", false)), str(drop.get("pelt", "")))
+	# Restored snapshots retain JSON arrays; freshly built structures use Vector3.
 	for cf in campfires:
 		if not world_actions_by_id.has(str(cf["id"])):
-			_spawn_player_campfire_with_id(str(cf["id"]), cf["pos"])
+			var cf_pos := Vector3(cf["pos"][0], cf["pos"][1], cf["pos"][2])
+			_spawn_player_campfire_with_id(str(cf["id"]), cf_pos)
 	for lc in lit_campfires:
 		if world_actions_by_id.has(str(lc["id"])):
 			var action = world_actions_by_id[str(lc["id"])]
@@ -4341,21 +4343,22 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 	_apply_pending_doors()
 	# Spawn shelters built by other players
 	for sh in shelters:
+		var sh_pos := Vector3(sh["pos"][0], sh["pos"][1], sh["pos"][2])
 		var sh_lined := bool(sh.get("pelt_lined", false))
 		var sh_camo := bool(sh.get("camo_covered", false))
 		if not world_actions_by_id.has(str(sh["id"])):
-			_spawn_player_shelter_with_id(str(sh["id"]), sh["pos"], float(sh.get("yaw", 0.0)), sh_lined, sh_camo)
+			_spawn_player_shelter_with_id(str(sh["id"]), sh_pos, float(sh.get("yaw", 0.0)), sh_lined, sh_camo)
 		var sh_action = world_actions_by_id.get(str(sh["id"]))
 		if sh_action != null and is_instance_valid(sh_action):
 			sh_action.set_meta("contents", sh.get("contents", []))
 			sh_action.set_meta("pelt_lined", sh_lined)
 			sh_action.set_meta("camo_covered", sh_camo)
 			if sh_lined:
-				_apply_shelter_lining_visual(str(sh["id"]), sh["pos"], float(sh.get("yaw", 0.0)))
+				_apply_shelter_lining_visual(str(sh["id"]), sh_pos, float(sh.get("yaw", 0.0)))
 			else:
 				_remove_shelter_lining_visual(str(sh["id"]))
 			if sh_camo:
-				_apply_shelter_camo_visual(str(sh["id"]), sh["pos"], float(sh.get("yaw", 0.0)))
+				_apply_shelter_camo_visual(str(sh["id"]), sh_pos, float(sh.get("yaw", 0.0)))
 			else:
 				_remove_shelter_camo_visual(str(sh["id"]))
 		_set_backpack_entry_contents(str(sh["id"]), sh.get("contents", []))

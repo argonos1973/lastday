@@ -128,6 +128,42 @@ func _check_network_restore(backpack: String = "") -> void:
 		check(not drops.is_empty(), "Normal equipment removal still drops excess items")
 	world.free()
 
+func _check_network_structures() -> void:
+	var server := TestWorld.new()
+	root.add_child(server)
+	var pos := Vector3(12.5, 0.3, 16.0)
+	server._built_campfires = [{"id": "saved_fire", "pos": pos}]
+	server._lit_campfires = [{"id": "saved_fire", "fire_name": "saved_flame"}]
+	server._built_shelters = [{"id": "saved_shelter", "pos": pos, "yaw": 0.8,
+		"pelt_lined": true, "camo_covered": true, "contents": [{"name": "Palo", "quantity": 3}]}]
+	var restored: Dictionary = JSON.parse_string(JSON.stringify(SaveHooks.collect_world_data(server)))
+	for state: Dictionary in [
+		{"built_campfires": server._built_campfires, "lit_campfires": server._lit_campfires,
+			"built_shelters": server._built_shelters},
+		restored,
+	]:
+		var client := TestWorld.new()
+		root.add_child(client)
+		# Exercise each structure independently so a failed fire cannot hide a
+		# shelter conversion failure; the replay must preserve both instances.
+		for repeat in range(2):
+			client._net_sync_world_state([], [], state.built_campfires, state.lit_campfires, [])
+			client._net_sync_world_state([], [], [], [], [], state.built_shelters)
+		var fire = client.world_actions_by_id.get("saved_fire")
+		var shelter = client.world_actions_by_id.get("saved_shelter")
+		var contents: Array = shelter.get_meta("contents", []) if is_instance_valid(shelter) else []
+		check(is_instance_valid(fire) and fire.position.is_equal_approx(pos) and fire.get_meta("lit", false),
+			"Live and restored snapshots retain a lit campfire at its saved position")
+		check(is_instance_valid(shelter) and shelter.position.is_equal_approx(pos)
+			and is_equal_approx(shelter.rotation.y, 0.8) and shelter.get_meta("pelt_lined", false)
+			and shelter.get_meta("camo_covered", false) and contents.size() == 1
+			and str(contents[0].get("name", "")) == "Palo" and int(contents[0].get("quantity", 0)) == 3,
+			"Live and restored snapshots retain shelter position, lining, cover and contents")
+		check(client.world_actions_by_id.size() == 2 and client._built_shelters.size() == 1,
+			"Replayed structure snapshots do not duplicate their actions or storage")
+		client.free()
+	server.free()
+
 func check(ok: bool, message: String) -> void:
 	if not ok:
 		failures += 1
@@ -138,6 +174,7 @@ func _initialize() -> void:
 
 func run() -> void:
 	_check_network_pickups()
+	_check_network_structures()
 	_check_network_restore()
 	_check_network_restore("Mochila pequena")
 	var player := TestPlayer.new()
