@@ -1,10 +1,10 @@
-"""Convert 'Climbing Ladder.fbx' at the project root into assets/animations/ladder_climb.glb
+"""Convert the source-library ladder FBX into assets/animations/ladder_climb.glb
 (animation-only Mixamo donor GLB, meshes/cameras/lights stripped)."""
 from pathlib import Path
 import bpy
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_FBX = ROOT / 'Climbing Ladder.fbx'
+SOURCE_FBX = ROOT / 'assets_src/Climbing Ladder.fbx'
 TARGET = ROOT / 'assets/animations/ladder_climb.glb'
 
 

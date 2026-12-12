@@ -96,7 +96,7 @@ def entry_walkway():
 
 def build_house():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=str(ROOT / "western_town_house_1.glb"))
+    bpy.ops.import_scene.gltf(filepath=str(ROOT / "assets_src/western_town_house_1.glb"))
     house = []
     for obj in list(bpy.context.scene.objects):
         if obj.type != "MESH" or "Ground" in obj.name:
