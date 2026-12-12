@@ -48,7 +48,7 @@ func click_inventory_aboard(hud, actor, item, location: String) -> void:
 			break
 	check(card != null, "The carried item is visible " + location)
 	if card != null:
-		var point := card.get_global_rect().get_center()
+		var point := root.get_final_transform() * card.get_global_rect().get_center()
 		var motion := InputEventMouseMotion.new()
 		motion.position = point
 		motion.global_position = point

@@ -124,6 +124,7 @@ func inventory_mouse(world: Node3D, actor: PlayerController) -> void:
 
 ## Deliver pointer motion and both button edges through the viewport's GUI.
 func click_at(point: Vector2, button: MouseButton) -> void:
+	point = root.get_final_transform() * point
 	var move := InputEventMouseMotion.new()
 	move.position = point
 	move.global_position = point
