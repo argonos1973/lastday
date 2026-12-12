@@ -363,8 +363,22 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if not is_instance_valid(boat):
 		return false
 	if trip.is_empty():
-		trip={"boat_id":str(boat.boat_id),"home":b.proxy.global_position,"home_boat":boat.global_position,
-			"home_yaw":boat.rotation.y,"elapsed":0.0,"mode":"visit"}
+		var home: Vector3 = b.proxy.global_position
+		var home_boat: Vector3 = boat.global_position
+		var home_yaw: float = boat.rotation.y
+		if here > 0 and there == 0:
+			# A survivor may lose the outbound reservation while ashore.
+			# Its current island berth cannot become the mainland destination.
+			home_boat = boat.mooring
+			home_yaw = PI * .5
+			var exit: Dictionary = boat.find_exit_at(home_boat, home_yaw) if boat.has_method("autopilot_input") else boat.find_exit_at(home_boat)
+			if exit.is_empty() or Navigation.island_at(exit.position) != 0:
+				_note_rejection(b, "home_berth_unavailable", {"boat": str(boat.boat_id)})
+				manager._stop_bot_motion(b)
+				return true
+			home = exit.position
+		trip={"boat_id":str(boat.boat_id),"home":home,"home_boat":home_boat,
+			"home_yaw":home_yaw,"elapsed":0.0,"mode":"visit"}
 		b["_boat_journey"]=trip
 		var water_retries: Dictionary = b.get("_boat_water_retries", {})
 		water_retries.erase(there)
@@ -577,7 +591,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	var danger:=_unsafe(manager,b)
 	if str(trip.stage)=="dock_exit":
 		var pos: Vector3=b.proxy.global_position
-		if pos.x<500.4 and absf(pos.z-Coast.PIER.z)<2.5:
+		if Navigation.island_at(pos) != 0 or (pos.x<500.4 and absf(pos.z-Coast.PIER.z)<2.5):
 			_cancel(manager,b,boat)
 			return false
 		var lane_z: float = 695.8 if str(trip.boat_id)=="east" else 684.5
@@ -613,7 +627,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 				b["_act"]="firstaid"
 				return true
 			var stats: SurvivalStats=b.get("vstats")
-			if stats!=null and stats.body_temperature<35.5:
+			if bool(b.get("sleeping", false)) or (stats!=null and (stats.body_temperature<35.5 or stats.sleep<=8.0)):
 				return false
 			var exit: Dictionary=boat.find_exit_position()
 			if exit.is_empty():
@@ -705,7 +719,8 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			b["path_timer"]=0.0
 			if bool(trip.returning):
 				var pos: Vector3=b.proxy.global_position
-				if str(trip.boat_id) in ["east","eastsail"] and pos.x>500.0 and pos.z>680.0 and pos.z<700.0:
+				if str(trip.boat_id) in ["east","eastsail"] and Navigation.island_at(pos) == 0 \
+						and pos.x>500.0 and pos.x<530.0 and pos.z>680.0 and pos.z<700.0:
 					# The crossing is complete as soon as the skipper is standing
 					# on the pier. Keep only the short walk-off in the journey;
 					# another bot may use the moored boat meanwhile.

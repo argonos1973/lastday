@@ -35,6 +35,42 @@ func advance_aboard(actor, ship, frames: int) -> void:
 		ship._process(1.0 / 60.0)
 		await process_frame
 
+## Open the carried item's actions through GUI input while the rider accepts input.
+func click_inventory_aboard(hud, actor, item, location: String) -> void:
+	hud.toggle_inventory()
+	actor.set_process_input(true)
+	await create_timer(.4).timeout
+	var screen = hud.survival_inventory
+	var card: Control
+	for node in screen.find_children("*", "PanelContainer", true, false):
+		if node.get_script() == preload("res://scripts/InventoryCard.gd") and node.payload.get("item") == item:
+			card = node
+			break
+	check(card != null, "The carried item is visible " + location)
+	if card != null:
+		var point := card.get_global_rect().get_center()
+		var motion := InputEventMouseMotion.new()
+		motion.position = point
+		motion.global_position = point
+		Input.parse_input_event(motion)
+		await process_frame
+		for pressed in [true, false]:
+			var click := InputEventMouseButton.new()
+			click.position = point
+			click.global_position = point
+			click.button_index = MOUSE_BUTTON_RIGHT
+			click.pressed = pressed
+			Input.parse_input_event(click)
+			await process_frame
+		var drink_option := false
+		for index in screen.menu.item_count:
+			drink_option = drink_option or screen.menu.get_item_text(index) == "Beber"
+		check(screen.menu.visible and drink_option, "Mouse selection opens the bottle actions " + location)
+	screen.menu.hide()
+	hud.toggle_inventory()
+	await create_timer(.3).timeout
+	actor.set_process_input(false)
+
 func onboard_actions() -> void:
 	Engine.max_fps = 60
 	var world := Fixture.CoastWorld.new()
@@ -57,9 +93,14 @@ func onboard_actions() -> void:
 	ship.occupant = 1
 	ship.passenger = actor
 	actor.begin_rowing(ship)
+	var day := DayNightCycle.new()
+	world.add_child(day)
+	day.set_process(false)
 	var hud := preload("res://scripts/HUD.gd").new()
-	hud.player = actor
 	world.add_child(hud)
+	world.hud = hud
+	hud.setup(actor, day, world)
+	hud.set_process(false)
 	var light := DirectionalLight3D.new()
 	world.add_child(light)
 	light.rotation_degrees = Vector3(-50, 30, 0)
@@ -93,6 +134,7 @@ func onboard_actions() -> void:
 				contact.front = contact.front or (wrist - head_position).dot(actor.third_person_model.global_basis.z.normalized()) > .03
 				contact.socket_gap = maxf(contact.socket_gap, wrist.distance_to(actor._drink_hand_root.global_position))
 	)
+	await click_inventory_aboard(hud, actor, bottle, "at the Aurora helm")
 	hud.selected_slot_index = actor.inventory.items.find(bottle)
 	hud._on_drink_pressed()
 	check(actor._consumption_pending, "Beber from the actual inventory menu starts at the wheel")
@@ -206,6 +248,7 @@ func onboard_actions() -> void:
 	contact.bottle = false
 	var cabin_top: float = body_top(actor, ship).y
 	var max_cabin_top := cabin_top
+	await click_inventory_aboard(hud, actor, bottle, "inside the Aurora cabin")
 	hud.selected_slot_index = actor.inventory.items.find(bottle)
 	hud._on_drink_pressed()
 	check(actor._consumption_pending, "Beber starts from the actual inventory menu in the cabin")

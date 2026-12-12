@@ -2699,7 +2699,22 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
 		call_deferred("_capture_mouse")
 
+## Window focus and actor setup must respect the cursor owned by open menus.
+## Remote actors never control the local player's mouse.
 func _capture_mouse() -> void:
+	if is_puppet or is_dead or not is_inside_tree():
+		return
+	var scene := get_tree().current_scene
+	if scene != null:
+		var hud = scene.get("hud")
+		if is_instance_valid(hud) and (bool(hud.get("inventory_visible")) or bool(hud.get("craft_panel_visible")) \
+				or bool(hud.get("chat_open")) or bool(hud.get("players_list_visible"))):
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return
+		for property in ["_backpack_panel", "_loot_panel", "_wolf_menu"]:
+			if is_instance_valid(scene.get(property)):
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				return
 	if DisplayServer.window_is_focused() and get_tree().get_root().visible:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 

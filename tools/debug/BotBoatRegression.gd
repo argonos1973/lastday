@@ -121,6 +121,12 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if "--stranded-return" in OS.get_cmdline_user_args():
+		await check_stranded_return(mgr, b, world, boat)
+		print("BOT_STRANDED_RETURN_ERRORS=", failures)
+		world.free()
+		quit(int(failures > 0))
+		return
 	if sailing:
 		await check_sailing_trip(mgr, b, world, boat)
 		print("BOT_SAILING_ERRORS=", failures)
@@ -713,6 +719,71 @@ func check_fishing_and_survival(mgr, b: Dictionary, boat) -> void:
 	b["thirst"]=35.0
 	check(not mgr.boat_travel.can_visit(mgr,b,Coast.CAY),"A thirsty bot does not embark on an island expedition")
 	b["thirst"]=100.0
+
+## The live cay return left a bot at the shore until sleep reached zero.
+## Preserve the surrounding boats and run the complete decision/physics loop.
+func check_stranded_return(mgr, b: Dictionary, world, boat) -> void:
+	var home := Vector3(495, mgr._ground_y(495, 690), 690)
+	boat.restore_state({"x": 697.5624, "z": 690.0251, "yaw": 1.6110})
+	world.east_boats.easttender.restore_state({"x": 690.4807, "z": 681.4276, "yaw": 1.9735})
+	world.east_boats.eastlarge.restore_state({"x": 670.5581, "z": 686.0123, "yaw": 2.7819})
+	await physics_frame
+	await physics_frame
+	b.proxy.global_position = Vector3(700.8, .4, 686.3)
+	b["pos"] = b.proxy.global_position
+	b.vstats.sleep = 55.0
+	b.vstats.energy = 100.0
+	b.vstats.body_temperature = 36.6
+	check(mgr.boat_travel.travel(mgr, b, home, .05), "An island survivor can plan a fresh mainland return")
+	check(mgr.boat_travel.navigation.island_at(b.get("_boat_journey", {}).get("home", Vector3.INF)) == 0,
+		"A fresh return keeps its destination on the mainland")
+	var returned := false
+	for step in 3600:
+		mgr._tick_bot(b, .05)
+		boat._physics_process(.05)
+		if step % 600 == 0:
+			print("STRANDED_RETURN t=", step * .05, " actor=", b.proxy.global_position,
+				" boat=", boat.global_position, " aboard=", boat.occupant,
+				" stage=", b.get("_boat_journey", {}).get("stage", "land"),
+				" act=", b.get("_act"), " sleep=", b.vstats.sleep,
+				" path=", b.get("_boat_journey", {}).get("path_index"),
+				" stalled=", b.get("_boat_journey", {}).get("stalled"))
+		if not b.has("_boat_journey"):
+			returned = boat.occupant == 0 and b.proxy.global_position.distance_to(home) < 18.0 \
+				and world.get_sea_walk_depth_at(b.proxy.global_position) <= .05
+			break
+		if step % 100 == 0:
+			await physics_frame
+	check(returned and b.health > 0, "The stranded cay return reaches dry mainland instead of circling the shore")
+	if not returned:
+		print("STRANDED_RETURN_FINAL actor=", b.proxy.global_position, " boat=", boat.global_position,
+			" trip=", b.get("_boat_journey", {}), " rejection=", b.get("_boat_last_rejection", {}))
+		return
+	b["_boat_retry_until"] = 0
+	boat.restore_state({"x": 697.5624, "z": 690.0251, "yaw": 1.6110})
+	b.proxy.global_position = Vector3(700.8, .4, 686.3)
+	b["pos"] = b.proxy.global_position
+	b.vstats.sleep = 55.0
+	check(mgr.boat_travel.travel(mgr, b, home, .05), "The next shore return can be prepared")
+	b.vstats.sleep = 4.0
+	var rested := false
+	var boarded_tired := false
+	for step in 1200:
+		mgr._tick_bot(b, .1)
+		boat._physics_process(.1)
+		rested = rested or bool(b.get("sleeping", false))
+		boarded_tired = boarded_tired or (boat.occupant == int(b.bot_id) and b.vstats.sleep < 12.0)
+		if rested and b.vstats.sleep >= 12.0:
+			break
+		if step % 50 == 0:
+			await physics_frame
+	check(rested and b.vstats.sleep >= 12.0 and b.health > 0 and not boarded_tired,
+		"An exhausted island survivor sleeps before boarding and recovers without canceling the return")
+	var trip: Dictionary = b.get("_boat_journey", {})
+	check(not trip.is_empty(), "Rest preserves the pending mainland return")
+	trip["stage"] = "dock_exit"
+	check(not mgr.boat_travel.tick(mgr, b, .05) and not b.has("_boat_journey"),
+		"An island cannot retain a stale mainland pier walk-off")
 
 func check_safety_return(mgr, b: Dictionary, boat) -> void:
 	b["_boat_retry_until"]=0

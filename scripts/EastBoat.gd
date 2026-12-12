@@ -17,7 +17,7 @@ func passenger_prompt() -> String:
 	var text := super()
 	var ship = world.east_boats.get("eastlarge")
 	if is_instance_valid(ship) and global_position.distance_to(ship.global_position) < ship.TOW_BREAK_DISTANCE:
-		text += preload("res://scripts/GameLang.gd").t(" | J: pasar al velero", " | J: board cruiser")
+		text += preload("res://scripts/GameLang.gd").t(" | Mayús+J: pasar al velero", " | Shift+J: board cruiser")
 	return text
 
 # Beach moorings come from the analytic shore profile but the hull check uses
