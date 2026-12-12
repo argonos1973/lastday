@@ -36,10 +36,34 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       });
     }
     let frames = [];
+    const transports = new Set();
+    function recordInput(data, transport) {
+      if (/^m2?,/.test(data)) {
+        frames.push(data);
+        transports.add(transport);
+      }
+    }
+    await page.exposeFunction("__ldRecordControlInput", data => recordInput(data, "webrtc"));
+    await page.evaluateOnNewDocument(() => {
+      if (typeof RTCDataChannel === "undefined") return;
+      const send = RTCDataChannel.prototype.send;
+      RTCDataChannel.prototype.send = function(data) {
+        let text = data;
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          text = new TextDecoder().decode(data);
+        }
+        if (typeof text === "string" && /^m2?,/.test(text)) {
+          window.__ldRecordControlInput(text).catch(() => {});
+        }
+        return send.call(this, data);
+      };
+    });
     async function watchSocket(client) {
       client.on("Network.webSocketFrameSent", event => {
-        const data = event.response.payloadData;
-        if (/^m2?,/.test(data)) frames.push(data);
+        const data = event.response.opcode === 2
+          ? Buffer.from(event.response.payloadData, "base64").toString("utf8")
+          : event.response.payloadData;
+        recordInput(data, "websocket");
       });
       await client.send("Network.enable");
     }
@@ -91,7 +115,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(!frames.some(frame => frame.startsWith("m,")), "absolute motion while captured");
     const dx = relative.reduce((total, frame) => total + Number(frame.split(",")[1]), 0);
     assert(dx > 500, `movement stopped at the viewport edge: ${dx}`);
-    console.log("relative motion", { messages: relative.length, dx, last: relative.slice(-3) });
+    console.log("relative motion", { transports: [...transports], messages: relative.length, dx, last: relative.slice(-3) });
     await page.screenshot({ path: path.join(out, "after-turn.png") });
     async function release() {
       if (!await page.evaluate(() => window.webrtcInput.gamingMode || !!document.pointerLockElement)) return;
