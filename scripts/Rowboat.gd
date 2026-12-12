@@ -1158,6 +1158,7 @@ func _make_foam(amount: int, lifetime: float, ripple := false) -> GPUParticles3D
 	surf.no_depth_test = false
 	surf.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	surf.cull_mode = BaseMaterial3D.CULL_DISABLED
+	surf.render_priority = 3
 	mesh.material = surf
 	p.draw_pass_1 = mesh
 	return p
@@ -1195,6 +1196,7 @@ func _make_spray(amount: int, lifetime: float, one_shot: bool) -> GPUParticles3D
 	surf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	surf.vertex_color_use_as_albedo = true
 	surf.roughness = 0.25
+	surf.render_priority = 3
 	mesh.material = surf
 	p.draw_pass_1 = mesh
 	return p

@@ -20,6 +20,8 @@ func _ready() -> void:
 	layers = 1 << 17
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://shaders/rowboat_wake.gdshader")
+	# Surface foam follows the refracting water pass, independent of mesh centers.
+	material.render_priority = 3
 	material_override = material
 	mesh = ImmediateMesh.new()
 

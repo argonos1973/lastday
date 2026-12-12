@@ -9,6 +9,11 @@ func check(value: bool, label: String) -> void:
     print("PASS " if value else "FAIL ",label)
     if not value: failures += 1
 func run() -> void:
+    if "--optics" in OS.get_cmdline_user_args():
+        await _check_water_optics()
+        print("WATER_OPTICS_ERRORS=",failures)
+        quit(1 if failures else 0)
+        return
     var world := Main.new()
     var banks = preload("res://scripts/RiverbankDetails.gd")
     for size in [Vector2(14,5.5),Vector2(150,90)]:
@@ -247,6 +252,149 @@ func run() -> void:
     world.free()
     print("WATER_FISH_REGRESSION failures=",failures)
     quit(1 if failures else 0)
+
+## Exercise scene-depth transmission with real opaque geometry in an isolated viewport.
+func _check_water_optics() -> void:
+    check(DisplayServer.get_name() != "headless","Optics checks use a real renderer")
+    if failures:
+        return
+    var time_scale := Engine.time_scale
+    Engine.time_scale = 0.0
+    var viewport := SubViewport.new()
+    viewport.size = Vector2i(512,384)
+    viewport.own_world_3d = true
+    viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    root.add_child(viewport)
+    var scene := Node3D.new()
+    viewport.add_child(scene)
+    var environment := WorldEnvironment.new()
+    environment.environment = Environment.new()
+    environment.environment.background_mode = Environment.BG_COLOR
+    environment.environment.background_color = Color(.2,.3,.4)
+    environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+    environment.environment.ambient_light_color = Color.WHITE
+    environment.environment.ambient_light_energy = .6
+    scene.add_child(environment)
+    var sun := DirectionalLight3D.new()
+    sun.rotation_degrees = Vector3(-60,-20,0)
+    scene.add_child(sun)
+    var camera := Camera3D.new()
+    scene.add_child(camera)
+    camera.position = Vector3(0,3.2,4)
+    camera.look_at(Vector3(0,-.3,0))
+    camera.make_current()
+    var floor_mesh := MeshInstance3D.new()
+    var floor_box := BoxMesh.new()
+    floor_box.size = Vector3(14,.2,14)
+    floor_mesh.mesh = floor_box
+    floor_mesh.position.y = -3.4
+    var floor_material := StandardMaterial3D.new()
+    floor_material.albedo_color = Color(.24,.32,.34)
+    floor_mesh.material_override = floor_material
+    scene.add_child(floor_mesh)
+    var markers: Array[MeshInstance3D] = []
+    for spec in [
+        [Vector3(-.9,-.45,.1),Color(.03,.9,.08)],
+        [Vector3(.5,-2.5,-1),Color(.03,.9,.08)],
+        [Vector3(1,.45,.4),Color(.9,.03,.03)],
+    ]:
+        var marker := MeshInstance3D.new()
+        var box := BoxMesh.new()
+        box.size = Vector3(.65,.2,.65)
+        marker.mesh = box
+        marker.position = spec[0]
+        var material := StandardMaterial3D.new()
+        material.albedo_color = spec[1]
+        material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        marker.material_override = material
+        scene.add_child(marker)
+        markers.append(marker)
+    var surface := MeshInstance3D.new()
+    var plane := PlaneMesh.new()
+    plane.size = Vector2(12,12)
+    surface.mesh = plane
+    var water := MaterialFactory.make_river_water_material().duplicate() as ShaderMaterial
+    water.set_shader_parameter("use_vertex_waves",false)
+    water.set_shader_parameter("use_river_flow",false)
+    water.set_shader_parameter("refraction_strength",.06)
+    surface.material_override = water
+    surface.visible = false
+    scene.add_child(surface)
+    for frame in 12:
+        await RenderingServer.frame_post_draw
+    var dry := viewport.get_texture().get_image()
+    surface.visible = true
+    for frame in 12:
+        await RenderingServer.frame_post_draw
+    var wet := viewport.get_texture().get_image()
+    var near_pixel := Vector2i(camera.unproject_position(markers[0].position+Vector3.UP*.1))
+    var deep_pixel := Vector2i(camera.unproject_position(markers[1].position+Vector3.UP*.1))
+    var dry_pixel := Vector2i(camera.unproject_position(markers[2].position+Vector3.UP*.1))
+    var near_color := wet.get_pixelv(near_pixel)
+    var deep_color := wet.get_pixelv(deep_pixel)
+    check(near_color.g > .25 and near_color.g > near_color.r*2 and near_color.g > near_color.b*1.5,
+            "Submerged opaque objects remain visible through refracting water")
+    check(deep_color.g < near_color.g*.85 and deep_color.g > .03,
+            "A deeper submerged object loses more light than a shallow one")
+    var above_delta := wet.get_pixelv(dry_pixel)-dry.get_pixelv(dry_pixel)
+    check(maxf(absf(above_delta.r),maxf(absf(above_delta.g),absf(above_delta.b))) < .03,
+            "Water does not recolor objects above the surface")
+    print("WATER_OPTICS_TRANSMISSION shallow_green=",near_color.g," deep_green=",deep_color.g)
+    var output := ""
+    for argument in OS.get_cmdline_user_args():
+        if argument.begins_with("--preview-output="):
+            output = argument.trim_prefix("--preview-output=")
+    if not output.is_empty():
+        DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output))
+        wet.save_png(output.path_join("water-optics-day.png"))
+    # Exercise the highest water-layer priority, also used by shoreline wash.
+    water.render_priority = 2
+    var wake := preload("res://scripts/RowboatWake.gd").new()
+    scene.add_child(wake)
+    wake.advance(.15,Vector3(-1,.035,.8),Vector3.RIGHT,1.0,false)
+    wake.advance(.15,Vector3(-1,.035,1.4),Vector3.RIGHT,1.0,false)
+    for frame in 8:
+        await RenderingServer.frame_post_draw
+    var wake_image := viewport.get_texture().get_image()
+    var wake_pixels := 0
+    for y in wake_image.get_height():
+        for x in wake_image.get_width():
+            var difference := wake_image.get_pixel(x,y)-wet.get_pixel(x,y)
+            if difference.r > .045 and difference.b > .025:
+                wake_pixels += 1
+    check(wake_pixels > 30,"A boat wake remains visible above the water and shore-wash layers")
+    print("WATER_OPTICS_WAKE pixels=",wake_pixels)
+    if not output.is_empty():
+        wake_image.save_png(output.path_join("water-optics-wake.png"))
+    wake.free()
+    water.render_priority = 0
+    for marker in markers:
+        marker.visible = false
+    sun.visible = false
+    environment.environment.ambient_light_energy = 0
+    environment.environment.background_color = Color.BLACK
+    water.set_shader_parameter("night_amount",1.0)
+    for frame in 8:
+        await RenderingServer.frame_post_draw
+    var night := viewport.get_texture().get_image()
+    check(night.get_pixel(256,220).v < .025,"Unlit water and caustics do not glow at night")
+    if not output.is_empty():
+        night.save_png(output.path_join("water-optics-night.png"))
+    sun.visible = true
+    environment.environment.ambient_light_energy = .6
+    environment.environment.background_color = Color(.2,.3,.4)
+    water.set_shader_parameter("night_amount",0.0)
+    camera.position = Vector3(0,-1,3)
+    camera.look_at(Vector3.ZERO)
+    for frame in 8:
+        await RenderingServer.frame_post_draw
+    var underwater := viewport.get_texture().get_image()
+    check(underwater.get_pixel(256,192).v > .06,"The surface remains visible from underwater")
+    if not output.is_empty():
+        underwater.save_png(output.path_join("water-optics-underwater.png"))
+    viewport.queue_free()
+    await process_frame
+    Engine.time_scale = time_scale
 
 func _check_fish_distance() -> void:
     var parent := Node3D.new()

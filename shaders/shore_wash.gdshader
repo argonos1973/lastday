@@ -10,8 +10,9 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 #include "boat_water_mask.gdshaderinc"
 
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
+uniform sampler2D foam_detail_texture : repeat_enable, filter_linear_mipmap;
 uniform vec3 foam_color : source_color = vec3(.88,.90,.88);
-uniform vec3 film_color : source_color = vec3(.10,.20,.21);
+uniform vec3 film_color : source_color = vec3(.055,.16,.17);
 uniform vec3 wet_sand_color : source_color = vec3(.15,.12,.08);
 uniform float wave_rate = .15;     // waves per second
 uniform float wave_density = .21;  // fronts per metre offshore
@@ -34,17 +35,19 @@ void fragment() {
     float warp = texture(foam_texture, vec2(z*.009, .37)).r*1.6
         + texture(foam_texture, vec2(z*.041, .81)).r*.35;
     float lace = texture(foam_texture, world_pos.xz*.19 + vec2(TIME*.02, TIME*.013)).r;
-    float fine = texture(foam_texture, world_pos.xz*.55 - vec2(TIME*.035, TIME*.01)).r;
-    float bubbles = smoothstep(.34,.62, lace*.6 + fine*.4);
+    float cells = texture(foam_detail_texture, world_pos.xz*.18 - vec2(TIME*.023, TIME*.008)).r;
+    float fine = texture(foam_detail_texture, world_pos.xz*.67 + vec2(TIME*.011,-TIME*.019)).r;
+    float rafts = 1.0-smoothstep(.035,.25,cells);
+    float bubbles = mix(1.0-smoothstep(.04,.29,fine),1.0,rafts*.72);
 
     // Incoming fronts: the phase grows with time, so a crest of constant
     // phase slides toward smaller s — onto the beach. The sharp side of the
     // sawtooth is the leading (shoreward) edge, the trail lies offshore.
-    float fr = fract(s*wave_density + TIME*wave_rate + warp);
-    float front = smoothstep(0.0,.05,fr) * (1.0 - smoothstep(.05,.42,fr));
-    float env = smoothstep(reach, reach*.55, s) * mix(.3, 1.0, smoothstep(reach*.6, 1.0, s))
+    float fr = fract(s*wave_density + TIME*wave_rate + warp + (lace-.5)*.16);
+    float front = smoothstep(0.0,.025,fr) * (1.0 - smoothstep(.08+lace*.09,.48,fr));
+    float env = (1.0-smoothstep(reach*.55,reach,s)) * mix(.3, 1.0, 1.0-smoothstep(1.0,reach*.6,s))
         * smoothstep(-.1,.5,s);
-    float sea_foam = front * env * (.35 + .65*bubbles);
+    float sea_foam = front * env * (.20 + .80*bubbles) * smoothstep(.20,.54,lace);
 
     // Swash: the same phase at s=0 tells when a front lands on the sand.
     float u = fract(TIME*wave_rate + warp);
@@ -53,14 +56,14 @@ void fragment() {
     float d = s - edge;
     float covered = smoothstep(-.05,.05,d);
     float film = covered * (1.0 - smoothstep(.2,.9,s));
-    float lip = covered * (1.0 - smoothstep(.04,.42,d));
-    float film_foam = clamp(lip + bubbles*.45*(1.0 - smoothstep(0.0,1.6,d)), 0.0, 1.0) * film;
+    float lip = covered * (1.0 - smoothstep(.04,.32+lace*.18,d));
+    float film_foam = clamp(lip*(.5+.5*bubbles) + bubbles*.36*(1.0 - smoothstep(0.0,1.6,d)), 0.0, 1.0) * film;
     float top = -.12 - runup;
     float wet = (1.0 - covered) * smoothstep(top-.15, top+.45, s);
 
     float foam = clamp(max(sea_foam, film_foam), 0.0, 1.0);
     ALBEDO = mix(mix(wet_sand_color, film_color, covered), foam_color, foam);
-    ALPHA = clamp(max(max(film*.30, wet*.34), foam*.84), 0.0, 1.0) * mask;
-    SPECULAR = .5;
-    ROUGHNESS = mix(.18,.55,foam);
+    ALPHA = clamp(max(max(film*.16, wet*.23), foam*.90), 0.0, 1.0) * mask;
+    SPECULAR = mix(.25,.12,foam);
+    ROUGHNESS = mix(.13,.72,foam);
 }

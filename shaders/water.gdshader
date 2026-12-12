@@ -7,6 +7,11 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 uniform sampler2D water_noise_1 : repeat_enable, filter_linear_mipmap;
 uniform sampler2D water_noise_2 : repeat_enable, filter_linear_mipmap;
 uniform sampler2D foam_texture : repeat_enable, filter_linear_mipmap;
+uniform sampler2D foam_detail_texture : repeat_enable, filter_linear_mipmap;
+uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear;
+uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
+uniform float refraction_strength = .018;
+uniform float caustic_strength = .38;
 // One optical response for the sea, lake and river. Only flow/wind change.
 uniform vec3 water_color : source_color = vec3(.026,.075,.085);
 uniform vec3 night_water_color : source_color = vec3(.009,.018,.025);
@@ -105,6 +110,17 @@ void vertex() {
     world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 }
 
+// Depth reconstruction also supports Compatibility's [-1, 1] clip-space Z.
+vec3 scene_view_position(vec2 uv, float depth, mat4 inverse_projection) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+    vec3 ndc = vec3(uv, depth) * 2.0 - 1.0;
+#else
+    vec3 ndc = vec3(uv * 2.0 - 1.0, depth);
+#endif
+    vec4 point = inverse_projection * vec4(ndc, 1.0);
+    return point.xyz / max(point.w, .000001);
+}
+
 void fragment() {
     if (channel_mesh > .5 && lake_cutout.z > 0.0 && length((world_pos.xz-lake_cutout.xy)/lake_cutout.zw) < .9997) { discard; }
     if (inside_boat(world_pos)) { discard; }
@@ -133,7 +149,6 @@ void fragment() {
     }
     float distant = smoothstep(12.0,90.0,length(VERTEX));
     vec3 broad = texture(water_noise_1,p*.17+vec2(-TIME*.027,TIME*.035)).rgb*2.0-1.0;
-    vec3 n3 = texture(water_noise_1,p*1.35+vec2(TIME*.052,-TIME*.041)).rgb*2.0-1.0;
     float fs = use_river_flow ? flow_speed : river_flow_speed;
     // ---- Running water: samples stretched along the current so ripples read
     // as elongated flow streaks instead of isotropic boiling noise.
@@ -152,11 +167,11 @@ void fragment() {
         vec3 n2 = texture(water_noise_2,vec2(fp.x*.33, fp.y*.95) - vec2(run*.29,0.0)+vec2(.37,.19)).rgb*2.0-1.0;
         vec3 micro = texture(water_noise_2,p*2.15+vec2(run*.21,-TIME*.035)).rgb*2.0-1.0;
         vec2 primary = fdir * (n1.x + n2.x*.65) + fperp * (n1.y + n2.y*.65);
-        river_slopes = (primary+n3.xy*.35+micro.xy*.20)*(1.0-distant*.72)+broad.xy*.34;
+        river_slopes = (primary+micro.xy*.24)*(1.0-distant*.72)+broad.xy*.42;
         vec2 lane = vec2(fp.x*.16, fp.y*.55) - vec2(run*.48,0.0);
         river_patch = texture(foam_texture,lane).r;
         river_broken = texture(foam_texture,(fp-vec2(run*.48*.73,0.0))*1.37+vec2(.21,.61)).r;
-        river_flecks = smoothstep(.62,.82,texture(foam_texture,vec2(fp.x*.9-run*.12, fp.y*.9)).r);
+        river_flecks = smoothstep(.48,.73,river_patch*.6+river_broken*.4);
     }
     // ---- Still water: isotropic ripples drifting with a light breeze.
     vec2 still_slopes = vec2(0.0);
@@ -170,11 +185,11 @@ void fragment() {
         vec3 n2 = texture(water_noise_2,turn*(p*.79) - breeze*.29+vec2(.37,.19)).rgb*2.0-1.0;
         vec3 micro = texture(water_noise_2,p*2.15+vec2(TIME*.075,-TIME*.052)).rgb*2.0-1.0;
         vec2 primary = n1.xy + transpose(turn)*n2.xy*.65;
-        still_slopes = (primary+n3.xy*.35+micro.xy*.28)*(1.0-distant*.30)+broad.xy*.50;
+        still_slopes = (primary+micro.xy*.28)*(1.0-distant*.60)+broad.xy*.56;
         vec2 drift = vec2(TIME*.11,TIME*.07);
         still_patch = texture(foam_texture,(p-drift)*.42).r;
         still_broken = texture(foam_texture,(p-drift*.73)*1.37+vec2(.21,.61)).r;
-        still_flecks = smoothstep(.64,.84,texture(foam_texture,p*1.1-breeze*.15).r);
+        still_flecks = smoothstep(.48,.74,still_patch*.6+still_broken*.4);
     }
     vec2 slopes = mix(still_slopes, river_slopes, riv);
     vec3 ripple = normalize(vec3(slopes,1.0));
@@ -201,26 +216,70 @@ void fragment() {
         sea_ridge = sea_w*smoothstep(mix(.82,.42,sea_state),.96,
             sin(phase.x)*.70+sin(phase.y)*.30)*smoothstep(.08,.8,sea_state);
     }
+    vec3 eye = normalize(INV_VIEW_MATRIX[3].xyz-world_pos);
+    // Subpixel slopes at the horizon otherwise reflect the unlit underside
+    // of the sky as black stripes. Preserve broad waves, filter their normals.
+    float grazing = smoothstep(.008,.14,abs(eye.y));
+    world_normal = normalize(mix(vec3(0.,1.,0.),world_normal,.16+.84*grazing));
     NORMAL = normalize((VIEW_MATRIX*vec4(world_normal,0.0)).xyz);
     // Ripple normals can face away at grazing angles. Flipping those normals
     // turns lit water black; choose the surface side from the camera height.
-    if (INV_VIEW_MATRIX[3].y < world_pos.y) { NORMAL = -NORMAL; }
-    float absorption = 1.0-exp(-edge_dist*beers_law*4.5);
+    bool below_water = INV_VIEW_MATRIX[3].y < world_pos.y;
+    if (below_water) { NORMAL = -NORMAL; }
     float fresnel = pow(1.0-clamp(dot(normalize(NORMAL),normalize(VIEW)),0.0,1.0),mirror_fresnel_power);
+    vec3 behind = scene_view_position(SCREEN_UV,textureLod(scene_depth,SCREEN_UV,0.0).r,INV_PROJECTION_MATRIX);
+    vec3 bed = (INV_VIEW_MATRIX*vec4(behind,1.0)).xyz;
+    float water_depth = clamp(world_pos.y-bed.y,0.0,40.0);
+    float optical_depth = below_water ? length(VERTEX) : max(length(behind-VERTEX),.0);
+    optical_depth = min(optical_depth,40.0);
+    vec3 transmission = exp(-optical_depth*beers_law*vec3(.56,.25,.19));
+    float absorption = 1.0-exp(-water_depth*beers_law*.65);
     vec3 tint = mix(water_color,night_water_color,night_amount);
-    vec3 shallow_tint = tint * vec3(1.45, 1.55, 1.25);
-    vec3 body_tint = mix(shallow_tint, tint, absorption) * (1.0 + broad.y * .04);
-    // Reflection probes and the sky supply the actual reflected light. Keep
-    // the colour fallback subtle so it does not paint a blue glow on the water.
-    ALBEDO = mix(body_tint, mirror_color, fresnel * mirror_strength * .12);
-    // Sparse advected highlights make the current readable even in diffuse
-    // lighting, where moving reflection normals alone are nearly invisible.
+    vec3 shallow_tint = mix(shallow_color*.38,night_water_color,night_amount);
+    vec3 body_tint = mix(shallow_tint,tint,absorption)*(1.0+broad.y*.06);
+    ALBEDO = body_tint*(vec3(1.0)-transmission);
+    ALBEDO = mix(ALBEDO,mirror_color,fresnel*mirror_strength*.045);
+    // Only nearby clear water needs a refracted scene sample. Check the
+    // displaced depth before sampling colour so a bank, hull or character
+    // above water cannot smear into the submerged image.
+    float clarity = max(transmission.r,max(transmission.g,transmission.b))*(1.0-fresnel);
+    vec3 transmitted = vec3(0.0);
+    if (clarity > .003) {
+        vec2 distortion = (VIEW_MATRIX*vec4(world_normal-vec3(0.,1.,0.),0.)).xy
+            *refraction_strength*min(water_depth,2.0)*(1.0-fresnel)/max(1.0,-VERTEX.z*.15);
+        vec2 refracted_uv = clamp(SCREEN_UV+distortion,vec2(.001),vec2(.999));
+        vec3 refracted = scene_view_position(refracted_uv,textureLod(scene_depth,refracted_uv,0.0).r,INV_PROJECTION_MATRIX);
+        if (refracted.z > VERTEX.z-.025) { refracted_uv = SCREEN_UV; }
+        transmitted = textureLod(scene_color,refracted_uv,0.0).rgb*transmission*(1.0-fresnel);
+        // Sunlight patterns follow the submerged bed, not the water plane.
+        // The existing reflected-sky colour also supplies the weather fade.
+        float sun = (1.0-night_amount)*clamp(dot(mirror_color,vec3(.2126,.7152,.0722))*2.4,0.0,1.0);
+        float caustic_mask = sun*smoothstep(.04,.24,water_depth)
+            *(1.0-smoothstep(1.5,3.8,water_depth))*(1.0-smoothstep(18.0,55.0,length(VERTEX)));
+        if (caustic_mask > .01 && !below_water) {
+            float cells = texture(foam_detail_texture,bed.xz*.065+vec2(TIME*.009,-TIME*.006)+broad.xy*.035).r;
+            float caustic = 1.0-smoothstep(.025,.17,cells);
+            transmitted *= 1.0+caustic*caustic_mask*caustic_strength;
+        }
+    }
+    // Broken strands collect at banks and shallow runs. Open-water whitecaps
+    // still follow the same wind-driven swell that moves the hulls.
     float patch = mix(still_patch, river_patch, riv);
     float broken = mix(still_broken, river_broken, riv);
-    float crests = smoothstep(.60,.82,patch)*smoothstep(.56,.78,broken);
-    ALBEDO = mix(ALBEDO,foam_color,crests*mix(.04,.10,riv));
-    float sea_foam = sea_ridge*smoothstep(.36,.67,patch)*(.32+.36*broken);
-    ALBEDO = mix(ALBEDO,foam_color,sea_foam);
+    float contact = (1.0-smoothstep(.10,.55,water_depth))*smoothstep(.012,.065,water_depth);
+    float bank_foam = contact*mix(still_flecks*.20,river_flecks*.65,riv);
+    float stream_foam = riv*(1.0-smoothstep(.35,1.2,water_depth))
+        *smoothstep(.56,.80,patch)*smoothstep(.42,.70,broken)*.28;
+    float sea_foam = sea_ridge*smoothstep(.34,.65,patch)*(.40+.45*broken);
+    float foam_on = mix(use_foam ? 1.0 : 0.0,1.0,riv*(use_river_flow ? 0.0 : 1.0));
+    float foam = clamp(max(sea_foam,bank_foam+stream_foam)*foam_on,0.0,1.0);
+    if (foam > .005) {
+        float cells = texture(foam_detail_texture,p*.14+vec2(TIME*.012,-TIME*.008)).r;
+        float lace = 1.0-smoothstep(.045,.24,cells);
+        foam *= .35+.65*lace;
+    }
+    ALBEDO = mix(ALBEDO,foam_color,foam);
+    EMISSION = transmitted*(1.0-foam);
     // Distant tiny ripples blend together instead of producing glittering aliasing.
     // Filter unresolved wave normals into roughness: sun highlights broaden
     // at distance rather than flickering as isolated white pixels.
@@ -229,28 +288,12 @@ void fragment() {
     float normal_variance = min(.12, (dot(dx_normal,dx_normal)+dot(dy_normal,dy_normal))*.5);
     float base_roughness = roughness_scale + distant*.08;
     ROUGHNESS = clamp(sqrt(base_roughness*base_roughness+normal_variance), .08, .5);
-    ROUGHNESS = mix(ROUGHNESS,.55,sea_foam);
+    ROUGHNESS = mix(ROUGHNESS,.70,foam);
     METALLIC = 0.0;
     // Water IOR ~1.33: dielectric normal-incidence reflectance is about 2%.
-    SPECULAR = .25;
-    float alpha = clamp(.12+absorption*.74,.12,.88);
-    if (shallow > 0.0) {
-        // Over shallow beds the water stays clear enough to show the
-        // bottom, takes a green-blue cast and thins out to nothing at the
-        // waterline instead of ending in an opaque mirror edge.
-        float thin = pow(1.0-absorption, 1.6) * shallow;
-        ALBEDO = mix(ALBEDO, shallow_color, thin*.85);
-        float shelf = mix(alpha, .98, fresnel*(1.0-thin*.6)) * shore_coverage;
-        ALPHA = mix(mix(alpha, .98, fresnel), shelf, shallow/max(shallow_strength, .0001));
-    } else {
-        ALPHA = mix(alpha, .98, fresnel);
-    }
-    // Contact foam along running banks; a sparse lap on still shores.
-    float foam_on = mix(use_foam ? 1.0 : 0.0, 1.0, riv*(use_river_flow ? 0.0 : 1.0));
-    float contact = (1.0-smoothstep(.02,.16,edge_dist))*smoothstep(.001,.03,edge_dist);
-    float foam = contact*mix(still_flecks, river_flecks, riv)*.35;
-    float shore_lap = (1.0-smoothstep(.01,.09,edge_dist))*smoothstep(.001,.02,edge_dist);
-    float lap = shore_lap*still_flecks*.22;
-    ALBEDO = mix(ALBEDO,foam_color,mix(lap,foam,foam_on));
-    ROUGHNESS = mix(ROUGHNESS,mix(.65,.75,foam_on),mix(lap,foam,foam_on));
+    SPECULAR = mix(.25,.12,foam);
+    float coverage = below_water ? shore_coverage : shore_coverage*smoothstep(.0,.075,water_depth);
+    // Transmission is already composited with the opaque scene above; alpha
+    // only feathers the actual waterline and preserves hull cutouts.
+    ALPHA = max(coverage,foam*.9);
 }

@@ -6,6 +6,63 @@ en la transparencia del agua, sin dibujar el borde circular del lago sobre
 el canal. El cauce se abre entre X=474 y X=504,
 de 16 a 30 m de anchura. El fondo navegable conserva 2,40 m de profundidad.
 
+## Luz, transparencia y espuma
+
+`water.gdshader` reconstruye el fondo desde la profundidad de la escena y
+atenúa la luz según el recorrido bajo el agua. Los fondos cercanos y los peces
+permanecen visibles; el agua profunda toma un tono azul verdoso. La refracción
+desplaza ligeramente la imagen sumergida y comprueba su profundidad para que
+los objetos sobre el agua no se arrastren hacia las orillas.
+
+Las cáusticas se proyectan sobre el fondo real de las zonas poco profundas.
+Su intensidad sigue la luz del día y el color del cielo con nubes. Las ondas
+combinan dos mapas de normales independientes: se estiran con la corriente
+en los ríos y se mezclan con el viento y el oleaje en el mar. Las normales
+se suavizan a ras del horizonte para evitar franjas negras y destellos
+demasiado pequeños.
+
+`water_foam.tres` genera una textura celular compartida y con mipmaps. Las
+crestas, los bordes del cauce y la espuma de playa utilizan sus filamentos
+irregulares; el lavado de la playa combina dos escalas y una película fina
+sobre la arena mojada. Las estelas, las ondas de los pasos y las salpicaduras
+se dibujan después del agua y de la espuma costera. El material mantiene
+las máscaras interiores de los cascos y la captura cacheada del lago.
+
+La geometría y la fase del oleaje siguen compartidas con `SeaSwell`.
+La refracción utiliza la captura de color y profundidad del renderizador;
+las zonas profundas omiten las muestras de refracción y cáusticas que ya
+no serían visibles.
+
+La comprobación gráfica usa un viewport aislado con objetos a distintas
+profundidades, un objeto seco y una estela real. Comprueba la atenuación,
+la visibilidad de la estela, la vista sumergida y la ausencia de luz propia
+durante la noche:
+
+```sh
+work/godot4.7/Godot.app/Contents/MacOS/Godot --path . --rendering-method mobile \
+  --script tools/debug/WaterFishRegression.gd -- --optics
+# Repetir con --rendering-method gl_compatibility para el cliente Compatibility.
+```
+
+`RiverMouthPreview -- --water --client-visuals --noon --measure` captura el
+río, el vado, el lago, la desembocadura, el mar y la playa. Respeta la resolución
+de la ventana y registra las dimensiones de la imagen guardada.
+La comparación en Vulkan Mobile sobre el mapa completo, a 1920×1080 y con
+límite de 30 FPS, midió 180 fotogramas por vista:
+
+| Vista | GPU mediana anterior | GPU mediana actual |
+|---|---:|---:|
+| Río | 16,6 ms | 18,8 ms |
+| Vado | 17,4 ms | 19,1 ms |
+| Lago | 15,3 ms | 15,7 ms |
+| Desembocadura | 15,4 ms | 15,6 ms |
+| Mar | 16,2 ms | 16,3 ms |
+| Playa | 16,8 ms | 19,0 ms |
+
+Las seis vistas mantuvieron 30 FPS. El máximo de fotograma de la versión
+actual fue 48,7 ms, sin fotogramas superiores a 50 ms en esta muestra.
+Registros y capturas: `build/tmp/water-graphics/`.
+
 ## Superficies y terreno
 
 - `RiverMouth` define la apertura, el lecho y las orillas para la geometría,

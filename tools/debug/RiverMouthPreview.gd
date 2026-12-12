@@ -18,6 +18,15 @@ func _initialize() -> void:
 func _shots() -> Array:
 	var z := Mouth.Z
 	var seam := Mouth.SURFACE_SEAM_X
+	if "--water" in OS.get_cmdline_user_args():
+		return [
+			["agua-rio", Vector3(14,1.8,113), Vector3(14,.35,128), 68.0],
+			["agua-vado", Vector3(10,1.8,-59), Vector3(8,.15,-67), 68.0],
+			["agua-lago", Vector3(304,1.8,-307), Vector3(332,.42,-304), 66.0],
+			["agua-desembocadura", Vector3(seam-12.0,1.55,z+.6), Vector3(seam+30.0,.15,z-1.5), 66.0],
+			["agua-mar", Vector3(565,2.3,220), Vector3(650,.3,240), 65.0],
+			["agua-playa", Vector3(Coast.shore_x(200.0)+.5,1.75,222.0), Vector3(Coast.shore_x(200.0)-.5,.2,200.0), 64.0],
+		]
 	if "--rivers" in OS.get_cmdline_user_args():
 		return [
 			["vado-pueblo", Vector3(24,4,-48), Vector3(8,.1,-65), 65.0],
@@ -196,7 +205,7 @@ func _ablation_groups() -> Dictionary:
 			groups.props_orilla.append(node)
 		elif node is MeshInstance3D and str(node.get_parent().name) == "GroundCollision":
 			groups.lecho.append(node)
-		elif str(node.name) == "ShoreWaves":
+		elif node.get_script() == preload("res://scripts/ShoreWaves.gd"):
 			groups.oleaje.append(node)
 	return groups
 
@@ -213,6 +222,7 @@ func _ablate(label: String) -> void:
 			was.append(n.visible)
 			n.visible = false
 		var hidden := await _measure(90)
+		root.get_texture().get_image().save_png(output_dir.path_join("ablation-%s-%s.png" % [label, key]))
 		for i in nodes.size():
 			nodes[i].visible = was[i]
 		parts.append("%s(n=%d) dcpu=%.2f dgpu=%.2f ddraws=%d" % [key, nodes.size(), base.cpu - hidden.cpu, base.gpu - hidden.gpu, base.draws - hidden.draws])
@@ -260,7 +270,9 @@ func _shot(label: String, pos: Vector3, target: Vector3, fov: float) -> void:
 	row.merge({"draws": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
 		"objects": Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)})
-	root.get_texture().get_image().save_png(output_dir.path_join("mouth-" + label + ".png"))
+	var image := root.get_texture().get_image()
+	row.merge({"width": image.get_width(), "height": image.get_height()})
+	image.save_png(output_dir.path_join("mouth-" + label + ".png"))
 	print("MOUTH_VIEW ", JSON.stringify(row))
 	_frustum_breakdown(label)
 	if "--ablate" in selected:
@@ -305,7 +317,7 @@ func _fast_world() -> void:
 	world.river_segments_data = world._default_river_segments()
 	world._create_river_ground(true)
 	world._create_leafy_floor_ground()
-	if "--rivers" in OS.get_cmdline_user_args():
+	if "--rivers" in OS.get_cmdline_user_args() or "--water" in OS.get_cmdline_user_args():
 		world._create_road()
 		await preload("res://scripts/CityExpansion.gd")._ford(world)
 	Coast.create(world, false)
@@ -327,7 +339,6 @@ func run() -> void:
 		if str(arg).begins_with("--preview-output="):
 			output_dir = str(arg).trim_prefix("--preview-output=")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output_dir))
-	root.size = Vector2i(1280, 720)
 	Engine.max_fps = 0
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	DisplayServer.window_move_to_foreground()

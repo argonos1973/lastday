@@ -9272,6 +9272,7 @@ func _spawn_water_splash(at_pos: Vector3, strength: float = 1.0, motion: Vector3
 		droplet_mat.metallic_specular = 0.8
 		droplet_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		droplet_mat.vertex_color_use_as_albedo = true
+		droplet_mat.render_priority = 3
 		_water_droplet_mesh.material = droplet_mat
 	var particles := GPUParticles3D.new()
 	particles.name = "WaterSplash"
@@ -9349,6 +9350,7 @@ void fragment() {
 		ring.mesh = _water_ripple_torus
 		var mat := ShaderMaterial.new()
 		mat.shader = _water_ripple_shader
+		mat.render_priority = 3
 		var travel := lerpf(0.45, 1.65, strength) * (1.0 - float(i) * 0.12)
 		mat.set_shader_parameter("travel", travel)
 		mat.set_shader_parameter("phase", randf_range(0.0, TAU) if parent == null else float(i))

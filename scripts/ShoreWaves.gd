@@ -8,6 +8,7 @@ extends Node3D
 
 const Coast = preload("res://scripts/EastCoast.gd")
 const STRIP: PackedScene = preload("res://assets/models/environment/east_coast/shore_waves.glb")
+const FOAM_DETAIL: Texture2D = preload("res://shaders/water_foam.tres")
 const KEYS := 16
 const SPACING := 8.0
 const RATE := 0.55   # keys per second — matches the authored swell tempo
@@ -41,6 +42,7 @@ func _ready() -> void:
 	var swell := ShaderMaterial.new()
 	swell.shader = load("res://shaders/shore_swell.gdshader")
 	swell.set_shader_parameter("foam_texture", foam_tex)
+	swell.set_shader_parameter("foam_detail_texture", FOAM_DETAIL)
 	swell.render_priority = 1
 	_water_materials.append(swell)
 	var z := Z_MIN
@@ -93,6 +95,7 @@ func _build_wash(swell: Material) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/shore_wash.gdshader")
 	mat.set_shader_parameter("foam_texture", _foam_texture())
+	mat.set_shader_parameter("foam_detail_texture", FOAM_DETAIL)
 	mat.render_priority = 2
 	_water_materials.append(mat)
 	var z := Z_MIN
