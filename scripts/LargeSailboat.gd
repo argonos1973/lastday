@@ -95,7 +95,6 @@ const PORTLIGHT_POS := [Vector3(-1.43, 1.95, 1.65), Vector3(-1.43, 1.95, 3.68), 
 const PORTLIGHT_RADIUS := 0.265
 const CABIN_DOOR_POS := Vector3(.55, 1.0, .8)  # compañía baja, desplazada a estribor
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
-const SLEEP_MIN_SPEED := 0.35      # solo se duerme casi parado / fondeado
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
 
 # ------------------------------------------------------------------ remolque
@@ -925,8 +924,6 @@ func can_sleep(peer_id: int) -> bool:
 func sleep_block_reason(peer_id: int) -> String:
 	if not carries(peer_id):
 		return GameLang.t("Sube al Aurora para usar las literas.", "Board Aurora to use the bunks.")
-	if velocity.length() > SLEEP_MIN_SPEED and not anchored:
-		return GameLang.t("Fondea o detén el barco para dormir.", "Anchor or stop the boat before sleeping.")
 	if peer_id == occupant and not occupant_standing:
 		return GameLang.t("Pulsa E para dejar el timón y acércate a una litera.",
 			"Press E to leave the wheel and walk to a bunk.")
@@ -942,7 +939,7 @@ func sleep_block_reason(peer_id: int) -> String:
 
 
 func sleep_in_cabin(peer_id: int) -> bool:
-	# Acostarse en una litera libre. Solo a bordo y casi parado o fondeado.
+	# La litera acompaña al casco, también durante la navegación.
 	if not _authority():
 		return false
 	if sleepers.has(peer_id):
@@ -986,16 +983,13 @@ func is_sleeping_aboard(peer_id: int) -> bool:
 
 
 func _tick_sleepers(delta: float) -> void:
-	# Cada tick, quien duerme en litera recupera sueño (si la API existe)
-	# y se le coloca en su litera. Si el barco arranca sin ancla, se le
-	# despierta: no se duerme navegando.
 	if sleepers.is_empty():
 		return
 	for peer_id in sleepers.keys():
 		var data = sleepers[peer_id]
 		if not data is Dictionary:
 			continue
-		if not carries(int(peer_id)) or (velocity.length() > SLEEP_MIN_SPEED and not anchored):
+		if not carries(int(peer_id)):
 			wake_up(int(peer_id))
 			continue
 		data["seconds"] = float(data.get("seconds", 0.0)) + delta * SLEEP_RATE
@@ -1010,6 +1004,8 @@ func _sync_sleepers() -> void:
 		_local_bunk = in_bunk
 		if in_bunk:
 			actor.start_sleep(actor.global_position, true)
+			if actor.is_sleeping and actor.has_signal("notice"):
+				actor.notice.emit(GameLang.t("Durmiendo en la litera... pulsa D para despertar.", "Sleeping in the bunk... press D to wake up."))
 		elif actor.is_sleeping:
 			actor.stop_sleep()
 	elif in_bunk and not actor.is_sleeping:

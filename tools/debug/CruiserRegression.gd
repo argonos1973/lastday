@@ -288,6 +288,28 @@ func onboard_actions() -> void:
 	await advance_aboard(actor, ship, 120)
 	check(not actor.is_sleeping and not ship.is_sleeping_aboard(1) and actor.stats.sleep == 100.0,
 		"Sleep still finishes automatically after actually recovering missing rest")
+	ship.anchored = false
+	ship.velocity = Vector3(0, 0, 1.2)
+	actor.stats.sleep = 10.0
+	actor.stats.energy = 20.0
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_D)
+	await advance_aboard(actor, ship, 1)
+	var sleeping_offset: Vector3 = actor.global_position - ship.global_position
+	var remains_asleep: bool = actor.is_sleeping
+	for frame in 90:
+		ship.position += ship.velocity / 60.0
+		ship._tick_sleepers(1.0 / 60.0)
+		await advance_aboard(actor, ship, 1)
+		remains_asleep = remains_asleep and actor.is_sleeping and ship.is_sleeping_aboard(1)
+	check(remains_asleep and actor.is_sleeping_on_bed and actor.stats.sleep > 10.0 and actor.stats.energy > 20.0,
+		"D rests and recovers in a bunk while the unanchored Aurora moves")
+	check((actor.global_position - ship.global_position).distance_to(sleeping_offset) < .03,
+		"The sleeping character follows the moving bunk instead of remaining at a fixed world position")
+	press_boat_key(actor, KEY_D)
+	await advance_aboard(actor, ship, 3)
+	check(not actor.is_sleeping and not ship.is_sleeping_aboard(1) and actor._boat_standing,
+		"D wakes onto the cabin aisle while Aurora is moving")
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false

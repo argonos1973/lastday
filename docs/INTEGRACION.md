@@ -68,6 +68,6 @@ barco navega bien, pero la inercia/escora siguen siendo las del sloop.
   interfaz para que lluvia/frío no afecten dentro del camarote.
 - **Tests**: añadir a `tools/debug/SailboatRegression.gd` un modo para
   el grande (bodega llena/vacía, ancla en fondo > 12 m, remolque y
-  rotura de cuerda a > 18 m, dormir fondeado) y a
+  rotura de cuerda a > 18 m, dormir en litera fondeado o navegando) y a
   `tools/debug/BotBoatRegression.gd` una travesía con `eastlarge`.
   Nada de esto se ha ejecutado: el código se revisó solo por web/API.

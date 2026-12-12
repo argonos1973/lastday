@@ -801,6 +801,10 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		if not await wait_for(func(): return Vector2(boat._stand_offset.x, boat._stand_offset.z).distance_to(point) < .04,
 				2, "ENet: server confirms deck position %s" % point):
 			return
+	net.request_rowboat.rpc_id(1, "eastlarge:sails_raise")
+	if not await wait_for(func(): return boat.velocity.length() > .75, 10,
+			"ENet: Aurora sails with the player beside the cabin bunk"):
+		return
 	check(boat.can_sleep(id), "ENet: the cabin prompt recognizes a reachable bunk")
 	actor._boat_sleep_key_pressed()
 	if not await wait_for(func(): return actor.is_sleeping and boat.is_sleeping_aboard(id), 4,
@@ -812,7 +816,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		stable = stable and actor.is_sleeping and actor.is_sleeping_on_bed and boat.is_sleeping_aboard(id)
 		await process_frame
 	check(stable and bool(boat.rider_pose(actor).get("bunk", false)),
-		"ENet: a fully rested player keeps the visible bunk pose over repeated snapshots")
+		"ENet: a fully rested player keeps the visible bunk pose while sailing over repeated snapshots")
 	actor._boat_sleep_key_pressed()
 	await wait_for(func(): return not actor.is_sleeping and not boat.is_sleeping_aboard(id) and actor._boat_standing,
 		4, "ENet: waking releases the bunk and restores walking")
@@ -890,6 +894,7 @@ func network_trial() -> void:
 		if server:
 			if cruiser:
 				boat.release_tow()
+				boat.autotrim = true
 			boat.position = OPEN_WATER
 			boat.rotation.y = aim(boat, 65, 270)
 			boat.set_physics_process(false)
