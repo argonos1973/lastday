@@ -236,6 +236,78 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await browser_b.get(a["control_url"])).status, 200)
         await ws_a.close()
 
+    async def test_quiet_signaling_keeps_both_proxy_connections_alive(self):
+        self.patch("WS_HEARTBEAT_SECONDS", .05)
+        session = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        upstream_pings = []
+
+        async def echo(request):
+            ws = web.WebSocketResponse(autoping=False)
+            await ws.prepare(request)
+            async for msg in ws:
+                if msg.type == WSMsgType.PING:
+                    upstream_pings.append(msg.data)
+                    await ws.pong(msg.data)
+                elif msg.type == WSMsgType.TEXT:
+                    await ws.send_str(msg.data)
+                elif msg.type == WSMsgType.BINARY:
+                    await ws.send_bytes(msg.data)
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", echo)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        session["port"] = server.port
+        ws = await self.client.ws_connect(f"/s/{session['id']}/ws", autoping=False)
+        self.addAsyncCleanup(ws.close)
+        last_activity = session["last_activity"]
+        for _ in range(3):
+            msg = await asyncio.wait_for(ws.receive(), .5)
+            self.assertEqual(msg.type, WSMsgType.PING)
+            await ws.pong(msg.data)
+        self.assertGreaterEqual(len(upstream_pings), 2)
+        self.assertEqual(session["last_activity"], last_activity)
+        for payload, message_type in (("signaling", WSMsgType.TEXT), (b"input", WSMsgType.BINARY)):
+            if message_type == WSMsgType.TEXT:
+                await ws.send_str(payload)
+            else:
+                await ws.send_bytes(payload)
+            while True:
+                msg = await asyncio.wait_for(ws.receive(), .5)
+                if msg.type != WSMsgType.PING:
+                    break
+                await ws.pong(msg.data)
+            self.assertEqual((msg.type, msg.data), (message_type, payload))
+
+    async def test_missing_browser_pong_releases_its_upstream_connection(self):
+        self.patch("WS_HEARTBEAT_SECONDS", .05)
+        session = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        upstream_closed = asyncio.Event()
+
+        async def upstream(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for _msg in ws:
+                pass
+            upstream_closed.set()
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", upstream)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        session["port"] = server.port
+        ws = await self.client.ws_connect(f"/s/{session['id']}/ws", autoping=False)
+        self.addAsyncCleanup(ws.close)
+        self.assertEqual((await asyncio.wait_for(ws.receive(), .5)).type, WSMsgType.PING)
+        closed = await asyncio.wait_for(ws.receive(), .5)
+        self.assertIn(closed.type, (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED))
+        await asyncio.wait_for(upstream_closed.wait(), .5)
+        self.assertFalse(session["streams"])
+
     async def test_status_reports_unbound_then_bound_survivor_identity(self):
         r = await self.client.get("/api/status")
         self.assertFalse((await r.json())["identity_bound"])

@@ -32,6 +32,7 @@ TLS_CERT = env("LD_CLOUD_TLS_CERT", str(Path.home() / "lastday-cloud" / "secrets
 TLS_KEY = env("LD_CLOUD_TLS_KEY", str(Path.home() / "lastday-cloud" / "secrets" / "dev-tls.key"))
 PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
+WS_HEARTBEAT_SECONDS = 20
 IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 # Configuración local persistente en STATE/local-config.json (no vive en el
@@ -674,7 +675,8 @@ async def _ws_upstream_connect(request, sess, target):
     err = None
     for _ in range(attempts):
         try:
-            return await request.app["http"].ws_connect(target, headers=upstream_headers(request, sess), max_msg_size=8 * 1024 * 1024)
+            return await request.app["http"].ws_connect(target, headers=upstream_headers(request, sess),
+                max_msg_size=8 * 1024 * 1024, heartbeat=WS_HEARTBEAT_SECONDS)
         except Exception as exc:
             err = exc
             if sess["state"] in ("ended", "error", "exited", "missing"):
@@ -683,11 +685,20 @@ async def _ws_upstream_connect(request, sess, target):
     raise err
 
 async def proxy_ws(request, sess, target):
+    """Relay sockets with keepalives on both sides of the proxy.
+
+    WebRTC carries video and input separately, leaving signaling quiet while
+    a player is active. Protocol pings keep that connection alive through the
+    public tunnel without counting as player activity. A lost peer closes
+    both sockets and their readers so the previous controller is released.
+    """
     upstream = await _ws_upstream_connect(request, sess, target)
-    outgoing = web.WebSocketResponse(protocols=(), max_msg_size=8 * 1024 * 1024)
-    await outgoing.prepare(request)
-    sess.setdefault("streams", set()).add(outgoing)
+    outgoing = web.WebSocketResponse(protocols=(), max_msg_size=8 * 1024 * 1024,
+        heartbeat=WS_HEARTBEAT_SECONDS)
+    tasks = []
     try:
+        await outgoing.prepare(request)
+        sess.setdefault("streams", set()).add(outgoing)
         async def client_to_upstream():
             async for msg in outgoing:
                 sess["last_activity"] = now()
@@ -699,14 +710,19 @@ async def proxy_ws(request, sess, target):
                 if msg.type == WSMsgType.TEXT: await outgoing.send_str(msg.data)
                 elif msg.type == WSMsgType.BINARY: await outgoing.send_bytes(msg.data)
                 elif msg.type == WSMsgType.CLOSE: await outgoing.close()
-        done, pending = await asyncio.wait([asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())], return_when=asyncio.FIRST_COMPLETED)
-        for task in pending: task.cancel()
+        tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            if task.exception(): raise task.exception()
+            task.result()
     finally:
         sess.get("streams", set()).discard(outgoing)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if not upstream.closed:
             await upstream.close()
+        if outgoing.prepared and not outgoing.closed:
+            await outgoing.close()
     return outgoing
 
 async def proxy_session(request):

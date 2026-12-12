@@ -64,6 +64,17 @@ Al morir, el juego avisa al supervisor mediante `.cloud-player-died` y la plaza 
 
 `/api/status` y la consulta de una sesión leen el estado en memoria. El supervisor comprueba Docker en segundo plano; la creación, la retirada y las estadísticas de los contenedores no bloquean el bucle que reenvía el vídeo. Una plaza se reserva antes de lanzar Docker y no se reutiliza hasta que termina la retirada.
 
+El proxy mantiene ambos tramos de cada WebSocket con ping/pong tras 20 segundos
+sin recibir tráfico.
+En WebRTC, el vídeo y la entrada pueden seguir por UDP mientras la señalización
+queda inactiva; esos pings evitan que el túnel público cierre esa conexión por
+inactividad. No cuentan como actividad del jugador. Cuando un extremo deja de
+responder, se cierran ambos sockets y sus lectores para permitir la reconexión.
+`test_session_lifecycle.py` comprueba una señalización sin mensajes, el envío
+posterior de texto/binarios y la retirada de un navegador que deja de responder.
+La comprobación pública debe superar los dos minutos y verificar que siguen
+llegando fotogramas, además de comprobar la recuperación tras un corte.
+
 Al cerrar una plaza, el orquestador guarda `state/performance/<id>.json` fuera de la carpeta de la sesión, sin exponerlo en la web. Incluye el motivo de cierre, las ventanas medidas de juego conectado (FPS mínimos, peor fotograma y recuentos de tirones) y, si Selkies todavía responde, sus contadores de vídeo. Un episodio de omisión no es un número de fotogramas perdidos. `null` indica que la fuente no estaba disponible y `windows: 0` que no hubo muestras de juego en el registro leído. Se leen como máximo los últimos 4 MiB del log actual; no se guardan posiciones, contenido del juego ni credenciales.
 
 La ventana se ejecuta como aplicación única maximizada (`SELKIES_WM=true`), con escritorio bloqueado (`SELKIES_DESKTOP=false|locked`), sin menús ni atajos del gestor de ventanas. La imagen base no incluye terminal ni escritorio.
