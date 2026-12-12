@@ -173,6 +173,7 @@ func setup(new_player, new_day_cycle, new_main_node = null) -> void:
 	_build_ui()
 	var sailing := preload("res://scripts/SailingInstruments.gd").new()
 	sailing.player = player
+	sailing.inventory_panel = inventory_panel
 	root.add_child(sailing)
 	_apply_aim_layout()
 	player.prompt_changed.connect(_set_prompt)
@@ -1371,6 +1372,7 @@ func toggle_inventory() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		inventory_panel.visible = true
 		objective_label.visible = false
+		prompt_label.visible = false
 		_update_inventory()
 		inventory_panel.offset_transform_enabled = true
 		var tw := create_tween()
@@ -1389,6 +1391,7 @@ func toggle_inventory() -> void:
 		inventory_panel.offset_transform_position = Vector2.ZERO
 		inventory_panel.offset_transform_scale = Vector2.ONE
 		objective_label.visible = true
+		prompt_label.visible = true
 	selected_slot_index = -1
 	if slot_action_label != null:
 		slot_action_label.text = ""

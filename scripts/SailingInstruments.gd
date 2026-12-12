@@ -3,6 +3,7 @@ extends Control
 ## A rider reads the vessel's synchronized state; this control never steers it.
 const Lang = preload("res://scripts/GameLang.gd")
 var player: Node
+var inventory_panel: Control
 var status: Dictionary = {}
 var _timer := 0.0
 
@@ -16,6 +17,10 @@ func _ready() -> void:
 	visible = false
 
 func _process(delta: float) -> void:
+	if is_instance_valid(inventory_panel) and inventory_panel.is_visible_in_tree():
+		hide()
+		_timer = 0.0
+		return
 	_timer -= delta
 	if _timer > 0.0:
 		return
