@@ -24,6 +24,8 @@ class FakeNet extends Node:
 class TestWorld extends "res://scripts/Main.gd":
 	func _ready() -> void:
 		set_process(false)
+	func _sync_local_player_inventory() -> void:
+		pass
 	func _exit_tree() -> void:
 		pass
 
@@ -111,6 +113,23 @@ func run() -> void:
 	var inv_bottle = giver.inventory.items[1]
 	check(absf(float(inv_bottle.durability) - 75.0) < 0.5, "dar de beber consume 25%% de la botella de agua (queda %.1f%%)" % float(inv_bottle.durability))
 	check(float(proxy.get_meta("saved_thirst", 0.0)) > thirst_before + 15.0, "el servidor subio saved_thirst tras dar de beber")
+
+	# A restored offline sailor has an ID below -1, with the same interactions.
+	world.server_proxies.erase(2)
+	world.remote_players.erase(2)
+	fake_net.players.erase(2)
+	fake_net.players[-2] = {"char_name": "Elena", "offline": true}
+	proxy.set_meta("peer_id", -2)
+	proxy.set_meta("client_id", "offline-elena")
+	receiver_puppet.set_meta("peer_id", -2)
+	world.proxy_by_client_id["offline-elena"] = proxy
+	world.remote_players[-2] = receiver_puppet
+	giver._select_held_item(0)
+	giver._update_interaction_prompt()
+	check(_last_prompt == "Dar de comer (Naranja) a Elena - [F]", "el navegante restaurado conserva su nombre y su interacción")
+	var offline_hunger := float(proxy.get_meta("saved_hunger"))
+	giver._interact()
+	check(float(proxy.get_meta("saved_hunger")) > offline_hunger, "se puede alimentar al navegante desconectado tras restaurar el mundo")
 
 	# 3. Probar recepcion directa en el cliente receptor (_net_receive_fed_by_player)
 	# El receptor NO gesticula: queda en idle (quien da la comida es quien hace el gesto).

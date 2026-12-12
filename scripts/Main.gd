@@ -65,6 +65,7 @@ var bot_dry_nav = null
 var proxy_by_client_id: Dictionary = {}  # client_id -> Node3D (persistent proxy)
 var _server_saved_players: Dictionary = {}  # client_id -> saved player data (server save)
 var pending_client_ids: Dictionary = {}  # peer_id -> client_id (until proxy is created)
+var _restored_player_id := 0
 var _net_sync_timer := 0.0
 var _inv_sync_timer := 0.0
 var _animal_sync_timer := 0.0
@@ -2703,6 +2704,75 @@ func _load_server_world_state() -> void:
 	_pending_tamed_wildlife.append_array(world_data.get("tamed_wildlife", []))
 	_apply_pending_tamed_wildlife()
 	SaveGameHooks.restore_boats(self, world_data)
+	_restore_saved_sailors()
+
+## Recreate saved sailors after the hulls load. Negative IDs belong only to
+## offline bodies (below the -1 sentinel); connections reclaim them by client_id.
+func _restore_saved_sailors() -> void:
+	if net == null or not net.is_dedicated_server:
+		return
+	var offline_id := -2
+	for cid in _server_saved_players:
+		var saved: Dictionary = _server_saved_players[cid]
+		var berth = saved.get("sailboat", {})
+		if not berth is Dictionary or berth.is_empty() or proxy_by_client_id.has(cid):
+			continue
+		if bool(saved.get("dead", false)) or float(saved.get("health", 100.0)) <= 0.0:
+			continue
+		var vessel = east_boats.get(str(berth.get("boat_id", "")))
+		if not is_instance_valid(vessel) or not vessel.has_method("restore_rider"):
+			continue
+		var connected_id := 0
+		for peer_id in server_proxies:
+			if str(server_proxies[peer_id].get_meta("client_id", "")) == str(cid):
+				connected_id = int(peer_id)
+				break
+		if connected_id != 0:
+			server_proxies[connected_id].set_meta("restored_sailor", saved.has("inventory") or saved.has("clothing"))
+			vessel.restore_rider(connected_id, berth)
+			vessel._send_state()
+			continue
+		while net.players.has(offline_id):
+			offline_id -= 1
+		var extra: Dictionary = saved.get("extra", {}).duplicate(true)
+		if not extra.has("offline_since_unix"):
+			extra["offline_since_unix"] = Time.get_unix_time_from_system()
+		var data := {"client_id": cid, "offline": true, "ready": true,
+			"name": str(saved.get("char_name", "Superviviente")), "char_name": str(saved.get("char_name", "")),
+			"pos": vessel.global_position, "rot": float(saved.get("rot", 0.0)),
+			"anim": "sleep" if bool(saved.get("sleeping", false)) else "idle",
+			"sleeping": bool(saved.get("sleeping", false)), "sitting": bool(saved.get("sitting", false)),
+			"prone": bool(saved.get("prone", false)), "crouching": bool(saved.get("crouching", false)),
+			"equipped_clothing": str(saved.get("clothing", "")), "held_item": str(saved.get("held_item", "")),
+			"equipped_backpack": str(saved.get("backpack", "")),
+			"clothing_colors": _clothing_colors_from_items(str(saved.get("clothing", "")), saved.get("inventory", [])),
+			"back_items": extra.get("back_items", [])}
+		for key in ["top_color", "bottom_color", "shoes_color", "hair_color", "skin_color"]:
+			if saved.has(key):
+				data[key] = SaveGameHooks._str_to_color(str(saved[key]))
+		for key in ["hair_style", "beard_stage", "top_camo", "bottom_camo"]:
+			if saved.has(key):
+				data[key] = saved[key]
+		net.players[offline_id] = data
+		_spawn_server_proxy(offline_id)
+		var proxy: Node3D = server_proxies[offline_id]
+		proxy.set_meta("client_id", cid)
+		for key in _SERVER_PLAYER_FIELDS:
+			if saved.has(key):
+				proxy.set_meta(_SERVER_PLAYER_FIELDS[key], saved[key])
+		proxy.set_meta("saved_extra", extra)
+		proxy.set_meta("proxy_health", float(saved.get("health", 100.0)))
+		proxy.set_meta("saved_clothing_colors", data.clothing_colors)
+		if not vessel.restore_rider(offline_id, berth):
+			server_proxies.erase(offline_id)
+			net.players.erase(offline_id)
+			proxy.free()
+			continue
+		proxy.set_meta("disconnected", true)
+		_restore_tamed_wolf(offline_id, str(extra.get("tamed_wolf", "")))
+		proxy_by_client_id[cid] = proxy
+		server_proxies.erase(offline_id)
+		offline_id -= 1
 
 func _collect_server_players() -> Dictionary:
 	var out := {}
@@ -2732,20 +2802,26 @@ func _collect_server_players() -> Dictionary:
 		pdata["pos"] = [sp.x, sp.y, sp.z]
 		pdata["dead"] = proxy.get_meta("proxy_dead", false)
 		# Appearance + name from the live player table (used by the start-screen preview)
-		var pid2: int = int(proxy.get_meta("peer_id", -1))
-		if pid2 <= 0 or not net.players.has(pid2):
+		var pid2: int = int(proxy.get_meta("peer_id", 0))
+		if pid2 == 0 or not net.players.has(pid2):
 			# Fallback: find the players entry by client_id
 			for any_pid in net.players.keys():
 				if str(net.players[any_pid].get("client_id", "")) == cid:
 					pid2 = any_pid
 					break
-		if pid2 > 0 and net.players.has(pid2):
+		pdata["sailboat"] = {}
+		if pid2 != 0 and net.players.has(pid2):
 			var vessel = occupied_boat(pid2)
 			if vessel != null and not bool(pdata["dead"]):
-				# Human seats use connection IDs, so a dedicated restart
-				# restores each sailor at their own safe embarkation point.
-				var shore: Vector3 = vessel.return_position_for(pid2)
-				pdata["pos"] = [shore.x, shore.y, shore.z]
+				if vessel.has_method("rider_save_state"):
+					pdata["sailboat"] = vessel.rider_save_state(pid2)
+					var aboard: Vector3 = vessel.rider_position(pid2)
+					pdata["pos"] = [aboard.x, aboard.y, aboard.z]
+					if vessel.has_method("is_sleeping_aboard"):
+						pdata["sleeping"] = vessel.is_sleeping_aboard(pid2)
+				else:
+					var shore: Vector3 = vessel.return_position_for(pid2)
+					pdata["pos"] = [shore.x, shore.y, shore.z]
 			var npd: Dictionary = net.players[pid2]
 			var Grooming = preload("res://scripts/CharacterGrooming.gd")
 			pdata["char_name"] = Grooming.base_name_from_identity(str(npd.get("char_name", npd.get("name", ""))))
@@ -3055,6 +3131,10 @@ func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, inv: Array, hp: f
 	await get_tree().create_timer(2.0).timeout
 	if _scene_quitting: return
 	if _peer_can_receive(peer_id):
+		var vessel = occupied_boat(peer_id)
+		if vessel != null and vessel.has_method("rider_position"):
+			pos = vessel.rider_position(peer_id)
+			rot = vessel.rotation.y + PI
 		net.set_client_spawn_pos.rpc_id(peer_id, pos)
 		net.restore_player_inventory.rpc_id(peer_id, inv, hp, hunger, thirst, clothing, backpack, held_item, held_idx, sleeping, sitting, rot, prone, crouching, extra)
 		# Also sync world state (open doors, depleted resources, etc.) to reconnecting client
@@ -3411,6 +3491,9 @@ func _delayed_send_spawn_pos(peer_id: int, pos: Vector3, died: bool = false) -> 
 	await get_tree().create_timer(2.0).timeout
 	if _scene_quitting: return
 	if _peer_can_receive(peer_id):
+		var vessel = occupied_boat(peer_id)
+		if vessel != null and vessel.has_method("rider_position"):
+			pos = vessel.rider_position(peer_id)
 		net.set_client_spawn_pos.rpc_id(peer_id, pos, died)
 		# Clear reconnecting flag so server accepts position updates from this client
 		if server_proxies.has(peer_id):
@@ -3480,6 +3563,8 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 				var fresh: Node3D = server_proxies[peer_id]
 				fresh.queue_free()
 				server_proxies.erase(peer_id)
+			var previous_peer: int = int(existing.get_meta("peer_id", 0))
+			var vessel = occupied_boat(previous_peer)
 			# Rebind persisted proxy to new peer_id
 			existing.set_meta("peer_id", peer_id)
 			existing.set_meta("client_id", cid)
@@ -3489,6 +3574,10 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			existing.set_meta("protection_timer", 30.0)
 			existing.add_to_group("net_player_proxy")
 			server_proxies[peer_id] = existing
+			if vessel != null and vessel.has_method("rebind_rider"):
+				existing.set_meta("restored_sailor", not bare_proxy)
+				vessel.rebind_rider(previous_peer, peer_id)
+				vessel._send_state()
 			# Send position and inventory to reconnecting client (delayed so scene is loaded)
 			var saved_pos: Vector3 = existing.get_meta("saved_pos", existing.global_position)
 			call_deferred("_delayed_send_saved_appearance", peer_id, cid)
@@ -3563,6 +3652,12 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			if sp is Array and sp.size() >= 3:
 				proxy.global_position = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
 			proxy.set_meta("saved_pos", proxy.global_position)
+			var berth = saved.get("sailboat", {})
+			if berth is Dictionary and not berth.is_empty():
+				var vessel = east_boats.get(str(berth.get("boat_id", "")))
+				if is_instance_valid(vessel) and vessel.has_method("restore_rider") and vessel.restore_rider(peer_id, berth):
+					proxy.set_meta("restored_sailor", saved.has("inventory") or saved.has("clothing"))
+					vessel._send_state()
 			var saved_inv: Array = saved.get("inventory", [])
 			var saved_clothing: String = str(saved.get("clothing", ""))
 			var saved_backpack: String = str(saved.get("backpack", ""))
@@ -4141,6 +4236,9 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 		var stats_extra: Dictionary = extra.get("stats_extra", {})
 		for sk in stats_extra.keys():
 			player.stats.set(sk, stats_extra[sk])
+		# A berth snapshot can start sleep before the restored stats arrive.
+		if player.is_sleeping:
+			player._sleep_recovery_needed = player.stats.sleep < player.stats.max_stat or player.stats.energy < player.stats.max_stat
 		player.stats.changed.emit()
 	# Restore rotation
 	player.rotation.y = rot
@@ -4245,6 +4343,8 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 	if player.has_method("_apply_character_colors"):
 		player._apply_character_colors()
 	player.refresh_carry_capacity()
+	if net != null:
+		_restored_player_id = net.get_my_id()
 	if player.inventory != null:
 		player.inventory.changed.emit()
 
@@ -4773,7 +4873,7 @@ func _net_command_survivor_bot(bot_id: int, mode: String = "toggle", sender: int
 func _net_feed_other_player(target_peer_id: int, item_name: String, item_type: String, d_hunger: float, d_thirst: float, d_health: float, is_hot: bool, sender: int = 0) -> void:
 	if net == null or not net.is_host:
 		return
-	if target_peer_id <= 0 or target_peer_id == sender:
+	if target_peer_id in [0, -1] or target_peer_id == sender:
 		return
 	if item_type not in ["food", "water"]:
 		return
@@ -5854,7 +5954,7 @@ func _process_pending_puppets() -> void:
 				avatar.third_person_model.position.y = player.third_person_ground_offset
 			# Apply pending appearance and clothing/held visuals immediately
 			var pid: int = avatar.get_meta("peer_id", -1)
-			if pid >= 0 and net != null and net.players.has(pid):
+			if pid != -1 and net != null and net.players.has(pid):
 				var pdata2: Dictionary = net.players[pid]
 				var Grooming = preload("res://scripts/CharacterGrooming.gd")
 				var wire_cn := str(pdata2.get("char_name", ""))
@@ -6801,7 +6901,7 @@ func _close_loot_ui() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _take_loot_item(item_index: int) -> void:
-	if _loot_dead_peer_id < 0:
+	if _loot_dead_peer_id == -1:
 		return
 	if net != null and net.is_connected:
 		net.take_loot.rpc_id(1, _loot_dead_peer_id, item_index)
@@ -17690,7 +17790,7 @@ func get_sea_walk_depth_at(pos: Vector3) -> float:
 	return maxf(0.0, Coast.WATER_Y-hit.position.y)
 
 func occupied_boat(peer_id: int):
-	if peer_id > 0:
+	if peer_id != 0:
 		var boats := [lake_rowboat]
 		boats.append_array(east_boats.values())
 		if is_instance_valid(east_rowboat) and not boats.has(east_rowboat):

@@ -36,6 +36,15 @@ class SailNetwork extends Node:
 
 var errors := 0
 
+class PersistentWorld extends Fixtures.TestWorld:
+	var restored: Array = []
+	func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, _inv: Array, _hp: float, _hunger: float, _thirst: float, _clothing: String, _backpack: String, _held_item: String, _held_idx: int, _sleeping: bool, _sitting: bool, _rot: float, _prone: bool = false, _crouching: bool = false, _extra: Dictionary = {}) -> void:
+		restored.append([peer_id, pos])
+	func _delayed_send_saved_appearance(_peer_id: int, _cid: String) -> void:
+		pass
+	func _restore_tamed_wolf(_peer_id: int, _wolf_name: String) -> void:
+		pass
+
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -94,6 +103,9 @@ func sail(boat, seconds: float, yaw: float) -> Dictionary:
 	return {"speed": mean, "heel": rad_to_deg(heel_peak), "leeway": leeway, "sheet": boat.sheet, "boom": rad_to_deg(boat.boom)}
 
 func run() -> void:
+	if "--persistence" in OS.get_cmdline_user_args():
+		await persistent_riders()
+		return
 	if "--net-server" in OS.get_cmdline_user_args() or "--net-client" in OS.get_cmdline_user_args():
 		await network_trial()
 		return
@@ -737,6 +749,136 @@ func presentation(world, boat, actor) -> void:
 	for sailor in sailors:
 		sailor._clear_sailing_ik()
 
+## Save the authoritative berth through disconnect, movement, new peer IDs, and JSON restart.
+func persistent_riders() -> void:
+	var net = root.get_node("NetworkManager")
+	net.is_host = true
+	net.is_connected = true
+	net.is_dedicated_server = true
+	for scenario in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-bunk"]:
+		var world := PersistentWorld.new()
+		root.add_child(world)
+		current_scene = world
+		world.net = net
+		net.players.clear()
+		var ship = load("res://scripts/LargeSailboat.gd" if scenario.begins_with("aurora") else "res://scripts/Sailboat.gd").new()
+		world.add_child(ship)
+		ship.set_process(false)
+		ship.set_physics_process(false)
+		world.east_boats[ship.boat_id] = ship
+		ship.position = OPEN_WATER
+		var shore := Vector3(514, .7, 684)
+		var cid: String = "persist-" + scenario
+		net.players[42] = {"client_id": cid, "name": scenario, "pos": OPEN_WATER, "anim": "idle"}
+		world._spawn_server_proxy(42)
+		var proxy: Node3D = world.server_proxies[42]
+		proxy.set_meta("client_id", cid)
+		proxy.set_meta("saved_inventory", [{"name": "Hacha", "type": "tool_axe", "quantity": 1}])
+		proxy.set_meta("saved_health", 83.0)
+		if scenario == "sloop-crew":
+			ship.crew[1] = 42
+			ship.crew_return[42] = shore
+		else:
+			ship.occupant = 42
+			ship.return_position = shore
+		if scenario == "aurora-deck":
+			ship.occupant_standing = true
+			ship._stand_offset = Vector3(0, 1.0, 3.55)
+		elif scenario == "aurora-bunk":
+			ship.sleepers[42] = {"bunk": 1, "seconds": 17.0}
+			proxy.set_meta("saved_sleeping", true)
+		ship._sync_authoritative_position()
+		var local: Vector3 = ship.to_local(proxy.global_position)
+		net.players[42]["offline"] = true
+		world._on_remote_player_disconnected(42)
+		check(ship.carries(42) and world.proxy_by_client_id.get(cid) == proxy,
+			scenario + ": disconnect keeps the persistent body aboard")
+		if not ship.carries(42):
+			world._scene_quitting = true
+			world._quit_final_sent = true
+			world.free()
+			continue
+		ship.position += Vector3(15, 0, 8)
+		ship.rotation.y += .6
+		ship._sync_authoritative_position()
+		check(proxy.global_position.distance_to(ship.to_global(local)) < .01,
+			scenario + ": the disconnected body follows the moving and turning hull")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify(world._collect_server_players()))
+		check(saved[cid].get("sailboat", {}).get("boat_id", "") == ship.boat_id,
+			scenario + ": the JSON save records the vessel and berth")
+		net.players.erase(42)
+		net.players[77] = {"client_id": cid, "name": scenario, "pos": Vector3.ZERO}
+		check(world._match_proxy_to_client(77, cid) and ship.carries(77) and not ship.carries(42),
+			scenario + ": reconnect binds the same berth to the new connection")
+		await process_frame
+		check(world.server_proxies[77] == proxy and proxy.global_position.distance_to(ship.to_global(local)) < .01
+			and float(proxy.get_meta("saved_health")) == 83.0 and proxy.get_meta("saved_inventory").size() == 1,
+			scenario + ": reconnect keeps the current hull position, health, and equipment")
+		if scenario == "aurora-bunk":
+			check(ship.sleepers.has(77) and not ship.sleepers.has(42) and int(ship.sleepers[77].bunk) == 1,
+				"The sleeping sailor reclaims the same bunk without duplicating its reservation")
+		var hull: Dictionary = JSON.parse_string(JSON.stringify(ship.save_state()))
+		saved = JSON.parse_string(JSON.stringify(world._collect_server_players()))
+		world.server_proxies.clear()
+		world.proxy_by_client_id.clear()
+		proxy.free()
+		net.players.clear()
+		world._server_saved_players = saved
+		var vessel_script = ship.get_script()
+		ship.free()
+		ship = vessel_script.new()
+		world.add_child(ship)
+		ship.set_process(false)
+		ship.set_physics_process(false)
+		world.east_boats[ship.boat_id] = ship
+		ship.restore_state(hull)
+		world.call("_restore_saved_sailors")
+		check(world.proxy_by_client_id.has(cid), scenario + ": restart recreates the offline sailor aboard")
+		if world.proxy_by_client_id.has(cid):
+			proxy = world.proxy_by_client_id[cid]
+			var parked_id: int = int(proxy.get_meta("peer_id"))
+			check(parked_id < -1 and ship.carries(parked_id) and float(proxy.get_meta("proxy_health")) == 83.0,
+				"Offline bodies retain their health and cannot collide with real connection IDs or the absent-player sentinel")
+			ship.position += Vector3(-9, 0, 12)
+			ship.rotation.y -= .4
+			ship._sync_authoritative_position()
+			net.players.erase(parked_id)
+			net.players[88] = {"client_id": cid, "name": scenario, "pos": Vector3.ZERO}
+			check(world._match_proxy_to_client(88, cid) and ship.carries(88)
+				and proxy.global_position.distance_to(ship.to_global(local)) < .01,
+				scenario + ": reconnect after restart follows the vessel's new position")
+			await process_frame
+			if scenario == "aurora-bunk":
+				check(ship.sleepers.has(88) and int(ship.sleepers[88].bunk) == 1,
+					"The restored bunk survives a server restart")
+			net.players.erase(88)
+			net.players[99] = {"client_id": cid, "name": scenario, "pos": Vector3.ZERO}
+			check(world._match_proxy_to_client(99, cid), scenario + ": a new connection can arrive before the old disconnect")
+			world._on_remote_player_disconnected(88)
+			check(ship.carries(99) and not ship.carries(88) and world.server_proxies[99] == proxy,
+				scenario + ": the late disconnect cannot detach the reclaimed sailor")
+			await process_frame
+			if scenario == "sloop-crew":
+				ship._leave_crew(99, true)
+			else:
+				ship.exit_position = shore
+				ship._release_passenger()
+			check(world._collect_server_players()[cid].get("sailboat", {}).is_empty(),
+				scenario + ": disembarking clears the saved vessel attachment")
+			ship.restore_rider(99, saved[cid].sailboat)
+			proxy.set_meta("proxy_dead", true)
+			proxy.set_meta("saved_health", 0.0)
+			world._on_remote_player_disconnected(99)
+			check(not ship.carries(99) and world._collect_server_players()[cid].get("sailboat", {}).is_empty(),
+				scenario + ": a dead character cannot reclaim a living sailor's berth")
+		world._scene_quitting = true
+		world._quit_final_sent = true
+		world.free()
+	net.is_connected = false
+	net.players.clear()
+	print("SAIL_PERSISTENCE_ERRORS=", errors)
+	quit(int(errors > 0))
+
 func wait_for(condition: Callable, seconds: float, label: String) -> bool:
 	var deadline := Time.get_ticks_msec() + int(seconds * 1000)
 	while not condition.call() and Time.get_ticks_msec() < deadline:
@@ -755,19 +897,27 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		var stood := false
 		var slept := false
 		var woke := false
-		var deadline := Time.get_ticks_msec() + 40000
+		var deadline := Time.get_ticks_msec() + 50000
+		var moved_offline := false
 		while Time.get_ticks_msec() < deadline:
 			boat._physics_process(.05)
 			stood = stood or boat.occupant_standing
 			slept = slept or not boat.sleepers.is_empty()
 			woke = woke or (slept and boat.sleepers.is_empty() and boat.occupant_standing)
-			if counts.connected > 0 and counts.gone > 0:
+			if counts.gone > 0 and not moved_offline:
+				moved_offline = true
+				check(boat.occupant != 0 and world.proxy_by_client_id.has("sailing-test-cruiser"),
+					"ENet: disconnect keeps the sailor aboard as a persistent body")
+				boat.position += Vector3(5, 0, 7)
+			if counts.connected >= 3 and counts.gone >= 3:
 				break
 			await create_timer(.05).timeout
 		check(stood and slept and woke,
 			"ENet: server accepted leaving the wheel, sleeping in a bunk, and waking (%s/%s/%s)" % [stood, slept, woke])
-		check(counts.gone > 0 and boat.occupant == 0 and boat.sleepers.is_empty(),
-			"ENet: disconnect releases the cruiser and its bunk")
+		check(counts.gone >= 3 and boat.occupant != 0 and boat.sleepers.size() == 1
+			and world.proxy_by_client_id.size() == 1 and boat.sleepers.has(boat.occupant),
+			"ENet: repeated reconnects retain one body in the same bunk (connections=%d, gone=%d, bunks=%d, bodies=%d)" %
+			[counts.connected, counts.gone, boat.sleepers.size(), world.proxy_by_client_id.size()])
 		return
 	if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
 			8, "ENet: cruiser client connected"):
@@ -828,6 +978,68 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		stable = stable and not actor.is_sleeping and actor._boat_standing and not boat.is_sleeping_aboard(id)
 		await process_frame
 	check(stable, "ENet: repeated post-wake snapshots keep walking enabled")
+	for sleeping in [false, true]:
+		if sleeping:
+			actor.stats.sleep = 20.0
+			actor.stats.energy = 20.0
+			actor._boat_sleep_key_pressed()
+			if not await wait_for(func(): return actor.is_sleeping and boat.is_sleeping_aboard(net.get_my_id()), 4,
+					"ENet: sleep before disconnecting in the cabin"):
+				return
+		actor.stats.health = 73.0
+		var inv: Array = []
+		for item in actor.inventory.items:
+			inv.append(item.to_dict())
+		net.sync_player_inventory.rpc_id(1, inv, 73.0, 45.0, 55.0,
+			actor.equipped_clothing, actor.equipped_backpack, "", -1,
+			sleeping, false, actor.rotation.y, false, actor.is_crouching,
+			{"stats_extra": actor.stats.to_dict()})
+		await create_timer(.3).timeout
+		var previous: int = net.get_my_id()
+		boat.set_physics_process(false)
+		boat.set_process(false)
+		actor.set_physics_process(false)
+		net.peer.close()
+		net.is_connected = false
+		root.get_multiplayer().multiplayer_peer = null
+		await create_timer(.4).timeout
+		actor.end_rowing(OPEN_WATER)
+		# The next connection starts with a fresh client's presentation and stats.
+		actor.stop_sleep()
+		boat._local_bunk = false
+		actor.stats.health = 100.0
+		actor.stats.sleep = 100.0
+		actor.stats.energy = 100.0
+		net.east_boat_states.clear()
+		net.players.clear()
+		net.peer = ENetMultiplayerPeer.new()
+		check(net.peer.create_client("127.0.0.1", 15574) == OK, "ENet: reopen the connection")
+		root.get_multiplayer().multiplayer_peer = net.peer
+		if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
+				5, "ENet: reconnect transport is ready"):
+			return
+		net.is_connected = true
+		boat.set_process(true)
+		boat.set_physics_process(true)
+		actor.set_physics_process(true)
+		net.request_rowboat.rpc_id(1, "east:hello")
+		net.request_rowboat.rpc_id(1, "eastlarge:hello")
+		if not await wait_for(func(): return (boat.carries(net.get_my_id()) and actor.rowing_boat == boat
+				and actor.stats.health < 80), 7, "ENet: saved character and berth reach the new client"):
+			return
+		check(net.get_my_id() != previous and not boat.carries(previous)
+			and actor.global_position.distance_to(boat.rider_position(net.get_my_id())) < .2
+			and actor.inventory.items.size() == inv.size(),
+			"ENet: reconnect follows the moved vessel without duplicating the character or losing inventory")
+		if sleeping:
+			check(actor.is_sleeping and actor.is_sleeping_on_bed and boat.is_sleeping_aboard(net.get_my_id())
+				and actor.stats.sleep < 30 and actor._sleep_recovery_needed,
+				"ENet: the reconnecting sailor remains visibly asleep in the bunk (%s/%s/%s, rest=%.2f, recovery=%s)" %
+				[actor.is_sleeping, actor.is_sleeping_on_bed, boat.is_sleeping_aboard(net.get_my_id()),
+				actor.stats.sleep, actor._sleep_recovery_needed])
+		else:
+			check(actor._boat_standing and boat.is_sheltered(boat.to_local(actor.global_position)),
+				"ENet: the reconnecting sailor can walk inside the moving cabin")
 
 ## Real ENet peers exercise the existing RPCs, including an older coastal
 ## client which never announces sailing support. Run server, skipper, crew,
@@ -861,12 +1073,19 @@ func network_trial() -> void:
 			return
 		api.peer_connected.connect(func(id: int):
 			counts.connected += 1
-			net.players[id] = {"pos": OPEN_WATER, "anim": "idle", "name": "Sailing test"}
+			var cid := "sailing-test-cruiser" if cruiser else "sailing-test-" + str(id)
+			net.players[id] = {"client_id": cid, "pos": OPEN_WATER, "anim": "idle", "name": "Sailing test"}
+			if world.proxy_by_client_id.has(cid):
+				for previous in net.players.keys():
+					if previous != id and net.players[previous].get("client_id", "") == cid:
+						net.players.erase(previous)
+				world._match_proxy_to_client(id, cid)
+				return
 			var proxy := Node3D.new()
 			world.add_child(proxy)
 			proxy.position = OPEN_WATER
 			proxy.set_meta("peer_id", id)
-			proxy.set_meta("client_id", "sailing-test-" + str(id))
+			proxy.set_meta("client_id", cid)
 			world.server_proxies[id] = proxy
 		)
 		api.peer_disconnected.connect(func(id: int):
@@ -891,6 +1110,10 @@ func network_trial() -> void:
 	if not legacy:
 		C.create(world, server)
 		boat = world.east_boats.eastlarge if cruiser else world.east_boats.eastsail
+		if not server and not cruiser:
+			# This fixture drives RPC input directly; idle keyboard polling
+			# would overwrite its steering packets with zero every 100 ms.
+			boat.set_physics_process(false)
 		if server:
 			if cruiser:
 				boat.release_tow()
@@ -932,8 +1155,8 @@ func network_trial() -> void:
 		check(had_crew and sailed, "ENet: tripulación sincronizada y movimiento del servidor")
 		check(exchanged, "ENet: intercambio del timón entre dos clientes")
 		check(not unauthorized_input, "ENet: el pasajero no puede dirigir el barco")
-		check(boat.occupant == 0 and boat._crew_count() == 0 and net.sailboat_peers.is_empty(),
-			"ENet: las desconexiones liberan todas las plazas y capacidades")
+		check(boat.occupant != 0 and boat._crew_count() == 1 and net.sailboat_peers.is_empty(),
+			"ENet: los dos navegantes desconectados siguen a bordo sin controlar el barco")
 		var saved: Dictionary = world._collect_server_players()
 		check(saved.size() == 3, "Las desconexiones conservan los tres personajes")
 	else:
@@ -986,12 +1209,13 @@ func network_trial() -> void:
 				net.request_rowboat.rpc_id(1, "eastsail:helm")
 				await wait_for(func(): return boat.occupant not in [0, id] and boat.has_crew(id),
 					5, "El antiguo patrón conserva una plaza al ceder el timón")
-				await wait_for(func(): return boat.occupant == 0, 6, "La desconexión del patrón deja libre el timón")
+				await wait_for(func(): return boat.occupant != id and bool(net.players.get(boat.occupant, {}).get("offline", false)),
+					6, "El patrón desconectado permanece a bordo")
 				net.request_rowboat.rpc_id(1, "eastsail:helm")
-				await wait_for(func(): return boat.occupant == id and boat._crew_count() == 0,
-					4, "El tripulante restante recupera el timón")
+				await wait_for(func(): return boat.occupant == id and boat._crew_count() == 1,
+					4, "El tripulante restante recupera el timón conservando al desconectado en su plaza")
 				boat.apply_network_state(stale)
-				check(boat.occupant == id and boat._crew_count() == 0 and actor.rowing_boat == boat,
+				check(boat.occupant == id and boat._crew_count() == 1 and actor.rowing_boat == boat,
 					"Un estado atrasado no expulsa ni duplica a la tripulación")
 				net.sync_rowboat({"boat_id": "east_unknown", "seq": 99999, "pos": Vector3.ZERO})
 				check(lake.position == initial_lake, "Un identificador desconocido no se aplica al bote del lago")

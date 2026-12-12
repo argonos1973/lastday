@@ -64,6 +64,7 @@ var crew: Array = [0, 0, 0]
 var crew_return: Dictionary = {}
 var crew_exit: Dictionary = {}
 var crew_actors: Dictionary = {}
+var restored_riders: Array = []
 var gybes := 0
 var bumps := 0
 var _heel_rate := 0.0
@@ -417,7 +418,7 @@ func _leave_crew(sender: int, forced := false) -> void:
 	_detach_crew(sender, exit_pos)
 	if _networked() and world.net.players.has(sender):
 		world.net.players[sender]["pos"] = exit_pos
-	var proxy: Node = world.server_proxies.get(sender) if world.get("server_proxies") != null else null
+	var proxy := _rider_proxy(sender)
 	if proxy != null:
 		proxy.global_position = exit_pos
 		proxy.set_meta("saved_pos", exit_pos)
@@ -426,6 +427,9 @@ func _leave_crew(sender: int, forced := false) -> void:
 
 func _swap_helm(sender: int) -> void:
 	if not _rate_ok(sender):
+		return
+	if crew.has(sender) and occupant != 0 and not _peer_alive(occupant):
+		_exchange_helm(crew.find(sender))
 		return
 	if crew.has(sender) and occupant == 0 and reserved_by == 0 and pending_bot_restore.is_empty():
 		var seat := crew.find(sender)
@@ -442,22 +446,7 @@ func _swap_helm(sender: int) -> void:
 	elif occupant == sender and companion_id.is_empty() and _bot_proxy(sender) == null:
 		# With every bench occupied, exchange places with the first sailor.
 		if _crew_count() == CREW_SEATS:
-			var next := int(crew[0])
-			var next_return: Vector3 = crew_return.get(next, return_position)
-			crew[0] = sender
-			crew_return.erase(next)
-			crew_return[sender] = return_position
-			if is_instance_valid(passenger):
-				crew_actors[sender] = passenger
-			passenger = crew_actors.get(next)
-			crew_actors.erase(next)
-			occupant = next
-			return_position = next_return
-			_axis = Vector2.ZERO
-			_input_age = 0.0
-			_sync_passenger()
-			_sync_crew()
-			_send_state()
+			_exchange_helm(0)
 			return
 		var seat := crew.find(0)
 		crew[seat] = sender
@@ -470,11 +459,35 @@ func _swap_helm(sender: int) -> void:
 		_axis = Vector2.ZERO
 		_send_state()
 
+## Exchange the helm with a seated rider, retaining both sailors aboard.
+func _exchange_helm(seat: int) -> void:
+	var next := int(crew[seat])
+	var next_return: Vector3 = crew_return.get(next, return_position)
+	crew[seat] = occupant
+	crew_return.erase(next)
+	crew_return[occupant] = return_position
+	if is_instance_valid(passenger):
+		crew_actors[occupant] = passenger
+	passenger = crew_actors.get(next)
+	crew_actors.erase(next)
+	occupant = next
+	return_position = next_return
+	occupant_standing = false
+	_stand_offset = Vector3.ZERO
+	_axis = Vector2.ZERO
+	_input_age = 0.0
+	_sync_passenger()
+	_sync_crew()
+	_send_state()
+
 func _release_dead_crew() -> void:
 	for id in crew.duplicate():
 		if int(id) != 0 and not _peer_alive(int(id)):
+			if _keep_disconnected_rider(int(id)):
+				continue
 			var actor := _actor_for(int(id))
-			var dead: bool = actor != null and actor.get("is_dead") == true
+			var proxy := _rider_proxy(int(id))
+			var dead: bool = (actor != null and actor.get("is_dead") == true) or (proxy != null and bool(proxy.get_meta("proxy_dead", false)))
 			crew_return[int(id)] = global_position if dead else crew_return.get(int(id), global_position)
 			_leave_crew(int(id), true)
 
@@ -484,10 +497,104 @@ func return_position_for(peer_id: int) -> Vector3:
 func release_disconnected_peer(peer_id: int) -> void:
 	if not _authority():
 		return
+	if _keep_disconnected_rider(peer_id):
+		if occupant == peer_id:
+			_axis = Vector2.ZERO
+		_sync_authoritative_position()
+		return
 	if crew.has(peer_id):
 		_leave_crew(peer_id, true)
 	else:
 		super(peer_id)
+
+## Persistent proxies keep their berth even after leaving the connected-peer map.
+func _rider_proxy(peer_id: int) -> Node3D:
+	var connected = world.get("server_proxies")
+	if connected is Dictionary and connected.has(peer_id):
+		return connected[peer_id]
+	var offline = world.get("proxy_by_client_id")
+	var cid := str(world.net.players.get(peer_id, {}).get("client_id", "")) if world.get("net") != null else ""
+	return offline.get(cid) if offline is Dictionary and not cid.is_empty() else null
+
+func _keep_disconnected_rider(peer_id: int) -> bool:
+	var proxy := _rider_proxy(peer_id)
+	return proxy != null and not str(proxy.get_meta("client_id", "")).is_empty() \
+		and not bool(proxy.get_meta("is_ai_bot", false)) \
+		and not bool(proxy.get_meta("proxy_dead", false)) and float(proxy.get_meta("saved_health", 100.0)) > 0.0 \
+		and float(proxy.get_meta("proxy_health", 100.0)) > 0.0
+
+func _occupant_dead() -> bool:
+	var proxy := _rider_proxy(occupant)
+	return super() or (proxy != null and (bool(proxy.get_meta("proxy_dead", false)) or float(proxy.get_meta("saved_health", 100.0)) <= 0.0))
+
+func rider_position(peer_id: int) -> Vector3:
+	if not carries(peer_id):
+		return global_position
+	var seat := -1 if occupant == peer_id else crew.find(peer_id)
+	return to_global(_standing_sync_offset(_actor_for(peer_id))) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
+
+## JSON-safe authority state; connection IDs are replaced when the same identity returns.
+func rider_save_state(peer_id: int) -> Dictionary:
+	if not carries(peer_id):
+		return {}
+	var shore := return_position_for(peer_id)
+	return {"boat_id": boat_id, "seat": -1 if occupant == peer_id else crew.find(peer_id),
+		"standing": occupant == peer_id and occupant_standing,
+		"offset": [_stand_offset.x, _stand_offset.y, _stand_offset.z],
+		"return": [shore.x, shore.y, shore.z]}
+
+static func _saved_vector(value: Variant) -> Vector3:
+	if not value is Array or value.size() != 3:
+		return Vector3.INF
+	for component in value:
+		if not component is float and not component is int:
+			return Vector3.INF
+	return Vector3(float(value[0]), float(value[1]), float(value[2]))
+
+## Reserve a saved berth without replacing another sailor or trusting a client's position.
+func restore_rider(peer_id: int, state: Dictionary) -> bool:
+	if not _authority() or peer_id == 0 or str(state.get("boat_id", "")) != boat_id:
+		return false
+	var seat := int(state.get("seat", -2))
+	var shore := _saved_vector(state.get("return"))
+	var offset := _saved_vector(state.get("offset"))
+	if seat < -1 or seat >= CREW_SEATS or not shore.is_finite() or not offset.is_finite():
+		return false
+	if carries(peer_id) and seat != (-1 if occupant == peer_id else crew.find(peer_id)):
+		return false
+	if (seat < 0 and occupant not in [0, peer_id]) or (seat >= 0 and int(crew[seat]) not in [0, peer_id]):
+		return false
+	var standing := seat < 0 and bool(state.get("standing", false))
+	if standing and not boat_local_walkable(Vector2(offset.x, offset.z)):
+		return false
+	if seat < 0:
+		occupant = peer_id
+		return_position = shore
+		occupant_standing = standing
+		_stand_offset = offset if standing else Vector3.ZERO
+		_axis = Vector2.ZERO
+	else:
+		crew[seat] = peer_id
+		crew_return[peer_id] = shore
+	crew_exit.erase(peer_id)
+	_sync_authoritative_position()
+	return true
+
+## Rebind a retained body atomically before any delayed reconnect payload is sent.
+func rebind_rider(previous: int, peer_id: int) -> void:
+	if not _authority() or previous == peer_id or not carries(previous):
+		return
+	if occupant == previous:
+		occupant = peer_id
+		passenger = null
+	else:
+		crew[crew.find(previous)] = peer_id
+		crew_return[peer_id] = crew_return.get(previous, return_position)
+		crew_return.erase(previous)
+		crew_actors.erase(previous)
+	crew_exit.erase(peer_id)
+	_request_times.erase(previous)
+	_sync_authoritative_position()
 
 func _detach_crew(peer_id: int, exit_pos: Vector3) -> void:
 	var actor = crew_actors.get(peer_id)
@@ -551,15 +658,14 @@ func _sync_authoritative_position() -> void:
 		if int(crew[seat]) != 0:
 			riders[int(crew[seat])] = seat
 	for id: int in riders:
-		var seat := int(riders[id])
-		var actor := _actor_for(id)
-		var pos := to_global(_standing_sync_offset(actor)) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
+		var pos := rider_position(id)
 		if world.get("net") != null and world.net.players.has(id):
 			world.net.players[id]["pos"] = pos
 			world.net.players[id]["rot"] = rotation.y + PI
-		var proxy: Node = world.server_proxies.get(id) if world.get("server_proxies") != null else null
+		var proxy := _rider_proxy(id)
 		if proxy != null:
 			proxy.global_position = pos
+			proxy.set_meta("saved_pos", pos)
 
 func _physics_process(delta: float) -> void:
 	if world.get("_scene_quitting") == true:
@@ -747,7 +853,7 @@ func simulate(delta: float) -> void:
 	_apply_external_push(delta)
 	if (_input_age > .5 and not _bot_skipper()) or occupant == 0:
 		_axis = Vector2.ZERO
-	var helm := occupant != 0
+	var helm := occupant != 0 and _peer_alive(occupant)
 	var bot := _bot_skipper()
 	var externally_pushed := not _external_push.is_zero_approx()
 	var anchored := (not (helm or _crew_count() > 0) or (bot and _ap_stop)) and not externally_pushed
@@ -1078,6 +1184,12 @@ func can_sync_to(id: int) -> bool:
 
 func _snapshot() -> Dictionary:
 	var state := super()
+	var restored: Array = []
+	for id in [occupant] + crew:
+		var proxy := _rider_proxy(int(id)) if int(id) != 0 else null
+		if proxy != null and bool(proxy.get_meta("restored_sailor", false)):
+			restored.append(int(id))
+	state["restored_riders"] = restored
 	state["sail"] = [boom, jib, rudder, heel, sheet, luff, hoist, board, hike, windward, sail_fill,
 		velocity.x, velocity.z, yaw_rate, awa, aws, 1.0 if autotrim else 0.0, float(gybes), float(bumps)]
 	state["crew"] = crew.duplicate()
@@ -1101,6 +1213,7 @@ func apply_network_state(state: Dictionary) -> void:
 	super(state)
 	if _authority() or _last_sequence == before:
 		return
+	restored_riders = state.get("restored_riders", []).duplicate()
 	var promoted := int(state.get("occupant", 0))
 	if promoted != 0 and crew_actors.has(promoted):
 		passenger = crew_actors[promoted]
@@ -1131,8 +1244,8 @@ func save_state() -> Dictionary:
 	var saved := super()
 	saved["sailing"] = {"sheet": sheet, "autotrim": autotrim, "board": board,
 		"boom": boom, "jib": jib, "heel": heel, "hoist": hoist}
-	# Peer IDs have no meaning after reconnecting. A local save can restore
-	# its one player in a bench seat; dedicated saves return humans to shore.
+	# Local games restore their one sailor here; dedicated berths belong to
+	# the persistent player records, independent of connection IDs.
 	if not _dedicated() and crew.has(local_peer()):
 		var dry: Vector3 = return_position_for(local_peer())
 		saved["local_crew_seat"] = crew.find(local_peer())

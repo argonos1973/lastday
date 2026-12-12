@@ -14146,7 +14146,7 @@ func _get_remote_player_display_name(rp: Node3D) -> String:
 		return "superviviente"
 	var pid := int(rp.get_meta("peer_id", -1))
 	var main := get_tree().current_scene if get_tree() != null else null
-	if main != null and main.get("net") != null and pid > 0:
+	if main != null and main.get("net") != null and pid not in [0, -1]:
 		var net_node = main.net
 		if net_node.players.has(pid):
 			var cn := str(net_node.players[pid].get("char_name", "")).strip_edges()
@@ -14168,7 +14168,7 @@ func _give_food_or_drink_to_player(target_puppet: Node3D) -> void:
 	if idx < 0:
 		return
 	var target_pid := int(target_puppet.get_meta("peer_id", -1))
-	if target_pid <= 0:
+	if target_pid in [0, -1]:
 		return
 	var iname := str(held.item_name)
 	var peer_label := _get_remote_player_display_name(target_puppet)

@@ -71,3 +71,28 @@ barco navega bien, pero la inercia/escora siguen siendo las del sloop.
   rotura de cuerda a > 18 m, dormir en litera fondeado o navegando) y a
   `tools/debug/BotBoatRegression.gd` una travesía con `eastlarge`.
   Nada de esto se ha ejecutado: el código se revisó solo por web/API.
+
+## Persistencia multijugador de los veleros
+
+El balandro y el Aurora conservan a sus navegantes vivos a bordo cuando se
+desconectan. El cuerpo sigue la posición y el giro del casco. Las velas se
+recogen cuando no hay un patrón conectado; otro pasajero puede tomar el
+timón intercambiando su plaza con el patrón desconectado.
+
+El registro del jugador guarda `sailboat`: identificador del barco, plaza,
+posición local en cubierta y, en el Aurora, litera y tiempo de descanso.
+El punto de embarque se conserva para desembarcar, pero no determina dónde
+reaparece el navegante. Al reconectar se reasignan su plaza y su litera a
+la nueva conexión, conservando el equipo mediante el guardado habitual.
+
+El servidor restaura primero los cascos y después los cuerpos de los
+navegantes desconectados. Sus identificadores temporales son menores que
+`-1`, fuera del espacio de conexiones y del marcador de jugador ausente.
+Desembarcar elimina la asociación guardada; un personaje muerto no
+recupera una plaza como superviviente.
+
+`SailboatRegression -- --persistence` comprueba los dos veleros, el
+movimiento y giro durante la desconexión, la serialización JSON y la
+reconexión después de restaurar el mundo. La pareja
+`--cruiser --net-server` / `--cruiser --net-client` comprueba las acciones
+y la recuperación del camarote y la litera mediante procesos ENet separados.

@@ -999,6 +999,11 @@ func _sync_sleepers() -> void:
 	var actor = world.get("player")
 	if not is_instance_valid(actor) or not actor.has_method("start_sleep"):
 		return
+	# Boat snapshots may overtake the reliable inventory restore. Default
+	# full rest must not wake a reclaimed sleeper before their stats arrive.
+	if restored_riders.has(local_peer()) and world.get("_restored_player_id") != local_peer():
+		_local_bunk = false
+		return
 	var in_bunk := carries(local_peer()) and sleepers.has(local_peer())
 	if in_bunk != _local_bunk:
 		_local_bunk = in_bunk
@@ -1916,6 +1921,39 @@ func save_state() -> Dictionary:
 				"seconds": float(data.get("seconds", 0.0))})
 	saved["large_sleepers"] = sleep_data
 	return saved
+
+
+func rider_save_state(peer_id: int) -> Dictionary:
+	var saved := super(peer_id)
+	if not saved.is_empty() and sleepers.has(peer_id):
+		saved["bunk"] = int(sleepers[peer_id].bunk)
+		saved["sleep_seconds"] = float(sleepers[peer_id].get("seconds", 0.0))
+	return saved
+
+
+func restore_rider(peer_id: int, saved: Dictionary) -> bool:
+	var bunk := int(saved.get("bunk", -1))
+	if bunk < -1 or bunk >= BUNKS:
+		return false
+	if bunk >= 0:
+		for id in sleepers:
+			if id != peer_id and int(sleepers[id].bunk) == bunk:
+				return false
+	if not super(peer_id, saved):
+		return false
+	if bunk >= 0:
+		sleepers[peer_id] = {"bunk": bunk, "seconds": maxf(0.0, float(saved.get("sleep_seconds", 0.0)))}
+		_sync_authoritative_position()
+	return true
+
+
+func rebind_rider(previous: int, peer_id: int) -> void:
+	if not _authority() or previous == peer_id or not carries(previous):
+		return
+	if sleepers.has(previous):
+		sleepers[peer_id] = sleepers[previous]
+		sleepers.erase(previous)
+	super(previous, peer_id)
 
 
 func restore_state(state: Dictionary, actor: Node3D = null) -> void:
