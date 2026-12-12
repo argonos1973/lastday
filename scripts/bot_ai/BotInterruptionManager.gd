@@ -129,7 +129,11 @@ static func reasons(b: Dictionary, d: Dictionary, night: bool = false) -> Array:
 	if action not in ["forage", "hunt"] and act in ["forage", "farm", "cook", "eat", "drink"] \
 			and (float(b.get("hunger", 100.0)) < 75.0 or float(b.get("thirst", 100.0)) < 65.0):
 		out.append("supplies")
-	if b.has("_trip_water"):
+	var water_leg: Dictionary=b.get("_trip_water_leg",{})
+	var boat_preparation := bool(water_leg.get("boat_prep",false)) \
+		and not bool(water_leg.get("failed",false)) and str(water_leg.get("done",""))=="" \
+		and int(water_leg.get("until",0))>=Time.get_ticks_msec()
+	if b.has("_trip_water") or boat_preparation:
 		out.append("trip_water")
 	if b.has("_regroup") and int(b["_regroup"].get("until", 0)) > Time.get_ticks_msec():
 		out.append("regroup")

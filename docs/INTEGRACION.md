@@ -26,12 +26,20 @@ muelle (`PIER (509, 0, 690)`). Si es somero, mover el amarre hacia +X
 
 ## 2. Bots
 
-Al registrarlo en `world.east_boats`, `BotBoatTravel._pick_boat` ya lo ve
-como un barco más (usa ese diccionario). Su `passage_speed_estimate()`
-es algo más lento que el sloop (0,9–2,0 m/s frente a 1,0–2,2), así que
-los bots presupuestan más sed para la travesía — correcto, es más lento.
-No hace falta tocar `BotBoatTravel.gd`. Ojo: un bot que lo reserve con
-gente durmiendo a bordo no puede (ver `reserve_for_bot()`).
+Los bots usan los botes de remos del muelle y las playas. Los veleros,
+incluido el Aurora, quedan reservados para los jugadores.
+
+Un viaje desde el interior puede incluir una parada en la fuente del
+muelle: se comprueban por separado el agua necesaria para llegar a ella
+y las reservas para la travesía de ida y vuelta. La preparación conserva
+el destino, camina sin gastar las reservas corriendo y rellena únicamente
+los recipientes que ya lleva el bot. El embarque vuelve a comprobar las
+condiciones reales, incluidos la noche, el sueño, la salud y las amenazas.
+
+`BotBoatRegression -- --inland-coast` verifica la elección del Cayo de
+Pinos desde el interior, el enlace entre la navegación terrestre y
+costera, la preparación en la fuente y el viaje completo de ida y vuelta.
+El mismo recorrido se comprueba con `--fallback-nav`.
 
 ## 3. Acciones del jugador (request_action)
 

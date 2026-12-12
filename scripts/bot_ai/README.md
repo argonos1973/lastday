@@ -4,6 +4,34 @@
 modules operate on its existing `b.ai_directive`; there is no second planner,
 action queue or navigation engine.
 
+## Island expeditions
+
+`BotBoatTravel` separates a feasible expedition from permission to depart.
+Strict admission budgets the current body water and carried drinks for the
+approach, sea crossing, visit, and return. Planning can split an inland trip
+at a real mainland water source near an available rowboat. The walk to that
+source and the subsequent round trip must each fit the prepared water reserve.
+An explorer that needs a local drink first uses the existing preparation
+attempts; refilling never grants a container.
+
+Boat preparation walks at the speed used by its water budget. It retains the
+island goal while drinking and refilling existing bottles, then rechecks strict
+admission. Its live preparation leg suspends the plan's execution clock as
+`trip_water`; failed or expired legs do not keep it suspended. The preparation
+deadline covers the planned walk with a margin for arrival. Night and immediate
+safety refusals take precedence over a fixable water deficit, so a nighttime
+refusal can defer the goal.
+
+The coordinator routes through the overlap between the mainland and coastal
+navigation grids before asking the coastal grid for a pier or pump route.
+`BotBoatRegression -- --inland-coast` starts at the inland position
+`(45.5, 125.2)` with 79 thirst and no bottles, selects an island through the
+ordinary POI picker, prepares at the pier, visits the Cayo, and returns with
+survival active. `--inland-thirsty` checks a local drink followed by a second
+refill at the departure berth under an accepted exploration plan. Repeat with
+`--fallback-nav`; retain the nearby-coast, unprepared, bottled-water, and
+stranded-return cases.
+
 ## Remote specialists
 
 `BotAdvisorRoles` classifies observations and recovery events. One strategic

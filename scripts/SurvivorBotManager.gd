@@ -15106,14 +15106,23 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		bot_nav_ref = world.get("wolf_nav")
 	var coastal_island:=BoatTravel.Navigation.island_at(cur)
 	var goal_island:=BoatTravel.Navigation.island_at(raw_goal)
+	var coastal_world := is_instance_valid(world) and is_instance_valid(world.get("east_rowboat"))
 	if coastal_island==0 and goal_island>0 and cur.x>600.0:
 		coastal_island=goal_island
-	if coastal_island!=0 and is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")):
+	if coastal_island!=0 and coastal_world:
 		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
-	elif is_instance_valid(world) and is_instance_valid(world.get("east_rowboat")) and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
+	elif coastal_world and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
 		bot_nav_ref=boat_travel.navigation.island_nav(world,0)
 		if goal.x<465:
 			goal=Vector3(460,cur.y,clampf(goal.z,BoatTravel.Coast.BOUNDS.position.y+10,BoatTravel.Coast.BOUNDS.end.y-10))
+	elif coastal_world and cur.x<=465 and goal.x>465 and goal.z>BoatTravel.Coast.BOUNDS.position.y and goal.z<BoatTravel.Coast.BOUNDS.end.y:
+		# The mainland grid ends before the pier; enter the overlapping coast
+		# grid before requesting a route to a berth or a coastal water source.
+		var entry_x := minf(470.0,goal.x)
+		var progress := (entry_x-cur.x)/(goal.x-cur.x)
+		goal=Vector3(entry_x,cur.y,lerpf(cur.z,goal.z,progress))
+	next_goal=goal
+	flat_dist=Vector2(goal.x-cur.x,goal.z-cur.z).length()
 	if facade_route or in_building_3d or (on_mountain_3d and (cur.x < -235.0 and cur.z < -235.0)):
 		nav_guided = true
 	elif (flat_dist > 3.5 or direct_blocked) and bot_nav_ref != null:
@@ -20602,7 +20611,11 @@ func _bot_trip_water_member_tick(b: Dictionary, leg: Dictionary, delta: float) -
 	if dist > BOT_TRIP_WATER_ARRIVE_M:
 		leg["arrived"] = false
 		b["_trip_water_leg"] = leg
-		_move_bot_towards(b, target as Vector3, 6.2, delta, "run")
+		# Boat provisions budget a walking approach; sprinting spends the
+		# drinking reserve before reaching a distant departure source.
+		var boat_prep := bool(leg.get("boat_prep", false))
+		_move_bot_towards(b, target as Vector3, BoatTravel.WALK_SPEED if boat_prep else 6.2,
+			delta, "walk" if boat_prep else "run")
 		return true
 	leg["arrived"] = true
 	b["_trip_water_leg"] = leg

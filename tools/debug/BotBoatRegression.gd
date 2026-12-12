@@ -13,8 +13,9 @@ class SailingTravel extends Travel:
 		return super(manager) + [manager.world.east_boats.eastsail]
 
 class TestManager extends Manager:
+	var night := false
 	func _ai_memory_enabled() -> bool: return false
-	func _is_world_night() -> bool: return false
+	func _is_world_night() -> bool: return night
 	func _is_pre_night() -> bool: return false
 	func _random_bot_spawn(_cfg: Dictionary, _avoid: Vector3=Vector3.INF) -> Vector3:
 		return Vector3(495,.4,690)
@@ -151,7 +152,8 @@ func run() -> void:
 		world.free()
 		quit(int(failures>0))
 		return
-	if "--realistic-coast" in OS.get_cmdline_user_args():
+	if "--realistic-coast" in OS.get_cmdline_user_args() or "--inland-coast" in OS.get_cmdline_user_args() \
+			or "--inland-thirsty" in OS.get_cmdline_user_args():
 		await check_realistic_coast_expedition(mgr,b,world)
 		print("BOT_REALISTIC_COAST_ERRORS=",failures)
 		world.free()
@@ -340,15 +342,36 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	wind_source.steady = false
 
 func check_realistic_coast_expedition(mgr, b: Dictionary, world) -> void:
-	var start:=Vector3(450,0,690)
+	var thirsty := "--inland-thirsty" in OS.get_cmdline_user_args()
+	var inland := thirsty or "--inland-coast" in OS.get_cmdline_user_args()
+	var start := Vector3(45.5,0,125.2) if inland else Vector3(450,0,690)
 	start.y=mgr._ground_y(start.x,start.z)
 	b.proxy.global_position=start
 	b["pos"]=start
 	b.proxy.set_meta("saved_inventory",[])
-	b["thirst"]=70.0
-	b.vstats.thirst=70.0
+	b["thirst"]=60.0 if thirsty else (79.0 if inland else 70.0)
+	b.vstats.thirst=float(b.thirst)
 	b.vstats.hunger=100.0
 	b.vstats.sleep=100.0
+	if inland:
+		mgr.night=true
+		b["explore_target"]=Coast.CAY
+		check(mgr.boat_travel._can_visit_reason(mgr,b,Coast.CAY)=="night",
+			"A nighttime expedition reports night before its remediable water deficit")
+		mgr.boat_travel.travel(mgr,b,Coast.CAY,.05)
+		check(b.explore_target==Coast.CAY and b.get("_trip_water_leg",{}).is_empty(),
+			"Night defers the island goal without starting an unsafe preparation walk")
+		mgr.night=false
+		b.vstats.sleep=20.0
+		mgr.boat_travel.travel(mgr,b,Coast.CAY,.05)
+		check(b.explore_target==Coast.CAY and b.get("_trip_water_leg",{}).is_empty(),
+			"An exhausted explorer can rest before starting its water preparation")
+		b.vstats.sleep=100.0
+		check(mgr.boat_travel.can_visit(mgr,b,Coast.CAY,true),
+			"An inland explorer can plan the Cayo crossing through the pier water source")
+		for poi in mgr._explore_pois():
+			if mgr.boat_travel.navigation.island_at(poi.pos) == 0:
+				mgr._mark_poi_visited(b,poi.pos)
 	# A bot that has already scouted this strand should treat the islands as
 	# the next expedition instead of walking to another faraway beach POI.
 	mgr._mark_poi_visited(b,Vector3(498.7675,.236291,650.0))
@@ -356,29 +379,61 @@ func check_realistic_coast_expedition(mgr, b: Dictionary, world) -> void:
 	var pick: Dictionary=mgr._ai_pick_poi(b,spec.get("only_kinds",[]),[],false)
 	var goal: Vector3=pick.get("pos",Vector3.ZERO)
 	var island:int=mgr.boat_travel.navigation.island_at(goal)
-	check(island>0,"Realistic daylight picker chooses an island POI from (450,690): "+str(pick))
+	check(island>0,"Realistic daylight picker chooses an island POI from "+str(start)+": "+str(pick))
 	if island<=0:
 		return
+	var plan_id := ""
+	if inland:
+		var accepted: bool=mgr._ai_apply_decision(int(b.bot_id),JSON.stringify({
+			"action":"explore","target":pick.kind,"goal":"explore_new_locations","priority":3
+		}),"local_fallback")
+		check(accepted,"The ordinary planner accepts the selected island expedition")
+		if not accepted:
+			return
+		goal=b.ai_directive.get("_dest_pos",Vector3.INF)
+		check(mgr.boat_travel.navigation.island_at(goal)==1,"The accepted exploration plan targets the Cayo")
+		if not goal.is_finite():
+			return
+		pick["id"]=b.ai_directive.get("_dest_id","")
+		plan_id=str(b.get("ai_directive",{}).get("plan_id",""))
 	b["explore_target"]=goal
 	mgr.boat_travel.travel(mgr,b,goal,.05)
 	var leg: Dictionary=b.get("_trip_water_leg",{})
-	check(bool(leg.get("boat_prep",false)),"Sed 70 sin botellas starts water preparation instead of cancelling")
+	check(bool(leg.get("boat_prep",false)),"An unprovisioned explorer starts water preparation instead of cancelling")
 	check(b.get("explore_target",Vector3.INF)==goal,"Preparation preserves the island target")
 	if leg.get("pos") is Vector3:
 		var prep_pos: Vector3=leg.pos
-		check(mgr.boat_travel.navigation.island_at(prep_pos)==0 and Vector2(prep_pos.x-start.x,prep_pos.z-start.z).length()<90.0,
-			"Preparation uses the nearby mainland pump, not a far inland source: "+str(prep_pos))
+		var pier_pump := Vector3(Coast.Supplies.MAINLAND_PUMPS.pier.x,0,Coast.Supplies.MAINLAND_PUMPS.pier.y)
+		var distance_to_pier := Vector2(prep_pos.x-pier_pump.x,prep_pos.z-pier_pump.z).length()
+		check(mgr.boat_travel.navigation.island_at(prep_pos)==0 \
+				and (distance_to_pier>100.0 if thirsty else distance_to_pier<9.0),
+			"Preparation uses affordable mainland water before the berth: "+str(prep_pos))
 	check(not mgr._is_goal_blacklisted(b,goal) and not mgr._is_poi_unreachable(b,str(pick.get("id",""))),
 		"The island is not blacklisted before the boat attempt")
 	var drank:=false
 	var admitted_after:=false
 	var journey_started:=false
-	for step in 5000:
-		if b.get("_boat_journey",{}).is_empty():
+	var lowest_thirst := float(b.thirst)
+	var refills := 0
+	var deadlines_fit := true
+	var preparation_suspended := true
+	for step in (10000 if thirsty else 5000):
+		if not inland and b.get("_boat_journey",{}).is_empty():
 			b["explore_target"]=goal
+		var thirst_before := float(b.thirst)
 		mgr._tick_bot(b,.05)
 		for vessel in world.east_boats.values():
 			vessel._physics_process(.05)
+		if float(b.thirst)>thirst_before+20.0:
+			refills+=1
+		var current_leg: Dictionary=b.get("_trip_water_leg",{})
+		if inland:
+			Manager.PlanManager.sync(mgr,b,Time.get_ticks_msec())
+		if bool(current_leg.get("boat_prep",false)):
+			var walking_seconds: float=b.proxy.global_position.distance_to(current_leg.pos)/Travel.WALK_SPEED
+			deadlines_fit=deadlines_fit and int(current_leg.until)-Time.get_ticks_msec()>=int(walking_seconds*1000.0)
+			preparation_suspended=preparation_suspended and b.get("ai_directive",{}).get("state")=="SUSPENDED"
+		lowest_thirst=minf(lowest_thirst,float(b.thirst))
 		drank=drank or float(b.get("thirst",0.0))>=99.0
 		if float(b.get("thirst",0.0))>=99.0 and mgr.boat_travel.can_visit(mgr,b,goal):
 			admitted_after=true
@@ -394,21 +449,49 @@ func check_realistic_coast_expedition(mgr, b: Dictionary, world) -> void:
 	check(drank,"Realistic preparation drinks at the coast pump")
 	check(admitted_after,"Strict admission passes after drinking even without bottles")
 	check(journey_started,"The prepared bot creates a real boat journey")
+	if inland:
+		check(lowest_thirst>=35.0,"The inland preparation preserves its water reserve: %.1f" % lowest_thirst)
+		check(deadlines_fit,"Preparation deadlines cover the remaining walk")
+		check(preparation_suspended and not plan_id.is_empty() and b.get("ai_directive",{}).get("plan_id")==plan_id,
+			"Water preparation suspends the same expedition instead of spending its execution deadline")
+	if thirsty:
+		check(refills>=2,"A depleted inland explorer drinks locally and again at the departure berth")
 	check(not mgr._is_goal_blacklisted(b,goal) and not mgr._is_poi_unreachable(b,str(pick.get("id",""))),
 		"No path_empty/deep_water veto appears while preparing or boarding")
 	if not journey_started:
 		print("REALPREP_END pos=",b.proxy.global_position," thirst=",b.get("thirst")," act=",b.get("_act"),
-			" leg=",b.get("_trip_water_leg",{})," rejections=",b.get("_boat_rejections",[]))
+			" leg=",b.get("_trip_water_leg",{})," original_leg=",leg," nav=",b.get("_last_nav_block",{}),
+			" bad_water=",b.get("_bad_water",[])," rejections=",b.get("_boat_rejections",[]))
 		return
+	if inland:
+		var resume_deadline := Time.get_ticks_msec()+3500
+		while b.get("ai_directive",{}).get("state")=="SUSPENDED" and Time.get_ticks_msec()<resume_deadline:
+			Manager.PlanManager.sync(mgr,b,Time.get_ticks_msec())
+			await process_frame
+		check(b.get("ai_directive",{}).get("state")=="RUNNING" and b.ai_directive.plan_id==plan_id,
+			"The same exploration plan resumes after its real water preparation")
 	var boat_id:=str(b.get("_boat_journey",{}).get("boat_id",""))
 	var vessel=world.east_boats.get(boat_id)
 	check(vessel!=null and boat_id!="eastsail","A rowboat within the water budget is selected: "+boat_id)
 	if vessel==null:
 		return
-	var crossed:=await route(mgr,b,goal,vessel,420)
+	var crossed:=await route(mgr,b,goal,vessel,420,inland)
 	check(crossed,"The same bot rows across and reaches the selected island POI")
 	check(not mgr._is_goal_blacklisted(b,goal) and not mgr._is_poi_unreachable(b,str(pick.get("id",""))),
 		"The completed crossing leaves no unreachable veto")
+	if inland and crossed:
+		var home: Vector3=b["_boat_journey"]["home"]
+		for step in 4000:
+			mgr._tick_bot(b,.05)
+			vessel._physics_process(.05)
+			if b.get("_boat_journey",{}).get("returning",false):
+				break
+			if step%100==0:
+				await physics_frame
+		check(b.get("_boat_journey",{}).get("returning",false),"The visit retains its return journey")
+		check(await route(mgr,b,home,vessel,420,true),"The inland explorer completes the return with survival active")
+		check(float(b.health)>0 and float(b.thirst)>35 and vessel.occupant==0 and vessel.reserved_by==0,
+			"The explorer returns alive with water remaining and releases the boat")
 
 func check_unprepared_trip(mgr, b: Dictionary, world) -> void:
 	var boat=world.east_boats["east4"]

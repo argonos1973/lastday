@@ -7,6 +7,7 @@ const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 const VISIT_SECONDS:=180.0
 const JOURNEY_SECONDS:=600.0
 const RETRY_SECONDS:=90.0
+const WALK_SPEED:=3.5
 var navigation:=Navigation.new()
 var _landing_cache: Dictionary={}
 
@@ -80,7 +81,8 @@ func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := fal
 		if not _available(boat, int(b.bot_id)):
 			if trace is Array: trace.append({"boat":boat_id,"reason":"unavailable"})
 			continue
-		if here == 0 and destination > 0 and hydration < _trip_hydration_needed(b, boat, destination):
+		if here == 0 and destination > 0 and hydration < _trip_hydration_needed(b, boat, destination) \
+				and (not assume_prepared or not _prepared_water_source(manager,b,boat,destination,hydration).is_finite()):
 			if trace is Array: trace.append({"boat":boat_id,"reason":"hydration_budget",
 				"need":snappedf(_trip_hydration_needed(b, boat, destination),0.1),
 				"hydration":snappedf(hydration,0.1)})
@@ -165,6 +167,10 @@ func _can_visit_reason(manager, b: Dictionary, goal: Vector3, assume_prepared:=f
 	if here==there:
 		return ""
 	var trip: Dictionary=b.get("_boat_journey",{})
+	if there!=0 or trip.is_empty():
+		var safety:=_unsafe_reason(manager,b,assume_prepared,assume_prepared)
+		if not safety.is_empty():
+			return safety
 	var pick_trace: Array=[]
 	var boat = _boat(manager,str(trip.boat_id)) if not trip.is_empty() else _pick_boat(manager,b,there,assume_prepared,pick_trace)
 	if not _available(boat,int(b.bot_id)):
@@ -178,9 +184,6 @@ func _can_visit_reason(manager, b: Dictionary, goal: Vector3, assume_prepared:=f
 		return "retry_cooldown"
 	if int(b.get("team_leader_id",0))!=0 or bool(b.get("sleeping",false)):
 		return "team_or_sleeping"
-	var safety:=_unsafe_reason(manager,b,assume_prepared,assume_prepared)
-	if not safety.is_empty():
-		return safety
 	# Reserve enough hydration for both legs before choosing an island.
 	# The budget counts the body plus the water actually carried: an empty
 	# container adds nothing and a single sip no longer waives the check —
@@ -192,7 +195,8 @@ func _can_visit_reason(manager, b: Dictionary, goal: Vector3, assume_prepared:=f
 	var hydration:=thirst_now+carried
 	if assume_prepared:
 		hydration=100.0+carried+45.0*_empty_bottles(b.proxy)
-	if here==0 and hydration<_trip_hydration_needed(b,boat,there):
+	if here==0 and hydration<_trip_hydration_needed(b,boat,there) \
+			and (not assume_prepared or not _prepared_water_source(manager,b,boat,there,hydration).is_finite()):
 		return "hydration_budget"
 	var exit: Dictionary=boat.find_exit_position()
 	if exit.is_empty() or Navigation.island_at(exit.position)!=here:
@@ -212,14 +216,30 @@ func _deferrable_refusal(reason: String) -> bool:
 
 # Total hydration (body + carried water) a departure must budget for a round
 # trip: berth walk, both sea legs, a scouting stop and the freshwater return.
-func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
-	var approach: float=b.proxy.global_position.distance_to(boat.global_position)/3.5
+func _trip_hydration_needed(b: Dictionary, boat, island: int, origin:=Vector3.INF) -> float:
+	var start: Vector3 = origin if origin.is_finite() else b.proxy.global_position
 	# The POI picker caches admission per island: use its centre for every
 	# destination on it, including the walk inland after docking.
 	var crossing: float=boat.global_position.distance_to(Coast.ISLANDS[island-1])/_passage_speed(boat)
 	# A short scouting stop, a minute to reach fresh water on return and the
 	# same 35-point reserve used by _unsafe. Long visits need carried drinks.
-	return 35.0+(approach+crossing*2.0+10.0+60.0)*.2
+	return _water_walk_budget(start,boat.global_position)+(crossing*2.0+10.0+60.0)*.2
+
+func _water_walk_budget(from: Vector3, to: Vector3) -> float:
+	return 35.0+from.distance_to(to)/WALK_SPEED*.2
+
+## Split an inland expedition at a real mainland refill near its berth.
+## Both the approach and the subsequent sea round trip must fit the reserve.
+func _prepared_water_source(manager, b: Dictionary, boat, island: int, hydration: float) -> Vector3:
+	if hydration<_trip_hydration_needed(b,boat,island,boat.global_position):
+		return Vector3.INF
+	var water: Vector3=manager._nearest_water_pos(boat.global_position,b)
+	if not water.is_finite() or Navigation.island_at(water)!=Navigation.island_at(b.proxy.global_position):
+		return Vector3.INF
+	if hydration<_water_walk_budget(b.proxy.global_position,water) \
+			or hydration<_trip_hydration_needed(b,boat,island,water):
+		return Vector3.INF
+	return water
 
 # Strict admission failed for a mainland bot aiming at an island. When the
 # prepared numbers can close (the only deficit is drinkable water), send the
@@ -229,9 +249,21 @@ func _trip_hydration_needed(b: Dictionary, boat, island: int) -> float:
 # Bound retries for each island. A failed water source must not prevent a
 # later expedition to another island, or a fresh attempt after its cooldown.
 func _prepare_for_crossing(manager, b: Dictionary, goal: Vector3) -> bool:
-	return can_visit(manager, b, goal, true) and _start_boat_water_prep(manager, b, Navigation.island_at(goal))
+	if not can_visit(manager,b,goal,true):
+		return false
+	var island:=Navigation.island_at(goal)
+	var boat=_pick_boat(manager,b,island,true)
+	var carried: float=manager._bot_carried_water_value(b.proxy)
+	var prepared:=100.0+carried+45.0*_empty_bottles(b.proxy)
+	var water:=Vector3.INF
+	if prepared<_trip_hydration_needed(b,boat,island):
+		water=_prepared_water_source(manager,b,boat,island,prepared)
+		# A depleted explorer drinks locally before undertaking the longer walk.
+		if water.is_finite() and float(b.get("thirst",0.0))+carried<_water_walk_budget(b.proxy.global_position,water):
+			water=Vector3.INF
+	return _start_boat_water_prep(manager,b,island,water)
 
-func _start_boat_water_prep(manager, b: Dictionary, route_key: int) -> bool:
+func _start_boat_water_prep(manager, b: Dictionary, route_key: int, water:=Vector3.INF) -> bool:
 	var now := Time.get_ticks_msec()
 	var leg: Dictionary=b.get("_trip_water_leg",{})
 	if not leg.is_empty() and now <= int(leg.get("until",now)) and str(leg.get("done",""))=="" and not bool(leg.get("failed",false)):
@@ -241,10 +273,11 @@ func _start_boat_water_prep(manager, b: Dictionary, route_key: int) -> bool:
 	var count := int(attempt.get("count", 0)) if now < int(attempt.get("until", 0)) else 0
 	if count >= 2:
 		return false
-	var wp: Vector3=manager._nearest_water_pos(b.proxy.global_position,b)
+	var wp: Vector3=water if water.is_finite() else manager._nearest_water_pos(b.proxy.global_position,b)
 	if wp==Vector3.INF:
 		return false
-	var deadline := now + 300000
+	var walk_seconds: float=b.proxy.global_position.distance_to(wp)/WALK_SPEED
+	var deadline := now + int(maxf(300.0,walk_seconds+60.0)*1000.0)
 	b["_trip_water_leg"]={"pos":wp,"until":deadline,"boat_prep":true}
 	retries[route_key] = {"count":count + 1,"until":deadline + int(RETRY_SECONDS * 1000)}
 	b["_boat_water_retries"] = retries
@@ -345,12 +378,10 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	var refusal:=_can_visit_reason(manager,b,goal)
 	if not refusal.is_empty():
 		_note_rejection(b,refusal,{"goal":goal,"island":there,"phase":"departure"})
-		# A fit mainland bot blocked only by the strict hydration numbers does
-		# not abandon the crossing: like a player, it first walks to fresh
-		# water, drinks its fill and tops up every bottle — the preparation
-		# leg owns the next ticks and the island target survives. Anything
-		# else (night, weather, wounds, no boat) cancels the trip as before.
-		if here==0 and there>0 and _prepare_for_crossing(manager,b,goal):
+		# Water deficits start a refill leg. Recoverable safety refusals keep
+		# the expedition pending while the survival loop handles them.
+		if here==0 and there>0 and refusal in ["hydration_budget","carried_water_low","body_water_low","return_water_low"] \
+				and _prepare_for_crossing(manager,b,goal):
 			manager._stop_bot_motion(b)
 			return true
 		manager._stop_bot_motion(b)
@@ -445,7 +476,7 @@ func fishing_shore(manager, b: Dictionary) -> Vector3:
 
 func _walk(manager, b: Dictionary, goal: Vector3, delta: float) -> void:
 	b["_boat_ground_leg"]=true
-	manager._move_bot_towards(b,goal,3.5,delta,"walk")
+	manager._move_bot_towards(b,goal,WALK_SPEED,delta,"walk")
 	b.erase("_boat_ground_leg")
 
 func _landing(boat, goal: Vector3, island: int) -> Dictionary:
