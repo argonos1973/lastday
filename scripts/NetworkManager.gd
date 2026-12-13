@@ -950,10 +950,11 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 	var boat_scene := get_tree().current_scene
 	if is_host and boat_scene != null and boat_scene.has_method("occupied_boat"):
 		var boat = boat_scene.occupied_boat(id)
-		if boat != null:
-			pos = boat.global_position
-			rot = boat.rotation.y + PI
-			anim = "rowing/Stroke"
+		var aircraft = boat_scene.piloted_aircraft(id) if boat_scene.has_method("piloted_aircraft") else null
+		if boat != null or aircraft != null:
+			pos = aircraft.pilot_position() if aircraft != null else boat.global_position
+			rot = aircraft.rotation.y if aircraft != null else boat.rotation.y + PI
+			anim = "idle" if aircraft != null else "rowing/Stroke"
 			held_item = ""
 			is_aiming = false
 			sleeping = false
@@ -1749,6 +1750,8 @@ func request_rowboat(action: String) -> void:
 			scene.east_rowboat.send_snapshot(sender)
 		return
 	var key := action.get_slice(":", 0)
+	if scene.has_method("piloted_aircraft") and scene.piloted_aircraft(sender) != null:
+		return
 	if key.begins_with("east"):
 		if not east_boat_peers.has(sender):
 			return

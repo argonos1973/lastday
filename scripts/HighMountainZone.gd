@@ -54,6 +54,9 @@ const MOUNTAIN_ROAD_WAYPOINTS_3D := [
 ]
 
 static var _cached_road_3d: PackedVector3Array = PackedVector3Array()
+const ROAD_CELL := 24.0
+const SCULPT_RADIUS := ROAD_HALF_W + 19.5
+static var _sculpt_segments := {}
 
 
 static func _catmull_rom_3d(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
@@ -86,6 +89,21 @@ static func get_road_polyline_3d() -> PackedVector3Array:
 			q.y = clampf(q.y, 0.0, SUMMIT_HEIGHT)
 			pts.append(q)
 	pts.append(MOUNTAIN_ROAD_WAYPOINTS_3D[n - 1])
+	# Terrain samples depend on a road segment only inside the outer edge
+	# of the sculpt mask. Preserve source order for ties at bends.
+	_sculpt_segments.clear()
+	for i in range(pts.size() - 1):
+		var a := Vector2(pts[i].x, pts[i].z)
+		var b := Vector2(pts[i + 1].x, pts[i + 1].z)
+		var bounds := Rect2(a, b - a).abs().grow(SCULPT_RADIUS + 0.01)
+		var first := Vector2i((bounds.position / ROAD_CELL).floor())
+		var last := Vector2i((bounds.end / ROAD_CELL).floor())
+		for x in range(first.x, last.x + 1):
+			for z in range(first.y, last.y + 1):
+				var key := Vector2i(x, z)
+				if not _sculpt_segments.has(key):
+					_sculpt_segments[key] = []
+				_sculpt_segments[key].append(i)
 	_cached_road_3d = pts
 	return _cached_road_3d
 
@@ -132,14 +150,12 @@ static func on_road(pos: Vector3, margin: float = 0.0) -> bool:
 	return false
 
 
-static func _closest_mountain_road_info(p: Vector2) -> Vector2:
-	# Devuelve Vector2(distancia_xz, cota_y_carretera). Se recorren todas las muestras:
-	# el tramo de aproximación por el valle tiene cota ~0 y solo resulta "el más cercano"
-	# junto al pie de la montaña, que es exactamente donde debe tallarse la cornisa baja.
+static func _terrain_road_info(p: Vector2) -> Vector2:
+	# Distances beyond the sculpt radius have no influence on the terrain.
 	var pts := get_road_polyline_3d()
 	var best_d2 := 1e12
 	var best_y := 0.0
-	for i in range(pts.size() - 1):
+	for i: int in _sculpt_segments.get(Vector2i((p / ROAD_CELL).floor()), []):
 		var a3 := pts[i]
 		var b3 := pts[i + 1]
 		var a := Vector2(a3.x, a3.z)
@@ -196,7 +212,7 @@ static func _base_height_at(pos: Vector3) -> float:
 
 	# 3) Terraza/cornisa tallada alrededor de la montaña por donde sube la carretera serpenteante
 	if pos.x < -235.0 and pos.z < -240.0 and d_summit > 23.5:
-		var rinfo := _closest_mountain_road_info(p)
+		var rinfo := _terrain_road_info(p)
 		var dist_road := rinfo.x
 		var road_y := rinfo.y
 		var outer_blend_w := ROAD_HALF_W + 8.5
@@ -262,8 +278,8 @@ static func create(world: Node3D, server_only: bool = false) -> void:
 	world.add_child(root)
 	world.set("_high_mountain_ready", true)
 
+	_build_mountain_terrain_mesh(world, root, server_only)
 	if not server_only:
-		_build_mountain_terrain_mesh(world, root)
 		await world.get_tree().process_frame
 		_build_mountain_road_mesh(world, root)
 		await world.get_tree().process_frame
@@ -612,7 +628,7 @@ static func _sculpted_vertex_height_and_ao(x: float, z: float) -> Vector2:
 	var road_mask := 1.0
 	var road_cut_ao := 0.0
 	if x < -235.0 and z < -240.0 and d_summit > 23.5:
-		var rinfo := _closest_mountain_road_info(p)
+		var rinfo := _terrain_road_info(p)
 		var dist_road := rinfo.x
 		# Margen amplio: el esculpido empieza a 14.1 m del eje y crece suave hasta 24 m,
 		# para que ninguna cresta o bloque visual invada la calzada serpenteante.
@@ -659,7 +675,7 @@ static func _sculpted_vertex_height_and_ao(x: float, z: float) -> Vector2:
 	return Vector2(final_h, ao)
 
 
-static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D) -> void:
+static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_only := false) -> void:
 	# Malla de terreno indexada de alta resolución para el macizo Noroeste (-510..-220 en X y Z)
 	var x0 := -510.0
 	var z0 := -510.0
@@ -672,7 +688,8 @@ static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D) -> void
 	var heights := PackedFloat32Array()
 	var aos := PackedFloat32Array()
 	heights.resize(cols * cols)
-	aos.resize(cols * cols)
+	if not server_only:
+		aos.resize(cols * cols)
 	for iz in range(cols):
 		var z := z0 + float(iz) * step
 		var row_off := iz * cols
@@ -680,7 +697,15 @@ static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D) -> void
 			var x := x0 + float(ix) * step
 			var ha := _sculpted_vertex_height_and_ao(x, z)
 			heights[row_off + ix] = ha.x
-			aos[row_off + ix] = ha.y
+			if not server_only:
+				aos[row_off + ix] = ha.y
+
+	if server_only:
+		# The visible surface sits 15 cm below the sculpted samples, just
+		# like the client vertices below. Move the entire grid by that offset.
+		var center := Vector3(x0 + span * 0.5, -0.15, z0 + span * 0.5)
+		preload("res://scripts/MountainRidge.gd").add_flight_surface(parent, center, 0.0, Vector2.ONE * step, cols, heights)
+		return
 
 	var st_rock := SurfaceTool.new()
 	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)

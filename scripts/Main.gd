@@ -2828,6 +2828,8 @@ func _collect_server_players() -> Dictionary:
 		pdata["sailboat"] = {}
 		if pid2 != 0 and net.players.has(pid2):
 			var vessel = occupied_boat(pid2)
+			if vessel == null:
+				vessel = piloted_aircraft(pid2)
 			if vessel != null and not bool(pdata["dead"]):
 				if vessel.has_method("rider_save_state"):
 					pdata["sailboat"] = vessel.rider_save_state(pid2)
@@ -3053,6 +3055,8 @@ func _on_remote_player_connected(id: int) -> void:
 
 func _on_remote_player_disconnected(id: int) -> void:
 	if net != null and net.is_host:
+		if is_instance_valid(rescue_helicopter):
+			rescue_helicopter.release_disconnected_peer(id)
 		var vessel = occupied_boat(id)
 		if vessel != null:
 			vessel.release_disconnected_peer(id)
@@ -8589,10 +8593,8 @@ func _create_map() -> void:
 		if _loading_label != null:
 			_set_loading_phase("Generando terreno...")
 		await get_tree().process_frame
-	# Backdrop + foothills run on the dedicated server too: they only feed the
-	# analytic _generated_hills table there (mesh/collision are skipped inside
-	# _create_mountain_peak), which _get_exact_ground_y needs so wildlife and
-	# drops sit at real terrain height instead of the flat ground plane.
+	# All peers share the same height samples. The dedicated server uses
+	# them for wildlife, drops and flight collisions without rendering a mesh.
 	_create_mountain_backdrop()
 	if not is_server:
 		# Esperamos frames de física para asegurar que las colisiones del terreno se registren en el servidor de físicas
@@ -8701,6 +8703,12 @@ func _create_map() -> void:
 	Coast.create(self, is_server)
 	for i in range(coast_start,get_child_count()):
 		get_child(i).add_to_group("east_coast")
+	# The aircraft can leave the archipelago. Never cull it with the coastal scenery.
+	rescue_helicopter = preload("res://scripts/RescueHelicopter.gd").new()
+	rescue_helicopter.name = "RescueHelicopter"
+	rescue_helicopter.position = Coast.Military.HELIPAD + Vector3.UP * .02
+	rescue_helicopter.rotation.y = Coast.Military.HELIPAD_YAW
+	add_child(rescue_helicopter)
 	print("[GEN] cityexp=", Time.get_ticks_msec()-_gt, "ms")
 	_gt = Time.get_ticks_msec()
 	if _loading_label != null:
@@ -16011,10 +16019,10 @@ func _create_rocky_foothills() -> void:
 		var hill_color := Color(0.25, 0.35, 0.16).lerp(Color(0.20, 0.28, 0.14), _terrain_rng.randf())
 		_create_mountain_peak("RollingHill", pos, radius_x, radius_z, height, _terrain_rng.randf_range(0, 360), hill_color)
 		var is_server: bool = net != null and net.is_dedicated_server
-		if is_server:
-			continue
-		# Esperar a que la colisión de esta montaña se registre en el motor de física
-		if is_large_mountain:
+		# These placement draws are part of the historical terrain sequence.
+		# Skip only the visuals on a dedicated server, or all subsequent hills
+		# end up in different places. Vegetation clearance uses XZ only.
+		if is_large_mountain and not is_server:
 			await get_tree().physics_frame
 		# Añadir abundantes manojos de hierba en las colinas
 		var grass_count := 4 if not is_large_mountain else 60
@@ -16022,9 +16030,12 @@ func _create_rocky_foothills() -> void:
 			var angle := _terrain_rng.randf_range(0.0, TAU)
 			var r_dist := _terrain_rng.randf_range(0.1, max(radius_x, radius_z) * 0.85)
 			var hpos := pos + Vector3(cos(angle) * r_dist, 0, sin(angle) * r_dist)
-			hpos.y = _get_exact_ground_y(hpos.x, hpos.z) + 0.02
 			if _can_place_ground_vegetation(hpos):
-				_create_grass_clump(hpos, _terrain_rng.randf_range(0.35, 0.85), Color(0.22, 0.38, 0.14).lerp(Color(0.36, 0.48, 0.18), _terrain_rng.randf()))
+				var size := _terrain_rng.randf_range(0.35, 0.85)
+				var tint := _terrain_rng.randf()
+				if not is_server:
+					hpos.y = _get_exact_ground_y(hpos.x, hpos.z) + 0.02
+					_create_grass_clump(hpos, size, Color(0.22, 0.38, 0.14).lerp(Color(0.36, 0.48, 0.18), tint))
 		
 		# En montañas grandes, añadir árboles densos y hierba extra (sin arbustos)
 		if is_large_mountain:
@@ -16032,6 +16043,8 @@ func _create_rocky_foothills() -> void:
 			for _tc in range(tree_count):
 				var t_angle := _terrain_rng.randf_range(0.0, TAU)
 				var t_dist := _terrain_rng.randf_range(2.0, max(radius_x, radius_z) * 0.75)
+				if is_server:
+					continue
 				var tpos := pos + Vector3(cos(t_angle) * t_dist, 0, sin(t_angle) * t_dist)
 				tpos.y = _get_exact_ground_y(tpos.x, tpos.z)
 				if tpos.y < 0.05:
@@ -16047,9 +16060,12 @@ func _create_rocky_foothills() -> void:
 				var g_angle := _terrain_rng.randf_range(0.0, TAU)
 				var g_dist := _terrain_rng.randf_range(1.0, max(radius_x, radius_z) * 0.85)
 				var gpos := pos + Vector3(cos(g_angle) * g_dist, 0, sin(g_angle) * g_dist)
-				gpos.y = _get_exact_ground_y(gpos.x, gpos.z) + 0.02
 				if _can_place_ground_vegetation(gpos):
-					_create_grass_clump(gpos, _terrain_rng.randf_range(0.30, 0.75), Color(0.22, 0.38, 0.14).lerp(Color(0.36, 0.48, 0.18), _terrain_rng.randf()))
+					var size := _terrain_rng.randf_range(0.30, 0.75)
+					var tint := _terrain_rng.randf()
+					if not is_server:
+						gpos.y = _get_exact_ground_y(gpos.x, gpos.z) + 0.02
+						_create_grass_clump(gpos, size, Color(0.22, 0.38, 0.14).lerp(Color(0.36, 0.48, 0.18), tint))
 		# Piedras gigantes procedurales en montañas grandes
 		if is_large_mountain:
 			var boulder_count := 5 + _terrain_rng.randi() % 5
@@ -16077,6 +16093,8 @@ func _create_rocky_foothills() -> void:
 						_terrain_rng.randf_range(3.0, 6.0),
 						_terrain_rng.randf_range(3.0, 7.0)
 					)
+				if is_server:
+					continue
 				var bpos := pos + Vector3(cos(b_angle) * b_dist, 0, sin(b_angle) * b_dist)
 				bpos.y = _get_exact_ground_y(bpos.x, bpos.z)
 				if bpos.y < 0.5:
@@ -17798,6 +17816,12 @@ var east_rowboat: StaticBody3D
 # Every salt-water boat keyed by boat_id ("east" = the authored pier launch,
 # "east2"… = beach rowboats). east_rowboat stays an alias of east_boats["east"].
 var east_boats: Dictionary = {}
+var rescue_helicopter: CharacterBody3D
+
+func piloted_aircraft(peer_id: int):
+	if peer_id > 0 and is_instance_valid(rescue_helicopter) and rescue_helicopter.occupant == peer_id:
+		return rescue_helicopter
+	return null
 
 func east_ground_hit(pos: Vector3) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(Vector3(pos.x,64,pos.z),Vector3(pos.x,-12,pos.z),Coast.BED_LAYER)
@@ -17863,7 +17887,7 @@ func _apply_material_recursive(node: Node, mat: Material) -> void:
 	for child in node.get_children():
 		_apply_material_recursive(child, mat)
 
-func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, color: Color) -> void:
+func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, _color: Color) -> void:
 	if CityExpansion.reserves_terrain(pos, maxf(radius_x, radius_z)): return
 	if _is_near_road(pos, maxf(radius_x, radius_z)+5.0): return
 	# The former eastern backdrop overlaps the new northern beach and sea.
@@ -17877,129 +17901,38 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 			for i in 6*18:
 				_world_rng.randf_range(.78,1.18)
 		return
-	if not node_name.contains("SnowCap"):
-		var hill_idx := _generated_hills.size()
-		_generated_hills.append({
-			"pos": pos,
-			"radius_x": radius_x,
-			"radius_z": radius_z,
-			"height": height,
-			"yaw_rad": deg_to_rad(yaw),
-			"backdrop": node_name == "MountainPeak"
-		})
-		# La malla sobrepasa el radio analitico: radial_mod llega a ~1.2-1.3 por
-		# las aretes — registrar con margen o el borde visible queda sin altura.
-		var cover := maxf(radius_x, radius_z) * 1.35
-		var hc0 := Vector2i(floori((pos.x - cover) / _HILL_CELL), floori((pos.z - cover) / _HILL_CELL))
-		var hc1 := Vector2i(floori((pos.x + cover) / _HILL_CELL), floori((pos.z + cover) / _HILL_CELL))
-		for hcx in range(hc0.x, hc1.x + 1):
-			for hcz in range(hc0.y, hc1.y + 1):
-				var hcell := Vector2i(hcx, hcz)
-				if not _hill_grid.has(hcell):
-					_hill_grid[hcell] = []
-				_hill_grid[hcell].append(hill_idx)
-	# Dedicated server only needs the analytic record above — no mesh or
-	# collision body is built there.
+	var hill := preload("res://scripts/MountainRidge.gd").build(pos, radius_x, radius_z, height, deg_to_rad(yaw), node_name == "MountainPeak")
+	var hill_idx := _generated_hills.size()
+	_generated_hills.append(hill)
+	var hc0 := Vector2i(floori((pos.x - coast_margin) / _HILL_CELL), floori((pos.z - coast_margin) / _HILL_CELL))
+	var hc1 := Vector2i(floori((pos.x + coast_margin) / _HILL_CELL), floori((pos.z + coast_margin) / _HILL_CELL))
+	for hcx in range(hc0.x, hc1.x + 1):
+		for hcz in range(hc0.y, hc1.y + 1):
+			var hcell := Vector2i(hcx, hcz)
+			if not _hill_grid.has(hcell):
+				_hill_grid[hcell] = []
+			_hill_grid[hcell].append(hill_idx)
 	if net != null and net.is_dedicated_server:
+		preload("res://scripts/MountainRidge.gd").add_flight_surface(self, pos, hill.yaw_rad, hill.step, hill.cells + 1, hill.heights)
 		return
-	# Consumir exactamente las 6 * 18 lecturas históricas de _world_rng para no alterar
-	# ni un solo valor aleatorio del resto de la generación del mundo.
-	var local_seed := int(round(pos.x * 131.0)) ^ (int(round(pos.z * 257.0)) << 8) ^ int(round(height * 97.0))
-	for _r_legacy in range(6):
-		for _s_legacy in range(18):
-			var v_leg := _world_rng.randf_range(0.78, 1.18)
-			local_seed = (local_seed * 1664525 + int(v_leg * 10000.0)) & 0x7fffffff
-
-	var is_backdrop := node_name == "MountainPeak"
-	var is_big_mtn := height >= 9.5 or is_backdrop
-	var segments := 36 if is_big_mtn else 24
-	var rings := 14 if is_big_mtn else 8
-	var phase_a := float(local_seed % 628) * 0.01
-	var phase_b := float((local_seed / 628) % 628) * 0.01
-	var visual_height := height * (1.85 if is_backdrop else 1.0)
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var uv_scale := 1.0 / (MAP_EXTENT * 2.0)
-	var yaw_rad := deg_to_rad(yaw)
-
-	for r in range(rings + 1):
-		var t := float(r) / float(rings)
-		var base_radial := 1.0 - t
-		var y_base := visual_height * pow(t, 0.82 if is_big_mtn else 0.85)
-		var flank_env := sin(t * PI)
-		for s in range(segments):
-			var angle := TAU * float(s) / float(segments)
-			# Armónicos de aristas (arétes) y canales/barrancos (gullies)
-			var ridge_w := cos(angle * 4.0 + phase_a + t * 1.4) * 0.55 + sin(angle * 7.0 - phase_b - t * 1.9) * 0.45
-			var sharp_ridge := 1.0 - absf(ridge_w)
-			var gully := minf(0.0, ridge_w + 0.12)
-			var crag := sin(angle * 11.0 + t * 5.2 + phase_a) * 0.06
-			var radial_mod := 1.0
-			var y_mod := 0.0
-			var v_ao := 0.92
-			if is_backdrop:
-				radial_mod = (0.86 + sharp_ridge * 0.28 + crag) * (1.0 - 0.14 * sin(angle * 3.0 + radius_x))
-				y_mod = (sharp_ridge * 3.8 + gully * 4.2 + sin(y_base * 0.55 + angle * 2.0) * 0.85) * flank_env
-				v_ao = clampf(0.86 + sharp_ridge * 0.14 + gully * 0.24, 0.52, 1.05)
-			elif is_big_mtn:
-				radial_mod = (0.90 + sharp_ridge * 0.18 + crag * 0.6) * (1.0 - 0.12 * sin(angle * 3.0 + radius_x))
-				y_mod = (sharp_ridge * 1.45 + gully * 1.65 + sin(y_base * 0.65) * 0.42) * flank_env
-				v_ao = clampf(0.88 + sharp_ridge * 0.10 + gully * 0.18, 0.58, 1.04)
-			else:
-				radial_mod = 0.94 + sharp_ridge * 0.09 - 0.08 * sin(angle * 3.0 + radius_x)
-				y_mod = (sharp_ridge * 0.18 + gully * 0.20) * flank_env
-				v_ao = clampf(0.90 + sharp_ridge * 0.06 + gully * 0.08, 0.72, 1.02)
-
-			# En el anillo base (r == 0) clavamos y = -0.18 para asentar la falda sin huecos
-			var rx_cur := radius_x * base_radial * (radial_mod if r < rings else 0.0)
-			var rz_cur := radius_z * base_radial * (radial_mod if r < rings else 0.0)
-			var vx := cos(angle) * rx_cur
-			var vz := sin(angle) * rz_cur
-			var vy := -0.18 if r == 0 else maxf(0.0, y_base + y_mod)
-			var local_v := Vector3(vx, vy, vz)
-			var world_v := pos + local_v.rotated(Vector3.UP, yaw_rad)
-			st.set_color(Color(v_ao, v_ao, v_ao, 1.0))
-			st.set_uv(Vector2(world_v.x * uv_scale + 0.5, world_v.z * uv_scale + 0.5))
-			st.add_vertex(local_v)
-
-	for r in range(rings):
-		var row0 := r * segments
-		var row1 := (r + 1) * segments
-		for s in range(segments):
-			var s_next := (s + 1) % segments
-			var i00 := row0 + s
-			var i10 := row0 + s_next
-			var i01 := row1 + s
-			var i11 := row1 + s_next
-			st.add_index(i00)
-			st.add_index(i10)
-			st.add_index(i01)
-			st.add_index(i10)
-			st.add_index(i11)
-			st.add_index(i01)
-
-	st.generate_normals()
-	var mesh := st.commit()
+	# Keep the historical 6 × 18 client draws, but do not use them to shape
+	# the terrain. The dedicated server has no cosmetic RNG to share.
+	for _sample in 6 * 18:
+		_world_rng.randf_range(0.78, 1.18)
+	var mesh := preload("res://scripts/MountainRidge.gd").mesh_for(hill)
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = node_name
 	mesh_instance.position = pos
-	mesh_instance.rotation_degrees = Vector3(0, yaw, 0)
+	mesh_instance.rotation.y = hill.yaw_rad
 	mesh_instance.mesh = mesh
-	if not node_name.contains("SnowCap"):
-		if _mountain_shared_material == null:
-			_mountain_shared_material = MaterialFactory.make_mountain_terrain_material()
-		mesh_instance.material_override = _mountain_shared_material
-	else:
-		mesh_instance.material_override = MaterialFactory.make_material(color, true)
-	# Crear colisión para poder caminar sobre la montaña
-	if not node_name.contains("SnowCap"):
-		var static_body := StaticBody3D.new()
-		static_body.set_collision_layer_value(1, true) # Entorno
-		var coll_shape := CollisionShape3D.new()
-		coll_shape.shape = mesh.create_trimesh_shape()
-		static_body.add_child(coll_shape)
-		mesh_instance.add_child(static_body)
+	if _mountain_shared_material == null:
+		_mountain_shared_material = MaterialFactory.make_mountain_terrain_material()
+	mesh_instance.material_override = _mountain_shared_material
+	var body := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	collision.shape = mesh.create_trimesh_shape()
+	body.add_child(collision)
+	mesh_instance.add_child(body)
 	add_child(mesh_instance)
 
 func _create_house_details(origin: Vector3, label: String, width: float, depth: float, height: float, half_w: float, half_d: float, front_seg_c: float, style: Dictionary) -> void:
@@ -19877,62 +19810,8 @@ func _get_ground_height(pos: Vector3) -> float:
 		max_h = maxf(max_h, HighMountainZone.ground_height_at(pos))
 	return max_h
 
-# Altura real de la MALLA de la colina en (x,z): replica los vertices de
-# _create_mountain_peak (arêtes, barrancos, distorsion radial y semilla local)
-# en vez del elipsoide suave. La fauna/bots pisan lo que se ve — antes el
-# analitico era un ovalo liso y un oso sobre un filo esculpido volaba a varios
-# metros del suelo visible.
 func _hill_surface_height(hill: Dictionary, x: float, z: float) -> float:
-	var hpos: Vector3 = hill.pos
-	var dx_world: float = x - hpos.x
-	var dz_world: float = z - hpos.z
-	var cos_y: float = cos(-float(hill.yaw_rad))
-	var sin_y: float = sin(-float(hill.yaw_rad))
-	var lx: float = dx_world * cos_y - dz_world * sin_y
-	var lz: float = dx_world * sin_y + dz_world * cos_y
-	var rx: float = hill.radius_x
-	var rz: float = hill.radius_z
-	var u: float = lx / rx
-	var v: float = lz / rz
-	var rho: float = sqrt(u * u + v * v)
-	if rho > 1.35:
-		return 0.0
-	var angle: float = atan2(v, u)
-	var height: float = hill.height
-	var is_backdrop := bool(hill.get("backdrop", false))
-	var is_big_mtn := height >= 9.5 or is_backdrop
-	# Semilla local identica a la del generador de la malla.
-	var local_seed := int(round(hpos.x * 131.0)) ^ (int(round(hpos.z * 257.0)) << 8) ^ int(round(height * 97.0))
-	var phase_a := float(local_seed % 628) * 0.01
-	var phase_b := float((local_seed / 628) % 628) * 0.01
-	var visual_height := height * (1.85 if is_backdrop else 1.0)
-	# Barrido en el parametro t (0=borde, 1=cima): la superficie visible es la
-	# mas alta entre los anillos que cubren el punto (aristas no convexas).
-	var best := -1000.0
-	for i in range(29):
-		var t := float(i) / 28.0
-		var ridge_w := cos(angle * 4.0 + phase_a + t * 1.4) * 0.55 + sin(angle * 7.0 - phase_b - t * 1.9) * 0.45
-		var sharp_ridge := 1.0 - absf(ridge_w)
-		var gully := minf(0.0, ridge_w + 0.12)
-		var crag := sin(angle * 11.0 + t * 5.2 + phase_a) * 0.06
-		var radial_mod := 1.0
-		var y_base := visual_height * pow(t, 0.82 if is_big_mtn else 0.85)
-		var y_mod := 0.0
-		var flank_env := sin(t * PI)
-		if is_backdrop:
-			radial_mod = (0.86 + sharp_ridge * 0.28 + crag) * (1.0 - 0.14 * sin(angle * 3.0 + rx))
-			y_mod = (sharp_ridge * 3.8 + gully * 4.2 + sin(y_base * 0.55 + angle * 2.0) * 0.85) * flank_env
-		elif is_big_mtn:
-			radial_mod = (0.90 + sharp_ridge * 0.18 + crag * 0.6) * (1.0 - 0.12 * sin(angle * 3.0 + rx))
-			y_mod = (sharp_ridge * 1.45 + gully * 1.65 + sin(y_base * 0.65) * 0.42) * flank_env
-		else:
-			radial_mod = 0.94 + sharp_ridge * 0.09 - 0.08 * sin(angle * 3.0 + rx)
-			y_mod = (sharp_ridge * 0.18 + gully * 0.20) * flank_env
-		if (1.0 - t) * radial_mod >= rho:
-			var vy := maxf(0.0, y_base + y_mod)
-			if hpos.y + vy > best:
-				best = hpos.y + vy
-	return maxf(0.0, best)
+	return preload("res://scripts/MountainRidge.gd").surface_height(hill, x, z)
 
 func _create_ground_clutter() -> void:
 	var total_clutter := int(45 * (MAP_EXTENT / 75.0) * (MAP_EXTENT / 75.0))

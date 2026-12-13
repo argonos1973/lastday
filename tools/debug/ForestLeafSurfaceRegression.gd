@@ -16,7 +16,10 @@ func run():
 	var floor_mesh:=MeshInstance3D.new()
 	floor_mesh.mesh=PlaneMesh.new()
 	floor_mesh.mesh.size=Vector2(100,100)
-	floor_mesh.position=Vector3(150,0,150)
+	# Give the physical floor its own elevation. The analytical hill now
+	# matches its collision triangles, but litter must also follow surfaces
+	# raised above that terrain by other ground meshes.
+	floor_mesh.position=Vector3(150,.12,150)
 	floor_mesh.material_override=MaterialFactory.make_forest_ground_material()
 	w.add_child(floor_mesh)
 	floor_mesh.create_trimesh_collision()

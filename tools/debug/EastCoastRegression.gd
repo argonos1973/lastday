@@ -20,6 +20,33 @@ func check(ok: bool, what: String) -> void:
 	print("PASS " if ok else "FAIL ",what)
 	errors += int(not ok)
 
+func helipad(world: Node3D) -> void:
+	var center := C.Military.HELIPAD
+	var flat := true
+	for x in range(-9, 10, 3):
+		for z in range(-9, 10, 3):
+			var point := center + Vector3(x,0,z)
+			var hit: Dictionary = world.east_ground_hit(point)
+			flat = flat and not hit.is_empty() and absf(hit.position.y - center.y) < .02 \
+				and absf(C.Landscape.height_at(point,C.LANDSCAPE_OFFSET) - center.y) < .02
+	check(flat, "Plataforma de Pinos nivelada sobre el terreno físico y el mapa de alturas")
+	var space := world.get_world_3d().direct_space_state
+	var column := CylinderShape3D.new()
+	column.radius = 8.0
+	column.height = 20.0
+	var probe := PhysicsShapeQueryParameters3D.new()
+	probe.shape = column
+	probe.collision_mask = 1
+	probe.transform.origin = center + Vector3.UP * 10.1
+	var clear := space.intersect_shape(probe,1).is_empty()
+	for spec: Dictionary in C.Landscape.trees():
+		var tree := C.Landscape.tree_transform(spec,C.LANDSCAPE_OFFSET).origin
+		clear = clear and Vector2(tree.x-center.x,tree.z-center.z).length() > 12.0
+	check(clear, "Rotor libre de obstáculos y arbolado durante el despegue")
+	var gate := Vector3(C.CAY.x,center.y+1.0,center.z)
+	var route := PhysicsRayQueryParameters3D.create(gate+Vector3.LEFT*46,gate+Vector3.RIGHT*46,1)
+	check(space.intersect_ray(route).is_empty(), "Acceso al helipuerto desde ambas entradas")
+
 func ground_cover(world) -> void:
 	var rng_state: int=world._world_rng.state
 	var actions: int=world.world_actions_by_id.size()
@@ -833,6 +860,7 @@ func run() -> void:
 	boat.set_physics_process(false)
 	await physics_frame
 	await physics_frame
+	helipad(world)
 	world._world_rng.seed=GameConst.WORLD_SEED
 	world._create_house_loot()
 	await physics_frame

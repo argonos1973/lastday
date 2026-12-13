@@ -131,6 +131,11 @@ static func collect_player_data(player: Node) -> Dictionary:
 	data["pos"] = [player.global_position.x, player.global_position.y, player.global_position.z]
 	data["rot"] = player.rotation.y
 	data["rowboat_aboard"] = is_instance_valid(player.get("rowing_boat"))
+	if data["rowboat_aboard"] and player.rowing_boat.has_method("flight_controls"):
+		# A mid-flight save resumes with both pilot and aircraft on dry land.
+		var safe: Vector3 = player.rowing_boat.return_position_for(1)
+		data["pos"] = [safe.x, safe.y, safe.z]
+		data["rowboat_aboard"] = false
 	if data["rowboat_aboard"]:
 		data["boat_id"] = player.rowing_boat.boat_id
 	data["rifle_ammo"] = player.rifle_ammo_state()
@@ -214,6 +219,8 @@ static func collect_player_data(player: Node) -> Dictionary:
 	return data
 
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
+	if is_instance_valid(main.get("rescue_helicopter")):
+		main.rescue_helicopter.restore_state(world.get("rescue_helicopter", {}))
 	if is_instance_valid(main.get("lake_rowboat")):
 		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
 	var saved_boats: Dictionary = world.get("east_boats", {})
@@ -254,6 +261,8 @@ static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
+	if is_instance_valid(main.get("rescue_helicopter")):
+		data["rescue_helicopter"] = main.rescue_helicopter.save_state()
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
 	var boat_states := {}

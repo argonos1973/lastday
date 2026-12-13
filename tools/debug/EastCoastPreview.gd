@@ -220,11 +220,13 @@ func run() -> void:
 	if east4!=null:
 		await shot("botes-costa",east4.position+Vector3(38,26,2),east4.position+Vector3(-6,0,0),58)
 	await shot("isla-norte",C.NORTH_ISLAND+Vector3(-140,60,150),C.NORTH_ISLAND+Vector3.UP*5,58)
-	for i in C.ISLANDS.size():
-		var edge: Vector3=C.ISLANDS[i]
+	var shore_views := {C.CAY:"cayo", C.SALT_ISLAND:"sal", C.NORTH_ISLAND:"norte",
+		C.LIGHTHOUSE_ISLAND:"faro", C.NEEDLE_ISLAND:"aguja"}
+	for island: Vector3 in C.ISLANDS:
+		var edge := island
 		while C.Landscape.height_at(edge,C.LANDSCAPE_OFFSET)>C.WATER_Y:
 			edge.x-=.5
-		await shot("resaca-"+["cayo","sal","norte"][i],edge+Vector3(-15,6,-13),edge+Vector3(1,.2,5),57)
+		await shot("resaca-"+str(shore_views.get(island,island)),edge+Vector3(-15,6,-13),edge+Vector3(1,.2,5),57)
 	var tool_p:=Vector3(807,4.2,696)
 	await shot("herramientas",tool_p+Vector3(1.15,.95,1.25),tool_p+Vector3(0,.32,0),40)
 	var fruit_t:=C.NORTH_ISLAND+Vector3(6,0,34)
@@ -244,6 +246,7 @@ func run() -> void:
 	await shot("almacen-frente",C.Military.DEPOT.pos+Vector3(.4,1.8,-8),C.Military.DEPOT.pos+Vector3(0,1.5,0),62)
 	await shot("islas-aerea",C.CAY+Vector3(-160,60,140),C.CAY+Vector3.UP*7)
 	await shot("base-militar",C.CAY+Vector3(-72,30,66),C.CAY+Vector3.UP*4,58)
+	await shot("helipuerto",C.Military.HELIPAD+Vector3(-10,19,14),C.Military.HELIPAD,57)
 	await shot("base-suelo",C.CAY+Vector3(-35,5.9,0),C.CAY+Vector3(-9,4.4,6),66)
 	var undergrowth:=C.CAY+Vector3(-61,0,28)
 	undergrowth.y=C.Landscape.height_at(undergrowth,C.LANDSCAPE_OFFSET)

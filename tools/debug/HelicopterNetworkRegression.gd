@@ -1,0 +1,225 @@
+extends SceneTree
+# One process, three isolated physics worlds, real ENet over loopback.
+# Godot --headless --path . --script res://tools/debug/HelicopterNetworkRegression.gd
+
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const PAD := Vector3(15, .02, 12)
+const DOOR := PAD + Vector3(2.12, .03, -1.23)
+
+class TestNet extends "res://scripts/NetworkManager.gd":
+	func _ready() -> void:
+		# Register fixture proxies instead of joining an external game.
+		set_process(false)
+		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+
+class Aircraft extends "res://scripts/RescueHelicopter.gd":
+	var axes := Vector4.ZERO
+	func flight_controls() -> Vector4:
+		return axes
+
+var errors := 0
+var worlds: Array[Node] = []
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(ok: bool, label: String) -> bool:
+	print("PASS " if ok else "FAIL ", label)
+	if not ok:
+		errors += 1
+	return ok
+
+func until(test: Callable, label: String, timeout_ms := 4000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while not test.call() and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	return check(test.call(), label)
+
+func _world(label: String, host: bool) -> Fixtures.TestWorld:
+	var view: Viewport = root
+	if not host:
+		var client_view := SubViewport.new()
+		client_view.name = label + "Viewport"
+		client_view.own_world_3d = true
+		root.add_child(client_view)
+		view = client_view
+	var world := Fixtures.TestWorld.new()
+	world.name = label
+	view.add_child(world)
+	var api := MultiplayerAPI.create_default_interface()
+	set_multiplayer(api, world.get_path())
+	worlds.append(world)
+	var net := TestNet.new()
+	net.name = "NetworkManager"
+	world.add_child(net)
+	world.net = net
+	net.is_host = host
+	net.is_dedicated_server = host
+	net.is_connected = host
+	net.peer = ENetMultiplayerPeer.new()
+	if host:
+		api.peer_connected.connect(func(id: int):
+			var proxy := CharacterBody3D.new()
+			proxy.position = DOOR
+			proxy.set_meta("peer_id", id)
+			proxy.set_meta("client_id", "helicopter-test-" + str(id))
+			world.add_child(proxy)
+			world.server_proxies[id] = proxy
+			net.players[id] = {"pos": DOOR, "anim": "idle", "last_seen": Time.get_ticks_msec()}
+		)
+		net.player_disconnected.connect(world._on_remote_player_disconnected)
+		world._create_invisible_collision_box("Ground", Vector3(0, -1, 0), Vector3(200, 1, 200))
+	else:
+		world.player = _avatar(world, false)
+	return world
+
+func _avatar(world: Node, remote: bool) -> Fixtures.TestPlayer:
+	var actor := Fixtures.TestPlayer.new()
+	actor.position = DOOR
+	actor.is_puppet = remote
+	world.add_child(actor)
+	return actor
+
+func _spawn(world: Node) -> Aircraft:
+	var craft := Aircraft.new()
+	craft.name = "RescueHelicopter"
+	craft.position = PAD
+	world.rescue_helicopter = craft
+	world.add_child(craft)
+	return craft
+
+func _connect_peer(world: Node, host: Node, port: int) -> bool:
+	var net = world.net
+	if not check(net.peer.create_client("127.0.0.1", port) == OK, "ENet client opened"):
+		return false
+	world.multiplayer.multiplayer_peer = net.peer
+	if not await until(func(): return net.get_my_id() > 1 and host.net.players.has(net.get_my_id()), "Client registered on the server"):
+		return false
+	net.is_connected = true
+	net.players[net.get_my_id()] = {"pos": DOOR}
+	return true
+
+func _run() -> void:
+	await _exercise()
+	for world in worlds:
+		world._scene_quitting = true
+		world.net.close_connection()
+		if world.get_parent() == root:
+			world.queue_free()
+		else:
+			world.get_parent().queue_free()
+	# Give the audio mixer time to release the last rotor playback after queue_free.
+	await create_timer(.15).timeout
+	print("HELICOPTER_NETWORK_ERRORS=", errors)
+	quit(1 if errors else 0)
+
+func _exercise() -> void:
+	var server := _world("Server", true)
+	current_scene = server
+	var peer: ENetMultiplayerPeer = server.net.peer
+	peer.set_bind_ip("127.0.0.1")
+	if not check(peer.create_server(0, 2) == OK, "Dedicated loopback listener"):
+		return
+	server.multiplayer.multiplayer_peer = peer
+	var port := peer.host.get_local_port()
+	var host := _spawn(server)
+	var pilot := _world("Pilot", false)
+	if not await _connect_peer(pilot, server, port):
+		return
+	var id: int = pilot.net.get_my_id()
+	var proxy: Node3D = server.server_proxies[id]
+	var local := _spawn(pilot)
+	if not await until(func(): return local.visible and local.collision_layer == 1, "Initial subscription shows parked helicopter"):
+		return
+	local.interact(pilot.player)
+	if not await until(func(): return host.occupant == id and local.occupant == id and pilot.player.rowing_boat == local, "Boarding seats the local character through RPC"):
+		return
+	check(server.piloted_aircraft(id) == host and proxy.position.is_equal_approx(host.pilot_position()), "Host seats registered proxy")
+	var observer := _world("Observer", false)
+	if not await _connect_peer(observer, server, port):
+		return
+	var remote := _avatar(observer, true)
+	observer.remote_players[id] = remote
+	var other := _spawn(observer)
+	if not await until(func(): return other.occupant == id and remote.rowing_boat == other, "Late observer receives existing pilot"):
+		return
+	# Bypass local UX guards to exercise the server's authorization checks.
+	var observer_id: int = observer.net.get_my_id()
+	var previous_seen: int = server.net.players[observer_id].last_seen
+	local.set_physics_process(false) # Prevent the pilot from masking a forged control.
+	other._request_seat.rpc_id(1, true)
+	other._steer.rpc_id(1, Vector4.ONE)
+	other._request_seat.rpc_id(1, false)
+	await until(func(): return server.net.players[observer_id].last_seen > previous_seen, "Host processed requests from second peer")
+	await create_timer(.12).timeout
+	local.set_physics_process(true)
+	check(host.occupant == id and other.occupant == id and observer.player.rowing_boat == null and host._controls == Vector4.ZERO,
+		"Second peer cannot take the seat, steer or eject its owner")
+	local.axes = Vector4(0, 0, 0, 1)
+	if not await until(func(): return host.position.y > 1.5 and local.position.y > 1 and other.position.y > 1, "Takeoff replicated to both clients", 6000):
+		return
+	local.axes = Vector4(.6, .35, 0, 0)
+	local._request_seat.rpc_id(1, false)
+	if not await until(func(): return host.position.z < PAD.z - 1 and absf(host.rotation.y) > .05, "Pilot controls translation and yaw"):
+		return
+	# A brief input interruption should brake the aircraft, not unseat the pilot.
+	local.set_physics_process(false)
+	await until(func(): return host._controls == Vector4.ZERO, "Stale controls are neutralized", 1500)
+	local.axes = Vector4.ZERO
+	local.set_physics_process(true)
+	if not await until(func():
+		return host.velocity.is_zero_approx() and local.position.distance_to(host.position) < .1 \
+			and other.position.distance_to(host.position) < .1,
+		"Local and observer snapshots converge in hover"):
+		return
+	check(host.occupant == id and not host.landed and local.occupant == id and other.occupant == id, "Mid-air exit rejected")
+	check(remote.position.distance_to(other.pilot_position()) < .02
+		and pilot.player.position.distance_to(local.pilot_position()) < .02
+		and proxy.position.distance_to(host.pilot_position()) < .02,
+		"Pilot, puppet and proxy stay seated")
+	local.axes = Vector4(0, 0, 0, -1)
+	if not await until(func(): return host.landed and local.landed and other.landed, "Landing replicated on solid ground"):
+		return
+	local.axes = Vector4.ZERO
+	local.request_exit()
+	if not await until(func(): return not host.occupant and not local.occupant and not other.occupant, "Pilot exits after landing"):
+		return
+	var parked := host.global_transform
+	var outside := proxy.position
+	check(pilot.player.rowing_boat == null and remote.rowing_boat == null
+		and remote.position.distance_to(outside) < .01 and pilot.player.position.distance_to(outside) < .01
+		and host.can_board_from(outside), "Exit places both avatars at the authoritative door")
+	local.interact(pilot.player)
+	local.axes = Vector4(0, 0, 0, 1)
+	if not await until(func(): return host.occupant == id and other.position.y > 1.5, "Pilot boards again and takes off"):
+		return
+	pilot.net.close_connection()
+	if not await until(func(): return not host.occupant and not other.occupant and server.net.players[id].get("offline", false), "Transport disconnect frees the seat"):
+		return
+	check(host.landed and host.global_transform.is_equal_approx(parked)
+		and other.position.distance_to(parked.origin) < .01 and remote.rowing_boat == null,
+		"Observer sees aircraft return to its last landing")
+	check(proxy.position.distance_to(outside) < .01 and server.net.players[id].pos.distance_to(outside) < .01,
+		"Offline character retained safely on land")
+	observer.player.position = outside
+	server.server_proxies[observer_id].position = outside
+	other.interact(observer.player)
+	if not await until(func(): return host.occupant == observer_id and observer.player.rowing_boat == other,
+		"Second pilot can use the seat after disconnect"):
+		return
+	# A stale heartbeat can release the seat before the transport disconnects.
+	# The same connected player must still receive the authoritative correction.
+	other.set_physics_process(false)
+	server.net.players[observer_id].last_seen = Time.get_ticks_msec() - host.PEER_TIMEOUT - 1
+	await until(func(): return host.occupant == 0, "Expired heartbeat releases the seat")
+	if not await until(func(): return other.occupant == 0 and observer.player.rowing_boat == null,
+		"Still-connected pilot receives the release", 1500):
+		return
+	other.set_physics_process(true)
+	other.interact(observer.player)
+	if not await until(func(): return host.occupant == observer_id and observer.player.rowing_boat == other,
+		"Recovered connection can board again without reloading the scene"):
+		return
+	other.request_exit()
+	await until(func(): return not other.occupant and other.rpm == 0.0 and host.rpm == 0.0,
+		"Final parked state reaches the client with rotor stopped")

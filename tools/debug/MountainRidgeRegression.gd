@@ -1,0 +1,127 @@
+extends SceneTree
+## Run with --headless. Exercises production placement and actual physics
+## without starting a game, spawning a network peer or modifying saves.
+
+const Ridge = preload("res://scripts/MountainRidge.gd")
+const Mountain = preload("res://scripts/HighMountainZone.gd")
+
+class World extends "res://scripts/Main.gd":
+	func _ready() -> void:
+		set_process(false)
+		set_physics_process(false)
+	func _exit_tree() -> void: pass
+	func _save_world_change_silent() -> void: pass
+	func _create_grass_clump(_pos: Vector3, _height: float, _color: Color, _rng: RandomNumberGenerator = null) -> void: pass
+	func _create_tree(_pos: Vector3, _interactive: bool = true, _rng = null) -> void: pass
+	func _create_giant_mountain_boulder(_pos: Vector3, _scale: Vector3, _cave: bool) -> void: pass
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _generate(server: bool) -> World:
+	var world := World.new()
+	root.add_child(world)
+	world.net = {"is_dedicated_server": server}
+	world._world_rng.seed = GameConst.WORLD_SEED
+	world._terrain_rng.seed = world.TERRAIN_SEED
+	world._road_segments = world._generate_road_segments()
+	world.river_segments_data = world._default_river_segments()
+	world._create_mountain_backdrop()
+	await world._create_rocky_foothills()
+	return world
+
+func _run() -> void:
+	var client := await _generate(false)
+	var server := await _generate(true)
+	var aircraft := CharacterBody3D.new()
+	aircraft.collision_layer = 0
+	aircraft.collision_mask = Ridge.AIRCRAFT_LAYER
+	var hull := CollisionShape3D.new()
+	hull.shape = BoxShape3D.new()
+	hull.shape.size = Vector3(2.12, 2.64, 4.93)
+	aircraft.add_child(hull)
+	root.add_child(aircraft)
+	await physics_frame
+	await physics_frame
+	var errors := 0
+	var tested := 0
+	var worst_error := 0.0
+	var shapes := 0
+	var terrain := client._generated_hills
+	if terrain != server._generated_hills or client._terrain_rng.state != server._terrain_rng.state:
+		push_error("Dedicated and rendered terrain diverged")
+		errors += 1
+	var body := server.get_node_or_null("MountainFlightCollision") as StaticBody3D
+	if body == null or body.collision_layer != Ridge.AIRCRAFT_LAYER or body.collision_mask != 0 or body.get_child_count() != terrain.size():
+		push_error("Missing or leaking aircraft collision")
+		errors += 1
+	if not server.find_children("*", "MeshInstance3D", true, false).is_empty():
+		push_error("Dedicated terrain built client assets")
+		errors += 1
+	var query := PhysicsRayQueryParameters3D.new()
+	var space := client.get_world_3d().direct_space_state
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1234
+	for hill: Dictionary in terrain:
+		aircraft.position = hill.pos + Vector3.UP * 100
+		var contact := aircraft.move_and_collide(Vector3.DOWN * 110, true)
+		if contact == null or contact.get_collider() != body or contact.get_position().y <= 0.0:
+			push_error("Aircraft missed terrain at %s" % hill.pos)
+			errors += 1
+		for i in 45:
+			var p: Vector3 = hill.pos + Vector3(hill.radius_x * rng.randf_range(-1, 1), 0, hill.radius_z * rng.randf_range(-1, 1))
+			query.from = p + Vector3.UP * 100
+			query.to = p - Vector3.UP * 10
+			query.collision_mask = 1
+			var hit := space.intersect_ray(query)
+			var y := 0.0 if hit.is_empty() else maxf(0.0, hit.position.y)
+			query.collision_mask = Ridge.AIRCRAFT_LAYER
+			var air := space.intersect_ray(query)
+			var flight_y := 0.0 if air.is_empty() else maxf(0.0, air.position.y)
+			var error := maxf(absf(y - server._get_ground_height(p)), absf(y - flight_y))
+			worst_error = maxf(worst_error, error)
+			if error > 0.005:
+				if errors < 4:
+					push_error("Ground mismatch at %s by %.3f m" % [p, error])
+				errors += 1
+			tested += 1
+	for node in client.get_children():
+		if not node is MeshInstance3D:
+			continue
+		shapes += 1
+		var vertices: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for vertex in vertices:
+			var p: Vector3 = node.global_transform * vertex
+			if p.y > 0.1 and client._is_on_road(p):
+				if errors < 4:
+					push_error("Terrain raised above road at %s" % p)
+				errors += 1
+	if shapes != terrain.size() or shapes < 100:
+		errors += 1
+	print("RIDGES hills=", shapes, " sweeps=", terrain.size(), " rays=", tested, " worst_m=", worst_error, " errors=", errors)
+	errors += await _summit(client, server, rng)
+	quit(0 if errors == 0 else 1)
+
+func _summit(client: World, server: World, rng: RandomNumberGenerator) -> int:
+	var started := Time.get_ticks_msec()
+	Mountain._build_mountain_terrain_mesh(server, server, true)
+	var elapsed := Time.get_ticks_msec() - started
+	Mountain._build_mountain_terrain_mesh(client, client)
+	await physics_frame
+	await physics_frame
+	var space := client.get_world_3d().direct_space_state
+	var worst := 0.0
+	var errors := 0
+	for i in 1024:
+		var p := Vector3(rng.randf_range(-510,-220), 0, rng.randf_range(-510,-220))
+		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 120, p, 1)
+		var hit := space.intersect_ray(query)
+		query.collision_mask = Ridge.AIRCRAFT_LAYER
+		var air := space.intersect_ray(query)
+		var y: float = 0.0 if hit.is_empty() else hit.position.y
+		var flight_y: float = 0.0 if air.is_empty() else air.position.y
+		worst = maxf(worst, absf(y - flight_y))
+		if absf(y - flight_y) > 0.005:
+			errors += 1
+	print("SUMMIT rays=1024 worst_m=", worst, " server_ms=", elapsed, " errors=", errors)
+	return errors

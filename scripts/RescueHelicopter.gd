@@ -1,0 +1,577 @@
+extends CharacterBody3D
+## Single-seat, server-simulated island helicopter. The airframe owns flight;
+## PlayerController supplies the existing seated rig, orbit camera and IK.
+const Lang = preload("res://scripts/GameLang.gd")
+const Sea = preload("res://scripts/SeaSwell.gd")
+const FLIGHT_MASK := 1 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
+const MODEL = preload("res://assets/models/props/rescue_helicopter.glb")
+const SEAT := Vector3(.43, 1.10, -1.10)
+const ALTITUDE_LIMIT := 180.0
+const MAX_SPEED := 32.0
+const SEND_INTERVAL := 1.0 / 15.0
+const INPUT_TIMEOUT := .4
+const PEER_TIMEOUT := 8000
+
+var world: Node
+var occupant := 0
+var passenger: Node3D
+var occupant_standing := false
+var rowing := false
+var hull_swell := Transform3D.IDENTITY
+var landed := true
+var rpm := 0.0
+var _parked := Transform3D.IDENTITY
+var _return_point := Vector3.ZERO
+var _controls := Vector4.ZERO # forward, yaw left, right, vertical
+var _yaw_rate := 0.0
+var _input_age := 0.0
+var _send_age := 0.0
+var _subscribers := {}
+var _serial := 0
+var _networked := false
+var _authority := true
+var _target := Transform3D.IDENTITY
+var _arrival_age := 0.0
+var _visual: Node3D
+var _main_rotor: Node3D
+var _tail_rotor: Node3D
+var _engine: AudioStreamPlayer3D
+var _exit := Vector3.ZERO
+var _proxy_collision: PhysicsBody3D
+
+func _ready() -> void:
+	world = get_parent()
+	_networked = world.get("net") != null and world.net.is_connected
+	_authority = not _networked or world.net.is_host
+	_parked = global_transform
+	_target = _parked
+	process_priority = 100
+	collision_layer = 1
+	collision_mask = FLIGHT_MASK
+	add_to_group("interactable")
+	_box(Vector3(0, 1.38, -.46), Vector3(2.12, 2.64, 4.93))
+	_box(Vector3(0, 1.89, 4.45), Vector3(.53, .69, 5.94))
+	_box(Vector3(.16, 2.27, 7.24), Vector3(.58, 1.72, 1.14))
+	var disc := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 5.35
+	shape.height = .12
+	disc.shape = shape
+	disc.position.y = 3.40
+	add_child(disc)
+	if world.get("net") == null or not world.net.is_dedicated_server:
+		_visual = MODEL.instantiate()
+		add_child(_visual)
+		_main_rotor = _visual.find_child("MainRotor", true, false)
+		_tail_rotor = _visual.find_child("TailRotor", true, false)
+		_engine = AudioStreamPlayer3D.new()
+		_engine.max_distance = 235
+		_engine.unit_size = 12.0
+		_engine.volume_db = -10.0
+		add_child(_engine)
+	else:
+		set_process(false)
+	if not _authority:
+		# Do not display a duplicate at the pad while waiting for the real position.
+		visible = false
+		collision_layer = 0
+		_subscribe.rpc_id(1)
+
+func _box(center: Vector3, size: Vector3) -> void:
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	col.position = center
+	add_child(col)
+
+func local_peer() -> int:
+	return world.net.get_my_id() if _networked else 1
+
+func pilot_position() -> Vector3:
+	return to_global(SEAT - Vector3.UP * .52)
+
+func rider_pose(_actor: Node) -> Dictionary:
+	return {"clip":"CrewPort", "t":0.0, "helm":true,
+		"seat":Transform3D(Basis(Vector3.UP, PI), SEAT),
+		"right":Vector3(.43,1.31,-1.43), "right_axis":Vector3.UP, "right_palm":Vector3.LEFT,
+		"left":Vector3(.145,1.24,-1.37), "left_axis":Vector3.FORWARD,
+		"left_foot":Vector3(.29,.84,-1.89), "right_foot":Vector3(.57,.84,-1.89)}
+
+func boarding_distance(pos: Vector3) -> float:
+	var p := to_local(pos)
+	return Vector3(absf(p.x) - 1.16, p.y, p.z + 1.24).length()
+
+func can_board_from(pos: Vector3) -> bool:
+	return landed and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
+
+func get_interaction_text(_actor = null) -> String:
+	if occupant:
+		return Lang.t("Helicóptero ocupado", "Helicopter occupied")
+	return Lang.t("[F] Pilotar helicóptero", "[F] Fly helicopter")
+
+func passenger_prompt() -> String:
+	if landed and rpm < .95:
+		return Lang.t("Arrancando rotor · Mantén Espacio para despegar · F salir",
+			"Starting rotor · Hold Space to take off · F exit")
+	var status := Lang.t("En tierra · F salir", "Landed · F exit") if landed else "%d m · %d km/h" % [
+		roundi(global_position.y), roundi(velocity.length() * 3.6)]
+	return status + Lang.t("   ↑↓ avanzar/retroceder · ←→ girar · Q/E lateral · Espacio/Ctrl altura",
+		"   ↑↓ forward/back · ←→ turn · Q/E strafe · Space/Ctrl altitude")
+
+func interact(actor: Node) -> void:
+	if occupant or actor != world.get("player") or not can_board_from(actor.global_position):
+		return
+	if actor.is_dead or actor.is_sleeping or actor._interact_busy or actor._consumption_pending or is_instance_valid(actor.rowing_boat):
+		return
+	if actor.get_held_item() != null:
+		actor._store_held_item()
+		if actor.get_held_item() != null:
+			actor.notice.emit(Lang.t("Guarda el objeto para pilotar.", "Free your hands to fly."))
+			return
+	if _authority:
+		try_board(local_peer())
+	else:
+		_request_seat.rpc_id(1, true)
+
+func request_exit() -> void:
+	if occupant != local_peer():
+		return
+	if not landed:
+		if is_instance_valid(passenger):
+			passenger.notice.emit(Lang.t("Aterriza en suelo llano antes de salir.", "Land on level ground before exiting."))
+		return
+	if _authority:
+		try_exit(occupant)
+	else:
+		_request_seat.rpc_id(1, false)
+
+func _actor(id: int) -> Node3D:
+	if id == local_peer():
+		return world.get("player")
+	return world.remote_players.get(id) if world.get("remote_players") is Dictionary else null
+
+func _proxy(id: int) -> Node3D:
+	return world.server_proxies.get(id) if world.get("server_proxies") is Dictionary else null
+
+func _alive(id: int) -> bool:
+	if id <= 0:
+		return false
+	var actor := _actor(id)
+	if is_instance_valid(actor) and actor.get("is_dead") == true:
+		return false
+	if not _networked:
+		return id == 1 and is_instance_valid(actor)
+	var data: Dictionary = world.net.players.get(id, {})
+	if data.is_empty() or data.get("offline", false) or str(data.get("anim", "")).begins_with("dead"):
+		return false
+	if id != local_peer() and Time.get_ticks_msec() - int(data.get("last_seen", 0)) > PEER_TIMEOUT:
+		return false
+	var proxy := _proxy(id)
+	return not is_instance_valid(proxy) or not (proxy.get_meta("proxy_dead",false) or proxy.get_meta("reconnecting",false))
+
+func try_board(id: int) -> bool:
+	if not _authority or occupant != 0 or not landed or not _alive(id):
+		return false
+	if world.has_method("occupied_boat") and world.occupied_boat(id) != null:
+		return false
+	var actor := _actor(id)
+	var proxy := _proxy(id)
+	var pos: Vector3
+	if is_instance_valid(proxy):
+		pos = proxy.global_position
+	elif is_instance_valid(actor):
+		if actor.get("is_sleeping") == true or is_instance_valid(actor.get("rowing_boat")):
+			return false
+		pos = actor.global_position
+	else:
+		return false
+	if not can_board_from(pos):
+		return false
+	occupant = id
+	_return_point = pos
+	_controls = Vector4.ZERO
+	_input_age = 0.0
+	if proxy is PhysicsBody3D:
+		_proxy_collision = proxy
+		add_collision_exception_with(proxy)
+	_attach_pilot()
+	_sync_pilot()
+	_broadcast(true)
+	return true
+
+func try_exit(id: int) -> bool:
+	if not _authority or not landed or id <= 0 or id != occupant:
+		return false
+	var point := _exit_point()
+	if not point.is_finite():
+		return false
+	_release(point)
+	return true
+
+func release_disconnected_peer(id: int) -> void:
+	_subscribers.erase(id)
+	if _authority and id == occupant and id > 0:
+		_return_to_parking()
+
+func _return_to_parking() -> void:
+	# A dead or silent pilot can still be connected. Keep sending them the
+	# authoritative seat change until their transport actually disconnects.
+	global_transform = _parked
+	_release(_return_point)
+
+func _release(point: Vector3) -> void:
+	var old_id := occupant
+	occupant = 0
+	landed = true
+	_exit = point
+	velocity = Vector3.ZERO
+	_yaw_rate = 0.0
+	_controls = Vector4.ZERO
+	if is_instance_valid(_proxy_collision):
+		remove_collision_exception_with(_proxy_collision)
+	_proxy_collision = null
+	_detach_pilot()
+	var proxy := _proxy(old_id)
+	if is_instance_valid(proxy):
+		proxy.global_position = point
+		proxy.set_meta("saved_pos", point)
+	if _networked and world.net.players.has(old_id):
+		world.net.players[old_id]["pos"] = point
+	_broadcast(true)
+
+func _attach_pilot() -> void:
+	var actor := _actor(occupant)
+	if not is_instance_valid(actor) or actor.get("is_dead") == true or actor.get("third_person_model") == null:
+		return
+	if not is_instance_valid(passenger):
+		actor.begin_rowing(self)
+		if actor.rowing_boat != self:
+			return
+		passenger = actor
+		if actor is PhysicsBody3D:
+			add_collision_exception_with(actor)
+	passenger.global_position = pilot_position()
+	passenger.rotation.y = rotation.y
+
+func _detach_pilot() -> void:
+	if is_instance_valid(passenger):
+		if passenger is PhysicsBody3D:
+			remove_collision_exception_with(passenger)
+		if passenger.get("rowing_boat") == self:
+			passenger.end_rowing(_exit)
+	passenger = null
+
+func _sync_pilot() -> void:
+	var pos := pilot_position()
+	var proxy := _proxy(occupant)
+	if is_instance_valid(proxy):
+		proxy.global_position = pos
+	if _networked and world.net.players.has(occupant):
+		world.net.players[occupant]["pos"] = pos
+		world.net.players[occupant]["rot"] = rotation.y
+
+func return_position_for(_id: int) -> Vector3:
+	return _return_point
+
+func save_state() -> Dictionary:
+	var p := _parked.origin
+	return {"pos":[p.x,p.y,p.z], "yaw":_parked.basis.get_euler().y}
+
+func restore_state(state: Dictionary) -> void:
+	var coords = state.get("pos")
+	if not _authority or occupant or not coords is Array or coords.size()!=3:
+		return
+	var p := Vector3(float(coords[0]), float(coords[1]), float(coords[2]))
+	var yaw := float(state.get("yaw", 0.0))
+	if not p.is_finite() or not is_finite(yaw) or _bounded(p) != p or p.y < -.1:
+		return
+	_parked = Transform3D(Basis(Vector3.UP,yaw),p)
+	global_transform = _parked
+	_broadcast(true)
+
+func _bounded(p: Vector3) -> Vector3:
+	return Vector3(clampf(p.x,-GameConst.WORLD_LIMIT+8,Sea.BOUNDS.end.x-9), minf(p.y,ALTITUDE_LIMIT),
+		clampf(p.z,-GameConst.WORLD_LIMIT+8,GameConst.WORLD_LIMIT_Z-8))
+
+func _water_level(p: Vector3) -> float:
+	if Sea.BOUNDS.has_point(Vector2(p.x,p.z)):
+		return .265
+	if world.has_method("get_river_depth_at") and world.get_river_depth_at(p) > .0:
+		return world.get_river_surface_y_at(p)
+	return -INF
+
+func _exclude_rids() -> Array[RID]:
+	var ids: Array[RID] = [get_rid()]
+	if passenger is CollisionObject3D:
+		ids.append(passenger.get_rid())
+	if is_instance_valid(_proxy_collision):
+		ids.append(_proxy_collision.get_rid())
+	return ids
+
+func _ground(p: Vector3, reach: float) -> Vector3:
+	var q := PhysicsRayQueryParameters3D.create(p+Vector3.UP*reach,p-Vector3.UP*reach,FLIGHT_MASK,_exclude_rids())
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or hit.normal.y < .94 or not hit.collider is StaticBody3D or hit.collider.is_in_group("water_boats"):
+		return Vector3.INF
+	if hit.position.y < _water_level(hit.position) + .04:
+		return Vector3.INF
+	return hit.position
+
+func _exit_point() -> Vector3:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = .41
+	shape.height = 1.94
+	q.shape = shape
+	q.exclude = _exclude_rids()
+	q.collision_mask = FLIGHT_MASK
+	for side in [1.0, -1.0]:
+		var p := _ground(to_global(Vector3(2.12*side,0,-1.23)), .78)
+		if not p.is_finite():
+			continue
+		q.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP*1.03)
+		if get_world_3d().direct_space_state.intersect_shape(q,1).is_empty():
+			return p + Vector3.UP * .05
+	return Vector3.INF
+
+func _land() -> bool:
+	# Both skids must rest on solid, nearly level terrain and a door must be usable.
+	var top := -INF
+	var bottom := INF
+	for x in [-1.12,1.12]:
+		for z in [-1.45,1.45]:
+			var p := _ground(to_global(Vector3(x,0,z)),.42)
+			if not p.is_finite():
+				return false
+			top = maxf(top,p.y)
+			bottom = minf(bottom,p.y)
+	if top-bottom > .26 or top > global_position.y + .12:
+		return false
+	var outside := _exit_point()
+	if not outside.is_finite():
+		return false
+	global_position.y = top+.02
+	landed = true
+	velocity = Vector3.ZERO
+	_yaw_rate = 0.0
+	_return_point = outside
+	_parked = global_transform
+	return true
+
+func flight_controls() -> Vector4:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused:
+		return Vector4.ZERO
+	var move := Input.get_vector("move_left","move_right","move_forward","move_back")
+	return Vector4(-move.y+int(Input.is_key_pressed(KEY_W))-int(Input.is_key_pressed(KEY_S)),
+		-move.x+int(Input.is_key_pressed(KEY_A))-int(Input.is_key_pressed(KEY_D)),
+		int(Input.is_key_pressed(KEY_E))-int(Input.is_key_pressed(KEY_Q)),
+		int(Input.is_key_pressed(KEY_SPACE))-int(Input.is_key_pressed(KEY_CTRL))).clampf(-1.0,1.0)
+
+func _rotor_near_tree(point: Vector3) -> bool:
+	# Trunk physics only streams around local pedestrians. Use the same
+	# standing-tree index on the server and offline, without spawning bodies.
+	if not world.has_method("_tree_grid_key"):
+		return false
+	var cell: Vector2i = world._tree_grid_key(point)
+	for x in range(cell.x-1,cell.x+2):
+		for z in range(cell.y-1,cell.y+2):
+			for entry in world._tree_grid.get(Vector2i(x,z), []):
+				var pos: Vector3 = entry.pos
+				if point.y > pos.y+7.0 or point.y < pos.y-3.5:
+					continue
+				if Vector2(point.x-pos.x,point.z-pos.z).length_squared() < 5.7*5.7 and not world._felled_tree_positions.has(world._tree_mm_slot_key(pos)):
+					return true
+	return false
+
+func simulate(delta: float) -> void:
+	rpm = move_toward(rpm, 1.0 if occupant else 0.0, delta * .46)
+	if not occupant or rpm < .95:
+		return
+	if landed:
+		if _controls.w <= 0.0:
+			return
+		landed = false
+	# Yaw is applied to the collision body. Tilt only the model and its rider.
+	_yaw_rate = move_toward(_yaw_rate, _controls.y*1.22, delta*2.7)
+	if absf(_yaw_rate) > .001:
+		var next := global_transform.rotated_local(Vector3.UP, _yaw_rate*delta)
+		if not test_move(next,Vector3.ZERO,null,.001,true):
+			global_transform = next
+		else:
+			_yaw_rate = 0
+	var target := global_basis * Vector3(_controls.z * 11.0, 0,
+		-_controls.x * (MAX_SPEED if _controls.x > 0 else 12.0))
+	var v := Vector3(velocity.x,0,velocity.z).move_toward(target,delta*10.0)
+	var up := move_toward(velocity.y, _controls.w * (8.5 if _controls.w > 0 else 5.2), delta*9.5)
+	var horizontal := _bounded(global_position + v*delta) - global_position
+	if horizontal.length_squared() > 0:
+		if _rotor_near_tree(global_position + horizontal) or move_and_collide(horizontal, false, .001):
+			v = Vector3.ZERO
+		else:
+			v = horizontal / delta
+	var dy := minf(ALTITUDE_LIMIT-global_position.y,up*delta)
+	if dy < 0 and _rotor_near_tree(global_position + Vector3.UP*dy):
+		dy = 0.0
+	if global_position.y < 60.0 and (dy < 0 or horizontal.length_squared() > 0 or global_position.y < 1.1):
+		# A level departure from a low beach can also put the skids in water.
+		# Recover clearance gradually and keep dry shoreline landings possible.
+		var water := _water_level(global_position)
+		if global_position.y + dy < water+.8 and not _ground(global_position,1.0).is_finite():
+			dy = maxf(dy, minf(2.0*delta,water+.8-global_position.y))
+	if global_position.y+dy < -.1:
+		dy = -.1-global_position.y
+	velocity = Vector3(v.x,dy/delta,v.z)
+	if not is_zero_approx(dy):
+		var contact := move_and_collide(Vector3.UP*dy, false, .001)
+		if contact:
+			velocity.y = 0.0
+			if dy < 0 and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
+				_broadcast(true)
+
+func _physics_process(delta: float) -> void:
+	if _networked and not world.net.is_connected:
+		return
+	if _authority:
+		if occupant and not _alive(occupant):
+			_return_to_parking()
+		if not occupant and rpm <= 0.0:
+			return
+		if occupant == local_peer():
+			_controls = flight_controls()
+		else:
+			_input_age += delta
+			if _input_age > INPUT_TIMEOUT:
+				_controls = Vector4.ZERO
+		simulate(delta)
+		if occupant:
+			_sync_pilot()
+		_send_age += delta
+		if _send_age >= SEND_INTERVAL or rpm == 0:
+			_send_age = 0
+			_broadcast(rpm == 0.0)
+	else:
+		if not occupant and rpm <= 0.0:
+			return
+		_arrival_age += delta
+		if occupant == local_peer():
+			_send_age += delta
+			if _send_age >= SEND_INTERVAL:
+				_send_age = 0
+				_steer.rpc_id(1, flight_controls())
+		# Predict at most a fraction of a second. Late packets cannot keep it flying.
+		var lead := minf(_arrival_age,.12) if not landed else .0
+		var goal := _target.rotated_local(Vector3.UP,_yaw_rate*lead)
+		goal.origin += velocity * lead
+		global_transform = global_transform.interpolate_with(goal,1.0-exp(-delta*20.0))
+	if occupant:
+		_attach_pilot()
+
+# A client subscribes only after creating this node. Older clients do not
+# receive RPCs for a vehicle absent from their scene. Inputs never carry poses.
+@rpc("any_peer", "reliable")
+func _subscribe() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if _authority and _networked and id > 1 and world.net.players.has(id):
+		_subscribers[id] = true
+		_broadcast(true,id)
+
+@rpc("any_peer", "reliable")
+func _request_seat(enter: bool) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not _authority or not _subscribers.has(id) or not world.net._accepts_client_request(id):
+		return
+	if enter:
+		try_board(id)
+	else:
+		try_exit(id)
+
+@rpc("any_peer", "unreliable_ordered")
+func _steer(axes: Vector4) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if _authority and id == occupant and _subscribers.has(id) and axes.is_finite() and world.net._accepts_client_request(id):
+		_controls = axes.clampf(-1.0,1.0)
+		_input_age = 0
+
+func _broadcast(reliable: bool, only := 0) -> void:
+	if not _networked or not _authority or _subscribers.is_empty() or not world.net.is_connected:
+		return
+	_serial += 1
+	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit]
+	for id in _subscribers:
+		if (only != 0 and only != id) or not world.net.peer_alive(id):
+			continue
+		if reliable:
+			_event.rpc_id(id,state)
+		elif world.net.can_send_snapshot(id):
+			_motion.rpc_id(id,state)
+
+@rpc("authority", "reliable")
+func _event(state: Array) -> void:
+	_motion(state)
+
+@rpc("authority", "unreliable_ordered")
+func _motion(state: Array) -> void:
+	if _authority or state[0] <= _serial:
+		return
+	_serial = state[0]
+	_target = state[1]
+	velocity = state[2]
+	_yaw_rate = state[3]
+	rpm = state[4]
+	landed = state[5]
+	_exit = state[7]
+	if occupant != state[6] or not visible or landed or global_position.distance_squared_to(_target.origin)>100.0:
+		global_transform = _target
+	visible = true
+	collision_layer = 1
+	_arrival_age = 0.0
+	if occupant != state[6]:
+		_detach_pilot()
+		occupant = state[6]
+		if occupant:
+			_attach_pilot()
+
+func _process(delta: float) -> void:
+	if not occupant and rpm == 0 and not _engine.playing:
+		return
+	var local_speed := global_basis.inverse() * velocity
+	var lean := Vector3(local_speed.z*.006,0,_yaw_rate*.13-local_speed.x*.013) if not landed else Vector3.ZERO
+	hull_swell.basis = hull_swell.basis.slerp(Basis.from_euler(lean),1.0-exp(-delta*5.0))
+	_visual.transform = hull_swell
+	_main_rotor.rotate_y(rpm*delta*32.0)
+	_tail_rotor.rotate_x(rpm*delta*102.0)
+	if is_instance_valid(passenger) and not passenger.is_dead:
+		passenger.update_rowing_pose(0.0)
+	if rpm > .0:
+		if not _engine.playing:
+			if not _engine.stream:
+				_engine.stream = _rotor_loop()
+			_engine.play()
+		_engine.pitch_scale = .28 + .72*rpm
+		_engine.volume_db = lerpf(-36.0,-10.0,rpm)
+	elif _engine.playing:
+		_engine.stop()
+
+# Periodic blade passes, turbine harmonics and filtered air noise in one
+# seamless 3D loop. No per-frame synthesis or dedicated-server audio work.
+static func _rotor_loop() -> AudioStreamWAV:
+	const RATE := 22050
+	var audio := AudioStreamWAV.new()
+	var pcm := PackedByteArray()
+	pcm.resize(RATE*2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2817
+	var wind := 0.0
+	for i in RATE:
+		var t := TAU*i/RATE
+		var pulse := pow(.5+.5*cos(t*15.0),5)
+		wind = .77*wind + .23*rng.randf_range(-1,1)
+		var signal_value := (.12+.54*pulse)*(sin(45*t)+.25*sin(90*t)) + .07*sin(305*t) + wind*.34
+		pcm.encode_s16(i*2, int(signal_value*26000))
+	audio.mix_rate = RATE
+	audio.format = AudioStreamWAV.FORMAT_16_BITS
+	audio.data = pcm
+	audio.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	audio.loop_end = RATE
+	return audio

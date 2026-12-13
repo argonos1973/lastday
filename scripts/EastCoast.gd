@@ -93,6 +93,9 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 				# outcrops take rock and authored structures keep materials.
 				if terrain_names.has(name_) and str(m.name) == terrain_names[name_]:
 					m.material_override=Landscape.ground_material()
+					# Keep the imported terrain LOD visible out to the coastal
+					# camera's horizon in flight. Props retain their local cutoff.
+					m.visibility_range_end=Supplies.Lighthouse.VIEW_DISTANCE
 				elif str(m.name).ends_with("Details"):
 					m.material_override=Landscape.rock_material()
 				elif name_=="estuary_mainland" and str(m.name).begins_with("PlayaDressing"):

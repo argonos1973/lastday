@@ -16,6 +16,11 @@ static func sites() -> Array:
 # mesh in the island GLB): two shelf rows of food and drink plus tools.
 const DEPOT := {"pos": Vector3(786,4.2,700), "yaw": 0.0}
 
+# Ground level of the existing flat apron, facing the eastern gate.
+const HELIPAD := Vector3(820, 4.2, 690)
+const HELIPAD_YAW := -PI / 2.0
+const HELIPAD_CLEARANCE := Rect2(HELIPAD.x - 10.0, HELIPAD.z - 10.0, 20.0, 20.0)
+
 static var _cover_clearances: Array[Rect2]=[]
 
 static func ground_cover_clearances() -> Array[Rect2]:
@@ -31,7 +36,7 @@ static func ground_cover_clearances() -> Array[Rect2]:
 				site.half_z-7 if i==0 or not large else -site.half_z+7)
 			_cover_clearances.append(Rect2(Vector2(site.origin.x,site.origin.z)+corner-Vector2.ONE*3.6,Vector2.ONE*7.2))
 		if large:
-			_cover_clearances.append(Rect2(Vector2(site.origin.x+10,site.origin.z-10),Vector2.ONE*20))
+			_cover_clearances.append(HELIPAD_CLEARANCE)
 	return _cover_clearances
 
 static func loot_approach(id: String, pos: Vector3) -> Vector3:
@@ -84,7 +89,7 @@ static func create(world, server: bool) -> void:
 			var blocker: int=world._register_wildlife_blocker(p,3.3)
 			world.wildlife_blockers[blocker]["tent_open"]=true
 		if large and not server:
-			_helipad(world,site.origin+Vector3(20,.025,0))
+			_helipad(world)
 	for tent: Dictionary in tents():
 		var name_:="CoastTent_"+str(tent.id)
 		if not server:
@@ -170,12 +175,25 @@ static func _perimeter(world, site: Dictionary, server: bool) -> void:
 		instance.visibility_range_end=300
 		world.add_child(instance)
 
-static func _helipad(world, pos: Vector3) -> void:
-	var mark: Node3D=load("res://assets/models/environment/east_coast/helipad.glb").instantiate()
-	mark.position=pos
-	world.add_child(mark)
-	for mesh in mark.find_children("*","MeshInstance3D",true,false):
-		mesh.visibility_range_end=160
+static func _helipad(world) -> void:
+	# The baked terrain supplies the flat collision plane on both peers. Keep
+	# the concrete and its markings in one draw, flush with the walking surface.
+	var pad := MeshInstance3D.new()
+	pad.name = "CayoHelipad"
+	var apron := PlaneMesh.new()
+	# The nearest guy ropes of the two tents are pegged at ±6.85 m.
+	apron.size = Vector2(13.5,13.5)
+	pad.mesh = apron
+	pad.position = HELIPAD + Vector3.UP * .015
+	pad.rotation.y = HELIPAD_YAW
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pad.visibility_range_end = 640
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/coast_helipad.gdshader")
+	mat.set_shader_parameter("concrete", load("res://assets/models/environment/east_coast/cay_concrete_floor_02_diff_4k.webp"))
+	mat.set_shader_parameter("dirt", load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+	pad.material_override = mat
+	world.add_child(pad)
 
 static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_pool: Array = [], tools: Dictionary = {}) -> void:
 	for tent: Dictionary in tents():

@@ -2500,6 +2500,12 @@ func _input(event: InputEvent) -> void:
 			return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
+	if is_instance_valid(rowing_boat) and rowing_boat.has_method("flight_controls") and event is InputEventKey:
+		# E and D steer the aircraft, never stand up or sleep in mid-air.
+		if event.is_action_pressed("interact") and not event.echo:
+			rowing_boat.request_exit()
+			get_viewport().set_input_as_handled()
+		return
 	if not is_instance_valid(rowing_boat) and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
 		var fleet = get_parent().get("east_boats")
 		var cruiser = fleet.get("eastlarge") if fleet is Dictionary else null
@@ -2533,7 +2539,7 @@ func _input(event: InputEvent) -> void:
 			if _is_aiming and _boat_standing:
 				_pitch = clampf(_pitch - event.relative.y * mouse_sensitivity, deg_to_rad(-78.0), deg_to_rad(78.0))
 			else:
-				_rowing_view_height = clampf(_rowing_view_height + event.relative.y * 0.015, 1.5, 6.0)
+				_rowing_view_height = clampf(_rowing_view_height + event.relative.y * 0.015, 1.5, 15.0 if rowing_boat.has_method("flight_controls") else 6.0)
 			return
 		if event is InputEventMouseButton:
 			if event.pressed:
@@ -2541,13 +2547,14 @@ func _input(event: InputEvent) -> void:
 					if _is_aiming and _has_rifle_equipped():
 						_on_game_mouse_button_pressed(event)
 					else:
-						_rowing_view_dist = clampf(_rowing_view_dist - 0.8, 3.0, 22.0 if _is_sailing() else 14.0)
+						var closest := 9.5 if rowing_boat.has_method("flight_controls") else 3.0
+						_rowing_view_dist = maxf(_rowing_view_dist - 0.8, closest)
 					return
 				elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 					if _is_aiming and _has_rifle_equipped():
 						_on_game_mouse_button_pressed(event)
 					else:
-						_rowing_view_dist = clampf(_rowing_view_dist + 0.8, 3.0, 22.0 if _is_sailing() else 14.0)
+						_rowing_view_dist = minf(_rowing_view_dist + 0.8, 22.0 if _is_sailing() else 14.0)
 					return
 				elif event.button_index == MOUSE_BUTTON_LEFT and _boat_standing and _has_fishing_rod_in_hand() and not _is_fishing:
 					_start_fishing_near_water()
@@ -13161,7 +13168,7 @@ func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
 	if main == null or is_dead or is_sleeping or is_instance_valid(rowing_boat):
 		return null
-	var boats := [main.get("lake_rowboat")]
+	var boats := [main.get("lake_rowboat"), main.get("rescue_helicopter")]
 	var east = main.get("east_boats")
 	if east is Dictionary:
 		boats.append_array(east.values())
@@ -13456,6 +13463,9 @@ func _boat_movement_input() -> Vector2:
 func _defer_boat_equipment(item, slot: int) -> bool:
 	if not _is_sailing() or _boat_standing:
 		return false
+	if rowing_boat.has_method("flight_controls"):
+		notice.emit(GameLang.t("Baja del helicóptero para usar el equipo.", "Leave the helicopter to use equipment."))
+		return true
 	if not rowing_boat.has_method("deck_command") or rowing_boat.occupant != rowing_boat.local_peer():
 		notice.emit(GameLang.t("Deja el timón para usar el equipo.", "Leave the helm to use your equipment."))
 		return true
@@ -13536,6 +13546,10 @@ func begin_rowing(boat: Node3D) -> void:
 	_rowing_view_yaw = PI
 	_rowing_view_height = 4.6 if sailing else 3.5
 	_rowing_view_dist = 11.0 if sailing else 7.0
+	if boat.has_method("flight_controls"):
+		_rowing_view_yaw = 0.0
+		_rowing_view_dist = 12.5
+		_rowing_view_height = 5.2
 	_boat_standing = false
 	_boat_forced_crouch = false
 	_boat_local_offset = Vector2.ZERO
