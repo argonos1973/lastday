@@ -8454,6 +8454,9 @@ func _eat_held_item() -> void:
 	if item == null or item.item_type != "food":
 		notice.emit(GameLang.t("No tienes comida en la mano.", "You have no food in your hand."))
 		return
+	if _uses_sailing_consumption_pose():
+		_consume_aboard(item)
+		return
 	# Canned food must be opened with knife/axe before eating
 	if item.item_name.begins_with("Lata de ") and not item.item_name.ends_with(" abierta") and item.durability > 0.0:
 		_open_food_can(item)
@@ -8614,6 +8617,13 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 	var start_serial := _mark_action_started()
 	_consumption_pending = true
 	_consumption_is_drink = animation == "drink"
+	if _consumption_is_drink:
+		if third_person_hand_item_root != null:
+			for child in third_person_hand_item_root.get_children():
+				third_person_hand_item_root.remove_child(child)
+				child.free()
+		_generic_hand_grip = false
+		_build_third_person_drink_bottle_left_hand()
 	if body_animation:
 		play_action_animation(animation, duration)
 	_play_consumption_audio(animation == "drink", duration, start_serial)
@@ -8647,10 +8657,9 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 	add_child(timer)
 	timer.start()
 
-# Eating or drinking seated on the sailboat: the item never reaches the
-# hands (they are busy with the rig), so consumption runs by inventory
-# identity while the left arm IK carries the hand — and the bottle, for
-# drinks — to the mouth. The body keeps the seated sailing pose.
+# Consumption follows the selected item's identity aboard. Upright sailors
+# use the full animation; helm and low-cabin postures keep their body pose
+# while the left arm carries the bottle to the mouth.
 func _consume_aboard(item) -> bool:
 	if not _is_sailing() or item == null or _consumption_pending or is_dead or is_sleeping or stats == null:
 		return false
@@ -8681,9 +8690,7 @@ func _consume_aboard(item) -> bool:
 		_store_held_item()
 		if get_held_item() != null:
 			return false
-	if kind == "drink":
-		_build_third_person_drink_bottle_left_hand()
-	_start_consumption(item, kind, _drink_animation_length if kind == "drink" else 2.0, false)
+	_start_consumption(item, kind, _drink_animation_length if kind == "drink" else 2.0, not _uses_sailing_consumption_pose())
 	return true
 
 # Mouth target for the aboard-consumption left-hand IK: the real head bone
@@ -8712,12 +8719,9 @@ func _drink_held_item() -> void:
 	if item.is_broken():
 		notice.emit(GameLang.t("La botella esta vacia.", "The bottle is empty."))
 		return
-	if third_person_hand_item_root != null:
-		for child in third_person_hand_item_root.get_children():
-			third_person_hand_item_root.remove_child(child)
-			child.free()
-	_generic_hand_grip = false
-	_build_third_person_drink_bottle_left_hand()
+	if _uses_sailing_consumption_pose():
+		_consume_aboard(item)
+		return
 	_start_consumption(item, "drink", _drink_animation_length)
 
 func _drop_held_item() -> void:

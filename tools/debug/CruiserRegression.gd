@@ -35,8 +35,8 @@ func advance_aboard(actor, ship, frames: int) -> void:
 		ship._process(1.0 / 60.0)
 		await process_frame
 
-## Open the carried item's actions through GUI input while the rider accepts input.
-func click_inventory_aboard(hud, actor, item, location: String) -> void:
+## Select Beber in the visible inventory popup while the rider accepts input.
+func click_inventory_aboard(hud, actor, item, location: String, double_use := false) -> void:
 	hud.toggle_inventory()
 	actor.set_process_input(true)
 	await create_timer(.4).timeout
@@ -58,16 +58,25 @@ func click_inventory_aboard(hud, actor, item, location: String) -> void:
 			var click := InputEventMouseButton.new()
 			click.position = point
 			click.global_position = point
-			click.button_index = MOUSE_BUTTON_RIGHT
+			click.button_index = MOUSE_BUTTON_LEFT if double_use else MOUSE_BUTTON_RIGHT
+			click.double_click = double_use and pressed
 			click.pressed = pressed
 			Input.parse_input_event(click)
 			await process_frame
-		var drink_option := false
-		for index in screen.menu.item_count:
-			drink_option = drink_option or screen.menu.get_item_text(index) == "Beber"
-		check(screen.menu.visible and drink_option, "Mouse selection opens the bottle actions " + location)
-	screen.menu.hide()
-	hud.toggle_inventory()
+		if not double_use:
+			var drink_option := -1
+			for index in screen.menu.item_count:
+				if screen.menu.get_item_text(index) == "Beber":
+					drink_option = index
+			check(screen.menu.visible and drink_option >= 0, "Mouse selection opens the bottle actions " + location)
+			if drink_option >= 0:
+				screen.menu.id_pressed.emit(screen.menu.get_item_id(drink_option))
+				screen.menu.hide()
+	check(actor._consumption_pending and not hud.inventory_visible,
+		("Double-clicking the held bottle drinks " if double_use else "The visible Beber action starts drinking ") + location)
+	if hud.inventory_visible:
+		screen.menu.hide()
+		hud.toggle_inventory()
 	await create_timer(.3).timeout
 	actor.set_process_input(false)
 
@@ -135,8 +144,6 @@ func onboard_actions() -> void:
 				contact.socket_gap = maxf(contact.socket_gap, wrist.distance_to(actor._drink_hand_root.global_position))
 	)
 	await click_inventory_aboard(hud, actor, bottle, "at the Aurora helm")
-	hud.selected_slot_index = actor.inventory.items.find(bottle)
-	hud._on_drink_pressed()
 	check(actor._consumption_pending, "Beber from the actual inventory menu starts at the wheel")
 	var deadline := Time.get_ticks_msec() + 15000
 	var captured := false
@@ -173,6 +180,16 @@ func onboard_actions() -> void:
 	await advance_aboard(actor, ship, 2)
 	actor._boat_local_offset = Vector2(.45, -2.0)
 	await advance_aboard(actor, ship, 2)
+	actor.stats.thirst = 20.0
+	var deck_water: float = bottle.durability
+	await click_inventory_aboard(hud, actor, bottle, "standing on the Aurora deck")
+	check(actor.third_person_action_animation == actor.third_person_drink_animation,
+		"Drinking upright on deck plays the bottle animation")
+	deadline = Time.get_ticks_msec() + 15000
+	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+	check(actor.stats.thirst > 20.0 and bottle.durability < deck_water,
+		"The deck sip consumes water and restores thirst")
 	press_boat_key(actor, KEY_S)
 	check(actor.is_sitting, "S sits down on the deck")
 	var seated_position: Vector2 = actor._boat_local_offset
@@ -249,8 +266,6 @@ func onboard_actions() -> void:
 	var cabin_top: float = body_top(actor, ship).y
 	var max_cabin_top := cabin_top
 	await click_inventory_aboard(hud, actor, bottle, "inside the Aurora cabin")
-	hud.selected_slot_index = actor.inventory.items.find(bottle)
-	hud._on_drink_pressed()
 	check(actor._consumption_pending, "Beber starts from the actual inventory menu in the cabin")
 	deadline = Time.get_ticks_msec() + 15000
 	captured = false
@@ -266,6 +281,15 @@ func onboard_actions() -> void:
 	check(actor.stats.thirst > 20.0 and actor.is_crouching and max_cabin_top <= cabin_top + .15,
 		"Drinking restores thirst without standing through the cabin roof")
 	check(contact.bottle and float(contact.gap) < .25, "The crouched drinking hand and bottle reach the mouth: %.3f" % contact.gap)
+	actor._select_held_item(actor.inventory.items.find(bottle))
+	var held_water: float = bottle.durability
+	actor.stats.thirst = 20.0
+	await click_inventory_aboard(hud, actor, bottle, "inside the Aurora cabin", true)
+	deadline = Time.get_ticks_msec() + 15000
+	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+	check(actor.stats.thirst > 20.0 and bottle.durability < held_water,
+		"Using the bottle already in hand restores thirst and consumes its water")
 	actor.stats.sleep = 100.0
 	actor.stats.energy = 100.0
 	ship._request_times.clear()

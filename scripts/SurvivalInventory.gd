@@ -688,6 +688,9 @@ func activate(data: Dictionary) -> void:
 					player.drop_inventory_item(idx_bp)
 			else:
 				equip(item)
+		elif player.get_held_item() == item and item.item_type in ["food", "water", "medical"]:
+			player._use_inventory_index(player.inventory.items.find(item))
+			hud.toggle_inventory()
 		else:
 			player._select_held_item(player.inventory.items.find(item))
 	request_refresh(true)
@@ -793,8 +796,6 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 					if index < 0:
 						return
 					if player._is_sailing():
-						# Seated at the rig the hands never free up: consume
-						# straight from the inventory instead of the held path.
 						player._consume_aboard(item)
 						hud.toggle_inventory()
 						return

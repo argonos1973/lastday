@@ -887,7 +887,27 @@ func wait_for(condition: Callable, seconds: float, label: String) -> bool:
 	check(ok, label)
 	return ok
 
-## Exercise Aurora's accepted equipment and bunk transitions through real RPCs.
+## Use the visible inventory action and send the resulting bottle and stats to the server.
+func network_drink(world, actor, bottle, location: String) -> void:
+	actor.stats.thirst = 20.0
+	var water_before: float = bottle.durability
+	var hud = world.hud
+	hud.toggle_inventory()
+	var screen = hud.survival_inventory
+	screen.open_actions({"item": bottle}, Vector2(20, 20))
+	for index in screen.menu.item_count:
+		if screen.menu.get_item_text(index) == "Beber":
+			screen.menu.id_pressed.emit(screen.menu.get_item_id(index))
+			break
+	screen.menu.hide()
+	check(actor._consumption_pending, "ENet: the inventory starts drinking " + location)
+	await wait_for(func(): return not actor._consumption_pending, 12, "ENet: the sip finishes " + location)
+	check(actor.stats.thirst > 20.0 and is_equal_approx(bottle.durability, water_before - 25.0),
+		"ENet: drinking restores thirst and consumes one quarter of the bottle " + location)
+	world._sync_local_player_inventory()
+	await create_timer(.15).timeout
+
+## Exercise Aurora's accepted equipment, consumption, and bunk transitions through real RPCs.
 ## The graphical cruiser fixture covers keys and bone poses; this pair checks
 ## that equipment waits for authority and that walking reaches the server's bunk.
 func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionary) -> void:
@@ -897,13 +917,22 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		var stood := false
 		var slept := false
 		var woke := false
-		var deadline := Time.get_ticks_msec() + 50000
+		var received_sips := {}
+		var deadline := Time.get_ticks_msec() + 70000
 		var moved_offline := false
 		while Time.get_ticks_msec() < deadline:
 			boat._physics_process(.05)
 			stood = stood or boat.occupant_standing
 			slept = slept or not boat.sleepers.is_empty()
 			woke = woke or (slept and boat.sleepers.is_empty() and boat.occupant_standing)
+			for proxy in world.server_proxies.values():
+				if float(proxy.get_meta("saved_thirst", 0.0)) <= 20.0:
+					continue
+				for item in proxy.get_meta("saved_inventory", []):
+					if item.get("name") == "Botella de agua":
+						var remaining := int(item.get("durability", 100.0))
+						if remaining in [75, 50, 25]:
+							received_sips[remaining] = true
 			if counts.gone > 0 and not moved_offline:
 				moved_offline = true
 				check(boat.occupant != 0 and world.proxy_by_client_id.has("sailing-test-cruiser"),
@@ -914,6 +943,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 			await create_timer(.05).timeout
 		check(stood and slept and woke,
 			"ENet: server accepted leaving the wheel, sleeping in a bunk, and waking (%s/%s/%s)" % [stood, slept, woke])
+		check(received_sips.size() == 3, "ENet: the server received all three sips with restored thirst and reduced water: %s" % [received_sips.keys()])
 		check(counts.gone >= 3 and boat.occupant != 0 and boat.sleepers.size() == 1
 			and world.proxy_by_client_id.size() == 1 and boat.sleepers.has(boat.occupant),
 			"ENet: repeated reconnects retain one body in the same bunk (connections=%d, gone=%d, bunks=%d, bodies=%d)" %
@@ -935,6 +965,17 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	actor.set_physics_process(true)
 	actor.stats.sleep = 100.0
 	actor.stats.energy = 100.0
+	var day := DayNightCycle.new()
+	world.add_child(day)
+	day.set_process(false)
+	world.hud = preload("res://scripts/HUD.gd").new()
+	world.add_child(world.hud)
+	world.hud.setup(actor, day, world)
+	world.hud.set_process(false)
+	check(actor.inventory.add_item(Item.create("Botella de agua", "water", .5, 1, 20.0)),
+		"ENet: carry a bottle aboard")
+	var bottle = actor.inventory.items.back()
+	await network_drink(world, actor, bottle, "at the helm")
 	check(actor.receive_pickup_item(Fixtures.ItemScript.create("Rifle francotirador", "weapon_rifle", 4.0, 1, 0.0)),
 		"ENet: receive a shoulder weapon")
 	# Boarding and helm changes share the server's action cooldown.
@@ -945,6 +986,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 			"ENet: the accepted standing reply equips the selected weapon"):
 		return
 	actor._store_held_item()
+	await network_drink(world, actor, bottle, "on deck")
 	for point: Vector2 in [Vector2(.45, -5.1), Vector2(.45, -1.25), Vector2(.55, .75),
 			Vector2(.55, 1.45), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]:
 		actor._boat_local_offset = point
@@ -955,6 +997,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	if not await wait_for(func(): return boat.velocity.length() > .75, 10,
 			"ENet: Aurora sails with the player beside the cabin bunk"):
 		return
+	await network_drink(world, actor, bottle, "in the cabin while sailing")
 	check(boat.can_sleep(id), "ENet: the cabin prompt recognizes a reachable bunk")
 	actor._boat_sleep_key_pressed()
 	if not await wait_for(func(): return actor.is_sleeping and boat.is_sleeping_aboard(id), 4,
