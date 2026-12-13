@@ -708,12 +708,16 @@ function renderMap(data) {
     ctx.beginPath(); ctx.moveTo(0, gz); ctx.lineTo(W, gz); ctx.stroke();
   }
 
-  // POIs
+  // Live exploration POIs group the valley barns under "house".
+  const farms = window.COAST_MAP_FEATURES?.south?.farms ?? [];
   for (const poi of (data.pois || [])) {
-    const [px, pz] = toScreen(poi.pos[0], poi.pos[2]);
-    ctx.fillStyle = (poi.kind === "military" || poi.kind === "tower") ? "#d96b27"
-      : (poi.kind === "house" || poi.kind === "city") ? "#6c8cff"
-      : poi.kind === "barn" ? "#d7ad71" : "rgba(143,166,152,0.35)";
+    const [x, , z] = poi.pos;
+    const [px, pz] = toScreen(x, z);
+    const barn = poi.kind === "barn" || (poi.kind === "house" &&
+      farms.some(farm => farm.barn[0] === x && farm.barn[1] === z));
+    ctx.fillStyle = barn ? "#d7ad71"
+      : (poi.kind === "military" || poi.kind === "tower") ? "#d96b27"
+      : (poi.kind === "house" || poi.kind === "city") ? "#6c8cff" : "rgba(143,166,152,0.35)";
     ctx.beginPath();
     ctx.arc(px, pz, poi.kind === "tower" ? 4.5 : 3.0, 0, Math.PI * 2);
     ctx.fill();

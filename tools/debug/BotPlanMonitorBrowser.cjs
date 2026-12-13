@@ -8,7 +8,9 @@ fs.mkdirSync(output, {recursive:true});
 const snapshots = JSON.parse(fs.readFileSync("build/tmp/phase1-monitor-states.json", "utf8"));
 const coastPois = [
   {kind:"military",pos:[773,4.2,675]},{kind:"military",pos:[795,4.2,675]},
-  {kind:"military",pos:[930,3.2,525]},{kind:"military",pos:[950,3.2,525]}
+  {kind:"military",pos:[930,3.2,525]},{kind:"military",pos:[950,3.2,525]},
+  // These two barns are reported as houses by the live exploration feed.
+  {kind:"house",pos:[-68,0,950]},{kind:"house",pos:[87,0,1024]}
 ];
 const withCoast = state => ({...state,pois:[...(state.pois || []),...coastPois]});
 let current = snapshots[0], polls = 0;
