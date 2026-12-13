@@ -39,6 +39,7 @@ const featureContext = {window:{}};
 vm.createContext(featureContext);
 vm.runInContext(fs.readFileSync("tools/web/coast_map_features.js", "utf8"), featureContext);
 const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
-assert(coastFeatures.islands.length === 2 && coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
+assert.deepEqual(coastFeatures.islands.map(i => i.id), ["cay", "salt", "north", "faro", "aguja"], "all five island coast contours");
+assert(coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
 assert(coastFeatures.military_sites.length === 2 && coastFeatures.station && coastFeatures.pier, "coastal landmarks present");
 console.log("BotPlanMonitorRegression errors=0 (ES/EN, real Godot telemetry)");

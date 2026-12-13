@@ -49,8 +49,19 @@ const canvas = {width:400,height:360,clientWidth:400,getContext:()=>canvasContex
 const mapContext = {Math, JSON, Number, String, isFinite, BOT_COLORS:{}, drawCoastMapLayer:()=>{},
  localStorage:{getItem:()=>null,setItem:()=>{}},
  document:{getElementById:id=>id==='mapCanvas' ? canvas : {}}};
+mapContext.window = mapContext;
 vm.createContext(mapContext);vm.runInContext(mapSource,mapContext);
+vm.runInContext(fs.readFileSync('tools/web/coast_map_features.js','utf8'),mapContext);
 assert.equal(vm.runInContext("mapAuto", mapContext), false, "default view remains the full world");
+mapContext.renderMap({bots:[],players:[]});
+const project = mapContext.makeMapToScreen(canvas.width,canvas.height);
+for (const island of mapContext.COAST_MAP_FEATURES.islands) {
+ for (const [x,z] of island.points) {
+  const [sx,sy] = project(x,z);
+  assert(sx>=0 && sx<=canvas.width && sy>=0 && sy<=canvas.height,
+   'the unvisited '+island.name_en+' coastline fits the default map');
+ }
+}
 vm.runInContext("mapAuto=true", mapContext); // Auto framing is an explicit UI option.
 const aliveBot = {bot_id:901,name:'Bot',hp:100,pos:[10,0,20]};
 const human = {id:2,name:'Jugador',pos:[800,0,700]};

@@ -648,8 +648,11 @@ function renderMap(data) {
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Dynamic extent: the city/military base sits outside the ±500 m center
+  // Include the playable sea even before an actor visits its outer islands.
   let ext = 500;
+  for (const boundary of (window.COAST_MAP_FEATURES?.sea || [])) {
+    ext = Math.max(ext, Math.abs(boundary));
+  }
   for (const p of (data.pois || [])) {
     ext = Math.max(ext, Math.abs(p.pos[0]), Math.abs(p.pos[2]));
   }

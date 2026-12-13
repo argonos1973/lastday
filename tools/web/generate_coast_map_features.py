@@ -80,8 +80,13 @@ def main():
         "Cayo de Pinos": ["Cayo de Pinos", "Pine Cay"],
         "Bajo de Sal": ["Bajo de Sal", "Salt Shoal"],
         "Isla Norte": ["Isla Norte", "North Isle"],
+        "Isla del Faro": ["Isla del Faro", "Lighthouse Isle"],
+        "Isla de la Aguja": ["Isla de la Aguja", "Needle Isle"],
     }
-    island_ids = {"Cayo de Pinos": "cay", "Bajo de Sal": "salt", "Isla Norte": "north"}
+    island_ids = {
+        "Cayo de Pinos": "cay", "Bajo de Sal": "salt", "Isla Norte": "north",
+        "Isla del Faro": "faro", "Isla de la Aguja": "aguja",
+    }
     islands = []
     for field in data["fields"]:
         name = str(field["name"])
@@ -109,8 +114,13 @@ def main():
     shore = [[round(501.3 + shore_shift(z), 1), z]
              for z in range(-500, 901, 14)]
     shore.append([round(501.3 + shore_shift(900.0), 1), 900])
+    bounds = re.search(r"const BOUNDS\s*:=\s*Rect2\(([^)]+)\)",
+                       (ROOT / "scripts/SeaSwell.gd").read_text())
+    if not bounds:
+        raise RuntimeError("SeaSwell.gd has no constant sea bounds")
+    west, north, width, height = map(float, bounds.group(1).split(","))
     payload = {
-        "sea": [500, -500, 1050, 900],
+        "sea": [west, north, west + width, north + height],
         "shore": shore,
         "shore_x": 500,
         "beach": [492, -500, 503, 900],
