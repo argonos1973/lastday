@@ -23,6 +23,7 @@ for (const lang of ["es", "en"]) {
   for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]);
   assert(html.includes('setInterval(pollStatus, 2000)'));
   assert(html.includes('coast_map_features.js') && html.includes('coast_map_overlay.js'), 'coastal map scripts loaded');
+  assert(html.includes('id="mapBeach"') && html.includes('id="mapSouth"'), 'separate south coast and farm views');
   assert(html.includes('drawCoastMapLayer(ctx, toScreen, mapView.halfSpan)'), 'coastal layer rendered under grid');
   for (const section of ["renderMap", "renderChat", "renderBots", "food_eaten", "relationships", "inventory", "ai_stats", "renderHeader"]) assert(html.includes(section), section);
 }
@@ -41,5 +42,19 @@ vm.runInContext(fs.readFileSync("tools/web/coast_map_features.js", "utf8"), feat
 const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
 assert.deepEqual(coastFeatures.islands.map(i => i.id), ["cay", "salt", "north", "faro", "aguja"], "all five island coast contours");
 assert(coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
+const {sea,south,shore,beach,beach_width} = coastFeatures;
+assert.equal(sea[3], 1180, "sea covers the expanded valley");
+assert.equal(sea[3], south.bounds[3]);
+assert.equal(shore[0][1], sea[1]);
+assert.equal(shore.at(-1)[1], sea[3]);
+assert.equal(beach[3], sea[3]);
+assert.equal(beach_width,11);
+assert.equal(shore.filter(([,z])=>z===south.bounds[1]).length,1,"exactly one seam at the former southern edge");
+assert(shore.every(([x,z],i)=> !i || (z>shore[i-1][1] && z-shore[i-1][1]<=8)), "ordered shore with no duplicate or missing section");
+// Reference samples of EastCoast.shore_x before, across and after the old limit.
+for (const [z,x] of [[692,501.3],[900,500.966],[1012,502.2655],[1180,509.2493]]) {
+  const sample = shore.find(p=>p[1]===z);
+  assert(sample && Math.abs(sample[0]-x)<.01, "coast position at z="+z);
+}
 assert(coastFeatures.military_sites.length === 2 && coastFeatures.station && coastFeatures.pier, "coastal landmarks present");
 console.log("BotPlanMonitorRegression errors=0 (ES/EN, real Godot telemetry)");

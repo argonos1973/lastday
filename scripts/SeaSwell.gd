@@ -5,8 +5,8 @@ const WAVE_A := Vector4(.166, .07, 1.03, .38)
 const WAVE_B := Vector4(.064, -.18, .83, .17)
 ## Playable salt water in world X/Z metres. The coast, the boats, this sampler
 ## and water.gdshader fade the swell to the flat horizon skirt along its edges.
-## Keep `SEA_WIDTH` in tools/blender/coast_islands.py equal to its width.
-const BOUNDS := Rect2(500, -500, 1750, 1400)
+## Match the baked sea and horizon skirt. The south edge is GameConst.SOUTH_TERRAIN_END.
+const BOUNDS := Rect2(500, -500, 1750, 1680)
 const Wind = preload("res://scripts/SeaWind.gd")
 
 ## Samples the triangles actually displaced by water.gdshader. Evaluating

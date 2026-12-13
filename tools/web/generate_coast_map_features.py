@@ -177,27 +177,29 @@ def main():
             "half_x": float(site["half_x"]),
             "half_z": float(site["half_z"]),
         })
-    # The waterline meanders: sample the shared sines every ~14 m.
-    shore = [[round(501.3 + shore_shift(z), 1), z]
-             for z in range(-500, 901, 14)]
-    shore.append([round(501.3 + shore_shift(900.0), 1), 900])
-    bounds = re.search(r"const BOUNDS\s*:=\s*Rect2\(([^)]+)\)",
-                       (ROOT / "scripts/SeaSwell.gd").read_text())
-    if not bounds:
-        raise RuntimeError("SeaSwell.gd has no constant sea bounds")
-    west, north, width, height = map(float, bounds.group(1).split(","))
+    west, north, width, height = gd_const((ROOT / "scripts/SeaSwell.gd").read_text(), "BOUNDS")
     sea = [west, north, west + width, north + height]
+    south = south_valley(sea)
+    if sea[3] != south["bounds"][3]:
+        raise RuntimeError("Sea and South Valley have different southern boundaries")
+    # One continuous sample chain across the former limit. Match EastCoast.shore_x
+    # on the 8 m SeaSwell grid, including the exact end and only one point at each Z.
+    stations = [north + i * 8 for i in range(math.ceil(height / 8))] + [sea[3]]
+    shore = [[round(501.3 + shore_shift(z), 2), z] for z in stations]
+    beach_width = 11
     payload = {
         "sea": sea,
-        "south": south_valley(sea),
+        "south": south,
         "shore": shore,
-        "shore_x": 500,
-        "beach": [492, -500, 503, 900],
+        "shore_x": west,
+        "beach_width": beach_width,
+        "beach": [min(p[0] for p in shore) - beach_width, north, max(p[0] for p in shore), sea[3]],
         "pier": {"pos": [516, 693], "name_es": "Muelle Este", "name_en": "East Pier"},
         "station": {"pos": [25, 630], "half_x": 7, "half_z": 5, "name_es": "Comisaría Marítima", "name_en": "Maritime Police Station"},
         "islands": islands,
         "military_sites": sites,
         "labels": {
+            "south_beach": ["Playa del Sur", "South Beach"],
             "cay_base": ["Base militar", "Military base"],
             "salt_camp": ["Campamento", "Camp"],
         },

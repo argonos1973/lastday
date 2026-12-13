@@ -1,6 +1,7 @@
 extends SceneTree
 ## Exercise the same home/loot/fruit and terrain functions as the actual map.
 const Valley = preload("res://scripts/SouthValley.gd")
+const Coast = preload("res://scripts/CoastLandscape.gd")
 const City = preload("res://scripts/CityExpansion.gd")
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
@@ -74,7 +75,7 @@ func run() -> void:
 	await world._append_southern_growth([[],[]],positions,rng,true,true)
 	var encroach := 0
 	for pos: Vector3 in positions:
-		if Valley.on_road(pos,2.4) or Valley.farm_clearing(pos):
+		if Valley.on_road(pos,2.4) or Valley.farm_clearing(pos) or Coast.mainland_sand_weight(pos) > .27:
 			encroach += 1
 	check(positions.size()>900 and encroach == 0, "trees=%d conflicts=%d" % [positions.size(), encroach])
 	await physics_frame
@@ -83,7 +84,10 @@ func run() -> void:
 	for pt in [Vector3(-119,0,975),Vector3(109,0,1046), Vector3(-2,0,1166)]:
 		var ray := PhysicsRayQueryParameters3D.create(pt + Vector3.UP*70,pt - Vector3.UP,1)
 		check(not space.intersect_ray(ray).is_empty(),"walkable land " + str(pt))
-	for to in [Vector3(510,4,970),Vector3(-510,4,970),Vector3(0,55,1190)]:
+	for z in [901, 970, 1040, 1140, 1178]:
+		var beach_ray := PhysicsRayQueryParameters3D.create(Vector3(497,1.1,z),Vector3(510,1.1,z),1)
+		check(space.intersect_ray(beach_ray).is_empty(), "open approach to the beach at z=%d" % z)
+	for to in [Vector3(-510,4,970),Vector3(0,55,1190)]:
 		var from := Vector3(0,to.y,970)
 		var ray := PhysicsRayQueryParameters3D.create(from,to,1)
 		check(not space.intersect_ray(ray).is_empty(),"outer boundary " + str(to))

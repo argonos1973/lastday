@@ -20357,8 +20357,8 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			tree_scale = 1.0 / max(0.01, base_height)
 		var basis := Basis.from_euler(Vector3(deg_to_rad(float(entry.get("up_fix_deg", -90.0))), 0, deg_to_rad(forest_rng.randf_range(0, 360)))).scaled(Vector3.ONE * tree_scale)
 		var world_xform := Transform3D(basis, pos)
-		# Removing a tree for the new loop must not reroll later trees on existing saves.
-		var skip := SouthValley.on_road(pos, 2.6)
+		# Preserve later RNG draws when clearing the road and the sandy berm.
+		var skip := SouthValley.on_road(pos, 2.6) or (valley and x > 460.0 and Coast.Landscape.mainland_sand_weight(pos) > .27)
 		if not skip:
 			(batch_transforms[variant_idx] as Array).append(world_xform)
 			all_tree_positions.append(pos)
@@ -23629,14 +23629,6 @@ func _new_nav_pathfinding():
 var _tamed_coast_navigation: RefCounted
 
 func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
-	# Slide along the closer shoreline at the inland extension's corner.
-	var east := Coast.BOUNDS.position.x - 2.0
-	var south := Coast.BOUNDS.end.y - 2.0
-	if pos.x > east and pos.z > south:
-		if pos.x - east < pos.z - south:
-			pos.x = east
-		else:
-			pos.z = south
 	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, Coast.BOUNDS.end.x - 2.0),
 		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
 
@@ -23652,17 +23644,13 @@ func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 		var island := CoastNav.island_at(start)
 		if island != CoastNav.island_at(goal):
 			return []
-		if maxf(start.z, goal.z) >= Coast.BOUNDS.end.y:
-			# The coastal graph stops at the beach. Route through an overlapping
-			# mainland cell if the companion must leave or enter the coast.
-			var junction := Vector3(GameConst.WORLD_LIMIT - 10.0, 0, Coast.BOUNDS.end.y - 10.0)
-			if start.x < Coast.BOUNDS.position.x:
-				start.x = minf(start.x, GameConst.WORLD_LIMIT)
-				if goal.x >= Coast.BOUNDS.position.x:
-					return find_path_wildlife(start, junction)
-				goal.x = minf(goal.x, GameConst.WORLD_LIMIT)
-				return find_path_wildlife(start, goal)
-			goal = junction
+		# Hand off in the overlap of both grids, level with the beach endpoint.
+		# The next path request continues from that point on the other grid.
+		var junction_x := GameConst.WORLD_LIMIT - 10.0
+		if island == 0 and start.x < junction_x - 8.0:
+			return find_path_wildlife(start, Vector3(junction_x, 0, goal.z))
+		if island == 0 and goal.x < junction_x - 8.0:
+			goal = Vector3(junction_x, 0, start.z)
 		if _tamed_coast_navigation == null:
 			_tamed_coast_navigation = CoastNav.new()
 		return _tamed_coast_navigation.island_nav(self, island).find_path(start, goal)

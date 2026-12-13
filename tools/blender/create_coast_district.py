@@ -190,7 +190,8 @@ harbor.build_harbor_pier(ROOT, current, -28, 15, east=False)
 
 
 islands.build(mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal)
-islands.save_specs(ASSETS/"islands.json")
+if not EXPORT_ASSETS or "littoral" in EXPORT_ASSETS:
+    islands.save_specs(ASSETS/"islands.json")
 
 depot.build(ROOT, groups["Cayo de Pinos"])
 
@@ -199,7 +200,7 @@ harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
 harbor.build_seabed_and_water(current, palette[islands.TERRAIN], palette[sea])
 
 def _world_sea_depth(gx, gz):
-    # Match EastCoastDepth.depth across the full eastern sea (X 500..500+SEA_WIDTH, Z -500..900)
+    # Match EastCoastDepth.depth across the full eastern sea.
     floor_y = -6.0
     for f in islands.FIELDS:
         if f["name"] == "Faro del Oeste":
@@ -331,6 +332,9 @@ export("station",["01  Puesto de mareas"])
 export("launch",["03  Lancha de servicio"])
 export("littoral",["04  Continente",*(s[0] for s in islands.SITES),"05  Cantil"])
 export("coast_mainland",["11  Costa principal"])
+if EXPORT_ASSETS == {"coast_mainland"} and "--export-only" in sys.argv:
+    print("ART_BUDGET",json.dumps(stats))
+    sys.exit(0)
 group("07  Caja precintada")
 bpy.ops.import_scene.gltf(filepath=str(ASSETS/"exhibit.glb"))
 imp_sh=[o for o in bpy.context.selected_objects]

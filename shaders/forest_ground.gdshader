@@ -10,7 +10,7 @@ uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, 
 uniform bool canopy_enabled = false;
 uniform sampler2D canopy_mask : filter_linear, repeat_disable;
 uniform vec2 canopy_minimum = vec2(-500.0);
-uniform vec2 canopy_span = vec2(1000.0,1400.0);
+uniform vec2 canopy_span = vec2(1000.0,1680.0);
 uniform float leaf_scale = 0.45;
 uniform bool cut_water_channels = false;
 uniform sampler2D water_channel_mask : filter_nearest, repeat_disable;
@@ -89,14 +89,14 @@ void fragment() {
 	ROUGHNESS = mix(clamp(texture(leaf_roughness, uv).r, 0.68, 0.96), 0.98, exposed);
 	ROUGHNESS = max(.65, ROUGHNESS-wet_bank*.18);
 	SPECULAR = mix(.20,.28,wet_bank);
-	if (coastal_transition && world_position.x > 460.0 && world_position.z < 900.0) {
+	if (coastal_transition && world_position.x > 460.0) {
 		vec2 coast_p = world_position.xz;
 		float inland = coastal_x(coast_p);
 		float sand_weight = coastal_sand_weight(coast_p,inland);
 		// Imported river-mouth cuts carry alpha 0. Their floor continues
 		// the wet riverbed, including on the inland side of the beach berm.
 		float channel_floor = coastal_mesh ? 1.0-COLOR.a : 0.0;
-		sand_weight = max(sand_weight,channel_floor) * (1.0 - smoothstep(886.,900.,world_position.z));
+		sand_weight = max(sand_weight,channel_floor);
 		vec2 macro_uv = coast_p/27.0;
 		vec2 detail_uv = mat2(vec2(.8,.6),vec2(-.6,.8))*coast_p/3.1;
 		vec3 detail_sand = texture(beach_albedo,detail_uv).rgb;

@@ -18,6 +18,9 @@ SITES = [
 # East-west extent of the playable sea from the mainland datum (world x=500).
 # Must match SeaSwell.BOUNDS, which EastCoast, the boats and the shader share.
 SEA_WIDTH = 1750.0
+SEA_Z_MIN = -500.0
+SEA_Z_MAX = 1180.0
+SEA_LENGTH = SEA_Z_MAX - SEA_Z_MIN
 # Authored relief on top of the shared island profile. Offsets are metres from
 # the island centre in Blender axes (x east, y north); bays and capes use the
 # profile's normalized radius. Islands without an entry keep the plain profile.

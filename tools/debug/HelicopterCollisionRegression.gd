@@ -115,7 +115,11 @@ func _route(server: bool) -> void:
 	check(events == 1 and heli.position.z > -16, "alpine trees outside chopping index")
 	fly(Vector3(-70,10,0),Vector3.DOWN*5.2,DOWN)
 	check(events == 0 and heli.landed and absf(heli.position.y - 6.52)<.06, "roof layer catches skids")
-	check(heli._bounded(Vector3(803,60,1010)).z <= 892 and heli._bounded(Vector3(515,60,1020)).x <= 492, "no flight into southeast void")
+	for x in [490.0, 501.0, 803.0, 2200.0]:
+		var south := Vector3(x,60,1164)
+		check(heli._bounded(south) == south and heli._bounded(south + Vector3.BACK*30) == south,
+			"flight to southern margin across land, beach and sea at x=%d" % x)
+	check(heli._water_level(Vector3(803,60,1010)) == .265, "water beneath southern flight path")
 	check(heli._bounded(Vector3(375,60,1140)) == Vector3(375,60,1140), "inland expansion remains accessible")
 	fly(Vector3(270,9,1050),fast,FORWARD,64)
 	check(events > 0 and heli.position.z > 986 and heli.position.z < 1040, "southern valley ridge")

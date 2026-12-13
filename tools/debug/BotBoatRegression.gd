@@ -79,7 +79,7 @@ func run() -> void:
 	world.net.is_dedicated_server=true
 	world.add_child(world.net)
 	world.river_segments_data=[{"center":Vector3(250,.085,-307),"size":Vector2(150,90),"yaw":0.0}]
-	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
+	world.create_mainland_ground()
 	Coast.create(world,true)
 	world._create_house_loot()
 	world._create_lake_rowboat(Vector3(250,.085,-307),Vector2(150,90),0)

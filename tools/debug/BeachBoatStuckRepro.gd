@@ -16,11 +16,12 @@ func run() -> void:
 	world.add_child(world.net)
 	world.net.is_connected = false
 	world.net.is_dedicated_server = true
-	world._create_invisible_collision_box("OldGround", Vector3(0,-.1,300), Vector3(1000,.2,1400))
+	world._create_invisible_collision_box("OldGround", Vector3(0,-.1,C.BOUNDS.get_center().y),
+		Vector3(2*world.MAP_EXTENT,.2,C.BOUNDS.size.y))
 	C.create(world, true)
 	await physics_frame
 	await physics_frame
-	for id in ["east","east2","east3","east4","east5"]:
+	for id in ["east"] + C.BEACH_BOATS.keys():
 		var boat = world.east_boats[id]
 		var start: Vector3 = boat.position
 		var ok: bool = boat.contains_hull(start)

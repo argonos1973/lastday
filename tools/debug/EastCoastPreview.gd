@@ -62,7 +62,14 @@ func run() -> void:
 	world.add_child(world.net)
 	world.net.is_connected=false
 	world._create_environment()
-	world._create_invisible_collision_box("Mainland",Vector3(0,-.1,200),Vector3(1000,.2,1400))
+	var south := "--south" in OS.get_cmdline_user_args()
+	if south:
+		world.river_segments_data = world._default_river_segments()
+		world._create_river_ground(true)
+		world._create_leafy_floor_ground()
+		preload("res://scripts/SouthValley.gd").build_relief(world)
+	else:
+		world._create_invisible_collision_box("Mainland", Vector3(0,-.1,C.BOUNDS.get_center().y), Vector3(1000,.2,C.BOUNDS.size.y))
 	C.create(world,false)
 	var water:=world.get_node("CoastalWater") as MeshInstance3D
 	var horizon: MeshInstance3D
@@ -88,6 +95,14 @@ func run() -> void:
 	trees.position=C.LANDSCAPE_OFFSET
 	world.add_child(trees)
 	var tree_positions: Array=[]
+	if south:
+		var batches := []
+		for i in world._forest_tree_meshes.size():
+			batches.append([])
+		var rng := RandomNumberGenerator.new()
+		rng.seed = GameConst.WORLD_SEED + 36004
+		await world._append_southern_growth(batches, tree_positions, rng, false, true)
+		world._flush_forest_multimeshes(batches)
 	for spec: Dictionary in C.Landscape.trees():
 		tree_positions.append(C.Landscape.tree_transform(spec,C.LANDSCAPE_OFFSET).origin)
 	await world._build_forest_understory_multimeshes(tree_positions)
@@ -105,6 +120,17 @@ func run() -> void:
 	camera.make_current()
 	var door=world.get_node("litoral_07_door")
 	door.set_open(true,false)
+	if south:
+		world._create_day_night()
+		world.day_cycle.set_process(false)
+		world.day_cycle.time_of_day = 10.75
+		world.day_cycle._update_lighting()
+		await shot("playa-sur", Vector3(550,46,1127), Vector3(492,3,1021), 49)
+		await shot("arena-sur", Vector3(C.shore_x(1090)-6,2.1,1090), Vector3(C.shore_x(1040)-3,1.3,1040), 59)
+		world.queue_free()
+		await process_frame
+		quit()
+		return
 	if "--islands" in OS.get_cmdline_user_args():
 		world._create_day_night()
 		world.day_cycle.set_process(false)

@@ -47,7 +47,7 @@ uniform vec2 sea_wind = vec2(1.0, 0.0);
 // in repeating UVs, without rotating the travel vector or multiplying by TIME.
 uniform vec2 sea_drift = vec2(0.0);
 // World X/Z minimum and maximum of the open sea; set from SeaSwell.BOUNDS.
-uniform vec4 sea_bounds = vec4(500.0, -500.0, 2250.0, 900.0);
+uniform vec4 sea_bounds = vec4(500.0, -500.0, 2250.0, 1180.0);
 uniform vec3 shallow_color : source_color = vec3(.14,.46,.44);
 // Running-water motion, using the same palette and reflective response.
 uniform float river_normal_scale = .40;

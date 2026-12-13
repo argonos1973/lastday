@@ -4,6 +4,7 @@ extends SceneTree
 # sampling) from open sea onto the beach and back, logging the swim state.
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const C = preload("res://scripts/EastCoast.gd")
+const Valley = preload("res://scripts/SouthValley.gd")
 class CoastWorld extends Fixtures.TestWorld:
 	pass
 class Swimmer extends Fixtures.TestPlayer:
@@ -58,6 +59,34 @@ func leg(player, world, z: float, label: String) -> void:
 	check(not ground.is_empty() and absf(p.y - ground.position.y) < 0.12, label + ": feet on the sand (y=%.2f ground=%.2f)" % [p.y, ground.get("position", Vector3.ZERO).y])
 	check(stuck_low < 0.1, label + ": never sinks below the bed (max %.2f m)" % stuck_low)
 
+func southern_crossing(player: Swimmer, z: float) -> void:
+	# Cross X=500 both ways without repositioning the player. A sample at the
+	# waterline alone would miss a leftover ValleyEdge wall or a gap inland.
+	player.global_position = Vector3(480,.15,z)
+	player.velocity = Vector3.ZERO
+	player._water_query_timer = .25
+	var waded := false
+	var swam := false
+	var min_y := INF
+	for heading in [-PI/2,PI/2]:
+		player.rotation.y = heading
+		Input.action_press("move_forward")
+		for i in 1500:
+			await physics_frame
+			player._physics_process_impl(1.0/60)
+			min_y = minf(min_y,player.global_position.y)
+			if heading < 0:
+				waded = waded or (player.is_in_water and not player._is_swimming)
+				if player._is_swimming and player.global_position.x > C.shore_x(z)+8:
+					swam = true
+					break
+			elif player.global_position.x < 481:
+				break
+		Input.action_release("move_forward")
+	check(waded and swam and min_y > -2, "z=%d: walks from valley through shallows and swims" % z)
+	check(player.global_position.x < 481 and player.is_on_floor() and not player.is_in_water and not player._is_swimming,
+		"z=%d: returns on foot past the former border, position=%s" % [z,player.global_position])
+
 func run() -> void:
 	var world := CoastWorld.new()
 	root.add_child(world)
@@ -66,7 +95,9 @@ func run() -> void:
 	world.add_child(world.net)
 	world.net.is_connected = false
 	world.net.is_dedicated_server = true
-	world._create_invisible_collision_box("OldGround", Vector3(0,-.1,300), Vector3(1000,.2,1400))
+	world.river_segments_data = world._default_river_segments()
+	world._create_river_ground(false)
+	Valley.build_relief(world)
 	C.create(world, true)
 	await physics_frame
 	await physics_frame
@@ -74,7 +105,10 @@ func run() -> void:
 	world.add_child(player)
 	world.player = player
 	player.stats.set_process(false)
-	for z in [329.0, 300.0, -330.0, 144.0, 742.0, 20.0, 870.0, -470.0]:
-		await leg(player, world, z, "z=%d" % z)
+	if "--south-only" not in OS.get_cmdline_user_args():
+		for z in [329.0, 300.0, -330.0, 144.0, 742.0, 20.0, 870.0, -470.0]:
+			await leg(player, world, z, "z=%d" % z)
+	for z in [901.0, 1030.0, 1160.0]:
+		await southern_crossing(player,z)
 	print("SwimExitRepro errors=", errors)
 	quit(1 if errors else 0)

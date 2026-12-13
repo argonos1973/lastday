@@ -15,7 +15,7 @@ DST = ROOT / "assets/models/environment/east_coast"
 TARGETS = set()
 
 
-def pack(source, target, select=None, collision=False):
+def pack(source, target, select=None, collision=False, prefixes=()):
     if TARGETS and target not in TARGETS:
         return
     data = (SRC / (source + ".glb")).read_bytes()
@@ -125,7 +125,8 @@ def pack(source, target, select=None, collision=False):
         return j
 
     for i in old["scenes"][old["scene"]]["nodes"]:
-        if select is None or old["nodes"][i]["name"] in select:
+        name = old["nodes"][i]["name"]
+        if select is None or name in select or name.startswith(prefixes):
             doc["scenes"][0]["nodes"].append(use("nodes",i))
     assert doc["scenes"][0]["nodes"]
     doc["buffers"] = [{"byteLength":len(binary)}]
@@ -160,11 +161,14 @@ if __name__ == "__main__":
     pack("launch","launch")
     pack("shell_box","shell_box")
     pack("door","door")
-    pack("coast_mainland","mainland",{"PlayaContinentalDetails","FondoMarino"}
-         | {"PlayaTramo_%02d" % i for i in range(14)} | {"PlayaDressing_%02d" % i for i in range(14)})
+    pack("coast_mainland","mainland",{"PlayaContinentalDetails","FondoMarino"},
+         prefixes=("PlayaTramo_", "PlayaDressing_"))
     pack("coast_mainland","mainland_physics",{"PlayaContinental-col"},True)
     pack("coast_mainland","sea",{"MarCostero","HorizonteMarino"})
     pack("coast_mainland","helipad",{"Helipuerto"})
+    # A mainland-only rebuild leaves the island data and pilot project intact.
+    if TARGETS and TARGETS <= {"mainland", "mainland_physics", "sea"}:
+        raise SystemExit(0)
     # A Resource dependency is included automatically in every Godot export;
     # a JSON opened by FileAccess alone would be absent from the final PCK.
     (DST/"islands.tres").write_text('[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/json = '+

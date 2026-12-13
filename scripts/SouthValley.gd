@@ -1,6 +1,6 @@
 extends RefCounted
 ## Valle del Sur. All positions are in world X/Z. Both ends of the loop meet
-## existing junctions on the south side of the city. Nothing moves the coast.
+## existing junctions on the south side of the city. The beach continues east.
 const OLD_LIMIT := 900.0
 const ROAD := [
 	Vector2(9,819.5), Vector2(8,852), Vector2(-26,898), Vector2(-98,927),
@@ -29,8 +29,8 @@ const RIDGES := [
 	[-216,1062,70,62,27,64],[-351,1121,103,54,30,18],[-464,1141,89,51,31,9],
 	[-183,1159,89,49,20,-7],[-97,1178,66,44,21,4],[-44,1176,53,32,14,-14],
 	[22,1179,56,40,25,0],[86,1171,57,38,19,12],[144,1168,63,41,22,-12],[214,1128,78,50,31,-31],[330,1152,77,54,28,8],
-	[451,1150,80,54,30,22],[380,1049,90,54,25,48],[270,986,99,51,18,-12],
-	[201,1060,61,44,12,-32],[435,949,50,31,18,8],[-9,992,32,28,5,20],
+	[400,1150,62,54,30,22],[380,1049,73,54,25,48],[270,986,99,51,18,-12],
+	[201,1060,61,44,12,-32],[430,949,40,31,18,8],[-9,992,32,28,5,20],
 	[23,953,22,25,3,14],[-30,1034,23,17,3,34],
 ]
 static var _paths: Array[PackedVector2Array] = []
@@ -94,12 +94,11 @@ static func build_relief(world) -> void:
 			Vector3(peak[0],0,peak[1]),peak[2],peak[3],peak[4],peak[5],Color.WHITE)
 	# _create_mountain_peak advances the legacy visual generator for old peaks.
 	world._world_rng.state = state
-	# Stop walkers at the three new edges, leaving the old city and beach open.
+	# The eastern edge opens onto the beach. EastCoast owns the seabed limits.
 	var end_z := GameConst.SOUTH_TERRAIN_END
 	var extent: float = world.MAP_EXTENT
-	for side in [-1, 1]:
-		world._create_invisible_collision_box("ValleyEdge", Vector3(extent*side,-1,(OLD_LIMIT+end_z)*.5),
-			Vector3(.5,70,end_z-OLD_LIMIT+.5))
+	world._create_invisible_collision_box("ValleyEdge", Vector3(-extent,-1,(OLD_LIMIT+end_z)*.5),
+		Vector3(.5,70,end_z-OLD_LIMIT+.5))
 	world._create_invisible_collision_box("ValleyEnd", Vector3(0,-1,end_z), Vector3(extent*2,70,.5))
 
 static func plant_groves(world) -> void:

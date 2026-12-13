@@ -135,8 +135,9 @@
     padding: 0 5px;
   }
   #mapSouth { color: var(--accent); border-color: #365845; }
+  #mapBeach { color: #aedff1; border-color: #2f6372; }
   .map-btn:hover { border-color: var(--accent); color: var(--accent); }
-  .map-ctl { margin-left: auto; display: inline-flex; gap: 4px; align-items: center; }
+  .map-ctl { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .map-ctl label { cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
   .legend {
     display: flex;
@@ -371,6 +372,7 @@
         <button class="map-btn" id="mapZoomOut" title="Alejar">−</button>
         <button class="map-btn" id="mapFit" title="Ver todo el mapa">⤢</button>
         <button class="map-btn" id="mapSouth" title="Ver las granjas del sur">Valle del Sur</button>
+        <button class="map-btn" id="mapBeach" title="Ver la playa desde el muelle este hasta el extremo sur del valle">Costa sur</button>
         <label title="Encuadrar automáticamente a los bots vivos"><input type="checkbox" id="mapAutoChk" />auto</label>
       </span>
     </div>
@@ -393,8 +395,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=south2"></script>
-<script src="./coast_map_overlay.js?v=south2"></script>
+<script src="./coast_map_features.js?v=beach1"></script>
+<script src="./coast_map_overlay.js?v=beach1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -1439,6 +1441,15 @@ document.getElementById("mapSouth").addEventListener("click", () => {
   if (!south?.road?.length) return;
   mapAuto = false;
   mapView = autoMapView(mapWorldExt, [...south.road, [0,south.bounds[3]]]);
+  saveMapView();
+  _mapRedraw();
+});
+document.getElementById("mapBeach").addEventListener("click", () => {
+  const coast = window.COAST_MAP_FEATURES;
+  if (!coast?.south?.road?.length) return;
+  mapAuto = false;
+  // Show the pier, the old coastline, both farms and the new southern shore.
+  mapView = autoMapView(mapWorldExt, [...coast.south.road, coast.pier.pos, [coast.sea[0]+100,coast.sea[3]]]);
   saveMapView();
   _mapRedraw();
 });

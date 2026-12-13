@@ -102,7 +102,37 @@ const server = http.createServer((req,res)=>{
       const mobile = await card.boundingBox();
       assert(mobile.x>=0 && mobile.x + mobile.width<=390, "mobile map and controls fit the viewport");
       await card.screenshot({path:`${output}/south-mobile-${lang}.png`});
+      await page.locator("#mapBeach").click();
+      await card.screenshot({path:`${output}/beach-mobile-${lang}.png`});
       await page.setViewportSize({width:1440,height:1100});
+      await page.waitForFunction(()=>mapCanvas.width===mapCanvas.clientWidth);
+      const beach = await page.evaluate(() => {
+        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");
+        const {south,shore,pier,beach_width} = window.COAST_MAP_FEATURES;
+        const screen = makeMapToScreen(c.width,c.height);
+        const inside = p => {
+          const [sx,sy]=screen(...p);
+          return sx>0 && sx<c.width && sy>0 && sy<c.height;
+        };
+        const read = (x,z) => {
+          const [sx,sy]=screen(x,z);
+          return Array.from(ctx.getImageData(Math.round(sx),Math.round(sy),1,1).data);
+        };
+        return {
+          framed:inside(pier.pos) && inside(shore.at(-1)) && south.road.every(inside),
+          // Read the water just beyond the strand, clear of the offshore name.
+          coast:shore.filter(([,z])=>z>=860 && z<=1172).map(([x,z])=>({
+            z,sand:read(x-beach_width/2,z),sea:read(x+14,z),land:read(x-55,z)
+          }))
+        };
+      });
+      assert(beach.framed && beach.coast.length>=40, "south coast view includes pier, road and full beach");
+      for (const {z,sand,sea,land} of beach.coast) {
+        assert(sand[0]>sand[2] && sand[0]>30, "continuous dry sand at "+z);
+        assert(sea[2]>sea[0] && sea[1]>sea[0], "continuous sea at "+z);
+        assert(land[2]<=land[1], "the valley stays dry at "+z);
+      }
+      await card.screenshot({path:`${output}/beach-${lang}.png`});
       await page.locator("#mapFit").click();
       if (mapOnly) continue;
       assert(await page.locator(".plan-panel").count()===4,"all four NPC cards preserved");

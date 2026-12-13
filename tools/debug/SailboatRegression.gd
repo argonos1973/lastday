@@ -116,7 +116,8 @@ func run() -> void:
 	world.net = SailNetwork.new()
 	world.net.is_dedicated_server = not render
 	world.add_child(world.net)
-	world._create_invisible_collision_box("OldGround", Vector3(0, -.1, 300), Vector3(1000, .2, 1400))
+	world._create_invisible_collision_box("OldGround", Vector3(0,-.1,C.BOUNDS.get_center().y),
+		Vector3(2*world.MAP_EXTENT,.2,C.BOUNDS.size.y))
 	world.river_segments_data = world._default_river_segments()
 	world._create_river_ground(render)
 	C.create(world, not render)

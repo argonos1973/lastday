@@ -319,15 +319,7 @@ func restore_state(state: Dictionary) -> void:
 	_broadcast(true)
 
 func _bounded(p: Vector3) -> Vector3:
-	# The inland southern extension stops at the original east coast. Slide
-	# along the closest edge of the inner corner instead of crossing the void.
-	var south := Sea.BOUNDS.end.y - 8.0
-	var east := Sea.BOUNDS.position.x - 8.0
-	if p.x > east and p.z > south:
-		if p.x - east < p.z - south:
-			p.x = east
-		else:
-			p.z = south
+	# Land and sea now share the same southern boundary.
 	return Vector3(clampf(p.x,-GameConst.WORLD_LIMIT+8,Sea.BOUNDS.end.x-9), minf(p.y,ALTITUDE_LIMIT),
 		clampf(p.z,-GameConst.WORLD_LIMIT+8,GameConst.WORLD_LIMIT_Z-8))
 

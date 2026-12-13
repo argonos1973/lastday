@@ -809,14 +809,14 @@ def beach_height(xl, gz):
 
 def build_mainland_shore(collection, terrain_mat, rock_mat):
     """Full-map eastern beach, berm & underwater shelf authored in Blender (no GDScript SurfaceTool).
-    Origin placed at world (500, 0, 0) in Godot; world Z -500..+900 (1400 m).
+    Origin placed at world (500, 0, 0) in Godot. Extend south from fixed northern rows.
     Godot X = 500 + x_local, Godot Z = -y_bl."""
-    nz = int(round(1400.0 / SHORE_ROW_STEP)) + 1
+    nz = math.ceil(islands.SEA_LENGTH / SHORE_ROW_STEP) + 1
     nx = len(SHORE_COLUMNS)
     verts = []
     blend = []
     for j in range(nz):
-        gz = -500.0 + 1400.0 * j / (nz - 1)  # Godot Z
+        gz = min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + SHORE_ROW_STEP * j)
         shift = islands.shore_shift(gz)
         for xl in SHORE_COLUMNS:
             # The waterline meanders: each column follows the shared sines so
@@ -868,7 +868,7 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
     ob["coast_blend"] = True
 
     # The single sheet above is the collision surface. Rendering it as one
-    # 1.4 km mesh defeats frustum culling and LOD (all 39k triangles every
+    # long mesh defeats frustum culling and LOD (all triangles every
     # frame, again in each shadow cascade), so the visible beach is the same
     # lattice cut into 100 m pieces that keep the sheet's normals at the seams.
     normals = [tuple(v.normal) for v in me.vertices]
@@ -907,12 +907,12 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
 
     build_beach_dressing(collection)
 
-    # Coastal headland rock outcrops along the 1.4 km beach (visual detail mesh, clear of piers/spawns)
+    # Fixed spacing from the north preserves the original rocks when extending south.
     rng = random.Random(5109)
     rock_objs = []
-    for k in range(34):
-        gz = -475.0 + k * 41.0 + rng.uniform(-9.0, 9.0)
-        if any(abs(gz - keep_clear) < 22.0 for keep_clear in [690.0, -190.0, -395.0, -195.0, 15.0, 215.0, 412.0, 562.0, 782.0, 852.0]):
+    for k in range(math.ceil((islands.SEA_LENGTH - 25.0) / 41.0)):
+        gz = islands.SEA_Z_MIN + 25.0 + k * 41.0 + rng.uniform(-9.0, 9.0)
+        if gz > islands.SEA_Z_MAX - 2.0 or any(abs(gz - keep_clear) < 22.0 for keep_clear in DRESS_KEEP_CLEAR):
             continue
         xl = rng.uniform(-6.2, -1.2) + islands.shore_shift(gz)
         yb = -gz
@@ -944,7 +944,7 @@ DRESS_KEEP_CLEAR = [690.0, -190.0, -395.0, -195.0, 15.0, 215.0, 412.0, 562.0, 78
 
 
 def dressing_chunks():
-    return int(math.ceil(1400.0 / DRESS_CHUNK))
+    return math.ceil(islands.SEA_LENGTH / DRESS_CHUNK)
 
 
 def build_beach_dressing(collection):
@@ -964,8 +964,8 @@ def build_beach_dressing(collection):
         return (xl + islands.shore_shift(gz), -gz, beach_height(xl, gz) + lift)
 
     for chunk in range(dressing_chunks()):
-        z0 = -500.0 + chunk * DRESS_CHUNK
-        z1 = min(900.0, z0 + DRESS_CHUNK)
+        z0 = islands.SEA_Z_MIN + chunk * DRESS_CHUNK
+        z1 = min(islands.SEA_Z_MAX, z0 + DRESS_CHUNK)
         rng = random.Random(7300 + chunk)
         verts, faces, cols, up = [], [], [], []
 
@@ -1102,16 +1102,22 @@ def build_beach_dressing(collection):
 def build_seabed_and_water(collection, sand_mat, sea_mat):
     """Blender-authored seabed & horizon skirt meshes so GDScript never builds procedural PlaneMesh/SurfaceTool."""
     # Seabed under the whole playable sea, local to the coast origin (500, 0, 0):
-    # x 0..SEA_WIDTH, world z -500..900 (centre z=+200, y_bl=-200).
+    # Keep the seabed at the old 175 m pitch. Only the last row is trimmed.
     width = islands.SEA_WIDTH
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=round(width / 137.5), y_subdivisions=8, size=1.0,
-                                    location=(width * 0.5, -200.0, -6.0))
+    pitch = 175.0
+    rows = math.ceil(islands.SEA_LENGTH / pitch)
+    centre_z = (islands.SEA_Z_MIN + islands.SEA_Z_MAX) * 0.5
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=round(width / 137.5), y_subdivisions=rows, size=1.0,
+                                    location=(width * 0.5, -centre_z, -6.0))
     bed = bpy.context.object
     for c in list(bed.users_collection):
         c.objects.unlink(bed)
     collection.objects.link(bed)
     bed.name = "FondoMarino"
-    bed.scale = (width, 1400.0, 1.0)
+    for vertex in bed.data.vertices:
+        row = round((0.5 - vertex.co.y) * rows)
+        vertex.co.y = centre_z - min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + pitch * row)
+    bed.scale = (width, 1.0, 1.0)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     bed.data.materials.append(sand_mat)
     if not bed.data.uv_layers:
@@ -1134,7 +1140,7 @@ def build_seabed_and_water(collection, sand_mat, sea_mat):
 def build_water_meshes(collection, depth_fn, sea_mat):
     """Authored near-water grid (with lake-shader UV shore encoding) + 16 km horizon skirt,
     relative to world (500, WATER_Y, 0)."""
-    # Near sea: world X shoreline..500+SEA_WIDTH, world Z -500..900 (local y_bl -900..500).
+    # Near sea: world X shoreline..500+SEA_WIDTH, Z matches the collision sheet.
     # The first 26 m follow the meandering waterline with dense columns, so
     # the depth encoded in the UVs fades the water from clear shallows to
     # deep sea over the real beach slope instead of across one 8 m cell.
@@ -1144,10 +1150,10 @@ def build_water_meshes(collection, depth_fn, sea_mat):
     if grid_x[-1] < width:
         grid_x.append(width)
     nx = len(strip) + len(grid_x)
-    nz = math.ceil(1400.0 / 8.0) + 1
+    nz = math.ceil(islands.SEA_LENGTH / 8.0) + 1
     verts, faces, uvs = [], [], []
     for j in range(nz):
-        gz = -500.0 + 1400.0 * j / (nz - 1)
+        gz = min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + 8.0 * j)
         yb = -gz
         shore = 1.3 + islands.shore_shift(gz)
         for xl in [shore + s for s in strip] + grid_x:
@@ -1173,8 +1179,9 @@ def build_water_meshes(collection, depth_fn, sea_mat):
     ob["batched"] = True
     ob["keep_materials"] = True
 
-    # Horizon skirt around [0..SEA_WIDTH] x [500..-900] out to [0..8000] x [8000..-8000]
-    inner = [(0.0, 500.0), (width, 500.0), (width, -900.0), (0.0, -900.0)]
+    # The horizon begins at the exact outer edge of the displaced water mesh.
+    inner = [(0.0, -islands.SEA_Z_MIN), (width, -islands.SEA_Z_MIN),
+             (width, -islands.SEA_Z_MAX), (0.0, -islands.SEA_Z_MAX)]
     outer = [(0.0, 8000.0), (8000.0, 8000.0), (8000.0, -8000.0), (0.0, -8000.0)]
     hv = [(*p, 0.0) for p in inner] + [(*p, 0.0) for p in outer]
     hf = [(0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3)]  # north, east, south skirts (west is land!)

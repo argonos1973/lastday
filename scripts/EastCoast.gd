@@ -303,7 +303,7 @@ static func append_ground_cover(world) -> void:
 			regions.append(Rect2(Vector2(field.x+LANDSCAPE_OFFSET.x,field.z+LANDSCAPE_OFFSET.z),
 				Vector2((field.nx-1)*field.step,(field.nz-1)*field.step)))
 	# Coordinates in the last region are metres inland of the irregular shore.
-	regions.append(Rect2(-32,-488,30,1376))
+	regions.append(Rect2(-32,BOUNDS.position.y+12,30,BOUNDS.size.y-24))
 	var count:=0
 	var slice_start:=Time.get_ticks_usec()
 	for region_index in regions.size():
@@ -423,6 +423,9 @@ static func _create_saltwater_actions(world) -> void:
 		if not later:
 			for z in range(-495,355,6):
 				points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+	# Append after the islands, keeping their persistent action IDs intact.
+	for z in range(901, int(BOUNDS.end.y)-3, 6):
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
 	for i in points.size():
 		var action=world._create_world_action("coast_seawater_%d"%i,"drink_seawater","Agua del mar",
 			points[i],Vector3(5,.5,5),Color(0,0,0,0),true,false)

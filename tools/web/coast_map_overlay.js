@@ -138,7 +138,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   // Sea polygon: the wavy waterline on the west, the map edge on the east.
   ctx.beginPath();
   shore.forEach((p, i) => {
-    const [sx, sz] = toScreen(Math.max(p[0], f.sea[0]), p[1]);
+    const [sx, sz] = toScreen(p[0], p[1]);
     if (i === 0) ctx.moveTo(sx, sz);
     else ctx.lineTo(sx, sz);
   });
@@ -152,7 +152,8 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
 
   ctx.strokeStyle = "rgba(83,179,204,0.16)";
   ctx.lineWidth = 1;
-  for (const waveZ of [430, 625, 815, -350, -60]) {
+  for (const waveZ of [-350, -60, 430, 625, 815, 1045]) {
+    if (waveZ + 8 > seaBottom) break;
     ctx.beginPath();
     for (let x = f.sea[0] + 20; x <= seaEast; x += 25) {
       const z = waveZ + Math.sin(x / 47 + waveZ) * 8;
@@ -163,10 +164,11 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
     ctx.stroke();
   }
 
-  // Beach band: ~11 m of sand on the dry side of the same waterline.
+  // The sand follows the very same chain as the sea. Use the same base
+  // under the translucent colour at the city and the shaded valley.
   ctx.beginPath();
   shore.forEach((p, i) => {
-    const [sx, sz] = toScreen(p[0] - 11, p[1]);
+    const [sx, sz] = toScreen(p[0] - (f.beach_width || 11), p[1]);
     if (i === 0) ctx.moveTo(sx, sz);
     else ctx.lineTo(sx, sz);
   });
@@ -175,6 +177,8 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
     ctx.lineTo(sx, sz);
   }
   ctx.closePath();
+  ctx.fillStyle = "#080d0b";
+  ctx.fill();
   ctx.fillStyle = "rgba(184,151,83,0.25)";
   ctx.fill();
   ctx.strokeStyle = "rgba(216,188,116,0.55)";
@@ -233,6 +237,11 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
     _coastLabel(ctx, toScreen, _coastText(island), island.label[0] + xOffset, island.label[1], "#c9ead5", yOffset);
   }
   if (detail) {
+    if (f.south && f.labels.south_beach) {
+      const z = (f.south.bounds[1] + seaBottom) * .5;
+      _coastLabel(ctx, toScreen, f.labels.south_beach[document.documentElement.lang === "en" ? 1 : 0],
+        f.sea[0] + 88, z, "#ebd9b8", 0);
+    }
     _coastLabel(ctx, toScreen, _coastText(st), st.pos[0], st.pos[1], "#b7c7ff", -9);
     _coastLabel(ctx, toScreen, _coastText(pier), pier.pos[0], pier.pos[1], "#d7b47a", -9);
     for (const site of f.military_sites) {

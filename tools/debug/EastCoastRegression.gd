@@ -2,8 +2,13 @@ extends SceneTree
 
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const C = preload("res://scripts/EastCoast.gd")
+const Valley = preload("res://scripts/SouthValley.gd")
 class CoastWorld extends Fixtures.TestWorld:
 	var coast_loot: Dictionary={}
+	func create_mainland_ground() -> void:
+		_create_invisible_collision_box("OldGround",Vector3(0,-.1,C.BOUNDS.get_center().y),
+			Vector3(2*MAP_EXTENT,.2,C.BOUNDS.size.y))
+
 	func _create_pickup_item(data: Dictionary) -> void:
 		var id:=str(data.id)
 		if id.begins_with("coast_"):
@@ -66,6 +71,7 @@ func ground_cover(world) -> void:
 	var clear:=true
 	var grounded:=true
 	var paths_clear:=true
+	var south_grass:=0
 	var all_batches: Array=world.grass_batch_transforms+world._tall_grass_transforms
 	for batch: Array in all_batches:
 		for t: Transform3D in batch:
@@ -73,6 +79,9 @@ func ground_cover(world) -> void:
 			for rect: Rect2 in C.Military.ground_cover_clearances():
 				clear=clear and not rect.has_point(Vector2(p.x,p.z))
 			if p.x<600:
+				if p.z > Valley.OLD_LIMIT:
+					south_grass+=1
+					grounded=grounded and p.x < C.shore_x(p.z) and world.get_sea_depth_at(p)==0.0
 				continue
 			var h:=C.Landscape.height_at(p,C.LANDSCAPE_OFFSET)
 			grounded=grounded and h>=.75 and absf(p.y-h-.008)<.002
@@ -82,6 +91,7 @@ func ground_cover(world) -> void:
 				if Vector2(p.x-island.x,p.z-island.z).length()<60:
 					counts[i]+=1
 	check(counts.min()>100,"Vegetacion en todas las islas: %s"%str(counts))
+	check(south_grass>0,"Vegetación al borde de la playa del valle: %d" % south_grass)
 	check(clear and paths_clear,"Tiendas, deposito, torres, helipuerto y caminos despejados")
 	check(grounded,"Vegetacion sobre el terreno triangular real y fuera del agua")
 	var small_clear:=true
@@ -611,32 +621,74 @@ func sea_trial(world: CoastWorld) -> void:
 	check(moves, "Las boyas siguen el oleaje")
 
 func south_edge(world: CoastWorld) -> void:
+	const SOUTH := GameConst.SOUTH_TERRAIN_END
+	check(C.BOUNDS.end.y == SOUTH, "Tierra y mar terminan juntos al sur")
+	var bad_rows := 0
+	for z in range(int(Valley.OLD_LIMIT)-1, int(SOUTH)):
+		var line := C.shore_x(z)
+		var dry := Vector3(line-2,0,z)
+		var wet := Vector3(line+2,0,z)
+		var hit := world.east_ground_hit(dry)
+		if hit.is_empty() or hit.position.y < C.WATER_Y+.05 or world.get_sea_walk_depth_at(dry) > 0 \
+				or not is_zero_approx(world.get_sea_depth_at(dry)) or world.get_sea_depth_at(wet) < .20 \
+				or world.get_sea_depth_at(wet) > .75 or world.get_sea_depth_at(Vector3(line+20,0,z)) < 3:
+			bad_rows += 1
+	check(bad_rows == 0, "Arena seca, orilla somera y mar profundo sin cortes al sur, filas incorrectas=%d" % bad_rows)
+	var salt := PackedFloat32Array()
+	for action: WorldAction in world.world_actions_by_id.values():
+		if action.action_type == "drink_seawater" and action.position.z > Valley.OLD_LIMIT \
+				and absf(action.position.x - C.shore_x(action.position.z)) <= 3 and world.get_sea_depth_at(action.position) > .1:
+			salt.append(action.position.z)
+	salt.sort()
+	var previous_z := Valley.OLD_LIMIT
+	var largest_gap := 0.0
+	for z in salt:
+		largest_gap = maxf(largest_gap,z-previous_z)
+		previous_z = z
+	check(largest_gap <= 6.0 and previous_z >= GameConst.WORLD_LIMIT_Z-3.5,
+		"Acciones de agua salada al alcance en toda la playa sur")
+	var space := world.get_world_3d().direct_space_state
+	for point in [Vector3(500.5,1.1,SOUTH),Vector3(565,-1,SOUTH),Vector3(2220,-5.7,SOUTH)]:
+		var ray := PhysicsRayQueryParameters3D.create(point + Vector3.FORWARD*2,point + Vector3.BACK*2,1)
+		check(not space.intersect_ray(ray).is_empty(), "Borde sur cerrado a pie y a nado en %s" % point)
 	var coast := preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
 	var shore := coast.island_nav(world, 0)
-	var corner := Vector3(C.BOUNDS.position.x, 0, C.BOUNDS.end.y)
-	var gap := corner + Vector3(4, 0, 4)
-	var land := corner + Vector3(-8, 0, 4)
-	check(shore.is_cell_blocked(shore.world_to_grid(gap)) and not shore.is_cell_blocked(shore.world_to_grid(land)),
-		"El margen de la malla costera solo permite entrar al valle por tierra")
-	check(world.is_bot_blocked_at(gap, -.45) and not world.is_tamed_wolf_allowed_at(gap)
-		and world.find_path_tamed_wolf(land, gap).is_empty(), "Bots y lobos evitan el vacío al sureste")
-	check(not world.is_bot_blocked_at(land) and world.is_tamed_wolf_allowed_at(land), "El valle sigue accesible")
+	var land := Vector3(492,0,Valley.OLD_LIMIT+4)
+	var beach := Vector3(502,0,1140)
+	var water := Vector3(538,0,1140)
+	var outside := Vector3(502,0,SOUTH+4)
+	check(shore.is_cell_blocked(shore.world_to_grid(water)) and not shore.is_cell_blocked(shore.world_to_grid(beach))
+		and not shore.is_cell_blocked(shore.world_to_grid(land)), "El grafo costero distingue valle, playa y mar")
+	check(not world.is_bot_blocked_at(beach) and world.is_tamed_wolf_allowed_at(beach)
+		and not world.is_tamed_wolf_allowed_at(water), "Bots y lobos acceden a la arena seca de la nueva playa")
+	check(shore.is_cell_blocked(shore.world_to_grid(outside)) and world.is_bot_blocked_at(outside, -.45)
+		and not world.is_tamed_wolf_allowed_at(outside) and world.find_path_tamed_wolf(land, outside).is_empty(),
+		"Bots y lobos evitan el vacío tras el nuevo límite sur")
 	check(not world.is_bot_blocked_at(C.Military.HELIPAD) and world.is_tamed_wolf_allowed_at(C.Military.HELIPAD),
 		"El helipuerto de Pinos sigue accesible para bots y lobos")
-	var along_east := world.clamp_tamed_wolf_position(corner + Vector3(1, 0, 50))
-	var along_south := world.clamp_tamed_wolf_position(corner + Vector3(50, 0, 1))
-	check(along_east.x < corner.x and along_east.z == corner.z + 50
-		and along_south.x == corner.x + 50 and along_south.z < corner.z,
-		"El lobo se desliza por el borde más cercano sin saltar al otro lado")
+	check(world.clamp_tamed_wolf_position(beach) == beach
+		and world.clamp_tamed_wolf_position(outside) == Vector3(outside.x,0,GameConst.WORLD_LIMIT_Z),
+		"El lobo recorre la arena hasta el nuevo límite sin saltar tierra adentro")
+	var destination := Vector3(568,C.MOORING.y,SOUTH-12)
+	var boat_path := coast.sea_path(Vector3(568,C.MOORING.y,880),destination)
+	check(not boat_path.is_empty() and boat_path.back().distance_to(destination) < 4,
+		"Los bots pueden trazar una ruta marítima que cruza la antigua frontera")
+	for id in ["east", "eastsail", "eastlarge"]:
+		var boat = world.east_boats[id]
+		check(boat.contains_hull_at(destination,0) and not boat.contains_hull_at(destination + Vector3.BACK*14,0),
+			"El casco navega por el nuevo mar sin rebasar el límite: " + id)
 	var previous = world.nav
 	world.nav = world._new_nav_pathfinding()
 	world.nav.build([], [])
-	var goal := Vector3(100,0,GameConst.WORLD_LIMIT_Z - 10)
-	var path := world.find_path_tamed_wolf(land + Vector3(0,0,80), goal)
-	check(not path.is_empty() and (path.back() as Vector3).distance_to(goal) < 3,
-		"El lobo sigue tierra adentro desde la franja oriental hasta el sur del valle")
 	var saved_coast = world._tamed_coast_navigation
 	world._tamed_coast_navigation = coast
+	var goal := Vector3(100,0,GameConst.WORLD_LIMIT_Z - 10)
+	# At the shared strip of both grids the wolf asks again on the other grid.
+	for endpoints in [[land + Vector3(0,0,80), goal], [beach, goal], [goal, beach]]:
+		var first := world.find_path_tamed_wolf(endpoints[0], endpoints[1])
+		var second := world.find_path_tamed_wolf(first.back(), endpoints[1]) if not first.is_empty() else []
+		check(not second.is_empty() and second.back().distance_to(endpoints[1]) < 3,
+			"El lobo sigue entre la playa y el valle desde %s hasta %s" % endpoints)
 	var to_valley := world.find_path_tamed_wolf(C.PIER, goal)
 	var to_pier := world.find_path_tamed_wolf(goal, C.PIER)
 	check(not to_valley.is_empty() and not to_pier.is_empty()
@@ -799,7 +851,7 @@ func run() -> void:
 	world.net.is_dedicated_server = not render
 	if render:
 		world._create_environment()
-	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
+	world.create_mainland_ground()
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
 	if "--south-only" in OS.get_cmdline_user_args():
@@ -876,20 +928,24 @@ func run() -> void:
 		forest_weight=forest_weight or color.r>.9
 	check(sand_weight and forest_weight,"Mezcla de playa y bosque conservada al importar")
 	terrain.free()
-	# Baked beach: 100 m visual pieces with blend weights in range (a stale
-	# layer reference once wrote UVs into them) and range-culled clutter.
+	# Baked beach: 100 m visual pieces (last one 80 m) with blend weights in
+	# range (a stale layer reference once wrote UVs into them) and culled clutter.
 	var beach: Node3D=load(C.DIR+"estuary_mainland.glb").instantiate()
-	var pieces:=0
-	var clutter:=0
+	var pieces:={}
+	var clutter:={}
 	var weights_ok:=true
 	var wet_seen:=false
 	var dry_seen:=false
 	var inland_dry:=true
 	for m: MeshInstance3D in beach.find_children("*","MeshInstance3D",true,false):
 		var cols=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		var bounds := m.transform * m.mesh.get_aabb()
+		var section := roundi((bounds.position.z-C.BOUNDS.position.y)/100.0)
+		var start_z := C.BOUNDS.position.y+100*section
+		var end_z := minf(start_z+100,C.BOUNDS.end.y)
 		if str(m.name).begins_with("PlayaTramo"):
-			pieces+=1
-			weights_ok=weights_ok and m.mesh.get_aabb().size.z<=101.0
+			pieces[section] = true
+			weights_ok=weights_ok and absf(bounds.position.z-start_z)<.05 and absf(bounds.end.z-end_z)<.05
 			var vertices: PackedVector3Array=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 			for i in vertices.size():
 				var p: Vector3=m.transform*vertices[i]
@@ -900,11 +956,13 @@ func run() -> void:
 				wet_seen=wet_seen or c.b>.95
 				dry_seen=dry_seen or (c.b<.05 and c.r<.05)
 		elif str(m.name).begins_with("PlayaDressing"):
-			clutter+=1
-			weights_ok=weights_ok and cols!=null and cols.size()>500 and m.mesh.get_aabb().size.z<=104.0
+			clutter[section] = true
+			weights_ok=weights_ok and cols!=null and cols.size()>500 and bounds.size.z<=104.0
 	beach.free()
-	check(pieces==14 and clutter>=12 and weights_ok and wet_seen and dry_seen,
-		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces,clutter])
+	for section in 17:
+		weights_ok=weights_ok and pieces.has(section) and clutter.has(section)
+	check(pieces.size()==17 and clutter.size()==17 and weights_ok and wet_seen and dry_seen,
+		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces.size(),clutter.size()])
 	check(inland_dry,"La franja interior detras de la duna no se pinta como arena mojada")
 	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
 			"rock_07/textures/rock_07_diff_4k.jpg","forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"]:
@@ -1063,6 +1121,10 @@ func run() -> void:
 		await physics_frame
 	var wash_ok:=true
 	var wash_chunks:=0
+	var south_wash:=-INF
+	var south_breaker:=-INF
+	for strip in swell._strips:
+		south_breaker=maxf(south_breaker,strip.mi.position.z)
 	var islands_wet: Dictionary={}
 	for child in swell.get_children():
 		if str(child.name).begins_with("IslandWash_"):
@@ -1079,6 +1141,8 @@ func run() -> void:
 		var wv: PackedVector3Array=wa[Mesh.ARRAY_VERTEX]
 		var wc: PackedColorArray=wa[Mesh.ARRAY_COLOR]
 		for i in range(0,wv.size(),7):
+			if wc[i].a>.01:
+				south_wash=maxf(south_wash,wv[i].z)
 			var bed: Dictionary=world.east_ground_hit(wv[i])
 			# The film rides just above the real sand or the sea surface,
 			# never buried and never floating; the harbour stays clear.
@@ -1090,11 +1154,14 @@ func run() -> void:
 	swell.queue_free()
 	check(islands_wet.size()==C.ISLANDS.size(),"La espuma cruza de arena seca a mar en todas las islas")
 	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
+	check(minf(south_wash,south_breaker)>C.BOUNDS.end.y-14,
+		"El oleaje y la espuma llegan al sur (z=%.1f, %.1f)"%[south_breaker,south_wash])
 	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
 	# it turns that box into an invisible underwater wall for swimmers.
 	var shore_clear:=true
-	for zi in range(-500,901):
-		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>7.6:
+	for zi in range(int(C.BOUNDS.position.y), int(C.BOUNDS.end.y)+1):
+		var max_shift := 7.6 if zi <= Valley.OLD_LIMIT else 8.0
+		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>max_shift:
 			shore_clear=false
 	check(shore_clear,"La orilla irregular nunca retrocede tras el borde del suelo continental")
 	var sampler_matches:=true
