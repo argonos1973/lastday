@@ -11,6 +11,7 @@ class_name PlayerController
 @export var strap_uv_tile: float = 4.0
 @export var strap_debug_points: bool = false
 
+const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
 const SurvivalStatsScript = preload("res://scripts/SurvivalStats.gd")
 const InventoryScript = preload("res://scripts/Inventory.gd")
 const ItemScript = preload("res://scripts/Item.gd")
@@ -1734,17 +1735,15 @@ func _apply_puppet_appearance() -> void:
 	_char_shoes_color = _puppet_shoes_color
 	_char_hair_color = _puppet_hair_color
 	_char_skin_color = _puppet_skin_color
+	CharacterFaces.fit(third_person_model, _puppet_skin_color)
 	for body_name in ["Desnudo_arms", "Desnudo_hands", "Desnudo_torso", "Desnudo_legs", "Desnudo_feet",
 			"Body_torso", "Body_arms", "Body_hands", "Body_legs", "Body_feet"]:
 		var bmi: MeshInstance3D = _find_mesh_in_third_person(body_name)
-		_tint_mesh(bmi, _puppet_skin_color, 0.9, -0.008)
-	# Apply hair color y peinado/barba del jugador remoto
-	var hair_mi: MeshInstance3D = _find_mesh_in_third_person("Hair")
-	_tint_mesh(hair_mi, _puppet_hair_color, 0.8)
+		_tint_mesh(bmi, _puppet_skin_color, -0.008)
 	# Apply skin to head/full body
-	_tint_mesh(_head_mesh, _puppet_skin_color, 0.9)
-	_tint_mesh(_full_body_mesh, _puppet_skin_color, 0.9)
-	_tint_mesh(_body_no_head_mesh, _puppet_skin_color, 0.9)
+	_tint_mesh(_head_mesh, _puppet_skin_color)
+	_tint_mesh(_full_body_mesh, _puppet_skin_color)
+	_tint_mesh(_body_no_head_mesh, _puppet_skin_color)
 	var p_style := CharacterGrooming.style_for(_puppet_char_name)
 	var p_stage := CharacterGrooming.stage_from_identity(_puppet_char_name, 0.0)
 	CharacterGrooming.apply(third_person_model, p_style, _puppet_hair_color, p_stage)
@@ -2029,6 +2028,92 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 			_build_third_person_pack()
 	_fit_held_prop_to_palm({"item_name": item_name, "item_type": visual_type})
 
+# Only the network avatars share this budget. Do not pause their controller,
+# interpolation or timers. Skip costly skinning passes instead, advancing the
+# animation mixer and the skeleton modifiers together with accumulated time.
+var _puppet_pose_period := 0.0
+var _puppet_pose_elapsed := 0.0
+var _puppet_pose_due := 0.0
+var _puppet_pose_clip := &""
+
+func _puppet_pose_interval() -> float:
+	if is_dead or third_person_action_timer > 0.0 or _ground_gesture != null \
+			or _cosmetic_rifle_time > 0.0 or is_instance_valid(rowing_boat) \
+			or not _puppet_action_audio_kind.is_empty() or _throw_aim_hold \
+			or not has_meta("peer_id") or not is_instance_valid(third_person_animation_player) \
+			or not is_instance_valid(_spine_skeleton):
+		return 0.0
+	var viewport := get_viewport()
+	var view := viewport.get_camera_3d()
+	if view == null or view.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		return 0.0
+	var center := global_position + Vector3.UP * 1.25
+	var offset := center - view.global_position
+	if offset.length_squared() <= 24.0 * 24.0:
+		return 0.0
+	# Perspective projected height accounts for zoom and resolution. A wide
+	# margin keeps the full silhouette animated as it reaches a screen edge.
+	var camera_space := view.get_camera_transform().inverse() * center
+	var depth := -camera_space.z
+	if depth < -3.0 or depth > view.far + 3.0:
+		return .10
+	var size := viewport.get_visible_rect().size
+	if size.x <= 0.0 or size.y <= 0.0:
+		return 0.0
+	var span := size.y if view.keep_aspect == Camera3D.KEEP_HEIGHT else size.x
+	var half_fov := tan(deg_to_rad(view.fov) * .5)
+	var half_frame := (maxf(depth, 0.0) + 3.0) * half_fov
+	if maxf(absf(camera_space.x) * span / size.x, absf(camera_space.y) * span / size.y) > half_frame + 3.0:
+		return .10
+	var pixels := 1.25 * span / maxf(.001, depth * half_fov)
+	if pixels < 16.0:
+		return 1.0 / 15.0
+	if pixels < 40.0:
+		return 1.0 / 24.0
+	return 0.0
+
+func _puppet_pose_delta(delta: float) -> float:
+	var interval := _puppet_pose_interval()
+	var mixer := third_person_animation_player
+	if interval <= 0.0:
+		if _puppet_pose_period > 0.0:
+			# Restore normal processing this frame. Consume only the unapplied
+			# time from earlier frames, and never charge it to a new clip.
+			if is_instance_valid(mixer):
+				if mixer.current_animation == _puppet_pose_clip and mixer.active and mixer.is_playing() and _puppet_pose_elapsed > 0.0:
+					mixer.advance(_puppet_pose_elapsed)
+				mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+			if is_instance_valid(_spine_skeleton):
+				_spine_skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
+			_puppet_pose_period = 0.0
+			_puppet_pose_elapsed = 0.0
+		return delta
+	if _puppet_pose_period <= 0.0:
+		if mixer.callback_mode_process != AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE \
+				or _spine_skeleton.modifier_callback_mode_process != Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE:
+			return delta
+		mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		_spine_skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	if interval != _puppet_pose_period or _puppet_pose_clip != mixer.current_animation:
+		_puppet_pose_period = interval
+		# Phase offset spreads adjacent peer IDs across frames, preventing a
+		# burst when a whole group becomes distant at once.
+		_puppet_pose_due = interval * fposmod(float(get_meta("peer_id")) * .618033989, 1.0)
+		var catch_up := _puppet_pose_elapsed if _puppet_pose_clip == mixer.current_animation else 0.0
+		_puppet_pose_clip = mixer.current_animation
+		_puppet_pose_elapsed = 0.0
+		return catch_up + delta
+	_puppet_pose_elapsed += delta
+	_puppet_pose_due -= delta
+	if _puppet_pose_due > .00001:
+		return 0.0
+	_puppet_pose_due += interval
+	if _puppet_pose_due < 0.0:
+		_puppet_pose_due = fposmod(_puppet_pose_due, interval)
+	var elapsed := _puppet_pose_elapsed
+	_puppet_pose_elapsed = 0.0
+	return elapsed
+
 #region PROCESO PRINCIPAL (_process + input)
 func _process(delta: float) -> void:
 	_update_bleeding_visuals(delta)
@@ -2086,14 +2171,22 @@ func _process(delta: float) -> void:
 					third_person_animation_player.speed_scale = 0.0 if hold_throw else 1.0
 				else:
 					third_person_animation_player.speed_scale = 0.65 if is_crouching else (1.24 if is_p_run else (1.08 if is_p_walk else 1.0))
-			_update_puppet_ground_alignment(delta)
-			_update_rifle_visuals(delta)
+		var pose_delta := _puppet_pose_delta(delta)
+		if pose_delta <= 0.0:
+			return
+		if not is_dead:
+			_update_puppet_ground_alignment(pose_delta)
+			_update_rifle_visuals(pose_delta)
 		_update_hand_socket()
 		_update_torch_hand_socket()
 		_update_drink_hand_socket()
 		_update_backpack_socket()
 		_update_head_worn_items()
-		_update_flashlight(delta)
+		_update_flashlight(pose_delta)
+		if _puppet_pose_period > 0.0:
+			if third_person_animation_player.active and third_person_animation_player.is_playing():
+				third_person_animation_player.advance(pose_delta)
+			_spine_skeleton.advance(pose_delta)
 		if is_dead:
 			_sync_puppet_action_audio("dead")
 			_update_death_pose(delta)
@@ -2960,7 +3053,7 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 	else:
 		if _full_body_mesh != null:
 			_full_body_mesh.visible = false
-			_tint_mesh(_full_body_mesh, _char_skin_color, 0.9)
+			_tint_mesh(_full_body_mesh, _char_skin_color)
 		if _body_no_head_mesh != null:
 			_body_no_head_mesh.visible = false
 		if _head_mesh != null:
@@ -3155,10 +3248,7 @@ func unequip_clothing(item_name: String) -> void:
 	var hide_torso := not (_equipped_slots.has("torso") and not str(_equipped_slots["torso"]).is_empty())
 	if _full_body_mesh != null:
 		_full_body_mesh.visible = false
-		var fbmat := StandardMaterial3D.new()
-		fbmat.albedo_color = _char_skin_color
-		fbmat.roughness = 0.9
-		_full_body_mesh.material_override = fbmat
+		_tint_mesh(_full_body_mesh, _char_skin_color)
 	if _body_no_head_mesh != null:
 		_body_no_head_mesh.visible = false
 	if _head_mesh != null:
@@ -3367,6 +3457,8 @@ func _apply_character_colors() -> void:
 		skin_color = gs.selected_skin_color
 		top_camo = gs.get_meta("top_camo", false) if gs.has_meta("top_camo") else false
 		bottom_camo = gs.get_meta("bottom_camo", false) if gs.has_meta("bottom_camo") else false
+	# Resolve geometry before reading any source materials, as for remote actors.
+	CharacterFaces.fit(third_person_model, skin_color)
 	# Apply Tops — reutilizar material cacheado
 	var top_mi: MeshInstance3D = _find_mesh_in_third_person("Tops")
 	if top_mi != null:
@@ -3410,12 +3502,11 @@ func _apply_character_colors() -> void:
 	for body_name in ["Desnudo_arms", "Desnudo_hands", "Desnudo_torso", "Desnudo_legs", "Desnudo_feet",
 			"Body_torso", "Body_arms", "Body_hands", "Body_legs", "Body_feet"]:
 		var bmi: MeshInstance3D = _find_mesh_in_third_person(body_name)
-		_tint_mesh(bmi, skin_color, 0.9, -0.008)
-	# CharacterGrooming below owns hair tint and strand opacity.
+		_tint_mesh(bmi, skin_color, -0.008)
 	# Apply skin color to head mesh (face)
-	_tint_mesh(_head_mesh, skin_color, 0.9)
-	_tint_mesh(_full_body_mesh, skin_color, 0.9)
-	_tint_mesh(_body_no_head_mesh, skin_color, 0.9)
+	_tint_mesh(_head_mesh, skin_color)
+	_tint_mesh(_full_body_mesh, skin_color)
+	_tint_mesh(_body_no_head_mesh, skin_color)
 	# Store colors so they can be re-applied after unequip
 	_char_top_color = top_color
 	_char_bottom_color = bottom_color
@@ -3465,26 +3556,24 @@ func _skeleton_height(skel: Skeleton3D) -> float:
 		max_y = max(max_y, gp.origin.y)
 	return max_y - min_y
 
-func _tint_mesh(mi: MeshInstance3D, color: Color, roughness: float = 0.9, shrink: float = 0.0) -> void:
-	if mi == null:
+func _tint_mesh(mi: MeshInstance3D, color: Color, shrink: float = 0.0) -> void:
+	if mi == null or mi.mesh == null:
 		return
-	var orig := mi.get_active_material(0)
-	var mat: StandardMaterial3D
-	if orig != null and orig is StandardMaterial3D:
-		mat = (orig as StandardMaterial3D).duplicate()
+	# All parts on the same atlas can share one immutable tint per actor.
+	# Replace the entry when reusing the actor for a different appearance.
+	var orig := mi.mesh.surface_get_material(0) as StandardMaterial3D
+	var key := "skin_%d_%s" % [orig.get_instance_id() if orig else 0, shrink]
+	var mat := _skin_mat_cache.get(key) as StandardMaterial3D
+	color = MaterialFactory.skin_tint(color)
+	if mat == null or mat.albedo_color != color:
+		mat = orig.duplicate() as StandardMaterial3D if orig else StandardMaterial3D.new()
 		mat.albedo_color = color
-		mat.roughness = roughness
-	else:
-		mat = StandardMaterial3D.new()
-		mat.albedo_color = color
-		mat.roughness = roughness
-	if mi == _head_mesh or mi == _full_body_mesh or mi == _body_no_head_mesh \
-			or str(mi.name).begins_with("Desnudo_") or str(mi.name).begins_with("Body_"):
 		MaterialFactory.skin_detail(mat)
-	if shrink != 0.0:
-		mat.grow = true
+		mat.grow = shrink != 0.0
 		mat.grow_amount = shrink
-	mi.material_override = mat
+		_skin_mat_cache[key] = mat
+	if mi.material_override != mat:
+		mi.material_override = mat
 
 func _find_mesh_in_third_person(mesh_name: String) -> MeshInstance3D:
 	if third_person_model == null:
@@ -7105,169 +7194,21 @@ func _resolve_mixamo_bone_name(skeleton: Skeleton3D, imported_bone_name: String)
 		return candidate
 	return ""
 
-func _find_mesh_in_node(root: Node, mesh_name: String) -> MeshInstance3D:
-	if root == null:
-		return null
-	var stack: Array = [root]
-	while not stack.is_empty():
-		var node: Node = stack.pop_back()
-		if node is MeshInstance3D and node.name == mesh_name:
-			return node as MeshInstance3D
-		for c in node.get_children():
-			stack.append(c)
-	return null
-
 func _add_head_mesh() -> void:
 	if third_person_model == null:
 		return
 	var skeleton := _find_skeleton(third_person_model)
 	if skeleton == null:
 		return
-	var src_model := _load_external_node3d("res://assets/animations/inicio.glb")
-	if src_model == null:
-		return
-	var src_body := _find_mesh_in_node(src_model, "Body")
-	if src_body != null:
-		var src_parent := src_body.get_parent()
-		if src_parent != null:
-			src_parent.remove_child(src_body)
-		# Duplicate the Body node BEFORE adding to skeleton — duplicate preserves skin
-		var head_dup := src_body.duplicate() as MeshInstance3D
-		src_body.owner = null
-		skeleton.add_child(src_body)
-		_full_body_mesh = src_body
-		if head_dup != null:
-			head_dup.name = "HeadMesh"
-			# Build a clean head-only mesh using add_surface_from_arrays
-			var mesh_res := src_body.mesh
-			if mesh_res != null and mesh_res.get_surface_count() > 0:
-				var orig_mat := mesh_res.surface_get_material(0)
-				var mdt := MeshDataTool.new()
-				mdt.create_from_surface(mesh_res, 0)
-				# Collect head face indices
-				var head_faces: PackedInt32Array = []
-				for face_idx in range(mdt.get_face_count()):
-					var v0 := mdt.get_vertex(mdt.get_face_vertex(face_idx, 0))
-					var v1 := mdt.get_vertex(mdt.get_face_vertex(face_idx, 1))
-					var v2 := mdt.get_vertex(mdt.get_face_vertex(face_idx, 2))
-					var cy := (v0.y + v1.y + v2.y) / 3.0
-					var cx := (v0.x + v1.x + v2.x) / 3.0
-					if cy >= 3.0 and absf(cx) < 0.4:
-						head_faces.append(face_idx)
-				# Build arrays for head-only mesh
-				var verts: PackedVector3Array = []
-				var normals: PackedVector3Array = []
-				var uvs: PackedVector2Array = []
-				var bones_arr: PackedInt32Array = []
-				var weights_arr: PackedFloat32Array = []
-				var indices: PackedInt32Array = []
-				var vert_map := {}
-				for face_idx in head_faces:
-					for fv in range(3):
-						var orig_vi := mdt.get_face_vertex(face_idx, fv)
-						var key := orig_vi
-						if not vert_map.has(key):
-							var new_idx := verts.size()
-							vert_map[key] = new_idx
-							verts.append(mdt.get_vertex(orig_vi))
-							normals.append(mdt.get_vertex_normal(orig_vi))
-							uvs.append(mdt.get_vertex_uv(orig_vi))
-							var bs: PackedInt32Array = mdt.get_vertex_bones(orig_vi)
-							var ws: PackedFloat32Array = mdt.get_vertex_weights(orig_vi)
-							# Ensure exactly 4 bones/weights per vertex
-							for b in range(4):
-								if b < bs.size():
-									bones_arr.append(bs[b])
-								else:
-									bones_arr.append(0)
-							for w in range(4):
-								if w < ws.size():
-									weights_arr.append(ws[w])
-								else:
-									weights_arr.append(0.0)
-						indices.append(vert_map[key])
-				var arrays: Array = []
-				arrays.resize(Mesh.ARRAY_MAX)
-				arrays[Mesh.ARRAY_VERTEX] = verts
-				arrays[Mesh.ARRAY_NORMAL] = normals
-				arrays[Mesh.ARRAY_TEX_UV] = uvs
-				arrays[Mesh.ARRAY_BONES] = bones_arr
-				arrays[Mesh.ARRAY_WEIGHTS] = weights_arr
-				arrays[Mesh.ARRAY_INDEX] = indices
-				var head_mesh := ArrayMesh.new()
-				head_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-				if head_mesh.get_surface_count() > 0 and orig_mat != null:
-					head_mesh.surface_set_material(0, orig_mat)
-				head_dup.mesh = head_mesh
-				# Create body-without-head mesh from the same inicio.glb Body
-				var body_nh_dup := src_body.duplicate() as MeshInstance3D
-				if body_nh_dup != null:
-					body_nh_dup.name = "BodyNoHead"
-					var mdt2 := MeshDataTool.new()
-					mdt2.create_from_surface(mesh_res, 0)
-					var head_face_set := {}
-					for hf in head_faces:
-						head_face_set[hf] = true
-					var verts2: PackedVector3Array = []
-					var normals2: PackedVector3Array = []
-					var uvs2: PackedVector2Array = []
-					var bones_arr2: PackedInt32Array = []
-					var weights_arr2: PackedFloat32Array = []
-					var indices2: PackedInt32Array = []
-					var vert_map2 := {}
-					for face_idx in range(mdt2.get_face_count()):
-						if head_face_set.has(face_idx):
-							continue
-						for fv in range(3):
-							var orig_vi := mdt2.get_face_vertex(face_idx, fv)
-							var key := orig_vi
-							if not vert_map2.has(key):
-								var new_idx := verts2.size()
-								vert_map2[key] = new_idx
-								verts2.append(mdt2.get_vertex(orig_vi))
-								normals2.append(mdt2.get_vertex_normal(orig_vi))
-								uvs2.append(mdt2.get_vertex_uv(orig_vi))
-								var bs2: PackedInt32Array = mdt2.get_vertex_bones(orig_vi)
-								var ws2: PackedFloat32Array = mdt2.get_vertex_weights(orig_vi)
-								for b in range(4):
-									if b < bs2.size():
-										bones_arr2.append(bs2[b])
-									else:
-										bones_arr2.append(0)
-								for w in range(4):
-									if w < ws2.size():
-										weights_arr2.append(ws2[w])
-									else:
-										weights_arr2.append(0.0)
-							indices2.append(vert_map2[key])
-					var arrays2: Array = []
-					arrays2.resize(Mesh.ARRAY_MAX)
-					arrays2[Mesh.ARRAY_VERTEX] = verts2
-					arrays2[Mesh.ARRAY_NORMAL] = normals2
-					arrays2[Mesh.ARRAY_TEX_UV] = uvs2
-					arrays2[Mesh.ARRAY_BONES] = bones_arr2
-					arrays2[Mesh.ARRAY_WEIGHTS] = weights_arr2
-					arrays2[Mesh.ARRAY_INDEX] = indices2
-					var body_nh_mesh := ArrayMesh.new()
-					body_nh_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays2)
-					if body_nh_mesh.get_surface_count() > 0 and orig_mat != null:
-						body_nh_mesh.surface_set_material(0, orig_mat)
-					body_nh_dup.mesh = body_nh_mesh
-					body_nh_dup.skeleton = src_body.skeleton
-					body_nh_dup.skin = src_body.skin
-					body_nh_dup.visible = false
-					skeleton.add_child(body_nh_dup)
-					_body_no_head_mesh = body_nh_dup
-			skeleton.add_child(head_dup)
-			_head_mesh = head_dup
-			_head_mesh.visible = false
-		# Hide the Body_* and Desnudo_* parts from player_with_clothes.glb
-		for bn in ["Body_arms", "Body_hands", "Body_torso", "Body_legs", "Body_feet",
-				"Desnudo_arms", "Desnudo_hands", "Desnudo_torso", "Desnudo_legs", "Desnudo_feet"]:
-			var bmi: MeshInstance3D = _find_mesh_in_third_person(bn)
-			if bmi != null:
-				bmi.visible = false
-	src_model.queue_free()
+	_full_body_mesh = CharacterFaces.attach(skeleton, "Body", true)
+	_body_no_head_mesh = CharacterFaces.attach(skeleton, "BodyNoHead", false)
+	_head_mesh = CharacterFaces.attach(skeleton, "HeadMesh", false)
+	# Hide the Body_* and Desnudo_* parts from player_with_clothes.glb
+	for bn in ["Body_arms", "Body_hands", "Body_torso", "Body_legs", "Body_feet",
+			"Desnudo_arms", "Desnudo_hands", "Desnudo_torso", "Desnudo_legs", "Desnudo_feet"]:
+		var bmi: MeshInstance3D = _find_mesh_in_third_person(bn)
+		if bmi != null:
+			bmi.visible = false
 
 func _add_custom_head_mesh() -> void:
 	if third_person_model == null:

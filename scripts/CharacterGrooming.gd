@@ -91,115 +91,148 @@ static func _find_head_source(model: Node3D) -> MeshInstance3D:
 		return body
 	return null
 
+const HAIR_SHADER := preload("res://shaders/groom_hair.gdshader")
+const BUZZ_SHADER := preload("res://shaders/groom_buzz.gdshader")
+const BEARD_SHADER := preload("res://shaders/groom_beard.gdshader")
+const STRANDS := preload("res://assets/characters/Remy_Remy_alpha_0.png")
+const CACHE_KEY := &"_grooming_surfaces"
+static var _grain: Texture2D
+
+static func _grain_texture() -> Texture2D:
+	if _grain == null:
+		# Four follicles per random word, single channel, filtered in the
+		# distance. Shared by all the haircuts and beard growth stages.
+		var bytes := PackedByteArray()
+		bytes.resize(128*128)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 71023
+		for i in range(0, bytes.size(), 4):
+			bytes.encode_u32(i, rng.randi())
+		var image := Image.create_from_data(128, 128, false, Image.FORMAT_R8, bytes)
+		image.generate_mipmaps()
+		_grain = ImageTexture.create_from_image(image)
+	return _grain
+
+static func _invalidate(reference: WeakRef) -> void:
+	var source := reference.get_ref() as Mesh
+	if source != null:
+		source.remove_meta(CACHE_KEY)
+
+static func _surfaces(source: Mesh) -> Dictionary:
+	# A duplicate inherits metadata but may carry a different face shape or
+	# skeleton. Never put the source itself in this cache (reference cycle).
+	var cache: Dictionary = source.get_meta(CACHE_KEY, {})
+	if cache.get("owner", 0) != source.get_instance_id():
+		cache = {"owner": source.get_instance_id()}
+		source.set_meta(CACHE_KEY, cache)
+		source.changed.connect(_invalidate.bind(weakref(source)), CONNECT_ONE_SHOT)
+	return cache
+
+static func _material(shader: Shader, color: Color, stage := 0) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	var pigment := Color(
+		clampf(color.r * 0.45 + 0.121, 0.07, 0.64),
+		clampf(color.g * 0.49 + 0.105, 0.06, 0.64),
+		clampf(color.b * 0.58 + 0.095, 0.05, 0.69))
+	# Compress the highlights for pale and copper hair in direct sunlight.
+	var highlight := smoothstep(0.35, 0.76, color.r)
+	var ash := (pigment.r + pigment.g + pigment.b) / 3.0
+	pigment = pigment.lerp(Color(ash, ash, ash), highlight * 0.24).darkened(highlight * 0.035)
+	pigment.r += 0.023 * highlight
+	mat.set_shader_parameter("pigment", pigment)
+	mat.set_shader_parameter("grain", _grain_texture())
+	if shader == HAIR_SHADER:
+		mat.set_shader_parameter("locks", STRANDS)
+	elif shader == BEARD_SHADER:
+		mat.set_shader_parameter("density", [0.0, 0.58, 0.89, 0.98, 1.0][stage])
+		mat.set_shader_parameter("length_factor", [0.0, 0.0, 0.5, 0.78, 1.0][stage])
+	return mat
+
 static func apply(model: Node3D, style: String, color: Color, stage: int) -> void:
 	if model == null:
 		return
-	var resolved_style := style_for(style)
-	var clamped_stage := clampi(stage, 0, 4)
-	var hair := model.find_child("Hair", true, false) as MeshInstance3D
 	var head := _find_head_source(model)
 	if head == null or head.mesh == null:
 		return
-	var key := resolved_style + ":" + str(clamped_stage) + ":" + color.to_html()
+	var resolved_style := style_for(style)
+	stage = clampi(stage, 0, 4)
+	var key := "%s:%d:%s:%d" % [resolved_style, stage, color.to_html(), head.mesh.get_instance_id()]
 	if model.get_meta("grooming_key", "") == key:
 		return
 	model.set_meta("grooming_key", key)
 	MaterialFactory.character_face_detail(model)
-
+	var hair := model.find_child("Hair", true, false) as MeshInstance3D
 	if hair != null and hair.mesh != null:
 		if not hair.has_meta("grooming_original"):
-			hair.set_meta("grooming_original", hair.mesh)
-		if not hair.has_meta("grooming_material"):
-			hair.set_meta("grooming_material", hair.get_active_material(0))
+			hair.set_meta("grooming_original", hair.get_meta("headwear_original_mesh", hair.mesh))
 		var original: Mesh = hair.get_meta("grooming_original")
-		var styled_mesh := _build_styled_hair_mesh(original, head.mesh, resolved_style)
+		var scalp := resolved_style == "buzz"
+		var styled := original
+		var cuts := _surfaces(head.mesh if scalp else original)
+		if not cuts.has(resolved_style):
+			cuts[resolved_style] = _build_facial_hair(head.mesh, 0) if scalp else _build_styled_hair_mesh(original, resolved_style)
+		styled = cuts[resolved_style]
+		if styled.get_surface_count() == 0:
+			styled = original
+			scalp = false
 		if hair.has_meta("headwear_original_mesh"):
-			hair.set_meta("headwear_original_mesh", styled_mesh)
+			hair.set_meta("headwear_original_mesh", styled)
 		else:
-			hair.mesh = styled_mesh
-		var hair_mat := hair.get_meta("grooming_material") as StandardMaterial3D
-		var tinted: StandardMaterial3D
-		if hair_mat != null:
-			tinted = hair_mat.duplicate() as StandardMaterial3D
-		else:
-			tinted = StandardMaterial3D.new()
-		# The adapted FBX lost the strand opacity; the original atlas retains it.
-		if resolved_style != "buzz":
-			tinted.albedo_texture = preload("res://assets/characters/Remy_Remy_alpha_0.png")
-			tinted.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			tinted.alpha_scissor_threshold = 0.35
-		else:
-			# Buzz cut uses scalp UVs, not the strand atlas's cutout layout.
-			tinted.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-			tinted.albedo_texture = _stubble_texture()
-			tinted.normal_enabled = false
-		# The atlas already contains brown pigment: avoid multiplying it to black.
-		tinted.albedo_color = Color(sqrt(color.r), sqrt(color.g), sqrt(color.b), 1.0)
-		# FBX gloss was imported into both metallic and roughness slots.
-		# A gloss value near zero must not turn hair into polished metal.
-		tinted.metallic = 0.0
-		tinted.metallic_texture = null
-		tinted.roughness_texture = null
-		tinted.roughness = 0.68
-		tinted.metallic_specular = 0.26
-		tinted.normal_scale = 0.4
-		hair.material_override = tinted
+			hair.mesh = styled
+		var shader := BUZZ_SHADER if scalp else HAIR_SHADER
+		if not hair.material_override is ShaderMaterial or hair.material_override.shader != shader or hair.get_meta("grooming_color", Color.TRANSPARENT) != color:
+			hair.material_override = _material(shader, color)
+			hair.set_meta("grooming_color", color)
 
 	var beard := model.find_child("GrowingBeard", true, false) as MeshInstance3D
 	if beard == null:
 		beard = MeshInstance3D.new()
 		beard.name = "GrowingBeard"
 		head.get_parent().add_child(beard)
-		beard.transform = head.transform
-		beard.skin = head.skin
-		beard.skeleton = head.skeleton
-	beard.visible = clamped_stage > 0
-	if clamped_stage <= 0:
+	beard.transform = head.transform
+	beard.skin = head.skin
+	beard.skeleton = head.skeleton
+	# The balaclava owns visibility until removed, even on a growth tick.
+	if beard.has_meta("headwear_original_visible"):
+		beard.set_meta("headwear_original_visible", stage > 0)
+		beard.visible = false
+	else:
+		beard.visible = stage > 0
+	if stage <= 0:
 		return
-	beard.mesh = _build_beard_mesh(head.mesh, clamped_stage)
-	beard.material_override = _beard_material(color, clamped_stage)
+	var cache := _surfaces(head.mesh)
+	if not cache.has(stage):
+		cache[stage] = _build_facial_hair(head.mesh, stage)
+	if beard.mesh != cache[stage] or beard.get_meta("grooming_color", Color.TRANSPARENT) != color:
+		beard.mesh = cache[stage]
+		beard.material_override = _material(BEARD_SHADER, color, stage)
+		beard.set_meta("grooming_color", color)
 
-static var _stubble_atlas: Texture2D
-
-static func _stubble_texture() -> Texture2D:
-	if _stubble_atlas != null:
-		return _stubble_atlas
-	# Fine, isotropic stubble rather than long directional strands on scalp UVs.
-	var image := Image.create(256, 256, false, Image.FORMAT_RGB8)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 71023
-	for y in range(256):
-		for x in range(256):
-			var value := rng.randf_range(0.32, 0.58)
-			image.set_pixel(x, y, Color(value, value, value))
-	image.generate_mipmaps()
-	_stubble_atlas = ImageTexture.create_from_image(image)
-	return _stubble_atlas
-
-static func _build_styled_hair_mesh(original: Mesh, head_mesh: Mesh, style: String) -> ArrayMesh:
-	if style == "buzz":
-		var buzz := _build_buzzcut_mesh(head_mesh, original)
-		if buzz.get_surface_count() > 0:
-			return buzz
+static func _build_styled_hair_mesh(original: Mesh, style: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var box := original.get_aabb()
 	var cx := box.get_center().x
+	var surfaces := preload("res://scripts/HeadwearFit.gd")._surface_arrays(original)
 	for surface in range(original.get_surface_count()):
-		var arrays := original.surface_get_arrays(surface)
+		var arrays: Array = surfaces[surface].duplicate()
 		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
 		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL].duplicate() if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
-		for i in range(points.size()):
+		if surface == 0:
+			_append_fringe(points, normals, arrays)
+		for i in range(points.size() if style != "short" else 0):
 			var v := points[i]
 			var h := clampf((v.y - box.position.y) / maxf(box.size.y, 0.001), 0.0, 1.0)
 			var back := clampf((box.get_center().z - v.z) / maxf(box.size.z * 0.42, 0.001), 0.0, 1.0)
 			var front := clampf((v.z - box.get_center().z) / maxf(box.size.z * 0.38, 0.001), 0.0, 1.0)
 			var side := clampf(absf(v.x - cx) / maxf(box.size.x * 0.35, 0.001), 0.0, 1.0)
+			var fringe := smoothstep(0.048, 0.19, v.z) * (1.0-smoothstep(3.535,3.737,v.y))
+			var pivot := Vector3(cx, 3.502, 0.018)
 			match style:
 				"crop":
-					# Pelo corto: despejar frente (subir flequillo) y recortar patillas y nuca sobre las orejas
-					if v.y < 3.58 and front > 0.15:
-						v.y = lerpf(v.y, 3.58, 0.72 * front)
-						v.z -= 0.024 * front * (1.0 - h)
+					# Rotate around the skull instead of flattening the fringe.
+					v = pivot + (v-pivot).rotated(Vector3.RIGHT, -0.36*fringe)
+					v.y -= 0.018*smoothstep(3.64,3.76,v.y)
 					if v.y < 3.49:
 						v.y = lerpf(v.y, 3.49, 0.38)
 					v.x = cx + (v.x - cx) * lerpf(0.86, 0.95, h)
@@ -207,20 +240,11 @@ static func _build_styled_hair_mesh(original: Mesh, head_mesh: Mesh, style: Stri
 						v.y = lerpf(v.y, 3.46, 0.65)
 						v.z += 0.022 * back * (1.0 - h)
 				"medium":
-					# Peinado con raya / hacia atrás: frente despejada hacia un lado y laterales con volumen
-					if front > 0.10 and v.y < 3.63:
-						var sweep := front * clampf((3.63 - v.y) / 0.22, 0.0, 1.0)
-						v.y += 0.065 * sweep
-						v.x += 0.055 * sweep
-						v.z -= 0.020 * sweep
+					v = pivot + (v-pivot).rotated(Vector3.RIGHT, -0.22*fringe).rotated(Vector3.UP, 0.39*fringe)
 					v.y -= 0.14 * pow(1.0 - h, 1.45) * back
 					v.x = cx + (v.x - cx) * (1.06 + 0.05 * (1.0 - h))
 				"ponytail":
-					# Pelo recogido hacia atrás con coleta trasera
-					if front > 0.08 and v.y < 3.62:
-						var pull := front * clampf((3.62 - v.y) / 0.22, 0.0, 1.0)
-						v.y += 0.065 * pull
-						v.z -= 0.028 * pull
+					v = pivot + (v-pivot).rotated(Vector3.RIGHT, -0.48*fringe)
 					v.x = cx + (v.x - cx) * lerpf(0.87, 0.95, h)
 					if back > 0.25 and v.y < 3.46:
 						var gather := back * clampf((3.48 - v.y) / 0.24, 0.0, 1.0)
@@ -229,6 +253,8 @@ static func _build_styled_hair_mesh(original: Mesh, head_mesh: Mesh, style: Stri
 						v.z -= 0.025 * gather
 				"long":
 					# Melena larga hasta los hombros y espalda alta
+					var part := smoothstep(-0.06,0.07,v.x-cx) * 2.0 - 1.0
+					v = pivot + (v-pivot).rotated(Vector3.RIGHT, -0.085*fringe).rotated(Vector3.UP, 0.17*fringe*part)
 					var drape := maxf(back, side * 0.82 * (1.0 - front * 0.65))
 					var low := pow(1.0 - h, 1.32)
 					v.y -= 0.34 * low * drape
@@ -241,96 +267,67 @@ static func _build_styled_hair_mesh(original: Mesh, head_mesh: Mesh, style: Stri
 		arrays[Mesh.ARRAY_VERTEX] = points
 		if not normals.is_empty():
 			arrays[Mesh.ARRAY_NORMAL] = normals
+		# Only the diffuse normals are needed by the strand shader.
+		arrays[Mesh.ARRAY_TANGENT] = null
 		if style != "short":
-			# Deforming the hairstyle invalidates the imported normal/tangent basis.
-			# SurfaceTool preserves UVs and skin weights while rebuilding lighting.
 			var deformed := ArrayMesh.new()
 			deformed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			var st := SurfaceTool.new()
 			st.create_from(deformed, 0)
 			st.generate_normals()
-			if arrays[Mesh.ARRAY_TEX_UV] != null:
-				st.generate_tangents()
 			arrays = st.commit_to_arrays()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		if mesh.get_surface_count() > surface:
 			mesh.surface_set_material(surface, original.surface_get_material(surface))
 	return mesh
 
-static func _build_buzzcut_mesh(head_mesh: Mesh, hair_original: Mesh) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
-	if head_mesh == null or head_mesh.get_surface_count() == 0:
-		return mesh
-	var mdt := MeshDataTool.new()
-	if mdt.create_from_surface(head_mesh, 0) != OK:
-		return mesh
-	var cx := 0.008
-	var scalp_faces := PackedInt32Array()
-	for fi in range(mdt.get_face_count()):
-		var v0 := mdt.get_vertex(mdt.get_face_vertex(fi, 0))
-		var v1 := mdt.get_vertex(mdt.get_face_vertex(fi, 1))
-		var v2 := mdt.get_vertex(mdt.get_face_vertex(fi, 2))
-		var cy := (v0.y + v1.y + v2.y) / 3.0
-		var cz := (v0.z + v1.z + v2.z) / 3.0
-		var ax := absf((v0.x + v1.x + v2.x) / 3.0 - cx)
-		# Excluir orejas (que sobresalen más allá de ax=0.148 entre cz=-0.10..0.05 y cy<3.54)
-		if cy < 3.33 or ax > 0.165:
-			continue
-		if ax > 0.128 and cz > -0.11 and cz < 0.06 and cy < 3.535:
-			continue
-		# Línea frontal alta de rapado militar (con ligera entrada natural en las sienes)
-		var min_y := 3.34
-		if cz > 0.04:
-			min_y = 3.575 + 0.025 * clampf((ax - 0.06) / 0.07, 0.0, 1.0)
-		elif cz > -0.06:
-			min_y = lerpf(3.49, 3.57, (cz + 0.06) / 0.10)
-		if cy >= min_y:
-			scalp_faces.append(fi)
-	if scalp_faces.is_empty():
-		return mesh
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var bones := PackedInt32Array()
-	var weights := PackedFloat32Array()
-	var indices := PackedInt32Array()
-	var vmap := {}
-	for fi in scalp_faces:
-		for fv in range(3):
-			var ovi := mdt.get_face_vertex(fi, fv)
-			if not vmap.has(ovi):
-				var ni := verts.size()
-				vmap[ovi] = ni
-				var v := mdt.get_vertex(ovi)
-				var n := mdt.get_vertex_normal(ovi).normalized()
-				var ax := absf(v.x - cx)
-				# Suavizar el borde inferior del rapado hacia el cráneo para que no haga escalón
-				var border_y := 3.575 if v.z > 0.04 else (3.49 if v.z > -0.06 else 3.34)
-				var edge_t := clampf((v.y - border_y) / 0.035, 0.15, 1.0)
-				if v.z > 0.04 and v.y < border_y:
-					v.y = lerpf(v.y, border_y, 0.65)
-				verts.append(v + n * (0.005 * edge_t))
-				normals.append(n)
-				uvs.append(mdt.get_vertex_uv(ovi))
-				var bs: PackedInt32Array = mdt.get_vertex_bones(ovi)
-				var ws: PackedFloat32Array = mdt.get_vertex_weights(ovi)
-				for b in range(4):
-					bones.append(bs[b] if b < bs.size() else 0)
-				for w in range(4):
-					weights.append(ws[w] if w < ws.size() else 0.0)
-			indices.append(vmap[ovi])
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = normals
-	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_BONES] = bones
-	arr[Mesh.ARRAY_WEIGHTS] = weights
-	arr[Mesh.ARRAY_INDEX] = indices
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	if hair_original != null and hair_original.get_surface_count() > 0:
-		mesh.surface_set_material(0, hair_original.surface_get_material(0))
-	return mesh
+static func _append_fringe(points: PackedVector3Array, normals: PackedVector3Array, arrays: Array) -> void:
+	# Remy's front curl folds back on itself, leaving a round bald spot.
+	# Three overlapping swept cards follow the crown beneath the curl.
+	if points.is_empty() or arrays[Mesh.ARRAY_INDEX] == null or arrays[Mesh.ARRAY_TEX_UV] == null or normals.is_empty():
+		return
+	var top := 0
+	for i in points.size():
+		if points[i].y > points[top].y:
+			top = i
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV].duplicate()
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX].duplicate()
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES].duplicate() if arrays[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS].duplicate() if arrays[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
+	var stride := bones.size()/points.size()
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR].duplicate() if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var uv2s: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2].duplicate() if arrays[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
+	for layer in 3:
+		for row in 6:
+			var t := row / 5.0
+			var y := 3.682 - (0.13 + 0.006*layer)*t
+			var mid := -0.009 + 0.028*layer + 0.025*sin(t*PI) - t*0.019
+			var half_width := 0.039 - 0.018*t*t
+			var first := points.size()
+			for side: float in [-1,1]:
+				var x := mid + side*half_width
+				var z := 0.256 - 4.65*pow(y-3.568,2) - 1.94*pow(x-0.009,2) - layer*0.002
+				points.append(Vector3(x,y,z))
+				normals.append(Vector3((x-0.009)*4.0, (y-3.567)*6.0, 1.0).normalized())
+				uvs.append(Vector2(0.13 + side*0.068, 0.105 + 0.78*t))
+				if not colors.is_empty():
+					colors.append(colors[top])
+				if not uv2s.is_empty():
+					uv2s.append(uv2s[top])
+				for k in stride:
+					bones.append(bones[top*stride+k])
+					weights.append(weights[top*stride+k])
+			if row > 0:
+				indices.append_array(PackedInt32Array([first-2,first-1,first,first,first-1,first+1]))
+	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	if not colors.is_empty():
+		arrays[Mesh.ARRAY_COLOR] = colors
+	if not uv2s.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	if stride > 0:
+		arrays[Mesh.ARRAY_BONES] = bones
+		arrays[Mesh.ARRAY_WEIGHTS] = weights
 
 static func _append_ponytail_geometry(points: PackedVector3Array, normals: PackedVector3Array, arrays: Array, cx: float) -> void:
 	var old_count := points.size()
@@ -339,7 +336,6 @@ static func _append_ponytail_geometry(points: PackedVector3Array, normals: Packe
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV].duplicate() if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR].duplicate() if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 	var uv2s: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2].duplicate() if arrays[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
-	var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT].duplicate() if arrays[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
 	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES].duplicate() if arrays[Mesh.ARRAY_BONES] != null else PackedInt32Array()
 	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS].duplicate() if arrays[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX].duplicate() if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
@@ -354,268 +350,175 @@ static func _append_ponytail_geometry(points: PackedVector3Array, normals: Packe
 			best_y = points[i].y
 			ref_vi = i
 
-	# Coleta tubular curvada desde la nuca alta (y=3.45, z=-0.20) hasta la espalda alta (y=3.06, z=-0.33)
-	var rings := 8
-	var sides := 12
-	var base_idx := points.size()
-	for r in range(rings):
-		var t := float(r) / float(rings - 1)
-		var center := Vector3(
-			cx,
-			lerpf(3.45, 3.06, pow(t, 1.08)),
-			lerpf(-0.20, -0.33, sin(t * PI * 0.65))
-		)
-		var radius := lerpf(0.045, 0.065, sin(t * PI)) * (1.0 - 0.88 * pow(t, 2.2))
-		for s in range(sides + 1):
-			var ang := float(s) * TAU / float(sides)
-			var n := Vector3(cos(ang), 0.15, sin(ang)).normalized()
-			var p := center + Vector3(cos(ang) * radius * 1.15, 0.0, sin(ang) * radius * 0.95)
-			points.append(p)
+	# Three overlapping locks with a common tie and uneven tips rather than
+	# one rigid cone. 166 triangles including the tie, all on the crown.
+	const RINGS := 6
+	const SIDES := 5
+	for lock: float in [-1.0, 0.0, 1.0]:
+		var base_idx := points.size()
+		for r in RINGS:
+			var t := float(r) / (RINGS-1)
+			var spread := 0.011 + 0.028 * sin(t*2.49)
+			var center := Vector3(
+				cx + lock*spread + sin(t*5.7 + lock*0.9)*t*0.012,
+				3.492 - (0.405 - 0.045*absf(lock) + lock*0.011) * t,
+				-0.174 - 0.155*sin(t*1.96) - 0.019*(1.0-absf(lock)) - t*lock*0.012
+			)
+			var radius := (0.025 + 0.016*sin(t*PI)) * (1.0 - 0.91*pow(t, 2.45))
+			for j in SIDES+1:
+				var u := float(j) / SIDES
+				var angle := u*TAU + lock*0.73 + t*0.84
+				var n := Vector3(cos(angle), 0.0, sin(angle))
+				points.append(center + n*radius)
+				if not normals.is_empty():
+					normals.append(n)
+				if not uvs.is_empty():
+					uvs.append(Vector2(lerpf(0.05, 0.21, u), 0.045 + t*0.77))
+				if not uv2s.is_empty():
+					uv2s.append(Vector2(u,t))
+				if not colors.is_empty():
+					colors.append(colors[ref_vi])
+				for b in bone_stride:
+					bones.append(bones[ref_vi * bone_stride + b])
+					weights.append(weights[ref_vi * bone_stride + b])
+				if r > 0 and j > 0:
+					var v := base_idx + r*(SIDES+1) + j
+					var p := v - (SIDES+1)
+					indices.append_array(PackedInt32Array([p-1, v-1, p, p, v-1, v]))
+	# Short dark wrap perpendicular to the gathered locks. Negative UV.y
+	# marks the wrap, avoiding a separate material surface for the band.
+	var band_start := points.size()
+	for ring in 2:
+		for i in 8:
+			var angle := i * TAU / 8.0
+			var n := Vector3(cos(angle), -0.55*sin(angle), 0.835*sin(angle))
+			var anchor := Vector3(cx,3.414,-0.244) + Vector3(0,-0.022,-0.014)*ring
+			points.append(anchor + n*Vector3(0.067,0.051,0.051))
 			if not normals.is_empty():
 				normals.append(n)
 			if not uvs.is_empty():
-				# Stay inside one opaque strand island; the full atlas has gaps.
-				uvs.append(Vector2(lerpf(0.07, 0.18, float(s) / float(sides)), lerpf(0.12, 0.70, t)))
+				uvs.append(Vector2(i*0.125,-0.1))
 			if not uv2s.is_empty():
-				uv2s.append(Vector2(float(s) / float(sides), t))
+				uv2s.append(Vector2.ZERO)
 			if not colors.is_empty():
 				colors.append(colors[ref_vi])
-			if not tangents.is_empty():
-				for tg in range(4):
-					tangents.append(tangents[ref_vi * 4 + tg])
-			if bone_stride > 0:
-				for b in range(bone_stride):
-					bones.append(bones[ref_vi * bone_stride + b])
-					weights.append(weights[ref_vi * bone_stride + b])
-	for r in range(rings - 1):
-		for s in range(sides):
-			var sn := s + 1
-			var stride := sides + 1
-			var i00 := base_idx + r * stride + s
-			var i01 := base_idx + r * stride + sn
-			var i10 := base_idx + (r + 1) * stride + s
-			var i11 := base_idx + (r + 1) * stride + sn
-			indices.append(i00); indices.append(i10); indices.append(i01)
-			indices.append(i01); indices.append(i10); indices.append(i11)
+			for b in bone_stride:
+				bones.append(bones[ref_vi*bone_stride+b])
+				weights.append(weights[ref_vi*bone_stride+b])
+			if ring == 1:
+				var a := band_start + i
+				var b := band_start + (i+1)%8
+				indices.append_array(PackedInt32Array([a,a+8,b,b,a+8,b+8]))
 	if not uvs.is_empty():
 		arrays[Mesh.ARRAY_TEX_UV] = uvs
 	if not uv2s.is_empty():
 		arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	if not colors.is_empty():
 		arrays[Mesh.ARRAY_COLOR] = colors
-	if not tangents.is_empty():
-		arrays[Mesh.ARRAY_TANGENT] = tangents
 	if bone_stride > 0:
 		arrays[Mesh.ARRAY_BONES] = bones
 		arrays[Mesh.ARRAY_WEIGHTS] = weights
 	arrays[Mesh.ARRAY_INDEX] = indices
 
-static func _build_beard_mesh(head_mesh: Mesh, stage: int) -> ArrayMesh:
+# The buzz cut (0) and beard (1..4) share an indexed, skinned subset of the
+# current head. UV2 retains undeformed coordinates for soft anatomical edges.
+static func _build_facial_hair(head: Mesh, stage: int) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
-	if head_mesh == null or head_mesh.get_surface_count() == 0 or stage <= 0:
+	if head.get_surface_count() == 0:
 		return mesh
-	var mdt := MeshDataTool.new()
-	if mdt.create_from_surface(head_mesh, 0) != OK:
-		return mesh
-	var cx := 0.008
-	var out_push: float = [0.0, 0.0020, 0.0075, 0.0155, 0.025][clampi(stage, 0, 4)]
-	var chin_drop: float = [0.0, 0.0, 0.014, 0.044, 0.088][clampi(stage, 0, 4)]
-	var jaw_flare: float = [0.0, 0.0, 0.004, 0.011, 0.019][clampi(stage, 0, 4)]
-
-	var beard_faces := PackedInt32Array()
-	for fi in range(mdt.get_face_count()):
-		var i0 := mdt.get_face_vertex(fi, 0)
-		var i1 := mdt.get_face_vertex(fi, 1)
-		var i2 := mdt.get_face_vertex(fi, 2)
-		var v0 := mdt.get_vertex(i0)
-		var v1 := mdt.get_vertex(i1)
-		var v2 := mdt.get_vertex(i2)
-		var cy := (v0.y + v1.y + v2.y) / 3.0
-		var cz := (v0.z + v1.z + v2.z) / 3.0
-		var ax := absf((v0.x + v1.x + v2.x) / 3.0 - cx)
-		# Incluir la zona de mejillas, bigote y barbilla con margen suficiente
-		# para que el shader trace toda la silueta por pixel (sin cortes poligonales).
-		var min_y := 3.240 if stage == 1 else 3.224
-		if cy < min_y or cy > 3.458 or cz < 0.045 or ax > 0.148:
-			continue
-		# Descartar cavidad interna de la boca (dientes/lengua tienen cz < 0.198)
-		if ax < 0.052 and cy > 3.320 and cy < 3.382 and cz < 0.198:
-			continue
-		# No incluir los poligonos del puente nasal (encima de 3.394 en el centro)
-		if ax < 0.070 and cy > 3.395:
-			continue
-		beard_faces.append(fi)
-
-	if beard_faces.is_empty():
-		return mesh
-
+	var src: Array = preload("res://scripts/HeadwearFit.gd")._surface_arrays(head)[0]
+	var points: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+	var src_n: PackedVector3Array = src[Mesh.ARRAY_NORMAL]
+	var src_b: PackedInt32Array = src[Mesh.ARRAY_BONES] if src[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+	var src_w: PackedFloat32Array = src[Mesh.ARRAY_WEIGHTS] if src[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
+	var order: PackedInt32Array = src[Mesh.ARRAY_INDEX] if src[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var stride := src_b.size() / points.size()
+	var count := order.size() if not order.is_empty() else points.size()
+	var remap := PackedInt32Array()
+	remap.resize(points.size())
+	remap.fill(-1)
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
+	var colors := PackedColorArray()
 	var bones := PackedInt32Array()
 	var weights := PackedFloat32Array()
 	var indices := PackedInt32Array()
-	var vmap := {}
-	var colors := PackedColorArray()
-	for fi in beard_faces:
-		for fv in range(3):
-			var ovi := mdt.get_face_vertex(fi, fv)
-			if not vmap.has(ovi):
-				var ni := verts.size()
-				vmap[ovi] = ni
-				var v := mdt.get_vertex(ovi)
-				var n := mdt.get_vertex_normal(ovi).normalized()
-				var ax := absf(v.x - cx)
-				var side_t := clampf((ax - 0.036) / 0.092, 0.0, 1.0)
-				var target_upper := 3.380 if ax < 0.038 else lerpf(3.358, 3.438, pow(side_t, 0.82))
-				var target_lower := 3.258 if stage == 1 else 3.244
-				var chin_w := pow(clampf((3.332 - v.y) / 0.072, 0.0, 1.0), 1.25) * clampf((v.z - 0.065) / 0.145, 0.0, 1.0)
-				# Silueta inferior ancha y redondeada (toda la mandibula baja, no solo el pico central)
-				var round_w := clampf(1.0 - pow(ax / 0.138, 2.6), 0.18, 1.0)
-				var mustache_w := 0.45 if (ax < 0.062 and v.y > 3.354) else 1.0
-				var edge_fade := clampf((target_upper - v.y + 0.010) / 0.032, 0.12, 1.0)
-				var out_dir := Vector3(n.x * 0.82, minf(0.04, n.y * 0.30), maxf(0.38, n.z)).normalized()
-				var displaced := v + out_dir * (out_push * mustache_w * edge_fade * (0.58 + 0.62 * chin_w))
-				displaced.y -= chin_drop * chin_w * (0.55 + 0.45 * round_w)
-				displaced.z += chin_drop * 0.16 * chin_w * round_w
-				displaced.x += signf(v.x - cx) * jaw_flare * chin_w * (0.65 + 0.35 * (1.0 - round_w))
-				var root_shade := lerpf(0.80, 1.0, clampf((target_upper - v.y) / 0.030, 0.0, 1.0)) * lerpf(1.0, 0.86, chin_w * 0.55)
-				verts.append(displaced)
-				normals.append(out_dir)
-				var theta := atan2(v.x - cx, maxf(0.04, v.z + 0.06))
-				uvs.append(Vector2(theta * 1.45 + 0.5, (3.445 - displaced.y) * 4.2))
-				# UV2 guarda la posicion anatomica en la cara (x centrado, y, z) para que
-				# el fragment shader trace el contorno curvo exacto por pixel.
-				uv2s.append(Vector2(v.x - cx, v.y))
-				colors.append(Color(root_shade, clampf((v.z - 0.05) / 0.22, 0.0, 1.0), clampf(chin_w, 0.0, 1.0), 1.0))
-				var bs: PackedInt32Array = mdt.get_vertex_bones(ovi)
-				var ws: PackedFloat32Array = mdt.get_vertex_weights(ovi)
-				for b in range(4):
-					bones.append(bs[b] if b < bs.size() else 0)
-				for w in range(4):
-					weights.append(ws[w] if w < ws.size() else 0.0)
-			indices.append(vmap[ovi])
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for idx in indices:
-		st.set_uv(uvs[idx])
-		st.set_uv2(uv2s[idx])
-		st.set_color(colors[idx])
-		var b4 := PackedInt32Array([bones[idx * 4], bones[idx * 4 + 1], bones[idx * 4 + 2], bones[idx * 4 + 3]])
-		var w4 := PackedFloat32Array([weights[idx * 4], weights[idx * 4 + 1], weights[idx * 4 + 2], weights[idx * 4 + 3]])
-		st.set_bones(b4)
-		st.set_weights(w4)
-		st.add_vertex(verts[idx])
-	st.generate_normals()
-	st.generate_tangents()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+	var push: float = [0.0, 0.0016, 0.0065, 0.012, 0.020][stage]
+	var drop: float = [0.0, 0.0, 0.010, 0.032, 0.067][stage]
+	const CENTER := 0.009
+	for tri in range(0, count, 3):
+		var a := order[tri] if not order.is_empty() else tri
+		var b := order[tri+1] if not order.is_empty() else tri+1
+		var c := order[tri+2] if not order.is_empty() else tri+2
+		var p := (points[a] + points[b] + points[c])/3.0
+		var side := absf(p.x - CENTER)
+		if stage == 0:
+			if p.y < 3.305 or (p.z > 0.078 and p.y < 3.51) or (p.z > -0.10 and p.y < 3.445):
+				continue
+			if side > 0.173 or (side > 0.137 and p.z > -0.115 and p.z < 0.048 and p.y < 3.514):
+				continue
+		else:
+			if p.y < 3.214 or p.y > 3.478 or side > 0.159 or p.z < 0.011:
+				continue
+			# Avoid inner lips, teeth, nose, eyelids and ear geometry.
+			if side < 0.065 and p.y > 3.396:
+				continue
+			if side < 0.055 and p.y > 3.315 and p.y < 3.382 and p.z < 0.197:
+				continue
+			if side < 0.03 and absf(p.y - 3.346) < 0.009:
+				continue
+		for vi in [a,b,c]:
+			if remap[vi] == -1:
+				remap[vi] = verts.size()
+				var v := points[vi]
+				var n := src_n[vi]
+				var x := v.x - CENTER
+				var ax := absf(x)
+				var result := v
+				var shade := 1.0
+				if stage == 0:
+					result += n * 0.0024
+					# Polar scalp coordinates keep the grain fine at the hairline.
+					var radial := Vector2(x, v.z - 0.007)
+					uvs.append(radial.normalized() * atan2(radial.length(), v.y-3.502) * 0.52)
+				else:
+					var chin := smoothstep(0.0, 0.083, 3.335-v.y) * smoothstep(0.041, 0.186, v.z)
+					var jaw := 1.0 - 0.50 * smoothstep(0.042, 0.14, ax)
+					var upper := lerpf(3.355, 3.444, smoothstep(0.047,0.154,ax))
+					var depth := 0.38 + 0.62*smoothstep(-0.02,0.035,upper-v.y)
+					var front := Vector3(x*5.2, -0.25*chin, 1.0).normalized()
+					n = n.lerp(front, 0.44).normalized()
+					result += n * push * depth
+					result.y -= drop * chin * jaw
+					result.x += x * drop * chin
+					shade = 0.78 + 0.22 * depth
+					var yaw := atan2(x, maxf(0.03, v.z + 0.038))
+					# The moustache grows away from the philtrum.
+					var lip := (1.0-smoothstep(0.028, 0.062, ax)) * smoothstep(3.344,3.364,v.y)
+					yaw += 2.8*x*lip*smoothstep(3.350,3.389,v.y)
+					uvs.append(Vector2(yaw*1.04 + 0.5, (3.446-result.y)*4.85))
+				verts.append(result)
+				normals.append(n)
+				uv2s.append(Vector2(x,v.y))
+				colors.append(Color(shade, (v.z+0.3)/0.6, 0, 1))
+				for k in stride:
+					bones.append(src_b[vi*stride+k])
+					weights.append(src_w[vi*stride+k])
+			indices.append(remap[vi])
+	if indices.is_empty():
+		return mesh
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_TEX_UV2] = uv2s
+	arr[Mesh.ARRAY_COLOR] = colors
+	if stride > 0:
+		arr[Mesh.ARRAY_BONES] = bones
+		arr[Mesh.ARRAY_WEIGHTS] = weights
+	arr[Mesh.ARRAY_INDEX] = indices
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if stride == 8 else 0)
 	return mesh
-
-static var _beard_shader_cache: Shader = null
-
-static func _beard_material(color: Color, stage: int) -> ShaderMaterial:
-	if _beard_shader_cache == null:
-		_beard_shader_cache = Shader.new()
-		_beard_shader_cache.code = """
-shader_type spatial;
-render_mode blend_mix, depth_prepass_alpha, cull_disabled, diffuse_burley, specular_schlick_ggx;
-
-uniform vec3 hair_color : source_color = vec3(0.22, 0.14, 0.08);
-uniform float stage_density = 0.85;
-uniform float strand_freq = 72.0;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-void fragment() {
-	float ax = abs(UV2.x);
-	float fy = UV2.y;
-
-	// 1) Linea anatomica de la mejilla y del bigote: curva concava natural desde
-	// la patilla hasta la comisura del bigote, con ligera ondulacion folicular
-	float strand_wave = (noise2(vec2(UV.x * strand_freq * 0.85, 2.7)) - 0.5) * 0.0045;
-	float cheek_t = clamp((ax - 0.032) / 0.095, 0.0, 1.0);
-	float cheek_curve = mix(3.354, 3.434, pow(cheek_t, 1.25)) + strand_wave;
-	float philtrum_dip = 0.0035 * exp(-pow(ax / 0.008, 2.0));
-	float mustache_top = 3.382 - philtrum_dip - 0.014 * smoothstep(0.014, 0.040, ax) + strand_wave * 0.5;
-	float must_blend = smoothstep(0.044, 0.024, ax);
-	float upper_line = mix(cheek_curve, mustache_top, must_blend);
-
-	// 2) Recorte eliptico amplio y suave sobre los labios (sin bigotes colgando dentro de la boca)
-	float lip_x = ax / 0.034;
-	float lip_y = (fy - 3.345) / 0.0145;
-	float lip_r = sqrt(lip_x * lip_x + lip_y * lip_y);
-	float mouth_mask = smoothstep(0.86, 1.26, lip_r);
-	float soul_gap = 1.0;
-	if (fy < 3.337 && fy > 3.321 && ax > 0.011 && ax < 0.028) {
-		float g = smoothstep(0.011, 0.019, ax) * smoothstep(0.028, 0.019, ax);
-		soul_gap = 1.0 - 0.60 * g * smoothstep(3.321, 3.330, fy) * smoothstep(3.337, 3.330, fy);
-	}
-
-	// 3) Transiciones amplias y difuminadas en mejilla, cuello y patillas
-	float top_fade = smoothstep(upper_line + 0.005, upper_line - 0.024, fy);
-	float neck_wave = strand_wave * (1.0 - COLOR.b * 0.6);
-	float neck_line = mix(3.250, 3.272, clamp(ax / 0.12, 0.0, 1.0)) + neck_wave;
-	float bot_fade = mix(smoothstep(neck_line - 0.005, neck_line + 0.024, fy), 1.0, COLOR.b * 0.85);
-	float side_fade = smoothstep(0.140, 0.114, ax);
-	float shape_mask = clamp(top_fade * bot_fade * side_fade * mouth_mask * soul_gap, 0.0, 1.0);
-
-	// 4) Hebras finas multicapa + foliculos
-	vec2 uv_fine = vec2(UV.x * strand_freq, UV.y * (strand_freq * 0.24));
-	vec2 uv_micro = vec2(UV.x * (strand_freq * 1.85), UV.y * (strand_freq * 0.42));
-	float s1 = noise2(uv_fine);
-	float s2 = noise2(uv_micro + vec2(11.7, 4.3));
-	float pore = noise2(UV * (strand_freq * 1.6) + vec2(3.1, 9.2));
-	float hairs = s1 * 0.42 + s2 * 0.38 + pore * 0.20;
-
-	// 5) Color natural acorde al pelo
-	vec3 dark_tone = hair_color * 0.72;
-	vec3 light_tone = min(vec3(1.0), hair_color * 1.10 + vec3(0.02, 0.015, 0.008));
-	vec3 col = mix(dark_tone, light_tone, smoothstep(0.22, 0.82, hairs));
-	col *= mix(0.84, 1.0, COLOR.r);
-
-	// 6) Degradado progresivo en los bordes + pelillos sueltos
-	float soft_outline = pow(shape_mask, 0.75);
-	float hair_modulation = mix(0.35 + 0.65 * smoothstep(0.25, 0.82, hairs), 0.90 + 0.10 * hairs, smoothstep(0.25, 0.75, shape_mask));
-	float alpha = clamp(soft_outline * hair_modulation * stage_density, 0.0, 1.0);
-
-	float dx = noise2(uv_micro + vec2(0.4, 0.0)) - s2;
-	float dy = noise2(uv_micro + vec2(0.0, 0.4)) - s2;
-	NORMAL_MAP = normalize(vec3(-dx * 0.55, -dy * 0.25, 1.0)) * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = 0.38;
-
-	ALBEDO = col;
-	ROUGHNESS = mix(0.86, 0.76, hairs);
-	SPECULAR = 0.20;
-	ALPHA = alpha;
-}
-"""
-	var mat := ShaderMaterial.new()
-	mat.shader = _beard_shader_cache
-	var base := Color(
-		clampf(pow(maxf(color.r, 0.02), 0.75) * 0.84, 0.04, 0.92),
-		clampf(pow(maxf(color.g, 0.015), 0.77) * 0.82, 0.03, 0.88),
-		clampf(pow(maxf(color.b, 0.01), 0.79) * 0.80, 0.02, 0.82)
-	)
-	var density: float = [0.0, 0.46, 0.82, 0.96, 1.0][clampi(stage, 0, 4)]
-	var freq: float = [72.0, 92.0, 78.0, 68.0, 62.0][clampi(stage, 0, 4)]
-	mat.set_shader_parameter("hair_color", Vector3(base.r, base.g, base.b))
-	mat.set_shader_parameter("stage_density", density)
-	mat.set_shader_parameter("strand_freq", freq)
-	return mat

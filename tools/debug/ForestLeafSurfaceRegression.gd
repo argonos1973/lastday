@@ -68,5 +68,56 @@ func run():
 	for i in range(8):await process_frame
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("res://build/tmp/leaf_real_surface.png")
+	errors += await _check_stream(w,trees)
 	print("LEAF_SURFACE checked=",checked," previously_buried=",old_buried," build_ms=",build_ms," errors=",errors)
 	quit(0 if errors==0 else 1)
+
+func _check_stream(world: Node3D, trees: Array) -> int:
+	const Litter = preload("res://scripts/ForestLeafLitter.gd")
+	const Baker = preload("res://tools/debug/BakeCloudLitter.gd")
+	var original := Baker.buffers_from(world)
+	for node in world.get_children():
+		if str(node.name).begins_with("ForestLeafLitter_"):
+			node.free()
+	var saved_rng: int = world._world_rng.state
+	var stream := Litter.new()
+	stream.setup(world,trees+[Vector3(-160,0,-160)])
+	# Later collision bodies, including streamed trunks, must not change the
+	# surface chosen by the generator. Cover this entire grove with one.
+	var late_body := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(80,1,80)
+	collision.shape = box
+	late_body.position = Vector3(150,15,150)
+	late_body.add_child(collision)
+	world.add_child(late_body)
+	await physics_frame
+	await physics_frame
+	var errors := 0
+	var near := Vector3(150,0,150)
+	var far := Vector3(-160,0,-160)
+	# Interrupt a pending job, visit the opposite side and return twice.
+	stream.update_focus(near,100)
+	for focus: Vector3 in [far,near,far,near]:
+		stream.update_focus(focus,1000)
+		for i in 2000:
+			if not stream.has_visible_pending():
+				break
+			await process_frame
+			stream.update_focus(focus,1000)
+		if stream.has_visible_pending():
+			push_error("Visible leaf cells never finished loading")
+			return errors + 1
+		await process_frame
+		var actual := Baker.buffers_from(world)
+		if focus == near and (original.is_empty() or actual != original):
+			push_error("Streaming changed the order, transform or colour of leaf clusters")
+			errors += 1
+		if focus == far and (actual.is_empty() or actual.keys().any(func(key): return original.has(key))):
+			push_error("Distant leaf cells were not released or the new focus was empty")
+			errors += 1
+	if saved_rng != world._world_rng.state:
+		errors += 1
+	print("LEAF_STREAM cells=",original.size()," errors=",errors)
+	return errors

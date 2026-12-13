@@ -990,6 +990,8 @@ func _ready() -> void:
 
 func _prepare_world_entry_details() -> void:
 	_set_loading_phase("Preparando entorno cercano...")
+	var detail_started := Time.get_ticks_msec()
+	_litter_warming = true
 	var initial_animals: Array = []
 	if net != null and net.is_connected and not net.is_host:
 		initial_animals = net.animals.keys()
@@ -998,6 +1000,7 @@ func _prepare_world_entry_details() -> void:
 		_process_pending_puppets()
 		if not initial_animals.is_empty(): _update_puppet_animals()
 		var pending: bool = is_instance_valid(_near_ground_cover) and not _near_ground_cover.pending.is_empty()
+		pending = pending or (_leaf_litter != null and _leaf_litter.has_visible_pending() and get_viewport().get_camera_3d() != null)
 		pending = pending or (player.third_person_model != null and not _pending_puppets.is_empty())
 		for aid in initial_animals:
 			if net.animals.has(aid) and not _collected_animal_tombstones.has(aid) and not is_instance_valid(puppet_animals.get(aid)):
@@ -1005,6 +1008,9 @@ func _prepare_world_entry_details() -> void:
 				break
 		if not pending: break
 		await get_tree().process_frame
+	_litter_warming = false
+	if _leaf_litter != null:
+		print("[GEN] near_details_with_litter=",Time.get_ticks_msec()-detail_started,"ms")
 
 var _entry_render_focus := Vector3.INF
 
@@ -1398,27 +1404,37 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 var _near_ground_cover: Node3D
+const LeafLitter = preload("res://scripts/ForestLeafLitter.gd")
+var _leaf_litter: LeafLitter
+var _litter_warming := false
+var _litter_frame := -1
 
 func _update_near_ground_cover() -> void:
 	if net != null and net.is_dedicated_server:
 		return
-	if player == null or not is_instance_valid(player) or _grass_batch_nodes.is_empty():
+	if player == null or not is_instance_valid(player):
 		return
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
 		return
 	if _entry_render_focus.is_finite():
 		return
+	# Orbiting the normal third-person camera must not stream/rebuild ground
+	# detail on either side of a cell boundary around a stationary player.
+	var focus: Vector3 = player.global_position
+	if focus.distance_squared_to(camera.global_position) > 12.0 * 12.0:
+		focus = camera.global_position # detached/aerial views still need detail
+	# Main._process and the entry warm-up can run during the same frame.
+	if _leaf_litter != null and _litter_frame != Engine.get_process_frames():
+		_litter_frame = Engine.get_process_frames()
+		_leaf_litter.update_focus(focus, 8000 if _litter_warming else 0)
+	if _grass_batch_nodes.is_empty():
+		return
 	if not is_instance_valid(_near_ground_cover):
 		_near_ground_cover = preload("res://scripts/NearGroundCover.gd").new()
 		_near_ground_cover.name = "NearGroundCover"
 		add_child(_near_ground_cover)
 		_near_ground_cover.setup(self)
-	# Orbiting the normal third-person camera must not stream/rebuild grass
-	# chunks on either side of a cell boundary around a stationary player.
-	var focus: Vector3 = player.global_position
-	if focus.distance_squared_to(camera.global_position) > 12.0 * 12.0:
-		focus = camera.global_position # detached/aerial views still need detail
 	_near_ground_cover.update_focus(focus, GraphicsSettings.detail_factor())
 
 func _process(delta: float) -> void:
@@ -8697,8 +8713,15 @@ func _create_map() -> void:
 		if _loading_label != null:
 			_set_loading_phase("Plantando la hojarasca...")
 		_gt = Time.get_ticks_msec()
-		await preload("res://scripts/ForestLeafLitter.gd").build(self, floor_positions)
-		print("[GEN] litter=", Time.get_ticks_msec()-_gt, "ms")
+		if GraphicsSettings.cloud_mode():
+			await LeafLitter.build(self, floor_positions)
+			print("[GEN] litter=", Time.get_ticks_msec()-_gt, "ms")
+		else:
+			# Actual saved/network spawn is resolved later. Warm its visible
+			# cells in _prepare_world_entry_details before showing the player.
+			_leaf_litter = LeafLitter.new()
+			_leaf_litter.setup(self, floor_positions)
+			print("[GEN] litter_index=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
 		preload("res://scripts/ForestFloorCover.gd").apply(self, floor_positions)
 		print("[GEN] floorcover=", Time.get_ticks_msec()-_gt, "ms")

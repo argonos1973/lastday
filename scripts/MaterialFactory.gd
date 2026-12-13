@@ -284,16 +284,24 @@ static func _cloth_prefix(kind: String) -> String:
 		return "garment_" + kind
 	return "cloth_" + kind
 
+static func skin_tint(tint: Color) -> Color:
+	# The diffuse atlas already contains melanin. Keep detail in the shadows
+	# of deep tones instead of multiplying the full absorption twice.
+	var lift := 1.0 - smoothstep(.22, .58, tint.r)
+	return Color(tint.r*(1.+.42*lift), tint.g*(1.+.54*lift), tint.b*(1.+.69*lift), tint.a)
+
 static func skin_detail(material: StandardMaterial3D) -> void:
 	# These FBX materials used the same gloss image as roughness AND metalness.
 	# Skin is dielectric; keep its authored color/normal atlas and user tint.
 	material.metallic = 0.0
 	material.metallic_texture = null
 	material.roughness_texture = null
-	material.roughness = 0.58
-	material.metallic_specular = 0.35
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.roughness = 0.62
+	material.metallic_specular = 0.29
 	material.normal_enabled = material.normal_texture != null
-	material.normal_scale = 0.65
+	material.normal_scale = 0.74
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 static func character_face_detail(model: Node3D) -> void:
@@ -307,9 +315,9 @@ static func character_face_detail(model: Node3D) -> void:
 		if not _mat_cache.has(key):
 			var material := source.duplicate() as StandardMaterial3D
 			skin_detail(material)
-			material.roughness = 0.2
-			material.metallic_specular = 0.5
-			material.normal_scale = 0.15
+			material.roughness = 0.29
+			material.metallic_specular = 0.36
+			material.normal_enabled = false
 			_mat_cache[key] = material
 		eyes.material_override = _mat_cache[key]
 	var lashes := model.find_child("Eyelashes", true, false) as MeshInstance3D
@@ -318,15 +326,20 @@ static func character_face_detail(model: Node3D) -> void:
 			var material := StandardMaterial3D.new()
 			material.albedo_texture = load_texture("res://assets/textures/clothing/eyelashes.png")
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			material.alpha_scissor_threshold = 0.35
+			material.alpha_scissor_threshold = 0.83
+			material.albedo_color = Color(1., .98, .93)
 			material.cull_mode = BaseMaterial3D.CULL_DISABLED
 			material.roughness = 0.7
 			material.metallic_specular = 0.2
 			_mat_cache["eyelashes"] = material
+		lashes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lashes.material_override = _mat_cache["eyelashes"]
 
 static func cloth_detail(m: StandardMaterial3D, kind: String, unit_scale: float = 1.0) -> void:
 	var prefix := _cloth_prefix(kind)
+	if kind in ["top", "jersey"]:
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
 	m.normal_enabled = true
 	m.normal_texture = load_texture(CLOTH_DIR + prefix + "_normal.png")
 	# Leather has broader grain; woven fabric needs subtler relief at game distance.

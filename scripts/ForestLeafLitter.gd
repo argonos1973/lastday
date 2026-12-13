@@ -4,7 +4,7 @@ const Cache := preload("res://scripts/CloudLitterCache.gd")
 const Graphics := preload("res://scripts/GraphicsSettings.gd")
 
 static func build(world: Node3D, trees: Array) -> void:
-	var clusters_per_tree := maxi(1, roundi(72.0 * Graphics.vegetation_density_factor()))
+	var clusters_per_tree := _cluster_count()
 	var buffers := {}
 	if Graphics.cloud_mode():
 		var path := OS.get_environment("LD_CLOUD_LITTER_CACHE")
@@ -21,34 +21,38 @@ static func build(world: Node3D, trees: Array) -> void:
 		batches = await _place_clusters(world, trees, clusters_per_tree)
 	var mesh := _leaf_mesh()
 	var material := _leaf_material()
-	var distance := Graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, 55.0) if Graphics.cloud_mode() else 55.0
+	var distance := Graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, VISIBLE) if Graphics.cloud_mode() else VISIBLE
 	var slice_start := Time.get_ticks_usec()
 	for key: Vector2i in (batches if buffers.is_empty() else buffers):
 		if Time.get_ticks_usec()-slice_start >= 10000:
 			await world.get_tree().process_frame
 			slice_start=Time.get_ticks_usec()
-		var node := MultiMeshInstance3D.new()
-		node.name="ForestLeafLitter_%s_%s"%[key.x,key.y]
-		node.position=Vector3((key.x+.5)*16,0,(key.y+.5)*16)
-		node.multimesh=MultiMesh.new()
-		node.multimesh.transform_format=MultiMesh.TRANSFORM_3D
-		node.multimesh.use_colors=true
-		node.multimesh.mesh=mesh
-		if not buffers.is_empty():
-			var buffer: PackedFloat32Array = buffers[key]
-			node.multimesh.instance_count = buffer.size() / Cache.FLOATS_PER_INSTANCE
-			node.multimesh.buffer = buffer
-		else:
-			node.multimesh.instance_count=batches[key].size()
-			for i in range(batches[key].size()):
-				var transform: Transform3D=batches[key][i][0]
-				transform.origin-=node.position
-				node.multimesh.set_instance_transform(i,transform)
-				node.multimesh.set_instance_color(i,batches[key][i][1])
-		node.material_override=material
-		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.visibility_range_end=distance
-		world.add_child(node)
+		_add_batch(world,key,mesh,material,distance,batches.get(key,[]),buffers.get(key,PackedFloat32Array()))
+
+static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, material: ShaderMaterial, distance: float,
+		instances: Array, buffer := PackedFloat32Array()) -> MultiMeshInstance3D:
+	var node := MultiMeshInstance3D.new()
+	node.name="ForestLeafLitter_%s_%s"%[key.x,key.y]
+	node.position=Vector3((key.x+.5)*CELL,0,(key.y+.5)*CELL)
+	node.multimesh=MultiMesh.new()
+	node.multimesh.transform_format=MultiMesh.TRANSFORM_3D
+	node.multimesh.use_colors=true
+	node.multimesh.mesh=mesh
+	if not buffer.is_empty():
+		node.multimesh.instance_count = buffer.size() / Cache.FLOATS_PER_INSTANCE
+		node.multimesh.buffer = buffer
+	else:
+		node.multimesh.instance_count=instances.size()
+		for i in instances.size():
+			var transform: Transform3D=instances[i][0]
+			transform.origin-=node.position
+			node.multimesh.set_instance_transform(i,transform)
+			node.multimesh.set_instance_color(i,instances[i][1])
+	node.material_override=material
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.visibility_range_end=distance
+	world.add_child(node)
+	return node
 
 static func _leaf_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -126,63 +130,201 @@ void fragment(){
 	material.shader = shader
 	return material
 
+# Only 55 m of curled leaves are visible. Index each source against every
+# 16 m cell its 4 m crown can reach, preserving the original tree order.
+# The continuous forest floor texture still covers the entire map.
+const CELL := 16.0
+const CROWN := 4.0
+const VISIBLE := 55.0
+# Include half a cell diagonal, up to 12 m of camera orbit and the 6 m
+# between focus refreshes. The extra 24 m are prepared while travelling.
+const WARM_RADIUS := 85.0
+const PREFETCH_RADIUS := WARM_RADIUS + 24.0
+const RELEASE_RADIUS := PREFETCH_RADIUS + 24.0
+
+var _world: Node3D
+var _mesh: ArrayMesh
+var _material: ShaderMaterial
+var _clusters: int
+var _sources := {}
+var _resident := {}
+var _pending: Array[Vector2i] = []
+var _centre := Vector2.INF
+var _previous_focus := Vector2.INF
+var _placement: Placement
+var _current := Vector2i.MAX
+var _tree_index := 0
+var _candidate_index := 0
+var _rng := RandomNumberGenerator.new()
+
+static func _cluster_count() -> int:
+	return maxi(1, roundi(72.0 * Graphics.vegetation_density_factor()))
+
+static func _cell(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x / CELL), floori(z / CELL))
+
+func setup(world: Node3D, trees: Array) -> void:
+	_world = world
+	_mesh = _leaf_mesh()
+	_material = _leaf_material()
+	_clusters = _cluster_count()
+	_placement = Placement.new(world, true)
+	for tree: Vector3 in trees:
+		var low := _cell(tree.x-CROWN, tree.z-CROWN)
+		var high := _cell(tree.x+CROWN, tree.z+CROWN)
+		for x in range(low.x,high.x+1):
+			for z in range(low.y,high.y+1):
+				var key := Vector2i(x,z)
+				if not _sources.has(key):
+					_sources[key] = []
+				_sources[key].append(tree)
+
+func _distance_squared(key: Vector2i) -> float:
+	return _centre.distance_squared_to((Vector2(key)+Vector2(.5,.5))*CELL)
+
+func _refresh(centre: Vector2) -> void:
+	_centre = centre
+	# Don't keep collecting RIDs of unloaded tree colliders and actors.
+	if not _placement.excluded.is_empty():
+		_placement.excluded.clear()
+		_placement.query.exclude = _placement.excluded
+	for key: Vector2i in _resident.keys():
+		if _distance_squared(key) > RELEASE_RADIUS*RELEASE_RADIUS:
+			if is_instance_valid(_resident[key]):
+				_resident[key].queue_free()
+			_resident.erase(key)
+	_pending.clear()
+	var origin := _cell(centre.x,centre.y)
+	var steps := ceili(PREFETCH_RADIUS/CELL)
+	for x in range(origin.x-steps,origin.x+steps+1):
+		for z in range(origin.y-steps,origin.y+steps+1):
+			var key := Vector2i(x,z)
+			if _sources.has(key) and not _resident.has(key) and _distance_squared(key) <= PREFETCH_RADIUS*PREFETCH_RADIUS:
+				_pending.append(key)
+	_pending.sort_custom(func(a: Vector2i,b: Vector2i) -> bool: return _distance_squared(a) > _distance_squared(b))
+
+func has_visible_pending() -> bool:
+	return not _pending.is_empty() and _distance_squared(_pending.back()) <= WARM_RADIUS*WARM_RADIUS
+
+func update_focus(focus: Vector3, budget_us := 0) -> void:
+	var point := Vector2(focus.x,focus.z)
+	if not point.is_finite():
+		return
+	# At 6 m/s the camera moves 0.2 m per frame at 30 FPS, or 0.6 m at
+	# 10 FPS. Keep the work per metre similar without a spike on teleports.
+	var stride := point.distance_to(_previous_focus)
+	_previous_focus = point
+	var moved := point.distance_squared_to(_centre) >= 36.0
+	if not moved and _pending.is_empty():
+		return
+	if budget_us <= 0:
+		budget_us = roundi(clampf(stride*6000.0,1200.0,3600.0))
+	var deadline := Time.get_ticks_usec() + budget_us
+	if moved:
+		_refresh(point)
+	# A dense cell may span many frames. Resume the exact RNG draw on the
+	# next tick. A teleport can discard partial work without attaching it.
+	while not _pending.is_empty() and Time.get_ticks_usec() < deadline:
+		var key: Vector2i = _pending.back()
+		if _current != key:
+			_current = key
+			_tree_index = 0
+			_candidate_index = 0
+			_placement.instances.clear()
+		var sources: Array = _sources[key]
+		while _tree_index < sources.size():
+			var tree: Vector3 = sources[_tree_index]
+			if _candidate_index == 0:
+				_rng.seed = hash(tree)^0x1EAFF
+			while _candidate_index < _clusters:
+				if _candidate_index % 4 == 0 and Time.get_ticks_usec() >= deadline:
+					return
+				_placement.sample(_world,tree,_rng,key)
+				_candidate_index += 1
+			_tree_index += 1
+			_candidate_index = 0
+		var instances := _placement.instances
+		_resident[key] = null if instances.is_empty() else _add_batch(_world,key,_mesh,_material,VISIBLE,instances)
+		_pending.pop_back()
+		_current = Vector2i.MAX
+
+# Cloud baking, cache misses and isolated previews still generate every
+# cell. Both modes use the same seven RNG draws and ground test per cluster.
 static func _place_clusters(world: Node3D, trees: Array, cluster_count: int) -> Dictionary:
-	# Reuse one query and exclusion list: one probe gives both height and
-	# normal, instead of five probes per cluster. Never clamp to the analytic
-	# hill: its smoothed profile differs from the rendered mesh.
-	var analytic_ground := Graphics.cloud_mode()
-	var query := PhysicsRayQueryParameters3D.new()
-	query.collision_mask = 1
-	var excluded: Array[RID] = []
-	for prop in world.get_tree().get_nodes_in_group("prop_collision"):
-		if prop is CollisionObject3D: excluded.append(prop.get_rid())
-	query.exclude = excluded
-	var space := world.get_world_3d().direct_space_state
-	var batches: Dictionary = {}
+	var placement := Placement.new(world, false)
 	var slice_start := Time.get_ticks_usec()
+	var rng := RandomNumberGenerator.new()
 	for tree: Vector3 in trees:
 		if Time.get_ticks_usec()-slice_start >= 10000:
 			await world.get_tree().process_frame
 			slice_start=Time.get_ticks_usec()
-		var rng := RandomNumberGenerator.new()
 		rng.seed=hash(tree)^0x1EAFF
 		for i in range(cluster_count):
-			var angle := rng.randf_range(0,TAU)
-			var pos := tree+Vector3(cos(angle),0,sin(angle))*rng.randf_range(.3,4.0)
-			var yaw := rng.randf_range(0,TAU)
-			var scale_value := rng.randf_range(.65,1.3)
-			# Near-white tint: vertex colors carry the leaf tones, this only
-			# shifts each cluster's overall warmth/brightness a little.
-			var color := Color(rng.randf_range(.86,1.0),rng.randf_range(.82,1.0),rng.randf_range(.76,1.0))
-			if not world._can_place_ground_vegetation(pos): continue
-			var normal := Vector3.UP
-			if analytic_ground:
-				# The analytic hill function mirrors the rendered terrain mesh.  In
-				# cloud mode avoid one physics raycast per cluster; those probes were
-				# a dominant world-generation cost on the single-socket test server.
-				pos.y = world._get_ground_height(pos) + .018
-				var dx_cloud: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
-				var dz_cloud: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
-				normal = Vector3(-dx_cloud,1,-dz_cloud).normalized()
-			else:
-				# Short probe around the analytic height: terrain cannot sit
-				# farther than a few meters from it, so +-35 m always brackets it.
-				var gy0: float = world._get_ground_height(pos)
-				query.from = Vector3(pos.x,gy0+35,pos.z)
-				query.to = Vector3(pos.x,gy0-35,pos.z)
-				var hit := space.intersect_ray(query)
-				if not hit.is_empty():
-					pos.y = hit.position.y + .018
-					normal = hit.normal
-				else:
-					# Supports isolated previews without physics terrain.
-					pos.y = world._get_ground_height(pos) + .018
-					var dx: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
-					var dz: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
-					normal = Vector3(-dx,1,-dz).normalized()
-			if normal.y < .64: continue
-			var basis := Basis(Quaternion(Vector3.UP,normal))*Basis(Vector3.UP,yaw)
-			var key := Vector2i(floori(pos.x/16),floori(pos.z/16))
-			if not batches.has(key): batches[key]=[]
-			batches[key].append([Transform3D(basis.scaled(Vector3.ONE*scale_value),pos),color])
-	return batches
+			placement.sample(world,tree,rng,Vector2i.MAX)
+	return placement.batches
+
+class Placement:
+	var analytic := Graphics.cloud_mode()
+	var query := PhysicsRayQueryParameters3D.new()
+	var supports := {}
+	var streaming: bool
+	var excluded: Array[RID] = []
+	var batches := {}
+	var instances := []
+
+	func _init(world: Node3D, deferred_sampling: bool) -> void:
+		streaming = deferred_sampling
+		query.collision_mask = 1
+		if streaming:
+			# Keep the original static surfaces. Newly spawned characters,
+			# dropped loot, shelters and nearby tree colliders must never lift
+			# a regenerated leaf onto a moving body, a roof or a tree trunk.
+			for body: StaticBody3D in world.find_children("*","StaticBody3D",true,false):
+				if body.collision_layer & 1 and not body.is_in_group("prop_collision"):
+					supports[body.get_rid()] = true
+		elif not analytic:
+			for prop in world.get_tree().get_nodes_in_group("prop_collision"):
+				if prop is CollisionObject3D:
+					excluded.append(prop.get_rid())
+			query.exclude = excluded
+
+	func sample(world: Node3D, tree: Vector3, rng: RandomNumberGenerator, cell: Vector2i) -> void:
+		var angle := rng.randf_range(0,TAU)
+		var pos := tree+Vector3(cos(angle),0,sin(angle))*rng.randf_range(.3,CROWN)
+		var yaw := rng.randf_range(0,TAU)
+		var scale_value := rng.randf_range(.65,1.3)
+		var color := Color(rng.randf_range(.86,1.0),rng.randf_range(.82,1.0),rng.randf_range(.76,1.0))
+		var key := Vector2i(floori(pos.x/CELL),floori(pos.z/CELL))
+		if streaming and key != cell:
+			return
+		if not world._can_place_ground_vegetation(pos):
+			return
+		var ground: float = world._get_ground_height(pos)
+		var hit := {}
+		if not analytic:
+			query.from = Vector3(pos.x,ground+35,pos.z)
+			query.to = Vector3(pos.x,ground-35,pos.z)
+			var space := world.get_world_3d().direct_space_state
+			hit = space.intersect_ray(query)
+			while streaming and not hit.is_empty() and not supports.has(hit.rid):
+				excluded.append(hit.rid)
+				query.exclude = excluded
+				hit = space.intersect_ray(query)
+		var normal: Vector3
+		if not hit.is_empty():
+			pos.y = hit.position.y + .018
+			normal = hit.normal
+		else:
+			# Cloud sessions and isolated previews without a physics surface.
+			pos.y = ground + .018
+			var dx: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
+			var dz: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
+			normal = Vector3(-dx,1,-dz).normalized()
+		if normal.y < .64:
+			return
+		var basis := Basis(Quaternion(Vector3.UP,normal))*Basis(Vector3.UP,yaw)
+		if not streaming:
+			if not batches.has(key):
+				batches[key] = []
+			instances = batches[key]
+		instances.append([Transform3D(basis.scaled(Vector3.ONE*scale_value),pos),color])

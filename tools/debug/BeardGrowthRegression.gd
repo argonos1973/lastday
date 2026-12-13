@@ -67,6 +67,47 @@ func run() -> void:
 	check(beard.visible, "GrowingBeard visible con stage > 0")
 	check(monotonic_ok, "La malla de barba existe y crece coherentemente por stage")
 
+	# All six cuts use the same head but never bake the wearer's colour
+	# into a shared mesh. Switching cuts must not rebuild a growing beard.
+	var hair := actor.third_person_model.find_child("Hair", true, false) as MeshInstance3D
+	var head := actor.third_person_model.find_child("HeadMesh", true, false) as MeshInstance3D
+	var first_head := head.mesh
+	var long_beard := beard.mesh
+	var styles := {}
+	var shared := true
+	var indexed := true
+	var elapsed := []
+	for pass_id in 2:
+		var start := Time.get_ticks_usec()
+		for style in Grooming.STYLES:
+			for stage in 5:
+				var dye := Color(.22,.15,.07) if pass_id == 0 else Color(.58,.42,.26)
+				Grooming.apply(actor.third_person_model, style, dye, stage)
+				if not styles.has(style):
+					styles[style] = hair.mesh
+				shared = shared and hair.mesh == styles[style] and hair.material_override is ShaderMaterial
+				if stage == 4:
+					shared = shared and beard.mesh == long_beard
+		elapsed.append(Time.get_ticks_usec()-start)
+	for style in styles:
+		var arrays: Array = styles[style].surface_get_arrays(0)
+		indexed = indexed and arrays[Mesh.ARRAY_INDEX] != null and arrays[Mesh.ARRAY_BONES].size() == arrays[Mesh.ARRAY_VERTEX].size()*4
+	var face: Array = beard.mesh.surface_get_arrays(0)
+	check(indexed and face[Mesh.ARRAY_INDEX] != null and face[Mesh.ARRAY_VERTEX].size() < face[Mesh.ARRAY_INDEX].size()/2, "Pelo y barba conservan índices y pesos del esqueleto")
+	check(shared and styles.size() == Grooming.STYLES.size(), "Los seis peinados y cinco etapas reutilizan geometría al cambiar el color")
+	print("GROOMING_30_CHANGES_US first=", elapsed[0], " repeat=", elapsed[1])
+	# A second face may inherit metadata when its shape is duplicated.
+	head.mesh = first_head.duplicate() as Mesh
+	Grooming.apply(actor.third_person_model, "long", Color(.58,.42,.26), 4)
+	check(beard.mesh != long_beard, "Una cabeza distinta no hereda la geometría de barba anterior")
+	head.mesh = first_head
+	beard.set_meta("headwear_original_visible", true)
+	Grooming.apply(actor.third_person_model, "buzz", Color(.2,.12,.05), 1)
+	check(not beard.visible and beard.get_meta("headwear_original_visible"), "La barba que crece bajo el pasamontañas sigue oculta")
+	Grooming.apply(actor.third_person_model, "buzz", Color(.2,.12,.05), 0)
+	preload("res://scripts/HeadwearFit.gd").restore_hair_visible(actor.third_person_model)
+	check(not beard.visible, "Quitar el pasamontañas tras afeitarse no restaura la barba")
+
 	# 4) Tick de crecimiento en PlayerController: detecta el cambio de stage y avisa
 	actor.is_puppet = false
 	actor.notice.connect(func(t): _notices.append(t))

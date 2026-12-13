@@ -1,5 +1,6 @@
 extends Control
 
+const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
 const NetworkManagerScript = preload("res://scripts/NetworkManager.gd")
 const SaveIntegration = preload("res://scripts/InicioSaveIntegration.gd")
 const GraphicsSettings = preload("res://scripts/GraphicsSettings.gd")
@@ -1396,9 +1397,12 @@ func _update_char_view() -> void:
 		if instance is Node3D:
 			var model := instance as Node3D
 			model.position = Vector3.ZERO
-			model.rotation_degrees = Vector3(0.0, -15.0, 0.0)
+			# Idle.fbx turns the upper torso to the side. Start facing the
+			# portrait camera, still allowing the player to drag to rotate.
+			model.rotation_degrees = Vector3(0.0, 13.0, 0.0)
 			model.scale = Vector3.ONE
 			_char_preview_anchor.add_child(model)
+			CharacterFaces.fit(model, cfg.get("skin", Color(0.8, 0.7, 0.6)))
 			if cfg.get("is_saved", false):
 				_apply_preview_colors(model, cfg)
 				SaveIntegration.apply_saved_equipment_preview(model, cfg)
@@ -1457,6 +1461,12 @@ func _play_preview_animation(model: Node3D) -> void:
 		var anim := src.duplicate(true)
 		anim.loop_mode = Animation.LOOP_LINEAR
 		_retarget_preview_animation(anim, model, player, skel)
+		# The idle leans forward. The head has no animation tracks in this
+		# preview, so one rest-relative correction is enough for both rigs.
+		var head := skel.find_bone(_resolve_preview_bone(skel, "mixamorig_Head"))
+		if head >= 0:
+			var rest := skel.get_bone_rest(head).basis.get_rotation_quaternion()
+			skel.set_bone_pose_rotation(head, rest * Quaternion(Vector3.RIGHT, deg_to_rad(-12.0)))
 		var lib := player.get_animation_library("preview") if player.has_animation_library("preview") else null
 		if lib == null:
 			lib = AnimationLibrary.new()
@@ -1683,7 +1693,7 @@ func _apply_preview_colors(model: Node3D, cfg: Dictionary, meter_units := false)
 		if name_lower == "body":
 			var original := mesh_inst.get_active_material(0) as StandardMaterial3D
 			var mat := original.duplicate() as StandardMaterial3D if original else StandardMaterial3D.new()
-			mat.albedo_color = skin_color
+			mat.albedo_color = MaterialFactory.skin_tint(skin_color)
 			MaterialFactory.skin_detail(mat)
 			mesh_inst.material_override = mat
 
