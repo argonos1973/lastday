@@ -500,7 +500,7 @@ static func _pavements(world: Node3D, server: bool) -> void:
     # Skip modules that would sit on an intersecting N-S roadway or overlap a N-S sidewalk corner
     var skip := false
     for xw in ns_lanes:
-     if absf(px - xw) < 5.8 and pz > -45.0 and pz < 141.0:
+     if absf(px - xw) < 5.8 and pz > -45.0 and (pz < 141.0 or (pz == 141.0 and xw in [0.0, 64.0])):
       skip = true
       break
     if skip:

@@ -903,8 +903,12 @@ func companion_shore_position(preferred: Vector3) -> Vector3:
 	return anchor # The player's already-validated landing remains the fallback.
 
 func _companion_dry(pos: Vector3) -> bool:
-	return (not world.has_method("get_river_depth_at") or world.get_river_depth_at(pos) <= .02) and (
-		not world.has_method("get_sea_depth_at") or world.get_sea_depth_at(pos) <= .02)
+	if world.has_method("get_river_depth_at") and world.get_river_depth_at(pos) > .02:
+		return false
+	# Footing is on the pier's deck, even where boats and fish have water below.
+	if world.has_method("get_sea_walk_depth_at"):
+		return world.get_sea_walk_depth_at(pos) <= .02
+	return not world.has_method("get_sea_depth_at") or world.get_sea_depth_at(pos) <= .02
 
 func _release_companion() -> void:
 	if is_instance_valid(companion):

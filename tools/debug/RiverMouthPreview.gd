@@ -4,6 +4,7 @@ extends SceneTree
 ##   Godot --path . --script tools/debug/RiverMouthPreview.gd -- --client-visuals --noon \
 ##     [--measure] [--preview-output=/abs/dir] [shot names...]
 ## Prints draw calls, primitives and CPU/GPU render time per view.
+## Add --mountains to compare the summit and ridges under the same game lighting.
 const Profile := preload("res://tools/debug/CombatProfileRunner.gd")
 const Mouth := preload("res://scripts/RiverMouth.gd")
 const Coast := preload("res://scripts/EastCoast.gd")
@@ -18,6 +19,23 @@ func _initialize() -> void:
 func _shots() -> Array:
 	var z := Mouth.Z
 	var seam := Mouth.SURFACE_SEAM_X
+	if "--valley" in OS.get_cmdline_user_args():
+		return [
+			["granja", Vector3(-118,6,984), Vector3(-78,3,953), 55.0],
+			["valle", Vector3(3,56,835), Vector3(-12,0,990), 65.0],
+			["huertos", Vector3(50,3,1068), Vector3(71,3,1032), 64.0],
+			["entrada", Vector3(72,3,840), Vector3(65,1,923), 67.0],
+			["prado", Vector3(-109,2,968), Vector3(-58,2,963), 68.0],
+		]
+	if "--mountains" in OS.get_cmdline_user_args():
+		return [
+			["norte", Vector3(-220,34,-391), Vector3(-355,15,-517), 52.0],
+			["sur", Vector3(188,50,377), Vector3(300,14,522), 52.0],
+			["interior", Vector3(-99,29,116), Vector3(-193,12,168), 52.0],
+			["cumbre", Vector3(-226,98,-230), Vector3(-375,37,-375), 55.0],
+			["cerca", Vector3(-228,27,-417), Vector3(-310,15,-478), 52.0],
+			["corta", Vector3(-289,46,-425), Vector3(-288,38,-455), 52.0],
+		]
 	if "--archipelago" in OS.get_cmdline_user_args():
 		var cape: Vector3 = Coast.Supplies.Lighthouse.origin()
 		return [
@@ -354,7 +372,8 @@ func run() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	DisplayServer.window_move_to_foreground()
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
-	if "--fast" in OS.get_cmdline_user_args():
+	# The fast river fixture omits the entire summit and its outcrops.
+	if "--fast" in OS.get_cmdline_user_args() and "--mountains" not in OS.get_cmdline_user_args() and "--valley" not in OS.get_cmdline_user_args():
 		await _fast_world()
 	else:
 		root.get_node("SaveGameManager").free()

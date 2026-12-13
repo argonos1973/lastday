@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 
+uniform bool farm_track = false;
 uniform sampler2D aggregate : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 
 float hash21(vec2 p) {
@@ -35,6 +36,9 @@ void fragment() {
 	float fine_noise = erosion(UV * 11.5);
 	// Break only the outer gravel lip; keep the traffic surface and collision.
 	float worn_edge = .95 + breakup_noise * .045 + fine_noise * .015;
+	if (farm_track) {
+		worn_edge = .81 + .24 * breakup_noise + .14 * (fine_noise - .5);
+	}
 	if (abs(across) > worn_edge) {
 		discard;
 	}
@@ -100,6 +104,11 @@ void fragment() {
 	vec3 n_perturb = normalize(vec3(-dFdx(h_here) * 3.2, 1.0, -dFdy(h_here) * 3.2));
 	NORMAL = normalize(mix(NORMAL, n_perturb, 0.42));
 
+	if (farm_track) {
+		float track = 1.0 - smoothstep(.025, .28, abs(abs(across) - .53 + (.5 - breakup_noise)*.23));
+		vec3 earth = mix(vec3(.095,.064,.043), vec3(.28,.201,.127), clamp(.26 + detail + pebbles*.8, 0., 1.));
+		road_col = earth * (.84 + .38 * chips) * (1.0 - track * (.24 + .38 * fine_noise));
+	}
 	ALBEDO = road_col;
 	float base_rough = mix(0.92, 0.78, rut * 0.5 + paint * 0.6);
 	ROUGHNESS = mix(base_rough, 0.26, wetness * 0.85);

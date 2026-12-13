@@ -396,6 +396,39 @@ def cabin_skin(s):
     tube([b, c], 0.021, GASKET, "Matte", 6)
 
 
+def flight_deck(s):
+    # Canted repeaters are readable over the glare shield from the eye point.
+    # The right-hand display is driven by the local pilot in RescueHelicopter.
+    p = V((s * 0.39, 1.57, -1.91))
+    tilt = Matrix.Rotation(-0.54, 3, "X")
+    up, face = tilt @ Y, tilt @ Z
+    box(p - 0.036 * Y, (0.694, 0.074, 0.218), GASKET, bevel=0.024)
+    box(p, (0.672, 0.144, 0.118), BLACK, rot=tilt, bevel=0.021)
+    box(p + face * 0.059, (0.646, 0.124, 0.012), STEEL, rot=tilt)
+    box(p + face * 0.066, (0.639, 0.117, 0.012), GASKET, rot=tilt)
+    box(p + face * 0.073, (0.378, 0.095, 0.008), "102023", rot=tilt)
+    if s < 0:
+        # Avionics status bars on the navigator side.
+        for i in range(12):
+            for j in range(1 + (7*i % 4)):
+                q = p + X * (0.028*i - 0.154) + up * (0.02*j - 0.03) + face * 0.079
+                box(q, (0.022, 0.014, 0.002), "72ced1" if j < 3 else YELLOW, rot=tilt)
+    for sign in (-1, 1):
+        q = p + X * sign * 0.25 + face * 0.073
+        tube([q, q + face * 0.009], 0.049, STEEL, n=20)
+        tube([q + face * 0.009, q + face * 0.012], 0.045, DARK, "Matte", n=20)
+        for i in range(11):
+            a = (i - 5) * 0.45
+            v = up * cos(a) + X * sin(a)
+            tick = q + face * 0.013 + v * 0.037
+            w = face.cross(v) * 0.0016
+            h = v * (0.006 if i % 2 == 0 else 0.003)
+            body.polygon([tick-w-h, tick+w-h, tick+w+h, tick-w+h], WHITE if i < 9 else ORANGE, "Matte", flip=True)
+        needle = q + face * 0.015
+        tube([needle, needle + up * 0.024 + X * sign * 0.021], 0.002, YELLOW, "Matte", n=5)
+        tube([needle, needle + face * 0.004], 0.006, STEEL)
+
+
 def interior():
     box((0, 0.695, -0.505), (1.44, 0.11, 3.19), NAVY, bevel=0.04)
     box((0, 1.52, 1.263), (1.38, 1.398, 0.1), BLACK, bevel=0.04)
@@ -434,6 +467,7 @@ def interior():
                     "Matte",
                 )
         # Raised coaming, flight instruments and switches.
+        flight_deck(s)
         p = V((s * 0.39, 1.315, -1.96))
         box(p, (0.763, 0.358, 0.30), GASKET, bevel=0.043)
         box(p + 0.19 * Y, (0.792, 0.049, 0.4), BLACK, bevel=0.018)
@@ -450,8 +484,12 @@ def interior():
             box(p + 0.193 * X + 0.195 * Z + (0.044 - 0.04 * k) * Y, (0.132 - 0.03 * k, 0.006, 0.005), "91c4c6")
         for x in (-0.14, 0.14):
             box((0.43 * s + x, 0.826, -1.89), (0.133, 0.026, 0.172), GASKET, rot=Matrix.Rotation(-0.34, 3, "X"))
-        tube([(0.43 * s, 0.72, -1.53), (0.43 * s, 0.956, -1.51), (0.43 * s, 1.203, -1.455)], 0.018, STEEL)
-        tube([(0.43 * s, 1.193, -1.455), (0.43 * s, 1.346, -1.423)], 0.031, BLACK, "Matte")
+        # A bent cyclic rising between the pilot's knees. Match rider_pose().
+        x = 0.43 * s
+        tube([(x, 0.72, -1.53), (x, 0.956, -1.51), (x, 1.32, -1.56), (x, 1.434, -1.56)], 0.018, STEEL)
+        tube([(x, 1.411, -1.56), (x, 1.54, -1.56)], 0.026, BLACK, "Matte")
+        box((x, 1.562, -1.565), (0.078, 0.066, 0.077), GASKET, bevel=0.014)
+        tube([(x, 1.595, -1.565), (x, 1.602, -1.565)], 0.014, ORANGE, "Matte")
     box((0, 0.96, -1.668), (0.242, 0.47, 0.806), BLACK)
     for k in range(8):
         box((0, 1.196, -1.746 + k * 0.057), (0.186, 0.012, 0.021), STEEL)
@@ -501,7 +539,8 @@ def landing_gear(s):
 
 
 def engine():
-    pod((0, 2.434, 0.799), (0.686, 0.462, 1.428), BONE, n=28, steps=12)
+    # Keep the engine cowling above the rear passengers' heads.
+    pod((0, 2.546, 0.799), (0.686, 0.350, 1.428), BONE, n=28, steps=12)
     pod((0, 2.632, 0.072), (0.506, 0.393, 0.903), GREY, n=20)
     # Twin intakes with inset slats, sheet-metal cowls and exhaust lips.
     for s in (-1, 1):

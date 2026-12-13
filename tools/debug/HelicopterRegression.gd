@@ -40,6 +40,73 @@ func press_f(actor) -> void:
 	actor._input(key)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func flight_event(actor, event: InputEvent) -> void:
+	if preview:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		actor._input(event)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		check(actor._flight_input(event), "flight input consumed")
+
+func flight_key(actor, code: int, echo := false) -> void:
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.physical_keycode = code
+	key.pressed = true
+	key.echo = echo
+	flight_event(actor, key)
+
+func test_views(heli: H, actor, panel: Control) -> void:
+	# The fixture normally has player processing disabled.
+	actor._boat_prompt_timer = 0.0
+	actor._update_interaction_prompt()
+	panel._process(DT)
+	check(panel.visible and panel._help == 0.0, "flight telemetry does not re-open controls")
+	flight_key(actor, KEY_0, true)
+	check(actor._boat_prompt_timer == 0.0, "holding a key does not restart help")
+	flight_key(actor, KEY_0)
+	panel._process(DT)
+	check(panel._help == 1.0, "0 restores flight help")
+	if preview:
+		await save_frame("controles")
+	for tick in 72:
+		actor._physics_process(.1)
+	panel._process(DT)
+	check(panel._help == 0.0, "controls time out after seven seconds in flight")
+	var seats: Array[Vector3] = []
+	for number in range(1,6):
+		flight_key(actor, KEY_0+number)
+		heli._process(DT)
+		actor._sync_camera_lens()
+		var pose: Transform3D = (heli.global_transform * heli.hull_swell).affine_inverse() * actor.camera.global_transform
+		check(actor._flight_view.mode == number and absf(pose.origin.x)<1.0 and pose.origin.y>1.65 and pose.origin.y<2.30
+			and absf(pose.origin.z)<1.70 and not seats.has(pose.origin), "cabin view %d" % number)
+		seats.append(pose.origin)
+		if number == 1:
+			panel._process(DT)
+			check(not panel.visible, "first person uses the instrument panel without duplicate HUD")
+			check(absf(pose.origin.x-H.SEAT.x)<.05 and pose.basis.z.z>.9, "pilot sees ahead from the right seat")
+			check(is_instance_valid(heli._readout) and heli._readout.visible and heli._readout.text.contains("%d m" % roundi(heli.position.y)), "live cockpit altitude")
+		if preview:
+			await save_frame("vista-%d" % number)
+		var motion := InputEventMouseMotion.new()
+		motion.relative = Vector2(70, 38)
+		flight_event(actor, motion)
+		heli._process(DT)
+		if preview and number == 1:
+			var down := InputEventMouseMotion.new()
+			down.relative = Vector2(-70, .62 / actor.mouse_sensitivity - 38)
+			flight_event(actor, down)
+			await save_frame("mandos")
+		var turned: Transform3D = (heli.global_transform * heli.hull_swell).affine_inverse() * actor.camera.global_transform
+		check(turned.origin.distance_to(pose.origin)<.002 and not turned.basis.is_equal_approx(pose.basis), "free look stays seated")
+	flight_key(actor, KEY_KP_6)
+	heli._process(DT)
+	check(actor.camera.global_position.distance_to(heli.global_position)>9 and actor._boat_prompt_timer == 0.0,
+		"keypad 6 returns to exterior without restarting help")
+	flight_key(actor, KEY_KP_1)
+	heli._process(DT)
+
 func capture(label: String, eye: Vector3, aim: Vector3, fov: float) -> void:
 	camera.global_position = eye
 	camera.fov = fov
@@ -89,9 +156,16 @@ func run() -> void:
 	world.rescue_helicopter = heli
 	world.add_child(heli)
 	heli.set_physics_process(false)
+	var loop := heli._engine.stream as AudioStreamWAV
+	check(loop != null and not loop.stereo and loop.loop_mode == AudioStreamWAV.LOOP_FORWARD and loop.get_length() > 6.0,
+		"helip recording is a continuous mono spatial loop")
+	check(not heli._engine.playing, "silent when parked")
 	var actor = Sailing.VisualPlayer.new() if preview else Fixture.Fixtures.TestPlayer.new()
 	world.add_child(actor)
 	world.player = actor
+	var panel := preload("res://scripts/HelicopterInstruments.gd").new()
+	panel.player = actor
+	root.add_child(panel)
 	actor.position = PAD + Vector3(12,.05,0)
 	await physics_frame
 	await physics_frame
@@ -104,16 +178,23 @@ func run() -> void:
 	if preview:
 		await capture("helipuerto",PAD+Vector3(8,5.7,12.5),PAD+Vector3(-1.5,1.14,0),42)
 	check(actor._nearby_rowboat() == heli,"accessible door in the game interaction list")
+	var initial_lens := Vector2(actor.camera.near, actor.camera.fov)
 	press_f(actor)
 	check(heli.occupant == 1 and actor.rowing_boat == heli and world.piloted_aircraft(1) == heli,"F boards character")
 	check(not heli.try_board(1) and not heli.try_board(2),"pilot seat is exclusive")
 	if heli.occupant != 1:
 		quit(1)
 		return
+	panel._process(DT)
+	check(panel.visible and panel._help == 1.0, "shows controls on boarding")
+	actor._boat_prompt_timer = 0.0
 	move(heli,1,Vector4(1,0,0,1))
 	check(heli.landed and heli.global_position.distance_to(PAD)<.08,"cannot lift until rotor spools up")
 	move(heli,1.1,Vector4.ZERO)
 	heli._process(DT)
+	check(heli._engine.playing and heli._engine.pitch_scale > .9 and heli._engine.volume_db > -10.0, "engine audible at flight RPM")
+	heli.impacted.emit(.7)
+	check(heli._impact_sound.playing and heli._engine.playing, "collision audio overlays rotor")
 	check(actor.camera.global_position.distance_to(heli.global_position)>9.0,"external flight camera")
 	if preview:
 		await capture("cabina",heli.to_global(Vector3(2.31,1.89,-3.75)),heli.to_global(Vector3(.24,1.53,-1.27)),40)
@@ -146,9 +227,13 @@ func run() -> void:
 		await capture("en-vuelo",hover+Vector3(9,8.5,-11),hover+Vector3(-1.4,1.25,0),43)
 		actor.camera.make_current()
 		await save_frame("pilotando")
+	await test_views(heli, actor, panel)
 	move(heli,7.6,Vector4(0,0,0,-1))
 	check(heli.landed and absf(heli.position.y-PAD.y)<.09,"real skid landing " + str(heli.position))
 	press_f(actor)
+	panel._process(DT)
+	check(actor._flight_view == null and not panel.visible and initial_lens.is_equal_approx(Vector2(actor.camera.near, actor.camera.fov)),
+		"leaving cockpit restores lens and hides HUD")
 	check(heli.occupant == 0 and actor.rowing_boat == null and actor.position.distance_to(door)<.3,"exit and restore player controls")
 	actor.position = door
 	heli.interact(actor)

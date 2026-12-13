@@ -113,6 +113,18 @@ func _init() -> void:
 	_check(pc3.is_empty() == pg3.is_empty(), "lake goal parity (C=%d GD=%d)" % [pc3.size(), pg3.size()])
 	if not pc3.is_empty():
 		_check(_path_valid(nav_c, pc3), "lake partial path walkable")
+	# Adjacent starts share a long destination beyond the lake. Check the
+	# approach from the actual actor as well as the remaining waypoints.
+	var far_shore := Vector3(200, 0, -120)
+	var valid_detours := true
+	for step in range(8):
+		var origin := Vector3(200 + step, 0, -290)
+		var native_route: Array = nav_c.find_path(origin, far_shore)
+		var route: Array = nav_gd.find_path(origin, far_shore)
+		if native_route.is_empty() or route.is_empty() or native_route.back() != route.back() \
+				or route.back() != far_shore or not _path_valid(nav_gd, [origin] + route):
+			valid_detours = false
+	_check(valid_detours, "nearby origins reach the native destination without crossing the lake")
 
 	# 4) update_door_cache: abrir la puerta de la casa libera celdas bloqueadas.
 	# GD recibe los callables reales de Main; C tiene esa geometria embebida,
@@ -150,8 +162,8 @@ func _init() -> void:
 	# 5) Regiones desconectadas reconectadas por puerta (transitivo y cierre).
 	var nav_part := ClassDB.instantiate("LastDayNav")
 	var partitions := [
-		{"pos": Vector3(-20, 0, 0), "house_bounds": Rect2(-22, -500, 4, 1400), "barn_door_always_open": true},
-		{"pos": Vector3(20, 0, 0), "house_bounds": Rect2(18, -500, 4, 1400), "barn_door_always_open": true},
+		{"pos": Vector3(-20, 0, 0), "house_bounds": Rect2(-22, -500, 4, GameConst.SOUTH_TERRAIN_END + 500.0), "barn_door_always_open": true},
+		{"pos": Vector3(20, 0, 0), "house_bounds": Rect2(18, -500, 4, GameConst.SOUTH_TERRAIN_END + 500.0), "barn_door_always_open": true},
 	]
 	nav_part.build(partitions, [])
 	var p_closed: Array = nav_part.find_path(Vector3(-40, 0, 0), Vector3(40, 0, 0))

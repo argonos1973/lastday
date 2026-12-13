@@ -29,11 +29,43 @@ func measure(nav: NavPathfinding, start: Vector3, goal: Vector3, label: String) 
 		var elapsed := Time.get_ticks_usec() - started
 		worst_us = maxi(worst_us, elapsed)
 		total_us += elapsed
-		for point in path:
+		var previous := start + Vector3(sample * 2, 0, 0)
+		for point: Vector3 in path:
 			check(not nav.is_cell_blocked(nav.world_to_grid(point)), label + " stays on land")
+			if not nav.is_cell_blocked(nav.world_to_grid(previous)):
+				check(nav._is_path_clear(previous, point), label + " clear approach and route segments")
+			previous = point
 	print("NAV_BENCH ", label, " total_ms=", total_us / 1000.0, " worst_ms=", worst_us / 1000.0)
 	check(worst_us < 16000, label + " single query exceeds the frame budget")
 	check(total_us < 40000, label + " repeated queries stall the main thread")
+
+func check_detours() -> void:
+	# Both sides remain connected around the ends of the wall, so a change
+	# of reachability alone cannot tell us whether the middle is still valid.
+	var nav := NavPathfinding.new()
+	nav._grid_size = 160
+	nav._grid_size_z = 160
+	nav._z_offset = 80
+	var wall := [{"pos": Vector3.ZERO, "house_bounds": Rect2(-2, -90, 4, 180), "barn_door_always_open": true}]
+	var start := Vector3(-110, 0, 0)
+	var goal := Vector3(110, 0, 0)
+	var door := func(p, _b): return absf(p.z - 24.0) <= 3.0
+	nav.build(wall, [])
+	var around := nav.find_path(start, goal)
+	check(around.any(func(p): return absf(p.z) > 90.0), "Long route goes around the wall")
+	around.clear()
+	var second := nav.find_path(start, goal)
+	check(not second.is_empty() and second.back() == goal, "Callers can consume routes independently")
+	nav.update_door_cache(wall, Callable(), door, Callable())
+	var through := nav.find_path(start, goal)
+	check(not through.is_empty() and through.back() == goal and through.all(func(p): return absf(p.z) < 30.0), "Opening a shorter passage replaces a valid detour")
+	nav.update_door_cache([], Callable(), door, Callable())
+	var nearby := nav.find_path(start + Vector3.RIGHT * 2, goal)
+	check(nearby.any(func(p): return absf(p.z) > 90.0), "Nearby actor cannot reuse a closed passage")
+	nav.update_door_cache(wall, Callable(), door, Callable())
+	nav.find_path(start, goal)
+	nav.build(wall, [])
+	check(nav.find_path(start, goal).any(func(p): return absf(p.z) > 90.0), "Rebuild discards old passages")
 
 func run() -> void:
 	var nav := BaselineNav.new() if "--baseline" in OS.get_cmdline_user_args() else NavPathfinding.new()
@@ -49,7 +81,7 @@ func run() -> void:
 	measure(nav, Vector3(250, 0, -250), Vector3(258, 0, -264), "world rivers to saved lake position")
 	measure(nav, Vector3(98, 0, -2), Vector3(96, 0, 36), "long east tributary detour")
 	measure(nav, Vector3(-22, 0, 126), Vector3(54, 0, 136), "long south tributary detour")
-	var walls := [{"pos": Vector3.ZERO, "house_bounds": Rect2(-2, -500, 4, 1400), "barn_door_always_open": true}]
+	var walls := [{"pos": Vector3.ZERO, "house_bounds": Rect2(-2, -500, 4, GameConst.SOUTH_TERRAIN_END + 500.0), "barn_door_always_open": true}]
 	nav.build(walls, [])
 	var left := Vector3(-20, 0, 0)
 	var right := Vector3(20, 0, 0)
@@ -91,6 +123,7 @@ func run() -> void:
 	], [])
 	var corner := small.find_path(Vector3(-6, 0, -6), Vector3(-4, 0, -4))
 	check(corner.size() == 1 and corner[0] == Vector3(-6, 0, -6), "Touching diagonal corners do not connect regions")
+	check_detours()
 	if failures == 0:
 		print("PASS: navigation query frame budget and door connectivity")
 	quit(1 if failures else 0)

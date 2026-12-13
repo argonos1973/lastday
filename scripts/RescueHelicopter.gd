@@ -1,9 +1,14 @@
 extends CharacterBody3D
 ## Single-seat, server-simulated island helicopter. The airframe owns flight;
 ## PlayerController supplies the existing seated rig, orbit camera and IK.
+signal impacted(strength: float)
+
 const Lang = preload("res://scripts/GameLang.gd")
+const Cockpit = preload("res://scripts/HelicopterCockpit.gd")
 const Sea = preload("res://scripts/SeaSwell.gd")
-const FLIGHT_MASK := 1 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
+const Trees = preload("res://scripts/FlightTrees.gd")
+# World solids, roof-only surfaces and the dedicated flight collision layer.
+const FLIGHT_MASK := 1 | 4 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
 const MODEL = preload("res://assets/models/props/rescue_helicopter.glb")
 const SEAT := Vector3(.43, 1.10, -1.10)
 const ALTITUDE_LIMIT := 180.0
@@ -32,10 +37,17 @@ var _networked := false
 var _authority := true
 var _target := Transform3D.IDENTITY
 var _arrival_age := 0.0
+var _trees := Trees.new()
+var _impact_wait := 0.0
+var _impact_kick := 0.0
 var _visual: Node3D
 var _main_rotor: Node3D
 var _tail_rotor: Node3D
 var _engine: AudioStreamPlayer3D
+var _impact_sound: AudioStreamPlayer3D
+var _engine_load := 0.0
+var _readout: Label3D
+var _readout_timer := 0.0
 var _exit := Vector3.ZERO
 var _proxy_collision: PhysicsBody3D
 
@@ -49,9 +61,10 @@ func _ready() -> void:
 	collision_layer = 1
 	collision_mask = FLIGHT_MASK
 	add_to_group("interactable")
+	add_child(_trees)
 	_box(Vector3(0, 1.38, -.46), Vector3(2.12, 2.64, 4.93))
 	_box(Vector3(0, 1.89, 4.45), Vector3(.53, .69, 5.94))
-	_box(Vector3(.16, 2.27, 7.24), Vector3(.58, 1.72, 1.14))
+	_box(Vector3(.16, 2.27, 7.24), Vector3(.58, 1.88, 1.99))
 	var disc := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = 5.35
@@ -65,10 +78,21 @@ func _ready() -> void:
 		_main_rotor = _visual.find_child("MainRotor", true, false)
 		_tail_rotor = _visual.find_child("TailRotor", true, false)
 		_engine = AudioStreamPlayer3D.new()
-		_engine.max_distance = 235
-		_engine.unit_size = 12.0
-		_engine.volume_db = -10.0
+		_engine.name = "Rotor"
+		_engine.position.y = 2.45
+		_engine.stream = preload("res://assets/audio/helicopter_rotor.wav")
+		_engine.max_distance = 325.0
+		_engine.unit_size = 17.0
+		_engine.max_db = -3.0
+		_engine.volume_db = -50.0
 		add_child(_engine)
+		_impact_sound = AudioStreamPlayer3D.new()
+		_impact_sound.name = "CabinImpact"
+		_impact_sound.stream = preload("res://assets/audio/helicopter_impact.wav")
+		_impact_sound.unit_size = 14.0
+		_impact_sound.max_distance = 145.0
+		add_child(_impact_sound)
+		connect(&"impacted", _play_impact)
 	else:
 		set_process(false)
 	if not _authority:
@@ -94,8 +118,10 @@ func pilot_position() -> Vector3:
 func rider_pose(_actor: Node) -> Dictionary:
 	return {"clip":"CrewPort", "t":0.0, "helm":true,
 		"seat":Transform3D(Basis(Vector3.UP, PI), SEAT),
-		"right":Vector3(.43,1.31,-1.43), "right_axis":Vector3.UP, "right_palm":Vector3.LEFT,
+		"right":Vector3(.43,1.49,-1.56), "right_axis":Vector3.UP, "cyclic":true,
+		"right_palm":Vector3.LEFT.rotated(Vector3.UP, deg_to_rad(Cockpit.CYCLIC_YAW)),
 		"left":Vector3(.145,1.24,-1.37), "left_axis":Vector3.FORWARD,
+		"left_foot_pole":Vector3(.10,1.55,-1.65), "right_foot_pole":Vector3(.76,1.55,-1.65),
 		"left_foot":Vector3(.29,.84,-1.89), "right_foot":Vector3(.57,.84,-1.89)}
 
 func boarding_distance(pos: Vector3) -> float:
@@ -112,12 +138,9 @@ func get_interaction_text(_actor = null) -> String:
 
 func passenger_prompt() -> String:
 	if landed and rpm < .95:
-		return Lang.t("Arrancando rotor · Mantén Espacio para despegar · F salir",
-			"Starting rotor · Hold Space to take off · F exit")
-	var status := Lang.t("En tierra · F salir", "Landed · F exit") if landed else "%d m · %d km/h" % [
-		roundi(global_position.y), roundi(velocity.length() * 3.6)]
-	return status + Lang.t("   ↑↓ avanzar/retroceder · ←→ girar · Q/E lateral · Espacio/Ctrl altura",
-		"   ↑↓ forward/back · ←→ turn · Q/E strafe · Space/Ctrl altitude")
+		return Lang.t("Arrancando rotor", "Starting rotor")
+	return Lang.t("En tierra", "Landed") if landed else "%d m  ·  %d km/h" % [
+		roundi(global_position.y), roundi(Vector2(velocity.x, velocity.z).length() * 3.6)]
 
 func interact(actor: Node) -> void:
 	if occupant or actor != world.get("player") or not can_board_from(actor.global_position):
@@ -228,6 +251,9 @@ func _release(point: Vector3) -> void:
 	velocity = Vector3.ZERO
 	_yaw_rate = 0.0
 	_controls = Vector4.ZERO
+	_trees.clear()
+	_impact_wait = 0.0
+	_impact_kick = 0.0
 	if is_instance_valid(_proxy_collision):
 		remove_collision_exception_with(_proxy_collision)
 	_proxy_collision = null
@@ -255,6 +281,8 @@ func _attach_pilot() -> void:
 	passenger.rotation.y = rotation.y
 
 func _detach_pilot() -> void:
+	if is_instance_valid(_readout):
+		_readout.hide()
 	if is_instance_valid(passenger):
 		if passenger is PhysicsBody3D:
 			remove_collision_exception_with(passenger)
@@ -291,6 +319,15 @@ func restore_state(state: Dictionary) -> void:
 	_broadcast(true)
 
 func _bounded(p: Vector3) -> Vector3:
+	# The inland southern extension stops at the original east coast. Slide
+	# along the closest edge of the inner corner instead of crossing the void.
+	var south := Sea.BOUNDS.end.y - 8.0
+	var east := Sea.BOUNDS.position.x - 8.0
+	if p.x > east and p.z > south:
+		if p.x - east < p.z - south:
+			p.x = east
+		else:
+			p.z = south
 	return Vector3(clampf(p.x,-GameConst.WORLD_LIMIT+8,Sea.BOUNDS.end.x-9), minf(p.y,ALTITUDE_LIMIT),
 		clampf(p.z,-GameConst.WORLD_LIMIT+8,GameConst.WORLD_LIMIT_Z-8))
 
@@ -312,7 +349,7 @@ func _exclude_rids() -> Array[RID]:
 func _ground(p: Vector3, reach: float) -> Vector3:
 	var q := PhysicsRayQueryParameters3D.create(p+Vector3.UP*reach,p-Vector3.UP*reach,FLIGHT_MASK,_exclude_rids())
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty() or hit.normal.y < .94 or not hit.collider is StaticBody3D or hit.collider.is_in_group("water_boats"):
+	if hit.is_empty() or hit.normal.y < .94 or not hit.collider is StaticBody3D or hit.collider == _trees or hit.collider.is_in_group("water_boats"):
 		return Vector3.INF
 	if hit.position.y < _water_level(hit.position) + .04:
 		return Vector3.INF
@@ -368,23 +405,12 @@ func flight_controls() -> Vector4:
 		int(Input.is_key_pressed(KEY_E))-int(Input.is_key_pressed(KEY_Q)),
 		int(Input.is_key_pressed(KEY_SPACE))-int(Input.is_key_pressed(KEY_CTRL))).clampf(-1.0,1.0)
 
-func _rotor_near_tree(point: Vector3) -> bool:
-	# Trunk physics only streams around local pedestrians. Use the same
-	# standing-tree index on the server and offline, without spawning bodies.
-	if not world.has_method("_tree_grid_key"):
-		return false
-	var cell: Vector2i = world._tree_grid_key(point)
-	for x in range(cell.x-1,cell.x+2):
-		for z in range(cell.y-1,cell.y+2):
-			for entry in world._tree_grid.get(Vector2i(x,z), []):
-				var pos: Vector3 = entry.pos
-				if point.y > pos.y+7.0 or point.y < pos.y-3.5:
-					continue
-				if Vector2(point.x-pos.x,point.z-pos.z).length_squared() < 5.7*5.7 and not world._felled_tree_positions.has(world._tree_mm_slot_key(pos)):
-					return true
-	return false
+func _impact(strength: float) -> void:
+	_impact_kick = strength
+	impacted.emit(strength)
 
 func simulate(delta: float) -> void:
+	_impact_wait = maxf(0.0, _impact_wait-delta)
 	rpm = move_toward(rpm, 1.0 if occupant else 0.0, delta * .46)
 	if not occupant or rpm < .95:
 		return
@@ -392,6 +418,8 @@ func simulate(delta: float) -> void:
 		if _controls.w <= 0.0:
 			return
 		landed = false
+	_trees.refresh(world, global_position)
+	var hit_speed := 0.0
 	# Yaw is applied to the collision body. Tilt only the model and its rider.
 	_yaw_rate = move_toward(_yaw_rate, _controls.y*1.22, delta*2.7)
 	if absf(_yaw_rate) > .001:
@@ -399,6 +427,7 @@ func simulate(delta: float) -> void:
 		if not test_move(next,Vector3.ZERO,null,.001,true):
 			global_transform = next
 		else:
+			hit_speed = absf(_yaw_rate) * 7.3
 			_yaw_rate = 0
 	var target := global_basis * Vector3(_controls.z * 11.0, 0,
 		-_controls.x * (MAX_SPEED if _controls.x > 0 else 12.0))
@@ -406,13 +435,24 @@ func simulate(delta: float) -> void:
 	var up := move_toward(velocity.y, _controls.w * (8.5 if _controls.w > 0 else 5.2), delta*9.5)
 	var horizontal := _bounded(global_position + v*delta) - global_position
 	if horizontal.length_squared() > 0:
-		if _rotor_near_tree(global_position + horizontal) or move_and_collide(horizontal, false, .001):
-			v = Vector3.ZERO
+		var hit := move_and_collide(horizontal, false, .001)
+		if hit:
+			# Dissipate speed into the wall, retain some tangent and kick back
+			# from hard contacts. Never move the craft again without a sweep.
+			var normal := hit.get_normal()
+			normal.y = 0
+			normal = normal.normalized()
+			if normal.is_zero_approx():
+				normal = -v.normalized()
+			var inward := maxf(-normal.dot(v), 0.0)
+			hit_speed = maxf(hit_speed, inward)
+			v = v.slide(normal) * .45 + normal * clampf((inward-1.0)*.18, 0, 3)
 		else:
-			v = horizontal / delta
+			# A correction at a world boundary must never add kinetic energy.
+			v = (horizontal / delta).limit_length(v.length())
+	else:
+		v = Vector3.ZERO
 	var dy := minf(ALTITUDE_LIMIT-global_position.y,up*delta)
-	if dy < 0 and _rotor_near_tree(global_position + Vector3.UP*dy):
-		dy = 0.0
 	if global_position.y < 60.0 and (dy < 0 or horizontal.length_squared() > 0 or global_position.y < 1.1):
 		# A level departure from a low beach can also put the skids in water.
 		# Recover clearance gradually and keep dry shoreline landings possible.
@@ -426,8 +466,18 @@ func simulate(delta: float) -> void:
 		var contact := move_and_collide(Vector3.UP*dy, false, .001)
 		if contact:
 			velocity.y = 0.0
-			if dy < 0 and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
+			if dy < 0 and contact.get_collider() != _trees and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
 				_broadcast(true)
+				return
+			hit_speed = maxf(hit_speed, absf(dy)/delta)
+			velocity.y = -signf(dy)*clampf((absf(dy)/delta-1.0)*.25, 0, 2)
+	if hit_speed > 1.8 and _impact_wait <= 0.0:
+		# Suppress the small second tap when the stick stays pushed into
+		# the obstacle after a bounce (up to 2 × 3 m/s / 10 m/s²).
+		_impact_wait = .72
+		var force := clampf(hit_speed/18.0, .15, 1.0)
+		_impact(force)
+		_broadcast(true, 0, force)
 
 func _physics_process(delta: float) -> void:
 	if _networked and not world.net.is_connected:
@@ -462,7 +512,15 @@ func _physics_process(delta: float) -> void:
 		# Predict at most a fraction of a second. Late packets cannot keep it flying.
 		var lead := minf(_arrival_age,.12) if not landed else .0
 		var goal := _target.rotated_local(Vector3.UP,_yaw_rate*lead)
-		goal.origin += velocity * lead
+		if lead > 0.0:
+			# Prediction is visual only. Don't extrapolate the nose or rotor
+			# through a wall while the authoritative impact is in transit.
+			_trees.refresh(world, _target.origin)
+			var travel := _bounded(_target.origin + velocity * lead) - _target.origin
+			if test_move(goal, travel, null, .001, true):
+				goal = _target
+			else:
+				goal.origin += travel
 		global_transform = global_transform.interpolate_with(goal,1.0-exp(-delta*20.0))
 	if occupant:
 		_attach_pilot()
@@ -493,11 +551,13 @@ func _steer(axes: Vector4) -> void:
 		_controls = axes.clampf(-1.0,1.0)
 		_input_age = 0
 
-func _broadcast(reliable: bool, only := 0) -> void:
+func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	if not _networked or not _authority or _subscribers.is_empty() or not world.net.is_connected:
 		return
 	_serial += 1
 	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit]
+	if impact > 0.0:
+		state.append(impact)
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -509,6 +569,8 @@ func _broadcast(reliable: bool, only := 0) -> void:
 @rpc("authority", "reliable")
 func _event(state: Array) -> void:
 	_motion(state)
+	if state.size() > 8 and occupant and occupant == state[6]:
+		_impact(state[8])
 
 @rpc("authority", "unreliable_ordered")
 func _motion(state: Array) -> void:
@@ -527,51 +589,69 @@ func _motion(state: Array) -> void:
 	collision_layer = 1
 	_arrival_age = 0.0
 	if occupant != state[6]:
+		_trees.clear()
+		_impact_kick = 0
 		_detach_pilot()
 		occupant = state[6]
 		if occupant:
 			_attach_pilot()
+
+func _update_instruments(delta: float) -> void:
+	if passenger != world.player or passenger._flight_view == null or passenger._flight_view.mode == Cockpit.EXTERIOR:
+		if is_instance_valid(_readout):
+			_readout.hide()
+		return
+	if not is_instance_valid(_readout):
+		# Match flight_deck() in create_rescue_helicopter.py. The display is
+		# part of the cockpit, so it banks and pitches with the visual model.
+		_readout = Label3D.new()
+		_readout.name = "FlightDisplay"
+		_readout.rotation.x = -.54
+		_readout.position = Vector3(.39, 1.57, -1.91) + _readout.basis.z * .081
+		_readout.font_size = 48
+		_readout.pixel_size = .00063
+		_readout.outline_size = 0
+		_readout.modulate = Color("#98fceb")
+		_readout.double_sided = false
+		_visual.add_child(_readout)
+	_readout_timer -= delta
+	if _readout.visible and _readout_timer > 0.0:
+		return
+	_readout_timer = .10
+	_readout.show()
+	var heading := posmod(roundi(-rad_to_deg(global_rotation.y)), 360)
+	var ground_speed := roundi(Vector2(velocity.x, velocity.z).length() * 3.6)
+	_readout.text = "%03d°    %d m    %d km/h" % [heading, roundi(global_position.y), ground_speed]
 
 func _process(delta: float) -> void:
 	if not occupant and rpm == 0 and not _engine.playing:
 		return
 	var local_speed := global_basis.inverse() * velocity
 	var lean := Vector3(local_speed.z*.006,0,_yaw_rate*.13-local_speed.x*.013) if not landed else Vector3.ZERO
+	lean.x += _impact_kick * .27
+	_impact_kick = move_toward(_impact_kick, 0.0, delta*3.0)
 	hull_swell.basis = hull_swell.basis.slerp(Basis.from_euler(lean),1.0-exp(-delta*5.0))
 	_visual.transform = hull_swell
 	_main_rotor.rotate_y(rpm*delta*32.0)
 	_tail_rotor.rotate_x(rpm*delta*102.0)
 	if is_instance_valid(passenger) and not passenger.is_dead:
 		passenger.update_rowing_pose(0.0)
+		_update_instruments(delta)
 	if rpm > .0:
+		# The governed rotor changes little at full speed. Increase load on
+		# climb and at cruise, smoothing the transitions between snapshots.
+		var load_factor := clampf(velocity.length() / MAX_SPEED + maxf(velocity.y, 0.0) * .085, 0.0, 1.0)
+		_engine_load = lerpf(_engine_load, load_factor, 1.0-exp(-delta*3.0))
+		_engine.pitch_scale = lerpf(.36, 1.0, rpm) + .038*_engine_load
+		_engine.volume_db = lerpf(-48.0, -7.0, smoothstep(.02, .99, rpm)) + _engine_load*3.0
 		if not _engine.playing:
-			if not _engine.stream:
-				_engine.stream = _rotor_loop()
 			_engine.play()
-		_engine.pitch_scale = .28 + .72*rpm
-		_engine.volume_db = lerpf(-36.0,-10.0,rpm)
 	elif _engine.playing:
 		_engine.stop()
 
-# Periodic blade passes, turbine harmonics and filtered air noise in one
-# seamless 3D loop. No per-frame synthesis or dedicated-server audio work.
-static func _rotor_loop() -> AudioStreamWAV:
-	const RATE := 22050
-	var audio := AudioStreamWAV.new()
-	var pcm := PackedByteArray()
-	pcm.resize(RATE*2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2817
-	var wind := 0.0
-	for i in RATE:
-		var t := TAU*i/RATE
-		var pulse := pow(.5+.5*cos(t*15.0),5)
-		wind = .77*wind + .23*rng.randf_range(-1,1)
-		var signal_value := (.12+.54*pulse)*(sin(45*t)+.25*sin(90*t)) + .07*sin(305*t) + wind*.34
-		pcm.encode_s16(i*2, int(signal_value*26000))
-	audio.mix_rate = RATE
-	audio.format = AudioStreamWAV.FORMAT_16_BITS
-	audio.data = pcm
-	audio.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	audio.loop_end = RATE
-	return audio
+func _play_impact(strength: float) -> void:
+	if not is_instance_valid(_impact_sound):
+		return
+	_impact_sound.volume_db = lerpf(-12.0, -1.0, strength)
+	_impact_sound.pitch_scale = lerpf(1.09, .76, strength)
+	_impact_sound.play()

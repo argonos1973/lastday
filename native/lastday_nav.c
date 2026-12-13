@@ -8,8 +8,8 @@
  * is_built() -> bool. Doorway/barn geometry is replicated natively; the fourth
  * Callable, when present, is the bot-specific house navigability predicate.
  *
- * Data layout per instance: dense uint8/int32 arrays over a 484x700 grid
- * (world x -484..484, z -500..900 at 2 m cells) instead of Dictionary-of-
+ * Data layout per instance: dense uint8/int32 arrays over a 484x840 grid
+ * (world x -484..484, z -500..1180 at 2 m cells) instead of Dictionary-of-
  * Vector2i, plus a binary-heap A*. No Godot objects are touched after build.
  */
 
@@ -52,7 +52,7 @@ typedef struct { float px, py, sx, sy; } R2;
 
 /* ---------------- Grid constants (must match NavPathfinding.gd) ---------------- */
 #define GRID_W 484
-#define GRID_H 700
+#define GRID_H 840
 #define GRID_N (GRID_W * GRID_H)
 #define GRID_X_OFF (GRID_W / 2)
 #define GRID_Z_OFF 250

@@ -12,7 +12,7 @@ class World extends "res://scripts/Main.gd":
 	func _exit_tree() -> void: pass
 	func _save_world_change_silent() -> void: pass
 	func _create_grass_clump(_pos: Vector3, _height: float, _color: Color, _rng: RandomNumberGenerator = null) -> void: pass
-	func _create_tree(_pos: Vector3, _interactive: bool = true, _rng = null) -> void: pass
+	func _create_tree(_pos: Vector3, _interactive: bool = true, _rng = null, _height_resolved := false) -> void: pass
 	func _create_giant_mountain_boulder(_pos: Vector3, _scale: Vector3, _cave: bool) -> void: pass
 
 func _initialize() -> void:
@@ -47,6 +47,16 @@ func _run() -> void:
 	var tested := 0
 	var worst_error := 0.0
 	var shapes := 0
+	var stone := MaterialFactory.make_mountain_terrain_material()
+	var outcrop := MaterialFactory.make_mountain_terrain_material(true)
+	if stone == outcrop or stone.get_shader_parameter("outcrop") or not outcrop.get_shader_parameter("outcrop"):
+		push_error("Rock blocks must keep their own surface on the horizontal faces")
+		errors += 1
+	for param in ["rock_albedo", "rock_height"]:
+		var tex := stone.get_shader_parameter(param) as Texture2D
+		if tex == null or not tex.resource_path.contains("/rock_face_03/") or outcrop.get_shader_parameter(param) != tex:
+			push_error("Missing or mismatched mountain texture " + param)
+			errors += 1
 	var terrain := client._generated_hills
 	if terrain != server._generated_hills or client._terrain_rng.state != server._terrain_rng.state:
 		push_error("Dedicated and rendered terrain diverged")
@@ -89,6 +99,8 @@ func _run() -> void:
 		if not node is MeshInstance3D:
 			continue
 		shapes += 1
+		if node.get_active_material(0) != stone:
+			errors += 1
 		var vertices: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		for vertex in vertices:
 			var p: Vector3 = node.global_transform * vertex
@@ -112,6 +124,11 @@ func _summit(client: World, server: World, rng: RandomNumberGenerator) -> int:
 	var space := client.get_world_3d().direct_space_state
 	var worst := 0.0
 	var errors := 0
+	var massif := client.get_node("HighMountainMassif") as MeshInstance3D
+	var massif_body := massif.get_node("HighMountainMassifCol")
+	if massif.get_active_material(0) != MaterialFactory.make_mountain_terrain_material():
+		errors += 1
+	var surface_tests := 0
 	for i in 1024:
 		var p := Vector3(rng.randf_range(-510,-220), 0, rng.randf_range(-510,-220))
 		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 120, p, 1)
@@ -120,8 +137,16 @@ func _summit(client: World, server: World, rng: RandomNumberGenerator) -> int:
 		var air := space.intersect_ray(query)
 		var y: float = 0.0 if hit.is_empty() else hit.position.y
 		var flight_y: float = 0.0 if air.is_empty() else air.position.y
+		# A secondary ridge can be the topmost hit at the edges of the massif.
+		if hit.get("collider") == massif_body:
+			surface_tests += 1
+			if absf(Mountain._massif_surface(p.x, p.z).y - y) > 0.005:
+				push_error("Rock seating height differs from the rendered triangle at " + str(p))
+				errors += 1
 		worst = maxf(worst, absf(y - flight_y))
 		if absf(y - flight_y) > 0.005:
 			errors += 1
-	print("SUMMIT rays=1024 worst_m=", worst, " server_ms=", elapsed, " errors=", errors)
+	if surface_tests == 0:
+		errors += 1
+	print("SUMMIT rays=1024 surface=", surface_tests, " worst_m=", worst, " server_ms=", elapsed, " errors=", errors)
 	return errors

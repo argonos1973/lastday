@@ -143,6 +143,13 @@ func _exercise() -> void:
 	var other := _spawn(observer)
 	if not await until(func(): return other.occupant == id and remote.rowing_boat == other, "Late observer receives existing pilot"):
 		return
+	var select_view := InputEventKey.new()
+	select_view.physical_keycode = KEY_1
+	select_view.pressed = true
+	pilot.player._flight_input(select_view)
+	await process_frame
+	check(pilot.player._flight_view.mode == 1 and remote._flight_view == null and observer.player._flight_view == null
+			and not is_instance_valid(other._readout), "Cockpit camera and display remain local to the pilot")
 	# Bypass local UX guards to exercise the server's authorization checks.
 	var observer_id: int = observer.net.get_my_id()
 	var previous_seen: int = server.net.players[observer_id].last_seen
@@ -173,6 +180,9 @@ func _exercise() -> void:
 		"Local and observer snapshots converge in hover"):
 		return
 	check(host.occupant == id and not host.landed and local.occupant == id and other.occupant == id, "Mid-air exit rejected")
+	var heading := posmod(roundi(-rad_to_deg(local.global_rotation.y)), 360)
+	await until(func(): return is_instance_valid(local._readout) and local._readout.visible \
+		and local._readout.text.begins_with("%03d°" % heading), "Cockpit follows the replicated heading", 1200)
 	check(remote.position.distance_to(other.pilot_position()) < .02
 		and pilot.player.position.distance_to(local.pilot_position()) < .02
 		and proxy.position.distance_to(host.pilot_position()) < .02,
@@ -186,6 +196,7 @@ func _exercise() -> void:
 		return
 	var parked := host.global_transform
 	var outside := proxy.position
+	check(pilot.player._flight_view == null and not local._readout.visible, "Landing exit clears the local cockpit")
 	check(pilot.player.rowing_boat == null and remote.rowing_boat == null
 		and remote.position.distance_to(outside) < .01 and pilot.player.position.distance_to(outside) < .01
 		and host.can_board_from(outside), "Exit places both avatars at the authoritative door")
@@ -193,6 +204,20 @@ func _exercise() -> void:
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.occupant == id and other.position.y > 1.5, "Pilot boards again and takes off"):
 		return
+	# Only the server knows about this wall. Both clients must still receive
+	# the impact once, with the same intensity and the corrected pose.
+	var impacts := {}
+	host.impacted.connect(func(value): impacts["host"] = value)
+	local.impacted.connect(func(value): impacts["pilot"] = value)
+	other.impacted.connect(func(value): impacts["observer"] = value)
+	var wall := server._create_invisible_collision_box("Wall", parked*Vector3(0,0,-14), Vector3(20,15,.3))
+	wall.rotation.y = host.rotation.y
+	local.axes = Vector4(1,0,0,0)
+	if not await until(func(): return impacts.size() == 3, "Server impact reaches pilot and observer"):
+		return
+	local.axes = Vector4.ZERO
+	check(impacts.host > .3 and is_equal_approx(impacts.host, impacts.pilot) and is_equal_approx(impacts.host, impacts.observer)
+		and (parked.affine_inverse()*host.position).z > -10.0, "Synchronized impact magnitude and rotor clearance")
 	pilot.net.close_connection()
 	if not await until(func(): return not host.occupant and not other.occupant and server.net.players[id].get("offline", false), "Transport disconnect frees the seat"):
 		return

@@ -4,7 +4,7 @@ extends RefCounted
 var _grid: Dictionary = {}
 var _weights: Dictionary = {}
 var _grid_size := 484 # X span: the wildlife world limits (-480 to +480 m).
-var _grid_size_z := 700 # Z span: -500..+900 m — includes the southern extension.
+var _grid_size_z := int((GameConst.SOUTH_TERRAIN_END + 500.0) / 2.0) # Keep in sync with LastDayNav.
 var _z_offset := 250 # world z = -500 maps to grid row 0.
 var _cell_size := 2.0
 var _built := false
@@ -15,6 +15,11 @@ var _regions := PackedInt32Array()
 var _region_edges: Array = []
 var _region_groups := PackedInt32Array()
 var _door_regions: Dictionary = {}
+
+# Nearby animals and moving agents often need the same long river detour.
+# Key by the reachable cell (which can be a bank, not the requested target).
+const MAX_DETOURS := 32
+var _detours: Dictionary = {}
 
 func world_to_grid(pos: Vector3) -> Vector2i:
 	return Vector2i(int(round(pos.x / _cell_size)) + _grid_size / 2, int(round(pos.z / _cell_size)) + _z_offset)
@@ -101,6 +106,9 @@ func _region_root(region: int) -> int:
 	return region
 
 func _update_region_groups() -> void:
+	# Both a rebuild and a door change can invalidate the middle of a route,
+	# or open a shortcut even if the old route is still traversable.
+	_detours.clear()
 	_region_groups = PackedInt32Array(range(_region_edges.size()))
 	_door_regions.clear()
 	for origin: Vector2i in _door_open_cache:
@@ -256,13 +264,36 @@ func _astar(start_cell: Vector2i, goal_cell: Vector2i, start_world: Vector3) -> 
 	var goal_world := grid_to_world(goal_cell)
 	if _is_path_clear(start_world, goal_world):
 		return [goal_world]
+	if _detours.has(goal_cell):
+		var saved: Dictionary = _detours[goal_cell]
+		var origin: Vector3 = saved.origin
+		var previous: Array = saved.route
+		origin.y = start_world.y
+		if origin == start_world:
+			return previous.duplicate()
+		# Never join from across a wall or a costly ford. Skip the old first
+		# step only when the new approach to the next waypoint is itself clear.
+		if start_world.distance_squared_to(origin) <= saved.radius_sq \
+				and _is_path_clear(start_world, origin) and _is_path_clear(start_world, previous[1]):
+			return previous.slice(1)
 	var cells := _search.get_id_path(start_cell, goal_cell, false)
 	var path: Array = []
 	for cell in cells:
 		path.append(grid_to_world(cell))
 	if path.size() > 1 and _is_path_clear(start_world, path[1]):
 		path.pop_front()
-	return _smooth_path(path)
+	var route := _smooth_path(path)
+	if cells.size() >= 64 and route.size() > 2:
+		# Keep the join ahead of the agent, even when the path bends early.
+		# A fresh A* is required beyond 4% of the route or half the first leg.
+		# Never cache a join; repeated repairs cannot accumulate drift.
+		var leg: Vector3 = route[1] - start_world
+		leg.y = 0.0
+		var radius := minf(leg.length() * .5, (cells.size() - 1) * _cell_size * .04)
+		if _detours.size() >= MAX_DETOURS and not _detours.has(goal_cell):
+			_detours.erase(_detours.keys()[0])
+		_detours[goal_cell] = {"origin": start_world, "route": route.duplicate(), "radius_sq": radius * radius}
+	return route
 
 func _get_neighbors(cell: Vector2i) -> Array:
 	return [

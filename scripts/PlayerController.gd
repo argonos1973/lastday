@@ -694,6 +694,8 @@ class SailingContactPose extends SkeletonModifier3D:
 
 var _boat_prompt_shown := ""
 var _boat_prompt_timer := 0.0
+const FlightView = preload("res://scripts/HelicopterCockpit.gd")
+var _flight_view: FlightView
 const BOAT_PROMPT_SECONDS := 5.0
 var is_prone := false
 var _sit_cooldown := 0.0
@@ -2353,7 +2355,7 @@ func _process(delta: float) -> void:
 	_update_crosshair_spread(delta)
 	_update_rifle_visuals(delta)
 	# Camera overrides for debug views only
-	if camera != null and (_frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera):
+	if camera != null and _flight_view == null and (_frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera):
 		var char_forward := -global_basis.z.normalized()
 		var char_right := global_basis.x.normalized()
 		var char_up := global_basis.y.normalized()
@@ -2435,7 +2437,7 @@ func _sync_camera_lens() -> void:
 		want_far = maxf(want_far, preload("res://scripts/CoastLighthouse.gd").VIEW_DISTANCE)
 	if camera.far != want_far:
 		camera.far = want_far
-	if not _is_aiming and camera.fov != _camera_fov:
+	if not _is_aiming and _flight_view == null and camera.fov != _camera_fov:
 		camera.fov = _camera_fov
 
 #endregion
@@ -2484,6 +2486,28 @@ func _boat_sleep_key_pressed() -> void:
 		notice.emit(GameLang.t("Durmiendo... pulsa D para despertar.", "Sleeping... press D to wake up."))
 
 
+func _flight_input(event: InputEvent) -> bool:
+	if _flight_view == null:
+		return false
+	if event is InputEventKey:
+		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		var number := code - KEY_KP_0 if code >= KEY_KP_0 and code <= KEY_KP_6 else code - KEY_0
+		if number < 0 or number > FlightView.EXTERIOR:
+			return false
+		if event.pressed and not event.echo:
+			if number == 0:
+				_boat_prompt_timer = FlightView.HELP_SECONDS
+			else:
+				_flight_view.select(camera, number)
+		return true
+	if _flight_view.mode != FlightView.EXTERIOR:
+		if event is InputEventMouseMotion:
+			_flight_view.move_look(event.relative * mouse_sensitivity)
+			return true
+		if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			return true
+	return false
+
 func _input(event: InputEvent) -> void:
 	if get_parent().has_node("ShelterPlacement") and not event is InputEventMouseMotion:
 		return
@@ -2499,6 +2523,9 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey and event.keycode in [KEY_F, KEY_C, KEY_M, KEY_D, KEY_E, KEY_ESCAPE, KEY_B, KEY_N, KEY_R]:
 			return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	if is_instance_valid(rowing_boat) and _flight_view != null and not _is_chat_open() and _flight_input(event):
+		get_viewport().set_input_as_handled()
 		return
 	if is_instance_valid(rowing_boat) and rowing_boat.has_method("flight_controls") and event is InputEventKey:
 		# E and D steer the aircraft, never stand up or sleep in mid-air.
@@ -3570,7 +3597,11 @@ func _tint_mesh(mi: MeshInstance3D, color: Color, shrink: float = 0.0) -> void:
 		return
 	# All parts on the same atlas can share one immutable tint per actor.
 	# Replace the entry when reusing the actor for a different appearance.
-	var orig := mi.mesh.surface_get_material(0) as StandardMaterial3D
+	# Refined elbows use a geometry-only GLB. The original skin atlas lives
+	# on the surface override. Ignore material_override, our previous tint.
+	var orig := mi.get_surface_override_material(0) as StandardMaterial3D
+	if orig == null:
+		orig = mi.mesh.surface_get_material(0) as StandardMaterial3D
 	var key := "skin_%d_%s" % [orig.get_instance_id() if orig else 0, shrink]
 	var mat := _skin_mat_cache.get(key) as StandardMaterial3D
 	color = MaterialFactory.skin_tint(color)
@@ -13294,7 +13325,10 @@ func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) 
 		var target_world: Vector3 = view * (pose[side] as Vector3)
 		(entry.target as Node3D).global_position = target_world
 		if side.ends_with("_foot"):
-			(entry.pole as Node3D).global_position = target_world.lerp(seat.origin, .5) + seat.basis.z * .6 + seat.basis.y * .3
+			# Keep the pilot's knees on either side of the centre stick.
+			var pole_key := side + "_pole"
+			(entry.pole as Node3D).global_position = view * (pose[pole_key] as Vector3) if pose.has(pole_key) else \
+				target_world.lerp(seat.origin, .5) + seat.basis.z * .6 + seat.basis.y * .3
 		else:
 			var outward := seat.basis.x * (1.0 if side == "left" else -1.0)
 			(entry.pole as Node3D).global_position = target_world.lerp(seat.origin, .5) + outward * .45 - seat.basis.y * .25 - seat.basis.z * .15
@@ -13339,9 +13373,14 @@ func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 				fingers = -fingers
 		var outward := _sailing_contact_seat.basis.x * (1.0 if side == "Left" else -1.0)
 		var elbow := outward * .45 - _sailing_contact_seat.basis.y * .25
+		var cyclic := side == "Right" and bool(pose.get("cyclic", false))
+		var curl := .55 if cyclic else (.95 if bool(pose.get("helm", false)) else .35)
 		_grip_hand(skeleton, upper, fore, hand, side == "Left",
 			inverse * (contact - palm * .025), inverse.basis * fingers, inverse.basis * palm,
-			inverse.basis * elbow, true, .95 if bool(pose.get("helm", false)) else .35)
+			inverse.basis * elbow, true, curl)
+		if cyclic:
+			var frame := _sailing_contact_view.basis * Basis(Vector3.UP, deg_to_rad(FlightView.CYCLIC_YAW))
+			FlightView.grip_cyclic(skeleton, hand, _grip_rig_for(skeleton, hand, false), inverse * Transform3D(frame, contact))
 
 func _update_sailing_pose() -> void:
 	var pose: Dictionary = rowing_boat.rider_pose(self)
@@ -13413,8 +13452,11 @@ func _update_sailing_pose() -> void:
 	_update_backpack_socket()
 	_update_hand_socket()
 	_update_head_worn_items()
+	if _flight_view != null and _flight_view.mode != FlightView.EXTERIOR:
+		_flight_view.apply(camera, view)
+		return
 	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
-	if camera != null and not is_puppet and not debug_view:
+	if camera != null and not is_puppet and (not debug_view or _flight_view != null):
 		# Follow the hull but only part of its heel and pitch: the sail and
 		# the horizon visibly lean without rolling the whole screen.
 		var base: Transform3D = rowing_boat.global_transform
@@ -13550,6 +13592,10 @@ func begin_rowing(boat: Node3D) -> void:
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 12.5
 		_rowing_view_height = 5.2
+		if not is_puppet and camera != null:
+			_flight_view = FlightView.new(camera)
+			_boat_prompt_timer = FlightView.HELP_SECONDS
+			prompt_changed.emit("")
 	_boat_standing = false
 	_boat_forced_crouch = false
 	_boat_local_offset = Vector2.ZERO
@@ -13729,6 +13775,9 @@ func _set_boat_standing(standing: bool) -> void:
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
 	_clear_sailing_ik()
+	if _flight_view != null:
+		_flight_view.select(camera, FlightView.EXTERIOR)
+		_flight_view = null
 	rowing_boat = null
 	_boat_standing = false
 	is_rowing = false
@@ -14002,6 +14051,9 @@ func _update_interaction_prompt() -> void:
 		prompt_changed.emit(GameLang.t("Empujando el velero", "Pushing the sailboat") if sailing else GameLang.t("Empujando el bote", "Pushing the boat"))
 		return
 	if is_instance_valid(rowing_boat):
+		if _flight_view != null:
+			# Flight telemetry changes continuously. It must not re-arm help.
+			return
 		# El aviso del bote se muestra unos segundos y luego se oculta solo;
 		# reaparece cuando cambia el estado (entrar, sentarse, poder salir...).
 		var boat_text: String = rowing_boat.passenger_prompt()

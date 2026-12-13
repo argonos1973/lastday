@@ -90,7 +90,8 @@
     margin-bottom: 14px;
   }
   @media (max-width: 1100px) {
-    .top-grid { grid-template-columns: 1fr; }
+    .top-grid { grid-template-columns: minmax(0, 1fr); }
+    #summaryTableWrap { overflow-x: auto; }
   }
   .card {
     background: var(--panel);
@@ -108,6 +109,7 @@
     padding-bottom: 7px;
     border-bottom: 1px solid var(--border);
   }
+  #mapCard .card-title { flex-wrap: wrap; gap: 4px 8px; }
   #mapCanvas {
     width: 100%;
     height: 360px;
@@ -132,6 +134,7 @@
     line-height: 1;
     padding: 0 5px;
   }
+  #mapSouth { color: var(--accent); border-color: #365845; }
   .map-btn:hover { border-color: var(--accent); color: var(--accent); }
   .map-ctl { margin-left: auto; display: inline-flex; gap: 4px; align-items: center; }
   .map-ctl label { cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
@@ -356,6 +359,7 @@
       <span><i class="dot" style="background:var(--carlos)"></i> Carlos (902)</span>
       <span><i class="dot" style="background:var(--kael)"></i> Kael (903)</span>
       <span><i class="dot" style="background:#6c8cff"></i> House / City</span>
+      <span><i class="dot" style="background:#d7ad71"></i> Barn</span>
       <span><i class="dot" style="background:#d96b27"></i> Military / Tower</span>
       <span><i class="dot" style="background:#e8b84a"></i> ▲ Summit Base</span>
       <span><i class="dot" style="background:#f2f5f3"></i> ◆ Player</span>
@@ -366,6 +370,7 @@
         <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
         <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
         <button class="map-btn" id="mapFit" title="Fit whole map">⤢</button>
+        <button class="map-btn" id="mapSouth" title="Show the southern farms">South Valley</button>
         <label title="Auto-frame living bots"><input type="checkbox" id="mapAutoChk" />auto</label>
       </span>
     </div>
@@ -388,8 +393,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js"></script>
-<script src="./coast_map_overlay.js"></script>
+<script src="./coast_map_features.js?v=south2"></script>
+<script src="./coast_map_overlay.js?v=south2"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -595,7 +600,9 @@ let lastMapData = null;
 let mapView = null;
 try {
   const sv = JSON.parse(localStorage.getItem("botMapView") || "null");
-  if (sv && isFinite(sv.cx) && isFinite(sv.cz) && isFinite(sv.halfSpan) && sv.halfSpan > 0) mapView = sv;
+  // Reframe the previous all-world preset, preserving manual zoom and auto mode.
+  if (sv && Number.isFinite(sv.cx) && Number.isFinite(sv.cz) && Number.isFinite(sv.halfSpan)
+      && sv.halfSpan >= MAP_MIN_SPAN && !(sv.cx === 0 && sv.cz === 0 && sv.halfSpan === 2300 * MAP_PAD)) mapView = sv;
 } catch (e) {}
 
 function saveMapView() {
@@ -648,39 +655,36 @@ function renderMap(data) {
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Include the playable sea even before an actor visits its outer islands.
-  let ext = 500;
-  for (const boundary of (window.COAST_MAP_FEATURES?.sea || [])) {
-    ext = Math.max(ext, Math.abs(boundary));
+  // The world extends east and south of the old mainland. Fitting a square
+  // centred at (0,0) wastes most of the canvas west and north of the map.
+  const features = window.COAST_MAP_FEATURES;
+  const limits = [[-500,-500], [500,500]];
+  for (const bounds of [features?.sea, features?.south?.bounds]) {
+    if (bounds) limits.push(bounds.slice(0,2), bounds.slice(2,4));
   }
-  for (const p of (data.pois || [])) {
-    ext = Math.max(ext, Math.abs(p.pos[0]), Math.abs(p.pos[2]));
-  }
-  for (const l of (data.landmarks || [])) {
-    ext = Math.max(ext, Math.abs(l.pos[0]), Math.abs(l.pos[2]));
-  }
+  const include = pos => {
+    if (pos && Number.isFinite(pos[0]) && Number.isFinite(pos[2])) limits.push([pos[0],pos[2]]);
+  };
+  for (const poi of (data.pois || [])) include(poi.pos);
+  for (const mark of (data.landmarks || [])) include(mark.pos);
   const actors = [];
   for (const pl of (data.players || [])) {
-    ext = Math.max(ext, Math.abs(pl.pos[0]), Math.abs(pl.pos[2]));
+    include(pl.pos);
     if (!pl.dead && !pl.offline) actors.push([pl.pos[0], pl.pos[2]]);
   }
   const isBotDead = b => !!(b && (b.dead || String(b.anim || "").startsWith("dead") || b.act === "dead" || Number(b.hp ?? b.health ?? 100) <= 0));
   for (const b of (data.bots || [])) {
     if (isBotDead(b)) continue;
-    if (b.pos) { ext = Math.max(ext, Math.abs(b.pos[0]), Math.abs(b.pos[2])); actors.push([b.pos[0], b.pos[2]]); }
-    if (b.explore_target && b.explore_target.length >= 3) ext = Math.max(ext, Math.abs(b.explore_target[0]), Math.abs(b.explore_target[2]));
-    if (b.shelter_pos && b.shelter_pos.length >= 3) ext = Math.max(ext, Math.abs(b.shelter_pos[0]), Math.abs(b.shelter_pos[2]));
-    if (b.camp_spot && b.camp_spot.length >= 3) ext = Math.max(ext, Math.abs(b.camp_spot[0]), Math.abs(b.camp_spot[2]));
-    if (b.last_death_pos && b.last_death_pos.length >= 3) ext = Math.max(ext, Math.abs(b.last_death_pos[0]), Math.abs(b.last_death_pos[2]));
-    const wlp = (b.wolf || {}).pos || [];
-    if (wlp.length >= 3) ext = Math.max(ext, Math.abs(wlp[0]), Math.abs(wlp[2]));
+    if (b.pos) actors.push([b.pos[0], b.pos[2]]);
+    for (const pos of [b.pos,b.explore_target,b.shelter_pos,b.camp_spot,b.last_death_pos,b.wolf?.pos]) include(pos);
   }
-  ext = Math.ceil((ext + 40) / 100) * 100; // margin + round to 100 m
-  mapWorldExt = ext;
-  if (mapAuto) mapView = autoMapView(ext, actors);
-  if (!mapView) mapView = { cx: 0, cz: 0, halfSpan: ext * MAP_PAD };
-  const zoomX = ext / mapView.halfSpan;
-  document.getElementById("mapTitle").textContent = `Real-Time Tactical Map (±${ext} m · ×${zoomX.toFixed(1)}${mapAuto ? " auto" : ""})`;
+  const frame = autoMapView(Infinity, limits);
+  frame.halfSpan *= MAP_PAD;
+  mapWorldExt = frame.halfSpan;
+  if (mapAuto) mapView = actors.length ? autoMapView(mapWorldExt, actors) : frame;
+  if (!mapView || mapView.fit) mapView = { ...frame, fit:true };
+  const zoomX = frame.halfSpan / mapView.halfSpan;
+  document.getElementById("mapTitle").textContent = `Real-Time Tactical Map (×${zoomX.toFixed(1)}${mapAuto ? " auto" : ""})`;
   const autoChk = document.getElementById("mapAutoChk");
   if (autoChk) autoChk.checked = mapAuto;
   lastMapData = data;
@@ -706,7 +710,8 @@ function renderMap(data) {
   for (const poi of (data.pois || [])) {
     const [px, pz] = toScreen(poi.pos[0], poi.pos[2]);
     ctx.fillStyle = (poi.kind === "military" || poi.kind === "tower") ? "#d96b27"
-      : (poi.kind === "house" || poi.kind === "city") ? "#6c8cff" : "rgba(143,166,152,0.35)";
+      : (poi.kind === "house" || poi.kind === "city") ? "#6c8cff"
+      : poi.kind === "barn" ? "#d7ad71" : "rgba(143,166,152,0.35)";
     ctx.beginPath();
     ctx.arc(px, pz, poi.kind === "tower" ? 4.5 : 3.0, 0, Math.PI * 2);
     ctx.fill();
@@ -758,6 +763,7 @@ function renderMap(data) {
     ctx.textAlign = "left";
   }
 
+  const labels = [];
   // Bots, shelters, targets (live bots only in the map preview)
   for (const b of (data.bots || [])) {
     if (isBotDead(b)) continue;
@@ -834,9 +840,20 @@ function renderMap(data) {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = "#fff";
+    // Nearby bots can project to one pixel in the expanded world view.
+    if (bx < 0 || bz < 0 || bx > W || bz > H) continue;
+    const label = `${b.name} (${b.hp}%)`;
     ctx.font = "bold 11px sans-serif";
-    ctx.fillText(`${b.name} (${b.hp}%)`, bx + 9, bz + 4);
+    const width = ctx.measureText(label)?.width || 85;
+    const x = bx + width + 10 < W ? bx + 9 : bx - width - 9;
+    let y = Math.max(12, Math.min(H-4, bz + 4));
+    while (labels.some(p => x < p.end && x+width > p.x && Math.abs(y-p.y)<13)) y += bz < H/2 ? 14 : -14;
+    labels.push({x, end:x+width, y});
+    ctx.strokeStyle = "#080d0b";
+    ctx.lineWidth = 3;
+    ctx.strokeText(label, x, y);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(label, x, y);
   }
 
   // Team links (solid line in the leader's color) and ambushes
@@ -1352,6 +1369,8 @@ _botsGrid.addEventListener("dragend", () => {
 // and persists the view; repaint is immediate with the last snapshot.
 const _mapCanvas = document.getElementById("mapCanvas");
 function _mapRedraw() { if (lastMapData) renderMap(lastMapData); }
+window.addEventListener("resize", _mapRedraw);
+document.getElementById("mapCard").addEventListener("toggle", _mapRedraw);
 function _screenToWorld(mx, my) {
   return [
     mapView.cx + ((mx - 12) / (_mapCanvas.width - 24) - 0.5) * 2 * mapView.halfSpan,
@@ -1360,6 +1379,7 @@ function _screenToWorld(mx, my) {
 }
 function _mapZoomStep(f) {
   if (!mapView) mapView = { cx: 0, cz: 0, halfSpan: mapWorldExt * MAP_PAD };
+  delete mapView.fit;
   mapView.halfSpan = Math.min(mapWorldExt * MAP_PAD, Math.max(MAP_MIN_SPAN, mapView.halfSpan * f));
   mapAuto = false;
   saveMapView();
@@ -1391,6 +1411,7 @@ _mapCanvas.addEventListener("pointermove", e => {
   if (!_mapDrag) return;
   const dx = (e.clientX - _mapDrag.x) * (_mapCanvas.width / Math.max(_mapDrag.w, 1));
   const dy = (e.clientY - _mapDrag.y) * (_mapCanvas.height / Math.max(_mapDrag.h, 1));
+  delete mapView.fit;
   mapView.cx = _mapDrag.cx - dx / (_mapCanvas.width - 24) * 2 * mapView.halfSpan;
   mapView.cz = _mapDrag.cz - dy / (_mapCanvas.height - 24) * 2 * mapView.halfSpan;
   mapAuto = false;
@@ -1409,7 +1430,15 @@ document.getElementById("mapZoomIn").addEventListener("click", () => _mapZoomSte
 document.getElementById("mapZoomOut").addEventListener("click", () => _mapZoomStep(1.4));
 document.getElementById("mapFit").addEventListener("click", () => {
   mapAuto = false;
-  mapView = { cx: 0, cz: 0, halfSpan: mapWorldExt * MAP_PAD };
+  mapView = null;
+  saveMapView();
+  _mapRedraw();
+});
+document.getElementById("mapSouth").addEventListener("click", () => {
+  const south = window.COAST_MAP_FEATURES?.south;
+  if (!south?.road?.length) return;
+  mapAuto = false;
+  mapView = autoMapView(mapWorldExt, [...south.road, [0,south.bounds[3]]]);
   saveMapView();
   _mapRedraw();
 });

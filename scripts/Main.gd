@@ -38,6 +38,8 @@ const CraftingSystemScript = preload("res://scripts/CraftingSystem.gd")
 
 const MAP_EXTENT := 500.0 # Legacy generation area: preserve existing density and spawn positions.
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
+const SouthValley = preload("res://scripts/SouthValley.gd")
+const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
 const SurvivorBotManagerScript = preload("res://scripts/SurvivorBotManager.gd")
@@ -158,6 +160,8 @@ const _HOUSE_DOOR_LAYOUT := [
 	["Casa abandonada 8", -45.0, -5.0, 8.0],
 	["Casa abandonada 9", 35.0, -8.0, 9.0],
 	["Casa abandonada 10", -20.0, 30.0, 6.5],
+	[SouthValley.HOMES[0].label, SouthValley.HOMES[0].pos.x, SouthValley.HOMES[0].pos.z, SouthValley.HOMES[0].d],
+	[SouthValley.HOMES[1].label, SouthValley.HOMES[1].pos.x, SouthValley.HOMES[1].pos.z, SouthValley.HOMES[1].d],
 ]
 var _pending_open_doors: Array = []
 var _pending_restore_data: Array = []
@@ -1269,6 +1273,8 @@ var _mp_session := false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_0:
+		if is_instance_valid(player) and is_instance_valid(player.rowing_boat) and player.rowing_boat.has_method("flight_controls"):
+			return
 		_toggle_debug_overlay()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_9 or event.keycode == KEY_F9):
@@ -8601,6 +8607,7 @@ func _create_map() -> void:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 	await _create_rocky_foothills()
+	SouthValley.build_relief(self)
 	if not is_server:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
@@ -8618,6 +8625,7 @@ func _create_map() -> void:
 	_tm = Time.get_ticks_msec()
 	if not is_server:
 		_create_road()
+		SouthValley.build_road(self)
 		await get_tree().process_frame
 	if not is_server:
 		_create_house(Vector3(-25, 0, -18), "Casa abandonada 1", "house_1", 11.4, 9.4, 4.35)
@@ -8652,6 +8660,7 @@ func _create_map() -> void:
 		_tm = Time.get_ticks_msec()
 	if not is_server:
 		await _create_barn(Vector3(-340, 0, 280), "_Remote")
+		await SouthValley.build_farms(self)
 		await get_tree().process_frame
 		_tm = Time.get_ticks_msec()
 	if not is_server:
@@ -9258,7 +9267,7 @@ func _register_server_house_blockers() -> void:
 				wildlife_blockers[idx]["door_center"] = Vector3(float(h[1]) + 0.15, 0.0, float(h[2]) + float(h[3]) * 0.5)
 				wildlife_blockers[idx]["door_out_dir"] = Vector2(0.0, 1.0)
 				break
-	for b_origin in [Vector3(45.0, 0.0, 120.0), Vector3(-340.0, 0.0, 280.0)]:
+	for b_origin in [Vector3(45.0, 0.0, 120.0), Vector3(-340.0, 0.0, 280.0)] + SouthValley.BARNS:
 		var b_idx := _register_wildlife_blocker(b_origin, 11.0)
 		wildlife_blockers[b_idx]["house_bounds"] = Rect2(b_origin.x - 4.0, b_origin.z - 9.0, 8.0, 18.0)
 		wildlife_blockers[b_idx]["barn_door_always_open"] = true
@@ -9290,6 +9299,10 @@ const _HOUSE_SHELL_LAYOUT := [
 # _net_door_state_changed ya sabe abrir/cerrar), sin mallas ni rng draws.
 func _create_server_structure_colliders() -> void:
 	_create_road_vehicle_colliders()
+	for h in SouthValley.HOMES:
+		_create_house(h.pos, h.label, h.id, h.w, h.d, h.h, true)
+	for i in SouthValley.BARNS.size():
+		_create_barn_shell_colliders(SouthValley.BARNS[i], "_Valley%d" % i)
 	for h in _HOUSE_SHELL_LAYOUT:
 		_create_house(Vector3(float(h[2]), 0.0, float(h[3])), String(h[0]), String(h[1]), float(h[4]), float(h[5]), float(h[6]), true)
 	for b_origin in [Vector3(45.0, 0.0, 120.0), Vector3(-340.0, 0.0, 280.0)]:
@@ -9790,7 +9803,9 @@ func _create_house(origin: Vector3, label: String, id_prefix: String, width: flo
 	else:
 		_create_house_details(origin, label, width, depth, height, half_w, half_d, front_seg_c, style)
 		_create_house_ivy(origin, label, half_w, half_d, height, wall_t)
-		_create_house_interior(origin, label, id_prefix, width, depth, height)
+		# The farm shells match village floor plans 1 and 3. Door and loot IDs stay unique.
+		var floor_plan: String = SouthValley.FLOOR_PLANS.get(id_prefix, id_prefix)
+		_create_house_interior(origin, label, floor_plan, width, depth, height)
 		preload("res://scripts/VillageArchitecture.gd").interior(self, origin, label, width, depth, height)
 	# Roof collision on the dedicated surface layer (4): players still stand on
 	# it (mask=3 collides with layer 1), and _get_exact_ground_y can land drops
@@ -10340,7 +10355,7 @@ func _find_flat_area_for_city_tent() -> Vector3:
 		for dist in [150.0, 175.0, 200.0, 230.0]:
 			var cx: float = CityExpansion.CENTER.x + dist * cos(angle)
 			var cz: float = CityExpansion.CENTER.z + dist * sin(angle)
-			if cz > CityExpansion.SOUTH_LIMIT - 20.0 or cz < 460.0:
+			if cz > SouthValley.OLD_LIMIT - 20.0 or cz < 460.0:
 				continue
 			if abs(cx) > MAP_EXTENT * 0.95:
 				continue
@@ -10810,6 +10825,7 @@ func _create_fruit_trees() -> void:
 		_create_fruit_tree(spos, tree_counter % 2)
 		tree_counter += 1
 		south_placed += 1
+	SouthValley.plant_groves(self)
 
 func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
 	pos.y = _get_exact_ground_y(pos.x, pos.z)
@@ -10833,6 +10849,7 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
 		spawned = _try_instance_external_scene([model_path], visual_name, pos, Vector3.ONE * tree_scale, Vector3(0, _visual_rng.randf_range(0, 360), 0), true, 0.0)
 		if not spawned:
 			return
+	FlightTrees.register_extra(self, pos, 2, tree_scale / 3.5)
 	var tree_node := get_node_or_null(visual_name)
 	if tree_node != null:
 		tree_node.add_to_group("world_action_visual")
@@ -11392,7 +11409,11 @@ func _respawn_pack_wolf() -> bool:
 func _wildlife_spawn_pos() -> Vector3:
 	# ~35% of respawn anchors land in the southern extension (open pass + city
 	# woods); the route builders still validate every waypoint.
-	if randf() < 0.35:
+	var pick := randf()
+	if pick < 0.10:
+		var side := -1 if pick < .05 else 1
+		return Vector3(side * randf_range(135.0,405.0),0.0,randf_range(910.0,1110.0))
+	if pick < 0.35:
 		return Vector3(randf_range(-45.0, 65.0), 0.0, randf_range(445.0, 880.0))
 	return Vector3(randf_range(-400, 400), 0.0, randf_range(-400, 400))
 
@@ -12104,6 +12125,7 @@ func _create_house_loot() -> void:
 	# Guaranteed backpack pickup in remote barn
 	var remote_barn_ground_y := _get_exact_ground_y(remote_barn_origin.x, remote_barn_origin.z)
 	_create_backpack_pickup("remote_barn_backpack_0", _find_pos_inside_house(remote_barn_origin, remote_barn_half_w - 1.0, remote_barn_half_d - 1.0) + Vector3(0, remote_barn_ground_y + 0.06, 0))
+	SouthValley.supplies(self, house_loot_pool, barn_loot_pool)
 	# Military tent loot — military-grade pool
 	var tent_loot_pool := [
 		{"name": "Chaqueta de campaña verde", "type": "clothing", "weight": 1.1, "qty": 1, "use": 0.25, "paths": [MilitaryJackets.pickup_path("Chaqueta de campaña verde")], "scale": 0.5, "rot": Vector3(90, 25, 0), "color": Color.WHITE},
@@ -16043,17 +16065,26 @@ func _create_rocky_foothills() -> void:
 			for _tc in range(tree_count):
 				var t_angle := _terrain_rng.randf_range(0.0, TAU)
 				var t_dist := _terrain_rng.randf_range(2.0, max(radius_x, radius_z) * 0.75)
-				if is_server:
-					continue
 				var tpos := pos + Vector3(cos(t_angle) * t_dist, 0, sin(t_angle) * t_dist)
-				tpos.y = _get_exact_ground_y(tpos.x, tpos.z)
+				tpos.y = _get_ground_height(tpos)
 				if tpos.y < 0.05:
 					continue
 				if _is_near_house(tpos, 3.0):
 					continue
 				if not _can_place_ground_vegetation(tpos, 2.8):
 					continue
-				_create_tree(tpos, false)
+				# Use the same crown/scale for the server without spawning a harvestable tree.
+				var slope_rng := RandomNumberGenerator.new()
+				slope_rng.seed = hash(Vector2(tpos.x, tpos.z))
+				if is_server:
+					var variant := slope_rng.randi() % 2
+					FlightTrees.register_extra(self, tpos, variant, slope_rng.randf_range(0.8, 1.4))
+				else:
+					_create_tree(tpos, false, slope_rng, true)
+					# Preserve the legacy visual stream.
+					_world_rng.randi()
+					_world_rng.randf_range(0.8, 1.4)
+					_world_rng.randf_range(0, 360)
 			# Hierba procedural extra en lugar de arbustos
 			var extra_grass_count := int(radius_x * radius_z * 0.04)
 			for _gc in range(extra_grass_count):
@@ -16495,6 +16526,9 @@ const HOUSE_DATA := [
 	{"pos": Vector3(-45, 0, -5), "w": 9.5, "d": 8.0},
 	{"pos": Vector3(35, 0, -8), "w": 11.0, "d": 9.0},
 	{"pos": Vector3(-20, 0, 30), "w": 7.5, "d": 6.5},
+	SouthValley.HOMES[0], SouthValley.HOMES[1],
+	{"pos": SouthValley.BARNS[0], "w": 8.0, "d": 18.0, "barn": true},
+	{"pos": SouthValley.BARNS[1], "w": 8.0, "d": 18.0, "barn": true},
 	{"pos": Vector3(45, 0, 120), "w": 8.0, "d": 18.0, "barn": true},
 ]
 
@@ -18926,7 +18960,7 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 #region CONSULTAS GEOGRÁFICAS
 func _is_in_southern_band(pos: Vector3) -> bool:
 	# The CityExpansion strip: open pass + district footprint + its woods.
-	return pos.z > 440.0 and pos.z < CityExpansion.SOUTH_LIMIT - 8.0 and absf(pos.x - CityExpansion.CENTER.x) < 55.0
+	return pos.z > 440.0 and pos.z < CityExpansion.SOUTH_LIMIT - 8.0 and (pos.z >= SouthValley.OLD_LIMIT or absf(pos.x - CityExpansion.CENTER.x) < 55.0)
 
 var _river_cells: Dictionary = {}
 var _river_cells_valid := false
@@ -19020,6 +19054,8 @@ func is_wildlife_allowed_at(pos: Vector3) -> bool:
 # Movimiento del lobo domesticado: puede cruzar rios y entrar en casas con la
 # puerta abierta cuando el dueno esta dentro; lagos y muros siguen vedados.
 func _is_coastal_wildlife_ground(pos: Vector3) -> bool:
+	if not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
+		return false
 	if Coast.BOUNDS.has_point(Vector2(pos.x, pos.z)):
 		var ground := east_ground_hit(pos)
 		if ground.is_empty() or ground.position.y < Coast.WATER_Y + .005 or ground.normal.y < .65:
@@ -19062,6 +19098,8 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # When the actor is already in clearance padding, it may follow the edge or
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
+	if not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
+		return true
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
 	for idx in _blocker_grid.get(cell, []):
@@ -19342,6 +19380,10 @@ func _wildlife_water_obstacles() -> Array:
 	return river_segments_data.filter(func(segment): return segment["size"].x >= 60.0)
 
 var HOUSE_FOOTPRINTS := [
+	{"origin": SouthValley.HOMES[0].pos, "w": SouthValley.HOMES[0].w, "d": SouthValley.HOMES[0].d},
+	{"origin": SouthValley.HOMES[1].pos, "w": SouthValley.HOMES[1].w, "d": SouthValley.HOMES[1].d},
+	{"origin": SouthValley.BARNS[0], "w": 8.0, "d": 18.0},
+	{"origin": SouthValley.BARNS[1], "w": 8.0, "d": 18.0},
 	{"origin": Vector3(-25, 0, -18), "w": 11.4, "d": 9.4},
 	{"origin": Vector3(-38, 0, 18), "w": 14.0, "d": 11.0},
 	{"origin": Vector3(23, 0, 18), "w": 9.0, "d": 7.5},
@@ -19924,7 +19966,8 @@ func _create_grass_carpet() -> void:
 	var south_rng := RandomNumberGenerator.new()
 	south_rng.seed = GameConst.WORLD_SEED ^ 0x617253
 	for z in range(int(coverage) + 2, int(CityExpansion.SOUTH_LIMIT) - 8, 6):
-		for x in range(-44, 64, 6):
+		var span := 176 if z >= SouthValley.OLD_LIMIT else 44
+		for x in range(-span, span + 20, 6):
 			var px := float(x) + south_rng.randf_range(-2.7, 2.7)
 			var pz := float(z) + south_rng.randf_range(-2.7, 2.7)
 			var pos := Vector3(px, _get_exact_ground_y(px, pz), pz)
@@ -19946,18 +19989,26 @@ func _queue_road_edge_grass() -> void:
 	var mountain := HighMountainZone.get_road_polyline_3d()
 	for i in range(mountain.size()-1):
 		paths.append([mountain[i],mountain[i+1],HighMountainZone.ASPHALT_HALF_W])
+	# Use lower sample density on the rural loop; append to keep the original sequence.
+	var valley_start := paths.size()
+	var ring := SouthValley.paths()[0]
+	for i in range(ring.size()-1):
+		var a := ring[i]
+		var b := ring[i+1]
+		paths.append([Vector3(a.x,0,a.y),Vector3(b.x,0,b.y),SouthValley.HALF_WIDTH])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GameConst.WORLD_SEED ^ 0x45444745
 	var detail := clampf(GraphicsSettings.detail_factor()/1.35,.4,1.0)
 	var slice_start := Time.get_ticks_usec()
-	for path: Array in paths:
+	for path_index in paths.size():
+		var path: Array = paths[path_index]
 		var a: Vector3 = path[0]
 		var b: Vector3 = path[1]
 		var direction := Vector3(b.x-a.x,0,b.z-a.z)
 		var length := direction.length()
 		if length < .01: continue
 		var side := Vector3(-direction.z,0,direction.x).normalized()
-		var steps := maxi(1,ceili(length/.10))
+		var steps := maxi(1,ceili(length/(.48 if path_index >= valley_start else .10)))
 		for i in range(steps):
 			if Time.get_ticks_usec() - slice_start >= 30000:
 				await get_tree().process_frame
@@ -20098,7 +20149,8 @@ func _create_forest(data_only := false) -> void:
 			# Positions/IDs depend on the RNG draws, not on variant geometry.
 			# With >=2 variants the selector consumes exactly one randf.
 			# Never load a GLB, material or texture on the dedicated server.
-			_forest_tree_meshes = [{"height": 5.0}, {"height": 5.0}]
+			# Imported vertical spans used to scale roadside trees in the client.
+			_forest_tree_meshes = [{"height": 20.4508113861084}, {"height": 9.77072143554688}]
 		else:
 			_load_forest_tree_pack()
 	# Collect transforms per mesh variant for MultiMesh batching
@@ -20173,6 +20225,9 @@ func _create_forest(data_only := false) -> void:
 	
 	_append_lake_forest(batch_transforms, all_tree_positions)
 	await _append_southern_growth(batch_transforms, all_tree_positions, forest_rng, data_only)
+	var valley_rng := RandomNumberGenerator.new()
+	valley_rng.seed = GameConst.WORLD_SEED + 36004
+	await _append_southern_growth(batch_transforms, all_tree_positions, valley_rng, data_only, true)
 	_append_city_avenue_trees(batch_transforms, all_tree_positions)
 	_append_northern_road_reforest(batch_transforms, all_tree_positions, data_only)
 	Coast.append_forest(self,batch_transforms,all_tree_positions)
@@ -20266,15 +20321,15 @@ func _append_northern_road_reforest(batches: Array, positions: Array, data_only 
 			if not data_only:
 				_queue_grass_instance(gpos, gh, gr, gc)
 
-func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array, forest_rng: RandomNumberGenerator, data_only := false) -> void:
+func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array, forest_rng: RandomNumberGenerator, data_only := false, valley := false) -> void:
 	# Scattered woodland south of the old map edge, thinning out near the city.
 	# Same deterministic stream + batching as the core forest, so chopping,
 	# collisions and MultiMesh batching behave identically.
 	if _forest_tree_meshes.is_empty():
 		return
-	var south_z0 := MAP_EXTENT + 6.0
-	var south_z1 := CityExpansion.SOUTH_LIMIT - 8.0
-	var candidates := int(MAP_EXTENT * 2.0 * (south_z1 - south_z0) * 0.012)
+	var south_z0 := SouthValley.OLD_LIMIT - 8.0 if valley else MAP_EXTENT + 6.0
+	var south_z1 := GameConst.WORLD_LIMIT_Z if valley else SouthValley.OLD_LIMIT - 8.0
+	var candidates := int(MAP_EXTENT * 2.0 * (south_z1 - south_z0) * (0.006 if valley else 0.012))
 	for i in range(candidates):
 		var x := forest_rng.randf_range(-MAP_EXTENT * 0.98, MAP_EXTENT * 0.98)
 		var z := forest_rng.randf_range(south_z0, south_z1)
@@ -20286,9 +20341,11 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 		if get_river_depth_at(pos) > 0.0 or _is_inside_river_band(pos, 2.0):
 			continue
 		# The connector road, the bridge approach and the city streets stay clear.
-		if absf(x - 9.0) < 9.0 and z > 330.0:
+		if valley and (SouthValley.farm_clearing(pos) or (absf(x) < 135.0 and forest_rng.randf() < .61)):
 			continue
-		if CityExpansion.on_road(pos, 9.0, _south_road_end()) or CityExpansion.near_building(pos, 5.0) or pos.distance_to(CityExpansion.CENTER+Vector3(32,0,48))<15.0:
+		if not valley and absf(x - 9.0) < 9.0 and z > 330.0:
+			continue
+		if CityExpansion.on_city_road(pos, 9.0, _south_road_end()) or CityExpansion.near_building(pos, 5.0) or pos.distance_to(CityExpansion.CENTER+Vector3(32,0,48))<15.0:
 			continue
 		if _is_near_house(pos, 8.0):
 			continue
@@ -20300,28 +20357,31 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			tree_scale = 1.0 / max(0.01, base_height)
 		var basis := Basis.from_euler(Vector3(deg_to_rad(float(entry.get("up_fix_deg", -90.0))), 0, deg_to_rad(forest_rng.randf_range(0, 360)))).scaled(Vector3.ONE * tree_scale)
 		var world_xform := Transform3D(basis, pos)
-		(batch_transforms[variant_idx] as Array).append(world_xform)
-		all_tree_positions.append(pos)
-		var tree_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
-		if tree_id < 0:
-			tree_id = -tree_id
-		_register_tree_in_grid({"pos": pos, "id": tree_id, "visual_name": "Tree_%d" % tree_id, "active": false, "multimesh": true, "variant_idx": variant_idx, "mm_transform": world_xform})
+		# Removing a tree for the new loop must not reroll later trees on existing saves.
+		var skip := SouthValley.on_road(pos, 2.6)
+		if not skip:
+			(batch_transforms[variant_idx] as Array).append(world_xform)
+			all_tree_positions.append(pos)
+			var tree_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
+			if tree_id < 0:
+				tree_id = -tree_id
+			_register_tree_in_grid({"pos": pos, "id": tree_id, "visual_name": "Tree_%d" % tree_id, "active": false, "multimesh": true, "variant_idx": variant_idx, "mm_transform": world_xform})
 		for _g in range(3):
 			var gpos := pos + Vector3(forest_rng.randf_range(-2.2, 2.2), 0.0, forest_rng.randf_range(-2.2, 2.2))
 			gpos.y = _get_ground_height(gpos) + 0.012
 			var gh := forest_rng.randf_range(0.25, 0.55)
 			var gr := forest_rng.randf_range(0.35, 0.65)
 			var gc := Color(0.20, 0.34, 0.12).lerp(Color(0.34, 0.46, 0.16), forest_rng.randf())
-			if not data_only:
+			if not data_only and not skip and not SouthValley.on_road(gpos, -0.15):
 				_queue_grass_instance(gpos, gh, gr, gc)
 		# Sparse granite boulders between the trees.
 		if forest_rng.randf() < 0.03:
 			var rpos := pos + Vector3(forest_rng.randf_range(-6, 6), 0.0, forest_rng.randf_range(-6, 6))
 			rpos.y = _get_ground_height(rpos)
-			if get_river_depth_at(rpos) <= 0.0 and not CityExpansion.on_road(rpos, 4.0, _south_road_end()):
+			if get_river_depth_at(rpos) <= 0.0 and not CityExpansion.on_city_road(rpos, 4.0, _south_road_end()):
 				var rs := forest_rng.randf_range(0.5, 1.6)
 				var ry := forest_rng.randf_range(0, 360)
-				if not data_only:
+				if not data_only and not skip and not SouthValley.on_road(rpos, 2.0) and not SouthValley.farm_clearing(rpos):
 					var rock := MeshInstance3D.new()
 					rock.mesh = _get_forest_rock_mesh(rpos)
 					rock.material_override = MaterialFactory.make_forest_rock_material()
@@ -20913,9 +20973,9 @@ func raycast_distant_props(from_pos: Vector3, to_pos: Vector3) -> Dictionary:
 
 func _register_tree_in_grid(entry: Dictionary) -> void:
 	if net != null and net.is_dedicated_server:
-		# Rendering transforms, variant indices and node names are client data.
-		# Both server indices share this minimal dictionary.
-		entry = {"id": entry.id, "pos": entry.pos}
+		# The aircraft needs the real crown size, but no rendering transforms.
+		var xf: Transform3D = entry.get("mm_transform", Transform3D.IDENTITY)
+		entry = {"id": entry.id, "pos": entry.pos, "tree_scale": xf.basis.x.length(), "variant_idx": int(entry.get("variant_idx", 0))}
 	var key := _tree_grid_key(entry.pos)
 	if not _tree_grid.has(key):
 		_tree_grid[key] = []
@@ -21172,8 +21232,9 @@ func _deactivate_tree(entry: Dictionary) -> void:
 	entry.active = false
 	_active_tree_entries.erase(entry)
 
-func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null) -> void:
-	pos.y = _get_exact_ground_y(pos.x, pos.z)
+func _create_tree(pos: Vector3, is_interactive: bool = true, rng = null, height_resolved := false) -> void:
+	if not height_resolved:
+		pos.y = _get_exact_ground_y(pos.x, pos.z)
 	if not _can_place_ground_vegetation(pos, 2.8):
 		return
 	var tree_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
@@ -23568,6 +23629,14 @@ func _new_nav_pathfinding():
 var _tamed_coast_navigation: RefCounted
 
 func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
+	# Slide along the closer shoreline at the inland extension's corner.
+	var east := Coast.BOUNDS.position.x - 2.0
+	var south := Coast.BOUNDS.end.y - 2.0
+	if pos.x > east and pos.z > south:
+		if pos.x - east < pos.z - south:
+			pos.x = east
+		else:
+			pos.z = south
 	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, Coast.BOUNDS.end.x - 2.0),
 		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
 
@@ -23576,11 +23645,24 @@ func can_tamed_wolf_catch_up(start: Vector3, goal: Vector3) -> bool:
 	return CoastNav.island_at(start) == CoastNav.island_at(goal) and is_tamed_wolf_allowed_at(goal)
 
 func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
+	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+	if not CoastNav.in_world(start) or not CoastNav.in_world(goal):
+		return []
 	if maxf(start.x, goal.x) > GameConst.WORLD_LIMIT:
-		const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 		var island := CoastNav.island_at(start)
 		if island != CoastNav.island_at(goal):
 			return []
+		if maxf(start.z, goal.z) >= Coast.BOUNDS.end.y:
+			# The coastal graph stops at the beach. Route through an overlapping
+			# mainland cell if the companion must leave or enter the coast.
+			var junction := Vector3(GameConst.WORLD_LIMIT - 10.0, 0, Coast.BOUNDS.end.y - 10.0)
+			if start.x < Coast.BOUNDS.position.x:
+				start.x = minf(start.x, GameConst.WORLD_LIMIT)
+				if goal.x >= Coast.BOUNDS.position.x:
+					return find_path_wildlife(start, junction)
+				goal.x = minf(goal.x, GameConst.WORLD_LIMIT)
+				return find_path_wildlife(start, goal)
+			goal = junction
 		if _tamed_coast_navigation == null:
 			_tamed_coast_navigation = CoastNav.new()
 		return _tamed_coast_navigation.island_nav(self, island).find_path(start, goal)

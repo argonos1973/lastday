@@ -513,12 +513,28 @@ func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 	_landing_cache[key]={"until":now_ms+20000,"value":best.duplicate(true)}
 	return best
 
+# The first 12 m from the launch still lie alongside the cruiser. Follow
+# the channel to a sea-grid node outside both hulls before changing heading.
+func _launch_channel(boat, berth: Vector3) -> Vector3:
+	if boat.boat_id != "east" or berth.distance_to(Coast.MOORING) > 1.5:
+		return Vector3.INF
+	var gate := Vector3(540, Coast.MOORING.y, 700)
+	var heading := atan2(gate.x - berth.x, gate.z - berth.z)
+	var steps := ceili(berth.distance_to(gate) / 2.0)
+	for step in range(steps + 1):
+		if not boat.contains_hull_at(berth.lerp(gate, float(step) / steps), heading):
+			return Vector3.INF
+	return gate
+
 func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 	var landing: Dictionary={}
 	if bool(trip.returning):
 		var p: Vector3=trip.home_boat
 		var yaw: float=trip.home_yaw
-		if boat.has_method("docking_route"):
+		var channel := _launch_channel(boat, p)
+		if channel.is_finite():
+			landing={"boat":p,"shore":trip.home,"approach":channel}
+		elif boat.has_method("docking_route"):
 			landing = boat.docking_route(p, trip.home)
 		else:
 			# A boat can dock stern-first; its saved heading alone does
@@ -553,7 +569,10 @@ func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 	var path: Array=[]
 	if str(boat.boat_id).begins_with("east") or str(trip.mode) == "river":
 		var departure: Vector3=boat.global_position
-		if boat.has_method("departure_waypoint"):
+		var channel := _launch_channel(boat, departure)
+		if channel.is_finite():
+			departure = channel
+		elif boat.has_method("departure_waypoint"):
 			departure = boat.departure_waypoint()
 			if not departure.is_finite():
 				_note_rejection(b,"departure_none",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),

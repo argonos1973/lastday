@@ -1,15 +1,17 @@
 extends RefCounted
 ## Canopy litter mask: generated once from the real forest, no gameplay changes.
 static func apply(world: Node3D, positions: Array) -> void:
-	var image := Image.create(512,704,false,Image.FORMAT_R8)
 	var minimum := Vector2(-world.MAP_EXTENT,-world.MAP_EXTENT)
 	var span := Vector2(world.MAP_EXTENT*2.0,world.MAP_EXTENT+preload("res://scripts/CityExpansion.gd").SOUTH_LIMIT)
-	var pixel_size := span / Vector2(512,704)
+	# Keep canopy pixels roughly square and at most two metres as the map grows.
+	var size := Vector2i(512, 16 * ceili(span.y / 32.0))
+	var image := Image.create(size.x,size.y,false,Image.FORMAT_R8)
+	var pixel_size := span / Vector2(size)
 	var radius_pixels := Vector2(11.0,11.0) / pixel_size
 	for pos: Vector3 in positions:
-		var center := (Vector2(pos.x,pos.z)-minimum)/span*Vector2(512,704)
-		for z in range(maxi(0,floori(center.y-radius_pixels.y)),mini(704,ceili(center.y+radius_pixels.y))):
-			for x in range(maxi(0,floori(center.x-radius_pixels.x)),mini(512,ceili(center.x+radius_pixels.x))):
+		var center := (Vector2(pos.x,pos.z)-minimum)/pixel_size
+		for z in range(maxi(0,floori(center.y-radius_pixels.y)),mini(size.y,ceili(center.y+radius_pixels.y))):
+			for x in range(maxi(0,floori(center.x-radius_pixels.x)),mini(size.x,ceili(center.x+radius_pixels.x))):
 				var distance_squared := ((Vector2(x+.5,z+.5)-center)*pixel_size).length_squared()
 				if distance_squared >= 121.0: continue
 				var distance := sqrt(distance_squared)

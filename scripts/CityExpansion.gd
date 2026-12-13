@@ -1,6 +1,6 @@
 extends RefCounted
 const CENTER := Vector3(9,0,680)
-const SOUTH_LIMIT := 900.0
+const SOUTH_LIMIT := GameConst.SOUTH_TERRAIN_END
 const ROAD_RING := Rect2(-40.0,-40.0,144.0,176.0) # local X/Z: world x=-31..113, z=640..816
 const BLOCK := preload("res://scripts/CityBlock.gd")
 
@@ -28,6 +28,9 @@ static func inside_building(pos: Vector3) -> bool:
  return false
 
 static func on_road(pos: Vector3, margin: float = 0.0, start_z: float = 500.0) -> bool:
+ return on_city_road(pos, margin, start_z) or preload("res://scripts/SouthValley.gd").on_road(pos, margin)
+
+static func on_city_road(pos: Vector3, margin: float, start_z: float) -> bool:
  # start_z: world z where the generated main road actually ends (mesh continues from there).
  var local:=pos-CENTER
  # Perimeter loop around the district. Match the same local rectangle used by

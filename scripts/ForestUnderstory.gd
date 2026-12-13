@@ -113,6 +113,8 @@ static func build(world: Node3D, tree_positions: Array) -> void:
 			var key := Vector3i(floori(pos.x/BATCH_CELL),floori(pos.z/BATCH_CELL),variant)
 			if not batches.has(key): batches[key] = []
 			batches[key].append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3.ONE*scale_value),pos))
+	if world.has_node("SouthernTerrain"):
+		preload("res://scripts/SouthValley.gd").field_edges(batches, BATCH_CELL, quality)
 	var meshes := [mesh_for(false),mesh_for(true),bramble_mesh()]
 	var material := ShaderMaterial.new()
 	material.shader = SHADER

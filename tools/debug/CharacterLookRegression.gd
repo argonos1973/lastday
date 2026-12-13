@@ -17,6 +17,19 @@ func check(ok: bool, message: String):
 		printerr("FAIL ",message)
 		failures += 1
 
+func check_arm_skin(actor: Actor, prefix: String, skin_color: Color) -> void:
+	# Footwear can switch between the dressed and refined arm meshes. The
+	# refined geometry is untextured, so sample the glove-free hand as reference.
+	var arm := actor._find_mesh_in_third_person(prefix + "_arms")
+	var hand := actor._find_mesh_in_third_person(prefix + "_hands")
+	var original := hand.mesh.surface_get_material(0) as StandardMaterial3D
+	var mat := arm.get_active_material(0) as StandardMaterial3D
+	check(arm.visible and hand.visible, prefix + " arms and hands visible")
+	check(mat != null and mat.albedo_texture != null and mat.albedo_texture == original.albedo_texture
+		and mat.normal_enabled and mat.normal_texture == original.normal_texture
+		and mat.albedo_color == MaterialFactory.skin_tint(skin_color)
+		and mat == hand.get_active_material(0), prefix + " arms retain hand atlas, normal and skin tint")
+
 func check_wrists(actor: Actor) -> void:
 	# Both sides of the cut must share a ring in bind space *and* the
 	# weights that move it. Otherwise a posed wrist can open up again.
@@ -134,6 +147,7 @@ func run():
 		var hair_mat := hair.material_override
 		actor.puppet_apply_appearance(identity,top,bottom,cfg.shoes,cfg.hair,cfg.skin,cfg.top is String,cfg.bottom is String)
 		check(head.material_override==mat and hair.material_override==hair_mat, "repeat snapshot keeps skin and hair")
+		check_arm_skin(actor, "Body", cfg.skin)
 		if cfg.id=="remy":
 			check_wrists(actor)
 			var probe:=Actor.new()
@@ -153,6 +167,13 @@ func run():
 			times.sort()
 			print("HEAD_US ",times)
 			probe.free()
+		actor.unequip_clothing("Zapatillas")
+		actor.equip_clothing("Botas militares")
+		check_arm_skin(actor, "Desnudo", cfg.skin)
+		if render and "--body" in args:
+			await capture(cam,center-Vector3(0,.56,0),Vector3(.4,.055,-3.3),tag+"-arms-"+cfg.id)
+		actor.unequip_clothing("Botas militares")
+		actor.equip_clothing("Zapatillas")
 		if render:
 			await capture(cam,center,Vector3(.22,.015,-.96),tag+"-"+cfg.id)
 			if "--body" in args:
@@ -161,6 +182,12 @@ func run():
 				identity = CharacterGrooming.encode_identity(cfg.name, cfg.hair_style, 4)
 				actor.puppet_apply_appearance(identity,top,bottom,cfg.shoes,cfg.hair,cfg.skin,cfg.top is String,cfg.bottom is String)
 				await capture(cam,center-Vector3(0,.068,0),Vector3(.28,.025,-1.25),tag+"-beard-"+cfg.id)
+	# Use the local player's appearance path with the same rig and a fresh tint.
+	actor.is_puppet = false
+	actor._apply_character_colors()
+	check_arm_skin(actor, "Body", actor._char_skin_color)
+	actor.unequip_clothing("Zapatillas")
+	check_arm_skin(actor, "Desnudo", actor._char_skin_color)
 	check(variants.size() == (1 if "--one" in args else cfgs.size()), "all palettes checked")
 	print("CHARACTER_LOOK profiles=",variants.size()," failures=",failures)
 	stage.queue_free()

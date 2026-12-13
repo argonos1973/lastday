@@ -214,11 +214,21 @@ func dock_access(world: CoastWorld) -> void:
 		"Pier is dry navigation above real sea depth for fish and boats")
 	check(world.get_sea_walk_depth_at(Vector3(510,0,697.5)) > .5,
 		"Water beside the gallery stays blocked to walking")
+	check(world.east_rowboat._companion_dry(gallery) and not world.east_rowboat._companion_dry(Vector3(510,0,697.5)),
+		"El lobo distingue la pasarela seca del agua junto al muelle")
 	# La cápsula REAL del jugador necesita el mismo snap que la utilizada
 	# en las pruebas. Sin él se desengancha de las juntas del embarcadero.
 	var real_actor := Fixtures.TestPlayer.new()
 	world.add_child(real_actor)
 	real_actor._create_body()
+	# All four vessels have an actual spot on the boarding galleries where
+	# the character's interaction selects that hull over the neighbouring one.
+	var berths := {"east": Vector3(513,.79,695.9), "eastsail": Vector3(512.3,.79,683.2),
+		"eastlarge": Vector3(514,.79,695), "easttender": Vector3(516.6,1.15,686.3)}
+	for id in berths:
+		real_actor.position = berths[id]
+		check(real_actor._nearby_rowboat() == world.east_boats[id] and world.east_rowboat._companion_dry(real_actor.position),
+			"Embarque directo desde la pasarela con F: " + id)
 	check(real_actor.floor_snap_length >= .44 and real_actor.floor_max_angle >= deg_to_rad(64),
 		"Actual player keeps footing over pier joints and the shore ramp")
 	real_actor.free()
@@ -600,6 +610,43 @@ func sea_trial(world: CoastWorld) -> void:
 		"Boyas sobre agua navegable sin fisica frente a las islas: %d" % buoys)
 	check(moves, "Las boyas siguen el oleaje")
 
+func south_edge(world: CoastWorld) -> void:
+	var coast := preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
+	var shore := coast.island_nav(world, 0)
+	var corner := Vector3(C.BOUNDS.position.x, 0, C.BOUNDS.end.y)
+	var gap := corner + Vector3(4, 0, 4)
+	var land := corner + Vector3(-8, 0, 4)
+	check(shore.is_cell_blocked(shore.world_to_grid(gap)) and not shore.is_cell_blocked(shore.world_to_grid(land)),
+		"El margen de la malla costera solo permite entrar al valle por tierra")
+	check(world.is_bot_blocked_at(gap, -.45) and not world.is_tamed_wolf_allowed_at(gap)
+		and world.find_path_tamed_wolf(land, gap).is_empty(), "Bots y lobos evitan el vacío al sureste")
+	check(not world.is_bot_blocked_at(land) and world.is_tamed_wolf_allowed_at(land), "El valle sigue accesible")
+	check(not world.is_bot_blocked_at(C.Military.HELIPAD) and world.is_tamed_wolf_allowed_at(C.Military.HELIPAD),
+		"El helipuerto de Pinos sigue accesible para bots y lobos")
+	var along_east := world.clamp_tamed_wolf_position(corner + Vector3(1, 0, 50))
+	var along_south := world.clamp_tamed_wolf_position(corner + Vector3(50, 0, 1))
+	check(along_east.x < corner.x and along_east.z == corner.z + 50
+		and along_south.x == corner.x + 50 and along_south.z < corner.z,
+		"El lobo se desliza por el borde más cercano sin saltar al otro lado")
+	var previous = world.nav
+	world.nav = world._new_nav_pathfinding()
+	world.nav.build([], [])
+	var goal := Vector3(100,0,GameConst.WORLD_LIMIT_Z - 10)
+	var path := world.find_path_tamed_wolf(land + Vector3(0,0,80), goal)
+	check(not path.is_empty() and (path.back() as Vector3).distance_to(goal) < 3,
+		"El lobo sigue tierra adentro desde la franja oriental hasta el sur del valle")
+	var saved_coast = world._tamed_coast_navigation
+	world._tamed_coast_navigation = coast
+	var to_valley := world.find_path_tamed_wolf(C.PIER, goal)
+	var to_pier := world.find_path_tamed_wolf(goal, C.PIER)
+	check(not to_valley.is_empty() and not to_pier.is_empty()
+		and (to_valley.back() as Vector3).distance_to(to_pier.back()) < 4
+		and to_pier.back().x <= GameConst.WORLD_LIMIT and to_pier.back().z < C.BOUNDS.end.y,
+		"El muelle y el valle enlazan en tierra en ambos sentidos")
+	check(world.find_path_tamed_wolf(C.CAY, goal).is_empty(), "El lobo no cruza desde Pinos a pie")
+	world._tamed_coast_navigation = saved_coast
+	world.nav = previous
+
 func needle_access(world: CoastWorld) -> void:
 	var nav := preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
 	var peak := C.NEEDLE_ISLAND + Vector3(51,0,-30)
@@ -755,6 +802,15 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	if "--south-only" in OS.get_cmdline_user_args():
+		await physics_frame
+		await physics_frame
+		south_edge(world)
+		print("EastCoastRegression south errors=",errors)
+		world.queue_free()
+		await process_frame
+		quit(int(errors>0))
+		return
 	if "--lighthouse" in OS.get_cmdline_user_args():
 		await physics_frame
 		await physics_frame
@@ -860,6 +916,7 @@ func run() -> void:
 	boat.set_physics_process(false)
 	await physics_frame
 	await physics_frame
+	south_edge(world)
 	helipad(world)
 	world._world_rng.seed=GameConst.WORLD_SEED
 	world._create_house_loot()
@@ -961,10 +1018,6 @@ func run() -> void:
 	# and a dry berth jams the hull check forever.
 	var boats_float:=true
 	for id in world.east_boats:
-		# El auxiliar del crucero queda en el costado franco y se usa por el
-		# trasbordo directo cubierto en CruiserRegression; no tiene orilla seca.
-		if id == "easttender":
-			continue
 		var rb = world.east_boats[id]
 		rb.settle_mooring()
 		var landing: Dictionary=rb.find_exit_position()

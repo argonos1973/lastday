@@ -2,6 +2,9 @@
    PLAYWRIGHT_MODULE points at an installed Playwright package. No production writes. */
 const fs = require("fs"), path = require("path"), http = require("http"), assert = require("assert");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const mapOnly = process.argv.includes("--map-only");
+const output = process.env.MAP_OUTPUT || "build/tmp/monitor";
+fs.mkdirSync(output, {recursive:true});
 const snapshots = JSON.parse(fs.readFileSync("build/tmp/phase1-monitor-states.json", "utf8"));
 const coastPois = [
   {kind:"military",pos:[773,4.2,675]},{kind:"military",pos:[795,4.2,675]},
@@ -32,7 +35,7 @@ const server = http.createServer((req,res)=>{
       current=snapshots[0];
       await page.goto(`http://127.0.0.1:${server.address().port}${url}`);
       await page.waitForSelector('.plan-panel [data-plan-state="RUNNING"]');
-      for(const state of snapshots.slice(1)) {
+      for(const state of mapOnly ? [] : snapshots.slice(1)) {
         const before=polls; current=state;
         const b=current.bots.find(b=>b.bot_id===902);
         const status=b.planning.plan.state || b.planning.last_result.state;
@@ -62,7 +65,46 @@ const server = http.createServer((req,res)=>{
       assert(coastProbe.beach[0] > coastProbe.beach[2], "beach layer visible");
       assert(coastProbe.northSea[2]>coastProbe.northSea[0] && coastProbe.northSea[1]>coastProbe.northSea[0], "north sea visible");
       assert(coastProbe.northBeach[0]>coastProbe.northBeach[2], "north beach visible");
-      await page.locator("#mapCanvas").screenshot({path:`outputs/coast/preview-monitor-${lang}.png`});
+      const card = page.locator("#mapCard");
+      await card.screenshot({path:`${output}/world-${lang}.png`});
+      await page.locator("#mapSouth").click();
+      const valley = await page.evaluate(() => {
+        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");
+        const screen = makeMapToScreen(c.width,c.height), south = window.COAST_MAP_FEATURES.south;
+        const read = p => {
+          const [sx,sy] = screen(...p);
+          return Array.from(ctx.getImageData(Math.round(sx),Math.round(sy),1,1).data);
+        };
+        const inside = p => {
+          const [sx,sy] = screen(...p);
+          return sx>0 && sx<c.width && sy>0 && sy<c.height;
+        };
+        return {
+          all:south.road.every(inside) && inside([0,south.bounds[3]]),
+          houses:south.farms.map(f=>read(f.house)),
+          barns:south.farms.map(f=>read(f.barn)),
+          groves:south.groves.map(read),
+          loop:read([16,1110]),
+          saved:JSON.parse(localStorage.getItem("botMapView"))
+        };
+      });
+      assert(valley.all && valley.saved.cz>900 && valley.saved.halfSpan<340, "south shortcut frames the whole route and southern edge");
+      assert(valley.houses.length===2 && valley.houses.every(([r,g,b])=>b>g && g>r), "both homes visible in blue");
+      assert(valley.barns.length===2 && valley.barns.every(([r,g,b])=>r>g && g>b), "both barns visible in ochre");
+      assert(valley.groves.length===2 && valley.groves.every(([r,g,b])=>g>r && g>b), "both orchards visible");
+      assert(valley.loop[0]>130 && valley.loop[0]>valley.loop[2], "southern road continues past the old boundary");
+      await card.screenshot({path:`${output}/south-${lang}.png`});
+      await page.reload();
+      await page.waitForFunction(()=>!!lastMapData);
+      assert.deepEqual(await page.evaluate(()=>mapView),valley.saved,"manual valley view survives polling and reload");
+      await page.setViewportSize({width:390,height:844});
+      await page.waitForFunction(()=>mapCanvas.width===mapCanvas.clientWidth);
+      const mobile = await card.boundingBox();
+      assert(mobile.x>=0 && mobile.x + mobile.width<=390, "mobile map and controls fit the viewport");
+      await card.screenshot({path:`${output}/south-mobile-${lang}.png`});
+      await page.setViewportSize({width:1440,height:1100});
+      await page.locator("#mapFit").click();
+      if (mapOnly) continue;
       assert(await page.locator(".plan-panel").count()===4,"all four NPC cards preserved");
       const recent = Array.from({length:8}, (_,i)=>({provider:"groq",model:`model-${i}`,http:200,started:1}));
       current={...current,timestamp:current.timestamp+1,groq:{...current.groq,recent_calls:recent}};
@@ -79,6 +121,6 @@ const server = http.createServer((req,res)=>{
       assert(!(await page.locator("#callOlder").evaluate(el=>el.open)),"new history starts collapsed");
     }
     assert.deepEqual(errors,[],"no browser JavaScript errors");
-    console.log("BotPlanMonitorBrowser errors=0 (both languages, real polling, all 5 states)");
+    console.log("BotPlanMonitorBrowser errors=0", mapOnly ? "(ES/EN tactical map, desktop and mobile)" : "(both languages, real polling, all 5 states)");
   } finally {await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});

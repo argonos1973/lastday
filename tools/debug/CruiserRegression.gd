@@ -1110,6 +1110,16 @@ func run() -> void:
 	legacy_saved["z"] = ship.LEGACY_LARGE_BERTH.z
 	ship.restore_state(legacy_saved)
 	check(ship.position.distance_to(ship.LARGE_BERTH) < .01, "Migrate factory berth to enlarged hull")
+	var previous: Vector3 = ship.PREVIOUS_LARGE_BERTH
+	legacy_saved["x"] = previous.x
+	legacy_saved["z"] = previous.z
+	legacy_saved.large_anchor.pos = [previous.x, previous.y, previous.z]
+	tender.position = previous + Vector3(-2, 0, ship.LARGE_HALF_BEAM + 2.3)
+	ship.restore_state(legacy_saved)
+	ship._resolve_pending_tow()
+	check(ship.position.distance_to(ship.LARGE_BERTH) < .01 and ship.anchor_position.distance_to(ship.LARGE_BERTH) < .01
+		and ship.towed_boat == tender and tender.position.distance_to(ship.tender_abeam_position()) < .01,
+		"Anchored cruiser and attached tender both leave the launch channel clear after migration")
 	ship.restore_state(saved)
 	ship._resolve_pending_tow()
 	ship._request_times.clear()

@@ -1,5 +1,14 @@
 # Third-party assets
 
+## Mountain surfaces
+
+The mountain shader uses the 2K diffuse and displacement maps from
+[Rock Face 03](https://polyhaven.com/a/rock_face_03) by Dario Barresi
+(photography) and Rico Cilliers (processing), released by Poly Haven
+under [CC0](https://polyhaven.com/license). The original JPEGs live in
+`assets/external/polyhaven/rock_face_03/textures/`. The game varies their
+scale and colour in the shader.
+
 ## Autumn Clothes
 
 - Creator: Ren Viro Store

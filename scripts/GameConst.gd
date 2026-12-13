@@ -6,7 +6,8 @@ class_name GameConst
 # -- World ---------------------------------------------------------------
 const WORLD_LIMIT := 480.0
 # Fauna puede adentrarse en la expansión sur; el límite en X sigue WORLD_LIMIT.
-const WORLD_LIMIT_Z := 892.0
+const SOUTH_TERRAIN_END := 1180.0
+const WORLD_LIMIT_Z := SOUTH_TERRAIN_END - 8.0
 const WORLD_SEED := 1337
 const CHARACTER_WALK_SPEED := 4.0
 

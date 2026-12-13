@@ -175,6 +175,10 @@ func setup(new_player, new_day_cycle, new_main_node = null) -> void:
 	sailing.player = player
 	sailing.inventory_panel = inventory_panel
 	root.add_child(sailing)
+	var flight := preload("res://scripts/HelicopterInstruments.gd").new()
+	flight.player = player
+	flight.inventory_panel = inventory_panel
+	root.add_child(flight)
 	_apply_aim_layout()
 	player.prompt_changed.connect(_set_prompt)
 	player.notice.connect(show_notice)

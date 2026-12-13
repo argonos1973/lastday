@@ -9,6 +9,13 @@ var _sea: AStarGrid2D
 var _islands: Dictionary={}
 var _open_sea_cache: Dictionary={}
 
+# The playable footprint is an L. Depth queries return zero outside the sea,
+# which otherwise turns the missing south-east corner into walkable ground.
+static func in_world(pos: Vector3) -> bool:
+	return pos.x > -Coast.BOUNDS.position.x and pos.z > Coast.BOUNDS.position.y \
+		and ((pos.x < Coast.BOUNDS.position.x and pos.z < GameConst.SOUTH_TERRAIN_END) \
+		or (pos.x < Coast.BOUNDS.end.x and pos.z < Coast.BOUNDS.end.y))
+
 static func island_at(pos: Vector3) -> int:
 	if not pos.is_finite() or pos.x<600:
 		return 0
@@ -70,6 +77,8 @@ func island_nav(world, island: int) -> NavPathfinding:
 		nav._grid_size=80
 		nav._grid_size_z=ceili(Coast.BOUNDS.size.y*.5)+12
 		nav.coastal_depth=func(p: Vector3) -> float:
+			if not in_world(p):
+				return INF
 			return maxf(world.get_sea_walk_depth_at(p),world.get_river_depth_at(p))
 	nav._z_offset=nav._grid_size_z/2
 	var blockers: Array=[]

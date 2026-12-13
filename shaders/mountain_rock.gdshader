@@ -10,6 +10,7 @@ uniform sampler2D granite_albedo : source_color, filter_linear_mipmap_anisotropi
 uniform sampler2D rock_height : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform float leaf_scale = 0.45;
+uniform bool outcrop = false;
 
 varying vec3 world_position;
 varying vec3 world_normal;
@@ -62,30 +63,42 @@ void fragment() {
 	forest_surface *= mix(0.88, 1.04, patches) * micro_ao;
 
 	// 2) Roca granítica y pizarra de montaña (proyección triplanar multiescala)
-	vec3 rock_macro = triplanar_rgb(rock_albedo, world_position * 0.085, weights);
-	vec3 rock_mid = triplanar_rgb(rock_albedo, world_position * 0.26 + vec3(1.7, 0.9, 2.3), weights);
+	// Match each colour projection to its own relief. Coherent offsets break
+	// the grid across a ridge and continue onto the embedded outcrops.
+	vec3 face = world_position * vec3(1.0, -1.0, 1.0);
+	vec3 joint = face * 0.077 + vec3(macro_var, patches, macro_var) * 0.32;
+	// Tilt the seam of the large projection to avoid repeated horizontal bands.
+	joint.y += dot(joint.xz, vec2(-0.33, 0.26));
+	joint.xz += joint.y * vec2(0.33, -0.26);
+	vec3 grain = face * 0.37 + vec3(1.7, 0.9, 2.3);
+	vec3 rock_macro = triplanar_rgb(rock_albedo, joint, weights);
+	vec3 rock_mid = triplanar_rgb(rock_albedo, grain, weights);
+	float h_coarse = triplanar_r(rock_height, joint, weights);
+	float h_fine = triplanar_r(rock_height, grain, weights);
 	vec3 granite_fine = triplanar_rgb(granite_albedo, world_position * 0.48, weights);
-	vec3 rock_base = mix(rock_macro, rock_mid, 0.52);
-	rock_base = mix(rock_base, granite_fine, 0.36);
+	float distance_fade = 1.0 - smoothstep(25.0, 145.0, length(VERTEX));
+	float grain_mix = mix(0.25, 0.52, distance_fade) + (detail - 0.5) * 0.23;
+	vec3 rock_base = mix(rock_macro, rock_mid, grain_mix);
+	// Keep the same slate / granite palette under Compatibility and Mobile.
+	float stone_value = dot(rock_base, vec3(0.24, 0.68, 0.08));
+	rock_base = mix(vec3(stone_value), rock_base, 0.19);
 
 	// Irregular weathered rock: avoid periodic sine bands wrapping every peak.
-	vec2 bedding_uv = vec2(dot(world_position.xz, vec2(0.017, 0.011)), world_position.y * 0.024);
-	bedding_uv += vec2(macro_var, patches) * 0.19;
+	vec2 bedding_uv = world_position.xz * 0.016 + world_position.y * vec2(0.011, -0.014);
+	bedding_uv += vec2(macro_var, patches) * 0.10;
 	float strata_wave = texture(variation, bedding_uv).r;
-	float fracture = triplanar_r(rock_height, world_position * 0.14 + vec3(2.9, 0.4, 1.3), weights);
 	float wall = 1.0 - smoothstep(0.58, 0.90, n.y);
-	float ledge_crevice = (1.0 - smoothstep(0.16, 0.32, fracture)) * wall;
-	vec3 strata_tint = mix(vec3(0.72, 0.75, 0.77), vec3(0.91, 0.87, 0.80), smoothstep(0.28, 0.76, strata_wave));
-	vec3 cliff_color = rock_base * strata_tint;
+	float ledge_crevice = (1.0 - smoothstep(0.25, 0.59, mix(h_coarse, h_fine, 0.35))) * (0.6 + 0.4 * wall);
+	vec3 strata_tint = mix(vec3(0.86, 0.91, 0.98), vec3(1.10, 1.08, 1.06), smoothstep(0.24, 0.78, strata_wave));
 	float seepage_noise = texture(variation, vec2((world_position.x - world_position.z) * 0.021, world_position.y * 0.006)).r;
 	float seepage = smoothstep(0.57, 0.82, seepage_noise) * wall;
-	cliff_color *= mix(1.0, 0.78, seepage);
-	cliff_color *= mix(1.0, 0.78, ledge_crevice);
-	cliff_color *= mix(0.91, 1.08, macro_var);
+	strata_tint *= (1.0 - 0.16 * seepage) * (1.0 - 0.36 * ledge_crevice);
+	strata_tint *= mix(0.91, 1.11, macro_var);
 
 	// Liquen alpino en caras rocosas soleadas de media/alta montaña
 	float lichen_mask = smoothstep(0.58, 0.78, detail) * smoothstep(8.0, 28.0, world_position.y) * smoothstep(0.35, 0.75, n.y);
-	cliff_color = mix(cliff_color, vec3(0.46, 0.52, 0.30) * (0.75 + 0.35 * rock_mid.g), lichen_mask * 0.42);
+	strata_tint *= mix(vec3(1.0), vec3(0.83, 0.90, 0.63), lichen_mask);
+	vec3 cliff_color = rock_base * (OUTPUT_IS_SRGB ? strata_tint : strata_tint * strata_tint);
 
 	// 3) Pedregal subalpino (scree / grava fría) en pendientes medias y meseta alta
 	vec3 scree_color = mix(soil_raw * vec3(0.68, 0.66, 0.62), granite_fine * vec3(0.76, 0.75, 0.72), 0.55);
@@ -95,13 +108,13 @@ void fragment() {
 
 	// 4) Mezcla de Roca Escarpada vs Suelo/Pradera según pendiente y altitud
 	float alt_rock_boost = smoothstep(4.0, 38.0, world_position.y) * 0.20;
-	float slope_rock = 1.0 - smoothstep(0.52 + alt_rock_boost * 0.45, 0.84 + alt_rock_boost * 0.25, n.y - (detail - 0.5) * 0.12);
+	float slope_rock = 1.0 - smoothstep(0.58 + alt_rock_boost * 0.55, 0.88 + alt_rock_boost * 0.25, n.y - (detail - 0.5) * 0.12);
 	// En cumbres muy altas (> 57 m) la roca aflora incluso en pendientes moderadas
 	float high_peak_rock = smoothstep(56.6, 63.0, world_position.y) * (1.0 - smoothstep(0.65, 0.92, n.y));
 	float rock_weight = clamp(max(slope_rock, high_peak_rock), 0.0, 1.0);
 	// En la base misma (y < 1.2 m) suavizamos hacia el suelo del bosque para evitar cualquier corte
 	float foot_blend = smoothstep(0.15, 2.4, world_position.y);
-	rock_weight *= mix(0.25, 1.0, foot_blend);
+	rock_weight = outcrop ? 1.0 : rock_weight * mix(0.25, 1.0, foot_blend);
 
 	vec3 mountain_col = mix(alpine_meadow, cliff_color, rock_weight);
 
@@ -110,17 +123,14 @@ void fragment() {
 	ALBEDO = mountain_col * valley_ao;
 
 	// 6) Relieve normal combinando hojarasca en llano y relieve pétreo triplanar en roca/montaña
-	float h_coarse = triplanar_r(rock_height, world_position * 0.22, weights);
-	float h_fine = triplanar_r(rock_height, world_position * 0.68 + vec3(0.41, 0.83, 0.19), weights);
-	float h_rock = mix(h_coarse, h_fine, 0.48) - ledge_crevice * 0.12 + strata_wave * 0.025;
+	float h_rock = mix(h_coarse, h_fine, grain_mix * 0.55) - ledge_crevice * 0.12 + strata_wave * 0.025;
 
 	vec3 dpdx = dFdx(VERTEX);
 	vec3 dpdy = dFdy(VERTEX);
 	vec3 r1 = cross(dpdy, NORMAL);
 	vec3 r2 = cross(NORMAL, dpdx);
 	float det = dot(dpdx, r1);
-	float distance_fade = 1.0 - smoothstep(55.0, 230.0, length(VERTEX));
-	float bump_strength = mix(0.018, 0.055, rock_weight) * mix(0.20, 1.0, distance_fade);
+	float bump_strength = mix(0.018, 0.32, rock_weight) * mix(0.38, 1.0, distance_fade);
 	vec3 rock_gradient = sign(det) * (dFdx(h_rock) * r1 + dFdy(h_rock) * r2);
 	vec3 bumped_view_n = normalize(abs(det) * NORMAL - rock_gradient * bump_strength);
 

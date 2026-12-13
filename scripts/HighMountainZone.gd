@@ -6,6 +6,10 @@ const SUMMIT_CENTER := Vector2(-375.0, -375.0)
 const SUMMIT_HEIGHT := 56.0
 const PLATEAU_RADIUS := 38.0
 const MASSIF_OUTER_RADIUS := 142.0
+const MASSIF_MIN := -510.0
+const MASSIF_SPAN := 290.0
+const MASSIF_STEPS := 148
+const MASSIF_LOWERING := 0.15
 const BASE_YAW_DEG := 45.0 # Mira hacia el Sureste (+X, +Z, hacia el valle central)
 
 # Picos secundarios que rodean la cumbre por el Norte y Oeste formando la cordillera
@@ -285,17 +289,18 @@ static func create(world: Node3D, server_only: bool = false) -> void:
 		await world.get_tree().process_frame
 		await _build_mountain_road_verges(world)
 		await world.get_tree().process_frame
-		_adapt_forest_to_mountain(world)
+	_adapt_forest_to_mountain(world, server_only)
+	await _build_mountain_alpine_forest(world, root, server_only)
+	if not server_only:
 		await world.get_tree().process_frame
-		await _build_mountain_alpine_forest(world, root)
-		await world.get_tree().process_frame
-		_build_mountain_rock_outcrops(world, root)
+	_build_mountain_rock_outcrops(world, root, server_only)
+	if not server_only:
 		await world.get_tree().process_frame
 
 	_build_summit_military_base(world, root, server_only)
 
 
-static func _adapt_forest_to_mountain(world: Node3D) -> void:
+static func _adapt_forest_to_mountain(world: Node3D, server_only := false) -> void:
 	var tree_grid: Dictionary = world.get("_tree_grid")
 	var mm_slots: Dictionary = world.get("_tree_mm_slots")
 	var col_grid: Dictionary = world.get("_forest_collision_grid")
@@ -310,14 +315,17 @@ static func _adapt_forest_to_mountain(world: Node3D) -> void:
 				continue
 			var skey: Vector2i = world._tree_mm_slot_key(pos)
 			if blocks_vegetation(pos):
-				world._hide_multimesh_tree_at(pos)
+				if not server_only:
+					world._hide_multimesh_tree_at(pos)
 				entries.remove_at(i)
 				continue
 			if pos.x < -210.0 and pos.z < -210.0:
 				var hm_y := ground_height_at(pos)
-				if hm_y > pos.y + 0.2 and mm_slots.has(skey):
+				if hm_y > pos.y + 0.2 and (server_only or mm_slots.has(skey)):
 					var new_pos := Vector3(pos.x, hm_y, pos.z)
 					entry["pos"] = new_pos
+					if server_only:
+						continue
 					if entry.has("mm_transform"):
 						var entry_xf: Transform3D = entry["mm_transform"]
 						entry_xf.origin.y = hm_y
@@ -471,9 +479,9 @@ static func _build_mountain_road_verges(world: Node3D) -> void:
 					world._queue_grass_instance(gpos, h, r, c)
 
 
-static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void:
+static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D, server_only := false) -> void:
 	var tree_meshes: Array = world.get("_forest_tree_meshes")
-	if (tree_meshes == null or tree_meshes.is_empty()) and world.has_method("_load_forest_tree_pack"):
+	if not server_only and (tree_meshes == null or tree_meshes.is_empty()) and world.has_method("_load_forest_tree_pack"):
 		world._load_forest_tree_pack()
 		tree_meshes = world.get("_forest_tree_meshes")
 	if tree_meshes == null or tree_meshes.is_empty():
@@ -492,7 +500,7 @@ static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void
 		var cpos := Vector3(px, 0.0, pz)
 		if blocks_vegetation(cpos):
 			continue
-		cpos.y = float(world._get_exact_ground_y(px, pz))
+		cpos.y = world._get_ground_height(cpos)
 		candidate_positions.append(cpos)
 
 	# 2) Bosque alpino por todas las laderas de la montaña nueva (entre las vueltas de la carretera)
@@ -506,7 +514,7 @@ static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void
 		var cpos := Vector3(px, 0.0, pz)
 		if blocks_vegetation(cpos):
 			continue
-		cpos.y = float(world._get_exact_ground_y(px, pz))
+		cpos.y = world._get_ground_height(cpos)
 		if cpos.y < 1.5 or cpos.y > 58.0:
 			continue
 		candidate_positions.append(cpos)
@@ -523,7 +531,7 @@ static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void
 		var cpos := Vector3(px, 0.0, pz)
 		if blocks_vegetation(cpos) or world._is_on_road(cpos):
 			continue
-		cpos.y = float(world._get_exact_ground_y(px, pz))
+		cpos.y = world._get_ground_height(cpos)
 		candidate_positions.append(cpos)
 
 	# Filtrar solapamientos entre árboles alpinos (mínimo 3.2 m de separación)
@@ -550,7 +558,7 @@ static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void
 	var _ai := 0
 	for pos in accepted:
 		_ai += 1
-		if _ai % 100 == 0:
+		if not server_only and _ai % 100 == 0:
 			await world.get_tree().process_frame
 		var v_idx: int = int(world._pick_forest_tree_variant(rng))
 		var entry: Dictionary = tree_meshes[v_idx]
@@ -559,6 +567,9 @@ static func _build_mountain_alpine_forest(world: Node3D, parent: Node3D) -> void
 		if base_height * tree_scale < 1.0:
 			tree_scale = 1.0 / maxf(0.01, base_height)
 		var yaw_deg := rng.randf_range(0.0, 360.0)
+		preload("res://scripts/FlightTrees.gd").register_extra(world, pos, v_idx, tree_scale)
+		if server_only:
+			continue
 		var up_fix_deg: float = float(entry.get("up_fix_deg", -90.0))
 		var basis := Basis.from_euler(Vector3(deg_to_rad(up_fix_deg), 0.0, deg_to_rad(yaw_deg))).scaled(Vector3.ONE * tree_scale)
 		var xf := Transform3D(basis, pos)
@@ -677,10 +688,10 @@ static func _sculpted_vertex_height_and_ao(x: float, z: float) -> Vector2:
 
 static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_only := false) -> void:
 	# Malla de terreno indexada de alta resolución para el macizo Noroeste (-510..-220 en X y Z)
-	var x0 := -510.0
-	var z0 := -510.0
-	var span := 290.0
-	var steps := 148
+	var x0 := MASSIF_MIN
+	var z0 := MASSIF_MIN
+	var span := MASSIF_SPAN
+	var steps := MASSIF_STEPS
 	var step := span / float(steps)
 	var uv_scale := 1.0 / 1000.0
 	var cols := steps + 1
@@ -703,7 +714,7 @@ static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_
 	if server_only:
 		# The visible surface sits 15 cm below the sculpted samples, just
 		# like the client vertices below. Move the entire grid by that offset.
-		var center := Vector3(x0 + span * 0.5, -0.15, z0 + span * 0.5)
+		var center := Vector3(x0 + span * 0.5, -MASSIF_LOWERING, z0 + span * 0.5)
 		preload("res://scripts/MountainRidge.gd").add_flight_surface(parent, center, 0.0, Vector2.ONE * step, cols, heights)
 		return
 
@@ -728,7 +739,7 @@ static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_
 				if vert_idx_map[g_idx] == -1:
 					var vx := x0 + float(g_idx % cols) * step
 					var vz := z0 + float(g_idx / cols) * step
-					var vy := heights[g_idx] - 0.15
+					var vy := heights[g_idx] - MASSIF_LOWERING
 					var vao := aos[g_idx]
 					st_rock.set_color(Color(vao, vao, vao, 1.0))
 					st_rock.set_uv(Vector2(vx * uv_scale + 0.5, vz * uv_scale + 0.5))
@@ -762,7 +773,40 @@ static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_
 	parent.add_child(mi)
 
 
-static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void:
+# Altura y gradiente del triángulo renderizado. En una arista escarpada la
+# función continua puede quedar metros por encima del triángulo de la malla.
+static func _massif_surface(x: float, z: float) -> Vector3:
+	var step := MASSIF_SPAN / MASSIF_STEPS
+	var u := (x - MASSIF_MIN) / step
+	var v := (z - MASSIF_MIN) / step
+	var ix := floorf(u)
+	var iz := floorf(v)
+	var lower := u - ix + v - iz <= 1.0
+	var x0 := MASSIF_MIN + (ix if lower else ix + 1.0) * step
+	var z0 := MASSIF_MIN + (iz if lower else iz + 1.0) * step
+	var delta := step if lower else -step
+	var y0 := _sculpted_vertex_height_and_ao(x0, z0).x
+	var gx := (_sculpted_vertex_height_and_ao(x0 + delta, z0).x - y0) / delta
+	var gz := (_sculpted_vertex_height_and_ao(x0, z0 + delta).x - y0) / delta
+	return Vector3(gx, y0 + gx * (x - x0) + gz * (z - z0) - MASSIF_LOWERING, gz)
+
+
+static func _seat_outcrop(bucket: Array, pos: Vector3, surface: Vector3, mesh_radius: float,
+		radius: float, rng: RandomNumberGenerator) -> void:
+	# Los GLB miden entre 2 y 10 m de ancho. Elegir el tamaño final en metros
+	# evita escalar bloques ya grandes hasta que sobresalgan de la montaña.
+	if on_road(pos, radius + 1.5) or _inside_military_base_compound(Vector2(pos.x, pos.z), radius):
+		return
+	var slope := Vector2(surface.x, surface.z).length()
+	var azimuth := atan2(surface.x, surface.z) + rng.randf_range(-0.45, 0.45)
+	var basis := Basis(Vector3.UP, azimuth) * Basis(Vector3.RIGHT, -minf(atan(slope), 1.1))
+	var size := radius / mesh_radius
+	var height := size * rng.randf_range(0.74, 1.0)
+	pos.y = surface.y - height * 0.27
+	bucket.append(Transform3D(basis.scaled_local(Vector3(size, height, size)), pos))
+
+
+static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D, server_only := false) -> void:
 	# Afloramientos de roca granítica y escarpes en taludes de carretera, laderas empinadas y crestas alpinas
 	var outcrop_paths := [
 		GameConst.LAKE_DIR + "lake_outcrop_0.glb",
@@ -774,7 +818,7 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 	]
 	var meshes: Array[ArrayMesh] = []
 	var mesh_rads: Array[float] = []
-	var mtn_mat := MaterialFactory.make_mountain_terrain_material()
+	var mtn_mat := null if server_only else MaterialFactory.make_mountain_terrain_material(true)
 	for p in outcrop_paths:
 		if not ResourceLoader.exists(p):
 			continue
@@ -787,15 +831,14 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 		for mnode in mis:
 			var m := (mnode as MeshInstance3D).mesh as ArrayMesh
 			if m != null and m.get_surface_count() > 0:
-				var copy_m := m.duplicate() as ArrayMesh
-				for s_i in range(copy_m.get_surface_count()):
-					copy_m.surface_set_material(s_i, mtn_mat)
+				var copy_m := m if server_only else m.duplicate() as ArrayMesh
+				if not server_only:
+					for s_i in range(copy_m.get_surface_count()):
+						copy_m.surface_set_material(s_i, mtn_mat)
 				meshes.append(copy_m)
 				var aabb := copy_m.get_aabb()
-				# Radio horizontal máximo del mesh: los outcrops miden ~10 m de ancho
-				var rx_rad := maxf(absf(aabb.position.x), absf(aabb.end.x))
-				var rz_rad := maxf(absf(aabb.position.z), absf(aabb.end.z))
-				mesh_rads.append(maxf(rx_rad, rz_rad))
+				# La cota es válida también al inclinar la roca sobre la ladera.
+				mesh_rads.append(aabb.position.abs().max(aabb.end.abs()).length())
 				break
 		inst.free()
 	if meshes.is_empty():
@@ -809,7 +852,7 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 
 	# 1) Escarpes y peñascos flanqueando el talud de la carretera serpenteante (fuera de la calzada)
 	var poly := get_road_polyline_3d()
-	for i in range(6, poly.size() - 2, 2):
+	for i in range(6, poly.size() - 2, 3):
 		var cur3: Vector3 = poly[i]
 		if cur3.y < 3.5 or cur3.y > 54.0:
 			continue
@@ -826,27 +869,17 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 			var rpos := Vector3(rx, 0.0, rz)
 			if _inside_military_base_compound(Vector2(rx, rz), 4.0):
 				continue
-			var gy := _sculpted_vertex_height_and_ao(rx, rz).x
-			if gy < 2.0:
+			var surface := _massif_surface(rx, rz)
+			if surface.y < 2.0:
 				continue
 			# Solo colocar afloramientos grandes en el lado interior (más alto que la calzada) o rocas medianas en el borde
-			var is_uphill := gy >= cur3.y - 0.15
+			var is_uphill := surface.y >= cur3.y - 0.15
 			var m_idx: int = rng.randi_range(0, 2) if (is_uphill and meshes.size() >= 3) else rng.randi_range(0, meshes.size() - 1)
-			var sc_xz := rng.randf_range(1.6, 3.2) if is_uphill else rng.randf_range(0.85, 1.75)
-			# Rechazar si el radio real escalado de la roca llega a tocar la calzada (margen 1.2 m)
-			var rock_rad := mesh_rads[m_idx] * sc_xz
-			if on_road(rpos, rock_rad + 1.2):
-				continue
-			var sc_y := sc_xz * rng.randf_range(0.75, 1.35)
-			var basis := Basis.from_euler(Vector3(
-				deg_to_rad(rng.randf_range(-12.0, 12.0)),
-				rng.randf_range(0.0, TAU),
-				deg_to_rad(rng.randf_range(-12.0, 12.0))
-			)).scaled(Vector3(sc_xz, sc_y, sc_xz))
-			buckets[m_idx].append(Transform3D(basis, Vector3(rx, gy - sc_y * 0.22, rz)))
+			var radius := rng.randf_range(2.4, 5.2) if is_uphill else rng.randf_range(1.0, 2.8)
+			_seat_outcrop(buckets[m_idx], rpos, surface, mesh_rads[m_idx], radius, rng)
 
 	# 2) Riscos alpinos, contrafuertes de granito y bloques en las laderas y cumbres de los picos
-	for _k in range(210):
+	for _k in range(140):
 		var ang := rng.randf_range(0.0, TAU)
 		var rad := rng.randf_range(40.0, 138.0)
 		var px := SUMMIT_CENTER.x + cos(ang) * rad
@@ -856,34 +889,25 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 		var cpos := Vector3(px, 0.0, pz)
 		if on_road(cpos, 4.5) or _inside_military_base_compound(Vector2(px, pz), 5.0):
 			continue
-		var gy := _sculpted_vertex_height_and_ao(px, pz).x
+		var surface := _massif_surface(px, pz)
+		var gy := surface.y
 		if gy < 8.0:
 			continue
 		# Medir pendiente local para concentrar afloramientos en laderas empinadas y cumbres (> 52 m)
-		var gx := _sculpted_vertex_height_and_ao(px + 2.0, pz).x - gy
-		var gz := _sculpted_vertex_height_and_ao(px, pz + 2.0).x - gy
-		var slope := sqrt(gx * gx + gz * gz) / 2.0
+		var slope := Vector2(surface.x, surface.z).length()
 		if slope < 0.34 and gy < 52.0:
 			continue
 		var is_crag := slope > 0.55 or gy > 55.0
 		var m_idx: int = rng.randi_range(0, mini(2, meshes.size() - 1)) if is_crag else rng.randi_range(0, meshes.size() - 1)
-		var sc_xz := rng.randf_range(2.2, 4.8) if is_crag else rng.randf_range(1.1, 2.6)
-		# Ninguna roca alpina puede alcanzar la calzada con su radio escalado (margen 1.5 m)
-		var rock_rad := mesh_rads[m_idx] * sc_xz
-		if on_road(cpos, rock_rad + 1.5):
-			continue
-		var sc_y := sc_xz * rng.randf_range(0.85, 1.55)
-		var tilt_dir := atan2(gz, gx)
-		var basis := Basis.from_euler(Vector3(
-			deg_to_rad(rng.randf_range(-16.0, 16.0)),
-			tilt_dir + rng.randf_range(-0.6, 0.6),
-			deg_to_rad(rng.randf_range(-16.0, 16.0))
-		)).scaled(Vector3(sc_xz, sc_y, sc_xz))
-		buckets[m_idx].append(Transform3D(basis, Vector3(px, gy - sc_y * 0.28, pz)))
+		var radius := rng.randf_range(3.0, 7.6) if is_crag else rng.randf_range(1.2, 3.6)
+		_seat_outcrop(buckets[m_idx], cpos, surface, mesh_rads[m_idx], radius, rng)
 
 	for b_i in range(meshes.size()):
 		var xforms: Array = buckets[b_i]
 		if xforms.is_empty():
+			continue
+		if server_only:
+			_add_outcrop_collision(parent, meshes[b_i], xforms, b_i, preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER)
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -899,7 +923,7 @@ static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D) -> void
 		_add_outcrop_collision(parent, meshes[b_i], xforms, b_i)
 
 
-static func _add_outcrop_collision(parent: Node3D, mesh: Mesh, transforms: Array, variant: int) -> void:
+static func _add_outcrop_collision(parent: Node3D, mesh: Mesh, transforms: Array, variant: int, layer := 1) -> void:
 	# MultiMesh is visual only. Bake the same transformed triangles into one
 	# static BVH per variant; no approximate boxes or non-uniform body scaling.
 	var source := mesh.get_faces()
@@ -915,7 +939,7 @@ static func _add_outcrop_collision(parent: Node3D, mesh: Mesh, transforms: Array
 	shape.set_faces(faces)
 	var body := StaticBody3D.new()
 	body.name = "MountainRockCollision_%d" % variant
-	body.collision_layer = 1
+	body.collision_layer = layer
 	body.collision_mask = 0
 	var collision := CollisionShape3D.new()
 	collision.shape = shape

@@ -151,8 +151,13 @@ func run() -> void:
 	for tent in [{"pos": world._military_tent_pos, "yaw": 35.0}, {"pos": world._remote_tent_pos, "yaw": 120.0}]:
 		var origin: Vector3 = tent["pos"]
 		var angle := deg_to_rad(float(tent["yaw"]))
-		check(world._is_pos_wolf_protected(origin + Vector3(0, 0, 5).rotated(Vector3.UP, angle)), "Rotated tent interior protected")
-		check(not world._is_pos_wolf_protected(origin + Vector3(5, 0, 0).rotated(Vector3.UP, angle)), "Outside tent not protected")
+		# The synthetic remote tent overlaps a spawn radius. Test shelter with
+		# a live, unprotected player, just as at bite contact above.
+		player.set_meta("protection_timer", 0.0)
+		player.set_meta("disconnected", false)
+		player.set_meta("client_live", true)
+		check(world._is_wolf_victim_protected(origin + Vector3(0, 0, 5).rotated(Vector3.UP, angle), player), "Rotated tent interior protected")
+		check(not world._is_wolf_victim_protected(origin + Vector3(5, 0, 0).rotated(Vector3.UP, angle), player), "Outside tent not protected")
 	world.free()
 	print("WOLF_ROOF_ERRORS=", failures)
 	quit(1 if failures else 0)

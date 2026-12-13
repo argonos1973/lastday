@@ -618,7 +618,7 @@ func _ground_y(x: float, z: float, from_y: float = -INF) -> float:
 # ignore_shelter_id permite a un bot validar su propia fogata junto a su refugio.
 const NAV_CAMP_MAX_X := 476.0
 const NAV_CAMP_MIN_Z := -480.0
-const NAV_CAMP_MAX_Z := 880.0
+const NAV_CAMP_MAX_Z := GameConst.WORLD_LIMIT_Z - 12.0
 
 func _is_within_camp_bounds(pos: Vector3) -> bool:
 	return absf(pos.x) <= NAV_CAMP_MAX_X and pos.z >= NAV_CAMP_MIN_Z and pos.z <= NAV_CAMP_MAX_Z
@@ -783,7 +783,7 @@ func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) ->
 	var sector := TAU * float(bot_id % 97) / 7.0
 	var anchor := spawn_pos + Vector3(cos(sector), 0.0, sin(sector)) * 230.0
 	anchor.x = clampf(anchor.x, -460.0, 460.0)
-	anchor.z = clampf(anchor.z, -460.0, 860.0)
+	anchor.z = clampf(anchor.z, -460.0, NAV_CAMP_MAX_Z - 20.0)
 	var best := anchor
 	var best_score := -1.0
 	var cands: Array = [anchor]
@@ -870,7 +870,7 @@ func _base_spot_safety(mem: Dictionary, cp: Vector3) -> float:
 # preferiblemente junto a arboles (oculto) en vez de en mitad del campo.
 func _find_valid_camp_spot(preferred: Vector3, _near: Vector3, ally_id: int = 0, avoid_spots: Array = [], self_id: int = 0) -> Vector3:
 	if not _is_within_camp_bounds(preferred):
-		preferred = Vector3(clampf(preferred.x, -460.0, 460.0), preferred.y, clampf(preferred.z, -460.0, 860.0))
+		preferred = Vector3(clampf(preferred.x, -460.0, 460.0), preferred.y, clampf(preferred.z, -460.0, NAV_CAMP_MAX_Z - 20.0))
 	var best := preferred
 	var best_score := -1.0
 	var found := false
@@ -3411,7 +3411,8 @@ func _explore_pois() -> Array:
 	for route in ElevationRoutes.summit_routes():
 		_poi_cache.append({"pos": route["points"].back(), "kind": "tower"})
 	# Southern expansion and outer forest: cover the full playable rectangle.
-	for p in [Vector3(-400,0,420), Vector3(-240,0,580), Vector3(-300,0,840), Vector3(260,0,840), Vector3(340,0,570), Vector3(420,0,-100), Vector3(360,0,-440), Vector3(-80,0,-440)]:
+	for p in [Vector3(-400,0,420), Vector3(-240,0,580), Vector3(-300,0,840), Vector3(260,0,840), Vector3(340,0,570), Vector3(420,0,-100), Vector3(360,0,-440), Vector3(-80,0,-440),
+			Vector3(-94,0,970), Vector3(65,0,1042), Vector3(16,0,1106)]:
 		p.y = _ground_y(p.x, p.z)
 		if not _is_pos_blocked(p):
 			_poi_cache.append({"pos": p, "kind": "wild"})
@@ -5482,7 +5483,7 @@ func _exploration_region(pos: Vector3) -> String:
 	# The coast band (x>460) and the islands (x>600) are their own regions so
 	# they count as new territory instead of folding into the SE cell.
 	var rx := 4 if pos.x > 600.0 else (3 if pos.x > 460.0 else clampi(int(floor((pos.x+480.0)/320.0)),0,2))
-	return "%d:%d" % [rx, clampi(int(floor((pos.z+500.0)/280.0)),0,4)]
+	return "%d:%d" % [rx, clampi(int(floor((pos.z+500.0)/280.0)),0,5)]
 
 func _bot_can_expedition(b: Dictionary) -> bool:
 	if _world_day_phase() not in ["dawn", "day"] or _bot_is_freezing(b):

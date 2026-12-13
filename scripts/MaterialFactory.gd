@@ -214,21 +214,26 @@ static func make_forest_ground_material() -> ShaderMaterial:
 	_mat_cache["forest_ground"] = material
 	return material
 
-static func make_mountain_terrain_material() -> ShaderMaterial:
-	if _mat_cache.has("mountain_terrain"):
-		return _mat_cache["mountain_terrain"]
+static func make_mountain_terrain_material(outcrop := false) -> ShaderMaterial:
+	var key := "mountain_outcrop" if outcrop else "mountain_terrain"
+	if _mat_cache.has(key):
+		return _mat_cache[key]
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://shaders/mountain_rock.gdshader")
+	material.set_shader_parameter("outcrop", outcrop)
 	var base := "res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_"
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
 	material.set_shader_parameter("leaf_normal", load_texture(base + "nor_gl_2k.jpg"))
 	material.set_shader_parameter("leaf_roughness", load_texture(base + "rough_2k.jpg"))
 	material.set_shader_parameter("soil_albedo", load_texture(POLY_ROCKY_TERRAIN_DIFF))
-	material.set_shader_parameter("rock_albedo", load_texture(POLY_ROCK_07_DIFF))
+	# rock_07 is a UV atlas. A cliff needs a tileable surface and height
+	# samples belonging to the same photograph for its world projections.
+	var face := "res://assets/external/polyhaven/rock_face_03/textures/rock_face_03_"
+	material.set_shader_parameter("rock_albedo", load_texture(face + "diff_2k.jpg"))
 	material.set_shader_parameter("granite_albedo", load_texture("res://assets/models/props/lake/lake_boulder_0_lake_granite.jpg"))
-	material.set_shader_parameter("rock_height", load_texture("res://assets/external/polyhaven/rocky_terrain_02/textures/rocky_terrain_02_disp_4k.png"))
+	material.set_shader_parameter("rock_height", load_texture(face + "disp_2k.jpg"))
 	material.set_shader_parameter("variation", forest_variation_texture())
-	_mat_cache["mountain_terrain"] = material
+	_mat_cache[key] = material
 	return material
 
 static func make_forest_rock_material(tint := Vector3(1.0, 1.0, 1.0)) -> ShaderMaterial:

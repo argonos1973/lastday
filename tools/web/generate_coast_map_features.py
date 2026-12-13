@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import json
 import math
 import re
@@ -74,6 +75,72 @@ def silhouette(field):
     return [[x, z] for x, z in points]
 
 
+def gd_const(src, name):
+    """Read literal map coordinates without requiring Godot on the web host."""
+    m = re.search(rf"^const {name}\s*:=\s*(\[\s*\n.*?^\]|[^\n#]+)", src, re.M | re.S)
+    if not m:
+        raise RuntimeError(f"Missing map constant {name}")
+    return ast.literal_eval(re.sub(r"\b(?:Vector[23]|Rect2)\(", "(", m[1]))
+
+
+def sample_road(points):
+    # SouthValley.paths(): Vector2.cubic_interpolate every three metres.
+    def cubic(p, x, y, q, t):
+        linear = y - p
+        square = 2*p - 5*x + 4*y - q
+        cube = 3*(x-y) + q-p
+        return round(x + 0.5*t*(linear + t*(square + t*cube)), 2)
+
+    road = []
+    for i, (a, b) in enumerate(zip(points, points[1:])):
+        prev, nxt = points[max(0, i - 1)], points[min(len(points) - 1, i + 2)]
+        steps = math.ceil(math.dist(a, b) / 3)
+        for j in range(steps):
+            t = j / steps
+            road.append([cubic(p, x, y, q, t) for p, x, y, q in zip(prev, a, b, nxt)])
+    return road + [points[-1]]
+
+
+def south_valley(sea):
+    valley = (ROOT / "scripts/SouthValley.gd").read_text()
+    city = (ROOT / "scripts/CityExpansion.gd").read_text()
+    extent = gd_const((ROOT / "scripts/Main.gd").read_text(), "MAP_EXTENT")
+    end = gd_const((ROOT / "scripts/GameConst.gd").read_text(), "SOUTH_TERRAIN_END")
+    cx, _, cz = gd_const(city, "CENTER")
+    x, z, w, h = gd_const(city, "ROAD_RING")
+    homes, barns = gd_const(valley, "HOMES"), gd_const(valley, "BARNS")
+    # Main._create_mountain_peak reserves a buffer west of the playable sea.
+    # Without this test the monitor shows an extra ridge at the bay.
+    ridges = []
+    for ridge in gd_const(valley, "RIDGES"):
+        px, pz, rx, rz, _, _ = ridge
+        edge = 1.35 * max(rx, rz)
+        if px + edge > sea[0] - 12 and pz - edge < sea[3]:
+            continue
+        ridges.append(ridge)
+    if len(homes) != len(barns):
+        raise RuntimeError("South Valley farms require a home and a barn")
+    farms = []
+    for home, barn in zip(homes, barns):
+        west = home["pos"][0] < 0
+        farms.append({
+            "house": home["pos"][::2], "barn": barn[::2],
+            "name_es": "Granja oeste" if west else "Granja este",
+            "name_en": "West farm" if west else "East farm",
+        })
+    return {
+        "name_es": "Valle del Sur", "name_en": "South Valley",
+        "bounds": [-extent, gd_const(valley, "OLD_LIMIT"), extent, end],
+        "city": [cx+x, cz+z, cx+x+w, cz+z+h],
+        "road": sample_road(gd_const(valley, "ROAD")),
+        "width": 2 * gd_const(valley, "HALF_WIDTH"),
+        "drives": gd_const(valley, "DRIVES"),
+        "groves": gd_const(valley, "GROVES"),
+        "ridges": ridges,
+        "farms": farms,
+    }
+
+
 def main():
     data = load_islands()
     names = {
@@ -119,8 +186,10 @@ def main():
     if not bounds:
         raise RuntimeError("SeaSwell.gd has no constant sea bounds")
     west, north, width, height = map(float, bounds.group(1).split(","))
+    sea = [west, north, west + width, north + height]
     payload = {
-        "sea": [west, north, west + width, north + height],
+        "sea": sea,
+        "south": south_valley(sea),
         "shore": shore,
         "shore_x": 500,
         "beach": [492, -500, 503, 900],

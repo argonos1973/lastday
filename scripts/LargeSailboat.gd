@@ -39,7 +39,8 @@ const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
 
 # ------------------------------------------------------------------ casco
-const LARGE_BERTH := Vector3(524.2, .065, 694.8)
+const LARGE_BERTH := Vector3(524.2, .065, 694.2)
+const PREVIOUS_LARGE_BERTH := Vector3(524.2, .065, 694.8)
 const LEGACY_LARGE_BERTH := Vector3(523.0, .065, 694.8)
 const HULL_SCALE := Vector3(1.9, 1.70, 2.1)
 const HOLD_ID := "eastlarge_hold"
@@ -1224,8 +1225,9 @@ func _tow_ship_attachment_world() -> Vector3:
 
 
 func tender_abeam_position() -> Vector3:
-	# Costado despejado del muelle: con la proa al este el lado franco es -x local.
-	return global_position - global_basis.z * 2.0 - global_basis.x * (LARGE_HALF_BEAM + 2.3)
+	# Amarrado por la aleta junto a la pasarela. El costado opuesto forma
+	# el canal de salida de la lancha, que necesita libre toda su manga.
+	return global_position - global_basis.z * 5.6 + global_basis.x * (LARGE_HALF_BEAM + 2.6)
 
 
 func _update_tow(delta: float) -> void:
@@ -1848,6 +1850,13 @@ func _resolve_pending_tow() -> void:
 	if fleet is Dictionary and fleet.has(_pending_tow_id):
 		var boat = fleet[_pending_tow_id]
 		if is_instance_valid(boat) and not boat.has_method("autopilot_input") and boat.occupant == 0 and boat.reserved_by == 0 and global_position.distance_to(boat.global_position) <= TOW_BREAK_DISTANCE:
+			# Solo el auxiliar que seguía atado en su amarre de fábrica. Pasarlo
+			# al otro costado por interpolación atravesaría el casco del Aurora.
+			var old_tender := PREVIOUS_LARGE_BERTH + Vector3(-2, 0, LARGE_HALF_BEAM + 2.3)
+			if _pending_tow_id == "easttender" and global_position.distance_to(LARGE_BERTH) < .1 \
+					and boat.global_position.distance_to(old_tender) < .1 \
+					and boat.contains_hull_at(tender_abeam_position(), rotation.y):
+				boat.global_position = tender_abeam_position()
 			towed_boat = boat
 			towed_boat_id = _pending_tow_id
 			boat.set_meta("towed_by_large", boat_id)
@@ -1970,10 +1979,9 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 		return
 	super(state, actor)
 	sails_lowered = bool(state.get("large_sails_lowered", hoist < .05))
-	# El casco grande creció en 2026-12: un casco guardado exactamente en
-	# el antiguo amarre de 12,5 m queda demasiado metido bajo la pasarela.
-	# Solo se migra ese amarre de fábrica; cualquier posición navegada se conserva.
-	if position.distance_to(LEGACY_LARGE_BERTH) < .35:
+	# Solo migran los dos amarres de fábrica anteriores: el primero se
+	# solapaba con la pasarela y el segundo obstruía la salida de la lancha.
+	if position.distance_to(LEGACY_LARGE_BERTH) < .35 or position.distance_to(PREVIOUS_LARGE_BERTH) < .1:
 		position = LARGE_BERTH
 		mooring = LARGE_BERTH
 	if state.has("large_hold") and state["large_hold"] is Dictionary:
@@ -1986,6 +1994,9 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 		var pos = anchor_data.get("pos", [])
 		if pos is Array and pos.size() == 3:
 			anchor_position = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+			if position.is_equal_approx(LARGE_BERTH) and (anchor_position.distance_to(LEGACY_LARGE_BERTH) < .35 \
+					or anchor_position.distance_to(PREVIOUS_LARGE_BERTH) < .1):
+				anchor_position = LARGE_BERTH
 		else:
 			anchor_position = Vector3.INF
 		# Un ancla guardada solo vale si el fondo sigue siendo válido.
