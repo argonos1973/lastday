@@ -5,12 +5,14 @@ const FLIGHT_HEIGHT_MIN := 40.0
 const FLIGHT_HEIGHT_MAX := 70.0
 const AI_LOD_CULL := 500.0
 const Coast = preload("res://scripts/EastCoast.gd")
-# Los pajaros vuelan por todo el mapa: el corredor en x llega hasta el extremo
-# del mar abierto (Coast.BOUNDS acaba en x=1050) para cubrir las tres islas.
+# Los pajaros vuelan por todo el mapa. El paseo erratico se queda sobre tierra
+# y las islas cercanas; solo el destino insular y el limite duro llegan hasta
+# el extremo del mar abierto (Coast.BOUNDS), para alcanzar la isla del faro.
 const RANGE_X_MIN := -440.0
 const RANGE_X_MAX := 1000.0
+const ISLAND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 50.0
 const BOUND_X_MIN := -480.0
-const BOUND_X_MAX := 1045.0
+const BOUND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 5.0
 
 # Boids parameters
 const BOIDS_SEPARATION_RADIUS := 6.0
@@ -364,7 +366,7 @@ static func island_waypoint(rng: RandomNumberGenerator) -> Vector3:
 	var angle := rng.randf_range(0.0, TAU)
 	var radius := rng.randf_range(15.0, 100.0)
 	var p := isl + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-	p.x = clampf(p.x, RANGE_X_MIN + 500.0, RANGE_X_MAX)
+	p.x = clampf(p.x, RANGE_X_MIN + 500.0, ISLAND_X_MAX)
 	p.z = clampf(p.z, -GameConst.WORLD_LIMIT + 40.0, GameConst.WORLD_LIMIT_Z - 20.0)
 	return p
 

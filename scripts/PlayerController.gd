@@ -2431,6 +2431,8 @@ func _sync_camera_lens() -> void:
 	if camera == null:
 		return
 	var want_far := RIFLE_RANGE + 50.0 if _is_aiming else 500.0
+	if global_position.x > 450.0:
+		want_far = maxf(want_far, preload("res://scripts/CoastLighthouse.gd").VIEW_DISTANCE)
 	if camera.far != want_far:
 		camera.far = want_far
 	if not _is_aiming and camera.fov != _camera_fov:

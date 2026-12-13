@@ -1101,14 +1101,17 @@ def build_beach_dressing(collection):
 
 def build_seabed_and_water(collection, sand_mat, sea_mat):
     """Blender-authored seabed & horizon skirt meshes so GDScript never builds procedural PlaneMesh/SurfaceTool."""
-    # Seabed covering bounds Rect2(500, -500, 550, 1400) centered at (775, 200) -> local to (500, 0, 0) is x=+275, z=+200 (y_bl=-200)
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=4, y_subdivisions=8, size=1.0, location=(275.0, -200.0, -6.0))
+    # Seabed under the whole playable sea, local to the coast origin (500, 0, 0):
+    # x 0..SEA_WIDTH, world z -500..900 (centre z=+200, y_bl=-200).
+    width = islands.SEA_WIDTH
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=round(width / 137.5), y_subdivisions=8, size=1.0,
+                                    location=(width * 0.5, -200.0, -6.0))
     bed = bpy.context.object
     for c in list(bed.users_collection):
         c.objects.unlink(bed)
     collection.objects.link(bed)
     bed.name = "FondoMarino"
-    bed.scale = (550.0, 1400.0, 1.0)
+    bed.scale = (width, 1400.0, 1.0)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     bed.data.materials.append(sand_mat)
     if not bed.data.uv_layers:
@@ -1131,14 +1134,15 @@ def build_seabed_and_water(collection, sand_mat, sea_mat):
 def build_water_meshes(collection, depth_fn, sea_mat):
     """Authored near-water grid (with lake-shader UV shore encoding) + 16 km horizon skirt,
     relative to world (500, WATER_Y, 0)."""
-    # Near sea: world X shoreline..1050, world Z -500..900 (local y_bl -900..500).
+    # Near sea: world X shoreline..500+SEA_WIDTH, world Z -500..900 (local y_bl -900..500).
     # The first 26 m follow the meandering waterline with dense columns, so
     # the depth encoded in the UVs fades the water from clear shallows to
     # deep sea over the real beach slope instead of across one 8 m cell.
     strip = [-1.5, -0.6, 0.0, 0.4, 0.9, 1.5, 2.3, 3.3, 4.6, 6.2, 8.2, 11.0, 15.0, 20.0, 26.0]
-    grid_x = [36.0 + 8.0 * i for i in range(int((550.0 - 36.0) / 8.0) + 1)]
-    if grid_x[-1] < 550.0:
-        grid_x.append(550.0)
+    width = islands.SEA_WIDTH
+    grid_x = [36.0 + 8.0 * i for i in range(int((width - 36.0) / 8.0) + 1)]
+    if grid_x[-1] < width:
+        grid_x.append(width)
     nx = len(strip) + len(grid_x)
     nz = math.ceil(1400.0 / 8.0) + 1
     verts, faces, uvs = [], [], []
@@ -1169,8 +1173,8 @@ def build_water_meshes(collection, depth_fn, sea_mat):
     ob["batched"] = True
     ob["keep_materials"] = True
 
-    # Horizon skirt around [0..550] x [500..-900] out to [0..8000] x [8000..-8000]
-    inner = [(0.0, 500.0), (550.0, 500.0), (550.0, -900.0), (0.0, -900.0)]
+    # Horizon skirt around [0..SEA_WIDTH] x [500..-900] out to [0..8000] x [8000..-8000]
+    inner = [(0.0, 500.0), (width, 500.0), (width, -900.0), (0.0, -900.0)]
     outer = [(0.0, 8000.0), (8000.0, 8000.0), (8000.0, -8000.0), (0.0, -8000.0)]
     hv = [(*p, 0.0) for p in inner] + [(*p, 0.0) for p in outer]
     hf = [(0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3)]  # north, east, south skirts (west is land!)

@@ -18,6 +18,17 @@ func _initialize() -> void:
 func _shots() -> Array:
 	var z := Mouth.Z
 	var seam := Mouth.SURFACE_SEAM_X
+	if "--archipelago" in OS.get_cmdline_user_args():
+		var cape: Vector3 = Coast.Supplies.Lighthouse.origin()
+		return [
+			["pueblo", Vector3(-12,3.8,-1), Vector3(-25,2.4,-18), 51.0],
+			["casas", Vector3(24,5.1,38), Vector3(32,2.5,20), 54.0],
+			["vado-ciudad", Vector3(27,4,371), Vector3(8,.1,385.5), 65.0],
+			["playa-control", Vector3(Coast.shore_x(200.0)+.5,1.75,222), Vector3(Coast.shore_x(200.0)-.5,.2,200), 64.0],
+			["faro", cape+Vector3(24,12,35), cape+Vector3(-3,12,0), 48.0],
+			["cala", Vector3(1934,5,-126), Vector3(2020,7,-154), 46.0],
+			["aguja", Coast.NEEDLE_ISLAND+Vector3(-149,66,114), Coast.NEEDLE_ISLAND+Vector3(6,7,0), 45.0],
+		]
 	if "--water" in OS.get_cmdline_user_args():
 		return [
 			["agua-rio", Vector3(14,1.8,113), Vector3(14,.35,128), 68.0],

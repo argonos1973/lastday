@@ -1,10 +1,19 @@
 extends MeshInstance3D
 class_name RiverWater
 
+const Swell = preload("res://scripts/SeaSwell.gd")
+const BoatMask = preload("res://scripts/BoatWaterMask.gd")
+const WATER_LAYER := 1 << 19
+var open_sea := false
+var river_mouth_seam := Vector3.ZERO
+var sea_surface: Swell.SurfaceSampler
+var _sea_drift := Vector2.ZERO
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
 var _is_lake := false
+var shared_channel_material := false
+var updates_channel_hulls := false
 # Configure before entering the tree. Wave animation and sky lighting do not
 # depend on a cubemap capture of the surrounding scene.
 var scene_reflections_enabled := true
@@ -19,12 +28,25 @@ static var _next_capture_msec := 0
 func set_is_lake(value: bool) -> void:
 	_is_lake = value
 
+## Flow changes the ripple direction, not the colour or reflective response.
+static func configure_running_water(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("river_normal_scale", 0.40)
+	material.set_shader_parameter("river_flow_speed", .48)
+
+# Generated reaches only draw with the shared surface material; the sea (or a
+# legacy standalone segment) owns its uniforms.
+func _owns_material_settings() -> bool:
+	return open_sea or not shared_channel_material
+
 func _ready() -> void:
+	# Hull presentation runs at 100. Mask the same transform that is drawn.
+	process_priority = 110
+	# The cached lake reflection must also illuminate its adjoining channel.
+	layers = WATER_LAYER
 	if material_override != null:
-		_material = material_override.duplicate()
+		_material = material_override if shared_channel_material else material_override.duplicate()
 		material_override = _material
 	if _is_lake and scene_reflections_enabled:
-		layers = 1 << 19
 		_reflection = ReflectionProbe.new()
 		_reflection.name = "LakeReflection"
 		var bounds := mesh.get_aabb().size
@@ -33,7 +55,7 @@ func _ready() -> void:
 		_reflection.max_distance = maxf(bounds.x, bounds.z) + 100.0
 		# Exclude grass, water and moving objects from the cached cubemap.
 		_reflection.cull_mask = 0xFFFFF & ~((1 << 19) | (1 << 18) | (1 << 17) | (1 << 16))
-		_reflection.reflection_mask = 1 << 19
+		_reflection.reflection_mask = WATER_LAYER
 		_reflection.mesh_lod_threshold = 8.0
 		_reflection.box_projection = false
 		_reflection.enable_shadows = false
@@ -47,31 +69,43 @@ func _ready() -> void:
 		_reflection.global_transform = capture_transform
 		_captured_night_amount = _night_amount
 		_captured_cloud_darkness = _cloud_darkness
-	if _is_lake and _material is ShaderMaterial:
-		_material.set_shader_parameter("use_foam", false)
-		_material.set_shader_parameter("normal_scale", 0.24)
-		_material.set_shader_parameter("roughness_scale", 0.12)
-		_material.set_shader_parameter("water_color", Color(0.024, 0.068, 0.075))
+	if _material is ShaderMaterial and not _owns_material_settings():
+		_update_mirror()
+		set_process(updates_channel_hulls or _reflection != null)
+		return
 	if _material is ShaderMaterial:
-		var direction := global_basis.x.normalized()
-		_material.set_shader_parameter("current_direction", Vector2(direction.x, direction.z))
+		if open_sea:
+			_material.set_shader_parameter("river_mouth_seam", river_mouth_seam)
+			_material.set_shader_parameter("shallow_strength", 1.0)
+			sea_surface = Swell.SurfaceSampler.new(mesh,global_transform)
+			sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
-		_material.set_shader_parameter("wave_height", .026 if _is_lake else .045)
 		_material.set_shader_parameter("flow_speed", .35 if _is_lake else .48)
-		_material.set_shader_parameter("beers_law", 1.0 if _is_lake else 1.0)
-		if not _is_lake:
-			_material.set_shader_parameter("normal_scale", 0.48)
-			_material.set_shader_parameter("roughness_scale", 0.14)
-			_material.set_shader_parameter("water_color", Color(0.042, 0.088, 0.078))
-			_material.set_shader_parameter("use_foam", true)
+		configure_running_water(_material)
 		_material.set_shader_parameter("night_amount", _night_amount)
 	_update_mirror()
 	# Shader TIME already animates river flow. Only legacy UV animation and
 	# lake reflection maintenance need a CPU callback.
-	set_process(_reflection != null or _material is StandardMaterial3D)
+	set_process(updates_channel_hulls or open_sea or _reflection != null or _material is StandardMaterial3D)
 
 func _process(delta: float) -> void:
 	_time += delta
+	if (updates_channel_hulls or open_sea or _is_lake) and _material is ShaderMaterial:
+		# The sea and the reaches can share one material: upload once per frame.
+		var frame := Engine.get_process_frames()
+		if int(_material.get_meta("boat_mask_frame", -1)) != frame:
+			_material.set_meta("boat_mask_frame", frame)
+			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
+	if open_sea and _material is ShaderMaterial:
+		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
+		# Integrate the current wind instead of rotating distant islands' UVs
+		# about (0,0) on every gust. Only the sea owner advances the material.
+		var wind: Vector2 = _material.get_shader_parameter("sea_wind")
+		var state: float = _material.get_shader_parameter("sea_state")
+		var travel := wind * lerpf(.42, 1.65, state) * minf(delta, .25)
+		# All sea_drift coefficients in water.gdshader repeat after 100 m.
+		_sea_drift = (_sea_drift + travel).posmod(100.0)
+		_material.set_shader_parameter("sea_drift", _sea_drift)
 	if _reflection != null:
 		_reflection_timer += delta
 		var camera := get_viewport().get_camera_3d()
@@ -109,8 +143,7 @@ func set_night_amount(value: float, cloud_darkness := 0.0) -> void:
 		(_material as ShaderMaterial).set_shader_parameter("night_amount", _night_amount)
 	_update_mirror()
 
-# Reflejo tipo espejo: el color reflejado sigue el ciclo dia/noche, y en el lago
-# (agua mas calma) el efecto es mas intenso que en los rios (mas turbulentos)
+# Reflected light follows the same weather and daylight across all water.
 func _update_mirror() -> void:
 	if not (_material is ShaderMaterial):
 		return
@@ -119,4 +152,3 @@ func _update_mirror() -> void:
 	var mirror_col: Color = Color(0.02, 0.03, 0.05).lerp(Color(0.62, 0.78, 0.97), day_amount)
 	mirror_col = mirror_col.lerp(Color(.29,.32,.34) * day_amount + Color(.009,.012,.016) * (1.0-day_amount), _cloud_darkness)
 	mat.set_shader_parameter("mirror_color", mirror_col)
-	mat.set_shader_parameter("mirror_strength", 0.38 if _is_lake else 0.35)

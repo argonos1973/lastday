@@ -80,7 +80,7 @@ func run() -> void:
 	for gen in range(10):
 		birds[0]._regenerate_route()
 		for point in birds[0].patrol_points:
-			if point.x < -445.0 or point.x > 1005.0:
+			if point.x < -445.0 or point.x > coast.BOUNDS.end.x - 45.0:
 				in_range = false
 			for isl in coast.ISLANDS:
 				if Vector2(point.x - isl.x, point.z - isl.z).length() < 120.0:
@@ -98,7 +98,7 @@ func run() -> void:
 	# Boundary force: quiet over the open sea inside bounds, pushing back outside
 	birds[0].global_position = Vector3(800, 50, 529)
 	check(birds[0]._compute_boundary_force() == Vector3.ZERO, "No boundary force over the sea inside bounds")
-	birds[0].global_position = Vector3(1060, 50, 529)
+	birds[0].global_position = Vector3(coast.BOUNDS.end.x+10.0, 50, 529)
 	check(birds[0]._compute_boundary_force().x < 0.0, "Boundary force pushes back at the eastern rim")
 	birds[0].global_position = Vector3(-500, 50, 0)
 	check(birds[0]._compute_boundary_force().x > 0.0, "Boundary force pushes back at the western rim")

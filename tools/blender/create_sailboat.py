@@ -465,9 +465,14 @@ def build_cockpit(m):
         cockpit.box((side * (BENCH_IN + .015), BENCH_Y - .02, (z0 + z1) * .5), (.035, .04, z1 - z0), m["teak"])
         for z in (z0, z1):
             t = t_of_z(z)
-            out = inner_half_width(t, BENCH_Y) - .01
-            cockpit.quad(Vector((side * BENCH_IN, SOLE_Y, z)), Vector((side * out, SOLE_Y, z)),
-                         Vector((side * out, BENCH_Y, z)), Vector((side * BENCH_IN, BENCH_Y, z)), m["teak"])
+            # The sides narrow below the seat. A rectangular end panel pokes
+            # through the painted hull at both ends of each bench.
+            end_rows = []
+            for step in range(5):
+                y = lerp(SOLE_Y, BENCH_Y, step / 4)
+                out = inner_half_width(t, y) - .01
+                end_rows.append([Vector((side * BENCH_IN, y, z)), Vector((side * out, y, z))])
+            cockpit.grid(end_rows, m["teak"], flip=(side > 0) == (z == z0))
     # Centerboard trunk, its cap and a hiking-strap rail.
     cockpit.box((0, (SOLE_Y + .80) * .5, .10), (.12, .80 - SOLE_Y, 1.30), m["teak"])
     cockpit.box((0, .815, .10), (.16, .03, 1.34), m["teak"])

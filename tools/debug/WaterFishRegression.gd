@@ -243,6 +243,27 @@ func run() -> void:
     check(is_equal_approx(sea_material.get_shader_parameter("shallow_strength"),1.0)
             and float(sea_material.get_shader_parameter("river_normal_scale")) > 0.0,
             "Shared material retains clear shallows and downstream ripple normals")
+    # A wind change alters only subsequent travel. The lake and channel share
+    # the material but must never advance its integrated wind a second time.
+    const Wind = preload("res://scripts/SeaWind.gd")
+    var old_reading := Wind.test_reading
+    var old_steady := Wind.steady
+    Wind.steady = true
+    Wind.test_reading = Vector2(8.0,270.0)
+    sea._process(.1)
+    var east: Vector2 = sea_material.get_shader_parameter("sea_drift")
+    Wind.test_reading = Vector2(8.0,0.0)
+    sea._process(.05)
+    sea._process(.05)
+    var south: Vector2 = sea_material.get_shader_parameter("sea_drift")
+    reach._process(.1)
+    lake._process(.1)
+    check(east.x > .0 and is_equal_approx(south.x,east.x)
+            and absf(fposmod(south.y-east.y,100.0)-east.x) < .00002
+            and sea_material.get_shader_parameter("sea_drift") == south,
+            "Wind turns preserve prior ripple travel and only the sea advances it")
+    Wind.test_reading = old_reading
+    Wind.steady = old_steady
     lake.free()
     late_reach.free()
     sea.free()
@@ -392,9 +413,43 @@ func _check_water_optics() -> void:
     check(underwater.get_pixel(256,192).v > .06,"The surface remains visible from underwater")
     if not output.is_empty():
         underwater.save_png(output.path_join("water-optics-underwater.png"))
+    await _check_sea_skirt(viewport, camera, environment.environment)
     viewport.queue_free()
     await process_frame
     Engine.time_scale = time_scale
+
+func _check_sea_skirt(viewport: SubViewport, camera: Camera3D, environment: Environment) -> void:
+    # A bright background reveals sub-metre holes between the compressed
+    # ocean grid and its separate 16 km horizon mesh at grazing angles.
+    const Coast = preload("res://scripts/EastCoast.gd")
+    var sea := load(Coast.DIR+"estuary_sea.glb").instantiate() as Node3D
+    viewport.add_child(sea)
+    sea.position = Vector3(Coast.BOUNDS.position.x,Coast.WATER_Y,0)
+    var material := MaterialFactory.make_river_water_material().duplicate() as ShaderMaterial
+    material.set_shader_parameter("use_river_flow",false)
+    Coast.Swell.configure(material)
+    for part in ["MarCostero","HorizonteMarino"]:
+        (sea.find_child(part,true,false) as MeshInstance3D).material_override = material
+    camera.fov = 18
+    camera.far = 4000
+    environment.background_color = Color(1,0,1)
+    environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+    var centre := Coast.BOUNDS.get_center()
+    var half_size := Vector3(Coast.BOUNDS.size.x,0,Coast.BOUNDS.size.y)*.5
+    for heading: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.RIGHT]:
+        var target := Vector3(centre.x, Coast.WATER_Y, centre.y) + heading*half_size
+        camera.position = target-heading*8+Vector3.UP*2
+        camera.look_at(target)
+        for i in 4:
+            await RenderingServer.frame_post_draw
+        var image := viewport.get_texture().get_image()
+        var gaps := 0
+        for y in range(image.get_height()/2-8,image.get_height()/2+8):
+            for x in image.get_width():
+                var c := image.get_pixel(x,y)
+                if c.r>.65 and c.g<.2 and c.b>.65:
+                    gaps += 1
+        check(gaps == 0,"No exposed background between sea and horizon toward %s (%d pixels)" % [heading,gaps])
 
 func _check_fish_distance() -> void:
     var parent := Node3D.new()

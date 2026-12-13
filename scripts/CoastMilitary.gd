@@ -35,6 +35,8 @@ static func ground_cover_clearances() -> Array[Rect2]:
 	return _cover_clearances
 
 static func loot_approach(id: String, pos: Vector3) -> Vector3:
+	if id.begins_with("coast_lighthouse_loot_"):
+		return preload("res://scripts/CoastLighthouse.gd").loot_approach(id, pos)
 	# Reach shelves from the clear aisle instead of trying to stand on the
 	# item's support. Ordinary ground pickups keep their existing target.
 	if id.begins_with("coast_depot_loot_"):

@@ -105,6 +105,28 @@ func run() -> void:
 	camera.make_current()
 	var door=world.get_node("litoral_07_door")
 	door.set_open(true,false)
+	if "--islands" in OS.get_cmdline_user_args():
+		world._create_day_night()
+		world.day_cycle.set_process(false)
+		world.day_cycle.time_of_day = 10.75
+		world.day_cycle._update_lighting()
+		var cape: Vector3 = C.Supplies.Lighthouse.origin()
+		await shot("faro", cape+Vector3(24,12,35), cape+Vector3(-3,12,0), 48)
+		await shot("farero", cape+Vector3(-3.5,2.1,10.5), cape+Vector3(-8.1,1.9,3.8), 49)
+		await shot("cabo", cape+Vector3(74,34,52), cape+Vector3(-14,4,0), 49)
+		await shot("aguja", C.NEEDLE_ISLAND+Vector3(-149,66,114), C.NEEDLE_ISLAND+Vector3(6,7,0), 45)
+		await shot("cala", Vector3(1934,5,-126), Vector3(2020,7,-154), 46)
+		world.day_cycle.time_of_day = GameConst.NIGHT_START - .54
+		world.day_cycle._update_lighting()
+		var lamp = world.get_node("LighthouseBeacon")
+		lamp._process(.01)
+		lamp.set_process(false)
+		lamp._sweep.rotation.y = -1.32
+		await shot("faro-noche", cape+Vector3(31,20,71), cape+Vector3(14,11,0), 37)
+		world.queue_free()
+		await process_frame
+		quit()
+		return
 	if "velero-crucero" in OS.get_cmdline_user_args():
 		var ship = world.east_boats.eastlarge
 		await shot("velero-crucero", ship.to_global(Vector3(13, 8, 18)), ship.to_global(Vector3(0, 3.8, 0)), 49)

@@ -39,6 +39,8 @@ func run() -> void:
 		world.remove_child(node)
 		military.add_child(node)
 	for node in military.find_children("*","",true,false):
+		# Flatten the instance as well as its children, or reloading duplicates GLB meshes.
+		node.scene_file_path=""
 		node.owner=military
 	var installation:=PackedScene.new()
 	installation.pack(military)

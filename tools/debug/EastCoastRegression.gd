@@ -33,7 +33,9 @@ func ground_cover(world) -> void:
 	check(world._world_rng.state==rng_state and world.world_actions_by_id.size()==actions \
 		and world.find_children("*","StaticBody3D",true,false).size()==bodies,
 		"La cubierta vegetal conserva RNG, botin y colisiones del mundo")
-	var counts: Array[int]=[0,0,0]
+	var counts: Array[int]=[]
+	counts.resize(C.ISLANDS.size())
+	counts.fill(0)
 	var clear:=true
 	var grounded:=true
 	var paths_clear:=true
@@ -52,7 +54,7 @@ func ground_cover(world) -> void:
 				var island: Vector3=C.ISLANDS[i]
 				if Vector2(p.x-island.x,p.z-island.z).length()<60:
 					counts[i]+=1
-	check(counts.min()>100,"Vegetacion en las tres islas: %s"%str(counts))
+	check(counts.min()>100,"Vegetacion en todas las islas: %s"%str(counts))
 	check(clear and paths_clear,"Tiendas, deposito, torres, helipuerto y caminos despejados")
 	check(grounded,"Vegetacion sobre el terreno triangular real y fuera del agua")
 	var small_clear:=true
@@ -289,14 +291,16 @@ func homestead(world: CoastWorld) -> void:
 	Engine.time_scale = 12
 	var manager := SurvivorBotManager.new()
 	manager.world = world
-	var pumps := [0,0,0]
+	var pumps: Array[int] = []
+	pumps.resize(C.ISLANDS.size())
+	pumps.fill(0)
 	for action: WorldAction in world.world_actions_by_id.values():
 		if action.action_type == "drink_water":
 			var island := preload("res://scripts/bot_ai/BotCoastNavigation.gd").island_at(action.position)
 			if island > 0:
 				pumps[island-1] += 1
-	check(pumps == [1,1,1], "Una sola fuente potable por isla: "+str(pumps))
-	for key: String in ["cay","salt","north"]:
+	check(pumps.min() == 1 and pumps.max() == 1, "Una sola fuente potable por isla: "+str(pumps))
+	for key: String in C.Supplies.PUMPS:
 		var action: WorldAction = world.world_actions_by_id["coast_pump_"+key]
 		actor.position = action.position + Vector3(0,-.8,1.0)
 		actor.rotation.y = 0
@@ -338,13 +342,13 @@ func homestead(world: CoastWorld) -> void:
 			var a: WorldAction = world.world_actions_by_id[key]
 			if a.get_meta("item_type") == "tool_fishing" and not world._is_water_drop_position(a.position):
 				rods += 1
-	check(rods == 8, "Ocho canas utilizables en tierra seca")
+	check(rods == 5+C.Supplies.ISLAND_RODS.size(), "Todas las canas utilizables en tierra seca: %d" % rods)
 	check(world.find_children("CoastBuoy_*","Node3D",true,false).is_empty(),
 		"El dedicado no genera boyas decorativas")
 	var knife: Item = Item.create("Cuchillo","weapon",.35)
 	actor.inventory.items.append(knife)
 	actor._held_item_reference = knife
-	for island_i in 3:
+	for island_i in C.ISLANDS.size():
 		var p := C.Supplies.on_island(C.Supplies.SHRUBS[island_i*6])
 		var id := "fell_bush_%d" % absi(roundi(p.x)*73856093 ^ roundi(p.z)*19349663)
 		actor.position = p
@@ -420,7 +424,8 @@ func homestead(world: CoastWorld) -> void:
 					check(absf(held_length-dropped)<.01, "El pez en la mano mantiene el tamano de la captura")
 			if caught:
 				break
-		check(caught and rod.durability < previous, "Captura real y desgaste: %s" % ["playa","cayo","sal","norte","bote"][i])
+		var place := "bote" if afloat else ("playa" if i==0 else "isla %d" % i)
+		check(caught and rod.durability < previous, "Captura real y desgaste: %s" % place)
 	Engine.time_scale = 1
 	world.player = null
 	actor.free()
@@ -471,6 +476,9 @@ func sea_trial(world: CoastWorld) -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-output="):
 			output = arg.trim_prefix("--preview-output=")
+	if DisplayServer.get_name() != "headless":
+		check(DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output)) == OK,
+			"Directorio para las capturas de la travesía")
 	await physics_frame
 	await physics_frame
 	for id: String in ["east","east2"]:
@@ -529,17 +537,21 @@ func sea_trial(world: CoastWorld) -> void:
 			if DisplayServer.get_name() != "headless":
 				await RenderingServer.frame_post_draw
 				if i in [120,200]:
-					root.get_texture().get_image().save_png(output+"/sea-trial-%s-%d.png"%[id,i])
-		print("TRAVESIA ",id," heave_m=",crest-trough," hull_deg=",rad_to_deg(tilt)," camera_deg=",rad_to_deg(camera_tilt)," grip_m=",grip_error)
+					var path := output.path_join("sea-trial-%s-%d.png" % [id,i])
+					check(root.get_texture().get_image().save_png(path) == OK, "Captura guardada en " + path)
+		print("TRAVESIA ",id," x=",boat.position.x," physical=",physical," heave_m=",crest-trough," hull_deg=",rad_to_deg(tilt)," camera_deg=",rad_to_deg(camera_tilt)," grip_m=",grip_error)
 		check(boat.position.x>598 and physical and crest-trough>.24 and tilt>deg_to_rad(2)
 			and camera_tilt>deg_to_rad(.8) and grip_error<.05, "Barca, remero y camara cabalgan el oleaje: "+id)
 		check(foam_error<.01 and wake_error<.01 and sprayed,
 			"Espuma y estela sobre el oleaje, con salpicadura en proa: %s (%.4f / %.4f m)" % [id,foam_error,wake_error])
 		var kinds = water.material_override.get_shader_parameter("boat_kinds")
-		check(int(water.material_override.get_shader_parameter("boat_count")) == 6
-			and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
-			"El agua respeta las cinco barcas costeras y la bañera del velero")
+		check(int(water.material_override.get_shader_parameter("boat_count")) == world.east_boats.size()
+			and kinds.count(2.0) == 2 and kinds.count(1.0) == 1,
+			"El agua respeta las barcas, el auxiliar y los dos veleros")
 		boat._release_passenger()
+		# Both trials use the same channel. An idle hull at the finish
+		# line would correctly stop the next rowboat before its goal.
+		boat.transform = mooring_transform
 	actor.camera.make_current()
 	camera.free()
 	var buoys := 0
@@ -557,8 +569,150 @@ func sea_trial(world: CoastWorld) -> void:
 		b._process(1.0/30)
 		var next: Transform3D = b.get("visual").transform
 		moves = moves or not first.is_equal_approx(next) or not next.is_equal_approx(Transform3D.IDENTITY)
-	check(buoys == 9 and wet, "Nueve boyas flotantes sin fisica frente a las islas: %d" % buoys)
+	check(buoys == C.Supplies.BUOYS.size() and buoys >= 3*C.ISLANDS.size() and wet,
+		"Boyas sobre agua navegable sin fisica frente a las islas: %d" % buoys)
 	check(moves, "Las boyas siguen el oleaje")
+
+func needle_access(world: CoastWorld) -> void:
+	var nav := preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
+	var peak := C.NEEDLE_ISLAND + Vector3(51,0,-30)
+	var expected := C.Landscape.height_at(peak,C.LANDSCAPE_OFFSET)
+	var hit := world.east_ground_hit(peak)
+	check(expected > 35 and not hit.is_empty() and absf(hit.position.y-expected)<.025
+		and nav.island_at(peak)==5, "La cresta de la Aguja coincide con el terreno físico")
+	var sea: Node3D = load(C.DIR+"estuary_sea.glb").instantiate()
+	var mesh := sea.find_child("MarCostero",true,false) as MeshInstance3D
+	check(absf(mesh.mesh.get_aabb().end.x-C.BOUNDS.size.x)<.05
+		and C.BOUNDS.end.x>=2250 and world.get_sea_depth_at(Vector3(2220,0,-155))>5,
+		"Mar, fondo y navegación cubren el extremo oriental")
+	# Import compression on the 16 km horizon can split the seam by centimetres.
+	var horizon := sea.find_child("HorizonteMarino",true,false) as MeshInstance3D
+	var corners: PackedVector3Array = horizon.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var surface: PackedVector3Array = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for z in [C.BOUNDS.position.y, C.BOUNDS.end.y]:
+		var join := Vector3(C.BOUNDS.size.x,0,z)
+		check(corners.has(join) and surface.has(join), "El horizonte y el mar coinciden en %s" % join)
+	sea.free()
+	var sail = world.east_boats.eastsail
+	var landing := {}
+	var berth := Vector3.ZERO
+	for i in 16:
+		berth = Vector3(1962+i*.4,C.MOORING.y,-122)
+		if sail.contains_hull_at(berth,PI*.5):
+			landing = sail.find_exit_at(berth,PI*.5)
+			if not landing.is_empty() and nav.island_at(landing.position)==5:
+				break
+	check(not landing.is_empty() and nav.island_at(landing.position)==5,
+		"El velero cabe en la cala y permite desembarcar en la isla")
+	if landing.is_empty():
+		return
+	var sea_route := nav.sea_path(Vector3(1680,C.MOORING.y,88),berth)
+	check(not sea_route.is_empty() and sea_route.back().distance_to(berth)<9,
+		"Ruta navegable desde el cabo del faro hasta la cala")
+	var pump := C.Supplies.on_island(C.Supplies.PUMPS.aguja)
+	var end := pump+Vector3(-2,0,0)
+	var path: Array = nav.island_nav(world,5).find_path(landing.position,end)
+	check(not path.is_empty() and path.back().distance_to(Vector3(end.x,0,end.z))<3,
+		"Paso desde la orilla hasta la fuente de la Aguja")
+
+func lighthouse_walk(actor, target: Vector3) -> bool:
+	var reached := false
+	for frame in 240:
+		var flat := Vector2(target.x-actor.position.x, target.z-actor.position.z)
+		if flat.length() < .12:
+			reached = absf(actor.position.y-target.y) < .3
+			break
+		actor.rotation.y = atan2(-flat.x,-flat.y)
+		Input.action_press("move_forward")
+		await physics_frame
+		actor._physics_process_impl(1.0/60.0)
+	Input.action_release("move_forward")
+	if not reached:
+		print("LIGHTHOUSE_WALK_BLOCKED position=",actor.position," target=",target)
+	return reached
+
+func lighthouse(world: CoastWorld) -> void:
+	var site = C.Supplies.Lighthouse
+	var base: Vector3 = site.origin()
+	var space := world.get_world_3d().direct_space_state
+	var steps: Array[Vector3] = []
+	var supported := true
+	var headroom := true
+	for i in 120:
+		var angle := PI + (i+.5)*TAU/24.0
+		var point := base + Vector3(cos(angle)*2.0,.08+(i+1)*.18,sin(angle)*2.0)
+		steps.append(point)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			point+Vector3.UP*.06,point-Vector3.UP*.3,1))
+		supported = supported and not hit.is_empty() and absf(hit.position.y-point.y)<.001
+		headroom = headroom and space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			point+Vector3.UP*.1,point+Vector3.UP*1.85,1)).is_empty()
+	check(supported and headroom, "All 120 authored treads have support and standing headroom")
+	check(absf(world.east_ground_hit(base).position.y-base.y)<.01,
+		"The lighthouse roof does not replace the island ground used by bots")
+	var actor := Fixtures.TestPlayer.new()
+	world.add_child(actor)
+	var previous_player = world.player
+	world.player = actor
+	actor._create_body()
+	actor.stats.set_process(false)
+	actor.position = base+Vector3(-4,.08,6.3)
+	var ascended := await lighthouse_walk(actor,base+Vector3(-4.5,.08,0))
+	for point: Vector3 in steps:
+		if not await lighthouse_walk(actor,point):
+			ascended = false
+			break
+	check(ascended and actor.position.y>base.y+21.3,
+		"The real player walks from the doorway up the spiral stair without jumping")
+	var gallery := true
+	if ascended:
+		for local: Vector3 in [Vector3(-2,site.GALLERY_Y,-.45),Vector3(-3.65,site.GALLERY_Y,-.7),
+				Vector3(-3.65,site.GALLERY_Y,0),Vector3(-2,site.GALLERY_Y,-.45)]:
+			gallery = await lighthouse_walk(actor,base+local) and gallery
+		check(gallery, "The stair opens onto the walkable gallery")
+		steps.reverse()
+		var descended := true
+		for point: Vector3 in steps:
+			if not await lighthouse_walk(actor,point):
+				descended = false
+				break
+		check(descended and await lighthouse_walk(actor,base+Vector3(-4.5,.08,0))
+			and await lighthouse_walk(actor,base+Vector3(-4.5,.08,6.3)),
+			"The real player descends the spiral stair and leaves through its doorway")
+	var hut: Vector3 = base+site.HUT_SHIFT
+	check(await lighthouse_walk(actor,hut+Vector3(-7,.08,6.3))
+		and await lighthouse_walk(actor,hut+Vector3(-7,.08,3.7))
+		and await lighthouse_walk(actor,hut+Vector3(-6.8,.08,1.2)),
+		"The keeper's open doorway leads into the shelter")
+	check(world._is_player_in_house(actor.position)
+		and not world._is_player_in_house(hut+Vector3(-7,4,2))
+		and not world._is_player_in_house(hut+Vector3(-7,.1,6.3)),
+		"Only the roofed interior shelters the player")
+	var bed: BedInteractable = world.get_node("LighthouseKeeperBed")
+	actor.stats.sleep = 15.0
+	actor.stats.energy = 25.0
+	bed.interact(actor)
+	check(actor.is_sleeping and actor.is_sleeping_on_bed
+		and actor.position.distance_to(bed.bed_position)<.1, "The keeper's bed starts actual bed sleep")
+	actor.stop_sleep()
+	world.player = previous_player
+	actor.free()
+	var navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
+	var nav = navigation.island_nav(world,4)
+	var pump: Vector3 = C.Supplies.on_island(C.Supplies.PUMPS.faro)
+	var approach := hut+Vector3(-6.8,.08,1.2)
+	var path: Array = nav.find_path(pump+Vector3(2,0,0),approach)
+	check(not path.is_empty() and (path.back() as Vector3).distance_to(Vector3(approach.x,0,approach.z))<3.0,
+		"The island navigation connects its water source with the keeper's interior")
+	var camera := Camera3D.new()
+	var observer := Fixtures.TestPlayer.new()
+	world.add_child(observer)
+	observer.add_child(camera)
+	observer.camera = camera
+	observer.position = C.PIER
+	observer._sync_camera_lens()
+	check(camera.far>=site.VIEW_DISTANCE, "The coastal camera can see the distant lighthouse island")
+	observer.free()
 
 func run() -> void:
 	var world := CoastWorld.new()
@@ -574,6 +728,15 @@ func run() -> void:
 	world._create_invisible_collision_box("OldGround",Vector3(0,-.1,300),Vector3(1000,.2,1400))
 	var start := Time.get_ticks_usec()
 	C.create(world,not render)
+	if "--lighthouse" in OS.get_cmdline_user_args():
+		await physics_frame
+		await physics_frame
+		await lighthouse(world)
+		print("LIGHTHOUSE_ERRORS=",errors)
+		world.queue_free()
+		await process_frame
+		quit(int(errors>0))
+		return
 	if "--dock-only" in OS.get_cmdline_user_args():
 		await physics_frame
 		await physics_frame
@@ -690,6 +853,7 @@ func run() -> void:
 	check(accessible and level,"Entradas de las ocho tiendas libres, paredes solidas y suelo nivelado")
 	check(sheltered,"Tiendas militares protegen del frio bajo su techo")
 	var military_count:=0
+	var lighthouse_count:=0
 	var beach_count:=0
 	var depot_count:=0
 	var tool_count:=0
@@ -707,6 +871,9 @@ func run() -> void:
 			depot_count+=1
 		elif str(id).begins_with("coast_tool_"):
 			tool_count+=1
+		elif str(id).begins_with("coast_lighthouse_loot_"):
+			if C.Supplies.Lighthouse.inside_shelter(entry.pos) and entry.fixed_floor:
+				lighthouse_count+=1
 		else:
 			military_count+=1
 			military_items[entry.name]=int(military_items.get(entry.name,0))+1
@@ -722,6 +889,7 @@ func run() -> void:
 		if floor_y-terrain_y>2.0:
 			floor_y=terrain_y
 		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
+	check(lighthouse_count==6,"Seis suministros sobre muebles dentro de la caseta del faro")
 	check(military_count==72 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
 		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
 	check(int(military_items.get("Rifle francotirador",0))==6 and int(military_items.get("Fusil de asalto",0))==6
@@ -748,6 +916,7 @@ func run() -> void:
 		check(hit.is_empty() if open else hit.get("collider")==door,"Paso real por la puerta abierta=%s"%open)
 	check(world._is_player_in_house(C.STATION+Vector3.UP) and not world._is_player_in_house(C.STATION+Vector3.UP*8),"Abrigo solo bajo el techo")
 	check(world.get_sea_depth_at(C.CAY)==0 and world.get_river_depth_at(C.MOORING)==0,"Cayo seco y mar no potable")
+	needle_access(world)
 	check(not boat.find_exit_position().is_empty(),"Desembarco en el muelle")
 	var initial: Vector3 = boat.position
 	boat.occupant = 42
@@ -838,7 +1007,7 @@ func run() -> void:
 			if absf(wv[i].z-690.0)<18.0 and wc[i].a>.01:
 				wash_ok=false
 	swell.queue_free()
-	check(islands_wet.size()==C.ISLANDS.size(),"La espuma cruza de arena seca a mar en las tres islas")
+	check(islands_wet.size()==C.ISLANDS.size(),"La espuma cruza de arena seca a mar en todas las islas")
 	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
 	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
 	# it turns that box into an invisible underwater wall for swimmers.

@@ -12,7 +12,53 @@ SITES = [
     ("Cayo de Pinos",290,-6,106,76,15,False),
     ("Bajo de Sal",430,155,62,47,9,False),
     ("Isla Norte",250,985,95,70,12,False),
+    ("Isla del Faro",990,534,150,105,21,False),
+    ("Isla de la Aguja",1530,839,112,86,13,False),
 ]
+# East-west extent of the playable sea from the mainland datum (world x=500).
+# Must match SeaSwell.BOUNDS, which EastCoast, the boats and the shader share.
+SEA_WIDTH = 1750.0
+# Authored relief on top of the shared island profile. Offsets are metres from
+# the island centre in Blender axes (x east, y north); bays and capes use the
+# profile's normalized radius. Islands without an entry keep the plain profile.
+SITE_FEATURES = {
+    "Isla del Faro": {
+        # A steeper shoreface keeps the first hull-deep water within the
+        # boats' landing reach although the island is half again as long.
+        "shelf": 1.45,
+        "smooth_centre": True,
+        # Landing cove facing the mainland, and the lighthouse cape.
+        "bays": [(-.74, -.50, .060, .075, .23)],
+        "capes": [(.80, .40, .035, .060, .13)],
+        "hills": [(101.0, 43.0, 30.0, 26.0, 9.5)],
+        # Level terraces: lighthouse on the cape, well and garden by the cove.
+        "pads": [
+            {"x": 101.0, "y": 43.0, "radius": 10.5, "blend": 12.0, "height": 20.4},
+            {"x": -52.0, "y": -22.0, "radius": 7.0, "blend": 9.0, "height": 6.3},
+        ],
+        # Worn footpath from the cove, past the well, up to the lighthouse door.
+        "path": [(-99.0, -48.0), (-78.0, -34.0), (-52.0, -22.0), (-20.0, -6.0),
+                 (18.0, 4.0), (52.0, 14.0), (78.0, 28.0), (95.0, 36.5)],
+        "clearings": [(101.0, 43.0, 15.5), (-52.0, -22.0, 10.0)],
+        "rocks": 84,
+    },
+    "Isla de la Aguja": {
+        "shelf": 1.55,
+        "smooth_centre": True,
+        # A sheltered SW approach from the lighthouse. The two granite
+        # summits belong to the collision field as well as the visible mesh.
+        "bays": [(-.72, -.25, .048, .09, .27), (.32, -.78, .08, .10, .16)],
+        "capes": [(.62, .60, .050, .070, .11), (-.75, -.61, .060, .025, .09)],
+        "hills": [(44, 27, 38, 21, 8), (51, 30, 11, 12, 20),
+                  (68, 34, 7, 9, 14), (23, 18, 19, 10, 6), (-33, 25, 16, 23, 5)],
+        "ridge": (51, 30),
+        "pads": [{"x": -38, "y": -17, "radius": 5, "blend": 10, "height": 5.2}],
+        "path": [(-81, -36), (-65, -29), (-56, -19), (-38, -17), (-18, -13),
+                 (-4, -4), (11, 0), (27, -2), (43, 4), (62, 3), (77, 12)],
+        "clearings": [(-38, -17, 8), (77, 12, 7), (51, 30, 15)],
+        "rocks": 110,
+    },
+}
 STEP = 3.0
 FOREST = []
 FIELDS = []
@@ -38,15 +84,30 @@ def shore_shift(z):
     return w * t*t*(3-2*t)
 
 
-def height(x,y,rx,ry,h,mil=None):
+def _gauss(x,y,cx,cy,sx,sy):
+    return math.exp(-((x-cx)**2/sx+(y-cy)**2/sy))
+
+
+def height(x,y,rx,ry,h,mil=None,site=None):
     a=math.atan2(y/ry,x/rx)
-    perimeter=1+.10*math.sin(3*a+.38)+.065*math.cos(5*a-.7)+.025*math.sin(11*a)
+    lobes=.10*math.sin(3*a+.38)+.065*math.cos(5*a-.7)+.025*math.sin(11*a)
+    if site is not None and site.get("smooth_centre"):
+        # The lobes depend on bearing alone, which creases the relief where
+        # every bearing meets. Fade them out towards the middle of the island.
+        t=min(1,math.hypot(x/rx,y/ry)/.30)
+        lobes*=t*t*(3-2*t)
+    perimeter=1+lobes
     d=perimeter-math.hypot(x/rx,y/ry)
     # Two indented bays and a projecting western beach. No concentric tiers.
     d-=.27*math.exp(-((x/rx+.45)**2/.10+(y/ry-.70)**2/.11))
     d-=.19*math.exp(-((x/rx-.73)**2/.07+(y/ry+.40)**2/.17))
+    if site is not None:
+        for cx,cy,sx,sy,depth in site.get("bays",[]):
+            d-=depth*_gauss(x/rx,y/ry,cx,cy,sx,sy)
+        for cx,cy,sx,sy,reach in site.get("capes",[]):
+            d+=reach*_gauss(x/rx,y/ry,cx,cy,sx,sy)
     if d<0:
-        return max(-6,.265+d*18)
+        return max(-6,.265+d*18*(site.get("shelf",1.0) if site is not None else 1.0))
     beach=.265+min(d,.13)*8.5
     interior=max(0,d-.13)
     hills=(.50+.26*math.sin(x/rx*3.3+.6)+.18*math.cos(y/ry*4.1-.9))
@@ -54,13 +115,58 @@ def height(x,y,rx,ry,h,mil=None):
     detail=(math.sin(x*.14+math.sin(y*.08))*math.cos(y*.11)*.45+
             math.sin(x*.053-y*.061)*.85)*min(1,interior*5)
     natural=beach+relief+detail
+    if site is not None:
+        # Headlands climb straight from the strand instead of behind a beach.
+        ashore=min(1,d*9)
+        for cx,cy,sx,sy,rise in site.get("hills",[]):
+            natural+=rise*ashore*_gauss(x,y,cx,cy,sx*sx,sy*sy)
+        if "ridge" in site:
+            # Fracture the summit along NW/SE seams. Fade into the valley
+            # above the trail, leaving the western landing and spring intact.
+            cx,cy=site["ridge"]
+            u,v=x-cx,y-cy
+            strength=ashore*_gauss(u,v,0,0,37**2,16**2)
+            seam=math.sin(.31*u-.24*v+.55*math.sin(.47*v))
+            crags=2.3*seam+1.6*math.cos(.25*v+.46*u)+.85*math.sin(.79*u+.64*v)
+            natural+=strength*crags
+        for pad in site.get("pads",[]):
+            outside=max(0,math.hypot(x-pad["x"],y-pad["y"])-pad["radius"])
+            blend=min(1,outside/pad["blend"])
+            blend=blend*blend*(3-2*blend)
+            natural=pad["height"]*(1-blend)+natural*blend
     if mil is not None:
-        site=SITES_MILITARY[mil]
-        outside=max(abs(x)-site["half_x"]-3,abs(y)-site["half_z"]-3,0)
+        camp=SITES_MILITARY[mil]
+        outside=max(abs(x)-camp["half_x"]-3,abs(y)-camp["half_z"]-3,0)
         blend=min(1,outside/14)
         blend=blend*blend*(3-2*blend)
-        return site["height"]*(1-blend)+natural*blend
+        return camp["height"]*(1-blend)+natural*blend
     return natural
+
+
+def path_wear(x, y, site):
+    """Trodden ground along an authored footpath and across its terraces."""
+    if site is None:
+        return 0.0
+    nearest = 1e9
+    points = site.get("path", [])
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        dx, dy = bx-ax, by-ay
+        t = max(0.0, min(1.0, ((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)))
+        nearest = min(nearest, math.hypot(x-ax-t*dx, y-ay-t*dy))
+    # The track wanders by half its width so it never reads as a ruled line.
+    nearest += .55*math.sin(x*.19+math.sin(y*.13))
+    t = max(0.0, min(1.0, (nearest-.9)/2.4))
+    wear = .96*(1.0-t*t*(3.0-2.0*t))
+    for pad in site.get("pads", []):
+        t = max(0.0, min(1.0, (math.hypot(x-pad["x"], y-pad["y"])-pad["radius"]*.55)/(pad["radius"]*.45)))
+        patches = .62 + .14*math.sin(x*.23+math.sin(y*.29)) + .10*math.cos(y*.19-x*.16)
+        wear = max(wear, patches*(1.0-t*t*(3.0-2.0*t)))
+    return max(0.0, min(1.0, wear))
+
+
+def ground_wear(x, y, mil, site):
+    """Traffic mask at a Blender-axis offset; compounds are authored in Godot z."""
+    return max(compound_wear(x, -y, mil), path_wear(x, y, site))
 
 
 def compound_wear(x, z, mil):
@@ -147,13 +253,40 @@ def ground_material(root,palette):
     palette[TERRAIN]=mat
 
 
+def strand_rocks(make_mesh, rng, x, y, surface, rock, span):
+    """Split, low granite slabs with a common dip and smaller eroded fragments."""
+    angle = .42 + rng.uniform(-.38, .38)
+    ca, sa = math.cos(angle), math.sin(angle)
+    for scale, offset in [(1, 0), (.52, .78), (.28, 1.22), (.16, 1.56)]:
+        r = scale*span
+        ox = x + offset*span*ca
+        oy = y + offset*span*sa + (rng.uniform(-.45, .45)*span if offset else 0)
+        z = surface(ox, oy)
+        vertices, faces = [], []
+        outline = [(math.cos(i*math.tau/8)*rng.uniform(.76, 1.13),
+                    math.sin(i*math.tau/8)*rng.uniform(.42, .69)) for i in range(8)]
+        for layer, (radius, lift) in enumerate(((.86, -.65), (1, .07), (.71, .31))):
+            for i, (u, v) in enumerate(outline):
+                a = (radius*u + .09*layer)*r
+                b = radius*v*r
+                vertices.append((ox+ca*a-sa*b, oy+sa*a+ca*b,
+                                 z + r*(lift + .13*u + rng.uniform(-.045, .045))))
+                if layer:
+                    k = (layer-1)*8
+                    j = (i+1)%8
+                    faces.append((k+i, k+j, k+j+8, k+i+8))
+        faces.append(tuple(range(16, 24)))
+        make_mesh("Laja de granito", vertices, faces, [rock])
+
+
 def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
     for name,cx,cy,rx,ry,h,cliff in SITES:
         group(name)
         mil=SITE_MIL_BY_NAME.get(name)
+        site=SITE_FEATURES.get(name)
         nx,ny=math.ceil(rx*2.70/STEP)+1,math.ceil(ry*2.70/STEP)+1
         ox,oy=cx-(nx-1)*STEP/2,cy-(ny-1)*STEP/2
-        verts=[(ox+i*STEP,oy+j*STEP,height(ox+i*STEP-cx,oy+j*STEP-cy,rx,ry,h,mil))
+        verts=[(ox+i*STEP,oy+j*STEP,height(ox+i*STEP-cx,oy+j*STEP-cy,rx,ry,h,mil,site))
                for j in range(ny) for i in range(nx)]
         faces,ids=[],[]
         for j in range(ny-1):
@@ -184,29 +317,32 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
                 patch=.35*math.sin(v.x*.13+math.sin(v.y*.09))+.18*math.cos(v.y*.23)
                 t=max(0,min(1,(z-.65+patch)/3.2))
                 forest=t*t*(3-2*t)
-                steep=max(abs(height(v.x-cx+1,v.y-cy,rx,ry,h,mil)-z),abs(height(v.x-cx,v.y-cy+1,rx,ry,h,mil)-z))
+                steep=max(abs(height(v.x-cx+1,v.y-cy,rx,ry,h,mil,site)-z),abs(height(v.x-cx,v.y-cy+1,rx,ry,h,mil,site)-z))
                 rocky=max(0,min(1,(steep-.26)*2.4))*min(1,max(0,(z-2)/2))
                 wet=max(0,min(1,(.65-z)/.8))
                 colors.data[li].color=(forest,rocky,wet,1)
                 uv.data[li].uv=(v.x*.45,v.y*.45)
-                wear_uv.data[li].uv=(compound_wear(v.x-cx,-(v.y-cy),mil),0)
+                wear_uv.data[li].uv=(ground_wear(v.x-cx,v.y-cy,mil,site),0)
         # Reorder rows into Godot +Z; match the exact triangle diagonal on sampling.
         FIELDS.append({"name":name,"x":ox,"z":-(oy+(ny-1)*STEP),"nx":nx,"nz":ny,"step":STEP,
                        "heights":[round(verts[j*nx+i][2],4) for j in reversed(range(ny)) for i in range(nx)],
-                       "wear":[round(compound_wear(verts[j*nx+i][0]-cx,-(verts[j*nx+i][1]-cy),mil)*255)
+                       "wear":[round(ground_wear(verts[j*nx+i][0]-cx,verts[j*nx+i][1]-cy,mil,site)*255)
                                for j in reversed(range(ny)) for i in range(nx)]})
         rng=random.Random(8300+int(cx))
         trees=[]
         for _ in range(1100):
             x,y=rng.uniform(-rx,rx),rng.uniform(-ry,ry)
-            z=height(x,y,rx,ry,h,mil)
+            z=height(x,y,rx,ry,h,mil,site)
             if mil is not None:
-                site=SITES_MILITARY[mil]
-                if abs(x)<site["half_x"]+9 and abs(y)<site["half_z"]+9:
+                camp=SITES_MILITARY[mil]
+                if abs(x)<camp["half_x"]+9 and abs(y)<camp["half_z"]+9:
                     continue
             if z<2.4 or (cliff and math.hypot(x,y)<15):
                 continue
-            slope=max(abs(height(x+1,y,rx,ry,h,mil)-z),abs(height(x,y+1,rx,ry,h,mil)-z))
+            if site is not None and (path_wear(x,y,site)>.08 or any(
+                    math.hypot(x-px,y-py)<pr for px,py,pr in site.get("clearings",[]))):
+                continue
+            slope=max(abs(height(x+1,y,rx,ry,h,mil,site)-z),abs(height(x,y+1,rx,ry,h,mil,site)-z))
             if slope>.42 or any((x-t[0])**2+(y-t[1])**2<6.7**2 for t in trees):
                 continue
             trees.append((x,y,z))
@@ -215,17 +351,35 @@ def build(make_mesh,group,rod,batch,rock,cream,rust,dark,brass,pane,teal):
                            "variant":1 if rng.random()<.08 else 0})
             if len(trees)>=int(rx*ry/53):
                 break
-        for i in range(48):
+        def surface(px, py):
+            # Seat each splinter on the actual triangulated mesh.
+            u, v = (px-ox)/STEP, (py-oy)/STEP
+            k = int(v)*nx+int(u)
+            u, v = u-int(u), v-int(v)
+            if u+v <= 1:
+                return (1-u-v)*verts[k][2] + u*verts[k+1][2] + v*verts[k+nx][2]
+            return (u+v-1)*verts[k+nx+1][2] + (1-v)*verts[k+1][2] + (1-u)*verts[k+nx][2]
+
+        for i in range(site.get("rocks",48) if site is not None else 48):
             a=i*2.399
             r=rng.uniform(.65,.95)
             x,y=rx*r*math.cos(a),ry*r*math.sin(a)
-            z=height(x,y,rx,ry,h,mil)
+            z=height(x,y,rx,ry,h,mil,site)
+            if site is not None and path_wear(x,y,site)>.08:
+                continue
             if z<.28 or z>4:
+                continue
+            if site is not None:
+                # Project the smaller fragments only on gently sloping beaches.
+                slope = max(abs(height(x+dx,y+dy,rx,ry,h,mil,site)-z)
+                            for dx,dy in [(1,0),(-1,0),(0,1),(0,-1)])
+                if slope < .22:
+                    strand_rocks(make_mesh, rng, cx+x, cy+y, surface, rock, rng.uniform(.44, 1.18))
                 continue
             rod("Roca litoral",(cx+x,cy+y,z-.65),(cx+x+.35,cy+y-.12,z+.45),
                 rng.uniform(.7,1.7),rock,rng.uniform(.35,.8),8)
         if cliff:
-            z=height(0,0,rx,ry,h,mil)
+            z=height(0,0,rx,ry,h,mil,site)
             for j in range(4):
                 rod("Faro",(cx,cy,z+2*j),(cx,cy,z+2*j+2),1.65-j*.15,
                     cream if j%2==0 else rust,1.5-j*.15,24)

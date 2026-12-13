@@ -44,6 +44,9 @@ float offset_at(vec2 uv) {
 }
 
 void vertex() {
+	// Blender writes foot=0 in its UV editor. glTF exports V with the
+	// top-left origin, so restore the authored span for shape AND colour.
+	UV.y = 1.0 - UV.y;
 	vec2 uv = UV;
 	float e = .03;
 	float d = offset_at(uv);
@@ -78,21 +81,27 @@ void vertex() {
 
 void fragment() {
 	vec3 col = cloth.rgb;
-	// Cross-cut panels: thin darker seams every ~45 cm of span.
-	float seam_phase = abs(fract(UV.y * span / .45) - .5) * 2.0;
-	col *= 1.0 - .07 * smoothstep(.93, .97, seam_phase);
-	// Batten pockets on the leech of the main.
+	// Physical dimensions let the tape and corner patches keep their true
+	// width as each triangular panel tapers. Fade out sub-pixel stitching.
+	float chord = chord_at(UV.y);
+	vec2 edge = min(UV, 1.0 - UV) * vec2(chord, span);
+	float rim = min(edge.x, edge.y);
+	float panel = UV.y * span / .45;
+	float pixel = max(.002, fwidth(panel) * .45);
+	float visible_detail = 1.0 - smoothstep(.025, .11, pixel);
+	float dist = abs(fract(panel + .5) - .5) * .45;
+	float seam = 1.0 - smoothstep(.008, .008 + pixel, dist);
+	float pocket = 0.0;
 	if (jib < .5) {
-		for (int i = 1; i <= 4; i++) {
-			float pocket = (1.0 - smoothstep(.006, .012, abs(UV.y - float(i) * .19))) * smoothstep(.72, .78, UV.x);
-			col *= 1.0 - .12 * pocket;
-		}
+		float batten = abs(fract(UV.y / .19 + .5) - .5) * span * .19;
+		pocket = (1.0 - smoothstep(.035, .035 + pixel, batten)) * smoothstep(.54, .62, UV.x)
+			* step(.12, UV.y) * step(UV.y, .83);
 	}
-	// Reinforced corners and a faint grime toward the foot.
-	float corner = max(max(1.0 - smoothstep(.0, .10, length(UV)),
-		1.0 - smoothstep(.0, .10, length(UV - vec2(1.0, 0.0)))), 1.0 - smoothstep(.0, .06, length(UV - vec2(0.0, 1.0))));
-	col *= 1.0 - .06 * corner;
-	col *= mix(.92, 1.0, smoothstep(0.0, .25, UV.y));
+	float corner = 1.0 - smoothstep(.30, .30 + pixel, length(edge));
+	float binding = 1.0 - smoothstep(.034, .034 + pixel, rim);
+	float wear = mix(.87, 1.0, smoothstep(0.0, .25, UV.y));
+	float fabric = wear * (.94 + .026 * sin(panel * 3.14159)) * (1.0 - .10 * corner)
+		* (1.0 - .16 * binding - visible_detail * (.09 * seam + .10 * pocket));
 	if (cruiser_stripes > 0.5) {
 		// Fotografía de referencia: paño blanco y banda roja inferior,
 		// separada por dos filetes blancos. UV.y siempre es altura de vela,
@@ -102,9 +111,13 @@ void fragment() {
 		float white_line_b = smoothstep(.185, .191, UV.y) - smoothstep(.197, .203, UV.y);
 		col = mix(col, vec3(.64, .040, .053), red_lower * (1.0 - max(white_line_a, white_line_b)));
 	}
+	// Dark tape along Esperanza's foot complements the navy boot stripe.
+	col = mix(col, vec3(.018, .05, .105), (1.0 - cruiser_stripes)
+		* (1.0 - smoothstep(.014, .016, UV.y)));
+	col *= fabric;
 	ALBEDO = col * (1.0 - .25 * stowed);
 	ROUGHNESS = .78;
 	SPECULAR = .25;
 	// Sunlight through the cloth.
-	BACKLIGHT = col * .45 * (1.0 - stowed);
+	BACKLIGHT = col * .29 * (1.0 - stowed);
 }

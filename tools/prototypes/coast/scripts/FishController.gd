@@ -105,6 +105,15 @@ func _process(delta: float) -> void:
 func _build_fish() -> void:
     if not _models.has(species):
         var model := Loader.new().load_node3d(MODEL_PATHS[species],COLORS[species])
+        if model is MeshInstance3D and (model as MeshInstance3D).mesh != null:
+            # Body, belly and fins share the swim material: one surface keeps
+            # every fish at a single draw call instead of three.
+            var source: Mesh = (model as MeshInstance3D).mesh
+            if source.get_surface_count() > 1:
+                var merged := SurfaceTool.new()
+                for surface in source.get_surface_count():
+                    merged.append_from(source, surface, Transform3D.IDENTITY)
+                (model as MeshInstance3D).mesh = merged.commit()
         if model != null:
             var packed := PackedScene.new()
             # Loader children already belong to the loaded root in normal use;
@@ -126,6 +135,9 @@ func _build_fish() -> void:
     for part in parts:
         var mi := part as MeshInstance3D
         mi.layers = 1 << 17 # Exclude moving fish from cached lake reflections.
+        # Submerged fish shadows are invisible through the surface but cost a
+        # draw per shadow cascade each.
+        mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         mi.visibility_range_end = VISUAL_DISTANCE
         mi.visibility_range_end_margin = VISUAL_MARGIN
         var box := mi.transform*mi.get_aabb()

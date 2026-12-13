@@ -3,6 +3,10 @@ extends RefCounted
 ## wave vectors (radians/metre), frequencies (radians/second) and amplitudes.
 const WAVE_A := Vector4(.166, .07, 1.03, .38)
 const WAVE_B := Vector4(.064, -.18, .83, .17)
+## Playable salt water in world X/Z metres. The coast, the boats, this sampler
+## and water.gdshader fade the swell to the flat horizon skirt along its edges.
+## Keep `SEA_WIDTH` in tools/blender/coast_islands.py equal to its width.
+const BOUNDS := Rect2(500, -500, 1750, 1400)
 const Wind = preload("res://scripts/SeaWind.gd")
 
 ## Samples the triangles actually displaced by water.gdshader. Evaluating
@@ -27,7 +31,8 @@ class SurfaceSampler extends RefCounted:
 			points[i] = placement * points[i]
 			var p := points[i]
 			# Same shore-depth and horizon-edge fades as water.gdshader.
-			var edge := minf(minf(p.x-500,1050-p.x),minf(p.z+500,900-p.z))
+			var edge := minf(minf(p.x-BOUNDS.position.x,BOUNDS.end.x-p.x),
+				minf(p.z-BOUNDS.position.y,BOUNDS.end.y-p.z))
 			var seam := Vector2(absf(p.x-Mouth.WAVE_SEAM.x),absf(p.z-Mouth.WAVE_SEAM.y))
 			strengths[i] = smoothstep(.02,.85,1.0-uv[i].distance_to(Vector2(.5,.5))*2.0) \
 				* smoothstep(0,24,edge) * smoothstep(.05,4.0,maxf(seam.x,seam.y-Mouth.WAVE_SEAM.z))
@@ -86,6 +91,7 @@ static func configure(mat: ShaderMaterial, world = null) -> float:
 	mat.set_shader_parameter("sea_seconds", t)
 	mat.set_shader_parameter("sea_state", Wind.sea_state(world, t))
 	mat.set_shader_parameter("sea_wind", Vector2(air.x, air.z))
+	mat.set_shader_parameter("sea_bounds", Vector4(BOUNDS.position.x, BOUNDS.position.y, BOUNDS.end.x, BOUNDS.end.y))
 	return scale
 
 static func height(pos: Vector3, t: float, strength: float, scale := 1.0) -> float:

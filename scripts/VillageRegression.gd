@@ -1,6 +1,7 @@
 extends SceneTree
 
 const MainScript = preload("res://scripts/Main.gd")
+const Architecture = preload("res://scripts/VillageArchitecture.gd")
 
 class TestWorld extends MainScript:
 	func _ready() -> void:
@@ -35,6 +36,7 @@ func first_named(world: Node, needle: String) -> Node:
 
 func run() -> void:
 	check_decal_batch()
+	await check_house_grass()
 	var world := TestWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -230,7 +232,7 @@ func check_roof_geometry(roof: MeshInstance3D) -> void:
 			outward = outward and normal.dot((a+b+c)/3.0-center) > 0.001
 			for i in ids:
 				flat_normals = flat_normals and normals[i].dot(normal) > 0.999
-			var is_tile := mat != null and mat.albedo_texture != null and ("_slate_" in mat.albedo_texture.resource_path or "_clay_" in mat.albedo_texture.resource_path)
+			var is_tile := mat != null and mat.albedo_texture != null and "_slate_" in mat.albedo_texture.resource_path
 			if absf(normal.z) > 0.99:
 				gables += 1
 				materials_correct = materials_correct and not is_tile
@@ -264,6 +266,59 @@ func check_window_clearance(world: Node3D, label: String) -> void:
 					clear = clear and not bounds.grow(0.001).intersects(window)
 	check(windows.size() == 6 and ivy_count > 0 and clear, label + ": ivy redistributes around all six windows with clearance")
 
+func check_house_grass() -> void:
+	var sample := TestWorld.new()
+	root.add_child(sample)
+	sample._world_rng.seed = 152
+	# A previously generated wall crosses both the edge weeds and wider
+	# fill ring. Its top is visible to the normal drop-placement ray.
+	sample._create_static_box("Prior wall", Vector3(4,0,0), Vector3(0.35,4.5,23), Color.WHITE)
+	await physics_frame
+	check(sample._get_exact_ground_y(4,0) > 4, "Fixture exposes the neighbouring wall to sky probes")
+	sample._create_house_overgrowth(Vector3.ZERO, "TestHouse", 4, 4)
+	var count := 0
+	var elevated := 0
+	for batch in sample.grass_batch_transforms:
+		for tuft: Transform3D in batch:
+			count += 1
+			if absf(tuft.origin.y - sample._get_ground_height(tuft.origin) - 0.02) > 0.001:
+				elevated += 1
+	check(count >= 120 and elevated == 0, "Village weeds follow terrain, %d tufts on prior structures" % elevated)
+	sample.free()
+
+func check_joinery(world: TestWorld, label: String) -> void:
+	var detail := world.get_node_or_null(label + " Architecture/Joinery") as MeshInstance3D
+	check(detail != null and detail.mesh != null, label + ": Blender facade kit loads")
+	if detail == null or detail.mesh == null:
+		return
+	var mat := detail.material_override as StandardMaterial3D
+	var arrays := detail.mesh.surface_get_arrays(0)
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	check(mat != null and mat.vertex_color_use_as_albedo and not colors.is_empty() and colors.count(colors[0]) < colors.size(), label + ": bronze, clay and wood retain Blender vertex colours")
+	var count: int = arrays[Mesh.ARRAY_INDEX].size() if arrays[Mesh.ARRAY_INDEX] != null else arrays[Mesh.ARRAY_VERTEX].size()
+	check(detail.mesh.get_surface_count() == 1 and count >= 2000*3 and count < 5500*3 and detail.visibility_range_end > 0 and detail.visibility_range_end <= 100, label + ": one bounded surface for all six openings and gables")
+	var openings: Array[AABB] = []
+	for child in world.get_children():
+		if child is MeshInstance3D and str(child.name).begins_with(label + " ") and str(child.name).ends_with(" Glass"):
+			var bounds: AABB = child.transform * child.get_aabb()
+			var clearance := Vector3(0.24,0.05,0.05) if bounds.size.x < bounds.size.z else Vector3(0.05,0.05,0.24)
+			openings.append(AABB(bounds.position-clearance, bounds.size+2*clearance))
+	# Include the 96-degree arc of the open door, not only its closed position.
+	var door := world.get_node(label + " Door") as Node3D
+	openings.append(AABB(door.position-Vector3(0.27,0,0.12),Vector3(2.12,3.2,2.0)))
+	var clear := openings.size() == 7
+	var tip := -INF
+	var smoke: Vector3 = world._house_chimneys.back()["top"]
+	for triangle: PackedVector3Array in decal_triangles(detail):
+		var bounds := AABB(triangle[0],Vector3.ZERO).expand(triangle[1]).expand(triangle[2]).grow(0.001)
+		for opening in openings:
+			clear = clear and not bounds.intersects(opening)
+		for v in triangle:
+			if Vector2(v.x-smoke.x,v.z-smoke.z).length() < 0.21:
+				tip = maxf(tip, v.y)
+	check(clear, label + ": geometry clears the door swing and all window panes")
+	check(absf(tip-smoke.y) < 0.002, label + ": clay pot reaches the smoke socket")
+
 func check_house_variety() -> void:
 	var finishes := {}
 	var roof_heights := {}
@@ -277,11 +332,14 @@ func check_house_variety() -> void:
 		var size: Vector3 = sizes[i]
 		sample._create_house(Vector3.ZERO, label, "house_%d" % (i + 1), size.x, size.z, size.y)
 		var wall := sample.get_node(label + " Back S0")
+		var style := Architecture.profile("house_%d" % (i + 1))
+		var roof := sample.get_node(label + " Roof") as MeshInstance3D
 		for child in wall.get_children():
 			if child is MeshInstance3D:
 				var mat := child.material_override as StandardMaterial3D
-				finishes[str(mat.albedo_texture.resource_path) + str(mat.albedo_color)] = true
-		var roof := sample.get_node(label + " Roof") as MeshInstance3D
+				var path := mat.albedo_texture.resource_path
+				finishes[path] = true
+				check(path == Architecture.TEXTURE_DIR + style["wall"] + "_albedo.png" and mat.albedo_color.is_equal_approx(style["tint"]) and roof.mesh.surface_get_material(1) == mat, label + ": walls and gable share the configured finish")
 		roof_heights[snappedf(roof.mesh.get_aabb().size.y, 0.01)] = true
 		var architecture := sample.get_node(label + " Architecture")
 		var signature := ""
@@ -290,6 +348,7 @@ func check_house_variety() -> void:
 				signature += str(child.name) + str(child.multimesh.instance_count)
 		silhouettes[signature] = true
 		check(sample.get_node_or_null(label + " Door") != null, label + ": interactive door retained")
+		check_joinery(sample, label)
 		check_overgrowth_geometry(sample, Vector3.ZERO, label, size.x, size.z, size.y)
 		check_window_clearance(sample, label)
 		check_roof_geometry(roof)
@@ -301,8 +360,7 @@ func check_house_variety() -> void:
 			await preview(sample, "build/tmp/lastday_house_%02d.png" % (i + 1))
 		sample.queue_free()
 		await process_frame
-	var finish_keys := finishes.keys()
-	check(finish_keys.size() == 1 and "village_lime" in str(finish_keys[0]), "All ten houses share the reference lime plaster finish")
+	check(finishes.size() == 5, "Lime, ochre, clay, brick and stone finishes are represented")
 	check(roof_heights.size() >= 6, "Roof silhouettes vary, not only wall colors")
 	check(silhouettes.size() >= 6, "Porches, shutters and architectural details vary")
 

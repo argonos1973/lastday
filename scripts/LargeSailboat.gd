@@ -155,6 +155,14 @@ func _ready() -> void:
 		_create_anchor_chain()
 
 
+func _water_fx_scale() -> Vector2:
+	return Vector2(HULL_SCALE.x, HULL_SCALE.z)
+
+
+func _detail_model() -> PackedScene:
+	return preload("res://assets/models/props/cruiser_details.glb")
+
+
 func _create_visual() -> Node3D:
 	# The parent animates the outer transform with swell every frame.
 	var rig := super()
@@ -183,8 +191,7 @@ func _create_visual() -> Node3D:
 	var new_hull := _create_cruiser_hull()
 	assembly.add_child(new_hull)
 	_add_cruiser_lifelines(assembly)
-	# Pintura del crucero de la referencia: casco blanco, obra viva roja,
-	# cubierta clara y dos franjas rojas en la base de las velas.
+	# Casco de madera, cubierta clara y franjas en el pie de las velas.
 	for cloth in [_main_material, _jib_material]:
 		if cloth != null:
 			cloth.set_shader_parameter("cruiser_stripes", 1.0)
@@ -294,7 +301,8 @@ func _cruiser_hull_band(name_: String, bottom: float, top: float, paint: Color) 
 func _create_cruiser_hull() -> Node3D:
 	var hull := Node3D.new()
 	hull.name = "CruiserTimberHull"
-	hull.add_child(_cruiser_hull_band("TimberHull", .0, 1.0, Color.WHITE))
+	var varnish := Color(.80, .83, .82)
+	hull.add_child(_cruiser_hull_band("TimberHull", .0, 1.0, varnish))
 	# Cerramos la popa: sin esta tapa se ve el interior del casco al mirar
 	# el velero desde detrás, especialmente con el oleaje.
 	var st := SurfaceTool.new()
@@ -311,6 +319,7 @@ func _create_cruiser_hull() -> Node3D:
 	transom.mesh = st.commit()
 	var finish := StandardMaterial3D.new()
 	finish.albedo_texture = load(WOOD_TEXTURE)
+	finish.albedo_color = varnish
 	finish.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	finish.roughness = .58
 	finish.cull_mode = BaseMaterial3D.CULL_DISABLED

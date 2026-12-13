@@ -109,7 +109,12 @@ var _audio: Dictionary = {}
 var _creak_timer := 2.0
 var _slap_timer := 1.0
 var _ping_timer := 4.0
-var _prev_pitch := 0.0
+var _bow_crests: Array[MeshInstance3D] = []
+var _bow_immersion := NAN
+var _bow_rise := 0.0
+var _bow_cooldown := 0.0
+var _bow_flow := 0.0
+var _bow_travel := 1.0
 var _audio_rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
@@ -125,7 +130,21 @@ func _ready() -> void:
 		for m in visual.find_children("*", "MeshInstance3D", true, false):
 			var mesh_name := str(m.name)
 			m.visibility_range_end = 420.0 if mesh_name in ["MainSail", "JibSail", "Rig", "Hull", "BoomMesh"] else 160.0
-		_surface_wake.set("wake_scale", 1.7)
+		_surface_wake.set("wake_scale", 1.7 * _water_fx_scale().x)
+		# Fit hardware to the unscaled hull, never to Aurora's enlarged rig.
+		var details := _detail_model().instantiate()
+		visual.add_child(details)
+		for part: MeshInstance3D in details.find_children("*", "MeshInstance3D", true, false):
+			part.layers = 1 << 17
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			part.visibility_range_end = 85.0
+
+func _detail_model() -> PackedScene:
+	return preload("res://assets/models/props/sloop_details.glb")
+
+# Transverse and longitudinal scales, relative to Esperanza's waterline.
+func _water_fx_scale() -> Vector2:
+	return Vector2.ONE
 
 func _flat(v: Vector3) -> Vector3:
 	v.y = 0.0
@@ -177,10 +196,12 @@ func _create_visual() -> Node3D:
 				var finish := base.duplicate() as StandardMaterial3D
 				if key in ["SB_Teak", "SB_Spar"] and wood != null:
 					finish.albedo_texture = wood
-					finish.albedo_color = Color(1.0, .78, .58) if key == "SB_Teak" else Color(1.0, .9, .74)
+					finish.albedo_color = Color(.79, .76, .68) if key == "SB_Teak" else Color(.90, .89, .82)
+					finish.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 					finish.uv1_scale = Vector3(.9, .9, .9) if key == "SB_Teak" else Vector3(2.5, .35, 1)
 					finish.roughness = .48 if key == "SB_Teak" else .36
 				elif key == "SB_Topside":
+					finish.albedo_color = Color(.83, .84, .80)
 					finish.roughness = .28
 					finish.clearcoat_enabled = true
 					finish.clearcoat = .35
@@ -1330,14 +1351,15 @@ func view_swell(seconds: float) -> Transform3D:
 	_water_seconds = seconds
 	var f := global_basis.z
 	var s := global_basis.x
-	var fore := surface_height_at(global_position + f * 2.9)
-	var aft := surface_height_at(global_position - f * 2.9)
-	var port_h := surface_height_at(global_position + s * 1.0)
-	var stbd := surface_height_at(global_position - s * 1.0)
+	var hull := _water_fx_scale()
+	var fore := surface_height_at(global_position + f * 2.9 * hull.y)
+	var aft := surface_height_at(global_position - f * 2.9 * hull.y)
+	var port_h := surface_height_at(global_position + s * hull.x)
+	var stbd := surface_height_at(global_position - s * hull.x)
 	var u := velocity.dot(_flat(f))
 	var squat := .018 * clampf(u / 5.0, 0.0, 1.0)
-	var target_pitch := atan2(fore - aft, 5.8) + squat
-	var target_roll := atan2(port_h - stbd, 2.0) * .8
+	var target_pitch := atan2(fore - aft, 5.8 * hull.y) + squat
+	var target_roll := atan2(port_h - stbd, 2.0 * hull.x) * .8
 	var heave := (fore + aft + port_h + stbd) * .25 - (global_position.y + FLOAT_OFFSET)
 	if dt <= 0.0:
 		_vis_pitch = target_pitch
@@ -1431,47 +1453,109 @@ func sailing_status() -> Dictionary:
 #endregion
 
 #region Water FX
+# Soft-edged clusters leave gaps between airborne droplets instead of
+# displaying a collection of fuzzy white discs in a close pass at the bow.
+func _spray_texture() -> Texture2D:
+	var image := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 1, 1, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4609
+	for i in 24:
+		var r := rng.randf_range(1.2, 3.65)
+		var offset := Vector2.RIGHT.rotated(rng.randf() * TAU) * sqrt(rng.randf()) * 25.0
+		var center := Vector2(32, 32) + offset
+		for x in range(floori(center.x - r), ceili(center.x + r)):
+			for y in range(floori(center.y - r * 1.6), ceili(center.y + r * 1.6)):
+				var d := Vector2(x - center.x, (y - center.y) * .625).length() / r
+				var a := maxf(image.get_pixel(x, y).a, 1.0 - smoothstep(.20, 1.0, d))
+				image.set_pixel(x, y, Color(1, 1, 1, a))
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
 func _create_water_fx() -> void:
 	_audio_rng.randomize()
 	_surface_wake = preload("res://scripts/RowboatWake.gd").new()
 	_surface_wake.name = "SurfaceWake"
 	add_child(_surface_wake)
 	_foam_texture = _water_particle_texture(false)
-	_ripple_texture = _water_particle_texture(true)
+	var hull := _water_fx_scale()
+	# One textured billboard per parcel of spray, shared between all emitters.
+	var droplets := QuadMesh.new()
+	droplets.size = Vector2.ONE
+	var mist := StandardMaterial3D.new()
+	mist.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mist.billboard_keep_scale = true
+	mist.vertex_color_use_as_albedo = true
+	mist.albedo_texture = _spray_texture()
+	mist.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mist.render_priority = 4
+	droplets.material = mist
+	var sheet := PlaneMesh.new()
+	sheet.subdivide_width = 7
+	sheet.subdivide_depth = 21
 	_wake = _make_foam(160, 4.0)
 	_wake.name = "WakeFx"
-	(_wake.process_material as ParticleProcessMaterial).emission_box_extents = Vector3(.75, 0, .2)
+	(_wake.process_material as ParticleProcessMaterial).emission_box_extents = Vector3(.75 * hull.x, 0, .2)
 	add_child(_wake)
 	for i in 2:
 		var suffix := "L" if i == 0 else "R"
+		var crest := MeshInstance3D.new()
+		crest.name = "BowCrest" + suffix
+		crest.mesh = sheet
+		crest.custom_aabb = AABB(Vector3(-6, -2, -8), Vector3(12, 5, 16))
+		crest.visibility_range_end = 110.0
+		crest.visible = false
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/bow_foam.gdshader")
+		material.render_priority = 3
+		material.set_shader_parameter("side", 1.0 if i == 0 else -1.0)
+		material.set_shader_parameter("beam_scale", hull.x)
+		material.set_shader_parameter("foam_cells", preload("res://shaders/water_foam.tres"))
+		crest.material_override = material
+		add_child(crest)
+		_bow_crests.append(crest)
 		var foam := _make_foam(70, 2.2)
 		foam.name = "BowFoam" + suffix
 		add_child(foam)
 		_bow_foam.append(foam)
-		var spray := _make_spray(60, .8, false)
+		var spray := _make_spray(116, .42, false)
+		spray.draw_pass_1 = droplets
 		spray.name = "BowSpray" + suffix
 		var spray_mat := spray.process_material as ParticleProcessMaterial
-		spray_mat.scale_min = .03
-		spray_mat.scale_max = .075
+		spray_mat.scale_min = .105
+		spray_mat.scale_max = .29
+		spray_mat.angle_min = -75.0
+		spray_mat.angle_max = 75.0
+		spray_mat.gravity = Vector3(0, -8.0, 0)
+		spray_mat.color = Color(.94, .98, 1, .95)
+		spray_mat.emission_box_extents = Vector3(.105, .02, .22 * hull.y)
 		add_child(spray)
 		_bow_spray.append(spray)
 		var wash := _make_foam(60, 2.6)
 		wash.name = "SideWash" + suffix
 		add_child(wash)
 		_fx["wash" + suffix] = wash
-	var slam := _make_spray(140, 1.1, true)
+	var slam := _make_spray(140, .62, true)
+	slam.draw_pass_1 = droplets
 	slam.name = "BowSlam"
 	var slam_mat := slam.process_material as ParticleProcessMaterial
 	slam_mat.spread = 55.0
 	slam_mat.initial_velocity_min = 1.6
 	slam_mat.initial_velocity_max = 3.6
-	slam_mat.scale_min = .035
-	slam_mat.scale_max = .09
-	slam_mat.emission_box_extents = Vector3(.6, .05, .25)
+	slam_mat.scale_min = .08
+	slam_mat.scale_max = .24
+	slam_mat.gravity = Vector3(0, -8.0, 0)
+	slam_mat.direction = Vector3(0, 1, -.25).normalized()
+	slam_mat.emission_box_extents = Vector3(.36 * hull.x, .05, .20 * hull.y)
 	add_child(slam)
 	_fx["slam"] = slam
 	var rail := _make_spray(50, .7, false)
+	rail.draw_pass_1 = droplets
 	rail.name = "RailSpray"
+	var rail_mat := rail.process_material as ParticleProcessMaterial
+	rail_mat.scale_min = .05
+	rail_mat.scale_max = .14
 	add_child(rail)
 	_fx["rail"] = rail
 	for spec: Array in [["wind", "wind_loop", 9.0, 70.0, Vector3(0, 5.0, .5)], ["rush", "hull_rush_loop", 5.0, 50.0, Vector3(0, .3, 1.0)],
@@ -1483,6 +1567,8 @@ func _create_water_fx() -> void:
 		player.unit_size = float(spec[2])
 		player.max_distance = float(spec[3])
 		player.position = spec[4]
+		if spec[0] == "slap":
+			player.position.z = 3.05 * hull.y
 		var stream_name := str(spec[1])
 		if stream_name == "wind_loop":
 			player.stream = _load_fx_stream("res://assets/external/audio/wind_loop.wav")
@@ -1519,10 +1605,14 @@ func _water_point(local: Vector3) -> Vector3:
 func _emit_sail_fx(delta: float, teleported: bool) -> void:
 	if _wake == null or delta <= 0.0:
 		return
-	var moving := _fx_speed > .25
+	var hull := _water_fx_scale()
+	var longitudinal := _fx_velocity.dot(global_basis.z)
+	var moving := not teleported and _fx_speed > .25
 	var strength := clampf(_fx_speed / 5.5, 0.0, 1.0)
-	var travel := 1.0 if _fx_velocity.dot(global_basis.z) >= 0.0 else -1.0
-	_wake.position = _water_point(Vector3(0, WATERLINE, -3.45 * travel))
+	var ahead := clampf(absf(longitudinal) / 5.5, 0.0, 1.0) if moving else 0.0
+	# Do not swap the wake between ends on small amounts of sideways drift.
+	var travel := signf(longitudinal) if absf(longitudinal) > .25 else _bow_travel
+	_wake.position = _water_point(Vector3(0, WATERLINE, -3.45 * travel * hull.y))
 	if _surface_wake != null:
 		_surface_wake.advance(delta, to_global(_wake.position) + Vector3.UP * .02, global_basis.x, strength if moving else 0.0, teleported)
 	_wake.emitting = moving
@@ -1531,14 +1621,27 @@ func _emit_sail_fx(delta: float, teleported: bool) -> void:
 	wake_mat.direction = Vector3(0, 0, -travel)
 	wake_mat.initial_velocity_min = .1 + strength * .2
 	wake_mat.initial_velocity_max = .25 + strength * .5
-	var pitch_rate := (_vis_pitch - _prev_pitch) / delta
-	_prev_pitch = _vis_pitch
+	# Relative rise of the sea at the stem gives a burst as the bow digs
+	# into a crest. Reset on network corrections and direction changes.
+	var bow_z := (3.05 if travel > 0 else -3.36) * hull.y
+	var stem := visual.transform * Vector3(0, WATERLINE, bow_z)
+	var world_stem := to_global(stem)
+	var immersion := surface_height_at(world_stem) - world_stem.y
+	_bow_cooldown = maxf(0.0, _bow_cooldown - delta)
+	if not moving or travel != _bow_travel or is_nan(_bow_immersion) or delta > .20:
+		_bow_rise = 0.0
+	else:
+		_bow_rise = lerpf(_bow_rise, (immersion - _bow_immersion) / delta, 1.0 - exp(-12.0 * delta))
+	_bow_immersion = immersion
+	_bow_travel = travel
+	_bow_flow += absf(longitudinal) * delta
+	var impact := smoothstep(.055, .38, _bow_rise) * smoothstep(-.13, .04, immersion)
 	for i in _bow_foam.size():
 		var side := 1.0 if i == 0 else -1.0
 		var foam: GPUParticles3D = _bow_foam[i]
-		foam.position = _water_point(Vector3(side * .28, WATERLINE, 3.05 if travel > 0 else -3.3))
-		foam.emitting = moving
-		foam.amount_ratio = maxf(.05, strength)
+		foam.position = _water_point(Vector3(side * (.18 if travel > 0 else .60) * hull.x, WATERLINE, bow_z))
+		foam.emitting = ahead > .05
+		foam.amount_ratio = maxf(.05, ahead)
 		var foam_mat := foam.process_material as ParticleProcessMaterial
 		foam_mat.direction = Vector3(side * .9, 0, -travel).normalized()
 		foam_mat.initial_velocity_min = .2 + strength * .5
@@ -1546,30 +1649,43 @@ func _emit_sail_fx(delta: float, teleported: bool) -> void:
 		var spray: GPUParticles3D = _bow_spray[i]
 		spray.position = foam.position + Vector3.UP * .05
 		# The leeward bow buries itself when heeled: more spray on that side.
-		var lee := clampf(.6 + side * heel * 3.0, .25, 1.6)
-		spray.emitting = moving and strength > .35
-		spray.amount_ratio = clampf(strength * strength * lee, .05, 1.0)
+		var lee := clampf(1.0 + side * heel * 1.75, .36, 1.55)
+		var pressure := minf(1.45, ahead * lee * (1.0 + impact * .6))
+		spray.emitting = ahead > .18
+		spray.amount_ratio = clampf(pressure * ahead * 1.45, .05, 1.0)
 		var spray_mat := spray.process_material as ParticleProcessMaterial
-		spray_mat.direction = Vector3(side * .75, .7, -travel * .45).normalized()
-		spray_mat.initial_velocity_min = .4 + strength * .6
-		spray_mat.initial_velocity_max = .8 + strength * 1.6
+		spray_mat.direction = Vector3(side * .96, .90 + impact * .42, -travel * .09).normalized()
+		spray_mat.initial_velocity_min = .9 + pressure * 1.20
+		spray_mat.initial_velocity_max = 1.1 + pressure * 2.90
 		var wash: GPUParticles3D = _fx["wash" + ("L" if i == 0 else "R")]
-		wash.position = _water_point(Vector3(side * 1.12, WATERLINE, .2))
+		wash.position = _water_point(Vector3(side * 1.04 * hull.x, WATERLINE, .2 * hull.y))
+		var crest := _bow_crests[i]
+		crest.visible = ahead > .05
+		if crest.visible:
+			var material := crest.material_override as ShaderMaterial
+			var mid_x := (.70 if travel > 0 else .92) * side * hull.x
+			material.set_shader_parameter("entry", foam.position)
+			material.set_shader_parameter("middle", _water_point(Vector3(mid_x, WATERLINE, bow_z * .53)))
+			material.set_shader_parameter("beam", wash.position)
+			material.set_shader_parameter("pressure", pressure)
+			material.set_shader_parameter("flow", _bow_flow)
 		wash.emitting = moving and strength > .2
 		wash.amount_ratio = maxf(.05, strength * lee * .8)
 		(wash.process_material as ParticleProcessMaterial).direction = Vector3(side * .4, 0, -travel).normalized()
 	var slam: GPUParticles3D = _fx["slam"]
-	if moving and strength > .45 and pitch_rate < -.32 and not slam.emitting:
-		slam.position = _water_point(Vector3(0, WATERLINE + .1, 3.1))
-		slam.amount_ratio = clampf(strength * absf(pitch_rate) * 1.4, .3, 1.0)
+	if travel > 0.0 and ahead > .36 and impact > .33 and _bow_cooldown <= 0.0:
+		slam.position = stem + Vector3.UP * (immersion + .045)
+		slam.amount_ratio = clampf(ahead * (.35 + impact), .25, 1.0)
 		slam.restart()
-		_play_variant("slap", _audio.get("slap_streams", []), lerpf(-10.0, -3.0, strength))
+		_bow_cooldown = 1.05
+		_slap_timer = maxf(_slap_timer, .75)
+		_play_variant("slap", _audio.get("slap_streams", []), lerpf(-12.0, -4.0, ahead))
 	var rail: GPUParticles3D = _fx["rail"]
 	var lee_side := signf(heel) if absf(heel) > .01 else 1.0
-	rail.position = _water_point(Vector3(lee_side * 1.15, WATERLINE + .15, -.6))
+	rail.position = _water_point(Vector3(lee_side * 1.15 * hull.x, WATERLINE, -.6 * hull.y)) + Vector3.UP * .08
 	rail.emitting = moving and absf(heel) > .3 and strength > .4
 	rail.amount_ratio = clampf((absf(heel) - .3) * 4.0 * strength, .05, 1.0)
-	(rail.process_material as ParticleProcessMaterial).direction = Vector3(lee_side * .6, .8, -.4).normalized()
+	(rail.process_material as ParticleProcessMaterial).direction = Vector3(lee_side * .6, .8, -.4 * travel).normalized()
 
 func _play_variant(key: String, streams: Array, volume: float) -> void:
 	var player: AudioStreamPlayer3D = _audio.get(key)

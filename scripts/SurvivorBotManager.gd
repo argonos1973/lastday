@@ -3402,6 +3402,7 @@ func _explore_pois() -> Array:
 			var p := Vector3(isl.x,0,isl.z)
 			p.y = _ground_y(p.x,p.z)
 			_poi_cache.append({"pos":p,"kind":"wild"})
+		_poi_cache.append({"pos":EC.Supplies.Lighthouse.origin()+Vector3(-7,.08,5.6),"kind":"house"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
 	var wtc = world.get("_watchtower_climb")

@@ -6,6 +6,7 @@ const Mouth = preload("res://scripts/RiverMouth.gd")
 const Landscape = preload("res://scripts/CoastLandscape.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
+const Swell = preload("res://scripts/SeaSwell.gd")
 const STATION := Vector3(25, 0, 630)
 const DOOR := STATION + Vector3(-1.1,.15,4.86)
 const PIER := Vector3(509,0,690)
@@ -13,12 +14,17 @@ const LANDSCAPE_OFFSET := Vector3(510,0,684)
 const CAY := Vector3(800,0,690)
 const SALT_ISLAND := Vector3(940,0,529)
 const NORTH_ISLAND := Vector3(760,0,-301)
-const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND]
+const LIGHTHOUSE_ISLAND := Vector3(1500,0,150)
+const NEEDLE_ISLAND := Vector3(2040,0,-155)
+const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND, LIGHTHOUSE_ISLAND, NEEDLE_ISLAND]
+# Farthest dry ground from each island's centre, with a margin: landing
+# authority, wave rays and navigation grids stop here.
+const ISLAND_REACH := [175.0, 175.0, 175.0, 210.0, 155.0]
 const MOORING := Vector3(514.5,.065,698.0)
 # Floating rowboats moored just past the waterline, at profile u≈505
 # (pos.x = 505 + shore_shift(z)) so the bow stays wet and the stern shoreward.
 const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0}
-const BOUNDS := Rect2(500,-500,550,1400)
+const BOUNDS := Swell.BOUNDS
 const FLOOR_HEIGHT := 3.8
 const STATION_GROUND := .15
 const STATION_ROOF := STATION_GROUND+FLOOR_HEIGHT*2
@@ -81,7 +87,8 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 		if suffix.is_empty():
 			for m in part.find_children("*","MeshInstance3D",true,false):
 				m.visibility_range_end = 45 if str(m.name).begins_with("Interior") else distance
-				var terrain_names := {"cay":"Cayo de Pinos","salt_island":"Bajo de Sal","north_island":"Isla Norte"}
+				var terrain_names := {"cay":"Cayo de Pinos","salt_island":"Bajo de Sal","north_island":"Isla Norte",
+					"lighthouse_island":"Isla del Faro","needle_island":"Isla de la Aguja"}
 				# Only the island heightfield takes the ground shader; rock
 				# outcrops take rock and authored structures keep materials.
 				if terrain_names.has(name_) and str(m.name) == terrain_names[name_]:
@@ -115,6 +122,8 @@ static func create(world, server: bool) -> void:
 	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
 	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)
+	install_part(world,"lighthouse_island",LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE)
+	install_part(world,"needle_island",LANDSCAPE_OFFSET,server,1050.0)
 	Military.create(world,server)
 	var door := Door.new()
 	door.name = "litoral_07_door"
@@ -370,7 +379,14 @@ static func append_ground_cover(world) -> void:
 static func _create_island_orchards(world) -> void:
 	var idx := 90
 	for isl: Vector3 in ISLANDS:
-		for off: Vector2 in [Vector2(-30,18),Vector2(24,-22),Vector2(6,34),Vector2(-14,-40),Vector2(38,10)]:
+		var plots := [Vector2(-30,18),Vector2(24,-22),Vector2(6,34),Vector2(-14,-40),Vector2(38,10)]
+		if isl == LIGHTHOUSE_ISLAND:
+			# The keeper's orchard rings the well terrace above the cove.
+			plots = [Vector2(-68,14),Vector2(-66,34),Vector2(-50,40),Vector2(-34,32),Vector2(-40,2)]
+		elif isl == NEEDLE_ISLAND:
+			# Keep the approach clear and avoid the steep northern ridge.
+			plots = [Vector2(-49,26),Vector2(-35,33),Vector2(-30,7),Vector2(-12,23),Vector2(6,34)]
+		for off: Vector2 in plots:
 			var pos := Vector3(isl.x+off.x,0,isl.z+off.y)
 			if world._can_place_ground_vegetation(pos):
 				world._create_fruit_tree(pos,idx)
@@ -378,27 +394,32 @@ static func _create_island_orchards(world) -> void:
 
 static func _create_saltwater_actions(world) -> void:
 	var points: Array=[]
-	# Keep existing action IDs stable for old saves; append the northern coast.
+	# Keep existing action IDs stable for old saves: the northern coast and
+	# then each later island are appended after the original shores.
 	for z in range(355,897,6):
 		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
-	for field: Dictionary in Landscape.data().fields:
-		if str(field.name)=="Faro del Oeste":
-			continue
-		for i in field.heights.size():
-			var h:=float(field.heights[i])
-			if h<-.25 or h>.28:
+	var original := ["Cayo de Pinos","Bajo de Sal","Isla Norte"]
+	var fields: Array = Landscape.data().fields
+	for later in [false,true]:
+		for field: Dictionary in fields:
+			if str(field.name)=="Faro del Oeste" or original.has(str(field.name))==later:
 				continue
-			var p:=Vector3(field.x+(i%int(field.nx))*field.step,WATER_Y,
-				field.z+floorf(float(i)/int(field.nx))*field.step)+LANDSCAPE_OFFSET
-			var near:=false
-			for other: Vector3 in points:
-				if p.distance_squared_to(other)<5.5*5.5:
-					near=true
-					break
-			if not near:
-				points.append(p)
-	for z in range(-495,355,6):
-		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+			for i in field.heights.size():
+				var h:=float(field.heights[i])
+				if h<-.25 or h>.28:
+					continue
+				var p:=Vector3(field.x+(i%int(field.nx))*field.step,WATER_Y,
+					field.z+floorf(float(i)/int(field.nx))*field.step)+LANDSCAPE_OFFSET
+				var near:=false
+				for other: Vector3 in points:
+					if p.distance_squared_to(other)<5.5*5.5:
+						near=true
+						break
+				if not near:
+					points.append(p)
+		if not later:
+			for z in range(-495,355,6):
+				points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
 	for i in points.size():
 		var action=world._create_world_action("coast_seawater_%d"%i,"drink_seawater","Agua del mar",
 			points[i],Vector3(5,.5,5),Color(0,0,0,0),true,false)

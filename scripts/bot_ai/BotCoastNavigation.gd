@@ -5,7 +5,6 @@ const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 var river := River.new()
 const SEA_CELL:=4.0
 const HULL_CLEARANCE:=3.2
-const ISLAND_MAX_RADIUS:=175.0
 var _sea: AStarGrid2D
 var _islands: Dictionary={}
 var _open_sea_cache: Dictionary={}
@@ -17,14 +16,14 @@ static func island_at(pos: Vector3) -> int:
 		return 0
 	var best := -1
 	var best_dist := INF
-	var max_dist_sq := ISLAND_MAX_RADIUS * ISLAND_MAX_RADIUS
 	for i in Coast.ISLANDS.size():
 		var c: Vector3 = Coast.ISLANDS[i]
 		var d := Vector2(pos.x-c.x,pos.z-c.z).length_squared()
+		var reach: float = Coast.ISLAND_REACH[i]
 		# The islands are finite landing authorities, not a partition of every
 		# dry/eastern cell. Without a radius an isolated sandbar or future
 		# mainland shelf could be assigned to the wrong island graph forever.
-		if d <= max_dist_sq and d < best_dist:
+		if d <= reach*reach and d < best_dist:
 			best_dist = d
 			best = i+1
 	return best
@@ -59,7 +58,8 @@ func island_nav(world, island: int) -> NavPathfinding:
 		return _islands[island]
 	var nav:=IslandNav.new()
 	# Island id 1..N maps to Coast.ISLANDS[id-1]; grid size follows land size.
-	const GRIDS := {1:Vector2i(144,100),2:Vector2i(100,80),3:Vector2i(130,110)}
+	const GRIDS := {1:Vector2i(144,100),2:Vector2i(100,80),3:Vector2i(130,110),
+		4:Vector2i(190,130),5:Vector2i(145,110)}
 	if island>=1 and island<=Coast.ISLANDS.size():
 		nav.origin=Coast.ISLANDS[island-1]
 		var g: Vector2i=GRIDS.get(island,Vector2i(120,100))
@@ -111,10 +111,26 @@ func _build_sea() -> void:
 	_sea.cell_size=Vector2.ONE*SEA_CELL
 	_sea.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	_sea.update()
+	# Only the mainland shelf and the padded island heightfields can be
+	# shallow. Everywhere else the bed is 6 m down by construction, so the
+	# open sea needs no depth samples however far the rectangle extends.
+	var margin:=HULL_CLEARANCE+SEA_CELL
+	var shallows: Array[Rect2]=[Rect2(Coast.BOUNDS.position,Vector2(40.0,Coast.BOUNDS.size.y)).grow(margin)]
+	for field: Dictionary in Coast.Landscape.data().fields:
+		shallows.append(Rect2(Vector2(float(field.x)+Coast.LANDSCAPE_OFFSET.x,float(field.z)+Coast.LANDSCAPE_OFFSET.z),
+			Vector2((int(field.nx)-1)*float(field.step),(int(field.nz)-1)*float(field.step))).grow(margin))
+	var interior:=Coast.BOUNDS.grow(-HULL_CLEARANCE)
 	for x in _sea.region.size.x:
 		for z in _sea.region.size.y:
 			var p:=Coast.BOUNDS.position+Vector2(x,z)*SEA_CELL
-			_sea.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y)))
+			var deep:=interior.has_point(p)
+			if deep:
+				for area: Rect2 in shallows:
+					if area.has_point(p):
+						deep=false
+						break
+			if not deep:
+				_sea.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y)))
 
 func _wet_cell(pos: Vector3) -> Vector2i:
 	var c:=Vector2i((Vector2(pos.x,pos.z)-Coast.BOUNDS.position)/SEA_CELL)

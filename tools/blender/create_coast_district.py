@@ -199,7 +199,7 @@ harbor.build_mainland_shore(current, palette[islands.TERRAIN], palette[rock])
 harbor.build_seabed_and_water(current, palette[islands.TERRAIN], palette[sea])
 
 def _world_sea_depth(gx, gz):
-    # Match EastCoastDepth.depth across the full eastern sea (X 500..1050, Z -500..900)
+    # Match EastCoastDepth.depth across the full eastern sea (X 500..500+SEA_WIDTH, Z -500..900)
     floor_y = -6.0
     for f in islands.FIELDS:
         if f["name"] == "Faro del Oeste":
@@ -329,7 +329,7 @@ def export(name, cols):
 
 export("station",["01  Puesto de mareas"])
 export("launch",["03  Lancha de servicio"])
-export("littoral",["04  Continente","Faro del Oeste","Cayo de Pinos","Bajo de Sal","Isla Norte","05  Cantil"])
+export("littoral",["04  Continente",*(s[0] for s in islands.SITES),"05  Cantil"])
 export("coast_mainland",["11  Costa principal"])
 group("07  Caja precintada")
 bpy.ops.import_scene.gltf(filepath=str(ASSETS/"exhibit.glb"))

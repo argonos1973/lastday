@@ -21,11 +21,28 @@ const Water = preload("res://scripts/RiverWater.gd")
 static var _data: Dictionary = {}
 
 static var _ground_material: ShaderMaterial = null
+static var _mainland_material: ShaderMaterial = null
 static var _dressing_material: StandardMaterial3D = null
 
+static func mainland_sand_weight(pos: Vector3) -> float:
+	# Same world-space fringe as forest_ground.gdshader; vegetation follows
+	# its sand fingers instead of ending at a fixed X or another contour.
+	var inland := pos.x - 500.0 - shore_shift(pos.z)
+	var edge := -18.0 + 4.0*sin(pos.z*.037+.8) + 2.5*sin(pos.z*.109+2.4)
+	var fingers := 1.2*sin(pos.x*.43+pos.z*.19)*sin(pos.z*.31-pos.x*.17)
+	return smoothstep(-8.0,7.0,inland-edge+fingers)
+
+static func mainland_ground_material() -> ShaderMaterial:
+	if _mainland_material == null:
+		# The standalone art study has no production MaterialFactory.
+		_mainland_material = load("res://scripts/MaterialFactory.gd").make_forest_ground_material().duplicate()
+		_mainland_material.set_shader_parameter("coastal_transition", true)
+		_mainland_material.set_shader_parameter("coastal_mesh", true)
+	return _mainland_material
+
 static func ground_material() -> ShaderMaterial:
-	# One instance for the mainland and the three islands: identical state
-	# lets the renderer keep the whole coast in one material batch.
+	# The islands share one material; the mainland uses the forest's shader
+	# so its inland overlap has exactly the same ground and canopy shading.
 	if _ground_material != null:
 		return _ground_material
 	var mat:=ShaderMaterial.new()

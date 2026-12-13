@@ -150,7 +150,9 @@ if __name__ == "__main__":
                                      "StairRamp_0-colonly","StairRamp_1-colonly"},True)
     for name, nodes in [("pier",{"MuelleEste"}),("cay",{"Cayo de Pinos-col","Cayo de PinosDetails","Deposito-col","DepositoAcabados"}),
                         ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"}),
-                        ("north_island",{"Isla Norte-col","Isla NorteDetails"})]:
+                        ("north_island",{"Isla Norte-col","Isla NorteDetails"}),
+                        ("lighthouse_island",{"Isla del Faro-col","Isla del FaroDetails"}),
+                        ("needle_island",{"Isla de la Aguja-col","Isla de la AgujaDetails"})]:
         pack("littoral",name,nodes)
         pack("littoral",name+"_physics",{"MuelleEsteBase-colonly"} if name=="pier" else
              {n for n in nodes if n.endswith("-col")} | ({"DepositoMuebles-colonly"} if name=="cay" else set()),True)
@@ -172,6 +174,7 @@ if __name__ == "__main__":
     preview=SRC.parent
     dependencies=[
         "scripts/CoastLandscape.gd","scripts/RiverWater.gd","scripts/CombatProf.gd",
+        "scripts/SeaSwell.gd","scripts/SeaWind.gd","scripts/RiverMouth.gd","scripts/BoatWaterMask.gd",
         "scripts/FishController.gd","scripts/SimpleObjLoader.gd",
         "shaders/fish_skin.gdshader","shaders/coast_ground.gdshader",
         "assets/models/environment/east_coast/islands.tres",

@@ -118,7 +118,8 @@ func _build_wash(swell: Material) -> void:
 			var dir := Vector3.RIGHT.rotated(Vector3.UP,-TAU*(i%160)/160.0)
 			# Stop at the FIRST wet sample; a longer ray can reach the next island.
 			var hi := 4.0
-			while hi < 180 and Coast.Landscape.height_at(center+dir*hi,Coast.LANDSCAPE_OFFSET)>Coast.WATER_Y:
+			var reach: float = Coast.ISLAND_REACH[id]+5.0
+			while hi < reach and Coast.Landscape.height_at(center+dir*hi,Coast.LANDSCAPE_OFFSET)>Coast.WATER_Y:
 				hi += 4.0
 			var lo := hi-4
 			for step in 8:
@@ -144,6 +145,7 @@ func _build_wash(swell: Material) -> void:
 func _wash_chunk(world, mat: Material, label_: String, points: PackedVector3Array, directions: PackedVector3Array, island: bool) -> void:
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var waterline := PackedVector2Array()
 	var colors := PackedColorArray()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
@@ -157,6 +159,8 @@ func _wash_chunk(world, mat: Material, label_: String, points: PackedVector3Arra
 			p.y=maxf(bed+.035,Coast.WATER_Y+.02)
 			verts.append(p)
 			uvs.append(Vector2(s,p.z))
+			# One phase anchor across each entire row, including shared chunk edges.
+			waterline.append(Vector2(points[r].x, points[r].z))
 			colors.append(Color(1,1,1,mask*(1.0-smoothstep(.65,.9,bed-Coast.WATER_Y))))
 			normals.append(Vector3.UP)
 			if r>0 and c<cols-1:
@@ -167,6 +171,7 @@ func _wash_chunk(world, mat: Material, label_: String, points: PackedVector3Arra
 	arrays[Mesh.ARRAY_VERTEX]=verts
 	arrays[Mesh.ARRAY_NORMAL]=normals
 	arrays[Mesh.ARRAY_TEX_UV]=uvs
+	arrays[Mesh.ARRAY_TEX_UV2]=waterline
 	arrays[Mesh.ARRAY_COLOR]=colors
 	arrays[Mesh.ARRAY_INDEX]=indices
 	var band:=ArrayMesh.new()

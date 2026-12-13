@@ -7,6 +7,7 @@ const WATER_LAYER := 1 << 19
 var open_sea := false
 var river_mouth_seam := Vector3.ZERO
 var sea_surface: Swell.SurfaceSampler
+var _sea_drift := Vector2.ZERO
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
@@ -97,6 +98,14 @@ func _process(delta: float) -> void:
 			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
 		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
+		# Integrate the current wind instead of rotating distant islands' UVs
+		# about (0,0) on every gust. Only the sea owner advances the material.
+		var wind: Vector2 = _material.get_shader_parameter("sea_wind")
+		var state: float = _material.get_shader_parameter("sea_state")
+		var travel := wind * lerpf(.42, 1.65, state) * minf(delta, .25)
+		# All sea_drift coefficients in water.gdshader repeat after 100 m.
+		_sea_drift = (_sea_drift + travel).posmod(100.0)
+		_material.set_shader_parameter("sea_drift", _sea_drift)
 	if _reflection != null:
 		_reflection_timer += delta
 		var camera := get_viewport().get_camera_3d()

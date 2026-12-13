@@ -26,10 +26,12 @@ func configure(drop_material: Material, drop_mesh: Mesh, mist_material: Material
 			particles.lifetime = .7 if is_mist else .8
 			particles.explosiveness = .8 if is_mist else 1.0
 			particles.randomness = 1.0 if is_mist else .9
-			particles.process_material = mist_material if is_mist else drop_material
 			particles.draw_pass_1 = mist_mesh if is_mist else drop_mesh
 			particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(particles)
+			# Bind the shared material after the emitter enters the world.
+			# On GLES3 binding it before entry leaks a shader per variant.
+			particles.process_material = mist_material if is_mist else drop_material
 			pair.append(particles)
 		slots.append({"pair":pair,"available_at":0})
 

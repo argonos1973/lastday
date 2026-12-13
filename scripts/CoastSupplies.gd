@@ -4,25 +4,37 @@ const Landscape = preload("res://scripts/CoastLandscape.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 const OFFSET := Vector3(510, 0, 684)
 const DIR := "res://assets/models/environment/east_coast/"
+const Lighthouse = preload("res://scripts/CoastLighthouse.gd")
 const HOUSE := Vector2(703, -269.5)
 const PUMPS := {
 	"cay": Vector2(781,695), "salt": Vector2(937,506.5), "north": Vector2(696,-263),
+	"faro": Vector2(1448,172),
+	"aguja": Vector2(2002,-138),
 }
 # A mainland pump beside the pier gives expeditions a practical place to fill
 # bottles before boarding; the island pumps remain the return-side supplies.
 const MAINLAND_PUMPS := {"pier": Vector2(498.8,684.5)}
-const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(697.2, -259.5)}
+const ISLAND_RODS := {"cay": Vector2(722, 706.5), "salt": Vector2(898, 551.5), "north": Vector2(697.2, -259.5),
+	"faro": Vector2(1414, 201), "aguja": Vector2(1975, -122)}
 const SEA_Y := .265
 # Floating marker buoys off each island's west shore (seabed sampled ~1-3 m).
 const BUOYS := [
 	Vector2(687,648.6), Vector2(688,700), Vector2(696,731.4),
 	Vector2(872,510), Vector2(884,545), Vector2(893,565),
 	Vector2(659,-338.8), Vector2(667,-301), Vector2(671,-263.2),
+	# Lighthouse island: the cove's two flanks and its fairway, then the
+	# channel from Bajo de Sal, set 12 m north of the direct course.
+	Vector2(1375.4,172), Vector2(1365.2,215.8), Vector2(1398.6,241.3),
+	Vector2(1089.4,419), Vector2(1181.1,347.5), Vector2(1272.9,276),
+	# West headlands and inner approach of the needle's cove.
+	Vector2(1925,-163), Vector2(1964,-131), Vector2(1946,-107),
 ]
 const SHRUBS := [
 	Vector2(773,655.5), Vector2(746,667.5), Vector2(740,691.5), Vector2(746,721.5), Vector2(806,727.5), Vector2(839,736.5),
 	Vector2(943,494.5), Vector2(901,506.5), Vector2(898,515.5), Vector2(907,527.5), Vector2(967,542.5), Vector2(916,551.5),
 	Vector2(694,-329.5), Vector2(709,-320.5), Vector2(727,-308.5), Vector2(712,-287.5), Vector2(787,-275.5), Vector2(724,-248.5),
+	Vector2(1476,179.5), Vector2(1503,131.5), Vector2(1517,218.5), Vector2(1383,130.5), Vector2(1445,133.5), Vector2(1561,181.5),
+	Vector2(1991,-158), Vector2(1996,-185), Vector2(2081,-135), Vector2(2018,-128), Vector2(2001,-108), Vector2(2053,-116),
 ]
 
 static func on_island(xz: Vector2) -> Vector3:
@@ -31,6 +43,8 @@ static func on_island(xz: Vector2) -> Vector3:
 	return p
 
 static func inside_house(pos: Vector3) -> bool:
+	if Lighthouse.inside_shelter(pos):
+		return true
 	var local := Vector2(pos.x,pos.z)-HOUSE
 	if local.x <= -3.63 or local.x >= 3.5 or absf(local.y) >= 3.63:
 		return false
@@ -41,11 +55,13 @@ static var _clearances: Array[Rect2] = []
 static func clearances() -> Array[Rect2]:
 	if _clearances.is_empty():
 		_clearances.append(Rect2(HOUSE - Vector2(5.7,7.4), Vector2(11.4,15.9)))
+		_clearances.append(Lighthouse.clearance())
 		for p: Vector2 in PUMPS.values():
 			_clearances.append(Rect2(p - Vector2.ONE * 1.1, Vector2.ONE * 2.2))
 	return _clearances
 
 static func create(world, server: bool) -> void:
+	Lighthouse.create(world, server)
 	var p := on_island(HOUSE)
 	# Sink the sill slightly into the rise. The original flat diorama ground
 	# is absent; the same authored porch and walls collide in both builds.

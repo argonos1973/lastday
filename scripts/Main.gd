@@ -9849,6 +9849,8 @@ func _create_house_floor(origin: Vector3, label: String, width: float, depth: fl
 
 func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, half_d: float) -> void:
 	# Dense weeds hugging the wall bases — the houses read as abandoned.
+	# Both rings grow on terrain. A sky ray here can land on the previous
+	# house's walls when two plots are less than 12 m apart.
 	var base_color := Color(0.17, 0.33, 0.10)
 	var color_var := Color(0.35, 0.43, 0.15)
 	for i in range(160):
@@ -9866,7 +9868,7 @@ func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, hal
 		# Keep the doorway and front path walkable.
 		if pos.z > origin.z and absf(pos.x - origin.x) < 1.6:
 			continue
-		pos.y = _get_exact_ground_y(pos.x, pos.z) + 0.02
+		pos.y = _get_ground_height(pos) + 0.02
 		var h := _world_rng.randf_range(0.18, 0.55)
 		var r := _world_rng.randf_range(0.22, 0.5)
 		var c := base_color.lerp(color_var, _world_rng.randf()).darkened(_world_rng.randf_range(0.0, 0.12))
@@ -9877,7 +9879,7 @@ func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, hal
 		var angle := _world_rng.randf_range(0.0, TAU)
 		var dist := _world_rng.randf_range(grass_radius, 12.0)
 		var pos := origin + Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
-		pos.y = _get_exact_ground_y(pos.x, pos.z) + 0.02
+		pos.y = _get_ground_height(pos) + 0.02
 		_create_grass_clump(pos, _world_rng.randf_range(0.4, 1.15), Color(0.15, 0.30, 0.10).lerp(Color(0.32, 0.42, 0.14), _world_rng.randf()))
 
 func _create_house_grass_asset(node_name: String, pos: Vector3, scale_value: float) -> void:
@@ -12452,6 +12454,17 @@ func _create_house_loot() -> void:
 		"paths":["res://assets/models/props/simple_axe.glb"],"scale":1.2,
 		"rot":Vector3(0,45,0)}})
 	Coast.Supplies.spawn_rods(self)
+	Coast.Supplies.Lighthouse.spawn_loot(self, {
+		"food": {"name":"Lata de atun","type":"food","weight":.3,"qty":1,"use":18.0,
+			"paths":[FOOD_CAN_415G_MODEL],"scale":1.35},
+		"water": {"name":"Botella de agua llena","type":"water","weight":.6,"qty":1,"use":35.0,
+			"paths":[PLASTIC_BOTTLE_MODEL],"scale":.02},
+		"knife": {"name":"Cuchillo","type":"weapon","weight":.35,"qty":1,
+			"paths":[Q_WEAPONS+"Knife.gltf"],"scale":.55,"rot":Vector3(0,38,82)},
+		"medical": {"name":"Venda","type":"medical","weight":.12,"qty":1,"use":24.0,
+			"paths":["res://assets/models/props/bandage_roll.glb"],"scale":1.0},
+		"headlamp": headlamp,
+	})
 	# Water tower loot in the starting village (-43, 0, -48) and Clock Tower loot in the city (41, 0, 750)
 	var tower_rng := RandomNumberGenerator.new()
 	tower_rng.seed = _stable_loot_seed("towers_loot_v1")
@@ -21855,6 +21868,11 @@ varying vec2 world_xz;
 
 void vertex() {
 	world_xz = VERTEX.xz;
+	// Instance pigments are linear. Compatibility lights in display space,
+	// so the tufts at the foot of the houses otherwise read as black spikes.
+	if (OUTPUT_IS_SRGB) {
+		COLOR.rgb = sqrt(max(COLOR.rgb, vec3(0.0))) * 0.88;
+	}
 	float height_factor = UV.y * UV.y;
 	float wind_phase = dot(world_xz, vec2(0.7, 0.45)) * wind_frequency + time_var * wind_speed;
 	float gust = sin(wind_phase) + 0.35 * sin(wind_phase * 0.43 + time_var * 0.7);
@@ -21869,7 +21887,7 @@ void fragment() {
 	float vein = 0.90 + 0.10 * sin(UV.x * 3.14159);
 	vec3 dry_tint = mix(vec3(0.90, 1.0, 0.86), vec3(1.04, 1.0, 0.87), smoothstep(0.48, 0.7, patch));
 	ALBEDO = albedo_color.rgb * COLOR.rgb * dry_tint * blade * vein;
-	NORMAL = normalize((FRONT_FACING ? NORMAL : -NORMAL) + (VIEW_MATRIX * vec4(0.0, 0.18, 0.0, 0.0)).xyz);
+	NORMAL = normalize((FRONT_FACING ? NORMAL : -NORMAL) + (VIEW_MATRIX * vec4(0.0, 0.58, 0.0, 0.0)).xyz);
 	ROUGHNESS = 0.94;
 	SPECULAR = 0.12;
 	BACKLIGHT = ALBEDO * 0.16 * UV.y;
