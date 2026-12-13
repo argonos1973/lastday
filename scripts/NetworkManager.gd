@@ -1841,6 +1841,10 @@ func player_shot_rifle(shooter_id: int, origin: Vector3, dir: Vector3, wind: Vec
 	if is_host and peer != null:
 		# Don't relay shots from dead or unknown shooters.
 		if scene == null or not scene.has_method("_is_shooter_valid") or scene._is_shooter_valid(shooter_id):
+			# Only a remote human needs the server to resolve a vehicle
+			# collision here. Bots and the local host already simulate it.
+			if sender > 1 and scene != null and scene.has_method("_server_check_aircraft_shot"):
+				scene._server_check_aircraft_shot(sender, origin, dir, wind)
 			for pid in players.keys():
 				if pid != shooter_id and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
 					if peer_alive(pid):

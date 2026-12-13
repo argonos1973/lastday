@@ -9,6 +9,7 @@ var inventory_panel: Control
 var _status := ""
 var _mode := 0
 var _help := 0.0
+var _condition := 1.0
 var _panel := StyleBoxFlat.new()
 var _card := StyleBoxFlat.new()
 var _key := StyleBoxFlat.new()
@@ -39,8 +40,10 @@ func _process(_delta: float) -> void:
 		hide()
 		return
 	var status: String = player.rowing_boat.passenger_prompt()
-	if visible and status == _status and help == _help and mode == _mode:
+	var condition: float = player.rowing_boat.health / player.rowing_boat.MAX_HEALTH
+	if visible and status == _status and help == _help and mode == _mode and _condition == condition:
 		return
+	_condition = condition
 	_status = status
 	_help = help
 	_mode = mode
@@ -53,6 +56,15 @@ func _draw() -> void:
 	var width := size.x if _help > 0 else 178.0
 	draw_style_box(_panel, Rect2(size.x-width, y, width, 34))
 	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, INK)
+	if _condition < 1.0:
+		draw_style_box(_panel, Rect2(size.x-width, y-32, width, 29))
+		var x := size.x-width+12
+		var color := Color("#fd7651") if _condition <= .35 else ACCENT
+		draw_string(font, Vector2(x, y-13), Lang.t("Fuselaje","Hull"), HORIZONTAL_ALIGNMENT_LEFT, 60, 13, color)
+		var bar := Rect2(x+65, y-20, width-89, 5)
+		draw_rect(bar, Color("#4b5357"))
+		bar.size.x *= _condition
+		draw_rect(bar, color)
 	if _help <= 0:
 		return
 	# The whole help card (including the shortcut reminder) fades out.

@@ -4598,6 +4598,79 @@ func _is_shooter_valid(shooter_id: int) -> bool:
 	var sp: Node3D = server_proxies.get(shooter_id)
 	return sp != null and not sp.get_meta("proxy_dead", false)
 
+# Only called from the existing authenticated shot event. The client never
+# supplies a vehicle target, a hit result, or the amount of hull damage.
+func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
+	var heli := rescue_helicopter
+	if not is_instance_valid(heli) or heli.destroyed or id == heli.occupant:
+		return
+	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id):
+		return
+	var state: Dictionary = net.players.get(id, {})
+	var weapon := str(state.get("held_item", ""))
+	if not PlayerController._is_rifle_item_name(weapon) or state.get("sleeping", false) or state.get("offline", false):
+		return
+	# Cheap broad phase only. Allow for motion, dispersion and curvature.
+	# Misses outside this envelope cost no queries, nodes or inventory scan.
+	var offset: Vector3 = heli.hull_center() - origin
+	var reach := PlayerController.Shotgun.RANGE if weapon == PlayerController.Shotgun.NAME else PlayerController.RIFLE_RANGE
+	var along := clampf(offset.dot(dir), 0.0, reach)
+	var margin := 10.0 + along * .12
+	if offset.distance_squared_to(dir * along) > margin * margin:
+		return
+	var proxy: Node3D = server_proxies[id]
+	if proxy.get_meta("reconnecting", false) or not _sender_within(id, origin, 5.0):
+		return
+	# Equipment can be a regular inventory item or the external hand slot.
+	var extra: Dictionary = proxy.get_meta("saved_extra", {})
+	var held = extra.get("held_item_data")
+	var owned: bool = held is Dictionary and held.get("name") == weapon and held.get("type") == "weapon_rifle"
+	if not owned:
+		for item in proxy.get_meta("saved_inventory", []):
+			if item is Dictionary and item.get("name") == weapon and item.get("type") == "weapon_rifle":
+				owned = true
+				break
+	if not owned:
+		return
+	var ammo = extra.get("rifle_ammo")
+	var slot := "magazine"
+	if weapon == PlayerController.M4_NAME: slot = "m4_magazine"
+	if weapon == PlayerController.Shotgun.NAME: slot = "shotgun_magazine"
+	if ammo is Dictionary and ammo.has(slot) and (typeof(ammo[slot]) not in [TYPE_INT, TYPE_FLOAT] or not (ammo[slot] > 0)):
+		return
+	# Reliable packets can arrive together. Permit a single burst, without
+	# letting delayed or duplicated events raise the sustained rate.
+	var now := Time.get_ticks_msec()
+	var due := int(proxy.get_meta("aircraft_shot_due", 0))
+	var count := PlayerController.M4_BURST_ROUNDS if weapon == PlayerController.M4_NAME else 1
+	var interval := roundi(1000 * PlayerController.firearm_cooldown(weapon) / count)
+	if due > now + (count - 1) * interval + 45:
+		return
+	proxy.set_meta("aircraft_shot_due", maxi(due, now) + interval)
+	var excluded: Array[RID] = []
+	if proxy is CollisionObject3D:
+		excluded.append(proxy.get_rid())
+	var puppet = remote_players.get(id)
+	if is_instance_valid(puppet) and puppet is PlayerController:
+		excluded.append(puppet.get_rid())
+		puppet._collect_child_collision_rids(puppet, excluded)
+	# Do not accept an origin placed on the other side of a wall.
+	var height := .3 if state.get("prone", false) else (1.0 if state.get("crouching", false) or state.get("sitting", false) else 1.4)
+	var chest := proxy.global_position + Vector3.UP * height
+	if not chest.is_equal_approx(origin):
+		var query := PhysicsRayQueryParameters3D.create(chest, origin, 5, excluded)
+		query.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			return
+	PlayerController.launch_firearm_projectiles(self, origin, dir, wind, excluded, weapon,
+		_server_aircraft_contact.bind(id, weapon), proxy)
+
+func _server_aircraft_contact(collider, _point: Vector3, distance: float, _normal: Vector3, id: int, weapon: String) -> void:
+	# The first contact always ends the flight. Damage to actors is already
+	# handled by their own event, so never replay it from this probe.
+	if is_instance_valid(rescue_helicopter) and collider == rescue_helicopter:
+		rescue_helicopter.apply_hull_damage(PlayerController.hull_hit_damage(weapon, distance), id)
+
 var _incoming_shot_player: AudioStreamPlayer3D = null
 var _incoming_shot_last := -10.0
 var _primitive_shot_player: AudioStreamPlayer3D = null

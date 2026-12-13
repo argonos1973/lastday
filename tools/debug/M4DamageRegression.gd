@@ -21,7 +21,7 @@ class Victim extends Node3D:
 	var is_dead := false
 	var amounts: Array[float] = []
 	func take_damage(amount: float, _knife := false, weapon := "melee"):
-		assert(weapon == "rifle")
+		assert(weapon == "m4")
 		amounts.append(amount)
 var errors := 0
 func check(ok: bool, message: String):

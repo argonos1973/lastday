@@ -5617,7 +5617,7 @@ func _ai_note_foe_scan(b: Dictionary, foe: Node3D) -> void:
 		return
 	var proxy: Node3D = b.get("proxy")
 	if proxy != null and is_instance_valid(proxy) \
-			and _has_clear_shot(proxy.global_position, foe.global_position) \
+			and _bot_clear_to_actor(proxy.global_position, foe) \
 			and _bot_within_aim_sight(b, foe, proxy.global_position.distance_to(foe.global_position), true):
 		_ai_note_foe_intel(b, foe, foe.global_position, "seen")
 		_bot_start_night_watch(b, foe.global_position)
@@ -5901,7 +5901,7 @@ func _bot_fire_cover_peek(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	_bot_face_combat_point(b, fpos, delta)
 	# _has_clear_shot takes BODY positions and adds eye heights itself.
 	# Passing eye positions here used to test a ray above the actual wall.
-	var clear := _has_clear_shot(proxy.global_position, fpos) and _bot_within_aim_sight(b, foe, dist, true)
+	var clear := _bot_clear_to_actor(proxy.global_position, foe) and _bot_within_aim_sight(b, foe, dist, true)
 	b["is_aiming"] = clear
 	var aim_err := _bot_aim_tick(b, foe, dist, clear, delta, _bot_gun_kind(weapon))
 	if float(b.get("shoot_cooldown", 0.0)) <= 0.0 and clear and _bot_has_firing_heading(b, fpos) \
@@ -6312,7 +6312,7 @@ func _bot_within_aim_sight(b: Dictionary, target: Node3D, dist: float, checked_l
 	# extends recognition, but neither grants night vision or sees through cover.
 	var proxy: Node3D = b["proxy"]
 	var los := func() -> bool:
-		return checked_los or _has_clear_shot(proxy.global_position, target.global_position)
+		return checked_los or _bot_clear_to_actor(proxy.global_position, target)
 	if _is_world_night() and bool(b.get("flashlight_on", false)) and dist <= 38.0:
 		var forward := Vector3.FORWARD.rotated(Vector3.UP, float(b.get("rot", 0.0)))
 		var direction := target.global_position - proxy.global_position
@@ -6585,7 +6585,7 @@ func _find_combat_foe(b: Dictionary) -> Node3D:
 		if d_aggro < 130.0:
 			# El aggro no es un radar: sigue al enemigo solo mientras lo ve u
 			# oye. Si lo pierde, recuerda DONDE desaparecio y cuanto buscarlo.
-			if _can_bot_hear_actor(b, aggro, d_aggro) or (_has_clear_shot(proxy.global_position, aggro.global_position) and _bot_within_aim_sight(b, aggro, d_aggro, true)):
+			if _can_bot_hear_actor(b, aggro, d_aggro) or (_bot_clear_to_actor(proxy.global_position, aggro) and _bot_within_aim_sight(b, aggro, d_aggro, true)):
 				return aggro
 			if int(b.get("_lost_foe_until_msec", 0)) <= 0:
 				var pers_lf := _get_bot_personality(b)
@@ -6656,21 +6656,19 @@ func _find_combat_foe(b: Dictionary) -> Node3D:
 				continue
 			var heard := _can_bot_hear_actor(b, p3, d)
 			var max_r := minf(best_d, maxf(34.0 if heard else 0.0, _effective_human_sight(p3, sight)))
-			if d < max_r and (heard or _has_clear_shot(proxy.global_position, p3.global_position)):
+			if d < max_r and (heard or _bot_clear_to_actor(proxy.global_position, p3)):
 				best_d = d
 				best = p3
 				avoid_best = feared
 		var local_p = world.get("player")
 		if local_p is Node3D and is_instance_valid(local_p) and local_p.get("is_dead") != true:
 			var lp3 := local_p as Node3D
-			var pid_l := _peer_id_for_actor(lp3)
-			var truce_l := pid_l > 0 and int(b.get("_truce_peer", 0)) == pid_l and float(b.get("_truce_t", 0.0)) > 0.0
 			var fear_local := cautious_h and float(get_bot_relationship(int(b["bot_id"]), _actor_persist_key(1)).get("fear", 0.0)) > 0.68
 			var dl := proxy.global_position.distance_to(lp3.global_position)
-			if not truce_l and (not fear_local or dl <= BOT_CLOSE_THREAT_RANGE):
+			if not _bot_stood_down(b, lp3) and (not fear_local or dl <= BOT_CLOSE_THREAT_RANGE):
 				var heard_l := _can_bot_hear_actor(b, lp3, dl)
 				var max_rl := minf(best_d, maxf(34.0 if heard_l else 0.0, _effective_human_sight(lp3, sight)))
-				if dl < max_rl and (heard_l or _has_clear_shot(proxy.global_position, lp3.global_position)):
+				if dl < max_rl and (heard_l or _bot_clear_to_actor(proxy.global_position, lp3)):
 					best_d = dl
 					best = lp3
 					avoid_best = fear_local
@@ -6801,8 +6799,14 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 	b["prone"] = false
 	b["is_aiming"] = false
 
-	# Ordenar a su lobo domesticado que ataque también al objetivo
-	_command_bot_wolf_against(b, foe)
+	# A wolf cannot follow an airborne opponent. Keep the pilot as the
+	# social contact but never chase an aircraft on foot with a melee item.
+	var aircraft := _bot_pilot_vehicle(foe)
+	if aircraft == null:
+		_command_bot_wolf_against(b, foe)
+	elif _bot_stood_down(b, foe) or _bot_usable_gun(proxy).is_empty():
+		_stop_bot_motion(b)
+		return
 
 	var fpos := foe.global_position
 	var dist := proxy.global_position.distance_to(fpos)
@@ -6826,7 +6830,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 	# Sin filtro de desnivel: la raycast 3D ya descubre suelos/paredes reales.
 	# Limitar a |dy|<3.2 impedia responder a un francotirador en un tejado y a
 	# una vigia disparar desde su puesto elevado.
-	var clear_los := _has_clear_shot(proxy.global_position, fpos)
+	var clear_los := _bot_clear_to_actor(proxy.global_position, foe)
 	if wkind == "rifle":
 		clear_los = clear_los and _bot_within_aim_sight(b, foe, dist, true)
 	if wkind == "rifle" and bool(b.get("gun_reloading", false)):
@@ -6835,7 +6839,9 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 
 	if wkind == "rifle" and dist > 1.0 and dist <= 130.0:
 		b["is_aiming"] = clear_los
-		if not clear_los:
+		if not clear_los and aircraft != null:
+			_stop_bot_motion(b)
+		elif not clear_los:
 			_move_bot_towards(b, fpos, 6.4, delta, "run")
 		else:
 			# Keep one standing support through sidesteps and firing pauses.
@@ -7105,6 +7111,9 @@ func _bot_aim_point(b: Dictionary, target: Node3D, dist: float, kind: String) ->
 	return pt
 
 func _bot_target_torso(target: Node3D) -> Vector3:
+	var craft := _bot_pilot_vehicle(target)
+	if craft != null:
+		return craft.hull_center()
 	var prone: bool = target.get("is_prone") == true or target.get("is_sleeping") == true \
 		or target.get_meta("prone", false) == true or target.get_meta("sleeping", false) == true
 	var low: bool = target.get("is_crouching") == true or target.get("is_sitting") == true \
@@ -7389,11 +7398,13 @@ func _bot_fire_rifle_at(b: Dictionary, target: Node3D, dmg: float, weapon := "")
 		return
 	if burst_rounds <= 1:
 		return
+	var vehicle := _bot_pilot_vehicle(target)
 	for extra_i in range(1, burst_rounds):
 		get_tree().create_timer(0.09 * float(extra_i)).timeout.connect(func():
 			if not is_instance_valid(self) or not is_instance_valid(proxy) or not is_instance_valid(target) or bool(b.get("dead", false)) or float(b.get("health", 100.0)) <= 0.0 or str(b.get("held_item", "")) != weapon or bool(b.get("gun_reloading", false)) or int(b.get("_gun_burst_revision", 0)) != burst_revision:
 				return
-			_bot_fire_rifle_round(b, target, dmg, weapon)
+			if vehicle == _bot_pilot_vehicle(target):
+				_bot_fire_rifle_round(b, target, dmg, weapon)
 		)
 
 # Una bala del bot: sale de la orientacion REAL de la mira (adquisicion +
@@ -7405,7 +7416,7 @@ func _bot_fire_rifle_round(b: Dictionary, target: Node3D, dmg: float, weapon: St
 	# Recheck at release: navigation can move the shooter after perception.
 	if not is_instance_valid(proxy) or _bot_stood_down(b, target) or bool(proxy.get_meta("proxy_dead", false)) \
 			or bool(b.get("gun_reloading", false)) or str(b.get("held_item", "")) != weapon \
-			or not _has_clear_shot(proxy.global_position, target.global_position):
+			or not _bot_clear_to_actor(proxy.global_position, target):
 		if CombatProf.enabled: CombatProf.mark("bot_fire.recheck_fail", _cpt)
 		return false
 	if not _bot_within_aim_sight(b, target, proxy.global_position.distance_to(target.global_position), true):
@@ -7649,6 +7660,13 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.look_at(origin + dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.97 else Vector3.FORWARD)
 	var bot_ref: Dictionary = b
 	projectile.impact.connect(func(collider, hit_pos: Vector3, _dist: float, _normal: Vector3):
+		# Only the first physical intersection counts. Recheck the occupant
+		# and relations at impact, even for rounds already in flight.
+		if collider is CharacterBody3D and collider == world.get("rescue_helicopter") and item_name in PlayerController.Shotgun.GUNS:
+			var pilot := _find_actor_by_peer_id(collider.occupant)
+			if not _bot_stood_down(bot_ref, pilot):
+				collider.apply_hull_damage(PlayerController.hull_hit_damage(item_name, _dist), int(bot_ref["bot_id"]))
+			return
 		var damage: float=dmg_base*exp(-.025*_dist) if item_name==PlayerController.Shotgun.NAME else dmg_base
 		_on_bot_projectile_impact(bot_ref, projectile, collider, hit_pos, damage, is_bola, weapon_kind)
 		if not recover_item.is_empty():
@@ -8855,6 +8873,8 @@ func _bot_overwatch_fight(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	var dist := cur.distance_to(foe.global_position)
 	var pick := _pick_fight_weapon(b, dist)
 	var wkind := str(pick.get("kind", "melee"))
+	if wkind != "rifle" and _bot_pilot_vehicle(foe) != null:
+		return false
 	if wkind == "melee" or dist < 4.0:
 		b.erase("_overwatch")
 		return false
@@ -8876,7 +8896,7 @@ func _bot_overwatch_fight(b: Dictionary, foe: Node3D, delta: float) -> bool:
 	if to_foe.length_squared() > 0.001:
 		b["rot"] = atan2(-to_foe.x, -to_foe.z)
 		proxy.rotation.y = float(b["rot"])
-	var clear := _has_clear_shot(cur, foe.global_position)
+	var clear := _bot_clear_to_actor(cur, foe)
 	b["is_aiming"] = clear
 	var ow_kind := _bot_gun_kind(weapon) if wkind=="rifle" else wkind
 	var ow_ready := _bot_fire_ready(b, foe, dist, clear, delta, ow_kind)
@@ -9415,7 +9435,7 @@ func _bot_perceives_actor(b: Dictionary, target: Node3D, sight: float) -> bool:
 	var d := proxy.global_position.distance_to(target.global_position)
 	if _can_bot_hear_actor(b, target, d):
 		return true
-	return d <= _effective_human_sight(target, sight) and _has_clear_shot(proxy.global_position, target.global_position)
+	return d <= _effective_human_sight(target, sight) and _bot_clear_to_actor(proxy.global_position, target)
 
 # Valor APARENTE de una presa: solo lo que se ve desde fuera — mochila,
 # arma en la mano, ropa puesta — mas lo que el bot recuerda de encuentros
@@ -9653,7 +9673,7 @@ func _bot_try_ambush(b: Dictionary, delta: float) -> bool:
 	if target == null or not is_instance_valid(target) or bool(target.get_meta("proxy_dead", false)) or target.get("is_dead") == true:
 		return abort.call(70.0)
 	# Una tregua o un vinculo sellado a mitad del acecho lo cancela.
-	if _bot_ambush_forbidden(b, int(amb.get("target_id", 0))):
+	if _bot_pilot_vehicle(target) != null or _bot_ambush_forbidden(b, int(amb.get("target_id", 0))):
 		return abort.call(90.0)
 	if float(b["thirst"]) < 16.0 or float(b["hunger"]) < 10.0 or float(b["health"]) < 30.0 or _bot_critical_blood_loss(b):
 		return abort.call(60.0)
@@ -11859,6 +11879,11 @@ func _bot_stood_down(b: Dictionary, actor) -> bool:
 	if not is_instance_valid(actor) or actor.is_queued_for_deletion() or actor.get("is_dead") == true or actor.get("_is_dead") == true \
 			or bool(actor.get_meta("proxy_dead", false)):
 		return true
+	var craft := _bot_pilot_vehicle(actor)
+	if craft != null:
+		if craft.destroyed or _bot_ambush_forbidden(b, craft.occupant):
+			return true
+		return b.get("faction") != "hostile" and b.get("aggro_target") != actor
 	return int(b.get("_truce_peer", 0)) > 0 and float(b.get("_truce_t", 0.0)) > 0.0 \
 		and _peer_id_for_actor(actor) == int(b["_truce_peer"])
 
@@ -15527,7 +15552,24 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 				b["path"] = []
 				b["path_timer"] = 0.0
 
+# Perception, diplomacy and memories are attached to a real actor, never
+# to a parked vehicle. Resolve the server proxy or local pilot by seat ID.
+func _bot_pilot_vehicle(actor: Node3D) -> Node3D:
+	var craft = world.get("rescue_helicopter") if is_instance_valid(world) else null
+	if is_instance_valid(craft) and craft.occupant > 0 and _find_actor_by_peer_id(craft.occupant) == actor:
+		return craft
+	return null
+
+func _bot_clear_to_actor(from_pos: Vector3, target: Node3D) -> bool:
+	var craft := _bot_pilot_vehicle(target)
+	if craft == null:
+		return _has_clear_shot(from_pos, target.global_position)
+	return not craft.destroyed and _bot_visible_segment(from_pos, craft.hull_center(), craft)
+
 func _has_clear_shot(from_pos: Vector3, to_pos: Vector3) -> bool:
+	return _bot_visible_segment(from_pos, to_pos + Vector3.UP * 1.1)
+
+func _bot_visible_segment(from_pos: Vector3, end: Vector3, vehicle: Node3D = null) -> bool:
 	var _cpt := Time.get_ticks_usec()
 	if world == null or not (world is Node3D) or (world as Node3D).get_world_3d() == null:
 		return true
@@ -15537,12 +15579,15 @@ func _has_clear_shot(from_pos: Vector3, to_pos: Vector3) -> bool:
 	# Misma cobertura que RifleProjectile (mascara 5): muros y tambien los
 	# techos/muros en la capa de superficie (4) — si no, un tirador elevado
 	# atravesaba el tejado con el hitscan aunque la flecha real si parara ahi.
-	var query := PhysicsRayQueryParameters3D.create(from_pos + Vector3(0, 1.3, 0), to_pos + Vector3(0, 1.1, 0), 5)
+	var query := PhysicsRayQueryParameters3D.create(from_pos + Vector3(0, 1.3, 0), end, 5)
 	query.collide_with_areas = false
 	var hit: Dictionary = space.intersect_ray(query)
 	if not hit.is_empty():
-		if CombatProf.enabled: CombatProf.mark("bot.clear_shot", _cpt)
-		return false
+		if vehicle == null or hit.collider != vehicle:
+			if CombatProf.enabled: CombatProf.mark("bot.clear_shot", _cpt)
+			return false
+		# Check analytical scenery only as far as the visible hull surface.
+		query.to = hit.position
 	# Distant trees/rocks may use analytical collisions rather than bodies.
 	if world.has_method("raycast_distant_props"):
 		var distant: Dictionary = world.raycast_distant_props(query.from, query.to)

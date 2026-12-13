@@ -138,11 +138,18 @@ func _exercise() -> void:
 	var observer := _world("Observer", false)
 	if not await _connect_peer(observer, server, port):
 		return
+	var observer_id: int = observer.net.get_my_id()
+	check(not local.apply_hull_damage(100, observer_id) and not host.apply_hull_damage(100, id)
+		and host.health == host.MAX_HEALTH, "Neither client changes nor a pilot's own hit damage the aircraft")
+	check(host.apply_hull_damage(230, observer_id), "Host accepts another player's resolved impact")
+	await until(func(): return local.health == host.MAX_HEALTH - 230, "Pilot receives hull damage")
 	var remote := _avatar(observer, true)
 	observer.remote_players[id] = remote
 	var other := _spawn(observer)
 	if not await until(func(): return other.occupant == id and remote.rowing_boat == other, "Late observer receives existing pilot"):
 		return
+	check(other.health == host.health and other._damage_fx._stage == 1
+		and not is_instance_valid(host._damage_fx), "Late observer sees smoke, dedicated host creates no effects")
 	var select_view := InputEventKey.new()
 	select_view.physical_keycode = KEY_1
 	select_view.pressed = true
@@ -151,7 +158,6 @@ func _exercise() -> void:
 	check(pilot.player._flight_view.mode == 1 and remote._flight_view == null and observer.player._flight_view == null
 			and not is_instance_valid(other._readout), "Cockpit camera and display remain local to the pilot")
 	# Bypass local UX guards to exercise the server's authorization checks.
-	var observer_id: int = observer.net.get_my_id()
 	var previous_seen: int = server.net.players[observer_id].last_seen
 	local.set_physics_process(false) # Prevent the pilot from masking a forged control.
 	other._request_seat.rpc_id(1, true)
@@ -248,3 +254,34 @@ func _exercise() -> void:
 	other.request_exit()
 	await until(func(): return not other.occupant and other.rpm == 0.0 and host.rpm == 0.0,
 		"Final parked state reaches the client with rotor stopped")
+	check(host.health == host.MAX_HEALTH - 230 and other.health == host.health,
+		"Disconnect and reboarding do not repair the aircraft")
+	other.interact(observer.player)
+	other.axes = Vector4(0,0,0,1)
+	if not await until(func(): return host.occupant == observer_id and other.position.y > 4,
+			"Take off with a damaged aircraft", 5500):
+		return
+	var old_packet := [host._serial, host.global_transform, host.velocity, 0.0, 1.0, false,
+		observer_id, Vector3.ZERO, 0.0, host.health]
+	check(host.apply_hull_damage(999, 901) and not host.apply_hull_damage(999, 902),
+		"Bot finishes existing damage only once")
+	await until(func(): return other.destroyed and not other.landed, "Pilot sees loss of control in flight")
+	other._motion(old_packet)
+	check(other.destroyed, "Delayed snapshots cannot repair a wreck")
+	if not await until(func(): return host.landed and other.landed and not other.occupant,
+			"Host resolves the fall with client controls still held"):
+		return
+	check(other.destroyed and other.rpm == 0.0 and observer.player.rowing_boat == null
+		and observer.player._flight_view == null and other._damage_fx._stage == 3
+		and observer.player.position.distance_to(server.server_proxies[observer_id].position) < .02,
+		"Pilot and proxy leave the wreck together and the cockpit closes")
+	other._request_seat.rpc_id(1, true)
+	await create_timer(.15).timeout
+	check(not host.occupant and not other.occupant, "A new seat request cannot reuse a wreck")
+	var late := _world("Late", false)
+	if not await _connect_peer(late, server, port):
+		return
+	var late_view := _spawn(late)
+	await until(func(): return late_view.visible and late_view.destroyed, "Wreck reaches a late joiner")
+	check(not is_instance_valid(late_view._damage_fx._burst) and late_view.position.distance_to(host.position) < .02,
+		"A late joiner gets the crash site without replaying the destruction")

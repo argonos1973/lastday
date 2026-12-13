@@ -15973,8 +15973,11 @@ func _rifle_scope_mags() -> Array:
 	return M4_SCOPE_MAGNIFICATIONS if _held_is_m4() else SCOPE_MAGNIFICATIONS
 
 func _rifle_cooldown_time() -> float:
-	if _held_rifle_name()==Shotgun.NAME: return .85
-	return M4_COOLDOWN if _held_is_m4() else 1.5
+	return firearm_cooldown(_held_rifle_name())
+
+static func firearm_cooldown(weapon: String) -> float:
+	if weapon == Shotgun.NAME: return .85
+	return M4_COOLDOWN if weapon == M4_NAME else 1.5
 
 func _rifle_model_path_for(item_name: String) -> String:
 	if item_name==Shotgun.NAME: return Shotgun.MODEL
@@ -16646,8 +16649,27 @@ func _report_local_rifle_shot(origin: Vector3, direction: Vector3, wind: Vector3
 			if net.peer_alive(pid):
 				net.player_shot_rifle.rpc_id(pid, 1, origin, direction, wind)
 
+## Virtual hull damage is shared by bots, local players and the dedicated server.
+## Resolve from the equipment at launch, even if the actor has since switched items.
+static func hull_hit_damage(weapon: String, distance: float) -> float:
+	if not is_finite(distance) or distance < 0.0:
+		return 0.0
+	match weapon:
+		M4_NAME: return 26.0 * exp(-.0002 * distance)
+		RIFLE_NAME: return 48.0 * exp(-.0002 * distance)
+		Shotgun.NAME: return Shotgun.DAMAGE * exp(-.025 * distance)
+		_: return 0.0
+
 func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal: Vector3 = Vector3.UP, is_m4 := false, shotgun := false) -> void:
 	var _cpt := Time.get_ticks_usec()
+	if collider is Node3D and collider.has_method("apply_hull_damage"):
+		# A human host (including solo) owns the local simulation. On a
+		# remote client the hull rejects local changes and only shows FX.
+		var weapon := Shotgun.NAME if shotgun else (M4_NAME if is_m4 else RIFLE_NAME)
+		if not is_puppet and collider.apply_hull_damage(hull_hit_damage(weapon, hit_dist), collider.local_peer()):
+			_hit_marker(collider.destroyed)
+		_spawn_bullet_impact(hit_pos, hit_normal, collider)
+		return
 	# Smooth energy loss; damage remains a game abstraction rather than a medical model.
 	var damage := (Shotgun.DAMAGE if shotgun else (M4_DAMAGE if is_m4 else RIFLE_DAMAGE)) * exp((-.025 if shotgun else -.0002)*hit_dist)
 	var weapon_kind := "m4" if is_m4 else "rifle"
@@ -17110,10 +17132,13 @@ func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, collider) -> vo
 		names += String(surface.name).to_lower()+"|"
 		surface = surface.get_parent()
 	var water := "water" in names or "agua" in names
-	var metal := "metal" in names or "barrel" in names or "vehicle" in names or "car_" in names
+	var aircraft: bool = collider is Node3D and collider.has_method("apply_hull_damage")
+	var metal := aircraft or "metal" in names or "barrel" in names or "vehicle" in names or "car_" in names
 	_spawn_impact_dust(hit_pos, hit_normal, dust_color)
 	_spawn_impact_chips(hit_pos, hit_normal, dust_color, metal)
-	if not water:
+	# The aircraft uses an invisible swept volume, including the rotor.
+	# A persistent decal on it would appear to float outside the mesh.
+	if not water and not aircraft:
 		_spawn_bullet_hole_decal(hit_pos, hit_normal, collider)
 	if CombatProf.enabled: CombatProf.mark("pc.bullet_impact", _cpt)
 
@@ -17434,46 +17459,42 @@ func play_rifle_shot_remote(_origin: Vector3, _dir: Vector3, wind: Vector3 = Vec
 func _launch_rifle_projectile(origin: Vector3, direction: Vector3, wind: Vector3, excluded: Array[RID], deal_damage: bool, is_m4 := false) -> void:
 	if direction.length_squared()<.001 or get_tree().current_scene==null: return
 	_eject_firearm_case(origin, direction, is_m4)
-	if _held_rifle_name()==Shotgun.NAME:
-		Shotgun.cycle(self)
-		for pellet_dir: Vector3 in Shotgun.pellet_directions(direction):
-			var pellet:=preload("res://scripts/RifleProjectile.gd").new()
-			pellet.velocity=pellet_dir*Shotgun.SPEED
-			pellet.wind_velocity=wind
-			pellet.max_distance=Shotgun.RANGE
-			pellet.excluded=excluded.duplicate()
-			get_tree().current_scene.add_child(pellet)
-			pellet.global_position=origin
-			if deal_damage:
-				pellet.impact.connect(_apply_rifle_damage.bind(false,true))
-			else:
-				pellet.impact.connect(func(collider, point: Vector3, _distance: float, normal: Vector3):
-					if not is_instance_valid(collider): return
-					var target: Node=collider as Node
-					while target!=null:
-						if _is_rifle_damage_target(target): return
-						target=target.get_parent()
-					_spawn_bullet_impact(point,normal,collider))
-		return
 	var _cpt := Time.get_ticks_usec()
-	var projectile := preload("res://scripts/RifleProjectile.gd").new()
-	projectile.velocity = direction.normalized()*(M4_MUZZLE_SPEED if is_m4 else RIFLE_MUZZLE_SPEED)
-	projectile.wind_velocity = wind
-	projectile.max_distance = RIFLE_RANGE
-	projectile.excluded = excluded.duplicate()
-	get_tree().current_scene.add_child(projectile)
-	projectile.global_position = origin
-	if deal_damage:
-		projectile.impact.connect(_apply_rifle_damage.bind(is_m4))
-	else:
-		projectile.impact.connect(func(collider, point: Vector3, _distance: float, normal: Vector3):
-			if not is_instance_valid(collider): return
-			var target: Node = collider as Node
-			while target != null:
-				if _is_rifle_damage_target(target): return
-				target = target.get_parent()
-			_spawn_bullet_impact(point, normal, collider))
+	var shotgun := _held_rifle_name() == Shotgun.NAME
+	if shotgun:
+		Shotgun.cycle(self)
+	var weapon := Shotgun.NAME if shotgun else (M4_NAME if is_m4 else RIFLE_NAME)
+	var on_hit := _apply_rifle_damage.bind(is_m4, shotgun) if deal_damage else _remote_surface_impact
+	launch_firearm_projectiles(get_tree().current_scene, origin, direction, wind, excluded, weapon, on_hit)
 	if CombatProf.enabled: CombatProf.mark("pc.launch_projectile", _cpt)
+
+func _remote_surface_impact(collider, point: Vector3, _distance: float, normal: Vector3) -> void:
+	if not is_instance_valid(collider): return
+	var target: Node = collider as Node
+	while target != null:
+		if _is_rifle_damage_target(target): return
+		target = target.get_parent()
+	_spawn_bullet_impact(point, normal, collider)
+
+## A server flight checking the aircraft uses exactly the local simulation,
+## with its own impact handler and no audio, animation, or hit reports.
+static func launch_firearm_projectiles(scene: Node, origin: Vector3, direction: Vector3, wind: Vector3,
+		excluded: Array[RID], weapon: String, on_hit: Callable, source: Node3D = null) -> void:
+	var shotgun := weapon == Shotgun.NAME
+	var directions: Array[Vector3] = [direction.normalized()]
+	if shotgun:
+		directions = Shotgun.pellet_directions(direction)
+	var speed := Shotgun.SPEED if shotgun else (M4_MUZZLE_SPEED if weapon == M4_NAME else RIFLE_MUZZLE_SPEED)
+	for ray in directions:
+		var projectile := preload("res://scripts/RifleProjectile.gd").new()
+		projectile.velocity = ray * speed
+		projectile.wind_velocity = wind
+		projectile.max_distance = Shotgun.RANGE if shotgun else RIFLE_RANGE
+		projectile.excluded = excluded.duplicate()
+		projectile.shooter = source
+		projectile.impact.connect(on_hit)
+		scene.add_child(projectile)
+		projectile.global_position = origin
 
 func _has_bow_equipped() -> bool:
 	var held = get_held_item()

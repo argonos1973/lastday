@@ -5,6 +5,7 @@ signal impacted(strength: float)
 
 const Lang = preload("res://scripts/GameLang.gd")
 const Cockpit = preload("res://scripts/HelicopterCockpit.gd")
+const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
 const Sea = preload("res://scripts/SeaSwell.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 # World solids, roof-only surfaces and the dedicated flight collision layer.
@@ -16,8 +17,13 @@ const MAX_SPEED := 32.0
 const SEND_INTERVAL := 1.0 / 15.0
 const INPUT_TIMEOUT := .4
 const PEER_TIMEOUT := 8000
+const MAX_HEALTH := 600.0
+const HULL_CENTER := Vector3(0, 1.38, -.46)
 
 var world: Node
+var health := MAX_HEALTH
+var destroyed: bool:
+	get: return health <= 0.0
 var occupant := 0
 var passenger: Node3D
 var occupant_standing := false
@@ -41,6 +47,8 @@ var _trees := Trees.new()
 var _impact_wait := 0.0
 var _impact_kick := 0.0
 var _visual: Node3D
+var _damage_fx: DamageFX
+var _rotor_disc: CollisionShape3D
 var _main_rotor: Node3D
 var _tail_rotor: Node3D
 var _engine: AudioStreamPlayer3D
@@ -62,19 +70,22 @@ func _ready() -> void:
 	collision_mask = FLIGHT_MASK
 	add_to_group("interactable")
 	add_child(_trees)
-	_box(Vector3(0, 1.38, -.46), Vector3(2.12, 2.64, 4.93))
+	_box(HULL_CENTER, Vector3(2.12, 2.64, 4.93))
 	_box(Vector3(0, 1.89, 4.45), Vector3(.53, .69, 5.94))
 	_box(Vector3(.16, 2.27, 7.24), Vector3(.58, 1.88, 1.99))
-	var disc := CollisionShape3D.new()
+	_rotor_disc = CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = 5.35
 	shape.height = .12
-	disc.shape = shape
-	disc.position.y = 3.40
-	add_child(disc)
+	_rotor_disc.shape = shape
+	_rotor_disc.position.y = 3.40
+	add_child(_rotor_disc)
 	if world.get("net") == null or not world.net.is_dedicated_server:
 		_visual = MODEL.instantiate()
 		add_child(_visual)
+		_damage_fx = DamageFX.new()
+		add_child(_damage_fx)
+		_damage_fx.setup(_visual)
 		_main_rotor = _visual.find_child("MainRotor", true, false)
 		_tail_rotor = _visual.find_child("TailRotor", true, false)
 		_engine = AudioStreamPlayer3D.new()
@@ -112,6 +123,50 @@ func _box(center: Vector3, size: Vector3) -> void:
 func local_peer() -> int:
 	return world.net.get_my_id() if _networked else 1
 
+func hull_center() -> Vector3:
+	return to_global(HULL_CENTER)
+
+# Only a resolved collision in the local simulation or on the host can
+# change durability. This is deliberately not a client-callable RPC.
+func apply_hull_damage(amount: float, source_id: int) -> bool:
+	if not _authority or destroyed or not is_finite(amount) or amount <= 0.0:
+		return false
+	if source_id == occupant or source_id <= 0:
+		return false
+	_set_health(maxf(0.0, health - amount), true)
+	if destroyed:
+		_controls = Vector4.ZERO
+		_yaw_rate = 0.0
+		if landed:
+			_finish_crash()
+			return true
+	_broadcast(true)
+	return true
+
+func _set_health(value: float, live: bool) -> void:
+	if health == value:
+		return
+	var old := health
+	health = value
+	if destroyed != (old <= 0.0):
+		# The swept rotor disc only exists while the aircraft can fly.
+		_rotor_disc.set_deferred("disabled", destroyed)
+		_trees.clear()
+	if is_instance_valid(_damage_fx):
+		_damage_fx.set_condition(health / MAX_HEALTH, destroyed, live)
+	_readout_timer = 0
+	if not live or health >= old:
+		return
+	if not destroyed:
+		_impact(clampf((old-health) / MAX_HEALTH * 3.0, .13, .55))
+		if not occupant:
+			_impact_kick = 0.0
+	if is_instance_valid(passenger) and passenger == world.get("player"):
+		if destroyed:
+			passenger.notice.emit(Lang.t("Helicóptero destruido", "Helicopter destroyed"))
+		elif old > MAX_HEALTH * .35 and health <= MAX_HEALTH * .35:
+			passenger.notice.emit(Lang.t("Daños críticos en el helicóptero", "Critical helicopter damage"))
+
 func pilot_position() -> Vector3:
 	return to_global(SEAT - Vector3.UP * .52)
 
@@ -129,14 +184,18 @@ func boarding_distance(pos: Vector3) -> float:
 	return Vector3(absf(p.x) - 1.16, p.y, p.z + 1.24).length()
 
 func can_board_from(pos: Vector3) -> bool:
-	return landed and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
+	return not destroyed and landed and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
 
 func get_interaction_text(_actor = null) -> String:
+	if destroyed:
+		return Lang.t("Helicóptero destruido", "Helicopter destroyed")
 	if occupant:
 		return Lang.t("Helicóptero ocupado", "Helicopter occupied")
 	return Lang.t("[F] Pilotar helicóptero", "[F] Fly helicopter")
 
 func passenger_prompt() -> String:
+	if destroyed:
+		return Lang.t("Sin control", "Out of control")
 	if landed and rpm < .95:
 		return Lang.t("Arrancando rotor", "Starting rotor")
 	return Lang.t("En tierra", "Landed") if landed else "%d m  ·  %d km/h" % [
@@ -194,7 +253,7 @@ func _alive(id: int) -> bool:
 	return not is_instance_valid(proxy) or not (proxy.get_meta("proxy_dead",false) or proxy.get_meta("reconnecting",false))
 
 func try_board(id: int) -> bool:
-	if not _authority or occupant != 0 or not landed or not _alive(id):
+	if not _authority or destroyed or occupant != 0 or not landed or not _alive(id):
 		return false
 	if world.has_method("occupied_boat") and world.occupied_boat(id) != null:
 		return false
@@ -240,15 +299,20 @@ func release_disconnected_peer(id: int) -> void:
 func _return_to_parking() -> void:
 	# A dead or silent pilot can still be connected. Keep sending them the
 	# authoritative seat change until their transport actually disconnects.
+	if destroyed:
+		# Losing the pilot must not teleport a falling wreck back to the pad.
+		_release(_return_point, false)
+		return
 	global_transform = _parked
 	_release(_return_point)
 
-func _release(point: Vector3) -> void:
+func _release(point: Vector3, stopped := true) -> void:
 	var old_id := occupant
 	occupant = 0
-	landed = true
+	landed = stopped
 	_exit = point
-	velocity = Vector3.ZERO
+	if stopped:
+		velocity = Vector3.ZERO
 	_yaw_rate = 0.0
 	_controls = Vector4.ZERO
 	_trees.clear()
@@ -303,8 +367,12 @@ func return_position_for(_id: int) -> Vector3:
 	return _return_point
 
 func save_state() -> Dictionary:
-	var p := _parked.origin
-	return {"pos":[p.x,p.y,p.z], "yaw":_parked.basis.get_euler().y}
+	# Live flights resume at the last landing. Wrecks stay at the crash site,
+	# including if the game was saved during the descent.
+	var pose := global_transform if destroyed else _parked
+	var p := pose.origin
+	return {"pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
+		"health":health, "falling":destroyed and not landed}
 
 func restore_state(state: Dictionary) -> void:
 	var coords = state.get("pos")
@@ -314,8 +382,16 @@ func restore_state(state: Dictionary) -> void:
 	var yaw := float(state.get("yaw", 0.0))
 	if not p.is_finite() or not is_finite(yaw) or _bounded(p) != p or p.y < -.1:
 		return
+	var hp := float(state.get("health", MAX_HEALTH))
+	if not is_finite(hp):
+		return
+	_set_health(clampf(hp, 0.0, MAX_HEALTH), false)
+	landed = not (destroyed and state.get("falling", false) == true)
+	rpm = 0
+	velocity = Vector3.ZERO
 	_parked = Transform3D(Basis(Vector3.UP,yaw),p)
 	global_transform = _parked
+	_target = _parked
 	_broadcast(true)
 
 func _bounded(p: Vector3) -> Vector3:
@@ -401,7 +477,71 @@ func _impact(strength: float) -> void:
 	_impact_kick = strength
 	impacted.emit(strength)
 
+func _crash_exit() -> Vector3:
+	var door := _exit_point()
+	if door.is_finite():
+		return door
+	# An ordinary landing requires dry, level ground. After a crash allow
+	# swimming and sloped terrain, while still checking space for the actor.
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .41
+	capsule.height = 1.94
+	clearance.shape = capsule
+	clearance.exclude = _exclude_rids()
+	clearance.collision_mask = FLIGHT_MASK
+	var space := get_world_3d().direct_space_state
+	for offset in [Vector3(2.4,0,-1), Vector3(-2.4,0,-1), Vector3(0,0,-4),
+			Vector3(3.5,0,1.5), Vector3(-3.5,0,1.5)]:
+		var p := to_global(offset)
+		var ray := PhysicsRayQueryParameters3D.create(p+Vector3.UP*2.0, p-Vector3.UP*15.0,
+			FLIGHT_MASK, clearance.exclude)
+		var surface := space.intersect_ray(ray)
+		var water := _water_level(p)
+		if not surface.is_empty() and surface.position.y >= water:
+			if surface.normal.y < .6 or not surface.collider is StaticBody3D:
+				continue
+			p = surface.position
+		elif is_finite(water):
+			p.y = water
+		else:
+			continue
+		clearance.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP*1.07)
+		if space.intersect_shape(clearance,1).is_empty():
+			return p + Vector3.UP*.09
+	# A completely enclosed wreck has no safe exit.
+	return _return_point
+
+func _finish_crash() -> void:
+	landed = true
+	rpm = 0.0
+	velocity = Vector3.ZERO
+	_parked = global_transform
+	if occupant:
+		_release(_crash_exit())
+	else:
+		_broadcast(true)
+	if world.has_method("_save_world_change_silent"):
+		world.call_deferred("_save_world_change_silent")
+
+func _fall(delta: float) -> void:
+	rpm = move_toward(rpm, 0.0, delta * .74)
+	var drift := Vector3(velocity.x, 0, velocity.z).move_toward(Vector3.ZERO, delta * 6.0)
+	if not drift.is_zero_approx():
+		var travel := _bounded(global_position + drift * delta) - global_position
+		if move_and_collide(travel, false, .001):
+			drift = Vector3.ZERO
+	velocity = Vector3(drift.x, maxf(-40.0, minf(0.0, velocity.y) - 9.8 * delta), drift.z)
+	var bottom := maxf(-.08, _water_level(global_position) - .25)
+	var descent := maxf(velocity.y * delta, bottom - global_position.y)
+	if move_and_collide(Vector3.UP * minf(descent, 0.0), false, .001) or global_position.y <= bottom + .001:
+		_finish_crash()
+
 func simulate(delta: float) -> void:
+	if destroyed:
+		if not landed:
+			_fall(delta)
+		return
 	_impact_wait = maxf(0.0, _impact_wait-delta)
 	rpm = move_toward(rpm, 1.0 if occupant else 0.0, delta * .46)
 	if not occupant or rpm < .95:
@@ -477,26 +617,30 @@ func _physics_process(delta: float) -> void:
 	if _authority:
 		if occupant and not _alive(occupant):
 			_return_to_parking()
-		if not occupant and rpm <= 0.0:
+		if not occupant and rpm <= 0.0 and landed:
 			return
-		if occupant == local_peer():
+		if destroyed:
+			_controls = Vector4.ZERO
+		elif occupant == local_peer():
 			_controls = flight_controls()
 		else:
 			_input_age += delta
 			if _input_age > INPUT_TIMEOUT:
 				_controls = Vector4.ZERO
 		simulate(delta)
+		if destroyed and landed:
+			return # _finish_crash already sent the final reliable snapshot.
 		if occupant:
 			_sync_pilot()
 		_send_age += delta
-		if _send_age >= SEND_INTERVAL or rpm == 0:
+		if _send_age >= SEND_INTERVAL or (rpm == 0 and landed):
 			_send_age = 0
-			_broadcast(rpm == 0.0)
+			_broadcast(rpm == 0.0 and landed)
 	else:
-		if not occupant and rpm <= 0.0:
+		if not occupant and rpm <= 0.0 and landed:
 			return
 		_arrival_age += delta
-		if occupant == local_peer():
+		if not destroyed and occupant == local_peer():
 			_send_age += delta
 			if _send_age >= SEND_INTERVAL:
 				_send_age = 0
@@ -507,7 +651,8 @@ func _physics_process(delta: float) -> void:
 		if lead > 0.0:
 			# Prediction is visual only. Don't extrapolate the nose or rotor
 			# through a wall while the authoritative impact is in transit.
-			_trees.refresh(world, _target.origin)
+			if not destroyed:
+				_trees.refresh(world, _target.origin)
 			var travel := _bounded(_target.origin + velocity * lead) - _target.origin
 			if test_move(goal, travel, null, .001, true):
 				goal = _target
@@ -539,7 +684,7 @@ func _request_seat(enter: bool) -> void:
 @rpc("any_peer", "unreliable_ordered")
 func _steer(axes: Vector4) -> void:
 	var id := multiplayer.get_remote_sender_id()
-	if _authority and id == occupant and _subscribers.has(id) and axes.is_finite() and world.net._accepts_client_request(id):
+	if _authority and not destroyed and id == occupant and _subscribers.has(id) and axes.is_finite() and world.net._accepts_client_request(id):
 		_controls = axes.clampf(-1.0,1.0)
 		_input_age = 0
 
@@ -547,9 +692,9 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	if not _networked or not _authority or _subscribers.is_empty() or not world.net.is_connected:
 		return
 	_serial += 1
-	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit]
-	if impact > 0.0:
-		state.append(impact)
+	# Durability travels with motion too, so a newer motion packet overtaking
+	# a reliable damage event cannot discard the condition change.
+	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit, impact, health]
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -561,13 +706,14 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 @rpc("authority", "reliable")
 func _event(state: Array) -> void:
 	_motion(state)
-	if state.size() > 8 and occupant and occupant == state[6]:
+	if state.size() > 8 and state[8] > 0.0 and not destroyed and occupant and occupant == state[6]:
 		_impact(state[8])
 
 @rpc("authority", "unreliable_ordered")
 func _motion(state: Array) -> void:
-	if _authority or state[0] <= _serial:
+	if _authority or state.size() < 8 or state[0] <= _serial:
 		return
+	var live := _serial > 0
 	_serial = state[0]
 	_target = state[1]
 	velocity = state[2]
@@ -577,6 +723,8 @@ func _motion(state: Array) -> void:
 	_exit = state[7]
 	if occupant != state[6] or not visible or landed or global_position.distance_squared_to(_target.origin)>100.0:
 		global_transform = _target
+	if state.size() >= 10:
+		_set_health(state[9], live)
 	visible = true
 	collision_layer = 1
 	_arrival_age = 0.0
@@ -614,6 +762,9 @@ func _update_instruments(delta: float) -> void:
 	var heading := posmod(roundi(-rad_to_deg(global_rotation.y)), 360)
 	var ground_speed := roundi(Vector2(velocity.x, velocity.z).length() * 3.6)
 	_readout.text = "%03d°    %d m    %d km/h" % [heading, roundi(global_position.y), ground_speed]
+	if health < MAX_HEALTH:
+		_readout.text += "\n" + (passenger_prompt() if destroyed else Lang.t("Fuselaje", "Hull") + " %d%%" % ceili(health*100/MAX_HEALTH))
+	_readout.modulate = Color("#ff875c") if health <= MAX_HEALTH*.35 else Color("#98fceb")
 
 func _process(delta: float) -> void:
 	if not occupant and rpm == 0 and not _engine.playing:
@@ -629,7 +780,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(passenger) and not passenger.is_dead:
 		passenger.update_rowing_pose(0.0)
 		_update_instruments(delta)
-	if rpm > .0:
+	if rpm > .0 and not destroyed:
 		# The governed rotor changes little at full speed. Increase load on
 		# climb and at cruise, smoothing the transitions between snapshots.
 		var load_factor := clampf(velocity.length() / MAX_SPEED + maxf(velocity.y, 0.0) * .085, 0.0, 1.0)
