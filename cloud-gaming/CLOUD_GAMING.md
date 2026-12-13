@@ -227,6 +227,13 @@ tráfico, el resumen archiva también el tipo de candidato local/remoto
 IP. Si ICE ya se había desmontado y ese par es ambiguo, esos campos se omiten
 en lugar de adivinarlos. Las plazas en WebSocket no tienen esa métrica
 y mantienen solo `backpressure_episodes`/`omitted_frame_runs`.
+El resumen también conserva la espera media del vídeo en el receptor
+(`webrtc_jitter_buffer_ms_mean`), su objetivo de espera, el tiempo medio de
+decodificación y el procesamiento total por fotograma, junto al número y
+duración de las congelaciones. Son promedios acumulados del flujo de vídeo.
+Para comparar intervalos se restan sus contadores de tiempo y fotogramas
+entre dos muestras. Los FPS y el RTT deben leerse junto a estos valores:
+el navegador puede mantener 30 FPS mientras presenta imágenes retrasadas.
 `SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked` es obligatorio en el arranque:
 sin ese ajuste el navegador no envía `_stats_video` y el archivo solo tendría
 fps/latencia agregada, sin codec, RTT ni pérdida.
@@ -259,6 +266,21 @@ el fotograma. El reproductor usa la resolución efectiva de la sesión. En
 ventana y en pantalla completa no amplía los píxeles físicos salvo que el
 jugador active **Ampliar imagen**. Esta opción solo cambia el tamaño en la
 pantalla; no cambia el vídeo ni reinicia el juego.
+
+En **Automático**, si WebRTC ofrece marcas de tiempo por fotograma, el
+indicador *vídeo* estima los milisegundos entre la recepción del último paquete
+y la presentación prevista en el navegador. El indicador *web* mide la consulta
+HTTP de la sesión. La latencia de pulsación a imagen se mide aparte.
+
+Se toma la mediana de cada intervalo de 3 s con al menos cinco fotogramas
+válidos. Tres intervalos consecutivos con retraso de 180 ms o más permiten
+bajar la resolución incluso con FPS estables. Entre cambios se esperan al
+menos 15 s. Para recuperar calidad se exigen veinte intervalos buenos con una
+espera de 100 ms o menos. Si se conoce el tiempo de decodificación, se estima
+el coste del próximo tamaño en proporción a los píxeles y se reserva un 25 %
+del tiempo por fotograma. Ocultar la pestaña o reconectar reinicia el muestreo.
+WebSocket y los navegadores sin estas métricas conservan el ajuste por FPS y
+estado de la conexión. Los perfiles manuales conservan la resolución elegida.
 
 La API sin perfil conserva `bajo`. Dos conexiones Full HD pueden llegar como
 máximo a 40 Mbps de vídeo en total, más audio y transporte, pero el control de

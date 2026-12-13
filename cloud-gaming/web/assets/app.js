@@ -13,7 +13,7 @@ const I18N = {
     light: "720p · Light",
     fullHD: "1080p · Full HD",
     balanced: "900p · Balanced",
-    profileNote: "Auto starts at 720p or 900p and can lower the stream resolution when the link worsens. Use Slow connection for a difficult network.",
+    profileNote: "Auto starts at 720p or 900p and can lower resolution if the link worsens or video falls behind. Use Slow connection for a difficult network.",
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
@@ -59,6 +59,7 @@ const I18N = {
     waiting: "Server full. Waiting for a free slot…",
     sessionReady: "Session ready",
     "status-line-ms": "{s} · web {ms} ms",
+    videoDelay: "video ≈ {ms} ms",
     unauthenticated: "session not authenticated or ended",
     claimed: "Existing survivor linked. Create an account to preserve this character across browsers.",
     sessionEnded: "This session has ended or is no longer available. You can start a new game.",
@@ -84,7 +85,7 @@ const I18N = {
     light: "720p · Ligero",
     fullHD: "1080p · Full HD",
     balanced: "900p · Equilibrado",
-    profileNote: "Automático inicia a 720p o 900p y puede bajar la resolución del vídeo si el enlace empeora. Usa Conexión lenta para una red difícil.",
+    profileNote: "Automático inicia a 720p o 900p y puede bajar la resolución si empeora la conexión o se retrasa el vídeo. Usa Conexión lenta para una red difícil.",
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
@@ -130,6 +131,7 @@ const I18N = {
     waiting: "Servidor lleno. Esperando una plaza libre…",
     sessionReady: "Sesión lista",
     "status-line-ms": "{s} · web {ms} ms",
+    videoDelay: "vídeo ≈ {ms} ms",
     unauthenticated: "sesión no autenticada o finalizada",
     claimed: "Superviviente antiguo recuperado. Registra una cuenta para conservar este personaje en cualquier navegador.",
     sessionEnded: "La sesión ha finalizado o ya no está disponible. Puedes iniciar otra partida.",
@@ -269,11 +271,14 @@ function syncSize(configure) {
       child.postMessage({ type: "setScaleLocally", value: true }, location.origin);
       configure = false;
     }
-    const canvas = doc.getElementById("videoCanvas"), video = doc.querySelector("video");
-    const exact = (canvas?.width === width && canvas.height === height)
-      || (video?.videoWidth === width && video.videoHeight === height);
+    const canvas = doc.getElementById("videoCanvas"), video = streamVideo(doc);
+    const rtc = child.stream_client?.transport === "webrtc";
+    const exact = (rtc || !canvas)
+      ? video?.videoWidth === width && video.videoHeight === height
+      : canvas.width === width && canvas.height === height;
     // Setting the same resolution again clears Selkies' decoder.
-    if (child.manual_resolution && exact) {
+    const manual = rtc ? child.manualResolution ?? child.manual_resolution : child.manual_resolution;
+    if (manual && exact) {
       showResolution(height);
       clearInterval(syncTimer);
     } else if (!tries || (tries < 2 && performance.now() - sent >= 8000)) {
@@ -293,31 +298,105 @@ function changeHeight(height) {
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
   lastAdjustment = performance.now();
   poor = healthy = 0;
+  stopVideoTiming();
   showResolution(height, true);
   syncSize(false);
+}
+
+// Estimate receive-to-display time in the iframe's clock domain. Neither
+// the signalling request RTT nor the decoder's FPS measures queue depth.
+let videoWatch = null, recentDelay = null;
+function streamVideo(doc) {
+  return doc.querySelector("video#stream") || doc.querySelector("video");
+}
+
+function stopVideoTiming() {
+  const old = videoWatch;
+  videoWatch = recentDelay = null;
+  if (old) old.video.cancelVideoFrameCallback?.(old.id);
+}
+
+function watchVideo(video) {
+  if (videoWatch?.video === video && videoWatch.source === video.srcObject) return;
+  stopVideoTiming();
+  poor = healthy = 0;
+  const watch = videoWatch = {video, source: video.srcObject, frames: 0, timed: false, delays: [], decode: []};
+  function collect(_now, metadata) {
+    if (videoWatch !== watch) return;
+    watch.frames++;
+    const display = metadata.expectedDisplayTime ?? metadata.presentationTime;
+    const received = metadata.receiveTime;
+    const decode = metadata.processingDuration;
+    // Bound the samples even when timers are throttled. Ignore timestamps
+    // that are absent, zero sentinels, or from incompatible clocks.
+    if (Number.isFinite(received) && received > 0 && Number.isFinite(display)
+        && display >= received && display - received < 10000 && watch.delays.length < 240) {
+      watch.timed = true;
+      watch.delays.push(display - received);
+    }
+    if (Number.isFinite(decode) && decode > 0 && decode < 10 && watch.decode.length < 240)
+      watch.decode.push(decode * 1000);
+    watch.id = video.requestVideoFrameCallback(collect);
+  }
+  watch.id = video.requestVideoFrameCallback(collect);
+}
+
+// Each 3 s window gets one vote. One late keyframe must not force a resize.
+function takeMedian(samples) {
+  if (!samples) return null;
+  const median = samples.length >= 5 ? samples.sort((a,b) => a-b)[samples.length >> 1] : null;
+  samples.length = 0;
+  return median;
 }
 
 function adaptResolution() {
   const child = frame.contentDocument?.defaultView, client = child?.stream_client;
   const fps = child?.fps;
-  if (document.hidden || !child?.webrtcInput?.inputAttached || !client?.resolution
-      || !(fps > 0) || !["ok", "poor"].includes(client.connection)) { poor = healthy = 0; return; }
+  if (!activeSession?.auto || !modal.open || videoState !== "ready" || document.hidden
+      || !child?.webrtcInput?.inputAttached || !client?.resolution
+      || !(fps > 0) || !["ok", "poor"].includes(client.connection)) {
+    poor = healthy = 0;
+    stopVideoTiming();
+    return;
+  }
+  const video = client.transport === "webrtc" ? streamVideo(frame.contentDocument) : null;
+  if (typeof video?.requestVideoFrameCallback === "function") watchVideo(video);
+  else if (videoWatch) { stopVideoTiming(); poor = healthy = 0; }
+  recentDelay = takeMedian(videoWatch?.delays);
+  const decode = takeMedian(videoWatch?.decode);
+  // A frozen stream can still report its last good FPS. Browsers without
+  // receiveTime keep the FPS fallback as long as frames are being presented.
+  const fresh = !videoWatch || (videoWatch.frames >= 5 && (!videoWatch.timed || recentDelay !== null));
+  if (videoWatch) videoWatch.frames = 0;
   const target = activeSession.profile === "maximo" ? 60 : 30;
-  const slow = client.connection === "poor" || fps < target * .75;
-  poor = slow ? poor + 1 : 0;
-  healthy = !slow && fps >= target * .90 ? healthy + 1 : 0;
-  if (performance.now() - lastAdjustment < 15000) return;
   const steps = [480, 720, 900, 1080], i = steps.indexOf(wantedHeight);
+  const next = steps[i+1];
+  const slow = client.connection === "poor" || fps < target * .75
+    || (recentDelay !== null && recentDelay >= 180);
+  // Avoid oscillation on software decoders. Estimate the next step's cost
+  // from pixel count, reserving a quarter of the frame interval as headroom.
+  const room = decode === null || !next
+    || decode * (widths[next] * next) / (widths[wantedHeight] * wantedHeight) <= 750 / target;
+  poor = slow ? poor + 1 : 0;
+  healthy = fresh && !slow && fps >= target * .90 && room
+    && (recentDelay === null || recentDelay <= 100) ? healthy + 1 : 0;
+  if (performance.now() - lastAdjustment < 15000) return;
   if (poor >= 3 && i > 0) changeHeight(steps[i-1]);
-  else if (healthy >= 20 && wantedHeight < ceiling) changeHeight(steps[i+1]);
+  else if (healthy >= 20 && next <= ceiling) changeHeight(next);
 }
 
 function startAdaptation() {
   clearInterval(adaptTimer);
+  stopVideoTiming();
   lastAdjustment = performance.now();
   poor = healthy = 0;
   if (activeSession?.auto && modal.open && videoState === "ready") adaptTimer = setInterval(adaptResolution, 3000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  poor = healthy = 0;
+  stopVideoTiming();
+});
 
 frame.addEventListener("load", () => {
   syncSize(true);
@@ -380,6 +459,9 @@ function controlUrl(s) {
 
 async function connectVideo() {
   if (!activeSession || !modal.open || videoState === "connecting") return;
+  clearInterval(adaptTimer);
+  clearInterval(syncTimer);
+  stopVideoTiming();
   const own = ++attempt;
   videoState = "connecting";
   $("retry-video").disabled = true;
@@ -463,6 +545,7 @@ async function checkSession(own = attempt) {
     }
     if (modal.open && videoState === "ready") {
       $("stream-status").textContent = tf("status-line-ms", { s: t(session.state === "running" ? "sessionReady" : "starting"), ms: Math.round(performance.now() - t0) });
+      if (recentDelay !== null) $("stream-status").textContent += " · " + tf("videoDelay", { ms: Math.round(recentDelay) });
     }
   } catch (e) {
     if (own !== attempt || watched !== activeSession) return;
@@ -488,6 +571,7 @@ modal.addEventListener("close", () => {
   videoState = "idle";
   clearInterval(syncTimer);
   clearInterval(adaptTimer);
+  stopVideoTiming();
   tablet.stop();
   frame.contentDocument?.exitPointerLock?.();
   frame.removeAttribute("src");

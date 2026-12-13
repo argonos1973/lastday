@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 const web = path.join(__dirname, "../web");
 const origin = "http://localhost:31904";
 const body = `<!doctype html><style>*{margin:0}canvas{width:100vw;height:100vh;display:block}#ld-controls-hint{position:fixed;top:0;left:0;z-index:2}</style>
-<canvas id="videoCanvas" tabindex="0"></canvas><div id="ld-controls-hint"><button>Activar ratón para jugar</button></div><script>
+<canvas id="videoCanvas" tabindex="0"></canvas><video id="stream" hidden></video><div id="ld-controls-hint"><button>Activar ratón para jugar</button></div><script>
 window.events=[]; const canvas=document.querySelector('canvas');
 window.webrtcInput={element:canvas,inputAttached:true,
   enterGamingMode(){events.push(['gaming']);document.documentElement.requestFullscreen()},
@@ -19,8 +19,26 @@ window.inventoryVisible=false;
 addEventListener('keydown', e=>{if(e.key==='Tab' && !e.repeat){inventoryVisible=!inventoryVisible;e.preventDefault()}},true);
 window.fps=30;
 window.stream_client={transport:'websockets',codec:'h264',resolution:'1280x720',connection:'ok'};
+window.videoDelay=0;window.videoDecode=0;
+const video=document.querySelector('video'), callbacks=new Map();
+window.resizes=[];
+window.pendingFrames=()=>callbacks.size;
+Object.defineProperties(video,{videoWidth:{get:()=>canvas.width},videoHeight:{get:()=>canvas.height}});
+let callbackId=0;
+video.requestVideoFrameCallback=callback=>{callbacks.set(++callbackId,callback);return callbackId};
+video.cancelVideoFrameCallback=id=>callbacks.delete(id);
+setInterval(()=>{
+  if(window.pausedFrames || !callbacks.size) return;
+  const pending=[...callbacks.values()];callbacks.clear();
+  const now=performance.now();
+  for(const callback of pending)callback(now,{receiveTime:now-videoDelay,
+    expectedDisplayTime:now,presentationTime:now,processingDuration:videoDecode/1000});
+},33);
 onmessage=e=>{if(e.data.type==='setManualResolution'){
-  canvas.width=e.data.width;canvas.height=e.data.height;window.manual_resolution=true;
+  resizes.push(e.data.height);
+  canvas.width=e.data.width;canvas.height=e.data.height;
+  if(stream_client.transport==='webrtc') window.manualResolution=true;
+  else window.manual_resolution=true;
   stream_client.resolution=canvas.width+'x'+canvas.height;}}
 </script>`;
 
@@ -77,6 +95,56 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
         "brief good samples must not oscillate the decoder");
       await page.clock.runFor(35000);
+      await pixels();
+      assert.equal(await child.evaluate(() => pendingFrames()), 0);
+      await child.evaluate(() => {
+        stream_client.transport = "webrtc";
+        stream_client.decoder = "software";
+        window.manual_resolution = false;
+        window.manualResolution = true;
+        resizes.length = 0;
+        window.videoDecode = 3;
+        window.videoDelay = 500;
+      });
+      await page.clock.runFor(7000);
+      assert.equal(await child.evaluate(() => pendingFrames()), 1);
+      await child.evaluate(() => { window.videoDelay = 40; });
+      await page.clock.runFor(6000);
+      assert.deepEqual(await child.evaluate(() => resizes), [], "a transient delay must not reset the decoder");
+      await child.evaluate(() => { window.videoDelay = 500; });
+      await page.clock.runFor(22000);
+      assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
+        "delayed WebRTC must lower automatic resolution even at 30 FPS and a healthy connection");
+      assert.deepEqual(await child.evaluate(() => resizes), [480], "WebRTC must confirm the new size without retrying");
+      assert.match(await page.textContent("#stream-status"), /vídeo ≈ 500 ms/);
+      await child.evaluate(() => { window.videoDelay = 40; window.videoDecode = 14; });
+      await page.clock.runFor(65000);
+      assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
+        "automatic quality must retain decoding headroom before increasing resolution");
+      await child.evaluate(() => { window.videoDecode = 3; window.pausedFrames = true; });
+      await page.clock.runFor(65000);
+      assert.deepEqual(await child.evaluate(() => resizes), [480], "stale FPS during a freeze cannot justify an upgrade");
+      await child.evaluate(() => { window.pausedFrames = false; });
+      await page.clock.runFor(65000);
+      await pixels();
+      assert.deepEqual(await child.evaluate(() => resizes), [480, 720]);
+      await child.evaluate(() => { window.videoDelay = 500; webrtcInput.inputAttached = false; });
+      await page.clock.runFor(4000);
+      assert.equal(await child.evaluate(() => pendingFrames()), 0, "detach callback on disconnect");
+      await child.evaluate(() => { webrtcInput.inputAttached = true; window.videoDelay = NaN; });
+      await page.clock.runFor(16000);
+      assert.deepEqual(await child.evaluate(() => resizes), [480, 720], "missing timings are not evidence of delay");
+      await child.evaluate(() => { webrtcInput.inputAttached = false; });
+      await page.clock.runFor(4000);
+      await child.evaluate(() => {
+        video.requestVideoFrameCallback = undefined;
+        webrtcInput.inputAttached = true;
+        window.fps = 15;
+      });
+      await page.clock.runFor(12000);
+      assert.deepEqual(await child.evaluate(() => resizes), [480, 720, 480], "low FPS still works without frame timing");
+      await child.evaluate(() => { window.fps = 30; });
+      await page.clock.runFor(65000);
       await pixels();
     }
     const remote = page.frameLocator("#stream").locator("canvas");

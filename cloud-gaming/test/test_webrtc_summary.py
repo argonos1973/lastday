@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -93,10 +94,123 @@ class WebRtcSummary(unittest.TestCase):
         self.assertEqual(out["webrtc_rtt_ms_last"], 41.0)
         self.assertNotIn("webrtc_media_path", out)
 
+    def test_explicitly_selected_pair_keeps_its_rtt_without_traffic(self):
+        out = webrtc_summary([fixture(nominated=False, traffic=False)])
+        self.assertEqual(out["webrtc_rtt_ms_last"], 33.0)
+
+    def test_selected_transport_matches_flattened_pair_id(self):
+        out = webrtc_summary([stats_line({
+            "transport.selectedCandidatePairId": "active",
+            "candidate-pair-active.state": "succeeded",
+            "candidate-pair-active.currentRoundTripTime": "0.032",
+            "candidate-pair.state": "succeeded", "candidate-pair.selected": "true",
+            "candidate-pair.bytesReceived": "555", "candidate-pair.currentRoundTripTime": "0.085",
+        })])
+        self.assertEqual(out["webrtc_rtt_ms_last"], 32.0)
+
+    def test_selected_pair_never_borrows_another_pairs_rtt(self):
+        out = webrtc_summary([stats_line({
+            "transport.selectedCandidatePairId": "active",
+            "candidate-pair.id": "active", "candidate-pair.state": "succeeded",
+            "candidate-pair-old.state": "succeeded", "candidate-pair-old.nominated": "true",
+            "candidate-pair-old.bytesReceived": "555", "candidate-pair-old.currentRoundTripTime": "0.041",
+        })])
+        self.assertNotIn("webrtc_rtt_ms_last", out)
+
+    def test_codec_matches_the_same_video_as_the_delay(self):
+        for selected, codec in (("primary", "AV1"), ("other", "H264")):
+            with self.subTest(selected=selected):
+                out = webrtc_summary([stats_line({
+                    "codec.mimeType": "video/AV1", "codec.id": "primary",
+                    "codec-other.mimeType": "video/H264",
+                    "inbound-rtp.kind": "video", "inbound-rtp.bytesReceived": "15",
+                    "inbound-rtp.codecId": "primary", "inbound-rtp.framesDecoded": "1",
+                    "inbound-rtp.totalDecodeTime": "2",
+                    "inbound-rtp-V.kind": "video", "inbound-rtp-V.bytesReceived": "20",
+                    "inbound-rtp-V.codecId": selected, "inbound-rtp-V.framesDecoded": "50",
+                    "inbound-rtp-V.totalDecodeTime": "1",
+                })])
+                self.assertEqual(out["webrtc_codec"], codec)
+                self.assertEqual(out["webrtc_decode_ms_mean"], 20.0)
+
+    def test_codec_fallback_does_not_guess_between_media_codecs(self):
+        entries = {"inbound-rtp.kind": "video", "codec.mimeType": "video/rtx",
+                   "codec-a.mimeType": "video/AV1"}
+        self.assertEqual(webrtc_summary([stats_line(entries)])["webrtc_codec"], "AV1")
+        missing = {**entries, "inbound-rtp.codecId": "absent"}
+        self.assertNotIn("webrtc_codec", webrtc_summary([stats_line(missing)]))
+        entries["codec-b.mimeType"] = "video/H264"
+        self.assertNotIn("webrtc_codec", webrtc_summary([stats_line(entries)]))
+
     def test_websocket_session_has_no_summary(self):
         self.assertEqual(webrtc_summary(["fps 31.0", "latency 7.0"]), {})
         self.assertEqual(webrtc_summary([]), {})
         self.assertEqual(webrtc_summary(["webrtc_statistics_info 1"]), {})
+
+    def test_delayed_video_is_visible_despite_healthy_fps_and_round_trip(self):
+        out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video",
+            "inbound-rtp.framesPerSecond": "30",
+            "inbound-rtp.framesDecoded": "4073",
+            "inbound-rtp.jitterBufferDelay": "2187.586053",
+            "inbound-rtp.jitterBufferTargetDelay": "199.896347",
+            "inbound-rtp.jitterBufferEmittedCount": "4074",
+            "inbound-rtp.totalDecodeTime": "103.990855",
+            "inbound-rtp.totalProcessingDelay": "2291.887231",
+            "inbound-rtp.freezeCount": "29",
+            "inbound-rtp.totalFreezesDuration": "31.793",
+            "inbound-rtp-audio.kind": "audio",
+            "inbound-rtp-audio.jitterBufferDelay": "102537.6",
+            "inbound-rtp-audio.jitterBufferEmittedCount": "2138880",
+            "candidate-pair.state": "succeeded",
+            "candidate-pair.currentRoundTripTime": "0.032",
+        })])
+        self.assertEqual(out["webrtc_frames_per_second"], 30)
+        self.assertEqual(out["webrtc_rtt_ms_last"], 32)
+        self.assertEqual(out["webrtc_jitter_buffer_ms_mean"], 536.96)
+        self.assertEqual(out["webrtc_jitter_buffer_target_ms_mean"], 49.07)
+        self.assertEqual(out["webrtc_decode_ms_mean"], 25.53)
+        self.assertEqual(out["webrtc_processing_ms_mean"], 562.7)
+        self.assertEqual(out["webrtc_freezes"], 29)
+        self.assertEqual(out["webrtc_freeze_seconds"], 31.793)
+
+    def test_video_delay_requires_valid_totals_and_completed_frames(self):
+        for count in ("0", "nan", "-1", "0.5"):
+            with self.subTest(count=count):
+                out = webrtc_summary([stats_line({
+                    "inbound-rtp.kind": "video",
+                    "inbound-rtp.framesDecoded": count,
+                    "inbound-rtp.jitterBufferEmittedCount": count,
+                    "inbound-rtp.jitterBufferDelay": "100",
+                    "inbound-rtp.totalDecodeTime": "1",
+                    "inbound-rtp.totalProcessingDelay": "nan",
+                    "inbound-rtp.jitterBufferTargetDelay": "-1",
+                })])
+                self.assertFalse(any(key.endswith("_ms_mean") for key in out))
+
+    def test_missing_and_invalid_totals_do_not_hide_valid_zeroes(self):
+        out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video", "inbound-rtp.framesDecoded": "15",
+            "inbound-rtp.jitterBufferEmittedCount": "16",
+            "inbound-rtp.jitterBufferDelay": "0", "inbound-rtp.jitterBufferTargetDelay": "-1",
+            "inbound-rtp.totalProcessingDelay": "nan", "inbound-rtp.freezeCount": "0.1",
+            "inbound-rtp.totalFreezesDuration": "0",
+        })])
+        self.assertEqual(out, {"webrtc_frames_decoded": 15, "webrtc_freeze_seconds": 0,
+                               "webrtc_jitter_buffer_ms_mean": 0})
+
+    def test_overflow_does_not_prevent_saving_the_report(self):
+        out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video", "inbound-rtp.framesDecoded": "1024",
+            "inbound-rtp.totalDecodeTime": "1e308", "inbound-rtp.jitter": "1e308",
+            "inbound-rtp.jitterBufferEmittedCount": "1", "inbound-rtp.jitterBufferDelay": "1e308",
+            "inbound-rtp.packetsLost": "1e308", "inbound-rtp.packetsReceived": "2",
+            "candidate-pair.state": "succeeded", "candidate-pair.currentRoundTripTime": "1e308",
+            "candidate-pair.totalRoundTripTime": "1e308", "candidate-pair.responsesReceived": "1",
+        })])
+        json.dumps(out, allow_nan=False)
+        self.assertEqual(out["webrtc_decode_ms_mean"], 1e308 / 1024 * 1000)
+        self.assertNotIn("webrtc_jitter_buffer_ms_mean", out)
 
     def test_malformed_values_are_dropped(self):
         out = webrtc_summary([stats_line({
