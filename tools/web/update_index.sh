@@ -6,9 +6,8 @@
 #     tools/web/changelog_es.txt / changelog_en.txt (hash|texto); a missing
 #     entry falls back to the other language and then to the raw subject.
 #   - substitutes @VERSION@ with the current short HEAD hash
-#   - substitutes @SIZE_MACOS@, @SIZE_WINDOWS@, @SIZE_LINUX@ with the sizes of
-#     build/dist/LastDay-macOS.zip, build/dist/LastDay-Windows.zip and
-#     build/dist/LastDay-Linux.x86_64 when they exist (falls back to "? GB")
+#   - preserves the public language routing: English at index.html, Spanish at
+#     index_es.html, with index_en.html redirecting to the English root
 #
 # Usage: tools/web/update_index.sh
 #   tools/web/index.html / index_en.html are the tracked TEMPLATES
@@ -24,17 +23,6 @@ mkdir -p build/tmp build/dist
 
 CHANGELOG_ES="tools/web/changelog_es.txt"
 CHANGELOG_EN="tools/web/changelog_en.txt"
-
-size_gb() {
-	# $1 = file; prints like "2.3 GB" or "? GB"
-	if [ -f "$1" ]; then
-		local bytes
-		bytes=$(stat -f%z "$1" 2>/dev/null || stat -c%s "$1")
-		awk -v b="$bytes" 'BEGIN { printf "%.1f GB", b/1000000000 }'
-	else
-		printf "? GB"
-	fi
-}
 
 lookup_lang() {
 	# $1 = commit hash, $2 = changelog file; prints the text or empty
@@ -82,14 +70,15 @@ render() {
 		!skip { print }
 	' "$INDEX" | sed \
 		-e "s/@VERSION@/$VERSION/g" \
-		-e "s/@SIZE_MACOS@/$(size_gb build/dist/LastDay-macOS.zip)/g" \
-		-e "s/@SIZE_WINDOWS@/$(size_gb build/dist/LastDay-Windows.zip)/g" \
-		-e "s/@SIZE_LINUX@/$(size_gb build/dist/LastDay-Linux.x86_64)/g" \
 		> "$OUT.tmp"
 	mv "$OUT.tmp" "$OUT"
 	rm -f "$TMP"
 	echo "$(basename "$OUT") regenerated (v$VERSION)"
 }
 
-render "tools/web/index.html"    "$CHANGELOG_ES" "Cambios por versión" "build/dist/index.html"
-render "tools/web/index_en.html" "$CHANGELOG_EN" "Changes by version" "build/dist/index_en.html"
+render "tools/web/index_en.html" "$CHANGELOG_EN" "Changes by version" "build/dist/index.html"
+render "tools/web/index.html"    "$CHANGELOG_ES" "Cambios por versión" "build/dist/index_es.html"
+cat > build/dist/index_en.html <<'EOF'
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=index.html"><title>Last Day — Play online</title></head><body><p><a href="index.html">Continue to Last Day</a></p></body></html>
+EOF
+echo "index_en.html redirect regenerated"

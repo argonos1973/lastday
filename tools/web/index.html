@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Last Day — Descargas</title>
-<meta name="description" content="Last Day — juego de supervivencia multijugador. Descarga el cliente para Linux, macOS y Windows.">
+<title>Last Day — Jugar online</title>
+<meta name="description" content="Last Day — juego de supervivencia multijugador. Juega por internet desde tu navegador, sin descargas.">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   :root {
@@ -93,6 +93,10 @@
     grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
     gap: 20px;
     margin-bottom: 56px;
+  }
+  .downloads.solo {
+    grid-template-columns: minmax(250px, 430px);
+    justify-content: center;
   }
   .card {
     background: var(--card);
@@ -418,7 +422,7 @@
 </head>
 <body>
 
-<div class="langsel"><span class="on">ES</span><span class="sep">·</span><a href="index_en.html">EN</a></div>
+<div class="langsel"><span class="on">ES</span><span class="sep">·</span><a href="index.html">EN</a></div>
 
 <header class="hero">
   <h1>Last Day</h1>
@@ -432,37 +436,15 @@
     pesca, domestica lobos y sobrevive un día más — solo o con hasta 4 jugadores.
   </p>
 
-  <div class="downloads">
-    <div class="card">
-      <h2>Windows</h2>
-      <div class="file">LastDay-Windows.zip</div>
-      <div class="size">@SIZE_WINDOWS@ · LastDay.exe + LastDay.pck</div>
-      <a class="btn" href="LastDay-Windows.zip?v=@VERSION@" download>Descargar</a>
+  <div class="downloads solo">
+    <div class="card" style="border-color:var(--accent)">
+      <h2>Jugar por internet</h2>
+      <div class="file">cloud.cronicasdesupervivencia.com</div>
+      <div class="size">sin descargas ni instalación</div>
+      <a class="btn" href="https://cloud.cronicasdesupervivencia.com/">Entrar a jugar</a>
       <div class="note">
-        Descomprime el zip y ejecuta <code>LastDay.exe</code> — el archivo
-        <code>LastDay.pck</code> debe quedar junto al ejecutable.
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>Linux</h2>
-      <div class="file">LastDay-Linux.x86_64</div>
-      <div class="size">@SIZE_LINUX@ · ejecutable único (x86_64)</div>
-      <a class="btn" href="LastDay-Linux.x86_64?v=@VERSION@" download>Descargar</a>
-      <div class="note">
-        Tras descargar: <code>chmod +x LastDay-Linux.x86_64</code> y ejecútalo
-        con doble clic o <code>./LastDay-Linux.x86_64</code>.
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>macOS</h2>
-      <div class="file">LastDay-macOS.zip</div>
-      <div class="size">@SIZE_MACOS@ · LastDay.app comprimida</div>
-      <a class="btn" href="LastDay-macOS.zip?v=@VERSION@" download>Descargar</a>
-      <div class="note">
-        Descomprime el zip y abre <code>LastDay.app</code>. Si Gatekeeper lo bloquea:
-        clic derecho → <b>Abrir</b>.
+        Crea tu cuenta o inicia sesión desde Chrome, Edge o Safari.
+        El juego se ejecuta en nuestro servidor y se retransmite a tu navegador.
       </div>
     </div>
   </div>
