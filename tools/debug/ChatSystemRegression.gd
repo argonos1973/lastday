@@ -3,6 +3,7 @@ extends SceneTree
 const MainScript = preload("res://scripts/Main.gd")
 const HUDScript = preload("res://scripts/HUD.gd")
 const SurvivalStatsScript = preload("res://scripts/SurvivalStats.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
 
 # Lifecycle tests use synthetic input, independently of hardware availability.
 class TestHUD extends HUDScript:
@@ -91,6 +92,13 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	# Las comprobaciones de texto son en español: el idioma de la interfaz
+	# cae al locale del sistema cuando no hay configuracion, y en los
+	# contenedores de validacion ese locale es ingles. Fijar espanol con
+	# la via que GameLang ofrece a las regresiones hace el texto
+	# determinista sin tocar el perfil real del jugador.
+	GameLang.config_path = "user://chat_regression_ui.cfg"
+	GameLang.save_lang("es")
 	var net = root.get_node_or_null("/root/NetworkManager")
 	check(net != null, "NetworkManager autoload exists")
 
