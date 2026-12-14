@@ -95,7 +95,7 @@ func _create_visual() -> Node3D:
 func bow_foam_offset(side: float, travel: float) -> Vector3:
 	if rowboat_visual:
 		return super(side,travel)
-	return Vector3(side*(.18 if travel>0 else .70),WATER_Y,2.12 if travel>0 else -2.07)
+	return Vector3(side*(.41 if travel>0 else .77),WATER_Y,1.98 if travel>0 else -2.07)
 
 func hull_mass() -> float:
 	# The authored pier launch is a heavier double-ended workboat; the beach

@@ -20,6 +20,8 @@ func _ready() -> void:
 	layers = 1 << 17
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://shaders/rowboat_wake.gdshader")
+	material.set_shader_parameter("turbulence", preload("res://shaders/wave_field.png"))
+	material.set_shader_parameter("foam_cells", preload("res://shaders/water_foam.tres"))
 	# Surface foam follows the refracting water pass, independent of mesh centers.
 	material.render_priority = 3
 	material_override = material
@@ -51,7 +53,16 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 			samples.append({"pos": stern, "right": flat_right, "born": clock, "strength": strength, "distance": distance_along, "track": track})
 			last_sample = stern
 		sample_timer = 0.0
+	# Close the gap to the moving stern between samples. Keep this edge
+	# transient so the density of the stored trail stays frame independent.
+	var tip: bool = (strength > 0.06 and sample_timer > 0.0
+		and not samples.is_empty() and samples.back().track == track)
+	if tip:
+		samples.append({"pos": stern, "right": Vector3(right.x, 0, right.z).normalized(),
+			"born": clock, "strength": strength, "distance": distance_along, "track": track})
 	_rebuild()
+	if tip:
+		samples.pop_back()
 
 func _rebuild() -> void:
 	var surface := mesh as ImmediateMesh
@@ -84,17 +95,17 @@ func _rebuild() -> void:
 
 func _append_vertex(surface: ImmediateMesh, sample: Dictionary, band: float, edge: float) -> void:
 	var age: float = clock - float(sample.born)
-	var fade := smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.8, LIFETIME, age))
-	var width := (0.13 + age * 0.055) * wake_scale
+	var fade := smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.4, LIFETIME, age))
+	var width := (0.36 + age * 0.125) * wake_scale
 	var expansion := (0.48 + age * (0.32 + float(sample.strength) * 0.18)) * wake_scale
 	if absf(band) == 2.0:
 		expansion *= 1.48
-		fade *= 0.32
+		fade *= 0.33
 	if band == 0.0:
-		width = (0.4 + age * 0.1) * wake_scale
-		fade *= 0.65 * (1.0 - smoothstep(1.0, 5.0, age))
+		width = (0.72 + age * 0.22) * wake_scale
+		fade *= 0.66 * (1.0 - smoothstep(0.5, 5.5, age))
 	var center: Vector3 = sample.pos + sample.right * signf(band) * expansion
 	surface.surface_set_normal(Vector3.UP)
-	surface.surface_set_color(Color(1 if band != 0.0 else 0, 1, 1, fade * sqrt(float(sample.strength))))
+	surface.surface_set_color(Color(1 if band != 0.0 else 0, age / LIFETIME, float(sample.strength), fade * sqrt(float(sample.strength))))
 	surface.surface_set_uv(Vector2((edge + 1.0) * 0.5, float(sample.distance)))
 	surface.surface_add_vertex(center + sample.right * edge * width)

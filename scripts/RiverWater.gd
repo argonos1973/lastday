@@ -8,6 +8,7 @@ var open_sea := false
 var river_mouth_seam := Vector3.ZERO
 var sea_surface: Swell.SurfaceSampler
 var _sea_drift := Vector2.ZERO
+var _underwater: MeshInstance3D
 var _time := 0.0
 var _material: Material
 var _night_amount := 0.0
@@ -106,6 +107,7 @@ func _process(delta: float) -> void:
 		# All sea_drift coefficients in water.gdshader repeat after 100 m.
 		_sea_drift = (_sea_drift + travel).posmod(100.0)
 		_material.set_shader_parameter("sea_drift", _sea_drift)
+		_update_submersion()
 	if _reflection != null:
 		_reflection_timer += delta
 		var camera := get_viewport().get_camera_3d()
@@ -126,6 +128,49 @@ func _process(delta: float) -> void:
 		var standard := _material as StandardMaterial3D
 		standard.uv1_offset.x = fmod(_time * 0.055, 1.0)
 		standard.uv1_offset.y = fmod(_time * 0.025, 1.0)
+
+# Only the sea owner checks the camera, never the individual river chunks.
+# Above the highest headwater, skip even the spatial lookup.
+func _update_submersion() -> void:
+	var camera := get_viewport().get_camera_3d()
+	var world := get_parent()
+	var depth := 0.0
+	if camera != null and camera.global_position.y < 1.7:
+		var eye := camera.global_position
+		if Swell.BOUNDS.has_point(Vector2(eye.x, eye.z)):
+			var height := sea_surface.height_at(eye, Swell.seconds())
+			if height > eye.y and world.has_method("get_sea_depth_at") and world.get_sea_depth_at(eye) > 0.0:
+				depth = height - eye.y
+		elif world.has_method("get_river_surface_y_at"):
+			var height: float = world.get_river_surface_y_at(eye)
+			if height > eye.y and world.has_method("get_river_depth_at") and world.get_river_depth_at(eye) > 0.0:
+				depth = height - eye.y
+	if depth <= .005:
+		if _underwater != null:
+			_underwater.visible = false
+		return
+	if _underwater == null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(2, 2)
+		var scatter := ShaderMaterial.new()
+		scatter.shader = preload("res://shaders/underwater_scatter.gdshader")
+		scatter.set_shader_parameter("wave_field", _material.get_shader_parameter("wave_field"))
+		scatter.render_priority = 5
+		_underwater = MeshInstance3D.new()
+		_underwater.name = "UnderwaterScatter"
+		_underwater.mesh = quad
+		_underwater.material_override = scatter
+		_underwater.layers = WATER_LAYER
+		_underwater.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_underwater.extra_cull_margin = 2.0
+		add_child(_underwater)
+	_underwater.visible = true
+	_underwater.global_position = camera.global_position
+	var mat := _underwater.material_override as ShaderMaterial
+	var sun := world.get_node_or_null("Sun") as DirectionalLight3D
+	mat.set_shader_parameter("submersion", depth)
+	mat.set_shader_parameter("sun_direction", sun.global_basis.z if sun != null else Vector3.UP)
+	mat.set_shader_parameter("daylight", (1.0 - _night_amount) * (1.0 - .78 * _cloud_darkness))
 
 func request_reflection_refresh() -> void:
 	# World generation completes after the water exists. Capture the completed

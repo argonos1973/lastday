@@ -444,7 +444,8 @@ static func make_river_water_material() -> Material:
 		if shader is Shader:
 			mat = ShaderMaterial.new()
 			mat.shader = shader
-			mat.set_shader_parameter("water_color", Color(0.026, 0.075, 0.085))
+			mat.set_shader_parameter("water_color", Color(0.026, 0.099, 0.088))
+			mat.set_shader_parameter("wave_field", preload("res://shaders/wave_field.png"))
 			mat.set_shader_parameter("use_vertex_waves", true)
 			mat.set_shader_parameter("use_river_flow", true)
 			mat.set_shader_parameter("flow_direction_multiplier", -1.0)

@@ -749,7 +749,7 @@ func _water_contact(local_point: Vector3) -> Vector3:
 	return to_local(p)
 
 func bow_foam_offset(side: float, travel: float) -> Vector3:
-	return Vector3(side*(.32 if travel>0 else .65),WATER_Y,2.55 if travel>0 else -2.35)
+	return Vector3(side*(.40 if travel>0 else .78),WATER_Y,2.36 if travel>0 else -2.30)
 
 func _process(delta: float) -> void:
 	if not _authority():
@@ -1048,7 +1048,8 @@ func _create_water_fx() -> void:
 	for i in range(2):
 		var side := -1.0 if i == 0 else 1.0
 		var suffix := "L" if i == 0 else "R"
-		var foam := _make_foam(40, 1.4)
+		var foam := _make_foam(40, 1.25)
+		(foam.process_material as ParticleProcessMaterial).color = Color(.91, .97, .98, .71)
 		foam.name = "BowFoam" + suffix
 		foam.position = Vector3(side * 0.72, WATER_Y, -2.4)
 		add_child(foam)
@@ -1252,9 +1253,11 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 		foam.emitting = moving
 		foam.amount_ratio = maxf(0.05, strength)
 		var mat := foam.process_material as ParticleProcessMaterial
-		mat.direction = Vector3(side * 0.85, 0, -travel).normalized()
-		mat.initial_velocity_min = 0.15 + strength * 0.3
-		mat.initial_velocity_max = 0.3 + strength * 0.65
+		# World-space foam stays behind as the hull advances. Push it
+		# sideways clear of the widening bow before it reaches the benches.
+		mat.direction = Vector3(side, 0, -travel * .16).normalized()
+		mat.initial_velocity_min = .34 + strength * .96
+		mat.initial_velocity_max = .65 + strength * 1.06
 		var spray := _bow_spray[i]
 		spray.position = foam.position
 		var contact := to_global(foam.position)

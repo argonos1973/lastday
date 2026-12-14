@@ -1,36 +1,33 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled;
+uniform sampler2D turbulence : repeat_enable, filter_linear_mipmap;
+uniform sampler2D foam_cells : repeat_enable, filter_linear_mipmap;
 varying vec4 tint;
 varying vec3 water_position;
-float hash(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0)), f.x), f.y);
-}
+
 void vertex() {
+	// R separates side crests from centre churn, G is age, B is speed.
 	tint = COLOR;
 	water_position = VERTEX;
 }
+
 void fragment() {
+	// Sample in world space so the froth stays on the water as the boat turns.
+	vec2 p = water_position.xz;
+	vec3 eddy = texture(turbulence, p * .095 + vec2(.021, -.016) * TIME).rgb - .5;
+	vec2 swirl = p + eddy.xy * (.42 + tint.g * .75);
+	vec4 fine = texture(turbulence, swirl * .31 + vec2(-.017, .024) * TIME);
+	float cells = texture(foam_cells, swirl * .45 + fine.xy * .024).r;
+	float lace = 1.0 - smoothstep(.05, .32, cells);
 	float across = UV.x * 2.0 - 1.0;
-	vec2 flow = water_position.xz + vec2(TIME * 0.07, -TIME * 0.04);
-	float coarse = noise(flow * 2.8);
-	float bend = (coarse - 0.5) * 0.28;
-	float crest = exp(-pow((across + bend) * 3.2, 2.0));
-	float companion = exp(-pow((across + 0.62 + bend) * 7.0, 2.0)) * 0.25;
-	float grain = noise(flow * 24.0) * 0.65 + noise(flow * 57.0) * 0.35;
-	float foam = smoothstep(0.43, 0.72, grain) * smoothstep(0.22, 0.65, coarse);
-	float center_churn = (1.0 - smoothstep(0.25, 1.0, abs(across))) * foam;
-	float shape = mix(center_churn, crest + companion, tint.r);
-	ALBEDO = mix(vec3(0.26, 0.39, 0.37), vec3(0.83, 0.89, 0.82), foam);
-	ROUGHNESS = mix(0.18, 0.65, foam);
-	SPECULAR = 0.55;
-	ALPHA = shape * tint.a * (0.28 + foam * 0.44);
+	float crest = 1.0 - smoothstep(.08, .91, abs(across + eddy.x * 1.4 + (fine.y - .5) * .52));
+	float churn = 1.0 - smoothstep(.19, .97, abs(across));
+	float shape = mix(churn, crest, tint.r) * (1.0 - smoothstep(.75, 1.0, abs(across)));
+	// Bubbles break into islands as the crests expand and lose energy.
+	float density = eddy.z * .55 + fine.b * .54 + fine.a * .33 + lace * .22;
+	float bubbles = smoothstep(.32, .74, density + tint.b * .09 - tint.g * .32);
+	ALBEDO = mix(vec3(.15, .32, .31), vec3(1.05, 1.11, 1.12), bubbles);
+	ROUGHNESS = mix(.22, .62, bubbles);
+	SPECULAR = .36;
+	ALPHA = shape * tint.a * (.06 + .92 * bubbles);
 }

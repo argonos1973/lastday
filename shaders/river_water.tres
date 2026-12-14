@@ -2,6 +2,7 @@
 
 [ext_resource type="Shader" uid="uid://xylr8s63qjs1" path="res://shaders/water.gdshader" id="1"]
 [ext_resource type="Texture2D" path="res://shaders/water_foam.tres" id="2"]
+[ext_resource type="Texture2D" path="res://shaders/wave_field.png" id="3"]
 
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_jtd41"]
 noise_type = 3
@@ -13,15 +14,6 @@ height = 256
 noise = SubResource("FastNoiseLite_jtd41")
 seamless = true
 normalize = false
-
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_fq3vl"]
-noise_type = 3
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_jtd41"]
-noise = SubResource("FastNoiseLite_fq3vl")
-seamless = true
-as_normal_map = true
-seamless_blend_skirt = 1.0
 
 [sub_resource type="FastNoiseLite" id="CrossRipples"]
 noise_type = 3
@@ -38,8 +30,8 @@ bump_strength = 5.0
 [resource]
 render_priority = 0
 shader = ExtResource("1")
-shader_parameter/water_color = Color(0.033, 0.096, 0.115, 1)
-shader_parameter/water_noise_1 = SubResource("NoiseTexture2D_jtd41")
+shader_parameter/water_color = Color(0.026, 0.099, 0.088, 1)
+shader_parameter/wave_field = ExtResource("3")
 shader_parameter/water_noise_2 = SubResource("CrossRippleTexture")
 shader_parameter/foam_detail_texture = ExtResource("2")
 shader_parameter/use_vertex_waves = true
@@ -51,7 +43,7 @@ shader_parameter/surface_bottom = Color(0.045301944, 0.12487381, 0.1697582, 0.65
 shader_parameter/depth_distance = 0.60000000894072
 shader_parameter/water_color_ratio = 0.10000000149012
 shader_parameter/beers_law = 1.0000000149012
-shader_parameter/normal_scale = 0.31
+shader_parameter/normal_scale = 0.36
 shader_parameter/roughness_scale = 0.12
 shader_parameter/shallow_strength = 1.0
 shader_parameter/use_river_flow = true
