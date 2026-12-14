@@ -4661,7 +4661,12 @@ func run() -> void:
 	fresh_b["hide_timer"] = 0.0
 	fresh_b["flee_until"] = 0.0
 	fresh_b["sleeping"] = false
+	# The origin is occluded by an earlier geometry fixture. This exchange
+	# needs an awake, visible partner and an unobstructed ten-metre gap.
+	elena_g["sleeping"] = false
+	elena_g["proxy"].global_position = Vector3(100.0, 0.4, 100.0)
 	fresh_b["proxy"].global_position = (elena_g["proxy"] as Node3D).global_position + Vector3(10.0, 0.0, 0.0)
+	check(mgr._social_visible(fresh_b, elena_g["proxy"]), "10x5b: el compañero ve al destinatario de la oferta")
 	fresh_b["pos"] = fresh_b["proxy"].global_position
 	var pers_g: Dictionary = mgr._get_bot_personality(fresh_b)
 	pers_g["sociability"] = 1.0
@@ -5002,6 +5007,14 @@ func run() -> void:
 	var elena_y: Dictionary = mgr.bots[901]
 	var carlos_y: Dictionary = mgr.bots[902]
 	var kael_y: Dictionary = mgr.bots[903]
+	# 10y–10A solo colocan a tres supervivientes. Si Ataulfo aparece cerca
+	# del origen, Elena interrumpe la comida y cambia el destinatario del
+	# saludo. La percepción lee el proxy, no solo la posición de exploración.
+	var ataulfo_y: Dictionary = mgr.bots[904]
+	var ataulfo_pos_y: Vector3 = ataulfo_y.pos
+	var ataulfo_proxy_pos_y: Vector3 = ataulfo_y.proxy.global_position
+	ataulfo_y.pos = Vector3(550.0, 0.4, -550.0)
+	ataulfo_y.proxy.global_position = ataulfo_y.pos
 	for bb in [elena_y, carlos_y, kael_y]:
 		bb["team_leader_id"] = 0
 		bb["proxy"].set_meta("team_leader_id", 0)
@@ -5213,8 +5226,10 @@ func run() -> void:
 		"10y14: el status completo serializa a JSON")
 
 	# 10z: iman social — un bot libre y sociable viaja a REUNIRSE con un aliado
-	# potencial dentro de BOT_TEAM_MEET_DIST en vez de vagar sin rumbo.
+	# que le ha comunicado su ubicación, sin acceder a posiciones ocultas.
 	for bb in [elena_y, carlos_y, kael_y]:
+		bb.erase("_social_contacts")
+		bb["_meet_promise"] = {}
 		bb["team_leader_id"] = 0
 		bb["proxy"].set_meta("team_leader_id", 0)
 		bb["_ambush"] = {}
@@ -5234,6 +5249,11 @@ func run() -> void:
 	elena_y["proxy"].global_position = Vector3(0.0, 0.4, 0.0)
 	carlos_y["proxy"].global_position = Vector3(200.0, 0.4, 0.0)
 	kael_y["proxy"].global_position = Vector3(-300.0, 0.4, -300.0)
+	mgr._bot_social_update(elena_y)
+	check(int(elena_y["_meet_id"]) == 0, "10z0: ser amigos no revela la posición a 200 m")
+	elena_y["_soc_t"] = 0.0
+	mgr.Awareness.remember(elena_y, 902, carlos_y["proxy"].global_position, true)
+	mgr.Awareness.remember(carlos_y, 901, elena_y["proxy"].global_position, true)
 	mgr._bot_social_update(elena_y)
 	mgr._bot_social_update(carlos_y)
 	var et_z: Vector3 = elena_y["explore_target"]
@@ -5368,7 +5388,7 @@ func run() -> void:
 	elena_y["hunger"] = 20.0
 	elena_y["sense_t"] = 0.0
 	mgr._tick_bot(elena_y, 0.25)
-	check(str(elena_y["_act"]) != "team",
+	check(str(elena_y["_act"]) != "team" and elena_y.get("_s_foe") == null,
 		"10z9b: hambrienta rompe la formacion (act=%s)" % str(elena_y["_act"]))
 	elena_y["team_leader_id"] = 0
 	elena_y["proxy"].set_meta("team_leader_id", 0)
@@ -5502,6 +5522,8 @@ func run() -> void:
 	mgr._tts_jobs.clear()
 	fnet.players.erase(7)
 	fnet.relay_log.clear()
+	ataulfo_y.pos = ataulfo_pos_y
+	ataulfo_y.proxy.global_position = ataulfo_proxy_pos_y
 
 	# 10B: refugios — vinculo persistente, saqueo del alijo y desmontaje por palos
 	var sb: Dictionary = mgr.bots[902]
@@ -6139,6 +6161,7 @@ func run() -> void:
 	# 10I1: puppet_apply con anim "dead" detiene inmediatamente el audio de pasos en bucle
 	var test_pup := TestPlayer.new()
 	test_pup.is_puppet = true
+	root.add_child(test_pup)
 	test_pup._puppet_action_audio_kind = "eat"
 	test_pup.puppet_apply(Vector3.ZERO, 0.0, "dead")
 	check(test_pup.is_dead and test_pup._puppet_action_audio_kind.is_empty(),

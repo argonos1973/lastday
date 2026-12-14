@@ -504,6 +504,32 @@ func _d15() -> void:
 		check(elena.vstats.body_temperature >= 35.4 and elena.vstats.wetness < .3,
 			"D15 %.0fh se seca y recupera temperatura real" % hour)
 
+	# A cold roof is good enough for a brief rest before looking for food.
+	var cold := _new_world(12.0, 3.0)
+	var kael: Dictionary = cold.mgr.bots[903]
+	var house := Vector3(0, .4, 0)
+	cold.world.house_pts = [house]
+	cold.world.wildlife_blockers = [{"house_bounds": Rect2(-4, -4, 8, 8)}]
+	_place_bot(kael, house, {"health": 40.0, "hunger": 29.0, "thirst": 50.0, "sleep": 4.3,
+		"body_temperature": 35.46, "inventory": []})
+	kael.clothing = "Camiseta,Pantalones,Zapatillas"
+	cold.mgr._tick_bot(kael, .2)
+	check(kael.sleeping and kael.proxy.global_position.is_equal_approx(house),
+		"D15 con sueño critico descansa dentro de la casa antes de salir a buscar comida")
+	var recovered := simulate(cold, [kael], {"dt": .2, "steps": 80, "advance_clock": false})
+	check(kael.vstats.sleep > 12.0 and kael.health >= 40.0 and int(recovered[0].acts.get("forage", 0)) > 0,
+		"D15 recupera sueño y reanuda la busqueda de comida sin entrar en un bucle de frio")
+	for hour in [12.0, 23.0]:
+		var outdoors := _new_world(hour, 13.0)
+		var tired: Dictionary = outdoors.mgr.bots[903]
+		_place_bot(tired, house, {"health": 40.0, "hunger": 29.0, "thirst": 50.0, "sleep": 6.0,
+			"body_temperature": 35.86, "inventory": [{"name": "Antorcha", "type": "tool", "quantity": 1}]})
+		tired.clothing = "Camiseta,Pantalones,Zapatillas"
+		var trip := simulate(outdoors, [tired], {"dt": 1.0, "steps": 120, "advance_clock": false})
+		var rests := int(trip[0].acts.get("rest", 0))
+		check(not tired.vstats.dead and tired.vstats.sleep >= 8.0 and rests > 0 and rests < 120,
+			"D15 %.0fh llevar antorcha no obliga a viajar hasta morir de agotamiento" % hour)
+
 func _d16() -> void:
 	print("D16: un escape del agua invalida la marcha termica de la otra orilla")
 	var env := _new_world(12.0, 15.0)
@@ -981,8 +1007,14 @@ func run() -> void:
 	elena["health"] = 82.0
 	(elena["vstats"] as SurvivalStats).health = 82.0
 	elena["tame_cooldown"] = 0.0
-	reps = simulate(env, [elena], {"dt": 0.2, "steps": 20})
-	check(int(reps[0]["acts"].get("tame", 0)) > 0 and mgr._bot_tame_bait_count(elena["proxy"]) < bait_left,
+	# Time to craft and use a bandage before resuming the interrupted task.
+	# Stop at the first new bait so the next phase still has the same wolf.
+	check(elena.vstats.bleeding > 0.0, "D10 aun necesita vendarse al terminar el peligro")
+	reps = simulate(env, [elena], {"dt": 0.2, "steps": 100, "until": func(_i: int) -> bool:
+		# Turning trousers into rags can temporarily drop the meat for lack of slots.
+		return elena.get("_act") == "tame" and mgr._bot_tame_bait_count(elena["proxy"]) == bait_left - 1})
+	check(elena.vstats.bleeding <= 0.0, "D10 trata el sangrado antes del segundo cebo aunque el lobo siga cerca")
+	check(int(reps[0]["acts"].get("tame", 0)) > 0 and mgr._bot_tame_bait_count(elena["proxy"]) == bait_left - 1,
 		"D10 a salvo retoma la doma con el cebo que le faltaba (acts=%s)" % str(reps[0]["acts"]))
 	# Y si el lobo se revuelve, es un depredador como cualquiera
 	wolf._state = "chase_player"

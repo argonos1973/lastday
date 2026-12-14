@@ -12,6 +12,11 @@ extends SceneTree
 
 const SurvivorBotManagerScript = preload("res://scripts/SurvivorBotManager.gd")
 
+class SocialManager extends "res://scripts/SurvivorBotManager.gd":
+	var wall := false
+	func _has_clear_shot(from_pos: Vector3, to_pos: Vector3) -> bool:
+		return not wall and super._has_clear_shot(from_pos, to_pos)
+
 var failures := 0
 
 func check(ok: bool, msg: String) -> void:
@@ -94,7 +99,7 @@ func run() -> void:
 	var w := _make_world()
 	var world: TestWorld = w[0]
 
-	var mgr := SurvivorBotManagerScript.new()
+	var mgr := SocialManager.new()
 	mgr.name = "SurvivorBotManager"
 	world.add_child(mgr)
 	world.survivor_bot_mgr = mgr
@@ -121,6 +126,14 @@ func run() -> void:
 	# Kael a 100 m: cerca para oir el grito, lejos de "ya estoy aqui"
 	cproxy.global_position = Vector3(0, 0.4, 0)
 	kproxy.global_position = Vector3(100, 0.4, 0)
+
+	# La palabra "ayuda" no debe activar tanto la ruta de grito como la
+	# de petición y dejar una promesa tras responder que está ocupado.
+	carlos["aggro_target"] = mgr.bots[904].proxy
+	mgr.on_chat_received(902, 903, "Kael", "¡Ayúdame!")
+	check(carlos.get("_meet_promise", {}).is_empty() and carlos.get("_meet_id", 0) == 0,
+		"Rechazar el auxilio por peligro no deja una promesa pendiente")
+	carlos["aggro_target"] = null
 
 	# --- 1) El grito de socorro crea la promesa ---
 	mgr.on_chat_received(902, 903, "Kael", "socorro, un lobo me mata")
@@ -165,14 +178,14 @@ func run() -> void:
 
 	# --- 5) Victima muerta o grito inalcanzable: no es desplante ---
 	kproxy.set_meta("proxy_dead", true)
-	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec()}
+	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec(), "point": kproxy.global_position}
 	carlos["_meet_id"] = 0
 	mgr._meet_promise_check(carlos)
 	check(int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused2,
 		"Si la victima murio en el camino no cuenta")
 	kproxy.set_meta("proxy_dead", false)
 	kproxy.global_position = Vector3(700, 0.4, 0) # grito oido a >450 m
-	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec()}
+	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec(), "point": kproxy.global_position}
 	carlos["_meet_id"] = 0
 	mgr._meet_promise_check(carlos)
 	check(int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused2,
@@ -180,7 +193,7 @@ func run() -> void:
 	kproxy.global_position = Vector3(100, 0.4, 0)
 
 	# --- 6) Promesa caducada (2 min sin llegar) cuenta aunque _meet_id siga ---
-	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec() - 130000}
+	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec() - 130000, "point": kproxy.global_position}
 	carlos["_meet_id"] = 903
 	mgr._meet_promise_check(carlos)
 	check(int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused2 + 1,
@@ -218,6 +231,45 @@ func run() -> void:
 	mgr._meet_promise_check(carlos)
 	check(int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused3,
 		"El meet de alianza perdido no cuenta como negativa")
+
+	# --- 10) El seguidor solo rompe su marcha para acudir a su propio líder.
+	kael["team_leader_id"] = 902
+	kael["_meet_id"] = 0
+	kael["_meet_promise"] = {}
+	kael["_s_foe"] = null
+	kael["aggro_target"] = null
+	kael["sleeping"] = false
+	kael["faction"] = "friendly"
+	mgr.bots[901].proxy.global_position = Vector3(110, 0.4, 0)
+	for pair in [[901, 903], [903, 901]]:
+		var friend := mgr._chat_touch_rel(pair[0], "bot_%d" % pair[1], str(pair[1]))
+		friend.trust = 0.95
+		friend.hostility = 0.0
+	mgr.on_chat_received(903, 901, "Elena", "Ayúdame")
+	check(kael._meet_promise.is_empty() and kael._meet_id == 0, "Un tercero no compromete al seguidor")
+	rel_kc.refused = 0
+	mgr.on_chat_received(903, 902, "Carlos", "Ayúdame")
+	kael["_soc_t"] = 0.0
+	mgr._bot_social_update(kael)
+	check(kael._meet_id == 902 and kael._meet_promise.get("id") == 902,
+		"El seguidor conserva el compromiso con su propio líder tras el ciclo social")
+
+	# --- 11) Acercarse oculto o alejarse no revela la posición actual.
+	mgr.wall = true
+	cproxy.global_position = kproxy.global_position + Vector3(8, 0, 0)
+	mgr._meet_promise_check(kael)
+	check(kael._meet_id == 902 and kael._meet_promise.get("id") == 902,
+		"No da el rescate por cumplido a través de una pared")
+	cproxy.global_position = Vector3(780, 0.4, 0)
+	mgr._meet_promise_check(kael)
+	check(kael._meet_id == 902 and kael._meet_promise.get("id") == 902,
+		"Salir de alcance a escondidas no anula el punto de encuentro")
+	mgr.wall = false
+	kproxy.global_position = Vector3(0, 0.4, 0)
+	var before_arrival := int(rel_ck.get("refused", 0))
+	mgr._meet_promise_check(kael)
+	check(kael._meet_promise.is_empty() and int(rel_ck.get("refused", 0)) == before_arrival,
+		"Al llegar al punto comunicado termina el compromiso sin penalización")
 
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(mem_path))
 	print("BotHelpPromiseRegression: %d failures" % failures)

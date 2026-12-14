@@ -425,7 +425,9 @@ func run() -> void:
 	far_mate["follow_mode"] = "follow"
 	mgr2._set_bot_faction(far_mate, "friendly")
 	far_mate.proxy.global_position = meeting + Vector3(15,0,0)
-	far_mate["_s_predator"] = human
+	# El humano a 29 m es un rival visto, no un animal a distancia de mordisco.
+	far_mate["_s_foe"] = human
+	check(mgr2._bot_under_immediate_threat(far_mate), "El compañero ocupado percibe una amenaza inmediata")
 	member["vstats"].apply_bleeding(1.0)
 	follower.set_meta("saved_inventory", [{"name":"Venda", "type":"medical", "quantity":1, "use_value":24.0}])
 	mgr2._maintain_bot_needs(member, 0.1)
@@ -443,6 +445,58 @@ func run() -> void:
 	check(waited and arrived and not member.has("_regroup"),
 		"El lider espera la llegada real y despues libera al grupo (lider=%s, miembro=%s, distancia=%.1f)" %
 		[member.get("_act"), mate.get("_act"), mate.proxy.global_position.distance_to(waiting_at)])
+
+	# El mismo líder vuelve a llamar a su acompañante tras pedirle que espere.
+	member["team_leader_id"] = 7
+	follower.set_meta("team_leader_id", 7)
+	member["aggro_target"] = null
+	member["_s_foe"] = null
+	member["_s_predator"] = null
+	human.global_position = follower.global_position + Vector3(12, 0, 0)
+	mgr2.on_chat_received(901, 7, "Tester", "Quédate aquí")
+	mgr2._tick_teammate_behavior(member, human, 0.1)
+	check(member.sitting and member.follow_mode == "stay", "Al esperar se sienta de verdad")
+	var rel_follow := mgr2.get_bot_relationship(901, "tester_7")
+	var helped_before := int(rel_follow.get("helped", 0))
+	member["sleeping"] = true
+	mgr2.on_chat_received(901, 7, "Tester", "Sígueme")
+	mgr2.on_chat_received(901, 7, "Tester", "Sígueme")
+	check(not member.sitting and not member.sleeping and member.follow_mode == "follow"
+		and follower.get_meta("bot_follow_mode") == "follow" and fnet.players[901].bot_follow_mode == "follow",
+		"El seguidor se incorpora al recibir la orden y publica el cambio")
+	check(int(mgr2.get_bot_relationship(901, "tester_7").get("helped", 0)) == helped_before,
+		"Repetir la orden no concede favores ficticios al líder")
+	mgr2.on_chat_received(901, 7, "Tester", "Quédate aquí")
+	mgr2._tick_teammate_behavior(member, human, 0.1)
+	var leader_pos := human.global_position
+	human.global_position += Vector3(80, 0, 0)
+	mgr2.on_chat_received(901, 7, "Tester", "¡Ayúdame!")
+	check(not member.has("_regroup") and member.follow_mode == "stay", "Un auxilio lejano no revela la posición del líder")
+	human.global_position = leader_pos
+	mgr2.on_chat_received(901, 7, "Tester", "¡Ayúdame!")
+	var call_pos := human.global_position
+	check(member.get("_regroup", {}).get("pos") == call_pos and member.follow_mode == "follow"
+		and not member.sitting and member.team_leader_id == 7, "El auxilio del líder sustituye la espera")
+	for i in 80:
+		mgr2._tick_bot(member, 0.1)
+		if not member.has("_regroup"): break
+	check(follower.global_position.distance_to(call_pos) <= 3.0 and not member.has("_regroup"),
+		"El seguidor llega caminando al punto de auxilio")
+	mgr2.on_chat_received(901, 7, "Tester", "Quédate aquí")
+	var stranger := _make_human_proxy(world, 79, call_pos + Vector3(5, 0, 0))
+	var rel_other := mgr2._chat_touch_rel(901, "tester_79", "Otro")
+	rel_other.trust = 0.95
+	rel_other.hostility = 0.0
+	var last_target: Vector3 = member.explore_target
+	mgr2.on_chat_received(901, 79, "Otro", "¡Ayúdame!")
+	check(member.team_leader_id == 7 and member.follow_mode == "stay" and not member.has("_regroup")
+		and member.explore_target == last_target, "Otra persona no puede contradecir la espera del líder")
+	mgr2.on_chat_received(901, 7, "Tester", "Vete")
+	mgr2.on_chat_received(901, 79, "Otro", "¡Ayúdame!")
+	check(member.team_leader_id == 0 and not member.has("_regroup") and member.explore_target == stranger.global_position,
+		"Un superviviente libre puede acudir a otra persona sin que esta pase a liderarlo")
+	world.server_proxies.erase(79)
+	stranger.queue_free()
 
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(mem_path))
 	print("BotConvinceRegression: %d failures" % failures)

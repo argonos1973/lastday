@@ -38,6 +38,7 @@ func run():
  # (_bot_is_freezing dispara rescate/sueno en el tick; decide ni se consulta.
  #  Aqui se verifica que la cadena existe y corta el flujo.)
  var vstats := SurvivalStats.new()
+ root.add_child(vstats)
  vstats.body_temperature = 34.0
  b["vstats"] = vstats
  check(manager._bot_is_freezing(b), "freezing detected upstream of decision engine")

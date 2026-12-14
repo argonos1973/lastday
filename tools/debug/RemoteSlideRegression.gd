@@ -37,6 +37,91 @@ class FakePuppet extends Node3D:
 	func puppet_apply_visuals(a, b, c, d = []) -> void:
 		pass
 
+class BotFloorWorld extends "res://scripts/Main.gd":
+	var local_floor := 0.025
+	var probes := 0
+	func _ready() -> void:
+		set_process(false)
+	func _get_exact_ground_y(_x: float, _z: float, from_y: float = 500.0) -> float:
+		probes += 1
+		return 2.8 if from_y >= 2.8 and from_y < 3.2 else local_floor
+
+func _check_bot_replication(world: Node3D) -> void:
+	var scene := BotFloorWorld.new()
+	world.add_child(scene)
+	var network := FakeNet.new()
+	scene.add_child(network)
+	scene.net = network
+	var bot := FakePuppet.new()
+	scene.add_child(bot)
+	scene.remote_players[901] = bot
+	var state := {"pos": Vector3.ZERO, "rot": 0.0, "anim": "idle"}
+	network.players[901] = state
+	scene.local_floor = 0.095
+	for tick in range(12):
+		scene._update_remote_players()
+	check(is_equal_approx(bot.position.y, 0.07) and scene.probes == 1,
+		"a stationary bot uses the local floor once and ignores the ceiling")
+	state.pos = Vector3(0.1, 0.06, 0.0)
+	for tick in range(6):
+		scene._update_remote_players()
+	check(is_equal_approx(bot.position.y, 0.13) and scene.probes == 1,
+		"a cached ground correction follows a slope between probes")
+	state.anim = preload("res://scripts/LadderClimbAnimation.gd").NAME
+	state.pos = Vector3(0.1, 3.6, 0)
+	for tick in range(14):
+		scene._update_remote_players()
+	check(is_equal_approx(bot.position.y, 3.6) and bot.last_anim == state.anim,
+		"bot ascends a vertical ladder without changing XZ")
+	state.anim = "stairs"
+	state.pos = Vector3(0, 2.1, 0)
+	for tick in range(14):
+		scene._update_remote_players()
+	check(is_equal_approx(bot.position.y, 2.1) and scene.probes == 1,
+		"stairs keep authoritative height instead of sampling another floor")
+	state.anim = "swim"
+	state.pos = Vector3(0, -0.75, 0)
+	for tick in range(14):
+		scene._update_remote_players()
+	check(is_equal_approx(bot.position.y, -0.75) and scene.probes == 1,
+		"swimming keeps the bot at water height without probing the bed")
+	state.anim = "idle"
+	state.pos = Vector3.ZERO
+	scene.local_floor = 0.025
+	scene._update_remote_players()
+	check(scene.probes == 2 and bot.last_anim == "idle" and is_zero_approx(bot.get_meta("puppet_move_speed")),
+		"stepping ashore invalidates the probe without inventing a stride")
+	state.pos = Vector3(0, 4, 0)
+	for tick in range(14):
+		scene._update_remote_players()
+	check(scene.probes == 3 and is_equal_approx(bot.position.y, 4.0),
+		"height-only transition keeps the upper floor over a local stairwell gap")
+	state.pos = Vector3(30, 0, 0)
+	scene._update_remote_players()
+	check(bot.position == state.pos and bot.last_anim == "idle" and is_zero_approx(bot.get_meta("puppet_move_speed")),
+		"bot teleport snaps without a one-frame sprint")
+	for dt: float in [0.05, 2.0 / 30.0]:
+		bot.position = Vector3.ZERO
+		bot.rotation.y = 0.0
+		state.anim = "sneak_walk"
+		state.rot = 1.0
+		for i in range(24):
+			state.pos = Vector3((i + 1) * dt * 2.0, 0, 0)
+			scene._update_remote_players(dt)
+			if i == 0:
+				check(is_equal_approx(bot.rotation.y, 1.0 - pow(0.55, dt / 0.05)),
+					"bot turning accounts for actual client interval")
+		check(absf(float(bot.get_meta("puppet_move_speed")) - 2.0) < 0.01,
+			"crouch stride stays at 2 m/s with a %.3f second interval" % dt)
+	var human := FakePuppet.new()
+	scene.add_child(human)
+	scene.remote_players[7] = human
+	network.players[7] = {"pos": Vector3(1, 0.1, 0), "rot": 1.0, "anim": "walk"}
+	scene._update_remote_players(2.0 / 30.0)
+	check(human.position.is_equal_approx(Vector3(0.45, 0.045, 0)) and is_equal_approx(human.rotation.y, 0.45),
+		"human avatars keep existing interpolation without bot floor corrections")
+	scene.free()
+
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -44,6 +129,7 @@ func run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	current_scene = world
+	_check_bot_replication(world)
 	var main = MainScript.new()
 	world.add_child(main)
 	var fnet := FakeNet.new()

@@ -1788,6 +1788,7 @@ func _process(delta: float) -> void:
 	if net != null and net.is_connected:
 		_net_sync_timer += delta
 		if _net_sync_timer >= 0.05:
+			var sync_elapsed := _net_sync_timer
 			_net_sync_timer = 0.0
 			profile_started = Time.get_ticks_usec() if client_profiler != null else 0
 			_sync_local_player_state()
@@ -1795,7 +1796,7 @@ func _process(delta: float) -> void:
 			# Remote transforms and puppet visuals do not need a full-frame pass;
 			# network state is already sampled at 20 Hz.
 			profile_started = Time.get_ticks_usec() if client_profiler != null else 0
-			_update_remote_players()
+			_update_remote_players(sync_elapsed)
 			if client_profiler != null: client_profiler.record_section("main.remote_network_players", profile_started)
 		_inv_sync_timer += delta
 		if _inv_sync_timer >= 2.0:
@@ -6181,9 +6182,29 @@ func _build_inventory_sync_extra(actual_held) -> Dictionary:
 func _remote_puppet_needs_respawn(rp: Node3D, anim: String) -> bool:
 	return rp.get("is_dead") == true and not anim.to_lower().contains("dead")
 
-func _update_remote_players() -> void:
+# The server already includes the 2.5 cm sole offset in a bot's origin.
+# Only correct small discrepancies with the local ground mesh. A ray from
+# three metres above the bot could pick a ceiling or an upper landing.
+func _remote_bot_floor_y(rp: Node3D, pos: Vector3, anim: String) -> float:
+	if anim == preload("res://scripts/LadderClimbAnimation.gd").NAME or anim == "stairs" or anim == "swim":
+		if rp.has_meta("bot_floor_sample"):
+			rp.remove_meta("bot_floor_sample")
+		return pos.y
+	var last: Vector3 = rp.get_meta("bot_floor_sample", Vector3.INF)
+	if absf(pos.x - last.x) > 0.4 or absf(pos.z - last.z) > 0.4 or absf(pos.y - last.y) > 0.12:
+		var floor_y := _get_exact_ground_y(pos.x, pos.z, pos.y + 0.35) - 0.025
+		var difference := floor_y - pos.y
+		rp.set_meta("bot_floor_sample", pos)
+		# Cache the correction, not an absolute Y that would freeze slopes.
+		rp.set_meta("bot_floor_offset", difference if absf(difference) <= 0.25 else 0.0)
+	return pos.y + float(rp.get_meta("bot_floor_offset", 0.0))
+
+func _update_remote_players(sync_elapsed: float = 0.05) -> void:
 	if net == null:
 		return
+	# At 30 FPS a nominal 50 ms interval actually spans two 33 ms frames.
+	var bot_dt := maxf(sync_elapsed, 0.001)
+	var bot_blend := 1.0 - pow(0.55, bot_dt / 0.05)
 	# Remove remote players no longer in the player list
 	var stale_pids: Array = []
 	for pid in remote_players.keys():
@@ -6207,21 +6228,11 @@ func _update_remote_players() -> void:
 			_spawn_remote_player(pid)
 			continue
 		var target_pos: Vector3 = data.get("pos", Vector3(8.0, 0.4, 2.5))
-		if SurvivorBotManagerScript.is_bot_peer_id(int(pid)) or bool(data.get("is_ai_bot", false)):
-			# El raycast de suelo sale ~0.4 m de radio por llamada: cachear por
-			# puppet y solo re-sondear cuando el XZ se movio de verdad. Con un
-			# bot quieto el coste por frame pasa de un raycast a 3 flotantes.
-			var gy: float = float(rp.get_meta("puppet_ground_y", -INF))
-			var gx: float = float(rp.get_meta("puppet_ground_x", INF))
-			var gz: float = float(rp.get_meta("puppet_ground_z", INF))
-			if absf(target_pos.x - gx) > 0.4 or absf(target_pos.z - gz) > 0.4:
-				gy = _get_exact_ground_y(target_pos.x, target_pos.z, target_pos.y + 3.0)
-				rp.set_meta("puppet_ground_y", gy)
-				rp.set_meta("puppet_ground_x", target_pos.x)
-				rp.set_meta("puppet_ground_z", target_pos.z)
-			target_pos.y = gy - 0.025
 		var target_rot: float = data.get("rot", 0.0)
 		var anim: String = data.get("anim", "idle")
+		var is_bot := SurvivorBotManagerScript.is_bot_peer_id(int(pid)) or bool(data.get("is_ai_bot", false))
+		if is_bot:
+			target_pos.y = _remote_bot_floor_y(rp, target_pos, anim)
 		if _remote_puppet_needs_respawn(rp, anim):
 			# Respawn bajo el mismo peer_id (bots siempre reusan el id): el
 			# puppet sigue siendo un cadaver desnudo que solo se desliza por
@@ -6303,17 +6314,24 @@ func _update_remote_players() -> void:
 			else:
 				var dist: float = rp.global_position.distance_to(target_pos)
 				var smooth_pos: Vector3
+				var blend := bot_blend if is_bot else 0.45
 				if dist > 8.0 or dist < 0.04:
 					# Teleport/desync grande o cola residual: asentar directo.
 					smooth_pos = target_pos
 				else:
-					smooth_pos = rp.global_position.lerp(target_pos, 0.45)
-				var smooth_rot: float = lerp_angle(rp.rotation.y, target_rot, 0.45)
+					smooth_pos = rp.global_position.lerp(target_pos, blend)
+				var smooth_rot: float = lerp_angle(rp.rotation.y, target_rot, blend)
 				# La locomoción obedece al desplazamiento real del puppet: el
 				# sender frena en seco y ya manda "idle" mientras el puppet aun
 				# recorre el arrastre del lerp — sin corregirlo el personaje se
 				# ve deslizarse por el suelo en pose idle.
-				var tick_speed: float = rp.global_position.distance_to(smooth_pos) / 0.05
+				var tick_speed: float
+				if is_bot:
+					# Neither a change of floor nor a teleport is a stride.
+					var travel := smooth_pos - rp.global_position
+					tick_speed = Vector2(travel.x, travel.z).length() / bot_dt if dist <= 8.0 else 0.0
+				else:
+					tick_speed = rp.global_position.distance_to(smooth_pos) / 0.05
 				rp.set_meta("puppet_move_speed", tick_speed)
 				var eff_anim := _puppet_effective_anim(rp, anim, tick_speed)
 				if rp.has_method("puppet_apply"):

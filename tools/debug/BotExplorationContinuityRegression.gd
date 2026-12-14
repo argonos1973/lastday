@@ -87,5 +87,68 @@ func run() -> void:
 	DirAccess.remove_absolute(memory_file)
 	env.world.free()
 	env.net.free()
+	_check_exploration_floors(supplies)
 	print("BotExplorationContinuityRegression errors=", failures)
 	quit(int(failures > 0))
+
+func _check_exploration_floors(supplies: Array) -> void:
+	var env := _new_world(12.0, 18.0)
+	var mgr: DayMgr = env.mgr
+	var b: Dictionary = mgr.bots[902]
+	var lobby := Vector3(160, .12, 35)
+	var first := Vector3(160, 4.02, 35)
+	var second := Vector3(160, 7.92, 35)
+	mgr._poi_cache_built = true
+	mgr._poi_cache = [{"kind":"city","pos":lobby}, {"kind":"city","pos":first}, {"kind":"city","pos":second}]
+	_place_bot(b, first, {"inventory":supplies})
+	b.camp_spot = first
+	b.ai_directive = {"action":"explore", "mode":"poi", "_dest_pos":lobby}
+	mgr._mark_poi_visited(b, first)
+	check(b._mem.visited == [mgr._poi_id(mgr._poi_cache[1])] and not b.ai_directive.get("_visit_done", false),
+		"visiting an upper floor never counts as entering the lobby directly below")
+	check(mgr._is_pos_already_visited(b, first) and not mgr._is_pos_already_visited(b, second),
+		"a planned trip to a different floor is still a new visit")
+	b.explore_target = first
+	b.explore_dwell = 0.0
+	mgr._tick_bot(b, .25)
+	check(b.explore_target == lobby and not b.ai_directive.get("_visit_done", false),
+		"a new destination directly below replaces the old floor and requires a descent")
+	(b.proxy as Node3D).global_position = lobby
+	b.pos = lobby
+	mgr._tick_bot(b, .25)
+	check(b.ai_directive.get("_visit_done", false) and b._mem.visited.size() == 2,
+		"arriving at the lobby completes the visit")
+	mgr._mark_poi_visited(b, second)
+	mgr._compact_known_locations(b._mem)
+	check(b._mem.visited.size() == 3 and b._mem.known_locations.size() == 1,
+		"three floor visits share one building memory")
+	_place_bot(b, lobby, {"hunger":20.0,"inventory":[]})
+	b.ai_directive = {}
+	b._food_trip = {"pos":first}
+	check(mgr._bot_try_forage(b, .25) and b.get("_food_trip", {}).get("pos") == first,
+		"a food stop on the floor above still requires taking the stairs")
+	var summit := Vector3(-375, mgr._ground_y(-375, -375), -375)
+	check(summit.y > 50 and mgr._at_exploration_level(summit, Vector3(-375, .4, -375)),
+		"low outdoor markers remain reachable on high terrain")
+	# DayMgr can walk in XZ only. Simulate a real ascent, then a missing
+	# staircase. Only the latter should abandon the target, without a visit.
+	var upper := second + Vector3.UP * 4.0
+	mgr._poi_cache.append({"kind":"city", "pos":upper})
+	b.erase("_food_trip")
+	b.explore_target = upper
+	for tick in range(1, 17):
+		b["_ground_tick"] = tick
+		b.proxy.global_position = lobby + Vector3.UP * tick * .2
+		mgr._move_bot_travel(b, upper, 0.0, 3.5, 6.2, .5)
+	check(not mgr._is_goal_blacklisted(b, upper), "vertical progress keeps the route even without horizontal movement")
+	for tick in range(17, 31):
+		b["_ground_tick"] = tick
+		mgr._move_bot_travel(b, upper, 0.0, 3.5, 6.2, .5)
+		if b.explore_target == Vector3.INF:
+			break
+	check(b.explore_target == Vector3.INF and mgr._is_goal_blacklisted(b, upper) and not mgr._is_goal_blacklisted(b, lobby),
+		"standing below an inaccessible destination reroutes without blocking the lobby")
+	check(not mgr._is_pos_already_visited(b, upper) and b.get("_last_nav_block", {}).get("reason") == "level_stalled",
+		"an unreachable floor is diagnosed and never credited as visited")
+	env.world.free()
+	env.net.free()

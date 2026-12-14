@@ -1105,9 +1105,48 @@ func _s30() -> void:
 	check(float(b.hunger) > hunger_before and not b.has("_food_trip"),
 		"S30 come la seta que aparece en ruta sin esperar a llegar al destino lejano")
 
+func _s6() -> void:
+	# ---- S6: hambre y sed criticas — expedicion dirigida ----
+	print("S6: hambre/sed criticas")
+	var env := _new_world(13.0)
+	var w: SimWorld = env["world"]
+	var mgr: SurvivorBotManagerScript = env["mgr"]
+	w.river_segs = [{"center": Vector3(100.0, 0.0, 0.0), "size": Vector2(10.0, 10.0), "yaw": 0.0}]
+	w.water_rect = Rect2(95.0, -5.0, 10.0, 10.0)
+	for i in range(24):
+		_spawn_food_action(w, "s6_seta%d" % i, Vector3(60.0 + i % 4, 0.4, float(i - 7)), 30.0)
+	for i in range(24):
+		_spawn_food_action(w, "s6_setab%d" % i, Vector3(-40.0 + i % 4, 0.4, float(i - 7)), 30.0)
+	for i in range(24):
+		_spawn_food_action(w, "s6_setac%d" % i, Vector3(10.0, 0.4, 40.0 + i % 6), 30.0)
+	# Leña y piedra de verdad en la zona: al volver empapado del rio el
+	# rescate por frio corta el arbusto, recoge los palos del suelo, junta
+	# las piedras y enciende la fogata donde esta — sin caminar a ciegas.
+	for i in range(4):
+		_spawn_mat_action(w, "s6_bush%d" % i, "fell_bush", Vector3(14.0 + i * 3.0, 0.4, -12.0 - i * 2.0))
+	for i in range(3):
+		_spawn_mat_action(w, "s6_stone%d" % i, "stone", Vector3(10.0 + i * 2.0, 0.4, -8.0 + i * 3.0))
+	var b: Dictionary = mgr.bots[901]
+	_place_bot(b, Vector3(0.0, 0.4, 0.0), {"hunger": 12.0, "thirst": 9.0, "sleep": 60.0,
+		"inventory": [{"name": "Cuchillo", "type": "weapon", "weight": 0.4, "quantity": 1, "use_value": 0.0}]})
+	var reps := simulate(env, [b])
+	print(_report_line(reps[0], b))
+	var st6: SurvivalStats = b["vstats"]
+	check(not st6.dead, "S6 sobrevive alcanzando las fuentes dirigidas")
+	# Se mide que BEBIO (actos reales en el rio y sed por encima de la
+	# letal de partida), no un nivel final arbitrario: sin comer de mas ya
+	# no recibe agua "gratis" de la comida y amanece con la sed que toca.
+	check(int(reps[0]["acts"].get("drink", 0)) > 0 and st6.thirst > 15.0,
+		"S6 bebio en el rio a 100 m (sed 9 -> %.0f, %d ticks bebiendo)" % [st6.thirst, int(reps[0]["acts"].get("drink", 0))])
+	check(st6.hunger > 12.0, "S6 forrajeo la seta a 120 m (hambre %.0f)" % st6.hunger)
+
 func run() -> void:
 	seed(911)
 	var t0 := Time.get_ticks_msec()
+	if "--only-s6" in OS.get_cmdline_user_args():
+		_s6()
+		quit(1 if failures else 0)
+		return
 	if "--only-s20" in OS.get_cmdline_user_args():
 		_s20()
 		quit(1 if failures else 0)
@@ -1341,39 +1380,7 @@ func run() -> void:
 	check(int(b["team_leader_id"]) == 1, "S5 conserva su equipo tras dormir")
 	check(not (b["vstats"] as SurvivalStats).dead, "S5 sobrevive")
 
-	# ---- S6: hambre y sed criticas — expedicion dirigida ----
-	print("S6: hambre/sed criticas")
-	env = _new_world(13.0)
-	w = env["world"]
-	mgr = env["mgr"]
-	w.river_segs = [{"center": Vector3(100.0, 0.0, 0.0), "size": Vector2(10.0, 10.0), "yaw": 0.0}]
-	w.water_rect = Rect2(95.0, -5.0, 10.0, 10.0)
-	for i in range(24):
-		_spawn_food_action(w, "s6_seta%d" % i, Vector3(60.0 + i % 4, 0.4, float(i - 7)), 30.0)
-	for i in range(24):
-		_spawn_food_action(w, "s6_setab%d" % i, Vector3(-40.0 + i % 4, 0.4, float(i - 7)), 30.0)
-	for i in range(24):
-		_spawn_food_action(w, "s6_setac%d" % i, Vector3(10.0, 0.4, 40.0 + i % 6), 30.0)
-	# Leña y piedra de verdad en la zona: al volver empapado del rio el
-	# rescate por frio corta el arbusto, recoge los palos del suelo, junta
-	# las piedras y enciende la fogata donde esta — sin caminar a ciegas.
-	for i in range(4):
-		_spawn_mat_action(w, "s6_bush%d" % i, "fell_bush", Vector3(14.0 + i * 3.0, 0.4, -12.0 - i * 2.0))
-	for i in range(3):
-		_spawn_mat_action(w, "s6_stone%d" % i, "stone", Vector3(10.0 + i * 2.0, 0.4, -8.0 + i * 3.0))
-	b = mgr.bots[901]
-	_place_bot(b, Vector3(0.0, 0.4, 0.0), {"hunger": 12.0, "thirst": 9.0, "sleep": 60.0,
-		"inventory": [{"name": "Cuchillo", "type": "weapon", "weight": 0.4, "quantity": 1, "use_value": 0.0}]})
-	reps = simulate(env, [b])
-	print(_report_line(reps[0], b))
-	var st6: SurvivalStats = b["vstats"]
-	check(not st6.dead, "S6 sobrevive alcanzando las fuentes dirigidas")
-	# Se mide que BEBIO (actos reales en el rio y sed por encima de la
-	# letal de partida), no un nivel final arbitrario: sin comer de mas ya
-	# no recibe agua "gratis" de la comida y amanece con la sed que toca.
-	check(int(reps[0]["acts"].get("drink", 0)) > 0 and st6.thirst > 15.0,
-		"S6 bebio en el rio a 100 m (sed 9 -> %.0f, %d ticks bebiendo)" % [st6.thirst, int(reps[0]["acts"].get("drink", 0))])
-	check(st6.hunger > 12.0, "S6 forrajeo la seta a 120 m (hambre %.0f)" % st6.hunger)
+	_s6()
 
 	# ---- S7: la fogata se apaga a media noche ----
 	print("S7: fogata que expira")

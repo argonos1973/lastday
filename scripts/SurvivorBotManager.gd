@@ -9,6 +9,7 @@ const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
 const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
+const Awareness = preload("res://scripts/bot_ai/BotAwareness.gd")
 var boat_travel:=BoatTravel.new()
 
 # Gestor de Supervivientes IA (bots con modelo, ropa, inventario y acciones reales):
@@ -2006,6 +2007,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# Refresco de sentidos a ~5 Hz escalonado entre bots. Un humano reacciona
 	# en ~0.2 s; escanear toda la fauna, jugadores y botin cada frame por bot
 	# era el mayor coste de la IA (get_nodes_in_group + distancias x3/frame).
+	# Contact is measured in simulation seconds, not one frame per scan.
+	b["_contact_elapsed"] = minf(1.0, float(b.get("_contact_elapsed", 0.0)) + delta)
 	b["sense_t"] = float(b.get("sense_t", 0.0)) - delta
 	if float(b["sense_t"]) <= 0.0 and (not _sense_budget_active or int(b["bot_id"]) == _sense_owner):
 		b["sense_t"] = 0.21 + fmod(float(b["bot_id"]) * 0.037, 0.08)
@@ -2087,7 +2090,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		_tick_fauna_hearing(b)
 		_pbm("hearing", _fh0)
 		var _sk0 := Time.get_ticks_usec()
-		_try_share_allied_knowledge(b, delta)
+		_try_share_allied_knowledge(b, float(b["_contact_elapsed"]))
+		b["_contact_elapsed"] = 0.0
 		_pbm("share_know", _sk0)
 		var _su0 := Time.get_ticks_usec()
 		_bot_social_update(b)
@@ -2385,7 +2389,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# distant camp when the current spot is safe for an uninterrupted nap.
 	var vst_med: SurvivalStats = b.get("vstats")
 	if vst_med != null and vst_med.sleep < 10.0 \
-			and not _bot_is_freezing(b) and (not _bot_night_supply_emergency(b) or _bot_supply_nap_needed(b)) \
+			and (not _bot_is_freezing(b) or _bot_needs_recovery_nap(b)) and (not _bot_night_supply_emergency(b) or _bot_supply_nap_needed(b)) \
 			and (b.get("_fire_ignition", {}) as Dictionary).is_empty() \
 			and float(b.get("consume_anim_t", 0.0)) <= 0.0 and not _bot_under_immediate_threat(b) \
 			and not _bot_should_wake(b, is_night) \
@@ -2729,6 +2733,11 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# esta excepcion con su propio 'desperate', pero no llega a setas ni
 	# frutales en mitad de la ciudad).
 	var desperate_food: bool = float(b["hunger"]) < 26.0 and not _bot_has_edible_food(proxy)
+
+	# Follow through on an accepted call before optional errands. Do not lose
+	# the underlying destination when the local plan reasserts its POI pin.
+	if not desperate_food and _bot_answer_call(b, delta):
+		return
 
 	# 4c) Caza de presas (ciervos/zorros) y aprovechamiento de cadáveres cuando
 	# falta comida o materiales animales (pieles, tendón para cuerda, hueso).
@@ -3225,17 +3234,15 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		var forced_pin = active_dir.get("_dest_pos")
 		if forced_pin is Vector3 and (forced_pin as Vector3) != Vector3.INF and not _is_goal_blacklisted(b, forced_pin):
 			var old_target: Vector3 = b.get("explore_target", Vector3.INF)
-			if old_target == Vector3.INF or Vector2(old_target.x - (forced_pin as Vector3).x, old_target.z - (forced_pin as Vector3).z).length() > 2.0:
+			if old_target == Vector3.INF or old_target.distance_squared_to(forced_pin) > 4.0:
 				b["explore_target"] = forced_pin
 				b["explore_dwell"] = 0.0
 				b["path_timer"] = 0.0
 	var cur_target: Vector3 = b.get("explore_target", Vector3.INF)
 	var flat_t := 9999.0
-	var dy_t := 0.0
 	if cur_target != Vector3.INF:
 		flat_t = Vector2(proxy.global_position.x - cur_target.x, proxy.global_position.z - cur_target.z).length()
-		dy_t = absf(proxy.global_position.y - cur_target.y)
-	if cur_target != Vector3.INF and flat_t < 4.0 and (cur_target.y < 1.8 or dy_t < 1.9):
+	if flat_t < 4.0 and _at_exploration_level(proxy.global_position, cur_target):
 		# Llegada: marca el sitio como visitado y para a saquear/mirar alrededor
 		_mark_poi_visited(b, cur_target)
 		b["explore_target"] = Vector3.INF
@@ -3244,8 +3251,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	if float(b.get("explore_dwell", 0.0)) > 0.0:
 		b["explore_dwell"] = maxf(0.0, float(b["explore_dwell"]) - delta)
 		if float(b["explore_dwell"]) > 0.0:
-			b["anim"] = "idle"
 			b["_act"] = "dwell"
+			_bot_idle_look(b, delta, float(b["explore_dwell"]))
 			return
 	# Choose the next leg as the stop ends, before settlement can claim an
 	# apparently idle bot. Survival and deliberate trips home run above.
@@ -3263,7 +3270,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		var dwell := float(b.get("patrol_dwell", 0.0))
 		if dwell > 0.0:
 			b["patrol_dwell"] = dwell - delta
-			b["anim"] = "idle"
+			_bot_idle_look(b, delta, dwell - delta)
 			return
 		var p_idx := int(b["patrol_idx"]) % patrol.size()
 		var goal: Vector3 = patrol[p_idx]
@@ -3283,9 +3290,35 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	proxy.set_meta("saved_held_item", move_item)
 	_move_bot_travel(b, cur_target, flat_t, 3.5, 6.2, delta)
 
+func _bot_idle_look(b: Dictionary, delta: float, remaining: float) -> void:
+	_stop_bot_motion(b)
+	Awareness.look_around(b, delta, remaining, float(_get_bot_personality(b).get("curiosity", 0.5)))
+
 # Los tres tipos de viaje conservan el estado de carrera. Antes solo lo
 # guardaba explorar: volver a casa alternaba run/walk alrededor de 55 energia.
 func _move_bot_travel(b: Dictionary, goal: Vector3, dist: float, walk_speed: float, run_speed: float, delta: float) -> void:
+	# Standing directly below a destination can fool horizontal navigation
+	# into reporting arrival indefinitely. Count only uninterrupted travel
+	# attempts, and give the indoor router time to find the staircase.
+	var actor: Node3D = b.get("proxy") if dist < 7.0 else null
+	if is_instance_valid(actor) and not _at_exploration_level(actor.global_position, goal) \
+			and (b.get("climb_route", []) as Array).is_empty():
+		var pos := actor.global_position
+		var watch: Dictionary = b.get("_level_watch", {})
+		var tick := int(b.get("_ground_tick", 0))
+		if watch.is_empty() or int(watch.tick) != tick - 1 or goal.distance_squared_to(watch.goal) > 0.25 \
+				or pos.distance_squared_to(watch.anchor) > 0.25:
+			watch = {"goal": goal, "anchor": pos, "seconds": 0.0}
+		watch.tick = tick
+		watch.seconds += delta
+		b["_level_watch"] = watch
+		if watch.seconds >= 6.0:
+			b.erase("_level_watch")
+			_abandon_unreachable_goal(b, goal, "level_stalled")
+			_stop_bot_motion(b)
+			return
+	elif b.has("_level_watch"):
+		b.erase("_level_watch")
 	var previous_goal: Variant = b.get("_travel_gait_goal")
 	if not (previous_goal is Vector3) or (previous_goal as Vector3).distance_squared_to(goal) > 25.0:
 		b["_expl_run"] = false
@@ -3432,13 +3465,22 @@ func _poi_id(p: Dictionary) -> String:
 		return "%s:%d:%d:%d" % [str(p.get("kind", "?")), int(pp.x), int(pp.y), int(pp.z)]
 	return "%s:%d:%d" % [str(p.get("kind", "?")), int(pp.x), int(pp.z)]
 
+func _at_exploration_level(actor: Vector3, target: Vector3) -> bool:
+	if absf(actor.y - target.y) < 1.9:
+		return true
+	# Some outdoor markers use a nominal low Y on uneven terrain. Accept
+	# those from the ground, never from a floor or roof above the marker.
+	return target.y < 1.8 and absf(actor.y - _ground_y(actor.x, actor.z)) < 1.9
+
 func _mark_poi_visited(b: Dictionary, pos: Vector3) -> void:
 	var mem: Dictionary = b.get("_mem", {})
 	var visited: Array = mem.get("visited", [])
 	var bid := int(b.get("bot_id", 0))
 	for p in _explore_pois():
 		var pp: Vector3 = p["pos"]
-		if Vector2(pos.x - pp.x, pos.z - pp.z).length() < 12.0 and (pp.y < 2.2 or absf(pos.y - pp.y) < 2.4):
+		# Known locations share building-wide risk. Actual visits retain
+		# the floor in _poi_id, even for the lobby below another waypoint.
+		if absf(pos.y - pp.y) < 2.4 and Vector2(pos.x - pp.x, pos.z - pp.z).length_squared() < 144.0:
 			var id := _poi_id(p)
 			if visited.has(id):
 				visited.erase(id)
@@ -3463,7 +3505,7 @@ func _mark_poi_visited(b: Dictionary, pos: Vector3) -> void:
 				if not did.is_empty():
 					matches = did == _poi_id(p)
 				elif dpos != Vector3.INF:
-					matches = Vector2(dpos.x - pp.x, dpos.z - pp.z).length() < 14.0
+					matches = absf(dpos.y - pp.y) < 2.4 and Vector2(dpos.x - pp.x, dpos.z - pp.z).length_squared() < 196.0
 				else:
 					var oks: Array = dd.get("only_kinds", [])
 					matches = oks.is_empty() or oks.has(str(p.get("kind", "wild")))
@@ -3488,7 +3530,7 @@ func _is_pos_already_visited(b: Dictionary, pos: Vector3) -> bool:
 		return false
 	for p in _explore_pois():
 		var pp: Vector3 = p["pos"]
-		if Vector2(pos.x - pp.x, pos.z - pp.z).length() < 14.0:
+		if absf(pos.y - pp.y) < 2.4 and Vector2(pos.x - pp.x, pos.z - pp.z).length_squared() < 196.0:
 			if visited.has(_poi_id(p)):
 				return true
 	return false
@@ -4189,10 +4231,9 @@ func _maintain_bot_needs(b: Dictionary, delta: float) -> void:
 			var it = inv[i]
 			if not (it is Dictionary):
 				continue
-			var nm := str(it.get("name", ""))
-			var tp := str(it.get("type", ""))
-			if tp != "water" and not nm.contains("agua") and not nm.contains("Cantimplora"):
+			if not _bot_drinkable_item(it):
 				continue
+			var nm := str(it.get("name", ""))
 			it["quantity"] = int(it.get("quantity", 1)) - 1
 			if int(it["quantity"]) <= 0:
 				inv.remove_at(i)
@@ -4234,7 +4275,10 @@ func _bot_treatment_pressed(b: Dictionary) -> bool:
 		return true
 	for key in ["_s_foe", "_s_predator"]:
 		var n := _sensed_node(b, key)
-		if n != null and proxy.global_position.distance_to(n.global_position) <= 10.0:
+		if n == null or proxy.global_position.distance_squared_to(n.global_position) > 100.0:
+			continue
+		# A calm animal must not block using the bandage we just made.
+		if key == "_s_foe" or InterruptionManager.predator_demands_response(b, n):
 			return true
 	return false
 
@@ -6358,7 +6402,7 @@ func _can_bot_hear_actor(b: Dictionary, target: Node3D, dist: float) -> bool:
 		var hpos: Vector3 = b.get("last_heard_pos", Vector3.INF)
 		var heard_actor := int(b.get("last_heard_actor", 0))
 		# A known shooter's noise must not reveal a different silent actor.
-		if heard_actor > 0 and _peer_id_for_actor(target) != heard_actor:
+		if heard_actor <= 0 or _peer_id_for_actor(target) != heard_actor:
 			return false
 		if hpos != Vector3.INF and target.global_position.distance_to(hpos) <= 18.0:
 			return true
@@ -7995,6 +8039,19 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	b["_ambush"] = {}
 	b["_meet_id"] = 0
 	b["_meet_promise"] = {}
+	for field in ["_social_contacts", "_gaze_pos", "_gaze_until", "_idle_look", "_ally_seen", "_contact_elapsed", "_asked"]:
+		b.erase(field)
+	# Peer IDs are reused. The next life cannot inherit the last location,
+	# a half-finished conversation or a promise to meet the previous one.
+	for other in bots.values():
+		other.get("_social_contacts", {}).erase(bot_id)
+		other.get("_ally_seen", {}).erase(bot_id)
+		if int(other.get("_asked", {}).get("id", 0)) == bot_id:
+			other.erase("_asked")
+		if int(other.get("_meet_promise", {}).get("id", 0)) == bot_id:
+			other["_meet_promise"] = {}
+		if int(other.get("_meet_id", 0)) == bot_id:
+			other["_meet_id"] = 0
 	b["team_leader_id"] = 0
 	proxy.set_meta("team_leader_id", 0)
 	b["respawn_timer"] = 0.0
@@ -8135,13 +8192,16 @@ func _bot_carried_water_value(proxy: Node3D) -> float:
 func _bot_has_drink(proxy: Node3D) -> bool:
 	return _bot_drink_count(proxy) > 0
 
+func _bot_drinkable_item(it: Dictionary) -> bool:
+	var nm := str(it.get("name", ""))
+	return (str(it.get("type", "")) in ["water", "drink"] or nm in ["Botella de agua", "Botella de agua llena", "Cantimplora"]) \
+		and nm != "Botella de plastico" and int(it.get("quantity", 1)) > 0 and float(it.get("durability", 100.0)) > 0.0
+
 func _bot_drink_count(proxy: Node3D) -> int:
 	var total := 0
 	for it in proxy.get_meta("saved_inventory", []):
-		if it is Dictionary:
-			var nm := str(it.get("name", ""))
-			if str(it.get("type", "")) == "water" or nm.contains("agua") or nm.contains("Cantimplora"):
-				total += int(it.get("quantity", 1))
+		if it is Dictionary and _bot_drinkable_item(it):
+			total += int(it.get("quantity", 1))
 	return total
 
 # Recipientes para agua (llenos o vacios): un superviviente solo necesita una
@@ -8954,6 +9014,63 @@ func _bot_formation_slot(b: Dictionary, leader: Node3D, lpos: Vector3) -> Vector
 			cand = lpos
 	return cand
 
+func _social_visible(b: Dictionary, actor: Node3D, radius := Awareness.SIGHT) -> bool:
+	if bool(b.get("sleeping", false)) or not Awareness.present(actor):
+		return false
+	var origin: Vector3 = b["proxy"].global_position
+	var offset := actor.global_position - origin
+	if offset.length_squared() > radius * radius or not Awareness.in_view(b, offset):
+		return false
+	return offset.length() <= _effective_human_sight(actor, radius) and _bot_clear_to_actor(origin, actor)
+
+# Only a visible companion or a message can update a meeting point.
+# Footsteps are a reason to look around, not evidence of someone's identity.
+func _social_position(b: Dictionary, peer: int, actor: Node3D) -> Vector3:
+	if not Awareness.present(actor):
+		return Vector3.INF
+	if _social_visible(b, actor):
+		Awareness.remember(b, peer, actor.global_position)
+		return actor.global_position
+	return Awareness.last_position(b, peer)
+
+func _accept_bot_call(b: Dictionary, caller: int) -> void:
+	var sender: Node3D = bots.get(caller, {}).get("proxy")
+	if not Awareness.present(sender):
+		return
+	Awareness.remember(b, caller, sender.global_position, true)
+	b["_meet_id"] = caller
+	b["_meet_promise"] = {"id": caller, "kind": "help", "t": Time.get_ticks_msec(), "point": sender.global_position}
+	b["_soc_t"] = 0.0
+	b["sitting"] = false
+	_record_milestone(int(b["bot_id"]), "first_rescue")
+
+func _bot_answer_call(b: Dictionary, delta: float) -> bool:
+	var promise: Dictionary = b.get("_meet_promise", {})
+	if promise.is_empty():
+		return false
+	var peer := int(promise["id"])
+	if peer != int(b.get("_meet_id", 0)) or Time.get_ticks_msec() - int(promise["t"]) >= BOT_HELP_PROMISE_MS:
+		return false
+	var point: Vector3 = promise.get("point", Vector3.INF)
+	if not point.is_finite() or _bot_vital_break(b) or not _bot_supply_goal_lit(b, point) \
+			or not (b.get("_food_trip", {}) as Dictionary).is_empty() or _is_goal_blacklisted(b, point):
+		return false
+	var actor: Node3D = b["proxy"]
+	var distance := actor.global_position.distance_to(point)
+	if distance > BOT_TEAM_MEET_DIST:
+		return false
+	if distance < 3.0:
+		_meet_promise_check(b)
+		if int(b.get("_meet_id", 0)) != peer:
+			return false
+		point = promise["point"]
+		distance = actor.global_position.distance_to(point)
+	b["_act"] = "assist"
+	b["sitting"] = false
+	b["crouching"] = false
+	_move_bot_travel(b, point, distance, 3.6, 6.0, delta)
+	return true
+
 # Auxilio prometido por chat (_meet_promise): mientras el _meet_id siga vivo
 # y dentro del plazo la promesa esta en marcha. Si se pierde antes de llegar
 # (cambio de plan, orden, caducidad), el "ya voy" quedo en palabras — el que
@@ -8963,21 +9080,34 @@ func _meet_promise_check(b: Dictionary) -> void:
 	if promise.is_empty():
 		return
 	var pid := int(promise.get("id", 0))
-	if int(b.get("_meet_id", 0)) == pid and Time.get_ticks_msec() - int(promise.get("t", 0)) < BOT_HELP_PROMISE_MS:
-		return # promesa viva: sigue en camino
-	b["_meet_promise"] = {}
-	if pid <= 0:
-		return
 	var proxy: Node3D = b["proxy"]
-	if proxy == null or not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)):
-		return
 	var pb: Dictionary = bots.get(pid, {})
 	var pp: Node3D = pb.get("proxy")
-	if pb.is_empty() or pp == null or not is_instance_valid(pp) or bool(pp.get_meta("proxy_dead", false)):
-		return # ya no habia a quien socorrer
-	var d := proxy.global_position.distance_to(pp.global_position)
-	if d <= BOT_TEAM_FORM_DIST or d > BOT_TEAM_MEET_DIST:
-		return # llego a tiempo, o el grito le llego de demasiado lejos
+	var active := int(b.get("_meet_id", 0)) == pid
+	var valid := pid > 0 and Awareness.present(proxy) and Awareness.present(pp) \
+		and _bot_pair_can_cooperate(int(b["bot_id"]), pid)
+	# Al alcanzar el punto se cumple la promesa aunque ahora se vea al
+	# compañero en otro sitio. Un muro entre ambos aún exige dar la vuelta.
+	var point: Vector3 = promise.get("point", Vector3.INF)
+	var distance := proxy.global_position.distance_to(point) if valid and point.is_finite() else INF
+	var searched := distance < 3.0 and _has_clear_shot(proxy.global_position, point)
+	# Solo verlo de nuevo cambia la posición comunicada. No detectar al
+	# compañero oculto por el mero hecho de entrar o salir de un radio.
+	var visible := valid and not searched and _social_visible(b, pp)
+	if visible:
+		promise["point"] = pp.global_position
+		Awareness.remember(b, pid, pp.global_position)
+		distance = proxy.global_position.distance_to(pp.global_position)
+	var reachable := distance <= BOT_TEAM_MEET_DIST
+	var arrived := visible and distance <= BOT_TEAM_FORM_DIST
+	if active and reachable and not arrived and not searched and Time.get_ticks_msec() - int(promise.get("t", 0)) < BOT_HELP_PROMISE_MS:
+		return
+	b["_meet_promise"] = {}
+	if active:
+		b["_meet_id"] = 0
+	# Venir hasta las inmediaciones ya es buena fe aunque se pierda el contacto.
+	if not reachable or distance <= BOT_TEAM_FORM_DIST:
+		return
 	record_social_event(pid, "bot_%d" % int(b.get("bot_id", 0)), str(b.get("name", "")), "refused", 0.16, "ignored_help")
 
 # ¿Quiere este bot compañia? Los sociables/cooperativos viajan a reunirse con
@@ -9124,7 +9254,7 @@ func _bot_try_peace_gesture(b: Dictionary) -> void:
 		if oaggro != null and oaggro == proxy:
 			continue # el otro le esta apuntando: no es momento
 		var odist := proxy.global_position.distance_to((op as Node3D).global_position)
-		if odist > PEACE_GESTURE_DIST or odist < 5.0:
+		if odist > PEACE_GESTURE_DIST or odist < 5.0 or not _social_visible(b, op):
 			continue
 		var score := float(rel.get("fear", 0.0)) + float(rel.get("hostility", 0.0))
 		if score > best_score:
@@ -9171,9 +9301,11 @@ func _bot_social_update(b: Dictionary) -> void:
 	var my_key := "bot_%d" % my_id
 	_meet_promise_check(b)
 	_rel_time_decay(b)
+	if bool(b.get("sleeping", false)):
+		return
 	_bot_try_peace_gesture(b)
 	var lid := int(b.get("team_leader_id", 0))
-	if lid > 0:
+	if lid > 0 and int(b.get("_meet_promise", {}).get("id", 0)) != lid:
 		b["_meet_id"] = 0 # ya esta en equipo: no busca a nadie
 
 	# 1) Mantener o romper el equipo actual (solo si el lider es otro bot;
@@ -9196,7 +9328,8 @@ func _bot_social_update(b: Dictionary) -> void:
 					lb["team_leader_id"] = 0
 					if lp != null and is_instance_valid(lp):
 						lp.set_meta("team_leader_id", 0)
-			elif bots.has(llid) and int(bots[llid].get("team_leader_id", 0)) == 0:
+			elif bots.has(llid) and int(bots[llid].get("team_leader_id", 0)) == 0 \
+					and Awareness.present(bots[llid].get("proxy")) and _bot_pair_can_cooperate(my_id, llid):
 				b["team_leader_id"] = llid
 				proxy.set_meta("team_leader_id", llid)
 				lid = llid
@@ -9216,7 +9349,9 @@ func _bot_social_update(b: Dictionary) -> void:
 				b["team_leader_id"] = 0
 				proxy.set_meta("team_leader_id", 0)
 				lid = 0
-			elif randf() < 0.55:
+			elif proxy.global_position.distance_to(lp.global_position) <= BOT_TEAM_FORM_DIST \
+					and not bool(lb.get("sleeping", false)) and _bot_pair_can_cooperate(my_id, lid) \
+					and _social_visible(b, lp) and randf() < 0.55:
 				# Sobrevivir juntos consolida la confianza (aprendizaje persistente)
 				record_social_event(my_id, "bot_%d" % lid, str(lb.get("name", "")), "ally", 0.03, "equipo")
 
@@ -9226,9 +9361,17 @@ func _bot_social_update(b: Dictionary) -> void:
 	# provisioning leg or start following someone while reserves are critical.
 	var seeking_supplies := _bot_vital_break(b) or not (b.get("_forage", {}) as Dictionary).is_empty() \
 		or not (b.get("_food_trip", {}) as Dictionary).is_empty()
-	if seeking_supplies:
+	var promised_id := int((b.get("_meet_promise", {}) as Dictionary).get("id", 0))
+	if seeking_supplies and promised_id <= 0:
 		b["_meet_id"] = 0
-	if lid <= 0:
+	if lid <= 0 and promised_id > 0:
+		# A rescue is a commitment. The responder can still eat, warm up
+		# and run from danger, but won't switch to a nearer casual meeting.
+		var point: Vector3 = b["_meet_promise"]["point"]
+		if not seeking_supplies and point.is_finite():
+			b["explore_target"] = point
+			b["explore_dwell"] = 0.0
+	elif lid <= 0:
 		var already_leading := _bot_team_role(b) == "leader"
 		var my_faction := str(b.get("faction", ""))
 		var my_lead := _bot_lead_score(b)
@@ -9236,9 +9379,7 @@ func _bot_social_update(b: Dictionary) -> void:
 		var best_trust := -1.0
 		var meet_id := 0
 		var meet_dist := INF
-		# Un lider no sale a "hacer compañia", pero SI acude a un auxilio
-		# prometido: sin esta excepcion responde "ya voy" y nunca llega.
-		var promised_id := int((b.get("_meet_promise", {}) as Dictionary).get("id", 0))
+		var meeting := Vector3.INF
 		for oid in bots.keys():
 			if oid == my_id:
 				continue
@@ -9252,7 +9393,7 @@ func _bot_social_update(b: Dictionary) -> void:
 			if oid_lid > 0 and not is_bot_peer_id(oid_lid):
 				continue # sigue a un humano: no es un aliado libre
 			var odist := proxy.global_position.distance_to(op.global_position)
-			if odist > BOT_TEAM_MEET_DIST:
+			if odist > BOT_TEAM_MEET_DIST or bool(ob.get("sleeping", false)) or not _bot_pair_can_cooperate(my_id, oid):
 				continue
 			var okey := "bot_%d" % oid
 			var rel_out := get_bot_relationship(my_id, okey)
@@ -9265,18 +9406,25 @@ func _bot_social_update(b: Dictionary) -> void:
 			var host_gate := 0.55 if my_faction == "hostile" else 0.05
 			var form_trust := 0.18 if my_faction == "hostile" else BOT_TEAM_FORM_TRUST
 			var civil := float(rel_out.get("hostility", 0.0)) <= host_gate and float(rel_in.get("hostility", 0.0)) <= host_gate
-			if odist > BOT_TEAM_FORM_DIST:
-				# Iman social: lejos para convivir pero al alcance — un bot que
-				# quiere compañia viaja a reunirse con su aliado potencial.
-				if not seeking_supplies and (not already_leading or oid == promised_id) and civil and _bot_wants_company(b, rel_out) and odist < meet_dist:
-					meet_dist = odist
-					meet_id = oid
+			if not civil:
 				continue
-			if civil:
-				record_social_event(my_id, okey, str(ob.get("name", okey)), "ally", 0.05, "convive")
-				record_social_event(oid, my_key, str(b.get("name", my_key)), "ally", 0.05, "convive")
-				rel_out = get_bot_relationship(my_id, okey)
-				rel_in = get_bot_relationship(oid, my_key)
+			var visible := _social_visible(b, op)
+			if visible:
+				Awareness.remember(b, oid, op.global_position)
+			if odist > BOT_TEAM_FORM_DIST or not visible:
+				var last := Awareness.last_position(b, oid)
+				if not last.is_finite() or seeking_supplies or already_leading or not _bot_wants_company(b, rel_out):
+					continue
+				var distance := proxy.global_position.distance_to(last)
+				if distance > 3.0 and distance < meet_dist and not _is_goal_blacklisted(b, last):
+					meet_dist = distance
+					meet_id = oid
+					meeting = last
+				continue
+			record_social_event(my_id, okey, str(ob.get("name", okey)), "ally", 0.05, "convive")
+			record_social_event(oid, my_key, str(b.get("name", my_key)), "ally", 0.05, "convive")
+			rel_out = get_bot_relationship(my_id, okey)
+			rel_in = get_bot_relationship(oid, my_key)
 			if already_leading or seeking_supplies:
 				continue # quien ya lidera un equipo no se subordina a otro (evita ciclos)
 			var mutual := minf(float(rel_out.get("trust", 0.0)), float(rel_in.get("trust", 0.0)))
@@ -9295,6 +9443,8 @@ func _bot_social_update(b: Dictionary) -> void:
 			if _bot_team_size(target_id) >= BOT_TEAM_MAX_SIZE:
 				continue
 			if olid > 0:
+				if not _bot_pair_can_cooperate(my_id, target_id) or not _social_visible(b, tb_lead.get("proxy")):
+					continue
 				var lrel := get_bot_relationship(my_id, "bot_%d" % target_id)
 				var lrel_in := get_bot_relationship(target_id, my_key)
 				mutual = minf(float(lrel.get("trust", 0.0)), float(lrel_in.get("trust", 0.0)))
@@ -9315,15 +9465,12 @@ func _bot_social_update(b: Dictionary) -> void:
 			_record_milestone(my_id, "first_team")
 			_record_milestone(best_target, "first_lead")
 		elif meet_id > 0:
-			# Reencuentro: fijar la meta de exploracion en la posicion VIVA del
-			# aliado potencial (se reescribe cada ciclo, siguiendo su marcha)
-			# hasta entrar en radio de convivencia, donde crece la confianza.
+			# Only travel to the last observed or explicitly reported position.
 			var mb: Dictionary = bots.get(meet_id, {})
-			var mp: Node3D = mb.get("proxy")
 			var adir := _ai_active_directive(b)
 			var dir_busy := not adir.is_empty() and str(adir.get("action", "")) in ["return_home", "rest", "avoid_zone", "fortify_camp"]
-			if mp != null and is_instance_valid(mp) and not dir_busy and (b.get("_ambush", {}) as Dictionary).is_empty():
-				b["explore_target"] = mp.global_position
+			if not dir_busy and (b.get("_ambush", {}) as Dictionary).is_empty():
+				b["explore_target"] = meeting
 				b["explore_dwell"] = 0.0
 				b["_meet_id"] = meet_id
 				if float(b.get("_meet_ev_t", 0.0)) <= 0.0:
@@ -9835,18 +9982,23 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 		"threat":
 			rel["hostility"] = snappedf(clampf(float(rel.get("hostility", 0.0)) + 0.06, 0.0, 1.0), 0.001)
 			rel["fear"] = snappedf(clampf(float(rel.get("fear", 0.0)) + 0.05, 0.0, 1.0), 0.001)
-	# Un grito de ayuda o una propuesta de alianza mueve al aliado hacia el
-	# emisor: mismo iman social que los reencuentros (26 m -> equipo).
+	# Los gritos y las peticiones explícitas pasan por la misma decisión:
+	# no prometer primero para después contestar que está ocupado.
+	if sender_is_bot and intent == "help":
+		_chat_handle_request(tb, sender_id, sender_name, skey, true, "assist", "")
+		return
 	var hostile_me := str(tb.get("faction", "")) == "hostile"
 	var sender_hostile := sender_is_bot and str((bots.get(sender_id, {}) as Dictionary).get("faction", "")) == "hostile"
-	if (intent == "help" or intent == "alliance") and sender_is_bot and (not hostile_me or sender_hostile) \
-		and can_cooperate and int(tb.get("team_leader_id", 0)) == 0 and int(tb.get("_meet_id", 0)) == 0 \
-		and float(rel.get("trust", 0.0)) > 0.10:
+	if intent == "alliance" and sender_is_bot and (not hostile_me or sender_hostile) \
+		and can_cooperate and int(tb.get("team_leader_id", 0)) == 0 \
+		and int(tb.get("_meet_id", 0)) == 0 and float(rel.get("trust", 0.0)) > 0.10:
+		var caller: Node3D = bots[sender_id].get("proxy")
+		if not Awareness.present(caller) or tproxy.global_position.distance_to(caller.global_position) > BOT_TEAM_MEET_DIST:
+			return
+		Awareness.remember(tb, sender_id, caller.global_position, true)
 		tb["_meet_id"] = sender_id
 		tb["_soc_t"] = 0.0
-		if intent == "help":
-			tb["_meet_promise"] = {"id": sender_id, "kind": "help", "t": Time.get_ticks_msec()}
-		_record_milestone(target_id, "first_rescue" if intent == "help" else "first_alliance")
+		_record_milestone(target_id, "first_alliance")
 	# Regalo/oferta de objeto ("te doy pan", "toma esto"): solo humanos; exige
 	# cercania y retira el item del inventario del que ofrece. Vale para chat
 	# escrito y para voz transcrita (ambos entran por aqui).
@@ -9888,6 +10040,12 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 	# queda en memoria (refused) y el bot reevalua que hacer — volver a rogar,
 	# robar, atacar o buscarse la vida — y contesta acorde a la decision.
 	if intent == "refuse":
+		# Not having supplies is different from refusing to share them.
+		var reply := clean.to_lower()
+		if int(tb.get("_asked", {}).get("id", 0)) == sender_id and (reply.contains("no tengo") \
+				or reply.contains("no me queda") or reply.contains("voy justo") or reply.contains("voy justa")):
+			tb["_asked"] = {}
+			return
 		var refuse_ctx := _chat_maybe_refuse(tb, target_id, sender_id, sender_name, skey)
 		if refuse_ctx != "":
 			_chat_dispatch(tb, "refused", sender_id, sender_name, refuse_ctx, "refuse")
@@ -10016,6 +10174,13 @@ func _chat_order_gate(b: Dictionary, sender_id: int, skey: String, cmd: String) 
 		return {"ok": false, "why": "betrayed"}
 	if int(b.get("team_leader_id", 0)) == sender_id:
 		return {"ok": true, "why": "team"}
+	if cmd == "assist" and bots.has(sender_id):
+		if int(b.get("team_leader_id", 0)) > 0:
+			return {"ok": false, "why": "not_leader"}
+		# Incluso un grupo hostil puede socorrer a sus propios compañeros.
+		if str(b.get("faction", "")) == "hostile" and str(bots[sender_id].get("faction", "")) == "hostile" \
+				and float(get_bot_relationship(int(b["bot_id"]), skey).get("trust", 0.0)) > 0.10:
+			return {"ok": true, "why": "trust"}
 	if str(b.get("faction", "")) == "hostile":
 		# Unico camino hostil->aliado: la orden de unirse con confianza suficiente.
 		if cmd == "follow":
@@ -10039,9 +10204,9 @@ func _chat_order_gate(b: Dictionary, sender_id: int, skey: String, cmd: String) 
 		- float(rel.get("hostility", 0.0)) * 0.55 \
 		- float(pers.get("aggression", 0.35)) * 0.10 \
 		+ minf(int(rel.get("helped", 0)) * 0.05, 0.20)
-	var need := {"follow": 0.10, "come": 0.05, "stay": -0.10, "eat": -0.10,
+	var need := {"follow": 0.10, "come": 0.05, "assist": 0.05, "stay": -0.10, "eat": -0.10,
 		"equip": -0.05, "dismiss": -0.20, "give": 0.30, "attack": 0.40}.get(cmd, 0.0)
-	if float(rel.get("fear", 0.0)) > 0.55 and cmd in ["follow", "come", "give"]:
+	if float(rel.get("fear", 0.0)) > 0.55 and cmd in ["follow", "come", "assist", "give"]:
 		return {"ok": false, "why": "scared"}
 	if score < need:
 		return {"ok": false, "why": "distrust"}
@@ -10061,6 +10226,7 @@ func _chat_apply_order(b: Dictionary, sender_id: int, sname: String, cmd: String
 			if leader == null or not bool(leader.get_meta("has_real_pos", true)) or proxy.global_position.distance_to(leader.global_position) > BOT_VOICE_RANGE:
 				return "out_of_earshot"
 			var meeting := leader.global_position
+			b["sleeping"] = false
 			_bot_start_regroup(b, sender_id, meeting)
 			if arg == "team":
 				for mate: Dictionary in bots.values():
@@ -10109,12 +10275,7 @@ func _chat_apply_order(b: Dictionary, sender_id: int, sname: String, cmd: String
 			var node := _find_actor_by_peer_id(sender_id)
 			if node == null or not is_instance_valid(node):
 				return "no_target"
-			if int(b.get("team_leader_id", 0)) == sender_id:
-				b["follow_mode"] = "follow"
-				proxy.set_meta("bot_follow_mode", "follow")
-				_publish_bot_to_net_players(b)
-				_apply_local_avatar_metadata(b)
-			else:
+			if not by_leader:
 				b["explore_target"] = node.global_position
 				b["explore_dwell"] = 0.0
 				b["sitting"] = false
@@ -10163,7 +10324,11 @@ func _chat_apply_order(b: Dictionary, sender_id: int, sname: String, cmd: String
 			b["sense_t"] = 0.0
 	if by_leader and cmd in ["stay", "follow", "come", "dismiss", "attack"]:
 		b.erase("_regroup")
-		if cmd == "follow":
+		if cmd in ["follow", "come"]:
+			# Reanudar una escolta tras esperar o dormir no es un nuevo reclutamiento.
+			b["sitting"] = false
+			b["sleeping"] = false
+			b["sense_t"] = 0.0
 			b["follow_mode"] = "follow"
 			proxy.set_meta("bot_follow_mode", "follow")
 			_publish_bot_to_net_players(b)
@@ -10187,24 +10352,22 @@ func _chat_give_item(b: Dictionary, arg: String) -> String:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
 	var want := _chat_give_match(arg) if not arg.is_empty() else ""
 	var idx := -1
-	var backup := -1
+	var keep_meal := float(b.get("hunger", 100.0)) < 30.0 and _bot_food_meals_carried(proxy) <= 1
+	var keep_drink := float(b.get("thirst", 100.0)) < 30.0 and _bot_drink_count(proxy) <= 1
 	for i in range(inv.size()):
 		var it = inv[i]
-		if not (it is Dictionary) or str(it.get("type", "")) == "backpack":
+		if not (it is Dictionary) or str(it.get("type", "")) == "backpack" or int(it.get("quantity", 1)) <= 0:
 			continue
 		var tp := str(it.get("type", ""))
-		if want.is_empty():
-			if tp in ["food", "drink", "medical"]:
-				idx = i
-				break
-			if backup < 0 and tp != "tool":
-				backup = i
-		elif tp == want or (want == "food" and tp == "drink"):
+		if (want in ["", "drink"] and not keep_drink and _bot_drinkable_item(it)) \
+				or (want in ["", "food"] and not keep_meal and _bot_edible_item(it)) \
+				or (want not in ["", "food", "drink"] and tp == want) \
+				or (want.is_empty() and tp == "medical"):
 			idx = i
 			break
 	if idx < 0:
-		idx = backup
-	if idx < 0:
+		if want == "food" and keep_meal:
+			return "no_food"
 		return "nothing"
 	var item: Dictionary = (inv[idx] as Dictionary).duplicate(true)
 	var qty := int(item.get("quantity", 1))
@@ -10363,7 +10526,8 @@ func _chat_handle_order(b: Dictionary, sender_id: int, sname: String, skey: Stri
 		line = _chat_conversion_line(b)
 	if not line.is_empty():
 		_bot_chat_send(b, sender_id, sname, line, "order")
-	if ok:
+	# Las órdenes de movimiento no son favores del jugador al bot.
+	if ok and cmd not in ["stay", "follow", "come", "regroup", "dismiss"]:
 		record_social_event(int(b["bot_id"]), skey, sname, "help", 0.12, "chat_order_" + cmd)
 
 # ==================== PETICIONES ENTRE ACTORES ====================
@@ -10415,13 +10579,14 @@ func _chat_request_need(b: Dictionary) -> String:
 
 # A quien pedirselo: el aliado de mas confianza; si no hay, el actor mas cercano.
 func _chat_req_recipient(b: Dictionary) -> Dictionary:
-	var ally := _chat_best_ally(b)
+	# Supplies change hands on the ground, unlike calls for help.
+	var ally := _chat_best_ally(b, true)
 	if not ally.is_empty():
 		return ally
 	var proxy: Node3D = b["proxy"]
 	var my_id := int(b["bot_id"])
 	var best := {}
-	var best_d := 65.0
+	var best_d := BOT_CHAT_GREET_RANGE
 	for oid in bots.keys():
 		if oid == my_id or not _bot_pair_can_cooperate(my_id, int(oid)):
 			continue
@@ -10435,7 +10600,7 @@ func _chat_req_recipient(b: Dictionary) -> Dictionary:
 		if float(rel.get("hostility", 0.0)) > 0.4:
 			continue
 		var d := proxy.global_position.distance_to(op.global_position)
-		if d < best_d:
+		if d < best_d and not bool(ob.get("sleeping", false)) and _social_visible(b, op):
 			best_d = d
 			best = {"id": oid, "name": str(ob.get("name", str(oid)))}
 	var net = world.get("net") if world != null else null
@@ -10451,7 +10616,7 @@ func _chat_req_recipient(b: Dictionary) -> Dictionary:
 			if float(rel2.get("hostility", 0.0)) > 0.4:
 				continue
 			var d2 := proxy.global_position.distance_to(pp.global_position)
-			if d2 < best_d:
+			if d2 < best_d and _social_visible(b, pp):
 				best_d = d2
 				best = {"id": int(pid), "name": str(pdata.get("char_name", pdata.get("name", "Jugador")))}
 	return best
@@ -10490,14 +10655,26 @@ func _chat_handle_request(b: Dictionary, sender_id: int, sname: String, skey: St
 					rb["explore_dwell"] = 0.0
 					record_social_event(sender_id, "bot_%d" % bot_id, str(b.get("name", "")), "help", 0.2, "received_" + (arg if not arg.is_empty() else "item"))
 		"assist":
-			var gate2 := _chat_order_gate(b, sender_id, skey, "come")
+			var gate2 := _chat_order_gate(b, sender_id, skey, "assist" if sender_is_bot else "come")
 			ok = bool(gate2.get("ok", false))
 			why = str(gate2.get("why", ""))
 			if ok:
 				if sender_is_bot:
-					b["_meet_id"] = sender_id
-					b["_meet_promise"] = {"id": sender_id, "kind": "help", "t": Time.get_ticks_msec()}
-					b["sitting"] = false
+					var pending := int(b.get("_meet_promise", {}).get("id", 0))
+					var sender: Node3D = bots.get(sender_id, {}).get("proxy")
+					if pending > 0 and pending != sender_id:
+						ok = false
+						why = "busy"
+					elif not Awareness.present(sender) or b["proxy"].global_position.distance_to(sender.global_position) > BOT_TEAM_MEET_DIST:
+						ok = false
+						why = "no_target"
+					else:
+						_accept_bot_call(b, sender_id)
+				elif int(b.get("team_leader_id", 0)) > 0:
+					# Un escolta ignora explore_target. Acude al punto comunicado
+					# por su líder, sin reclutar ni convocar al resto del grupo.
+					why = _chat_apply_order(b, sender_id, sname, "regroup", "")
+					ok = why.is_empty()
 				else:
 					var sn := _find_actor_by_peer_id(sender_id)
 					if sn == null or not is_instance_valid(sn):
@@ -10507,6 +10684,10 @@ func _chat_handle_request(b: Dictionary, sender_id: int, sname: String, skey: St
 						b["explore_target"] = sn.global_position
 						b["explore_dwell"] = 0.0
 						b["sitting"] = false
+	# Bot replies are synchronous. Resolve the request before the other bot
+	# hears the wording, or a single refusal may be counted twice.
+	if cmd == "give" and sender_is_bot and bots.has(sender_id) and int(bots[sender_id].get("_asked", {}).get("id", 0)) == bot_id:
+		bots[sender_id]["_asked"] = {}
 	var line := _chat_request_line(b, cmd, ok, why)
 	if not line.is_empty():
 		_bot_chat_send(b, sender_id, sname, line, "request")
@@ -10526,6 +10707,10 @@ func _chat_request_line(b: Dictionary, cmd: String, ok: bool, why: String) -> St
 		if cmd == "assist":
 			return "¡Aguanta ahí, que voy corriendo!" if warm else "Ya voy para allá, no te muevas."
 		return "Toma, te lo dejo aquí mismo." if warm else "Vale, ahí te lo dejo en el suelo."
+	if why == "not_leader":
+		return "Tengo que quedarme con mi grupo."
+	if why == "out_of_earshot":
+		return "No te tengo cerca. ¿Dónde estás?"
 	match why:
 		"hostile":
 			return "Pídeselo a otro, tú y yo no somos amigos."
@@ -10540,7 +10725,7 @@ func _chat_request_line(b: Dictionary, cmd: String, ok: bool, why: String) -> St
 		"nothing", "no_food":
 			return "No me queda nada encima, de verdad."
 		"no_target":
-			return "No veo a nadie cerca a quien atacar."
+			return "No sé dónde estás. ¿Me dices por dónde andas?"
 	return "Lo siento mucho, yo también voy muy justo." if warm else "No tengo nada de sobra para repartir."
 
 # ==================== NEGATIVA A UNA PETICION → DECISION DE SUPERVIVENCIA ====================
@@ -11194,7 +11379,7 @@ func _chat_sanitize(text: String) -> String:
 # Envia el mensaje: queda registrado para el monitor y se entrega — a un bot
 # por el mismo canal interno, a un humano HABLADO por voz sintetizada (TTS ->
 # relay_actor_voice), nunca por texto en el panel del jugador.
-func _bot_chat_send(b: Dictionary, to_id: int, to_name: String, text: String, kind: String) -> void:
+func _bot_chat_send(b: Dictionary, to_id: int, to_name: String, text: String, kind: String, context := "") -> void:
 	var clean := _chat_sanitize(text)
 	if clean.is_empty():
 		clean = _chat_fallback_line(b, kind, to_name, "")
@@ -11209,6 +11394,18 @@ func _bot_chat_send(b: Dictionary, to_id: int, to_name: String, text: String, ki
 	var requested_reply := kind == "reply" or (kind == "teach" and to_id > 0 and not bots.has(to_id))
 	if not requested_reply and not recent.is_empty() and String(recent.back()) == clean:
 		return
+	if kind in ["greet", "reply", "request"]:
+		var partner := _find_actor_by_peer_id(to_id)
+		var nearby := _social_visible(b, partner, BOT_CHAT_GREET_RANGE)
+		# A delayed reply may arrive after someone left, fell asleep or died.
+		if kind == "request" and not context.is_empty():
+			if not nearby or bool(bots.get(to_id, {}).get("sleeping", false)) or not _bot_pair_can_cooperate(my_id, to_id):
+				return
+			b["_asked"] = {"id": to_id, "need": context, "t": Time.get_ticks_msec()}
+			_chat_req_until[my_id] = Time.get_ticks_msec() + int(BOT_CHAT_REQ_CD * 1000.0)
+		if nearby:
+			b["_gaze_pos"] = partner.global_position
+			b["_gaze_until"] = Time.get_ticks_msec() + 2200
 	var sname := str(b.get("name", "Bot"))
 	if to_name.is_empty():
 		to_name = _actor_display_name(to_id)
@@ -11255,7 +11452,7 @@ func _chat_dispatch(b: Dictionary, kind: String, to_id: int, to_name: String, ct
 			_chat_greet_until[_chat_pair_key(my_id, to_id)] = now + int(BOT_CHAT_GREET_CD * 1000.0)
 	if _chat_attempt_llm(b, kind, to_id, to_name, ctx, intent):
 		return # el mensaje sale cuando responde el modelo
-	_bot_chat_send(b, to_id, to_name, _chat_fallback_line(b, kind, to_name, ctx, intent), kind)
+	_bot_chat_send(b, to_id, to_name, _chat_fallback_line(b, kind, to_name, ctx, intent), kind, ctx)
 
 # Triggers sociales del chat, evaluados en el paso social (~3.2 s por bot).
 func _bot_chat_tick(b: Dictionary) -> void:
@@ -11293,10 +11490,6 @@ func _bot_chat_tick(b: Dictionary) -> void:
 		if not need.is_empty():
 			var rec := _chat_req_recipient(b)
 			if not rec.is_empty():
-				_chat_req_until[my_id] = now + int(BOT_CHAT_REQ_CD * 1000.0)
-				# Peticion pendiente: una negativa de este actor dentro de 2 min
-				# cuenta como "refused" y dispara la reevaluacion de supervivencia.
-				b["_asked"] = {"id": int(rec["id"]), "need": need, "t": now}
 				_chat_dispatch(b, "request", int(rec["id"]), str(rec["name"]), need)
 				return
 	var amb: Dictionary = b.get("_ambush", {})
@@ -11354,7 +11547,7 @@ func _bot_pair_can_cooperate(a: int, other: int) -> bool:
 				return false
 	return true
 
-func _chat_best_ally(b: Dictionary) -> Dictionary:
+func _chat_best_ally(b: Dictionary, nearby_only := false) -> Dictionary:
 	var proxy: Node3D = b["proxy"]
 	var my_id := int(b["bot_id"])
 	var my_team := _bot_team_ids(b)
@@ -11372,9 +11565,15 @@ func _chat_best_ally(b: Dictionary) -> Dictionary:
 		var in_team: bool = oid in my_team
 		if (not in_team and tr < 0.25) or float(rel.get("hostility", 0.0)) > 0.5:
 			continue
-		var d := proxy.global_position.distance_to(op.global_position)
+		if bool(ob.get("sleeping", false)) or (not in_team and _bot_considers_foe(b, op)) \
+				or (nearby_only and not _social_visible(b, op, BOT_CHAT_GREET_RANGE)):
+			continue
+		var pos := op.global_position if in_team or nearby_only else _social_position(b, oid, op)
+		if not pos.is_finite():
+			continue
+		var d := proxy.global_position.distance_to(pos)
 		var s := (10.0 if in_team else 0.0) + tr * 3.0 - d * 0.004
-		if s > best_s:
+		if s > best_s and d <= BOT_TEAM_MEET_DIST:
 			best_s = s
 			best = {"id": oid, "name": str(ob.get("name", str(oid)))}
 	var net = world.get("net") if world != null else null
@@ -11390,7 +11589,7 @@ func _chat_best_ally(b: Dictionary) -> Dictionary:
 			if pp == null:
 				continue
 			var s := float(rel.get("trust", 0.0)) * 3.0 - proxy.global_position.distance_to(pp.global_position) * 0.004
-			if s > best_s:
+			if s > best_s and _social_visible(b, pp, BOT_CHAT_GREET_RANGE if nearby_only else Awareness.SIGHT):
 				best_s = s
 				best = {"id": int(pid), "name": str(pdata.get("char_name", pdata.get("name", "Jugador")))}
 	return best
@@ -11428,7 +11627,9 @@ func _chat_greet_candidate(b: Dictionary, now: int) -> Dictionary:
 		if float(rel.get("hostility", 0.0)) > 0.4 or float(rel.get("fear", 0.0)) > 0.55:
 			continue
 		var d := proxy.global_position.distance_to(op.global_position)
-		if d < best_d and now >= int(_chat_greet_until.get(_chat_pair_key(my_id, oid), 0)):
+		if d < best_d and now >= int(_chat_greet_until.get(_chat_pair_key(my_id, oid), 0)) \
+				and not bool(ob.get("sleeping", false)) and not _bot_considers_foe(b, op) \
+				and _bot_pair_can_cooperate(my_id, oid) and _social_visible(b, op):
 			best_d = d
 			best = {"id": oid, "name": str(ob.get("name", str(oid)))}
 	var net = world.get("net") if world != null else null
@@ -11444,7 +11645,7 @@ func _chat_greet_candidate(b: Dictionary, now: int) -> Dictionary:
 			if pp == null or not is_instance_valid(pp):
 				continue
 			var d := proxy.global_position.distance_to(pp.global_position)
-			if d < best_d and now >= int(_chat_greet_until.get(_chat_pair_key(my_id, int(pid)), 0)):
+			if d < best_d and now >= int(_chat_greet_until.get(_chat_pair_key(my_id, int(pid)), 0)) and _social_visible(b, pp):
 				best_d = d
 				best = {"id": int(pid), "name": str(pdata.get("char_name", pdata.get("name", "Jugador")))}
 	return best
@@ -11582,7 +11783,7 @@ func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String,
 	if key.is_empty() or not _ai_model_quota_open(chat_model):
 		return false
 	_chat_ensure_http()
-	_chat_pending = {"bot_id": int(b["bot_id"]), "to_id": to_id, "to_name": to_name, "kind": kind, "intent": intent, "t": Time.get_ticks_msec(), "model": chat_model, "provider":_ai_provider}
+	_chat_pending = {"bot_id": int(b["bot_id"]), "to_id": to_id, "to_name": to_name, "kind": kind, "ctx": ctx, "intent": intent, "t": Time.get_ticks_msec(), "model": chat_model, "provider":_ai_provider}
 	_ai_calls_day += 1
 	_ai_calls_total += 1
 	_ai_count_model_call(chat_model)
@@ -11714,7 +11915,7 @@ func _chat_on_response(result: int, response_code: int, _headers: PackedStringAr
 		_ai_count_model_tokens(str(req.get("model", _ai_active_chat_model())), 60)
 	text = _chat_sanitize(text)
 	if text.is_empty():
-		text = _chat_fallback_line(b, kind, to_name, "", intent)
+		text = _chat_fallback_line(b, kind, to_name, str(req.get("ctx", "")), intent)
 	# Frescura: la respuesta llego tan tarde que la escena ya es otra — fuera.
 	if Time.get_ticks_msec() - int(req.get("t", 0)) > BOT_CHAT_STALE_MSEC:
 		return
@@ -11725,7 +11926,7 @@ func _chat_on_response(result: int, response_code: int, _headers: PackedStringAr
 	# bot entro en pelea/huida/escondite/sueno mientras el modelo pensaba.
 	if kind != "reply" and (bool(b.get("sleeping", false)) or float(b.get("flee_until", 0.0)) > 0.0 or float(b.get("hide_timer", 0.0)) > 0.0):
 		return
-	_bot_chat_send(b, to_id, to_name, text, kind)
+	_bot_chat_send(b, to_id, to_name, text, kind, str(req.get("ctx", "")))
 
 func interact_with_bot(bot_id: int, sender_id: int, mode: String = "toggle") -> String:
 	if not bots.has(bot_id):
@@ -16327,6 +16528,28 @@ func _bot_camp_fire_standoff(b: Dictionary, delta: float) -> bool:
 func _bot_needs_awake_care(st: SurvivalStats, waking := false) -> bool:
 	return st.health < 25.0 and (st.sleep >= (22.0 if waking else 10.0) or st.bleeding > 0.0 or st.sick or st.blood <= 0.0)
 
+# Recover beyond the sleep damage band before a supply trip. Outdoors only
+# rest when dry and warm enough. Even a chilly house can buy a short nap.
+func _bot_needs_recovery_nap(b: Dictionary) -> bool:
+	var st: SurvivalStats = b.get("vstats")
+	if st == null or st.dead or st.sleep > (12.0 if bool(b.get("sleeping", false)) else 8.0) \
+			or st.body_temperature < 35.4 or st.body_temperature > GameConst.BOT_HEAT_ALERT_TEMP \
+			or st.bleeding > 0.0 or _bot_night_supply_emergency(b):
+		return false
+	var proxy: Node3D = b.get("proxy")
+	if not is_instance_valid(proxy):
+		return false
+	if (st.body_temperature < 35.65 or st.wetness > 0.12) and not _bot_is_sheltered(b, proxy.global_position):
+		return false
+	var meal: Vector3 = b.get("_forage", {}).get("pos", Vector3.INF)
+	if float(b.get("hunger", 100.0)) < 40.0 and (_bot_has_edible_food(proxy) \
+			or (st.sleep > 8.0 and proxy.global_position.distance_squared_to(meal) <= 4.0)):
+		return false
+	if float(b.get("thirst", 100.0)) < 35.0 and (_bot_has_drink(proxy) \
+			or proxy.global_position.distance_squared_to(b.get("drink_at", Vector3.INF)) <= 4.0):
+		return false
+	return true
+
 # Condiciones para tumbarse a dormir en el punto de descanso (llamado desde el
 # bloque de refugio de _tick_bot; despertar lo gestiona _bot_should_wake).
 func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
@@ -16343,7 +16566,8 @@ func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
 		b["_sleep_veto"] = "needs"
 		return false
 	var collapse := st != null and not st.dead and st.sleep <= 4.0
-	if bool(b.get("_cold_roof_insufficient", false)) and not collapse:
+	var recovery_nap := _bot_needs_recovery_nap(b)
+	if bool(b.get("_cold_roof_insufficient", false)) and not collapse and not recovery_nap:
 		b["_sleep_veto"] = "cold_roof"
 		return false
 	# Reclutado por un jugador humano: le sigue dia y noche — pero agotado
@@ -16401,7 +16625,7 @@ func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
 		# el bot quedaba en vela hasta morir agotado con el rio a 30 m.
 		var hungry_s := float(b.get("hunger", 100.0)) < 40.0
 		var thirsty_s := float(b.get("thirst", 100.0)) < 35.0
-		if _bot_needs_food_or_water(b) \
+		if _bot_needs_food_or_water(b) and not recovery_nap \
 				and (not is_night or (hungry_s and _bot_has_edible_food(proxy)) or (thirsty_s and _bot_has_drink(proxy)) or _bot_has_item(proxy, "Antorcha") or _bot_has_headlamp_worn(b) \
 					or float(b.get("hunger", 100.0)) <= 5.0 or float(b.get("thirst", 100.0)) <= 5.0):
 			b["_sleep_veto"] = "needs"
@@ -16699,7 +16923,7 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 		var st_w: SurvivalStats = b.get("vstats")
 		if st_w == null or st_w.sleep > 4.0:
 			return true
-	if _bot_needs_food_or_water(b) and not _bot_supply_nap_needed(b):
+	if _bot_needs_food_or_water(b) and not _bot_supply_nap_needed(b) and not _bot_needs_recovery_nap(b):
 		var nap: SurvivalStats = b.get("vstats")
 		# A short exhaustion nap is allowed, but never until starvation.
 		# Siesta letal sin despensa (colapso con sueño~0 y mochila vacia):
@@ -18182,7 +18406,7 @@ func _evolve_personality(b: Dictionary, event_kind: String, intensity: float = 0
 # su radio de percepción o que otro bot aliado le ha comunicado en persona.
 func _observe_nearby_world(b: Dictionary) -> void:
 	var proxy = b.get("proxy")
-	if proxy == null or not is_instance_valid(proxy):
+	if proxy == null or not is_instance_valid(proxy) or bool(b.get("sleeping", false)):
 		return
 	var bid := int(b.get("bot_id", 0))
 	var pos: Vector3 = (proxy as Node3D).global_position
@@ -18211,7 +18435,7 @@ func _player_near_lit_fire(pos: Vector3) -> bool:
 func _observe_players(b: Dictionary) -> void:
 	var bid := int(b.get("bot_id", 0))
 	var now_ms := Time.get_ticks_msec()
-	if int(b.get("_obs_pt", 0)) > now_ms:
+	if bool(b.get("sleeping", false)) or int(b.get("_obs_pt", 0)) > now_ms:
 		return
 	b["_obs_pt"] = now_ms + 3500 + (bid * 421 % 900)
 	var proxy = b.get("proxy")
@@ -18221,6 +18445,7 @@ func _observe_players(b: Dictionary) -> void:
 	var bpos: Vector3 = (proxy as Node3D).global_position
 	var mem := _ensure_bot_memory(bid)
 	var obs: Array = mem.get("observed_players", [])
+	var fresh: Array = []
 	var now_u := Time.get_unix_time_from_system()
 	for pid in net.players.keys():
 		if pid == net.get_my_id() or int(pid) == bid:
@@ -18241,7 +18466,11 @@ func _observe_players(b: Dictionary) -> void:
 		var ppos: Vector3 = pdata.get("pos", Vector3.INF)
 		if ppos == Vector3.INF:
 			continue
-		if Vector2(bpos.x - ppos.x, bpos.z - ppos.z).length() > OBSERVE_PLAYER_RADIUS:
+		var offset := ppos - bpos
+		if offset.length_squared() > OBSERVE_PLAYER_RADIUS * OBSERVE_PLAYER_RADIUS or not Awareness.in_view(b, offset):
+			continue
+		var actor := _find_actor_by_peer_id(int(pid))
+		if actor != null and (not Awareness.present(actor) or offset.length() > _effective_human_sight(actor, OBSERVE_PLAYER_RADIUS)):
 			continue
 		# Tiene que verlo de verdad: una pared o un desnivel no ensenan nada.
 		if not _has_clear_shot(bpos, ppos):
@@ -18251,7 +18480,7 @@ func _observe_players(b: Dictionary) -> void:
 		if bool(pdata.get("sleeping", false)):
 			what = "sleep"
 			kind = "camp"
-		elif str(pdata.get("held_item", "")).findn("caña") >= 0:
+		elif str(pdata.get("held_item", "")).findn("caña") >= 0 and _observed_fishing(int(pid), str(pdata.get("anim", ""))):
 			what = "fish"
 			kind = "fish"
 		elif _player_near_lit_fire(ppos):
@@ -18262,24 +18491,31 @@ func _observe_players(b: Dictionary) -> void:
 			kind = "house"
 		if what.is_empty():
 			continue
-		var key := "%d|%s|%d:%d" % [int(pid), what, int(ppos.x / 12.0), int(ppos.z / 12.0)]
-		var found := false
-		for e in obs:
-			if str(e.get("key", "")) == key:
-				e["t"] = now_u
-				e["pos"] = [snappedf(ppos.x, 0.1), snappedf(ppos.z, 0.1)]
-				found = true
+		var key := "%d|%s|%d:%d" % [int(pid), what, floori(ppos.x / 12.0), floori(ppos.z / 12.0)]
+		var found := -1
+		for i in obs.size():
+			if str(obs[i].get("key", "")) == key:
+				found = i
 				break
-		if not found:
-			obs.append({"key": key, "player": str(pdata.get("name", "Jugador")),
-				"what": what, "kind": kind,
-				"pos": [snappedf(ppos.x, 0.1), snappedf(ppos.z, 0.1)], "t": now_u})
+		if found >= 0:
+			obs.remove_at(found)
+		else:
 			observe_location(bid, "taught:%s:%d:%d" % [what, int(ppos.x), int(ppos.z)], kind, ppos, "taught")
-	var fresh: Array = []
+		# The advisor reads the first four, and only eight survive pruning.
+		fresh.append({"key": key, "player": str(pdata.get("name", "Jugador")),
+			"what": what, "kind": kind,
+			"pos": [snappedf(ppos.x, 0.1), snappedf(ppos.z, 0.1)], "t": now_u})
 	for e in obs:
 		if now_u - float(e.get("t", 0.0)) < OBSERVE_PLAYER_FRESH_SEC:
 			fresh.append(e)
 	mem["observed_players"] = fresh.slice(0, 8)
+
+func _observed_fishing(pid: int, animation: String) -> bool:
+	# A rod carried through town does not mark a fishing spot.
+	if animation in ["fishing", "fish_start", "fish_end", "rod/RodFishStartExternal", "rod/RodIdleExternal", "rod/RodFishEndExternal"]:
+		return true
+	return bots.has(pid) and str(bots[pid].get("_act", "")) == "fish" \
+		and not (bots[pid].get("_fish_state", {}) as Dictionary).is_empty()
 
 # Pasos de fauna en el canal de oido: lo que corre se oye lejos (la carga de
 # un lobo avisa antes de verse), lo que camina solo cerca. Alimenta el mismo
@@ -18444,11 +18680,14 @@ func _ai_prune_and_summarize_memories(mem: Dictionary) -> void:
 func _try_share_allied_knowledge(b: Dictionary, dt: float) -> void:
 	var my_faction := str(b.get("faction", ""))
 	var proxy = b.get("proxy")
-	if proxy == null or not is_instance_valid(proxy):
+	if not Awareness.present(proxy) or bool(b.get("sleeping", false)):
+		b.erase("_ally_seen")
 		return
 	var bid := int(b["bot_id"])
 	var my_team := _bot_team_ids(b)
 	var pos: Vector3 = (proxy as Node3D).global_position
+	var last: Dictionary = b.get("_ally_seen", {})
+	var together := {}
 	for other_id in bots.keys():
 		var oid := int(other_id)
 		if oid == bid:
@@ -18459,18 +18698,15 @@ func _try_share_allied_knowledge(b: Dictionary, dt: float) -> void:
 		if not same_friendly and not same_band:
 			continue
 		var op = ob.get("proxy")
-		if op == null or not is_instance_valid(op) or bool(op.get_meta("proxy_dead", false)):
+		if not Awareness.present(op) or bool(ob.get("sleeping", false)):
 			continue
-		if pos.distance_to((op as Node3D).global_position) <= AI_SHARE_RADIUS:
-			# Compartir mapa exige convivencia real: el contacto cercano se
-			# acumula y la primera transmision tarda SHARE_MIN_CONTACT_SEC —
-			# un recien llegado no recibe nada por saludar.
-			var seen: Dictionary = b.get("_ally_seen", {})
-			var ct := float(seen.get(oid, 0.0)) + dt
-			seen[oid] = ct
-			b["_ally_seen"] = seen
+		if pos.distance_to((op as Node3D).global_position) <= AI_SHARE_RADIUS \
+				and _bot_pair_can_cooperate(bid, oid) and _bot_clear_to_actor(pos, op):
+			var ct := minf(SHARE_MIN_CONTACT_SEC, float(last.get(oid, 0.0)) + dt)
+			together[oid] = ct
 			if ct >= SHARE_MIN_CONTACT_SEC:
 				share_bot_knowledge(bid, oid)
+	b["_ally_seen"] = together
 
 func share_bot_knowledge(bot_id_a: int, bot_id_b: int) -> int:
 	if bot_id_a == bot_id_b or not _bot_pair_can_cooperate(bot_id_a, bot_id_b):
@@ -20262,9 +20498,10 @@ func _ai_parse_decision(text: String, b: Dictionary = {}) -> Dictionary:
 			t = t.substr(first_nl + 1, last_fence - first_nl - 1).strip_edges()
 	if not t.begins_with("{"):
 		return {}
-	var parsed = JSON.parse_string(t)
-	if not (parsed is Dictionary):
+	var decoder := JSON.new()
+	if decoder.parse(t) != OK or not (decoder.data is Dictionary):
 		return {}
+	var parsed: Dictionary = decoder.data
 	# Reject malformed field types before conversion (int(Dictionary) errors).
 	for field in ["action", "target", "poi_kind", "goal", "reason", "purpose"]:
 		if parsed.has(field) and not (parsed[field] is String):
@@ -20355,9 +20592,11 @@ func _ai_parse_plan(content: String, b: Dictionary) -> Array:
 		var last_fence := text.rfind("```")
 		if first_nl > 0 and last_fence > first_nl:
 			text = text.substr(first_nl + 1, last_fence - first_nl - 1).strip_edges()
-	var raw = JSON.parse_string(text)
-	if not (raw is Dictionary):
+	# Malformed model output is a recoverable fallback, not an engine error.
+	var decoder := JSON.new()
+	if decoder.parse(text) != OK or not (decoder.data is Dictionary):
 		return []
+	var raw: Dictionary = decoder.data
 	var steps = raw.get("steps", [raw])
 	if not (steps is Array) or steps.is_empty() or steps.size() > 4:
 		return []
@@ -20882,10 +21121,13 @@ func _nearest_friendly_bot_pos(bot_id: int) -> Vector3:
 		var op = ob.get("proxy")
 		if op == null or not is_instance_valid(op) or bool(op.get_meta("proxy_dead", false)):
 			continue
-		var d := pos.distance_to((op as Node3D).global_position)
+		var contact := _social_position(b, int(oid), op)
+		if not contact.is_finite():
+			continue
+		var d := pos.distance_to(contact)
 		if d < best_d:
 			best_d = d
-			best = (op as Node3D).global_position
+			best = contact
 	return best
 
 # El plan NO caduca por reloj: sigue mandando hasta que _ai_directive_completed
@@ -22007,7 +22249,7 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 			b.erase("_food_trip")
 		else:
 			var trip_flat := Vector2(proxy.global_position.x - (tpos as Vector3).x, proxy.global_position.z - (tpos as Vector3).z).length()
-			if trip_flat > 7.0:
+			if trip_flat > 7.0 or not _at_exploration_level(proxy.global_position, tpos):
 				# A POI is a fallback, not a known meal. Keep walking between scans,
 				# but switch to actual food within local reach when it appears.
 				b["_forage_scan"] = float(b.get("_forage_scan", 0.0)) - delta

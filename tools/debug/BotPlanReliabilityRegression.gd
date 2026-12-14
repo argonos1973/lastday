@@ -613,6 +613,7 @@ func run() -> void:
 	mgr._poi_cache = [
 		{"pos": Vector3(120.0, 0.4, 0.0), "kind": "city"},
 		{"pos": Vector3(240.0, 0.4, 0.0), "kind": "city"},
+		{"pos": Vector3(60.0, 0.4, 780.0), "kind": "wild"},
 		{"pos": Vector3(60.0, 0.4, 900.0), "kind": "wild"}]
 	mgr._poi_cache_built = true
 	cmem["visited"] = []
@@ -630,8 +631,11 @@ func run() -> void:
 	var dp_id := str(d_pin.get("_dest_id", ""))
 	check(dp_pos != Vector3.INF and not dp_id.is_empty(),
 		"La directiva fija un destino unico (_dest_pos/_dest_id)")
-	var expected_pick := (mgr._ai_pick_poi(carlos, ["city"], [], false) as Dictionary).get("pos", Vector3.INF)
-	check(dp_pos == expected_pick,
+	# Explore includes coastal and island sites even when the requested kind
+	# is city. Score the same candidates, independently of the chosen pin.
+	var expected_pick: Dictionary = mgr._ai_pick_poi(carlos, ["city", "wild"], [], false)
+	check(d_pin.get("only_kinds", []) == ["city", "wild"], "La exploracion admite tambien la costa y las islas")
+	check(dp_pos == expected_pick.get("pos", Vector3.INF) and dp_id == expected_pick.get("id", ""),
 		"El destino fijado es el que elige el criterio de navegacion")
 	check(mgr._ai_step_target_pos(carlos, d_pin) == dp_pos,
 		"El progreso mide contra el destino fijado")
@@ -640,9 +644,9 @@ func run() -> void:
 	# Pasar por el otro POI del mismo tipo NO cumple la visita del plan.
 	var other_p: Dictionary = {}
 	for p in mgr._poi_cache:
-		if str(p.get("kind", "")) == "city" and mgr._poi_id(p) != dp_id:
+		if str(p.get("kind", "")) == expected_pick.get("kind") and mgr._poi_id(p) != dp_id:
 			other_p = p
-	check(not other_p.is_empty(), "Hay un segundo POI city para el caso")
+	check(not other_p.is_empty(), "Hay un segundo POI del mismo tipo para el caso")
 	carlos["proxy"].global_position = other_p["pos"]
 	mgr._mark_poi_visited(carlos, other_p["pos"])
 	check(not bool(d_pin.get("_visit_done", false)),
