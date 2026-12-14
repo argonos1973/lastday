@@ -389,10 +389,22 @@ func _run() -> void:
 		synth.play()
 		var spb := synth.get_stream_playback() as AudioStreamGeneratorPlayback
 		var srate := AudioServer.get_mix_rate()
+		# El tono se alimenta de forma sostenida durante toda la ventana: en
+		# contenedores sin reloj de audio real la mezcla puede arrancar con
+		# retraso, y una inyeccion unica de 0,25 s quedaba fuera de la
+		# ventana de captura aunque el pipeline funcionara bien.
+		var tone_idx := 0
 		for i in range(int(srate * 0.25)):
-			var s := sin(TAU * 440.0 * float(i) / srate) * 0.65
+			var s := sin(TAU * 440.0 * float(tone_idx) / srate) * 0.65
 			spb.push_frame(Vector2(s, s))
-		for _step in range(10):
+			tone_idx += 1
+		for _step in range(20):
+			var free := spb.get_frames_available()
+			var chunk: int = mini(free, int(srate * 0.05))
+			for i in range(chunk):
+				var s2 := sin(TAU * 440.0 * float(tone_idx) / srate) * 0.65
+				spb.push_frame(Vector2(s2, s2))
+				tone_idx += 1
 			await create_timer(0.03).timeout
 			if hud._mic_capture != null and hud._mic_capture.get_frames_available() > 0:
 				var frames: PackedVector2Array = hud._mic_capture.get_buffer(hud._mic_capture.get_frames_available())
