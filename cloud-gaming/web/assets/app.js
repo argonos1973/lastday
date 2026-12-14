@@ -17,8 +17,6 @@ const I18N = {
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
-    playerLink: "Old survivor recovery link (use it before registering):",
-    copyLink: "Copy link", linkCopied: "Copied!",
     accountSignIn: "Sign in to your survivor",
     accountRegister: "Create a survivor account",
     accountHelp: "One account, one survivor. Sign in from any browser to continue your character.",
@@ -30,10 +28,6 @@ const I18N = {
     accountLogout: "Sign out",
     accountSuccess: "You can now continue your existing survivor.",
     accountRequired: "Sign in to your account before playing.",
-    identityWarningTitle: "This browser is not linked to a survivor",
-    identityWarningBody: "If you already have a server character, do not press PLAY here. Open your private survivor link in this browser first; otherwise the cloud will create a new character.",
-    identityNewConfirm: "I am a new player — create a new survivor.",
-    identityNeeded: "Confirm a new survivor, or open your private survivor link first.",
     starting: "starting session…",
     retryVideo: "Reconnect video",
     videoUnavailable: "Video is not ready. Reconnect video to retry in this same session.",
@@ -88,8 +82,6 @@ const I18N = {
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
-    playerLink: "Enlace privado de recuperación del superviviente antiguo (úsalo antes de registrarte):",
-    copyLink: "Copiar enlace", linkCopied: "¡Copiado!",
     accountSignIn: "Entrar con tu superviviente",
     accountRegister: "Crear cuenta de superviviente",
     accountHelp: "Una cuenta, un superviviente. Entra desde cualquier navegador para continuar con tu personaje.",
@@ -101,10 +93,6 @@ const I18N = {
     accountLogout: "Cerrar sesión",
     accountSuccess: "Ya puedes continuar con el mismo superviviente.",
     accountRequired: "Entra en tu cuenta antes de jugar.",
-    identityWarningTitle: "Este navegador no está vinculado a un superviviente",
-    identityWarningBody: "Si ya tienes un personaje en el servidor, no pulses JUGAR aquí. Abre antes tu enlace privado de superviviente en este navegador; si no, cloud creará un personaje nuevo.",
-    identityNewConfirm: "Soy un jugador nuevo: crear un superviviente nuevo.",
-    identityNeeded: "Confirma un superviviente nuevo o abre antes tu enlace privado.",
     starting: "iniciando sesión…",
     retryVideo: "Reconectar vídeo",
     videoUnavailable: "El vídeo no está listo. Pulsa Reconectar vídeo para reintentar en esta misma sesión.",
@@ -174,7 +162,7 @@ const langBar = document.querySelector(".lang-bar");
 const tablet = installTabletControls(frame, toggleFullscreen);
 const heights = { lento: 480, minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
 const widths = { 480: 854, 720: 1280, 900: 1600, 1080: 1920 };
-let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, adaptTimer, playerLink = null;
+let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, adaptTimer;
 let wantedHeight = 720, ceiling = 720, poor = 0, healthy = 0, lastAdjustment = 0;
 let scopedSessions = null;
 const tabKey = "ldcloud-session";
@@ -439,8 +427,6 @@ async function refresh() {
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
     if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
-    playerLink = s.player_link ? location.origin + s.player_link : null;
-    $("player-link-wrap").hidden = !playerLink;
     if (s.lan_url) probeLan(s.lan_url, s.player_link);
     renderAccount(s.account);
   } catch (e) {
@@ -698,17 +684,6 @@ $("resume").addEventListener("click", async () => {
   finally { $("resume").disabled = false; }
 });
 
-$("copy-link").addEventListener("click", async () => {
-  if (!playerLink) return;
-  try { await navigator.clipboard.writeText(playerLink); }
-  catch {
-    const ta = document.createElement("textarea");
-    ta.value = playerLink; document.body.append(ta); ta.select();
-    document.execCommand("copy"); ta.remove();
-  }
-  $("link-copied").hidden = false;
-  setTimeout(() => { $("link-copied").hidden = true; }, 2500);
-});
 $("fullscreen").hidden = !document.fullscreenEnabled;
 async function toggleFullscreen() {
   if (!document.fullscreenEnabled) return;
