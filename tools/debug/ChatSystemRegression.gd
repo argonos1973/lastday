@@ -62,6 +62,12 @@ class DummyPlayer extends Node3D:
 	signal notice(text)
 	var is_dead := false
 	var is_sleeping := false
+	# El panel de instrumentos del helicoptero del HUD consulta estas
+	# propiedades del jugador real en cada fotograma; el stand-in las
+	# declara en reposo (sin bote, sin vista de vuelo) para ejercitar el
+	# mismo camino de ocultacion sin ruido de script.
+	var rowing_boat = null
+	var _flight_view = null
 	var inventory: DummyInventory
 	var stats: SurvivalStats
 	func _init() -> void:
