@@ -19,7 +19,7 @@ static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_
 	var cursor := start
 	if include_start:
 		if not is_allowed.call(cursor):
-			cursor = find_allowed_near(cursor, 105.0, is_allowed)
+			cursor = find_allowed_near(cursor, 105.0, is_allowed, x_range)
 		route.append(cursor)
 	var heading := rng.randf_range(0.0, TAU)
 	var limit := GameConst.WORLD_LIMIT
@@ -37,7 +37,7 @@ static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_
 		candidate.x = clamp(candidate.x, x_min, x_max)
 		candidate.z = clamp(candidate.z, -limit, limit_z)
 		if not is_allowed.call(candidate):
-			candidate = find_allowed_near(candidate, 26.0, is_allowed)
+			candidate = find_allowed_near(candidate, 26.0, is_allowed, x_range)
 		route.append(candidate)
 		cursor = candidate
 	return route
@@ -85,14 +85,16 @@ static func build_zigzag_route(rng: RandomNumberGenerator, corner_a: Vector3, co
 		route.append(pos)
 	return route
 
-static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Callable) -> Vector3:
+static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Callable, x_range := Vector2.ZERO) -> Vector3:
+	var x_min := -GameConst.WORLD_LIMIT if x_range == Vector2.ZERO else x_range.x
+	var x_max := GameConst.WORLD_LIMIT if x_range == Vector2.ZERO else x_range.y
 	for radius in [2.0, 4.0, 6.0, 9.0, 13.0, 18.0, 26.0]:
 		if radius > max_radius and max_radius > 0.0:
 			break
 		for i in range(16):
 			var angle := TAU * float(i) / 16.0
 			var candidate := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-			candidate.x = clamp(candidate.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
+			candidate.x = clamp(candidate.x, x_min, x_max)
 			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
 			if is_allowed.call(candidate):
 				return candidate
@@ -102,7 +104,7 @@ static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Ca
 		for i in range(24):
 			var angle := TAU * float(i) / 24.0
 			var candidate := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-			candidate.x = clamp(candidate.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
+			candidate.x = clamp(candidate.x, x_min, x_max)
 			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
 			if is_allowed.call(candidate):
 				return candidate

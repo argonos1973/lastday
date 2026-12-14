@@ -4,6 +4,13 @@ const Routes = preload("res://scripts/BotElevationRoutes.gd")
 const City = preload("res://scripts/CityBlock.gd")
 const Expansion = preload("res://scripts/CityExpansion.gd")
 
+class TestBoat extends Node3D:
+	var boat_id := "east"
+	var occupant := 0
+	var reserved_by := 0
+	func _crew_count() -> int: return 0
+	func find_exit_position() -> Dictionary: return {"position": global_position}
+
 class World extends Node3D:
 	var _watchtower_climb: Array = []
 	var bot_nav = null
@@ -14,6 +21,7 @@ class World extends Node3D:
 	var _remote_tent_pos := Vector3.ZERO
 	var _city_tent_pos := Vector3.ZERO
 	var _city_tent2_pos := Vector3.ZERO
+	var east_rowboat := TestBoat.new()
 	func get_river_depth_at(_p: Vector3) -> float: return 0.0
 
 class Manager extends SurvivorBotManager:
@@ -67,6 +75,7 @@ func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var w := World.new()
 	root.add_child(w)
+	w.add_child(w.east_rowboat)
 	mgr = Manager.new()
 	root.add_child(mgr)
 	mgr.world = w
@@ -134,6 +143,11 @@ func run() -> void:
 		if str(p.kind)=="tower" and p.pos.y > 7.0 and p.pos.y < 9.0: roofs+=1
 	check(roofs==8,"all eight flat house roofs are exploration goals")
 	check(regions.size()>=12,"exploration covers outer forest, south and summit (%d regions)" % regions.size())
+	var south_beach := 0
+	for p in pois:
+		if p.pos.x > 480.0 and p.pos.z > 900.0:
+			south_beach += 1
+	check(south_beach >= 3,"exploration follows the new southern beach (%d POIs)" % south_beach)
 	actor.position = Vector3.ZERO
 	var eb := bot()
 	check(mgr._bot_needs_outing(eb),"healthy equipped bot can explore despite having a home")

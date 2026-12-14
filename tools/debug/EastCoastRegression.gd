@@ -3,6 +3,10 @@ extends SceneTree
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const C = preload("res://scripts/EastCoast.gd")
 const Valley = preload("res://scripts/SouthValley.gd")
+class SouthTestWolf extends WildlifeController:
+	func _build_animal() -> void: pass
+	func _play_wolf_sound(_kind: String) -> void: pass
+
 class CoastWorld extends Fixtures.TestWorld:
 	var coast_loot: Dictionary={}
 	func create_mainland_ground() -> void:
@@ -660,7 +664,21 @@ func south_edge(world: CoastWorld) -> void:
 	check(shore.is_cell_blocked(shore.world_to_grid(water)) and not shore.is_cell_blocked(shore.world_to_grid(beach))
 		and not shore.is_cell_blocked(shore.world_to_grid(land)), "El grafo costero distingue valle, playa y mar")
 	check(not world.is_bot_blocked_at(beach) and world.is_tamed_wolf_allowed_at(beach)
-		and not world.is_tamed_wolf_allowed_at(water), "Bots y lobos acceden a la arena seca de la nueva playa")
+		and not world.is_tamed_wolf_allowed_at(water), "Bots y lobos domesticados acceden a la arena seca de la nueva playa")
+	check(not world.is_wolf_allowed_at(beach) and world.is_wolf_allowed_at(Vector3(450, 0, 904)),
+		"Los lobos salvajes evitan la arena y siguen entrando al valle")
+	var wild_probe := SouthTestWolf.new()
+	world.add_child(wild_probe)
+	var sand_goal := Vector3(502, 0, 946)
+	wild_probe.setup("wolf", [Vector3(450, 0, 946), sand_goal])
+	wild_probe.set_process(false)
+	wild_probe.global_position = Vector3(450, 0, 946)
+	for step in range(360):
+		wild_probe._move_towards(sand_goal, 5.0, 0.05, 8.0)
+	check(wild_probe.global_position.x <= GameConst.WORLD_LIMIT + 0.01
+		and C.Landscape.mainland_sand_weight(wild_probe.global_position) <= 0.28,
+		"Un lobo salvaje no entra en la playa aunque persiga un objetivo en ella: %s" % wild_probe.global_position)
+	wild_probe.free()
 	check(shore.is_cell_blocked(shore.world_to_grid(outside)) and world.is_bot_blocked_at(outside, -.45)
 		and not world.is_tamed_wolf_allowed_at(outside) and world.find_path_tamed_wolf(land, outside).is_empty(),
 		"Bots y lobos evitan el vacío tras el nuevo límite sur")
@@ -683,17 +701,14 @@ func south_edge(world: CoastWorld) -> void:
 	var saved_coast = world._tamed_coast_navigation
 	world._tamed_coast_navigation = coast
 	var goal := Vector3(100,0,GameConst.WORLD_LIMIT_Z - 10)
-	# At the shared strip of both grids the wolf asks again on the other grid.
 	for endpoints in [[land + Vector3(0,0,80), goal], [beach, goal], [goal, beach]]:
-		var first := world.find_path_tamed_wolf(endpoints[0], endpoints[1])
-		var second := world.find_path_tamed_wolf(first.back(), endpoints[1]) if not first.is_empty() else []
-		check(not second.is_empty() and second.back().distance_to(endpoints[1]) < 3,
+		var route := world.find_path_tamed_wolf(endpoints[0], endpoints[1])
+		check(not route.is_empty() and route.back().distance_to(endpoints[1]) < 3,
 			"El lobo sigue entre la playa y el valle desde %s hasta %s" % endpoints)
 	var to_valley := world.find_path_tamed_wolf(C.PIER, goal)
 	var to_pier := world.find_path_tamed_wolf(goal, C.PIER)
-	check(not to_valley.is_empty() and not to_pier.is_empty()
-		and (to_valley.back() as Vector3).distance_to(to_pier.back()) < 4
-		and to_pier.back().x <= GameConst.WORLD_LIMIT and to_pier.back().z < C.BOUNDS.end.y,
+	check(not to_valley.is_empty() and (to_valley.back() as Vector3).distance_to(goal) < 3
+		and not to_pier.is_empty() and (to_pier.back() as Vector3).distance_to(C.PIER) < 3,
 		"El muelle y el valle enlazan en tierra en ambos sentidos")
 	check(world.find_path_tamed_wolf(C.CAY, goal).is_empty(), "El lobo no cruza desde Pinos a pie")
 	world._tamed_coast_navigation = saved_coast

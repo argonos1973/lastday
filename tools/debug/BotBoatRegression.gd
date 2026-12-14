@@ -159,6 +159,18 @@ func run() -> void:
 		world.free()
 		quit(int(failures>0))
 		return
+	if "--south-beach" in OS.get_cmdline_user_args():
+		var start:=Vector3(9,0,850)
+		b.proxy.global_position=start
+		b["pos"]=start
+		var goal:=Vector3(494.0+Coast.shore_shift(1136.0),0,1136.0)
+		goal.y=mgr._ground_y(goal.x,goal.z)
+		check(not world.is_bot_blocked_at(goal),"Southern beach exploration goal is walkable")
+		check(await route(mgr,b,goal,boat,320),"Bot walks from the city edge through South Valley onto the new beach")
+		print("BOT_SOUTH_BEACH_ERRORS=",failures)
+		world.free()
+		quit(int(failures>0))
+		return
 	if "--explore-coast" in OS.get_cmdline_user_args():
 		# Start inland after an actual local visit. Do not give the bot an
 		# island goal or a boat: use the normal POI picker for both legs.

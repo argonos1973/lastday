@@ -19,5 +19,8 @@ func _initialize() -> void:
 		check((route[0] as Vector3).distance_to(home) <= 105.0, "initial animal sighting stays near its configured spawn zone")
 	var legacy: Array = WildlifeRoutes.build_roaming_route(rng, home, 8, 12.0, 20.0, allowed)
 	check(legacy.size() == 8, "bird and legacy callers keep their existing route length")
+	var recovered: Vector3 = WildlifeRoutes.find_allowed_near(Vector3(1200, 0, 0), 26.0,
+		func(pos: Vector3) -> bool: return pos.x >= 900.0, Vector2(900.0, 1000.0))
+	check(recovered.x >= 900.0 and recovered.x <= 1000.0, "blocked-route recovery honors the caller's eastern x range")
 	print("WILDLIFE_ROUTES failures=", failures)
 	quit(1 if failures else 0)

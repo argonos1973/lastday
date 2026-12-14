@@ -3395,6 +3395,13 @@ func _explore_pois() -> Array:
 			p.y = _ground_y(p.x,p.z)
 			if not _is_pos_blocked(p):
 				_poi_cache.append({"pos":p,"kind":"wild","beach":true})
+		# Continue the same berm walk through the southern expansion without
+		# changing the long-standing northern POI ids.
+		for z in [920.0, 1024.0, 1136.0]:
+			var p := Vector3(494.0+EC.shore_shift(z),0,z)
+			p.y = _ground_y(p.x,p.z)
+			if not _is_pos_blocked(p):
+				_poi_cache.append({"pos":p,"kind":"wild","beach":true})
 		# The depot's open front reads as a lootable shelter.
 		var dep: Dictionary = preload("res://scripts/CoastMilitary.gd").DEPOT
 		_poi_cache.append({"pos":Vector3(dep.pos),"kind":"house"})

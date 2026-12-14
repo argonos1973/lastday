@@ -3,8 +3,14 @@ extends SceneTree
 class World extends Node3D:
 	var nav := NavPathfinding.new()
 	var no_route := false
+	var coastal_path_calls := 0
 	func find_path_wildlife(start: Vector3, goal: Vector3) -> Array:
 		return [] if no_route else nav.find_path(start, goal)
+	func find_path_tamed_wolf(_start: Vector3, goal: Vector3) -> Array:
+		coastal_path_calls += 1
+		return [goal]
+	func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
+		return Vector3(clampf(pos.x,-GameConst.WORLD_LIMIT,2000.0),pos.y,clampf(pos.z,-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z))
 	func is_wildlife_allowed_at(pos: Vector3) -> bool:
 		return not no_route and not nav.is_cell_blocked(nav.world_to_grid(pos))
 	func _get_exact_ground_y(_x: float, _z: float) -> float:
@@ -145,6 +151,24 @@ func run() -> void:
 	bot_nav.build([], river_seg, func(p: Vector3) -> bool: return absf(p.x - 200.0) < 3.0)
 	ford_path = bot_nav.find_path(Vector3(0, 0, -20), Vector3(0, 0, 20))
 	check(not ford_path.is_empty() and ford_path.back().z > 6.0, "Ruta desvia hasta el vado lejano y cruza")
+	# A wild land wolf must not patrol the sandy beach. Its mainland clamp keeps
+	# the target west of the coastal strip; a tamed wolf may still cross it with
+	# the stitched owner-following route.
+	var beach_wolf := Wolf.new()
+	world.add_child(beach_wolf)
+	beach_wolf.set_process(false)
+	beach_wolf.animal_type = "wolf"
+	beach_wolf.position = Vector3(100, 0, 1162)
+	var beach_target := Vector3(502, 0, 1140)
+	check(beach_wolf._clamp_movement_position(beach_target).x <= GameConst.WORLD_LIMIT,
+		"Wild wolves stay off the sandy beach")
+	beach_wolf._request_path(beach_wolf.position, beach_target)
+	check(world.coastal_path_calls == 0, "Wild wolves do not use the coastal beach route")
+	beach_wolf.tamed_to = "owner"
+	var coastal_route: Array = beach_wolf._request_path(beach_wolf.position, beach_target)
+	check(world.coastal_path_calls == 1 and not coastal_route.is_empty() and coastal_route.back() == beach_target,
+		"Tamed wolves keep the stitched coastal route")
+	beach_wolf.free()
 	# Door updates must also reach the native path search.
 	var door := Node3D.new()
 	world.add_child(door)

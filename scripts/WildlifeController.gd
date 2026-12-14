@@ -497,8 +497,7 @@ func _nearest_allowed_point(origin: Vector3):
 		for i in range(16):
 			var angle := TAU * float(i) / 16.0
 			var candidate := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-			candidate.x = clamp(candidate.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT)
-			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+			candidate = _clamp_movement_position(candidate)
 			if _is_position_allowed(candidate):
 				return candidate
 	return null

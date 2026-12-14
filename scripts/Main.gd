@@ -3326,7 +3326,11 @@ var _spawn_zones: Array = [
 	# point of the shifted profile (u≈495), never in the wet foreshore.
 	Vector3(495+Coast.shore_shift(412),0,412),Vector3(495+Coast.shore_shift(562),0,562),
 	Vector3(495+Coast.shore_shift(782),0,782),Vector3(495+Coast.shore_shift(852),0,852),
-	Vector3(-375,56,-360),Vector3(-385,56,-385),Vector3(-360,56,-375)
+	Vector3(-375,56,-360),Vector3(-385,56,-385),Vector3(-360,56,-375),
+	# Campos del Valle del Sur, su pradera final y la continuacion seca de la playa.
+	Vector3(-111,0,963),Vector3(31,0,1014),Vector3(48,0,1130),
+	Vector3(495+Coast.shore_shift(946),0,946),Vector3(495+Coast.shore_shift(1050),0,1050),
+	Vector3(495+Coast.shore_shift(1140),0,1140)
 ]
 
 func _distance_to_nearest_live_wolf(pos: Vector3) -> float:
@@ -11284,7 +11288,7 @@ func _create_wildlife() -> void:
 		[Vector3(-200, 0, -200), 4], [Vector3(200, 0, -200), 3],
 		[Vector3(-200, 0, 200), 3], [Vector3(200, 0, 200), 4],
 		[Vector3(-300, 0, -100), 3], [Vector3(-30, 0, 560), 3],
-		[Vector3(-20, 0, 840), 3],
+		[Vector3(350, 0, 940), 3],
 	]
 	for entry in wolf_packs:
 		var anchor: Vector3 = entry[0]
@@ -11293,7 +11297,7 @@ func _create_wildlife() -> void:
 			if is_wolf_allowed_at(center) and not _is_near_wildlife_blocker(center, 5.0):
 				break
 			center = anchor + Vector3(_world_rng.randf_range(-20, 20), 0.0, _world_rng.randf_range(-20, 20))
-		var route := WildlifeRoutes.build_roaming_route(_world_rng, center, 28, 80.0, 160.0, is_wolf_allowed_at, true)
+		var route := _wolf_roaming_route(center)
 		var group := _new_wolf_pack()
 		for slot in int(entry[1]):
 			var wolf := _create_wildlife_animal("wolf", route, group)
@@ -11466,12 +11470,11 @@ func _respawn_pack_wolf() -> bool:
 		# riverbank can leave the replacement permanently unable to reunite.
 		route = _wolf_respawn_route(guide.patrol_points)
 		if route.is_empty():
-			route = _wolf_respawn_route(WildlifeRoutes.build_roaming_route(
-				_world_rng, guide.global_position, 28, 80.0, 160.0, is_wolf_allowed_at, true))
+			route = _wolf_respawn_route(_wolf_roaming_route(guide.global_position))
 	else:
 		for _retry in range(40):
 			if is_wolf_allowed_at(center) and not _is_near_wildlife_blocker(center, 5.0) and _far_from_death_sites("wolf", center):
-				route = WildlifeRoutes.build_roaming_route(_world_rng, center, 28, 80.0, 160.0, is_wolf_allowed_at, true)
+				route = _wolf_roaming_route(center)
 				break
 			center = _wildlife_spawn_pos()
 	if route.is_empty():
@@ -11479,13 +11482,42 @@ func _respawn_pack_wolf() -> bool:
 	_create_wildlife_animal("wolf", route, group)
 	return true
 
+func _wolf_roaming_route(center: Vector3) -> Array:
+	var route := WildlifeRoutes.build_roaming_route(
+		_world_rng, center, 28, 80.0, 160.0, is_wolf_allowed_at, true)
+	if center.z < SouthValley.OLD_LIMIT or route.size() < 7:
+		return route
+	# La manada del sur recorre primero su propio habitat en vez de perderse
+	# inmediatamente en una ruta global. La longitud no cambia: estos puntos
+	# solo sustituyen los primeros destinos generados.
+	var local_leg := [
+		Vector3(150.0, 0.0, 950.0),
+		Vector3(72.0, 0.0, 1070.0),
+		Vector3(31.0, 0.0, 1014.0),
+		Vector3(-42.0, 0.0, 988.0),
+		Vector3(-90.0, 0.0, 978.0),
+		Vector3(16.0, 0.0, 1106.0),
+		Vector3(48.0, 0.0, 1130.0),
+	]
+	var inserted := 0
+	for point in local_leg:
+		if inserted + 1 >= route.size():
+			break
+		if is_wolf_allowed_at(point):
+			route[inserted + 1] = point
+			inserted += 1
+	return route
+
 func _wildlife_spawn_pos() -> Vector3:
-	# ~35% of respawn anchors land in the southern extension (open pass + city
-	# woods); the route builders still validate every waypoint.
+	# ~35% of respawn anchors land in the southern extension. Split them between
+	# the farm basin, the valley rims and the city/pass woods; the route builders
+	# still validate every waypoint.
 	var pick := randf()
 	if pick < 0.10:
-		var side := -1 if pick < .05 else 1
-		return Vector3(side * randf_range(135.0,405.0),0.0,randf_range(910.0,1110.0))
+		return Vector3(randf_range(-120.0, 120.0), 0.0, randf_range(915.0, 1135.0))
+	if pick < 0.18:
+		var side := -1.0 if randf() < 0.5 else 1.0
+		return Vector3(side * randf_range(135.0, 405.0), 0.0, randf_range(910.0, 1110.0))
 	if pick < 0.35:
 		return Vector3(randf_range(-45.0, 65.0), 0.0, randf_range(445.0, 880.0))
 	return Vector3(randf_range(-400, 400), 0.0, randf_range(-400, 400))
@@ -19114,6 +19146,8 @@ func _is_in_no_grass_area(pos: Vector3, extra_margin := 0.0) -> bool:
 	return false
 
 func is_wolf_allowed_at(pos: Vector3) -> bool:
+	if Coast.Landscape.mainland_sand_weight(pos) > 0.27:
+		return false
 	return _is_coastal_wildlife_ground(pos) and not _is_near_wildlife_blocker(pos, 0.0) and not _is_inside_river_band(pos, 1.2)
 
 func is_wildlife_allowed_at(pos: Vector3) -> bool:
@@ -23713,21 +23747,43 @@ func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 	if not CoastNav.in_world(start) or not CoastNav.in_world(goal):
 		return []
-	if maxf(start.x, goal.x) > GameConst.WORLD_LIMIT:
-		var island := CoastNav.island_at(start)
-		if island != CoastNav.island_at(goal):
+	if maxf(start.x, goal.x) <= GameConst.WORLD_LIMIT:
+		return find_path_wildlife(start, goal)
+	var island := CoastNav.island_at(start)
+	if island != CoastNav.island_at(goal):
+		return []
+	if _tamed_coast_navigation == null:
+		_tamed_coast_navigation = CoastNav.new()
+	var coast_nav = _tamed_coast_navigation.island_nav(self, island)
+	if island != 0:
+		return coast_nav.find_path(start, goal)
+	# Hand off in the overlap of both grids and return the complete route. The
+	# animal controller treats a partial transfer path as an unreachable target.
+	var junction_x := GameConst.WORLD_LIMIT - 10.0
+	var start_inland := start.x < junction_x - 8.0
+	var goal_inland := goal.x < junction_x - 8.0
+	if not start_inland and not goal_inland:
+		return coast_nav.find_path(start, goal)
+	var junction := Vector3(junction_x, 0.0, goal.z if start_inland else start.z)
+	var first: Array
+	var second: Array
+	if start_inland:
+		first = find_path_wildlife(start, junction)
+		if first.is_empty():
 			return []
-		# Hand off in the overlap of both grids, level with the beach endpoint.
-		# The next path request continues from that point on the other grid.
-		var junction_x := GameConst.WORLD_LIMIT - 10.0
-		if island == 0 and start.x < junction_x - 8.0:
-			return find_path_wildlife(start, Vector3(junction_x, 0, goal.z))
-		if island == 0 and goal.x < junction_x - 8.0:
-			goal = Vector3(junction_x, 0, start.z)
-		if _tamed_coast_navigation == null:
-			_tamed_coast_navigation = CoastNav.new()
-		return _tamed_coast_navigation.island_nav(self, island).find_path(start, goal)
-	return find_path_wildlife(start, goal)
+		second = coast_nav.find_path(first.back(), goal)
+	else:
+		first = coast_nav.find_path(start, junction)
+		if first.is_empty():
+			return []
+		second = find_path_wildlife(first.back(), goal)
+	if second.is_empty():
+		return []
+	var route := first.duplicate()
+	for point in second:
+		if route.is_empty() or (route.back() as Vector3).distance_squared_to(point) > 0.01:
+			route.append(point)
+	return route
 
 func find_path_wolf(start: Vector3, goal: Vector3) -> Array:
 	if wolf_nav == null:
