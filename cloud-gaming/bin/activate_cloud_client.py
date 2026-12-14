@@ -6,31 +6,11 @@ import hashlib
 import json
 import os
 import re
-import stat
 import urllib.request
 from pathlib import Path
 
-from prune_cloud_clients import CLIENT, inode, mounted_clients
-
-
-FILES = (CLIENT, "forest-litter.cache", "liblastday_nav.so", "native/bin/liblastday_nav.so")
-DIRS = ("native/bin", "native")
-
-
-def check_layout(directory: Path) -> None:
-    if directory.resolve() != directory or not directory.is_dir():
-        raise ValueError(f"Not a release directory: {directory}")
-    if {str(p.relative_to(directory)) for p in directory.rglob("*")} != set(FILES + DIRS):
-        raise ValueError(f"Unexpected release contents: {directory}")
-    for name in FILES:
-        path = directory / name
-        if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size == 0:
-            raise ValueError(f"Invalid release file: {path}")
-    for name in DIRS:
-        if not stat.S_ISDIR((directory / name).lstat().st_mode):
-            raise ValueError(f"Invalid directory: {directory / name}")
-    if not os.access(directory / CLIENT, os.X_OK):
-        raise ValueError(f"Non-executable client: {directory / CLIENT}")
+from prune_cloud_clients import (CLIENT, FILES, after_activation, bound, check_layout,
+                                 inode, mounted_clients, release_key, remove_release)
 
 
 def exchange(a: Path, b: Path) -> None:
@@ -59,22 +39,36 @@ def activate(root: Path, revision: str, digests: tuple[str, ...]) -> None:
             raise RuntimeError("Cloud has active or queued players")
         pinned, sources = mounted_clients()
         for d in (live, stage):
-            if inode(d / CLIENT) in pinned or any(s == d or s in d.parents or d in s.parents for s in sources):
+            if inode(d / CLIENT) in pinned or bound(d, sources):
                 raise RuntimeError(f"Container mount still references {d}")
-        exchange(live, stage)
+        # Remember the displaced files, never just a game-next name. A later
+        # upload can reuse the same staging path while cleanup is pending.
+        marker = root / f".displaced-{revision}"
+        expected = release_key(live)
+        # A previous attempt may have stopped before exchange, or a fresh
+        # validated upload may have replaced the old stage at this path.
+        if marker.is_file() and not marker.is_symlink():
+            if marker.read_text() == release_key(stage):
+                raise RuntimeError(f"Staging still holds a displaced release: {stage}")
+            marker.unlink()
+        with marker.open("x") as record:
+            record.write(expected)
+        try:
+            exchange(live, stage)
+        except OSError:
+            marker.unlink()
+            raise
         # A session could have started between the status probe and exchange.
         # Its /opt/lastday can now denote the *displaced* directory. Never
-        # break that mount; a drained retry can finish cleanup by exact path.
+        # break that mount. The periodic collector retries by file identity.
         pinned, sources = mounted_clients()
-        if inode(stage / CLIENT) in pinned or any(s == stage or s in stage.parents or stage in s.parents for s in sources):
-            raise RuntimeError(f"New release is live. A mount pins {stage}; clean it after disconnection.")
-        # Only the validated, displaced release is here. Never retain old
-        # builds, and never recursively delete a directory of unknown content.
-        for name in FILES:
-            (stage / name).unlink()
-        for name in DIRS:
-            (stage / name).rmdir()
-        stage.rmdir()
+        pinned.add(inode(live / CLIENT))
+        removed = remove_release(stage, pinned, sources, expected, apply=True)
+        if removed:
+            marker.unlink()
+        after_activation(root, revision, sources)
+        if not removed:
+            raise RuntimeError(f"New release is live. A mount pins {stage}; cleanup deferred.")
 
 
 if __name__ == "__main__":
