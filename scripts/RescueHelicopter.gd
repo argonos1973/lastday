@@ -58,6 +58,13 @@ var _readout: Label3D
 var _readout_timer := 0.0
 var _exit := Vector3.ZERO
 var _proxy_collision: PhysicsBody3D
+# client_id del piloto cuya desconexion devolvio la aeronave al aparcamiento.
+# Al reconectar recibe el aviso de por que el helicoptero no esta donde lo dejo,
+# y se limpia. Viaja en el savegame porque el caso tipico es el reinicio del
+# servidor con alguien a los mandos.
+var _return_notice_cid := ""
+var _return_notice_pos := Vector3.ZERO
+var _notice_poll := 0.0
 
 func _ready() -> void:
 	world = get_parent()
@@ -296,6 +303,33 @@ func release_disconnected_peer(id: int) -> void:
 	if _authority and id == occupant and id > 0:
 		_return_to_parking()
 
+# El aviso espera a que el piloto reconecte y este dentro del mundo: sin pos
+# todavia no hay personaje que lo lea. Se entrega una vez y se limpia guardando,
+# para que no vuelva a salir en el siguiente arranque.
+func _poll_return_notice(delta: float) -> void:
+	if _return_notice_cid.is_empty() or not _networked:
+		return
+	_notice_poll -= delta
+	if _notice_poll > 0.0:
+		return
+	_notice_poll = 1.0
+	for pid in world.net.players:
+		var pl: Dictionary = world.net.players[pid]
+		if str(pl.get("client_id", "")) != _return_notice_cid or pl.get("offline", false):
+			continue
+		if not pl.has("pos") or not world.net.peer_alive(pid):
+			return
+		_return_notice_cid = ""
+		_deliver_return_notice(pid, Lang.t(
+			"El helicóptero regresó a su aparcamiento cuando te desconectaste en vuelo.",
+			"The helicopter returned to its parking spot when you disconnected mid-flight."))
+		if world.has_method("_save_world_change_silent"):
+			world.call_deferred("_save_world_change_silent")
+		return
+
+func _deliver_return_notice(pid: int, text: String) -> void:
+	world.net.notice_to_client.rpc_id(pid, text)
+
 func _return_to_parking() -> void:
 	# A dead or silent pilot can still be connected. Keep sending them the
 	# authoritative seat change until their transport actually disconnects.
@@ -303,8 +337,15 @@ func _return_to_parking() -> void:
 		# Losing the pilot must not teleport a falling wreck back to the pad.
 		_release(_return_point, false)
 		return
+	if _networked and world.net.players.has(occupant):
+		var cid := str(world.net.players[occupant].get("client_id", ""))
+		if not cid.is_empty() and global_transform.origin.distance_squared_to(_parked.origin) > 4.0:
+			_return_notice_cid = cid
+			_return_notice_pos = _parked.origin
 	global_transform = _parked
 	_release(_return_point)
+	if not _return_notice_cid.is_empty() and world.has_method("_save_world_change_silent"):
+		world.call_deferred("_save_world_change_silent")
 
 func _release(point: Vector3, stopped := true) -> void:
 	var old_id := occupant
@@ -371,8 +412,17 @@ func save_state() -> Dictionary:
 	# including if the game was saved during the descent.
 	var pose := global_transform if destroyed else _parked
 	var p := pose.origin
-	return {"pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
+	var data := {"pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
 		"health":health, "falling":destroyed and not landed}
+	var cid := _return_notice_cid
+	if cid.is_empty() and not destroyed and not landed and occupant > 0 and _networked and world.net.players.has(occupant):
+		# Un reinicio ahora reanuda la aeronave en el aparcamiento, no donde vuela:
+		# el piloto merece saber por que.
+		cid = str(world.net.players[occupant].get("client_id", ""))
+	if not cid.is_empty():
+		data["return_notice"] = cid
+		data["return_pos"] = [_parked.origin.x, _parked.origin.y, _parked.origin.z]
+	return data
 
 func restore_state(state: Dictionary) -> void:
 	var coords = state.get("pos")
@@ -392,6 +442,10 @@ func restore_state(state: Dictionary) -> void:
 	_parked = Transform3D(Basis(Vector3.UP,yaw),p)
 	global_transform = _parked
 	_target = _parked
+	_return_notice_cid = str(state.get("return_notice", ""))
+	var rp = state.get("return_pos")
+	if rp is Array and rp.size() == 3:
+		_return_notice_pos = Vector3(float(rp[0]), float(rp[1]), float(rp[2]))
 	_broadcast(true)
 
 func _bounded(p: Vector3) -> Vector3:
@@ -462,6 +516,9 @@ func _land() -> bool:
 	_yaw_rate = 0.0
 	_return_point = outside
 	_parked = global_transform
+	_return_notice_cid = ""
+	if world.has_method("_save_world_change_silent"):
+		world.call_deferred("_save_world_change_silent")
 	return true
 
 func flight_controls() -> Vector4:
@@ -615,6 +672,7 @@ func _physics_process(delta: float) -> void:
 	if _networked and not world.net.is_connected:
 		return
 	if _authority:
+		_poll_return_notice(delta)
 		if occupant and not _alive(occupant):
 			_return_to_parking()
 		if not occupant and rpm <= 0.0 and landed:
