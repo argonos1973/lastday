@@ -55,10 +55,6 @@ class FakeNet extends Node:
 		return []
 	func relay_actor_chat(sender_id: int, sender_name: String, text: String, target_peer_id: int, target_name: String = "") -> void:
 		relay_log.append({"from_id": sender_id, "from": sender_name, "to_id": target_peer_id, "to": target_name, "text": text})
-	func relay_actor_voice(_a: int, _b: String, _c: PackedByteArray, _d: int, _e: String = "") -> void:
-		pass
-	func relay_actor_voice_mp3(_a: int, _b: String, _c: PackedByteArray, _d: int, _e: String = "") -> void:
-		pass
 
 class SimWorld extends "res://scripts/Main.gd":
 	var water_rect := Rect2(100000.0, 100000.0, 8.0, 8.0)

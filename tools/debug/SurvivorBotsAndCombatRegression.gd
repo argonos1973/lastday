@@ -5467,17 +5467,13 @@ func run() -> void:
 		"10A6: tras %d turnos el bot-bot deja de responderse" % int(mgr.BOT_CHAT_MAX_TURNS))
 	mgr._chat_turns.clear()
 
-	# Destinatario humano: el mensaje se encola como respuesta HABLADA (TTS) y
-	# ademas queda en el chat de texto del jugador
+	# Destinatario humano: el mensaje queda en el chat de texto del jugador.
+	# La voz es un canal exclusivamente humano — los bots ya no hablan en voz.
 	fnet.relay_log.clear()
-	mgr._tts_jobs.clear()
 	fnet.players[7] = {"char_name": "Remy", "name": "Remy", "is_ai_bot": false, "offline": false}
 	mgr._bot_chat_send(elena_y, 7, "Remy", "Ey Remy, vives cerca?", "greet")
-	check(fnet.relay_log.size() == 1 and mgr._tts_jobs.size() == 1,
-		"10A7: respuesta a humano sale hablada (TTS) y en el chat via relay_actor_chat")
-	for tk0 in mgr._tts_jobs.keys():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(mgr.VOICE_JOBS_DIR) + str(tk0) + ".json")
-	mgr._tts_jobs.clear()
+	check(fnet.relay_log.size() == 1 and fnet.voice_relay_log.is_empty() and fnet.mp3_relay_log.is_empty(),
+		"10A7: respuesta a humano sale por texto via relay_actor_chat, sin voz alguna")
 	fnet.players.erase(7)
 
 	# Sanitizador de salida del modelo
@@ -5503,10 +5499,9 @@ func run() -> void:
 		"10A13: status expone el hilo de chat por bot (%d msgs)" % elena_thread.size())
 
 	# Bucle humano->bot->respuesta: el DM del jugador se encola y el bot
-	# contesta HABLADO (trabajo TTS) y en el chat de texto.
+	# contesta en el chat de texto — la voz es solo entre humanos.
 	fnet.players[7] = {"char_name": "Remy", "name": "Remy", "is_ai_bot": false, "offline": false}
 	fnet.relay_log.clear()
-	mgr._tts_jobs.clear()
 	elena_y["_chat_inbox"] = {}
 	elena_y["_chat_reply_ready"] = 0
 	elena_y["_chat_cd"] = 0.0
@@ -5515,11 +5510,8 @@ func run() -> void:
 	check(not (elena_y["_chat_inbox"] as Dictionary).is_empty(),
 		"10A14a: DM de humano encola respuesta del bot")
 	mgr._bot_chat_tick(elena_y)
-	check(fnet.relay_log.size() == 1 and mgr._tts_jobs.size() == 1,
-		"10A14b: la respuesta del bot al humano se encola como voz TTS y texto en chat")
-	for tk1 in mgr._tts_jobs.keys():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(mgr.VOICE_JOBS_DIR) + str(tk1) + ".json")
-	mgr._tts_jobs.clear()
+	check(fnet.relay_log.size() == 1 and fnet.voice_relay_log.is_empty() and fnet.mp3_relay_log.is_empty(),
+		"10A14b: la respuesta del bot al humano es texto en chat, sin voz alguna")
 	fnet.players.erase(7)
 	fnet.relay_log.clear()
 	ataulfo_y.pos = ataulfo_pos_y
@@ -6065,93 +6057,15 @@ func run() -> void:
 			post_danger += 1
 	check(post_danger >= pre_danger, "10H4: 'cuidado lobos' marca zona de riesgo (n=%d->%d)" % [pre_danger, post_danger])
 
-	# 10H5: escritor WAV — cabecera RIFF valida
-	var wpath := ProjectSettings.globalize_path("user://voice_test_reg.wav")
-	check(mgr._voice_write_wav(wpath, PackedByteArray([128, 130, 100, 128]), 12000), "10H5a: _voice_write_wav escribe")
-	var wf := FileAccess.open(wpath, FileAccess.READ)
-	var hdr_ok := false
-	if wf != null:
-		var hdr := wf.get_buffer(12)
-		hdr_ok = hdr.size() == 12 and hdr.slice(0, 4).get_string_from_ascii() == "RIFF" and hdr.slice(8, 12).get_string_from_ascii() == "WAVE"
-		wf.close()
-	DirAccess.remove_absolute(wpath)
-	check(hdr_ok, "10H5b: WAV tiene cabecera RIFF/WAVE")
-
-	# 10H6: puerta de alcance — la voz lejana no se acumula, la cercana si
-	var pcm600 := PackedByteArray()
-	pcm600.resize(600)
-	pcm600.fill(128)
-	h8.global_position = vb["proxy"].global_position + Vector3(200.0, 0.0, 0.0)
-	mgr.on_voice_received(902, 8, "Profe", pcm600)
-	check(not mgr._voice_bufs.has("8_902"), "10H6a: voz a 200 m no llega al bot")
-	check(mgr._voice_far_notice.has(8), "10H6b: aviso 'demasiado lejos' registrado")
-	h8.global_position = vb["proxy"].global_position + Vector3(3.0, 0.0, 0.0)
-	mgr.on_voice_received(902, 8, "Profe", pcm600)
-	check(mgr._voice_bufs.has("8_902") and (mgr._voice_bufs["8_902"]["pcm"] as PackedByteArray).size() == 600,
-		"10H6c: voz a 3 m se acumula en el buffer")
-
-	# 10H7: pipeline trabajo->transcripcion->chat — el demonio deja el .txt
-	mgr._voice_bufs.erase("8_902")
-	var jobdir := ProjectSettings.globalize_path(mgr.VOICE_JOBS_DIR)
-	DirAccess.make_dir_recursive_absolute(jobdir)
-	mgr._voice_jobs["v_test_h7"] = {"bot_id": 902, "sender_id": 8, "sender_name": "Profe", "born": Time.get_ticks_msec()}
-	var jf := FileAccess.open(jobdir + "v_test_h7.txt", FileAccess.WRITE)
-	jf.store_string("sigueme")
-	jf.close()
-	mgr._voice_poll_jobs()
-	var saw_voice := false
-	for mvo in mgr.chat_log:
-		if str(mvo.get("kind", "")) == "voice" and str(mvo.get("text", "")) == "sigueme":
-			saw_voice = true
-	check(saw_voice, "10H7a: transcripcion de voz registrada en el hilo")
-	check(int(vb.get("team_leader_id", 0)) == 8,
-		"10H7b: 'sigueme' por voz ejecuta la orden (leader=%d)" % int(vb.get("team_leader_id", 0)))
-
-	# 10H8: preguntar por Elena — responde si esta cerca (<=28 m), ignora si esta lejos
-	var eb901: Dictionary = mgr.bots[901]
-	eb901["proxy"].global_position = h8.global_position + Vector3(5.0, 0.0, 0.0)
-	check(mgr._voice_resolve_named_bot("Hola Elena, donde estas?", 8, 902) == 901,
-		"10H8a: nombrar a Elena a 5 m redirige la voz a Elena (901)")
-	eb901["proxy"].global_position = h8.global_position + Vector3(120.0, 0.0, 0.0)
-	check(mgr._voice_resolve_named_bot("Hola Elena, me oyes?", 8, 902) == 0,
-		"10H8b: nombrar a Elena a 120 m no contesta (fuera de alcance)")
-
-	# 10H9: respuesta hablada TTS — el bot emite paquetes PCM por relay_actor_voice y texto en chat
-	for tk2 in mgr._tts_jobs.keys():
-		DirAccess.remove_absolute(jobdir + str(tk2) + ".json")
-	mgr._tts_jobs.clear()
-	mgr._tts_streams.clear()
-	fnet.relay_log.clear()
-	fnet.voice_relay_log.clear()
+	# 10H5: la voz es un canal exclusivamente humano — el manager ya no lleva
+	# maquinaria de escucha ni de voz sintetizada de los supervivientes.
+	for gone in ["on_voice_received", "_voice_tick", "_tts_enqueue_job", "_voice_poll_jobs", "_voice_write_wav"]:
+		check(not mgr.has_method(gone), "10H5: el manager ya no expone %s" % gone)
+	check(mgr.get("_voice_jobs") == null and mgr.get("_tts_jobs") == null,
+		"10H5b: ni trabajos STT ni TTS en el manager")
 	mgr._bot_chat_send(vb, 8, "Profe", "Perfecto, aqui puedo beber. Gracias.", "teach")
-	check(fnet.relay_log.size() == 1 and mgr._tts_jobs.size() == 1,
-		"10H9a: _bot_chat_send a humano crea trabajo TTS y texto en chat")
-	var tts_base := str(mgr._tts_jobs.keys()[0])
-	var pcm_reply := PackedByteArray()
-	pcm_reply.resize(2400)
-	pcm_reply.fill(140)
-	var pf := FileAccess.open(jobdir + tts_base + ".pcm", FileAccess.WRITE)
-	pf.store_buffer(pcm_reply)
-	pf.close()
-	mgr._tts_poll_jobs()
-	mgr._tts_stream_tick(0.10)
-	var total_voice_b := 0
-	for vr in fnet.voice_relay_log:
-		if int(vr.get("from_id", 0)) == 902 and int(vr.get("to_id", 0)) == 8:
-			total_voice_b += int(vr.get("bytes", 0))
-	check(total_voice_b == 2400 and fnet.relay_log.size() == 1,
-		"10H9b: el audio TTS llega al humano por relay_actor_voice (%d B) y 1 msg de texto" % total_voice_b)
-	fnet.mp3_relay_log.clear()
-	mgr._bot_chat_send(vb, 8, "Profe", "Vale, me quedo aquí vigilando, tranquilo.", "order")
-	var tts_base_mp3 := str(mgr._tts_jobs.keys()[0])
-	var mp3_reply := PackedByteArray([0xFF, 0xFB, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00])
-	var mf := FileAccess.open(jobdir + tts_base_mp3 + ".mp3", FileAccess.WRITE)
-	mf.store_buffer(mp3_reply)
-	mf.close()
-	mgr._tts_poll_jobs()
-	check(fnet.mp3_relay_log.size() == 1 and int(fnet.mp3_relay_log[0].get("bytes", 0)) == 8 and fnet.relay_log.size() == 2,
-		"10H9c: clip MP3 neuronal 24kHz se entrega integro por relay_actor_voice_mp3 y 2 msgs de texto")
-
+	check(fnet.relay_log.size() >= 1 and fnet.voice_relay_log.is_empty() and fnet.mp3_relay_log.is_empty(),
+		"10H5c: la respuesta del bot al humano es texto en el chat, nunca voz")
 	world.server_proxies.erase(8)
 	h8.queue_free()
 	vb["team_leader_id"] = 0
@@ -8905,10 +8819,6 @@ func run() -> void:
 	world.world_actions_by_id.erase("ztool_stone")
 	ztool_stone.queue_free()
 	mgr._cached_wa_size = -1
-
-	for tk_end in mgr._tts_jobs.keys():
-		DirAccess.remove_absolute(jobdir + str(tk_end) + ".json")
-	mgr._tts_jobs.clear()
 
 	print("SurvivorBotsAndCombatRegression: %d failures" % failures)
 	world.queue_free()

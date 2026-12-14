@@ -1068,28 +1068,13 @@ func _ensure_mic_capture() -> void:
 		_mic_player.stream = AudioStreamMicrophone.new()
 		add_child(_mic_player)
 
-# El bot puppet mas cercano dentro del alcance de la voz hablada (el servidor
-# oye hasta 55 m; aqui se ofrece algo menos para que la respuesta llegue con
-# claridad). Los bots son puppets marcados is_ai_bot en remote_players.
-func _nearest_bot_in_voice_range() -> int:
-	if not is_instance_valid(main_node) or not is_instance_valid(player):
-		return 0
-	var remote = main_node.get("remote_players")
-	if remote == null or not (remote is Dictionary):
-		return 0
-	var best_id := 0
-	var best_d := 45.0
-	for pid in (remote as Dictionary).keys():
-		var rp = (remote as Dictionary)[pid]
-		if rp == null or not is_instance_valid(rp) or not (rp is Node3D):
-			continue
-		if not bool((rp as Node3D).get_meta("is_ai_bot", false)):
-			continue
-		var d: float = (rp as Node3D).global_position.distance_to((player as Node3D).global_position)
-		if d < best_d:
-			best_d = d
-			best_id = int(pid)
-	return best_id
+# Destinatario bot (superviviente IA): figura en net.players sin peer humano.
+# La voz es un canal exclusivamente humano; con ellos queda el chat de texto.
+func _target_is_bot(pid: int) -> bool:
+	var net = get_node_or_null("/root/NetworkManager")
+	if net == null or not ("players" in net):
+		return false
+	return bool((net.players as Dictionary).get(pid, {}).get("is_ai_bot", false))
 
 func toggle_voice_mic() -> void:
 	set_voice_mic_active(not voice_mic_active)
@@ -1110,16 +1095,10 @@ func set_voice_mic_active(active: bool) -> void:
 	if active and not _can_transmit_voice():
 		active = false
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
-		# Hablarle al bot que tienes al lado sin gimnasia de menus: si no hay
-		# destinatario y un superviviente esta al alcance de la voz, la
-		# conversacion se abre con el mas cercano. El servidor resuelve de
-		# todas formas quien oye de verdad; esto es saber a quien hablas.
-		var near_bot := _nearest_bot_in_voice_range()
-		if near_bot > 0:
-			chat_target_peer_id = near_bot
-			chat_target_group_id = ""
-		else:
-			_refresh_chat_target_ui()
+		_refresh_chat_target_ui()
+	if active and chat_target_peer_id > 0 and _target_is_bot(chat_target_peer_id):
+		show_notice(GameLang.t("La voz solo funciona con jugadores humanos; con los supervivientes usa el chat de texto.", "Voice only works with human players; use text chat with survivors."), 3.5)
+		return
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
 		show_notice(GameLang.t("Selecciona primero un jugador o únete a un grupo en el chat.", "Select a player or join a group in the chat first."), 3.0)
 		return
@@ -1258,56 +1237,8 @@ func _exit_tree() -> void:
 		if vp is AudioStreamPlayer and is_instance_valid(vp):
 			(vp as AudioStreamPlayer).stop()
 	_voice_players.clear()
-	for bsid in _bot_mp3_players.keys():
-		var bvp = _bot_mp3_players[bsid]
-		if bvp is AudioStreamPlayer and is_instance_valid(bvp):
-			(bvp as AudioStreamPlayer).stop()
-	_bot_mp3_players.clear()
 	_voice_playbacks.clear()
 	_voice_speaking_timers.clear()
-
-var _bot_mp3_players: Dictionary = {}
-
-# Reproduccion de voz neuronal de alta calidad (MP3 24 kHz 16-bit) emitida por
-# un bot con atenuacion por distancia en el mundo 3D.
-func on_bot_voice_mp3_received(sender_id: int, sender_name: String, mp3_bytes: PackedByteArray, _target_id: int = 0, _target_name: String = "") -> void:
-	if mp3_bytes.is_empty() or not can_use_chat():
-		return
-	var net = get_node_or_null("/root/NetworkManager")
-	var my_id := int(net.get_my_id()) if net != null and net.has_method("get_my_id") else -1
-	if sender_id == my_id or (_target_id > 0 and _target_id != my_id):
-		return
-	if DisplayServer.get_name() == "headless":
-		_voice_speaking_timers[sender_id] = {"name": sender_name, "group": "", "time": 2.0}
-		return
-	var stream := AudioStreamMP3.new()
-	stream.data = mp3_bytes
-	stream.loop = false
-	var dur := maxf(0.8, float(stream.get_length()))
-	_voice_speaking_timers[sender_id] = {"name": sender_name, "group": "", "time": dur}
-	if voice_status_label != null and can_use_chat():
-		voice_status_label.visible = true
-	if _voice_players.has(sender_id) and is_instance_valid(_voice_players[sender_id]):
-		(_voice_players[sender_id] as AudioStreamPlayer).stop()
-	var mplayer: AudioStreamPlayer = _bot_mp3_players.get(sender_id)
-	if mplayer == null or not is_instance_valid(mplayer):
-		mplayer = AudioStreamPlayer.new()
-		mplayer.name = "BotVoiceMP3_%d" % sender_id
-		add_child(mplayer)
-		_bot_mp3_players[sender_id] = mplayer
-	var vol_db := 0.0
-	var sc := get_tree().current_scene
-	if sc != null and "player" in sc and "remote_players" in sc:
-		var lp = sc.get("player")
-		var rps = sc.get("remote_players")
-		if lp is Node3D and is_instance_valid(lp) and rps is Dictionary and (rps as Dictionary).has(sender_id):
-			var rp = (rps as Dictionary)[sender_id]
-			if rp is Node3D and is_instance_valid(rp):
-				var d := (lp as Node3D).global_position.distance_to((rp as Node3D).global_position)
-				vol_db = clampf(-maxf(0.0, d - 4.0) * 0.45, -14.0, 0.0)
-	mplayer.volume_db = vol_db
-	mplayer.stream = stream
-	mplayer.play()
 
 func on_voice_packet_received(sender_id: int, sender_name: String, pcm_bytes: PackedByteArray, _target_id: int = 0, target_name: String = "", group_id: String = "") -> void:
 	if pcm_bytes.is_empty() or pcm_bytes.size() > 1200 or not can_use_chat():

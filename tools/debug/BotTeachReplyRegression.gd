@@ -11,7 +11,7 @@ class Arena extends Node3D:
 	var net: FakeNet
 
 class Manager extends SurvivorBotManager:
-	func _tts_enqueue_job(_id: int, _name: String, _to: int, _to_name: String, _text: String) -> void: pass
+	pass
 
 var checks := 0
 var errors := 0

@@ -224,12 +224,12 @@ func _run() -> void:
 	hud.chat_panel.visible = false
 	hud._chat_fade_timer = 0.0
 	world._net_receive_chat_message(901, "Carlos", "vale, voy contigo", 0, "", "")
-	check(hud.chat_panel.visible, "Bot answer after a voice transcription pops the window")
+	check(hud.chat_panel.visible, "Bot answer in an open conversation pops the window")
 	hud.chat_panel.visible = false
 	hud._chat_fade_timer = 0.0
 
-	# 4f. Pulsar V junto a un bot sin destinatario seleccionado habla al bot
-	# mas cercano: acercarse y hablar, sin gimnasia de menus.
+	# 4f. La voz es un canal exclusivamente humano: ni el bot cercano ni el
+	# lejano se auto-seleccionan jamas. Sin destinatario humano, V avisa y no abre.
 	hud.close_chat()
 	hud.chat_target_peer_id = 0
 	hud.chat_target_group_id = ""
@@ -239,34 +239,36 @@ func _run() -> void:
 	puppet902.global_position = player.global_position + Vector3(6.0, 0.0, 0.0)
 	world.remote_players[902] = puppet902
 	net.players[902] = {"name": "Carlos", "char_name": "Carlos", "is_ai_bot": true}
-	var puppet904 := Node3D.new()
-	puppet904.set_meta("is_ai_bot", true)
-	world.add_child(puppet904)
-	puppet904.global_position = player.global_position + Vector3(30.0, 0.0, 0.0)
-	world.remote_players[904] = puppet904
-	net.players[904] = {"name": "Ataulfo", "char_name": "Ataulfo", "is_ai_bot": true}
+	# Solo quedan bots en linea: el auto-seleccionado de chat cae en el bot
+	# (el texto si puede), pero la voz se rechaza porque es un bot.
+	net.players[7]["offline"] = true
+	net.players[9]["offline"] = true
 	hud.set_voice_mic_active(true)
-	check(hud.chat_target_peer_id == 902 and hud.voice_mic_active,
-		"V with no target near bots talks to the NEAREST bot (902 at 6m, not 904 at 30m)")
+	check(not hud.voice_mic_active,
+		"V with only bots online never opens the mic: voice is human-only")
+	net.players[7]["offline"] = false
+	net.players[9]["offline"] = false
 	hud.set_voice_mic_active(false)
-	world.remote_players.erase(902)
-	world.remote_players.erase(904)
-	puppet902.queue_free()
-	puppet904.queue_free()
 	hud.chat_target_peer_id = 0
 	hud.chat_target_group_id = ""
-	# El bot lejano NO se auto-selecciona: fuera del alcance de la voz no tiene
-	# sentido abrir el micro para el — el jugador eligiria un destinatario.
-	var puppet_far := Node3D.new()
-	puppet_far.set_meta("is_ai_bot", true)
-	world.add_child(puppet_far)
-	puppet_far.global_position = player.global_position + Vector3(120.0, 0.0, 0.0)
-	world.remote_players[902] = puppet_far
+	# Con humanos en linea el destinatario automatico es el primer humano y la
+	# voz si abre — el canal humano-humano sigue intacto.
 	hud.set_voice_mic_active(true)
-	check(hud.chat_target_peer_id != 902, "A bot beyond voice range is never auto-targeted")
+	check(hud.voice_mic_active and hud.chat_target_peer_id == 7 and not hud._target_is_bot(7),
+		"V with humans online opens voice to the first HUMAN peer (7)")
 	hud.set_voice_mic_active(false)
+	# Con el bot elegido como destinatario de texto, V se rechaza con aviso:
+	# el chat de texto sigue funcionando, la voz no.
+	hud.chat_target_peer_id = 902
+	hud.chat_target_group_id = ""
+	hud.set_voice_mic_active(true)
+	check(not hud.voice_mic_active,
+		"V with a bot as chat target is refused: voice is human-only")
+	hud.set_voice_mic_active(false)
+	check(hud.chat_target_peer_id == 902,
+		"The bot stays selected for TEXT chat after the voice refusal")
 	world.remote_players.erase(902)
-	puppet_far.queue_free()
+	puppet902.queue_free()
 	hud.chat_target_peer_id = 0
 	hud.chat_target_group_id = ""
 
@@ -541,6 +543,16 @@ func _run() -> void:
 		cli_c.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
 		await create_timer(0.5).timeout
 		check(cli_c.received_voice.is_empty() and cli_a.received_voice.size() + cli_b.received_voice.size() == members_before, "Non-member Sara receives 0 voice packets and her rejected send reaches no member")
+		# 10c. Voz dirigida a un superviviente IA: el servidor la descarta en silencio —
+		# el canal de voz es exclusivamente humano y el bot no tiene peer real alguno.
+		net.players[902] = {"name": "Carlos", "char_name": "Carlos", "is_ai_bot": true, "offline": false}
+		var pre_bot := cli_a.received_voice.size() + cli_b.received_voice.size() + cli_c.received_voice.size()
+		for attempt in 3:
+			cli_a.send_voice_packet.rpc_id(1, voice_dm, 902, "")
+		await create_timer(0.5).timeout
+		check(cli_a.received_voice.size() + cli_b.received_voice.size() + cli_c.received_voice.size() == pre_bot,
+			"Voice targeted at AI bot 902 is dropped by the server and reaches nobody")
+		net.players.erase(902)
 
 		for cli in [cli_a, cli_b, cli_c]:
 			cli.close_connection()
