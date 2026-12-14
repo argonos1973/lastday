@@ -6,6 +6,7 @@
     * 901 Elena  -> es-ES-XimenaNeural (+0%, +0Hz, voz femenina conversacional)
     * 902 Carlos -> es-ES-AlvaroNeural (+0%, -1Hz, voz masculina natural)
     * 903 Kael   -> es-MX-JorgeNeural  (-2%, -4Hz, voz grave de bandido)
+    * 904 Ataulfo -> es-AR-TomasNeural (+0%, -2Hz, voz joven de trotamundos)
   Incluye restaurador automatico de tildes espanolas para pronunciacion natural,
   ecualizacion calida + recorte de silencio inicial con ffmpeg, cache en disco
   precalentada (<1 ms) y fallback offline a espeak-ng.
@@ -37,10 +38,15 @@ GROQ_MODEL = os.environ.get("GROQ_STT_MODEL", "whisper-large-v3")
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_TIMEOUT = 10.0
 STT_PROMPT = (
-    "Conversación en español en juego de supervivencia con Elena, Carlos y Kael. "
+    "Conversación en español en juego de supervivencia con Elena, Carlos, Kael y Ataulfo. "
     "Órdenes: sígueme, quédate quieto, ven aquí, espera, vete, dame agua, dame comida, "
     "ataca, equípate. Enseñanzas: aquí hay agua, puedes beber de esta fuente, "
-    "cuidado hay lobos, en esa casa hay loot, recuerda este sitio."
+    "cuidado hay lobos, en esa casa hay loot, recuerda este sitio. "
+    "Persuasión: vengo en paz, no soy tu enemigo, no te voy a hacer daño, "
+    "juntos somos más fuertes, te protejo, tengo comida y agua para ti, "
+    "podemos aliarnos, hagamos equipo, ven conmigo, confía en mí, "
+    "no quiero pelear contigo, los lobos nos acechan a los dos, "
+    "qué necesitas, por qué no confías en mí."
 )
 HALLUCINATIONS = (
     "subtitulos realizados", "subtítulos realizados", "amara.org",
@@ -51,6 +57,7 @@ BOT_VOICES = {
     901: ("es-ES-XimenaNeural", "+0%", "+0Hz", "es+f3"),
     902: ("es-ES-AlvaroNeural", "+0%", "-1Hz", "es"),
     903: ("es-MX-JorgeNeural", "-2%", "-4Hz", "es+m3"),
+    904: ("es-AR-TomasNeural", "+0%", "-2Hz", "es+m2"),
 }
 
 ACCENT_MAP = {
@@ -212,6 +219,8 @@ def _voice_for_bot(bot_id: int, bot_name: str = ""):
         return BOT_VOICES[901]
     if "kael" in low:
         return BOT_VOICES[903]
+    if "ataulfo" in low:
+        return BOT_VOICES[904]
     return BOT_VOICES[902]
 
 

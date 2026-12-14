@@ -210,3 +210,45 @@ Run `tools/debug/BotBoatRegression.gd` normally and with `-- --fallback-nav`.
 It covers both islands, real pickups, boat fishing, a safety return using the
 survival loop, contested seats and restoration ashore and afloat. Keep the
 human `RowboatRegression` and ENet `RowboatNetworkRegression` checks passing.
+
+## Conversation and persuasion
+
+`BotDialogue` is the deterministic NLU layer shared by text chat and voice
+transcriptions, in Spanish and English. It classifies each player message
+into dialogue acts — alliance proposals, peace offers, safety-in-numbers
+arguments, protection, supply offers, pleas, apologies, flattery, threats,
+insults and questions — with per-personality persuasion weights: flattery
+softens Elena and bounces off Kael. Negations are resolved before matching
+("no te voy a hacer daño" is peace, never a threat).
+
+Three anti-exploit rules keep words honest: repeating the same line tires
+the listener, credit per message diminishes with each extra act it carries,
+and trust earned by words alone is capped per personality — deeds push
+beyond the cap. Conversion thresholds stay per bot (Elena lowest, Kael
+highest). A refused alliance answers with a concrete condition the player
+can fulfil instead of a generic no, and an accepted pact is a durable peace:
+the bot no longer targets the player.
+
+The remote LLM only redacts: the prompt carries the decision already taken
+(accept, refuse, condition), the bot's personality in words and the recent
+conversation turns, so replies stay consistent with what the bot actually
+decided. The fallback templates follow the same acts when no model answers.
+
+Voice uses the same path as text once transcribed. The transcription is
+relayed back to the speaking player's own chat window, so a mangled
+recognition is visible and repeatable, and the conversation counts as
+started: the bot's answer then pops the chat window like a human reply.
+Unsolicited first contact (taunts, ambient pleading) stays silent in the
+history. Pressing the voice key with no chat target near a survivor opens
+the conversation with the closest bot puppet in earshot instead of
+demanding a manual selection. When nobody can hear the player — or the
+named bot is too far — a rate-limited notice says so instead of dropping
+the audio silently. Ataulfo speaks with his own edge-tts voice
+(es-AR-TomasNeural) in the voice daemon, whose recognition prompt carries
+the persuasion vocabulary.
+
+`tools/debug/BotDialogueRegression.gd` covers the acts, weights, caps,
+conditions, pact, LLM prompt contents and the voice notices headless.
+`tools/debug/ChatSystemRegression.gd` covers the client side: active bot
+conversations popping the window, the transcription echo and nearest-bot
+voice targeting; run it windowed.

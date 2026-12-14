@@ -11395,9 +11395,25 @@ const TTS_STREAM_RATE := 12400.0 # ligeramente >12 kHz para mantener buffer sin 
 var _voice_bufs: Dictionary = {}       # "sid_bid" -> {pcm, last, sid, bid, sname}
 var _voice_jobs: Dictionary = {}       # basename -> {bot_id, sender_id, sender_name, born}
 var _voice_far_notice: Dictionary = {} # sid -> msec
+# Avisos de voz enviados al jugador (acotado): la voz jamas se pierde en
+# silencio — si nadie oye, el juego lo dice. Tambien sirve al monitor.
+var _voice_notice_log: Array = []      # [{t, sid, msg}]
 var _tts_jobs: Dictionary = {}         # basename -> {bot_id, bot_name, to_id, to_name, text, born}
 var _tts_streams: Array = []           # [{bot_id, bot_name, to_id, to_name, pcm, offset, budget}]
 var _tts_seq: int = 0
+
+# Aviso de voz al jugador, moderado a uno cada 10 s por emisor: hablar al
+# vacio (o a un bot que esta lejos) tiene que notarse, pero no machacar.
+func _voice_notice(sender_id: int, msg: String) -> void:
+	var nowm := Time.get_ticks_msec()
+	var last_notice := int(_voice_far_notice.get(sender_id, -1))
+	if last_notice >= 0 and nowm - last_notice <= 10000:
+		return
+	_voice_far_notice[sender_id] = nowm
+	_voice_notice_log.append({"t": nowm, "sid": sender_id, "msg": msg})
+	while _voice_notice_log.size() > 40:
+		_voice_notice_log.pop_front()
+	_deliver_notice_to_sender(sender_id, msg)
 
 func _nearest_hearing_bot_id(from_pos: Vector3, preferred_id: int = 0) -> int:
 	if preferred_id > 0 and bots.has(preferred_id):
@@ -11420,6 +11436,16 @@ func _nearest_hearing_bot_id(from_pos: Vector3, preferred_id: int = 0) -> int:
 			best_d = d
 			best_id = int(bid)
 	return best_id
+
+# El bot nombrado en el texto, si lo hay — sin mirar alcance: el aviso de
+# "no te oye" necesita saber si la frase iba para alguien concreto.
+func _voice_named_bot_id(text: String) -> int:
+	var t := " " + text.to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").replace(",", " ").replace(".", " ").replace("?", " ").replace("¿", " ").replace("!", " ").replace("¡", " ") + " "
+	for bid in bots.keys():
+		var bname := str((bots[bid] as Dictionary).get("name", "")).to_lower()
+		if not bname.is_empty() and t.contains(" " + bname + " "):
+			return int(bid)
+	return 0
 
 # Si la frase nombra explicitamente a un bot ("elena", "carlos", "kael"),
 # enruta a ese bot SOLO si esta dentro de BOT_VOICE_RANGE; si esta lejos no
@@ -11456,10 +11482,7 @@ func on_voice_received(target_id: int, sender_id: int, sender_name: String, pcm:
 		return
 	var listener_id := _nearest_hearing_bot_id(snode.global_position, target_id)
 	if listener_id <= 0:
-		var nowm0 := Time.get_ticks_msec()
-		var last_notice := int(_voice_far_notice.get(sender_id, -1))
-		if last_notice < 0 or nowm0 - last_notice > 10000:
-			_voice_far_notice[sender_id] = nowm0
+		_voice_notice(sender_id, "No hay ningún superviviente lo bastante cerca para oírte.")
 		return
 	var key := "%d_%d" % [sender_id, listener_id]
 	var entry: Dictionary = _voice_bufs.get(key, {"pcm": PackedByteArray(), "last": 0, "sid": sender_id, "bid": listener_id, "sname": sender_name})
@@ -11525,11 +11548,25 @@ func _voice_poll_jobs() -> void:
 		var sname := str(job.get("sender_name", "?"))
 		var bid := _voice_resolve_named_bot(text, sid, int(job["bot_id"]))
 		if bid <= 0 or not bots.has(bid):
+			var named := _voice_named_bot_id(text)
+			if named > 0 and bots.has(named):
+				_voice_notice(sid, "%s no está lo bastante cerca: no te oye." % str((bots[named] as Dictionary).get("name", "?")))
 			continue
 		chat_log.append({"ts": int(Time.get_unix_time_from_system()), "from_id": sid, "from": sname,
 			"to_id": bid, "to": _actor_display_name(bid), "kind": "voice", "text": text})
 		while chat_log.size() > BOT_CHAT_LOG_MAX:
 			chat_log.pop_front()
+		# Eco al jugador: en su ventana aparece lo que el reconocimiento entendio
+		# — si whisper lo desfiguro, lo ve y puede repetirlo — y la conversacion
+		# queda iniciada, asi la respuesta del bot salta a la vista tambien.
+		var net_v = world.get("net") if world != null else null
+		if net_v != null and net_v.is_connected:
+			var bname_v := str((bots[bid] as Dictionary).get("name", "?"))
+			var my_uid: int = net_v.multiplayer.get_unique_id() if net_v.multiplayer.has_multiplayer_peer() else 1
+			if not net_v.is_dedicated_server and sid == my_uid:
+				net_v.receive_chat_message(sid, sname, text, bid, bname_v, "")
+			elif net_v.get("peer") != null and sid > 1 and net_v.peer_alive(sid):
+				net_v.receive_chat_message.rpc_id(sid, sid, sname, text, bid, bname_v, "")
 		on_chat_received(bid, sid, sname, text)
 
 func _tts_enqueue_job(bot_id: int, bot_name: String, to_id: int, to_name: String, text: String) -> void:

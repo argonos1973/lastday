@@ -994,10 +994,19 @@ func add_chat_message(sender_name: String, text: String, is_self: bool = false, 
 			chat_target_peer_id = peer_key_id
 			chat_target_group_id = ""
 	_render_active_conversation()
-	# Mensajes silent (bots que hablan): quedan en el historial pero no hacen
-	# saltar la ventana de chat — se leen al abrirla a mano.
+	# Mensajes silent (bots que hablan): quedan en el historial sin hacer
+	# saltar la ventana — salvo en una conversacion que el jugador ya empezo:
+	# la respuesta a lo que uno escribio o le dijo al bot es precisamente lo
+	# que esta esperando ver. Lo no solicitado (provocaciones, ruegos ajenos)
+	# sigue llegando en silencio.
 	if silent:
-		return
+		var conv_active := false
+		for m in list:
+			if bool((m as Dictionary).get("self", false)):
+				conv_active = true
+				break
+		if not conv_active:
+			return
 	_chat_fade_timer = CHAT_VISIBLE_SECONDS
 	if chat_panel != null and can_use_chat():
 		chat_panel.visible = true
@@ -1059,6 +1068,29 @@ func _ensure_mic_capture() -> void:
 		_mic_player.stream = AudioStreamMicrophone.new()
 		add_child(_mic_player)
 
+# El bot puppet mas cercano dentro del alcance de la voz hablada (el servidor
+# oye hasta 55 m; aqui se ofrece algo menos para que la respuesta llegue con
+# claridad). Los bots son puppets marcados is_ai_bot en remote_players.
+func _nearest_bot_in_voice_range() -> int:
+	if not is_instance_valid(main_node) or not is_instance_valid(player):
+		return 0
+	var remote = main_node.get("remote_players")
+	if remote == null or not (remote is Dictionary):
+		return 0
+	var best_id := 0
+	var best_d := 45.0
+	for pid in (remote as Dictionary).keys():
+		var rp = (remote as Dictionary)[pid]
+		if rp == null or not is_instance_valid(rp) or not (rp is Node3D):
+			continue
+		if not bool((rp as Node3D).get_meta("is_ai_bot", false)):
+			continue
+		var d: float = (rp as Node3D).global_position.distance_to((player as Node3D).global_position)
+		if d < best_d:
+			best_d = d
+			best_id = int(pid)
+	return best_id
+
 func toggle_voice_mic() -> void:
 	set_voice_mic_active(not voice_mic_active)
 
@@ -1078,7 +1110,16 @@ func set_voice_mic_active(active: bool) -> void:
 	if active and not _can_transmit_voice():
 		active = false
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
-		_refresh_chat_target_ui()
+		# Hablarle al bot que tienes al lado sin gimnasia de menus: si no hay
+		# destinatario y un superviviente esta al alcance de la voz, la
+		# conversacion se abre con el mas cercano. El servidor resuelve de
+		# todas formas quien oye de verdad; esto es saber a quien hablas.
+		var near_bot := _nearest_bot_in_voice_range()
+		if near_bot > 0:
+			chat_target_peer_id = near_bot
+			chat_target_group_id = ""
+		else:
+			_refresh_chat_target_ui()
 	if active and chat_target_peer_id <= 0 and chat_target_group_id.is_empty():
 		show_notice(GameLang.t("Selecciona primero un jugador o únete a un grupo en el chat.", "Select a player or join a group in the chat first."), 3.0)
 		return

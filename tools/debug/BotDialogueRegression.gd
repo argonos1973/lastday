@@ -366,6 +366,57 @@ func run() -> void:
 	check(note_high.contains("casi") or note_high.contains("empieza"), 
 		"C5b cerca del umbral la nota reconoce el acercamiento: '%s'" % note_high)
 
+	# ================= D) Avisos de voz al jugador =================
+	# La voz nunca se pierde en silencio: si nadie puede oir al jugador, el
+	# juego se lo dice; si nombra a un bot que esta lejos, tambien.
+	mgr._voice_notice_log = []
+	# D1) Hablar sin ningun bot al alcance deja aviso para el jugador
+	var pos0: Vector3 = human.global_position
+	human.global_position = Vector3(-9000.0, 0.0, -9000.0) # ningun bot cerca
+	mgr._voice_far_notice = {}
+	mgr.on_voice_received(0, 7, "Tester", PackedByteArray([1, 2, 3, 4]))
+	var n0 := ""
+	for e in mgr._voice_notice_log:
+		if int((e as Dictionary).get("sid", 0)) == 7:
+			n0 = str((e as Dictionary).get("msg", ""))
+	check(n0.contains("cerca") or n0.contains("oír") or n0.contains("oir"),
+		"D1 sin bot al alcance la voz avisa al jugador: '%s'" % n0)
+	# D1b) El aviso se modera: repetir la frase no machaca a avisos
+	var count_before: int = mgr._voice_notice_log.size()
+	mgr.on_voice_received(0, 7, "Tester", PackedByteArray([1, 2, 3, 4]))
+	check(mgr._voice_notice_log.size() == count_before,
+		"D1b el aviso de nadie-oye se repite como mucho cada 10 s")
+	human.global_position = pos0
+
+	# D2) Nombrar a un bot que esta demasiado lejos avisa de que no le oye
+	var kael_pos0: Vector3 = (kael["proxy"] as Node3D).global_position
+	(kael["proxy"] as Node3D).global_position = Vector3(9000.0, 0.0, 9000.0)
+	human.global_position = (elena["proxy"] as Node3D).global_position + Vector3(3.0, 0.0, 0.0)
+	mgr._voice_notice_log = []
+	mgr._voice_far_notice = {}
+	var vdir := ProjectSettings.globalize_path("user://voice_jobs/")
+	DirAccess.make_dir_recursive_absolute(vdir)
+	var vbase := "v_test_named_far"
+	mgr._voice_jobs[vbase] = {"bot_id": 901, "sender_id": 7, "sender_name": "Tester", "born": Time.get_ticks_msec()}
+	var vf := FileAccess.open(vdir + vbase + ".txt", FileAccess.WRITE)
+	vf.store_string("kael ven aqui conmigo")
+	vf.close()
+	mgr._voice_poll_jobs()
+	var n2 := ""
+	for e in mgr._voice_notice_log:
+		if int((e as Dictionary).get("sid", 0)) == 7:
+			n2 = str((e as Dictionary).get("msg", ""))
+	check(n2.to_lower().contains("kael"), "D2 nombrar a un bot lejano avisa nombrandolo: '%s'" % n2)
+	(kael["proxy"] as Node3D).global_position = kael_pos0
+
+	# D3) Con un bot al alcance la voz sigue el cauce normal sin aviso alguno
+	mgr._voice_notice_log = []
+	mgr._voice_far_notice = {}
+	mgr.on_voice_received(0, 7, "Tester", PackedByteArray([1, 2, 3, 4]))
+	check(mgr._voice_notice_log.is_empty(),
+		"D3 con un bot al alcance no hay aviso de error")
+	mgr._voice_bufs.clear()
+
 	print("BotDialogueRegression: failures=%d" % failures)
 	if failures > 0:
 		quit(1)
