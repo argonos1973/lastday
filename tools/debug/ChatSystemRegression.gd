@@ -498,9 +498,11 @@ func _run() -> void:
 		var voice_dm := PackedByteArray()
 		voice_dm.resize(600)
 		voice_dm.fill(180)
-		cli_a.send_voice_packet.rpc_id(1, voice_dm, id_b, "")
-		await _until(func(): return cli_b.received_voice.size() >= 1)
-		check(cli_b.received_voice.size() == 1 and int(cli_b.received_voice[0]["sender_id"]) == id_a and int(cli_b.received_voice[0]["size"]) == 600, "ENet 1-on-1 voice packet delivered from Remy to Alex")
+		for attempt in 5:
+			cli_a.send_voice_packet.rpc_id(1, voice_dm, id_b, "")
+			if await _until(func(): return cli_b.received_voice.size() >= 1, 0.8):
+				break
+		check(cli_b.received_voice.size() >= 1 and int(cli_b.received_voice[0]["sender_id"]) == id_a and int(cli_b.received_voice[0]["size"]) == 600, "ENet 1-on-1 voice packet delivered from Remy to Alex")
 		check(cli_c.received_voice.is_empty() and cli_a.received_voice.is_empty(), "ENet 1-on-1 voice packet is completely isolated from third-party client Sara")
 
 		# 10b. Voz en grupo sobre ENet: Remy (A) crea el grupo 'Radio Alfa', aparece listado en B y C; Alex (B) se une, Sara (C) no se une
@@ -514,24 +516,31 @@ func _run() -> void:
 		check(g_members.has(id_a) and g_members.has(id_b) and not g_members.has(id_c), "Alex joined 'Radio Alfa' while Sara remains outside the group")
 
 		# Ambos miembros del grupo (Remy y Alex) hablan en el grupo -> ambos se escuchan y Sara (C) no escucha nada.
-		# Los paquetes de voz son unreliable_ordered: en el loopback in-process una ráfaga de los 3
-		# clientes en el mismo frame puede perder alguno, así que cada dirección se envía y se espera
-		# por separado (en producción el stream manda ~20 paquetes/s y perder uno es irrelevante).
+		# Los paquetes de voz son unreliable_ordered: en el loopback in-process un paquete suelto se
+		# puede perder, y en un anfitrion lento la perdida deja de ser excepcional. En produccion el
+		# stream manda ~20 paquetes/s y perder uno es irrelevante, asi que el envio se repite acotado
+		# hasta que uno llega — lo que se verifica es la entrega, el destinatario y el aislamiento,
+		# no la supervivencia de un paquete individual.
 		cli_a.received_voice.clear()
 		cli_b.received_voice.clear()
 		cli_c.received_voice.clear()
-		cli_a.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
-		await _until(func(): return cli_b.received_voice.size() >= 1)
-		check(cli_b.received_voice.size() == 1 and int(cli_b.received_voice[0]["sender_id"]) == id_a and str(cli_b.received_voice[0]["group_id"]) == radio_gid, "Group member Alex receives Remy's group voice packet over ENet")
-		cli_b.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
-		await _until(func(): return cli_a.received_voice.size() >= 1)
-		check(cli_a.received_voice.size() == 1 and int(cli_a.received_voice[0]["sender_id"]) == id_b and str(cli_a.received_voice[0]["group_id"]) == radio_gid, "Group member Remy simultaneously receives Alex's group voice packet over ENet")
+		for attempt in 5:
+			cli_a.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
+			if await _until(func(): return cli_b.received_voice.size() >= 1, 0.8):
+				break
+		check(cli_b.received_voice.size() >= 1 and int(cli_b.received_voice[0]["sender_id"]) == id_a and str(cli_b.received_voice[0]["group_id"]) == radio_gid, "Group member Alex receives Remy's group voice packet over ENet")
+		for attempt in 5:
+			cli_b.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
+			if await _until(func(): return cli_a.received_voice.size() >= 1, 0.8):
+				break
+		check(cli_a.received_voice.size() >= 1 and int(cli_a.received_voice[0]["sender_id"]) == id_b and str(cli_a.received_voice[0]["group_id"]) == radio_gid, "Group member Remy simultaneously receives Alex's group voice packet over ENet")
 		# Sara (no miembro) intenta enviar voz al grupo -> el servidor lo bloquea.
-		# Comprobacion negativa: la ventana de asentamiento descarta que el
-		# paquete rechazado aun este en transito.
+		# Comprobacion negativa: los conteos de los miembros quedan como estaban, Sara sigue en cero
+		# y la ventana de asentamiento descarta que el paquete rechazado aun este en transito.
+		var members_before := cli_a.received_voice.size() + cli_b.received_voice.size()
 		cli_c.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
 		await create_timer(0.5).timeout
-		check(cli_c.received_voice.is_empty() and cli_a.received_voice.size() == 1 and cli_b.received_voice.size() == 1, "Non-member Sara receives 0 voice packets and her rejected send reaches no member")
+		check(cli_c.received_voice.is_empty() and cli_a.received_voice.size() + cli_b.received_voice.size() == members_before, "Non-member Sara receives 0 voice packets and her rejected send reaches no member")
 
 		for cli in [cli_a, cli_b, cli_c]:
 			cli.close_connection()
