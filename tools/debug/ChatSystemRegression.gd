@@ -365,7 +365,12 @@ func _run() -> void:
 	await create_timer(0.1).timeout
 
 	# 9. Prueba end-to-end del pipeline de Audio (AudioEffectCapture -> 12kHz PCM -> AudioStreamGeneratorPlayback)
-	if DisplayServer.get_name() != "headless":
+	# Exige un driver de audio real: los contenedores de validacion arrancan
+	# el juego con el driver Dummy, que no mezcla dispositivos, y alli la
+	# captura no puede validarse — se anota la omision en lugar de fingirla.
+	if DisplayServer.get_name() != "headless" and AudioServer.get_driver_name() == "Dummy":
+		print("SKIP: la captura de microfono exige un driver de audio real (driver Dummy activo)")
+	if DisplayServer.get_name() != "headless" and AudioServer.get_driver_name() != "Dummy":
 		world.game_over = false
 		player.is_dead = false
 		hud._mic_player.queue_free()
