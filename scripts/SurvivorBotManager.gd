@@ -22417,6 +22417,22 @@ func get_full_web_status() -> Dictionary:
 	if world != null and bool(world.get("_high_mountain_ready")):
 		var summit := Vector3(HighMountainZone.SUMMIT_CENTER.x, HighMountainZone.SUMMIT_HEIGHT, HighMountainZone.SUMMIT_CENTER.y)
 		landmarks_out.append({"kind": "summit_base", "label": "Base Cima", "pos": [snappedf(summit.x, 0.1), snappedf(summit.y, 0.1), snappedf(summit.z, 0.1)]})
+	# Helicoptero de rescate: posicion viva para el mapa del monitor. En vuelo
+	# cambia cada escritura; posado basta con el primer vistazo.
+	var heli_out: Dictionary = {}
+	if world != null:
+		var heli = world.get("rescue_helicopter")
+		if heli != null and is_instance_valid(heli):
+			var hp: Vector3 = heli.global_position
+			heli_out = {
+				"pos": [snappedf(hp.x, 0.1), snappedf(hp.y, 0.1), snappedf(hp.z, 0.1)],
+				"rot": snappedf(heli.global_transform.basis.get_euler().y, 0.01),
+				"health": int(heli.health),
+				"max_health": int(heli.MAX_HEALTH),
+				"destroyed": bool(heli.destroyed),
+				"landed": bool(heli.landed),
+				"occupied": int(heli.occupant) != 0,
+			}
 	# Jugadores humanos: el diccionario en Main es server_proxies (conectados)
 	# y proxy_by_client_id (desconectados en el mundo), mas net.players.
 	var players_out: Array = []
@@ -22554,6 +22570,7 @@ func get_full_web_status() -> Dictionary:
 		},
 		"pois": pois_out,
 		"landmarks": landmarks_out,
+		"helicopter": heli_out,
 		"players": players_out,
 		"bots": bots_out,
 		"teams": teams_out,

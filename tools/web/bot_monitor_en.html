@@ -367,6 +367,7 @@
       <span><i class="dot" style="background:#1d6b7d"></i> Sea / coast</span>
       <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
+      <span><i class="dot" style="background:#4fc3f7"></i> Helicopter</span>
       <span class="map-ctl">
         <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
         <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
@@ -674,6 +675,7 @@ function renderMap(data) {
     include(pl.pos);
     if (!pl.dead && !pl.offline) actors.push([pl.pos[0], pl.pos[2]]);
   }
+  if (data.helicopter && data.helicopter.pos) include(data.helicopter.pos);
   const isBotDead = b => !!(b && (b.dead || String(b.anim || "").startsWith("dead") || b.act === "dead" || Number(b.hp ?? b.health ?? 100) <= 0));
   for (const b of (data.bots || [])) {
     if (isBotDead(b)) continue;
@@ -766,6 +768,45 @@ function renderMap(data) {
     ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText((pl.name || "Player") + (isOff ? " (off)" : ""), px, pz - 10);
+    ctx.textAlign = "left";
+  }
+
+  // Rescue helicopter: top-view silhouette with cross rotor. The wreck is
+  // drawn dimmed with an X — still locatable, which is what matters.
+  if (data.helicopter && data.helicopter.pos) {
+    const hp = data.helicopter.pos;
+    const [hx, hz] = toScreen(hp[0], hp[2]);
+    const wreck = !!data.helicopter.destroyed;
+    const bodyCol = wreck ? "#8a6f6f" : "#4fc3f7";
+    ctx.strokeStyle = "#080d0b";
+    ctx.lineWidth = 1.5;
+    if (!wreck) {
+      ctx.beginPath();
+      ctx.moveTo(hx - 8, hz); ctx.lineTo(hx + 8, hz);
+      ctx.moveTo(hx, hz - 8); ctx.lineTo(hx, hz + 8);
+      ctx.strokeStyle = "#4fc3f7";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.strokeStyle = "#080d0b";
+      ctx.lineWidth = 1.5;
+    }
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath();
+    ctx.arc(hx, hz, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (wreck) {
+      ctx.strokeStyle = "#e25555";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(hx - 6, hz - 6); ctx.lineTo(hx + 6, hz + 6);
+      ctx.moveTo(hx + 6, hz - 6); ctx.lineTo(hx - 6, hz + 6);
+      ctx.stroke();
+    }
+    ctx.fillStyle = wreck ? "rgba(224,85,85,0.85)" : "#4fc3f7";
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Helicopter" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
     ctx.textAlign = "left";
   }
 
