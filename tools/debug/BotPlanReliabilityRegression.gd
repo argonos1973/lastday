@@ -707,7 +707,7 @@ func run() -> void:
 	for topic in ["strategy", "recovery", "weather", "clothing"]:
 		var route := mgr._ai_role_route(topic, now_route)
 		var wire := mgr.AdvisorRoles.free_payload({"model":route.model, "models":["paid"], "plugins":[{"id":"web"}]})
-		check(wire.model in [mgr.AdvisorRoles.LING, mgr.AdvisorRoles.GEMMA] and not wire.has("models") and wire.plugins.is_empty()
+		check(wire.model in [mgr.AdvisorRoles.PLANNER_MODEL, mgr.AdvisorRoles.WEATHER_MODEL] and not wire.has("models") and wire.plugins.is_empty()
 			and wire.provider.max_price == {"request":0,"prompt":0,"completion":0}, "Free-only wire policy: " + str(topic))
 	check(mgr.AdvisorRoles.free_payload({"model":"thinkingmachines/inkling-2-small"}).is_empty(), "Paid model rejected at transport")
 	mgr._ai_provider_blocked_until = [0, 0]
@@ -726,7 +726,7 @@ func run() -> void:
 	carlos["sleeping"] = false
 	mgr._ai_pending_actor = carlos.proxy.get_instance_id()
 	mgr._ai_pending_foe = foe.get_instance_id()
-	mgr._ai_pending_model = mgr.AdvisorRoles.LING
+	mgr._ai_pending_model = mgr.AdvisorRoles.PLANNER_MODEL
 	mgr._ai_pending_bot = 902
 	var old_plan: Dictionary = carlos.ai_directive.duplicate(true)
 	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), risk_reply)
@@ -879,6 +879,133 @@ func run() -> void:
 	var prb: int = int(mgr._ai_provider_day_probe_at[0]) - Time.get_ticks_msec()
 	check(bool(mgr._ai_provider_day_done[0]) and prb >= 40000 and prb <= 50000,
 		"Veto diario con pista de 16 s sondea en el suelo de 45 s (got %d)" % prb)
+	# --- 27) Especialista free caido (404/429): veto por modelo y derivacion ---
+	# En produccion los modelos free de OpenRouter mueren (retirados o sin
+	# endpoints) y el enrutador los reintentaba cada 30 s eternamente, quemando
+	# la decision de cada ciclo en un fallo seguro. El veto es POR MODELO con
+	# strikes escalados, y la decision se reencola para la cadena que funciona.
+	OS.set_environment("OPENROUTER_API_KEY", "offline-fixture")
+	mgr._ai_router_until = 0
+	mgr._ai_router_model_veto = {}
+	mgr._ai_queue.clear()
+	mgr._ai_provider = 0
+	mgr._ai_backoff_until_msec = 0
+	mgr._ai_model_override = ["", ""]
+	mgr._ai_provider_day_done = [false, false]
+	mgr._ai_provider_day_probe_at = [0, 0]
+	mgr._ai_provider_blocked_until = [0, 0]
+	var r0 := mgr._ai_role_route("recovery", Time.get_ticks_msec())
+	check(int(r0.get("provider", -1)) == 2 and str(r0.get("model", "")) == mgr.AdvisorRoles.PLANNER_MODEL,
+		"Sin fallos la recuperacion usa el especialista free")
+	# Un 404 del especialista (modelo retirado de OpenRouter)
+	mgr._ai_pending_provider = 2
+	mgr._ai_pending_model = mgr.AdvisorRoles.PLANNER_MODEL
+	mgr._ai_pending_bot = 902
+	mgr._ai_pending_actor = carlos.proxy.get_instance_id()
+	mgr._ai_pending_foe = 0
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	carlos["team_leader_id"] = 0
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 404, PackedStringArray(),
+		'{"error":{"message":"No endpoints found for inclusionai/ling-3.2-flash:free"}}'.to_utf8_buffer())
+	var r1 := mgr._ai_role_route("recovery", Time.get_ticks_msec())
+	check(int(r1.get("provider", 2)) != 2,
+		"Tras un 404 el especialista queda vetado y la ruta salta a la cadena estable")
+	var requeued := false
+	for it in mgr._ai_queue:
+		if int((it as Dictionary).get("bot_id", 0)) == 902:
+			requeued = true
+	check(requeued, "El fallo del especialista reencola la decision para reintentar por la cadena")
+	var rw := mgr._ai_role_route("weather", Time.get_ticks_msec())
+	check(int(rw.get("provider", -1)) == 2 and str(rw.get("model", "")) == mgr.AdvisorRoles.WEATHER_MODEL,
+		"El veto es por modelo: GEMMA sigue disponible con LING muerto")
+	# Strikes escalados: cada 404 posterior alarga el veto (120 s -> 10 min -> 1 h)
+	var v1: int = int((mgr._ai_router_model_veto.get(mgr.AdvisorRoles.PLANNER_MODEL, {}) as Dictionary).get("until", 0)) - Time.get_ticks_msec()
+	check(v1 > 60000 and v1 < 180000, "Primer strike veta unos 2 minutos (got %d ms)" % v1)
+	mgr._ai_pending_provider = 2
+	mgr._ai_pending_model = mgr.AdvisorRoles.PLANNER_MODEL
+	mgr._ai_pending_bot = 902
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 404, PackedStringArray(), '{"error":{"message":"No endpoints found"}}'.to_utf8_buffer())
+	var v2: int = int((mgr._ai_router_model_veto.get(mgr.AdvisorRoles.PLANNER_MODEL, {}) as Dictionary).get("until", 0)) - Time.get_ticks_msec()
+	check(v2 > 300000, "Segundo strike escala el veto a muchos minutos (got %d ms)" % v2)
+	mgr._ai_pending_provider = 2
+	mgr._ai_pending_model = mgr.AdvisorRoles.PLANNER_MODEL
+	mgr._ai_pending_bot = 902
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 404, PackedStringArray(), '{"error":{"message":"No endpoints found"}}'.to_utf8_buffer())
+	var v3: int = int((mgr._ai_router_model_veto.get(mgr.AdvisorRoles.PLANNER_MODEL, {}) as Dictionary).get("until", 0)) - Time.get_ticks_msec()
+	check(v3 > 1800000, "Tercer strike veta como minimo media hora (got %d ms)" % v3)
+	# El 429 diario del free tier veta largo de inmediato, sin gastar strikes uno a uno
+	mgr._ai_router_model_veto = {}
+	mgr._ai_pending_provider = 2
+	mgr._ai_pending_model = mgr.AdvisorRoles.WEATHER_MODEL
+	mgr._ai_pending_bot = 902
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 429, PackedStringArray(),
+		'{"error":{"message":"Rate limit exceeded: free-models-per-day"}}'.to_utf8_buffer())
+	var v429: int = int((mgr._ai_router_model_veto.get(mgr.AdvisorRoles.WEATHER_MODEL, {}) as Dictionary).get("until", 0)) - Time.get_ticks_msec()
+	check(v429 > 1800000, "El 429 diario del free tier veta como minimo media hora (got %d ms)" % v429)
+	# Un error transitorio (503) no entierra el modelo: veto corto
+	mgr._ai_router_model_veto = {}
+	mgr._ai_pending_provider = 2
+	mgr._ai_pending_model = mgr.AdvisorRoles.PLANNER_MODEL
+	mgr._ai_pending_bot = 902
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 503, PackedStringArray(), "upstream error".to_utf8_buffer())
+	var v503: int = int((mgr._ai_router_model_veto.get(mgr.AdvisorRoles.PLANNER_MODEL, {}) as Dictionary).get("until", 0)) - Time.get_ticks_msec()
+	check(v503 > 10000 and v503 < 240000, "Un 503 transitorio solo veta un minuto o dos (got %d ms)" % v503)
+	# --- 28) Modelo retirado en la cadena Groq/Gemini: encadena al siguiente ---
+	# Los modelos de los pozos tambien mueren (renombrados o retirados): un 404
+	# es permanente como la cuota diaria, no un fallo a reintentar en cada ciclo.
+	mgr._ai_model_override = ["", ""]
+	mgr._ai_provider = 0
+	mgr._ai_pending_provider = 0
+	mgr._ai_provider_day_done = [false, false]
+	mgr._ai_provider_blocked_until = [0, 0]
+	mgr._ai_backoff_until_msec = 0
+	var base_model := mgr._ai_active_model()
+	check(base_model == mgr.AI_ADVISOR_MODEL, "La cadena Groq arranca en el modelo base")
+	mgr._ai_pending_bot = 902
+	mgr._ai_pending_actor = carlos.proxy.get_instance_id()
+	mgr._ai_pending_model = base_model
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	carlos["team_leader_id"] = 0
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 404, PackedStringArray(),
+		'{"error":{"message":"model `qwen/qwen3.8-27b` not found"}}'.to_utf8_buffer())
+	check(mgr._ai_active_model() == mgr.AI_ADVISOR_FALLBACK_MODEL,
+		"Un 404 del modelo base de Groq encadena al fallback del pozo")
+	# En el ultimo modelo de la cadena no hay relevo: queda el cerebro local
+	mgr._ai_model_override[0] = "openai/gpt-oss-120b"
+	mgr._ai_pending_provider = 0
+	mgr._ai_pending_bot = 902
+	mgr._ai_pending_model = "openai/gpt-oss-120b"
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 404, PackedStringArray(),
+		'{"error":{"message":"model not found"}}'.to_utf8_buffer())
+	check(mgr._ai_active_model() == "openai/gpt-oss-120b",
+		"Sin mas modelos en la cadena el 404 no inventa relevo")
+	# Un 500 transitorio NO encadena: el modelo sigue vivo
+	mgr._ai_model_override = ["", ""]
+	mgr._ai_pending_provider = 0
+	mgr._ai_pending_bot = 902
+	mgr._ai_pending_model = base_model
+	mgr._ai_last_call_msec[902] = Time.get_ticks_msec() - 300
+	mgr._ai_on_response(HTTPRequest.RESULT_SUCCESS, 500, PackedStringArray(), "internal error".to_utf8_buffer())
+	check(mgr._ai_active_model() == base_model,
+		"Un 500 transitorio no retira el modelo de la cadena")
+	mgr._ai_model_override = ["", ""]
+	mgr._ai_pending_bot = 0
+	mgr._ai_pending_provider = 0
+	mgr._ai_pending_model = ""
+
+	# Limpieza de estado para el cierre
+	mgr._ai_router_model_veto = {}
+	mgr._ai_queue.clear()
+	mgr._ai_pending_bot = 0
+	mgr._ai_pending_provider = 0
+	mgr._ai_pending_model = ""
+	OS.set_environment("OPENROUTER_API_KEY", prev_router)
+
 	OS.set_environment("GEMINI_API_KEY", prev_gem)
 	OS.set_environment("GROQ_API_KEY", prev_groq)
 

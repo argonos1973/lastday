@@ -1,7 +1,11 @@
 extends RefCounted
 
-const LING := "inclusionai/ling-3.2-flash:free"
-const GEMMA := "google/gemma-4-31b-it:free"
+# Especialistas del free tier de OpenRouter. Los IDs mueren cuando el upstream
+# retira la variante gratuita (ling-3.2-flash la retiró), así que el enrutador
+# los veta por modelo y deriva a la cadena — aquí solo importa que existan.
+# PLANNER: nemotron razona, así que el payload free fija reasoning effort low.
+const PLANNER_MODEL := "nvidia/nemotron-3.5-super-vl:free"
+const WEATHER_MODEL := "google/gemma-4-31b-it:free"
 const BRIEFS := {
 	"strategy": "Build a long-term survival plan with reserves, a safe known campsite and an achievable resource expedition.",
 	"recovery": "Diagnose why the previous plan failed. Change the route, resource or objective; do not repeat a failed step.",
@@ -32,15 +36,15 @@ static func topic(m, b: Dictionary, reason: String) -> String:
 
 static func model_for(topic_name: String) -> String:
 	if topic_name in ["weather", "clothing"]:
-		return GEMMA
-	return LING if topic_name in ["strategy", "recovery"] else ""
+		return WEATHER_MODEL
+	return PLANNER_MODEL if topic_name in ["strategy", "recovery"] else ""
 
 static func free_payload(payload: Dictionary) -> Dictionary:
-	if payload.get("model", "") not in [LING, GEMMA]:
+	if payload.get("model", "") not in [PLANNER_MODEL, WEATHER_MODEL]:
 		return {}
 	# Whitelist the wire schema: no alternate models, plugins or paid tools.
 	var wire := {}
-	for key in ["model", "messages", "temperature", "max_tokens", "response_format"]:
+	for key in ["model", "messages", "temperature", "max_tokens", "response_format", "reasoning"]:
 		if payload.has(key):
 			wire[key] = payload[key]
 	wire["provider"] = {"allow_fallbacks":false, "max_price":{"prompt":0, "completion":0, "request":0}}

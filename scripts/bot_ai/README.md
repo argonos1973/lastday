@@ -43,7 +43,7 @@ Preferred assignments:
 | --- | --- |
 | Groq decision model (Qwen by default) | Supplies, hunting, resource expeditions and encounter risk |
 | Gemini decision model | Trust and alliance reviews |
-| `inclusionai/ling-3.2-flash:free` | Long-term plans, scouting camps and replanning after failure |
+| `nvidia/nemotron-3.5-super-vl:free` (reasoning disabled) | Long-term plans, scouting camps and replanning after failure |
 | `google/gemma-4-31b-it:free` | Night and storm preparation, clothing and cold |
 
 Configure `OPENROUTER_API_KEY` in the server process environment. A dedicated
@@ -54,8 +54,12 @@ belongs in client exports, project settings or source. Endpoint:
 `https://openrouter.ai/api/v1/chat/completions`. Only the two exact OpenRouter
 IDs above are allowed there, with maximum request/input/output price zero and
 no paid plugins, model substitution or redirects. Without the specialist key
-or during cooldown, normal Groq/Gemini advice remains available. If no pool
-can serve, the NPC continues locally. Chat retains the existing Groq/Gemini
+or during cooldown, normal Groq/Gemini advice remains available. Free-tier
+model IDs die when upstream retires them: a 404/410 vetoes only that model
+with escalating strikes (2 min, 10 min, 1 h) and the decision is retried
+through the Groq/Gemini chain, while the other specialist stays available;
+a dead model inside a chain advances the chain exactly like a daily-quota
+429. If no pool can serve, the NPC continues locally. Chat retains the existing Groq/Gemini
 chat models and settings; the separate voice daemon is unchanged. See `last_decision_provider`,
 `last_decision_model` and `last_assignment` in the existing `groq` status block.
 Run `tools/debug/BotPlanReliabilityRegression.gd` headless to test routing,

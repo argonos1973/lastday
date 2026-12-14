@@ -245,18 +245,26 @@ const AI_CHAT_MODEL := "openai/gpt-oss-120b"
 const AI_PROVIDER2_URL := "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 const AI_PROVIDER2_MODEL := "gemini-3.5-flash-lite"
 const AdvisorRoles = preload("res://scripts/bot_ai/BotAdvisorRoles.gd")
+const BotDialogue = preload("res://scripts/bot_ai/BotDialogue.gd")
 const AI_OPENROUTER_URL := "https://openrouter.ai/api/v1/chat/completions"
 var _ai_pending_topic := ""
+var _ai_pending_reason := ""
 var _ai_pending_actor := 0
 var _ai_pending_foe := 0
 var _ai_router_until := 0
+# Veto POR MODELO de los especialistas free: un modelo retirado (404 "no
+# endpoints") o sin cuota (429 diario del free tier) no se reintenta en cada
+# ciclo — strikes escalados (2 min -> 10 min -> 1 h) y la decision se deriva
+# a la cadena Groq/Gemini. Entre sondeo y sondeo el modelo se recupera solo
+# si OpenRouter lo repone, sin costar mas que una llamada horaria.
+var _ai_router_model_veto: Dictionary = {} # model -> {strikes, until}
 var _monitor_active := {}
 var _monitor_recent: Array = []
 
 func _monitor_call_start(channel: String, bot: int, provider: int, model: String, task: String) -> void:
 	_monitor_active[channel] = {"channel":channel, "bot":bot, "provider":_ai_provider_name(provider),
 		"model":model, "task":task, "started":int(Time.get_unix_time_from_system()),
-		"free_route":provider == 2 and model in [AdvisorRoles.LING, AdvisorRoles.GEMMA]}
+		"free_route":provider == 2 and model in [AdvisorRoles.PLANNER_MODEL, AdvisorRoles.WEATHER_MODEL]}
 
 func _monitor_call_end(channel: String, result: int, code: int, body: PackedByteArray) -> void:
 	if not _monitor_active.has(channel):
@@ -544,11 +552,53 @@ func _ai_advance_model_chain(p: int) -> bool:
 func _ai_chat_model() -> String:
 	var m := OS.get_environment("GROQ_CHAT_MODEL").strip_edges()
 	return m if not m.is_empty() else AI_CHAT_MODEL
+func _ai_router_model_vetoed(model: String, now: int) -> bool:
+	var v: Dictionary = _ai_router_model_veto.get(model, {})
+	return not v.is_empty() and now < int(v.get("until", 0))
+
+# Un modelo retirado es un fallo permanente, no una congestión: 404/410 o el
+# texto del upstream ("no endpoints", "not a valid model", "does not exist").
+# OpenRouter lo devuelve al retirar la variante gratuita; Groq/Gemini al
+# renombrar el modelo. Igual que la cuota diaria, la respuesta correcta es
+# encadenar — no reintentar el mismo modelo en cada ciclo.
+func _ai_dead_model_failure(response_code: int, body_text: String) -> bool:
+	if response_code in [404, 410]:
+		return true
+	var low := body_text.to_lower()
+	return low.contains("no endpoints") or low.contains("not a valid model") 		or low.contains("does not exist") or (low.contains("model") and low.contains("not found"))
+
+# Registra un fallo del especialista free y fija su veto: los errores de
+# enrutado definitivos (404/410, "no endpoints", modelo inexistente) escalan
+# por strikes; el 429 diario del free tier veta largo de una vez; un fallo
+# transitorio (5xx) solo enfría un minuto y medio sin gastar strike.
+func _ai_note_router_failure(model: String, response_code: int, body_text: String) -> void:
+	if model.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	var low := body_text.to_lower()
+	var v: Dictionary = _ai_router_model_veto.get(model, {"strikes": 0, "until": 0})
+	var strikes := int(v.get("strikes", 0))
+	var dead := _ai_dead_model_failure(response_code, body_text)
+	var daily := low.contains("per day") or low.contains("per_day") or low.contains("free-models-per-day")
+	if response_code == 429 and daily:
+		strikes = maxi(strikes, 3)
+		v["strikes"] = strikes
+		v["until"] = now + 3600000
+	elif dead:
+		strikes += 1
+		v["strikes"] = strikes
+		var cool := 120000 if strikes <= 1 else (600000 if strikes == 2 else 3600000)
+		v["until"] = now + cool
+	elif response_code != 429:
+		# Transitorio: enfria sin enterrar — un 503 puntual no mata el modelo.
+		v["until"] = maxi(int(v.get("until", 0)), now + 90000)
+	_ai_router_model_veto[model] = v
+
 func _ai_role_route(topic: String, now: int) -> Dictionary:
 	if not AdvisorRoles.BRIEFS.has(topic):
 		return {}
 	var specialist := AdvisorRoles.model_for(topic)
-	if not specialist.is_empty() and now >= _ai_router_until and not _ai_router_key().is_empty() and _ai_model_quota_open(specialist, 2):
+	if not specialist.is_empty() and now >= _ai_router_until and not _ai_router_key().is_empty() 			and _ai_model_quota_open(specialist, 2) and not _ai_router_model_vetoed(specialist, now):
 		return {"provider":2, "model":specialist, "topic":topic}
 	# Keep the existing advisor when the optional specialist is unavailable.
 	var first := 1 if topic == "social" else 0
@@ -9630,6 +9680,8 @@ func _bot_ambush_forbidden(b: Dictionary, pid: int) -> bool:
 	if pid == int(b.get("team_leader_id", 0)) or pid in _bot_team_ids(b):
 		return true
 	var rel := get_bot_relationship(int(b["bot_id"]), _actor_persist_key(pid))
+	if bool(rel.get("pact", false)) and float(rel.get("hostility", 0.0)) < 0.6:
+		return true
 	if float(rel.get("trust", 0.0)) >= 0.55 and float(rel.get("hostility", 0.0)) < 0.5:
 		return true
 	return int(rel.get("helped", 0)) >= 2 and int(rel.get("attacked", 0)) == 0
@@ -9941,6 +9993,10 @@ const BOT_CHAT_SYSTEM_PROMPT := "Eres un superviviente real en un mundo postapoc
 
 var _chat_http: HTTPRequest = null
 var _chat_pending: Dictionary = {}          # peticion LLM en vuelo {bot_id,to_id,to_name,kind,intent,t}
+# Memoria de la conversacion por pareja (ultimos 8 turnos, ambos lados): el
+# modelo la ve en el prompt y el bot responde sabiendo lo que ya se dijo —
+# no improvisa cada frase como si fuese la primera del mundo.
+var _chat_conv_log: Dictionary = {}         # pair_key -> [{me:bool, text, t}]
 var chat_log: Array = []                    # [{ts,from_id,from,to_id,to,kind,text}] para el monitor
 var _chat_pair_until: Dictionary = {}       # "a:b" -> msec (enfriamiento de iniciados)
 var _chat_greet_until: Dictionary = {}      # "a:b" -> msec (saludos, ventana larga)
@@ -9967,6 +10023,12 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 		return
 	var sender_is_bot := bots.has(sender_id)
 	var skey := ("bot_%d" % sender_id) if sender_is_bot else _actor_persist_key(sender_id)
+	var clk_in := _chat_pair_key(target_id, sender_id)
+	var convo_in: Array = _chat_conv_log.get(clk_in, [])
+	convo_in.append({"me": false, "text": clean, "t": Time.get_ticks_msec()})
+	while convo_in.size() > 8:
+		convo_in.pop_front()
+	_chat_conv_log[clk_in] = convo_in
 	var intent := _chat_classify(clean)
 	var can_cooperate := not sender_is_bot or _bot_pair_can_cooperate(target_id, sender_id)
 	var rel := _chat_touch_rel(target_id, skey, sender_name)
@@ -9999,6 +10061,13 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 		tb["_meet_id"] = sender_id
 		tb["_soc_t"] = 0.0
 		_record_milestone(target_id, "first_alliance")
+	# Persuasion por conversacion (chat o voz transcrita): los argumentos del
+	# mensaje suman confianza y enfrian hostilidad antes de cualquier efecto
+	# concreto (regalo/orden/peticion). "Ven conmigo, juntos somos mas fuertes"
+	# convence y ordena a la vez.
+	var dlg: Dictionary = {}
+	if not sender_is_bot:
+		dlg = _chat_apply_dialogue_acts(tb, sender_id, skey, sender_name, clean)
 	# Regalo/oferta de objeto ("te doy pan", "toma esto"): solo humanos; exige
 	# cercania y retira el item del inventario del que ofrece. Vale para chat
 	# escrito y para voz transcrita (ambos entran por aqui).
@@ -10036,6 +10105,18 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 	if not req.is_empty():
 		_chat_handle_request(tb, sender_id, sender_name, skey, sender_is_bot, str(req["cmd"]), str(req.get("arg", "")))
 		return
+	# Preguntas de conversacion ("que necesitas", "quien eres", "que haces"):
+	# respuesta inmediata con hechos reales del bot, antes que la charla
+	# generica. Solo si ningun efecto concreto (regalo/orden/peticion) gano.
+	if not sender_is_bot and not dlg.is_empty():
+		var q_acts: Array = BotDialogue.classify_acts(clean)
+		if _chat_answer_question(tb, sender_id, sender_name, skey, q_acts):
+			return
+	# El pacto recien sellado se dice: el jugador tiene que saber que esa paz
+	# ya no caduca (a menos que el la rompa).
+	if not sender_is_bot and bool(dlg.get("pact_formed", false)):
+		_bot_chat_send(tb, sender_id, sender_name, _chat_pact_line(tb), "reply")
+		return
 	# Negativa a una peticion pendiente de este emisor ("no", "ni de cona"):
 	# queda en memoria (refused) y el bot reevalua que hacer — volver a rogar,
 	# robar, atacar o buscarse la vida — y contesta acorde a la decision.
@@ -10055,7 +10136,10 @@ func on_chat_received(target_id: int, sender_id: int, sender_name: String, text:
 	# ciclo social de ~3.5 s ni descartar por enfriamiento entre bots.
 	var pk := _chat_pair_key(target_id, sender_id)
 	if not sender_is_bot or int(_chat_turns.get(pk, 0)) < BOT_CHAT_MAX_TURNS:
-		tb["_chat_inbox"] = {"from_id": sender_id, "from_name": sender_name, "text": clean, "intent": intent}
+		var note := ""
+		if not sender_is_bot and not dlg.is_empty() and not (dlg.get("acts", []) as Array).is_empty():
+			note = _chat_persuasion_note(tb, skey, dlg["acts"], bool(dlg.get("diminished", false)))
+		tb["_chat_inbox"] = {"from_id": sender_id, "from_name": sender_name, "text": clean, "intent": intent, "note": note}
 		if not sender_is_bot:
 			tb["_chat_reply_ready"] = 0
 			tb["_soc_t"] = 0.0
@@ -10071,6 +10155,199 @@ func _chat_touch_rel(bot_id: int, skey: String, sname: String) -> Dictionary:
 		rel["name"] = sname
 	return rel
 
+# ==================== PERSUASION POR CONVERSACION ====================
+# El corazon del dialogo: hablar (chat o voz) convence de verdad. Los actos
+# persuasivos del texto (BotDialogue) suman confianza y enfrian hostilidad
+# segun la personalidad del oyente — la adulacion ablanda a Elena y rebota en
+# Kael. Tres reglas anti-exploit:
+#   1) repetir el mismo argumento en 10 min apenas suma (x0.3);
+#   2) cada mensaje da credito pleno al primer acto y mitad a los demas;
+#   3) la confianza ganada con palabras tiene techo por personalidad
+#      (BotDialogue.talk_cap): los hechos (regalos, auxilios) empujan mas alla.
+# Devuelve un resumen {acts, pact_formed} que el flujo de chat usa para las
+# respuestas concretas.
+func _chat_apply_dialogue_acts(b: Dictionary, sender_id: int, skey: String, sname: String, text: String) -> Dictionary:
+	var acts: Array = BotDialogue.classify_acts(text)
+	if acts.is_empty():
+		return {}
+	var bot_id := int(b["bot_id"])
+	var pers := _get_bot_personality(b)
+	var rel := get_bot_relationship(bot_id, skey)
+	if rel.is_empty():
+		return {}
+	var now := Time.get_ticks_msec()
+	var tm: Dictionary = b.get("_talk_mem", {})
+	var cap := BotDialogue.talk_cap(pers)
+	var is_gift := not _chat_parse_gift(text).is_empty()
+	var applied: Array = []
+	var first := true
+	var diminished := false
+	for a in acts:
+		var act := str(a.get("act", ""))
+		if act not in BotDialogue.PERSUASIVE:
+			continue
+		if act == "argue_supplies" and is_gift:
+			continue # el regalo ya da su propia confianza; nada de doble premio
+		var w := BotDialogue.argument_weight(act, pers)
+		var key := "%s|%s" % [skey, act]
+		var dim := 1.0
+		if tm.has(key) and now - int(tm.get(key, 0)) < 600000:
+			dim = 0.3
+			diminished = true
+		tm[key] = now
+		var eff: float = w * dim * (1.0 if first else 0.5)
+		first = false
+		var cur := float(rel.get("trust", 0.0))
+		var gain := 0.045 * eff
+		if cur >= cap:
+			gain = 0.0
+		elif cur + gain > cap:
+			gain = cap - cur
+		if gain > 0.0:
+			rel["trust"] = snappedf(clampf(cur + gain, -1.0, 1.0), 0.001)
+		var hrel := 0.03 * eff
+		if act == "apology":
+			hrel *= 1.8 # la disculpa sincera repara hostilidad mas que la charla
+		rel["hostility"] = snappedf(maxf(0.0, float(rel.get("hostility", 0.0)) - hrel), 0.001)
+		if act in ["peace", "apology"]:
+			rel["fear"] = snappedf(maxf(0.0, float(rel.get("fear", 0.0)) - 0.015 * eff), 0.001)
+		applied.append(act)
+	b["_talk_mem"] = tm
+	var out := {"acts": applied, "pact_formed": false, "diminished": diminished}
+	# El pacto duradero: convencer de hacer las paces. Menos exigente que la
+	# alianza (x0.45 del umbral) porque no implica obediencia — solo que ese
+	# hostil deja de considerarte presa mientras no le falles.
+	if not applied.is_empty() and not bool(rel.get("pact", false)):
+		var pact_thr := _convince_threshold(b) * 0.45
+		if float(rel.get("trust", 0.0)) >= pact_thr and float(rel.get("hostility", 0.0)) < 0.6:
+			rel["pact"] = true
+			out["pact_formed"] = true
+			record_bot_event(bot_id, "pact", skey, _poi_kind_near((b.get("proxy") as Node3D).global_position), (b.get("proxy") as Node3D).global_position, "paz duradera con " + sname)
+	return out
+
+# Respuesta inmediata a las preguntas de la conversacion — hechos reales del
+# bot, sin adornos del LLM: lo que necesita, quien es, que hace y que le
+# falta para unirse. Devuelve true si habia pregunta que contestar.
+func _chat_answer_question(b: Dictionary, sender_id: int, sname: String, skey: String, acts: Array) -> bool:
+	var q := ""
+	var topic := ""
+	for a in acts:
+		var act := str(a.get("act", ""))
+		if act in ["ask_need", "ask_terms", "ask_who", "ask_doing", "ask_where"]:
+			q = act
+			topic = str(a.get("topic", ""))
+			break
+	if q.is_empty():
+		return false
+	var line := ""
+	var pers := _get_bot_personality(b)
+	var fem := int(b.get("bot_id", 0)) == 901
+	var brusque := float(pers.get("sociability", 0.5)) < 0.4
+	match q:
+		"ask_who":
+			var bname := str(b.get("name", "?"))
+			if brusque:
+				line = "%s. Y no preguntes mucho mas." % bname
+			elif fem:
+				line = "Me llamo %s. Llevo aqui desde el principio... y pienso salir de esta." % bname
+			else:
+				line = "Soy %s, uno mas intentando sobrevivir por aqui." % bname
+		"ask_need":
+			line = _chat_needs_line(b)
+		"ask_terms":
+			line = _chat_alliance_condition(b, skey)
+		"ask_doing":
+			line = _chat_doing_line(b)
+		"ask_where":
+			line = _chat_where_line(b, topic)
+	if line.is_empty():
+		return false
+	_bot_chat_send(b, sender_id, sname, line, "reply")
+	return true
+
+# Lo que echa en falta ahora mismo, contado en primera persona.
+func _chat_needs_line(b: Dictionary) -> String:
+	var proxy: Node3D = b["proxy"]
+	if float(b.get("hunger", 100.0)) < 55.0 and not _bot_has_edible_food(proxy):
+		return "Comida, sobre todo. Me esta entrando un hambre seria."
+	if float(b.get("thirst", 100.0)) < 55.0 and not _bot_has_drink(proxy):
+		return "Agua, estoy seco. Si supieras donde beber, me salvabas."
+	if float(b.get("health", 100.0)) < 75.0:
+		return "Estoy herido... unas vendas o un botiquin me vendrian de perlas."
+	if _best_weapon_name(proxy).is_empty():
+		return "Voy desarmado. Un cuchillo, un hacha... cualquier cosa me vale."
+	if str(b.get("faction", "")) == "hostile":
+		return "Lo que necesito es que no me den motivos para desconfiar. Tu veras."
+	return "De momento voy tirando, gracias por preguntar."
+
+# Lo que esta haciendo ahora, en palabras llanas.
+func _chat_doing_line(b: Dictionary) -> String:
+	if bool(b.get("sleeping", false)):
+		return "Estaba descansando un rato... que el cuerpo no da para mas."
+	if b.get("aggro_target") != null or _sensed_node(b, "_s_foe") != null:
+		return "¿Que hago? ¡Sobrevivir, que estoy en medio de un lio!"
+	if int(b.get("team_leader_id", 0)) > 0:
+		return "Voy con mi gente. De momento les sigo y me va bien."
+	var dir: Dictionary = b.get("ai_directive", {})
+	if not dir.is_empty():
+		match str(dir.get("action", "")):
+			"explore":
+				return "Explorando la zona, a ver que encuentro."
+			"rest":
+				return "Descansando y recuperando fuerzas."
+			"return_home", "rest_at_home":
+				return "De vuelta a mi refugio, que ya toca."
+			"avoid_zone":
+				return "Alejandome de una zona peligrosa."
+			"fortify_camp":
+				return "Mejorando mi campamento, poco a poco."
+			"scavenge":
+				return "Buscando suministros por las casas."
+			"hunt":
+				return "Pensaba cazar algo, que la despensa esta vacia."
+	if float(b.get("hunger", 100.0)) < 40.0:
+		return "Buscando algo de comida, para que te voy a mentir."
+	if float(b.get("thirst", 100.0)) < 40.0:
+		return "Necesito encontrar agua cuanto antes."
+	return "Tirando para adelante, como todos. Un dia mas."
+
+func _chat_where_line(b: Dictionary, topic: String) -> String:
+	# Solo contesta si tiene algo honesto que decir: su propia sed es un tema
+	# de supervivencia del que el bot conoce su situacion.
+	if topic == "water" and float(b.get("thirst", 100.0)) < 70.0:
+		return "Yo tambien ando buscando agua, la verdad... si encuentro una fuente te aviso."
+	return "No te sabria decir, la verdad. La zona la conozco a medias."
+
+# La condicion concreta para unirse, segun lo que de verdad le falta al bot:
+# comida, agua, vendas, un arma... y para los muy desconfiados (Kael) no hay
+# conversacion que valga sin pruebas materiales. Es la respuesta honesta a
+# "por que no te unes / que necesitas a cambio".
+func _chat_alliance_condition(b: Dictionary, skey: String) -> String:
+	var proxy: Node3D = b["proxy"]
+	var pers := _get_bot_personality(b)
+	var rel := get_bot_relationship(int(b["bot_id"]), skey)
+	if int(rel.get("attacked", 0)) >= 1 and float(rel.get("hostility", 0.0)) >= 0.5:
+		return "Despues de lo que me hiciste no hay trato posible. Largate."
+	if float(rel.get("fear", 0.0)) > 0.55:
+		return "Me das miedo, para que nos vamos a enganar. Mantente lejos."
+	if float(pers.get("distrust", 0.35)) >= 0.7:
+		return "¿Unirme a ti? Las palabras se las lleva el viento. Traeme algo que valga — municion, un arma — y hablamos."
+	if float(b.get("hunger", 100.0)) < 55.0 and not _bot_has_edible_food(proxy):
+		return "Traeme algo de comida y hablamos en serio."
+	if float(b.get("thirst", 100.0)) < 55.0 and not _bot_has_drink(proxy):
+		return "Tengo una sed que no veas. Traeme algo de beber y me lo pensare."
+	if float(b.get("health", 100.0)) < 75.0:
+		return "Estoy herido. Si me traes vendas o un botiquin, me lo pensare en serio."
+	if _best_weapon_name(proxy).is_empty():
+		return "Voy desarmado en un mundo de lobos. Traeme un arma y me lo creere."
+	if str(b.get("faction", "")) == "hostile":
+		var tr := float(rel.get("trust", 0.0))
+		var thr := _convince_threshold(b)
+		if tr >= thr * 0.75:
+			return "Te estoy escuchando... y casi me convences. Sigue asi."
+		return "No me fio de nadie a cambio de nada. Demuestra que vales con hechos, no con palabras."
+	return "Aun te conozco poco. Sigamos hablando y que los hechos hablen por ti."
+
 func _chat_classify(text: String) -> String:
 	var t := " " + text.to_lower().replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u") + " "
 	for kw in ["ayuda", "auxilio", "socorro", "me atacan", "me pega", "me mata", "ven rapido", "ven ya", "un lobo me", "un oso me", "me dispara"]:
@@ -10079,8 +10356,12 @@ func _chat_classify(text: String) -> String:
 	for kw in ["nos junt", "juntarnos", "juntemonos", "unete", "alianza", "en equipo", "hacer equipo", "ven conmigo", "vamos juntos"]:
 		if t.contains(kw):
 			return "alliance"
+	# "te voy a..." solo es amenaza sin negacion delante: "no te voy a hacer
+	# dano" es exactamente lo contrario — una frase de paz.
 	for kw in ["te mat", "te reviento", "muere", "te quito", "voy a por ti", "te voy a", "te espero", "entrega"]:
 		if t.contains(kw):
+			if kw == "te voy a" and (t.contains("no te voy a") or t.contains("no te voy")):
+				continue
 			return "threat"
 	for kw in ["buenas noches", "que descanses", "a dormir", "voy a dormir", "me retiro", "me acuesto", "a la cama"]:
 		if t.contains(kw):
@@ -10418,7 +10699,7 @@ func _chat_order_target(b: Dictionary, sender_id: int) -> Node3D:
 			best = op
 	return best
 
-func _chat_order_line(b: Dictionary, cmd: String, ok: bool, why: String) -> String:
+func _chat_order_line(b: Dictionary, cmd: String, ok: bool, why: String, skey: String = "") -> String:
 	var pers := _get_bot_personality(b)
 	var warm := float(pers.get("sociability", 0.5)) > 0.55 and float(pers.get("aggression", 0.35)) < 0.5
 	var fem := int(b.get("bot_id", 0)) == 901
@@ -10442,6 +10723,11 @@ func _chat_order_line(b: Dictionary, cmd: String, ok: bool, why: String) -> Stri
 				return "Claro, toma... te lo dejo aquí en el suelo." if warm else "Ahí lo tienes, quédatelo."
 			"attack":
 				return "¡Voy a por él!" if float(pers.get("aggression", 0.35)) > 0.5 else "Vale, vamos a por él... cúbreme."
+	if not ok and cmd == "follow" and why in ["wary", "distrust", "hostile"] and not skey.is_empty():
+		# Negarse a unirse explica el porque: hambre, sed, heridas, ir desarmado
+		# o — los muy desconfiados — la exigencia de pruebas materiales. El
+		# jugador sale de la conversacion sabiendo que hacer para convencerle.
+		return _chat_alliance_condition(b, skey)
 	match why:
 		"not_leader":
 			return "No estoy en tu equipo."
@@ -10474,6 +10760,14 @@ func _chat_conversion_line(b: Dictionary) -> String:
 	if warm:
 		return "Bajo la guardia: 'De acuerdo... pero si me fallas, no me lo perdono.'"
 	return "Te estudia en silencio y escupe al suelo: '...Está bien. Demuestra que puedo fiarme.'"
+
+# La frase con la que el bot sella la paz duradera: se acabaron las treguas
+# por minutos con esta persona — mientras no le falles, no eres su presa.
+func _chat_pact_line(b: Dictionary) -> String:
+	var pers := _get_bot_personality(b)
+	if float(pers.get("sociability", 0.5)) > 0.5:
+		return "Vale, me convences... tienes mi palabra: mientras no me falles, aqui no pasara nada. Paz de verdad."
+	return "Te voy a dar el beneficio de la duda: no eres mi presa. Pero si me fallas, no habra segunda."
 
 # Tregua por chat/voz: el hostil deja de disparar al emisor durante un tiempo.
 # Exige proximidad (<=90 m) o combate activo contra el emisor; un agresor
@@ -10508,6 +10802,10 @@ func _chat_handle_truce(b: Dictionary, sender_id: int, sname: String, skey: Stri
 	var line := "Está bien... bajo el arma, pero no te fíes de que soy de fiar." if warm else "Tregua. Pero si me disparas, no respondo."
 	if str(b.get("faction", "")) != "hostile":
 		line = "Tranquilo, no te estaba disparando." if warm else "No hacía falta, no te disparo."
+	# Si la convivencia ya sello un pacto duradero, la tregua es un tramite:
+	# la paz no caduca en 75 segundos sino cuando el jugador la rompa.
+	if bool(rel.get("pact", false)):
+		line = _chat_pact_line(b)
 	_bot_chat_send(b, sender_id, sname, line, "order")
 
 func _chat_handle_order(b: Dictionary, sender_id: int, sname: String, skey: String, cmd: String, arg: String) -> void:
@@ -10521,7 +10819,7 @@ func _chat_handle_order(b: Dictionary, sender_id: int, sname: String, skey: Stri
 	if ok:
 		why = _chat_apply_order(b, sender_id, sname, cmd, arg)
 		ok = why.is_empty()
-	var line := _chat_order_line(b, cmd, ok, why)
+	var line := _chat_order_line(b, cmd, ok, why, skey)
 	if ok and faction_before == "hostile" and str(b.get("faction", "")) == "friendly":
 		line = _chat_conversion_line(b)
 	if not line.is_empty():
@@ -11416,6 +11714,11 @@ func _bot_chat_send(b: Dictionary, to_id: int, to_name: String, text: String, ki
 	while chat_log.size() > BOT_CHAT_LOG_MAX:
 		chat_log.pop_front()
 	var pk := _chat_pair_key(my_id, to_id)
+	var convo_out: Array = _chat_conv_log.get(pk, [])
+	convo_out.append({"me": true, "text": clean, "t": Time.get_ticks_msec()})
+	while convo_out.size() > 8:
+		convo_out.pop_front()
+	_chat_conv_log[pk] = convo_out
 	_chat_turns[pk] = int(_chat_turns.get(pk, 0)) + 1
 	recent = _chat_recent.get(my_id, [])
 	recent.append(clean)
@@ -11434,7 +11737,7 @@ func _bot_chat_send(b: Dictionary, to_id: int, to_name: String, text: String, ki
 
 # Decide canal (Qwen si hay clave+cola libre; si no, plantilla) y aplica los
 # enfriamientos. kind: reply|greet|help|alliance|whisper|taunt.
-func _chat_dispatch(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String = "", intent: String = "") -> void:
+func _chat_dispatch(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String = "", intent: String = "", note: String = "") -> void:
 	if to_id <= 0:
 		return
 	var my_id := int(b["bot_id"])
@@ -11450,7 +11753,7 @@ func _chat_dispatch(b: Dictionary, kind: String, to_id: int, to_name: String, ct
 		b["_chat_cd"] = BOT_CHAT_CD
 		if kind == "greet":
 			_chat_greet_until[_chat_pair_key(my_id, to_id)] = now + int(BOT_CHAT_GREET_CD * 1000.0)
-	if _chat_attempt_llm(b, kind, to_id, to_name, ctx, intent):
+	if _chat_attempt_llm(b, kind, to_id, to_name, ctx, intent, note):
 		return # el mensaje sale cuando responde el modelo
 	_bot_chat_send(b, to_id, to_name, _chat_fallback_line(b, kind, to_name, ctx, intent), kind, ctx)
 
@@ -11469,7 +11772,7 @@ func _bot_chat_tick(b: Dictionary) -> void:
 		if from_human or now >= int(b.get("_chat_reply_ready", 0)):
 			b["_chat_inbox"] = {}
 			b["_chat_reply_ready"] = now + int((1.5 if from_human else BOT_CHAT_REPLY_CD) * 1000.0)
-			_chat_dispatch(b, "reply", from_id_in, str(inbox.get("from_name", "?")), str(inbox.get("text", "")), str(inbox.get("intent", "talk")))
+			_chat_dispatch(b, "reply", from_id_in, str(inbox.get("from_name", "?")), str(inbox.get("text", "")), str(inbox.get("intent", "talk")), str(inbox.get("note", "")))
 		return
 	if float(b.get("_chat_cd", 0.0)) > 0.0 or not _chat_pending.is_empty():
 		return
@@ -11768,7 +12071,7 @@ func _chat_ensure_http() -> void:
 # Redacta el mensaje con el modelo de chat (una peticion en vuelo, su propia
 # cuota de tokens por ser otro modelo). Devuelve false y el llamador usa la
 # plantilla local.
-func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String, intent: String) -> bool:
+func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String, intent: String, note: String = "") -> bool:
 	if not _chat_pending.is_empty() or not _ai_can_query_remote():
 		return false
 	if Time.get_ticks_msec() < _chat_backoff_until_msec:
@@ -11793,7 +12096,7 @@ func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String,
 		"max_tokens": 120,
 		"messages": [
 			{"role": "system", "content": BOT_CHAT_SYSTEM_PROMPT},
-			{"role": "user", "content": _chat_build_prompt(b, kind, to_id, to_name, ctx, intent)},
+			{"role": "user", "content": _chat_build_prompt(b, kind, to_id, to_name, ctx, intent, note)},
 		],
 	}
 	# gpt-oss quema tokens razonando: a low para que el presupuesto de
@@ -11807,7 +12110,78 @@ func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String,
 	_monitor_call_start("chat", int(b.bot_id), _ai_provider, chat_model, intent)
 	return true
 
-func _chat_build_prompt(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String, intent: String) -> String:
+# El caracter en palabras: el modelo escribe acorde a ellas sin tener que
+# interpretar floats, y dos bots con la misma plantilla suenan distintos.
+func _chat_personality_desc(pers: Dictionary) -> String:
+	var out: Array = []
+	var ag := float(pers.get("aggression", 0.5))
+	if ag >= 0.7:
+		out.append("muy agresivo")
+	elif ag >= 0.45:
+		out.append("algo irascible")
+	elif ag < 0.3:
+		out.append("nada agresivo")
+	var di := float(pers.get("distrust", 0.3))
+	if di >= 0.7:
+		out.append("extremadamente desconfiado")
+	elif di >= 0.45:
+		out.append("desconfiado")
+	elif di < 0.25:
+		out.append("confiado por naturaleza")
+	var so := float(pers.get("sociability", 0.5))
+	if so >= 0.7:
+		out.append("muy sociable")
+	elif so < 0.35:
+		out.append("hosco y cerrado")
+	var br := float(pers.get("bravery", 0.5))
+	if br >= 0.7:
+		out.append("valiente")
+	elif br < 0.35:
+		out.append("miedico")
+	return ", ".join(out)
+
+# Lo que la persuasion del jugador esta consiguiendo, contado al modelo para
+# que la respuesta hablada case con la decision: un bot al que ya casi tienen
+# convencido no puede sonar igual que uno al que le entra por un oido.
+func _chat_persuasion_note(b: Dictionary, skey: String, acts: Array, diminished: bool) -> String:
+	if acts.is_empty():
+		return ""
+	var arg_txt := ""
+	match str(acts[0]):
+		"argue_safety":
+			arg_txt = "te habla de que juntos sobrevivireis mejor"
+		"argue_protection":
+			arg_txt = "te ofrece su proteccion"
+		"argue_supplies":
+			arg_txt = "te promete comida y suministros"
+		"argue_shared_fight":
+			arg_txt = "te recuerda que teneis enemigos comunes"
+		"compliment":
+			arg_txt = "te adula"
+		"plead":
+			arg_txt = "te lo suplica"
+		"peace":
+			arg_txt = "te jura que viene en paz"
+		"apology":
+			arg_txt = "se disculpa por lo que paso"
+		_:
+			arg_txt = "intenta convencerte"
+	var rel := get_bot_relationship(int(b["bot_id"]), skey)
+	var tr := float(rel.get("trust", 0.0))
+	var ratio := tr / maxf(_convince_threshold(b), 0.05)
+	var stance := ""
+	if ratio < 0.35:
+		stance = "apenas te fias de el"
+	elif ratio < 0.8:
+		stance = "te esta convenciendo poco a poco"
+	else:
+		stance = "casi te tiene convencido"
+	var parts: Array = [arg_txt, stance]
+	if diminished:
+		parts.append("aunque te repite lo mismo otra vez")
+	return "; ".join(parts)
+
+func _chat_build_prompt(b: Dictionary, kind: String, to_id: int, to_name: String, ctx: String, intent: String, note: String = "") -> String:
 	var proxy: Node3D = b["proxy"]
 	var pers := _get_bot_personality(b)
 	var my_id := int(b["bot_id"])
@@ -11867,13 +12241,21 @@ func _chat_build_prompt(b: Dictionary, kind: String, to_id: int, to_name: String
 	var past: Array = _chat_recent.get(int(b["bot_id"]), [])
 	if not past.is_empty():
 		anti_repeat = "\nYa dijiste recientemente (no lo repitas ni uses las mismas palabras): " + " | ".join(past.slice(-2))
-	return "Eres %s, %s en Last Day. Caracter: valentia %.2f, agresividad %.2f, sociable %.2f, desconfianza %.2f.\nEstado: vida %d, hambre %d, sed %d. Zona: %s. Llevas: %s.\n%s es %s (confianza %.2f, hostilidad %.2f).%s\n%s%s" % [
-		str(b.get("name", "Bot")), faction_desc,
-		float(pers.get("bravery", 0.5)), float(pers.get("aggression", 0.5)),
-		float(pers.get("sociability", 0.5)), float(pers.get("distrust", 0.3)),
+	var memory := ""
+	var convo: Array = _chat_conv_log.get(_chat_pair_key(my_id, to_id), [])
+	if convo.size() > 1:
+		var ml: Array = []
+		for e in convo.slice(maxi(0, convo.size() - 4)):
+			ml.append(("Tu: " if bool((e as Dictionary).get("me", false)) else "El: ") + str((e as Dictionary).get("text", "")).substr(0, 80))
+		memory = "\nConversacion reciente con %s: %s" % [to_name, " | ".join(ml)]
+	var decision := ""
+	if not note.is_empty():
+		decision = "\nTen en cuenta lo que esta consiguiendo contigo: %s." % note
+	return "Eres %s, %s en Last Day. Caracter: %s.\nEstado: vida %d, hambre %d, sed %d. Zona: %s. Llevas: %s.\n%s es %s (confianza %.2f, hostilidad %.2f).%s\n%s%s%s%s" % [
+		str(b.get("name", "Bot")), faction_desc, _chat_personality_desc(pers),
 		int(float(b.get("health", 100))), int(float(b.get("hunger", 80))), int(float(b.get("thirst", 80))),
 		_chat_zone_name(proxy.global_position), str(b.get("held_item", "las manos")),
-		to_name, rel_desc, tr, ho, rel_rule, sit, anti_repeat]
+		to_name, rel_desc, tr, ho, rel_rule, sit, decision, memory, anti_repeat]
 
 func _chat_on_response(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	_monitor_call_end("chat", result, response_code, body)
@@ -12092,8 +12474,18 @@ func _bot_stood_down(b: Dictionary, actor) -> bool:
 		if craft.destroyed or _bot_ambush_forbidden(b, craft.occupant):
 			return true
 		return b.get("faction") != "hostile" and b.get("aggro_target") != actor
-	return int(b.get("_truce_peer", 0)) > 0 and float(b.get("_truce_t", 0.0)) > 0.0 \
-		and _peer_id_for_actor(actor) == int(b["_truce_peer"])
+	if int(b.get("_truce_peer", 0)) > 0 and float(b.get("_truce_t", 0.0)) > 0.0 \
+			and _peer_id_for_actor(actor) == int(b["_truce_peer"]):
+		return true
+	# Pacto duradero: una paz sellada por conversacion no caduca. Solo la
+	# rompe una agresion real (record_social_event la deshace al momento) o
+	# que la hostilidad vuelva a dispararse por otros medios.
+	var sd_pid := _peer_id_for_actor(actor)
+	if sd_pid > 0:
+		var sd_rel := get_bot_relationship(int(b["bot_id"]), _actor_persist_key(sd_pid))
+		if bool(sd_rel.get("pact", false)) and float(sd_rel.get("hostility", 0.0)) < 0.6:
+			return true
+	return false
 
 func _sensed_node(b: Dictionary, key: String) -> Node3D:
 	var n = b.get(key, null)
@@ -18977,6 +19369,7 @@ func record_social_event(bot_id: int, actor_key: String, actor_name: String, kin
 			rel["fear"] = snappedf(clampf(float(rel.get("fear", 0.0)) + step * (0.35 + surv * 0.50), 0.0, 1.0), 0.001)
 			rel["harm_t"] = Time.get_ticks_msec()
 			rel["scar_t"] = Time.get_ticks_msec()
+			rel.erase("pact") # una agresion real rompe cualquier paz sellada
 			if not b.is_empty():
 				_evolve_personality(b, "player_attacked", step)
 				if Time.get_ticks_msec() - int(_ai_last_call_msec.get(bot_id, -999999)) > 120000:
@@ -19783,6 +20176,7 @@ func _ai_tick(delta: float) -> void:
 		_ai_next_at[target_bot] = now + int(AI_REVIEW_MAX_SEC * 1000.0)
 		return
 	_ai_last_sig[target_bot] = sig
+	_ai_pending_reason = str(req.get("reason", "periodic"))
 	_ai_request_decision(target_bot, tb, route)
 
 # Las revalidaciones de planes rotos/ataques jamás pasan por el caché:
@@ -20067,6 +20461,10 @@ func _ai_request_decision(bot_id: int, b: Dictionary, route: Dictionary) -> void
 			{"role": "user", "content": _ai_build_prompt(b)},
 		],
 	}
+	# Nemotron es razonador: sin esta marca quema TODO max_tokens pensando y
+	# devuelve el contenido vacio; desactivado responde directo y en segundos.
+	if "nemotron" in model:
+		payload["reasoning"] = {"enabled":false}
 	var err: Error
 	if _ai_pending_provider == 2:
 		err = _ai_send_free(_ai_http, payload)
@@ -20242,7 +20640,14 @@ func _ai_register_429(headers: PackedStringArray, for_chat := false, body_text :
 	var now := Time.get_ticks_msec()
 	var pending := (chat_provider if chat_provider >= 0 else _ai_provider) if for_chat else _ai_pending_provider
 	if pending == 2:
-		_ai_router_until = now + int(maxf(2.0, wait if wait >= 0 else 60.0) * 1000)
+		# La cuota diaria del free tier es por CUENTA (todos los :free la
+		# comparten): un 429 "per day" no se reintenta en un minuto — se sondea
+		# horario. El de minuto es por modelo y solo enfria el hueco habitual.
+		var daily_free := body_text.contains("per day") or body_text.contains("per_day")
+		var cool := maxf(2.0, wait if wait >= 0 else 60.0)
+		if daily_free:
+			cool = maxf(cool, 3600.0)
+		_ai_router_until = now + int(cool * 1000)
 		_ai_conn_status = "rate_limited (openrouter 429)"
 		return
 	# Cuota DIARIA agotada (TPD/RPD, "on tokens/requests per day") en el modelo
@@ -20365,6 +20770,14 @@ func _ai_note_rate_headers(headers: PackedStringArray, for_chat := false) -> voi
 			_ai_backoff_until_msec = until
 			_ai_conn_status = status
 
+# El especialista free es un extra opcional: cuando muere, la decision no se
+# pierde con el — se reencola con su motivo original y el enrutador, ya con el
+# modelo vetado, la resuelve por la cadena Groq/Gemini en el siguiente hueco.
+# Sin bucles: el reintento sale por proveedor 0/1 (los vetos crecen solos).
+func _ai_retry_decision_via_chain(bot_id: int) -> void:
+	var reason := _ai_pending_reason if not _ai_pending_reason.is_empty() else "periodic"
+	_ai_enqueue_request(bot_id, 3, reason)
+
 func _ai_on_response(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	_monitor_call_end("decision", result, response_code, body)
 	var bot_id := _ai_pending_bot
@@ -20384,17 +20797,35 @@ func _ai_on_response(result: int, response_code: int, _headers: PackedStringArra
 	_ai_latency_ms_last = lat
 	_ai_latency_ms_avg = lat if _ai_latency_ms_avg <= 0 else int(_ai_latency_ms_avg * 0.8 + lat * 0.2)
 	if response_code == 429:
+		if _ai_pending_provider == 2:
+			_ai_note_router_failure(_ai_pending_model, 429, body.get_string_from_utf8())
 		_ai_register_429(_headers, false, body.get_string_from_utf8())
 		if can_change_plan:
 			_ai_apply_local_fallback_decision(bot_id, "http_429_backoff")
+		if _ai_pending_provider == 2:
+			_ai_retry_decision_via_chain(bot_id)
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_ai_conn_status = "offline_fallback (%d)" % response_code
 		if _ai_pending_provider == 2:
-			_ai_router_until = Time.get_ticks_msec() + (900000 if response_code in [401, 402, 403] else 30000)
+			# El fallo HTTP es imputable al modelo (veto propio, el resto del
+			# enrutador sigue disponible); el global solo cubre auth — la key es
+			# compartida — y el transporte, que no acredita respuesta alguna.
+			if response_code > 0:
+				_ai_note_router_failure(_ai_pending_model, response_code, body.get_string_from_utf8())
+			if response_code in [401, 402, 403]:
+				_ai_router_until = Time.get_ticks_msec() + 900000
+			elif response_code <= 0:
+				_ai_router_until = Time.get_ticks_msec() + 30000
 		_ai_stat_inc(lb, "http_errors")
+		if _ai_pending_provider != 2 and response_code > 0 and _ai_dead_model_failure(response_code, body.get_string_from_utf8()):
+			if _ai_advance_model_chain(_ai_pending_provider):
+				_ai_backoff_until_msec = Time.get_ticks_msec() + 3000
+				_ai_conn_status = "fallback_model (retirado -> %s)" % _ai_chain_current_model(_ai_pending_provider)
 		if can_change_plan:
 			_ai_apply_local_fallback_decision(bot_id, "http_error_%d" % response_code)
+		if _ai_pending_provider == 2:
+			_ai_retry_decision_via_chain(bot_id)
 		return
 	if _ai_pending_provider != 2:
 		_ai_provider_backoff_sec[_ai_pending_provider] = 4.0
@@ -20415,11 +20846,11 @@ func _ai_on_response(result: int, response_code: int, _headers: PackedStringArra
 			tok = 220
 		_ai_tokens_day += tok
 		_ai_tokens_total += tok
-		_ai_count_model_tokens(_ai_pending_model if not _ai_pending_model.is_empty() else AdvisorRoles.LING, tok)
+		_ai_count_model_tokens(_ai_pending_model if not _ai_pending_model.is_empty() else AdvisorRoles.PLANNER_MODEL, tok)
 	else:
 		_ai_tokens_day += 220
 		_ai_tokens_total += 220
-		_ai_count_model_tokens(_ai_pending_model if not _ai_pending_model.is_empty() else AdvisorRoles.LING, 220)
+		_ai_count_model_tokens(_ai_pending_model if not _ai_pending_model.is_empty() else AdvisorRoles.PLANNER_MODEL, 220)
 	if not can_change_plan and not (current and _ai_pending_foe != 0 and _ai_encounter_eligible(lb)):
 		return
 	var choices = parsed.get("choices", [])
