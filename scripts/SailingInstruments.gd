@@ -5,6 +5,7 @@ const Lang = preload("res://scripts/GameLang.gd")
 var player: Node
 var inventory_panel: Control
 var status: Dictionary = {}
+var _hidden_by_player := false
 var _timer := 0.0
 
 func _ready() -> void:
@@ -16,8 +17,12 @@ func _ready() -> void:
 	offset_bottom = 92
 	visible = false
 
+func toggle_panel() -> void:
+	_hidden_by_player = not _hidden_by_player
+	_timer = 0.0
+
 func _process(delta: float) -> void:
-	if is_instance_valid(inventory_panel) and inventory_panel.is_visible_in_tree():
+	if _hidden_by_player or (is_instance_valid(inventory_panel) and inventory_panel.is_visible_in_tree()):
 		hide()
 		_timer = 0.0
 		return
@@ -58,6 +63,8 @@ func _draw() -> void:
 		center + from * 27 - across * 4]), Color("#eac56d"))
 	draw_string(font, Vector2(94, 28), "%.1f kn" % (float(status.speed) * 1.94384),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 23, ink)
+	draw_string(font, Vector2(192, 25), Lang.t("0: ocultar", "0: hide"),
+		HORIZONTAL_ALIGNMENT_RIGHT, size.x - 204, 12, Color(.65, .78, .82))
 	draw_string(font, Vector2(94, 49), Lang.t("Viento aparente %.1f kn", "Apparent wind %.1f kn") %
 		(float(status.aws) * 1.94384), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
 	draw_string(font, Vector2(94, 69), Lang.t("Escora %.0f° · Escota %.0f%%", "Heel %.0f° · Sheet %.0f%%") %
@@ -77,7 +84,7 @@ func _draw() -> void:
 		return
 	var controls := Lang.t("Pasajero · E: tomar el timón libre", "Crew · E: take the free helm")
 	if bool(status.helm):
-		controls = Lang.t("A/D: timón · W/S: escota · R: automático", "A/D: steer · W/S: sheet · R: auto trim")
+		controls = Lang.t("←/→: timón · ↑/↓: escota · R: automático", "←/→: steer · ↑/↓: sheet · R: auto trim")
 	draw_string(font, Vector2(12, 122), controls, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink)
 	var auto := Lang.t("Automático activado", "Auto trim on") if bool(status.autotrim) else Lang.t("Trimado manual", "Manual trim")
 	if bool(status.helm):

@@ -92,8 +92,8 @@ por sus acciones y tiempos existentes.
 
 La consulta oficial de Mixamo no devuelve un clip específico de comer.
 Se usa la captura **CMU 80_24, “eating”**, recortada a un bocado de dos segundos
-y adaptada al esqueleto actual. El ajuste del brazo se hornea al generar el
-asset; no añade un solucionador ni una capa permanente durante la partida.
+y adaptada al esqueleto actual. El clip aporta el movimiento de pie. Al timón
+o en posturas bajas, el personaje conserva su apoyo y mueve el brazo del bocado.
 `assets/animations/eat_fruit.glb` ocupa aproximadamente **96 KiB**, sin mallas
 ni texturas. Se carga en la misma biblioteca compartida y conserva el alimento
 real en la mano derecha. Procedencia, licencia y regeneración:
@@ -141,8 +141,10 @@ acción, incluyendo cambios de objeto:
   colocación centrada en la espalda.
 - Antorcha: socket propio, llama y luz en la punta, estado remoto persistente
   y limpieza al cambiar de objeto.
-- Botella y comida: gesto y objeto en la mano izquierda, restauración del
-  objeto de transporte al terminar.
+- Botella en la izquierda y comida en la derecha. `ConsumptionPose.gd` adapta
+  el codo, la muñeca y los dedos al agarre y dirige el borde del objeto a los
+  labios de la cabeza animada. A bordo se aplica después de los apoyos del
+  velero. El gesto no cambia qué objeto está equipado en el inventario.
 
 `HeldGripModifier.gd` aplica los ajustes después del reproductor. Los giros
 y posiciones de dedos se calculan desde el reposo y se restauran; no se

@@ -48,6 +48,23 @@ func run() -> void:
 	inv3.merge_stacks()
 	check(inv3.items.size() == 1 and inv3.items[0].quantity == 2, "merge_stacks combines used+fresh knife")
 	check(absf(inv3.items[0].durability - 70.0) < 0.01, "merge_stacks averages durability, got %f" % inv3.items[0].durability)
+	inv.free()
+	inv2.free()
+	inv3.free()
+	# A full bag may already contain both stacks. A save triggered by changed
+	# must never see the ingredient gone before the meal has been added.
+	var bag := InventoryScript.new()
+	bag.max_slots = 2
+	bag.add_item(ItemScript.create("Pez crudo", "food", .55, 2, 24.0))
+	var meal: Item = ItemScript.create("Pez cocinado", "food", .35, 1, 50.0)
+	bag.add_item(meal)
+	var snapshots := []
+	bag.changed.connect(func():
+		snapshots.append([bag.get_item_count("Pez crudo"), bag.get_item_count("Pez cocinado")])
+	)
+	check(bag.receive_food(meal, bag.items[0]) and snapshots == [[1, 2]],
+		"Cooking into an existing stack publishes just the complete transaction")
+	bag.free()
 	if failures == 0:
-		print("PASS: tools stack, durability merges by average, matchboxes stay separate")
+		print("PASS: tools stack, durability merges by average, matchboxes stay separate, meals stack atomically")
 	quit(1 if failures else 0)

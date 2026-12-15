@@ -28,6 +28,65 @@ func press_boat_key(actor, code: Key, shift := false) -> void:
 	actor._input(key)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func press_zero(code := KEY_0, repeat := false) -> void:
+	for edge in ([1, 2, 0] if repeat else [1, 0]):
+		var key := InputEventKey.new()
+		key.keycode = code
+		key.physical_keycode = code
+		key.unicode = 48
+		key.pressed = edge != 0
+		key.echo = edge == 2
+		Input.parse_input_event(key)
+		await process_frame
+	await create_timer(.15).timeout
+
+func toggle_during_action(actor, hud, code: Key) -> void:
+	var visible: bool = hud.sailing_instruments.visible
+	actor.set_process_input(true)
+	await press_zero(code)
+	actor.set_process_input(false)
+	check(hud.sailing_instruments.visible != visible, "Panel changes while an onboard action is in progress")
+
+func check_sailing_panel(world, actor, hud) -> void:
+	var panel: Control = hud.sailing_instruments
+	var debug_before: bool = world._debug_visible
+	world.set_process_input(true)
+	actor.set_process_input(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	check(panel.is_visible_in_tree() and root.get_visible_rect().encloses(panel.get_global_rect()),
+		"Aurora's instruments fit on screen at the helm")
+	await press_zero(KEY_0, true)
+	check(not panel.visible and world._debug_visible == debug_before,
+		"Holding 0 hides only the sailing panel, without toggling debug or repeating")
+	await RenderingServer.frame_post_draw
+	capture("timon-sin-panel.png")
+	hud.toggle_inventory()
+	await press_zero()
+	hud.toggle_inventory()
+	await create_timer(.3).timeout
+	check(not panel.visible, "Inventory input and closing the bag preserve the hidden panel")
+	await press_zero()
+	check(panel.is_visible_in_tree() and world._debug_visible == debug_before, "0 restores live wind instruments")
+	await RenderingServer.frame_post_draw
+	capture("timon-con-panel.png")
+	# The HUD reads the autoload's roster; use two local entries, no network connection.
+	var net = root.get_node("NetworkManager")
+	var roster: Dictionary = net.players
+	var connected: bool = net.is_connected
+	net.players = {1: {"name": "Ana"}, 2: {"name": "Leo"}}
+	net.is_connected = true
+	hud.open_chat(2)
+	await process_frame
+	await press_zero()
+	check(hud.chat_input.text == "0" and panel.visible and world._debug_visible == debug_before,
+		"Typing 0 in chat neither hides the instruments nor opens debug")
+	hud.close_chat()
+	net.players = roster
+	net.is_connected = connected
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	actor.set_process_input(false)
+	world.set_process_input(false)
+
 func advance_aboard(actor, ship, frames: int) -> void:
 	for frame in frames:
 		actor._physics_process_impl(1.0 / 60.0)
@@ -35,7 +94,7 @@ func advance_aboard(actor, ship, frames: int) -> void:
 		ship._process(1.0 / 60.0)
 		await process_frame
 
-## Select Beber in the visible inventory popup while the rider accepts input.
+## Exercise the visible popup while the rider accepts input.
 func click_inventory_aboard(hud, actor, item, location: String, double_use := false) -> void:
 	hud.toggle_inventory()
 	actor.set_process_input(true)
@@ -64,16 +123,17 @@ func click_inventory_aboard(hud, actor, item, location: String, double_use := fa
 			Input.parse_input_event(click)
 			await process_frame
 		if not double_use:
-			var drink_option := -1
+			var option := -1
+			var label := "Comer" if item.item_type == "food" else "Beber"
 			for index in screen.menu.item_count:
-				if screen.menu.get_item_text(index) == "Beber":
-					drink_option = index
-			check(screen.menu.visible and drink_option >= 0, "Mouse selection opens the bottle actions " + location)
-			if drink_option >= 0:
-				screen.menu.id_pressed.emit(screen.menu.get_item_id(drink_option))
+				if screen.menu.get_item_text(index) == label:
+					option = index
+			check(screen.menu.visible and option >= 0, "Mouse selection opens " + label + " " + location)
+			if option >= 0:
+				screen.menu.id_pressed.emit(screen.menu.get_item_id(option))
 				screen.menu.hide()
 	check(actor._consumption_pending and not hud.inventory_visible,
-		("Double-clicking the held bottle drinks " if double_use else "The visible Beber action starts drinking ") + location)
+		("Double-clicking the held bottle drinks " if double_use else "The menu starts using %s " % item.item_name) + location)
 	if hud.inventory_visible:
 		screen.menu.hide()
 		hud.toggle_inventory()
@@ -124,27 +184,36 @@ func onboard_actions() -> void:
 	camera.look_at(Vector3(0, 2.5, -5.1))
 	camera.make_current()
 	await advance_aboard(actor, ship, 10)
+	await check_sailing_panel(world, actor, hud)
 	actor.stats.thirst = 20.0
 	var bottle = Item.create("Botella de agua", "water", .5, 1, 20.0)
 	actor.inventory.add_item(bottle)
 	bottle = actor.inventory.items.back()
 	var skeleton: Skeleton3D = actor._find_skeleton(actor.third_person_model)
-	var contact := {"gap": INF, "bottle": false, "socket_gap": 0.0, "front": false}
+	var contact := {"gap": INF, "bottle": false, "socket_gap": 0.0, "front": false, "bend": 0.0}
 	skeleton.skeleton_updated.connect(func():
-		if actor._consumption_pending or (actor.is_puppet and actor._puppet_action_audio_kind == "drink"):
-			var hand := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton, "mixamorig_LeftHand"))
+		if actor._drink_hand_root.get_child_count() != 1:
+			return
+		# The old grip bent most on the way back to the wheel, not at the lips.
+		var hand: int = actor._left_hand_bone_idx
+		var wrist := skeleton.global_transform * skeleton.get_bone_global_pose(hand)
+		var elbow := skeleton.to_global(skeleton.get_bone_global_pose(skeleton.get_bone_parent(hand)).origin)
+		contact.bend = maxf(contact.bend, rad_to_deg((wrist.origin - elbow).angle_to(wrist.basis.y)))
+		contact.socket_gap = maxf(contact.socket_gap, wrist.origin.distance_to(actor._drink_hand_root.global_position))
+		var phase: float = actor._consumption_clip_time(true)
+		if phase >= actor.DRINK_SIP_START and phase <= actor.DRINK_SIP_END:
+			var bottle_node: Node3D = actor._drink_hand_root.get_child(0)
 			var mouth: Vector3 = actor._sailing_mouth_target(actor.third_person_model.global_transform)
-			contact.gap = minf(contact.gap, skeleton.to_global(skeleton.get_bone_global_pose(hand).origin).distance_to(mouth))
-			contact.bottle = contact.bottle or (is_instance_valid(actor._drink_hand_root) and actor._drink_hand_root.get_child_count() > 0)
-			if actor._sailing_consumption_progress() > .3 and actor._sailing_consumption_progress() < .7:
-				var wrist: Vector3 = skeleton.to_global(skeleton.get_bone_global_pose(hand).origin)
-				var head := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton, "mixamorig_Head"))
-				var head_position: Vector3 = skeleton.to_global(skeleton.get_bone_global_pose(head).origin)
-				contact.front = contact.front or (wrist - head_position).dot(actor.third_person_model.global_basis.z.normalized()) > .03
-				contact.socket_gap = maxf(contact.socket_gap, wrist.distance_to(actor._drink_hand_root.global_position))
+			var rim := bottle_node.to_global(actor.ConsumptionPose.BOTTLE_RIM)
+			contact.gap = minf(contact.gap, rim.distance_to(mouth))
+			contact.bottle = bottle_node.is_visible_in_tree() and not actor.third_person_hand_item_root.visible
+			var head_position := skeleton.to_global(skeleton.get_bone_global_pose(actor._head_bone_idx).origin)
+			contact.front = contact.front or (wrist.origin - head_position).dot(actor.third_person_model.global_basis.z.normalized()) > .03
 	)
 	await click_inventory_aboard(hud, actor, bottle, "at the Aurora helm")
 	check(actor._consumption_pending, "Beber from the actual inventory menu starts at the wheel")
+	await toggle_during_action(actor, hud, KEY_0)
+	check(actor._consumption_pending and ship.is_at_helm(1), "0 does not interrupt the sip or release the helm")
 	var deadline := Time.get_ticks_msec() + 15000
 	var captured := false
 	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
@@ -154,7 +223,8 @@ func onboard_actions() -> void:
 			capture("acciones-bebiendo-timon.png")
 			captured = true
 	check(actor.stats.thirst > 20.0 and bottle.durability < 100.0, "Drinking aboard consumes water and restores thirst")
-	check(contact.bottle and float(contact.gap) < .25, "Drinking visibly carries a bottle to the mouth: %.3f" % contact.gap)
+	check(contact.bottle and float(contact.gap) < .025, "Drinking carries the bottle rim to the lips: %.3f" % contact.gap)
+	check(float(contact.bend) < 45.0, "The wrist stays aligned from release to regrip: %.1f degrees" % contact.bend)
 	check(contact.front and float(contact.socket_gap) < .25,
 		"The sip stays in front of the face and the bottle follows the rendered hand: %.3f" % contact.socket_gap)
 	actor.cancel_active_action()
@@ -167,7 +237,7 @@ func onboard_actions() -> void:
 		if frame % 6 == 0:
 			actor.puppet_apply(actor.global_position, actor.rotation.y, "drink")
 		await advance_aboard(actor, ship, 1)
-	check(contact.bottle and float(contact.gap) < .25, "Repeated remote pose packets show the same bottle and sip without restarting: %.3f" % contact.gap)
+	check(contact.bottle and float(contact.gap) < .025, "Repeated remote pose packets show the same bottle and sip without restarting: %.3f" % contact.gap)
 	check(contact.front and float(contact.socket_gap) < .25, "The remote bottle follows the final modified hand")
 	actor.puppet_apply(actor.global_position, actor.rotation.y, "idle")
 	await advance_aboard(actor, ship, 2)
@@ -180,6 +250,8 @@ func onboard_actions() -> void:
 	await advance_aboard(actor, ship, 2)
 	actor._boat_local_offset = Vector2(.45, -2.0)
 	await advance_aboard(actor, ship, 2)
+	await toggle_during_action(actor, hud, KEY_KP_0)
+	check(actor._boat_standing and ship.occupant_standing, "Keypad 0 restores the panel on deck without taking the wheel")
 	actor.stats.thirst = 20.0
 	var deck_water: float = bottle.durability
 	await click_inventory_aboard(hud, actor, bottle, "standing on the Aurora deck")
@@ -269,8 +341,8 @@ func onboard_actions() -> void:
 	check(actor._consumption_pending, "Beber starts from the actual inventory menu in the cabin")
 	deadline = Time.get_ticks_msec() + 15000
 	captured = false
-	camera.position = Vector3(.65, 1.95, 1.65)
-	camera.look_at(Vector3(0, 1.8, 3.4))
+	camera.position = Vector3(.75, 2.96, 1.65)
+	camera.look_at(Vector3(0, 2.42, 3.4))
 	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
 		await advance_aboard(actor, ship, 1)
 		max_cabin_top = maxf(max_cabin_top, body_top(actor, ship).y)
@@ -278,9 +350,9 @@ func onboard_actions() -> void:
 			await RenderingServer.frame_post_draw
 			capture("acciones-bebiendo-camarote.png")
 			captured = true
-	check(actor.stats.thirst > 20.0 and actor.is_crouching and max_cabin_top <= cabin_top + .15,
-		"Drinking restores thirst without standing through the cabin roof")
-	check(contact.bottle and float(contact.gap) < .25, "The crouched drinking hand and bottle reach the mouth: %.3f" % contact.gap)
+	check(actor.stats.thirst > 20.0 and not actor.is_crouching and max_cabin_top < 3.50,
+		"Standing drink stays inside the cabin, top %.3f" % max_cabin_top)
+	check(contact.bottle and float(contact.gap) < .025, "The cabin bottle reaches the lips: %.3f" % contact.gap)
 	actor._select_held_item(actor.inventory.items.find(bottle))
 	var held_water: float = bottle.durability
 	actor.stats.thirst = 20.0
@@ -290,6 +362,9 @@ func onboard_actions() -> void:
 		await advance_aboard(actor, ship, 1)
 	check(actor.stats.thirst > 20.0 and bottle.durability < held_water,
 		"Using the bottle already in hand restores thirst and consumes its water")
+	check(float(contact.bend) < 45.0, "Wrist stays aligned on remote, deck and cabin sips: %.1f degrees" % contact.bend)
+	check(not actor.is_performing_interruptible_action() and ship.can_sleep(1),
+		"The finished drink releases input to the bunk on the same frame")
 	actor.stats.sleep = 100.0
 	actor.stats.energy = 100.0
 	ship._request_times.clear()
@@ -297,6 +372,11 @@ func onboard_actions() -> void:
 	await advance_aboard(actor, ship, 45)
 	check(actor.is_sleeping and ship.is_sleeping_aboard(1), "F lies in the cabin bunk and remains resting even when already rested")
 	check(bool(ship.rider_pose(actor).get("bunk", false)), "The occupied bunk owns the visible sleeping pose")
+	actor.set_process_input(true)
+	await press_zero(KEY_KP_0)
+	check(actor.is_sleeping and not hud.sailing_instruments.visible, "Keypad 0 hides wind without waking the sailor")
+	await press_zero()
+	actor.set_process_input(false)
 	if DisplayServer.get_name() != "headless":
 		actor.camera.make_current()
 		await RenderingServer.frame_post_draw
@@ -334,11 +414,70 @@ func onboard_actions() -> void:
 	await advance_aboard(actor, ship, 3)
 	check(not actor.is_sleeping and not ship.is_sleeping_aboard(1) and actor._boat_standing,
 		"D wakes onto the cabin aisle while Aurora is moving")
+	await land_and_eat(actor, ship, hud)
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
 	print("CRUISER_ACTION_ERRORS=", errors)
 	quit(int(errors > 0))
+
+func land_and_eat(actor, ship, hud) -> void:
+	ship.position = Vector3(700, .065, 300)
+	ship.rotation.y = .37
+	actor._boat_local_offset = Vector2(-.38, -5.27)
+	await advance_aboard(actor, ship, 5)
+	var away: Vector3 = ship.fishing_water_point(actor.global_position, -ship.global_basis.z)
+	check(away.is_finite() and ship.to_local(away).z < -ship.LARGE_HALF_LENGTH
+		and absf(away.y - ship.surface_height_at(away)) < .001, "A portable rod also casts beyond Aurora's stern onto the wave")
+	check(not ship.fishing_water_point(actor.global_position, ship.global_basis.z).is_finite(),
+		"Facing the cabin from the cockpit does not cast into the hull")
+	press_boat_key(actor, KEY_F, true)
+	await advance_aboard(actor, ship, 5)
+	check(ship._fishing_line.visible and not ship._galley_heat.visible and actor.rowing_boat == ship,
+		"Shift+F fishes from the mounted rod without disembarking")
+	await toggle_during_action(actor, hud, KEY_0)
+	check(ship._station_action == "troll", "0 leaves the line in the water")
+	var deadline := Time.get_ticks_msec() + 17000
+	var reeled := false
+	actor.camera.make_current()
+	while ship._fishing_line.visible and Time.get_ticks_msec() < deadline:
+		ship.position += ship.global_basis.z * 1.2 / 60.0
+		await advance_aboard(actor, ship, 1)
+		if not reeled and ship._fish_prop.visible and ship._station_remaining < .72:
+			reeled = true
+			check(actor.camera.is_position_in_frustum(ship._fish_prop.global_position), "Fishing camera follows the landed fish")
+			await RenderingServer.frame_post_draw
+			capture("pesca-popa.png")
+	check(reeled and actor.inventory.get_item_count("Pez crudo") == 1,
+		"The line reels in one visible fish while sailing")
+	actor._boat_local_offset = Vector2(.10, 1.70)
+	await advance_aboard(actor, ship, 5)
+	press_boat_key(actor, KEY_C)
+	await advance_aboard(actor, ship, 4)
+	check(ship._galley_heat.visible and ship._fish_prop.visible and not ship._fishing_line.visible,
+		"C puts the fresh catch in the hot pan")
+	await toggle_during_action(actor, hud, KEY_KP_0)
+	check(ship._station_action == "galley", "Restoring instruments leaves the fish cooking")
+	check(actor.camera.is_position_in_frustum(ship._fish_prop.global_position), "The player camera can see the pan")
+	await RenderingServer.frame_post_draw
+	capture("cocina-pescado.png")
+	deadline = Time.get_ticks_msec() + 14000
+	while ship._galley_heat.visible and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+	check(actor.inventory.get_item_count("Pez cocinado") == 1 and not actor.inventory.has_item_name("Pez crudo"),
+		"Cooking completes with exactly one meal")
+	actor.stats.hunger = 20
+	for meal in actor.inventory.items:
+		if meal.item_name == "Pez cocinado":
+			await click_inventory_aboard(hud, actor, meal, "beside the stove")
+			break
+	await toggle_during_action(actor, hud, KEY_0)
+	check(actor._consumption_pending, "0 leaves the meal in progress")
+	deadline = Time.get_ticks_msec() + 5000
+	while actor._consumption_pending and Time.get_ticks_msec() < deadline:
+		await advance_aboard(actor, ship, 1)
+	check(actor.stats.hunger > 20 and not actor.inventory.has_item_name("Pez cocinado") and not actor.is_crouching,
+		"Comer consumes the cooked catch and restores hunger upright at the stove")
 
 func inventory_meals(world, ship) -> void:
 	var actor = world.player
@@ -379,7 +518,7 @@ func inventory_meals(world, ship) -> void:
 	actor._boat_local_offset = Vector2(.55, 2.9)
 	actor.global_position = ship.to_global(ship._stand_offset)
 	actor._boat_standing = true
-	actor._boat_forced_crouch = true
+	# Manual crouch remains available even though the new roof no longer forces it.
 	actor.is_crouching = true
 	hud.selected_slot_index = actor.inventory.items.find(can)
 	hud._on_eat_pressed()
@@ -388,7 +527,7 @@ func inventory_meals(world, ship) -> void:
 		await create_timer(.05).timeout
 		waited += .05
 	check(actor.stats.hunger > hunger and actor.is_crouching and actor.third_person_action_animation.is_empty(),
-		"Comer in the low cabin keeps the crouched body pose")
+		"Comer in the cabin respects a manual crouch")
 	actor._boat_standing = false
 	ship.occupant_standing = false
 	ship._stand_offset = Vector3.ZERO
@@ -426,7 +565,7 @@ func rig_and_anchor_preview(world, ship, actor, camera: Camera3D) -> void:
 				for vertex: Vector3 in rope.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 					var p := local * vertex
 					if p.z > .80 and p.z < 5.18 and absf(p.x) < ship.cabin_half_width(p.z)-.02 \
-							and p.y > .65 and p.y < 2.66:
+							and p.y > .65 and p.y < 3.77:
 						crossings.append("%s %.2f/%.2f" % [line_name,boom,jib])
 						break
 	check(crossings.is_empty(),"Actual sheet tubes clear the cabin over both tacks: %s" % [crossings])
@@ -587,6 +726,29 @@ func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
 		"Bow taper and aft coaming prevent walking beyond the real well")
 	fittings.queue_free()
 
+func check_bench_support(ship, actor) -> void:
+	# The free hand and the returning hand must both clear the padded bench.
+	var sk: Skeleton3D = actor._hand_skeleton
+	var heights := {}
+	var measure := func():
+		for hand: int in [actor._left_hand_bone_idx, actor._hand_bone_idx]:
+			var wrist := sk.to_global(sk.get_bone_global_pose(hand).origin)
+			heights[hand] = ship.visual.to_local(wrist).y
+	sk.skeleton_updated.connect(measure)
+	ship.crew[1] = 1
+	for side in [1.0, -1.0]:
+		ship._side_blend = side
+		ship.hike = 1.0 if side > 0 else 0.0
+		for i in 16:
+			ship._process(1.0 / 60.0)
+			await process_frame
+		check(heights.size() == 2 and heights.values().min() > 1.22,
+			"Both passenger wrists stay above the cushion on side %d: %s" % [side, heights])
+	sk.skeleton_updated.disconnect(measure)
+	ship.crew[1] = 0
+	ship._process(1.0 / 60.0)
+	await process_frame
+
 func occupied_helm() -> void:
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -602,6 +764,7 @@ func occupied_helm() -> void:
 	var actor = sailing.VisualPlayer.new()
 	world.add_child(actor)
 	world.player = actor
+	await check_bench_support(ship, actor)
 	ship.occupant = 1
 	ship.passenger = actor
 	actor.begin_rowing(ship)
@@ -638,12 +801,12 @@ func occupied_helm() -> void:
 			errors_by_hand[side] = Vector2(Vector2(offset.x,offset.y).length()-ship.WHEEL_RADIUS,offset.z).length()
 		# Skeleton modifiers restore their input poses after skinning. Inspect
 		# the rendered hand in this signal, as with the wheel contacts above.
-		if actor._consumption_pending and actor._boat_forced_crouch and is_instance_valid(actor._active_consumption_timer):
-			var remaining: float = actor._active_consumption_timer.time_left / actor._active_consumption_timer.wait_time
-			if remaining > .30 and remaining < .70:
-				var hand := skeleton.find_bone(actor._resolve_mixamo_bone_name(skeleton, "mixamorig_LeftHand"))
-				var hand_pos: Vector3 = skeleton.to_global(skeleton.get_bone_global_pose(hand).origin)
-				meal_contact.gap = minf(meal_contact.gap, hand_pos.distance_to(actor._sailing_mouth_target(actor.third_person_model.global_transform)))
+		if actor._consumption_pending and actor._consumption_clip_time(false) >= actor.EAT_BITE_START:
+			var hand_pos := skeleton.to_global(skeleton.get_bone_global_pose(actor._hand_bone_idx).origin)
+			var food: Node3D = actor.third_person_hand_item_root
+			if food.is_visible_in_tree() and food.get_child_count() == 1 and hand_pos.distance_to(food.global_position) < .24 \
+					and actor._drink_hand_root.get_child_count() == 0:
+				meal_contact.gap = minf(meal_contact.gap, food.global_position.distance_to(actor._sailing_mouth_target(actor.third_person_model.global_transform)))
 	)
 	for angle: float in [-ship.MAX_RUDDER,ship.MAX_RUDDER,0.0]:
 		ship.rudder = angle
@@ -700,7 +863,7 @@ func occupied_helm() -> void:
 		body.add_child(shape)
 		mesh.add_child(body)
 	await physics_frame
-	for point: Vector2 in [Vector2(.55,1.1),Vector2(.55,1.6),Vector2(.55,2.9),Vector2(0,4.4)]:
+	for point: Vector2 in [Vector2(.55,.85),Vector2(.55,1.1),Vector2(.55,1.6),Vector2(.55,2.9),Vector2(0,4.4)]:
 		actor._boat_local_offset = point
 		actor.is_crouching = false
 		for frame in 40:
@@ -711,16 +874,16 @@ func occupied_helm() -> void:
 		# Ray from the actual head, so a berth beneath the leaning head is
 		# not mistaken for a ceiling. A head above the roof finds no hit.
 		var start := top + Vector3.UP * 30
-		var query := PhysicsRayQueryParameters3D.create(start,Vector3(top.x,34,top.z),1 << 19)
+		var query := PhysicsRayQueryParameters3D.create(start,Vector3(top.x,34.2,top.z),1 << 19)
 		query.hit_back_faces = true
 		var ceiling := world.get_world_3d().direct_space_state.intersect_ray(query)
-		check(not ceiling.is_empty() and top.y < float(ceiling.position.y)-30-.015,
+		check(not actor.is_crouching and not ceiling.is_empty() and top.y < float(ceiling.position.y)-30-.10,
 			"Head stays under Blender's ceiling at %s: head %.3f, ceiling %s, crouch %s" %
 			[point,top.y,ceiling.get("position",Vector3.ZERO).y-30,actor.is_crouching])
 		if is_equal_approx(point.y, 2.9):
 			actor.inventory.add_item(Item.create("Moras", "food", .1, 1, 15.0))
 			actor.stats.hunger = 30.0
-			actor._use_inventory_index(actor.inventory.items.size() - 1)
+			actor._consume_aboard(actor.inventory.items.back())
 			var meal_started := Time.get_ticks_msec()
 			var head_max := top.y
 			meal_contact.gap = INF
@@ -733,17 +896,17 @@ func occupied_helm() -> void:
 				sampled += 1
 				if sampled % 8 == 0:
 					head_max = maxf(head_max, body_top(actor, ship).y)
-				if not captured and Time.get_ticks_msec() - meal_started > 900:
-					camera.position = Vector3(.65,1.95,1.6)
-					camera.look_at(Vector3(.4,1.9,3.2))
+				if not captured and actor._consumption_clip_time(false) >= actor.EAT_BITE_START:
+					camera.position = Vector3(.82,3.0,1.1)
+					camera.look_at(Vector3(.4,2.36,3.2))
 					await RenderingServer.frame_post_draw
 					capture("aurora-comiendo-camarote.png")
 					captured = true
 			ship._process(0)
-			check(actor.stats.hunger > 30 and actor.is_crouching and head_max < float(ceiling.position.y)-30-.015,
-				"Eating in the cabin restores hunger without raising the head: %.3f" % head_max)
-			check(float(meal_contact.gap) < .25 and actor._sailing_ik.is_empty(),
-				"Eating hand reaches the mouth and releases after the bite: %.3f" % meal_contact.gap)
+			check(actor.stats.hunger > 30 and not actor.is_crouching and not ceiling.is_empty() and head_max < float(ceiling.position.y)-30-.05,
+				"Eating upright in the cabin restores hunger below the ceiling: %.3f" % head_max)
+			check(float(meal_contact.gap) < .10 and actor._sailing_ik.is_empty() and actor.third_person_hand_item_root.get_child_count() == 0,
+				"The right hand brings the berries to the mouth and releases them: %.3f" % meal_contact.gap)
 		camera.position = Vector3(-4,3.8,7)
 		camera.look_at(Vector3(0,2,2.5))
 		await RenderingServer.frame_post_draw
@@ -834,17 +997,12 @@ func cabin_preview() -> void:
 	world.add_child(stair_actor)
 	stair_actor.global_position = ship.to_global(Vector3(.55,.64,1.10))
 	stair_actor.rotation.y = PI
-	stair_actor.is_crouching = true
-	stair_actor._update_crouch_collision()
-	if not stair_actor.third_person_sneak_animation.is_empty():
-		stair_actor.third_person_animation_player.play(stair_actor.third_person_sneak_animation)
+	stair_actor.third_person_animation_player.play(stair_actor.third_person_idle_animation)
 	var cabin_actor = sailing.VisualPlayer.new()
 	world.add_child(cabin_actor)
-	cabin_actor.global_position = ship.to_global(Vector3(.38,.60,2.10))
-	cabin_actor.rotation.y = PI * .82
-	cabin_actor.is_crouching = true
-	if not cabin_actor.third_person_sneak_animation.is_empty():
-		cabin_actor.third_person_animation_player.play(cabin_actor.third_person_sneak_animation)
+	cabin_actor.global_position = ship.to_global(Vector3(.35,.60,1.90))
+	cabin_actor.rotation.y = PI * .65
+	cabin_actor.third_person_animation_player.play(cabin_actor.third_person_idle_animation)
 	var bunk_actor = sailing.VisualPlayer.new()
 	world.add_child(bunk_actor)
 	world.player = bunk_actor
@@ -860,16 +1018,21 @@ func cabin_preview() -> void:
 	camera.make_current()
 	for frame in 8:
 		await process_frame
-	camera.position = Vector3(.55,1.55,-.35)
-	camera.look_at(Vector3(.35,.65,2.15))
+	# Frame the full standing character against the sill and the ceiling.
+	cabin_actor.hide()
+	bunk_actor.hide()
+	camera.position = Vector3(.55,2.04,-1.20)
+	camera.look_at(Vector3(.55,2.04,1.10))
 	await RenderingServer.frame_post_draw
 	capture("crucero-personas-compania.png")
-	camera.position = Vector3(.72,1.95,1.45)
-	camera.look_at(Vector3(-.10,1.2,4.20))
+	stair_actor.hide()
+	cabin_actor.show()
+	camera.position = Vector3(.83,2.32,4.28)
+	camera.look_at(Vector3(-.06,1.99,1.82))
 	await RenderingServer.frame_post_draw
 	capture("crucero-persona-camarote.png")
-	stair_actor.hide()
 	cabin_actor.hide()
+	bunk_actor.show()
 	var sk: Skeleton3D = bunk_actor._find_skeleton(bunk_actor.third_person_model)
 	for berth in 2:
 		ship.sleepers[1].bunk = berth
@@ -897,12 +1060,72 @@ func cabin_preview() -> void:
 	ship._sync_sleepers()
 	bunk_actor.update_rowing_pose(0)
 	await process_frame
-	check(bunk_actor.is_crouching and body_top(bunk_actor,ship).y<2.4,
-		"Waking in the cabin starts below the ceiling on the first frame")
+	var wake_top := body_top(bunk_actor,ship).y
+	check(not bunk_actor.is_crouching and wake_top > 2.5 and wake_top < 3.50,
+		"Waking in the cabin stands upright on the first frame: %.3f" % wake_top)
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	world.net.is_connected = false
 	quit(int(errors > 0))
+
+func finish_station(ship) -> void:
+	for child in ship.get_children():
+		if child is Timer and not child.is_stopped():
+			child.timeout.emit()
+	await process_frame
+
+func check_provisions(world, ship) -> void:
+	var actor = world.player
+	var bag: Inventory = actor.inventory
+	var stove: Vector3 = ship._stand_offset
+	var stern := Vector3(-.38, ship.COCKPIT_SOLE, -5.27)
+	var original_slots := bag.max_slots
+	bag.max_slots = 1
+	bag.add_item(Item.create("Pez crudo", "food", .55, 2, 24.0))
+	var pair: Item = bag.items[0]
+	check(not ship.use_galley(1), "The galley refuses to split a stack without room for the meal")
+	await finish_station(ship)
+	check(bag.items.size() == 1 and pair.quantity == 2, "Full bag keeps both fish untouched")
+	bag.items.clear()
+	bag.add_item(Item.create("Pez crudo", "food", .55, 1, 24.0))
+	check(ship.use_galley(1) and not ship.use_galley(1), "One pan accepts a raw catch directly, no skewer or duplicate job")
+	await finish_station(ship)
+	check(bag.get_item_count("Pez crudo") == 0 and bag.get_item_count("Pez cocinado") == 1,
+		"Cooking reuses the last slot freed by the raw fish")
+	bag.items.clear()
+	bag.max_slots = original_slots
+	bag.add_item(Item.create("Pez crudo", "food", .55, 1, 24.0))
+	var raw: Item = bag.items[0]
+	raw.spoilage = 100
+	check(not ship.use_galley(1), "Rotten fish cannot be turned into a fresh meal")
+	raw.spoilage = 0
+	ship.use_galley(1)
+	bag.remove_index(0)
+	bag.add_item(Item.create("Pez crudo", "food", .55, 1, 24.0))
+	await finish_station(ship)
+	check(bag.get_item_count("Pez crudo") == 1 and not bag.has_item_name("Pez cocinado"),
+		"A different fish in the same slot is not consumed")
+	ship.use_galley(1)
+	actor.global_position = ship.to_global(stern)
+	ship._stand_offset = stern
+	actor._boat_local_offset = Vector2(stern.x, stern.z)
+	await finish_station(ship)
+	check(bag.get_item_count("Pez crudo") == 1 and not ship.use_galley(1),
+		"Leaving the cabin cancels cooking and the stove cannot be used from the stern")
+	bag.items.clear()
+	ship._request_times.clear()
+	ship.deck_command("troll")
+	await finish_station(ship)
+	check(bag.get_item_count("Pez crudo") == 1, "Aurora's mounted rod lands one fish in the player's bag at the berth")
+	bag.items.clear()
+	ship._stand_offset = stove
+	actor._boat_local_offset = Vector2(stove.x, stove.z)
+	actor.global_position = ship.to_global(stove)
+	ship._request_times.clear()
+	ship.deck_command("troll")
+	await finish_station(ship)
+	check(not bag.has_item_name("Pez crudo") and not actor._get_fishing_water_state().facing,
+		"Neither the stern line nor a handheld rod can cast through the cabin")
 
 func run() -> void:
 	if "--actions" in OS.get_cmdline_user_args():
@@ -993,11 +1216,11 @@ func run() -> void:
 		and absf(ship.boat_deck_height(Vector2(.55, 1.60)) - .60) < .01,
 		"Shallow companionway meets the raised cabin sole")
 	await authored_walk_surfaces(world, ship)
-	check(ship.boat_local_requires_crouch(Vector2(.55, .95))
-		and ship.boat_local_requires_crouch(Vector2(.55, 1.65))
-		and ship.boat_local_requires_crouch(Vector2(0, 4.4))
+	check(not ship.boat_local_requires_crouch(Vector2(.55, .95))
+		and not ship.boat_local_requires_crouch(Vector2(.55, 1.65))
+		and not ship.boat_local_requires_crouch(Vector2(0, 4.4))
 		and not ship.boat_local_requires_crouch(Vector2(1.8, 1.65)),
-		"Low cabin retains crouching until the player reaches the open deck")
+		"Companionway, galley, berths and side decks have standing headroom")
 	ship._request_times.clear()
 	ship.request_action(1, "stand")
 	check(ship.occupant_standing and ship._stand_offset.z < -4.5, "Helmsman stands up at wheel")
@@ -1096,6 +1319,7 @@ func run() -> void:
 			cooked = true
 	check(cooked, "Galley cooks skewered food")
 	world.player.inventory.items.clear()
+	await check_provisions(world, ship)
 	var item = Item.create("Test cargo","resource",.5,2,0)
 	world.player.inventory.add_item(item)
 	world._backpack_action = ship

@@ -10,7 +10,7 @@ vertex positions arrive in Godot unchanged.
 Moving parts are separate nodes whose origin is their real pivot:
   Boom (gooseneck)        -> BoomMesh, MainSail, BoomEnd (sheet attachment)
   Jib (tack, +Y along the forestay) -> JibSail, JibClew
-  Rudder (pintle axis)    -> RudderMesh (blade+stock+tiller), TillerEnd
+  Rudder (pintle axis)    -> RudderMesh (blade+stock), TillerArm, TillerEnd
   TillerExtension (tiller end, +Z along the stick) -> its mesh, ExtensionGrip
   Centerboard (trunk pin) -> CenterboardMesh
   Windvane (masthead)     -> VaneMesh
@@ -56,8 +56,8 @@ BOOM_LENGTH = 3.35
 RUDDER_PIVOT = Vector((0.0, 1.06, -3.66))
 CENTERBOARD_PIN = Vector((0.0, 0.30, 0.62))
 
-STATIONS = 48
-SECTION_POINTS = 16
+STATIONS = 72
+SECTION_POINTS = 20
 
 
 def C(p):
@@ -76,12 +76,21 @@ def lerp(a, b, t):
 
 
 def smooth_table(table, t):
-    """Piecewise-cubic (smoothstep) interpolation through (t, value) pairs."""
-    for (t0, v0), (t1, v1) in zip(table, table[1:]):
+    """Fair the stations with a common tangent, flat only at an extremum."""
+    def slope(i):
+        return (table[i+1][1] - table[i][1]) / (table[i+1][0] - table[i][0])
+
+    def tangent(i):
+        if i == 0 or i == len(table)-1:
+            return slope(0 if i == 0 else i-1)
+        a, b = slope(i-1), slope(i)
+        return 2*a*b/(a+b) if a*b > 0 else 0.0
+
+    for i, ((t0, v0), (t1, v1)) in enumerate(zip(table, table[1:])):
         if t <= t1:
-            u = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
-            u = u * u * (3 - 2 * u)
-            return lerp(v0, v1, u)
+            u = max(0., (t - t0) / (t1 - t0))
+            return (lerp(v0, v1, u*u*(3-2*u)) +
+                    u*(1-u)*(t1-t0)*((1-u)*tangent(i) - u*tangent(i+1)))
     return table[-1][1]
 
 
@@ -111,6 +120,9 @@ def bezier(p0, p1, p2, p3, s):
 def section(t, inset=0.0):
     """Starboard-agnostic half section: list of (x>=0, y) from keel to sheer."""
     b = smooth_table(HALF_BEAM, t)
+    # Thin the inside skin at the fine entry without pinching the two sides
+    # together at the keel (which would collapse the inner stem cap).
+    inset = min(inset, .45*b)
     s_y = smooth_table(SHEER, t)
     k = smooth_table(KEEL, t)
     v = smooth_table(DEADRISE, t)
@@ -126,9 +138,14 @@ def section(t, inset=0.0):
         if inset:
             phi = s * math.pi / 2
             p = p + Vector((-math.sin(phi), math.cos(phi))) * inset
-            p.x = max(p.x, 0.0)
         points.append(p)
     return points
+
+
+def shell_z(t, height):
+    # The forefoot sweeps back from the stem; the deck and forestay stay put.
+    u = max(0., (t-.85)/.15)
+    return station_z(t) - .32*u*u*(smooth_table(SHEER, t) - height)
 
 
 def inner_half_width(t, y):
@@ -150,7 +167,7 @@ def material(name, color, roughness=.5, metallic=0.0, texture=None):
         return MATERIALS[name]
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = (*color, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
@@ -175,6 +192,8 @@ def mats():
         "topside": material("SB_Topside", (.86, .85, .80), .32),
         "interior": material("SB_Interior", (.78, .74, .64), .62),
         "teak": material("SB_Teak", (.55, .34, .19), .55),
+        "caulk": material("SB_Caulking", (.023, .014, .010), .78),
+        "canvas": material("SB_PortCanvas", (.016, .095, .11), .73),
         "spar": material("SB_Spar", (.72, .52, .32), .38),
         "wire": material("SB_Wire", (.72, .74, .76), .32, metallic=.9),
         "metal": material("SB_Metal", (.80, .63, .38), .35, metallic=.85),
@@ -292,7 +311,7 @@ class MeshBuilder:
                 if ng.x >= ng.y and ng.x >= ng.z:
                     val = (p.z / uv_scale, p.y / uv_scale)
                 elif ng.y >= ng.z:
-                    val = (p.x / uv_scale, p.z / uv_scale)
+                    val = (p.z / (uv_scale * 2), p.x / uv_scale)
                 else:
                     val = (p.x / uv_scale, p.y / uv_scale)
                 uv.data[li].uv = val
@@ -332,21 +351,20 @@ def build_hull(m):
     inner_rows = []
     for i in range(STATIONS + 1):
         t = i / STATIONS
-        z = station_z(t)
-        out = section(t)
-        inn = section(t, SHELL)
-        # Full section from starboard sheer (-x) through the keel to port sheer.
-        outer_rows.append([Vector((-p.x, p.y, z)) for p in reversed(out)] +
-                          [Vector((p.x, p.y, z)) for p in out[1:]])
-        inner_rows.append([Vector((-p.x, p.y, z)) for p in reversed(inn)] +
-                          [Vector((p.x, p.y, z)) for p in inn[1:]])
-    hull.grid(outer_rows, m["topside"], flip=True)
-    hull.grid(inner_rows, m["interior"])
-    # Transom: outer and inner panels closing the t=0 sections.
-    t0_out = outer_rows[0]
-    t0_in = inner_rows[0]
-    hull.face([hull.add_vert(p) for p in t0_out], m["topside"])
-    hull.face([hull.add_vert(p) for p in reversed(t0_in)], m["interior"])
+        for rows, inset in ((outer_rows, 0), (inner_rows, SHELL)):
+            pts = section(t, inset)
+            setback = inset if i == 0 else (-inset if i == STATIONS else 0.)
+            rows.append([Vector((s*p.x, p.y, shell_z(t, p.y) + setback))
+                         for s, half in ((-1, reversed(pts)), (1, pts[1:])) for p in half])
+    hull.grid(outer_rows, m["topside"])
+    hull.grid(inner_rows, m["interior"], flip=True)
+    # Both skins close at the transom and the stem.
+    for rows, mat in ((outer_rows, m["topside"]), (inner_rows, m["interior"])):
+        for i in (0, -1):
+            row = rows[i]
+            if (i == 0) == (rows is outer_rows):
+                row = reversed(row)
+            hull.face([hull.add_vert(p) for p in row], mat)
     return hull
 
 
@@ -356,6 +374,12 @@ def split_hull_paint(obj, m):
     me = obj.data
     bm = bmesh.new()
     bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=.000001)
+    assert sum(e.is_boundary for e in bm.edges) == 4*STATIONS + 4
+    assert all(e.is_boundary or e.is_contiguous for e in bm.edges)
+    for edge in bm.edges:
+        if edge.is_manifold and edge.calc_face_angle() > math.radians(50):
+            edge.smooth = False
     for y in (WATERLINE + .035, BOOT_TOP):
         geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
         bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-5, plane_co=(0, 0, y), plane_no=(0, 0, 1))
@@ -396,7 +420,7 @@ def build_rails_and_deck(m):
         wood.grid(rows, m["teak"], flip=side < 0)
     # Foredeck from FOREDECK_Z to the stem, gently cambered.
     rows = []
-    ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) >= FOREDECK_Z]
+    ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) > FOREDECK_Z + .0001]
     ts = [t_of_z(FOREDECK_Z)] + ts
     for t in ts:
         z = station_z(t)
@@ -408,11 +432,22 @@ def build_rails_and_deck(m):
             row.append(Vector((x, s - .004 + .035 * (1 - (x / bi) ** 2), z)))
         rows.append(row)
     wood.grid(rows, m["teak"], flip=True)
+    # Long caulk seams follow the camber and stop inside the gunwale.
+    for j in range(-9, 10):
+        seam = []
+        for t in ts:
+            b = smooth_table(HALF_BEAM, t) - SHELL
+            if abs(j*.112) + .03 >= b:
+                break
+            seam.append([Vector((x, smooth_table(SHEER, t) + .035*(1-(x/b)**2), station_z(t)))
+                         for x in (j*.112-.003, j*.112+.003)])
+        if len(seam) > 1:
+            wood.grid(seam, m["caulk"], flip=True)
     # Side decks along the cockpit, with a coaming on their inner edge.
     for side in (1.0, -1.0):
         deck_rows = []
         coaming_rows = []
-        ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) <= FOREDECK_Z]
+        ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) < FOREDECK_Z - .0001]
         ts.append(t_of_z(FOREDECK_Z))
         for t in ts:
             z = station_z(t)
@@ -440,13 +475,15 @@ def build_cockpit(m):
     cockpit = MeshBuilder()
     # Sole (floor) between the inner hull walls.
     rows = []
-    ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) <= FOREDECK_Z]
+    ts = [t for t in (i / STATIONS for i in range(STATIONS + 1)) if station_z(t) < FOREDECK_Z - .0001]
     ts.append(t_of_z(FOREDECK_Z))
     for t in ts:
         z = station_z(t)
         hw = max(inner_half_width(t, SOLE_Y) - .005, .05)
         rows.append([Vector((lerp(-hw, hw, j / 6), SOLE_Y, z)) for j in range(7)])
     cockpit.grid(rows, m["teak"], flip=True)
+    for i in range(-4, 5):
+        cockpit.box((i*.119, SOLE_Y+.001, -1.55), (.005, .004, 3.72), m["caulk"])
     # Benches on both sides: top, front panel and end panels.
     z0, z1 = BENCH_Z
     for side in (1.0, -1.0):
@@ -461,6 +498,12 @@ def build_cockpit(m):
             front_rows.append([Vector((side * BENCH_IN, BENCH_Y, z)), Vector((side * BENCH_IN, SOLE_Y, z))])
         cockpit.grid(top_rows, m["teak"], flip=side > 0)
         cockpit.grid(front_rows, m["teak"], flip=side < 0)
+        # Louvered lockers set into the faces of the two cockpit benches.
+        for z in (-2.53, -1.48, -.43):
+            cockpit.box((side*.575, .587, z), (.013, .245, .90), m["canvas"])
+            for dz in (-.31, -.155, 0, .155, .31):
+                cockpit.box((side*.566, .565, z+dz), (.012, .115, .017), m["teak"])
+            cockpit.box((side*.557, .669, z), (.026, .016, .115), m["metal"])
         # Bench lip (thickness reads from the cockpit).
         cockpit.box((side * (BENCH_IN + .015), BENCH_Y - .02, (z0 + z1) * .5), (.035, .04, z1 - z0), m["teak"])
         for z in (z0, z1):
@@ -528,6 +571,9 @@ def build_rig(m):
     rig.tube((-.56, SPREADER_Y, MAST_Z - .02), (.56, SPREADER_Y, MAST_Z - .02), .018, .018, m["spar"], sides=8)
     rig.tube((0, MAST_TOP_Y - .02, MAST_Z + .05), (0, MAST_TOP_Y - .02, MAST_Z - .18), .02, .02, m["metal"], sides=8)
     rig.box((0, SPREADER_Y, MAST_Z), (.10, .08, .10), m["metal"])
+    for y in (1.18, 1.9, 2.01, SPREADER_Y, FORESTAY_TOP.y, MAST_TOP_Y-.12):
+        r = lerp(.068, .042, (y-MAST_FOOT_Y)/(MAST_TOP_Y-MAST_FOOT_Y)) + .009
+        rig.tube((0, y-.02, MAST_Z), (0, y+.02, MAST_Z), r, r, m["metal"], sides=16)
     # Shrouds: masthead -> spreader tip -> chainplate; forestay to the stem head.
     for side in (1.0, -1.0):
         t = t_of_z(1.05)
@@ -555,7 +601,7 @@ def build_boom(m, parent):
     boom.box((0, -.06, -BOOM_LENGTH + .12), (.05, .06, .05), m["metal"])
     boom.build("BoomMesh", parent=parent)
     sail = MeshBuilder()
-    nu, nv = 10, 18
+    nu, nv = 18, 36
     tack = Vector((0, .06, -.07))
     head = Vector((0, 7.30, -.07))
     clew = Vector((0, .06, -BOOM_LENGTH + .07))
@@ -585,7 +631,7 @@ def forestay_frame():
 
 def build_jib(m, parent):
     sail = MeshBuilder()
-    nu, nv = 8, 16
+    nu, nv = 16, 32
     tack = Vector((0, .16, -.05))
     head = Vector((0, 6.55, -.05))
     clew = Vector((0, 1.0, -2.30))
@@ -620,9 +666,12 @@ def build_rudder(m, parent):
             r.grid(rows, m[m0], flip=side < 0)
     r.tube((0, .12, 0), (0, -.25, 0), .025, .025, m["metal"], sides=8)
     r.box((0, .06, -.02), (.06, .14, .14), m["teak"])
-    tiller_end = Vector((0, -.08, 1.40))
-    r.tube((0, .07, .02), tiller_end, .03, .022, m["teak"], sides=10)
     r.build("RudderMesh", parent=parent)
+    # Aurora uses the same animated rudder but steers with a wheel.
+    arm = MeshBuilder()
+    tiller_end = Vector((0, -.08, 1.40))
+    arm.tube((0, .07, .02), tiller_end, .03, .022, m["teak"], sides=10)
+    arm.build("TillerArm", parent=parent)
     empty("TillerEnd", translation(tiller_end), parent=parent)
     return tiller_end
 
@@ -661,13 +710,17 @@ def build_vane(m, parent):
 
 def build_fenders(m):
     f = MeshBuilder()
+    profile = [(.15, .025), (.12, .068), (.08, .085), (-.34, .085), (-.39, .067), (-.42, .023)]
     for z in (-1.1, 1.0):
         t = t_of_z(z)
-        b = smooth_table(HALF_BEAM, t)
-        s = smooth_table(SHEER, t)
-        top = Vector((-(b + .12), s - .18, z))
-        f.tube(top + Vector((0, .15, 0)), top + Vector((0, -.42, 0)), .085, .085, m["fender"], sides=12)
-        f.tube(Vector((-(b - .02), s + .01, z)), top + Vector((0, .16, 0)), .006, .006, m["rope"], sides=4)
+        beam = smooth_table(HALF_BEAM, t)
+        sheer = smooth_table(SHEER, t)
+        origin = Vector((-beam - .12, sheer - .18, z))
+        for i, ((y0, r0), (y1, r1)) in enumerate(zip(profile, profile[1:])):
+            f.tube(origin + Vector((0, y0, 0)), origin + Vector((0, y1, 0)), r0, r1,
+                   m["fender" if i == 2 else "boot"], sides=12, caps=i in (0, 4))
+        rail = Vector((-beam + .02, sheer + .01, z))
+        f.tube(rail, origin + Vector((0, profile[0][0], 0)), .006, .006, m["rope"], sides=4)
     return f
 
 
@@ -779,8 +832,9 @@ def render_preview(path):
     scene = bpy.context.scene
     world = bpy.data.worlds.new("PreviewSky")
     world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (.55, .68, .82, 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = .8
+    background = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+    background.inputs["Color"].default_value = (.55, .68, .82, 1)
+    background.inputs["Strength"].default_value = .8
     scene.world = world
     sun_data = bpy.data.lights.new("Sun", "SUN")
     sun_data.energy = 3.5

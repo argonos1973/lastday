@@ -51,12 +51,17 @@ class FakeNet extends Node:
 		return true
 	func snapshot_recipients() -> Array[int]:
 		return []
+	func _broadcast_player_list() -> void:
+		pass
 	func relay_actor_chat(sender_id: int, sender_name: String, text: String, target_peer_id: int, target_name: String = "") -> void:
 		relay_log.append({"from_id": sender_id, "from": sender_name, "to_id": target_peer_id, "to": target_name, "text": text})
 	func bot_gift_taken(item_name: String, item_type: String) -> void:
 		gift_taken_log.append({"name": item_name, "type": item_type})
 
 class TestWorld extends "res://scripts/Main.gd":
+	var reject_pickup := false
+	func is_action_depleted(action_id: String) -> bool:
+		return (reject_pickup and action_id.begins_with("pickup_")) or super.is_action_depleted(action_id)
 	var water_rect := Rect2(100000.0, 100000.0, 4.0, 4.0)
 	var water_depth := 1.0
 	var road_rect := Rect2(200000.0, 200000.0, 4.0, 4.0)
@@ -161,6 +166,10 @@ func run() -> void:
 		"A9 preguntas de identidad y de actividad")
 	check(not _acts_include("hola buenas", "argue_safety") and _acts_include("hola buenas", "greet"),
 		"A10 un saludo simple no se confunde con argumentos")
+	check(_acts_include("I'll protect you", "argue_protection") and _acts_include("Where's water?", "ask_where"),
+		"Las contracciones se normalizan igual en frases y palabras clave")
+	check(not _acts_include("no tengo comida", "argue_supplies") and not _acts_include("no eres fuerte", "compliment"),
+		"Las negaciones no se convierten en promesas ni en halagos")
 
 	var elena_pers: Dictionary = SurvivorBotManagerScript.BOT_CONFIGS[0]["personality"]
 	var kael_pers: Dictionary = SurvivorBotManagerScript.BOT_CONFIGS[2]["personality"]
@@ -374,11 +383,360 @@ func run() -> void:
 	check(mgr.get("_voice_notice_log") == null and mgr.get("_tts_jobs") == null,
 		"D2 ni avisos de voz ni trabajos TTS existen en el manager")
 
+	_check_conversations(mgr, world, fnet, human)
 	print("BotDialogueRegression: failures=%d" % failures)
 	if failures > 0:
 		quit(1)
 	else:
 		quit(0)
+
+func _check_conversations(mgr: SurvivorBotManager, world: TestWorld, net: FakeNet, player: Node3D) -> void:
+	var b: Dictionary = mgr.bots[902]
+	mgr._set_bot_faction(b, "friendly")
+	var pos: Vector3 = b.proxy.global_position
+	player.global_position = pos + Vector3(3, 0, 0)
+	_make_human_proxy(world, 8, player.global_position)
+	for id in [7, 8]:
+		var rel := mgr._chat_touch_rel(902, "tester_%d" % id, "Tester")
+		rel.trust = 0.9
+		rel.hostility = 0.0
+		rel.pact = true
+	var bread := {"name": "Pan", "type": "food", "quantity": 1, "use_value": 20.0}
+	var bottle := {"name": "Botella de agua llena", "type": "water", "quantity": 1, "use_value": 35.0}
+	player.set_meta("saved_inventory", [bread.duplicate()])
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "No te doy pan")
+	mgr.on_chat_received(902, 7, "Tester", "No necesito agua, gracias")
+	check(player.get_meta("saved_inventory").size() == 1 and b.proxy.get_meta("saved_inventory").size() == 2,
+		"La negación de un regalo o de una petición no mueve objetos")
+	player.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy pan si me das agua")
+	check(player.get_meta("saved_inventory").size() == 2 and b.proxy.get_meta("saved_inventory").size() == 2,
+		"Proponer un intercambio no autoriza a llevarse un regalo")
+	mgr.on_chat_received(902, 7, "Tester", "Te doy pan o agua, elige")
+	check(player.get_meta("saved_inventory").size() == 2 and "?" in _last_reply_to(net, 902, 7),
+		"Si la oferta es ambigua pide concretar antes de retirar nada")
+	mgr.on_chat_received(902, 7, "Tester", "Quizá te doy pan")
+	check(player.get_meta("saved_inventory").size() == 2, "Una posible oferta no autoriza retirar el pan")
+	mgr.on_chat_received(902, 7, "Tester", "Te doy las gracias por el agua")
+	check(player.get_meta("saved_inventory").size() == 2, "Dar las gracias no devuelve una botella")
+	net.relay_log.clear()
+	mgr.on_chat_received(902, 7, "Tester", "Te doy algo")
+	check("?" in _last_reply_to(net, 902, 7), "Pide concretar un regalo sin objeto")
+	player.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Tengo agua, te doy pan")
+	check(player.get_meta("saved_inventory").size() == 1 and player.get_meta("saved_inventory")[0].type == "water",
+		"Mencionar el agua que lleva antes de ofrecer pan no autoriza regalarla")
+	player.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy pan, no agua")
+	check(player.get_meta("saved_inventory").size() == 1 and player.get_meta("saved_inventory")[0].type == "water",
+		"Al regalar pan no se retira la alternativa negada")
+	var flask := bottle.duplicate()
+	flask.name = "Cantimplora"
+	player.set_meta("saved_inventory", [bottle.duplicate(), flask])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy una botella de agua")
+	check(player.get_meta("saved_inventory").size() == 1 and player.get_meta("saved_inventory")[0].name == flask.name,
+		"Una botella de agua no se sustituye por la cantimplora")
+	player.set_meta("saved_inventory", [flask.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "I give you a bottle of water")
+	check(player.get_meta("saved_inventory").size() == 1, "Si falta la botella ofrecida no retira otro recipiente")
+	b.proxy.set_meta("saved_inventory", [bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Dame la cantimplora de agua")
+	check(mgr._bot_has_drink(b.proxy) and "no llevo" in _last_reply_to(net, 902, 7).to_lower(),
+		"Pedir la cantimplora tampoco autoriza soltar una botella ni inventar que tiene sed")
+	player.set_meta("saved_inventory", [bread.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "I give you bread")
+	check(player.get_meta("saved_inventory").is_empty(), "Una oferta afirmativa en inglés entrega el objeto nombrado")
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Do not give me water")
+	mgr.on_chat_received(902, 7, "Tester", "No bebas agua")
+	mgr.on_chat_received(902, 7, "Tester", "Don't drink water")
+	check(mgr._bot_has_drink(b.proxy) and not b.get("_forced_drink", false), "Una orden negada no transfiere ni consume la botella")
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "No tengo sed")
+	mgr.on_chat_received(902, 7, "Tester", "¿Tienes hambre?")
+	check(b.proxy.get_meta("saved_inventory").size() == 2 and "hambre" in _last_reply_to(net, 902, 7),
+		"Una pregunta por el estado del bot y una necesidad negada no piden suministros")
+	mgr.on_chat_received(902, 7, "Tester", "¿Tienes sed o necesitas agua?")
+	check(mgr._bot_has_drink(b.proxy) and "sed" in _last_reply_to(net, 902, 7),
+		"Preguntar por su sed no le hace soltar una botella")
+	var before_stock := world._dropped_items.size()
+	var rations := bread.duplicate()
+	rations.quantity = 3
+	var empty := bottle.duplicate()
+	empty.durability = 0.0
+	b.proxy.set_meta("saved_inventory", [rations, bottle.duplicate(), empty])
+	mgr.on_chat_received(902, 7, "Tester", "¿Cuánta comida llevas?")
+	check("3" in _last_reply_to(net, 902, 7), "Cuenta raciones, no pilas, al preguntar por la comida")
+	mgr.on_chat_received(902, 7, "Tester", "How much water do you have?")
+	check("1" in _last_reply_to(net, 902, 7) and "agua" in _last_reply_to(net, 902, 7),
+		"Cuenta solo los recipientes que aún contienen agua")
+	mgr.on_chat_received(902, 7, "Tester", "¿Tienes agua?")
+	mgr.on_chat_received(902, 7, "Tester", "Do you have food?")
+	check(world._dropped_items.size() == before_stock and mgr._bot_drink_count(b.proxy) == 1
+		and mgr._bot_food_meals_carried(b.proxy) == 3, "Consultar las reservas no ordena una entrega")
+	for question in ["Carlos, ¿tienes agua?", "Do you have any water left?", "¿Llevas agua encima?"]:
+		net.relay_log.clear()
+		mgr.on_chat_received(902, 7, "Tester", question)
+		check("agua" in _last_reply_to(net, 902, 7) and mgr._bot_drink_count(b.proxy) == 1
+			and world._dropped_items.size() == before_stock, "Responde sin soltar agua: " + question)
+	mgr.on_chat_received(902, 7, "Tester", "Quizá necesito comida")
+	mgr.on_chat_received(902, 7, "Tester", "I'm not sure if I need bread")
+	check(mgr._bot_food_meals_carried(b.proxy) == 3, "Dudar de una necesidad no ordena una entrega")
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	var rel7 := mgr.get_bot_relationship(902, "tester_7")
+	var refused := int(rel7.get("refused", 0))
+	b["_asked"] = {"id": 7, "need": "comida", "t": Time.get_ticks_msec()}
+	mgr.on_chat_received(902, 7, "Tester", "No sé si tienes agua")
+	mgr.on_chat_received(902, 7, "Tester", "No necesito una venda")
+	check(mgr._bot_has_drink(b.proxy) and not b._asked.is_empty() and int(rel7.get("refused", 0)) == refused,
+		"Una duda y una necesidad negada no ordenan una entrega ni rechazan otra petición pendiente")
+	mgr.on_chat_received(902, 7, "Tester", "No puedo darte comida")
+	check(b._asked.is_empty() and int(rel7.get("refused", 0)) == refused,
+		"No poder ayudar no es negarse")
+	_check_gifts(mgr, world, net, player, b, bread)
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	net.relay_log.clear()
+	mgr.on_chat_received(902, 7, "Tester", "Dame algo, por favor")
+	check("agua" in _last_reply_to(net, 902, 7).to_lower() and b.proxy.get_meta("saved_inventory").size() == 2,
+		"Si falta el objeto pregunta en vez de escogerlo al azar")
+	mgr.on_chat_received(902, 8, "Tester", "Agua")
+	check(mgr._bot_has_drink(b.proxy), "Otra persona no puede completar la petición")
+	mgr.on_chat_received(902, 7, "Tester", "Agua, por favor")
+	check(not mgr._bot_has_drink(b.proxy) and mgr._bot_has_edible_food(b.proxy),
+		"La aclaración de la misma persona entrega solo lo que pidió")
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), flask.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Dame algo")
+	mgr.on_chat_received(902, 7, "Tester", "Una botella de agua, por favor")
+	check(mgr._bot_drink_count(b.proxy) == 1 and mgr._bot_item_count(b.proxy, "Cantimplora") == 1,
+		"Una aclaración con artículo mantiene el recipiente que se pidió")
+	mgr.on_chat_received(902, 7, "Tester", "Give me something")
+	mgr.on_chat_received(902, 7, "Tester", "A canteen, please")
+	check(not mgr._bot_has_drink(b.proxy) and mgr._bot_has_edible_food(b.proxy),
+		"La aclaración también admite un artículo en inglés")
+	mgr.on_chat_received(902, 7, "Tester", "Dame algo")
+	mgr.on_chat_received(902, 7, "Tester", "Ya tengo pan")
+	check(mgr._bot_has_edible_food(b.proxy), "Una afirmación con el nombre de un objeto no es una aclaración")
+	world.reject_pickup = true
+	mgr.on_chat_received(902, 7, "Tester", "Dame comida")
+	check(mgr._bot_has_edible_food(b.proxy) and "no" in _last_reply_to(net, 902, 7).to_lower(),
+		"Si falla la entrega en el suelo no pierde el objeto ni dice que lo dejó")
+	world.reject_pickup = false
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Tengo comida, pero necesito agua")
+	check(mgr._bot_has_edible_food(b.proxy) and not mgr._bot_has_drink(b.proxy),
+		"Selecciona lo que falta y no lo que la persona ya lleva")
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Dame agua, no comida")
+	check(mgr._bot_has_edible_food(b.proxy) and not mgr._bot_has_drink(b.proxy),
+		"Descarta la alternativa negada, no la que se pide")
+	var hints: int = b._mem.known_locations.size()
+	mgr.on_chat_received(902, 7, "Tester", "Dame comida aquí")
+	check(not mgr._bot_has_edible_food(b.proxy) and b._mem.known_locations.size() == hints,
+		"El lugar de entrega no se aprende como una fuente de comida")
+	b.proxy.set_meta("saved_inventory", [bottle.duplicate()])
+	player.global_position.x += 100
+	for i in 2:
+		mgr.on_chat_received(902, 7, "Tester", "Dame agua")
+	check(mgr._bot_has_drink(b.proxy) and "acércate" in _last_reply_to(net, 902, 7).to_lower(),
+		"No deja provisiones a cien metros y explica cómo acercarse")
+	player.global_position = pos + Vector3(3, 0, 0)
+	b.thirst = 10.0
+	mgr.on_chat_received(902, 7, "Tester", "¿Tienes agua?")
+	check(mgr._bot_has_drink(b.proxy) and "sed" in _last_reply_to(net, 902, 7).to_lower(),
+		"Dice por qué necesita su última botella")
+	net.relay_log.clear()
+	mgr.on_chat_received(902, 7, "Tester", "I'm thirsty, can you spare a drink?")
+	check(mgr._bot_has_drink(b.proxy) and "sed" in _last_reply_to(net, 902, 7).to_lower(),
+		"Entiende una petición de agua en inglés y respeta la misma reserva")
+	b.proxy.set_meta("saved_inventory", [])
+	b.hunger = 42.0
+	mgr.on_chat_received(902, 7, "Tester", "¿Qué necesitas?")
+	check("agua" in _last_reply_to(net, 902, 7).to_lower() and mgr._chat_request_need(b) == "agua",
+		"La respuesta coincide con la necesidad más urgente")
+	b.hunger = 95.0
+	b.thirst = 70.0
+	b.proxy.set_meta("saved_inventory", [bread.duplicate(), bottle.duplicate()])
+	mgr.on_chat_received(902, 7, "Tester", "Bebe agua")
+	mgr._maintain_bot_needs(b, 0.1)
+	check(b.thirst > 70 and not mgr._bot_has_drink(b.proxy) and mgr._bot_has_edible_food(b.proxy),
+		"Beber consume la botella, no una comida")
+	var outsider: Dictionary = mgr.bots[903]
+	outsider._mem.known_locations.clear()
+	mgr.on_chat_received(902, 7, "Tester", "Aquí hay comida")
+	player.global_position.x -= 40
+	mgr.on_chat_received(902, 7, "Tester", "¿Dónde hay comida?")
+	check("40 m" in _last_reply_to(net, 902, 7) and outsider._mem.known_locations.is_empty(),
+		"Recuerda la comida sin difundir la pista a extraños")
+	mgr.on_chat_received(902, 7, "Tester", "¿Hacemos equipo?")
+	check(b.team_leader_id == 7, "Una alianza aceptada de palabra forma equipo")
+	mgr.on_chat_received(902, 7, "Tester", "Quédate aquí")
+	mgr.on_chat_received(902, 7, "Tester", "No te haré daño, sígueme")
+	check(b.follow_mode == "follow", "La negación de una amenaza no invalida la orden siguiente")
+	mgr.on_chat_received(902, 8, "Tester", "Espera aquí")
+	check(b.follow_mode == "follow" and "equipo" in _last_reply_to(net, 902, 8).to_lower(),
+		"No promete esperar a un tercero ignorando la orden del líder")
+	world.river_segs = [{"center": player.global_position}]
+	mgr.on_chat_received(902, 7, "Tester", "Aquí hay agua, quédate aquí")
+	mgr.on_chat_received(902, 7, "Tester", "¿Qué haces?")
+	check(b.follow_mode == "stay" and mgr._known_water_pos(b).is_finite() and "esper" in _last_reply_to(net, 902, 7).to_lower(),
+		"Recuerda la pista y espera de verdad en vez de decir que está siguiendo al líder")
+	mgr.on_chat_received(902, 7, "Tester", "Hola")
+	mgr.on_chat_received(902, 7, "Tester", "¿Quién eres?")
+	check(b._chat_inbox.is_empty(), "La pregunta resuelta sustituye al saludo pendiente de la misma persona")
+	mgr._chat_pending = {"bot_id": 902, "to_id": 7, "to_name": "Tester", "kind": "reply", "t": Time.get_ticks_msec()}
+	mgr.on_chat_received(902, 7, "Tester", "¿Qué necesitas?")
+	var before := net.relay_log.size()
+	mgr._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"Antes iba por otro camino"}}]}'.to_utf8_buffer())
+	check(net.relay_log.size() == before, "El modelo no contesta a un turno ya sustituido")
+	mgr._bot_chat_send(b, 7, "Tester", "El mensaje privado de ayer", "reply")
+	check("mensaje privado" not in mgr._chat_build_prompt(b, "reply", 8, "Tester", "hola", "greet"),
+		"El modelo no recibe mensajes de otra conversación")
+	mgr.on_chat_received(902, 8, "Tester", "Hola, secreto del viajero")
+	mgr._chat_pending = {"bot_id": 902, "to_id": 8, "kind": "reply", "t": Time.get_ticks_msec()}
+	world._on_remote_player_disconnected(8)
+	_make_human_proxy(world, 8, player.global_position)
+	before = net.relay_log.size()
+	mgr._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"Respuesta para el anterior"}}]}'.to_utf8_buffer())
+	check(net.relay_log.size() == before and b._chat_inbox.is_empty()
+		and "secreto del viajero" not in mgr._chat_build_prompt(b, "reply", 8, "Nuevo", "hola", "greet")
+		and "mensaje privado" in mgr._chat_build_prompt(b, "reply", 7, "Tester", "hola", "greet"),
+		"Reutilizar el ID de conexión no hereda mensajes ni respuestas y no borra otros hilos")
+	_check_shared_water(mgr, world, bottle)
+
+func _check_gifts(mgr: SurvivorBotManager, world: TestWorld, net: FakeNet, player: Node3D, b: Dictionary, bread: Dictionary) -> void:
+	var rel := mgr.get_bot_relationship(902, "tester_7")
+	var credit := int(rel.get("helped", 0))
+	var drops := world._dropped_items.size()
+	var tin := {"name": "Lata de judias abierta", "type": "food", "quantity": 1,
+		"weight": 0.2, "use_value": 12.0, "durability": 2.0, "max_durability": 10.0}
+	player.set_meta("saved_inventory", [tin.duplicate()])
+	b.proxy.set_meta("saved_inventory", [])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy pan")
+	check(player.get_meta("saved_inventory").size() == 1 and b.proxy.get_meta("saved_inventory").is_empty(),
+		"Si no hay pan no se lleva otra comida del jugador")
+	player.set_meta("saved_inventory", [bread.duplicate()])
+	b.proxy.set_meta("saved_inventory", [{"name": "Tronco", "type": "resource", "weight": 4.0, "quantity": 50}])
+	b["_asked"] = {"id": 7, "need": "comida", "t": Time.get_ticks_msec()}
+	mgr.on_chat_received(902, 7, "Tester", "Te doy pan")
+	check(player.get_meta("saved_inventory").size() == 1 and world._dropped_items.size() == drops
+		and not b._asked.is_empty() and int(rel.get("helped", 0)) == credit and "cabe" in _last_reply_to(net, 902, 7),
+		"Sin espacio rechaza la oferta sin perder objetos ni dar por cumplida la petición")
+	player.set_meta("saved_inventory", [tin.duplicate()])
+	b.proxy.set_meta("saved_inventory", [])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy una lata")
+	var inv: Array = b.proxy.get_meta("saved_inventory")
+	check(player.get_meta("saved_inventory").is_empty() and inv.size() == 1
+		and inv[0].get("durability") == 2.0 and inv[0].get("max_durability") == 10.0
+		and b._asked.is_empty() and int(rel.get("helped", 0)) == credit + 1,
+		"El regalo conserva las porciones reales y solo entonces completa la petición")
+	mgr.on_chat_received(902, 7, "Tester", "Dame pan")
+	check(mgr._bot_has_edible_food(b.proxy) and world._dropped_items.size() == drops,
+		"Si le piden pan no entrega una lata en su lugar")
+	b.proxy.set_meta("saved_inventory", [tin.duplicate()])
+	var fuller := tin.duplicate()
+	fuller.durability = 8.0
+	player.set_meta("saved_inventory", [fuller])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy una lata")
+	inv = b.proxy.get_meta("saved_inventory")
+	check(inv.size() == 2 and inv[0].durability == 2.0 and inv[1].durability == 8.0,
+		"Dos latas con porciones diferentes no se rellenan ni se vacían al apilarlas")
+	b["_asked"] = {"id": 7, "need": "comida", "t": Time.get_ticks_msec()}
+	b.proxy.set_meta("saved_inventory", [])
+	player.set_meta("saved_inventory", [{"name": "Carne cruda", "type": "food", "quantity": 1}])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy carne")
+	check(mgr._bot_item_count(b.proxy, "Carne cruda") == 1 and not b._asked.is_empty(),
+		"Aceptar carne cruda no satisface una petición de comida lista para comer")
+	b["_asked"] = {}
+	b.proxy.set_meta("saved_inventory", [{"name": "Venda", "type": "medical", "quantity": 1}])
+	b.vstats.bleeding = 1.0
+	mgr.on_chat_received(902, 7, "Tester", "¿Estás bien?")
+	check("sangr" in _last_reply_to(net, 902, 7).to_lower() and mgr._bot_item_count(b.proxy, "Venda") == 1,
+		"Responde según su herida real sin gastar la venda por la pregunta")
+	mgr.on_chat_received(902, 7, "Tester", "Dame una venda")
+	check(mgr._bot_item_count(b.proxy, "Venda") == 1 and "curar" in _last_reply_to(net, 902, 7),
+		"Si sangra explica que necesita su última venda")
+	b.vstats.bleeding = 0.0
+	b.proxy.set_meta("saved_inventory", [{"name": "Venda", "type": "medical", "quantity": 2}])
+	mgr.on_chat_received(902, 7, "Tester", "Can you spare a bandage?")
+	check(mgr._bot_item_count(b.proxy, "Venda") == 1, "Sin urgencia sí comparte una venda de repuesto")
+	var quarter := {"name": "Botella de agua llena", "type": "water", "quantity": 1,
+		"weight": 0.5, "use_value": 40.0, "max_durability": 100.0, "durability": 25.0}
+	player.set_meta("saved_inventory", [quarter])
+	b.proxy.set_meta("saved_inventory", [])
+	mgr.on_chat_received(902, 7, "Tester", "Te doy agua")
+	check(is_equal_approx(mgr._bot_carried_water_value(b.proxy), 10.0), "El viaje solo cuenta el agua que queda en la botella")
+	b.thirst = 30.0
+	b.eat_cooldown = 0.0
+	mgr._maintain_bot_needs(b, 0.1)
+	check(is_equal_approx(b.thirst, 40.0), "Beber la botella regalada no multiplica el agua restante")
+	b.thirst = 90.0
+
+func _check_shared_water(mgr: SurvivorBotManager, world: TestWorld, bottle: Dictionary) -> void:
+	var elena: Dictionary = mgr.bots[901]
+	var carlos: Dictionary = mgr.bots[902]
+	# B4 dejó a Elena hostil. Una petición autónoma solo la hace un aliado.
+	mgr.bots[903].proxy.global_position = Vector3(-100, 0.4, 100)
+	mgr.bots[904].proxy.global_position = Vector3(-120, 0.4, 100)
+	for bot in [elena, carlos]:
+		mgr._set_bot_faction(bot, "friendly")
+		bot.team_leader_id = 0
+		bot.proxy.set_meta("team_leader_id", 0)
+		bot.hunger = 90.0
+		bot.thirst = 90.0
+		bot.health = 100.0
+		bot.aggro_target = null
+		bot._s_foe = null
+		bot._soc_t = 30.0
+		bot.eat_cooldown = 0.0
+		bot._mem.killers = {}
+		bot._mem.relationships = {}
+	for pair in [[901, 902], [902, 901]]:
+		var rel := mgr._chat_touch_rel(pair[0], "bot_%d" % pair[1], str(pair[1]))
+		rel.trust = 0.9
+		rel.hostility = 0.0
+	elena.proxy.global_position = Vector3(100, 0.4, 100)
+	elena.pos = elena.proxy.global_position
+	elena.thirst = 5.0
+	elena.proxy.set_meta("saved_inventory", [])
+	carlos.proxy.global_position = Vector3(108, 0.4, 100)
+	carlos.proxy.set_meta("saved_inventory", [bottle.duplicate()])
+	world.river_segs = [{"center": Vector3(0, 0.4, 100)}]
+	elena._chat_inbox = {}
+	elena._chat_cd = 0.0
+	var count := world._dropped_items.size()
+	mgr._bot_chat_tick(elena)
+	check(world._dropped_items.size() == count + 1 and elena.has("_handoff"),
+		"La sed activa una petición autónoma al compañero cercano y deja una sola botella")
+	if world._dropped_items.size() != count + 1:
+		return
+	var drop: Dictionary = world._dropped_items.back()
+	check(not mgr._bot_has_drink(carlos.proxy) and not mgr._bot_has_drink(elena.proxy)
+		and mgr._find_nearby_valuable_loot(carlos, 4.0).is_empty(),
+		"El donante no vuelve a recoger la botella mientras se acerca quien la pidió")
+	check(int(mgr.get_bot_relationship(901, "bot_902").get("helped", 0)) == 0,
+		"La mera promesa de una entrega no cuenta como ayuda recibida")
+	for tick in 80:
+		mgr._tick_bot(elena, 0.1)
+		if elena.thirst > 30.0:
+			break
+	check(elena.thirst > 30.0 and world.is_action_depleted(drop.id)
+		and elena.proxy.global_position.distance_to(mgr._loot_entry_pos(drop)) < 3.0,
+		"La solicitante recoge y bebe el agua ofrecida en vez de irse al río lejano")
+	mgr._collect_loot_entry(elena, drop)
+	check(int(mgr.get_bot_relationship(901, "bot_902").get("helped", 0)) == 1 and not elena.has("_handoff")
+		and not world._pickup_claims.has(drop.id) and not mgr._bot_has_drink(elena.proxy),
+		"Una entrada de sentidos atrasada no repite la entrega ni deja una reserva")
+	elena.thirst = 5.0
+	carlos.proxy.set_meta("saved_inventory", [bottle.duplicate()])
+	mgr._chat_give_item(carlos, "agua", 901)
+	var other: Dictionary = world._dropped_items.back()
+	elena["_last_attacker_msec"] = Time.get_ticks_msec()
+	check(not mgr._bot_try_handoff(elena, 0.1) and not world._pickup_claims.has(other.id)
+		and not world.is_action_depleted(other.id) and int(mgr.get_bot_relationship(901, "bot_902").helped) == 1,
+		"Ante peligro inmediato libera la botella sin cobrar otra ayuda")
 
 func ataulfo_personality(mgr) -> Dictionary:
 	return (mgr.bots[904].get("cfg", {}) as Dictionary).get("personality", SurvivorBotManagerScript.BOT_CONFIGS[3]["personality"])

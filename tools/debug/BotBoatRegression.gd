@@ -122,6 +122,12 @@ func run() -> void:
 		{"name":"Carne cocinada","type":"food","quantity":2,"use_value":40.0,"weight":.5},
 	])
 	var home: Vector3=b.proxy.global_position
+	if "--shore-escape" in OS.get_cmdline_user_args():
+		check_shore_escape(mgr,b,world)
+		print("BOT_SHORE_ESCAPE_ERRORS=", failures)
+		world.free()
+		quit(int(failures > 0))
+		return
 	if "--stranded-return" in OS.get_cmdline_user_args():
 		await check_stranded_return(mgr, b, world, boat)
 		print("BOT_STRANDED_RETURN_ERRORS=", failures)
@@ -291,6 +297,34 @@ func run() -> void:
 	print("BOT_BOAT_ERRORS=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func check_shore_escape(mgr, b: Dictionary, world) -> void:
+	var pier := Vector3(508, 0, Coast.PIER.z)
+	check(world.get_sea_depth_at(pier) > .05 and world.get_sea_walk_depth_at(pier) <= .05
+		and Manager.InterruptionManager.dry_recovery_leg(world, pier, pier + Vector3.RIGHT),
+		"A raised pier is dry even with water beneath it")
+	var start := Vector3(517, Coast.WATER_Y - 1.42, 40)
+	b.proxy.global_position = start
+	b.pos = start
+	b.sleeping = true
+	b.vstats.sleep = 24.0
+	b.vstats.body_temperature = 35.1
+	b.vstats.wetness = 1.0
+	var depth := float(world.get_sea_walk_depth_at(start))
+	check(depth > 1.0 and world.occupied_boat(901) == null, "Survivor starts in deep seawater, not aboard")
+	var continuous := true
+	for step in 400:
+		var previous: Vector3 = b.proxy.global_position
+		mgr._tick_bot(b, .05)
+		var p: Vector3 = b.proxy.global_position
+		var next := float(world.get_sea_walk_depth_at(p))
+		continuous = continuous and next <= depth + .01 and p.distance_to(previous) < .4
+		depth = next
+		if depth <= .05:
+			break
+	check(continuous and not b.sleeping and depth <= .05 and not b.has("_boat_journey"),
+		"Wakes up and reaches dry ground in physical steps without going deeper")
+	check(mgr._is_step_blocked(b.proxy.global_position, start), "Escaping does not open a sea shortcut from land")
 
 func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	var wind_source = preload("res://scripts/SeaWind.gd")

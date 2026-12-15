@@ -259,6 +259,8 @@ class TestWorld extends "res://scripts/Main.gd":
 		# This synthetic world only contains water_rect. Its dry fire fixture
 		# at (600,600) must not inherit the production ocean's depth.
 		return 0.0
+	func get_sea_walk_depth_at(pos: Vector3) -> float:
+		return get_sea_depth_at(pos)
 	func resolve_spawn_point(candidate: Vector3) -> Vector3:
 		# This flat fixture has no summit; SpawnVarietyRegression covers the
 		# physical mountain rather than accepting an analytic height in air.
@@ -398,7 +400,7 @@ func run() -> void:
 		str(mgr.bots[904]["cfg"].get("hair_style", "")) == "crop",
 		"Ataulfo nace hostil, de cero, con su mezcla de previews (crop+camo)")
 	check(str(mgr.bots[901]["faction"]) == "hostile" and str(mgr.bots[902]["faction"]) == "hostile" and str(mgr.bots[903]["faction"]) == "hostile",
-		"Los 3 supervivientes IA nacen hostiles (se ganan la confianza por chat/voz)")
+		"Los 3 supervivientes IA nacen hostiles (se ganan la confianza por chat de texto)")
 	# Elena y Carlos ya fueron "convencidos" en sesiones previas: para el resto
 	# de la regresion se comportan como aliados (la conversion en si se prueba
 	# en BotConvinceRegression). Kael sigue hostil, como antes.
@@ -4333,7 +4335,12 @@ func run() -> void:
 	fresh_b["pos"] = food_origin
 	fresh_b["thirst"] = 2.0
 	world.river_segs = []
-	mgr._chat_teach_apply(fresh_b, 8, "Profe", "player_8", "water", food_origin)
+	check(not mgr._chat_teach_apply(fresh_b, 8, "Profe", "player_8", "water", food_origin)
+		and mgr._known_water_pos(fresh_b) == Vector3.INF, "Una pista seca se descarta antes de emprender el viaje")
+	# Una partida anterior aún puede contener una pista equivocada.
+	mgr.observe_location(int(fresh_b.bot_id), "water:dry", "water", food_origin, "taught")
+	fresh_b.drink_at = food_origin
+	fresh_b["_reported_water"] = food_origin
 	for frame in 30:
 		mgr._tick_bot(fresh_b, 0.1)
 	check(fresh_b.thirst < 3.0 and mgr._is_water_blacklisted(fresh_b, food_origin),
@@ -5421,9 +5428,15 @@ func run() -> void:
 	mgr._chat_greet_until.clear()
 	mgr._chat_help_until.clear()
 	mgr._chat_turns.clear()
-	var log_n0 := mgr.chat_log.size()
+	mgr._chat_recent.clear()
+	mgr.chat_log.clear()
+	elena_y["flee_until"] = 9.0
 	mgr._bot_chat_tick(elena_y)
-	var m0: Dictionary = mgr.chat_log.back() if mgr.chat_log.size() > log_n0 else {}
+	check(mgr.chat_log.is_empty() and mgr._chat_greet_until.is_empty() and float(elena_y._chat_cd) == 0.0,
+		"10A0: la huida no consume el saludo ni su tiempo de espera")
+	elena_y["flee_until"] = 0.0
+	mgr._bot_chat_tick(elena_y)
+	var m0: Dictionary = mgr.chat_log.back() if not mgr.chat_log.is_empty() else {}
 	check(str(m0.get("kind", "")) == "greet" and int(m0.get("to_id", 0)) == 902,
 		"10A1: sociable saluda al aliado cercano (kind=%s to=%s)" % [str(m0.get("kind", "-")), str(m0.get("to_id", "-"))])
 
@@ -5796,10 +5809,14 @@ func run() -> void:
 	eb["proxy"].set_meta("saved_inventory", [
 		{"name": "Botella de agua", "type": "drink", "weight": 0.6, "quantity": 2, "use_value": 0.0},
 	])
+	var drops_before_give: int = world._dropped_items.size()
 	var gave := mgr._chat_apply_order(eb, 7, "Sami", "give", "agua")
 	var inv5: Array = eb["proxy"].get_meta("saved_inventory", [])
 	check(gave.is_empty() and inv5.size() == 1 and int(inv5[0].get("quantity",0)) == 1,
 		"10E5a: 'dame agua' deja caer una botella (ret=%s inv=%d)" % [gave, inv5.size()])
+	check(world._dropped_items.size() == drops_before_give + 1 and world._dropped_items.back().type == "water"
+		and world._dropped_items.back().qty == 1 and world._dropped_items.back().use > 0.0,
+		"10E5: una botella antigua llega al suelo como agua que el jugador puede beber")
 	eb["proxy"].set_meta("saved_inventory", [])
 	var gave2 := mgr._chat_apply_order(eb, 7, "Sami", "give", "")
 	check(gave2 == "nothing", "10E5b: sin nada que dar contesta 'nothing'")
@@ -5862,12 +5879,17 @@ func run() -> void:
 		{"name": "Lata de judias abierta", "type": "food", "weight": 0.4, "quantity": 1, "use_value": 25.0},
 	])
 	alb["explore_target"] = Vector3.INF
+	alb.proxy.global_position = cb.proxy.global_position + Vector3(100, 0, 0)
+	mgr.on_chat_received(902, 901, "Elena", "¿Tienes comida?")
+	check(mgr._bot_has_edible_food(cb.proxy) and alb.explore_target == Vector3.INF,
+		"10F3: una petición lejana no deja provisiones fuera del alcance del compañero")
+	alb.proxy.global_position = cb.proxy.global_position + Vector3(4, 0, 0)
 	var req0: int = mgr.chat_log.size()
 	mgr.on_chat_received(902, 901, "Elena", "tienes comida? me muero")
 	var cb_inv: Array = cb["proxy"].get_meta("saved_inventory", [])
 	check(cb_inv.is_empty(), "10F3a: Carlos suelta la lata para Elena (inv=%d)" % cb_inv.size())
-	check(alb["explore_target"] != Vector3.INF,
-		"10F3b: Elena camina a recoger la comida")
+	check(alb.get("_loot_claim") == world._dropped_items.back().id and alb.explore_target == Vector3.INF,
+		"10F3b: Elena reserva la comida concreta sin sustituir su destino de exploración")
 	var req_reply := false
 	for i in range(req0, mgr.chat_log.size()):
 		var rm: Dictionary = mgr.chat_log[i]
@@ -5999,7 +6021,7 @@ func run() -> void:
 		"10G5f: guardar repetidamente no cambia la memoria compactada")
 	mgr._memory.erase(777)
 
-	# ==================== 10H: Voz humano->bot + ensenanzas ====================
+	# ==================== 10H: Chat de texto y ensenanzas ====================
 	# 10H1: parser de ensenanzas — cada categoria, y que una peticion no lo es
 	check(str(mgr._chat_parse_teach("aqui hay agua, puedes beber").get("kind", "")) == "water",
 		"10H1a: 'aqui hay agua' -> water")
@@ -6027,7 +6049,10 @@ func run() -> void:
 	# si otras pruebas ya han llenado el buffer circular.
 	mgr.chat_log.clear()
 	var pre_log := mgr.chat_log.size()
+	var original_segments := world.river_segs
+	world.river_segs = [{"center": h8.global_position}]
 	mgr.on_chat_received(902, 8, "Profe", "aqui hay agua, bebe de esta fuente")
+	world.river_segs = original_segments
 	var vkl: Dictionary = vb["_mem"]["known_locations"]
 	var water_keys := 0
 	for wk in vkl.keys():
@@ -6083,7 +6108,7 @@ func run() -> void:
 	test_pup.free()
 
 	# 10I2: el menu de ordenes [Z] ya no existe — la interaccion con bots es
-	# solo chat/voz (cubierto por BotConvinceRegression).
+	# solo chat de texto (cubierto por BotConvinceRegression).
 
 	# 10I3: Kael desarmado detecta al humano como amenaza (para huir, no para
 	# un ataque suicida); armado con fusil lo elige como objetivo de combate
@@ -6110,9 +6135,9 @@ func run() -> void:
 		"10I4a: morir por rifle registra la causa real ('rifle') y sube el miedo al asesino (fear %.2f->%.2f)" % [fear_pre, float(k_rel_post.get("fear", 0.0))])
 	mgr._respawn_bot(kb903)
 	var soc0 := float(mgr._get_bot_personality(vb).get("sociability", 0.5))
-	mgr._evolve_personality(vb, "voice_taught", 0.5)
+	mgr._evolve_personality(vb, "chat_taught", 0.5)
 	var soc1 := float(mgr._get_bot_personality(vb).get("sociability", 0.5))
-	check(soc1 >= soc0, "10I4b: aprender por voz evoluciona sociabilidad/cooperacion (%.3f->%.3f)" % [soc0, soc1])
+	check(soc1 > soc0, "10I4b: aprender por chat mejora la sociabilidad (%.3f->%.3f)" % [soc0, soc1])
 
 	# 10I5: mordisco de animal libera estado sentado/tumbado/carga y no pisa el golpe activo del jugador
 	world.player.is_dead = false
@@ -6495,9 +6520,9 @@ func run() -> void:
 		"10J5l2: En cuerpo a cuerpo a <1.25 m se separa para no engancharse dentro del jugador (d=%.2f)" % p_log.global_position.distance_to(foe_t.global_position))
 	foe_t.queue_free()
 
-	# 10J5m: Alcance de voz ampliado (55 m normal, 90 m en combate) y nuevas frases de tregua
+	# 10J5m: Frases de tregua por chat
 	check(str(mgr._chat_parse_order("¡no me dispares, alto el fuego!").get("cmd", "")) == "truce",
-		"10J5m: El parser de voz/chat reconoce 'no me dispares / alto el fuego' como tregua")
+		"10J5m: El chat reconoce 'no me dispares / alto el fuego' como tregua")
 
 	# 10J5n: De noche la antorcha es el minimo para salir a explorar: sin ella
 	# ni material para hacerla el bot se parapeta; con palo+trapos la fabrica

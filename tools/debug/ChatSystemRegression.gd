@@ -55,6 +55,7 @@ class DummyInventory extends Node:
 	func get_stored_count() -> int: return 0
 
 class DummyDayCycle extends Node:
+	var time_of_day := 12.0
 	func get_hour_text() -> String: return "12:00"
 	func get_ambient_temperature() -> float: return 20.0
 
@@ -188,6 +189,9 @@ func _run() -> void:
 	# Un humano sigue haciendo saltar la ventana como antes.
 	world._net_receive_chat_message(7, "Remy", "bip bup", 0, "", "")
 	check(hud.chat_panel.visible, "Human text still pops the chat window")
+	world._net_receive_chat_message(903, "Kael", "¿Hay alguien?", 0, "", "")
+	check(hud.chat_target_peer_id == 7 and hud._chat_history.back().text == "bip bup",
+		"A silent first contact cannot replace the visible human conversation")
 	hud.chat_panel.visible = false
 	hud._chat_fade_timer = 0.0
 
@@ -209,18 +213,27 @@ func _run() -> void:
 	world._net_receive_chat_message(903, "Kael", "eh tu, acercate...", 0, "", "")
 	check(not hud.chat_panel.visible, "Unsolicited first contact from another bot stays silent")
 
-	# 4e. La voz transcrita vuelve como mensaje propio del jugador: ve lo que
-	# el bot entendio (el whisper puede equivocarse) y la conversacion queda
-	# activa — la respuesta hablada del bot tambien salta entonces.
+	# 4e. La respuesta local se genera dentro de send_chat_message y no
+	# puede adelantarse al eco de la primera pregunta del jugador.
 	hud.chat_panel.visible = false
 	hud._chat_fade_timer = 0.0
-	world._net_receive_chat_message(1, "Líder", "sigueme carlos", 901, "Carlos", "")
-	var dm901: Array = hud._chat_conversations.get("dm_901", [])
-	var echo_found := false
-	for m in dm901:
-		if bool((m as Dictionary).get("self", false)) and str((m as Dictionary).get("text", "")) == "sigueme carlos":
-			echo_found = true
-	check(echo_found, "Voice transcription echo lands as a self message in the bot conversation")
+	var bot_manager := SurvivorBotManager.new()
+	world.add_child(bot_manager)
+	world.survivor_bot_mgr = bot_manager
+	bot_manager.world = world
+	var bot_proxy := Node3D.new()
+	world.add_child(bot_proxy)
+	bot_manager.bots[904] = {"bot_id": 904, "name": "Ataulfo", "proxy": bot_proxy}
+	net.players[904] = {"name": "Ataulfo", "is_ai_bot": true}
+	net.send_chat_message("¿Quién eres?", 904)
+	var dm904: Array = hud._chat_conversations.get("dm_904", [])
+	check(dm904.size() == 2 and dm904[0].self and dm904[0].text == "¿Quién eres?"
+		and not dm904[1].self and "Ataulfo" in dm904[1].text and hud.chat_panel.visible,
+		"The first DM and synchronous bot reply arrive once, in conversation order")
+	net.players.erase(904)
+	world.survivor_bot_mgr = null
+	bot_manager.queue_free()
+	bot_proxy.queue_free()
 	hud.chat_panel.visible = false
 	hud._chat_fade_timer = 0.0
 	world._net_receive_chat_message(901, "Carlos", "vale, voy contigo", 0, "", "")
@@ -239,6 +252,13 @@ func _run() -> void:
 	puppet902.global_position = player.global_position + Vector3(6.0, 0.0, 0.0)
 	world.remote_players[902] = puppet902
 	net.players[902] = {"name": "Carlos", "char_name": "Carlos", "is_ai_bot": true}
+	hud.open_chat(902)
+	check(not hud.chat_mic_btn.visible and "Carlos" in hud.chat_input.placeholder_text,
+		"Bot conversations offer text instead of a talk button")
+	hud.set_chat_target(7)
+	check(hud.chat_mic_btn.visible, "Switching back to a human restores the talk button")
+	hud.close_chat()
+	hud.chat_target_peer_id = 0
 	# Solo quedan bots en linea: el auto-seleccionado de chat cae en el bot
 	# (el texto si puede), pero la voz se rechaza porque es un bot.
 	net.players[7]["offline"] = true
@@ -320,6 +340,10 @@ func _run() -> void:
 	# A disappearing target must not carry the microphone into the UI fallback.
 	hud.set_chat_target(7)
 	hud.set_voice_mic_active(true)
+	world._net_receive_chat_message(901, "Carlos", "Ya llegué al punto.", 0, "", "")
+	hud._process_voice_chat(0.05)
+	check(hud.voice_mic_active and hud.chat_target_peer_id == 7 and hud._chat_conversations.dm_901.back().text == "Ya llegué al punto.",
+		"A delayed reply in an existing bot thread stays readable without interrupting human voice")
 	hud._mic_out_buffer = sample_pkt.duplicate()
 	net.players[7]["offline"] = true
 	hud._process_voice_chat(0.05)
@@ -526,11 +550,17 @@ func _run() -> void:
 		cli_a.received_voice.clear()
 		cli_b.received_voice.clear()
 		cli_c.received_voice.clear()
+		# Even if an old group includes a bot, only the human listener receives audio.
+		net.players[id_c]["is_ai_bot"] = true
+		g_members.append(id_c)
 		for attempt in 5:
 			cli_a.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
 			if await _until(func(): return cli_b.received_voice.size() >= 1, 0.8):
 				break
 		check(cli_b.received_voice.size() >= 1 and int(cli_b.received_voice[0]["sender_id"]) == id_a and str(cli_b.received_voice[0]["group_id"]) == radio_gid, "Group member Alex receives Remy's group voice packet over ENet")
+		check(cli_c.received_voice.is_empty(), "An AI member never receives group voice")
+		g_members.erase(id_c)
+		net.players[id_c].erase("is_ai_bot")
 		for attempt in 5:
 			cli_b.send_voice_packet.rpc_id(1, voice_dm, 0, radio_gid)
 			if await _until(func(): return cli_a.received_voice.size() >= 1, 0.8):

@@ -7,7 +7,8 @@ const CALL_MS := 120000
 
 static func present(actor: Node3D) -> bool:
 	return is_instance_valid(actor) and actor.is_inside_tree() \
-		and not bool(actor.get_meta("proxy_dead", false)) and not bool(actor.get_meta("reconnecting", false)) \
+		and not bool(actor.get_meta("proxy_dead", false)) and actor.get("is_dead") != true \
+		and not bool(actor.get_meta("disconnected", false)) and not bool(actor.get_meta("reconnecting", false)) \
 		and bool(actor.get_meta("client_live", true)) and bool(actor.get_meta("has_real_pos", true))
 
 static func in_view(b: Dictionary, offset: Vector3) -> bool:

@@ -564,6 +564,36 @@ func check_saved_crew(world, boat, actor, shore: Vector3) -> void:
 	world.east_boats.eastsail = boat
 	world.net.is_dedicated_server = dedicated
 
+func check_hiked_gestures(boat, sailor) -> void:
+	# A bottle can touch the lips yet pass completely through the shirt on
+	# the way there. Measure the rendered grip against the inclined torso.
+	var skeleton: Skeleton3D = sailor._hand_skeleton
+	var hip := skeleton.find_bone(sailor._resolve_mixamo_bone_name(skeleton, "mixamorig_Hips"))
+	for drinking in [true, false]:
+		var prop: Node3D = sailor._drink_hand_root if drinking else sailor.third_person_hand_item_root
+		var hand: int = sailor._left_hand_bone_idx if drinking else sailor._hand_bone_idx
+		var name := "Botella de agua" if drinking else "Pez cocinado"
+		var sample := {}
+		var measure := func():
+			var pelvis := skeleton.to_global(skeleton.get_bone_global_pose(hip).origin)
+			var head := skeleton.to_global(skeleton.get_bone_global_pose(sailor._head_bone_idx).origin)
+			var front: Vector3 = sailor.third_person_model.global_basis.x.cross(head - pelvis).normalized()
+			var wrist := skeleton.global_transform * skeleton.get_bone_global_pose(hand)
+			var elbow := skeleton.to_global(skeleton.get_bone_global_pose(skeleton.get_bone_parent(hand)).origin)
+			sample.depth = front.dot(prop.global_position - pelvis)
+			sample.bend = rad_to_deg((wrist.origin - elbow).angle_to(wrist.basis.y))
+		skeleton.skeleton_updated.connect(measure)
+		sailor.puppet_apply_visuals("", name, "")
+		sailor.puppet_apply(sailor.global_position, sailor.rotation.y, "drink" if drinking else "eat", 1200 if drinking else 340)
+		boat._process(DT)
+		await process_frame
+		skeleton.skeleton_updated.disconnect(measure)
+		check(prop.get_child_count() == 1 and prop.get_child(0).is_visible_in_tree() and not sample.is_empty()
+			and sample.depth > .25 and sample.bend < 45.0,
+			"%s stays in front of the leaning sailor, side %d: %s" % [name, boat.windward, sample])
+		sailor.puppet_apply(sailor.global_position, sailor.rotation.y, "idle")
+		sailor.puppet_apply_visuals("", "", "")
+
 func presentation(world, boat, actor) -> void:
 	## Exercise the real retargeting and skeleton modifiers on the real sea.
 	root.size = Vector2i(1280, 720)
@@ -698,6 +728,8 @@ func presentation(world, boat, actor) -> void:
 				camera.look_at(boat.visual.to_global(Vector3(.85, 1.1, -1.95)))
 				await RenderingServer.frame_post_draw
 				root.get_texture().get_image().save_png("res://build/tmp/sailboat/godot_helm_detail.png")
+			if hike == 1:
+				await check_hiked_gestures(boat, sailors[1])
 	check(measured.size() == 4 and max_contact < .12,
 		"Manos en caña, escota y apoyos, ambas bandas y posturas (error %.3f m)" % max_contact)
 	check(foot_contact < .015, "Los pies se apoyan en la bañera en todas las posturas (error %.3f m)" % foot_contact)
@@ -919,21 +951,36 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		var slept := false
 		var woke := false
 		var received_sips := {}
-		var deadline := Time.get_ticks_msec() + 70000
+		var gestures := {}
+		var received_catch := false
+		var received_meal := false
+		var received_bite := false
+		var deadline := Time.get_ticks_msec() + 105000
 		var moved_offline := false
 		while Time.get_ticks_msec() < deadline:
 			boat._physics_process(.05)
+			var state: Dictionary = net.players.get(boat.occupant, {})
+			if state.get("anim") in ["drink", "eat"]:
+				var place := "helm" if not boat.occupant_standing else ("cabin" if boat.is_sheltered(boat._stand_offset) else "deck")
+				gestures[place + ":" + state.anim] = state.get("held_item", "")
 			stood = stood or boat.occupant_standing
 			slept = slept or not boat.sleepers.is_empty()
 			woke = woke or (slept and boat.sleepers.is_empty() and boat.occupant_standing)
 			for proxy in world.server_proxies.values():
+				var ate: bool = received_meal and float(proxy.get_meta("saved_hunger", 0.0)) > 85.0
 				if float(proxy.get_meta("saved_thirst", 0.0)) <= 20.0:
 					continue
 				for item in proxy.get_meta("saved_inventory", []):
+					if item.get("name") == "Pez crudo" and int(item.quantity) == 1:
+						received_catch = true
+					if item.get("name") == "Pez cocinado" and int(item.quantity) == 1:
+						received_meal = received_catch
+						ate = false
 					if item.get("name") == "Botella de agua":
 						var remaining := int(item.get("durability", 100.0))
 						if remaining in [75, 50, 25]:
 							received_sips[remaining] = true
+				received_bite = received_bite or ate
 			if counts.gone > 0 and not moved_offline:
 				moved_offline = true
 				check(boat.occupant != 0 and world.proxy_by_client_id.has("sailing-test-cruiser"),
@@ -945,6 +992,11 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		check(stood and slept and woke,
 			"ENet: server accepted leaving the wheel, sleeping in a bunk, and waking (%s/%s/%s)" % [stood, slept, woke])
 		check(received_sips.size() == 3, "ENet: the server received all three sips with restored thirst and reduced water: %s" % [received_sips.keys()])
+		check(gestures == {"helm:drink": "Botella de agua", "deck:drink": "Botella de agua",
+				"cabin:drink": "Botella de agua", "cabin:eat": "Pez cocinado"},
+			"ENet: the vessel preserves each gesture and its public prop instead of rowing: %s" % gestures)
+		check(received_meal, "ENet: the dedicated inventory records the catch and then the meal without a rendered sailor")
+		check(received_bite, "ENet: eating removes the fish and restores hunger on the server")
 		check(counts.gone >= 3 and boat.occupant != 0 and boat.sleepers.size() == 1
 			and world.proxy_by_client_id.size() == 1 and boat.sleepers.has(boat.occupant),
 			"ENet: repeated reconnects retain one body in the same bunk (connections=%d, gone=%d, bunks=%d, bodies=%d)" %
@@ -962,6 +1014,13 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	net.request_rowboat.rpc_id(1, "eastlarge:enter")
 	if not await wait_for(func(): return actor.rowing_boat == boat, 5, "ENet: the player boards the wheel"):
 		return
+	# TestWorld skips Main's process loop. Send real 20 Hz pose updates as
+	# well as inventory snapshots, which do not carry the temporary prop.
+	world._has_received_spawn_pos = true
+	var poses := Timer.new()
+	world.add_child(poses)
+	poses.timeout.connect(world._sync_local_player_state)
+	poses.start(.05)
 	actor.set_process(true)
 	actor.set_physics_process(true)
 	actor.stats.sleep = 100.0
@@ -988,12 +1047,32 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		return
 	actor._store_held_item()
 	await network_drink(world, actor, bottle, "on deck")
+	boat.deck_command("troll")
+	if not await wait_for(func(): return boat._station_action == "troll", 3, "ENet: the stern line deploys after authority accepts"):
+		return
+	check(not actor.inventory.has_item_name("Pez crudo"), "ENet: no fish before the reel-in")
+	if not await wait_for(func(): return actor.inventory.get_item_count("Pez crudo") == 1, 16,
+			"ENet: the server grants a single catch"):
+		return
+	net.request_rowboat.rpc_id(1, "eastlarge:galley:%d" % (actor.inventory.items.size() - 1))
+	await create_timer(.45).timeout
+	check(boat._station_action.is_empty() and not actor.inventory.has_item_name("Pez cocinado"),
+		"ENet: a direct cooking request from the stern is rejected")
 	for point: Vector2 in [Vector2(.45, -5.1), Vector2(.45, -1.25), Vector2(.55, .75),
-			Vector2(.55, 1.45), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]:
+			Vector2(.55, 1.45), Vector2(.20, 1.70), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]:
 		actor._boat_local_offset = point
 		if not await wait_for(func(): return Vector2(boat._stand_offset.x, boat._stand_offset.z).distance_to(point) < .04,
 				2, "ENet: server confirms deck position %s" % point):
 			return
+		if point == Vector2(.20, 1.70):
+			boat.deck_command("galley")
+			if not await wait_for(func(): return boat._station_action == "galley", 3, "ENet: galley starts at the validated walking offset"):
+				return
+			if not await wait_for(func(): return actor.inventory.has_item_name("Pez cocinado"), 14,
+					"ENet: cook the catch directly on the stove"):
+				return
+			check(actor.inventory.get_item_count("Pez cocinado") == 1 and not actor.inventory.has_item_name("Pez crudo"),
+				"ENet: exactly one cooked meal replaces one raw catch")
 	net.request_rowboat.rpc_id(1, "eastlarge:sails_raise")
 	if not await wait_for(func(): return boat.velocity.length() > .75, 10,
 			"ENet: Aurora sails with the player beside the cabin bunk"):
@@ -1014,8 +1093,8 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	actor._boat_sleep_key_pressed()
 	await wait_for(func(): return not actor.is_sleeping and not boat.is_sleeping_aboard(id) and actor._boat_standing,
 		4, "ENet: waking releases the bunk and restores walking")
-	check(actor.is_crouching and boat.is_sheltered(boat.to_local(actor.global_position)),
-		"ENet: the waking player remains below the cabin roof")
+	check(not actor.is_crouching and boat.is_sheltered(boat.to_local(actor.global_position)),
+		"ENet: the waking player stands upright in the cabin")
 	stable = true
 	until = Time.get_ticks_msec() + 750
 	while Time.get_ticks_msec() < until:
@@ -1031,13 +1110,13 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 					"ENet: sleep before disconnecting in the cabin"):
 				return
 		actor.stats.health = 73.0
-		var inv: Array = []
-		for item in actor.inventory.items:
-			inv.append(item.to_dict())
-		net.sync_player_inventory.rpc_id(1, inv, 73.0, 45.0, 55.0,
-			actor.equipped_clothing, actor.equipped_backpack, "", -1,
-			sleeping, false, actor.rotation.y, false, actor.is_crouching,
-			{"stats_extra": actor.stats.to_dict()})
+		actor.stats.thirst = 55.0
+		if not sleeping:
+			actor.stats.hunger = 45.0
+		# Use the real payload, including all worn pockets and back slots.
+		# A single equipped_clothing string loses capacity on reconnect.
+		var item_count: int = actor.inventory.items.size()
+		world._sync_local_player_inventory()
 		await create_timer(.3).timeout
 		var previous: int = net.get_my_id()
 		boat.set_physics_process(false)
@@ -1073,8 +1152,11 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 			return
 		check(net.get_my_id() != previous and not boat.carries(previous)
 			and actor.global_position.distance_to(boat.rider_position(net.get_my_id())) < .2
-			and actor.inventory.items.size() == inv.size(),
-			"ENet: reconnect follows the moved vessel without duplicating the character or losing inventory")
+			and actor.inventory.items.size() == item_count,
+			"ENet: reconnect follows the moved vessel without duplicating the character or losing inventory (%d/%d)" %
+			[actor.inventory.items.size(), item_count])
+		check(actor.inventory.get_item_count("Pez cocinado") == (0 if sleeping else 1) and not actor.inventory.has_item_name("Pez crudo"),
+			"ENet: reconnect neither loses the cooked meal nor restores it after eating")
 		if sleeping:
 			check(actor.is_sleeping and actor.is_sleeping_on_bed and boat.is_sleeping_aboard(net.get_my_id())
 				and actor.stats.sleep < 30 and actor._sleep_recovery_needed,
@@ -1084,6 +1166,23 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		else:
 			check(actor._boat_standing and boat.is_sheltered(boat.to_local(actor.global_position)),
 				"ENet: the reconnecting sailor can walk inside the moving cabin")
+			var meal = actor.inventory.items.filter(func(it): return it.item_name == "Pez cocinado")
+			if meal.is_empty():
+				return
+			var hunger: float = actor.stats.hunger
+			world.hud.toggle_inventory()
+			var screen = world.hud.survival_inventory
+			screen.open_actions({"item": meal[0]}, Vector2(20, 20))
+			for index in screen.menu.item_count:
+				if screen.menu.get_item_text(index) == "Comer":
+					screen.menu.id_pressed.emit(screen.menu.get_item_id(index))
+					break
+			screen.menu.hide()
+			check(actor._consumption_pending, "ENet: Comer starts on the restored meal")
+			await wait_for(func(): return not actor._consumption_pending, 6, "ENet: finish eating while sailing")
+			check(actor.stats.hunger > hunger and not actor.inventory.has_item_name("Pez cocinado"),
+				"ENet: the restored meal can be eaten in the cabin")
+			await create_timer(.3).timeout
 
 ## Real ENet peers exercise the existing RPCs, including an older coastal
 ## client which never announces sailing support. Run server, skipper, crew,

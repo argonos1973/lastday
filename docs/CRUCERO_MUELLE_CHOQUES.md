@@ -4,11 +4,11 @@ Implementación en `perf/montana-personajes-pausas` (9 de diciembre de 2026).
 
 ## Cambios visibles
 
-- El **crucero grande**, no el balandro pequeño de 7,2 m, genera ahora su propio casco de 15,1 m
-  de eslora y perfil suavizado desde `LargeSailboat.gd`. Se sigue reutilizando el mástil,
-  el foque y la mayor animados del balandro, y la cubierta/camarote existente de la
-  embarcación grande. No hay que ejecutar Blender ni regenerar el GLB para ver el casco.
-- Casco blanco, obra viva roja, pinstripe clara, guardamancebos laterales, cabina clara,
+- El **Aurora** lleva un casco propio de 15,1 m modelado en Blender con la proa
+  cerrada. Conserva el mástil, el foque y la mayor animados del balandro.
+  Consulta [Veleros Aurora y Esperanza](VELERO.md) para pescar, cocinar y
+  ocultar el panel de viento.
+- Casco de madera, obra viva roja, línea de flotación clara, guardamancebos laterales, cabina clara
   y franja roja en la parte baja de ambas velas. La tela conserva su curvatura, flameo y
   recogida de velas; el diseño rojo solo se aplica al crucero.
 - El timonel **gobierna de pie** en el cockpit, con los pies a nivel del suelo, las manos
@@ -22,12 +22,10 @@ Implementación en `perf/montana-personajes-pausas` (9 de diciembre de 2026).
   consulta la posición actual del personaje, no la última posición del patrón
   cuando se levantó. El despertar deja al superviviente en el pasillo de la litera.
 - La cubierta dispone de un acceso continuo hacia los pasillos laterales y la
-  cubierta de proa. La ruta de compañía conserva el techo bajo y obliga a
-  agacharse únicamente en el tramo indicado.
+  cubierta de proa. Se puede entrar en el camarote y llegar a las literas de pie.
 - La dimensión del crucero es **15,1 × 4,55 m**; frente al bote de remos de
   **5,3 m** la relación de eslora es **2,85:1**. La altura útil interior es de
-  unos **2,3 m**. No hace falta alargar el barco: los problemas eran postura,
-  pasillos y representación de la cabina.
+  unos **3 m** en el pasillo.
 
 ## Embarcadero
 
@@ -84,24 +82,18 @@ personajes se guardan en la misma carpeta. Se puede cambiar la ubicación con
 `--preview-output=/ruta` en la galería. Las previews necesitan renderizador
 gráfico y los GLB del proyecto descargados correctamente (Git LFS).
 
-**Apertura visual del acceso al camarote:** el GLB original tenía el
-mamparo delantero de una sola pieza. En ejecución, el shader
-`shaders/cruiser_coaming_passage.gdshader` recorta el acceso sobre el material
-de esmalte claro para que el personaje no atraviese una pared visible.
-También se ha corregido la geometría fuente
-`tools/blender/create_sloop_deckhouse.py` para que una futura exportación
-lleve la apertura modelada. **La reexportación se recomienda**, pero ya no
-es requisito para probar el recorrido de esta rama. Para consolidarla:
+**Autoría:** el casco, el hueco de la entrada y el techo son geometría de
+`sloop_deckhouse.glb`. Si cambian las secciones en `tools/blender/aurora_hull.py`,
+actualiza también los perfiles de `LargeSailboat.gd` y regenera los herrajes:
 
 ```bash
 blender --background --factory-startup --python tools/blender/create_sloop_deckhouse.py
-git add assets/models/props/sloop_deckhouse.glb
+blender --background --factory-startup --python tools/blender/create_sailing_details.py
+"$GODOT" --headless --path . --import
 ```
 
-El nuevo casco se genera directamente en Godot y no necesita exportación.
-El recorte de la puerta se aplica al GLB actual con shader; aun así,
-validar visualmente el paso y las manos/los pies del personaje en el motor.
-Los esquemas fuera de Godot no sustituyen esas capturas.
+Valida el paso, la altura de la cabeza y el apoyo de las manos y los pies en
+Godot. Los esquemas fuera del motor no sustituyen esas capturas.
 
 **No desplegar desde estas pruebas.** Revalidar en Godot con un cliente local
 y en servidor dedicado antes de publicar la rama.

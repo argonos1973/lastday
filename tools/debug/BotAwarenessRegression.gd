@@ -7,6 +7,11 @@ class Manager extends "res://scripts/SurvivorBotManager.gd":
 	var moved_to := Vector3.INF
 	func _has_clear_shot(_from: Vector3, _to: Vector3) -> bool:
 		return clear
+	func _chat_attempt_llm(b: Dictionary, kind: String, to_id: int, to_name: String, _ctx: String, _intent: String, _note: String = "") -> bool:
+		if kind != "greet":
+			return false
+		_chat_pending = {"bot_id": b.bot_id, "to_id": to_id, "to_name": to_name, "kind": kind, "t": Time.get_ticks_msec()}
+		return true
 	func _move_bot_travel(_b: Dictionary, goal: Vector3, _d: float, _walk: float, _run: float, _delta: float) -> void:
 		moved_to = goal
 
@@ -120,7 +125,8 @@ func run() -> void:
 	m.clear = false
 	a.erase("_asked")
 	m._bot_chat_send(a,42,"Visitante","¿Compartes algo de comida?", "request", "comida")
-	check(not a.has("_asked") and m._chat_req_recipient(a).is_empty(), "Ni una respuesta tardía ni conocer al compañero permite entregar a través de una pared")
+	check(not a.has("_asked") and not m._chat_pair_until.has("42:901") and m._chat_req_recipient(a).is_empty(),
+		"Una petición bloqueada por una pared no reserva turno ni permite entregar al compañero")
 	m.clear = true
 	m._bot_chat_send(a,42,"Visitante","¿Compartes algo de comida?", "request", "comida")
 	check(a.get("_asked",{}).get("need") == "comida", "Reconoce la petición emitida")
@@ -134,13 +140,47 @@ func run() -> void:
 	b.hunger = 15.0
 	b.thirst = 11.0
 	check(m._chat_give_item(b,"") == "nothing", "Una petición genérica respeta las reservas y descarta alimentos crudos")
-	check(m._chat_give_item(b,"comida") == "no_food", "Con hambre conserva la última comida")
+	check(m._chat_give_item(b,"comida") == "keep_food" and m._bot_has_edible_food(b.proxy), "Con hambre conserva la última comida")
 	b.hunger = 90.0
 	check(m._chat_give_item(b,"comida").is_empty() and not m._bot_has_edible_food(b.proxy), "Entrega la comida preparada y no el pescado crudo")
 	b.thirst = 11.0
-	check(m._chat_give_item(b,"agua") == "nothing", "Con sed conserva la última botella")
+	check(m._chat_give_item(b,"agua") == "keep_water" and m._bot_has_drink(b.proxy), "Con sed conserva la última botella")
 	b.thirst = 90.0
 	check(m._chat_give_item(b,"agua").is_empty() and not m._bot_has_drink(b.proxy), "Entrega una botella del tipo water")
+	b.proxy.set_meta("saved_inventory", [bottle.duplicate(), meal.duplicate()])
+	m._bot_chat_send(a, 902, "Carlos", "Dame agua, hay comida aquí.", "reply")
+	check(m._bot_has_drink(b.proxy) and m._bot_has_edible_food(b.proxy),
+		"La redacción de una respuesta entre bots no ejecuta otra petición")
+	m._bot_chat_send(a, 902, "Carlos", "¿Te sobra un poco?", "request", "comida")
+	check(m._bot_has_drink(b.proxy) and not m._bot_has_edible_food(b.proxy) and a._asked.is_empty(),
+		"El destinatario conoce la necesidad real aun si el modelo omite la palabra comida")
+	var sent := m.chat_log.size()
+	m._chat_pending = {"bot_id": 901, "to_id": 42, "kind": "greet", "t": Time.get_ticks_msec()}
+	m.clear = false
+	m._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"Ey, que tal"}}]}'.to_utf8_buffer())
+	check(m.chat_log.size() == sent, "No inicia una conversación si perdió el contacto mientras se redactaba el saludo")
+	m.clear = true
+	m._chat_pending = {"bot_id": 901, "to_id": 902, "kind": "help", "ctx": "un lobo", "t": Time.get_ticks_msec()}
+	m._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"Socorro, ven a ayudarme"}}]}'.to_utf8_buffer())
+	check(m.chat_log.size() == sent and b.get("_meet_promise", {}).is_empty(),
+		"No moviliza a otro bot si el peligro ya pasó al llegar la redacción")
+	a["_chat_cd"] = 0.0
+	m._chat_pair_until.clear()
+	m._chat_dispatch(a, "greet", 902, "Carlos")
+	check(m._chat_pending.get("kind") == "greet", "El saludo espera la redacción")
+	a["_last_attacker_msec"] = Time.get_ticks_msec()
+	m._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"Qué día tan tranquilo"}}]}'.to_utf8_buffer())
+	check(m.chat_log.size() == sent and m._chat_greet_until.is_empty() and m._chat_pair_until.is_empty()
+		and a._chat_cd == 0.0, "Interrumpir un saludo en curso no gasta el turno")
+	a.erase("_last_attacker_msec")
+	m._chat_dispatch(a, "greet", 902, "Carlos")
+	m._chat_on_response(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
+		'{"choices":[{"message":{"content":"¿Qué tal, Carlos?"}}]}'.to_utf8_buffer())
+	check(m.chat_log.size() == sent + 1 and m._chat_greet_until.has("901:902")
+		and a._chat_cd > 0.0, "El saludo sí consume su espera cuando llega a enviarse")
 	a["rot"] = 0.0
 	a["_speed"] = 5.0
 	a.proxy.set_meta("moving",true)

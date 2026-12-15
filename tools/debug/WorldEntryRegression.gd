@@ -42,6 +42,12 @@ func check_equipment_preparation(world: Node3D) -> int:
 	world.add_child(actor)
 	actor.set_process(false)
 	actor.set_physics_process(false)
+	# The window can receive focus after the first frame. Finish the real
+	# player's deferred mouse capture before measuring the preview actors.
+	root.grab_focus()
+	var focus_deadline := Time.get_ticks_msec() + 3000
+	while not root.has_focus() and Time.get_ticks_msec() < focus_deadline:
+		await process_frame
 	await process_frame
 	actor.camera.make_current()
 	var snapshot := func() -> Array:
@@ -67,8 +73,13 @@ func check_equipment_preparation(world: Node3D) -> int:
 	for frame in 3:
 		await process_frame
 		await RenderingServer.frame_post_draw
-	if snapshot.call() != before or root.get_camera_3d() != actor.camera:
-		errors += 1;push_error("Equipment preparation must preserve the real player and input")
+	var after: Array = snapshot.call()
+	for i in before.size():
+		if before[i] != after[i]:
+			var field: String = ["inventory", "slots", "backpack", "equipment", "mount", "transform", "mouse mode"][i]
+			errors += 1;push_error("Preparation changed the player's " + field)
+	if root.get_camera_3d() != actor.camera:
+		errors += 1;push_error("Preparation changed the player's camera")
 	actor.finish_combat_render_warmup()
 	if is_instance_valid(holder) or actor._combat_warm_holder != null:
 		errors += 1;push_error("Equipment preparation must release every temporary avatar")
@@ -172,16 +183,32 @@ func run():
 	sea.set_process(false)
 	world.player.position = Vector3(preload("res://scripts/EastCoast.gd").shore_x(437), .2, 437)
 	sea._process(.31)
-	if sea._player.playing:
+	if sea._player.playing or sea._offshore.playing:
 		errors += 1;push_error("Surf must not start while the loading overlay covers the world")
 	world._loading_countdown = .001
 	world._process_loading_countdown(.01)
 	sea._process(.31)
 	if AudioServer.is_bus_mute(0) or not sea._player.playing or sea._player.volume_db > -19.0:
 		errors += 1;push_error("Completing loading restores sound and starts quieter surf at the shore")
-	world.player.position.x -= 200
-	sea._process(.31)
-	if sea._player.playing:
+	const Wind = preload("res://scripts/SeaWind.gd")
+	var old_reading := Wind.test_reading
+	var old_steady := Wind.steady
+	Wind.steady = true
+	world.player.position = Vector3(700, .265, 300)
+	Wind.test_reading = Vector2(4.2, 270)
+	for i in 12: sea._process(.31)
+	var calm_db := sea._offshore.volume_db
+	Wind.test_reading.x = 12.0
+	for i in 12: sea._process(.31)
+	var rough_db := sea._offshore.volume_db
+	print("OFFSHORE_AUDIO calm_db=", calm_db, " rough_db=", rough_db)
+	if sea._player.playing or not sea._offshore.playing or calm_db < -16 or rough_db < calm_db + 4.0 or rough_db > -5:
+		errors += 1;push_error("Offshore wash replaces beach surf and grows with wind without clipping")
+	Wind.test_reading = old_reading
+	Wind.steady = old_steady
+	world.player.position.x = 300
+	for i in 12: sea._process(.31)
+	if sea._player.playing or sea._offshore.playing:
 		errors += 1;push_error("The surf must still stop inland")
 	AudioServer.set_bus_mute(0, true)
 	world._create_loading_overlay()

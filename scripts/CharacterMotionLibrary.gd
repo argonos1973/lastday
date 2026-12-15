@@ -87,7 +87,8 @@ static func install(actor) -> Dictionary:
 static func _plant_consumption_stance(library: AnimationLibrary, actor, skeleton: Skeleton3D) -> void:
 	# The donor eating take shifts its hips/feet. That stance change snapped
 	# the knees inward after the pickup and slid the feet during each bite.
-	# Keep the captured upper body; finish the rise on the actor's idle support.
+	# Keep the captured torso and bite. The donor also raises a second, empty
+	# hand; let that arm relax into the idle pose as the pickup finishes.
 	var player: AnimationPlayer = actor.third_person_animation_player
 	if not player.has_animation(actor.third_person_idle_animation):
 		return
@@ -98,7 +99,8 @@ static func _plant_consumption_stance(library: AnimationLibrary, actor, skeleton
 			continue
 		var bone: String = actor._resolve_mixamo_bone_name(skeleton,
 			actor._extract_mixamo_bone_name(str(idle.track_get_path(track))))
-		if bone.ends_with("Hips") or bone.ends_with("Leg") or bone.ends_with("Foot") or bone.contains("Toe"):
+		if bone.ends_with("Hips") or bone.ends_with("Leg") or bone.ends_with("Foot") or bone.contains("Toe") \
+				or bone.ends_with("LeftShoulder") or bone.ends_with("LeftArm") or bone.ends_with("LeftForeArm") or bone.contains("LeftHand"):
 			support[bone] = idle.rotation_track_interpolate(track, 0.0)
 	for role in ["pickup_ground_food", "eat_fruit"]:
 		if not library.has_animation(role):

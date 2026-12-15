@@ -6,6 +6,7 @@ const HudIconScript = preload("res://scripts/HudIcon.gd")
 const ItemThumbnail3DScript = preload("res://scripts/ItemThumbnail3D.gd")
 const MilitaryJacketsScript = preload("res://scripts/MilitaryJackets.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
+const SailingInstruments = preload("res://scripts/SailingInstruments.gd")
 
 var player
 var day_cycle
@@ -24,6 +25,7 @@ var _grade_warm_frames: int = 0
 var _prev_health: float = 100.0
 
 var root: Control
+var sailing_instruments: SailingInstruments
 var status_panel: PanelContainer
 var _status_grid: GridContainer = null
 var _stats_toggle_btn: Button = null
@@ -171,10 +173,10 @@ func setup(new_player, new_day_cycle, new_main_node = null) -> void:
 	main_node = new_main_node
 	add_to_group("hud")
 	_build_ui()
-	var sailing := preload("res://scripts/SailingInstruments.gd").new()
-	sailing.player = player
-	sailing.inventory_panel = inventory_panel
-	root.add_child(sailing)
+	sailing_instruments = SailingInstruments.new()
+	sailing_instruments.player = player
+	sailing_instruments.inventory_panel = inventory_panel
+	root.add_child(sailing_instruments)
 	var flight := preload("res://scripts/HelicopterInstruments.gd").new()
 	flight.player = player
 	flight.inventory_panel = inventory_panel
@@ -812,9 +814,11 @@ func _refresh_chat_target_ui() -> void:
 		create_btn.pressed.connect(_confirm_create_chat_group)
 		gact_row.add_child(create_btn)
 
-	if not chat_target_group_id.is_empty():
-		chat_input.placeholder_text = GameLang.t("Escribir a %s... [Enter: enviar · Esc: salir]", "Write to %s... [Enter: send · Esc: leave]") % target_label
-	elif chat_target_peer_id > 0:
+	var bot_chat := chat_target_group_id.is_empty() and _target_is_bot(chat_target_peer_id)
+	chat_mic_btn.visible = not bot_chat
+	if bot_chat:
+		chat_input.placeholder_text = GameLang.t("%s · Prueba «¿Qué necesitas?» o «¿Dónde hay agua?»", "%s · Try “What do you need?” or “Where is water?”") % target_label
+	elif not chat_target_group_id.is_empty() or chat_target_peer_id > 0:
 		chat_input.placeholder_text = GameLang.t("Escribir a %s... [Enter: enviar · Esc: salir]", "Write to %s... [Enter: send · Esc: leave]") % target_label
 	else:
 		chat_input.placeholder_text = GameLang.t("Selecciona un jugador o crea un grupo con el ratón...", "Select a player or create a group with the mouse...")
@@ -985,6 +989,14 @@ func add_chat_message(sender_name: String, text: String, is_self: bool = false, 
 	while list.size() > CHAT_MAX_MESSAGES:
 		list.pop_front()
 	_chat_conversations[conv_key] = list
+	# Una respuesta tardía del bot (o el eco de un envío anterior) pertenece
+	# a su hilo, no a la llamada que el jugador ha abierto mientras tanto.
+	if voice_mic_active and (silent or is_self) and conv_key != _active_conversation_key():
+		return
+	if silent and not list.any(func(m: Dictionary): return m.get("self", false)):
+		if chat_open and conv_key == _active_conversation_key():
+			_render_active_conversation()
+		return
 	# Si no estaba escribiendo en otra conversación, activar la que acaba de recibir mensaje
 	if not chat_open:
 		if not group_id.is_empty():
@@ -994,19 +1006,6 @@ func add_chat_message(sender_name: String, text: String, is_self: bool = false, 
 			chat_target_peer_id = peer_key_id
 			chat_target_group_id = ""
 	_render_active_conversation()
-	# Mensajes silent (bots que hablan): quedan en el historial sin hacer
-	# saltar la ventana — salvo en una conversacion que el jugador ya empezo:
-	# la respuesta a lo que uno escribio o le dijo al bot es precisamente lo
-	# que esta esperando ver. Lo no solicitado (provocaciones, ruegos ajenos)
-	# sigue llegando en silencio.
-	if silent:
-		var conv_active := false
-		for m in list:
-			if bool((m as Dictionary).get("self", false)):
-				conv_active = true
-				break
-		if not conv_active:
-			return
 	_chat_fade_timer = CHAT_VISIBLE_SECONDS
 	if chat_panel != null and can_use_chat():
 		chat_panel.visible = true
@@ -1085,7 +1084,8 @@ func _can_transmit_voice() -> bool:
 
 func _voice_session_is_valid() -> bool:
 	return (_can_transmit_voice() and chat_target_peer_id == _voice_target_peer_id
-		and chat_target_group_id == _voice_target_group_id and not _active_voice_target_label().is_empty())
+		and chat_target_group_id == _voice_target_group_id and not _target_is_bot(chat_target_peer_id)
+		and not _active_voice_target_label().is_empty())
 
 func _voice_capture_unavailable_reason() -> String:
 	var audio_startup := get_node_or_null("/root/AudioStartup")
@@ -1195,6 +1195,8 @@ func _process_voice_chat(delta: float) -> void:
 		if voice_mic_active:
 			var target_lbl := _active_voice_target_label()
 			lines.append(GameLang.t("MICRÓFONO ABIERTO · %s", "MIC OPEN · %s") % target_lbl)
+		elif chat_open and chat_target_group_id.is_empty() and _target_is_bot(chat_target_peer_id):
+			lines.append(GameLang.t("SUPERVIVIENTE · solo texto", "SURVIVOR · text only"))
 		elif unavailable.to_lower().contains("micrófono"):
 			lines.append(GameLang.t("ESCUCHANDO · micrófono no disponible", "LISTENING · microphone unavailable"))
 		elif not unavailable.is_empty():
@@ -1241,7 +1243,7 @@ func _exit_tree() -> void:
 	_voice_speaking_timers.clear()
 
 func on_voice_packet_received(sender_id: int, sender_name: String, pcm_bytes: PackedByteArray, _target_id: int = 0, target_name: String = "", group_id: String = "") -> void:
-	if pcm_bytes.is_empty() or pcm_bytes.size() > 1200 or not can_use_chat():
+	if pcm_bytes.is_empty() or pcm_bytes.size() > 1200 or not can_use_chat() or _target_is_bot(sender_id):
 		return
 	var net = get_node_or_null("/root/NetworkManager")
 	var my_id := int(net.get_my_id()) if net != null and net.has_method("get_my_id") else -1
@@ -1374,6 +1376,7 @@ func toggle_inventory() -> void:
 
 func _build_craft_panel() -> void:
 	_craft_hint = PanelContainer.new()
+	_craft_hint.hide()
 	_craft_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_craft_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	_craft_hint.offset_left = -288
@@ -1519,6 +1522,10 @@ func _get_player_craft_items() -> Array:
 func _update_craft_hint_state() -> void:
 	_craft_hint_available = false
 	if player == null:
+		return
+	# K opens Aurora's hold even when moored beside loose materials.
+	var boat = player.get("rowing_boat")
+	if is_instance_valid(boat) and boat.has_method("hold_to_dict"):
 		return
 	var main = player.get_parent()
 	if main == null or not main.has_method("get_nearby_ground_items"):

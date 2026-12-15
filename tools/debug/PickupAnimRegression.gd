@@ -263,9 +263,11 @@ func _test_consumption_support(player: Node) -> void:
 		var bone: int = skeleton.find_bone(player._resolve_mixamo_bone_name(skeleton, "mixamorig:" + part))
 		contacts[bone] = (rig_to_model * skeleton.get_bone_global_pose(bone).origin) * model_scale
 	var hand: int = skeleton.find_bone(player._resolve_mixamo_bone_name(skeleton, "mixamorig:RightHand"))
+	var free_hand: int = skeleton.find_bone(player._resolve_mixamo_bone_name(skeleton, "mixamorig:LeftHand"))
 	var head: int = skeleton.find_bone(player._resolve_mixamo_bone_name(skeleton, "mixamorig:Head"))
 	var hand_start := Vector3.ZERO
 	var hand_motion := 0.0
+	var empty_hand_drop := INF
 	for clip in [player._motion("pickup_ground_food"), player.third_person_eat_animation]:
 		var pickup: bool = clip == player._motion("pickup_ground_food")
 		var worst := 0.0
@@ -281,9 +283,12 @@ func _test_consumption_support(player: Node) -> void:
 				var relative := rig_to_model.basis * (skeleton.get_bone_global_pose(hand).origin - skeleton.get_bone_global_pose(head).origin) * model_scale
 				if frame == 0: hand_start = relative
 				hand_motion = maxf(hand_motion, relative.distance_to(hand_start))
+				var drop := rig_to_model.basis * (skeleton.get_bone_global_pose(head).origin - skeleton.get_bone_global_pose(free_hand).origin)
+				empty_hand_drop = minf(empty_hand_drop, drop.y * model_scale)
 		print("CONSUMPTION_STANCE clip=", clip, " drift=", worst)
 		check(worst < 0.02, "pickup rise and eating keep the standing foot/toe support: " + clip)
 	check(hand_motion > 0.06, "eating retains the hand-to-mouth motion while its feet stay planted")
+	check(empty_hand_drop > .75, "the empty hand stays relaxed instead of miming a second bite")
 
 func _initialize() -> void:
 	print("=== PickupAnimRegression ===")

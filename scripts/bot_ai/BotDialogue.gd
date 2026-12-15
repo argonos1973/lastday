@@ -1,8 +1,8 @@
 extends RefCounted
 
 # Comprension del lenguaje natural de la conversacion con bots, pura y
-# determinista (sin estado, sin mundo): dado un texto — escrito o transcrito
-# de voz — devuelve los ACTOS DE DIALOGO que contiene y cuanto peso tiene
+# determinista (sin estado, sin mundo): dado un mensaje de texto
+# devuelve los ACTOS DE DIALOGO que contiene y cuanto peso tiene
 # cada uno segun la personalidad del oyente. La persuasion se aplica en
 # SurvivorBotManager; aqui solo vive el lenguaje (espanol e ingles).
 
@@ -79,68 +79,203 @@ const _ACT_KEYWORDS := {
 		"hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "que tal",
 		"hello", "hi ", "hey",
 	],
-	"ask_need": [
-		"que necesitas", "que quieres", "que te falta", "que te hace falta", "que buscas",
-		"what do you need", "what do you want", "what are you missing",
-		"what are you looking for",
-	],
 	"ask_terms": [
 		"que tengo que hacer", "como te convenzo", "por que no confias", "como confiaras",
 		"que debo hacer", "que quieres a cambio", "a cambio de que",
 		"what must i do", "what do i have to do", "how do i convince",
 		"why don't you trust", "why dont you trust", "what do you want in return",
 	],
+	"ask_need": [
+		"que necesitas", "que quieres", "que te falta", "que te hace falta", "que buscas",
+		"necesitas ayuda", "necesitas algo", "te puedo ayudar", "como puedo ayudarte", "te ayudo",
+		"what do you need", "what do you want", "what are you missing",
+		"what are you looking for", "do you need help", "can i help you", "how can i help",
+	],
+	"ask_hunger": ["tienes hambre", "necesitas comida", "are you hungry", "do you need food"],
+	"ask_thirst": ["tienes sed", "necesitas agua", "are you thirsty", "do you need water"],
+	"ask_health": [
+		"estas bien", "como estas", "te encuentras bien", "estas herido", "estas herida",
+		"estas sangrando", "como vas de salud", "are you ok", "are you hurt", "are you injured",
+		"are you bleeding", "how are you feeling",
+	],
 	"ask_who": [
 		"quien eres", "como te llamas", "tu nombre",
 		"who are you", "your name", "what's your name", "whats your name",
 	],
 	"ask_doing": [
-		"que haces", "a donde vas", "adonde vas", "donde vas",
-		"what are you doing", "where are you going", "where are you headed",
+		"que haces", "que estas haciendo", "a donde vas", "adonde vas", "donde vas", "sigues viniendo",
+		"what are you doing", "where are you going", "where are you headed", "are you coming",
 	],
 	"ask_where": [
-		"donde hay", "donde puedo encontrar", "donde encuentro",
-		"where is ", "where can i find", "where's ",
+		"donde hay", "donde puedo", "donde encontrar", "donde encuentro", "donde consigo",
+		"donde esta ", "donde queda", "donde beber", "donde buscar", "sabes donde",
+		"where is ", "where can i", "where's ", "where to find",
 	],
 }
 
 # Normalizacion compartida por todos los parseos: minusculas, sin tildes ni
 # signos, espacios colapsados y orillas acolchadas para los contains.
 static func normalize(text: String) -> String:
-	var t := text.to_lower()
+	var t := text.to_lower().replace("’", "'")
 	for a in ["á", "é", "í", "ó", "ú", "ü", "ñ"]:
 		t = t.replace(a, {"á": "a", "é": "e", "í": "i", "ó": "o", "ú": "u", "ü": "u", "ñ": "n"}[a])
-	for p in [",", ".", "?", "¿", "!", "¡", ";", ":", "(", ")", "\"", "'", "-"]:
+	for p in [",", ".", "?", "¿", "!", "¡", ";", ":", "(", ")", "\"", "'", "-", "\t", "\n"]:
 		t = t.replace(p, " ")
 	while t.contains("  "):
 		t = t.replace("  ", " ")
 	return " " + t.strip_edges() + " "
 
+static func affirmative(t: String, phrase: String) -> bool:
+	if not t.contains(phrase):
+		return false
+	for prefix in [" no", " nunca", " not", " never", " don t", " dont"]:
+		if t.contains(prefix + phrase):
+			return false
+	return true
+
+static func is_uncertain(t: String) -> bool:
+	for cue in [" no se si ", " si hay ", " creo que ", " quiza ", " quizas ", " tal vez ", " a lo mejor ",
+			" puede que ", " parece que ", " no estoy seguro ", " no estoy segura ", " dicen que ",
+			" maybe ", " might ", " not sure ", " if there ", " i think ", " probably ", " not any ",
+			" i don t know if ", " i dont know if "]:
+		if cue in t:
+			return true
+	return false
+
 # Devuelve los actos presentes en el texto, sin repetir: [{act, topic}].
-# topic solo se rellena en ask_where ("water"/"food"/"loot" o "").
-static func classify_acts(text: String) -> Array:
+# Solo una respuesta reciente de este mismo hilo puede aportar contexto.
+static func classify_acts(text: String, focus := "") -> Array:
 	var t := normalize(text)
 	var out: Array = []
+	var topic := _where_topic(t)
+	var brief := t.strip_edges()
+	var question := "?" in text or "¿" in text
+	if brief in ["donde estas", "donde te encuentras", "por donde andas", "where are you"]:
+		return [{"act": "ask_where", "topic": "self"}]
+	if focus.begins_with("where:"):
+		if brief in ["donde", "por donde", "a que distancia", "queda lejos", "how far", "where"]:
+			out.append({"act": "ask_where", "topic": focus.get_slice(":", 1)})
+		elif not topic.is_empty() and brief.get_slice_count(" ") <= 3 and (brief.begins_with("y ") or brief.begins_with("and ") or (focus == "where:" and " " not in brief)):
+			out.append({"act": "ask_where", "topic": topic})
+	if not topic.is_empty() and (question and (" hay " in t or " is there " in t)
+			or is_uncertain(t) and (" hay " in t or " here " in t or " there " in t)):
+		out = [{"act": "ask_where", "topic": topic}]
+	elif out.is_empty():
+		var stock := _stock_question(t, question)
+		if not stock.is_empty():
+			out.append({"act": "ask_stock", "topic": stock})
 	for act in _ACT_KEYWORDS.keys():
+		if act == "ask_where" and not out.is_empty() and out[0].act == "ask_where":
+			continue
 		for kw in _ACT_KEYWORDS[act]:
-			if t.contains(kw):
-				var entry := {"act": act, "topic": ""}
-				if act == "ask_where":
-					entry["topic"] = _where_topic(t)
-				out.append(entry)
-				break
+			var phrase := " " + str(kw).replace("'", " ")
+			if not t.contains(phrase):
+				continue
+			if t.contains(" no" + phrase) or t.contains(" not" + phrase):
+				continue
+			out.append({"act": act, "topic": topic if act == "ask_where" else ""})
+			break
 	return out
 
 static func _where_topic(t: String) -> String:
-	for w in ["agua", "water", "beber", "drink", "fuente"]:
-		if t.contains(w):
-			return "water"
-	for w in ["comida", "food", "comer", "lata", "carne", "caza"]:
-		if t.contains(w):
-			return "food"
-	for w in ["loot", "suministros", "supplies", "arma", "weapon", "municion", "ammo"]:
-		if t.contains(w):
-			return "loot"
+	for word in t.split(" ", false):
+		match word:
+			"agua", "water", "beber", "drink", "fuente", "rio": return "water"
+			"comida", "food", "comer", "lata", "carne", "caza": return "food"
+			"loot", "suministros", "supplies", "arma", "weapon", "municion", "ammo": return "loot"
+			"refugio", "campamento", "dormir", "camp", "shelter": return "camp"
+	return ""
+
+# Una oferta y una petición interpretan igual «pan, no agua».
+const SUPPLY_WORDS := {"water": "agua", "food": "comida", "bread": "pan", "meat": "carne", "fruit": "fruta",
+	"bandage": "venda", "bandages": "vendas", "medicine": "medicina", "bottle": "botella",
+	"canteen": "cantimplora", "of": "de"}
+
+static func positive_items(t: String) -> String:
+	var negative := false
+	var words := PackedStringArray()
+	for word in t.split(" ", false):
+		if word in ["no", "ni", "sin", "not", "without"]:
+			negative = true
+		elif word in ["pero", "sino", "but"]:
+			negative = false
+		elif not negative:
+			words.append(SUPPLY_WORDS.get(word, word))
+	return (" " + " ".join(words) + " ").replace(" agua botella ", " botella de agua ")
+
+static func requested_item(t: String) -> String:
+	var item := ""
+	var items := positive_items(t).replace(" botella de agua ", " botella ").replace(" cantimplora de agua ", " cantimplora ")
+	for word in items.split(" ", false):
+		var candidate := ""
+		match word:
+			"agua", "beber", "drink": candidate = "agua"
+			"comida", "comer": candidate = "comida"
+			"botella", "cantimplora", "pan", "lata", "carne", "verduras", "fruta", "botiquin", "medicina": candidate = word
+			"vendaje", "venda", "vendas": candidate = "vendas"
+			"arma", "pistola", "rifle", "fusil", "cuchillo", "hacha", "municion", "balas": candidate = word
+			_: continue
+		if not item.is_empty() and item != candidate:
+			return ""
+		item = candidate
+	return item
+
+# Tras «¿qué te hace falta?» se acepta un objeto, no cualquier frase que
+# lo mencione. «Una botella de agua» sí, «ya tengo una botella de agua» no.
+static func item_answer(t: String) -> String:
+	var answer := t.replace(" por favor ", " ").replace(" please ", " ").strip_edges()
+	for prefix in ["un ", "una ", "unas ", "algo de ", "a ", "an ", "some ", "any "]:
+		if answer.begins_with(prefix):
+			answer = answer.trim_prefix(prefix)
+			break
+	if " " in answer and answer not in ["botella de agua", "cantimplora de agua", "bottle of water", "water bottle", "canteen of water"]:
+		return ""
+	return requested_item(answer)
+
+const STOCK_VERBS := [" tienes ", " llevas ", " te queda ", " te quedan ", " do you have ", " have you got ", " are you carrying ", " you have "]
+
+static func _stock_question(t: String, question: bool) -> String:
+	for verb in STOCK_VERBS:
+		if verb not in t:
+			continue
+		var before := t.get_slice(verb, 0).strip_edges()
+		var after := t.get_slice(verb, 1).strip_edges().trim_suffix(" encima").trim_suffix(" left")
+		if after.is_empty() and (before.get_slice(" ", 0) in ["cuanta", "cuantas", "cuanto", "cuantos"]
+				or before.begins_with("how much ") or before.begins_with("how many ")):
+			return requested_item(before)
+		if question or before in ["", "oye", "hola", "hey"] or is_uncertain(t):
+			return item_answer(" " + after + " ")
+	return ""
+
+static func is_help_call(t: String) -> bool:
+	for phrase in [" no necesito ", " no quiero ayuda ", " gracias por ", " necesitas ayuda ", " te ayudo ", " te puedo ayudar ",
+			" te ofrezco ayuda ", " puedo ayudarte ", " quieres ayuda ", " do you need help ", " can i help ",
+			" thanks for ", " thank you for ", " don t help me ", " do not help me ", " i don t need help "]:
+		if phrase in t:
+			return false
+	for phrase in [" ayuda ", " ayudame ", " me ayudas ", " puedes ayudarme ", " podrias ayudarme ",
+			" me puedes ayudar ", " me podrias ayudar ", " auxilio ", " socorro ",
+			" me atacan ", " me pega", " me mata", " ven rapido ", " ven ya ", " un lobo me ", " un oso me ", " me dispara",
+			" echame una mano ", " echame un cable ", " help me ", " can you help ", " could you help ", " i need help ", " send help "]:
+		if phrase in t:
+			return true
+	return t.strip_edges() in ["help", "please help", "help please"]
+
+# Solo una negativa explícita puede afectar a la relación. «No necesito»
+# describe al hablante y «no puedo» no implica que se niegue a compartir.
+static func supply_reply(t: String) -> String:
+	if is_uncertain(t) or " no tengo hambre " in t or " no tengo sed " in t:
+		return ""
+	for phrase in [" no puedo ", " no tengo ", " no me queda", " me falta a mi ", " voy justo ", " voy justa ",
+			" i can t ", " i cannot ", " i don t have ", " i have no ", " i m out of "]:
+		if phrase in t:
+			return "unable"
+	if t.strip_edges() in ["no", "no gracias", "que no", "jamas", "nunca", "nanai", "nope", "no thanks"]:
+		return "refuse"
+	for phrase in [" ni de cona ", " largate ", " vete ", " buscate la vida ", " no te doy ", " no pienso ",
+			" olvidate ", " ni lo suenes ", " no comparto ", " no me pidas ", " i won t ", " no way "]:
+		if phrase in t:
+			return "refuse"
 	return ""
 
 # Cuanto convence un acto segun la personalidad del oyente (0.05-1.5):

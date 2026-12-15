@@ -1125,16 +1125,28 @@ func _s6() -> void:
 	var b: Dictionary = mgr.bots[901]
 	_place_bot(b, Vector3(0.0, 0.4, 0.0), {"hunger": 12.0, "thirst": 9.0, "sleep": 60.0,
 		"inventory": [{"name": "Cuchillo", "type": "weapon", "weight": 0.4, "quantity": 1, "use_value": 0.0}]})
-	var reps := simulate(env, [b])
+	# El solar sin construir y la excursion quedan lejos de la unica orilla.
+	# No depender de que el sorteo del campamento los coloque cerca del rio.
+	b["camp_spot"] = Vector3(270.0, 0.4, -170.0)
+	b["explore_target"] = Vector3(440.0, 0.4, 880.0)
+	var visits := {"drinks": 0, "roam": 0.0}
+	var reps := simulate(env, [b], [{"every": 1, "fn": func():
+		var pos: Vector3 = b.proxy.global_position
+		var act := str(b.get("_act", ""))
+		if act == "drink" and b.thirst == 100.0 and w._is_near_river(pos, 4.5):
+			visits.drinks += 1
+		if visits.drinks > 0 and act in ["settle", "explore"]:
+			visits.roam = maxf(visits.roam, pos.distance_to(Vector3(100.0, 0.4, 0.0)))
+	}])
 	print(_report_line(reps[0], b))
 	var st6: SurvivalStats = b["vstats"]
 	check(not st6.dead, "S6 sobrevive alcanzando las fuentes dirigidas")
-	# Se mide que BEBIO (actos reales en el rio y sed por encima de la
-	# letal de partida), no un nivel final arbitrario: sin comer de mas ya
-	# no recibe agua "gratis" de la comida y amanece con la sed que toca.
-	check(int(reps[0]["acts"].get("drink", 0)) > 0 and st6.thirst > 15.0,
-		"S6 bebio en el rio a 100 m (sed 9 -> %.0f, %d ticks bebiendo)" % [st6.thirst, int(reps[0]["acts"].get("drink", 0))])
-	check(st6.hunger > 12.0, "S6 forrajeo la seta a 120 m (hambre %.0f)" % st6.hunger)
+	check(visits.drinks >= 2 and st6.thirst > 15.0,
+		"S6 bebe y vuelve al rio a 100 m (sed 9 -> %.0f, %d tragos)" % [st6.thirst, visits.drinks])
+	check(visits.roam <= mgr.NIGHT_LETHAL_SUPPLY_RADIUS,
+		"S6 sin botella no abandona el alcance del agua para explorar de noche (%.0f m)" % visits.roam)
+	check(st6.hunger > 12.0 and w._depleted_action_ids.any(func(id): return str(id).begins_with("s6_seta")),
+		"S6 consume setas reales de la zona (hambre %.0f)" % st6.hunger)
 
 func run() -> void:
 	seed(911)

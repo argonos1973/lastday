@@ -139,7 +139,8 @@ vec3 scene_view_position(vec2 uv, float depth, mat4 inverse_projection) {
 
 void fragment() {
     if (channel_mesh > .5 && lake_cutout.z > 0.0 && length((world_pos.xz-lake_cutout.xy)/lake_cutout.zw) < .9997) { discard; }
-    if (inside_boat(world_pos)) { discard; }
+    float hull_shade = hull_occlusion(world_pos);
+    if (hull_shade < 0.0) { discard; }
     vec2 p = world_pos.xz;
     bool channel = channel_mesh > .5;
     bool generated = channel && !use_river_flow;
@@ -343,8 +344,8 @@ void fragment() {
         float lace = 1.0-smoothstep(.045,.24,cells);
         foam *= .35+.65*lace;
     }
-    ALBEDO = mix(ALBEDO,foam_color,foam);
-    EMISSION = transmitted*(1.0-foam);
+    ALBEDO = mix(ALBEDO*(1.0-.38*hull_shade),foam_color,foam);
+    EMISSION = transmitted*(1.0-foam)*(1.0-.33*hull_shade);
     // Distant tiny ripples blend together instead of producing glittering aliasing.
     // Filter unresolved wave normals into roughness: sun highlights broaden
     // at distance rather than flickering as isolated white pixels.
@@ -354,7 +355,7 @@ void fragment() {
     float base_roughness = roughness_scale + distant*.07;
     ROUGHNESS = clamp(sqrt(base_roughness*base_roughness+normal_variance), .08, .5);
     ROUGHNESS = mix(ROUGHNESS,.70,foam);
-    reflection_weight = below_water ? -1.0 : (1.0-foam)*smoothstep(.0,.10,dot(eye,world_normal));
+    reflection_weight = below_water ? -1.0 : (1.0-foam)*(1.0-.48*hull_shade)*smoothstep(.0,.10,dot(eye,world_normal));
     METALLIC = 0.0;
     // Water IOR ~1.33: dielectric normal-incidence reflectance is about 2%.
     SPECULAR = mix(.25,.12,foam);

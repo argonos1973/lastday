@@ -660,6 +660,11 @@ func _on_peer_disconnected(id: int) -> void:
 		# so other clients still see the character in the world
 		if players.has(id):
 			players[id]["offline"] = true
+			# A parked body keeps its berth and posture, not a one-shot gesture.
+			if players[id].get("anim", "") in ["drink", "eat"]:
+				players[id]["anim"] = "idle"
+				players[id]["held_item"] = ""
+			players[id].erase("consumption_started_ms")
 	else:
 		# On client: don't erase if player is marked offline (server keeps them)
 		# The _sync_player_list RPC will update the list authoritatively
@@ -878,6 +883,11 @@ func _public_player_list() -> Dictionary:
 		var e = out[pid]
 		if e is Dictionary:
 			e.erase("client_id")
+			# Only a late join needs the age of an ongoing gesture. Monotonic
+			# clock origins are local to each process.
+			if e.has("consumption_started_ms"):
+				e["consumption_ms"] = Time.get_ticks_msec() - int(e.consumption_started_ms)
+				e.erase("consumption_started_ms")
 	return out
 
 # La lista solo se envía a peers registrados — nunca .rpc() broadcast, que
@@ -894,8 +904,10 @@ func _broadcast_player_list() -> void:
 @rpc("authority", "reliable")
 func _sync_player_list(list: Dictionary) -> void:
 	_last_inbound_ms = Time.get_ticks_msec()
-	for pid in list.keys():
-		pass
+	for state in list.values():
+		if state.has("consumption_ms"):
+			state["consumption_started_ms"] = _last_inbound_ms - int(state.consumption_ms)
+			state.erase("consumption_ms")
 	players = list
 	if players.size() >= 1:
 		all_players_ready.emit()
@@ -954,13 +966,28 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 		if boat != null or aircraft != null:
 			pos = aircraft.pilot_position() if aircraft != null else boat.global_position
 			rot = aircraft.rotation.y if aircraft != null else boat.rotation.y + PI
-			anim = "idle" if aircraft != null else "rowing/Stroke"
-			held_item = ""
+			# The vessel owns the rider's position, not the bite or sip. Only
+			# pass through consumable props; the helm still disallows equipment.
+			var sailing: bool = aircraft == null and boat.has_method("rider_position")
+			var on_deck: bool = sailing and boat.occupant == id and boat.occupant_standing
+			if sailing:
+				pos = boat.rider_position(id)
+			var awake: bool = sailing and not (boat.has_method("is_sleeping_aboard") and boat.is_sleeping_aboard(id))
+			var bottle := held_item in Item.DRINK_BOTTLES
+			var food := held_item.length() <= 48 and Item.is_food_visual_name(held_item)
+			if not awake or not ((anim == "drink" and bottle) or (anim == "eat" and food)):
+				anim = "idle" if aircraft != null or on_deck else "rowing/Stroke"
+				# A sailor on deck can already be holding a different provision.
+				# Do not erase that selection between two inventory snapshots.
+				if not (awake and on_deck and (bottle or food)):
+					held_item = ""
 			is_aiming = false
+			has_rifle = false
 			sleeping = false
-			sitting = false
-			prone = false
-			crouching = false
+			if not on_deck:
+				sitting = false
+				prone = false
+				crouching = false
 	# Ignore position updates from reconnecting clients (they're still at spawn pos)
 	if is_host:
 		var scene := get_tree().current_scene
@@ -991,6 +1018,12 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 				clothing_colors = []
 	if not is_host:
 		_last_inbound_ms = Time.get_ticks_msec()
+	if anim in ["drink", "eat"]:
+		var previous: Dictionary = players[id]
+		if previous.get("anim") != anim or previous.get("held_item") != held_item or not previous.has("consumption_started_ms"):
+			previous["consumption_started_ms"] = Time.get_ticks_msec()
+	else:
+		players[id].erase("consumption_started_ms")
 	players[id]["pos"] = pos
 	players[id]["rot"] = rot
 	players[id]["anim"] = anim
@@ -1457,7 +1490,7 @@ func backpack_give(item_dict: Dictionary) -> void:
 		scene._net_backpack_give(item_dict)
 
 # Host -> cliente: el servidor retiro un objeto del inventario porque el
-# jugador lo regalo a un bot superviviente por chat/voz.
+# jugador lo regalo a un bot superviviente por chat de texto.
 @rpc("authority", "reliable")
 func bot_gift_taken(item_name: String, item_type: String) -> void:
 	var scene := get_tree().current_scene
@@ -1764,6 +1797,14 @@ func request_rowboat(action: String) -> void:
 	if is_instance_valid(boat):
 		boat.request_action(sender, action)
 
+@rpc("authority", "reliable")
+func cruiser_station_result(action: String, result: Dictionary) -> void:
+	var scene := get_tree().current_scene
+	if scene != null and scene.get("east_boats") is Dictionary:
+		var cruiser = scene.east_boats.get("eastlarge")
+		if is_instance_valid(cruiser):
+			cruiser.receive_station_result(action, result)
+
 @rpc("any_peer", "unreliable_ordered")
 func rowboat_input(axis: Vector2) -> void:
 	var sender := multiplayer.get_remote_sender_id()
@@ -2010,7 +2051,7 @@ func create_chat_group(group_name: String, member_ids: Array = []) -> String:
 		if not requested.has(pid):
 			requested.append(pid)
 	for pid in requested:
-		if not players.has(pid) or players[pid].get("offline", false):
+		if not players.has(pid) or players[pid].get("offline", false) or players[pid].get("is_ai_bot", false):
 			continue
 		valid_members.append(pid)
 		var pdata: Dictionary = players[pid]
@@ -2103,20 +2144,19 @@ func send_chat_message(text: String, target_peer_id: int = 0, group_id: String =
 		return
 	if not players.has(target_peer_id) or players[target_peer_id].get("offline", false):
 		return
-	# Destinatario bot: existe en `players` pero no tiene peer ENet real — el
-	# mensaje lo "oye" la IA a traves de la escena; el humano recibe el eco de
-	# su propio DM para ver la conversacion "Elena" en su panel de chat.
+	# La IA puede contestar en la misma llamada. Entregar primero el eco del
+	# jugador abre el hilo y conserva el orden también en el primer mensaje.
 	if bool(players[target_peer_id].get("is_ai_bot", false)):
 		var bname := str(players[target_peer_id].get("char_name", ""))
 		if bname.is_empty():
 			bname = str(players[target_peer_id].get("name", "Superviviente"))
-		var sc := get_tree().current_scene
-		if sc != null and sc.has_method("_net_bot_hear_chat"):
-			sc._net_bot_hear_chat(sender, sender_name, clean, target_peer_id)
 		if not is_dedicated_server and sender == my_uid:
 			receive_chat_message(sender, sender_name, clean, target_peer_id, bname, "")
 		elif peer != null and sender > 1 and sender != my_uid and players.has(sender) and not players[sender].get("offline", false) and peer_alive(sender):
 			receive_chat_message.rpc_id(sender, sender, sender_name, clean, target_peer_id, bname, "")
+		var sc := get_tree().current_scene
+		if sc != null and sc.has_method("_net_bot_hear_chat"):
+			sc._net_bot_hear_chat(sender, sender_name, clean, target_peer_id)
 		return
 	var tdata: Dictionary = players[target_peer_id]
 	var target_name := str(tdata.get("char_name", ""))
@@ -2198,7 +2238,7 @@ func send_voice_packet(pcm_bytes: PackedByteArray, target_peer_id: int = 0, grou
 	var sender := multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
 	if sender == 0 and is_host:
 		sender = get_my_id()
-	if not _accepts_client_request(sender):
+	if not _accepts_client_request(sender) or players.get(sender, {}).get("is_ai_bot", false):
 		return
 	if pcm_bytes.is_empty() or pcm_bytes.size() > 1200:
 		return
@@ -2220,7 +2260,7 @@ func send_voice_packet(pcm_bytes: PackedByteArray, target_peer_id: int = 0, grou
 		if not members.has(sender):
 			return
 		var gname := str(ginfo.get("name", "Grupo"))
-		# Todos los demás miembros del grupo reciben el audio y pueden hablar simultáneamente
+		# Un grupo antiguo puede incluir supervivientes, pero el audio es solo humano.
 		if not is_dedicated_server and members.has(my_uid) and sender != my_uid:
 			receive_voice_packet(sender, sender_name, pcm_bytes, 0, gname, group_id)
 		if peer != null:
@@ -2228,7 +2268,8 @@ func send_voice_packet(pcm_bytes: PackedByteArray, target_peer_id: int = 0, grou
 				var m_pid := int(pid)
 				if m_pid <= 1 or m_pid == my_uid or m_pid == sender:
 					continue
-				if players.has(m_pid) and not players[m_pid].get("offline", false) and peer_alive(m_pid):
+				if players.has(m_pid) and not players[m_pid].get("offline", false) \
+						and not players[m_pid].get("is_ai_bot", false) and peer_alive(m_pid):
 					receive_voice_packet.rpc_id(m_pid, sender, sender_name, pcm_bytes, 0, gname, group_id)
 		return
 	if target_peer_id == sender or not players.has(target_peer_id) or players[target_peer_id].get("offline", false):

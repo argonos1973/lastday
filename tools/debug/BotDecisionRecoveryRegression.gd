@@ -3,6 +3,8 @@ class Arena extends Node3D:
 	var world_actions_by_id := {}
 	var _pickup_claims := {}
 	var _depleted_action_ids := []
+	func is_action_depleted(id: String) -> bool:
+		return _depleted_action_ids.has(id)
 class Manager extends "res://scripts/SurvivorBotManager.gd":
 	func _ensure_world_action_caches() -> void: pass
 class Action extends Node3D:
@@ -91,6 +93,7 @@ func run():
 		"hunger":50.0,"thirst":50.0,"sitting":false,"crouching":false,"prone":false,"anim":"idle",
 		"_gn_pairs":[],"_gm_pairs":[]}
 	sleeper["vstats"].body_temperature = 36.5
+	world.add_child(sleeper.vstats)
 	sleeper["vstats"].sleep = 40.0
 	sleeper["vstats"].energy = 50.0
 	var log_n2 := manager.chat_log.size()

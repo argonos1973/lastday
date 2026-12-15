@@ -1,6 +1,5 @@
 extends Node
-## Surf ambience for the open sea: one loop whose volume follows the local
-## player's distance to the irregular waterline (and goes quiet inland).
+## Shore breakers give way to the continuous, wind-driven offshore wash.
 const Coast = preload("res://scripts/EastCoast.gd")
 const Wind = preload("res://scripts/SeaWind.gd")
 const SHORE_VOLUME_DB := -20.0
@@ -34,37 +33,30 @@ func _process(delta: float) -> void:
 		return
 	_timer = 0.3
 	var world = get_parent()
-	if world != null and world.get("_loading_overlay") != null:
-		if _player.playing:
-			_player.stop()
-		_offshore.stop()
-		return
 	var player = world.get("player") if world != null else null
-	var dist := INF
-	if is_instance_valid(player):
-		var p: Vector3 = player.global_position
-		var zc := clampf(p.z, Coast.BOUNDS.position.y, Coast.BOUNDS.end.y)
-		var dx := absf(p.x - Coast.shore_x(zc))
-		var dz := absf(p.z - zc)
-		dist = sqrt(dx*dx + dz*dz)
-	if dist == INF:
-		if _player.playing:
-			_player.stop()
+	if not is_instance_valid(player) or world.get("_loading_overlay") != null or world.get("_scene_quitting") == true:
+		_player.stop()
 		_offshore.stop()
+		_player.volume_db = -80.0
+		_offshore.volume_db = -80.0
 		return
+	var p: Vector3 = player.global_position
+	var zc := clampf(p.z, Coast.BOUNDS.position.y, Coast.BOUNDS.end.y)
+	var dist := Vector2(p.x - Coast.shore_x(zc), p.z - zc).length()
 	var vol := lerpf(SHORE_VOLUME_DB, -80.0, clampf((dist - 14.0) / 70.0, 0.0, 1.0))
-	_player.volume_db = vol
+	# Fade in after loading, even if a saved character starts on the beach.
+	_player.volume_linear = lerpf(_player.volume_linear, db_to_linear(vol), .46)
 	if vol > -79.0 and not _player.playing:
 		_player.play()
-	elif vol <= -79.0 and _player.playing:
+	elif vol <= -79.0:
 		_player.stop()
-	var p: Vector3 = player.global_position
+		_player.volume_db = -80.0
 	var at_sea := Coast.BOUNDS.has_point(Vector2(p.x, p.z)) and Coast.EastCoastDepth.depth(p) > .05
 	var target := -80.0
 	if at_sea:
 		var strength := Wind.sea_state(world, Wind.seconds())
-		target = lerpf(-32.0, -22.0, strength) - (1.0 - smoothstep(8.0, 45.0, dist)) * 12.0
-	_offshore.volume_db = lerpf(_offshore.volume_db, target, .32)
+		target = lerpf(-14.0, -6.0, strength) - (1.0 - smoothstep(8.0, 45.0, dist)) * 12.0
+	_offshore.volume_linear = lerpf(_offshore.volume_linear, db_to_linear(target), .46)
 	if _offshore.volume_db > -55 and not _offshore.playing:
 		_offshore.play()
 	elif _offshore.volume_db < -60 and _offshore.playing:

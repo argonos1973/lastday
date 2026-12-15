@@ -482,6 +482,8 @@ func run() -> void:
 		if not member.has("_regroup"): break
 	check(follower.global_position.distance_to(call_pos) <= 3.0 and not member.has("_regroup"),
 		"El seguidor llega caminando al punto de auxilio")
+	check(member.get("_meet_promise", {}).is_empty() and "lleg" in fnet.relay_log.back().text,
+		"El auxilio al líder se confirma al terminar la reunión")
 	mgr2.on_chat_received(901, 7, "Tester", "Quédate aquí")
 	var stranger := _make_human_proxy(world, 79, call_pos + Vector3(5, 0, 0))
 	var rel_other := mgr2._chat_touch_rel(901, "tester_79", "Otro")
@@ -495,6 +497,91 @@ func run() -> void:
 	mgr2.on_chat_received(901, 79, "Otro", "¡Ayúdame!")
 	check(member.team_leader_id == 0 and not member.has("_regroup") and member.explore_target == stranger.global_position,
 		"Un superviviente libre puede acudir a otra persona sin que esta pase a liderarlo")
+	mgr2.on_chat_received(901, 79, "Otro", "Ya no necesito ayuda")
+	check(member.get("_meet_promise", {}).is_empty() and member.explore_target != stranger.global_position,
+		"El solicitante puede cancelar sin dejar un destino fantasma")
+	member["_trip_water_leg"] = {"pos": call_pos, "boat_prep": true, "until": Time.get_ticks_msec() + 60000}
+	mgr2.on_chat_received(901, 79, "Otro", "¡Socorro!")
+	check(member.get("_meet_promise", {}).is_empty() and "viaje" in fnet.relay_log.back().text,
+		"No promete salir mientras está reponiendo el agua de la expedición")
+	member._trip_water_leg.until = Time.get_ticks_msec() - 1
+	mgr2.on_chat_received(901, 79, "Otro", "¿Me puedes ayudar?")
+	check(member.get("_meet_id", 0) == 79, "Una etapa de agua vencida no impide aceptar ayuda")
+	member.erase("_trip_water_leg")
+	mgr2.on_chat_received(901, 79, "Otro", "No vengas")
+	stranger.global_position = follower.global_position + Vector3(32, 0, 0)
+	var reported := stranger.global_position
+	member["ai_directive"] = {"mode": "poi", "action": "explore", "target": "wild",
+		"_dest_pos": follower.global_position - Vector3(80, 0, 0), "until": Time.get_ticks_msec() + 180000}
+	mgr2.on_chat_received(901, 79, "Otro", "¡Socorro!")
+	SurvivorBotManagerScript.PlanManager.sync(mgr2, member, Time.get_ticks_msec())
+	check(member.get("_meet_promise", {}).get("point") == reported and member.ai_directive.get("state") == "SUSPENDED",
+		"El auxilio de un humano pausa la exploración sin destruirla")
+	mgr2.on_chat_received(901, 79, "Otro", "¿Dónde estás?")
+	check("32 m" in fnet.relay_log.back().text and "oeste" in fnet.relay_log.back().text,
+		"El rescatador se sitúa respecto a quien lo espera sin cambiar de destino")
+	mgr2.on_chat_received(901, 79, "Otro", "Where are you going?")
+	check("encuentro" in fnet.relay_log.back().text, "No confunde el destino con su posición")
+	human.global_position = follower.global_position - Vector3(175, 0, 0)
+	mgr2.on_chat_received(901, 7, "Tester", "Where are you?")
+	check("prefiero" in fnet.relay_log.back().text.to_lower() and fnet.relay_log.back().to_id == 7,
+		"Un tercero fuera de la vista no puede localizar al rescatador con la misma pregunta")
+	human.global_position = leader_pos
+	mgr2.on_chat_received(901, 7, "Tester", "Ayúdame")
+	mgr2.on_chat_received(901, 7, "Tester", "No vengas")
+	check(member.get("_meet_id", 0) == 79 and member.explore_target == reported,
+		"Un segundo solicitante no roba ni cancela una promesa activa")
+	member.thirst = 4.0
+	check(not mgr2._bot_answer_call(member, 0.1) and member.get("_meet_id", 0) == 79,
+		"Una urgencia sobrevenida interrumpe la marcha sin borrar el auxilio")
+	mgr2.on_chat_received(901, 79, "Otro", "¿Sigues viniendo?")
+	check("agua" in fnet.relay_log.back().text.to_lower() and member.get("_meet_id", 0) == 79,
+		"Si no puede avanzar explica la pausa sin cancelar el encuentro")
+	member.thirst = 95.0
+	stranger.global_position += Vector3(0, 0, 100)
+	var assisted := false
+	for i in 150:
+		mgr2._tick_bot(member, 0.1)
+		assisted = assisted or member.get("_act") == "assist"
+		if member.get("_meet_promise", {}).is_empty(): break
+	check(assisted and follower.global_position.distance_to(reported) < 3.0 and member.team_leader_id == 0
+		and member.get("_meet_promise", {}).is_empty(), "Llega al punto comunicado sin rastrear al jugador oculto ni reclutarlo")
+	check(fnet.relay_log.back().to_id == 79 and "lleg" in fnet.relay_log.back().text,
+		"Quien pidió ayuda se entera de la llegada real")
+	var now := Time.get_ticks_msec()
+	SurvivorBotManagerScript.PlanManager.sync(mgr2, member, now)
+	SurvivorBotManagerScript.PlanManager.sync(mgr2, member, now + 2100)
+	check(member.ai_directive.get("state") == "RUNNING" and member.ai_directive.get("action") == "explore",
+		"Tras ayudar continúa el mismo plan")
+	member.thirst = 4.0
+	follower.set_meta("saved_inventory", [])
+	mgr2.on_chat_received(901, 79, "Otro", "Ayúdame")
+	check(member.get("_meet_promise", {}).is_empty() and "agua" in fnet.relay_log.back().text.to_lower(),
+		"Deshidratado explica su prioridad en vez de prometer un viaje")
+	member.thirst = 95.0
+	mgr2.on_chat_received(901, 79, "Otro", "Ayúdame")
+	var accepted: Dictionary = member.get("_meet_promise", {})
+	accepted["t"] = Time.get_ticks_msec() - mgr2.BOT_HELP_PROMISE_MS - 1
+	var replies := fnet.relay_log.size()
+	mgr2._meet_promise_check(member)
+	mgr2._meet_promise_check(member)
+	check(fnet.relay_log.size() == replies + 1 and "no" in fnet.relay_log.back().text.to_lower()
+		and member.get("_meet_id", 0) == 0 and not mgr2._memory.has(79),
+		"El plazo vencido se explica una sola vez sin crear memoria de bot para el humano")
+	mgr2.on_chat_received(901, 79, "Otro", "Ven aquí")
+	check(member.get("_meet_id", 0) == 79, "Ven aquí también deja una tarea ejecutable")
+	member["_unreachable"] = [{"pos": stranger.global_position, "until": Time.get_ticks_msec() * 0.001 + 60.0}]
+	replies = fnet.relay_log.size()
+	mgr2._meet_promise_check(member)
+	check(member.get("_meet_promise", {}).is_empty() and fnet.relay_log.size() == replies + 1
+		and "camino" in fnet.relay_log.back().text, "Una ruta imposible se comunica sin agotar los dos minutos")
+	member.erase("_unreachable")
+	mgr2.on_chat_received(901, 79, "Otro", "Ven aquí")
+	replies = fnet.relay_log.size()
+	stranger.set_meta("disconnected", true)
+	mgr2._meet_promise_check(member)
+	check(member.get("_meet_promise", {}).is_empty() and fnet.relay_log.size() == replies
+		and member.explore_target != stranger.global_position, "Si se desconecta no persigue ni escribe a un jugador ausente")
 	world.server_proxies.erase(79)
 	stranger.queue_free()
 

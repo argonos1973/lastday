@@ -1,9 +1,10 @@
 extends RefCounted
 ## Observes the existing reactive system; never performs combat or survival actions.
 ## Ordered reasons share ONE suspended interval, including chained emergencies.
+const Sea = preload("res://scripts/SeaSwell.gd")
 const PRIORITY := {"combat": 100, "escape": 95, "cold": 90, "heat": 90, "bleeding": 85,
 	"thirst": 80, "hunger": 75, "exhaustion": 70, "recovery": 70, "night_refuge": 65,
-	"sleep": 60, "supplies": 50, "trip_water": 55, "regroup": 45}
+	"sleep": 60, "supplies": 50, "trip_water": 55, "regroup": 45, "assist": 45}
 
 static func priority(reasons_list: Array) -> int:
 	var value := 0
@@ -59,24 +60,37 @@ static func predator_demands_response(b: Dictionary, predator: Node3D) -> bool:
 	var close_range := 12.0 if str(predator.get("animal_type")) == "bear" else 8.0
 	return dist <= close_range
 
+static func sea_walk_depth(world: Node, pos: Vector3) -> float:
+	# A pier supports the actor above the seabed. Keep inland probes cheap.
+	if pos.x < Sea.BOUNDS.position.x or world == null or not world.has_method("get_sea_walk_depth_at"):
+		return 0.0
+	return world.get_sea_walk_depth_at(pos)
+
+static func recovery_depth(world: Node, pos: Vector3) -> float:
+	return maxf(world.get_river_depth_at(pos), sea_walk_depth(world, pos))
+
 static func dry_recovery_leg(world, from_pos: Vector3, to_pos: Vector3) -> bool:
 	# Check the whole short warming leg, not just its endpoint. Normal travel
 	# may ford water; a hypothermia recovery must not repeatedly soak the bot.
 	if world == null or not world.has_method("get_river_depth_at"):
 		return true
-	var depth := float(world.get_river_depth_at(from_pos))
+	var depth := recovery_depth(world, from_pos)
 	# One depth query per metre was ~200 queries on a long refuge leg, per
 	# candidate, per tick. Rivers are >=8 m wide; a 2 m stride still lands
 	# inside any real crossing — same verdict, ~2x fewer terrain queries.
 	var samples := maxi(1, ceili(Vector2(to_pos.x - from_pos.x, to_pos.z - from_pos.z).length() / 2.0))
 	for i in range(1, samples + 1):
-		var next_depth := float(world.get_river_depth_at(from_pos.lerp(to_pos, float(i) / samples)))
+		var next_depth := recovery_depth(world, from_pos.lerp(to_pos, float(i) / samples))
 		# If already wet, permit an exit that does not lead deeper. Once dry,
 		# stay dry even when the destination is on another bank.
 		if next_depth > (0.05 if depth <= 0.05 else depth + 0.02):
 			return false
 		depth = next_depth
 	return depth <= 0.05
+
+static func active_water_leg(leg: Dictionary) -> bool:
+	return not leg.is_empty() and not bool(leg.get("failed", false)) and str(leg.get("done", "")).is_empty() \
+		and int(leg.get("until", 0)) >= Time.get_ticks_msec()
 
 static func reasons(b: Dictionary, d: Dictionary, night: bool = false) -> Array:
 	var out: Array = []
@@ -129,12 +143,11 @@ static func reasons(b: Dictionary, d: Dictionary, night: bool = false) -> Array:
 	if action not in ["forage", "hunt"] and act in ["forage", "farm", "cook", "eat", "drink"] \
 			and (float(b.get("hunger", 100.0)) < 75.0 or float(b.get("thirst", 100.0)) < 65.0):
 		out.append("supplies")
-	var water_leg: Dictionary=b.get("_trip_water_leg",{})
-	var boat_preparation := bool(water_leg.get("boat_prep",false)) \
-		and not bool(water_leg.get("failed",false)) and str(water_leg.get("done",""))=="" \
-		and int(water_leg.get("until",0))>=Time.get_ticks_msec()
-	if b.has("_trip_water") or boat_preparation:
+	var water_leg: Dictionary = b.get("_trip_water_leg", {})
+	if b.has("_trip_water") or (bool(water_leg.get("boat_prep", false)) and active_water_leg(water_leg)):
 		out.append("trip_water")
-	if b.has("_regroup") and int(b["_regroup"].get("until", 0)) > Time.get_ticks_msec():
+	if int(b.get("_meet_id", 0)) > 0 and b.get("_meet_promise", {}).get("id") == b["_meet_id"]:
+		out.append("assist")
+	elif b.has("_regroup") and int(b["_regroup"].get("until", 0)) > Time.get_ticks_msec():
 		out.append("regroup")
 	return out

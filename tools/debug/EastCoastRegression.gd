@@ -471,6 +471,7 @@ func homestead(world: CoastWorld) -> void:
 					actor._create_third_person_item_slots()
 					actor._build_held_food("Pez crudo")
 					var in_hand := actor.third_person_hand_item_root.get_node("HeldFish") as Node3D
+					actor._fit_held_prop_to_palm({"item_name": "Pez crudo", "item_type": "food"})
 					var held_length := actor._hierarchy_local_aabb(in_hand).size.z * in_hand.global_basis.get_scale().z
 					check(absf(held_length-dropped)<.01, "El pez en la mano mantiene el tamano de la captura")
 			if caught:
@@ -597,8 +598,8 @@ func sea_trial(world: CoastWorld) -> void:
 			"Espuma y estela sobre el oleaje, con salpicadura en proa: %s (%.4f / %.4f m)" % [id,foam_error,wake_error])
 		var kinds = water.material_override.get_shader_parameter("boat_kinds")
 		check(int(water.material_override.get_shader_parameter("boat_count")) == world.east_boats.size()
-			and kinds.count(2.0) == 2 and kinds.count(1.0) == 1,
-			"El agua respeta las barcas, el auxiliar y los dos veleros")
+			and kinds.count(3.0) == 1 and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
+			"El agua distingue el camarote del Aurora, el balandro, la lancha y las barcas")
 		boat._release_passenger()
 		# Both trials use the same channel. An idle hull at the finish
 		# line would correctly stop the next rowboat before its goal.

@@ -371,14 +371,15 @@ func run() -> void:
 		boat._fx_prev_pos = boat.global_position
 		boat.global_position += boat.global_basis.z * 0.3
 		boat._update_water_fx(0.1)
-		check(bow.emitting and bow.position.z > 0, "Forward movement produces bow foam")
+		check(bow.emitting and bow.position.z > 0 and boat._bow_crests[0].visible, "Forward movement produces bow foam")
 		check(bow.amount_ratio > 0.2 and bow.amount_ratio <= 1.0, "Foam density scales with speed")
 		boat.global_position -= boat.global_basis.z * 0.9
 		boat._update_water_fx(0.3)
 		check(bow.emitting and bow.position.z < 0 and wake.position.z > 0, "Reverse movement swaps leading foam and wake")
 		boat.global_position += Vector3(100, 0, 0)
 		boat._update_water_fx(1.0 / 60.0)
-		check(not bow.emitting and not wake.emitting, "Teleports do not produce a water burst")
+		check(not bow.emitting and not wake.emitting and not boat._bow_crests[0].visible
+			and boat._surface_wake.samples.is_empty(), "Teleports clear the crests and wake without a water burst")
 		boat.rowing = true
 		boat.rowing_time = 0.25
 		boat._process(0.1)
@@ -458,7 +459,7 @@ func run() -> void:
 		water.material_override.set_shader_parameter("use_foam", false)
 		water.material_override.set_shader_parameter("normal_scale", 0.10)
 		water.material_override.set_shader_parameter("uv1_scale", Vector2(8, 8))
-		water.position = boat.position + Vector3(0, BoatScript.WATER_Y - 0.035, 0)
+		water.position = boat.position + Vector3.UP * BoatScript.WATER_Y
 		world.add_child(water)
 		actor.camera.fov = 45
 		boat._fx_prev_pos = boat.global_position
@@ -472,11 +473,17 @@ func run() -> void:
 			boat.accept_input(1, Vector2(0, -1))
 			boat.simulate(dt)
 			boat._process(dt)
+			preload("res://scripts/BoatWaterMask.gd").apply(water.material_override, get_nodes_in_group("water_boats"))
 			actor.camera.global_position = boat.position + Vector3(7, 6, -8)
 			actor.camera.look_at(boat.position + Vector3(0, 0.2, 0))
 		print("PREVIEW_SPEED=", boat._fx_speed, " WAKE_SAMPLES=", boat._surface_wake.samples.size())
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("/tmp/lastday_rowboat_preview.png")
+		var output := "res://build/tmp/rowboat"
+		for argument in OS.get_cmdline_user_args():
+			if argument.begins_with("--preview-output="):
+				output = argument.trim_prefix("--preview-output=")
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output))
+		check(root.get_texture().get_image().save_png(output.path_join("rowboat.png")) == OK, "Lake preview saved")
 	world._scene_quitting = true
 	world.queue_free()
 	await process_frame

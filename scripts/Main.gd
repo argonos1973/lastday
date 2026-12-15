@@ -1272,11 +1272,22 @@ func _seat_player_for_logout() -> void:
 var _mp_session := false
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_0:
-		if is_instance_valid(player) and is_instance_valid(player.rowing_boat) and player.rowing_boat.has_method("flight_controls"):
-			return
-		_toggle_debug_overlay()
-		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if code in [KEY_0, KEY_KP_0]:
+			var boat = player.rowing_boat if is_instance_valid(player) else null
+			if is_instance_valid(boat) and boat.has_method("flight_controls"):
+				return
+			if is_instance_valid(boat) and boat.has_method("sailing_status"):
+				if hud != null and not game_over and not hud.chat_open and not hud.inventory_visible \
+						and not hud.craft_panel_visible and not hud.players_list_visible \
+						and _loot_panel == null and _backpack_panel == null and _wolf_menu == null:
+					hud.sailing_instruments.toggle_panel()
+					get_viewport().set_input_as_handled()
+				return
+			if code == KEY_0:
+				_toggle_debug_overlay()
+				return
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_9 or event.keycode == KEY_F9):
 		_toggle_bot_ai_debug_overlay()
 		return
@@ -1382,7 +1393,7 @@ func _input(event: InputEvent) -> void:
 			_open_wolf_menu()
 			get_viewport().set_input_as_handled()
 			return
-		# [Z] ya no abre ordenes de bots: la interaccion con ellos es solo chat/voz.
+		# [Z] ya no abre ordenes de bots: se dan por chat de texto.
 		if event.keycode == KEY_ESCAPE:
 			if _wolf_menu != null:
 				_close_wolf_orders()
@@ -3062,6 +3073,8 @@ func _on_remote_player_connected(id: int) -> void:
 
 func _on_remote_player_disconnected(id: int) -> void:
 	if net != null and net.is_host:
+		if is_instance_valid(survivor_bot_mgr):
+			survivor_bot_mgr.forget_chat_actor(id)
 		if is_instance_valid(rescue_helicopter):
 			rescue_helicopter.release_disconnected_peer(id)
 		var vessel = occupied_boat(id)
@@ -5198,15 +5211,12 @@ func _net_bot_hear_chat(sender_id: int, sender_name: String, text: String, targe
 	survivor_bot_mgr.on_chat_received(target_peer_id, sender_id, sender_name, text)
 	return true
 
-# DM de voz dirigido a un bot: el PCM 8-bit 12 kHz se acumula en la IA, que lo
-# transcribe con el demonio STT local y lo procesa como chat (ordenes/peticiones).
 func _net_receive_chat_message(sender_id: int, sender_name: String, text: String, target_id: int = 0, target_name: String = "", group_id: String = "") -> void:
 	var my_id: int = net.get_my_id() if net != null else 1
 	var is_self: bool = sender_id == my_id
 	var peer_key := target_id if is_self else sender_id
 	if hud != null and hud.has_method("add_chat_message"):
-		# Cuando habla un bot la voz suena pero la ventana de chat no salta sola;
-		# el texto igualmente queda guardado en su conversacion.
+		# El HUD distingue respuestas solicitadas de mensajes ambientales.
 		var from_bot := SurvivorBotManagerScript.is_bot_peer_id(sender_id)
 		hud.add_chat_message(sender_name, text, is_self, true, target_name, peer_key, group_id, from_bot)
 
@@ -5790,6 +5800,8 @@ func _drop_player_loot(peer_id: int, proxy: Node3D) -> void:
 	_save_world_change_silent()
 
 func _broadcast_player_death(peer_id: int, proxy: Node3D, cause: String = "") -> void:
+	if is_instance_valid(survivor_bot_mgr):
+		survivor_bot_mgr.forget_chat_actor(peer_id)
 	if net == null or net.peer == null:
 		return
 	# "dead_melee" keeps the kill cause inside the generic anim field so
@@ -5896,7 +5908,9 @@ func _update_server_proxies(delta: float) -> void:
 			proxy.set_meta("has_real_pos", true)
 			proxy.global_position = data["pos"]
 			proxy.set_meta("in_built_shelter", _is_near_built_shelter(proxy.global_position))
-		if data.has("held_item") and client_ready:
+		# A menu gesture borrows the visual slot. The real held item still
+		# arrives in the inventory snapshot, even on a mid-sip disconnect.
+		if data.has("held_item") and client_ready and data.get("anim", "") not in ["drink", "eat"]:
 			proxy.set_meta("saved_held_item", str(data["held_item"]))
 		if client_ready:
 			proxy.set_meta("prone", bool(data.get("prone", false)))
@@ -6087,7 +6101,9 @@ func _sync_local_player_state() -> void:
 		clothing = ",".join(clothing_items)
 	var held: String = ""
 	var actual_held = player.get_held_item()
-	if actual_held != null:
+	if anim in ["drink", "eat"] and player is PlayerControllerScript and player._consumption_pending:
+		held = player._consumption_item_name
+	elif actual_held != null:
 		held = actual_held.item_name
 	var backpack: String = player.equipped_backpack
 	var aim_flag := bool(player._is_aiming)
@@ -6327,8 +6343,15 @@ func _update_remote_players(sync_elapsed: float = 0.05) -> void:
 				rp.set_meta("puppet_move_speed", tick_speed)
 				var eff_anim := _puppet_effective_anim(rp, anim, tick_speed)
 				if rp.has_method("puppet_apply"):
-					rp.puppet_apply(smooth_pos, smooth_rot, eff_anim)
-					rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
+					if data.has("consumption_started_ms") and not is_bot:
+						# Choose the low-stance overlay with this packet's grip,
+						# not the item carried before the sip or bite.
+						rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
+						var elapsed := maxi(0, Time.get_ticks_msec() - int(data.consumption_started_ms))
+						rp.puppet_apply(smooth_pos, smooth_rot, eff_anim, elapsed)
+					else:
+						rp.puppet_apply(smooth_pos, smooth_rot, eff_anim)
+						rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
 				else:
 					rp.global_position = smooth_pos
 					rp.rotation.y = smooth_rot
@@ -13591,7 +13614,7 @@ func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, we
 
 func _apply_ground_pickup_condition(entry: Dictionary) -> void:
 	var action = world_actions_by_id.get(str(entry.get("id", "")))
-	for key in ["durability", "max_durability"]:
+	for key in ["durability", "max_durability", "spoilage", "wetness"]:
 		if not entry.has(key):
 			continue
 		if is_instance_valid(action):

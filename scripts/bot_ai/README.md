@@ -59,8 +59,8 @@ model IDs die when upstream retires them: a 404/410 vetoes only that model
 with escalating strikes (2 min, 10 min, 1 h) and the decision is retried
 through the Groq/Gemini chain, while the other specialist stays available;
 a dead model inside a chain advances the chain exactly like a daily-quota
-429. If no pool can serve, the NPC continues locally. Chat retains the existing Groq/Gemini
-chat models and settings; the separate voice daemon is unchanged. See `last_decision_provider`,
+429. If no pool can serve, the NPC continues locally. Text chat retains the
+existing Groq/Gemini chat models and settings. See `last_decision_provider`,
 `last_decision_model` and `last_assignment` in the existing `groq` status block.
 Run `tools/debug/BotPlanReliabilityRegression.gd` headless to test routing,
 backoff and encounter responses without sending live requests.
@@ -206,6 +206,10 @@ released on return or death. Saved journeys retain inventory and
 `bot_gun_ammo`, including partially filled magazines, without granting supplies.
 Marine fishing stays separate from potable-water selection.
 
+Cold recovery checks river depth and **walking** depth at sea, not seabed
+depth. A wet bot may leave the water toward dry ground, but a warming route
+cannot start on land and cross water. A supported pier is not open water.
+
 Run `tools/debug/BotBoatRegression.gd` normally and with `-- --fallback-nav`.
 It covers both islands, real pickups, boat fishing, a safety return using the
 survival loop, contested seats and restoration ashore and afloat. Keep the
@@ -213,8 +217,12 @@ human `RowboatRegression` and ENet `RowboatNetworkRegression` checks passing.
 
 ## Conversation and persuasion
 
-`BotDialogue` is the deterministic NLU layer shared by text chat and voice
-transcriptions, in Spanish and English. It classifies each player message
+See the [player guide](../../docs/CHAT_SUPERVIVIENTES.md) for example exchanges.
+Survivors use direct text chat only. Voice stays between humans; the host
+filters both direct packets and group recipients. A late bot reply stays in
+its own thread and cannot redirect an open microphone.
+
+`BotDialogue` interprets Spanish and English text. It classifies each message
 into dialogue acts — alliance proposals, peace offers, safety-in-numbers
 arguments, protection, supply offers, pleas, apologies, flattery, threats,
 insults and questions — with per-personality persuasion weights: flattery
@@ -229,26 +237,28 @@ highest). A refused alliance answers with a concrete condition the player
 can fulfil instead of a generic no, and an accepted pact is a durable peace:
 the bot no longer targets the player.
 
-The remote LLM only redacts: the prompt carries the decision already taken
-(accept, refuse, condition), the bot's personality in words and the recent
-conversation turns, so replies stay consistent with what the bot actually
-decided. The fallback templates follow the same acts when no model answers.
+`NetworkManager` echoes the player's message before calling the manager:
+questions and actions can produce a reply synchronously. Short follow-ups
+use only the most recent exchange with that person. Death and disconnect
+clear the conversation, not persistent relationships. The optional model
+drafts dialogue using the decision and recent turns; bots act on the
+structured intent, not on the generated wording.
 
-Voice uses the same path as text once transcribed. The transcription is
-relayed back to the speaking player's own chat window, so a mangled
-recognition is visible and repeatable, and the conversation counts as
-started: the bot's answer then pops the chat window like a human reply.
-Unsolicited first contact (taunts, ambient pleading) stays silent in the
-history. Pressing the voice key with no chat target near a survivor opens
-the conversation with the closest bot puppet in earshot instead of
-demanding a manual selection. When nobody can hear the player — or the
-named bot is too far — a rate-limited notice says so instead of dropping
-the audio silently. Ataulfo speaks with his own edge-tts voice
-(es-AR-TomasNeural) in the voice daemon, whose recognition prompt carries
-the persuasion vocabulary.
+- **Reports:** questions and guesses do not teach locations. A water report
+  needs a nearby potable access before changing memory, trust or travel.
+  Directions use the asker's current position, not the bot's.
+- **Rescue:** `_accept_bot_call` records the actor, point and original
+  deadline in `_meet_promise`. `assist` suspends the existing plan. Arrival,
+  cancellation, a blocked route and a genuine emergency are distinct from
+  abandoning a teammate. Emergency calls bypass greetings and model delays.
+- **Supplies:** stock queries do not transfer items. A delivery reserves a
+  real ground pickup for the recipient. A bot recipient approaches that
+  exact drop and credits help on collection. Gifts from players instead
+  check the named item and carrying capacity before removing one unit.
 
-`tools/debug/BotDialogueRegression.gd` covers the acts, weights, caps,
-conditions, pact, LLM prompt contents and the voice notices headless.
-`tools/debug/ChatSystemRegression.gd` covers the client side: active bot
-conversations popping the window, the transcription echo and nearest-bot
-voice targeting; run it windowed.
+Run `BotDialogueRegression`, `BotTeachReplyRegression`, `BotAwarenessRegression`,
+`BotHelpPromiseRegression` and `BotConvinceRegression` headless. Run
+`tools/debug/ChatSystemRegression.gd` windowed with a working audio driver
+for the synthetic waveform test. Run `MultiplayerPickupRegression.gd` with
+and without `-- --websocket` for message ordering, reservations and item
+condition on two connected clients.

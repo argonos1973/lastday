@@ -25,6 +25,10 @@ Opcion desde Godot:
 - E: interactuar
 - F: linterna
 - I o Tab: mostrar u ocultar inventario
+- T o Enter: abrir el chat. [Hablar con los supervivientes](docs/CHAT_SUPERVIVIENTES.md)
+- V: voz entre jugadores humanos, nunca con bots
+- A bordo de un velero, 0 oculta o muestra el panel de viento.
+- Aurora: E para dejar el timon, Mayus+F para pescar a popa, C junto al fogon y Tab para comer. [Guia de los veleros](docs/VELERO.md)
 - R: cambiar el objeto visible en la mano
 - 1-4: usar los primeros objetos del inventario
 - Escape: liberar o capturar el raton

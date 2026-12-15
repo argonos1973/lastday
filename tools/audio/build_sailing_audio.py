@@ -114,14 +114,18 @@ def main():
     specs = [
         ("open_sea_loop", "ruido_de_mar.mp3", 5, 14,
          "highpass=f=75,lowpass=f=2600", True, -10),
-        ("hull_rush_loop", "andarporagua.mp3", .4, 10,
-         "highpass=f=90,lowpass=f=3800,acompressor=threshold=0.08:ratio=3:attack=20:release=180", True, -8),
+        # Stay inside the continuous wash. The silent intro and tail used
+        # to cut the flow once a loop, even at constant hull speed.
+        ("hull_rush_loop", "andarporagua.mp3", 1.4, 7.5,
+         "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=130", True, -8),
         ("gybe_bang", "cerrarpuerta.mp3", 0, 3.6,
          "silenceremove=start_periods=1:start_threshold=-35dB:start_silence=0.01,lowpass=f=2200,atrim=duration=0.7", False, -6),
     ]
-    for index, start in enumerate((2.43, 4.78, 7.08), 1):
-        specs.append((f"wave_slap_{index}", "objetocaeagua.mp3", start, .9,
-                      "highpass=f=80,lowpass=f=4200", False, -6))
+    # The leading transient belongs on the frame the stem meets the crest.
+    for index, start in enumerate((2.47, 4.91, 7.185), 1):
+        specs.append((f"wave_slap_{index}", "objetocaeagua.mp3", start, .84,
+                      "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=180,"
+                      "afade=t=out:st=0.4:d=0.44", False, -6))
     for index, pitch in enumerate((.76, .88, 1.05), 1):
         specs.append((f"rigging_creak_{index}", "abrirpuerta.mp3", .1, 3.8,
                       f"asetrate=48000*{pitch},aresample=24000,"

@@ -12,6 +12,7 @@ class_name PlayerController
 @export var strap_debug_points: bool = false
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
+const ConsumptionPose = preload("res://scripts/ConsumptionPose.gd")
 const SurvivalStatsScript = preload("res://scripts/SurvivalStats.gd")
 const InventoryScript = preload("res://scripts/Inventory.gd")
 const ItemScript = preload("res://scripts/Item.gd")
@@ -596,7 +597,8 @@ var third_person_back_item_root: Node3D
 var _torch_hand_root: Node3D
 var _drink_hand_root: Node3D
 var _left_hand_bone_idx: int = -1
-var _drink_bone_idx: int = -1
+var _drink_grip: ConsumptionPose
+var _food_grip: ConsumptionPose
 var _spine_skeleton: Skeleton3D = null
 var _spine_bone_idx: int = -1
 var _hand_skeleton: Skeleton3D = null
@@ -689,8 +691,7 @@ class SailingContactPose extends SkeletonModifier3D:
 				skeleton.set_bone_global_pose(bones[i], pose)
 		if is_instance_valid(actor):
 			actor._apply_sailing_hand_contacts(skeleton)
-			if actor._sailing_consumption_active():
-				actor._update_drink_hand_socket()
+			actor._apply_consumption_pose(skeleton)
 
 var _boat_prompt_shown := ""
 var _boat_prompt_timer := 0.0
@@ -1122,6 +1123,7 @@ var flashlight_charge := 0.0
 var held_index := 0
 var _consumption_pending := false
 var _consumption_is_drink := false
+var _consumption_item_name := ""
 signal action_cancelled
 var _action_serial := 0
 var _action_started_frame := -1
@@ -1336,10 +1338,10 @@ var _puppet_skin_color := Color(0.8, 0.7, 0.6)
 var _puppet_top_camo := false
 var _puppet_bottom_camo := false
 
-func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
+func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -> void:
 	var ground_fields := GroundGesture.decode(anim)
 	if is_instance_valid(rowing_boat) and not _boat_standing and not anim.to_lower().contains("dead"):
-		_sync_puppet_action_audio(anim)
+		_sync_puppet_action_audio(anim, consumption_ms)
 		return
 	if is_dead:
 		end_ground_gesture(false)
@@ -1364,9 +1366,10 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 		end_ground_gesture()
 	_puppet_anim = anim
 	_throw_aim_hold = anim == "throw_aim"
-	_sync_puppet_action_audio(anim)
-	if _uses_sailing_consumption_pose() and _puppet_action_audio_kind in ["drink", "eat"]:
-		anim = "sneak" if is_crouching else ("sitting" if is_sitting else ("prone" if is_prone else "idle"))
+	_sync_puppet_action_audio(anim, consumption_ms)
+	if (_uses_sailing_consumption_pose() and anim == "idle") \
+			or (_puppet_action_audio_kind in ["drink", "eat"] and _uses_consumption_overlay()):
+		anim = "prone" if is_prone else ("sitting" if is_sitting else "sneak")
 	if anim.to_lower().find("dead") >= 0:
 		is_dead = true
 		death_pose_time = 0.0
@@ -1476,6 +1479,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 				target = third_person_attack_animation
 			elif lower.begins_with("throw"):
 				target = _throw_animation_name()
+			elif lower == "prone":
+				target = _rifle_prone_animation
 			elif lower.find("sit") >= 0:
 				target = third_person_sit_animation
 			elif lower.find("sleep") >= 0:
@@ -1499,10 +1504,15 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 			elif lower.find("low") >= 0:
 				target = third_person_low_health_animation
 		if not target.is_empty() and third_person_animation_player.has_animation(target):
-			third_person_animation_player.play(target, 0.15)
+			# A model can finish loading in the middle of the sip. Seek once,
+			# not on each pose packet, and never seek the underlying seated clip.
+			var joining := consumption_ms > 0 and anim in ["drink", "eat"]
+			third_person_animation_player.play(target, 0.0 if joining and consumption_ms >= 150 else 0.15)
 			# Gesture clips (kneel/talk) keep a canonical start offset so remote
 			# players see the same readable part of the clip as the sender.
 			var clip_offset := _third_person_clip_start_offset(target)
+			if joining:
+				clip_offset = minf(consumption_ms * .001, third_person_animation_player.get_animation(target).length)
 			if clip_offset > 0.0:
 				third_person_animation_player.seek(clip_offset, true)
 			else:
@@ -1526,7 +1536,7 @@ func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 var _puppet_action_audio_kind := ""
 var _puppet_consumption_started_msec := 0
 
-func _sync_puppet_action_audio(anim: String) -> void:
+func _sync_puppet_action_audio(anim: String, consumption_ms := 0) -> void:
 	var lower := anim.to_lower()
 	var kind := ""
 	if is_dead or lower.contains("dead") or lower.contains("death") or lower.contains("dying"):
@@ -1539,13 +1549,13 @@ func _sync_puppet_action_audio(anim: String) -> void:
 		elif lower.contains("chop"): kind = "chop"
 	# A drinking puppet uses the same left-hand bottle as the local actor.
 	# Recheck after model creation, even when the audio action is unchanged.
-	if kind == "drink" and (_puppet_held in ["Botella", "Botella de agua", "Botella de agua llena"] or _uses_sailing_consumption_pose()):
+	if kind == "drink" and (_puppet_held in Item.DRINK_BOTTLES or _is_sailing()):
 		if is_instance_valid(_drink_hand_root) and _drink_hand_root.get_child_count() == 0:
 			_build_third_person_drink_bottle_left_hand()
 		if is_instance_valid(third_person_hand_item_root):
 			third_person_hand_item_root.visible = false
 	elif kind == "eat":
-		if is_instance_valid(_drink_hand_root) and _drink_hand_root.get_child_count() == 0:
+		if kind != _puppet_action_audio_kind or _drink_grip != null:
 			_build_eating_prop()
 	else:
 		if is_instance_valid(_drink_hand_root) and _drink_hand_root.get_child_count() > 0:
@@ -1556,14 +1566,14 @@ func _sync_puppet_action_audio(anim: String) -> void:
 	if _puppet_action_audio_kind == "reload" and is_instance_valid(_reload_audio_player):
 		_reload_audio_player.stop()
 	_puppet_action_audio_kind = kind
-	_puppet_consumption_started_msec = Time.get_ticks_msec()
+	_puppet_consumption_started_msec = Time.get_ticks_msec() - consumption_ms
 	# Audio follows the action even while the model is loading or a hit clip
 	# temporarily overrides it. Repeated snapshots must not restart the sample.
 	_stop_consumption_audio()
 	var serial := _mark_action_started()
 	match kind:
-		"drink": _play_consumption_audio(true, _drink_animation_length if _uses_sailing_consumption_pose() else 1.8, serial)
-		"eat": _play_consumption_audio(false, 2.0 if _uses_sailing_consumption_pose() else 1.6, serial)
+		"drink": _play_consumption_audio(true, _drink_animation_length if _uses_consumption_overlay() else 1.8, serial)
+		"eat": _play_consumption_audio(false, 2.0 if _uses_consumption_overlay() else 1.6, serial)
 		"reload": _play_reload_sound()
 		"chop": _play_puppet_chop_sound()
 
@@ -1899,6 +1909,7 @@ func _update_puppet_held_item(item_name: String) -> void:
 
 func _update_puppet_held_item_impl(item_name: String) -> void:
 	_generic_hand_grip = false
+	_food_grip = null
 	_has_fishing_rod = item_name == "Caña de pescar"
 	_torch_in_hands = item_name == "Antorcha"
 	# Always clean up rifle bone attachment when switching items
@@ -1919,7 +1930,7 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 	# The network carries the item name. Use the same palm fitting as the
 	# local player after constructing its visual; this creates no inventory.
 	var visual_type := "resource"
-	if _is_food_visual_name(item_name):
+	if Item.is_food_visual_name(item_name):
 		_build_held_food(item_name)
 		_fit_held_prop_to_palm({"item_name": item_name, "item_type": "food"})
 		return
@@ -2014,18 +2025,6 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 			_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
 		Coast.SHELLS, Coast.SAMPLE:
 			_add_named_held_model(Coast.item_model(item_name), "HeldEvidence")
-		"Carne ensartada":
-			_build_third_person_can()
-		"Carne asada":
-			_build_third_person_can()
-		"Carne cocinada":
-			_build_third_person_can()
-		"Pez ensartado":
-			_build_third_person_can()
-		"Pez cocinado":
-			_build_third_person_can()
-		"Pez crudo":
-			_build_third_person_can()
 		_:
 			_build_third_person_pack()
 	_fit_held_prop_to_palm({"item_name": item_name, "item_type": visual_type})
@@ -2216,7 +2215,8 @@ func _process(delta: float) -> void:
 			_was_critical = false
 			_critical_sound_timer = 0.0
 	# Detectar hold de F y G por polling (mas fiable que eventos)
-	var f_held := Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) or _boat_standing)
+	var f_held := Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) \
+		or (_boat_standing and not (rowing_boat.has_method("deck_command") and Input.is_key_pressed(KEY_SHIFT))))
 	# G operates the cruiser's anchor even while walking; it must not also
 	# discard/throw the item in the skipper's hand.
 	var g_held := Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
@@ -2513,6 +2513,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if is_puppet or is_dead:
 		return
+	if event is InputEventKey and is_instance_valid(rowing_boat) and rowing_boat.has_method("sailing_status"):
+		# Let the GUI and Main handle the panel key without interrupting a meal, cast or nap.
+		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if code in [KEY_0, KEY_KP_0]:
+			return
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
 		or (event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	if _pressed_key_or_button and not _is_chat_open() and is_performing_interruptible_action() and Engine.get_process_frames() != _action_started_frame:
@@ -2554,6 +2559,9 @@ func _input(event: InputEvent) -> void:
 				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
 				KEY_C: command = "galley"
+				KEY_F:
+					if event.shift_pressed:
+						command = "troll"
 				KEY_R:
 					if event.shift_pressed:
 						command = "sails_raise" if rowing_boat.sails_lowered else "sails_lower"
@@ -3362,14 +3370,16 @@ func _refine_character_arms() -> void:
 	while not nodes.is_empty():
 		var node := nodes.pop_back() as Node
 		nodes.append_array(node.get_children())
-		if node is MeshInstance3D and node.name == "Desnudo_arms":
-			# Preserve the character's skin material, visibility and attachment.
-			var skin_material := arms.get_active_material(0)
-			arms.mesh = node.mesh
-			arms.skin = node.skin
-			arms.set_surface_override_material(0, skin_material)
-			arms.set_meta("refined_elbows", true)
-			break
+		if node is MeshInstance3D and node.name in [&"Desnudo_arms", &"Desnudo_hands", &"cloth_hands"]:
+			# Both sides of the wrist share a weighted rim. Keep each part's
+			# skin material, visibility and original skeleton attachment.
+			var part := arms if node.name == &"Desnudo_arms" else _find_mesh_in_third_person(node.name)
+			if part != null:
+				var skin_material := part.get_active_material(0)
+				part.mesh = node.mesh
+				part.skin = node.skin
+				part.set_surface_override_material(0, skin_material)
+				part.set_meta("refined_elbows", true)
 	source.free()
 
 func _init_survival_clothing(root: Node) -> void:
@@ -4696,6 +4706,10 @@ func _physics_process_impl(delta: float) -> void:
 			var deck_y: float = rowing_boat.boat_deck_height(_boat_local_offset) if rowing_boat.has_method("boat_deck_height") else 0.5
 			global_position = rowing_boat.to_global(Vector3(_boat_local_offset.x, deck_y, _boat_local_offset.y))
 			var facing := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
+			if not is_moving and not _is_aiming and rowing_boat.has_method("station_target"):
+				var station: Vector3 = rowing_boat.station_target()
+				if station.is_finite():
+					facing = rowing_boat.to_global(station) - global_position
 			rotation.y = atan2(-facing.x, -facing.z)
 			if _is_aiming:
 				_update_walk_motion(delta, boat_move.length())
@@ -4955,6 +4969,8 @@ var _cached_palm_length := -1.0
 var _cached_palm_skel: Skeleton3D = null
 
 func _palm_grip_offset() -> Vector3:
+	if _food_grip != null:
+		return _food_grip.offset
 	if _cached_palm_skel == _hand_skeleton and _cached_palm_length > 0.0:
 		return Vector3(0.0, _cached_palm_length * 0.92, _cached_palm_length * 0.28) + _hand_grip_adjustment
 	# Measure the actual imported rig rather than assuming centimetres/metres.
@@ -4975,6 +4991,7 @@ func _palm_grip_offset() -> Vector3:
 
 func _fit_held_prop_to_palm(item) -> void:
 	_generic_hand_grip = false
+	_food_grip = null
 	_hand_grip_curl = 1.0
 	_hand_grip_adjustment = Vector3.ZERO
 	if item == null or third_person_hand_item_root == null:
@@ -5049,8 +5066,11 @@ func _fit_held_prop_to_palm(item) -> void:
 		_hand_grip_curl = 0.68
 		return
 	var axis := bounds.size.max_axis_index()
+	if item_name.begins_with("Lata de "):
+		axis = Vector3.AXIS_Y
 	var direction := Vector3.ZERO
-	var reverse_handle := item_name == "Pala"
+	# Offer the broad end of a fig or fish to the mouth, not its stem or tail.
+	var reverse_handle := item_name in ["Pala", "Higo", "Pez crudo", "Pez cocinado"]
 	direction[axis] = -1.0 if reverse_handle else 1.0
 	# Handles run across the palm; fingers wrap around their cross-section.
 	pivot.quaternion = Quaternion(direction, Vector3.RIGHT)
@@ -5101,14 +5121,19 @@ func _fit_held_prop_to_palm(item) -> void:
 		_hand_grip_curl = 0.85
 	elif item_type == "water" or item_name == "Botella de plastico":
 		world_extent = 0.34
-	elif item_name in ["Naranja", "Higo", "Bayas silvestres"] or item_name.begins_with("Seta"):
+	elif item_name == "Pez crudo":
+		world_extent = GameConst.CATCH_LENGTH
+	elif item_name in ["Naranja", "Higo", "Bayas", "Bayas silvestres", "Moras"] or item_name.begins_with("Seta"):
 		world_extent = 0.16
 	if ground_extent > 0.08 and not long_tool and item_type not in ["medical", "tool_matches", "battery", "ammo"]:
 		world_extent = clampf(ground_extent, world_extent * 0.85, world_extent * 1.20)
 	pivot.scale = Vector3.ONE * ((world_extent / model_scale) / maxf(bounds.size[axis], 0.0001))
 	var anchor := bounds.get_center()
 	if long_tool:
-		anchor[axis] = bounds.position[axis] + bounds.size[axis] * (0.78 if reverse_handle else 0.22)
+		# Grip the skewer just below the food. Holding it by the end forces
+		# a fully extended elbow and a right angle at the wrist when crouched.
+		var fraction := .5 if item_type == "food" else (.78 if reverse_handle else .22)
+		anchor[axis] = bounds.position[axis] + bounds.size[axis] * fraction
 		anchor = _held_handle_center(pivot, axis, anchor, bounds.size[axis] * 0.10)
 	if item_name == "Piedra afilada":
 		# Bifaz: los dos filos miran al frente/atrás de la palma y el talón
@@ -5116,6 +5141,15 @@ func _fit_held_prop_to_palm(item) -> void:
 		pivot.rotate_object_local(Vector3.UP, PI * 0.5)
 		anchor = Vector3(bounds.get_center().x, bounds.position.y + bounds.size.y * 0.30, bounds.get_center().z)
 	pivot.position = -(pivot.basis * anchor)
+	if item_type == "food" and is_instance_valid(_hand_skeleton) and _hand_bone_idx >= 0:
+		# Measure along the palm; the can rim is higher than the edge of a
+		# piece of fruit, and the fish's fins sit above the edible centre.
+		var size := (pivot.basis * bounds.size).abs()
+		var radius := .022 if long_tool else clampf((size.y + size.z) * .25, .04, .128)
+		var bite_height := radius * (.9 if item_name.begins_with("Lata de ") else .40)
+		if item_name.begins_with("Pez") and not long_tool:
+			bite_height = 0.0
+		_food_grip = ConsumptionPose.new(self, false, size.x * (.48 if long_tool else .45), radius, bite_height)
 	if item_name == "Pala":
 		pivot.set_meta("dig_support", Vector3((world_extent / model_scale) * 0.42, 0.0, 0.0))
 
@@ -5740,19 +5774,23 @@ func _update_torch_hand_socket() -> void:
 	_torch_hand_root.rotation_degrees = Vector3(rad_to_deg(euler.x), rad_to_deg(euler.y), rad_to_deg(euler.z))
 
 func _update_drink_hand_socket() -> void:
-	if _hand_skeleton == null or _drink_bone_idx < 0:
+	if _drink_grip == null:
 		return
 	if not is_instance_valid(_hand_skeleton) or not is_instance_valid(_drink_hand_root):
 		return
-	var bone_pose := _hand_skeleton.get_bone_global_pose(_drink_bone_idx)
-	var skel_global := _hand_skeleton.global_transform
-	var bone_world := skel_global * bone_pose
-	var local_to_model := third_person_model.global_transform.affine_inverse()
-	var bone_local := local_to_model * bone_world
-	# Offset in the palm bone's local space; bone is at base of middle finger
-	_drink_hand_root.position = bone_local.origin + Vector3(0.0, 0.0, -0.10)
-	var euler := bone_local.basis.get_euler()
-	_drink_hand_root.rotation_degrees = Vector3(rad_to_deg(euler.x), rad_to_deg(euler.y), rad_to_deg(euler.z))
+	var wrist := _hand_skeleton.global_transform * _hand_skeleton.get_bone_global_pose(_left_hand_bone_idx)
+	_drink_hand_root.transform = _drink_grip.socket(third_person_model.global_transform.affine_inverse() * wrist)
+
+func _apply_consumption_pose(skeleton: Skeleton3D) -> void:
+	var grip := _drink_grip if _drink_grip != null else _food_grip
+	if grip == null or (not grip.left and not _generic_hand_grip) or is_dead:
+		return
+	var socket := _drink_hand_root if grip.left else third_person_hand_item_root
+	if not is_instance_valid(socket) or not socket.visible or socket.get_child_count() == 0:
+		return
+	grip.apply(self, skeleton, _consumption_clip_time(grip.left), _uses_consumption_overlay(), socket.get_child(0))
+	var wrist := skeleton.global_transform * skeleton.get_bone_global_pose(grip.hand)
+	socket.transform = grip.socket(third_person_model.global_transform.affine_inverse() * wrist)
 
 # Keeps head-slot clothing (e.g. the hat) glued to the head bone so it follows
 # animations (walking, looking up/down, sitting, etc.) instead of staying
@@ -5865,13 +5903,10 @@ func _sync_posed_attachments(model: Node3D, skel: Skeleton3D) -> void:
 			torch.position = lhand_local.origin + Vector3(-0.15, 0.0, 0.20)
 			var torch_euler := lhand_local.basis.get_euler()
 			torch.rotation_degrees = Vector3(rad_to_deg(torch_euler.x), rad_to_deg(torch_euler.y), rad_to_deg(torch_euler.z))
-	if _drink_bone_idx >= 0 and _drink_hand_root != null:
+	if _drink_grip != null and _drink_hand_root != null:
 		var drink := model.get_node_or_null(String(_drink_hand_root.name)) as Node3D
 		if drink != null:
-			var drink_local := local_to_model * skel.global_transform * skel.get_bone_global_pose(_drink_bone_idx)
-			drink.position = drink_local.origin + Vector3(0.0, 0.0, -0.10)
-			var drink_euler := drink_local.basis.get_euler()
-			drink.rotation_degrees = Vector3(rad_to_deg(drink_euler.x), rad_to_deg(drink_euler.y), rad_to_deg(drink_euler.z))
+			drink.transform = _drink_grip.socket(local_to_model * skel.global_transform * skel.get_bone_global_pose(_left_hand_bone_idx))
 
 # Re-seats the held rifle/M4 inside a duplicated model (inventory portrait).
 # In the live rig WeaponOffset is top_level and re-solved every frame by
@@ -6602,10 +6637,6 @@ func _create_third_person_item_slots() -> void:
 		for bone_name in ["mixamorig:LeftHand", "mixamorig_LeftHand", "LeftHand"]:
 			_left_hand_bone_idx = _hand_skeleton.find_bone(bone_name)
 			if _left_hand_bone_idx != -1:
-				break
-		for bone_name in ["mixamorig:LeftHandMiddle1", "mixamorig_LeftHandMiddle1", "LeftHandMiddle1"]:
-			_drink_bone_idx = _hand_skeleton.find_bone(bone_name)
-			if _drink_bone_idx != -1:
 				break
 	if _left_hand_bone_idx >= 0 and _drink_hand_root == null:
 		_drink_hand_root = Node3D.new()
@@ -7552,6 +7583,7 @@ func cancel_active_action(show_cancel_notice: bool = false) -> bool:
 	if is_instance_valid(_reload_audio_player): _reload_audio_player.stop()
 	var was_fishing := _is_fishing or _is_fishing_idle or (not third_person_action_animation.is_empty() and third_person_action_animation == _rod_cast_animation)
 	var was_sleeping := is_sleeping
+	var keep_posture := _consumption_pending and _uses_consumption_overlay()
 	_action_serial += 1
 	_local_action_pending = false
 	_interact_busy = false
@@ -7582,7 +7614,7 @@ func cancel_active_action(show_cancel_notice: bool = false) -> bool:
 	third_person_action_start_offset = 0.0
 	if third_person_animation_player != null:
 		third_person_animation_player.speed_scale = 1.0
-		if not third_person_idle_animation.is_empty():
+		if not keep_posture and not third_person_idle_animation.is_empty():
 			third_person_animation_player.play(third_person_idle_animation, 0.15)
 	if was_fishing:
 		_store_held_item()
@@ -8464,7 +8496,18 @@ func _open_food_can(item) -> void:
 
 
 func _uses_sailing_consumption_pose() -> bool:
-	return _is_sailing() and (not _boat_standing or is_crouching or is_sitting or is_prone)
+	return _is_sailing() and _uses_consumption_overlay()
+
+func _uses_consumption_overlay() -> bool:
+	# Keep low stances on land too. A ground pickup owns its own full-body
+	# take, including the planted transition from kneeling to eating.
+	# A bare network action without a matching prop has no arm solver;
+	# play the authored gesture instead of leaving both hands at rest.
+	if is_puppet and ((_puppet_action_audio_kind == "eat" and _food_grip == null) \
+			or (_puppet_action_audio_kind == "drink" and _drink_grip == null)):
+		return false
+	return _ground_gesture == null and (is_crouching or is_sitting or is_prone \
+		or (not _boat_standing and _is_sailing()))
 
 func _sailing_consumption_active() -> bool:
 	return _consumption_pending or (is_puppet and _puppet_action_audio_kind in ["drink", "eat"])
@@ -8476,6 +8519,14 @@ func _sailing_consumption_progress() -> float:
 		return clampf(1.0 - _active_consumption_timer.time_left / _active_consumption_timer.wait_time, 0.0, 1.0)
 	var duration := _drink_animation_length if _puppet_action_audio_kind == "drink" else 2.0
 	return clampf(float(Time.get_ticks_msec() - _puppet_consumption_started_msec) / (duration * 1000.0), 0.0, 1.0)
+
+func _consumption_clip_time(drinking: bool) -> float:
+	if _uses_consumption_overlay() and _sailing_consumption_active():
+		return _sailing_consumption_progress() * (_drink_animation_length if drinking else 2.0)
+	var clip := third_person_drink_animation if drinking else third_person_eat_animation
+	if clip.is_empty() or not is_instance_valid(third_person_animation_player) or third_person_animation_player.current_animation != clip:
+		return -1.0
+	return third_person_animation_player.current_animation_position
 
 var _consumption_audio: AudioStreamPlayer3D
 # Contact window measured in Drinking.glb: raising/lowering the bottle is
@@ -8507,12 +8558,14 @@ func _play_consumption_audio(drinking: bool, duration: float, serial: int) -> vo
 		add_child(_consumption_audio)
 	_consumption_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED if not is_puppet else AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	_consumption_audio.volume_db = 8.0
-	_consumption_audio.max_db = 6.0
+	# The bite recordings already peak near full scale. Leave room for a
+	# simultaneous wave impact when the camera is close to the galley.
+	_consumption_audio.max_db = -4.0 if is_instance_valid(rowing_boat) and rowing_boat.has_method("sailing_status") else 6.0
 	var pose_action := _consumption_pending \
 		or (is_puppet and _puppet_action_audio_kind in ["drink", "eat"]) \
 		or (not drinking and third_person_action_timer > 0.0 and third_person_action_animation == third_person_eat_animation)
 	var pose_clip := third_person_drink_animation if drinking else third_person_eat_animation
-	if pose_action and not _uses_sailing_consumption_pose() and third_person_animation_player != null and not pose_clip.is_empty():
+	if pose_action and (is_puppet or (third_person_animation_player != null and not pose_clip.is_empty())):
 		_play_pose_consumption_audio(drinking, serial)
 		return
 	var paths := ["res://BEBER.mp3"] if drinking else ["res://assets/audio/consumption/eat_00.ogg", "res://assets/audio/consumption/eat_01.ogg", "res://assets/audio/consumption/eat_02.ogg"]
@@ -8542,7 +8595,6 @@ func _play_pose_consumption_audio(drinking: bool, serial: int) -> void:
 	var stream := load(paths.pick_random()) as AudioStream
 	if stream == null:
 		return
-	var clip := third_person_drink_animation if drinking else third_person_eat_animation
 	var sound_start := DRINK_SIP_START if drinking else EAT_BITE_START
 	var sound_end := DRINK_SIP_END if drinking else EAT_BITE_END
 	var previous_phase := -1.0
@@ -8552,10 +8604,10 @@ func _play_pose_consumption_audio(drinking: bool, serial: int) -> void:
 		await get_tree().process_frame
 		if _action_serial != serial or not _is_consumption_audio_active() or is_dead:
 			break
-		if not is_instance_valid(third_person_animation_player) or third_person_animation_player.current_animation != clip:
+		var phase := _consumption_clip_time(drinking)
+		if phase < 0.0:
 			_stop_consumption_audio()
 			continue
-		var phase := third_person_animation_player.current_animation_position
 		if phase < previous_phase:
 			played = false
 		previous_phase = phase
@@ -8592,19 +8644,25 @@ func _play_bottle_fill_audio(duration: float, serial: int) -> void:
 	if _action_serial == serial:
 		_stop_consumption_audio()
 
-func _start_consumption(item, animation: String, duration: float, body_animation := true) -> void:
+func _start_consumption(item, animation: String, duration: float) -> void:
 	if _consumption_pending or is_dead or stats == null:
 		return
 	var start_serial := _mark_action_started()
 	_consumption_pending = true
 	_consumption_is_drink = animation == "drink"
+	_consumption_item_name = str(item.item_name)
 	if _consumption_is_drink:
-		if third_person_hand_item_root != null:
-			for child in third_person_hand_item_root.get_children():
-				third_person_hand_item_root.remove_child(child)
-				child.free()
-		_generic_hand_grip = false
 		_build_third_person_drink_bottle_left_hand()
+	elif _is_sailing() and get_held_item() != item and is_instance_valid(third_person_hand_item_root):
+		# A menu meal can be a different item from the one held. Only borrow
+		# the visual slot: equipping here would force the skipper off the helm.
+		for child in third_person_hand_item_root.get_children():
+			third_person_hand_item_root.remove_child(child)
+			child.free()
+		_build_held_food(_consumption_item_name)
+		_fit_held_prop_to_palm(item)
+		third_person_hand_item_root.visible = true
+	var body_animation := not _uses_consumption_overlay()
 	if body_animation:
 		play_action_animation(animation, duration)
 	_play_consumption_audio(animation == "drink", duration, start_serial)
@@ -8620,6 +8678,11 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 		if _action_serial != start_serial or not _consumption_pending:
 			return
 		_consumption_pending = false
+		# The item timer and visual clip can tick on different frames. A
+		# finished sip must not consume the next deck command as a cancel.
+		if body_animation and _is_sailing() and third_person_action_animation in [third_person_drink_animation, third_person_eat_animation]:
+			third_person_action_timer = 0.0
+			third_person_action_animation = ""
 		_stop_consumption_audio()
 		# Resolve by identity: sorting, moving or dropping cannot consume another item.
 		if not is_dead and inventory != null and stats != null:
@@ -8628,6 +8691,8 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 				var consumed: bool = inventory.use_index(index, stats)
 				if consumed:
 					stats.changed.emit()
+					if is_instance_valid(rowing_boat) and rowing_boat.has_method("commit_provisions"):
+						rowing_boat.commit_provisions()
 					if item.item_name == "Carne humana":
 						stats.health = 0.0
 						stats.changed.emit()
@@ -8639,8 +8704,8 @@ func _start_consumption(item, animation: String, duration: float, body_animation
 	timer.start()
 
 # Consumption follows the selected item's identity aboard. Upright sailors
-# use the full animation; helm and low-cabin postures keep their body pose
-# while the left arm carries the bottle to the mouth.
+# use the full animation; helm and crouched postures keep their body pose
+# while only the arm carrying the bottle or food leaves its contact.
 func _consume_aboard(item) -> bool:
 	if not _is_sailing() or item == null or _consumption_pending or is_dead or is_sleeping or stats == null:
 		return false
@@ -8671,24 +8736,13 @@ func _consume_aboard(item) -> bool:
 		_store_held_item()
 		if get_held_item() != null:
 			return false
-	_start_consumption(item, kind, _drink_animation_length if kind == "drink" else 2.0, not _uses_sailing_consumption_pose())
+	_start_consumption(item, kind, _drink_animation_length if kind == "drink" else 2.0)
 	return true
 
-# Mouth target for the aboard-consumption left-hand IK: the real head bone
-# plus a small forward offset, so the hand actually reaches the face.
 func _sailing_mouth_target(seat: Transform3D) -> Vector3:
-	var fallback := seat.origin + seat.basis.z * .25 + seat.basis.y * 1.3
-	if third_person_model == null:
-		return fallback
-	var skeleton := _find_skeleton(third_person_model)
-	if skeleton == null:
-		return fallback
-	var head := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_Head"))
-	if head < 0:
-		return fallback
-	var head_pos: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(head).origin
-	var forward := third_person_model.global_transform.basis.z.normalized()
-	return head_pos + forward * .15 - Vector3.UP * .03
+	if not is_instance_valid(_hand_skeleton) or _head_bone_idx < 0:
+		return seat.origin + seat.basis.z * .25 + seat.basis.y * 1.3
+	return ConsumptionPose.mouth(self, _hand_skeleton).origin
 
 func _drink_held_item() -> void:
 	if _consumption_pending or is_dead:
@@ -9360,6 +9414,8 @@ func _sync_held_item() -> void:
 	if _ground_gesture != null:
 		_ground_gesture.apply_equipment()
 		return
+	if _consumption_pending:
+		return
 	# En un puppet no hay inventario real: get_held_item() siempre es null y la
 	# rama vacia desmontaba el rifle construido por _update_puppet_held_item
 	# cada vez que equip_clothing re-sincronizaba (cambio de ropa de un bot =
@@ -9390,6 +9446,7 @@ func _sync_held_item() -> void:
 
 func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 	_generic_hand_grip = false
+	_food_grip = null
 	for stored_visual in _stored_back_visuals:
 		if stored_visual != null and is_instance_valid(stored_visual):
 			# El objeto del hombro sigue visible mientras se usa el otro
@@ -9599,16 +9656,16 @@ func _build_held_food(item_name: String) -> void:
 		_add_named_held_model("res://assets/models/props/fruit/fig.glb", "HeldFig")
 	elif item_name.begins_with("Seta"):
 		_add_named_held_model("res://assets/models/environment/mushrooms/amanita_muscaria_mushroom.glb", "HeldMushroom")
-	elif item_name == "Bayas silvestres" or item_name == "Verduras":
+	elif item_name in ["Bayas", "Bayas silvestres", "Moras", "Verduras"]:
 		for i in range(3):
-			var berry := item_name == "Bayas silvestres"
+			var berry := item_name != "Verduras"
 			_add_held_sphere(third_person_hand_item_root, "HeldProduce%d" % i, Vector3.ONE * 0.025, Vector3((i - 1) * 0.035, 0.012 * (i % 2), 0), Color(0.4, 0.05, 0.12) if berry else Color(0.2, 0.45, 0.08), Vector3.ZERO)
 	else:
 		_build_third_person_pack()
 
 func _build_held_skewer(item_name: String) -> void:
-	# Use a common frame for the stick and food; imported origins differ wildly.
-	_add_held_cylinder(third_person_hand_item_root, "SkewerStick", 0.008, 0.50, Vector3.ZERO, Color(0.3, 0.18, 0.08), Vector3.ZERO)
+	# Stop the stick at the centre of the food, not beyond the bite.
+	_add_held_cylinder(third_person_hand_item_root, "SkewerStick", 0.008, 0.39, Vector3(0, -.055, 0), Color(0.3, 0.18, 0.08), Vector3.ZERO)
 	var food := _load_external_node3d("res://assets/models/props/fish.glb" if item_name == "Pez ensartado" else REAL_MEAT_ON_STICK_MODEL)
 	if food == null:
 		return
@@ -12107,40 +12164,39 @@ func _build_third_person_plastic_bottle() -> void:
 	if _try_add_model_to_parent(third_person_hand_item_root, REAL_PLASTIC_BOTTLE_MODEL, "ThirdPersonPlasticBottle", Vector3(0, 0, -0.12), Vector3(180, 0, 0), Vector3.ONE * 0.015):
 		_fix_bottle_materials(third_person_hand_item_root.get_node("ThirdPersonPlasticBottle"))
 
-# Drink bottle held in the LEFT hand, attached via BoneAttachment3D to the
-# left hand bone so it automatically follows the drink animation's pose.
-func _is_food_visual_name(item_name: String) -> bool:
-	return Item.PERISHABLE_FOODS.has(item_name) or item_name.begins_with("Lata de ") or item_name.begins_with("Seta") or item_name in ["Verduras", "Carne asada"]
-
 func _build_eating_prop() -> void:
 	if not is_instance_valid(_drink_hand_root) or not is_instance_valid(third_person_hand_item_root):
 		return
+	if _drink_grip != null:
+		_clear_third_person_drink_bottle_left_hand()
 	var held = get_held_item()
-	var holding_food: bool = _is_food_visual_name(_puppet_held) if is_puppet else held != null and str(held.item_type) == "food"
+	var holding_food: bool = Item.is_food_visual_name(_puppet_held) if is_puppet else held != null and str(held.item_type) == "food"
 	if not holding_food:
 		return
-	_clear_third_person_drink_bottle_left_hand()
 	# The eating take raises the right hand. Keep the actual held food and
 	# its palm fit instead of copying it into the bottle's left-hand socket.
 	third_person_hand_item_root.visible = true
 	_generic_hand_grip = third_person_hand_item_root.has_node("PalmGripVisual")
 
 func _build_third_person_drink_bottle_left_hand() -> void:
-	if _drink_hand_root == null or not is_instance_valid(_drink_hand_root):
+	if not is_instance_valid(_drink_hand_root) or _drink_hand_root.get_child_count() > 0:
 		return
-	for child in _drink_hand_root.get_children():
-		if child.name == "ThirdPersonDrinkBottleLeft":
-			child.queue_free()
-	var bottle_mesh_center_local := Vector3(-15.22919, 15.60067, -2.003666)
-	var bottle_scale := Vector3.ONE * 0.016
-	var bottle_rot_deg := Vector3(-115, 0, 90)
-	var bottle_basis := Basis.from_euler(Vector3(deg_to_rad(bottle_rot_deg.x), deg_to_rad(bottle_rot_deg.y), deg_to_rad(bottle_rot_deg.z)))
-	var bottle_pos := -(bottle_basis * (bottle_scale * bottle_mesh_center_local)) + Vector3(0, 0.0, 0.0)
-	var ok = _try_add_model_to_parent(_drink_hand_root, REAL_PLASTIC_BOTTLE_MODEL, "ThirdPersonDrinkBottleLeft", bottle_pos, bottle_rot_deg, bottle_scale)
-	if ok:
-		var bottle_node := _drink_hand_root.get_node_or_null("ThirdPersonDrinkBottleLeft")
-		if bottle_node != null:
-			_fix_bottle_materials(bottle_node)
+	var bottle := _load_external_node3d(REAL_PLASTIC_BOTTLE_MODEL)
+	if bottle == null:
+		return
+	var neck := ConsumptionPose.BOTTLE_RIM - ConsumptionPose.BOTTLE_GRIP
+	bottle.name = "ThirdPersonDrinkBottleLeft"
+	bottle.basis = Basis(Quaternion(neck.normalized(), Vector3.LEFT)) * ConsumptionPose.BOTTLE_SCALE
+	bottle.position = -(bottle.basis * ConsumptionPose.BOTTLE_GRIP)
+	var cap := bottle.find_child("Object_3", true, false) as Node3D
+	if cap != null:
+		cap.hide()
+	_fix_bottle_materials(bottle)
+	_drink_hand_root.add_child(bottle)
+	_drink_grip = ConsumptionPose.new(self, true, neck.length() * ConsumptionPose.BOTTLE_SCALE, 4.5 * ConsumptionPose.BOTTLE_SCALE)
+	third_person_hand_item_root.visible = false
+	_generic_hand_grip = false
+	_update_drink_hand_socket()
 
 func _fix_bottle_materials(root: Node) -> void:
 	for child in root.get_children():
@@ -12169,6 +12225,8 @@ func _print_tree_debug(node: Node, depth: int) -> void:
 		_print_tree_debug(child, depth + 1)
 
 func _clear_third_person_drink_bottle_left_hand() -> void:
+	_drink_grip = null
+	_consumption_item_name = ""
 	if is_instance_valid(third_person_hand_item_root):
 		third_person_hand_item_root.visible = _ground_gesture == null or _ground_gesture.grabbed
 		_generic_hand_grip = third_person_hand_item_root.has_node("PalmGripVisual")
@@ -13311,14 +13369,6 @@ func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) 
 		var ik: SkeletonModifier3D = entry.ik
 		if not is_instance_valid(ik):
 			continue
-		if _sailing_consumption_active() and side == "left":
-			# Eating/drinking aboard: the left hand leaves the rig and reaches
-			# the mouth. The right hand keeps the tiller or sheet.
-			var mouth := _sailing_mouth_target(seat)
-			(entry.target as Node3D).global_position = mouth
-			(entry.pole as Node3D).global_position = mouth.lerp(seat.origin, .5) - seat.basis.x * .45 - seat.basis.y * .2
-			ik.influence = move_toward(ik.influence, 1.0, .08)
-			continue
 		if not pose.has(side):
 			ik.influence = 0.0
 			continue
@@ -13338,42 +13388,49 @@ func _update_sailing_ik(pose: Dictionary, view: Transform3D, seat: Transform3D) 
 ## flexion, and wrist orientation around the tiller, sheets, and gunwale.
 func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 	var pose := _sailing_contact_pose
-	if pose.is_empty() and not _sailing_consumption_active():
+	if pose.is_empty():
 		return
 	var inverse := skeleton.global_transform.affine_inverse()
 	for side: String in ["Left", "Right"]:
 		var key := side.to_lower()
-		var eating := _sailing_consumption_active() and key == "left"
-		if not pose.has(key) and not eating:
+		if not pose.has(key):
 			continue
 		var upper := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sArm" % side))
 		var fore := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sForeArm" % side))
 		var hand := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_%sHand" % side))
 		if upper < 0 or fore < 0 or hand < 0:
 			continue
-		var contact: Vector3
-		var palm: Vector3
-		var fingers: Vector3
-		if eating:
-			var progress := _sailing_consumption_progress()
-			var reach := smoothstep(0.0, .18, progress) * (1.0 - smoothstep(.80, 1.0, progress))
-			var rest: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(hand).origin
-			contact = rest.lerp(_sailing_mouth_target(_sailing_contact_seat), reach)
-			palm = third_person_model.global_basis.z.normalized()
-			fingers = _sailing_contact_seat.basis.y.normalized()
-		else:
-			contact = _sailing_contact_view * (pose[key] as Vector3)
-			var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
-			palm = (_sailing_contact_view.basis * (pose.get(key + "_palm", Vector3.DOWN) as Vector3)).slide(axis).normalized()
-			if palm.length_squared() < .1:
-				palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
-			fingers = axis.cross(palm).normalized()
-			var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(upper).origin
-			if fingers.dot(contact - shoulder) < 0:
-				fingers = -fingers
+		var contact: Vector3 = _sailing_contact_view * (pose[key] as Vector3)
+		var axis: Vector3 = (_sailing_contact_view.basis * (pose.get(key + "_axis", Vector3.BACK) as Vector3)).normalized()
+		var palm := (_sailing_contact_view.basis * (pose.get(key + "_palm", Vector3.DOWN) as Vector3)).slide(axis).normalized()
+		if palm.length_squared() < .1:
+			palm = _sailing_contact_seat.basis.z.slide(axis).normalized()
+		var fingers := axis.cross(palm).normalized()
+		var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(upper).origin
+		if fingers.dot(contact - shoulder) < 0:
+			fingers = -fingers
 		var outward := _sailing_contact_seat.basis.x * (1.0 if side == "Left" else -1.0)
 		var elbow := outward * .45 - _sailing_contact_seat.basis.y * .25
 		var cyclic := side == "Right" and bool(pose.get("cyclic", false))
+		if not pose.has("cyclic"):
+			# The rim, line or rail fixes a point, not a rigid hand orientation.
+			# Estimate the forearm direction with the palm included in its reach,
+			# then let the fingers cross the handle at a comfortable diagonal.
+			var reach := contact - shoulder
+			var direction := reach.normalized()
+			var sign_side := 1.0 if side == "Left" else -1.0
+			elbow += direction.cross(palm) * sign_side * .42
+			var hinge := elbow.cross(direction).normalized()
+			var joint := skeleton.get_bone_global_rest(fore).origin
+			var knuckle := skeleton.get_bone_global_rest(hand) * (_grip_rig_for(skeleton, hand, side == "Left").knuckle as Vector3)
+			var a := (skeleton.global_basis * (joint - skeleton.get_bone_global_rest(upper).origin)).length()
+			var b := (skeleton.global_basis * (knuckle - joint)).length()
+			var d := maxf(reach.length(), .001)
+			var bend := acos(clampf((b*b + d*d - a*a) / (2.0 * b * d), -1.0, 1.0))
+			var forearm := direction.rotated(hinge, bend)
+			fingers = (forearm - axis * forearm.dot(axis) * .50).normalized()
+			var relaxed := (hinge * sign_side).rotated(forearm, sign_side * .50)
+			palm = relaxed.lerp(palm, .44).slide(fingers).normalized()
 		var curl := .55 if cyclic else (.95 if bool(pose.get("helm", false)) else .35)
 		_grip_hand(skeleton, upper, fore, hand, side == "Left",
 			inverse * (contact - palm * .025), inverse.basis * fingers, inverse.basis * palm,
@@ -13461,6 +13518,8 @@ func _update_sailing_pose() -> void:
 		# the horizon visibly lean without rolling the whole screen.
 		var base: Transform3D = rowing_boat.global_transform
 		var follow := Transform3D(base.basis * Basis.IDENTITY.slerp((rowing_boat.hull_swell as Transform3D).basis, .3), view.origin)
+		if _flight_view == null:
+			follow.origin = base.origin.lerp(view.origin, .58)
 		var desired := follow * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
 		var pivot := follow * Vector3(0, 2.1, -.6)
 		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
@@ -13588,6 +13647,10 @@ func begin_rowing(boat: Node3D) -> void:
 	_rowing_view_yaw = PI
 	_rowing_view_height = 4.6 if sailing else 3.5
 	_rowing_view_dist = 11.0 if sailing else 7.0
+	if boat.has_method("deck_command"):
+		# Leave the transom and the start of the wake in frame on the 15 m hull.
+		_rowing_view_dist = 15.5
+		_rowing_view_height = 5.4
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 12.5
@@ -13657,26 +13720,24 @@ func update_rowing_pose(time: float) -> void:
 	third_person_model.global_transform = view * base.affine_inverse() * global_transform * rest
 	if standing:
 		# The swell transform replaces the animation's ground correction.
-		# Restore support in the rendered hull's frame (not world Y), including
-		# the large hip-height change while entering the low companionway.
+		# Restore support in the rendered hull's frame, not world Y.
 		_compute_skeleton_ground_target_y()
 		var skeleton := _anim_skel_cache
 		var support_y := INF
 		var inverse_view := view.affine_inverse()
-		for bone in _cached_foot_bones:
-			var foot: Vector3 = inverse_view * (skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin)
-			support_y = minf(support_y, foot.y)
+		if (is_sitting or is_prone) and _cached_hip_bone >= 0 and third_person_action_timer <= 0.0:
+			# In the low takes the toes aren't the support point. Use the
+			# same hip clearance as on land, measured along the heeled deck.
+			var hip: Vector3 = inverse_view * skeleton.to_global(skeleton.get_bone_global_pose(_cached_hip_bone).origin)
+			support_y = hip.y - (.25 if is_sitting else .15) + .025
+		else:
+			for bone in _cached_foot_bones:
+				var foot: Vector3 = inverse_view * (skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin)
+				support_y = minf(support_y, foot.y)
 		if support_y != INF:
 			var local_feet: Vector3 = base.affine_inverse() * global_position
 			third_person_model.global_position += view.basis.y * (local_feet.y + .025 - support_y)
-		if _sailing_consumption_active() and _uses_sailing_consumption_pose():
-			# Keep the crouched body under the roof while the free hand reaches
-			# the mouth; the standing eating clip would raise the head through it.
-			_ensure_sailing_ik()
-			_sailing_contact_pose.clear()
-			_sailing_contact_seat = third_person_model.global_transform.orthonormalized()
-			_sailing_contact_view = view
-		elif not _sailing_ik.is_empty():
+		if not _sailing_ik.is_empty():
 			_clear_sailing_ik()
 	if not standing and third_person_animation_player != null and third_person_animation_player.has_animation(_rowing_animation):
 		third_person_animation_player.seek(time, true)
@@ -13690,25 +13751,25 @@ func update_rowing_pose(time: float) -> void:
 	# on the water no matter how often 1-6 are pressed.
 	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
 	if camera != null and not is_puppet and not debug_view:
+		if standing and rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
+			return
 		# Follow the heave, but only part of the tilt so the hull can also
 		# be seen rocking against the horizon rather than locking to the view.
-		view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
 		var local_actor: Vector3 = rowing_boat.to_local(global_position)
-		var pivot := view * (local_actor + Vector3.UP * (1.35 if _boat_standing else .9))
 		var in_cabin: bool = _boat_standing and rowing_boat.has_method("is_sheltered") and rowing_boat.is_sheltered(local_actor)
+		if not in_cabin:
+			view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
+			if not _boat_standing:
+				view.origin = base.origin.lerp(view.origin, .62)
+		var pivot := view * (local_actor + Vector3.UP * (1.35 if _boat_standing else .9))
 		var desired: Vector3
 		if in_cabin:
-			# Cámara corta dentro del camarote. Nunca atraviesa paredes ni
-			# techo ni se queda abandonada atrás cuando el jugador camina.
-			var short_orbit := Vector3(sin(_rowing_view_yaw) * 1.75, 1.55, cos(_rowing_view_yaw) * 1.75)
-			var cabin_camera := local_actor + short_orbit
-			cabin_camera.x = clampf(cabin_camera.x, -.92, .92)
-			cabin_camera.y = clampf(cabin_camera.y, 1.0, 2.12)
-			cabin_camera.z = clampf(cabin_camera.z, 1.18, 4.68)
-			if rowing_boat.has_method("cabin_half_width"):
-				var cabin_width: float = minf(.92, rowing_boat.cabin_half_width(cabin_camera.z) - .20)
-				cabin_camera.x = clampf(cabin_camera.x, -cabin_width, cabin_width)
-			desired = view * cabin_camera
+			# Work entirely in the rendered cabin frame: a stabilized exterior
+			# orbit can push the camera through the liner on the leeward side.
+			var behind := Vector3(sin(_rowing_view_yaw), 0, cos(_rowing_view_yaw))
+			var low := is_crouching or is_sitting or is_prone
+			desired = view * rowing_boat.cabin_camera_position(local_actor, behind, low)
+			pivot = view * (local_actor + Vector3.UP * (1.13 if low else 1.77))
 		elif _boat_standing:
 			# En cubierta la cámara sigue el cuerpo, no el origen del barco.
 			var follow_offset := Vector3(sin(_rowing_view_yaw) * minf(_rowing_view_dist, 5.5),
@@ -13722,13 +13783,16 @@ func update_rowing_pose(time: float) -> void:
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
 		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * .2
 		if _boat_standing:
-			var fwd := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
+			var fwd := view.basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
 			camera.look_at(pivot + fwd * (.65 if in_cabin else 2.5), view.basis.y)
 		else:
 			camera.look_at(pivot, view.basis.y)
 
 func _set_boat_standing(standing: bool) -> void:
 	_boat_standing = standing
+	# The boat replaces the base clip independently of pose packets. The next
+	# deck action can have the same name as the last one seen before boarding.
+	_puppet_current_anim = ""
 	if standing:
 		# Soltar la rueda libera los IK que dejaban las manos pegadas al
 		# aro incluso después de caminar hacia el camarote.
@@ -13743,9 +13807,8 @@ func _set_boat_standing(standing: bool) -> void:
 			third_person_model.transform = _rowing_model_transform
 		if third_person_animation_player != null and not third_person_idle_animation.is_empty():
 			var clip := third_person_sneak_animation if is_crouching and not third_person_sneak_animation.is_empty() else third_person_idle_animation
-			third_person_animation_player.play(clip, 0.0 if _boat_forced_crouch else .15)
-			if _boat_forced_crouch:
-				third_person_animation_player.advance(0.0)
+			third_person_animation_player.play(clip, 0.0)
+			third_person_animation_player.advance(0.0)
 	else:
 		_boat_forced_crouch = false
 		is_crouching = false
@@ -13775,6 +13838,7 @@ func _set_boat_standing(standing: bool) -> void:
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
 	_clear_sailing_ik()
+	_puppet_current_anim = ""
 	if _flight_view != null:
 		_flight_view.select(camera, FlightView.EXTERIOR)
 		_flight_view = null
@@ -13857,6 +13921,8 @@ func _interact() -> void:
 	target.interact(self)
 
 func _start_fishing_near_water() -> void:
+	if is_instance_valid(rowing_boat) and rowing_boat.has_method("station_target") and rowing_boat.station_target().is_finite():
+		return
 	if not _has_fishing_rod_in_hand():
 		notice.emit(GameLang.t("Necesitas una caña de pescar en la mano.", "You need a fishing rod in your hand."))
 		return
@@ -13977,13 +14043,15 @@ func _start_fishing_near_water() -> void:
 		third_person_animation_player.speed_scale = 1.0
 	# Store the fishing rod back into inventory after fishing ends
 	_store_held_item()
+	if is_instance_valid(rowing_boat) and rowing_boat.has_method("commit_provisions"):
+		rowing_boat.commit_provisions()
 
 func get_interaction_text(viewer = null) -> String:
-	# La interaccion directa [F] con bots esta desactivada: solo chat/voz.
+	# La interaccion directa [F] con bots esta desactivada: solo chat de texto.
 	return ""
 
 func interact(_player: Node) -> void:
-	# Bots: la interaccion [F] esta desactivada (solo chat/voz).
+	# Bots: la interaccion [F] esta desactivada (solo chat de texto).
 	return
 
 func _collect() -> void:
@@ -14137,7 +14205,7 @@ func _find_nearby_feedable_player() -> Node3D:
 			continue
 		if bool(rp.get("is_dead")) or bool(rp.get_meta("proxy_dead", false)):
 			continue
-		# Los bots no se alimentan por [F]: solo chat/voz.
+		# Los bots no se alimentan por [F]: solo chat de texto.
 		if bool(rp.get_meta("is_ai_bot", false)):
 			continue
 		var rpos: Vector3 = (rp as Node3D).global_position
@@ -14249,6 +14317,11 @@ func _get_fishing_water_state() -> Dictionary:
 		var cast_forward := global_transform.basis * Vector3.FORWARD
 		cast_forward.y = 0.0
 		if cast_forward.length_squared() < 0.0001:
+			return result
+		if rowing_boat.has_method("fishing_water_point"):
+			var landing: Vector3 = rowing_boat.fishing_water_point(global_position, cast_forward)
+			if landing.is_finite():
+				return {"near": true, "facing": true, "point": landing}
 			return result
 		var cast_pos := global_position + cast_forward.normalized() * 4.0
 		var boat_main := get_tree().current_scene

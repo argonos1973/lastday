@@ -83,6 +83,7 @@ func check_bottle_timeline():
 		else: actor.cancel_active_action()
 		await process_frame
 		check(not actor._consumption_audio.playing, "Cancelling food stops its bite recording")
+	await check_late_sailor(actor)
 	actor.set_meta("is_ai_bot", true)
 	actor.puppet_apply_visuals("", "Botella de agua", "")
 	actor.puppet_apply(Vector3.ZERO, 0.0, "drink")
@@ -100,6 +101,32 @@ func check_bottle_timeline():
 	check(not actor._consumption_audio.playing, "Bot resuming its activity stops consumption audio")
 	actor.queue_free()
 	await process_frame
+
+func check_late_sailor(actor: VisualActor) -> void:
+	# An arriving observer can see the first sip before learning who has the
+	# helm. The boat then owns the base clip until the sailor stands on deck.
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	var ap := actor.third_person_animation_player
+	actor.puppet_apply_visuals("", "Botella de agua", "")
+	actor.puppet_apply(Vector3.ZERO, 0.0, "drink", 3450)
+	ap.speed_scale = 0.0
+	var bottle := actor._drink_hand_root.get_child(0)
+	actor.puppet_apply(Vector3.ZERO, 0.0, "drink", 3650)
+	check(is_equal_approx(ap.current_animation_position, 3.45) and actor._drink_hand_root.get_child(0) == bottle,
+		"A late sip seeks once and subsequent packets keep its bottle and playback")
+	actor.begin_rowing(ship)
+	actor.puppet_apply(Vector3.ZERO, 0.0, "rowing/Stroke")
+	actor._set_boat_standing(true)
+	actor.puppet_apply_visuals("", "Botella de agua llena", "")
+	actor.puppet_apply(Vector3.ZERO, 0.0, "drink", 3500)
+	await process_frame
+	await process_frame
+	check(ap.current_animation == actor.third_person_drink_animation and actor._consumption_audio.playing,
+		"The next deck sip after leaving the helm plays its own clip and sound")
+	actor.puppet_apply(Vector3.ZERO, 0.0, "idle")
+	actor.end_rowing(Vector3.ZERO)
+	ship.free()
+
 func run():
 	var actor := Actor.new()
 	root.add_child(actor)

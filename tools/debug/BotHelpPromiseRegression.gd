@@ -135,6 +135,28 @@ func run() -> void:
 		"Rechazar el auxilio por peligro no deja una promesa pendiente")
 	carlos["aggro_target"] = null
 
+	# La charla ordinaria no puede silenciar un aviso de peligro, ni
+	# siquiera mientras se redacta una respuesta en otro hilo.
+	kael["aggro_target"] = mgr.bots[904].proxy
+	kael["_chat_cd"] = 20.0
+	kael["_chat_inbox"] = {"from_id": 901, "intent": "greet", "text": "Hola"}
+	kael["_chat_reply_ready"] = Time.get_ticks_msec() + 6000
+	mgr._chat_pair_until["902:903"] = Time.get_ticks_msec() + 60000
+	mgr._chat_pending = {"bot_id": 901, "to_id": 7, "kind": "reply"}
+	mgr._bot_chat_tick(kael)
+	check(carlos.get("_meet_promise", {}).get("id") == 903 and mgr._chat_pending.get("bot_id") == 901
+		and kael._chat_inbox.get("from_id") == 901,
+		"El auxilio llega al líder sin esperar al saludo ni interrumpir la respuesta de otra persona")
+	kael["_chat_inbox"] = {}
+	mgr._chat_pending = {}
+	mgr._chat_pair_until.clear()
+	kael["_chat_cd"] = 0.0
+	mgr._bot_chat_tick(kael)
+	check(mgr.chat_log.filter(func(msg): return msg.from_id == 903 and msg.kind == "help").size() == 1,
+		"Un mismo peligro no provoca gritos de auxilio en cada ciclo social")
+	kael["aggro_target"] = null
+	mgr._clear_meet_promise(carlos)
+
 	# --- 1) El grito de socorro crea la promesa ---
 	mgr.on_chat_received(902, 903, "Kael", "socorro, un lobo me mata")
 	check(int(carlos.get("_meet_id", 0)) == 903, "El grito fija _meet_id hacia el aliado")
@@ -191,6 +213,24 @@ func run() -> void:
 	check(int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused2,
 		"Un grito inalcanzable (>450 m) no cuenta")
 	kproxy.global_position = Vector3(100, 0.4, 0)
+
+	# Un bloqueo aprendido después de aceptar tampoco es un desplante.
+	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec(), "point": kproxy.global_position}
+	carlos["_meet_id"] = 903
+	carlos["_unreachable"] = [{"pos": kproxy.global_position, "until": Time.get_ticks_msec() * 0.001 + 60.0}]
+	mgr._meet_promise_check(carlos)
+	check(carlos._meet_promise.is_empty() and carlos._meet_id == 0
+		and int(mgr.get_bot_relationship(903, "bot_902").get("refused", 0)) == refused2,
+		"Un camino imposible cancela el rescate sin crear una deuda con la víctima")
+	carlos.erase("_unreachable")
+
+	mgr.on_chat_received(902, 903, "Kael", "¡Socorro!")
+	carlos["_meet_promise"]["t"] = Time.get_ticks_msec() - mgr.BOT_HELP_PROMISE_MS - 1
+	carlos["health"] = 20.0
+	mgr._meet_promise_check(carlos)
+	check(carlos._meet_promise.is_empty() and int(rel_kc.get("refused", 0)) == refused2,
+		"Una lesión grave que impide terminar el rescate no cuenta como abandono")
+	carlos["health"] = 100.0
 
 	# --- 6) Promesa caducada (2 min sin llegar) cuenta aunque _meet_id siga ---
 	carlos["_meet_promise"] = {"id": 903, "kind": "help", "t": Time.get_ticks_msec() - 130000, "point": kproxy.global_position}

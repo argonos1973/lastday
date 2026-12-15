@@ -1,11 +1,13 @@
 shader_type spatial;
-// A low breaking crest, anchored to three water samples on the same side of
-// the moving hull. A subdivided plane is shared by the two sides.
+// Each side follows the immersed sections, from the breaking entry wave
+// along the waterline to the shoulder of the wake.
 render_mode cull_disabled, depth_draw_never, diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 entry;
-uniform vec3 middle;
+uniform vec3 shoulder;
 uniform vec3 beam;
+uniform vec3 quarter;
+uniform vec3 exit_point;
 uniform float side;
 uniform float beam_scale;
 uniform float pressure;
@@ -14,24 +16,30 @@ uniform sampler2D foam_cells : repeat_enable, filter_linear_mipmap;
 
 varying vec2 drift_uv;
 
+vec3 arc(vec3 a, vec3 mid, vec3 b, float t) {
+	return mix(a, b, t) + 4.0 * t * (1.0-t) * (mid - .5*(a+b));
+}
+
 void vertex() {
 	float u = UV.x;
 	float t = UV.y;
-	float ramp = smoothstep(0.0, .20, t);
-	vec3 root = mix(mix(entry, middle, min(2.0 * t, 1.0)), beam, max(2.0 * t - 1.0, 0.0));
+	vec3 root = t < .5 ? arc(entry, shoulder, beam, t*2.0)
+		: arc(beam, quarter, exit_point, t*2.0-1.0);
 	// Flow is integrated by the boat. Acceleration changes the drift rate,
 	// without moving the entire pattern abruptly as TIME * speed would.
-	float phase = t * abs(beam.z - entry.z) - flow;
+	float phase = abs(root.z - entry.z) - flow;
 	float chop = sin(phase * 9.0 + side * 4.0) * .17 + sin(phase * 16.0 - u * 5.0) * .11;
-	float width = (.16 + 1.5 * sqrt(t)) * sqrt(beam_scale) * (.36 + .64 * pressure);
-	float curl = (1.0 - smoothstep(.16, .95, t)) * ramp;
+	float width = (.30 + 1.48 * sqrt(t) + .28 * smoothstep(.72, 1., t))
+		* beam_scale * (.40 + .60 * pressure);
+	float curl = (1.0 - smoothstep(.10, .52, t)) * smoothstep(.0, .12, t);
+	curl += .30 * smoothstep(.64, .92, t);
 	float crest = sin(PI * pow(u, .7));
-	float lift = curl * (.07 + .24 * pressure) * (.90 + chop) * crest * crest;
-	root.x += side * (width * u * (1.0 + chop * .4) - .07);
-	root.y += .026 + lift;
+	float lift = curl * (.065 + .30 * pressure) * sqrt(beam_scale) * (.92 + chop) * crest * crest;
+	root.x += side * (width * u * (1.0 + chop * .45) - .10 * beam_scale);
+	root.y += .022 + lift;
 	VERTEX = root;
-	NORMAL = normalize(vec3(side * (u - .36) * 2.0 * curl, 1.0, .25 * curl));
-	drift_uv = vec2((u * 1.8 - t) * side, phase);
+	NORMAL = normalize(vec3(side * (u - .36) * 2.0 * curl, 1.0, .25 * curl * sign(entry.z)));
+	drift_uv = vec2((u * 1.8 - t * 2.) * side, phase);
 }
 
 float hash(vec2 p) {
@@ -54,13 +62,14 @@ void fragment() {
 	float cell = texture(foam_cells, drift_uv * vec2(.37, .25) + .023 * clump).r;
 	float lace = 1.0 - smoothstep(.055, .38, cell);
 	float bubbles = .26 * clump + .30 * fleck + .44 * lace;
-	float mask = 1.0 - smoothstep(.48, 1., UV.x + (.5 - clump) * .32);
-	float edge = smoothstep(0., .12, UV.y) * (1. - smoothstep(.32, .98, UV.y));
-	float white = smoothstep(.20, .79, bubbles + mask * .11);
+	float waist = smoothstep(.18, .54, UV.y) * (1. - smoothstep(.62, .96, UV.y));
+	float mask = 1.0 - smoothstep(.32, 1., UV.x * (1. + waist) + (.5 - clump) * .44);
+	float edge = smoothstep(0., .065, UV.y) * (1. - smoothstep(.86, 1., UV.y));
+	float white = smoothstep(.17, .76, bubbles + mask * .16 - .10 * waist);
 	ALBEDO = mix(vec3(.20, .52, .55), vec3(.97, .99, 1.), white);
 	BACKLIGHT = ALBEDO * .26;
 	ROUGHNESS = .35 + .5 * white;
 	SPECULAR = .32;
-	ALPHA = mask * edge * smoothstep(0., .5, pressure) * (.22 + .76 * white)
-		* smoothstep(.0, .23, UV.x) * (1.0 - smoothstep(.85, 1.0, UV.x));
+	ALPHA = mask * edge * smoothstep(0., .42, pressure) * (.12 + .86 * white)
+		* smoothstep(.0, .105, UV.x) * (1.0 - smoothstep(.85, 1.0, UV.x));
 }

@@ -93,6 +93,46 @@ func remove_index(index: int, amount := 1):
 	changed.emit()
 	return removed
 
+## Test the final load, not the intermediate state with both a meal and its
+## ingredient. A single fish frees a slot; one fish from a stack does not.
+func can_receive_food(meal: Item, ingredient: Item = null) -> bool:
+	if meal == null or meal.item_type != "food" or meal.quantity != 1:
+		return false
+	var slots := get_stored_count()
+	var weight := get_total_weight() + meal.weight
+	if ingredient != null:
+		if not items.has(ingredient) or ingredient.item_type != "food" or ingredient.quantity < 1:
+			return false
+		weight -= ingredient.weight
+		if ingredient.quantity == 1:
+			slots -= 1
+	if weight > max_weight:
+		return false
+	if slots < max_slots:
+		return true
+	for other in items:
+		if other != ingredient and other.can_stack_with(meal):
+			return true
+	return false
+
+func receive_food(meal: Item, ingredient: Item = null) -> bool:
+	if not can_receive_food(meal, ingredient):
+		return false
+	if ingredient == null:
+		return add_item(meal)
+	# Only add_item publishes the change. An observer must never save half
+	# of a transaction, or resolve a second, identically named stack.
+	var slot := items.find(ingredient)
+	ingredient.quantity -= 1
+	if ingredient.quantity == 0:
+		items.remove_at(slot)
+	if add_item(meal):
+		return true
+	if ingredient.quantity == 0:
+		items.insert(slot, ingredient)
+	ingredient.quantity += 1
+	return false
+
 func refill_water_bottle(item):
 	# Validate the whole replacement before changing quantities or emitting signals.
 	if item == null or not items.has(item) or item.quantity <= 0 or item.item_name not in ["Botella de plastico", "Botella de agua", "Botella de agua llena"]:

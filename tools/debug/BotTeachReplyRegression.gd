@@ -9,6 +9,10 @@ class FakeNet extends Node:
 class Arena extends Node3D:
 	var server_proxies := {}
 	var net: FakeNet
+	func _default_river_segments() -> Array:
+		return [{"center": Vector3(5, 0, 5)}, {"center": Vector3(65, 0, 65)},
+			{"center": Vector3(130, 0, 5)},
+			{"center": Vector3(110, 0, 110), "potable": false}]
 
 class Manager extends SurvivorBotManager:
 	pass
@@ -39,6 +43,24 @@ func run() -> void:
 	var b := {"bot_id": 902, "proxy": proxy, "name": "Carlos", "faction": "friendly", "thirst": 20.0}
 	m.bots[902] = b
 	m._ensure_bot_memory(902)
+	teacher.position = Vector3(5, 0, 5)
+	for message in ["¿Dónde hay agua?", "¿Hay agua aquí?", "Aquí no hay agua", "No queda agua aquí",
+			"There isn't any water here", "I can't find water here"]:
+		m.on_chat_received(902, 8, "Profe", message)
+	check(b._mem.known_locations.is_empty() and b.get("drink_at", Vector3.INF) == Vector3.INF,
+		"asking about water or reporting its absence cannot send a thirsty bot to dry land")
+	check(int(m.get_bot_relationship(902, "player_8").get("helped", 0)) == 0,
+		"no social credit for a question")
+	for comment in ["No tengo agua aquí", "I have water here", "Tengo comida aquí"]:
+		m.on_chat_received(902, 8, "Profe", comment)
+	check(b._mem.known_locations.is_empty() and b.get("drink_at", Vector3.INF) == Vector3.INF,
+		"talking about personal supplies here does not mark a source on the map")
+	for doubt in ["No sé si hay agua aquí", "Quizá hay agua cerca", "Maybe there's water here", "I'm not sure there's water here"]:
+		m.on_chat_received(902, 8, "Profe", doubt)
+	check(b._mem.known_locations.is_empty() and b.get("drink_at", Vector3.INF) == Vector3.INF
+		and int(m.get_bot_relationship(902, "player_8").get("helped", 0)) == 0,
+		"a guess is not a report, even if there really is water at that location")
+	net.sent.clear()
 	# Llenar el historial antes de contestar reproduce el límite real del
 	# monitor: enviar otro mensaje ya no aumenta el tamaño de chat_log.
 	for i in m.BOT_CHAT_LOG_MAX:
@@ -58,6 +80,43 @@ func run() -> void:
 	check(b.drink_at == teacher.position, "the second teaching changes the water destination")
 	check(b._mem.known_locations.size() == 2, "both separate water sources are retained")
 	check(b.drink_walk_t == 0.0 and b._drink_best_d == INF, "a new destination does not inherit the previous route timeout")
+	var helped := int(m.get_bot_relationship(902, "player_8").get("helped", 0))
+	for dry in [Vector3(-75, 0, -75), Vector3(110, 0, 110)]:
+		teacher.position = dry
+		m.on_chat_received(902, 8, "Profe", "Aquí hay agua")
+		check(b.drink_at == Vector3(65, 0, 65) and b._mem.known_locations.size() == 2
+			and "no" in net.sent.back().text.to_lower(), "a dry or undrinkable tip cannot replace a real water trip")
+	check(int(m.get_bot_relationship(902, "player_8").get("helped", 0)) == helped,
+		"an unusable tip earns no trust and is never passed on")
+	teacher.position = Vector3(-35, 0, 5)
+	m.on_chat_received(902, 8, "Profe", "Oye, ¿dónde hay agua?")
+	check("40 m" in net.sent.back().text and "este" in net.sent.back().text
+		and b.drink_at == Vector3(65, 0, 65) and b._mem.known_locations.size() == 2,
+		"directions use memory relative to the player without changing the current water trip")
+	teacher.position.x += 10
+	m.on_chat_received(902, 8, "Profe", "¿A qué distancia?")
+	check("30 m" in net.sent.back().text, "a follow-up recomputes the distance from the new position")
+	m.on_chat_received(902, 8, "Profe", "¿Y comida?")
+	check("comida" in net.sent.back().text and not "30 m" in net.sent.back().text,
+		"changing topic never reports a water source as food")
+	teacher.position = Vector3(130, 0, 5)
+	b["_unreachable"] = [{"pos":teacher.position, "until":Time.get_ticks_msec() * 0.001 + 60.0}]
+	m.on_chat_received(902, 8, "Profe", "Aquí hay agua")
+	check(b.drink_at == Vector3(65, 0, 65) and b._mem.known_locations.size() == 2
+		and int(m.get_bot_relationship(902, "player_8").helped) == helped,
+		"a real but unreachable spring does not replace the current route or earn credit")
+	b.erase("_unreachable")
+	b["_bad_water"] = [{"pos": teacher.position, "until": Time.get_ticks_msec() / 1000.0 + 60.0}]
+	m.on_chat_received(902, 8, "Profe", "Aquí hay agua")
+	check("no" in net.sent.back().text.to_lower() and b._mem.known_locations.size() == 2,
+		"a rejected water tip is not acknowledged as learned")
+	b.erase("_bad_water")
+	m.on_chat_received(902, 8, "Profe", "There's no water here")
+	check(b.drink_at == Vector3(65, 0, 65), "English negation does not teach a spring")
+	m.on_chat_received(902, 8, "Profe", "There's water here")
+	check(b.drink_at == teacher.position and b._mem.known_locations.size() == 3,
+		"an English report can teach a real spring once the route is open")
+	teacher.position = Vector3(65, 0, 65)
 	var ally := {"proxy":proxy, "_mem":{"known_locations":{
 		"taught:dry":{"kind":"water", "pos":[65,0,65]},
 		"taught:spring":{"kind":"water", "pos":[76,0,65]}}}}

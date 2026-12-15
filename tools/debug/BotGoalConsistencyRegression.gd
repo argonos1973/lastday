@@ -49,6 +49,7 @@ func run() -> void:
 	manager._ai_note_foe_intel(b, null, Vector3(80, 0, 80), "heard")
 	check(b._last_foe_pos == b._foe_mem.pos and b._foe_mem.src == "heard",
 		"Accepted newer clue updates both representations consistently")
+	stats.free()
 	proxy.free()
 	manager.free()
 	print("BOT_GOAL_CONSISTENCY errors=", errors)

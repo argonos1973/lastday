@@ -1,5 +1,6 @@
 extends MeshInstance3D
-# World-space wave ribbons: samples stay on the lake while the hull turns.
+# World-space wave ribbons: samples stay on the water while the hull turns.
+const Swell = preload("res://scripts/SeaSwell.gd")
 const LIFETIME := 8.0
 const SAMPLE_INTERVAL := 0.08
 var samples: Array[Dictionary] = []
@@ -10,7 +11,7 @@ var last_sample := Vector3.ZERO
 var last_strength := 0.0
 var track := 0
 var surface_height: Callable
-# Larger hulls (the sloop) throw proportionally wider and longer crests.
+# Set by the beam at the waterline, not the maximum width at the deck.
 var wake_scale := 1.0
 
 func _ready() -> void:
@@ -40,7 +41,7 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 	# A restart or reversal must not connect two unrelated trails across the hull.
 	if strength > 0.06 and last_strength <= 0.06:
 		track += 1
-	if not samples.is_empty() and stern.distance_to(last_sample) > 2.0:
+	if not samples.is_empty() and samples.back().track == track and stern.distance_to(last_sample) > 2.0:
 		track += 1
 	last_strength = strength
 	while not samples.is_empty() and clock - float(samples[0].born) > LIFETIME:
@@ -59,53 +60,68 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 		and not samples.is_empty() and samples.back().track == track)
 	if tip:
 		samples.append({"pos": stern, "right": Vector3(right.x, 0, right.z).normalized(),
-			"born": clock, "strength": strength, "distance": distance_along, "track": track})
-	_rebuild()
+			"born": clock, "strength": strength, "distance": distance_along + stern.distance_to(last_sample), "track": track})
+	if not samples.is_empty() or mesh.get_surface_count() > 0:
+		_rebuild()
 	if tip:
 		samples.pop_back()
 
 func _rebuild() -> void:
 	var surface := mesh as ImmediateMesh
 	surface.clear_surfaces()
-	if surface_height.is_valid():
-		for sample in samples:
-			var p: Vector3 = sample.pos
-			var right: Vector3 = sample.right
-			right.y = 0
-			p.y = surface_height.call(p) + .02
-			right.y = (float(surface_height.call(p+right))-float(surface_height.call(p-right)))*.5
-			sample.pos = p
-			sample.right = right
 	if samples.size() < 2:
 		return
+	for sample in samples:
+		var age: float = clock - sample.born
+		var p: Vector3 = sample.pos
+		# Width starts at the transom. Wave propagation depends on the speed
+		# when the sample was shed, not how fast the boat is moving now.
+		sample.span = .54 * wake_scale + age * (.34 + .82 * float(sample.strength))
+		sample.width = .38 * wake_scale + age * .17
+		sample.lift = Vector2.ZERO
+		if surface_height.is_valid() and Swell.BOUNDS.has_point(Vector2(p.x, p.z)):
+			# Fit both arms independently. Extrapolating the slope of the
+			# centre metre left the outer crests suspended over the troughs.
+			var reach: float = sample.span + sample.width
+			var cross_beam: Vector3 = sample.right * reach
+			var y: float = surface_height.call(p)
+			p.y = y + .02
+			sample.pos = p
+			sample.lift = Vector2(surface_height.call(p + cross_beam) - y,
+				surface_height.call(p - cross_beam) - y) / reach
 	# Two widening pairs of crests plus broken turbulence down the middle.
-	# Vertices stay in world space; turning the hull cannot rotate old water.
+	# Each continuous strip shares its vertices; never bridge separate tracks.
 	for band in [-2.0, -1.0, 0.0, 1.0, 2.0]:
 		var begun := false
-		for index in range(1, samples.size()):
-			if samples[index].track != samples[index - 1].track:
+		for index in samples.size():
+			var sample := samples[index]
+			var last: bool = index + 1 == samples.size() or sample.track != samples[index + 1].track
+			if not begun and last:
 				continue
 			if not begun:
-				surface.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				surface.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 				begun = true
-			for vertex in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(1, -1), Vector2i(1, -1), Vector2i(0, 1), Vector2i(1, 1)]:
-				_append_vertex(surface, samples[index - 1 + vertex.x], band, float(vertex.y))
-		if begun:
-			surface.surface_end()
+			_append_vertex(surface, sample, band, -1.0)
+			_append_vertex(surface, sample, band, 1.0)
+			if last:
+				surface.surface_end()
+				begun = false
 
 func _append_vertex(surface: ImmediateMesh, sample: Dictionary, band: float, edge: float) -> void:
 	var age: float = clock - float(sample.born)
-	var fade := smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.4, LIFETIME, age))
-	var width := (0.36 + age * 0.125) * wake_scale
-	var expansion := (0.48 + age * (0.32 + float(sample.strength) * 0.18)) * wake_scale
+	var fade := smoothstep(0.0, .055, age) * (1.0 - smoothstep(.75, LIFETIME, age))
+	var width: float = sample.width
+	var expansion: float = sample.span
 	if absf(band) == 2.0:
-		expansion *= 1.48
-		fade *= 0.33
+		expansion *= 1.40
+		fade *= .46
 	if band == 0.0:
-		width = (0.72 + age * 0.22) * wake_scale
-		fade *= 0.66 * (1.0 - smoothstep(0.5, 5.5, age))
-	var center: Vector3 = sample.pos + sample.right * signf(band) * expansion
+		width = .87 * wake_scale + age * .36
+		fade *= .90 * (1.0 - smoothstep(1.0, 6.5, age))
+	var x := signf(band) * expansion + edge * width
+	var vertex: Vector3 = sample.pos + sample.right * x
+	vertex.y += absf(x) * (sample.lift.x if x >= 0 else sample.lift.y)
 	surface.surface_set_normal(Vector3.UP)
 	surface.surface_set_color(Color(1 if band != 0.0 else 0, age / LIFETIME, float(sample.strength), fade * sqrt(float(sample.strength))))
 	surface.surface_set_uv(Vector2((edge + 1.0) * 0.5, float(sample.distance)))
-	surface.surface_add_vertex(center + sample.right * edge * width)
+	surface.surface_add_vertex(vertex)

@@ -13,12 +13,16 @@ static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 		var visual := boat.get("visual") as Node3D
 		if not is_instance_valid(visual) or not visual.is_visible_in_tree():
 			continue
-		var transform: Transform3D = boat.water_mask_transform() if boat.has_method("water_mask_transform") else visual.global_transform
-		var inverse := transform.affine_inverse()
+		var inverse := visual.global_transform.affine_inverse()
 		for axis in 3:
 			rows[count*3+axis] = Vector4(inverse.basis.x[axis], inverse.basis.y[axis],
 				inverse.basis.z[axis], inverse.origin[axis])
-		kinds[count] = 2.0 if boat.has_method("rider_pose") else (1.0 if boat.get("boat_id") == "east" else 0.0)
+		# Aurora now has its own shell and raised sole, not a scaled sloop.
+		match boat.get("boat_id"):
+			"eastlarge": kinds[count] = 3.0
+			"eastsail": kinds[count] = 2.0
+			"east": kinds[count] = 1.0
+			_: kinds[count] = 0.0
 		count += 1
 		if count == MAX_BOATS:
 			break

@@ -10,6 +10,7 @@ class TestMain extends "res://scripts/Main.gd":
 class ProbeNet extends "res://scripts/NetworkManager.gd":
 	var replies: Dictionary = {}
 	var gifts: Array = []
+	var messages: Array = []
 	var client_world: Node
 
 	func _dispatch_regrowth_event(method: String, args: Array) -> void:
@@ -22,6 +23,8 @@ class ProbeNet extends "res://scripts/NetworkManager.gd":
 
 	func _on_connected_to_server() -> void:
 		is_connected = true
+		chat_message_received.connect(func(sender, _name, text, _target, _recipient, _group):
+			messages.append({"sender": sender, "text": text}))
 		var id := multiplayer.get_unique_id()
 		players[id] = {"name":"Probe", "ready":true}
 		_register_player.rpc_id(1, id, "Probe", client_id, _join_password)
@@ -189,6 +192,7 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	check(clients.all(func(view): return view.world_actions_by_id.has(bot.campfire_id) and view.world_actions_by_id[bot.campfire_id].get_meta("lit", false)),
 		"both real clients receive the completed campfire ignition")
 	await check_resource_regrowth(main, a, b, clients)
+	await check_chat_delivery(main, manager, a, b, clients)
 	for peer in [a, b]:
 		peer.client_world = null
 	for view in clients:
@@ -199,6 +203,62 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	proxy.free()
 	manager.free()
 	main.net.is_dedicated_server = old_dedicated
+
+func check_chat_delivery(main, manager: SurvivorBotManager, a: ProbeNet, b: ProbeNet, clients: Array) -> void:
+	var id := a.multiplayer.get_unique_id()
+	var human := Node3D.new()
+	main.add_child(human)
+	main.server_proxies[id] = human
+	main.survivor_bot_mgr = manager
+	manager._spawn_bot(manager.BOT_CONFIGS[1])
+	var donor: Dictionary = manager.bots[902]
+	donor.team_leader_id = id
+	donor.proxy.global_position = Vector3(100, 0.4, 100)
+	human.global_position = donor.proxy.global_position + Vector3.RIGHT * 3.0
+	donor.proxy.set_meta("saved_inventory", [{"name":"Botella de agua llena", "type":"water", "quantity":2, "use_value":35.0}])
+	var before: int = main._dropped_items.size()
+	a.send_chat_message.rpc_id(1, "Do you have water?", 902, "")
+	await wait_for(func(): return a.messages.size() >= 2)
+	check(a.messages.size() == 2 and a.messages[1].sender == 902 and "2" in a.messages[1].text and b.messages.is_empty()
+		and main._dropped_items.size() == before and manager._bot_drink_count(donor.proxy) == 2,
+		"asking about stock answers privately without creating a world pickup")
+	a.messages.clear()
+	a.send_chat_message.rpc_id(1, "Dame agua", 902, "")
+	await wait_for(func(): return a.messages.size() >= 2)
+	check(a.messages.size() == 2 and a.messages[0].sender == id and a.messages[1].sender == 902 and b.messages.is_empty(),
+		"the request and reply arrive once, in order, only in the requester's DM")
+	check(main._dropped_items.size() == before + 1 and manager._bot_drink_count(donor.proxy) == 1,
+		"a chat delivery moves just one bottle from the stack to the world")
+	if main._dropped_items.size() > before:
+		var drop: Dictionary = main._dropped_items.back()
+		check(await wait_for(func(): return clients.all(func(view): return view.world_actions_by_id.has(drop.id))),
+			"both connected clients see the same collectible without rejoining")
+		check(manager._find_nearby_valuable_loot(donor, 4.0).is_empty() and main._claim_world_pickup(drop.id, id),
+			"the recipient can collect the bottle before the donor takes it back")
+		b.release_pickup_claim.rpc_id(1, drop.id)
+		b.request_pickup_claim.rpc_id(1, drop.id)
+		await wait_for(func(): return b.replies.has(drop.id))
+		check(b.replies.get(drop.id) == false and main._pickup_claims.get(drop.id) == id,
+			"another client cannot release or take over the chat delivery")
+		a.release_pickup_claim.rpc_id(1, drop.id)
+		check(await wait_for(func(): return not main._pickup_claims.has(drop.id)), "the recipient may release the delivery")
+	donor.proxy.set_meta("saved_inventory", [{"name":"Lata de judias abierta", "type":"food", "quantity":1,
+		"weight":0.2, "use_value":12.0, "durability":2.0, "max_durability":10.0, "spoilage":0.4}])
+	a.send_chat_message.rpc_id(1, "Dame comida", 902, "")
+	await wait_for(func(): return a.messages.size() >= 4)
+	var tin: Dictionary = main._dropped_items.back()
+	var preserved := func(view) -> bool:
+		var action = view.world_actions_by_id.get(tin.id)
+		return is_instance_valid(action) and action.get_meta("item_durability", 0.0) == 2.0 \
+			and action.get_meta("item_max_durability", 0.0) == 10.0 and is_equal_approx(action.get_meta("item_spoilage", 0.0), 0.4)
+	check(tin.get("type") == "food" and await wait_for(func(): return clients.all(preserved)),
+		"both clients receive the actual remaining portions and spoilage")
+	main.server_proxies.erase(id)
+	main.server_proxies.erase(902)
+	main.net.players.erase(902)
+	main.survivor_bot_mgr = null
+	donor.proxy.free()
+	human.free()
 
 func wait_for(predicate: Callable) -> bool:
 	var deadline := Time.get_ticks_msec()+3000

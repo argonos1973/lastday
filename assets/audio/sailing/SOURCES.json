@@ -32,13 +32,13 @@
       "filters": "highpass=f=75,lowpass=f=2600"
     },
     "hull_rush_loop": {
-      "duration": 9.6,
+      "duration": 7.1,
       "peak_dbfs": -8,
       "format": "24 kHz mono PCM16",
       "loop": true,
       "source": "andarporagua.mp3",
-      "start": 0.4,
-      "filters": "highpass=f=90,lowpass=f=3800,acompressor=threshold=0.08:ratio=3:attack=20:release=180"
+      "start": 1.4,
+      "filters": "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=130"
     },
     "gybe_bang": {
       "duration": 0.7,
@@ -50,31 +50,31 @@
       "filters": "silenceremove=start_periods=1:start_threshold=-35dB:start_silence=0.01,lowpass=f=2200,atrim=duration=0.7"
     },
     "wave_slap_1": {
-      "duration": 0.9,
+      "duration": 0.84,
       "peak_dbfs": -6,
       "format": "24 kHz mono PCM16",
       "loop": false,
       "source": "objetocaeagua.mp3",
-      "start": 2.43,
-      "filters": "highpass=f=80,lowpass=f=4200"
+      "start": 2.47,
+      "filters": "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=180,afade=t=out:st=0.4:d=0.44"
     },
     "wave_slap_2": {
-      "duration": 0.9,
+      "duration": 0.84,
       "peak_dbfs": -6,
       "format": "24 kHz mono PCM16",
       "loop": false,
       "source": "objetocaeagua.mp3",
-      "start": 4.78,
-      "filters": "highpass=f=80,lowpass=f=4200"
+      "start": 4.91,
+      "filters": "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=180,afade=t=out:st=0.4:d=0.44"
     },
     "wave_slap_3": {
-      "duration": 0.9,
+      "duration": 0.84,
       "peak_dbfs": -6,
       "format": "24 kHz mono PCM16",
       "loop": false,
       "source": "objetocaeagua.mp3",
-      "start": 7.08,
-      "filters": "highpass=f=80,lowpass=f=4200"
+      "start": 7.185,
+      "filters": "highpass=f=55,lowpass=f=5800,acompressor=threshold=0.013:ratio=5:attack=1.5:release=180,afade=t=out:st=0.4:d=0.44"
     },
     "rigging_creak_1": {
       "duration": 1.2,

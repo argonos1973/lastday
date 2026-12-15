@@ -10,14 +10,18 @@ const CYCLE := 2.0
 const MAX_SPEED := 3.2
 const HULL_MARGIN := 3.0
 const BOARD_REACH := 4.6
-const WATER_Y := 0.24
+const WATER_Y := FLOAT_OFFSET
 const STAND_Y := 0.5
 const COMPANION_SEAT := Vector3(0, 0.5, 1.55)
 const COMPANION_REACH := 9.0
 # El sync_player_state llega a ~20 Hz; 8 s sin actividad = transporte muerto.
 const PEER_TIMEOUT_MS := 8000
 const OAR_SPLASH_PATH := "res://objetocaeagua.mp3"
-const WAKE_LOOP_PATH := "res://andarporagua.mp3"
+const WAKE_LOOP_PATH := "res://assets/audio/sailing/hull_rush_loop.wav"
+# Half-width at y=.27, flare (dx/dy), longitudinal station, bow to stern.
+# The sheer is considerably wider than the part actually cutting the water.
+const SKIFF_SECTIONS := [Vector3(.17, 1.2, 2.18), Vector3(.57, .9, 1.33),
+	Vector3(.71, .9, 0), Vector3(.69, .85, -1.3), Vector3(.58, .8, -2.45)]
 
 var lake_center := Vector3.ZERO
 var lake_size := Vector2(150, 90)
@@ -68,6 +72,9 @@ var _fx_velocity := Vector3.ZERO
 var _external_push := Vector3.ZERO
 var _external_push_age := 999.0
 var _hull_impact_cooldown := 0.0
+var _bow_crests: Array[MeshInstance3D] = []
+var _bow_flow := 0.0
+var _bow_travel := 1.0
 var _bow_foam: Array[GPUParticles3D] = []
 var _bow_spray: Array[GPUParticles3D] = []
 var _oar_foam: Array[GPUParticles3D] = []
@@ -102,6 +109,7 @@ func _ready() -> void:
 			animation_player = players[0]
 			animation_player.play("Animation")
 			animation_player.pause()
+		_create_hull_wash()
 		_create_water_fx()
 		# Neither hull nor wake belongs in the lake's cached reflection.
 		for part in find_children("*", "GeometryInstance3D", true, false):
@@ -703,10 +711,22 @@ func _local_input() -> Vector2:
 # Presentation only. Sample the swell in world space so turning or orbiting
 # the camera does not restart a wave. Lake chop is smaller than open sea.
 func view_swell(seconds: float) -> Transform3D:
+	var underway := smoothstep(.04, 1.8, _fx_speed)
+	var pose: Transform3D
 	if Coast.BOUNDS.has_point(Vector2(global_position.x, global_position.z)):
-		return _sea_swell(seconds)
-	var underway := smoothstep(.04, 1.1, _fx_speed)
-	return Swell.pose(global_position, global_basis, seconds, underway * .32)
+		pose = _sea_swell(seconds)
+	else:
+		pose = Swell.pose(global_position, global_basis, seconds, underway * .29)
+		# The lake has ripples, not ocean waves. Never lift the keel clear.
+		pose.origin.y *= .34
+	# Settle into the water under way. The pull rocks the boat back and
+	# drives it forward; on recovery it settles bow first. No collider motion.
+	var pull := sin(TAU * rowing_time / CYCLE) if rowing else 0.0
+	var travel := signf(_fx_velocity.dot(global_basis.z))
+	pose.origin.y -= underway * (.063 + .013 * pull)
+	pose.origin.z += underway * .043 * pull * travel
+	pose.basis *= Basis(Vector3.RIGHT, -underway * (.010 + .021 * pull) * travel)
+	return pose
 
 func _sea_height_at(point: Vector3) -> float:
 	if _sea_surface == null:
@@ -739,17 +759,47 @@ func _sea_swell(seconds: float) -> Transform3D:
 func surface_height_at(point: Vector3) -> float:
 	if Coast.BOUNDS.has_point(Vector2(point.x, point.z)):
 		return _sea_height_at(point)
-	var p := to_local(point)
-	var up := hull_swell.basis.y
-	return global_position.y + hull_swell.origin.y + WATER_Y - (up.x*p.x+up.z*p.z)/up.y
+	# The oars and foam meet the river, not the rolling plane of the boat.
+	return world.get_river_surface_y_at(point)
 
 func _water_contact(local_point: Vector3) -> Vector3:
 	var p := visual.to_global(local_point)
 	p.y = surface_height_at(p)
 	return to_local(p)
 
-func bow_foam_offset(side: float, travel: float) -> Vector3:
-	return Vector3(side*(.40 if travel>0 else .78),WATER_Y,2.36 if travel>0 else -2.30)
+func _wash_sections() -> Array:
+	return SKIFF_SECTIONS
+
+func _wash_point(section: Vector3, side: float) -> Vector3:
+	var p := visual.transform * Vector3(section.x * side, .27, section.z)
+	var water_y := surface_height_at(to_global(p)) - global_position.y
+	# Where the lower rail meets a wave, the flared hull is wider. Conversely
+	# the foam must hug the narrower, lifted windward side rather than hover.
+	var flare := clampf((water_y - p.y) * section.y, -.8 * section.x, .44)
+	p.x += side * flare
+	p.y = water_y
+	return p
+
+func _stream_waterline(index: int, travel: float, pressure: float) -> Vector3:
+	var side := 1.0 if index == 0 else -1.0
+	var sections := _wash_sections()
+	var entry := _wash_point(sections[0 if travel > 0 else 4], side)
+	entry.y = surface_height_at(to_global(entry)) - global_position.y
+	_bow_foam[index].position = entry
+	var crest := _bow_crests[index]
+	crest.visible = pressure > .045
+	if not crest.visible:
+		return entry
+	var beam := _wash_point(sections[2], side)
+	var material := crest.material_override as ShaderMaterial
+	material.set_shader_parameter("entry", entry)
+	material.set_shader_parameter("shoulder", _wash_point(sections[1 if travel > 0 else 3], side))
+	material.set_shader_parameter("beam", beam)
+	material.set_shader_parameter("quarter", _wash_point(sections[3 if travel > 0 else 1], side))
+	material.set_shader_parameter("exit_point", _wash_point(sections[4 if travel > 0 else 0], side))
+	material.set_shader_parameter("pressure", pressure)
+	material.set_shader_parameter("flow", _bow_flow)
+	return beam
 
 func _process(delta: float) -> void:
 	if not _authority():
@@ -1031,13 +1081,36 @@ func passenger_prompt() -> String:
 	var exit_hint := "F: salir del bote" if _can_exit else "Acercate a la orilla para salir"
 	return exit_hint + " | " + stand_hint
 
-func _create_water_fx() -> void:
+func _create_hull_wash() -> void:
 	_surface_wake = preload("res://scripts/RowboatWake.gd").new()
 	_surface_wake.name = "SurfaceWake"
+	_surface_wake.wake_scale = _wash_sections()[2].x / .71
+	_surface_wake.surface_height = Callable(self, "_sea_height_at")
 	add_child(_surface_wake)
 	_foam_texture = _water_particle_texture(false)
+	var sheet := PlaneMesh.new()
+	sheet.subdivide_width = 9
+	sheet.subdivide_depth = 39
+	for i in 2:
+		var crest := MeshInstance3D.new()
+		crest.name = "BowCrestL" if i == 0 else "BowCrestR"
+		crest.mesh = sheet
+		crest.custom_aabb = AABB(Vector3(-6, -2, -8), Vector3(12, 5, 16))
+		crest.visibility_range_end = 110.0
+		crest.visible = false
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/bow_foam.gdshader")
+		material.render_priority = 3
+		material.set_shader_parameter("side", 1.0 if i == 0 else -1.0)
+		material.set_shader_parameter("beam_scale", _wash_sections()[2].x)
+		material.set_shader_parameter("foam_cells", preload("res://shaders/water_foam.tres"))
+		crest.material_override = material
+		add_child(crest)
+		_bow_crests.append(crest)
+
+func _create_water_fx() -> void:
 	_ripple_texture = _water_particle_texture(true)
-	_wake = _make_foam(90, 3.0)
+	_wake = _make_foam(70, 1.15)
 	_wake.name = "WakeFx"
 	var wake_mat := _wake.process_material as ParticleProcessMaterial
 	wake_mat.emission_box_extents = Vector3(0.55, 0, 0.16)
@@ -1046,7 +1119,7 @@ func _create_water_fx() -> void:
 	_wake.position = Vector3(0, WATER_Y, 2.5)
 	add_child(_wake)
 	for i in range(2):
-		var side := -1.0 if i == 0 else 1.0
+		var side := 1.0 if i == 0 else -1.0
 		var suffix := "L" if i == 0 else "R"
 		var foam := _make_foam(40, 1.25)
 		(foam.process_material as ParticleProcessMaterial).color = Color(.91, .97, .98, .71)
@@ -1083,13 +1156,13 @@ func _create_water_fx() -> void:
 	add_child(_oar_audio)
 	_wake_audio = AudioStreamPlayer3D.new()
 	_wake_audio.name = "WakeAudio"
-	_wake_audio.unit_size = 4.0
+	_wake_audio.unit_size = 7.0
+	_wake_audio.max_db = -3.0
 	_wake_audio.max_distance = 30.0
-	var wake_stream := _load_fx_stream(WAKE_LOOP_PATH)
-	if wake_stream is AudioStreamMP3:
-		# Skip the recording intro; loop_offset keeps the loop in the useful part.
-		wake_stream.loop = true
-		wake_stream.loop_offset = 4.0
+	var wake_stream := _load_fx_stream(WAKE_LOOP_PATH) as AudioStreamWAV
+	if wake_stream != null:
+		wake_stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wake_stream.loop_end = int(wake_stream.get_length() * wake_stream.mix_rate)
 	_wake_audio.stream = wake_stream
 	_wake_audio.volume_db = -80.0
 	add_child(_wake_audio)
@@ -1218,28 +1291,43 @@ func _load_fx_stream(path: String) -> AudioStream:
 			return mp3
 	return null
 
-func _sample_water_velocity(delta: float) -> bool:
+func _sample_water_velocity(delta: float, speed_limit := MAX_SPEED, response := 12.0) -> bool:
 	if delta <= 0.0:
 		return false
 	var displacement := global_position - _fx_prev_pos
 	displacement.y = 0
 	_fx_prev_pos = global_position
-	var teleported := displacement.length() > maxf(1.0, MAX_SPEED * delta * 2.5)
-	var velocity := displacement / delta
-	_fx_velocity = Vector3.ZERO if teleported else _fx_velocity.lerp(velocity, 1.0 - exp(-delta * 12.0))
-	_fx_speed = minf(_fx_velocity.length(), MAX_SPEED)
-	return teleported
+	if displacement.length() > maxf(1.0, speed_limit * delta * 3.0):
+		# World-space droplets would otherwise outlive the trail after a snap.
+		for emitter in get_children():
+			if emitter is GPUParticles3D:
+				emitter.restart()
+				emitter.emitting = false
+		_fx_velocity = Vector3.ZERO
+		_fx_speed = 0.0
+		return true
+	_fx_velocity = _fx_velocity.lerp(displacement / delta, 1.0 - exp(-delta * response))
+	_fx_speed = minf(_fx_velocity.length(), speed_limit)
+	return false
 
 func _emit_water_fx(delta: float, teleported: bool) -> void:
 	if _wake == null or delta <= 0.0:
 		return
-	var moving := _fx_speed > 0.18
+	var moving := not teleported and _fx_speed > 0.18
 	var strength := clampf(_fx_speed / MAX_SPEED, 0.0, 1.0)
-	# The imported hull's pointed bow is +Z; its flat transom is -Z.
-	var travel := 1.0 if _fx_velocity.dot(global_basis.z) >= 0 else -1.0
-	_wake.position = _water_contact(Vector3(0,WATER_Y,-2.5*travel))
+	var longitudinal := _fx_velocity.dot(global_basis.z)
+	if absf(longitudinal) > .18:
+		_bow_travel = signf(longitudinal)
+	var travel := _bow_travel
+	_bow_flow += absf(longitudinal) * delta
+	var stern: Vector3 = _wash_sections()[4 if travel > 0 else 0]
+	_wake.position = _water_contact(Vector3(0, WATER_Y, stern.z))
 	if _surface_wake != null:
-		_surface_wake.advance(delta, to_global(_wake.position)+Vector3.UP*.02, global_basis.x, strength if moving else 0.0, teleported)
+		# A light skiff sheds less foam than a sailing hull. Leave a short
+		# pulse on the water for each pull rather than a continuous white jet.
+		var pull := sin(TAU * rowing_time / CYCLE) if rowing else 0.0
+		var wash := strength * (.56 + .16 * pull) if moving else 0.0
+		_surface_wake.advance(delta, _wake.global_position + Vector3.UP * .02, global_basis.x, wash, teleported)
 	_wake.emitting = moving
 	_wake.amount_ratio = maxf(0.05, strength * strength)
 	var wake_mat := _wake.process_material as ParticleProcessMaterial
@@ -1247,9 +1335,9 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 	wake_mat.initial_velocity_min = 0.08 + strength * 0.12
 	wake_mat.initial_velocity_max = 0.2 + strength * 0.35
 	for i in range(_bow_foam.size()):
-		var side := -1.0 if i == 0 else 1.0
+		var side := 1.0 if i == 0 else -1.0
 		var foam := _bow_foam[i]
-		foam.position = _water_contact(bow_foam_offset(side,travel))
+		_stream_waterline(i, travel, strength * .78 if moving else 0.0)
 		foam.emitting = moving
 		foam.amount_ratio = maxf(0.05, strength)
 		var mat := foam.process_material as ParticleProcessMaterial
@@ -1264,13 +1352,13 @@ func _emit_water_fx(delta: float, teleported: bool) -> void:
 		var ahead := contact + global_basis.z * travel
 		var impact := clampf(.45 + (surface_height_at(ahead)-contact.y)*4.0,.15,1.0)
 		spray.emitting = moving and strength > 0.3
-		spray.amount_ratio = maxf(0.05, strength * strength * impact)
+		spray.amount_ratio = clampf(strength * (.28 + impact), .05, 1.0)
 		var spray_mat := spray.process_material as ParticleProcessMaterial
 		spray_mat.direction = Vector3(side * 0.7, 0.65, -travel * 0.5).normalized()
 		spray_mat.initial_velocity_min = 0.3 + strength * 0.3
-		spray_mat.initial_velocity_max = 0.5 + strength * 0.75 + impact*.35
+		spray_mat.initial_velocity_max = .65 + strength * 1.2 + impact * .68
 	if _wake_audio != null and _wake_audio.stream != null:
-		var target := lerpf(-24.0, -8.0, strength) if moving else -80.0
+		var target := lerpf(-19.0, -6.0, strength) if moving else -80.0
 		_wake_audio.volume_db = lerpf(_wake_audio.volume_db, target, 1.0 - exp(-delta * 4.0))
 		_wake_audio.pitch_scale = lerpf(0.85, 1.05, strength)
 		if _wake_audio.volume_db > -55.0 and not _wake_audio.playing:

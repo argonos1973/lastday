@@ -6,6 +6,8 @@ var mooring := Coast.MOORING
 var rowboat_visual := false
 var _mooring_settled := false
 var _settle_tries := 0
+const LAUNCH_SECTIONS := [Vector3(.14, .45, 1.98), Vector3(.47, .64, 1.08),
+	Vector3(.70, .74, 0), Vector3(.68, .78, -1.08), Vector3(.46, .80, -2.07)]
 
 func can_sync_to(id: int) -> bool:
 	if boat_id == "easttender":
@@ -63,7 +65,6 @@ func _physics_process(delta: float) -> void:
 func _ready() -> void:
 	super()
 	if visual:
-		_surface_wake.surface_height = Callable(self,"surface_height_at")
 		for m in visual.find_children("*","MeshInstance3D",true,false):
 			m.visibility_range_end = 145
 			if rowboat_visual:
@@ -92,10 +93,8 @@ func _create_visual() -> Node3D:
 	rig.add_child(_visual_model().instantiate())
 	return rig
 
-func bow_foam_offset(side: float, travel: float) -> Vector3:
-	if rowboat_visual:
-		return super(side,travel)
-	return Vector3(side*(.41 if travel>0 else .77),WATER_Y,1.98 if travel>0 else -2.07)
+func _wash_sections() -> Array:
+	return super() if rowboat_visual else LAUNCH_SECTIONS
 
 func hull_mass() -> float:
 	# The authored pier launch is a heavier double-ended workboat; the beach

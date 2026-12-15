@@ -545,6 +545,20 @@ func _d16() -> void:
 	check(end.distance_to(start) > .1, "D16 la recuperacion termica sigue avanzando")
 	check(Interruptions.dry_recovery_leg(w, start, end),
 		"D16 no vuelve a entrar al agua por conservar un destino de la otra orilla")
+	# La fisiologia tambien cuenta el mar, incluso sin un tramo de rio.
+	var coast := _new_world(15.7, 15.0)
+	var carlos: Dictionary = coast.mgr.bots[902]
+	var beach := Vector3(499, .4, 40)
+	var sea := Vector3(517, .4, 40)
+	check(not Interruptions.dry_recovery_leg(coast.world, beach, sea),
+		"D16 la marcha para entrar en calor no termina en el mar")
+	_place_bot(carlos, sea, {"body_temperature": 35.1, "sleep": 24.0, "inventory": []})
+	carlos.vstats.wetness = 1.0
+	var report := simulate(coast, [carlos], {"dt": 1.0, "steps": 300, "advance_clock": false})
+	check(int(report[0].acts.get("water_escape", 0)) > 0 and not carlos.vstats.dead
+		and coast.world.get_sea_walk_depth_at(carlos.proxy.global_position) <= .05
+		and carlos.vstats.wetness < .3 and carlos.vstats.body_temperature > 35.4,
+		"D16 sale del mar, se seca y recupera temperatura en tierra")
 
 func _d17() -> void:
 	print("D17: comida cercana, objetivos agotados y marcha de aprovisionamiento")

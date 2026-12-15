@@ -22,6 +22,7 @@ var stack_separated := false
 # lluvia o el agua; una muda seca en la mochila se conserva seca.
 var wetness := 0.0
 
+const DRINK_BOTTLES := ["Botella", "Botella de agua", "Botella de agua llena"]
 const PERISHABLE_FOODS := {
 	"Carne cruda": 0.5,
 	"Carne cruda de ave": 0.5,
@@ -88,6 +89,11 @@ const CLOTHING_STORAGE := {
 	"Gorro de otoño": 0,
 	"Linterna frontal": 0,
 }
+
+## Pose packets carry only a public name, never the inventory item itself.
+static func is_food_visual_name(label: String) -> bool:
+	return PERISHABLE_FOODS.has(label) or label in ["Seta", "Verduras", "Bayas", "Moras", "Carne asada", "Comida caducada"] \
+		or label.trim_suffix(" abierta") in ["Lata de comida", "Lata de guiso", "Lata de atun"]
 
 static func create(new_name: String, new_type: String, new_weight: float, new_quantity := 1, new_use_value := 0.0):
 	if new_name in [preload("res://scripts/Shotgun.gd").NAME,preload("res://scripts/Shotgun.gd").LEGACY_NAME]:

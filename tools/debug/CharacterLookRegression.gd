@@ -18,24 +18,26 @@ func check(ok: bool, message: String):
 		failures += 1
 
 func check_arm_skin(actor: Actor, prefix: String, skin_color: Color) -> void:
-	# Footwear can switch between the dressed and refined arm meshes. The
-	# refined geometry is untextured, so sample the glove-free hand as reference.
+	# The refinement GLB contains geometry only. Its surface overrides retain
+	# the original atlas underneath the per-character material_override.
 	var arm := actor._find_mesh_in_third_person(prefix + "_arms")
 	var hand := actor._find_mesh_in_third_person(prefix + "_hands")
-	var original := hand.mesh.surface_get_material(0) as StandardMaterial3D
+	var original := hand.get_surface_override_material(0) as StandardMaterial3D
+	if original == null:
+		original = hand.mesh.surface_get_material(0) as StandardMaterial3D
 	var mat := arm.get_active_material(0) as StandardMaterial3D
 	check(arm.visible and hand.visible, prefix + " arms and hands visible")
-	check(mat != null and mat.albedo_texture != null and mat.albedo_texture == original.albedo_texture
+	check(original != null and mat != null and mat.albedo_texture != null and mat.albedo_texture == original.albedo_texture
 		and mat.normal_enabled and mat.normal_texture == original.normal_texture
 		and mat.albedo_color == MaterialFactory.skin_tint(skin_color)
 		and mat == hand.get_active_material(0), prefix + " arms retain hand atlas, normal and skin tint")
 
-func check_wrists(actor: Actor) -> void:
+func check_wrists(actor: Actor, prefix: String) -> void:
 	# Both sides of the cut must share a ring in bind space *and* the
 	# weights that move it. Otherwise a posed wrist can open up again.
-	var arm := actor._find_mesh_in_third_person("Body_arms")
-	var hand := actor._find_mesh_in_third_person("Body_hands")
-	check(arm.skin == hand.skin, "one wrist rig")
+	var arm := actor._find_mesh_in_third_person(prefix + "_arms")
+	var hand := actor._find_mesh_in_third_person(prefix + "_hands")
+	check(arm.skin == hand.skin, prefix + " one wrist rig")
 	var edges := {}
 	var shared := [0, 0]
 	for part in [arm, hand]:
@@ -49,10 +51,10 @@ func check_wrists(actor: Actor) -> void:
 			if part == arm:
 				edges[v] = bind
 			elif edges.has(v):
-				check(edges[v] == bind, "wrist weights match")
+				check(edges[v] == bind, prefix + " wrist weights match")
 				shared[int(v.x>0)] += 1
-	check(shared[0] >= 8 and shared[1] >= 8, "closed wrist seams")
-	print("WRIST_SHARED ",shared)
+	check(shared[0] >= 8 and shared[1] >= 8, prefix + " closed wrist seams")
+	print("WRIST_SHARED ",prefix," ",shared)
 
 func check_picker() -> void:
 	var model := (load("res://assets/characters/Remy.glb") as PackedScene).instantiate()
@@ -149,7 +151,8 @@ func run():
 		check(head.material_override==mat and hair.material_override==hair_mat, "repeat snapshot keeps skin and hair")
 		check_arm_skin(actor, "Body", cfg.skin)
 		if cfg.id=="remy":
-			check_wrists(actor)
+			check_wrists(actor, "Body")
+			check_wrists(actor, "Desnudo")
 			var probe:=Actor.new()
 			stage.add_child(probe)
 			probe.third_person_model=Node3D.new()
