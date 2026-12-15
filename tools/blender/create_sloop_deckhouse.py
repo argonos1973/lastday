@@ -13,6 +13,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aurora_hull import BOW, SECTIONS, STERN, hull_beam, hull_sheer, hull_x, keel_y, shell_point
+from aurora_instruments import build_dials
 
 OUT = Path(__file__).resolve().parents[2] / "assets/models/props/sloop_deckhouse.glb"
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -42,8 +43,10 @@ seam = material("Teak caulking", (.055, .043, .026), rough=.95)
 navy = material("Midnight blue enamel", (.012, .046, .067), .15, .28)
 bottom_paint = material("Copper antifouling", (.16, .033, .018), rough=.65)
 red = material("Signal red", (.68, .028, .012), rough=.36)
-turquoise = material("Starboard green", (.016, .49, .29), rough=.36)
+starboard = material("Starboard green", (.008, .36, .087), rough=.19)
 glow = material("Opal glass", (.93, .73, .44), rough=.24)
+dial = material("Instrument enamel", (.006, .014, .018), .08, .32)
+nav_jewel = material("Nav pilot", (.018, .10, .087), rough=.16)
 wood_image = bpy.data.images.load(str(OUT.parent / "rowboat_animated_rowboat_wood_diff_2k.jpg"),
                                  check_existing=True)
 for finish in (planking,):
@@ -120,14 +123,36 @@ def deck_y(x, z):
     return hull_sheer(z) + .045 * (1 - (x / hull_beam(z)) ** 2)
 
 
-def roof_y(x, z):
-    # Standing height is 2.70 game metres; allow for the step and walking bob.
-    crown = 3.77 - .18 * clamp01((z - 2.6) / 2.6)**2
-    return crown - .135 * (x / (cabin_beam(z) * .88)) ** 2
-
-
 def clamp01(v):
     return max(0.0, min(1.0, v))
+
+
+def roof_width(z):
+    # Tumblehome at the shoulders, round into the timber aft bulkhead.
+    corner = 1 - math.sqrt(1 - clamp01((1.02-z)/.24)**2)
+    return cabin_beam(z) * (.91 - .17*clamp01((z-2.75)/2.45)**2) - .10*corner
+
+
+def roof_y(x, z):
+    # Keep the crown high over the standing aisle and roll off over the bunks.
+    t = clamp01((z-1.95)/3.25)
+    u = x / roof_width(z)
+    crown = 3.82 - .29*t**2.7 - .036*clamp01((1.90-z)/1.12)**2
+    # Fade the transverse camber into the sweep of the curved windshield.
+    return crown - (.155*u*u+.035*u**6)*(1-.88*t**4)
+
+
+def fair(x, y, z):
+    # Rake the windshield and wrap it around both cheeks. The deformation
+    # dies out at deck level, so neither the sole nor the side decks move.
+    t = clamp01((z-2.5)/2.70)
+    h = clamp01((y-hull_sheer(z))/(roof_y(0,z)-hull_sheer(z)))
+    u = abs(x)/cabin_beam(z)
+    return x, y, z-t*t*(.32*h**1.45 + 1.30*u**3*h)
+
+
+def roof_point(x, z):
+    return fair(x, roof_y(x,z), z)
 
 
 def grid_mesh(name, rows, mat, flip=False, uv_plane="deck"):
@@ -233,6 +258,23 @@ def side_deck_panel(name, z0, z1, x_inner, side, samples=32):
     return grid_mesh(name, rows, deckpaint, side > 0)
 
 
+lanterns = []
+
+
+def lantern(name, x, y, z, lens, heading, sector):
+    """Stern and sidelights. Keep the lens pivot for Godot's light and flare."""
+    rod("Lamp socket", (x,y-.04,z), (x,y+.045,z), .099, navy, 24)
+    lanterns.append(rod(name, (x,y+.045,z), (x,y+.185,z), .085, lens, 32))
+    rod("Lamp hood", (x,y+.185,z), (x,y+.22,z), .105, navy, 28)
+    for h in (.043, .185):
+        ring("Lantern rim", (x,y+h,z), .092, .009, brass, (0,1,0))
+    shield = []
+    for i in range(33):
+        a = math.radians(heading + sector/2 + (360-sector)*i/32)
+        shield.append([(x+.098*math.sin(a), y+h, z+.098*math.cos(a)) for h in (.042,.187)])
+    grid_mesh("Sector screen", shield, navy)
+
+
 def gunwale_caps():
     for side in (-1, 1):
         rows = []
@@ -259,10 +301,11 @@ def gunwale_caps():
                     rod("Lifeline", a, b, .018 if z > 5.42 or z < -5 else .007, steel, 8)
             last = cap
         rod("Bow pulpit return", last[1], (side*.14,2.16,7.49), .019, steel)
-        rod("Navigation light base", (side*.42,2.23,7.03), (side*.42,2.35,7.03), .072, navy)
-        rod("Navigation light", (side*.42,2.35,7.03), (side*.42,2.44,7.03), .065,
-            red if side > 0 else turquoise)
+        lantern("PortLens" if side > 0 else "StarboardLens", side*(hull_beam(6.26)-.054),
+                hull_sheer(6.26)+.69, 6.26, red if side > 0 else starboard, side*56.25, 112.5)
+        rod("Stern arch", (side*.34,1.72,STERN), (side*.085,2.30,STERN), .022, steel)
     rod("Transom cap", (-1.79,1.71,STERN), (1.79,1.71,STERN), .049, wood)
+    lantern("SternLens", 0, 2.325, STERN, cream, 180, 135)
 
 
 def build_cruiser_deck():
@@ -303,59 +346,95 @@ def build_cruiser_deck():
 
 build_cruiser_deck()
 
+
 def wall_x(z, y):
     sheer = hull_sheer(z)
     if y < sheer:
         return lerp(floor_beam(z), cabin_beam(z), clamp01((y-.6)/(sheer-.6)))
-    cap = roof_y(cabin_beam(z)*.88, z)
-    return cabin_beam(z) * lerp(1, .88, clamp01((y-sheer)/(cap-sheer)))
+    rim = roof_width(z)
+    t = clamp01((y-sheer)/(roof_y(rim,z)-sheer))
+    return lerp(cabin_beam(z), rim, t*(.55+.45*t))
 
 
-windows = [(1.10, 2.27), (2.50, 3.50), (3.73, 4.78)]
-z_rows = sorted(set([.78, 5.20] + [z for pair in windows for z in pair] +
-                    [lerp(.78, 5.20, i/48) for i in range(49)]))
-for s in (-1, 1):
-    rows = []
-    for z in z_rows:
-        cap = roof_y(cabin_beam(z)*.88, z)
-        rows.append([(s*wall_x(z,y), y, z) for y in
-                     (.60, 1.25, hull_sheer(z), 2.16, 2.23, 2.30, 3.14, 3.20, cap-.075, cap)])
-    liner = grid_mesh("Cabin sides", rows, cream, s < 0, "side")
-    for mat in (wood, navy, glass):
-        liner.data.materials.append(mat)
-    for poly in liner.data.polygons:
+def top_station(z):
+    # Slanted mullions fan out from the centre window.
+    return z + .34*math.sin(math.tau*(z-.78)/4.42)
+
+
+def glazing(z, u):
+    """A single loft from the sole to the roof, including the curved windscreen."""
+    def surface(y, at=z):
+        return fair(u*wall_x(at,y), y, at)
+
+    def sill(at):
+        return 2.065 + .36*clamp01((at-2.1)/3.1)**2 + .12*clamp01((1.9-at)/.88)**2
+
+    def head(at):
+        return (roof_y(u*roof_width(at),at) - .18 - .11*clamp01((2.25-at)/1.47)**2
+                - .185*clamp01((at-2.5)/2.7)**2)
+
+    top = top_station(z)
+    lip = roof_y(u*roof_width(top),top)
+    row = [surface(y) for y in (.60, 1.25, hull_sheer(z), sill(z)-.135, sill(z)-.07, sill(z)-.053)]
+    radius = .13*clamp01((z-.78)/.26)*clamp01((1.46-z)/.42)**2
+    for i in range(9):
+        at = lerp(z,top,i/8)
+        end = radius*(1-math.sin(math.pi*i/8))**2
+        row.append(surface(lerp(sill(at), head(at), i/8), at+end))
+    row.extend([surface(head(top)+.055, top), surface(lip-.075, top), roof_point(u*roof_width(top),top)])
+    return row
+
+
+def glazed_panel(name, rows, clear, flip, uv):
+    panel = grid_mesh(name, rows, cream, flip, uv)
+    for mat in (wood, navy, glass, brass):
+        panel.data.materials.append(mat)
+    for poly in panel.data.polygons:
         i, band = divmod(poly.index, len(rows[0])-1)
-        window = any(a <= z_rows[i] < b for a,b in windows)
-        if band in (0,3,8):
+        if band in (0,3):
             poly.material_index = 1
-        elif band in (4,5,6):
-            poly.material_index = 3 if band == 5 and window else 2
+        elif band == 4:
+            poly.material_index = 4
+        elif 5 <= band <= 14:
+            poly.material_index = 3 if 6 <= band <= 13 and clear(i) else 2
         poly.use_smooth = True
-    for a,b in windows:
-        for z in (a,b):
-            rod("Portlight stile", (s*wall_x(z,2.27),2.27,z),
-                (s*wall_x(z,3.17),3.17,z), .021, steel, 8)
-    for za,zb in zip(z_rows,z_rows[1:]):
-        a = s*cabin_beam(za)*.88
-        b = s*cabin_beam(zb)*.88
-        rod("Drip rail", (a,roof_y(a,za)-.01,za), (b,roof_y(b,zb)-.01,zb), .036, cream, 8)
-    # Handrails follow the roof taper, with short feet rather than a heavy fence.
+
+
+pillars = [(2.32, 2.415), (3.62, 3.705)]
+z_rows = sorted(set([.78, .796, .83, .89, 1.04, 1.14, 5.20] +
+                    [z for pair in pillars for z in pair] +
+                    [lerp(.78, 5.20, i/48) for i in range(1,48)]))
+sections = [i/16 for i in range(-16,17)]
+for s in (-1, 1):
+    rows = [glazing(z,s) for z in z_rows]
+    glazed_panel("Panoramic side", rows, lambda i: z_rows[i] >= 1.04 and
+                 not any(a <= z_rows[i] < b for a,b in pillars), s < 0, "side")
+    for a,b in pillars:
+        stile = glazing((a+b)/2,s)
+        for v,w in zip(stile[6:14],stile[7:15]):
+            rod("Portlight stile", v, w, .013, steel, 8)
     previous = None
     for i in range(21):
-        z = lerp(1.02, 4.80, i/20)
-        x = s*cabin_beam(z)*.72
-        p = (x, roof_y(x,z)+.13, z)
+        z = lerp(.91, 4.65, i/20)
+        foot = Vector(roof_point(s*roof_width(z)*.78,z))
+        p = foot + Vector((0, .055+.085*math.sin(math.pi*i/20)**.5, 0))
         if previous:
             rod("Roof handrail", previous, p, .024, wood, 10)
         if i % 5 == 0:
-            rod("Handrail foot", (x,roof_y(x,z),z), p, .013, steel, 8)
+            rod("Handrail foot", foot, p, .015, steel, 8)
         previous = p
 
+glazed_panel("Raked windscreen", [glazing(5.20,u) for u in sections],
+             lambda i: i not in (15,16), False, "front")
+# A projecting brow shades the instruments. Sweep its ends back inboard of
+# the side steps; a full-width overhang would clip sailors on those steps.
 roof_rows = []
+for i in range(8,0,-1):
+    roof_rows.append([(u*roof_width(.78), roof_y(u*roof_width(.78),.78)-.045*(i/8)**2,
+                       .78-(.11+.69*(1-u*u)**3)*i/8) for u in sections])
 for z in z_rows:
-    width = cabin_beam(z)*.88
-    roof_rows.append([(lerp(-width,width,i/12), roof_y(lerp(-width,width,i/12),z),z)
-                      for i in range(13)])
+    at = top_station(z)
+    roof_rows.append([roof_point(u*roof_width(at),at) for u in sections])
 roof = grid_mesh("Cambered coachroof", roof_rows, cream, True)
 for poly in roof.data.polygons:
     poly.use_smooth = True
@@ -363,46 +442,69 @@ solid = roof.modifiers.new("Coachroof lining", "SOLIDIFY")
 solid.thickness = .055
 bpy.context.view_layer.objects.active = roof
 bpy.ops.object.modifier_apply(modifier=solid.name)
-# Close both curved ends right up to the camber, not a flat chord beneath it.
-for z in (.78, 5.2):
-    forward = z > 1
-    rows = []
-    for y in ([.60, 1.25, hull_sheer(z), 2.23, 2.30, 3.14, 3.20] if forward else [3.525]):
-        w = wall_x(z,y)
-        rows.append([(lerp(-w,w,i/12),y,z) for i in range(13)])
-    rows.append(roof_rows[-1 if forward else 0])
-    panel = grid_mesh("Windshield" if forward else "Companionway crown", rows,
-                      cream if forward else wood, not forward, "front")
-    if forward:
-        panel.data.materials.append(navy)
-        panel.data.materials.append(glass)
-        for poly in panel.data.polygons:
-            row, col = divmod(poly.index, 12)
-            if row in (3,4,5):
-                poly.material_index = 2 if row == 4 and col not in (0,11) else 1
-        rod("Window mullion", (0,2.27,z), (0,3.19,z), .031, navy)
+# Continuous rolled drip edge and the thin brass reveal under the brow.
+rim = roof_rows[0][:-1] + [row[-1] for row in roof_rows[:-1]] + \
+      roof_rows[-1][:0:-1] + [row[0] for row in roof_rows[:0:-1]]
+edge = []
+for i,p in enumerate(rim):
+    tangent = Vector(rim[(i+1)%len(rim)]) - Vector(rim[i-1])
+    outward = Vector((tangent.z,0,-tangent.x)).normalized()
+    edge.append([Vector(p)+outward*w-Vector((0,h,0)) for w,h in
+                 ((-.012,.004), (.050,.003), (.088,.024), (.093,.048),
+                  (.087,.076), (.076,.090), (.06,.109), (-.024,.081))])
+lip = grid_mesh("Rolled eaves", edge + edge[:1], cream)
+lip.data.materials.append(brass)
+lip.data.materials.append(navy)
+for poly in lip.data.polygons:
+    band = poly.index % (len(edge[0])-1)
+    poly.material_index = 0 if band < 4 else (1 if band == 4 else 2)
+    poly.use_smooth = True
+
 ring("Mast collar", (0, roof_y(0,2.62)+.02, 2.62), .17, .026, steel, (0, 1, 0))
-rod("Cabin mast column", (0, .60, 2.62), (0, 3.76, 2.62), .136, wood, 20)
+rod("Cabin mast column", (0, .60, 2.62), (0, 3.78, 2.62), .166, wood, 24)
 ring("Mast boot", (0, .65, 2.62), .17, .025, brass, (0, 1, 0))
 for y in (1.12, 2.26, 3.53):
-    ring("Mast band", (0,y,2.62), .138,.011,brass,(0,1,0))
+    ring("Mast band", (0,y,2.62), .166,.011,brass,(0,1,0))
 for side, jamb in [(-1,-.05),(1,1.15)]:
-    grid_mesh("Companionway sides", [[(jamb,y,.78), (side*wall_x(.78,y),y,.78)]
-              for y in [.60,1.25,hull_sheer(.78),2.3,3.525]], wood, side > 0, "front")
+    ends = [p for p in glazing(.78,side) if p[1] < 3.50]
+    ends.append((side*wall_x(.78,3.50),3.50,.78))
+    grid_mesh("Companionway sides", [[(jamb,y,.78), (x,y,z)] for x,y,z in ends], planking, side > 0, "front")
     box("Companionway jamb", (jamb, 2.07, .78), (.08, 2.94, .14), wood, .018)
     rod("Entry grab handle", (jamb,1.73,.67), (jamb,2.56,.67), .021, brass)
     for y in (1.73, 2.56):
         rod("Handle stand", (jamb,y,.66), (jamb,y,.78), .019, brass)
-box("Companionway lintel", (.55, 3.575, .78), (1.28, .10, .15), wood, .018)
-box("Nav panel backing", (-.74,2.66,.757), (1.04,.74,.06), navy)
-for x in (-.98,-.50):
-    rod("Instrument face", (x,2.68,.72), (x,2.68,.705), .177, cream, 28)
-    ring("Instrument bezel", (x,2.68,.705), .179,.016,brass,(0,0,1))
-    rod("Compass hand", (x,2.68,.685), (x+.082,2.79,.685), .013, red)
-    for i in range(12):
-        a = i*math.pi/6
-        rod("Graduation", (x+math.sin(a)*.14, 2.68+math.cos(a)*.14, .696),
-            (x+math.sin(a)*.165, 2.68+math.cos(a)*.165, .696), .006, navy, 5)
+grid_mesh("Companionway crown", [[(x,3.50+.09*(1-clamp01(abs(x-.55)/.60)**3),.78)
+          for x in (u*wall_x(.78,3.50) for u in sections)],
+          roof_rows[8]], planking, True, "front")
+arch = []
+for u in sections:
+    x = .55+.64*u
+    y = 3.555-.15*abs(u)**6
+    arch.append([(x,y,.711),(x,y+.07,.711),(x,y+.07,.85),(x,y,.85),(x,y,.711)])
+grid_mesh("Arched lintel", arch, wood)
+# Recessed three-instrument console. Only the moving parts need their own pivots.
+box("Console escutcheon", (-.70,2.635,.756), (1.076,1.401,.111), brass, .055)
+box("Enamel fascia", (-.70,2.635,.702), (1.055,1.38,.066), navy, .033)
+for x in (-1.171,-.229):
+    for y in (2.00,3.27):
+        rod("Panel screw", (x,y,.68), (x,y,.66), .016, brass, 12)
+        box("Screw cut", (x,y,.659), (.022,.004,.002), dial, 0)
+for x,y,r in ((-.45,3.01,.205), (-.95,3.01,.205), (-.70,2.35,.236)):
+    rod("Instrument body", (x,y,.68), (x,y,.64), r+.022, dial, 64)
+    ring("Instrument bezel", (x,y,.642), r+.01, .014, brass, (0,0,1))
+    ring("Chapter ring", (x,y,.635), r-.004, .004, steel, (0,0,1))
+    read_y = 2.702 if y > 3 else 2.025
+    box("Readout rim", (x,read_y,.661), (.443,.122,.025), steel, .012)
+    box("Readout glass", (x,read_y,.648), (.426,.106,.018), dial, .008)
+    if y > 3:
+        rod("Needle hub", (x,y,.634), (x,y,.605), .020, brass, 24)
+        rod("Needle cap", (x,y,.606), (x,y,.601), .010, dial, 16)
+for x,mat in ((-.326,glow),(-1.074,nav_jewel)):
+    ring("Pilot rim", (x,2.385,.656), .035,.008,brass,(0,0,1))
+    rod("Pilot lamp", (x,2.385,.663), (x,2.385,.649), .033,mat,24)
+box("Switch housing", (-.326,2.201,.656), (.155,.201,.044), dial, .017)
+rocker = box("CabinSwitch", (-.326,2.201,.625), (.116,.161,.05), cream, .013)
+box("Clinometer", (-1.074,2.12,.66), (.223,.214,.029), dial, .014)
 for y in (.88, 1.02, 1.16, 1.30):
     box("Louvre", (-.76, y, .715), (.72, .055, .045), brass)
 # Shallow sill into the raised sole; deep stairs previously put the actor
@@ -462,18 +564,25 @@ for s in (-1, 1):
     box("Bolster", (s*.61, 1.285, 4.72), (.42, .065, .28), pillowcase, .032)
     for z in (3.45,3.50,3.55):
         box("Breton stripe", (s*.77,1.253,z), (.752,.005,.02), green, 0)
-    rod("Reading lamp base", (s*.55,2,5.20), (s*.55,2,5.13), .083, brass)
-    rod("Reading lamp", (s*.55,1.99,5.12), (s*.55,1.90,5.04), .054, glow)
+    rod("Reading lamp bracket", fair(s*.55,2,5.18), (s*.55,2,5.04), .024, brass)
+    rod("Reading lamp base", (s*.55,2,5.07), (s*.55,2,5.035), .083, brass)
+    rod("Reading lamp", (s*.55,2,5.035), (s*.55,1.90,4.955), .054, glow)
 for z in (1.72, 3.60, 4.68):
-    h = roof_y(0,z)-.07
+    _, peak, z = roof_point(0,z)
+    h = peak-.075
     ring("Dome bezel", (0,h,z),.138,.019,brass,(0,1,0))
     rod("Cabin light",(0,h-.01,z),(0,h+.01,z),.13,glow,24)
 # Flush locker lid keeps the companionway free of knee-high furniture.
 box("Hatch coaming", (0, .674, -1.0), (1.10, .018, .85), wood, .008)
 rod("Hatch pull", (-.12, .698, -1.24), (.12, .698, -1.24), .012, steel)
 box("Binnacle", (0, 1.15, -4.58), (.30, 1.05, .32), green)
-rod("Binnacle compass", (0,1.69,-4.5), (0,1.94,-4.5), .17, navy, 28)
-ring("Compass rim", (0,1.94,-4.5), .17,.016,brass,(0,1,0))
+# Raise the card above the tips of the spokes, even when turning the wheel.
+binnacle = (0, 2.28, -4.50)
+rod("Binnacle neck", (0,1.65,-4.5), (0,2.12,-4.5), .12, navy, 28)
+for y in (1.69, 2.07):
+    ring("Binnacle ferrule", (0,y,-4.5), .12,.013,brass,(0,1,0))
+rod("Binnacle compass", (0,2.10,-4.5), binnacle, .17, navy, 36)
+ring("Compass rim", binnacle, .17,.016,brass,(0,1,0))
 wheel_parts = [ring("Helm", (0, 1.78, -4.70), .42, .042, wood, (0, 0, 1))]
 for i in range(8):
     a = i * math.tau / 8
@@ -556,7 +665,7 @@ for side in (-1, 1):
     ring("Sheet turning block", (side*1.40, 4.02, .50), .055, .014, steel, (1,0,0))
     rod("Turning block stand", (side*1.40, deck_y(side*1.40,.50), .50),
         (side*1.40, 3.96, .50), .022, steel)
-    rod("Block brace", (side*1.40, 3.72, .50), (side*1.19, 3.64, .82), .021, steel)
+    rod("Block brace", (side*1.40, 3.72, .50), roof_point(side*1.18, .82), .021, steel)
     rod("Sheet winch", (side*1.40, 1.78, -.65), (side*1.40, 1.94, -.65), .09, brass)
 
 
@@ -578,7 +687,9 @@ def combine(parts, name, pivot=None):
 wheel = combine(wheel_parts, "Wheel", (0, 1.78, -4.70))
 anchor = combine(anchor_parts, "Anchor", (0, 2.14, 7.25))
 fishing_rod = combine(rod_parts, "FishingRod", rod_socket)
-combine([o for o in bpy.context.scene.objects if o not in (wheel, anchor, fishing_rod, heat)], "Deckhouse")
+moving = (wheel, anchor, fishing_rod, heat, rocker, *lanterns)
+combine([o for o in bpy.context.scene.objects if o not in moving], "Deckhouse")
+combine(build_dials(material, binnacle), "PanelPrint", (-.70,2.635,.633))
 build_timber_hull()
 # Runtime uses this same already-imported wood scan. Avoid embedding a second
 # 2k texture in the GLB; keep the image links for the Blender inspection scene.

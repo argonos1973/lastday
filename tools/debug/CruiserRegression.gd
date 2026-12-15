@@ -28,17 +28,116 @@ func press_boat_key(actor, code: Key, shift := false) -> void:
 	actor._input(key)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func sailing_key(code: Key, down: bool, shift := false, echo := false) -> void:
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.physical_keycode = code
+	key.unicode = 48 if code == KEY_KP_0 else (code if code < 128 else 0)
+	key.pressed = down
+	key.shift_pressed = shift
+	key.echo = echo
+	Input.parse_input_event(key)
+	await process_frame
+
 func press_zero(code := KEY_0, repeat := false) -> void:
 	for edge in ([1, 2, 0] if repeat else [1, 0]):
-		var key := InputEventKey.new()
-		key.keycode = code
-		key.physical_keycode = code
-		key.unicode = 48
-		key.pressed = edge != 0
-		key.echo = edge == 2
-		Input.parse_input_event(key)
-		await process_frame
+		await sailing_key(code, edge != 0, false, edge == 2)
 	await create_timer(.15).timeout
+
+func check_console(actor, ship) -> void:
+	var model: Node3D = ship.visual
+	var cabin: Node3D = model.find_child("CabinLights", true, false)
+	var rocker: Node3D = model.find_child("CabinSwitch", true, false)
+	var switch_off := rocker.rotation.x
+	await sailing_key(KEY_L, true, true)
+	await create_timer(.3).timeout
+	await sailing_key(KEY_L, true, true, true)
+	await sailing_key(KEY_L, false, true)
+	check(ship.cabin_lights and cabin.is_visible_in_tree() and rocker.rotation.x != switch_off and not ship.position_lights,
+		"Shift+L switches the cabin on once at the wheel, independently of daytime running lights")
+	var previous := root.get_camera_3d()
+	actor.camera.make_current()
+	var fov: float = actor.camera.fov
+	var near_plane: float = actor.camera.near
+	await sailing_key(KEY_Z, true)
+	await advance_aboard(actor, ship, 3)
+	var panel: Node3D = model.find_child("PanelPrint", true, false)
+	var distance: float = actor.camera.global_position.distance_to(panel.global_position)
+	check(distance < 3.5 and ship.passenger_prompt().is_empty() and actor.camera.is_position_in_frustum(rocker.global_position)
+		and actor.camera.is_position_in_frustum(model.find_child("WindNeedle", true, false).global_position),
+		"Holding Z frames the actual companionway panel even when the sailing HUD is hidden")
+	var card: Node3D = model.find_child("CompassCard", true, false)
+	var binnacle: Node3D = model.find_child("HelmCard", true, false)
+	var log_hand: Node3D = model.find_child("LogNeedle", true, false)
+	var wind_hand: Node3D = model.find_child("WindNeedle", true, false)
+	var heading: Label3D = model.find_child("Heading", true, false)
+	var zero := log_hand.basis.y
+	ship.velocity = Vector3(3.6011, 0, 0)
+	ship.aws = 5.1444
+	ship.awa = PI * .5
+	ship.heel = .25
+	var north_ok := true
+	for course in [[180, 0], [0, 180], [-90, 270], [-179.8, 0], [90, 90]]:
+		ship.rotation.y = deg_to_rad(course[0])
+		ship._process(.12)
+		var north: Vector3 = ship.global_basis.inverse() * Vector3.FORWARD
+		north_ok = north_ok and binnacle.basis.y.normalized().dot(north) > .999 \
+			and card.basis.y.dot(Vector3(north.x, north.z, 0)) > .999 \
+			and heading.text == "HDG %03d°" % course[1] and ship.sailing_status().heading == course[1]
+	check(north_ok, "Both moving cards point north across all quadrants and 359.8 rounds to 000")
+	check(zero.y < -.6 and log_hand.basis.y.y > .99 and wind_hand.basis.y.x > .99
+		and model.find_child("BoatSpeed", true, false).text == "7.0 kn"
+		and model.find_child("ApparentWind", true, false).text == "10.0 kn",
+		"The log leaves zero for mid-scale at 7 kn; 10 kn apparent wind from port points left")
+	var pendulum: Node3D = model.find_child("HeelNeedle", true, false)
+	check(absf(pendulum.global_basis.y.dot(ship.global_basis.x)) < .05, "Clinometer counters heel against the horizon")
+	await RenderingServer.frame_post_draw
+	capture("aurora-consola.png")
+	await sailing_key(KEY_Z, false)
+	ship.rotation.y = 0
+	ship.velocity = Vector3.ZERO
+	ship.awa = 0.0
+	ship.aws = 0.0
+	ship.heel = 0.0
+	await advance_aboard(actor, ship, 3)
+	check(actor.camera.global_position.distance_to(panel.global_position) > 10.0 and actor.camera.fov == fov
+		and actor.camera.near == near_plane,
+		"Releasing Z returns to the original helm camera")
+	previous.make_current()
+
+func check_console_from_steps(actor, ship) -> void:
+	var previous := root.get_camera_3d()
+	var start: Vector2 = actor._boat_local_offset
+	actor.camera.make_current()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor.set_process_input(true)
+	await sailing_key(KEY_Z, true)
+	var reference: Image
+	for feet: Vector2 in [start, Vector2(-.64, .30), Vector2(-1.03, .42)]:
+		actor._boat_local_offset = feet
+		await advance_aboard(actor, ship, 3)
+		await RenderingServer.frame_post_draw
+		# Compare the actual dials to the same view from the wheel. A frustum
+		# test alone still passes if the sailor's back fills the picture.
+		var image := root.get_texture().get_image()
+		var size := Vector2i(Vector2(.50, .70) * image.get_height())
+		var panel := image.get_region(Rect2i((image.get_size() - size) / 2, size))
+		if reference == null:
+			reference = panel
+		else:
+			var difference := reference.compute_image_metrics(panel, false)
+			check(difference.mean < .025, "Z keeps dials readable from step %s (mean difference %.4f)" % [feet, difference.mean])
+	await sailing_key(KEY_Z, false)
+	await advance_aboard(actor, ship, 3)
+	var visible := false
+	for mesh: MeshInstance3D in actor.third_person_model.find_children("*", "MeshInstance3D", true, false):
+		visible = visible or (mesh.is_visible_in_tree() and (mesh.layers & actor.camera.cull_mask) != 0)
+	check(visible and actor._boat_standing and actor.camera.global_position.distance_to(actor.global_position) > 3,
+		"Releasing Z shows the standing sailor and restores the deck camera")
+	actor._boat_local_offset = start
+	actor.set_process_input(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	previous.make_current()
 
 func toggle_during_action(actor, hud, code: Key) -> void:
 	var visible: bool = hud.sailing_instruments.visible
@@ -60,11 +159,15 @@ func check_sailing_panel(world, actor, hud) -> void:
 		"Holding 0 hides only the sailing panel, without toggling debug or repeating")
 	await RenderingServer.frame_post_draw
 	capture("timon-sin-panel.png")
+	var ship = actor.rowing_boat
+	await check_console(actor, ship)
 	hud.toggle_inventory()
+	await sailing_key(KEY_L, true, true)
+	await sailing_key(KEY_L, false, true)
 	await press_zero()
 	hud.toggle_inventory()
 	await create_timer(.3).timeout
-	check(not panel.visible, "Inventory input and closing the bag preserve the hidden panel")
+	check(not panel.visible and ship.cabin_lights, "Inventory input preserves the hidden panel and the cabin switch")
 	await press_zero()
 	check(panel.is_visible_in_tree() and world._debug_visible == debug_before, "0 restores live wind instruments")
 	await RenderingServer.frame_post_draw
@@ -80,6 +183,9 @@ func check_sailing_panel(world, actor, hud) -> void:
 	await press_zero()
 	check(hud.chat_input.text == "0" and panel.visible and world._debug_visible == debug_before,
 		"Typing 0 in chat neither hides the instruments nor opens debug")
+	await sailing_key(KEY_L, true, true)
+	await sailing_key(KEY_L, false, true)
+	check(hud.chat_input.text == "0L" and ship.cabin_lights, "Uppercase L in chat never operates the lights")
 	hud.close_chat()
 	net.players = roster
 	net.is_connected = connected
@@ -163,6 +269,7 @@ func onboard_actions() -> void:
 	ship.passenger = actor
 	actor.begin_rowing(ship)
 	var day := DayNightCycle.new()
+	world.day_cycle = day
 	world.add_child(day)
 	day.set_process(false)
 	var hud := preload("res://scripts/HUD.gd").new()
@@ -332,6 +439,11 @@ func onboard_actions() -> void:
 
 	actor._boat_local_offset = Vector2(0, 3.4)
 	await advance_aboard(actor, ship, 40)
+	press_boat_key(actor, KEY_L)
+	check(ship.cabin_lights, "The personal flashlight key does not change the cabin lights")
+	press_boat_key(actor, KEY_L, true)
+	check(not ship.cabin_lights and not ship.visual.find_child("CabinLights", true, false).is_visible_in_tree(),
+		"Shift+L also works when standing inside Aurora's cabin")
 	actor.stats.thirst = 20.0
 	contact.gap = INF
 	contact.bottle = false
@@ -373,6 +485,12 @@ func onboard_actions() -> void:
 	check(actor.is_sleeping and ship.is_sleeping_aboard(1), "F lies in the cabin bunk and remains resting even when already rested")
 	check(bool(ship.rider_pose(actor).get("bunk", false)), "The occupied bunk owns the visible sleeping pose")
 	actor.set_process_input(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	await sailing_key(KEY_SHIFT, true, true)
+	await sailing_key(KEY_L, true, true)
+	await sailing_key(KEY_L, false, true)
+	await sailing_key(KEY_SHIFT, false)
+	check(actor.is_sleeping and not ship.cabin_lights, "The light chord neither wakes a sleeper nor switches the cabin")
 	await press_zero(KEY_KP_0)
 	check(actor.is_sleeping and not hud.sailing_instruments.visible, "Keypad 0 hides wind without waking the sailor")
 	await press_zero()
@@ -736,6 +854,25 @@ func check_bench_support(ship, actor) -> void:
 			heights[hand] = ship.visual.to_local(wrist).y
 	sk.skeleton_updated.connect(measure)
 	ship.crew[1] = 1
+	ship._sync_crew()
+	press_boat_key(actor, KEY_L, true)
+	ship.request_action(2, "lights_off")
+	check(ship.cabin_lights and ship.position_lights, "A passenger can light the cabin but someone ashore cannot extinguish it")
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_L, true)
+	var lanterns: Node3D = ship.visual.find_child("PositionLights", true, false)
+	var lamps := lanterns.find_children("*", "OmniLight3D", false, false)
+	var night_ok: bool = not ship.cabin_lights and lanterns.is_visible_in_tree() and lamps.size() == 3
+	for lamp: OmniLight3D in lamps:
+		var color := lamp.light_color
+		if lamp.position.z < 0:
+			night_ok = night_ok and minf(color.r, minf(color.g, color.b)) > .8
+		elif lamp.position.x > 0:
+			night_ok = night_ok and color.r > .9 and color.g < .1
+		else:
+			night_ok = night_ok and color.g > .9 and color.r < .1
+	check(night_ok, "Switching off the cabin at night leaves red to port, green to starboard and a white stern light")
+	ship._request_times.clear()
 	for side in [1.0, -1.0]:
 		ship._side_blend = side
 		ship.hike = 1.0 if side > 0 else 0.0
@@ -757,6 +894,10 @@ func occupied_helm() -> void:
 	world.net = sailing.SailNetwork.new()
 	world.net.is_dedicated_server = false
 	world.add_child(world.net)
+	world.day_cycle = DayNightCycle.new()
+	world.add_child(world.day_cycle)
+	world.day_cycle.set_process(false)
+	world.day_cycle.time_of_day = GameConst.NIGHT_START
 	var ship := preload("res://scripts/LargeSailboat.gd").new()
 	world.add_child(ship)
 	ship.set_physics_process(false)
@@ -850,6 +991,7 @@ func occupied_helm() -> void:
 	check(relaxed and actor._sailing_ik.is_empty(), "Hands relax below the shoulders after leaving the wheel")
 	await RenderingServer.frame_post_draw
 	capture("despues-de-E.png")
+	await check_console_from_steps(actor, ship)
 
 	var roof: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
 	world.add_child(roof)
@@ -863,7 +1005,8 @@ func occupied_helm() -> void:
 		body.add_child(shape)
 		mesh.add_child(body)
 	await physics_frame
-	for point: Vector2 in [Vector2(.55,.85),Vector2(.55,1.1),Vector2(.55,1.6),Vector2(.55,2.9),Vector2(0,4.4)]:
+	for point: Vector2 in [Vector2(.55,.85),Vector2(.92,.96),Vector2(.55,1.1),Vector2(.55,1.6),
+			Vector2(.55,2.9),Vector2(0,4.4),Vector2(.18,4.72)]:
 		actor._boat_local_offset = point
 		actor.is_crouching = false
 		for frame in 40:

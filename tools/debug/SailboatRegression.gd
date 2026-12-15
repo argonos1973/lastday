@@ -817,9 +817,12 @@ func persistent_riders() -> void:
 		if scenario == "aurora-deck":
 			ship.occupant_standing = true
 			ship._stand_offset = Vector3(0, 1.0, 3.55)
+			ship.request_action(42, "lights_on")
 		elif scenario == "aurora-bunk":
 			ship.sleepers[42] = {"bunk": 1, "seconds": 17.0}
 			proxy.set_meta("saved_sleeping", true)
+			ship.request_action(42, "lights_on")
+			check(not ship.cabin_lights, "A sleeping sailor cannot switch on the cabin from a bunk")
 		ship._sync_authoritative_position()
 		var local: Vector3 = ship.to_local(proxy.global_position)
 		net.players[42]["offline"] = true
@@ -865,6 +868,9 @@ func persistent_riders() -> void:
 		ship.set_physics_process(false)
 		world.east_boats[ship.boat_id] = ship
 		ship.restore_state(hull)
+		if scenario.begins_with("aurora"):
+			check(ship.cabin_lights == (scenario == "aurora-deck"),
+				scenario + ": JSON restart restores the cabin switch before any sailor reconnects")
 		world.call("_restore_saved_sailors")
 		check(world.proxy_by_client_id.has(cid), scenario + ": restart recreates the offline sailor aboard")
 		if world.proxy_by_client_id.has(cid):
@@ -945,6 +951,10 @@ func network_drink(world, actor, bottle, location: String) -> void:
 ## that equipment waits for authority and that walking reaches the server's bunk.
 func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionary) -> void:
 	var net = world.net
+	var day := DayNightCycle.new()
+	world.day_cycle = day
+	world.add_child(day)
+	day.set_process(false)
 	if server:
 		print("CRUISER_NETWORK_READY")
 		var stood := false
@@ -958,6 +968,9 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		var deadline := Time.get_ticks_msec() + 105000
 		var moved_offline := false
 		while Time.get_ticks_msec() < deadline:
+			# Sunset after the initial hello, while Aurora is empty and not sending motion.
+			if not net.cruiser_peers.is_empty() and counts.gone == 0:
+				day.time_of_day = GameConst.NIGHT_START
 			boat._physics_process(.05)
 			var state: Dictionary = net.players.get(boat.occupant, {})
 			if state.get("anim") in ["drink", "eat"]:
@@ -983,6 +996,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 				received_bite = received_bite or ate
 			if counts.gone > 0 and not moved_offline:
 				moved_offline = true
+				day.time_of_day = GameConst.SUNRISE_END
 				check(boat.occupant != 0 and world.proxy_by_client_id.has("sailing-test-cruiser"),
 					"ENet: disconnect keeps the sailor aboard as a persistent body")
 				boat.position += Vector3(5, 0, 7)
@@ -991,6 +1005,8 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 			await create_timer(.05).timeout
 		check(stood and slept and woke,
 			"ENet: server accepted leaving the wheel, sleeping in a bunk, and waking (%s/%s/%s)" % [stood, slept, woke])
+		check(boat.cabin_lights and not boat.position_lights,
+			"ENet: sunrise changes only the running lights on the dedicated server")
 		check(received_sips.size() == 3, "ENet: the server received all three sips with restored thirst and reduced water: %s" % [received_sips.keys()])
 		check(gestures == {"helm:drink": "Botella de agua", "deck:drink": "Botella de agua",
 				"cabin:drink": "Botella de agua", "cabin:eat": "Pez cocinado"},
@@ -1011,9 +1027,16 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	net.request_rowboat.rpc_id(1, "eastlarge:hello")
 	if not await wait_for(func(): return net.east_boat_states.has("eastlarge"), 5, "ENet: cruiser snapshot received"):
 		return
+	var lanterns: Node3D = boat.visual.find_child("PositionLights", true, false)
+	var cabin: Node3D = boat.visual.find_child("CabinLights", true, false)
+	await wait_for(func(): return boat.position_lights and lanterns.visible and not day.is_dark() and boat.occupant == 0,
+		3, "ENet: an observer sees the empty boat light up at server dusk despite local noon")
+	boat.deck_command("lights_on")
+	await create_timer(.3).timeout
 	net.request_rowboat.rpc_id(1, "eastlarge:enter")
 	if not await wait_for(func(): return actor.rowing_boat == boat, 5, "ENet: the player boards the wheel"):
 		return
+	check(not cabin.visible and not boat.cabin_lights, "ENet: the pre-boarding light request was rejected")
 	# TestWorld skips Main's process loop. Send real 20 Hz pose updates as
 	# well as inventory snapshots, which do not carry the temporary prop.
 	world._has_received_spawn_pos = true
@@ -1025,9 +1048,6 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	actor.set_physics_process(true)
 	actor.stats.sleep = 100.0
 	actor.stats.energy = 100.0
-	var day := DayNightCycle.new()
-	world.add_child(day)
-	day.set_process(false)
 	world.hud = preload("res://scripts/HUD.gd").new()
 	world.add_child(world.hud)
 	world.hud.setup(actor, day, world)
@@ -1036,6 +1056,12 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		"ENet: carry a bottle aboard")
 	var bottle = actor.inventory.items.back()
 	await network_drink(world, actor, bottle, "at the helm")
+	boat.deck_command("lights_on")
+	check(not cabin.visible, "ENet: the cabin waits for authority before illuminating")
+	await wait_for(func(): return cabin.visible and lanterns.visible, 3,
+		"ENet: the accepted switch illuminates the cabin without disabling the sidelights")
+	await create_timer(.3).timeout
+	boat.deck_command("lights_on")
 	check(actor.receive_pickup_item(Fixtures.ItemScript.create("Rifle francotirador", "weapon_rifle", 4.0, 1, 0.0)),
 		"ENet: receive a shoulder weapon")
 	# Boarding and helm changes share the server's action cooldown.
@@ -1047,6 +1073,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		return
 	actor._store_held_item()
 	await network_drink(world, actor, bottle, "on deck")
+	check(boat.cabin_lights, "ENet: repeating the same light command does not toggle it back")
 	boat.deck_command("troll")
 	if not await wait_for(func(): return boat._station_action == "troll", 3, "ENet: the stern line deploys after authority accepts"):
 		return
@@ -1130,6 +1157,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		# The next connection starts with a fresh client's presentation and stats.
 		actor.stop_sleep()
 		boat._local_bunk = false
+		boat.cabin_lights = false
 		actor.stats.health = 100.0
 		actor.stats.sleep = 100.0
 		actor.stats.energy = 100.0
@@ -1157,6 +1185,8 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 			[actor.inventory.items.size(), item_count])
 		check(actor.inventory.get_item_count("Pez cocinado") == (0 if sleeping else 1) and not actor.inventory.has_item_name("Pez crudo"),
 			"ENet: reconnect neither loses the cooked meal nor restores it after eating")
+		check(cabin.visible and not lanterns.visible,
+			"ENet: a new connection receives the saved switch and current daylight")
 		if sleeping:
 			check(actor.is_sleeping and actor.is_sleeping_on_bed and boat.is_sleeping_aboard(net.get_my_id())
 				and actor.stats.sleep < 30 and actor._sleep_recovery_needed,

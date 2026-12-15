@@ -10,6 +10,7 @@ const SOUTH_TERRAIN_END := 1180.0
 const WORLD_LIMIT_Z := SOUTH_TERRAIN_END - 8.0
 const WORLD_SEED := 1337
 const CHARACTER_WALK_SPEED := 4.0
+const MPS_TO_KNOTS := 3600.0 / 1852.0
 
 static func wading_speed_factor(depth: float) -> float:
 	# Beyond the river channel, keep forward movement possible in deep lakes:

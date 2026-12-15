@@ -22,12 +22,13 @@ Opcion desde Godot:
 - Clic en la ventana: capturar el raton si no responde
 - Shift: correr
 - Ctrl: agacharse
-- E: interactuar
-- F: linterna
+- F: interactuar
+- L: linterna personal
 - I o Tab: mostrar u ocultar inventario
 - T o Enter: abrir el chat. [Hablar con los supervivientes](docs/CHAT_SUPERVIVIENTES.md)
 - V: voz entre jugadores humanos, nunca con bots
 - A bordo de un velero, 0 oculta o muestra el panel de viento.
+- Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.
 - Aurora: E para dejar el timon, Mayus+F para pescar a popa, C junto al fogon y Tab para comer. [Guia de los veleros](docs/VELERO.md)
 - R: cambiar el objeto visible en la mano
 - 1-4: usar los primeros objetos del inventario

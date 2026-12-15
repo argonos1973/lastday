@@ -2518,6 +2518,16 @@ func _input(event: InputEvent) -> void:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
 		if code in [KEY_0, KEY_KP_0]:
 			return
+		if rowing_boat.has_method("deck_command"):
+			# A modifier by itself must not cancel a sip or wake a sleeper.
+			if code in [KEY_SHIFT, KEY_Z]:
+				return
+			if code == KEY_L and event.shift_pressed:
+				if event.pressed and not event.echo and not is_sleeping and not _is_chat_open() \
+						and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+					rowing_boat.deck_command("lights_off" if rowing_boat.cabin_lights else "lights_on")
+					get_viewport().set_input_as_handled()
+				return
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
 		or (event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	if _pressed_key_or_button and not _is_chat_open() and is_performing_interruptible_action() and Engine.get_process_frames() != _action_started_frame:
@@ -2569,6 +2579,10 @@ func _input(event: InputEvent) -> void:
 				rowing_boat.deck_command(command)
 				get_viewport().set_input_as_handled()
 				return
+		var zoom: bool = event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
+		if (event is InputEventMouseMotion or zoom) and not _is_aiming \
+				and rowing_boat.has_method("viewing_instruments") and rowing_boat.viewing_instruments():
+			return
 		if event is InputEventMouseMotion:
 			_rowing_view_yaw -= event.relative.x * mouse_sensitivity
 			if _is_aiming and _boat_standing:
@@ -13514,6 +13528,8 @@ func _update_sailing_pose() -> void:
 		return
 	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
 	if camera != null and not is_puppet and (not debug_view or _flight_view != null):
+		if rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
+			return
 		# Follow the hull but only part of its heel and pitch: the sail and
 		# the horizon visibly lean without rolling the whole screen.
 		var base: Transform3D = rowing_boat.global_transform

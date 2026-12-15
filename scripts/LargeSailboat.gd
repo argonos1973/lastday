@@ -36,6 +36,7 @@ extends "res://scripts/Sailboat.gd"
 
 const ItemScript = preload("res://scripts/Item.gd")
 const EastCoastRef = preload("res://scripts/EastCoast.gd")
+const AuroraConsole = preload("res://scripts/AuroraConsole.gd")
 
 # ------------------------------------------------------------------ casco
 const LARGE_BERTH := Vector3(524.2, .065, 694.2)
@@ -49,6 +50,7 @@ var display_name := "Bodega del Aurora"
 const VESSEL_NAME := "Aurora"
 var _wheel: Node3D
 var _anchor: Node3D
+var _console: AuroraConsole
 var _local_bunk := false
 var _last_tender_id := "easttender"
 const LARGE_LENGTH := 15.1
@@ -89,8 +91,8 @@ const ROD_TIP := Vector3(-.61, 2.14, -1.70)
 const TROLL_SECONDS := PlayerController.FISHING_IDLE_DURATION + 2.0
 const GALLEY_SECONDS := 10.0
 const HOLD_HATCH_POS := Vector3(0.0, .70, -1.0)
-const PORTLIGHT_POS := [Vector3(-1.32, 2.72, 1.68), Vector3(-1.16, 2.72, 3.0), Vector3(-.95, 2.72, 4.25),
-	Vector3(1.32, 2.72, 1.68), Vector3(1.16, 2.72, 3.0), Vector3(.95, 2.72, 4.25)]
+const PORTLIGHT_POS := [Vector3(-1.38, 2.72, 1.68), Vector3(-1.26, 2.72, 3.0), Vector3(-.88, 2.72, 4.25),
+	Vector3(1.38, 2.72, 1.68), Vector3(1.26, 2.72, 3.0), Vector3(.88, 2.72, 4.25)]
 const CABIN_DOOR_POS := Vector3(.55, 1.0, .8)
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
 const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
@@ -121,6 +123,16 @@ var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
 var towed_boat_id := ""
 var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
 var sails_lowered := true
+var cabin_lights := false:
+	set(on):
+		if cabin_lights != on and _console != null:
+			_console.cabin(on)
+		cabin_lights = on
+var position_lights := false:
+	set(on):
+		if position_lights != on and _console != null:
+			_console.navigation(on)
+		position_lights = on
 var _pending_tow_id := ""
 var _tow_rope: MeshInstance3D = null
 var _anchor_visual: MultiMeshInstance3D
@@ -159,7 +171,14 @@ func _ready() -> void:
 	_station_timer.one_shot = true
 	_station_timer.timeout.connect(_finish_station)
 	add_child(_station_timer)
+	if _authority():
+		_update_position_lights()
 	if visual != null:
+		var console := AuroraConsole.new()
+		if console.mount(visual):
+			_console = console
+			_console.cabin(cabin_lights)
+			_console.navigation(position_lights)
 		visual.find_child("TimberHull", true, false).visibility_range_end = 420.0
 		_fishing_rod = visual.find_child("FishingRod", true, false)
 		_fishing_line = _make_rope_mesh("FishingLine")
@@ -280,6 +299,10 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 				finish.emission_enabled = true
 				finish.emission = Color(1.0, .16, .025)
 				finish.emission_energy_multiplier = 2.5
+			elif material_name.begins_with("lume "):
+				finish.emission_enabled = true
+				finish.emission = finish.albedo_color
+				finish.emission_energy_multiplier = .78
 			elif material_name.find("petrol") >= 0:
 				finish.albedo_color = Color(.045, .15, .18)
 				finish.roughness = .8
@@ -294,18 +317,7 @@ func _apply_cruiser_finish(fittings: Node3D) -> void:
 				finish.albedo_color = Color(.07, .17, .21, .52)
 				finish.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 				finish.roughness = .12
-			elif material_name.find("opal") >= 0:
-				finish.emission_enabled = true
-				finish.emission = Color(1.0, .78, .48)
 			mesh_node.set_surface_override_material(surface, finish)
-	var cabin_light := OmniLight3D.new()
-	cabin_light.name = "CabinLight"
-	cabin_light.position = Vector3(0, 3.17, 2.32)
-	cabin_light.light_color = Color(1.0, .78, .55)
-	cabin_light.light_energy = .42
-	cabin_light.omni_range = 3.4
-	cabin_light.shadow_enabled = false
-	fittings.add_child(cabin_light)
 
 
 func can_sync_to(id: int) -> bool:
@@ -670,8 +682,10 @@ func is_sheltered(local_pos: Vector3) -> bool:
 func cabin_camera_position(feet: Vector3, behind: Vector3, low: bool) -> Vector3:
 	var eye := feet + behind * 1.90 + Vector3.UP.cross(behind) * .52
 	eye.y = 2.45 if low else 3.30
-	eye.z = clampf(eye.z, 1.07, 4.87)
+	# The raked windscreen curves inboard above the forward bunks.
+	eye.z = clampf(eye.z, 1.07, 4.76 if low else 4.65)
 	var half_width := cabin_half_width(eye.z) * .88 - .19
+	half_width -= (.15 if low else .30) * smoothstep(3.10, 4.65, eye.z)
 	eye.x = clampf(eye.x, -minf(half_width, .82) if eye.z < 2.04 else -half_width, half_width)
 	# Keep the mast out of the lens when orbiting between the bunks.
 	if absf(eye.z - MAST_POS.z) < .31 and absf(eye.x) < .34:
@@ -980,8 +994,16 @@ func station_target() -> Vector3:
 	return Vector3.INF
 
 
+func viewing_instruments() -> bool:
+	return _console != null and Input.is_key_pressed(KEY_Z) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+		and not sleepers.has(local_peer()) and (_station_action.is_empty() or occupant != local_peer())
+
+
 func frame_station(camera: Camera3D) -> bool:
-	if not station_target().is_finite() or visual == null:
+	if viewing_instruments():
+		_console.frame(camera)
+		return true
+	if visual == null or occupant != local_peer() or not station_target().is_finite():
 		return false
 	# Look past the sailor, not through the mast or the cabin wall.
 	var fishing := _station_action == "troll"
@@ -1739,6 +1761,10 @@ func deck_controls() -> PackedStringArray:
 			else GameLang.t("Y: soltar bote · Mayús+J: pasar al bote", "Y: release tender · Shift+J: board tender"))
 	if can_operate_anchor(local_peer()):
 		controls.append(GameLang.t("G: levar ancla", "G: weigh anchor") if anchored else GameLang.t("G: echar ancla", "G: drop anchor"))
+	controls.append(GameLang.t("Mayús+L: apagar luz del camarote", "Shift+L: turn cabin lights off") if cabin_lights \
+		else GameLang.t("Mayús+L: encender luz del camarote", "Shift+L: turn cabin lights on"))
+	if _station_action.is_empty() or occupant != local_peer():
+		controls.append(GameLang.t("Mantén Z: ver instrumentos", "Hold Z: inspect instruments"))
 	if occupant_standing and occupant == local_peer():
 		var stand_local := _standing_position_for(local_peer())
 		var wheel_distance := Vector2(stand_local.x, stand_local.z).distance_to(Vector2(0, -5.35))
@@ -1759,8 +1785,18 @@ func deck_controls() -> PackedStringArray:
 	return controls
 
 
+func compass_heading() -> float:
+	# The bow is +Z, whereas north in SeaWind and on the map is -Z.
+	return atan2(global_basis.z.x, -global_basis.z.z)
+
+
+func heading_degrees() -> int:
+	return posmod(roundi(rad_to_deg(compass_heading())), 360)
+
+
 func sailing_status() -> Dictionary:
 	var state := super()
+	state["heading"] = heading_degrees()
 	state["deck_controls"] = deck_controls()
 	return state
 
@@ -1768,7 +1804,7 @@ func sailing_status() -> Dictionary:
 func passenger_prompt() -> String:
 	# The wind panel already lists the deck keys. Keep the contextual hint
 	# short enough to fit between it and the centre of the screen.
-	if not _station_action.is_empty() and occupant == local_peer():
+	if viewing_instruments() or (not _station_action.is_empty() and occupant == local_peer()):
 		return ""
 	if sleepers.has(local_peer()):
 		return GameLang.t("B/D: despertar", "B/D: wake up")
@@ -1802,6 +1838,12 @@ func request_action(sender: int, action: String) -> void:
 	if action in ["tow_attach","tow_release","sails_lower","sails_raise"] and not can_operate_deck(sender):
 		return
 	match action:
+		"lights_on", "lights_off":
+			var on := action == "lights_on"
+			if carries(sender) and not sleepers.has(sender) and cabin_lights != on and _rate_ok(sender):
+				cabin_lights = on
+				_send_state()
+			return
 		"sails_lower", "sails_raise":
 			if _rate_ok(sender):
 				sails_lowered = action == "sails_lower"
@@ -1915,10 +1957,20 @@ func reserve_for_bot(peer_id: int) -> bool:
 
 
 # ================================================================ proceso
+func _update_position_lights() -> void:
+	var clock := world.get("day_cycle") as DayNightCycle
+	var dark := clock != null and clock.is_dark()
+	if dark != position_lights:
+		position_lights = dark
+		# A moored, unoccupied boat does not send regular sailing snapshots.
+		_send_state()
+
+
 func _physics_process(delta: float) -> void:
 	super(delta)
 	if not _authority():
 		return
+	_update_position_lights()
 	_check_anchor()
 	if _station_peer != 0 and (not _peer_alive(_station_peer) or not _at_station(_station_peer, _station_action)):
 		_finish_station(true)
@@ -1956,6 +2008,8 @@ func _process(delta: float) -> void:
 	_update_tow_rope()
 	if _wheel != null:
 		_wheel.rotation.z = -rudder * 2.6
+	if _console != null:
+		_console.readings(delta, self)
 	_update_anchor_visual(delta)
 	_update_station_visual(delta)
 
@@ -2003,6 +2057,8 @@ func _snapshot() -> Dictionary:
 	state["large"] = {
 		"anchored": anchored,
 		"sails_lowered": sails_lowered,
+		"cabin_lights": cabin_lights,
+		"position_lights": position_lights,
 		"depth": anchor_depth,
 		"anchor_position": anchor_position if anchor_position.is_finite() else global_position,
 		"anchor_yaw": anchor_yaw,
@@ -2027,6 +2083,8 @@ func apply_network_state(state: Dictionary) -> void:
 	if large is Dictionary:
 		anchored = bool(large.get("anchored", anchored))
 		sails_lowered = bool(large.get("sails_lowered", anchored or hoist < .05))
+		cabin_lights = bool(large.get("cabin_lights", false))
+		position_lights = bool(large.get("position_lights", false))
 		anchor_depth = float(large.get("depth", 0))
 		var fixed = large.get("anchor_position", state.pos)
 		anchor_position = fixed if anchored and fixed is Vector3 and fixed.is_finite() else Vector3.INF
@@ -2055,6 +2113,7 @@ func save_state() -> Dictionary:
 	}
 	saved["large_tow"] = towed_boat_id
 	saved["large_sails_lowered"] = sails_lowered
+	saved["large_cabin_lights"] = cabin_lights
 	var sleep_data: Array = []
 	for peer_id in sleepers.keys():
 		var data = sleepers[peer_id]
@@ -2103,6 +2162,8 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 		return
 	super(state, actor)
 	sails_lowered = bool(state.get("large_sails_lowered", hoist < .05))
+	cabin_lights = bool(state.get("large_cabin_lights", false))
+	_update_position_lights()
 	# Solo migran los dos amarres de fábrica anteriores: el primero se
 	# solapaba con la pasarela y el segundo obstruía la salida de la lancha.
 	if position.distance_to(LEGACY_LARGE_BERTH) < .35 or position.distance_to(PREVIOUS_LARGE_BERTH) < .1:

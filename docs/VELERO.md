@@ -9,6 +9,29 @@ panel derecho de viento, velocidad, escora y escota. No interrumpe las acciones
 de a bordo. El inventario oculta el panel temporalmente y respeta tu elección
 al cerrarse. En el chat, **0** escribe un cero.
 
+## Aurora: luces e instrumentos
+
+**Mayús+L** enciende o apaga las luces del camarote desde el timón, la
+cubierta o el interior. También pueden hacerlo los pasajeros. El testigo
+**CAB** muestra el estado del interruptor, compartido por toda la tripulación
+y guardado con el barco. **L** sigue siendo la linterna personal.
+
+Las luces de posición se encienden al anochecer y se apagan al amanecer,
+incluso con el barco vacío. En multijugador manda el reloj del servidor.
+El testigo **NAV** indica cuándo están encendidas: roja a babor, verde a
+estribor y blanca a popa. Apagar el camarote no las apaga.
+
+**Mantén Z** para ver de cerca la consola de la entrada, incluso si has
+ocultado el panel derecho con **0**. Suelta la tecla para volver a tu vista.
+
+- **LOG**: velocidad del barco en nudos (kn).
+- **AWA**: la aguja indica de dónde viene el viento aparente respecto a
+  la proa. La pantalla inferior muestra su velocidad en nudos.
+- **HDG**: rumbo bajo la marca roja de la brújula. La segunda brújula,
+  junto a la rueda, marca el mismo rumbo: 000° norte, 090° este,
+  180° sur y 270° oeste.
+- **Inclinómetro**: la aguja bajo **NAV** indica la escora a una u otra banda.
+
 ## Aurora: de la caña al plato
 
 1. Desde la pasarela del muelle, pulsa **J** para elegir el Aurora. Pulsa **E**
@@ -157,9 +180,13 @@ Los generadores de Blender son `tools/blender/create_sailboat.py` y
 y `assets/animations/sailing.glb`. Las posturas se adaptan al esqueleto Mixamo
 real; Godot resuelve el contacto final de manos y pies.
 `tools/blender/aurora_hull.py` define las secciones continuas del Aurora.
-`tools/blender/create_sloop_deckhouse.py` genera el casco con la proa cerrada,
-la cubierta, la caña y el camarote con el fogón y las literas. Los herrajes
-de ambos veleros salen de `tools/blender/create_sailing_details.py`.
+`tools/blender/create_sloop_deckhouse.py` genera el casco, la cubierta, la
+caña y el camarote con el parabrisas inclinado, los ventanales curvos y
+el techo más estrecho hacia proa. `tools/blender/aurora_instruments.py`
+genera las escalas, las agujas y las rosas de las dos brújulas.
+`scripts/AuroraConsole.gd` mueve las agujas y actualiza las lecturas y los
+testigos sobre el propio modelo. Los herrajes de ambos veleros salen de
+`tools/blender/create_sailing_details.py`.
 El casco y los suelos conservan madera natural, con remates de iroko;
 el camarote es marfil y la cubierta exterior tiene acabado antideslizante claro.
 `-- --save-blend --render` guarda `aurora.blend` y `aurora-blender.png` en
@@ -221,9 +248,12 @@ la mano en la boca sin levantar el cuerpo, **Mayús+R**, el amarre con **Y**
 desde cubierta y la desaparición de la cuerda al recibir el estado remoto.
 La prueba de posición del camarote envía coordenadas de caminata al servidor,
 incluido el barco fondeado, antes de solicitar la litera.
-`--actions` comprueba también el panel con **0**, el chat, la caña, la sartén
-y **Comer**. La pareja ENet `--cruiser` comprueba que el plato se conserva al
-reconectar y que no reaparece al volver a entrar después de comerlo.
+`--actions` comprueba también **0**, **Mayús+L**, las lecturas de la consola,
+el chat, la caña, la sartén y **Comer**. `--helm-preview` compara la vista
+con **Z** desde la rueda y los escalones y verifica los colores de las luces.
+La pareja ENet `--cruiser` comprueba el anochecer con el barco vacío y el
+estado del interruptor al reconectar de día. También verifica que el plato
+se conserva al reconectar y no reaparece después de comerlo.
 
 La prueba ENet de `SailboatRegression.gd` usa el puerto local 15574. Arrancar
 un proceso con `-- --net-server`, esperar `SAIL_NETWORK_READY` y lanzar tres

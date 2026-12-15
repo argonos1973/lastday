@@ -61,12 +61,14 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([
 		center + from * 19, center + from * 27 + across * 4,
 		center + from * 27 - across * 4]), Color("#eac56d"))
-	draw_string(font, Vector2(94, 28), "%.1f kn" % (float(status.speed) * 1.94384),
+	draw_string(font, Vector2(94, 28), "%.1f kn" % (float(status.speed) * GameConst.MPS_TO_KNOTS),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 23, ink)
+	if status.has("heading"):
+		draw_string(font, Vector2(184, 27), "%03d°" % status.heading, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#ffdc8d"))
 	draw_string(font, Vector2(192, 25), Lang.t("0: ocultar", "0: hide"),
 		HORIZONTAL_ALIGNMENT_RIGHT, size.x - 204, 12, Color(.65, .78, .82))
 	draw_string(font, Vector2(94, 49), Lang.t("Viento aparente %.1f kn", "Apparent wind %.1f kn") %
-		(float(status.aws) * 1.94384), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+		(float(status.aws) * GameConst.MPS_TO_KNOTS), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
 	draw_string(font, Vector2(94, 69), Lang.t("Escora %.0f° · Escota %.0f%%", "Heel %.0f° · Sheet %.0f%%") %
 		[absf(rad_to_deg(float(status.heel))), (1.0 - float(status.sheet)) * 100],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
