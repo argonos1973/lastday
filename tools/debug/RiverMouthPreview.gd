@@ -187,6 +187,8 @@ func _settle_view(pos: Vector3, target: Vector3, fov: float) -> void:
 	camera.look_at(target)
 	var under := Vector3(pos.x, 0.0, pos.z)
 	world.player.global_position = Vector3(under.x, world._get_ground_height(under) + .3, under.z)
+	# A camera cut can cross the entire sea before the next two-second forest tick.
+	world._update_forest_visibility()
 	for i in 40:
 		world._update_grass_visibility()
 		world._update_near_ground_cover()

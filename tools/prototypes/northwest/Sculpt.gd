@@ -1,10 +1,9 @@
-extends SceneTree
+extends "res://TerrainBake.gd"
 ## Standalone authoring project. No Terrain3D classes or files enter the game.
 const SOURCE: Image = preload("res://Reference.res")
 const FIRST := -510
 const ORIGIN := -512
 const SIDE := 291
-const BRUSHES := "res://addons/terrain_3d/brushes/"
 
 # Two watersheds and their broken spurs, in world metres (x, elevation, z).
 const RIDGES := [
@@ -31,10 +30,6 @@ const RIDGES := [
 	[Vector3(-318,46,-332), Vector3(-298,33,-325), Vector3(-283,22,-311),
 	 Vector3(-269,10,-313)],
 ]
-
-var erosion := Image.load_from_file(BRUSHES + "terrain4.exr")
-var flutes := Image.load_from_file(BRUSHES + "terrain3.exr")
-var folds := FastNoiseLite.new()
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -73,16 +68,6 @@ func _run() -> void:
 	terrain.free()
 	quit()
 
-func _terrain() -> Terrain3D:
-	var terrain := Terrain3D.new()
-	terrain.free_editor_textures = false
-	terrain.collision_mode = Terrain3DCollision.DISABLED
-	root.add_child(terrain)
-	folds.seed = 43129
-	folds.frequency = 0.047
-	folds.fractal_octaves = 3
-	return terrain
-
 func _import_reference(data: Terrain3DData) -> void:
 	var image := Image.create(512, 512, false, Image.FORMAT_RF)
 	var heights := SOURCE.duplicate() as Image
@@ -90,13 +75,6 @@ func _import_reference(data: Terrain3DData) -> void:
 	image.blit_rect(heights, Rect2i(0, 0, SIDE, SIDE), Vector2i.ONE * (FIRST - ORIGIN))
 	var maps: Array[Image] = [image, null, null]
 	data.import_images(maps, Vector3(ORIGIN, 0, ORIGIN))
-
-func _brush(im: Image, uv: Vector2) -> float:
-	var pos := uv.clamp(Vector2.ZERO, Vector2.ONE) * Vector2(im.get_size() - Vector2i.ONE)
-	var p := Vector2i(pos.floor()).min(im.get_size() - Vector2i(2, 2))
-	var t := pos - Vector2(p)
-	return lerpf(lerpf(im.get_pixelv(p).r, im.get_pixel(p.x+1, p.y).r, t.x),
-			lerpf(im.get_pixel(p.x, p.y+1).r, im.get_pixel(p.x+1, p.y+1).r, t.x), t.y)
 
 func _sculpt(data: Terrain3DData) -> void:
 	for z in SIDE:
@@ -145,13 +123,7 @@ func _paint(data: Terrain3DData) -> void:
 			var dx := data.get_height(p + Vector3.RIGHT) - data.get_height(p + Vector3.LEFT)
 			var dz := data.get_height(p + Vector3.BACK) - data.get_height(p + Vector3.FORWARD)
 			var slope := 0.5 * Vector2(dx, dz).length()
-			var veins := folds.get_noise_2d(p.x + p.z*0.4, h*2.8)
-			var stone := smoothstep(0.40, 1.03, slope + 0.25*veins)
-			stone = maxf(stone, smoothstep(56.5, 66.0, h + 4.0*veins))
-			data.set_control_auto(p, false)
-			data.set_control_base_id(p, 0)
-			data.set_control_overlay_id(p, 1)
-			data.set_control_blend(p, stone * smoothstep(0, 3, h))
+			_paint_sample(data, p, Vector3(p.x, h, p.z), slope)
 
 func _bake(data: Terrain3DData) -> bool:
 	var raw := data.layered_to_image(Terrain3DRegion.TYPE_HEIGHT).get_region(
@@ -169,25 +141,14 @@ func _bake(data: Terrain3DData) -> bool:
 			if ref.g == 0 and not is_equal_approx(h, ref.b):
 				push_error("Protected road, summit or spring modified at " + str(p))
 				return false
-			var base := data.get_control_base_id(p)
-			var top := data.get_control_overlay_id(p)
-			if maxi(base, top) > 1 or data.get_control_auto(p) or data.get_control_hole(p):
+			var rock := _rock(data, p)
+			if rock < 0:
 				return false
-			var rock := lerpf(base, top, data.get_control_blend(p))
-			var curvature := 0.0
-			for offset in [2, 6, 16]:
-				var d := mini(offset, mini(mini(x,z), SIDE-1-maxi(x,z)))
-				if d > 0:
-					var around := raw.get_pixel(x-d,z).r + raw.get_pixel(x+d,z).r \
-						+ raw.get_pixel(x,z-d).r + raw.get_pixel(x,z+d).r
-					curvature += (around - 4.0*h) / d
-			var shade := clampf(0.78 - curvature * 0.095, 0, 1)
-			var scree := smoothstep(0.2, 3.6, curvature) * smoothstep(4, 21, h)
 			# Sink the skirt, not the whole mountain. The road and plateau meet
 			# the same triangles walked by the AI and the player.
 			p.y = h - 0.15 * (1.0 - smoothstep(0.0, 0.1, h))
 			heights.set_pixel(x, z, Color(p.y, 0, 0))
-			surface.set_color(Color(shade, rock, scree, 0))
+			surface.set_color(_paint_color(raw, x, z, rock))
 			surface.add_vertex(p)
 			if x == 0 or z == 0:
 				continue
@@ -198,12 +159,8 @@ func _bake(data: Terrain3DData) -> bool:
 			for j in [i-SIDE-1, i-SIDE, i-1, i-SIDE, i, i-1]:
 				surface.add_index(j)
 
-	surface.generate_normals()
-	var lod := ImporterMesh.new()
-	lod.add_surface(Mesh.PRIMITIVE_TRIANGLES, surface.commit_to_arrays())
-	lod.generate_lods(60, 25, [])
-	var mesh := lod.get_mesh()
-	print("SIERRA triangles=", mesh.surface_get_array_index_len(0)/3, " lods=", lod.get_surface_lod_count(0))
+	var mesh := _mesh(surface)
+	print("SIERRA triangles=", mesh.surface_get_array_index_len(0)/3)
 	DirAccess.make_dir_recursive_absolute("res://output")
 	return ResourceSaver.save(heights, "res://output/heights.res", ResourceSaver.FLAG_COMPRESS) == OK \
 		and ResourceSaver.save(mesh, "res://output/massif.res", ResourceSaver.FLAG_COMPRESS) == OK

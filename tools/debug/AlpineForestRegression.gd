@@ -12,7 +12,6 @@ class World extends "res://scripts/Main.gd":
 	func _exit_tree() -> void: pass
 	func _save_world_change_silent() -> void: pass
 	func _create_grass_clump(_pos: Vector3, _height: float, _color: Color, _rng: RandomNumberGenerator = null) -> void: pass
-	func _create_giant_mountain_boulder(_pos: Vector3, _scale: Vector3, _cave: bool) -> void: pass
 	func _scatter_forest_grass(_p: Vector3) -> void: pass
 	func _queue_grass_instance(_p: Vector3, _h: float, _r: float, _c: Color) -> void: pass
 	func _build_forest_understory_multimeshes(_p: Array) -> void: pass
@@ -46,12 +45,14 @@ func _world(dedicated: bool) -> World:
 	world.SouthValley.build_relief(world)
 	await world._create_forest(dedicated)
 	await Mountain.create(world, dedicated)
+	Mountain.build_foothill_outcrops(world, world._boulder_registry, dedicated)
 	return world
 
 func _run() -> void:
 	var server := await _world(true)
 	_check(server._alpine_forest._meshes.is_empty() and server._alpine_forest._lod_cells.is_empty()
-		and server.get_node("HighMountainZone").find_children("*", "VisualInstance3D", true, false).is_empty(),
+		and server.get_node("HighMountainZone").find_children("*", "VisualInstance3D", true, false).is_empty()
+		and server.get_node("FoothillOutcrops").find_children("*", "VisualInstance3D", true, false).is_empty(),
 		"Server loaded alpine visuals")
 	for path in [Mountain.Sierra.DIR + "massif.res", Mountain.Sierra.TOWER_PATH, "res://shaders/mountain_rock.gdshader",
 			"res://shaders/alpine_pine.gdshader", "res://assets/models/environment/pines/alpine_pines.glb",
@@ -62,11 +63,49 @@ func _run() -> void:
 	await physics_frame
 	_check(server._generated_hills == client._generated_hills and client._terrain_rng.state == server._terrain_rng.state,
 		"Planting changed terrain generation")
+	_check_outcrops(client, server)
 	await _verify(client, server)
 	client.free()
 	server.free()
 	print("ALPINE errors=", errors)
 	quit(1 if errors else 0)
+
+func _check_outcrops(client: World, server: World) -> void:
+	var sites := client._boulder_registry
+	_check(sites == server._boulder_registry, "Different ridge outcrops on server")
+	var drawn := PackedVector3Array()
+	var floor_faces := PackedVector3Array()
+	var visuals := 0
+	for node in client.get_node("FoothillOutcrops").get_children():
+		if node is StaticBody3D:
+			var body := server.get_node("FoothillOutcrops/" + node.name)
+			var faces: PackedVector3Array = node.get_child(0).shape.get_faces()
+			_check(faces == body.get_child(0).shape.get_faces() and body.collision_layer & Mountain.Ridge.AIRCRAFT_LAYER,
+				"Foothill flight surface differs from ground")
+			floor_faces.append_array(faces)
+		elif node is MeshInstance3D:
+			_check(node.get_active_material(0) == MaterialFactory.make_mountain_terrain_material(true),
+				"Foothill outcrop without granite")
+			drawn.append_array(node.global_transform * node.mesh.get_faces())
+			visuals += 1
+	_check(visuals == sites.size() and not drawn.is_empty() and drawn == floor_faces, "Foothill render / physics mismatch")
+	var ids := {}
+	var lower_slopes := 0
+	var space := client.get_world_3d().direct_space_state
+	for site in sites:
+		var p: Vector3 = site.pos
+		if site.has("id"):
+			ids[site.id] = true
+		elif p.y < 2.8 and p.y > Mountain.DRY_HEIGHT:
+			lower_slopes += 1
+		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 10, p, Mountain.OUTCROP_LAYER)
+		_check(not space.intersect_ray(query).is_empty() and server._is_near_wildlife_blocker(p, 0),
+			"Missing foothill rock or navigation obstacle at " + str(p))
+		_check(not client._alpine_forest.crowded(client, p, site.radius + .3)
+			and not client._is_near_road(p, site.radius), "Rock overlaps road or trunk at " + str(p))
+	_check(ids.size() == 54, "Missing stone pickups")
+	_check(lower_slopes > 0, "Southern granite stops before the foot of the ridges")
+	print("FOOTHILLS sites=", sites.size(), " pickups=", ids.size(), " triangles=", drawn.size() / 3)
 
 func _verify(client: World, server: World) -> void:
 	var trees := {}

@@ -425,11 +425,11 @@ static func _massif_surface(x: float, z: float) -> Vector3:
 
 
 static func _seat_outcrop(bucket: Array, pos: Vector3, surface: Vector3, mesh_radius: float,
-		radius: float, rng: RandomNumberGenerator) -> void:
+		radius: float, rng: RandomNumberGenerator) -> bool:
 	# Los GLB miden entre 2 y 10 m de ancho. Elegir el tamaño final en metros
 	# evita escalar bloques ya grandes hasta que sobresalgan de la montaña.
 	if on_road(pos, radius + 1.5) or _inside_military_base_compound(Vector2(pos.x, pos.z), radius):
-		return
+		return false
 	var slope := Vector2(surface.x, surface.z).length()
 	var azimuth := atan2(surface.x, surface.z) + rng.randf_range(-0.45, 0.45)
 	var basis := Basis(Vector3.UP, azimuth) * Basis(Vector3.RIGHT, -minf(atan(slope), 1.1))
@@ -437,6 +437,37 @@ static func _seat_outcrop(bucket: Array, pos: Vector3, surface: Vector3, mesh_ra
 	var height := size * rng.randf_range(0.74, 1.0)
 	pos.y = surface.y - height * 0.27
 	bucket.append(Transform3D(basis.scaled_local(Vector3(size, height, size)), pos))
+	return true
+
+
+static func build_foothill_outcrops(world: Node3D, sites: Array[Dictionary], server_only: bool) -> void:
+	if sites.is_empty():
+		return
+	var parent := Node3D.new()
+	parent.name = "FoothillOutcrops"
+	world.add_child(parent)
+	var buckets := []
+	for i in _collision.radii.size():
+		buckets.append([])
+	var rng := RandomNumberGenerator.new()
+	for site in sites:
+		var p: Vector3 = site.pos
+		p.y = world._get_ground_height(p)
+		var dx: float = world._get_ground_height(p + Vector3.RIGHT) - world._get_ground_height(p - Vector3.RIGHT)
+		var dz: float = world._get_ground_height(p + Vector3.BACK) - world._get_ground_height(p - Vector3.BACK)
+		# Taper the blocks at the forest floor and keep the surveyed roots.
+		var radius := minf(site.radius, .35 + .23 * p.y)
+		while radius > .4 and world._alpine_forest.crowded(world, p, radius + .35):
+			radius *= .75
+		rng.seed = site.get("id", hash(Vector2(p.x, p.z)))
+		var variant := rng.randi_range(0, 2) if radius > 1.4 else rng.randi_range(3, 5)
+		var surface := Vector3(dx * .5, p.y, dz * .5)
+		if not _seat_outcrop(buckets[variant], p, surface, _collision.radii[variant], radius, rng):
+			continue
+		site.pos = p
+		site.radius = radius
+		world._register_wildlife_blocker(p, radius)
+	_install_outcrops(parent, buckets, server_only, true)
 
 
 static func _spring_outcrops(buckets: Array) -> void:
@@ -519,7 +550,11 @@ static func _build_mountain_rock_outcrops(_world: Node3D, parent: Node3D, server
 		_seat_outcrop(buckets[m_idx], cpos, surface, mesh_rads[m_idx], radius, rng)
 
 	_spring_outcrops(buckets)
-	for b_i in mesh_rads.size():
+	_install_outcrops(parent, buckets, server_only)
+
+
+static func _install_outcrops(parent: Node3D, buckets: Array, server_only: bool, dispersed := false) -> void:
+	for b_i in buckets.size():
 		var xforms: Array = buckets[b_i]
 		if xforms.is_empty():
 			continue
@@ -529,6 +564,15 @@ static func _build_mountain_rock_outcrops(_world: Node3D, parent: Node3D, server
 		var rock := Sierra.rock_mesh(b_i).duplicate() as ArrayMesh
 		for surface in rock.get_surface_count():
 			rock.surface_set_material(surface, MaterialFactory.make_mountain_terrain_material(true))
+		if dispersed:
+			# A single MultiMesh spanning the mainland would never be culled.
+			for xf: Transform3D in xforms:
+				var stone := MeshInstance3D.new()
+				stone.mesh = rock
+				stone.transform = xf
+				stone.visibility_range_end = 240.0
+				parent.add_child(stone)
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = rock

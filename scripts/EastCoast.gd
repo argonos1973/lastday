@@ -4,6 +4,7 @@ const GraphicsSettings=preload("res://scripts/GraphicsSettings.gd")
 const DIR := "res://assets/models/environment/east_coast/"
 const Mouth = preload("res://scripts/RiverMouth.gd")
 const Landscape = preload("res://scripts/CoastLandscape.gd")
+const Ridge = preload("res://scripts/MountainRidge.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const Swell = preload("res://scripts/SeaSwell.gd")
@@ -17,6 +18,9 @@ const NORTH_ISLAND := Vector3(760,0,-301)
 const LIGHTHOUSE_ISLAND := Vector3(1500,0,150)
 const NEEDLE_ISLAND := Vector3(2040,0,-155)
 const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND, LIGHTHOUSE_ISLAND, NEEDLE_ISLAND]
+const ISLAND_TERRAIN := {"cay":"Cayo de Pinos", "salt_island":"Bajo de Sal", "north_island":"Isla Norte",
+	"lighthouse_island":"Isla del Faro", "needle_island":"Isla de la Aguja"}
+static var _island_material: ShaderMaterial
 # Farthest dry ground from each island's centre, with a margin: landing
 # authority, wave rays and navigation grids stop here.
 const ISLAND_REACH := [175.0, 175.0, 175.0, 210.0, 155.0]
@@ -66,35 +70,56 @@ static func station_shelters(pos: Vector3) -> bool:
 	return station_contains(pos,-.2) and p.y>=-.2 and (p.y<STATION_ROOF-.15 \
 		or (p.x< -3.9 and p.z<3.3 and p.y<10.2))
 
+static func _island_ground() -> ShaderMaterial:
+	if _island_material == null:
+		_island_material = MaterialFactory.make_mountain_terrain_material().duplicate()
+		_island_material.set_shader_parameter("island", true)
+		Landscape.apply_shore_textures(_island_material)
+	return _island_material
+
+static func _island_floor(world: Node3D, key: String, origin: Vector3, yaw: float) -> void:
+	var body := StaticBody3D.new()
+	body.name = key
+	body.position = origin
+	body.rotation.y = yaw
+	body.collision_layer = 1 | BED_LAYER
+	var collision := CollisionShape3D.new()
+	collision.shape = Ridge.island_shape(key)
+	body.add_child(collision)
+	world.add_child(body)
+
 static func install_part(world, name_: String, origin: Vector3, server: bool, distance: float, yaw := 0.0) -> void:
+	var island: String = ISLAND_TERRAIN.get(name_, "")
+	if not island.is_empty():
+		_island_floor(world, island, origin, yaw)
 	for suffix in ["_physics",""]:
 		if server and suffix.is_empty():
 			continue
+		# Only Pinos has additional colliders in its Blender scene (the depot).
+		if suffix == "_physics" and not island.is_empty() and name_ != "cay":
+			continue
 		var part: Node3D = load(DIR + name_ + suffix + ".glb").instantiate()
+		if suffix == "_physics" and name_ == "cay":
+			part.get_node(island).free()
 		part.position = origin
 		part.rotation.y = yaw
 		world.add_child(part)
-		if suffix == "_physics" and name_ != "station":
-			for body in part.find_children("*","StaticBody3D",true,false):
-				# Buildings are solid, but their roofs/shelves are not terrain.
-				# The coastal ground probe must see the island beneath the depot.
-				if not str(body.name).begins_with("Deposito"):
-					body.collision_layer |= BED_LAYER
-		elif suffix == "_physics":
+		if suffix == "_physics" and name_ == "station":
 			for body in part.find_children("*","StaticBody3D",true,false):
 				if str(body.name).begins_with("StairRamp"):
 					body.add_to_group("stair_surface")
+		elif suffix == "_physics" and island.is_empty():
+			# Island ground is already installed. Its buildings are solid,
+			# but their roofs and shelves must not count as the seabed.
+			for body in part.find_children("*","StaticBody3D",true,false):
+				body.collision_layer |= BED_LAYER
 		if suffix.is_empty():
 			for m in part.find_children("*","MeshInstance3D",true,false):
 				m.visibility_range_end = 45 if str(m.name).begins_with("Interior") else distance
-				var terrain_names := {"cay":"Cayo de Pinos","salt_island":"Bajo de Sal","north_island":"Isla Norte",
-					"lighthouse_island":"Isla del Faro","needle_island":"Isla de la Aguja"}
-				# Only the island heightfield takes the ground shader; rock
-				# outcrops take rock and authored structures keep materials.
-				if terrain_names.has(name_) and str(m.name) == terrain_names[name_]:
-					m.material_override=Landscape.ground_material()
-					# Keep the imported terrain LOD visible out to the coastal
-					# camera's horizon in flight. Props retain their local cutoff.
+				if str(m.name) == island:
+					m.transform = Transform3D.IDENTITY
+					m.mesh = Ridge.mesh_for(island)
+					m.material_override = _island_ground()
 					m.visibility_range_end=Supplies.Lighthouse.VIEW_DISTANCE
 				elif str(m.name).ends_with("Details"):
 					m.material_override=Landscape.rock_material()

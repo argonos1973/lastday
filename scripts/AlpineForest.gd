@@ -42,23 +42,14 @@ func replace(world, pos: Vector3, trunks: Array, data_only: bool) -> bool:
 		pos.y = surface.y
 		_plant(world, pos, surface, trunks, true, data_only)
 		return true
-	if pos.y <= Mountain.DRY_HEIGHT:
+	var hill: Dictionary = world._alpine_ridge_at(pos)
+	if hill.is_empty():
 		return false
-	# Leave gentle knolls and the valley woods alone. Use the uppermost
-	# mountain at overlaps, not the radius of a nearby peak.
-	var cell := Vector2i(floori(pos.x / world._HILL_CELL), floori(pos.z / world._HILL_CELL))
-	for index in world._hill_grid.get(cell, []):
-		var hill: Dictionary = world._generated_hills[index]
-		if hill.height < 9.5 and pos.y < 2.8:
-			continue
-		if world._hill_surface_height(hill, pos.x, pos.z) < pos.y - .001:
-			continue
-		var dx: float = world._get_ground_height(pos + Vector3.RIGHT) - world._get_ground_height(pos - Vector3.RIGHT)
-		var dz: float = world._get_ground_height(pos + Vector3.BACK) - world._get_ground_height(pos - Vector3.BACK)
-		var peak: float = hill.height * (1.85 if hill.backdrop else 1.0)
-		_plant(world, pos, Vector3(dx * .5, pos.y, dz * .5), trunks, true, data_only, pos.y / peak)
-		return true
-	return false
+	var dx: float = world._get_ground_height(pos + Vector3.RIGHT) - world._get_ground_height(pos - Vector3.RIGHT)
+	var dz: float = world._get_ground_height(pos + Vector3.BACK) - world._get_ground_height(pos - Vector3.BACK)
+	var peak: float = hill.height * (1.85 if hill.backdrop else 1.0)
+	_plant(world, pos, Vector3(dx * .5, pos.y, dz * .5), trunks, true, data_only, pos.y / peak)
+	return true
 
 func crowded(world, pos: Vector3, spacing: float) -> bool:
 	var key: Vector2i = world._tree_grid_key(pos)

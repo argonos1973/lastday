@@ -13,7 +13,6 @@ class World extends "res://scripts/Main.gd":
 	func _save_world_change_silent() -> void: pass
 	func _create_grass_clump(_pos: Vector3, _height: float, _color: Color, _rng: RandomNumberGenerator = null) -> void: pass
 	func _create_tree(_pos: Vector3, _interactive: bool = true, _rng = null, _height_resolved := false) -> void: pass
-	func _create_giant_mountain_boulder(_pos: Vector3, _scale: Vector3, _cave: bool) -> void: pass
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -28,11 +27,20 @@ func _generate(server: bool) -> World:
 	world.river_segments_data = world._default_river_segments()
 	world._create_mountain_backdrop()
 	await world._create_rocky_foothills()
+	world.SouthValley.build_relief(world)
+	# A vertical sweep at the southern limit must measure terrain, not the
+	# top of the boundary fence. SouthValleyRegression exercises the fences.
+	for wall in ["ValleyEdge", "ValleyEnd"]:
+		world.get_node(wall).collision_layer = 0
 	return world
 
 func _run() -> void:
-	var client := await _generate(false)
 	var server := await _generate(true)
+	var errors := 0
+	if ResourceLoader.has_cached("res://assets/models/environment/mountains/meshes.res"):
+		push_error("Server loaded the Terrain3D visual atlas")
+		errors += 1
+	var client := await _generate(false)
 	var aircraft := CharacterBody3D.new()
 	aircraft.collision_layer = 0
 	aircraft.collision_mask = Ridge.AIRCRAFT_LAYER
@@ -43,7 +51,6 @@ func _run() -> void:
 	root.add_child(aircraft)
 	await physics_frame
 	await physics_frame
-	var errors := 0
 	var tested := 0
 	var worst_error := 0.0
 	var shapes := 0
@@ -95,22 +102,54 @@ func _run() -> void:
 					push_error("Ground mismatch at %s by %.3f m" % [p, error])
 				errors += 1
 			tested += 1
-	for node in client.get_children():
-		if not node is MeshInstance3D:
+	var painted := 0
+	var peaks := 0
+	for body_node in client.get_children():
+		if not body_node is StaticBody3D or body_node.get_child_count() != 2:
 			continue
+		var node := body_node.get_child(1) as MeshInstance3D
+		if node == null:
+			continue
+		var hill: Dictionary = terrain[shapes]
 		shapes += 1
 		if node.get_active_material(0) != stone:
 			errors += 1
-		var vertices: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var arrays: Array = node.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var collision: Shape3D = body_node.get_child(0).shape
+		var valid: bool = collision is HeightMapShape3D and collision.map_data == hill.heights \
+			and node.global_position == hill.pos and colors.size() == vertices.size() \
+			and hill.key == Vector2i(roundi(hill.pos.x), roundi(hill.pos.z)) and node.transform == Transform3D.IDENTITY
+		var exposure := 0.0
+		for color in colors:
+			valid = valid and color.a == 0
+			exposure = maxf(exposure, color.g)
+		if hill.backdrop or hill.height >= 9.5:
+			peaks += 1
+			valid = valid and hill.cells > 38 and exposure > .3
+		if not valid:
+			if errors < 4:
+				push_error("Missing painted Terrain3D surface or shared ground grid: " + str(hill.pos))
+			errors += 1
+			continue
+		painted += 1
 		for vertex in vertices:
+			var x := roundi(vertex.x / hill.step.x + hill.cells * .5)
+			var z := roundi(vertex.z / hill.step.y + hill.cells * .5)
+			if vertex.y != hill.heights[z * (hill.cells + 1) + x]:
+				push_error("Render / physics grid mismatch: " + str(hill.pos))
+				errors += 1
+				break
 			var p: Vector3 = node.global_transform * vertex
 			if p.y > 0.1 and client._is_on_road(p):
 				if errors < 4:
 					push_error("Terrain raised above road at %s" % p)
 				errors += 1
-	if shapes != terrain.size() or shapes < 100:
+	if shapes != terrain.size() or painted != 264 or peaks != 69:
 		errors += 1
-	print("RIDGES hills=", shapes, " sweeps=", terrain.size(), " rays=", tested, " worst_m=", worst_error, " errors=", errors)
+	print("RIDGES hills=", shapes, " painted=", painted, " peaks=", peaks, " sweeps=", terrain.size(),
+		" rays=", tested, " worst_m=", worst_error, " errors=", errors)
 	errors += await _summit(client, server, rng)
 	quit(0 if errors == 0 else 1)
 

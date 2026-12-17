@@ -11,6 +11,11 @@ uniform sampler2D rock_height : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform float leaf_scale = 0.45;
 uniform bool outcrop = false;
+uniform bool island = false;
+uniform sampler2D sand_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D sand_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D soil_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 sand_gain = vec3(1.14, 1.16, 1.10);
 
 varying vec3 world_position;
 varying vec3 world_normal;
@@ -44,12 +49,24 @@ void fragment() {
 	float patches = texture(variation, world_position.xz * 0.009).r;
 	float detail = texture(variation, world_position.xz * 0.057 + vec2(0.31)).r;
 	float macro_var = texture(variation, world_position.xz * 0.0032 + vec2(0.17, 0.73)).r;
+	// Break up the tiles on open headlands, without shifting the mainland
+	// UVs where the ridge fades into forest_ground.
+	vec2 drift = island ? vec2(patches, macro_var) - vec2(0.5) : vec2(0.0);
+	uv += drift * 0.78;
 
 	vec3 leaves_a = texture(leaf_albedo, uv).rgb;
 	vec3 leaves_b = texture(leaf_albedo, mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * uv * 0.79 + vec2(0.37, 0.61)).rgb;
 	vec3 leaves = mix(leaves_a, leaves_b, smoothstep(0.32, 0.68, detail) * 0.62);
+	if (island) {
+		// At sea and in flight the small leaf pattern reads as a grid. Use
+		// only the low-frequency colour of the scan for distant headlands.
+		vec2 turf_uv = world_position.xz * .031 + drift.yx * .43;
+		vec3 turf = textureLod(leaf_albedo, turf_uv, 5.0).rgb;
+		leaves = mix(leaves, turf, .86 * smoothstep(12.0, 65.0, length(VERTEX)));
+	}
 
 	vec3 p_soil = world_position * 0.32;
+	p_soil.xz += drift.yx * 0.54;
 	vec3 soil_raw = triplanar_rgb(soil_albedo, p_soil, weights);
 	vec3 soil = soil_raw * vec3(0.65, 0.58, 0.47);
 
@@ -59,6 +76,10 @@ void fragment() {
 	vec3 forest_surface = mix(leaves * needles_tint, soil, exposed);
 	float moss = smoothstep(0.48, 0.72, detail) * (1.0 - exposed) * 0.58;
 	forest_surface = mix(forest_surface, forest_surface * vec3(0.69, 0.79, 0.55), moss);
+	if (island) {
+		float scrub = smoothstep(0.27, 0.69, macro_var * 0.44 + patches * 0.38 + detail * 0.18);
+		forest_surface *= mix(vec3(0.97, 1.04, 0.96), vec3(0.56, 1.14, 0.74), scrub);
+	}
 	float micro_ao = mix(0.88, 1.03, smoothstep(0.22, 0.78, detail));
 	forest_surface *= mix(0.88, 1.04, patches) * micro_ao;
 
@@ -152,4 +173,26 @@ void fragment() {
 	float rock_rough = mix(0.88, 0.72, seepage * 0.6);
 	ROUGHNESS = mix(base_rough, rock_rough, rock_weight);
 	SPECULAR = mix(0.20, 0.28, rock_weight);
+
+	if (island) {
+		// The Terrain3D controls use COLOR. UV carries the surveyed beach
+		// fringe and wetness; UV2.x keeps paths and camp traffic in metres.
+		vec2 p = world_position.xz;
+		vec2 macro_uv = p / 27.0;
+		vec2 ripple_uv = mat2(vec2(.8,.6),vec2(-.6,.8)) * p / 3.1;
+		float fine = dot(texture(sand_texture, ripple_uv).rgb, vec3(.30,.55,.15));
+		vec3 sand = texture(sand_texture, macro_uv).rgb * sand_gain * mix(.84,1.12,smoothstep(.25,.75,fine));
+		float fringe = clamp(UV.x + (detail-.5)*.8*UV.x*(1.0-UV.x)*4.0, 0.0, 1.0);
+		float wet = max(UV.y, 1.0-smoothstep(.29,.92,world_position.y+.16*(detail-.5)));
+		vec2 track_uv = mat2(vec2(.93,.37),vec2(-.37,.93))*p*.32;
+		vec3 track = mix(texture(soil_texture, track_uv).rgb, texture(soil_texture, track_uv*.37+vec2(.23,.71)).rgb, .32);
+		float wear = clamp(UV2.x + (detail-.5)*.20, 0.0, 1.0);
+		vec3 inland = mix(ALBEDO, track * mix(vec3(.68,.65,.57),vec3(.91,.87,.76),patches), wear);
+		ALBEDO = mix(sand, inland, fringe) * mix(vec3(1.0),vec3(.45,.44,.42),wet);
+		vec2 ripples = (texture(sand_normal,macro_uv).rg*2.0-1.0)*.55 + (texture(sand_normal,ripple_uv).rg*2.0-1.0)*.75;
+		vec3 beach_n = normalize(n + vec3(ripples.x,0.0,-ripples.y)*.32*mix(1.0,.35,wet));
+		NORMAL = normalize(mix((VIEW_MATRIX * vec4(beach_n,0.0)).xyz, NORMAL, fringe));
+		ROUGHNESS = mix(mix(.95,.30,wet), ROUGHNESS, fringe);
+		SPECULAR = mix(mix(.12,.55,wet), SPECULAR, fringe);
+	}
 }

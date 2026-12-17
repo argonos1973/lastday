@@ -40,18 +40,20 @@ static func mainland_ground_material() -> ShaderMaterial:
 		_mainland_material.set_shader_parameter("coastal_mesh", true)
 	return _mainland_material
 
+static func apply_shore_textures(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
+	mat.set_shader_parameter("sand_normal",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
+	mat.set_shader_parameter("soil_texture",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+
 static func ground_material() -> ShaderMaterial:
-	# The islands share one material; the mainland uses the forest's shader
-	# so its inland overlap has exactly the same ground and canopy shading.
+	# Only the standalone coast study uses the original Blender material.
 	if _ground_material != null:
 		return _ground_material
 	var mat:=ShaderMaterial.new()
 	mat.shader=load("res://shaders/coast_ground.gdshader")
-	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
-	mat.set_shader_parameter("sand_normal",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
+	apply_shore_textures(mat)
 	mat.set_shader_parameter("forest_texture",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"))
 	mat.set_shader_parameter("forest_normal",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_nor_gl_2k.jpg"))
-	mat.set_shader_parameter("soil_texture",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
 	mat.set_shader_parameter("soil_normal",load("res://assets/textures/dirt_road/Ground038_1K-JPG_NormalGL.jpg"))
 	# Keep this material self-contained for the standalone coastal study.
 	var noise:=FastNoiseLite.new()
@@ -106,6 +108,17 @@ static func seabed(bounds: Rect2) -> MeshInstance3D:
 static func data() -> Dictionary:
 	if _data.is_empty():
 		_data = JSON.parse_string(DATA.get_meta("json"))
+		# The separate Blender study also uses this script, without the game.
+		# Keep its survey order (loot IDs), but sample the Terrain3D bake in game.
+		var library := "res://scripts/MountainRidge.gd"
+		if ResourceLoader.exists(library):
+			var ridge := load(library)
+			for field: Dictionary in _data.fields:
+				if field.name == "Faro del Oeste":
+					continue
+				var grid: Image = ridge.grid_for(field.name)
+				assert(grid.get_size() == Vector2i(field.nx, field.nz))
+				field.heights = Array(grid.get_data().to_float32_array())
 	return _data
 
 static func height_at(pos: Vector3, offset := Vector3.ZERO) -> float:
@@ -148,8 +161,11 @@ static func trees(east_only := true) -> Array:
 
 static func tree_transform(spec: Dictionary, offset := Vector3.ZERO) -> Transform3D:
 	var p: Array = spec.pos
+	# Blender selected trunks on the continuous profile, not the triangles.
+	var origin := Vector3(float(p[0]), 0.0, float(p[2])) + offset
+	origin.y = height_at(origin, offset) + offset.y
 	return Transform3D(Basis.from_euler(Vector3(-PI/2,0,float(spec.yaw))).scaled(Vector3.ONE*float(spec.scale)),
-		Vector3(float(p[0]),float(p[1]),float(p[2]))+offset)
+		origin)
 
 static func preview_forest(entries: Array, east_only := false) -> Node3D:
 	var root := Node3D.new()

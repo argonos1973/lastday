@@ -123,6 +123,64 @@ func ground_cover(world) -> void:
 		wear_ok=min_wear<.01 and max_wear>.9 and max_error<.006
 	terrain.free()
 	check(wear_ok,"UV2 conserva el desgaste real tras exportar Blender, empaquetar e importar")
+	_check_island_meshes(world)
+
+func _check_island_meshes(world: CoastWorld) -> void:
+	# Inspect the client parts, not just the original Blender scenes. Keep
+	# them out of the physics world so they cannot mask a missing server floor.
+	var parts := Node3D.new()
+	for key in C.ISLAND_TERRAIN:
+		C.install_part(parts, key, C.LANDSCAPE_OFFSET, false, 650)
+	var count := 0
+	for visual: MeshInstance3D in parts.find_children("*", "MeshInstance3D", true, false):
+		var island := str(visual.name)
+		if island not in C.ISLAND_TERRAIN.values():
+			continue
+		var body := world.get_node(NodePath(island)) as StaticBody3D
+		var shape := body.get_child(0).shape as ConcavePolygonShape3D
+		var material := visual.get_active_material(0) as ShaderMaterial
+		var valid: bool = visual.mesh == C.Ridge.mesh_for(island) and visual.transform == Transform3D.IDENTITY \
+			and visual.get_parent().transform == body.transform and shape.get_faces() == visual.mesh.get_faces() \
+			and material.get_shader_parameter("island") == true
+		var arrays := visual.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var wear: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for i in vertices.size():
+			if colors[i].a != 0 or absf(wear[i].x - C.Landscape.wear_at(vertices[i])) > .005:
+				valid = false
+				break
+		check(valid, island + ": Terrain3D paint, path wear and collision triangles")
+		count += 1
+	parts.free()
+	check(count == C.ISLANDS.size(), "One Terrain3D mesh per island")
+	var roots := 0
+	for spec: Dictionary in C.Landscape.trees():
+		var pos := C.Landscape.tree_transform(spec, C.LANDSCAPE_OFFSET).origin
+		var hit := world.east_ground_hit(pos)
+		if not hit.is_empty() and absf(hit.position.y - pos.y) < .005:
+			roots += 1
+	check(roots == C.Landscape.trees().size(), "Island trunks on physical ground: %d" % roots)
+
+func _check_island_floors(world: CoastWorld) -> void:
+	for field: Dictionary in C.Landscape.data().fields:
+		if field.name not in C.ISLAND_TERRAIN.values():
+			continue
+		var worst := 0.0
+		var tested := 0
+		# Exact corners (including the distant lighthouse), diagonal and
+		# both interior triangles. The surrounding seabed is a separate body.
+		for z in int(field.nz) - 1:
+			for x in int(field.nx) - 1:
+				for uv in [Vector2.ZERO, Vector2(.2,.85), Vector2(.5,.5), Vector2(.8,.1)]:
+					var p := C.LANDSCAPE_OFFSET + Vector3(field.x + (x + uv.x) * field.step, 0, field.z + (z + uv.y) * field.step)
+					var height := C.Landscape.height_at(p, C.LANDSCAPE_OFFSET)
+					if height <= -5.999:
+						continue
+					var hit := world.east_ground_hit(p)
+					worst = maxf(worst, INF if hit.is_empty() else absf(hit.position.y - height))
+					tested += 1
+		check(tested > 0 and worst < .005, "%s: %d terrain rays, max error %.6f m" % [field.name, tested, worst])
 
 func walk(body: CharacterBody3D, target: Vector3) -> bool:
 	for frame in 300:
@@ -1186,17 +1244,7 @@ func run() -> void:
 		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>max_shift:
 			shore_clear=false
 	check(shore_clear,"La orilla irregular nunca retrocede tras el borde del suelo continental")
-	var sampler_matches:=true
-	var terrain_names:=["Cayo de Pinos","Bajo de Sal","Isla Norte"]
-	for x in range(670,920,9):
-		for z in range(620,760,13):
-			var p:=Vector3(x,0,z)
-			var hit: Dictionary=world.east_ground_hit(p)
-			# Only the island heightfield is compared; authored structures
-			# (Deposito shed) roof the ray at their own height.
-			if not hit.is_empty() and hit.position.y<8 and terrain_names.has(str(hit.get("collider").name)):
-				sampler_matches=sampler_matches and absf(hit.position.y-C.Landscape.height_at(p,C.LANDSCAPE_OFFSET))<.025
-	check(sampler_matches,"Relieve horneado coincide con el suelo fisico")
+	_check_island_floors(world)
 	var specs:=C.Landscape.fish_specs(C.LANDSCAPE_OFFSET,Callable(C.EastCoastDepth,"depth"))
 	var safe_fish:=specs.size()>=64
 	for spec: Dictionary in specs:

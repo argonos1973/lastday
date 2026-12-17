@@ -53,7 +53,6 @@ func _route(server: bool) -> void:
 	world.add_child(world.net)
 	world.net.is_connected = false
 	world.net.is_dedicated_server = server
-	world._create_mountain_peak("RollingHill",Vector3(0,0,-70),32,32,28,8,Color.WHITE)
 	Valley.build_relief(world)
 	Coast.append_forest(world,[[],[]],[])
 	Mountain._build_mountain_rock_outcrops(world,world,server)
@@ -93,8 +92,9 @@ func _route(server: bool) -> void:
 	check(events == 1 and heli.position.z > highrise.global_position.z+9 and heli.velocity.length() < 1.0, "upper storey stops the rotor")
 	fly(tower.position+Vector3(0,20,24),fast,FORWARD)
 	check(events == 1 and heli.position.z > tower.position.z+6, "clock tower")
-	fly(Vector3(0,9,-30),fast,FORWARD,45)
-	check(events > 0 and heli.position.z > -69, "ridge side at full speed")
+	# Approach the real eastern spur from its clear southern apron.
+	fly(Vector3(430,9,989),fast,FORWARD,45)
+	check(events > 0 and heli.position.z > 949 and heli.position.z < 985, "ridge side at full speed")
 	fly(peak+Vector3.UP*3.1,Vector3.DOWN*5.2,DOWN)
 	check(peak.y > 8 and events > 0 and heli.position.y > peak.y-.2, "granite outcrop in flight area")
 	fly(Vector3(-120,8,0),Vector3.ZERO,Vector4(0,1,0,0),52)

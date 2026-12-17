@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://Sierra.tscn" id="1_sierra"]
+
+[node name="Cordilleras" instance=ExtResource("1_sierra")]
+
+[node name="Terrain3D" parent="." index="0"]
+data_directory = "res://output/mountains/regions"
+
+[node name="Overview" parent="." index="3"]
+position = Vector3(512, 965, 1120)
+rotation_degrees = Vector3(-64, 0, 0)
+fov = 76.0
+far = 2400.0

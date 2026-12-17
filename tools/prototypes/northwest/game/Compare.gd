@@ -7,6 +7,11 @@ const TRAVEL := [
 	[Vector3(-220,82,-227), Vector3(-314,108,-196), Vector3(-373,45,-377), Vector3(-403,53,-385), 46.0],
 	[Vector3(-316,91,-411), Vector3(-401,81,-401), Vector3(-443,54,-465), Vector3(-484,43,-366), 52.0],
 ]
+const RANGE_TRAVEL := [
+	[Vector3(-100,38,95), Vector3(-135,31,202), Vector3(-187,14,151), Vector3(-184,15,172), 44.0],
+	[Vector3(-92,28,1022), Vector3(-205,45,1110), Vector3(-245,14,1040), Vector3(-359,31,1131), 45.0],
+	[Vector3(1967,51,-98), Vector3(2090,34,-132), Vector3(2068,16,-175), Vector3(2092,25,-187), 46.0],
+]
 const HIKERS := {
 	"escala-pino": Vector2(-357.62, -272.18),
 	"escala-abeto": Vector2(-320.83, -271.94),
@@ -53,6 +58,31 @@ func _inventory() -> void:
 		" sun=", world.day_cycle.sun.rotation_degrees)
 
 func _shots() -> Array:
+	if "--ranges" in OS.get_cmdline_user_args():
+		return [
+			["sierra", Vector3(-231,97,-228), Vector3(-378,43,-373), 45.0],
+			["noreste", Vector3(196,58,-421), Vector3(287,20,-547), 39.0],
+			["oeste", Vector3(-389,43,-139), Vector3(-569,27,-254), 39.0],
+			["cadenas", Vector3(-244,51,429), Vector3(-316,23,558), 41.0],
+			["libre", Vector3(115,42,487), Vector3(275,25,554), 40.0],
+			["paso", Vector3(-66,25,512), Vector3(-193,15,571), 42.0],
+			["monte", Vector3(-68,25,-352), Vector3(-113,11,-389), 41.0],
+			["interior", Vector3(-116,30,114), Vector3(-186,11,166), 37.0],
+			["monte-este", Vector3(364,27,242), Vector3(308,10,252), 40.0],
+			["loma", Vector3(-188,33,259), Vector3(-158,9,296), 40.0],
+			["pinares", Vector3(263,52,399), Vector3(362,10,361), 42.0],
+			["sur", Vector3(-264,48,1059), Vector3(-362,23,1131), 45.0],
+			["valle", Vector3(65,67,983), Vector3(28,22,1175), 38.0],
+			["paso-sur", Vector3(-93,28,1022), Vector3(-246,12,1040), 34.0],
+			["costa", Vector3(490,52,1032), Vector3(336,26,1147), 40.0],
+			["aguja", Vector3(2000,52,-121), Vector3(2076,15,-172), 39.0],
+			["aguja-doble", Vector3(2090,34,-132), Vector3(2092,25,-187), 48.0],
+			["faro", Vector3(1497,54,188), Vector3(1576,18,127), 42.0],
+			["islanorte", Vector3(830,47,-231), Vector3(763,6,-310), 40.0],
+			["pinos", Vector3(927,48,730), Vector3(821,6,687), 39.0],
+			["sal", Vector3(1012,33,562), Vector3(949,5,530), 40.0],
+			["route", Vector3.ZERO, Vector3.ONE, 44.0],
+		]
 	return [
 		["conjunto", Vector3(-231,97,-228), Vector3(-378,43,-373), 45.0],
 		["cumbre", Vector3(-226,98,-230), Vector3(-375,37,-375), 55.0],
@@ -137,7 +167,8 @@ func _travel(record: bool, report := "route.json") -> void:
 	var frame := 0
 	if record:
 		DirAccess.make_dir_recursive_absolute(output_dir.path_join("vuelo"))
-	for path in TRAVEL:
+	var routes := RANGE_TRAVEL if "--ranges" in OS.get_cmdline_user_args() else TRAVEL
+	for path in routes:
 		await _settle_view(path[0], path[2], path[4])
 		print("TRACK ", path, " count=", count)
 		_timing = not record

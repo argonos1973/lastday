@@ -47,6 +47,7 @@ const SouthValley = preload("res://scripts/SouthValley.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
+const MountainRidge = preload("res://scripts/MountainRidge.gd")
 const SurvivorBotManagerScript = preload("res://scripts/SurvivorBotManager.gd")
 
 var player
@@ -196,13 +197,9 @@ var _tree_entries_by_id: Dictionary = {} # tree_id -> entry (remote depletion lo
 var _felled_tree_positions: Dictionary = {} # x/z keys; also filters streamed collision cells
 var _tree_grid_cell_size := 20.0
 var _active_tree_entries: Array = [] # tracks all activated trees for reliable deactivation
-var _boulder_id_counter := 0
-var _boulder_registry: Array = [] # {pos, visual_name, id, active, scale}
+var _boulder_registry: Array[Dictionary] = []
 var _boulder_activation_radius := 10.0
 var _boulder_deactivation_radius := 15.0
-var _boulder_check_timer := 0.0
-var _boulder_grid: Dictionary = {} # cell_key -> Array[entry refs]
-var _boulder_grid_cell_size := 20.0
 var external_scene_cache := {}
 var _forest_tree_meshes: Array = []
 var _alpine_forest := preload("res://scripts/AlpineForest.gd").new()
@@ -220,7 +217,6 @@ var _forest_collision_active_cells: Dictionary = {} # cell_key -> StaticBody3D
 var _forest_collision_radius := 35.0
 var _forest_collision_check_timer := 0.0
 var _cached_leafy_material: Material = null
-var _mountain_shared_material: Material = null
 var _forest_rock_meshes: Array[ArrayMesh] = []
 var _generated_hills: Array = []
 var _high_mountain_ready := false
@@ -806,7 +802,6 @@ func _ready() -> void:
 	if net != null and net.is_dedicated_server:
 		seed(GameConst.WORLD_SEED)
 		_world_rng.seed = GameConst.WORLD_SEED
-		_terrain_rng.seed = TERRAIN_SEED
 		nav = _new_nav_pathfinding()
 		world_streaming_mgr = WorldStreamingManager.new()
 		add_child(world_streaming_mgr)
@@ -866,7 +861,6 @@ func _ready() -> void:
 	if _scene_quitting: return
 	seed(GameConst.WORLD_SEED)
 	_world_rng.seed = GameConst.WORLD_SEED
-	_terrain_rng.seed = TERRAIN_SEED
 	nav = _new_nav_pathfinding()
 	world_streaming_mgr = WorldStreamingManager.new()
 	add_child(world_streaming_mgr)
@@ -8758,6 +8752,8 @@ func _create_npc() -> void:
 #region CONSTRUCCIÓN DEL MAPA Y CARRETERAS
 func _create_map() -> void:
 	var _tm := Time.get_ticks_msec()
+	# The baked stamps are indexed by the positions from this survey.
+	_terrain_rng.seed = TERRAIN_SEED
 	_generated_hills.clear()
 	_high_mountain_ready = false
 	_hill_grid.clear()
@@ -8872,6 +8868,7 @@ func _create_map() -> void:
 	if _loading_label != null:
 		_set_loading_phase("Esculpindo la montaña...")
 	await HighMountainZone.create(self, is_server)
+	HighMountainZone.build_foothill_outcrops(self, _boulder_registry, is_server)
 	print("[GEN] highmount=", Time.get_ticks_msec()-_gt, "ms")
 	# Both layouts use the final height grid and the same rock BVHs. Avoid
 	# placing anything against the empty valley while the client is loading.
@@ -15767,6 +15764,7 @@ func _create_mountain_backdrop() -> void:
 			_create_mountain_peak("MountainPeak", pos, radius_x, radius_z, peak_height, yaw + _terrain_rng.randf_range(-14.0, 14.0), base_color)
 
 func _create_rocky_foothills() -> void:
+	_boulder_registry.clear()
 	# En lugar de colinas gigantes y solapadas, generamos colinas suaves, espaciadas y de menor tamaño.
 	var num_hills := int(7 * (MAP_EXTENT / 75.0) * (MAP_EXTENT / 75.0)) # ~75 colinas en total
 	var large_hill_count := 0
@@ -15864,7 +15862,8 @@ func _create_rocky_foothills() -> void:
 					if not is_server:
 						gpos.y = _get_exact_ground_y(gpos.x, gpos.z) + 0.02
 						_create_grass_clump(gpos, size, Color(0.22, 0.38, 0.14).lerp(Color(0.36, 0.48, 0.18), tint))
-		# Piedras gigantes procedurales en montañas grandes
+		# Keep the original stone slots and their saved IDs. Final placement
+		# needs the overlapping hills and trunks that have yet to be built.
 		if is_large_mountain:
 			var boulder_count := 5 + _terrain_rng.randi() % 5
 			for _bc in range(boulder_count):
@@ -15891,99 +15890,42 @@ func _create_rocky_foothills() -> void:
 						_terrain_rng.randf_range(3.0, 6.0),
 						_terrain_rng.randf_range(3.0, 7.0)
 					)
-				if is_server:
-					continue
 				var bpos := pos + Vector3(cos(b_angle) * b_dist, 0, sin(b_angle) * b_dist)
-				bpos.y = _get_exact_ground_y(bpos.x, bpos.z)
+				bpos.y = _get_ground_height(bpos)
 				if bpos.y < 0.5:
 					continue
-				_create_giant_mountain_boulder(bpos, b_scale, is_cave_boulder)
+				var id := absi(roundi(bpos.x) * 73856093 ^ roundi(bpos.z) * 19349663)
+				_boulder_registry.append({"pos": bpos, "id": id, "active": false, "radius": .5 * maxf(b_scale.x, b_scale.z)})
+				if not is_server:
+					_skip_legacy_boulder_draws(is_cave_boulder)
 
-func _create_giant_mountain_boulder(pos: Vector3, scale_value: Vector3, is_cave: bool) -> void:
-	var base_color := Color(0.28, 0.26, 0.22)
-	var rock_texture := MaterialFactory.POLY_ROCK_07_DIFF if _world_rng.randf() < 0.55 else POLY_BOULDER_DIFF
-	var boulder_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
-	if boulder_id < 0:
-		boulder_id = -boulder_id
-	var main_name := "GiantBoulder_%d" % boulder_id
-	# Lóbulo principal
-	_create_textured_visual_sphere(main_name, pos + Vector3(0, scale_value.y * 0.45, 0), scale_value, rock_texture, base_color)
-	# Lóbulos secundarios para dar forma irregular
-	var lobe_count := 2 + _world_rng.randi() % 3
-	for i in range(lobe_count):
-		var lobe_offset := Vector3(
-			scale_value.x * _world_rng.randf_range(-0.45, 0.45),
-			scale_value.y * _world_rng.randf_range(-0.1, 0.35),
-			scale_value.z * _world_rng.randf_range(-0.45, 0.45)
-		)
-		var lobe_scale := scale_value * Vector3(
-			_world_rng.randf_range(0.4, 0.7),
-			_world_rng.randf_range(0.4, 0.65),
-			_world_rng.randf_range(0.4, 0.7)
-		)
-		_create_textured_visual_sphere(main_name + "_Lobe%d" % i, pos + lobe_offset + Vector3(0, scale_value.y * 0.45, 0), lobe_scale, rock_texture, base_color.darkened(0.05))
-	# Si es cueva, añadir lóbulos elevados creando un techo/hueco
-	if is_cave:
-		# Techo principal
-		var cave_offset := Vector3(
-			scale_value.x * _world_rng.randf_range(-0.3, 0.3),
-			scale_value.y * 0.8,
-			scale_value.z * _world_rng.randf_range(-0.3, 0.3)
-		)
-		var cave_scale := scale_value * Vector3(0.85, 0.55, 0.85)
-		_create_textured_visual_sphere(main_name + "_CaveRoof", pos + cave_offset + Vector3(0, scale_value.y * 0.45, 0), cave_scale, rock_texture, base_color.darkened(0.08))
-		# Segundo lóbulo de techo para crear un hueco más grande
-		var cave2_offset := Vector3(
-			scale_value.x * _world_rng.randf_range(-0.4, 0.4),
-			scale_value.y * 0.7,
-			scale_value.z * _world_rng.randf_range(-0.4, 0.4)
-		)
-		var cave2_scale := scale_value * Vector3(0.7, 0.5, 0.7)
-		_create_textured_visual_sphere(main_name + "_CaveRoof2", pos + cave2_offset + Vector3(0, scale_value.y * 0.45, 0), cave2_scale, rock_texture, base_color.darkened(0.06))
-	# Registrar para activación de colisión por proximidad
-	var _bentry := {"pos": pos, "visual_name": main_name, "id": boulder_id, "active": false, "scale": scale_value}
-	_boulder_registry.append(_bentry)
-	_register_boulder_in_grid(_bentry)
-
-func _boulder_grid_key(pos: Vector3) -> Vector2i:
-	return Vector2i(int(pos.x / _boulder_grid_cell_size), int(pos.z / _boulder_grid_cell_size))
-
-func _register_boulder_in_grid(entry: Dictionary) -> void:
-	var key := _boulder_grid_key(entry.pos)
-	if not _boulder_grid.has(key):
-		_boulder_grid[key] = []
-	_boulder_grid[key].append(entry)
+func _skip_legacy_boulder_draws(cave: bool) -> void:
+	# Texture and orientation, then offset, scale and rotation per lobe.
+	for i in 4:
+		_world_rng.randf()
+	var lobes := 2 + _world_rng.randi() % 3
+	for i in lobes * 9 + (10 if cave else 0):
+		_world_rng.randf()
 
 func _update_boulder_interactions() -> void:
-	if player == null or not is_instance_valid(player):
+	if not is_instance_valid(player) or (net != null and net.is_dedicated_server):
 		return
+	# Only the pickup streams. The granite and its triangle collision stay put.
 	var ppos: Vector3 = player.global_position
-	var pc := _boulder_grid_key(ppos)
-	var r := int(_boulder_deactivation_radius / _boulder_grid_cell_size) + 1
-	for gx in range(pc.x - r, pc.x + r + 1):
-		for gy in range(pc.y - r, pc.y + r + 1):
-			var key := Vector2i(gx, gy)
-			if not _boulder_grid.has(key):
-				continue
-			for entry in _boulder_grid[key]:
-				var dist := Vector2(ppos.x - entry.pos.x, ppos.z - entry.pos.z).length()
-				if dist < _boulder_activation_radius and not entry.active:
-					_activate_boulder(entry)
-				elif dist > _boulder_deactivation_radius and entry.active:
-					_deactivate_boulder(entry)
+	for entry in _boulder_registry:
+		if not entry.has("id"):
+			continue
+		var dist := Vector2(ppos.x - entry.pos.x, ppos.z - entry.pos.z).length()
+		if dist < _boulder_activation_radius and not entry.active:
+			_activate_boulder(entry)
+		elif dist > _boulder_deactivation_radius and entry.active:
+			_deactivate_boulder(entry)
 
 func _activate_boulder(entry: Dictionary) -> void:
-	var boulder_id: int = entry.id
-	var collision_name := "GiantBoulderCollision_%d" % boulder_id
-	var pos: Vector3 = entry.pos
-	var scale_value: Vector3 = entry.scale
-	_create_invisible_collision_box(collision_name, pos, Vector3(scale_value.x * 0.9, scale_value.y, scale_value.z * 0.9))
-	var col_node := get_node_or_null(collision_name)
-	if col_node != null:
-		col_node.add_to_group("world_action_visual")
-	var stone_aid := "boulder_stone_%d" % boulder_id
+	var stone_aid := "boulder_stone_%d" % entry.id
 	if not is_action_depleted(stone_aid) and not world_actions_by_id.has(stone_aid):
-		var b_action = _create_world_action(stone_aid, "stone", "Piedras utiles", pos, Vector3(maxf(1.6, scale_value.x * 1.15), maxf(1.0, scale_value.y), maxf(1.6, scale_value.z * 1.15)), Color(0.31, 0.30, 0.26, 0.0), false, false)
+		var size := Vector3(2, 1, 2) * maxf(.8, entry.radius)
+		var b_action = _create_world_action(stone_aid, "stone", "Piedras utiles", entry.pos, size, Color.TRANSPARENT, false, false)
 		if b_action != null:
 			b_action.set_meta("item_name", "Piedra")
 			b_action.set_meta("item_type", "resource")
@@ -15992,10 +15934,6 @@ func _activate_boulder(entry: Dictionary) -> void:
 	entry.active = true
 
 func _deactivate_boulder(entry: Dictionary) -> void:
-	var collision_name := "GiantBoulderCollision_%d" % entry.id
-	var col_node := get_node_or_null(collision_name)
-	if col_node != null:
-		col_node.queue_free()
 	var stone_aid := "boulder_stone_%d" % int(entry.id)
 	if world_actions_by_id.has(stone_aid):
 		var b_action = world_actions_by_id[stone_aid]
@@ -17749,7 +17687,9 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 			for i in 6*18:
 				_world_rng.randf_range(.78,1.18)
 		return
-	var hill := preload("res://scripts/MountainRidge.gd").build(pos, radius_x, radius_z, height, deg_to_rad(yaw), node_name == "MountainPeak")
+	var hill := MountainRidge.build(pos, radius_x, radius_z, height, deg_to_rad(yaw), node_name == "MountainPeak")
+	if hill.is_empty():
+		return
 	var hill_idx := _generated_hills.size()
 	_generated_hills.append(hill)
 	var hc0 := Vector2i(floori((pos.x - coast_margin) / _HILL_CELL), floori((pos.z - coast_margin) / _HILL_CELL))
@@ -17761,27 +17701,22 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 				_hill_grid[hcell] = []
 			_hill_grid[hcell].append(hill_idx)
 	if net != null and net.is_dedicated_server:
-		preload("res://scripts/MountainRidge.gd").add_flight_surface(self, pos, hill.yaw_rad, hill.step, hill.cells + 1, hill.heights)
+		MountainRidge.add_flight_surface(self, pos, hill.yaw_rad, hill.step, hill.cells + 1, hill.heights)
 		return
 	# Keep the historical 6 × 18 client draws, but do not use them to shape
 	# the terrain. The dedicated server has no cosmetic RNG to share.
 	for _sample in 6 * 18:
 		_world_rng.randf_range(0.78, 1.18)
-	var mesh := preload("res://scripts/MountainRidge.gd").mesh_for(hill)
+	var body := StaticBody3D.new()
+	body.position = pos
+	body.rotation.y = hill.yaw_rad
+	MountainRidge.add_height_map(body, Vector3.ZERO, 0, hill.step, hill.cells + 1, hill.heights)
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = node_name
-	mesh_instance.position = pos
-	mesh_instance.rotation.y = hill.yaw_rad
-	mesh_instance.mesh = mesh
-	if _mountain_shared_material == null:
-		_mountain_shared_material = MaterialFactory.make_mountain_terrain_material()
-	mesh_instance.material_override = _mountain_shared_material
-	var body := StaticBody3D.new()
-	var collision := CollisionShape3D.new()
-	collision.shape = mesh.create_trimesh_shape()
-	body.add_child(collision)
-	mesh_instance.add_child(body)
-	add_child(mesh_instance)
+	mesh_instance.mesh = MountainRidge.mesh_for(hill.key)
+	mesh_instance.material_override = MaterialFactory.make_mountain_terrain_material()
+	body.add_child(mesh_instance)
+	add_child(body)
 
 func _create_house_details(origin: Vector3, label: String, width: float, depth: float, height: float, half_w: float, half_d: float, front_seg_c: float, style: Dictionary) -> void:
 	var return_w: float = min(2.0, half_w * 0.32)
@@ -19743,7 +19678,21 @@ func _get_ground_height(pos: Vector3) -> float:
 	return max_h
 
 func _hill_surface_height(hill: Dictionary, x: float, z: float) -> float:
-	return preload("res://scripts/MountainRidge.gd").surface_height(hill, x, z)
+	return MountainRidge.surface_height(hill, x, z)
+
+func _alpine_ridge_at(pos: Vector3) -> Dictionary:
+	# A mountain apron can be lower than a gentle knoll. Match the surface
+	# supporting the tree or stone, not just its altitude or a nearby centre.
+	if pos.y <= RiverTerrain.DRY_HEIGHT:
+		return {}
+	var cell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
+	for index in _hill_grid.get(cell, []):
+		var hill: Dictionary = _generated_hills[index]
+		if hill.height < 9.5 and pos.y < 2.8:
+			continue
+		if _hill_surface_height(hill, pos.x, pos.z) >= pos.y - .001:
+			return hill
+	return {}
 
 func _create_ground_clutter() -> void:
 	var total_clutter := int(45 * (MAP_EXTENT / 75.0) * (MAP_EXTENT / 75.0))
@@ -20278,7 +20227,13 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			if get_river_depth_at(rpos) <= 0.0 and not CityExpansion.on_city_road(rpos, 4.0, _south_road_end()):
 				var rs := forest_rng.randf_range(0.5, 1.6)
 				var ry := forest_rng.randf_range(0, 360)
-				if not data_only and not skip and not SouthValley.on_road(rpos, 2.0) and not SouthValley.farm_clearing(rpos):
+				if skip or SouthValley.on_road(rpos, 2.0) or SouthValley.farm_clearing(rpos):
+					continue
+				if not _alpine_ridge_at(rpos).is_empty():
+					# The southern forest also reaches rocky crests. Seat these
+					# with the ridge granite, without adding harvest actions.
+					_boulder_registry.append({"pos": rpos, "radius": rs})
+				elif not data_only:
 					var rock := MeshInstance3D.new()
 					rock.mesh = _get_forest_rock_mesh(rpos)
 					rock.material_override = MaterialFactory.make_forest_rock_material()
@@ -20774,7 +20729,6 @@ func raycast_distant_props(from_pos: Vector3, to_pos: Vector3) -> Dictionary:
 	var best_hit: Dictionary = {}
 	var checked_tree_cells: Dictionary = {}
 	var checked_forest_cells: Dictionary = {}
-	var checked_boulder_cells: Dictionary = {}
 	var steps := maxi(2, int(ceil(total_len / 6.0)))
 	var ox := from_pos.x
 	var oz := from_pos.z
@@ -20845,35 +20799,6 @@ func raycast_distant_props(from_pos: Vector3, to_pos: Vector3) -> Dictionary:
 									best_t = t2
 									var n2 := Vector3(hp2.x - fp.x, 0.0, hp2.z - fp.z).normalized()
 									best_hit = {"position": hp2, "normal": n2, "collider": self}
-		# 3. Giant boulders in _boulder_grid
-		var bc := _boulder_grid_key(sample)
-		for bgx in range(bc.x - 1, bc.x + 2):
-			for bgz in range(bc.y - 1, bc.y + 2):
-				var bkey := Vector2i(bgx, bgz)
-				if checked_boulder_cells.has(bkey):
-					continue
-				checked_boulder_cells[bkey] = true
-				if not _boulder_grid.has(bkey):
-					continue
-				for bentry in _boulder_grid[bkey]:
-					var bsc: Vector3 = bentry.scale * 0.5
-					if bsc.x < 0.05 or bsc.y < 0.05 or bsc.z < 0.05:
-						continue
-					var bcenter: Vector3 = bentry.pos + Vector3(0.0, bentry.scale.y * 0.45, 0.0)
-					var ro := Vector3((from_pos.x - bcenter.x) / bsc.x, (from_pos.y - bcenter.y) / bsc.y, (from_pos.z - bcenter.z) / bsc.z)
-					var rd := Vector3(seg.x / bsc.x, seg.y / bsc.y, seg.z / bsc.z)
-					var ba := rd.dot(rd)
-					if ba > 1e-6:
-						var bb := 2.0 * ro.dot(rd)
-						var bc_val := ro.dot(ro) - 1.0
-						var bdisc := bb * bb - 4.0 * ba * bc_val
-						if bdisc >= 0.0:
-							var bt := (-bb - sqrt(bdisc)) / (2.0 * ba)
-							if bt > 0.002 and bt < best_t:
-								best_t = bt
-								var bhp := from_pos + seg * bt
-								var bn := Vector3((bhp.x - bcenter.x) / (bsc.x * bsc.x), (bhp.y - bcenter.y) / (bsc.y * bsc.y), (bhp.z - bcenter.z) / (bsc.z * bsc.z)).normalized()
-								best_hit = {"position": bhp, "normal": bn, "collider": self}
 	return best_hit
 
 func _register_tree_in_grid(entry: Dictionary, defer_harvest := false) -> void:
