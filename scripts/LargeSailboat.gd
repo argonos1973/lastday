@@ -28,9 +28,10 @@ extends "res://scripts/Sailboat.gd"
 ## habría que convertir esas const en vars en Sailboat.gd (ver
 ## INTEGRACION.md, punto 4). El barco es navegable y coherente sin eso.
 ##
-## TODO WEATHER-API: no se verificó una API de lluvia/frío del mundo;
-##   is_sheltered() / shelter_factor() son la interfaz que el sistema
-##   de clima debe consultar; hoy devuelven 1,0 dentro del camarote.
+## Clima: Main consulta is_sheltered() a través de
+##   _player_aboard_weather_cover() — dentro del camarote no moja la lluvia
+##   y la caseta cuenta como refugio térmico; el pozo y la cubierta siguen
+##   expuestos. galley_heat_at() reparte el calor de la cocina encendida.
 ## Modelo visual: aparejo animado del balandro y casco, cubierta, caseta,
 ## camarote y herrajes propios de Blender en sloop_deckhouse.glb.
 
@@ -731,8 +732,9 @@ func look_out_direction(peer_id: int) -> Vector3:
 
 
 func shelter_factor(peer_id: int) -> float:
-	# TODO WEATHER-API: el sistema de clima/frío debe consultar esto para
-	# no aplicar lluvia ni enfriamiento a quien duerma o esté en camarote.
+	# Cobertura de la caseta para un tripulante concreto. El clima del
+	# personaje local pasa por Main._player_aboard_weather_cover(); esta
+	# consulta queda para cualquier sistema que evalúe a otro tripulante.
 	var actor := _actor_for(peer_id)
 	if actor == null:
 		return 0.0
@@ -1080,6 +1082,20 @@ func _proxy_ingredient(peer_id: int, slot: int) -> Item:
 	if slot < 0 or slot >= bag.size() or not bag[slot] is Dictionary or bag[slot].get("type") != "food":
 		return null
 	return ItemScript.from_dict(bag[slot])
+
+
+## Factor de calor que la cocina encendida aporta a una posición del mundo:
+## 1 junto a los fogones y decreciente por el camarote. La estufa solo calienta
+## mientras hay una cocción en marcha y su calor queda dentro de la caseta;
+## en el pozo o en cubierta no se nota.
+func galley_heat_at(world_pos: Vector3) -> float:
+	if _station_action != "galley":
+		return 0.0
+	var local := to_local(world_pos)
+	if not is_sheltered(local):
+		return 0.0
+	var dist := Vector2(local.x - GALLEY_POS.x, local.z - GALLEY_POS.z).length()
+	return clampf(1.0 - dist / 3.2, 0.0, 1.0)
 
 
 func use_galley(peer_id: int) -> bool:

@@ -51,6 +51,11 @@ El fogón cocina una unidad cada vez. Da preferencia al ingrediente que llevas
 en la mano si sirve para cocinar; si no, busca primero pescado crudo y luego
 otros ingredientes válidos, como carne. No acepta comida podrida. Si te falta
 espacio para separar una unidad de una pila, libera un hueco antes de cocinar.
+Mientras dura la cocción, la cocina encendida calienta el camarote: más junto
+al fogón y algo menos en las literas de proa, y ayuda a secar la ropa mojada.
+
+El camarote es un espacio cerrado: dentro no moja la lluvia ni cala el viento,
+también dormido en las literas. La bañera y la cubierta siguen a la intemperie.
 
 ## Aurora: navegación y descanso
 

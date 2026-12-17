@@ -1738,7 +1738,8 @@ func _process(delta: float) -> void:
 	# A house only seals out wind and cold while its door is shut — an open
 	# doorway lets the weather in. Barns, tents and the hut have no real door
 	# and shelter as before.
-	var is_sheltered: bool = player.in_shelter or (in_house and not _is_in_open_house(player.global_position))
+	var is_sheltered: bool = player.in_shelter or (in_house and not _is_in_open_house(player.global_position)) \
+		or _player_aboard_weather_cover()
 	var ambient_temp: float = day_cycle.get_ambient_temperature()
 	# Use real weather temperature when available
 	if hud != null:
@@ -1769,6 +1770,7 @@ func _process(delta: float) -> void:
 	profile_started = Time.get_ticks_usec() if client_profiler != null else 0
 	_apply_campfire_effect(player, delta)
 	_apply_torch_fire_effect(player, delta)
+	_apply_galley_heat_effect(player, delta)
 	if client_profiler != null: client_profiler.record_section("main.fire_effects", profile_started)
 	_door_cache_timer += delta
 	if _door_cache_timer >= 1.0:
@@ -1973,6 +1975,24 @@ func _apply_campfire_effect(player_node: Node3D, delta: float) -> void:
 		if _campfire_emit_timer >= 0.25:
 			_campfire_emit_timer = 0.0
 			player_node.stats.changed.emit()
+
+func _apply_galley_heat_effect(player_node: Node3D, delta: float) -> void:
+	# La cocina del Aurora, mientras hay una cocción en marcha, calienta el
+	# camarote: más junto a los fogones y menos en las literas de proa. Cada
+	# cliente evalúa a su propio personaje; el estado de la estufa viaja en
+	# las instantáneas del barco, así que tripulantes distintos del cocinero
+	# también reciben el calor en su propio equipo.
+	var boat = player_node.get("rowing_boat")
+	if boat == null or not is_instance_valid(boat) or not boat.has_method("galley_heat_at"):
+		return
+	var warmth: float = boat.galley_heat_at(player_node.global_position)
+	if warmth <= 0.0:
+		return
+	player_node.stats.apply_external_heat(warmth * 2.0 * delta, 37.8)
+	if player_node.has_method("apply_warmth_drying"):
+		player_node.apply_warmth_drying(warmth * 0.02 * delta)
+	else:
+		player_node.stats.wetness = max(0.0, player_node.stats.wetness - warmth * 0.02 * delta)
 
 func _apply_torch_fire_effect(player_node: Node3D, delta: float) -> void:
 	if torch_fire_positions.is_empty():
@@ -2278,7 +2298,8 @@ func _tick_weather(delta: float) -> void:
 	if audio_system != null and audio_system.has_method("set_rain_volume"):
 		var rain_intensity_norm := clampf(rain_amount / 6.0, 0.0, 1.0)
 		audio_system.set_rain_volume(rain_intensity_norm, storm)
-	var is_sheltered: bool = player.in_shelter or _cached_in_house or _is_near_built_shelter(player.global_position)
+	var is_sheltered: bool = player.in_shelter or _cached_in_house or _is_near_built_shelter(player.global_position) \
+		or _player_aboard_weather_cover()
 	# Rain (disable completely when no rain for performance)
 	if _rain_particles != null:
 		var rain_active := rain_amount > 0.1 and not is_sheltered
@@ -16624,6 +16645,19 @@ func _is_near_built_shelter(pos: Vector3, radius: float = 3.5) -> bool:
 		if pos.distance_to(sh_pos) < radius:
 			return true
 	return false
+
+func _player_aboard_weather_cover() -> bool:
+	# El camarote del Aurora es un espacio cerrado real: quien está a bordo y
+	# dentro de la caseta queda a cubierto de lluvia, viento y frío. El pozo
+	# de gobierno y la cubierta siguen a la intemperie. Solo las embarcaciones
+	# con caseta implementan is_sheltered; en botes, el balandro o nadando el
+	# personaje sigue expuesto aunque se proyecte bajo el casco.
+	if player == null:
+		return false
+	var boat = player.get("rowing_boat")
+	if boat == null or not is_instance_valid(boat) or not boat.has_method("is_sheltered"):
+		return false
+	return boat.is_sheltered(boat.to_local(player.global_position))
 
 func _is_near_pelt_lined_shelter(pos: Vector3) -> bool:
 	for sh in _built_shelters:
