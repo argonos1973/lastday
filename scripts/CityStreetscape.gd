@@ -1,4 +1,6 @@
 extends RefCounted
+const StructurePhysics = preload("res://scripts/StructurePhysics.gd")
+const Tower = preload("res://scripts/CityClockTower.gd")
 const ORIGIN := Vector3(9,0,680)
 const CAR_POSITIONS := [Vector3(-7.5,0,-30),Vector3(7.5,0,35),Vector3(56.5,0,-30),Vector3(71.5,0,35),Vector3(-7.5,0,66),Vector3(7.5,0,125),Vector3(56.5,0,66),Vector3(71.5,0,125)]
 const APOCALYPSE_KIT := "res://assets/external/quaternius_zombie_apocalypse/Environment/glTF/"
@@ -33,9 +35,10 @@ static func tree_positions() -> Array[Vector3]:
  return result
 
 static func create(world: Node3D, server: bool) -> void:
- var tower:=preload("res://scripts/CityClockTower.gd").new()
- tower.name="CityClockTower";tower.position=tower.WORLD_POSITION
- world.add_child(tower);tower.visible=not server
+ var physics: StructurePhysics = load(StructurePhysics.PATH) if server else null
+ var tower: Node3D = physics.instantiate("CityClockTower") if server else Tower.new()
+ tower.name="CityClockTower";tower.position=Tower.WORLD_POSITION
+ world.add_child(tower)
  var ct_idx:int=world._register_wildlife_blocker(tower.position,12.0)
  world.wildlife_blockers[ct_idx]["house_bounds"]=Rect2(Vector2(tower.position.x-9.0,tower.position.z-8.0),Vector2(18.0,16.0))
  world.wildlife_blockers[ct_idx]["barn_door_always_open"]=true
@@ -47,24 +50,22 @@ static func create(world: Node3D, server: bool) -> void:
  world.wildlife_blockers[ct_idx]["door_out_dir"]=Vector2(0.0,-1.0)
  world.wildlife_blockers[ct_idx]["is_clock_tower"]=true
 
- var plaza: Node3D = load("res://assets/models/environment/city/district_plaza.glb").instantiate()
+ var plaza: Node3D = physics.instantiate("DistrictPlaza") if server else load("res://assets/models/environment/city/district_plaza.glb").instantiate()
  plaza.name="DistrictPlaza";plaza.position=ORIGIN+Vector3(32,0,48)
  world.add_child(plaza)
- for mi in plaza.find_children("*","MeshInstance3D",true,false):
-  var mname := str(mi.name)
-  # Strip the primitive baked benches inside district_plaza.glb (one was facing
-  # away from the fountain and both overlapped the PBR CityPlazaBench_2..3).
-  if mname.begins_with("Solid_Bench"):
-   mi.visible = false
-   continue
-  if mname.begins_with("Solid_"):
-   mi.create_trimesh_collision()
- plaza.visible=not server
- var paving:=MeshInstance3D.new();var plane:=PlaneMesh.new();plane.size=Vector2(20,18)
- paving.mesh=plane;paving.position=plaza.position+Vector3(0,.008,0);paving.visible=not server
- paving.material_override=_make_pavement_material(true);world.add_child(paving)
+ if not server:
+  for mi in plaza.find_children("*","MeshInstance3D",true,false):
+   var mname := str(mi.name)
+   # The primitive benches overlap the detailed ones placed below.
+   if mname.begins_with("Solid_Bench"):
+    mi.visible = false
+   elif mname.begins_with("Solid_"):
+    mi.create_trimesh_collision()
+  var paving:=MeshInstance3D.new();var plane:=PlaneMesh.new();plane.size=Vector2(20,18)
+  paving.mesh=plane;paving.position=plaza.position+Vector3(0,.008,0)
+  paving.material_override=_make_pavement_material(true);world.add_child(paving)
  _fountain(world,server,plaza.position)
- _pavements(world,server)
+ _pavements(world,physics)
  _urban_details(world,server)
  if not server:
   _telephone_poles(world)
@@ -463,16 +464,20 @@ void fragment() {
  sm.set_shader_parameter("is_plaza", is_plaza)
  return sm
 
-static func _pavements(world: Node3D, server: bool) -> void:
+static func _pavement_mesh() -> Mesh:
  var source:Node3D=load("res://assets/models/environment/city/district_pavement.glb").instantiate()
  var mi:MeshInstance3D=source as MeshInstance3D
  if mi==null:
   var meshes:=source.find_children("*","MeshInstance3D",true,false)
   if meshes.is_empty():
    source.free()
-   return
+   return null
   mi=meshes[0]
  var mesh:Mesh=mi.mesh
+ source.free()
+ return mesh
+
+static func _pavements(world: Node3D, physics: StructurePhysics) -> void:
  var placements:Array[Transform3D]=[]
  var ns_lanes := [-40.0, 0.0, 64.0, 104.0]
  var ew_lanes := [-40.0, 0.0, 96.0, 136.0]
@@ -506,16 +511,21 @@ static func _pavements(world: Node3D, server: bool) -> void:
     if skip:
      continue
     placements.append(Transform3D(Basis(Vector3.UP, PI / 2.0), ORIGIN + Vector3(px, 0.0, pz)))
- var mm:=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.mesh=mesh;mm.instance_count=placements.size()
- var faces:=PackedVector3Array();var base:=mesh.get_faces()
- for i in range(placements.size()):
-  mm.set_instance_transform(i,placements[i])
-  for vertex in base:faces.append(placements[i]*vertex)
- var visual:=MultiMeshInstance3D.new();visual.name="DistrictPavements";visual.multimesh=mm;visual.visible=not server
- if not server:
+ var base: PackedVector3Array
+ if physics != null:
+  base=physics.pavement_faces
+ else:
+  var mesh:=_pavement_mesh()
+  if mesh==null: return
+  base=mesh.get_faces()
+  var mm:=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.mesh=mesh;mm.instance_count=placements.size()
+  for i in range(placements.size()): mm.set_instance_transform(i,placements[i])
+  var visual:=MultiMeshInstance3D.new();visual.name="DistrictPavements";visual.multimesh=mm
   visual.material_override=_make_pavement_material(false)
- world.add_child(visual)
+  world.add_child(visual)
+ var faces:=PackedVector3Array()
+ for placement in placements:
+  faces.append_array(placement*base)
  var body:=StaticBody3D.new();body.name="DistrictPavementCollision"
  var shape:=ConcavePolygonShape3D.new();shape.set_faces(faces)
  var collider:=CollisionShape3D.new();collider.shape=shape;body.add_child(collider);world.add_child(body)
- source.free()

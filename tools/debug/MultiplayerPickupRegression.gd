@@ -6,6 +6,13 @@ class TestMain extends "res://scripts/Main.gd":
 		set_physics_process(false)
 	func _exit_tree() -> void: pass
 	func _save_world_change_silent() -> void: pass
+	func _commit_pickup(action, hide_visual := true) -> void:
+		# WorldAction.mark_depleted registers with current_scene. Don't let a
+		# local pickup deplete the host's copy before its RPC gets there.
+		var previous := get_tree().current_scene
+		get_tree().current_scene = self
+		super(action, hide_visual)
+		get_tree().current_scene = previous
 
 class ProbeNet extends "res://scripts/NetworkManager.gd":
 	var replies: Dictionary = {}
@@ -15,9 +22,10 @@ class ProbeNet extends "res://scripts/NetworkManager.gd":
 
 	func _dispatch_regrowth_event(method: String, args: Array) -> void:
 		# Each in-process peer has its own game scene, while SceneTree has one.
+		if not is_instance_valid(client_world):
+			return
 		var previous := get_tree().current_scene
-		if is_instance_valid(client_world):
-			get_tree().current_scene = client_world
+		get_tree().current_scene = client_world
 		super(method, args)
 		get_tree().current_scene = previous
 
@@ -29,29 +37,23 @@ class ProbeNet extends "res://scripts/NetworkManager.gd":
 		players[id] = {"name":"Probe", "ready":true}
 		_register_player.rpc_id(1, id, "Probe", client_id, _join_password)
 	@rpc("authority", "reliable")
-	func pickup_claim_result(id: String, accepted: bool) -> void:
-		replies[id] = accepted
-		if is_instance_valid(client_world) and client_world._pickup_replies.has(id):
-			client_world._pickup_replies[id] = accepted
+	func pickup_claim_result(id: String, accepted: bool, meal_ticket := 0) -> void:
+		if meal_ticket == 0:
+			replies[id] = accepted
+		if is_instance_valid(client_world):
+			var previous := get_tree().current_scene
+			get_tree().current_scene = client_world
+			super(id, accepted, meal_ticket)
+			get_tree().current_scene = previous
 	@rpc("authority", "reliable")
 	func backpack_give(data: Dictionary) -> void:
 		gifts.append(data)
-	@rpc("authority", "reliable")
-	func backpack_contents_synced(_id: String, _contents: Array) -> void: pass
-	@rpc("any_peer", "reliable")
-	func item_picked_up(_id: String) -> void: pass
+		if is_instance_valid(client_world) and is_instance_valid(client_world.player):
+			client_world._net_backpack_give(data)
 	@rpc("any_peer", "reliable")
 	func world_action_completed(id: String, spawns: Array, extra: String, pos: Vector3) -> void:
 		if _accepts_world_sender(multiplayer.get_remote_sender_id()) and is_instance_valid(client_world):
 			client_world._net_world_action_completed(id, spawns, extra, pos)
-	@rpc("any_peer", "reliable")
-	func campfire_built(id: String, pos: Vector3) -> void:
-		if _accepts_world_sender(multiplayer.get_remote_sender_id()) and is_instance_valid(client_world):
-			client_world._net_campfire_built(id, pos)
-	@rpc("any_peer", "reliable")
-	func campfire_lit(id: String, fire_name: String, pos: Vector3) -> void:
-		if _accepts_world_sender(multiplayer.get_remote_sender_id()) and is_instance_valid(client_world):
-			client_world._net_campfire_lit(id, fire_name, pos)
 
 class NightBots extends "res://scripts/SurvivorBotManager.gd":
 	func _is_world_night() -> bool: return true
@@ -191,6 +193,23 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	await create_timer(0.2).timeout
 	check(clients.all(func(view): return view.world_actions_by_id.has(bot.campfire_id) and view.world_actions_by_id[bot.campfire_id].get_meta("lit", false)),
 		"both real clients receive the completed campfire ignition")
+	clients[1]._world_resources_ready = false
+	main._extinguish_fires_in_rain(8.0)
+	check(await wait_for(func(): return clients[0]._lit_campfires.is_empty() and b._buffered_regrowth_events.size() == 1),
+		"one server rain decision reaches a playing and a loading client")
+	check(not clients[1]._lit_campfires.is_empty() and main._net_campfire_lit(bot.campfire_id, "relit", bot.campfire_pos),
+		"only the loading client still sees the old flame")
+	main.net.campfire_lit.rpc(bot.campfire_id, "relit", bot.campfire_pos)
+	check(await wait_for(func(): return clients[0].campfire_fire_timers.has("relit") and b._buffered_regrowth_events.size() == 2),
+		"reignition follows rain on the same reliable channel")
+	clients[1]._world_resources_ready = true
+	b.flush_regrowth_events(clients[1])
+	check(clients.all(func(view): return view.campfire_fire_timers.keys() == ["relit"] and view.campfire_positions.size() == 1),
+		"the original fire cannot keep heating after the queued relight")
+	main.campfire_fire_timers.relit = 0
+	main._tick_campfire_fires()
+	var pit_gone := func(view): return view.campfire_positions.is_empty() and not view.world_actions_by_id.has(bot.campfire_id)
+	check(await wait_for(func(): return clients.all(pit_gone)), "burnout removes the pit on both peers")
 	await check_resource_regrowth(main, a, b, clients)
 	await check_chat_delivery(main, manager, a, b, clients)
 	for peer in [a, b]:
@@ -260,8 +279,8 @@ func check_chat_delivery(main, manager: SurvivorBotManager, a: ProbeNet, b: Prob
 	donor.proxy.free()
 	human.free()
 
-func wait_for(predicate: Callable) -> bool:
-	var deadline := Time.get_ticks_msec()+3000
+func wait_for(predicate: Callable, timeout_msec := 3000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_msec
 	while Time.get_ticks_msec() < deadline:
 		if predicate.call():
 			return true
@@ -317,10 +336,349 @@ class Actor extends Node3D:
 	var _interact_busy := false
 	var _action_serial := 0
 	var inventory := Inventory.new()
-	func _init() -> void: add_child(inventory)
+	var stats := SurvivalStats.new()
+	func _init() -> void:
+		add_child(inventory)
+		add_child(stats)
 	func _mark_action_started() -> int:
 		_action_serial += 1
 		return _action_serial
+
+func _pile(world: TestMain, id: String) -> WorldAction:
+	var pile = world._create_world_action(id, "eat_food", "Higo", Vector3(0, 0, -.7), Vector3.ONE, Color.WHITE, false)
+	pile.set_meta("item_name", "Higo")
+	pile.set_meta("item_type", "food")
+	pile.set_meta("item_quantity", 2)
+	pile.set_meta("item_use_value", 12.0)
+	world._dropped_items.append({"id":id, "name":"Higo", "type":"food", "qty":2, "weight":.1,
+		"use":12.0, "pos":pile.position, "static_loot":true})
+	return pile
+
+func check_meals(main: TestMain, a: ProbeNet, b: ProbeNet, eater: Actor) -> void:
+	var client: TestMain = a.client_world
+	var observer := TestMain.new()
+	root.add_child(observer)
+	b.client_world = observer
+	observer.net = b
+	client._world_resources_ready = true
+	observer._world_resources_ready = true
+	var other := Actor.new()
+	observer.add_child(other)
+	eater.stats.hunger = 20.0
+	other.stats.hunger = 40.0
+	var aid := a.multiplayer.get_unique_id()
+	var bid := b.multiplayer.get_unique_id()
+	var proxy: Node3D = main.server_proxies[aid]
+	var before: Array = proxy.get_meta("saved_inventory").duplicate(true)
+	var id := "house_loot_figs"
+	var pile := _pile(main, id)
+	var local := _pile(client, id)
+	var remote := _pile(observer, id)
+	proxy.position.x = 40
+	check(not main._claim_world_pickup(id, aid), "known static food is subject to server reach")
+	proxy.position.x = 0
+	check(main._claim_world_pickup(id, aid), "nearby player can reserve static food")
+	check(not main._apply_ground_craft_state(id, 1, 100, bid), "another player cannot change a reserved stack")
+	await client.handle_world_action_eat(local, eater)
+	check(await wait_for(func(): return remote.get_meta("item_quantity") == 1 and not main._pickup_claims.has(id)),
+		"first portion reaches the other player and releases its claim")
+	check(pile.get_meta("item_quantity") == 1 and local.get_meta("item_quantity") == 1 and eater.stats.hunger == 32.0,
+		"one completed meal takes one unit on the host and the eater")
+	var late := TestMain.new()
+	root.add_child(late)
+	var regenerated := _pile(late, id)
+	late._net_sync_world_state([], main._world_state_drops().filter(func(d): return d.id == id), [], [], [])
+	check(regenerated.get_meta("item_quantity") == 1, "late join does not refill a partially eaten static stack")
+	late.free()
+
+	client.handle_world_action_eat(local, eater)
+	check(await wait_for(func(): return main._pickup_claims.get(id) == aid), "meal starts in reach")
+	proxy.position.x = 40
+	check(await wait_for(func(): return not eater._interact_busy and not main._pickup_claims.has(id), 5000),
+		"refused meal releases its claim")
+	check(not pile.depleted and not local.depleted and not remote.depleted and eater.stats.hunger == 32.0,
+		"server rejecting the last bite after movement grants no local nutrition")
+	proxy.position.x = 0
+	client.handle_world_action_eat(local, eater)
+	check(await wait_for(func(): return main._pickup_claims.get(id) == aid), "last bite is reserved")
+	await observer.handle_world_action_eat(remote, other)
+	check(await wait_for(func(): return not eater._interact_busy and not main._pickup_claims.has(id) and remote.depleted, 5000),
+		"one contested last bite is consumed on all peers")
+	check(pile.depleted and local.depleted and eater.stats.hunger == 44.0 and other.stats.hunger == 40.0,
+		"only the winner gets the last serving")
+	check(proxy.get_meta("saved_inventory") == before and not main._dropped_items.any(func(d): return d.id == id),
+		"reconnecting before inventory sync cannot recover an eaten item")
+	await check_player_drops(main, client, observer, other)
+	b.client_world = null
+	observer.free()
+
+func check_shared_bag(main: TestMain, client: TestMain, observer: TestMain) -> void:
+	var id := "two_player_bag"
+	var views := [client, observer]
+	var original := [Item.create("Palo", "resource", .3, 1).to_dict()]
+	for view in [main, client, observer]:
+		var bag = view._create_world_action(id, "backpack_pickup", "Mochila pequena", Vector3.ZERO,
+			Vector3.ONE, Color.WHITE, false, false)
+		bag.set_meta("contents", original.duplicate(true))
+		view._dropped_items.append({"id":id, "type":"backpack", "pos":Vector3.ZERO, "contents":original.duplicate(true)})
+		if view != main:
+			view.player = preload("res://scripts/RowboatRegression.gd").TestPlayer.new()
+			view.add_child(view.player)
+			view._backpack_action = bag
+			main.server_proxies[view.net.get_my_id()].set_meta("saved_inventory", [])
+	var bag = main.world_actions_by_id[id]
+	var aid: int = client.net.get_my_id()
+	var bid: int = observer.net.get_my_id()
+	check(main._claim_world_pickup(id, aid), "one player is picking up the whole bag")
+	observer._backpack_take(0)
+	await create_timer(.25).timeout
+	check(bag.get_meta("contents") == original and observer.player.inventory.items.is_empty(),
+		"a competing withdrawal cannot copy cargo from a reserved bag")
+	main._pickup_claims.erase(id)
+	main._pickup_claim_until.erase(id)
+	# Reset the fixture independently so one failed check cannot mask the next.
+	for view in [main, client, observer]:
+		view._net_backpack_contents_synced(id, original.duplicate(true))
+	for view in views:
+		view.player.inventory.items.clear()
+		main.server_proxies[view.net.get_my_id()].set_meta("saved_inventory", [])
+		view._backpack_take(0)
+	check(await wait_for(func(): return views.all(func(v): return v.world_actions_by_id[id].get_meta("contents").is_empty())),
+		"both views receive the emptied bag")
+	await create_timer(.15).timeout
+	var count := func(view): return view.player.inventory.get_item_count("Palo")
+	check(count.call(client) + count.call(observer) == 1 and bag.get_meta("contents").is_empty()
+		and views.all(func(v): return main.server_proxies[v.net.get_my_id()].get_meta("saved_inventory").size() == count.call(v)),
+		"simultaneous withdrawals have exactly one winner in the world and on reconnect")
+	var can := Item.create("Lata de guiso abierta", "food", .2, 1, 20) as Item
+	can.durability = 50
+	client.player.inventory.add_item(can)
+	client._sync_local_player_inventory()
+	main.server_proxies[aid].position.x = 30
+	client._backpack_store(client.player.inventory.items.size() - 1)
+	await create_timer(.25).timeout
+	check(client.player.inventory.get_item_count(can.item_name) == 1 and bag.get_meta("contents").is_empty(),
+		"a refused deposit after moving away keeps the original half can")
+	main.server_proxies[aid].position.x = 0
+	var stone: Dictionary = Item.create("Piedra", "resource", .5, 1).to_dict()
+	observer.net.backpack_store.rpc_id(1, id, stone)
+	await create_timer(.25).timeout
+	check(bag.get_meta("contents").is_empty(), "only an item actually in the sender's inventory may enter a stash")
+	var almost_full := []
+	for i in main.BACKPACK_STASH_CAPACITY - 1:
+		almost_full.append(Item.create("Cerillas", "tool_matches", .05, 1).to_dict())
+	for view in [main, client, observer]:
+		view._net_backpack_contents_synced(id, almost_full.duplicate(true))
+	var stored_can := {}
+	for view in views:
+		var supply: Item
+		if view == client:
+			supply = Item.create("Lata de guiso abierta", "food", .2, 1, 20) as Item
+			supply.durability = 50
+			stored_can = supply.to_dict()
+		else:
+			supply = Item.from_dict(stone) as Item
+		view.player.inventory.items.assign([supply])
+		view._sync_local_player_inventory()
+		view._backpack_store(0)
+	check(await wait_for(func(): return views.all(func(v):
+		return v.world_actions_by_id[id].get_meta("contents").size() == main.BACKPACK_STASH_CAPACITY)),
+		"simultaneous stores fill the final slot once")
+	await create_timer(.25).timeout
+	var stored: Array = bag.get_meta("contents")
+	var remaining: Array = client.player.inventory.to_array() + observer.player.inventory.to_array()
+	check(remaining.size() == 1 and stored.size() == main.BACKPACK_STASH_CAPACITY
+		and ((remaining[0] == stone and stored.back() == stored_can) or (remaining[0] == stored_can and stored.back() == stone))
+		and main.server_proxies[aid].get_meta("saved_inventory") == client.player.inventory.to_array()
+		and main.server_proxies[bid].get_meta("saved_inventory") == observer.player.inventory.to_array(),
+		"only the winner pays for the last slot; both saved inventories retain exact quantities")
+	for view in views:
+		view._backpack_action = null
+		view.player.free()
+		view.player = null
+
+func check_player_drops(main: TestMain, client: TestMain, observer: TestMain, eater: Actor) -> void:
+	await check_shared_bag(main, client, observer)
+	var giver := preload("res://scripts/RowboatRegression.gd").TestPlayer.new()
+	client.add_child(giver)
+	client.player = giver
+	giver.item_dropped.connect(client._on_item_dropped)
+	var tin := Item.create("Lata de guiso abierta", "food", .2, 1, 20.0) as Item
+	tin.max_durability = 10
+	tin.durability = 5
+	giver.inventory.add_item(tin)
+	giver.drop_inventory_item(0)
+	var tin_id: String = client._dropped_items.back().id
+	if await wait_for(func(): return observer.world_actions_by_id.has(tin_id)):
+		var partial := func(view) -> bool:
+			var action = view.world_actions_by_id.get(tin_id)
+			return is_instance_valid(action) and action.get_meta("item_durability", 0) == 5 \
+				and action.get_meta("item_max_durability", 0) == 10
+		check([main, client, observer].all(partial) and main._world_state_drops().any(func(d):
+			return d.id == tin_id and d.get("durability") == 5 and d.get("max_durability") == 10),
+			"a half-eaten can dropped from inventory stays half full for both peers and a late join")
+		var before: float = eater.stats.hunger
+		await observer.handle_world_action_eat(observer.world_actions_by_id[tin_id], eater)
+		check(await wait_for(func(): return main.is_action_depleted(tin_id) and client.is_action_depleted(tin_id))
+			and observer.is_action_depleted(tin_id) and eater.stats.hunger == before + 10,
+			"the other player gets exactly the last half, not a fresh can")
+	else:
+		check(false, "inventory drop reaches the other client")
+	var torch := Item.create("Antorcha", "tool_torch", .3) as Item
+	torch.durability = 24
+	torch.set_meta("torch_lit", true)
+	giver.inventory.add_item(torch)
+	observer._world_resources_ready = false
+	giver.drop_inventory_item(0)
+	var torch_id: String = client._dropped_items.back().id
+	check(await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 1)
+		and not observer.world_actions_by_id.has(torch_id), "a torch dropped while loading waits for the floor")
+	await create_timer(0.7).timeout
+	observer._world_resources_ready = true
+	observer.net.flush_regrowth_events(observer)
+	if observer.campfire_fire_timers.has(torch_id):
+		check(abs(int(main.campfire_fire_timers[torch_id]) - int(observer.campfire_fire_timers[torch_id])) < 350,
+			"loading time is not added to the torch's life")
+		var proxy: Node3D = main.server_proxies[observer.net.get_my_id()]
+		await observer.handle_world_action_collect(observer.world_actions_by_id[torch_id], eater)
+		check(await wait_for(func(): return main.is_action_depleted(torch_id) and not client.campfire_fire_timers.has(torch_id))
+			and not observer.campfire_fire_timers.has(torch_id), "pickup stops the torch heating the ground everywhere")
+		var held := eater.inventory.items.back() as Item if not eater.inventory.items.is_empty() else null
+		var items: Array = proxy.get_meta("saved_inventory")
+		check(held != null and held.is_lit_torch() and held.durability < 24 and held.durability > 0
+			and items.any(func(d): return d.get("torch_lit", false) and absf(d.durability - held.durability) < 1.0),
+			"the picker and the reconnect inventory agree on the lit torch's remaining fuel")
+	else:
+		check(false, "the other client sees the burning torch")
+	var meat := Item.create("Carne cruda", "food", .3, 1, 15) as Item
+	meat.spoilage = 76
+	giver.inventory.add_item(meat)
+	giver.drop_inventory_item(0)
+	var meat_id: String = client._dropped_items.back().id
+	check(await wait_for(func(): return observer.world_actions_by_id.has(meat_id))
+		and observer.world_actions_by_id[meat_id].get_meta("item_spoilage") == 76
+		and main._world_state_drops().any(func(d): return d.id == meat_id and d.get("spoilage") == 76),
+		"fresh relay and late join both preserve spoiled food")
+	client.player = null
+	giver.free()
+	await check_inherited_drops(main, client, observer)
+
+func check_inherited_drops(main: TestMain, client: TestMain, observer: TestMain) -> void:
+	# The same saved gear reaches a playing peer, a loading peer and a late
+	# joiner through three different code paths.
+	var proxy := Node3D.new()
+	main.add_child(proxy)
+	proxy.position = Vector3(10, 0, 10)
+	for view in [client, observer]:
+		main.server_proxies[view.net.get_my_id()].position = proxy.position
+	var cargo := [Item.create("Palo", "resource", .3, 2).to_dict(),
+		Item.create("Piedra", "resource", .5, 100).to_dict(),
+		{"name":"Lata de guiso abierta", "type":"food", "weight":.1, "quantity":1,
+			"durability":10, "max_durability":10, "use_value":20}]
+	proxy.set_meta("saved_backpack", "Mochila pequena")
+	proxy.set_meta("saved_inventory", [
+		{"name":"Lata de guiso abierta", "type":"food", "durability":5, "max_durability":10, "use_value":20},
+		{"name":"Higo", "type":"food", "spoilage":76, "quantity":2, "use_value":12},
+		{"name":"Botella de agua llena", "type":"water", "durability":25, "max_durability":100},
+		{"name":"Antorcha", "type":"tool_torch", "durability":120, "max_durability":600, "torch_lit":true},
+		{"name":"Mochila pequena", "type":"backpack", "weight":.8, "durability":43, "max_durability":100,
+			"wetness":.5, "contents":cargo},
+	])
+	observer._world_resources_ready = false
+	main._drop_player_loot(77, proxy)
+	main._drop_player_loot(77, proxy)
+	proxy.free()
+	var drops := main._world_state_drops().filter(func(d): return d.id.begins_with("death_loot_77_"))
+	check(drops.size() == 5 and await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 5),
+		"gear dropped on death reaches both live and loading clients once")
+	var ids := {}
+	for drop in drops:
+		ids[drop.name] = drop.id
+	if not ids.has("Mochila pequena") or not ids.has("Lata de guiso abierta"):
+		check(false, "death includes the equipped backpack and the opened can")
+		return
+	# One unit leaves the bag after the drop but before the second player
+	# finishes loading. The queued drop must not overwrite that withdrawal.
+	var gift_count: int = client.net.gifts.size()
+	client.net.backpack_take.rpc_id(1, ids["Mochila pequena"], 0, cargo)
+	check(await wait_for(func(): return client.net.gifts.size() == gift_count + 1 and observer.net._buffered_regrowth_events.size() == 6)
+		and client.net.gifts.back().name == "Palo" and client.net.gifts.back().quantity == 1,
+		"the first peer takes one stick from the inherited bag during loading")
+	observer._world_resources_ready = true
+	observer.net.flush_regrowth_events(observer)
+	var late := TestMain.new()
+	root.add_child(late)
+	drops = main._world_state_drops().filter(func(d): return d.id.begins_with("death_loot_77_"))
+	late._net_sync_world_state([], drops, [], [], [], [], [], main._resource_regrowth_state())
+	for drop in drops:
+		var matches := func(view) -> bool:
+			var action = view.world_actions_by_id.get(drop.id)
+			if not is_instance_valid(action):
+				return false
+			match drop.name:
+				"Lata de guiso abierta":
+					return action.action_type == "eat_food" and action.get_meta("item_durability", -1) == 5 \
+						and action.get_meta("item_max_durability", -1) == 10
+				"Higo":
+					return action.get_meta("item_spoilage", 0) == 76 and action.get_meta("item_quantity", 0) == 2
+				"Botella de agua llena":
+					return action.get_meta("item_durability", -1) == 25
+				"Mochila pequena":
+					var left: Array = action.get_meta("contents", [])
+					return action.get_meta("item_durability", -1) == 43 and action.get_meta("item_wetness", 0) == .5 \
+						and left.size() == 3 and left[0].quantity == 1 and left[1].quantity == 100 and left[2].durability == 10
+				"Antorcha":
+					return action.action_type == "pickup_torch" and view.campfire_fire_timers.has(drop.id) \
+						and view._torch_fuel(drop.id, 600) <= 120
+			return false
+		check([main, client, observer, late].all(matches), "same remaining contents after death: " + str(drop.name))
+	late.free()
+	await check_inherited_pickup(main, client, observer, ids["Lata de guiso abierta"], ids["Mochila pequena"])
+
+func check_inherited_pickup(main: TestMain, client: TestMain, observer: TestMain, tin_id: String, bag_id: String) -> void:
+	var picker := preload("res://scripts/RowboatRegression.gd").TestPlayer.new()
+	observer.add_child(picker)
+	observer.player = picker
+	picker.inventory.name = "Inventory"
+	picker._initializing = false
+	var pid: int = observer.net.get_my_id()
+	var proxy: Node3D = main.server_proxies[pid]
+	proxy.set_meta("client_id", "picker")
+	picker.position = proxy.position
+	observer.handle_world_action_collect(observer.world_actions_by_id[tin_id], picker)
+	check(await wait_for(func(): return main._pickup_claims.get(tin_id) == pid), "the loaded peer reserves the partial can")
+	client.net.request_pickup_claim.rpc_id(1, tin_id)
+	check(await wait_for(func(): return not picker._interact_busy and client.is_action_depleted(tin_id))
+		and client.net.replies.get(tin_id) == false and not main._net_item_picked_up(tin_id, pid)
+		and picker.inventory.items.size() == 1 and picker.inventory.items[0].durability == 5,
+		"a contested half can is picked up exactly once")
+	var spare := Item.create("Mochila pequena", "backpack", .8) as Item
+	spare.stack_separated = true
+	picker.inventory.items.append(spare)
+	await observer.handle_world_action(observer.world_actions_by_id[bag_id], picker)
+	check(await wait_for(func():
+		return client.is_action_depleted(bag_id) and main.is_action_depleted(bag_id) \
+			and proxy.get_meta("saved_backpack", "") == "Mochila pequena" \
+			and proxy.get_meta("saved_inventory", []) == picker.inventory.to_array()),
+		"equipping the inherited backpack synchronizes its final contents")
+	var record: Dictionary = JSON.parse_string(JSON.stringify(main._collect_server_players().picker))
+	for attempt in 2:
+		var items: Array = picker.inventory.to_array()
+		var bags: Array = picker.inventory.items.filter(func(it): return it.item_type == "backpack")
+		var cans := items.filter(func(d): return d.type == "food")
+		check(bags.size() == 2 and bags[0].contents.is_empty() and not bags[0].has_meta("equipped_slot")
+			and bags[1].get_meta("equipped_slot", "") == "backpack" and bags[1].durability == 43 and bags[1].wetness == .5
+			and bags[1].contents.size() == 1 and bags[1].contents[0].item_name == "Piedra"
+			and bags[1].contents[0].quantity == 100 and picker.inventory.get_item_count("Palo") == 1
+			and cans.size() == 2 and cans[0].durability == 5 and cans[1].durability == 10,
+			"one full can, one half can and only overflow in the worn bag " + ("at pickup" if not attempt else "after JSON restore"))
+		if attempt == 0:
+			picker.inventory.items.clear()
+			observer._apply_restored_inventory(record.inventory, 90, 70, 60, "", record.get("backpack", ""), "", -1, false, false, 0)
+	check(not main._world_state_drops().any(func(d): return d.id in [tin_id, bag_id]),
+		"a late join cannot collect the inherited items again")
+	observer.player = null
+	picker.free()
 
 var failures := 0
 func check(ok: bool, label: String) -> void:
@@ -489,6 +847,7 @@ func run() -> void:
 	await create_timer(0.15).timeout
 	check(actor.inventory.items.size() == 1 and main._depleted_action_ids.has("client_gate"), "granted claim adds exactly one item and commits to server")
 	check(not main._pickup_claims.has("client_gate"), "successful handler releases claim")
+	await check_meals(main, a, b, actor)
 	# world_action_completed respeta el claim: tala/construccion/desmontaje
 	# commitean por esa RPC, no por item_picked_up.
 	main._pickup_claims["treeX"] = aid

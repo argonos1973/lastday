@@ -3,6 +3,7 @@ class_name InicioSaveIntegration
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
 const MilitaryJacketsScript = preload("res://scripts/MilitaryJackets.gd")
+const MilitaryBoots = preload("res://scripts/MilitaryBoots.gd")
 const AutumnClothesScript = preload("res://scripts/AutumnClothes.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 
@@ -273,7 +274,7 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 		elif nl == "military_boots":
 			m.visible = show_military_feet
 			if m.visible:
-				_mat(m, Color(0.10, 0.10, 0.075))
+				_mat(m, inv_colors.get(feet_item, PlayerController.SURVIVAL_CLOTHING[feet_item].tint))
 		elif nl.begins_with("military_boots_"):
 			m.visible = false
 		elif nl == "cloth_hands":
@@ -367,6 +368,7 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 			if autumn_mesh != null:
 				autumn_mesh.visible = true
 	AutumnClothesScript.set_jacket_mask(model, is_autumn_jacket)
+	MilitaryBoots.fit(model)
 	# Add backpack — mismo modelo que en juego (_backpack_model_path):
 	# "Mochila militar" usa military_backpack.glb, el resto backpack_detailed.glb.
 	var backpack := str(pd.get("equipped_backpack", ""))
@@ -429,7 +431,9 @@ static func _mat(m: MeshInstance3D, c: Color) -> void:
 		m.material_override = MaterialFactory.make_clothing_material(kind, c, grow)
 		return
 	# Tint the authored surface, not an override from an earlier fitting pass.
-	var original := m.mesh.surface_get_material(0) as StandardMaterial3D
+	var original := m.get_surface_override_material(0) as StandardMaterial3D
+	if original == null:
+		original = m.mesh.surface_get_material(0) as StandardMaterial3D
 	var mat := original.duplicate() as StandardMaterial3D if original != null else StandardMaterial3D.new()
 	mat.albedo_color = MaterialFactory.skin_tint(c)
 	MaterialFactory.skin_detail(mat)

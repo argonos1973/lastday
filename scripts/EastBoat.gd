@@ -72,21 +72,21 @@ func _ready() -> void:
 					var base := m.get_active_material(i) as StandardMaterial3D
 					if base and base.resource_name.contains("Wooden_Rowboat"):
 						var paint := ShaderMaterial.new()
-						paint.shader=preload("res://shaders/beach_boat_paint.gdshader")
+						paint.shader=load("res://shaders/beach_boat_paint.gdshader")
 						paint.set_shader_parameter("wood",base.albedo_texture)
 						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d")]
 						paint.set_shader_parameter("enamel", Color("#28605b") if boat_id == "easttender" else finishes[int(boat_id.trim_prefix("east"))-2])
 						m.set_surface_override_material(i,paint)
 
 func _visual_model() -> PackedScene:
-	return MODEL if rowboat_visual else load(Coast.DIR+"launch.glb")
+	return super() if rowboat_visual else load(Coast.DIR+"launch.glb")
 
 func _create_visual() -> Node3D:
 	if rowboat_visual:
 		return super()
 	# Keep the rowing rig, grip coordinates and splash contacts shared with
 	# the lake boat, replacing only its hull with the authored pier launch.
-	var rig := MODEL.instantiate()
+	var rig := super._visual_model().instantiate()
 	for part in rig.find_children("*","MeshInstance3D",true,false):
 		if str(part.name) not in ["OarLeft","OarRight","paddle holder"]:
 			part.free()

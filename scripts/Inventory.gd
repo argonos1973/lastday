@@ -178,7 +178,7 @@ func use_index(index: int, stats) -> bool:
 	if index < 0 or index >= items.size():
 		return false
 	var item = items[index]
-	var portioned: bool = item.item_name in ["Botella de agua", "Botella de agua llena"] or item.item_name.ends_with(" abierta")
+	var portioned := ItemScript.is_portioned(item.item_name)
 	if portioned and item.is_broken():
 		item_used.emit("El recipiente esta vacio.")
 		return false
@@ -502,12 +502,22 @@ func move_item(from_index: int, to_index: int) -> void:
 func to_array() -> Array:
 	var data := []
 	for item in items:
-		data.append(item.to_dict())
+		if item == null:
+			continue
+		var entry: Dictionary = item.to_dict()
+		# The binding belongs to this inventory, not to a dropped or traded item.
+		if item.item_type == "backpack" and item.get_meta("equipped_slot", "") == "backpack":
+			entry["equipped_slot"] = "backpack"
+		data.append(entry)
 	return data
 
-func from_array(data: Array) -> void:
+func from_array(data: Array, notify := true) -> void:
 	items.clear()
 	for raw_item in data:
 		if raw_item is Dictionary:
-			items.append(ItemScript.from_dict(raw_item))
-	changed.emit()
+			var item = ItemScript.from_dict(raw_item)
+			if item.item_type == "backpack" and raw_item.get("equipped_slot") == "backpack":
+				item.set_meta("equipped_slot", "backpack")
+			items.append(item)
+	if notify:
+		changed.emit()

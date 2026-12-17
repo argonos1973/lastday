@@ -20,7 +20,7 @@ func setup(label: String, size: Vector3, color: Color, open_angle: float, model_
 	var early_col := CollisionShape3D.new()
 	early_col.name = "EarlyCollision"
 	var early_shape := BoxShape3D.new()
-	early_shape.size = Vector3(size.x, size.y, 0.15)
+	early_shape.size = size if model_path.is_empty() else Vector3(size.x, size.y, 0.15)
 	early_col.shape = early_shape
 	early_col.position = Vector3(size.x * 0.5, size.y * 0.5, 0.0)
 	add_child(early_col)
@@ -94,17 +94,6 @@ func _make_door(size: Vector3, _color: Color) -> void:
 	mesh_instance.position = door_center
 	mesh_instance.material_override = wood_mat
 	add_child(mesh_instance)
-
-	# Replace early collision with final one
-	if _collision != null and is_instance_valid(_collision):
-		_collision.queue_free()
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	collision.shape = shape
-	collision.position = door_center
-	add_child(collision)
-	_collision = collision
 
 	# Recessed panel material (slightly darker for depth contrast)
 	var panel_mat := StandardMaterial3D.new()
@@ -296,16 +285,6 @@ func _make_door_from_glb(size: Vector3, model_path: String) -> void:
 	var rotated_min := Vector3(scaled_local_min.x, scaled_local_min.z, -scaled_local_min.y)
 	model.position = Vector3(-rotated_min.x, -rotated_min.y, 0.0)
 
-	# Collision box matching the door size (replaces early collision)
-	if _collision != null and is_instance_valid(_collision):
-		_collision.queue_free()
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(size.x, size.y, 0.15)
-	collision.shape = shape
-	collision.position = Vector3(size.x * 0.5, size.y * 0.5, 0.0)
-	add_child(collision)
-	_collision = collision
 	# Apply wood floor texture to all door meshes
 	var wood_mat := _make_wood_floor_material()
 	_apply_material_to_meshes(model, wood_mat)

@@ -295,7 +295,7 @@ class TestWorld extends "res://scripts/Main.gd":
 		add_child(cf_node)
 		world_actions_by_id[cid] = cf_node
 		return true
-	func _net_campfire_lit(cid: String, fire_name: String, pos: Vector3, _owner: int = 0) -> bool:
+	func _net_campfire_lit(cid: String, fire_name: String, pos: Vector3, _owner: int = 0, _buffered_ms := 0) -> bool:
 		# Misma regla que el servidor: solo fogatas cuyo objeto existe.
 		if not world_actions_by_id.has(cid):
 			return false

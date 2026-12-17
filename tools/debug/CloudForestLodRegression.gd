@@ -40,13 +40,20 @@ func run() -> void:
 	var focus := Node3D.new()
 	world.add_child(focus)
 	world.player = focus
-	for distance: float in [0.0, 270.0]:
+	var changes := [0]
+	for batch: Dictionary in world._forest_lod_batches:
+		batch.leaves.visibility_changed.connect(func(): changes[0] += 1)
+	for distance: float in [0.0, 270.0, 280.0, 200.0, 160.0]:
+		var previous: int = changes[0]
 		focus.position.z = distance
 		world._update_forest_visibility()
+		if distance in [280.0, 200.0] and changes[0] != previous:
+			push_error("Distant leaves were reinserted despite remaining at the same LOD")
+			errors += 1
 		for batch: Dictionary in world._forest_lod_batches:
 			var entry: Dictionary = world._forest_tree_meshes[batch.variant]
-			var near := distance == 0.0
-			if not batch.trunk.visible or batch.detailed != near or batch.leaves.visible != near or batch.trunk.multimesh.mesh != (entry.mesh if near else entry.multimesh_mesh):
+			var near := distance < 180.0
+			if not batch.trunk.visible or batch.detailed != near or batch.leaves.visible != near or batch.leaves.cast_shadow != batch.trunk.cast_shadow or batch.trunk.multimesh.mesh != (entry.mesh if near else entry.multimesh_mesh):
 				push_error("Tree batch did not switch between detailed branches and distant atlas")
 				errors += 1
 	if variants == 0 or world._forest_lod_batches.size() != variants: errors += 1

@@ -91,10 +91,10 @@ static func _find_head_source(model: Node3D) -> MeshInstance3D:
 		return body
 	return null
 
-const HAIR_SHADER := preload("res://shaders/groom_hair.gdshader")
-const BUZZ_SHADER := preload("res://shaders/groom_buzz.gdshader")
-const BEARD_SHADER := preload("res://shaders/groom_beard.gdshader")
-const STRANDS := preload("res://assets/characters/Remy_Remy_alpha_0.png")
+const HAIR_SHADER := "res://shaders/groom_hair.gdshader"
+const BUZZ_SHADER := "res://shaders/groom_buzz.gdshader"
+const BEARD_SHADER := "res://shaders/groom_beard.gdshader"
+const STRANDS := "res://assets/characters/Remy_Remy_alpha_0.png"
 const CACHE_KEY := &"_grooming_surfaces"
 static var _grain: Texture2D
 
@@ -128,9 +128,9 @@ static func _surfaces(source: Mesh) -> Dictionary:
 		source.changed.connect(_invalidate.bind(weakref(source)), CONNECT_ONE_SHOT)
 	return cache
 
-static func _material(shader: Shader, color: Color, stage := 0) -> ShaderMaterial:
+static func _material(shader_path: String, color: Color, stage := 0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = shader
+	mat.shader = load(shader_path)
 	var pigment := Color(
 		clampf(color.r * 0.45 + 0.121, 0.07, 0.64),
 		clampf(color.g * 0.49 + 0.105, 0.06, 0.64),
@@ -142,9 +142,9 @@ static func _material(shader: Shader, color: Color, stage := 0) -> ShaderMateria
 	pigment.r += 0.023 * highlight
 	mat.set_shader_parameter("pigment", pigment)
 	mat.set_shader_parameter("grain", _grain_texture())
-	if shader == HAIR_SHADER:
-		mat.set_shader_parameter("locks", STRANDS)
-	elif shader == BEARD_SHADER:
+	if shader_path == HAIR_SHADER:
+		mat.set_shader_parameter("locks", MaterialFactory.load_texture(STRANDS))
+	elif shader_path == BEARD_SHADER:
 		mat.set_shader_parameter("density", [0.0, 0.58, 0.89, 0.98, 1.0][stage])
 		mat.set_shader_parameter("length_factor", [0.0, 0.0, 0.5, 0.78, 1.0][stage])
 	return mat
@@ -180,9 +180,10 @@ static func apply(model: Node3D, style: String, color: Color, stage: int) -> voi
 			hair.set_meta("headwear_original_mesh", styled)
 		else:
 			hair.mesh = styled
-		var shader := BUZZ_SHADER if scalp else HAIR_SHADER
-		if not hair.material_override is ShaderMaterial or hair.material_override.shader != shader or hair.get_meta("grooming_color", Color.TRANSPARENT) != color:
-			hair.material_override = _material(shader, color)
+		var shader_path := BUZZ_SHADER if scalp else HAIR_SHADER
+		var material := hair.material_override as ShaderMaterial
+		if material == null or material.shader == null or material.shader.resource_path != shader_path or hair.get_meta("grooming_color", Color.TRANSPARENT) != color:
+			hair.material_override = _material(shader_path, color)
 			hair.set_meta("grooming_color", color)
 
 	var beard := model.find_child("GrowingBeard", true, false) as MeshInstance3D

@@ -1,6 +1,12 @@
 extends SceneTree
 ## Crowded-world fallback selection: distant props must not affect reach,
 ## tree-order ties, facing, height or the line-of-sight check.
+class Meter extends InteractionRaycast:
+	var scans := 0
+	func _refresh_props(tree: SceneTree, count: int) -> void:
+		scans += 1
+		super(tree, count)
+
 var failures := 0
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool, label: String) -> void:
@@ -18,7 +24,7 @@ func run() -> void:
 	root.add_child(world)
 	var player := CharacterBody3D.new()
 	world.add_child(player)
-	var ray := InteractionRaycast.new()
+	var ray := Meter.new()
 	player.add_child(ray)
 	# Nested distant doors/beds, like the persistent city interior anchors.
 	for i in 1200:
@@ -39,6 +45,11 @@ func run() -> void:
 	check(ray._find_nearest_interactable(player) == first, "equal-distance tie keeps tree order")
 	first.free()
 	check(ray._find_nearest_interactable(player) == last, "cached freed target is safely skipped")
+	last.remove_from_group("interactable")
+	var replacement := target(world, Vector3(0, 0, -.4))
+	check(ray._find_nearest_interactable(player) == replacement, "same-size group replacement is visible immediately")
+	replacement.free()
+	last.add_to_group("interactable")
 	var wall := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -61,19 +72,34 @@ func run() -> void:
 	world.add_child(wide)
 	wide.position = Vector3(0, 0, -3)
 	wide.add_to_group("interactable")
-	ray._interactable_cache_timer = -1
 	await physics_frame
 	check(ray._find_nearest_interactable(player) == wide, "large furniture keeps its padded reach")
+	var scans := ray.scans
+	for i in 1016:
+		var fruit := WorldAction.new()
+		fruit.setup("fruit_%d" % i, "eat_food", "Higo", Vector3.ONE, Color.WHITE, false, false)
+		fruit.position = Vector3(110 + i % 30, 0, -110 - i / 30)
+		world.add_child(fruit)
+		if i % 40 == 0:
+			ray._find_nearest_interactable(player)
+			fruit.mark_depleted()
 	var started := Time.get_ticks_usec()
 	for i in 100:
 		check(ray._find_nearest_interactable(player) == wide, "stable selection with 1200 distant props")
 	var elapsed := Time.get_ticks_usec() - started
+	check(ray.scans == scans, "streaming and depleting 1016 food actions never rescans the interaction group")
 	var shelter := WorldAction.new()
 	world.add_child(shelter)
 	shelter.setup("shelter_fallback", "shelter", "Refugio", Vector3(2.0, 1.5, 3.0), Color.WHITE, true, false)
 	shelter.global_position = Vector3(0, 0, -1.4)
 	await physics_frame
 	check(ray._find_nearest_interactable(player) == shelter, "nearby shelter enters fallback selection")
+	wide.position.z = -30
+	shelter.mark_depleted()
+	check(not WorldAction.get_nearby_interactables(player.position).has(shelter), "depleted shelter leaves wide candidates")
+	var new_prop := target(world, Vector3(0, 0, -.15))
+	check(ray._find_nearest_interactable(player) == new_prop, "depletion cannot mask a new prop in the same frame")
+	new_prop.free()
 	shelter.free()
 	wide.free()
 	var sapling := WorldAction.new()
@@ -85,6 +111,33 @@ func run() -> void:
 	check(ray._find_nearest_interactable(player) == sapling, "tree moved into reach is available in the same tick")
 	sapling.position = Vector3(90, 0, -90)
 	check(ray._find_nearest_interactable(player) == null, "tree moved out of reach leaves the cell")
-	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", elapsed / 100000.0)
+	# Cross the z=0 cell edge: the centre is beyond the nominal reach, but
+	# the near face of the food's box is in range. Inventory still uses 2 m.
+	player.position = Vector3(0, 0, 3.7)
+	ray.interaction_distance = 3.5
+	var food := WorldAction.new()
+	world.add_child(food)
+	food.setup("meal", "eat_food", "Manzana", Vector3.ONE, Color.WHITE, false, false)
+	food.position = Vector3(0, 0, -0.2)
+	check(ray._find_nearest_interactable(player) == food, "food retains box reach across cells")
+	check(not WorldAction.get_nearby_interactables(player.position).has(food), "inventory does not scan distant food cells")
+	food.position = Vector3(0, 0, 2)
+	check(WorldAction.get_nearby_interactables(player.position).has(food), "moved food enters inventory range")
+	food.position = Vector3(0, 0, -90)
+	check(not WorldAction.get_nearby_interactables(player.position, 5.5).has(food), "distant food leaves crafting candidates")
+	food.action_type = "pickup_item"
+	food.position = Vector3(0, 0, 2)
+	check(WorldAction.get_nearby_interactables(player.position).count(food) == 1, "changing type leaves no stale food entry")
+	food.action_type = "eat_food"
+	food.mark_depleted()
+	food.position = player.position
+	check(not WorldAction.get_nearby_interactables(player.position).has(food), "moving a depleted pile cannot reindex it")
+	food.free()
+	var platter := WorldAction.new()
+	world.add_child(platter)
+	platter.setup("wide_meal", "eat_food", "Comida", Vector3(6, 1, 6), Color.WHITE, false, false)
+	platter.position = Vector3(0, 0, -2.5)
+	check(ray._find_nearest_interactable(player) == platter, "oversized food keeps its full box reach")
+	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", elapsed / 100000.0, " scans=", ray.scans)
 	world.free()
 	quit(1 if failures else 0)

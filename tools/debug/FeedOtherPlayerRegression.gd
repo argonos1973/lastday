@@ -62,6 +62,7 @@ func run() -> void:
 	var giver := TestPlayer.new()
 	giver.name = "Player"
 	giver.stats = preload("res://scripts/SurvivalStats.gd").new()
+	giver.add_child(giver.stats)
 	giver.inventory = preload("res://scripts/Inventory.gd").new()
 	giver.add_child(giver.inventory)
 	world.add_child(giver)

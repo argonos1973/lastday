@@ -3,11 +3,14 @@ extends RefCounted
 
 static var _mat_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
-const CAMO_WOODLAND: Texture2D = preload("res://assets/textures/clothing/camouflage_woodland.png")
+static var CAMO_WOODLAND: Texture2D:
+	get: return load_texture(CLOTH_DIR + "camouflage_woodland.png")
+static var CAMO_DESERT: Texture2D:
+	get: return load_texture(CLOTH_DIR + "camouflage_desert.png")
+
 const KHAKI := Color(0.40, 0.37, 0.22)
 const KHAKI_UNIFORMS := ["Pantalones", "Pantalones militares", "Pantalones militares azules",
 	"Pantalones militares negros II", "Chaqueta militar azul", "Chaqueta militar negra II"]
-const CAMO_DESERT: Texture2D = preload("res://assets/textures/clothing/camouflage_desert.png")
 
 const POLY_GRASS_DRY_DIFF := "res://assets/external/polyhaven/grass_medium_01/textures/grass_medium_01_dry_diff_4k.png"
 const POLY_ROCKY_TERRAIN_DIFF := "res://assets/external/polyhaven/rocky_terrain_02/textures/rocky_terrain_02_diff_4k.jpg"
@@ -201,7 +204,7 @@ static func make_forest_ground_material() -> ShaderMaterial:
 	if _mat_cache.has("forest_ground"):
 		return _mat_cache["forest_ground"]
 	var material := ShaderMaterial.new()
-	material.shader = preload("res://shaders/forest_ground.gdshader")
+	material.shader = load("res://shaders/forest_ground.gdshader")
 	material.set_shader_parameter("rock_albedo", load_texture(POLY_ROCK_07_DIFF))
 	var base := "res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_"
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
@@ -219,7 +222,7 @@ static func make_mountain_terrain_material(outcrop := false) -> ShaderMaterial:
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var material := ShaderMaterial.new()
-	material.shader = preload("res://shaders/mountain_rock.gdshader")
+	material.shader = load("res://shaders/mountain_rock.gdshader")
 	material.set_shader_parameter("outcrop", outcrop)
 	var base := "res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_"
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
@@ -241,7 +244,7 @@ static func make_forest_rock_material(tint := Vector3(1.0, 1.0, 1.0)) -> ShaderM
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var material := ShaderMaterial.new()
-	material.shader = preload("res://shaders/forest_rock.gdshader")
+	material.shader = load("res://shaders/forest_rock.gdshader")
 	material.set_shader_parameter("rock_albedo", load_texture("res://assets/models/props/lake/lake_boulder_0_lake_granite.jpg"))
 	material.set_shader_parameter("rock_height", load_texture("res://assets/external/polyhaven/rocky_terrain_02/textures/rocky_terrain_02_disp_4k.png"))
 	material.set_shader_parameter("variation", forest_variation_texture())
@@ -275,7 +278,7 @@ static func make_forest_foliage_material(source: StandardMaterial3D) -> ShaderMa
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var material := ShaderMaterial.new()
-	material.shader = preload("res://shaders/forest_foliage.gdshader")
+	material.shader = load("res://shaders/forest_foliage.gdshader")
 	material.set_shader_parameter("albedo_texture", source.albedo_texture)
 	material.set_shader_parameter("albedo_tint", source.albedo_color)
 	material.set_shader_parameter("uv_scale", source.uv1_scale)
@@ -285,6 +288,8 @@ static func make_forest_foliage_material(source: StandardMaterial3D) -> ShaderMa
 	return material
 
 static func _cloth_prefix(kind: String) -> String:
+	if kind == "pelt_boot_pickup":
+		return "garment_mboots"
 	if kind in ["top", "bottom", "shoes", "soldier", "gloves", "boots", "mboots"]:
 		return "garment_" + kind
 	return "cloth_" + kind
@@ -345,17 +350,21 @@ static func cloth_detail(m: StandardMaterial3D, kind: String, unit_scale: float 
 	if kind in ["top", "jersey"]:
 		m.vertex_color_use_as_albedo = true
 		m.vertex_color_is_srgb = true
+	elif kind == "mboots":
+		m.vertex_color_use_as_albedo = true
 	m.normal_enabled = true
 	m.normal_texture = load_texture(CLOTH_DIR + prefix + "_normal.png")
 	# Leather has broader grain; woven fabric needs subtler relief at game distance.
-	m.normal_scale = 0.65 if kind in ["shoes", "gloves", "boots", "mboots", "leather"] else 0.4
+	m.normal_scale = 0.65 if kind in ["shoes", "gloves", "boots", "pelt_boot_pickup", "leather"] else 0.4
+	if kind == "mboots":
+		m.normal_scale = 0.23
 	m.roughness_texture = load_texture(CLOTH_DIR + prefix + "_roughness.png")
 	m.roughness = 1.0
 	m.metallic = 0.0
-	m.metallic_specular = 0.45 if kind in ["shoes", "boots", "mboots", "gloves", "leather"] else 0.25
+	m.metallic_specular = 0.45 if kind in ["shoes", "boots", "mboots", "pelt_boot_pickup", "gloves", "leather"] else 0.25
 	# Baked AO darkens pockets, seams and folds; a touch of parallax lets the
 	# garment relief shift with the view angle.
-	var baked := kind in ["top", "bottom", "shoes", "soldier", "gloves", "boots", "mboots"]
+	var baked := kind in ["top", "bottom", "shoes", "soldier", "gloves", "boots", "mboots", "pelt_boot_pickup"]
 	if baked:
 		m.ao_enabled = true
 		m.ao_texture = load_texture(CLOTH_DIR + prefix + "_ao.png")
@@ -369,8 +378,10 @@ static func cloth_detail(m: StandardMaterial3D, kind: String, unit_scale: float 
 		# Values are tuned for the player_with_clothes bind space (1.0 ≈ 1 cm);
 		# meter-space models (Remy.glb previews, loose pickups) must pass
 		# unit_scale=0.01 or the garment explodes metres off the body.
-		m.grow = true
-		m.grow_amount = {"top": 3.0, "bottom": 1.0, "soldier": 0.0, "shoes": 2.5, "boots": 1.0, "mboots": 0.6, "gloves": 0.6}.get(kind, 0.5) * unit_scale
+		# The fitted boot already has clearance. Growing split normals opens
+		# cracks along the leather/rubber seam and the edge of the tread.
+		m.grow = kind != "mboots"
+		m.grow_amount = {"top": 3.0, "bottom": 1.0, "soldier": 0.0, "shoes": 2.5, "boots": 1.0, "mboots": 0.0, "pelt_boot_pickup": 0.6, "gloves": 0.6}.get(kind, 0.5) * unit_scale
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 static func make_clothing_material(kind: String, color: Color, grow_override: float = -999.0, unit_scale: float = 1.0) -> StandardMaterial3D:
@@ -384,13 +395,13 @@ static func make_clothing_material(kind: String, color: Color, grow_override: fl
 	m.albedo_texture = load_texture(CLOTH_DIR + prefix + "_albedo.png")
 	m.albedo_color = color
 	cloth_detail(m, kind, unit_scale)
-	if grow_override > -900.0:
+	if grow_override > -900.0 and kind != "mboots":
 		m.grow = true
 		m.grow_amount = grow_override * unit_scale
 	_mat_cache[key] = m
 	return m
 
-static func clothing_kind_for_mesh(mesh_name: String) -> String:
+static func clothing_kind_for_mesh(mesh_name: String, scene_path := "") -> String:
 	var mesh_id := mesh_name.to_lower()
 	if "soldier" in mesh_id:
 		return "soldier"
@@ -398,6 +409,10 @@ static func clothing_kind_for_mesh(mesh_name: String) -> String:
 		return "gloves"
 	if mesh_id == "cloth_feet":
 		return "boots"
+	# Both pairs export a boots_pickup node. A hide without a saved species
+	# still uses the old pair and its original material, not the fitted one.
+	if mesh_id == "boots_pickup" and scene_path.ends_with("/pickup_military_boots.glb"):
+		return "pelt_boot_pickup"
 	if mesh_id == "military_boots" or mesh_id == "boots_pickup":
 		return "mboots"
 	if "shoes" in mesh_id:
@@ -445,7 +460,7 @@ static func make_river_water_material() -> Material:
 			mat = ShaderMaterial.new()
 			mat.shader = shader
 			mat.set_shader_parameter("water_color", Color(0.026, 0.099, 0.088))
-			mat.set_shader_parameter("wave_field", preload("res://shaders/wave_field.png"))
+			mat.set_shader_parameter("wave_field", load_texture("res://shaders/wave_field.png"))
 			mat.set_shader_parameter("use_vertex_waves", true)
 			mat.set_shader_parameter("use_river_flow", true)
 			mat.set_shader_parameter("flow_direction_multiplier", -1.0)

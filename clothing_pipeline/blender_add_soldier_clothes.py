@@ -18,7 +18,9 @@ import sys
 import os
 import math
 import mathutils
-import bmesh
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from blender_extract_mixamo_clothes import split_mesh_by_slot
 
 
 def parse_args():
@@ -38,110 +40,6 @@ def parse_args():
         else:
             i += 1
     return os.path.abspath(player), os.path.abspath(soldier), os.path.abspath(out_dir)
-
-
-# Bone name sets for splitting
-TORSO_BONES = {
-    "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2",
-    "mixamorig:Neck", "mixamorig:Neck1", "mixamorig:Head",
-    "mixamorig:HeadTop_End", "mixamorig:LeftEye", "mixamorig:RightEye",
-    "mixamorig:Jaw",
-    "mixamorig:LeftShoulder", "mixamorig:LeftArm",
-    "mixamorig:LeftForeArm", "mixamorig:LeftHand",
-    "mixamorig:LeftHandThumb1", "mixamorig:LeftHandThumb2",
-    "mixamorig:LeftHandThumb3", "mixamorig:LeftHandThumb4",
-    "mixamorig:LeftHandIndex1", "mixamorig:LeftHandIndex2",
-    "mixamorig:LeftHandIndex3", "mixamorig:LeftHandIndex4",
-    "mixamorig:LeftHandMiddle1", "mixamorig:LeftHandMiddle2",
-    "mixamorig:LeftHandMiddle3", "mixamorig:LeftHandMiddle4",
-    "mixamorig:LeftHandRing1", "mixamorig:LeftHandRing2",
-    "mixamorig:LeftHandRing3", "mixamorig:LeftHandRing4",
-    "mixamorig:LeftHandPinky1", "mixamorig:LeftHandPinky2",
-    "mixamorig:LeftHandPinky3", "mixamorig:LeftHandPinky4",
-    "mixamorig:RightShoulder", "mixamorig:RightArm",
-    "mixamorig:RightForeArm", "mixamorig:RightHand",
-    "mixamorig:RightHandThumb1", "mixamorig:RightHandThumb2",
-    "mixamorig:RightHandThumb3", "mixamorig:RightHandThumb4",
-    "mixamorig:RightHandIndex1", "mixamorig:RightHandIndex2",
-    "mixamorig:RightHandIndex3", "mixamorig:RightHandIndex4",
-    "mixamorig:RightHandMiddle1", "mixamorig:RightHandMiddle2",
-    "mixamorig:RightHandMiddle3", "mixamorig:RightHandMiddle4",
-    "mixamorig:RightHandRing1", "mixamorig:RightHandRing2",
-    "mixamorig:RightHandRing3", "mixamorig:RightHandRing4",
-    "mixamorig:RightHandPinky1", "mixamorig:RightHandPinky2",
-    "mixamorig:RightHandPinky3", "mixamorig:RightHandPinky4",
-}
-
-LEG_BONES = {
-    "mixamorig:Hips",
-    "mixamorig:LeftUpLeg", "mixamorig:LeftLeg",
-    "mixamorig:LeftFoot", "mixamorig:LeftToeBase", "mixamorig:LeftToe_End",
-    "mixamorig:RightUpLeg", "mixamorig:RightLeg",
-    "mixamorig:RightFoot", "mixamorig:RightToeBase", "mixamorig:RightToe_End",
-}
-
-
-def vertex_dominant_bone(obj, vindex):
-    """Return the bone name with the highest weight for a vertex."""
-    best_bone = None
-    best_weight = 0.0
-    for vg in obj.vertex_groups:
-        if vindex not in range(len(obj.data.vertices)):
-            continue
-        try:
-            w = vg.weight(vindex)
-        except (RuntimeError, ReferenceError, ValueError):
-            continue
-        if w > best_weight:
-            best_weight = w
-            best_bone = vg.name
-    return best_bone
-
-
-def separate_by_bone_set(obj, bone_set, new_name):
-    """In edit mode, select vertices whose dominant bone is in bone_set,
-    then separate them into a new object."""
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_all(action='DESELECT')
-
-    # Use bmesh in edit mode to select vertices
-    bm = bmesh.from_edit_mesh(obj.data)
-    bm.verts.ensure_lookup_table()
-    selected_count = 0
-    for v in bm.verts:
-        bone = vertex_dominant_bone(obj, v.index)
-        if bone and bone in bone_set:
-            v.select = True
-            selected_count += 1
-    bmesh.update_edit_mesh(obj.data)
-    print(f"    selected {selected_count} verts for {new_name}")
-
-    bpy.ops.mesh.separate(type='SELECTED')
-    bpy.ops.object.mode_set(mode='OBJECT')
-
-    # Find the newly separated object (it will have a .001 suffix)
-    new_obj = None
-    for o in bpy.data.objects:
-        if o.type == 'MESH' and o != obj:
-            # Check if this object's vertices all have dominant bones in bone_set
-            if len(o.data.vertices) > 0:
-                bone = vertex_dominant_bone(o, 0)
-                if bone and bone in bone_set:
-                    new_obj = o
-                    break
-    if new_obj is None:
-        # Fallback: take the most recently created mesh that isn't the original
-        meshes = [o for o in bpy.data.objects if o.type == 'MESH' and o != obj]
-        if meshes:
-            new_obj = meshes[-1]
-
-    if new_obj:
-        new_obj.name = new_name
-        print(f"  separated {new_name}: {len(new_obj.data.vertices)} verts")
-    return new_obj
 
 
 def export_static_pickup(obj, arm, path, scale=0.01, lay_flat=True):
@@ -226,27 +124,17 @@ def main():
 
     # Step 4: Parent soldier_body to player_arm (same rig, so weights transfer directly)
     soldier_body.parent = player_arm
-    # Add armature modifier pointing to player armature
-    am = soldier_body.modifiers.new("Armature", 'ARMATURE')
+    am = next((m for m in soldier_body.modifiers if m.type == 'ARMATURE'), None)
+    if am is None:
+        am = soldier_body.modifiers.new("Armature", 'ARMATURE')
     am.object = player_arm
     print(f"  re-parented Soldier_body to player armature")
 
     # Step 5: Separate into torso and legs
     print("\n=== SEPARATING ===")
-    torso = separate_by_bone_set(soldier_body, TORSO_BONES, "cloth_soldier_torso")
-    legs = separate_by_bone_set(soldier_body, LEG_BONES, "cloth_soldier_legs")
-
-    # The remaining part of soldier_body (if any) is leftover
-    # Rename the original to something we can delete
-    soldier_body.name = "Soldier_body_remainder"
-
-    # Delete the remainder if it has very few verts
-    if torso and legs:
-        remainder_verts = len(soldier_body.data.vertices)
-        print(f"  remainder: {remainder_verts} verts")
-        if remainder_verts < 50:
-            bpy.data.objects.remove(soldier_body, do_unlink=True)
-            print("  deleted remainder")
+    torso = split_mesh_by_slot(soldier_body, "torso", "cloth_soldier_torso")
+    legs = split_mesh_by_slot(soldier_body, "legs", "cloth_soldier_legs")
+    bpy.data.objects.remove(soldier_body, do_unlink=True)
 
     # Delete Icosphere and Soldier_head first (children of soldier armature)
     to_delete = []

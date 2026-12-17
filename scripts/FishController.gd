@@ -2,7 +2,6 @@ extends Node3D
 class_name FishController
 
 const Loader = preload("res://scripts/SimpleObjLoader.gd")
-const FishShader = preload("res://shaders/fish_skin.gdshader")
 const MODEL_PATHS := [
     "res://assets/external/quaternius_fish_obj/OBJ/Fish1.obj",
     "res://assets/external/quaternius_fish_obj/OBJ/Fish2.obj",
@@ -144,7 +143,7 @@ func _build_fish() -> void:
         bounds = box if first else bounds.merge(box)
         first = false
         var mat := ShaderMaterial.new()
-        mat.shader = FishShader
+        mat.shader = load("res://shaders/fish_skin.gdshader")
         mat.set_shader_parameter("back_color",COLORS[species])
         mat.set_shader_parameter("model_min",mi.get_aabb().position)
         mat.set_shader_parameter("model_size",mi.get_aabb().size)

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Individually grounded riparian plants, batched across adjacent reaches.
 const Mouth = preload("res://scripts/RiverMouth.gd")
+const Mountain = preload("res://scripts/HighMountainZone.gd")
 const ASSETS := ["riparian_sedge", "riparian_willow"]
 const GRASS_TINTS := [
 	Color(.68,.83,.72), Color(.87,1.0,.80),
@@ -23,7 +24,7 @@ static func _load_meshes() -> void:
 		if not parts.is_empty():
 			_meshes[variant] = (parts[0] as MeshInstance3D).mesh
 			var foliage := ShaderMaterial.new()
-			foliage.shader = preload("res://shaders/riparian_foliage.gdshader")
+			foliage.shader = load("res://shaders/riparian_foliage.gdshader")
 			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.14,.24,.085))
 			_meshes[variant].surface_set_material(0, foliage)
 		source.free()
@@ -36,6 +37,12 @@ static func _can_plant(world: Node3D, pos: Vector3) -> bool:
 	if world.has_method("_is_on_road") and bool(world.call("_is_on_road",pos)):
 		return false
 	return true
+
+static func _on_bank(pos: Vector3, water_y: float) -> bool:
+	if not Mountain.in_bounds_xz(pos.x, pos.z):
+		return true
+	var rock := Mountain._massif_surface(pos.x, pos.z)
+	return pos.y < water_y + .55 and Vector2(rock.x, rock.z).length_squared() < .65 * .65
 
 static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float, include_grass := true) -> Array:
 	var rng := RandomNumberGenerator.new()
@@ -70,7 +77,8 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 				var shrub := plant == 0 and rng.randf() < .7
 				var scale := rng.randf_range(.75,1.20) if shrub else rng.randf_range(.55,1.05)
 				var plant_basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*scale)
-				if shrub or (lake and include_grass):
+				# Filter after the draws to leave the remaining willow IDs intact.
+				if (shrub or (lake and include_grass)) and _on_bank(root_pos,center.y):
 					batches[1 if shrub else 0].append(Transform3D(plant_basis,root_pos))
 	if not lake and include_grass:
 		var grass_rng := RandomNumberGenerator.new()
@@ -98,7 +106,8 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 						grass_rng.randf_range(.55,.84) if growth < .85 else grass_rng.randf_range(.90,1.16))
 					tall *= 1.0-.22*pow(float(row)/4.0,3.0)
 					var basis := Basis(Vector3.UP,grass_rng.randf()*TAU).scaled(Vector3(width,tall,width))
-					batches[0].append(Transform3D(basis,pos))
+					if _on_bank(pos,center.y):
+						batches[0].append(Transform3D(basis,pos))
 	return batches
 
 static func create(world: Node3D, center: Vector3, size: Vector2, yaw: float) -> Node3D:
@@ -125,6 +134,10 @@ static func create_harvestable_bushes(world, dedicated: bool) -> Node3D:
 			var id := "fell_bush_river_%d_%d" % [roundi(pos.x*10.0),roundi(pos.z*10.0)]
 			if world.world_actions_by_id.has(id) or world.is_action_depleted(id):
 				continue
+			# A sampled bank triangle may extend beyond the analytical band.
+			pos.y = world._placement_ground_y(pos)
+			pos = world._harvest_site(pos, false, true) + Vector3.UP * .008
+			transform.origin = pos
 			var action = world._create_world_action(id,"fell_bush","Arbusto",pos,
 				Vector3(1.4,1.2,1.4),Color(.08,.14,.05),false,false)
 			action.set_meta("visual_name","" if dedicated else "RiverbankBush_"+id)

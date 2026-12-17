@@ -420,6 +420,9 @@ func homestead(world: CoastWorld) -> void:
 	check(rod != null and world.is_action_depleted(pickup.action_id), "Recoger la cana de la playa la retira del mundo")
 	if rod == null:
 		return
+	# Fishing uses a local player's rod, hand and ground meshes. The coast
+	# above is built as a dedicated server and correctly has no pickup art.
+	world.net.is_dedicated_server = false
 	var z := 120.0
 	var points := [Vector3(500+C.shore_shift(z),0,z)]
 	for center: Vector3 in C.ISLANDS:
@@ -460,7 +463,10 @@ func homestead(world: CoastWorld) -> void:
 				var last: Dictionary = world._dropped_items.back()
 				caught = last.name=="Pez crudo" and world.world_actions_by_id.has(last.id) and not world._is_water_drop_position(last.pos)
 				if caught and i == 0:
-					var mesh := world.get_node("Pickup_"+str(last.id)) as Node3D
+					var mesh := world.get_node_or_null("Pickup_"+str(last.id)) as Node3D
+					check(mesh != null, "El cliente muestra la captura en el suelo")
+					if mesh == null:
+						break
 					var dropped := actor._hierarchy_local_aabb(mesh).size.z * mesh.global_basis.get_scale().z
 					var hook := actor.third_person_model.find_child("Pez_capturado", true, false) as Node3D
 					check(hook != null, "La animacion de captura tiene el pez en el anzuelo")

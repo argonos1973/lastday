@@ -3737,7 +3737,8 @@ func _on_use_pressed() -> void:
 		var _inv_color: Color = item.get_meta("clothing_color", Color(0, 0, 0, 0))
 		player.equip_clothing(str(item.item_name), _inv_color, item)
 	elif itype == "backpack":
-		player.equip_backpack(str(item.item_name))
+		if not player.equip_inventory_backpack(item):
+			return
 		player.notice.emit(GameLang.t("Te equipas %s. Puedes cargar mas.", "You equip %s. You can carry more.") % item.item_name)
 	else:
 		player._select_held_item(real_idx)

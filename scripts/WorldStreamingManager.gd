@@ -47,6 +47,12 @@ var _world_node: Node3D = null
 func _ready() -> void:
 	name = "WorldStreamingManager"
 
+func _exit_tree() -> void:
+	# Recycled sectors were detached from the world before entering the pool.
+	for sector in _sector_pool:
+		sector.free()
+	_sector_pool.clear()
+
 func setup(world_node: Node3D) -> void:
 	_world_node = world_node
 

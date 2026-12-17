@@ -553,7 +553,11 @@ func _exit_tree() -> void:
 static var perf_usec := 0
 static var perf_parts := {}
 var _is_dedicated := false
-var _dedicated_checked := false
+
+func _enter_tree() -> void:
+	# A server run from source has no dedicated_server export feature.
+	var network := get_node_or_null("/root/NetworkManager")
+	_is_dedicated = network != null and network.is_dedicated_server
 
 static func _pp(part: String, t0: int) -> void:
 	perf_parts[part] = int(perf_parts.get(part, 0)) + Time.get_ticks_usec() - t0
@@ -661,10 +665,6 @@ func _process_body(delta: float) -> void:
 		return
 	if patrol_points.size() < 2:
 		return
-	if not _dedicated_checked:
-		_dedicated_checked = true
-		var _nm := get_node_or_null("/root/NetworkManager")
-		_is_dedicated = _nm != null and _nm.is_dedicated_server
 	if _player == null or not is_instance_valid(_player) or _player.is_in_group("net_player_proxy") or not _is_valid_player_target(_player):
 		_resolve_player_timer += delta
 		if _resolve_player_timer >= 0.5:
@@ -4062,7 +4062,7 @@ func _update_tamed_visuals() -> void:
 # Las moscas acuden al cabo de ~45 s muerto y desaparecen con el cadaver
 # (el enjambre es hijo de este nodo y se libera con el).
 func _update_corpse_flies() -> void:
-	if _flies_attached:
+	if _is_dedicated or _flies_attached:
 		return
 	if _rot_timer > 255.0:
 		return
@@ -4664,8 +4664,7 @@ func _update_tracks() -> void:
 	_pp("tracks", _t)
 
 func _update_tracks_impl() -> void:
-	# tracks_enabled() ya descarta el dedicado (OS.has_feature).
-	if not TrackPrintScript.tracks_enabled():
+	if _is_dedicated or not TrackPrintScript.tracks_enabled():
 		return
 	if _is_dead:
 		return
@@ -5082,9 +5081,7 @@ func _animate_legs(delta: float) -> void:
 
 func _build_animal() -> void:
 	# Dedicated server: skip visual model loading — only AI logic and position matter
-	var scene := get_tree().current_scene
-	var net_node := scene.get_node_or_null("/root/NetworkManager") if scene != null else null
-	if net_node != null and net_node.is_dedicated_server:
+	if _is_dedicated:
 		return
 	if _try_build_external_animal():
 		_create_hitbox()

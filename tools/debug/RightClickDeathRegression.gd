@@ -15,6 +15,8 @@ class FakeRaycast extends Node:
 	var target = null
 	func get_interactable(_p, _c, _o = Vector2.ZERO):
 		return target
+	func get_aimed_interactable(_p, _c, _o = Vector2.ZERO):
+		return target
 	func get_default_text(t, p = null) -> String:
 		if t != null and t.has_method("get_interaction_text"):
 			return str(t.call("get_interaction_text", p))
@@ -37,7 +39,6 @@ class FakeNet extends RefCounted:
 		return false
 
 class TestWorld extends "res://scripts/Main.gd":
-	var spawned_drops: Array = []
 	func _ready() -> void:
 		set_process(false)
 		set_physics_process(false)
@@ -47,17 +48,6 @@ class TestWorld extends "res://scripts/Main.gd":
 		pass
 	func _hide_action_visual(_action) -> void:
 		pass
-	func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, weight: float, qty: int, use_value: float, fixed_id: String = "", action_type_override: String = "", wetness: float = 0.0, color: Color = Color(0, 0, 0, 0)) -> void:
-		spawned_drops.append({"name": item_name, "type": item_type, "qty": qty, "pos": pos})
-		var wa = WorldActionScript.new()
-		wa.action_id = fixed_id
-		wa.action_type = action_type_override if not action_type_override.is_empty() else "pickup_item"
-		wa.display_name = item_name
-		add_child(wa)
-		wa.set_meta("item_name", item_name)
-		wa.set_meta("item_type", item_type)
-		world_actions_by_id[fixed_id] = wa
-		_dropped_items.append({"id": fixed_id, "name": item_name, "type": item_type, "weight": weight, "qty": qty, "use": use_value, "pos": [pos.x, pos.y, pos.z], "action_type": wa.action_type})
 
 func check(value: bool, message: String) -> void:
 	if not value:
@@ -86,6 +76,13 @@ func _inv_has(player, item_name: String) -> bool:
 			if entry is Dictionary and str(entry.get("name", "")) == item_name:
 				return true
 	return false
+
+func _wait_for_action(actor: TestPlayer) -> void:
+	# Each reach check resumes on a frame boundary, not exactly at 0.1 s.
+	var timeout := create_timer(5.0)
+	while actor._interact_busy and timeout.time_left > 0.0:
+		await process_frame
+	check(not actor._interact_busy, "Right-click action completes before the next input")
 
 func run() -> void:
 	var world := TestWorld.new()
@@ -140,7 +137,7 @@ func run() -> void:
 	player.notice.connect(func(m): notices.append(str(m)))
 	check(player._right_click_interact(bear_action), "RMB on a corpse executes an advertised action")
 	check(not _inv_has(player, "Oso muerto"), "Corpse is not granted before the pickup gesture")
-	await create_timer(PlayerController.GroundGesture.DURATION + 0.15).timeout
+	await _wait_for_action(player)
 	check(_inv_has(player, "Oso muerto"), "RMB collects the dead bear without a knife")
 	check(bear_action.depleted, "Corpse action depleted after RMB collect")
 	var gut_denied := false
@@ -177,16 +174,13 @@ func run() -> void:
 	stick_action.set_meta("item_use_value", 0.0)
 	ray.target = stick_action
 	check(player._right_click_interact(stick_action), "RMB accepts a [C] Coger prompt")
-	await create_timer(PlayerController.GroundGesture.DURATION + 0.15).timeout
+	await _wait_for_action(player)
 	check(_inv_has(player, "Palo"), "RMB collects the ground item like C")
 	check(stick_action.depleted, "Pickup action depleted after RMB collect")
 	stick_action.queue_free()
 
 	# --- RMB on eat_food routes to the eat path (_eat_action / [M]).
-	var mushroom = WorldActionScript.new()
-	mushroom.action_type = "eat_food"
-	mushroom.display_name = "Seta"
-	world.add_child(mushroom)
+	var mushroom = world._create_world_action("rmb_meal", "eat_food", "Seta", Vector3.ZERO, Vector3.ONE, Color.WHITE, false)
 	mushroom.set_meta("item_name", "Seta")
 	mushroom.set_meta("item_type", "food")
 	mushroom.set_meta("item_weight", 0.05)
@@ -197,8 +191,7 @@ func run() -> void:
 	player.stats.hunger = 50.0
 	check(player._right_click_interact(mushroom), "RMB accepts an [M] Comer prompt")
 	check(player._interact_busy, "RMB on food enters the eat action like M")
-	await create_timer(PlayerController.GroundGesture.DURATION + 1.5).timeout
-	check(not player._interact_busy, "Eat action releases the busy flag")
+	await _wait_for_action(player)
 	check(player.stats.hunger > 50.0, "RMB on a mushroom restores hunger like M")
 	check(mushroom.depleted, "Mushroom consumed after RMB eat")
 	mushroom.queue_free()
@@ -232,9 +225,9 @@ func run() -> void:
 	proxy.set_meta("saved_backpack", "")
 	proxy.set_meta("saved_clothing", "")
 	proxy.set_meta("proxy_dead", true)
-	world.spawned_drops.clear()
 	world._drop_player_loot(42, proxy)
-	var names: Array = world.spawned_drops.map(func(d): return str(d.get("name", "")))
+	var drops := world._world_state_drops().filter(func(d): return d.id.begins_with("death_loot_42_"))
+	var names: Array = drops.map(func(d): return d.name)
 	check(names.has("Fusil de caza"), "Death loot includes the rifle held in hand")
 	check(names.has("Palo"), "Death loot still includes inventory items")
 	var rifle_drop = null
@@ -248,7 +241,7 @@ func run() -> void:
 	if rifle_drop != null:
 		ray2.target = rifle_drop
 		check(survivor._right_click_interact(rifle_drop), "RMB loots the rifle from death loot")
-		await create_timer(PlayerController.GroundGesture.DURATION + 0.15).timeout
+		await _wait_for_action(survivor)
 		check(_inv_has(survivor, "Fusil de caza"), "Rifle returns to the reconnecting survivor")
 	# A corpse from death loot is picked whole, species intact, without a blade.
 	var wolf_action = _make_corpse_action(world, "wolf", "Lobo muerto")

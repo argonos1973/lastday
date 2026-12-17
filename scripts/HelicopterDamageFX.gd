@@ -1,7 +1,7 @@
 extends Node3D
 ## Client-only, driven by authoritative condition changes rather than polling.
 const VENT := Vector3(0, 2.67, 1.94)
-const IMPACT := preload("res://assets/audio/helicopter_impact.wav")
+const IMPACT := "res://assets/audio/helicopter_impact.wav"
 
 enum Stage { INTACT, DAMAGED, CRITICAL, WRECK }
 
@@ -133,7 +133,7 @@ func _flash() -> void:
 	light.omni_range = 10
 	_burst.add_child(light)
 	var sound := AudioStreamPlayer3D.new()
-	sound.stream = IMPACT
+	sound.stream = load(IMPACT)
 	sound.position.y = 1.8
 	sound.pitch_scale = .65
 	sound.unit_size = 23.0

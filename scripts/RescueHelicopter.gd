@@ -10,7 +10,7 @@ const Sea = preload("res://scripts/SeaSwell.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 # World solids, roof-only surfaces and the dedicated flight collision layer.
 const FLIGHT_MASK := 1 | 4 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
-const MODEL = preload("res://assets/models/props/rescue_helicopter.glb")
+const MODEL := "res://assets/models/props/rescue_helicopter.glb"
 const SEAT := Vector3(.43, 1.10, -1.10)
 const ALTITUDE_LIMIT := 180.0
 const MAX_SPEED := 32.0
@@ -88,7 +88,7 @@ func _ready() -> void:
 	_rotor_disc.position.y = 3.40
 	add_child(_rotor_disc)
 	if world.get("net") == null or not world.net.is_dedicated_server:
-		_visual = MODEL.instantiate()
+		_visual = load(MODEL).instantiate()
 		add_child(_visual)
 		_damage_fx = DamageFX.new()
 		add_child(_damage_fx)
@@ -98,7 +98,7 @@ func _ready() -> void:
 		_engine = AudioStreamPlayer3D.new()
 		_engine.name = "Rotor"
 		_engine.position.y = 2.45
-		_engine.stream = preload("res://assets/audio/helicopter_rotor.wav")
+		_engine.stream = load("res://assets/audio/helicopter_rotor.wav")
 		_engine.max_distance = 325.0
 		_engine.unit_size = 17.0
 		_engine.max_db = -3.0
@@ -106,7 +106,7 @@ func _ready() -> void:
 		add_child(_engine)
 		_impact_sound = AudioStreamPlayer3D.new()
 		_impact_sound.name = "CabinImpact"
-		_impact_sound.stream = preload("res://assets/audio/helicopter_impact.wav")
+		_impact_sound.stream = load(DamageFX.IMPACT)
 		_impact_sound.unit_size = 14.0
 		_impact_sound.max_distance = 145.0
 		add_child(_impact_sound)

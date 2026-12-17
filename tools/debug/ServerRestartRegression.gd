@@ -1,19 +1,28 @@
 extends SceneTree
 
-# Verifies that a dedicated-server restart really produces a fresh world:
-# - boot deletes server_savegame.json (+ .bak) so open doors / drops / depleted
-#   loot from the previous session are never restored
-# - the stop flag is PID-scoped: a flag written for a dead/other server is not
-#   honored (and not eaten) by a fresh instance, so a pending stop request can
-#   never be lost — the old server still quits and cannot become a zombie
-#
-# The stop flag lives in the real user:// dir; it is preserved around the test.
+# Exercise the real dedicated boot and shutdown paths without a listener,
+# a stdin thread, or access to an existing world's saves and stop flag.
 
 class World extends "res://scripts/Main.gd":
-	func _ready() -> void:
+	var preloaded := false
+	const FIGS := {"id": "kitchen", "name": "Higo", "type": "food", "weight": .1,
+		"qty": 3, "use": 12.0, "static_loot": true, "pos": Vector3(2, 0, 3)}
+	const PACK := {"id": "summit_tentB_loot_pack", "name": "Mochila militar", "type": "backpack",
+		"weight": 1.8, "qty": 1, "static_loot": true, "pos": Vector3(-367, 56, -384)}
+	const REMOTE := "remote_tent_backpack_0"
+	func _setup_server_console() -> void:
+		_cleanup_stale_stop_flag()
+	func _create_map() -> void:
 		set_process(false)
-		set_physics_process(false)
-		set_process_input(false)
+		preloaded = is_action_depleted("loot_fake_1") and _server_saved_players.has("cid_x")
+		_create_pickup_item(FIGS)
+		_create_pickup_item(PACK)
+		_create_backpack_pickup(REMOTE, Vector3(202, .1, 435))
+		_create_backpack_pickup("small_backpack_pickup_0", Vector3(3, .1, 2))
+
+class Replica extends "res://scripts/Main.gd":
+	func _ready() -> void: set_process(false)
+	func _save_world_change_silent() -> void: pass
 
 var failures := 0
 var _flag_path := ""
@@ -30,71 +39,69 @@ func _initialize() -> void:
 
 func _write_flag(text: String) -> void:
 	var f := FileAccess.open(_flag_path, FileAccess.WRITE)
+	if f == null:
+		check(false, "can write isolated stop flag")
+		return
 	f.store_string(text)
 	f.close()
 
 func run() -> void:
 	var sgm = root.get_node_or_null("/root/SaveGameManager")
-	check(sgm != null, "SaveGameManager autoload available")
-	if sgm == null:
+	var net = root.get_node_or_null("/root/NetworkManager")
+	if sgm == null or net == null or net.peer != null:
+		push_error("Run as an isolated SceneTree test without a connection")
 		quit(1)
 		return
-	_flag_path = ProjectSettings.globalize_path("user://stop_server.flag")
-
-	# Preserve a pre-existing flag/save; start clean.
-	var had_flag := FileAccess.file_exists(_flag_path)
-	var flag_backup := ""
-	if had_flag:
-		var bf := FileAccess.open(_flag_path, FileAccess.READ)
-		if bf != null:
-			flag_backup = bf.get_as_text()
-			bf.close()
-	DirAccess.remove_absolute(_flag_path)
-	var had_server_save: bool = sgm.has_server_save()
-	var old_server_save: Dictionary = sgm.load_server_game() if had_server_save else {}
-	var had_bak := FileAccess.file_exists(ProjectSettings.globalize_path("user://saves/server_savegame.bak.json"))
-	var bak_backup := ""
-	if had_bak:
-		var bf2 := FileAccess.open(ProjectSettings.globalize_path("user://saves/server_savegame.bak.json"), FileAccess.READ)
-		if bf2 != null:
-			bak_backup = bf2.get_as_text()
-			bf2.close()
-
-	# --- Boot wipe: a save full of world state must not survive a restart ---
-	var fake := {
-		"world": {
-			"open_doors": ["Casa abandonada 1 Door", "Casa abandonada 3 Door"],
-			"dropped_items": [{"id": "drop_old_1", "name": "Mochila", "type": "backpack", "pos": [1.0, 0.4, 2.0]}],
-			"depleted_action_ids": ["loot_fake_1", "mushroom_7"],
-			"built_campfires": [{"id": "cf_1", "pos": [5.0, 0.0, 5.0]}]
-		},
-		"players": {"cid_x": {"pos": [0, 0, 0]}}
+	var profile := "ServerRestart-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	for suffix in ["", ".linuxbsd", ".windows"]:
+		ProjectSettings.set_setting("application/config/custom_user_dir_name" + suffix, profile)
+	var directory := OS.get_user_data_dir()
+	_flag_path = ProjectSettings.globalize_path(World.SERVER_STOP_FLAG)
+	if directory.get_file() != profile or _flag_path.get_base_dir() != directory or DirAccess.make_dir_absolute(directory) != OK:
+		push_error("Expected a new, private user:// directory")
+		quit(1)
+		return
+	net.is_dedicated_server = true
+	net.is_host = true
+	net.is_connected = true
+	var deadline := int(Time.get_unix_time_from_system()) + 3600
+	# An older map has no summit record yet, a duplicated remote template,
+	# and a collected pickup that must not be reintroduced by generation.
+	var remote := {"id": World.REMOTE, "type": "backpack", "name": "Mochila pequena",
+		"static_loot": true, "pos": [202, .1, 435]}
+	var stash_old := [{"name": "Palo", "type": "resource", "quantity": 2}]
+	var state := {
+		"open_doors": ["Casa abandonada 1 Door", "Casa abandonada 3 Door"],
+		"dropped_items": [{"id": "drop_old_1", "name": "Mochila", "type": "backpack", "pos": [1.0, 0.4, 2.0]},
+			World.FIGS.merged({"pos": [2, 0, 3]}, true), remote.merged({"contents": stash_old}), remote],
+		"picked_up_loot_ids": ["small_backpack_pickup_0"],
+		"depleted_action_ids": ["loot_fake_1", "mushroom_7", "fell_tree_42"],
+		"legit_cut_trees": ["fell_tree_42"],
+		"tree_regrow": {"fell_tree_42": {"pos": [-320, 14, -275], "until": deadline}},
+		"built_campfires": [{"id": "cf_1", "pos": [5.0, 0.0, 5.0]}]
 	}
-	var sf := FileAccess.open(ProjectSettings.globalize_path("user://saves/server_savegame.json"), FileAccess.WRITE)
-	check(sf != null, "can write fake server save")
-	if sf == null:
+	var legacy := {"version": 1, "world": state, "players": {"cid_x": {"pos": [0, 0, 0], "health": 83}}}
+	if not sgm._write_save_atomic(sgm.SERVER_TEMP_PATH, sgm.SERVER_SAVE_PATH, sgm.SERVER_BACKUP_PATH, legacy):
+		push_error("Cannot create fixture in empty profile")
 		quit(1)
 		return
-	sf.store_string(JSON.stringify(fake))
-	sf.close()
-	var sbf := FileAccess.open(ProjectSettings.globalize_path("user://saves/server_savegame.bak.json"), FileAccess.WRITE)
-	sbf.store_string(JSON.stringify(fake))
-	sbf.close()
-
-	var world: Node = World.new()
+	var original := FileAccess.get_sha256(sgm.SERVER_SAVE_PATH)
+	var world := World.new()
 	root.add_child(world)
-
-	# Boot sequence in the same order as Main._ready dedicated branch.
-	sgm.delete_server_save()
-	check(not sgm.has_server_save(), "boot deletes server_savegame.json")
-	check(not FileAccess.file_exists(ProjectSettings.globalize_path("user://saves/server_savegame.bak.json")), "boot deletes server_savegame.bak.json")
-	SaveGameHooks.preload_saved_world_state(world)
-	world._load_server_world_state()
-	check(world._server_door_states.is_empty(), "no open doors survive a restart")
-	check(world._dropped_items.is_empty(), "no dropped items survive a restart")
-	check(world._depleted_action_ids.is_empty(), "no depleted loot ids survive a restart")
-	check(world._built_campfires.is_empty(), "no campfires survive a restart")
-	check(world._server_saved_players.is_empty(), "no player records survive a restart")
+	check(world.preloaded and world._world_resources_ready, "players and loot load before map generation")
+	check(not original.is_empty() and FileAccess.get_sha256(sgm.SERVER_SAVE_PATH) == original, "boot preserves the save")
+	check(world._server_door_states.size() == 2 and world._server_door_states.get(state.open_doors[0], false), "open doors restored")
+	var changes := world._world_state_drops()
+	check(world._dropped_items.size() == 4 and changes.size() == 2 and changes.any(func(d): return d.id == "drop_old_1")
+		and world._dropped_items.any(func(d): return d.id == World.PACK.id)
+		and not world.world_actions_by_id.has("small_backpack_pickup_0"), "legacy boot keeps new static loot but not depleted loot")
+	var remote_cargo: Array = world.world_actions_by_id[World.REMOTE].get_meta("contents", [])
+	# JSON parses numbers as floats; compare the units, not the Variant types.
+	check(remote_cargo.size() == 1 and remote_cargo[0].name == "Palo" and remote_cargo[0].type == "resource"
+		and remote_cargo[0].quantity == 2 and changes.any(func(d): return d.id == World.REMOTE and d.get("contents") == remote_cargo),
+		"legacy tent contents survive a duplicate empty template and reach a late joiner")
+	check(world.is_action_depleted("mushroom_7") and world.is_action_depleted("fell_tree_42"), "depleted resources restored")
+	check(world._built_campfires.size() == 1 and world._built_campfires[0].id == "cf_1", "campfire restored")
 
 	# --- Stop flag semantics ---
 	var my_pid := OS.get_process_id()
@@ -112,9 +119,8 @@ func run() -> void:
 
 	_write_flag("%d\n%d\n" % [other_pid, my_pid])
 	check(world._consume_server_stop_flag() == true, "multi-PID flag containing mine -> stop")
-	if FileAccess.file_exists(_flag_path):
-		var rest := FileAccess.open(_flag_path, FileAccess.READ).get_as_text().strip_edges()
-		check(rest == str(other_pid), "my PID removed from flag, other PID kept")
+	check(FileAccess.file_exists(_flag_path) and FileAccess.get_file_as_string(_flag_path).strip_edges() == str(other_pid),
+		"my PID removed from flag, other PID kept")
 
 	_write_flag("")
 	check(world._consume_server_stop_flag() == true, "empty flag -> legacy kill-all honored")
@@ -134,21 +140,164 @@ func run() -> void:
 	world._cleanup_stale_stop_flag()
 	check(FileAccess.file_exists(_flag_path), "fresh flag for another PID survives boot cleanup")
 
-	world.queue_free()
-
-	# Restore flag/saves
-	DirAccess.remove_absolute(_flag_path)
-	if had_flag:
-		_write_flag(flag_backup)
+	# Process a real stop before the next autosave. SceneTree.quit takes
+	# effect at the end of the frame; inspect the drained writer immediately.
+	world._server_door_states[state.open_doors[0]] = false
+	world._server_save_next_msec = Time.get_ticks_msec() + 60000
+	# Disconnect immediately after putting the half can into a map-generated
+	# backpack, before the next periodic inventory snapshot can fix the record.
+	var camper := Node3D.new()
+	world.add_child(camper)
+	camper.position = World.PACK.pos
+	camper.set_meta("client_id", "camper")
+	world.server_proxies[41] = camper
+	var tin := Item.create("Lata de guiso abierta", "food", .2, 1, 20) as Item
+	var full := tin.to_dict()
+	tin.durability = 50
+	camper.set_meta("saved_inventory", [tin.to_dict(), full])
+	world._net_backpack_store(41, World.PACK.id, tin.to_dict())
+	world.server_proxies.erase(41)
+	camper.free()
+	var pit := Vector3(5, 0, 5)
+	var hut := Vector3(16, .1, 10)
+	var stash := [{"name": "Palo", "type": "resource", "quantity": 3}]
+	check(world._apply_ground_craft_state("kitchen", 2, 100, 0, true)
+		and world._net_item_dropped("tin", "Lata de guiso abierta", "food", .2, 1, 20, hut)
+		and world._apply_ground_craft_state("tin", 1, 50, 0, true), "one fig and half a can consumed before shutdown")
+	check(world._net_campfire_lit("cf_1", "flame", pit), "a restored pit can be lit")
+	world._spawn_player_shelter_with_id("hut", hut, .5, true, true)
+	world._set_backpack_entry_contents("hut", stash)
+	check(world._net_item_dropped("torch", "Antorcha", "tool_torch", .3, 1, 0, hut, Color.WHITE, 0, [], 0, false, "", true, 120),
+		"a lit torch can be placed without a renderer")
+	var torch_tip: Vector3 = world.torch_fire_positions.front() if not world.torch_fire_positions.is_empty() else Vector3.INF
+	world.campfire_fire_timers.flame = Time.get_ticks_msec() + 32000
+	world.campfire_fire_timers.torch = Time.get_ticks_msec() + 12000
+	world._save_world_change_silent()
+	check(world._server_save_dirty, "a change is pending when the stop is requested")
+	world._dropped_items.append({"id": "last_drop", "pos": Vector3(1, 2, 3)})
+	_write_flag("%d\n" % my_pid)
+	world._server_stop_check = 2.0
+	world._process(0.0)
+	check(world._server_shutdown_started and not FileAccess.file_exists(_flag_path), "stop request reached shutdown")
+	check(not world._server_save_dirty and world._server_save_task < 0, "shutdown drained the save worker")
+	check(FileAccess.get_sha256(sgm.SERVER_BACKUP_PATH) == original, "final save backs up the previous snapshot")
+	world.free()
+	var restarted := World.new()
+	root.add_child(restarted)
+	check(restarted.preloaded and restarted._server_saved_players.get("cid_x", {}).get("health") == 83,
+		"offline player survives final save and restart")
+	check(restarted._server_door_states.size() == 1 and restarted._server_door_states.has(state.open_doors[1]),
+		"last door change survives restart")
+	check(restarted._dropped_items.size() == 7 and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
+		"drop made after autosave survives restart")
+	check(restarted.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
+		"the migrated stash survives a second boot")
+	var pack_id: String = World.PACK.id
+	var stored: Array = restarted.world_actions_by_id[pack_id].get_meta("contents", [])
+	check(stored.size() == 1 and stored[0].durability == 50, "the summit backpack reopens with the saved half can")
+	var reclaimed := restarted._match_proxy_to_client(84, "camper")
+	var outside: Array = restarted.server_proxies[84].get_meta("saved_inventory", [])
+	check(reclaimed and outside.size() == 1 and outside[0].name == full.name and outside[0].quantity == 1
+		and outside[0].durability == full.durability and outside[0].max_durability == full.max_durability,
+		"reconnecting on a new peer restores only the full can outside the bag")
+	var visitor := Replica.new()
+	visitor.net = net
+	root.add_child(visitor)
+	visitor._create_pickup_item(World.PACK)
+	visitor._create_backpack_pickup(World.REMOTE, Vector3(202, .1, 435))
+	var packs := restarted._world_state_drops().filter(func(d): return d.id in [pack_id, World.REMOTE])
+	for replay in 2:
+		visitor._net_sync_world_state([], packs, [], [], [])
+	var visible: Array = visitor.world_actions_by_id[pack_id].get_meta("contents", [])
+	check(packs.size() == 2 and visible.size() == 1 and visible[0].durability == 50 and visitor._dropped_items.size() == 2
+		and visitor.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
+		"replayed late joins restore both stashes without spawning extra bags")
+	visitor.free()
+	var meals := restarted._world_state_drops().filter(func(d): return d.id in ["kitchen", "tin"])
+	check(restarted.world_actions_by_id.kitchen.get_meta("item_quantity") == 2 and meals.size() == 2
+		and meals.any(func(d): return d.id == "kitchen" and d.qty == 2)
+		and meals.any(func(d): return d.id == "tin" and d.qty == 1 and d.durability == 50),
+		"restart and late join retain both portions, including the regenerated kitchen stack")
+	check(not restarted._apply_ground_craft_state("tin", 1, 100, 0, true)
+		and restarted._apply_ground_craft_state("tin", 0, 0, 0, true)
+		and not restarted._apply_ground_craft_state("tin", 0, 0, 0, true)
+		and restarted.is_action_depleted("tin") and not restarted._world_state_drops().any(func(d): return d.id == "tin"),
+		"the last half cannot refill or be eaten twice after a data-only restart")
+	var bots := SurvivorBotManager.new()
+	bots.world = restarted
+	check(bots._is_near_any_lit_campfire(pit, 1.0) and restarted.campfire_positions.size() == 1,
+		"bots find the restored fire by its live cooking action")
+	check(torch_tip.is_finite() and restarted.torch_fire_positions == [torch_tip] and restarted.get_lit_campfire_positions().size() == 2,
+		"both heat sources return at their original positions")
+	var shelter = restarted.world_actions_by_id.get("hut")
+	var contents: Array = shelter.get_meta("contents", []) if is_instance_valid(shelter) else []
+	check(contents.size() == 1 and contents[0].name == "Palo" and contents[0].quantity == 3
+		and shelter.position.is_equal_approx(hut) and is_equal_approx(shelter.rotation.y, .5)
+		and restarted._built_shelters.size() == 1 and restarted._built_shelters[0].contents == contents
+		and restarted._is_near_pelt_lined_shelter(hut) and restarted._is_near_camo_covered_shelter(hut)
+		and not restarted._net_shelter_dismantled("hut"),
+		"the shelter still protects its occupants and holds its stash")
+	var saved := SaveGameHooks.collect_world_data(restarted)
+	var left: Dictionary = saved.campfire_fire_timers
+	check(int(left.get("flame", 0)) in range(29000, 32001) and int(left.get("torch", 0)) in range(9000, 12001),
+		"restart restores remaining time, not a full burn")
+	var torches: Array = restarted._world_state_drops().filter(func(d): return d.id == "torch")
+	check(torches.size() == 1 and torches[0].lit and torches[0].durability > 18 and torches[0].durability <= 24
+		and torches[0].max_durability == 600 and bots._loot_entry_item_dict(torches[0]).durability <= 24
+		and saved.dropped_items.any(func(d): return d.id == "torch" and d.lit and d.durability <= 24),
+		"saved, replicated and bot pickup fuel matches the remaining 12 seconds")
+	var replica := Replica.new()
+	replica.net = net
+	root.add_child(replica)
+	var snapshot := restarted._resource_regrowth_state()
+	snapshot.received_msec = Time.get_ticks_msec() - 4000
+	for repeat in 2:
+		replica._net_sync_world_state([], torches, saved.built_campfires, saved.lit_campfires, [], saved.built_shelters, [], snapshot)
+	check(replica.world_actions_by_id.size() == 3 and replica._built_campfires.size() == 1
+		and replica._lit_campfires.size() == 1 and replica._built_shelters.size() == 1
+		and replica.get_lit_campfire_positions().size() == 2, "replaying a buffered snapshot does not duplicate builds or heat")
+	var proxy := Node3D.new()
+	replica.add_child(proxy)
+	proxy.position = hut
+	proxy.set_meta("saved_inventory", [])
+	replica.server_proxies[42] = proxy
+	check(replica._net_item_picked_up("torch", 42), "the torch is collectible after a buffered restore")
+	var pickup: Array = proxy.get_meta("saved_inventory")
+	check(pickup.size() == 1 and pickup[0].get("torch_lit", false) and pickup[0].durability > 10 and pickup[0].durability <= 16
+		and pickup[0].max_durability == 600 and replica.torch_fire_positions.is_empty()
+		and replica.get_lit_campfire_positions().size() == 1, "pickup saves only the remaining fuel after four seconds of loading")
+	replica.free()
+	check(restarted.find_children("*", "VisualInstance3D", true, false).is_empty()
+		and restarted.find_children("*", "AudioStreamPlayer3D", true, false).is_empty(), "restoring structures needs no presentation nodes")
+	# WMO 65 must drive the actual dedicated weather path, without a HUD.
+	# A long interval makes the normal chance of extinguishing deterministic.
+	net.authoritative_weather = {"weather_code": 65, "rain": 0.0, "snow": 0.0, "cloud_cover": 1.0}
+	restarted._tick_weather(8.0)
+	check(not bots._is_near_any_lit_campfire(pit, 1.0) and restarted._lit_campfires.is_empty()
+		and not restarted.campfire_fire_timers.has("flame") and restarted.torch_fire_positions == [torch_tip]
+		and restarted._net_campfire_lit("cf_1", "second", pit), "rain leaves a reusable pit without a stale timer and spares the sheltered torch")
+	net.authoritative_weather.clear()
+	restarted.campfire_fire_timers.torch = 0
+	restarted._tick_campfire_fires()
+	check(restarted.torch_fire_positions.is_empty() and bots._is_near_any_lit_campfire(pit, 1.0)
+		and restarted._dropped_items.any(func(d): return d.id == "torch" and not d.lit and d.durability == 0.0),
+		"a spent torch stays out without extinguishing the pit")
+	restarted.campfire_fire_timers.second = 0
+	restarted._tick_campfire_fires()
+	check(restarted._built_campfires.is_empty() and restarted._lit_campfires.is_empty()
+		and restarted.campfire_fire_timers.is_empty() and restarted.campfire_positions.is_empty()
+		and not restarted.world_actions_by_id.has("cf_1") and restarted.get_lit_campfire_positions().is_empty(),
+		"burnout removes the pit and all warmth")
+	bots.free()
+	restarted._wait_pending_server_save()
+	var cycle: Dictionary = restarted._tree_regrow.get("fell_tree_42", {})
+	check(cycle.get("until") == deadline and cycle.get("pos") == Vector3(-320, 14, -275),
+		"restart preserves regrowth position and deadline")
+	check(not sgm.has_save(), "no single-player save created")
+	restarted.free()
 	sgm.delete_server_save()
-	if had_server_save and not old_server_save.is_empty():
-		var rf := FileAccess.open(ProjectSettings.globalize_path("user://saves/server_savegame.json"), FileAccess.WRITE)
-		rf.store_string(JSON.stringify(old_server_save))
-		rf.close()
-	if had_bak:
-		var rb := FileAccess.open(ProjectSettings.globalize_path("user://saves/server_savegame.bak.json"), FileAccess.WRITE)
-		rb.store_string(bak_backup)
-		rb.close()
+	DirAccess.remove_absolute(directory.path_join("saves"))
+	DirAccess.remove_absolute(directory)
 
 	if failures == 0:
 		print("ALL PASS")

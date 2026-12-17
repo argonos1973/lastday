@@ -6,11 +6,14 @@ var road_width := 10.0
 var main_start := -40.0
 var expanded := false
 var perimeter_enabled := false
+var collision_only := false
 var _offset := Vector3.ZERO
 func _ready() -> void:
- var material := ShaderMaterial.new()
- material.shader = preload("res://scripts/road_surface.gdshader")
- material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+ var material: ShaderMaterial
+ if not collision_only:
+  material = ShaderMaterial.new()
+  material.shader = load("res://scripts/road_surface.gdshader")
+  material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
  if expanded:
   for x in [0.0,64.0]:
    _offset=Vector3(x,0,0)
@@ -34,6 +37,8 @@ func _ready() -> void:
   _strip(road_width*.5,40,true,material,false,true)
 
 func _strip(start: float, finish: float, sideways: bool, material: Material, skirt_start := true, skirt_end := true, flat_from := 1e9, flat_to := -1e9) -> void:
+ _collision_strip(start,finish,sideways)
+ if collision_only: return
  var st := SurfaceTool.new()
  st.begin(Mesh.PRIMITIVE_TRIANGLES)
  var rows := int(ceil(finish-start))
@@ -83,6 +88,8 @@ func _strip(start: float, finish: float, sideways: bool, material: Material, ski
  instance.material_override=material
  instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
  add_child(instance)
+
+func _collision_strip(start: float, finish: float, sideways: bool) -> void:
  # Flush-top collider: trimesh edges snag the player capsule, so the walkable
  # surface is a box ending at ground level — the deck's 4 cm are cosmetic.
  var body := StaticBody3D.new()

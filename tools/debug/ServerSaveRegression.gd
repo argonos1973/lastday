@@ -18,10 +18,8 @@ class World extends "res://scripts/Main.gd":
 		sent_restore.append([peer_id, pos])
 	func _delayed_send_spawn_pos(peer_id: int, pos: Vector3, died: bool = false) -> void:
 		sent_spawn_only.append([peer_id, pos])
-	var spawned_pickups: Array = []
-	func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, weight: float, qty: int, use_value: float, fixed_id: String = "", action_type_override: String = "", wetness: float = 0.0, _color: Color = Color(0, 0, 0, 0)) -> void:
-		spawned_pickups.append(pos)
-		_dropped_items.append({"id": fixed_id, "name": item_name, "type": item_type, "weight": weight, "qty": qty, "use": use_value, "pos": [pos.x, pos.y, pos.z], "action_type": "pickup_item", "wetness": wetness})
+	func death_drops(pid: int) -> Array:
+		return _world_state_drops().filter(func(d): return str(d.id).begins_with("death_loot_%d_" % pid))
 
 class TestPlayer extends "res://scripts/PlayerController.gd":
 	func _create_body() -> void:
@@ -338,7 +336,9 @@ func run() -> void:
 	check(dying.global_position.distance_to(death_p) < 0.001, "death anchors proxy to real death position")
 	check((net.players[80]["pos"] as Vector3).distance_to(death_p) < 0.001, "death anchors player list position")
 	check(dying.get_meta("proxy_dead", false), "death marks proxy dead")
-	check(world.spawned_pickups.size() == 1 and (world.spawned_pickups[0] as Vector3).distance_to(death_p) < 5.0, "death loot spawns around the corpse")
+	var drops := world.death_drops(80)
+	check(drops.size() == 1 and drops[0].name == "Hacha" and world._entry_position(drops[0]).distance_to(death_p) < 5.0,
+		"death loot spawns around the corpse")
 	check((dying.get_meta("saved_inventory", []) as Array).is_empty(), "dropped inventory cleared from proxy")
 	world.server_proxies.erase(80)
 	net.players.erase(80)
@@ -369,15 +369,15 @@ func run() -> void:
 
 	# hp<=0 without a death flag (quit while dying / decay between saves) counts
 	# as dead: gear drops once at the record position, then a fresh start.
-	var pickups_before := world.spawned_pickups.size()
-	world._server_saved_players["cid_hp0"] = {"pos": [7.0, 0.4, 7.0], "health": 0.0, "inventory": [{"name": "Hacha"}, {"name": "Pan"}], "clothing": "Camiseta"}
+	world._server_saved_players["cid_hp0"] = {"pos": [7.0, 0.4, 7.0], "health": 0.0, "inventory": [{"name": "Hacha"}, {"name": "Pan", "type": "food"}], "clothing": "Camiseta"}
 	world._match_proxy_to_client(91, "cid_hp0")
 	await process_frame
 	await process_frame
 	check(world.sent_spawn_only.any(func(e): return e[0] == 91), "hp0 record sends spawn position only")
 	check(not world.sent_restore.any(func(e): return e[0] == 91), "hp0 record never restores inventory")
 	check(not world._server_saved_players.has("cid_hp0"), "hp0 record baseline erased")
-	check(world.spawned_pickups.size() == pickups_before + 2, "hp0 record drops the corpse gear once")
+	var recovered := world.death_drops(91).map(func(d): return d.name)
+	check(recovered.size() == 2 and recovered.has("Hacha") and recovered.has("Pan"), "hp0 record drops the corpse gear once")
 	if world.server_proxies.has(91):
 		var hp0_proxy: Node3D = world.server_proxies[91]
 		check(not hp0_proxy.has_meta("saved_inventory") and not hp0_proxy.has_meta("loot_dropped"), "hp0 proxy is clean for the fresh character")
@@ -444,8 +444,9 @@ func run() -> void:
 	var host_player := TestPlayer.new()
 	world.add_child(host_player)
 	world.player = host_player
-	world._save_server_world()
-	_flush_save(world)
+	world._server_save_next_msec = Time.get_ticks_msec() + 60000
+	sgm._do_save(world)
+	check(not world._server_save_dirty and world._server_save_task == -1, "host close drains queued writes before teardown")
 	var hsave: Dictionary = sgm.load_server_game()
 	check(hsave.get("players", {}).has("host_cid"), "host saves own player under client_id")
 	check(_local_save_hash(sgm) == local_hash_before, "host save still leaves local savegame.json alone")
@@ -481,6 +482,20 @@ func run() -> void:
 	var pre_write_hash := _local_save_hash(sgm)
 	SaveHooksScript.maybe_save_game(world, host_player)
 	check(_local_save_hash(sgm) == pre_write_hash, "join in flight never writes savegame.json")
+	var server_hash := FileAccess.get_sha256(sgm.SERVER_SAVE_PATH)
+	world._save_world_change_silent()
+	sgm._do_save(world)
+	check(_local_save_hash(sgm) == pre_write_hash, "quitting during a join preserves the local save")
+	world._mp_session = true
+	net.peer = null
+	SaveHooksScript.preload_saved_world_state(world)
+	SaveHooksScript.maybe_load_saved_game(world, host_player)
+	check(world._pending_open_doors.is_empty() and not world.is_action_depleted("leak_loot"),
+		"losing the peer during loading does not restore local progress")
+	sgm._do_save(world)
+	check(_local_save_hash(sgm) == pre_write_hash, "quitting after a disconnect preserves the local save")
+	check(FileAccess.get_sha256(sgm.SERVER_SAVE_PATH) == server_hash, "a joining client never changes the server save")
+	world._mp_session = false
 	# Restore the real local save byte-for-byte
 	if had_local:
 		var rf := FileAccess.open(save_path, FileAccess.WRITE)
@@ -498,8 +513,6 @@ func run() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(bak_path))
 	if gsess != null:
 		gsess.selected_character_id = old_cid
-	net.peer = null
-
 	# Restore previous server save state
 	sgm.delete_server_save()
 	if had_server_save:

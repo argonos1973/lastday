@@ -1,9 +1,14 @@
 extends SceneTree
 # Military boots regression: the "Botas militares" clothing item must be wired
 # into every table so it equips, previews, drops and protects bare feet like
-# the survival boots. Also verifies the skinned mesh + pickup GLB exist.
+# the survival boots. Exercise the actual fitted meshes, not just the donors.
+
+const Boots = preload("res://scripts/MilitaryBoots.gd")
 
 var failures := 0
+
+class Actor extends PlayerController:
+	func _capture_mouse() -> void: pass
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -12,6 +17,138 @@ func check(cond: bool, msg: String) -> void:
 	if not cond:
 		failures += 1
 		print("FAIL: ", msg)
+
+func _section(vertices: PackedVector3Array, side: int, bottom: float, top: float) -> Rect2:
+	var bounds := Rect2()
+	var found := false
+	for v in vertices:
+		if side * v.x <= 0 or v.y < bottom or v.y > top:
+			continue
+		var point := Vector2(v.x, v.z)
+		bounds = bounds.expand(point) if found else Rect2(point, Vector2.ZERO)
+		found = true
+	return bounds
+
+func _check_hem(boots: MeshInstance3D, part: String) -> void:
+	var rig := boots.get_parent()
+	var pants := rig.get_node_or_null(part) as MeshInstance3D
+	check(boots.visible and pants != null and pants.visible, "Missing boots or " + part)
+	if pants == null:
+		return
+	for name in ["military_boots_001", "Desnudo_feet", "Body_feet", "Shoes"]:
+		var hidden := rig.get_node_or_null(name) as MeshInstance3D
+		check(hidden == null or not hidden.visible, part + " overlaps " + name)
+	# Compare each leg in the shared Y-up bind pose. Measuring the whole pair
+	# hides a pinched cuff because the distance between feet dominates its width.
+	var leather: PackedVector3Array = boots.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var fabric: PackedVector3Array = pants.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	_check_trouser_mesh(pants.mesh, part)
+	for side in [-1, 1]:
+		var shaft := _section(leather, side, 0.35, 0.48)
+		var hem := _section(fabric, side, 0.35, 0.48)
+		var calf := _section(fabric, side, 0.57, 0.69)
+		check(shaft.has_area() and hem.encloses(shaft), "%s: hem must cover shaft (%d)" % [part, side])
+		check(calf.has_area() and hem.size.x >= calf.size.x * 0.8, "%s: pinched cuff (%d)" % [part, side])
+
+func _check_trouser_mesh(mesh: Mesh, label: String) -> void:
+	# Pickups are centred, sometimes laid flat (-Z up, +Y forward). Compare
+	# each cuff with its own shin rather than assuming a world-space floor.
+	var box := mesh.get_aabb()
+	var vertices := mesh.get_faces()
+	var bottom := box.position.y
+	var height := box.size.y
+	if box.size.z > box.size.y:
+		bottom = -box.end.z
+		height = box.size.z
+		for i in vertices.size():
+			var p := vertices[i]
+			vertices[i] = Vector3(p.x, -p.z, p.y)
+	for side in [-1, 1]:
+		var hem := _section(vertices, side, bottom, bottom + height * 0.125)
+		var shin := _section(vertices, side, bottom + height * 0.125, bottom + height * 0.30)
+		check(hem.has_area() and shin.has_area() and hem.end.y <= shin.end.y + height * 0.03,
+			"%s: trouser toe projects beyond shin (%d)" % [label, side])
+
+func _check_trouser_items(remote: Actor) -> void:
+	var catalog := preload("res://scripts/Main.gd").new()
+	for item in PlayerController.CLOTHING_SLOTS:
+		if PlayerController.CLOTHING_SLOTS[item] != "legs":
+			continue
+		remote.puppet_apply_visuals("Camiseta," + item, item, "")
+		check(remote._find_mesh_in_third_person("Desnudo_feet").visible and not remote._survival_body_nodes["Shoes"].visible,
+			item + ": barefoot puppet retained starter shoes")
+		var worn: MeshInstance3D = remote._survival_body_nodes["Bottoms"]
+		if item != "Pantalones":
+			worn = remote._survival_cloth_nodes[PlayerController.SURVIVAL_CLOTHING[item].mesh]
+		check(worn.visible and worn.mesh.get_aabb().position.y > 0.15, item + ": fabric reaches the foot")
+		_check_trouser_mesh(worn.mesh, item)
+		var path: String = catalog._get_drop_model_paths(item, "clothing")[0]
+		var pickup: Node = load(path).instantiate()
+		var parts := pickup.find_children("*", "MeshInstance3D", true, false)
+		var held := remote.third_person_hand_item_root.find_children("*", "MeshInstance3D", true, false)
+		check(parts.size() == 1 and held.size() == 1 and parts[0].mesh == held[0].mesh,
+			item + ": inventory, ground and held item must share one garment")
+		if parts.size() == 1:
+			_check_trouser_mesh(parts[0].mesh, path)
+		pickup.free()
+	catalog.free()
+
+func _check_collar(actor: Actor, calf_name: String) -> void:
+	var boot: MeshInstance3D = actor._survival_cloth_nodes["military_boots"]
+	var calf := boot.get_parent().get_node(calf_name) as MeshInstance3D
+	check(boot.visible and calf.visible, "Missing boot or " + calf_name)
+	var shell := boot.mesh.generate_triangle_mesh()
+	# The foot is hidden, but both lower-leg donors continue into the shaft.
+	# Neither one's ankle edges may cross the leather at the tongue or sides.
+	var faces := calf.mesh.get_faces()
+	for i in range(0, faces.size(), 3):
+		for j in 3:
+			var a := faces[i + j]
+			var b := faces[i + (j + 1) % 3]
+			if minf(a.y, b.y) < boot.get_aabb().end.y and not shell.intersect_segment(a, b).is_empty():
+				check(false, calf_name + " intersects boot at " + str(a))
+				return
+
+func _check_changes() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	current_scene = world
+	var actor := Actor.new()
+	world.add_child(actor)
+	actor.equip_clothing("Botas militares")
+	_check_collar(actor, "Body_legs")
+	actor.unequip_clothing("Pantalones")
+	_check_collar(actor, "Desnudo_legs")
+	actor.unequip_clothing("Botas militares")
+	actor.equip_clothing("Pantalones militares")
+	var pants: MeshInstance3D = actor._survival_cloth_nodes["soldier_legs"]
+	var boots: MeshInstance3D = actor._survival_cloth_nodes["military_boots"]
+	var original := pants.mesh
+	actor.equip_clothing("Botas militares")
+	_check_hem(boots, "soldier_legs")
+	var wide := pants.mesh
+	for other in ["Botas de monta\u00f1a", "Botas survival", "Botas de piel", "Zapatillas"]:
+		actor.equip_clothing(other)
+		check(not boots.visible and pants.visible and pants.mesh != wide, "Military cuff retained with " + other)
+		check(pants.mesh.get_aabb().position.y > 0.15, "Trousers have their own toes with " + other)
+	actor.unequip_clothing("Zapatillas")
+	check(pants.mesh == original and actor._find_mesh_in_third_person("Desnudo_feet").visible,
+		"Bare ankles must recover the low hem and visible feet")
+	actor.equip_clothing("Botas militares")
+	check(pants.mesh == wide, "Re-equipping military boots must restore their hem")
+
+	var remote := Actor.new()
+	remote.is_puppet = true
+	world.add_child(remote)
+	remote.setup_as_puppet()
+	remote.puppet_apply_visuals("", "", "")
+	check(remote._equipped_slots.is_empty() and remote._find_mesh_in_third_person("Desnudo_feet").visible
+		and not remote._survival_body_nodes["Shoes"].visible, "First empty snapshot kept starter clothes")
+	_check_trouser_items(remote)
+	for item in ["Pantalones camuflaje", "Pantalones de senderismo", "Pantalones cargo con rodilleras"]:
+		remote.puppet_apply_visuals("Camiseta,Botas militares," + item, "", "")
+		_check_hem(remote._survival_cloth_nodes["military_boots"], PlayerController.SURVIVAL_CLOTHING[item].mesh)
+	world.free()
 
 func run() -> void:
 	var pc = load("res://scripts/PlayerController.gd")
@@ -47,41 +184,70 @@ func run() -> void:
 		check(mat.albedo_texture != null, "mboots albedo texture missing")
 		check(mat.normal_texture != null, "mboots normal texture missing")
 		check(mat.ao_texture != null, "mboots ao texture missing")
+		check(mat.vertex_color_use_as_albedo and not mat.grow, "Material must keep the welt sealed")
 
 	# --- skinned mesh inside the character GLB ---
 	var scn: Node = load("res://assets/characters/adapted/player_with_clothes.glb").instantiate()
+	# Check the sources before the boot fitting can mask leftover geometry.
+	_check_trouser_mesh(scn.find_child("soldier_legs", true, false).mesh, GameConst.PLAYER_MODEL)
+	var donor: Node = load(PlayerController.SOLDADO_MODEL).instantiate()
+	_check_trouser_mesh(donor.find_child("soldier_legs*", true, false).mesh, PlayerController.SOLDADO_MODEL)
+	donor.free()
 	var mil: MeshInstance3D = null
 	for mi in scn.find_children("*", "MeshInstance3D", true, false):
 		if mi.name == "military_boots":
 			mil = mi
 	check(mil != null, "military_boots mesh missing in player_with_clothes.glb")
 	if mil != null:
-		check(mil.skin != null, "military_boots not skinned")
+		var original := mil.mesh
+		var skin := mil.skin
+		isi.apply_saved_equipment_preview(scn, {"server_pd": {"equipped_clothing": "Camiseta,Pantalones militares,Botas militares"}})
+		check(mil.mesh != original and mil.skin != null and mil.skin == skin, "Preview must fit boots on the existing rig")
+		_check_hem(mil, "soldier_legs")
 		var arr: Array = mil.mesh.surface_get_arrays(0)
 		check(arr[ArrayMesh.ARRAY_BONES] != null, "military_boots no bone indices")
 		check(arr[ArrayMesh.ARRAY_WEIGHTS] != null, "military_boots no weights")
 		var wgts: PackedFloat32Array = arr[ArrayMesh.ARRAY_WEIGHTS]
-		var weighted := 0
-		for wgt in wgts:
-			if wgt > 0.0:
-				weighted += 1
-		check(weighted > wgts.size() * 0.3, "military_boots mostly unweighted")
-		var aabb := mil.get_aabb()
-		check(aabb.size.y > 0.40, "military_boots shaft too short")
+		var bones: PackedInt32Array = arr[ArrayMesh.ARRAY_BONES]
+		var count: int = arr[ArrayMesh.ARRAY_VERTEX].size()
+		var stride := wgts.size() / count
+		check(stride in [4, 8] and bones.size() == wgts.size(), "Fitted boot has no skin influences")
+		for i in count:
+			var total := 0.0
+			for j in stride:
+				var k := i * stride + j
+				total += wgts[k]
+				if wgts[k] > 0.0 and bones[k] >= skin.get_bind_count():
+					check(false, "Unknown joint at vertex " + str(i))
+					break
+			if absf(total - 1.0) > .001:
+				check(false, "Unweighted boot vertex " + str(i))
+				break
+		var aabb := mil.mesh.get_aabb()
+		check(aabb.size.y > 0.45 and aabb.size.y < 0.60, "Unexpected fitted shaft height")
 		check(aabb.position.y < 0.01, "military_boots sole not at ground")
+		var shell := mil.mesh.generate_triangle_mesh()
+		for side in [-1, 1]:
+			var opening := Vector3(side * .196, .56, -.064)
+			var hit := shell.intersect_segment(opening, opening - Vector3.UP * .26)
+			check(not hit.is_empty() and hit.position.y < .41, "Missing or blocked inner lining")
 	scn.free()
+	_check_changes()
 
 	# --- rigid pickup pair for world drops ---
-	var pk: Node = load("res://assets/characters/adapted/pickup_military_boots.glb").instantiate()
-	var pm := 0
-	var pa := AABB()
-	for mi in pk.find_children("*", "MeshInstance3D", true, false):
-		pm += 1
-		pa = pa.merge(mi.get_aabb())
-	check(pm > 0, "pickup GLB has no mesh")
-	check(pa.size.x < 1.5 and pa.size.y < 1.5, "pickup GLB not meter-scale")
-	check(MaterialFactory.clothing_kind_for_mesh("boots_pickup") == "mboots",
-		"boots_pickup mesh resolves to mboots material kind")
+	var pk: Node = load(Boots.PICKUP).instantiate()
+	var parts := pk.find_children("*", "MeshInstance3D", true, false)
+	check(parts.size() == 1, "Expected one rigid pair for inventory and ground")
+	if parts.size() == 1:
+		var pair := parts[0] as MeshInstance3D
+		var size := pair.mesh.get_aabb().size
+		check(pair.skin == null and size.y > 0.4 and size[size.max_axis_index()] < 1.5, "Pickup not rigid or not metre-scale")
+		check(MaterialFactory.clothing_kind_for_mesh(pair.name) == "mboots", "Pickup must use the military boot material")
+		var soles := [INF, INF]
+		for v: Vector3 in pair.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var side := int(v.x > 0.0)
+			soles[side] = minf(soles[side], v.y)
+		check(absf(soles[0]) < .001 and absf(soles[1]) < .001, "Both soles must rest on the pickup floor")
 	pk.free()
 
 	if failures == 0:

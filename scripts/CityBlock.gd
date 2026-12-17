@@ -1,5 +1,6 @@
 extends Node3D
 ## Pilot district: assets stream independently; door state outlives their nodes.
+const StructurePhysics = preload("res://scripts/StructurePhysics.gd")
 const BUILDINGS := [
  {"id":"city_01", "position":Vector3(-16,0,-17), "yaw":0.0},
  {"id":"city_02", "position":Vector3(16,0,-17), "yaw":0.0},
@@ -34,6 +35,29 @@ const TEX_IVY_SHEET := TEX_OVERGROWTH_DIR + "ivy_sheet.png"
 const TEX_IVY_DRAPE := TEX_OVERGROWTH_DIR + "ivy_drape.png"
 const TEX_BASE_MOSS := TEX_OVERGROWTH_DIR + "village_base_moss_albedo.png"
 const FLOOR_Y := [.12, 3.92]
+
+static func loot_obstacles(building: Node3D, i: int) -> Array:
+ # Measure before streaming detaches the render meshes. Keep the actual
+ # per-house rotations, fallen chairs, boxes and non-colliding clutter.
+ var floors: Array = BUILDINGS[i].get("loot_floor_values", FLOOR_Y)
+ var obstacles := []
+ for level in floors.size():
+  var rects: Array[Rect2] = []
+  if floors.size() == 2:
+   rects.append(Rect2(-6, -1.08, 9, .16)) # partition and doorway
+   rects.append(Rect2(-3.5, -1, .1, 1.1)) # open leaf
+  elif level > 0:
+   rects.append(Rect2(.7, .02, 5.3, .16))
+  obstacles.append(rects)
+ var inverse := building.global_transform.affine_inverse()
+ for prop in building.get_node("Interior").get_children():
+  if not prop is Node3D or prop is MeshInstance3D: continue
+  var box: AABB = inverse * NodeUtils.compute_node_world_aabb(prop)
+  for level in floors.size():
+   if box.end.y > floors[level] + .02 and box.position.y < floors[level] + .4:
+    obstacles[level].append(Rect2(box.position.x, box.position.z, box.size.x, box.size.z))
+ return obstacles
+
 ## Furniture scale vs a 1.75 m character — sized to match the VILLAGE houses'
 ## placed props (Main._create_house_interior): bed 4.1x1.6x1.7, hutch 2.8 tall,
 ## fridge 1.9, stove/sink 1.4-1.5, toilet 1.4, bath sink 1.8. Pieces with no
@@ -122,9 +146,10 @@ var door_states: Dictionary = {}
 var _requested: Dictionary = {}
 var _failed: Dictionary = {}
 var _tick := 0.0
+var physics: StructurePhysics
 
 func _ready() -> void:
- if DisplayServer.get_name() == "headless": return
+ if physics != null or DisplayServer.get_name() == "headless": return
  var requested_paths: Dictionary = {}
  for i in range(BUILDINGS.size()):
   var path := asset_path(i)
@@ -159,6 +184,12 @@ func update_observer(local_position: Vector3) -> void:
 
 func load_building(i: int) -> Node3D:
  if buildings.has(i): return buildings[i]
+ if physics != null:
+  var shell := physics.instantiate(BUILDINGS[i].id)
+  _place_building(shell, i)
+  _add_door(shell, i)
+  buildings[i] = shell
+  return shell
  var packed: PackedScene = ResourceLoader.load_threaded_get(asset_path(i)) if _requested.has(i) else load(asset_path(i))
  if packed == null:
   # Threaded get can return null when the request was issued inside a
@@ -169,21 +200,12 @@ func load_building(i: int) -> Node3D:
   _failed[i] = true
   return null
  var building: Node3D = packed.instantiate()
- building.name = BUILDINGS[i].id
- building.position = BUILDINGS[i].position
- building.rotation.y = BUILDINGS[i].yaw
- add_child(building)
+ _place_building(building, i)
  _collisions(building)
  var definition: Dictionary = BUILDINGS[i]
  if not definition.has("asset"):
   _add_stair_landing_supports(building, i % 4 == 1 or i % 4 == 2)
- var door := Door.new()
- door.name = str(BUILDINGS[i].id)+"_door"
- door.position = definition.get("door_position", Vector3(-.85,.12,6.08))
- building.add_child(door)
- door.setup(str(definition.get("door_label", "Puerta de vivienda")), definition.get("door_size", Vector3(1.7,2.8,.12)), Color.SADDLE_BROWN,-100)
- door.is_open = bool(door_states.get(str(door.name), false))
- door.rotation_degrees.y = door.open_yaw if door.is_open else door.closed_yaw
+ _add_door(building, i)
  if int(definition.get("floors", 2)) > 2:
   _furnish_highrise(building, i, int(definition.floors))
   _dress_highrise_facade(building, i)
@@ -202,6 +224,22 @@ func load_building(i: int) -> Node3D:
   mesh.visibility_range_end=85.0
  buildings[i] = building
  return building
+
+func _place_building(building: Node3D, i: int) -> void:
+ building.name = BUILDINGS[i].id
+ building.position = BUILDINGS[i].position
+ building.rotation.y = BUILDINGS[i].yaw
+ add_child(building)
+
+func _add_door(building: Node3D, i: int) -> void:
+ var definition: Dictionary = BUILDINGS[i]
+ var door := Door.new()
+ door.name = str(definition.id)+"_door"
+ door.position = definition.get("door_position", Vector3(-.85,.12,6.08))
+ building.add_child(door)
+ door.setup(str(definition.get("door_label", "Puerta de vivienda")), definition.get("door_size", Vector3(1.7,2.8,.12)), Color.SADDLE_BROWN,-100,"",physics != null)
+ door.is_open = bool(door_states.get(str(door.name), false))
+ door.rotation_degrees.y = door.open_yaw if door.is_open else door.closed_yaw
 
 func _furnish_highrise(building: Node3D, i: int, floor_count: int) -> void:
  var root := Node3D.new()

@@ -17,6 +17,20 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 		push_error(message)
 func _initialize() -> void: call_deferred("run")
+
+func _nearby(world: World, trees: Array, focus: Vector3) -> Dictionary:
+	await world._prepare_leaf_litter(trees)
+	check(world.placements == 0 and Baker.buffers_from(world).is_empty(), "Entry waits for the actual spawn")
+	var stream := world._leaf_litter
+	stream.update_focus(focus, 100)
+	for step in 200:
+		if not stream.has_visible_pending():
+			break
+		await process_frame
+		stream.update_focus(focus, 1000)
+	check(not stream.has_visible_pending(), "Visible cells must finish")
+	return Baker.buffers_from(world)
+
 func run() -> void:
 	if not Litter.Graphics.cloud_mode() or DisplayServer.get_name() == "headless":
 		push_error("Use a real renderer with -- --cloud-mode --cloud-vegetation-density=1")
@@ -28,20 +42,34 @@ func run() -> void:
 		quit(1)
 		return
 	var trees := [Vector3(150,0,150), Vector3(179,0,148), Vector3(163,1,167)]
+	var focus: Vector3 = trees[0]
 	var world := World.new()
 	root.add_child(world)
-	var key := Cache.layout_key(world, trees, 72)
 	var rng_state := world._world_rng.state
-	await Litter.build(world, trees)
-	var original := Baker.buffers_from(world)
+	var original := await _nearby(world, trees, focus)
 	check(not original.is_empty() and world.placements == 216, "Missing cache uses the generator at full density")
-	check(Cache.write_cells(path, key, original) == OK, "Bake stores native transform and color buffers")
+	check(world._world_rng.state == rng_state, "Streaming must not advance gameplay RNG")
+	world.free()
+	world = World.new()
+	root.add_child(world)
+	trees.append(Vector3(-160,0,-160))
+	var key := Cache.layout_key(world, trees, 72)
+	await Litter.build(world, trees)
+	var baked := Baker.buffers_from(world)
+	check(baked.size() > original.size() and world.placements == 288, "Only the baker builds the distant grove")
+	check(Cache.write_cells(path, key, baked) == OK, "Bake stores native transform and color buffers")
 	world.free()
 	world = World.new()
 	root.add_child(world)
 	world._world_rng.state = rng_state
-	await Litter.build(world, trees)
-	check(world.placements == 0 and Baker.buffers_from(world) == original, "Hit must bypass placement and reproduce every leaf")
+	var cached := await _nearby(world, trees, focus)
+	check(world.placements == 0 and cached == original, "Hit must bypass placement and reproduce every nearby leaf")
+	world._leaf_litter.update_focus(trees.back(), 10000)
+	await process_frame
+	var distant := Baker.buffers_from(world)
+	for cell in original:
+		baked.erase(cell)
+	check(distant == baked and world.placements == 0, "Travel releases old cells and uses the distant cached buffers")
 	check(world._world_rng.state == rng_state, "Cache hit must not advance gameplay RNG")
 	check(Cache.read_cells(path, Cache.layout_key(world, trees, 36)).is_empty(), "Density mismatch rejects the bake")
 	check(Cache.read_cells(path, Cache.layout_key(world, [Vector3(151,0,150)], 72)).is_empty(), "Different forest rejects the bake")
@@ -57,8 +85,8 @@ func run() -> void:
 	world.free()
 	world = World.new()
 	root.add_child(world)
-	await Litter.build(world, trees)
-	check(world.placements == 216 and Baker.buffers_from(world) == original, "Damaged cache falls back without partially duplicated leaves")
+	var fallback := await _nearby(world, trees, focus)
+	check(world.placements == 216 and fallback == original, "Damaged cache falls back without building distant cells")
 	world.free()
 	print("CLOUD_LITTER_CACHE cells=", original.size(), " errors=", failures)
 	quit(0 if failures == 0 else 1)

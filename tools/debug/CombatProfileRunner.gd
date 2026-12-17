@@ -19,6 +19,7 @@ extends Node
 ## at the measured spawn point, as it does when joining a real game.
 ## --traversal --client-visuals --noon measures village/city/water approaches
 ## and rapid turns/view switches, first visit and repeat, with no save writes.
+## --keep-window-size respects the engine's --resolution instead of forcing 720p.
 
 const ItemScript = preload("res://scripts/Item.gd")
 const GraphicsSettings = preload("res://scripts/GraphicsSettings.gd")
@@ -789,7 +790,8 @@ func run() -> void:
 	get_tree().root.add_child(no_save)
 	get_tree().root.get_node("GameSession").selected_character_id = ""
 	Engine.max_fps = 60
-	get_tree().root.size = Vector2i(1280, 720)
+	if not OS.get_cmdline_user_args().has("--keep-window-size"):
+		get_tree().root.size = Vector2i(1280, 720)
 	# Keep the window drawable for the whole run. Without vsync an over-budget
 	# frame is measured as-is instead of being rounded up to the next refresh;
 	# max_fps still paces light frames at 60 like the real game.
@@ -817,7 +819,7 @@ func run() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	await get_tree().create_timer(4.0).timeout
 	print("COMBAT_PROFILE_READY nodes=", Performance.get_monitor(Performance.OBJECT_NODE_COUNT), " wildlife=", get_tree().get_nodes_in_group("wildlife").size(),
-		" renderer=", ProjectSettings.get_setting("rendering/renderer/rendering_method"), " viewport=", get_tree().root.size,
+		" renderer=", RenderingServer.get_current_rendering_method(), " viewport=", get_tree().root.size,
 		" graphics=", GraphicsSettings.effective_snapshot(get_tree().root), " LastDayNav=", ClassDB.class_exists("LastDayNav"))
 	if OS.get_cmdline_user_args().has("--traversal"):
 		# This runner owns the frame clock/reset. Keep the normal script section

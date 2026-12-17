@@ -26,6 +26,7 @@ class TestHUD extends "res://scripts/HUD.gd":
 
 class TestWorld extends "res://scripts/Main.gd":
 	var saved_world: Dictionary = {}
+	var saved_collected_drop := false
 	func _ready() -> void:
 		set_process(false)
 		set_physics_process(false)
@@ -33,6 +34,9 @@ class TestWorld extends "res://scripts/Main.gd":
 		pass
 	func _save_world_change_silent() -> void:
 		saved_world = SaveHooks.collect_world_data(self)
+		for drop in saved_world.dropped_items:
+			if is_action_depleted(drop.id):
+				saved_collected_drop = true
 	# Sin visuales GLB: replica solo la parte de datos de la función real.
 	func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), broken: bool = false, spoilage: float = 0.0, contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "") -> void:
 		var action = _create_world_action(drop_id, "pickup_item", item_name, pos, Vector3.ONE, Color.WHITE, false, false)
@@ -63,10 +67,105 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 
-func run() -> void:
+func check_tent_stash() -> void:
+	var id := "remote_tent_backpack_0"
+	var saved := {}
+	for cycle in 3:
+		var world := TestWorld.new()
+		root.add_child(world)
+		world.net = TestNetwork.new()
+		world.add_child(world.net)
+		world._create_backpack_pickup(id, Vector3.ZERO)
+		var bag = world.world_actions_by_id[id]
+		var actor := TestPlayer.new()
+		world.add_child(actor)
+		# Without the character mesh the default clothes occupy all three pockets.
+		actor.inventory.items.clear()
+		world.player = actor
+		world._backpack_action = bag
+		if cycle == 0:
+			var bottle = ItemScript.create("Botella de agua llena", "water", .4, 1, 100)
+			bottle.durability = 25
+			actor.inventory.items.append(bottle)
+			world._backpack_store(actor.inventory.items.find(bottle))
+			saved = JSON.parse_string(JSON.stringify(world.saved_world))
+		elif cycle == 1:
+			SaveHooks.apply_saved_world_data(world, saved)
+			var contents: Array = bag.get_meta("contents", [])
+			var entries: Array = SaveHooks.collect_world_data(world).dropped_items
+			check(contents.size() == 1 and contents[0].durability == 25 and entries.size() == 1
+				and entries[0].get("contents", []) == contents, "K storage in a generated tent backpack survives load and resave")
+			world._backpack_take(0)
+			check(actor.inventory.items.any(func(it): return it.item_name == "Botella de agua llena" and it.durability == 25),
+				"The last unit leaves the stash with the saved water level")
+			# A legacy duplicate with the old contents precedes the real empty state.
+			saved.dropped_items.append_array(JSON.parse_string(JSON.stringify(world.saved_world.get("dropped_items", []))))
+		else:
+			SaveHooks.apply_saved_world_data(world, saved)
+			var changes := world._world_state_drops()
+			check(changes.size() == 1 and changes[0].get("contents") == [] and bag.get_meta("contents") == [],
+				"An explicit empty stash wins over older contents and is sent to late joiners")
+		world.free()
+
+func check_worn_drop() -> void:
 	var world := TestWorld.new()
 	root.add_child(world)
 	world.net = TestNetwork.new()
+	world.add_child(world.net)
+	var actor := TestPlayer.new()
+	world.add_child(actor)
+	world.player = actor
+	actor._initializing = false
+	actor._equipped_slots.clear()
+	actor.inventory.items.clear()
+	actor.item_dropped.connect(world._on_item_dropped)
+	var spare := ItemScript.create("Mochila pequena", "backpack", .8) as Item
+	var worn := ItemScript.create("Mochila militar", "backpack", 1.8) as Item
+	worn.durability = 47
+	worn.wetness = .4
+	worn.contents.append(ItemScript.create("Piedra", "resource", .5, 2))
+	var venda := ItemScript.create("Venda", "medical", .1) as Item
+	var tronco := ItemScript.create("Tronco", "resource", 3, 2) as Item
+	var cargo := ItemScript.create("Trapos", "resource", .05, 3) as Item
+	cargo.cargo_location = "backpack"
+	var palo_a := ItemScript.create("Palo", "resource", .3) as Item
+	var palo_b := ItemScript.create("Palo", "resource", .3) as Item
+	palo_b.stack_separated = true
+	actor.inventory.items.append_array([spare, worn, venda, tronco, cargo, palo_a, palo_b])
+	actor.equip_backpack(worn.item_name, worn)
+	actor.drop_inventory_item(actor.inventory.items.find(worn))
+	check(actor.equipped_backpack.is_empty() and actor._equipped_item_for_slot("backpack") == null
+		and actor.inventory.max_slots == actor.BASE_CARRY_SLOTS and actor.inventory.max_weight == actor.BASE_CARRY_WEIGHT,
+		"An unequipped spare grants no capacity after dropping the military bag")
+	# Bolsillos base = 3 huecos: entran Venda + Tronco + un Palo. El otro Palo
+	# y la carga asignada a la mochila viajan dentro del drop junto al anidado.
+	check(actor.inventory.items == [spare, venda, tronco, palo_a] and not spare.has_meta("equipped_slot")
+		and not actor.has_meta("pending_backpack_contents"), "Only pockets and the unequipped spare remain")
+	var drops := world._world_state_drops()
+	check(drops.size() == 1 and drops[0].name == worn.item_name and drops[0].get("durability", 0) == 47
+		and is_equal_approx(drops[0].get("wetness", 0), .4) and drops[0].get("contents", []).size() == 3
+		and drops[0].contents.any(func(d): return d.get("name") == "Piedra" and d.get("quantity") == 2)
+		and drops[0].contents.any(func(d): return d.get("name") == "Trapos" and d.get("quantity") == 3)
+		and drops[0].contents.any(func(d): return d.get("name") == "Palo" and d.get("quantity") == 1),
+		"One physical drop contains nested cargo, assigned cargo and overflow exactly once")
+	# Soltar un repuesto idéntico no desequipa ni empaca nada.
+	actor.equip_backpack(spare.item_name, spare)
+	var twin := spare.duplicate_stack() as Item
+	actor.inventory.items.push_front(twin)
+	actor.drop_inventory_item(0)
+	check(actor._equipped_item_for_slot("backpack") == spare and actor.inventory.items.has(palo_a)
+		and world._dropped_items.size() == 2 and (world._dropped_items[1].get("contents", []) as Array).is_empty(),
+		"Dropping an identical spare keeps the worn instance and its pockets")
+	world.free()
+
+func run() -> void:
+	check_tent_stash()
+	check_worn_drop()
+	var world := TestWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = TestNetwork.new()
+	world.add_child(world.net)
 	var hud_stub = TestHUD.new()
 	world.add_child(hud_stub)
 	world.hud = hud_stub
@@ -130,7 +229,10 @@ func run() -> void:
 		if it != null:
 			units_after += int(it.quantity)
 	check(units_after == size_before, "Packed contents merge back into the inventory (expected %d units, got %d)" % [size_before, units_after])
+	check(player.inventory.to_array().all(func(d): return d.get("contents", []).is_empty()),
+		"Unpacked units are not also saved inside the equipped backpack")
 	check(world._dropped_items.is_empty(), "Consumed drop leaves no ghost entries")
+	check(not world.saved_collected_drop, "No intermediate save contains the collected backpack on the ground")
 
 	# Al recoger una mochila llevando ya otra equipada, debe soltar la que lleva puesta.
 	drops.clear()
@@ -141,12 +243,24 @@ func run() -> void:
 	await world.handle_world_action_collect(mil_bp_action, player)
 	check(player.equipped_backpack == "Mochila militar", "Picking up a new backpack equips it")
 	check(drops.size() == 1 and drops[0]["n"] == "Mochila pequena", "Picking up a new backpack drops the previously worn backpack")
+	check(not player.has_meta("pending_backpack_contents"), "Swapping out the empty bag cannot drop its old contents again")
 	var bp_count := 0
 	for it in player.inventory.items:
 		if it != null and str(it.item_type) == "backpack":
 			bp_count += 1
 	check(bp_count == 1, "Only the newly equipped backpack stays in inventory (got %d)" % bp_count)
 	drops.clear()
+
+	# Only the cargo that cannot fit stays packed, even if the next item fits.
+	var pack := ItemScript.create("Mochila militar", "backpack", 1.8) as Item
+	pack.contents.append(ItemScript.create("Piedra", "resource", .5, 100))
+	pack.contents.append(ItemScript.create("Trapos", "resource", .05, 2))
+	var rags: int = player.inventory.get_item_count("Trapos")
+	check(world._pickup_and_swap_backpack(null, player, pack), "Can equip a bag with heavy cargo")
+	var saved_bags: Array = player.inventory.to_array().filter(func(d): return d.type == "backpack")
+	check(saved_bags.size() == 1 and saved_bags[0].get("contents", []).size() == 1
+		and saved_bags[0].contents[0].quantity == 100 and saved_bags[0].contents[0].name == "Piedra"
+		and player.inventory.get_item_count("Trapos") == rags + 2, "Only uncarried cargo stays in the saved backpack")
 
 	# Panel K: sacar un objeto del contenido al inventario (host/offline).
 	var bp_action = world._create_world_action("bp_drop_1", "pickup_item", "Mochila pequena", Vector3.ZERO, Vector3.ONE, Color.WHITE, false, false)

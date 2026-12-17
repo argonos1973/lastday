@@ -13,6 +13,8 @@ static func digest(data: PackedByteArray) -> PackedByteArray:
 	return ctx.finish()
 
 static func layout_key(world: Node3D, trees: Array, clusters_per_tree: int) -> PackedByteArray:
+	if not FileAccess.file_exists("res://version.txt"):
+		return PackedByteArray()
 	var version := FileAccess.get_file_as_string("res://version.txt").strip_edges()
 	if version.is_empty():
 		return PackedByteArray()

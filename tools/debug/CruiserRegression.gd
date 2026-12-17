@@ -1400,7 +1400,9 @@ func run() -> void:
 	world.player.is_puppet = false
 	# Moverse hasta la compañía no debe permitir teletransporte de vuelta
 	# al timón al pulsar E: el servidor verifica la posición ACTUAL.
-	var cabin_local := Vector3(0, ship.boat_deck_height(Vector2(0, 3.30)), 3.30)
+	# Stand on the port side of the aisle. At x=0 a world-space round trip
+	# can make either bunk nearer, while both checks below require bunk 0.
+	var cabin_local := Vector3(-.15, ship.boat_deck_height(Vector2(-.15, 3.30)), 3.30)
 	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
 	world.player._boat_standing = true
 	world.player.global_position = ship.to_global(cabin_local)

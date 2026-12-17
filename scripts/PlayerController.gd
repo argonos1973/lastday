@@ -12,6 +12,7 @@ class_name PlayerController
 @export var strap_debug_points: bool = false
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
+const RoadFooting = preload("res://scripts/RoadFooting.gd")
 const ConsumptionPose = preload("res://scripts/ConsumptionPose.gd")
 const SurvivalStatsScript = preload("res://scripts/SurvivalStats.gd")
 const InventoryScript = preload("res://scripts/Inventory.gd")
@@ -56,6 +57,7 @@ const CLOTHING_VISUALS := {
 }
 const SOLDADO_MODEL := "res://assets/characters/adapted/soldado_parts.glb"
 const MilitaryJackets = preload("res://scripts/MilitaryJackets.gd")
+const MilitaryBoots = preload("res://scripts/MilitaryBoots.gd")
 const AutumnClothes = preload("res://scripts/AutumnClothes.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 
@@ -383,7 +385,7 @@ const THIRD_PERSON_MODEL_CANDIDATES := [
 	"res://assets/animations/walking.glb",
 	GameConst.NPC_HOSTILE_MODEL
 ]
-const THIRD_PERSON_ANIMATION_LIBRARY := preload("res://assets/animations/third_person_animations.res")
+static var _third_person_animation_library: AnimationLibrary
 const REAL_RIFLE_MODEL := "res://assets/models/weapons/modern_sniper_rifle__free_lowpoly.glb"
 const RIFLE_RANGE := 600.0
 const RIFLE_MUZZLE_SPEED := 750.0
@@ -717,6 +719,7 @@ const SWIM_EXIT_DEPTH := 0.8
 const SWIM_SUBMERGED := 1.42
 const SWIM_BODY_DRAFT := 1.5
 var third_person_ground_offset := 0.0
+var _road_footing: RoadFooting
 var third_person_has_real_idle := false
 var _pain_audio_player = null
 var _shoot_audio_player = null
@@ -812,6 +815,7 @@ var _rod_animations_deferred := false
 var _is_fishing_idle := false
 var _is_fishing := false
 var _interact_busy := false  # bloquea interacciones con await en curso
+var _eat_shortcut_serial := -1
 var _throw_charging := false
 var _throw_charge_time := 0.0
 var _throw_anim_frozen := false
@@ -1587,13 +1591,9 @@ func puppet_apply_visuals(clothing: String, held_item: String, backpack: String,
 		if third_person_model != null and third_person_model.name != "NakedCorpse":
 			_puppet_naked_pending = true
 			_puppet_naked_timer = 0.0
-	# Update clothing — also re-applies when only a loot color changed
-	if clothing != _puppet_clothing or clothing_colors != _puppet_clothing_colors:
-		var old_items: Array = []
-		for item_name in _puppet_clothing.split(","):
-			var name := item_name.strip_edges().split("|")[0]
-			if not name.is_empty():
-				old_items.append(name)
+	# An empty first snapshot also has to remove the model's starter outfit.
+	var strip_starters := clothing.is_empty() and not is_dead and not _equipped_slots.is_empty()
+	if strip_starters or clothing != _puppet_clothing or clothing_colors != _puppet_clothing_colors:
 		_puppet_clothing = clothing
 		_puppet_clothing_colors = clothing_colors.duplicate()
 		var new_items: Array = []
@@ -1628,8 +1628,9 @@ func puppet_apply_visuals(clothing: String, held_item: String, backpack: String,
 					new_species.append(sp)
 					var c: Variant = clothing_colors[ri] if ri < clothing_colors.size() else null
 					new_colors.append(c if c is Color else Color(0, 0, 0, 0))
-		# Unequip items that were worn before but are no longer in the list
-		for name in old_items:
+		# The model already wears starter clothes before the first snapshot.
+		# Diff the actual slots so a barefoot arrival doesn't keep its sneakers.
+		for name in _equipped_slots.values():
 			if not new_items.has(name):
 				unequip_clothing(name)
 		# Equip items in the new list
@@ -1775,6 +1776,12 @@ func puppet_set_state_flags(sleeping: bool, sitting: bool, prone: bool, crouchin
 	is_crouching = crouching
 
 var _puppet_torch_lit := false
+var _torch_lit: bool:
+	get:
+		if is_puppet:
+			return _puppet_torch_lit
+		var held = get_held_item()
+		return held != null and held.is_lit_torch()
 var _puppet_back_items_sig := ""
 
 func puppet_set_torch(lit: bool) -> void:
@@ -1891,6 +1898,7 @@ func _puppet_swap_to_naked() -> void:
 			child.free()
 	# Clear equipped slots
 	_equipped_slots.clear()
+	MilitaryBoots.fit(third_person_model)
 	_puppet_clothing = ""
 
 func _update_puppet_held_item(item_name: String) -> void:
@@ -2531,9 +2539,14 @@ func _input(event: InputEvent) -> void:
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
 		or (event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	if _pressed_key_or_button and not _is_chat_open() and is_performing_interruptible_action() and Engine.get_process_frames() != _action_started_frame:
+		# Repeating M during a bite must not cancel it or eat a second item.
+		if event is InputEventKey and event.keycode == KEY_M and ((_consumption_pending and not _consumption_is_drink) \
+				or (_interact_busy and _eat_shortcut_serial == _action_serial)):
+			return
 		var was_fishing_or_sleeping := _is_fishing or _is_fishing_idle or is_sleeping or (not third_person_action_animation.is_empty() and third_person_action_animation == _rod_cast_animation)
 		cancel_active_action(true)
-		if was_fishing_or_sleeping:
+		# Do not dispatch the same click again to the prompt we just cancelled.
+		if was_fishing_or_sleeping or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT):
 			return
 		if event is InputEventKey and event.keycode in [KEY_F, KEY_C, KEY_M, KEY_D, KEY_E, KEY_ESCAPE, KEY_B, KEY_N, KEY_R]:
 			return
@@ -3235,6 +3248,9 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 			cloth_node.material_override = material
 		if source_item != null and not _initializing:
 			source_item.set_meta("clothing_camo", camo)
+	# Resolve the cuffs after visibility and any late-attached trousers.
+	if slot in ["legs", "feet"]:
+		MilitaryBoots.fit(third_person_model)
 	_recalculate_carry_capacity()
 	_recalculate_warmth()
 	_recalculate_heat_protection()
@@ -3360,6 +3376,8 @@ func unequip_clothing(item_name: String) -> void:
 				var skin_mi: MeshInstance3D = _find_mesh_in_third_person(skin_name)
 				if skin_mi != null:
 					skin_mi.visible = true
+	if slot in ["legs", "feet"]:
+		MilitaryBoots.fit(third_person_model)
 	# If torso is still equipped, _head_mesh shows nothing below head,
 	# so we need Desnudo_arms/hands for arms
 	# (they're already shown above and not hidden by Camiseta's SKIN_HIDES)
@@ -4265,16 +4283,40 @@ func _collect_lights(node: Node, result: Array) -> void:
 	for child in node.get_children():
 		_collect_lights(child, result)
 
-func equip_backpack(item_name: String) -> void:
+func can_equip_backpack(item_name: String, warn := false) -> bool:
+	if inventory == null or equipped_backpack.is_empty() or item_name == equipped_backpack:
+		return true
+	var base := _compute_carry_capacity(false)
+	var bonus := backpack_capacity(item_name)
+	if inventory.get_stored_count() <= base.slots + bonus.slots and inventory.get_total_weight() <= base.weight + bonus.weight:
+		return true
+	if warn:
+		notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
+	return false
+
+# Menu actions select an existing unit, unlike a map pickup or a save restore.
+func equip_inventory_backpack(item) -> bool:
+	if item == null or item.item_type != "backpack" or inventory == null or not inventory.items.has(item):
+		return false
+	if not can_equip_backpack(item.item_name, true):
+		return false
+	if get_held_item() == item:
+		clear_hands()
+	equip_backpack(item.item_name, item)
+	var world := get_parent()
+	if world != null and world.has_method("_sync_local_player_inventory"):
+		world._sync_local_player_inventory()
+	return true
+
+func equip_backpack(item_name: String, source_item = null) -> void:
 	equipped_backpack = item_name
 	if inventory != null:
-		var marked := false
+		var worn = source_item if source_item != null else _equipped_item_for_slot("backpack")
 		for it in inventory.items:
 			if it == null or str(it.item_type) != "backpack":
 				continue
-			if not marked and not item_name.is_empty() and str(it.item_name) == item_name:
+			if it == worn and str(it.item_name) == item_name:
 				it.set_meta("equipped_slot", "backpack")
-				marked = true
 			elif str(it.get_meta("equipped_slot", "")) == "backpack":
 				it.remove_meta("equipped_slot")
 	_recalculate_carry_capacity()
@@ -4349,8 +4391,8 @@ func _compute_carry_capacity(with_backpack := true) -> Dictionary:
 		weight += float(bpc["weight"])
 	return {"slots": slots, "weight": weight}
 
-func backpack_capacity() -> Dictionary:
-	if equipped_backpack == "Mochila militar":
+func backpack_capacity(item_name: String = equipped_backpack) -> Dictionary:
+	if item_name == "Mochila militar":
 		return {"slots": MILITARY_BACKPACK_SLOTS, "weight": MILITARY_BACKPACK_WEIGHT}
 	return {"slots": SMALL_BACKPACK_SLOTS, "weight": SMALL_BACKPACK_WEIGHT}
 
@@ -4361,9 +4403,8 @@ func backpack_capacity() -> Dictionary:
 func _pack_backpack_drop_contents() -> Array:
 	if inventory == null:
 		return []
-	# Otra mochila en inventario → no hay pérdida de capacidad.
-	if _has_backpack_in_inventory():
-		return []
+	# Los repuestos sin equipar no dan capacidad: lo que no quepa en los
+	# bolsillos viaja dentro de la mochila soltada aunque quede otra guardada.
 	var slots: int = int(_compute_carry_capacity(false)["slots"])
 	var stored_count: int = inventory.get_stored_count() if inventory.has_method("get_stored_count") else inventory.items.size()
 	var overflow: int = stored_count - slots
@@ -5049,6 +5090,16 @@ func _fit_held_prop_to_palm(item) -> void:
 		pivot.position = -(pivot.basis * top_handle) + Vector3(0.0, 0.0, -0.09)
 		_hand_grip_curl = 0.72
 		return
+	if item_name == "Botas militares":
+		# Grip both inner collars. The longest axis is the sole, not a
+		# hanging edge like the folded garments below.
+		var height := ground_size.y if ground_size.y > 0.0 else bounds.size.y * MilitaryBoots.PICKUP_SCALE
+		pivot.basis = Basis(Vector3.RIGHT, PI)
+		pivot.scale = Vector3.ONE * (height / (model_scale * maxf(bounds.size.y, 0.001)))
+		var collars := bounds.position + bounds.size * Vector3(.5, .86, .2)
+		pivot.position = -(pivot.basis * collars)
+		_hand_grip_curl = 0.68
+		return
 	var is_hanging_bundle := item_type == "clothing" or item_name.begins_with("Piel de ") or item_name == "Tela de camuflaje"
 	if is_hanging_bundle:
 		var bundle_extent := 0.72
@@ -5216,6 +5267,7 @@ func _on_head_skeleton_updated() -> void:
 	_update_head_worn_items()
 
 func _on_third_person_mixer_applied() -> void:
+	_align_road_footing()
 	_aim_pitch_saved_rotations.clear()
 	if not _m4_saved_left_arm_poses.is_empty() and is_instance_valid(_ik_skel):
 		for entry in _m4_saved_left_arm_poses:
@@ -6205,14 +6257,15 @@ const SLOT_WET_WEIGHT := {"torso": 0.35, "legs": 0.30, "feet": 0.10, "hands": 0.
 func _equipped_item_for_slot(slot: String):
 	if inventory == null:
 		return null
-	var equipped_name := str(_equipped_slots.get(slot, ""))
-	for it in inventory.items:
-		if it != null and str(it.get_meta("equipped_slot", "")) == slot and str(it.item_name) == equipped_name:
-			return it
+	var equipped_name := equipped_backpack if slot == "backpack" else str(_equipped_slots.get(slot, ""))
 	if equipped_name.is_empty():
 		return null
 	for it in inventory.items:
-		if it != null and str(it.item_name) == equipped_name and str(it.get_meta("equipped_slot", "")) == "":
+		if it != null and str(it.get_meta("equipped_slot", "")) == slot and str(it.item_name) == equipped_name:
+			return it
+	for it in inventory.items:
+		if it != null and str(it.item_name) == equipped_name and str(it.get_meta("equipped_slot", "")) == "" \
+				and (slot != "backpack" or it.item_type == "backpack"):
 			return it
 	return null
 
@@ -6719,8 +6772,10 @@ func _setup_third_person_animation(character: Node3D) -> void:
 		var debug_skel_path := str(debug_anim_root.get_path_to(debug_skel))
 	var lib: AnimationLibrary = AnimationLibrary.new()
 	var skip_post_process := [THIRD_PERSON_EXTERNAL_SLEEP_ANIMATION, THIRD_PERSON_EXTERNAL_SIT_ANIMATION, THIRD_PERSON_EXTERNAL_RIFLE_SIT_ANIMATION, THIRD_PERSON_EXTERNAL_RIFLE_PRONE_ANIMATION, THIRD_PERSON_EXTERNAL_RIFLE_GETUP_ANIMATION, THIRD_PERSON_EXTERNAL_RIFLE_SIT_FIRE_ANIMATION, THIRD_PERSON_EXTERNAL_RIFLE_PRONE_FIRE_ANIMATION]
-	for anim_name in THIRD_PERSON_ANIMATION_LIBRARY.get_animation_list():
-		var src_anim: Animation = THIRD_PERSON_ANIMATION_LIBRARY.get_animation(anim_name)
+	if _third_person_animation_library == null:
+		_third_person_animation_library = load("res://assets/animations/third_person_animations.res")
+	for anim_name in _third_person_animation_library.get_animation_list():
+		var src_anim: Animation = _third_person_animation_library.get_animation(anim_name)
 		if src_anim == null:
 			continue
 		var copied := src_anim.duplicate(true)
@@ -8846,20 +8901,26 @@ func _store_held_item() -> void:
 	_sync_third_person_equipment(null)
 	_update_crosshair(false)
 
+func _prepare_torch_drop(item: Item) -> void:
+	set_meta("last_torch_durability", item.durability)
+	set_meta("last_torch_lit", item.is_lit_torch())
+	if item == get_held_item() and torch_light != null:
+		torch_light.visible = false
+
 func drop_inventory_item(index: int) -> void:
 	if inventory == null or index < 0 or index >= inventory.items.size():
 		return
 	var item = inventory.items[index]
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
+	# La instancia puesta se reconoce ANTES de sacarla del inventario: después
+	# la resolución por nombre ya no puede encontrarla.
+	var drop_worn_backpack: bool = item_type == "backpack" and (str(item.get_meta("equipped_slot", "")) == "backpack" or item == _equipped_item_for_slot("backpack"))
 	set_meta("last_dropped_camo", clothing_has_camo(item_name, item))
 	if CLOTHING_SLOTS.has(item_name):
 		unequip_clothing(item_name)
 	if item_type == "tool_torch":
-		set_meta("last_torch_durability", float(item.durability))
-		set_meta("last_torch_lit", torch_light != null and torch_light.visible)
-		if torch_light != null:
-			torch_light.visible = false
+		_prepare_torch_drop(item)
 	# Water bottles: append fill state to display name
 	if item_type == "water" and item_name == "Botella de agua":
 		if float(item.durability) >= float(item.max_durability):
@@ -8887,14 +8948,17 @@ func drop_inventory_item(index: int) -> void:
 		# El contenido anidado viaja con la unidad soltada solo cuando el stack
 		# sale del todo del inventario.
 		var packed: Array = []
+		var was_worn: bool = drop_worn_backpack
 		if inventory.items.find(item) < 0:
 			for c in item.contents:
 				if c != null:
 					packed.append(c.to_dict())
 			item.contents.clear()
-		# Only unequip the backpack once its last unit leaves the inventory — a
-		# stacked second backpack must keep the worn one equipped.
-		if not _has_backpack_in_inventory():
+		# Soltar la mochila puesta la desequipa aunque queden repuestos sin
+		# equipar: la capacidad baja a los bolsillos y lo que no quepa viaja
+		# dentro del drop en vez de desparramarse. Soltar solo un repuesto no
+		# cambia la capacidad, y una pila con otra unidad sigue equipada.
+		if was_worn and inventory.items.find(item) < 0:
 			# El exceso no cabe sin la mochila: viaja dentro del drop, no al suelo.
 			packed.append_array(_pack_backpack_drop_contents())
 			equipped_backpack = ""
@@ -8959,14 +9023,13 @@ func _throw_held_item(charge: float) -> void:
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
 	var item_weight := float(item.weight)
+	# Igual que al soltar: la instancia puesta se reconoce antes de retirarla.
+	var thrown_worn_backpack: bool = item_type == "backpack" and (str(item.get_meta("equipped_slot", "")) == "backpack" or item == _equipped_item_for_slot("backpack"))
 	# Mismo preprocesamiento que drop_inventory_item para agua/ropa/antorcha
 	if CLOTHING_SLOTS.has(item_name):
 		unequip_clothing(item_name)
 	if item_type == "tool_torch":
-		set_meta("last_torch_durability", float(item.durability))
-		set_meta("last_torch_lit", torch_light != null and torch_light.visible)
-		if torch_light != null:
-			torch_light.visible = false
+		_prepare_torch_drop(item)
 	if item_type == "water" and item_name == "Botella de agua":
 		if float(item.durability) >= float(item.max_durability):
 			item_name = "Botella de agua llena"
@@ -9001,12 +9064,13 @@ func _throw_held_item(charge: float) -> void:
 	# empaquetan dentro del drop (viajan por drop_data hasta el aterrizaje).
 	var thrown_contents: Array = []
 	if item_type == "backpack":
+		var thrown_worn: bool = thrown_worn_backpack
 		if idx >= 0 and inventory.items.find(item) < 0:
 			for c in item.contents:
 				if c != null:
 					thrown_contents.append(c.to_dict())
 			item.contents.clear()
-		if not _has_backpack_in_inventory():
+		if thrown_worn and inventory.items.find(item) < 0:
 			thrown_contents.append_array(_pack_backpack_drop_contents())
 			equipped_backpack = ""
 			_recalculate_carry_capacity()
@@ -9073,6 +9137,10 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 		"contents": contents,
 		"pelt": pelt_species
 	}
+	# Other inventory drops may happen while this item is in flight.
+	var durability := float(get_meta("last_dropped_durability", 0.0))
+	var capacity := float(get_meta("last_dropped_max_durability", 0.0))
+	var torch_lit: bool = item_type == "tool_torch" and get_meta("last_torch_lit", false)
 	# Monitorear colisiones para detectar aterrizaje
 	var landed := false
 	var land_pos := start_pos
@@ -9133,6 +9201,11 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 	if not landed_contents.is_empty():
 		set_meta("pending_backpack_contents", landed_contents)
 	set_meta("last_dropped_pelt", str(drop_data.get("pelt", "")))
+	set_meta("last_dropped_durability", durability)
+	set_meta("last_dropped_max_durability", capacity)
+	if item_type == "tool_torch":
+		set_meta("last_torch_durability", durability)
+		set_meta("last_torch_lit", torch_lit)
 	item_dropped.emit(
 		drop_data["item_name"], drop_data["item_type"],
 		drop_data["item_weight"], 1, drop_data["item_use_value"],
@@ -9638,6 +9711,9 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 func _add_named_held_model(path: String, label: String) -> bool:
 	if not _try_add_model_to_parent(third_person_hand_item_root, path, label, Vector3.ZERO, Vector3.ZERO, Vector3.ONE):
 		return false
+	if path == MilitaryBoots.PICKUP:
+		# Keep the authored metres for _fit_held_prop_to_palm.
+		return true
 	var node := third_person_hand_item_root.get_node_or_null(label) as Node3D
 	if node == null:
 		return false
@@ -9713,7 +9789,8 @@ func _build_held_clothing(item_name: String, held_item = null) -> void:
 			"Linterna frontal": path = GameConst.HEADLAMP_MODEL
 			"Guantes survival", "Guantes de trabajo", "Guantes militares": path = GameConst.GARDEN_GLOVES_MODEL
 			"Guantes de piel": path = "res://assets/characters/adapted/pickup_soldier_hands.glb"
-			"Botas militares", "Botas de piel": path = "res://assets/characters/adapted/pickup_military_boots.glb"
+			"Botas militares": path = MilitaryBoots.PICKUP
+			"Botas de piel": path = "res://assets/characters/adapted/pickup_military_boots.glb"
 			"Chaqueta de piel", "Chaqueta militar", "Chaqueta militar azul", "Chaqueta militar negra II", "Chaqueta camuflaje", "Chaqueta camuflaje desert":
 				path = "res://assets/characters/adapted/pickup_soldier_torso.glb"
 			_:
@@ -9784,7 +9861,7 @@ func _build_third_person_backpack() -> void:
 	bp_node.position = center_offset
 	if equipped_backpack == "Mochila militar":
 		bp_node.position.y -= 0.07
-		if clothing_has_camo(equipped_backpack):
+		if clothing_has_camo(equipped_backpack, _equipped_item_for_slot("backpack")):
 			MilitaryJackets.apply_woodland_camo_recursive(bp_node)
 	bp_node.rotation_degrees = Vector3(0, 180, 0)
 	third_person_back_item_root.add_child(bp_node)
@@ -12669,6 +12746,25 @@ var _cached_foot_bones: Array[int] = []
 var _cached_hip_bone: int = -1
 var _cached_bones_skel: Skeleton3D = null
 
+func _align_road_footing() -> void:
+	if is_dead or is_jumping or is_in_water or is_sitting or is_prone or is_sleeping \
+			or is_instance_valid(rowing_boat) or is_climbing_ladder or _stairs_grace > 0.0 \
+			or (not is_puppet and not is_on_floor()) or not is_instance_valid(_anim_skel_cache):
+		return
+	if is_puppet:
+		var clip := _puppet_anim.to_lower()
+		if clip.contains("swim") or clip.contains("stair") or clip.contains("ladder") or clip.contains("jump") \
+				or clip.contains("prone") or clip.contains("sit") or clip.contains("sleep") or _puppet_anim == third_person_ladder_animation:
+			return
+	var world := get_parent()
+	if not is_instance_valid(world) or not world.has_method("_paved_support"):
+		return
+	var support: Vector4 = world._paved_support(global_position)
+	if support.w > 0:
+		if _road_footing == null:
+			_road_footing = RoadFooting.new()
+		_road_footing.align(self, _anim_skel_cache, support)
+
 func _compute_skeleton_ground_target_y(bob: float = 0.0) -> float:
 	var target_y := third_person_ground_offset + bob + _water_sink
 	if third_person_model == null:
@@ -13547,7 +13643,7 @@ func _update_sailing_pose() -> void:
 func _load_rowing_animation() -> void:
 	if third_person_animation_player == null or third_person_animation_player.has_animation(_rowing_animation):
 		return
-	var source: Node = preload("res://assets/animations/rowing.glb").instantiate()
+	var source := _load_external_node3d("res://assets/animations/rowing.glb")
 	var source_player := _find_animation_player(source)
 	var source_skeleton := _find_skeleton(source)
 	var target_skeleton := _find_skeleton(third_person_model)
@@ -14448,40 +14544,6 @@ func _find_interactable_owner(node):
 func get_aim_screen_offset() -> Vector2:
 	return _aim_screen_offset
 
-func _find_nearby_world_action():
-	var scene := get_tree().current_scene
-	if scene == null:
-		return null
-	var forward := -global_transform.basis.z.normalized()
-	var eye := global_position + Vector3(0.0, 1.2, 0.0)
-	var best = null
-	var best_score := 9999.0
-	# Opt: usar distance_squared_to para el filtro rápido (evita sqrt)
-	const MAX_DIST_SQ := 4.2 * 4.2  # = 17.64
-	for node in get_tree().get_nodes_in_group("world_actions"):
-		if not node is Node3D:
-			continue
-		if node.get("depleted") == true and node.get("repeatable") == false:
-			continue
-		var action := node as Node3D
-		var to_action := action.global_position - eye
-		# Filtro rápido sin sqrt
-		if to_action.length_squared() > MAX_DIST_SQ:
-			continue
-		var flat := Vector3(to_action.x, 0.0, to_action.z)
-		if flat.length_squared() <= 0.0025:  # 0.05 * 0.05
-			continue
-		var facing := forward.dot(flat.normalized())
-		if facing < 0.42:
-			continue
-		# Solo aquí hacemos sqrt para el score final (inevitable)
-		var distance := to_action.length()
-		var score := distance - facing * 1.6
-		if score < best_score:
-			best_score = score
-			best = node
-	return best
-
 # Only one torch burns at a time: when lighting a stacked torch, split one
 # unit off so the unlit remainder keeps stacking and the lit unit stays single.
 func _split_torch_for_lighting(held):
@@ -14492,6 +14554,7 @@ func _split_torch_for_lighting(held):
 	lit_torch.quantity = 1
 	inventory.items.append(lit_torch)
 	_held_item_reference = lit_torch
+	held_index = inventory.items.size() - 1
 	inventory.changed.emit()
 	return lit_torch
 
@@ -14590,9 +14653,9 @@ func _toggle_flashlight() -> void:
 		if held.is_broken():
 			notice.emit(GameLang.t("La antorcha está gastada.", "The torch is spent."))
 			return
-		if torch_light.visible:
-			torch_light.visible = false
+		if held.is_lit_torch():
 			held.set_meta("torch_lit", false)
+			_update_torch(0.0)
 			notice.emit(GameLang.t("Antorcha apagada.", "Torch extinguished."))
 			return
 		if not inventory.has_item_name("Cerillas"):
@@ -14610,16 +14673,16 @@ func _toggle_flashlight() -> void:
 				return
 			inventory.consume_item_name("Palo", 2)
 			inventory.changed.emit()
-			torch_light.visible = true
 			held = _split_torch_for_lighting(held)
 			held.set_meta("torch_lit", true)
+			_update_torch(0.0)
 			notice.emit(GameLang.t("Antorcha encendida frotando palos.", "Torch lit by rubbing sticks."))
 			return
 		inventory.consume_match_charge()
 		inventory.changed.emit()
-		torch_light.visible = true
 		held = _split_torch_for_lighting(held)
 		held.set_meta("torch_lit", true)
+		_update_torch(0.0)
 		notice.emit(GameLang.t("Antorcha encendida con cerillas.", "Torch lit with matches."))
 		return
 	if not inventory.has_item_type("tool"):
@@ -15605,33 +15668,18 @@ func _clear_torch_attachment() -> void:
 			child.queue_free()
 
 func _update_torch(delta: float) -> void:
-	if torch_light == null:
-		return
 	var held = get_held_item()
+	var burning: bool = held != null and held.is_lit_torch()
+	if torch_light != null:
+		torch_light.visible = burning
 	if held == null or str(held.item_type) != "tool_torch":
-		if torch_light.visible:
-			torch_light.visible = false
 		return
-	if held.is_broken():
-		if torch_light.visible:
-			torch_light.visible = false
-			notice.emit(GameLang.t("La antorcha se ha apagado.", "The torch has gone out."))
-		held.set_meta("torch_lit", false)
-		# Transform broken torch into a stick
-		held.item_name = "Palo"
-		held.item_type = "resource"
-		_sync_held_item()
-		return
-	var should_be_lit: bool = held.has_meta("torch_lit") and bool(held.get_meta("torch_lit", false))
-	if should_be_lit and not torch_light.visible:
-		torch_light.visible = true
-	if not should_be_lit and torch_light.visible:
-		torch_light.visible = false
-	if torch_light.visible:
-		held.reduce_durability(delta * 2.0)
+	if burning:
+		held.reduce_durability(delta * ItemScript.TORCH_BURN_RATE)
 		var pct: float = held.durability_pct()
-		torch_light.light_energy = 1.0 + 4.0 * clamp(pct, 0.0, 1.0)
-		torch_light.light_color = Color(1.0, 0.6 + 0.3 * clamp(pct, 0.0, 1.0), 0.2 + 0.2 * clamp(pct, 0.0, 1.0))
+		if torch_light != null:
+			torch_light.light_energy = 1.0 + 4.0 * clamp(pct, 0.0, 1.0)
+			torch_light.light_color = Color(1.0, 0.6 + 0.3 * clamp(pct, 0.0, 1.0), 0.2 + 0.2 * clamp(pct, 0.0, 1.0))
 		stats.apply_external_heat(delta * 1.5 * pct, 37.5)
 		if wetness > 0.0 or _any_equipped_wet():
 			apply_warmth_drying(delta * 0.03 * pct)
@@ -15639,12 +15687,15 @@ func _update_torch(delta: float) -> void:
 		if _stats_emit_timer >= 0.25:
 			_stats_emit_timer = 0.0
 			stats.changed.emit()
-		if held.is_broken():
+	if held.is_broken():
+		if torch_light != null:
 			torch_light.visible = false
+		if burning:
 			notice.emit(GameLang.t("La antorcha se ha apagado.", "The torch has gone out."))
-			held.item_name = "Palo"
-			held.item_type = "resource"
-			_sync_held_item()
+		held.remove_meta("torch_lit")
+		held.item_name = "Palo"
+		held.item_type = "resource"
+		_sync_held_item()
 
 #endregion
 
@@ -17002,6 +17053,7 @@ func prepare_combat_effects() -> void:
 			_warm.free()
 	for kind in ["soldier", "mboots", "gloves"]:
 		MaterialFactory.make_clothing_material(kind, Color.WHITE)
+	MilitaryBoots.prepare()
 	MaterialFactory.make_camo_texture(Color(0.18, 0.22, 0.13))
 	Shotgun.prepare_hands()
 	var hand_mesh := _find_mesh_in_third_person("Desnudo_hands")
@@ -18487,15 +18539,16 @@ func _quick_use_held_item_impl() -> void:
 					target.interact(self)
 
 func _eat_action() -> void:
-	# Una accion comestible apuntada tiene prioridad: el prompt muestra
-	# "[M] Comer" sobre ese objeto, asi que M debe comerlo a el y no el
-	# objeto que ya llevamos en la mano (p.ej. un pez sostenido).
-	var target = _get_interaction_target()
+	if _interact_busy or _consumption_pending or is_dead:
+		return
+	# M uses the reticle, not the proximity fallback used by C.
+	var target = _get_aimed_interaction_target()
 	if target != null and target is WorldAction:
 		if target.action_type == "eat_food" or target.action_type == "wolf_meat_raw" or target.action_type == "bird_meat_raw":
 			var main := get_tree().current_scene
 			if main != null and main.has_method("handle_world_action_eat"):
 				main.handle_world_action_eat(target, self)
+				_eat_shortcut_serial = _action_serial
 			else:
 				target.interact(self)
 			return
@@ -18518,8 +18571,8 @@ func _light_action() -> void:
 func clothing_has_camo(item_name: String, item = null) -> bool:
 	if SURVIVAL_CLOTHING.get(item_name, {}).has("camo"):
 		return true
-	if item != null and item.has_meta("clothing_camo"):
-		return bool(item.get_meta("clothing_camo"))
+	if item != null and (item.has_meta("clothing_camo") or item.item_type == "backpack"):
+		return bool(item.get_meta("clothing_camo", false))
 	if inventory != null:
 		for candidate in inventory.items:
 			if candidate.item_name == item_name and candidate.has_meta("clothing_camo"):

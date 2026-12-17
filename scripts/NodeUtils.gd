@@ -7,22 +7,21 @@ static func collect_mesh_instances(root: Node, result: Array) -> void:
 	for child in root.get_children():
 		collect_mesh_instances(child, result)
 
-static func raycast_ground_y(space_state: PhysicsDirectSpaceState3D, pos: Vector3, from_y: float = 100.0) -> float:
-	var exclude_rids: Array = []
-	for _attempt in range(8):
-		var query := PhysicsRayQueryParameters3D.create(Vector3(pos.x, from_y, pos.z), Vector3(pos.x, -200.0, pos.z))
-		query.collide_with_bodies = true
-		query.collide_with_areas = false
-		query.exclude = exclude_rids
+static func raycast_ground_y(space_state: PhysicsDirectSpaceState3D, pos: Vector3, from_y: float = 100.0, fallback := 0.0) -> float:
+	# Solid floors and decks only. Pickup interaction boxes are bodies on
+	# layer 2, not Area3Ds. Fruit trunks also have a solid layer-1 action.
+	var query := PhysicsRayQueryParameters3D.create(Vector3(pos.x, from_y, pos.z), Vector3(pos.x, -200.0, pos.z), 1 | 4)
+	var exclude_rids: Array[RID] = []
+	while true:
 		var hit := space_state.intersect_ray(query)
 		if hit.is_empty():
-			return 0.0
-		var collider = hit["collider"]
-		if collider is Node and (collider as Node).is_in_group("prop_collision"):
-			exclude_rids.append(hit["rid"])
-			continue
-		return float(hit["position"].y)
-	return 0.0
+			break
+		var collider := hit.collider as Node
+		if collider == null or not (collider.is_in_group("prop_collision") or collider.is_in_group("world_actions")):
+			return hit.position.y
+		exclude_rids.append(hit.rid)
+		query.exclude = exclude_rids
+	return fallback
 
 static func get_node_world_aabb_height(node: Node3D) -> float:
 	node.force_update_transform()

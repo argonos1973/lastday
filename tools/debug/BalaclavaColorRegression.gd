@@ -70,6 +70,8 @@ func run() -> void:
 	_actor = Actor.new()
 	root.add_child(_actor)
 	_actor.stats = preload("res://scripts/SurvivalStats.gd").new()
+	_actor.add_child(_actor.stats)
+	_actor.stats.set_process(false)
 	_actor.inventory = preload("res://scripts/Inventory.gd").new()
 	_actor.add_child(_actor.inventory)
 	_actor.setup_as_puppet()
@@ -132,6 +134,8 @@ func run() -> void:
 
 	# --- 4. Thumbnail colors ------------------------------------------------
 	var hud = preload("res://scripts/HUD.gd").new()
+	hud.process_mode = Node.PROCESS_MODE_DISABLED
+	_main.add_child(hud)
 	var thumb: Dictionary = hud._clothing_thumbnail_colors(item)
 	ok((thumb["tint"] as Color).a <= 0.0 and (thumb["camo"] as Color).a <= 0.0, "corrupted balaclava thumbnail is texture-driven (got %s)" % thumb)
 	var top_thumb: Dictionary = hud._clothing_thumbnail_colors(top_item)

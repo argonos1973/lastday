@@ -3,13 +3,10 @@ extends SceneTree
 const ItemScript = preload("res://scripts/Item.gd")
 
 class TestPlayer extends "res://scripts/PlayerController.gd":
-	var forced_target = null
 	func _create_body() -> void:
 		pass
 	func _capture_mouse() -> void:
 		pass
-	func _get_interaction_target():
-		return forced_target
 
 class TestWorld extends "res://scripts/Main.gd":
 	func _ready() -> void:
@@ -60,6 +57,16 @@ func _eat_fig_via_player(player: Node, idx: int) -> void:
 	player._use_inventory_index(idx)
 	if not was_in_hand and player.held_index == idx:
 		player._eat_held_item()
+
+func _press_eat(actor: TestPlayer) -> void:
+	if DisplayServer.get_name() == "headless":
+		actor._eat_action()
+		return
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = KEY_M
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor._input(event)
 
 func _initialize() -> void:
 	print("=== EatStackRegression ===")
@@ -119,14 +126,14 @@ func _initialize() -> void:
 	pile.set_meta("item_spoilage", 0.0)
 	# El commit revalida el alcance: el comensal debe seguir junto a la pila.
 	player.global_position = pile.global_position
-	world.handle_world_action_eat(pile, player)
-	await create_timer(1.4).timeout
+	# The pickup gesture is followed by a separate timed meal.
+	await world.handle_world_action_eat(pile, player)
 	check(not pile.depleted and int(pile.get_meta("item_quantity", 0)) == 2, "Eating from a 3-fig pile leaves qty 2 (got %d, depleted=%s)" % [int(pile.get_meta("item_quantity", 0)), pile.depleted])
-	world.handle_world_action_eat(pile, player)
-	await create_timer(1.4).timeout
+	check(world._dropped_items.size() == 1 and world._dropped_items[0].qty == 2, "Partial pile persists once with two figs")
+	await world.handle_world_action_eat(pile, player)
 	check(not pile.depleted and int(pile.get_meta("item_quantity", 0)) == 1, "Second eat leaves qty 1 (got %d, depleted=%s)" % [int(pile.get_meta("item_quantity", 0)), pile.depleted])
-	world.handle_world_action_eat(pile, player)
-	await create_timer(1.4).timeout
+	check(world._dropped_items.size() == 1 and world._dropped_items[0].qty == 1, "Second meal updates the same pile")
+	await world.handle_world_action_eat(pile, player)
 	check(pile.depleted, "Third eat depletes the pile")
 	# Drop tracking stays consistent: partial eats keep the entry, the last one removes it.
 	check(world._dropped_items.is_empty(), "Depleted pile leaves no drop record")
@@ -169,31 +176,77 @@ func _initialize() -> void:
 	var fish_idx: int = _slots_of(eat_player, "Pez crudo")[0]
 	eat_player._select_held_item(fish_idx)
 	check(eat_player.get_held_item() != null and str(eat_player.get_held_item().item_name) == "Pez crudo", "Fish is in hand")
-	var seta = eat_world._create_world_action("regression_seta", "eat_food", "Seta", Vector3(1, 0, 1), Vector3.ONE, Color.WHITE, false, false)
+	# Use the real reticle. The nearest food is not the one under the camera ray.
+	eat_player.position = Vector3(30, 0, 30)
+	eat_player.camera = Camera3D.new()
+	eat_player.add_child(eat_player.camera)
+	eat_player.camera.position = Vector3(0, 1.5, 2)
+	eat_player.raycast = InteractionRaycast.new()
+	eat_player.raycast.interaction_distance = eat_player.interaction_distance
+	eat_player.camera.add_child(eat_player.raycast)
+	var near_food = eat_world._create_world_action("other_food", "eat_food", "Higo", Vector3(30.45, 0, 29.35), Vector3.ONE * .2, Color.WHITE, false, false)
+	near_food.set_meta("item_name", "Higo")
+	near_food.set_meta("item_type", "food")
+	var seta = eat_world._create_world_action("regression_seta", "eat_food", "Seta", Vector3(30, 0, 28), Vector3.ONE * .2, Color.WHITE, false, false)
 	seta.set_meta("item_name", "Seta")
 	seta.set_meta("item_type", "food")
 	seta.set_meta("item_use_value", 8.0)
 	seta.set_meta("item_spoilage", 0.0)
-	eat_player.forced_target = seta
-	eat_player._eat_action()
-	await create_timer(1.5).timeout
+	eat_player.camera.look_at(seta.global_position + Vector3.UP * .1)
+	await physics_frame
+	await physics_frame
+	check(eat_player._get_interaction_target() == seta, "Camera selects the aimed mushroom over nearer food")
+	if DisplayServer.get_name() != "headless":
+		# A second click on the same target must cancel, not start it again.
+		var rmb := InputEventMouseButton.new()
+		rmb.button_index = MOUSE_BUTTON_RIGHT
+		rmb.pressed = true
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		eat_player._input(rmb)
+		await process_frame
+		await process_frame
+		check(eat_player._interact_busy, "Right click starts the advertised ground action")
+		eat_player._input(rmb)
+		await create_timer(.2).timeout
+		check(not eat_player._interact_busy and eat_player._ground_gesture == null
+			and not seta.depleted and eat_player.stats.hunger == 50.0,
+			"Right click during pickup cancels without immediately restarting the action")
+	_press_eat(eat_player)
+	await create_timer(PlayerController.GroundGesture.DURATION + .35).timeout
+	check(eat_player._ground_gesture != null and eat_player._ground_gesture.phase == "eat",
+		"Second press is during the actual meal")
+	_press_eat(eat_player)
+	var timeout := create_timer(5.0)
+	while eat_player._interact_busy and timeout.time_left > 0.0:
+		await process_frame
+	check(not eat_player._interact_busy, "Targeted meal completes before the next action")
 	check(_count_name(eat_player, "Pez crudo") == 1, "M on a targeted mushroom keeps the held fish (got %d)" % _count_name(eat_player, "Pez crudo"))
-	check(seta.depleted, "M on a targeted mushroom eats the mushroom")
+	check(seta.depleted and not near_food.depleted, "M eats only the targeted mushroom")
+	check(_count_name(eat_player, "Seta") == 1, "The mushroom in the pack is untouched")
 
-	# Case 8: M with food in hand and no eatable target still eats the held item.
-	eat_player.forced_target = null
-	eat_player._consumption_pending = false
-	eat_player._eat_action()
+	# Case 8: C can still collect nearby food, but looking away makes M use the hand.
+	eat_player.camera.rotation = Vector3.ZERO
+	await physics_frame
+	check(eat_player._get_aimed_interaction_target() == null, "Nothing under the reticle")
+	var nearby = eat_player._get_interaction_target()
+	check(nearby == near_food, "Proximity pickup still works without aiming")
+	var prompt: String = eat_player.raycast.get_default_text(nearby, eat_player)
+	check(prompt.contains("[C]") and not prompt.contains("[M]"), "Nearby food only advertises pickup until aimed")
+	_press_eat(eat_player)
+	await process_frame
+	await process_frame
+	_press_eat(eat_player)
 	await create_timer(2.2).timeout
 	check(_count_name(eat_player, "Pez crudo") == 0, "M with no target eats the held fish (got %d)" % _count_name(eat_player, "Pez crudo"))
+	check(not near_food.depleted and not eat_player._interact_busy, "M does not start a nearby ground transaction")
 
 	# Case 9: M with EMPTY hands must never pull food straight from inventory.
 	_add_raw_stack(eat_player, "Higo", 0.10, 2, 12.0)
 	eat_player.clear_hands()
-	eat_player._consumption_pending = false
-	eat_player._eat_action()
+	_press_eat(eat_player)
 	await create_timer(2.2).timeout
 	check(_count_name(eat_player, "Higo") == 2, "M with empty hands eats nothing from inventory (got %d)" % _count_name(eat_player, "Higo"))
+	check(not near_food.depleted and not eat_player._interact_busy, "Empty hands do not consume nearby food either")
 
 	player.free()
 	world.free()

@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled;
 
 uniform bool farm_track = false;
+uniform float paved_length = 0.0;
 uniform sampler2D aggregate : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 
 float hash21(vec2 p) {
@@ -29,6 +30,9 @@ void fragment() {
 	// COLOR.g: submerged factor inside river channel
 	float across = UV2.x;
 	float distance_along = UV2.y;
+	if (paved_length > 0.0 && (distance_along < 0.0 || distance_along > paved_length)) {
+		discard;
+	}
 	float river_prox = clamp(COLOR.r, 0.0, 1.0);
 	float submerged = clamp(COLOR.g, 0.0, 1.0);
 

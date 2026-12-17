@@ -81,6 +81,7 @@ func _run() -> void:
 	var receiver := TestPlayer.new()
 	world.add_child(receiver)
 	receiver.stats = preload("res://scripts/SurvivalStats.gd").new()
+	receiver.add_child(receiver.stats)
 	world.player = receiver
 	receiver.stats.hunger = 40.0
 	receiver.stats.thirst = 30.0

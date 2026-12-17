@@ -16,30 +16,24 @@ var _current_save: Dictionary = {}
 var _auto_save_enabled: bool = false
 var _saved_on_quit: bool = false
 
-func _ready() -> void:
-	pass
-
-func _process(_delta: float) -> void:
-	if not _auto_save_enabled or _saved_on_quit:
-		return
-	var main = get_tree().current_scene
-	if main == null or not is_instance_valid(main):
-		return
-	if not ("_quit_active" in main):
-		return
-	if main._quit_active:
-		_do_save(main)
-
 func enable_auto_save() -> void:
 	_auto_save_enabled = true
 	_saved_on_quit = false
 
+func save_on_quit(main: Node) -> void:
+	# The countdown is cancellable. Only its completion or a window close
+	# can commit the last live snapshot and rotate the previous backup.
+	if _auto_save_enabled and not _saved_on_quit and is_instance_valid(main):
+		_do_save(main)
+
 func _do_save(main: Node) -> void:
 	_saved_on_quit = true
-	if "net" in main and main.net != null and main.net.is_connected:
-		# Connected modes save through the server-save path, never the single-player file
-		if main.has_method("_save_world_change_silent"):
+	if SaveGameHooks.is_multiplayer_world(main):
+		# Dedicated close notifications already go through Main's stop path.
+		if main.net != null and main.net.is_host and not main.net.is_dedicated_server and main.has_method("_save_world_change_silent"):
 			main._save_world_change_silent()
+			if main.has_method("_wait_pending_server_save"):
+				main._wait_pending_server_save()
 		return
 	if "game_over" in main and main.game_over:
 		return
@@ -50,17 +44,12 @@ func _do_save(main: Node) -> void:
 		return
 	if not player.is_inside_tree():
 		return
-	var SaveGameHooksScript = load("res://scripts/SaveGameHooks.gd")
-	if SaveGameHooksScript == null:
-		return
 	print("[SAVE] Saving on quit at pos=", player.global_position)
-	save_game(SaveGameHooksScript.collect_player_data(player), SaveGameHooksScript.collect_world_data(main))
+	save_game(SaveGameHooks.collect_player_data(player), SaveGameHooks.collect_world_data(main))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		var main = get_tree().current_scene
-		if main != null and is_instance_valid(main) and not _saved_on_quit:
-			_do_save(main)
+		save_on_quit(get_tree().current_scene)
 
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
@@ -101,7 +90,8 @@ func has_server_save() -> bool:
 	return FileAccess.file_exists(SERVER_SAVE_PATH)
 
 func load_server_game() -> Dictionary:
-	return _read_save(SERVER_SAVE_PATH, SERVER_BACKUP_PATH)
+	var parsed := _read_save(SERVER_SAVE_PATH, SERVER_BACKUP_PATH)
+	return parsed if parsed.is_empty() else _migrate_save(parsed)
 
 func delete_server_save() -> void:
 	if has_server_save():
@@ -194,9 +184,7 @@ func _migrate_save(data: Dictionary) -> Dictionary:
 			var migrated := {}
 			for fire_name in cft.keys():
 				var ts: int = int(cft[fire_name])
-				var remaining: int = ts - int(now)
-				if remaining > 0:
-					migrated[fire_name] = remaining
+				migrated[fire_name] = maxi(0, ts - now)
 			(data["world"] as Dictionary)["campfire_fire_timers"] = migrated
 		data["version"] = SAVE_VERSION
 	return data

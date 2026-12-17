@@ -34,8 +34,9 @@ func check(ok: bool, label: String) -> void:
 
 func _count_blood(scene: Node) -> int:
 	var n := 0
-	for c in scene.get_children():
-		if str(c.name).begins_with("BloodDrops"):
+	# Pooled emitters also exist while idle or warming up with zero particles.
+	for drops: GPUParticles3D in scene.find_children("BloodDrops*", "GPUParticles3D", true, false):
+		if drops.emitting and drops.amount_ratio > 0.0:
 			n += 1
 	return n
 

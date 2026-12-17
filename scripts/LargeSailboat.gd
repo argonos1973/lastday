@@ -185,7 +185,7 @@ func _ready() -> void:
 		(_fishing_line.get_meta("rope_material") as StandardMaterial3D).albedo_color = Color(.88, .93, .88)
 		_galley_heat = visual.find_child("GalleyHeat", true, false)
 		_galley_heat.hide()
-		_fish_prop = preload("res://assets/models/props/fish.glb").instantiate()
+		_fish_prop = load("res://assets/models/props/fish.glb").instantiate()
 		_fish_prop.scale *= GameConst.CATCH_LENGTH / GameConst.FISH_PROP_LENGTH
 		_fish_prop.hide()
 		visual.add_child(_fish_prop)
@@ -207,7 +207,7 @@ func _wash_sections() -> Array:
 
 
 func _detail_model() -> PackedScene:
-	return preload("res://assets/models/props/cruiser_details.glb")
+	return load("res://assets/models/props/cruiser_details.glb")
 
 
 func _create_visual() -> Node3D:
@@ -240,7 +240,7 @@ func _create_visual() -> Node3D:
 		if cloth != null:
 			cloth.set_shader_parameter("cruiser_stripes", 1.0)
 			cloth.set_shader_parameter("cloth", Color(.98, .98, .97))
-	var fittings: Node3D = preload("res://assets/models/props/sloop_deckhouse.glb").instantiate()
+	var fittings: Node3D = load("res://assets/models/props/sloop_deckhouse.glb").instantiate()
 	assembly.add_child(fittings)
 	_apply_cruiser_finish(fittings)
 	_wheel = fittings.find_child("Wheel", true, false)
@@ -248,7 +248,7 @@ func _create_visual() -> Node3D:
 	if _anchor != null:
 		_anchor_home = _anchor.transform
 	var fibre := ShaderMaterial.new()
-	fibre.shader = preload("res://shaders/tow_rope.gdshader")
+	fibre.shader = load("res://shaders/tow_rope.gdshader")
 	for rope: MeshInstance3D in _ropes.values():
 		rope.mesh = ArrayMesh.new()
 		rope.material_override = null
@@ -345,7 +345,7 @@ func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
 	mat.roughness = .95
 	if mesh_name == "TowRope":
 		var fibre := ShaderMaterial.new()
-		fibre.shader = preload("res://shaders/tow_rope.gdshader")
+		fibre.shader = load("res://shaders/tow_rope.gdshader")
 		rope.set_meta("rope_material", fibre)
 	else:
 		mat.albedo_color = Color(.22,.25,.26)

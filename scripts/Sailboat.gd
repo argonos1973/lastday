@@ -11,7 +11,6 @@ extends "res://scripts/EastBoat.gd"
 ## heel > 0: mast leaning to port. rudder > 0: steering the bow to port.
 const Wind := preload("res://scripts/SeaWind.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
-const SAIL_SHADER := preload("res://shaders/sail.gdshader")
 const SAILBOAT_MODEL := "res://assets/models/props/sailboat.glb"
 const WOOD_TEXTURE := "res://assets/models/props/rowboat_animated_rowboat_wood_diff_2k.jpg"
 const BERTH := Vector3(514.0, .065, 680.0)
@@ -138,7 +137,7 @@ func _ready() -> void:
 			part.visibility_range_end = 85.0
 
 func _detail_model() -> PackedScene:
-	return preload("res://assets/models/props/sloop_details.glb")
+	return load("res://assets/models/props/sloop_details.glb")
 
 # Transverse and longitudinal scales, relative to Esperanza's waterline.
 func _water_fx_scale() -> Vector2:
@@ -178,7 +177,7 @@ func _create_visual() -> Node3D:
 			var key := str(base.resource_name)
 			if str(m.name) in ["MainSail", "JibSail"]:
 				var sail := ShaderMaterial.new()
-				sail.shader = SAIL_SHADER
+				sail.shader = load("res://shaders/sail.gdshader")
 				var is_jib := str(m.name) == "JibSail"
 				sail.set_shader_parameter("jib", 1.0 if is_jib else 0.0)
 				sail.set_shader_parameter("chord_foot", 2.4 if is_jib else 3.2)

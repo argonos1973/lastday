@@ -103,6 +103,7 @@ func run() -> void:
 	var world := TestWorld.new()
 	root.add_child(world)
 	world.net = TestNetwork.new()
+	world.add_child(world.net)
 	var hud_stub = TestHUD.new()
 	world.add_child(hud_stub)
 	world.hud = hud_stub
@@ -134,6 +135,7 @@ func run() -> void:
 	player._recalculate_carry_capacity()
 
 	var bp_action = _make_pickup_action(world, "bp_pick_1", "Mochila pequena", "backpack", 0.9)
+	bp_action.set_meta("contents", [ItemScript.create("Piedra", "resource", .5, 100).to_dict()])
 	await world.handle_world_action_collect(bp_action, player)
 
 	check(player.equipped_backpack == "Mochila pequena", "Swap equips the picked backpack")
@@ -147,6 +149,20 @@ func run() -> void:
 	check(mil_drops == 1, "Exactly one military backpack lands on the ground (got %d)" % mil_drops)
 	check(_count_type(player.inventory.items, "backpack") == 2,
 		"Inventory keeps spare + newly equipped backpack (got %d)" % _count_type(player.inventory.items, "backpack"))
+	# The spare comes first. After a local reload, swapping must still drop
+	# the heavy bag and leave the empty spare in inventory.
+	var data: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_player_data(player)))
+	var restored := TestPlayer.new()
+	world.add_child(restored)
+	SaveGameHooks.apply_saved_player_data(restored, data)
+	restored.inventory.merge_stacks()
+	check(world._pickup_and_swap_backpack(null, restored, ItemScript.create("Mochila militar", "backpack", 1.8)),
+		"Can swap the loaded bag")
+	var cargo: Array = restored.get_meta("pending_backpack_contents", [])
+	var left: Array = restored.inventory.items.filter(func(it): return it.item_name == "Mochila pequena")
+	check(cargo.size() == 1 and cargo[0].name == "Piedra" and cargo[0].quantity == 100
+		and left.size() == 1 and left[0].contents.is_empty(), "Swap after loading drops the worn bag's cargo, not the spare")
+	restored.free()
 	drops.clear()
 	drop_pelts.clear()
 

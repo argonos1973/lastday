@@ -37,9 +37,13 @@ func run():
   var car_pos:Vector3=preload("res://scripts/CityStreetscape.gd").CAR_POSITIONS[i]
   var nearest_lane:=minf(absf(car_pos.x),absf(car_pos.x-64))
   check(nearest_lane-1.0>6.0,"parked car leaves pavement clear")
- var pavement: MultiMeshInstance3D=world.get_node("DistrictPavements")
- check(absf(pavement.multimesh.mesh.get_aabb().size.y-.12)<.01,"pavement module is 12 cm high")
+ check(world.find_children("*","VisualInstance3D",true,false).is_empty(),"dedicated city has no visual nodes")
+ check(not ResourceLoader.has_cached(district.asset_path(0)) and not ResourceLoader.has_cached("res://assets/models/environment/city/clock_tower.glb"),"no building or tower GLB on server")
  check(world.has_node("DistrictPavementCollision"),"server pavement collider")
+ var pavement: CollisionShape3D=world.get_node("DistrictPavementCollision").get_child(0)
+ var bounds := AABB()
+ for v in pavement.shape.get_faces(): bounds=bounds.expand(v)
+ check(absf(bounds.size.y-.12)<.01,"pavement collision is 12 cm high")
  for i in range(preload("res://scripts/CityStreetscape.gd").STREET_LAMP_OFFSETS.size()):
   check(world.has_node("CityStreetLamp_%02dCollision" % i),"server street lamp collider %d" % i)
  check(world.has_node("CityBusStopCollision"),"server bus stop collider")

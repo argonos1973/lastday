@@ -1,7 +1,6 @@
 extends RefCounted
 ## Client-side fittings, in the same unscaled, heeling frame as the deckhouse.
 
-const GLINT = preload("res://shaders/aurora_lantern.gdshader")
 const WARM := Color(1.0, .78, .51)
 const DIAL_RANGE := 32.0
 
@@ -94,7 +93,7 @@ func _lantern(lens: MeshInstance3D, color: Color) -> void:
 	_lenses.append(glass)
 	_light(_navigation, lens.position, color, 1.12, .85)
 	var flare := ShaderMaterial.new()
-	flare.shader = GLINT
+	flare.shader = load("res://shaders/aurora_lantern.gdshader")
 	flare.set_shader_parameter("tint", color)
 	flare.set_shader_parameter("mount", Vector2(lens.position.x, lens.position.z))
 	var halo := MeshInstance3D.new()

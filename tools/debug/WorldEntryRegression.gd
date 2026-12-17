@@ -42,6 +42,9 @@ func check_equipment_preparation(world: Node3D) -> int:
 	world.add_child(actor)
 	actor.set_process(false)
 	actor.set_physics_process(false)
+	# Match Main during loading. Mouse motion from the desktop would rotate
+	# the actor between the two snapshots, independently of preparation.
+	actor.set_process_input(false)
 	# The window can receive focus after the first frame. Finish the real
 	# player's deferred mouse capture before measuring the preview actors.
 	root.grab_focus()
@@ -78,6 +81,8 @@ func check_equipment_preparation(world: Node3D) -> int:
 		if before[i] != after[i]:
 			var field: String = ["inventory", "slots", "backpack", "equipment", "mount", "transform", "mouse mode"][i]
 			errors += 1;push_error("Preparation changed the player's " + field)
+	if actor.is_processing_input():
+		errors += 1;push_error("Preparation re-enabled input behind the loading screen")
 	if root.get_camera_3d() != actor.camera:
 		errors += 1;push_error("Preparation changed the player's camera")
 	actor.finish_combat_render_warmup()

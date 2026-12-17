@@ -181,7 +181,7 @@ func set_model(paths: Array, scale_value: float = 1.0, extra_rotation_deg: Vecto
 			var m := mi as MeshInstance3D
 			if m == null:
 				continue
-			var kind := MaterialFactory.clothing_kind_for_mesh(m.name)
+			var kind := MaterialFactory.clothing_kind_for_mesh(m.name, inst.scene_file_path)
 			if kind.is_empty():
 				var mat := StandardMaterial3D.new()
 				mat.albedo_color = tint

@@ -16,7 +16,7 @@ var _pool: Array[MultiMeshInstance3D] = []
 var last_cell := Vector2i(2147483647,2147483647)
 var last_quality := -1.0
 var material: ShaderMaterial
-var rock_surface: Dictionary = {}
+var grass_surface: Dictionary = {}
 var job: Dictionary = {}
 
 func setup(source: Node3D) -> void:
@@ -27,7 +27,7 @@ func setup(source: Node3D) -> void:
 	var shader := Shader.new()
 	shader.code = world._wind_shader.code.replace("time_var *", "TIME *").replace("smoothstep(48.0, 68.0", "smoothstep(17.0, 23.0")
 	material.shader = shader
-	rock_surface = world._lake_granite_surface_grid()
+	grass_surface = world._grass_surface_grid()
 
 func update_focus(focus: Vector3, quality: float) -> void:
 	var cell := Vector2i(floori(focus.x/CELL),floori(focus.z/CELL))
@@ -88,8 +88,8 @@ func _build_chunk(cell: Vector2i, quality: float) -> bool:
 		var verge: float = world._road_verge_growth(pos)
 		if verge <= 0.0 or density_sample > lerpf(.65,1.0,verge): continue
 		pos.y = world._get_ground_height(pos)+.008
-		var rock_cell := Vector2i((Vector2(pos.x,pos.z)/world.LAKE_ROCK_GRID).floor())
-		if float(rock_surface.get(rock_cell,-INF)) > pos.y+.04: continue
+		var cell_key := Vector2i((Vector2(pos.x,pos.z)/world.LAKE_ROCK_GRID).floor())
+		if float(grass_surface.get(cell_key,-INF)) > pos.y+.04: continue
 		height *= lerpf(.45,1.0,verge)
 		radius *= lerpf(.55,1.0,verge)
 		transforms.append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(radius,height,radius)),pos-origin))
@@ -120,7 +120,7 @@ func _release_chunk(node: MultiMeshInstance3D) -> void:
 	if _pool.size() >= POOL_MAX:
 		node.queue_free()
 		return
-	if node.get_parent() != null:
-		node.get_parent().remove_child(node)
+	# Keep idle batches owned by this node even if the world closes mid-stream.
+	node.hide()
 	node.multimesh.instance_count = 0
 	_pool.append(node)

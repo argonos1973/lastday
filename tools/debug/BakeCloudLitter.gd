@@ -7,11 +7,9 @@ const Profile := preload("res://tools/debug/CombatProfileRunner.gd")
 
 class BakeWorld extends Profile.ProbeWorld:
 	var litter_key := PackedByteArray()
-	func _forest_floor_positions(batched_positions: Array) -> Array:
-		var trees := super._forest_floor_positions(batched_positions)
-		if batched_positions.is_empty():
-			litter_key = Cache.layout_key(self, trees, maxi(1, roundi(72.0 * Graphics.vegetation_density_factor())))
-		return trees
+	func _prepare_leaf_litter(trees: Array) -> void:
+		litter_key = Cache.layout_key(self, trees, LeafLitter._cluster_count())
+		await LeafLitter.build(self, trees)
 
 static func buffers_from(world: Node) -> Dictionary:
 	var cells := {}
@@ -35,8 +33,6 @@ func run() -> void:
 		push_error("Bake with --cloud-mode, a real renderer and a new absolute --bake-output= path")
 		quit(1)
 		return
-	# Never republish an existing sidecar as a freshly generated bake.
-	OS.set_environment("LD_CLOUD_LITTER_CACHE", path)
 	root.get_node("SaveGameManager").free()
 	var stub := Profile.NoSave.new()
 	stub.name = "SaveGameManager"

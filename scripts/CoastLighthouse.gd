@@ -10,7 +10,6 @@ const BED := Vector3(-8.125, .83, 1.275) + HUT_SHIFT
 const HUT := Rect2(-9.4 + HUT_SHIFT.x, -1, 4.8, 6.0)
 const CLEARANCE := Rect2(-12, -5, 17, 12)
 const VIEW_DISTANCE := 1700.0
-const BEACON_SHADER = preload("res://shaders/coast_beacon.gdshader")
 const BEAM_LENGTH := 165.0
 var _sweep: Node3D
 var _light: SpotLight3D
@@ -84,7 +83,7 @@ static func create(world, server: bool) -> void:
 				if not wall or wall.resource_name not in ["LighthouseLime", "LighthouseOxide"]:
 					continue
 				var worn := ShaderMaterial.new()
-				worn.shader = preload("res://shaders/coast_masonry.gdshader")
+				worn.shader = load("res://shaders/coast_masonry.gdshader")
 				worn.set_shader_parameter("plaster", wall.albedo_texture)
 				worn.set_shader_parameter("weathering", Landscape.ground_material().get_shader_parameter("variation"))
 				mesh.set_surface_override_material(i, worn)
@@ -157,12 +156,12 @@ func _ready() -> void:
 	beam.mesh = cone
 	beam.position.z = -BEAM_LENGTH*.5
 	beam.rotation.x = PI*.5
-	_beam_material.shader = BEACON_SHADER
+	_beam_material.shader = load("res://shaders/coast_beacon.gdshader")
 	_beam_material.set_shader_parameter("beam_length", BEAM_LENGTH)
 	beam.material_override = _beam_material
 	var halo := MeshInstance3D.new()
 	halo.mesh = QuadMesh.new()
-	_halo_material.shader = BEACON_SHADER
+	_halo_material.shader = _beam_material.shader
 	_halo_material.set_shader_parameter("halo", true)
 	halo.material_override = _halo_material
 	halo.extra_cull_margin = 18.0

@@ -113,8 +113,14 @@ func _initialize() -> void:
 	player._land_after_fall()  # (10-3)*9 = 63 damage
 	check(is_equal_approx(player.stats.health, 37.0), "staged fall keeps apex height (got %.1f)" % player.stats.health)
 
+	# stop() fades out on the audio thread, even with the dummy driver.
+	var playback := weakref(player._fall_audio_player.get_stream_playback())
 	player.free()
 	scene.free()
+	var deadline := Time.get_ticks_msec() + 1000
+	while playback.get_ref() != null and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(playback.get_ref() == null, "landing sound is released after leaving the scene")
 	if failures == 0:
 		print("FallDamageRegression: ALL PASS")
 	else:

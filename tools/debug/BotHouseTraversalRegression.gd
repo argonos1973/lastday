@@ -411,7 +411,8 @@ func run() -> void:
 	world._register_server_house_blockers()
 	for h in world._HOUSE_SHELL_LAYOUT:
 		world._create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],true)
-	for origin in [Vector3(45,0,120),Vector3(-340,0,280)]:
+	var barns := [Vector3(45,0,120),Vector3(-340,0,280)] + world.SouthValley.BARNS
+	for origin in barns:
 		world._create_barn_shell_colliders(origin,str(origin.x))
 	var city := preload("res://scripts/CityBlock.gd").new()
 	city.position = CityExpansion.CENTER
@@ -539,11 +540,14 @@ func run() -> void:
 	var city15: Node3D = city.buildings[14]
 	actor.position = city15.to_global(Vector3(2.4,3.92,-0.6))
 	await travel(city15.to_global(Vector3(11,.12,0)),"city_15 live upper bedroom pocket exits")
-	for origin in [Vector3(45,0,120),Vector3(-340,0,280)]:
+	for origin: Vector3 in barns:
 		for side in [-1,1]:
-			actor.position = origin+Vector3(9,0,side*6)
-			await travel(origin,"barn %s enter %s" % [origin,side])
-			await travel(origin+Vector3(-9,0,side*6),"barn %s exit %s" % [origin,side])
+			# The stall, ladder and timber uprights interrupt the direct
+			# line to loot on either side of the central aisle.
+			for target in [Vector3.ZERO, Vector3(-1.7,0,-4.8), Vector3(2.9,0,4.7)]:
+				actor.position = origin+Vector3(9,0,side*6)
+				await travel(origin+target,"barn %s enter %s to %s" % [origin,side,target])
+				await travel(origin+Vector3(-9,0,side*6),"barn %s exit %s from %s" % [origin,side,target])
 	await city_drink_escape(city)
 	await hot_house_escape()
 	await mixed_building_departures(city)

@@ -6,7 +6,7 @@ into player_with_clothes.glb as new skinned meshes + static pickup GLBs.
 
 Works by splitting the source body mesh by dominant bone weights:
   - torso  = spine, arms, hands, head
-  - legs   = hips, legs, feet
+  - legs   = hips and legs, excluding footwear
   - hands  = hand/finger bones only
   - feet   = foot/toe bones only
 
@@ -63,9 +63,7 @@ SLOT_BONES = {
     "legs": [
         "mixamorig:Hips",
         "mixamorig:LeftUpLeg", "mixamorig:LeftLeg",
-        "mixamorig:LeftFoot", "mixamorig:LeftToeBase", "mixamorig:LeftToe_End",
         "mixamorig:RightUpLeg", "mixamorig:RightLeg",
-        "mixamorig:RightFoot", "mixamorig:RightToeBase", "mixamorig:RightToe_End",
     ],
     "hands": [
         "mixamorig:LeftHand", "mixamorig:RightHand",
@@ -85,65 +83,45 @@ for s in ["Left", "Right"]:
             SLOT_BONES["torso"].append(f"mixamorig:{s}Hand{f}{n}")
 
 
-def get_dominant_bone(obj, vindex):
-    """Return the vertex group name with highest weight for a vertex."""
-    best = None
-    best_w = 0.0
-    for vg in obj.vertex_groups:
-        try:
-            w = vg.weight(vindex)
-        except (RuntimeError, ValueError, ReferenceError):
-            continue
-        if w > best_w:
-            best_w = w
-            best = vg.name
-    return best
-
-
-def bone_matches_slot(bone_name, slot):
-    """Check if a bone name belongs to a slot (prefix match)."""
-    patterns = SLOT_BONES.get(slot, [])
-    for p in patterns:
-        if bone_name == p or bone_name.startswith(p):
-            return True
-    return False
+def remove_boot_fragments(mesh, seeds):
+    # The soldier's laces and heel tabs are weighted to the shins. Follow
+    # fabric from the hips and thighs across UV seams without welding them.
+    links = {tuple(v.co): set() for v in mesh.verts}
+    for edge in mesh.edges:
+        a, b = (tuple(v.co) for v in edge.verts)
+        links[a].add(b)
+        links[b].add(a)
+    while seeds:
+        point = seeds.pop()
+        seeds.update(links.pop(point, ()))
+    loose = [v for v in mesh.verts if tuple(v.co) in links]
+    bmesh.ops.delete(mesh, geom=loose, context='VERTS')
 
 
 def split_mesh_by_slot(obj, slot, new_name):
-    """Duplicate obj, then in edit mode delete all verts whose dominant bone
-    is NOT in the slot's bone set. Return the new object."""
-    # Duplicate the object
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.duplicate()
-    new_obj = bpy.context.view_layer.objects.active
+    """Extract one slot from the donor without modifying the source or the player."""
+    new_obj = obj.copy()
+    new_obj.data = obj.data.copy()
     new_obj.name = new_name
-
-    # Enter edit mode and select verts to DELETE (those NOT in slot)
-    bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_all(action='DESELECT')
-
-    bm = bmesh.from_edit_mesh(new_obj.data)
-    bm.verts.ensure_lookup_table()
-
-    delete_count = 0
-    keep_count = 0
+    bpy.context.collection.objects.link(new_obj)
+    bm = bmesh.new()
+    bm.from_mesh(new_obj.data)
+    patterns = tuple(SLOT_BONES[slot])
+    discard = []
+    fabric = set()
     for v in bm.verts:
-        bone = get_dominant_bone(new_obj, v.index)
-        if bone and bone_matches_slot(bone, slot):
-            v.select = False
-            keep_count += 1
-        else:
-            v.select = True
-            delete_count += 1
-
-    bmesh.update_edit_mesh(new_obj.data)
-    print(f"    {new_name}: keeping {keep_count}, deleting {delete_count}")
-
-    bpy.ops.mesh.delete(type='VERT')
-    bpy.ops.object.mode_set(mode='OBJECT')
-
+        groups = obj.data.vertices[v.index].groups
+        best = max(groups, key=lambda g: g.weight, default=None)
+        bone = obj.vertex_groups[best.group].name if best and best.weight > 0 else ""
+        if not bone.startswith(patterns):
+            discard.append(v)
+        elif bone.endswith(("Hips", "UpLeg")):
+            fabric.add(tuple(v.co))
+    bmesh.ops.delete(bm, geom=discard, context='VERTS')
+    if new_name.endswith("soldier_legs") and fabric:
+        remove_boot_fragments(bm, fabric)
+    bm.to_mesh(new_obj.data)
+    bm.free()
     print(f"    {new_name}: {len(new_obj.data.vertices)} verts after split")
     return new_obj
 
@@ -206,11 +184,13 @@ def main():
     print(f"  player armature: {player_arm.name}, bones={len(player_arm.data.bones)}")
 
     # Step 2: Import source GLB
+    player_objects = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=source_glb)
     source_arm = None
     source_meshes = []
-    for o in list(bpy.data.objects):
-        if o.type == 'ARMATURE' and o != player_arm:
+    donor_objects = [o for o in bpy.data.objects if o not in player_objects]
+    for o in donor_objects:
+        if o.type == 'ARMATURE':
             source_arm = o
         elif o.type == 'MESH' and o.name not in ("Body", "Tops", "Bottoms", "Shoes",
                 "Hair", "Eyes", "cloth_torso", "cloth_legs", "cloth_hands", "cloth_feet",
@@ -228,9 +208,10 @@ def main():
     # Step 3: Parent source meshes to player armature (same Mixamo rig)
     for m in source_meshes:
         m.parent = player_arm
-        if not any(mod.type == 'ARMATURE' for mod in m.modifiers):
+        am = next((mod for mod in m.modifiers if mod.type == 'ARMATURE'), None)
+        if am is None:
             am = m.modifiers.new("Armature", 'ARMATURE')
-            am.object = player_arm
+        am.object = player_arm
     print(f"  re-parented {len(source_meshes)} meshes to player armature")
 
     # Step 4: Split each source mesh by requested slots
@@ -252,25 +233,10 @@ def main():
 
     # Step 5: Delete source meshes and source armature (keep only splits)
     print("\n=== CLEANUP ===")
-    source_names = [m.name for m in source_meshes]
-    for mname in source_names:
-        o = bpy.data.objects.get(mname)
-        if o:
+    # Never treat the player's own feet, boots or body parts as donor meshes.
+    for o in donor_objects:
+        if o.type == 'MESH':
             bpy.data.objects.remove(o, do_unlink=True)
-            print(f"  deleted source mesh {mname}")
-
-    # Delete source-only helper meshes (Icosphere, heads, etc.)
-    extra_names = []
-    for o in list(bpy.data.objects):
-        if o.type == 'MESH' and o.name not in ("Body", "Tops", "Bottoms", "Shoes",
-                "Hair", "Eyes", "cloth_torso", "cloth_legs", "cloth_hands", "cloth_feet"):
-            if o not in new_cloth_meshes:
-                extra_names.append(o.name)
-    for ename in extra_names:
-        o = bpy.data.objects.get(ename)
-        if o:
-            bpy.data.objects.remove(o, do_unlink=True)
-            print(f"  deleted extra mesh {ename}")
 
     if source_arm and source_arm.name in bpy.data.objects:
         bpy.data.objects.remove(bpy.data.objects[source_arm.name], do_unlink=True)

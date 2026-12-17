@@ -54,6 +54,7 @@ func _init() -> void:
 		check(absf(float(inv.items[0].durability) - 400.0) < 0.01, "durability merges by weighted average")
 	check(inv.add_item(lit), "lit torch still fits in inventory")
 	check(inv.items.size() == 2, "lit torch occupies its own slot")
+	inv.free()
 
 	# --- Lighting a stack splits one burning unit -----------------------------
 	var pc := PlayerController.new()
@@ -67,14 +68,26 @@ func _init() -> void:
 	check(held != stack, "lit unit is a separate item")
 	check(int(stack.quantity) == 3, "unlit remainder keeps 3 units")
 	check(int(held.quantity) == 1, "lit unit is a single torch")
-	check(pc.get_held_item() == held, "held reference points at the lit unit")
+	check(pc.get_held_item() == held and pc.inventory.items[pc.held_index] == held, "held index and reference point at the lit unit")
 	held.set_meta("torch_lit", true)
 	check(pc.inventory.items.size() == 2, "inventory holds unlit stack plus lit unit")
+	pc.stats = SurvivalStats.new()
+	pc.stats.body_temperature = 35.0
+	pc._update_torch(2.0)
+	var recovered = ItemScript.from_dict(JSON.parse_string(JSON.stringify(held.to_dict())))
+	check(pc.torch_light == null and pc._torch_lit and pc.stats.body_temperature > 35.0 and recovered.durability == 596.0
+		and recovered.is_lit_torch() and not recovered.can_stack_with(stack), "without light nodes the burning unit warms, consumes fuel and survives a JSON restart")
+	pc._prepare_torch_drop(stack)
+	check(not pc.get_meta("last_torch_lit") and pc._torch_lit, "dropping a spare cannot transfer the held flame")
+	pc._prepare_torch_drop(held)
+	check(pc.get_meta("last_torch_lit") and pc.get_meta("last_torch_durability") == 596.0, "dropping the held torch keeps exactly its own fuel")
+	pc.stats.free()
 	var one = ItemScript.create("Antorcha", "tool_torch", 0.3, 1, 0.0)
 	one.durability = 600.0
 	one.max_durability = 600.0
 	pc._split_torch_for_lighting(one)
 	check(int(one.quantity) == 1, "single torch is not split")
+	pc.inventory.free()
 	pc.free()
 
 	# --- Trapos icon ----------------------------------------------------------

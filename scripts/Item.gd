@@ -23,6 +23,8 @@ var stack_separated := false
 var wetness := 0.0
 
 const DRINK_BOTTLES := ["Botella", "Botella de agua", "Botella de agua llena"]
+const TORCH_CAPACITY := 600.0
+const TORCH_BURN_RATE := 2.0
 const PERISHABLE_FOODS := {
 	"Carne cruda": 0.5,
 	"Carne cruda de ave": 0.5,
@@ -111,9 +113,18 @@ static func create(new_name: String, new_type: String, new_weight: float, new_qu
 		item.quantity = 1
 		item.max_durability = 10.0
 		item.durability = 10.0
+	if new_type == "tool_torch":
+		item.max_durability = TORCH_CAPACITY
+		item.durability = TORCH_CAPACITY
 	if new_type == "clothing" and CLOTHING_STORAGE.has(new_name):
 		item.storage_capacity = CLOTHING_STORAGE[new_name]
 	return item
+
+func is_lit_torch() -> bool:
+	return item_type == "tool_torch" and quantity == 1 and durability > 0.0 and get_meta("torch_lit", false)
+
+static func is_portioned(label: String) -> bool:
+	return label in ["Botella de agua", "Botella de agua llena"] or label.ends_with(" abierta")
 
 func duplicate_stack():
 	var dup = load("res://scripts/Item.gd").create(item_name, item_type, weight, quantity, use_value)
@@ -141,6 +152,10 @@ func can_stack_with(other, manual := false) -> bool:
 		return false
 	if item_type == "tool_matches":
 		return false # each box keeps its own remaining-charge state
+	# For bottles and opened cans durability is the contents of each unit,
+	# not wear that can be averaged across a stack.
+	if is_portioned(item_name) and durability != other.durability:
+		return false
 	# A lit torch burns individually; unlit ones stack whether the torch_lit
 	# flag was stored (picked up) or never set (crafted/dropped).
 	if item_type == "tool_torch":
@@ -149,7 +164,7 @@ func can_stack_with(other, manual := false) -> bool:
 	# A container with items inside never merges into another stack.
 	if not contents.is_empty() or not other.contents.is_empty():
 		return false
-	# Durability merges by weighted average, so used tools/consumables still stack.
+	# Used tools still stack by weighted average.
 	if weight != other.weight or max_durability != other.max_durability or storage_capacity != other.storage_capacity:
 		return false
 	var meta_count: int = get_meta_list().size()
@@ -186,6 +201,8 @@ func to_dict() -> Dictionary:
 	}
 	d["cargo_location"] = cargo_location
 	d["stack_separated"] = stack_separated
+	if is_lit_torch():
+		d["torch_lit"] = true
 	if wetness > 0.001:
 		d["wetness"] = wetness
 	if is_perishable():
@@ -217,6 +234,11 @@ static func from_dict(data: Dictionary):
 	)
 	item.durability = float(data.get("durability", 100.0))
 	item.max_durability = float(data.get("max_durability", 100.0))
+	if item.item_type == "tool_torch":
+		item.max_durability = TORCH_CAPACITY
+		item.durability = clampf(float(data.get("durability", TORCH_CAPACITY)), 0.0, TORCH_CAPACITY)
+		if item.quantity == 1 and item.durability > 0.0 and data.get("torch_lit", false):
+			item.set_meta("torch_lit", true)
 	item.storage_capacity = int(data.get("storage_capacity", 0))
 	item.cargo_location = str(data.get("cargo_location", ""))
 	item.stack_separated = bool(data.get("stack_separated", false))
@@ -234,7 +256,7 @@ static func from_dict(data: Dictionary):
 		item.durability = float(data.get("durability", old_quantity if old_quantity > 1 else 10))
 	if item.item_type == "clothing" and item.storage_capacity == 0 and CLOTHING_STORAGE.has(item.item_name):
 		item.storage_capacity = CLOTHING_STORAGE[item.item_name]
-	if data.has("clothing_camo") and item.item_type == "clothing":
+	if data.has("clothing_camo") and item.item_type in ["clothing", "backpack"]:
 		item.set_meta("clothing_camo", bool(data["clothing_camo"]))
 	if data.has("clothing_color") and item.item_type == "clothing":
 		var c_arr = data["clothing_color"]

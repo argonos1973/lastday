@@ -215,6 +215,49 @@ func _test_pickup_hand_dimensions() -> void:
 	check(puppet.third_person_hand_item_root.find_child("ThirdPersonBackpack", true, false) != null and puppet_extent >= 0.65,
 		"remote puppet carrying military backpack shows full-sized backpack (%.2f)" % puppet_extent)
 
+	var tint := Color(.21, .16, .12)
+	world._spawn_ground_pickup("Botas militares", "clothing", Vector3(0, 0, -.7), 1.4, 1, .22, "boot_pair", "", 0, tint)
+	var ground := world.get_node("Pickup_boot_pair").find_child("boots_pickup", true, false) as MeshInstance3D
+	check(ground != null, "Military boot pickup missing")
+	if ground != null:
+		var box := ground.global_transform * ground.mesh.get_aabb()
+		check(absf(box.position.y) < .001 and ground.global_basis.y.normalized().is_equal_approx(Vector3.UP),
+			"Both military boots stand upright on the floor")
+		actor.begin_ground_gesture("boot_pair", "Botas militares", "clothing")
+		actor._ground_gesture.tick(actor.GroundGesture.GRAB_TIME + .05)
+		puppet._update_puppet_held_item("Botas militares")
+		for wearer in [actor, puppet]:
+			wearer._update_hand_socket()
+			var held := wearer.third_person_hand_item_root.find_child("boots_pickup", true, false) as MeshInstance3D
+			check(held != null and held.mesh == ground.mesh and held.global_basis.get_scale().is_equal_approx(ground.global_basis.get_scale()),
+				"Local and remote hands preserve the ground boot mesh and scale")
+			if held != null:
+				var relative: Transform3D = wearer.third_person_hand_item_root.global_transform.affine_inverse() * held.global_transform
+				check(relative.basis.y.normalized().dot(Vector3.DOWN) > .999, "Hold boots by collars, not soles")
+				if wearer == actor:
+					check(held.get_active_material(0).albedo_color.is_equal_approx(tint)
+						and ground.get_active_material(0).albedo_color.is_equal_approx(tint), "Ground and gesture preserve the boot dye")
+		actor.end_ground_gesture()
+
+	# Old hides without a species use the same mesh node name, but neither
+	# their geometry nor their fallback material should follow military gear.
+	world._spawn_ground_pickup("Botas de piel", "clothing", Vector3(2, 0, -.7), 1.4, 1, .22, "hide_pair")
+	for item_name: String in ["Botas militares", "Botas de piel"]:
+		var military := item_name == "Botas militares"
+		var pair := world.get_node("Pickup_boot_pair" if military else "Pickup_hide_pair").find_child("boots_pickup", true, false) as MeshInstance3D
+		var icon := ItemThumbnail3D.new()
+		root.add_child(icon)
+		icon.set_model(world._get_drop_model_paths(item_name, "clothing"), 1.0, Vector3.ZERO, 1.0, "", tint)
+		var part := icon._model_root.find_child("boots_pickup", true, false) as MeshInstance3D
+		check(ground != null and pair != null and part != null and pair.mesh == part.mesh and (pair.mesh == ground.mesh) == military,
+			item_name + ": ground and inventory use the correct pair")
+		if pair != null and part != null:
+			for mesh in [pair, part]:
+				var leather := mesh.get_active_material(0) as StandardMaterial3D
+				check(leather != null and leather.vertex_color_use_as_albedo == military and leather.grow != military
+					and is_equal_approx(leather.normal_scale, .23 if military else .65), item_name + ": leather finish")
+		icon.free()
+
 	for pair in [["Chaqueta militar", "clothing", "HeldClothing"], ["Piel de lobo", "resource", "HeldPelt"]]:
 		var pid := "dim_" + str(pair[0]).replace(" ", "_")
 		world._spawn_ground_pickup(pair[0], pair[1], Vector3(0.0, 0.0, -0.7), 1.0, 1, 0.0, pid)

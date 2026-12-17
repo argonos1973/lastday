@@ -143,7 +143,8 @@ func run():
 	world._update_grass_visibility()
 	world._update_forest_visibility()
 	check(new_grass.visible and new_tree.visible, "Batches added during loading update even while stationary")
-	var saved_detail = Graphics._config().get_value("graphics", "detail", null)
+	var config := Graphics._config()
+	var saved_detail = config.get_value("graphics", "detail") if config.has_section_key("graphics", "detail") else null
 	# Restore this in-memory setting below; never write the user's config file.
 	Graphics._config().set_value("graphics", "detail", 0)
 	world._update_grass_visibility()
@@ -184,7 +185,18 @@ func run():
 	var cached_us := benchmark(func(): world._update_grass_visibility())
 	print("GRASS_VIS_BENCH batches=", world._grass_batch_nodes.size(), " full_us=", forced_us, " stationary_us=", cached_us)
 	check(cached_us < forced_us * 0.25, "Stationary grass avoids traversing all batches")
+	var sectors := WorldStreamingManager.new()
+	world.add_child(sectors)
+	sectors.setup(world)
+	sectors.update_player_positions([Vector3.ZERO])
+	sectors._process(0.0)
+	sectors.update_player_positions([Vector3(0, 0, 2400)])
+	sectors._process(0.0)
+	var detached := sectors._sector_pool.duplicate()
+	check(not detached.is_empty(), "Leaving the first area recycles sectors")
 	world.free()
 	await process_frame
+	for sector in detached:
+		check(not is_instance_valid(sector), "A recycled sector must not outlive the world")
 	print("ClientWorldWorkRegression: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)

@@ -1,6 +1,9 @@
 extends RefCounted
 ## Deterministic island compounds, using the mainland's original military assets.
 const Landscape=preload("res://scripts/CoastLandscape.gd")
+const Mouth=preload("res://scripts/RiverMouth.gd")
+const Camp=preload("res://scripts/MilitaryCamp.gd")
+const Supplies=preload("res://scripts/CoastSupplies.gd")
 const OFFSET:=Vector3(510,0,684)
 const PROPS:="res://assets/models/props/"
 
@@ -15,6 +18,12 @@ static func sites() -> Array:
 # Supply depot inside the big cay's base yard (walls are an authored Blender
 # mesh in the island GLB): two shelf rows of food and drink plus tools.
 const DEPOT := {"pos": Vector3(786,4.2,700), "yaw": 0.0}
+const TOOL_SPOTS := [
+	["knife",DEPOT.pos+Vector3(2.95,.77,-1.75)],["axe",DEPOT.pos+Vector3(2.95,.77,-1.2)],
+	["knife",Vector3(769,0,664)],["axe",Vector3(807,4.2,696)],
+	["knife",Vector3(936,0,524)],["axe",Vector3(944,0,535)],
+	["knife",Vector3(756,0,-292)],["axe",Vector3(765,0,-310)],
+]
 
 # Ground level of the existing flat apron, facing the eastern gate.
 const HELIPAD := Vector3(820, 4.2, 690)
@@ -31,6 +40,14 @@ static func ground_cover_clearances() -> Array[Rect2]:
 	_cover_clearances.append(Rect2(Vector2(DEPOT.pos.x-4.1,DEPOT.pos.z-3.1),Vector2(8.2,6.2)))
 	for site: Dictionary in sites():
 		var large:=str(site.id)=="cay_base"
+		# The baked wear fades beyond the wall. Keep the island grass and
+		# the close-up detail off the approach as well as the gate itself.
+		var center:=Vector2(site.origin.x,site.origin.z)
+		if large:
+			var lane:=Vector2(site.half_x+6,3.6)
+			_cover_clearances.append(Rect2(center-lane,lane*2))
+		else:
+			_cover_clearances.append(Rect2(center-Vector2(3.6,0),Vector2(7.2,site.half_z+6)))
 		for i in 2:
 			var corner:=Vector2(-site.half_x+7 if i==0 else site.half_x-7,
 				site.half_z-7 if i==0 or not large else -site.half_z+7)
@@ -125,7 +142,34 @@ static func _visual(world, file: String, name_: String, pos: Vector3, scale: Vec
 			mesh.visibility_range_end=distance
 
 static func _perimeter(world, site: Dictionary, server: bool) -> void:
-	var segments: Array=[]
+	var large:=str(site.id)=="cay_base"
+	var camp: Camp
+	if not server:
+		var half:=Vector2(site.half_x,site.half_z)
+		var entry:=Vector2(-half.x-2,0) if large else Vector2(0,half.y+2)
+		var end:=-entry if large else Vector2(0,1.5)
+		camp=Camp.new(site.id,site.origin,0,Rect2(-half,half*2),entry,end)
+		for rect in ground_cover_clearances():
+			camp.reserve_world(rect)
+		for rect in Supplies.clearances():
+			camp.reserve_world(rect)
+		for spot in TOOL_SPOTS:
+			var p: Vector3=spot[1]
+			camp.reserve_world(Rect2(Vector2(p.x,p.z)-Vector2.ONE*1.25,Vector2.ONE*2.5))
+		for t in site.tents:
+			var pos: Vector3=site.origin+Vector3(t[0],t[1],t[2])
+			var porch:=pos+Vector3(0,0,7).rotated(Vector3.UP,deg_to_rad(t[3]))
+			camp.tent(pos,t[3],not HELIPAD_CLEARANCE.grow(1).has_point(Vector2(porch.x,porch.z)))
+		if large:
+			var depot: Vector3=DEPOT.pos-site.origin
+			camp.path(Vector2(depot.x,0),Vector2(depot.x,depot.z-2))
+			var pump: Vector2=Supplies.PUMPS.cay-Vector2(site.origin.x,site.origin.z)
+			camp.path(Vector2(pump.x,0),pump)
+			camp.path(Vector2(-37,0),Vector2(-37,21))
+			camp.path(Vector2(37,0),Vector2(37,-21))
+		else:
+			camp.path(Vector2(-15,10),Vector2(15,10))
+	var index:=0
 	for axis in 2:
 		var half_length: float=site.half_x if axis==0 else site.half_z
 		var half_cross: float=site.half_z if axis==0 else site.half_x
@@ -135,45 +179,23 @@ static func _perimeter(world, site: Dictionary, server: bool) -> void:
 			for i in count:
 				var along: float=-half_length+(i+.5)*step
 				# Large base: gates face both beaches. Small camp opens south.
-				var gate: bool=axis==1 if str(site.id)=="cay_base" else axis==0 and side>0
+				var gate: bool=axis==1 if large else axis==0 and side>0
 				if gate and absf(along)<5.0:
 					continue
-				segments.append({"p":site.origin+(Vector3(along,0,side*half_cross) if axis==0
-					else Vector3(side*half_cross,0,along)),"yaw":0.0 if axis==0 else 90.0,"length":step+.12})
-	var mesh_batches: Dictionary={}
-	var model: Node3D=null
-	if not server:
-		model=load(PROPS+"concrete_barricade.glb").instantiate()
-	for i in segments.size():
-		var s: Dictionary=segments[i]
-		world._create_invisible_collision_box_rotated("CoastWall_"+str(site.id)+"_%d"%i,
-			s.p,Vector3(s.length,1.9,1.42),s.yaw)
-		world._register_wildlife_blocker(s.p,float(s.length)*.5+.4)
-		if model!=null:
-			var placement:=Transform3D(Basis(Vector3.UP,deg_to_rad(s.yaw)).scaled(Vector3.ONE*2.2),s.p)
-			for mi: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
-				var relative:=Transform3D.IDENTITY
-				var cursor: Node3D=mi
-				while cursor!=model:
-					relative=cursor.transform*relative
-					cursor=cursor.get_parent()
-				if not mesh_batches.has(mi.mesh):
-					mesh_batches[mi.mesh]=[]
-				mesh_batches[mi.mesh].append(placement*relative)
-	if model!=null:
-		model.free()
-	for mesh: Mesh in mesh_batches:
-		var mm:=MultiMesh.new()
-		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.mesh=mesh
-		mm.instance_count=mesh_batches[mesh].size()
-		for i in mm.instance_count:
-			mm.set_instance_transform(i,mesh_batches[mesh][i])
-		var instance:=MultiMeshInstance3D.new()
-		instance.name="CoastWalls_"+str(site.id)
-		instance.multimesh=mm
-		instance.visibility_range_end=300
-		world.add_child(instance)
+				var pos: Vector3=site.origin+(Vector3(along,0,side*half_cross) if axis==0
+					else Vector3(side*half_cross,0,along))
+				var yaw:=0.0 if axis==0 else 90.0
+				world._create_invisible_collision_box_rotated("CoastWall_"+str(site.id)+"_%d"%index,
+					pos,Vector3(step+.12,1.9,1.42),yaw)
+				world._register_wildlife_blocker(pos,(step+.12)*.5+.4)
+				if camp!=null:
+					var towards:=0
+					if gate and absf(along)-step<5.0:
+						towards=1 if (along<0)==(axis==0) else -1
+					camp.wall(pos,yaw,towards,step)
+				index+=1
+	if camp!=null:
+		camp.build(world)
 
 static func _helipad(world) -> void:
 	# The baked terrain supplies the flat collision plane on both peers. Keep
@@ -230,10 +252,7 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 	# Knives and axes across the camps, the depot and the northern island.
 	var tool_spots: Array=[]
 	if not tools.is_empty():
-		for spec in [["knife",DEPOT.pos+Vector3(2.95,.77,-1.75)],["axe",DEPOT.pos+Vector3(2.95,.77,-1.2)],
-				["knife",Vector3(769,0,662)],["axe",Vector3(807,4.2,696)],
-				["knife",Vector3(936,0,524)],["axe",Vector3(944,0,535)],
-				["knife",Vector3(756,0,-292)],["axe",Vector3(765,0,-310)]]:
+		for spec in TOOL_SPOTS:
 			var p: Vector3=spec[1]
 			if p.y<3.0:
 				p.y=Landscape.height_at(p,OFFSET)
@@ -264,7 +283,10 @@ static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_po
 				positions.append(p)
 	# Append northern loot so the original beach/island IDs remain stable.
 	for z in range(-475,355,30):
-		positions.append(Vector3(497+Landscape.shore_shift(z),0,z))
+		# Keep the numbered slot at the estuary, on the bank rather than
+		# two metres underwater in the centre of the outlet.
+		var bank_z := Mouth.Z + Mouth.BANK_WIDTH if absf(z-Mouth.Z) < Mouth.BANK_WIDTH else float(z)
+		positions.append(Vector3(497+Landscape.shore_shift(bank_z),0,bank_z))
 	for i in positions.size():
 		var p: Vector3=positions[i]
 		p.y=world._get_ground_height(p)

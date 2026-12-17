@@ -2,6 +2,7 @@ extends SceneTree
 
 const ItemData = preload("res://scripts/Item.gd")
 const Cargo = preload("res://scripts/InventoryCargo.gd")
+const Card = preload("res://scripts/InventoryCard.gd")
 const SaveHooks = preload("res://scripts/SaveGameHooks.gd")
 var failures := 0
 
@@ -32,6 +33,63 @@ func check(value: bool, message: String) -> void:
 
 func _initialize() -> void:
 	call_deferred("run")
+
+func _card_for(panel: Control, item) -> Control:
+	for card in panel.find_children("*", "PanelContainer", true, false):
+		if card is Card and card.payload.get("item") == item:
+			return card
+	return null
+
+func check_backpack_cards(hud, player) -> void:
+	var screen = hud.survival_inventory
+	var worn = find_item(player, "Mochila pequena")
+	player.equip_backpack(worn.item_name, worn)
+	var spare = ItemData.create(worn.item_name, "backpack", worn.weight)
+	spare.stack_separated = true
+	spare.durability = 31
+	spare.contents.append(ItemData.create("Piedra", "resource", .5, 100))
+	var count: int = player.inventory.get_stored_count()
+	player.inventory.items.append(spare)
+	screen.search.text = "mochi"
+	screen.selected_filter = "clothing"
+	screen.refresh()
+	var card = _card_for(screen.cargo, spare)
+	check(card != null and not "EQUIPADO" in card.tooltip_text and _card_for(screen.cargo, worn) == null,
+		"Filtering by clothing shows the spare, not a second copy of the worn bag")
+	var click := InputEventMouseButton.new()
+	click.pressed = true
+	click.button_index = MOUSE_BUTTON_RIGHT
+	if card != null:
+		card._gui_input(click)
+		for i in screen.menu.get_item_count():
+			if screen.menu.get_item_text(i) == "Equipar":
+				screen.menu.id_pressed.emit(screen.menu.get_item_id(i))
+				break
+		screen.menu.hide()
+	screen.refresh()
+	check(player._equipped_item_for_slot("backpack") == spare and _card_for(screen.equipment, spare) != null
+		and not worn.has_meta("equipped_slot"), "The popup equips the selected instance, not the first matching name")
+	card = _card_for(screen.cargo, worn)
+	if card != null:
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.double_click = true
+		card._gui_input(click)
+	check(card != null and player._equipped_item_for_slot("backpack") == worn and player.inventory.items.has(spare),
+		"Double-clicking the spare changes bags without dropping either one")
+	screen.refresh()
+	card = _card_for(screen.cargo, spare)
+	if card != null:
+		screen.transfer(card.payload, "equip:backpack", {})
+	check(player._equipped_item_for_slot("backpack") == spare and player.inventory.get_stored_count() == count
+		and spare.contents.size() == 1 and spare.contents[0].quantity == 100, "Dragging swaps bags without moving unrelated cargo")
+	hud.inventory_visible = false
+	hud._inv_category_filter = "clothing"
+	hud._inv_sort_mode = 3
+	hud.selected_slot_index = hud._get_filtered_sorted_items().find(worn)
+	check(hud.selected_slot_index != player.inventory.items.find(worn), "Filtered selection uses a different index")
+	hud._on_use_pressed()
+	check(player._equipped_item_for_slot("backpack") == worn and not spare.has_meta("equipped_slot"),
+		"The sorted HUD binds the selected inventory object")
 
 func run() -> void:
 	var world := TestWorld.new()
@@ -260,6 +318,7 @@ func run() -> void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(out_dir.path_join("lastday_inventory_back_preview.png"))
+	check_backpack_cards(hud, player)
 	print("Inventory regression: %d failures" % failures)
 	world.queue_free()
 	await process_frame

@@ -4,7 +4,11 @@ extends StaticBody3D
 const EXTRA := &"flight_tree_cells"
 const STEP := 3.0
 const REACH := 23.0 # tail + scaled crown + movement between refreshes
-const TOP := [12.48, 5.86, 4.0]
+const PINE := 3
+const WIND_PINE := 4
+const FIR := 5
+# The alpine meshes are normalized above the root; their scale is in metres.
+const TOP := [12.48, 5.86, 4.0, 1.0, 1.0, 1.0]
 var _profiles: Array[ConvexPolygonShape3D] = []
 var _active := {}
 var _center := Vector3.INF
@@ -30,6 +34,9 @@ func _init() -> void:
 		_hull([Vector2(.33,0), Vector2(2.55,3.0), Vector2(1.6,8.0), Vector2(.16,TOP[0])]),
 		_hull([Vector2(.25,0), Vector2(.76,3.2), Vector2(.65,5.1), Vector2(.1,TOP[1])]),
 		_hull([Vector2(.25,0), Vector2(1.9,2.3), Vector2(1.4,3.4), Vector2(.32,TOP[2])]),
+		_hull([Vector2(.025,0), Vector2(.28,.18), Vector2(.27,.68), Vector2(.13,TOP[PINE])]),
+		_hull([Vector2(.024,0), Vector2(.33,.24), Vector2(.30,.65), Vector2(.19,TOP[WIND_PINE])]),
+		_hull([Vector2(.022,0), Vector2(.33,.17), Vector2(.21,.58), Vector2(.06,TOP[FIR])]),
 	]
 
 static func _hull(rings: Array[Vector2]) -> ConvexPolygonShape3D:
@@ -70,7 +77,7 @@ func refresh(world: Node3D, pos: Vector3) -> void:
 						continue
 					if felled.has(world._tree_mm_slot_key(tree)):
 						continue
-					var variant := clampi(int(entry.get("variant_idx",0)),0,2)
+					var variant := clampi(int(entry.get("variant_idx",0)),0,TOP.size()-1)
 					var s := float(entry.get("tree_scale",1.0))
 					if entry.has("mm_transform"):
 						s = (entry.mm_transform as Transform3D).basis.x.length()

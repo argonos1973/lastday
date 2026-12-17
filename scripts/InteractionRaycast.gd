@@ -12,7 +12,7 @@ class_name InteractionRaycast
 @export var camera_trace_distance := 7.0
 
 var _cached_interactables: Array = []
-var _interactable_cache_timer := -1
+var _other_count := -1
 
 func _ready() -> void:
 	target_position = Vector3(0.0, 0.0, -interaction_distance)
@@ -108,28 +108,45 @@ func _is_close_enough(player: Node3D, target: Object) -> bool:
 	var padded_reach := interaction_distance + reach_padding
 	return flat_distance_squared <= padded_reach * padded_reach
 
+func _refresh_props(tree: SceneTree, count: int) -> void:
+	_other_count = count
+	_cached_interactables.clear()
+	for node in tree.get_nodes_in_group("interactable"):
+		if not node is WorldAction:
+			_cached_interactables.append(node)
+
+func _nearby_props(player: Node3D) -> Array:
+	# Streaming a WorldAction changes both counts together. Do not sort and
+	# copy thousands of indexed actions to rediscover the same doors and beds.
+	var tree := player.get_tree()
+	var count := tree.get_node_count_in_group("interactable") - tree.get_node_count_in_group("world_actions")
+	if count != _other_count:
+		_refresh_props(tree, count)
+	var nearby := []
+	for node in _cached_interactables:
+		# A prop may also have been replaced without changing the count.
+		if not is_instance_valid(node) or not node.is_inside_tree() or not node.is_in_group("interactable"):
+			_refresh_props(tree, count)
+			return _nearby_props(player)
+		if node is Node3D and _is_close_enough(player, node):
+			nearby.append(node)
+	return nearby
+
 func _find_nearest_interactable(player: Node3D) -> Object:
 	if player == null or player.get_tree() == null:
 		return null
-	var now := Time.get_ticks_msec()
-	if _interactable_cache_timer < 0 or now >= _interactable_cache_timer:
-		_interactable_cache_timer = now + 500
-		_cached_interactables = player.get_tree().get_nodes_in_group("interactable").filter(func(node: Node): return not node is WorldAction)
 	var player_pos := player.global_position
-	var candidates := WorldAction.get_nearby_interactables(player_pos)
-	candidates.append_array(_cached_interactables)
+	var candidates := _nearby_props(player)
+	for action in WorldAction.get_nearby_interactables(player_pos, 2.0, interaction_distance):
+		if action.is_in_group("interactable") and _is_close_enough(player, action):
+			candidates.append(action)
 	# Tree-order comparisons walk ancestors. Sorting every distant bed, door
 	# and container in the city at 10 Hz cost several milliseconds per prompt.
 	# Preserve the same tie order, but only sort candidates within actual reach.
-	candidates = candidates.filter(func(node): return is_instance_valid(node) and node.is_inside_tree() and node.is_in_group("interactable") and node is Node3D and _is_close_enough(player, node))
 	candidates.sort_custom(func(a: Node, b: Node): return b.is_greater_than(a))
 	var best: Object = null
 	var best_dist := 999.0
 	for node in candidates:
-		if not is_instance_valid(node):
-			continue
-		if not (node is Node3D):
-			continue
 		if node is WorldAction:
 			var wa := node as WorldAction
 			if wa.depleted and not wa.repeatable:

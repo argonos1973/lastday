@@ -3,31 +3,18 @@ extends RefCounted
 const Cache := preload("res://scripts/CloudLitterCache.gd")
 const Graphics := preload("res://scripts/GraphicsSettings.gd")
 
+# Only the offline baker and small reference scenes need all cells at once.
 static func build(world: Node3D, trees: Array) -> void:
-	var clusters_per_tree := _cluster_count()
-	var buffers := {}
-	if Graphics.cloud_mode():
-		var path := OS.get_environment("LD_CLOUD_LITTER_CACHE")
-		if path.is_empty():
-			path = OS.get_executable_path().get_base_dir().path_join(Cache.FILE_NAME)
-		if FileAccess.file_exists(path):
-			buffers = Cache.read_cells(path, Cache.layout_key(world, trees, clusters_per_tree))
-			if buffers.is_empty():
-				push_warning("[LITTER] Incompatible cache; generating leaf litter normally")
-			else:
-				print("[LITTER] cache hit cells=", buffers.size())
-	var batches := {}
-	if buffers.is_empty():
-		batches = await _place_clusters(world, trees, clusters_per_tree)
+	var batches := await _place_clusters(world, trees, _cluster_count())
 	var mesh := _leaf_mesh()
 	var material := _leaf_material()
-	var distance := Graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, VISIBLE) if Graphics.cloud_mode() else VISIBLE
+	var distance := _draw_distance()
 	var slice_start := Time.get_ticks_usec()
-	for key: Vector2i in (batches if buffers.is_empty() else buffers):
+	for key: Vector2i in batches:
 		if Time.get_ticks_usec()-slice_start >= 10000:
 			await world.get_tree().process_frame
 			slice_start=Time.get_ticks_usec()
-		_add_batch(world,key,mesh,material,distance,batches.get(key,[]),buffers.get(key,PackedFloat32Array()))
+		_add_batch(world,key,mesh,material,distance,batches[key])
 
 static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, material: ShaderMaterial, distance: float,
 		instances: Array, buffer := PackedFloat32Array()) -> MultiMeshInstance3D:
@@ -146,6 +133,8 @@ var _world: Node3D
 var _mesh: ArrayMesh
 var _material: ShaderMaterial
 var _clusters: int
+var _distance: float
+var _cached := false
 var _sources := {}
 var _resident := {}
 var _pending: Array[Vector2i] = []
@@ -160,6 +149,9 @@ var _rng := RandomNumberGenerator.new()
 static func _cluster_count() -> int:
 	return maxi(1, roundi(72.0 * Graphics.vegetation_density_factor()))
 
+static func _draw_distance() -> float:
+	return Graphics.cloud_arg_float("--cloud-litter-distance", 32.0, 15.0, VISIBLE) if Graphics.cloud_mode() else VISIBLE
+
 static func _cell(x: float, z: float) -> Vector2i:
 	return Vector2i(floori(x / CELL), floori(z / CELL))
 
@@ -168,6 +160,20 @@ func setup(world: Node3D, trees: Array) -> void:
 	_mesh = _leaf_mesh()
 	_material = _leaf_material()
 	_clusters = _cluster_count()
+	_distance = _draw_distance()
+	# A sidecar supplies native buffers instead of source trees. Neither
+	# path should create thousands of distant nodes before the first frame.
+	if Graphics.cloud_mode():
+		var path := OS.get_environment("LD_CLOUD_LITTER_CACHE")
+		if path.is_empty():
+			path = OS.get_executable_path().get_base_dir().path_join(Cache.FILE_NAME)
+		if FileAccess.file_exists(path):
+			_sources = Cache.read_cells(path, Cache.layout_key(world, trees, _clusters))
+			if not _sources.is_empty():
+				_cached = true
+				print("[LITTER] cache hit cells=", _sources.size())
+				return
+			push_warning("[LITTER] Incompatible cache; streaming nearby cells")
 	_placement = Placement.new(world, true)
 	for tree: Vector3 in trees:
 		var low := _cell(tree.x-CROWN, tree.z-CROWN)
@@ -185,7 +191,7 @@ func _distance_squared(key: Vector2i) -> float:
 func _refresh(centre: Vector2) -> void:
 	_centre = centre
 	# Don't keep collecting RIDs of unloaded tree colliders and actors.
-	if not _placement.excluded.is_empty():
+	if _placement != null and not _placement.excluded.is_empty():
 		_placement.excluded.clear()
 		_placement.query.exclude = _placement.excluded
 	for key: Vector2i in _resident.keys():
@@ -226,6 +232,10 @@ func update_focus(focus: Vector3, budget_us := 0) -> void:
 	# next tick. A teleport can discard partial work without attaching it.
 	while not _pending.is_empty() and Time.get_ticks_usec() < deadline:
 		var key: Vector2i = _pending.back()
+		if _cached:
+			_resident[key] = _add_batch(_world, key, _mesh, _material, _distance, [], _sources[key])
+			_pending.pop_back()
+			continue
 		if _current != key:
 			_current = key
 			_tree_index = 0
@@ -244,12 +254,11 @@ func update_focus(focus: Vector3, budget_us := 0) -> void:
 			_tree_index += 1
 			_candidate_index = 0
 		var instances := _placement.instances
-		_resident[key] = null if instances.is_empty() else _add_batch(_world,key,_mesh,_material,VISIBLE,instances)
+		_resident[key] = null if instances.is_empty() else _add_batch(_world,key,_mesh,_material,_distance,instances)
 		_pending.pop_back()
 		_current = Vector2i.MAX
 
-# Cloud baking, cache misses and isolated previews still generate every
-# cell. Both modes use the same seven RNG draws and ground test per cluster.
+# The reference and streaming paths share all seven draws and ground tests.
 static func _place_clusters(world: Node3D, trees: Array, cluster_count: int) -> Dictionary:
 	var placement := Placement.new(world, false)
 	var slice_start := Time.get_ticks_usec()
@@ -274,6 +283,8 @@ class Placement:
 
 	func _init(world: Node3D, deferred_sampling: bool) -> void:
 		streaming = deferred_sampling
+		if analytic:
+			return
 		query.collision_mask = 1
 		if streaming:
 			# Keep the original static surfaces. Newly spawned characters,
@@ -282,7 +293,7 @@ class Placement:
 			for body: StaticBody3D in world.find_children("*","StaticBody3D",true,false):
 				if body.collision_layer & 1 and not body.is_in_group("prop_collision"):
 					supports[body.get_rid()] = true
-		elif not analytic:
+		else:
 			for prop in world.get_tree().get_nodes_in_group("prop_collision"):
 				if prop is CollisionObject3D:
 					excluded.append(prop.get_rid())

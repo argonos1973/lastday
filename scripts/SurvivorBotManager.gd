@@ -15508,6 +15508,8 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 		var interior := hb.grow(-0.25)
 		var cur_in := interior.has_point(p_cur)
 		var goal_in := interior.has_point(p_goal)
+		if cur_in and goal_in and dblk.has("barn_gaps"):
+			return world.BARN_LAYOUT.inside_waypoint(cur, goal, hb)
 		if cur_in == goal_in:
 			continue
 		var bpos: Vector3 = dblk.get("pos", Vector3.ZERO)
@@ -15517,11 +15519,15 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 			var side_z := cur.z if goal_in else goal.z
 			var north := side_z < hb.get_center().y
 			var gate := Vector3(float(dblk.get("front_door_x" if north else "back_door_x",bpos.x)),cur.y,hb.position.y if north else hb.end.y)
+			var width := float(dblk.get("front_door_w" if north else "back_door_w", 2.8))
+			var clearance := minf(.65, width * .5 - .35)
 			var out := Vector3(0,0,-1 if north else 1)
 			var along_gate := (cur-gate).dot(out)
 			if goal_in:
-				return gate+out*3.0 if absf(cur.x-gate.x)>.65 or along_gate>3.5 or along_gate<-.25 else gate-out*1.5
-			if absf(cur.x-gate.x)>.65 or along_gate < -1.8: return gate-out*1.5
+				return gate+out*3.0 if absf(cur.x-gate.x)>clearance or along_gate>3.5 or along_gate<-.25 else gate-out*1.5
+			if absf(cur.x-gate.x)>clearance or along_gate < -1.8:
+				var inside := gate - out * 1.5
+				return world.BARN_LAYOUT.inside_waypoint(cur, inside, hb) if dblk.has("barn_gaps") else inside
 			b["_building_exit_wp"] = gate+out*4.2
 			b["_building_exit_until"] = Time.get_ticks_msec()+8000
 			return gate+out*4.2
@@ -15713,6 +15719,8 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 # lo largo de ella): el vano de la puerta en casas, los dos portones siempre
 # abiertos en graneros. edge: 0=N(z min), 1=E(x max), 2=S(z max), 3=W(x min).
 func _house_wall_gaps(dblk: Dictionary, hb: Rect2) -> Array:
+	if dblk.has("barn_gaps"):
+		return dblk.barn_gaps
 	if bool(dblk.get("barn_door_always_open", false)) and dblk.has("back_door_x"):
 		var bx := hb.get_center().x
 		return [
@@ -16802,7 +16810,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	# (PlayerController: delta*1.5 a techo 37.5 y wetness -0.03/s) — para el
 	# bot torch_lit ES la llama; sin esto una antorcha encendida era solo luz.
 	if bool(b.get("torch_lit", false)) and _bot_has_item(proxy, "Antorcha"):
-		var torch_pct := _burn_bot_torch(proxy, 0.0 if (bool(b.get("sitting", false)) and _is_near_any_lit_campfire(pos, 5.0)) else delta * 2.0)
+		var torch_pct := _burn_bot_torch(proxy, 0.0 if (bool(b.get("sitting", false)) and _is_near_any_lit_campfire(pos, 5.0)) else delta * Item.TORCH_BURN_RATE)
 		if torch_pct <= 0.0:
 			b["torch_lit"] = false
 			proxy.set_meta("torch_lit", false)
@@ -18001,7 +18009,7 @@ func _default_item_max_durability(nm: String, tp: String) -> float:
 	if nm == "Cerillas" or tp == "tool_matches":
 		return 10.0
 	if nm == "Antorcha" or tp == "tool_torch":
-		return 600.0
+		return Item.TORCH_CAPACITY
 	for r in CraftingSystem.RECIPES:
 		var out: Dictionary = r.get("output", {})
 		if str(out.get("name", "")) == nm and out.has("max_durability"):
@@ -18280,6 +18288,8 @@ func _bot_try_add_inventory_item(b: Dictionary, inv: Array, item_dict: Dictionar
 func _loot_entry_item_dict(entry: Dictionary) -> Dictionary:
 	var nm := str(entry.get("name", ""))
 	var tp := str(entry.get("type", "resource"))
+	if tp == "tool_torch" and entry.get("lit", false) and world != null and world.has_method("_current_torch_drop"):
+		entry = world._current_torch_drop(entry)
 	var out := {
 		"name": nm,
 		"type": tp,

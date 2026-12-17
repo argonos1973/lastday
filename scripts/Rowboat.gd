@@ -1,6 +1,5 @@
 extends StaticBody3D
 
-const MODEL := preload("res://assets/models/props/rowboat_animated.glb")
 const Coast = preload("res://scripts/EastCoast.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const HullContact = preload("res://scripts/BoatCollision.gd")
@@ -22,6 +21,9 @@ const WAKE_LOOP_PATH := "res://assets/audio/sailing/hull_rush_loop.wav"
 # The sheer is considerably wider than the part actually cutting the water.
 const SKIFF_SECTIONS := [Vector3(.17, 1.2, 2.18), Vector3(.57, .9, 1.33),
 	Vector3(.71, .9, 0), Vector3(.69, .85, -1.3), Vector3(.58, .8, -2.45)]
+
+# Lake, beach and tender share this rig. A dedicated hull never needs it.
+static var _rowing_rig: PackedScene
 
 var lake_center := Vector3.ZERO
 var lake_size := Vector2(150, 90)
@@ -127,7 +129,9 @@ func _ready() -> void:
 			world.net.request_rowboat.rpc_id(1, "east:hello")
 
 func _visual_model() -> PackedScene:
-	return MODEL
+	if _rowing_rig == null:
+		_rowing_rig = load("res://assets/models/props/rowboat_animated.glb")
+	return _rowing_rig
 
 func _create_visual() -> Node3D:
 	return _visual_model().instantiate()
@@ -1082,7 +1086,7 @@ func passenger_prompt() -> String:
 	return exit_hint + " | " + stand_hint
 
 func _create_hull_wash() -> void:
-	_surface_wake = preload("res://scripts/RowboatWake.gd").new()
+	_surface_wake = load("res://scripts/RowboatWake.gd").new()
 	_surface_wake.name = "SurfaceWake"
 	_surface_wake.wake_scale = _wash_sections()[2].x / .71
 	_surface_wake.surface_height = Callable(self, "_sea_height_at")
@@ -1099,11 +1103,11 @@ func _create_hull_wash() -> void:
 		crest.visibility_range_end = 110.0
 		crest.visible = false
 		var material := ShaderMaterial.new()
-		material.shader = preload("res://shaders/bow_foam.gdshader")
+		material.shader = load("res://shaders/bow_foam.gdshader")
 		material.render_priority = 3
 		material.set_shader_parameter("side", 1.0 if i == 0 else -1.0)
 		material.set_shader_parameter("beam_scale", _wash_sections()[2].x)
-		material.set_shader_parameter("foam_cells", preload("res://shaders/water_foam.tres"))
+		material.set_shader_parameter("foam_cells", load("res://shaders/water_foam.tres"))
 		crest.material_override = material
 		add_child(crest)
 		_bow_crests.append(crest)

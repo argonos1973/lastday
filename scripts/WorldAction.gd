@@ -28,7 +28,9 @@ static var _box_shapes: Dictionary = {}
 const BOX_SHAPE_CACHE_LIMIT := 128
 
 static var _interaction_cells: Dictionary = {}
+static var _food_cells: Dictionary = {}
 static var _wide_interactions: Dictionary = {}
+const FOOD_PADDING := 0.5
 var _interaction_cell := Vector2i.ZERO
 var _interaction_indexed := false
 var _interaction_spatial := false
@@ -46,7 +48,7 @@ func _notification(what: int) -> void:
 		_update_interaction_index()
 
 func _update_interaction_index() -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or depleted:
 		return
 	# Type changes and tree entry both refresh the small service groups. Most
 	# pickups never grow/rot, so the world need not visit every item to find these.
@@ -57,6 +59,10 @@ func _update_interaction_index() -> void:
 	elif is_in_group("wolf_meat_pickups"):
 		remove_from_group("wolf_meat_pickups")
 	var spatial := action_type in ["fell_tree", "fell_bush", "pickup_item", "wolf_meat_raw", "bird_meat_raw", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "plant_seeds", "farm_plot", "gut_wolf"]
+	# Ordinary food has a padded interaction range, unlike e.g. pickups.
+	# Leave oversized boxes on the unrestricted path with shelters and logs.
+	if action_type == "eat_food":
+		spatial = maxf(_marker_size.x, _marker_size.z) <= 2.0 * FOOD_PADDING
 	var pos := global_position
 	var cell := Vector2i(floori(pos.x / GameConst.INTERACTION_CELL_SIZE), floori(pos.z / GameConst.INTERACTION_CELL_SIZE))
 	if _interaction_indexed and _interaction_spatial == spatial and (not spatial or cell == _interaction_cell):
@@ -65,9 +71,10 @@ func _update_interaction_index() -> void:
 	_interaction_cell = cell
 	_interaction_spatial = spatial
 	if spatial:
-		if not _interaction_cells.has(cell):
-			_interaction_cells[cell] = {}
-		_interaction_cells[cell][get_instance_id()] = self
+		var cells := _food_cells if action_type == "eat_food" else _interaction_cells
+		if not cells.has(cell):
+			cells[cell] = {}
+		cells[cell][get_instance_id()] = self
 	elif action_type in ["cut_log", "eat_food", "light_campfire", "cook", "shelter"]:
 		_wide_interactions[get_instance_id()] = self
 	else:
@@ -84,30 +91,36 @@ func _remove_interaction_index() -> void:
 	if not _interaction_indexed:
 		return
 	if _interaction_spatial:
-		var entries: Dictionary = _interaction_cells.get(_interaction_cell, {})
+		var cells := _food_cells if action_type == "eat_food" else _interaction_cells
+		var entries: Dictionary = cells.get(_interaction_cell, {})
 		entries.erase(get_instance_id())
 		if entries.is_empty():
-			_interaction_cells.erase(_interaction_cell)
+			cells.erase(_interaction_cell)
 	else:
 		_wide_interactions.erase(get_instance_id())
 	_interaction_indexed = false
 
-static func get_nearby_interactables(pos: Vector3, pad: float = 2.0) -> Array:
-	var candidates: Array = _wide_interactions.values()
+static func _append_nearby(candidates: Array, cells: Dictionary, pos: Vector3, pad: float) -> void:
 	var min_cell := Vector2i(floori((pos.x - pad) / GameConst.INTERACTION_CELL_SIZE), floori((pos.z - pad) / GameConst.INTERACTION_CELL_SIZE))
 	var max_cell := Vector2i(floori((pos.x + pad) / GameConst.INTERACTION_CELL_SIZE), floori((pos.z + pad) / GameConst.INTERACTION_CELL_SIZE))
 	for x in range(min_cell.x, max_cell.x + 1):
 		for z in range(min_cell.y, max_cell.y + 1):
-			var entries: Dictionary = _interaction_cells.get(Vector2i(x, z), {})
-			candidates.append_array(entries.values())
+			var entries = cells.get(Vector2i(x, z))
+			if entries != null:
+				candidates.append_array(entries.values())
+
+static func get_nearby_interactables(pos: Vector3, pad: float = 2.0, food_reach := 0.0) -> Array:
+	var candidates: Array = _wide_interactions.values()
+	_append_nearby(candidates, _food_cells, pos, maxf(pad, food_reach + FOOD_PADDING))
+	_append_nearby(candidates, _interaction_cells, pos, pad)
 	return candidates
 
 func setup(id: String, type: String, label: String, size: Vector3, color: Color, can_repeat := false, marker_visible := true) -> void:
 	action_id = id
-	action_type = type
 	display_name = label
 	repeatable = can_repeat
 	_make_box(size, color)
+	action_type = type
 	if _mesh_instance != null:
 		_mesh_instance.visible = false
 	add_to_group("world_actions")
@@ -122,6 +135,7 @@ func disable_collision() -> void:
 	elif action_type == "pick_fruit":
 		collision_layer = 1
 		collision_mask = 0
+		add_to_group("prop_collision")
 	else:
 		collision_layer = 2
 		collision_mask = 0
@@ -175,6 +189,10 @@ func collect(player) -> void:
 
 func mark_depleted() -> void:
 	depleted = true
+	_remove_interaction_index()
+	_update_service_group(TICK_GROUP, false)
+	_update_service_group(TREE_GROUP, false)
+	_update_service_group(&"wolf_meat_pickups", false)
 	if _mesh_instance != null:
 		_mesh_instance.visible = false
 	if _collision != null:
@@ -182,6 +200,7 @@ func mark_depleted() -> void:
 	collision_layer = 0
 	collision_mask = 0
 	remove_from_group("interactable")
+	remove_from_group("world_actions")
 	_clear_visual_children()
 	var swarm := get_node_or_null("FlySwarm")
 	if swarm != null:
@@ -304,6 +323,8 @@ func get_interaction_text(_player = null) -> String:
 				return "%s%s%s - [F] Equipar | [C] Coger" % [display_name, spoil_tag, wet_tag]
 			return "%s%s%s - [C] Coger" % [display_name, spoil_tag, wet_tag]
 		"eat_food":
+			if _player != null and _player.has_method("_get_aimed_interaction_target") and _player._get_aimed_interaction_target() != self:
+				return "%s%s%s - [C] Coger" % [display_name, spoil_tag, wet_tag]
 			return "%s%s%s - [M] Comer | [C] Coger" % [display_name, spoil_tag, wet_tag]
 		"plant_seeds":
 			return "%s - [F] Plantar (azada/pala) | [C] Coger" % display_name

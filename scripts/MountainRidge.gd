@@ -85,6 +85,9 @@ static func add_flight_surface(parent: Node3D, center: Vector3, yaw: float, spac
 		body.collision_layer = AIRCRAFT_LAYER
 		body.collision_mask = 0
 		parent.add_child(body)
+	add_height_map(body, center, yaw, spacing, side, heights)
+
+static func add_height_map(body: StaticBody3D, center: Vector3, yaw: float, spacing: Vector2, side: int, heights: PackedFloat32Array) -> void:
 	var surface := HeightMapShape3D.new()
 	surface.map_width = side
 	surface.map_depth = side

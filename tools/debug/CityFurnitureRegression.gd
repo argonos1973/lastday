@@ -29,6 +29,7 @@ func run() -> void:
 	sc.source_code = "extends Node3D\nvar slept := false\nvar sleep_pos := Vector3.ZERO\nvar sleep_bed := false\nfunc start_sleep(p, on_bed):\n slept = true\n sleep_pos = p\n sleep_bed = on_bed\n"
 	sc.reload()
 	sleeper.set_script(sc)
+	world.add_child(sleeper)
 	var house: Node3D = block.load_building(0)
 	check(house != null, "building 0 loads")
 	var interior: Node3D = house.get_node("Interior")

@@ -50,6 +50,8 @@ static func create(world: Node3D, server: bool) -> Node3D:
  var district:=BLOCK.new()
  district.name="SouthernCity"
  district.position=CENTER
+ if server:
+  district.physics=load(BLOCK.StructurePhysics.PATH)
  world.add_child(district)
  # Buildings stay resident for collisions, saving and the existing door RPCs.
  # The prototype's distance unload is intentionally disabled in the main world.
@@ -81,17 +83,16 @@ static func create(world: Node3D, server: bool) -> Node3D:
  await world.get_tree().process_frame
  preload("res://scripts/CityStreetscape.gd").create(world, server)
  await world.get_tree().process_frame
- if server:
-  district.visible=false
- else:
-  var streets:=preload("res://scripts/CityRoad.gd").new()
-  streets.position=CENTER
-  streets.road_width=7.0
-  streets.expanded=true
-  streets.perimeter_enabled=true
-  # Connect to the actual generated road end, not an assumed nominal boundary.
-  streets.main_start=world._south_road_end()-CENTER.z
-  world.add_child(streets)
+ var streets:=preload("res://scripts/CityRoad.gd").new()
+ streets.position=CENTER
+ streets.road_width=7.0
+ streets.expanded=true
+ streets.perimeter_enabled=true
+ streets.collision_only=server
+ # Connect to the actual generated road end, not an assumed nominal boundary.
+ streets.main_start=world._south_road_end()-CENTER.z
+ world.add_child(streets)
+ if not server:
   var decay:=preload("res://scripts/CityDecay.gd").new()
   decay.position=CENTER
   world.add_child(decay)

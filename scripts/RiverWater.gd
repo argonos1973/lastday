@@ -153,7 +153,7 @@ func _update_submersion() -> void:
 		var quad := QuadMesh.new()
 		quad.size = Vector2(2, 2)
 		var scatter := ShaderMaterial.new()
-		scatter.shader = preload("res://shaders/underwater_scatter.gdshader")
+		scatter.shader = load("res://shaders/underwater_scatter.gdshader")
 		scatter.set_shader_parameter("wave_field", _material.get_shader_parameter("wave_field"))
 		scatter.render_priority = 5
 		_underwater = MeshInstance3D.new()

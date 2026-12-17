@@ -2,6 +2,7 @@ extends PanelContainer
 
 const Card = preload("res://scripts/InventoryCard.gd")
 const Cargo = preload("res://scripts/InventoryCargo.gd")
+const GameLang = preload("res://scripts/GameLang.gd")
 const WorldActions = preload("res://scripts/WorldAction.gd")
 const Crafting = preload("res://scripts/CraftingSystem.gd")
 var hud
@@ -241,9 +242,8 @@ func refresh() -> void:
 	equipment.add_child(equipment_grid)
 	for slot in ["head", "headlamp", "face", "torso", "chaleco", "hands", "legs", "feet", "backpack"]:
 		var names := {"head": "Cabeza", "headlamp": "Frontal", "face": "Cara", "torso": "Torso", "chaleco": "Chaleco", "hands": "Guantes", "legs": "Piernas", "feet": "Pies", "backpack": "Mochila"}
-		var name: String = player.equipped_backpack if slot == "backpack" else str(player._equipped_slots.get(slot, ""))
-		var item = find_item(name)
-		equipment_grid.add_child(make_card(names[slot] if item == null else name, {} if item == null else {"item": item, "label": name}, "equip:" + slot))
+		var item = player._equipped_item_for_slot(slot)
+		equipment_grid.add_child(make_card(names[slot] if item == null else item.item_name, {} if item == null else {"item": item, "label": item.item_name}, "equip:" + slot))
 	for slot in range(2):
 		var data: Dictionary = player.get_back_item_data(slot)
 		button(equipment, "Hombro %d · %s" % [slot + 1, data.get("name", "Vacío")], func():
@@ -252,6 +252,19 @@ func refresh() -> void:
 			else:
 				player.use_back_item(slot)
 			request_refresh(true))
+	# Backpacks are equipment, not cargo slots. Show spares without assigning
+	# them to their own storage or making them count against pocket capacity.
+	var worn_bag = player._equipped_item_for_slot("backpack")
+	var spare_grid: GridContainer
+	for bag in player.inventory.items:
+		if bag == null or bag.item_type != "backpack" or bag == worn_bag or bag == held or not matches_filter(bag):
+			continue
+		if spare_grid == null:
+			cargo.add_child(text_label(GameLang.t("MOCHILAS DE REPUESTO", "SPARE BACKPACKS"), 14))
+			spare_grid = GridContainer.new()
+			spare_grid.columns = 3
+			cargo.add_child(spare_grid)
+		spare_grid.add_child(make_card(item_text(bag), {"item": bag, "label": bag.item_name}, ""))
 	var containers := Cargo.compartments(player)
 	var groups := Cargo.arrange(player.inventory.items, containers)
 	if groups.has("overflow"):
@@ -292,7 +305,7 @@ func toggle_compartment(id: String) -> void:
 func item_text(item, qty_override: int = -1, show_held_tag: bool = true) -> String:
 	var shown_q: int = qty_override if qty_override > 0 else int(item.quantity)
 	var state: String = "EN MANOS · " if (show_held_tag and player.get_held_item() == item) else ""
-	if player._equipped_slots.values().has(item.item_name) or item.item_name == player.equipped_backpack:
+	if _is_worn(item):
 		state += "EQUIPADO · "
 	if item.has_method("is_wet") and item.is_wet():
 		state += "%s · " % item.wet_state_label()
@@ -361,7 +374,7 @@ func make_card(title: String, payload: Dictionary, destination: String):
 			quantity.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 			quantity.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 			image.add_child(quantity)
-		if payload.has("item") and not bool(payload.get("held_remainder", false)) and (player.get_held_item() == item or player._equipped_slots.values().has(item.item_name) or player.equipped_backpack == item.item_name):
+		if payload.has("item") and not bool(payload.get("held_remainder", false)) and (player.get_held_item() == item or _is_worn(item)):
 			panel.border_color = Color(0.65, 0.74, 0.43)
 	var label := text_label(str(item.item_name) if item != null else title, 12 if item != null else 13)
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -551,16 +564,10 @@ func button(parent: Control, title: String, action: Callable) -> void:
 	control.pressed.connect(action)
 	parent.add_child(control)
 
-func find_item(name: String):
-	if name.is_empty():
-		return null
-	for item in player.inventory.items:
-		if item.item_name == name and not str(item.get_meta("equipped_slot", "")).is_empty():
-			return item
-	for item in player.inventory.items:
-		if item.item_name == name:
-			return item
-	return null
+func _is_worn(item) -> bool:
+	if item.item_type == "backpack":
+		return item == player._equipped_item_for_slot("backpack")
+	return not str(item.get_meta("equipped_slot", "")).is_empty()
 
 func can_transfer(data: Dictionary, destination: String, target: Dictionary) -> bool:
 	if data.has("world"):
@@ -579,11 +586,13 @@ func can_transfer(data: Dictionary, destination: String, target: Dictionary) -> 
 			if destination in Cargo.compartments(player).map(func(c): return c.id):
 				return player.inventory.get_stored_count() < player.inventory.max_slots and player.inventory.get_total_weight() + item.weight <= player.inventory.max_weight
 		return false
+	if item.item_type == "backpack" and destination in ["equipment", "equip:backpack"]:
+		return player.can_equip_backpack(item.item_name)
 	if destination.begins_with("equip:"):
 		var slot := destination.trim_prefix("equip:")
-		return (item.item_type == "backpack" and slot == "backpack") or (item.item_type == "clothing" and player.CLOTHING_SLOTS.get(item.item_name, "") == slot)
+		return item.item_type == "clothing" and player.CLOTHING_SLOTS.get(item.item_name, "") == slot
 	if destination == "equipment":
-		return item.item_type == "backpack" or (item.item_type == "clothing" and player.CLOTHING_SLOTS.has(item.item_name)) or player.can_store_item_on_back(item)
+		return (item.item_type == "clothing" and player.CLOTHING_SLOTS.has(item.item_name)) or player.can_store_item_on_back(item)
 	if destination in ["ground", "hands"]:
 		return true
 	if bool(data.get("from_hands", false)) and destination in Cargo.compartments(player).map(func(c): return c.id):
@@ -664,7 +673,7 @@ func equip(item) -> void:
 	if item.item_type == "clothing":
 		player.equip_clothing(item.item_name, item.get_meta("clothing_color", Color(0, 0, 0, 0)), item)
 	elif item.item_type == "backpack":
-		player.equip_backpack(item.item_name)
+		player.equip_inventory_backpack(item)
 	elif player.can_store_item_on_back(item):
 		player._select_held_item(player.inventory.items.find(item))
 		player.store_held_on_back()
@@ -675,14 +684,14 @@ func activate(data: Dictionary) -> void:
 		collect(data.world)
 	elif data.has("item") and player.inventory.items.has(data.item):
 		var item = data.item
-		var is_worn := not str(item.get_meta("equipped_slot", "")).is_empty()
+		var is_worn := _is_worn(item)
 		if item.item_type == "clothing":
 			if is_worn:
 				player.unequip_clothing(item.item_name)
 			else:
 				equip(item)
 		elif item.item_type == "backpack":
-			if is_worn or player.equipped_backpack == item.item_name:
+			if is_worn:
 				var idx_bp: int = player.inventory.items.find(item)
 				if idx_bp >= 0:
 					player.drop_inventory_item(idx_bp)
@@ -761,7 +770,7 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 						player._select_held_item(player.inventory.items.find(item))
 					hud.toggle_inventory()
 					player._reload_rifle())
-			var is_worn: bool = not str(item.get_meta("equipped_slot", "")).is_empty()
+			var is_worn := _is_worn(item)
 			if item.item_type in ["clothing", "backpack"] and not is_worn:
 				add_action("Equipar", func(): equip(item))
 			if item.item_type == "clothing" and is_worn:

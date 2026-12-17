@@ -123,7 +123,7 @@ static func build_farms(world) -> void:
 		var h: Dictionary = HOMES[i]
 		world._create_house(h.pos, h.label, h.id, h.w, h.d, h.h)
 		await world.get_tree().process_frame
-		await world._create_barn(BARNS[i], "_Valley%d" % i)
+		world._create_barn(BARNS[i], "_Valley%d" % i)
 	world._world_rng = original
 
 static func supplies(world, food: Array, gear: Array) -> void:
@@ -136,6 +136,7 @@ static func supplies(world, food: Array, gear: Array) -> void:
 		for barn in [false,true]:
 			var center: Vector3 = BARNS[i] if barn else HOMES[i].pos
 			var pool := gear if barn else food
+			var obstacles: Array = world.BARN_LAYOUT.loot_obstacles() if barn else []
 			for n in 4:
 				var item: Dictionary = pool[rng.randi_range(0,pool.size()-1)].duplicate()
 				item.id = "valley_%d_%s_%d" % [i, "barn" if barn else "house",n]
@@ -143,6 +144,10 @@ static func supplies(world, food: Array, gear: Array) -> void:
 				var x := 2.35 if barn else (1.45 if n>1 else .94)
 				var z := 4.3 if barn else (1.25 if n>1 else .54)
 				item.pos = center + Vector3(x if n%2 else -x, .06, z if n>1 else -z)
+				if barn and n == 2:
+					item.pos.z = center.z + .5 # in front of the timber stall
+				if barn:
+					world._reserve_barn_spot(item, center, obstacles)
 				world._create_pickup_item(item)
 	world._world_rng.state = old_state
 
@@ -175,7 +180,7 @@ static func field_edges(batches: Dictionary, cell_size: float, quality: float) -
 
 static func build_road(world) -> void:
 	var material := ShaderMaterial.new()
-	material.shader = preload("res://scripts/road_surface.gdshader")
+	material.shader = load("res://scripts/road_surface.gdshader")
 	material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
 	var tracks := material.duplicate()
 	tracks.set_shader_parameter("farm_track",true)

@@ -14,7 +14,7 @@ uniform bool outcrop = false;
 
 varying vec3 world_position;
 varying vec3 world_normal;
-varying float vertex_ridge_ao;
+varying vec4 ridge;
 
 vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 w) {
 	return texture(tex, p.zy).rgb * w.x
@@ -31,7 +31,7 @@ float triplanar_r(sampler2D tex, vec3 p, vec3 w) {
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	vertex_ridge_ao = COLOR.r;
+	ridge = COLOR;
 }
 
 void fragment() {
@@ -112,6 +112,13 @@ void fragment() {
 	// En cumbres muy altas (> 57 m) la roca aflora incluso en pendientes moderadas
 	float high_peak_rock = smoothstep(56.6, 63.0, world_position.y) * (1.0 - smoothstep(0.65, 0.92, n.y));
 	float rock_weight = clamp(max(slope_rock, high_peak_rock), 0.0, 1.0);
+	// Only the Terrain3D bake has zero vertex alpha. G is the painted
+	// rock exposure and B the loose stone that collects in gullies.
+	float painted = 1.0 - ridge.a;
+	float talus = painted * ridge.b * smoothstep(0.36, 0.82, n.y);
+	alpine_meadow = mix(alpine_meadow, scree_color, talus);
+	float painted_rock = smoothstep(0.04, 0.93, ridge.g + (detail - 0.5) * 0.32);
+	rock_weight = mix(rock_weight, painted_rock, painted * 0.78) * (1.0 - 0.7 * talus);
 	// En la base misma (y < 1.2 m) suavizamos hacia el suelo del bosque para evitar cualquier corte
 	float foot_blend = smoothstep(0.15, 2.4, world_position.y);
 	rock_weight = outcrop ? 1.0 : rock_weight * mix(0.25, 1.0, foot_blend);
@@ -119,7 +126,8 @@ void fragment() {
 	vec3 mountain_col = mix(alpine_meadow, cliff_color, rock_weight);
 
 	// Oclusión de barrancos / concavidades codificada opcionalmente en COLOR.r (por defecto 1.0)
-	float valley_ao = mix(0.78, 1.02, clamp(vertex_ridge_ao, 0.0, 1.0));
+	float valley_ao = mix(0.78, 1.02, ridge.r);
+	valley_ao = mix(valley_ao, mix(0.43, 1.12, ridge.r), painted);
 	ALBEDO = mountain_col * valley_ao;
 
 	// 6) Relieve normal combinando hojarasca en llano y relieve pétreo triplanar en roca/montaña

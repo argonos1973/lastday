@@ -6,6 +6,7 @@ extends SceneTree
 # bottom to that y — while the client-side floor top sits at y=0.08.
 
 const MainScript = preload("res://scripts/Main.gd")
+const MilitaryBoots = preload("res://scripts/MilitaryBoots.gd")
 const NodeUtils = preload("res://scripts/NodeUtils.gd")
 
 class TestNet extends Node:
@@ -107,6 +108,20 @@ func run() -> void:
 	world._spawn_ground_pickup("Palo", "resource", pickup_pos, 0.3, 1, 0.0, "pickup_air_0")
 	var gp_action = world.world_actions_by_id.get("pickup_air_0")
 	check(gp_action != null and gp_action.position.y < 0.5, "ground pickup snaps down to terrain")
+
+	# The same missing ray hit can be a real upper floor during world restore.
+	for p in [Vector3(-20, 4.7, 30), Vector3(38, 29.4, 754), Vector3(-375, 108.06, -385)]:
+		check(world._settle_drop_pos(p) == p, "preserve pending roof or deck at " + str(p))
+	network.is_dedicated_server = true
+	world._spawn_dropped_item_visual("server_drop", "Botas militares", "clothing", 1.4, 1, .22, air_pos)
+	world._spawn_ground_pickup("Botas militares", "clothing", pickup_pos, 1.4, 1, .22, "server_pickup")
+	for id in ["server_drop", "server_pickup"]:
+		var action = world.world_actions_by_id.get(id)
+		check(action != null and action.position == (air_pos if id == "server_drop" else pickup_pos),
+			"dedicated server keeps the submitted " + id + " position")
+		check(not world.has_node("Pickup_" + id), "no dedicated visual for " + id)
+	check(not ResourceLoader.has_cached(MilitaryBoots.PICKUP), "dedicated drops skip boot assets")
+	network.is_dedicated_server = false
 
 	# Tall non-walkable colliders (tree trunks are 6m cylinders in layer 1) must
 	# not count as ground — otherwise drops land floating on their invisible top.

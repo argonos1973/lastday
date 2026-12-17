@@ -65,6 +65,20 @@ func run() -> void:
 	check(bag.receive_food(meal, bag.items[0]) and snapshots == [[1, 2]],
 		"Cooking into an existing stack publishes just the complete transaction")
 	bag.free()
+	# Restoring a save merges compatible stacks. A partly used container must
+	# keep its own contents instead of turning both units into 75% cans.
+	var stats := SurvivalStats.new()
+	for row in [["Lata de guiso abierta", "food", 50.0], ["Botella de agua llena", "water", 75.0]]:
+		var supplies := InventoryScript.new()
+		supplies.add_item(ItemScript.create(row[0], row[1], .3, 2, 20.0))
+		check(supplies.use_index(0, stats), "Can take one serving of " + row[0])
+		supplies.from_array(JSON.parse_string(JSON.stringify(supplies.to_array())))
+		supplies.merge_stacks()
+		check(supplies.items.size() == 2 and supplies.items[0].durability == 100.0
+			and supplies.items[1].durability == row[2] and not supplies.combine_stack(supplies.items[0], supplies.items[1]),
+			"Restore and manual stacking preserve the exact portions of " + row[0])
+		supplies.free()
+	stats.free()
 	if failures == 0:
 		print("PASS: tools stack, durability merges by average, matchboxes stay separate, meals stack atomically")
 	quit(1 if failures else 0)

@@ -4,6 +4,7 @@ extends RefCounted
 ## need banks or a sampled riverbed. Both physics and rendering use this bed.
 const TILE := 40
 const GRID := TILE + 1
+const DRY_HEIGHT := 0.1
 const Course = preload("res://scripts/RiverCourse.gd")
 
 static func build(world, render: bool, extent: int, south: int) -> void:
@@ -30,7 +31,7 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 	var mat: ShaderMaterial
 	if render:
 		mat = ShaderMaterial.new()
-		mat.shader = preload("res://shaders/river_bed.gdshader")
+		mat.shader = load("res://shaders/river_bed.gdshader")
 		mat.set_shader_parameter("pebble_texture", load("res://assets/external/polyhaven/ganges_river_pebbles/textures/ganges_river_pebbles_diff_4k.jpg"))
 		var woodland := preload("res://scripts/MaterialFactory.gd").make_forest_ground_material()
 		for pair in [["bank_soil","soil_albedo"],["bank_leaves","leaf_albedo"],["bank_variation","variation"]]:
@@ -50,7 +51,7 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 			if dry_start >= 0:
 				var collision := CollisionShape3D.new()
 				var box := BoxShape3D.new()
-				box.size = Vector3((ix-dry_start)*TILE,.2,TILE)
+				box.size = Vector3((ix-dry_start)*TILE,2.0*DRY_HEIGHT,TILE)
 				collision.position = Vector3((dry_start+ix)*TILE*.5-extent,0,(iz+.5)*TILE-extent)
 				collision.shape = box
 				body.add_child(collision)
@@ -110,7 +111,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			var i := iz*GRID+ix
 			var p := corner + Vector2(ix,iz)
 			var section := bed(world,p,candidates)
-			heights[i] = lerpf(.1,section.x,section.y)
+			heights[i] = lerpf(DRY_HEIGHT,section.x,section.y)
 			# The imported beach (and its own collision) covers the mouth. Keep
 			# this bed just beneath it so the visible sand is what you stand on.
 			var beach := p.x >= Course.Mouth.BEACH_COVER_X

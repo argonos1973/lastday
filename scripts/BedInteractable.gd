@@ -1,7 +1,7 @@
 extends Area3D
 class_name BedInteractable
 
-var bed_position: Vector3 = Vector3.ZERO
+@export var bed_position: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
 	add_to_group("interactable")

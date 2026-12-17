@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bf1ffl2a2c22j"
-path="res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.ctex"
+path.s3tc="res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.s3tc.ctex"
+path.etc2="res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e5301b60e0790fd50b5994c1ff814424"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/adapted/jackets/military_jacket_plate_carrier_Image_0.jpg"
-dest_files=["res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.ctex"]
+dest_files=["res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.s3tc.ctex", "res://.godot/imported/military_jacket_plate_carrier_Image_0.jpg-49372207b0be822c92097a84b88e19fc.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

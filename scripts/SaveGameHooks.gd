@@ -4,13 +4,16 @@ class_name SaveGameHooks
 const ItemScript = preload("res://scripts/Item.gd")
 const DoorScript = preload("res://scripts/Door.gd")
 
+static func is_multiplayer_world(main: Node) -> bool:
+	# A peer exists before the handshake; _mp_session outlives a lost peer.
+	# Neither transition may load or overwrite the single-player world.
+	var network = main.get("net")
+	return main.get("_mp_session") == true or (network != null and (network.is_connected or network.get("peer") != null))
+
 static func maybe_save_game(main: Node, player: Node) -> void:
 	if main == null or not is_instance_valid(main):
 		return
-	# _mp_session covers a client whose server disconnected mid-game, and a
-	# non-null peer covers a join still in flight: neither may touch the local
-	# single-player save.
-	if main.net != null and (main.net.is_connected or main.net.peer != null or main.get("_mp_session") == true):
+	if is_multiplayer_world(main):
 		return
 	if player == null or not is_instance_valid(player):
 		return
@@ -22,14 +25,14 @@ static func maybe_save_game(main: Node, player: Node) -> void:
 static func maybe_load_saved_game(main: Node, player: Node) -> void:
 	if main == null or not is_instance_valid(main):
 		return
-	# A join still in flight (peer created, handshake pending) is multiplayer too:
-	# it must not fall through to the single-player save path below.
-	if main.net != null and (main.net.is_connected or main.net.peer != null):
+	if is_multiplayer_world(main):
 		# Pure clients never touch save files — the server sends world state via RPC
-		if not main.net.is_host:
+		if main.net == null or not main.net.is_host:
 			return
 		# Server/host mode: restore world from the server save, never the single-player file
 		var sgm := main.get_node_or_null("/root/SaveGameManager")
+		if sgm != null and not main.net.is_dedicated_server:
+			sgm.enable_auto_save()
 		if sgm == null or not sgm.has_server_save():
 			return
 		var server_save: Dictionary = sgm.load_server_game()
@@ -71,10 +74,9 @@ static func preload_saved_world_state(main: Node) -> void:
 		return
 	var save_data: Dictionary = {}
 	var sgm = main.get_node_or_null("/root/SaveGameManager")
-	# peer != null also covers a join in flight (handshake still pending).
-	if main.net != null and (main.net.is_connected or main.net.peer != null):
+	if is_multiplayer_world(main):
 		# Pure clients never touch save files — the server sends world state via RPC
-		if not main.net.is_host:
+		if main.net == null or not main.net.is_host:
 			return
 		# Server/host mode: preload from the server save, never the single-player file
 		if sgm == null or not sgm.has_server_save():
@@ -161,12 +163,7 @@ static func collect_player_data(player: Node) -> Dictionary:
 	data["prone"] = player.get("is_prone") != null and bool(player.get("is_prone"))
 	data["crouching"] = player.get("is_crouching") != null and bool(player.get("is_crouching"))
 	# Inventory
-	var items_data := []
-	if player.get("inventory") != null:
-		for item in player.inventory.items:
-			if item != null:
-				items_data.append(item.to_dict())
-	data["inventory"] = items_data
+	data["inventory"] = player.inventory.to_array() if player.get("inventory") != null else []
 	# Equipped clothing
 	var clothing := ""
 	var equipped_slots = player.get("_equipped_slots")
@@ -257,6 +254,14 @@ static func decode_regrowth(entries: Dictionary) -> Dictionary:
 		result[str(id)] = entry
 	return result
 
+static func remaining_fire_times(timers: Dictionary) -> Dictionary:
+	var remaining := {}
+	var now := Time.get_ticks_msec()
+	for fire_name in timers:
+		# Keep zero: omitting a just-expired flame would give it a fresh burn.
+		remaining[fire_name] = maxi(0, int(timers[fire_name]) - now)
+	return remaining
+
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
@@ -280,7 +285,7 @@ static func collect_world_data(main: Node) -> Dictionary:
 	# Dropped items in the world
 	var dropped := []
 	for d in main.get("_dropped_items"):
-		var dcopy: Dictionary = d.duplicate()
+		var dcopy: Dictionary = main._current_torch_drop(d) if d.get("type") == "tool_torch" else d.duplicate()
 		if dcopy.has("pos") and dcopy["pos"] is Vector3:
 			dcopy["pos"] = [dcopy["pos"].x, dcopy["pos"].y, dcopy["pos"].z]
 		dropped.append(dcopy)
@@ -348,16 +353,8 @@ static func collect_world_data(main: Node) -> Dictionary:
 		if pos is Vector3:
 			data["torch_fire_positions"].append([pos.x, pos.y, pos.z])
 	# Campfire fire timers (remaining time in ms, not absolute timestamp)
-	var cf_timers := {}
 	var fire_timers = main.get("campfire_fire_timers")
-	if fire_timers == null:
-		fire_timers = {}
-	var now := Time.get_ticks_msec()
-	for fire_name in fire_timers.keys():
-		var remaining: int = int(fire_timers[fire_name]) - int(now)
-		if remaining > 0:
-			cf_timers[fire_name] = remaining
-	data["campfire_fire_timers"] = cf_timers
+	data["campfire_fire_timers"] = remaining_fire_times(fire_timers if fire_timers != null else {})
 	# Fruit tree cooldowns — persist pick_fruit ready times
 	var fruit_cd := {}
 	var wabi = main.get("world_actions_by_id")
@@ -376,20 +373,17 @@ static func collect_world_data(main: Node) -> Dictionary:
 			if action != null and is_instance_valid(action) and action.action_type == "pick_fruit":
 				fruit_types[action_id] = str(action.get_meta("fruit_type_name", "Higo"))
 	data["fruit_tree_types"] = fruit_types
-	# Cut tree positions — fallback for hiding trees when IDs don't match after load
+	# Keep the position fallback for old readers, without scanning the entire
+	# forest or recording the same cut twice when its action is still active.
 	var cut_tree_positions := []
-	for action_id in main.get("_depleted_action_ids"):
-		if str(action_id).begins_with("fell_tree_") and main.get("world_actions_by_id").has(action_id):
-			var action = main.world_actions_by_id[action_id]
-			if action != null and is_instance_valid(action):
-				cut_tree_positions.append([action.global_position.x, action.global_position.y, action.global_position.z])
-	# Also include positions from _legit_cut_trees that have been deactivated (no WorldAction)
-	for entry in main.get("_tree_grid").values():
-		if entry is Array:
-			for tree_entry in entry:
-				var aid := "fell_tree_%d" % tree_entry.id
-				if main.is_action_depleted(aid):
-					cut_tree_positions.append([tree_entry.pos.x, tree_entry.pos.y, tree_entry.pos.z])
+	for id in data.legit_cut_trees:
+		if not main.is_action_depleted(id):
+			continue
+		var tree: Dictionary = main._tree_entry_for_action(id)
+		var action = main.world_actions_by_id.get(id)
+		if not tree.is_empty() or is_instance_valid(action):
+			var pos: Vector3 = tree.pos if not tree.is_empty() else action.global_position
+			cut_tree_positions.append([pos.x, pos.y, pos.z])
 	data["cut_tree_positions"] = cut_tree_positions
 	# Dead wildlife — persist corpses so they don't respawn alive
 	var dead_wildlife := []
@@ -490,14 +484,8 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	var items_data = data.get("inventory", [])
 	if data.has("inventory") and player.has_node("Inventory"):
 		var inv = player.get_node("Inventory")
-		if inv != null and "items" in inv:
-			inv.items.clear()
-			for d in items_data:
-				var item = ItemScript.from_dict(d)
-				if item != null:
-					if str(item.item_name) in _removed_items:
-						continue
-					inv.items.append(item)
+		if inv != null:
+			inv.from_array(items_data.filter(func(d): return d is Dictionary and d.get("name") not in _removed_items), false)
 	# Held index
 	player.held_index = int(data.get("held_index", 0))
 	# Restore character appearance colors into GameSession so
@@ -594,9 +582,21 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	if data.is_empty():
 		return
 	if data.has("mushroom_regrow"):
-		main._mushroom_regrow = decode_regrowth(data.mushroom_regrow)
+		var cycles := decode_regrowth(data.mushroom_regrow)
+		for id in cycles:
+			# Generation has already corrected old positions against the new
+			# terrain. The second phase of loading must not undo that work.
+			if main._mushroom_regrow.has(id):
+				cycles[id].pos = main._mushroom_regrow[id].pos
+			elif is_instance_valid(main.world_actions_by_id.get(id)):
+				cycles[id].pos = main.world_actions_by_id[id].global_position
+		main._mushroom_regrow = cycles
 	if data.has("tree_regrow"):
 		main._tree_regrow = decode_regrowth(data.tree_regrow)
+		for id in main._tree_regrow:
+			var tree: Dictionary = main._tree_entry_for_action(id)
+			if not tree.is_empty():
+				main._tree_regrow[id].pos = tree.pos
 	# Depleted action IDs — remove from world
 	var depleted = data.get("depleted_action_ids", [])
 	var legit_cut: Array = data.get("legit_cut_trees", [])
@@ -621,10 +621,8 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	for pos_arr in cut_positions:
 		if pos_arr is Array and pos_arr.size() >= 3:
 			var cpos := Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
-			if main.has_method("_hide_multimesh_tree_at"):
-				main._hide_multimesh_tree_at(cpos)
-			if main.has_method("_create_cut_tree_remains"):
-				main._create_cut_tree_remains(cpos)
+			if main.has_method("_restore_cut_tree_position"):
+				main._restore_cut_tree_position(cpos)
 	# Dropped items — spawn visuals
 	var dropped = data.get("dropped_items", [])
 	for drop in dropped:
@@ -632,62 +630,18 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 		if drop_id.is_empty():
 			continue
 		if main.world_actions_by_id.has(drop_id):
-			if main.has_method("_apply_ground_craft_state"):
+			if drop.get("type") == "backpack":
+				main._restore_existing_pickup(drop)
+			elif main.has_method("_apply_ground_craft_state"):
 				main._apply_ground_craft_state(drop_id, int(drop.get("qty", 1)), float(drop.get("durability", 100.0)))
 			continue
 		# Skip if this item was already picked up (depleted)
 		if main.is_action_depleted(drop_id):
 			continue
-		var dpos_raw = drop.get("pos", [0.0, 0.06, 0.0])
-		var dpos: Vector3
-		if dpos_raw is Array:
-			dpos = Vector3(float(dpos_raw[0]), float(dpos_raw[1]), float(dpos_raw[2]))
-		else:
-			dpos = dpos_raw
-		var drop_at := str(drop.get("action_type", ""))
-		var drop_name := str(drop.get("name", ""))
-		var drop_type := str(drop.get("type", ""))
-		if drop_at == "wolf_meat_raw" or drop_at == "bird_meat_raw":
-			if main.has_method("_spawn_raw_meat_visual"):
-				main._spawn_raw_meat_visual(drop_id, drop_name, dpos)
-		elif drop_name == "Antorcha" and drop_type == "tool_torch":
-			if main.has_method("_spawn_placed_torch"):
-				var torch_dur := float(drop.get("durability", 120.0))
-				var torch_lit := bool(drop.get("lit", false))
-				main._spawn_placed_torch(drop_id, dpos, torch_dur, torch_lit)
-		else:
-			if main.has_method("_spawn_dropped_item_visual"):
-				var drop_color := Color(0, 0, 0, 0)
-				var color_arr = drop.get("color")
-				if color_arr is Array and color_arr.size() >= 4:
-					drop_color = Color(float(color_arr[0]), float(color_arr[1]), float(color_arr[2]), float(color_arr[3]))
-				var drop_broken := bool(drop.get("broken", false))
-				var drop_spoilage := float(drop.get("spoilage", 0.0))
-				main._spawn_dropped_item_visual(drop_id, drop_name, drop_type, float(drop.get("weight", 0.1)), int(drop.get("qty", 1)), float(drop.get("use", 0.0)), dpos, drop_color, drop_broken, drop_spoilage, drop.get("contents", []), float(drop.get("wetness", 0.0)), bool(drop.get("camo", false)))
-				# Restaurar durabilidad preservada en el WorldAction
-				if main.world_actions_by_id.has(drop_id):
-					var wa = main.world_actions_by_id[drop_id]
-					if wa != null and is_instance_valid(wa):
-						if drop.has("max_durability"):
-							wa.set_meta("item_max_durability", float(drop["max_durability"]))
-						if drop.has("durability"):
-							wa.set_meta("item_durability", float(drop["durability"]))
+		main._restore_dropped_item(drop)
 		main._dropped_items.append(drop)
-	# Built campfires
-	var campfires = data.get("built_campfires", [])
-	for cf in campfires:
-		var cf_id := str(cf.get("id", ""))
-		if cf_id.is_empty() or main.world_actions_by_id.has(cf_id):
-			continue
-		var cf_pos_raw = cf.get("pos", [0.0, 0.0, 0.0])
-		var cf_pos: Vector3
-		if cf_pos_raw is Array:
-			cf_pos = Vector3(float(cf_pos_raw[0]), float(cf_pos_raw[1]), float(cf_pos_raw[2]))
-		else:
-			cf_pos = cf_pos_raw
-		if main.has_method("_spawn_player_campfire_with_id"):
-			main._spawn_player_campfire_with_id(cf_id, cf_pos)
-		main._built_campfires.append(cf)
+	main._restore_structures(data.get("built_campfires", []), data.get("lit_campfires", []),
+		data.get("built_shelters", []), data.get("campfire_fire_timers", {}))
 	# Planted crops — growth derives from the stored unix timestamp, so crops
 	# planted before the save resume at the correct stage (offline growth).
 	var saved_crops = data.get("planted_crops", [])
@@ -718,67 +672,6 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 			c_state = "rotten"
 		if main.has_method("_plant_crop"):
 			main._plant_crop(cpos, c_state, saved_growth, c_id, c_watered, c_ready)
-	# Lit campfires
-	var lit = data.get("lit_campfires", [])
-	for lc in lit:
-		var lc_id := str(lc.get("id", ""))
-		if lc_id.is_empty() or not main.world_actions_by_id.has(lc_id):
-			continue
-		var action = main.world_actions_by_id[lc_id]
-		if not action.get_meta("lit", false):
-			var lc_pos_raw = lc.get("pos", [0.0, 0.0, 0.0])
-			var lc_pos: Vector3
-			if lc_pos_raw is Array:
-				lc_pos = Vector3(float(lc_pos_raw[0]), float(lc_pos_raw[1]), float(lc_pos_raw[2]))
-			else:
-				lc_pos = lc_pos_raw
-			var lc_fire_name := str(lc.get("fire_name", ""))
-			if main.has_method("_create_campfire_fire"):
-				main._create_campfire_fire(lc_pos + Vector3(0, 0.15, 0), lc_fire_name)
-			action.set_meta("lit", true)
-			action.set_meta("fire_name", lc_fire_name)
-			action.action_type = "cook"
-			action.display_name = "Fogata encendida"
-			action.repeatable = true
-		main._lit_campfires.append(lc)
-	# Restore remaining campfire fire durations (saved as relative ms)
-	var saved_cf_timers = data.get("campfire_fire_timers", {})
-	if saved_cf_timers is Dictionary and not saved_cf_timers.is_empty():
-		var now_ms := Time.get_ticks_msec()
-		for fire_name in saved_cf_timers.keys():
-			var remaining_ms: int = int(saved_cf_timers[fire_name])
-			if remaining_ms > 0 and main.campfire_fire_timers.has(fire_name):
-				main.campfire_fire_timers[fire_name] = now_ms + remaining_ms
-			elif remaining_ms <= 0 and main.campfire_fire_timers.has(fire_name):
-				# Already expired while away — let _tick_campfire_fires clean it up
-				main.campfire_fire_timers[fire_name] = now_ms
-	# Built shelters
-	var shelters = data.get("built_shelters", [])
-	for sh in shelters:
-		var sh_id := str(sh.get("id", ""))
-		if sh_id.is_empty() or main.world_actions_by_id.has(sh_id):
-			continue
-		var sh_pos_raw = sh.get("pos", [0.0, 0.0, 0.0])
-		var sh_pos: Vector3
-		if sh_pos_raw is Array:
-			sh_pos = Vector3(float(sh_pos_raw[0]), float(sh_pos_raw[1]), float(sh_pos_raw[2]))
-		else:
-			sh_pos = sh_pos_raw
-		var sh_lined := bool(sh.get("pelt_lined", false))
-		var sh_camo := bool(sh.get("camo_covered", false))
-		if main.has_method("_spawn_player_shelter_with_id"):
-			main._spawn_player_shelter_with_id(sh_id, sh_pos, float(sh.get("yaw", 0.0)), sh_lined, sh_camo)
-		# El alijo del refugio viaja en la entrada de _built_shelters.
-		if main.world_actions_by_id.has(sh_id):
-			var sh_act = main.world_actions_by_id[sh_id]
-			sh_act.set_meta("contents", sh.get("contents", []))
-			sh_act.set_meta("pelt_lined", sh_lined)
-			sh_act.set_meta("camo_covered", sh_camo)
-			if sh_lined and main.has_method("_apply_shelter_lining_visual"):
-				main._apply_shelter_lining_visual(sh_id, sh_pos, float(sh.get("yaw", 0.0)))
-			if sh_camo and main.has_method("_apply_shelter_camo_visual"):
-				main._apply_shelter_camo_visual(sh_id, sh_pos, float(sh.get("yaw", 0.0)))
-		main._set_backpack_entry_contents(sh_id, sh.get("contents", []))
 	# Open doors
 	var open_doors = data.get("open_doors", [])
 	main._pending_open_doors = open_doors.duplicate()

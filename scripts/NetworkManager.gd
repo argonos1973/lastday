@@ -1402,8 +1402,12 @@ func request_pickup_claim(action_id: String) -> void:
 	pickup_claim_result.rpc_id(sender, action_id, accepted)
 
 @rpc("authority", "reliable")
-func pickup_claim_result(action_id: String, accepted: bool) -> void:
+func pickup_claim_result(action_id: String, accepted: bool, meal_ticket := 0) -> void:
 	var scene := get_tree().current_scene
+	if meal_ticket != 0:
+		if scene != null and scene.get("_meal_replies") is Dictionary and scene._meal_replies.has(meal_ticket):
+			scene._meal_replies[meal_ticket] = accepted
+		return
 	if scene != null and scene.get("_pickup_replies") is Dictionary and scene._pickup_replies.has(action_id):
 		scene._pickup_replies[action_id] = accepted
 
@@ -1436,13 +1440,11 @@ func item_picked_up(action_id: String) -> void:
 					if peer_alive(pid):
 						item_picked_up.rpc_id(pid, action_id)
 		return
-	# Client: authoritative broadcast — apply unconditionally.
-	if scene != null and scene.has_method("_net_item_picked_up"):
-		scene._net_item_picked_up(action_id)
+	_dispatch_regrowth_event("_net_item_picked_up", [action_id])
 
 # Client tells server it dropped an item in the world (server relays to all other clients)
 @rpc("any_peer", "reliable")
-func item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = 0.0) -> void:
+func item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = -1.0, max_durability: float = 0.0, spoilage: float = 0.0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
 		return
@@ -1450,17 +1452,21 @@ func item_dropped(drop_id: String, item_name: String, item_type: String, item_we
 	if is_host:
 		# The authority validates first — a rejected drop is neither applied
 		# nor relayed to other clients.
-		if scene != null and scene.has_method("_net_item_dropped") and not scene._net_item_dropped(drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, sender, contents, wetness, camo, pelt, lit, durability):
+		if scene == null or not scene.has_method("_net_item_dropped") or not scene._net_item_dropped(
+				drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, sender,
+				contents, wetness, camo, pelt, lit, durability, max_durability, spoilage):
 			return
 		if peer != null:
 			for pid in players.keys():
 				if pid != sender and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
 					if peer_alive(pid):
-						item_dropped.rpc_id(pid, drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, contents, wetness, camo, pelt, lit, durability)
+						item_dropped.rpc_id(pid, drop_id, item_name, item_type, item_weight, item_quantity,
+							item_use_value, pos, color, contents, wetness, camo, pelt, lit, durability, max_durability, spoilage)
 		return
-	# Client: spawn the visual for a server-relayed drop.
-	if scene != null and scene.has_method("_net_item_dropped"):
-		scene._net_item_dropped(drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, 0, contents, wetness, camo, pelt, lit, durability)
+	# Queue drops and pickups with portion updates, in wire order. The client
+	# may still be in the menu or generating the floor underneath this item.
+	_dispatch_regrowth_event("_net_item_dropped", [drop_id, item_name, item_type, item_weight, item_quantity,
+		item_use_value, pos, color, 0, contents, wetness, camo, pelt, lit, durability, max_durability, spoilage])
 
 # Cliente: saca un objeto de una mochila tirada en el suelo
 @rpc("any_peer", "reliable")
@@ -1500,9 +1506,8 @@ func bot_gift_taken(item_name: String, item_type: String) -> void:
 # Host → todos: contenido actualizado de la mochila tirada
 @rpc("authority", "reliable")
 func backpack_contents_synced(drop_id: String, contents: Array) -> void:
-	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("_net_backpack_contents_synced"):
-		scene._net_backpack_contents_synced(drop_id, contents)
+	# A withdrawal can arrive while the drop itself is still queued.
+	_dispatch_regrowth_event("_net_backpack_contents_synced", [drop_id, contents])
 
 # Client tells server its player died (server drops inventory as loot)
 @rpc("any_peer", "reliable")
@@ -1515,19 +1520,27 @@ func notify_death(inventory_data: Array = [], hp: float = 0.0, hunger: float = 0
 		scene._net_player_died(sender, inventory_data, death_pos, backpack, held)
 
 @rpc("any_peer", "reliable")
-func ground_craft_state_changed(action_id: String, quantity: int, durability: float) -> void:
+func ground_craft_state_changed(action_id: String, quantity: int, durability: float, meal_ticket := 0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
+		return
+	if not is_host:
+		# Replay partial stacks after the initial snapshot, just like regrowth.
+		_dispatch_regrowth_event("_apply_ground_craft_state", [action_id, quantity, durability])
 		return
 	var scene := get_tree().current_scene
 	if scene == null or not scene.has_method("_apply_ground_craft_state"):
 		return
-	if not scene._apply_ground_craft_state(action_id, quantity, durability, sender):
-		return
-	if is_host and peer != null:
+	var meal := meal_ticket != 0
+	var accepted: bool = scene._apply_ground_craft_state(action_id, quantity, durability, sender, meal)
+	if accepted and peer != null:
 		for pid in players.keys():
-			if pid != sender and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false) and peer_alive(pid):
+			if (meal or pid != sender) and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false) and peer_alive(pid):
 				ground_craft_state_changed.rpc_id(pid, action_id, quantity, durability)
+	if meal:
+		# The reliable update reaches the eater before the receipt. A late
+		# receipt may not count as a reservation for another use of this id.
+		pickup_claim_result.rpc_id(sender, action_id, accepted, meal_ticket)
 
 func get_player_list() -> Dictionary:
 	return players
@@ -1579,9 +1592,16 @@ func flush_regrowth_events(scene: Node) -> void:
 	_buffered_regrowth_events = []
 	for event: Dictionary in events:
 		var args: Array = event.args
+		var elapsed_ms := maxi(0, Time.get_ticks_msec() - int(event.received_msec))
 		if event.method == "_net_resource_regrowth_started":
-			args[4] = float(args[4]) + maxf(0.0, (Time.get_ticks_msec() - int(event.received_msec)) * .001)
+			args[4] = float(args[4]) + elapsed_ms * .001
+		elif event.method in ["_net_item_dropped", "_net_campfire_lit"]:
+			args.append(elapsed_ms)
 		scene.callv(event.method, args)
+	# Apply authoritative rain / pickup events first, then expire any flames
+	# that ran out during the load without waiting for the next frame.
+	if not events.is_empty() and scene.has_method("_tick_campfire_fires"):
+		scene._tick_campfire_fires(false)
 
 # Client tells server it built a campfire (server relays to all other clients)
 @rpc("any_peer", "reliable")
@@ -1599,8 +1619,7 @@ func campfire_built(cf_id: String, pos: Vector3) -> void:
 					if peer_alive(pid):
 						campfire_built.rpc_id(pid, cf_id, pos)
 		return
-	if scene != null and scene.has_method("_net_campfire_built"):
-		scene._net_campfire_built(cf_id, pos)
+	_dispatch_regrowth_event("_net_campfire_built", [cf_id, pos])
 
 # Server answers the builder: false means the build was rejected (too far
 # from the server proxy or invalid payload) and the client must tear down its
@@ -1703,8 +1722,11 @@ func campfire_lit(action_id: String, fire_name: String, pos: Vector3) -> void:
 					if peer_alive(pid):
 						campfire_lit.rpc_id(pid, action_id, fire_name, pos)
 		return
-	if scene != null and scene.has_method("_net_campfire_lit"):
-		scene._net_campfire_lit(action_id, fire_name, pos)
+	_dispatch_regrowth_event("_net_campfire_lit", [action_id, fire_name, pos, 0])
+
+@rpc("authority", "call_remote", "reliable")
+func world_fire_out(fire_name: String, spent: bool, fuel: float) -> void:
+	_dispatch_regrowth_event("_finish_fire", [fire_name, spent, fuel])
 
 # Server sends world state to a newly connected client
 @rpc("authority", "reliable")
@@ -1714,7 +1736,7 @@ func sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Arra
 	if not regrowth.is_empty():
 		regrowth["received_msec"] = Time.get_ticks_msec()
 	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("_net_sync_world_state") and scene.get("player") != null:
+	if scene != null and scene.has_method("_net_sync_world_state") and scene.get("_world_resources_ready") == true:
 		scene._net_sync_world_state(depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops, regrowth)
 	elif not is_host:
 		_buffered_world_state = [depleted_ids, dropped_items, campfires, lit_campfires, open_doors, shelters, planted_crops, regrowth]

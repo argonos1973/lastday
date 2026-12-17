@@ -46,7 +46,7 @@ static func ground_material() -> ShaderMaterial:
 	if _ground_material != null:
 		return _ground_material
 	var mat:=ShaderMaterial.new()
-	mat.shader=preload("res://shaders/coast_ground.gdshader")
+	mat.shader=load("res://shaders/coast_ground.gdshader")
 	mat.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg"))
 	mat.set_shader_parameter("sand_normal",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg"))
 	mat.set_shader_parameter("forest_texture",load("res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"))

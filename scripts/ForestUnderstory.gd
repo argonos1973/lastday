@@ -1,6 +1,5 @@
 extends RefCounted
 ## Client-only, deterministic understory. Shared meshes and spatial batches.
-const SHADER = preload("res://shaders/forest_understory.gdshader")
 const BATCH_CELL := 48.0
 
 static func mesh_for(broad: bool) -> ArrayMesh:
@@ -117,7 +116,7 @@ static func build(world: Node3D, tree_positions: Array) -> void:
 		preload("res://scripts/SouthValley.gd").field_edges(batches, BATCH_CELL, quality)
 	var meshes := [mesh_for(false),mesh_for(true),bramble_mesh()]
 	var material := ShaderMaterial.new()
-	material.shader = SHADER
+	material.shader = load("res://shaders/forest_understory.gdshader")
 	for key: Vector3i in batches:
 		if Time.get_ticks_usec() - slice_start >= 30000:
 			await world.get_tree().process_frame

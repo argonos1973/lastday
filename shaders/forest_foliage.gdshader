@@ -6,10 +6,12 @@ uniform vec4 albedo_tint : source_color = vec4(1.0);
 uniform vec3 uv_scale = vec3(1.0);
 uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_cutoff = 0.4;
+uniform vec2 pruned_gate = vec2(10000.0);
 varying float tree_tone;
 varying float tree_warmth;
 varying float crown_factor;
 varying float radial_ao;
+varying float branches;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
@@ -18,6 +20,10 @@ void vertex() {
 	float crown = smoothstep(1.1, 5.2, VERTEX.z);
 	crown_factor = crown;
 	float radial = length(VERTEX.xy);
+	// The two trees beside the city gate keep their trunks, crowns and
+	// harvest slots. Trim the low sprays in both batched and active trees.
+	vec2 gate = origin.xz - pruned_gate;
+	branches = dot(gate, gate) < 36.0 ? smoothstep(2.4, 3.9, VERTEX.z + .13 * radial) : 1.0;
 	radial_ao = clamp(smoothstep(0.15, 1.65, radial) * 0.55 + crown * 0.45, 0.38, 1.0);
 	float phase = origin.x * 0.19 + origin.z * 0.14 + tree_tone * 6.28318;
 	float gust = sin(TIME * 1.15 + phase) + 0.35 * sin(TIME * 0.53 + phase * 1.7);
@@ -42,7 +48,7 @@ void fragment() {
 	// Sombreado interno del tronco/ramas bajas y puntas mas luminosas arriba
 	float foliage_shade = mix(0.66, 1.08, radial_ao) * mix(0.84, 1.06, crown_factor);
 	ALBEDO = tex.rgb * palette * foliage_shade;
-	ALPHA = tex.a;
+	ALPHA = tex.a * branches;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 	AO = clamp(radial_ao * 1.05, 0.42, 1.0);
