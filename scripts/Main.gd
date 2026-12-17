@@ -4842,7 +4842,7 @@ func _server_door_position(door_name: String) -> Vector3:
 # abre en el servidor (estado + nav desbloqueada) y se retransmite a los
 # clientes para que la vean girar y oigan el sonido igual que con un humano.
 const BOT_DOOR_REACH := 5.0
-func bot_try_open_door_at(pos: Vector3) -> bool:
+func _bot_scan_door_at(pos: Vector3, want_open: bool) -> String:
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
 	var best_name := ""
 	var best_dist := BOT_DOOR_REACH
@@ -4850,7 +4850,7 @@ func bot_try_open_door_at(pos: Vector3) -> bool:
 		for cz in range(cell.y - 1, cell.y + 2):
 			for idx in _blocker_grid.get(Vector2i(cx, cz), []):
 				var blocker: Dictionary = wildlife_blockers[idx]
-				if _check_door_open(blocker.get("door", null), blocker):
+				if _check_door_open(blocker.get("door", null), blocker) != want_open:
 					continue
 				var door_obj = blocker.get("door", null)
 				var door_name := String(blocker.get("door_name", ""))
@@ -4869,9 +4869,12 @@ func bot_try_open_door_at(pos: Vector3) -> bool:
 				if dist < best_dist:
 					best_dist = dist
 					best_name = door_name
-	if best_name.is_empty():
+	return best_name
+
+func _bot_set_door_state(door_name: String, pos: Vector3, is_open: bool) -> bool:
+	if door_name.is_empty():
 		return false
-	if not _net_door_state_changed(best_name, true, 0):
+	if not _net_door_state_changed(door_name, is_open, 0):
 		return false
 	if survivor_bot_mgr != null and survivor_bot_mgr.has_method("notify_sound_event"):
 		survivor_bot_mgr.notify_sound_event(0, pos, "door", 30.0)
@@ -4879,8 +4882,17 @@ func bot_try_open_door_at(pos: Vector3) -> bool:
 	if net != null and net.get("is_host") == true and net.get("peer") != null:
 		for pid in net.players.keys():
 			if not net.players[pid].get("offline", false) and net.peer_alive(pid):
-				net.door_state_changed.rpc_id(pid, best_name, true)
+				net.door_state_changed.rpc_id(pid, door_name, is_open)
 	return true
+
+func bot_try_open_door_at(pos: Vector3) -> bool:
+	return _bot_set_door_state(_bot_scan_door_at(pos, false), pos, true)
+
+# Al refugiarse de la tormenta o del frío el superviviente sella la entrada
+# detrás de sí, igual que un jugador: sin este gesto las casas quedaban
+# abiertas para siempre y el viento seguía calando a quien se recuperaba dentro.
+func bot_try_close_door_at(pos: Vector3) -> bool:
+	return _bot_set_door_state(_bot_scan_door_at(pos, true), pos, false)
 
 func _net_door_state_changed(door_name: String, is_open: bool, sender_id: int = 0) -> bool:
 	# En el host un toggle remoto tiene que venir de una puerta conocida y al
@@ -19175,7 +19187,8 @@ func _refresh_nav_door_caches(force: bool = false) -> void:
 			changed = true
 	if not changed:
 		return
-	nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
+	if nav != null:
+		nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if wolf_nav != null:
 		wolf_nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if bot_nav != null:

@@ -235,6 +235,15 @@ var water_world_time := 0.0
 var _water_clock_timer := 0.0
 var authoritative_weather: Dictionary = {}
 var _weather_source_peer := 0
+var _weather_stale_scan := 0.0
+
+# Una observación deja de estar viva si nadie la refresca: el publicador la
+# renueva cada ~60 s mientras juega, así que un silencio largo significa que
+# se fue. Sin esta expiración el mundo quedaba congelado para siempre en el
+# clima real del último visitante — una lluvia fría de diciembre seguía
+# empapando a los bots días después de que se cerrara la sesión.
+const WEATHER_STALE_SECONDS := 600.0
+const WEATHER_STALE_SCAN := 15.0
 
 func publish_weather_observation(observation: Dictionary) -> void:
 	if not is_connected or peer == null:
@@ -417,6 +426,17 @@ func _process(_delta: float) -> void:
 			_water_clock_timer = 0.0
 			for pid in snapshot_recipients():
 				sync_water_clock.rpc_id(pid, water_world_time)
+	if is_host and not authoritative_weather.is_empty():
+		_weather_stale_scan += _delta
+		if _weather_stale_scan >= WEATHER_STALE_SCAN:
+			_weather_stale_scan = 0.0
+			var weather_age := Time.get_unix_time_from_system() - float(authoritative_weather.get("updated_at", 0.0))
+			if weather_age > WEATHER_STALE_SECONDS:
+				print("[NET] Observación meteorológica caducada (%ds sin refresco) — vuelve el clima sintético" % int(weather_age))
+				authoritative_weather.clear()
+				# El publicador silencioso pierde el monopolio: cualquier
+				# cliente con datos frescos puede tomar el relevo.
+				_weather_source_peer = 0
 	if _dedicated_bind_retries > 0:
 		_dedicated_bind_wait += _delta
 		if _dedicated_bind_wait >= 1.0:

@@ -28,7 +28,13 @@ const BOT_GUN_RELOAD_TIME := GameConst.GUN_RELOAD_TIME
 const COLD_ROOF_RADIUS := 40.0
 const BOT_COLD_DISENGAGE_TEMP := 35.5
 const BOT_NIGHT_FIRE_BOOTSTRAP_SEC := 600.0
-const BOT_ROOF_MIN_REST_TARGET := 36.0
+# Umbral de seguridad, no de confort: el veto de descanso solo procede cuando
+# el equilibrio en reposo bajo ese techo entraria en la zona de daño (<35.4)
+# con margen. Con 36.0 un techo de 8-9 °C (equilibrio ~35.87, jamas letal)
+# prohibia dormir toda la noche: la marcha eterna agotaba el sueño y mataba
+# por exhaustion lo que la hipotermia no alcanzaba. El fuego se sigue buscando
+# por _bot_needs_campfire/_bot_wants_fire_now, independiente de este veto.
+const BOT_ROOF_MIN_REST_TARGET := 35.65
 
 const BOT_CONFIGS := [
 	{
@@ -1978,6 +1984,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["_soc_t"] = maxf(0.0, float(b.get("_soc_t", 0.0)) - delta)
 	b["_meet_ev_t"] = maxf(0.0, float(b.get("_meet_ev_t", 0.0)) - delta)
 	b["_chat_cd"] = maxf(0.0, float(b.get("_chat_cd", 0.0)) - delta)
+	b["_door_close_cd"] = maxf(0.0, float(b.get("_door_close_cd", 0.0)) - delta)
 	b["_craft_check"] = maxf(0.0, float(b.get("_craft_check", 0.0)) - delta)
 	b["aggro_timer"] = maxf(0.0, float(b["aggro_timer"]) - delta)
 	if float(b["aggro_timer"]) <= 0.0:
@@ -5043,6 +5050,19 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 		if sh_pos != Vector3.INF and (not dry_roof_only or not _find_shelter_dict(str(b["shelter_id"])).is_empty()) \
 				and (not failed_roof.is_finite() or sh_pos.distance_to(failed_roof) > 3.4):
 			candidates.append(sh_pos)
+	# Los refugios levantados por otros supervivientes abrigan igual que el
+	# propio: en una emergencia térmica compartir techo ajeno gana a morirse
+	# en la intemperie por respetar un solar. La ocupación se resuelve allí —
+	# un refugio cubre aunque su dueño este dentro.
+	if world != null and "_built_shelters" in world:
+		for sh in world._built_shelters:
+			if not (sh is Dictionary) or str(sh.get("id", "")) == str(b.get("shelter_id", "")):
+				continue
+			var osp = sh.get("pos", null)
+			if osp is Vector3 and (osp as Vector3).is_finite() \
+					and (not failed_roof.is_finite() or (osp as Vector3).distance_to(failed_roof) > 3.4):
+				if Vector2((osp as Vector3).x - cur.x, (osp as Vector3).z - cur.z).length_squared() <= max_dist * max_dist:
+					candidates.append(osp)
 	if not dry_roof_only and world != null and "_lit_campfires" in world:
 		for lc in world._lit_campfires:
 			if _campfire_entry_alive(lc):
@@ -14316,6 +14336,19 @@ func _bot_local_fire(b: Dictionary, lit: bool, fresh := false) -> Dictionary:
 		b[key] = {"tick":tick, "from":cur, "count":fires.size(), "fire":best}
 	return best
 
+# La lluvia intensa (rain > 1.0) apaga cualquier fuego expuesto en segundos
+# (_extinguish_fires_in_rain): encender ahí quema la leña de ignición sin
+# llegar a calentar nada — mejor conservarla y resistir marchando o buscar
+# techo. Bajo una casa o un refugio levantado el fuego sobrevive al temporal
+# y sigue siendo el recurso de siempre. La nieve no apaga fuegos: no aplica.
+func _bot_rain_kills_fire_at(pos: Vector3) -> bool:
+	var obs := _bot_weather_observation()
+	if float(obs.get("rain", 0.0)) <= 1.0:
+		return false
+	if world != null and world.has_method("_is_loot_sheltered") and bool(world._is_loot_sheltered(pos)):
+		return false
+	return true
+
 func _bot_build_and_light_campfire(b: Dictionary, pos: Vector3) -> bool:
 	var proxy: Node3D = b["proxy"]
 	if world == null or not world.has_method("_net_campfire_built") or not _can_bot_build_campfire(proxy):
@@ -14332,6 +14365,8 @@ func _bot_build_and_light_campfire(b: Dictionary, pos: Vector3) -> bool:
 			return false
 		pos = dry
 	if proxy.global_position.distance_to(pos) > GameConst.CAMPFIRE_REACH:
+		return false
+	if _bot_rain_kills_fire_at(pos):
 		return false
 	if not _bot_local_fire(b, true, true).is_empty() or not _bot_local_fire(b, false, true).is_empty():
 		return false
@@ -14409,6 +14444,9 @@ func _ensure_bot_campfire_lit(b: Dictionary, delta := 0.0, pit: Dictionary = {})
 		if cf_id == str(b.get("campfire_id", "")):
 			b["campfire_pos"] = pos
 	var already_lit := action is Object and is_instance_valid(action) and bool(action.get_meta("lit", false))
+	if _bot_rain_kills_fire_at(pos):
+		b.erase("_fire_ignition")
+		return false
 	if already_lit or proxy.global_position.distance_to(pos) > GameConst.CAMPFIRE_REACH \
 			or bool(b.get("sleeping", false)) or float(b.get("health", 100.0)) <= 0.0 \
 			or float(b.get("flinch_timer", 0.0)) > 0.0 or float(b.get("hide_timer", 0.0)) > 0.0 \
@@ -16534,22 +16572,48 @@ func _bot_weather_observation() -> Dictionary:
 			"cloud_cover": 0.88, "wind_speed": 0.0, "wind_direction": 0.0}
 	return {}
 
-# Bajo techo: refugio propio/ajeno construido, o casa/edificio (si descansa o
-# duerme dentro, el techo le resguarda del frio nocturno y la lluvia aunque la
-# puerta hubiera quedado abierta al entrar).
-func _bot_is_sheltered(b: Dictionary, pos: Vector3) -> bool:
+# La puerta abierta deja pasar viento, pero el techo sigue parando la
+# precipitación. Caminar para entrar en calor forma parte del descanso
+# interior y conserva su abrigo solo mientras el bot siga dentro.
+enum WeatherCover { EXPOSED, ROOF_ONLY, SHELTERED }
+
+func _bot_weather_cover(b: Dictionary, pos: Vector3) -> WeatherCover:
 	if _bot_at_own_built_shelter(b, pos):
-		return true
+		return WeatherCover.SHELTERED
 	if world.has_method("_is_near_built_shelter") and world._is_near_built_shelter(pos):
-		return true
-	var resting_inside: bool = bool(b.get("sleeping", false)) or bool(b.get("sitting", false)) or str(b.get("_act", "")) in ["rest", "rest_home"]
+		return WeatherCover.SHELTERED
+	var recovering: bool = bool(b.get("sleeping", false)) or bool(b.get("sitting", false)) \
+		or str(b.get("_act", "")) in ["rest", "rest_home", "freeze_march"]
 	if world.has_method("_is_player_in_house") and world._is_player_in_house(pos):
-		if not resting_inside and world.has_method("_is_in_open_house") and world._is_in_open_house(pos):
-			return false
-		return true
-	if resting_inside and (_find_city_building_for_pos(pos) >= 0 or _is_in_clock_tower(pos)):
-		return true
-	return false
+		if not recovering and world.has_method("_is_in_open_house") and world._is_in_open_house(pos):
+			return WeatherCover.ROOF_ONLY
+		return WeatherCover.SHELTERED
+	if recovering and (_find_city_building_for_pos(pos) >= 0 or _is_in_clock_tower(pos)):
+		return WeatherCover.SHELTERED
+	return WeatherCover.EXPOSED
+
+func _bot_is_sheltered(b: Dictionary, pos: Vector3) -> bool:
+	return _bot_weather_cover(b, pos) == WeatherCover.SHELTERED
+
+# Al refugiarse en una casa con tiempo adverso el superviviente sella la
+# entrada, igual que haría un jugador: la puerta abierta deja pasar el viento
+# y sin este gesto toda casa saqueada quedaba expuesta para siempre. Se intenta
+# con pausa (el escaneo comparte el alcance de interacción de los jugadores);
+# si otro superviviente necesita salir, la reabrirá con la lógica de siempre.
+func _bot_maybe_close_shelter_door(b: Dictionary, pos: Vector3, precip_active: bool) -> void:
+	if world == null or not world.has_method("bot_try_close_door_at"):
+		return
+	if not precip_active and not bool(b.get("_cold_alert", false)) and not _bot_is_freezing(b):
+		return
+	if float(b.get("_door_close_cd", 0.0)) > 0.0:
+		return
+	var inside: bool = world.has_method("_is_player_in_house") and world._is_player_in_house(pos)
+	if not inside:
+		inside = _find_city_building_for_pos(pos) >= 0 or _is_in_clock_tower(pos)
+	if not inside:
+		return
+	b["_door_close_cd"] = 3.0
+	world.bot_try_close_door_at(pos)
 
 # Fraccion de lluvia que llega a la piel: mismo modelo cubierta/filtracion
 # del jugador (CLOTHING_SLOTS + SLOT_WET_WEIGHT + CLOTHING_WATER_RESIST).
@@ -16599,6 +16663,19 @@ func _bot_cold_water_limit(b: Dictionary, depth_cur: float) -> float:
 		return 0.05 if depth_cur <= 0.05 else depth_cur + 0.02
 	return -1.0
 
+# Precipitación fría activa fuera del refugio: mojarse ahí vuelve a ser un
+# problema térmico, no una molestia. Umbral alineado con la mecánica del
+# viento (<18 °C el viento empieza a enfriar la ropa mojada) — una lluvia
+# templada no retiene a nadie bajo techo.
+func _bot_cold_storm_outside() -> bool:
+	var obs := _bot_weather_observation()
+	if float(obs.get("rain", 0.0)) <= 0.1 and float(obs.get("snow", 0.0)) <= 0.05:
+		return false
+	var ambient := float(obs.get("temperature", -999.0))
+	if ambient <= -900.0:
+		return false
+	return ambient < 18.0
+
 func _bot_is_freezing(b: Dictionary) -> bool:
 	var st: SurvivalStats = b.get("vstats")
 	if st == null or st.dead:
@@ -16630,6 +16707,12 @@ func _bot_is_freezing(b: Dictionary) -> bool:
 	if not active:
 		return false
 	if st.body_temperature >= exit_thresh and st.wetness <= 0.35:
+		# Ya templado y seco — pero si la tormenta fría sigue ahí fuera salir
+		# es empaparse y volver al minuto: la alerta se mantiene hasta que
+		# escampe. Las necesidades vitales y el combate siguen imponiéndose
+		# por sus propios caminos; esto solo frena la reanudación innecesaria.
+		if _bot_cold_storm_outside():
+			return true
 		b["_cold_alert"] = false
 		return false
 	return true
@@ -16739,7 +16822,11 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	var ambient_temp := float(obs.get("temperature", -999.0))
 	if ambient_temp <= -900.0:
 		ambient_temp = float(dc.call("get_ambient_temperature")) if dc != null and dc.has_method("get_ambient_temperature") else 15.0
-	var sheltered := _bot_is_sheltered(b, pos)
+	var cover := _bot_weather_cover(b, pos)
+	var sheltered := cover == WeatherCover.SHELTERED
+	var precip_now := float(obs.get("rain", 0.0)) > 0.1 or float(obs.get("snow", 0.0)) > 0.05
+	if precip_now or bool(b.get("_cold_alert", false)):
+		_bot_maybe_close_shelter_door(b, pos, precip_now)
 	var shelter_warmth := 0.0
 	if world.has_method("_is_near_pelt_lined_shelter") and world._is_near_pelt_lined_shelter(pos):
 		ambient_temp += 2.5
@@ -16753,7 +16840,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	var drying := 0.0
 	# Lluvia y nieve empapan como al jugador; bajo techo no moja. Vadear el
 	# rio/lago cala mucho mas rapido.
-	if not sheltered:
+	if cover == WeatherCover.EXPOSED:
 		var rain_amt := float(obs.get("rain", 0.0))
 		var snow_amt := float(obs.get("snow", 0.0))
 		if rain_amt > 0.1 or snow_amt > 0.05:
@@ -16762,6 +16849,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 				wet_gain = delta * 0.05 * clampf(snow_amt, 0.1, 1.0)
 			soak += wet_gain
 			skin = minf(1.0, skin + wet_gain * _bot_skin_wet_factor(b))
+	var exposed_to_precip := soak > 0.0
 	# Contato com agua = mesmo preco do jogador: empapa proporcional a
 	# profundidade, gasta energia vadeando e rouba calor do corpo.
 	var w_depth := 0.0
@@ -16857,19 +16945,28 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	var sprinting: bool = anim_now == "run" and not sleeping
 	var carry_ratio := _bot_carry_ratio(b)
 	var sun := 1.0 - (float(dc.get("weather_darkness")) if dc != null else 0.0)
-	var wind := float(obs.get("wind_speed", 0.0))
+	# El parte llega en km/h. Como en _bot_shot_wind, convertir a m/s.
+	var wind := float(obs.get("wind_speed", 0.0)) / 3.6
 	var resting := bool(b.get("sitting", false)) or str(b.get("_act", "")) == "rest"
 	var temp_before := st.body_temperature
 	var hp_before := st.health
 	st.tick(delta, sprinting, ambient_temp, sheltered, shelter_warmth, is_night, moving, sleeping, carry_ratio, false, false, sun, wind, resting)
+	# Si la lluvia o la nieve ya cala y el equilibrio en reposo sería
+	# dañino, activar antes la misma alerta. Su salida habitual exige
+	# secarse (humedad <= 0.35), sin retener a un bot seco en la casa.
+	if exposed_to_precip and effective_wet > 0.35 and st.thermal_rest_target < 35.4 \
+			and st.body_temperature < 36.15 and not st.dead:
+		b["_cold_alert"] = true
 	# Do not leave a roof for fuel while it is already warming us fast enough.
 	# If the roof alone cannot keep us alive, gathering fuel remains an option.
 	var temp_gain := st.body_temperature - temp_before
 	var hp_lost := maxf(0.0, hp_before - st.health)
-	# Un techo frío que apenas equilibra el cuerpo por debajo de 36 °C no es
-	# recuperación suficiente: debe combinarse con fogata/leña en vez de dejar al
-	# bot sentado en 35.5-35.8 °C toda la noche. thermal_rest_target descuenta el
-	# calor transitorio de moverse, así mide el techo real en reposo.
+	# Un techo cuyo equilibrio en reposo cae en la zona de daño no es refugio
+	# suficiente: quedarse sentado ahí es enfriarse hasta morir, así que toca
+	# marchar o buscar fuego. Si el equilibrio sí aguanta por encima del daño,
+	# descansar es la decisión correcta aunque pase algo de frío — dormir
+	# recupera el sueño que la marcha perpetua destruía. thermal_rest_target
+	# descuenta el calor transitorio de moverse: mide el techo real en reposo.
 	var fire_heat_here := _nearest_lit_campfire_pos(pos, 4.3, b) != Vector3.INF
 	var roof_alert_temp := 36.15 if (_is_world_night() or _is_pre_night()) else 35.95
 	var cold_roof_insufficient := sheltered and st.body_temperature < roof_alert_temp \
@@ -24583,23 +24680,34 @@ func _bot_freeze_march(b: Dictionary, delta: float, proactive := false) -> bool:
 		# probar otras direcciones, sin repetir para siempre la misma muestra.
 		fm["n"] = int(fm.get("n", 0)) + 1
 		var indoor_rect := _house_bounds_at(proxy.global_position)
-		var indoor_march := indoor_rect.size.x > 0.0 or _pos_in_house_bounds(proxy.global_position)
+		var in_house_now := indoor_rect.size.x > 0.0 or _pos_in_house_bounds(proxy.global_position)
+		# El refugio levantado (propio o ajeno) tambien es techo para la marcha:
+		# tratarlo como intemperie sacaba al bot en zancadas de 7-13 m bajo la
+		# lluvia, empapandolo de nuevo en cada pasada — el rescate no secaba nunca.
+		# Su campana de cobertura es pequeña: pasos cortos y siempre bajo el cobertizo.
+		var shelter_roofed_now := false
+		if not in_house_now and world != null:
+			if _bot_at_own_built_shelter(b, proxy.global_position):
+				shelter_roofed_now = true
+			elif world.has_method("_is_near_built_shelter") and bool(world._is_near_built_shelter(proxy.global_position)):
+				shelter_roofed_now = true
+		var indoor_march := in_house_now or shelter_roofed_now
 		var indoor_floor := indoor_rect.grow(-0.25) if indoor_rect.size.x > 0.0 else Rect2()
 		var march_anchor := proxy.global_position if indoor_march else anchor
 		for i in range(6):
 			var ang := rng.randf() * TAU
-			var rr := rng.randf_range(2.2, 5.0) if indoor_march else rng.randf_range(7.0, 13.0)
+			var rr := rng.randf_range(0.8, 2.0) if shelter_roofed_now and not in_house_now else (rng.randf_range(2.2, 5.0) if indoor_march else rng.randf_range(7.0, 13.0))
 			var cand := march_anchor + Vector3(cos(ang) * rr, 0.0, sin(ang) * rr)
 			cand.y = proxy.global_position.y
 			if indoor_march:
-				# Marchar genera calor, pero salir de la casa bajo lluvia/nieve
+				# Marchar genera calor, pero salir del techo bajo lluvia/nieve
 				# empapa la ropa y convierte el rescate en hipotermia. El rectangulo
 				# de colision incluye un margen de muros: no basta con quedarse en el
 				# bounds del blocker, el destino tiene que seguir siendo techo real.
 				if indoor_floor.size.x > 0.0:
 					if not indoor_floor.has_point(Vector2(cand.x, cand.z)):
 						continue
-				elif not _pos_in_house_bounds(cand):
+				elif in_house_now and not _pos_in_house_bounds(cand):
 					continue
 				var roofed_cand := false
 				if world != null and world.has_method("_is_player_in_house") and bool(world._is_player_in_house(cand)):

@@ -61,6 +61,7 @@ class SimWorld extends "res://scripts/Main.gd":
 	var road_rect := Rect2()
 	var flat_water_depth := 1.0
 	var house_pts: Array = []
+	var door_open := false
 	var river_segs: Array = []
 	func _ready() -> void:
 		set_process(false)
@@ -100,9 +101,37 @@ class SimWorld extends "res://scripts/Main.gd":
 		for hp in house_pts:
 			if Vector2(pos.x - (hp as Vector3).x, pos.z - (hp as Vector3).z).length() <= 5.0:
 				return true
+		for blk in wildlife_blockers:
+			if blk is Dictionary and (blk as Dictionary).has("house_bounds"):
+				if ((blk as Dictionary)["house_bounds"] as Rect2).grow(-0.3).has_point(Vector2(pos.x, pos.z)):
+					return true
 		return false
-	func _is_in_open_house(_pos: Vector3) -> bool:
+	func _is_in_open_house(pos: Vector3) -> bool:
+		for blk in wildlife_blockers:
+			if not (blk is Dictionary) or not (blk as Dictionary).has("house_bounds"):
+				continue
+			var dblk: Dictionary = blk
+			if (dblk["house_bounds"] as Rect2).grow(-0.3).has_point(Vector2(pos.x, pos.z)):
+				return _check_door_open(null, dblk)
 		return false
+	# Registro de casa fiel a producción (_register_server_house_blockers):
+	# blocker con pos/house_bounds/door_pos/door_name y estado de puerta en
+	# _server_door_states, así las puertas las gobierna el código real de Main
+	# — escaneo por rejilla, apertura/cierre, cachés de nav y vanos en muros.
+	func add_sim_house(center: Vector3, size: Vector2 = Vector2(8.0, 8.0), open := false) -> int:
+		var half_w := size.x * 0.5
+		var half_d := size.y * 0.5
+		var idx := _register_wildlife_blocker(center, maxf(half_w, half_d) + 2.0)
+		wildlife_blockers[idx]["house_bounds"] = Rect2(center.x - half_w - 0.3, center.z - half_d - 0.5, size.x + 0.6, size.y + 1.0)
+		wildlife_blockers[idx]["door_pos"] = Vector3(center.x - 0.9, 0.0, center.z + half_d)
+		var door_name := "SimCasa %d Door" % idx
+		wildlife_blockers[idx]["door_name"] = door_name
+		_server_door_states[door_name] = open
+		if not house_pts.has(center):
+			house_pts.append(center)
+		return idx
+	func sim_door_open(idx: int) -> bool:
+		return bool(_server_door_states.get(String(wildlife_blockers[idx].get("door_name", "")), false))
 	func _is_on_road(_pos: Vector3) -> bool:
 		return road_rect.has_point(Vector2(_pos.x, _pos.z))
 	func _is_near_built_shelter(pos: Vector3, _margin: float = 4.0) -> bool:
@@ -585,8 +614,12 @@ func _s20() -> void:
 	check(world._depleted_action_ids.has("cold_local_tree"),"S20 a roof that cannot warm the bot does not prevent obtaining firewood (act=%s pos=%s temp=%.2f)" % [b.get("_act"),b.pos,b.vstats.body_temperature])
 
 	# Caso Ataulfo: 8 °C + ropa básica da un equilibrio bajo techo de ~35.88 °C.
-	# Eso no es recuperación suficiente a 35.5 °C: el bot no puede quedarse en
-	# rest esperando; debe marcar el techo como insuficiente y trabajar la fogata.
+	# Ese equilibrio aguanta por encima de la zona de daño (35.4): el techo es
+	# refugio suficiente y ya NO se marca como insuficiente — el umbral anterior
+	# (36.0) condenaba al bot a marchar en bucle toda la noche sin dormir. Lo que
+	# sigue estando prohibido es quedarse pasivo: con materiales en la mochila
+	# trabaja la fogata y recupera temperatura de verdad. La detección de techo
+	# insuficiente queda cubierta por el caso genuino de abajo.
 	env = _new_world(8.0)
 	world = env.world
 	mgr = env.mgr
@@ -605,8 +638,27 @@ func _s20() -> void:
 			saw_roof_insufficient = true
 		if str(b.get("_act", "")) != "rest":
 			left_rest = true
-	check(saw_roof_insufficient, "S21/Ataulfo techo a 35.5 C se detecta como insuficiente (target=%.2f)" % (b.vstats as SurvivalStats).thermal_rest_target)
+	check(not saw_roof_insufficient, "S21/Ataulfo techo con equilibrio ~35.85 C ya no se rechaza como insuficiente (target=%.2f)" % (b.vstats as SurvivalStats).thermal_rest_target)
 	check(left_rest, "S21/Ataulfo no permanece pasivo en rest bajo un techo frio (act=%s temp=%.2f)" % [b.get("_act"), (b.vstats as SurvivalStats).body_temperature])
+	check((b.vstats as SurvivalStats).body_temperature > 36.0, "S21/Ataulfo recupera temperatura trabajando la fogata (temp=%.2f)" % (b.vstats as SurvivalStats).body_temperature)
+
+	# La detección de techo insuficiente sigue existiendo para techos que no
+	# sostienen la vida: a -25 °C el equilibrio bajo techo cae en zona de daño
+	# y la marca tiene que dispararse.
+	env = _new_world(-25.0)
+	world = env.world
+	mgr = env.mgr
+	b = mgr.bots[904]
+	world.house_pts = [roof]
+	world.wildlife_blockers = [{"house_bounds":Rect2(roof.x-4,roof.z-4,8,8)}]
+	_place_bot(b,roof,{"body_temperature":35.5,"inventory":[{"name":"Hacha","type":"tool_axe","quantity":1,"durability":80.0}]})
+	var deadly_roof_flagged := false
+	for i in 90:
+		mgr._tick_bot(b,.1)
+		if bool(b.get("_cold_roof_insufficient", false)):
+			deadly_roof_flagged = true
+			break
+	check(deadly_roof_flagged, "S21 techo a -25 C (equilibrio mortal) sí se detecta como insuficiente (target=%.2f)" % (b.vstats as SurvivalStats).thermal_rest_target)
 
 
 func _hostile_human(world: SimWorld, pos: Vector3, peer_id := 77) -> Node3D:
@@ -1101,6 +1153,93 @@ func _s30() -> void:
 	check(float(b.hunger) > hunger_before and not b.has("_food_trip"),
 		"S30 come la seta que aparece en ruta sin esperar a llegar al destino lejano")
 
+func _s31() -> void:
+	print("S31: lluvia fuerte con puerta abierta y ropa inicial")
+	var weather := {"weather_code": 63, "temperature": 9.0, "rain": 2.5,
+		"snow": 0.0, "cloud_cover": 1.0, "wind_speed": 18.0, "wind_direction": 0.0}
+	var env := _new_world(9.0, weather)
+	var w: SimWorld = env.world
+	var mgr: SurvivorBotManagerScript = env.mgr
+	var b: Dictionary = mgr.bots[901]
+	var home := Vector3(0, 0.4, 0)
+	var house_idx := w.add_sim_house(home, Vector2(8.0, 8.0), true)
+	_place_bot(b, home)
+	var st: SurvivalStats = b.vstats
+	b["_act"] = "loot"
+	b.sitting = false
+	b.anim = "walk"
+	# Con la puerta abierta y lloviendo el bot la cierra al refugiarse: la
+	# primera sonda física necesita mantenerla abierta (la pausa del propio
+	# gesto lo impide) para medir el estado transitorio con honestidad.
+	b["_door_close_cd"] = 9999.0
+	mgr._bot_survival_tick(b, 1.0)
+	check(st.wetness == 0.0 and not mgr._bot_is_sheltered(b, home),
+		"S31 el techo corta la lluvia al saquear, pero la puerta abierta deja pasar el viento")
+	# La referencia seca recibe el mismo viento del parte en m/s.
+	var reference := SurvivalStats.new()
+	reference.warmth_bonus = st.warmth_bonus
+	reference.tick(1.0, false, 9.0, false, 0.0, true, true, false, 0.0, false, false, 1.0, 5.0)
+	check(is_equal_approx(st.thermal_rest_target, reference.thermal_rest_target),
+		"S31 18 km/h en el parte aportan 5 m/s al cálculo térmico")
+	reference.free()
+	b["_act"] = "freeze_march"
+	check(mgr._bot_is_sheltered(b, home), "S31 caminar para calentarse conserva el abrigo interior")
+	b.proxy.global_position = home + Vector3(12, 0, 0)
+	mgr._bot_survival_tick(b, 1.0)
+	check(st.wetness > 0.0 and not mgr._bot_is_sheltered(b, b.proxy.global_position),
+		"S31 al salir se vuelve a mojar aunque siga en marcha")
+
+	# El gesto de cerrar: sin la pausa artificial el bot sella la casa al
+	# refugiarse de la lluvia y queda abrigado incluso saqueando.
+	b.proxy.global_position = home
+	b["_door_close_cd"] = 0.0
+	mgr._bot_survival_tick(b, 1.0)
+	check(not w.sim_door_open(house_idx), "S31 el bot cierra la puerta al refugiarse de la lluvia")
+	b["_act"] = "loot"
+	check(mgr._bot_is_sheltered(b, home),
+		"S31 con la puerta cerrada hasta el saqueo queda abrigado")
+	# la tormenta de la integración empieza con la puerta abierta
+	w._server_door_states[String(w.wildlife_blockers[house_idx]["door_name"])] = true
+
+	# Una lluvia cálida no debe forzar la retirada a un refugio. La sonda se
+	# hace a la intemperie: mojarse sin frío no es una emergencia.
+	b.proxy.global_position = home + Vector3(12, 0, 0)
+	st.wetness = 0.0
+	weather["temperature"] = 24.0
+	st.body_temperature = 36.0
+	for i in 6:
+		mgr._bot_survival_tick(b, 1.0)
+	check(st.wetness > 0.35 and not mgr._bot_is_freezing(b), "S31 mojarse sin riesgo térmico no activa la alerta")
+	weather["temperature"] = 9.0
+
+	# Recorrido completo con decisiones reales, sin equipo ni fuego disponibles.
+	# La simulación lineal solo sustituye al navegador.
+	b = mgr.bots[902]
+	_place_bot(b, Vector3(180, 0.4, 0), {"sleep": 85.0, "hunger": 95.0, "thirst": 95.0})
+	st = b.vstats
+	var arrival := -1.0
+	var alert := -1.0
+	var indoor_march := false
+	var peak := 0.0
+	for i in 2700:
+		mgr._tick_bot(b, 0.1)
+		if st.dead or bool(b.proxy.get_meta("proxy_dead", false)):
+			break
+		peak = maxf(peak, st.wetness)
+		if alert < 0 and b.get("_cold_alert", false):
+			alert = st.body_temperature
+		if w._is_player_in_house(b.proxy.global_position):
+			if arrival < 0:
+				arrival = (i + 1) * 0.1
+			if b.get("_act", "") == "freeze_march":
+				indoor_march = true
+	check(alert > 35.7 and peak > 0.9, "S31 anticipa el riesgo antes del daño (%.2f °C)" % alert)
+	check(arrival > 0 and indoor_march, "S31 entra en la casa y se mueve bajo techo (%.1f s)" % arrival)
+	check(not w.sim_door_open(house_idx), "S31 la puerta queda cerrada tras el refugio")
+	check(not st.dead and st.health > 0 and st.body_temperature >= 35.4 and st.wetness < 0.35,
+		"S31 sobrevive y se seca (salud %.1f, temperatura %.2f, humedad %.2f)" %
+		[st.health, st.body_temperature, st.wetness])
+
 func _s6() -> void:
 	# ---- S6: hambre y sed criticas — expedicion dirigida ----
 	print("S6: hambre/sed criticas")
@@ -1148,6 +1287,270 @@ func _s6() -> void:
 	check(st6.hunger > 12.0 and w._depleted_action_ids.any(func(id): return str(id).begins_with("s6_seta")),
 		"S6 consume setas reales de la zona (hambre %.0f)" % st6.hunger)
 
+func _s32() -> void:
+	print("S32: tormenta de horas con los cuatro bots, luego cesa")
+	var weather := {"weather_code": 63, "temperature": 8.0, "rain": 2.5,
+		"snow": 0.0, "cloud_cover": 1.0, "wind_speed": 15.0, "wind_direction": 0.0}
+	var env := _new_world(8.0, weather)
+	var w: SimWorld = env.world
+	var mgr: SurvivorBotManagerScript = env.mgr
+	# Dos casas saqueadas (puerta abierta, el estado real en producción) que
+	# cubren el área de los cuatro supervivientes.
+	var h1 := Vector3(0, 0.4, 0)
+	var h2 := Vector3(-120, 0.4, 80)
+	var h1_idx := w.add_sim_house(h1, Vector2(8.0, 8.0), true)
+	w.add_sim_house(h2, Vector2(8.0, 8.0), true)
+	# Avituallados como el resto de escenarios: el experimento aísla la
+	# hipotermia, no el hambre. Sin materiales de fuego, como al nacer.
+	var bots: Array = []
+	for cfg in [[901, Vector3(180, 0.4, 0)], [902, Vector3(100, 0.4, 30)],
+			[903, Vector3(-40, 0.4, 60)], [904, Vector3(-240, 0.4, 40)]]:
+		var b: Dictionary = mgr.bots[cfg[0]]
+		_place_bot(b, cfg[1], {"sleep": 80.0, "hunger": 90.0, "thirst": 90.0, "inventory": [
+			{"name": "Carne seca", "type": "food", "weight": 0.25, "quantity": 90, "use_value": 30.0},
+			{"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": 40, "use_value": 45.0}]})
+		bots.append(b)
+	# La tormenta aguanta 2 h y escampa; el resto de la noche queda despejado.
+	# Se contabilizan los actos posteriores a la calma para verificar que la
+	# actividad vuelve a la normalidad en vez de quedar atrapada en el frío.
+	var cleared_step := [7200]
+	var events := [{"at": 7200, "fn": func():
+		weather["rain"] = 0.0
+		weather["cloud_cover"] = 0.4
+		weather["wind_speed"] = 5.0}]
+	var post_acts: Array = [{}, {}, {}, {}]
+	var step_now := [0]
+	events.append({"every": 1, "fn": func():
+		step_now[0] += 1
+		if step_now[0] > cleared_step[0] + 1800:
+			for i in range(bots.size()):
+				var act := str(bots[i].get("_act", "idle"))
+				post_acts[i][act] = int(post_acts[i].get(act, 0)) + 1})
+	var reps = simulate(env, bots, events)
+	var all_alive := true
+	var all_dry := true
+	var alerts_on := 0
+	for i in range(bots.size()):
+		var b: Dictionary = bots[i]
+		var st: SurvivalStats = b["vstats"]
+		print(_report_line(reps[i], b))
+		if st.dead:
+			all_alive = false
+		if st.wetness > 0.35:
+			all_dry = false
+		if bool(b.get("_cold_alert", false)):
+			alerts_on += 1
+	check(all_alive, "S32 los cuatro sobreviven a las 2 h de tormenta y la noche")
+	check(all_dry, "S32 todos se secan tras escampar")
+	check(alerts_on == 0, "S32 ninguna alerta de frío queda activa al alba (%d)" % alerts_on)
+	check(not w.sim_door_open(h1_idx), "S32 las puertas de refugio quedaron cerradas")
+	var trapped := 0
+	for i in range(bots.size()):
+		var total := 0
+		var march := 0
+		for act in post_acts[i]:
+			total += int(post_acts[i][act])
+		march = int(post_acts[i].get("freeze_march", 0)) + int(post_acts[i].get("cold_escape", 0))
+		if total > 100 and float(march) / float(total) > 0.5:
+			trapped += 1
+	check(trapped == 0, "S32 nadie queda atrapado en el bucle de frío tras la tormenta (acts=%s)" % str(post_acts))
+
+func _s33() -> void:
+	print("S33: matriz de condiciones de tormenta")
+	var casos := [
+		{"name": "severo: 4 °C, 2.5 mm, 30 km/h, 100 m", "temp": 4.0, "rain": 2.5, "wind": 30.0, "dist": 100.0, "cloth": []},
+		{"name": "suave: 12 °C, 0.5 mm, 5 km/h, 100 m", "temp": 12.0, "rain": 0.5, "wind": 5.0, "dist": 100.0, "cloth": []},
+		{"name": "lejos: 8 °C, 2.5 mm, 15 km/h, 260 m", "temp": 8.0, "rain": 2.5, "wind": 15.0, "dist": 260.0, "cloth": []},
+		{"name": "abrigado en tormenta severa", "temp": 4.0, "rain": 2.5, "wind": 30.0, "dist": 100.0,
+			"cloth": ["Chaqueta militar", "Pantalones militares", "Botas militares"]},
+	]
+	for caso in casos:
+		var weather := {"weather_code": 63, "temperature": float(caso["temp"]), "rain": float(caso["rain"]),
+			"snow": 0.0, "cloud_cover": 1.0, "wind_speed": float(caso["wind"]), "wind_direction": 0.0}
+		var env := _new_world(float(caso["temp"]), weather)
+		var w: SimWorld = env.world
+		var mgr: SurvivorBotManagerScript = env.mgr
+		var home := Vector3(0, 0.4, 0)
+		w.add_sim_house(home, Vector2(8.0, 8.0), true)
+		var b: Dictionary = mgr.bots[901]
+		_place_bot(b, Vector3(float(caso["dist"]), 0.4, 0), {"sleep": 80.0, "hunger": 90.0, "thirst": 90.0, "inventory": [
+			{"name": "Carne seca", "type": "food", "weight": 0.25, "quantity": 90, "use_value": 30.0},
+			{"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": 40, "use_value": 45.0}]})
+		if not (caso["cloth"] as Array).is_empty():
+			var cl: Array = caso["cloth"]
+			b["clothing"] = ",".join(cl)
+			(b["proxy"] as Node3D).set_meta("saved_clothing", b["clothing"])
+		var st: SurvivalStats = b["vstats"]
+		var died := false
+		var min_hp := 100.0
+		for i in 5400: # 90 min de tormenta: la llegada y lo peor del enfriamiento
+			mgr._tick_bot(b, 1.0)
+			if st.dead or bool((b["proxy"] as Node3D).get_meta("proxy_dead", false)):
+				died = true
+				break
+			min_hp = minf(min_hp, st.health)
+		print("    %s | hp=%.0f temp=%.2f moj=%.2f act=%s" % [str(caso["name"]), st.health, st.body_temperature, st.wetness, str(b.get("_act", "?"))])
+		check(not died, "S33 sobrevive (%s)" % str(caso["name"]))
+		check(st.body_temperature >= 35.0 or not died, "S33 temperatura recuperable (%s)" % str(caso["name"]))
+
+func _s34() -> void:
+	print("S34: lluvia con navegación real y muro en la ruta")
+	var weather := {"weather_code": 63, "temperature": 9.0, "rain": 2.5,
+		"snow": 0.0, "cloud_cover": 1.0, "wind_speed": 18.0, "wind_direction": 0.0}
+	var env := _new_world(9.0, weather, true)
+	var w: SimWorld = env.world
+	var mgr: SurvivorBotManagerScript = env.mgr
+	# Muro vertical en x=30 con hueco al norte: la ruta directa a la casa está cortada.
+	for zi in range(-40, 11, 2):
+		w._register_wildlife_blocker(Vector3(30.0, 0.0, float(zi)), 1.4)
+	var home := Vector3(70.0, 0.4, 0.0)
+	w.add_sim_house(home, Vector2(8.0, 8.0), true)
+	w.bot_nav = NavPathfinding.new()
+	w.bot_nav.build(w.wildlife_blockers, [])
+	w._refresh_nav_door_caches(true)
+	var b: Dictionary = mgr.bots[901]
+	_place_bot(b, Vector3(0.0, 0.4, 0.0), {"sleep": 85.0, "hunger": 95.0, "thirst": 95.0, "inventory": [
+		{"name": "Carne seca", "type": "food", "weight": 0.25, "quantity": 60, "use_value": 30.0},
+		{"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": 30, "use_value": 45.0}]})
+	var st: SurvivalStats = b["vstats"]
+	var wall_viol := 0
+	var arrived := false
+	var died := false
+	for i in 7200:
+		mgr._tick_bot(b, 1.0)
+		if st.dead or bool((b["proxy"] as Node3D).get_meta("proxy_dead", false)):
+			died = true
+			break
+		var p: Vector3 = (b["proxy"] as Node3D).global_position
+		if p.x > 28.5 and p.x < 31.5 and p.z > -38.0 and p.z < 10.0:
+			wall_viol += 1
+		if w._is_player_in_house(p):
+			arrived = true
+	print("    nav lluvia | hp=%.0f temp=%.2f moj=%.2f act=%s" % [st.health, st.body_temperature, st.wetness, str(b.get("_act", "?"))])
+	check(not died, "S34 sobrevive la caminata bajo la lluvia con nav real")
+	check(wall_viol == 0, "S34 jamás atraviesa el muro (viol=%d)" % wall_viol)
+	check(arrived, "S34 alcanza la casa rodeando el muro")
+
+
+func _s35() -> void:
+	print("S35: fogatas expuestas bajo lluvia intensa")
+	# La lluvia fuerte (>1 mm) apaga las fogatas expuestas en segundos — el
+	# propio mundo las extingue. Encender ahí quema la leña de ignición sin
+	# calentar nada; el bot debe conservarla y resistir marchando o bajo techo.
+	var fire_mats := [
+		{"name": "Tronco", "type": "material", "weight": 2.0, "quantity": 2, "use_value": 0.0},
+		{"name": "Palo", "type": "material", "weight": 0.5, "quantity": 6, "use_value": 0.0}]
+	var count_fires := func(w: SimWorld) -> int:
+		var n := 0
+		for aid in w.world_actions_by_id.keys():
+			if str(aid).begins_with("bot_campfire"):
+				n += 1
+		return n
+
+	# Caso A — lluvia intensa con una casa alcanzable: mientras el bot está a
+	# la intemperie no debe encender fuegos expuestos (la lluvia los mata en
+	# segundos); si enciende algo, tiene que ser bajo techo.
+	var weather := {"weather_code": 63, "temperature": 8.0, "rain": 2.5,
+		"snow": 0.0, "cloud_cover": 1.0, "wind_speed": 12.0, "wind_direction": 0.0}
+	var env := _new_world(8.0, weather)
+	var w: SimWorld = env.world
+	var mgr: SurvivorBotManagerScript = env.mgr
+	var b: Dictionary = mgr.bots[901]
+	var home_a := Vector3(60, 0.4, 0)
+	w.add_sim_house(home_a, Vector2(8.0, 8.0), true)
+	_place_bot(b, Vector3(0, 0.4, 0), {"sleep": 80.0, "hunger": 90.0, "thirst": 90.0,
+		"body_temperature": 35.2, "wetness": 0.7, "inventory": fire_mats.duplicate(true)})
+	var st: SurvivalStats = b.vstats
+	var exposed_fires := 0
+	for i in 300:
+		mgr._tick_bot(b, 1.0)
+		if st.dead:
+			break
+		# Toda fogata del bot construida fuera de la casa es un fallo: expuesta.
+		for aid in w.world_actions_by_id.keys():
+			if str(aid).begins_with("bot_campfire"):
+				var cfo = w.world_actions_by_id[aid]
+				if cfo is Node3D and not w._is_player_in_house((cfo as Node3D).global_position):
+					exposed_fires += 1
+	check(exposed_fires == 0, "S35 ningún fuego expuesto durante la tormenta (n=%d)" % exposed_fires)
+	check(not st.dead, "S35 sobrevive buscando techo en vez de quemar leña")
+	# La decisión directa confirma el criterio: expuesta es inútil.
+	b["campfire_id"] = ""
+	check(not mgr._bot_build_and_light_campfire(b, Vector3(30, 0.4, 30)),
+		"S35 la construcción expuesta en tormenta se rechaza")
+
+	# Caso B — misma tormenta bajo techo: el fuego sobrevive a la lluvia, debe permitirse.
+	env = _new_world(8.0, weather)
+	w = env.world
+	mgr = env.mgr
+	b = mgr.bots[901]
+	var home35 := Vector3(0, 0.4, 0)
+	w.add_sim_house(home35, Vector2(8.0, 8.0), true)
+	_place_bot(b, home35, {"sleep": 80.0, "hunger": 90.0, "thirst": 90.0,
+		"body_temperature": 35.2, "wetness": 0.7, "inventory": fire_mats.duplicate(true)})
+	b["_door_close_cd"] = 9999.0 # la puerta no interviene en esta prueba de fuego
+	var lit_b := false
+	for i in 240:
+		mgr._tick_bot(b, 1.0)
+		for lc in w._lit_campfires:
+			if lc is Dictionary and str((lc as Dictionary).get("fire_name", "")) != "":
+				lit_b = true
+		if lit_b:
+			break
+	check(lit_b, "S35 bajo techo sí enciende aunque siga lloviendo fuera")
+
+	# Caso C — llovizna suave al aire libre: el fuego aguanta (el mundo solo
+	# apaga con rain > 1.0) y sigue siendo un recurso válido.
+	var light := weather.duplicate()
+	light["rain"] = 0.5
+	env = _new_world(8.0, light)
+	w = env.world
+	mgr = env.mgr
+	b = mgr.bots[901]
+	_place_bot(b, Vector3(0, 0.4, 0), {"sleep": 80.0, "hunger": 90.0, "thirst": 90.0,
+		"body_temperature": 35.2, "wetness": 0.7, "inventory": fire_mats.duplicate(true)})
+	var lit_c := false
+	for i in 240:
+		mgr._tick_bot(b, 1.0)
+		for lc in w._lit_campfires:
+			if lc is Dictionary and str((lc as Dictionary).get("fire_name", "")) != "":
+				lit_c = true
+		if lit_c:
+			break
+	check(lit_c, "S35 en llovizna suave enciende el fuego expuesto")
+
+
+func _s36() -> void:
+	print("S36: tormenta con refugio construido por otro superviviente")
+	# Sin casas cerca: la única cobertura es el refugio que levantó otro
+	# superviviente. Helándose, compartir techo ajeno gana a marchar en la
+	# intemperie hasta morir.
+	var weather := {"weather_code": 63, "temperature": 8.0, "rain": 2.5,
+		"snow": 0.0, "cloud_cover": 1.0, "wind_speed": 15.0, "wind_direction": 0.0}
+	var env := _new_world(8.0, weather)
+	var w: SimWorld = env.world
+	var mgr: SurvivorBotManagerScript = env.mgr
+	var sh_pos := Vector3(80.0, 0.4, 0.0)
+	w._built_shelters = [{"id": "s36_foreign", "pos": sh_pos, "contents": []}]
+	var b: Dictionary = mgr.bots[901]
+	_place_bot(b, Vector3(0.0, 0.4, 0.0), {"sleep": 85.0, "hunger": 90.0, "thirst": 90.0, "inventory": [
+		{"name": "Carne seca", "type": "food", "weight": 0.25, "quantity": 60, "use_value": 30.0},
+		{"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": 30, "use_value": 45.0}]})
+	var st: SurvivalStats = b.vstats
+	var reached := false
+	for i in 3600:
+		mgr._tick_bot(b, 1.0)
+		if st.dead:
+			break
+		var p: Vector3 = (b["proxy"] as Node3D).global_position
+		if Vector2(p.x - sh_pos.x, p.z - sh_pos.z).length() <= 4.0:
+			reached = true
+	var shelterless: Vector3 = mgr._nearest_safe_refuge(b, 220.0)
+	check(shelterless != Vector3.INF and Vector2(shelterless.x - sh_pos.x, shelterless.z - sh_pos.z).length() < 5.0,
+		"S36 el refugio ajeno es candidato de emergencia (%s)" % str(shelterless))
+	check(reached, "S36 el bot alcanza el refugio construido por otro")
+	check(not st.dead and st.body_temperature >= 35.3, "S36 sobrevive bajo el techo compartido (temp=%.2f)" % st.body_temperature)
+
 func run() -> void:
 	seed(911)
 	var t0 := Time.get_ticks_msec()
@@ -1189,6 +1592,34 @@ func run() -> void:
 		return
 	if "--only-s29" in OS.get_cmdline_user_args():
 		_s29()
+		quit(1 if failures else 0)
+		return
+	if "--only-s31" in OS.get_cmdline_user_args():
+		_s31()
+		quit(1 if failures else 0)
+		return
+	if "--only-s32" in OS.get_cmdline_user_args():
+		_s32()
+		quit(1 if failures else 0)
+		return
+	if "--only-s33" in OS.get_cmdline_user_args():
+		_s33()
+		quit(1 if failures else 0)
+		return
+	if "--only-s34" in OS.get_cmdline_user_args():
+		_s34()
+		quit(1 if failures else 0)
+		return
+	if "--only-s35" in OS.get_cmdline_user_args():
+		_s35()
+		quit(1 if failures else 0)
+		return
+	if "--only-s21" in OS.get_cmdline_user_args():
+		_s20()
+		quit(1 if failures else 0)
+		return
+	if "--only-s36" in OS.get_cmdline_user_args():
+		_s36()
 		quit(1 if failures else 0)
 		return
 	if "--only-s30" in OS.get_cmdline_user_args():
@@ -1761,6 +2192,12 @@ func run() -> void:
 	_s20()
 	_s29()
 	_s30()
+	_s31()
+	_s32()
+	_s33()
+	_s34()
+	_s35()
+	_s36()
 
 	print("BotNightSurvivalSimRegression errors=%d (%.1f s)" % [failures, (Time.get_ticks_msec() - t0) / 1000.0])
 	quit(1 if failures else 0)
