@@ -35,8 +35,8 @@ func _process(_delta: float) -> void:
 		return
 	var help := clampf(player._boat_prompt_timer / .35, 0, 1)
 	var mode: int = player._flight_view.mode
-	# In the pilot's seat the same telemetry is already on the dashboard.
-	if mode == 1 and help <= 0.0 and not player.rowing_boat.landed:
+	# Both front seats can read the real panel. Keep landing and damage alerts.
+	if mode in [1, 2] and help <= 0.0 and not player.rowing_boat.landed and not player.rowing_boat.destroyed:
 		hide()
 		return
 	var status: String = player.rowing_boat.passenger_prompt()
@@ -88,7 +88,10 @@ func _draw() -> void:
 	for i in names.size():
 		_row(12 + (i % 2)*144, 195 + floori(i*.5)*26, 26, str(i+1), names[i], _mode == i+1, fade)
 	_row(12, 280, 26, "0", Lang.t("Mostrar controles", "Show controls"), false, fade)
-	draw_string(font, Vector2(12,319), Lang.t("Ratón para mirar alrededor", "Move mouse to look around"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, MUTED * fade)
+	var hint := Lang.t("Ratón para mirar alrededor", "Move mouse to look around")
+	if not Input.get_connected_joypads().is_empty():
+		hint = Lang.t("Mando: izq. mover / der. giro y altura", "Gamepad: left move / right turn and lift")
+	draw_string(font, Vector2(12,319), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, MUTED * fade)
 
 func _row(x: int, y: int, w: int, label: String, description: String, active: bool, fade: Color) -> void:
 	var font := ThemeDB.fallback_font

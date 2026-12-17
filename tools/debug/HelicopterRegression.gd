@@ -9,6 +9,7 @@ const PAD := C.Military.HELIPAD
 var errors := 0
 var preview := false
 var camera: Camera3D
+var output := "res://build/tmp/helicopter/"
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -56,6 +57,122 @@ func flight_key(actor, code: int, echo := false) -> void:
 	key.echo = echo
 	flight_event(actor, key)
 
+func test_controls(heli: H, actor) -> void:
+	var rest := heli.rider_pose(actor)
+	var grip := heli._visual.find_child("StickGrip", true, false) as Node3D
+	var lift := heli._visual.find_child("LiftGrip", true, false) as Node3D
+	check(grip != null and lift != null, "both grips are on moving parts of the imported model")
+	for sign_axis: float in [-1.0, 1.0]:
+		heli._controls = Vector4.ONE * sign_axis
+		for tick in 18:
+			heli._process(DT)
+		var pose := heli.rider_pose(actor)
+		check((rest.right.z - pose.right.z) * sign_axis > .06 and (pose.right.x - rest.right.x) * sign_axis > .04,
+			"cyclic pitches and rolls with the input")
+		check((pose.left.y - rest.left.y) * sign_axis > .06, "collective follows climb and descent")
+		check((rest.left_foot.z - pose.left_foot.z) * sign_axis > .04 and (pose.right_foot.z - rest.right_foot.z) * sign_axis > .04,
+			"opposed pedals follow yaw")
+		if grip and lift:
+			check(heli._visual.to_local(grip.global_position).distance_to(pose.right) < .001 and
+				heli._visual.to_local(lift.global_position).distance_to(pose.left) < .001,
+				"both hand targets stay on the actual GLB grips")
+	heli._controls = Vector4.ZERO
+	for tick in 28:
+		heli._process(DT)
+	var relaxed := heli.rider_pose(actor)
+	for limb in ["right", "left", "right_foot", "left_foot"]:
+		check(rest[limb].distance_to(relaxed[limb]) < .001, limb + " returns to neutral")
+
+func test_gamepad() -> void:
+	var device := 0
+	while Input.get_connected_joypads().has(device):
+		device += 1
+	for values in [[.03, -.09, .08, -.08], [.52, -.64, .46, -.6], [-1.0, 1.0, -1.0, 1.0], [0, 0, 0, 0]]:
+		for axis in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]:
+			var event := InputEventJoypadMotion.new()
+			event.device = device
+			event.axis = axis
+			event.axis_value = values[axis]
+			Input.parse_input_event(event)
+		Input.flush_buffered_events()
+		var axes := H.pad_controls(device)
+		if values[0] == .52:
+			check(axes.x > .3 and axes.x < .7 and axes.y < -.2 and axes.z > .2 and axes.w > .3,
+				"analogue translation, turn and lift remain proportional")
+		elif values[0] == -1.0:
+			check(axes.x < 0 and axes.y > 0 and axes.z < 0 and axes.w < 0 and
+				is_equal_approx(Vector2(axes.x, axes.z).length(), 1), "full diagonal gamepad travel is bounded")
+		else:
+			check(axes.is_zero_approx(), "gamepad at rest holds hover")
+
+func flight_keys(keys: Array, pressed: bool) -> void:
+	for code in keys:
+		var key := InputEventKey.new()
+		key.keycode = code
+		key.physical_keycode = code
+		key.pressed = pressed
+		Input.parse_input_event(key)
+	Input.flush_buffered_events()
+
+func test_sightline(heli: H, pilot: Camera3D) -> void:
+	# The switch housing, not the grip marker, is the high point at full travel.
+	var display := heli._readout
+	var bottom := (display.mesh as QuadMesh).size.y * (.5 - (display.HORIZON.y + display.RADIUS) / display.FACE.y)
+	var horizon := pilot.unproject_position(display.to_global(Vector3.UP * bottom))
+	var stick := heli._visual.get_node("Cyclic") as MeshInstance3D
+	heli._linkage.drive(Vector4(1, 0, 0, 0), 0)
+	var top := INF
+	for i in stick.mesh.get_surface_count():
+		for v: Vector3 in stick.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+			top = minf(top, pilot.unproject_position(stick.to_global(v)).y)
+	check(top > horizon.y, "full forward cyclic clears the artificial horizon")
+	heli._linkage.drive(Vector4(-1, 0, 0, 0), 0)
+	var grip := stick.get_node("StickGrip") as Node3D
+	check(pilot.is_position_in_frustum(grip.global_position), "full aft grip stays in the pilot's view")
+	heli._linkage.drive(Vector4.ZERO, 0)
+
+func test_rendered_controls(heli: H, actor) -> void:
+	var sk: Skeleton3D = actor._find_skeleton(actor.third_person_model)
+	var grip := heli._visual.find_child("StickGrip", true, false) as Node3D
+	var lift := heli._visual.find_child("LiftGrip", true, false) as Node3D
+	var worst := {"hand":0.0, "foot":0.0, "samples":0}
+	# Inspect the final modifier pose, not the unmodified animation restored
+	# after skinning. Compare it against the imported parts, not the IK targets.
+	var measure := func():
+		for side: String in ["Left", "Right"]:
+			var hand := sk.find_bone(actor._resolve_mixamo_bone_name(sk, "mixamorig_"+side+"Hand"))
+			var foot := sk.find_bone(actor._resolve_mixamo_bone_name(sk, "mixamorig_"+side+"Foot"))
+			var rig: Dictionary = actor._grip_rig_for(sk, hand, side == "Left")
+			var knuckle := sk.to_global(sk.get_bone_global_pose(hand) * (rig.knuckle as Vector3))
+			var handle := lift if side == "Left" else grip
+			var pedal := heli._visual.get_node("Pedal"+side) as Node3D
+			worst.hand = maxf(worst.hand, knuckle.distance_to(handle.global_position))
+			worst.foot = maxf(worst.foot, sk.to_global(sk.get_bone_global_pose(foot).origin).distance_to(pedal.global_position))
+			worst.samples += 1
+	sk.skeleton_updated.connect(measure)
+	var down := InputEventMouseMotion.new()
+	down.relative.y = .24 / actor.mouse_sensitivity
+	flight_event(actor, down)
+	for step in [["avance", [KEY_W, KEY_D, KEY_E, KEY_SPACE], Vector4(1,-1,1,1)],
+			["retroceso", [KEY_S, KEY_A, KEY_Q, KEY_CTRL], Vector4(-1,1,-1,-1)],
+			["uniforme", [KEY_S, KEY_D, KEY_E, KEY_SPACE], Vector4(-1,-1,1,1)]]:
+		if step[0] == "uniforme":
+			for item in ["Chaqueta militar", "Guantes militares", "Botas militares"]:
+				actor.equip_clothing(item)
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		flight_keys(step[1], true)
+		heli._controls = heli.flight_controls()
+		check(heli._controls == step[2], "combined flight keys: " + step[0])
+		await save_frame(step[0])
+		flight_keys(step[1], false)
+		heli._controls = heli.flight_controls()
+		check(heli._controls == Vector4.ZERO, "released keys: " + step[0])
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		for tick in 15:
+			await process_frame
+	sk.skeleton_updated.disconnect(measure)
+	check(worst.samples > 40 and worst.hand < .04 and worst.foot < .01, "moving hand and foot contacts: " + str(worst))
+
 func test_views(heli: H, actor, panel: Control) -> void:
 	# The fixture normally has player processing disabled.
 	actor._boat_prompt_timer = 0.0
@@ -82,30 +199,35 @@ func test_views(heli: H, actor, panel: Control) -> void:
 		check(actor._flight_view.mode == number and absf(pose.origin.x)<1.0 and pose.origin.y>1.65 and pose.origin.y<2.30
 			and absf(pose.origin.z)<1.70 and not seats.has(pose.origin), "cabin view %d" % number)
 		seats.append(pose.origin)
-		if number == 1:
+		if number <= 2:
 			panel._process(DT)
-			check(not panel.visible, "first person uses the instrument panel without duplicate HUD")
+			check(not panel.visible, "front seat %d uses the panel without duplicate HUD" % number)
+		if number == 1:
 			check(absf(pose.origin.x-H.SEAT.x)<.05 and pose.basis.z.z>.9, "pilot sees ahead from the right seat")
-			check(is_instance_valid(heli._readout) and heli._readout.visible and heli._readout.text.contains("%d m" % roundi(heli.position.y)), "live cockpit altitude")
+			check(is_instance_valid(heli._readout) and heli._readout.visible and heli._readout.altitude == roundi(heli.position.y)
+				and heli._readout._rotor == heli.rpm, "live cockpit altitude and rotor speed")
+			test_sightline(heli, actor.camera)
 		if preview:
 			await save_frame("vista-%d" % number)
 		var motion := InputEventMouseMotion.new()
 		motion.relative = Vector2(70, 38)
 		flight_event(actor, motion)
 		heli._process(DT)
+		var turned: Transform3D = (heli.global_transform * heli.hull_swell).affine_inverse() * actor.camera.global_transform
+		check(turned.origin.distance_to(pose.origin)<.002 and not turned.basis.is_equal_approx(pose.basis), "free look stays seated")
 		if preview and number == 1:
 			var down := InputEventMouseMotion.new()
 			down.relative = Vector2(-70, .62 / actor.mouse_sensitivity - 38)
 			flight_event(actor, down)
 			await save_frame("mandos")
-		var turned: Transform3D = (heli.global_transform * heli.hull_swell).affine_inverse() * actor.camera.global_transform
-		check(turned.origin.distance_to(pose.origin)<.002 and not turned.basis.is_equal_approx(pose.basis), "free look stays seated")
 	flight_key(actor, KEY_KP_6)
 	heli._process(DT)
 	check(actor.camera.global_position.distance_to(heli.global_position)>9 and actor._boat_prompt_timer == 0.0,
 		"keypad 6 returns to exterior without restarting help")
 	flight_key(actor, KEY_KP_1)
 	heli._process(DT)
+	if preview:
+		await test_rendered_controls(heli, actor)
 
 func capture(label: String, eye: Vector3, aim: Vector3, fov: float) -> void:
 	camera.global_position = eye
@@ -118,12 +240,15 @@ func save_frame(label: String) -> void:
 	for i in 12:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	var dir := ProjectSettings.globalize_path("res://build/tmp/helicopter/")
+	var dir := ProjectSettings.globalize_path(output)
 	DirAccess.make_dir_recursive_absolute(dir)
-	check(root.get_texture().get_image().save_png(dir+label+".png")==OK,label)
+	check(root.get_texture().get_image().save_png(dir.path_join(label+".png"))==OK,label)
 
 func run() -> void:
 	preview = "--preview" in OS.get_cmdline_user_args()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			output = arg.trim_prefix("--preview-output=")
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -171,11 +296,24 @@ func run() -> void:
 	await physics_frame
 	check(not heli.try_board(1), "distant actor rejected")
 	check(heli._main_rotor != null and heli._tail_rotor != null and heli._visual.find_child("PilotSeat",true,false).position.distance_to(H.SEAT) < .001,"GLB seat and both pivots")
-	var paint = heli._visual.find_child("Airframe", true, false).get_active_material(0)
-	check(paint.vertex_color_use_as_albedo,"rescue paint survives GLB import")
+	var airframe := heli._visual.get_node("Airframe") as MeshInstance3D
+	var textures := {}
+	for i in airframe.mesh.get_surface_count():
+		var paint := airframe.get_active_material(i) as BaseMaterial3D
+		if paint.vertex_color_use_as_albedo and paint.albedo_texture:
+			textures[paint.albedo_texture] = true
+	check(textures.size() >= 2, "camouflage and cabin fabric retain their textures and vertex shading")
 	var door := heli.to_global(Vector3(2.1,.05,-1.23))
-	actor.position = door
 	if preview:
+		await capture("plataforma",heli.to_global(Vector3(10,3.32,-6.8)),heli.to_global(Vector3(0,1.6,1.0)),31)
+		await capture("morro",heli.to_global(Vector3(-5,2.15,-7)),heli.to_global(Vector3(0,1.48,-.5)),36)
+		await capture("cola",heli.to_global(Vector3(-9,5.5,11.5)),heli.to_global(Vector3(0,1.35,2.2)),36)
+	actor.position = door
+	var pack: Item
+	if preview:
+		pack = Item.create("Mochila militar", "backpack", 1.8)
+		actor.inventory.items.append(pack)
+		actor.equip_backpack(pack.item_name, pack)
 		await capture("helipuerto",PAD+Vector3(8,5.7,12.5),PAD+Vector3(-1.5,1.14,0),42)
 	check(actor._nearby_rowboat() == heli,"accessible door in the game interaction list")
 	var initial_lens := Vector2(actor.camera.near, actor.camera.fov)
@@ -197,6 +335,8 @@ func run() -> void:
 	check(heli._impact_sound.playing and heli._engine.playing, "collision audio overlays rotor")
 	check(actor.camera.global_position.distance_to(heli.global_position)>9.0,"external flight camera")
 	if preview:
+		check(not actor.third_person_back_item_root.get_node("BackpackAsset").is_visible_in_tree(),
+			"backpack does not protrude through the pilot seat")
 		await capture("cabina",heli.to_global(Vector3(2.31,1.89,-3.75)),heli.to_global(Vector3(.24,1.53,-1.27)),40)
 		var skel: Skeleton3D = actor._find_skeleton(actor.third_person_model)
 		# Read the final pose while the hand/foot modifiers are still applied.
@@ -220,6 +360,8 @@ func run() -> void:
 	check(not heli.try_exit(1),"no airborne dismount")
 	move(heli,1,Vector4.ZERO)
 	check(heli.global_position.distance_to(hover)<.05,"hands-off hover")
+	test_gamepad()
+	test_controls(heli, actor)
 	if preview:
 		var data := preload("res://scripts/SaveGameHooks.gd").collect_player_data(actor)
 		check(not data.rowboat_aboard and Vector3(data.pos[0],data.pos[1],data.pos[2]).distance_to(door)<.3,
@@ -235,6 +377,11 @@ func run() -> void:
 	check(actor._flight_view == null and not panel.visible and initial_lens.is_equal_approx(Vector2(actor.camera.near, actor.camera.fov)),
 		"leaving cockpit restores lens and hides HUD")
 	check(heli.occupant == 0 and actor.rowing_boat == null and actor.position.distance_to(door)<.3,"exit and restore player controls")
+	if preview:
+		# Changing gloves can rebuild the mesh. The equipped item itself must not change.
+		var visual: Node3D = actor.third_person_back_item_root.get_node_or_null("BackpackAsset")
+		check(actor._equipped_item_for_slot("backpack") == pack and visual != null and visual.is_visible_in_tree(),
+			"leaving the seat restores the same worn pack")
 	actor.position = door
 	heli.interact(actor)
 	move(heli,4,Vector4(0,0,0,1))

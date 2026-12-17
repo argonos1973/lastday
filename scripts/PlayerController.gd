@@ -699,6 +699,7 @@ var _boat_prompt_shown := ""
 var _boat_prompt_timer := 0.0
 const FlightView = preload("res://scripts/HelicopterCockpit.gd")
 var _flight_view: FlightView
+var _flight_stowed_gear: Node3D
 const BOAT_PROMPT_SECONDS := 5.0
 var is_prone := false
 var _sit_cooldown := 0.0
@@ -11290,11 +11291,10 @@ func _restore_grip_origins() -> void:
 		for entry in rig.get("fingers", []):
 			_grip_rig_skel.set_bone_pose_position(entry[0], _grip_rig_skel.get_bone_rest(entry[0]).origin)
 
-func _grip_skin_pivots(skel: Skeleton3D) -> Dictionary:
+func _grip_skin_pivots(skel: Skeleton3D, mesh: MeshInstance3D) -> Dictionary:
 	# The bare hands were transferred from another character. Their finger
 	# geometry is offset from this rig's joint axes. Rotate about the actual
 	# phalanges instead of swinging the mesh around an empty skeleton pivot.
-	var mesh := _find_mesh_in_third_person("Desnudo_hands")
 	var pivots := {}
 	if mesh == null or mesh.mesh == null or mesh.skin == null:
 		return pivots
@@ -11326,16 +11326,30 @@ func _grip_rig_for(skel: Skeleton3D, hand_idx: int, is_left: bool) -> Dictionary
 		_grip_rig.clear()
 		_grip_rig_skel = skel
 	var skin_mesh: MeshInstance3D = Shotgun.hand_mesh(self) if _mounted_rifle_item == Shotgun.NAME else null
+	var flight := _sailing_contact_pose.has("cyclic")
 	if _grip_rig.has(hand_idx):
 		var cached: Dictionary = _grip_rig[hand_idx]
-		if skin_mesh == null or (cached.get("source_mesh") == skin_mesh.mesh and cached.get("source_skin") == skin_mesh.skin):
+		if flight:
+			if is_instance_valid(cached.get("control_hand")) and cached.control_hand.visible:
+				return cached
+		elif not cached.has("control_hand") and (skin_mesh == null or
+				(cached.get("source_mesh") == skin_mesh.mesh and cached.get("source_skin") == skin_mesh.skin)):
 			return cached
 	var rig := {}
+	var mesh := _find_mesh_in_third_person("Desnudo_hands")
+	if flight:
+		# Refit only on a change of hand mesh, including gloves worn on reboarding.
+		for variant in ["cloth_hands", "Body_hands"]:
+			var visible_hand := _find_mesh_in_third_person(variant)
+			if visible_hand != null and visible_hand.visible:
+				mesh = visible_hand
+				break
+		rig.control_hand = mesh
 	if skin_mesh != null:
 		rig["source_mesh"] = skin_mesh.mesh
 		rig["source_skin"] = skin_mesh.skin
 	_grip_rig[hand_idx] = rig
-	var skin_pivots := _grip_skin_pivots(skel)
+	var skin_pivots := _grip_skin_pivots(skel, mesh)
 	var middle1 := -1
 	var thumb1 := -1
 	for c in skel.get_bone_children(hand_idx):
@@ -13520,9 +13534,12 @@ func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 		if fingers.dot(contact - shoulder) < 0:
 			fingers = -fingers
 		var outward := _sailing_contact_seat.basis.x * (1.0 if side == "Left" else -1.0)
+		var flight := pose.has("cyclic")
 		var elbow := outward * .45 - _sailing_contact_seat.basis.y * .25
-		var cyclic := side == "Right" and bool(pose.get("cyclic", false))
-		if not pose.has("cyclic"):
+		if flight:
+			# Tuck the elbows below the window sills, clear of the door and copilot.
+			elbow = outward * .33 - _sailing_contact_seat.basis.y * .43 - _sailing_contact_seat.basis.z * .08
+		else:
 			# The rim, line or rail fixes a point, not a rigid hand orientation.
 			# Estimate the forearm direction with the palm included in its reach,
 			# then let the fingers cross the handle at a comfortable diagonal.
@@ -13541,13 +13558,18 @@ func _apply_sailing_hand_contacts(skeleton: Skeleton3D) -> void:
 			fingers = (forearm - axis * forearm.dot(axis) * .50).normalized()
 			var relaxed := (hinge * sign_side).rotated(forearm, sign_side * .50)
 			palm = relaxed.lerp(palm, .44).slide(fingers).normalized()
-		var curl := .55 if cyclic else (.95 if bool(pose.get("helm", false)) else .35)
+		var curl := .55 if flight else (.95 if bool(pose.get("helm", false)) else .35)
+		var knuckles := contact - palm * .025
+		if flight and side == "Left":
+			# The knuckles sit over the front edge of the transverse lift grip.
+			knuckles += fingers * .022
 		_grip_hand(skeleton, upper, fore, hand, side == "Left",
-			inverse * (contact - palm * .025), inverse.basis * fingers, inverse.basis * palm,
+			inverse * knuckles, inverse.basis * fingers, inverse.basis * palm,
 			inverse.basis * elbow, true, curl)
-		if cyclic:
-			var frame := _sailing_contact_view.basis * Basis(Vector3.UP, deg_to_rad(FlightView.CYCLIC_YAW))
-			FlightView.grip_cyclic(skeleton, hand, _grip_rig_for(skeleton, hand, false), inverse * Transform3D(frame, contact))
+		if flight:
+			# The axis runs towards the thumb, mirroring the wrap for the left hand.
+			var frame := Basis(-palm, axis, -fingers)
+			FlightView.grip_control(skeleton, hand, _grip_rig_for(skeleton, hand, side == "Left"), inverse * Transform3D(frame, contact))
 
 func _update_sailing_pose() -> void:
 	var pose: Dictionary = rowing_boat.rider_pose(self)
@@ -13614,7 +13636,8 @@ func _update_sailing_pose() -> void:
 		var hips := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_Hips"))
 		if hips >= 0:
 			var hips_world := skeleton.global_transform * skeleton.get_bone_global_pose(hips).origin
-			third_person_model.global_position += seat.origin + seat.basis.y * SAIL_HIP_LIFT - hips_world
+			var lift := float(pose.get("hip_lift", SAIL_HIP_LIFT))
+			third_person_model.global_position += seat.origin + seat.basis.y * lift - hips_world
 	_update_sailing_ik(pose, view, seat)
 	_update_backpack_socket()
 	_update_hand_socket()
@@ -13767,6 +13790,10 @@ func begin_rowing(boat: Node3D) -> void:
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 12.5
 		_rowing_view_height = 5.2
+		# Stow only the rendered gear, for both local and remote pilots.
+		if is_instance_valid(third_person_back_item_root) and third_person_back_item_root.visible:
+			_flight_stowed_gear = third_person_back_item_root
+			_flight_stowed_gear.hide()
 		if not is_puppet and camera != null:
 			_flight_view = FlightView.new(camera)
 			_boat_prompt_timer = FlightView.HELP_SECONDS
@@ -13954,6 +13981,9 @@ func end_rowing(pos: Vector3) -> void:
 	if _flight_view != null:
 		_flight_view.select(camera, FlightView.EXTERIOR)
 		_flight_view = null
+	if is_instance_valid(_flight_stowed_gear):
+		_flight_stowed_gear.show()
+	_flight_stowed_gear = null
 	rowing_boat = null
 	_boat_standing = false
 	is_rowing = false

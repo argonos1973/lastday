@@ -367,7 +367,7 @@
       <span><i class="dot" style="background:#1d6b7d"></i> Mar / costa</span>
       <span><i class="dot" style="background:#355f3d"></i> Islas</span>
       <span><i class="dot" style="background:#52d18a"></i> Refugio Bot</span>
-      <span><i class="dot" style="background:#4fc3f7"></i> Helicóptero</span>
+      <span><i class="dot" style="background:#4fc3f7"></i> Helicóptero militar ET-071</span>
       <span class="map-ctl">
         <button class="map-btn" id="mapZoomIn" title="Acercar">+</button>
         <button class="map-btn" id="mapZoomOut" title="Alejar">−</button>
@@ -771,7 +771,7 @@ function renderMap(data) {
     ctx.textAlign = "left";
   }
 
-  // Helicoptero de rescate: silueta cenital con rotor en cruz. El pecio se
+  // ET-071: silueta cenital con rotor en cruz. El pecio se
   // dibuja apagado con una X — sigue siendo localizable, que es lo importante.
   if (data.helicopter && data.helicopter.pos) {
     const hp = data.helicopter.pos;
@@ -806,7 +806,7 @@ function renderMap(data) {
     ctx.fillStyle = wreck ? "rgba(224,85,85,0.85)" : "#4fc3f7";
     ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Helicóptero" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
+    ctx.fillText("ET-071" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
     ctx.textAlign = "left";
   }
 

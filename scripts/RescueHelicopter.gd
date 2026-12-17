@@ -1,10 +1,11 @@
 extends CharacterBody3D
-## Single-seat, server-simulated island helicopter. The airframe owns flight;
+## Single-pilot, server-simulated military transport. The airframe owns flight;
 ## PlayerController supplies the existing seated rig, orbit camera and IK.
 signal impacted(strength: float)
 
 const Lang = preload("res://scripts/GameLang.gd")
 const Cockpit = preload("res://scripts/HelicopterCockpit.gd")
+const FlightDisplay = preload("res://scripts/HelicopterDisplay.gd")
 const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
 const Sea = preload("res://scripts/SeaSwell.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
@@ -51,10 +52,11 @@ var _damage_fx: DamageFX
 var _rotor_disc: CollisionShape3D
 var _main_rotor: Node3D
 var _tail_rotor: Node3D
+var _linkage: Cockpit.Linkage
 var _engine: AudioStreamPlayer3D
 var _impact_sound: AudioStreamPlayer3D
 var _engine_load := 0.0
-var _readout: Label3D
+var _readout: FlightDisplay
 var _readout_timer := 0.0
 var _exit := Vector3.ZERO
 var _proxy_collision: PhysicsBody3D
@@ -90,6 +92,7 @@ func _ready() -> void:
 	if world.get("net") == null or not world.net.is_dedicated_server:
 		_visual = load(MODEL).instantiate()
 		add_child(_visual)
+		_linkage = Cockpit.Linkage.new(_visual)
 		_damage_fx = DamageFX.new()
 		add_child(_damage_fx)
 		_damage_fx.setup(_visual)
@@ -178,13 +181,7 @@ func pilot_position() -> Vector3:
 	return to_global(SEAT - Vector3.UP * .52)
 
 func rider_pose(_actor: Node) -> Dictionary:
-	return {"clip":"CrewPort", "t":0.0, "helm":true,
-		"seat":Transform3D(Basis(Vector3.UP, PI), SEAT),
-		"right":Vector3(.43,1.49,-1.56), "right_axis":Vector3.UP, "cyclic":true,
-		"right_palm":Vector3.LEFT.rotated(Vector3.UP, deg_to_rad(Cockpit.CYCLIC_YAW)),
-		"left":Vector3(.145,1.24,-1.37), "left_axis":Vector3.FORWARD,
-		"left_foot_pole":Vector3(.10,1.55,-1.65), "right_foot_pole":Vector3(.76,1.55,-1.65),
-		"left_foot":Vector3(.29,.84,-1.89), "right_foot":Vector3(.57,.84,-1.89)}
+	return _linkage.rider_pose(SEAT) if _linkage != null else {}
 
 func boarding_distance(pos: Vector3) -> float:
 	var p := to_local(pos)
@@ -198,7 +195,7 @@ func get_interaction_text(_actor = null) -> String:
 		return Lang.t("Helicóptero destruido", "Helicopter destroyed")
 	if occupant:
 		return Lang.t("Helicóptero ocupado", "Helicopter occupied")
-	return Lang.t("[F] Pilotar helicóptero", "[F] Fly helicopter")
+	return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")
 
 func passenger_prompt() -> String:
 	if destroyed:
@@ -386,6 +383,9 @@ func _attach_pilot() -> void:
 	passenger.rotation.y = rotation.y
 
 func _detach_pilot() -> void:
+	_controls = Vector4.ZERO
+	if _linkage != null:
+		_linkage.drive(Vector4.ZERO, 0)
 	if is_instance_valid(_readout):
 		_readout.hide()
 	if is_instance_valid(passenger):
@@ -521,14 +521,28 @@ func _land() -> bool:
 		world.call_deferred("_save_world_change_silent")
 	return true
 
+static func _stick(raw: Vector2) -> Vector2:
+	const DEAD_ZONE := .18
+	var strength := clampf((raw.length()-DEAD_ZONE) / (1.0-DEAD_ZONE), 0, 1)
+	return raw.normalized() * strength
+
+static func pad_controls(pad: int) -> Vector4:
+	var stick := _stick(Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y)))
+	var lift := _stick(Vector2(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X), Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)))
+	return Vector4(-stick.y, -lift.x, stick.x, -lift.y)
+
 func flight_controls() -> Vector4:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused:
 		return Vector4.ZERO
 	var move := Input.get_vector("move_left","move_right","move_forward","move_back")
-	return Vector4(-move.y+int(Input.is_key_pressed(KEY_W))-int(Input.is_key_pressed(KEY_S)),
+	var axes := Vector4(-move.y+int(Input.is_key_pressed(KEY_W))-int(Input.is_key_pressed(KEY_S)),
 		-move.x+int(Input.is_key_pressed(KEY_A))-int(Input.is_key_pressed(KEY_D)),
 		int(Input.is_key_pressed(KEY_E))-int(Input.is_key_pressed(KEY_Q)),
-		int(Input.is_key_pressed(KEY_SPACE))-int(Input.is_key_pressed(KEY_CTRL))).clampf(-1.0,1.0)
+		int(Input.is_key_pressed(KEY_SPACE))-int(Input.is_key_pressed(KEY_CTRL)))
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		axes += pad_controls(pads[0])
+	return axes.clampf(-1.0,1.0)
 
 func _impact(strength: float) -> void:
 	_impact_kick = strength
@@ -699,10 +713,14 @@ func _physics_process(delta: float) -> void:
 			return
 		_arrival_age += delta
 		if not destroyed and occupant == local_peer():
+			# The pilot sees an immediate response, independent of the network tick.
+			_controls = flight_controls()
 			_send_age += delta
 			if _send_age >= SEND_INTERVAL:
 				_send_age = 0
-				_steer.rpc_id(1, flight_controls())
+				_steer.rpc_id(1, _controls)
+		elif _arrival_age > INPUT_TIMEOUT:
+			_controls = Vector4.ZERO
 		# Predict at most a fraction of a second. Late packets cannot keep it flying.
 		var lead := minf(_arrival_age,.12) if not landed else .0
 		var goal := _target.rotated_local(Vector3.UP,_yaw_rate*lead)
@@ -753,6 +771,8 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	# Durability travels with motion too, so a newer motion packet overtaking
 	# a reliable damage event cannot discard the condition change.
 	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit, impact, health]
+	if occupant:
+		state.append(_controls)
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -793,6 +813,8 @@ func _motion(state: Array) -> void:
 		occupant = state[6]
 		if occupant:
 			_attach_pilot()
+	if occupant and occupant != local_peer():
+		_controls = state[10] if state.size() > 10 else Vector4.ZERO
 
 func _update_instruments(delta: float) -> void:
 	if passenger != world.player or passenger._flight_view == null or passenger._flight_view.mode == Cockpit.EXTERIOR:
@@ -800,29 +822,15 @@ func _update_instruments(delta: float) -> void:
 			_readout.hide()
 		return
 	if not is_instance_valid(_readout):
-		# Match flight_deck() in create_rescue_helicopter.py. The display is
-		# part of the cockpit, so it banks and pitches with the visual model.
-		_readout = Label3D.new()
+		_readout = FlightDisplay.new()
 		_readout.name = "FlightDisplay"
-		_readout.rotation.x = -.54
-		_readout.position = Vector3(.39, 1.57, -1.91) + _readout.basis.z * .081
-		_readout.font_size = 48
-		_readout.pixel_size = .00063
-		_readout.outline_size = 0
-		_readout.modulate = Color("#98fceb")
-		_readout.double_sided = false
-		_visual.add_child(_readout)
+		_visual.get_node("DisplayMount").add_child(_readout)
 	_readout_timer -= delta
 	if _readout.visible and _readout_timer > 0.0:
 		return
 	_readout_timer = .10
 	_readout.show()
-	var heading := posmod(roundi(-rad_to_deg(global_rotation.y)), 360)
-	var ground_speed := roundi(Vector2(velocity.x, velocity.z).length() * 3.6)
-	_readout.text = "%03d°    %d m    %d km/h" % [heading, roundi(global_position.y), ground_speed]
-	if health < MAX_HEALTH:
-		_readout.text += "\n" + (passenger_prompt() if destroyed else Lang.t("Fuselaje", "Hull") + " %d%%" % ceili(health*100/MAX_HEALTH))
-	_readout.modulate = Color("#ff875c") if health <= MAX_HEALTH*.35 else Color("#98fceb")
+	_readout.refresh(self)
 
 func _process(delta: float) -> void:
 	if not occupant and rpm == 0 and not _engine.playing:
@@ -835,6 +843,8 @@ func _process(delta: float) -> void:
 	_visual.transform = hull_swell
 	_main_rotor.rotate_y(rpm*delta*32.0)
 	_tail_rotor.rotate_x(rpm*delta*102.0)
+	if occupant:
+		_linkage.drive(Vector4.ZERO if destroyed else _controls, delta)
 	if is_instance_valid(passenger) and not passenger.is_dead:
 		passenger.update_rowing_pose(0.0)
 		_update_instruments(delta)

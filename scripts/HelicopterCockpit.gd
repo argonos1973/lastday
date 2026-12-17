@@ -2,16 +2,64 @@ extends RefCounted
 ## Seat coordinates in the rendered airframe. Only the local pilot owns a view.
 const HELP_SECONDS := 7.0
 const EXTERIOR := 6
-const CYCLIC_YAW := 20.0
+const CYCLIC_YAW := 33.0
 const SEATS := [
-	Vector3(.43, 1.97, -1.14), Vector3(-.53, 1.94, -.98),
-	Vector3(-.56, 1.91, .12), Vector3(.56, 1.91, .12), Vector3(-.07, 1.88, .22)
+	Vector3(.43, 2.09, -1.096), Vector3(-.49, 1.98, -1.01),
+	Vector3(-.41, 1.84, .09), Vector3(.41, 1.84, .09), Vector3(-.07, 1.98, .40)
 ]
 # Yaw, pitch and vertical FOV in degrees. Looking down on the right helps land.
 const ANGLES := [
-	Vector3(0, -18, 90), Vector3(-36, -14, 80),
-	Vector3(78, -15, 70), Vector3(-96, -26, 74), Vector3(0, -9, 73)
+	Vector3(0, -25.5, 88), Vector3(-24, -15, 76),
+	Vector3(84, -16, 78), Vector3(-93, -24, 78), Vector3(0, -10, 72)
 ]
+
+# The animation and the rider use the same hinges, in the rendered airframe's
+# local space. No IK or mesh transforms are needed by the flight simulation.
+class Linkage:
+	var _stick: Node3D
+	var _copilot: Node3D
+	var _collective: Node3D
+	var _left: Node3D
+	var _right: Node3D
+	var _pedal_z: float
+	var _grip: Vector3
+	var _lift: Vector3
+	var _axes := Vector4.ZERO
+
+	func _init(model: Node3D) -> void:
+		_stick = model.get_node("Cyclic")
+		_copilot = model.get_node("CopilotCyclic")
+		_collective = model.get_node("Collective")
+		_left = model.get_node("PedalLeft")
+		_right = model.get_node("PedalRight")
+		_pedal_z = _left.position.z
+		_grip = _stick.get_node("StickGrip").position
+		_lift = _collective.get_node("LiftGrip").position
+
+	func drive(target: Vector4, delta: float) -> void:
+		if _axes == target:
+			return
+		_axes = _axes.lerp(target, 1.0-exp(-delta*20.0))
+		if delta <= 0 or _axes.distance_squared_to(target) < .000001:
+			_axes = target
+		# A turn banks a little; lateral translation uses the full stick travel.
+		var bank := clampf(_axes.z - _axes.y*.38, -1, 1)
+		_stick.basis = Basis.from_euler(Vector3(-.15*_axes.x, 0, -.15*bank))
+		_copilot.basis = _stick.basis
+		_collective.rotation.x = .20*_axes.w
+		_left.position.z = _pedal_z - .059*_axes.y
+		_right.position.z = _pedal_z + .059*_axes.y
+
+	func rider_pose(seat: Vector3) -> Dictionary:
+		var frame := _stick.basis * Basis(Vector3.UP, deg_to_rad(CYCLIC_YAW))
+		# Follow the reclined seat back so a bulky jacket clears the cyclic at full aft.
+		var backrest := Basis(Vector3.RIGHT, .10) * Basis(Vector3.UP, PI)
+		return {"clip":"CrewPort", "t":0.0, "helm":true,
+			"seat":Transform3D(backrest, seat), "hip_lift":0.0,
+			"right":_stick.transform * _grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
+			"left":_collective.transform * _lift, "left_axis":_collective.basis.x, "left_palm":-_collective.basis.y,
+			"left_foot_pole":Vector3(.16,1.55,-1.65), "right_foot_pole":Vector3(.91,1.49,-1.65),
+			"left_foot":_left.position, "right_foot":_right.position}
 
 var mode := EXTERIOR
 var _look := Vector2.ZERO
@@ -38,27 +86,34 @@ func move_look(motion: Vector2) -> void:
 
 func apply(camera: Camera3D, airframe: Transform3D) -> void:
 	var angles: Vector3 = ANGLES[mode-1]
-	# In the pilot's seat, stop at the lap before the near plane cuts through
-	# the torso. Looking out the side window still allows a near-vertical view.
-	var lower := lerpf(-.66, -1.48, smoothstep(.40, 1.22, absf(_look.x))) if mode == 1 else -1.48
+	var eye: Vector3 = SEATS[mode-1]
+	var lower := -1.48
+	if mode == 1:
+		# Lean towards the glazing for a side check instead of turning the
+		# near plane down through the pilot's shoulder and seat.
+		var turn := smoothstep(.45, 1.26, absf(_look.x))
+		# Small glances only rotate the camera. Lean forward to see the footwell.
+		eye.z -= .052 * smoothstep(.11, .19, -_look.y)
+		eye += Vector3(-signf(_look.x)*.225, 0, -.255) * turn
+		lower = lerpf(-.60, -.89, turn)
 	var pitch := clampf(deg_to_rad(angles.y) + _look.y, lower, 1.48)
 	var rotation := Basis.from_euler(Vector3(pitch, deg_to_rad(angles.x) + _look.x, 0))
-	camera.global_transform = airframe * Transform3D(rotation, SEATS[mode-1])
+	camera.global_transform = airframe * Transform3D(rotation, eye)
 
-# The pilot's fingers wrap around a 52 mm vertical handle. The transferred
+# The pilot's fingers wrap around two 52 mm handles. The transferred
 # hand skin is offset from the Mixamo joints, so place the weighted centres of
 # the phalanges around the cylinder. Keep the standard pose for other rigs.
 const FINGER_HEIGHT := {"Index": .032, "Middle": .005, "Ring": -.021, "Pinky": -.045}
 const WRAP := [Vector3(.040,0,.002), Vector3(.012,0,-.040), Vector3(-.028,0,-.029), Vector3(-.039,0,.008)]
 const THUMB := [Vector3(.036,.043,.09), Vector3(.004,.042,.054), Vector3(-.028,.037,.036), Vector3(-.043,.023,.005)]
 
-static func grip_cyclic(skel: Skeleton3D, hand: int, rig: Dictionary, grip: Transform3D) -> void:
+static func grip_control(skel: Skeleton3D, hand: int, rig: Dictionary, grip: Transform3D) -> void:
 	if not rig.has("pivots"):
 		return
 	if not rig.has("cyclic"):
 		var chain := []
 		for root in skel.get_bone_children(hand):
-			var digit := skel.get_bone_name(root).get_slice("RightHand", 1).trim_suffix("1")
+			var digit := skel.get_bone_name(root).get_slice("Hand", 1).trim_suffix("1")
 			if not FINGER_HEIGHT.has(digit) and digit != "Thumb":
 				continue
 			var path := THUMB if digit == "Thumb" else WRAP

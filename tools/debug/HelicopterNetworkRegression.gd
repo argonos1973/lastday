@@ -123,6 +123,7 @@ func _exercise() -> void:
 	server.multiplayer.multiplayer_peer = peer
 	var port := peer.host.get_local_port()
 	var host := _spawn(server)
+	check(host._visual == null and host._linkage == null and host._readout == null, "Dedicated host has no flight deck")
 	var pilot := _world("Pilot", false)
 	if not await _connect_peer(pilot, server, port):
 		return
@@ -171,10 +172,17 @@ func _exercise() -> void:
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.position.y > 1.5 and local.position.y > 1 and other.position.y > 1, "Takeoff replicated to both clients", 6000):
 		return
+	var hover_pose := local.rider_pose(pilot.player)
+	check(other.rider_pose(remote).left.distance_to(hover_pose.left) < .002, "Observer follows the collective on takeoff")
 	local.axes = Vector4(.6, .35, 0, 0)
 	local._request_seat.rpc_id(1, false)
 	if not await until(func(): return host.position.z < PAD.z - 1 and absf(host.rotation.y) > .05, "Pilot controls translation and yaw"):
 		return
+	await until(func():
+		var observed := other.rider_pose(remote)
+		return observed.right.z < hover_pose.right.z-.04 and observed.left_foot.z < hover_pose.left_foot.z-.01 \
+			and observed.right.distance_to(local.rider_pose(pilot.player).right) < .003,
+		"Observer sees the same forward stick and left pedal as the pilot")
 	# A brief input interruption should brake the aircraft, not unseat the pilot.
 	local.set_physics_process(false)
 	await until(func(): return host._controls == Vector4.ZERO, "Stale controls are neutralized", 1500)
@@ -186,9 +194,12 @@ func _exercise() -> void:
 		"Local and observer snapshots converge in hover"):
 		return
 	check(host.occupant == id and not host.landed and local.occupant == id and other.occupant == id, "Mid-air exit rejected")
+	await until(func(): return other.rider_pose(remote).right.distance_to(hover_pose.right) < .001,
+		"Observer sees the stick centred after input expires")
 	var heading := posmod(roundi(-rad_to_deg(local.global_rotation.y)), 360)
 	await until(func(): return is_instance_valid(local._readout) and local._readout.visible \
-		and local._readout.text.begins_with("%03d°" % heading), "Cockpit follows the replicated heading", 1200)
+		and local._readout.heading == heading and local._readout._condition == host.health / host.MAX_HEALTH,
+		"Cockpit follows the replicated heading and condition", 1200)
 	check(remote.position.distance_to(other.pilot_position()) < .02
 		and pilot.player.position.distance_to(local.pilot_position()) < .02
 		and proxy.position.distance_to(host.pilot_position()) < .02,
@@ -230,6 +241,8 @@ func _exercise() -> void:
 	check(host.landed and host.global_transform.is_equal_approx(parked)
 		and other.position.distance_to(parked.origin) < .01 and remote.rowing_boat == null,
 		"Observer sees aircraft return to its last landing")
+	check(other.rider_pose(remote).right.distance_to(hover_pose.right) < .001,
+		"Disconnect resets the stick even when the rotor stops")
 	check(proxy.position.distance_to(outside) < .01 and server.net.players[id].pos.distance_to(outside) < .01,
 		"Offline character retained safely on land")
 	observer.player.position = outside

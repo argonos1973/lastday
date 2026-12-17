@@ -367,7 +367,7 @@
       <span><i class="dot" style="background:#1d6b7d"></i> Sea / coast</span>
       <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
-      <span><i class="dot" style="background:#4fc3f7"></i> Helicopter</span>
+      <span><i class="dot" style="background:#4fc3f7"></i> ET-071 military helicopter</span>
       <span class="map-ctl">
         <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
         <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
@@ -771,7 +771,7 @@ function renderMap(data) {
     ctx.textAlign = "left";
   }
 
-  // Rescue helicopter: top-view silhouette with cross rotor. The wreck is
+  // ET-071: top-view silhouette with cross rotor. The wreck is
   // drawn dimmed with an X — still locatable, which is what matters.
   if (data.helicopter && data.helicopter.pos) {
     const hp = data.helicopter.pos;
@@ -806,7 +806,7 @@ function renderMap(data) {
     ctx.fillStyle = wreck ? "rgba(224,85,85,0.85)" : "#4fc3f7";
     ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Helicopter" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
+    ctx.fillText("ET-071" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
     ctx.textAlign = "left";
   }
 
