@@ -3926,15 +3926,15 @@ func _abandon_unreachable_goal(b: Dictionary, goal: Vector3, nav_reason: String 
 		if not sl_pos.is_equal_approx(goal):
 			kept.append({"pos": sl_pos, "until": now_s + 240.0})
 		if sl_id.begins_with("death_loot_%d_" % int(b.get("bot_id", 0))):
-			# La ruta al cadaver no existe (agua, interior sellado, malla rota):
-			# un tropiezo aislado puede ser transitorio — al tercer bloqueo la
-			# romeria se da por imposible y la mision termina.
-			var cm: Dictionary = b.get("_mem", {})
-			if cm is Dictionary and cm.get("corpse_loot", {}) is Dictionary:
-				var cl_ab: Dictionary = cm["corpse_loot"]
-				cl_ab["fails"] = int(cl_ab.get("fails", 0)) + 1
-				if int(cl_ab["fails"]) >= 3:
-					cm.erase("corpse_loot")
+			# El botin persiste sin mision. Solo una recuperacion registrada
+			# acumula bloqueos; al tercero se abandona el viaje.
+			var memory: Dictionary = b.get("_mem", {})
+			var recovery = memory.get("corpse_loot")
+			if recovery is Dictionary and not recovery.is_empty():
+				var fails := int(recovery.get("fails", 0)) + 1
+				recovery["fails"] = fails
+				if fails >= 3:
+					memory.erase("corpse_loot")
 		_loot_clear(b)
 	b["_unreachable"] = kept
 	b["path"] = []

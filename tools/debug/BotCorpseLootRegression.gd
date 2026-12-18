@@ -271,11 +271,11 @@ func run() -> void:
 	for attempt in 2:
 		rb2["_s_loot"] = {"id": "death_loot_902_444_0", "name": "Fusil de asalto", "type": "weapon_rifle", "pos": Vector3(60.0, 0.4, 60.0)}
 		mgr._abandon_unreachable_goal(rb2, Vector3(60.0, 0.4, 60.0), "stuck_window")
-		check(not (rb2["_mem"] as Dictionary).get("corpse_loot", {}).is_empty(),
-			"nav failure %d does not end the mission yet" % (attempt + 1))
+		check((rb2["_mem"] as Dictionary).get("corpse_loot", {}).get("fails", 0) == attempt + 1,
+			"nav failure %d counts once without ending the mission" % (attempt + 1))
 	rb2["_s_loot"] = {"id": "death_loot_902_444_0", "name": "Fusil de asalto", "type": "weapon_rifle", "pos": Vector3(60.0, 0.4, 60.0)}
 	mgr._abandon_unreachable_goal(rb2, Vector3(60.0, 0.4, 60.0), "deep_water")
-	check((rb2["_mem"] as Dictionary).get("corpse_loot", {}).is_empty(),
+	check(not rb2["_mem"].has("corpse_loot"),
 		"third nav failure ends the impossible recovery mission")
 	# Un fallo de navegacion con botin ordinario no toca la memoria del cadaver.
 	(rb2["_mem"] as Dictionary)["corpse_loot"] = {"pos": [60.0, 0.4, 60.0], "unix": int(Time.get_unix_time_from_system()), "gear": 6.0}
@@ -287,6 +287,28 @@ func run() -> void:
 		if str(world._dropped_items[i].get("id", "")) == "death_loot_902_444_0":
 			world._dropped_items.remove_at(i)
 
+	# --- 6d) Ataulfo: los drops persisten aunque ya no haya mision. Tanto el
+	# saqueo normal como la busqueda de materiales pueden reservarlos de nuevo.
+	var ataulfo: Dictionary = mgr.bots[904]
+	var memory: Dictionary = mgr._ensure_bot_memory(904)
+	ataulfo["_mem"] = memory
+	memory.erase("corpse_loot")
+	for drop in [
+		{"id": "death_loot_904_4012570_16", "name": "Mochila pequena", "type": "backpack", "pos": Vector3(168.295, 0, 660.987)},
+		{"id": "death_loot_904_11280356_5", "name": "Cerillas", "type": "tool_matches", "pos": Vector3(142.243, 0, 675.531)},
+	]:
+		var reason := "macro_oscillation" if drop.type == "tool_matches" else "stuck_window"
+		ataulfo["_s_loot"] = drop
+		ataulfo["path"] = [drop.pos]
+		mgr._loot_commit_claim(ataulfo)
+		check(world._pickup_claims.get(drop.id) == 904, "%s: old drop reserved without a mission" % reason)
+		mgr._abandon_unreachable_goal(ataulfo, drop.pos, reason)
+		check(not memory.has("corpse_loot") and ataulfo["_s_loot"].is_empty() and ataulfo["_loot_claim"] == ""
+			and not world._pickup_claims.has(drop.id) and not world._pickup_claim_until.has(drop.id),
+			"%s: release stale corpse loot without recreating the mission" % reason)
+		check(ataulfo["path"].is_empty() and mgr._is_goal_blacklisted(ataulfo, drop.pos),
+			"%s: clear the path and veto the unreachable drop" % reason)
+
 	# --- 7) Botin propio cercano sigue siendo botin normal aunque la puerta este cerrada ---
 	dc.time_of_day = 23.0
 	(rb2["_mem"] as Dictionary)["corpse_loot"] = {"pos": [-99.0, 0.4, -100.0], "unix": int(Time.get_unix_time_from_system()), "gear": 6.0}
@@ -294,6 +316,9 @@ func run() -> void:
 	var near_best: Dictionary = mgr._find_nearby_valuable_loot(rb2, 28.0)
 	check(str(near_best.get("id", "")) == "death_loot_902_222_0",
 		"own corpse loot beside the bot is ordinary loot even at night")
+	rb2["_mem"].erase("corpse_loot")
+	check(mgr._find_nearby_valuable_loot(rb2, 28.0).get("id") == "death_loot_902_222_0",
+		"nearby own loot remains selectable after the recovery mission ends")
 	dc.time_of_day = 12.0
 
 	# --- 8) Persistencia: la mision de recuperacion sobrevive a un reinicio
