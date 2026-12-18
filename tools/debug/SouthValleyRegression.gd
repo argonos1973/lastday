@@ -87,10 +87,11 @@ func run() -> void:
 	for z in [901, 970, 1040, 1140, 1178]:
 		var beach_ray := PhysicsRayQueryParameters3D.create(Vector3(497,1.1,z),Vector3(510,1.1,z),1)
 		check(space.intersect_ray(beach_ray).is_empty(), "open approach to the beach at z=%d" % z)
-	for to in [Vector3(-510,4,970),Vector3(0,55,1190)]:
+	for to in [Vector3(-680,68,970),Vector3(0,68,1280)]:
 		var from := Vector3(0,to.y,970)
 		var ray := PhysicsRayQueryParameters3D.create(from,to,1)
-		check(not space.intersect_ray(ray).is_empty(),"outer boundary " + str(to))
+		var edge := space.intersect_ray(ray)
+		check(not edge.is_empty() and (edge.position.x < -650 or edge.position.z > 1250),"outer boundary beyond ridges " + str(to))
 	var navs: Array = [NavPathfinding.new()]
 	if ClassDB.class_exists("LastDayNav"):
 		navs.append(ClassDB.instantiate("LastDayNav"))

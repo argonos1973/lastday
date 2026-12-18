@@ -1,6 +1,7 @@
 extends SceneTree
 
 const ItemScript = preload("res://scripts/Item.gd")
+const Lang = preload("res://scripts/GameLang.gd")
 
 class TestPlayer extends "res://scripts/PlayerController.gd":
 	func _create_body() -> void:
@@ -39,6 +40,13 @@ func _count_name(player: Node, name: String) -> int:
 		if str(it.item_name) == name:
 			total += it.quantity
 	return total
+
+func _carried(actor: TestPlayer) -> Array:
+	var cargo: Array = actor.inventory.to_array()
+	# PlayerController continues to age the carried fish during both meals.
+	for entry in cargo:
+		entry.erase("spoilage")
+	return cargo
 
 func _slots_of(player: Node, name: String) -> Array:
 	var out: Array = []
@@ -231,7 +239,26 @@ func _initialize() -> void:
 	var nearby = eat_player._get_interaction_target()
 	check(nearby == near_food, "Proximity pickup still works without aiming")
 	var prompt: String = eat_player.raycast.get_default_text(nearby, eat_player)
-	check(prompt.contains("[C]") and not prompt.contains("[M]"), "Nearby food only advertises pickup until aimed")
+	check(prompt.contains("[C]") and not prompt.contains("[M]") and prompt.contains(Lang.t("Clic derecho", "Right click")),
+		"Nearby food advertises right-click eating and C, not the reticle-only M")
+	near_food.set_meta("item_quantity", 3)
+	near_food.set_meta("item_weight", 0.10)
+	near_food.set_meta("item_use_value", 12.0)
+	eat_player.inventory.max_slots = eat_player.inventory.get_stored_count()
+	eat_player.inventory.max_weight = eat_player.inventory.get_total_weight()
+	eat_player.stats.hunger = 30.0
+	var before := _carried(eat_player)
+	var held = eat_player.get_held_item()
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	eat_player._on_game_mouse_button_pressed(right)
+	check(eat_player._interact_busy, "RMB starts a nearby meal without exact aim")
+	await _finish_ground_action(eat_player)
+	check(near_food.get_meta("item_quantity") == 2 and eat_player.stats.hunger == 42.0
+		and _carried(eat_player) == before and eat_player.get_held_item() == held,
+		"RMB eats one nearby fig without collecting it or using the held fish, even at capacity")
+	await _vicinity_meal(eat_world, eat_player, near_food)
 	_press_eat(eat_player)
 	await process_frame
 	await process_frame
@@ -248,6 +275,15 @@ func _initialize() -> void:
 	check(_count_name(eat_player, "Higo") == 2, "M with empty hands eats nothing from inventory (got %d)" % _count_name(eat_player, "Higo"))
 	check(not near_food.depleted and not eat_player._interact_busy, "Empty hands do not consume nearby food either")
 
+	# Picking up is still a distinct action, even after the first two bites.
+	eat_player.equipped_backpack = "Mochila pequena"
+	eat_player.refresh_carry_capacity()
+	var hunger: float = eat_player.stats.hunger
+	eat_player._collect()
+	await _finish_ground_action(eat_player)
+	check(near_food.depleted and _count_name(eat_player, "Higo") == 3 and eat_player.stats.hunger == hunger,
+		"C collects the last fig without eating it")
+
 	player.free()
 	world.free()
 	eat_player.free()
@@ -259,3 +295,55 @@ func _initialize() -> void:
 	else:
 		print("EatStackRegression: %d FAILURES" % failures)
 	quit(1 if failures > 0 else 0)
+
+func _finish_ground_action(actor: TestPlayer) -> void:
+	var until := create_timer(6.0)
+	while actor._interact_busy and until.time_left > 0:
+		await process_frame
+	check(not actor._interact_busy, "Ground action completed")
+
+func _vicinity_meal(world: TestWorld, actor: TestPlayer, food: WorldAction) -> void:
+	var day := DayNightCycle.new()
+	world.add_child(day)
+	day.set_process(false)
+	var hud := preload("res://scripts/HUD.gd").new()
+	world.add_child(hud)
+	world.hud = hud
+	hud.setup(actor, day, world)
+	hud.set_process(false)
+	hud.toggle_inventory()
+	await create_timer(.35).timeout
+	var screen = hud.survival_inventory
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	for card in screen.vicinity.get_children():
+		if card.get_script() == preload("res://scripts/InventoryCard.gd") and card.payload.get("world") == food:
+			card._gui_input(click)
+			break
+	var idx := -1
+	var has_pickup := false
+	for i in screen.menu.item_count:
+		if screen.menu.get_item_text(i) == Lang.t("Comer", "Eat"):
+			idx = screen.menu.get_item_id(i)
+		if screen.menu.get_item_text(i) == Lang.t("Recoger", "Pick up"):
+			has_pickup = true
+	check(screen.menu.visible and idx >= 0 and has_pickup, "Right-click vicinity card offers Eat and Pick up")
+	if idx < 0:
+		return
+	var original := food.position
+	food.position += Vector3.RIGHT * 8
+	screen.menu.id_pressed.emit(idx)
+	check(not actor._interact_busy and hud.inventory_visible, "Stale menu cannot start a distant meal")
+	food.position = original
+	var before := _carried(actor)
+	var held = actor.get_held_item()
+	screen.menu.id_pressed.emit(idx)
+	screen.menu.hide()
+	check(actor._interact_busy and not hud.inventory_visible, "The selected card starts direct eating and closes the inventory")
+	await _finish_ground_action(actor)
+	check(food.get_meta("item_quantity") == 1 and actor.stats.hunger == 54.0 and _carried(actor) == before and actor.get_held_item() == held,
+		"Menu consumes one portion of the chosen pile with unchanged inventory")
+	for name in ["Lata de atun", "Pez crudo"]:
+		check(WorldAction.pickup_kind(name, "food") == "pickup_item", name + " still requires preparation")
+	check(WorldAction.pickup_kind("Lata de atun abierta", "food") == "eat_food", "Open tins allow direct eating")

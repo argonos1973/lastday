@@ -94,12 +94,6 @@ static func build_relief(world) -> void:
 			Vector3(peak[0],0,peak[1]),peak[2],peak[3],peak[4],peak[5],Color.WHITE)
 	# _create_mountain_peak advances the legacy visual generator for old peaks.
 	world._world_rng.state = state
-	# The eastern edge opens onto the beach. EastCoast owns the seabed limits.
-	var end_z := GameConst.SOUTH_TERRAIN_END
-	var extent: float = world.MAP_EXTENT
-	world._create_invisible_collision_box("ValleyEdge", Vector3(-extent,-1,(OLD_LIMIT+end_z)*.5),
-		Vector3(.5,70,end_z-OLD_LIMIT+.5))
-	world._create_invisible_collision_box("ValleyEnd", Vector3(0,-1,end_z), Vector3(extent*2,70,.5))
 
 static func plant_groves(world) -> void:
 	var rng := RandomNumberGenerator.new()

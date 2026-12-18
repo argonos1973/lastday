@@ -121,6 +121,11 @@ func _route(server: bool) -> void:
 			"flight to southern margin across land, beach and sea at x=%d" % x)
 	check(heli._water_level(Vector3(803,60,1010)) == .265, "water beneath southern flight path")
 	check(heli._bounded(Vector3(375,60,1140)) == Vector3(375,60,1140), "inland expansion remains accessible")
+	for p in [Vector3(-575,80,-105), Vector3(260,80,-555), Vector3(-464,80,1210)]:
+		check(heli._bounded(p) == p, "flight over the mountain rim %s" % p)
+	check(heli._bounded(Vector3(820,60,-567)).z == -484 \
+		and heli._bounded(Vector3(485,60,-567), Vector3(483,60,-567)) == Vector3(484,60,-567),
+		"the northern sea stays bounded without jumping at the headland")
 	fly(Vector3(270,9,1050),fast,FORWARD,64)
 	check(events > 0 and heli.position.z > 986 and heli.position.z < 1040, "southern valley ridge")
 	world._scene_quitting = true

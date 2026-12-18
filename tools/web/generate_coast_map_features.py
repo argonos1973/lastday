@@ -187,7 +187,10 @@ def main():
     stations = [north + i * 8 for i in range(math.ceil(height / 8))] + [sea[3]]
     shore = [[round(501.3 + shore_shift(z), 2), z] for z in stations]
     beach_width = 11
+    limits = (ROOT / "scripts/GameConst.gd").read_text()
     payload = {
+        "mainland": [gd_const(limits, "MOUNTAIN_WEST"), gd_const(limits, "MOUNTAIN_NORTH"),
+                     west, gd_const(limits, "MOUNTAIN_SOUTH")],
         "sea": sea,
         "south": south,
         "shore": shore,

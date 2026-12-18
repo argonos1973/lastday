@@ -396,7 +396,7 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=beach1"></script>
+<script src="./coast_map_features.js?v=ranges1"></script>
 <script src="./coast_map_overlay.js?v=beach1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
@@ -662,7 +662,7 @@ function renderMap(data) {
   // centred at (0,0) wastes most of the canvas west and north of the map.
   const features = window.COAST_MAP_FEATURES;
   const limits = [[-500,-500], [500,500]];
-  for (const bounds of [features?.sea, features?.south?.bounds]) {
+  for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds]) {
     if (bounds) limits.push(bounds.slice(0,2), bounds.slice(2,4));
   }
   const include = pos => {

@@ -1,6 +1,8 @@
 extends StaticBody3D
 class_name WorldAction
 
+const GameLang = preload("res://scripts/GameLang.gd")
+
 @export var action_id := ""
 @export var action_type := "":
 	set(value):
@@ -253,6 +255,28 @@ func tick_growth(delta: float, moist_rate := 1.0) -> void:
 				main.world_actions_by_id.erase(action_id)
 			queue_free()
 
+static func pickup_kind(item_name: String, item_type: String) -> String:
+	if item_name == "Semillas":
+		return "plant_seeds"
+	if item_type != "food" or item_name == "Pez crudo":
+		return "pickup_item"
+	if item_name.begins_with("Lata de ") and not item_name.ends_with(" abierta"):
+		return "pickup_item"
+	return "eat_food"
+
+func can_eat_from_ground() -> bool:
+	if depleted or is_queued_for_deletion() or get_meta("no_pickup", false) == true \
+			or action_type not in ["eat_food", "wolf_meat_raw", "bird_meat_raw"]:
+		return false
+	var food := str(get_meta("item_name", display_name))
+	if pickup_kind(food, str(get_meta("item_type", "food"))) != "eat_food" or int(get_meta("item_quantity", 1)) <= 0:
+		return false
+	return not food.begins_with("Lata de ") or (float(get_meta("item_durability", 100.0)) > 0.0 \
+		and float(get_meta("item_max_durability", 100.0)) > 0.0)
+
+func ground_eat_label() -> String:
+	return GameLang.t("Comer", "Eat") if action_type == "eat_food" else GameLang.t("Comer (cruda)", "Eat (raw)")
+
 func get_interaction_text(_player = null) -> String:
 	if has_meta("no_pickup") and bool(get_meta("no_pickup")):
 		return "%s - Ropa rota, no se puede coger" % display_name
@@ -296,8 +320,15 @@ func get_interaction_text(_player = null) -> String:
 			if _player_has_blade(_player):
 				return "Destripar - [F] | Coger - [C] (mochila)"
 			return "Coger - [C] (mochila)"
-		"wolf_meat_raw", "bird_meat_raw":
-			return "%s - [C] Coger | [M] Comer (cruda)" % display_name
+		"eat_food", "wolf_meat_raw", "bird_meat_raw":
+			var label := display_name + spoil_tag + wet_tag
+			var pickup := GameLang.t("[C] Coger", "[C] Pick up")
+			if not can_eat_from_ground():
+				return label + " - " + pickup
+			var mouse := GameLang.t("[Clic derecho]", "[Right click]")
+			if _player == null or not _player.has_method("_get_aimed_interaction_target") or _player._get_aimed_interaction_target() == self:
+				mouse += " / [M]"
+			return "%s - %s %s | %s" % [label, mouse, ground_eat_label(), pickup]
 		"fell_tree":
 			if not _player_has_axe(_player):
 				return ""
@@ -322,10 +353,6 @@ func get_interaction_text(_player = null) -> String:
 					return "%s%s%s - [F] Cortar para trapos | [C] Coger" % [display_name, spoil_tag, wet_tag]
 				return "%s%s%s - [F] Equipar | [C] Coger" % [display_name, spoil_tag, wet_tag]
 			return "%s%s%s - [C] Coger" % [display_name, spoil_tag, wet_tag]
-		"eat_food":
-			if _player != null and _player.has_method("_get_aimed_interaction_target") and _player._get_aimed_interaction_target() != self:
-				return "%s%s%s - [C] Coger" % [display_name, spoil_tag, wet_tag]
-			return "%s%s%s - [M] Comer | [C] Coger" % [display_name, spoil_tag, wet_tag]
 		"plant_seeds":
 			return "%s - [F] Plantar (azada/pala) | [C] Coger" % display_name
 		"wood", "stone":

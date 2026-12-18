@@ -14203,10 +14203,14 @@ func _collect() -> void:
 	if target.has_method("collect"):
 		target.collect(self)
 
-# El boton derecho ejecuta la accion que el aviso anuncia primero
-# ([F]/[C]/[M]/[K]) por las mismas rutas que sus teclas. Devuelve false si el
-# aviso esta vacio para que el boton siga apuntando o usando el objeto en mano.
+# El clic derecho usa el alimento anunciado; para los demás objetos sigue
+# la primera tecla del aviso. Sin aviso conserva la puntería y el uso en mano.
 func _right_click_interact(target) -> bool:
+	# Use the actual prompt target even for a small, nearby piece of food.
+	# M deliberately uses only the reticle and otherwise eats the held item.
+	if target is WorldAction and target.can_eat_from_ground():
+		eat_from_ground(target)
+		return true
 	var prompt := ""
 	if raycast != null and raycast.has_method("get_default_text"):
 		prompt = str(raycast.get_default_text(target, self))
@@ -18568,20 +18572,27 @@ func _quick_use_held_item_impl() -> void:
 				if target != null and target is WorldAction and target.action_type == "light_campfire":
 					target.interact(self)
 
+func eat_from_ground(target: WorldAction) -> bool:
+	if is_dead or is_performing_interruptible_action() \
+			or not is_instance_valid(target) or not target.can_eat_from_ground():
+		return false
+	var main := get_tree().current_scene
+	if main == null or not main.has_method("handle_world_action_eat"):
+		return false
+	main.handle_world_action_eat(target, self)
+	if not _interact_busy:
+		return false
+	_eat_shortcut_serial = _action_serial
+	return true
+
 func _eat_action() -> void:
 	if _interact_busy or _consumption_pending or is_dead:
 		return
 	# M uses the reticle, not the proximity fallback used by C.
 	var target = _get_aimed_interaction_target()
-	if target != null and target is WorldAction:
-		if target.action_type == "eat_food" or target.action_type == "wolf_meat_raw" or target.action_type == "bird_meat_raw":
-			var main := get_tree().current_scene
-			if main != null and main.has_method("handle_world_action_eat"):
-				main.handle_world_action_eat(target, self)
-				_eat_shortcut_serial = _action_serial
-			else:
-				target.interact(self)
-			return
+	if target is WorldAction and target.can_eat_from_ground():
+		eat_from_ground(target)
+		return
 	# Solo se come lo que se lleva en la mano. M nunca saca comida del
 	# inventario por atajo (antes comia items[held_index] clampeado).
 	_eat_held_item()

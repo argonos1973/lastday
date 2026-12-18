@@ -29,6 +29,9 @@ func _shots() -> Array:
 		]
 	if "--mountains" in OS.get_cmdline_user_args():
 		return [
+			["paso-oeste", Vector3(-494,2.7,-45), Vector3(-514,4,-127), 65.0],
+			["paso-norte", Vector3(243,2.6,-493), Vector3(259,14,-549), 65.0],
+			["paso-sur", Vector3(-159,88,1240), Vector3(-170,10,1145), 62.0],
 			["norte", Vector3(-220,34,-391), Vector3(-355,15,-517), 52.0],
 			["sur", Vector3(188,50,377), Vector3(300,14,522), 52.0],
 			["interior", Vector3(-99,29,116), Vector3(-193,12,168), 52.0],

@@ -69,6 +69,8 @@ func _check_drop(world: TestWorld, item: String, model: String, source: String) 
 			world._net_sync_world_state([], [entry], [], [], [])
 	var action = world.world_actions_by_id.get(id)
 	_check(is_instance_valid(action) and action.get_meta("item_name", "") == item, label + " action")
+	var ready := not item.begins_with("Lata de ") or item.ends_with(" abierta")
+	_check(is_instance_valid(action) and action.can_eat_from_ground() == ready, label + " direct meal availability")
 	var visual := world.get_node_or_null("Pickup_" + id) as Node3D
 	_check(visual != null, label + " missing visual")
 	if visual == null:

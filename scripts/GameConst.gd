@@ -8,6 +8,11 @@ const WORLD_LIMIT := 480.0
 # Fauna puede adentrarse en la expansión sur; el límite en X sigue WORLD_LIMIT.
 const SOUTH_TERRAIN_END := 1180.0
 const WORLD_LIMIT_Z := SOUTH_TERRAIN_END - 8.0
+# The baked ranges extend to X=-635 and Z=-609..1225. These bounds are
+# for the mainland, not the forest generation, wildlife grids or sea.
+const MOUNTAIN_WEST := -660.0
+const MOUNTAIN_NORTH := -640.0
+const MOUNTAIN_SOUTH := 1260.0
 const WORLD_SEED := 1337
 const CHARACTER_WALK_SPEED := 4.0
 const MPS_TO_KNOTS := 3600.0 / 1852.0

@@ -448,10 +448,21 @@ func restore_state(state: Dictionary) -> void:
 		_return_notice_pos = Vector3(float(rp[0]), float(rp[1]), float(rp[2]))
 	_broadcast(true)
 
-func _bounded(p: Vector3) -> Vector3:
-	# Land and sea now share the same southern boundary.
-	return Vector3(clampf(p.x,-GameConst.WORLD_LIMIT+8,Sea.BOUNDS.end.x-9), minf(p.y,ALTITUDE_LIMIT),
-		clampf(p.z,-GameConst.WORLD_LIMIT+8,GameConst.WORLD_LIMIT_Z-8))
+func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
+	# At the two inside corners, stop on the edge we crossed. A craft flying
+	# east along the new rim cannot be snapped south/north onto the sea.
+	var inland := Sea.BOUNDS.position.x - 16.0
+	var north := Sea.BOUNDS.position.y + 16.0
+	var south := Sea.BOUNDS.end.y - 16.0
+	p.x = clampf(p.x, GameConst.MOUNTAIN_WEST + 16.0, Sea.BOUNDS.end.x - 9.0)
+	p.y = minf(p.y, ALTITUDE_LIMIT)
+	p.z = clampf(p.z, GameConst.MOUNTAIN_NORTH + 16.0, GameConst.MOUNTAIN_SOUTH - 16.0)
+	if p.x > inland and (p.z < north or p.z > south):
+		if origin.z < north or origin.z > south:
+			p.x = inland
+		else:
+			p.z = clampf(p.z, north, south)
+	return p
 
 func _water_level(p: Vector3) -> float:
 	if Sea.BOUNDS.has_point(Vector2(p.x,p.z)):
@@ -599,7 +610,7 @@ func _fall(delta: float) -> void:
 	rpm = move_toward(rpm, 0.0, delta * .74)
 	var drift := Vector3(velocity.x, 0, velocity.z).move_toward(Vector3.ZERO, delta * 6.0)
 	if not drift.is_zero_approx():
-		var travel := _bounded(global_position + drift * delta) - global_position
+		var travel := _bounded(global_position + drift * delta, global_position) - global_position
 		if move_and_collide(travel, false, .001):
 			drift = Vector3.ZERO
 	velocity = Vector3(drift.x, maxf(-40.0, minf(0.0, velocity.y) - 9.8 * delta), drift.z)
@@ -636,7 +647,7 @@ func simulate(delta: float) -> void:
 		-_controls.x * (MAX_SPEED if _controls.x > 0 else 12.0))
 	var v := Vector3(velocity.x,0,velocity.z).move_toward(target,delta*10.0)
 	var up := move_toward(velocity.y, _controls.w * (8.5 if _controls.w > 0 else 5.2), delta*9.5)
-	var horizontal := _bounded(global_position + v*delta) - global_position
+	var horizontal := _bounded(global_position + v*delta, global_position) - global_position
 	if horizontal.length_squared() > 0:
 		var hit := move_and_collide(horizontal, false, .001)
 		if hit:
@@ -729,7 +740,7 @@ func _physics_process(delta: float) -> void:
 			# through a wall while the authoritative impact is in transit.
 			if not destroyed:
 				_trees.refresh(world, _target.origin)
-			var travel := _bounded(_target.origin + velocity * lead) - _target.origin
+			var travel := _bounded(_target.origin + velocity * lead, _target.origin) - _target.origin
 			if test_move(goal, travel, null, .001, true):
 				goal = _target
 			else:

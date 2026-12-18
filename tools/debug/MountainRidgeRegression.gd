@@ -4,6 +4,12 @@ extends SceneTree
 
 const Ridge = preload("res://scripts/MountainRidge.gd")
 const Mountain = preload("res://scripts/HighMountainZone.gd")
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+
+class Walker extends Fixtures.TestPlayer:
+	func _ready() -> void:
+		super()
+		_create_body()
 
 class World extends "res://scripts/Main.gd":
 	func _ready() -> void:
@@ -28,10 +34,6 @@ func _generate(server: bool) -> World:
 	world._create_mountain_backdrop()
 	await world._create_rocky_foothills()
 	world.SouthValley.build_relief(world)
-	# A vertical sweep at the southern limit must measure terrain, not the
-	# top of the boundary fence. SouthValleyRegression exercises the fences.
-	for wall in ["ValleyEdge", "ValleyEnd"]:
-		world.get_node(wall).collision_layer = 0
 	return world
 
 func _run() -> void:
@@ -142,6 +144,10 @@ func _run() -> void:
 				errors += 1
 				break
 			var p: Vector3 = node.global_transform * vertex
+			if p.y > .003 and (p.x < GameConst.MOUNTAIN_WEST or p.z < GameConst.MOUNTAIN_NORTH or p.z > GameConst.MOUNTAIN_SOUTH):
+				push_error("Exposed ridge vertex outside the playable mainland: " + str(p))
+				errors += 1
+				break
 			if p.y > 0.1 and client._is_on_road(p):
 				if errors < 4:
 					push_error("Terrain raised above road at %s" % p)
@@ -151,7 +157,90 @@ func _run() -> void:
 	print("RIDGES hills=", shapes, " painted=", painted, " peaks=", peaks, " sweeps=", terrain.size(),
 		" rays=", tested, " worst_m=", worst_error, " errors=", errors)
 	errors += await _summit(client, server, rng)
+	errors += await _approaches(client, server)
 	quit(0 if errors == 0 else 1)
+
+func _approaches(client: World, server: World) -> int:
+	var errors := 0
+	# Both fixture worlds share physics. Check dedicated ground at dry gaps,
+	# then remove it so it cannot mask a missing client collision.
+	server._create_river_ground(false)
+	server._high_mountain_ready = true
+	await physics_frame
+	await physics_frame
+	for point in [Vector3(-515,0,-120), Vector3(233,0,-504), Vector3(-512,0,985), Vector3(0,0,1240)]:
+		var hit := server.get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(point + Vector3.UP * 90, point - Vector3.UP, 1))
+		if hit.is_empty() or hit.collider.get_parent() != server or absf(hit.position.y - server._get_ground_height(point)) > .005:
+			push_error("Missing physical or analytical mountain approach at " + str(point))
+			errors += 1
+	server.free()
+	client.net = null
+	current_scene = client
+	client._create_river_ground(false)
+	client._create_leafy_floor_ground()
+	client._high_mountain_ready = true
+	var planes := client.find_children("MountainApproach*", "MeshInstance3D", false, false)
+	if planes.size() != 3:
+		push_error("Missing approach surfaces")
+		errors += 1
+	var walker := Walker.new()
+	client.add_child(walker)
+	client.player = walker
+	walker.stats.set_process(false)
+	await physics_frame
+	await physics_frame
+	# Cross each old edge and return with movement input, not a teleport.
+	for route in [[Vector3(-495,.15,-120), Vector3.LEFT, 55.0],
+			[Vector3(240,.15,-495), Vector3.FORWARD, 38.0],
+			[Vector3(-495,.15,925), Vector3.LEFT, 32.0],
+			[Vector3(-265,.15,1175), Vector3.BACK, 30.0]]:
+		var start: Vector3 = route[0]
+		var heading: Vector3 = route[1]
+		var distance: float = route[2]
+		walker.position = start
+		walker.velocity = Vector3.ZERO
+		var peak := 0.0
+		var crossed := false
+		var returned := false
+		var covered := true
+		Input.action_press("move_forward")
+		for i in 4000:
+			var dir := -heading if crossed else heading
+			walker.rotation.y = atan2(-dir.x, -dir.z)
+			walker._physics_process_impl(1.0 / 60.0)
+			var p := walker.position
+			var along := (p-start).dot(heading)
+			peak = maxf(peak, p.y)
+			if p.y < -.01 or walker.is_dead:
+				break
+			if along > 5.1 and i % 10 == 0:
+				var found := false
+				for plane: MeshInstance3D in planes:
+					var local := plane.to_local(p)
+					var bounds: Vector2 = plane.mesh.size * .5
+					if absf(local.x) <= bounds.x and absf(local.z) <= bounds.y and plane.visible:
+						found = true
+				covered = covered and found
+			if along >= distance:
+				crossed = true
+			elif crossed and along < .5 and walker.is_on_floor():
+				returned = true
+				break
+		Input.action_release("move_forward")
+		print("RIDGE WALK ", start, " reached=", crossed, " returned=", returned, " peak=", peak, " visible=", covered, " end=", walker.position)
+		if not returned or not covered or (start.z < 0 and peak < 5.0):
+			errors += 1
+	var space := client.get_world_3d().direct_space_state
+	for target in [Vector3(-700,68,0), Vector3(0,68,-700), Vector3(0,68,1300),
+			Vector3(530,68,-550), Vector3(530,68,1210)]:
+		var from := Vector3(450,68,target.z) if target.x > 500 else Vector3(0,68,0)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, target, 1))
+		if hit.is_empty() or not str(hit.collider.name).begins_with("MountainLimit"):
+			push_error("Open edge at " + str(target))
+			errors += 1
+	print("RIDGE APPROACH errors=", errors)
+	return errors
 
 func _summit(client: World, server: World, rng: RandomNumberGenerator) -> int:
 	var started := Time.get_ticks_msec()

@@ -743,8 +743,16 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 	actions.clear()
 	if data.has("world"):
 		var w_action = data.world
-		add_action("Recoger", func(): collect(w_action))
-		if is_instance_valid(w_action):
+		if not is_instance_valid(w_action):
+			return
+		if w_action is WorldActions and w_action.can_eat_from_ground() and reachable(w_action):
+			# Do not collect first, or re-target through the camera: the user
+			# chose this particular card. It can disappear while the menu is open.
+			add_action(w_action.ground_eat_label(), func():
+				if reachable(w_action) and player.eat_from_ground(w_action):
+					hud.toggle_inventory())
+		add_action(GameLang.t("Recoger", "Pick up"), func(): collect(w_action))
+		if w_action is WorldActions:
 			var w_name: String = {"wood": "Tronco", "stone": "Piedra"}.get(str(w_action.action_type), str(w_action.get_meta("item_name", "")))
 			var w_type: String = str(w_action.get_meta("item_type", "resource"))
 			if not w_name.is_empty():

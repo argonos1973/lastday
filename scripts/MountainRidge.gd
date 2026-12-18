@@ -8,6 +8,55 @@ const DIR := "res://assets/models/environment/mountains/"
 static var _terrain: Resource
 static var _visuals: Resource
 
+# Fill the ground under and between the surveyed peaks. Do not resize the
+# original grid: its origin indexes the carved riverbed and the water mask.
+static func approaches(extent: float, south: float, horizon := 0.0) -> Array[Rect2]:
+	var west := GameConst.MOUNTAIN_WEST - horizon
+	var north := GameConst.MOUNTAIN_NORTH - horizon
+	var end := GameConst.MOUNTAIN_SOUTH + horizon
+	return [
+		Rect2(west, north, -extent - west, end - north),
+		Rect2(-extent, north, 2.0 * extent, -extent - north),
+		Rect2(-extent, south, 2.0 * extent, end - south),
+	]
+
+static func build_approaches(world, extent: float, south: float, floor_y: float) -> void:
+	var strips := approaches(extent, south)
+	for i in strips.size():
+		var strip := strips[i]
+		var mid := strip.get_center()
+		world._create_invisible_collision_box("MountainGround%d" % i, Vector3(mid.x, -floor_y, mid.y),
+			Vector3(strip.size.x, 2.0 * floor_y, strip.size.y))
+	# Only close the two short eastern ends. The entire beach between them
+	# remains open, including the old southern edge of the valley.
+	var west := GameConst.MOUNTAIN_WEST
+	var north := GameConst.MOUNTAIN_NORTH
+	var end := GameConst.MOUNTAIN_SOUTH
+	var corners := [Vector2(extent, -extent), Vector2(extent, north), Vector2(west, north),
+		Vector2(west, end), Vector2(extent, end), Vector2(extent, south)]
+	for i in range(1, corners.size()):
+		var mid: Vector2 = (corners[i-1] + corners[i]) * .5
+		var span: Vector2 = (corners[i] - corners[i-1]).abs()
+		world._create_invisible_collision_box("MountainLimit%d" % i, Vector3(mid.x, -1, mid.y),
+			Vector3(span.x + .5, 70, span.y + .5))
+
+static func draw_approaches(world, extent: float, south: float, material: Material, y: float) -> void:
+	# Continue the same world-space soil past the outer fence so a player
+	# looking back from a summit never sees a cut edge against the sky.
+	var strips := approaches(extent, south, 2500.0)
+	for i in strips.size():
+		var strip := strips[i]
+		var mid := strip.get_center()
+		var terrain := MeshInstance3D.new()
+		terrain.name = "MountainApproach%d" % i
+		var plane := PlaneMesh.new()
+		plane.size = strip.size
+		terrain.mesh = plane
+		terrain.position = Vector3(mid.x, y, mid.y)
+		terrain.material_override = material
+		terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(terrain)
+
 static func _data() -> Resource:
 	if _terrain == null:
 		_terrain = load(DIR + "heights.res")

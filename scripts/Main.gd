@@ -8118,7 +8118,7 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 	_apply_fur_clothing_material(item_name, get_node_or_null(NodePath(visual_name)), pelt)
 	if render_drop and camo and item_name in ["Camiseta", "Pantalones"]:
 		_apply_camo_material_recursive(get_node_or_null(NodePath(visual_name)), Color(0.20, 0.25, 0.15))
-	var action_kind := "plant_seeds" if item_name == "Semillas" else ("eat_food" if (item_type == "food" and (not item_name.begins_with("Lata de ") or item_name.ends_with(" abierta")) and item_name != "Pez crudo") else "pickup_item")
+	var action_kind := WorldActionScript.pickup_kind(item_name, item_type)
 	if not corpse_kind.is_empty():
 		action_kind = "gut_wolf"
 	var action_label := item_name
@@ -12975,7 +12975,7 @@ func _create_pickup_item(data: Dictionary) -> void:
 				(_fb_node as Node3D).queue_free()
 				push_warning("Eliminado %s: el modelo carga pero no tiene mallas visibles" % item_name)
 				return
-	var action_kind := "plant_seeds" if item_name == "Semillas" else ("eat_food" if (item_type == "food" and (not item_name.begins_with("Lata de ") or item_name.ends_with(" abierta")) and item_name != "Pez crudo") else "pickup_item")
+	var action_kind := WorldActionScript.pickup_kind(item_name, item_type)
 	var action = _create_world_action(id, action_kind, item_name, pos, Vector3(1.0, 0.72, 1.0), color, false, false)
 	var stored_visual_name := visual_name
 	action.set_meta("visual_name", stored_visual_name)
@@ -13254,7 +13254,9 @@ func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, we
 	# tint/camo treatment manual drops get in _spawn_dropped_item_visual.
 	_apply_military_drop_material(item_name, ground_node, color)
 	_apply_fur_clothing_material(item_name, ground_node)
-	var actual_action_type := action_type_override if not action_type_override.is_empty() else ("gut_wolf" if not corpse_kind.is_empty() else ("plant_seeds" if item_name == "Semillas" else "pickup_item"))
+	var actual_action_type := action_type_override
+	if actual_action_type.is_empty():
+		actual_action_type = "gut_wolf" if not corpse_kind.is_empty() else WorldActionScript.pickup_kind(item_name, item_type)
 	var action = _create_world_action(id, actual_action_type, item_name, pos, Vector3(1.0, 0.72, 1.0), Color(0.42, 0.38, 0.28), false, false)
 	if not corpse_kind.is_empty():
 		action.set_meta("animal_type", corpse_kind)
@@ -13711,7 +13713,7 @@ func _needs_ground_pickup(action, actor, collect := false) -> bool:
 	return kind in ["pickup_item", "eat_food", "wolf_meat_raw", "bird_meat_raw", "pickup_torch", "wood", "stone",
 		"axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat"]
 
-func _await_ground_pickup(action, actor) -> bool:
+func _await_ground_pickup(action, actor, meal := false) -> bool:
 	if not _actor_still_reaches(action, actor, 5.0) or bool(action.get("depleted")):
 		return false
 	var defaults := {"axe_tool": ["Hacha", "tool_axe"], "hoe_tool": ["Azada", "tool_hoe"],
@@ -13725,7 +13727,8 @@ func _await_ground_pickup(action, actor) -> bool:
 			str(action.get_meta("item_type", fallback[1])))
 	_play_actor_action(actor, "pickup", PlayerController.GroundGesture.DURATION)
 	if hud != null:
-		hud.show_countdown(GameLang.t("Recogiendo", "Picking up"), PlayerController.GroundGesture.DURATION)
+		var label := GameLang.t("Preparando bocado", "Preparing to eat") if meal else GameLang.t("Recogiendo", "Picking up")
+		hud.show_countdown(label, PlayerController.GroundGesture.DURATION)
 	var start_pos: Vector3 = actor.global_position
 	var remaining := PlayerController.GroundGesture.DURATION
 	while remaining > 0.0:
@@ -14901,7 +14904,7 @@ func handle_world_action_eat(action, actor) -> void:
 		actor.set("_interact_busy", true)
 	var pickup_id := str(action.action_id) if is_instance_valid(action) else ""
 	if await _acquire_world_pickup(action, actor):
-		if not _needs_ground_pickup(action, actor) or await _await_ground_pickup(action, actor):
+		if not _needs_ground_pickup(action, actor) or await _await_ground_pickup(action, actor, true):
 			await _execute_world_action_eat(action, actor)
 		_release_world_pickup(action, pickup_id)
 	if is_instance_valid(actor) and (not ("_action_serial" in actor) or int(actor.get("_action_serial")) == start_serial):
@@ -16070,6 +16073,7 @@ func has_physical_riverbed() -> bool:
 
 func _create_river_ground(render: bool) -> void:
 	RiverTerrain.build(self,render,int(MAP_EXTENT),int(CityExpansion.SOUTH_LIMIT))
+	MountainRidge.build_approaches(self, MAP_EXTENT, CityExpansion.SOUTH_LIMIT, RiverTerrain.DRY_HEIGHT)
 	_riverbed_installed = true
 
 func _default_river_segments() -> Array:
@@ -19711,6 +19715,10 @@ func _get_ground_height(pos: Vector3) -> float:
 					ground = maxf(ground,HighMountainZone.ground_height_at(pos))
 				return ground
 	var max_h := 0.0
+	if _riverbed_installed and (pos.x < -MAP_EXTENT or pos.z < -MAP_EXTENT or pos.z > CityExpansion.SOUTH_LIMIT) \
+			and pos.x >= GameConst.MOUNTAIN_WEST and pos.x <= MAP_EXTENT \
+			and pos.z >= GameConst.MOUNTAIN_NORTH and pos.z <= GameConst.MOUNTAIN_SOUTH:
+		max_h = RiverTerrain.DRY_HEIGHT
 	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
 	for hill_idx in _hill_grid.get(hcell, []):
 		var h := _hill_surface_height(_generated_hills[hill_idx], pos.x, pos.z)
@@ -22686,6 +22694,7 @@ func _create_leafy_floor_ground() -> void:
 	(extension.material_override as ShaderMaterial).set_shader_parameter("coastal_transition", true)
 	extension.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(extension)
+	MountainRidge.draw_approaches(self, MAP_EXTENT, CityExpansion.SOUTH_LIMIT, extension.material_override, extension.position.y)
 
 func _make_water_channel_mask() -> ImageTexture:
 	# Rasterize once; one texture lookup avoids looping over every river per pixel.
