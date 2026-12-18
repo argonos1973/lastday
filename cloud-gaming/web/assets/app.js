@@ -35,15 +35,27 @@ const I18N = {
     existingSession: "You have a game open in this browser. Resume it here, or use a private window for a second player.",
     resume: "Resume my game",
     fullscreen: "Fullscreen",
+    focusView: "Expand view", normalView: "Normal view",
     enlarge: "Enlarge image",
     volume: "Volume",
     mic: "Microphone",
     end: "End session",
     hint: "Use the arrow keys to move. Click the image or press a key to capture the mouse and turn the camera. Press Esc to release it.",
     touchMode: "Touch controls", move: "Move", look: "Look",
-    touchHint: "Move with the stick. Swipe Camera to look. Enable Run, then push forward. Tap or drag directly in menus.",
+    touchHint: "Swipe Look to turn. Hold an item for its menu. More: actions, vehicles and look speed.",
     touchWaiting: "Touch controls will be ready when the video connects.",
-    jump: "Jump", interact: "Interact", inventory: "Inventory", attack: "Attack", sprint: "Run",
+    gestureHint: "Hold Aim or Attack and slide to turn. Run works while moving forward. On the image: tap, double tap, drag, hold for right click or scroll with two fingers. Tap a text field, then Keyboard.",
+    jump: "Jump", interact: "Use", inventory: "Inventory", attack: "Attack", sprint: "Run",
+    more: "More +", close: "Close", keyboard: "Keyboard", sensitivity: "Look speed",
+    onFoot: "On foot", boat: "Boat", flight: "Helicopter", aim: "Aim", reload: "Reload",
+    take: "Pick up", crouch: "Crouch", craft: "Craft / open", eat: "Eat", drink: "Use / drink", flashlight: "Light",
+    stow: "Stow", shoulder: "Shoulder", drop: "Drop / hold to throw", sleep: "Sleep / wake",
+    sit: "Sit", ignite: "Ignite / dismantle", camp: "Campfire", chat: "Chat", status: "Status", players: "Players",
+    whistle: "Whistle", wolf: "Wolf", confirm: "Confirm", cancel: "Cancel", rotate: "Rotate",
+    wheelUp: "Wheel +", wheelDown: "Wheel −", helm: "Helm", exit: "Exit", anchor: "Anchor",
+    sails: "Sails", trim: "Auto trim", tender: "Tender", fish: "Fish", tow: "Tow", gauges: "Gauges",
+    cabinLight: "Cabin light", galley: "Galley", rise: "Ascend", descend: "Descend", strafeLeft: "Slide L",
+    strafeRight: "Slide R", view: "View", help: "Panel", keyboardMissing: "Keyboard unavailable. Reconnect the video.",
     online: "ONLINE",
     closed: "CLOSED",
     queue: "Queue position: ",
@@ -100,15 +112,27 @@ const I18N = {
     existingSession: "Ya tienes una partida abierta en este navegador. Retómala aquí o usa una ventana privada para un segundo jugador.",
     resume: "Retomar mi partida",
     fullscreen: "Pantalla completa",
+    focusView: "Ampliar vista", normalView: "Vista normal",
     enlarge: "Ampliar imagen",
     volume: "Volumen",
     mic: "Micrófono",
     end: "Finalizar sesión",
     hint: "Usa las flechas para moverte. Haz clic en la imagen o pulsa una tecla para capturar el ratón y girar la cámara. Pulsa Esc para liberarlo.",
     touchMode: "Controles táctiles", move: "Mover", look: "Cámara",
-    touchHint: "Muévete con el mando y desliza en Cámara para mirar. Activa Correr y avanza. En los menús puedes tocar y arrastrar.",
+    touchHint: "Desliza en Cámara para girar. Mantén un objeto para ver su menú. En Más: acciones, vehículos y sensibilidad.",
     touchWaiting: "Los controles táctiles estarán listos cuando conecte el vídeo.",
-    jump: "Saltar", interact: "Interactuar", inventory: "Inventario", attack: "Atacar", sprint: "Correr",
+    gestureHint: "Mantén Apuntar o Atacar y desliza para girar. Correr se activa al avanzar. En la imagen: toca, toca dos veces, arrastra, mantén para clic derecho o desplaza con dos dedos. Para escribir, toca el campo y luego Teclado.",
+    jump: "Saltar", interact: "Usar", inventory: "Inventario", attack: "Atacar", sprint: "Correr",
+    more: "Más +", close: "Cerrar", keyboard: "Teclado", sensitivity: "Sensibilidad",
+    onFoot: "A pie", boat: "Barco", flight: "Helicóptero", aim: "Apuntar", reload: "Recargar",
+    take: "Recoger", crouch: "Agachar", craft: "Crear / abrir", eat: "Comer", drink: "Usar / beber", flashlight: "Linterna",
+    stow: "Guardar", shoulder: "Hombro", drop: "Soltar / mantener para lanzar", sleep: "Dormir / despertar",
+    sit: "Sentarse", ignite: "Encender / desmontar", camp: "Fogata", chat: "Chat", status: "Estado", players: "Jugadores",
+    whistle: "Silbar", wolf: "Lobo", confirm: "Confirmar", cancel: "Cancelar", rotate: "Girar",
+    wheelUp: "Rueda +", wheelDown: "Rueda −", helm: "Timón", exit: "Salir", anchor: "Ancla",
+    sails: "Velas", trim: "Ajuste auto.", tender: "Auxiliar", fish: "Pescar", tow: "Remolque", gauges: "Relojes",
+    cabinLight: "Luz de cabina", galley: "Cocina", rise: "Subir", descend: "Bajar", strafeLeft: "Lat. izq.",
+    strafeRight: "Lat. der.", view: "Vista", help: "Panel", keyboardMissing: "Teclado no disponible. Reconecta el vídeo.",
     online: "EN LÍNEA",
     closed: "CERRADO",
     queue: "Posición en cola: ",
@@ -401,6 +425,16 @@ async function api(path, opts = {}) {
   return r.json();
 }
 
+// Some mobile browsers have AbortController but no AbortSignal.timeout.
+// Calling a missing static method inside connectVideo used to look like a
+// network outage for 45 seconds, without ever sending a stream request.
+function timeoutSignal(ms) {
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
 let lanProbeAt = 0;
 async function probeLan(lanUrl, playerLinkPath) {
   // La sonda solo resuelve si el navegador alcanza el orquestador local y ya
@@ -411,7 +445,7 @@ async function probeLan(lanUrl, playerLinkPath) {
   lanProbeAt = now;
   try {
     if (new URL(lanUrl).host === location.host) return;
-    await fetch(lanUrl + "/api/status", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(2500) });
+    await fetch(lanUrl + "/api/status", { mode: "no-cors", cache: "no-store", signal: timeoutSignal(2500) });
   } catch { return; }
   $("lan-link").href = lanUrl + (playerLinkPath || "/");
   $("lan-banner").hidden = false;
@@ -443,6 +477,7 @@ function controlUrl(s) {
 
 async function connectVideo() {
   if (!activeSession || !modal.open || videoState === "connecting") return;
+  tablet.reset();
   clearInterval(adaptTimer);
   clearInterval(syncTimer);
   stopVideoTiming();
@@ -453,9 +488,10 @@ async function connectVideo() {
   const path = `/s/${activeSession.id}/`, until = performance.now() + 45000;
   do {
     try {
-      const r = await fetch(launchUrl || path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000) });
+      const r = await fetch(launchUrl || path, { credentials: "same-origin", cache: "no-store", signal: timeoutSignal(8000) });
       if (own !== attempt) return;
       if (r.ok && r.headers.get("Content-Type")?.includes("text/html")) {
+        tablet.reset(); // Release the old stream's keys before navigating away from it.
         frame.src = path;
         launchUrl = null;
         videoState = "ready";
@@ -466,7 +502,7 @@ async function connectVideo() {
         // can confirm that this player's slot has actually ended.
         await checkSession(own);
         if (own !== attempt) return;
-        break;
+        if (r.status === 401) break;
       }
     } catch { /* cold backend or transient gateway error */ }
     await new Promise(resolve => setTimeout(resolve, 1000));
@@ -520,7 +556,7 @@ async function checkSession(own = attempt) {
   const watched = activeSession, t0 = performance.now();
   if (!watched) return;
   try {
-    const { session } = await api(controlUrl(watched), {signal:AbortSignal.timeout(8000)});
+    const { session } = await api(controlUrl(watched), {signal:timeoutSignal(8000)});
     if (own !== attempt || watched !== activeSession) return;
     if (!session) throw new Error("missing session response");
     if (session.id !== watched.id || !["running", "starting"].includes(session.state)) {

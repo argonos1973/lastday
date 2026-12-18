@@ -6,14 +6,16 @@ const { chromium } = require("playwright");
 
 const web = path.join(__dirname, "../web");
 const origin = "http://localhost:31904";
-const body = `<!doctype html><style>*{margin:0}canvas{width:100vw;height:100vh;display:block}#ld-controls-hint{position:fixed;top:0;left:0;z-index:2}</style>
-<canvas id="videoCanvas" tabindex="0"></canvas><video id="stream" hidden></video><div id="ld-controls-hint"><button>Activar ratón para jugar</button></div><script>
-window.events=[]; const canvas=document.querySelector('canvas');
-window.webrtcInput={element:canvas,inputAttached:true,
+const body = `<!doctype html><style>*{margin:0}canvas,#overlayInput{position:absolute;inset:0;width:100vw;height:100vh;display:block}input{opacity:0;border:0;padding:0}#ld-controls-hint{position:fixed;top:0;left:0;z-index:2}</style>
+<canvas id="videoCanvas"></canvas><video id="stream" hidden></video><input id="keyboard-input-assist" type="search"><input id="overlayInput" type="search" inputmode="none"><button data-virtual-keyboard-button>Keyboard</button><div id="ld-controls-hint"><button>Activar ratón para jugar</button></div><script>
+window.events=[]; const canvas=document.querySelector('canvas'), overlay=document.querySelector('#overlayInput');
+window.webrtcInput={element:overlay,inputAttached:true,keyboardInputAssist:document.querySelector('#keyboard-input-assist'),
   enterGamingMode(){events.push(['gaming']);document.documentElement.requestFullscreen()},
   _sendKeyEvent:(k,id,down)=>events.push(['key',k,down]),_sendMomentaryKey:k=>events.push(['tap',k]),
-  _calculateTouchCoordinates(e){this.x=e.clientX;this.y=e.clientY},
+  _calculateTouchCoordinates(e){this.x=Math.round(e.clientX*canvas.width/innerWidth);this.y=Math.round(e.clientY*canvas.height/innerHeight)},
   _sendPointer:fields=>events.push(fields)};
+for(const type of ['touchstart','touchmove','touchend','pointerdown','pointerup','mousedown','mouseup'])
+  overlay.addEventListener(type,e=>{if(e.pointerType!=='mouse' && !type.startsWith('mouse')) events.push(['duplicate',type])});
 document.querySelector('#ld-controls-hint button').onclick=()=>window.webrtcInput.enterGamingMode();
 window.inventoryVisible=false;
 addEventListener('keydown', e=>{if(e.key==='Tab' && !e.repeat){inventoryVisible=!inventoryVisible;e.preventDefault()}},true);
@@ -42,12 +44,162 @@ onmessage=e=>{if(e.data.type==='setManualResolution'){
   stream_client.resolution=canvas.width+'x'+canvas.height;}}
 </script>`;
 
+// The stream sits between the banks in landscape and above them in portrait.
+// Recheck geometry on rotation, not just that elements are in the DOM.
+async function touchLayout(page) {
+  for (const [width,height] of [[320,568],[360,640],[390,844],[568,320],[640,360],[844,390],
+                              [768,1024],[1024,768],[1366,1024]]) {
+    await page.setViewportSize({width,height});
+    const bounds = await page.evaluate(() => {
+      const video = document.querySelector('#stream').getBoundingClientRect();
+      const bad = [...document.querySelectorAll('#touch-deck button,.touch-pad,#touch-tools button')].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width < 40 || r.height < 40 || r.left < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ||
+          (r.right > video.left + 1 && r.left < video.right - 1 && r.top < video.bottom - 1 && r.bottom > video.top + 1) ||
+          !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }).map(el => el.id || el.dataset.action);
+      return {width:video.width, height:video.height, bad, overflow:document.querySelector('#player').scrollWidth-innerWidth};
+    });
+    assert.deepEqual(bounds.bad, [], `unreachable controls at ${width}x${height}`);
+    assert(bounds.overflow <= 1 && bounds.width >= width * (width > height ? .57 : .9),
+      `small or clipped player ${width}x${height}: ${JSON.stringify(bounds)}`);
+    assert(Math.abs(bounds.width - bounds.height * 16/9) <= 2, 'video aspect ratio');
+  }
+}
+
+async function touchGestures(page, remote, send, events) {
+  const clear = () => remote.evaluate(() => { window.events.length = 0; });
+  async function point(selector, id, u=.5, v=.5) {
+    const r = await page.locator(selector).boundingBox();
+    return {x:Math.round(r.x + r.width*u), y:Math.round(r.y + r.height*v), id};
+  }
+  const tap = action => page.tap(`[data-action=${action}]`);
+  const walk = await point('#move-pad',1,.5,.12), aim = await point('[data-action=aim]',2);
+  const fire = await point('[data-action=attack]',3), use = await point('[data-action=interact]',4);
+  assert.equal(await page.frameLocator('#stream').locator('[data-virtual-keyboard-button]').isVisible(),false);
+  await clear();
+  await send('touchStart',[walk]);
+  await send('touchStart',[walk,aim]);
+  await send('touchStart',[walk,aim,fire]);
+  await send('touchMove',[walk,aim,{...fire,x:fire.x-29}]);
+  const held = await events();
+  assert(held.some(e=>e[0]==='m2' && e[1]<0 && e[3]===5), 'turn while aiming and holding fire');
+  assert(!held.some(e=>e[0]==='m' || e[0]==='m2' && e[3]===0), 'no phantom release or absolute mouse');
+  await send('touchCancel',[]);
+  const released = await events();
+  assert.equal(released.filter(e=>e[0]==='m2').at(-1)[3],0);
+  assert.deepEqual(released.filter(e=>e[1]===65362).map(e=>e[2]),[true,false]);
+  await clear();
+  await send('touchStart',[use]);
+  await send('touchStart',[use,walk]);
+  await send('touchMove',[use,{...walk,x:walk.x+35}]);
+  await page.waitForTimeout(350);
+  assert.deepEqual((await events()).filter(e=>e[1]===102),[['key',102,true]], 'F stays down while steering');
+  await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
+  await send('touchEnd',[]);
+  assert.deepEqual((await events()).filter(e=>e[1]===102).map(e=>e[2]),[true,false]);
+  assert(!await page.locator('.held').count());
+  const finger = await point('#stream',5,.3,.65), second = {...finger,x:finger.x+40,id:6};
+  await clear();
+  await send('touchStart',[finger]);
+  await page.waitForTimeout(600);
+  await send('touchEnd',[]);
+  const menu = await events();
+  assert.deepEqual(menu.map(e=>[e[0],e[3]]),[['m',4],['m',0]], 'context click without preceding left click');
+  assert(Math.abs(menu[0][1]-1280*.3)<8 && Math.abs(menu[0][2]-720*.65)<8, 'use scaled remote coordinates');
+  await clear();
+  await send('touchStart',[finger]);
+  await send('touchStart',[finger,second]);
+  await send('touchMove',[{...finger,y:finger.y-46},{...second,y:second.y-46}]);
+  await send('touchEnd',[]);
+  assert.deepEqual((await events()).map(e=>[e[0],e[3]]),[['m',0],['m2',8],['m2',0]], 'single wheel pulse, no drag');
+  await clear();
+  await send('touchStart',[finger]);
+  await send('touchCancel',[]);
+  await page.waitForTimeout(550);
+  assert.deepEqual(await events(),[], 'cancel cannot deliver a delayed context click');
+  await remote.tap(); await remote.tap();
+  assert.deepEqual((await events()).map(e=>e[3]),[1,0,1,0]);
+  await clear();
+  await tap('keyboard');
+  const hasKeyboard = () => remote.evaluate(()=>document.activeElement.id==='keyboard-input-assist' && !document.pointerLockElement);
+  assert(await hasKeyboard(), 'select the real keyboard relay without requesting pointer lock');
+  await remote.tap();
+  assert(!await hasKeyboard());
+  await page.tap('#more-actions'); await tap('chat');
+  assert(await hasKeyboard());
+  assert.deepEqual((await events()).at(-1), ['tap',65293]);
+  await page.tap('#more-actions');
+  await page.locator('#look-speed').evaluate(s=>{s.value='6';s.dispatchEvent(new Event('change'))});
+  assert.equal(await page.evaluate(()=>localStorage.getItem('ldcloud-look-speed')), '6');
+  await page.selectOption('#touch-layout','boat');
+  await clear(); await tap('sails');
+  assert.deepEqual(await events(),[['key',65505,true],['tap',114],['key',65505,false]]);
+  await page.tap('#more-actions'); await page.selectOption('#touch-layout','flight');
+  await clear(); await tap('rise'); await tap('descend');
+  assert.deepEqual(await events(),[['key',32,true],['key',32,false],['key',65507,true],['key',65507,false]]);
+  await page.tap('#more-actions'); await page.selectOption('#touch-layout','walk');
+  await clear();
+  for (const action of ['take','crouch','reload']) await tap(action);
+  for (const action of ['craft','stow','shoulder','eat','sleep','flashlight','confirm','cancel']) {
+    await page.tap('#more-actions'); await tap(action);
+  }
+  assert.deepEqual((await events()).map(e=>e[1]),[99,97,114,107,104,106,109,100,108,65293,65307]);
+  await clear();
+  await page.tap('#more-actions'); await tap('drink');
+  assert.deepEqual(await events(),[['m2',0,0,4,0],['m2',0,0,0,0]]);
+  await clear();
+  await page.tap('#more-actions');
+  const drop = await point('[data-action=drop]',7);
+  await send('touchStart',[drop]);
+  assert.deepEqual(await events(),[['key',103,true]]);
+  await send('touchEnd',[]);
+  assert.deepEqual((await events()).at(-1),['key',103,false]);
+  await clear();
+  const camera = await point('#look-pad',1);
+  await send('touchStart',[camera]);
+  await send('touchMove',[{...camera,x:camera.x-25}]);
+  await send('touchEnd',[]);
+  assert.equal((await events()).filter(e=>e[0]==='m2').reduce((n,e)=>n+e[1],0),-150);
+  await clear();
+  await send('touchStart',[finger]);
+  await send('touchMove',[{...finger,x:finger.x+35}]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await send('touchEnd',[]);
+  assert.deepEqual((await events()).map(e=>e[3]),[1,1,0], 'backgrounding releases a drag once');
+  await clear();
+  await send('touchStart',[walk]);
+  await send('touchStart',[walk,fire]);
+  await page.evaluate(()=>document.querySelector('[data-action=inventory]').click());
+  await send('touchEnd',[]);
+  assert.deepEqual((await events()).slice(-3),[['key',65362,false],['m2',0,0,0,0],['tap',65289]],
+    'inventory releases movement and attack before Tab');
+  await clear();
+  await send('touchStart',[fire]);
+  await remote.evaluate(()=>{ webrtcInput.inputAttached=false; });
+  await page.waitForSelector('[data-action=attack]:disabled');
+  assert.deepEqual((await events()).map(e=>e[3]),[1,0], 'release old stream before rebinding');
+  await send('touchEnd',[]);
+  await remote.evaluate(()=>{ window.webrtcInput={...webrtcInput,inputAttached:true}; });
+  await page.waitForSelector('[data-action=attack]:enabled');
+  await clear(); await tap('attack');
+  assert.deepEqual((await events()).map(e=>e[3]),[1,0], 'a single gesture after rebind');
+  await touchLayout(page);
+  await clear();
+}
+
 async function exercise(browser, opts, profile, expected, hybrid = false) {
   const page = await browser.newPage({ ...opts, locale: "es-ES" });
   const errors = [];
   if (hybrid) await page.clock.install();
   page.on("pageerror", e => errors.push(e.message));
   if (hybrid) await page.addInitScript(() => Object.defineProperty(navigator, "maxTouchPoints", {get: () => 5}));
+  const smallPhone = opts.viewport.width === 390;
+  if (smallPhone) await page.addInitScript(() => {
+    Object.defineProperty(AbortSignal, 'timeout', {value:undefined});
+    Object.defineProperty(document, 'fullscreenEnabled', {value:false});
+    Object.defineProperty(Element.prototype, 'requestPointerLock', {value:undefined});
+  });
   const sid = "aa00ff22", url = `/api/session/${sid}`;
   const session = { id: sid, state: "running", control_url: url };
   let creates = 0, ends = 0, probes = 0;
@@ -64,7 +216,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       return route.fulfill({json:{session}});
     }
     if (pathname === `/s/${sid}/`) {
-      if (probes++ === 0) return route.fulfill({status:502, body:"starting"});
+      if (probes++ === 0) return route.fulfill({status:smallPhone ? 404 : 502, body:"starting"});
       return route.fulfill({contentType:"text/html", body});
     }
     return route.fulfill({path:path.join(web, pathname === "/" ? "index.html" : pathname)});
@@ -84,6 +236,24 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       return c?.height === h && c.width === h * 16 / 9;
     }, height);
     await pixels();
+    if (smallPhone) {
+      assert(!await page.locator('#fullscreen').isVisible());
+      assert(probes >= 3 && creates === 1, 'recover a cold video 404 without allocating another session');
+      await page.setViewportSize({width:844,height:390});
+      const original = await page.locator('#stream').boundingBox();
+      await page.tap('#focus-view');
+      assert((await page.locator('#stream').boundingBox()).width > original.width);
+      assert(await page.locator('#move-pad').isVisible());
+      await page.tap('#focus-view');
+      await page.setViewportSize(opts.viewport);
+      const oldFrame = await page.locator('#stream').evaluateHandle(el=>el.contentDocument);
+      await page.tap('#retry-video');
+      await page.waitForFunction(old=>document.querySelector('#stream').contentDocument!==old,oldFrame);
+      await oldFrame.dispose();
+      await pixels();
+      await page.waitForFunction(()=>!document.querySelector('#retry-video').disabled);
+      assert.equal(creates,1);
+    }
     if (hybrid && profile === "auto") {
       const child = page.frames().find(f => f.url().endsWith(`/s/${sid}/`));
       await child.evaluate(() => { stream_client.connection = "poor"; });
@@ -147,7 +317,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       await page.clock.runFor(65000);
       await pixels();
     }
-    const remote = page.frameLocator("#stream").locator("canvas");
+    const remote = page.frameLocator("#stream").locator("#overlayInput");
     assert.equal(await remote.evaluate(() => document.fullscreenEnabled), false);
     const events = () => remote.evaluate(() => window.events);
     if (!finger) {
@@ -217,9 +387,12 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       const drag = (await events()).slice(beforeDrag);
       assert.deepEqual(drag.filter(e=>e[0]==="m").map(e=>e[3]),[1,1,0]);
       assert(!drag.some(e=>e[0]==="key" || e[0]==="m2"), "inventory drag must not move the player/camera");
+      assert(!drag.some(e=>e[0]==='duplicate'), 'Selkies must not process a second copy');
+      if (opts.viewport.width===844) await touchGestures(page, remote, send, events);
     }
     for (const action of ["jump","interact","attack","inventory"]) await page.click(`[data-action=${action}]`);
-    assert.deepEqual((await events()).filter(e=>e[0]==="tap").map(e=>e[1]), [32,102,65289]);
+    assert.deepEqual((await events()).filter(e=>e[0]==="tap").map(e=>e[1]), [32,65289]);
+    assert.deepEqual((await events()).filter(e=>e[0]==="key" && e[1]===102).map(e=>e[2]), [true,false]);
     assert((await events()).some(e=>e[0]==="m2" && e[3]===1));
     assert.equal(await page.locator("[data-action=sprint]").getAttribute("aria-pressed"), "false");
     if (hybrid) {
@@ -397,8 +570,10 @@ async function exerciseIdentityGuard(browser) {
       await exerciseIdentityGuard(browser);
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
       await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");
+      await exercise(browser,{viewport:{width:844,height:390},deviceScaleFactor:2,isMobile:true,hasTouch:true},"bajo","bajo");
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
       await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"alto","alto");
+      await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"auto","medio");
     }
     await exerciseSessionEnd(browser);
     await exerciseSessionEnd(browser,{status:401,hidden:true});
