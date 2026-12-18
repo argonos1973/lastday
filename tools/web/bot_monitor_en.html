@@ -1255,6 +1255,31 @@ function renderBots(data) {
       })()}
 
       ${(() => {
+        // Indoor CQB: close-quarters combat state — activation, perception
+        // source, withdrawal, navigation blocks and shutdown.
+        const cq = b.cqb || {};
+        if (!cq.active && !cq.end_reason) return "";
+        const ST = {alert: "⚠ alert", engage: "⚔ engaging", search: "🔍 searching", withdraw: "🏃 withdrawing", hide: "🫥 hiding", hold: "🛡 holding position"};
+        const KIND = {house: "house", city: "city building", tower: "clock tower", station: "station", tent: "tent", watchtower: "watchtower"};
+        const RSN = {seen: "visual contact", heard: "indoor noise", told: "ally warning", gunshot: "gunshot", cornered: "cornered", unarmed: "unarmed"};
+        const WSN = {wounded: "wounded", unarmed: "unarmed", outgunned: "outgunned", blood_loss: "critical bleeding", advised: "tactical advice", retreat: "falling back"};
+        const ESN = {threat_faded: "the threat faded", exited_building: "left the building"};
+        const stCol = cq.state === "engage" ? "var(--danger)" : (cq.state === "withdraw" || cq.state === "hide" ? "var(--warn)" : "var(--accent)");
+        const rows = [];
+        if (cq.active) {
+          rows.push(`<div class="meta-line">State: <b style="color:${stCol}">${esc(ST[cq.state] || cq.state)}</b> in ${esc(KIND[cq.kind] || cq.kind || "interior")} · for ${esc(fmtDur(cq.since_s || 0))}</div>`);
+          rows.push(`<div class="meta-line">Triggered by: <b>${esc(RSN[cq.reason] || cq.reason || "—")}</b>${cq.perception_src ? ` · current source: <b>${esc(RSN[cq.perception_src] || cq.perception_src)}</b>` : ""}${cq.threat_key ? ` · threat: <b>${esc(cq.threat_key)}</b>` : ""}</div>`);
+          if (cq.withdraw_reason) rows.push(`<div class="meta-line">Withdrawal reason: <b>${esc(WSN[cq.withdraw_reason] || cq.withdraw_reason)}</b></div>`);
+          if ((cq.nav_blocks|0) > 0) rows.push(`<div class="meta-line" style="color:var(--warn)">Indoor navigation blocks: <b>${cq.nav_blocks|0}</b></div>`);
+        } else {
+          rows.push(`<div class="meta-line">CQB ended: <b>${esc(ESN[cq.end_reason] || cq.end_reason)}</b> · ${esc(fmtDur(cq.end_s || 0))} ago</div>`);
+        }
+        return `<details class="sec" data-sec id="sec_${b.bot_id}_cqb"><summary class="section-label">Indoor CQB — ${cq.active ? esc(ST[cq.state] || cq.state) : "inactive"}</summary>
+        <div class="decision-box" style="border-left-color:${stCol}">${rows.join("")}</div></details>`;
+      })()}
+
+
+      ${(() => {
         // Survival curriculum: learned causes of death — what killed it most
         // is what it learned to avoid best.
         const dl = Object.entries(b.death_lessons || {}).sort((a, c) => Number(c[1]) - Number(a[1])).slice(0, 8);

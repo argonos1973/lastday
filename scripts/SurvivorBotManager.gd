@@ -10,6 +10,7 @@ const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
 const Awareness = preload("res://scripts/bot_ai/BotAwareness.gd")
+const CQB = preload("res://scripts/bot_ai/BotCQB.gd")
 var boat_travel:=BoatTravel.new()
 
 # Gestor de Supervivientes IA (bots con modelo, ropa, inventario y acciones reales):
@@ -2001,6 +2002,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	b["flee_until"] = maxf(0.0, float(b.get("flee_until", 0.0)) - delta)
 	b["hide_timer"] = maxf(0.0, float(b.get("hide_timer", 0.0)) - delta)
 	b["_night_watch_t"] = maxf(0.0, float(b.get("_night_watch_t", 0.0)) - delta)
+	# La capa CQB se reevalúa sola: sin pistas frescas muere por inanición y
+	# el bot retoma su vida — nunca queda una alerta interior permanente.
+	CQB.decay(self, b, delta)
 	if float(b.get("_shot_alert_t", 0.0)) > 0.0:
 		b["_shot_alert_t"] = maxf(0.0, float(b["_shot_alert_t"]) - delta)
 	# La punteria decae igual que la del jugador: retroceso y sacudidas se
@@ -2407,6 +2411,32 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			_bot_evade_move(b, human_foe.global_position, 6.2, delta)
 			return
 		if _bot_critical_blood_loss(b) or advised_retreat or ((float(b["health"]) < retreat_hp or fleeing or unarmed or outgunned) and not _has_combat_edge(b, human_foe)):
+			# Retirada en interior: la serpentina de campo abierto estrella al
+			# bot contra los tabiques. Aquí la huida sale por las puertas y, si
+			# la amenaza corta la salida, el superviviente se oculta — o defiende
+			# un rincón si está armado y es valiente. Nunca atraviesa paredes.
+			if CQB.relevance(self, b, human_foe.global_position):
+				var w_reason := "retreat"
+				if _bot_critical_blood_loss(b):
+					w_reason = "blood_loss"
+				elif unarmed:
+					w_reason = "unarmed"
+				elif outgunned:
+					w_reason = "outgunned"
+				elif float(b["health"]) < retreat_hp:
+					w_reason = "wounded"
+				elif advised_retreat:
+					w_reason = "advised"
+				var threat_known := _bot_threat_perceived_pos(b, human_foe)
+				var exit_blocked := CQB.threat_blocks_exit(self, b, threat_known)
+				if exit_blocked:
+					var bravery_w := float(_get_bot_personality(b).get("bravery", 0.5))
+					var can_stand := not unarmed and float(b["health"]) > 30.0 and bravery_w > 0.5
+					if CQB.conceal_tick(self, b, threat_known, delta, can_stand):
+						return
+				elif CQB.withdraw_tick(self, b, threat_known, delta, w_reason):
+					b["flee_until"] = maxf(float(b.get("flee_until", 0.0)), 8.0)
+					return
 			if _bot_can_hide_from(sh_pos, human_foe):
 				b["hide_timer"] = 20.0
 				_move_bot_towards(b, sh_pos, 6.0, delta, "run")
@@ -2481,14 +2511,27 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			# Busqueda por sectores alrededor de la pista — no es un radar:
 			# recorre la pista y unos puntos del area cercana, con pausas de
 			# escucha en cada uno, y abandona si no halla nada.
+			# En interior el CQB la registra y aprieta los sectores: una casa
+			# se baten en pasos de 3-4 m, no en barridos de 9.
+			var indoor_search := CQB.relevance(self, b, lpos)
+			if indoor_search:
+				var cqb_st: Dictionary = CQB.st(b)
+				if str(cqb_st.get("state", "")) == "":
+					CQB.note_threat(b, str((b.get("_foe_mem", {}) as Dictionary).get("src", "seen")), str((b.get("_foe_mem", {}) as Dictionary).get("key", "")))
+				cqb_st["state"] = CQB.ST_SEARCH
+				cqb_st["clue_msec"] = Time.get_ticks_msec()
 			var sect: Vector3 = b.get("_lost_sector", Vector3.INF)
 			if sect == Vector3.INF:
 				var n := int(b.get("_lost_sectors", 0))
-				sect = lpos if n == 0 else lpos + Vector3(randf_range(-9.0, 9.0), 0.0, randf_range(-9.0, 9.0))
+				var spread := 4.0 if indoor_search else 9.0
+				sect = lpos if n == 0 else lpos + Vector3(randf_range(-spread, spread), 0.0, randf_range(-spread, spread))
 				b["_lost_sector"] = sect
 			if proxy.global_position.distance_to(sect) > 2.4:
 				b["crouching"] = proxy.global_position.distance_to(sect) <= 15.0
-				_move_bot_towards(b, sect, 4.0 if b["crouching"] else 5.6, delta, "walk" if b["crouching"] else "run")
+				var search_speed := 4.0 if b["crouching"] else 5.6
+				if indoor_search:
+					search_speed = minf(search_speed, CQB.ADVANCE_SPEED)
+				_move_bot_towards(b, sect, search_speed, delta, "walk" if b["crouching"] or indoor_search else "run")
 			else:
 				# En el punto sin verlo: pausa de escucha agachado y siguiente sector.
 				b["crouching"] = true
@@ -2509,6 +2552,16 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b["_lost_foe_pos"] = Vector3.INF
 		b["_lost_sector"] = Vector3.INF
 		b["_lost_sectors"] = 0
+
+	# 3c) Ruido interior sin contacto visual ni búsqueda activa (pasos,
+	#     puertas, pelea cercana): el bot se orienta, empunya y —si es
+	#     valiente— investiga la pista. Va tras la búsqueda del enemigo
+	#     perdido porque ella es la investigación legítima cuando existe:
+	#     aquí solo queda la alerta sin dueño. Los pasos de un aliado o de
+	#     quien tiene tregua no disparan esta alerta.
+	if not bool(b.get("sleeping", false)) and CQB.alert_tick(self, b, delta):
+		b["_act"] = "cqb_alert"
+		return
 
 	b["is_aiming"] = false
 
@@ -3698,6 +3751,11 @@ func _mark_poi_unreachable(b: Dictionary, pos: Vector3, cause: String, nav_reaso
 	if not step_nb.is_empty():
 		nav_diag["step"] = step_nb.duplicate(true)
 	b["_last_nav_block"] = nav_diag
+	# Bloqueos durante CQB: la maniobra interior es la más exigente de
+	# navegación — cada veto dentro de ella queda contado para el monitor.
+	var cqb_nb: Dictionary = b.get("_cqb", {})
+	if not cqb_nb.is_empty() and str(cqb_nb.get("state", "")) != "":
+		cqb_nb["nav_blocks"] = int(cqb_nb.get("nav_blocks", 0)) + 1
 	var un: Dictionary = mem.get("unreachable_pois", {})
 	# Borrado de vetos caducados: un POI marcado hace mas de una hora sale del
 	# registro — su contador de fallos vuelve a cero y necesita fallos NUEVOS
@@ -5758,9 +5816,10 @@ func _bot_warn_team_of_foe(b: Dictionary, foe: Node3D) -> int:
 	return warned
 
 # Refresco del escaneo de sentidos: la posicion exacta solo la fija la VISTA
-# (linea de vision real). El oido mantiene el aggro pero NO reescribe la pista
-# — eso lo hace el evento sonoro real con su sound_pos. Escanear cada 0.2 s al
-# enemigo oido con su posicion viva seria un radar a traves de las paredes.
+# (linea de vision real). El oido mantiene el aggro y apunta una pista DIFUSA
+# — _ai_note_foe_intel dispersa el error segun la distancia de escucha, y la
+# ventana de 4 s del relevo evita el parpadeo. Nunca es la posicion viva del
+# nodo: escanear eso cada 0.2 s seria un radar a traves de las paredes.
 func _ai_note_foe_scan(b: Dictionary, foe: Node3D) -> void:
 	if foe == null or not is_instance_valid(foe):
 		return
@@ -5770,9 +5829,50 @@ func _ai_note_foe_scan(b: Dictionary, foe: Node3D) -> void:
 			and _bot_within_aim_sight(b, foe, proxy.global_position.distance_to(foe.global_position), true):
 		_ai_note_foe_intel(b, foe, foe.global_position, "seen")
 		_bot_start_night_watch(b, foe.global_position)
-	elif proxy != null and _is_world_night() and _can_bot_hear_actor(b, foe, proxy.global_position.distance_to(foe.global_position)):
+	elif proxy != null and _can_bot_hear_actor(b, foe, proxy.global_position.distance_to(foe.global_position)):
 		_ai_note_foe_intel(b, foe, foe.global_position, "heard")
-		_bot_start_night_watch(b, b.get("_foe_mem", {}).get("pos", foe.global_position))
+		if _is_world_night():
+			_bot_start_night_watch(b, b.get("_foe_mem", {}).get("pos", foe.global_position))
+
+# Posición estimada de un enemigo NO visible según la percepción del bot: la
+# ficha de inteligencia (con su error de escucha/aviso) si es de este enemigo
+# y está fresca; si no, la posición del último ruido suyo. INF = sin pista —
+# en ese caso perseguir seria adivinar, y un superviviente no carga a ciegas.
+func _bot_foe_estimated_pos(b: Dictionary, foe: Node3D) -> Vector3:
+	if foe == null or not is_instance_valid(foe):
+		return Vector3.INF
+	var key := _actor_persist_key(_peer_id_for_actor(foe))
+	var fm: Dictionary = b.get("_foe_mem", {})
+	if not fm.is_empty() and str(fm.get("key", "")) == key:
+		var fp: Vector3 = fm.get("pos", Vector3.INF)
+		if fp != Vector3.INF and Time.get_ticks_msec() - int(fm.get("t", 0)) < 10000:
+			return fp
+	var now_s := float(Time.get_ticks_msec()) / 1000.0
+	if int(b.get("last_heard_actor", 0)) > 0 and int(b["last_heard_actor"]) == _peer_id_for_actor(foe) \
+			and float(b.get("last_heard_until", 0.0)) > now_s:
+		var hp: Vector3 = b.get("last_heard_pos", Vector3.INF)
+		if hp != Vector3.INF:
+			return hp
+	return Vector3.INF
+
+# Lo que el bot puede afirmar sobre dónde está la amenaza AHORA: su posición
+# viva solo con línea de visión real; sin ella, la estimación de la escucha o
+# del aviso. Las maniobras defensivas (ocultación, retirada, cobertura) se
+# calculan contra ESTA posición — usar la viva del nodo oculto sería hacer
+# trampa de percepción incluso para cubrirse.
+func _bot_threat_perceived_pos(b: Dictionary, foe: Node3D) -> Vector3:
+	if foe == null or not is_instance_valid(foe):
+		return Vector3.INF
+	var proxy: Node3D = b.get("proxy")
+	if proxy != null and is_instance_valid(proxy) and _bot_clear_to_actor(proxy.global_position, foe):
+		return foe.global_position
+	var est := _bot_foe_estimated_pos(b, foe)
+	if est != Vector3.INF:
+		return est
+	# El aggro implica contacto reciente aunque la pista se haya perdido en
+	# este instante: la última dirección viva es mejor que nada para HUIR
+	# (alejarse del peligro no exige saber exactamente dónde está).
+	return foe.global_position
 
 # Version JSON de la pista de enemigo para el panel de diagnostico.
 func _foe_intel_snapshot(b: Dictionary) -> Dictionary:
@@ -6475,24 +6575,31 @@ func _bot_within_aim_sight(b: Dictionary, target: Node3D, dist: float, checked_l
 # (34-55 m), puertas (30 m) y pasos normales (16 m) se oyen aunque haya muros
 # o arboles interpuestos.
 func _can_bot_hear_actor(b: Dictionary, target: Node3D, dist: float) -> bool:
+	# Atenuación acústica por envolvente: pasos y carreras atraviesan muros y
+	# losas muy amortiguados — oír a través de una casa entera era un radar
+	# disfrazado de oído. Analítico, sin raycasts.
+	var hm := 1.0
+	var lproxy: Node3D = b.get("proxy")
+	if lproxy != null and is_instance_valid(lproxy):
+		hm = CQB.hearing_mult(self, lproxy.global_position, target.global_position)
 	# Fauna: la carrera se oye lejos (una carga de lobo avisa antes de verse),
 	# el paso solo cerca y el acecho apenas nada — mismo criterio que con
 	# humanos y bots: lo que se mueve hace ruido.
 	if target.is_in_group("wildlife"):
 		var wanim := str(target.get("current_anim_keyword")).to_lower()
 		if wanim.find("run") >= 0 or wanim.find("chase") >= 0 or wanim.find("trot") >= 0 or wanim.find("gallop") >= 0:
-			if dist <= 30.0:
+			if dist <= 30.0 * hm:
 				return true
 		elif wanim.find("walk") >= 0:
-			if dist <= 14.0:
+			if dist <= 14.0 * hm:
 				return true
 	var is_sprint: bool = bool(target.get_meta("sprinting", false)) or str(target.get("_puppet_anim")).to_lower().find("run") >= 0 or target.get("is_sprinting") == true
-	if is_sprint and dist <= 34.0:
+	if is_sprint and dist <= 34.0 * hm:
 		return true
 	var is_crouch: bool = (target.get("is_crouching") == true) or bool(target.get_meta("crouching", false))
 	var is_prone: bool = (target.get("is_prone") == true) or bool(target.get_meta("prone", false))
 	var is_moving: bool = bool(target.get_meta("moving", false)) or target.get("is_moving") == true or str(target.get("_puppet_anim")).to_lower().find("walk") >= 0
-	if is_moving and not is_crouch and not is_prone and dist <= 16.0:
+	if is_moving and not is_crouch and not is_prone and dist <= 16.0 * hm:
 		return true
 	var now_s := float(Time.get_ticks_msec()) / 1000.0
 	# A past shot is a clue at its origin, not continuous footsteps.
@@ -6520,7 +6627,10 @@ func notify_sound_event(actor_id: int, sound_pos: Vector3, kind: String, radius:
 		if proxy == null or not is_instance_valid(proxy) or bool(proxy.get_meta("proxy_dead", false)):
 			continue
 		var d := proxy.global_position.distance_to(sound_pos)
-		if d > radius:
+		# Atenuación acústica realista: muros, puertas cerradas y losas entre
+		# plantas amortiguan el sonido — el radio efectivo se contrae según la
+		# envolvente que separa al oyente de la fuente.
+		if d > CQB.effective_radius(self, proxy.global_position, sound_pos, radius):
 			continue
 		var same_team := actor_id > 0 and (actor_id == int(b.get("team_leader_id", 0)) or actor_id in _bot_team_ids(b))
 		var truce := actor_id > 0 and actor_id == int(b.get("_truce_peer", 0)) and float(b.get("_truce_t", 0.0)) > 0.0
@@ -6897,10 +7007,13 @@ func _bot_combat_step(b: Dictionary, foe: Node3D, delta: float) -> void:
 			forward = forward.normalized() if distance > 0.01 else Vector3.FORWARD
 			var side := Vector3(-forward.z, 0.0, forward.x)
 			var goal := Vector3.INF
+			# En estancias el paso lateral de campo abierto (2.4 m) estrella al
+			# bot contra tabiques y muebles — en CQB el desplazamiento es corto.
+			var step_amp := CQB.combat_step_amplitude(b)
 			for sign_side in [float(st["side"]), -float(st["side"])]:
-				var offset: Vector3 = side * float(sign_side) * 2.4
+				var offset: Vector3 = side * float(sign_side) * step_amp
 				if distance < 8.0:
-					offset = (-forward + side * sign_side * 0.45).normalized() * clampf(9.0 - distance, 2.4, 5.0)
+					offset = (-forward + side * sign_side * 0.45).normalized() * clampf(9.0 - distance, step_amp, 5.0)
 				var point: Vector3 = proxy.global_position + offset
 				point.y = _ground_y(point.x, point.z, proxy.global_position.y)
 				if absf(point.y - proxy.global_position.y) <= 0.65 and not _is_goal_blacklisted(b, point) and not _is_step_blocked(proxy.global_position, point):
@@ -6962,11 +7075,24 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 	var to_foe := fpos - proxy.global_position
 	to_foe.y = 0.0
 
+	# Capa CQB: anota el estado y fija _cqb_tight si el combate es interior.
+	# Las cotas resultantes (velocidad de aproximación, paso lateral corto,
+	# espacio para el arma larga) se aplican en las ramas de abajo.
+	CQB.engagement_tick(self, b, foe, delta)
+	var cqb_tight := bool(b.get("_cqb_tight", false))
+
 	# Un superviviente usa el mismo arsenal que un jugador: elige el arma
 	# segun la distancia — fusil, arco con flechas, arrojadiza o cuerpo a cuerpo.
 	var pick := _pick_fight_weapon(b, dist)
 	var weapon := str(pick.get("name", "Cuchillo"))
 	var wkind := str(pick.get("kind", "melee"))
+	# Espacio para el arma larga: dentro de una estancia un fusil no tiene
+	# recorrido a distancia de forcejeo — si lleva algo de filo, lo usa.
+	if cqb_tight and wkind == "rifle" and dist < CQB.LONG_GUN_MIN_SPACE + 1.4:
+		var melee_alt := _best_melee_weapon(proxy)
+		if not melee_alt.is_empty() and dist < CQB.LONG_GUN_MIN_SPACE:
+			wkind = "melee"
+			weapon = melee_alt
 	# Táctica con boleadoras: si lleva boleadoras y el rival no está trabado,
 	# bolearlo primero a media distancia (5..22 m) para frenarlo 6 s.
 	if wkind != "rifle" and _bot_item_count(proxy, "Boleadoras") > 0 and dist > 5.0 and dist <= 22.0:
@@ -6982,6 +7108,13 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 	var clear_los := _bot_clear_to_actor(proxy.global_position, foe)
 	if wkind == "rifle":
 		clear_los = clear_los and _bot_within_aim_sight(b, foe, dist, true)
+	# Ritmo de aproximación: en campo abierto la carga es a sprint; en interior
+	# sin visual el avance es de limpieza — deliberado, arma lista, paso corto.
+	var chase_speed := 6.4
+	var chase_anim := "run"
+	if cqb_tight:
+		chase_speed = CQB.advance_speed(b, clear_los)
+		chase_anim = "run" if clear_los else "walk"
 	if wkind == "rifle" and bool(b.get("gun_reloading", false)):
 		_bot_seek_ballistic_cover(b, foe, delta)
 		return
@@ -6991,7 +7124,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 		if not clear_los and aircraft != null:
 			_stop_bot_motion(b)
 		elif not clear_los:
-			_move_bot_towards(b, fpos, 6.4, delta, "run")
+			_bot_pursue_foe(b, foe, clear_los, chase_speed, chase_anim, delta)
 		else:
 			# Keep one standing support through sidesteps and firing pauses.
 			# Crouching belongs to actual cover/watch, not every trigger pause.
@@ -7012,14 +7145,19 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 			_bot_fire_rifle_at(b, foe, dmg, weapon)
 		return
 	if wkind == "rifle" and dist > 130.0:
-		# Demasiado lejos para el fusil: acercarse corriendo en zigzag
+		# Demasiado lejos para el fusil: acercarse corriendo en zigzag — hacia
+		# lo que el bot SABE del enemigo, no hacia su posición viva oculta.
+		var zig_base := fpos if clear_los else _bot_foe_estimated_pos(b, foe)
+		if zig_base == Vector3.INF:
+			_stop_bot_motion(b)
+			return
 		b["strafe_timer"] = float(b["strafe_timer"]) + delta
 		if float(b["strafe_timer"]) > 1.8:
 			b["strafe_dir"] = -float(b["strafe_dir"])
 			b["strafe_timer"] = 0.0
 		var side2 := Vector3(-to_foe.z, 0.0, to_foe.x).normalized() if to_foe.length_squared() > 0.01 else Vector3.RIGHT
-		var zig_goal := fpos + side2 * float(b["strafe_dir"]) * 5.0
-		_move_bot_towards(b, zig_goal, 6.4, delta, "run")
+		var zig_goal := zig_base + side2 * float(b["strafe_dir"]) * (1.2 if cqb_tight else 5.0)
+		_move_bot_towards(b, zig_goal, chase_speed, delta, chase_anim)
 		return
 
 	# Arco: consume una flecha por disparo, como un jugador. A distancia media
@@ -7030,7 +7168,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 		var sideb := Vector3(-to_foe.z, 0.0, to_foe.x).normalized() if to_foe.length_squared() > 0.01 else Vector3.RIGHT
 		if dist > 30.0 or not clear_los:
 			b["is_aiming"] = false
-			_move_bot_towards(b, fpos, 6.4, delta, "run")
+			_bot_pursue_foe(b, foe, clear_los, chase_speed, chase_anim, delta)
 		elif dist < 9.5 and to_foe.length_squared() > 0.01 and float(b["shoot_cooldown"]) > 0.15:
 			b["is_aiming"] = false
 			var back_dir := -to_foe.normalized()
@@ -7051,7 +7189,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 			_bot_fire_bow(b, foe, weapon)
 		return
 	if wkind == "bow" and dist > 46.0:
-		_move_bot_towards(b, fpos, 6.4, delta, "run")
+		_bot_pursue_foe(b, foe, clear_los, chase_speed, chase_anim, delta)
 		return
 
 	# Arrojadizas (lanzas, palo afilado, boleadoras): un lanzamiento cada pocos
@@ -7064,7 +7202,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 		var sidet := Vector3(-to_foe.z, 0.0, to_foe.x).normalized() if to_foe.length_squared() > 0.01 else Vector3.RIGHT
 		if dist > 26.0 or not clear_los:
 			b["is_aiming"] = false
-			_move_bot_towards(b, fpos, 6.4, delta, "run")
+			_bot_pursue_foe(b, foe, clear_los, chase_speed, chase_anim, delta)
 		elif dist < 8.5 and to_foe.length_squared() > 0.01 and float(b["shoot_cooldown"]) > 0.15:
 			b["is_aiming"] = false
 			var back_t := -to_foe.normalized()
@@ -7082,7 +7220,7 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 			_bot_fire_thrown(b, foe, weapon, wkind == "bola")
 		return
 	if wkind in ["thrown", "bola"] and dist > GameConst.BOT_THROW_EFFECTIVE_RANGE:
-		_move_bot_towards(b, fpos, 6.4, delta, "run")
+		_bot_pursue_foe(b, foe, clear_los, chase_speed, chase_anim, delta)
 		return
 
 	b["is_aiming"] = false
@@ -7113,7 +7251,20 @@ func _engage_foe(b: Dictionary, foe: Node3D, delta: float) -> void:
 				_apply_bot_damage_to_target(b, foe, melee_dmg * 0.45, "melee")
 				_reduce_bot_item_durability(proxy, melee_w, 1.5)
 	else:
-		_move_bot_towards(b, fpos, 6.5, delta, "run")
+		_bot_pursue_foe(b, foe, clear_los, 6.5 if not cqb_tight else chase_speed, "run" if not cqb_tight else chase_anim, delta)
+
+# Aproximación a un enemigo respetando lo que el bot SABE: con visual clara es
+# la posición real; sin ella, la última posición conocida con su error de
+# percepción — nunca la posición viva del nodo oculto (eso era un wallhack).
+# Sin pista alguna se detiene a la escucha: un superviviente no carga a ciegas.
+func _bot_pursue_foe(b: Dictionary, foe: Node3D, clear_los: bool, speed: float, anim: String, delta: float) -> void:
+	var goal := foe.global_position
+	if not clear_los:
+		goal = _bot_foe_estimated_pos(b, foe)
+		if goal == Vector3.INF:
+			_stop_bot_motion(b)
+			return
+	_move_bot_towards(b, goal, speed, delta, anim)
 
 # Distances between body origins, including the victim's capsule. The old
 # universal 3.6 m radius let fists/knives hit across a visible gap.
@@ -22333,6 +22484,7 @@ func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 		"failed_goals_list": _ai_veto_snapshot(mem.get("failed_goals", {}), "act", 6),
 		"unreachable_list": _ai_veto_snapshot(mem.get("unreachable_pois", {}), "", 6, UNREACHABLE_VETO_TTL),
 		"foe_intel": _foe_intel_snapshot(b),
+		"cqb": CQB.snapshot(b),
 		"groq_stats": {
 			"status": _ai_conn_status,
 			"calls_day": _ai_calls_day,

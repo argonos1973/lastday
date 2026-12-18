@@ -359,6 +359,7 @@ func hot_house_escape() -> void:
 	var pit := WorldAction.new()
 	world.add_child(pit)
 	pit.position = fire
+	pit.action_type = "light_campfire"
 	world.world_actions_by_id["hot_house"] = pit
 	check(world._net_campfire_lit("hot_house","TestHouseFire",fire),"house 10 fire is burning")
 	var door := world.get_node("Casa abandonada 10 Door") as Door

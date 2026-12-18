@@ -1255,6 +1255,31 @@ function renderBots(data) {
       })()}
 
       ${(() => {
+        // CQB interior: estado del combate en espacios cerrados — activación,
+        // fuente de percepción, retirada, bloqueos de navegación y cierre.
+        const cq = b.cqb || {};
+        if (!cq.active && !cq.end_reason) return "";
+        const ST = {alert: "⚠ alerta", engage: "⚔ enfrentamiento", search: "🔍 búsqueda", withdraw: "🏃 retirada", hide: "🫥 ocultación", hold: "🛡 defensa de posición"};
+        const KIND = {house: "casa", city: "edificio urbano", tower: "torre del reloj", station: "estación", tent: "tienda", watchtower: "atalaya"};
+        const RSN = {seen: "contacto visual", heard: "ruido interior", told: "aviso de aliado", gunshot: "disparo", cornered: "acorralado", unarmed: "desarmado"};
+        const WSN = {wounded: "herido", unarmed: "desarmado", outgunned: "inferioridad de fuego", blood_loss: "hemorragia crítica", advised: "consejo táctico", retreat: "repliegue"};
+        const ESN = {threat_faded: "la amenaza se desvaneció", exited_building: "salió del edificio"};
+        const stCol = cq.state === "engage" ? "var(--danger)" : (cq.state === "withdraw" || cq.state === "hide" ? "var(--warn)" : "var(--accent)");
+        const rows = [];
+        if (cq.active) {
+          rows.push(`<div class="meta-line">Estado: <b style="color:${stCol}">${esc(ST[cq.state] || cq.state)}</b> en ${esc(KIND[cq.kind] || cq.kind || "interior")} · lleva ${esc(fmtDur(cq.since_s || 0))}</div>`);
+          rows.push(`<div class="meta-line">Activado por: <b>${esc(RSN[cq.reason] || cq.reason || "—")}</b>${cq.perception_src ? ` · fuente vigente: <b>${esc(RSN[cq.perception_src] || cq.perception_src)}</b>` : ""}${cq.threat_key ? ` · amenaza: <b>${esc(cq.threat_key)}</b>` : ""}</div>`);
+          if (cq.withdraw_reason) rows.push(`<div class="meta-line">Motivo de retirada: <b>${esc(WSN[cq.withdraw_reason] || cq.withdraw_reason)}</b></div>`);
+          if ((cq.nav_blocks|0) > 0) rows.push(`<div class="meta-line" style="color:var(--warn)">Bloqueos de navegación en interior: <b>${cq.nav_blocks|0}</b></div>`);
+        } else {
+          rows.push(`<div class="meta-line">CQB finalizado: <b>${esc(ESN[cq.end_reason] || cq.end_reason)}</b> · hace ${esc(fmtDur(cq.end_s || 0))}</div>`);
+        }
+        return `<details class="sec" data-sec id="sec_${b.bot_id}_cqb"><summary class="section-label">CQB Interior — ${cq.active ? esc(ST[cq.state] || cq.state) : "inactivo"}</summary>
+        <div class="decision-box" style="border-left-color:${stCol}">${rows.join("")}</div></details>`;
+      })()}
+
+
+      ${(() => {
         // Curriculum de supervivencia: causas de muerte aprendidas — lo que
         // mas le mato es lo que mas aprendio a evitar.
         const dl = Object.entries(b.death_lessons || {}).sort((a, c) => Number(c[1]) - Number(a[1])).slice(0, 8);
