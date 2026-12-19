@@ -210,6 +210,9 @@ const CLOTHING_PRIORITY := {
 
 var world: Node = null
 var _last_step_block_diag: Dictionary = {}
+var _door_portals_cache: Array = []
+var _door_portals_world := 0
+var _door_portals_blockers := -1
 var bots: Dictionary = {} # bot_id -> Dictionary state
 var _pelt_clothing_recipes: Array = []
 var _sync_accum := 0.0
@@ -15209,6 +15212,237 @@ func _is_in_any_building_3d(pos: Vector3) -> bool:
 		return true
 	return false
 
+# Commitment through a hinged doorway. Strategic goals may legitimately change
+# while the body is already in the jamb; reversing there is what reads as
+# indecision. A stable crossing keeps its exact goal. If the goal flips after
+# the body owns the opening, the bot finishes crossing to a safe point on the
+# other side, then gets a short reassessment beat before any non-urgent reverse.
+const BOT_PORTAL_COMMIT_MS := 2800
+const BOT_PORTAL_HOLD_MS := 1250
+const BOT_PORTAL_DECIDE_MS := 650
+const BOT_PORTAL_MAX_HOLD_MS := 4200
+const BOT_PORTAL_ENTER_ALONG := -1.45
+const BOT_PORTAL_CITY_EXIT_ALONG := 2.35
+const BOT_PORTAL_HOUSE_EXIT_ALONG := 4.2
+const BOT_PORTAL_ARM_ALONG := 1.55
+const BOT_PORTAL_ARM_ACROSS := 0.82
+
+func _door_portal_defs() -> Array:
+	if world == null or not ("wildlife_blockers" in world):
+		return []
+	var world_id := int(world.get_instance_id())
+	var count := int(world.wildlife_blockers.size())
+	if world_id == _door_portals_world and count == _door_portals_blockers:
+		return _door_portals_cache
+	_door_portals_world = world_id
+	_door_portals_blockers = count
+	_door_portals_cache.clear()
+	for bi in range(count):
+		var blk = world.wildlife_blockers[bi]
+		if not (blk is Dictionary):
+			continue
+		var dblk: Dictionary = blk
+		if not dblk.has("house_bounds") or bool(dblk.get("barn_door_always_open", false)):
+			continue
+		var bpos: Vector3 = dblk.get("pos", Vector3.ZERO)
+		var hb: Rect2 = dblk["house_bounds"]
+		var dc: Vector3 = world._blocker_door_center(dblk, bpos, hb) if world.has_method("_blocker_door_center") else dblk.get("door_center", dblk.get("door_pos", Vector3.INF))
+		var door_obj = dblk.get("door", null)
+		if not dc.is_finite() and door_obj is Node3D and is_instance_valid(door_obj):
+			dc = (door_obj as Node3D).global_position
+		if not dc.is_finite():
+			continue
+		var out_dir: Vector2 = world._blocker_door_out_dir(dblk, bpos, hb) if world.has_method("_blocker_door_out_dir") else dblk.get("door_out_dir", Vector2(0.0, 1.0))
+		if out_dir.length_squared() < 0.01:
+			out_dir = Vector2(0.0, 1.0)
+		_door_portals_cache.append({
+			"id": "blocker_%d" % bi,
+			"blocker": bi,
+			"center": dc,
+			"out": out_dir.normalized(),
+			"bounds": hb,
+			"city": int(dblk.get("city_building_index", -1)),
+		})
+	return _door_portals_cache
+
+func _nearest_door_portal(cur: Vector3, max_dist: float = 5.6) -> Dictionary:
+	var best := {}
+	var best_d := max_dist
+	for portal_v in _door_portal_defs():
+		var portal: Dictionary = portal_v
+		var center: Vector3 = portal["center"]
+		var d := Vector2(cur.x - center.x, cur.z - center.z).length()
+		if d < best_d:
+			best_d = d
+			best = portal
+	return best
+
+func _door_portal_for_id(id: String) -> Dictionary:
+	for portal_v in _door_portal_defs():
+		var portal: Dictionary = portal_v
+		if str(portal.get("id", "")) == id:
+			return portal
+	return {}
+
+func _door_portal_contains(portal: Dictionary, pos: Vector3) -> bool:
+	var city_idx := int(portal.get("city", -1))
+	if city_idx >= 0:
+		return _find_city_building_for_pos(pos, 0.0) == city_idx
+	var hb: Rect2 = portal["bounds"]
+	return hb.grow(-0.25).has_point(Vector2(pos.x, pos.z))
+
+func _door_portal_hold_exempt(b: Dictionary) -> bool:
+	var act := str(b.get("_act", ""))
+	if act in ["water_escape", "predator", "foe", "cover", "firstaid", "search_foe", "cqb_alert", "flinch",
+			"alert", "fire_rescue", "cold_escape", "cool_off", "warm_up", "trip_water"]:
+		return true
+	if act == "drink" and float(b.get("thirst", 100.0)) < 32.0:
+		return true
+	var st: SurvivalStats = b.get("vstats")
+	var overheated := st != null and st.body_temperature >= GameConst.BOT_HEAT_ALERT_TEMP
+	return float(b.get("health", 100.0)) < 35.0 \
+		or float(b.get("thirst", 100.0)) < 20.0 \
+		or float(b.get("hunger", 100.0)) < 15.0 \
+		or overheated \
+		or _bot_is_freezing(b)
+
+func _active_door_portal_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> Vector3:
+	var commit: Dictionary = b.get("_door_portal_commit", {})
+	if commit.is_empty():
+		return Vector3.INF
+	var wp: Vector3 = commit.get("wp", Vector3.INF)
+	var center: Vector3 = commit.get("center", Vector3.INF)
+	if not wp.is_finite() or not center.is_finite():
+		b.erase("_door_portal_commit")
+		return Vector3.INF
+	var portal := _door_portal_for_id(str(commit.get("portal", "")))
+	if portal.is_empty():
+		b.erase("_door_portal_commit")
+		return Vector3.INF
+	var now := Time.get_ticks_msec()
+	var out_dir: Vector2 = commit.get("out", Vector2(0.0, 1.0))
+	var along := (Vector2(cur.x, cur.z) - Vector2(center.x, center.z)).dot(out_dir)
+	var target_along := float(commit.get("along", 0.0))
+	var dir := float(commit.get("dir", 1.0))
+	var complete := along <= target_along + 0.08 if dir < 0.0 else along >= target_along - 0.08
+	var end_inside := bool(commit.get("end_inside", false))
+	if complete:
+		b.erase("_door_portal_commit")
+		if _door_portal_contains(portal, cur) == end_inside \
+				and (_door_portal_contains(portal, goal) != end_inside or bool(commit.get("reversed", false))) \
+				and not _door_portal_hold_exempt(b):
+			# Only a reversal creates a reassessment beat. Continuing in the
+			# original direction should remain fluid rather than adding a pause
+			# after every ordinary doorway crossing.
+			var goal_side := _door_portal_contains(portal, goal)
+			# The legacy eight-second exit cache belongs to an uninterrupted
+			# departure. Once this crossing is being reconsidered it must not
+			# keep pulling the actor back outside after the reassessment ends.
+			b.erase("_building_exit_wp")
+			b.erase("_building_exit_until")
+			b["_door_portal_hold"] = {"until": now + BOT_PORTAL_HOLD_MS,
+				"max_until": now + BOT_PORTAL_MAX_HOLD_MS,
+				"portal": str(commit.get("portal", "")), "end_inside": end_inside,
+				"goal_side": goal_side, "goal_since": now}
+		return Vector3.INF
+	var center_d := Vector2(cur.x - center.x, cur.z - center.z).length()
+	if now >= int(commit.get("until", 0)) or center_d > 8.5:
+		b.erase("_door_portal_commit")
+		return Vector3.INF
+	if _door_portal_contains(portal, goal) != end_inside:
+		# A genuine emergency may turn even inside the frame; the commitment is
+		# only meant to reject ordinary high-level indecision.
+		if _door_portal_hold_exempt(b):
+			b.erase("_door_portal_commit")
+			return Vector3.INF
+		# This is the sole case that rewrites movement: the goal flipped while
+		# the body already owned the jamb. With the original goal unchanged the
+		# actor keeps the exact resolver output all the way through the doorway.
+		# Remember that noise even if it flickers back on the completion tick.
+		commit["reversed"] = true
+		b["_door_portal_commit"] = commit
+		b.erase("_building_exit_wp")
+		b.erase("_building_exit_until")
+		return wp
+	return Vector3.INF
+
+func _door_portal_hold_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> Vector3:
+	var hold: Dictionary = b.get("_door_portal_hold", {})
+	if hold.is_empty():
+		return Vector3.INF
+	var now := Time.get_ticks_msec()
+	if _door_portal_hold_exempt(b):
+		b.erase("_door_portal_hold")
+		return Vector3.INF
+	var portal := _door_portal_for_id(str(hold.get("portal", "")))
+	if portal.is_empty():
+		b.erase("_door_portal_hold")
+		return Vector3.INF
+	var center: Vector3 = portal.get("center", Vector3.INF)
+	var cur_inside := _door_portal_contains(portal, cur)
+	if cur_inside != bool(hold.get("end_inside", false)) \
+			or (center.is_finite() and Vector2(cur.x - center.x, cur.z - center.z).length() > 7.0):
+		b.erase("_door_portal_hold")
+		return Vector3.INF
+	var goal_inside := _door_portal_contains(portal, goal)
+	if goal_inside != bool(hold.get("goal_side", false)):
+		hold["goal_side"] = goal_inside
+		hold["goal_since"] = now
+	var stable_goal := now - int(hold.get("goal_since", now)) >= BOT_PORTAL_DECIDE_MS
+	if now >= int(hold.get("max_until", 0)):
+		b.erase("_door_portal_hold")
+		return Vector3.INF
+	if goal_inside == cur_inside:
+		# The flicker vanished: require only a short stable confirmation, then
+		# resume the original direction without an artificial dwell.
+		if stable_goal:
+			b.erase("_door_portal_hold")
+			return Vector3.INF
+		return cur
+	if now >= int(hold.get("until", 0)) and stable_goal:
+		b.erase("_door_portal_hold")
+		return Vector3.INF
+	return cur
+
+func _begin_door_portal_commitment(b: Dictionary, cur: Vector3, waypoint: Vector3) -> void:
+	if not waypoint.is_finite() or b.has("_door_portal_commit"):
+		return
+	var portal := _nearest_door_portal(cur)
+	if portal.is_empty():
+		return
+	var center: Vector3 = portal["center"]
+	var out_dir: Vector2 = portal["out"]
+	var side_dir := Vector2(-out_dir.y, out_dir.x)
+	var p_cur := Vector2(cur.x, cur.z)
+	var p_wp := Vector2(waypoint.x, waypoint.z)
+	var rel := p_cur - Vector2(center.x, center.z)
+	var along := rel.dot(out_dir)
+	var across := absf(rel.dot(side_dir))
+	# Arm only once the body is in the physical opening. Committing several
+	# metres outside would make an early, legitimate change of mind look robotic.
+	if absf(along) > BOT_PORTAL_ARM_ALONG or across > BOT_PORTAL_ARM_ACROSS:
+		return
+	var cur_inside := _door_portal_contains(portal, cur)
+	var wp_inside := _door_portal_contains(portal, waypoint)
+	if cur_inside == wp_inside:
+		return
+	var wp_along := (p_wp - Vector2(center.x, center.z)).dot(out_dir)
+	var entering := not cur_inside
+	if entering and wp_along > 0.15:
+		return
+	if not entering and wp_along < -0.15:
+		return
+	var exit_along := BOT_PORTAL_CITY_EXIT_ALONG if int(portal.get("city", -1)) >= 0 else BOT_PORTAL_HOUSE_EXIT_ALONG
+	var target_along := BOT_PORTAL_ENTER_ALONG if entering else exit_along
+	if entering and along <= target_along + 0.1:
+		return
+	if not entering and along >= target_along - 0.1:
+		return
+	var target := Vector3(center.x + out_dir.x * target_along, cur.y, center.z + out_dir.y * target_along)
+	b["_door_portal_commit"] = {"portal": str(portal.get("id", "")), "wp": target,
+		"center": center, "out": out_dir, "along": target_along, "dir": -1.0 if entering else 1.0,
+		"end_inside": entering, "until": Time.get_ticks_msec() + BOT_PORTAL_COMMIT_MS}
+
 func _try_open_building_door(b: Dictionary, cur: Vector3, door_world: Vector3) -> bool:
 	if world == null or not world.has_method("bot_try_open_door_at"):
 		return false
@@ -15306,16 +15540,33 @@ func _resolve_tent_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
 	return goal
 
 func _resolve_building_interior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> Vector3:
-	# Finish crossing the doorway before returning to outdoor steering. The
-	# inside test stops at the wall, while the actor still overlaps the jamb.
+	# Portal commitment is reactive: a stable crossing keeps the resolver's
+	# exact output, while a mid-jamb reversal first reaches the safe side.
+	var active_portal := _active_door_portal_waypoint(b, cur, goal)
+	if active_portal.is_finite():
+		return active_portal
+	var held_portal := _door_portal_hold_waypoint(b, cur, goal)
+	if held_portal.is_finite():
+		return held_portal
 	var exit_wp: Vector3 = b.get("_building_exit_wp", Vector3.INF)
 	if exit_wp.is_finite():
 		var distance := Vector2(cur.x - exit_wp.x, cur.z - exit_wp.z).length()
 		if distance > 0.2 and distance < 6.0 and Time.get_ticks_msec() < int(b.get("_building_exit_until", 0)):
-			return exit_wp
-		b.erase("_building_exit_wp")
-		b.erase("_building_exit_until")
+			# Exit momentum only protects an uninterrupted departure. Once the
+			# actor is outside and the stable destination is indoors again, a
+			# human simply turns around; the stale cache must not drag it away.
+			if not _is_in_any_building_3d(cur) and _is_in_any_building_3d(goal):
+				b.erase("_building_exit_wp")
+				b.erase("_building_exit_until")
+			else:
+				return exit_wp
+		else:
+			b.erase("_building_exit_wp")
+			b.erase("_building_exit_until")
 	var waypoint := _resolve_building_interior_waypoint_uncached(b, cur, goal)
+	# Track ownership of the jamb without rewriting a stable crossing. Only a
+	# later reversal uses the safe-side waypoint stored by this commitment.
+	_begin_door_portal_commitment(b, cur, waypoint)
 	if waypoint != goal and _is_in_any_building_3d(cur) and not _is_in_any_building_3d(waypoint) and cur.distance_to(waypoint) < 6.0:
 		b["_building_exit_wp"] = waypoint
 		b["_building_exit_until"] = Time.get_ticks_msec() + 8000
@@ -16109,6 +16360,14 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 			anim_name = "walk"
 			speed *= 0.75
 	var cur := proxy.global_position
+	# A deliberate reassessment at a door is a decision, not a stuck window.
+	# Anchor both recovery clocks before the zero-distance hold can return early;
+	# otherwise an already warm stuck timer fires as soon as movement resumes.
+	if b.has("_door_portal_hold"):
+		b["stuck_timer"] = 0.0
+		b["last_move_pos"] = cur
+		b["macro_timer"] = 0.0
+		b["macro_pos"] = cur
 	var road_goal := raw_goal if not _bot_tower_at(cur, true).is_empty() else _resolve_mountain_road_waypoint(cur, raw_goal)
 	var goal := _resolve_building_interior_waypoint(b, cur, road_goal)
 	var exterior_goal := _building_exterior_waypoint(b,cur,goal)

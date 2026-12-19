@@ -324,6 +324,261 @@ func city_thirst_traps(city: Node3D, b: Dictionary) -> void:
 		actor.position = building.to_global(Vector3(1.12, .1, 6.24))
 		await travel(building.to_global(Vector3(.15, .12, 4.6)), "city_%02d entry from outside door margin" % (index + 1))
 
+# Reproduces the visible "should I enter or not?" failure: the strategic/reactive
+# target may legitimately change while the actor is already inside the doorway.
+# A human finishes the step through the portal and then reassesses; reversing in
+# the jamb reads as hesitation and wedges the actor against the frame.
+func door_commitment_reversal() -> void:
+	var house_center := Vector3(-35.0, 0.0, -40.0)
+	var door_center := Vector3(-34.85, 0.1, -35.75)
+	var inside_goal := house_center + Vector3(0.0, 0.1, 0.0)
+	var outside_goal := door_center + Vector3(0.0, 0.0, 7.0)
+	var door6 := world.get_node("Casa abandonada 6 Door") as Door
+	door6.set_open(true, false)
+	if door6._tween != null:
+		door6._tween.custom_step(1.0)
+	world._server_door_states[door6.name] = true
+	world._refresh_nav_door_caches()
+
+	# A stable entry must keep the exact interior goal: the commitment is a
+	# reversal guard, not a return to the discarded inner-jamb waypoint.
+	var aligned_outside := door_center + Vector3(0.0, 0.0, 0.35)
+	var stable_probe := bot()
+	var stable_wp: Vector3 = manager._resolve_building_interior_waypoint(stable_probe, aligned_outside, inside_goal)
+	check(stable_wp == inside_goal,
+		"door commitment does not rewrite an aligned stable entry goal (wp=%s goal=%s)" % [stable_wp, inside_goal])
+
+	# A stale uninterrupted-exit cache must not pull the bot away when it has
+	# genuinely finished leaving and its stable destination is back indoors.
+	var cache_probe := bot()
+	var stale_exit := door_center + Vector3(0.0, 0.0, 4.2)
+	cache_probe["_building_exit_wp"] = stale_exit
+	cache_probe["_building_exit_until"] = Time.get_ticks_msec() + 8000
+	var reentry_wp: Vector3 = manager._resolve_building_interior_waypoint(cache_probe, door_center + Vector3(0.0, 0.0, 2.0), inside_goal)
+	check(reentry_wp != stale_exit,
+		"stable indoor reentry supersedes the stale uninterrupted-exit cache (wp=%s)" % reentry_wp)
+
+	# Entering: once the body is in the opening, flipping the high-level target
+	# back outside must not pull the bot out before it reaches the inner side.
+	actor.position = door_center + Vector3(0.0, 0.0, 2.4)
+	var b := bot()
+	var reversed := false
+	var reverse_z := 0.0
+	var crossed_inside := false
+	var backed_out_before_crossing := false
+	var reversed_out := false
+	for tick in 600:
+		if not reversed and actor.position.z <= door_center.z:
+			reversed = true
+			reverse_z = actor.position.z
+		manager._move_bot_towards(b, outside_goal if reversed else inside_goal, 3.8, 0.05, "walk")
+		if reversed:
+			if actor.position.z <= door_center.z - 1.1:
+				crossed_inside = true
+			if not crossed_inside and actor.position.z >= reverse_z + 0.35:
+				backed_out_before_crossing = true
+				break
+			if crossed_inside and actor.position.z >= door_center.z + 1.6:
+				reversed_out = true
+				break
+		if tick % 3 == 0:
+			await physics_frame
+	print("door commitment entry: reversed=%s reverse_z=%.2f pos=%s crossed=%s backed_out=%s out=%s" %
+		[reversed, reverse_z, actor.position, crossed_inside, backed_out_before_crossing, reversed_out])
+	check(reversed, "door commitment entry reaches the doorway before the rehearsal reversal")
+	check(crossed_inside and not backed_out_before_crossing,
+		"door commitment entry finishes crossing before reconsidering (pos=%s crossed=%s backed_out=%s)" % [actor.position, crossed_inside, backed_out_before_crossing])
+	check(reversed_out, "a stable reversal is deliberately reconsidered after the safe crossing, not permanently latched")
+
+	# High-level reactive goals can flicker when two stimuli compete. Once the
+	# crossing has been completed, that noise must not drag the body back through
+	# the portal: wait for one side of the decision to remain stable instead.
+	actor.position = door_center + Vector3(0.0, 0.0, 2.4)
+	var fb := bot()
+	var reverse_started := false
+	var flickering := false
+	var flicker_started_msec := 0
+	var flicker_ticks := 0
+	var escaped_during_flicker := false
+	for tick in 600:
+		var target := inside_goal
+		if not reverse_started and actor.position.z <= door_center.z:
+			reverse_started = true
+		if reverse_started and not flickering:
+			target = outside_goal
+			if actor.position.z <= door_center.z - 1.1:
+				flickering = true
+		elif flickering:
+			target = inside_goal if tick % 2 == 0 else outside_goal
+			flicker_ticks += 1
+		manager._move_bot_towards(fb, target, 3.8, 0.05, "walk")
+		if flickering:
+			if flicker_started_msec == 0:
+				flicker_started_msec = Time.get_ticks_msec()
+			if actor.position.z >= door_center.z + 0.8:
+				escaped_during_flicker = true
+				break
+			if Time.get_ticks_msec() - flicker_started_msec >= 1800:
+				break
+		await physics_frame
+	print("door commitment flicker: reverse_started=%s flickering=%s ticks=%d pos=%s escaped=%s" %
+		[reverse_started, flickering, flicker_ticks, actor.position, escaped_during_flicker])
+	check(reverse_started and flickering, "door commitment flicker reaches the committed inner side before noise starts")
+	check(not escaped_during_flicker,
+		"door commitment ignores inside/outside goal flicker instead of reversing through the portal (pos=%s)" % actor.position)
+	var reached_inside := false
+	for tick in 180:
+		manager._move_bot_towards(fb, inside_goal, 3.8, 0.05, "walk")
+		if actor.position.distance_to(inside_goal) < 0.55:
+			reached_inside = true
+			break
+		await physics_frame
+	check(reached_inside, "door commitment resumes the stable inside goal after the flicker (pos=%s)" % actor.position)
+
+	# Commitment must not become a trap: an urgent tactical reversal may leave
+	# the portal immediately instead of walking farther into danger.
+	actor.position = door_center + Vector3(0.0, 0.0, 2.4)
+	var eb := bot()
+	eb["_act"] = "predator"
+	var urgent_reversed := false
+	var urgent_reverse_z := 0.0
+	var urgent_crossed := false
+	var urgent_backed_out := false
+	for tick in 240:
+		if not urgent_reversed and actor.position.z <= door_center.z:
+			urgent_reversed = true
+			urgent_reverse_z = actor.position.z
+		manager._move_bot_towards(eb, outside_goal if urgent_reversed else inside_goal, 3.8, 0.05, "walk")
+		if urgent_reversed:
+			if actor.position.z <= door_center.z - 1.1:
+				urgent_crossed = true
+				break
+			if actor.position.z >= urgent_reverse_z + 0.45:
+				urgent_backed_out = true
+				break
+		await physics_frame
+	check(urgent_reversed and urgent_backed_out and not urgent_crossed,
+		"urgent threat reversal can leave the doorway immediately (reversed=%s backed=%s crossed=%s pos=%s)" %
+		[urgent_reversed, urgent_backed_out, urgent_crossed, actor.position])
+
+	# Completion-tick noise is still noise: once a reversal owned the crossing,
+	# flicking back to the original side on that exact tick must not erase the
+	# reassessment memory.
+	var completion_pos := door_center + Vector3(0.0, 0.0, -1.5)
+	var portal := manager._nearest_door_portal(completion_pos)
+	var memory_bot := bot()
+	memory_bot["_door_portal_commit"] = {
+		"portal": str(portal.get("id", "")), "wp": completion_pos,
+		"center": door_center, "out": portal.get("out", Vector2(0.0, 1.0)),
+		"along": -1.45, "dir": -1.0, "end_inside": true,
+		"until": Time.get_ticks_msec() + 1000, "reversed": true,
+	}
+	manager._active_door_portal_waypoint(memory_bot, completion_pos, inside_goal)
+	check(memory_bot.has("_door_portal_hold"),
+		"door commitment remembers reversal noise even when the completion tick flickers back inside")
+	actor.position = completion_pos
+	memory_bot = bot()
+	memory_bot["_door_portal_hold"] = {"until": Time.get_ticks_msec() + 1000,
+		"max_until": Time.get_ticks_msec() + 2000, "portal": str(portal.get("id", "")),
+		"end_inside": true, "goal_side": true, "goal_since": Time.get_ticks_msec()}
+	memory_bot["stuck_timer"] = 1.9
+	memory_bot["macro_timer"] = 5.9
+	manager._move_bot_towards(memory_bot, inside_goal, 3.8, 0.05, "walk")
+	check(float(memory_bot.get("stuck_timer", 1.0)) == 0.0 and float(memory_bot.get("macro_timer", 1.0)) == 0.0,
+		"door reassessment resets stuck recovery clocks before the stationary hold returns")
+
+func door_commitment_exit_reversal() -> void:
+	# Exits use the same commitment in the opposite direction: once the body is
+	# in the frame, a reversed indoor target must wait for the outer safe side.
+	var house_center := Vector3(-35.0, 0.0, -40.0)
+	var door_center := Vector3(-34.85, 0.1, -35.75)
+	var inside_goal := house_center + Vector3(0.0, 0.1, 0.0)
+	var outside_goal := door_center + Vector3(0.0, 0.0, 7.0)
+	var door6 := world.get_node("Casa abandonada 6 Door") as Door
+	door6.set_open(true, false)
+	if door6._tween != null:
+		door6._tween.custom_step(1.0)
+	world._server_door_states[door6.name] = true
+	world._refresh_nav_door_caches()
+	actor.position = door_center + Vector3(0.0, 0.0, -1.4)
+	var b := bot()
+	var reversed := false
+	var reverse_z := 0.0
+	var crossed_outside := false
+	var backed_in_before_crossing := false
+	var reversed_in := false
+	for tick in 600:
+		if not reversed and actor.position.z >= door_center.z - 0.10:
+			reversed = true
+			reverse_z = actor.position.z
+		manager._move_bot_towards(b, inside_goal if reversed else outside_goal, 3.8, 0.05, "walk")
+		if reversed:
+			if actor.position.z >= door_center.z + 1.5:
+				crossed_outside = true
+			if not crossed_outside and actor.position.z <= reverse_z - 0.35:
+				backed_in_before_crossing = true
+				break
+			if crossed_outside and actor.position.z <= door_center.z - 1.2:
+				reversed_in = true
+				break
+		if tick % 3 == 0:
+			await physics_frame
+	print("door commitment exit: reversed=%s reverse_z=%.2f pos=%s crossed=%s backed_in=%s in=%s" %
+		[reversed, reverse_z, actor.position, crossed_outside, backed_in_before_crossing, reversed_in])
+	check(reversed, "door commitment exit reaches the doorway before the rehearsal reversal")
+	check(crossed_outside and not backed_in_before_crossing,
+		"door commitment exit finishes crossing before reconsidering (pos=%s crossed=%s backed_in=%s)" % [actor.position, crossed_outside, backed_in_before_crossing])
+	check(reversed_in, "a stable indoor reversal is deliberately reconsidered after the safe exit")
+
+func city_door_commitment_reversal(city: Node3D) -> void:
+	# Same reversal in a rotated city facade: the commitment must be expressed
+	# in the doorway's local in/out axis, never in world Z.
+	var index := 11 # city_12, yaw PI
+	var building: Node3D = city.buildings[index]
+	var def: Dictionary = CityBlock.BUILDINGS[index]
+	var door := building.get_node(str(def.id) + "_door") as Door
+	door.set_open(true, false)
+	if door._tween != null:
+		door._tween.custom_step(1.0)
+	world._server_door_states[door.name] = true
+	world._refresh_nav_door_caches()
+	var door_local := Vector3(0.15, 0.12, 6.08)
+	var inside_goal := building.to_global(Vector3(0.15, 0.12, 2.4))
+	var outside_goal := building.to_global(Vector3(0.15, 0.12, 9.6))
+	actor.global_position = building.to_global(Vector3(0.15, 0.12, 8.35))
+	var b := bot()
+	var reversed := false
+	var reverse_z := 0.0
+	var crossed_inside := false
+	var backed_out_before_crossing := false
+	var reversed_out := false
+	for tick in 600:
+		var lc := building.to_local(actor.global_position)
+		if not reversed and lc.z <= door_local.z:
+			reversed = true
+			reverse_z = lc.z
+		manager._move_bot_towards(b, outside_goal if reversed else inside_goal, 3.8, 0.05, "walk")
+		lc = building.to_local(actor.global_position)
+		if reversed:
+			if lc.z <= door_local.z - 1.1:
+				crossed_inside = true
+			if not crossed_inside and lc.z >= reverse_z + 0.35:
+				backed_out_before_crossing = true
+				break
+			if crossed_inside and lc.z >= door_local.z + 1.6:
+				reversed_out = true
+				break
+		if door._tween != null and door._tween.is_running():
+			door._tween.custom_step(0.05)
+		if tick % 3 == 0:
+			await physics_frame
+	print("city door commitment: reversed=%s reverse_z=%.2f local=%s crossed=%s backed_out=%s out=%s" %
+		[reversed, reverse_z, building.to_local(actor.global_position), crossed_inside, backed_out_before_crossing, reversed_out])
+	check(reversed, "rotated city door reaches the portal before the rehearsal reversal")
+	check(crossed_inside and not backed_out_before_crossing,
+		"rotated city door finishes entry before reconsidering (local=%s crossed=%s backed_out=%s)" % [building.to_local(actor.global_position), crossed_inside, backed_out_before_crossing])
+	check(reversed_out, "rotated city door stable reversal is reconsidered after the safe crossing")
+
 func mixed_building_departures(city: Node3D) -> void:
 	world._remote_tent_pos = Vector3(460, 0, 0)
 	world._create_tent_shell_colliders(world._remote_tent_pos, 120, "RaidTentWalls", "RaidTentRoof")
@@ -440,6 +695,14 @@ func run() -> void:
 	root.add_child(actor)
 	await physics_frame
 	await physics_frame
+	await door_commitment_reversal()
+	await door_commitment_exit_reversal()
+	await city_door_commitment_reversal(city)
+	if "--door-commit-only" in OS.get_cmdline_user_args():
+		print("BotHouseTraversal door commitment: checks=%d errors=%d" % [checks, errors])
+		actor.free(); manager.free(); world.free()
+		quit(1 if errors else 0)
+		return
 	for h in world._HOUSE_SHELL_LAYOUT:
 		var center := Vector3(h[2],0,h[3])
 		var target := center+Vector3(0,0,-1)
