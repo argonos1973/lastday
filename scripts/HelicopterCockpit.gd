@@ -61,6 +61,16 @@ class Linkage:
 			"left_foot_pole":Vector3(.16,1.55,-1.65), "right_foot_pole":Vector3(.91,1.49,-1.65),
 			"left_foot":_left.position, "right_foot":_right.position}
 
+	# The copilot stick mirrors the pilot's and its geometry is the same
+	# part, so the grip rides at the same local offset inside the hinge.
+	func copilot_pose(seat: Vector3) -> Dictionary:
+		var frame := _copilot.basis * Basis(Vector3.UP, deg_to_rad(CYCLIC_YAW))
+		var backrest := Basis(Vector3.RIGHT, .10) * Basis(Vector3.UP, PI)
+		return {"clip":"CrewPort", "t":0.0, "helm":false,
+			"seat":Transform3D(backrest, seat), "hip_lift":0.0,
+			"right":_copilot.transform * _grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
+			"left_foot":Vector3(-.28, .84, -1.83), "right_foot":Vector3(-.62, .84, -1.83)}
+
 var mode := EXTERIOR
 var _look := Vector2.ZERO
 var _near: float

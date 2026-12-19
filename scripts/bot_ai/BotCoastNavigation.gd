@@ -6,6 +6,10 @@ var river := River.new()
 const SEA_CELL:=4.0
 const HULL_CLEARANCE:=3.2
 var _sea: AStarGrid2D
+## Deep-keel variants of the sea graph, keyed by quantized requirements:
+## a 15 m cruiser cannot pivot where a rowboat barely floats, so every draft
+## class gets its own solid map instead of sharing the .32 m rowing floor.
+var _sea_grids: Dictionary={}
 var _islands: Dictionary={}
 var _open_sea_cache: Dictionary={}
 
@@ -35,7 +39,7 @@ static func island_at(pos: Vector3) -> int:
 	return best
 
 func prepare(world) -> void:
-	_build_sea()
+	_build_sea(.32, HULL_CLEARANCE)
 	for island in range(Coast.ISLANDS.size()+1):
 		island_nav(world,island)
 
@@ -99,37 +103,43 @@ func island_nav(world, island: int) -> NavPathfinding:
 	_islands[island]=nav
 	return nav
 
-func _safe_water(pos: Vector3) -> bool:
-	if not Coast.BOUNDS.grow(-HULL_CLEARANCE).has_point(Vector2(pos.x,pos.z)):
+func _safe_water(pos: Vector3, draft: float, clearance: float) -> bool:
+	if not Coast.BOUNDS.grow(-clearance).has_point(Vector2(pos.x,pos.z)):
 		return false
 	for i in 9:
-		var p:=pos if i==8 else pos+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/8)*HULL_CLEARANCE
-		if Coast.EastCoastDepth.depth(p)<.32:
+		var p:=pos if i==8 else pos+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/8)*clearance
+		if Coast.EastCoastDepth.depth(p)<draft:
 			return false
 		if p.x>=499.0 and p.x<=516.0 and p.z>=682.5 and p.z<=696.9:
 			return false
 	return true
 
-func _build_sea() -> void:
-	if _sea!=null:
-		return
-	_sea=AStarGrid2D.new()
-	_sea.region=Rect2i(Vector2i.ZERO,Vector2i(ceilf(Coast.BOUNDS.size.x/SEA_CELL),ceilf(Coast.BOUNDS.size.y/SEA_CELL)))
-	_sea.offset=Coast.BOUNDS.position
-	_sea.cell_size=Vector2.ONE*SEA_CELL
-	_sea.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	_sea.update()
+static func _draft_key(draft: float, clearance: float) -> String:
+	return "%d:%d" % [roundi(draft*100.0), roundi(clearance*100.0)]
+
+func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
+	var key := _draft_key(draft, clearance)
+	if key == _draft_key(.32, HULL_CLEARANCE) and _sea != null:
+		return _sea
+	if _sea_grids.has(key):
+		return _sea_grids[key]
+	var grid:=AStarGrid2D.new()
+	grid.region=Rect2i(Vector2i.ZERO,Vector2i(ceilf(Coast.BOUNDS.size.x/SEA_CELL),ceilf(Coast.BOUNDS.size.y/SEA_CELL)))
+	grid.offset=Coast.BOUNDS.position
+	grid.cell_size=Vector2.ONE*SEA_CELL
+	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
 	# Only the mainland shelf and the padded island heightfields can be
 	# shallow. Everywhere else the bed is 6 m down by construction, so the
 	# open sea needs no depth samples however far the rectangle extends.
-	var margin:=HULL_CLEARANCE+SEA_CELL
+	var margin:=clearance+SEA_CELL
 	var shallows: Array[Rect2]=[Rect2(Coast.BOUNDS.position,Vector2(40.0,Coast.BOUNDS.size.y)).grow(margin)]
 	for field: Dictionary in Coast.Landscape.data().fields:
 		shallows.append(Rect2(Vector2(float(field.x)+Coast.LANDSCAPE_OFFSET.x,float(field.z)+Coast.LANDSCAPE_OFFSET.z),
 			Vector2((int(field.nx)-1)*float(field.step),(int(field.nz)-1)*float(field.step))).grow(margin))
-	var interior:=Coast.BOUNDS.grow(-HULL_CLEARANCE)
-	for x in _sea.region.size.x:
-		for z in _sea.region.size.y:
+	var interior:=Coast.BOUNDS.grow(-clearance)
+	for x in grid.region.size.x:
+		for z in grid.region.size.y:
 			var p:=Coast.BOUNDS.position+Vector2(x,z)*SEA_CELL
 			var deep:=interior.has_point(p)
 			if deep:
@@ -138,9 +148,14 @@ func _build_sea() -> void:
 						deep=false
 						break
 			if not deep:
-				_sea.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y)))
+				grid.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y),draft,clearance))
+	if key == _draft_key(.32, HULL_CLEARANCE):
+		_sea=grid
+	else:
+		_sea_grids[key]=grid
+	return grid
 
-func _wet_cell(pos: Vector3) -> Vector2i:
+func _wet_cell(pos: Vector3, grid: AStarGrid2D) -> Vector2i:
 	var c:=Vector2i((Vector2(pos.x,pos.z)-Coast.BOUNDS.position)/SEA_CELL)
 	for r in range(11):
 		var best:=Vector2i(-1,-1)
@@ -148,9 +163,9 @@ func _wet_cell(pos: Vector3) -> Vector2i:
 		for x in range(c.x-r,c.x+r+1):
 			for z in range(c.y-r,c.y+r+1):
 				var cell:=Vector2i(x,z)
-				if not _sea.region.has_point(cell) or _sea.is_point_solid(cell):
+				if not grid.region.has_point(cell) or grid.is_point_solid(cell):
 					continue
-				var d: float=_sea.get_point_position(cell).distance_squared_to(Vector2(pos.x,pos.z))
+				var d: float=grid.get_point_position(cell).distance_squared_to(Vector2(pos.x,pos.z))
 				if d<distance:
 					best=cell
 					distance=d
@@ -158,19 +173,21 @@ func _wet_cell(pos: Vector3) -> Vector2i:
 			return best
 	return Vector2i(-1,-1)
 
-func _water_line_clear(a: Vector2, b: Vector2) -> bool:
+func _water_line_clear(a: Vector2, b: Vector2, grid: AStarGrid2D) -> bool:
 	var steps:=maxi(1,ceili(a.distance_to(b)/(SEA_CELL*.5)))
 	for i in range(steps+1):
 		var c:=Vector2i((a.lerp(b,float(i)/steps)-Coast.BOUNDS.position)/SEA_CELL)
-		if not _sea.region.has_point(c) or _sea.is_point_solid(c):
+		if not grid.region.has_point(c) or grid.is_point_solid(c):
 			return false
 	return true
 
-func sea_path(start: Vector3, goal: Vector3) -> Array:
+## draft/clearance select the vessel's graph: the default is the rowing floor,
+## a deep keel routes around the shallow coves it physically cannot swing in.
+func sea_path(start: Vector3, goal: Vector3, draft := .32, clearance := HULL_CLEARANCE) -> Array:
 	var inland_start := start.x < Coast.BOUNDS.position.x
 	var inland_goal := goal.x < Coast.BOUNDS.position.x
 	if not inland_start and not inland_goal:
-		return _open_sea_path(start, goal)
+		return _open_sea_path(start, goal, draft, clearance)
 	var points := river.channel()
 	var first := river.station(start) if inland_start else points.size() - 1
 	var last := river.station(goal) if inland_goal else points.size() - 1
@@ -178,40 +195,40 @@ func sea_path(start: Vector3, goal: Vector3) -> Array:
 		return []
 	var path: Array = []
 	if not inland_start:
-		path = _open_sea_path(start, points.back())
+		path = _open_sea_path(start, points.back(), draft, clearance)
 		if path.is_empty():
 			return []
 	var step := 1 if last >= first else -1
 	for i in range(first, last + step, step):
 		path.append(points[i])
 	if not inland_goal:
-		var coast_leg := _open_sea_path(points.back(), goal)
+		var coast_leg := _open_sea_path(points.back(), goal, draft, clearance)
 		if coast_leg.is_empty():
 			return []
 		path.append_array(coast_leg)
 	return path
 
-func _open_sea_path(start: Vector3, goal: Vector3) -> Array:
-	_build_sea()
-	var a:=_wet_cell(start)
-	var b:=_wet_cell(goal)
+func _open_sea_path(start: Vector3, goal: Vector3, draft := .32, clearance := HULL_CLEARANCE) -> Array:
+	var grid:=_build_sea(draft, clearance)
+	var a:=_wet_cell(start, grid)
+	var b:=_wet_cell(goal, grid)
 	if a.x<0 or b.x<0:
 		return []
 	# The sea graph and bathymetry are static during a session. Boats ask for
 	# the same berth/island corridors repeatedly, and the line-of-sight
 	# simplifier below samples every candidate segment; cache by wet endpoint
 	# cell instead of paying that quadratic scan on every bot plan.
-	var key := "%d:%d>%d:%d" % [a.x,a.y,b.x,b.y]
+	var key := "%s|%d:%d>%d:%d" % [_draft_key(draft, clearance),a.x,a.y,b.x,b.y]
 	if _open_sea_cache.has(key):
 		return (_open_sea_cache[key] as Array).duplicate()
-	var raw:=_sea.get_point_path(a,b)
+	var raw:=grid.get_point_path(a,b)
 	var result: Array=[]
 	var i:=0
 	while i<raw.size():
 		result.append(Vector3(raw[i].x,Coast.MOORING.y,raw[i].y))
 		var next:=i+1
 		for j in range(i+2,raw.size()):
-			if not _water_line_clear(raw[i],raw[j]):
+			if not _water_line_clear(raw[i],raw[j],grid):
 				break
 			next=j
 		i=next

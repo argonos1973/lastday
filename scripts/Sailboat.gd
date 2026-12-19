@@ -35,6 +35,11 @@ const HALF_LENGTH := 3.25
 const WATERLINE := .2
 const HALF_BEAM := 1.05
 const MIN_DEPTH := .45
+
+## The keel and the 7,4 m hull need more than the rowing floor: route the
+## bot's sea graph around coves the sloop cannot actually swing through.
+func nav_requirements() -> Vector2:
+	return Vector2(MIN_DEPTH + .12, 4.2)
 const BOARD_DISTANCE := 3.2
 const SEAT_Y := .80
 const HELM_Z := -1.95
@@ -763,26 +768,37 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 func settle_mooring() -> void:
 	_mooring_settled = true
 
+# (half beam, half length) probing frame: Aurora's wide hull and long ends
+# put the sloop's raw offsets inside her own freeboard, so shore exits scale.
+func _exit_dims() -> Vector2:
+	return Vector2(HALF_BEAM, 3.55)
+
+func _board_reach() -> float:
+	return BOARD_DISTANCE
+
 func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 	if world.get_sea_depth_at(at) > 3.0 and at.x > Coast.PIER.x + 20:
 		return {}
 	var yaw := rotation.y if is_nan(heading_yaw) else heading_yaw
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
 	var side := Vector3(cos(yaw), 0, -sin(yaw))
+	var dims := _exit_dims()
 	var candidates: Array = []
-	for lateral in [1.7, 2.3, 2.9, 3.4, 4.15]:
-		for along in [0.0, -1.4, 1.4, -2.6, 2.6]:
+	for spread in [.65, 1.25, 1.85, 2.35, 3.1]:
+		var lateral: float = dims.x + spread
+		for along_scale in [0.0, -.4, .4, -.75, .75]:
+			var along: float = along_scale * dims.y
 			for s in [1.0, -1.0]:
 				candidates.append(at + side * s * lateral + heading * along)
-	for ahead in [4.0, 4.8, 5.6]:
-		candidates.append(at + heading * ahead)
-		candidates.append(at - heading * ahead)
+	for beyond in [.5, 1.3, 2.1]:
+		candidates.append(at + heading * (dims.y + beyond))
+		candidates.append(at - heading * (dims.y + beyond))
 	# Dry ground first; a knee-deep wade ashore only when nothing dry is in reach.
 	var bot := _bot_skipper()
 	for wade in [false, true]:
 		for p: Vector3 in candidates:
 			var offset := p - at
-			if _boarding_distance_local(Vector3(side.dot(offset), 0, heading.dot(offset))) > BOARD_DISTANCE - .04:
+			if _boarding_distance_local(Vector3(side.dot(offset), 0, heading.dot(offset))) > _board_reach() - .04:
 				continue
 			var hit := _shore_hit(p)
 			if hit.is_empty() or hit.normal.y < .8 or hit.position.y > 1.5:
@@ -1087,7 +1103,7 @@ func departure_waypoint() -> Vector3:
 			if not corridor:
 				continue
 			var depth: float = _hull_depth(candidate)
-			if depth < .72:
+			if depth < nav_requirements().x + .15:
 				continue
 			var score: float = depth - float(dist) * .025
 			if score > push_score:

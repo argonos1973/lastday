@@ -3,6 +3,11 @@ extends "res://scripts/Rowboat.gd"
 # Per-boat waterline home: the pier launch uses the authored launch mesh and
 # the historic berth; beach boats are rowboats moored in the shallows.
 var mooring := Coast.MOORING
+
+## Bot sea-graph requirements as Vector2(min depth, swing clearance): the
+## rowboat floor matches the shared .32 m navigation grid.
+func nav_requirements() -> Vector2:
+	return Vector2(.32, 3.2)
 var rowboat_visual := false
 var _mooring_settled := false
 var _settle_tries := 0

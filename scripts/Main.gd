@@ -2780,7 +2780,7 @@ func _restore_saved_sailors() -> void:
 			continue
 		if bool(saved.get("dead", false)) or float(saved.get("health", 100.0)) <= 0.0:
 			continue
-		var vessel = east_boats.get(str(berth.get("boat_id", "")))
+		var vessel = vessel_by_id(str(berth.get("boat_id", "")))
 		if not is_instance_valid(vessel) or not vessel.has_method("restore_rider"):
 			continue
 		var connected_id := 0
@@ -3200,6 +3200,8 @@ func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, inv: Array, hp: f
 	if _scene_quitting: return
 	if _peer_can_receive(peer_id):
 		var vessel = occupied_boat(peer_id)
+		if vessel == null:
+			vessel = piloted_aircraft(peer_id)
 		if vessel != null and vessel.has_method("rider_position"):
 			pos = vessel.rider_position(peer_id)
 			rot = vessel.rotation.y + PI
@@ -3570,6 +3572,8 @@ func _delayed_send_spawn_pos(peer_id: int, pos: Vector3, died: bool = false) -> 
 	if _scene_quitting: return
 	if _peer_can_receive(peer_id):
 		var vessel = occupied_boat(peer_id)
+		if vessel == null:
+			vessel = piloted_aircraft(peer_id)
 		if vessel != null and vessel.has_method("rider_position"):
 			pos = vessel.rider_position(peer_id)
 		net.set_client_spawn_pos.rpc_id(peer_id, pos, died)
@@ -3643,6 +3647,8 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 				server_proxies.erase(peer_id)
 			var previous_peer: int = int(existing.get_meta("peer_id", 0))
 			var vessel = occupied_boat(previous_peer)
+			if vessel == null:
+				vessel = piloted_aircraft(previous_peer)
 			# Rebind persisted proxy to new peer_id
 			existing.set_meta("peer_id", peer_id)
 			existing.set_meta("client_id", cid)
@@ -3732,7 +3738,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			proxy.set_meta("saved_pos", proxy.global_position)
 			var berth = saved.get("sailboat", {})
 			if berth is Dictionary and not berth.is_empty():
-				var vessel = east_boats.get(str(berth.get("boat_id", "")))
+				var vessel = vessel_by_id(str(berth.get("boat_id", "")))
 				if is_instance_valid(vessel) and vessel.has_method("restore_rider") and vessel.restore_rider(peer_id, berth):
 					proxy.set_meta("restored_sailor", saved.has("inventory") or saved.has("clothing"))
 					vessel._send_state()
@@ -17655,9 +17661,15 @@ var east_boats: Dictionary = {}
 var rescue_helicopter: CharacterBody3D
 
 func piloted_aircraft(peer_id: int):
-	if peer_id > 0 and is_instance_valid(rescue_helicopter) and rescue_helicopter.occupant == peer_id:
+	if peer_id > 0 and is_instance_valid(rescue_helicopter) and rescue_helicopter.carries(peer_id):
 		return rescue_helicopter
 	return null
+
+## Boats by save id live in east_boats; the helicopter is the single aircraft.
+func vessel_by_id(boat_id: String):
+	if boat_id == "rescue_helicopter":
+		return rescue_helicopter if is_instance_valid(rescue_helicopter) else null
+	return east_boats.get(boat_id)
 
 func east_ground_hit(pos: Vector3) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(Vector3(pos.x,64,pos.z),Vector3(pos.x,-12,pos.z),Coast.BED_LAYER)

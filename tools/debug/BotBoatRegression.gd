@@ -6,11 +6,10 @@ const Manager=preload("res://scripts/SurvivorBotManager.gd")
 const BotTests=preload("res://tools/debug/SurvivorBotsAndCombatRegression.gd")
 const Travel=preload("res://scripts/bot_ai/BotBoatTravel.gd")
 
-# Production reserves sailing vessels for players. Exercise the retained
-# sailing autopilot explicitly in these modes without changing that policy.
+# Production lets survivors skipper sailboats too: the travelling class under
+# test is the unmodified one, including its sail-aware hydration budgets.
 class SailingTravel extends Travel:
-	func _sea_boats(manager) -> Array:
-		return super(manager) + [manager.world.east_boats.eastsail]
+	pass
 
 class TestManager extends Manager:
 	var night := false
@@ -39,7 +38,10 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=fa
 		var aboard_before: int=boat.occupant
 		if not mgr.boat_travel.tick(mgr,b,.05):
 			mgr._move_bot_towards(b,goal,3.5,.05,"walk")
-		boat._physics_process(.05)
+		# Toda la flota avanza como en producción: el crucero remolca el
+		# bote auxiliar y congelarlo lo dejaría anclado al muelle.
+		for vessel in mgr.world.east_boats.values():
+			vessel._physics_process(.05)
 		b["pos"]=b.proxy.global_position
 		if survival:
 			mgr._bot_survival_tick(b,.05)
@@ -51,7 +53,8 @@ func route(mgr, b: Dictionary, goal: Vector3, boat, seconds:=400.0, survival:=fa
 				b.get("_boat_journey",{}).get("path_index",-1)])
 			last_stage=stage
 		var boarding: bool = aboard_before != boat.occupant
-		var reach: float = boat.HALF_LENGTH * 2 + boat.BOARD_DISTANCE if boarding and boat.has_method("rider_pose") else 5.2
+		var half_len: float = boat.hull_contact_half_length() if boat.has_method("hull_contact_half_length") else boat.HALF_LENGTH
+		var reach: float = half_len * 2 + boat._board_reach() if boarding and boat.has_method("rider_pose") else 5.2
 		if b.proxy.global_position.distance_to(before)>reach:
 			check(false,"Movement stays within sailing speed or the hull's boarding reach")
 			return false
@@ -86,11 +89,12 @@ func run() -> void:
 	world.lake_rowboat.set_physics_process(false)
 	world.lake_rowboat.set_process(false)
 	var sailing := "--sail" in OS.get_cmdline_user_args()
-	var boat = world.east_boats["eastsail"] if sailing else world.east_rowboat
+	var cruiser := "--cruiser" in OS.get_cmdline_user_args()
+	var boat = world.east_boats["eastlarge"] if cruiser else (world.east_boats["eastsail"] if sailing else world.east_rowboat)
 	for vessel in world.east_boats.values():
 		vessel.set_physics_process(false)
 		vessel.set_process(false)
-		if (sailing and vessel != boat) or (not sailing and vessel.boat_id == "eastsail"):
+		if (sailing and vessel != boat) or (not sailing and vessel.boat_id in ["eastsail", "eastlarge"]):
 			vessel.reserved_by = 999
 	await physics_frame
 	await physics_frame
@@ -99,7 +103,7 @@ func run() -> void:
 	world.add_child(mgr)
 	mgr.world=world
 	if sailing:
-		check(not mgr.boat_travel._sea_boats(mgr).has(boat), "Production reserves sailboats for players")
+		check(mgr.boat_travel._sea_boats(mgr).has(boat), "Production lets survivors use the sailboat")
 		mgr.boat_travel=SailingTravel.new()
 	var nav_started:=Time.get_ticks_usec()
 	mgr.boat_travel.navigation.prepare(world)
@@ -358,7 +362,7 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	b.proxy.set_meta("saved_inventory", supplies)
 	check(mgr.boat_travel.can_visit(mgr, b, goal), "El presupuesto de agua cubre la travesía a vela")
 	mgr.boat_travel.travel(mgr, b, goal, .05)
-	check(str(b.get("_boat_journey", {}).get("boat_id", "")) == "eastsail",
+	check(str(b.get("_boat_journey", {}).get("boat_id", "")) == str(boat.boat_id),
 		"El bot elige el velero disponible sin ocupar los botes reservados")
 	var arrived := await route(mgr, b, goal, boat, limit)
 	var outbound_seconds := route_seconds

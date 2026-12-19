@@ -59,6 +59,11 @@ const LARGE_BEAM := 4.55
 const LARGE_HALF_LENGTH := 7.55
 const LARGE_HALF_BEAM := 2.27
 const LARGE_DRAFT := 1.0          # calado: MIN_DEPTH del sloop era .45
+
+## 15,1 m de eslora pivotando con un metro de calado: el grafo marino del bot
+## solo admite celdas rodeadas de agua profunda en todo el radio de maniobra.
+func nav_requirements() -> Vector2:
+	return Vector2(LARGE_DRAFT + .18, 7.8)
 const LARGE_MASS := 6500.0         # sloop: 950 kg
 const LARGE_SAIL_AREA := 46.0      # sloop: 19 m2
 const LARGE_TOP_SPEED := 6.5       # sloop: 7,0 m/s — más grande, más estable, algo más lento
@@ -417,6 +422,12 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 func boarding_distance(pos: Vector3) -> float:
 	return _boarding_distance_local(to_local(pos))
 
+
+func _exit_dims() -> Vector2:
+	return Vector2(LARGE_HALF_BEAM, LARGE_HALF_LENGTH)
+
+func _board_reach() -> float:
+	return LARGE_BOARD_DISTANCE
 
 func _boarding_distance_local(local: Vector3) -> float:
 	var nearest := Vector3(clampf(local.x, -LARGE_HALF_BEAM, LARGE_HALF_BEAM), 0,
@@ -1602,6 +1613,25 @@ func anchor_status() -> Dictionary:
 
 func can_operate_anchor(peer_id: int) -> bool:
 	return can_operate_deck(peer_id)
+
+
+# Un superviviente al timón prepara el crucero sin pasar por los comandos
+# locales de cubierta (pensados para el jugador humano): leva el ancla si la
+# hay y deja el aparejo listo para que el piloto automático izado lo use.
+func bot_prepare_departure(peer_id: int) -> void:
+	if occupant != peer_id or _bot_proxy(peer_id) == null:
+		return
+	var changed := false
+	if anchored:
+		anchored = false
+		anchor_position = Vector3.INF
+		anchor_depth = 0.0
+		changed = true
+	if sails_lowered:
+		sails_lowered = false
+		changed = true
+	if changed:
+		_send_state()
 
 
 func can_operate_deck(peer_id: int) -> bool:

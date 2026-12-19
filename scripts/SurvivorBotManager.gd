@@ -9,9 +9,11 @@ const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
 const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
+const FlightTravel = preload("res://scripts/bot_ai/BotFlightTravel.gd")
 const Awareness = preload("res://scripts/bot_ai/BotAwareness.gd")
 const CQB = preload("res://scripts/bot_ai/BotCQB.gd")
 var boat_travel:=BoatTravel.new()
+var flight_travel:=FlightTravel.new()
 
 # Gestor de Supervivientes IA (bots con modelo, ropa, inventario y acciones reales):
 # - Todos los supervivientes IA nacen HOSTILES hacia los jugadores: los cazan a
@@ -644,6 +646,9 @@ func setup(main_world: Node) -> void:
 	_ai_save_live_status()
 
 func save_boat_journey(boat) -> String:
+	var b = bots.get(boat.reserved_by)
+	if b != null and b is Dictionary and b.has("_flight_journey"):
+		return flight_travel.save_journey(self,boat)
 	return boat_travel.save_journey(self,boat)
 
 static func is_bot_peer_id(pid: int) -> bool:
@@ -1721,6 +1726,7 @@ func tick(delta: float) -> void:
 		_refresh_client_bot_avatars()
 		return
 	boat_travel.restore_pending(self)
+	flight_travel.restore_pending(self)
 	var _pt := Time.get_ticks_usec()
 	if CombatProf.driver:
 		_combat_probe_driver(delta)
@@ -2031,6 +2037,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	_maintain_bot_needs(b, delta)
 	_pbm("maintain_needs", needs_started)
 	var _btt := Time.get_ticks_usec()
+	if flight_travel.tick(self,b,delta):
+		_pbm("flight_travel", _btt)
+		return
 	if boat_travel.tick(self,b,delta):
 		_pbm("boat_travel", _btt)
 		return
@@ -16325,7 +16334,7 @@ func _cross_sea_goal_viable(b: Dictionary, goal: Vector3) -> bool:
 		return false
 	var here := BoatTravel.Navigation.island_at((b.get("proxy") as Node3D).global_position)
 	var there := BoatTravel.Navigation.island_at(goal)
-	return there > 0 and here != there and boat_travel.can_visit(self, b, goal, true)
+	return there > 0 and here != there and (boat_travel.can_visit(self, b, goal, true) or flight_travel.can_visit(self, b, goal, true))
 
 func _move_bot_towards(b: Dictionary, raw_goal: Vector3, speed: float, delta: float, anim_name: String) -> void:
 	var started := Time.get_ticks_usec()
@@ -16336,6 +16345,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var proxy: Node3D = b["proxy"]
 	var sea_depth := InterruptionManager.sea_walk_depth(world, proxy.global_position) if b.get("_act") == "water_escape" else 0.0
 	var leaving_sea := sea_depth > 0.05
+	if not leaving_sea and flight_travel.travel(self,b,raw_goal,delta):
+		return
 	if not leaving_sea and boat_travel.travel(self,b,raw_goal,delta):
 		return
 	# Moverse implica estar de pie: si una rama de decision pone a correr a un

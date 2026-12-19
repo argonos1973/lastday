@@ -1,0 +1,218 @@
+extends SceneTree
+## Passenger, persistence and autopilot regression for the military helicopter.
+## --headless for simulation. Crew ids 2-6 are emulated remote survivors.
+const Fixture = preload("res://tools/debug/EastCoastRegression.gd")
+const C = preload("res://scripts/EastCoast.gd")
+const H = preload("res://scripts/RescueHelicopter.gd")
+const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+const DT := 1.0/60.0
+const PAD := C.Military.HELIPAD
+var errors := 0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, message: String) -> void:
+	print("PASS " if ok else "FAIL ", message)
+	errors += int(not ok)
+
+func move(heli: H, seconds: float, axes: Vector4) -> void:
+	heli._controls = axes
+	for i in roundi(seconds / DT):
+		heli.simulate(DT)
+
+func run() -> void:
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = Sailing.SailNetwork.new()
+	world.net.is_connected = true
+	world.net.is_host = true
+	world.net.is_dedicated_server = false
+	world.add_child(world.net)
+	C.install_part(world, "cay", C.LANDSCAPE_OFFSET, true, 650)
+	C.Military.create(world, true)
+	var heli := H.new()
+	heli.name = "RescueHelicopter"
+	heli.position = PAD + Vector3.UP * .02
+	heli.rotation.y = C.Military.HELIPAD_YAW
+	world.rescue_helicopter = heli
+	world.add_child(heli)
+	var pilot = Fixture.Fixtures.TestPlayer.new()
+	world.add_child(pilot)
+	world.player = pilot
+	pilot.position = heli.to_global(Vector3(2.1, .05, -1.23))
+	# Emulated fellow survivors: puppets for the rig, proxies for authority.
+	var riders := {1: pilot}
+	for id in [2, 3, 4, 5, 6]:
+		var actor = Fixture.Fixtures.TestPlayer.new()
+		world.add_child(actor)
+		actor.position = pilot.position + Vector3(8.0 + id, 0, 4.0)
+		world.remote_players[id] = actor
+		riders[id] = actor
+		var proxy := CharacterBody3D.new()
+		proxy.position = actor.position
+		proxy.set_meta("peer_id", id)
+		proxy.set_meta("client_id", "crew-%d" % id)
+		world.add_child(proxy)
+		world.server_proxies[id] = proxy
+		world.net.players[id] = {"pos": actor.position, "anim": "idle",
+			"client_id": "crew-%d" % id, "last_seen": Time.get_ticks_msec()}
+	await physics_frame
+	await physics_frame
+
+	# --- boarding order -----------------------------------------------------
+	check(heli.try_board(1), "pilot boards first")
+	check(heli.occupant == 1 and world.piloted_aircraft(1) == heli, "pilot owns the aircraft")
+	var door: Vector3 = pilot.position
+	for id in [2, 3, 4, 5]:
+		world.remote_players[id].position = door
+		world.server_proxies[id].position = door
+		world.net.players[id]["pos"] = door
+		world.net.players[id]["last_seen"] = Time.get_ticks_msec()
+		check(heli.try_board(id), "passenger %d boards" % id)
+	check(heli.crew == [2, 3, 4, 5], "four cabin seats fill in order: " + str(heli.crew))
+	check(not heli.try_board(6), "sixth survivor is refused a full helicopter")
+	check(not heli.try_board(2), "a rider cannot board twice")
+	check(world.piloted_aircraft(3) == heli, "passenger resolves as carried by the aircraft")
+	check(heli._crew_count() == 4, "crew count")
+
+	# --- seating ------------------------------------------------------------
+	var seat_positions := []
+	for seat in H.CREW_SEATS:
+		var pos: Vector3 = heli.seat_position(seat)
+		check(not seat_positions.has(pos), "seat %d distinct" % seat)
+		seat_positions.append(pos)
+		var actor = riders[int(heli.crew[seat])]
+		var pose: Dictionary = heli.rider_pose(actor)
+		check(not pose.is_empty() and pose.has("seat"), "passenger pose %d exists" % seat)
+		heli._sync_riders()
+		check(world.server_proxies[int(heli.crew[seat])].global_position.distance_to(pos) < 4.0,
+			"proxy follows seat %d" % seat)
+	if not heli.crew.has(2):
+		check(false, "copilot aboard for the grip test")
+		print("HelicopterCrewRegression errors=", errors)
+		world.free()
+		quit(1)
+		return
+	var copilot_pose: Dictionary = heli.rider_pose(riders[2])
+	check(copilot_pose.has("right") and copilot_pose.has("cyclic"), "copilot works the mirrored cyclic")
+	var hinge := heli._visual.get_node("CopilotCyclic") as Node3D
+	# The copilot stick is the same mirrored part: its grip rides at the same
+	# local offset the pilot's StickGrip marker documents.
+	var grip_local: Vector3 = (heli._visual.get_node("Cyclic") as Node3D).get_node("StickGrip").position
+	check(hinge != null and heli._visual.to_local(hinge.to_global(grip_local)).distance_to(copilot_pose.right) < .001,
+		"copilot hand tracks the copilot grip exactly")
+	var rear_pose: Dictionary = heli.rider_pose(riders[3])
+	check(not rear_pose.has("right") and rear_pose.has("left_foot"), "rear bench sits without controls")
+
+	# --- prompt and boarding rules ------------------------------------------
+	check("completo" in heli.get_interaction_text() or "full" in heli.get_interaction_text().to_lower(),
+		"full helicopter says so")
+	heli.crew[3] = 0
+	check("pasajero" in heli.get_interaction_text() or "passenger" in heli.get_interaction_text().to_lower(),
+		"free seat offers the passenger prompt")
+	heli.crew[3] = 5
+
+	# --- exit fan-out -------------------------------------------------------
+	var exits := {}
+	for id in [2, 3]:
+		check(heli.try_exit(id), "passenger %d steps out" % id)
+		exits[id] = world.net.players[id].get("pos", Vector3.ZERO)
+	check(not heli.crew.has(2) and not heli.crew.has(3), "seats free after leaving")
+	check(exits[2] is Vector3 and exits[2].is_finite() and exits[2].distance_to(heli.global_position) < 6.0,
+		"first exit beside the airframe")
+	check(exits[2].distance_to(exits[3]) > .8, "successive exits fan out instead of stacking: " + str(exits[2].distance_to(exits[3])))
+	for id in [2, 3]:
+		world.remote_players[id].position = door
+		world.server_proxies[id].position = door
+		world.net.players[id]["pos"] = door
+		world.net.players[id]["last_seen"] = Time.get_ticks_msec()
+	check(heli.try_board(2) and heli.try_board(3), "passengers re-board")
+
+	# --- rider save contract -------------------------------------------------
+	var saved_rider: Dictionary = heli.rider_save_state(4)
+	check(saved_rider.get("boat_id") == "rescue_helicopter" and int(saved_rider.get("seat", -9)) == 2,
+		"passenger save state carries the aircraft id and seat")
+	var json_rider: Dictionary = JSON.parse_string(JSON.stringify(saved_rider))
+	heli.crew[2] = 0
+	heli.crew_return.erase(4)
+	check(heli.restore_rider(4, json_rider) and int(heli.crew[2]) == 4, "restore_rider reclaims the berth")
+	check(not heli.restore_rider(6, json_rider), "a taken berth refuses a second identity")
+
+	# --- crash release -------------------------------------------------------
+	heli.landed = false
+	heli.global_position.y += 30.0
+	heli._set_health(0.0, true)
+	for i in 600:
+		heli.simulate(DT)
+		if heli.landed:
+			break
+	check(heli.landed and heli.occupant == 0 and heli._crew_count() == 0,
+		"a crash landing releases the pilot and every passenger")
+	check(world.net.players[4].get("pos", Vector3.INF).is_finite(), "passenger bodies land in the world")
+	heli._set_health(H.MAX_HEALTH, false)
+	heli.global_position = PAD + Vector3.UP * .02
+	heli.rotation.y = C.Military.HELIPAD_YAW
+	heli._parked = heli.global_transform
+	heli.velocity = Vector3.ZERO
+	pilot.position = heli.to_global(Vector3(2.1, .05, -1.23))
+
+	# --- landing scan ---------------------------------------------------------
+	check(heli.scan_landing(PAD, 30.0, 0.0).is_finite(), "scan finds the proven pad")
+	var sea_site: Vector3 = heli.scan_landing(Vector3(1250, .3, 600), 30.0, 0.0)
+	check(sea_site == Vector3.INF, "open water yields no pad")
+
+	# --- autopilot end to end --------------------------------------------------
+	check(heli.try_board(1), "pilot boards for the autonomous flight")
+	var want := Vector3(745, 4.0, 640)
+	var site: Vector3 = heli.scan_landing(want, 60.0, 0.0)
+	check(site.is_finite(), "scan finds a pad west of the compound")
+	var cruise := 85.0
+	var stage := "climb"
+	var t := 0.0
+	var landed_ok := false
+	var max_lean_speed := 0.0
+	while t < 200.0 and site.is_finite():
+		var target: Vector3
+		var flat := Vector2(heli.global_position.x - site.x, heli.global_position.z - site.z).length()
+		if stage == "climb":
+			target = Vector3(heli.global_position.x, cruise, heli.global_position.z)
+			if heli.global_position.y >= cruise - 2.5:
+				stage = "cruise"
+		elif stage == "cruise":
+			target = Vector3(site.x, cruise, site.z)
+			if flat < 9.0:
+				stage = "descend"
+		else:
+			target = site - Vector3.UP * 1.2
+		var axes: Vector4 = heli.autopilot_input(target, stage == "descend")
+		if not axes.is_finite():
+			check(false, "autopilot output finite")
+			break
+		heli._controls = axes
+		heli.simulate(DT)
+		max_lean_speed = maxf(max_lean_speed, Vector2(heli.velocity.x, heli.velocity.z).length())
+		t += DT
+		if heli.landed and t > 5.0:
+			landed_ok = true
+			break
+	check(landed_ok, "autonomous climb, cruise and touchdown in %.1f s" % t)
+	if landed_ok:
+		check(Vector2(heli.global_position.x - site.x, heli.global_position.z - site.z).length() < 3.0,
+			"touchdown within 3 m of the scanned pad: " + str(heli.global_position))
+		check(heli._exit_point().is_finite(), "doors usable at the scanned pad")
+	# hover stability: zero input holds position
+	if landed_ok:
+		heli.landed = false
+		heli.global_position.y += 25.0
+		heli.velocity = Vector3.ZERO
+		var before := heli.global_position
+		move(heli, 4.0, heli.autopilot_input(before, true))
+		for i in roundi(4.0 / DT):
+			heli._controls = heli.autopilot_input(before, true)
+			heli.simulate(DT)
+		check(heli.global_position.distance_to(before) < 2.0, "autopilot holds a hover: " + str(heli.global_position.distance_to(before)))
+	print("HelicopterCrewRegression errors=", errors)
+	world.free()
+	quit(int(errors > 0))

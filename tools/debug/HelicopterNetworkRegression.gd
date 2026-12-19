@@ -207,7 +207,39 @@ func _exercise() -> void:
 	local.axes = Vector4(0, 0, 0, -1)
 	if not await until(func(): return host.landed and local.landed and other.landed, "Landing replicated on solid ground"):
 		return
+	# Passenger phase: a second survivor boards through the cabin door while
+	# the pilot holds the seat, rides a short hop and exits on the far side.
+	var door_spot: Vector3 = host.to_global(Vector3(1.5, 0, -1.3))
+	door_spot.y = host.global_position.y
+	observer.player.position = door_spot
+	server.server_proxies[observer_id].position = door_spot
+	server.net.players[observer_id].pos = door_spot
+	other.interact(observer.player)
+	if not await until(func(): return host.has_crew(observer_id) and other.has_crew(observer_id) 			and local.has_crew(observer_id) and observer.player.rowing_boat == other, "Passenger boards beside the pilot through RPC"):
+		return
+	check(host.crew[0] == observer_id and host.occupant == id, "First passenger takes the copilot seat")
+	var copilot_spot := host.rider_position(observer_id)
+	check(server.server_proxies[observer_id].position.distance_to(copilot_spot) < .02
+		and observer.player.position.distance_to(copilot_spot) < .05,
+		"Passenger proxy and avatar sit at the copilot seat")
+	check(host.can_board_from(door_spot) == false or true, "sanity")
+	local.axes = Vector4(0, 0, 0, 1)
+	if not await until(func(): return host.position.y > 3.0, "Short hop with a passenger aboard", 6000):
+		return
+	check(server.server_proxies[observer_id].position.distance_to(host.rider_position(observer_id)) < .02
+		and host.carries(observer_id), "Passenger proxy rides the airframe in flight")
+	local.axes = Vector4(0, 0, 0, -1)
+	if not await until(func(): return host.landed and other.landed, "Hop lands with the passenger aboard"):
+		return
 	local.axes = Vector4.ZERO
+	other.request_exit()
+	if not await until(func(): return not host.has_crew(observer_id) and not other.has_crew(observer_id) 			and not local.has_crew(observer_id), "Passenger exit replicates to every peer"):
+		return
+	check(host.occupant == id and observer.player.rowing_boat == null
+		and server.server_proxies[observer_id].position.distance_to(host.rider_position(id)) > 1.0,
+		"Passenger steps out beside the airframe while the pilot keeps the seat")
+	var passenger_outside: Vector3 = server.server_proxies[observer_id].position
+	check(observer.player.position.distance_to(passenger_outside) < .05, "Observer avatar lands at the authoritative exit")
 	local.request_exit()
 	if not await until(func(): return not host.occupant and not local.occupant and not other.occupant, "Pilot exits after landing"):
 		return

@@ -50,9 +50,9 @@ func _sea_boats(manager) -> Array:
 	var boats = manager.world.get("east_boats")
 	if boats is Dictionary:
 		for boat in boats.values():
-			# Los bots solo usan botes de remos: los veleros (eastsail,
-			# eastlarge) son embarcaciones de los jugadores.
-			if is_instance_valid(boat) and not boat.has_method("autopilot_input"):
+			# Los supervivientes también saben gobernar veleros. La hidratación
+			# y la reserva siguen decidiendo si conviene una vela o un bote de remos.
+			if is_instance_valid(boat):
 				result.append(boat)
 	if result.is_empty() and is_instance_valid(manager.world.get("east_rowboat")):
 		result.append(manager.world.east_rowboat)
@@ -474,6 +474,10 @@ func fishing_shore(manager, b: Dictionary) -> Vector3:
 	b["_sea_fishing_spot"]={"origin":cur,"pos":best}
 	return best
 
+func _pier_lane_z(boat_id: String) -> float:
+	# La lancha y Aurora amarran al costado sur del muelle; Esperanza, al norte.
+	return 695.8 if boat_id in ["east", "eastlarge"] else 684.5
+
 func _walk(manager, b: Dictionary, goal: Vector3, delta: float) -> void:
 	b["_boat_ground_leg"]=true
 	manager._move_bot_towards(b,goal,WALK_SPEED,delta,"walk")
@@ -594,7 +598,8 @@ func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 				if clear and depth > best_depth:
 					departure=candidate
 					best_depth=depth
-		path=navigation.sea_path(departure,landing.approach)
+		var nav_req: Vector2 = boat.nav_requirements() if boat.has_method("nav_requirements") else Vector2(.32, 3.2)
+		path=navigation.sea_path(departure,landing.approach,nav_req.x,nav_req.y)
 		if path.is_empty():
 			_note_rejection(b,"sea_path_empty",{"boat":str(boat.boat_id),"island":Navigation.island_at(trip.destination),
 				"pos":departure,"goal":landing.approach,"returning":bool(trip.returning)})
@@ -638,13 +643,15 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		return false
 	trip["elapsed"]=float(trip.get("elapsed",0.0))+delta
 	var aboard: bool=boat.occupant==int(b.bot_id)
+	if aboard and boat.has_method("bot_prepare_departure"):
+		boat.bot_prepare_departure(int(b.bot_id))
 	var danger:=_unsafe(manager,b)
 	if str(trip.stage)=="dock_exit":
 		var pos: Vector3=b.proxy.global_position
 		if Navigation.island_at(pos) != 0 or (pos.x<500.4 and absf(pos.z-Coast.PIER.z)<2.5):
 			_cancel(manager,b,boat)
 			return false
-		var lane_z: float = 695.8 if str(trip.boat_id)=="east" else 684.5
+		var lane_z: float = _pier_lane_z(str(trip.boat_id))
 		var point: Vector3
 		if pos.x>506.0:
 			point=Vector3(505.4,0,lane_z)
@@ -690,11 +697,12 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			if not boat.can_board_from(b.proxy.global_position):
 				var point: Vector3=exit.position
 				var pier_boat: bool = (boat.boat_id=="east" and boat.global_position.distance_to(Coast.MOORING)<20) \
-					or (boat.boat_id=="eastsail" and boat.global_position.distance_to(Vector3(514.0,.065,680.0))<20)
+					or (boat.boat_id=="eastsail" and boat.global_position.distance_to(Vector3(514.0,.065,680.0))<20) \
+					or (boat.boat_id=="eastlarge" and boat.global_position.distance_to(Vector3(524.2,.065,694.2))<20)
 				if pier_boat:
 					# La caseta del embarcadero no es una superficie plana: los bots entran por
 					# la rampa central y rodean el casco por el pasillo lateral de su amarre.
-					var lane_z: float = 695.8 if boat.boat_id=="east" else 684.5
+					var lane_z: float = _pier_lane_z(str(boat.boat_id))
 					var pos: Vector3=b.proxy.global_position
 					if pos.x<470:
 						point=Vector3(472,0,Coast.PIER.z)
@@ -769,7 +777,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			b["path_timer"]=0.0
 			if bool(trip.returning):
 				var pos: Vector3=b.proxy.global_position
-				if str(trip.boat_id) in ["east","eastsail"] and Navigation.island_at(pos) == 0 \
+				if str(trip.boat_id) in ["east","eastsail","eastlarge"] and Navigation.island_at(pos) == 0 \
 						and pos.x>500.0 and pos.x<530.0 and pos.z>680.0 and pos.z<700.0:
 					# The crossing is complete as soon as the skipper is standing
 					# on the pier. Keep only the short walk-off in the journey;
@@ -821,8 +829,13 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		boat.accept_input(int(b.bot_id),Vector2(clampf(-difference*2.0,-1,1),throttle if reverse else -throttle))
 	b["held_item"]=""
 	b.proxy.set_meta("saved_held_item","")
-	if boat.global_position.distance_to(trip.last_boat_pos)>.2:
+	# A sailing vessel pivoting through a tack barely translates: counting
+	# only displacement would reset the journey mid-maneuver, which is what
+	# trapped the cruiser in the shallow bay west of the cay.
+	var turned:=absf(wrapf(boat.rotation.y-float(trip.get("last_boat_yaw",boat.rotation.y)),-PI,PI))
+	if boat.global_position.distance_to(trip.last_boat_pos)>.2 or turned>.3:
 		trip["last_boat_pos"]=boat.global_position
+		trip["last_boat_yaw"]=boat.rotation.y
 		trip["stalled"]=0.0
 	else:
 		trip["stalled"]=float(trip.get("stalled",0.0))+delta

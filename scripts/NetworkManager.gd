@@ -990,7 +990,9 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 			# pass through consumable props; the helm still disallows equipment.
 			var sailing: bool = aircraft == null and boat.has_method("rider_position")
 			var on_deck: bool = sailing and boat.occupant == id and boat.occupant_standing
-			if sailing:
+			if aircraft != null and aircraft.has_method("rider_position"):
+				pos = aircraft.rider_position(id)
+			elif sailing:
 				pos = boat.rider_position(id)
 			var awake: bool = sailing and not (boat.has_method("is_sleeping_aboard") and boat.is_sleeping_aboard(id))
 			var bottle := held_item in Item.DRINK_BOTTLES
