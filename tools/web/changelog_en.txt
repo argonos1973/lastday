@@ -1,3 +1,5 @@
+79d76134|Two hidden entrances in the South Valley lead to caves you can call home. Other survivors can settle there, sleep in free cots and share supplies, water and campfires with you. Loading a save restores the chest contents, residents and remaining firewood.
+941fd086|The summit and city bases now have their own helicopters alongside the one on Cayo de Pinos. Reconnect mid-flight to return to your seat. On Aurora you can leave the helm or stand up, walk around the yacht, look in any direction, jump overboard and climb back aboard.
 02948828|The mainland now reaches the western, northern and southern mountain ranges on foot and by helicopter. Right-click to eat directly from the ground even with a full pack, or choose Eat or Pick up in Nearby.
 e58026a7|New browser touch controls for phones and tablets: layouts adapt to screen orientation, with inventory gestures, a keyboard, sustained fire and controls for walking, boating and flying.
 48fd7339|Fixed a server crash when a survivor could not reach an item from a previous life. Without a recovery mission, the survivor releases the item and moves on. Recovery missions still end after three blocked attempts.
