@@ -35,6 +35,7 @@ PORT_BASE = envint("LD_CLOUD_PORT_BASE", 18100)
 PORT_END = envint("LD_CLOUD_PORT_END", 18119)
 WS_HEARTBEAT_SECONDS = 20
 IDLE_SECONDS = envint("LD_CLOUD_IDLE_SECONDS", 3600)
+RENDER_IDLE_SECONDS = max(0, envint("LD_CLOUD_RENDER_IDLE_SECONDS", 10))
 PUBLIC_ACCESS = env("LD_CLOUD_PUBLIC_ACCESS", "true").lower() == "true"
 # Configuración local persistente en STATE/local-config.json (no vive en el
 # árbol de la app, sobrevive a los despliegues y no exige editar systemd).
@@ -362,6 +363,8 @@ def create_container(sess):
     ]
     if GAME_SERVER_URL:
         cmd += ["-e", f"LD_SERVER_URL={GAME_SERVER_URL}"]
+    if RENDER_IDLE_SECONDS:
+        cmd += ["-e", "LD_CLOUD_IDLE_FILE=/home/ubuntu/.cloud-stream-idle"]
     if Path("/dev/dri").exists():
         cmd += ["--device", "/dev/dri"]
         if render_group: cmd += ["--group-add", render_group]
@@ -395,6 +398,8 @@ async def destroy_session(sess, remove_home=False, reason="user"):
         raise
     sess["state"] = "ended"
     sess["ended"] = now()
+    if timer := sess.pop("render_idle_timer", None):
+        timer.cancel()
     # Learn back the id the game actually used — a session started before
     # players.json existed (or one whose file was regenerated) still binds its
     # character to the player cookie for the next session.
@@ -474,6 +479,7 @@ async def api_create(request):
         # reconnecting. This eliminates simultaneous keyboard/mouse control.
         control = secrets.token_urlsafe(32)
         existing["controller_hash"] = control_digest(control)
+        existing["last_activity"] = now()
         await revoke_stream_control(existing)
         response = json_response({"queued": False, "resumed": True, "session": public_session(existing),
                                   "play_url": f"/play/{existing['id']}/{existing['token']}"})
@@ -501,6 +507,7 @@ async def api_create(request):
         ok = False
     if not ok:
         return json_response({"error": "session container failed"}, 500)
+    update_render_idle(sess)
     response = json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
     set_control_cookie(response, control, request)
     set_player_cookie(response, pid, request)
@@ -710,6 +717,33 @@ async def _ws_upstream_connect(request, sess, target):
             await asyncio.sleep(1)
     raise err
 
+def update_render_idle(sess):
+    """A quiet WebRTC signalling socket still owns a live picture."""
+    if timer := sess.pop("render_idle_timer", None):
+        timer.cancel()
+    if not RENDER_IDLE_SECONDS or sess["state"] not in ("starting", "running"):
+        return
+    marker = STATE / "homes" / sess["id"] / ".cloud-stream-idle"
+    if sess["streams"]:
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            print(f"[lastday-cloud] could not resume rendering for {sess['id']}", flush=True)
+        return
+
+    def idle():
+        sess.pop("render_idle_timer", None)
+        if sess["state"] in ("starting", "running") and not sess["streams"]:
+            try:
+                marker.touch(exist_ok=False)
+            except FileExistsError:
+                pass
+            except OSError:
+                print(f"[lastday-cloud] could not suspend rendering for {sess['id']}", flush=True)
+
+    sess["render_idle_timer"] = asyncio.get_running_loop().call_later(RENDER_IDLE_SECONDS, idle)
+
+
 async def proxy_ws(request, sess, target):
     """Relay sockets with keepalives on both sides of the proxy.
 
@@ -723,8 +757,16 @@ async def proxy_ws(request, sess, target):
         heartbeat=WS_HEARTBEAT_SECONDS)
     tasks = []
     try:
+        # A cold upstream can finish connecting after a controller handoff.
+        lease = sess.get("controller_hash")
+        if sess["state"] not in ("starting", "running") or cookie_session(request, sess["id"]) is not sess:
+            raise web.HTTPUnauthorized(text="control transferred")
         await outgoing.prepare(request)
+        if lease != sess.get("controller_hash") or sess["state"] not in ("starting", "running"):
+            await outgoing.close(code=1008, message=b"control transferred")
+            return outgoing
         sess.setdefault("streams", set()).add(outgoing)
+        update_render_idle(sess)
         async def client_to_upstream():
             async for msg in outgoing:
                 sess["last_activity"] = now()
@@ -741,7 +783,11 @@ async def proxy_ws(request, sess, target):
         for task in done:
             task.result()
     finally:
-        sess.get("streams", set()).discard(outgoing)
+        if outgoing in sess["streams"]:
+            sess["streams"].remove(outgoing)
+            if not sess["streams"]:
+                sess["last_activity"] = now()
+                update_render_idle(sess)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -782,27 +828,33 @@ async def proxy_session(request):
             await asyncio.sleep(1)
     return json_response({"error": "stream backend unavailable", "detail": "session never came up"}, 502)
 
+async def reap_inactive_sessions():
+    for sess in list(SESSIONS.values()):
+        if sess["state"] in ("starting", "running"):
+            died = (STATE / "homes" / sess["id"] / ".cloud-player-died").exists()
+            # WebRTC input bypasses the proxy. Count idle time from the last
+            # stream closing, not the last message on its signalling socket.
+            if not died and (sess["streams"] or now() - sess["last_activity"] <= IDLE_SECONDS):
+                continue
+            remove_home = True
+            reason = "player_died" if died else "idle"
+        elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
+            remove_home = False
+            reason = sess["state"]
+        else:
+            continue
+        try:
+            await destroy_session(sess, remove_home, reason)
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            print(f"[lastday-cloud] could not retire {sess['id']}; will retry")
+
+
 async def reaper(app):
     while True:
         await asyncio.sleep(20)
         await sync_states()
         ACCOUNTS.prune_logins()
-        for sess in list(SESSIONS.values()):
-            if sess["state"] in ("starting", "running"):
-                died = (STATE / "homes" / sess["id"] / ".cloud-player-died").exists()
-                if not died and now() - sess["last_activity"] <= IDLE_SECONDS:
-                    continue
-                remove_home = True
-                reason = "player_died" if died else "idle"
-            elif sess["state"] in ("exited", "missing") and now() - sess.get("created", now()) > 60:
-                remove_home = False
-                reason = sess["state"]
-            else:
-                continue
-            try:
-                await destroy_session(sess, remove_home, reason)
-            except (OSError, subprocess.SubprocessError, RuntimeError):
-                print(f"[lastday-cloud] could not retire {sess['id']}; will retry")
+        await reap_inactive_sessions()
         # Admit one queued player when capacity becomes free. Queue entries are informational;
         # the client polls and starts a new request, so this intentionally does not hold resources.
         QUEUE[:] = [q for q in QUEUE if now() - q["created"] < 3600]
@@ -813,6 +865,9 @@ async def startup(app):
 
 async def cleanup(app):
     app["reaper"].cancel()
+    for sess in SESSIONS.values():
+        if timer := sess.pop("render_idle_timer", None):
+            timer.cancel()
     await app["http"].close()
 
 def make_app():

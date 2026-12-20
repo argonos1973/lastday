@@ -55,7 +55,7 @@ func record_section(label: String, started_usec: int) -> void:
 	CombatProf.frame_only(label, elapsed)
 
 func _can_sample_frame() -> bool:
-	return DisplayServer.get_name() == "headless" or DisplayServer.window_can_draw()
+	return DisplayServer.get_name() == "headless" or (RenderingServer.render_loop_enabled and DisplayServer.window_can_draw())
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()

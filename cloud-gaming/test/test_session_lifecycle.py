@@ -320,6 +320,77 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(upstream_closed.wait(), .5)
         self.assertFalse(session["streams"])
 
+    async def test_render_idle_needs_the_last_stream_and_resume_keeps_the_slot(self):
+        self.patch("RENDER_IDLE_SECONDS", .08)
+        session = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        sid = session["id"]
+        home = cloud.STATE / "homes" / sid
+        home.mkdir(parents=True)
+        marker = home / ".cloud-stream-idle"
+        client_id = session["client_id"]
+
+        async def upstream(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                await ws.send_str(msg.data)
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", upstream)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        session["port"] = server.port
+
+        async def connect():
+            ws = await self.client.ws_connect(f"/s/{sid}/ws")
+            self.addAsyncCleanup(ws.close)
+            await ws.send_str("ready")
+            self.assertEqual(await asyncio.wait_for(ws.receive_str(), 1), "ready")
+            return ws
+
+        a, b = await connect(), await connect()
+        await a.close()
+        await asyncio.sleep(cloud.RENDER_IDLE_SECONDS * 2)
+        self.assertFalse(marker.exists())
+        # WebRTC gameplay can run over UDP without a single signalling
+        # message during the entire idle interval.
+        session["last_activity"] = cloud.now() - cloud.IDLE_SECONDS - 5
+        await cloud.reap_inactive_sessions()
+        self.assertIn(session["state"], ("starting", "running"))
+        await b.close()
+        await cloud.reap_inactive_sessions()
+        self.assertIn(session["state"], ("starting", "running"))
+        c = await connect()
+        await asyncio.sleep(cloud.RENDER_IDLE_SECONDS * 2)
+        self.assertFalse(marker.exists(), "a transient reconnect must cancel standby")
+        await c.close()
+        async with asyncio.timeout(1):
+            while not marker.exists():
+                await asyncio.sleep(.01)
+        self.assertEqual((await self.client.get(f"/api/session/{sid}")).status, 200)
+        self.assertTrue(marker.exists(), "hidden-tab control polling is not a stream")
+        d = await connect()
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(cloud.SESSIONS), [sid])
+        self.assertEqual(session["client_id"], client_id)
+        (home / ".cloud-player-died").touch()
+        await cloud.reap_inactive_sessions()
+        self.assertEqual(session["state"], "ended")
+        await d.close()
+
+    async def test_abandoned_slot_expires_without_losing_its_survivor(self):
+        session = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        session["last_activity"] = cloud.now() - cloud.IDLE_SECONDS - 5
+        await cloud.reap_inactive_sessions()
+        self.assertEqual(session["state"], "ended")
+        self.assertNotIn("render_idle_timer", session)
+        self.assertEqual(cloud.occupied_slots(), 0)
+        next_session = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        self.assertNotEqual(next_session["id"], session["id"])
+        self.assertEqual(next_session["client_id"], session["client_id"])
+
     async def test_status_reports_unbound_then_bound_survivor_identity(self):
         r = await self.client.get("/api/status")
         self.assertFalse((await r.json())["identity_bound"])
