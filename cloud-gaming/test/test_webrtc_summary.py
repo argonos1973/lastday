@@ -172,6 +172,19 @@ class WebRtcSummary(unittest.TestCase):
                             'candidate-pair-CPx_y.bytesReceived="300",transport-tv.selectedCandidatePairId="CPx_y"')
         self.assertEqual(webrtc_summary([line])["webrtc_rtt_ms_last"], 41)
 
+    def test_last_audio_pair_cannot_supply_a_disconnected_videos_rtt(self):
+        out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video", "inbound-rtp.transportId": "tv",
+            "inbound-rtp.frameWidth": "1280", "inbound-rtp.frameHeight": "720",
+            "inbound-rtp-a.kind": "audio", "inbound-rtp-a.transportId": "ta",
+            "transport-tv.selectedCandidatePairId": "gone",
+            "transport-ta.selectedCandidatePairId": "audio",
+            "candidate-pair-audio.state": "succeeded", "candidate-pair-audio.nominated": "true",
+            "candidate-pair-audio.currentRoundTripTime": "0.112",
+        })])
+        self.assertNotIn("webrtc_rtt_ms_last", out)
+        self.assertEqual((out["webrtc_frame_width"], out["webrtc_frame_height"]), (1280, 720))
+
     def test_delayed_video_is_visible_despite_healthy_fps_and_round_trip(self):
         out = webrtc_summary([stats_line({
             "inbound-rtp.kind": "video",

@@ -204,6 +204,7 @@ def webrtc_summary(lines):
         for field, key in (("bytesReceived", "webrtc_video_bytes"), ("packetsReceived", "webrtc_packets_received"),
                            ("packetsLost", "webrtc_packets_lost"), ("framesReceived", "webrtc_frames_received"),
                            ("framesDecoded", "webrtc_frames_decoded"), ("framesDropped", "webrtc_frames_dropped"),
+                           ("frameWidth", "webrtc_frame_width"), ("frameHeight", "webrtc_frame_height"),
                            ("framesPerSecond", "webrtc_frames_per_second"), ("freezeCount", "webrtc_freezes"),
                            ("totalFreezesDuration", "webrtc_freeze_seconds")):
             parse = number if field in ("framesPerSecond", "totalFreezesDuration") else counter
@@ -245,8 +246,8 @@ def webrtc_summary(lines):
                         if t == "transport" and o.get("selectedCandidatePairId")
                         and (not transport_id or transport_id in (o.get("id"), oid))}
         active = [o for o in pairs if o["id"] in selected_ids]
-        if transport_id and not active and len(pairs) > 1:
-            # Do not attribute another transport's path to a missing video pair.
+        if (transport_id or selected_ids) and not active:
+            # The last successful pair can belong to audio after video closes.
             return out
         selected = active or [o for o in pairs if o.get("selected", "").lower() == "true"]
         nominated = selected or [o for o in pairs if o.get("nominated", "").lower() == "true"]
