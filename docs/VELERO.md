@@ -257,6 +257,9 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --dock-only
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail --light-wind
+# Aurora ya implica navegación a vela; --sail --cruiser también es válido.
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --cruiser
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --cruiser --fallback-nav
 ```
 
 La prueba gráfica necesita un renderizador y una salida de audio reales.

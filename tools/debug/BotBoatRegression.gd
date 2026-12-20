@@ -83,8 +83,8 @@ func run() -> void:
 	world._create_lake_rowboat(Vector3(250,.085,-307),Vector2(150,90),0)
 	world.lake_rowboat.set_physics_process(false)
 	world.lake_rowboat.set_process(false)
-	var sailing := "--sail" in OS.get_cmdline_user_args()
 	var cruiser := "--cruiser" in OS.get_cmdline_user_args()
+	var sailing := cruiser or "--sail" in OS.get_cmdline_user_args()
 	var boat = world.east_boats["eastlarge"] if cruiser else (world.east_boats["eastsail"] if sailing else world.east_rowboat)
 	for vessel in world.east_boats.values():
 		vessel.set_physics_process(false)
@@ -212,22 +212,7 @@ func run() -> void:
 		return
 	var goal: Vector3=Coast.Military.tents()[0].pos+Vector3(0,.1,0)
 	mgr.boat_travel.travel(mgr,b,goal,.05)
-	# Distant plans do not lock boats. Checkpoint the committed approach,
-	# once the actor is close enough to own the reservation, still on foot.
-	for step in 350:
-		mgr.boat_travel.tick(mgr,b,.05)
-		if boat.reserved_by==901:
-			break
-	var approach_save: Dictionary=boat.save_state()
-	var approach_position: Vector3=b.proxy.global_position
-	b.erase("_boat_journey")
-	boat.reserved_by=0
-	b.proxy.position=Vector3.ZERO
-	boat.restore_state(JSON.parse_string(JSON.stringify(approach_save)))
-	mgr.boat_travel.restore_pending(mgr)
-	check(b.get("_boat_journey",{}).get("stage")=="approach" and boat.occupant==0 \
-		and boat.reserved_by==901 and b.proxy.global_position.distance_to(approach_position)<.01,
-		"Restore while approaching keeps the actor on land and reserves the same boat")
+	check_approach_restore(mgr, b, boat)
 	var arrived:=await route(mgr,b,goal,boat)
 	check(arrived,"Bot rows from mainland, lands and enters the island tent")
 	check(boat.reserved_by==901 and boat.occupant==0,"Return boat remains reserved while ashore")
@@ -324,6 +309,25 @@ func check_shore_escape(mgr, b: Dictionary, world) -> void:
 		"Wakes up and reaches dry ground in physical steps without going deeper")
 	check(mgr._is_step_blocked(b.proxy.global_position, start), "Escaping does not open a sea shortcut from land")
 
+func check_approach_restore(mgr, b: Dictionary, boat) -> void:
+	# Distant plans do not lock boats. Checkpoint the committed approach,
+	# once the actor is close enough to own the reservation, still on foot.
+	for step in 350:
+		if boat.reserved_by == b.bot_id:
+			break
+		mgr.boat_travel.tick(mgr, b, .05)
+	var approach_save: Dictionary = boat.save_state()
+	var approach_position: Vector3 = b.proxy.global_position
+	b.erase("_boat_journey")
+	boat.reserved_by = 0
+	b.proxy.position = Vector3.ZERO
+	boat.restore_state(JSON.parse_string(JSON.stringify(approach_save)))
+	mgr.boat_travel.restore_pending(mgr)
+	var trip: Dictionary = b.get("_boat_journey", {})
+	check(trip.get("stage") == "approach" and trip.get("boat_id") == boat.boat_id and boat.occupant == 0 \
+		and boat.reserved_by == b.bot_id and b.proxy.global_position.distance_to(approach_position) < .01,
+		"Restore while approaching keeps the actor on land and reserves the same boat")
+
 func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	var wind_source = preload("res://scripts/SeaWind.gd")
 	var speed := 4.2 if "--light-wind" in OS.get_cmdline_user_args() else 7.7
@@ -358,6 +362,7 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	mgr.boat_travel.travel(mgr, b, goal, .05)
 	check(str(b.get("_boat_journey", {}).get("boat_id", "")) == str(boat.boat_id),
 		"El bot elige el velero disponible sin ocupar los botes reservados")
+	check_approach_restore(mgr, b, boat)
 	var arrived := await route(mgr, b, goal, boat, limit)
 	var outbound_seconds := route_seconds
 	check(arrived and boat.occupant == 0 and boat.reserved_by == 901,
