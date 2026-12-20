@@ -67,6 +67,7 @@ const I18N = {
     unauthenticated: "session not authenticated or ended",
     claimed: "Existing survivor linked. Create an account to preserve this character across browsers.",
     sessionEnded: "This session has ended or is no longer available. You can start a new game.",
+    otherTab: "Your game is open in another tab. Select Play to resume it here.",
     sessionCheckFailed: "Unable to check the session. Retrying…",
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
     "mic-help": "Enable the microphone from the streaming side menu when the browser asks for it.",
@@ -143,6 +144,7 @@ const I18N = {
     unauthenticated: "sesión no autenticada o finalizada",
     claimed: "Superviviente antiguo recuperado. Registra una cuenta para conservar este personaje en cualquier navegador.",
     sessionEnded: "La sesión ha finalizado o ya no está disponible. Puedes iniciar otra partida.",
+    otherTab: "Tu partida está abierta en otra pestaña. Pulsa Jugar para retomarla aquí.",
     sessionCheckFailed: "No se ha podido comprobar la sesión. Reintentando…",
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
     "mic-help": "Activa el micrófono desde el menú lateral del streaming cuando el navegador lo solicite.",
@@ -188,6 +190,14 @@ let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, sy
 let wantedHeight = 720, ceiling = 720, poor = 0, healthy = 0, lastAdjustment = 0;
 let scopedSessions = null;
 const tabKey = "ldcloud-session";
+// Tabs share the control cookie, so closing the previous socket alone
+// cannot tell its iframe to stop reconnecting. Never broadcast credentials.
+const tabControl = typeof BroadcastChannel === "function" ? new BroadcastChannel(tabKey) : null;
+tabControl?.addEventListener("message", ({data}) => {
+  if (!activeSession?.scoped || data !== activeSession.id) return;
+  returnToStart();
+  $("message").textContent = t("otherTab");
+});
 const profileKey = "ldcloud-quality";
 const savedProfile = localStorage.getItem(profileKey);
 if ([...profileSelect.options].some(o => o.value === savedProfile)) profileSelect.value = savedProfile;
@@ -584,6 +594,7 @@ function openPlayer(s, url, saved = null) {
     height: wantedHeight, auto: saved ? saved.auto === true : profileSelect.value === "auto" };
   launchUrl = url;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
+  if (activeSession.scoped) tabControl?.postMessage(s.id);
   showModal();
   showResolution(wantedHeight, true);
   $("hide-player").disabled = false;
@@ -786,16 +797,20 @@ $("enlarge")?.addEventListener("click", () => {
 $("mute").addEventListener("click", () => alert(t("volume-help")));
 $("mic").addEventListener("click", () => alert(t("mic-help")));
 $("end").addEventListener("click", async () => {
-  if (!confirm(t("end-confirm"))) return;
+  const watched = activeSession;
+  if (!watched || !confirm(t("end-confirm"))) return;
   try {
-    const url = controlUrl(activeSession);
+    const url = controlUrl(watched);
     const { session } = await api(url);
-    if (session.id === activeSession.id) {
-      await api(activeSession.scoped ? url : "/api/session", { method: "DELETE" });
+    if (watched !== activeSession) return;
+    if (session.id === watched.id) {
+      await api(watched.scoped ? url : "/api/session", { method: "DELETE" });
     }
   } catch (e) {
+    if (watched !== activeSession) return;
     if (![401, 404].includes(e.status)) { $("stream-status").textContent = e.message; return; }
   }
+  if (watched !== activeSession) return;
   sessionStorage.removeItem(tabKey);
   location.assign("/");
 });

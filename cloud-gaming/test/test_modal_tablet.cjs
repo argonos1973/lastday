@@ -539,17 +539,18 @@ async function exerciseSessionEnd(browser, { scoped = true, status = 200, hidden
 }
 
 async function exerciseIdentityGuard(browser) {
-  const page = await browser.newPage({viewport:{width:1160,height:720}, locale:"es-ES"});
+  const context = await browser.newContext({viewport:{width:1160,height:720}, locale:"es-ES"});
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const sid = "1d000001", control = `/api/session/${sid}`;
   const lan = "https://127.0.0.1:31905";
   let creates = 0, bound = false, probes = 0;
-  await page.route(`${lan}/api/status`, route => {
+  await context.route(`${lan}/api/status`, route => {
     probes++;
     return route.fulfill({json:{}});
   });
-  await page.route(`${origin}/**`, async route => {
+  await context.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
     if (pathname === "/api/status") return route.fulfill({json:{
       scoped_sessions:true, public_access:true, sessions_active:0, sessions_available:2,
@@ -566,7 +567,7 @@ async function exerciseIdentityGuard(browser) {
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
       assert(bound, "a game must never be created before account registration");
-      return route.fulfill({json:{session:{id:sid,state:"running",profile:req.postDataJSON().profile,control_url:control}}});
+      return route.fulfill({json:{resumed:creates > 1,session:{id:sid,state:"running",profile:req.postDataJSON().profile,control_url:control}}});
     }
     if (pathname === control) return route.fulfill({json:{session:{id:sid,state:"running",control_url:control}}});
     if (pathname === `/s/${sid}/`) return route.fulfill({contentType:"text/html",body});
@@ -589,9 +590,20 @@ async function exerciseIdentityGuard(browser) {
     await page.click("#play");
     await page.waitForSelector("#player-modal:modal");
     assert.equal(creates, 1, "registered account creates exactly one active game");
+    // An already running tab sees the new cookie too. It must release
+    // the iframe rather than reconnect it or offer to end the other tab's game.
+    const second = await context.newPage();
+    await second.goto(origin);
+    await second.click("#play");
+    await second.waitForSelector("#player-modal:modal #stream[src]");
+    await page.waitForSelector("#player-modal:not([open]) #stream:not([src])", {state:"attached",timeout:3000});
+    assert(await page.isVisible("#play"));
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("ldcloud-session")), null);
+    assert.equal(await second.locator("#player-modal").evaluate(el => el.open), true);
+    assert.equal(creates, 2);
     assert.deepEqual(errors,[]);
-    console.log("PASS account identity guard");
-  } finally { await page.close(); }
+    console.log("PASS account identity guard and live tab handoff");
+  } finally { await context.close(); }
 }
 
 async function exerciseQueue(browser) {
