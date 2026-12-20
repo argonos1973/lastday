@@ -21,6 +21,11 @@ FRAME = re.compile(
     rf"render_gpu_p95=({NUMBER})ms "
 )
 WINDOW = re.compile(rf" frames=(\d{{1,4}}) elapsed_ms=({NUMBER}) cap_fps=(\d{{1,4}})$")
+GENERATION = re.compile(
+    r"^\[GEN\] (relief|grass|rivers_roads|houses|farms|world_details|ground_clutter|fields|carpet|"
+    r"dense_vegetation|forest|cityexp|highmount|objectives|litter|litter_index|floorcover|navigation_wildlife|"
+    r"batches|player_hud|near_details_with_litter|combat_warmup|render_warmup|water_warmup|entry_to_control)=(\d{1,10})ms$"
+)
 
 
 def gameplay(state, sid):
@@ -46,7 +51,7 @@ def gameplay(state, sid):
         return None
     result = {"windows": 0, "log_tail_only": bool(offset)}
     for line in data.splitlines():
-        if m := re.fullmatch(r"\[GEN\] (litter|litter_index|floorcover|cityexp|highmount|near_details_with_litter|entry_to_control)=(\d{1,10})ms", line):
+        if m := GENERATION.fullmatch(line):
             result[m[1] + "_ms"] = int(m[2])
         elif m := FRAME.match(line):
             fps = float(m[1])

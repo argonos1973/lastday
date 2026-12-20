@@ -888,6 +888,7 @@ func _ready() -> void:
 	_create_day_night()
 	SaveGameHooks.preload_saved_world_state(self)
 	await _create_map()
+	var entry_phase := Time.get_ticks_msec()
 	_create_player()
 	if _mp_session and not net.is_host:
 		player.tree_exiting.connect(_send_final_state)
@@ -948,8 +949,10 @@ func _ready() -> void:
 		_update_forest_collision(true)
 		await get_tree().process_frame
 		if _scene_quitting: return
+		_gen_elapsed("player_hud", entry_phase)
 		await _prepare_world_entry_details()
 		if _scene_quitting: return
+		entry_phase = Time.get_ticks_msec()
 		await get_tree().process_frame
 		if _scene_quitting: return
 		await get_tree().process_frame
@@ -972,11 +975,14 @@ func _ready() -> void:
 			await get_tree().process_frame
 			await get_tree().process_frame
 			if _scene_quitting: return
+		entry_phase = _gen_elapsed("combat_warmup", entry_phase)
 		await _prepare_world_entry_render()
 		if _scene_quitting: return
+		entry_phase = _gen_elapsed("render_warmup", entry_phase)
 		if GraphicsSettings.cloud_mode() and is_instance_valid(player):
 			await player.warm_water_step(get_viewport().get_camera_3d())
 			if _scene_quitting: return
+			_gen_elapsed("water_warmup", entry_phase)
 	# Wait for an actual rendered frame, including the last near-detail batch,
 	# before exposing the scene. process_frame resumes BEFORE rendering.
 	if DisplayServer.get_name() != "headless":
@@ -1639,7 +1645,7 @@ func _process(delta: float) -> void:
 				int(WildlifeController.perf_usec / perf_seconds),
 				int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
 				int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)),
-				get_tree().get_nodes_in_group("wildlife").size(),
+				get_tree().get_node_count_in_group("wildlife"),
 				frame_p95_ms,
 				frame_max_ms,
 			])
@@ -1657,6 +1663,10 @@ func _process(delta: float) -> void:
 					for k in bseg.keys():
 						print("[PERF]   bot.%s: %d ms/s" % [k, int(bseg[k] / perf_seconds / 1000.0)])
 					bseg.clear()
+			# Walking the entire tree on the simulation thread is itself
+			# a hitch. Keep the census available for explicit diagnostics.
+			if OS.get_environment("LD_SERVER_NODE_CENSUS") != "1":
+				return
 			# Census: which scripted nodes keep _process/_physics_process alive
 			# on the dedicated server. proc grew with world age, so bucket the
 			# callbacks once per dump instead of guessing the class.
@@ -8869,6 +8879,12 @@ func _create_npc() -> void:
 
 
 #region CONSTRUCCIÓN DEL MAPA Y CARRETERAS
+func _gen_elapsed(phase: String, started: int) -> int:
+	var now := Time.get_ticks_msec()
+	if GraphicsSettings.cloud_mode():
+		print("[GEN] ", phase, "=", now - started, "ms")
+	return now
+
 func _create_map() -> void:
 	var _tm := Time.get_ticks_msec()
 	# The baked stamps are indexed by the positions from this survey.
@@ -8898,10 +8914,10 @@ func _create_map() -> void:
 	if not is_server:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
-		_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("relief", _tm)
 	if not is_server:
 		await _create_grass_ground_cover()
-		_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("grass", _tm)
 	if not is_server:
 		await _create_mountain_river()
 		await get_tree().process_frame
@@ -8909,65 +8925,63 @@ func _create_map() -> void:
 		for segment in river_segments_data:
 			if segment.size.x >= 60.0:
 				_create_lake_rowboat(segment.center, segment.size, segment.yaw)
-	_tm = Time.get_ticks_msec()
 	if not is_server:
 		_create_road()
 		SouthValley.build_road(self)
 		await get_tree().process_frame
+		_tm = _gen_elapsed("rivers_roads", _tm)
 	if not is_server:
 		if _loading_label != null:
 			_set_loading_phase("Construyendo casas...")
 		for h in _HOUSE_SHELL_LAYOUT:
 			_create_house(Vector3(h[2], 0, h[3]), h[0], h[1], h[4], h[5], h[6])
 			await get_tree().process_frame
-		_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("houses", _tm)
 	if not is_server:
 		_create_barn(Vector3(45, 0, 120))
 		await get_tree().process_frame
-		_tm = Time.get_ticks_msec()
 	if not is_server:
 		_create_barn(Vector3(-340, 0, 280), "_Remote")
 		await SouthValley.build_farms(self)
 		await get_tree().process_frame
-		_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("farms", _tm)
 	if not is_server:
 		_create_world_details()
 		await get_tree().process_frame
 	else:
 		_prepare_server_vegetation_layout()
-	_tm = Time.get_ticks_msec()
 	if not is_server:
 		# Light posts and power lines placed on the actual road edges
 		_spawn_roadside_street_light("QStreetLightA", -22.0, -1.0)
 		_spawn_roadside_street_light("QStreetLightB", 14.0, -1.0)
 		_create_power_line(Vector3(15, 0, -40), Vector3(15, 0, 40))
-	_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("world_details", _tm)
 	if not is_server:
 		if _loading_label != null:
 			_set_loading_phase("Generando vegetacion...")
 		await _create_ground_clutter()
 		await get_tree().process_frame
-	_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("ground_clutter", _tm)
 	if not is_server:
 		await _create_tall_grass_fields()
 		await get_tree().process_frame
-	_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("fields", _tm)
 	if not is_server:
 		await _create_grass_carpet()
 		await get_tree().process_frame
-	_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("carpet", _tm)
 	if not is_server:
 		await _create_dense_vegetation_zones()
 		await get_tree().process_frame
-	_tm = Time.get_ticks_msec()
+		_tm = _gen_elapsed("dense_vegetation", _tm)
 	if not is_server:
 		if _loading_label != null:
 			_set_loading_phase("Plantando bosque...")
 		await _create_forest()
 		await get_tree().process_frame
+		_gen_elapsed("forest", _tm)
 	else:
 		await _create_forest(true)
-	_tm = Time.get_ticks_msec()
 	var _gt := Time.get_ticks_msec()
 	if _loading_label != null:
 		_set_loading_phase("Levantando la ciudad...")
@@ -8989,6 +9003,7 @@ func _create_map() -> void:
 	_spawn_helicopter(Helicopter.SUMMIT_ID, HighMountainZone.helipad_position(), HighMountainZone.HELIPAD_YAW)
 	_spawn_helicopter(Helicopter.CITY_ID, _city_helipad_position(), CITY_HELIPAD_YAW)
 	print("[GEN] highmount=", Time.get_ticks_msec()-_gt, "ms")
+	_gt = Time.get_ticks_msec()
 	# Both layouts use the final height grid and the same rock BVHs. Avoid
 	# placing anything against the empty valley while the client is loading.
 	await get_tree().physics_frame
@@ -9000,12 +9015,13 @@ func _create_map() -> void:
 		var floor_positions := _forest_floor_positions([])
 		if _loading_label != null:
 			_set_loading_phase("Plantando la hojarasca...")
-		_gt = Time.get_ticks_msec()
+		_gt = _gen_elapsed("objectives", _gt)
 		await _prepare_leaf_litter(floor_positions)
 		print("[GEN] litter_index=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
 		preload("res://scripts/ForestFloorCover.gd").apply(self, floor_positions)
 		print("[GEN] floorcover=", Time.get_ticks_msec()-_gt, "ms")
+		_gt = Time.get_ticks_msec()
 		await get_tree().process_frame
 		await get_tree().physics_frame
 		await get_tree().physics_frame
@@ -9066,6 +9082,7 @@ func _create_map() -> void:
 			add_child(survivor_bot_mgr)
 			survivor_bot_mgr.setup(self)
 	if not is_server:
+		_gt = _gen_elapsed("navigation_wildlife", _gt)
 		await Coast.append_ground_cover(self)
 		await _flush_grass_batches(true)
 		await get_tree().process_frame
@@ -9076,6 +9093,7 @@ func _create_map() -> void:
 		for water in get_tree().get_nodes_in_group("river_water"):
 			if water.has_method("request_reflection_refresh"):
 				water.request_reflection_refresh()
+		_gen_elapsed("batches", _gt)
 
 
 const ROAD_HALF_WIDTH := 5.0
