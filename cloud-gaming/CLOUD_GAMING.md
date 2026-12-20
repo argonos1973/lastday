@@ -1,6 +1,14 @@
 # Last Day Cloud Gaming
 
-Infraestructura experimental para ejecutar el cliente Linux de Last Day en sesiones aisladas y transmitirlo a un navegador. Todo el contenido de este directorio es independiente del videojuego: no modifica su proyecto, ejecutable ni protocolo.
+Last Day ejecuta un cliente Linux normal por jugador y transmite su imagen al
+navegador. No es una exportación WebAssembly. El orquestador controla las
+plazas, no la simulación: el servidor dedicado sigue siendo la autoridad.
+
+**Rama local `perf/cloud-fluidez-latencia`, sin publicar.** Ver el
+[informe de las fases 0 a 10](#informe-de-optimización-privada), los
+[comandos de reproducción](bench/README.md) y el
+[procedimiento de identidad](IDENTITY_PORTABLE.md). Las mediciones de
+noviembre y principios de diciembre son históricas, no la referencia actual.
 
 ## Decisión tecnológica
 
@@ -8,47 +16,63 @@ Se selecciona **Selkies** sobre la imagen base `ghcr.io/selkies-project/selkies/
 
 - Cliente HTML5 integrado; el jugador no instala nada.
 - Captura X11/Wayland, audio PipeWire, teclado, ratón, micrófono y pantalla completa.
-- Un solo puerto TCP en modo WebSocket; WebRTC queda como opción posterior.
+- WebRTC con ICE y alternativa WebSocket por TCP.
 - Codificación H.264/H.265/VP8/VP9/AV1/JPEG, usando VA-API o NVENC cuando exista.
-- Sesiones rootless en contenedores, una instancia completa por jugador.
+- Un cliente sin privilegios en cada contenedor.
 
-Sunshine queda descartado para esta plataforma porque su cliente natural es Moonlight; usarlo desde navegador exigiría añadir Moonlight Web como traductor y aumentaría la cadena. GStreamer se usa dentro de Selkies, no como implementación propia, para no duplicar señalización, entrada y adaptación de bitrate.
+Se mantiene Selkies: ya resuelve captura, señalización, entrada y adaptación
+de bitrate. La ruta medida es X11 → DRI3 → VA-API. No se añade un segundo
+codificador ni un traductor de protocolo para el navegador.
 
 ## Transporte y Cloudflare
 
-La primera versión usa el transporte WebSocket de Selkies. Es TCP y puede atravesar un proxy HTTP/HTTPS. La documentación oficial de Cloudflare indica que Cloudflare Tunnel es un off-ramp para aplicaciones y no debe asumirse como transporte directo del UDP efímero de WebRTC. WebRTC se evaluará después con rango de puertos controlado, UDP mux o TURN; no forma parte de la primera prueba.
+HTTPS y WebSocket pueden atravesar Cloudflare Tunnel. El vídeo WebRTC usa
+el par elegido por ICE, directo o vía TURN, no el túnel HTTP. La conexión
+de Godot al servidor del mundo es independiente del transporte del vídeo.
 
 ## Acceso directo por LAN (2026-12-07)
 
-Todo el tráfico público atraviesa Cloudflare Tunnel, pero en la red del propio servidor ese rodeo cuesta ~25-30 ms de latencia base (medido: 10,7 ms RTT contenedor→servidor de juego por el túnel frente a 0,33 ms por LAN; el navegador local suma otros 11-19 ms por extremo). Dos mecanismos lo evitan cuando el jugador está en casa:
+En una medición anterior, el RTT contenedor→servidor de juego fue de 10,7 ms
+por el túnel y 0,33 ms por LAN. No es la latencia de pulsación a imagen.
+Hay dos caminos independientes para evitar el rodeo:
 
-1. **Juego contenedor→servidor dedicado por LAN.** El servidor dedicado escucha además en la interfaz LAN (`LD_SERVER_BIND=0.0.0.0` en un drop-in systemd de .23) y el orquestador inyecta `LD_SERVER_URL=ws://192.168.1.23:8081` en los contenedores cuando `LD_CLOUD_SERVER_URL` está configurado. El cliente del juego acepta `--server-url` o `LD_SERVER_URL` como sustituto de la URL oficial; la contraseña embebida sigue aplicando porque es el mismo servidor por un camino más barato. Sin la variable, todo sigue yendo por el wss público como antes. Ambas URLs se configuran sin tocar systemd en `state/local-config.json` (`{"server_url": ..., "lan_url": ...}`); las variables de entorno tienen prioridad sobre el archivo.
-2. **Navegador→orquestador por LAN.** El orquestador sirve HTTPS local en el puerto 8443 con el certificado autofirmado de `bin/ensure_dev_tls.sh` (ya existía de la prueba de concepto). Con `LD_CLOUD_LAN_URL=https://192.168.1.52:8443` configurado, `/api/status` lo anuncia y la portada lo sondea con un fetch `no-cors`: solo si el navegador lo alcanza y ya aceptó el certificado aparece el banner de acceso directo, que enlaza con el enlace firmado del superviviente para trasladar la identidad. La primera visita hay que hacerla a mano y aceptar la advertencia del navegador una vez.
+1. **Cliente→mundo.** El dedicado admite conexiones de la LAN en `.23`.
+   `server_url` o `LD_CLOUD_SERVER_URL` inyecta `LD_SERVER_URL=ws://192.168.1.23:8081`
+   en el contenedor. Godot admite también `--server-url`. Sin sustitución usa
+   el WSS público. No cambia la identificación del servidor.
+2. **Navegador→orquestador.** `lan_url` o `LD_CLOUD_LAN_URL` anuncia
+   `https://192.168.1.52:8443`. La portada comprueba el acceso en el primer
+   estado y como máximo una vez cada 30 s. Hay que verificar y confiar en
+   el certificado local. En otro origen se inicia sesión con la misma cuenta;
+   el enlace privado solo se usa para migrar una identidad antigua.
+
+En ambos casos `state/local-config.json` **prevalece** sobre la variable
+de entorno genérica de la unidad. Estas son rutas operativas, no las del
+banco de pruebas: `--world` usa exclusivamente un mundo temporal en loopback.
 
 El reinicio del orquestador no reconcilia sesiones vivas: los contenedores quedan huérfanos aunque sigan corriendo. Solo se reinicia con cero sesiones activas.
 
 ## Arquitectura
 
 ```text
-navegador
-   │ HTTPS/HTTP + WebSocket
+navegador ←── vídeo y controles por WebRTC (directo o TURN) ──┐
+   │ HTTPS + señalización o streaming WebSocket               │
    ▼
-proxy/orquestador Last Day Cloud
-   │ Docker API local
-   ├── contenedor sesión A: Selkies + LastDay.x86_64
-   ├── contenedor sesión B: Selkies + LastDay.x86_64
-   └── ...
-        │ wss://servidor.cronicasdesupervivencia.com
-        ▼
-servidor multijugador actual, sin cambios
+proxy/orquestador Last Day Cloud (ASUS)                      │
+   │ Docker local                                           │
+   ├── plaza A: Selkies + LastDay.x86_64 ────────────────────┘
+   └── plaza B: Selkies + LastDay.x86_64 (otro navegador)
+            │ WS por LAN o WSS público, una conexión por cliente
+            ▼
+servidor multijugador dedicado (HP): mundo, bots y guardado
 ```
 
 Cada sesión recibe:
 
 - su propio contenedor Docker;
 - su propio `Xvfb`, PipeWire y pila Selkies;
-- su propio directorio `/home/ubuntu` persistente;
-- puerto local aleatorio dentro de un rango controlado;
+- su propio `/home/ubuntu` aislado, reutilizado mientras vive la plaza;
+- el primer puerto libre de un rango controlado;
 - una ruta propia `SELKIES_SUBFOLDER=/s/<id>/`, multiplexada por el orquestador;
 - límites de CPU, memoria y procesos;
 - acceso de solo lectura al ejecutable común;
@@ -56,9 +80,26 @@ Cada sesión recibe:
 
 PipeWire crea la salida estéreo `output` al arrancar cada contenedor, antes del primer navegador. El juego espera esa salida y Selkies captura `output.monitor`: conectar el vídeo no debe sustituir el dispositivo que Godot está usando. Si no hay salida tras la espera, el lanzador registra `starting without sound` y usa `Dummy` solo para ese arranque. Para verificar cambios de audio, prueba con una sesión fría: comprueba `wpctl inspect @DEFAULT_AUDIO_SINK@` antes y después de conectar el vídeo y exige `[GEN] entry_to_control` con `PulseAudio`, no solo que se muestre el menú.
 
-La portada espera a que responda el vídeo antes de mostrarlo. **Reconectar vídeo** reabre el mismo contenedor; tras recargar la pestaña, **Jugar** recupera su sesión si sigue activa. Cada pestaña recuerda únicamente el identificador, y el orquestador comprueba su cookie HTTP-only específica para consultar, transmitir o cerrar esa sesión. Cerrar una no cierra la de otra pestaña.
+**Reconectar vídeo** reabre la misma plaza. La pestaña recuerda en
+`sessionStorage` su identificador y los ajustes de visualización, no la
+credencial. Se necesitan la cuenta (`ldc_account`) y el control vigente
+(`ldc_control`). Identificarse en otro navegador no desconecta al primero;
+**Jugar** transfiere el control, cierra los canales anteriores y devuelve la
+plaza viva, incluso en `creating`. Las pestañas comparten cookies: una
+respuesta tardía ya superada se cancela sin emitir una cookie obsoleta.
+En navegadores con `BroadcastChannel`, al retomar una plaza se comunica
+solo su identificador a las demás pestañas del mismo origen. La anterior
+desmonta el vídeo y vuelve a la portada sin finalizar la partida. La
+autorización entre navegadores sigue en el servidor, no en ese mensaje.
 
-Además de la cookie de sesión, el orquestador estampa una cookie de jugador (`ldc_player`, ~13 meses, firmada con el mismo secreto) y mantiene `state/players.json` con `player_id → client_id`. En la creación de la plaza escribe ese `client_id` en `client_id.txt` del home efímero, así el personaje del servidor acompaña al navegador entre sesiones igual que el archivo en disco del cliente local. Si el jugador ya tiene una plaza viva, `POST /api/session` devuelve esa sesión (`resumed: true`) en lugar de levantar un segundo contenedor que competiría por el mismo `client_id` en el servidor del mundo — eso también da "retomar" en pestañas nuevas. Al cerrar la plaza se relee el `client_id.txt` del home y se corrige el registro si el juego generó uno distinto. La cookie es por navegador/origen, así que la identidad portable es el **enlace firmado**: `/api/status` devuelve `player_link` (`/p/<pid>.<hmac>`) y la landing lo muestra con un botón de copia. Abrir ese enlace en cualquier navegador o dispositivo estampa allí la cookie del mismo `player_id` — quien posee el enlace es ese jugador, hay que tratarlo como una contraseña. `/api/status` también devuelve `identity_bound`: mientras el `player_id` no tenga un `client_id` duradero en `players.json`, la portada muestra un aviso y exige confirmar explícitamente «soy un jugador nuevo» antes de crear una plaza. Ese freno evita que un navegador nuevo, una ventana privada o una cookie borrada generen un personaje vacío por accidente; la recuperación correcta es abrir primero el enlace privado del superviviente.
+La cadena persistente es cuenta → `player_id` → `client_id` → personaje del
+servidor. Para migrar, registrarse primero en el navegador que ya reconoce
+al superviviente, o usar allí el antiguo enlace firmado antes del registro.
+Después se utiliza la misma cuenta en todos los dispositivos. No compartir
+el enlace ni modificar `user://client_id.txt`. Conservar juntos y respaldar
+de forma coherente `state/cookie-secret`, `state/players.json`,
+`state/accounts.sqlite3` (copia SQLite consistente) y los guardados del
+servidor antes de cualquier futura intervención autorizada.
 
 Al morir, el juego avisa al supervisor mediante `.cloud-player-died` y la plaza se retira. La web consulta su sesión cada tres segundos, también si el vídeo está oculto o ha fallado: al recibir un estado terminal o un 401/404 de la API de sesión, cierra el reproductor, libera la captura y la pantalla completa, borra el identificador de esa pestaña y vuelve a la portada. **Jugar** queda disponible, conservando la calidad elegida; solo una nueva pulsación crea otra plaza. Los fallos temporales de red se reintentan sin cerrar la partida. Un 404 del vídeo por sí solo no confirma que la sesión haya terminado, y una respuesta atrasada de la sesión anterior no puede cerrar la nueva.
 
@@ -323,10 +364,9 @@ del tiempo por fotograma. Ocultar la pestaña o reconectar reinicia el muestreo.
 WebSocket y los navegadores sin estas métricas conservan el ajuste por FPS y
 estado de la conexión. Los perfiles manuales conservan la resolución elegida.
 
-La API sin perfil conserva `bajo`. Dos conexiones Full HD pueden llegar como
-máximo a 40 Mbps de vídeo en total, más audio y transporte, pero el control de
-congestión reparte el caudal real disponible. Se mantienen dos plazas, Vulkan
-Mobile, FXAA y escala 3D 1.
+La API sin perfil conserva `bajo`. Dos sesiones `alto` suman un objetivo
+nominal de hasta 40 Mbps, no un límite del tráfico real: hay ráfagas, audio
+y transporte. Se mantienen dos plazas, Vulkan Mobile, FXAA y escala 3D 1.
 
 Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos codificadores H.264**: misma aldea, giro de 150 fotogramas y límite de 30 FPS. El peor p95 de GPU entre ambas plazas fue **36,2 ms a 1080p**, **18,2 ms a 900p** y **14,8 ms a 720p** (dos pasadas a 1080p y 720p, una a 900p). En esa escena los dos clientes dieron 30 FPS a 720p y 900p; no es una medición del bosque ni de la latencia desde la tablet.
 
@@ -335,11 +375,381 @@ Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos cod
 - Un contenedor por jugador, ejecutado por el usuario sin privilegios de la imagen.
 - `--security-opt no-new-privileges`, `--cap-drop ALL`, límites de memoria/CPU/PIDs.
 - Binario montado solo lectura; configuración mutable aislada por sesión.
-- Puerto del streaming escuchando únicamente en loopback del host.
+- HTTP de cada contenedor solo en loopback; el mux UDP de ICE, si procede, solo en la IPv4 privada anunciada.
 - El orquestador emite tokens opacos de sesión y administra el acceso.
 - Contraseña de administración en archivo `0600`, nunca en el repositorio.
 - Límite configurable y cola de espera; sesiones inactivas expiran.
 - Cada sesión se puede destruir individualmente junto con su volumen si expira.
+
+## Informe de optimización privada
+
+**20 de diciembre de 2026 · `perf/cloud-fluidez-latencia` · solo local.**
+Sin push, merge, despliegue ni reinicio de producción. No se ha reiniciado
+el mundo, modificado las cuentas reales ni cambiado el formato de guardado.
+Las muertes y las desconexiones de prueba pertenecen a mundos temporales.
+
+### Decisión
+
+| Uso | Recomendación para el ASUS medido | Motivo |
+|---|---|---|
+| Una persona, prioridad a la respuesta | Probar `fluido45` (720p45) en LAN | 45,0 FPS de juego y 74,4 ms de pulsación a imagen p95 en 150 s de giro. No son 45 constantes en el mundo. |
+| Una persona, más detalle en pantalla | `medio` (900p30) o Automático | 30,0 FPS y 105,4 ms p95; 1080p30 funciona en la ruta, pero sube a 122,9 ms. |
+| Dos personas | `bajo` (720p30) por plaza; mantener el máximo de dos | Unos 27–28 FPS de juego **por plaza**. No hay margen demostrado para dos a 45 ni para tres jugadores. |
+| Sin espectador | Suspender el dibujo tras 10 s, no la simulación | En la cámara de prueba, el uso de render de Godot pasó del 46,8 % al 3,7 %. |
+| Arranque | Hojarasca compatible y caché Vulkan privada por versión | La entrada de la escena 900p bajó de 165,3 a 77,1 s. Sin el ZIP, la rama tardó 164,0 s. |
+
+**Aceptación parcial.** La carga y la respuesta con una plaza mejoran.
+La prueba de dos plazas no demuestra que el p95 nunca crezca; además,
+hay picos térmicos al cargar y pausas puntuales en el receptor. No se
+activan por defecto los perfiles experimentales ni se cambia la cuota de
+CPU. Chrome Remote Desktop es una referencia de experiencia, no un rival
+medido aquí. No se ha demostrado equivalencia con el juego local.
+
+[Comandos exactos, requisitos y aislamiento](bench/README.md) ·
+[CSV con las 40 series de cámara](bench/routes-2026-12-20.csv).
+Los JSON originales del ensayo están fuera de Git, en
+`build/tmp/cloud-optim/{baseline,results}`. Cada fila identifica la toma
+y la plaza. Un hueco significa **no medido**, no cero.
+
+### Fase 0. Punto de partida
+
+La revisión solicitada `8c04cc6f` precedía en cinco commits a
+`perf/montana-personajes-pausas` (`1407a2cc` al empezar). Entre ambas
+entraron, entre otros, las cuevas, las bases aéreas y los cambios de Aurora;
+no había diferencias en `cloud-gaming/`. Se tomó como referencia el
+cliente real `1407a2cc`, no una versión sin esos contenidos. Ya existían
+Vulkan Mobile, FXAA, mipmaps, precalentamiento del escenario, hojarasca,
+control de congestión, calidad automática, cuentas, TURN y dos plazas.
+No se atribuyen a esta rama ni se sustituyen por una reducción de calidad.
+
+| Componente | Comprobación |
+|---|---|
+| Dedicado habitual | HP ProDesk 600 G1 SFF, i5-4590, 16 GB nominales, Linux 6.8.0-106, servicio activo. Se comprobó en lectura; no hospedó las partidas de QA. |
+| Cloud | ASUS ExpertBook B3604CMA, Core Ultra 5 125U, 12 núcleos / 14 hilos, 15 655 788 KiB visibles, Mint 22.2, Linux 7.0.0-43, Docker 29.1.3. |
+| Planificación | 0–3: 2 P con SMT; 4–11: 8 E; 12–13: 2 LP-E. `intel_pstate` activo, EPP `balance_performance`. Configuración leída: 3 CPU y 6656 MiB por plaza, afinidad 0–11, dos plazas, LAN y TURN configurados, sin ZIP Vulkan configurado. |
+| Imagen local | `ghcr.io/selkies-project/selkies/base@sha256:8e61ea0d0a43c38ce6426d1d54a2d75f8a517f4c5a084d931390ed2b116714fe`. Selkies, pixelflux y pcmflux se identifican como `0.0.0-dev.0`; importa el digest, no solo la etiqueta mutable. |
+| Ruta gráfica | Ubuntu 26.04.1 en el contenedor, Mesa 26.0.8, Intel iHD 26.1.2, Godot 4.7, Vulkan 1.4.335 Forward Mobile en Intel MTL, `LastDayNav` activo. X11/DRI3, tres buffers GPU, VA-API en el mismo dispositivo. |
+| Receptor | Chrome en Mac; las tomas finales registran `159.0.8154.110`. AV1 por software en este receptor, H.264 por hardware. Dos plazas usan dos Chrome sobre el **mismo** Mac. |
+
+Selkies confirma captura sin copia por la CPU y codificación en la misma
+superficie. X11 sí hace un *blit* en GPU; no es prueba de coste cero ni de
+una ruta Wayland. No hubo indicios para reemplazar Selkies. La conexión
+al dedicado, la señalización HTTP y el par ICE del vídeo se midieron o
+identificaron por separado.
+
+### Fases 1 a 7. Cambios y causas
+
+| Fase y commits locales | Problema, intervención y archivos principales |
+|---|---|
+| 1 · `c4e1567a`, `d0a07ef7`, `78fd5aef`, `33f2afdd` | `scripts/ClientFrameProfiler.gd` ordena cada serie una vez en `_print_report`, añade cuadros, tiempo y límite y excluye el dibujo suspendido. `orchestrator/session_performance.py`: `gameplay`, `summarize_video`, `webrtc_summary` y `archive` separan tasas, colas y ruta del vídeo. Antes podía aparecer el RTT de audio. `create_container` permite vaciar el registro de la versión de lanzamiento antes de leerlo en el cierre, solo con perfil habilitado y sin reemplazar preferencias de audio. |
+| 2 · `63736f67` | El límite anunciado no llegaba al cliente. `PROFILES`, `public_session`, `create_container`, `config/session/launch-lastday.sh`, `scripts/Inicio.gd::_ready`, `web/index.html` y `app.js::openPlayer` propagan resolución y FPS de la plaza. 45/60 a 720p son opcionales. |
+| 3 · `3bbc7422` | A 30 FPS, reiniciar el acumulador cada dos fotogramas daba 15 en vez de 20 actualizaciones/s. `Main._player_sync_due` conserva el resto sin ráfagas tras una pausa. `_update_remote_players` y `PlayerController.puppet_move` interpolan posición y giro por cuadro; equipo, acciones y poses se actualizan a 20 Hz. No se cambia el protocolo ni se adelanta la autoridad. |
+| 4 · `98d00d61`, `a84f8e83`, `5249f83f` | `tablet.js::installWindowedMouseCapture` sustituye el controlador anterior tras reconectar; `game-controls.js` comparte el puente. `app.js::probeLan`, `streamReading` y `adaptResolution` comprueban la LAN desde la primera respuesta, leen el transporte real y usan los FPS de la plaza. Una opción única de codificador bloqueaba AV1 aunque Chrome contestara H.264: `create_container` ofrece ambos salvo que el operador fije uno. |
+| 5 · `7f57f80b`, `7c204dc4` | `Main._process` evita el censo periódico completo; `_gen_elapsed`, `_create_map` y `_ready` separan los tiempos de entrada. `orchestrator/render_cache.py` prepara y valida shaders y pipelines de una ejecución sin partidas. Se conserva el calentamiento real de combate, vista y agua. |
+| 6 · ensayos de afinidad y cuota | Comparación de 2/3/4 CPU, núcleos P/E, memoria, frecuencias y límites de cgroup. No se cambian el gobernador, los límites de producción ni la afinidad. |
+| 7 · `b4ec34f6`, `49c2b4a5` | `cloud_orchestrator.py::proxy_ws`, `update_render_idle` y `reap_inactive_sessions` distinguen señalización silenciosa de desconexión. `GameSession._update_stream_rendering` suspende el bucle y la vista raíz, no las físicas ni la red. Una descarga de recursos Vulkan aún dibujaba sin presentar al suspender solo el bucle. |
+| 7 y 9 · `69fd6056`, `6de2267b`, `52da8786` | `api_status`, `api_create`, `play_response` y `app.js` evitan turnos duplicados, reintentos obsoletos y cookies tardías en `creating`. El relevo entre pestañas ya activas desmonta el reproductor anterior. La cola no es una reserva FIFO. |
+| 8 y 9 · `e5e48d7e`, `8e52cea6`, `a4c4af30` | `bench/` ejecuta cámara, relevo y verificación desde el servidor. `BotBoatRegression` selecciona correctamente Aurora también con `--cruiser` solo. `SailboatRegression` compara inventario al restaurar. Se corrigieron las pruebas, no la IA naval. |
+
+Las rutas de infraestructura son relativas a `cloud-gaming/`. Los demás
+cambios de regresión están en `cloud-gaming/test/` y `tools/debug/`.
+El último cambio de código del juego medido es `49c2b4a5`; los cambios
+posteriores afectan a la infraestructura, pruebas y documentación. La
+última corrección de pestañas se comprobó en Chrome con vídeo simulado;
+las medidas de GPU y del mundo preceden a ese ajuste de la portada.
+
+### Fase 8. Qué se midió
+
+- **Cámara:** editor Linux con el paquete exportado y la escena real,
+  mediodía, misma semilla, giro `client_turn` en la aldea, sin guardados
+  ni IA de servidor. Escala, detalle, visibilidad y vegetación 1, umbral
+  LOD 2, árboles 180/260 m. El guion desactiva VSync salvo en las pruebas
+  `--session-vsync`. No es un recorrido completo del mapa.
+- **Latencia:** en Chrome, de `keydown` de Q hasta que el vídeo devuelve
+  el color alternado por Godot, con `requestVideoFrameCallback` y el mayor
+  de la hora de observación y la presentación prevista. Se cotejan las
+  pulsaciones y liberaciones reales de Godot. Es una aproximación hasta
+  la presentación, no mide el interruptor físico ni el panel. No es el
+  RTT de la web ni el de ICE, ni la confirmación de una acción del servidor.
+- **Contadores:** Godot usa los tiempos de cuadro; Chrome, diferencias
+  de `getStats()` y `presentedFrames` en una ventana algo más corta. Los
+  FPS presentados pueden incluir repeticiones. El mínimo es el menor
+  intervalo completo de aproximadamente 1 s. Codificación y pipeline son
+  medianas de Selkies. La resta por muestra estima captura y preparación;
+  no se aisló el coste del *blit*. Decodificación y búfer son diferencias
+  de tiempo acumulado divididas por sus respectivos cuadros. No sumar
+  tiempos solapados como si fueran la latencia de una tecla.
+- **Muestra:** 33 ejecuciones completas, 40 series por plaza y **3987**
+  pulsaciones, liberaciones y respuestas concordantes. Todas las rutas
+  de cámara midieron `host/udp/host` con DRI3 y VA-API. Cero paquetes
+  perdidos y cero cuadros descartados **por Chrome durante el giro**;
+  sí hubo tres congelaciones, explicadas más adelante. No se incluyen
+  intentos interrumpidos por jugadores, ensayos fallidos ni la carga en
+  esa cifra. Los cambios de controlador y las pruebas de mundo son aparte.
+
+#### Una plaza: 900p30
+
+`baseline/900-30` frente a `results/auto-900-30`, 60 s de giro, 101
+pulsaciones en cada una, AV1, 3 CPU. Antes: sin ZIP; después: ZIP completo.
+Las dos tuvieron acierto de hojarasca. La columna de cambio es después
+menos antes; no representa significación estadística.
+
+| Métrica | Antes | Después | Cambio |
+|---|---:|---:|---:|
+| FPS juego / mínimo 1 s | 30,01 / n.d. | 30,01 / 29,87 | estable / n.d. |
+| FPS presentados | 30,10 | 30,00 | −0,10 |
+| Cuadro p50 / p95 / p99 (ms) | 33,39 / 36,01 / 37,04 | 33,32 / 36,12 / 37,19 | −0,07 / +0,11 / +0,15 |
+| Cuadro máximo (ms) / cuadros >50 ms | 39,10 / 0 | 39,04 / 0 | −0,06 / 0 |
+| CPU de render p95 / GPU de juego p95 (ms) | 6,74 / 15,91 | 6,62 / 15,82 | −0,12 / −0,09 |
+| CPU total de plaza / solo Godot (núcleos medios) | 1,00 / n.d. | 1,00 / 0,80 | estable / n.d. |
+| Motores DRM de render Godot / vídeo Selkies | n.d. | 48,1 % / 3,1 % | n.d. |
+| Captura y preparación estimadas / codificación (ms) | 0,94 / 3,53 | 0,94 / 3,52 | 0 / −0,01 |
+| Pipeline / envío Selkies (ms) | 4,47 / 7,49 | 4,47 / 7,54 | 0 / +0,05 |
+| Decodificación / jitter buffer (ms) | 12,32 / 6,85 | 11,76 / 6,73 | −0,56 / −0,12 |
+| RTT de vídeo p50 / p95; jitter p95 (ms) | 1 / 6; 6 | 1 / 4; 6 | 0 / −2; 0 |
+| Pulsación a imagen p50 / p95 / máx. (ms) | 90,3 / 107,4 / 115,7 | 89,5 / 105,4 / 125,3 | −0,8 / −2,0 / +9,6 |
+| Paquetes perdidos / cuadros descartados / congelaciones en giro | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+| Congelaciones previas al giro / duración total | 29 / 35,20 s | 21 / 19,67 s | −8 / −15,53 s |
+| Pico de RAM cgroup / memoria de vídeo Godot (MiB) | 5916 / 2043 | 5297 / 2007 | −619 / −36 |
+| Temperatura máxima CPU, carga / giro (°C) | 85 / 67 | 88 / 69 | +3 / +2 |
+| Vídeo recibido (Mbps) | 17,57 | 17,48 | −0,09 |
+| Entrada al control de la escena (s) | 165,27 | 77,15 | −88,12 (−53,3 %) |
+
+El p95 mejora poco a igual perfil y el máximo empeora. **El gran ahorro
+es de arranque**. Aislamiento con el mismo cliente `49c2b4a5`: sin ZIP
+163,97 s, solo shaders 150,70–153,52 s, solo pipelines 87,29 s,
+ambos 77,15 s. Jugador/HUD pasó de 57,46 a 2,09 s, ciudad de 11,33 a
+3,11 s y preparación de vistas de 9,22 a 4,73 s. Permanecen unos 8 s
+de alfombra de suelo y 8,5 s de navegación/fauna. El cliente base también
+bajó a 77,61 s al precargar ambas cachés. No se ganó ese tiempo eliminando
+vegetación ni trasladando el calentamiento al primer giro.
+
+#### Comparación de perfiles individuales
+
+| Toma | FPS juego / mínimo / presentados | Cuadro p95 (ms) | Tecla p50 / p95 (ms) | Vídeo recibido (Mbps) |
+|---|---:|---:|---:|---:|
+| 720p30 `auto-720-30` | 30,01 / 29,92 / 30,00 | 36,04 | 88,4 / 91,0 | 12,80 |
+| 720p45 `steady-720-45`, 150 s | 45,00 / 44,28 / 45,98 | 26,21 | 57,3 / 74,4 | 13,52 |
+| 720p45 `menu-720-45`, VSync del menú | 44,98 / 43,22 / 45,55 | 26,82 | 56,8 / 74,1 | 13,68 |
+| 720p60 `auto-720-60` | 53,92 / 47,53 / 60,23 | 25,72 | 57,3 / 75,3 | 14,61 |
+| 900p30 `auto-900-30` | 30,01 / 29,87 / 30,00 | 36,12 | 89,5 / 105,4 | 17,48 |
+| 1080p30 `auto-1080-30` | 30,01 / 29,92 / 30,42 | 35,96 | 104,6 / 122,9 | 22,48 |
+
+Con 273 pulsaciones a 720p45, el máximo fue 91,6 ms y el cuadro p99
+28,83 ms. Frente a 720p30, el p95 bajó 16,6 ms en estas tomas. Otra
+pasada a 60 dio 53,78 FPS y 89,1 ms p95; el motor de render ocupó
+70,8 % a 60 frente a 61,2 % a 45 en las tomas de la tabla. No se fuerza 60.
+
+Al contestar solo H.264 a una oferta con AV1 primero, el receptor pasó
+de pantalla sin imagen con el codificador bloqueado a **30 FPS**, VA-API y
+decodificación hardware. A 900p, `allowed-900-h264` dio 1,75 ms de
+decodificación y 106,0 ms p95 de tecla frente a 11,76 y 105,4 ms en AV1.
+Ahorrar decodificación no implica ahorrar lo mismo de extremo a extremo.
+En `rate-720-30`, objetivo de 5 Mbps, se recibieron 5,89 Mbps y el p95
+fue 92,3 ms. No se midió calidad perceptual equivalente; se conserva el
+control de congestión, sin fijar un caudal universal.
+
+#### Dos plazas: 720p30
+
+`baseline/dual-720-30` frente a `results/auto-dual-720-30`, misma ruta
+sin VSync, 3 CPU por plaza y AV1. Cada celda conserva **A / B** en vez
+de esconder la peor plaza en la media. La temperatura es común al host.
+
+| Métrica | Antes | Después | Lectura |
+|---|---:|---:|---|
+| FPS juego | 27,11 / 27,19 | 27,80 / 27,72 | +0,69 / +0,53 |
+| FPS mínimos en 1 s | 21,81 / 21,35 | 23,42 / 22,91 | +1,61 / +1,56 |
+| FPS presentados | 30,22 / 30,10 | 30,23 / 30,16 | No son cuadros únicos del juego |
+| Cuadro p50 (ms) | 36,00 / 35,77 | 34,85 / 35,06 | −1,15 / −0,71 |
+| Cuadro p95 (ms) | 45,42 / 44,70 | 43,96 / 44,08 | −1,46 / −0,62 |
+| Cuadro p99 (ms) | 50,46 / 52,04 | 51,26 / 49,73 | +0,80 / −2,31 |
+| Cuadros >50 ms | 22 / 29 | 22 / 15 | Ninguno >100 ms |
+| CPU render p95 (ms) | 7,47 / 7,60 | 7,56 / 7,30 | +0,09 / −0,30 |
+| GPU juego p95 (ms) | 38,55 / 38,08 | 37,30 / 37,20 | Aún supera 33,33 ms |
+| CPU cgroup (núcleos) | 1,06 / 1,07 | 1,07 / 1,06 | Godot solo: 0,88 / 0,88 después |
+| Motor DRM de render | n.d. | 44,9 % / 45,8 % | Vídeo Selkies: 3,0 % / 3,0 % |
+| Captura y preparación estimadas (ms) | 2,20 / 2,30 | 2,26 / 2,24 | +0,06 / −0,06 |
+| Codificación (ms) | 3,20 / 3,26 | 3,25 / 3,26 | +0,05 / 0 |
+| Decodificación (ms) | 8,31 / 8,36 | 8,44 / 8,42 | +0,13 / +0,06 |
+| Jitter buffer (ms) | 5,78 / 5,90 | 6,38 / 6,38 | +0,60 / +0,48 |
+| RTT vídeo p95 (ms) | 7 / 5 | 5 / 8 | Jitter p95: 6 ms en ambas |
+| Pulsación a imagen p95 (ms) | 142,2 / 157,1 | 155,2 / 157,1 | +13,0 / 0 |
+| Pérdidas, descartes Chrome y congelaciones del giro | 0 / 0 | 0 / 0 | El pacer sí descartó paquetes |
+| RAM cgroup pico (MiB) | 5844 / 5886 | 5221 / 5222 | −623 / −664 |
+| Memoria de vídeo Godot (MiB) | 2023 / 2023 | 2047 / 2023 | No sumarla a la RAM de la iGPU |
+| Temperatura CPU (carga → giro) | 101 → 74 °C | 101 → 77 °C | Pico al cargar simultáneamente |
+| Vídeo recibido (Mbps) | 13,53 / 13,49 | 13,71 / 13,70 | ≈27,4 Mbps en conjunto |
+| Entrada de la escena (s) | 212,53 / 210,49 | 91,85 / 92,69 | −56,4 % en media |
+
+El p95 de **todas las pulsaciones juntas**, no la media de los p95,
+pasa de 142,4 a 155,6 ms. En otra pasada AV1 dio 141,2 / 142,9 ms por
+plaza. La variación impide declarar una mejora estable. Con 720p45 doble
+durante 90 s se presentaron 45 FPS pero Godot produjo 27,28 / 27,06,
+con 46 / 40 cuadros de más de 50 ms. La contención de render de la
+iGPU es más importante que el coste de codificar.
+
+**CPU y temperatura.** A 900p30 con caché, 3 CPU, 4 CPU y 3 CPU en
+0–7 dieron 30 FPS, cero restricciones de cuota en el giro y entradas
+de 77,61 / 76,14 / 75,34 s. El p95 de tecla fue 107,4 / 92,0 / 107,8 ms;
+una sola toma favorable con 4 no justifica reservar más. En las dos
+pruebas siguientes se restituyó VSync antes del giro:
+
+| Cuota/plaza | FPS juego A / B | Tecla p95 A / B | Entrada A / B | CPU pico carga / giro | Incremento del contador térmico durante la carga |
+|---|---:|---:|---:|---:|---:|
+| 2 | 27,94 / 27,99 | 141,3 / 156,2 ms | 80,57 / 83,89 s | 100 / 78 °C | 188 |
+| 3 | 28,05 / 27,93 | 147,7 / 158,3 ms | 93,60 / 96,98 s | 101 / 79 °C | 4836 |
+
+El contador de paquete es común, no segundos de limitación ni la suma
+de las plazas. En ambos giros no subió, no hubo limitación de cuota,
+swap del cgroup ni muertes por memoria. El pico de GT fue 1850 MHz.
+La CPU puede limitarse al cargar aunque durante el giro no lo haga.
+Dos CPU merecen otra serie con orden alternado y enfriamiento controlado;
+no hay aún evidencia para sustituir tres. No se han medido vatios.
+
+**Pausas y descartes que no deben ocultarse.** En la última toma con 3 CPU
+ambos Chrome registraron una congelación hacia el segundo 56 (374 y 368 ms).
+En el intervalo recibieron 26 cuadros, decodificaron 17 y 16 y recuperaron
+29 en el siguiente. El juego no superó 59 ms por cuadro. No hubo pérdida
+de paquetes en el receptor. Es compatible con una pausa en el Mac común,
+no prueba su causa. En la segunda plaza Selkies descartó 681 paquetes
+del pacer entre el arranque del giro y el segundo 3, **cero después**.
+La corrida con 2 CPU no tuvo congelaciones ni descartes de pacer en el
+giro. Un tercer episodio, en `shaders-900`, coincidió con trabajo gráfico
+adicional en el Mac: 427,4 ms máximos de tecla, 221,3 ms p95. Sin esa
+carga, `shaders-900-repeat` dio 107,2 y 106,6 ms, respectivamente.
+
+### Fase 9. Controles, continuidad y regresiones
+
+**Ahorro sin vídeo.** En la cámara 720p30, `b4ec34f6` aún consumía 49,9 %
+del motor de render desconectado. En `49c2b4a5`, WebRTC dio
+46,8 % conectado → 3,7 % suspendido → 47,1 % al volver; CPU de Godot
+0,76 → 0,47 → 0,72 núcleos. WebSocket dio 47,0 → 3,7 → 47,8 %.
+La imagen volvió en 591 y 531 ms. No confundir este ahorro con liberar
+memoria, terminar la plaza o congelar la supervivencia. La pantalla de
+carga espera dibujos y no se aparca durante el precalentamiento.
+
+**Partida de lanzamiento con mundo temporal.** Los últimos pares
+`counter-rtc-45` y `counter-ws-30` cambian de contexto, conservan la
+cuenta y comprueban los mandos. Difieren también el códec, el límite y
+el camino SSH: no son una prueba causal de un protocolo contra otro.
+
+| Origen y métrica | WebRTC H.264, 720p45 | WebSocket AV1, 720p30 |
+|---|---:|---:|
+| Jugar **web** → control | 76,37 s | 83,32 s |
+| Jugar **Godot** → control | 58,68 s | 65,53 s |
+| `[GEN] entry_to_control` | 56,27 s | 63,67 s |
+| FPS de juego, media / ventana más lenta | 37,53 / 29,89 | 29,26 / 28,00 |
+| Peor p95 / p99 de ventana (ms) | 47,58 / 84,26 | 50,31 / 53,99 |
+| Cuadros >50 / >100 ms, perfil antes de cierre | 21 / 0 | 19 / 0 |
+| Relevo → entrada conectada / imagen en movimiento | 302 / 557 ms | 719 / 822 ms |
+| Relevo → captura del puntero | 881 ms | 1160 ms |
+| Carrera observada por el servidor | 10,38 m | 10,50 m |
+| Deriva horizontal entre puntos de control | 0,00 m | 0,00 m |
+| Mismo proceso, identidad, cuerpo y equipo | Sí | Sí |
+| Cierre por `player_died` / ventanas archivadas | Sí / 5 | Sí / 3 |
+
+El tiempo web incluye levantar y esperar al servidor temporal. La marca
+de control se sondea cada segundo. El relevo empieza al reclamar la plaza
+**después** de iniciar sesión; no es latencia por pulsación. Se exige que
+cambien píxeles en la superficie visible, no basta el primer cuadro de
+un lienzo oculto. En dos pasadas anteriores el vídeo tardó 568 y 443 ms.
+No se midió una referencia equivalente en `1407a2cc` ni dos relevos
+simultáneos. En otra ejecución WebRTC se registró un cuadro de 105,23 ms.
+
+Durante 20 s conectados por WebRTC se presentaron 46,4 FPS en Chrome sin
+descartes ni congelaciones. El informe del receptor al cierre, con otra
+ventana, sí registra una congelación de 658 ms, RTT medio 1 ms, cero
+paquetes perdidos y cero cuadros descartados en el navegador. El puente
+registró dos descartes. No se suman esas fuentes. En WebSocket no hay
+RTT ICE ni métricas de receptor WebRTC; no se sustituyen por cifras HTTP.
+
+Se comparó al superviviente antes de cerrar, ya suspendido y tras el
+relevo. Permanecieron las tres prendas, con un ciclo de desgaste de 0,45
+por prenda en el recorrido más largo y sin cambio en el otro. Al morir,
+la plaza quedó libre y la portada mantuvo la calidad elegida. No se
+extrapola este inventario inicial a todas las combinaciones posibles.
+
+**Verificaciones ejecutadas:**
+
+- 54 pruebas Python en Linux, incluidas identidad, ciclo de vida,
+  admisión, caducidad, TURN simulado, perfiles, cachés y telemetría.
+  Comprobación estática del orquestador, sintaxis JS y del lanzador.
+- Chrome/Playwright: registro, enlace LAN, ratón, tablet, móvil,
+  pantalla híbrida, cola, vídeo oculto, respuestas tardías, 401/404/503,
+  arranque con dos pestañas y relevo en caliente. En frío se reprodujo
+  la pérdida de control en la base y se comprobó la cancelación de la
+  respuesta vieja con una sola plaza. En caliente la pestaña antigua
+  retenía el identificador antes de la corrección y ahora lo suelta.
+- Prueba real de controles por ambos transportes. HUD real: giro con
+  inventario abierto 0 rad, cerrado −0,20 rad, carrera detectada a 0,47 m.
+  El clic de captura no dispara un clic del juego. La captura inicial
+  sigue necesitando un gesto permitido por el navegador.
+- Godot: `WorldEntry`, audio, inicio online, caché de hojarasca, inventario,
+  perfilador, suspensión y reanudación, `RemoteSlide`, disparos y reinicio
+  de mundo. El acumulador dio 200 envíos en 10 s simulados a 30, 45, 60 y
+  120 FPS sin recuperar paquetes atrasados de golpe. El coste mediano extra
+  del informe de 12 382 nodos bajó de 4,59 a 0,062 ms en el árbol de prueba
+  local, no en el HP de producción.
+- Cuevas: juego y persistencia, navegación nativa y alternativa, anfitrión
+  y dedicado por ENet y WebSocket. Flota aérea, tripulación, bots,
+  persistencia y red. Barcos simultáneos, Aurora, camarote, acciones
+  gráficas, pasajero, inventario y reserva de bots con ambos navegadores.
+- Fallos investigados: el ensayo de sangrado perdía el único paquete no
+  fiable también en la base; pasó cuatro repeticiones a cadencia real.
+  Aurora estaba reservada al bot equivocado en la prueba. El LOD de bosque
+  pasó en base y rama con render real y distancias 180/260; la ejecución
+  sin esas condiciones dio cuatro errores. El horneado válido se verificó
+  con Vulkan en el ASUS, no con la tentativa fallida en Metal.
+
+**Pendientes y alcance.** Dos errores de señal `tree_exited` al entrar
+también se reproducen en un ejemplo mínimo de Godot 4.7 Linux de lanzamiento
+sin LASTDAY ni Selkies, no en el de depuración. No están resueltos en el
+motor. Faltan series largas con dos receptores físicos independientes,
+comparación controlada de temperatura, Internet real vía TURN y redes
+móviles, medición óptica, latencia de voz y recorrido completo de todas
+las zonas bajo carga doble. No se puede atribuir rendimiento de la
+LAN al túnel público ni garantizar ausencia de degradación durante horas.
+
+### Fase 10. Configuración y reversión
+
+Para otra **prueba privada**, mantener Vulkan Mobile, densidad y escala 1,
+la salida permanente de PipeWire, `SELKIES_CONGESTION_CONTROL=true` y
+`SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked`. Usar el par de vídeo para
+confirmar UDP directo y conservar WebSocket como alternativa. El flujo
+automático sigue en 30 FPS; no sube por sí solo a 45. No se ha modificado
+la configuración operativa del ASUS.
+
+| Opción | Uso y vuelta atrás en el entorno de prueba |
+|---|---|
+| `experimental_profiles` / `LD_CLOUD_EXPERIMENTAL_PROFILES` | `true` ofrece dos perfiles manuales; `false` los oculta en nuevas partidas. |
+| `render_cache` / `LD_CLOUD_RENDER_CACHE` | Ruta absoluta al ZIP privado de `--save-render-cache`, fuera de `state/homes`. Vacío desactiva la precarga. Nunca copiar el home de otro jugador. |
+| `encoder` / `LD_CLOUD_ENCODER` | Sin fijar permite AV1 y después H.264. `av1enc` solo restaura el bloqueo anterior y puede dejar sin vídeo a clientes incompatibles. |
+| `LD_CLOUD_RENDER_IDLE_SECONDS` | 10 de serie; 0 desactiva el ahorro. No es la caducidad de la plaza, regulada por `LD_CLOUD_IDLE_SECONDS`. |
+| `LD_CLOUD_CLIENT_PROFILE` / `LD_SERVER_NODE_CENSUS` | `0` en el primero desactiva el perfil del cliente. `1` en el segundo recupera el censo completo para diagnóstico. |
+
+El ZIP usado para `49c2b4a5` ocupa 81 942 147 bytes. Se valida la clave
+de archivo, imagen y GPU, tipos de fichero, tamaño y CRC; se copia por
+plaza sin enlaces compartidos. Si no coincide, el arranque normal compila
+en frío. Preparar de nuevo tras cambiar el binario, imagen o GPU. El ZIP
+no sustituye a `forest-litter.cache`, que incluye su propia clave.
+
+**Cierre de QA:** se reprodujo el CSV desde los JSON y se comprobó el
+análisis de argumentos de los 42 ejemplos de medición sin volver a lanzar
+las cargas. Se trasladaron al Mac los 207 archivos temporales del lote
+(5,63 GB, SHA-256 verificado). No quedan esos clientes de prueba en el
+ASUS. El último estado fue 0 sesiones activas, 0 en cola y 2 plazas libres.
+
+**Reversión local sin destruir trabajo:** desde un árbol sin cambios
+pendientes, `git switch -c prueba-sin-optimizacion 1407a2cc` crea una
+rama de referencia. `git switch perf/cloud-fluidez-latencia` vuelve a
+esta. Para aislar un cambio, crear otra rama local desde esta y usar
+`git revert <hash>` en orden inverso de dependencias; repetir las
+regresiones correspondientes. Consultar la serie completa con
+`git log --reverse --oneline 1407a2cc..perf/cloud-fluidez-latencia` y el
+diff con `git diff 1407a2cc..perf/cloud-fluidez-latencia`. No hace falta
+revertir nada en producción. No tocar `state`, los identificadores ni
+los guardados. Ninguna instrucción de despliegue histórica es parte de
+esta medición.
 
 ## Validación de la primera prueba local (2026-11-28)
 
@@ -362,7 +772,7 @@ Bloqueo detectado:
 - Tras la autorización expresa del operador se exportó un cliente Linux normal, sin modificar el juego ni crear una versión web: revisión del juego `6d21327d`, SHA-256 `0311fd25d10dc239678612aa9c087d0b8b53f2b59b9f67ca9e2ea93317bdfd22`. Con ese binario desapareció el error de RPC y se confirmó una conexión TCP/TLS saliente hacia el servidor oficial. En el hardware disponible la primera carga completa del mundo tardó aproximadamente seis minutos; después se verificó dentro de la partida el movimiento real con flecha arriba. El artefacto final exacto arrancó en una sesión nueva, mostró la revisión `v6d21327d` en el menú y tenía `liblastday_nav.so` cargada en el mapa de memoria del proceso.
 - En una sesión pública temporal servida por `trycloudflare`, Chrome activó correctamente el modo juego (`pointerLock` y pantalla completa). Con el mundo ya cargado, el movimiento horizontal del ratón giró visiblemente la cámara y flecha arriba desplazó al personaje dentro del mundo. Sin ese modo el comportamiento incorrecto esperado es que el cursor se detenga en los bordes del navegador.
 
-## Estado de madurez
+## Estado histórico de la primera prueba (2026-11-28)
 
 La rama implementa la infraestructura y una prueba local funcional de streaming, entrada, audio y aislamiento. La interacción completa con jugadores/NPC queda bloqueada únicamente por la incompatibilidad del cliente Linux disponible. No incluye aún publicación en `https://jugar.cronicasdesupervivencia.com`, TURN público, medición de capacidad concurrente ni controles integrados definitivos de volumen/micrófono. Esas partes quedan expresamente pendientes de validación.
 
