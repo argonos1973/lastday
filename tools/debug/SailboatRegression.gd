@@ -38,7 +38,9 @@ var errors := 0
 
 class PersistentWorld extends Fixtures.TestWorld:
 	var restored_inventory := {}
-	func _delayed_send_reconnect_state(peer_id: int, _pos: Vector3, inv: Array, _hp: float, _hunger: float, _thirst: float, _clothing: String, _backpack: String, _held_item: String, _held_idx: int, _sleeping: bool, _sitting: bool, _rot: float, _prone: bool = false, _crouching: bool = false, _extra: Dictionary = {}) -> void:
+	var restored_positions: Dictionary[int, Vector3] = {}
+	func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, inv: Array, _hp: float, _hunger: float, _thirst: float, _clothing: String, _backpack: String, _held_item: String, _held_idx: int, _sleeping: bool, _sitting: bool, _rot: float, _prone: bool = false, _crouching: bool = false, _extra: Dictionary = {}) -> void:
+		restored_positions[peer_id] = pos
 		restored_inventory[peer_id] = inv.duplicate(true)
 	func _delayed_send_saved_appearance(_peer_id: int, _cid: String) -> void:
 		pass

@@ -21,7 +21,7 @@ func move(heli: H, seconds: float, axes: Vector4) -> void:
 	for i in roundi(seconds / DT):
 		heli.simulate(DT)
 
-func check_reconnect(berth: Dictionary) -> void:
+func check_reconnect(berth: Dictionary) -> int:
 	var world := Sailing.PersistentWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -58,8 +58,8 @@ func check_reconnect(berth: Dictionary) -> void:
 			and heli.crew[int(berth.seat)] == peer and not heli.carries(offline_id),
 			"Reconnect rebinds the offline passenger without duplication on " + heli.boat_id)
 		await process_frame
-		check(not world.restored.is_empty() and world.restored.back()[1].is_equal_approx(heli.seat_position(int(berth.seat))),
-			"Reconnect restores the passenger at the moving aircraft, not the old shore")
+		check(world.restored_positions.has(peer) and world.restored_positions[peer].is_equal_approx(heli.seat_position(int(berth.seat))),
+			"Reconnect restores the passenger at the moving seat on " + heli.boat_id)
 		var other: H = world.helicopters[ids[(i + 1) % ids.size()]]
 		check(not other.restore_rider(peer + 100, heli.rider_save_state(peer)),
 			"A berth from %s is not valid on %s" % [heli.boat_id, other.boat_id])
@@ -72,7 +72,9 @@ func check_reconnect(berth: Dictionary) -> void:
 			"Filling %s keeps its own reconnected passenger seated" % heli.boat_id)
 	world._scene_quitting = true
 	world._quit_final_sent = true
+	var restored := world.restored_positions.size()
 	world.free()
+	return restored
 
 func run() -> void:
 	var world := Fixture.CoastWorld.new()
@@ -274,6 +276,6 @@ func run() -> void:
 			heli.simulate(DT)
 		check(heli.global_position.distance_to(before) < 2.0, "autopilot holds a hover: " + str(heli.global_position.distance_to(before)))
 	world.free()
-	await check_reconnect(json_rider)
+	check((await check_reconnect(json_rider)) == 3, "All three aircraft completed passenger reconnection")
 	print("HelicopterCrewRegression errors=", errors)
 	quit(int(errors > 0))
