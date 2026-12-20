@@ -526,6 +526,11 @@ function controlUrl(s) {
   return s.scoped ? `/api/session/${s.id}` : "/api/my-session";
 }
 
+function liveSession(session) {
+  // Another tab can resume the reservation before Docker starts serving video.
+  return ["creating", "starting", "running"].includes(session.state);
+}
+
 async function connectVideo() {
   if (!activeSession || !modal.open || videoState === "connecting") return;
   tablet.reset();
@@ -610,7 +615,7 @@ async function checkSession(own = attempt) {
     const { session } = await api(controlUrl(watched), {signal:timeoutSignal(8000)});
     if (own !== attempt || watched !== activeSession) return;
     if (!session) throw new Error("missing session response");
-    if (session.id !== watched.id || !["running", "starting"].includes(session.state)) {
+    if (session.id !== watched.id || !liveSession(session)) {
       returnToStart();
       return;
     }
@@ -675,7 +680,7 @@ async function resumeTab() {
   }
   try {
     const { session } = await api(controlUrl(saved));
-    if (session.id === saved.id && ["running", "starting"].includes(session.state)) {
+    if (session.id === saved.id && liveSession(session)) {
       openPlayer(session, null, saved);
       return true;
     }
@@ -691,7 +696,7 @@ async function legacySession() {
   if (scopedSessions) return null;
   try {
     const { session } = await api("/api/my-session");
-    return ["starting", "running"].includes(session.state) ? session : null;
+    return liveSession(session) ? session : null;
   } catch (e) {
     if (e.status === 401 || e.status === 404) return null;
     throw e;

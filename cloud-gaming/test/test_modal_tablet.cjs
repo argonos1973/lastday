@@ -201,7 +201,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
     Object.defineProperty(Element.prototype, 'requestPointerLock', {value:undefined});
   });
   const sid = "aa00ff22", url = `/api/session/${sid}`;
-  const session = { id: sid, state: "running", control_url: url };
+  const session = { id: sid, state: smallPhone ? "creating" : "running", control_url: url };
   let creates = 0, ends = 0, probes = 0;
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
@@ -219,6 +219,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
     }
     if (pathname === `/s/${sid}/`) {
       if (probes++ === 0) return route.fulfill({status:smallPhone ? 404 : 502, body:"starting"});
+      session.state = "running";
       return route.fulfill({contentType:"text/html", body});
     }
     return route.fulfill({path:path.join(web, pathname === "/" ? "index.html" : pathname)});

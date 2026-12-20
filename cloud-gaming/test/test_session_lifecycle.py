@@ -163,6 +163,31 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
             response = await stranger.get(self.client.make_url(replacement["control_url"]))
             self.assertEqual(response.status, 401)
 
+    async def test_new_tab_resumes_during_cold_start_without_losing_control(self):
+        await self.register()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def cold_start(slot):
+            entered.set()
+            return release.wait(5) and self.create(slot)
+
+        self.patch("create_container", cold_start)
+        first = asyncio.create_task(self.open())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            # Two tabs share the browser's cookies, but not sessionStorage.
+            second = await asyncio.wait_for(self.open(), 2)
+            self.assertTrue(second["resumed"])
+            url = second["session"]["control_url"]
+            self.assertEqual((await self.client.get(url)).status, 200)
+        finally:
+            release.set()
+            late = await first
+        self.assertEqual(len(cloud.SESSIONS), 1)
+        self.assertEqual((await self.client.get(url)).status, 200, "late creation overwrote the new tab's control")
+        self.assertTrue(late.get("cancelled"))
+
     async def test_cross_browser_takes_over_same_survivor_without_second_container(self):
         await self.register("crossbrowser")
         a = (await self.open())["session"]

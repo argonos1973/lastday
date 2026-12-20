@@ -467,6 +467,17 @@ async def api_status(request):
     if fresh: set_player_cookie(resp, pid, request)
     return resp
 
+def play_response(request, sess, control, resumed):
+    # Starting Docker and handing off sockets both yield. A later Play may
+    # already own this slot; tabs share cookies even when their storage differs.
+    if sess["controller_hash"] != control_digest(control):
+        return json_response({"cancelled": True})
+    response = json_response({"queued": False, "resumed": resumed, "session": public_session(sess),
+                              "play_url": f"/play/{sess['id']}/{sess['token']}"}, 200 if resumed else 201)
+    set_control_cookie(response, control, request)
+    set_player_cookie(response, sess["player_id"], request)
+    return response
+
 async def api_create(request):
     check_origin(request)
     if not PUBLIC_ACCESS: return json_response({"error": "public access disabled"}, 403)
@@ -497,11 +508,7 @@ async def api_create(request):
         existing["controller_hash"] = control_digest(control)
         existing["last_activity"] = now()
         await revoke_stream_control(existing)
-        response = json_response({"queued": False, "resumed": True, "session": public_session(existing),
-                                  "play_url": f"/play/{existing['id']}/{existing['token']}"})
-        set_control_cookie(response, control, request)
-        set_player_cookie(response, pid, request)
-        return response
+        return play_response(request, existing, control, resumed=True)
     if occupied_slots() >= MAX_SESSIONS:
         if not ticket:
             ticket = QUEUE[pid] = {"id": secrets.token_hex(4), "created": now(), "remote": request.remote}
@@ -526,10 +533,7 @@ async def api_create(request):
     if not ok:
         return json_response({"error": "session container failed"}, 500)
     update_render_idle(sess)
-    response = json_response({"queued": False, "session": public_session(sess), "play_url": f"/play/{sid}/{sess['token']}"}, 201)
-    set_control_cookie(response, control, request)
-    set_player_cookie(response, pid, request)
-    return response
+    return play_response(request, sess, control, resumed=False)
 
 # Authenticated accounts are the only way to allocate a cloud game.
 # Each account maps to exactly one survivor; signing in on another device
