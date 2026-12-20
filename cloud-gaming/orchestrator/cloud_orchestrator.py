@@ -211,6 +211,7 @@ def json_response(data, status=200):
 
 def public_session(s):
     return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
+            "transport_offer": s.get("transport_offer"),
             "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
             "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}",
             "player_id": s.get("player_id", "")}
@@ -290,6 +291,8 @@ def create_container(sess):
     cpuset = cfg("cpuset", "LD_CLOUD_CPUSET")
     if cpuset:
         cmd += ["--cpuset-cpus", cpuset]
+    transport = transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home, LAN_URL, sess["port"])
+    sess["transport_offer"] = "webrtc-dual" if "SELKIES_MODE=webrtc" in transport else "websockets"
     cmd += [
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
@@ -297,7 +300,7 @@ def create_container(sess):
         "-v", f"{SUPPORT}/60-lastday-output.conf:/etc/pipewire/pipewire-pulse.conf.d/60-lastday-output.conf:ro",
         "-v", f"{home}:/home/ubuntu",
         "-e", "SELKIES_PORT=8080", "-e", "SELKIES_ENABLE_HTTPS=false",
-        *transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home, LAN_URL, sess["port"]),
+        *transport,
         "-e", f"SELKIES_SUBFOLDER=/s/{sid}",
         "-e", "SELKIES_ENABLE_BASIC_AUTH=true", "-e", "SELKIES_BASIC_AUTH_USER=ubuntu",
         "-e", f"SELKIES_BASIC_AUTH_PASSWORD={passwd}", "-e", f"PASSWD={passwd}",

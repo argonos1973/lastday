@@ -320,6 +320,17 @@ function streamVideo(doc) {
   return doc.querySelector("video#stream") || doc.querySelector("video");
 }
 
+// The landing page advertises capabilities. Only Selkies in the current
+// iframe knows which transport and codec survived negotiation or a fallback.
+function streamReading() {
+  const child = frame.contentDocument?.defaultView, client = child?.stream_client;
+  if (!child?.webrtcInput?.inputAttached || !client?.resolution) return "";
+  const transport = client.transport === "webrtc" ? "WebRTC" : client.transport === "websockets" ? "WebSocket" : "";
+  if (!transport) return "";
+  const fps = Number.isFinite(child.fps) && child.fps >= 0 ? `${Math.round(child.fps)} FPS` : "";
+  return [transport, client.codec?.toUpperCase(), fps].filter(Boolean).join(" · ");
+}
+
 function stopVideoTiming() {
   const old = videoWatch;
   videoWatch = recentDelay = null;
@@ -565,6 +576,8 @@ async function checkSession(own = attempt) {
     }
     if (modal.open && videoState === "ready") {
       $("stream-status").textContent = tf("status-line-ms", { s: t(session.state === "running" ? "sessionReady" : "starting"), ms: Math.round(performance.now() - t0) });
+      const reading = streamReading();
+      if (reading) $("stream-status").textContent += " · " + reading;
       if (recentDelay !== null) $("stream-status").textContent += " · " + tf("videoDelay", { ms: Math.round(recentDelay) });
     }
   } catch (e) {

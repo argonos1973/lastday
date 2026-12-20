@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestrator"))
-from session_performance import webrtc_summary
+from session_performance import summarize_video, webrtc_summary
 
 
 def stats_line(entries):
@@ -146,6 +146,25 @@ class WebRtcSummary(unittest.TestCase):
         self.assertEqual(webrtc_summary(["fps 31.0", "latency 7.0"]), {})
         self.assertEqual(webrtc_summary([]), {})
         self.assertEqual(webrtc_summary(["webrtc_statistics_info 1"]), {})
+
+    def test_transport_requires_evidence_and_counters_do_not_mix_displays(self):
+        queue = 'webrtc_pacer_queue_bytes{display="primary",kind="video"} 32768'
+        ws = 'websockets_gate_events{display="primary",event="triggered"} '
+        self.assertNotIn("transport_observed", summarize_video([queue, ws + "0"]))
+        self.assertEqual(summarize_video([ws + "2"])["transport_observed"], "websockets")
+        self.assertEqual(summarize_video([fixture(), ws + "2"])["transport_observed"], "mixed")
+        report = summarize_video([fixture(), queue, queue.replace("primary", "other").replace("32768", "50"),
+                                  'webrtc_pacer_events{event="gop_resets",display="primary"} 3',
+                                  'webrtc_pacer_events{event="video_dropped",display="primary"} 859',
+                                  'webrtc_pacer_events{event="stale_resets",display="primary"} Inf'])
+        self.assertEqual(report["transport_observed"], "webrtc")
+        self.assertEqual(report["pacer_video_queue_bytes_last"], 32768)
+        self.assertEqual(report["pacer_gop_resets"], 3)
+        self.assertEqual(report["pacer_video_dropped"], 859)
+        self.assertNotIn("pacer_stale_resets", report)
+
+    def test_missing_remote_candidate_is_not_proof_of_a_direct_connection(self):
+        self.assertNotIn("webrtc_media_path", webrtc_summary([fixture().replace('remoteCandidateId="RC1"', 'remoteCandidateId="missing"')]))
 
     def test_delayed_video_is_visible_despite_healthy_fps_and_round_trip(self):
         out = webrtc_summary([stats_line({

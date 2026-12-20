@@ -93,12 +93,20 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         logs.mkdir(parents=True)
         row = ("[CLIENT_PROFILE] connected=true host=false fps=20.0 frame_p50/p95/p99/max=40/50/55/85ms "
                "spikes>50=3 spikes>100=0 render_cpu_p95/max=8/17ms render_gpu_p95=43ms private-player-data\n")
-        (logs / "godot.log").write_text(row + row + row.replace("connected=true", "connected=false"))
+        (logs / "godot.log").write_text("[GEN] highmount=900ms\n" + row +
+            row.rstrip() + " frames=300 elapsed_ms=10000.00 cap_fps=30\n" +
+            row.rstrip() + " frames=150 elapsed_ms=11000.00 cap_fps=30\n" +
+            row.replace("connected=true", "connected=false"))
         await cloud.destroy_session(sess, remove_home=True, reason="idle")
         report = json.loads((cloud.STATE / "performance" / (sess["id"] + ".json")).read_text())
         self.assertFalse(home.exists())
-        self.assertEqual(report["game"]["windows"], 2)
-        self.assertEqual(report["game"]["frames_over_50ms"], 6)
+        self.assertEqual(report["game"]["windows"], 3)
+        self.assertEqual(report["game"]["frames_over_50ms"], 9)
+        self.assertEqual(report["game"]["highmount_ms"], 900)
+        self.assertEqual(report["game"]["worst_window_frame_p99_ms"], 55)
+        self.assertEqual(report["game"]["worst_window_render_cpu_p95_ms"], 8)
+        self.assertEqual(report["game"]["mean_fps"], 21.43)
+        self.assertEqual(report["game"]["slowest_window_fps"], 13.64)
         self.assertEqual(report["video"]["backpressure_episodes"], 2)
         self.assertEqual(report["reason"], "idle")
         self.assertNotIn("private-player-data", str(report))

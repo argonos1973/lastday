@@ -243,6 +243,21 @@ el navegador puede mantener 30 FPS mientras presenta imágenes retrasadas.
 sin ese ajuste el navegador no envía `_stats_video` y el archivo solo tendría
 fps/latencia agregada, sin codec, RTT ni pérdida.
 
+`/api/status.transport` anuncia la configuración, no el transporte negociado.
+La sesión devuelve `transport_offer` tras preparar ICE; la modal muestra el
+transporte, códec y FPS comunicados por el reproductor actual. El archivo de
+fin de sesión solo añade `transport_observed` cuando hay vídeo WebRTC o
+actividad específica del relé WebSocket. Puede ser `mixed` tras un cambio de
+transporte. La ausencia de estadísticas RTC no demuestra el uso de WebSocket.
+Los descartes del pacer, los del puente y los del navegador son contadores
+distintos: no se deben sumar. La profundidad de cola al cierre no es su máximo.
+
+En `game`, `mean_fps` usa cuadros y tiempo real de las ventanas completas,
+`slowest_window_fps` es la menor de esas tasas y `min_fps` conserva la lectura
+histórica del motor. `worst_window_*` es el peor percentil de una ventana,
+no un percentil global. Los informes anteriores sin duración siguen siendo
+legibles y no aportan denominadores inventados.
+
 | perfil | resolución inicial | FPS | CBR adaptativo por sesión |
 |---|---:|---:|---:|
 | `lento` | 854×480 | 30 | 0,8–4,5 Mbps |

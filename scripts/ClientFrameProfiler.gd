@@ -6,7 +6,7 @@ extends Node
 ## report and every frame over SPIKE_MS is stored with the events that happened
 ## in it, so a hitch can be tied to a shot, impact, damage, death or RPC.
 
-const SAMPLE_CAPACITY := 600
+const SAMPLE_CAPACITY := 640 # 10 s at 60 Hz plus pacing jitter.
 const REPORT_INTERVAL := 10.0
 const SPIKE_MS := 50.0
 const SPIKE_REPORT_LIMIT := 8
@@ -102,19 +102,22 @@ func _push_sample(label: String, value: float) -> void:
 	else:
 		values[_sample_write_index] = value
 
-func _percentile(values: Array, fraction: float) -> float:
-	if values.is_empty():
+func _percentile(sorted: Array, fraction: float) -> float:
+	if sorted.is_empty():
 		return 0.0
-	var sorted: Array = values.duplicate()
-	sorted.sort()
 	var index := clampi(int(ceil(float(sorted.size() - 1) * fraction)), 0, sorted.size() - 1)
 	return float(sorted[index])
 
 func _print_report() -> void:
+	# Sort in place once per series. All buffers are cleared after this report.
+	for values: Array in _samples.values():
+		values.sort()
 	var frame: Array = _samples.frame_ms
+	var elapsed_ms := 0.0
 	var over_50 := 0
 	var over_100 := 0
 	for value: float in frame:
+		elapsed_ms += value
 		if value > 50.0:
 			over_50 += 1
 		if value > 100.0:
@@ -127,7 +130,7 @@ func _print_report() -> void:
 	if _world != null and _world.get("net") != null:
 		connected = bool(_world.get("net").get("is_connected"))
 		is_host = bool(_world.get("net").get("is_host"))
-	print("[CLIENT_PROFILE] connected=%s host=%s fps=%.1f frame_p50/p95/p99/max=%.2f/%.2f/%.2f/%.2fms spikes>50=%d spikes>100=%d render_cpu_p95/max=%.2f/%.2fms render_gpu_p95=%.2fms process_p95=%.2fms physics_p95=%.2fms navigation_p95=%.3fms drawcalls_p95=%.0f primitives_p95=%.0f nodes=%d physics_active=%d memory_static=%.0fMB pos=(%.1f,%.1f,%.1f) renderer=%s ui_size=%s window_px=%s scale_3d=%.2f" % [
+	print("[CLIENT_PROFILE] connected=%s host=%s fps=%.1f frame_p50/p95/p99/max=%.2f/%.2f/%.2f/%.2fms spikes>50=%d spikes>100=%d render_cpu_p95/max=%.2f/%.2fms render_gpu_p95=%.2fms process_p95=%.2fms physics_p95=%.2fms navigation_p95=%.3fms drawcalls_p95=%.0f primitives_p95=%.0f nodes=%d physics_active=%d memory_static=%.0fMB pos=(%.1f,%.1f,%.1f) renderer=%s ui_size=%s window_px=%s scale_3d=%.2f frames=%d elapsed_ms=%.2f cap_fps=%d" % [
 		connected, is_host, Engine.get_frames_per_second(),
 		_percentile(frame, .50), _percentile(frame, .95), _percentile(frame, .99), float(frame.max()) if not frame.is_empty() else 0.0, over_50, over_100,
 		_percentile(_samples.render_cpu_ms, .95), float((_samples.render_cpu_ms as Array).max()) if not (_samples.render_cpu_ms as Array).is_empty() else 0.0, _percentile(_samples.render_gpu_ms, .95),
@@ -136,6 +139,7 @@ func _print_report() -> void:
 		int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)),
 		float(OS.get_static_memory_usage()) / 1048576.0, world_pos.x, world_pos.y, world_pos.z,
 		RenderingServer.get_current_rendering_method(), get_viewport().get_visible_rect().size, get_window().size, get_viewport().scaling_3d_scale,
+		frame.size(), elapsed_ms, Engine.max_fps,
 	])
 	var ranked: Array = []
 	for label: String in _sections:

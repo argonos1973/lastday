@@ -16,10 +16,11 @@ METRICS_LIMIT = 256 * 1024
 NUMBER = r"\d{1,10}(?:\.\d{1,6})?"
 FRAME = re.compile(
     rf"^\[CLIENT_PROFILE\] connected=true host=false fps=({NUMBER}) "
-    rf"frame_p50/p95/p99/max={NUMBER}/{NUMBER}/{NUMBER}/({NUMBER})ms "
-    rf"spikes>50=(\d{{1,6}}) spikes>100=(\d{{1,6}}) render_cpu_p95/max={NUMBER}/{NUMBER}ms "
+    rf"frame_p50/p95/p99/max=({NUMBER})/({NUMBER})/({NUMBER})/({NUMBER})ms "
+    rf"spikes>50=(\d{{1,6}}) spikes>100=(\d{{1,6}}) render_cpu_p95/max=({NUMBER})/{NUMBER}ms "
     rf"render_gpu_p95=({NUMBER})ms "
 )
+WINDOW = re.compile(rf" frames=(\d{{1,4}}) elapsed_ms=({NUMBER}) cap_fps=(\d{{1,4}})$")
 
 
 def gameplay(state, sid):
@@ -45,16 +46,28 @@ def gameplay(state, sid):
         return None
     result = {"windows": 0, "log_tail_only": bool(offset)}
     for line in data.splitlines():
-        if m := re.fullmatch(r"\[GEN\] (litter|entry_to_control)=(\d{1,10})ms", line):
+        if m := re.fullmatch(r"\[GEN\] (litter|litter_index|floorcover|cityexp|highmount|near_details_with_litter|entry_to_control)=(\d{1,10})ms", line):
             result[m[1] + "_ms"] = int(m[2])
         elif m := FRAME.match(line):
-            fps, worst, gpu = float(m[1]), float(m[2]), float(m[5])
+            fps = float(m[1])
             result["windows"] += 1
             result["min_fps"] = min(result.get("min_fps", fps), fps)
-            result["max_frame_ms"] = max(result.get("max_frame_ms", worst), worst)
-            result["worst_window_gpu_p95_ms"] = max(result.get("worst_window_gpu_p95_ms", gpu), gpu)
-            for key, value in (("frames_over_50ms", m[3]), ("frames_over_100ms", m[4])):
+            for key, value in (("worst_window_frame_p50_ms", m[2]), ("worst_window_frame_p95_ms", m[3]),
+                               ("worst_window_frame_p99_ms", m[4]), ("max_frame_ms", m[5]),
+                               ("worst_window_render_cpu_p95_ms", m[8]), ("worst_window_gpu_p95_ms", m[9])):
+                result[key] = max(result.get(key, 0), float(value))
+            for key, value in (("frames_over_50ms", m[6]), ("frames_over_100ms", m[7])):
                 result[key] = result.get(key, 0) + int(value)
+            if window := WINDOW.search(line):
+                count, ms = int(window[1]), float(window[2])
+                if count and ms > 0:
+                    result["cap_fps_last"] = int(window[3])
+                    result["frames"] = result.get("frames", 0) + count
+                    result["sampled_ms"] = result.get("sampled_ms", 0) + ms
+                    result["slowest_window_fps"] = min(result.get("slowest_window_fps", math.inf),
+                                                       round(count * 1000 / ms, 2))
+    if result.get("sampled_ms"):
+        result["mean_fps"] = round(1000 * result["frames"] / result["sampled_ms"], 2)
     return result
 
 
@@ -73,10 +86,14 @@ def video(sess):
         connection.close()
     if len(raw) > METRICS_LIMIT:
         return None
+    return summarize_video(raw.decode(errors="replace").splitlines())
+
+
+def summarize_video(lines):
+    """Prefer evidence of delivered video over the configured transport offer."""
     fields = {"fps_hist_count": "browser_fps_samples", "fps": "last_browser_fps",
               "latency": "last_browser_latency_ms"}
     out = {}
-    lines = raw.decode(errors="replace").splitlines()
     for line in lines:
         parts = line.split()
         if len(parts) != 2:
@@ -88,6 +105,15 @@ def video(sess):
                 key = "backpressure_episodes"
             elif name.startswith("websockets_relay_runs{") and 'event="opened"' in name:
                 key = "omitted_frame_runs"
+        elif name.startswith("webrtc_") and 'display="primary"' in name:
+            if name.startswith("webrtc_pacer_events{"):
+                event = re.search(r'event="(stale_resets|gop_resets|keyreqs|video_dropped)"', name)
+                if event:
+                    key = "pacer_" + event[1]
+            elif name.startswith("webrtc_pacer_queue_bytes{") and 'kind="video"' in name:
+                key = "pacer_video_queue_bytes_last"
+            elif name.startswith("webrtc_bridge_dropped_frames{"):
+                key = "bridge_dropped_frames"
         if key:
             try:
                 number = float(value)
@@ -99,6 +125,10 @@ def video(sess):
         out.pop("last_browser_fps", None)
         out.pop("last_browser_latency_ms", None)
     out.update(webrtc_summary(lines))
+    rtc = out.get("webrtc_video_bytes", 0) > 0 or out.get("webrtc_frames_decoded", 0) > 0
+    ws = out.get("backpressure_episodes", 0) > 0 or out.get("omitted_frame_runs", 0) > 0
+    if rtc or ws:
+        out["transport_observed"] = "mixed" if rtc and ws else ("webrtc" if rtc else "websockets")
     return out or None
 
 
@@ -257,7 +287,7 @@ def webrtc_summary(lines):
                                                 ((local_type, local_protocol), (remote_type, remote_protocol))
                                                 if typ == "relay" and p), None) or (protocols[0] if protocols else "")
                 out["webrtc_media_path"] = "turn-" + proto if proto else "turn"
-            elif protocols:
+            elif protocols and local_type and remote_type:
                 out["webrtc_media_path"] = protocols[0] + "-direct"
     return out
 
@@ -269,6 +299,8 @@ def archive(state, sess, reason):
     report = {"session": sid, "profile": sess["profile"], "created": sess["created"],
               "collected": time.time(), "reason": reason,
               "game": gameplay(state, sid), "video": video(sess)}
+    if "transport_offer" in sess:
+        report["transport_offer"] = sess["transport_offer"]
     dest = state / "performance"
     dest.mkdir(mode=0o700, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=dest, delete=False) as tmp:

@@ -260,6 +260,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       await page.clock.runFor(19000);
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
         "sustained poor websockets must lower automatic resolution to 480p");
+      assert.match(await page.textContent("#stream-status"), /WebSocket · H264 · 30 FPS/);
       await child.evaluate(() => { stream_client.connection = "ok"; });
       await page.clock.runFor(30000);
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
@@ -269,6 +270,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert.equal(await child.evaluate(() => pendingFrames()), 0);
       await child.evaluate(() => {
         stream_client.transport = "webrtc";
+        stream_client.codec = "AV1";
         stream_client.decoder = "software";
         window.manual_resolution = false;
         window.manualResolution = true;
@@ -287,6 +289,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
         "delayed WebRTC must lower automatic resolution even at 30 FPS and a healthy connection");
       assert.deepEqual(await child.evaluate(() => resizes), [480], "WebRTC must confirm the new size without retrying");
       assert.match(await page.textContent("#stream-status"), /vídeo ≈ 500 ms/);
+      assert.match(await page.textContent("#stream-status"), /WebRTC · AV1 · 30 FPS/);
       await child.evaluate(() => { window.videoDelay = 40; window.videoDecode = 14; });
       await page.clock.runFor(65000);
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
