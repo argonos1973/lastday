@@ -6,15 +6,24 @@ const path = require("node:path");
 const { chromium } = require("playwright");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function instrument(h264Only) {
+function instrument({h264_only, check_backlog}) {
   const peers = new Set();
+  let videoPeer, pairId;
   window.visibleVideo = () => [...document.querySelectorAll("video")].find(v =>
     v.getClientRects().length && v.readyState >= 2 && v.videoWidth);
   window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
     construct(target, args) {
       const pc = new target(...args);
       peers.add(pc);
-      if (h264Only) {
+      if (check_backlog) {
+        // Selkies requests a maximum playout delay of zero on every packet.
+        // Simulate a receiver without that optional extension: otherwise
+        // Chrome accepts jitterBufferTarget but never builds the test queue.
+        const setRemote = pc.setRemoteDescription.bind(pc);
+        pc.setRemoteDescription = desc => setRemote({type: desc.type,
+          sdp: desc.sdp.replace(/^a=extmap:.*\/playout-delay.*\r?\n/gm, "")});
+      }
+      if (h264_only) {
         const answer = pc.createAnswer.bind(pc);
         // Keep the evidence free of SDP addresses, ICE data and credentials.
         const codecs = sdp => [...new Set([...sdp.matchAll(/^a=rtpmap:\d+ (\w+)\/90000/gmi)].map(m => m[1]))];
@@ -47,10 +56,23 @@ function instrument(h264Only) {
   window.sample = async () => {
     for (const pc of peers) {
       if (pc.connectionState !== "connected") continue;
-      const report = await pc.getStats(), rows = [...report.values()];
-      const v = rows.find(s => s.type === "inbound-rtp" && s.kind === "video" && s.framesDecoded);
+      let report, v, selected;
+      for (let i = 0; i < 3; i++) {
+        report = await pc.getStats();
+        v = [...report.values()].find(s => s.type === "inbound-rtp" && s.kind === "video" && s.framesDecoded);
+        if (!v) break;
+        selected = report.get(report.get(v.transportId)?.selectedCandidatePairId);
+        if (!selected) break;
+        if (videoPeer && (pc !== videoPeer || pairId !== selected.id)) throw Error("Video ICE pair changed");
+        videoPeer = pc;
+        pairId = selected.id;
+        // Chrome can briefly report the selected pair as in-progress during
+        // a check. Reread the whole report, never borrow a previous RTT.
+        if (selected.state !== "in-progress" || i === 2) break;
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
       if (!v) continue;
-      const selected = report.get(report.get(v.transportId)?.selectedCandidatePairId);
+      if (check_backlog) window.videoReceiver = pc.getReceivers().find(r => r.track.id === v.trackIdentifier);
       const pair = selected?.state === "succeeded" ? selected : undefined;
       const local = report.get(pair?.localCandidateId), remote = report.get(pair?.remoteCandidateId);
       const stats = window.stream_stats?.latest;
@@ -144,7 +166,9 @@ async function measure({port, password}, options) {
   try {
     const page = await browser.newPage({viewport: {width: options.width, height: options.height},
       httpCredentials: {username: "ubuntu", password}});
-    await page.addInitScript(instrument, options.h264_only);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.name));
+    await page.addInitScript(instrument, {h264_only: options.h264_only});
     await page.goto(`http://127.0.0.1:${port}/`, {waitUntil: "domcontentloaded"});
     try {
       await page.waitForFunction(w => window.webrtcInput?.inputAttached &&
@@ -179,8 +203,9 @@ async function measure({port, password}, options) {
     assert(b.local && b.remote && b.protocol &&
       samples.every(s => s.local === b.local && s.remote === b.remote && s.protocol === b.protocol),
       "Missing or changing video ICE path during measurement");
-    assert(diff("presented") > 0 && diff("decoded") > 0);
+    assert(diff("presented") > 0 && diff("decoded") > 0 && diff("received") > 0 && diff("emitted") > 0);
     const negotiation = options.h264_only ? await page.evaluate(() => window.codecProbe) : undefined;
+    assert.deepEqual(errors, [], "Uncaught error in the camera page");
     return {version: browser.version(), negotiation, samples, delays, result: {
       count: delays.length, input_p50: pct(.5), input_p95: pct(.95), input_max: pct(1),
       display_p95: p95(displayDelays), callback_gap_p95: p95(gaps), callback_gap_max: gaps.at(-1),

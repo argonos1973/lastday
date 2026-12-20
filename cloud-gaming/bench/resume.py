@@ -221,6 +221,9 @@ async def run():
         for s in samples:
             if s["phase"] == phase:
                 window.append(s)
+            elif phase == "grace" and s["phase"] == "connected":
+                # A brief receiver replacement is not the handoff to standby.
+                window.clear()
             elif window:
                 break
         if len(window) < 4:

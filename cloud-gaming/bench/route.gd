@@ -66,8 +66,11 @@ class Route extends "res://tools/debug/CombatProfileRunner.gd":
 		get_tree().process_frame.connect(_sample_rate)
 		await super._scenario(label, seconds, tick)
 		get_tree().process_frame.disconnect(_sample_rate)
+		var sky: Sky = world.get_node("WorldEnvironment").environment.sky
 		var result := FileAccess.open("/out/route.json", FileAccess.WRITE)
 		result.store_string(JSON.stringify({"game": rows[0], "fps_windows": rates, "hud": hud_probe, "presses": presses,
+			"shared_sky": sky.process_mode == Sky.PROCESS_MODE_INCREMENTAL and sky.radiance_size == Sky.RADIANCE_SIZE_64,
+			"scale": get_viewport().scaling_3d_scale,
 			"vsync": DisplayServer.window_get_vsync_mode(),
 			"releases": releases, "cap": Engine.max_fps}))
 		result.close()

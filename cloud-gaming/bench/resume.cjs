@@ -25,8 +25,7 @@ function findSurface() {
       : v.width === 1280 && v.height === 720));
 }
 
-// Wait for the actual 720p controls. Server ticks, input attachment and
-// fixed sleeps don't tell us whether the native name prompt has opened.
+// Wait for the actual 720p controls, not a browser overlay or a server tick.
 function nativeScreen(phase) {
   const surface = gameSurface();
   if (!surface) return false;
@@ -42,6 +41,14 @@ function nativeScreen(phase) {
       if (data[i] > 155 && data[i+1] > 155 && data[i+2] > 155) count++;
     return count;
   }
+  if (phase === "world" || phase === "inventory") {
+    // At night the inventory and the landscape are both dark. Look for the
+    // three column headings and the blank strip below the equipment heading.
+    const inventory = bright(30, 125, 250, 26) > 150 && bright(343, 125, 302, 26) > 400
+      && bright(690, 125, 293, 26) > 300 && bright(343, 149, 301, 25) < 50;
+    if (inventory !== (phase === "inventory") || bright(22, 666, 693, 38) < 300) return false;
+    return surface instanceof HTMLVideoElement ? "video" : surface.id;
+  }
   // The focused text field has two long, light horizontal edges.
   const prompt = bright(500, 314, 280, 24) > 220 && bright(500, 356, 280, 20) > 220;
   if (phase === "name") return prompt;
@@ -49,18 +56,79 @@ function nativeScreen(phase) {
   return !prompt && bright(85, 40, 312, 72) > 1200 && bright(174, 562, 155, 42) > 130;
 }
 
-async function landing(context) {
+async function landing(context, checkBacklog = false) {
   const page = await context.newPage();
   // The SSH bootstrap ships text only. Serve the unmodified artwork locally.
   await page.route("**/assets/lastday-splash.png*", route =>
     route.fulfill({path: path.join(__dirname, "../web/assets/lastday-splash.png")}));
-  if (options.reconnect === "webrtc") await page.addInitScript(instrument, options.h264_only);
+  if (options.reconnect === "webrtc")
+    await page.addInitScript(instrument, {h264_only: options.h264_only, check_backlog: checkBacklog});
   await page.goto("/");
   return page;
 }
 
+// Change only the first receiver. Do not clear the target from the test or
+// synthesize timestamps: success requires actual low-delay frames at 720p.
+async function checkBacklog(page, frame, sid) {
+  const check = async late => {
+    const handle = await frame.waitForFunction(delayed => {
+      const video = window.visibleVideo?.();
+      if (!video || video.videoHeight !== 720) return;
+      if (window.observedVideo !== video) {
+        window.observedVideo = video;
+        window.lag = [];
+        video.requestVideoFrameCallback(function sample(_now, meta) {
+          if (window.observedVideo !== video) return;
+          if (meta.receiveTime > 0) {
+            window.lag.push(meta.expectedDisplayTime - meta.receiveTime);
+            if (window.lag.length > 15) window.lag.shift();
+          }
+          video.requestVideoFrameCallback(sample);
+        });
+      }
+      if (window.lag.length < 15) return;
+      const ms = [...window.lag].sort((a,b) => a-b)[7];
+      if (delayed ? ms > 750 : ms >= 0 && ms < 100) return ms;
+    }, late, {timeout:20000}).catch(() => {
+      throw Error(late ? "No measured backlog on the receiver" : "Video did not catch up");
+    });
+    return handle.jsonValue();
+  };
+  await frame.evaluate(() => {
+    const send = RTCDataChannel.prototype.send;
+    RTCDataChannel.prototype.send = function(data) {
+      const result = send.call(this, data);
+      if (data === "START_VIDEO") {
+        window.refreshSent = true;
+        RTCDataChannel.prototype.send = send;
+      }
+      return result;
+    };
+    if (!window.videoReceiver || !("jitterBufferTarget" in videoReceiver)) throw Error("No controllable video receiver");
+    videoReceiver.jitterBufferTarget = 1100;
+  });
+  const lateMs = await check(true);
+  const start = performance.now();
+  const before = await frame.evaluate(async () => (await sample()).keyframes);
+  await frame.waitForFunction(() => window.refreshSent, null, {timeout: 8000});
+  const requestMs = performance.now() - start;
+  await frame.waitForFunction(async n => (await sample()).keyframes > n, before, {polling: 100, timeout: 2800});
+  const keyframeMs = performance.now() - start;
+  const liveMs = await check(false);
+  const recoveryMs = performance.now() - start;
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")));
+  assert(saved.id === sid && !saved.auto && saved.height === 720);
+  await page.waitForFunction(() => document.querySelector("#stream").contentWindow.webrtcInput?.inputAttached);
+  const recovered = await frame.evaluate(() => sample());
+  assert.equal(recovered.height, 720);
+  assert.deepEqual([recovered.local, recovered.protocol, recovered.remote], ["host", "udp", "host"]);
+  return {lateMs, requestMs, keyframeMs, liveMs, recoveryMs};
+}
+
 async function play(context, data) {
-  const page = await landing(context);
+  const page = await landing(context, options.check_backlog);
+  let creates = 0;
+  page.on("request", r => { if (r.url() === origin + "/api/session" && r.method() === "POST") creates++; });
   await page.click("#account-switch");
   await page.fill("#account-username", data.username);
   await page.fill("#account-password", data.password);
@@ -133,15 +201,35 @@ async function play(context, data) {
   const end = await frame.evaluate(() => sample());
   const status = await page.textContent("#stream-status");
   assert(status.includes("WebRTC") && /\d+ FPS/.test(status));
+  for (const sample of [start, end])
+    assert.deepEqual([sample.local, sample.protocol, sample.remote], ["host", "udp", "host"]);
   assert(end.presented > start.presented && end.decoded > start.decoded && end.codec === start.codec);
   assert.equal(end.width, 1280);
   assert.equal(end.height, 720);
   if (options.h264_only) assert.equal(end.codec.toLowerCase(), "video/h264");
   const negotiation = options.h264_only ? await frame.evaluate(() => window.codecProbe) : undefined;
-  return {session, status, entry, video: {negotiation, codec: end.codec, decoder: end.decoder_type, encoder: end.encoder,
+  const backlog = options.check_backlog ? await checkBacklog(page, frame, session.id) : undefined;
+  assert.equal(creates, 1, "video recovery must not request another game");
+  return {session, status, entry, video: {backlog, negotiation, codec: end.codec, decoder: end.decoder_type, encoder: end.encoder,
     decoded_fps: 1000 * (end.decoded - start.decoded) / (end.ms - start.ms),
     presented_fps: 1000 * (end.presented - start.presented) / (end.ms - start.ms),
     drops: end.dropped - start.dropped, freezes: end.freezes - start.freezes}};
+}
+
+// The scripted camera turns continuously, unlike a stationary survivor.
+function movingPicture() {
+  const surface = gameSurface();
+  if (!surface) return false;
+  const sample = document.createElement("canvas");
+  sample.width = 32;
+  sample.height = 18;
+  const ctx = sample.getContext("2d", {willReadFrequently: true});
+  ctx.drawImage(surface, 0, 0, sample.width, sample.height);
+  const bytes = ctx.getImageData(0, 0, sample.width, sample.height).data;
+  if (!bytes.some((v, i) => i % 4 !== 3 && v > 50)) return false;
+  if (window.firstImage?.surface !== surface) window.firstImage = {surface, bytes};
+  if (!bytes.some((v, i) => Math.abs(v - window.firstImage.bytes[i]) > 12)) return false;
+  return surface instanceof HTMLVideoElement ? "video" : surface.id;
 }
 
 async function open(context, survivor) {
@@ -160,40 +248,40 @@ async function open(context, survivor) {
   await page.waitForFunction(mode => window.stream_client?.transport === mode &&
     window.webrtcInput?.inputAttached, options.reconnect, {timeout: 45000});
   const inputMs = performance.now() - start;
-  let videoMs = null, sink;
-  if (survivor) {
-    // The first frame can be the desktop left behind at disconnect. Wait for
-    // real changes on the game surface, not an attached input or a UI banner.
-    const visible = await page.waitForFunction(() => {
-      // WebSockets can present to a video track or a worker canvas while
-      // videoCanvas retains the first frame but is no longer on screen.
-      const surface = gameSurface();
-      if (!surface) return false;
-      const sample = document.createElement("canvas");
-      sample.width = 32;
-      sample.height = 18;
-      const ctx = sample.getContext("2d", {willReadFrequently: true});
-      ctx.drawImage(surface, 0, 0, 32, 18);
-      const bytes = ctx.getImageData(0, 0, 32, 18).data;
-      if (!bytes.some((v, i) => i % 4 !== 3 && v > 50)) return false;
-      const last = window.lastImage;
-      window.lastImage = {surface, bytes};
-      if (last?.surface !== surface || !bytes.some((v, i) => Math.abs(v - last.bytes[i]) > 12)) return false;
-      return surface instanceof HTMLVideoElement ? "video" : surface.id;
-    }, null, {timeout: 30000}).catch(async error => {
-      console.error("No moving image:", await page.evaluate(() => ({
+  let firstFrameMs, videoMs, sink;
+  async function waitPicture(phase) {
+    try {
+      const handle = await page.waitForFunction(options.world ? nativeScreen : movingPicture, phase, {timeout: 30000});
+      return await handle.jsonValue();
+    } catch (error) {
+      console.error("No picture:", phase, await page.evaluate(() => ({
         fps: window.fps, codec: window.stream_client?.codec, attached: window.webrtcInput?.inputAttached,
         surfaces: [...document.querySelectorAll("video, #videoWorkerCanvas, #videoCanvas")].map(v =>
           [v.tagName, v.videoWidth ?? v.width, v.videoHeight ?? v.height, v.getClientRects().length])
       })));
+      if (process.env.LD_QA_FAILURE_IMAGE)
+        fs.writeFileSync(process.env.LD_QA_FAILURE_IMAGE, await page.screenshot(), {mode: 0o600, flag: "wx"});
       throw error;
-    });
-    videoMs = performance.now() - start;
-    sink = await visible.jsonValue();
+    }
+  }
+  if (survivor) {
+    sink = await waitPicture(options.world ? "world" : "turn");
+    if (options.world) firstFrameMs = performance.now() - start;
+    else videoMs = performance.now() - start;
   }
   await page.click("#ld-controls-hint button:enabled");
   await page.waitForFunction(() => document.pointerLockElement === window.webrtcInput.element);
-  return {session, inputMs, videoMs, sink, lockMs: performance.now() - start};
+  const lockMs = performance.now() - start;
+  if (survivor && options.world) {
+    // A first picture alone may just be the desktop left behind at disconnect.
+    await page.keyboard.press("Tab", {delay: 50});
+    await waitPicture("inventory");
+    videoMs = performance.now() - start;
+    await page.keyboard.press("Tab", {delay: 50});
+    await waitPicture("world");
+    assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element));
+  }
+  return {session, inputMs, firstFrameMs, videoMs, sink, lockMs};
 }
 
 async function measure() {
@@ -201,9 +289,12 @@ async function measure() {
     args: ["--autoplay-policy=no-user-gesture-required", "--disable-background-networking"]});
   const settings = {baseURL: origin, viewport: {width: 1280, height: 720}};
   const data = {username: "qa-survivor", password: randomUUID()};
+  const errors = [];
+  const onError = event => errors.push(event.error().name);
   try {
     const first = await browser.newContext(options.world
       ? {baseURL: origin, viewport: {width: 1600, height: 1100}, hasTouch: true} : settings);
+    first.on("weberror", onError);
     let initial;
     if (options.world) {
       await first.addInitScript(findSurface);
@@ -221,10 +312,11 @@ async function measure() {
     await waitFor(first, "standby");
     await first.close();
     const second = await browser.newContext(settings);
+    second.on("weberror", onError);
     await second.addInitScript(findSurface);
     assert((await second.request.post("/api/account/login", {data})).ok());
     const {session, status, video, entry} = initial;
-    const {inputMs, videoMs, lockMs, sink} = await open(second, session);
+    const {inputMs, firstFrameMs, videoMs, lockMs, sink} = await open(second, session);
     await waitFor(second, "resumed");
     const cookies = path.join(options.scratch, "test.json");
     fs.writeFileSync(cookies, JSON.stringify(await second.cookies()), {mode: 0o600, flag: "wx"});
@@ -251,7 +343,9 @@ async function measure() {
     } else {
       assert((await second.request.delete(session.control_url)).ok());
     }
-    return {version: browser.version(), transport: options.reconnect, sink, inputMs, videoMs, lockMs, controls, status, video, entry};
+    assert.deepEqual(errors, [], "Uncaught error during handoff");
+    return {version: browser.version(), transport: options.reconnect, sink, inputMs, firstFrameMs, videoMs, lockMs,
+      controls, status, video, entry};
   } finally { await browser.close(); }
 }
 

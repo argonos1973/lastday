@@ -152,6 +152,9 @@ def launch(case, cfg, port, cleanup):
         "LD_SERVER_URL": "ws://127.0.0.1:1", "LD_CLOUD_LITTER_CACHE": "/opt/lastday/forest-litter.cache",
         "LD_CLOUD_IDLE_FILE": "/home/ubuntu/.cloud-stream-idle",
     }
+    if cfg["shared_gpu"]:
+        (home / ".cloud-gpu-shared").touch()
+        env["LD_CLOUD_SHARED_FILE"] = "/home/ubuntu/.cloud-gpu-shared"
     args = ["docker", "run", "--rm", "-d", "--init", "--pull=never", "--name", "ld-bench-" + secrets.token_hex(5),
             "--ulimit", "core=0", "--memory=6656m", f"--cpus={cfg['cpus']}", f"--cpuset-cpus={cfg['cpuset']}",
             "--shm-size=2g", "--pids-limit=512", "--cap-drop=ALL", "--security-opt=no-new-privileges",

@@ -34,8 +34,13 @@ def check_route(cfg, server, client):
         print(stream["result"], {k: slot["game"][k] for k in ("fps", "p50", "p95", "p99", "max")})
         if slot["presses"] != slot["releases"] or slot["presses"] != stream["result"]["count"]:
             raise RuntimeError("Unmatched input edges")
-        if slot["cap"] != cfg["fps"] or not any("[LITTER] cache hit" in line for line in slot["startup"]):
-            raise RuntimeError("Unexpected frame cap or cache miss")
+        if slot["cap"] != cfg["fps"] or slot["game"]["scenario"] != "client_turn" or slot["game"]["occluded_frames"]:
+            raise RuntimeError("Unexpected frame cap, scene or occluded frames")
+        if slot["shared_sky"] != cfg["shared_gpu"] or abs(slot["scale"] - (.85 if cfg["shared_gpu"] else 1)) > .001:
+            raise RuntimeError("Unexpected 3D budget in the game viewport")
+        if not any("[LITTER] cache hit" in line for line in slot["startup"]) or not any(
+                "LastDayNav=true" in line for line in slot["startup"]):
+            raise RuntimeError("Missing litter cache or native navigation")
         if cfg["h264_only"] and stream["result"]["codec"].lower() != "video/h264":
             raise RuntimeError("H.264 fallback not negotiated")
         if cfg["check_hud"]:
@@ -62,12 +67,16 @@ def run():
     parser.add_argument("--h264-only", action="store_true", help="answer an AV1-first offer with H.264 only")
     parser.add_argument("--check-hud", action="store_true", help="exercise the real inventory, camera and sprint before the turn")
     parser.add_argument("--session-vsync", action="store_true", help="restore the menu VSync setting before the camera turn")
+    parser.add_argument("--shared-gpu", action="store_true",
+                        help="apply the shared 3D budget to both camera slots instead of measuring the reference")
     parser.add_argument("--reconnect", choices=("webrtc", "websockets"),
                         help="instead of the camera route, run an isolated 720p30 session handoff")
     parser.add_argument("--world", action="store_true",
                         help="start the handoff from the web and native menus with a temporary loopback world")
     parser.add_argument("--check-death", action="store_true",
                         help="verify movement and end the temporary world test via a server death and the real reaper")
+    parser.add_argument("--check-backlog", action="store_true",
+                        help="force a delayed WebRTC receiver in the temporary world, then verify live 720p recovery")
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--cpus", type=float, default=3)
     parser.add_argument("--cpuset", default="0-11")
@@ -86,6 +95,10 @@ def run():
         parser.error("--world requires --reconnect and a private qa-... client")
     if args.check_death and not args.world:
         parser.error("--check-death requires a temporary --world")
+    if args.check_backlog and not (args.world and args.reconnect == "webrtc"):
+        parser.error("--check-backlog requires --world --reconnect webrtc")
+    if args.shared_gpu and args.sessions != 2:
+        parser.error("--shared-gpu requires two camera slots")
     if args.reconnect and (args.sessions != 1 or args.height != 720 or args.save_render_cache):
         parser.error("Use --height 720 --sessions 1 and no --save-render-cache with --reconnect")
     if args.reconnect and not args.world and args.fps != 30:
