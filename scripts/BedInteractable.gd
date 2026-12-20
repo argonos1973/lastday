@@ -3,6 +3,11 @@ class_name BedInteractable
 
 @export var bed_position: Vector3 = Vector3.ZERO
 
+func _init() -> void:
+	# The reticle ray picks the bed. Tracking overlaps with its frame and
+	# the floor leaves stale body signals when a release build unloads the map.
+	monitoring = false
+
 func _ready() -> void:
 	add_to_group("interactable")
 

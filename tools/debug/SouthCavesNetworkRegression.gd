@@ -70,12 +70,15 @@ func _listen(ws: bool, dedicated: bool) -> void:
 	if world.proxy_by_client_id.has(CLIENT):
 		var camper: Node3D = world.proxy_by_client_id[CLIENT]
 		var first := int(camper.get_meta("peer_id"))
-		var boxes: Array = camper.get_meta("saved_inventory", []).filter(func(i): return i.name == "Cerillas")
-		check(camper.get_meta("saved_sleeping", false) and Caves.on_cot(camper.global_position)
-			and boxes.size() == 1 and boxes[0].quantity == 1, "Logout keeps cot and inventory together")
+		var parked := func() -> bool:
+			var boxes: Array = camper.get_meta("saved_inventory", []).filter(func(i): return i.name == "Cerillas")
+			return camper.get_meta("saved_sleeping", false) and Caves.on_cot(camper.global_position) \
+				and boxes.size() == 1 and boxes[0].quantity == 1
+		check(parked.call(), "Logout keeps cot and inventory together")
 		check(await _wait(func(): return int(camper.get_meta("peer_id")) != first, 7000), "A different peer reclaims the same body")
 		check(await _wait(func(): return world.proxy_by_client_id.has(CLIENT), 9000)
-			and chest.get_meta("contents").size() == 4, "Second logout still has just one withdrawal")
+			and world.proxy_by_client_id[CLIENT] == camper and parked.call()
+			and chest.get_meta("contents").size() == 4, "Second logout keeps the same sleeper and just one withdrawal")
 	net.close_connection()
 	world.free()
 
@@ -100,7 +103,10 @@ func _visit(ws: bool, returning: bool) -> void:
 		"Late join receives exactly one flame with its remaining burn time")
 	var actor: PlayerController = world.player
 	if returning:
-		check(actor.is_sleeping_on_bed and actor.global_position.is_equal_approx(world.south_caves.beds[0].bed_position)
+		# The dedicated world snapshot can precede the separate inventory
+		# and sleep RPC. Do not log out with the loading placeholder.
+		var resumed := await _wait(func(): return actor.is_sleeping_on_bed)
+		check(resumed and actor.global_position.is_equal_approx(world.south_caves.beds[0].bed_position)
 			and actor.inventory.get_item_count("Cerillas") == 1, "Reconnecting returns to the same cot with the matches")
 	elif not failures:
 		actor.position = REST
