@@ -29,13 +29,14 @@ class FakeNet extends Node:
 class FakePuppet extends Node3D:
 	var _puppet_current_anim := ""
 	var last_anim := ""
+	var visual_packets := 0
 	func puppet_apply(pos: Vector3, rot: float, anim: String) -> void:
 		global_position = pos
 		rotation.y = rot
 		last_anim = anim
 		_puppet_current_anim = anim
 	func puppet_apply_visuals(a, b, c, d = []) -> void:
-		pass
+		visual_packets += 1
 
 class BotFloorWorld extends "res://scripts/Main.gd":
 	var local_floor := 0.025
@@ -117,9 +118,38 @@ func _check_bot_replication(world: Node3D) -> void:
 	scene.add_child(human)
 	scene.remote_players[7] = human
 	network.players[7] = {"pos": Vector3(1, 0.1, 0), "rot": 1.0, "anim": "walk"}
-	scene._update_remote_players(2.0 / 30.0)
+	scene._update_remote_players(0.05)
 	check(human.position.is_equal_approx(Vector3(0.45, 0.045, 0)) and is_equal_approx(human.rotation.y, 0.45),
-		"human avatars keep existing interpolation without bot floor corrections")
+		"human avatars keep the 50 ms response without bot floor corrections")
+	for fps in [30, 45, 60, 120]:
+		scene._net_sync_timer = 0.0
+		human.position = Vector3.ZERO
+		human.rotation.y = 0.0
+		human.visual_packets = 0
+		var dt := 1.0 / float(fps)
+		var sends := 0
+		for i in range(fps * 10):
+			var due: bool = scene._player_sync_due(dt)
+			if due: sends += 1
+			var old_x := human.position.x
+			scene._update_remote_players(dt, due)
+			if i < fps / 5:
+				check(human.position.x > old_x, "interpolation advances even between snapshots")
+			if (i + 1) * 5 == fps:
+				check(absf(human.position.x - 0.90849375) < 0.0001 and absf(human.rotation.y - human.position.x) < 0.0001,
+					"human translation and yaw agree at 200 ms at %d FPS" % fps)
+		check(sends == 200 and human.visual_packets == sends, "20 Hz of packets, not one equipment pass per frame at %d FPS" % fps)
+		check(human.position == network.players[7].pos and is_zero_approx(human.get_meta("puppet_move_speed")),
+			"stop settles exactly at every refresh rate")
+	scene._net_sync_timer = 0.0
+	check(scene._player_sync_due(2.31) and not scene._player_sync_due(.01) and scene._player_sync_due(.03),
+		"a long stall emits one current pose, not queued history, and retains 10 ms")
+	network.players[7].offline = true
+	network.players[7].pos = Vector3(3, 0, 0)
+	scene._update_remote_players(.01, false)
+	check(human.position.x == 1.0, "render-only frames never tug an offline body")
+	scene._update_remote_players(.01)
+	check(human.position.x == 3.0, "offline snapshot snaps to its authoritative position")
 	scene.free()
 
 func _initialize() -> void:

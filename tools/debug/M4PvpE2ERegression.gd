@@ -150,12 +150,18 @@ func _run() -> void:
 		"Perdigones abren heridas proporcionales sin vaciar la sangre ni crear ocho heridas de rifle")
 	# The real pose RPC also carries the visible wound and its bandaged state.
 	for bleeding in [1.25, NAN, 0.0]:
-		net.sync_player_state.rpc_id(1, client_id, Vector3(11, 0, 10), 0.0, "idle", "", "", "",
-			false, false, false, false, false, false, false, false, [], [], bleeding)
-		await create_timer(0.15).timeout
+		# Poses use unreliable_ordered. Exercise the real stream instead of
+		# requiring reliable delivery of a single datagram on loopback.
+		for tick in range(6):
+			net.sync_player_state.rpc_id(1, client_id, Vector3(11, 0, 10), 0.0, "idle", "", "", "",
+				false, false, false, false, false, false, false, false, [], [], bleeding)
+			await create_timer(ServerWorld.PLAYER_SYNC_INTERVAL).timeout
+			if not is_finite(bleeding):
+				check(probe.players[client_id].get("bleeding", -1.0) == 1.25, "An invalid pose must never replace a wound")
 		var expected_bleed := 1.25 if not is_finite(bleeding) else float(bleeding)
-		check(probe.players[client_id].get("bleeding", -1.0) == expected_bleed,
-			"Pose sync relays bleeding, rejects non-finite input and clears it after a bandage")
+		var received_bleed: float = probe.players[client_id].get("bleeding", -1.0)
+		check(received_bleed == expected_bleed,
+			"Pose sync relays bleeding, rejects non-finite input and clears it after a bandage (sent=%s, expected=%s, received=%s)" % [bleeding, expected_bleed, received_bleed])
 	# --- 4) Self-hit is rejected ---
 	var self_puppet := TestPlayer.new()
 	self_puppet.is_puppet = true

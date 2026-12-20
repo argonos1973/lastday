@@ -65,6 +65,7 @@ var celestial: Node3D = null
 var containers_by_id := {}
 
 # Multiplayer
+const PLAYER_SYNC_INTERVAL := 1.0 / 20.0
 var net = null
 var remote_players: Dictionary = {}  # peer_id -> Node3D (remote player avatar)
 var server_proxies: Dictionary = {}  # peer_id -> Node3D (server-side proxy for wildlife AI)
@@ -1825,18 +1826,14 @@ func _process(delta: float) -> void:
 						rp_bot.add_to_group("interactable")
 	# Network sync
 	if net != null and net.is_connected:
-		_net_sync_timer += delta
-		if _net_sync_timer >= 0.05:
-			var sync_elapsed := _net_sync_timer
-			_net_sync_timer = 0.0
+		var sync_due := _player_sync_due(delta)
+		if sync_due:
 			profile_started = Time.get_ticks_usec() if client_profiler != null else 0
 			_sync_local_player_state()
 			if client_profiler != null: client_profiler.record_section("main.local_network_sync", profile_started)
-			# Remote transforms and puppet visuals do not need a full-frame pass;
-			# network state is already sampled at 20 Hz.
-			profile_started = Time.get_ticks_usec() if client_profiler != null else 0
-			_update_remote_players(sync_elapsed)
-			if client_profiler != null: client_profiler.record_section("main.remote_network_players", profile_started)
+		profile_started = Time.get_ticks_usec() if client_profiler != null else 0
+		_update_remote_players(delta, sync_due)
+		if client_profiler != null: client_profiler.record_section("main.remote_network_players" if sync_due else "main.remote_interpolation", profile_started)
 		_inv_sync_timer += delta
 		if _inv_sync_timer >= 2.0:
 			_inv_sync_timer = 0.0
@@ -6288,40 +6285,76 @@ func _remote_bot_floor_y(rp: Node3D, pos: Vector3, anim: String) -> float:
 		rp.set_meta("bot_floor_offset", difference if absf(difference) <= 0.25 else 0.0)
 	return pos.y + float(rp.get_meta("bot_floor_offset", 0.0))
 
-func _update_remote_players(sync_elapsed: float = 0.05) -> void:
-	if net == null:
-		return
-	# At 30 FPS a nominal 50 ms interval actually spans two 33 ms frames.
-	var bot_dt := maxf(sync_elapsed, 0.001)
-	var bot_blend := 1.0 - pow(0.55, bot_dt / 0.05)
-	# Remove remote players no longer in the player list
-	var stale_pids: Array = []
+func _player_sync_due(delta: float) -> bool:
+	# Keep fractional time (30 FPS alternates 2 and 1 frames). Discard whole
+	# missed ticks after a stall: only the latest pose is worth sending.
+	_net_sync_timer += delta
+	var ticks := floori((_net_sync_timer + 1.0e-8) / PLAYER_SYNC_INTERVAL)
+	if ticks == 0:
+		return false
+	_net_sync_timer = maxf(0.0, _net_sync_timer - ticks * PLAYER_SYNC_INTERVAL)
+	return true
+
+func _prune_remote_players() -> void:
 	for pid in remote_players.keys():
-		if not net.players.has(pid):
-			stale_pids.append(pid)
-	for pid in stale_pids:
+		if net.players.has(pid):
+			continue
 		var stale: Node3D = remote_players[pid]
 		if is_instance_valid(stale):
 			stale.queue_free()
 		remote_players.erase(pid)
-	for pid in net.players.keys():
-		if pid == net.get_my_id():
+
+func _update_remote_players(frame_seconds: float = PLAYER_SYNC_INTERVAL, refresh := true) -> void:
+	if net == null:
+		return
+	var dt := maxf(frame_seconds, 0.001)
+	var blend := 1.0 - pow(0.55, dt / PLAYER_SYNC_INTERVAL)
+	if refresh:
+		_prune_remote_players()
+	var my_id: int = net.get_my_id()
+	for pid in net.players:
+		if pid == my_id:
 			continue
-		if not remote_players.has(pid):
-			_spawn_remote_player(pid)
+		var rp: Node3D = remote_players.get(pid)
+		if not is_instance_valid(rp):
+			if refresh:
+				remote_players.erase(pid)
+				_spawn_remote_player(pid)
 			continue
 		var data: Dictionary = net.players[pid]
-		var rp: Node3D = remote_players[pid]
-		if not is_instance_valid(rp):
-			remote_players.erase(pid)
-			_spawn_remote_player(pid)
-			continue
 		var target_pos: Vector3 = data.get("pos", Vector3(8.0, 0.4, 2.5))
 		var target_rot: float = data.get("rot", 0.0)
 		var anim: String = data.get("anim", "idle")
 		var is_bot := SurvivorBotManagerScript.is_bot_peer_id(int(pid)) or bool(data.get("is_ai_bot", false))
+		var is_offline: bool = data.get("offline", false)
+		var dead: bool = rp.get("is_dead") == true or anim.begins_with("dead")
+		if not refresh and (is_offline or dead or (rp is PlayerController and is_instance_valid(rp.rowing_boat))):
+			continue
 		if is_bot:
+			var floor_start := Time.get_ticks_usec() if CombatProf.enabled else 0
 			target_pos.y = _remote_bot_floor_y(rp, target_pos, anim)
+			if CombatProf.enabled: CombatProf.mark("remote.floor", floor_start)
+		var smooth_pos := target_pos
+		var smooth_rot := target_rot
+		var tick_speed := 0.0
+		if not is_offline and not dead:
+			var offset := target_pos - rp.global_position
+			var dist_sq := offset.length_squared()
+			if dist_sq >= 0.04 * 0.04 and dist_sq <= 64.0:
+				smooth_pos = rp.global_position + offset * blend
+				# A change of floor, a teleport or the last 4 cm is not a stride.
+				tick_speed = Vector2(offset.x, offset.z).length() * blend / dt
+			smooth_rot = lerp_angle(rp.rotation.y, target_rot, blend)
+		rp.set_meta("puppet_move_speed", tick_speed)
+		if not refresh:
+			# Only the transform advances between snapshots. Do not replay
+			# gestures, consumption audio, clothing or attachments per frame.
+			if rp is PlayerController:
+				rp.puppet_move(smooth_pos, smooth_rot)
+			else:
+				rp.global_position = smooth_pos
+				rp.rotation.y = smooth_rot
+			continue
 		if _remote_puppet_needs_respawn(rp, anim):
 			# Respawn bajo el mismo peer_id (bots siempre reusan el id): el
 			# puppet sigue siendo un cadaver desnudo que solo se desliza por
@@ -6334,7 +6367,6 @@ func _update_remote_players(sync_elapsed: float = 0.05) -> void:
 		var clothing_colors: Array = data.get("clothing_colors", [])
 		var held: String = data.get("held_item", "")
 		var backpack: String = data.get("equipped_backpack", "")
-		var is_offline: bool = data.get("offline", false)
 		var remote_aiming: bool = data.get("is_aiming", false)
 		var remote_has_rifle: bool = data.get("has_rifle", false)
 		var remote_sleeping: bool = data.get("sleeping", false)
@@ -6355,6 +6387,7 @@ func _update_remote_players(sync_elapsed: float = 0.05) -> void:
 		if player != null and is_instance_valid(player):
 			near_enough_for_detail = player.global_position.distance_squared_to(target_pos) <= 8100.0
 		if near_enough_for_detail:
+			var detail_start := Time.get_ticks_usec() if CombatProf.enabled else 0
 			# Apply character appearance if available and not yet applied (or if beard/hair changed)
 			var Grooming = preload("res://scripts/CharacterGrooming.gd")
 			var rp_char := str(data.get("char_name", ""))
@@ -6374,68 +6407,33 @@ func _update_remote_players(sync_elapsed: float = 0.05) -> void:
 				rp.puppet_set_flashlight(remote_flashlight_on)
 			if rp.has_method("puppet_apply_back_items"):
 				rp.puppet_apply_back_items(remote_back_items)
-		if is_offline:
-			# Snap to exact position for offline characters
-			rp.set_meta("puppet_move_speed", 0.0)
-			if anim.begins_with("dead"):
-				if rp.has_method("puppet_apply"):
-					rp.puppet_apply(target_pos, target_rot, anim)
-					rp.puppet_apply_visuals("", "", "")
-				else:
-					rp.global_position = target_pos
-					rp.rotation.y = target_rot
-			elif rp.has_method("puppet_apply"):
-				rp.puppet_apply(target_pos, target_rot, anim)
-				rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
-			else:
-				rp.global_position = target_pos
-				rp.rotation.y = target_rot
+			if CombatProf.enabled: CombatProf.mark("remote.detail", detail_start)
+		if not rp.has_method("puppet_apply"):
+			rp.global_position = smooth_pos
+			rp.rotation.y = smooth_rot
+			continue
+		var eff_anim := _puppet_effective_anim(rp, anim, tick_speed)
+		var consuming: bool = not is_offline and not dead and not is_bot and data.has("consumption_started_ms")
+		var started := Time.get_ticks_usec() if CombatProf.enabled else 0
+		if consuming:
+			# Choose the low-stance overlay with this packet's grip, not
+			# the item carried before the sip or bite.
+			rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
+			if CombatProf.enabled:
+				CombatProf.mark("remote.equipment", started)
+				started = Time.get_ticks_usec()
+			var elapsed := maxi(0, Time.get_ticks_msec() - int(data.consumption_started_ms))
+			rp.puppet_apply(smooth_pos, smooth_rot, eff_anim, elapsed)
 		else:
-			# Smooth interpolation for active players
-			rp.set_meta("puppet_move_speed", 0.0)
-			if rp.get("is_dead") == true or anim.begins_with("dead"):
-				if rp.has_method("puppet_apply"):
-					rp.puppet_apply(target_pos, target_rot, anim)
-					rp.puppet_apply_visuals("", "", "")
-				else:
-					rp.global_position = target_pos
-					rp.rotation.y = target_rot
+			rp.puppet_apply(smooth_pos, smooth_rot, eff_anim)
+		if CombatProf.enabled: CombatProf.mark("remote.pose", started)
+		if not consuming:
+			started = Time.get_ticks_usec() if CombatProf.enabled else 0
+			if dead:
+				rp.puppet_apply_visuals("", "", "")
 			else:
-				var dist: float = rp.global_position.distance_to(target_pos)
-				var smooth_pos: Vector3
-				var blend := bot_blend if is_bot else 0.45
-				if dist > 8.0 or dist < 0.04:
-					# Teleport/desync grande o cola residual: asentar directo.
-					smooth_pos = target_pos
-				else:
-					smooth_pos = rp.global_position.lerp(target_pos, blend)
-				var smooth_rot: float = lerp_angle(rp.rotation.y, target_rot, blend)
-				# La locomoción obedece al desplazamiento real del puppet: el
-				# sender frena en seco y ya manda "idle" mientras el puppet aun
-				# recorre el arrastre del lerp — sin corregirlo el personaje se
-				# ve deslizarse por el suelo en pose idle.
-				var tick_speed: float
-				if is_bot:
-					# Neither a change of floor nor a teleport is a stride.
-					var travel := smooth_pos - rp.global_position
-					tick_speed = Vector2(travel.x, travel.z).length() / bot_dt if dist <= 8.0 else 0.0
-				else:
-					tick_speed = rp.global_position.distance_to(smooth_pos) / 0.05
-				rp.set_meta("puppet_move_speed", tick_speed)
-				var eff_anim := _puppet_effective_anim(rp, anim, tick_speed)
-				if rp.has_method("puppet_apply"):
-					if data.has("consumption_started_ms") and not is_bot:
-						# Choose the low-stance overlay with this packet's grip,
-						# not the item carried before the sip or bite.
-						rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
-						var elapsed := maxi(0, Time.get_ticks_msec() - int(data.consumption_started_ms))
-						rp.puppet_apply(smooth_pos, smooth_rot, eff_anim, elapsed)
-					else:
-						rp.puppet_apply(smooth_pos, smooth_rot, eff_anim)
-						rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
-				else:
-					rp.global_position = smooth_pos
-					rp.rotation.y = smooth_rot
+				rp.puppet_apply_visuals(clothing, held, backpack, clothing_colors)
+			if CombatProf.enabled: CombatProf.mark("remote.equipment", started)
 
 # El anim de locomoción del puppet refleja su movimiento real, no solo lo que
 # manda el sender: si el puppet aun se desplaza pero el sync ya dice idle, se

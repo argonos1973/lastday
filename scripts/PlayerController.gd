@@ -1352,6 +1352,13 @@ var _puppet_skin_color := Color(0.8, 0.7, 0.6)
 var _puppet_top_camo := false
 var _puppet_bottom_camo := false
 
+func puppet_move(pos: Vector3, rot: float) -> void:
+	var displacement := pos - global_position
+	_puppet_motion = displacement if _puppet_motion_initialized and displacement.length_squared() < 64.0 else Vector3.ZERO
+	_puppet_motion_initialized = true
+	global_position = pos
+	rotation.y = rot
+
 func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -> void:
 	var ground_fields := GroundGesture.decode(anim)
 	if is_instance_valid(rowing_boat) and not _boat_standing and not anim.to_lower().contains("dead"):
@@ -1368,11 +1375,7 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 		if not _beaten_death and anim.to_lower().find("melee") >= 0:
 			_apply_melee_death_visual()
 		return
-	var displacement := pos - global_position
-	_puppet_motion = displacement if _puppet_motion_initialized and displacement.length_squared() < 64.0 else Vector3.ZERO
-	_puppet_motion_initialized = true
-	global_position = pos
-	rotation.y = rot
+	puppet_move(pos, rot)
 	if not ground_fields.is_empty():
 		_sync_ground_gesture(ground_fields)
 		anim = _ground_pickup_clip() if ground_fields[0] == "pickup" else "eat"
