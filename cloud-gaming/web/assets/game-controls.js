@@ -22,7 +22,7 @@
   let install = window.installWindowedMouseCapture || window.parent?.installWindowedMouseCapture;
   if (!install) {
     const bridge = document.createElement("script");
-    bridge.src = "/assets/tablet.js?v=mouse-auto1";
+    bridge.src = "/assets/tablet.js?v=mouse-rebind2";
     bridge.onload = () => { install = window.installWindowedMouseCapture; refresh(); };
     document.head.append(bridge);
   }

@@ -349,10 +349,22 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert.equal(await remote.evaluate(() => !!document.fullscreenElement), false);
       await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
       await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      // A Selkies reconnect can replace Input without replacing its overlay.
+      // The retired window listener must not swallow the first capture click.
+      await remote.evaluate(() => {
+        const retired = window.webrtcInput;
+        retired.inputAttached = false;
+        window.webrtcInput = {...retired, inputAttached:true, ldWindowedCapture:false};
+        window.captureRequests = 0;
+        const request = retired.element.requestPointerLock.bind(retired.element);
+        retired.element.requestPointerLock = () => { window.captureRequests++; return request(); };
+      });
+      await page.waitForFunction(() => document.querySelector("#stream").contentWindow.webrtcInput.ldWindowedCapture);
       // The first gesture aimed at the game captures the mouse by itself and
       // is swallowed so it never reaches the game as a stray shot.
       const before = (await events()).length;
       await remote.click();
+      assert.equal(await remote.evaluate(() => window.captureRequests), 1, "exactly one request on a reused overlay");
       await page.waitForFunction(() => {
         const stream = document.querySelector("#stream");
         return stream.contentDocument.pointerLockElement === stream.contentWindow.webrtcInput.element;

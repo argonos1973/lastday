@@ -2,13 +2,21 @@
 // Godot can therefore show its inventory cursor and capture it again without
 // releasing the browser lock. Escape remains the browser's explicit release.
 function installWindowedMouseCapture(input) {
-  if (!input?.inputAttached || !input.element?.requestPointerLock || input.ldWindowedCapture) return;
+  if (!input?.inputAttached || !input.element?.requestPointerLock) return;
+  const doc = input.element.ownerDocument, win = doc.defaultView;
+  // Both the modal and the direct session install this bridge. A reconnect
+  // may keep the document and overlay but replace the Selkies input owner.
+  const old = doc.ldMouseBinding;
+  if (old?.input === input && old.element === input.element) return;
+  old?.controller.abort();
+  const controller = new win.AbortController();
+  const options = {capture: true, signal: controller.signal};
+  doc.ldMouseBinding = {input, element: input.element, controller};
   input.ldWindowedCapture = true;
   input.enterGamingMode = () => {
     input.element.focus({ preventScroll: true });
     return input.element.requestPointerLock();
   };
-  const doc = input.element.ownerDocument;
   // The game's own key surface is an editable field by design; only inputs
   // outside it (the stream's settings) should not trigger a capture.
   const editable = target => {
@@ -33,10 +41,10 @@ function installWindowedMouseCapture(input) {
   let lastPointerType = "mouse";
   // Selkies stops key propagation at the window, so all listeners must sit
   // there rather than on the document, in the capture phase.
-  const win = doc.defaultView;
   const swallow = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "contextmenu"];
   for (const type of swallow) {
     win.addEventListener(type, event => {
+      if (win.webrtcInput !== input || !input.inputAttached) return;
       if (event.pointerType !== undefined) lastPointerType = event.pointerType || "mouse";
       if (event.pointerType === undefined ? lastPointerType !== "mouse" : event.pointerType !== "mouse") return;
       const gameSurface = event.target === input.element || input.element.contains(event.target);
@@ -44,12 +52,12 @@ function installWindowedMouseCapture(input) {
       if (type === "pointerdown") capture();
       event.preventDefault();
       event.stopImmediatePropagation();
-    }, true);
+    }, options);
   }
   win.addEventListener("keydown", event => {
-    if (event.repeat || editable(event.target)) return;
+    if (win.webrtcInput !== input || event.repeat || editable(event.target)) return;
     capture();
-  }, true);
+  }, options);
   // No automatic request without a gesture: it would steal every click from
   // the surrounding page controls and the session-start activation almost
   // never survives until the stream attaches.

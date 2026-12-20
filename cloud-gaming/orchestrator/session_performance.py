@@ -190,11 +190,12 @@ def webrtc_summary(lines):
                 out[key] = round(ms, digits)
 
     out = {}
-    codec_id = None
+    codec_id = transport_id = None
     videos = [o for (t, _), o in objects.items() if t == "inbound-rtp" and o.get("kind") == "video"]
     if videos:
         stream = max(videos, key=lambda o: number(o.get("bytesReceived")) or 0)
         codec_id = stream.get("codecId")
+        transport_id = stream.get("transportId")
         for field, key in (("bytesReceived", "webrtc_video_bytes"), ("packetsReceived", "webrtc_packets_received"),
                            ("packetsLost", "webrtc_packets_lost"), ("framesReceived", "webrtc_frames_received"),
                            ("framesDecoded", "webrtc_frames_decoded"), ("framesDropped", "webrtc_frames_dropped"),
@@ -235,9 +236,13 @@ def webrtc_summary(lines):
     pairs = [{"id": oid, **o} for (t, oid), o in objects.items()
              if t == "candidate-pair" and o.get("state") == "succeeded"]
     if pairs:
-        selected_ids = {o.get("selectedCandidatePairId") for (t, _), o in objects.items()
-                        if t == "transport" and o.get("selectedCandidatePairId")}
+        selected_ids = {o["selectedCandidatePairId"] for (t, oid), o in objects.items()
+                        if t == "transport" and o.get("selectedCandidatePairId")
+                        and (not transport_id or transport_id in (o.get("id"), oid))}
         active = [o for o in pairs if o["id"] in selected_ids]
+        if transport_id and not active and len(pairs) > 1:
+            # Do not attribute another transport's path to a missing video pair.
+            return out
         selected = active or [o for o in pairs if o.get("selected", "").lower() == "true"]
         nominated = selected or [o for o in pairs if o.get("nominated", "").lower() == "true"]
         pair = max(nominated or pairs, key=lambda o: number(o.get("bytesReceived")) or 0)

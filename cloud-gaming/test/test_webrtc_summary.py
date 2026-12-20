@@ -166,6 +166,12 @@ class WebRtcSummary(unittest.TestCase):
     def test_missing_remote_candidate_is_not_proof_of_a_direct_connection(self):
         self.assertNotIn("webrtc_media_path", webrtc_summary([fixture().replace('remoteCandidateId="RC1"', 'remoteCandidateId="missing"')]))
 
+    def test_video_uses_its_own_transport_not_the_busiest_selected_pair(self):
+        line = fixture().replace('inbound-rtp.kind="video"', 'inbound-rtp.kind="video",inbound-rtp.transportId="tv"')
+        line = line.replace('candidate-pair-CPx_y.bytesReceived="0"',
+                            'candidate-pair-CPx_y.bytesReceived="300",transport-tv.selectedCandidatePairId="CPx_y"')
+        self.assertEqual(webrtc_summary([line])["webrtc_rtt_ms_last"], 41)
+
     def test_delayed_video_is_visible_despite_healthy_fps_and_round_trip(self):
         out = webrtc_summary([stats_line({
             "inbound-rtp.kind": "video",
