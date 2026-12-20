@@ -542,11 +542,17 @@ async function exerciseIdentityGuard(browser) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const sid = "1d000001", control = `/api/session/${sid}`;
-  let creates = 0, bound = false;
+  const lan = "https://127.0.0.1:31905";
+  let creates = 0, bound = false, probes = 0;
+  await page.route(`${lan}/api/status`, route => {
+    probes++;
+    return route.fulfill({json:{}});
+  });
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
     if (pathname === "/api/status") return route.fulfill({json:{
       scoped_sessions:true, public_access:true, sessions_active:0, sessions_available:2,
+      lan_url:lan, player_link:bound ? "" : "/p/legacy",
       max_sessions:2, queue:0, identity_bound:bound, account:bound ? {username:"testplayer"} : null
     }});
     if (pathname === "/api/account/register" && req.method() === "POST") {
@@ -568,6 +574,8 @@ async function exerciseIdentityGuard(browser) {
   try {
     await page.goto(origin);
     await page.waitForSelector("#account-panel:visible");
+    await page.waitForSelector("#lan-banner:visible", {timeout:2500});
+    assert.equal(await page.locator("#lan-link").getAttribute("href"), lan + "/p/legacy");
     assert.equal(await page.locator("#play").isVisible(), false);
     assert.equal(creates, 0, "unauthenticated browser must not create another survivor");
     await page.click("#account-switch");
@@ -575,6 +583,8 @@ async function exerciseIdentityGuard(browser) {
     await page.fill("#account-password", "long-test-password-123");
     await page.click("#account-submit");
     await page.waitForSelector("#account-active:visible");
+    assert.equal(await page.locator("#lan-link").getAttribute("href"), lan + "/");
+    assert.equal(probes, 1, "reuse the reachability check, not the old player link");
     await page.click("#play");
     await page.waitForSelector("#player-modal:modal");
     assert.equal(creates, 1, "registered account creates exactly one active game");

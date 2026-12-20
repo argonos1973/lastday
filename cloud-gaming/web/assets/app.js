@@ -460,20 +460,33 @@ function timeoutSignal(ms) {
   return controller.signal;
 }
 
-let lanProbeAt = 0;
+let lanProbe;
 async function probeLan(lanUrl, playerLinkPath) {
   // La sonda solo resuelve si el navegador alcanza el orquestador local y ya
   // aceptó su certificado HTTPS autofirmado; en cualquier otro caso el banner
   // permanece oculto y el acceso vía Cloudflare sigue siendo el camino.
+  const banner = $("lan-banner"), link = $("lan-link");
+  let target;
+  try { if (lanUrl) target = new URL(lanUrl); } catch { /* Not a LAN endpoint. */ }
+  if (target?.protocol !== "https:" || target.host === location.host) {
+    lanProbe = null;
+    banner.hidden = true;
+    link.removeAttribute("href");
+    return;
+  }
+  // Probe on the first status. Reuse reachability, never the previous
+  // account's migration link: login can change between probes.
+  link.href = lanUrl + (playerLinkPath || "/");
   const now = performance.now();
-  if (now - lanProbeAt < 30000) return;
-  lanProbeAt = now;
+  if (lanProbe?.url === lanUrl && now - lanProbe.at < 30000) return;
+  if (lanProbe?.url !== lanUrl) banner.hidden = true;
+  const probe = lanProbe = { url: lanUrl, at: now };
   try {
-    if (new URL(lanUrl).host === location.host) return;
     await fetch(lanUrl + "/api/status", { mode: "no-cors", cache: "no-store", signal: timeoutSignal(2500) });
-  } catch { return; }
-  $("lan-link").href = lanUrl + (playerLinkPath || "/");
-  $("lan-banner").hidden = false;
+    if (probe === lanProbe) banner.hidden = false;
+  } catch {
+    if (probe === lanProbe) banner.hidden = true;
+  }
 }
 
 async function refresh() {
@@ -487,7 +500,7 @@ async function refresh() {
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
     if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
-    if (s.lan_url) probeLan(s.lan_url, s.player_link);
+    probeLan(s.lan_url, s.player_link);
     renderAccount(s.account);
   } catch (e) {
     $("server-state").textContent = "ERROR";
