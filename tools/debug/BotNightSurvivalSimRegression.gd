@@ -160,7 +160,7 @@ class SimWorld extends "res://scripts/Main.gd":
 				continue
 			_dropped_items.append((s as Dictionary).duplicate(true))
 		return true
-	func _net_campfire_built(cid: String, pos: Vector3, _owner: int = 0) -> bool:
+	func _net_campfire_built(cid: String, pos: Vector3, _owner: int = 0, _sources: Dictionary = {}) -> bool:
 		var cf := Node3D.new()
 		cf.position = pos
 		add_child(cf)
@@ -1191,10 +1191,16 @@ func _s31() -> void:
 
 	# El gesto de cerrar: sin la pausa artificial el bot sella la casa al
 	# refugiarse de la lluvia y queda abrigado incluso saqueando.
+	var listener: Dictionary = mgr.bots[903]
+	var previous_pos: Vector3 = listener.proxy.global_position
+	listener.proxy.global_position = home + Vector3.RIGHT * 2.5
 	b.proxy.global_position = home
 	b["_door_close_cd"] = 0.0
 	mgr._bot_survival_tick(b, 1.0)
 	check(not w.sim_door_open(house_idx), "S31 el bot cierra la puerta al refugiarse de la lluvia")
+	check(b.get("last_heard_kind", "") != "door" and listener.get("last_heard_kind", "") == "door"
+		and listener.get("last_heard_actor", 0) == b.bot_id, "S31 los demas oyen la puerta, no quien la cierra")
+	listener.proxy.global_position = previous_pos
 	b["_act"] = "loot"
 	check(mgr._bot_is_sheltered(b, home),
 		"S31 con la puerta cerrada hasta el saqueo queda abrigado")

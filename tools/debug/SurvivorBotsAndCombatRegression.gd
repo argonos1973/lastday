@@ -288,7 +288,7 @@ class TestWorld extends "res://scripts/Main.gd":
 			world_actions_by_id.erase(aid)
 		return true
 	var built_campfires: Array = []
-	func _net_campfire_built(cid: String, pos: Vector3, _owner: int = 0) -> bool:
+	func _net_campfire_built(cid: String, pos: Vector3, _owner: int = 0, _sources: Dictionary = {}) -> bool:
 		built_campfires.append(cid)
 		var cf_node := Node3D.new()
 		cf_node.position = pos

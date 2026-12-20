@@ -8463,37 +8463,20 @@ func _cycle_held_item() -> void:
 	var item = inventory.items[held_index]
 	notice.emit(GameLang.t("En mano: %s.", "In hand: %s.") % item.item_name)
 
-func _craft_campfire() -> void:
+func _craft_campfire(from_ground := false) -> void:
 	if inventory == null or is_dead or is_performing_interruptible_action():
 		return
-	if not inventory.has_item_name("Tronco", 2) or not inventory.has_item_name("Palo", 1):
-		var main_node := get_parent()
-		if main_node != null and main_node.has_method("craft_ground_recipe"):
-			for r in CraftingSystemScript.RECIPES:
-				if r.get("output", {}).get("type", "") == "campfire":
-					if CraftingSystemScript.can_craft_with_ground(r, get_ground_crafting_tools(), main_node.get_nearby_ground_items(global_position)):
-						play_action_animation("plant", 2.0)
-						notice.emit(GameLang.t("Crafteando fogata...", "Crafting campfire..."))
-						if not await _await_local_action(2.0):
-							return
-						if main_node.craft_ground_recipe(self, r):
-							notice.emit(GameLang.t("Has crafteado una fogata. Enciendela con cerillas.", "You crafted a campfire. Light it with matches."))
-						else:
-							notice.emit(CraftingSystemScript.craft_error)
-						return
-					break
-		if not inventory.has_item_name("Tronco", 2):
-			notice.emit(GameLang.t("Necesitas 2 troncos para craftear una fogata.", "You need 2 logs to craft a campfire."))
-		else:
-			notice.emit(GameLang.t("Necesitas 1 palo para craftear una fogata.", "You need 1 stick to craft a campfire."))
-		return
-	var pos: Vector3 = global_position + (global_transform.basis * Vector3.FORWARD * 1.5)
-	# Keep the player's height: _on_item_dropped raycasts down from pos.y+0.5,
-	# so a campfire crafted on a rooftop lands on the roof instead of being
-	# pinned to terrain level inside the building.
-	pos.y = global_position.y
 	var parent_node := get_parent()
-	if parent_node != null and parent_node.has_method("_is_water_drop_position") and parent_node._is_water_drop_position(pos):
+	var recipe := CraftingSystemScript.CAMPFIRE
+	from_ground = from_ground or not CraftingSystemScript.can_craft_with(recipe, inventory.items)
+	if from_ground and (not parent_node.has_method("craft_ground_recipe") or not CraftingSystemScript.can_craft_with_ground(
+			recipe, [], parent_node.get_nearby_ground_items(global_position))):
+		notice.emit(GameLang.t("Necesitas 2 troncos y 1 palo para la fogata.", "You need 2 logs and 1 stick for a campfire."))
+		return
+	# The drop probe needs the builder's level, not the top of the cave.
+	var pos := global_position - global_basis.z * (.8 if from_ground else 1.5)
+	pos.y = global_position.y
+	if parent_node.has_method("_is_water_drop_position") and parent_node._is_water_drop_position(pos):
 		notice.emit(GameLang.t("No puedes hacer una fogata en el agua.", "You cannot make a campfire in the water."))
 		return
 	play_action_animation("plant", 2.0)
@@ -8504,12 +8487,25 @@ func _craft_campfire() -> void:
 	# Wait for animation then spawn campfire
 	if not await _await_local_action(2.0):
 		return
-	if not inventory.has_item_name("Tronco", 2) or not inventory.has_item_name("Palo", 1):
+	if not from_ground and not CraftingSystemScript.can_craft_with(recipe, inventory.items):
 		return
-	inventory.consume_item_name("Tronco", 2)
-	inventory.consume_item_name("Palo", 1)
-	item_dropped.emit("campfire", "campfire", 0.0, 1, 0.0, pos, Color(0, 0, 0, 0), false, 0.0)
-	notice.emit(GameLang.t("Has crafteado una fogata. Enciendela con cerillas.", "You crafted a campfire. Light it with matches."))
+	if parent_node.has_method("campfire_site"):
+		pos = parent_node.campfire_site(pos)
+		if not pos.is_finite() or global_position.distance_to(pos) > GameConst.CAMPFIRE_REACH:
+			notice.emit(GameLang.t("Busca un espacio libre para la fogata.", "Find a clear spot for the campfire."))
+			return
+	if SaveGameHooks.is_multiplayer_world(parent_node) and (parent_node.net == null or not parent_node.net.is_host):
+		if not await parent_node.request_campfire_build(pos, from_ground):
+			notice.emit(GameLang.t("No se pudo construir la fogata.", "Could not build the campfire."))
+			return
+	elif from_ground:
+		if not parent_node.craft_ground_recipe(self, recipe):
+			notice.emit(CraftingSystemScript.craft_error)
+			return
+	else:
+		CraftingSystemScript.consume_inputs(recipe, inventory)
+		item_dropped.emit("campfire", "campfire", 0.0, 1, 0.0, pos, Color(0, 0, 0, 0), false, 0.0)
+	notice.emit(GameLang.t("Fogata preparada. Usa cerillas o dos palos para encenderla.", "Campfire ready. Light it with matches or two sticks."))
 
 func _craft_shelter() -> void:
 	get_parent().begin_shelter_placement(self, {}, false)
@@ -8528,8 +8524,8 @@ func craft_recipe(recipe: Dictionary, from_ground: bool = false) -> void:
 	if out["type"] == "shelter":
 		main.begin_shelter_placement(self, recipe, from_ground)
 		return
-	if out["type"] == "campfire" and not from_ground:
-		await _craft_campfire()
+	if out["type"] == "campfire":
+		await _craft_campfire(from_ground)
 		return
 	if from_ground:
 		if main == null or not main.has_method("craft_ground_recipe"):

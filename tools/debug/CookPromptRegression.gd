@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Fixtures = preload("res://tools/debug/ServerWorldRegression.gd")
+
 class FakeItem:
 	var item_name := ""
 	var item_type := "food"
@@ -56,11 +58,21 @@ func run() -> void:
 	check(action.get_interaction_text(player).is_empty(), "No prompt while cooking is in progress")
 	action.set_meta("cooking", false)
 	check(not action.get_interaction_text(player).is_empty(), "Prompt returns after cooking ends")
-	# Sharpened stick must not look like a knife in drops/inventory
-	var world = load("res://scripts/Main.gd").new()
-	var paths = world._get_drop_model_paths("Palo afilado", "tool_spear")
+	# The stick is procedural. Check the full-length shaft on the ground
+	# and in the chest UI rather than requiring an imported model path.
+	var world := Fixtures.World.new()
+	root.add_child(world)
+	var stick: Item = Item.create("Palo afilado", "tool_spear", .3)
+	world._spawn_ground_pickup(stick.item_name, stick.item_type, Vector3.ZERO, stick.weight, 1, 0, "stick")
+	var drop := world.get_node_or_null("Pickup_stick") as Node3D
+	check(drop != null and NodeUtils.compute_node_world_aabb(drop).size.length() > 1.5,
+		"Sharpened stick drops as a long shaft, not the knife")
+	var card := world._make_dayz_stash_card(stick, {}, {}, Callable(), "", Callable())
+	world.add_child(card)
+	var icons := card.find_children("*", "SubViewportContainer", true, false)
+	check(icons.size() == 1 and NodeUtils.compute_node_world_aabb(icons[0]._model_root).size.length() > 1.5,
+		"Chest shows the sharpened stick, not a knife or an empty thumbnail")
 	world.free()
-	check(paths.size() > 0 and not str(paths[0]).contains("Knife"), "Sharpened stick uses a stick model, not the knife")
 	if failures == 0:
 		print("PASS: cook prompts and sharpened-stick icon")
 	quit(1 if failures else 0)

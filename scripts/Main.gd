@@ -44,6 +44,7 @@ const BARN_LAYOUT := preload("res://assets/models/environment/barn_layout.res")
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityStreetscape = preload("res://scripts/CityStreetscape.gd")
 const SouthValley = preload("res://scripts/SouthValley.gd")
+const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
@@ -133,8 +134,9 @@ var _pickup_claims: Dictionary = {}
 var _pickup_replies: Dictionary = {}
 var _pickup_claim_until: Dictionary = {}
 var _local_pickup_claim := ""
-var _meal_ticket := 0
-var _meal_replies: Dictionary = {}
+var _action_ticket := 0
+var _action_replies: Dictionary = {}
+var _fire_payment_pending := false
 var _legit_cut_trees: Array = []
 var _dropped_items: Array = []
 # Contador monotónico para ids de drops: Time.get_ticks_msec() tiene
@@ -148,6 +150,7 @@ var _pending_fruit_types: Dictionary = {}
 var _built_campfires: Array = []
 var _planted_crops: Array = []
 var _built_shelters: Array = []
+var south_caves: SouthCaves
 # Locally built shelters awaiting the server's confirmation. Only networked
 # client builds land here; single-player and host builds are authoritative.
 var _pending_shelters: Dictionary = {}
@@ -311,6 +314,7 @@ var _drink_hold_actor = null
 var _drink_hold_source: WorldAction = null
 var _drink_hold_timer := 0.0
 var _drink_hold_sips := 0
+var _spring_sip_pending := false
 const _DRINK_HOLD_TIME := 1.5
 const _DRINK_CHANNEL_SIPS := 4
 
@@ -1377,7 +1381,7 @@ func _input(event: InputEvent) -> void:
 			var k_is_shelter: bool = k_target != null and str(k_target.get("action_type")) == "shelter"
 			if not k_is_shelter and not _is_backpack_container(k_target):
 				var near_target = player._get_interaction_target() if player.has_method("_get_interaction_target") else null
-				if near_target != null and str(near_target.get("action_type")) == "shelter":
+				if near_target != null and str(near_target.get("action_type")) in ["shelter", "cave_cache"]:
 					k_target = near_target
 					k_is_shelter = true
 			if _is_backpack_container(k_target) or k_is_shelter:
@@ -1908,6 +1912,9 @@ func _finish_fire(fire_name: String, spent: bool, fuel: float, notify := true) -
 		net.world_fire_out.rpc(fire_name, spent, fuel)
 
 func _remove_burnt_pit(id: String) -> void:
+	# A prepared cave fire has one load of wood, just like a built one.
+	if SouthCaves.prepared_fire(id) and not is_action_depleted(id):
+		_depleted_action_ids.append(id)
 	for i in range(_built_campfires.size() - 1, -1, -1):
 		if _built_campfires[i].get("id", "") == id:
 			_built_campfires.remove_at(i)
@@ -2032,6 +2039,20 @@ func _tick_drink_hold(delta: float) -> void:
 		_drink_hold_sips = 0
 		return
 	var water_error := _water_action_error(_drink_hold_source, _drink_hold_actor)
+	if water_error.is_empty() and _drink_hold_source.action_id == SouthCaves.PUMP_ID and _drink_hold_timer + delta >= 1.0:
+		if _spring_sip_pending:
+			return
+		# The four sips span several pose updates. Recheck at each sip,
+		# without accepting a delayed reply for a cancelled drink.
+		var drinker = _drink_hold_actor
+		var serial: int = drinker._action_serial
+		_spring_sip_pending = true
+		var allowed := await confirm_cave_use(SouthCaves.PUMP_ID, drinker)
+		_spring_sip_pending = false
+		if not is_instance_valid(drinker) or drinker != _drink_hold_actor or drinker._action_serial != serial:
+			return
+		if not allowed:
+			water_error = GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
 	if not water_error.is_empty():
 		var actor = _drink_hold_actor
 		if actor.has_method("cancel_active_action"):
@@ -2751,8 +2772,7 @@ func _load_server_world_state() -> void:
 			_restore_existing_pickup(drop)
 		if drop.get("type") == "tool_torch":
 			_restore_placed_torch(drop)
-	_restore_structures(world_data.get("built_campfires", []), world_data.get("lit_campfires", []),
-		world_data.get("built_shelters", []), world_data.get("campfire_fire_timers", {}))
+	SaveGameHooks.restore_saved_structures(self, world_data)
 	_planted_crops = (world_data.get("planted_crops", []) as Array).duplicate(true)
 	for door_name in world_data.get("open_doors", []):
 		_server_door_states[str(door_name)] = true
@@ -3583,6 +3603,10 @@ func _delayed_send_spawn_pos(peer_id: int, pos: Vector3, died: bool = false) -> 
 		if vessel != null and vessel.has_method("rider_position"):
 			pos = vessel.rider_position(peer_id)
 		net.set_client_spawn_pos.rpc_id(peer_id, pos, died)
+		# A playing host does not run the dedicated connection callback.
+		# New visitors need the same chest and fire snapshot as reconnects.
+		if not net.is_dedicated_server:
+			_send_world_state_to_client(peer_id)
 		# Clear reconnecting flag so server accepts position updates from this client
 		if server_proxies.has(peer_id):
 			server_proxies[peer_id].set_meta("reconnecting", false)
@@ -3740,7 +3764,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 					proxy.set_meta(_SERVER_PLAYER_FIELDS[key], saved[key])
 			var sp = saved.get("pos", null)
 			if sp is Array and sp.size() >= 3:
-				proxy.global_position = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
+				proxy.global_position = SouthCaves.restored_position(Vector3(float(sp[0]), float(sp[1]), float(sp[2])))
 			proxy.set_meta("saved_pos", proxy.global_position)
 			var berth = saved.get("sailboat", {})
 			if berth is Dictionary and not berth.is_empty():
@@ -4359,7 +4383,8 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 		player._jump_apex = false
 	# Restore sleeping state
 	if sleeping and not player.is_sleeping:
-		player.start_sleep(player.global_position, true)
+		var pos: Vector3 = player.global_position
+		player.start_sleep(pos, not SouthCaves.inside(pos) or SouthCaves.on_cot(pos))
 	# Restore equipped items — an authoritative empty value means "nothing
 	# equipped", so the default outfit must be stripped rather than kept.
 	if equipped_backpack.is_empty():
@@ -4458,6 +4483,15 @@ func _publish_world_ready() -> void:
 	# A client can finish connecting while the map is being built. Never
 	# publish generated quantities before loading the last saved snapshot.
 	net.world_ready = true
+	if not net.is_dedicated_server:
+		# Players registered in the lobby had no Main scene to create a proxy.
+		for pid in net.players:
+			var entry: Dictionary = net.players[pid]
+			if pid == net.get_my_id() or server_proxies.has(pid) or entry.get("offline", false) or entry.get("is_ai_bot", false):
+				continue
+			var cid := str(entry.get("client_id", ""))
+			if not cid.is_empty():
+				_match_proxy_to_client(pid, cid)
 	for pid in _pending_world_state:
 		if _peer_can_receive(pid):
 			_send_world_state_to_client(pid)
@@ -4489,7 +4523,7 @@ func _send_world_state_to_client(peer_id: int) -> void:
 	if _world_resources_ready:
 		_tick_resource_regrowth()
 	net.sync_world_state.rpc_id(peer_id, _depleted_action_ids, _world_state_drops(), _built_campfires,
-		_lit_campfires, open_doors, _built_shelters, _planted_crops, _resource_regrowth_state())
+		_lit_campfires, open_doors, SaveGameHooks.shelter_state(self), _planted_crops, _resource_regrowth_state())
 
 func _world_state_drops() -> Array:
 	var drops := []
@@ -4622,6 +4656,12 @@ func _pickup_within_reach(action_id: String, sender: int) -> bool:
 	return _sender_within(sender, pos, 8.0)
 
 func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
+	if SouthCaves.CAMPS.has(action_id) or action_id == SouthCaves.PUMP_ID:
+		return false
+	if SouthCaves.prepared_fire(action_id):
+		if sender_id != 0:
+			return false
+		_remove_burnt_pit(action_id)
 	if net != null and net.is_host and sender_id != 0:
 		var claim_owner := int(_pickup_claims.get(action_id, 0))
 		var claim_active := claim_owner != 0 and claim_owner != sender_id and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
@@ -4887,13 +4927,13 @@ func _bot_scan_door_at(pos: Vector3, want_open: bool) -> String:
 					best_name = door_name
 	return best_name
 
-func _bot_set_door_state(door_name: String, pos: Vector3, is_open: bool) -> bool:
+func _bot_set_door_state(door_name: String, pos: Vector3, is_open: bool, bot_id: int) -> bool:
 	if door_name.is_empty():
 		return false
 	if not _net_door_state_changed(door_name, is_open, 0):
 		return false
 	if survivor_bot_mgr != null and survivor_bot_mgr.has_method("notify_sound_event"):
-		survivor_bot_mgr.notify_sound_event(0, pos, "door", 30.0)
+		survivor_bot_mgr.notify_sound_event(bot_id, pos, "door", 30.0)
 	_refresh_nav_door_caches()
 	if net != null and net.get("is_host") == true and net.get("peer") != null:
 		for pid in net.players.keys():
@@ -4901,14 +4941,14 @@ func _bot_set_door_state(door_name: String, pos: Vector3, is_open: bool) -> bool
 				net.door_state_changed.rpc_id(pid, door_name, is_open)
 	return true
 
-func bot_try_open_door_at(pos: Vector3) -> bool:
-	return _bot_set_door_state(_bot_scan_door_at(pos, false), pos, true)
+func bot_try_open_door_at(pos: Vector3, bot_id := 0) -> bool:
+	return _bot_set_door_state(_bot_scan_door_at(pos, false), pos, true, bot_id)
 
 # Al refugiarse de la tormenta o del frío el superviviente sella la entrada
 # detrás de sí, igual que un jugador: sin este gesto las casas quedaban
 # abiertas para siempre y el viento seguía calando a quien se recuperaba dentro.
-func bot_try_close_door_at(pos: Vector3) -> bool:
-	return _bot_set_door_state(_bot_scan_door_at(pos, true), pos, false)
+func bot_try_close_door_at(pos: Vector3, bot_id := 0) -> bool:
+	return _bot_set_door_state(_bot_scan_door_at(pos, true), pos, false, bot_id)
 
 func _net_door_state_changed(door_name: String, is_open: bool, sender_id: int = 0) -> bool:
 	# En el host un toggle remoto tiene que venir de una puerta conocida y al
@@ -6167,7 +6207,9 @@ func _sync_local_player_state() -> void:
 func _sync_local_player_inventory() -> void:
 	if net == null or player == null or not net.is_connected:
 		return
-	if net.is_dedicated_server:
+	# A periodic or logout sync must not put spent fuel back while the
+	# server's build/ignition receipt is in transit.
+	if net.is_dedicated_server or _fire_payment_pending:
 		return
 	var items_data: Array = player.inventory.to_array() if player.inventory != null else []
 	var hp := 100.0
@@ -7114,13 +7156,15 @@ func _is_backpack_container(target) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var at = target.get("action_type")
-	if at != null and str(at) == "backpack_pickup":
+	if at != null and str(at) in ["backpack_pickup", "cave_cache"]:
 		return true
 	return str(target.get_meta("item_type", "")) == "backpack"
 
 func _toggle_backpack_ui(action) -> void:
 	if _backpack_panel != null and _backpack_action == action:
 		_close_backpack_ui()
+		return
+	if action.action_type == "cave_cache" and not _stash_within_reach(player, action):
 		return
 	_backpack_action = action
 	_refresh_backpack_ui()
@@ -7139,6 +7183,8 @@ const BACKPACK_STASH_CAPACITY := 12
 func _stash_capacity_for(action) -> int:
 	if is_instance_valid(action) and action.has_method("hold_to_dict"):
 		return action.HOLD_SLOTS
+	if is_instance_valid(action) and action.action_type == "cave_cache":
+		return SouthCaves.STORE_CAPACITY
 	if action != null and is_instance_valid(action) and str(action.action_type) == "shelter":
 		return SHELTER_STASH_CAPACITY
 	return BACKPACK_STASH_CAPACITY
@@ -7205,7 +7251,10 @@ func _refresh_backpack_ui() -> void:
 	var left_head := HBoxContainer.new()
 	left_col.add_child(left_head)
 	var head := Label.new()
-	head.text = GameLang.t("%s   (%d / %d objetos)", "%s   (%d / %d items)") % [(GameLang.t("CONTENIDO DEL REFUGIO", "SHELTER CONTENTS") if is_shelter else GameLang.t("CONTENIDO DE LA MOCHILA", "BACKPACK CONTENTS")), contents.size(), max_cap]
+	var left_label := GameLang.t("CONTENIDO DEL REFUGIO", "SHELTER CONTENTS") if is_shelter else GameLang.t("CONTENIDO DE LA MOCHILA", "BACKPACK CONTENTS")
+	if _backpack_action.action_type == "cave_cache":
+		left_label = GameLang.t("CONTENIDO DEL COFRE", "CHEST CONTENTS")
+	head.text = GameLang.t("%s   (%d / %d objetos)", "%s   (%d / %d items)") % [left_label, contents.size(), max_cap]
 	head.add_theme_font_size_override("font_size", 16)
 	head.add_theme_color_override("font_color", Color(0.82, 0.86, 0.72))
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7480,6 +7529,9 @@ func _stash_item_state(item) -> Array:
 	return [" · ".join(parts), color]
 
 func _set_backpack_entry_contents(drop_id: String, contents: Array) -> void:
+	if south_caves != null and south_caves.homes.has(drop_id):
+		south_caves.homes[drop_id].contents = contents
+		return
 	var vessel = east_boats.get("eastlarge")
 	if is_instance_valid(vessel) and drop_id == vessel.HOLD_ID:
 		vessel.hold_from_dict({"items": contents})
@@ -7559,12 +7611,24 @@ func _broadcast_backpack_contents(drop_id: String, contents: Array) -> void:
 			continue
 		net.backpack_contents_synced.rpc_id(pid, drop_id, contents)
 
+func _stash_within_reach(actor: Node3D, action) -> bool:
+	if not is_instance_valid(actor) or not is_instance_valid(action):
+		return false
+	if action.action_type == "cave_cache":
+		return SouthCaves.reaches(actor, action.global_position, SouthCaves.STORE_REACH)
+	return actor.global_position.distance_to(action.global_position) <= 8.0
+
+func _cave_proxy(sender: int) -> Node3D:
+	if net.players.get(sender, {}).get("sleeping", false):
+		return null
+	return server_proxies.get(sender)
+
 # Coger un objeto de la mochila tirada → inventario.
 func _backpack_take(item_index: int) -> void:
 	if is_instance_valid(_backpack_action) and _backpack_action.has_method("hold_to_dict") and player.rowing_boat != _backpack_action:
 		_close_backpack_ui()
 		return
-	if is_instance_valid(_backpack_action) and is_instance_valid(player) and player.global_position.distance_to(_backpack_action.global_position) > 8.0:
+	if not _stash_within_reach(player, _backpack_action):
 		_close_backpack_ui()
 		return
 	var action = _backpack_action
@@ -7608,7 +7672,7 @@ func _backpack_take(item_index: int) -> void:
 
 # Meter un objeto del inventario dentro de la mochila tirada.
 func _backpack_store(inv_index: int) -> void:
-	if is_instance_valid(_backpack_action) and is_instance_valid(player) and player.global_position.distance_to(_backpack_action.global_position) > 8.0:
+	if not _stash_within_reach(player, _backpack_action):
 		_close_backpack_ui()
 		return
 	var action = _backpack_action
@@ -7634,6 +7698,7 @@ func _backpack_store(inv_index: int) -> void:
 	if action.has_method("hold_to_dict"):
 		if player.rowing_boat != action or Inventory.is_equipment_item(item) or single.weight > action.hold_free_weight():
 			return
+	if action.has_method("hold_to_dict") or action.action_type == "cave_cache":
 		if net != null and net.is_connected and not net.is_host:
 			_sync_local_player_inventory()
 	if cur_contents.size() >= max_cap and not _stash_can_merge(cur_contents, cd):
@@ -7655,6 +7720,9 @@ func _backpack_store(inv_index: int) -> void:
 # Host: un cliente saca un objeto de la mochila.
 func _net_backpack_take(sender_id: int, drop_id: String, item_index: int, expected_contents: Array = []) -> void:
 	var action = world_actions_by_id.get(drop_id)
+	if SouthCaves.fixed_action(drop_id):
+		if not SouthCaves.CAMPS.has(drop_id) or not _stash_within_reach(_cave_proxy(sender_id), action):
+			return
 	if drop_id == "eastlarge_hold":
 		action = east_boats.get("eastlarge")
 		if not is_instance_valid(action) or not action.carries(sender_id):
@@ -7735,15 +7803,21 @@ func _net_backpack_store(sender_id: int, drop_id: String, item_dict: Dictionary)
 		return
 	var remote: bool = sender_id != 0 and sender_id != net.get_my_id()
 	var action = world_actions_by_id.get(drop_id)
+	var cave_chest := SouthCaves.CAMPS.has(drop_id)
+	if not cave_chest and SouthCaves.fixed_action(drop_id):
+		return
 	if drop_id == "eastlarge_hold":
 		action = east_boats.get("eastlarge")
 		if not is_instance_valid(action) or not action.carries(sender_id) or int(item_dict.get("quantity", 0)) != 1:
 			return
+	if cave_chest or drop_id == "eastlarge_hold":
 		# Only transfer a unit present in the sender's last inventory, with its actual condition.
 		var proxy := _server_proxy_for_sender(sender_id)
 		var matched := false
 		if is_instance_valid(proxy):
 			for raw in proxy.get_meta("saved_inventory", []):
+				if not raw is Dictionary or int(raw.get("quantity", 0)) <= 0:
+					continue
 				var one = ItemScript.from_dict(raw)
 				one.quantity = 1
 				one.stack_separated = false
@@ -7753,13 +7827,14 @@ func _net_backpack_store(sender_id: int, drop_id: String, item_dict: Dictionary)
 					break
 		if not matched:
 			return
-		if float(item_dict.weight) > action.hold_free_weight():
+		if (cave_chest and not _stash_within_reach(_cave_proxy(sender_id), action)) \
+				or (not cave_chest and float(item_dict.weight) > action.hold_free_weight()):
 			_refund_stash_item(sender_id, item_dict)
 			return
 	# La unidad debe figurar en el último inventario conocido del remitente:
 	# sin esto un RPC fabricado o una copia ya consumida entraría en el alijo
 	# y reaparecería duplicada al reconectar.
-	if remote:
+	elif remote:
 		var own_proxy := _server_proxy_for_sender(sender_id)
 		var owned := false
 		if is_instance_valid(own_proxy):
@@ -7917,18 +7992,15 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 		if item_name not in ["campfire", "shelter"]:
 			pos = _spread_overlapping_drop_pos(pos)
 	if item_name == "campfire":
-		# Una fogata jamas nace dentro del agua (el jugador ya lo valida antes
-		# de gastar el material; aqui queda el cerrojo por si otro emisor la
-		# suelta en un rio o en el lago).
-		if _is_water_drop_position(pos):
+		# Remote builders get the same authoritative event as bystanders.
+		pos = campfire_site(pos)
+		if (net != null and net.is_connected and not net.is_host) or not pos.is_finite():
 			return
 		var cf_id := "player_campfire_%d" % randi()
 		_spawn_player_campfire_with_id(cf_id, pos)
-		if net != null and net.is_connected and not net.is_host:
-			net.campfire_built.rpc_id(1, cf_id, pos)
-		else:
-			if net != null and net.is_connected and net.is_host and net.peer != null:
-				net.campfire_built.rpc(cf_id, pos)
+		if net != null and net.is_host and net.peer != null:
+			net.campfire_built.rpc(cf_id, pos)
+		_save_world_change_silent()
 		return
 	if item_name == "shelter":
 		var sh_id := "player_shelter_%d" % randi()
@@ -8912,6 +8984,8 @@ func _create_map() -> void:
 		_set_loading_phase("Esculpindo la montaña...")
 	await HighMountainZone.create(self, is_server)
 	HighMountainZone.build_foothill_outcrops(self, _boulder_registry, is_server)
+	south_caves = SouthCaves.new()
+	south_caves.setup(self, is_server)
 	# Aircraft can leave their bases. Never stream them out with the scenery.
 	_spawn_helicopter(Helicopter.BOAT_ID, Coast.Military.HELIPAD, Coast.Military.HELIPAD_YAW)
 	_spawn_helicopter(Helicopter.SUMMIT_ID, HighMountainZone.helipad_position(), HighMountainZone.HELIPAD_YAW)
@@ -8948,9 +9022,11 @@ func _create_map() -> void:
 		_create_server_structure_colliders()
 	# Only server simulates wildlife AI and navigation
 	if not is_client:
-		nav.build(wildlife_blockers, _wildlife_water_obstacles())
+		var animal_blockers := wildlife_blockers + south_caves.nav_blockers(true)
+		nav.build(animal_blockers, _wildlife_water_obstacles())
 		wolf_nav = _new_nav_pathfinding()
-		wolf_nav.build(wildlife_blockers, river_segments_data)
+		wolf_nav.build(animal_blockers, river_segments_data)
+		var map_blockers := wildlife_blockers + south_caves.nav_blockers()
 		# Nav exclusiva de los bots: LastDayNav (C) vía build_with_ford cuando
 		# la extensión está cargada; si no, NavPathfinding GDScript — ambos con
 		# vados de carretera baratos y agua profunda cara pero transitable:
@@ -8958,14 +9034,14 @@ func _create_map() -> void:
 		bot_nav = _new_nav_pathfinding()
 		var ford_test := Callable(self, "_is_bot_river_ford")
 		if bot_nav.has_method("build_with_ford"):
-			bot_nav.build_with_ford(wildlife_blockers, river_segments_data, ford_test)
+			bot_nav.build_with_ford(map_blockers, river_segments_data, ford_test)
 		elif bot_nav.get_script() != null:
-			bot_nav.build(wildlife_blockers, river_segments_data, ford_test)
+			bot_nav.build(map_blockers, river_segments_data, ford_test)
 		else:
 			# Binario nativo anterior a build_with_ford: su build() de 2 args
 			# cerraría los vados — usar la nav GDScript para no atascar bots.
 			bot_nav = NavPathfindingScript.new()
-			bot_nav.build(wildlife_blockers, river_segments_data, ford_test)
+			bot_nav.build(map_blockers, river_segments_data, ford_test)
 			push_warning("LastDayNav lacks build_with_ford — bot_nav uses GDScript NavPathfinding")
 		# Parallel dry graph for hypothermia-aware bots: ordinary cold/wet travel
 		# must never plan a water shortcut that the movement layer will veto.
@@ -8974,12 +9050,12 @@ func _create_map() -> void:
 		bot_dry_nav = _new_nav_pathfinding()
 		var dry_test := Callable(self, "_is_bot_river_dry_cell")
 		if bot_dry_nav.has_method("build_with_ford"):
-			bot_dry_nav.build_with_ford(wildlife_blockers, river_segments_data, dry_test)
+			bot_dry_nav.build_with_ford(map_blockers, river_segments_data, dry_test)
 		elif bot_dry_nav.get_script() != null:
-			bot_dry_nav.build(wildlife_blockers, river_segments_data, dry_test)
+			bot_dry_nav.build(map_blockers, river_segments_data, dry_test)
 		else:
 			bot_dry_nav = NavPathfindingScript.new()
-			bot_dry_nav.build(wildlife_blockers, river_segments_data, dry_test)
+			bot_dry_nav.build(map_blockers, river_segments_data, dry_test)
 		_refresh_nav_door_caches()
 		await get_tree().process_frame
 		if _loading_label != null:
@@ -13337,6 +13413,8 @@ func _apply_ground_pickup_condition(entry: Dictionary) -> void:
 		break
 
 func _net_world_action_completed(action_id: String, spawns: Array, extra_visual: String, extra_pos: Vector3, sender_id: int = 0) -> bool:
+	if SouthCaves.fixed_action(action_id):
+		return false
 	# Host: validate the client-originated payload before applying or relaying
 	# — spawn entries must be sane and land near the sender, or arbitrary items
 	# could be injected anywhere on the map.
@@ -13590,7 +13668,7 @@ func _actor_still_reaches(action, actor, max_dist: float) -> bool:
 	return false
 
 func _claim_world_pickup(action_id: String, sender: int) -> bool:
-	if action_id.is_empty():
+	if action_id.is_empty() or SouthCaves.fixed_action(action_id):
 		return false
 	if is_action_depleted(action_id):
 		if net != null and net.is_host and sender != 0 and sender != net.get_my_id() and net.peer != null and net.peer_alive(sender):
@@ -13706,6 +13784,37 @@ func _await_actor_action(actor, duration: float) -> bool:
 		return false
 	return true
 
+func _await_action_result(actor, ticket: int) -> bool:
+	var serial := int(actor.get("_action_serial")) if is_instance_valid(actor) and "_action_serial" in actor else 0
+	var deadline := Time.get_ticks_msec() + 5000
+	while _action_replies[ticket] == null and net.is_connected and not _scene_quitting \
+			and not _pickup_actor_cancelled(actor, serial) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	var accepted: bool = _action_replies[ticket] == true
+	_action_replies.erase(ticket)
+	return accepted and not _scene_quitting and not _pickup_actor_cancelled(actor, serial)
+
+func _request_cave_use(sender: int, fixture: String) -> bool:
+	var proxy := _cave_proxy(sender)
+	if not is_instance_valid(south_caves) or not is_instance_valid(proxy) or not net.players.has(sender):
+		return false
+	var yaw := float(net.players[sender].get("rot", 0))
+	return south_caves.allow_use(fixture, proxy, Vector3.FORWARD.rotated(Vector3.UP, yaw), true)
+
+func confirm_cave_use(fixture: String, actor: Node3D) -> bool:
+	if not is_instance_valid(south_caves) or not south_caves.allow_use(fixture, actor):
+		return false
+	if not SaveGameHooks.is_multiplayer_world(self):
+		return true
+	if net == null or not net.is_connected:
+		return false
+	if net.is_host:
+		return true
+	_action_ticket += 1
+	_action_replies[_action_ticket] = null
+	net.request_cave_use.rpc_id(1, fixture, _action_ticket)
+	return await _await_action_result(actor, _action_ticket) and south_caves.allow_use(fixture, actor)
+
 func _water_action_error(action, actor) -> String:
 	if not is_instance_valid(action):
 		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
@@ -13799,6 +13908,9 @@ func handle_world_action(action, actor) -> void:
 
 func _execute_world_action(action, actor) -> void:
 	match action.action_type:
+		"cave_cache":
+			if actor == player and _stash_within_reach(actor, action):
+				_toggle_backpack_ui(action)
 		"gut_wolf":
 			if action.get_meta("gutted", false):
 				var an_name: String = action.get_meta("item_name", "Animal muerto")
@@ -14052,6 +14164,8 @@ func _execute_world_action(action, actor) -> void:
 			if not water_error.is_empty():
 				actor.notice.emit(water_error)
 				return
+			if action.action_id == SouthCaves.PUMP_ID and not await confirm_cave_use(action.action_id, actor):
+				return
 			var held_dw = actor.get_held_item() if actor.has_method("get_held_item") else null
 			var in_hands = actor.get("hands")
 			if in_hands == null or not in_hands.has_method("has_item_in_hands") or not in_hands.has_item_in_hands():
@@ -14064,6 +14178,8 @@ func _execute_world_action(action, actor) -> void:
 				if hud != null:
 					hud.show_countdown(GameLang.t("Llenando botella", "Filling bottle"), 5.0)
 				if not await _await_water_fill(action, actor, held_dw, 5.0):
+					return
+				if action.action_id == SouthCaves.PUMP_ID and (not await confirm_cave_use(action.action_id, actor) or actor.get_held_item() != held_dw):
 					return
 				if actor.has_method("_stop_consumption_audio"):
 					actor._stop_consumption_audio()
@@ -14091,18 +14207,14 @@ func _execute_world_action(action, actor) -> void:
 				actor.notice.emit(GameLang.t("La fogata ya esta encendida.", "The campfire is already lit."))
 				return
 			var held_m = actor.get_held_item() if actor.has_method("get_held_item") else null
-			if held_m != null and held_m.item_name == "Cerillas" and not held_m.is_broken():
+			var with_matches: bool = held_m != null and held_m.item_name == "Cerillas" and not held_m.is_broken()
+			if with_matches:
 				_play_actor_action(actor, "plant", GameConst.CAMPFIRE_MATCH_SECONDS)
 				actor.notice.emit(GameLang.t("Encendiendo fogata con cerillas...", "Lighting campfire with matches..."))
 				if hud != null:
 					hud.show_countdown(GameLang.t("Encendiendo fogata", "Lighting campfire"), GameConst.CAMPFIRE_MATCH_SECONDS)
 				if not await _await_actor_action(actor, GameConst.CAMPFIRE_MATCH_SECONDS):
 					return
-				if not is_instance_valid(action) or not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH) or action.get_meta("lit", false):
-					return
-				if not actor.inventory.consume_match_charge():
-					return
-				actor.inventory.changed.emit()
 			elif actor.inventory != null and actor.inventory.has_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS):
 				_play_actor_action(actor, "forage", GameConst.CAMPFIRE_STICK_SECONDS)
 				actor.notice.emit(GameLang.t("Frotando palos para encender fogata... (8s)", "Rubbing sticks to light campfire... (8s)"))
@@ -14110,29 +14222,41 @@ func _execute_world_action(action, actor) -> void:
 					hud.show_countdown(GameLang.t("Encendiendo fogata con palos", "Lighting campfire with sticks"), GameConst.CAMPFIRE_STICK_SECONDS)
 				if not await _await_actor_action(actor, GameConst.CAMPFIRE_STICK_SECONDS):
 					return
-				if not is_instance_valid(action) or not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH) or action.get_meta("lit", false):
-					return
-				if not actor.inventory.has_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS):
-					return
-				actor.inventory.consume_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS)
-				actor.inventory.changed.emit()
 			else:
 				actor.notice.emit(GameLang.t("Necesitas cerillas o 2 palos para encender la fogata.", "You need matches or 2 sticks to light the campfire."))
 				return
-			var fire_name := "CampfireFire_%d" % randi()
-			if not _net_campfire_lit(action.action_id, fire_name, action.position):
+			if not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH) or action.get_meta("lit", false):
 				return
-			_save_world_change_silent()
-			actor.notice.emit(GameLang.t("Has encendido la fogata. Durara 5 minutos.", "You lit the campfire. It will last 5 minutes."))
-			if net != null and net.is_connected:
-				if net.is_host:
+			if with_matches and (actor.get_held_item() != held_m or held_m.is_broken()):
+				return
+			if SaveGameHooks.is_multiplayer_world(self) and (net == null or not net.is_connected):
+				return
+			if net != null and net.is_connected and not net.is_host:
+				var ticket := _begin_fire_payment()
+				if not ticket:
+					return
+				net.request_ignition.rpc_id(1, action.action_id, with_matches, ticket)
+				if not await _finish_fire_payment(ticket):
+					actor.notice.emit(GameLang.t("No se pudo encender la fogata.", "Could not light the campfire."))
+					return
+				_consume_ignition_fuel(actor.inventory, with_matches, actor.inventory.items.find(held_m))
+			else:
+				if not _consume_ignition_fuel(actor.inventory, with_matches, actor.inventory.items.find(held_m)):
+					return
+				var fire_name := "CampfireFire_%d" % randi()
+				if not _net_campfire_lit(action.action_id, fire_name, action.position):
+					return
+				_save_world_change_silent()
+				if net != null and net.is_host and net.peer != null:
 					net.campfire_lit.rpc(action.action_id, fire_name, action.position)
-				else:
-					net.campfire_lit.rpc_id(1, action.action_id, fire_name, action.position)
+			actor.notice.emit(GameLang.t("Has encendido la fogata. Durara 5 minutos.", "You lit the campfire. It will last 5 minutes."))
 		"cook":
+			if not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH):
+				return
 			if not action.get_meta("lit", false):
 				actor.notice.emit(GameLang.t("La fogata no esta encendida.", "The campfire is not lit."))
 				return
+			var flame := str(action.get_meta("fire_name", ""))
 			var held_c = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if (held_c == null or (held_c.item_name != "Carne ensartada" and held_c.item_name != "Pez ensartado")) and actor.inventory != null and actor.has_method("_select_held_item"):
 				# Put the skewer in hand automatically so cooking works with [F]
@@ -14146,7 +14270,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.notice.emit(GameLang.t("Necesitas tener carne o pez ensartado en la mano para cocinar.", "You need skewered meat or fish in your hand to cook."))
 				return
 			var is_fish: bool = held_c.item_name == "Pez ensartado"
-			var raw_name := "Carne ensartada" if not is_fish else "Pez ensartado"
+			var raw_name := str(held_c.item_name)
 			# Make sure the meat/fish on stick is visible in hand during cooking
 			if actor.has_method("_sync_held_item"):
 				actor._sync_held_item()
@@ -14160,49 +14284,29 @@ func _execute_world_action(action, actor) -> void:
 				action.set_meta("cooking", false)
 			if not cook_ok:
 				return
-			# Revalidar: el jugador sigue teniendo el item ensartado en la mano?
-			var held_after = actor.get_held_item() if actor.has_method("get_held_item") else null
-			if held_after == null or held_after.item_name != raw_name:
+			# Burning out removes the pit. Rain can leave the same pit with
+			# a different flame if another camper relights it during the wait.
+			if not is_instance_valid(action) or action.get_meta("fire_name", "") != flame \
+					or int(campfire_fire_timers.get(flame, 0)) <= Time.get_ticks_msec():
+				actor.notice.emit(GameLang.t("Se ha apagado la fogata.", "The campfire went out."))
+				return
+			if not _actor_still_reaches(action, actor, GameConst.CAMPFIRE_REACH):
+				return
+			if actor.get_held_item() != held_c or held_c.item_name != raw_name:
 				actor.notice.emit(GameLang.t("Ya no tienes %s en la mano.", "You no longer have %s in your hand.") % raw_name.to_lower())
 				return
-			# Comprobar espacio ANTES de consumir el crudo para no perderlo
-			var sp := str(held_c.get_meta("species", "")) if held_c.has_meta("species") else ""
-			var row = GameConst.COOKED_FISH if is_fish else GameConst.COOKED_MEAT.get(sp, GameConst.COOKED_MEAT[""])
-			var cooked_name := str(row[0])
-			var cooked_use := float(row[1])
-			var cooked_weight := float(row[2])
-			var cooked_item = ItemScript.create(cooked_name, "food", cooked_weight, 1, cooked_use)
-			# Verificar si hay slot libre o si puede apilarse con algo existente
-			var can_hold := false
-			var stored_cnt: int = actor.inventory.get_stored_count() if actor.inventory.has_method("get_stored_count") else actor.inventory.items.size()
-			if stored_cnt < actor.inventory.max_slots:
-				can_hold = true
-			else:
-				for existing in actor.inventory.items:
-					if existing != null and existing.can_stack_with(cooked_item):
-						can_hold = true
-						break
-			if not can_hold:
-				actor.notice.emit(GameLang.t("No tienes espacio para %s cocinado.", "You have no room for the cooked %s.") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
+			var sp := str(held_c.get_meta("species", ""))
+			var row: Array = GameConst.COOKED_FISH if is_fish else GameConst.COOKED_MEAT.get(sp, GameConst.COOKED_MEAT[""])
+			var cooked_item: Item = ItemScript.create(str(row[0]), "food", float(row[2]), 1, float(row[1]))
+			var food_name := GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")
+			if not actor.inventory.receive_food(cooked_item, held_c):
+				actor.notice.emit(GameLang.t("No tienes espacio para %s cocinado.", "You have no room for the cooked %s.") % food_name)
 				return
-			# Consumir el item ensartado (el palo afilado ya esta integrado en el)
-			var cooked := false
-			for i in range(actor.inventory.items.size()):
-				if actor.inventory.items[i] != null and actor.inventory.items[i].item_name == raw_name:
-					actor.inventory.remove_index(i)
-					cooked = true
-					break
-			if cooked:
-				if actor.inventory.add_item(cooked_item):
-					if actor.stats.has_method("add_hot_food"):
-						actor.stats.add_hot_food(2)
-					actor.inventory.changed.emit()
-					if actor.has_method("_sync_held_item"):
-						actor._sync_held_item()
-					actor.notice.emit(GameLang.t("Has cocinado %s. Seguro para comer. Caliente!", "You cooked %s. Safe to eat. Hot!") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
-				else:
-					actor.inventory.changed.emit()
-					actor.notice.emit(GameLang.t("No tienes espacio para %s cocinado.", "You have no room for the cooked %s.") % (GameLang.t("el pez", "the fish") if is_fish else GameLang.t("la carne", "the meat")))
+			if actor.stats.has_method("add_hot_food"):
+				actor.stats.add_hot_food(2)
+			if actor.has_method("_sync_held_item"):
+				actor._sync_held_item()
+			actor.notice.emit(GameLang.t("Has cocinado %s. Seguro para comer. Caliente!", "You cooked %s. Safe to eat. Hot!") % food_name)
 		"hunt":
 			_play_actor_action(actor, "interact", 1.0)
 			if hud != null:
@@ -14978,18 +15082,10 @@ func _take_ground_portion(action, actor) -> Dictionary:
 			return {}
 		net.ground_craft_state_changed.rpc(id, portion.qty, portion.durability)
 		return portion
-	_meal_ticket += 1
-	var ticket := _meal_ticket
-	var serial := int(actor.get("_action_serial")) if "_action_serial" in actor else 0
-	_meal_replies[ticket] = null
-	net.ground_craft_state_changed.rpc_id(1, id, portion.qty, portion.durability, ticket)
-	var deadline := Time.get_ticks_msec() + 5000
-	while _meal_replies[ticket] == null and net.is_connected and not _scene_quitting \
-			and not _pickup_actor_cancelled(actor, serial) and Time.get_ticks_msec() < deadline:
-		await get_tree().process_frame
-	var accepted: bool = _meal_replies[ticket] == true
-	_meal_replies.erase(ticket)
-	if not accepted or _scene_quitting or _pickup_actor_cancelled(actor, serial):
+	_action_ticket += 1
+	_action_replies[_action_ticket] = null
+	net.ground_craft_state_changed.rpc_id(1, id, portion.qty, portion.durability, _action_ticket)
+	if not await _await_action_result(actor, _action_ticket):
 		return {}
 	call_deferred("_sync_local_player_inventory")
 	return portion
@@ -15250,16 +15346,103 @@ func _tracked_has_id(list: Array, entry_id: String) -> bool:
 			return true
 	return false
 
-func _net_campfire_built(cf_id: String, pos: Vector3, sender_id: int = 0) -> bool:
-	# A client can only build where its proxy actually stands.
-	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id():
-		if not _sender_within(sender_id, pos, 15.0):
+func campfire_site(pos: Vector3) -> Vector3:
+	if not pos.is_finite() or _is_water_drop_position(pos):
+		return Vector3.INF
+	return south_caves.fire_site(pos) if south_caves != null else pos
+
+func _begin_fire_payment() -> int:
+	if _fire_payment_pending or net == null or not net.is_connected:
+		return 0
+	_sync_local_player_inventory()
+	_fire_payment_pending = true
+	_action_ticket += 1
+	_action_replies[_action_ticket] = null
+	return _action_ticket
+
+func _finish_fire_payment(ticket: int) -> bool:
+	# Cancellation is possible before the request, not after the server
+	# commits. Changing hands during the round trip cannot cancel payment.
+	var accepted := await _await_action_result(null, ticket)
+	_fire_payment_pending = false
+	return accepted
+
+func request_campfire_build(pos: Vector3, from_ground: bool) -> bool:
+	var sources := {}
+	if from_ground:
+		var plan := CraftingSystemScript.plan_ground_craft(CraftingSystemScript.CAMPFIRE, [], get_nearby_ground_items(player.global_position))
+		if plan.is_empty():
 			return false
-	# Autoridad del servidor: ningun cliente (legitimo o no) planta una
-	# fogata dentro del agua — devolver false corta ademas el reenvio del RPC.
-	if _is_water_drop_position(pos):
+		for source in plan.sources:
+			var used := int(source.item.quantity) - int(source.quantity)
+			if used > 0:
+				sources[source.action.action_id] = used
+	var ticket := _begin_fire_payment()
+	if not ticket:
 		return false
+	net.request_campfire_build.rpc_id(1, pos if _pos_on_rowboat_deck(pos) else _settle_drop_pos(pos), sources, ticket)
+	if not await _finish_fire_payment(ticket):
+		return false
+	if not from_ground:
+		CraftingSystemScript.consume_inputs(CraftingSystemScript.CAMPFIRE, player.inventory)
+	return true
+
+func _pay_campfire_recipe(proxy: Node3D, sources: Dictionary) -> bool:
+	if sources.is_empty():
+		var inv := Inventory.new()
+		inv.from_array(proxy.get_meta("saved_inventory", []), false)
+		var ok := CraftingSystemScript.can_craft_with(CraftingSystemScript.CAMPFIRE, inv.items)
+		if ok:
+			CraftingSystemScript.consume_inputs(CraftingSystemScript.CAMPFIRE, inv)
+			proxy.set_meta("saved_inventory", inv.to_array())
+		inv.free()
+		return ok
+	# Check every selected stack before spending any of them. Two requests
+	# in the same frame must never turn one pile of logs into two fires.
+	var needed := GameConst.CAMPFIRE_INPUTS.duplicate()
+	var changes := {}
+	for id in sources:
+		if not id is String or not sources[id] is int or sources[id] <= 0 \
+				or int(_pickup_claim_until.get(id, 0)) > Time.get_ticks_msec():
+			return false
+		var stock := _ground_craft_stock(id)
+		if stock.is_empty() or stock.qty < sources[id]:
+			return false
+		var item := str(stock.action.get_meta("item_name", "") if stock.action != null else stock.entry.get("name", ""))
+		if int(needed.get(item, 0)) < sources[id]:
+			return false
+		var p: Vector3 = stock.action.global_position if stock.action != null else _entry_position(stock.entry)
+		if not p.is_finite() or proxy.global_position.distance_to(p) > 5.5 \
+				or (SouthCaves.inside(p) and not SouthCaves.reaches(proxy, p, 5.5)):
+			return false
+		needed[item] -= sources[id]
+		stock.qty -= sources[id]
+		changes[id] = stock
+	if needed.values().any(func(n): return n != 0):
+		return false
+	for id in changes:
+		var stock: Dictionary = changes[id]
+		_commit_ground_craft(id, stock, stock.qty, stock.durability)
+		net.ground_craft_state_changed.rpc(id, stock.qty, stock.durability)
+	return true
+
+func _net_campfire_built(cf_id: String, pos: Vector3, sender_id: int = 0, sources: Dictionary = {}) -> bool:
+	pos = campfire_site(pos)
+	if not pos.is_finite() or is_action_depleted(cf_id):
+		return false
+	var remote: bool = net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id()
+	if remote:
+		var proxy := _cave_proxy(sender_id)
+		if SouthCaves.fixed_action(cf_id) or world_actions_by_id.has(cf_id) or not is_instance_valid(proxy) \
+				or not _sender_within(sender_id, pos, GameConst.CAMPFIRE_REACH):
+			return false
+		if SouthCaves.inside(pos) and not SouthCaves.reaches(proxy, pos, GameConst.CAMPFIRE_REACH):
+			return false
+		if not _pay_campfire_recipe(proxy, sources):
+			return false
 	_spawn_player_campfire_with_id(cf_id, pos)
+	if remote:
+		_save_world_change_silent()
 	return true
 
 # Live builds carry Vector3; JSON saves and snapshots after a restart carry arrays.
@@ -15290,6 +15473,11 @@ func _restore_structures(campfires: Array, lit: Array, shelters: Array, timers: 
 			_net_campfire_lit(id, str(entry.get("fire_name", "")), action.position)
 	for sh in shelters:
 		var id := str(sh.get("id", ""))
+		if SouthCaves.CAMPS.has(id):
+			# Fixed chests cannot move, gain a lean-to, or be dismantled.
+			if south_caves != null and sh.get("contents") is Array:
+				_net_backpack_contents_synced(id, sh.contents.duplicate(true))
+			continue
 		var pos := _entry_position(sh)
 		if id.is_empty() or not pos.is_finite() or is_action_depleted(id):
 			continue
@@ -15398,6 +15586,8 @@ func _remove_shelter_camo_visual(sh_id: String) -> void:
 		old.free()
 
 func _apply_shelter_camo_state(sh_id: String, covered: bool, persist := true) -> bool:
+	if SouthCaves.fixed_action(sh_id):
+		return false
 	var action = world_actions_by_id.get(sh_id)
 	if action != null and is_instance_valid(action):
 		action.set_meta("camo_covered", covered)
@@ -15495,6 +15685,8 @@ func _remove_shelter_lining_visual(sh_id: String) -> void:
 		old.free()
 
 func _apply_shelter_lining_state(sh_id: String, lined: bool = true, persist := true) -> bool:
+	if SouthCaves.fixed_action(sh_id):
+		return false
 	var action = world_actions_by_id.get(sh_id)
 	if action != null and is_instance_valid(action):
 		action.set_meta("pelt_lined", lined)
@@ -15608,6 +15800,8 @@ func _apply_shelter_camouflage(sh_id: String) -> void:
 			(mi as MeshInstance3D).material_override = camo_mat
 
 func _net_shelter_built(sh_id: String, pos: Vector3, sender_id: int = 0, yaw: float = 0.0) -> bool:
+	if SouthCaves.fixed_action(sh_id):
+		return false
 	if not pos.is_finite() or not is_finite(yaw):
 		print("[SHELTER] Rejected build %s from %d: non-finite payload" % [sh_id, sender_id])
 		return false
@@ -15667,6 +15861,8 @@ func _process_pending_shelters() -> void:
 				player.notice.emit(GameLang.t("El servidor no confirmo la construccion del refugio. Materiales devueltos.", "The server did not confirm the shelter build. Materials refunded."))
 
 func _net_shelter_dismantled(sh_id: String, sender_id: int = 0) -> bool:
+	if SouthCaves.fixed_action(sh_id):
+		return false
 	# Never tear down a stocked stash: items inside would be deleted.
 	var sh_action = world_actions_by_id.get(sh_id)
 	if sh_action != null and is_instance_valid(sh_action) and not (sh_action.get_meta("contents", []) as Array).is_empty():
@@ -15710,6 +15906,35 @@ func _net_shelter_dismantled(sh_id: String, sender_id: int = 0) -> bool:
 		world_actions_by_id.erase(sh_id)
 	return true
 
+static func _consume_ignition_fuel(inv: Inventory, with_matches: bool, box_index: int) -> bool:
+	if with_matches:
+		return box_index >= 0 and inv.consume_match_charge(box_index)
+	return inv.consume_item_name("Palo", GameConst.CAMPFIRE_IGNITION_STICKS)
+
+func _request_ignition(sender: int, id: String, with_matches: bool) -> bool:
+	var proxy := _cave_proxy(sender)
+	var action = world_actions_by_id.get(id)
+	if not is_instance_valid(proxy) or proxy.get_meta("reconnecting", false) or proxy.get_meta("disconnected", false) \
+			or proxy.get_meta("proxy_dead", false) or not is_instance_valid(action) or action.get_meta("lit", false):
+		return false
+	# Pay on a copy. Two requests can finish in the same tick; only the
+	# first successful ignition commits its inventory to the reconnect save.
+	var inv := Inventory.new()
+	inv.from_array(proxy.get_meta("saved_inventory", []), false)
+	var index := int(proxy.get_meta("saved_held_idx", -1))
+	var flame := "CampfireFire_%d" % randi()
+	var ok := _consume_ignition_fuel(inv, with_matches, index) and _net_campfire_lit(id, flame, action.position, sender)
+	if ok:
+		proxy.set_meta("saved_inventory", inv.to_array())
+		var fuel := "Cerillas" if with_matches else "Palo"
+		if proxy.get_meta("saved_held_item", "") == fuel and not inv.has_item_name(fuel):
+			proxy.set_meta("saved_held_item", "")
+			proxy.set_meta("saved_held_idx", -1)
+		_save_world_change_silent()
+		net.campfire_lit.rpc(id, flame, action.position)
+	inv.free()
+	return ok
+
 func _net_campfire_lit(action_id: String, fire_name: String, pos: Vector3, sender_id: int = 0, buffered_ms := 0) -> bool:
 	# La fogata ya no existe (expiro a los 5 min o la quitaron): NO
 	# registrarla como encendida — una entrada sin objeto es una fogata
@@ -15719,6 +15944,9 @@ func _net_campfire_lit(action_id: String, fire_name: String, pos: Vector3, sende
 		return false
 	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id():
 		if not _sender_within(sender_id, action.global_position, 15.0) or not pos.is_finite():
+			return false
+		if south_caves != null and SouthCaves.inside(action.global_position) \
+				and not SouthCaves.reaches(_server_proxy_for_sender(sender_id), action.global_position, GameConst.CAMPFIRE_REACH):
 			return false
 	if action.get_meta("lit", false):
 		return action.get_meta("fire_name", "") == fire_name
@@ -16325,6 +16553,7 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if south_caves != null and SouthCaves.inside(pos): return true
 	if Coast.Supplies.inside_house(pos): return true
 	if Coast.Military.inside_shelter(pos): return true
 	if CityExpansion.inside_building(pos): return true
@@ -16431,9 +16660,11 @@ func craft_ground_recipe(actor, recipe: Dictionary) -> bool:
 		drop_positions.append(drop_pos)
 	# La fogata fabricada en el suelo no pasa por el bucle de drop_positions:
 	# su punto base tampoco puede caer dentro del agua.
-	if output.item_type == "campfire" and _is_water_drop_position(pos):
-		CraftingSystemScript.craft_error = "Necesitas suelo seco para dejar lo fabricado."
-		return false
+	if output.item_type == "campfire":
+		pos = campfire_site(pos)
+		if not pos.is_finite():
+			CraftingSystemScript.craft_error = GameLang.t("Busca un espacio libre para la fogata.", "Find a clear spot for the campfire.")
+			return false
 	for source in plan.sources:
 		var item = source.item
 		if int(source.quantity) == int(item.quantity) and float(source.durability) == float(item.durability):
@@ -16466,10 +16697,12 @@ func craft_ground_recipe(actor, recipe: Dictionary) -> bool:
 	_save_world_change_silent()
 	return true
 
-func _apply_ground_craft_state(action_id: String, quantity: int, durability: float, sender_id: int = 0, meal := false) -> bool:
+func _ground_craft_stock(action_id: String) -> Dictionary:
+	if SouthCaves.fixed_action(action_id):
+		return {}
 	var action = world_actions_by_id.get(action_id)
 	if is_action_depleted(action_id) or (is_instance_valid(action) and action.depleted):
-		return false
+		return {}
 	var entry := {}
 	for drop in _dropped_items:
 		if str(drop.get("id", "")) == action_id:
@@ -16478,10 +16711,22 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 	# A headless restart restores dynamic drops from JSON without visual nodes.
 	var live := is_instance_valid(action)
 	if not live and (entry.is_empty() or net == null or not net.is_dedicated_server):
-		return false
+		return {}
 	var old_qty := int(action.get_meta("item_quantity", 1) if live else entry.get("qty", 1))
 	var capacity := float(action.get_meta("item_max_durability", 100.0) if live else entry.get("max_durability", 100.0))
 	var old_dur := float(action.get_meta("item_durability", capacity) if live else entry.get("durability", capacity))
+	return {"action": action if live else null, "entry": entry, "qty": old_qty, "capacity": capacity, "durability": old_dur}
+
+func _apply_ground_craft_state(action_id: String, quantity: int, durability: float, sender_id: int = 0, meal := false) -> bool:
+	var stock := _ground_craft_stock(action_id)
+	if stock.is_empty():
+		return false
+	var action = stock.action
+	var entry: Dictionary = stock.entry
+	var live := is_instance_valid(action)
+	var old_qty: int = stock.qty
+	var capacity: float = stock.capacity
+	var old_dur: float = stock.durability
 	if quantity < 0 or quantity > old_qty or not is_finite(durability) or durability < 0.0:
 		return false
 	var host_request: bool = net != null and net.is_host and sender_id != 0
@@ -16500,6 +16745,16 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 			return false
 	elif durability > old_dur and not (net != null and not net.is_host and quantity < old_qty and durability == capacity):
 		return false
+	_commit_ground_craft(action_id, stock, quantity, durability)
+	if host_request and sender_id != net.get_my_id():
+		_save_world_change_silent()
+	return true
+
+func _commit_ground_craft(action_id: String, stock: Dictionary, quantity: int, durability: float) -> void:
+	var action = stock.action
+	var entry: Dictionary = stock.entry
+	var capacity: float = stock.capacity
+	var live := is_instance_valid(action)
 	if live:
 		action.set_meta("item_quantity", quantity)
 		action.set_meta("item_durability", durability)
@@ -16520,9 +16775,6 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 		for index in range(_dropped_items.size() - 1, -1, -1):
 			if str(_dropped_items[index].get("id", "")) == action_id:
 				_dropped_items.remove_at(index)
-	if host_request and sender_id != net.get_my_id():
-		_save_world_change_silent()
-	return true
 
 # Segundos que tarda la carne totalmente podrida en desaparecer con sus moscas
 const ROT_MEAT_REMOVE_SECONDS := 120.0
@@ -16657,6 +16909,8 @@ func _update_loot_wear() -> void:
 		_save_world_change_silent()
 
 func constrain_shelter_camera(player_pos: Vector3, camera_pos: Vector3) -> Vector3:
+	if south_caves != null:
+		camera_pos = south_caves.clip_camera(player_pos, camera_pos)
 	# The leaf roof has no collision body. Match the Blender lean-to footprint
 	# and sloping roof instead of relying on a ray above it or a proximity sphere.
 	for shelter in _built_shelters:
@@ -18184,6 +18438,8 @@ func _create_house_interior(origin: Vector3, label: String, id_prefix: String, w
 						push_warning("[STOVE] %s OVERLAP with cabinet! Gap=%.4f" % [label, stove_actual_gap])
 
 func _chimney_top_for(pos: Vector3) -> Variant:
+	if south_caves != null and SouthCaves.inside(pos):
+		return SouthCaves.vent(pos)
 	var p := Vector2(pos.x, pos.z)
 	for rec in _house_chimneys:
 		if (rec["bounds"] as Rect2).has_point(p):
@@ -18899,6 +19155,8 @@ func _is_inside_river_band(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _is_in_no_grass_area(pos: Vector3, extra_margin := 0.0) -> bool:
+	if pos.z > SouthValley.OLD_LIMIT and SouthCaves.clearing(pos, extra_margin):
+		return true
 	for area in NO_GRASS_AREAS:
 		var center: Vector3 = area["center"]
 		var half: Vector2 = area["half"]
@@ -18931,6 +19189,8 @@ func _is_coastal_wildlife_ground(pos: Vector3) -> bool:
 	return true
 
 func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
+	if south_caves != null and SouthCaves.wildlife_blocked(pos, .4):
+		return false
 	if not _is_coastal_wildlife_ground(pos):
 		return false
 	if _is_near_lake(pos, 1.2):
@@ -18966,6 +19226,8 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # When the actor is already in clearance padding, it may follow the edge or
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
+	if south_caves != null and SouthCaves.blocked(pos, extra_margin, margin_origin):
+		return true
 	if not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
 		return true
 	var p := Vector2(pos.x, pos.z)
@@ -19532,6 +19794,8 @@ func _check_door_open(door, blocker: Dictionary) -> bool:
 	return false
 
 func _is_near_wildlife_blocker(pos: Vector3, extra_margin := 0.0) -> bool:
+	if south_caves != null and SouthCaves.wildlife_blocked(pos, extra_margin):
+		return true
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
 	for idx in _blocker_grid.get(cell, []):
@@ -19637,6 +19901,14 @@ func _harvest_site(original: Vector3, fruit: bool, river := false) -> Vector3:
 	return original
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
+	if south_caves != null and SouthCaves.BOUNDS.has_point(Vector2(x,z)):
+		var section := SouthCaves.section(Vector2(x,z))
+		if section.b > -1.5:
+			# A sky probe is the walking surface for bots. Only a drop from
+			# above the outcrop can land on the far side of the roof.
+			if from_y < 400.0 and section.a > 0 and from_y > section.a + SouthCaves.ORIGIN.y:
+				return section.a + SouthCaves.ORIGIN.y
+			return maxf(RiverTerrain.DRY_HEIGHT, _get_ground_height(Vector3(x,0,z)))
 	if Coast.BOUNDS.has_point(Vector2(x,z)):
 		var bed := east_ground_hit(Vector3(x,0,z))
 		if not bed.is_empty():
@@ -20318,6 +20590,7 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 		var world_xform := Transform3D(basis, pos)
 		# Preserve later RNG draws when clearing the base, road and sandy berm.
 		var skip := _inside_city_base(pos, 2.6) or SouthValley.on_road(pos, 2.6) \
+			or (valley and SouthCaves.clearing(pos, 1.8)) \
 			or (valley and x > 460.0 and Coast.Landscape.mainland_sand_weight(pos) > .27)
 		if not skip:
 			_append_forest_tree(batch_transforms, all_tree_positions, variant_idx, world_xform, data_only)
@@ -20336,7 +20609,7 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			if get_river_depth_at(rpos) <= 0.0 and not CityExpansion.on_city_road(rpos, 4.0, _south_road_end()):
 				var rs := forest_rng.randf_range(0.5, 1.6)
 				var ry := forest_rng.randf_range(0, 360)
-				if skip or _inside_city_base(rpos, rs) or SouthValley.on_road(rpos, 2.0) or SouthValley.farm_clearing(rpos):
+				if skip or _inside_city_base(rpos, rs) or SouthValley.on_road(rpos, 2.0) or SouthValley.farm_clearing(rpos) or SouthCaves.clearing(rpos, rs):
 					continue
 				if not _alpine_ridge_at(rpos).is_empty():
 					# The southern forest also reaches rocky crests. Seat these

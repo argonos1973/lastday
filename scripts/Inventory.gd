@@ -428,8 +428,10 @@ func consume_one_type(item_type: String) -> bool:
 			return true
 	return false
 
-func consume_match_charge() -> bool:
+func consume_match_charge(box_index := -1) -> bool:
 	for i in range(items.size() - 1, -1, -1):
+		if box_index >= 0 and i != box_index:
+			continue
 		var item = items[i]
 		if item == null or str(item.item_name) != "Cerillas":
 			continue

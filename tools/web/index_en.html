@@ -179,6 +179,9 @@
     line-height: 1.55;
   }
   .feats li b { color: var(--text); font-weight: 600; display: block; margin-bottom: 4px; }
+  .bloque details { margin-top: 16px; }
+  .bloque summary { color: var(--accent); cursor: pointer; }
+  .bloque details[open] summary { margin-bottom: 14px; }
   ol.pasos {
     list-style: none;
     counter-reset: paso;
@@ -597,6 +600,19 @@
       sand, and the survivors load water and provisions to cross the sea by boat
       and explore the islands.
     </p>
+    <details>
+      <summary>A hint for finding shelter in the valley</summary>
+      <p>
+        Where the woods meet the rock, look for a gap between the ferns.
+        The caves are not marked on the minimap. Both entrances lead to the
+        same passages, and another survivor may already live there.
+      </p>
+      <ul class="feats">
+        <li><b>Two camps</b> Each has two cots and a chest. Press <kbd>F</kbd> at a free cot to sleep and <kbd>D</kbd> to wake up. Open the chest with <kbd>F</kbd> or <kbd>K</kbd>. Bots store and take supplies here too.</li>
+        <li><b>Drinking water</b> Take the passage east of the pillar. Face the pump and press <kbd>F</kbd> to drink. Hold an empty or partly full bottle to refill it instead.</li>
+        <li><b>Stone fire rings</b> Press <kbd>F</kbd> with matches in hand or use two sticks. Hold skewered meat or fish near the flames and press <kbd>F</kbd> to cook. When the wood burns out, face the ring and press <kbd>B</kbd> with two logs and a stick to restock it before relighting.</li>
+      </ul>
+    </details>
   </section>
 
   <section class="bloque" id="lobo">

@@ -8,6 +8,8 @@ class World extends "res://scripts/Main.gd":
 		set_physics_process(false)
 	func _exit_tree() -> void: pass
 	func _save_world_change_silent() -> void: pass
+	func _new_nav_pathfinding():
+		return NavPathfinding.new() if "--fallback-nav" in OS.get_cmdline_user_args() else super()
 
 var failures := 0
 

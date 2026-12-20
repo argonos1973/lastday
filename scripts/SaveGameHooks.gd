@@ -3,6 +3,7 @@ class_name SaveGameHooks
 
 const ItemScript = preload("res://scripts/Item.gd")
 const DoorScript = preload("res://scripts/Door.gd")
+const SouthCaves = preload("res://scripts/SouthCaves.gd")
 
 static func is_multiplayer_world(main: Node) -> bool:
 	# A peer exists before the handshake; _mp_session outlives a lost peer.
@@ -265,10 +266,19 @@ static func remaining_fire_times(timers: Dictionary) -> Dictionary:
 		remaining[fire_name] = maxi(0, int(timers[fire_name]) - now)
 	return remaining
 
+# Send the same caches to joining peers and disk. Keep permanent cave
+# fittings out of _built_shelters (placement, salvage and lean-to cameras).
+static func shelter_state(main: Node) -> Array:
+	var shelters: Array = main.get("_built_shelters")
+	var caves = main.get("south_caves")
+	return shelters + caves.homes.values() if is_instance_valid(caves) else shelters
+
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
+	if main.get("survivor_bot_mgr") is SurvivorBotManager and is_instance_valid(main.get("south_caves")):
+		data["cave_residents"] = main.survivor_bot_mgr.save_cave_residents()
 	var aircraft = main.get("helicopters")
 	if aircraft is Dictionary:
 		for id in aircraft:
@@ -316,7 +326,7 @@ static func collect_world_data(main: Node) -> Dictionary:
 	data["lit_campfires"] = lit
 	# Built shelters
 	var shelters := []
-	for sh in main.get("_built_shelters"):
+	for sh in shelter_state(main):
 		var shcopy: Dictionary = sh.duplicate()
 		if shcopy.has("pos") and shcopy["pos"] is Vector3:
 			shcopy["pos"] = [shcopy["pos"].x, shcopy["pos"].y, shcopy["pos"].z]
@@ -449,7 +459,7 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	# Position
 	var pos_arr = data.get("pos", [8.0, 0.4, 2.5])
 	if pos_arr is Array and pos_arr.size() >= 3:
-		player.global_position = Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
+		player.global_position = SouthCaves.restored_position(Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2])))
 	# TEMP TEST: also land on the lake shore when continuing a saved game.
 	if "--debug-lake-spawn" in OS.get_cmdline_user_args():
 		var dbg_main = player.get_tree().current_scene if player.is_inside_tree() else null
@@ -576,13 +586,24 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	if not held_item_data is Dictionary:
 		held_item_data = {}
 	player.restore_held_item(str(data.get("held_item", "")), int(data.get("held_index", -1)), held_item_data)
-	# State flags — don't restore sleeping to prevent being stuck on load
+	# Only resume sleep on known, traversable cave floors or fixed cots.
+	# Legacy shelters may no longer be there at load time.
 	player.is_sleeping = false
 	player.is_sitting = bool(data.get("sitting", false))
 	player.is_prone = bool(data.get("prone", false))
 	player.is_crouching = bool(data.get("crouching", false))
+	if bool(data.get("sleeping", false)) and SouthCaves.inside(player.global_position):
+		player.start_sleep(player.global_position, SouthCaves.on_cot(player.global_position))
 	# Restore _initializing flag
 	player.set("_initializing", prev_init)
+
+static func restore_saved_structures(main: Node, data: Dictionary) -> void:
+	main._restore_structures(data.get("built_campfires", []), data.get("lit_campfires", []),
+		data.get("built_shelters", []), data.get("campfire_fire_timers", {}))
+	# A resident's inventory belongs in the save, never in a joining peer's
+	# public chest snapshot. Restore both from the same transaction.
+	if data.get("cave_residents") is Dictionary and main.get("survivor_bot_mgr") is SurvivorBotManager:
+		main.survivor_bot_mgr.restore_cave_residents(data.cave_residents)
 
 static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	if data.is_empty():
@@ -613,6 +634,9 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 	for action_id in depleted:
 		# Skip fake fell_tree_* IDs (from _deactivate_tree bug)
 		if str(action_id).begins_with("fell_tree_") and not legit_cut.has(action_id):
+			continue
+		if SouthCaves.prepared_fire(action_id):
+			main._net_item_picked_up(action_id)
 			continue
 		if main.world_actions_by_id.has(action_id):
 			var action = main.world_actions_by_id[action_id]
@@ -646,8 +670,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 			continue
 		main._restore_dropped_item(drop)
 		main._dropped_items.append(drop)
-	main._restore_structures(data.get("built_campfires", []), data.get("lit_campfires", []),
-		data.get("built_shelters", []), data.get("campfire_fire_timers", {}))
+	restore_saved_structures(main, data)
 	# Planted crops — growth derives from the stored unix timestamp, so crops
 	# planted before the save resume at the correct stage (offline growth).
 	var saved_crops = data.get("planted_crops", [])

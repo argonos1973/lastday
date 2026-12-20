@@ -1040,6 +1040,11 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 				held_item = ""
 				equipped_backpack = ""
 				clothing_colors = []
+			elif not is_dedicated_server:
+				# Only dedicated worlds run Main._update_server_proxies.
+				# A playing host also needs the accepted position for reach and saves.
+				proxy.global_position = pos
+				proxy.set_meta("has_real_pos", true)
 	if not is_host:
 		_last_inbound_ms = Time.get_ticks_msec()
 	if anim in ["drink", "eat"]:
@@ -1425,12 +1430,21 @@ func request_pickup_claim(action_id: String) -> void:
 	var accepted := scene != null and scene.has_method("_claim_world_pickup") and bool(scene._claim_world_pickup(action_id, sender))
 	pickup_claim_result.rpc_id(sender, action_id, accepted)
 
-@rpc("authority", "reliable")
-func pickup_claim_result(action_id: String, accepted: bool, meal_ticket := 0) -> void:
+@rpc("any_peer", "reliable")
+func request_cave_use(fixture: String, ticket: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not _accepts_client_request(sender) or ticket <= 0:
+		return
 	var scene := get_tree().current_scene
-	if meal_ticket != 0:
-		if scene != null and scene.get("_meal_replies") is Dictionary and scene._meal_replies.has(meal_ticket):
-			scene._meal_replies[meal_ticket] = accepted
+	var accepted := scene != null and scene.has_method("_request_cave_use") and bool(scene._request_cave_use(sender, fixture))
+	pickup_claim_result.rpc_id(sender, fixture, accepted, ticket)
+
+@rpc("authority", "reliable")
+func pickup_claim_result(action_id: String, accepted: bool, action_ticket := 0) -> void:
+	var scene := get_tree().current_scene
+	if action_ticket != 0:
+		if scene != null and scene.get("_action_replies") is Dictionary and scene._action_replies.has(action_ticket):
+			scene._action_replies[action_ticket] = accepted
 		return
 	if scene != null and scene.get("_pickup_replies") is Dictionary and scene._pickup_replies.has(action_id):
 		scene._pickup_replies[action_id] = accepted
@@ -1627,22 +1641,23 @@ func flush_regrowth_events(scene: Node) -> void:
 	if not events.is_empty() and scene.has_method("_tick_campfire_fires"):
 		scene._tick_campfire_fires(false)
 
-# Client tells server it built a campfire (server relays to all other clients)
+# Only the server chooses the pit ID and publishes the result, including
+# to the builder. Ground changes and the build precede its reliable receipt.
 @rpc("any_peer", "reliable")
-func campfire_built(cf_id: String, pos: Vector3) -> void:
+func request_campfire_build(pos: Vector3, sources: Dictionary, ticket: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	if not _accepts_world_sender(sender):
+	if not _accepts_client_request(sender) or ticket <= 0:
 		return
 	var scene := get_tree().current_scene
-	if is_host:
-		if scene != null and scene.has_method("_net_campfire_built") and not scene._net_campfire_built(cf_id, pos, sender):
-			return
-		if peer != null:
-			for pid in players.keys():
-				if pid != sender and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
-					if peer_alive(pid):
-						campfire_built.rpc_id(pid, cf_id, pos)
-		return
+	var cf_id := "player_campfire_%d" % randi()
+	var accepted := scene != null and scene.has_method("_net_campfire_built") \
+		and bool(scene._net_campfire_built(cf_id, pos, sender, sources))
+	if accepted:
+		campfire_built.rpc(cf_id, scene.world_actions_by_id[cf_id].position)
+	pickup_claim_result.rpc_id(sender, cf_id, accepted, ticket)
+
+@rpc("authority", "reliable")
+func campfire_built(cf_id: String, pos: Vector3) -> void:
 	_dispatch_regrowth_event("_net_campfire_built", [cf_id, pos])
 
 # Server answers the builder: false means the build was rejected (too far
@@ -1730,22 +1745,18 @@ func shelter_dismantled(sh_id: String) -> void:
 	if scene != null and scene.has_method("_net_shelter_dismantled"):
 		scene._net_shelter_dismantled(sh_id)
 
-# Client tells server it lit a campfire (server relays to all other clients)
 @rpc("any_peer", "reliable")
-func campfire_lit(action_id: String, fire_name: String, pos: Vector3) -> void:
+func request_ignition(action_id: String, with_matches: bool, ticket: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	if not _accepts_world_sender(sender):
+	if not _accepts_client_request(sender) or ticket <= 0:
 		return
 	var scene := get_tree().current_scene
-	if is_host:
-		if scene != null and scene.has_method("_net_campfire_lit") and not scene._net_campfire_lit(action_id, fire_name, pos, sender):
-			return
-		if peer != null:
-			for pid in players.keys():
-				if pid != sender and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
-					if peer_alive(pid):
-						campfire_lit.rpc_id(pid, action_id, fire_name, pos)
-		return
+	var accepted := scene != null and scene.has_method("_request_ignition") \
+		and bool(scene._request_ignition(sender, action_id, with_matches))
+	pickup_claim_result.rpc_id(sender, action_id, accepted, ticket)
+
+@rpc("authority", "reliable")
+func campfire_lit(action_id: String, fire_name: String, pos: Vector3) -> void:
 	_dispatch_regrowth_event("_net_campfire_lit", [action_id, fire_name, pos, 0])
 
 @rpc("authority", "call_remote", "reliable")

@@ -705,6 +705,10 @@ func test_npc_vs_npc_room() -> void:
 	var inv := [{"name": "Cuchillo", "type": "weapon", "weight": 0.4, "quantity": 1}]
 	var attacker := spawn_at(901, hc + Vector3(-2.0, 0.0, 0.0), inv)
 	var victim := spawn_at(902, hc + Vector3(2.0, 0.0, 0.5), inv)
+	# Ambos inspeccionan la casa. Sin esta pausa, se marchan a sus solares
+	# aleatorios antes del agravio y la prueba mide una carrera al aire libre.
+	attacker.explore_dwell = 10.0
+	victim.explore_dwell = 10.0
 	# Desconocidos de facciones hostiles pero sin agravio: NO se pelean por
 	# el solo hecho de cruzarse en una casa — no son soldados en guerra total.
 	var fought_neutral := false
@@ -716,6 +720,8 @@ func test_npc_vs_npc_room() -> void:
 		if tick % 4 == 0: await physics_frame
 	print("S10b neutral npcs: fought=%s hp=%.0f/%.0f" % [fought_neutral, float(attacker.get("health", 0.0)), float(victim.get("health", 0.0))])
 	check(not fought_neutral, "S10b: stranger NPCs sharing a room do not auto-fight")
+	check(world._is_player_in_house(attacker.proxy.global_position) and world._is_player_in_house(victim.proxy.global_position),
+		"S10b: both NPCs are still indoors at the start of the fight")
 	# Con agravio real (aggro inyectado: la víctima le atacó antes), el
 	# enfrentamiento interior se adapta: estrecha, sin muros, daño real
 	# bot-contra-bot por la vía de on_bot_damaged.
@@ -739,7 +745,7 @@ func test_npc_vs_npc_room() -> void:
 	var vic_hp := float(victim.get("health", 100.0))
 	print("S10b npc fight: victim_hp=%.1f tight=%s crossed=%s" % [vic_hp, tight_seen, crossed])
 	check(vic_hp < 95.0, "S10b: aggrieved NPC fight lands real bot-vs-bot damage indoors (hp=%.1f)" % vic_hp)
-	check(tight_seen or vic_hp < 95.0, "S10b: indoor npc fight engages the tight-quarters adaptation")
+	check(tight_seen, "S10b: indoor npc fight engages the tight-quarters adaptation")
 	check(not crossed, "S10b: npc room fight never crosses walls")
 	cleanup_bot(901)
 	cleanup_bot(902)

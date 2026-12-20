@@ -1,5 +1,8 @@
 extends SceneTree
 
+const Caves = preload("res://scripts/SouthCaves.gd")
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+
 class TestMain extends "res://scripts/Main.gd":
 	func _ready() -> void:
 		set_process(false)
@@ -409,8 +412,228 @@ func check_meals(main: TestMain, a: ProbeNet, b: ProbeNet, eater: Actor) -> void
 	check(proxy.get_meta("saved_inventory") == before and not main._dropped_items.any(func(d): return d.id == id),
 		"reconnecting before inventory sync cannot recover an eaten item")
 	await check_player_drops(main, client, observer, other)
+	await check_cave_camp(main, client, observer)
 	b.client_world = null
 	observer.free()
+
+func check_cave_camp(main: TestMain, client: TestMain, observer: TestMain) -> void:
+	var id := "cave_cache_north"
+	var pit_id: String = Caves.CAMPS[id].fire_id
+	var views := [client, observer]
+	var worlds := [main, client, observer]
+	for view: TestMain in worlds:
+		view.south_caves = Caves.new()
+		view.south_caves.setup(view, false)
+	var home: Dictionary = main.south_caves.homes[id]
+	var original: Array = home.contents.duplicate(true)
+	for view: TestMain in views:
+		var pid: int = view.net.get_my_id()
+		main.server_proxies[pid].set_meta("saved_inventory", [])
+		view.player = Fixtures.TestPlayer.new()
+		view.add_child(view.player)
+		view.player.position = home.pos
+		view._backpack_action = view.world_actions_by_id[id]
+		view.net.sync_player_state.rpc_id(1, pid, home.pos, 0.0, "idle", "", "", "")
+	check(await wait_for(func(): return views.all(func(v): return main.net.players[v.net.get_my_id()].pos == home.pos)),
+		"Both players enter the cave on a player-hosted game")
+	check(views.all(func(v): return main.server_proxies[v.net.get_my_id()].position == home.pos),
+		"Host checks reach at the accepted player positions, not at spawn")
+	# The dedicated loop normally moves these proxies each tick.
+	main.net.is_dedicated_server = true
+	for view: TestMain in views:
+		main.server_proxies[view.net.get_my_id()].position = home.pos
+		view._backpack_take(3)
+	var has_matches := func(v): return v.player.inventory.has_item_name("Cerillas", 1)
+	var shared := func(v): return v.world_actions_by_id[id].get_meta("contents") == home.contents \
+		and v.south_caves.homes[id].contents == home.contents
+	check(await wait_for(func(): return views.any(has_matches) and views.all(shared)),
+		"Simultaneous withdrawals update both views of the real cave chest")
+	var winner: TestMain = client if has_matches.call(client) else observer
+	var other: TestMain = observer if winner == client else client
+	var proxy: Node3D = main.server_proxies[winner.net.get_my_id()]
+	check(home.contents.size() == original.size() - 1 and other.player.inventory.items.is_empty()
+		and proxy.get_meta("saved_inventory") == [original[3]] and home.contents[3].name == "Venda",
+		"Exactly one matchbox leaves the chest, not the next item")
+	if has_matches.call(winner):
+		var fire: WorldAction = winner.world_actions_by_id[pit_id]
+		var actor: PlayerController = winner.player
+		actor.position = fire.position + Vector3.LEFT * 1.7
+		actor._select_held_item(0)
+		proxy.position = fire.position + Vector3.RIGHT * 6
+		await winner.handle_world_action(fire, actor)
+		await create_timer(.15).timeout
+		var unlit := func(v): return not v.world_actions_by_id[pit_id].get_meta("lit", false)
+		check(worlds.all(unlit) and actor.inventory.items[0].durability == 10,
+			"An out-of-reach ignition cannot leave local heat or cost a match")
+		proxy.position = actor.position
+		await winner.handle_world_action(fire, actor)
+		check(await wait_for(func(): return worlds.all(func(v): return not unlit.call(v)))
+			and actor.inventory.items[0].durability == 9 and proxy.get_meta("saved_inventory")[0].durability == 9,
+			"One accepted ignition lights the same pit on both peers and costs one charge on reconnect")
+		actor.position = home.pos
+		proxy.position = home.pos
+		winner._backpack_store(0)
+		check(await wait_for(func(): return home.contents.size() == original.size() and views.all(shared))
+			and home.contents.back().durability == 9 and proxy.get_meta("saved_inventory").is_empty(),
+			"Returning the used box stores its remaining charges in both views and the save")
+		main.server_proxies[other.net.get_my_id()].position = home.pos + Vector3.RIGHT * 4
+		other._backpack_take(0)
+		other.net.backpack_store.rpc_id(1, id, original[3])
+		await create_timer(.15).timeout
+		check(home.contents.size() == original.size() and home.contents[0].quantity == 2
+			and other.player.inventory.items.is_empty(), "No remote loot or unowned deposits at the cave")
+		await check_shared_fire(main, views)
+		await check_cave_builds(main, views)
+		await check_spring(main, other)
+		await check_shared_cots(main, views)
+	for view: TestMain in views:
+		main.server_proxies[view.net.get_my_id()].position = Vector3.ZERO
+		view._backpack_action = null
+		view.player.free()
+		view.player = null
+	main.net.is_dedicated_server = false
+
+func check_shared_fire(main: TestMain, views: Array) -> void:
+	var id := "cave_fire_south"
+	var before := main.campfire_positions.size()
+	for view: TestMain in views:
+		var actor: PlayerController = view.player
+		var fire: WorldAction = view.world_actions_by_id[id]
+		actor.position = fire.position + Vector3.RIGHT * 1.5
+		main.server_proxies[view.net.get_my_id()].position = actor.position
+		var full := Item.create("Cerillas", "tool_matches", .1) as Item
+		var spare := full.duplicate_stack() as Item
+		spare.durability = 3
+		actor.inventory.items = [full, spare]
+		actor._select_held_item(0)
+		view.handle_world_action(fire, actor)
+	var agreed := func(v): return not v.player._interact_busy \
+		and v.world_actions_by_id[id].get_meta("fire_name", "") == main.world_actions_by_id[id].get_meta("fire_name", "")
+	check(await wait_for(func(): return main.world_actions_by_id[id].get_meta("lit", false) and views.all(agreed))
+		and main.campfire_positions.size() == before + 1, "Two concurrent ignitions create one shared flame")
+	var charges := 0
+	for view: TestMain in views:
+		var inv: Inventory = view.player.inventory
+		var proxy: Node3D = main.server_proxies[view.net.get_my_id()]
+		charges += int(inv.items[0].durability)
+		check(inv.items[1].durability == 3 and proxy.get_meta("saved_inventory") == inv.to_array(),
+			"The spare matchbox is untouched on the client and on reconnect")
+	check(charges == 19, "Only the successful lighter spends a match from the box in hand")
+
+func check_cave_builds(main: TestMain, views: Array) -> void:
+	var world: TestMain = views[0]
+	var builder: PlayerController = world.player
+	var proxy: Node3D = main.server_proxies[world.net.get_my_id()]
+	var floor_pos := Caves.ORIGIN + Vector3(-12, 0, 6)
+	var before := main._built_campfires.size()
+	for view: TestMain in views:
+		var actor: PlayerController = view.player
+		actor.item_dropped.connect(view._on_item_dropped)
+		actor.cancel_active_action()
+		actor.clear_hands()
+		actor.position = floor_pos
+		actor.rotation.y = 0
+		actor.inventory.items.clear()
+	builder.inventory.items = [Item.create("Tronco", "resource", 1, 2), Item.create("Palo", "resource", .3)]
+	world._sync_local_player_inventory()
+	proxy.position = Caves.PUMP_STAND
+	await builder._craft_campfire()
+	await create_timer(.15).timeout
+	check(main._built_campfires.size() == before and world._built_campfires.size() == before
+		and builder.inventory.get_item_count("Tronco") == 2 and builder.inventory.has_item_name("Palo")
+		and proxy.get_meta("saved_inventory") == builder.inventory.to_array(),
+		"A rejected build leaves no local pit and costs no carried firewood")
+	proxy.position = floor_pos
+	builder.cancel_active_action()
+	await builder._craft_campfire()
+	var same_builds := func(v): return v._built_campfires == main._built_campfires
+	check(await wait_for(func(): return main._built_campfires.size() == before + 1 and views.all(same_builds))
+		and builder.inventory.items.is_empty() and proxy.get_meta("saved_inventory").is_empty(),
+		"An accepted build spends the recipe once, including on reconnect")
+
+	# A dedicated restart can leave only the JSON records, with no pickup nodes.
+	var stacks := {"gallery_logs": ["Tronco", 2], "gallery_stick": ["Palo", 1]}
+	for id: String in stacks:
+		var data: Array = stacks[id]
+		main._dropped_items.append({"id": id, "name": data[0], "type": "resource", "qty": data[1],
+			"pos": [floor_pos.x, floor_pos.y, floor_pos.z]})
+		for view: TestMain in views:
+			var pile = view._create_world_action(id, "pickup_item", data[0], floor_pos, Vector3.ONE, Color.WHITE, false)
+			pile.set_meta("item_name", data[0])
+			pile.set_meta("item_type", "resource")
+			pile.set_meta("item_quantity", data[1])
+	builder.cancel_active_action()
+	builder.rotation.y = PI
+	main._pickup_claims.gallery_stick = views[1].net.get_my_id()
+	main._pickup_claim_until.gallery_stick = Time.get_ticks_msec() + 10000
+	await builder._craft_campfire()
+	await create_timer(.15).timeout
+	check(main._built_campfires.size() == before + 1 and views.all(same_builds)
+		and not main.is_action_depleted("gallery_logs") and not main.is_action_depleted("gallery_stick"),
+		"A reserved stick keeps the entire ground recipe intact")
+	main._pickup_claims.erase("gallery_stick")
+	main._pickup_claim_until.erase("gallery_stick")
+	for view: TestMain in views:
+		main.server_proxies[view.net.get_my_id()].position = floor_pos
+		view.player.cancel_active_action()
+		view.player.rotation.y = PI
+		view.player._craft_campfire()
+	await create_timer(2.4).timeout
+	check(main._built_campfires.size() == before + 2 and views.all(same_builds)
+		and main.is_action_depleted("gallery_logs") and main.is_action_depleted("gallery_stick")
+		and views.all(func(v): return v.is_action_depleted("gallery_logs") and v.is_action_depleted("gallery_stick")),
+		"Two builders sharing one ground recipe produce one pit on all peers")
+
+func check_spring(main: TestMain, view: TestMain) -> void:
+	var actor: PlayerController = view.player
+	var proxy: Node3D = main.server_proxies[view.net.get_my_id()]
+	var pump: WorldAction = view.world_actions_by_id[Caves.PUMP_ID]
+	actor.position = Caves.PUMP_STAND
+	actor.rotation.y = 0
+	actor.stats.thirst = 30
+	await view.handle_world_action(pump, actor)
+	view._tick_drink_hold(1.1)
+	check(view._drink_hold_actor == null and actor.stats.thirst == 30,
+		"The client cannot drink while the server still sees it in the sleeping chamber")
+	proxy.position = actor.position
+	var pose: Dictionary = main.net.players[view.net.get_my_id()]
+	pose.sleeping = true
+	await view.handle_world_action(pump, actor)
+	check(view._drink_hold_actor == null, "A server-side sleeper cannot start drinking")
+	pose.sleeping = false
+	pose.rot = PI
+	await view.handle_world_action(pump, actor)
+	check(view._drink_hold_actor == null, "The server checks the player's facing at the pump")
+	pose.rot = 0.0
+	await view.handle_world_action(pump, actor)
+	await view._tick_drink_hold(1.1)
+	check(view._drink_hold_actor == actor and actor.stats.thirst == 35, "A player at the spring can drink")
+	proxy.position = Caves.ORIGIN
+	await view._tick_drink_hold(1.1)
+	check(view._drink_hold_actor == null and actor.stats.thirst == 35, "Losing server reach interrupts the next sip")
+	proxy.position = actor.position
+	await view.handle_world_action(pump, actor)
+	actor.rotation.y = PI
+	await view._tick_drink_hold(1.1)
+	check(view._drink_hold_actor == null and actor.stats.thirst == 35, "Turning away cancels the next sip")
+
+func check_shared_cots(main: TestMain, views: Array) -> void:
+	for view: TestMain in views:
+		var actor: PlayerController = view.player
+		actor.position = main.south_caves.homes.cave_cache_north.pos
+		actor.stats.sleep = 25
+		main.server_proxies[view.net.get_my_id()].position = actor.position
+		view.south_caves.beds[0].interact(actor)
+	var settled := func(v): return not v.player._interact_busy
+	var awake := func(v): return not v.player.is_sleeping
+	check(await wait_for(func(): return views.all(settled)) and views.filter(awake).size() == 1,
+		"Two simultaneous requests cannot put both campers on the same cot")
+	for view: TestMain in views:
+		if not view.player.is_sleeping:
+			view.south_caves.beds[1].interact(view.player)
+	check(await wait_for(func(): return views.all(settled) and not views.any(awake))
+		and views[0].player.position.distance_to(views[1].player.position) > 2,
+		"The second camper can use the other cot")
 
 func check_shared_bag(main: TestMain, client: TestMain, observer: TestMain) -> void:
 	var id := "two_player_bag"

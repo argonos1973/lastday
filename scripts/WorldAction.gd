@@ -77,7 +77,7 @@ func _update_interaction_index() -> void:
 		if not cells.has(cell):
 			cells[cell] = {}
 		cells[cell][get_instance_id()] = self
-	elif action_type in ["cut_log", "eat_food", "light_campfire", "cook", "shelter"]:
+	elif action_type in ["cut_log", "eat_food", "light_campfire", "cook", "shelter", "cave_cache"]:
 		_wide_interactions[get_instance_id()] = self
 	else:
 		return
@@ -142,7 +142,7 @@ func disable_collision() -> void:
 		collision_layer = 2
 		collision_mask = 0
 
-func water_interaction_error(actor) -> String:
+func water_interaction_error(actor, facing := Vector3.INF) -> String:
 	if not is_instance_valid(actor) or actor.get("is_dead") == true:
 		return "No puedes beber ahora."
 	if not is_inside_tree() or (depleted and not repeatable):
@@ -161,7 +161,8 @@ func water_interaction_error(actor) -> String:
 		if edge.length() > 3.5:
 			return "Acércate al agua."
 	if get_meta("water_requires_facing", false) == true:
-		var forward: Vector3 = -actor.global_basis.z
+		# Server proxies have a position, but their yaw lives in the pose packet.
+		var forward: Vector3 = facing if facing.is_finite() else -actor.global_basis.z
 		forward.y = 0.0
 		if offset.length_squared() < 0.01 or forward.normalized().dot(-offset.normalized()) < 0.7:
 			return "Mira hacia la fuente para beber o llenar la botella."
@@ -405,6 +406,8 @@ func get_interaction_text(_player = null) -> String:
 					if inv.has_item_name("Carne ensartada") or inv.has_item_name("Pez ensartado"):
 						return "Cocinar - [F] (pondras la carne ensartada en la mano)"
 			return "Fogata encendida - lleva carne o pez ensartado en la mano"
+		"cave_cache":
+			return GameLang.t("%s - [F] o [K] Abrir", "%s - [F] or [K] Open") % display_name
 		"shelter":
 			var stash_n: int = (get_meta("contents", []) as Array).size()
 			var stash_tag := " (%d)" % stash_n if stash_n > 0 else ""

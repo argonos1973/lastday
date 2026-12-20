@@ -179,6 +179,9 @@
     line-height: 1.55;
   }
   .feats li b { color: var(--text); font-weight: 600; display: block; margin-bottom: 4px; }
+  .bloque details { margin-top: 16px; }
+  .bloque summary { color: var(--accent); cursor: pointer; }
+  .bloque details[open] summary { margin-bottom: 14px; }
   ol.pasos {
     list-style: none;
     counter-reset: paso;
@@ -597,6 +600,19 @@
       valle sin pisar la arena, y los supervivientes cargan agua y provisiones
       para cruzar el mar en bote y explorar las islas.
     </p>
+    <details>
+      <summary>Una pista para encontrar refugio en el valle</summary>
+      <p>
+        Donde el bosque se junta con la roca, busca un paso entre los helechos.
+        Las cuevas no aparecen en el minimapa. Las dos entradas llevan a las
+        mismas galerías y puede que otro superviviente ya viva allí.
+      </p>
+      <ul class="feats">
+        <li><b>Dos campamentos</b> Cada uno tiene dos camas y un cofre. Pulsa <kbd>F</kbd> ante una cama libre y <kbd>D</kbd> para despertar. Abre el cofre con <kbd>F</kbd> o <kbd>K</kbd>: los bots también guardan y retiran provisiones.</li>
+        <li><b>Agua potable</b> Rodea el pilar por el este. Mira hacia la bomba y pulsa <kbd>F</kbd> para beber. Si llevas una botella vacía o a medio llenar en la mano, la rellenarás.</li>
+        <li><b>Fogatas de piedra</b> Pulsa <kbd>F</kbd> con las cerillas en la mano o usa dos palos. Acerca la carne o el pescado ensartado y pulsa <kbd>F</kbd> para cocinar. Cuando se agote la leña, apunta al círculo y pulsa <kbd>B</kbd> con dos troncos y un palo antes de volver a encenderlo.</li>
+      </ul>
+    </details>
   </section>
 
   <section class="bloque" id="lobo">

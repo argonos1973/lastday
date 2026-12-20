@@ -78,14 +78,14 @@ static func create(world, server: bool) -> void:
 	if not server:
 		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)
 	for key: String in PUMPS:
-		_pump(world, server, key, on_island(PUMPS[key]))
+		hand_pump(world, server, key, on_island(PUMPS[key]))
 	for key: String in MAINLAND_PUMPS:
 		var xz: Vector2 = MAINLAND_PUMPS[key]
 		var pump_pos := Vector3(xz.x, 0, xz.y)
 		pump_pos.y = world._get_ground_height(pump_pos)
 		if pump_pos.y < -2.0:
 			pump_pos.y = .52
-		_pump(world, server, key, pump_pos)
+		hand_pump(world, server, key, pump_pos)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0xC0A573
 	for point: Vector2 in SHRUBS:
@@ -102,7 +102,7 @@ static func _visual(world, asset: String, label: String, p: Vector3, distance: f
 		mesh.visibility_range_end = distance
 		mesh.visibility_range_end_margin = 12.0
 
-static func _pump(world, server: bool, key: String, p: Vector3) -> void:
+static func hand_pump(world, server: bool, key: String, p: Vector3, prefix := "coast_pump_") -> void:
 	var body := StaticBody3D.new()
 	body.name = "CoastPumpBody_" + key
 	body.position = p
@@ -115,7 +115,7 @@ static func _pump(world, server: bool, key: String, p: Vector3) -> void:
 	body.add_child(collision)
 	world.add_child(body)
 	world._register_wildlife_blocker(p, .75)
-	var action = world._create_world_action("coast_pump_"+key, "drink_water", "Fuente de mano",
+	var action = world._create_world_action(prefix+key, "drink_water", "Fuente de mano",
 		p+Vector3(0,.85,.35), Vector3(1.55,1.65,1.55), Color.TRANSPARENT, true, false)
 	action.set_meta("water_reach", 2.4)
 	action.set_meta("water_requires_facing", true)

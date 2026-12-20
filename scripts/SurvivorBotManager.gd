@@ -3,6 +3,7 @@ class_name SurvivorBotManager
 
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityBlock = preload("res://scripts/CityBlock.gd")
+const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const ElevationRoutes = preload("res://scripts/BotElevationRoutes.gd")
 const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
@@ -1103,6 +1104,9 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 				continue
 			if str(a.get("action_type")) != "drink_water":
 				continue
+			if aid == SouthCaves.PUMP_ID:
+				add_cand.call(SouthCaves.PUMP_STAND)
+				continue
 			var ap: Vector3 = (a as Node3D).global_position
 			if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(ap)) >= 0.05:
 				continue
@@ -1295,7 +1299,7 @@ func _sanitize_ground_point(preferred: Vector3) -> Vector3:
 				return cand
 	return p
 
-func _spawn_bot(cfg: Dictionary) -> void:
+func _spawn_bot(cfg: Dictionary, previous_home := "") -> void:
 	var bot_id := int(cfg["bot_id"])
 	if bots.has(bot_id):
 		return
@@ -1518,7 +1522,13 @@ func _spawn_bot(cfg: Dictionary) -> void:
 	var sh_restored := false
 	if not sh_sid.is_empty() and sh_mpos is Array and (sh_mpos as Array).size() >= 3 and not _find_shelter_dict(sh_sid).is_empty():
 		var sp2 := Vector3(float((sh_mpos as Array)[0]), float((sh_mpos as Array)[1]), float((sh_mpos as Array)[2]))
-		if Vector2(spawn_pos.x - sp2.x, spawn_pos.z - sp2.z).length() <= 220.0:
+		if SouthCaves.CAMPS.has(sh_sid):
+			# Unlike a crafted shelter, the same cave exists in every world.
+			# Only a current-life claim or the world save proves residency.
+			if sh_sid == previous_home:
+				_set_cave_home(bot_state, sh_sid)
+				sh_restored = true
+		elif Vector2(spawn_pos.x - sp2.x, spawn_pos.z - sp2.z).length() <= 220.0:
 			bot_state["shelter_id"] = sh_sid
 			bot_state["shelter_pos"] = sp2
 			sh_restored = true
@@ -1978,6 +1988,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b["sitting"] = false
 		b["sleeping"] = false
 		b["hide_timer"] = 0.0
+	if not b.get("sleeping", false) and SouthCaves.CAMPS.has(b.get("shelter_id")):
+		_leave_cave_cot(b)
 	b["health"] = live_hp
 	_tick_bot_condition_audio(b, delta)
 
@@ -2185,6 +2197,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	if not _is_pre_night():
 		b["_prep_logged"] = false
 	var _vc0 := Time.get_ticks_usec()
+	# A full resident may never run the supply/ignition path. Release a
+	# spent pit before deciding whether to reserve wood and build again.
+	_forget_spent_campfire(b, b.get("campfire_id", ""))
 	_validate_shelter_claim(b)
 	_pbm("shelter_claim", _vc0)
 	var _tb0 := Time.get_ticks_usec()
@@ -2222,6 +2237,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	if bool(b.get("sleeping", false)):
 		if _bot_should_wake(b, is_night):
 			b["sleeping"] = false
+			_leave_cave_cot(b)
 			b["anim"] = "idle"
 			# Los buenos dias al despertar de dia — salvo que lo haya despertado
 			# una amenaza (dar los buenos dias con un lobo encima no tiene sentido).
@@ -2690,6 +2706,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			if world != null and world.has_method("get_river_depth_at"):
 				feet_wet = float(world.get_river_depth_at(proxy.global_position)) > 0.05
 			var at_shore: bool = d_water <= 4.5 or feet_wet or (world != null and world.has_method("_is_near_river") and bool(world._is_near_river(proxy.global_position, 3.2)))
+			if b["drink_at"] == SouthCaves.PUMP_STAND:
+				at_shore = d_water <= 1.0 and SouthCaves.inside(proxy.global_position)
 			if not at_shore:
 				b["drinking_timer"] = 0.0
 				# Only a concrete meal outranks a nonurgent *journey* to water.
@@ -3215,6 +3233,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		b["_act"] = "rest"
 		var d_sh := Vector2(proxy.global_position.x - rest_pos.x, proxy.global_position.z - rest_pos.z).length()
 		var rest_stop_d := 1.8 if resting_at_home else 1.25
+		if resting_at_home and SouthCaves.CAMPS.has(b.shelter_id):
+			rest_stop_d = SouthCaves.REST_REACH
 		if d_sh > rest_stop_d:
 			var rush_refuge: bool = _bot_is_freezing(b) and d_sh > 4.0 and (vst == null or vst.sleep > 12.0)
 			_move_bot_towards(b, rest_pos, 5.8 if rush_refuge else 3.8, delta, "run" if rush_refuge else "walk")
@@ -4871,8 +4891,84 @@ func _is_near_any_lit_campfire(pos: Vector3, max_dist: float) -> bool:
 				return true
 	return false
 
-# Comprueba si el bot ya está dentro de un refugio construido o de una casa
-# cerrada/abierta donde lobos y osos tienen prohibido entrar.
+const RESIDENT_FIELDS := ["rot", "clothing", "clothing_colors", "held_item", "backpack", "sleeping", "sick_timer"]
+const RESIDENT_GEAR := ["saved_inventory", "saved_extra", "bot_gun_ammo"]
+
+func _set_cave_home(b: Dictionary, id: String) -> void:
+	var home: Vector3 = world.south_caves.homes[id].pos
+	b.shelter_id = id
+	b.shelter_pos = home
+	b.camp_spot = home
+	b.no_fire_spot = false
+	b._mem.shelter = {"id": id, "pos": [home.x, home.y, home.z]}
+
+func _leave_cave_cot(b: Dictionary) -> void:
+	# The mattress is a navigation blocker. Stand in its aisle before the
+	# first movement decision, including after loading or an abrupt wake-up.
+	var proxy: Node3D = b.proxy
+	if not SouthCaves.on_cot(proxy.global_position):
+		return
+	var rest: Vector3 = b.get("shelter_pos", Vector3.INF)
+	if proxy.global_position.distance_squared_to(rest) < 9:
+		b.pos = rest - Vector3.UP * .025
+		proxy.global_position = b.pos
+
+# Journeys already save their own passengers. A resident away from the
+# cave remembers the camp, but is not pulled back to it on world load.
+func save_cave_residents() -> Dictionary:
+	var records := {}
+	for b: Dictionary in bots.values():
+		var id := str(b.get("shelter_id", ""))
+		if not SouthCaves.CAMPS.has(id) or b.get("_mem", {}).get("shelter", {}).get("id") != id:
+			continue
+		var proxy: Node3D = b.proxy
+		if not is_instance_valid(proxy) or proxy.get_meta("proxy_dead", false) or b.vstats.dead:
+			continue
+		var record := {"home": id}
+		records[str(b.bot_id)] = record
+		if not SouthCaves.inside(proxy.global_position) or b.has("_boat_journey") or b.has("_flight_journey"):
+			continue
+		# As for a voyage, preserve Vector3 and Color values through JSON.
+		var state := {"pos": proxy.global_position, "stats": b.vstats.to_dict()}
+		for key in RESIDENT_FIELDS:
+			state[key] = b[key]
+		for key in RESIDENT_GEAR:
+			if proxy.has_meta(key):
+				state[key] = proxy.get_meta(key)
+		record.resident = var_to_str(state)
+	return records
+
+func restore_cave_residents(records: Dictionary) -> void:
+	for bot_id in bots:
+		var record = records.get(str(bot_id))
+		if not record is Dictionary or not SouthCaves.CAMPS.has(record.get("home")) or _find_shelter_dict(record.home).is_empty():
+			continue
+		var b: Dictionary = bots[bot_id]
+		_set_cave_home(b, record.home)
+		if not record.get("resident") is String or b.has("_boat_journey") or b.has("_flight_journey"):
+			continue
+		var state = str_to_var(record.resident)
+		if not state is Dictionary or not state.get("pos") is Vector3 or not SouthCaves.inside(state.pos):
+			continue
+		var proxy: Node3D = b.proxy
+		b.pos = state.pos
+		proxy.global_position = b.pos
+		b.vstats.from_dict(state.get("stats", {}))
+		for key in RESIDENT_FIELDS:
+			b[key] = state.get(key, b[key])
+		for key in RESIDENT_GEAR:
+			if state.has(key):
+				proxy.set_meta(key, state[key])
+		for key in ["health", "hunger", "thirst"]:
+			b[key] = b.vstats.get(key)
+			proxy.set_meta("saved_" + key, b[key])
+		proxy.set_meta("proxy_health", b.health)
+		proxy.set_meta("saved_clothing", _bot_clothing_sync(b))
+		proxy.set_meta("saved_backpack", b.backpack)
+		proxy.set_meta("saved_held_item", b.held_item)
+		b.anim = "sleep" if b.sleeping else "idle"
+		_publish_bot_to_net_players(b)
+
 # El refugio construido puede desaparecer (demolido/robado por otro
 # superviviente): su id ya no existe en el mundo. Se libera solo el id — el
 # shelter_pos sigue siendo el solar reclamado donde el bot duerme y puede
@@ -4880,6 +4976,18 @@ func _is_near_any_lit_campfire(pos: Vector3, max_dist: float) -> bool:
 func _validate_shelter_claim(b: Dictionary) -> void:
 	var sid := str(b.get("shelter_id", ""))
 	if sid.is_empty():
+		# A cave only becomes home after walking into a sleeping chamber.
+		# Visitors with an existing home or a leader keep their own base.
+		var proxy: Node3D = b.get("proxy")
+		if is_instance_valid(proxy) and int(b.get("team_leader_id", 0)) == 0 \
+				and SouthCaves.inside(proxy.global_position) and world.get("south_caves") != null:
+			for id: String in world.south_caves.homes:
+				var home: Vector3 = world.south_caves.homes[id].pos
+				if proxy.global_position.distance_to(home) > 2.4:
+					continue
+				_set_cave_home(b, id)
+				_bot_sync_own_shelter_stash(b)
+				break
 		return
 	if _find_shelter_dict(sid).is_empty():
 		b["shelter_id"] = ""
@@ -4905,6 +5013,9 @@ func _team_leader_shelter_id(b: Dictionary) -> String:
 	var lid := int(b.get("team_leader_id", 0))
 	if lid <= 0 or world == null or not ("_built_shelters" in world):
 		return ""
+	var home := str(bots.get(lid, {}).get("shelter_id", ""))
+	if SouthCaves.CAMPS.has(home):
+		return home
 	var prefix := ("bot_shelter_%d" if is_bot_peer_id(lid) else "player_shelter_%d") % lid
 	var proxy: Node3D = b["proxy"]
 	var best := ""
@@ -5079,6 +5190,8 @@ func _bot_at_own_built_shelter(b: Dictionary, pos: Vector3) -> bool:
 	if sh_pos == Vector3.INF or pos.distance_to(sh_pos) >= 3.4:
 		return false
 	var sid := str(b.get("shelter_id", ""))
+	if SouthCaves.CAMPS.has(sid) and not SouthCaves.inside(pos):
+		return false
 	return not sid.is_empty() and not _find_shelter_dict(sid).is_empty()
 
 func _is_bot_wolf_protected(b: Dictionary) -> bool:
@@ -5133,6 +5246,11 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 					and (not failed_roof.is_finite() or (osp as Vector3).distance_to(failed_roof) > 3.4):
 				if Vector2((osp as Vector3).x - cur.x, (osp as Vector3).z - cur.z).length_squared() <= max_dist * max_dist:
 					candidates.append(osp)
+	if world != null and world.get("south_caves") != null:
+		for room in world.south_caves.homes.values():
+			var rest: Vector3 = room.pos
+			if room.id != b.get("shelter_id", "") and (not failed_roof.is_finite() or rest.distance_to(failed_roof) > 3.4):
+				candidates.append(rest)
 	if not dry_roof_only and world != null and "_lit_campfires" in world:
 		for lc in world._lit_campfires:
 			if _campfire_entry_alive(lc):
@@ -8502,7 +8620,7 @@ func _respawn_bot(b: Dictionary) -> void:
 	_ai_last_sig.erase(bot_id)
 	_ai_last_call_msec.erase(bot_id)
 	_ai_next_at.erase(bot_id)
-	_spawn_bot(cfg)
+	_spawn_bot(cfg, str(b.get("shelter_id", "")))
 
 func _resolve_team_leader(b: Dictionary) -> Node3D:
 	var lid := int(b.get("team_leader_id", 0))
@@ -13648,11 +13766,11 @@ func _can_bot_build_campfire(proxy: Node3D) -> bool:
 			return false
 	return true
 
+static func _usable_matchbox(item) -> bool:
+	return item is Dictionary and item.get("name") == "Cerillas" and int(item.get("quantity", 1)) > 0 and float(item.get("durability", 10.0)) > 0.0
+
 func _bot_has_usable_matches(proxy: Node3D) -> bool:
-	for item in proxy.get_meta("saved_inventory", []):
-		if str(item.get("name", "")) == "Cerillas" and int(item.get("quantity", 1)) > 0 and float(item.get("durability", 10.0)) > 0.0:
-			return true
-	return false
+	return proxy.get_meta("saved_inventory", []).any(_usable_matchbox)
 
 func _bot_has_nearby_campfire(b: Dictionary) -> bool:
 	var pos: Vector3 = b.get("campfire_pos", Vector3.INF)
@@ -13777,6 +13895,8 @@ func _shelter_entry_pos(sh: Dictionary) -> Vector3:
 func _find_shelter_dict(sh_id: String) -> Dictionary:
 	if sh_id.is_empty() or world == null or not ("_built_shelters" in world):
 		return {}
+	if SouthCaves.CAMPS.has(sh_id) and world.get("south_caves") != null:
+		return world.south_caves.homes.get(sh_id, {})
 	for sh in world._built_shelters:
 		if sh is Dictionary and str(sh.get("id", "")) == sh_id:
 			return sh
@@ -13895,7 +14015,7 @@ func _bot_raid_shelter(b: Dictionary, sh_entry: Dictionary) -> int:
 # levantar otra lejos; los hostiles desmontan por negacion. Igual que el
 # jugador, no se desmonta si lleva camo ni forro de pieles.
 func _bot_wants_salvage(b: Dictionary, sh: Dictionary) -> bool:
-	if bool(sh.get("camo_covered", false)) or bool(sh.get("pelt_lined", false)):
+	if SouthCaves.CAMPS.has(sh.get("id", "")) or bool(sh.get("camo_covered", false)) or bool(sh.get("pelt_lined", false)):
 		return false
 	if str(b.get("shelter_id", "")).is_empty():
 		return true
@@ -13922,7 +14042,7 @@ func _bot_try_dismantle_shelter(b: Dictionary, sh_entry: Dictionary) -> bool:
 # transmite a los clientes conectados.
 func _bot_dismantle_shelter_exec(b: Dictionary, sh_id: String) -> void:
 	var sh := _find_shelter_dict(sh_id)
-	if sh.is_empty() or world == null:
+	if sh.is_empty() or world == null or SouthCaves.CAMPS.has(sh_id):
 		return
 	var proxy: Node3D = b["proxy"]
 	var sticks := {"name": "Palo", "type": "material", "weight": 0.3, "quantity": 11, "use_value": 0.0}
@@ -14067,7 +14187,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 	# La tela no se almacena mientras su refugio siga sin camuflar: la necesita
 	# encima para cubrirlo la proxima vez que pase por casa.
 	var own_sh := _find_shelter_dict(str(b.get("shelter_id", "")))
-	var needs_camo_net := not own_sh.is_empty() and not bool(own_sh.get("camo_covered", false))
+	var needs_camo_net := not own_sh.is_empty() and not SouthCaves.CAMPS.has(own_sh.get("id", "")) and not bool(own_sh.get("camo_covered", false))
 	var kept_camo := false
 	var keep: Array = []
 	var store: Array = []
@@ -14269,7 +14389,7 @@ func _bot_partition_inventory_for_shelter(b: Dictionary, inv: Array) -> Dictiona
 # igual que el jugador humano sobre su refugio (meta + visual via RPC).
 func _bot_try_camo_shelter(b: Dictionary) -> void:
 	var sid := str(b.get("shelter_id", ""))
-	if sid.is_empty() or world == null:
+	if sid.is_empty() or world == null or SouthCaves.CAMPS.has(sid):
 		return
 	var sh := _find_shelter_dict(sid)
 	if sh.is_empty() or bool(sh.get("camo_covered", false)):
@@ -14341,12 +14461,25 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 	if sh.is_empty():
 		return 0
 	var proxy: Node3D = b["proxy"]
+	if SouthCaves.CAMPS.has(sid) and not world._stash_within_reach(proxy, world.world_actions_by_id.get(sid)):
+		return 0
 	var original_inv: Array = proxy.get_meta("saved_inventory", [])
 	var original_contents: Array = sh.get("contents", [])
 	var inv: Array = original_inv.duplicate(true)
 	var contents: Array = original_contents.duplicate(true)
 	var changed := false
 	var moved := 0
+	# Reserve a single load. Check for matches before taking sticks, regardless
+	# of the order in which other campers stocked the chest.
+	var fire_stock := {}
+	if SouthCaves.CAMPS.has(sid) and _bot_wants_fire_now(b) and _bot_local_fire(b, true).is_empty():
+		if _bot_needs_campfire(b):
+			fire_stock = GameConst.CAMPFIRE_INPUTS.duplicate()
+		if not _bot_has_usable_matches(proxy):
+			if contents.any(_usable_matchbox):
+				fire_stock["Cerillas"] = 1
+			else:
+				fire_stock["Palo"] = _bot_fire_stick_reserve(b)
 	# 1) Retirar del refugio propio si al bot le falta comida, bebida, arma o venda
 	for i in range(contents.size() - 1, -1, -1):
 		var cd = contents[i]
@@ -14355,9 +14488,13 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 		var nm := str(cd.get("name", ""))
 		var tp := str(cd.get("type", "resource"))
 		var want_withdraw := false
+		var take_qty := 1
 		var dry_upgrade := tp == "clothing" and _bot_dry_upgrade(b, cd)
 		if dry_upgrade:
 			want_withdraw = true
+		elif fire_stock.has(nm) and float(cd.get("durability", 100.0)) > 0:
+			take_qty = mini(int(fire_stock[nm]) - _bot_item_count(proxy, nm), int(cd.get("quantity", 1)))
+			want_withdraw = take_qty > 0
 		elif tp == "food" and _bot_shelter_needs_supply(b, "food"):
 			want_withdraw = true
 		elif (tp == "water" or nm.contains("agua") or nm.contains("Cantimplora")) and _bot_shelter_needs_supply(b, "water"):
@@ -14373,7 +14510,6 @@ func _bot_sync_own_shelter_stash_impl(b: Dictionary) -> int:
 		elif _bot_needs_farm_kit_now(b) and nm == "Semillas" and _bot_item_count(proxy, "Semillas") < 3:
 			want_withdraw = true
 		if want_withdraw:
-			var take_qty := 1
 			if nm == "Semillas":
 				take_qty = mini(maxi(1, 3 - _bot_item_count(proxy, "Semillas")), int(cd.get("quantity", 1)))
 			var one: Dictionary = (cd as Dictionary).duplicate(true)
@@ -14582,18 +14718,19 @@ func _campfire_entry_alive(lc) -> bool:
 				return false
 	return true
 
+# Rain leaves a usable pit; only a removed structure releases the claim.
+func _forget_spent_campfire(b: Dictionary, id: String) -> bool:
+	if id.is_empty() or world == null or not ("world_actions_by_id" in world) or world.world_actions_by_id.has(id):
+		return false
+	if id == b.get("campfire_id", ""):
+		b["campfire_id"] = ""
+		b["campfire_pos"] = Vector3.INF
+	return true
+
 func _ensure_bot_campfire_lit(b: Dictionary, delta := 0.0, pit: Dictionary = {}) -> bool:
 	var state: Dictionary = b.get("_fire_ignition", {})
 	var cf_id := str(pit.get("id", state.get("id", b.get("campfire_id", ""))))
-	if cf_id.is_empty() or world == null:
-		b.erase("_fire_ignition")
-		return false
-	# La fogata expiro o la quitaron: el id ya no es un objeto real —
-	# limpiar la referencia en vez de reencender una fogata fantasma.
-	if "world_actions_by_id" in world and not (world.world_actions_by_id as Dictionary).has(cf_id):
-		if cf_id == str(b.get("campfire_id", "")):
-			b["campfire_id"] = ""
-			b["campfire_pos"] = Vector3.INF
+	if cf_id.is_empty() or world == null or _forget_spent_campfire(b, cf_id):
 		b.erase("_fire_ignition")
 		return false
 	for lc in world.get("_lit_campfires") if "_lit_campfires" in world else []:
@@ -14645,7 +14782,7 @@ func _ensure_bot_campfire_lit(b: Dictionary, delta := 0.0, pit: Dictionary = {})
 	var fire_name := "CampfireFire_Bot_%d_%d" % [int(b["bot_id"]), Time.get_ticks_msec()]
 	b.erase("_fire_ignition")
 	if not world.has_method("_net_campfire_lit") or world._net_campfire_lit(cf_id, fire_name, pos, 0) == false:
-		# Rechazo explicito: la fogata ya no existe — referencia muerta.
+		_forget_spent_campfire(b, cf_id)
 		return false
 	if state.matches:
 		_reduce_bot_item_durability(proxy, "Cerillas", 1.0)
@@ -14697,6 +14834,9 @@ func _bot_try_relight_campfire(b: Dictionary, delta: float) -> bool:
 	return _ensure_bot_campfire_lit(b, delta, pit)
 
 func _find_nearby_campfire_spot(b: Dictionary, origin: Vector3) -> Vector3:
+	var room: Dictionary = SouthCaves.CAMPS.get(b.get("shelter_id", ""), {})
+	if not room.is_empty() and origin.distance_to(SouthCaves.ORIGIN + room.rest) < 7.0:
+		return SouthCaves.ORIGIN + room.pit
 	for off in [Vector3(2.8, 0.0, 1.4), Vector3(-2.8, 0.0, 1.4), Vector3(0.0, 0.0, 3.2), Vector3(2.8, 0.0, -1.4), Vector3(0.0, 0.0, -3.2), Vector3(4.2, 0.0, 0.0), Vector3(-4.2, 0.0, 0.0)]:
 		var cand: Vector3 = origin + off
 		cand.y = _ground_y(cand.x, cand.z)
@@ -15466,7 +15606,7 @@ func _try_open_building_door(b: Dictionary, cur: Vector3, door_world: Vector3) -
 		return false
 	if _wall_between(cur,door_world):
 		return false
-	if world.bot_try_open_door_at(cur):
+	if world.bot_try_open_door_at(cur, b.get("bot_id", 0)):
 		b["path"] = []
 		b["path_timer"] = 0.0
 		return true
@@ -16005,7 +16145,7 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 		var is_open: bool = bool(world._check_door_open(door_obj, dblk)) if world.has_method("_check_door_open") else bool(dblk.get("door_open", false))
 		var d_door := minf(p_cur.distance_to(Vector2(dc.x, dc.z)), p_cur.distance_to(Vector2(dpos.x, dpos.z)))
 		if not is_open and d_door <= 4.8 and not _wall_between(cur,dc):
-			if world.bot_try_open_door_at(cur):
+			if world.bot_try_open_door_at(cur, b.get("bot_id", 0)):
 				b["path"] = []
 				b["path_timer"] = 0.0
 				is_open = true
@@ -16405,7 +16545,10 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	b["_interior_last_waypoint"] = goal
 	var on_mountain_3d: bool = road_goal != raw_goal or (cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0)
 	var flat_dist := Vector2(goal.x - cur.x, goal.z - cur.z).length()
-	var in_building_3d: bool = _is_in_any_building_3d(cur) or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
+	# The karst is a roof for weather and combat but has no door or stairs.
+	# Its winding corridors and central pillar are part of the ground grid.
+	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur)) \
+		or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
 	# Inercia como un jugador: tras una pausa >0.5 s arranca desde parado, sin
 	# saltos bruscos de velocidad ni giros instantaneos.
 	var now := float(Time.get_ticks_msec()) / 1000.0
@@ -16679,7 +16822,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 			"depth_from": depth_cur, "depth_to": float(world.get_river_depth_at(new_pos)), "limit": freeze_wet_limit}
 	# Una puerta cerrada no es un muro: si el paso choca y hay una puerta
 	# cerrada al alcance, el bot la abre como un jugador y repatha ya libre.
-	if front_blocked and world != null and world.has_method("bot_try_open_door_at") and world.bot_try_open_door_at(cur):
+	if front_blocked and world != null and world.has_method("bot_try_open_door_at") and world.bot_try_open_door_at(cur, b.get("bot_id", 0)):
 		b["path"] = []
 		b["path_timer"] = 0.0
 		_stop_bot_motion(b)
@@ -17048,7 +17191,7 @@ func _bot_maybe_close_shelter_door(b: Dictionary, pos: Vector3, precip_active: b
 	if not inside:
 		return
 	b["_door_close_cd"] = 3.0
-	world.bot_try_close_door_at(pos)
+	world.bot_try_close_door_at(pos, b.get("bot_id", 0))
 
 # Fraccion de lluvia que llega a la piel: mismo modelo cubierta/filtracion
 # del jugador (CLOTHING_SLOTS + SLOT_WET_WEIGHT + CLOTHING_WATER_RESIST).
@@ -17417,7 +17560,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 		var eff_max_en := st.max_stat * (1.0 - carry_ratio * 0.5)
 		st.energy = minf(eff_max_en, st.energy + maxf(2.5, 8.0 - carry_ratio * 5.0) * st.get_thermal_recovery_multiplier() * delta)
 	if sleeping:
-		st.do_sleep(delta, false)
+		st.do_sleep(delta, SouthCaves.on_cot(pos))
 	if st.dead:
 		return
 	# Vuelta al estado del bot: la IA decide sobre b/* y el proxy como siempre.
@@ -17790,6 +17933,12 @@ func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
 		b["_sleep_veto"] = "full"
 		return false # sueño y energia al tope: queda sentado (donde recupera vida)
 	b.erase("_sleep_veto")
+	var home := str(b.get("shelter_id", ""))
+	if SouthCaves.CAMPS.has(home) and is_instance_valid(world.get("south_caves")):
+		var cot: Vector3 = world.south_caves.free_cot(home, proxy)
+		if cot.is_finite():
+			b.pos = cot
+			proxy.global_position = cot
 	b["sleeping"] = true
 	PlanManager.sync(self, b, Time.get_ticks_msec())
 	b["sitting"] = false
@@ -18025,7 +18174,8 @@ func _bot_night_home_walk(b: Dictionary, delta: float) -> bool:
 	refuge_n = _bot_fire_safe_spot(refuge_n, proxy.global_position.y, b)
 	b["_act"] = "rest"
 	var d_home := Vector2(proxy.global_position.x - refuge_n.x, proxy.global_position.z - refuge_n.z).length()
-	if d_home > 1.8:
+	var stop_at := SouthCaves.REST_REACH if at_own_refuge and SouthCaves.CAMPS.has(b.shelter_id) else 1.8
+	if d_home > stop_at:
 		var st: SurvivalStats = b.get("vstats")
 		if d_home > 6.0 and not freezing and st != null and st.sleep <= 8.0 and _bot_try_start_sleep(b, true):
 			return true

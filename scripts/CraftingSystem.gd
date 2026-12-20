@@ -3,6 +3,12 @@ class_name CraftingSystem
 
 const ItemScript = preload("res://scripts/Item.gd")
 
+const CAMPFIRE := {
+	"inputs": GameConst.CAMPFIRE_INPUTS,
+	"output": { "name": "Fogata", "type": "campfire", "weight": 0.0, "use_value": 0.0 },
+	"label": "Construir fogata con troncos"
+}
+
 # Each recipe: { "inputs": { "item_name": amount, ... }, "output": { "name": ..., "type": ..., "weight": ..., "use_value": ... }, "label": "..." }
 const RECIPES := [
 	{
@@ -146,11 +152,7 @@ const RECIPES := [
 		"output": { "name": "Pez ensartado", "type": "food", "weight": 0.45, "use_value": 18.0, "species": "pez" },
 		"label": "Ensartar pez en palo"
 	},
-	{
-		"inputs": GameConst.CAMPFIRE_INPUTS,
-		"output": { "name": "Fogata", "type": "campfire", "weight": 0.0, "use_value": 0.0 },
-		"label": "Construir fogata con troncos"
-	},
+	CAMPFIRE,
 	{
 		"inputs": { "Palo": 11 },
 		"output": { "name": "Refugio", "type": "shelter", "weight": 0.0, "use_value": 0.0 },
