@@ -8,6 +8,7 @@ bound to loopback and are reachable only through this process.
 from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
 import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, subprocess, time
 from pathlib import Path
+from render_cache import USERDATA, render_key, seed_render_cache
 from session_performance import archive as archive_performance
 from account_identity import AccountStore, AccountError, SESSION_LIFETIME
 from turn_relay import transport_args
@@ -277,9 +278,23 @@ def create_container(sess):
     # the directories created above therefore already belong to the session user.
     cid = str(sess.get("client_id", ""))
     if cid:
-        gdir = home / ".local/share/godot/app_userdata/Un dia mas"
+        gdir = home / USERDATA
         gdir.mkdir(parents=True, exist_ok=True)
         (gdir / "client_id.txt").write_text(cid)
+    cache = cfg("render_cache", "LD_CLOUD_RENDER_CACHE")
+    if cache:
+        # This worker runs before the container exists. Only a trusted
+        # offline bundle can seed a slot, never a previous player's home.
+        sess["render_cache_hit"] = False
+        try:
+            source = Path(cache).resolve()
+            if not source.is_relative_to((STATE / "homes").resolve()) and source.is_file():
+                image = docker(["image", "inspect", "-f", "{{.Id}}", IMAGE], 4)
+                if not image.returncode:
+                    key = render_key(GAME_DIR, image.stdout.strip())
+                    sess["render_cache_hit"] = seed_render_cache(home, source, key)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass  # Cold compilation is the normal fallback.
     passwd = secrets.token_urlsafe(24)
     sess["stream_password"] = passwd
     sess["computer_use_token"] = secrets.token_urlsafe(32)
@@ -385,7 +400,7 @@ async def destroy_session(sess, remove_home=False, reason="user"):
     # character to the player cookie for the next session.
     pid = sess.get("player_id", "")
     try:
-        cid_file = STATE / "homes" / sess["id"] / ".local/share/godot/app_userdata/Un dia mas/client_id.txt"
+        cid_file = STATE / "homes" / sess["id"] / USERDATA / "client_id.txt"
         cid = cid_file.read_text().strip() if cid_file.exists() else ""
         if pid and cid:
             players = load_players()

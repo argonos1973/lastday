@@ -78,6 +78,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
 
     async def test_teardown_archives_game_and_video_before_removing_home(self):
         sess = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        sess["render_cache_hit"] = True
         async def metrics(request):
             self.assertEqual(request.path, f"/s/{sess['id']}/api/metrics")
             self.assertEqual(request.headers["Authorization"], "Basic dWJ1bnR1OmZpeHR1cmU=")
@@ -110,6 +111,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["game"]["mean_fps"], 21.43)
         self.assertEqual(report["game"]["slowest_window_fps"], 13.64)
         self.assertEqual(report["video"]["backpressure_episodes"], 2)
+        self.assertTrue(report["render_cache_hit"])
         self.assertEqual(report["reason"], "idle")
         self.assertNotIn("private-player-data", str(report))
 

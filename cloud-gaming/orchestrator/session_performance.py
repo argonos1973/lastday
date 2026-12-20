@@ -309,8 +309,9 @@ def archive(state, sess, reason):
     report = {"session": sid, "profile": sess["profile"], "created": sess["created"],
               "collected": time.time(), "reason": reason,
               "game": gameplay(state, sid), "video": video(sess)}
-    if "transport_offer" in sess:
-        report["transport_offer"] = sess["transport_offer"]
+    for key in ("transport_offer", "render_cache_hit"):
+        if key in sess:
+            report[key] = sess[key]
     dest = state / "performance"
     dest.mkdir(mode=0o700, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=dest, delete=False) as tmp:

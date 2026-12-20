@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / "orchestrator"
+with patch.object(sys, "path", [str(ROOT), *sys.path]):
+    import render_cache
 
 
 def load_cloud(state, experimental):
@@ -23,6 +25,43 @@ def load_cloud(state, experimental):
 
 
 class StreamProfiles(unittest.TestCase):
+    def test_a_cold_slot_receives_only_matching_private_render_caches(self):
+        with tempfile.TemporaryDirectory() as state:
+            cloud = load_cloud(state, "false")
+            base = Path(state).resolve()
+            game = base / "game"
+            game.mkdir()
+            (game / "LastDay.x86_64").write_bytes(b"candidate")
+            seed = base / "offline.zip"
+            data = base / "offline" / render_cache.USERDATA
+            name = Path("shader_cache/TestShaderRD") / ("1" * 64) / ("a" * 40 + ".vulkan.cache")
+            (data / name).parent.mkdir(parents=True)
+            (data / name).write_bytes(b"shader")
+            (data / "client_id.txt").write_text("not a player")
+            (data / "vulkan").mkdir()
+            (data / "vulkan/pipelines.mobile.gpu.cache").symlink_to(data / "client_id.txt")
+            render_cache.bake_render_cache(base / "offline", seed, render_cache.render_key(game, "mtl"))
+            cloud.GAME_DIR = game
+            cloud.LOCAL_CONFIG["render_cache"] = str(seed)
+
+            def launch(sid, image):
+                slot = dict(id=sid, profile="bajo", port=18190, container="test", client_id="survivor")
+                with patch.object(cloud, "docker", return_value=subprocess.CompletedProcess([], 0, image, "")):
+                    self.assertTrue(cloud.create_container(slot))
+                return base / "homes" / sid / render_cache.USERDATA
+
+            a = launch("00000001", "mtl")
+            self.assertEqual((a / "client_id.txt").read_text(), "survivor")
+            self.assertFalse((a / "vulkan").exists())
+            self.assertEqual((a / name).read_bytes(), b"shader")
+            (a / name).write_bytes(b"session A")
+            self.assertEqual((launch("00000002", "mtl") / name).read_bytes(), b"shader")
+            self.assertFalse((launch("00000003", "other") / name).exists())
+            (game / "LastDay.x86_64").write_bytes(b"new release")
+            self.assertFalse((launch("00000004", "mtl") / name).exists())
+            seed.write_bytes(b"incomplete")
+            self.assertFalse((launch("00000005", "mtl") / name).exists())
+
     def test_advertised_caps_reach_both_processes(self):
         with tempfile.TemporaryDirectory() as state:
             disabled = load_cloud(state, "false")
