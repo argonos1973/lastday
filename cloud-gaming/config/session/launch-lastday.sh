@@ -33,6 +33,10 @@ cd /opt/lastday
 # Godot must create its own framebuffer at the capture size. Maximizing the
 # X11 window alone can leave a 720p game in one corner of a 1080p video.
 resolution="${DISPLAY_SIZEW:-1600}x${DISPLAY_SIZEH:-900}"
+case "${LD_CLOUD_FPS:-}" in
+  30|45|60) fps=$LD_CLOUD_FPS ;;
+  *) fps=30 ;;
+esac
 # Godot on llvmpipe emits warnings every frame; unbounded they filled the host disk
 # in long sessions and froze the stream. Keep only the tail of the log.
 LOG=/tmp/lastday.log
@@ -53,4 +57,4 @@ fi
 # village: gpu p95 24 ms vs 53-66 ms with two sessions sharing the chip,
 # render_cpu 7 ms vs 17 ms), which is what makes two simultaneous sessions
 # viable. Fall back by dropping the two rendering flags if artifacts appear.
-exec ./LastDay.x86_64 --resolution "$resolution" --audio-driver "$audio_driver" --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1
+exec ./LastDay.x86_64 --resolution "$resolution" --audio-driver "$audio_driver" --rendering-driver vulkan --rendering-method mobile -- --cloud-mode --cloud-fps="$fps" --cloud-render-scale=1.0 --cloud-detail=1.0 --cloud-visibility=1.0 --cloud-vegetation-density=1.0 --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 >>"$LOG" 2>&1

@@ -184,7 +184,7 @@ const $ = id => document.getElementById(id);
 const modal = $("player-modal"), frame = $("stream"), profileSelect = $("stream-profile");
 const langBar = document.querySelector(".lang-bar");
 const tablet = installTabletControls(frame, toggleFullscreen);
-const heights = { lento: 480, minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080 };
+const heights = { lento: 480, minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080, fluido45: 720, fluido60: 720 };
 const widths = { 480: 854, 720: 1280, 900: 1600, 1080: 1920 };
 let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, adaptTimer;
 let wantedHeight = 720, ceiling = 720, poor = 0, healthy = 0, lastAdjustment = 0;
@@ -194,6 +194,20 @@ const profileKey = "ldcloud-quality";
 const savedProfile = localStorage.getItem(profileKey);
 if ([...profileSelect.options].some(o => o.value === savedProfile)) profileSelect.value = savedProfile;
 profileSelect.onchange = () => localStorage.setItem(profileKey, profileSelect.value);
+
+function updateExperimentalProfiles(profiles = []) {
+  for (const fps of [45, 60]) {
+    const id = `fluido${fps}`;
+    const option = profileSelect.querySelector(`option[value="${id}"]`);
+    if (!profiles.includes(id)) {
+      if (profileSelect.value === id) profileSelect.value = "auto";
+      option?.remove();
+    } else if (!option) {
+      profileSelect.add(new Option(`720p · ${fps} FPS · Experimental`, id));
+      if (localStorage.getItem(profileKey) === id) profileSelect.value = id;
+    }
+  }
+}
 
 let accountReady = false, registerMode = false;
 function renderAccount(account) {
@@ -389,7 +403,7 @@ function adaptResolution() {
   // receiveTime keep the FPS fallback as long as frames are being presented.
   const fresh = !videoWatch || (videoWatch.frames >= 5 && (!videoWatch.timed || recentDelay !== null));
   if (videoWatch) videoWatch.frames = 0;
-  const target = activeSession.profile === "maximo" ? 60 : 30;
+  const target = activeSession.fps;
   const steps = [480, 720, 900, 1080], i = steps.indexOf(wantedHeight);
   const next = steps[i+1];
   const slow = client.connection === "poor" || fps < target * .75
@@ -467,6 +481,7 @@ async function refresh() {
   try {
     const s = await api("/api/status");
     scopedSessions = Boolean(s.scoped_sessions);
+    updateExperimentalProfiles(s.profiles);
     $("latency").textContent = Math.round(performance.now() - t0) + " ms";
     $("server-state").textContent = s.public_access ? t("online") : t("closed");
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
@@ -532,9 +547,10 @@ function showModal() {
   }
 }
 function openPlayer(s, url, saved = null) {
-  ceiling = heights[s.profile] || 720;
-  wantedHeight = widths[saved?.height] ? Number(saved.height) : ceiling;
-  activeSession = { id: s.id, profile: s.profile, scoped: Boolean(s.control_url),
+  ceiling = widths[s.height] ? s.height : heights[s.profile] || 720;
+  wantedHeight = widths[saved?.height] && saved.height <= ceiling ? Number(saved.height) : ceiling;
+  const fps = [30, 45, 60].includes(s.fps) ? s.fps : s.profile === "maximo" ? 60 : 30;
+  activeSession = { id: s.id, profile: s.profile, fps, scoped: Boolean(s.control_url),
     height: wantedHeight, auto: saved ? saved.auto === true : profileSelect.value === "auto" };
   launchUrl = url;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));

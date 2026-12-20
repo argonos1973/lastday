@@ -266,6 +266,17 @@ legibles y no aportan denominadores inventados.
 | `medio` | 1600×900 | 30 | 2–16 Mbps |
 | `alto` | 1920×1080 | 30 | 2,5–20 Mbps |
 | `maximo` | 1920×1080 | 60 | 3–25 Mbps |
+| `fluido45` (experimental) | 1280×720 | 45 | 1,5–12 Mbps |
+| `fluido60` (experimental) | 1280×720 | 60 | 1,5–12 Mbps |
+
+`experimental_profiles: true` en la configuración local o
+`LD_CLOUD_EXPERIMENTAL_PROFILES=true` habilita las dos opciones manuales.
+Están desactivadas de serie. No cambian Automático ni las opciones gráficas.
+Al crear o retomar la sesión, `width`, `height` y `fps` describen el perfil de
+esa plaza, no la última opción solicitada por el navegador. `SELKIES_FRAMERATE`
+y `LD_CLOUD_FPS` salen de la misma tabla. El lanzador transmite los FPS a
+Godot tras `--`; sin un valor válido arranca a 30. El límite no garantiza la
+tasa renderizada, enviada, decodificada ni presentada.
 
 Selkies arranca conservadoramente y ajusta el bitrate dentro de ese rango según
 el caudal que aguante cada camino. Dos sesiones comparten la subida disponible

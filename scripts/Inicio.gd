@@ -98,6 +98,8 @@ func _ready() -> void:
 	# Preferencias de video guardadas: pantalla/vsync/escala aplican al arrancar.
 	GraphicsSettings.apply_window()
 	GraphicsSettings.apply_render_scale(get_viewport())
+	if GraphicsSettings.cloud_mode():
+		Engine.max_fps = GraphicsSettings.cloud_fps()
 	# Medicion opt-in de combate en el cliente exportado (las plantillas release
 	# ignoran --script): el runner sustituye al menu y nunca toca las partidas.
 	if OS.get_cmdline_user_args().has("--combat-profile"):

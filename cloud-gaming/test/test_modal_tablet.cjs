@@ -205,10 +205,12 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
   let creates = 0, ends = 0, probes = 0;
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
-    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_available:2, max_sessions:2, account:{username:"testplayer"}}});
+    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_available:2, max_sessions:2,
+      profiles:profile === "fluido45" ? ["fluido45","fluido60"] : [], account:{username:"testplayer"}}});
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
       session.profile = req.postDataJSON().profile;
+      if (profile === "fluido45") Object.assign(session, {fps:45, width:1280, height:720});
       return route.fulfill({json:{session}});
     }
     if (pathname === url) {
@@ -230,7 +232,10 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
     assert.equal(await page.locator("#touch-deck").isVisible(), finger);
     assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
     assert.equal(session.profile, expected);
-    const height = {alto:1080, medio:900, bajo:720}[expected];
+    const height = {alto:1080, medio:900, bajo:720, fluido45:720}[expected];
+    assert.equal(await page.locator("#stream-profile [value^=fluido]").count(), profile === "fluido45" ? 2 : 0);
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")).fps),
+      profile === "fluido45" ? 45 : 30);
     const pixels = () => page.waitForFunction(h => {
       const c = document.querySelector("#stream").contentDocument.querySelector("canvas");
       return c?.height === h && c.width === h * 16 / 9;
@@ -576,6 +581,7 @@ async function exerciseIdentityGuard(browser) {
       await exercise(browser,{viewport:{width:844,height:390},deviceScaleFactor:2,isMobile:true,hasTouch:true},"bajo","bajo");
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
       await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"alto","alto");
+      await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"fluido45","fluido45");
       await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"auto","medio");
     }
     await exerciseSessionEnd(browser);

@@ -80,6 +80,10 @@ PROFILES = {
     "alto":    {"w": 1920, "h": 1080, "fps": 30, "bitrate": 20000, "min_bitrate": 2500},
     "maximo":  {"w": 1920, "h": 1080, "fps": 60, "bitrate": 25000, "min_bitrate": 3000},
 }
+if cfg("experimental_profiles", "LD_CLOUD_EXPERIMENTAL_PROFILES").lower() in ("1", "true"):
+    # Keep resolution, renderer and bitrate identical to bajo for an FPS A/B.
+    for fps in (45, 60):
+        PROFILES[f"fluido{fps}"] = {**PROFILES["bajo"], "fps": fps}
 SESSIONS = {}
 QUEUE = []
 SECRET_FILE = STATE / "cookie-secret"
@@ -210,7 +214,9 @@ def json_response(data, status=200):
     return web.json_response(data, status=status)
 
 def public_session(s):
+    profile = PROFILES[s["profile"]]
     return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
+            "width": profile["w"], "height": profile["h"], "fps": profile["fps"],
             "transport_offer": s.get("transport_offer"),
             "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
             "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}",
@@ -317,6 +323,7 @@ def create_container(sess):
         # window). Without that, the default follows the browser window.
         "-e", "SELKIES_ENABLE_RESIZE=true|locked",
         "-e", f"SELKIES_FRAMERATE={profile['fps']}",
+        "-e", f"LD_CLOUD_FPS={profile['fps']}",
         # Let Selkies steer the CBR target to what each path carries. A fixed
         # target saturated the tunnel as soon as two sessions ran together.
         "-e", f"SELKIES_VIDEO_BITRATE={profile['bitrate']},{profile['min_bitrate']}-{profile['bitrate']}",
@@ -438,8 +445,9 @@ async def api_create(request):
     try:
         data = await request.json()
     except Exception: data = {}
-    profile = data.get("profile", "bajo")
-    if profile not in PROFILES: return json_response({"error": "unknown quality profile"}, 400)
+    profile = data.get("profile", "bajo") if isinstance(data, dict) else None
+    if not isinstance(profile, str) or profile not in PROFILES:
+        return json_response({"error": "unknown quality profile"}, 400)
     pid = account["player_id"]
     existing = live_player_session(pid)
     if existing is not None:
