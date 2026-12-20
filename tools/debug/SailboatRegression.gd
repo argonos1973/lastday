@@ -37,9 +37,9 @@ class SailNetwork extends Node:
 var errors := 0
 
 class PersistentWorld extends Fixtures.TestWorld:
-	var restored: Array = []
-	func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, _inv: Array, _hp: float, _hunger: float, _thirst: float, _clothing: String, _backpack: String, _held_item: String, _held_idx: int, _sleeping: bool, _sitting: bool, _rot: float, _prone: bool = false, _crouching: bool = false, _extra: Dictionary = {}) -> void:
-		restored.append([peer_id, pos])
+	var restored_inventory := {}
+	func _delayed_send_reconnect_state(peer_id: int, _pos: Vector3, inv: Array, _hp: float, _hunger: float, _thirst: float, _clothing: String, _backpack: String, _held_item: String, _held_idx: int, _sleeping: bool, _sitting: bool, _rot: float, _prone: bool = false, _crouching: bool = false, _extra: Dictionary = {}) -> void:
+		restored_inventory[peer_id] = inv.duplicate(true)
 	func _delayed_send_saved_appearance(_peer_id: int, _cid: String) -> void:
 		pass
 	func _restore_tamed_wolf(_peer_id: int, _wolf_name: String) -> void:
@@ -788,6 +788,10 @@ func persistent_riders() -> void:
 	net.is_host = true
 	net.is_connected = true
 	net.is_dedicated_server = true
+	var shirt = Item.create("Camiseta", "clothing", .3)
+	shirt.reduce_durability(1.0)
+	shirt.set_meta("clothing_color", Color(.25, .5, .75))
+	var cargo := [shirt.to_dict(), Item.create("Trapos", "resource", .05, 3).to_dict()]
 	for scenario in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-crew", "aurora-bunk"]:
 		var world := PersistentWorld.new()
 		root.add_child(world)
@@ -806,7 +810,7 @@ func persistent_riders() -> void:
 		world._spawn_server_proxy(42)
 		var proxy: Node3D = world.server_proxies[42]
 		proxy.set_meta("client_id", cid)
-		proxy.set_meta("saved_inventory", [{"name": "Hacha", "type": "tool_axe", "quantity": 1}])
+		proxy.set_meta("saved_inventory", cargo.duplicate(true))
 		proxy.set_meta("saved_health", 83.0)
 		if scenario.ends_with("-crew"):
 			ship.crew[1] = 42
@@ -853,8 +857,10 @@ func persistent_riders() -> void:
 			scenario + ": reconnect binds the same berth to the new connection")
 		await process_frame
 		check(world.server_proxies[77] == proxy and proxy.global_position.distance_to(ship.to_global(local)) < .01
-			and float(proxy.get_meta("saved_health")) == 83.0 and proxy.get_meta("saved_inventory").size() == 1,
+			and float(proxy.get_meta("saved_health")) == 83.0 and proxy.get_meta("saved_inventory") == cargo,
 			scenario + ": reconnect keeps the current hull position, health, and equipment")
+		check(world.restored_inventory.get(77) == cargo,
+			scenario + ": the new peer receives the worn clothing, tint and stack intact")
 		if scenario == "aurora-bunk":
 			check(ship.sleepers.has(77) and not ship.sleepers.has(42) and int(ship.sleepers[77].bunk) == 1,
 				"The sleeping sailor reclaims the same bunk without duplicating its reservation")
@@ -892,6 +898,8 @@ func persistent_riders() -> void:
 				and proxy.global_position.distance_to(ship.to_global(local)) < .01,
 				scenario + ": reconnect after restart follows the vessel's new position")
 			await process_frame
+			check(world.restored_inventory.get(88) == JSON.parse_string(JSON.stringify(cargo)),
+				scenario + ": restart preserves the full inventory sent on reconnect")
 			if scenario == "aurora-bunk":
 				check(ship.sleepers.has(88) and int(ship.sleepers[88].bunk) == 1,
 					"The restored bunk survives a server restart")
