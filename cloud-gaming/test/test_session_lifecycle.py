@@ -52,6 +52,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def create(s):
+        (cloud.STATE / "homes" / s["id"]).mkdir(parents=True)
         s.update(state="starting", stream_password="fixture")
         return True
 
@@ -378,7 +379,6 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         session = cloud.SESSIONS[(await self.open())["session"]["id"]]
         sid = session["id"]
         home = cloud.STATE / "homes" / sid
-        home.mkdir(parents=True)
         marker = home / ".cloud-stream-idle"
         client_id = session["client_id"]
 
@@ -432,6 +432,62 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await cloud.reap_inactive_sessions()
         self.assertEqual(session["state"], "ended")
         await d.close()
+
+    async def test_two_drawing_clients_share_gpu_until_standby_or_exit(self):
+        self.patch("RENDER_IDLE_SECONDS", .15)
+        self.patch("SHARE_GPU", True)
+
+        async def echo(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                await ws.send_str(msg.data)
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/ws", echo)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+
+        async def watch(sid):
+            cloud.SESSIONS[sid]["port"] = server.port
+            ws = await self.client.ws_connect(f"/s/{sid}/ws")
+            self.addAsyncCleanup(ws.close)
+            await ws.send_str("live")
+            self.assertEqual(await ws.receive_str(timeout=1), "live")
+            return ws
+
+        first = (await self.open())["session"]
+        await watch(first["id"])
+        marker_a = cloud.STATE / "homes" / first["id"] / ".cloud-gpu-shared"
+        self.assertFalse(marker_a.exists())
+        self.client.session.cookie_jar.clear()
+        second = (await self.open())["session"]
+        marker_b = cloud.STATE / "homes" / second["id"] / ".cloud-gpu-shared"
+        stream = await watch(second["id"])
+        self.assertTrue(marker_a.exists() and marker_b.exists())
+        self.assertTrue((await (await self.client.get(second["control_url"])).json())["session"]["shared_gpu"])
+        await stream.close()
+        self.assertTrue(marker_a.exists(), "do not oscillate on a short video reconnect")
+        async with asyncio.timeout(2):
+            while not (marker_b.parent / ".cloud-stream-idle").exists():
+                await asyncio.sleep(.02)
+        self.assertFalse(marker_a.exists() or marker_b.exists())
+        await watch(second["id"])
+        self.assertTrue(marker_a.exists() and marker_b.exists())
+        await self.client.delete(second["control_url"])
+        self.assertFalse(marker_a.exists())
+        self.assertEqual(cloud.occupied_slots(), 1)
+
+    async def test_disabled_gpu_sharing_leaves_two_sessions_at_full_quality(self):
+        self.patch("SHARE_GPU", False)
+        first = (await self.open())["session"]
+        self.client.session.cookie_jar.clear()
+        second = (await self.open())["session"]
+        for session in (first, second):
+            self.assertFalse(cloud.public_session(cloud.SESSIONS[session["id"]])["shared_gpu"])
+            self.assertFalse((cloud.STATE / "homes" / session["id"] / ".cloud-gpu-shared").exists())
 
     async def test_abandoned_slot_expires_without_losing_its_survivor(self):
         session = cloud.SESSIONS[(await self.open())["session"]["id"]]

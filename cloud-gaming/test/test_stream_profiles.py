@@ -60,6 +60,20 @@ class StreamProfiles(unittest.TestCase):
                 encoders = [arg for arg in docker.call_args.args[0] if arg.startswith("SELKIES_ENCODER=")]
                 self.assertEqual(encoders, ["SELKIES_ENCODER=" + expected])
 
+    def test_only_multislot_hosts_request_a_shared_graphics_budget(self):
+        with tempfile.TemporaryDirectory() as state:
+            cloud = load_cloud(state, "false")
+            cloud.RENDER_IDLE_SECONDS = 0
+            for enabled, slots in ((True, 1), (False, 2), (True, 2)):
+                cloud.SHARE_GPU = enabled
+                cloud.MAX_SESSIONS = slots
+                slot = dict(id="00000001", profile="bajo", port=18190, container="fixture")
+                with patch.object(cloud, "docker", return_value=subprocess.CompletedProcess([], 0)) as docker:
+                    self.assertTrue(cloud.create_container(slot))
+                command = docker.call_args.args[0]
+                self.assertEqual("LD_CLOUD_SHARED_FILE=/home/ubuntu/.cloud-gpu-shared" in command, enabled and slots == 2)
+                self.assertFalse(any(arg.startswith("LD_CLOUD_IDLE_FILE=") for arg in command))
+
     def test_a_cold_slot_receives_only_matching_private_render_caches(self):
         with tempfile.TemporaryDirectory() as state:
             cloud = load_cloud(state, "false")

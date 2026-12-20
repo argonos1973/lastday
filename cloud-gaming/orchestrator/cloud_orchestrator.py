@@ -65,6 +65,7 @@ GAME_SERVER_URL = cfg("server_url", "LD_CLOUD_SERVER_URL")
 # portada ofrezca acceso directo sin Cloudflare a quien esté en la misma red.
 LAN_URL = cfg("lan_url", "LD_CLOUD_LAN_URL").rstrip("/")
 MAX_SESSIONS = int(cfg("max_sessions", "LD_CLOUD_MAX_SESSIONS", "2"))
+SHARE_GPU = cfg("share_gpu", "LD_CLOUD_SHARE_GPU", "true").lower() in ("true", "1")
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
 COOKIE = "ldc_session"
 PLAYER_COOKIE = "ldc_player"
@@ -219,6 +220,7 @@ def public_session(s):
     profile = PROFILES[s["profile"]]
     return {"id": s["id"], "state": s["state"], "profile": s["profile"], "created": s["created"],
             "width": profile["w"], "height": profile["h"], "fps": profile["fps"],
+            "shared_gpu": s.get("shared_gpu", False),
             "transport_offer": s.get("transport_offer"),
             "age_seconds": max(0, int(now() - s["created"])), "last_activity": s["last_activity"],
             "port": s["port"], "container": s["container"], "control_url": f"/api/session/{s['id']}",
@@ -267,6 +269,7 @@ async def sync_states():
         else:
             s["state"] = "exited"
             s["exit_code"] = st.get("ExitCode")
+    update_gpu_share()
 
 def create_container(sess):
     sid = sess["id"]
@@ -372,6 +375,8 @@ def create_container(sess):
         cmd += ["-e", f"LD_SERVER_URL={GAME_SERVER_URL}"]
     if RENDER_IDLE_SECONDS:
         cmd += ["-e", "LD_CLOUD_IDLE_FILE=/home/ubuntu/.cloud-stream-idle"]
+    if SHARE_GPU and MAX_SESSIONS > 1:
+        cmd += ["-e", "LD_CLOUD_SHARED_FILE=/home/ubuntu/.cloud-gpu-shared"]
     if Path("/dev/dri").exists():
         cmd += ["--device", "/dev/dri"]
         if render_group: cmd += ["--group-add", render_group]
@@ -405,6 +410,7 @@ async def destroy_session(sess, remove_home=False, reason="user"):
         raise
     sess["state"] = "ended"
     sess["ended"] = now()
+    update_gpu_share()
     if timer := sess.pop("render_idle_timer", None):
         timer.cancel()
     # Learn back the id the game actually used — a session started before
@@ -743,10 +749,37 @@ async def _ws_upstream_connect(request, sess, target):
             await asyncio.sleep(1)
     raise err
 
+def update_gpu_share():
+    """Count drawing games, not sockets. Keep the budget through a short handoff."""
+    if not SHARE_GPU:
+        return
+    live = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
+    crowded = sum(not s.get("render_idle") for s in live) > 1
+    for s in live:
+        shared = crowded and not s.get("render_idle")
+        if shared == s.get("shared_gpu", False):
+            continue
+        marker = STATE / "homes" / s["id"] / ".cloud-gpu-shared"
+        try:
+            if shared:
+                marker.touch(exist_ok=False)
+            else:
+                marker.unlink(missing_ok=True)
+        except FileExistsError:
+            pass
+        except OSError:
+            print(f"[lastday-cloud] could not update GPU budget for {s['id']}", flush=True)
+            continue
+        s["shared_gpu"] = shared
+
+
 def update_render_idle(sess):
     """A quiet WebRTC signalling socket still owns a live picture."""
     if timer := sess.pop("render_idle_timer", None):
         timer.cancel()
+    if sess.get("streams"):
+        sess["render_idle"] = False
+    update_gpu_share()
     if not RENDER_IDLE_SECONDS or sess["state"] not in ("starting", "running"):
         return
     marker = STATE / "homes" / sess["id"] / ".cloud-stream-idle"
@@ -766,6 +799,9 @@ def update_render_idle(sess):
                 pass
             except OSError:
                 print(f"[lastday-cloud] could not suspend rendering for {sess['id']}", flush=True)
+                return
+            sess["render_idle"] = True
+            update_gpu_share()
 
     sess["render_idle_timer"] = asyncio.get_running_loop().call_later(RENDER_IDLE_SECONDS, idle)
 
