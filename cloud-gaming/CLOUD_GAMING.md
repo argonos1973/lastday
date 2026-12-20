@@ -200,20 +200,20 @@ out` en el log) porque el par directo ganó antes; es benigno mientras el
 directo funcione, pero conviene verificar el relay de vez en cuando desde una
 red que lo necesite.
 
-### Codec AV1 por hardware (2026-12-10)
+### AV1 preferido y alternativa H.264
 
-El orquestador arranca las plazas con `SELKIES_ENCODER=av1enc`. La GPU del
-host (Intel Meteor Lake, `/dev/dri`) codifica H.264, HEVC, VP9 y **AV1** por
-VA-API — la sonda de pixelflux lo confirma al arrancar (`Render node 0 encodes
-H264, VP9, AV1, H265 on vaapi`) — y AV1 alcanza la misma imagen con
-aproximadamente la mitad de bitrate que H.264, que es lo que escasea en las
-conexiones congestionadas de tarde/noche. Selkies ofrece primero el codec de
-la pantalla y un navegador que no decodifique AV1 por WebRTC contesta con el
-siguiente que entienda (H.264 por hardware igualmente), así que no hay pérdida
-de compatibilidad. `encoder` en `local-config.json` es la escotilla de
-retroceso sin redesplegar. Verificado end-to-end: Chrome negocia `video/AV1`,
-31 fps a 720p, y decodifica incluso por software sin coste relevante a esa
-tasa.
+El valor por defecto es `SELKIES_ENCODER=av1enc,h264enc`. En la imagen
+probada, pasar solo `av1enc` fija el codificador: el navegador puede
+contestar H.264 y conectar por ICE sin recibir imagen. La lista permite
+cambiar la captura a H.264 si el receptor no acepta AV1. Se verifican por
+separado el codificador activo de Selkies (VA-API en la Intel Meteor Lake),
+el códec de `inbound-rtp` y los fotogramas decodificados y presentados.
+No se deduce el caudal ni el tipo de decodificador del nombre del códec.
+
+Para fijar un codificador, `encoder` en `state/local-config.json` tiene
+prioridad sobre `LD_CLOUD_ENCODER`. `h264enc` fuerza H.264; `av1enc` vuelve
+al bloqueo anterior. Quitar ambas opciones restaura la negociación. Estos
+ajustes se leen al arrancar el orquestador, no en sesiones ya iniciadas.
 
 ### Telemetría WebRTC por sesión
 

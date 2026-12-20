@@ -25,6 +25,20 @@ def load_cloud(state, experimental):
 
 
 class StreamProfiles(unittest.TestCase):
+    def test_encoder_preference_allows_fallback_but_respects_operator_pins(self):
+        for env, local, expected in (("", {}, "av1enc,h264enc"), ("h264enc", {}, "h264enc"),
+                                     ("h264enc", {"encoder": "av1enc"}, "av1enc")):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as state, \
+                 patch.dict(os.environ, {"LD_CLOUD_ENCODER": env}):
+                cloud = load_cloud(state, "false")
+                cloud.LOCAL_CONFIG.update(local)
+                slot = dict(id="00000001", profile="bajo", port=18190, container="fixture")
+                with patch.object(cloud, "transport_args", return_value=["-e", "SELKIES_MODE=webrtc"]), \
+                     patch.object(cloud, "docker", return_value=subprocess.CompletedProcess([], 0)) as docker:
+                    self.assertTrue(cloud.create_container(slot))
+                encoders = [arg for arg in docker.call_args.args[0] if arg.startswith("SELKIES_ENCODER=")]
+                self.assertEqual(encoders, ["SELKIES_ENCODER=" + expected])
+
     def test_a_cold_slot_receives_only_matching_private_render_caches(self):
         with tempfile.TemporaryDirectory() as state:
             cloud = load_cloud(state, "false")
