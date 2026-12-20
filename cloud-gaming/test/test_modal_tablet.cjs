@@ -593,6 +593,43 @@ async function exerciseIdentityGuard(browser) {
   } finally { await page.close(); }
 }
 
+async function exerciseQueue(browser) {
+  const page = await browser.newPage({locale:"es-ES"});
+  await page.clock.install();
+  const posts = [];
+  let available = 0;
+  await page.route(`${origin}/**`, route => {
+    const req = route.request(), pathname = new URL(req.url()).pathname;
+    if (pathname === "/api/status") return route.fulfill({json:{
+      scoped_sessions:true, public_access:true, sessions_active:2-available, sessions_available:available,
+      max_sessions:2, queue:2, account:{username:"waitingplayer"}
+    }});
+    if (pathname === "/api/session") {
+      posts.push(req.postDataJSON());
+      return route.fulfill({json:available ? {cancelled:true} : {queued:true, queue_id:"ticket", position:3}});
+    }
+    return route.fulfill({path:path.join(web, pathname === "/" ? "index.html" : pathname)});
+  });
+  try {
+    await page.goto(origin);
+    await page.waitForSelector("#play:visible");
+    assert(!/cola/.test(await page.textContent("#message")), "the total queue is not this player's position");
+    await page.selectOption("#stream-profile", "bajo");
+    await page.click("#play");
+    await page.waitForFunction(() => document.querySelector("#message").textContent.includes("Esperando"));
+    assert(await page.isDisabled("#play"));
+    await page.clock.runFor(10000);
+    assert.deepEqual(posts, [{profile:"bajo"}]);
+    available = 1;
+    await page.clock.runFor(10000);
+    await page.waitForSelector("#play:visible:enabled");
+    assert.deepEqual(posts[1], {profile:"bajo", queue_id:"ticket"});
+    await page.clock.runFor(15000);
+    assert.equal(posts.length, 2, "a cancelled ticket must not try to take over the session again");
+  } finally { await page.close(); }
+  console.log("PASS queue retry and cancellation");
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
@@ -606,6 +643,7 @@ async function exerciseIdentityGuard(browser) {
       await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"fluido45","fluido45");
       await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"auto","medio");
     }
+    await exerciseQueue(browser);
     await exerciseSessionEnd(browser);
     await exerciseSessionEnd(browser,{status:401,hidden:true});
     await exerciseSessionEnd(browser,{scoped:false,status:404});

@@ -130,9 +130,15 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         carol = await self.register("carol")
         r = await self.client.post("/api/session", json={"profile": "alto"})
         self.assertEqual(r.status, 202)
-        self.assertTrue((await r.json())["queued"])
+        ticket = await r.json()
+        self.assertTrue(ticket["queued"])
+        self.assertEqual(await self.open(), ticket, "a retry must not create another waiting player")
+        status = await (await self.client.get("/api/status?waiting=1")).json()
+        self.assertEqual(status["queue"], 1)
+        self.assertTrue(status["waiting"])
         self.assertEqual(len(cloud.SESSIONS), 2)
         await self.login(bob)
+        self.assertFalse((await (await self.client.get("/api/status?waiting=1")).json())["waiting"])
         # Logging in alone is not a controller lease. PLAY takes it over.
         self.assertEqual((await self.client.get(b["control_url"])).status, 401)
         resumed = await self.open()
@@ -141,8 +147,15 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         r = await self.client.delete(b["control_url"])
         self.assertEqual((await r.json())["ended"], b["id"])
         await self.login(carol)
-        replacement = (await self.open())["session"]
+        retry = {"profile": "alto", "queue_id": ticket["queue_id"]}
+        r = await self.client.post("/api/session", json=retry)
+        self.assertEqual(r.status, 201)
+        replacement = (await r.json())["session"]
         self.assertEqual(replacement["port"], b["port"])
+        self.assertEqual((await (await self.client.get("/api/status")).json())["queue"], 0)
+        late = await self.client.post("/api/session", json=retry)
+        self.assertTrue((await late.json())["cancelled"], "an old queue poll must not take back the controls")
+        self.assertEqual((await self.client.get(replacement["control_url"])).status, 200)
         await self.login(alice)
         resumed = await self.open()
         self.assertEqual(resumed["session"]["id"], a["id"])

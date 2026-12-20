@@ -87,7 +87,7 @@ if cfg("experimental_profiles", "LD_CLOUD_EXPERIMENTAL_PROFILES").lower() in ("1
     for fps in (45, 60):
         PROFILES[f"fluido{fps}"] = {**PROFILES["bajo"], "fps": fps}
 SESSIONS = {}
-QUEUE = []
+QUEUE = {}  # One pending request per player, in arrival order.
 SECRET_FILE = STATE / "cookie-secret"
 ACCOUNTS_FILE = STATE / "accounts.sqlite3"
 SECRET = b""
@@ -448,6 +448,11 @@ async def api_status(request):
     # está en la misma red, ofrece el acceso directo que evita Cloudflare.
     if LAN_URL:
         payload["lan_url"] = LAN_URL
+    if request.query.get("waiting") == "1":
+        ticket = QUEUE.get(pid) if account else None
+        payload["waiting"] = ticket is not None
+        if ticket:
+            ticket["last_poll"] = now()
     resp = json_response(payload)
     if fresh: set_player_cookie(resp, pid, request)
     return resp
@@ -465,6 +470,11 @@ async def api_create(request):
     if not isinstance(profile, str) or profile not in PROFILES:
         return json_response({"error": "unknown quality profile"}, 400)
     pid = account["player_id"]
+    ticket = QUEUE.get(pid)
+    # An automatic retry from a waiting tab is not a new Play gesture. Never
+    # let it take control back after another browser has claimed the slot.
+    if "queue_id" in data and (not ticket or data["queue_id"] != ticket["id"]):
+        return json_response({"cancelled": True})
     existing = live_player_session(pid)
     if existing is not None:
         # Same browser asking again (new tab, lost tab state): hand back the
@@ -483,12 +493,14 @@ async def api_create(request):
         set_player_cookie(response, pid, request)
         return response
     if occupied_slots() >= MAX_SESSIONS:
-        qid = secrets.token_hex(4)
-        QUEUE.append({"id": qid, "profile": profile, "created": now(), "remote": request.remote})
-        return json_response({"queued": True, "queue_id": qid, "position": len(QUEUE)}, 202)
+        if not ticket:
+            ticket = QUEUE[pid] = {"id": secrets.token_hex(4), "created": now(), "remote": request.remote}
+        ticket["profile"] = profile
+        return json_response({"queued": True, "queue_id": ticket["id"], "position": list(QUEUE).index(pid) + 1}, 202)
     sid = secrets.token_hex(4)
     port = free_port()
     if port is None: return json_response({"error": "no local streaming ports available"}, 503)
+    QUEUE.pop(pid, None)
     control = secrets.token_urlsafe(32)
     sess = {"id": sid, "token": secrets.token_urlsafe(32), "controller_hash": control_digest(control),
             "streams": set(), "profile": profile, "port": port,
@@ -571,6 +583,8 @@ async def api_login_account(request):
 
 async def api_logout_account(request):
     check_origin(request)
+    if account := authenticated_account(request):
+        QUEUE.pop(account["player_id"], None)
     ACCOUNTS.revoke_login(request.cookies.get(ACCOUNT_COOKIE, ""))
     resp = json_response({"ok": True})
     resp.del_cookie(ACCOUNT_COOKIE)
@@ -657,7 +671,7 @@ async def admin_status(request):
         for line in p.stdout.splitlines():
             try: stats.append(json.loads(line))
             except json.JSONDecodeError: pass
-    return json_response({"sessions": [public_session(s) for s in SESSIONS.values()], "queue": QUEUE,
+    return json_response({"sessions": [public_session(s) for s in SESSIONS.values()], "queue": list(QUEUE.values()),
         "loadavg": load, "meminfo_kb": {k: mem.get(k) for k in ("MemTotal", "MemAvailable", "MemFree")},
         "docker_stats": stats, "gpu": {"render_node": "/dev/dri/renderD128" if Path("/dev/dri/renderD128").exists() else None,
         "note": "GPU/FPS encoder metrics require the Selkies dashboard/backend stats; no capacity figure is inferred"}})
@@ -851,9 +865,10 @@ async def reaper(app):
         await sync_states()
         ACCOUNTS.prune_logins()
         await reap_inactive_sessions()
-        # Admit one queued player when capacity becomes free. Queue entries are informational;
-        # the client polls and starts a new request, so this intentionally does not hold resources.
-        QUEUE[:] = [q for q in QUEUE if now() - q["created"] < 3600]
+        # Pending requests do not hold a slot; the browser retries when one opens.
+        for pid, ticket in list(QUEUE.items()):
+            if now() - ticket.get("last_poll", ticket["created"]) >= 3600:
+                del QUEUE[pid]
 
 async def startup(app):
     app["http"] = ClientSession()

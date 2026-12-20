@@ -58,10 +58,9 @@ const I18N = {
     strafeRight: "Slide R", view: "View", help: "Panel", keyboardMissing: "Keyboard unavailable. Reconnect the video.",
     online: "ONLINE",
     closed: "CLOSED",
-    queue: "Queue position: ",
     creating: "Creating an isolated session…",
-    full: "Server full. Queue position: ",
     waiting: "Server full. Waiting for a free slot…",
+    waitEnded: "The wait has ended. Select Play to try again.",
     sessionReady: "Session ready",
     "status-line-ms": "{s} · web {ms} ms",
     videoDelay: "video ≈ {ms} ms",
@@ -135,10 +134,9 @@ const I18N = {
     strafeRight: "Lat. der.", view: "Vista", help: "Panel", keyboardMissing: "Teclado no disponible. Reconecta el vídeo.",
     online: "EN LÍNEA",
     closed: "CERRADO",
-    queue: "Posición en cola: ",
     creating: "Creando una sesión aislada…",
-    full: "Servidor lleno. Posición en cola: ",
     waiting: "Servidor lleno. Esperando una plaza libre…",
+    waitEnded: "Ha terminado la espera. Pulsa Jugar para volver a intentarlo.",
     sessionReady: "Sesión lista",
     "status-line-ms": "{s} · web {ms} ms",
     videoDelay: "vídeo ≈ {ms} ms",
@@ -253,6 +251,7 @@ $("account-form").addEventListener("submit", async e => {
 $("account-logout").addEventListener("click", async () => {
   if (activeSession) { $("message").textContent = t("end"); return; }
   try {
+    if (waiting) cancelWait();
     await api("/api/account/logout", {method:"POST"});
     sessionStorage.removeItem(tabKey);
     await refresh();
@@ -489,26 +488,39 @@ async function probeLan(lanUrl, playerLinkPath) {
   }
 }
 
+let waiting = null;
+function cancelWait() {
+  waiting = null;
+  $("play").disabled = profileSelect.disabled = false;
+  $("message").textContent = t("waitEnded");
+}
+
 async function refresh() {
   const t0 = performance.now();
+  const pending = waiting;
   try {
-    const s = await api("/api/status");
+    const s = await api(pending ? "/api/status?waiting=1" : "/api/status");
     scopedSessions = Boolean(s.scoped_sessions);
     updateExperimentalProfiles(s.profiles);
     $("latency").textContent = Math.round(performance.now() - t0) + " ms";
     $("server-state").textContent = s.public_access ? t("online") : t("closed");
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
-    if (s.queue && !$("play").disabled && $("resume").hidden) $("message").textContent = t("queue") + s.queue;
     probeLan(s.lan_url, s.player_link);
     renderAccount(s.account);
+    // Share the landing poll. A late status cannot start a second admission.
+    if (pending && pending === waiting) {
+      if (!s.account || s.waiting === false) return cancelWait();
+      if (s.sessions_available > 0) {
+        waiting = null;
+        await startSession(pending.profile, pending.id);
+      }
+    }
   } catch (e) {
     $("server-state").textContent = "ERROR";
     $("message").textContent = e.message;
   }
 }
-
-let queueTimer = null;
 
 function controlUrl(s) {
   return s.scoped ? `/api/session/${s.id}` : "/api/my-session";
@@ -578,8 +590,7 @@ function returnToStart() {
   ++attempt; // Late probes for this session must not change a new game.
   activeSession = launchUrl = null;
   videoState = "idle";
-  clearTimeout(queueTimer);
-  queueTimer = null;
+  waiting = null;
   sessionStorage.removeItem(tabKey);
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (modal.open) modal.close();
@@ -687,23 +698,7 @@ async function legacySession() {
   }
 }
 
-function waitForSlot(profile) {
-  queueTimer = setTimeout(async () => {
-    let available = false;
-    try { available = (await api("/api/status")).sessions_available > 0; }
-    catch { /* A failed status read does not create a session. */ }
-    if (!available) return waitForSlot(profile);
-    queueTimer = null;
-    try { await createSession(profile); }
-    catch (e) {
-      if (modal.open) modal.close();
-      $("play").disabled = false;
-      $("message").textContent = e.message;
-    }
-  }, 8000);
-}
-
-async function createSession(profile) {
+async function createSession(profile, ticket) {
   showModal();
   profile ||= requestedProfile();
   showResolution(heights[profile], true);
@@ -712,21 +707,24 @@ async function createSession(profile) {
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile })
+    body: JSON.stringify({ profile, queue_id: ticket })
   });
-  if (r.queued) {
+  if (r.cancelled) {
     modal.close();
-    // No slot free: poll until one opens and retry automatically, so a
-    // waiting player is admitted without having to click again.
-    $("message").textContent = tf("waiting", { n: r.position });
-    if (!queueTimer) waitForSlot(profile);
+    return cancelWait();
+  }
+  if (r.queued) {
+    waiting = {profile, id: r.queue_id};
+    modal.close();
+    $("message").textContent = t("waiting");
     return;
   }
   openPlayer(r.session, r.session.control_url ? null : r.play_url);
 }
 
 $("retry-video").addEventListener("click", () => connectVideo());
-$("play").addEventListener("click", async () => {
+$("play").addEventListener("click", () => startSession());
+async function startSession(profile, ticket) {
   if (!accountReady) {
     $("message").textContent = t("accountRequired");
     return;
@@ -735,6 +733,7 @@ $("play").addEventListener("click", async () => {
   btn.disabled = true;
   $("message").textContent = t("creating");
   try {
+    if (ticket) return await createSession(profile, ticket);
     if (await resumeTab()) return;
     const existing = await legacySession();
     if (existing) {
@@ -749,8 +748,11 @@ $("play").addEventListener("click", async () => {
     if (modal.open && !activeSession) modal.close();
     $("message").textContent = e.message;
   }
-  finally { btn.disabled = queueTimer !== null; }
-});
+  finally {
+    btn.disabled = Boolean(waiting);
+    if (!activeSession && $("resume").hidden) profileSelect.disabled = Boolean(waiting);
+  }
+}
 $("resume").addEventListener("click", async () => {
   $("resume").disabled = true;
   try {

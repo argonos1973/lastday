@@ -64,6 +64,14 @@ Al morir, el juego avisa al supervisor mediante `.cloud-player-died` y la plaza 
 
 `/api/status` y la consulta de una sesión leen el estado en memoria. El supervisor comprueba Docker en segundo plano; la creación, la retirada y las estadísticas de los contenedores no bloquean el bucle que reenvía el vídeo. Una plaza se reserva antes de lanzar Docker y no se reutiliza hasta que termina la retirada.
 
+Cuando las plazas están ocupadas, la cola cuenta jugadores distintos, no
+intentos. No reserva recursos ni garantiza orden de admisión. La portada
+reutiliza su consulta de estado cada cinco segundos; al quedar una plaza
+reintenta con el mismo `queue_id` y perfil. La admisión o el cierre de cuenta
+retiran el turno, que también caduca tras una hora sin consultas de espera.
+Una petición automática con un turno obsoleto no toma el control de otra
+pestaña. Un **Jugar** explícito sí permite el relevo entre dispositivos.
+
 El proxy mantiene ambos tramos de cada WebSocket con ping/pong tras 20 segundos
 sin recibir tráfico.
 En WebRTC, el vídeo y la entrada pueden seguir por UDP mientras la señalización
