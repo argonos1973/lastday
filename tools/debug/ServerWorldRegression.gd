@@ -44,7 +44,7 @@ func check_presentation(world: World, phase: String) -> void:
 	print("DEDICATED ", phase, " visuals=", visuals.size(), " sounds=", sounds.size(), " cached=", cached)
 	check(visuals.is_empty() and sounds.is_empty() and cached.is_empty(), phase + ": server loaded presentation resources")
 
-func run() -> void:
+func generate_world() -> World:
 	var network := root.get_node("NetworkManager")
 	network.is_dedicated_server = true
 	network.is_host = true
@@ -66,6 +66,11 @@ func run() -> void:
 	await world._create_map()
 	await physics_frame
 	await physics_frame
+	return world
+
+func run() -> void:
+	var world := await generate_world()
+	var network := world.net as Node
 	var animals := get_nodes_in_group("wildlife")
 	var collisions := world.find_children("*", "CollisionShape3D", true, false)
 	print("DEDICATED actions=", world.world_actions_by_id.size(), " trees=", world._tree_entries_by_id.size(),
@@ -76,7 +81,8 @@ func run() -> void:
 		for tree: Dictionary in cell:
 			if tree.has("id"):
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
-	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge"), world.rescue_helicopter]:
+	check(world.helicopters.size() == 3, "Missing aircraft")
+	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge")] + world.helicopters.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")
 

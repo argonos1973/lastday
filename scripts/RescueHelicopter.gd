@@ -30,7 +30,11 @@ const INPUT_TIMEOUT := .4
 const PEER_TIMEOUT := 8000
 const MAX_HEALTH := 600.0
 const HULL_CENTER := Vector3(0, 1.38, -.46)
+const BOAT_ID := "rescue_helicopter" # Original Cayo save key.
+const SUMMIT_ID := "summit_helicopter"
+const CITY_ID := "city_helicopter"
 
+var boat_id := BOAT_ID
 var world: Node
 var health := MAX_HEALTH
 var destroyed: bool:
@@ -87,11 +91,9 @@ var _notice_poll := 0.0
 # contract as Rowboat.pending_bot_restore.
 var pending_bot_restore := ""
 
-const BOAT_ID := "rescue_helicopter"
-
 func _ready() -> void:
 	world = get_parent()
-	_networked = world.get("net") != null and world.net.is_connected
+	_networked = world.get("net") != null and SaveGameHooks.is_multiplayer_world(world)
 	_authority = not _networked or world.net.is_host
 	_parked = global_transform
 	_target = _parked
@@ -141,6 +143,8 @@ func _ready() -> void:
 		# Do not display a duplicate at the pad while waiting for the real position.
 		visible = false
 		collision_layer = 0
+		if not world.net.is_connected:
+			await world.net.connection_succeeded
 		_subscribe.rpc_id(1)
 
 func _box(center: Vector3, size: Vector3) -> void:
@@ -208,7 +212,7 @@ func carries(peer_id: int) -> bool:
 	return peer_id != 0 and (occupant == peer_id or crew.has(peer_id))
 
 func has_crew(peer_id: int) -> bool:
-	return crew.has(peer_id)
+	return peer_id != 0 and crew.has(peer_id)
 
 func _crew_count() -> int:
 	var total := 0
@@ -218,6 +222,8 @@ func _crew_count() -> int:
 	return total
 
 func rider_position(peer_id: int) -> Vector3:
+	if peer_id == 0:
+		return global_position
 	if occupant == peer_id:
 		return pilot_position()
 	var seat := crew.find(peer_id)
@@ -230,17 +236,14 @@ func rider_pose(actor: Node) -> Dictionary:
 		return {}
 	if actor == passenger:
 		return _linkage.rider_pose(SEAT)
-	if occupant == 0:
-		# Sin piloto los mandos estan centrados: la pose neutral es la unica
-		# respuesta honesta para quien acaba de soltar el asiento.
-		return _linkage.rider_pose(SEAT)
 	var seat := -1
 	for id in crew_actors:
 		if crew_actors[id] == actor:
 			seat = crew.find(int(id))
 			break
 	if seat < 0:
-		return {}
+		# A departing pilot can still sample the centred controls for one frame.
+		return _linkage.rider_pose(SEAT) if occupant == 0 else {}
 	if seat == 0:
 		return _linkage.copilot_pose(PASSENGER_SEATS[seat])
 	# Rear bench: hands in the lap, boots flat on the cabin floor.
@@ -256,12 +259,13 @@ func boarding_distance(pos: Vector3) -> float:
 	return Vector3(absf(p.x) - 1.16, p.y, p.z + 1.24).length()
 
 func can_board_from(pos: Vector3) -> bool:
-	return not destroyed and landed and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
+	return (_authority or _serial > 0) and not destroyed and landed \
+		and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
 
 func get_interaction_text(_actor = null) -> String:
 	if destroyed:
 		return Lang.t("Helicóptero destruido", "Helicopter destroyed")
-	if reserved_by != 0 and occupant == 0:
+	if reserved_by != 0:
 		return Lang.t("Helicóptero reservado por un superviviente", "Helicopter reserved by a survivor")
 	if occupant == 0:
 		return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")
@@ -272,7 +276,7 @@ func get_interaction_text(_actor = null) -> String:
 func passenger_prompt() -> String:
 	if destroyed:
 		return Lang.t("Sin control", "Out of control")
-	if landed and rpm < .95:
+	if landed and occupant != 0 and rpm < .95:
 		return Lang.t("Arrancando rotor", "Starting rotor")
 	return Lang.t("En tierra", "Landed") if landed else "%d m  ·  %d km/h" % [
 		roundi(global_position.y), roundi(Vector2(velocity.x, velocity.z).length() * 3.6)]
@@ -280,7 +284,7 @@ func passenger_prompt() -> String:
 func interact(actor: Node) -> void:
 	if actor != world.get("player") or not can_board_from(actor.global_position):
 		return
-	if (occupant != 0 and _crew_count() >= CREW_SEATS) or (reserved_by != 0 and occupant == 0):
+	if reserved_by != 0 or (occupant != 0 and _crew_count() >= CREW_SEATS):
 		return
 	if actor.is_dead or actor.is_sleeping or actor._interact_busy or actor._consumption_pending or is_instance_valid(actor.rowing_boat):
 		return
@@ -357,11 +361,23 @@ func _alive(id: int) -> bool:
 	var proxy := _proxy(id)
 	return not is_instance_valid(proxy) or not (proxy.get_meta("proxy_dead",false) or proxy.get_meta("reconnecting",false))
 
+func _claimed_elsewhere(peer_id: int) -> bool:
+	if world.has_method("occupied_boat") and world.occupied_boat(peer_id) != null:
+		return true
+	var fleet = world.get("helicopters")
+	if fleet is Dictionary:
+		for other in fleet.values():
+			if other != self and is_instance_valid(other) and (other.carries(peer_id) or other.reserved_by == peer_id):
+				return true
+	return false
+
 func reserve_for_bot(peer_id: int) -> bool:
 	var proxy := _bot_proxy(peer_id)
 	if proxy == null or not _alive(peer_id) or occupant not in [0, peer_id] or reserved_by not in [0, peer_id] or destroyed:
 		return false
-	if proxy.global_position.distance_to(global_position) > 30.0:
+	if not landed or _crew_count() > 0 or not pending_bot_restore.is_empty() or proxy.global_position.distance_to(global_position) > 30.0:
+		return false
+	if _claimed_elsewhere(peer_id):
 		return false
 	if reserved_by == 0:
 		reserved_by = peer_id
@@ -380,22 +396,16 @@ func try_board(id: int) -> bool:
 		return false
 	if occupant != 0 and _crew_count() >= CREW_SEATS:
 		return false
-	if occupant == 0 and reserved_by not in [0, id]:
+	if reserved_by not in [0, id] or carries(id):
 		return false
-	if occupant != 0 and reserved_by not in [0, id, occupant]:
+	# A bot flies alone, even if the previous pilot left people in the cabin.
+	var bot := _bot_proxy(id)
+	if (bot != null and (occupant != 0 or _crew_count() > 0)) or (occupant != 0 and _bot_proxy(occupant) != null):
 		return false
-	if carries(id):
-		return false
-	# Un vuelo automatizado no admite pasajeros: el patrón del velero evita
-	# mezclar tripulación humana con un piloto bot que responde a su propio plan.
-	if occupant != 0 and _bot_proxy(occupant) != null and _bot_proxy(id) == null:
-		return false
-	if world.has_method("occupied_boat") and world.occupied_boat(id) != null:
+	if _claimed_elsewhere(id):
 		return false
 	var actor := _actor(id)
-	var proxy := _proxy(id)
-	if proxy == null:
-		proxy = _bot_proxy(id)
+	var proxy := bot if bot != null else _proxy(id)
 	var pos: Vector3
 	if is_instance_valid(proxy):
 		pos = proxy.global_position
@@ -409,6 +419,8 @@ func try_board(id: int) -> bool:
 		return false
 	if not can_board_from(pos):
 		return false
+	_recent_exits.erase(id)
+	crew_exit.erase(id)
 	if occupant == 0:
 		occupant = id
 		_return_point = pos
@@ -418,17 +430,15 @@ func try_board(id: int) -> bool:
 			_proxy_collision = proxy
 			add_collision_exception_with(proxy)
 		_attach_pilot()
-		_sync_pilot()
 	else:
 		var seat := crew.find(0)
 		crew[seat] = id
 		crew_return[id] = pos
-		crew_exit.erase(id)
 		if proxy is PhysicsBody3D:
 			_crew_collision[id] = proxy
 			add_collision_exception_with(proxy)
 		_sync_crew()
-		_sync_riders()
+	_sync_riders()
 	_broadcast(true)
 	return true
 
@@ -458,7 +468,7 @@ func release_disconnected_peer(id: int) -> void:
 	elif crew.has(id) and not _keep_disconnected_rider(id):
 		# Sin persistencia que reclamar, el cuerpo queda en tierra firme en
 		# vez de colgado de un asiento en vuelo o teletransportado al hangar.
-		_release_crew(id, crew_return.get(id, _return_point), true)
+		_release_crew(id, crew_return.get(id, _return_point))
 
 func _keep_disconnected_rider(peer_id: int) -> bool:
 	var proxy := _rider_proxy(peer_id)
@@ -469,7 +479,7 @@ func _keep_disconnected_rider(peer_id: int) -> bool:
 
 ## Rebind a retained body atomically before any delayed reconnect payload is sent.
 func rebind_rider(previous: int, peer_id: int) -> void:
-	if not _authority or previous == peer_id or not carries(previous):
+	if not _authority or peer_id <= 0 or not carries(previous) or carries(peer_id) or _claimed_elsewhere(peer_id):
 		return
 	if occupant == previous:
 		occupant = peer_id
@@ -519,7 +529,7 @@ func _return_to_parking() -> void:
 		# Losing the pilot must not teleport a falling wreck back to the pad.
 		_release(_return_point, false)
 		return
-	if _networked and world.net.players.has(occupant):
+	if _networked and world.net.players.has(occupant) and _bot_proxy(occupant) == null:
 		var cid := str(world.net.players[occupant].get("client_id", ""))
 		if not cid.is_empty() and global_transform.origin.distance_squared_to(_parked.origin) > 4.0:
 			_return_notice_cid = cid
@@ -535,9 +545,11 @@ func _return_to_parking() -> void:
 func _release(point: Vector3, stopped := true) -> void:
 	var old_id := occupant
 	occupant = 0
+	if reserved_by == old_id:
+		reserved_by = 0
 	landed = stopped
 	_exit = point
-	_note_exit(point)
+	_note_exit(old_id, point)
 	if stopped:
 		velocity = Vector3.ZERO
 	_yaw_rate = 0.0
@@ -557,13 +569,13 @@ func _release(point: Vector3, stopped := true) -> void:
 		world.net.players[old_id]["pos"] = point
 	_broadcast(true)
 
-func _release_crew(peer_id: int, point: Vector3, force := false) -> void:
+func _release_crew(peer_id: int, point: Vector3) -> void:
 	var seat := crew.find(peer_id)
 	if seat < 0:
 		return
 	crew[seat] = 0
 	crew_exit[peer_id] = point
-	_note_exit(point)
+	_note_exit(peer_id, point)
 	_detach_crew_actor(peer_id, point)
 	var collision = _crew_collision.get(peer_id)
 	_crew_collision.erase(peer_id)
@@ -604,15 +616,6 @@ func _detach_pilot() -> void:
 		if passenger.get("rowing_boat") == self:
 			passenger.end_rowing(_exit)
 	passenger = null
-
-func _sync_pilot() -> void:
-	var pos := pilot_position()
-	var proxy := _proxy(occupant)
-	if is_instance_valid(proxy):
-		proxy.global_position = pos
-	if _networked and world.net.players.has(occupant):
-		world.net.players[occupant]["pos"] = pos
-		world.net.players[occupant]["rot"] = rotation.y
 
 func _sync_riders() -> void:
 	if occupant != 0:
@@ -657,12 +660,14 @@ func _sync_crew() -> void:
 		if id == 0:
 			continue
 		var actor := _actor(id)
-		if actor == null or actor.get("third_person_model") == null or actor.get("is_dead") == true:
+		if not is_instance_valid(actor) or actor.get("third_person_model") == null or actor.get("is_dead") == true:
 			continue
-		if crew_actors.get(id) != actor:
-			crew_actors[id] = actor
+		if crew_actors.get(id) != actor or actor.get("rowing_boat") != self:
 			if actor.get("rowing_boat") != self:
 				actor.begin_rowing(self)
+				if actor.get("rowing_boat") != self:
+					continue
+			crew_actors[id] = actor
 			if actor is PhysicsBody3D:
 				add_collision_exception_with(actor)
 		actor.global_position = seat_position(seat)
@@ -676,7 +681,7 @@ func rider_save_state(peer_id: int) -> Dictionary:
 	if not carries(peer_id):
 		return {}
 	var shore := return_position_for(peer_id)
-	return {"boat_id": BOAT_ID, "seat": -1 if occupant == peer_id else crew.find(peer_id),
+	return {"boat_id": boat_id, "seat": -1 if occupant == peer_id else crew.find(peer_id),
 		"return": [shore.x, shore.y, shore.z]}
 
 static func _saved_vector(value: Variant) -> Vector3:
@@ -689,7 +694,7 @@ static func _saved_vector(value: Variant) -> Vector3:
 
 ## Reserve a saved seat without replacing another rider or trusting a client's position.
 func restore_rider(peer_id: int, state: Dictionary) -> bool:
-	if not _authority or peer_id == 0 or str(state.get("boat_id", "")) != BOAT_ID:
+	if not _authority or peer_id == 0 or str(state.get("boat_id", "")) != boat_id or _claimed_elsewhere(peer_id):
 		return false
 	var seat := int(state.get("seat", -2))
 	var shore := _saved_vector(state.get("return"))
@@ -721,10 +726,11 @@ func save_state() -> Dictionary:
 	# including if the game was saved during the descent.
 	var pose := global_transform if destroyed else _parked
 	var p := pose.origin
-	var data := {"pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
+	var data := {"boat_id":boat_id, "pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
 		"health":health, "falling":destroyed and not landed}
 	var cid := _return_notice_cid
-	if cid.is_empty() and not destroyed and not landed and occupant > 0 and _networked and world.net.players.has(occupant):
+	if cid.is_empty() and not destroyed and not landed and occupant > 0 and _networked \
+			and world.net.players.has(occupant) and _bot_proxy(occupant) == null:
 		# Un reinicio ahora reanuda la aeronave en el aparcamiento, no donde vuela:
 		# el piloto merece saber por que.
 		cid = str(world.net.players[occupant].get("client_id", ""))
@@ -732,9 +738,9 @@ func save_state() -> Dictionary:
 		data["return_notice"] = cid
 		data["return_pos"] = [_parked.origin.x, _parked.origin.y, _parked.origin.z]
 	var manager = world.get("survivor_bot_mgr")
-	if not pending_bot_restore.is_empty():
+	if not destroyed and not pending_bot_restore.is_empty():
 		data["bot_journey"] = pending_bot_restore
-	elif reserved_by != 0 and manager != null and manager.has_method("save_boat_journey"):
+	elif not destroyed and reserved_by != 0 and manager != null and manager.has_method("save_boat_journey"):
 		# La aeronave no reanuda el vuelo tras un reinicio: el bot recupera su
 		# cuerpo en tierra junto al aparato y vuelve a planificar la salida.
 		data["bot_journey"] = manager.save_boat_journey(self)
@@ -742,7 +748,7 @@ func save_state() -> Dictionary:
 
 func restore_state(state: Dictionary) -> void:
 	var coords = state.get("pos")
-	if not _authority or occupant or not coords is Array or coords.size()!=3:
+	if not _authority or occupant or str(state.get("boat_id", boat_id)) != boat_id or not coords is Array or coords.size()!=3:
 		return
 	var p := Vector3(float(coords[0]), float(coords[1]), float(coords[2]))
 	var yaw := float(state.get("yaw", 0.0))
@@ -762,7 +768,7 @@ func restore_state(state: Dictionary) -> void:
 	var rp = state.get("return_pos")
 	if rp is Array and rp.size() == 3:
 		_return_notice_pos = Vector3(float(rp[0]), float(rp[1]), float(rp[2]))
-	pending_bot_restore = str(state.get("bot_journey", ""))
+	pending_bot_restore = "" if destroyed else str(state.get("bot_journey", ""))
 	_broadcast(true)
 
 func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
@@ -819,18 +825,26 @@ func _ground(p: Vector3, reach: float) -> Vector3:
 # logically: a door beside a very recent exit is skipped for a few seconds.
 const EXIT_DOORS := [Vector3(2.12, 0, -1.23), Vector3(-2.12, 0, -1.23),
 	Vector3(2.12, 0, .30), Vector3(-2.12, 0, .30)]
-var _recent_exits: Array = []
+# A full flight has five people and only four doors. The last person can
+# step forward beside the nose, still within reach of a cockpit door.
+const EXIT_SPOTS := EXIT_DOORS + [Vector3(2.12, 0, -2.7), Vector3(-2.12, 0, -2.7)]
+var _recent_exits: Dictionary = {}
 
-func _note_exit(p: Vector3) -> void:
+func _note_exit(id: int, p: Vector3) -> void:
 	if not p.is_finite():
 		return
-	_recent_exits.append([p, Time.get_ticks_msec()])
-	while _recent_exits.size() > 8:
-		_recent_exits.pop_front()
+	_recent_exits.erase(id)
+	_recent_exits[id] = [p, Time.get_ticks_msec()]
+	# Keep recent exits in motion packets in case they overtake a reliable
+	# seat change, but never accumulate every visitor since server startup.
+	if _recent_exits.size() > 8:
+		var oldest: int = _recent_exits.keys()[0]
+		_recent_exits.erase(oldest)
+		crew_exit.erase(oldest)
 
 func _exit_blocked(p: Vector3) -> bool:
 	var now := Time.get_ticks_msec()
-	for entry in _recent_exits:
+	for entry in _recent_exits.values():
 		if now - int(entry[1]) < 4000 and (entry[0] as Vector3).distance_to(p) < 1.2:
 			return true
 	return false
@@ -844,7 +858,7 @@ func _exit_point_at(xform: Transform3D, reach := .78) -> Vector3:
 	q.exclude = _exclude_rids()
 	q.collision_mask = FLIGHT_MASK
 	var fallback := Vector3.INF
-	for door in EXIT_DOORS:
+	for door in EXIT_SPOTS:
 		var p := _ground(xform * door, reach)
 		if not p.is_finite():
 			continue
@@ -902,7 +916,7 @@ func _land() -> bool:
 ## Direct control write, mirroring the sailboat's accept_input: the autopilot
 ## result feeds the same input channel a networked pilot's stick would.
 func accept_input(peer_id: int, axes: Vector4) -> void:
-	if not _authority or peer_id != occupant or not axes.is_finite():
+	if not _authority or destroyed or occupant == 0 or peer_id != occupant or not axes.is_finite():
 		return
 	_controls = axes.clampf(-1.0, 1.0)
 	_input_age = 0.0
@@ -1080,6 +1094,8 @@ func _crash_exit() -> Vector3:
 			p.y = water
 		else:
 			continue
+		if _exit_blocked(p):
+			continue
 		clearance.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP*1.07)
 		if space.intersect_shape(clearance,1).is_empty():
 			return p + Vector3.UP*.09
@@ -1088,6 +1104,7 @@ func _crash_exit() -> Vector3:
 
 func _finish_crash() -> void:
 	landed = true
+	reserved_by = 0
 	rpm = 0.0
 	velocity = Vector3.ZERO
 	_parked = global_transform
@@ -1194,7 +1211,7 @@ func _release_dead_crew() -> void:
 			continue
 		if _keep_disconnected_rider(int(id)):
 			continue
-		_release_crew(int(id), crew_return.get(int(id), _return_point), true)
+		_release_crew(int(id), crew_return.get(int(id), _return_point))
 
 func _physics_process(delta: float) -> void:
 	if _networked and not world.net.is_connected:
@@ -1202,7 +1219,7 @@ func _physics_process(delta: float) -> void:
 	if _authority:
 		_poll_return_notice(delta)
 		if reserved_by != 0 and not _alive(reserved_by) and not carries(reserved_by):
-			reserved_by = 0
+			release_reservation(reserved_by)
 		_release_dead_crew()
 		if occupant and not _alive(occupant):
 			_return_to_parking()
@@ -1288,15 +1305,10 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	_serial += 1
 	# Durability travels with motion too, so a newer motion packet overtaking
 	# a reliable damage event cannot discard the condition change.
-	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit, impact, health, crew.duplicate(), reserved_by]
-	if occupant:
-		state.append(_controls)
-	# Los desembarcos de cabina se replican siempre, con o sin piloto: el
-	# cliente coloca al pasajero en su propia salida, no en la del piloto.
-	var exits := {}
-	for rider in crew_exit:
-		exits[int(rider)] = crew_exit[rider]
-	state.append(exits)
+	# Controls keep their slot even after the pilot leaves: passenger exits
+	# must not shift one field to the left on the very last disembarkation.
+	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit, impact,
+		health, crew.duplicate(), reserved_by, _controls, crew_exit.duplicate()]
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -1313,7 +1325,7 @@ func _event(state: Array) -> void:
 
 @rpc("authority", "unreliable_ordered")
 func _motion(state: Array) -> void:
-	if _authority or state.size() < 8 or state[0] <= _serial:
+	if _authority or not world.net.is_connected or state.size() < 8 or state[0] <= _serial:
 		return
 	var live := _serial > 0
 	_serial = state[0]
@@ -1341,6 +1353,11 @@ func _motion(state: Array) -> void:
 			_attach_pilot()
 	if state.size() > 13 and state[13] is Dictionary:
 		crew_exit = (state[13] as Dictionary).duplicate()
+	elif state.size() == 13 and state[12] is Dictionary:
+		# The first cabin build omitted controls for an empty pilot seat.
+		crew_exit = (state[12] as Dictionary).duplicate()
+	else:
+		crew_exit.clear()
 	if next_crew.size() == CREW_SEATS and next_crew != crew:
 		# Riders leaving their seat detach at their exit point; new riders
 		# attach in _sync_crew once their puppet exists on this client.
@@ -1350,7 +1367,9 @@ func _motion(state: Array) -> void:
 		crew = next_crew.duplicate()
 		_sync_crew()
 	if occupant and occupant != local_peer():
-		_controls = state[12] if state.size() > 12 else Vector4.ZERO
+		# Before cabin seats existed, controls followed health directly.
+		var axes_index := 10 if state.size() > 10 and state[10] is Vector4 else 12
+		_controls = state[axes_index] if state.size() > axes_index and state[axes_index] is Vector4 else Vector4.ZERO
 
 func _update_instruments(delta: float) -> void:
 	if passenger != world.player or passenger._flight_view == null or passenger._flight_view.mode == Cockpit.EXTERIOR:
@@ -1370,7 +1389,7 @@ func _update_instruments(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_sync_crew()
-	if not occupant and rpm == 0 and not _engine.playing:
+	if not occupant and crew_actors.is_empty() and rpm == 0 and not _engine.playing:
 		return
 	var local_speed := global_basis.inverse() * velocity
 	var lean := Vector3(local_speed.z*.006,0,_yaw_rate*.13-local_speed.x*.013) if not landed else Vector3.ZERO

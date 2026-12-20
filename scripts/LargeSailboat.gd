@@ -52,6 +52,7 @@ const VESSEL_NAME := "Aurora"
 var _wheel: Node3D
 var _anchor: Node3D
 var _console: AuroraConsole
+var _camera_hull: TriangleMesh
 var _local_bunk := false
 var _last_tender_id := "easttender"
 const LARGE_LENGTH := 15.1
@@ -76,6 +77,11 @@ const WHEEL_RADIUS := 0.42
 # habitable y la máscara de agua. El nuevo casco no modifica la colisión.
 const CRUISER_STERN := -7.45
 const CRUISER_BOW := 7.55
+const AFT_DECK := -6.0
+const FOREDECK := 5.20
+const RAIL_MARGIN := .20
+const WHEEL_REACH := 1.2
+const OVERBOARD_SPEED := 3.0
 const CRUISER_SECTIONS := [Vector3(.24, .66, 6.40), Vector3(1.06, 1.0, 3.40),
 	Vector3(1.38, 1.13, 0), Vector3(1.31, 1.29, -3.40), Vector3(.61, 1.74, -7.20)]
 const SHEET_GUIDE_Y := 4.02
@@ -128,6 +134,8 @@ var anchor_depth := 0.0
 var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
 var towed_boat_id := ""
 var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
+var _walk_time: Dictionary = {}
+var _water_exit: Dictionary = {}
 var sails_lowered := true
 var cabin_lights := false:
 	set(on):
@@ -151,6 +159,7 @@ var _station_peer := 0
 var _station_slot := -1
 var _station_food: Item
 var _station_action := ""
+var _station_close_up := false
 var _pending_station := ""
 var _station_remaining := 0.0
 var _pan_fish := false
@@ -248,6 +257,16 @@ func _create_visual() -> Node3D:
 			cloth.set_shader_parameter("cloth", Color(.98, .98, .97))
 	var fittings: Node3D = load("res://assets/models/props/sloop_deckhouse.glb").instantiate()
 	assembly.add_child(fittings)
+	# Only the rig is scaled from Esperanza. Cache the fixed geometry in
+	# Aurora metres, without a moving triangle collider on the server.
+	var deck := fittings.find_child("Deckhouse", true, false) as MeshInstance3D
+	var hull := fittings.find_child("TimberHull", true, false) as MeshInstance3D
+	var mast := rig.find_child("Rig", true, false) as MeshInstance3D
+	var faces := deck.mesh.get_faces()
+	faces.append_array(hull.mesh.get_faces())
+	faces.append_array(rig.transform * mast.mesh.get_faces())
+	_camera_hull = TriangleMesh.new()
+	_camera_hull.create_from_faces(faces)
 	_apply_cruiser_finish(fittings)
 	_wheel = fittings.find_child("Wheel", true, false)
 	_anchor = fittings.find_child("Anchor", true, false)
@@ -436,13 +455,46 @@ func _boarding_distance_local(local: Vector3) -> float:
 
 
 func can_board_from(pos: Vector3) -> bool:
-	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 \
-		and boarding_distance(pos) <= LARGE_BOARD_DISTANCE
+	if not (_networked() or _authority()) or not pos.is_finite() or absf(pos.y - global_position.y) > 3.0:
+		return false
+	var distance := boarding_distance(pos)
+	if pos.y > EastCoastRef.WATER_Y:
+		return distance <= LARGE_BOARD_DISTANCE # Reach the outer walkway.
+	# Swimmers can grab the outside of the hull, not climb up through the keel.
+	var depth := EastCoastRef.WATER_Y - pos.y
+	return distance > 0.0 and distance <= 3.0 and depth <= PlayerController.SWIM_SUBMERGED + .25
 
 
-func get_interaction_text(_actor = null) -> String:
+func _boarding_clear(sender: int) -> bool:
+	if carries(sender):
+		return false
+	if _bot_proxy(sender) != null:
+		return true # The parent checks the bot's shore position.
+	var body := _actor_for(sender) if sender == local_peer() else _rider_proxy(sender)
+	# A dedicated server can have a registered peer before its body exists.
+	var pos: Vector3 = body.global_position if body != null else world.net.players[sender].get("pos", Vector3.INF)
+	if not can_board_from(pos) or (body != null and (body.get("is_jumping") == true or body.get("_is_falling_from_height") == true)):
+		return false
+	if pos.y > EastCoastRef.WATER_Y:
+		# Only a real shore or walkway supports the longer boarding reach.
+		# The hull origin is below the surface, even on the splashdown frame.
+		var ground := _shore_hit(pos)
+		return not ground.is_empty() and absf(ground.position.y - pos.y) <= .25
+	var local := to_local(pos)
+	var side := to_global(Vector3(clampf(local.x, -LARGE_HALF_BEAM, LARGE_HALF_BEAM), .65,
+		clampf(local.z, CRUISER_STERN, CRUISER_BOW)))
+	var surface := Vector3(pos.x, EastCoastRef.WATER_Y, pos.z)
+	var ray := PhysicsRayQueryParameters3D.create(surface, side, 1)
+	ray.hit_from_inside = true
+	ray.exclude = [get_rid(), body.get_rid()] if body is CollisionObject3D else [get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func get_interaction_text(actor = null) -> String:
 	if reserved_by != 0 and occupant != reserved_by:
 		return GameLang.t("Aurora · crucero reservado por un superviviente", "Aurora · cruising yacht reserved by a survivor")
+	if actor != null and actor.get("_is_swimming") == true and (occupant == 0 or (_crew_count() < CREW_SEATS and _bot_proxy(occupant) == null)):
+		return GameLang.t("Aurora · [J] volver a subir", "Aurora · [J] climb back aboard")
 	if anchored:
 		return GameLang.t("Aurora · fondeado - [F] subir", "Aurora · at anchor - [F] board")
 	if occupant == 0:
@@ -515,8 +567,11 @@ func rider_pose(actor: Node) -> Dictionary:
 
 
 func is_at_helm(peer_id: int) -> bool:
-	# Quien gobierna el barco es el occupant (asiento -1, timón).
-	return occupant != 0 and occupant == peer_id and not occupant_standing
+	return occupant != 0 and occupant == peer_id and not occupant_standing and not sleepers.has(peer_id)
+
+
+func _near_wheel(feet: Vector3) -> bool:
+	return feet.distance_to(Vector3(0, COCKPIT_SOLE, -5.10)) <= WHEEL_REACH
 
 
 func _cabin_rect_blocked(local: Vector2, center: Vector2, half: Vector2, margin := .25) -> bool:
@@ -586,16 +641,19 @@ func side_deck_height(local: Vector2) -> float:
 
 
 func boat_local_walkable(local: Vector2) -> bool:
+	if not local.is_finite() or local.y < CRUISER_STERN + RAIL_MARGIN or local.y > 7.0 \
+			or absf(local.x) > deck_half_width(local.y) - RAIL_MARGIN:
+		return false
 	# Leave room around the windlass instead of walking through its spindle.
-	if absf(local.x) < .42 and local.y >= 6.30 and local.y <= 7.0:
-		return false
-	if local.y < -5.55 or local.y > 7.0 or absf(local.x) > deck_half_width(local.y) - .20:
-		return false
-	if local.y > 6.32 and absf(local.x) < .27:
-		return false # Anchor and bow roller.
+	if local.y > FOREDECK:
+		return local.y < 6.30 or absf(local.x) >= .42
+	if local.y <= AFT_DECK:
+		return true
+	if local.y < -5.55:
+		return absf(local.x) >= 1.64
 	# Cockpit benches, wheel pedestal and cabin furniture are solid. The
 	# steps at the front of the well are the only crossing to the side decks.
-	if local.y < -1.20 and absf(local.x) <= .51:
+	if local.y < -1.20 and absf(local.x) <= .60:
 		if absf(local.x) < .34 and absf(local.y + 4.58) < .36:
 			return false
 		return true
@@ -607,28 +665,47 @@ func boat_local_walkable(local: Vector2) -> bool:
 		return true
 	if _cabin_floor_walkable(local):
 		return true
-	if local.y < .78 and absf(local.x) >= 1.64:
-		return true
-	if local.y <= 5.20:
-		return absf(local.x) >= cabin_half_width(local.y) + .20
-	return true
+	return absf(local.x) >= cabin_half_width(local.y) + .20
 
 
 func boat_local_path_clear(from: Vector2, to: Vector2) -> bool:
 	# Los extremos por sí solos permitirían saltar del camarote a la cubierta
 	# lateral atravesando el costado; la trayectoria también debe ser caminable.
+	if not boat_local_walkable(from) or not boat_local_walkable(to):
+		return false
 	var steps := maxi(1, ceili(from.distance_to(to) / .08))
-	for i in range(1, steps + 1):
+	for i in range(1, steps):
 		if not boat_local_walkable(from.lerp(to, float(i) / steps)):
 			return false
 	return true
 
 
-func _offset_overboard(off: Vector3) -> bool:
-	return absf(off.x) > 2.08 or off.z < -6.55 or off.z > 7.25
+func clamp_boat_local_move(current: Vector2, desired: Vector2) -> Vector2:
+	# The side decks bend and narrow to 16 cm of usable centreline. Slide
+	# along the rail on the way out and the cabin on the way back. Only
+	# correct a single stride, never snap from the well onto a side deck.
+	var stride := desired - current
+	if absf(stride.y) > .0001 and stride.length() < .5 and boat_deck_height(current) > 1.5 \
+			and desired.y > AFT_DECK and absf(current.x) >= .38:
+		var inner := cabin_half_width(desired.y) + .20
+		var outer := deck_half_width(desired.y) - RAIL_MARGIN
+		var rounding_bow := current.y > FOREDECK and stride.y < 0.0 and absf(stride.x) < absf(stride.y)
+		if rounding_bow or not boat_local_walkable(desired):
+			var x := clampf(absf(desired.x), inner + .005, outer - .005)
+			var along := Vector2(signf(current.x) * x, desired.y)
+			if absf(along.x - current.x) <= stride.length() + .005 and boat_local_path_clear(current, along):
+				return along
+	return super(current, desired)
 
 
 func boat_deck_height(local: Vector2) -> float:
+	if local.y <= AFT_DECK and absf(local.x) >= .195 and absf(local.x) <= 1.465:
+		# The three lazarette lids are level, not cambered like the deck.
+		var slat := -6.06 + .41 * clampf(roundf((local.y + 6.06) / .41), -2.0, 0.0)
+		if absf(local.y - slat) <= .19:
+			return side_deck_height(Vector2(.83, slat)) + .034
+	if local.y <= AFT_DECK or local.y > FOREDECK:
+		return side_deck_height(local)
 	if local.y >= -.20 and local.y <= .44 and absf(local.x) > .715 and absf(local.x) < 1.575:
 		var step := clampi(int(floor((absf(local.x) - .715) / .21)) + 1, 1, 4)
 		return lerpf(COCKPIT_SOLE, side_deck_height(Vector2(1.57, .10)), float(step) / 4)
@@ -640,7 +717,7 @@ func boat_deck_height(local: Vector2) -> float:
 		return CABIN_SOLE
 	if _cabin_floor_walkable(local):
 		return CABIN_SOLE
-	if local.y > 5.20 or absf(local.x) >= (1.575 if local.y < .78 else cabin_half_width(local.y) + .20):
+	if absf(local.x) >= (1.575 if local.y < .78 else cabin_half_width(local.y) + .20):
 		return side_deck_height(local)
 	return COCKPIT_SOLE
 
@@ -650,13 +727,135 @@ func boat_local_requires_crouch(_local: Vector2) -> bool:
 	return false
 
 
-func request_toggle_stand() -> void:
-	# En el crucero E no intercambia el timón: el timonel se levanta y puede
-	# caminar por cubierta o entrar al camarote. Al pulsar E de nuevo vuelve.
-	if _authority():
-		request_action(local_peer(), "stand")
+func open_transom(feet: Vector2) -> bool:
+	return feet.y <= CRUISER_STERN + .27 and absf(feet.x) >= .65 and absf(feet.x) <= 1.45
+
+
+func _rail_direction(feet: Vector2) -> Vector3:
+	if not boat_local_walkable(feet) or boat_deck_height(feet) < 1.5:
+		return Vector3.ZERO
+	if feet.y <= -6.35 and absf(feet.x) <= 1.5:
+		return Vector3.FORWARD # -Z is the stern
+	if feet.y >= 6.1 and absf(feet.x) >= .42:
+		return Vector3.BACK
+	if deck_half_width(feet.y) - absf(feet.x) <= .62:
+		return Vector3.RIGHT * signf(feet.x)
+	return Vector3.ZERO
+
+
+func _leave_for_water(sender: int, jump: bool) -> void:
+	if not standing_offset(sender).is_finite() or sleepers.has(sender) or _station_peer == sender:
+		return
+	var feet := _standing_position_for(sender)
+	var point := Vector2(feet.x, feet.z)
+	var direction := _rail_direction(point)
+	if direction.is_zero_approx() or (not jump and not open_transom(point)) or not _rate_ok(sender):
+		return
+	var actor := _actor_for(sender)
+	if actor != null and (actor.get("is_sitting") == true or actor.get("is_prone") == true \
+			or actor.get("is_sleeping") == true or (jump and (actor.get("_is_aiming") == true or actor.get("_is_fishing") == true))):
+		return
+	var saved_stats := {}
+	if sender == local_peer():
+		if jump and (actor == null or actor.stats.energy < actor.min_jump_stamina):
+			return
 	else:
-		_remote_action("stand")
+		var state: Dictionary = world.net.players[sender]
+		if state.get("sitting", false) or state.get("prone", false) or (jump and state.get("is_aiming", false)):
+			return
+		var proxy := _rider_proxy(sender)
+		if jump and proxy != null:
+			var stats = proxy.get_meta("saved_extra", {}).get("stats_extra", {})
+			if not stats is Dictionary:
+				return
+			saved_stats = stats
+			var energy = saved_stats.get("energy", 100.0)
+			if not (energy is float or energy is int) or not is_finite(energy) or energy < PlayerController.DEFAULT_JUMP_STAMINA:
+				return
+	# No target or velocity comes from the client. Derive both from this
+	# sailor's accepted deck point and the moving, turning hull.
+	feet.y = boat_deck_height(point)
+	var origin := to_global(feet)
+	var drift := velocity + (Vector3.UP * yaw_rate).cross(origin - global_position)
+	var outward := global_basis * direction
+	# Above hull speed wave drag brakes the transom hard during flight.
+	# Compensate for the lost headway only when leaping against it.
+	var excess := maxf(0.0, -drift.dot(outward) - HULL_SPEED)
+	var push := outward * (OVERBOARD_SPEED + .5 * excess)
+	var rise := PlayerController.RAIL_JUMP_FORCE if jump else 0.0
+	var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	var height := origin.y - EastCoastRef.WATER_Y
+	var flight := (rise + sqrt(rise * rise + 2.0 * gravity * height)) / gravity
+	var water := origin + drift * flight + push * (flight - (PlayerController.RAIL_RISE_SECONDS if jump else 0.0))
+	water.y = EastCoastRef.WATER_Y
+	if not water.is_finite() or not EastCoastRef.BOUNDS.has_point(Vector2(water.x, water.z)) \
+			or EastCoastRef.pier_hull_blocked(water) or world.get_sea_walk_depth_at(water) <= .1 or not _exit_clear(water):
+		return
+	var path := PhysicsRayQueryParameters3D.create(origin + Vector3.UP, water + Vector3.UP * .6, 1)
+	path.exclude = [get_rid(), actor.get_rid()] if actor is CollisionObject3D else [get_rid()]
+	if not get_world_3d().direct_space_state.intersect_ray(path).is_empty():
+		return
+	# Persist a safe water position even if the peer vanishes in flight.
+	# Only the reliable release snapshot carries the initial impulse.
+	_water_exit = {"peer": sender, "origin": origin, "drift": drift, "push": push, "jump": jump}
+	if sender != local_peer():
+		# Preserve the charge on an immediate disconnect. The next inventory
+		# snapshot replaces this value with the client's absolute energy.
+		if saved_stats.has("energy"):
+			saved_stats.energy -= PlayerController.DEFAULT_JUMP_STAMINA
+		_request_times[sender] += ceili(flight * 1000) - 250 # No reboarding before splashdown.
+	if sender == occupant:
+		exit_position = water
+		_release_passenger()
+		_send_state()
+	else:
+		_release_crew(sender, water)
+	_launch_local_sailor(_water_exit)
+	_water_exit = {}
+
+
+func _launch_local_sailor(event: Dictionary) -> void:
+	if event.get("peer") != local_peer():
+		return
+	var actor := _actor_for(local_peer())
+	if is_instance_valid(actor):
+		actor.begin_water_exit(event.origin, event.drift, event.push, event.jump)
+
+
+func request_toggle_stand() -> void:
+	deck_command("stand")
+
+
+func _stand_or_take_wheel(sender: int, action: String) -> void:
+	if not carries(sender) or sleepers.has(sender):
+		return
+	if not standing_offset(sender).is_finite():
+		if action not in ["stand", "leave_helm"] or not _rate_ok(sender):
+			return
+		if sender == occupant:
+			_axis = Vector2.ZERO
+			occupant_standing = true
+			# Step out beside the wheel so forward leads to the open door.
+			_stand_offset = Vector3(.50, COCKPIT_SOLE, -5.16)
+		else:
+			var bench := _seat_origin(crew.find(sender))
+			crew_offsets[sender] = Vector3(signf(bench.x) * .50, COCKPIT_SOLE, bench.z)
+		_send_state()
+		return
+	if action == "leave_helm" or not _near_wheel(_standing_position_for(sender)):
+		return
+	if sender != occupant and occupant != 0 and _peer_alive(occupant):
+		return
+	var actor := _actor_for(sender)
+	if actor != null and not bool(actor.get("is_puppet")) and not actor.prepare_to_row():
+		return
+	if sender != occupant:
+		_swap_helm(sender)
+	elif _rate_ok(sender):
+		occupant_standing = false
+		_stand_offset = Vector3.ZERO
+		_axis = Vector2.ZERO
+		_send_state()
 
 
 func station_position(station: String) -> Vector3:
@@ -691,18 +890,14 @@ func is_sheltered(local_pos: Vector3) -> bool:
 		and local_pos.y < 3.45
 
 
-func cabin_camera_position(feet: Vector3, behind: Vector3, low: bool) -> Vector3:
-	var eye := feet + behind * 1.90 + Vector3.UP.cross(behind) * .52
-	eye.y = 2.45 if low else 3.30
-	# The raked windscreen curves inboard above the forward bunks.
-	eye.z = clampf(eye.z, 1.07, 4.76 if low else 4.65)
-	var half_width := cabin_half_width(eye.z) * .88 - .19
-	half_width -= (.15 if low else .30) * smoothstep(3.10, 4.65, eye.z)
-	eye.x = clampf(eye.x, -minf(half_width, .82) if eye.z < 2.04 else -half_width, half_width)
-	# Keep the mast out of the lens when orbiting between the bunks.
-	if absf(eye.z - MAST_POS.z) < .31 and absf(eye.x) < .34:
-		eye.x = .34 if feet.x >= 0.0 else -.34
-	return eye
+func deck_camera_position(eye: Vector3, desired: Vector3) -> Vector3:
+	# Both points are in the heeled visual frame. Shorten the boom without
+	# changing the look direction, even at the doorway or under the roof.
+	if _camera_hull != null:
+		var hit := _camera_hull.intersect_segment(eye, desired)
+		if not hit.is_empty():
+			return (hit.position as Vector3).move_toward(eye, .16)
+	return desired
 
 
 func nearest_portlight(local_pos: Vector3) -> Vector3:
@@ -882,8 +1077,8 @@ func _nearest_free_bunk(local: Vector3, max_distance := 1.45) -> int:
 ## A dedicated server has no rendered player. Its accepted walking offset is
 ## the authoritative position for deck actions, including bunk proximity.
 func _actor_local_on_deck(peer_id: int) -> Vector3:
-	if _authority() and _networked() and peer_id != local_peer() and peer_id == occupant and occupant_standing:
-		return _stand_offset
+	if _authority() and _networked() and peer_id != local_peer():
+		return standing_offset(peer_id)
 	var actor := _actor_for(peer_id)
 	return to_local(actor.global_position) if actor != null else Vector3.INF
 
@@ -926,6 +1121,8 @@ func sleep_in_cabin(peer_id: int) -> bool:
 		# Mientras duerme no está de pie: la sincronización y la pose usan la
 		# litera exacta. Al despertar volverá al pasillo junto a esa litera.
 		occupant_standing = false
+	else:
+		crew_offsets.erase(peer_id)
 	_send_state()
 	return true
 
@@ -941,10 +1138,12 @@ func wake_up(peer_id: int) -> bool:
 		return false
 	var data = sleepers[peer_id]
 	sleepers.erase(peer_id)
+	var bunk := int(data.get("bunk", 0)) if data is Dictionary else 0
 	if peer_id == occupant:
 		occupant_standing = true
-		var bunk := int(data.get("bunk", 0)) if data is Dictionary else 0
 		_stand_offset = _bunk_aisle_position(bunk)
+	elif has_crew(peer_id):
+		crew_offsets[peer_id] = _bunk_aisle_position(bunk)
 	_send_state()
 	return true
 
@@ -1012,11 +1211,15 @@ func viewing_instruments() -> bool:
 		and not sleepers.has(local_peer()) and (_station_action.is_empty() or occupant != local_peer())
 
 
+func release_station_view() -> void:
+	_station_close_up = false
+
+
 func frame_station(camera: Camera3D) -> bool:
 	if viewing_instruments():
 		_console.frame(camera)
 		return true
-	if visual == null or occupant != local_peer() or not station_target().is_finite():
+	if visual == null or occupant != local_peer() or not _station_close_up:
 		return false
 	# Look past the sailor, not through the mast or the cabin wall.
 	var fishing := _station_action == "troll"
@@ -1171,6 +1374,7 @@ func _show_station(action: String, seconds: float) -> void:
 	if _station_action == action:
 		return
 	_station_action = action
+	_station_close_up = not action.is_empty()
 	if occupant == local_peer() and is_instance_valid(world.get("hud")):
 		if action.is_empty():
 			world.hud.hide_countdown()
@@ -1707,14 +1911,35 @@ func passage_speed_estimate() -> float:
 
 
 func accept_input(sender: int, axis: Vector2) -> void:
-	# Timón: solo quien está al timón (occupant, asiento -1) gobierna el
-	# barco. Ni los pasajeros de la bañera ni quien duerme en el camarote
-	# pueden moverlo. Fondeado, el timón no responde (ancla echada).
-	if (anchored and not occupant_standing) or sleepers.has(sender):
+	if not _authority() or not carries(sender) or sleepers.has(sender) or not axis.is_finite():
 		return
-	if occupant != 0 and sender != occupant:
+	var feet := standing_offset(sender)
+	if not feet.is_finite():
+		if sender == occupant and not anchored and absf(axis.x) <= 1.0 and absf(axis.y) <= 1.0:
+			super(sender, axis)
 		return
-	super(sender, axis)
+	if not boat_local_walkable(axis):
+		return
+	var current := Vector2(feet.x, feet.z)
+	var target := axis
+	# A 10 Hz packet is an absolute point, never a helm axis or an exit.
+	# Budget by berth and elapsed time, allowing jitter but not a teleport
+	# across the deck or a burst of packets to bypass the walking speed.
+	var remote := _networked() and sender != local_peer() and _bot_proxy(sender) == null
+	var seat := crew.find(sender)
+	var now := Time.get_ticks_msec() * .001
+	var rate := PlayerController.BOAT_WALK_SPEED * 1.35
+	var credit := clampf((now - float(_walk_time.get(seat, now - .3))) * rate, 0.0, .60)
+	if remote:
+		target = current.move_toward(target, credit)
+	var next := clamp_boat_local_move(current, target)
+	if remote:
+		_walk_time[seat] = now - maxf(0.0, credit - current.distance_to(next)) / rate
+	var offset := Vector3(next.x, boat_deck_height(next), next.y)
+	if sender == occupant:
+		_stand_offset = offset
+	else:
+		crew_offsets[sender] = offset
 
 
 # ================================================================ acciones
@@ -1745,6 +1970,10 @@ func deck_command(action: String) -> void:
 						"Bring an empty, stopped rowboat alongside Aurora to attach it.")
 	elif action in ["cabin", "sleep", "use_bunk"]:
 		reason = sleep_block_reason(local_peer())
+	elif action == "overboard":
+		var feet := _standing_position_for(local_peer())
+		if _rail_direction(Vector2(feet.x, feet.z)).is_zero_approx():
+			reason = GameLang.t("Acércate a la borda para saltar al agua.", "Move to the rail to jump into the water.")
 	if not reason.is_empty():
 		var actor := _actor_for(local_peer())
 		if actor != null and actor.has_signal("notice"):
@@ -1793,7 +2022,7 @@ func _standing_position_for(peer_id: int) -> Vector3:
 	var actual := _actor_local_on_deck(peer_id)
 	if actual.is_finite() and boat_local_walkable(Vector2(actual.x, actual.z)):
 		return actual
-	return _stand_offset
+	return standing_offset(peer_id)
 
 
 func deck_controls() -> PackedStringArray:
@@ -1809,12 +2038,13 @@ func deck_controls() -> PackedStringArray:
 		controls.append(GameLang.t("G: levar ancla", "G: weigh anchor") if anchored else GameLang.t("G: echar ancla", "G: drop anchor"))
 	controls.append(GameLang.t("Mayús+L: apagar luz del camarote", "Shift+L: turn cabin lights off") if cabin_lights \
 		else GameLang.t("Mayús+L: encender luz del camarote", "Shift+L: turn cabin lights on"))
+	controls.append(GameLang.t("Ratón: mirar · Rueda: zoom · Clic central: vista", "Mouse: look · Wheel: zoom · Middle click: view"))
 	if _station_action.is_empty() or occupant != local_peer():
 		controls.append(GameLang.t("Mantén Z: ver instrumentos", "Hold Z: inspect instruments"))
-	if occupant_standing and occupant == local_peer():
+	if standing_offset(local_peer()).is_finite():
 		var stand_local := _standing_position_for(local_peer())
-		var wheel_distance := Vector2(stand_local.x, stand_local.z).distance_to(Vector2(0, -5.35))
-		if wheel_distance <= 1.2:
+		controls.append(GameLang.t("Espacio: saltar desde la borda", "Space: jump overboard at the rail"))
+		if _near_wheel(stand_local) and (occupant == local_peer() or not _peer_alive(occupant)):
 			controls.append(GameLang.t("E: volver al timón", "E: take the wheel"))
 		if is_sheltered(stand_local) and _nearest_free_bunk(stand_local) >= 0:
 			controls.append(GameLang.t("F/B/D: dormir en litera", "F/B/D: sleep in bunk"))
@@ -1827,6 +2057,8 @@ func deck_controls() -> PackedStringArray:
 		controls.append(GameLang.t("R: trimado manual", "R: manual trim") if autotrim \
 			else GameLang.t("R: trimado automático", "R: auto trim"))
 		controls.append(GameLang.t("E: dejar el timón y caminar", "E: leave wheel and walk"))
+	elif has_crew(local_peer()):
+		controls.append(GameLang.t("E: levantarse y caminar", "E: stand up and walk"))
 	controls.append(GameLang.t("K: bodega · Tab: inventario", "K: hold · Tab: inventory"))
 	return controls
 
@@ -1857,7 +2089,10 @@ func passenger_prompt() -> String:
 	if is_at_helm(local_peer()):
 		return GameLang.t("F: bajar · E: caminar por cubierta", "F: leave · E: walk on deck") if _can_exit \
 			else GameLang.t("E: dejar el timón y caminar", "E: leave wheel and walk")
-	if occupant_standing and occupant == local_peer():
+	if standing_offset(local_peer()).is_finite():
+		var feet := _standing_position_for(local_peer())
+		if not _rail_direction(Vector2(feet.x, feet.z)).is_zero_approx():
+			return GameLang.t("Espacio: saltar al agua", "Space: jump into the water")
 		if can_sleep(local_peer()):
 			return GameLang.t("F/B/D: dormir en litera", "F/B/D: sleep in bunk")
 		if _at_station(local_peer(), "galley"):
@@ -1865,11 +2100,15 @@ func passenger_prompt() -> String:
 		if _at_station(local_peer(), "troll"):
 			return GameLang.t("Mayús+F: pescar a popa", "Shift+F: fish astern")
 		return GameLang.t("Flechas: caminar · F: bajar junto a la orilla", "Arrows: walk · F: leave near shore")
+	if has_crew(local_peer()):
+		return GameLang.t("E: caminar por cubierta · F: bajar", "E: walk on deck · F: leave")
 	return super()
 
 
 func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
+		return
+	if action == "enter" and not _boarding_clear(sender):
 		return
 	if action == "troll" or action.begins_with("galley:"):
 		var slot := action.get_slice(":", 1)
@@ -1895,29 +2134,11 @@ func request_action(sender: int, action: String) -> void:
 				sails_lowered = action == "sails_lower"
 				_send_state()
 			return
-		"stand", "leave_helm":
-			if action == "leave_helm" and occupant_standing:
-				return
-			if occupant == sender and not sleepers.has(sender) and _rate_ok(sender):
-				var actor := _actor_for(sender)
-				var helm := _seat_origin(-1)
-				if occupant_standing:
-					# El punto inicial de levantarse NO indica dónde está
-					# después de caminar. Comprobar la posición real evita
-					# volver al timón desde una litera o desde la proa.
-					var current := _standing_position_for(sender)
-					var helm_distance := Vector2(current.x - helm.x, current.z - helm.z).length()
-					if helm_distance > 1.2:
-						return
-					if actor != null and not bool(actor.get("is_puppet")) and not actor.prepare_to_row():
-						return
-				occupant_standing = not occupant_standing
-				_axis = Vector2.ZERO
-				if occupant_standing:
-					_stand_offset = Vector3(helm.x, boat_deck_height(Vector2(helm.x, helm.z)), helm.z)
-				else:
-					_stand_offset = Vector3.ZERO
-				_send_state()
+		"stand", "leave_helm", "helm", "take_helm":
+			_stand_or_take_wheel(sender, action)
+			return
+		"overboard", "step_off":
+			_leave_for_water(sender, action == "overboard")
 			return
 		"tender":
 			transfer_tender(sender)
@@ -1953,16 +2174,6 @@ func request_action(sender: int, action: String) -> void:
 		"wake":
 			if _rate_ok(sender):
 				wake_up(sender)
-			return
-		# Timón: subir al timón es la acción "helm" del sloop (se pasa al
-		# padre, que embarca al actor como occupant / timonel). "take_helm"
-		# es el alias en claro para la UI. Sin timonel no hay gobierno:
-		# accept_input() solo acepta al occupant.
-		"helm":
-			super(sender, "helm")
-			return
-		"take_helm":
-			super(sender, "helm")
 			return
 		# Camarote: "cabin" / "use_bunk" acuestan en una litera libre
 		# (igual que "sleep"); "galley" usa la cocina del camarote.
@@ -2112,7 +2323,10 @@ func _snapshot() -> Dictionary:
 		"hold_slots": hold_items.size(),
 		"tow": towed_boat_id,
 		"bunks": sleepers.duplicate(true),
+		"walkers": crew_offsets.duplicate(),
 	}
+	if not _water_exit.is_empty():
+		state.large["water_exit"] = _water_exit
 	if not _station_action.is_empty():
 		state.large["activity"] = _station_action
 		state.large["remaining"] = _station_timer.time_left
@@ -2124,9 +2338,14 @@ func _snapshot() -> Dictionary:
 func apply_network_state(state: Dictionary) -> void:
 	if _authority() or int(state.get("seq",-1)) <= _last_sequence:
 		return
-	super(state)
 	var large = state.get("large", {})
+	var was_aboard := carries(local_peer())
+	# The parent places the crew while applying this same snapshot.
+	crew_offsets = large.get("walkers", {}) if large is Dictionary else {}
+	super(state)
 	if large is Dictionary:
+		if was_aboard and not carries(local_peer()) and large.has("water_exit"):
+			_launch_local_sailor(large.water_exit)
 		anchored = bool(large.get("anchored", anchored))
 		sails_lowered = bool(large.get("sails_lowered", anchored or hoist < .05))
 		cabin_lights = bool(large.get("cabin_lights", false))
@@ -2149,6 +2368,8 @@ func save_state() -> Dictionary:
 	# añade "sailing" y la litera local. Aquí se añade bodega, ancla,
 	# remolque y sueño. to_dict() de la bodega usa Item.to_dict().
 	var saved := super()
+	if not _dedicated() and standing_offset(local_peer()).is_finite():
+		saved["local_deck_offset"] = rider_save_state(local_peer()).offset
 	saved["large_hold"] = hold_to_dict()
 	saved["large_anchor"] = {
 		"anchored": anchored,
@@ -2180,7 +2401,7 @@ func rider_save_state(peer_id: int) -> Dictionary:
 
 func restore_rider(peer_id: int, saved: Dictionary) -> bool:
 	var bunk := int(saved.get("bunk", -1))
-	if bunk < -1 or bunk >= BUNKS:
+	if bunk < -1 or bunk >= BUNKS or (bunk >= 0 and bool(saved.get("standing", false))):
 		return false
 	if bunk >= 0:
 		for id in sleepers:
@@ -2207,6 +2428,16 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if not _authority() or state.is_empty():
 		return
 	super(state, actor)
+	if actor != null and carries(local_peer()):
+		var local := _saved_vector(state.get("local_deck_offset"))
+		var point := Vector2(local.x, local.z)
+		if local.is_finite() and boat_local_walkable(point):
+			local.y = boat_deck_height(point)
+			if occupant == local_peer():
+				occupant_standing = true
+				_stand_offset = local
+			else:
+				crew_offsets[local_peer()] = local
 	sails_lowered = bool(state.get("large_sails_lowered", hoist < .05))
 	cabin_lights = bool(state.get("large_cabin_lights", false))
 	_update_position_lights()

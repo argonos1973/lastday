@@ -120,13 +120,19 @@ func _ready() -> void:
 	_fx_prev_pos = global_position
 	_network_position = position
 	_network_yaw = rotation.y
-	if _networked() and not _authority():
-		var state: Dictionary = world.net.rowboat_state if boat_id == "lake" \
-			else world.net.east_boat_states.get(boat_id, {})
-		if not state.is_empty():
-			apply_network_state(state)
-		if boat_id != "lake":
-			world.net.request_rowboat.rpc_id(1, "east:hello")
+	if not _authority():
+		if _networked():
+			_join_fleet()
+		else:
+			world.net.connection_succeeded.connect(_join_fleet, CONNECT_ONE_SHOT)
+
+func _join_fleet() -> void:
+	var state: Dictionary = world.net.rowboat_state if boat_id == "lake" \
+		else world.net.east_boat_states.get(boat_id, {})
+	if not state.is_empty():
+		apply_network_state(state)
+	if boat_id != "lake":
+		world.net.request_rowboat.rpc_id(1, "east:hello")
 
 func _visual_model() -> PackedScene:
 	if _rowing_rig == null:
@@ -137,13 +143,15 @@ func _create_visual() -> Node3D:
 	return _visual_model().instantiate()
 
 func _remote_action(action: String) -> void:
-	world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else boat_id + ":" + action)
+	if _networked():
+		world.net.request_rowboat.rpc_id(1, action if boat_id == "lake" else boat_id + ":" + action)
 
 func _networked() -> bool:
 	return world != null and world.get("net") != null and world.net.is_connected
 
 func _authority() -> bool:
-	return not _networked() or world.net.is_host
+	# Loading the coast can finish before the client's registration handshake.
+	return world == null or world.get("net") == null or world.net.is_host or not SaveGameHooks.is_multiplayer_world(world)
 
 func _dedicated() -> bool:
 	return world.get("net") != null and world.net.is_dedicated_server
@@ -665,23 +673,32 @@ func _settle_rowing_time(delta: float) -> void:
 	if rowing_time >= CYCLE:
 		rowing_time = 0.0
 
+func standing_offset(peer_id: int) -> Vector3:
+	return _stand_offset if peer_id != 0 and peer_id == occupant and occupant_standing else Vector3.INF
+
+func _local_rider_input(peer_id: int) -> Vector2:
+	var offset := standing_offset(peer_id)
+	if not offset.is_finite():
+		return _local_input()
+	# Physics can run before the first standing pose. Don't send the stale
+	# zero from the seat as a move to the middle of the boat.
+	var actor := _actor_for(peer_id)
+	if actor != null and actor.get("_boat_standing") == true:
+		return actor._boat_local_offset
+	return Vector2(offset.x, offset.z)
+
 func _physics_process(delta: float) -> void:
 	if world.get("_scene_quitting") == true:
 		return
+	var local := local_peer()
 	if _authority():
 		if reserved_by!=0 and pending_bot_restore.is_empty() and not _peer_alive(reserved_by):
 			reserved_by=0
 			_send_state()
 		if occupant != 0 and not _peer_alive(occupant):
 			release_disconnected_peer(occupant)
-		if occupant == local_peer() and not _dedicated():
-			var inp := _local_input()
-			if occupant_standing:
-				var host_actor := _actor_for(occupant)
-				var lo = host_actor.get("_boat_local_offset") if host_actor != null else null
-				if lo is Vector2:
-					inp = Vector2(lo.x, lo.y)
-			accept_input(occupant, inp)
+		if not _dedicated() and (occupant == local or standing_offset(local).is_finite()):
+			accept_input(local, _local_rider_input(local))
 		simulate(delta)
 		_exit_timer -= delta
 		if occupant != 0 and _exit_timer <= 0:
@@ -691,17 +708,11 @@ func _physics_process(delta: float) -> void:
 			if _can_exit:
 				exit_position = shore.position
 		_sync_authoritative_position()
-	elif occupant == local_peer():
+	elif _networked() and (occupant == local or standing_offset(local).is_finite()):
 		_input_age += delta
 		if _input_age >= 0.1:
 			_input_age = 0.0
-			var send := _local_input()
-			if occupant_standing:
-				var actor := _actor_for(occupant)
-				var lo = actor.get("_boat_local_offset") if actor != null else null
-				if lo is Vector2:
-					send = Vector2(lo.x, lo.y)
-			world.net.rowboat_input.rpc_id(1, send)
+			world.net.rowboat_input.rpc_id(1, _local_rider_input(local))
 	_send_timer += delta
 	if _authority() and _send_timer >= 0.1 and (boat_id == "lake" or occupant != 0 or has_meta("towed_by_large")):
 		_send_timer = 0.0

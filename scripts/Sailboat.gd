@@ -70,6 +70,8 @@ var crew: Array = [0, 0, 0]
 var crew_return: Dictionary = {}
 var crew_exit: Dictionary = {}
 var crew_actors: Dictionary = {}
+# A walking sailor keeps their berth but is no longer pinned to the bench.
+var crew_offsets: Dictionary = {}
 var restored_riders: Array = []
 var gybes := 0
 var bumps := 0
@@ -123,8 +125,6 @@ var _audio_rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	mooring = BERTH
 	super()
-	if _networked() and not _authority():
-		_remote_action("hello")
 	for child in get_children():
 		if child is CollisionShape3D and child.shape is BoxShape3D:
 			(child.shape as BoxShape3D).size = Vector3(2.3, .95, 7.0)
@@ -140,6 +140,10 @@ func _ready() -> void:
 			part.layers = 1 << 17
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			part.visibility_range_end = 85.0
+
+func _join_fleet() -> void:
+	super()
+	_remote_action("hello")
 
 func _detail_model() -> PackedScene:
 	return load("res://assets/models/props/sloop_details.glb")
@@ -321,6 +325,15 @@ func has_crew(peer_id: int) -> bool:
 func carries(peer_id: int) -> bool:
 	return peer_id != 0 and (occupant == peer_id or crew.has(peer_id))
 
+func standing_offset(peer_id: int) -> Vector3:
+	return crew_offsets.get(peer_id, Vector3.INF) if has_crew(peer_id) else super(peer_id)
+
+func actor_standing_offset(actor: Node3D) -> Vector3:
+	if actor == passenger:
+		return standing_offset(occupant)
+	var id = crew_actors.find_key(actor)
+	return standing_offset(id) if id != null else Vector3.INF
+
 func get_interaction_text(_actor = null) -> String:
 	if reserved_by != 0 and occupant != reserved_by:
 		return GameLang.t("Velero reservado por un superviviente", "Sailboat reserved by a survivor")
@@ -439,7 +452,11 @@ func _leave_crew(sender: int, forced := false) -> void:
 		if shore.is_empty():
 			return
 		exit_pos = shore.position
-	crew[seat] = 0
+	_release_crew(sender, exit_pos)
+
+func _release_crew(sender: int, exit_pos: Vector3) -> void:
+	crew[crew.find(sender)] = 0
+	crew_offsets.erase(sender)
 	crew_exit[sender] = exit_pos
 	_detach_crew(sender, exit_pos)
 	if _networked() and world.net.players.has(sender):
@@ -460,6 +477,7 @@ func _swap_helm(sender: int) -> void:
 	if crew.has(sender) and occupant == 0 and reserved_by == 0 and pending_bot_restore.is_empty():
 		var seat := crew.find(sender)
 		crew[seat] = 0
+		crew_offsets.erase(sender)
 		return_position = crew_return.get(sender, return_position)
 		crew_return.erase(sender)
 		crew_actors.erase(sender)
@@ -488,6 +506,7 @@ func _swap_helm(sender: int) -> void:
 ## Exchange the helm with a seated rider, retaining both sailors aboard.
 func _exchange_helm(seat: int) -> void:
 	var next := int(crew[seat])
+	crew_offsets.erase(next)
 	var next_return: Vector3 = crew_return.get(next, return_position)
 	crew[seat] = occupant
 	crew_return.erase(next)
@@ -556,17 +575,22 @@ func _occupant_dead() -> bool:
 func rider_position(peer_id: int) -> Vector3:
 	if not carries(peer_id):
 		return global_position
+	var offset := standing_offset(peer_id)
+	if offset.is_finite():
+		return to_global(_standing_sync_offset(_actor_for(peer_id), offset))
 	var seat := -1 if occupant == peer_id else crew.find(peer_id)
-	return to_global(_standing_sync_offset(_actor_for(peer_id))) if seat < 0 and occupant_standing else to_global(_seat_origin(seat))
+	return to_global(_seat_origin(seat))
 
 ## JSON-safe authority state; connection IDs are replaced when the same identity returns.
 func rider_save_state(peer_id: int) -> Dictionary:
 	if not carries(peer_id):
 		return {}
 	var shore := return_position_for(peer_id)
+	var offset := standing_offset(peer_id)
+	var standing := offset.is_finite()
+	offset = _standing_sync_offset(_actor_for(peer_id), offset) if standing else Vector3.ZERO
 	return {"boat_id": boat_id, "seat": -1 if occupant == peer_id else crew.find(peer_id),
-		"standing": occupant == peer_id and occupant_standing,
-		"offset": [_stand_offset.x, _stand_offset.y, _stand_offset.z],
+		"standing": standing, "offset": [offset.x, offset.y, offset.z],
 		"return": [shore.x, shore.y, shore.z]}
 
 static func _saved_vector(value: Variant) -> Vector3:
@@ -590,8 +614,8 @@ func restore_rider(peer_id: int, state: Dictionary) -> bool:
 		return false
 	if (seat < 0 and occupant not in [0, peer_id]) or (seat >= 0 and int(crew[seat]) not in [0, peer_id]):
 		return false
-	var standing := seat < 0 and bool(state.get("standing", false))
-	if standing and not boat_local_walkable(Vector2(offset.x, offset.z)):
+	var standing := bool(state.get("standing", false))
+	if standing and ((seat >= 0 and not has_method("deck_command")) or not boat_local_walkable(Vector2(offset.x, offset.z))):
 		return false
 	if seat < 0:
 		occupant = peer_id
@@ -602,6 +626,10 @@ func restore_rider(peer_id: int, state: Dictionary) -> bool:
 	else:
 		crew[seat] = peer_id
 		crew_return[peer_id] = shore
+		if standing:
+			crew_offsets[peer_id] = offset
+		else:
+			crew_offsets.erase(peer_id)
 	crew_exit.erase(peer_id)
 	_sync_authoritative_position()
 	return true
@@ -618,6 +646,9 @@ func rebind_rider(previous: int, peer_id: int) -> void:
 		crew_return[peer_id] = crew_return.get(previous, return_position)
 		crew_return.erase(previous)
 		crew_actors.erase(previous)
+		if crew_offsets.has(previous):
+			crew_offsets[peer_id] = crew_offsets[previous]
+			crew_offsets.erase(previous)
 	crew_exit.erase(peer_id)
 	_request_times.erase(previous)
 	_sync_authoritative_position()
@@ -646,14 +677,12 @@ func _sync_crew() -> void:
 			crew_actors[id] = actor
 			if actor.get("rowing_boat") != self:
 				actor.begin_rowing(self)
-		actor.global_position = to_global(_seat_origin(seat))
-		actor.rotation.y = rotation.y + PI
+		actor.global_position = rider_position(id)
+		if not crew_offsets.has(id):
+			actor.rotation.y = rotation.y + PI
 
-func _standing_sync_offset(actor: Node) -> Vector3:
-	# `_stand_offset` es solo el punto donde el timonel se levantó. Mientras
-	# camina, PlayerController lleva el desplazamiento real en `_boat_local_offset`;
-	# reteletransportarlo al punto inicial impedía llegar al camarote y dormir.
-	var off := _stand_offset
+func _standing_sync_offset(actor: Node, off: Vector3) -> Vector3:
+	# Only the local walker predicts between accepted boat snapshots.
 	var lo = actor.get("_boat_local_offset") if actor != null else null
 	if lo is Vector2 and bool(actor.get("_boat_standing")) and not bool(actor.get("is_puppet")):
 		var local := Vector2(lo.x, lo.y)
@@ -672,10 +701,8 @@ func _sync_passenger() -> void:
 		passenger = actor
 		if actor.get("rowing_boat") != self:
 			passenger.begin_rowing(self)
-	if occupant_standing:
-		passenger.global_position = to_global(_standing_sync_offset(actor))
-	else:
-		passenger.global_position = to_global(_seat_origin(-1))
+	passenger.global_position = rider_position(occupant)
+	if not occupant_standing:
 		passenger.rotation.y = rotation.y + PI
 
 func _sync_authoritative_position() -> void:
@@ -687,7 +714,8 @@ func _sync_authoritative_position() -> void:
 		var pos := rider_position(id)
 		if world.get("net") != null and world.net.players.has(id):
 			world.net.players[id]["pos"] = pos
-			world.net.players[id]["rot"] = rotation.y + PI
+			if not standing_offset(id).is_finite():
+				world.net.players[id]["rot"] = rotation.y + PI
 		var proxy := _rider_proxy(id)
 		if proxy != null:
 			proxy.global_position = pos

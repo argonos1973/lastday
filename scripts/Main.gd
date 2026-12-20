@@ -45,6 +45,7 @@ const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityStreetscape = preload("res://scripts/CityStreetscape.gd")
 const SouthValley = preload("res://scripts/SouthValley.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
+const Helicopter = preload("res://scripts/RescueHelicopter.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
 const MountainRidge = preload("res://scripts/MountainRidge.gd")
@@ -3103,8 +3104,9 @@ func _on_remote_player_disconnected(id: int) -> void:
 	if net != null and net.is_host:
 		if is_instance_valid(survivor_bot_mgr):
 			survivor_bot_mgr.forget_chat_actor(id)
-		if is_instance_valid(rescue_helicopter):
-			rescue_helicopter.release_disconnected_peer(id)
+		# Every aircraft has its own RPC subscription, even for observers.
+		for heli in helicopters.values():
+			heli.release_disconnected_peer(id)
 		var vessel = occupied_boat(id)
 		if vessel != null:
 			vessel.release_disconnected_peer(id)
@@ -3204,7 +3206,7 @@ func _delayed_send_reconnect_state(peer_id: int, pos: Vector3, inv: Array, hp: f
 			vessel = piloted_aircraft(peer_id)
 		if vessel != null and vessel.has_method("rider_position"):
 			pos = vessel.rider_position(peer_id)
-			rot = vessel.rotation.y + PI
+			rot = vessel.rotation.y if vessel is Helicopter else vessel.rotation.y + PI
 		net.set_client_spawn_pos.rpc_id(peer_id, pos)
 		net.restore_player_inventory.rpc_id(peer_id, inv, hp, hunger, thirst, clothing, backpack, held_item, held_idx, sleeping, sitting, rot, prone, crouching, extra)
 		# Also sync world state (open doors, depleted resources, etc.) to reconnecting client
@@ -3348,8 +3350,12 @@ var _military_tent_pos := Vector3.ZERO
 var _remote_tent_pos := Vector3.ZERO
 var _city_tent_pos := Vector3.ZERO
 const CITY_TENT_YAW := 205.0
+const CITY_BASE_BOUNDS := Rect2(-39.0, -13.65, 54.6, 27.3)
+const CITY_HELIPAD_OFFSET := Vector3(-29.25, 0, 0)
+const CITY_HELIPAD_YAW := deg_to_rad(CITY_TENT_YAW - 180.0)
 var _city_gate := Vector3.INF
 var _camp_tents: Array[Transform3D] = []
+var _camp_helipads: Array[Vector2] = []
 var _city_tent2_pos := Vector3.ZERO
 var _city_tent2_yaw := CITY_TENT_YAW
 var _spawn_zones: Array = [
@@ -4660,9 +4666,6 @@ func _is_shooter_valid(shooter_id: int) -> bool:
 # Only called from the existing authenticated shot event. The client never
 # supplies a vehicle target, a hit result, or the amount of hull damage.
 func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
-	var heli := rescue_helicopter
-	if not is_instance_valid(heli) or heli.destroyed or id == heli.occupant:
-		return
 	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id):
 		return
 	var state: Dictionary = net.players.get(id, {})
@@ -4671,11 +4674,18 @@ func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: V
 		return
 	# Cheap broad phase only. Allow for motion, dispersion and curvature.
 	# Misses outside this envelope cost no queries, nodes or inventory scan.
-	var offset: Vector3 = heli.hull_center() - origin
 	var reach := PlayerController.Shotgun.RANGE if weapon == PlayerController.Shotgun.NAME else PlayerController.RIFLE_RANGE
-	var along := clampf(offset.dot(dir), 0.0, reach)
-	var margin := 10.0 + along * .12
-	if offset.distance_squared_to(dir * along) > margin * margin:
+	var in_range := false
+	for heli in helicopters.values():
+		if heli.destroyed or heli.carries(id):
+			continue
+		var offset: Vector3 = heli.hull_center() - origin
+		var along := clampf(offset.dot(dir), 0.0, reach)
+		var margin := 10.0 + along * .12
+		if offset.distance_squared_to(dir * along) <= margin * margin:
+			in_range = true
+			break
+	if not in_range:
 		return
 	var proxy: Node3D = server_proxies[id]
 	if proxy.get_meta("reconnecting", false) or not _sender_within(id, origin, 5.0):
@@ -4727,8 +4737,8 @@ func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: V
 func _server_aircraft_contact(collider, _point: Vector3, distance: float, _normal: Vector3, id: int, weapon: String) -> void:
 	# The first contact always ends the flight. Damage to actors is already
 	# handled by their own event, so never replay it from this probe.
-	if is_instance_valid(rescue_helicopter) and collider == rescue_helicopter:
-		rescue_helicopter.apply_hull_damage(PlayerController.hull_hit_damage(weapon, distance), id)
+	if collider is Helicopter and helicopters.get(collider.boat_id) == collider:
+		collider.apply_hull_damage(PlayerController.hull_hit_damage(weapon, distance), id)
 
 var _incoming_shot_player: AudioStreamPlayer3D = null
 var _incoming_shot_last := -10.0
@@ -8896,18 +8906,16 @@ func _create_map() -> void:
 	Coast.create(self, is_server)
 	for i in range(coast_start,get_child_count()):
 		get_child(i).add_to_group("east_coast")
-	# The aircraft can leave the archipelago. Never cull it with the coastal scenery.
-	rescue_helicopter = preload("res://scripts/RescueHelicopter.gd").new()
-	rescue_helicopter.name = "RescueHelicopter"
-	rescue_helicopter.position = Coast.Military.HELIPAD + Vector3.UP * .02
-	rescue_helicopter.rotation.y = Coast.Military.HELIPAD_YAW
-	add_child(rescue_helicopter)
 	print("[GEN] cityexp=", Time.get_ticks_msec()-_gt, "ms")
 	_gt = Time.get_ticks_msec()
 	if _loading_label != null:
 		_set_loading_phase("Esculpindo la montaña...")
 	await HighMountainZone.create(self, is_server)
 	HighMountainZone.build_foothill_outcrops(self, _boulder_registry, is_server)
+	# Aircraft can leave their bases. Never stream them out with the scenery.
+	_spawn_helicopter(Helicopter.BOAT_ID, Coast.Military.HELIPAD, Coast.Military.HELIPAD_YAW)
+	_spawn_helicopter(Helicopter.SUMMIT_ID, HighMountainZone.helipad_position(), HighMountainZone.HELIPAD_YAW)
+	_spawn_helicopter(Helicopter.CITY_ID, _city_helipad_position(), CITY_HELIPAD_YAW)
 	print("[GEN] highmount=", Time.get_ticks_msec()-_gt, "ms")
 	# Both layouts use the final height grid and the same rock BVHs. Avoid
 	# placing anything against the empty valley while the client is loading.
@@ -10233,19 +10241,30 @@ func _find_flat_area_for_city_tent2() -> Vector3:
 	_city_tent2_pos = _city_tent_pos + offset
 	return _city_tent2_pos
 
+func _city_helipad_position() -> Vector3:
+	var pos := _city_tent_pos + CITY_HELIPAD_OFFSET.rotated(Vector3.UP, deg_to_rad(CITY_TENT_YAW))
+	pos.y = _placement_ground_y(pos)
+	return pos
+
+func _inside_city_base(pos: Vector3, margin: float) -> bool:
+	if _city_tent_pos == Vector3.ZERO or absf(pos.z - _city_tent_pos.z) > 45.0 + margin:
+		return false
+	var local := Vector2(pos.x - _city_tent_pos.x, pos.z - _city_tent_pos.z).rotated(deg_to_rad(CITY_TENT_YAW))
+	return CITY_BASE_BOUNDS.grow(margin).has_point(local)
+
 func _build_city_military_base_perimeter(server_only := false) -> void:
 	if _city_tent_pos == Vector3.ZERO:
 		return
 	var base_origin := _city_tent_pos
 	var yaw_rad := deg_to_rad(CITY_TENT_YAW)
-	var wall_step := 3.90
+	var wall_step := MilitaryCamp.PITCH
 	var wall_len := 4.05
 	var wall_h := 1.90
 	var wall_thick := 1.42
-	var x_min := -23.4
-	var x_max := 15.6
-	var z_min := -13.65
-	var z_max := 13.65
+	var x_min := CITY_BASE_BOUNDS.position.x
+	var x_max := CITY_BASE_BOUNDS.end.x
+	var z_min := CITY_BASE_BOUNDS.position.y
+	var z_max := CITY_BASE_BOUNDS.end.y
 	var gate_x_min := -9.6
 	var gate_x_max := -2.0
 	# La torre va DENTRO del perimetro, pegada a la esquina delantera derecha,
@@ -10292,21 +10311,26 @@ func _build_city_military_base_perimeter(server_only := false) -> void:
 		var origin := base_origin
 		origin.y = _placement_ground_y(origin)
 		_city_gate = origin + Vector3(gate_center, 0, z_max).rotated(Vector3.UP, yaw_rad)
-		camp = MilitaryCamp.new("city", origin, CITY_TENT_YAW, Rect2(x_min,z_min,x_max-x_min,z_max-z_min),
+		camp = MilitaryCamp.new("city", origin, CITY_TENT_YAW, CITY_BASE_BOUNDS,
 			Vector2(gate_center,z_max+2.0), Vector2(gate_center,8.7))
 		camp.reserve(Vector2(tower_local.x,tower_local.z), Vector2(4,4))
 		camp.reserve(Vector2(10.5,-2), Vector2(2,4.1))
 		camp.path(Vector2(gate_center,8.7), Vector2(tower_local.x,tower_local.z))
+		var pad := Vector2(CITY_HELIPAD_OFFSET.x, CITY_HELIPAD_OFFSET.z)
+		camp.reserve(pad, Vector2(8, 9))
+		camp.path(Vector2(gate_center, 8.7), Vector2(-22, 8.7))
+		camp.path(Vector2(-22, 8.7), pad + Vector2(2.12, 1.23))
+		MilitaryCamp.add_helipad(self, "CityHelipad", _city_helipad_position(), CITY_HELIPAD_YAW)
 		for label in ["MilitaryTentCity", "MilitaryTentCity2"]:
 			var tent := get_node_or_null(label) as Node3D
 			if tent != null:
 				camp.tent(tent.position, tent.rotation_degrees.y)
 
-	# Lados horizontales (trasero z_min: 10 bloques exactos; delantero z_max con entrada)
+	# La ampliacion crece hacia -X; la puerta conserva su posicion frente a la ciudad.
 	for side_i in range(2):
 		var z_local: float = z_min if side_i == 0 else z_max
 		var is_front := side_i == 1
-		for bi in range(10):
+		for bi in roundi(CITY_BASE_BOUNDS.size.x / wall_step):
 			var x_cur := x_min + (float(bi) + 0.5) * wall_step
 			if is_front and x_cur > gate_x_min and x_cur < gate_x_max:
 				continue
@@ -10333,7 +10357,7 @@ func _build_city_military_base_perimeter(server_only := false) -> void:
 	for side_idx in range(2):
 		var side_x: float = x_min if side_idx == 0 else x_max
 		var wall_yaw := CITY_TENT_YAW + 90.0
-		for bj in range(7):
+		for bj in roundi(CITY_BASE_BOUNDS.size.y / wall_step):
 			var z_cur := z_min + (float(bj) + 0.5) * wall_step
 			var lpos := Vector3(side_x, 0.0, z_cur)
 			var wpos := base_origin + lpos.rotated(Vector3.UP, yaw_rad)
@@ -17626,7 +17650,7 @@ func _lake_granite_surface_grid() -> Dictionary:
 
 func _grass_surface_grid() -> Dictionary:
 	var surface := _lake_granite_surface_grid()
-	MilitaryCamp.mask_grass(surface, LAKE_ROCK_GRID, _camp_tents)
+	MilitaryCamp.mask_grass(surface, LAKE_ROCK_GRID, _camp_tents, _camp_helipads)
 	return surface
 
 func _clear_lake_granite_grass() -> void:
@@ -17658,17 +17682,33 @@ var east_rowboat: StaticBody3D
 # Every salt-water boat keyed by boat_id ("east" = the authored pier launch,
 # "east2"… = beach rowboats). east_rowboat stays an alias of east_boats["east"].
 var east_boats: Dictionary = {}
-var rescue_helicopter: CharacterBody3D
+var helicopters: Dictionary = {}
+# The original Cayo handle is an alias, not a second copy of its state.
+var rescue_helicopter: CharacterBody3D:
+	get: return helicopters.get(Helicopter.BOAT_ID)
+	set(value): helicopters[Helicopter.BOAT_ID] = value
+
+func _spawn_helicopter(id: String, pad: Vector3, yaw: float) -> void:
+	var heli := Helicopter.new()
+	heli.boat_id = id
+	# Godot routes RPCs by node path. Keep RescueHelicopter for old peers.
+	heli.name = id.to_pascal_case()
+	heli.position = pad + Vector3.UP * .02
+	heli.rotation.y = yaw
+	helicopters[id] = heli
+	add_child(heli)
 
 func piloted_aircraft(peer_id: int):
-	if peer_id > 0 and is_instance_valid(rescue_helicopter) and rescue_helicopter.carries(peer_id):
-		return rescue_helicopter
+	# Restored passengers use negative IDs until their connection reclaims them.
+	for id in helicopters:
+		var heli = helicopters[id]
+		if is_instance_valid(heli) and heli.carries(peer_id):
+			return heli
 	return null
 
-## Boats by save id live in east_boats; the helicopter is the single aircraft.
 func vessel_by_id(boat_id: String):
-	if boat_id == "rescue_helicopter":
-		return rescue_helicopter if is_instance_valid(rescue_helicopter) else null
+	if helicopters.has(boat_id):
+		return helicopters[boat_id] if is_instance_valid(helicopters[boat_id]) else null
 	return east_boats.get(boat_id)
 
 func east_ground_hit(pos: Vector3) -> Dictionary:
@@ -19579,13 +19619,14 @@ func _harvest_site(original: Vector3, fruit: bool, river := false) -> Vector3:
 	# Resolve only after assigning the legacy ID. Use the full trunk grid,
 	# never the subset of nearby colliders currently streamed on a client.
 	var clearance := 1.1 if fruit else .55
-	if not HighMountainZone.in_bounds_xz(original.x, original.z) and not _alpine_forest.crowded(self, original, clearance):
+	if not HighMountainZone.in_bounds_xz(original.x, original.z) and not _inside_city_base(original, clearance) \
+			and not _alpine_forest.crowded(self, original, clearance):
 		return original
 	var limit := 45.0 if fruit else 59.0
 	for i in 384:
 		var offset := Vector3(cos(i * 2.4), 0, sin(i * 2.4)) * (i * .22)
 		var pos := original + offset
-		if HighMountainZone.blocks_vegetation(pos, 2.0) or _alpine_forest.crowded(self, pos, clearance):
+		if HighMountainZone.blocks_vegetation(pos, 2.0) or _inside_city_base(pos, clearance) or _alpine_forest.crowded(self, pos, clearance):
 			continue
 		if i > 0 and (not _can_place_ground_vegetation(pos, -1.0 if river else 2.0) or get_river_depth_at(pos) > .02 or _is_on_road(pos)):
 			continue
@@ -20275,8 +20316,9 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			tree_scale = 1.0 / max(0.01, base_height)
 		var basis := Basis.from_euler(Vector3(deg_to_rad(float(entry.get("up_fix_deg", -90.0))), 0, deg_to_rad(forest_rng.randf_range(0, 360)))).scaled(Vector3.ONE * tree_scale)
 		var world_xform := Transform3D(basis, pos)
-		# Preserve later RNG draws when clearing the road and the sandy berm.
-		var skip := SouthValley.on_road(pos, 2.6) or (valley and x > 460.0 and Coast.Landscape.mainland_sand_weight(pos) > .27)
+		# Preserve later RNG draws when clearing the base, road and sandy berm.
+		var skip := _inside_city_base(pos, 2.6) or SouthValley.on_road(pos, 2.6) \
+			or (valley and x > 460.0 and Coast.Landscape.mainland_sand_weight(pos) > .27)
 		if not skip:
 			_append_forest_tree(batch_transforms, all_tree_positions, variant_idx, world_xform, data_only)
 		for _g in range(3):
@@ -20294,7 +20336,7 @@ func _append_southern_growth(batch_transforms: Array, all_tree_positions: Array,
 			if get_river_depth_at(rpos) <= 0.0 and not CityExpansion.on_city_road(rpos, 4.0, _south_road_end()):
 				var rs := forest_rng.randf_range(0.5, 1.6)
 				var ry := forest_rng.randf_range(0, 360)
-				if skip or SouthValley.on_road(rpos, 2.0) or SouthValley.farm_clearing(rpos):
+				if skip or _inside_city_base(rpos, rs) or SouthValley.on_road(rpos, 2.0) or SouthValley.farm_clearing(rpos):
 					continue
 				if not _alpine_ridge_at(rpos).is_empty():
 					# The southern forest also reaches rocky crests. Seat these

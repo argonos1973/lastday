@@ -1,13 +1,27 @@
-# ET-071 | Transporte militar de Cayo de Pinos
+# ET-071 | Bases de la cima, la ciudad y Cayo de Pinos
 
-El ET-071 espera en el helipuerto de la base de Cayo de Pinos. Pulsa **F**
-junto a una puerta y espera a que el rotor alcance el 95 % para despegar.
-El aparato lleva un piloto y **cuatro pasajeros**: copiloto delantero, dos
-asientos laterales traseros y un asiento de salto central. Quien entra con
-el asiento de piloto libre gobierna el aparato; el resto viaja de pasajero
-y sale por su propio costado con **F** una vez en tierra. Los supervivientes
-bot tambien saben pilotarlo: cruzan el mar hasta una zona llana escaneada,
-visitan la isla y vuelven a su helipuerto.
+Al iniciar un mundo hay **tres helic&oacute;pteros independientes**. Busca
+el c&iacute;rculo amarillo con la H blanca dentro de cada recinto:
+
+- **Cima:** sube por la carretera de la monta&ntilde;a del noroeste. Entra
+  por la puerta principal y rodea la tienda izquierda hacia la torre de
+  comunicaciones. El helipuerto queda entre la tienda y el muro del fondo.
+- **Ciudad:** al cruzar la entrada, gira a la izquierda y sigue el camino
+  frente a las tiendas hasta el extremo del recinto.
+- **Cayo de Pinos:** se conserva el helipuerto original en la base de la isla.
+
+Pulsa **F** junto a una puerta. Si el puesto de piloto est&aacute; libre,
+espera a que el rotor alcance el 95 % y mant&eacute;n **Espacio** para subir.
+En la cima, gana altura antes de avanzar hacia la torre. Si ya hay piloto,
+viajar&aacute;s en una de las **cuatro plazas de pasajero**: copiloto, dos
+asientos laterales traseros y un asiento de salto central. Para bajar,
+espera al aterrizaje y pulsa **F**.
+
+Los aparatos pueden volar a la vez. Cada uno conserva sus propios ocupantes,
+su &uacute;ltimo aterrizaje y sus da&ntilde;os. Si no lo encuentras en la base,
+otro jugador o un bot puede hab&eacute;rselo llevado. Los bots reservan un
+aparato libre cercano para cruzar el mar, vuelan solos y regresan al punto
+de partida. El monitor indica la base de origen incluso lejos del helipuerto.
 
 ## Mandos
 
@@ -32,10 +46,19 @@ Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con
 
 ## Modelo y pruebas
 
-Se mantienen `RescueHelicopter` y `rescue_helicopter` como nombre de nodo
-y clave de guardado. El servidor simula el vuelo y transmite los cuatro
-ejes. Cada cliente mueve las piezas del GLB y usa sus anclajes para las
-manos y los pies. Solo el piloto local necesita las pantallas en vivo.
+| Base | Nodo de red | Clave de guardado | Ampliaci&oacute;n lateral |
+| --- | --- | --- | --- |
+| Cima | `SummitHelicopter` | `summit_helicopter` | 7,8 m |
+| Ciudad | `CityHelicopter` | `city_helicopter` | 15,6 m |
+| Cayo de Pinos | `RescueHelicopter` | `rescue_helicopter` | Sin cambios |
+
+Una partida anterior restaura el aparato de Cayo y deja los dos nuevos en
+sus bases. Un reinicio devuelve cada vuelo al &uacute;ltimo punto de aterrizaje
+seguro; los restos de un aparato destruido permanecen donde se estrell&oacute;.
+En multijugador, al reconectar un pasajero se recuperan su aparato y su asiento.
+El servidor simula cada vuelo y transmite los cuatro ejes. Cada cliente mueve
+las piezas del GLB y usa sus anclajes para las manos y los pies. Solo el
+piloto local necesita las pantallas en vivo.
 
 Para regenerar el modelo con Blender 4.2 y Godot 4.7, ejecuta desde la
 carpeta del proyecto:
@@ -54,23 +77,22 @@ Conserva junto al GLB las dos texturas que extrae Godot
 ```sh
 "$GODOT" --headless --path . --script tools/debug/HelicopterRegression.gd
 "$GODOT" --path . --script tools/debug/HelicopterRegression.gd -- --preview
+"$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterNetworkRegression.gd
-```
-
-La prueba con ventana usa el personaje real y guarda las capturas en
-`build/tmp/helicopter/`. La de red usa un servidor dedicado y dos clientes
-locales, sin escribir partidas.
-
-```sh
+"$GODOT" --headless --path . --script tools/debug/HelicopterHitRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterCrewRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
 ```
 
-La regresion de tripulacion cubre el embarque ordenado de cinco ocupantes,
-la negativa del sexto, la salida escalonada sin apilar cuerpos, la posesion
-de copiloto y cabina, el autopiloto (`autopilot_input`, escaneo de zona de
-aterrizaje y vuelo autonomo completo) y el contrato de guardado con pasajeros
-(`rider_save_state`/`restore_rider` por conexion). La regresion de vuelo de
-bots recorre el ciclo entero: caminar al helipuerto, reservar, despegar del
-cayo, crucero a 80 m, aterrizaje junto al objetivo en tierra firme y vuelta
-a la base, ademas de la restauracion del viaje tras un reinicio del servidor.
+La prueba con ventana usa el personaje real y guarda las capturas en
+`build/tmp/helicopter/`. `HelicopterBasesRegression` genera el mapa completo:
+comprueba el acceso a pie desde las puertas de ambos recintos, el espacio
+para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
+bots tras restaurar dos vuelos en curso. No escribe partidas.
+
+Las pruebas de red e impactos usan ENet local para comprobar los mandos,
+los pasajeros y los da&ntilde;os en aparatos distintos. La de tripulaci&oacute;n
+cubre las cinco plazas, la negativa del sexto ocupante, las salidas sin
+apilar cuerpos y la reconexi&oacute;n en los tres aparatos. `BotFlightRegression`
+comprueba el viaje de ida y vuelta entre Cayo y tierra firme, los viajes
+interrumpidos y la carga de partidas anteriores.

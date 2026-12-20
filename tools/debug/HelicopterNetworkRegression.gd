@@ -80,11 +80,12 @@ func _avatar(world: Node, remote: bool) -> Fixtures.TestPlayer:
 	world.add_child(actor)
 	return actor
 
-func _spawn(world: Node) -> Aircraft:
+func _spawn(world: Node, aircraft_id := Aircraft.BOAT_ID, pad := PAD) -> Aircraft:
 	var craft := Aircraft.new()
-	craft.name = "RescueHelicopter"
-	craft.position = PAD
-	world.rescue_helicopter = craft
+	craft.boat_id = aircraft_id
+	craft.name = aircraft_id.to_pascal_case()
+	craft.position = pad
+	world.helicopters[aircraft_id] = craft
 	world.add_child(craft)
 	return craft
 
@@ -97,6 +98,7 @@ func _connect_peer(world: Node, host: Node, port: int) -> bool:
 		return false
 	net.is_connected = true
 	net.players[net.get_my_id()] = {"pos": DOOR}
+	net.connection_succeeded.emit()
 	return true
 
 func _run() -> void:
@@ -125,11 +127,15 @@ func _exercise() -> void:
 	var host := _spawn(server)
 	check(host._visual == null and host._linkage == null and host._readout == null, "Dedicated host has no flight deck")
 	var pilot := _world("Pilot", false)
+	var local := _spawn(pilot)
+	local._motion([1, host.global_transform, Vector3.ZERO, 0.0, 1.0, true, 99, DOOR, 0.0, host.MAX_HEALTH, Vector4.ONE])
+	check(not local._authority and not local.visible and not local.can_board_from(DOOR)
+		and local.occupant == 0 and local._controls == Vector4.ZERO,
+		"A joining client neither owns the aircraft nor accepts motion before the handshake")
 	if not await _connect_peer(pilot, server, port):
 		return
 	var id: int = pilot.net.get_my_id()
 	var proxy: Node3D = server.server_proxies[id]
-	var local := _spawn(pilot)
 	if not await until(func(): return local.visible and local.collision_layer == 1, "Initial subscription shows parked helicopter"):
 		return
 	local.interact(pilot.player)
@@ -215,17 +221,19 @@ func _exercise() -> void:
 	server.server_proxies[observer_id].position = door_spot
 	server.net.players[observer_id].pos = door_spot
 	other.interact(observer.player)
-	if not await until(func(): return host.has_crew(observer_id) and other.has_crew(observer_id) 			and local.has_crew(observer_id) and observer.player.rowing_boat == other, "Passenger boards beside the pilot through RPC"):
+	if not await until(func(): return host.has_crew(observer_id) and other.has_crew(observer_id) \
+			and local.has_crew(observer_id) and observer.player.rowing_boat == other, "Passenger boards beside the pilot through RPC"):
 		return
 	check(host.crew[0] == observer_id and host.occupant == id, "First passenger takes the copilot seat")
 	var copilot_spot := host.rider_position(observer_id)
 	check(server.server_proxies[observer_id].position.distance_to(copilot_spot) < .02
 		and observer.player.position.distance_to(copilot_spot) < .05,
 		"Passenger proxy and avatar sit at the copilot seat")
-	check(host.can_board_from(door_spot) == false or true, "sanity")
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.position.y > 3.0, "Short hop with a passenger aboard", 6000):
 		return
+	check(not host.try_exit(observer_id) and not host.can_board_from(host.pilot_position()),
+		"Passengers cannot leave or board an airborne helicopter")
 	check(server.server_proxies[observer_id].position.distance_to(host.rider_position(observer_id)) < .02
 		and host.carries(observer_id), "Passenger proxy rides the airframe in flight")
 	local.axes = Vector4(0, 0, 0, -1)
@@ -233,13 +241,18 @@ func _exercise() -> void:
 		return
 	local.axes = Vector4.ZERO
 	other.request_exit()
-	if not await until(func(): return not host.has_crew(observer_id) and not other.has_crew(observer_id) 			and not local.has_crew(observer_id), "Passenger exit replicates to every peer"):
+	if not await until(func(): return not host.has_crew(observer_id) and not other.has_crew(observer_id) \
+			and not local.has_crew(observer_id), "Passenger exit replicates to every peer"):
 		return
 	check(host.occupant == id and observer.player.rowing_boat == null
 		and server.server_proxies[observer_id].position.distance_to(host.rider_position(id)) > 1.0,
 		"Passenger steps out beside the airframe while the pilot keeps the seat")
 	var passenger_outside: Vector3 = server.server_proxies[observer_id].position
 	check(observer.player.position.distance_to(passenger_outside) < .05, "Observer avatar lands at the authoritative exit")
+	other.interact(observer.player)
+	if not await until(func(): return host.has_crew(observer_id) and observer.player.rowing_boat == other,
+			"Passenger reboards before the pilot leaves"):
+		return
 	local.request_exit()
 	if not await until(func(): return not host.occupant and not local.occupant and not other.occupant, "Pilot exits after landing"):
 		return
@@ -249,6 +262,15 @@ func _exercise() -> void:
 	check(pilot.player.rowing_boat == null and remote.rowing_boat == null
 		and remote.position.distance_to(outside) < .01 and pilot.player.position.distance_to(outside) < .01
 		and host.can_board_from(outside), "Exit places both avatars at the authoritative door")
+	check(other.rider_pose(observer.player).seat.origin == other.PASSENGER_SEATS[0],
+		"An empty pilot seat does not move the copilot onto the controls")
+	other.request_exit()
+	if not await until(func(): return not host.carries(observer_id) and observer.player.rowing_boat == null,
+			"Last passenger can leave without a pilot"):
+		return
+	passenger_outside = server.server_proxies[observer_id].position
+	check(passenger_outside.distance_to(outside) > .8 and observer.player.position.distance_to(passenger_outside) < .05,
+		"The last passenger receives their own exit, not the pilot's")
 	local.interact(pilot.player)
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.occupant == id and other.position.y > 1.5, "Pilot boards again and takes off"):
@@ -330,3 +352,68 @@ func _exercise() -> void:
 	await until(func(): return late_view.visible and late_view.destroyed, "Wreck reaches a late joiner")
 	check(not is_instance_valid(late_view._damage_fx._burst) and late_view.position.distance_to(host.position) < .02,
 		"A late joiner gets the crash site without replaying the destruction")
+	await _exercise_fleet(server, observer, late)
+	var legacy_axes := Vector4(.4, -.3, .2, .1)
+	late_view._motion([late_view._serial + 1, parked, Vector3.ZERO, 0.0, 1.0, true,
+		id, outside, 0.0, host.MAX_HEALTH, legacy_axes])
+	check(late_view._controls == legacy_axes and late_view._crew_count() == 0,
+		"Pre-cabin motion packets still drive a remote pilot's controls")
+	# When several clients leave together, a second transport can already be
+	# closing while the server still has its aircraft subscription.
+	var departing: int = late.net.get_my_id()
+	peer.get_peer(departing).peer_disconnect()
+	check(not server.net.peer_alive(departing), "A closing ENet peer cannot receive an aircraft or player snapshot")
+	await until(func(): return not host._subscribers.has(departing), "Final disconnect removes the subscription")
+
+func _exercise_fleet(server: Node, first: Node, second: Node) -> void:
+	var summit := _spawn(server, Aircraft.SUMMIT_ID, Vector3(-45, .02, 35))
+	var city := _spawn(server, Aircraft.CITY_ID, Vector3(55, .02, -40))
+	var first_id: int = first.net.get_my_id()
+	var second_id: int = second.net.get_my_id()
+	# Different creation order on the two clients; the snapshots must use
+	# stable node paths, not the spawn order or a shared serial number.
+	var remote_city := _spawn(first, city.boat_id, Vector3.ZERO)
+	var local_summit := _spawn(first, summit.boat_id, Vector3.ZERO)
+	var remote_summit := _spawn(second, summit.boat_id, Vector3.ZERO)
+	var local_city := _spawn(second, city.boat_id, Vector3.ZERO)
+	if not await until(func(): return remote_city.position == city.position and local_city.position == city.position \
+			and local_summit.position == summit.position and remote_summit.position == summit.position,
+			"Both clients receive each parked aircraft through its own subscription"):
+		return
+	first.player.position = summit.to_global(Aircraft.EXIT_DOORS[0])
+	second.player.position = city.to_global(Aircraft.EXIT_DOORS[1])
+	server.server_proxies[first_id].position = first.player.position
+	server.server_proxies[second_id].position = second.player.position
+	local_summit.interact(first.player)
+	local_city.interact(second.player)
+	if not await until(func(): return local_summit.occupant == first_id and remote_summit.occupant == first_id \
+			and remote_city.occupant == second_id and local_city.occupant == second_id \
+			and first.player.rowing_boat == local_summit and second.player.rowing_boat == local_city,
+			"Two simultaneous pilots each take the intended aircraft"):
+		return
+	server.server_proxies[first_id].position = city.to_global(Aircraft.EXIT_DOORS[0])
+	check(not city.try_board(first_id) and server.piloted_aircraft(first_id) == summit,
+		"Even a proxy at another door cannot occupy two aircraft")
+	remote_city._steer.rpc_id(1, Vector4.ONE)
+	local_summit.axes = Vector4(0, 0, 0, 1)
+	if not await until(func(): return summit.position.y > 2.0 and remote_summit.position.y > 1.0,
+			"The summit aircraft takes off and replicates to the city pilot", 6000):
+		return
+	local_summit.axes = Vector4.ZERO
+	check(city.landed and city._controls == Vector4.ZERO and server.rescue_helicopter.destroyed,
+		"Controls do not move the other pilot's aircraft or revive the Cayo wreck")
+	local_city.axes = Vector4(0, 0, 0, 1)
+	await until(func(): return city.position.y > 2.0 and remote_city.position.y > 1.0, "Both aircraft can fly together")
+	local_city.axes = Vector4.ZERO
+	city.apply_hull_damage(85, first_id)
+	await until(func(): return remote_city.health == city.MAX_HEALTH - 85 and local_city.health == remote_city.health \
+			and local_summit.health == summit.MAX_HEALTH,
+		"Damage replicates only to the struck aircraft")
+	first.net.close_connection()
+	await until(func(): return summit.landed and not remote_summit.occupant and not city.landed and city.occupant == second_id \
+			and not city._subscribers.has(first_id) and not summit._subscribers.has(first_id),
+		"A disconnect parks only the departed pilot and releases every subscription")
+	local_city.axes = Vector4(0, 0, 0, -1)
+	await until(func(): return city.landed and local_city.landed, "The city pilot can still land")
+	local_city.request_exit()
+	await until(func(): return not city.occupant and second.player.rowing_boat == null, "The remaining pilot exits independently")

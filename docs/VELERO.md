@@ -9,6 +9,29 @@ panel derecho de viento, velocidad, escora y escota. No interrumpe las acciones
 de a bordo. El inventario oculta el panel temporalmente y respeta tu elección
 al cerrarse. En el chat, **0** escribe un cero.
 
+## Aurora: caminar, mirar y saltar al agua
+
+- **J** selecciona el Aurora desde el muelle. **E** te permite soltar la
+  rueda o levantarte del banco de pasajero. Camina con las **flechas** en
+  la dirección de la cámara, incluso con el barco en marcha. Cada tripulante
+  se mueve por separado. Para volver a gobernar, acércate a la rueda y pulsa **E**.
+- Desde la rueda, avanza por la bañera hasta la puerta del camarote.
+  Entra por la puerta para ir al fogón y las literas. Para salir a cubierta,
+  sube los escalones a uno u otro lado de la puerta y sigue el paso lateral
+  hacia proa o hacia la cubierta elevada de popa. **Ctrl** permite agacharte.
+- Mueve el **ratón** para girar 360° y mirar arriba o abajo, también al timón.
+  La **rueda del ratón** regula la distancia y el **clic central** alterna
+  primera y tercera persona. La cámara se acerca si encuentra un obstáculo.
+  Mover el ratón también libera el primer plano de pesca o cocina sin cancelar
+  la acción. **1–6** conservan las vistas especiales.
+- De pie junto a la borda, pulsa **Espacio** para saltar desde proa, popa
+  o cualquiera de los dos costados. Hace falta energía y agua libre al otro
+  lado. Por las dos aberturas de popa también puedes salir caminando si
+  mantienes la dirección hacia fuera.
+- Una vez en el agua, nada con las **flechas** hasta el casco y pulsa **J**
+  para volver a subir. Si hay patrón, ocuparás una plaza de pasajero libre.
+  **F** sigue sirviendo para desembarcar junto a tierra firme.
+
 ## Aurora: luces e instrumentos
 
 **Mayús+L** enciende o apaga las luces del camarote desde el timón, la
@@ -79,16 +102,12 @@ del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
 parado, **Mayús+J** regresa al timón libre y **Y** recoge el bote. El auxiliar
 es una barca del juego con remos, ocupación y posición persistentes.
 
-Los escalones a ambos lados de la entrada del camarote dan acceso a las
-cubiertas laterales y a proa. Puedes agacharte manualmente con **Ctrl**.
-Para volver a gobernar hay que acercarse a la rueda y pulsar **E**.
-
-On Aurora, **J** equips an item from a shoulder, and the inventory's **Use**
-action equips the selected item. Using equipment at the wheel releases the helm
-before equipping it. **Right mouse** aims, **left mouse** fires, and **R** reloads
-an equipped firearm. **S** changes the sitting/prone posture; movement or **E**
-gets up without returning to the wheel. Eating and drinking preserve your
-posture. Other players see the food in your right hand or the bottle in your left.
+Una vez a bordo, **J** equipa un objeto del hombro y **Usar** equipa el
+objeto elegido en el inventario. Si estás al timón o en un banco, primero
+te levantarás. **Botón derecho** para apuntar, **izquierdo** para disparar y
+**R** para recargar. **S** cambia entre sentarse y tumbarse; moverte o pulsar
+**E** te levanta sin volver al timón. Comer y beber conservan la postura.
+Los demás ven la comida en la mano derecha y la botella en la izquierda.
 
 **Mayús+R** iza o arría las velas, incluso al caminar por cubierta. El Aurora
 empieza con las velas recogidas y las arría al fondear. Después de levar el
@@ -163,18 +182,17 @@ y, cuando la proa entra en una ola, el golpe coincide con la salpicadura.
 
 ## Bots, guardado y multijugador
 
-Los bots usan las barcas de remo para las expediciones y la pesca; los
-veleros están reservados para los jugadores. Los modos de regresión
-`--sail` habilitan el velero solo en su entorno de prueba para conservar
-la verificación del piloto automático, las bordadas y el presupuesto de agua.
+Los bots pueden navegar en el Aurora y el Esperanza, además de usar las
+barcas de remo. No puedes embarcar en un velero reservado por un bot.
 
 El servidor valida el puesto, el alcance y el ingrediente antes de completar
 la acción. En ambos veleros el personaje desconectado permanece a bordo.
 Puede recuperarse en su puesto, en cubierta o en la litera aunque se haya
 movido el casco. Un pasajero puede relevar a un patrón desconectado.
 
-El guardado local recupera al patrón o al pasajero en su puesto. Los viajes
-de bots conservan inventario, reserva y controles. El guardado dedicado
+El guardado local del Aurora recupera al patrón o al pasajero en su puesto
+o en el punto de cubierta donde estaba caminando. Los viajes de los bots
+conservan inventario, reserva y controles. El guardado dedicado
 conserva los personajes mediante la identidad persistente del jugador,
 sin reutilizar identificadores temporales de conexión como plazas.
 
@@ -225,12 +243,17 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --path . --script tools/debug/SailboatRegression.gd -- --render
 "$GODOT_SAIL" --path . --script tools/debug/SailingSprayRegression.gd -- --preview
 "$GODOT_SAIL" --headless --path . --script tools/debug/CruiserRegression.gd
+"$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --freedom
+"$GODOT_SAIL" --headless --path . --script tools/debug/CruiserRegression.gd -- --water
 "$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --actions
 "$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --helm-preview
 "$GODOT_SAIL" --path . --script tools/debug/CruiserRegression.gd -- --cabin-preview
-# Run these in separate terminals; wait for CRUISER_NETWORK_READY before the client.
+# En terminales separadas: esperar CRUISER_NETWORK_READY antes de iniciar el cliente.
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-server
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-client
+# Al terminar la pareja anterior: esperar CRUISER_PASSENGER_READY antes de iniciar el pasajero.
+"$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-server --crew
+"$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --cruiser --net-client --crew
 "$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --dock-only
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --sail --light-wind
@@ -244,7 +267,13 @@ Escribe sus imágenes en `build/tmp/sailboat/`.
 
 La regresión del Aurora compara las zonas caminables con rayos contra el GLB
 exportado, además de comprobar la cocina, literas, bodega, remolque y guardado.
-Sus modos gráficos verifican las manos en la rueda y en los bancos, varios ciclos de **E**,
+`--freedom` recorre el barco con el personaje real, gira la cámara, comprueba
+el zoom y los obstáculos y salta desde proa, popa y ambos costados. Repite el
+salto de popa con escora a máxima velocidad. `--water` comprueba en el servidor el
+alcance, la altura, las obstrucciones y el coste del salto. La pareja ENet
+`--cruiser --crew` prueba el viaje del pasajero desde el banco hasta el agua
+y de vuelta sin ocupar el timón.
+Los demás modos gráficos verifican las manos en la rueda y en los bancos, varios ciclos de **E**,
 el apoyo de los pies, la cabeza contra el techo exportado y ambas almohadas.
 También comprueban las escotas durante las dos amuras, **G** desde el camarote,
 el contacto del ancla con el fondo, su recogida y el estado enviado al cliente.

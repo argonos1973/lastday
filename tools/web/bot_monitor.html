@@ -367,7 +367,7 @@
       <span><i class="dot" style="background:#1d6b7d"></i> Mar / costa</span>
       <span><i class="dot" style="background:#355f3d"></i> Islas</span>
       <span><i class="dot" style="background:#52d18a"></i> Refugio Bot</span>
-      <span><i class="dot" style="background:#4fc3f7"></i> Helicóptero militar ET-071</span>
+      <span><i class="dot" style="background:#4fc3f7"></i> Helicópteros militares ET-071</span>
       <span class="map-ctl">
         <button class="map-btn" id="mapZoomIn" title="Acercar">+</button>
         <button class="map-btn" id="mapZoomOut" title="Alejar">−</button>
@@ -675,7 +675,8 @@ function renderMap(data) {
     include(pl.pos);
     if (!pl.dead && !pl.offline) actors.push([pl.pos[0], pl.pos[2]]);
   }
-  if (data.helicopter && data.helicopter.pos) include(data.helicopter.pos);
+  const aircraft = Object.entries(data.helicopters ?? {rescue_helicopter: data.helicopter}).filter(([, h]) => h?.pos);
+  for (const [, heli] of aircraft) include(heli.pos);
   const isBotDead = b => !!(b && (b.dead || String(b.anim || "").startsWith("dead") || b.act === "dead" || Number(b.hp ?? b.health ?? 100) <= 0));
   for (const b of (data.bots || [])) {
     if (isBotDead(b)) continue;
@@ -773,10 +774,11 @@ function renderMap(data) {
 
   // ET-071: silueta cenital con rotor en cruz. El pecio se
   // dibuja apagado con una X — sigue siendo localizable, que es lo importante.
-  if (data.helicopter && data.helicopter.pos) {
-    const hp = data.helicopter.pos;
+  const airBases = {rescue_helicopter: "Cayo", summit_helicopter: "Cima", city_helicopter: "Ciudad"};
+  for (const [id, heli] of aircraft) {
+    const hp = heli.pos;
     const [hx, hz] = toScreen(hp[0], hp[2]);
-    const wreck = !!data.helicopter.destroyed;
+    const wreck = !!heli.destroyed;
     const bodyCol = wreck ? "#8a6f6f" : "#4fc3f7";
     ctx.strokeStyle = "#080d0b";
     ctx.lineWidth = 1.5;
@@ -806,7 +808,8 @@ function renderMap(data) {
     ctx.fillStyle = wreck ? "rgba(224,85,85,0.85)" : "#4fc3f7";
     ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("ET-071" + (data.helicopter.occupied && !wreck ? " ✈" : ""), hx, hz - 12);
+    const label = airBases[id] ? "ET-071 " + airBases[id] : "ET-071";
+    ctx.fillText(label + (heli.occupied && !heli.landed && !wreck ? " ✈" : ""), hx, hz - 12);
     ctx.textAlign = "left";
   }
 

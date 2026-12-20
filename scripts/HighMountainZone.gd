@@ -18,6 +18,10 @@ const DRY_HEIGHT := preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT
 const OUTCROP_LAYER := 1 << 21
 const ROAD_SKIN := 0.002
 const BASE_YAW_DEG := 45.0 # Mira hacia el Sureste (+X, +Z, hacia el valle central)
+const BASE_ORIGIN := Vector3(SUMMIT_CENTER.x, SUMMIT_HEIGHT, SUMMIT_CENTER.y)
+const BASE_BOUNDS := Rect2(-29.25, -21.45, 50.7, 42.9)
+const HELIPAD_OFFSET := Vector3(-19.5, 0, -10.5)
+const HELIPAD_YAW := deg_to_rad(BASE_YAW_DEG + 90.0)
 
 # Picos secundarios que rodean la cumbre por el Norte y Oeste formando la cordillera
 const PEAKS := [
@@ -194,14 +198,13 @@ static func ground_height_at(pos: Vector3) -> float:
 	return maxf(0.0, _massif_surface(pos.x, pos.z).y)
 
 
+static func helipad_position() -> Vector3:
+	return BASE_ORIGIN + HELIPAD_OFFSET.rotated(Vector3.UP, deg_to_rad(BASE_YAW_DEG))
+
+
 static func _inside_military_base_compound(p: Vector2, margin: float = 1.5) -> bool:
-	var rel := p - SUMMIT_CENTER
-	var yaw := -deg_to_rad(BASE_YAW_DEG)
-	var c := cos(yaw)
-	var s := sin(yaw)
-	var lx := rel.x * c - rel.y * s
-	var lz := rel.x * s + rel.y * c
-	return absf(lx) <= 21.8 + margin and absf(lz) <= 21.8 + margin
+	var local := (p - SUMMIT_CENTER).rotated(deg_to_rad(BASE_YAW_DEG))
+	return BASE_BOUNDS.grow(.35 + margin).has_point(local)
 
 
 static func inside_summit_shelter(pos: Vector3) -> bool:
@@ -695,34 +698,38 @@ static func spawn_summit_base_loot(world: Node3D, tmpl: Dictionary) -> void:
 
 
 static func _build_summit_military_base(world: Node3D, parent: Node3D, server_only: bool) -> void:
-	var base_origin := Vector3(SUMMIT_CENTER.x, SUMMIT_HEIGHT, SUMMIT_CENTER.y)
+	var base_origin := BASE_ORIGIN
 	var yaw_rad := deg_to_rad(BASE_YAW_DEG)
 
 	# 1) Perímetro de hormigón con puerta hacia la rampa Sureste (+Z local)
-	var wall_step := 3.90
+	var wall_step := Camp.PITCH
 	var wall_len := 4.05
 	var wall_h := 1.90
 	var wall_thick := 1.42
-	var x_min := -21.45
-	var x_max := 21.45
-	var z_min := -21.45
-	var z_max := 21.45
+	var x_min := BASE_BOUNDS.position.x
+	var x_max := BASE_BOUNDS.end.x
+	var z_min := BASE_BOUNDS.position.y
+	var z_max := BASE_BOUNDS.end.y
 	var gate_half := 4.2
 	var seg_idx := 0
 	var camp: Camp
 	if not server_only:
 		var entry := (get_road_polyline_3d()[-1] - base_origin).rotated(Vector3.UP, -yaw_rad)
-		camp = Camp.new("summit", base_origin, BASE_YAW_DEG, Rect2(x_min,z_min,x_max-x_min,z_max-z_min),
+		camp = Camp.new("summit", base_origin, BASE_YAW_DEG, BASE_BOUNDS,
 			Vector2(entry.x,entry.z), Vector2(0,-3.7))
 		camp.reserve(Vector2(WATCH_TOWER_OFFSET.x, WATCH_TOWER_OFFSET.z), Vector2(4.2,4.2))
 		camp.reserve(Vector2(COMMS_TOWER_OFFSET.x, COMMS_TOWER_OFFSET.z), Vector2(8.6,7.1))
 		camp.path(Vector2(0,12), Vector2(10,11))
 		camp.path(Vector2(0,-2), Vector2(-7.5,-6.8))
+		var pad := Vector2(HELIPAD_OFFSET.x, HELIPAD_OFFSET.z)
+		camp.reserve(pad, Vector2(9, 8))
+		camp.path(Vector2(-7.5, -6.8), pad + Vector2(0, 2.12))
+		Camp.add_helipad(world, "SummitHelipad", helipad_position(), HELIPAD_YAW)
 
 	for side_i in range(2):
 		var z_local: float = z_min if side_i == 0 else z_max
 		var is_front := (side_i == 1)
-		for bi in range(11):
+		for bi in roundi(BASE_BOUNDS.size.x / wall_step):
 			var x_cur := x_min + (float(bi) + 0.5) * wall_step
 			if is_front and absf(x_cur) < gate_half:
 				continue
@@ -743,7 +750,7 @@ static func _build_summit_military_base(world: Node3D, parent: Node3D, server_on
 	for side_x_i in range(2):
 		var side_x: float = x_min if side_x_i == 0 else x_max
 		var wall_yaw := BASE_YAW_DEG + 90.0
-		for z_i in range(10):
+		for z_i in range(roundi(BASE_BOUNDS.size.y / wall_step) - 1):
 			var z_cur := z_min + (float(z_i) + 1.0) * wall_step
 			var wpos := base_origin + Vector3(side_x, 0.0, z_cur).rotated(Vector3.UP, yaw_rad)
 			wpos.y = SUMMIT_HEIGHT

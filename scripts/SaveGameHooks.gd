@@ -216,8 +216,11 @@ static func collect_player_data(player: Node) -> Dictionary:
 	return data
 
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
-	if is_instance_valid(main.get("rescue_helicopter")):
-		main.rescue_helicopter.restore_state(world.get("rescue_helicopter", {}))
+	var aircraft = main.get("helicopters")
+	if aircraft is Dictionary:
+		for id in aircraft:
+			if is_instance_valid(aircraft[id]) and world.get(id) is Dictionary:
+				aircraft[id].restore_state(world[id])
 	if is_instance_valid(main.get("lake_rowboat")):
 		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
 	var saved_boats: Dictionary = world.get("east_boats", {})
@@ -266,8 +269,11 @@ static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
-	if is_instance_valid(main.get("rescue_helicopter")):
-		data["rescue_helicopter"] = main.rescue_helicopter.save_state()
+	var aircraft = main.get("helicopters")
+	if aircraft is Dictionary:
+		for id in aircraft:
+			if is_instance_valid(aircraft[id]):
+				data[id] = aircraft[id].save_state()
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
 	var boat_states := {}

@@ -579,6 +579,11 @@ func land_and_eat(actor, ship, hud) -> void:
 	check(actor.camera.is_position_in_frustum(ship._fish_prop.global_position), "The player camera can see the pan")
 	await RenderingServer.frame_post_draw
 	capture("cocina-pescado.png")
+	var galley_view: Vector3 = actor.camera.global_basis.z
+	turn_view(actor, ship, Vector2(90, 45))
+	check(actor.camera.global_basis.z.dot(galley_view) < .8 and ship._galley_heat.visible,
+		"Moving the mouse releases the galley close-up without cancelling the meal")
+	turn_view(actor, ship, Vector2(-90, -45))
 	deadline = Time.get_ticks_msec() + 14000
 	while ship._galley_heat.visible and Time.get_ticks_msec() < deadline:
 		await advance_aboard(actor, ship, 1)
@@ -826,7 +831,7 @@ func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
 	await physics_frame
 	var missing := []
 	var samples := 0
-	for zi in range(-27, 35):
+	for zi in range(-36, 35):
 		for xi in range(-10, 11):
 			var p := Vector2(xi * .20, zi * .20 + .013)
 			if not ship.boat_local_walkable(p):
@@ -840,8 +845,18 @@ func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
 	check(missing.is_empty(), "Walkable feet match Blender's deck, steps and cabin (%d samples; mismatches %s)" % [samples, missing.slice(0,12)])
 	check(not ship.boat_local_path_clear(Vector2(.55,2.2), Vector2(1.8,2.2)),
 		"Cabin wall cannot be crossed to reach the side deck")
-	check(not ship.boat_local_walkable(Vector2(1.8,5.0)) and not ship.boat_local_walkable(Vector2(0,-6.2)),
-		"Bow taper and aft coaming prevent walking beyond the real well")
+	check(not ship.boat_local_walkable(Vector2(1.8,5.0)) and ship.boat_local_walkable(Vector2(0,-6.2))
+		and not ship.boat_local_path_clear(Vector2(0,-5.3), Vector2(0,-6.2)),
+		"The aft deck is usable without walking through the cockpit coaming")
+	for side: float in [-1.0, 1.0]:
+		var feet := Vector2(side * 1.86, .1)
+		for step in 160:
+			feet = ship.clamp_boat_local_move(feet, feet + Vector2(0, .05))
+		check(feet.y > 6.1 and absf(feet.x) < .8, "Follow the narrowing side deck to the bow: %s" % feet)
+		for step in 280:
+			feet = ship.clamp_boat_local_move(feet, feet - Vector2(0, .05))
+		check(feet.y < -6.5 and ship.boat_local_path_clear(feet, Vector2(0, -6.8)),
+			"Return along the same side and round the stern: %s" % feet)
 	fittings.queue_free()
 
 func check_bench_support(ship, actor) -> void:
@@ -1270,7 +1285,337 @@ func check_provisions(world, ship) -> void:
 	check(not bag.has_item_name("Pez crudo") and not actor._get_fishing_water_state().facing,
 		"Neither the stern line nor a handheld rod can cast through the cabin")
 
+func walk_deck(actor, ship, action: String, frames: int) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.action_press(action)
+	for i in frames:
+		actor._physics_process_impl(1.0 / 60.0)
+		if actor.rowing_boat != ship:
+			break
+		ship._sync_passenger()
+		ship._sync_crew()
+	Input.action_release(action)
+	ship._process(1.0 / 60.0)
+
+func turn_view(actor, ship, degrees: Vector2) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var mouse := InputEventMouseMotion.new()
+	mouse.relative = -degrees * (PI / 180.0) / actor.mouse_sensitivity
+	actor._input(mouse)
+	ship._process(1.0 / 60.0)
+
+func water_authority() -> void:
+	const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = Sailing.SailNetwork.new()
+	world.add_child(world.net)
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	ship.position = Sailing.OPEN_WATER
+	world.east_boats["eastlarge"] = ship
+	world.add_child(ship)
+	ship.set_physics_process(false)
+	ship.set_process(false)
+	var near := ship.to_global(Vector3(3.1, -.9, 0))
+	var proxy := Node3D.new()
+	world.add_child(proxy)
+	world.server_proxies[3] = proxy
+	proxy.global_position = near
+	world.net.players[2].pos = near
+	world.net.players[3].pos = near
+	ship.request_action(2, "enter")
+	ship.request_action(3, "enter")
+	ship._request_times.clear()
+	ship.request_action(3, "stand")
+	ship.accept_input(2, Vector2(.7, 0))
+	var start := ship.standing_offset(3)
+	ship.accept_input(3, Vector2(-.5, .1))
+	var step := ship.standing_offset(3)
+	check(step.is_finite() and step.z > start.z and step.distance_to(start) <= .61
+		and ship._axis == Vector2(.7, 0) and ship.is_at_helm(2),
+		"Passenger coordinates never steer or teleport across the cockpit")
+	ship._request_times.clear()
+	ship.request_action(3, "overboard")
+	ship.request_action(2, "overboard")
+	check(ship.carries(3) and ship.is_at_helm(2), "Neither a bench aisle nor the wheel is a rail")
+	var edge := Vector2(1.91, .1)
+	ship.crew_offsets[3] = Vector3(edge.x, ship.boat_deck_height(edge), edge.y)
+	ship._sync_authoritative_position()
+	var rail := proxy.global_position
+	ship.accept_input(3, Vector2(NAN, INF))
+	ship.accept_input(3, Vector2(0, 23))
+	ship.request_action(4, "overboard")
+	ship.request_action(3, "overboard:100:200")
+	check(ship.rider_position(3).is_equal_approx(rail) and ship.has_crew(3), "Reject invalid movement, sender and supplied exit position")
+	var wall := StaticBody3D.new()
+	world.add_child(wall)
+	wall.position = ship.to_global(Vector3(4.0, 1, 0))
+	var obstacle := CollisionShape3D.new()
+	obstacle.shape = BoxShape3D.new()
+	obstacle.shape.size = Vector3(1.2, 5.0, 3.0)
+	wall.add_child(obstacle)
+	await physics_frame
+	ship._request_times.clear()
+	ship.request_action(3, "overboard")
+	check(ship.has_crew(3), "Blocked water leaves the passenger aboard")
+	var behind_wall := ship.to_global(Vector3(5.1, -1.2, 0))
+	world.net.players[4].pos = behind_wall
+	ship.request_action(4, "enter")
+	check(not ship.has_crew(4), "A swimmer cannot board through another hull without a rendered player")
+	ship._request_times.clear()
+	world.net.players[4].pos.y = Coast.WATER_Y
+	ship.request_action(4, "enter")
+	check(not ship.has_crew(4), "The surface frame of a splash is not a pier above the blocking hull")
+	wall.queue_free()
+	await physics_frame
+	await physics_frame
+	proxy.set_meta("saved_extra", {"stats_extra": {"energy": 1.0}})
+	ship._request_times.clear()
+	ship.request_action(3, "overboard")
+	check(ship.has_crew(3), "The server rejects a tired passenger's jump")
+	proxy.set_meta("saved_extra", {"stats_extra": {"energy": 50.0}})
+	for flag in ["prone", "sitting", "is_aiming"]:
+		world.net.players[3][flag] = true
+		ship._request_times.clear()
+		ship.request_action(3, "overboard")
+		check(ship.has_crew(3), "No rail jump while %s" % flag)
+		world.net.players[3][flag] = false
+	ship._request_times.clear()
+	ship.request_action(3, "overboard")
+	check(not ship.carries(3) and ship.is_at_helm(2) and proxy.global_position.x > rail.x + 1
+		and world.net.players[3].pos == proxy.global_position and ship.crew_offsets.is_empty(),
+		"The server places just the jumping passenger in clear water")
+	ship.request_action(3, "enter")
+	check(not ship.carries(3) and proxy.get_meta("saved_extra").stats_extra.energy == 40.0,
+		"The server charges only the accepted jump and waits for splashdown before reboarding")
+	for rejected: Vector3 in [Vector3.INF, near + Vector3(20,0,0), near + Vector3.UP * 8, near + Vector3.UP * 2,
+			near - Vector3.UP * 1.5, ship.to_global(Vector3(0, -1, 0))]:
+		ship._request_times.clear()
+		proxy.global_position = rejected
+		world.net.players[3].pos = rejected
+		ship.request_action(3, "enter")
+		check(not ship.carries(3), "Reject boarding from %s" % rejected)
+	ship._request_times.clear()
+	world.net.players[3].pos = near
+	ship.request_action(3, "enter")
+	check(not ship.carries(3), "A nearby pose packet cannot override a distant server body")
+	ship._request_times.clear()
+	proxy.global_position = near
+	ship.request_action(3, "enter")
+	check(ship.has_crew(3) and not ship.standing_offset(3).is_finite() and ship.is_at_helm(2),
+		"Valid reboarding restores a passenger berth, not the wheel")
+	world.net.is_connected = false
+	world.free()
+	print("CRUISER_WATER_ERRORS=", errors)
+	quit(int(errors > 0))
+
+func free_deck() -> void:
+	const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+	var world := Fixture.CoastWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = Sailing.SailNetwork.new()
+	world.net.is_connected = false
+	world.net.is_dedicated_server = false
+	world.add_child(world.net)
+	var ship := preload("res://scripts/LargeSailboat.gd").new()
+	ship.position = Sailing.OPEN_WATER
+	ship.rotation.y = .67
+	world.east_boats["eastlarge"] = ship
+	world.add_child(ship)
+	ship.set_process(false)
+	ship.set_physics_process(false)
+	var actor := Sailing.VisualPlayer.new()
+	world.player = actor
+	world.add_child(actor)
+	actor.position = ship.to_global(Vector3(3, 0, -2))
+	actor.camera.make_current()
+	var light := DirectionalLight3D.new()
+	world.add_child(light)
+	light.rotation_degrees = Vector3(-48, 35, 0)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.WHITE
+	env.environment.ambient_light_energy = .75
+	world.add_child(env)
+	await physics_frame
+	await physics_frame
+	press_boat_key(actor, KEY_J)
+	await advance_aboard(actor, ship, 2)
+	check(ship.occupant == 1 and not actor._boat_standing, "J boards Aurora at the wheel")
+	var behind_mast := ship.deck_camera_position(Vector3(1.95, 3.25, 2.62), Vector3(-1.95, 9, 2.62))
+	check(behind_mast.x > 0.0 and behind_mast.y > 4.0, "An exterior orbit stops before the mast above the cabin roof")
+	var heading := actor.camera.global_basis.z
+	turn_view(actor, ship, Vector2(180, 0))
+	check(actor.camera.global_basis.z.dot(heading) < -.85, "Turn to look astern without steering")
+	turn_view(actor, ship, Vector2(180, 0))
+	check(actor.camera.global_basis.z.dot(heading) > .99, "Complete a full turn with the mouse at the wheel")
+	turn_view(actor, ship, Vector2(0, 85))
+	check(-actor.camera.global_basis.z.y > .85, "Look up at the rig from the wheel")
+	turn_view(actor, ship, Vector2(0, -150))
+	check(-actor.camera.global_basis.z.y < -.85, "Look down from high above the hull")
+	turn_view(actor, ship, Vector2(0, 65))
+	press_boat_key(actor, KEY_5)
+	check(actor._top_camera, "The helm also accepts the numbered views")
+	press_boat_key(actor, KEY_6)
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_E)
+	ship._process(0.0)
+	walk_deck(actor, ship, "move_forward", 195)
+	check(actor._boat_standing and absf(actor._boat_local_offset.y - .1) < .12,
+		"Forward from the wheel clears the pedestal and reaches the steps")
+	await RenderingServer.frame_post_draw
+	capture("aurora-escalones.png")
+	var distance := actor.camera.global_position.distance_to(actor.global_position)
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	actor._input(wheel)
+	ship._process(0.0)
+	check(actor.camera.global_position.distance_to(actor.global_position) < distance - .2,
+		"The first scroll notch actually zooms on deck")
+	walk_deck(actor, ship, "move_forward", 60)
+	check(ship.is_sheltered(ship.to_local(actor.global_position)), "Walk through the companionway into the cabin")
+	await RenderingServer.frame_post_draw
+	capture("aurora-camara-interior.png")
+	var energy: float = actor.stats.energy
+	press_boat_key(actor, KEY_SPACE)
+	check(ship.carries(1) and not actor.is_jumping and actor.stats.energy == energy,
+		"Space cannot launch through a cabin wall")
+	turn_view(actor, ship, Vector2(180, 84))
+	var lens := ship.visual.to_local(actor.camera.global_position)
+	check(-actor.camera.global_basis.z.y > .8 and lens.y < 3.7 and lens.z > .78,
+		"Look behind and up inside the cabin without piercing the roof")
+	turn_view(actor, ship, Vector2(-180, -84))
+	wheel.button_index = MOUSE_BUTTON_MIDDLE
+	actor._input(wheel)
+	ship._process(0.0)
+	check(not actor.third_person_model.visible and actor.camera.global_position.distance_to(
+		ship.visual.to_global(ship.to_local(actor.global_position) + Vector3.UP * 1.65)) < .15,
+		"First person uses eye height in the heeled cabin")
+	actor._input(wheel)
+	walk_deck(actor, ship, "move_back", 60)
+	walk_deck(actor, ship, "move_left", 65)
+	check(actor._boat_local_offset.x > 1.7 and ship.to_local(actor.global_position).y > 1.5,
+		"Climb from the cockpit onto the port side deck")
+	walk_deck(actor, ship, "move_forward", 240)
+	check(actor._boat_local_offset.y > 6.1, "Real input reaches the bow without micromanaging the taper")
+	await RenderingServer.frame_post_draw
+	capture("aurora-camara-proa.png")
+	walk_deck(actor, ship, "move_back", 505)
+	walk_deck(actor, ship, "move_right", 60)
+	var stern := ship.to_local(actor.global_position)
+	check(stern.z < -6.3 and absf(stern.x) < .4 and stern.y > 1.5,
+		"Walk around the cockpit onto the raised aft deck")
+	ship._request_times.clear()
+	actor.stats.energy = 1.0
+	press_boat_key(actor, KEY_SPACE)
+	check(ship.carries(1) and not actor.is_jumping, "A tired sailor cannot vault the rail")
+	actor.stats.energy = energy
+	var health: float = actor.stats.health
+	press_boat_key(actor, KEY_SPACE)
+	check(not ship.carries(1) and actor.rowing_boat == null and actor.is_jumping and actor.velocity.y > 0.0
+		and actor.stats.energy == energy - actor.jump_stamina_cost, "Space leaves the stern with a real jump and one stamina charge")
+	var peak: float = actor.position.y
+	for step in 120:
+		await physics_frame
+		actor._physics_process_impl(actor.get_physics_process_delta_time())
+		peak = maxf(peak, actor.position.y)
+		if step == 30:
+			press_boat_key(actor, KEY_J)
+			check(actor.rowing_boat == null and not actor.is_in_water, "No reboarding or swimming in midair")
+	check(peak > ship.position.y + stern.y + .6 and ship.to_local(actor.position).z < ship.CRUISER_STERN - .4
+		and actor._is_swimming and not actor.is_jumping and actor.third_person_model.visible
+		and actor.wetness > 0 and actor.stats.health == health,
+		"The jump clears the hull collider and ends in normal swimming")
+	var splash := ship.to_local(actor.position)
+	Input.action_press("move_forward")
+	for step in 24:
+		await physics_frame
+		actor._physics_process_impl(actor.get_physics_process_delta_time())
+	Input.action_release("move_forward")
+	check(actor._is_swimming and ship.to_local(actor.position).z > splash.z + .3, "Swim back towards the hull under player control")
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_J)
+	await advance_aboard(actor, ship, 2)
+	check(actor.rowing_boat == ship and not actor._is_swimming and not actor._boat_standing,
+		"Swim back and reboard with J")
+	for outward: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK]:
+		ship._request_times.clear()
+		press_boat_key(actor, KEY_E)
+		ship._process(0.0)
+		walk_deck(actor, ship, "move_forward", 195)
+		walk_deck(actor, ship, "move_right" if outward == Vector3.LEFT else "move_left", 100)
+		if outward == Vector3.BACK:
+			walk_deck(actor, ship, "move_forward", 240)
+		var takeoff := ship.to_local(actor.position)
+		ship._request_times.clear()
+		press_boat_key(actor, KEY_SPACE)
+		for step in 95:
+			await physics_frame
+			actor._physics_process_impl(actor.get_physics_process_delta_time())
+		check(actor._is_swimming and (ship.to_local(actor.position) - takeoff).dot(outward) > 2.8
+			and actor.stats.health == health, "Swim clear of the lifelines after jumping from %s" % takeoff)
+		var towards := "move_back" if outward == Vector3.BACK else ("move_right" if outward == Vector3.RIGHT else "move_left")
+		Input.action_press(towards)
+		for step in 18:
+			await physics_frame
+			actor._physics_process_impl(actor.get_physics_process_delta_time())
+		Input.action_release(towards)
+		press_boat_key(actor, KEY_J)
+		await advance_aboard(actor, ship, 2)
+		check(actor.rowing_boat == ship and not actor._is_swimming, "Reboard after swimming towards the hull from %s" % outward)
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_E)
+	ship._process(0.0)
+	actor._boat_local_offset = Vector2(-1.1, -6.8)
+	ship._request_times.clear()
+	walk_deck(actor, ship, "move_back", 42)
+	ship._request_times.clear()
+	ship.interact(actor)
+	check(actor.rowing_boat == null, "Direct interaction cannot reboard a sailor falling from the transom")
+	for step in 60:
+		await physics_frame
+		actor._physics_process_impl(actor.get_physics_process_delta_time())
+	check(actor.rowing_boat == null and actor._is_swimming and ship.to_local(actor.position).z < -7.9,
+		"Walking out through the open transom leads to the water without Space")
+	# At speed, the last sailor leaving causes the empty yacht to furl its
+	# sails and slow down. A fixed launch velocity can land back on the hull.
+	press_boat_key(actor, KEY_J)
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_E)
+	ship._process(0.0)
+	actor._boat_local_offset = Vector2(.95, -6.45)
+	ship.velocity = ship.global_basis.z * ship.LARGE_TOP_SPEED
+	ship.heel = .22
+	ship._process(1.0 / 60.0)
+	var start := ship.position
+	ship._request_times.clear()
+	press_boat_key(actor, KEY_SPACE)
+	var landed_on_ship := false
+	for step in 100:
+		await physics_frame
+		var dt: float = actor.get_physics_process_delta_time()
+		ship._physics_process(dt)
+		actor._physics_process_impl(dt)
+		landed_on_ship = landed_on_ship or actor.is_on_floor()
+	var relative := ship.to_local(actor.position)
+	check(not landed_on_ship and start.distance_to(ship.position) > 5.0 and actor._is_swimming and relative.z < ship.CRUISER_STERN - .4,
+		"Clear the slowing transom when jumping from a heeled yacht at full speed: %s" % relative)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	print("CRUISER_FREEDOM_ERRORS=", errors)
+	world.free()
+	quit(int(errors > 0))
+
 func run() -> void:
+	if "--water" in OS.get_cmdline_user_args():
+		await water_authority()
+		return
+	if "--freedom" in OS.get_cmdline_user_args():
+		await free_deck()
+		return
 	if "--actions" in OS.get_cmdline_user_args():
 		await onboard_actions()
 		return

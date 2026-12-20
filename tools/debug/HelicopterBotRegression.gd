@@ -6,7 +6,7 @@ const Network = preload("res://scripts/RowboatRegression.gd").TestNetwork
 const H = preload("res://scripts/RescueHelicopter.gd")
 
 class Arena extends Fixture.Arena:
-	var rescue_helicopter: H
+	var helicopters := {}
 	var player: Node3D
 	var trees_block := false
 	func raycast_distant_props(_from: Vector3, to: Vector3) -> Dictionary:
@@ -44,7 +44,8 @@ func _run() -> void:
 		"_mem":{"personality":{},"stats":{}}}
 	mgr.bots[903] = b
 	var craft := H.new()
-	arena.rescue_helicopter = craft
+	craft.boat_id = H.CITY_ID
+	arena.helicopters[craft.boat_id] = craft
 	craft.position = Vector3(0,8,-20)
 	arena.add_child(craft)
 	craft.set_physics_process(false)

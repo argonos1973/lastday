@@ -21,6 +21,59 @@ func move(heli: H, seconds: float, axes: Vector4) -> void:
 	for i in roundi(seconds / DT):
 		heli.simulate(DT)
 
+func check_reconnect(berth: Dictionary) -> void:
+	var world := Sailing.PersistentWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = Sailing.SailNetwork.new()
+	world.add_child(world.net)
+	world.net.players.clear()
+	var ids := [H.BOAT_ID, H.SUMMIT_ID, H.CITY_ID]
+	for i in ids.size():
+		var id: String = ids[i]
+		world._spawn_helicopter(id, PAD + Vector3.LEFT * 50 * i, .25 * i)
+		var seat := berth.duplicate()
+		seat.boat_id = id
+		world._server_saved_players["passenger-" + id] = {"sailboat": seat, "health": 81.0, "inventory": []}
+	world._restore_saved_sailors()
+	await physics_frame
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(world._collect_server_players()))
+	for i in ids.size():
+		var heli: H = world.helicopters[ids[i]]
+		var cid := "passenger-" + heli.boat_id
+		var proxy: Node3D = world.proxy_by_client_id.get(cid)
+		if not is_instance_valid(proxy):
+			check(false, "Restart recreates the passenger's persistent body on " + heli.boat_id)
+			continue
+		var offline_id := int(proxy.get_meta("peer_id"))
+		check(offline_id < -1 and saved[cid].sailboat.get("seat", -1) == berth.seat
+			and saved[cid].sailboat.boat_id == heli.boat_id and world.piloted_aircraft(offline_id) == heli,
+			"A second server save preserves the offline passenger's seat on " + heli.boat_id)
+		heli.position += Vector3(20, 30, 10)
+		heli._sync_riders()
+		world.net.players.erase(offline_id)
+		var peer := 71 + i
+		world.net.players[peer] = {"client_id": cid, "pos": Vector3.ZERO}
+		check(world._match_proxy_to_client(peer, cid) and world.server_proxies[peer] == proxy
+			and heli.crew[int(berth.seat)] == peer and not heli.carries(offline_id),
+			"Reconnect rebinds the offline passenger without duplication on " + heli.boat_id)
+		await process_frame
+		check(not world.restored.is_empty() and world.restored.back()[1].is_equal_approx(heli.seat_position(int(berth.seat))),
+			"Reconnect restores the passenger at the moving aircraft, not the old shore")
+		var other: H = world.helicopters[ids[(i + 1) % ids.size()]]
+		check(not other.restore_rider(peer + 100, heli.rider_save_state(peer)),
+			"A berth from %s is not valid on %s" % [heli.boat_id, other.boat_id])
+		heli.position -= Vector3(20, 30, 10)
+		var pilot := 1000 + 10 * i
+		for n in 5:
+			world.net.players[pilot + n] = {"pos": heli.to_global(H.EXIT_DOORS[0]), "last_seen": Time.get_ticks_msec()}
+			check(heli.try_board(pilot + n) == (n < 4), "%s: boarding with %d people already aboard" % [heli.boat_id, n + 1])
+		check(heli.occupant == pilot and heli._crew_count() == 4 and heli.crew[int(berth.seat)] == peer,
+			"Filling %s keeps its own reconnected passenger seated" % heli.boat_id)
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	world.free()
+
 func run() -> void:
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -50,7 +103,7 @@ func run() -> void:
 		actor.position = pilot.position + Vector3(8.0 + id, 0, 4.0)
 		world.remote_players[id] = actor
 		riders[id] = actor
-		var proxy := CharacterBody3D.new()
+		var proxy := Node3D.new()
 		proxy.position = actor.position
 		proxy.set_meta("peer_id", id)
 		proxy.set_meta("client_id", "crew-%d" % id)
@@ -62,9 +115,10 @@ func run() -> void:
 	await physics_frame
 
 	# --- boarding order -----------------------------------------------------
+	var door: Vector3 = pilot.position
+	check(not heli.has_crew(0), "Empty slots are not passengers")
 	check(heli.try_board(1), "pilot boards first")
 	check(heli.occupant == 1 and world.piloted_aircraft(1) == heli, "pilot owns the aircraft")
-	var door: Vector3 = pilot.position
 	for id in [2, 3, 4, 5]:
 		world.remote_players[id].position = door
 		world.server_proxies[id].position = door
@@ -87,7 +141,7 @@ func run() -> void:
 		var pose: Dictionary = heli.rider_pose(actor)
 		check(not pose.is_empty() and pose.has("seat"), "passenger pose %d exists" % seat)
 		heli._sync_riders()
-		check(world.server_proxies[int(heli.crew[seat])].global_position.distance_to(pos) < 4.0,
+		check(world.server_proxies[int(heli.crew[seat])].global_position.distance_to(pos) < .01,
 			"proxy follows seat %d" % seat)
 	if not heli.crew.has(2):
 		check(false, "copilot aboard for the grip test")
@@ -151,6 +205,12 @@ func run() -> void:
 	check(heli.landed and heli.occupant == 0 and heli._crew_count() == 0,
 		"a crash landing releases the pilot and every passenger")
 	check(world.net.players[4].get("pos", Vector3.INF).is_finite(), "passenger bodies land in the world")
+	var separated := true
+	for id in range(1, 6):
+		for other in range(1, id):
+			if riders[id].global_position.distance_to(riders[other].global_position) < .8:
+				separated = false
+	check(separated, "A full cabin and the pilot have five distinct exits on open ground")
 	heli._set_health(H.MAX_HEALTH, false)
 	heli.global_position = PAD + Vector3.UP * .02
 	heli.rotation.y = C.Military.HELIPAD_YAW
@@ -213,6 +273,7 @@ func run() -> void:
 			heli._controls = heli.autopilot_input(before, true)
 			heli.simulate(DT)
 		check(heli.global_position.distance_to(before) < 2.0, "autopilot holds a hover: " + str(heli.global_position.distance_to(before)))
-	print("HelicopterCrewRegression errors=", errors)
 	world.free()
+	await check_reconnect(json_rider)
+	print("HelicopterCrewRegression errors=", errors)
 	quit(int(errors > 0))

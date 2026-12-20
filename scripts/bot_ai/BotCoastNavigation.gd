@@ -5,8 +5,7 @@ const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 var river := River.new()
 const SEA_CELL:=4.0
 const HULL_CLEARANCE:=3.2
-var _sea: AStarGrid2D
-## Deep-keel variants of the sea graph, keyed by quantized requirements:
+## Sea graphs keyed by quantized requirements:
 ## a 15 m cruiser cannot pivot where a rowboat barely floats, so every draft
 ## class gets its own solid map instead of sharing the .32 m rowing floor.
 var _sea_grids: Dictionary={}
@@ -39,7 +38,13 @@ static func island_at(pos: Vector3) -> int:
 	return best
 
 func prepare(world) -> void:
-	_build_sea(.32, HULL_CLEARANCE)
+	_build_sea()
+	# Build each hull class during loading, not on the first bot's boarding tick.
+	if world.get("east_boats") is Dictionary:
+		for boat in world.east_boats.values():
+			if is_instance_valid(boat) and boat.has_method("nav_requirements"):
+				var req: Vector2 = boat.nav_requirements()
+				_build_sea(req.x, req.y)
 	for island in range(Coast.ISLANDS.size()+1):
 		island_nav(world,island)
 
@@ -119,8 +124,6 @@ static func _draft_key(draft: float, clearance: float) -> String:
 
 func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 	var key := _draft_key(draft, clearance)
-	if key == _draft_key(.32, HULL_CLEARANCE) and _sea != null:
-		return _sea
 	if _sea_grids.has(key):
 		return _sea_grids[key]
 	var grid:=AStarGrid2D.new()
@@ -149,10 +152,7 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 						break
 			if not deep:
 				grid.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y),draft,clearance))
-	if key == _draft_key(.32, HULL_CLEARANCE):
-		_sea=grid
-	else:
-		_sea_grids[key]=grid
+	_sea_grids[key]=grid
 	return grid
 
 func _wet_cell(pos: Vector3, grid: AStarGrid2D) -> Vector2i:

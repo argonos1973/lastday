@@ -12,7 +12,10 @@ func _exercise() -> void:
 	if not check(peer.create_server(0, 2) == OK, "Dedicated loopback listener"):
 		return
 	server.multiplayer.multiplayer_peer = peer
-	var host := _spawn(server)
+	# The original aircraft is out of range. Neither the broad phase nor the
+	# projectile contact may default to it when the shooter targets the city.
+	var cay := _spawn(server, Aircraft.BOAT_ID, Vector3(-80, .02, -80))
+	var host := _spawn(server, Aircraft.CITY_ID)
 	var client := _world("Player", false)
 	if not await _connect_peer(client, server, peer.host.get_local_port()):
 		return
@@ -25,7 +28,7 @@ func _exercise() -> void:
 	proxy.add_to_group("net_player_proxy")
 	proxy.set_meta("peer_id", id)
 	server.server_proxies[id] = proxy
-	var local := _spawn(client)
+	var local := _spawn(client, Aircraft.CITY_ID)
 	if not await until(func(): return local.visible, "Client sees the parked aircraft"):
 		return
 	var start := host.health
@@ -114,7 +117,7 @@ func _exercise() -> void:
 	var pilot := _world("SecondPlayer", false)
 	if not await _connect_peer(pilot, server, peer.host.get_local_port()):
 		return
-	var aircraft := _spawn(pilot)
+	var aircraft := _spawn(pilot, Aircraft.CITY_ID)
 	if not await until(func(): return aircraft.visible and aircraft.health == host.health, "Second player sees accumulated damage"):
 		return
 	aircraft.interact(pilot.player)
@@ -133,4 +136,5 @@ func _exercise() -> void:
 		return
 	await until(func(): return host.landed and local.landed and aircraft.landed and not host.occupant \
 		and pilot.player.rowing_boat == null and not local.occupant, "All peers agree on crash and exit")
+	check(cay.health == cay.MAX_HEALTH and cay._subscribers.is_empty(), "The unsubscribed Cayo aircraft is unaffected")
 	print("HELICOPTER_HIT_ERRORS=", errors)

@@ -646,8 +646,7 @@ func setup(main_world: Node) -> void:
 	_ai_save_live_status()
 
 func save_boat_journey(boat) -> String:
-	var b = bots.get(boat.reserved_by)
-	if b != null and b is Dictionary and b.has("_flight_journey"):
+	if boat.has_method("flight_controls"):
 		return flight_travel.save_journey(self,boat)
 	return boat_travel.save_journey(self,boat)
 
@@ -3304,7 +3303,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# necesidades ni encargos pendientes, el superviviente se refugia en casa
 	# y descansa — no vaga todo el dia arriba y abajo. Sale solo cuando
 	# necesita provisiones/loot o la IA tactica le marca un destino.
-	if not starving_or_parched and not b.has("_boat_journey") and _bot_has_own_base(b) and not _bot_needs_outing(b):
+	if not starving_or_parched and not b.has("_boat_journey") and not b.has("_flight_journey") \
+			and _bot_has_own_base(b) and not _bot_needs_outing(b):
 		var home_spot := _bot_fire_safe_spot(sh_pos, proxy.global_position.y, b)
 		var d_home := Vector2(proxy.global_position.x - home_spot.x, proxy.global_position.z - home_spot.z).length()
 		if d_home > 3.2:
@@ -3337,7 +3337,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# el bot queda orbitando el solar sin poder salir nunca a buscar.
 	# Las urgencias (amenazas, sed, hambre, equipo) van antes.
 	if str(b["shelter_id"]).is_empty() and not starving_or_parched \
-			and not b.has("_boat_journey") \
+			and not b.has("_boat_journey") and not b.has("_flight_journey") \
 			and float(b.get("hide_timer", 0.0)) <= 0.0 and not bool(b.get("sleeping", false)) \
 			and b.get("explore_target", Vector3.INF) == Vector3.INF \
 			and not (float(b.get("explore_dwell", 0.0)) > 0.0 and _bot_can_expedition(b)):
@@ -4110,7 +4110,7 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			# Admission here is feasibility, not readiness: the strict hydration
 			# numbers run at departure, and a bot short of water prepares first.
 			if not passage.has(island):
-				passage[island]=boat_travel.can_visit(self,b,pp,true)
+				passage[island] = _can_plan_passage(b, pp)
 			if not passage[island]:
 				continue
 			var pid := _poi_id(p)
@@ -7974,7 +7974,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.impact.connect(func(collider, hit_pos: Vector3, _dist: float, _normal: Vector3):
 		# Only the first physical intersection counts. Recheck the occupant
 		# and relations at impact, even for rounds already in flight.
-		if collider is CharacterBody3D and collider == world.get("rescue_helicopter") and item_name in PlayerController.Shotgun.GUNS:
+		if collider is CharacterBody3D and collider.has_method("flight_controls") and item_name in PlayerController.Shotgun.GUNS:
 			var pilot := _find_actor_by_peer_id(collider.occupant)
 			if not _bot_stood_down(bot_ref, pilot):
 				collider.apply_hull_damage(PlayerController.hull_hit_damage(item_name, _dist), int(bot_ref["bot_id"]))
@@ -9312,7 +9312,8 @@ func _bot_call_pause_reason(b: Dictionary, point: Vector3) -> String:
 		return "injured"
 	if not _bot_supply_goal_lit(b, point):
 		return "dark"
-	if b.has("_boat_journey") or b.has("_trip_water") or InterruptionManager.active_water_leg(b.get("_trip_water_leg", {})) \
+	if b.has("_boat_journey") or b.has("_flight_journey") or b.has("_trip_water") \
+			or InterruptionManager.active_water_leg(b.get("_trip_water_leg", {})) \
 			or not b.get("_food_trip", {}).is_empty():
 		return "supplies"
 	return ""
@@ -12844,10 +12845,10 @@ func _sensed_node(b: Dictionary, key: String) -> Node3D:
 	return n as Node3D
 
 func _bot_island_visit(b: Dictionary) -> int:
-	var trip: Dictionary=b.get("_boat_journey",{})
+	var trip: Dictionary=b.get("_boat_journey",b.get("_flight_journey",{}))
 	var proxy=b.get("proxy")
 	if str(trip.get("stage",""))!="ashore" or bool(trip.get("returning",false)) \
-			or str(trip.get("mode",""))!="visit" or not is_instance_valid(proxy):
+			or str(trip.get("mode","visit"))!="visit" or not is_instance_valid(proxy):
 		return 0
 	return BoatTravel.Navigation.island_at(proxy.global_position)
 
@@ -14994,9 +14995,15 @@ const WADE_DEPTH := 0.55
 # corazon del lago (hasta 4 m) — queda fuera: ahi no llega ni el ciervo.
 const FORD_MAX_DEPTH := 2.55
 
+func _bot_vehicle(b: Dictionary) -> Node3D:
+	var id := int(b.bot_id)
+	var boat = world.occupied_boat(id) if world.has_method("occupied_boat") else null
+	if boat == null and world.has_method("piloted_aircraft"):
+		return world.piloted_aircraft(id)
+	return boat
+
 func _bot_stranded_at_sea(b: Dictionary) -> bool:
-	return InterruptionManager.sea_walk_depth(world, b.proxy.global_position) > 0.05 \
-		and not (world.has_method("occupied_boat") and world.occupied_boat(int(b.bot_id)) != null)
+	return InterruptionManager.sea_walk_depth(world, b.proxy.global_position) > 0.05 and _bot_vehicle(b) == null
 
 func _bot_needs_water_escape(b: Dictionary, depth: float) -> bool:
 	if depth > FORD_MAX_DEPTH:
@@ -16329,12 +16336,17 @@ func _exterior_nav_start(cur: Vector3, path: Array) -> int:
 		best = index
 	return best
 
+# Planning and movement must agree on the available transport, including
+# flights from an island with no free boat on its shore.
+func _can_plan_passage(b: Dictionary, goal: Vector3) -> bool:
+	return flight_travel.can_visit(self, b, goal, true) or boat_travel.can_visit(self, b, goal, true)
+
 func _cross_sea_goal_viable(b: Dictionary, goal: Vector3) -> bool:
 	if bool(b.get("_boat_ground_leg", false)) or not goal.is_finite():
 		return false
 	var here := BoatTravel.Navigation.island_at((b.get("proxy") as Node3D).global_position)
 	var there := BoatTravel.Navigation.island_at(goal)
-	return there > 0 and here != there and (boat_travel.can_visit(self, b, goal, true) or flight_travel.can_visit(self, b, goal, true))
+	return there >= 0 and here != there and _can_plan_passage(b, goal)
 
 func _move_bot_towards(b: Dictionary, raw_goal: Vector3, speed: float, delta: float, anim_name: String) -> void:
 	var started := Time.get_ticks_usec()
@@ -16839,9 +16851,11 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 # Perception, diplomacy and memories are attached to a real actor, never
 # to a parked vehicle. Resolve the server proxy or local pilot by seat ID.
 func _bot_pilot_vehicle(actor: Node3D) -> Node3D:
-	var craft = world.get("rescue_helicopter") if is_instance_valid(world) else null
-	if is_instance_valid(craft) and craft.occupant > 0 and _find_actor_by_peer_id(craft.occupant) == actor:
-		return craft
+	var aircraft := FlightTravel.fleet(world)
+	for id in aircraft:
+		var craft = aircraft[id]
+		if is_instance_valid(craft) and craft.occupant > 0 and _find_actor_by_peer_id(craft.occupant) == actor:
+			return craft
 	return null
 
 func _bot_clear_to_actor(from_pos: Vector3, target: Node3D) -> bool:
@@ -17274,8 +17288,8 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	# Contato com agua = mesmo preco do jogador: empapa proporcional a
 	# profundidade, gasta energia vadeando e rouba calor do corpo.
 	var w_depth := 0.0
-	var aboard = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
-	if aboard==null and world.has_method("get_river_depth_at"):
+	var aboard := _bot_vehicle(b)
+	if aboard == null and world.has_method("get_river_depth_at"):
 		w_depth = float(world.get_river_depth_at(pos))
 		if world.has_method("get_sea_depth_at"):
 			w_depth=maxf(w_depth,float(world.get_sea_depth_at(pos)))
@@ -23139,22 +23153,21 @@ func get_full_web_status() -> Dictionary:
 	if world != null and bool(world.get("_high_mountain_ready")):
 		var summit := Vector3(HighMountainZone.SUMMIT_CENTER.x, HighMountainZone.SUMMIT_HEIGHT, HighMountainZone.SUMMIT_CENTER.y)
 		landmarks_out.append({"kind": "summit_base", "label": "Base Cima", "pos": [snappedf(summit.x, 0.1), snappedf(summit.y, 0.1), snappedf(summit.z, 0.1)]})
-	# Helicoptero de rescate: posicion viva para el mapa del monitor. En vuelo
-	# cambia cada escritura; posado basta con el primer vistazo.
-	var heli_out: Dictionary = {}
-	if world != null:
-		var heli = world.get("rescue_helicopter")
-		if heli != null and is_instance_valid(heli):
-			var hp: Vector3 = heli.global_position
-			heli_out = {
-				"pos": [snappedf(hp.x, 0.1), snappedf(hp.y, 0.1), snappedf(hp.z, 0.1)],
-				"rot": snappedf(heli.global_transform.basis.get_euler().y, 0.01),
-				"health": int(heli.health),
-				"max_health": int(heli.MAX_HEALTH),
-				"destroyed": bool(heli.destroyed),
-				"landed": bool(heli.landed),
-				"occupied": int(heli.occupant) != 0,
-			}
+	# Keep the Cayo snapshot for older monitors.
+	var aircraft_out := {}
+	for heli in FlightTravel.fleet(world).values():
+		if not is_instance_valid(heli):
+			continue
+		var hp: Vector3 = heli.global_position
+		aircraft_out[heli.boat_id] = {
+			"pos": [snappedf(hp.x, 0.1), snappedf(hp.y, 0.1), snappedf(hp.z, 0.1)],
+			"rot": snappedf(heli.global_transform.basis.get_euler().y, 0.01),
+			"health": int(heli.health),
+			"max_health": int(heli.MAX_HEALTH),
+			"destroyed": bool(heli.destroyed),
+			"landed": bool(heli.landed),
+			"occupied": int(heli.occupant) != 0,
+		}
 	# Jugadores humanos: el diccionario en Main es server_proxies (conectados)
 	# y proxy_by_client_id (desconectados en el mundo), mas net.players.
 	var players_out: Array = []
@@ -23292,7 +23305,8 @@ func get_full_web_status() -> Dictionary:
 		},
 		"pois": pois_out,
 		"landmarks": landmarks_out,
-		"helicopter": heli_out,
+		"helicopter": aircraft_out.get("rescue_helicopter", {}),
+		"helicopters": aircraft_out,
 		"players": players_out,
 		"bots": bots_out,
 		"teams": teams_out,

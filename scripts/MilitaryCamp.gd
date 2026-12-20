@@ -67,6 +67,26 @@ func wall(pos: Vector3, yaw: float, gate_side: int, pitch := PITCH) -> void:
 			xf.basis = xf.basis.rotated(Vector3.UP, PI)
 		_gates.append(xf)
 
+## All three sites have level walking terrain. Only paint the apron, without
+## adding a second collision plane across the skids or the cabin doors.
+static func add_helipad(world: Node3D, label: String, pos: Vector3, yaw: float) -> void:
+	var pad := MeshInstance3D.new()
+	pad.name = label
+	var apron := PlaneMesh.new()
+	apron.size = Vector2(13.5, 13.5)
+	pad.mesh = apron
+	pad.position = pos + Vector3.UP * .015
+	pad.rotation.y = yaw
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pad.visibility_range_end = 640
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/coast_helipad.gdshader")
+	mat.set_shader_parameter("concrete", load(COAST + "cay_concrete_floor_02_diff_4k.webp"))
+	mat.set_shader_parameter("dirt", load(DIRT + "Color.jpg"))
+	pad.material_override = mat
+	world.add_child(pad)
+	world._camp_helipads.append(Vector2(pos.x, pos.z))
+
 func reserve(center: Vector2, half_size: Vector2) -> void:
 	_clear.append(Rect2(center - half_size, half_size * 2.0))
 
@@ -141,7 +161,13 @@ func build(world: Node3D, meadow_radius := 0.0) -> void:
 
 ## Some meadow patches precede the tents. Mask both the queued tufts and
 ## streamed detail in the same surface grid, after all gameplay RNG draws.
-static func mask_grass(surface: Dictionary, cell: float, tents: Array[Transform3D]) -> void:
+static func mask_grass(surface: Dictionary, cell: float, tents: Array[Transform3D], pads: Array[Vector2]) -> void:
+	for center in pads:
+		var radius := 8.6 # Octagonal apron, plus wind-blown blade reach.
+		for z in range(floori((center.y - radius) / cell), ceili((center.y + radius) / cell)):
+			for x in range(floori((center.x - radius) / cell), ceili((center.x + radius) / cell)):
+				if center.distance_squared_to(Vector2(x + .5, z + .5) * cell) < radius * radius:
+					surface[Vector2i(x, z)] = INF
 	var floor_area := GROUNDSHEET.grow(1.5) # Allow for bent blades and wind.
 	var approach := Rect2(-1.9, GROUNDSHEET.end.y, 3.8, 7.6)
 	for tent in tents:

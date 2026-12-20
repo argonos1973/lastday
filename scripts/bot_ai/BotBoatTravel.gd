@@ -166,6 +166,8 @@ func _can_visit_reason(manager, b: Dictionary, goal: Vector3, assume_prepared:=f
 	var there:=Navigation.island_at(goal)
 	if here==there:
 		return ""
+	if b.has("_flight_journey"):
+		return "flight_committed"
 	var trip: Dictionary=b.get("_boat_journey",{})
 	if there!=0 or trip.is_empty():
 		var safety:=_unsafe_reason(manager,b,assume_prepared,assume_prepared)
@@ -287,7 +289,7 @@ func _start_boat_water_prep(manager, b: Dictionary, route_key: int, water:=Vecto
 # mainland. Ordinary walking, recovery and unavailable boats keep their
 # existing ground route.
 func _river_boat(manager, b: Dictionary, port: int, assume_prepared := false):
-	if manager.world == null or port == 0 or b.has("_boat_journey") or bool(b.get("sleeping", false)) \
+	if manager.world == null or port == 0 or b.has("_boat_journey") or b.has("_flight_journey") or bool(b.get("sleeping", false)) \
 			or int(b.get("team_leader_id", 0)) != 0 or Time.get_ticks_msec() < int(b.get("_boat_retry_until", 0)):
 		return null
 	var lake = manager.world.get("lake_rowboat")
@@ -421,7 +423,7 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	return tick(manager,b,delta)
 
 func try_fishing_trip(manager, b: Dictionary) -> bool:
-	if b.has("_boat_journey") or _unsafe(manager,b) or not manager._bot_has_fishing_rod(b.proxy) \
+	if b.has("_boat_journey") or b.has("_flight_journey") or _unsafe(manager,b) or not manager._bot_has_fishing_rod(b.proxy) \
 		or Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or int(b.get("team_leader_id",0))!=0:
 		return false
 	var candidates: Array = [_boat(manager, "lake")]
@@ -613,6 +615,7 @@ func _plan(boat, trip: Dictionary, b: Dictionary={}) -> bool:
 	trip["stage"]="row"
 	trip["stalled"]=0.0
 	trip["last_boat_pos"]=boat.global_position
+	trip["last_boat_yaw"]=boat.rotation.y
 	return true
 
 func _return(trip: Dictionary, safety:=true) -> void:

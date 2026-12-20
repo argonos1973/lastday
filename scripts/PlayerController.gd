@@ -560,6 +560,7 @@ const VEST_CARRY_WEIGHT := 4.0
 # The military rucksack is bigger than the civilian small backpack.
 const MILITARY_BACKPACK_SLOTS := 20
 const MILITARY_BACKPACK_WEIGHT := 25.0
+const DEFAULT_JUMP_STAMINA := 10.0
 
 signal prompt_changed(text: String)
 signal notice(text: String)
@@ -572,8 +573,8 @@ signal item_dropped(item_name: String, item_type: String, item_weight: float, it
 @export var sprint_jump_force := 9.0
 @export var mouse_sensitivity := 0.0025
 @export var interaction_distance := 3.5
-@export var jump_stamina_cost := 10.0
-@export var min_jump_stamina := 10.0
+@export var jump_stamina_cost := DEFAULT_JUMP_STAMINA
+@export var min_jump_stamina := DEFAULT_JUMP_STAMINA
 
 static var _model_cache: Dictionary = {}
 static var _audio_cache: Dictionary = {}
@@ -665,6 +666,9 @@ var _rowing_camera_transform := Transform3D.IDENTITY
 var _rowing_view_yaw := 0.0
 var _rowing_view_height := 3.5
 var _rowing_view_dist := 7.0
+var _deck_view_dist := 4.2
+var _deck_first_person := false
+var _deck_model_hidden := false
 var _rowing_animation := "rowing/Stroke"
 const SAILING_ANIMATIONS := "res://assets/animations/sailing.glb"
 # Pelvis height above the bench surface for the seated sailing clips.
@@ -697,6 +701,11 @@ class SailingContactPose extends SkeletonModifier3D:
 
 var _boat_prompt_shown := ""
 var _boat_prompt_timer := 0.0
+const BOAT_WALK_SPEED := 1.6
+const RAIL_JUMP_FORCE := 5.0
+const RAIL_RISE_SECONDS := .16
+var _overboard_velocity := Vector3.INF
+var _transom_step_time := 0.0
 const FlightView = preload("res://scripts/HelicopterCockpit.gd")
 var _flight_view: FlightView
 var _flight_stowed_gear: Node3D
@@ -2563,6 +2572,8 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if not is_instance_valid(rowing_boat) and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J:
+		if _overboard_velocity.is_finite():
+			return
 		var fleet = get_parent().get("east_boats")
 		var cruiser = fleet.get("eastlarge") if fleet is Dictionary else null
 		if is_instance_valid(cruiser) and cruiser.can_board_from(global_position):
@@ -2570,6 +2581,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if is_instance_valid(rowing_boat):
+		var free_view := rowing_boat.has_method("deck_camera_position")
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J and event.shift_pressed:
 			var ship = get_parent().east_boats.get("eastlarge") if get_parent().get("east_boats") is Dictionary else null
 			if is_instance_valid(ship) and (ship == rowing_boat or not rowing_boat.has_method("rider_pose")):
@@ -2579,6 +2591,11 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and rowing_boat.has_method("deck_command"):
 			var command := ""
 			match event.keycode:
+				KEY_SPACE:
+					if _boat_standing and not (is_sitting or is_prone or is_sleeping or _is_fishing or _is_aiming) \
+							and not _is_chat_open() and stats.energy >= min_jump_stamina:
+						rowing_boat.deck_command("overboard")
+					return
 				KEY_G: command = "anchor_up" if rowing_boat.anchored else "anchor_down"
 				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
@@ -2594,18 +2611,34 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		var zoom: bool = event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
-		if (event is InputEventMouseMotion or zoom) and not _is_aiming \
-				and rowing_boat.has_method("viewing_instruments") and rowing_boat.viewing_instruments():
-			return
+		var change_view: bool = event is InputEventMouseMotion or (event is InputEventMouseButton and event.pressed \
+			and (zoom or event.button_index == MOUSE_BUTTON_MIDDLE))
+		if free_view and change_view and not _is_aiming:
+			if rowing_boat.viewing_instruments():
+				return
+			rowing_boat.release_station_view()
 		if event is InputEventMouseMotion:
 			_rowing_view_yaw -= event.relative.x * mouse_sensitivity
 			if _is_aiming and _boat_standing:
 				_pitch = clampf(_pitch - event.relative.y * mouse_sensitivity, deg_to_rad(-78.0), deg_to_rad(78.0))
+			elif free_view:
+				_pitch = clampf(_pitch - event.relative.y * mouse_sensitivity, deg_to_rad(-89), deg_to_rad(89))
 			else:
 				_rowing_view_height = clampf(_rowing_view_height + event.relative.y * 0.015, 1.5, 15.0 if rowing_boat.has_method("flight_controls") else 6.0)
 			return
 		if event is InputEventMouseButton:
 			if event.pressed:
+				if free_view and not _is_aiming and event.button_index == MOUSE_BUTTON_MIDDLE:
+					_deck_first_person = not _deck_first_person
+					return
+				if free_view and not _is_aiming and zoom:
+					var step := -.8 if event.button_index == MOUSE_BUTTON_WHEEL_UP else .8
+					_deck_first_person = false
+					if _boat_standing:
+						_deck_view_dist = clampf(_deck_view_dist + step, .8, 12.0)
+					else:
+						_rowing_view_dist = clampf(_rowing_view_dist + step, .8, 22.0)
+					return
 				if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 					if _is_aiming and _has_rifle_equipped():
 						_on_game_mouse_button_pressed(event)
@@ -2654,7 +2687,9 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_D:
 			_boat_sleep_key_pressed()
 			return
-		if not _boat_standing:
+		if free_view and event is InputEventKey and event.keycode >= KEY_1 and event.keycode <= KEY_6:
+			_deck_first_person = false
+		elif not _boat_standing:
 			return
 		# De pie en la barca el resto de entradas corren como si estuviera en tierra.
 	if event is InputEventMouseButton and event.pressed:
@@ -2693,15 +2728,7 @@ func _input(event: InputEvent) -> void:
 		if is_on_floor() and not is_in_water and not is_jumping and stats.energy >= min_jump_stamina:
 			var base_jump := sprint_jump_force if is_sprinting else jump_force
 			var carry := _get_carry_weight_ratio()
-			velocity.y = base_jump * (1.0 - carry * 0.6)
-			stats.energy = max(0.0, stats.energy - jump_stamina_cost)
-			stats.changed.emit()
-			is_jumping = true
-			_jump_apex = false
-			_jump_animation_timer = 1.2
-			_is_falling_from_height = true
-			_fall_height = global_position.y
-			_max_fall_height = global_position.y
+			_start_jump(base_jump * (1.0 - carry * 0.6))
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_1:
 			_frontal_camera = not _frontal_camera
@@ -4589,6 +4616,33 @@ func _update_sprint_state(input_dir: Vector2) -> void:
 func set_client_frame_profiler(profiler: Node) -> void:
 	_client_frame_profiler = profiler
 
+func _start_jump(force: float) -> void:
+	velocity.y = force
+	stats.energy = maxf(0.0, stats.energy - jump_stamina_cost)
+	stats.changed.emit()
+	is_jumping = true
+	_jump_apex = false
+	_jump_animation_timer = 1.2
+	_is_falling_from_height = true
+	_fall_height = global_position.y
+	_max_fall_height = global_position.y
+
+## Called only after the boat authority has released this sailor.
+func begin_water_exit(origin: Vector3, drift: Vector3, push: Vector3, jump: bool) -> void:
+	if is_puppet or is_dead or is_instance_valid(rowing_boat):
+		return
+	global_position = origin
+	velocity = drift
+	_overboard_velocity = drift + push
+	is_crouching = false
+	_update_crouch_collision()
+	if jump:
+		_start_jump(RAIL_JUMP_FORCE)
+	else:
+		_is_falling_from_height = true
+		_max_fall_height = origin.y
+		_fall_height = origin.y
+
 func _physics_process(delta: float) -> void:
 	var profiler := _client_frame_profiler
 	var profile_started := Time.get_ticks_usec() if profiler != null else 0
@@ -4751,7 +4805,7 @@ func _physics_process_impl(delta: float) -> void:
 				else:
 					boat_move = Vector2.ZERO
 			is_moving = boat_move.length_squared() > 0.001
-			var boat_speed := .85 if is_crouching else 1.6
+			var boat_speed := .85 if is_crouching else BOAT_WALK_SPEED
 			var desired_offset := Vector2(
 				_boat_local_offset.x + boat_move.x * boat_speed * delta,
 				_boat_local_offset.y + boat_move.y * boat_speed * delta)
@@ -4761,8 +4815,18 @@ func _physics_process_impl(delta: float) -> void:
 				_boat_local_offset = desired_offset
 			var deck_y: float = rowing_boat.boat_deck_height(_boat_local_offset) if rowing_boat.has_method("boat_deck_height") else 0.5
 			global_position = rowing_boat.to_global(Vector3(_boat_local_offset.x, deck_y, _boat_local_offset.y))
+			# Only the openings beside the stern light lack lifelines. Require
+			# continued outward input, not a stray diagonal step along the rail.
+			if boat_move.y < -.6 and rowing_boat.has_method("open_transom") and rowing_boat.open_transom(_boat_local_offset):
+				_transom_step_time += delta
+				if _transom_step_time >= .25:
+					_transom_step_time = -.5
+					rowing_boat.deck_command("step_off")
+					return
+			else:
+				_transom_step_time = 0.0
 			var facing := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
-			if not is_moving and not _is_aiming and rowing_boat.has_method("station_target"):
+			if not is_moving and not _is_aiming and rowing_boat.has_method("station_target") and rowing_boat.passenger == self:
 				var station: Vector3 = rowing_boat.station_target()
 				if station.is_finite():
 					facing = rowing_boat.to_global(station) - global_position
@@ -4928,8 +4992,16 @@ func _physics_process_impl(delta: float) -> void:
 		_update_head_worn_items()
 		_update_third_person_animation(absf(_ladder_climb_speed) > 0.05, delta)
 		return
-	velocity.x = direction.x * speed
-	velocity.z = direction.z * speed
+	if _overboard_velocity.is_finite() and _is_falling_from_height and not is_in_water:
+		# Rise above the wire before pushing out. Keep the boat's momentum
+		# until splashdown even if the player has let go of the arrows.
+		if not is_jumping or velocity.y <= RAIL_JUMP_FORCE - _gravity * RAIL_RISE_SECONDS:
+			velocity.x = _overboard_velocity.x
+			velocity.z = _overboard_velocity.z
+	else:
+		_overboard_velocity = Vector3.INF
+		velocity.x = direction.x * speed
+		velocity.z = direction.z * speed
 	if is_jumping:
 		velocity.y -= _gravity * delta
 		move_and_slide()
@@ -6346,6 +6418,10 @@ func apply_warmth_drying(amount: float) -> void:
 
 func _sample_wading_depth(delta: float) -> void:
 	_water_query_timer += delta
+	if _overboard_velocity.is_finite() and _is_falling_from_height:
+		# A fast descent can pass through the entire shallow-water band
+		# between two ordinary depth samples.
+		_water_query_timer = .25 if global_position.y <= _swim_surface_y() + .04 else 0.0
 	if is_instance_valid(rowing_boat):
 		_water_depth = 0.0
 		is_in_water = false
@@ -6354,6 +6430,11 @@ func _sample_wading_depth(delta: float) -> void:
 		_water_query_timer = 0.0
 		_water_depth = _query_river_depth()
 		is_in_water = _water_depth > 0.02
+		if is_in_water and _overboard_velocity.is_finite():
+			var contact := Vector3(global_position.x, _swim_surface_y(), global_position.z)
+			_spawn_water_splash(contact)
+			_spawn_water_ripples(contact)
+			_play_water_splash_sound(contact)
 		_update_swimming_state()
 
 func _update_swimming_state() -> void:
@@ -13379,9 +13460,12 @@ func _update_boat_push(input_dir: Vector2, direction: Vector3, delta: float) -> 
 
 func _nearby_rowboat() -> Node3D:
 	var main := get_tree().current_scene
-	if main == null or is_dead or is_sleeping or is_instance_valid(rowing_boat):
+	if main == null or is_dead or is_sleeping or is_instance_valid(rowing_boat) or _overboard_velocity.is_finite():
 		return null
-	var boats := [main.get("lake_rowboat"), main.get("rescue_helicopter")]
+	var boats := [main.get("lake_rowboat")]
+	var aircraft = main.get("helicopters")
+	if aircraft is Dictionary:
+		boats.append_array(aircraft.values())
 	var east = main.get("east_boats")
 	if east is Dictionary:
 		boats.append_array(east.values())
@@ -13647,7 +13731,8 @@ func _update_sailing_pose() -> void:
 		return
 	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
 	if camera != null and not is_puppet and (not debug_view or _flight_view != null):
-		if rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
+		if rowing_boat.has_method("deck_camera_position"):
+			_update_deck_camera(view)
 			return
 		# Follow the hull but only part of its heel and pitch: the sail and
 		# the horizon visibly lean without rolling the whole screen.
@@ -13662,6 +13747,48 @@ func _update_sailing_pose() -> void:
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
 		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * 0.2
 		camera.look_at(pivot, Vector3.UP.slerp(follow.basis.y, .5))
+
+func _hide_for_deck_camera(hidden: bool) -> void:
+	if hidden == _deck_model_hidden:
+		return
+	_deck_model_hidden = hidden
+	third_person_model.visible = not hidden and not (_is_aiming and _has_rifle_equipped())
+
+func _update_deck_camera(view: Transform3D) -> void:
+	if rowing_boat.frame_station(camera):
+		_hide_for_deck_camera(false)
+		return
+	var height := 1.65
+	if is_prone:
+		height = .45
+	elif is_sitting or (not _boat_standing and rowing_boat.passenger != self):
+		height = .92
+	elif is_crouching:
+		height = 1.15
+	var feet := rowing_boat.to_local(global_position)
+	var eye := feet + Vector3.UP * height
+	var pivot := view * eye
+	var up_frame := view.basis
+	if not _deck_first_person and not rowing_boat.is_sheltered(feet):
+		up_frame = rowing_boat.global_basis.slerp(view.basis, .45)
+	var look := up_frame * Basis(Vector3.UP, _rowing_view_yaw) * Basis(Vector3.RIGHT, _pitch)
+	var lens := pivot
+	if not _deck_first_person:
+		# Keep pitch independent of zoom and collision. Only the eye-to-lens
+		# segment shortens; a wall behind the head cannot turn the camera.
+		var distance := _deck_view_dist if _boat_standing else _rowing_view_dist
+		var boom := Vector3(.45 if _boat_standing else 0.0, .45, distance)
+		var desired := eye + view.basis.inverse() * (look * boom)
+		lens = view * rowing_boat.deck_camera_position(eye, desired)
+		if lens.distance_to(pivot) > .01:
+			var ray := PhysicsRayQueryParameters3D.create(pivot, lens, 1)
+			ray.exclude = [get_rid(), rowing_boat.get_rid()]
+			var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+			if not hit.is_empty():
+				lens = (hit.position as Vector3).move_toward(pivot, .16)
+	var close := lens.distance_to(pivot) < 1.0
+	_hide_for_deck_camera(close and camera.current)
+	camera.global_transform = Transform3D(look, pivot if close else lens)
 
 func _load_rowing_animation() -> void:
 	if third_person_animation_player == null or third_person_animation_player.has_animation(_rowing_animation):
@@ -13686,7 +13813,7 @@ func _load_rowing_animation() -> void:
 	source.free()
 
 func _boat_movement_input() -> Vector2:
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused or _is_fishing or _consumption_pending:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused or _is_chat_open() or _is_fishing or _consumption_pending:
 		return Vector2.ZERO
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var relative := Vector3(input.x, 0, input.y).rotated(Vector3.UP, _rowing_view_yaw)
@@ -13702,7 +13829,7 @@ func _defer_boat_equipment(item, slot: int) -> bool:
 	if rowing_boat.has_method("flight_controls"):
 		notice.emit(GameLang.t("Baja del helicóptero para usar el equipo.", "Leave the helicopter to use equipment."))
 		return true
-	if not rowing_boat.has_method("deck_command") or rowing_boat.occupant != rowing_boat.local_peer():
+	if not rowing_boat.has_method("deck_command") or not rowing_boat.carries(rowing_boat.local_peer()):
 		notice.emit(GameLang.t("Deja el timón para usar el equipo.", "Leave the helm to use your equipment."))
 		return true
 	var already_requested := not _pending_boat_equipment.is_empty()
@@ -13785,7 +13912,9 @@ func begin_rowing(boat: Node3D) -> void:
 	if boat.has_method("deck_command"):
 		# Leave the transom and the start of the wake in frame on the 15 m hull.
 		_rowing_view_dist = 15.5
-		_rowing_view_height = 5.4
+		_deck_view_dist = 4.2
+		_deck_first_person = false
+		_pitch = deg_to_rad(-12.0)
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 12.5
@@ -13801,6 +13930,11 @@ func begin_rowing(boat: Node3D) -> void:
 	_boat_standing = false
 	_boat_forced_crouch = false
 	_boat_local_offset = Vector2.ZERO
+	_transom_step_time = 0.0
+	_overboard_velocity = Vector3.INF
+	_is_swimming = false
+	is_in_water = false
+	_water_depth = 0.0
 	is_sleeping = false
 	is_sitting = false
 	is_prone = false
@@ -13841,11 +13975,16 @@ func begin_rowing(boat: Node3D) -> void:
 func update_rowing_pose(time: float) -> void:
 	if not is_instance_valid(rowing_boat):
 		return
+	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
+	if _deck_model_hidden and (debug_view or _is_aiming or is_sleeping):
+		_hide_for_deck_camera(false)
 	var standing := bool(rowing_boat.get("occupant_standing"))
-	if _is_sailing():
-		standing = standing and rowing_boat.passenger == self
+	var offset := Vector3.INF
+	if rowing_boat.has_method("actor_standing_offset"):
+		offset = rowing_boat.actor_standing_offset(self)
+		standing = offset.is_finite()
 	if standing != _boat_standing:
-		_set_boat_standing(standing)
+		_set_boat_standing(standing, offset)
 	if _is_sailing() and not standing:
 		_update_sailing_pose()
 		return
@@ -13888,28 +14027,19 @@ func update_rowing_pose(time: float) -> void:
 	# The rowing follow owns the camera every frame, so it must yield while a
 	# number-key debug view is active — otherwise those views never appear
 	# on the water no matter how often 1-6 are pressed.
-	var debug_view := _frontal_camera or _side_camera or _left_camera or _rear_camera or _top_camera or _aerial_camera
 	if camera != null and not is_puppet and not debug_view:
-		if standing and rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
+		if rowing_boat.has_method("deck_camera_position"):
+			_update_deck_camera(view)
 			return
 		# Follow the heave, but only part of the tilt so the hull can also
 		# be seen rocking against the horizon rather than locking to the view.
 		var local_actor: Vector3 = rowing_boat.to_local(global_position)
-		var in_cabin: bool = _boat_standing and rowing_boat.has_method("is_sheltered") and rowing_boat.is_sheltered(local_actor)
-		if not in_cabin:
-			view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
-			if not _boat_standing:
-				view.origin = base.origin.lerp(view.origin, .62)
+		view.basis = base.basis * Basis.IDENTITY.slerp(swell.basis, .58)
+		if not _boat_standing:
+			view.origin = base.origin.lerp(view.origin, .62)
 		var pivot := view * (local_actor + Vector3.UP * (1.35 if _boat_standing else .9))
 		var desired: Vector3
-		if in_cabin:
-			# Work entirely in the rendered cabin frame: a stabilized exterior
-			# orbit can push the camera through the liner on the leeward side.
-			var behind := Vector3(sin(_rowing_view_yaw), 0, cos(_rowing_view_yaw))
-			var low := is_crouching or is_sitting or is_prone
-			desired = view * rowing_boat.cabin_camera_position(local_actor, behind, low)
-			pivot = view * (local_actor + Vector3.UP * (1.13 if low else 1.77))
-		elif _boat_standing:
+		if _boat_standing:
 			# En cubierta la cámara sigue el cuerpo, no el origen del barco.
 			var follow_offset := Vector3(sin(_rowing_view_yaw) * minf(_rowing_view_dist, 5.5),
 				minf(_rowing_view_height, 3.2), cos(_rowing_view_yaw) * minf(_rowing_view_dist, 5.5))
@@ -13923,11 +14053,11 @@ func update_rowing_pose(time: float) -> void:
 		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * .2
 		if _boat_standing:
 			var fwd := view.basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
-			camera.look_at(pivot + fwd * (.65 if in_cabin else 2.5), view.basis.y)
+			camera.look_at(pivot + fwd * 2.5, view.basis.y)
 		else:
 			camera.look_at(pivot, view.basis.y)
 
-func _set_boat_standing(standing: bool) -> void:
+func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 	_boat_standing = standing
 	# The boat replaces the base clip independently of pose packets. The next
 	# deck action can have the same name as the last one seen before boarding.
@@ -13937,7 +14067,7 @@ func _set_boat_standing(standing: bool) -> void:
 		# aro incluso después de caminar hacia el camarote.
 		if _is_sailing() and not _sailing_ik.is_empty():
 			_clear_sailing_ik()
-		var initial_offset = rowing_boat.get("_stand_offset") if is_instance_valid(rowing_boat) else null
+		var initial_offset = offset if offset.is_finite() else rowing_boat.get("_stand_offset")
 		_boat_local_offset = Vector2(initial_offset.x, initial_offset.z) if initial_offset is Vector3 else Vector2.ZERO
 		_boat_forced_crouch = rowing_boat.has_method("boat_local_requires_crouch") and rowing_boat.boat_local_requires_crouch(_boat_local_offset)
 		is_crouching = _boat_forced_crouch
@@ -13976,6 +14106,7 @@ func _set_boat_standing(standing: bool) -> void:
 
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
+	_hide_for_deck_camera(false)
 	_clear_sailing_ik()
 	_puppet_current_anim = ""
 	if _flight_view != null:

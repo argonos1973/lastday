@@ -106,7 +106,7 @@ static func create(world, server: bool) -> void:
 			var blocker: int=world._register_wildlife_blocker(p,3.3)
 			world.wildlife_blockers[blocker]["tent_open"]=true
 		if large and not server:
-			_helipad(world)
+			Camp.add_helipad(world, "CayoHelipad", HELIPAD, HELIPAD_YAW)
 	for tent: Dictionary in tents():
 		var name_:="CoastTent_"+str(tent.id)
 		if not server:
@@ -196,26 +196,6 @@ static func _perimeter(world, site: Dictionary, server: bool) -> void:
 				index+=1
 	if camp!=null:
 		camp.build(world)
-
-static func _helipad(world) -> void:
-	# The baked terrain supplies the flat collision plane on both peers. Keep
-	# the concrete and its markings in one draw, flush with the walking surface.
-	var pad := MeshInstance3D.new()
-	pad.name = "CayoHelipad"
-	var apron := PlaneMesh.new()
-	# The nearest guy ropes of the two tents are pegged at ±6.85 m.
-	apron.size = Vector2(13.5,13.5)
-	pad.mesh = apron
-	pad.position = HELIPAD + Vector3.UP * .015
-	pad.rotation.y = HELIPAD_YAW
-	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pad.visibility_range_end = 640
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/coast_helipad.gdshader")
-	mat.set_shader_parameter("concrete", load("res://assets/models/environment/east_coast/cay_concrete_floor_02_diff_4k.webp"))
-	mat.set_shader_parameter("dirt", load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
-	pad.material_override = mat
-	world.add_child(pad)
 
 static func spawn_loot(world, templates: Dictionary, beach_pool: Array, depot_pool: Array = [], tools: Dictionary = {}) -> void:
 	for tent: Dictionary in tents():

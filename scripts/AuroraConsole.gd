@@ -21,7 +21,7 @@ var _wind_display: Label3D
 var _course_display: Label3D
 var _refresh := 0.0
 var _close_up := false
-var _obstruction: Node3D
+var _obstructions: Array[Node3D] = []
 var _layers: Dictionary[GeometryInstance3D, int] = {}
 
 func mount(visual: Node3D) -> bool:
@@ -134,18 +134,20 @@ func _display(fittings: Node3D, label: String, at: Vector2) -> Label3D:
 	return screen
 
 func readings(delta: float, boat) -> void:
-	# The skipper is the only rider who can walk between the lens and the
-	# panel. Exclude their meshes locally, not their lights or pose updates.
-	var model: Node3D = null
-	if _close_up and boat.occupant_standing and is_instance_valid(boat.passenger):
-		var feet: Vector3 = boat.to_local(boat.passenger.global_position)
-		if feet.z > -1.1 and feet.z < 1.05:
-			model = boat.passenger.third_person_model
+	# Exclude all walkers between the lens and the dials, only in this view.
+	var models: Array[Node3D] = []
+	if _close_up:
+		for actor in [boat.passenger] + boat.crew_actors.values():
+			if not is_instance_valid(actor) or not actor._boat_standing:
+				continue
+			var feet: Vector3 = boat.to_local(actor.global_position)
+			if feet.z > -1.1 and feet.z < 1.05:
+				models.append(actor.third_person_model)
 	_close_up = false
-	if model != _obstruction:
+	if models != _obstructions:
 		_clear_obstruction()
-		_obstruction = model
-		if model != null:
+		_obstructions = models
+		for model in models:
 			for part: GeometryInstance3D in model.find_children("*", "GeometryInstance3D", true, false):
 				_layers[part] = part.layers
 				part.layers = 0
@@ -174,7 +176,7 @@ func _clear_obstruction() -> void:
 		if is_instance_valid(part):
 			part.layers = _layers[part]
 	_layers.clear()
-	_obstruction = null
+	_obstructions.clear()
 
 func frame(camera: Camera3D) -> void:
 	_close_up = camera.current

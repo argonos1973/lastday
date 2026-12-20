@@ -6,11 +6,6 @@ const Manager=preload("res://scripts/SurvivorBotManager.gd")
 const BotTests=preload("res://tools/debug/SurvivorBotsAndCombatRegression.gd")
 const Travel=preload("res://scripts/bot_ai/BotBoatTravel.gd")
 
-# Production lets survivors skipper sailboats too: the travelling class under
-# test is the unmodified one, including its sail-aware hydration budgets.
-class SailingTravel extends Travel:
-	pass
-
 class TestManager extends Manager:
 	var night := false
 	func _ai_memory_enabled() -> bool: return false
@@ -104,7 +99,6 @@ func run() -> void:
 	mgr.world=world
 	if sailing:
 		check(mgr.boat_travel._sea_boats(mgr).has(boat), "Production lets survivors use the sailboat")
-		mgr.boat_travel=SailingTravel.new()
 	var nav_started:=Time.get_ticks_usec()
 	mgr.boat_travel.navigation.prepare(world)
 	print("COAST_NAV_BUILD ms=",(Time.get_ticks_usec()-nav_started)/1000.0)
@@ -388,6 +382,20 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 		if not "--adverse-wind" in OS.get_cmdline_user_args():
 			check(returned and sail_budget >= 35.0 + (outbound_seconds + route_seconds + 60.0) * .2,
 				"El presupuesto de sed cubre las maniobras, la caminata y el regreso al agua potable")
+		if returned:
+			# Start another departure with the hull pivoting in place. Only a
+			# subsequent stretch with no turn or displacement should force a replan.
+			b["_boat_retry_until"] = 0
+			# The fleet physics has released the dummy reservation on the closer launch.
+			launch.reserved_by = 999
+			b.proxy.global_position = boat.find_exit_position().position
+			mgr.boat_travel.travel(mgr, b, goal, .05)
+			var trip: Dictionary = b.get("_boat_journey", {})
+			boat.rotate_y(.4)
+			mgr.boat_travel.tick(mgr, b, 15.1)
+			check(boat.occupant == 901 and trip.get("stage") == "row", "The first turn before making headway is not a stall")
+			mgr.boat_travel.tick(mgr, b, 15.1)
+			check(trip.get("stage") == "approach", "An immobile hull still triggers replanning")
 	wind_source.test_reading = Vector2(-1, 0)
 	wind_source.steady = false
 
@@ -808,6 +816,9 @@ func check_fishing_and_survival(mgr, b: Dictionary, boat) -> void:
 		"weight":.5,"durability":12.0,"max_durability":12.0}])
 	if boat.boat_id=="east":
 		check(mgr.boat_travel.fishing_shore(mgr,b)!=Vector3.INF,"Dry coastal fishing position is independent of drinking water")
+		var pilot := b.duplicate()
+		pilot["_flight_journey"] = {"stage": "ashore"}
+		check(not mgr.boat_travel.try_fishing_trip(mgr, pilot), "A pilot ashore cannot start a second journey by boat")
 	check(mgr._bot_try_fish(b,.05) and b.has("_boat_journey"),"Normal fishing decision chooses an available nearby boat")
 	var stood:=false
 	var spent_rod:=false

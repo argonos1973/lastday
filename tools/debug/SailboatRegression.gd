@@ -788,7 +788,7 @@ func persistent_riders() -> void:
 	net.is_host = true
 	net.is_connected = true
 	net.is_dedicated_server = true
-	for scenario in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-bunk"]:
+	for scenario in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-crew", "aurora-bunk"]:
 		var world := PersistentWorld.new()
 		root.add_child(world)
 		current_scene = world
@@ -808,7 +808,7 @@ func persistent_riders() -> void:
 		proxy.set_meta("client_id", cid)
 		proxy.set_meta("saved_inventory", [{"name": "Hacha", "type": "tool_axe", "quantity": 1}])
 		proxy.set_meta("saved_health", 83.0)
-		if scenario == "sloop-crew":
+		if scenario.ends_with("-crew"):
 			ship.crew[1] = 42
 			ship.crew_return[42] = shore
 		else:
@@ -818,6 +818,11 @@ func persistent_riders() -> void:
 			ship.occupant_standing = true
 			ship._stand_offset = Vector3(0, 1.0, 3.55)
 			ship.request_action(42, "lights_on")
+		elif scenario == "aurora-crew":
+			ship.request_action(42, "stand")
+			ship.accept_input(42, Vector2(-.45, -2.60))
+			check(ship.standing_offset(42).is_finite() and not ship.occupant_standing,
+				"A passenger walks independently without claiming an empty wheel")
 		elif scenario == "aurora-bunk":
 			ship.sleepers[42] = {"bunk": 1, "seconds": 17.0}
 			proxy.set_meta("saved_sleeping", true)
@@ -897,7 +902,7 @@ func persistent_riders() -> void:
 			check(ship.carries(99) and not ship.carries(88) and world.server_proxies[99] == proxy,
 				scenario + ": the late disconnect cannot detach the reclaimed sailor")
 			await process_frame
-			if scenario == "sloop-crew":
+			if scenario.ends_with("-crew"):
 				ship._leave_crew(99, true)
 			else:
 				ship.exit_position = shore
@@ -1214,6 +1219,74 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 				"ENet: the restored meal can be eaten in the cabin")
 			await create_timer(.3).timeout
 
+## Same ENet transport as the skipper test, but with a second human at
+## the wheel. Neither the passenger nor their jump may displace the helm.
+func cruiser_network_passenger(world, boat, actor, server: bool, counts: Dictionary) -> void:
+	var net = world.net
+	if server:
+		net.players[1] = {"pos": OPEN_WATER, "anim": "idle"}
+		boat.occupant = 1
+		boat.set_physics_process(true)
+		print("CRUISER_PASSENGER_READY")
+		if not await wait_for(func(): return boat._crew_count() == 1, 25, "ENet: passenger boarded"):
+			return
+		var rider := int(boat.crew[0])
+		if not await wait_for(func(): return boat.standing_offset(rider).x > 1.8 and boat.standing_offset(rider).is_finite(),
+				10, "ENet: passenger reaches the rail via the steps"):
+			return
+		if not await wait_for(func(): return not boat.carries(rider), 4, "ENet: crew slot released on jump"):
+			return
+		check(boat.is_at_helm(1) and boat.to_local(boat.crew_exit[rider]).x > 4.0
+			and world.occupied_boat(rider) == null, "ENet: only the passenger ends up in the sea")
+		await wait_for(func(): return boat.has_crew(rider) and boat.is_at_helm(1), 7, "ENet: swimmer reclaims a bench")
+		await wait_for(func(): return counts.gone > 0, 5, "ENet: passenger received the boarding response")
+		return
+	if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
+			8, "ENet: passenger connected"):
+		return
+	check(not boat._authority() and not boat.can_board_from(boat.to_global(Vector3(3.5, -1.2, 0))),
+		"ENet: the connecting passenger cannot take a local copy of the helm")
+	net.is_connected = true
+	var id: int = net.get_my_id()
+	net.connection_succeeded.emit()
+	if not await wait_for(func(): return boat.occupant == 1, 4, "ENet: occupied wheel received"):
+		return
+	net.request_rowboat.rpc_id(1, "eastlarge:enter")
+	if not await wait_for(func(): return actor.rowing_boat == boat and boat.has_crew(id), 4, "ENet: aboard as passenger"):
+		return
+	world._has_received_spawn_pos = true
+	var poses := Timer.new()
+	world.add_child(poses)
+	poses.timeout.connect(world._sync_local_player_state)
+	poses.start(.05)
+	actor.set_process(true)
+	actor.set_physics_process(true)
+	await create_timer(.3).timeout
+	boat.request_toggle_stand()
+	if not await wait_for(func(): return actor._boat_standing, 3, "ENet: a passenger can leave the bench"):
+		return
+	boat.deck_command("overboard")
+	boat.request_toggle_stand()
+	await create_timer(.3).timeout
+	check(actor._boat_standing and boat.is_at_helm(1), "ENet: no jump through the cockpit or helm theft")
+	for point in [Vector2(-.45, .1), Vector2(1.90, .1)]:
+		actor._boat_local_offset = point
+		if not await wait_for(func(): return boat.standing_offset(id).distance_to(
+				Vector3(point.x, boat.boat_deck_height(point), point.y)) < .05, 4, "ENet: server accepts %s" % point):
+			return
+	var energy: float = actor.stats.energy
+	boat.deck_command("overboard")
+	check(actor.rowing_boat == boat and actor.stats.energy == energy, "ENet: no jump before authority replies")
+	if not await wait_for(func(): return actor.rowing_boat == null and actor.is_jumping, 2, "ENet: accepted jump starts in the air"):
+		return
+	check(actor.stats.energy == energy - actor.jump_stamina_cost, "ENet: jump cost applied once")
+	if not await wait_for(func(): return actor._is_swimming, 3, "ENet: the local passenger falls into the sea"):
+		return
+	await create_timer(.3).timeout
+	boat.interact(actor)
+	await wait_for(func(): return actor.rowing_boat == boat and not actor._boat_standing and not actor._is_swimming,
+		4, "ENet: the swimmer boards a free seat")
+
 ## Real ENet peers exercise the existing RPCs, including an older coastal
 ## client which never announces sailing support. Run server, skipper, crew,
 ## and --legacy clients as separate processes on loopback port 15574.
@@ -1238,6 +1311,8 @@ func network_trial() -> void:
 	net.players.clear()
 	net.peer = ENetMultiplayerPeer.new()
 	var counts := {"connected": 0, "gone": 0}
+	# A swimmer approaching Aurora starts alongside, not inside the keel.
+	var arrival := OPEN_WATER + Vector3(3.5, -1.2, 0) if cruiser else OPEN_WATER
 	if server:
 		net.peer.set_bind_ip("127.0.0.1")
 		if net.peer.create_server(15574, 4) != OK:
@@ -1247,7 +1322,7 @@ func network_trial() -> void:
 		api.peer_connected.connect(func(id: int):
 			counts.connected += 1
 			var cid := "sailing-test-cruiser" if cruiser else "sailing-test-" + str(id)
-			net.players[id] = {"client_id": cid, "pos": OPEN_WATER, "anim": "idle", "name": "Sailing test"}
+			net.players[id] = {"client_id": cid, "pos": arrival, "anim": "idle", "name": "Sailing test"}
 			if world.proxy_by_client_id.has(cid):
 				for previous in net.players.keys():
 					if previous != id and net.players[previous].get("client_id", "") == cid:
@@ -1256,7 +1331,7 @@ func network_trial() -> void:
 				return
 			var proxy := Node3D.new()
 			world.add_child(proxy)
-			proxy.position = OPEN_WATER
+			proxy.position = arrival
 			proxy.set_meta("peer_id", id)
 			proxy.set_meta("client_id", cid)
 			world.server_proxies[id] = proxy
@@ -1299,8 +1374,10 @@ func network_trial() -> void:
 			actor = VisualPlayer.new() if cruiser else Fixtures.TestPlayer.new()
 			world.player = actor
 			world.add_child(actor)
-			actor.position = OPEN_WATER
-	if cruiser:
+			actor.position = arrival
+	if cruiser and crew_client:
+		await cruiser_network_passenger(world, boat, actor, server, counts)
+	elif cruiser:
 		await cruiser_network_actions(world, boat, actor, server, counts)
 	elif server:
 		print("SAIL_NETWORK_READY")

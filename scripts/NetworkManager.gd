@@ -368,6 +368,11 @@ func peer_alive(pid: int) -> bool:
 	# id ya desconectado — get_peer() lo hace.
 	if not multiplayer.get_peers().has(pid):
 		return false
+	# ENet can close several transports in one poll. While releasing the
+	# first pilot, the next peer is still listed but already has no channels.
+	if is_host and peer is ENetMultiplayerPeer:
+		var remote := (peer as ENetMultiplayerPeer).get_peer(pid)
+		return remote != null and remote.get_state() == ENetPacketPeer.STATE_CONNECTED
 	# Un WebSocket medio muerto (TCP abierto pero WS cerrado) sigue listado en
 	# get_peers() hasta que TCP expira — durante minutos sus reservas de pickup
 	# bloquean al resto y los broadcasts lanzan errores a cada send. El
@@ -985,28 +990,25 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 		var aircraft = boat_scene.piloted_aircraft(id) if boat_scene.has_method("piloted_aircraft") else null
 		if boat != null or aircraft != null:
 			pos = aircraft.pilot_position() if aircraft != null else boat.global_position
-			rot = aircraft.rotation.y if aircraft != null else boat.rotation.y + PI
-			# The vessel owns the rider's position, not the bite or sip. Only
-			# pass through consumable props; the helm still disallows equipment.
 			var sailing: bool = aircraft == null and boat.has_method("rider_position")
-			var on_deck: bool = sailing and boat.occupant == id and boat.occupant_standing
+			var on_deck: bool = sailing and boat.standing_offset(id).is_finite()
 			if aircraft != null and aircraft.has_method("rider_position"):
 				pos = aircraft.rider_position(id)
 			elif sailing:
 				pos = boat.rider_position(id)
-			var awake: bool = sailing and not (boat.has_method("is_sleeping_aboard") and boat.is_sleeping_aboard(id))
-			var bottle := held_item in Item.DRINK_BOTTLES
-			var food := held_item.length() <= 48 and Item.is_food_visual_name(held_item)
-			if not awake or not ((anim == "drink" and bottle) or (anim == "eat" and food)):
-				anim = "idle" if aircraft != null or on_deck else "rowing/Stroke"
-				# A sailor on deck can already be holding a different provision.
-				# Do not erase that selection between two inventory snapshots.
-				if not (awake and on_deck and (bottle or food)):
-					held_item = ""
-			is_aiming = false
-			has_rifle = false
+			# The hull owns every position, but walking, facing and equipment
+			# belong to the sailor. Seated riders can only show a bite or sip.
 			sleeping = false
 			if not on_deck:
+				rot = aircraft.rotation.y if aircraft != null else boat.rotation.y + PI
+				var awake: bool = sailing and not (boat.has_method("is_sleeping_aboard") and boat.is_sleeping_aboard(id))
+				var bottle := held_item in Item.DRINK_BOTTLES
+				var food := held_item.length() <= 48 and Item.is_food_visual_name(held_item)
+				if not awake or not ((anim == "drink" and bottle) or (anim == "eat" and food)):
+					anim = "idle" if aircraft != null else "rowing/Stroke"
+					held_item = ""
+				is_aiming = false
+				has_rifle = false
 				sitting = false
 				prone = false
 				crouching = false

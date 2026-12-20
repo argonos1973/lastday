@@ -12,18 +12,15 @@ const RETRY_SECONDS := 90.0
 const WALK_SPEED := 3.5
 const BOARD_RANGE := 260.0
 const CLIMB_TIMEOUT := 40.0
+const CRUISE_TIMEOUT := 120.0
 const DESCEND_TIMEOUT := 55.0
 
-func _heli(manager):
-	if manager.world == null:
-		return null
-	var heli = manager.world.get("rescue_helicopter")
-	if not is_instance_valid(heli) or heli.destroyed:
-		return null
-	return heli
+static func fleet(world: Node) -> Dictionary:
+	var aircraft = world.get("helicopters") if is_instance_valid(world) else null
+	return aircraft if aircraft is Dictionary else {}
 
 func _available(heli, id: int) -> bool:
-	return is_instance_valid(heli) and heli.occupant in [0, id] and heli.reserved_by in [0, id] \
+	return is_instance_valid(heli) and not heli.destroyed and heli.occupant in [0, id] and heli.reserved_by in [0, id] \
 		and heli._crew_count() == 0 and heli.pending_bot_restore.is_empty()
 
 func _note_rejection(b: Dictionary, reason: String, details: Dictionary = {}) -> void:
@@ -83,25 +80,44 @@ func _same_island(heli, pos: Vector3) -> bool:
 func can_visit(manager, b: Dictionary, goal: Vector3, _assume_prepared := false) -> bool:
 	return _can_visit_reason(manager, b, goal).is_empty()
 
-func _can_visit_reason(manager, b: Dictionary, goal: Vector3) -> String:
+func _can_visit_reason(manager, b: Dictionary, goal: Vector3, departure := {}) -> String:
+	if not goal.is_finite():
+		return "invalid_goal"
+	if b.has("_boat_journey"):
+		return "boat_committed"
 	if b.has("_flight_journey"):
 		return ""
-	var heli = _heli(manager)
-	if heli == null:
+	var aircraft := fleet(manager.world)
+	if aircraft.is_empty():
 		return "no_helicopter"
 	var cur: Vector3 = b.proxy.global_position
 	var here := Navigation.island_at(cur)
 	var there := Navigation.island_at(goal)
+	if here < 0 or there < 0:
+		return "invalid_island"
 	if here == there:
 		return ""
-	if not _same_island(heli, cur):
-		return "heli_elsewhere"
-	if cur.distance_to(heli.global_position) > BOARD_RANGE:
-		return "heli_too_far"
-	if not _available(heli, int(b.bot_id)):
-		return "heli_unavailable"
-	if not heli.landed:
-		return "heli_airborne"
+	var rejection := "heli_elsewhere"
+	var best := INF
+	for heli in aircraft.values():
+		if not is_instance_valid(heli) or Navigation.island_at(heli.global_position) != here:
+			continue
+		var distance := cur.distance_squared_to(heli.global_position)
+		if distance > BOARD_RANGE * BOARD_RANGE:
+			if rejection == "heli_elsewhere":
+				rejection = "heli_too_far"
+			continue
+		if not _available(heli, int(b.bot_id)):
+			rejection = "heli_unavailable"
+			continue
+		if not heli.landed:
+			rejection = "heli_airborne"
+			continue
+		if distance < best:
+			best = distance
+			departure["heli"] = heli
+	if best == INF:
+		return rejection
 	if int(b.get("team_leader_id", 0)) != 0 or bool(b.get("sleeping", false)):
 		return "team_or_sleeping"
 	if Time.get_ticks_msec() < int(b.get("_flight_retry_until", 0)):
@@ -109,21 +125,30 @@ func _can_visit_reason(manager, b: Dictionary, goal: Vector3) -> String:
 	return _unsafe_reason(manager, b)
 
 func _cancel(manager, b: Dictionary, heli) -> void:
-	if is_instance_valid(heli) and heli.occupant != int(b.bot_id):
-		heli.release_reservation(int(b.bot_id))
+	var id := int(b.bot_id)
+	if is_instance_valid(heli):
+		if heli.occupant == id and not heli.try_exit(id):
+			# Use the same safe parking recovery as a lost pilot, never a midair exit.
+			heli._return_to_parking()
+		heli.release_reservation(id)
+	b["pos"] = b.proxy.global_position
 	b.erase("_flight_journey")
 	b["_flight_retry_until"] = Time.get_ticks_msec() + int(RETRY_SECONDS * 1000)
+	b["path"] = []
+	b["path_timer"] = 0.0
 	manager._stop_bot_motion(b)
 
 # Rings are scanned once per destination cell and cached briefly: each probe
 # is a handful of physics raycasts against the real world.
 func _landing_site(heli, b: Dictionary, goal: Vector3) -> Vector3:
 	var cache: Dictionary = b.get("_flight_site_cache", {})
-	var key := "%d:%d:%d" % [Navigation.island_at(goal), int(goal.x / 12.0), int(goal.z / 12.0)]
+	var key := "%s:%d:%d:%d" % [heli.boat_id, Navigation.island_at(goal), int(goal.x / 12.0), int(goal.z / 12.0)]
 	var now_ms := Time.get_ticks_msec()
 	var cached: Dictionary = cache.get(key, {})
 	if not cached.is_empty() and now_ms < int(cached.get("until", 0)):
-		return cached.get("site", Vector3.INF)
+		var point: Vector3 = cached.get("site", Vector3.INF)
+		if not point.is_finite() or heli._pad_valid(point, heli.rotation.y):
+			return point
 	# Prefer open ground near the goal; islands are small enough that a single
 	# scan radius covers the usable shore.
 	var site: Vector3 = heli.scan_landing(goal, 42.0, heli.rotation.y)
@@ -143,7 +168,7 @@ func _cruise_altitude(heli, origin: Vector3, site: Vector3) -> float:
 		peak = 0.0
 	return clampf(peak + 62.0, 82.0, 150.0)
 
-func _begin_leg(manager, b: Dictionary, heli) -> bool:
+func _begin_leg(b: Dictionary, heli) -> bool:
 	var trip: Dictionary = b["_flight_journey"]
 	var goal: Vector3 = trip.get("home_pad", trip.home) if bool(trip.returning) else trip.destination
 	var site := _landing_site(heli, b, goal)
@@ -154,13 +179,19 @@ func _begin_leg(manager, b: Dictionary, heli) -> bool:
 	trip["cruise_alt"] = _cruise_altitude(heli, heli.global_position, site)
 	trip["stage"] = "climb"
 	trip["stage_age"] = 0.0
-	trip["land_retries"] = int(trip.get("land_retries", 0))
 	return true
+
+func _next_leg(trip: Dictionary, goal: Vector3) -> void:
+	trip["returning"] = Navigation.island_at(goal) == Navigation.island_at(trip.home)
+	trip["destination"] = trip.home if trip.returning else goal
+	trip["stage"] = "board"
+	trip["stage_age"] = 0.0
+	trip["land_retries"] = 0
 
 func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	# The walk-to-the-door leg re-enters the movement funnel: the guard must
 	# win before the active journey, or the funnel and the tick recurse.
-	if bool(b.get("_boat_ground_leg", false)):
+	if bool(b.get("_boat_ground_leg", false)) or b.has("_boat_journey") or not goal.is_finite():
 		return false
 	var trip: Dictionary = b.get("_flight_journey", {})
 	if not trip.is_empty():
@@ -169,33 +200,24 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 			# home completes the round trip, another island replans the leg.
 			var here := Navigation.island_at(b.proxy.global_position)
 			var there := Navigation.island_at(goal)
-			if there == here:
+			if there < 0 or there == here:
 				return false
-			trip["returning"] = there == 0
-			trip["destination"] = trip.home if there == 0 else goal
-			trip["stage"] = "board"
-			trip["stage_age"] = 0.0
-			return tick(manager, b, delta)
+			_next_leg(trip, goal)
 		return tick(manager, b, delta)
-	if not goal.is_finite():
-		return false
 	var here := Navigation.island_at(b.proxy.global_position)
 	var there := Navigation.island_at(goal)
 	if here == there:
 		return false
-	var refusal := _can_visit_reason(manager, b, goal)
+	var departure := {}
+	var refusal := _can_visit_reason(manager, b, goal, departure)
 	if not refusal.is_empty():
 		_note_rejection(b, refusal, {"goal": goal, "island": there, "phase": "departure"})
 		return false
-	# An ashore boat visit does not chain the aircraft: the sailing round trip
-	# owns the return and the hull must not be stranded by an airlift.
-	if b.has("_boat_journey"):
-		return false
-	var heli = _heli(manager)
-	if not _available(heli, int(b.bot_id)):
-		return false
-	b["_flight_journey"] = {"home": b.proxy.global_position, "home_pad": heli.global_position,
-		"home_yaw": heli.rotation.y, "destination": goal,
+	# Pick once. Walking past another aircraft, flying over it or changing
+	# islands during a visit must never transfer the reservation or controls.
+	var heli = departure.heli
+	b["_flight_journey"] = {"aircraft_id": heli.boat_id, "home": b.proxy.global_position, "home_pad": heli.global_position,
+		"destination": goal,
 		"stage": "board", "stage_age": 0.0, "elapsed": 0.0,
 		"returning": false, "ashore_seconds": 0.0, "land_retries": 0}
 	return tick(manager, b, delta)
@@ -204,47 +226,51 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	var trip: Dictionary = b.get("_flight_journey", {})
 	if trip.is_empty():
 		return false
-	var heli = _heli(manager)
-	if heli == null or (heli.occupant != int(b.bot_id) and not _available(heli, int(b.bot_id))):
+	var heli = fleet(manager.world).get(trip.get("aircraft_id", ""))
+	var aboard: bool = is_instance_valid(heli) and heli.occupant == int(b.bot_id)
+	if not aboard and not _available(heli, int(b.bot_id)):
 		_cancel(manager, b, heli)
 		return false
+	if heli.destroyed:
+		# The falling wreck still owns the pilot until _finish_crash places them.
+		b["pos"] = b.proxy.global_position
+		return true
 	trip["elapsed"] = float(trip.get("elapsed", 0.0)) + delta
 	trip["stage_age"] = float(trip.get("stage_age", 0.0)) + delta
-	var aboard: bool = heli.occupant == int(b.bot_id)
 	var stage := str(trip.stage)
 	var danger := not _unsafe_reason(manager, b).is_empty()
 	if stage == "ashore":
 		trip["ashore_seconds"] = float(trip.get("ashore_seconds", 0.0)) + delta
 		if danger or float(trip.ashore_seconds) >= VISIT_SECONDS or float(trip.elapsed) >= JOURNEY_SECONDS:
-			trip["returning"] = true
-			trip["destination"] = trip.home
-			trip["stage"] = "board"
-			trip["stage_age"] = 0.0
+			_next_leg(trip, trip.home)
 			return true
 		return false
-	if danger and not aboard and not bool(trip.returning) and stage == "board":
-		# A mainland bot under pressure drops the expedition; ashore the
-		# aircraft is the way out, so the walk to it continues.
-		if Navigation.island_at(b.proxy.global_position) == 0:
-			_cancel(manager, b, heli)
-			return false
 	if stage == "board":
+		if danger and not bool(trip.returning):
+			# Cancel at the departure island, but keep the way home from a visit.
+			if Navigation.island_at(b.proxy.global_position) == Navigation.island_at(trip.home):
+				_cancel(manager, b, heli)
+				return false
+			_next_leg(trip, trip.home)
 		if aboard:
-			if _begin_leg(manager, b, heli):
+			if _begin_leg(b, heli):
 				return true
-			heli.try_exit(int(b.bot_id))
 			_cancel(manager, b, heli)
 			return true
-		if float(trip.elapsed) > JOURNEY_SECONDS:
+		# The visit deadline triggers a return, not an immediate cancellation
+		# of the walk back to the aircraft.
+		if float(trip.stage_age) > JOURNEY_SECONDS:
 			_cancel(manager, b, heli)
 			return false
-		if manager._bot_under_immediate_threat(b):
+		if manager._bot_under_immediate_threat(b) or bool(b.get("sleeping", false)):
 			return false
 		if not heli.landed or not _same_island(heli, b.proxy.global_position):
 			_cancel(manager, b, heli)
 			return false
-		if b.proxy.global_position.distance_to(heli.global_position) < 30.0 and heli.reserved_by == 0:
-			heli.reserve_for_bot(int(b.bot_id))
+		if b.proxy.global_position.distance_to(heli.global_position) < 30.0 and heli.reserved_by == 0 \
+				and not heli.reserve_for_bot(int(b.bot_id)):
+			_cancel(manager, b, heli)
+			return false
 		if not heli.can_board_from(b.proxy.global_position):
 			# Walk to the nearer side door of the parked aircraft.
 			var best := Vector3.INF
@@ -263,13 +289,15 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			return true
 		b["held_item"] = ""
 		b.proxy.set_meta("saved_held_item", "")
-		heli.try_board(int(b.bot_id))
+		if not heli.try_board(int(b.bot_id)):
+			_cancel(manager, b, heli)
 		return true
 	if not aboard:
+		_cancel(manager, b, heli)
 		return false
 	# Aboard: the proxy rides with the airframe and stays out of the anim system.
 	b["pos"] = b.proxy.global_position
-	b["rot"] = heli.rotation.y + PI
+	b["rot"] = heli.rotation.y
 	b["sleeping"] = false
 	b["sitting"] = false
 	b["prone"] = false
@@ -287,11 +315,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			trip["stage_age"] = 0.0
 		elif float(trip.stage_age) > CLIMB_TIMEOUT:
 			_note_rejection(b, "climb_timeout", {"phase": "climb"})
-			heli.accept_input(int(b.bot_id), Vector4.ZERO)
-			if heli.landed:
-				_cancel(manager, b, heli)
-			else:
-				_return_flight(trip)
+			_abort_leg(manager, b, heli)
 		return true
 	if stage == "cruise":
 		var site: Vector3 = trip.site
@@ -301,9 +325,9 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		if flat < 9.0:
 			trip["stage"] = "descend"
 			trip["stage_age"] = 0.0
-		elif float(trip.stage_age) > 120.0:
+		elif float(trip.stage_age) > CRUISE_TIMEOUT:
 			_note_rejection(b, "cruise_timeout", {"phase": "cruise", "goal": site})
-			_return_flight(trip)
+			_abort_leg(manager, b, heli)
 		return true
 	if stage == "descend":
 		var site: Vector3 = trip.site
@@ -314,18 +338,20 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			heli.accept_input(int(b.bot_id), Vector4.ZERO)
 			heli.try_exit(int(b.bot_id))
 			if heli.occupant == 0:
-				heli.release_reservation(int(b.bot_id))
 				b["pos"] = b.proxy.global_position
 				b["path"] = []
 				b["path_timer"] = 0.0
 				if bool(trip.returning):
 					b.erase("_flight_journey")
+					b["explore_target"] = Vector3.INF
 					manager._stop_bot_motion(b)
 				else:
 					trip["stage"] = "ashore"
 					trip["ashore_seconds"] = 0.0
 					trip["stage_age"] = 0.0
 					b["explore_target"] = trip.destination
+			elif float(trip.stage_age) > DESCEND_TIMEOUT:
+				_cancel(manager, b, heli)
 			return true
 		if float(trip.stage_age) > DESCEND_TIMEOUT:
 			# The pad scan is approximate: climb out and replan once, then give up.
@@ -333,27 +359,29 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 				trip["land_retries"] = int(trip.get("land_retries", 0)) + 1
 				b.erase("_flight_site_cache")
 				_note_rejection(b, "descend_retry", {"goal": trip.site})
-				if _begin_leg(manager, b, heli):
+				if _begin_leg(b, heli):
 					return true
 			_note_rejection(b, "descend_timeout", {"goal": trip.site})
-			_return_flight(trip)
+			_abort_leg(manager, b, heli)
 		return true
 	return false
 
-func _return_flight(trip: Dictionary) -> void:
-	trip["returning"] = true
-	trip["destination"] = trip.home
-	trip["stage"] = "cruise"
-	# The pad the aircraft left is proven ground; the scan in the descent
-	# stage still revalidates it in case the world changed underneath.
-	trip["site"] = trip.get("home_pad", trip.home)
-	trip["stage_age"] = 0.0
+func _abort_leg(manager, b: Dictionary, heli) -> void:
+	# Re-scan home and regain altitude before turning back. A failed return
+	# must not restart the very same blocked leg indefinitely.
+	var trip: Dictionary = b["_flight_journey"]
+	if not heli.landed and not bool(trip.returning):
+		heli.accept_input(int(b.bot_id), Vector4.ZERO)
+		_next_leg(trip, trip.home)
+		if _begin_leg(b, heli):
+			return
+	_cancel(manager, b, heli)
 
 func save_journey(manager, heli) -> String:
 	if not manager.bots.has(heli.reserved_by):
 		return ""
 	var b: Dictionary = manager.bots[heli.reserved_by]
-	if not b.has("_flight_journey") or bool(b.proxy.get_meta("proxy_dead", false)):
+	if b.get("_flight_journey", {}).get("aircraft_id", "") != heli.boat_id or bool(b.proxy.get_meta("proxy_dead", false)):
 		return ""
 	var fields: Dictionary = {}
 	for key in ["health", "hunger", "thirst", "sick_timer", "clothing", "clothing_colors", "held_item",
@@ -366,20 +394,39 @@ func save_journey(manager, heli) -> String:
 			metas[key] = b.proxy.get_meta(key)
 	return var_to_str({"id": int(b.bot_id), "pos": b.proxy.global_position, "fields": fields,
 		"stats": b.vstats.to_dict(), "metas": metas, "gun_ammo": b.proxy.get_meta("bot_gun_ammo", {}),
-		"trip": b["_flight_journey"], "aboard": heli.occupant == int(b.bot_id)})
+		"trip": b["_flight_journey"], "aboard": heli.occupant == int(b.bot_id),
+		"rider": heli.rider_save_state(int(b.bot_id))})
 
 func restore_pending(manager) -> void:
-	var heli = _heli(manager)
-	if heli == null or heli.pending_bot_restore.is_empty():
-		return
+	for heli in fleet(manager.world).values():
+		if is_instance_valid(heli) and not heli.pending_bot_restore.is_empty():
+			_restore_journey(manager, heli)
+
+func _restore_journey(manager, heli) -> void:
 	var data: Variant = str_to_var(heli.pending_bot_restore)
 	heli.pending_bot_restore = ""
 	if not (data is Dictionary) or not manager.bots.has(int(data.get("id", 0))):
 		return
 	var b: Dictionary = manager.bots[int(data.id)]
 	if not (data.get("trip") is Dictionary) or not (data.get("pos") is Vector3) \
-		or not (data.pos as Vector3).is_finite() or heli.occupant not in [0, int(data.id)]:
+		or not (data.pos as Vector3).is_finite() or b.has("_boat_journey") or b.has("_flight_journey") \
+		or not _available(heli, int(data.id)):
 		return
+	var trip: Dictionary = data.trip
+	if trip.get("aircraft_id", heli.boat_id) != heli.boat_id:
+		return
+	trip["aircraft_id"] = heli.boat_id
+	var aboard := bool(data.get("aboard", false))
+	if aboard:
+		var rider: Dictionary = data.get("rider", {})
+		if rider.is_empty():
+			# Older journeys saved only the parked airframe and the pilot ID.
+			var door: Vector3 = heli._exit_point()
+			if not door.is_finite():
+				return
+			rider = {"boat_id": heli.boat_id, "seat": -1, "return": [door.x, door.y, door.z]}
+		if int(rider.get("seat", -2)) != -1 or not heli.restore_rider(int(data.id), rider):
+			return
 	for key in data.get("fields", {}):
 		b[key] = data.fields[key]
 	for key in data.get("metas", {}):
@@ -388,16 +435,17 @@ func restore_pending(manager) -> void:
 	b.proxy.set_meta("bot_gun_ammo", data.get("gun_ammo", {}))
 	b.proxy.set_meta("proxy_dead", false)
 	b.proxy.set_meta("proxy_health", b.vstats.health)
-	b["_flight_journey"] = data.trip
-	b.proxy.global_position = heli.global_position if data.get("aboard", false) else data.pos
+	if aboard:
+		# A live flight restarts at the previous pad. A save between touchdown
+		# and disembarking already has the aircraft on the destination pad.
+		if trip.get("stage") != "descend" or heli.global_position.distance_to(trip.get("site", Vector3.INF)) > 3.0:
+			trip["stage"] = "board"
+		trip["stage_age"] = 0.0
+	else:
+		b.proxy.global_position = data.pos
+	b["_flight_journey"] = trip
 	b["pos"] = b.proxy.global_position
+	b.proxy.set_meta("saved_pos", b.pos)
 	heli.reserved_by = int(b.bot_id)
-	if bool(data.get("aboard", false)):
-		# The aircraft restarts parked: reseat the survivor and replan the leg.
-		heli.occupant = int(b.bot_id)
-		heli._input_age = 0.0
-		heli._controls = Vector4.ZERO
-		b["_flight_journey"]["stage"] = "board"
-		b["_flight_journey"]["stage_age"] = 0.0
 	manager._publish_bot_to_net_players(b)
 	heli._broadcast(true)
