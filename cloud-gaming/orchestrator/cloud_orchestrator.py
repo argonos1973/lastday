@@ -278,10 +278,20 @@ def create_container(sess):
     # The host service and the image both use uid/gid 1000 on this deployment;
     # the directories created above therefore already belong to the session user.
     cid = str(sess.get("client_id", ""))
-    if cid:
-        gdir = home / USERDATA
+    client_profile = env("LD_CLOUD_CLIENT_PROFILE", "1")
+    gdir = home / USERDATA
+    if cid or client_profile == "1":
         gdir.mkdir(parents=True, exist_ok=True)
+    if cid:
         (gdir / "client_id.txt").write_text(cid)
+    if client_profile == "1":
+        # Godot release buffers even godot.log. The archive is read before
+        # exit, so opt in at boot via project.godot's user override.
+        try:
+            with (gdir / "audio_device_override.cfg").open("x") as override:
+                override.write("[application]\nrun/flush_stdout_on_print=true\n")
+        except FileExistsError:
+            pass  # Never replace an existing audio recovery preference.
     cache = cfg("render_cache", "LD_CLOUD_RENDER_CACHE")
     if cache:
         # This worker runs before the container exists. Only a trusted
@@ -354,7 +364,7 @@ def create_container(sess):
         # without it the teardown archive has no RTT/loss/codec evidence.
         "-e", "SELKIES_ENABLE_WEBRTC_STATISTICS=true|locked",
         "-e", "TZ=Europe/Madrid",
-        "-e", f"LD_CLIENT_PROFILE={env('LD_CLOUD_CLIENT_PROFILE', '1')}",
+        "-e", f"LD_CLIENT_PROFILE={client_profile}",
         "-e", f"SELKIES_COMPUTER_USE_TOKEN={sess['computer_use_token']}",
     ]
     if GAME_SERVER_URL:

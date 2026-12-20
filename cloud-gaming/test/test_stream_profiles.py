@@ -25,6 +25,24 @@ def load_cloud(state, experimental):
 
 
 class StreamProfiles(unittest.TestCase):
+    def test_live_profile_flushes_release_logs_without_changing_audio_preferences(self):
+        with tempfile.TemporaryDirectory() as state:
+            cloud = load_cloud(state, "false")
+
+            def launch(sid, enabled):
+                slot = dict(id=sid, profile="bajo", client_id="survivor", port=18190, container="fixture")
+                with patch.dict(os.environ, {"LD_CLOUD_CLIENT_PROFILE": enabled}), \
+                     patch.object(cloud, "docker", return_value=subprocess.CompletedProcess([], 0)):
+                    self.assertTrue(cloud.create_container(slot))
+                return cloud.STATE / "homes" / sid / render_cache.USERDATA / "audio_device_override.cfg"
+
+            self.assertIn("run/flush_stdout_on_print=true", launch("00000001", "1").read_text())
+            config = launch("00000002", "0")
+            self.assertFalse(config.exists())
+            audio = "[audio]\ndriver/enable_input=false\n"
+            config.write_text(audio)
+            self.assertEqual(launch("00000002", "1").read_text(), audio)
+
     def test_encoder_preference_allows_fallback_but_respects_operator_pins(self):
         for env, local, expected in (("", {}, "av1enc,h264enc"), ("h264enc", {}, "h264enc"),
                                      ("h264enc", {"encoder": "av1enc"}, "av1enc")):
