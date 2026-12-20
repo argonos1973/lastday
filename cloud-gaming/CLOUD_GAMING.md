@@ -341,28 +341,48 @@ terminó entre 10 y 33 ms tras picos iniciales de 110 ms; no hubo nuevos
 episodios de bloqueo en el último minuto. La prueba mide el reparto adaptativo,
 no el caudal exacto que Cloudflare dará a cada jugador.
 
-**Automático · Fluidez** elige `bajo` si el vídeo de la modal ocupa hasta 1280 píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio que deja el mando); en otro caso elige `medio`. Si el navegador declara ahorro de datos o una red 2G elige `lento`. Se decide **antes** de crear la sesión. La selección manual admite 480p, 720p, 900p y 1080p y se recuerda en ese navegador. En una sesión creada como automática, tres muestras malas separadas por 3 s bajan un escalón de resolución (1080→900→720→480) sin sustituir contenedor ni partida; veinte muestras buenas permiten recuperar un escalón hasta el techo inicial, nunca por encima. Selkies sigue controlando primero el bitrate. Girar la tablet o ampliar la imagen no cambia esa decisión. El
-lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
+**Automático · Fluidez** elige `bajo` si la última consulta de la portada
+ya muestra otra plaza ocupada o si el vídeo de la modal ocupa hasta 1280
+píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio del mando).
+En otro caso elige `medio`. El ahorro de datos o una red 2G tienen prioridad
+y seleccionan `lento`. Es una decisión previa al arranque, no una reserva:
+dos altas simultáneas pueden ver ambas plazas libres. No cambia el perfil
+del primer jugador. La selección manual de la portada se recuerda en ese
+navegador.
+
+El lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
 la ventana: maximizar X11 por sí solo no garantiza que la partida ocupe todo
 el fotograma. El reproductor usa la resolución efectiva de la sesión. En
 ventana y en pantalla completa no amplía los píxeles físicos salvo que el
 jugador active **Ampliar imagen**. Esta opción solo cambia el tamaño en la
 pantalla; no cambia el vídeo ni reinicia el juego.
 
+Si el vídeo se queda atrás, en **Opciones → Resolución de vídeo** se puede
+bajar a 720p o 480p sin reconectar. La resolución elegida queda fija hasta
+volver a **Automático** o elegir otra, limitada al perfil de arranque. Se
+conserva al retomar la partida en esa pestaña sin modificar la preferencia
+de la portada, el límite de FPS ni el rango de bitrate de la plaza.
+
 En **Automático**, si WebRTC ofrece marcas de tiempo por fotograma, el
 indicador *vídeo* estima los milisegundos entre la recepción del último paquete
 y la presentación prevista en el navegador. El indicador *web* mide la consulta
 HTTP de la sesión. La latencia de pulsación a imagen se mide aparte.
 
-Se toma la mediana de cada intervalo de 3 s con al menos cinco fotogramas
-válidos. Tres intervalos consecutivos con retraso de 180 ms o más permiten
-bajar la resolución incluso con FPS estables. Entre cambios se esperan al
-menos 15 s. Para recuperar calidad se exigen veinte intervalos buenos con una
-espera de 100 ms o menos. Si se conoce el tiempo de decodificación, se estima
+Cada segundo se toma la mediana de al menos cinco fotogramas válidos.
+Si faltan sus marcas de recepción, se consulta la espera reciente del
+vídeo en el búfer de WebRTC de Selkies (`jitter_buffer_ms`), no la latencia
+agregada que también incluye audio y red. Tres intervalos seguidos de
+600 ms o más en la resolución actual permiten bajar un escalón
+(1080→900→720→480) con un mínimo de 4 s entre cambios. Esto evita
+esperar 15 s cuando el navegador aún da buenos FPS pero muestra vídeo atrasado.
+El ajuste ordinario exige 9 s de mala conexión, FPS bajos o retraso
+de 180 ms o más y al menos 15 s entre cambios. Para recuperar calidad se
+exigen 60 intervalos buenos con una espera de 100 ms o menos, sin superar
+la resolución inicial. Si se conoce el tiempo de decodificación, se estima
 el coste del próximo tamaño en proporción a los píxeles y se reserva un 25 %
 del tiempo por fotograma. Ocultar la pestaña o reconectar reinicia el muestreo.
 WebSocket y los navegadores sin estas métricas conservan el ajuste por FPS y
-estado de la conexión. Los perfiles manuales conservan la resolución elegida.
+estado de la conexión. Selkies sigue ajustando el bitrate por su cuenta.
 
 La API sin perfil conserva `bajo`. Dos sesiones `alto` suman un objetivo
 nominal de hasta 40 Mbps, no un límite del tráfico real: hay ráfagas, audio

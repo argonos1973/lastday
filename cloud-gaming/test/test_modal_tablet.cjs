@@ -21,6 +21,13 @@ window.inventoryVisible=false;
 addEventListener('keydown', e=>{if(e.key==='Tab' && !e.repeat){inventoryVisible=!inventoryVisible;e.preventDefault()}},true);
 window.fps=30;
 window.stream_client={transport:'websockets',codec:'h264',resolution:'1280x720',connection:'ok'};
+window.stream_stats={open:false, latest:null};
+// Playwright advances virtual clocks frame by frame. Deliver fake media
+// on the controller's clock so a long step cannot starve its sampler.
+const reports=parent.setInterval(()=>{
+  if(stream_stats.open && window.bufferMs !== undefined)
+    stream_stats.latest={t:parent.Date.now(),jitter_buffer_ms:bufferMs,fps:window.fps};
+},1000);
 window.videoDelay=0;window.videoDecode=0;
 const video=document.querySelector('video'), callbacks=new Map();
 window.resizes=[];
@@ -29,14 +36,17 @@ Object.defineProperties(video,{videoWidth:{get:()=>canvas.width},videoHeight:{ge
 let callbackId=0;
 video.requestVideoFrameCallback=callback=>{callbacks.set(++callbackId,callback);return callbackId};
 video.cancelVideoFrameCallback=id=>callbacks.delete(id);
-setInterval(()=>{
+const pictures=parent.setInterval(()=>{
   if(window.pausedFrames || !callbacks.size) return;
   const pending=[...callbacks.values()];callbacks.clear();
-  const now=performance.now();
+  const now=parent.performance.now();
   for(const callback of pending)callback(now,{receiveTime:now-videoDelay,
     expectedDisplayTime:now,presentationTime:now,processingDuration:videoDecode/1000});
 },33);
-onmessage=e=>{if(e.data.type==='setManualResolution'){
+addEventListener('pagehide',()=>{parent.clearInterval(pictures);parent.clearInterval(reports)});
+onmessage=e=>{
+  if(e.data.type==='statsOpen') stream_stats={open:e.data.open,latest:null};
+  if(e.data.type==='setManualResolution'){
   resizes.push(e.data.height);
   canvas.width=e.data.width;canvas.height=e.data.height;
   if(stream_client.transport==='webrtc') window.manualResolution=true;
@@ -188,10 +198,11 @@ async function touchGestures(page, remote, send, events) {
   await clear();
 }
 
-async function exercise(browser, opts, profile, expected, hybrid = false) {
+async function exercise(browser, opts, profile, expected, {hybrid = false, occupied = 0} = {}) {
   const page = await browser.newPage({ ...opts, locale: "es-ES" });
   const errors = [];
-  if (hybrid) await page.clock.install();
+  const testDelay = expected === "medio" && !opts.isMobile;
+  if (hybrid || testDelay) await page.clock.install();
   page.on("pageerror", e => errors.push(e.message));
   if (hybrid) await page.addInitScript(() => Object.defineProperty(navigator, "maxTouchPoints", {get: () => 5}));
   const smallPhone = opts.viewport.width === 390;
@@ -205,7 +216,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
   let creates = 0, ends = 0, probes = 0;
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
-    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_available:2, max_sessions:2,
+    if (pathname === "/api/status") return route.fulfill({json:{scoped_sessions:true, public_access:true, sessions_active:occupied, sessions_available:2-occupied, max_sessions:2,
       profiles:profile === "fluido45" ? ["fluido45","fluido60"] : [], account:{username:"testplayer"}}});
     if (pathname === "/api/session" && req.method() === "POST") {
       creates++;
@@ -233,7 +244,7 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
     assert.equal(await page.locator("#touch-deck").isVisible(), finger);
     assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
     assert.equal(session.profile, expected);
-    const height = {alto:1080, medio:900, bajo:720, fluido45:720}[expected];
+    let height = {alto:1080, medio:900, bajo:720, fluido45:720}[expected];
     assert.equal(await page.locator("#stream-profile [value^=fluido]").count(), profile === "fluido45" ? 2 : 0);
     assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")).fps),
       profile === "fluido45" ? 45 : 30);
@@ -242,6 +253,34 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       return c?.height === h && c.width === h * 16 / 9;
     }, height);
     await pixels();
+    if (testDelay) {
+      const child = page.frames().find(f => f.url().endsWith(`/s/${sid}/`));
+      const before = probes;
+      await child.evaluate(() => {
+        Object.assign(stream_client, {transport:"webrtc", codec:"AV1", connection:"ok"});
+        window.manualResolution = true;
+        window.fps = 25;
+        window.videoDelay = 40;
+        resizes.length = 0;
+      });
+      await page.clock.runFor(5500);
+      await child.evaluate(() => { window.videoDelay = 3771; });
+      if (profile === "auto") {
+        await page.clock.runFor(5000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720],
+          "a multisecond video queue must not wait for the normal 15s cooldown at 25 FPS");
+        await child.evaluate(() => { window.videoDelay = 40; });
+      } else {
+        await page.clock.runFor(18000);
+        assert.deepEqual(await child.evaluate(() => resizes), [], "never override a manual profile");
+        await page.click("#options summary");
+        await page.selectOption("#live-resolution", "720");
+        assert.equal(await page.evaluate(() => localStorage.getItem("ldcloud-quality")), "medio");
+      }
+      height = 720;
+      await pixels();
+      assert.equal(probes, before, "lower resolution without reloading the stream");
+    }
     if (smallPhone) {
       assert(!await page.locator('#fullscreen').isVisible());
       assert(probes >= 3 && creates === 1, 'recover a cold video 404 without allocating another session');
@@ -324,6 +363,13 @@ async function exercise(browser, opts, profile, expected, hybrid = false) {
       assert.deepEqual(await child.evaluate(() => resizes), [480, 720, 480], "low FPS still works without frame timing");
       await child.evaluate(() => { window.fps = 30; });
       await page.clock.runFor(65000);
+      await pixels();
+      await child.evaluate(() => { window.bufferMs = 1400; });
+      await page.clock.runFor(6000);
+      assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
+        "use the live video jitter buffer when the browser lacks frame timestamps");
+      await child.evaluate(() => { window.bufferMs = 4; });
+      await page.clock.runFor(68000);
       await pixels();
     }
     const remote = page.frameLocator("#stream").locator("#overlayInput");
@@ -651,10 +697,12 @@ async function exerciseQueue(browser) {
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
       await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");
       await exercise(browser,{viewport:{width:844,height:390},deviceScaleFactor:2,isMobile:true,hasTouch:true},"bajo","bajo");
-      await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",true);
+      await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:1},"auto","bajo",{hybrid:true});
       await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"alto","alto");
       await exercise(browser,{viewport:{width:1160,height:720},deviceScaleFactor:1},"fluido45","fluido45");
       await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"auto","medio");
+      await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"auto","bajo",{occupied:1});
+      await exercise(browser,{viewport:{width:1920,height:1080},deviceScaleFactor:1},"medio","medio",{occupied:1});
     }
     await exerciseQueue(browser);
     await exerciseSessionEnd(browser);

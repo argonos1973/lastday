@@ -8,12 +8,13 @@ const I18N = {
     "lbl-latency": "web latency",
     play: "PLAY NOW",
     streamResolution: "Game resolution",
+    videoResolution: "Video resolution",
     autoQuality: "Auto · Smooth",
     slow: "Slow connection · 480p",
     light: "720p · Light",
     fullHD: "1080p · Full HD",
     balanced: "900p · Balanced",
-    profileNote: "Auto starts at 720p or 900p and can lower resolution if the link worsens or video falls behind. Use Slow connection for a difficult network.",
+    profileNote: "Auto starts at 720p or 900p, up to 720p when another player is online. If video falls behind, lower the resolution in Options without leaving the game.",
     hide: "Hide game", options: "Options",
     hiddenGame: "Video disconnected. Resume the same session here before it expires.",
     disclaimer: "Experimental public beta. The persistent world is the official server.",
@@ -85,12 +86,13 @@ const I18N = {
     "lbl-latency": "latencia web",
     play: "JUGAR AHORA",
     streamResolution: "Resolución del juego",
+    videoResolution: "Resolución de vídeo",
     autoQuality: "Automático · Fluidez",
     slow: "Conexión lenta · 480p",
     light: "720p · Ligero",
     fullHD: "1080p · Full HD",
     balanced: "900p · Equilibrado",
-    profileNote: "Automático inicia a 720p o 900p y puede bajar la resolución si empeora la conexión o se retrasa el vídeo. Usa Conexión lenta para una red difícil.",
+    profileNote: "Automático inicia a 720p o 900p, hasta 720p si ya hay otro jugador. Si el vídeo se retrasa, baja la resolución en Opciones sin salir de la partida.",
     hide: "Ocultar partida", options: "Opciones",
     hiddenGame: "Vídeo desconectado. Puedes retomar la misma partida aquí antes de que caduque.",
     disclaimer: "Beta pública experimental. El mundo persistente es el servidor oficial.",
@@ -182,13 +184,16 @@ document.querySelectorAll(".lang-btn").forEach(b => b.addEventListener("click", 
 
 const $ = id => document.getElementById(id);
 const modal = $("player-modal"), frame = $("stream"), profileSelect = $("stream-profile");
+// A cached landing page can load the new script before it has the in-game selector.
+const liveResolution = $("live-resolution");
 const langBar = document.querySelector(".lang-bar");
 const tablet = installTabletControls(frame, toggleFullscreen);
 const heights = { lento: 480, minimo: 720, bajo: 720, medio: 900, alto: 1080, maximo: 1080, fluido45: 720, fluido60: 720 };
 const widths = { 480: 854, 720: 1280, 900: 1600, 1080: 1920 };
+const steps = Object.keys(widths).map(Number);
 let activeSession = null, launchUrl = null, videoState = "idle", attempt = 0, syncTimer, adaptTimer;
 let wantedHeight = 720, ceiling = 720, poor = 0, healthy = 0, lastAdjustment = 0;
-let scopedSessions = null;
+let scopedSessions = null, otherSessionActive = false;
 const tabKey = "ldcloud-session";
 // Tabs share the control cookie, so closing the previous socket alone
 // cannot tell its iframe to stop reconnecting. Never broadcast credentials.
@@ -273,7 +278,7 @@ function requestedProfile() {
   const box = $("stream-box").getBoundingClientRect();
   const pixels = Math.min(box.width, box.height * 16 / 9) * window.devicePixelRatio;
   if (navigator.connection?.saveData || /^(slow-2g|2g)$/.test(navigator.connection?.effectiveType)) return "lento";
-  return pixels <= 1280 ? "bajo" : "medio";
+  return otherSessionActive || pixels <= 1280 ? "bajo" : "medio";
 }
 
 function showResolution(height, pending = false) {
@@ -324,17 +329,27 @@ function syncSize(configure) {
   sync();
 }
 
-function changeHeight(height) {
-  if (!activeSession || !widths[height] || wantedHeight === height) return;
-  wantedHeight = height;
+function changeHeight(height, auto = activeSession?.auto) {
+  if (!activeSession || !widths[height] || height > ceiling) return;
+  activeSession.auto = auto;
   activeSession.height = height;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
+  if (wantedHeight === height) return;
+  wantedHeight = height;
   lastAdjustment = performance.now();
   poor = healthy = 0;
   stopVideoTiming();
   showResolution(height, true);
   syncSize(false);
 }
+
+liveResolution?.addEventListener("change", () => {
+  if (!activeSession || !modal.open || videoState !== "ready") return;
+  const auto = liveResolution.value === "auto";
+  changeHeight(auto ? wantedHeight : Number(liveResolution.value), auto);
+  startAdaptation();
+  $("options").open = false;
+});
 
 // Estimate receive-to-display time in the iframe's clock domain. Neither
 // the signalling request RTT nor the decoder's FPS measures queue depth.
@@ -357,14 +372,17 @@ function streamReading() {
 function stopVideoTiming() {
   const old = videoWatch;
   videoWatch = recentDelay = null;
-  if (old) old.video.cancelVideoFrameCallback?.(old.id);
+  if (old?.id != null) old.video.cancelVideoFrameCallback?.(old.id);
+  if (old?.openedStats && old.video.ownerDocument === frame.contentDocument)
+    frame.contentWindow.postMessage({ type: "statsOpen", open: false }, location.origin);
 }
 
 function watchVideo(video) {
   if (videoWatch?.video === video && videoWatch.source === video.srcObject) return;
   stopVideoTiming();
   poor = healthy = 0;
-  const watch = videoWatch = {video, source: video.srcObject, frames: 0, timed: false, delays: [], decode: []};
+  const watch = videoWatch = {video, source: video.srcObject, frames: 0, timed: false, delays: [], decode: [], late: 0};
+  if (typeof video.requestVideoFrameCallback !== "function") return;
   function collect(_now, metadata) {
     if (videoWatch !== watch) return;
     watch.frames++;
@@ -385,7 +403,20 @@ function watchVideo(video) {
   watch.id = video.requestVideoFrameCallback(collect);
 }
 
-// Each 3 s window gets one vote. One late keyframe must not force a resize.
+// Selkies measures the video receiver's queue even without frame timestamps.
+// Its aggregate latency also includes audio and RTT, so don't use that here.
+function receiverSample(child) {
+  const stats = child.stream_stats;
+  if (!stats || !videoWatch || recentDelay !== null || (videoWatch.id != null && videoWatch.frames < 5)) return;
+  if (!stats.open && !videoWatch.openedStats) {
+    child.postMessage({ type: "statsOpen", open: true }, location.origin);
+    videoWatch.openedStats = true;
+  }
+  const sample = stats.latest, age = Date.now() - sample?.t;
+  if (stats.open && age >= 0 && age < 1800 && sample.fps > 0 && Number.isFinite(sample.jitter_buffer_ms)) return sample;
+}
+
+// Each window gets one vote. One late keyframe must not force a resize.
 function takeMedian(samples) {
   if (!samples) return null;
   const median = samples.length >= 5 ? samples.sort((a,b) => a-b)[samples.length >> 1] : null;
@@ -397,36 +428,43 @@ function adaptResolution() {
   const child = frame.contentDocument?.defaultView, client = child?.stream_client;
   const fps = child?.fps;
   if (!activeSession?.auto || !modal.open || videoState !== "ready" || document.hidden
-      || !child?.webrtcInput?.inputAttached || !client?.resolution
-      || !(fps > 0) || !["ok", "poor"].includes(client.connection)) {
+      || !child?.webrtcInput?.inputAttached || !client?.resolution) {
     poor = healthy = 0;
     stopVideoTiming();
     return;
   }
   const video = client.transport === "webrtc" ? streamVideo(frame.contentDocument) : null;
-  if (typeof video?.requestVideoFrameCallback === "function") watchVideo(video);
+  if (video) watchVideo(video);
   else if (videoWatch) { stopVideoTiming(); poor = healthy = 0; }
   recentDelay = takeMedian(videoWatch?.delays);
-  const decode = takeMedian(videoWatch?.decode);
+  const receiver = receiverSample(child);
+  const delay = recentDelay ?? receiver?.jitter_buffer_ms;
+  const decode = takeMedian(videoWatch?.decode) ?? receiver?.decode_ms ?? null;
   // A frozen stream can still report its last good FPS. Browsers without
   // receiveTime keep the FPS fallback as long as frames are being presented.
-  const fresh = !videoWatch || (videoWatch.frames >= 5 && (!videoWatch.timed || recentDelay !== null));
-  if (videoWatch) videoWatch.frames = 0;
+  const fresh = !videoWatch || (videoWatch.id == null
+    ? !!receiver || !child.stream_stats?.latest
+    : videoWatch.frames >= 5 && (!videoWatch.timed || delay != null));
+  if (videoWatch) {
+    videoWatch.frames = 0;
+    // Don't count frames still draining at the previous size against the new one.
+    videoWatch.late = delay >= 600 && video.videoHeight === wantedHeight ? videoWatch.late + 1 : 0;
+  }
   const target = activeSession.fps;
-  const steps = [480, 720, 900, 1080], i = steps.indexOf(wantedHeight);
+  const i = steps.indexOf(wantedHeight);
   const next = steps[i+1];
-  const slow = client.connection === "poor" || fps < target * .75
-    || (recentDelay !== null && recentDelay >= 180);
+  const slow = delay >= 180 || (fps > 0 && (client.connection === "poor" || fps < target * .75));
   // Avoid oscillation on software decoders. Estimate the next step's cost
   // from pixel count, reserving a quarter of the frame interval as headroom.
   const room = decode === null || !next
     || decode * (widths[next] * next) / (widths[wantedHeight] * wantedHeight) <= 750 / target;
   poor = slow ? poor + 1 : 0;
-  healthy = fresh && !slow && fps >= target * .90 && room
-    && (recentDelay === null || recentDelay <= 100) ? healthy + 1 : 0;
-  if (performance.now() - lastAdjustment < 15000) return;
-  if (poor >= 3 && i > 0) changeHeight(steps[i-1]);
-  else if (healthy >= 20 && next <= ceiling) changeHeight(next);
+  healthy = fresh && client.connection === "ok" && fps >= target * .90 && room
+    && (delay == null || delay <= 100) ? healthy + 1 : 0;
+  const urgent = videoWatch?.late >= 3;
+  if (performance.now() - lastAdjustment < (urgent ? 4000 : 15000)) return;
+  if ((urgent || poor >= 9) && i > 0) changeHeight(steps[i-1]);
+  else if (healthy >= 60 && next <= ceiling) changeHeight(next);
 }
 
 function startAdaptation() {
@@ -434,7 +472,7 @@ function startAdaptation() {
   stopVideoTiming();
   lastAdjustment = performance.now();
   poor = healthy = 0;
-  if (activeSession?.auto && modal.open && videoState === "ready") adaptTimer = setInterval(adaptResolution, 3000);
+  if (activeSession?.auto && modal.open && videoState === "ready") adaptTimer = setInterval(adaptResolution, 1000);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -443,6 +481,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 frame.addEventListener("load", () => {
+  if (liveResolution) liveResolution.disabled = !activeSession || !modal.open || videoState !== "ready";
   syncSize(true);
   // Selkies adapts bitrate first; resolution follows only after sustained poor
   // samples so one lost window does not reset the decoder.
@@ -511,6 +550,7 @@ async function refresh() {
   try {
     const s = await api(pending ? "/api/status?waiting=1" : "/api/status");
     scopedSessions = Boolean(s.scoped_sessions);
+    otherSessionActive = s.sessions_active > 0;
     updateExperimentalProfiles(s.profiles);
     $("latency").textContent = Math.round(performance.now() - t0) + " ms";
     $("server-state").textContent = s.public_access ? t("online") : t("closed");
@@ -549,6 +589,7 @@ async function connectVideo() {
   stopVideoTiming();
   const own = ++attempt;
   videoState = "connecting";
+  if (liveResolution) liveResolution.disabled = true;
   $("retry-video").disabled = true;
   $("stream-status").textContent = t("starting");
   const path = `/s/${activeSession.id}/`, until = performance.now() + 45000;
@@ -592,6 +633,13 @@ function openPlayer(s, url, saved = null) {
   const fps = [30, 45, 60].includes(s.fps) ? s.fps : s.profile === "maximo" ? 60 : 30;
   activeSession = { id: s.id, profile: s.profile, fps, scoped: Boolean(s.control_url),
     height: wantedHeight, auto: saved ? saved.auto === true : profileSelect.value === "auto" };
+  if (liveResolution) {
+    liveResolution.options.length = 1;
+    for (const height of steps) {
+      if (height <= ceiling) liveResolution.add(new Option(`${height}p`, height));
+    }
+    liveResolution.value = activeSession.auto ? "auto" : String(wantedHeight);
+  }
   launchUrl = url;
   sessionStorage.setItem(tabKey, JSON.stringify(activeSession));
   if (activeSession.scoped) tabControl?.postMessage(s.id);
