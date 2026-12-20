@@ -11,6 +11,7 @@ var selected_shoes_color: Color = Color(0.15, 0.15, 0.15)
 var selected_hair_color: Color = Color(0.2, 0.15, 0.1)
 var selected_skin_color: Color = Color(0.8, 0.7, 0.6)
 var _render_suspended := false
+var _root_update_mode: RenderingServer.ViewportUpdateMode
 
 func _ready() -> void:
 	var marker := OS.get_environment("LD_CLOUD_IDLE_FILE")
@@ -33,6 +34,12 @@ func _update_stream_rendering(marker: String) -> void:
 	if idle == _render_suspended:
 		return
 	_render_suspended = idle
+	# Godot 4.7 can still draw offscreen to flush pending Vulkan resources.
+	# Suppress the world pass too, then restore the window's original mode.
+	var viewport := get_tree().root.get_viewport_rid()
+	if idle:
+		_root_update_mode = RenderingServer.viewport_get_update_mode(viewport)
+	RenderingServer.viewport_set_update_mode(viewport, RenderingServer.VIEWPORT_UPDATE_DISABLED if idle else _root_update_mode)
 	RenderingServer.render_loop_enabled = not idle
 
 func select_character(definition: CharacterDefinition) -> void:
