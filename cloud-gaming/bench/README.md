@@ -1,7 +1,9 @@
 # Pruebas privadas de Last Day Cloud
 
-[Resultados e interpretación](../CLOUD_GAMING.md#informe-de-optimización-privada) ·
-[Mediciones por plaza](routes-2026-12-20.csv)
+[Vídeo y GPU compartida](../CLOUD_GAMING.md#vídeo-y-gpu-compartida) ·
+[CSV de la segunda ronda](routes-gpu-2026-12-20.csv) ·
+[Informe inicial](../CLOUD_GAMING.md#informe-de-optimización-privada) ·
+[CSV inicial](routes-2026-12-20.csv)
 
 Hay dos pruebas distintas. La de **cámara** mide el viaje de una tecla
 hasta el vídeo de una escena repetible. La de **relevo** usa el ejecutable
@@ -72,7 +74,7 @@ mkdir "$OUT/linux"
 tools/stamp_version.sh
 "$GODOT" --headless --path "$PWD" --export-release Linux "$OUT/linux/LastDay.x86_64"
 tools/install_native.sh "$OUT/linux"
-shasum -a 256 "$OUT/linux/LastDay.x86_64" "$OUT/linux/native/bin/liblastday_nav.so"
+shasum -a 256 "$OUT/linux/LastDay.x86_64" "$OUT/linux/liblastday_nav.so" "$OUT/linux/native/bin/liblastday_nav.so"
 ```
 
 Hornear la hojarasca con **ese mismo binario**, según la
@@ -88,10 +90,11 @@ en QA, asignar su ruta a `GAME` y omitir la copia.
 ```bash
 CLIENT="$PWD/build/tmp/cloud-optim/linux-49c2b4a5"
 test -s "$CLIENT/forest-litter.cache"
+ssh -T "$HOST" 'df -h "$HOME/lastday-cloud"'
 QA=$(ssh -T "$HOST" 'cd "$HOME/lastday-cloud" && umask 077 && mktemp -d qa-bench-XXXXXXXX')
 GAME="$QA/candidate"
 rsync -a --bwlimit=12000 "$CLIENT/" "$HOST:lastday-cloud/$GAME/"
-ssh -T "$HOST" "cd ~/lastday-cloud/$GAME && sha256sum LastDay.x86_64 forest-litter.cache native/bin/liblastday_nav.so"
+ssh -T "$HOST" "cd ~/lastday-cloud/$GAME && sha256sum LastDay.x86_64 forest-litter.cache liblastday_nav.so native/bin/liblastday_nav.so"
 ```
 
 ## Matriz de cámara
@@ -176,6 +179,55 @@ measure "$OUT/results/cold-900-30.json" --game "$QA/intermediate" --codec av1 --
 measure "$OUT/handoff/reconnect-webrtc.json" --game "$QA/intermediate" --render-cache "$QA/old-cache" --height 720 --codec av1 --reconnect webrtc
 ```
 
+## Vídeo y GPU compartida
+
+Es una serie independiente. Usar las funciones `measure`, `warm` y
+`handoff` anteriores. Empezar cada bloque con `OUT`, `QA` y `GAME` nuevos.
+No mezclar binarios ni reutilizar el ZIP de otra compilación. En otra
+revisión, repetir cada par completo con el mismo cliente en los dos lados.
+
+**Códec.** Cliente `411d6a81` y caché del mismo archivo, sin VSync.
+Si aún no hay ZIP de QA, crearlo primero con `--save-render-cache` como
+en el bloque siguiente.
+
+```bash
+warm one900 --seconds 35
+warm h264first900 --seconds 35 --codec h264-first
+```
+
+**Reparto y relevo.** Cliente `d07e9b9c`. El primer pase comprueba los
+controles y genera el ZIP. Los giros dobles conservan el VSync del menú.
+Dejar enfriar el equipo antes de cada carga doble.
+
+```bash
+measure "$OUT/results/cold-hud-h264.json" --game "$GAME" --save-render-cache "$QA/cache" \
+  --height 720 --h264-only --check-hud --seconds 28
+warm dual-native --height 720 --codec h264-first --session-vsync --sessions 2
+warm dual-shared --height 720 --codec h264-first --session-vsync --sessions 2 --shared-gpu
+handoff hud-webrtc --world --check-death --reconnect webrtc --check-backlog
+handoff hud-websockets --world --check-death --reconnect websockets
+warm dual-shared-repeat --height 720 --codec h264-first --session-vsync --sessions 2 --shared-gpu
+warm dual-native-repeat --height 720 --codec h264-first --session-vsync --sessions 2
+```
+
+- En cámara, `--codec h264-first` invierte el orden sin bloquear AV1.
+  `--h264-only` restringe la **respuesta del navegador** a la oferta con
+  AV1 primero. No son lo mismo. En el mundo, si no se fuerza el códec,
+  la portada real propone el orden mediante `MediaCapabilities`.
+- Solo en cámara y con dos plazas, `--shared-gpu` pone el marcador en
+  los dos directorios temporales. Sin él se mide la referencia. La prueba
+  comprueba escala 3D y cielo reales, navegación nativa, hojarasca, tamaño
+  de vídeo y pulsaciones. El cambio dinámico al conectar y desconectar lo
+  comprueban por separado el orquestador, Godot y la prueba de la portada.
+- `--check-backlog` necesita `--world --reconnect webrtc`. Solo en esta
+  prueba se omite la extensión opcional `playout-delay` al recibir la oferta:
+  de lo contrario Chrome puede aceptar un objetivo de 1100 ms y mostrar
+  imágenes al día. Se exige una mediana de 15 imágenes por encima de 750 ms,
+  un `START_VIDEO` real, otra imagen clave y una mediana por debajo de
+  100 ms a 720p, sin otra admisión. `recoveryMs` empieza **al constatar**
+  la cola, no al solicitarla. No se falsifican marcas de tiempo ni se quita
+  el objetivo en el receptor retrasado.
+
 ## Relevo y partida real
 
 Sin `--world` se usa la cámara de prueba del cliente de lanzamiento. Con
@@ -183,6 +235,17 @@ Sin `--world` se usa la cámara de prueba del cliente de lanzamiento. Con
 se confirma el nombre y se corre con el mando táctil. El primer contexto
 se cierra; el segundo inicia sesión y reclama la misma plaza. La prueba
 de controles comprueba también el canal por el que viaja el ratón.
+
+En el segundo navegador `inputMs` marca la conexión del mando. Con
+`--world`, `firstFrameMs` identifica la barra de estado del jugador en la
+superficie visible, que aún puede mostrar el último cuadro antes del corte.
+Después de capturar el ratón (`lockMs`), se abre el inventario con Tab,
+se buscan los tres encabezados de columna en el vídeo (`videoMs`) y se
+comprueba que desaparecen al cerrar sin perder la captura. No se depende
+del movimiento ni de la luminosidad del paisaje nocturno. Los tiempos se
+miden desde que se reclama la plaza, **no** desde la pulsación de Tab.
+Sin `--world` se observa el giro automático. No comparar el tiempo del
+inventario con el del movimiento pasivo de las primeras series.
 
 ```bash
 handoff resume-webrtc --codec av1 --reconnect webrtc
@@ -218,7 +281,7 @@ for file in map(Path, sys.argv[1:]):
 PY
 ```
 
-Para recalcular el CSV publicado sin usar el ASUS, ejecutar desde la raíz:
+Para recalcular el CSV inicial sin usar el ASUS, ejecutar desde la raíz:
 
 ```bash
 python3 -B - <<'PY'
@@ -228,6 +291,33 @@ root = Path("build/tmp/cloud-optim")
 files = sorted(p for d in ("baseline", "results") for p in (root/d).glob("*.json")
                if not json.loads(p.read_text())["config"].get("reconnect"))
 subprocess.run([sys.executable, "-B", "cloud-gaming/bench/summarize.py", *files], check=True)
+PY
+```
+
+Para verificar el segundo CSV contra los JSON originales, definir `R` con
+la raíz local de esa ronda (`base`, `candidate`, `paired` y `handoff`).
+Los nombres de carpeta identifican la serie, no la compilación. No incluir
+giros exploratorios ni mezclar los relevos con las mediciones de tecla.
+
+```bash
+python3 -B "$BENCH/summarize.py" "$R/base/one900.json" \
+  "$R"/candidate/{h264first900,cold-hud-h264}.json \
+  "$R"/paired/dual-{native,shared,shared-repeat,native-repeat}.json \
+  | cmp - "$BENCH/routes-gpu-2026-12-20.csv"
+PYTHONPATH="$BENCH" python3 -B - "$R/paired" <<'PY'
+import json, statistics, sys
+from pathlib import Path
+from summarize import percentile
+for mode in ("native", "shared"):
+    runs = [json.loads((Path(sys.argv[1]) / f"dual-{mode}{suffix}.json").read_text())
+            for suffix in ("", "-repeat")]
+    slots = [s for run in runs for s in run["host"]["slots"]]
+    windows = [fps for s in slots for fps in s["fps_windows"]]
+    keys = [ms for run in runs for b in run["browser"] for ms in b["delays"]]
+    print(mode, "fps", statistics.mean(s["game"]["fps"] for s in slots),
+          "<28", sum(f < 28 for f in windows), "/", len(windows),
+          "p50/p95/p99", [percentile(keys, p) for p in (.5, .95, .99)],
+          ">150 ms", sum(x > 150 for x in keys), "/", len(keys))
 PY
 ```
 
@@ -257,6 +347,11 @@ node cloud-gaming/test/test_modal_tablet.cjs
 
 En el Mac, desde el proyecto importado y con `OUT` ya creado. Comprobar
 también los mensajes de error de Godot, no solo el código de salida.
+`GraphicsSettingsRegression` provoca a propósito una escritura fallida y
+dos errores de lectura de un archivo dañado en `build/tmp`. Debe acabar
+con `PASS` y conservar el contenido dañado hasta el fin de la prueba.
+En `HelicopterCrewRegression` exigir `PASS All three aircraft completed
+passenger reconnection` además de `errors=0`.
 
 ```bash
 GODOT="$PWD/work/godot4.7/Godot.app/Contents/MacOS/Godot"
@@ -266,7 +361,8 @@ headless() { "$GODOT" --headless --path "$PWD" --script "$PWD/$1" -- "${@:2}"; }
 display() { "$GODOT" --path "$PWD" --resolution 1920x1080 --script "$PWD/$1" -- "${@:2}"; }
 for census in 1 0; do LD_SERVER_NODE_CENSUS=$census headless cloud-gaming/bench/server_perf.gd; done
 for name in AudioStartup ClientFrameProfiler GraphicsSettings InicioOnline RemoteSlide \
-  M4PvpE2E SprintStamina BackItemsSave ServerWorld ServerRestart SouthCaves SouthCavesPlay \
+  M4PvpE2E SprintStamina SurvivalInventory BackItemsSave DeathLoot QuitSave ServerSave \
+  ServerWorld ServerRestart NavNative SouthCaves SouthCavesPlay \
   Helicopter HelicopterBases HelicopterCrew HelicopterNetwork HelicopterPersistence BotFlight; do
   headless "tools/debug/${name}Regression.gd"
 done

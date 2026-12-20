@@ -4,7 +4,8 @@ Last Day ejecuta un cliente Linux normal por jugador y transmite su imagen al
 navegador. No es una exportación WebAssembly. El orquestador controla las
 plazas, no la simulación: el servidor dedicado sigue siendo la autoridad.
 
-**Optimización de fluidez y latencia.** Ver el
+**Optimización de fluidez y latencia.** Ver la
+[segunda ronda privada](#vídeo-y-gpu-compartida), el
 [informe de las fases 0 a 10](#informe-de-optimización-privada), los
 [comandos de reproducción](bench/README.md) y el
 [procedimiento de identidad](IDENTITY_PORTABLE.md). Las mediciones de
@@ -249,9 +250,17 @@ out` en el log) porque el par directo ganó antes; es benigno mientras el
 directo funcione, pero conviene verificar el relay de vez en cuando desde una
 red que lo necesite.
 
-### AV1 preferido y alternativa H.264
+### Elección entre AV1 y H.264
 
-El valor por defecto es `SELKIES_ENCODER=av1enc,h264enc`. En la imagen
+Al crear una partida, la web consulta `MediaCapabilities.decodingInfo` para
+**WebRTC** con el tamaño, FPS y caudal del perfil. Si H.264 se anuncia como
+compatible, fluido y eficiente y AV1 como no compatible o no eficiente,
+propone `h264enc,av1enc`. No cambia el codificador de una partida retomada.
+Si ambos son eficientes, faltan datos, la consulta falla o tarda más de
+250 ms, se conserva `av1enc,h264enc`. La eficiencia declarada no demuestra
+que el decodificador usado sea de hardware.
+
+La lista es una preferencia, no un bloqueo. En la imagen
 probada, pasar solo `av1enc` fija el codificador: el navegador puede
 contestar H.264 y conectar por ICE sin recibir imagen. La lista permite
 cambiar la captura a H.264 si el receptor no acepta AV1. Se verifican por
@@ -270,6 +279,9 @@ El resumen `state/performance/<id>.json` recoge además las claves `webrtc_*`
 cuando la plaza usó WebRTC: codec negociado, bytes/paquetes y fotogramas
 acumulados de vídeo, porcentaje de pérdida, jitter, fps reportados por el
 navegador y RTT del par ICE (último y medio de los sondeos de consentimiento).
+`prefer_h264` recoge la petición inicial de la web, no el códec resultante.
+`webrtc_power_efficient_decoder` solo aparece cuando el informe del receptor
+de vídeo incluye un valor booleano de `powerEfficientDecoder`.
 Salen de las etiquetas de la métrica `webrtc_statistics_info`, que Selkies
 rellena con el RTCStatsReport del navegador y conserva después de la
 desconexión. Los contadores corresponden al receptor de vídeo del informe,
@@ -345,10 +357,12 @@ no el caudal exacto que Cloudflare dará a cada jugador.
 ya muestra otra plaza ocupada o si el vídeo de la modal ocupa hasta 1280
 píxeles físicos de ancho (incluye DPR, relación 16:9 y espacio del mando).
 En otro caso elige `medio`. El ahorro de datos o una red 2G tienen prioridad
-y seleccionan `lento`. Es una decisión previa al arranque, no una reserva:
-dos altas simultáneas pueden ver ambas plazas libres. No cambia el perfil
-del primer jugador. La selección manual de la portada se recuerda en ese
-navegador.
+y seleccionan `lento`. Dos altas simultáneas pueden ver ambas plazas libres.
+Por eso la web consulta también `shared_gpu` en **su propia sesión**. Cuando
+dos partidas dibujan, ambas en Automático tienen un techo de 720p, incluso
+si la primera empezó a 900p. No cambia el perfil contratado ni aumenta el
+techo de una sesión que empezó a 480p o 720p. Al dejar de compartir se exige
+un minuto estable antes de volver a subir. Una elección manual se respeta.
 
 El lanzador pasa a Godot la resolución del perfil (`DISPLAY_SIZEW/H`) al crear
 la ventana: maximizar X11 por sí solo no garantiza que la partida ocupe todo
@@ -363,10 +377,11 @@ volver a **Automático** o elegir otra, limitada al perfil de arranque. Se
 conserva al retomar la partida en esa pestaña sin modificar la preferencia
 de la portada, el límite de FPS ni el rango de bitrate de la plaza.
 
-En **Automático**, si WebRTC ofrece marcas de tiempo por fotograma, el
-indicador *vídeo* estima los milisegundos entre la recepción del último paquete
-y la presentación prevista en el navegador. El indicador *web* mide la consulta
-HTTP de la sesión. La latencia de pulsación a imagen se mide aparte.
+Tanto en **Automático** como en manual, si WebRTC ofrece marcas de tiempo
+por fotograma, el indicador *vídeo* estima los milisegundos entre la recepción
+del último paquete y la presentación prevista en el navegador. El indicador
+*web* mide la consulta HTTP de la sesión. La latencia de pulsación a imagen
+se mide aparte.
 
 Cada segundo se toma la mediana de al menos cinco fotogramas válidos.
 Si faltan sus marcas de recepción, se consulta la espera reciente del
@@ -384,9 +399,30 @@ del tiempo por fotograma. Ocultar la pestaña o reconectar reinicia el muestreo.
 WebSocket y los navegadores sin estas métricas conservan el ajuste por FPS y
 estado de la conexión. Selkies sigue ajustando el bitrate por su cuenta.
 
+Si la resolución es manual o ya se alcanzó el mínimo, un retraso sostenido
+activa primero `START_VIDEO`: pide una imagen clave sin parar audio ni
+mandos. Solo si otro tramo de vídeo sigue atrasado se vuelve a conectar
+el reproductor de la **misma** plaza. Esta segunda vía puede interrumpir
+brevemente el flujo y requerir volver a capturar el ratón. No crea otro
+proceso de juego ni cambia la resolución. No se vuelve a conectar de forma
+automática hasta acumular 60 intervalos consecutivos de vídeo actual
+con retraso de 100 ms o menos. Las vistas compartidas de solo lectura y
+las pantallas secundarias no controlan la resolución ni la recuperación.
+
 La API sin perfil conserva `bajo`. Dos sesiones `alto` suman un objetivo
 nominal de hasta 40 Mbps, no un límite del tráfico real: hay ráfagas, audio
-y transporte. Se mantienen dos plazas, Vulkan Mobile, FXAA y escala 3D 1.
+y transporte. Se mantienen dos plazas, Vulkan Mobile y FXAA.
+
+Con `share_gpu` / `LD_CLOUD_SHARE_GPU` activo (por defecto en esta rama),
+el orquestador señala a cada cliente que dibuja mediante `.cloud-gpu-shared`
+en su directorio privado. Dos pestañas de una misma partida no cuentan como
+dos juegos. En modo Cloud, Godot limita **solo el dibujo 3D** al 85 % por eje
+y actualiza los reflejos del cielo por partes a 64 px. No cambia el tamaño
+de la ventana, los textos, el inventario, la simulación ni la distancia de
+dibujo. El otro jugador recupera los valores originales al cerrar la plaza o
+al quedar esta en reposo tras la espera de desconexión (10 s de serie).
+`share_gpu: false` desactiva este ajuste y el techo dinámico de la web,
+no la elección inicial de la portada. Es independiente de `LD_CLOUD_RENDER_IDLE_SECONDS`.
 
 Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos codificadores H.264**: misma aldea, giro de 150 fotogramas y límite de 30 FPS. El peor p95 de GPU entre ambas plazas fue **36,2 ms a 1080p**, **18,2 ms a 900p** y **14,8 ms a 720p** (dos pasadas a 1080p y 720p, una a 900p). En esa escena los dos clientes dieron 30 FPS a 720p y 900p; no es una medición del bosque ni de la latencia desde la tablet.
 
@@ -400,6 +436,116 @@ Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos cod
 - Contraseña de administración en archivo `0600`, nunca en el repositorio.
 - Límite configurable y cola de espera; sesiones inactivas expiran.
 - Cada sesión se puede destruir individualmente junto con su volumen si expira.
+
+## Vídeo y GPU compartida
+
+**Segunda ronda privada, 20 de diciembre de 2026.** En el ASUS con dos
+partidas conviene mantener **720p30** por plaza. Reducir el coste de los
+reflejos y del dibujo 3D mejoró la respuesta habitual y la estabilidad de
+los FPS, **no** los peores picos de entrada. Ni los menús ni el inventario
+se dibujan a escala reducida. No se cambió el mundo del servidor.
+
+[Procedimiento](bench/README.md#vídeo-y-gpu-compartida) ·
+[CSV de las 11 series por plaza](bench/routes-gpu-2026-12-20.csv).
+Las siete pruebas de cámara completaron **952** ciclos de tecla, liberación
+y respuesta visible. Chrome 159.0.8154.110, X11, VA-API y WebRTC directo en
+LAN (`host/udp/host`). Se excluyó una toma sin ruta ICE verificable.
+Los tiempos de tecla a imagen [se miden en el navegador](#fase-8-qué-se-midió),
+no en el panel físico ni mediante el RTT de señalización.
+
+### Una plaza y vídeo atrasado
+
+- En dos giros de 35 s a 900p30 con el cliente `411d6a81` y la misma caché,
+  Chrome usó software para AV1 y hardware para H.264. La decodificación pasó
+  de **12,20 a 1,84 ms** por cuadro y la respuesta p95 de **105,4 a 89,4 ms**.
+  Ambos dieron 30 FPS. No extrapolar la ventaja a equipos que aceleran AV1.
+- En tres mundos temporales a 720p manual, la mediana del retraso provocado
+  llegó a 1080–1086 ms y volvió a **10–17 ms en 5,73–6,64 s**. En el último
+  se solicitó una imagen nueva a los 2,57 s, se confirmó otro cuadro clave
+  y la recuperación completa necesitó sustituir el receptor. Se mantuvieron
+  la resolución, el cliente y la partida. No son tiempos de entrada al juego.
+- Un ZIP de QA con CRC válido tenía **135 264 bytes de relleno** después de
+  los datos Vulkan. Con el mismo cliente y ZIP, al ajustar solo la copia
+  privada a la longitud de la cabecera, Godot leyó unos 60 MiB en vez de
+  cero. `entry_to_control` pasó de 199,28 a 110,51 s en ese par. La caché
+  en uso en producción no tenía ese relleno. No es una mejora general de
+  89 s ni una razón para reutilizar el ZIP de otro cliente.
+
+`render_cache_hit` confirma que se preparó la copia privada, no que el
+motor la haya aceptado. El orquestador comprueba la clave del ejecutable,
+imagen y dispositivo, el CRC del ZIP y el tamaño declarado de los datos
+Vulkan. Rechaza una copia truncada. Godot conserva la validación del
+contenido y del UUID del controlador. No se reescribe el ZIP de origen.
+
+### Dos partidas a 720p30
+
+Cuatro giros de 60 s, en orden normal e inverso, con el mismo `d07e9b9c`,
+caché, escena, VSync del menú, H.264, 3 CPU por plaza y caudal adaptativo
+de 1,5–12 Mbps. Dos procesos de Chrome en **un solo Mac**. La referencia
+también usa la GPU integrada, pero sin recortar el dibujo 3D. Cada celda
+con dos valores muestra las plazas 1 y 2.
+
+| Giro | FPS de Godot | Cuadro p95 (ms) | GPU p95 (ms) | Tecla p95 (ms) | Máximo de tecla (ms) |
+|---|---:|---:|---:|---:|---:|
+| Sin ajuste | 27,82 / 27,34 | 44,24 / 45,59 | 37,71 / 38,24 | 140,3 / 141,1 | 158,5 / 157,7 |
+| Compartido | 29,33 / 29,30 | 41,02 / 41,68 | 36,92 / 37,41 | 123,9 / 139,8 | 189,9 / 188,6 |
+| Compartido, repetición | 29,65 / 29,60 | 39,87 / 39,73 | 34,32 / 34,53 | 124,8 / 138,3 | 158,1 / 155,4 |
+| Sin ajuste, repetición | 28,07 / 28,01 | 42,78 / 43,16 | 35,86 / 35,97 | 139,7 / 139,6 | 158,0 / 157,1 |
+
+| Conjunto de las dos pasadas por modo | Sin ajuste | Compartido |
+|---|---:|---:|
+| FPS medios del juego por plaza | 27,81 | 29,47 |
+| Intervalos de ~1 s por debajo de 28 FPS | 123 de 234 | 27 de 234 |
+| Tecla → imagen p50 / p95 / p99 (ms) | 106,4 / 140,1 / 157,1 | 90,7 / 138,2 / 173,2 |
+| Pulsaciones por encima de 150 ms | 5 de 392 | 9 de 400 |
+
+Los percentiles conjuntos salen de las pulsaciones individuales, no de
+promediar percentiles. Los dos máximos de casi 190 ms ocurrieron en la
+pulsación 76 del primer giro compartido. No se repitieron en el segundo.
+No hay datos suficientes para atribuirlos al render, al enlace o al Mac.
+Durante los giros no se registraron pérdidas, congelaciones ni descartes
+de Chrome o del regulador de envío de Selkies. Los ~30 FPS presentados por
+Chrome pueden incluir repeticiones. La GPU aún supera los 33,3 ms en p95.
+
+La **carga simultánea** alcanzó 101 °C en ambos modos, con aumento del
+contador térmico del procesador y pausas de vídeo. El primer par tardó
+87–88 s sin ajuste y 93–94 s compartiendo; en orden inverso, 85–86 s
+compartiendo y 97 s sin ajuste. No hay una ventaja de carga consistente.
+Durante los giros los máximos fueron 75–85 °C, sin nuevos eventos térmicos
+ni limitación por cuota de CPU. El contador CRC del ASUS se mantuvo en
+39 039 durante la comparación; no descarta fallos intermitentes de cableado.
+
+### Relevo y muerte en un mundo temporal
+
+| Prueba con el cliente de lanzamiento `d07e9b9c` | WebRTC | WebSocket |
+|---|---:|---:|
+| Jugar en la web / en Godot → control (s) | 96,75 / 78,91 | 94,56 / 76,74 |
+| Relevo → primer HUD / captura / inventario visible (ms) | 736 / 819 / 1177 | 410 / 1230 / 1625 |
+| FPS de juego en las ventanas del recorrido | 27,12 (6) | 24,32 (3) |
+| Carrera en el servidor / deriva al volver (m) | 10,27 / 0,00 | 8,62 / 0,00 |
+| Mismo proceso, identidad, cuerpo y equipo en reposo y al volver | Sí | Sí |
+| Muerte `player_died`, plaza libre y vuelta a portada | Sí | Sí |
+
+Se comprobó el inventario por sus tres encabezados incluso de noche y se
+conservó la captura del ratón al cerrarlo. El único cambio de equipo fue
+un ciclo normal de desgaste de las tres prendas en WebRTC (0,45 por prenda).
+Sin espectador, el motor de render de Godot pasó del 62,0 al 1,9 % en
+WebRTC y del 72,2 al 2,5 % en WebSocket. La simulación y la plaza siguieron
+activas. El recorrido incluye el arranque
+de un dedicado temporal y controles reales; solo WebRTC provocó retraso y
+WebSocket pasó por SSH. No es una comparación de velocidad entre protocolos.
+El último receptor WebRTC archivó una pausa de 648 ms y el puente dos
+descartes, fuera de los giros. Persisten los dos avisos `tree_exited` al
+entrar, reproducidos también en Godot 4.7 Linux sin LASTDAY ni Selkies.
+
+Pasaron las 60 pruebas de Linux, la portada en Chrome, los controles en
+ambos transportes y las pruebas gráficas de ratón y reposo con y sin Cloud.
+Para aislar el dibujo en el Mac se desactivó la entrada de micrófono en el
+perfil temporal tras un fallo de CoreAudio ya observado en la referencia.
+También se comprobó la persistencia del Aurora, los pasajeros en los tres
+helicópteros, los guardados y las cuevas con navegación nativa y alternativa,
+anfitrión y dedicado por ENet y WebSocket. Quedan por medir dos receptores
+físicos independientes, TURN desde Internet y sesiones prolongadas.
 
 ## Informe de optimización privada
 
