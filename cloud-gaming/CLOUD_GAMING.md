@@ -4,7 +4,7 @@ Last Day ejecuta un cliente Linux normal por jugador y transmite su imagen al
 navegador. No es una exportación WebAssembly. El orquestador controla las
 plazas, no la simulación: el servidor dedicado sigue siendo la autoridad.
 
-**Rama local `perf/cloud-fluidez-latencia`, sin publicar.** Ver el
+**Optimización de fluidez y latencia.** Ver el
 [informe de las fases 0 a 10](#informe-de-optimización-privada), los
 [comandos de reproducción](bench/README.md) y el
 [procedimiento de identidad](IDENTITY_PORTABLE.md). Las mediciones de
@@ -383,9 +383,10 @@ Prueba en la Intel del `.52` con el cliente `fec54594`, **dos clientes y dos cod
 
 ## Informe de optimización privada
 
-**20 de diciembre de 2026 · `perf/cloud-fluidez-latencia` · solo local.**
-Sin push, merge, despliegue ni reinicio de producción. No se ha reiniciado
-el mundo, modificado las cuentas reales ni cambiado el formato de guardado.
+**20 de diciembre de 2026 · `perf/cloud-fluidez-latencia` · pruebas privadas.**
+El informe describe las mediciones previas a la publicación. Durante las
+pruebas no se reinició el mundo, no se modificaron las cuentas reales ni
+se cambió el formato de guardado.
 Las muertes y las desconexiones de prueba pertenecen a mundos temporales.
 
 ### Decisión
@@ -746,8 +747,8 @@ esta. Para aislar un cambio, crear otra rama local desde esta y usar
 `git revert <hash>` en orden inverso de dependencias; repetir las
 regresiones correspondientes. Consultar la serie completa con
 `git log --reverse --oneline 1407a2cc..perf/cloud-fluidez-latencia` y el
-diff con `git diff 1407a2cc..perf/cloud-fluidez-latencia`. No hace falta
-revertir nada en producción. No tocar `state`, los identificadores ni
+diff con `git diff 1407a2cc..perf/cloud-fluidez-latencia`. Esta operación
+solo afecta al árbol local. No tocar `state`, los identificadores ni
 los guardados. Ninguna instrucción de despliegue histórica es parte de
 esta medición.
 

@@ -1,3 +1,7 @@
+52da8786|Select Play in another tab to resume the same game. The previous tab returns to the home page, even during loading. Retries from one account no longer take up multiple places in the queue.
+a84f8e83|If your browser does not support AV1 video, it can now receive H.264 instead. After reconnecting, the first click captures the mouse again without firing in the game.
+7c204dc4|The cloud host can prepare graphics before you join to shorten loading times. Each game still has its own files.
+3bbc7422|Other players move and turn more smoothly. At 30 frames per second, the game no longer skips one in four position updates.
 79d76134|Two hidden entrances in the South Valley lead to caves you can call home. Other survivors can settle there, sleep in free cots and share supplies, water and campfires with you. Loading a save restores the chest contents, residents and remaining firewood.
 941fd086|The summit and city bases now have their own helicopters alongside the one on Cayo de Pinos. Reconnect mid-flight to return to your seat. On Aurora you can leave the helm or stand up, walk around the yacht, look in any direction, jump overboard and climb back aboard.
 02948828|The mainland now reaches the western, northern and southern mountain ranges on foot and by helicopter. Right-click to eat directly from the ground even with a full pack, or choose Eat or Pick up in Nearby.

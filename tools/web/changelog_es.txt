@@ -1,3 +1,7 @@
+52da8786|Si pulsas Jugar en otra pestaña, retomas la misma partida y la anterior vuelve a la portada, incluso durante la carga. Los reintentos de una cuenta ya no ocupan varios turnos en la cola.
+a84f8e83|Si tu navegador no admite vídeo AV1, puede recibir la imagen en H.264. Al reconectar, el primer clic vuelve a capturar el ratón sin disparar en el juego.
+7c204dc4|El servidor de juego en la nube puede preparar los gráficos antes de que entres para acortar la carga. Cada partida sigue teniendo sus propios archivos.
+3bbc7422|El movimiento y los giros de los demás jugadores se ven más fluidos. A 30 imágenes por segundo, el juego ya no pierde una de cada cuatro actualizaciones de posición.
 79d76134|El Valle del Sur esconde dos entradas a unas cuevas habitables. Los supervivientes pueden instalarse allí, dormir en camas libres y compartir contigo las provisiones, el agua y las fogatas. Los cofres, los residentes y la leña que queda se conservan al cargar la partida.
 941fd086|Las bases de la cima y la ciudad tienen helicóptero propio, además del de Cayo de Pinos. Al reconectar en vuelo recuperas tu asiento. En el Aurora puedes soltar el timón o levantarte del asiento, caminar por todo el velero, mirar en cualquier dirección, saltar al agua y volver a subir.
 02948828|El terreno continúa hasta las cordilleras del oeste, norte y sur, también accesibles en helicóptero. El clic derecho permite comer directamente del suelo incluso con la mochila llena. En Cercanía puedes elegir Comer o Recoger.
