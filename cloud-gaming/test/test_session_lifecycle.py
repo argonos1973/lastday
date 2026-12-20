@@ -76,6 +76,20 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post("/api/session", json={"profile": "alto"})
         return await r.json()
 
+    async def test_decoder_hint_only_applies_to_new_containers(self):
+        await self.register()
+        response = await self.client.post("/api/session", json={"prefer_h264": True})
+        slot = cloud.SESSIONS[(await response.json())["session"]["id"]]
+        self.assertTrue(slot.get("prefer_h264"))
+        resumed = await self.open()
+        self.assertTrue(resumed["resumed"])
+        self.assertTrue(slot["prefer_h264"])
+        self.client.session.cookie_jar.clear()
+        await self.register()
+        response = await self.client.post("/api/session", json={"prefer_h264": "otherenc"})
+        other = cloud.SESSIONS[(await response.json())["session"]["id"]]
+        self.assertFalse(other.get("prefer_h264"))
+
     async def test_teardown_archives_game_and_video_before_removing_home(self):
         sess = cloud.SESSIONS[(await self.open())["session"]["id"]]
         sess["render_cache_hit"] = True
@@ -112,6 +126,7 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["game"]["slowest_window_fps"], 13.64)
         self.assertEqual(report["video"]["backpressure_episodes"], 2)
         self.assertTrue(report["render_cache_hit"])
+        self.assertIs(report["prefer_h264"], False)
         self.assertEqual(report["reason"], "idle")
         self.assertNotIn("private-player-data", str(report))
 

@@ -239,7 +239,7 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
     await page.goto(origin);
     if (profile !== "auto") await page.selectOption("#stream-profile", profile);
     await page.click("#play");
-    await page.waitForSelector("#player-modal:modal");
+    await page.waitForSelector("#player-modal:modal #stream[src]");
     const finger = opts.hasTouch || hybrid;
     assert.equal(await page.locator("#touch-deck").isVisible(), finger);
     assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
@@ -634,7 +634,7 @@ async function exerciseIdentityGuard(browser) {
     assert.equal(await page.locator("#lan-link").getAttribute("href"), lan + "/");
     assert.equal(probes, 1, "reuse the reachability check, not the old player link");
     await page.click("#play");
-    await page.waitForSelector("#player-modal:modal");
+    await page.waitForSelector("#player-modal:modal #stream[src]");
     assert.equal(creates, 1, "registered account creates exactly one active game");
     // An already running tab sees the new cookie too. It must release
     // the iframe rather than reconnect it or offer to end the other tab's game.
@@ -655,6 +655,7 @@ async function exerciseIdentityGuard(browser) {
 async function exerciseQueue(browser) {
   const page = await browser.newPage({locale:"es-ES"});
   await page.clock.install();
+  await page.addInitScript(() => Object.defineProperty(navigator, "mediaCapabilities", {value:undefined}));
   const posts = [];
   let available = 0;
   await page.route(`${origin}/**`, route => {
@@ -689,10 +690,51 @@ async function exerciseQueue(browser) {
   console.log("PASS queue retry and cancellation");
 }
 
+async function exerciseCodecs(browser) {
+  const page = await browser.newPage();
+  const requests = [];
+  await page.route(`${origin}/**`, route => {
+    const req = route.request(), pathname = new URL(req.url()).pathname;
+    if (pathname === "/api/status") return route.fulfill({json:{public_access:true, scoped_sessions:true,
+      sessions_active:0, max_sessions:2, sessions_available:2, account:{username:"testplayer"}}});
+    if (pathname === "/api/session") {
+      requests.push(req.postDataJSON());
+      return route.fulfill({json:{cancelled:true}});
+    }
+    return route.fulfill({path:path.join(web, pathname === "/" ? "index.html" : pathname)});
+  });
+  try {
+    await page.goto(origin);
+    await page.selectOption("#stream-profile", "medio");
+    for (const test of ["h264", "both", "neither", "missing", "failed", "hung"]) {
+      await page.evaluate(mode => {
+        Object.defineProperty(navigator, "mediaCapabilities", {configurable:true, value:{
+          async decodingInfo({type, video}) {
+            if (mode === "failed") throw Error("unavailable");
+            if (mode === "hung") return new Promise(() => {});
+            if (mode === "missing") return {supported:true};
+            const hardware = mode === "both" || (mode === "h264" && video.contentType === "video/H264");
+            return {supported:type === "webrtc" && video.height === 900 && video.width === 1600,
+              powerEfficient:hardware, smooth:true};
+          }
+        }});
+      }, test);
+      const response = page.waitForResponse(r => r.url() === origin+"/api/session", {timeout:2500});
+      await page.click("#play");
+      await response;
+      assert.equal(requests.at(-1).prefer_h264 === true, test === "h264", test);
+      assert.equal(requests.at(-1).profile, "medio");
+      await page.waitForSelector("#play:visible:enabled");
+    }
+  } finally { await page.close(); }
+  console.log("PASS WebRTC decoder preference and time-bounded fallback");
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
   try {
     if (!process.argv.includes("--lifecycle-only")) {
+      await exerciseCodecs(browser);
       await exerciseIdentityGuard(browser);
       await exercise(browser,{viewport:{width:1024,height:768},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","medio");
       await exercise(browser,{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true},"auto","bajo");

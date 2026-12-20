@@ -64,6 +64,15 @@ def fixture(nominated=True, traffic=True, relay=False, selected=True):
 
 
 class WebRtcSummary(unittest.TestCase):
+    def test_decoder_power_is_reported_only_for_the_video_receiver(self):
+        for flag, expected in (("true", True), ("False", False), ("unknown", None)):
+            with self.subTest(flag=flag):
+                result = webrtc_summary([stats_line({
+                    "inbound-rtp.kind": "video", "inbound-rtp.powerEfficientDecoder": flag,
+                    "inbound-rtp-a.kind": "audio", "inbound-rtp-a.powerEfficientDecoder": "true",
+                })])
+                self.assertIs(result.get("webrtc_power_efficient_decoder"), expected)
+
     def test_full_report(self):
         out = webrtc_summary(["fps 31.0", fixture()])
         self.assertEqual(out["webrtc_codec"], "AV1")

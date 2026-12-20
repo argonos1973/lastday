@@ -226,6 +226,9 @@ def webrtc_summary(lines):
         out["webrtc_packet_loss_percent"] = round(lost / (received + lost) * 100, 2)
     if stream.get("decoderImplementation"):
         out["webrtc_decoder"] = stream["decoderImplementation"][:64]
+    efficient = stream.get("powerEfficientDecoder", "").lower()
+    if efficient in ("true", "false"):
+        out["webrtc_power_efficient_decoder"] = efficient == "true"
     # A report can list retransmission codecs and other video tracks first.
     # Without a codecId, only report an unambiguous media codec.
     codecs = set()
@@ -288,7 +291,7 @@ def archive(state, sess, reason):
     report = {"session": sid, "profile": sess["profile"], "created": sess["created"],
               "collected": time.time(), "reason": reason,
               "game": gameplay(state, sid), "video": video(sess)}
-    for key in ("transport_offer", "render_cache_hit"):
+    for key in ("transport_offer", "render_cache_hit", "prefer_h264"):
         if key in sess:
             report[key] = sess[key]
     dest = state / "performance"

@@ -56,8 +56,8 @@ def run():
     parser.add_argument("--height", type=int, choices=(720, 900, 1080), default=900)
     parser.add_argument("--fps", type=int, choices=(30, 45, 60), default=30)
     parser.add_argument("--sessions", type=int, choices=(1, 2), default=1)
-    parser.add_argument("--codec", choices=("auto", "av1", "h264"), default="auto",
-                        help="allow AV1 then H.264, or pin one encoder for comparison")
+    parser.add_argument("--codec", choices=("auto", "h264-first", "av1", "h264"), default="auto",
+                        help="allow both codecs in preference order, or pin one encoder for comparison")
     parser.add_argument("--max-kbps", type=int, help="lower the adaptive video ceiling for a bandwidth comparison")
     parser.add_argument("--h264-only", action="store_true", help="answer an AV1-first offer with H.264 only")
     parser.add_argument("--check-hud", action="store_true", help="exercise the real inventory, camera and sprint before the turn")
@@ -96,11 +96,11 @@ def run():
         parser.error("Receiver preferences require a WebRTC camera run or --world --reconnect webrtc")
     if args.cache_part and not args.render_cache:
         parser.error("--cache-part requires --render-cache")
-    if args.h264_only and args.codec == "h264":
+    if args.h264_only and args.codec in ("h264", "h264-first"):
         parser.error("--h264-only tests negotiation with an AV1-first host")
     cfg = dict(vars(args))
     del cfg["host"], cfg["output"]
-    cfg["encoders"] = "av1enc,h264enc" if args.codec == "auto" else args.codec + "enc"
+    cfg["encoders"] = {"auto": "av1enc,h264enc", "h264-first": "h264enc,av1enc"}.get(args.codec, args.codec + "enc")
     cfg["width"] = args.height * 16 // 9
     lo, hi = {720: (1500, 12000), 900: (2000, 16000), 1080: (2500, 20000)}[args.height]
     if (args.height, args.fps) == (1080, 60):

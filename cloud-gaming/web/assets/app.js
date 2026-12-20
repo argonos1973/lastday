@@ -281,6 +281,31 @@ function requestedProfile() {
   return otherSessionActive || pixels <= 1280 ? "bajo" : "medio";
 }
 
+function profileFps(profile) {
+  return profile === "fluido45" ? 45 : ["maximo", "fluido60"].includes(profile) ? 60 : 30;
+}
+
+// Ask about WebRTC, not file playback. Efficiency is a hint, not proof of
+// the decoder that will actually take the stream. Never block admission on it.
+async function preferH264(profile) {
+  const mc = navigator.mediaCapabilities;
+  if (!mc?.decodingInfo) return false;
+  const height = heights[profile], framerate = profileFps(profile);
+  const bitrate = {480:4500, 720:12000, 900:16000, 1080:20000}[height] * 1000;
+  const probe = contentType => mc.decodingInfo({type:"webrtc",
+    video:{contentType, width:widths[height], height, bitrate, framerate}});
+  let timer;
+  try {
+    const [av1, h264] = await Promise.race([
+      Promise.all([probe("video/AV1"), probe("video/H264")]),
+      new Promise(resolve => { timer = setTimeout(() => resolve([]), 250); })
+    ]);
+    return h264?.supported && h264.smooth && h264.powerEfficient === true &&
+      (av1?.supported === false || av1?.powerEfficient === false);
+  } catch { return false; }
+  finally { clearTimeout(timer); }
+}
+
 function showResolution(height, pending = false) {
   const width = widths[height];
   $("stream-resolution").textContent = `${width} × ${height}${pending ? " …" : ""}`;
@@ -630,7 +655,7 @@ function showModal() {
 function openPlayer(s, url, saved = null) {
   ceiling = widths[s.height] ? s.height : heights[s.profile] || 720;
   wantedHeight = widths[saved?.height] && saved.height <= ceiling ? Number(saved.height) : ceiling;
-  const fps = [30, 45, 60].includes(s.fps) ? s.fps : s.profile === "maximo" ? 60 : 30;
+  const fps = [30, 45, 60].includes(s.fps) ? s.fps : profileFps(s.profile);
   activeSession = { id: s.id, profile: s.profile, fps, scoped: Boolean(s.control_url),
     height: wantedHeight, auto: saved ? saved.auto === true : profileSelect.value === "auto" };
   if (liveResolution) {
@@ -768,10 +793,12 @@ async function createSession(profile, ticket) {
   showResolution(heights[profile], true);
   $("stream-status").textContent = t("creating");
   $("retry-video").disabled = $("end").disabled = $("hide-player").disabled = true;
+  const request = {profile, queue_id: ticket};
+  if (await preferH264(profile)) request.prefer_h264 = true;
   const r = await api("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile, queue_id: ticket })
+    body: JSON.stringify(request)
   });
   if (r.cancelled) {
     modal.close();

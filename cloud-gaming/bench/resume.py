@@ -56,7 +56,7 @@ async def run():
     cloud.PORT_BASE = cloud.PORT_END = 18191
     cloud.MAX_SESSIONS = 1
     cloud.LOCAL_CONFIG.update(cpus=cfg["cpus"], cpuset=cfg["cpuset"],
-                              encoder=cfg["encoders"] if cfg["codec"] != "auto" else "",
+                              encoder=cfg["encoders"] if cfg["codec"] != "auto" or cfg["h264_only"] else "",
                               render_cache=str(BASE / cfg["render_cache"] / "render-cache.zip")
                               if cfg["render_cache"] else "")
     if cfg["world"]:

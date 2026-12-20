@@ -325,6 +325,7 @@ def create_container(sess):
         cmd += ["--cpuset-cpus", cpuset]
     transport = transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home, LAN_URL, sess["port"])
     sess["transport_offer"] = "webrtc-dual" if "SELKIES_MODE=webrtc" in transport else "websockets"
+    preferred = 'h264enc,av1enc' if sess.get("prefer_h264") else 'av1enc,h264enc'
     cmd += [
         "-p", f"127.0.0.1:{sess['port']}:8080",
         "-v", f"{GAME_DIR}:/opt/lastday:ro",
@@ -356,7 +357,7 @@ def create_container(sess):
         "-e", "SELKIES_RATE_CONTROL_MODE=cbr", "-e", "SELKIES_CONGESTION_CONTROL=true",
         # Selkies treats a single encoder as a lock, even when the peer
         # negotiated H.264. The first allowed encoder remains the default.
-        "-e", f"SELKIES_ENCODER={cfg('encoder', 'LD_CLOUD_ENCODER') or 'av1enc,h264enc'}",
+        "-e", f"SELKIES_ENCODER={cfg('encoder', 'LD_CLOUD_ENCODER') or preferred}",
         # Let Selkies choose raw motion per browser/platform (off on macOS)
         # and retain the player's own preference instead of locking it globally.
         "-e", "SELKIES_MICROPHONE_ON_START=demand", "-e", "SELKIES_ENABLE_METRICS_HTTP=true",
@@ -521,6 +522,7 @@ async def api_create(request):
     control = secrets.token_urlsafe(32)
     sess = {"id": sid, "token": secrets.token_urlsafe(32), "controller_hash": control_digest(control),
             "streams": set(), "profile": profile, "port": port,
+            "prefer_h264": data.get("prefer_h264") is True,
             "container": f"lastday-cloud-{sid}", "state": "creating", "created": now(), "last_activity": now(),
             "remote": request.remote, "player_id": pid, "client_id": player_client_id(pid)}
     SESSIONS[sid] = sess

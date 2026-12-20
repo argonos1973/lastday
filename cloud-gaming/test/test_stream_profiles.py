@@ -44,13 +44,15 @@ class StreamProfiles(unittest.TestCase):
             self.assertEqual(launch("00000002", "1").read_text(), audio)
 
     def test_encoder_preference_allows_fallback_but_respects_operator_pins(self):
-        for env, local, expected in (("", {}, "av1enc,h264enc"), ("h264enc", {}, "h264enc"),
-                                     ("h264enc", {"encoder": "av1enc"}, "av1enc")):
+        for env, local, prefer, expected in (("", {}, False, "av1enc,h264enc"),
+                                             ("", {}, True, "h264enc,av1enc"),
+                                             ("h264enc", {}, False, "h264enc"),
+                                             ("h264enc", {"encoder": "av1enc"}, True, "av1enc")):
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as state, \
                  patch.dict(os.environ, {"LD_CLOUD_ENCODER": env}):
                 cloud = load_cloud(state, "false")
                 cloud.LOCAL_CONFIG.update(local)
-                slot = dict(id="00000001", profile="bajo", port=18190, container="fixture")
+                slot = dict(id="00000001", profile="bajo", port=18190, container="fixture", prefer_h264=prefer)
                 with patch.object(cloud, "transport_args", return_value=["-e", "SELKIES_MODE=webrtc"]), \
                      patch.object(cloud, "docker", return_value=subprocess.CompletedProcess([], 0)) as docker:
                     self.assertTrue(cloud.create_container(slot))
