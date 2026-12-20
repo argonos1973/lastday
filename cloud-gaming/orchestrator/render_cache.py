@@ -2,12 +2,15 @@
 import json
 from pathlib import Path
 import re
+import struct
 import tempfile
 import zipfile
 
 USERDATA = Path(".local/share/godot/app_userdata/Un dia mas")
 FILES = re.compile(r"shader_cache/[A-Za-z0-9_]+/[a-f0-9]{64}/[a-f0-9]{40}\.vulkan\.cache"
                    r"|vulkan/pipelines\.mobile\.[^/]+\.cache")
+# Godot 4.7 PipelineCacheHeader on Linux x86-64: magic, data_size, ..., driver_abi.
+PIPELINE_HEADER = struct.Struct("<II36xB3x")
 
 
 def render_key(game, image_id):
@@ -33,6 +36,26 @@ def bake_render_cache(home, output, key):
             raise ValueError("No Vulkan caches generated")
 
 
+def _prepare_pipeline(path):
+    # vkGetPipelineCacheData can return fewer bytes than it reserved. Godot
+    # hashes the actual payload but saves the whole allocation, then rejects
+    # it at startup. Trim only the staged copy, leaving all validation to Godot.
+    with path.open("r+b") as cache:
+        header = cache.read(PIPELINE_HEADER.size)
+        if len(header) != PIPELINE_HEADER.size:
+            return False
+        magic, size, abi = PIPELINE_HEADER.unpack(header)
+        if magic != 869 or abi != 8 or size < 32:
+            return False
+        end = PIPELINE_HEADER.size + size
+        actual = cache.seek(0, 2)
+        if actual < end:
+            return False
+        if actual > end:
+            cache.truncate(end)
+    return True
+
+
 def seed_render_cache(home, source, key):
     """Copy validated cache files, never hardlink writable state across slots."""
     root = home / USERDATA
@@ -50,6 +73,9 @@ def seed_render_cache(home, source, key):
             # it visible to Godot. Leave an existing home alone.
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 bundle.extractall(tmp)
+                for path in (Path(tmp) / "vulkan").glob("*.cache"):
+                    if not _prepare_pipeline(path):
+                        return False
                 dirs = list(Path(tmp).iterdir())
                 if any((root / path.name).exists() for path in dirs):
                     return False

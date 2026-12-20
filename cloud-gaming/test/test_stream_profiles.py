@@ -2,6 +2,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,28 @@ class StreamProfiles(unittest.TestCase):
             self.assertFalse((launch("00000004", "mtl") / name).exists())
             seed.write_bytes(b"incomplete")
             self.assertFalse((launch("00000005", "mtl") / name).exists())
+
+    def test_vulkan_uses_the_declared_payload_not_the_allocation_size(self):
+        with tempfile.TemporaryDirectory() as state:
+            base = Path(state).resolve()
+            name = render_cache.USERDATA / "vulkan/pipelines.mobile.intel.cache"
+            original = base / "offline" / name
+            original.parent.mkdir(parents=True)
+            payload = bytes(range(64))
+            # Godot 4.7 x86-64 header, including the driver's actual byte count.
+            data = struct.pack("<IIQIII16sB3x", 869, len(payload), 123, 32902, 32069, 1, b"mtl", 8) + payload
+            for case, source in (("exact", data), ("padded", data + b"unused"), ("short", data[:-1])):
+                with self.subTest(case=case):
+                    original.write_bytes(source)
+                    seed = base / (case + ".zip")
+                    render_cache.bake_render_cache(base / "offline", seed, b"mtl")
+                    home = base / case
+                    self.assertEqual(render_cache.seed_render_cache(home, seed, b"mtl"), case != "short")
+                    self.assertEqual(original.read_bytes(), source)
+                    if case == "short":
+                        self.assertFalse((home / name).exists())
+                    else:
+                        self.assertEqual((home / name).read_bytes(), data)
 
     def test_advertised_caps_reach_both_processes(self):
         with tempfile.TemporaryDirectory() as state:
