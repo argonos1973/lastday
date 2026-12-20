@@ -30,7 +30,7 @@ const reports=parent.setInterval(()=>{
 },1000);
 window.videoDelay=0;window.videoDecode=0;
 const video=document.querySelector('video'), callbacks=new Map();
-window.resizes=[];
+window.resizes=[];window.refreshes=0;
 window.pendingFrames=()=>callbacks.size;
 Object.defineProperties(video,{videoWidth:{get:()=>canvas.width},videoHeight:{get:()=>canvas.height}});
 let callbackId=0;
@@ -46,6 +46,10 @@ const pictures=parent.setInterval(()=>{
 addEventListener('pagehide',()=>{parent.clearInterval(pictures);parent.clearInterval(reports)});
 onmessage=e=>{
   if(e.data.type==='statsOpen') stream_stats={open:e.data.open,latest:null};
+  if(e.data.type==='pipelineControl' && e.data.pipeline==='video' && e.data.enabled){
+    window.refreshes++;
+    if(window.catchUp) window.videoDelay=40;
+  }
   if(e.data.type==='setManualResolution'){
   resizes.push(e.data.height);
   canvas.width=e.data.width;canvas.height=e.data.height;
@@ -212,7 +216,7 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
     Object.defineProperty(Element.prototype, 'requestPointerLock', {value:undefined});
   });
   const sid = "aa00ff22", url = `/api/session/${sid}`;
-  const session = { id: sid, state: smallPhone ? "creating" : "running", control_url: url };
+  const session = { id: sid, state: smallPhone ? "creating" : "running", control_url: url, shared_gpu: occupied > 0 };
   let creates = 0, ends = 0, probes = 0;
   await page.route(`${origin}/**`, async route => {
     const req = route.request(), pathname = new URL(req.url()).pathname;
@@ -269,9 +273,30 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
         await page.clock.runFor(5000);
         assert.deepEqual(await child.evaluate(() => resizes), [720],
           "a multisecond video queue must not wait for the normal 15s cooldown at 25 FPS");
-        await child.evaluate(() => { window.videoDelay = 40; });
+        session.shared_gpu = true;
+        await child.evaluate(() => { window.videoDelay = 40; window.fps = 30; });
+        await page.clock.runFor(68000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720], "do not promote either shared slot above 720p");
+        session.shared_gpu = false;
+        await page.clock.runFor(35000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720], "require healthy video after the other player leaves");
+        await page.clock.runFor(34000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720, 900]);
+        await child.evaluate(() => { webrtcInput.displayId = "display2"; });
+        session.shared_gpu = true;
+        await page.clock.runFor(7000);
+        await child.evaluate(() => { webrtcInput.displayId = "primary"; webrtcInput.isSharedMode = true; });
+        await page.clock.runFor(3000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720, 900], "leave other displays and viewers alone");
+        await child.evaluate(() => { webrtcInput.isSharedMode = false; });
+        await page.clock.runFor(3000);
+        assert.deepEqual(await child.evaluate(() => resizes), [720, 900, 720],
+          "the first automatic session adapts when a second game starts drawing");
       } else {
-        await page.clock.runFor(18000);
+        await child.evaluate(() => { window.catchUp = true; });
+        await page.clock.runFor(6000);
+        assert.equal(await child.evaluate(() => refreshes), 1, "ask for a fresh picture on manual profiles");
+        await page.clock.runFor(12000);
         assert.deepEqual(await child.evaluate(() => resizes), [], "never override a manual profile");
         await page.click("#options summary");
         await page.selectOption("#live-resolution", "720");
@@ -280,6 +305,36 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
       height = 720;
       await pixels();
       assert.equal(probes, before, "lower resolution without reloading the stream");
+      if (profile === "medio") {
+        const recover = async () => {
+          const old = await page.locator("#stream").evaluateHandle(f => f.contentDocument);
+          await child.evaluate(() => { window.catchUp = false; window.videoDelay = 1500; });
+          await page.clock.runFor(10000);
+          await page.waitForFunction(doc => document.querySelector("#stream").contentDocument !== doc, old, {timeout:3000});
+          await old.dispose();
+          await pixels();
+        };
+        await recover();
+        const recovered = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ldcloud-session")));
+        assert.equal(recovered.id, sid);
+        assert.equal(recovered.auto, false);
+        assert.equal(recovered.height, 720, "reconnect must preserve the in-game choice, not restore 900p");
+        assert.equal(await page.inputValue("#live-resolution"), "720");
+        assert.equal(creates, 1);
+        assert.equal(ends, 0);
+        const loads = probes;
+        await child.evaluate(() => {
+          Object.assign(stream_client, {transport:"webrtc", codec:"AV1"});
+          window.manualResolution = true;
+          window.videoDelay = 1500;
+        });
+        await page.clock.runFor(80000);
+        assert.equal(probes, loads, "a slow receiver must not enter a reload loop");
+        await child.evaluate(() => { window.videoDelay = 40; });
+        await page.clock.runFor(62000);
+        await recover();
+        assert(probes > loads, "a new queue after a minute of live video can recover too");
+      }
     }
     if (smallPhone) {
       assert(!await page.locator('#fullscreen').isVisible());
@@ -368,6 +423,8 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
       await page.clock.runFor(6000);
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
         "use the live video jitter buffer when the browser lacks frame timestamps");
+      await page.clock.runFor(3500);
+      assert.equal(await child.evaluate(() => refreshes), 1, "a late stream at 480p cannot step down further");
       await child.evaluate(() => { window.bufferMs = 4; });
       await page.clock.runFor(68000);
       await pixels();
@@ -706,15 +763,17 @@ async function exerciseCodecs(browser) {
   try {
     await page.goto(origin);
     await page.selectOption("#stream-profile", "medio");
-    for (const test of ["h264", "both", "neither", "missing", "failed", "hung"]) {
+    for (const test of ["h264", "both", "neither", "missing", "partial", "failed", "hung"]) {
       await page.evaluate(mode => {
         Object.defineProperty(navigator, "mediaCapabilities", {configurable:true, value:{
           async decodingInfo({type, video}) {
             if (mode === "failed") throw Error("unavailable");
             if (mode === "hung") return new Promise(() => {});
             if (mode === "missing") return {supported:true};
-            const hardware = mode === "both" || (mode === "h264" && video.contentType === "video/H264");
-            return {supported:type === "webrtc" && video.height === 900 && video.width === 1600,
+            if (mode === "partial" && video.contentType === "video/AV1") return {powerEfficient:false};
+            const hardware = mode === "both" || (["h264", "partial"].includes(mode) && video.contentType === "video/H264");
+            return {supported:type === "webrtc" && video.height === 900 && video.width === 1600
+                && video.bitrate === 16000000 && video.framerate === 30,
               powerEfficient:hardware, smooth:true};
           }
         }});

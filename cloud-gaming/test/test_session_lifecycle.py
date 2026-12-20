@@ -477,7 +477,9 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await watch(second["id"])
         self.assertTrue(marker_a.exists() and marker_b.exists())
         await self.client.delete(second["control_url"])
-        self.assertFalse(marker_a.exists())
+        self.assertTrue(marker_b.parent.is_dir(), "a normal close retains the session home")
+        self.assertFalse(marker_a.exists() or marker_b.exists())
+        self.assertFalse(cloud.public_session(cloud.SESSIONS[second["id"]])["shared_gpu"])
         self.assertEqual(cloud.occupied_slots(), 1)
 
     async def test_disabled_gpu_sharing_leaves_two_sessions_at_full_quality(self):

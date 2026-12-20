@@ -407,6 +407,7 @@ async def destroy_session(sess, remove_home=False, reason="user"):
             raise RuntimeError("could not stop session container")
     except Exception:
         sess["state"] = state
+        update_gpu_share()
         raise
     sess["state"] = "ended"
     sess["ended"] = now()
@@ -751,15 +752,16 @@ async def _ws_upstream_connect(request, sess, target):
 
 def update_gpu_share():
     """Count drawing games, not sockets. Keep the budget through a short handoff."""
-    if not SHARE_GPU:
+    if not SHARE_GPU or MAX_SESSIONS < 2:
         return
-    live = [s for s in SESSIONS.values() if s["state"] in ("starting", "running")]
-    crowded = sum(not s.get("render_idle") for s in live) > 1
-    for s in live:
-        shared = crowded and not s.get("render_idle")
+    drawing = {sid for sid, s in SESSIONS.items()
+               if s["state"] in ("starting", "running") and not s.get("render_idle")}
+    # A normal close retains the home. Clear its marker as well as the survivor's.
+    for sid, s in SESSIONS.items():
+        shared = len(drawing) > 1 and sid in drawing
         if shared == s.get("shared_gpu", False):
             continue
-        marker = STATE / "homes" / s["id"] / ".cloud-gpu-shared"
+        marker = STATE / "homes" / sid / ".cloud-gpu-shared"
         try:
             if shared:
                 marker.touch(exist_ok=False)
