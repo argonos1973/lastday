@@ -86,13 +86,43 @@ class WebRtcSummary(unittest.TestCase):
         self.assertEqual(out["webrtc_local_candidate_type"], "relay")
         self.assertEqual(out["webrtc_remote_candidate_type"], "srflx")
         self.assertEqual(out["webrtc_media_path"], "turn-tcp")
+        # The protocol of an ICE candidate need not be the browser's link to TURN.
+        line = fixture(relay=True).replace('relayProtocol="tcp"', 'relayProtocol=""')
+        self.assertEqual(webrtc_summary([line])["webrtc_media_path"], "turn")
 
-    def test_post_disconnect_report_loses_nomination(self):
-        out = webrtc_summary([fixture(nominated=False, traffic=False, selected=False)])
-        # Stream counters survive; the round trip falls back to any working pair.
-        self.assertEqual(out["webrtc_codec"], "AV1")
-        self.assertEqual(out["webrtc_rtt_ms_last"], 41.0)
+    def test_disconnected_transport_keeps_video_counters_but_not_a_stale_route(self):
+        for nominated, traffic in ((False, False), (False, True), (True, True)):
+            with self.subTest(nominated=nominated, traffic=traffic):
+                out = webrtc_summary([fixture(nominated, traffic, selected=False)])
+                self.assertEqual(out["webrtc_frames_decoded"], 1149)
+                self.assertEqual(out["webrtc_codec"], "AV1")
+                self.assertNotIn("webrtc_rtt_ms_last", out)
+                self.assertNotIn("webrtc_rtt_ms_mean", out)
+                self.assertNotIn("webrtc_media_path", out)
+
+    def test_missing_video_transport_id_does_not_choose_between_two_paths(self):
+        line = fixture().replace('candidate-pair-CPx_y.bytesReceived="0"',
+                                 'transport-other.selectedCandidatePairId="CPx_y"')
+        out = webrtc_summary([line])
         self.assertNotIn("webrtc_media_path", out)
+        self.assertNotIn("webrtc_rtt_ms_last", out)
+
+    def test_only_audio_received_is_not_video_evidence(self):
+        out = webrtc_summary([stats_line({
+            "codec.mimeType": "video/H264", "inbound-rtp.kind": "audio",
+            "transport.selectedCandidatePairId": "audio",
+            "candidate-pair-audio.state": "succeeded", "candidate-pair-audio.currentRoundTripTime": "0.051",
+        })])
+        self.assertEqual(out, {})
+
+    def test_an_unlinked_video_does_not_inherit_the_remaining_audio_transport(self):
+        out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video", "inbound-rtp.framesDecoded": "20",
+            "inbound-rtp-a.kind": "audio", "inbound-rtp-a.transportId": "ta",
+            "transport-ta.selectedCandidatePairId": "audio",
+            "candidate-pair-audio.state": "succeeded", "candidate-pair-audio.currentRoundTripTime": "0.2",
+        })])
+        self.assertEqual(out, {"webrtc_frames_decoded": 20})
 
     def test_explicitly_selected_pair_keeps_its_rtt_without_traffic(self):
         out = webrtc_summary([fixture(nominated=False, traffic=False)])
@@ -100,6 +130,7 @@ class WebRtcSummary(unittest.TestCase):
 
     def test_selected_transport_matches_flattened_pair_id(self):
         out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video",
             "transport.selectedCandidatePairId": "active",
             "candidate-pair-active.state": "succeeded",
             "candidate-pair-active.currentRoundTripTime": "0.032",
@@ -110,6 +141,7 @@ class WebRtcSummary(unittest.TestCase):
 
     def test_selected_pair_never_borrows_another_pairs_rtt(self):
         out = webrtc_summary([stats_line({
+            "inbound-rtp.kind": "video",
             "transport.selectedCandidatePairId": "active",
             "candidate-pair.id": "active", "candidate-pair.state": "succeeded",
             "candidate-pair-old.state": "succeeded", "candidate-pair-old.nominated": "true",
@@ -200,6 +232,8 @@ class WebRtcSummary(unittest.TestCase):
             "inbound-rtp-audio.kind": "audio",
             "inbound-rtp-audio.jitterBufferDelay": "102537.6",
             "inbound-rtp-audio.jitterBufferEmittedCount": "2138880",
+            "transport.selectedCandidatePairId": "video",
+            "candidate-pair.id": "video",
             "candidate-pair.state": "succeeded",
             "candidate-pair.currentRoundTripTime": "0.032",
         })])
@@ -243,12 +277,16 @@ class WebRtcSummary(unittest.TestCase):
             "inbound-rtp.totalDecodeTime": "1e308", "inbound-rtp.jitter": "1e308",
             "inbound-rtp.jitterBufferEmittedCount": "1", "inbound-rtp.jitterBufferDelay": "1e308",
             "inbound-rtp.packetsLost": "1e308", "inbound-rtp.packetsReceived": "2",
+            "transport.selectedCandidatePairId": "video", "candidate-pair.id": "video",
             "candidate-pair.state": "succeeded", "candidate-pair.currentRoundTripTime": "1e308",
             "candidate-pair.totalRoundTripTime": "1e308", "candidate-pair.responsesReceived": "1",
         })])
         json.dumps(out, allow_nan=False)
         self.assertEqual(out["webrtc_decode_ms_mean"], 1e308 / 1024 * 1000)
         self.assertNotIn("webrtc_jitter_buffer_ms_mean", out)
+        self.assertNotIn("webrtc_packets_lost", out)
+        self.assertNotIn("webrtc_packet_loss_percent", out)
+        self.assertNotIn("webrtc_rtt_ms_last", out)
 
     def test_malformed_values_are_dropped(self):
         out = webrtc_summary([stats_line({

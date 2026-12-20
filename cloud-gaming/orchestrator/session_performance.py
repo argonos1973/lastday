@@ -184,7 +184,7 @@ def webrtc_summary(lines):
 
     def counter(text):
         n = number(text)
-        return n if n is not None and n.is_integer() else None
+        return n if n is not None and n.is_integer() and n < 2**64 else None
 
     def milliseconds(key, seconds, samples=1, digits=2):
         # Even finite inputs may overflow on conversion to milliseconds.
@@ -195,111 +195,89 @@ def webrtc_summary(lines):
                 out[key] = round(ms, digits)
 
     out = {}
-    codec_id = transport_id = None
     videos = [o for (t, _), o in objects.items() if t == "inbound-rtp" and o.get("kind") == "video"]
-    if videos:
-        stream = max(videos, key=lambda o: number(o.get("bytesReceived")) or 0)
-        codec_id = stream.get("codecId")
-        transport_id = stream.get("transportId")
-        for field, key in (("bytesReceived", "webrtc_video_bytes"), ("packetsReceived", "webrtc_packets_received"),
-                           ("packetsLost", "webrtc_packets_lost"), ("framesReceived", "webrtc_frames_received"),
-                           ("framesDecoded", "webrtc_frames_decoded"), ("framesDropped", "webrtc_frames_dropped"),
-                           ("frameWidth", "webrtc_frame_width"), ("frameHeight", "webrtc_frame_height"),
-                           ("framesPerSecond", "webrtc_frames_per_second"), ("freezeCount", "webrtc_freezes"),
-                           ("totalFreezesDuration", "webrtc_freeze_seconds")):
-            parse = number if field in ("framesPerSecond", "totalFreezesDuration") else counter
-            n = parse(stream.get(field))
-            if n is not None:
-                out[key] = n
-        # RTC totals cover the receiver's lifetime; audio counts are samples,
-        # so only divide this video stream's totals by its own frame counts.
-        for total, count, key in (
-            ("jitterBufferDelay", "jitterBufferEmittedCount", "webrtc_jitter_buffer_ms_mean"),
-            ("jitterBufferTargetDelay", "jitterBufferEmittedCount", "webrtc_jitter_buffer_target_ms_mean"),
-            ("totalDecodeTime", "framesDecoded", "webrtc_decode_ms_mean"),
-            ("totalProcessingDelay", "framesDecoded", "webrtc_processing_ms_mean"),
-        ):
-            milliseconds(key, number(stream.get(total)), counter(stream.get(count)))
-        milliseconds("webrtc_jitter_ms", number(stream.get("jitter")))
-        lost, received = out.get("webrtc_packets_lost"), out.get("webrtc_packets_received")
-        if lost is not None and received is not None and 0 < received + lost < math.inf:
-            out["webrtc_packet_loss_percent"] = round(lost / (received + lost) * 100, 2)
-        if stream.get("decoderImplementation"):
-            out["webrtc_decoder"] = stream["decoderImplementation"][:64]
+    if not videos:
+        return out
+    stream = max(videos, key=lambda o: counter(o.get("bytesReceived")) or 0)
+    codec_id = stream.get("codecId")
+    transport_id = stream.get("transportId")
+    for field, key in (("bytesReceived", "webrtc_video_bytes"), ("packetsReceived", "webrtc_packets_received"),
+                       ("packetsLost", "webrtc_packets_lost"), ("framesReceived", "webrtc_frames_received"),
+                       ("framesDecoded", "webrtc_frames_decoded"), ("framesDropped", "webrtc_frames_dropped"),
+                       ("frameWidth", "webrtc_frame_width"), ("frameHeight", "webrtc_frame_height"),
+                       ("framesPerSecond", "webrtc_frames_per_second"), ("freezeCount", "webrtc_freezes"),
+                       ("totalFreezesDuration", "webrtc_freeze_seconds")):
+        parse = number if field in ("framesPerSecond", "totalFreezesDuration") else counter
+        n = parse(stream.get(field))
+        if n is not None:
+            out[key] = n
+    # RTC totals cover the receiver's lifetime; audio counts are samples,
+    # so only divide this video stream's totals by its own frame counts.
+    for total, count, key in (
+        ("jitterBufferDelay", "jitterBufferEmittedCount", "webrtc_jitter_buffer_ms_mean"),
+        ("jitterBufferTargetDelay", "jitterBufferEmittedCount", "webrtc_jitter_buffer_target_ms_mean"),
+        ("totalDecodeTime", "framesDecoded", "webrtc_decode_ms_mean"),
+        ("totalProcessingDelay", "framesDecoded", "webrtc_processing_ms_mean"),
+    ):
+        milliseconds(key, number(stream.get(total)), counter(stream.get(count)))
+    milliseconds("webrtc_jitter_ms", number(stream.get("jitter")))
+    lost, received = out.get("webrtc_packets_lost"), out.get("webrtc_packets_received")
+    if lost is not None and received is not None and received + lost > 0:
+        out["webrtc_packet_loss_percent"] = round(lost / (received + lost) * 100, 2)
+    if stream.get("decoderImplementation"):
+        out["webrtc_decoder"] = stream["decoderImplementation"][:64]
     # A report can list retransmission codecs and other video tracks first.
     # Without a codecId, only report an unambiguous media codec.
     codecs = set()
     for (t, oid), o in objects.items():
-        if t != "codec" or (codec_id and codec_id not in (o.get("id"), oid)):
+        if t != "codec" or (codec_id and codec_id != o.get("id", oid)):
             continue
         media, _, codec = o.get("mimeType", "").partition("/")
         if media.lower() == "video" and codec and codec.lower() not in ("rtx", "red", "ulpfec", "flexfec-03"):
             codecs.add(codec)
     if len(codecs) == 1:
         out["webrtc_codec"] = codecs.pop()[:32]
-    # Prefer the transport's active pair to stale flags or traffic counters
-    # from an earlier ICE path. Some reports only keep the id in the label.
-    pairs = [{"id": oid, **o} for (t, oid), o in objects.items()
-             if t == "candidate-pair" and o.get("state") == "succeeded"]
-    if pairs:
-        selected_ids = {o["selectedCandidatePairId"] for (t, oid), o in objects.items()
-                        if t == "transport" and o.get("selectedCandidatePairId")
-                        and (not transport_id or transport_id in (o.get("id"), oid))}
-        active = [o for o in pairs if o["id"] in selected_ids]
-        if (transport_id or selected_ids) and not active:
-            # The last successful pair can belong to audio after video closes.
-            return out
-        selected = active or [o for o in pairs if o.get("selected", "").lower() == "true"]
-        nominated = selected or [o for o in pairs if o.get("nominated", "").lower() == "true"]
-        pair = max(nominated or pairs, key=lambda o: number(o.get("bytesReceived")) or 0)
-        pair_traffic = number(pair.get("bytesReceived")) or 0
-        rtts = [n for n in (number(o.get("currentRoundTripTime")) for o in pairs) if n is not None]
-        rtt = number(pair.get("currentRoundTripTime"))
-        if rtts and not nominated and not pair_traffic:
-            # Only use the upper bound when the media pair can no longer be identified.
-            rtt = max(rtts)
-        milliseconds("webrtc_rtt_ms_last", rtt, digits=1)
-        milliseconds("webrtc_rtt_ms_mean", number(pair.get("totalRoundTripTime")),
-                     counter(pair.get("responsesReceived")), digits=1)
 
-        # Archive the selected ICE path without addresses. host/srflx/prflx mean
-        # direct UDP in practice here; relay on either end means TURN. When the
-        # post-disconnect report has forgotten which pair carried media, omit
-        # these fields rather than guessing from an idle pair.
-        if nominated or pair_traffic:
-            def candidate(kind, ident):
-                if not ident:
-                    return None
-                for (t, oid), o in objects.items():
-                    if t == kind and (o.get("id") == ident or oid == ident):
-                        return o
-                return None
+    def lookup(kind, ident):
+        # Some Selkies reports put the id only in the flattened label.
+        if ident:
+            for (t, oid), obj in objects.items():
+                if t == kind and obj.get("id", oid) == ident:
+                    return obj
+        return {}
 
-            def clean(value):
-                text = re.sub(r"[^a-z0-9_-]", "", str(value or "").lower())[:24]
-                return text or None
+    # Nomination and nonzero byte counts can outlive an ICE switch. Only the
+    # selected pair of the video transport can supply its path and RTT.
+    if not transport_id and any(obj.get("transportId") for (t, _), obj in objects.items() if t == "inbound-rtp"):
+        return out
+    transports = [o for (t, oid), o in objects.items()
+                  if t == "transport" and (not transport_id or transport_id == o.get("id", oid))]
+    if len(transports) != 1:
+        return out
+    pair = lookup("candidate-pair", transports[0].get("selectedCandidatePairId"))
+    if pair.get("state") != "succeeded":
+        return out
+    milliseconds("webrtc_rtt_ms_last", number(pair.get("currentRoundTripTime")), digits=1)
+    milliseconds("webrtc_rtt_ms_mean", number(pair.get("totalRoundTripTime")),
+                 counter(pair.get("responsesReceived")), digits=1)
 
-            local = candidate("local-candidate", pair.get("localCandidateId"))
-            remote = candidate("remote-candidate", pair.get("remoteCandidateId"))
-            local_type = clean((local or {}).get("candidateType"))
-            remote_type = clean((remote or {}).get("candidateType"))
-            local_protocol = clean((local or {}).get("protocol"))
-            remote_protocol = clean((remote or {}).get("protocol"))
-            relay_protocol = clean((local or {}).get("relayProtocol") or (remote or {}).get("relayProtocol"))
-            for key, value in (("webrtc_local_candidate_type", local_type),
-                               ("webrtc_remote_candidate_type", remote_type),
-                               ("webrtc_local_protocol", local_protocol),
-                               ("webrtc_remote_protocol", remote_protocol)):
-                if value:
-                    out[key] = value
-            protocols = [p for p in (local_protocol, remote_protocol) if p]
-            if "relay" in (local_type, remote_type):
-                proto = relay_protocol or next((p for typ, p in
-                                                ((local_type, local_protocol), (remote_type, remote_protocol))
-                                                if typ == "relay" and p), None) or (protocols[0] if protocols else "")
-                out["webrtc_media_path"] = "turn-" + proto if proto else "turn"
-            elif protocols and local_type and remote_type:
-                out["webrtc_media_path"] = protocols[0] + "-direct"
+    types_seen = set()
+    protocols = set()
+    for side in ("local", "remote"):
+        candidate = lookup(side + "-candidate", pair.get(side + "CandidateId"))
+        kind = candidate.get("candidateType", "").lower()
+        protocol = candidate.get("protocol", "").lower()
+        if kind in ("host", "srflx", "prflx", "relay"):
+            out[f"webrtc_{side}_candidate_type"] = kind
+            types_seen.add(side)
+        if protocol in ("udp", "tcp"):
+            out[f"webrtc_{side}_protocol"] = protocol
+            protocols.add(protocol)
+        if kind == "relay" and "webrtc_media_path" not in out:
+            relay = candidate.get("relayProtocol", "").lower()
+            out["webrtc_media_path"] = "turn-" + relay if relay in ("udp", "tcp", "tls") else "turn"
+    if len(types_seen) == 2 and len(protocols) == 1:
+        out.setdefault("webrtc_media_path", protocols.pop() + "-direct")
     return out
 
 

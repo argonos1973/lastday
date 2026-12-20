@@ -231,14 +231,16 @@ acumulados de vídeo, porcentaje de pérdida, jitter, fps reportados por el
 navegador y RTT del par ICE (último y medio de los sondeos de consentimiento).
 Salen de las etiquetas de la métrica `webrtc_statistics_info`, que Selkies
 rellena con el RTCStatsReport del navegador y conserva después de la
-desconexión. Los contadores de flujo son acumulados de sesión; el RTT es la
-última muestra del par nominado (o la peor de los pares vivos si el informe
-final llegó tras cortarse ICE). Cuando el informe conserva el par que llevó
-tráfico, el resumen archiva también el tipo de candidato local/remoto
+desconexión. Los contadores corresponden al receptor de vídeo del informe,
+no a la suma de audio, vídeo y reconexiones. Solo se usa el par que señala
+`selectedCandidatePairId` del transporte de ese vídeo, en estado `succeeded`.
+Si se ha perdido la selección, se omiten el RTT y la ruta: ni la nominación
+ni los bytes acumulados prueban que un par siguiera activo. Con evidencia de
+la selección, el resumen archiva también el tipo de candidato local/remoto
 (`host`, `srflx`, `prflx` o `relay`), su protocolo y `webrtc_media_path`
-(`udp-direct`, `tcp-direct`, `turn-udp` o `turn-tcp`), sin guardar direcciones
-IP. Si ICE ya se había desmontado y ese par es ambiguo, esos campos se omiten
-en lugar de adivinarlos. Las plazas en WebSocket no tienen esa métrica
+(`udp-direct`, `tcp-direct`, `turn-udp`, `turn-tcp`, `turn-tls` o `turn`
+si se desconoce el protocolo del relé), sin guardar direcciones IP.
+Las plazas en WebSocket no tienen esa métrica
 y mantienen solo `backpressure_episodes`/`omitted_frame_runs`.
 El resumen también conserva la espera media del vídeo en el receptor
 (`webrtc_jitter_buffer_ms_mean`), su objetivo de espera, el tiempo medio de
