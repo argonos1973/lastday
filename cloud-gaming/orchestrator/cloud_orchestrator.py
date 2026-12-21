@@ -887,7 +887,11 @@ async def proxy_ws(request, sess, target):
         tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
         done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
-            task.result()
+            try:
+                task.result()
+            except ConnectionResetError:
+                # Either peer can disconnect while the last frame is being sent.
+                pass
     finally:
         if outgoing in sess["streams"]:
             sess["streams"].remove(outgoing)

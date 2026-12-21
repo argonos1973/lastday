@@ -493,6 +493,41 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(upstream_closed.wait(), .5)
         self.assertFalse(session["streams"])
 
+    async def test_reset_during_last_video_frame_only_releases_that_socket(self):
+        slot = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        path = f"/s/{slot['id']}/api/websockets"
+
+        async def echo(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                await ws.send_bytes(msg.data)
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get(path, echo)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        slot.update(port=server.port, state="running")
+        with self.assertNoLogs("aiohttp.server", level="ERROR"):
+            async with self.client.ws_connect(path) as old:
+                await old.send_bytes(b"first")
+                self.assertEqual(await old.receive_bytes(timeout=2), b"first")
+                previous, = slot["streams"]
+                async with self.client.ws_connect(path) as current:
+                    # The browser leaves while a video packet is in flight.
+                    with patch.object(previous, "send_bytes", side_effect=ConnectionResetError):
+                        await old.send_bytes(b"last")
+                        closed = await old.receive(timeout=2)
+                        self.assertIn(closed.type, (WSMsgType.CLOSE, WSMsgType.CLOSED))
+                    await current.send_bytes(b"next")
+                    self.assertEqual(await current.receive_bytes(timeout=2), b"next")
+                    self.assertNotIn(previous, slot["streams"])
+                    self.assertEqual(len(slot["streams"]), 1)
+                    self.assertFalse(slot.get("render_idle"))
+                    self.assertEqual(cloud.occupied_slots(), 1)
+
     async def test_render_idle_needs_the_last_stream_and_resume_keeps_the_slot(self):
         self.patch("RENDER_IDLE_SECONDS", .08)
         session = cloud.SESSIONS[(await self.open())["session"]["id"]]

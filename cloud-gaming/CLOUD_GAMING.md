@@ -113,6 +113,28 @@ una red móvil ni una partida larga con dos jugadores.
   hubo 7 paquetes perdidos y 6 NACK, sin descarte ni congelación. En los
   230 s de juego Godot promedió 29,97 FPS, máximo 94,08 ms por cuadro.
 
+### Comprobación del cliente instalado
+
+Tras activar `ad1f5e7f` se verificaron los archivos montados de solo lectura,
+la precarga Vulkan, el acierto de hojarasca y la biblioteca nativa en memoria.
+Se usaron el lanzador instalado sin fijar la hora del día, una cuenta aislada
+y un mundo temporal `8b52931a`. La portada y el botón LAN se probaron en el
+dominio público; la señalización de prueba usó SSH y el vídeo, Cloudflare
+TURN/UDP desde la misma conexión residencial.
+
+- En dos series de 18 pulsaciones, la primera mira apareció en 135,6 y
+  135,8 ms. Los otros 17 clics tuvieron medianas de 117,8 y 115,6 ms.
+  Ningún cuadro de Godot superó 48 ms en las ventanas de puntería.
+- Al girar la cámara durante 141,98 s se presentaron 4.261 cuadros
+  (30,01 FPS), sin pérdidas en 204.715 paquetes de vídeo. Los 213 sondeos
+  conservaron el mismo par ICE. No se registraron congelaciones.
+- En la segunda prueba hubo un cuadro de 105,26 ms fuera de la serie.
+  Tras pasar a LAN y cerrar el vídeo 13 s, se suspendió el dibujo. Al volver
+  por TURN y después por WebSocket se mantuvieron el proceso, la posición
+  y 27/30 balas. `test_reset_during_last_video_frame_only_releases_that_socket`
+  reproduce el cierre de un navegador mientras el proxy envía el último cuadro
+  y comprueba que la otra conexión sigue respondiendo.
+
 ## Acceso directo por LAN
 
 En una medición anterior, el RTT contenedor→servidor de juego fue de 10,7 ms
