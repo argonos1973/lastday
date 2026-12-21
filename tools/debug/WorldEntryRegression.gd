@@ -32,6 +32,61 @@ class World extends "res://scripts/Main.gd":
 		if not _near_ground_cover.pending.is_empty(): _near_ground_cover.pending.pop_front()
 	func update_cover_real(): super._update_near_ground_cover()
 func _initialize(): call_deferred("run")
+func check_m4_sight(actor: PlayerController) -> int:
+	var sight := actor.find_child("AdsViewport", true, false) as SubViewport
+	if sight == null or sight.get_texture().get_image().is_invisible():
+		push_error("Entry must draw the M4 sight before the first aim")
+		return 1
+	var errors := 0
+	var slot := actor._find_free_back_slot()
+	if slot < 0 or not actor.receive_pickup_item(Item.create(actor.M4_NAME, "weapon_rifle", 3.0)) or not actor.use_back_item(slot):
+		push_error("Could not equip the M4 after entry")
+		return 1
+	for attempt in 2:
+		if actor._is_aiming or is_instance_valid(actor._scope_overlay) or sight.get_parent().is_visible_in_tree() \
+				or RenderingServer.viewport_get_update_mode(sight.get_viewport_rid()) != RenderingServer.VIEWPORT_UPDATE_DISABLED:
+			errors += 1;push_error("An inactive sight must not cover the world or render in the background")
+		actor._toggle_aim()
+		var overlay = actor._scope_overlay
+		if not is_instance_valid(overlay) or overlay._ads_viewport != sight or not sight.get_parent().is_visible_in_tree():
+			push_error("Every M4 aim must show the viewport prepared during entry")
+			return errors + 1
+		await RenderingServer.frame_post_draw
+		if not overlay._ads_gun_rig.transform.is_equal_approx(Transform3D.IDENTITY) or overlay._ads_flash_light.light_energy != 0.0:
+			errors += 1;push_error("Reopening the M4 sight must not replay recoil or flash")
+		if RenderingServer.viewport_get_update_mode(sight.get_viewport_rid()) != RenderingServer.VIEWPORT_UPDATE_DISABLED:
+			errors += 1;push_error("A steady sight must reuse its rendered image")
+		# Freeze the 20 ms pose: a synchronous GPU readback can take longer
+		# than the entire flash on a cold renderer.
+		overlay.set_process(false)
+		var steady := sight.get_texture().get_image().get_data()
+		overlay.muzzle_flash()
+		overlay._process(.02)
+		if RenderingServer.viewport_get_update_mode(sight.get_viewport_rid()) == RenderingServer.VIEWPORT_UPDATE_DISABLED:
+			errors += 1;push_error("Firing must redraw the sight")
+		if attempt == 0:
+			await process_frame
+			await RenderingServer.frame_post_draw
+			if sight.get_texture().get_image().get_data() == steady:
+				errors += 1;push_error("The muzzle flash and recoil must reach the rendered image")
+			actor._cancel_aim()
+		else:
+			actor._toggle_aim()
+		await process_frame
+	# J swaps shoulders without releasing the right mouse button.
+	if not actor.receive_pickup_item(Item.create(actor.RIFLE_NAME, "weapon_rifle", 3.5)):
+		push_error("Could not pick up the second rifle")
+		return errors + 1
+	actor._toggle_aim()
+	if not actor.use_back_item(slot) or not is_instance_valid(actor._scope_overlay) \
+			or actor._scope_overlay._iron_sights or sight.get_parent().is_visible_in_tree():
+		errors += 1;push_error("Switching to the sniper rifle must hide the M4 immediately")
+	if not actor.use_back_item(slot) or not is_instance_valid(actor._scope_overlay) or actor._scope_overlay._ads_viewport != sight:
+		errors += 1;push_error("Switching back must reuse the prepared M4")
+	if not actor.store_held_on_back() or actor._is_aiming or is_instance_valid(actor._scope_overlay):
+		errors += 1;push_error("Stowing an aimed M4 must release the sight")
+	return errors
+
 func check_equipment_preparation(world: Node3D) -> int:
 	if DisplayServer.get_name() == "headless":
 		return 0
@@ -39,6 +94,7 @@ func check_equipment_preparation(world: Node3D) -> int:
 	var old_camera := root.get_camera_3d()
 	var old_mouse := Input.mouse_mode
 	var actor := preload("res://scripts/PlayerController.gd").new()
+	actor.name = "Player"
 	world.add_child(actor)
 	actor.set_process(false)
 	actor.set_physics_process(false)
@@ -88,6 +144,7 @@ func check_equipment_preparation(world: Node3D) -> int:
 	actor.finish_combat_render_warmup()
 	if is_instance_valid(holder) or actor._combat_warm_holder != null:
 		errors += 1;push_error("Equipment preparation must release every temporary avatar")
+	errors += await check_m4_sight(actor)
 	actor.free()
 	if is_instance_valid(old_camera): old_camera.make_current()
 	Input.mouse_mode = old_mouse

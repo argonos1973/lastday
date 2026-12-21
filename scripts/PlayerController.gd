@@ -757,6 +757,7 @@ var _hit_reaction_forced := false
 var _attack_cooldown := 0.0
 var _is_aiming := false
 var _scope_overlay: Control = null
+var _m4_sight: Control
 var _rifle_model_node: Node3D = null
 var _shoot_cooldown := 0.0
 var _rifle_fire_animation := ""
@@ -9625,6 +9626,14 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 			if _is_back_slot_occupied(slot) and not is_instance_valid(_stored_back_visuals[slot]):
 				_build_stored_back_visual(slot)
 	_rifle_in_hands = held_item != null and str(held_item.item_type) == "weapon_rifle"
+	# H/J can change the weapon while aiming. Never let another rifle's
+	# profile replace the cached M4 rig on the next HUD update.
+	if not preview_only and is_instance_valid(_scope_overlay):
+		if not _rifle_in_hands:
+			_cancel_aim()
+		elif held_item.item_name != _mounted_rifle_item:
+			_create_scope_overlay()
+			_update_scope_zoom()
 	# Hide torch character when not holding a torch
 	_torch_in_hands = held_item != null and str(held_item.item_type) == "tool_torch"
 	_has_fishing_rod = held_item != null and str(held_item.item_type) == "tool_fishing"
@@ -16438,22 +16447,52 @@ func _cancel_aim() -> void:
 
 func _create_scope_overlay() -> void:
 	_remove_scope_overlay()
+	if _held_is_m4():
+		var started := Time.get_ticks_usec() if CombatProf.enabled else 0
+		_scope_overlay = _get_m4_sight()
+		_scope_overlay.set_aim_active(true)
+		if CombatProf.enabled:
+			CombatProf.event("aim.m4")
+			CombatProf.mark("aim.m4", started)
+			if DisplayServer.window_can_draw():
+				_profile_m4_draw(started)
+	else:
+		_scope_overlay = _new_scope_overlay()
+
+func _profile_m4_draw(started: int) -> void:
+	# The client profiler closes the input sample before the renderer draws.
+	# Tag both windows so a first-draw hitch isn't attributed to an idle frame.
+	await RenderingServer.frame_post_draw
+	if CombatProf.enabled and _scope_overlay == _m4_sight and is_instance_valid(_m4_sight) and _m4_sight.is_visible_in_tree():
+		CombatProf.event("aim.m4.draw")
+		CombatProf.mark("aim.m4.draw", started)
+
+func _get_m4_sight() -> Control:
+	if not is_instance_valid(_m4_sight):
+		_m4_sight = _new_scope_overlay(true)
+		_m4_sight.prepare_m4(get_rifle_info(M4_NAME))
+	return _m4_sight
+
+func _new_scope_overlay(standby := false) -> Control:
 	var scope_script: GDScript = load("res://scripts/ScopeOverlay.gd")
-	_scope_overlay = scope_script.new()
-	_scope_overlay.name = "ScopeOverlay"
+	var overlay: Control = scope_script.new()
+	overlay.name = "ScopeOverlay"
+	overlay.visible = not standby
 	var scope_layer := CanvasLayer.new()
 	scope_layer.name = "ScopeCanvas"
 	scope_layer.layer = 9
-	get_tree().current_scene.add_child(scope_layer)
-	scope_layer.add_child(_scope_overlay)
+	add_child(scope_layer)
+	scope_layer.add_child(overlay)
+	return overlay
 
 func _remove_scope_overlay() -> void:
-	if _scope_overlay != null and is_instance_valid(_scope_overlay):
-		var scope_parent := _scope_overlay.get_parent()
-		if scope_parent is CanvasLayer:
-			scope_parent.queue_free()
+	if is_instance_valid(_scope_overlay):
+		if _scope_overlay == _m4_sight:
+			_m4_sight.set_aim_active(false)
 		else:
-			_scope_overlay.queue_free()
+			_scope_overlay.set_process(false)
+			_scope_overlay.hide()
+			_scope_overlay.get_parent().queue_free()
 	_scope_overlay = null
 
 func _initialize_rifle_ammo() -> void:
@@ -17250,6 +17289,10 @@ func begin_combat_render_warmup() -> void:
 	var scene := get_tree().current_scene if get_tree() != null else null
 	if scene == null or _combat_warm_holder != null:
 		return
+	# The first-person M4 has its own model, materials and multisampled pass.
+	# Draw it during loading without equipping a weapon or moving the camera.
+	if not is_puppet and DisplayServer.get_name() != "headless":
+		_get_m4_sight()
 	var eye := global_position + Vector3(0.0, 1.55, 0.0)
 	var fwd := -global_transform.basis.z
 	fwd.y = 0.0

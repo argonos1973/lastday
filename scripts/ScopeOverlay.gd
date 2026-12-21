@@ -25,6 +25,35 @@ var _ads_flash_light: OmniLight3D = null
 var _ads_pump: Node3D = null
 var _ads_recoil := 0.0
 
+func prepare_m4(profile: Dictionary) -> void:
+	set_process(false)
+	_apply_profile(profile)
+	# UPDATE_ONCE also renders a hidden viewport. Loading the GLBs alone
+	# leaves the first material and MSAA draws on the first right click.
+	_ads_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func set_aim_active(active: bool) -> void:
+	set_process(active)
+	visible = active
+	if active:
+		_sync_from_player()
+		_on_vp_size_changed()
+	else:
+		_ads_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_flash = 0.0
+		_ads_recoil = 0.0
+		_ads_gun_rig.transform = Transform3D.IDENTITY
+		_ads_flash_light.light_energy = 0.0
+		_hud_update_accum = 0.0
+		_wind_label.text = ""
+		_breath_label.text = ""
+
+# Only the weapon is static. The live world, wind, ammo and breath indicators
+# keep updating independently. The shotgun pump has its own animated tween.
+func _refresh_m4_view() -> void:
+	if _sight_item == PlayerController.M4_NAME and is_visible_in_tree():
+		_ads_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 func muzzle_flash() -> void:
 	_flash = 1.0
 	_ads_recoil = 1.0
@@ -32,6 +61,7 @@ func muzzle_flash() -> void:
 		Pump.animate_pump(_ads_pump)
 	if _ads_flash_light != null and is_instance_valid(_ads_flash_light):
 		_ads_flash_light.light_energy = 5.5
+	_refresh_m4_view()
 	queue_redraw()
 
 func _sync_from_player() -> void:
@@ -67,7 +97,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_viewport().size_changed.connect(_on_vp_size_changed)
-	_sync_from_player()
+	if visible:
+		_sync_from_player()
 	# Wind indicator label
 	_wind_label = Label.new()
 	_wind_label.name = "WindIndicator"
@@ -103,6 +134,7 @@ func _process(_delta: float) -> void:
 			_ads_gun_rig.rotation_degrees = Vector3((-2.0 if pump_shot else -0.65) * _ads_recoil, 0.0, 0.0)
 		if _ads_flash_light != null and is_instance_valid(_ads_flash_light):
 			_ads_flash_light.light_energy = 5.5 * _flash
+		_refresh_m4_view()
 		queue_redraw()
 	_hud_update_accum += _delta
 	var refresh_hud := _hud_update_accum >= 0.10
@@ -177,7 +209,11 @@ func _process(_delta: float) -> void:
 		_breath_label.text = "Shift: aguantar"
 
 func _on_vp_size_changed() -> void:
+	if not is_visible_in_tree():
+		return
 	_ensure_ads_viewport()
+	# Showing a SubViewportContainer switches its viewport back to UPDATE_ALWAYS.
+	_refresh_m4_view()
 	queue_redraw()
 
 func _ensure_ads_viewport() -> void:
