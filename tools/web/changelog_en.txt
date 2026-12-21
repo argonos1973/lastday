@@ -1,3 +1,10 @@
+b82c2cc9|The public site no longer streams over the local network. You can choose LAN explicitly and see whether the game uses TURN, a direct connection or WebSocket.
+6a78687c|The right-click regression checks inventory actions without interference from the desktop mouse.
+920c32e2|The M4 tests measure the time from clicking to seeing the sight in the browser video.
+ad1f5e7f|You can aim the M4 again immediately after a burst without losing the first right-click.
+55b2d57f|The game prepares the M4 sight during loading and reuses it to avoid a stall when you first aim.
+8d3cc22c|Shooting tests check the shotgun with the current character hands.
+51e4884d|The streaming host prepares the forest litter cache in an isolated process with a memory limit.
 8b52931a|Game resources keep stable internal identifiers so published builds load their scripts, scenes and materials correctly.
 2e669bca|The Last Day Cloud documentation now records the second private two-player test and how to reproduce its measurements.
 ff7b27d4|The cloud benchmark measures video backlog and GPU sharing between two sessions to catch delays before release.

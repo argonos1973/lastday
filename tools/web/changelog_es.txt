@@ -1,3 +1,10 @@
+b82c2cc9|La web pública ya no envía el vídeo por la red local. Puedes elegir la LAN expresamente y ver si la partida usa TURN, conexión directa o WebSocket.
+6a78687c|La prueba de clic derecho comprueba las acciones de inventario sin que interfiera el ratón de escritorio.
+920c32e2|Las pruebas del M4 miden desde la pulsación hasta que se ve la mira en el vídeo del navegador.
+ad1f5e7f|El M4 permite volver a apuntar justo después de una ráfaga sin perder el primer clic derecho.
+55b2d57f|La mira del M4 se prepara al entrar y se reutiliza al apuntar para evitar el parón del primer clic.
+8d3cc22c|Las pruebas de disparo verifican la escopeta con las manos actuales del personaje.
+51e4884d|El servidor de vídeo prepara la hojarasca en un proceso aislado con memoria limitada.
 8b52931a|Los recursos del juego conservan identificadores internos estables para que las versiones publicadas carguen correctamente sus scripts, escenas y materiales.
 2e669bca|La documentación de Last Day Cloud recoge las mediciones de la segunda prueba privada con dos jugadores y la ruta para reproducirlas.
 ff7b27d4|El banco de pruebas de la nube mide la cola de vídeo y el reparto de GPU entre dos sesiones para detectar retrasos antes de publicar.
