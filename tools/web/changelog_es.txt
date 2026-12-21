@@ -1,3 +1,12 @@
+8b52931a|Los recursos del juego conservan identificadores internos estables para que las versiones publicadas carguen correctamente sus scripts, escenas y materiales.
+2e669bca|La documentación de Last Day Cloud recoge las mediciones de la segunda prueba privada con dos jugadores y la ruta para reproducirlas.
+ff7b27d4|El banco de pruebas de la nube mide la cola de vídeo y el reparto de GPU entre dos sesiones para detectar retrasos antes de publicar.
+99768a30|Si el vídeo se atrasa, la nube lo recupera en segundos sin cerrar la sesión ni perder el personaje, la posición o el inventario. La resolución elegida a mano se mantiene.
+3da1dcce|La prueba de helicópteros comprueba ahora a cada pasajero en los tres aparatos, también al reconectar durante el vuelo.
+d07e9b9c|Dos partidas simultáneas de la nube comparten mejor la GPU: mantienen cerca de 29–30 imágenes por segundo a 720p y responden antes.
+4384e9ab|La caché gráfica Vulkan usa su tamaño real en Linux, evitando descartar recursos válidos y alargando menos la entrada al mundo.
+df433706|La nube prefiere H.264 cuando el navegador lo decodifica más rápido que AV1, reduciendo el retardo de imagen sin impedir AV1 donde funciona mejor.
+2cd90ec1|El modo automático reacciona antes cuando el vídeo acumula retraso, el segundo jugador entra a 720p y la resolución puede cambiarse sin abandonar la partida.
 52da8786|Si pulsas Jugar en otra pestaña, retomas la misma partida y la anterior vuelve a la portada, incluso durante la carga. Los reintentos de una cuenta ya no ocupan varios turnos en la cola.
 a84f8e83|Si tu navegador no admite vídeo AV1, puede recibir la imagen en H.264. Al reconectar, el primer clic vuelve a capturar el ratón sin disparar en el juego.
 7c204dc4|El servidor de juego en la nube puede preparar los gráficos antes de que entres para acortar la carga. Cada partida sigue teniendo sus propios archivos.

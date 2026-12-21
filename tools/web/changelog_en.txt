@@ -1,3 +1,12 @@
+8b52931a|Game resources keep stable internal identifiers so published builds load their scripts, scenes and materials correctly.
+2e669bca|The Last Day Cloud documentation now records the second private two-player test and how to reproduce its measurements.
+ff7b27d4|The cloud benchmark measures video backlog and GPU sharing between two sessions to catch delays before release.
+99768a30|When video falls behind, the cloud recovers in seconds without closing the session or losing the character, position or inventory. Manually chosen resolution is preserved.
+3da1dcce|The helicopter regression now checks every passenger in all three aircraft, including reconnection during flight.
+d07e9b9c|Two simultaneous cloud games share the GPU better: they stay close to 29–30 FPS at 720p and respond sooner.
+4384e9ab|The Linux Vulkan cache uses its real size, avoiding valid resources being discarded and reducing entry time.
+df433706|Cloud play prefers H.264 when the browser decodes it faster than AV1, reducing image delay without blocking AV1 where it works better.
+2cd90ec1|Automatic mode reacts sooner when video backlog grows, the second player enters at 720p, and resolution can be changed without leaving the game.
 52da8786|Select Play in another tab to resume the same game. The previous tab returns to the home page, even during loading. Retries from one account no longer take up multiple places in the queue.
 a84f8e83|If your browser does not support AV1 video, it can now receive H.264 instead. After reconnecting, the first click captures the mouse again without firing in the game.
 7c204dc4|The cloud host can prepare graphics before you join to shorten loading times. Each game still has its own files.
