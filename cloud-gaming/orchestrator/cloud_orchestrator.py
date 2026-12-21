@@ -5,13 +5,13 @@ Small control plane for one Linux host. It intentionally uses the Docker CLI ins
 embedding Docker credentials in a long-lived Python client. Streaming containers are
 bound to loopback and are reachable only through this process.
 """
-from aiohttp import web, ClientSession, WSMsgType, ClientWebSocketResponse
+from aiohttp import web, ClientError, ClientSession, WSMsgType, WSServerHandshakeError
 import asyncio, base64, hashlib, hmac, json, os, secrets, shutil, signal, ssl, subprocess, time
 from pathlib import Path
 from render_cache import USERDATA, render_key, seed_render_cache
 from session_performance import archive as archive_performance
 from account_identity import AccountStore, AccountError, SESSION_LIFETIME
-from turn_relay import transport_args
+from turn_relay import lan_address, public_signal, requires_relay, server_public_network, transport_args
 
 def env(name, default):
     return os.environ.get(name, default)
@@ -64,6 +64,8 @@ GAME_SERVER_URL = cfg("server_url", "LD_CLOUD_SERVER_URL")
 # URL local HTTPS del propio orquestador, anunciada en /api/status para que la
 # portada ofrezca acceso directo sin Cloudflare a quien esté en la misma red.
 LAN_URL = cfg("lan_url", "LD_CLOUD_LAN_URL").rstrip("/")
+if not lan_address(LAN_URL):
+    LAN_URL = ""
 MAX_SESSIONS = int(cfg("max_sessions", "LD_CLOUD_MAX_SESSIONS", "2"))
 SHARE_GPU = cfg("share_gpu", "LD_CLOUD_SHARE_GPU", "true").lower() in ("true", "1")
 ADMIN_PW_FILE = env("LD_CLOUD_ADMIN_PASSWORD_FILE", str(Path.home() / "lastday-cloud" / "secrets" / "admin-password"))
@@ -326,8 +328,11 @@ def create_container(sess):
     cpuset = cfg("cpuset", "LD_CLOUD_CPUSET")
     if cpuset:
         cmd += ["--cpuset-cpus", cpuset]
-    transport = transport_args(cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE"), home, LAN_URL, sess["port"])
+    turn_key = cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE")
+    transport = transport_args(turn_key, home, LAN_URL, sess["port"])
     sess["transport_offer"] = "webrtc-dual" if "SELKIES_MODE=webrtc" in transport else "websockets"
+    if turn_key and sess["transport_offer"] == "webrtc-dual":
+        sess["public_network"] = server_public_network()
     preferred = 'h264enc,av1enc' if sess.get("prefer_h264") else 'av1enc,h264enc'
     cmd += [
         "-p", f"127.0.0.1:{sess['port']}:8080",
@@ -462,8 +467,7 @@ async def api_status(request):
         # an old survivor to a new account. No such link is exposed afterwards.
         "player_link": f"/p/{make_player_cookie(pid)}" if not account and bool(str(players.get(pid, {}).get("client_id", ""))) else "",
     }
-    # URL local HTTPS del orquestador: la portada la sondea y, si el navegador
-    # está en la misma red, ofrece el acceso directo que evita Cloudflare.
+    # La portada solo comprueba el acceso directo a petición del jugador.
     if LAN_URL:
         payload["lan_url"] = LAN_URL
     if request.query.get("waiting") == "1":
@@ -724,10 +728,31 @@ def inject_control_hint(response_headers, data):
         return data
     return data[:pos] + CONTROL_HINT_HTML + data[pos:]
 
-HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
+def lan_stream(request):
+    # The tunnel also connects from loopback and forwards HTTPS headers.
+    return (request.secure and f"https://{request.host}".lower() == LAN_URL.lower()
+            and request.headers.get("Origin", LAN_URL).lower() == LAN_URL.lower())
+
+def public_ice_policy(request, sess):
+    if (sess.get("transport_offer") != "webrtc-dual" or not cfg("turn_key_file", "LD_CLOUD_TURN_KEY_FILE")
+            or lan_stream(request)):
+        return None
+    # Only the local tunnel may supply the visitor address. A handoff can
+    # change networks without changing the container.
+    viewer = request.remote
+    if viewer in ("127.0.0.1", "::1"):
+        viewer = request.headers.get("CF-Connecting-IP")
+    return "relay" if requires_relay(viewer, sess.get("public_network")) else "all"
+
+# The proxy terminates each socket. Only the browser-facing one negotiates compression.
+HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+       "transfer-encoding", "upgrade", "sec-websocket-extensions"}
 
 def upstream_headers(request, sess):
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in ("authorization", "cookie", "accept-encoding")}
+    # Don't restore another controller's ICE policy or the previous mode.
+    if request.match_info.get("tail", "").rstrip("/") in ("", "index.html", "api/turn"):
+        headers = {k: v for k, v in headers.items() if k.lower() not in ("if-none-match", "if-modified-since")}
     headers["Authorization"] = "Basic " + base64.b64encode(f"ubuntu:{sess['stream_password']}".encode()).decode()
     headers["X-Forwarded-For"] = request.remote or ""
     headers["X-Forwarded-Proto"] = request.scheme
@@ -737,18 +762,23 @@ async def _ws_upstream_connect(request, sess, target):
     # Selkies listens only after Xvfb/PipeWire/the app are up inside the
     # container. A fresh session that is still booting would otherwise fail
     # the player's first stream connection with connection refused.
-    attempts = 45 if now() - sess["created"] < 45 else 1
-    err = None
-    for _ in range(attempts):
+    lease = sess.get("controller_hash")
+    while True:
+        if sess["state"] not in ("starting", "running") or lease != sess.get("controller_hash"):
+            raise web.HTTPUnauthorized(text="control transferred")
         try:
             return await request.app["http"].ws_connect(target, headers=upstream_headers(request, sess),
                 max_msg_size=8 * 1024 * 1024, heartbeat=WS_HEARTBEAT_SECONDS)
-        except Exception as exc:
-            err = exc
-            if sess["state"] in ("ended", "error", "exited", "missing"):
-                raise
-            await asyncio.sleep(1)
-    raise err
+        except (ClientError, asyncio.TimeoutError) as exc:
+            # HTML can be ready before the first socket. Once connected, a
+            # late signalling 503 after a mode switch is not a cold start.
+            status = exc.status if isinstance(exc, WSServerHandshakeError) else None
+            if status in (None, 502, 503, 504) and not sess.get("ws_ready") and now() - sess["created"] < 45:
+                await asyncio.sleep(1)
+                continue
+            if status == 503:
+                raise web.HTTPServiceUnavailable(text="stream transport unavailable") from None
+            raise web.HTTPBadGateway(text="stream backend unavailable") from None
 
 def update_gpu_share():
     """Count drawing games, not sockets. Keep the budget through a short handoff."""
@@ -829,17 +859,29 @@ async def proxy_ws(request, sess, target):
         if lease != sess.get("controller_hash") or sess["state"] not in ("starting", "running"):
             await outgoing.close(code=1008, message=b"control transferred")
             return outgoing
+        sess["ws_ready"] = True
         sess.setdefault("streams", set()).add(outgoing)
         update_render_idle(sess)
+        signalling = request.match_info.get("tail", "").rstrip("/") == "api/webrtc/signaling"
+        policy = public_ice_policy(request, sess) if signalling else None
+
         async def client_to_upstream():
             async for msg in outgoing:
                 sess["last_activity"] = now()
-                if msg.type == WSMsgType.TEXT: await upstream.send_str(msg.data)
+                if msg.type == WSMsgType.TEXT:
+                    data = public_signal(msg.data, relay_only=policy == "relay") if policy else msg.data
+                    if data is not None:
+                        await upstream.send_str(data)
                 elif msg.type == WSMsgType.BINARY: await upstream.send_bytes(msg.data)
                 elif msg.type == WSMsgType.CLOSE: await upstream.close()
         async def upstream_to_client():
             async for msg in upstream:
-                if msg.type == WSMsgType.TEXT: await outgoing.send_str(msg.data)
+                if msg.type == WSMsgType.TEXT:
+                    # Keep the public STUN address. A browser relay can reach
+                    # it even if Selkies gets no TURN allocation on reconnect.
+                    data = public_signal(msg.data) if policy else msg.data
+                    if data is not None:
+                        await outgoing.send_str(data)
                 elif msg.type == WSMsgType.BINARY: await outgoing.send_bytes(msg.data)
                 elif msg.type == WSMsgType.CLOSE: await outgoing.close()
         tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
@@ -871,6 +913,7 @@ async def proxy_session(request):
     target = f"http://127.0.0.1:{sess['port']}{request.rel_url}"
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await proxy_ws(request, sess, target)
+    turn = request.match_info.get("tail", "").rstrip("/") == "api/turn"
     body = await request.read() if request.can_read_body else None
     # Same boot race as the websocket path: retry while the session container
     # is still starting instead of failing the first page load.
@@ -879,11 +922,27 @@ async def proxy_session(request):
         try:
             async with request.app["http"].request(request.method, target, headers=upstream_headers(request, sess), data=body, allow_redirects=False) as up:
                 data = inject_control_hint(up.headers, await up.read())
+                if (turn and up.status == 200 and request.method == "GET"
+                        and public_ice_policy(request, sess) == "relay"):
+                    # Selkies passes this object directly to RTCPeerConnection.
+                    try:
+                        config = json.loads(data)
+                    except ValueError:
+                        config = None
+                    if not isinstance(config, dict):
+                        return json_response({"error": "invalid stream configuration"}, 502)
+                    config["iceTransportPolicy"] = "relay"
+                    data = json.dumps(config).encode()
                 if up.status == 200 and sess["state"] == "starting":
                     sess["stream_ready"] = True
                     sess["state"] = "running"
                 headers = {k: v for k, v in up.headers.items() if k.lower() not in HOP and k.lower() not in ("content-length", "content-encoding")}
-                return web.Response(status=up.status, headers=headers, body=data)
+                response = web.Response(status=up.status, headers=headers, body=data)
+                if turn or response.content_type == "text/html":
+                    response.headers["Cache-Control"] = "private, no-store"
+                    response.headers.pop("ETag", None)
+                    response.headers.pop("Last-Modified", None)
+                return response
         except asyncio.TimeoutError:
             return json_response({"error": "stream backend timeout"}, 504)
         except Exception as exc:

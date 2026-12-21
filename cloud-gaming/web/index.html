@@ -32,10 +32,11 @@
       </select>
     </label>
     <p class="small profile-note" data-i18n="profileNote">Auto starts at 720p or 900p and can lower the stream resolution when the link worsens. Use Slow connection for a difficult network.</p>
+    <button type="button" class="lan-link" id="lan-check" data-i18n="lanCheck" hidden>Check LAN access</button>
     <div id="lan-banner" class="lan-banner" hidden>
       <strong data-i18n="lanTitle">Fast local connection available</strong>
       <p data-i18n="lanBody">This device is on the server's own network. Direct access skips the internet round trip.</p>
-      <a id="lan-link" class="lan-link" href="#" data-i18n="lanUse">Play with low latency</a>
+      <a id="lan-link" class="lan-link" data-i18n="lanUse">Play on LAN</a>
     </div>
     <section id="account-panel" class="account-panel" aria-label="Player account">
       <h2 id="account-title" data-i18n="accountSignIn">Sign in to your survivor</h2>
@@ -128,6 +129,6 @@
 </section>
 </dialog>
 <script src="/assets/tablet.js?v=mouse-rebind2"></script>
-<script src="/assets/app.js?v=video5"></script>
+<script src="/assets/app.js?v=route1"></script>
 </body>
 </html>

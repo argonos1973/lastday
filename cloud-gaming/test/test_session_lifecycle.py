@@ -2,6 +2,7 @@
 import asyncio
 import secrets
 import importlib.util
+from ipaddress import IPv4Address
 import json
 import socket
 import subprocess
@@ -12,8 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp import ClientSession, web, WSMsgType
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import ClientSession, web, WSMsgType, WSServerHandshakeError
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 spec = importlib.util.spec_from_file_location("cloud", Path(__file__).resolve().parents[1] / "orchestrator/cloud_orchestrator.py")
 cloud = importlib.util.module_from_spec(spec)
@@ -90,6 +91,122 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/session", json={"prefer_h264": "otherenc"})
         other = cloud.SESSIONS[(await response.json())["session"]["id"]]
         self.assertFalse(other.get("prefer_h264"))
+
+    async def test_stream_entry_is_fresh_after_a_transport_switch(self):
+        self.patch("LOCAL_CONFIG", {"turn_key_file": "fixture"})
+        slot = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        path = f"/s/{slot['id']}/"
+        page = '<html><head><script type="module" src="selkies-core.js"></script></head><body></body></html>'
+
+        async def entry(request):
+            if "If-None-Match" in request.headers or "If-Modified-Since" in request.headers:
+                return web.Response(status=304)
+            return web.Response(text=page, content_type="text/html",
+                                headers={"Cache-Control": "public, max-age=3600", "ETag": '"upstream"'})
+
+        backend = web.Application()
+        backend.router.add_get("/s/{id}/", entry)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        slot.update(port=server.port, transport_offer="webrtc-dual")
+        public = {"Host": "cloud.example", "X-Forwarded-Proto": "https"}
+        for extra in ({}, {"If-None-Match": '"old-entry"'}, {"If-Modified-Since": "Thu, 01 Jan 2026 00:00:00 GMT"}):
+            response = await self.client.get(path, headers={**public, **extra})
+            self.assertEqual(response.status, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertNotIn("ETag", response.headers)
+            html = await response.text()
+            self.assertNotIn("_turn_switch", html, "do not force TURN on public Internet paths")
+            self.assertIn("game-controls.js", html)
+
+    def test_lan_requires_the_configured_https_origin(self):
+        self.patch("LAN_URL", "https://192.168.1.52:8443")
+        req = make_mocked_request("GET", "/", headers={"Host": "192.168.1.52:8443", "X-Forwarded-Proto": "https"})
+        self.assertFalse(cloud.lan_stream(req))
+        self.assertTrue(cloud.lan_stream(req.clone(scheme="https")))
+        self.assertFalse(cloud.lan_stream(req.clone(scheme="https", host="192.168.1.52:443")))
+        self.assertFalse(cloud.lan_stream(req.clone(scheme="https", host="cloud.example")))
+        self.assertFalse(cloud.lan_stream(req.clone(scheme="https", headers={**req.headers, "Origin": "https://cloud.example"})))
+
+    async def test_public_signalling_keeps_a_single_turn_path_on_reconnect(self):
+        self.patch("LAN_URL", "https://192.168.1.52:8443")
+        self.patch("LOCAL_CONFIG", {"turn_key_file": "fixture"})
+        slot = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        path = f"/s/{slot['id']}/api/webrtc/signaling/"
+        lan, wan, remote = "192.168.1.52", "93.184.216.34", "8.8.4.4"
+        host = f"candidate:1 1 udp 100 {lan} 18100 typ host"
+        direct = f"candidate:2 1 udp 90 {wan} 4711 typ srflx raddr {lan} rport 18100"
+        relay = f"candidate:3 1 udp 80 1.1.1.1 5500 typ relay raddr {lan} rport 18100"
+        offer = f"v=0\r\nc=IN IP4 {lan}\r\na=mid:0\r\na={host}\r\na={direct}\r\n"
+        received = []
+
+        def trickle(candidate):
+            return "peer " + json.dumps({"ice": {"candidate": candidate, "sdpMid": "0"}})
+
+        async def config(request):
+            if "If-None-Match" in request.headers:
+                return web.Response(status=304)
+            return web.json_response({"iceServers": [{"urls": "turn:example.invalid"}]},
+                                     headers={"ETag": '"previous-viewer"'})
+
+        async def signalling(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            await ws.send_str("peer " + json.dumps({"sdp": {"type": "offer", "sdp": offer}}))
+            await ws.send_str(trickle(host))
+            # A second connection may not get a server-side TURN allocation.
+            await ws.send_str("end")
+            async for msg in ws:
+                if msg.data == "done":
+                    await ws.send_str("ok")
+                    break
+                received.append(msg.data)
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get(path, signalling)
+        config_path = f"/s/{slot['id']}/api/turn"
+        backend.router.add_get(config_path, config)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        slot.update(port=server.port, transport_offer="webrtc-dual", public_network=IPv4Address(wan))
+        # Same container, two different controllers. Never trust forwarded TLS.
+        for client in (wan, remote, wan):
+            received.clear()
+            headers = {"Host": "cloud.example", "CF-Connecting-IP": client, "X-Forwarded-Proto": "https"}
+            response = await self.client.get(config_path, headers={**headers, "If-None-Match": '"previous-viewer"'})
+            self.assertEqual(response.status, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertNotIn("ETag", response.headers)
+            config_data = await response.json()
+            self.assertEqual(config_data["iceServers"][0]["urls"], "turn:example.invalid")
+            self.assertEqual(config_data.get("iceTransportPolicy", "all"), "relay" if client == wan else "all")
+            async with self.client.ws_connect(path, headers=headers) as ws:
+                sdp = await ws.receive_str(timeout=1)
+                self.assertIn("a=mid:0", sdp)
+                self.assertNotIn(lan, sdp)
+                self.assertIn(wan, sdp, "the browser relay must still reach Selkies via STUN")
+                self.assertEqual(await ws.receive_str(timeout=1), "end")
+                await ws.send_str(trickle(host.replace(lan, "device.local")))
+                await ws.send_str(trickle(host.replace(lan, "fd00::b")))
+                await ws.send_str(trickle(direct.replace(wan, client)))
+                await ws.send_str(trickle(relay))
+                await ws.send_str("done")
+                self.assertEqual(await ws.receive_str(timeout=1), "ok")
+                self.assertEqual(len(received), 2 if client == remote else 1)
+                self.assertIn("typ relay", received[-1])
+                self.assertEqual(remote in received[0], client == remote)
+                self.assertNotIn(lan, "".join(received))
+        cookies = self.client.session.cookie_jar.filter_cookies(self.client.make_url(config_path))
+        lan_req = make_mocked_request("GET", config_path, app=self.client.app, match_info={"tail": "api/turn"},
+                                      headers={"Host": "192.168.1.52:8443", "Cookie": cookies.output(header="", sep=";").strip()})
+        lan_config = await cloud.proxy_session(lan_req.clone(scheme="https"))
+        self.assertNotIn("iceTransportPolicy", json.loads(lan_config.body))
+        slot["public_network"] = None
+        response = await self.client.get(config_path, headers={"CF-Connecting-IP": remote})
+        self.assertEqual((await response.json())["iceTransportPolicy"], "relay")
 
     async def test_teardown_archives_game_and_video_before_removing_home(self):
         sess = cloud.SESSIONS[(await self.open())["session"]["id"]]
@@ -326,7 +443,9 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await server.start_server()
         self.addAsyncCleanup(server.close)
         session["port"] = server.port
-        ws = await self.client.ws_connect(f"/s/{session['id']}/ws", autoping=False)
+        # Chrome offers permessage-deflate. The proxy must negotiate the two
+        # connections independently or a compressed upstream reply cuts the stream.
+        ws = await self.client.ws_connect(f"/s/{session['id']}/ws", autoping=False, compress=15)
         self.addAsyncCleanup(ws.close)
         last_activity = session["last_activity"]
         for _ in range(3):
@@ -536,6 +655,60 @@ class SessionLifecycle(unittest.IsolatedAsyncioTestCase):
         response = await asyncio.wait_for(waiting, 4)
         self.assertEqual(await response.text(), "SELKIES")
         self.assertEqual(len(cloud.SESSIONS), 1)
+
+    async def test_cold_websocket_keeps_retrying_after_the_html_is_ready(self):
+        slot = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        path = f"/s/{slot['id']}/api/webrtc/signaling/"
+        attempts = []
+
+        async def signalling(request):
+            attempts.append(request.path)
+            if len(attempts) == 1:
+                raise web.HTTPServiceUnavailable()
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            await ws.send_str("HELLO")
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get(path, signalling)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        slot.update(port=server.port, state="running", stream_ready=True)
+        async with self.client.ws_connect(path) as ws:
+            self.assertEqual(await ws.receive_str(timeout=2), "HELLO")
+        self.assertEqual(attempts, [path, path])
+        self.assertEqual(cloud.occupied_slots(), 1)
+
+    async def test_late_webrtc_handshake_after_switch_does_not_break_websocket(self):
+        slot = cloud.SESSIONS[(await self.open())["session"]["id"]]
+        path = f"/s/{slot['id']}/api/"
+
+        async def signalling(_request):
+            raise web.HTTPServiceUnavailable(text="WebRTC is no longer active")
+
+        async def video(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            await ws.send_bytes(await ws.receive_bytes())
+            return ws
+
+        backend = web.Application()
+        backend.router.add_get(path + "webrtc/signaling/", signalling)
+        backend.router.add_get(path + "websockets", video)
+        server = TestServer(backend)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        slot.update(port=server.port, state="running")
+        async with self.client.ws_connect(path + "websockets") as ws:
+            with self.assertRaises(WSServerHandshakeError) as error:
+                await asyncio.wait_for(self.client.ws_connect(path + "webrtc/signaling/"), 2)
+            self.assertEqual(error.exception.status, 503)
+            self.assertEqual(len(slot["streams"]), 1)
+            await ws.send_bytes(b"video")
+            self.assertEqual(await ws.receive_bytes(timeout=1), b"video")
+        self.assertEqual(cloud.occupied_slots(), 1)
 
     async def test_container_operations_leave_an_existing_stream_responsive(self):
         async def echo(request):

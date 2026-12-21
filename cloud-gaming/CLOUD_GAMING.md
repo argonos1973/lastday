@@ -28,9 +28,22 @@ codificador ni un traductor de protocolo para el navegador.
 
 ## Transporte y Cloudflare
 
-HTTPS y WebSocket pueden atravesar Cloudflare Tunnel. El vídeo WebRTC usa
-el par elegido por ICE, directo o vía TURN, no el túnel HTTP. La conexión
-de Godot al servidor del mundo es independiente del transporte del vídeo.
+La web y WebSocket públicos pasan por Cloudflare Tunnel. El vídeo y los
+controles de WebRTC usan otro camino, elegido por ICE:
+
+- **Dominio público:** no se anuncian candidatos de la LAN. Si el navegador
+  comparte salida a Internet con el ASUS o no podemos distinguir las redes,
+  se pide TURN al navegador. Entre redes públicas distintas se permite UDP
+  directo por Internet para evitar un salto y tráfico facturable innecesarios.
+- **URL HTTPS local:** permite a ICE elegir la ruta directa. El acceso
+  por LAN es opcional; la portada no lo comprueba al abrirse ni al jugar.
+- **WebSocket:** no usa ICE. Si no hay clave o falla la emisión de
+  credenciales, la sesión arranca en este modo. También se puede cambiar
+  a WebSocket en Selkies sin crear otra plaza.
+
+La barra muestra la ruta que comunica Selkies, no la deduce del tiempo de
+respuesta de la web. El enlace entre Godot en el ASUS y el mundo en el HP
+sigue siendo independiente de estas rutas.
 
 ## Mira del M4 por TURN
 
@@ -47,13 +60,16 @@ desactiva al soltar. El mundo y el HUD no se congelan para crear esa imagen.
 | `55b2d57f`, mira preparada | UDP | 119,7 ms | 114,0 / 146,1 ms | 47,65 ms | 0 |
 | `ad1f5e7f`, también permite reapuntar tras la ráfaga | UDP | 158,2 ms | 132,4 / 164,9 ms | 44,62 ms | 0 |
 | `ad1f5e7f`, repetición | TCP | 175,8 ms | 116,5 / 133,8 ms | 44,83 ms | 0 |
+| `ad1f5e7f`, selección automática con servidor `8b52931a` | UDP | 153,2 ms | 133,7 / 184,0 ms | 48,06 ms | 0 |
+| `ad1f5e7f`, repetición automática antes del giro sostenido | UDP | 162,7 ms | 132,1 / 151,5 ms | 48,23 ms | 0 |
 
 [Medidas por ruta](bench/m4-ads-2026-12-21.csv). Una plaza en el ASUS,
 Vulkan Mobile en Intel, H.264 1280×720 a 30 FPS, cachés propias de cada
 ejecutable, mismo lugar y mediodía. Servidor desechable en loopback, sin
 ataques de bots ni acceso al mundo del HP. Chrome 159 en el Mac, en la
-misma red de acceso: se exigió TURN para el vídeo y los controles y se
-comprobó el par de vídeo `relay` de Cloudflare → `srflx` y `relayProtocol`.
+misma red de acceso: se comprobó el par de vídeo `relay` de Cloudflare →
+`srflx` y `relayProtocol`. En las dos últimas series el proxy eligió la política
+según la IP de salida comprobada de ambos equipos, sin forzar ICE en Chrome.
 La señalización iba por SSH. No simula una segunda conexión residencial,
 una red móvil ni una partida larga con dos jugadores.
 
@@ -70,7 +86,8 @@ una red móvil ni una partida larga con dos jugadores.
   En un sondeo de 37 el par UDP seleccionado no marcaba `succeeded`;
   no cambió de identificador, transporte ni candidatos.
 - No hubo pérdida, descarte ni congelaciones registradas por WebRTC al
-  apuntar. Sí hubo un intervalo de 166,7 ms entre callbacks con TURN/TCP.
+  apuntar. Tampoco aumentaron los contadores de NACK, PLI ni cuadros clave.
+  Sí hubo un intervalo de 166,7 ms entre callbacks con TURN/TCP.
   Los contadores de CRC y limitación térmica no aumentaron durante las
   series de puntería; sí fuera de ellas. No se atribuyen todos los tirones
   históricos a esta causa.
@@ -81,8 +98,22 @@ una red móvil ni una partida larga con dos jugadores.
   aperturas por ruta son **en caliente**; WebSocket pasó por SSH y se midió
   sobre el canvas, no sobre el túnel público. Se comprobó el inventario
   mirando los encabezados del HUD, no contando pulsaciones de Tab.
+- En la primera serie automática, los 37 sondeos mantuvieron el mismo par TURN/UDP,
+  con RTT mediano de 7 ms, 33.282 paquetes de vídeo y cero pérdidas. Godot
+  registró 898 cuadros en los 29,98 s que abarcan las pulsaciones. En los
+  100 s completos de juego dio 29,93 FPS y hubo dos cuadros de 102,8 y
+  105,4 ms **después** de la serie, sin eventos de puntería. El relevo
+  y la muerte del personaje de prueba no dejaron ninguna plaza ocupada.
+- Tras repetir la serie, giro continuo de cámara por TURN/UDP en la misma
+  partida durante 141,95 s: 4.265 cuadros presentados (30,05 FPS), 204.397
+  paquetes recibidos, sin pérdidas, congelaciones ni nuevos NACK, PLI o
+  cuadros clave. RTT p50/p95 de 7/15 ms en los 212 de 213 sondeos con par
+  `succeeded`. Los 13 intervalos completos de Godot dentro del giro dieron
+  3.900 cuadros en 130 s, máximo 46,48 ms. En el relevo posterior por LAN
+  hubo 7 paquetes perdidos y 6 NACK, sin descarte ni congelación. En los
+  230 s de juego Godot promedió 29,97 FPS, máximo 94,08 ms por cuadro.
 
-## Acceso directo por LAN (2026-12-07)
+## Acceso directo por LAN
 
 En una medición anterior, el RTT contenedor→servidor de juego fue de 10,7 ms
 por el túnel y 0,33 ms por LAN. No es la latencia de pulsación a imagen.
@@ -93,10 +124,13 @@ Hay dos caminos independientes para evitar el rodeo:
    en el contenedor. Godot admite también `--server-url`. Sin sustitución usa
    el WSS público. No cambia la identificación del servidor.
 2. **Navegador→orquestador.** `lan_url` o `LD_CLOUD_LAN_URL` anuncia
-   `https://192.168.1.52:8443`. La portada comprueba el acceso en el primer
-   estado y como máximo una vez cada 30 s. Hay que verificar y confiar en
-   el certificado local. En otro origen se inicia sesión con la misma cuenta;
-   el enlace privado solo se usa para migrar una identidad antigua.
+   `https://192.168.1.52:8443`. Hay que verificar y confiar en el certificado
+   local. Solo al pulsar **Comprobar acceso por LAN** se comprueba si responde
+   la URL sin enviar credenciales. Si responde, aparece **Jugar por LAN**.
+   Durante 30 s otra pestaña puede reutilizar la hora de esa comprobación,
+   nunca el enlace del jugador. No se cambia de origen automáticamente.
+   En el otro origen se inicia sesión con la misma cuenta; el enlace privado
+   solo se usa para migrar una identidad antigua.
 
 En ambos casos `state/local-config.json` **prevalece** sobre la variable
 de entorno genérica de la unidad. Estas son rutas operativas, no las del
@@ -308,15 +342,24 @@ transporte UDP), vídeo/entrada y el cambio a WebSocket en la misma plaza.
 Comparar latencia bajo carga con el mismo perfil y la misma red. Retirar
 `turn_key_file` y reiniciar sin sesiones activas devuelve el modo anterior.
 
-En la práctica el relay casi no se usa: al negociar ICE completo, los dos
-extremos se envían UDP simultáneamente y el mapeo temporal que cada NAT crea
-con su propio tráfico saliente deja pasar el del otro (*hole punching*), así
-que el vídeo suele ir directo navegador↔host sin tocar el router. TURN queda
-para NAT simétrico/CGNAT estricto, típico de datos móviles. En la primera
-sesión real el candidato relay no llegó a alojarse (`TURN allocation timed
-out` en el log) porque el par directo ganó antes; es benigno mientras el
-directo funcione, pero conviene verificar el relay de vez en cuando desde una
-red que lo necesite.
+Al admitir una sesión WebRTC, el ASUS consulta `cdn-cgi/trace` de Cloudflare
+sin credenciales y fuera del bucle de vídeo. En cada conexión se compara
+esa salida con la del visitante (`CF-Connecting-IP` solo desde el túnel
+local). Si coinciden la IPv4 o el prefijo IPv6 /64, faltan datos o las
+familias difieren, el proxy entrega `iceTransportPolicy: "relay"` en
+`/s/<id>/api/turn`. No se cambia `turn_switch` ni se guarda la política en
+el navegador. El HTML y esta configuración no se reutilizan mediante 304.
+
+En la señalización pública se filtran los candidatos no públicos de la
+oferta, la respuesta y los mensajes ICE posteriores, incluidas direcciones
+relacionadas. Se conserva la dirección pública STUN de Selkies: basta el
+relé del navegador, incluso si al reconectar el ASUS no obtiene otro.
+Solo se omite el filtro en HTTPS directo con host, puerto y origen de
+`lan_url`; ni loopback ni `X-Forwarded-Proto` bastan. Al actualizar Selkies,
+comprobar el par elegido al pasar de Cloud a LAN y volver. Si el local es
+`relay`, un remoto `srflx` **no** significa UDP directo: `relayProtocol`
+distingue TURN/UDP de TURN/TCP. Si se cambia a WebSocket, un intento tardío
+de WebRTC recibe el 503 de Selkies sin interrumpir el vídeo activo.
 
 ### Elección entre AV1 y H.264
 

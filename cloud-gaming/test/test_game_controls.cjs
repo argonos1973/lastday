@@ -122,9 +122,13 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       await page.evaluate(() => document.exitPointerLock());
       await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement);
     }
-    await page.keyboard.press("Tab");
+    // Back-to-back synthetic Tab events can land in one game tick and
+    // leave the native inventory open for the next controller.
+    await page.keyboard.press("Tab", {delay: 60});
+    await wait(350);
     assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element), "inventory released browser capture");
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab", {delay: 60});
+    await wait(350);
     assert(await page.evaluate(() => document.pointerLockElement === window.webrtcInput.element), "inventory close lost capture");
     console.log("inventory Tab cycle: browser capture retained");
     await release();

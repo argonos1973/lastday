@@ -370,6 +370,7 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
       assert.equal(await child.evaluate(() => pendingFrames()), 0);
       await child.evaluate(() => {
         stream_client.transport = "webrtc";
+        stream_client.path = "relay udp";
         stream_client.codec = "AV1";
         stream_client.decoder = "software";
         window.manual_resolution = false;
@@ -389,9 +390,10 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
         "delayed WebRTC must lower automatic resolution even at 30 FPS and a healthy connection");
       assert.deepEqual(await child.evaluate(() => resizes), [480], "WebRTC must confirm the new size without retrying");
       assert.match(await page.textContent("#stream-status"), /vídeo ≈ 500 ms/);
-      assert.match(await page.textContent("#stream-status"), /WebRTC · AV1 · 30 FPS/);
-      await child.evaluate(() => { window.videoDelay = 40; window.videoDecode = 14; });
+      assert.match(await page.textContent("#stream-status"), /WebRTC · TURN · AV1 · 30 FPS/);
+      await child.evaluate(() => { stream_client.path = "host udp"; window.videoDelay = 40; window.videoDecode = 14; });
       await page.clock.runFor(65000);
+      assert.match(await page.textContent("#stream-status"), /WebRTC · Directo · AV1 · 30 FPS/);
       assert.equal(await child.locator("canvas").evaluate(c => c.height), 480,
         "automatic quality must retain decoding headroom before increasing resolution");
       await child.evaluate(() => { window.videoDecode = 3; window.pausedFrames = true; });
@@ -651,6 +653,7 @@ async function exerciseIdentityGuard(browser) {
   let creates = 0, bound = false, probes = 0;
   await context.route(`${lan}/api/status`, route => {
     probes++;
+    if (probes === 1) return route.abort();
     return route.fulfill({json:{}});
   });
   await context.route(`${origin}/**`, async route => {
@@ -679,6 +682,13 @@ async function exerciseIdentityGuard(browser) {
   try {
     await page.goto(origin);
     await page.waitForSelector("#account-panel:visible");
+    assert.equal(probes, 0, "opening Cloud must not contact the player's LAN");
+    assert.equal(await page.locator("#lan-link").getAttribute("href"), null);
+    await page.click("#lan-check", {timeout:2500});
+    await page.waitForSelector("#lan-check:enabled", {timeout:3500});
+    assert.equal(await page.locator("#lan-link").getAttribute("href"), null);
+    assert(!await page.isVisible("#lan-banner"));
+    await page.click("#lan-check", {timeout:2500});
     await page.waitForSelector("#lan-banner:visible", {timeout:2500});
     assert.equal(await page.locator("#lan-link").getAttribute("href"), lan + "/p/legacy");
     assert.equal(await page.locator("#play").isVisible(), false);
@@ -689,7 +699,7 @@ async function exerciseIdentityGuard(browser) {
     await page.click("#account-submit");
     await page.waitForSelector("#account-active:visible");
     assert.equal(await page.locator("#lan-link").getAttribute("href"), lan + "/");
-    assert.equal(probes, 1, "reuse the reachability check, not the old player link");
+    assert.equal(probes, 2, "reuse the reachability check, not the old player link");
     await page.click("#play");
     await page.waitForSelector("#player-modal:modal #stream[src]");
     assert.equal(creates, 1, "registered account creates exactly one active game");
@@ -697,8 +707,12 @@ async function exerciseIdentityGuard(browser) {
     // the iframe rather than reconnect it or offer to end the other tab's game.
     const second = await context.newPage();
     await second.goto(origin);
+    await second.waitForSelector("#lan-banner:visible", {timeout:2500});
+    assert.equal(await second.locator("#lan-link").getAttribute("href"), lan + "/",
+      "another tab can reuse reachability but never a migration link");
     await second.click("#play");
     await second.waitForSelector("#player-modal:modal #stream[src]");
+    assert.equal(probes, 2, "switching tabs must not repeat a LAN check");
     await page.waitForSelector("#player-modal:not([open]) #stream:not([src])", {state:"attached",timeout:3000});
     assert(await page.isVisible("#play"));
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ldcloud-session")), null);

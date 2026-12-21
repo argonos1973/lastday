@@ -73,9 +73,12 @@ const I18N = {
     "volume-help": "Use the volume control in the streaming side menu. This button will control that setting directly in a future iteration.",
     "mic-help": "Enable the microphone from the streaming side menu when the browser asks for it.",
     "end-confirm": "End the session and free its resources?",
+    direct: "Direct",
+    lanCheck: "Check LAN access",
+    lanRetry: "LAN unavailable. Check again",
     lanTitle: "Fast local connection available",
     lanBody: "This device is on the server's own network. Direct access skips the internet round trip.",
-    lanUse: "Play with low latency"
+    lanUse: "Play on LAN"
   },
   es: {
     eyebrow: "supervivencia multijugador",
@@ -151,9 +154,12 @@ const I18N = {
     "volume-help": "Usa el control de volumen del menú lateral del streaming. En una iteración futura este botón controlará ese ajuste directamente.",
     "mic-help": "Activa el micrófono desde el menú lateral del streaming cuando el navegador lo solicite.",
     "end-confirm": "¿Finalizar la sesión y liberar sus recursos?",
+    direct: "Directo",
+    lanCheck: "Comprobar acceso por LAN",
+    lanRetry: "LAN no disponible. Volver a comprobar",
     lanTitle: "Conexión local rápida disponible",
     lanBody: "Este dispositivo está en la propia red del servidor. El acceso directo evita el rodeo por internet.",
-    lanUse: "Jugar con baja latencia"
+    lanUse: "Jugar por LAN"
   }
 };
 
@@ -400,7 +406,10 @@ function streamReading() {
   const transport = client.transport === "webrtc" ? "WebRTC" : client.transport === "websockets" ? "WebSocket" : "";
   if (!transport) return "";
   const fps = Number.isFinite(child.fps) && child.fps >= 0 ? `${Math.round(child.fps)} FPS` : "";
-  return [transport, client.codec?.toUpperCase(), fps].filter(Boolean).join(" · ");
+  const kind = client.transport === "webrtc" && client.path?.split(" ")[0];
+  const route = kind === "relay" ? "TURN" : kind === "host" && lanOrigin === location.origin ? "LAN"
+    : ["host", "srflx", "prflx"].includes(kind) ? t("direct") : "";
+  return [transport, route, client.codec?.toUpperCase(), fps].filter(Boolean).join(" · ");
 }
 
 function stopVideoTiming() {
@@ -570,34 +579,55 @@ function timeoutSignal(ms) {
   return controller.signal;
 }
 
-let lanProbe;
-async function probeLan(lanUrl, playerLinkPath) {
-  // La sonda solo resuelve si el navegador alcanza el orquestador local y ya
-  // aceptó su certificado HTTPS autofirmado; en cualquier otro caso el banner
-  // permanece oculto y el acceso vía Cloudflare sigue siendo el camino.
-  const banner = $("lan-banner"), link = $("lan-link");
+let lanOrigin, lanPath;
+function showLanLink() {
+  $("lan-link").href = lanOrigin + lanPath;
+  $("lan-check").hidden = true;
+  $("lan-banner").hidden = false;
+}
+
+function offerLan(lanUrl, playerLinkPath) {
+  const check = $("lan-check"), link = $("lan-link"), banner = $("lan-banner");
   let target;
   try { if (lanUrl) target = new URL(lanUrl); } catch { /* Not a LAN endpoint. */ }
-  if (target?.protocol !== "https:" || target.host === location.host) {
-    lanProbe = null;
-    banner.hidden = true;
-    link.removeAttribute("href");
+  const origin = target?.protocol === "https:" ? target.origin : null;
+  lanPath = playerLinkPath || "/";
+  if (origin === lanOrigin) {
+    // A login can invalidate the migration link even during a pending check.
+    if (!banner.hidden) link.href = origin + lanPath;
     return;
   }
-  // Probe on the first status. Reuse reachability, never the previous
-  // account's migration link: login can change between probes.
-  link.href = lanUrl + (playerLinkPath || "/");
-  const now = performance.now();
-  if (lanProbe?.url === lanUrl && now - lanProbe.at < 30000) return;
-  if (lanProbe?.url !== lanUrl) banner.hidden = true;
-  const probe = lanProbe = { url: lanUrl, at: now };
-  try {
-    await fetch(lanUrl + "/api/status", { mode: "no-cors", cache: "no-store", signal: timeoutSignal(2500) });
-    if (probe === lanProbe) banner.hidden = false;
-  } catch {
-    if (probe === lanProbe) banner.hidden = true;
-  }
+  lanOrigin = origin;
+  banner.hidden = true;
+  link.removeAttribute("href");
+  if (!check) return; // A cached landing page has no opt-in button.
+  check.hidden = !origin || origin === location.origin;
+  check.disabled = false;
+  check.dataset.i18n = "lanCheck";
+  check.textContent = t("lanCheck");
+  if (check.hidden) return;
+  // Share only recent reachability, never a player link or a route preference.
+  const age = Date.now() - Number(localStorage.getItem("ldcloud-lan-ok:" + origin));
+  if (age >= 0 && age < 30000) showLanLink();
 }
+
+$("lan-check")?.addEventListener("click", async function probeLan() {
+  const origin = lanOrigin;
+  if (!origin || origin === location.origin) return;
+  this.disabled = true;
+  try {
+    await fetch(origin + "/api/status", { mode: "no-cors", credentials: "omit", referrerPolicy: "no-referrer",
+      cache: "no-store", signal: timeoutSignal(2500) });
+    if (origin !== lanOrigin) return;
+    showLanLink();
+    try { localStorage.setItem("ldcloud-lan-ok:" + origin, String(Date.now())); } catch { /* This tab only. */ }
+  } catch {
+    if (origin !== lanOrigin) return;
+    this.dataset.i18n = "lanRetry";
+    this.textContent = t("lanRetry");
+    this.disabled = false;
+  }
+});
 
 let waiting = null;
 function cancelWait() {
@@ -618,7 +648,7 @@ async function refresh() {
     $("server-state").textContent = s.public_access ? t("online") : t("closed");
     $("players").textContent = s.sessions_active + " / " + s.max_sessions;
     $("available").textContent = s.sessions_available;
-    probeLan(s.lan_url, s.player_link);
+    offerLan(s.lan_url, s.player_link);
     renderAccount(s.account);
     // Share the landing poll. A late status cannot start a second admission.
     if (pending && pending === waiting) {
