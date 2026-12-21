@@ -7,6 +7,7 @@ const NORTH := [Vector2(10,-40), Vector2(10,-26), Vector2(4,-20), Vector2(4,-14)
 const WEST := [Vector2(0,-6), Vector2(-10,0), Vector2(-12,6), Vector2(-12,12), Vector2(-6,18), Vector2(0,18)]
 const EAST := [Vector2(0,-6), Vector2(10,-2), Vector2(12,6), Vector2(12,10), Vector2(6,16), Vector2(0,18)]
 const SOUTH := [Vector2(0,18), Vector2(-8,26), Vector2(-8,40)]
+const SUMMITS := [Vector2(-88,10), Vector2(-44,106)]
 
 class Residents extends SurvivorBotManager:
 	var night := false
@@ -30,8 +31,16 @@ func run() -> void:
 	check(world._is_player_in_house(point(WEST[0])), "The great hall is a real refuge")
 	if not failures:
 		check_presentation(world, "caves")
-		for path in [Caves.SURFACE, "res://scripts/SouthCaveDetails.gd", "res://assets/models/environment/east_coast/hand_pump.glb", world.BED_MODEL_PATH]:
+		for path in [Caves.SURFACE, "res://scripts/SouthCaveDetails.gd", Caves.DIR + "cave_growth.glb",
+				Caves.DIR + "cave_leaves.png", Caves.DIR + "east_coast/hand_pump.glb", world.BED_MODEL_PATH]:
 			check(not ResourceLoader.has_cached(path), "No dedicated load of " + path)
+		for lip: Vector2 in Caves.MOUTHS:
+			var flanks := {}
+			for tree: Dictionary in world._tree_entries_by_id.values():
+				var delta: Vector3 = tree.pos - point(lip)
+				if Vector2(delta.x, delta.z).length() < 14 and absf(delta.x) > 3:
+					flanks[signf(delta.x)] = true
+			check(flanks.size() == 2, "Harvestable trees flank the rock at %s" % lip)
 		print("CAVE nav=", world.bot_nav.get_class())
 		await _traverse(world)
 		await _bots(world)
@@ -49,7 +58,17 @@ func _traverse(world: World) -> void:
 	actor.collision_mask = 5
 	await physics_frame
 	var space := world.get_world_3d().direct_space_state
-	for route: Array in [NORTH, WEST, EAST, SOUTH]:
+	for peak: Vector2 in SUMMITS:
+		var foot := point(peak)
+		var roof := space.intersect_ray(PhysicsRayQueryParameters3D.create(foot + Vector3.UP * 50, foot, 1))
+		var flight := space.intersect_ray(PhysicsRayQueryParameters3D.create(foot + Vector3.UP * 50, foot, world.MountainRidge.AIRCRAFT_LAYER))
+		check(Caves.inside(foot) and not roof.is_empty() and roof.position.y > 15.0
+			and not flight.is_empty() and absf(roof.position.y - flight.position.y) < .01
+			and absf(roof.position.y - world._get_ground_height(foot)) < .01
+			and absf(world._get_exact_ground_y(foot.x,foot.z,roof.position.y + .5) - roof.position.y) < .01
+			and absf(world._get_exact_ground_y(foot.x,foot.z) - foot.y) < .01,
+			"Walk under intact mountain terrain, not on the summit at %s" % peak)
+	for route: Array in [NORTH, WEST, EAST, SOUTH, Caves.DEEP_ROUTE]:
 		actor.position = point(route.front())
 		var clear := true
 		var covered := 0
@@ -66,6 +85,7 @@ func _traverse(world: World) -> void:
 				samples += 1
 				var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP, p - Vector3.UP, 5))
 				clear = clear and not floor_hit.is_empty() and absf(floor_hit.position.y - p.y) < .03 \
+					and absf(world._get_exact_ground_y(p.x,p.z) - p.y) < .03 \
 					and not world.is_bot_blocked_at(p, .42) and not world.SouthValley.on_road(p, 4.0) \
 					and not world.SouthValley.farm_clearing(p) and world.get_river_depth_at(p) == 0
 				if world._is_player_in_house(p):
@@ -80,6 +100,14 @@ func _traverse(world: World) -> void:
 			if not clear:
 				break
 		check(clear and samples > 35 and covered > 30, "Continuous player and bot clearance %s: %d samples, %d under rock" % [route.front(), samples, covered])
+		if route == Caves.DEEP_ROUTE:
+			check(covered == samples, "The mountain loop has no exposed gaps or new entrances")
+	for nav in [world.bot_nav, world.bot_dry_nav]:
+		for start: Vector2 in [WEST[2], SOUTH[1]]:
+			for summit: Vector2 in SUMMITS:
+				var route: Array = nav.find_path(point(start), point(summit))
+				check(not route.is_empty() and route.back().distance_to(point(summit)) < 1,
+					"Reach the gallery under %s from %s" % [summit, start])
 	for mouth in [point(NORTH.front()), point(SOUTH.back())]:
 		check(not world._is_player_in_house(mouth), "No shelter on the approach at %s" % mouth)
 		for nav in [world.bot_nav, world.bot_dry_nav]:
@@ -144,7 +172,8 @@ func _bots(world: World) -> void:
 		check(refuge.is_finite() and world._is_player_in_house(refuge) and Caves.inside(refuge)
 			and mgr._bot_is_sheltered(b, refuge) and world._is_loot_sheltered(refuge), "Bot selects the same dry chamber as the player from " + key)
 	proxy.position = point(NORTH.front())
-	for pair in [["west gallery",point(WEST[2])], ["south room",point(SOUTH[0])], ["east spring",point(EAST[2])],
+	for pair in [["west gallery",point(WEST[2])], ["west mountain",point(SUMMITS[0])],
+			["south mountain",point(SUMMITS[1])], ["south room",point(SOUTH[0])], ["east spring",point(EAST[2])],
 			["north room",point(NORTH.back())], ["south exit",point(SOUTH.back())]]:
 		var ok := await _walk(mgr, b, pair[1])
 		check(ok, "Bot traverses " + pair[0] + " without warping or crossing a wall")
@@ -188,7 +217,8 @@ func _overnight(world: World, mgr: Residents, b: Dictionary) -> void:
 		"Exhausted bot independently walks into the south chamber and remembers its camp")
 	check(mgr._bot_is_sheltered(b, proxy.position) and mgr._is_bot_wolf_protected(b)
 		and world._is_wolf_victim_protected(proxy.position, proxy), "Resident is dry and protected from wild predators")
-	check(b.sleeping and proxy.position.is_equal_approx(free_bed), "Bot sleeps on the free cot, not on the offline camper")
+	check(b.sleeping and proxy.position.is_equal_approx(free_bed) and is_equal_approx(b.rot, Caves.cot_yaw(free_bed)),
+		"Bot sleeps along the free cot, not on the offline camper")
 	if not b.sleeping or b.shelter_id != id:
 		return
 	var before := st.sleep

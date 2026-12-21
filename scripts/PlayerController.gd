@@ -12,6 +12,7 @@ class_name PlayerController
 @export var strap_debug_points: bool = false
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
+const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const RoadFooting = preload("res://scripts/RoadFooting.gd")
 const ConsumptionPose = preload("res://scripts/ConsumptionPose.gd")
 const SurvivalStatsScript = preload("res://scripts/SurvivalStats.gd")
@@ -2704,6 +2705,8 @@ func _input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT and _is_aiming:
 			_toggle_aim()
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not _aerial_camera:
+		if is_sleeping_on_bed and SouthCaves.on_cot(_bed_sleep_position):
+			return
 		rotate_y(-event.relative.x * mouse_sensitivity)
 		_turn_input = clamp(event.relative.x, -80.0, 80.0)
 		_pitch = clamp(_pitch - event.relative.y * mouse_sensitivity, deg_to_rad(-78.0), deg_to_rad(78.0))
@@ -8433,6 +8436,8 @@ func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 		is_sleeping_on_bed = true
 		_bed_sleep_position = bed_pos
 		global_position = bed_pos
+		if SouthCaves.on_cot(bed_pos):
+			rotation.y = SouthCaves.cot_yaw(bed_pos)
 		if collision_mask != 0:
 			_saved_collision_mask = collision_mask
 		collision_mask = 0

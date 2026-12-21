@@ -8910,7 +8910,7 @@ func _create_map() -> void:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 	await _create_rocky_foothills()
-	SouthValley.build_relief(self)
+	SouthValley.build_relief(self, true)
 	if not is_server:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
@@ -18045,7 +18045,7 @@ func _apply_material_recursive(node: Node, mat: Material) -> void:
 	for child in node.get_children():
 		_apply_material_recursive(child, mat)
 
-func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, _color: Color) -> void:
+func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, radius_z: float, height: float, yaw: float, _color: Color, hollow := false) -> void:
 	if CityExpansion.reserves_terrain(pos, maxf(radius_x, radius_z)): return
 	if _is_near_road(pos, maxf(radius_x, radius_z)+5.0): return
 	# The former eastern backdrop overlaps the new northern beach and sea.
@@ -18079,6 +18079,10 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 	# the terrain. The dedicated server has no cosmetic RNG to share.
 	for _sample in 6 * 18:
 		_world_rng.randf_range(0.78, 1.18)
+	# The two pierced slopes are baked with the karst. The uncut height map
+	# still describes the outdoor surface, but would seal each underground pass.
+	if hollow:
+		return
 	var body := StaticBody3D.new()
 	body.position = pos
 	body.rotation.y = hill.yaw_rad
@@ -19917,14 +19921,15 @@ func _harvest_site(original: Vector3, fruit: bool, river := false) -> Vector3:
 	return original
 
 func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
-	if south_caves != null and SouthCaves.BOUNDS.has_point(Vector2(x,z)):
+	if south_caves != null and SouthCaves.clearing(Vector3(x,0,z), 1.5):
 		var section := SouthCaves.section(Vector2(x,z))
-		if section.b > -1.5:
-			# A sky probe is the walking surface for bots. Only a drop from
-			# above the outcrop can land on the far side of the roof.
-			if from_y < 400.0 and section.a > 0 and from_y > section.a + SouthCaves.ORIGIN.y:
-				return section.a + SouthCaves.ORIGIN.y
-			return maxf(RiverTerrain.DRY_HEIGHT, _get_ground_height(Vector3(x,0,z)))
+		# A sky probe is the walking surface for bots. Only a drop from
+		# above the outcrop can land on the far side of the roof.
+		if from_y < 400.0 and section.a > 0 and from_y > section.a + SouthCaves.ORIGIN.y:
+			return maxf(section.a + SouthCaves.ORIGIN.y, _get_ground_height(Vector3(x,0,z)))
+		if section.g > 0:
+			return RiverTerrain.DRY_HEIGHT
+		return maxf(RiverTerrain.DRY_HEIGHT, _get_ground_height(Vector3(x,0,z)))
 	if Coast.BOUNDS.has_point(Vector2(x,z)):
 		var bed := east_ground_hit(Vector3(x,0,z))
 		if not bed.is_empty():
@@ -20479,6 +20484,7 @@ func _create_forest(data_only := false) -> void:
 		site.y = _get_ground_height(site)
 		_alpine_forest.replace(self, site, all_tree_positions, data_only)
 	_alpine_forest.foothills.clear()
+	SouthCaves.plant_fringe(self, batch_transforms, all_tree_positions, data_only)
 	_alpine_forest.index_harvest(self)
 	if data_only:
 		_hide_depleted_forest_trees()

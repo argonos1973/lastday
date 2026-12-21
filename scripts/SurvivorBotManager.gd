@@ -17938,6 +17938,7 @@ func _bot_try_start_sleep(b: Dictionary, is_night: bool) -> bool:
 		var cot: Vector3 = world.south_caves.free_cot(home, proxy)
 		if cot.is_finite():
 			b.pos = cot
+			b.rot = SouthCaves.cot_yaw(cot)
 			proxy.global_position = cot
 	b["sleeping"] = true
 	PlanManager.sync(self, b, Time.get_ticks_msec())

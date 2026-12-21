@@ -4,6 +4,8 @@ render_mode diffuse_burley;
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D granite_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D moss_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_height : filter_linear_mipmap, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform vec2 spring;
@@ -28,7 +30,7 @@ void fragment() {
 	vec3 face = vec3(p.x, -p.y, p.z);
 	face.y += .14 * face.x - .08 * face.z;
 	float patches = texture(variation, p.xz * .044 + p.y * .013).r;
-	vec3 bedding = face * vec3(.131, .18, .131) + .22 * patches;
+	vec3 bedding = face * vec3(.163, .21, .163) + .051 * patches;
 	vec3 detail = face * .55;
 	vec3 coarse = stone(rock_albedo, bedding, weights);
 	vec3 fine = stone(granite_albedo, detail, weights);
@@ -37,15 +39,13 @@ void fragment() {
 	float cavities = smoothstep(.14, .63, height);
 	vec3 slate = mix(coarse, fine, .18 + .24 * patches);
 	slate = mix(vec3(dot(slate, vec3(.23,.67,.1))), slate, .4);
-	vec3 col = slate * mix(vec3(.74,.84,.89), vec3(1.17,1.04,.91), patches);
-	col *= mix(.5, 1.12, cavities);
+	vec3 col = slate * mix(vec3(.87,.91,.87), vec3(1.17,1.09,.98), patches);
+	col *= mix(.59, 1.13, cavities);
 	float seepage = texture(variation, vec2((p.x - p.z) * .19, p.y * .031)).r;
-	float damp = smoothstep(.54,.78,seepage) * (1.0 - smoothstep(.48,.91,n.y));
-	float moss = smoothstep(.47,.71, patches) * (1.0 - COLOR.r) * smoothstep(-.2,.95,n.y);
-	col *= mix(vec3(1), vec3(.51,.68,.32), moss);
+	float damp = smoothstep(.54,.78,seepage) * (1.0 - smoothstep(.48,.91,n.y)) * .52;
 	if (COLOR.b > .5) {
-		// Keep the pebble relief of the valley floor, not the green turf.
-		// Only the runoff by the pump should reflect the sky like wet stone.
+		// Carry the same leaf litter through the threshold, not a dark road
+		// that points to the entrance from outside.
 		vec3 soil = texture(soil_albedo, p.xz * .195).rgb;
 		float gravel = dot(soil, vec3(.46,.37,.17));
 		float silt = texture(variation, p.xz * .024).r;
@@ -55,15 +55,25 @@ void fragment() {
 		height = gravel + height * .16;
 		float runoff = 1.0 - smoothstep(.8, 3.9, length((p.xz - spring) * vec2(.95,1.35)) + patches);
 		damp = (.09 + .14 * silt + .63 * runoff) * COLOR.r;
+		vec3 litter = texture(leaf_albedo, (MODEL_MATRIX[3].xz + p.xz) * .45).rgb;
+		col = mix(litter * vec3(.78, .71, .55), col, smoothstep(.02,.84,COLOR.r));
+	} else {
+		// Soft moss on sheltered shelves breaks into lichen on the dry faces.
+		float pockets = texture(variation, vec2(p.x + .74 * p.y, p.z - .53 * p.y) * .133).r;
+		float shelter = .46 * patches + .33 * pockets + .21 * seepage + .25 * n.y;
+		shelter += .18 * (1.0 - smoothstep(.0, 3.4, p.y)) - .16 * cavities;
+		float moss = smoothstep(.41, .62, shelter) * (1.0 - COLOR.r) * smoothstep(-.6,-.02,n.y);
+		vec3 velvet = stone(moss_albedo, face * .39, weights) * vec3(.82, .95, .76);
+		col = mix(col, velvet * (.53 + .93 * height), moss * .89);
 	}
 	vec3 r1 = cross(dFdy(VERTEX), NORMAL);
 	vec3 r2 = cross(NORMAL, dFdx(VERTEX));
 	float det = dot(dFdx(VERTEX), r1);
 	vec3 slope = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
-	NORMAL = normalize(abs(det) * NORMAL - slope * mix(.26, .038, COLOR.b));
-	ALBEDO = col * (1.0 - .25 * damp) * mix(.42, 1.0, COLOR.g);
-	AO = mix(1.0, .14, COLOR.r);
+	NORMAL = normalize(abs(det) * NORMAL - slope * mix(.102, .038, COLOR.b));
+	ALBEDO = col * (1.0 - .21 * damp) * mix(.54, 1.0, COLOR.g);
+	AO = mix(1.0, .20, COLOR.r);
 	AO_LIGHT_AFFECT = 0.0;
 	ROUGHNESS = mix(.93, .43, damp);
-	SPECULAR = mix(.18, .46, damp);
+	SPECULAR = mix(.14, .29, damp);
 }

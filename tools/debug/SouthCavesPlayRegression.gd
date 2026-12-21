@@ -4,7 +4,7 @@ extends "res://tools/debug/ServerWorldRegression.gd"
 const Caves = preload("res://scripts/SouthCaves.gd")
 const HOME := "cave_cache_north"
 const PIT := "cave_fire_north"
-const REST := Caves.ORIGIN + Vector3(-4,0,-8)
+const REST := Caves.ORIGIN + Caves.CAMPS[HOME]["rest"]
 const WEST := Caves.ORIGIN + Vector3(-12,0,6)
 
 class Player extends PlayerController:
@@ -157,16 +157,39 @@ func _furnishings(world: World, actor: PlayerController) -> void:
 	layer.queue_free()
 	await process_frame
 	for bed: BedInteractable in world.south_caves.beds:
-		actor.position = REST if bed.global_position.z < Caves.ORIGIN.z else Caves.ORIGIN + Vector3(3.6,0,20)
+		var camp: Dictionary = Caves.CAMPS[HOME if bed.global_position.z < Caves.ORIGIN.z else "cave_cache_south"]
+		actor.position = Caves.ORIGIN + camp.rest
 		actor.stats.sleep = 12.0
 		check(aim(actor, bed), "Bed is reachable from its aisle: " + bed.name)
 		actor._interact()
 		actor._physics_process(.15)
 		check(actor.is_sleeping_on_bed and actor.global_position.is_equal_approx(bed.bed_position)
 			and actor.stats.sleep > 12.0 and world._is_player_in_house(actor.position), "Sleep and recover on " + bed.name)
+		_check_sleep_pose(actor, bed)
 		actor.stop_sleep()
 		check(actor.collision_mask == 5 and not actor.test_move(actor.global_transform, Vector3.RIGHT * .03),
 			"Wake with full collision and clearance")
+
+func _check_sleep_pose(actor: PlayerController, bed: BedInteractable) -> void:
+	var frame := AABB()
+	for child in bed.get_parent().get_children():
+		if child.scene_file_path != World.BED_MODEL_PATH or child.position.distance_to(bed.position) > 1:
+			continue
+		var visual: MeshInstance3D = child.find_children("*", "MeshInstance3D", true, false).front()
+		frame = visual.global_transform * visual.get_aabb()
+	var player := actor.third_person_animation_player
+	var skel := actor._find_skeleton(actor.third_person_model)
+	var fits := frame.size.x > 3 and frame.size.z > 1.3 and Caves.on_cot(actor.position)
+	player.advance(.4)
+	for sample in 12:
+		player.seek(player.current_animation_length * sample / 12.0, true)
+		skel.force_update_all_bone_transforms()
+		for i in skel.get_bone_count():
+			var bone := skel.to_global(skel.get_bone_global_pose(i).origin)
+			var delta := (bone - frame.get_center()).abs()
+			fits = fits and delta.x < frame.size.x * .5 - .08 and delta.z < frame.size.z * .5 - .08 \
+				and bone.y < actor.position.y + .65
+	check(fits, "Whole sleeping animation fits the rendered frame: " + bed.name)
 
 func _flames(world: World, actor: PlayerController) -> void:
 	var pit: WorldAction = world.world_actions_by_id[PIT]

@@ -4,20 +4,31 @@ extends StaticBody3D
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 const ORIGIN := Vector3(-172, .1, 956)
-const HALF := Vector2(32, 44)
-const BOUNDS := Rect2(Vector2(ORIGIN.x, ORIGIN.z) - HALF, HALF * 2)
+const OFFSET := Vector2(-108,-44)
+const BOUNDS := Rect2(Vector2(ORIGIN.x, ORIGIN.z) + OFFSET, Vector2(140,170))
 const DIR := "res://assets/models/environment/"
 const COLLISION := DIR + "south_caves_collision.res"
 const SURFACE := DIR + "south_caves.res"
 const SAMPLES := 3
-const CHAMBERS := [Vector3(0,0,-6), Vector3(-12,0,6), Vector3(12,0,6), Vector3(0,0,18)]
-const RADII := [8.6, 7.2, 7.1, 7.7]
-const PASSAGES := [
+const MOUTHS := [Vector2(10,-35), Vector2(-8,35)]
+const CHAMBERS := [
+	Vector3(0,0,-6), Vector3(-12,0,6), Vector3(12,0,6), Vector3(0,0,18),
+	Vector3(-88,0,10), Vector3(-44,0,106),
+]
+const RADII := [8.6, 7.2, 7.1, 7.7, 6.4, 7.4]
+const DEEP_ROUTE := [
+	Vector2(-12,6), Vector2(-26,4), Vector2(-38,10), Vector2(-54,6), Vector2(-70,12), Vector2(-88,10),
+	Vector2(-82,24), Vector2(-72,28), Vector2(-66,42), Vector2(-58,52), Vector2(-64,70),
+	Vector2(-50,84), Vector2(-44,106), Vector2(-32,92), Vector2(-30,78), Vector2(-38,60),
+	Vector2(-32,46), Vector2(-22,40), Vector2(-18,30), Vector2(-8,26),
+]
+const SHALLOW_ROUTES := [
 	[Vector2(10,-41), Vector2(10,-26), Vector2(4,-20), Vector2(4,-14), Vector2(0,-6)],
 	[Vector2(0,-6), Vector2(-10,0), Vector2(-12,6), Vector2(-12,12), Vector2(-6,18), Vector2(0,18)],
 	[Vector2(0,-6), Vector2(10,-2), Vector2(12,6), Vector2(12,10), Vector2(6,16), Vector2(0,18)],
 	[Vector2(0,18), Vector2(-8,26), Vector2(-8,41)],
 ]
+const PASSAGES := SHALLOW_ROUTES + [DEEP_ROUTE]
 const PUMP := Vector3(15.6,0,3.8)
 const PUMP_ID := "cave_pump_spring"
 const PUMP_STAND := ORIGIN + PUMP + Vector3(0,0,1.8)
@@ -25,16 +36,19 @@ const PUMP_STAND := ORIGIN + PUMP + Vector3(0,0,1.8)
 const CAMPS := {
 	"cave_cache_north": {
 		"rest": Vector3(-4,0,-8), "chest": Vector3(-5.7,0,-8),
-		"beds": [Vector3(-4.9,0,-9.55), Vector3(-4.9,0,-6.45)],
+		"beds": [Vector3(-4.6,0,-10), Vector3(-4.6,0,-6)],
 		"pit": Vector3(-.45,0,-12.65), "fire_id": "cave_fire_north",
 	},
 	"cave_cache_south": {
-		"rest": Vector3(3.6,0,20), "chest": Vector3(5.2,0,20),
-		"beds": [Vector3(4.35,0,18.45), Vector3(4.35,0,21.55)],
+		"rest": Vector3(3.6,0,20.25), "chest": Vector3(5.2,0,20.25),
+		"beds": [Vector3(4.35,0,18.55), Vector3(4.1,0,22)],
 		"pit": Vector3(.1,0,23.75), "fire_id": "cave_fire_south",
 	},
 }
-const MATTRESS := .49
+# Imported frame, mattress top and headboard, in the same units on both peers.
+const COT_SCALE := Vector3(1.64, 1.55, 1.77)
+const COT_SIZE := Vector3(2.07, .45, .87) * COT_SCALE
+const HEADBOARD := .80 * COT_SCALE.y
 const STORE_REACH := 3.5
 const STORE_CAPACITY := 18
 # Stop in the aisle. The normal 1.8 m tolerance can put a sleeper back
@@ -84,10 +98,35 @@ static func clearing(pos: Vector3, margin: float = 0.0) -> bool:
 	var p := Vector2(pos.x, pos.z)
 	if not BOUNDS.has_point(p):
 		return false
-	var local := pos - ORIGIN
-	if (local.z < -29 and absf(local.x - 10) < 3.6) or (local.z > 29 and absf(local.x + 8) < 3.6):
-		return true
+	var local := p - Vector2(ORIGIN.x, ORIGIN.z)
+	for lip: Vector2 in MOUTHS:
+		if absf(local.y - lip.y) < 10 and absf(local.x - lip.x) < 3.6:
+			return true
 	return section(p).b >= -margin
+
+# A separate forest pass keeps the valley seed and the original tree IDs.
+# Use real batched trees so felling, flight collision and regrowth still agree.
+static func plant_fringe(world, batches: Array, trunks: Array, data_only: bool) -> void:
+	if batches.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GameConst.WORLD_SEED ^ 71490
+	# Start at the exposed shoulders, then fill the longer foothills.
+	var shoulders := [Vector2(14.3,-40.1), Vector2(5.8,-42.2), Vector2(-3.8,42.65), Vector2(-14.5,47)]
+	for i in range(-shoulders.size(), 1600):
+		var xz: Vector2 = shoulders[i] if i < 0 else Vector2(rng.randf_range(-105,31), rng.randf_range(-44,122))
+		var p := ORIGIN + Vector3(xz.x, 0, xz.y)
+		var cut := section(Vector2(p.x, p.z))
+		if cut.b < -11 or cut.r < 1.2 or clearing(p, 1.6) or world._alpine_forest.crowded(world, p, 3.1):
+			continue
+		if not world._can_place_ground_vegetation(p, 2) or world._is_near_road(p, 3) or world.get_river_depth_at(p) > 0:
+			continue
+		p.y = world._get_ground_height(p)
+		var variant: int = world._pick_forest_tree_variant(rng)
+		var entry: Dictionary = world._forest_tree_meshes[variant]
+		var scale := rng.randf_range(8.0, 17.5) / float(entry.height)
+		var basis := Basis.from_euler(Vector3(deg_to_rad(entry.get("up_fix_deg", -90.0)), 0, rng.randf()*TAU))
+		world._append_forest_tree(batches, trunks, variant, Transform3D(basis.scaled(Vector3.ONE * scale), p), data_only)
 
 static func inside(pos: Vector3) -> bool:
 	var p := Vector2(pos.x, pos.z)
@@ -96,13 +135,20 @@ static func inside(pos: Vector3) -> bool:
 	var cut := section(p)
 	return cut.g > 0.0 and pos.y < ORIGIN.y + cut.g
 
+# The sleeping clip spans 2.90 x 1.13 m at this yaw. Its root is off the
+# centreline, on opposite sides of the mattress in the two mirrored camps.
+static func cot_position(centre: Vector3) -> Vector3:
+	return ORIGIN + centre + Vector3(0, COT_SIZE.y + .07, signf(centre.x) * .49)
+
+static func cot_yaw(pos: Vector3) -> float:
+	return (PI if pos.x < ORIGIN.x else 0.0) - deg_to_rad(12)
+
 static func on_cot(pos: Vector3) -> bool:
 	if not BOUNDS.has_point(Vector2(pos.x, pos.z)):
 		return false
-	var foot := pos - ORIGIN - Vector3.UP * MATTRESS
 	for camp: Dictionary in CAMPS.values():
 		for bed: Vector3 in camp.beds:
-			if foot.distance_squared_to(bed) < .01:
+			if pos.distance_squared_to(cot_position(bed)) < .01:
 				return true
 	return false
 
@@ -133,12 +179,21 @@ func setup(world, server: bool) -> void:
 		_camp(world, id, CAMPS[id])
 	Supplies.hand_pump(world, server, "spring", ORIGIN + PUMP, "cave_pump_")
 	if not server:
-		var stone := MeshInstance3D.new()
-		stone.mesh = load(SURFACE)
-		stone.material_override = _stone_material()
-		stone.visibility_range_end = 740
-		stone.visibility_range_end_margin = 35
-		add_child(stone)
+		var surface := load(SURFACE)
+		var material := _stone_material(world)
+		for tile: ArrayMesh in surface.get_meta("tiles"):
+			var stone := MeshInstance3D.new()
+			stone.mesh = tile
+			stone.material_override = material
+			stone.lod_bias = .26
+			stone.visibility_range_end = 740
+			stone.visibility_range_end_margin = 35
+			add_child(stone)
+		for slope: ArrayMesh in surface.get_meta("slopes"):
+			var ridge := MeshInstance3D.new()
+			ridge.mesh = slope
+			ridge.material_override = MaterialFactory.make_mountain_terrain_material()
+			add_child(ridge)
 		load("res://scripts/SouthCaveDetails.gd").new().build(self, world)
 
 func _camp(world, id: String, camp: Dictionary) -> void:
@@ -156,16 +211,19 @@ func _camp(world, id: String, camp: Dictionary) -> void:
 	for p: Vector3 in camp.beds:
 		var bed := Cot.new()
 		bed.name = "CaveBed%d" % beds.size()
-		bed.position = p + Vector3.UP * MATTRESS
-		bed.bed_position = ORIGIN + bed.position
+		bed.position = p + Vector3.UP * HEADBOARD * .5
+		bed.bed_position = cot_position(p)
 		var col := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(2.3, 1.05, 1.1)
+		box.size = Vector3(COT_SIZE.x, HEADBOARD, COT_SIZE.z) + Vector3(.16, .1, .16)
 		col.shape = box
 		bed.add_child(col)
 		add_child(bed)
 		beds.append(bed)
-		_box(world, p, Vector3(2.14, MATTRESS, .92))
+		_box(world, p, COT_SIZE)
+		# Cover the ends without expanding the centre blocker into the aisle.
+		for side in [-1, 1]:
+			world._register_wildlife_blocker(ORIGIN + p + Vector3.RIGHT * side * (COT_SIZE.x - COT_SIZE.z) * .5, COT_SIZE.z * .5)
 	if not world.is_action_depleted(camp.fire_id):
 		world._net_campfire_built(camp.fire_id, ORIGIN + camp.pit)
 
@@ -198,7 +256,7 @@ func fire_site(pos: Vector3) -> Vector3:
 		if local.distance_to(camp.chest) < 1.4:
 			return Vector3.INF
 		for bed: Vector3 in camp.beds:
-			if local.distance_to(bed) < 1.8:
+			if ((local - bed).abs() - COT_SIZE * .5).max(Vector3.ZERO).length() < .9:
 				return Vector3.INF
 		# The ring is permanent, the load of firewood is not.
 		if local.distance_to(camp.pit) < 1.25:
@@ -325,11 +383,12 @@ func clip_camera(feet: Vector3, target: Vector3) -> Vector3:
 			result = result.move_toward(eye, .2)
 	return result
 
-func _stone_material() -> ShaderMaterial:
+func _stone_material(world) -> ShaderMaterial:
 	var mountain := MaterialFactory.make_mountain_terrain_material(true)
 	var stone := ShaderMaterial.new()
 	stone.shader = load("res://shaders/south_caves.gdshader")
 	stone.set_shader_parameter("spring", Vector2(PUMP.x, PUMP.z))
-	for key in ["rock_albedo", "rock_height", "soil_albedo", "granite_albedo", "variation"]:
+	stone.set_shader_parameter("moss_albedo", load(world.TEX_BASE_MOSS))
+	for key in ["rock_albedo", "rock_height", "soil_albedo", "granite_albedo", "variation", "leaf_albedo"]:
 		stone.set_shader_parameter(key, mountain.get_shader_parameter(key))
 	return stone

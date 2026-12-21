@@ -1,7 +1,6 @@
 extends RefCounted
 ## Client only. Everything below is in the same local frame as the rock.
 const Caves = preload("res://scripts/SouthCaves.gd")
-const Understory = preload("res://scripts/ForestUnderstory.gd")
 const COAST := "res://assets/models/environment/east_coast/"
 var rng := RandomNumberGenerator.new()
 var cave: Caves
@@ -17,6 +16,7 @@ func build(site: Caves, world) -> void:
 			var cot: Node3D = bed.instantiate()
 			cot.position = p
 			cot.rotation.y = facing
+			cot.scale = Caves.COT_SCALE
 			cave.add_child(cot)
 			for mesh: MeshInstance3D in cot.find_children("*", "MeshInstance3D", true, false):
 				mesh.visibility_range_end = 54
@@ -26,7 +26,6 @@ func build(site: Caves, world) -> void:
 		chest.rotation.y = facing
 		chest.visibility_range_end = 54
 		cave.add_child(chest)
-		_light(chest.transform * Vector3(.16, 1.05, -.39), Color("ffbc71"), 3.4, 10)
 	_hearths(world)
 	# Cool, low light bounced from the mouths gives the bends a silhouette
 	# without revealing the beds from outside or adding a source of heat.
@@ -34,8 +33,15 @@ func build(site: Caves, world) -> void:
 		_light(p, Color("a2c7e9"), 1.35, 12)
 	_light(Vector3(13.8,3.8,4.8), Color("88cae0"), 2.3, 12)
 	_light(Vector3(-14,3.5,7), Color("9dc5cc"), 1.9, 12)
+	# Pick out the two bends under the summits; leave the long runs dark.
+	_light(Vector3(-86,4.8,13), Color("a6bebf"), .87, 11)
+	_light(Vector3(-41,4.1,105), Color("99b6cf"), .95, 12)
 	_entrances()
-	_flowstone()
+	var kit := (load("res://assets/models/environment/field_camp/field_camp.glb") as PackedScene).instantiate()
+	# Separate batches keep the far chambers out of the entrance draws.
+	for area in [Rect2(-22,-37,44,74), Rect2(-99,-4,77,41), Rect2(-84,37,73,79)]:
+		_flowstone(kit.get_node("Scree").mesh, area)
+	kit.free()
 
 func _hearths(world) -> void:
 	# Keep the ash and stones in the cave mesh group, not under the
@@ -70,12 +76,11 @@ func _light(p: Vector3, tint: Color, energy: float, radius: float) -> void:
 	light.distance_fade_length = 12
 	cave.add_child(light)
 
-# One mesh shared by both field lockers, including straps, hasp and lamp.
+# One mesh shared by both field lockers, including straps and hasp.
 func _locker() -> ArrayMesh:
 	var boards := SurfaceTool.new()
 	var iron := SurfaceTool.new()
-	var glass := SurfaceTool.new()
-	for tool in [boards, iron, glass]:
+	for tool in [boards, iron]:
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var wood := StandardMaterial3D.new()
 	wood.albedo_texture = load(COAST + "cay_wood_floor_deck_diff_4k.webp")
@@ -90,11 +95,6 @@ func _locker() -> ArrayMesh:
 	metal.metallic = .65
 	metal.roughness = .46
 	iron.set_material(metal)
-	var hot := StandardMaterial3D.new()
-	hot.emission_enabled = true
-	hot.emission = Color("ffb24c")
-	hot.emission_energy_multiplier = 4.0
-	glass.set_material(hot)
 	var box := BoxMesh.new()
 	_box(iron, box, Vector3(0,.32,0), Vector3(.68,.61,1.18))
 	for i in 5:
@@ -107,16 +107,8 @@ func _locker() -> ArrayMesh:
 		_box(iron, box, Vector3(0,y,0), Vector3(.743,.037,1.24))
 	_box(iron, box, Vector3(.38,.49,0), Vector3(.026,.22,.115))
 	_box(iron, box, Vector3(.405,.46,0), Vector3(.06,.05,.065))
-	var base := Vector3(0,.659,-.425)
-	_cylinder(iron, base, .085, .123, .095)
-	_cylinder(glass, base + Vector3.UP * .085, .186, .066, .049)
-	_cylinder(iron, base + Vector3.UP * .271, .045, .125, .079)
-	_cylinder(iron, base + Vector3.UP * .316, .056, .067, .057)
-	for i in 6:
-		_cylinder(iron, base + Vector3(.084*cos(i*PI/3),.072,.084*sin(i*PI/3)), .211, .006, .006)
 	var mesh := boards.commit()
 	iron.commit(mesh)
-	glass.commit(mesh)
 	return mesh
 
 func _box(tool: SurfaceTool, box: BoxMesh, p: Vector3, size: Vector3) -> void:
@@ -146,29 +138,28 @@ func _batch(label: String, mesh: Mesh, material: Material, placements: Array) ->
 	cave.add_child(node)
 
 func _entrances() -> void:
-	var foliage := ShaderMaterial.new()
-	foliage.shader = load("res://shaders/forest_understory.gdshader")
-	var ferns := []
-	var briars := []
-	for lip: Vector3 in [Vector3(10,0,-35), Vector3(-8,0,35)]:
-		for i in 110:
-			var dx := rng.randf_range(1.15, 7.0) * (-1 if i % 2 else 1)
-			var p := lip + Vector3(dx,-.06,rng.randf_range(-4.5,6.5))
-			var cut := Caves.section(Vector2(p.x + Caves.ORIGIN.x, p.z + Caves.ORIGIN.z))
-			if cut.r < -.23 or cut.g > 0:
-				continue
-			var size := rng.randf_range(.77,1.85) * clampf(absf(dx)/2.4,.58,1)
-			var patch := ferns if i % 3 else briars
-			patch.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0,TAU)).scaled(Vector3.ONE * size), p))
-	_batch("Bracken", Understory.mesh_for(false), foliage, ferns)
-	_batch("Briars", Understory.bramble_mesh(), foliage, briars)
+	var cover := (load(Caves.DIR + "cave_growth.glb") as PackedScene).instantiate()
+	var leaves := ShaderMaterial.new()
+	leaves.shader = load("res://shaders/south_cave_ivy.gdshader")
+	leaves.set_shader_parameter("atlas", load(Caves.DIR + "cave_leaves.png"))
+	for plant: MeshInstance3D in cover.get_children():
+		plant.material_override = leaves
+		# Automatic LOD prunes disconnected leaves. Only the small inner
+		# thicket needs to keep its silhouette as far away as the rock.
+		if plant.name.ends_with("Thicket"):
+			plant.lod_bias = 128
+			plant.visibility_range_end = 820
+		else:
+			plant.visibility_range_end = 150 if plant.name.ends_with("Ivy") else 82
+		plant.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cave.add_child(cover)
 
-func _flowstone() -> void:
+func _flowstone(scree: Mesh, area: Rect2) -> void:
 	var gravel := []
 	var teeth := SurfaceTool.new()
 	teeth.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in 2500:
-		var xz := Vector2(rng.randf_range(-22,22), rng.randf_range(-37,37))
+		var xz := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
 		var cut := Caves.section(xz + Vector2(Caves.ORIGIN.x, Caves.ORIGIN.z))
 		if cut.r < -.3 or cut.r > 1.55 or cut.b < -1:
 			continue
@@ -185,10 +176,8 @@ func _flowstone() -> void:
 			var stem := cut.g - tip.y + 1.1
 			_cylinder(teeth, tip, stem * .65, .014, radius)
 			_cylinder(teeth, tip + Vector3.UP * stem * .65, stem * .35, radius, radius * 2.3)
-	var kit: Node = load("res://assets/models/environment/field_camp/field_camp.glb").instantiate()
 	var rock := MaterialFactory.make_forest_rock_material(Vector3(.66,.65,.60))
-	_batch("Scree", kit.get_node("Scree").mesh, rock, gravel)
-	kit.free()
+	_batch("Scree", scree, rock, gravel)
 	var stalactites := MeshInstance3D.new()
 	stalactites.mesh = teeth.commit()
 	stalactites.material_override = MaterialFactory.make_forest_rock_material(Vector3(.97,.88,.73))

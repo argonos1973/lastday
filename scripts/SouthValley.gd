@@ -13,6 +13,7 @@ const HOMES := [
 	{"pos":Vector3(65,0,1031), "w":9.0, "d":7.5, "h":3.9, "label":"Casa abandonada 12", "id":"house_12"},
 ]
 const FLOOR_PLANS := {"house_11":"house_1", "house_12":"house_3"}
+const HOLLOW_PEAKS := [Vector2i(-260,966), Vector2i(-216,1062)]
 const BARNS := [Vector3(-68,0,950), Vector3(87,0,1024)]
 const GROVES := [Vector2(-53,960), Vector2(33,1045)]
 const HALF_WIDTH := 3.5
@@ -87,11 +88,12 @@ static func on_road(pos: Vector3, margin: float) -> bool:
 static func farm_clearing(p: Vector3) -> bool:
 	return (p.x > -110 and p.x < -24 and p.z > 932 and p.z < 993) or (p.x > 23 and p.x < 99 and p.z > 1003 and p.z < 1078)
 
-static func build_relief(world) -> void:
+static func build_relief(world, with_caves := false) -> void:
 	var state: int = world._world_rng.state
 	for peak in RIDGES:
 		world._create_mountain_peak("MountainPeak" if peak[1]>=1120 else "RollingHill",
-			Vector3(peak[0],0,peak[1]),peak[2],peak[3],peak[4],peak[5],Color.WHITE)
+			Vector3(peak[0],0,peak[1]),peak[2],peak[3],peak[4],peak[5],Color.WHITE,
+			with_caves and Vector2i(peak[0],peak[1]) in HOLLOW_PEAKS)
 	# _create_mountain_peak advances the legacy visual generator for old peaks.
 	world._world_rng.state = state
 
