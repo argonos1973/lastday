@@ -55,7 +55,14 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 		return null
 	var aim_point: Vector2 = viewport.get_visible_rect().size * 0.5 + screen_offset
 	var origin: Vector3 = camera.project_ray_origin(aim_point)
-	var end: Vector3 = origin + camera.project_ray_normal(aim_point) * camera_trace_distance
+	var direction := camera.project_ray_normal(aim_point)
+	var west_water := player.global_position.x <= GameConst.WEST_SEAM and direction.y < 0.0
+	var distance := camera_trace_distance
+	if west_water:
+		# The third-person boom alone can use up the normal seven-metre trace.
+		# Extend the sight line, not the player's reach or the pickup trace.
+		distance = maxf(distance, origin.distance_to(player.global_position) + interaction_distance)
+	var end := origin + direction * distance
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end)
 	query.collide_with_areas = true
 	query.collide_with_bodies = true
@@ -63,8 +70,15 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	_collect_child_collision_rids(player, exclude_rids)
 	query.exclude = exclude_rids
 	var result: Dictionary = camera.get_world_3d().direct_space_state.intersect_ray(query)
-	if result.is_empty():
-		return null
+	if west_water:
+		var world := player.get_tree().current_scene
+		if world != null and world.has_method("west_water_target"):
+			# Stop at the first solid, including a rock or a pier over the water.
+			var water: WorldAction = world.west_water_target(player,origin,result.get("position",end),interaction_distance)
+			if water != null:
+				return water
+		if not result.is_empty() and origin.distance_to(result.position) > camera_trace_distance:
+			return null
 	return result.get("collider", null)
 
 func _find_interactable_owner(node: Object) -> Object:

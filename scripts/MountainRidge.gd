@@ -11,7 +11,7 @@ static var _visuals: Resource
 # Fill the ground under and between the surveyed peaks. Do not resize the
 # original grid: its origin indexes the carved riverbed and the water mask.
 static func approaches(extent: float, south: float, horizon := 0.0) -> Array[Rect2]:
-	var west := GameConst.MOUNTAIN_WEST - horizon
+	var west := GameConst.WEST_SEAM
 	var north := GameConst.MOUNTAIN_NORTH - horizon
 	var end := GameConst.MOUNTAIN_SOUTH + horizon
 	return [
@@ -38,7 +38,7 @@ static func build_approaches(world, extent: float, south: float, floor_y: float)
 		var mid: Vector2 = (corners[i-1] + corners[i]) * .5
 		var span: Vector2 = (corners[i] - corners[i-1]).abs()
 		world._create_invisible_collision_box("MountainLimit%d" % i, Vector3(mid.x, -1, mid.y),
-			Vector3(span.x + .5, 70, span.y + .5))
+			Vector3(span.x + .5, 190 if mid.x < 0 else 70, span.y + .5))
 
 static func draw_approaches(world, extent: float, south: float, material: Material, y: float) -> void:
 	# Continue the same world-space soil past the outer fence so a player
@@ -53,6 +53,13 @@ static func draw_approaches(world, extent: float, south: float, material: Materi
 		plane.size = strip.size
 		terrain.mesh = plane
 		terrain.position = Vector3(mid.x, y, mid.y)
+		if i == 0:
+			# Meet the exact dry survey edge, then descend to the original
+			# forest plane. A vertical gap here shows the sky at grazing angles.
+			var rise := preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT - y
+			terrain.position.y += rise*.5
+			terrain.rotation.z = -atan2(rise,strip.size.x)
+			plane.size.x = Vector2(strip.size.x,rise).length()
 		terrain.material_override = material
 		terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(terrain)

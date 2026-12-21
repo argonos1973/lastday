@@ -37,6 +37,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/animations/torch_stick.glb", "assets/audio/moscas.wav", "assets/audio/helicopter_rotor.wav",
 			"assets/audio/helicopter_impact.wav", "assets/animations/third_person_animations.res",
 			"assets/models/environment/northwest/massif.res", "assets/models/environment/mountains/meshes.res",
+			"assets/models/environment/west_landmarks.glb", "assets/models/environment/west_surface.res",
 			"assets/models/environment/pines/alpine_pines.glb",
 			"assets/models/environment/field_camp/field_camp.glb", "assets/models/environment/field_camp/plates.png",
 			"assets/models/props/military_comms_tower.glb", "assets/external/buildings/old_wooden_barn_house_4.glb",

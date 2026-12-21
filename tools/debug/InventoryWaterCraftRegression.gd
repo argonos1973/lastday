@@ -185,6 +185,7 @@ func run():
 	check(river.water_interaction_error(actor).is_empty(), "Long river regions use the bank bounds, not distance to center")
 	actor.position = Vector3(9, 0, 13)
 	check(not river.water_interaction_error(actor).is_empty(), "Cannot drink far outside a river's bounds")
+	await _western_water(world, actor)
 
 	# Exercise the real delayed crafting entry point and cancellation.
 	var knife = ItemData.create("Cuchillo", "weapon", 0.4)
@@ -227,3 +228,67 @@ func run():
 	await process_frame
 	print("InventoryWaterCraftRegression: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _western_water(world: TestWorld, actor: Actor) -> void:
+	const West = preload("res://scripts/WestTerrain.gd")
+	world.west_terrain = load(West.FILE)
+	var reach := actor.interaction_distance
+	var bank := Vector3(-1081,0,-180)
+	bank.y = world.west_terrain.height(bank.x,bank.z)
+	var eye := bank + Vector3.UP*1.6
+	var below := bank + Vector3(3,-1,0)
+	actor.position = bank
+	actor.rotation.y = -PI*.5
+	check(world.west_water_target(actor,eye,eye.lerp(below,.25),reach) == null,
+		"A rock in front of the pool stops the trace before the water")
+	actor.position.y += 1
+	check(world.west_water_target(actor,eye+Vector3.UP,below,reach) == null, "Cannot drink from a ledge above the pool")
+	for fall in world.west_terrain.cascades:
+		var lip := Vector3(fall.x,0,fall.z-West.STEP)
+		lip.y = world.west_terrain.surface_y(lip.x,lip.z)
+		actor.position = lip
+		var sheet := lip + Vector3.BACK*.05
+		check(world.west_water_target(actor,sheet+Vector3.UP,sheet-Vector3.UP,reach) == null,
+			"The falling sheet is not a bank at " + str(lip))
+	actor.position = bank
+	var tap := world.west_water_target(actor,eye,below,reach)
+	check(tap != null, "The sight line reaches the plunge pool")
+	if tap == null:
+		return
+	actor.clear_hands()
+	actor.stats.thirst = 20
+	await world.handle_world_action(tap,actor)
+	world._tick_drink_hold(1)
+	check(actor.stats.thirst == 25, "A sip from the tributary restores hydration")
+	actor.rotation.y = PI*.5
+	world._tick_drink_hold(1)
+	check(world._drink_hold_actor == null and actor.stats.thirst == 25,
+		"Turning away on the bank must stop the next sip even if the camera is still looking at the water")
+	actor.rotation.y = -PI*.5
+	await world.handle_world_action(tap,actor)
+	check(world._drink_hold_actor == actor, "Facing the same pool again allows another drink")
+	actor.position += Vector3.BACK*6
+	world.west_water_target(actor,eye+Vector3.BACK*6,below+Vector3.BACK*6,reach)
+	world._tick_drink_hold(1)
+	check(world._drink_hold_actor == null and actor.stats.thirst == 25, "Moving along the shore cannot drag the drink source")
+	actor.position = bank
+	var bottle = ItemData.create("Botella de plastico","resource",.05)
+	actor.inventory.items = [bottle]
+	actor._select_held_item(0)
+	# An elevated camera can still see over a rock that blocks the actor's reach.
+	world.handle_world_action(tap,actor)
+	await create_timer(.15).timeout
+	var rock := world._create_invisible_collision_box("BankRock",bank.lerp(tap.position,.5)-Vector3.UP*.5,Vector3(.16,1.16,1))
+	await physics_frame
+	await create_timer(.2).timeout
+	check(world.west_water_target(actor,eye,below,reach) == null, "No water prompt through a rock")
+	check(not actor._interact_busy and actor.get_held_item() == bottle and bottle.item_name == "Botella de plastico",
+		"Losing access during refill preserves the held empty bottle")
+	rock.free()
+	await physics_frame
+	await world.handle_world_action(tap,actor)
+	check(actor.get_held_item() == bottle and bottle.durability == 100 and bottle.item_name == "Botella de agua llena",
+		"Fill the held bottle at the waterfall without a permanent trigger")
+	actor.clear_hands()
+	actor.position = Vector3.ZERO
+	actor.rotation.y = 0.0

@@ -185,6 +185,26 @@ func run():
 	var cached_us := benchmark(func(): world._update_grass_visibility())
 	print("GRASS_VIS_BENCH batches=", world._grass_batch_nodes.size(), " full_us=", forced_us, " stationary_us=", cached_us)
 	check(cached_us < forced_us * 0.25, "Stationary grass avoids traversing all batches")
+	# A moving pilot over the reservoir must not keep visiting mainland trees.
+	for i in 1500:
+		add_batch(world, Vector3(i % 50, 0, i / 50), true)
+	var advance := func():
+		world.player.position.x -= .25
+		world._update_forest_visibility()
+	world.player.position = Vector3.ZERO
+	advance.call()
+	var close_us := benchmark(advance)
+	world.player.position = world.WestTerrain.LANDING + Vector3.UP * 100
+	advance.call()
+	var remote_us := benchmark(advance)
+	print("FOREST_VIS_BENCH batches=", world._forest_multimesh_nodes.size(), " close_us=", close_us, " remote_us=", remote_us)
+	check(remote_us < close_us * .25, "Flying out west skips the distant mainland forest")
+	check(not tree.visible and tree.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"Flying away retires both mainland trees and their shadows")
+	world.player.position = Vector3.ZERO
+	advance.call()
+	check(tree.visible and tree.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"Returning from the reservoir restores the same forest and shadows")
 	var sectors := WorldStreamingManager.new()
 	world.add_child(sectors)
 	sectors.setup(world)

@@ -130,12 +130,12 @@ func _process(delta: float) -> void:
 		standard.uv1_offset.y = fmod(_time * 0.025, 1.0)
 
 # Only the sea owner checks the camera, never the individual river chunks.
-# Above the highest headwater, skip even the spatial lookup.
+# The headpond and mountain springs have their own local water levels.
 func _update_submersion() -> void:
 	var camera := get_viewport().get_camera_3d()
 	var world := get_parent()
 	var depth := 0.0
-	if camera != null and camera.global_position.y < 1.7:
+	if camera != null and (camera.global_position.y < 1.7 or camera.global_position.x <= GameConst.WEST_SEAM):
 		var eye := camera.global_position
 		if Swell.BOUNDS.has_point(Vector2(eye.x, eye.z)):
 			var height := sea_surface.height_at(eye, Swell.seconds())

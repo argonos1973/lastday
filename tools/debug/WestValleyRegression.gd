@@ -1,0 +1,256 @@
+extends "res://tools/debug/ServerWorldRegression.gd"
+## Full production terrain, no network peer, bot services or player saves.
+const West = preload("res://scripts/WestTerrain.gd")
+const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const PIER_PATH := [West.LANDING, West.LANDING+Vector3(-8,0,-26), West.PIER, West.PIER+Vector3(0,0,-32)]
+
+class Hiker extends Fixtures.TestPlayer:
+	func _sync_held_item() -> void:
+		if hands != null:
+			hands.current_item = get_held_item()
+	func play_action_animation(_action: String, _duration := 1.1): pass
+	func _play_consumption_audio(_drink: bool, _duration: float, _serial: int): pass
+	func _play_bottle_fill_audio(_duration: float, _serial: int): pass
+
+func run() -> void:
+	var world := await generate_world()
+	check_presentation(world, "west")
+	_survey(world)
+	var actor := Hiker.new()
+	world.add_child(actor)
+	world.player = actor
+	actor._create_body()
+	# The dedicated massif uses the same height field on the aircraft layer.
+	actor.collision_mask |= preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
+	# Hold the same nearby walking trunks for this accelerated traversal
+	# instead of waiting for a client frame after every simulated step.
+	var trunks := StaticBody3D.new()
+	for cells: Dictionary in [world._tree_grid,world.get_meta(world.FlightTrees.EXTRA,{})]:
+		for cell: Array in cells.values():
+			for tree in cell:
+				var p: Vector3 = tree.pos
+				var summit := p.x <= -300 and p.x >= -560 and p.z <= 12
+				if not summit and world.west_terrain.tributary_at(p.x,p.z).w == 0:
+					continue
+				var shape := CollisionShape3D.new()
+				shape.shape = world._trunk_shape(p)
+				shape.position = p + Vector3.UP*shape.shape.height*.5
+				trunks.add_child(shape)
+	world.add_child(trunks)
+	actor.stats.set_process(false)
+	await physics_frame
+	_summit(world,actor)
+	_road(world, actor)
+	_sites(world, actor)
+	_water(world, actor)
+	await _pools(world, actor)
+	world.free()
+	await process_frame
+	print("WEST_ERRORS=", failures)
+	quit(int(failures > 0))
+
+func _survey(world: World) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 917
+	var space := world.get_world_3d().direct_space_state
+	var worst := 0.0
+	var hits := 0
+	for i in 3000:
+		var p := Vector3(rng.randf_range(West.ORIGIN.x+2,GameConst.WEST_SEAM),0,
+			rng.randf_range(West.ORIGIN.y+2,GameConst.MOUNTAIN_SOUTH-2))
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*190,p-Vector3.UP*5,1))
+		if hit.is_empty() or hit.collider.name != &"WestValleyFloor":
+			continue
+		hits += 1
+		worst = maxf(worst, absf(hit.position.y - world._get_ground_height(p)))
+	print("WEST ground hits=", hits, " worst_m=",worst)
+	check(hits > 2950 and worst < .005, "Western survey disagrees with the physical ground")
+	var heli = world.helicopters[world.Helicopter.SUMMIT_ID]
+	for site: Vector3 in West.SITES:
+		var p := site + West.PAD + Vector3.UP*.02
+		check(heli._bounded(p) == p and heli._pad_valid(p,0), "Unusable clearing: " + str(p))
+	check(heli._bounded(Vector3(-6000,130,0)).x == GameConst.MOUNTAIN_WEST + 16,
+		"The aircraft must stop before the new perimeter")
+
+func _walk(actor, road: Array, label: String, crosses_ford := false) -> float:
+	actor.position = road[0] + Vector3.UP * .05
+	actor.velocity = Vector3.ZERO
+	actor._sample_wading_depth(1)
+	var total := 0.0
+	var peak := 0.0
+	var waded := false
+	Input.action_press("move_forward")
+	for target: Vector3 in road.slice(1):
+		var t := 0
+		var limit := 180 + ceili(actor.position.distance_to(target)*25)
+		while Vector2(actor.position.x-target.x,actor.position.z-target.z).length() > .5:
+			var prev: Vector3 = actor.position
+			actor.rotation.y = atan2(prev.x-target.x, prev.z-target.z)
+			actor._physics_process_impl(1.0/60.0)
+			total += prev.distance_to(actor.position)
+			peak = maxf(peak,actor.position.y)
+			t += 1
+			var in_ford: bool = crosses_ford and West.Course.at_pass_ford(actor.position) and actor._water_depth <= .451
+			waded = waded or (in_ford and actor._water_depth >= .44)
+			if t > limit or actor.position.y < -.1 or actor.is_dead or actor._is_swimming or (actor.is_in_water and not in_ford):
+				Input.action_release("move_forward")
+				check(false,"%s stalled at %s -> %s after %.1fm" % [label,actor.position,target,total])
+				return 0.0
+	Input.action_release("move_forward")
+	check(waded == crosses_ford and not actor.is_in_water, label + " must end dry after the expected fords")
+	print("WEST ",label," distance=",total," highest=",peak," arrived=",actor.position)
+	check(actor.position.distance_to(road.back()) < 1, label + " surface at destination")
+	return total
+
+## The rendered walk follows the same bends, stairs and ford as the collision test.
+static func summit_path(world: Node3D) -> Array[Vector3]:
+	var road: Array[Vector3] = [HighMountainZone.BASE_ORIGIN + Vector3(0,0,25).rotated(Vector3.UP,deg_to_rad(HighMountainZone.BASE_YAW_DEG))]
+	var curve := HighMountainZone.get_road_polyline_3d()
+	for i in range(curve.size()-2,0,-1):
+		road.append(curve[i])
+		if curve[i].z > -273 and curve[i].x > -411:
+			break
+	road.append(West.STEPS + Vector3(0,0,-4))
+	road.append_array([West.STEPS, West.STEPS + Vector3(0,-9,24)])
+	for v: Vector2 in West.TRAIL:
+		road.append(Vector3(v.x, world._get_ground_height(Vector3(v.x,0,v.y)), v.y))
+	return road
+
+func _summit(world: World, actor) -> void:
+	var road := summit_path(world)
+	_walk(actor,road,"summit descent",true)
+	road.reverse()
+	_walk(actor,road,"summit ascent",true)
+
+func _road(world: World, actor) -> void:
+	var road: Array = [West.PASS] + world.west_nav.find_path(West.PASS, West.LANDING)
+	check(road.size() > 450, "The pass must lead to the far settlement")
+	var total := _walk(actor,road,"forest road")
+	check(total > 4300 and actor.position.distance_to(West.LANDING) < 1, "Walk the whole dry forest road")
+
+func _sites(world: World, actor) -> void:
+	for quay: Vector3 in West.QUAYS:
+		var site := West.MILL if quay == West.MILL_QUAY else West.HALL
+		var approach := [site+Vector3(17,0,0) if site == West.HALL else site,
+			Vector3(quay.x,site.y,site.z),quay,quay+Vector3(0,0,-15)]
+		_walk(actor,approach,"quay " + str(quay))
+		check(world.get_nearest_fishing_water_point(actor.position).valid,"Fishing from the quay")
+		approach.reverse()
+		_walk(actor,approach,"back to "+str(site))
+	var crest := [West.DAM + Vector3(-1,0,236), West.DAM + Vector3(-1,0,-180)]
+	_walk(actor,crest,"dam north")
+	crest.reverse()
+	_walk(actor,crest,"dam south")
+	_walk(actor,PIER_PATH,"pier")
+	check(not world._is_water_drop_position(actor.position) and world.get_nearest_fishing_water_point(actor.position).valid,
+		"Fish from a dry pier above the reservoir")
+	for site in [West.MILL,West.POWER,West.LANDING,West.HALL]:
+		var access := [site, site+Vector3(0,.04,-14)]
+		if site == West.LANDING:
+			access = [site,site+Vector3(-15,0,0),site+Vector3(-15,.04,-15)]
+		elif site == West.HALL:
+			access = [site+Vector3(25,0,0),site+Vector3(8,.04,0),site+Vector3(8,.04,-5)]
+		_walk(actor,access,"building "+str(site))
+		check(world._is_player_in_house(actor.position) and not world.west_terrain.yard_blocked(actor.position),
+			"Dry interior reachable at " + str(site))
+		access.reverse()
+		_walk(actor,access,"exit")
+	for key in ["Mill","Power","Landing","Hall"]:
+		for kind in ["gear","food"]:
+			check(world.world_actions_by_id.has("west_%s_%s" % [key,kind]), "Missing %s supplies" % key)
+
+func _water(world: World, actor) -> void:
+	for site in [West.DAM + Vector3(-80,0,0), West.DAM + Vector3(100,0,0)]:
+		var level := West.water_level(site.x)
+		actor.position = Vector3(site.x,level-1,site.z)
+		actor.velocity = Vector3.ZERO
+		actor._sample_wading_depth(1)
+		check(actor._is_swimming and world.get_river_surface_y_at(actor.position) == level,
+			"Swimmer at wrong height " + str(actor.position))
+		for i in 100:
+			actor._physics_process_impl(1.0/60)
+		print("WEST swimmer=",actor.position," level=",level)
+		check(absf(actor.position.y - (level - actor.SWIM_SUBMERGED)) < .1, "Buoyancy must use the local pool")
+		check(not world.helicopters[world.Helicopter.SUMMIT_ID]._ground(actor.position,80).is_finite(),
+			"Do not land the helicopter on the submerged bed")
+
+func _pools(world: World, actor: Fixtures.TestPlayer) -> void:
+	var terrain := world.west_terrain
+	check(terrain.cascades.size() == 5, "Each drop must have its own plunge pool")
+	actor.hands = preload("res://scripts/PlayerHands.gd").new()
+	actor.add_child(actor.hands)
+	var exits := 0
+	var refills := 0
+	for pool in terrain.cascades:
+		var row := terrain.tributary_at(pool.x,pool.z+2*West.STEP)
+		var start := Vector3(row.x,terrain.surface_y(row.x,row.z),row.z)
+		for side: int in [-1,1]:
+			# Filling a bottle resumes on an idle timer. move_and_slide() must
+			# use the physics step again, not the headless render interval.
+			await physics_frame
+			actor.position = start - Vector3.UP*minf(1.2,terrain.depth(start)-.06)
+			actor.velocity = Vector3.ZERO
+			actor.rotation.y = -side*PI*.5
+			actor._sample_wading_depth(1)
+			check(actor._is_swimming, "Cannot swim below "+str(pool))
+			var waded := false
+			Input.action_press("move_forward")
+			for i in 660:
+				actor._physics_process_impl(1.0/60)
+				waded = waded or (actor.is_in_water and not actor._is_swimming)
+				var p := actor.position
+				if not actor.is_in_water and actor.is_on_floor() and p.y > terrain.surface_y(p.x,p.z)+.18:
+					break
+			Input.action_release("move_forward")
+			var bank := actor.position
+			if not waded or actor.is_in_water or not actor.is_on_floor() or terrain.depth(bank) > .02:
+				check(false,"Cannot walk out of pool at "+str(bank))
+				continue
+			exits += 1
+			if await _use_bank(world, actor, side):
+				refills += 1
+	# Also sample a narrow upstream reach on each creek, away from the pools.
+	for rows in terrain.tributaries:
+		var row := rows[rows.size()/3]
+		for side: int in [-1,1]:
+			var p := Vector3(row.x,0,row.z)
+			for i in 120:
+				p.x += side*.15
+				p.y = terrain.height(p.x,p.z)
+				if p.y > terrain.surface_y(p.x,p.z)+.12:
+					break
+			actor.position = p
+			if await _use_bank(world, actor, side):
+				refills += 1
+	print("WEST pool exits=",exits," banks with sip and refill=",refills)
+	check(exits == 10 and refills == 16, "Both banks of five pools and three tributaries must be usable")
+
+func _use_bank(world: World, actor: Fixtures.TestPlayer, side: int) -> bool:
+	var bank := actor.position
+	var sip := bank - Vector3.RIGHT*side*2
+	sip.y = world.west_terrain.surface_y(sip.x,sip.z)
+	actor.rotation.y = side*PI*.5
+	actor._update_walk_motion(.1,0)
+	actor.camera.look_at(sip)
+	actor.clear_hands()
+	var tap := actor._get_interaction_target() as WorldAction
+	if tap == null or tap.action_type != "drink_water":
+		check(false,"No fresh water within reach from "+str(bank))
+		return false
+	actor.stats.thirst = 20
+	tap.interact(actor)
+	world._tick_drink_hold(1)
+	check(actor.stats.thirst == 25, "Drink from "+str(bank))
+	actor.cancel_active_action()
+	var bottle = Fixtures.ItemScript.create("Botella de plastico","resource",.05)
+	actor.inventory.items = [bottle]
+	actor._select_held_item(0)
+	check(tap.get_interaction_text(actor).contains("Llenar"), "Missing refill prompt at "+str(bank))
+	await world.handle_world_action(tap,actor)
+	var filled: bool = actor.get_held_item() == bottle and bottle.item_name == "Botella de agua llena" and bottle.durability == 100
+	check(filled, "Refill the held bottle at "+str(bank))
+	actor.clear_hands()
+	actor.camera.look_at(bank + Vector3.RIGHT*side*2)
+	var dry := actor._get_interaction_target() as WorldAction
+	check(dry == null or dry.action_type != "drink_water", "Cannot drink from a dry bank")
+	return filled

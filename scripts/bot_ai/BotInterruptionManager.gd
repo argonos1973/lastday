@@ -2,6 +2,7 @@ extends RefCounted
 ## Observes the existing reactive system; never performs combat or survival actions.
 ## Ordered reasons share ONE suspended interval, including chained emergencies.
 const Sea = preload("res://scripts/SeaSwell.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const PRIORITY := {"combat": 100, "escape": 95, "cold": 90, "heat": 90, "bleeding": 85,
 	"thirst": 80, "hunger": 75, "exhaustion": 70, "recovery": 70, "night_refuge": 65,
 	"sleep": 60, "supplies": 50, "trip_water": 55, "regroup": 45, "assist": 45}
@@ -66,8 +67,17 @@ static func sea_walk_depth(world: Node, pos: Vector3) -> float:
 		return 0.0
 	return world.get_sea_walk_depth_at(pos)
 
+static func river_walk_depth(world: Node, pos: Vector3) -> float:
+	# A walk probe, unlike hull draft, stops at the pier. Do not invent a
+	# floor for a swimmer under the boards or alongside their actual edges.
+	if pos.x <= GameConst.WEST_SEAM:
+		var deck := West.deck_height(pos)
+		if deck != -INF and pos.y >= deck-.15:
+			return 0.0
+	return world.get_river_depth_at(pos)
+
 static func recovery_depth(world: Node, pos: Vector3) -> float:
-	return maxf(world.get_river_depth_at(pos), sea_walk_depth(world, pos))
+	return maxf(river_walk_depth(world,pos), sea_walk_depth(world, pos))
 
 static func dry_recovery_leg(world, from_pos: Vector3, to_pos: Vector3) -> bool:
 	# Check the whole short warming leg, not just its endpoint. Normal travel

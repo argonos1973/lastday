@@ -4,6 +4,7 @@ class_name SurvivorBotManager
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityBlock = preload("res://scripts/CityBlock.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const ElevationRoutes = preload("res://scripts/BotElevationRoutes.gd")
 const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
@@ -2051,7 +2052,8 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	if flight_travel.tick(self,b,delta):
 		_pbm("flight_travel", _btt)
 		return
-	if boat_travel.tick(self,b,delta):
+	var ashore := str(b.get("_boat_journey",{}).get("stage","")) == "stop"
+	if not ashore and boat_travel.tick(self,b,delta):
 		_pbm("boat_travel", _btt)
 		return
 	_pbm("boat_travel", _btt)
@@ -2259,7 +2261,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# "acercarse a la lumbre" — calentarse empieza por no ahogarse (y el
 	# agua fria drena temp mas rapido que el fuego la sube).
 	if world != null and world.has_method("get_river_depth_at"):
-		var cur_depth := float(world.get_river_depth_at(proxy.global_position))
+		var cur_depth := InterruptionManager.river_walk_depth(world,proxy.global_position)
 		var stranded := _bot_stranded_at_sea(b)
 		if stranded or _bot_needs_water_escape(b, cur_depth):
 			var need_dry_ground := stranded or _bot_cold_water_guard(b)
@@ -2293,6 +2295,11 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# make a bandage. Starting this before the scan starved the scan itself.
 	if _bot_try_bleeding_firstaid(b, delta):
 		b["_act"] = "firstaid"
+		return
+
+	# While moored, refresh senses and run the usual wake-up and rescue
+	# checks before deciding whether to resume the passage.
+	if ashore and boat_travel.tick(self,b,delta):
 		return
 
 	if b.has("_regroup") and _bot_tick_regroup(b, delta):
@@ -2773,42 +2780,10 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 						_abandon_water_access(b)
 						return
 					b.erase("_reported_water")
-				# En la orilla: se para a beber unos segundos y repone su sed.
-				# consume_anim="drink" (mismo canal que beber de la botella) hace
-				# que el puppet remoto reproduzca la animacion real de beber.
-				b["drink_walk_t"] = 0.0
-				b["_drink_best_d"] = INF
-				b["drinking_timer"] = float(b["drinking_timer"]) + delta
-				b["crouching"] = false
-				b["sitting"] = false
-				b["anim"] = "idle"
-				b["consume_anim"] = "drink"
-				b["consume_anim_t"] = 0.5
-				if float(b["drinking_timer"]) >= 2.6:
-					b["drinking_timer"] = 0.0
-					b.erase("_drink_exit_retries")
-					if is_night:
-						# Remember the actual bank, not a waypoint or an unverified tip.
-						b["_night_water_stop"] = proxy.global_position
-					b["drink_at"] = Vector3.INF
-					b["thirst"] = 100.0
-					proxy.set_meta("saved_thirst", 100.0)
-					# Ya en la orilla, rellena todas sus botellas vacias: quien
-					# aprendio de morir de sed lleva hasta 3 reservas.
-					var inv_w: Array = proxy.get_meta("saved_inventory", [])
-					var refilled_n := 0
-					for i in range(inv_w.size() - 1, -1, -1):
-						var it_w = inv_w[i]
-						if it_w is Dictionary and str(it_w.get("name", "")) == "Botella de plastico" and int(it_w.get("quantity", 1)) > 0:
-							refilled_n += int(it_w.get("quantity", 1))
-							inv_w.remove_at(i)
-					if refilled_n > 0:
-						_bot_add_inventory_item(inv_w, {"name": "Botella de agua llena", "type": "water", "weight": 0.5, "quantity": refilled_n, "use_value": 45.0})
-						proxy.set_meta("saved_inventory", inv_w)
-					if trip_drink and bool(trip_leg.get("boat_prep", false)):
-						b.erase("_trip_water_leg")
-						if trip_leg.has("river_goal"):
-							boat_travel.resume_river_after_refill(self, b, trip_leg)
+				if _drink_at_source(b,delta,is_night) and trip_drink and bool(trip_leg.get("boat_prep",false)):
+					b.erase("_trip_water_leg")
+					if trip_leg.has("river_goal"):
+						boat_travel.resume_river_after_refill(self, b, trip_leg)
 				return
 		# Sin agua localizable (drink_at == INF): NO parar al bot — sigue con
 		# su vida (forrajeo, saqueo, explorar) y reintenta localizar agua en
@@ -2886,6 +2861,9 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 	# Follow through on an accepted call before optional errands. Do not lose
 	# the underlying destination when the local plan reasserts its POI pin.
 	if not desperate_food and _bot_answer_call(b, delta):
+		return
+
+	if flight_travel.approach_yard(self, b, delta):
 		return
 
 	# 4c) Caza de presas (ciervos/zorros) y aprovechamiento de cadáveres cuando
@@ -3576,10 +3554,14 @@ func _explore_pois() -> Array:
 	if is_instance_valid(world.get("east_rowboat")):
 		var EC = preload("res://scripts/EastCoast.gd")
 		if is_instance_valid(world.get("lake_rowboat")) and BoatTravel.River.exists_in(world):
-			for port in [BoatTravel.River.LAKE, BoatTravel.River.BEACH]:
+			var ports: Array = BoatTravel.River.PORTS if world.get("west_terrain") != null else [BoatTravel.River.LAKE, BoatTravel.River.BEACH]
+			for port: int in ports:
 				var bank := BoatTravel.River.shore(port)
 				bank.y = _ground_y(bank.x, bank.z)
 				_poi_cache.append({"pos":bank, "kind":"wild", "river_port":port})
+			if world.get("west_terrain") != null:
+				# The upper power yard has an apron, but no river berth.
+				_poi_cache.append({"pos":West.POWER, "kind":"wild"})
 		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
 			if int(tent.index)<2:
 				_poi_cache.append({"pos":tent.pos,"kind":"military"})
@@ -4128,6 +4110,13 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	for pass_i in range(2):
 		for p in pois:
 			var pp: Vector3 = p["pos"]
+			var landing := int(p.get("river_port",0))
+			var western := West.contains(pp)
+			var by_air := western and West.helipad_near(pp).is_finite() \
+				and flight_travel.can_reach_from_pad(self,b,flight_pad,pp)
+			if western and not by_air and (landing == 0 or landing != river_port) \
+					and pp.distance_to(proxy.global_position) > BoatTravel.River.ACCESS_RADIUS:
+				continue
 			var island := BoatTravel.Navigation.island_at(pp)
 			# All POIs on an island share boarding and provisions checks. Do
 			# not repeat the physics exit search for every tent in a single pick.
@@ -4214,6 +4203,9 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 					# From an airfield the nearest unexplored island is a direct
 					# expedition, not a detour to the beach to look for a boat.
 					score += maxf(180.0, 800.0 - flight_pad.distance_to(pp) * .42) / (1.0 + island_stops)
+				elif by_air and island_stops > 0 and not visited.has(pid):
+					# Rotate inland after an island visit instead of looping along the coast.
+					score += maxf(420.0, 800.0 - flight_pad.distance_to(pp) * .13)
 				elif not visited.is_empty() and p.get("beach",false) and not near_coast:
 					score += maxf(0,350.0-d*.30)/(1.0+coast_visits)
 				elif near_coast and island>0:
@@ -4234,6 +4226,38 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	if best == Vector3.INF:
 		return {}
 	return {"pos": best, "id": _poi_id(best_p), "kind": str(best_p.get("kind", "")), "route": best_p.get("route")}
+
+## A verified bank or water action is required before starting this gesture.
+func _drink_at_source(b: Dictionary, delta: float, night: bool) -> bool:
+	_stop_bot_motion(b)
+	b.drink_walk_t = 0.0
+	b._drink_best_d = INF
+	b.drinking_timer = float(b.drinking_timer) + delta
+	b.crouching = false
+	b.sitting = false
+	b.consume_anim = "drink"
+	b.consume_anim_t = .5
+	if b.drinking_timer < 2.6:
+		return false
+	b.drinking_timer = 0.0
+	b.erase("_drink_exit_retries")
+	var proxy: Node3D = b.proxy
+	if night:
+		b._night_water_stop = proxy.global_position
+	b.drink_at = Vector3.INF
+	b.thirst = 100.0
+	proxy.set_meta("saved_thirst",100.0)
+	var inv: Array = proxy.get_meta("saved_inventory",[])
+	var refilled := 0
+	for i in range(inv.size()-1,-1,-1):
+		var item = inv[i]
+		if item is Dictionary and item.get("name") == "Botella de plastico" and int(item.get("quantity",1)) > 0:
+			refilled += int(item.get("quantity",1))
+			inv.remove_at(i)
+	if refilled > 0:
+		_bot_add_inventory_item(inv,{"name":"Botella de agua llena","type":"water","weight":.5,"quantity":refilled,"use_value":45.0})
+		proxy.set_meta("saved_inventory",inv)
+	return true
 
 func _maintain_bot_needs(b: Dictionary, delta: float) -> void:
 	b["consume_anim_t"] = maxf(0.0, float(b.get("consume_anim_t", 0.0)) - delta)
@@ -5825,6 +5849,8 @@ func _bot_has_own_base(b: Dictionary) -> bool:
 # equipo, directivas tacticas de la IA, reencuentro social pendiente o la
 # necesidad de equipo basico (sin arma ni filo encima ni en el alijo).
 func _exploration_region(pos: Vector3) -> String:
+	if West.contains(pos):
+		return "west:%d" % floori(pos.x / 1024.0)
 	# The coast band (x>460) and the islands (x>600) are their own regions so
 	# they count as new territory instead of folding into the SE cell.
 	var rx := 4 if pos.x > 600.0 else (3 if pos.x > 460.0 else clampi(int(floor((pos.x+480.0)/320.0)),0,2))
@@ -15256,7 +15282,7 @@ func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = fals
 		return false
 	if not allow_deep and InterruptionManager.sea_walk_depth(world, pos) > 0.05:
 		return true
-	if not allow_deep and world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > FORD_MAX_DEPTH:
+	if not allow_deep and world.has_method("get_river_depth_at") and InterruptionManager.river_walk_depth(world,pos) > FORD_MAX_DEPTH:
 		return true
 	# The wildlife exclusion disk is deliberately wider than the real tower.
 	# Only the verified stair/ladder corridor overrides it; physical wall rays
@@ -16382,8 +16408,8 @@ func _seg2d_crosses_rect_wall(pa: Vector2, pb: Vector2, r: Rect2, gaps: Array) -
 func _resolve_mountain_road_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
 	var on_summit_cur: bool = Vector2(cur.x, cur.z).distance_to(HighMountainZone.SUMMIT_CENTER) < 38.0 and cur.y >= 55.0
 	var goal_is_summit: bool = Vector2(goal.x, goal.z).distance_to(HighMountainZone.SUMMIT_CENTER) < 38.0 and goal.y >= 55.0
-	var goal_on_mountain: bool = goal.x < -235.0 and goal.z < -235.0 and goal.y > 1.3
-	var on_road_slope: bool = not on_summit_cur and cur.x < -210.0 and cur.z < -210.0 and ((cur.x < -235.0 and cur.z < -235.0) or cur.y > 4.0)
+	var goal_on_mountain: bool = goal.x >= HighMountainZone.MASSIF_MIN and goal.x < -235.0 and goal.z < -235.0 and goal.y > 1.3
+	var on_road_slope: bool = not on_summit_cur and cur.x >= HighMountainZone.MASSIF_MIN and cur.x < -210.0 and cur.z < -210.0 and ((cur.x < -235.0 and cur.z < -235.0) or cur.y > 4.0)
 	if not goal_on_mountain and not on_summit_cur and not on_road_slope:
 		return goal
 	if on_summit_cur and goal_is_summit:
@@ -16551,11 +16577,11 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		b["_stuck_count"] = 0
 		b["_water_block_count"] = 0
 	b["_interior_last_waypoint"] = goal
-	var on_mountain_3d: bool = road_goal != raw_goal or (cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0)
+	var on_mountain_3d: bool = road_goal != raw_goal or (cur.x >= HighMountainZone.MASSIF_MIN and cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0)
 	var flat_dist := Vector2(goal.x - cur.x, goal.z - cur.z).length()
 	# The karst is a roof for weather and combat but has no door or stairs.
 	# Its winding corridors and central pillar are part of the ground grid.
-	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur)) \
+	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur)) \
 		or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
 	# Inercia como un jugador: tras una pausa >0.5 s arranca desde parado, sin
 	# saltos bruscos de velocidad ni giros instantaneos.
@@ -16581,7 +16607,16 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var coastal_world := is_instance_valid(world) and is_instance_valid(world.get("east_rowboat"))
 	if coastal_island==0 and goal_island>0 and cur.x>600.0:
 		coastal_island=goal_island
-	if coastal_island!=0 and coastal_world:
+	if minf(cur.x,goal.x) < -GameConst.WORLD_LIMIT and is_instance_valid(world) and world.get("west_nav") != null and cur.x <= 465:
+		# Both grids reach the flat saddle. Aim through it, not at the
+		# clamped edge of the original mainland grid.
+		if cur.x < -GameConst.WORLD_LIMIT or cur.distance_to(West.PASS) < 7.0:
+			bot_nav_ref = world.west_nav
+			if goal.x > West.PASS.x:
+				goal = West.PASS
+		else:
+			goal = West.PASS
+	elif coastal_island!=0 and coastal_world:
 		bot_nav_ref=boat_travel.navigation.island_nav(world,coastal_island)
 	elif coastal_world and cur.x>465 and cur.z>BoatTravel.Coast.BOUNDS.position.y and cur.z<BoatTravel.Coast.BOUNDS.end.y:
 		bot_nav_ref=boat_travel.navigation.island_nav(world,0)
@@ -16669,15 +16704,15 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var depth_ahead := 0.0
 	var ahead_xz := next_goal
 	if not in_building_3d and world != null and world.has_method("get_river_depth_at"):
-		depth_cur = maxf(sea_depth, float(world.get_river_depth_at(cur)))
-		depth_next = float(world.get_river_depth_at(next_goal))
+		depth_cur = maxf(sea_depth, InterruptionManager.river_walk_depth(world,cur))
+		depth_next = InterruptionManager.river_walk_depth(world,next_goal)
 		# La meta puede estar en tierra al otro lado del rio: sondear el tramo
 		# inmediato para no internarse en agua profunda tras un destino seco.
 		var flat_next := Vector3(next_goal.x - cur.x, 0.0, next_goal.z - cur.z)
 		var look := minf(flat_next.length(), 1.4)
 		if look > 0.05:
 			var probe := cur + flat_next.normalized() * look
-			depth_ahead = float(world.get_river_depth_at(probe))
+			depth_ahead = InterruptionManager.river_walk_depth(world,probe)
 			if depth_ahead > depth_next:
 				ahead_xz = probe
 	var deep_now: bool = leaving_sea or depth_cur > FORD_MAX_DEPTH
@@ -16824,7 +16859,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 			freeze_wet_limit = _bot_cold_water_limit(b, depth_cur)
 	var front_blocked := false if on_stair_segment else _is_step_blocked(cur, new_pos, deep_now)
 	var step_diag: Dictionary = _last_step_block_diag.duplicate(true) if front_blocked else {}
-	if not front_blocked and freeze_wet_limit >= 0.0 and float(world.get_river_depth_at(new_pos)) > freeze_wet_limit:
+	if not front_blocked and freeze_wet_limit >= 0.0 and InterruptionManager.river_walk_depth(world,new_pos) > freeze_wet_limit:
 		front_blocked = true
 		step_diag = {"branch": "cold_water_limit", "from": cur, "to": new_pos,
 			"depth_from": depth_cur, "depth_to": float(world.get_river_depth_at(new_pos)), "limit": freeze_wet_limit}
@@ -16849,7 +16884,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		for cand_dir in candidates:
 			var cand_pos := cur + cand_dir * step
 			if not _is_step_blocked(cur, cand_pos, deep_now) \
-					and (freeze_wet_limit < 0.0 or float(world.get_river_depth_at(cand_pos)) <= freeze_wet_limit):
+					and (freeze_wet_limit < 0.0 or InterruptionManager.river_walk_depth(world,cand_pos) <= freeze_wet_limit):
 				chosen_dir = cand_dir
 				new_pos = cand_pos
 				steered = true
@@ -17347,6 +17382,8 @@ func _bot_wants_day_rest(b: Dictionary) -> bool:
 	var st: SurvivalStats = b.get("vstats")
 	if st == null or st.dead or st.sleep >= 55.0:
 		return false
+	if st.sleep < float(b.get("_boat_journey",{}).get("rest_sleep",0)):
+		return true
 	var d := _ai_active_directive(b)
 	return str(d.get("action", "")) in ["rest", "return_home"]
 
@@ -18220,7 +18257,7 @@ func _bot_should_wake(b: Dictionary, is_night: bool) -> bool:
 	# must not sleep through the last shallow stretch of its escape.
 	var proxy_sw: Node3D = b.get("proxy")
 	if proxy_sw != null and world != null and world.has_method("get_river_depth_at"):
-		var depth := float(world.get_river_depth_at(proxy_sw.global_position))
+		var depth := InterruptionManager.river_walk_depth(world,proxy_sw.global_position)
 		if depth > WADE_DEPTH or _bot_stranded_at_sea(b) or _bot_needs_water_escape(b, depth):
 			return true
 	if not (b.get("_ambush", {}) as Dictionary).is_empty():
@@ -21327,6 +21364,8 @@ func _ai_step_evidence(b: Dictionary, d: Dictionary) -> float:
 # El bot esta parado de camino pero trabajando: saqueo, huida, combate,
 # recoleccion, sueno o despiece cuentan como actividad, no como bloqueo.
 func _ai_step_busy(b: Dictionary) -> bool:
+	if b.get("_boat_journey",{}).has("river_origin"):
+		return true
 	if b.has("_flight_journey") and b["_flight_journey"].stage != "ashore":
 		return true
 	if not (b.get("_fire_ignition", {}) as Dictionary).is_empty():
@@ -21356,6 +21395,8 @@ func _ai_bot_eligible(b: Dictionary) -> bool:
 	if bool(b.get("sleeping", false)) or str(b.get("ai_directive", {}).get("state", "")) == "SUSPENDED":
 		return false
 	if b.has("_flight_journey") and b["_flight_journey"].stage != "ashore":
+		return false
+	if b.get("_boat_journey",{}).has("river_origin"):
 		return false
 	var lid := int(b.get("team_leader_id", 0))
 	if lid != 0 and not is_bot_peer_id(lid):

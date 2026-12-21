@@ -6,6 +6,7 @@ extends RefCounted
 const Coast = preload("res://scripts/EastCoast.gd")
 const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const Interruptions = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const VISIT_SECONDS := 180.0
 const JOURNEY_SECONDS := 600.0
 const RETRY_SECONDS := 90.0
@@ -16,9 +17,10 @@ const MIN_LAND_TRIP := 420.0
 const CRUISE_SPEED := 18.0
 const CLIMB_AND_LAND_SECONDS := 90.0
 # The stick controller actually cruises at ~18 m/s and descends at ~2.2 m/s.
-# Allow for the 2.4 km summit-Aguja leg and a descent from the 150 m ceiling.
+# Keep the original margin for short hops and budget longer legs by distance.
 const CLIMB_TIMEOUT := 55.0
 const CRUISE_TIMEOUT := 160.0
+const CRUISE_MARGIN := 30.0
 const DESCEND_TIMEOUT := 80.0
 
 # Search origins, not guaranteed landing points. The three rocky islands have
@@ -63,8 +65,12 @@ func _note_rejection(b: Dictionary, reason: String, details: Dictionary = {}) ->
 func _outbound_cost(b: Dictionary, pad: Vector3, goal: Vector3) -> float:
 	if not goal.is_finite() or Navigation.island_at(pad) != 0:
 		return 0.0
+	var landing := West.helipad_near(goal)
+	var walk := pad.distance_to(b.proxy.global_position)
+	if landing.is_finite():
+		walk += 2.0 * landing.distance_to(goal)
 	return 2.0 * (CLIMB_AND_LAND_SECONDS + pad.distance_to(goal) / CRUISE_SPEED \
-		+ pad.distance_to(b.proxy.global_position) / WALK_SPEED)
+		+ walk / WALK_SPEED)
 
 func _unsafe_reason(manager, b: Dictionary, visiting := false, cost := 0.0) -> String:
 	if manager._is_world_night():
@@ -93,7 +99,7 @@ func _unsafe_reason(manager, b: Dictionary, visiting := false, cost := 0.0) -> S
 	if float(b.get("hunger", 100)) < food:
 		return "hunger_low"
 	if st != null:
-		if st.sleep < 30:
+		if st.sleep < maxf(30.0, 14.0 + cost * st.sleep_decay):
 			return "sleep_low"
 		# Sitting still during cruise can cool a dry pilot below the departure
 		# margin. Ashore, walking warms them; the real freezing alert still wins.
@@ -131,6 +137,10 @@ func expedition_pad(manager, b: Dictionary) -> Vector3:
 	if not _departure_reason(manager, b, 0, departure).is_empty():
 		return Vector3.INF
 	return departure.heli.global_position
+
+func can_reach_from_pad(manager, b: Dictionary, pad: Vector3, goal: Vector3) -> bool:
+	return pad.is_finite() and _saves_time(b.proxy.global_position, pad, goal) \
+		and _unsafe_reason(manager, b, false, _outbound_cost(b, pad, goal)).is_empty()
 
 func _departure_reason(manager, b: Dictionary, here: int, departure: Dictionary, goal := Vector3.INF) -> String:
 	if b.has("_boat_journey") or b.has("_trip_water") or Interruptions.active_water_leg(b.get("_trip_water_leg", {})):
@@ -199,6 +209,10 @@ func _landing_site(heli, b: Dictionary, goal: Vector3, returning := false) -> Ve
 	var center := goal
 	if not returning and island > 0:
 		center = ISLAND_CLEARINGS[island - 1]
+	elif not returning and West.contains(goal):
+		var apron := West.helipad_near(goal)
+		if apron.is_finite():
+			center = apron
 	elif heli.world.has_method("_get_ground_height"):
 		# The POI can be the top of a tower, beyond the ground probe's reach.
 		center.y = heli.world._get_ground_height(center)
@@ -221,6 +235,16 @@ func _landing_site(heli, b: Dictionary, goal: Vector3, returning := false) -> Ve
 	return site
 
 func _cruise_altitude(heli, origin: Vector3, site: Vector3) -> float:
+	if minf(origin.x, site.x) < GameConst.WEST_SEAM:
+		# Four intervals miss entire ridges on a 4 km flight. Start above
+		# the crests so a high ridge cannot be above the ground probe.
+		var steps := ceili(origin.distance_to(site) / 20.0)
+		var high := maxf(origin.y, site.y)
+		for i in range(1, steps):
+			var probe := origin.lerp(site, float(i) / steps)
+			probe.y = maxf(60.0, high)
+			high = maxf(high, heli._probe_ground(probe))
+		return clampf(high + 62.0, 82.0, 150.0)
 	var peak := -INF
 	for t in [0.0, .25, .5, .75, 1.0]:
 		peak = maxf(peak, heli._probe_ground(origin.lerp(site, t)))
@@ -237,8 +261,10 @@ func _begin_leg(b: Dictionary, heli) -> bool:
 		return false
 	trip["site"] = site
 	trip["cruise_alt"] = _cruise_altitude(heli, heli.global_position, site)
+	trip["cruise_timeout"] = maxf(CRUISE_TIMEOUT, heli.global_position.distance_to(site) / CRUISE_SPEED + CRUISE_MARGIN)
 	trip["stage"] = "climb"
 	trip["stage_age"] = 0.0
+	trip.erase("diverted")
 	return true
 
 func _next_leg(trip: Dictionary, goal: Vector3) -> void:
@@ -363,6 +389,25 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 		"returning": false, "ashore_seconds": 0.0, "land_retries": 0}
 	return tick(manager, b, delta)
 
+## The apron is outside the yard. Finish the approach after survival and
+## combat checks, before optional errands can send the pilot back across the map.
+func approach_yard(manager, b: Dictionary, delta: float) -> bool:
+	var trip: Dictionary = b.get("_flight_journey", {})
+	if trip.get("stage") != "ashore" or trip.get("visited", false):
+		return false
+	var goal: Vector3 = trip.destination
+	if not West.helipad_near(goal).is_finite() or manager._is_goal_blacklisted(b, goal):
+		return false
+	var here: Vector3 = b.proxy.global_position
+	if here.distance_to(goal) < 3.0 and manager._at_exploration_level(here, goal):
+		manager._mark_poi_visited(b, goal)
+		trip["visited"] = true
+		b.explore_target = Vector3.INF
+		return false
+	b._act = "explore"
+	manager._move_bot_towards(b, goal, WALK_SPEED, delta, "walk")
+	return true
+
 func tick(manager, b: Dictionary, delta: float) -> bool:
 	var trip: Dictionary = b.get("_flight_journey", {})
 	if trip.is_empty():
@@ -456,9 +501,19 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		heli.accept_input(int(b.bot_id), heli.autopilot_input(target, false))
 		var flat := Vector2(heli.global_position.x - site.x, heli.global_position.z - site.z).length()
 		if flat < 9.0:
+			# A pad can change hands while the pilot is crossing the valley.
+			if not heli._pad_valid(site, heli.rotation.y):
+				var alternative: Vector3 = heli.scan_landing(site, 42.0, heli.rotation.y, true)
+				if trip.get("diverted", false) or not alternative.is_finite() or Navigation.island_at(alternative) != Navigation.island_at(site):
+					_note_rejection(b, "landing_occupied", {"phase":"cruise", "goal":site})
+					_abort_leg(manager, b, heli)
+					return true
+				trip.site = alternative
+				trip["diverted"] = true
+				return true
 			trip["stage"] = "descend"
 			trip["stage_age"] = 0.0
-		elif float(trip.stage_age) > CRUISE_TIMEOUT:
+		elif float(trip.stage_age) > float(trip.get("cruise_timeout", CRUISE_TIMEOUT)):
 			_note_rejection(b, "cruise_timeout", {"phase": "cruise", "goal": site})
 			_abort_leg(manager, b, heli)
 		return true

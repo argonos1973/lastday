@@ -3,6 +3,7 @@ extends RefCounted
 ## cycle runs. Young trees stay depleted; only authority restores harvesting.
 ## Existing MultiMesh slots carry growth without allocating nodes per sapling.
 
+const West = preload("res://scripts/WestTerrain.gd")
 const GROW_SECONDS := 72.0 * 3600.0
 
 # The stump only tells "this tree was just felled". Once the sapling starts
@@ -47,6 +48,14 @@ static func show_growth(world: Node, id: String, progress: float) -> void:
 	if progress >= STUMP_CLEAR_PROGRESS:
 		_clear_stump_remains(world, pos)
 	var scale_value := maxf(.0001, smoothstep(0.0, 1.0, progress))
+	if West.contains(pos):
+		# Index only changed slots. The authoritative clock still lives in
+		# the normal world save, not in a second copy of the forest.
+		if world.sector_persistence_mgr != null and world._tree_regrow.has(id):
+			var coords: Vector2i = world.world_streaming_mgr.world_to_chunk_coords(pos)
+			world.sector_persistence_mgr.save_sector_changes(coords, {pos:world._tree_regrow[id]})
+		_scale_batch(world, pos, scale_value)
+		return
 	if _scale_batch(world, pos, scale_value):
 		return
 	var name_ := "Regrowth_" + id
@@ -107,7 +116,12 @@ static func finish(world: Node, id: String) -> bool:
 		world.remove_child(growing)
 		growing.queue_free()
 	# Keep the final size exact even when a save loaded a hidden slot.
-	if _scale_batch(world, pos, 1.0):
+	if West.contains(pos):
+		if world.sector_persistence_mgr != null:
+			world.sector_persistence_mgr.forget_change(world.world_streaming_mgr.world_to_chunk_coords(pos),pos)
+		_scale_batch(world, pos, 1.0)
+		world._hidden_tree_transforms.erase(pos)
+	elif _scale_batch(world, pos, 1.0):
 		world._show_multimesh_tree_at(pos)
 	else:
 		var visual_name: String = tree.get("visual_name", "")

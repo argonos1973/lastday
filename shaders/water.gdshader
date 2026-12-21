@@ -257,17 +257,28 @@ void fragment() {
     // of the sky as black stripes. Preserve broad waves, filter their normals.
     float grazing = smoothstep(.002,.059,abs(eye.y));
     world_normal = normalize(mix(vec3(0.,1.,0.),world_normal,.43+.57*grazing));
+    // Only steep tributary rows carry turbulence in UV2.y. A boat looking
+    // up at falling water sees the front of the sheet, not an underwater sky.
+    float cascade = generated ? UV2.y : 0.0;
+    vec3 surface_plane = vec3(0.,1.,0.);
+    if (cascade > .001) {
+        vec3 face = normalize(cross(dFdy(world_pos),dFdx(world_pos)));
+        surface_plane = face*sign(face.y);
+        world_normal = normalize(world_normal + surface_plane-vec3(0.,1.,0.));
+    }
     NORMAL = normalize((VIEW_MATRIX*vec4(world_normal,0.0)).xyz);
     // Ripple normals can face away at grazing angles. Flipping those normals
     // turns lit water black; choose the surface side from the camera height.
-    bool below_water = INV_VIEW_MATRIX[3].y < world_pos.y;
+    bool below_water = cascade > .001 ? !FRONT_FACING : INV_VIEW_MATRIX[3].y < world_pos.y;
     if (below_water) { NORMAL = -NORMAL; }
     float view_cos = clamp(abs(dot(world_normal,eye)),0.0,1.0);
     float fresnel = .02+.98*pow(1.0-view_cos,mirror_fresnel_power);
     float sky_facing = smoothstep(-.19,.33,reflect(-eye,world_normal).y);
     vec3 behind = scene_view_position(SCREEN_UV,textureLod(scene_depth,SCREEN_UV,0.0).r,INV_PROJECTION_MATRIX);
     vec3 bed = (INV_VIEW_MATRIX*vec4(behind,1.0)).xyz;
-    float water_depth = clamp(world_pos.y-bed.y,0.0,40.0);
+    // A boat looking upstream can see rock *above* the water sample but
+    // behind the inclined surface. Vertical depth would cut a dry band there.
+    float water_depth = clamp(dot(world_pos-bed,surface_plane),0.0,40.0);
     float optical_depth = below_water ? length(VERTEX) : max(length(behind-VERTEX),.0);
     optical_depth = min(optical_depth,40.0);
     // Green light travels further through the shallows. Absorption follows
@@ -343,6 +354,22 @@ void fragment() {
         if (riv > .001) { cells = mix(cells,texture(foam_detail_texture,river_foam_uv).r,riv); }
         float lace = 1.0-smoothstep(.045,.24,cells);
         foam *= .35+.65*lace;
+    }
+    if (cascade > .001) {
+        // Metres along the actual drop, not just the horizontal distance.
+        vec2 run = channel_lateral-vec2(7.2*TIME,0.);
+        float braid = texture(foam_texture,run*vec2(.032,.38)+broad.xy*.026).r;
+        float air = texture(foam_texture,run*vec2(.13,1.17)+vec2(-.16*TIME,0.)).r;
+        float spray = smoothstep(.36,.66,.55*braid+.45*air+.04*river_broken);
+        float splash = smoothstep(.44,.99,surface_plane.y);
+        // Streams split around the rock ribs. Their beds stay fixed while
+        // the fine, aerated strands run over them at different speeds.
+        float sweep = texture(foam_texture,world_pos.xy*vec2(.11,.037)+.52).r;
+        float lane = world_pos.x + (sweep-.5)*1.13 + (air-.5)*.22;
+        float strands = texture(foam_texture,vec2(lane*.20,.41)+broad.xy*.027).r;
+        float edge = smoothstep(.0,.28,surface_depth);
+        float aeration = mix(.07+.93*spray, .46+.51*river_flecks, splash);
+        foam = max(foam,cascade*edge*aeration*smoothstep(.28,.57,strands+.36*splash));
     }
     ALBEDO = mix(ALBEDO*(1.0-.38*hull_shade),foam_color,foam);
     EMISSION = transmitted*(1.0-foam)*(1.0-.33*hull_shade);

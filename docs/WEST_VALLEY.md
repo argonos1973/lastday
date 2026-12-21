@@ -1,0 +1,134 @@
+# Valdebruma: the western valley
+
+Leave the Summit base by the road, take the timber steps and wade across
+the ford. The forest road runs west past the sawmill to the power station
+and San Miguel. The machine hall is below the dam. The three marked aprons
+are **landing sites**, not additional aircraft spawns.
+
+From the sea, take a rowing boat through the estuary and the lake, then
+follow the Summit branch upstream. At the lock, wait for the near gate,
+row to the centre and stop. The opposite gate opens after the chamber
+reaches the other level. The lock works in either direction. The side
+streams and plunge pools are for exploration on foot, not boat shortcuts.
+
+## Rebuilding the valley
+
+Run from the project root with Godot 4.7 and Blender 4.2. The first pass
+supplies the actual rock profiles to Blender. The final pass probes the
+imported solids for walkable yards and boat clearance, so the order matters.
+The Blender script rebuilds `outputs/Valle-Oeste/Valdebruma.blend` from
+scratch. Keep manual edits elsewhere.
+
+```sh
+godot --headless --path . --script tools/debug/BakeWestValley.gd -- --scarp-survey
+blender --background --factory-startup --python-exit-code 1 \
+  --python tools/blender/west_valley.py
+godot --headless --path . --import
+godot --headless --path . --script tools/debug/BakeWestValley.gd
+python3 tools/web/generate_coast_map_features.py
+```
+
+Keep `west_terrain.res`, `west_surface.res`, `west_landmarks.glb` and
+`west_landmarks_physics.glb` together in `assets/models/environment`.
+The generated `escarpes.json` and editable Blender scene are not runtime
+dependencies. The tactical map takes the mainland bounds from `GameConst`.
+Neither cave entrance is a map feature.
+
+## What streams
+
+- The survey starts at X = -5760 m and joins the old apron at X = -640 m.
+  Its 1281 by 513 samples are 4 m apart. Both the height query and the
+  client mesh split each quad like `HeightMapShape3D`. Keep the original
+  mainland navigation grid; only the four yards need local grids.
+- The floor, structures, lock, tree index and boats exist without a camera.
+  A dedicated server loads neither the surface meshes nor the visual GLB.
+  The relief and landmark shells stay visible on the client at distance.
+  The 256 m sectors stream tree batches, bank vegetation and fittings.
+  They do not unload simulation state.
+- A moving aircraft or boat requests a leading sector up to eight seconds
+  ahead, capped at one tile. Use observed hull motion for a remote rower:
+  the passenger has no walking velocity and the throttle is not replicated.
+  Walking trunks are independent of the rotor and crown collision tests.
+- The bake reports 33,057 trees and 880 willows. Append western positions
+  after mainland placement. A cut tree must stay hidden if its sector was
+  absent when depletion arrived. Recreate growth from the original transform
+  and saved time, not a previously scaled instance.
+- The lock belongs to the world, not to the boat or either player. Save
+  its stroke with the hulls. A late observer must also see an unoccupied
+  hull rise when its rower disconnects. Only `west:hello` peers receive
+  the new fleet. Do not reuse the lake boat as a fallback for an unknown ID.
+
+## Verification
+
+Use isolated processes with no production connection. Run the following
+with `godot --headless --path . --script tools/debug/<name>Regression.gd`.
+Pass user flags after `--`.
+
+| Test | Checks |
+|---|---|
+| `WestValley`, repeat with `--fallback-nav` | Summit steps both ways, 4.39 km of road, four interiors, aprons, ten pool exits and drinking and refilling on 16 banks |
+| `InventoryWaterCraft` | Body reach, rock occlusion, turning away and interrupted refills |
+| `WestRiver` | 5.76 km survey, 0.45 m fords, physical gates and a beach boat travelling both ways, reloading mid-stroke each way |
+| `WestBotPassage`, repeat with `--downstream` | Autonomous departures from both ends, occupied berths, provisioning, rest, three restores and return |
+| `HelicopterBases --west` | City and Summit to each apron, on-foot visits and return flights |
+| `ServerWorld`, `ServerHarvestables`, `NavNative` | Presentation-free generation, stable resources and navigation parity |
+
+For `WestLockNetworkRegression`, start `--listen` on loopback, then a
+rower with no flags after `LOCK LISTENING`, then `--observer` after
+`LOCK LIFTING`. Repeat with `--websocket` on **all three** processes.
+The observer checks the hull through the rower's disconnect.
+
+Use a real renderer for `WestStreamingRegression -- --client-visuals --noon`,
+`RiverbankRegression`, `AlpineForestRegression`, `NearGroundCoverRegression`
+and `ForestDetailsRegression`. Dummy MultiMesh readback is not evidence of
+placement or regrowth. For `CloudForestLodRegression`, pass the full launcher
+settings below: `--cloud-mode` alone uses different visibility and LOD radii.
+
+```sh
+cloud="--cloud-mode --cloud-fps=30 --cloud-render-scale=1.0 --cloud-detail=1.0"
+cloud="$cloud --cloud-visibility=1.0 --cloud-vegetation-density=1.0"
+cloud="$cloud --cloud-lod-threshold=2.0 --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260"
+godot --path . --rendering-method mobile --rendering-driver vulkan \
+  --script tools/debug/CloudForestLodRegression.gd -- $cloud
+for route in west west_flight; do
+  godot --path . --resolution 1920x1080 --rendering-method mobile \
+    --rendering-driver vulkan --script tools/debug/CombatFrameProfile.gd -- \
+    --client-visuals --noon --traversal --route="$route" --secs=8 \
+    --keep-window-size --out="$PWD/build/tmp/$route.json" $cloud
+done
+```
+
+`west` samples approaches and rapid camera changes twice per site. It moves
+the actor along fixed paths, not by walking. `west_walk` instead holds
+forward along the real path to the pier. `west_flight` starts at 150 m over
+the Summit pad and flies to the belfry at full throttle with view changes.
+Record the actual viewport in `COMBAT_PROFILE_READY`, not just the requested
+resolution. Do not mix engine timings with decoded video frame intervals.
+
+## Local measurements
+
+Apple M2, 8 GB, Vulkan Mobile, 1920 by 1027 actual pixels, scale 1, 30 fps
+cap. These are development runs, not Internet or Linux benchmarks. Times
+are milliseconds; the two final columns count frames, not percentages.
+
+| Scenario | Frames | p50 | p95 | p99 | Max | CPU/GPU render p95 | >50 | >100 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Flight before filtering walking trunks | 3923 | 33.34 | 34.03 | 38.54 | 114.27 | 1.91 / 10.73 | 35 | 2 |
+| Flight after filtering | 3932 | 33.33 | 34.19 | 35.41 | 84.01 | 2.19 / 10.58 | 6 | 0 |
+| Pass, first approach | 479 | 33.36 | 34.54 | 42.89 | 98.15 | 4.21 / 16.73 | 3 | 0 |
+| Ford, first approach | 478 | 33.32 | 35.36 | 50.49 | 102.78 | 2.95 / 12.80 | 7 | 1 |
+| Ford, repeat | 479 | 33.35 | 34.77 | 48.66 | 102.66 | 2.33 / 12.86 | 4 | 1 |
+| Dam, first approach | 479 | 33.33 | 34.31 | 35.34 | 98.32 | 1.35 / 8.36 | 2 | 0 |
+| Village, first approach | 480 | 33.30 | 34.45 | 35.59 | 103.73 | 1.39 / 10.95 | 1 | 1 |
+
+The two flights followed the same path at 32 m/s. The largest remaining
+flight spike coincided with a camera change. The 16 ground scenarios kept
+5,764 frames, dropped none for occlusion and recorded 21 frames over 50 ms,
+three over 100 ms. The highest reported video memory reading across the
+final flight and ground runs was 1,979 MiB.
+
+Ground timings vary: an earlier repeat at the ford reached 412 ms. The
+instrumented run still recorded system-wide swap activity on both visits.
+Neither the renderer timings nor the measured script sections explain
+the entire delay. Check the actual pilot and walking controls on the
+streaming host before drawing conclusions about player-visible stalls.

@@ -3,6 +3,7 @@ extends StaticBody3D
 const Coast = preload("res://scripts/EastCoast.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const HullContact = preload("res://scripts/BoatCollision.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const FLOAT_OFFSET := .2
 const Swell := preload("res://scripts/SeaSwell.gd")
 const CYCLE := 2.0
@@ -260,8 +261,13 @@ func _hull_contacts_at(pos: Vector3, yaw: float, padding := 0.0) -> Array:
 	for vessel in _fleet_boats():
 		if vessel == self or not is_instance_valid(vessel) or not vessel.has_method("hull_contact_half_length"):
 			continue
+		# Avoid the capsule solver for vessels moored kilometres away.
+		var other: Vector3 = vessel.global_position
+		var reach: float = half_length + vessel.hull_contact_half_length() + padding
+		if absf(pos.x-other.x) > reach or absf(pos.z-other.z) > reach:
+			continue
 		var contact := HullContact.capsule_contact(pos, yaw, half_length, radius,
-			vessel.global_position, vessel.rotation.y, vessel.hull_contact_half_length(),
+			other, vessel.rotation.y, vessel.hull_contact_half_length(),
 			vessel.hull_contact_radius() + padding * .5)
 		if not contact.is_empty():
 			contact["other"] = vessel
@@ -578,8 +584,11 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
 	var side := Vector3(cos(yaw), 0, -sin(yaw))
 	var offshore := Coast.BOUNDS.has_point(Vector2(pos.x, pos.z))
+	var western := pos.x <= GameConst.WEST_SEAM and world.get("west_terrain") != null
 	for offset: Vector3 in [Vector3.ZERO, heading * 2.35, -heading * 2.35, side, -side]:
 		var point := pos + offset
+		if western and (world.west_terrain.hull_blocked(point) or (world.west_lock != null and world.west_lock.blocked(point))):
+			return false
 		if Coast.pier_hull_blocked(point):
 			return false
 		# The pointed ends rise clear of the keel. The original lake berth
@@ -607,6 +616,12 @@ func clamp_to_lake(pos: Vector3) -> Vector3:
 
 func simulate(delta: float) -> void:
 	_input_age += delta
+	if West.in_lock(position) and world.get("west_lock") != null and world.west_lock.moving():
+		speed = 0.0
+		drift_velocity = Vector3.ZERO
+		drift_yaw_rate = 0.0
+		rowing = false
+		return
 	_hull_impact_cooldown = maxf(0.0, _hull_impact_cooldown - delta)
 	_apply_external_push(delta)
 	drift_velocity *= exp(-delta * 1.15)
@@ -819,6 +834,10 @@ func _stream_waterline(index: int, travel: float, pressure: float) -> Vector3:
 func _process(delta: float) -> void:
 	if not _authority():
 		global_position = global_position.lerp(_network_position, 1.0 - exp(-delta * 18.0))
+		# The chamber keeps moving after a disconnect. Moored boats no
+		# longer send 10 Hz rider packets, but still follow its shared level.
+		if West.in_lock(global_position) and world.get("west_lock") != null:
+			global_position.y = world.west_lock.level - FLOAT_OFFSET
 		rotation.y = lerp_angle(rotation.y, _network_yaw, 1.0 - exp(-delta * 18.0))
 		if rowing:
 			rowing_time = fposmod(rowing_time + delta, CYCLE)
@@ -1048,6 +1067,23 @@ func _find_bank_exit(at: Vector3) -> Dictionary:
 	if at.x > Coast.PIER.x + 15 and world.get_sea_depth_at(at) > 1.8:
 		return {}
 	var waterline: float = world.get_river_surface_y_at(at)
+	if West.in_lock(at):
+		return {}
+	if at.x <= GameConst.WEST_SEAM:
+		# There is deep water *under* a pier. Verify a dry board and capsule
+		# clearance, not seabed height or a decorative piling.
+		for dock: Vector3 in West.PORTS.values():
+			var deck := dock
+			if dock == West.PIER:
+				deck.x = clampf(at.x,dock.x-4.8,dock.x+4.8)
+				deck.z -= 33.35
+			else:
+				deck.z = clampf(at.z,dock.z-15.5,dock.z)
+			if Vector2(at.x-deck.x,at.z-deck.z).length() > BOARD_REACH or absf(deck.y-waterline) > 1.5:
+				continue
+			var hit := _shore_hit(deck)
+			if not hit.is_empty() and absf(hit.position.y-deck.y) < .05 and _exit_clear(deck+Vector3.UP*.08):
+				return {"position":deck+Vector3.UP*.08}
 	for radius: float in [2.4, 3.5, 4.4]:
 		for i in 12:
 			var point := at + Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 12) * radius
@@ -1081,6 +1117,10 @@ func _exit_clear(pos: Vector3) -> bool:
 	return get_world_3d().direct_space_state.intersect_shape(clearance,1).is_empty()
 
 func passenger_prompt() -> String:
+	if global_position.x <= GameConst.WEST_SEAM and world.get("west_lock") != null and not occupant_standing:
+		var guidance: String = world.west_lock.guidance(global_position)
+		if not guidance.is_empty():
+			return guidance
 	var stand_hint := "E: sentarse" if occupant_standing else "E: ponerse de pie"
 	if occupant_standing:
 		var actor := _actor_for(occupant)
@@ -1306,6 +1346,10 @@ func _load_fx_stream(path: String) -> AudioStream:
 			return mp3
 	return null
 
+# The wake follows actual hull motion, including current and client interpolation.
+func streaming_velocity() -> Vector3:
+	return _fx_velocity.limit_length(_fx_speed)
+
 func _sample_water_velocity(delta: float, speed_limit := MAX_SPEED, response := 12.0) -> bool:
 	if delta <= 0.0:
 		return false
@@ -1470,6 +1514,10 @@ func _send_state() -> void:
 func apply_network_state(state: Dictionary) -> void:
 	if _authority() or int(state.get("seq", -1)) <= _last_sequence:
 		return
+	if _last_sequence < 0 and West.in_lock(state.pos):
+		# A late observer must not see a hull fly here from its birth berth.
+		global_position = state.pos
+		rotation.y = state.yaw
 	_last_sequence = int(state.seq)
 	reserved_by=int(state.get("reserved_by",0))
 	exit_position = state.exit

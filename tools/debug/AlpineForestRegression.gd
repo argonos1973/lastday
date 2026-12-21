@@ -50,7 +50,7 @@ func _world(dedicated: bool) -> World:
 
 func _run() -> void:
 	var server := await _world(true)
-	_check(server._alpine_forest._meshes.is_empty() and server._alpine_forest._lod_cells.is_empty()
+	_check(server._alpine_forest._meshes.is_empty() and server._alpine_forest.lod_cells.is_empty()
 		and server.get_node("HighMountainZone").find_children("*", "VisualInstance3D", true, false).is_empty()
 		and server.get_node("FoothillOutcrops").find_children("*", "VisualInstance3D", true, false).is_empty(),
 		"Server loaded alpine visuals")

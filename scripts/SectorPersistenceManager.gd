@@ -20,6 +20,13 @@ func get_sector_changes(coords: Vector2i) -> Dictionary:
 		return _chunk_persistence[coords]
 	return {}
 
+func forget_change(coords: Vector2i, key: Variant) -> void:
+	if not _chunk_persistence.has(coords):
+		return
+	_chunk_persistence[coords].erase(key)
+	if _chunk_persistence[coords].is_empty():
+		_chunk_persistence.erase(coords)
+
 func has_sector_changes(coords: Vector2i) -> bool:
 	return _chunk_persistence.has(coords) and not _chunk_persistence[coords].is_empty()
 

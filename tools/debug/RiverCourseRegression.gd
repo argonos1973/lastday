@@ -13,7 +13,9 @@ func _initialize() -> void:
 	var reaches := {}
 	var springs := 0
 	var length := 0.0
-	for s: Dictionary in Course.segments():
+	var old := Course.segments()
+	var pass_reaches := Course.west_pass(old)
+	for s: Dictionary in old + pass_reaches:
 		if not s.has("axis"): continue
 		if not reaches.has(s.reach): reaches[s.reach] = []
 		reaches[s.reach].append(s)
@@ -34,6 +36,13 @@ func _initialize() -> void:
 		var last: Dictionary = channel.back()
 		check(first.a != last.b, "Closed loop on %s" % name_)
 	check(springs == 2, "Missing a spring")
+	check(not pass_reaches.is_empty(), "Western reach does not meet the summit river")
+	if not pass_reaches.is_empty():
+		var seam: Vector3 = pass_reaches.front().a
+		check(Vector2(seam.x,seam.z) == Course.PASS_MOUTH and is_equal_approx(seam.y,Course.PASS_LEVEL)
+				and pass_reaches.front().normal_a == Vector2.DOWN, "Misaligned western apron")
+		check(reaches.headwater.any(func(s): return s.a == pass_reaches.back().b),
+				"Western tributary must meet an existing upstream cross section")
 	var head: Vector3 = reaches.headwater.front().a
 	check(Mountain.ground_height_at(head+Vector3(0,0,-2)) > head.y, "Water must emerge from the mountain face")
 	check(Mountain.ground_height_at(head+Vector3(0,0,5)) < head.y-.7, "Water begins under the mountainside")
@@ -63,8 +72,12 @@ func _area(mesh: Mesh) -> float:
 	return area
 
 func _check_water_chunks(reaches: Dictionary) -> int:
-	var chunks := Course.water_chunks(Course.segments())
+	var original := Course.segments()
+	var chunks := Course.water_chunks(original)
 	check(chunks.size() <= 20, "River surfaces must remain spatially batched")
+	var pass_chunks := Course.water_chunks(Course.west_pass(original))
+	check(not pass_chunks.is_empty() and pass_chunks.size() <= 5, "Keep the western approach batched")
+	chunks.append_array(pass_chunks)
 	var areas := {}
 	var endpoints := {}
 	for chunk: Dictionary in chunks:
@@ -104,7 +117,7 @@ func _check_water_chunks(reaches: Dictionary) -> int:
 		endpoints[chunk.reach] = by_reach
 	# Outside the newly curved mouth, batching must preserve the full old
 	# surface area, including both spring caps and every section after them.
-	for reach in ["headwater", "south_fork", "inlet"]:
+	for reach in ["headwater", "south_fork", "inlet", "west_pass"]:
 		var original_area := 0.0
 		for segment: Dictionary in reaches[reach]:
 			original_area += _area(Course.water_mesh(segment))

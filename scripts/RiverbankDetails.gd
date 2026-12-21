@@ -25,7 +25,8 @@ static func _load_meshes() -> void:
 			_meshes[variant] = (parts[0] as MeshInstance3D).mesh
 			var foliage := ShaderMaterial.new()
 			foliage.shader = load("res://shaders/riparian_foliage.gdshader")
-			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.14,.24,.085))
+			foliage.set_shader_parameter("sedge", variant == 0)
+			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.25,.30,.115))
 			_meshes[variant].surface_set_material(0, foliage)
 		source.free()
 
@@ -92,6 +93,9 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 					var distance := (i+.5)*size.x/stations-size.x*.5+grass_rng.randf_range(-.42,.42)
 					var station := center+along*distance
 					var density := .80+.14*sin(station.x*.17+station.z*.11)
+					if station.x < -490:
+						# Open patches between the willows, as on the survey side.
+						density *= smoothstep(-.96,.48,sin(station.x*.21+side*2.7)+.55*sin(station.x*.58))
 					if grass_rng.randf() > density*(.70 if row == 4 else 1.0):
 						continue
 					var fringe := .45+.48*sin(station.x*.13+station.z*.11)+.24*sin(station.z*.37-station.x*.09)
@@ -113,35 +117,51 @@ static func placements(world: Node3D, center: Vector3, size: Vector2, yaw: float
 static func create(world: Node3D, center: Vector3, size: Vector2, yaw: float) -> Node3D:
 	return _build_batches(world, placements(world,center,size,yaw))
 
-static func create_course(world) -> Node3D:
+static func create_course(world, course: Array = []) -> Node3D:
 	var batches: Array = [[], []]
-	for segment: Dictionary in world.river_segments_data:
+	for segment: Dictionary in (world.river_segments_data if course.is_empty() else course):
 		if segment.reach == "outlet" and segment.a.x >= Mouth.SURFACE_SEAM_X-.01:
 			continue
 		var placed := placements(world,segment.center,segment.size,segment.yaw)
 		batches[0].append_array(placed[0])
 	return _build_batches(world,batches)
 
+static func _bank_transform(site: Vector4, sedge: bool) -> Transform3D:
+	var width := .82 + site.w*.28 if sedge else site.w
+	var basis := Basis(Vector3.UP,fposmod(site.x*11.7+site.z*23.2,TAU)).scaled(Vector3(width,site.w,width))
+	return Transform3D(basis,Vector3(site.x,site.y,site.z))
+
+static func create_sedges(parent: Node3D, sites: PackedVector4Array) -> void:
+	var clumps := []
+	for site in sites:
+		clumps.append(_bank_transform(site,true))
+	_build_batches(parent,[clumps,[]])
+
 ## Shared gameplay pass, called on clients and dedicated servers after the
 ## terrain/road/house layout exists. Cutting uses the ordinary fell_bush action.
-static func create_harvestable_bushes(world, dedicated: bool) -> Node3D:
-	var transforms := []
-	for segment: Dictionary in world.river_segments_data:
+static func create_harvestable_bushes(world, dedicated: bool, course: Array = [], surveyed := PackedVector4Array()) -> Node3D:
+	var plants := []
+	for segment: Dictionary in (world.river_segments_data if course.is_empty() else course):
 		if segment.reach == "outlet" and segment.a.x >= Mouth.SURFACE_SEAM_X-.01:
 			continue
-		for transform: Transform3D in placements(world,segment.center,segment.size,segment.yaw,false)[1]:
-			var pos := transform.origin
-			var id := "fell_bush_river_%d_%d" % [roundi(pos.x*10.0),roundi(pos.z*10.0)]
-			if world.world_actions_by_id.has(id) or world.is_action_depleted(id):
-				continue
+		plants.append_array(placements(world,segment.center,segment.size,segment.yaw,false)[1])
+	for site in surveyed:
+		plants.append(_bank_transform(site,false))
+	var transforms := []
+	for transform: Transform3D in plants:
+		var pos := transform.origin
+		var id := "fell_bush_river_%d_%d" % [roundi(pos.x*10.0),roundi(pos.z*10.0)]
+		if world.world_actions_by_id.has(id) or world.is_action_depleted(id) or world._in_pass_cut(pos,.3):
+			continue
+		if pos.x > GameConst.WEST_SEAM:
 			# A sampled bank triangle may extend beyond the analytical band.
 			pos.y = world._placement_ground_y(pos)
 			pos = world._harvest_site(pos, false, true) + Vector3.UP * .008
 			transform.origin = pos
-			var action = world._create_world_action(id,"fell_bush","Arbusto",pos,
-				Vector3(1.4,1.2,1.4),Color(.08,.14,.05),false,false)
-			action.set_meta("visual_name","" if dedicated else "RiverbankBush_"+id)
-			transforms.append(transform)
+		var action = world._create_world_action(id,"fell_bush","Arbusto",pos,
+			Vector3(1.4,1.2,1.4),Color(.08,.14,.05),false,false)
+		action.set_meta("visual_name","" if dedicated else "RiverbankBush_"+id)
+		transforms.append(transform)
 	return null if dedicated else _build_batches(world,[[],transforms],true)
 
 static func _build_batches(world, batches: Array, harvestable := false) -> Node3D:

@@ -217,6 +217,9 @@ static func collect_player_data(player: Node) -> Dictionary:
 	return data
 
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
+	# Hull validation and re-floating must see the saved waterline first.
+	if is_instance_valid(main.get("west_lock")) and world.get("west_lock") is Dictionary:
+		main.west_lock.restore_state(world.west_lock)
 	var aircraft = main.get("helicopters")
 	if aircraft is Dictionary:
 		for id in aircraft:
@@ -275,6 +278,8 @@ static func shelter_state(main: Node) -> Array:
 
 static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
+	if is_instance_valid(main.get("west_lock")):
+		data["west_lock"] = main.west_lock.save_state()
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
 	if main.get("survivor_bot_mgr") is SurvivorBotManager and is_instance_valid(main.get("south_caves")):

@@ -19,6 +19,9 @@ extends Node
 ## at the measured spawn point, as it does when joining a real game.
 ## --traversal --client-visuals --noon measures village/city/water approaches
 ## and rapid turns/view switches, first visit and repeat, with no save writes.
+## Add --route=west for the western pass, ford, dam and flooded village.
+## --route=west_walk walks the entire path from the gate to the jetty.
+## --route=west_flight flies from above Summit to the belfry at full throttle.
 ## --keep-window-size respects the engine's --resolution instead of forcing 720p.
 
 const ItemScript = preload("res://scripts/Item.gd")
@@ -52,6 +55,9 @@ class ProbeWorld extends "res://scripts/Main.gd":
 		pass
 	func _create_map() -> void:
 		await super._create_map()
+		if OS.get_cmdline_user_args().has("--client-visuals"):
+			# Client probes should not simulate the server's AI during entry either.
+			survivor_bot_mgr = null
 		if OS.get_cmdline_user_args().has("--ab-no-reflections"):
 			for water in get_tree().get_nodes_in_group("river_water"):
 				if water is RiverWater and water._reflection != null:
@@ -264,8 +270,8 @@ func _pump_bursts() -> void:
 			keep.append(item)
 	_burst_queue = keep
 
-# Samples `seconds` of real frames. `tick` runs once per frame BEFORE it renders
-# with (elapsed, delta) and performs the scenario's actions.
+# Tick before each frame. A route can return true on arrival instead of
+# padding the measurement with idle frames until the safety timeout.
 func _scenario(label: String, seconds: float, tick: Callable) -> void:
 	if not only.is_empty() and not only.has(label) and not label.begins_with("idle_forest_adj"):
 		return
@@ -294,7 +300,8 @@ func _scenario(label: String, seconds: float, tick: Callable) -> void:
 	while elapsed < seconds:
 		_keep_alive()
 		var tick_started := Time.get_ticks_usec()
-		tick.call(elapsed)
+		if tick.call(elapsed):
+			break
 		CombatProf.mark("profile.route_tick", tick_started)
 		_pump_bursts()
 		await get_tree().process_frame
@@ -329,7 +336,11 @@ func _scenario(label: String, seconds: float, tick: Callable) -> void:
 		else:
 			classes.quiet.append(ms)
 		previous_was_shot = is_shot
-		CombatProf.end_frame(ms, {"render_cpu_ms": rc, "render_gpu_ms": rg})
+		var extra := {"render_cpu_ms": rc, "render_gpu_ms": rg}
+		if ms >= _spike_ms:
+			extra.elapsed = elapsed
+			extra.position = str(player.global_position)
+		CombatProf.end_frame(ms, extra)
 	if frames.size() < 10:
 		print("SCN %-22s SKIPPED: window occluded (%d frames dropped, %d kept)" % [label, occluded, frames.size()])
 		rows.append({"scenario": label, "skipped": true, "occluded_frames": occluded})
@@ -808,7 +819,6 @@ func run() -> void:
 	await world.profile_ready
 	player = world.player
 	if client_visuals:
-		world.survivor_bot_mgr = null
 		for animal in get_tree().get_nodes_in_group("wildlife"):
 			if animal is WildlifeController:
 				animal.is_puppet = true
@@ -982,17 +992,108 @@ func run() -> void:
 
 	await _finish_profile(soak)
 
+func _west_walk() -> void:
+	const West = preload("res://scripts/WestTerrain.gd")
+	var route := load("res://tools/debug/WestValleyRegression.gd")
+	var descent: Array[Vector3] = route.summit_path(world)
+	player.global_position = descent[0] + Vector3.UP * .05
+	player.velocity = Vector3.ZERO
+	player._pitch = -.12
+	await _settle(2.0)
+	var legs := {
+		"descent": descent,
+		"sawmill": world.west_nav.find_path(descent.back(), West.MILL),
+		"power": world.west_nav.find_path(West.MILL, West.POWER),
+		"village": world.west_nav.find_path(West.POWER, West.LANDING),
+		"jetty": route.PIER_PATH,
+	}
+	for leg: String in legs:
+		var points: Array = legs[leg]
+		var state := {"next": 0, "last": player.global_position, "since": 0.0, "distance": 0.0}
+		Input.action_press("move_forward")
+		await _scenario("west_walk_" + leg, 900.0, func(t: float) -> bool:
+			var p: Vector3 = player.global_position
+			state.distance += p.distance_to(state.last)
+			state.last = p
+			# Keep the survival controls fixed, not the actor's position,
+			# velocity or contacts. A missed step must fail the run.
+			player.stats.body_temperature = 37
+			player.stats.feet_wound = 0
+			while state.next < points.size():
+				var goal: Vector3 = points[state.next]
+				var offset := Vector2(p.x-goal.x, p.z-goal.z)
+				if offset.length() > .5:
+					player.rotation.y = atan2(offset.x, offset.y)
+					return player._is_swimming or t - state.since > 60.0
+				state.next += 1
+				state.since = t
+			return true)
+		Input.action_release("move_forward")
+		print("WEST_WALK ", leg, " distance=", state.distance, " end=", player.global_position)
+		if state.next != points.size() or player.global_position.distance_to(points.back()) > 1.0:
+			push_error("Walk stopped at %s, target %d in %s" % [player.global_position, state.next, leg])
+			return
+
+func _west_flight() -> void:
+	const Aircraft = preload("res://scripts/RescueHelicopter.gd")
+	const West = preload("res://scripts/WestTerrain.gd")
+	var heli: Aircraft = world.helicopters[Aircraft.SUMMIT_ID]
+	player.global_position = heli.to_global(Aircraft.EXIT_DOORS[1])
+	if not heli.try_board(1) or player.rowing_boat != heli:
+		push_error("Summit aircraft unavailable for the flight profile")
+		return
+	# Start above the pad. From here on the real flight controller, collision,
+	# cockpit and pilot camera must carry us across every intervening sector.
+	heli.global_position.y = 150
+	heli.landed = false
+	heli.rpm = 1.0
+	var target := Vector3(West.BELFRY.x, heli.global_position.y, West.BELFRY.z)
+	heli.look_at(target)
+	await _settle(2.0)
+	var duration := heli.global_position.distance_to(target) / Aircraft.MAX_SPEED + 1.6
+	var state := {"view": -1}
+	Input.action_press("move_forward")
+	await _scenario("west_flight", duration, func(t: float) -> void:
+		var view := int(t / 5.0) % 6
+		if view != state.view:
+			state.view = view
+			var key := InputEventKey.new()
+			key.pressed = true
+			key.keycode = [KEY_6, KEY_1, KEY_3, KEY_6, KEY_4, KEY_1][view]
+			player._input(key)
+			CombatProf.event("camera.switch"))
+	Input.action_release("move_forward")
+	print("WEST_FLIGHT end=", heli.global_position, " speed=", heli.velocity.length(), " far=", player.camera.far)
+	if heli.global_position.distance_to(target) > 32 or player.rowing_boat != heli or player.camera.far < 3000:
+		push_error("Flight did not reach San Miguel with the pilot and distant terrain in view")
+
 func _traversal() -> void:
 	player.set_process_input(false)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var selected := _arg("--route=")
+	if selected == "west_walk":
+		await _west_walk()
+		return
+	if selected == "west_flight":
+		await _west_flight()
+		return
 	var routes := [
 		["village", Vector3(26, 0, 130), Vector3(26, 0, 36)],
 		["river", Vector3(9, 0, 345), Vector3(9, 0, 435)],
 		["city", Vector3(9, 0, 600), Vector3(9, 0, 705)],
 		["lake", Vector3(245, 0, -160), Vector3(245, 0, -280)],
 	]
+	if selected.begins_with("west"):
+		const West = preload("res://scripts/WestTerrain.gd")
+		var ford := Vector3(West.Course.PASS_FORD.x,0,West.Course.PASS_FORD.y)
+		routes = [
+			["west_pass", Vector3(-702,0,-16), Vector3(-612,0,-16)],
+			["west_ford", ford + Vector3.FORWARD*38, ford + Vector3.BACK*12],
+			["west_dam", West.DAM + Vector3.BACK*22, West.DAM + Vector3.FORWARD*72],
+			["west_village", West.PIER + Vector3.BACK*56, West.PIER + Vector3.FORWARD*32],
+		]
 	for route in routes:
-		if not _arg("--route=").is_empty() and _arg("--route=") != route[0]:
+		if selected not in ["", "west", route[0]]:
 			continue
 		for visit in ["first", "repeat"]:
 			var from: Vector3 = route[1]

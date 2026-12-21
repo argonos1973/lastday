@@ -62,6 +62,8 @@ func add_hot_food(charges: int) -> void:
 	changed.emit()
 
 const STOMACH_CAPACITY := 30.0
+const SATIATION_BULK := 15.0
+const SATIATION_DISCOUNT := .85
 
 # Digestion por tipo de alimento: {bulk, rate} — bulk es lo que llena el
 # estomago por racion y rate lo rapido que se vacia (unidades/segundo). La
@@ -97,7 +99,13 @@ func add_food_to_stomach(nm: String, portion: float = 1.0) -> void:
 # digestion en curso el cuerpo apenas pierde saciedad; a estomago vacio el
 # hambre cae a su ritmo normal.
 func satiation_factor() -> float:
-	return 1.0 - 0.85 * minf(1.0, stomach / 15.0)
+	return 1.0 - SATIATION_DISCOUNT * minf(1.0, stomach / SATIATION_BULK)
+
+## Integral of the hunger discount as a meal digests. Used for planning,
+## never as a substitute for actually eating the carried food.
+static func satiated_seconds(bulk: float, rate: float) -> float:
+	var taper := minf(bulk,SATIATION_BULK)
+	return SATIATION_DISCOUNT * (bulk-taper + .5*taper*taper/SATIATION_BULK) / maxf(.001,rate)
 
 func consume_food(value: float) -> void:
 	if dead:

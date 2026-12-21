@@ -1,4 +1,6 @@
 extends SceneTree
+const FlightDisplay = preload("res://scripts/HelicopterDisplay.gd")
+
 class Cover extends Node3D:
 	var pending := [0,1,2,3,4,5,6,7]
 	var focus := Vector3.INF
@@ -213,9 +215,17 @@ func run():
 	var directions := {}
 	var positions := {}
 	var view_settings := [true]
+	var instrument_draws := [0]
+	if DisplayServer.get_name() != "headless":
+		world.net.is_connected = false
+		world._spawn_helicopter(world.Helicopter.SUMMIT_ID, Vector3(-395,56,-369), 0)
+		world.net.is_connected = true
 	var observe_draw := func():
 		var active := root.get_camera_3d()
 		if active != null and active != camera:
+			for panel in active.get_children():
+				if panel is FlightDisplay and active.is_position_in_frustum(panel.global_position):
+					instrument_draws[0] += 1
 			directions[active.global_basis.z.snapped(Vector3.ONE * .001)] = true
 			positions[active.global_position] = true
 			view_settings[0] = view_settings[0] and active.fov == camera.fov and active.cull_mask == camera.cull_mask and world.player.transform.is_equal_approx(original_player)
@@ -224,6 +234,10 @@ func run():
 	RenderingServer.frame_post_draw.disconnect(observe_draw)
 	if DisplayServer.get_name() != "headless" and (directions.size() != 8 or positions.size() != 2 or not positions.has(original_view.origin) or not view_settings[0]):
 		errors += 1;push_error("Entry must render distant views and spawn in eight directions without moving the player")
+	if DisplayServer.get_name() != "headless":
+		var aircraft = world.helicopters[world.Helicopter.SUMMIT_ID]
+		if instrument_draws[0] == 0 or instrument_draws[0] > 2 or aircraft.occupant or is_instance_valid(aircraft._readout):
+			errors += 1;push_error("Draw the instruments briefly during entry without boarding or activating an idle cockpit")
 	if root.get_camera_3d() != camera or not camera.global_transform.is_equal_approx(original_view) or not world.player.transform.is_equal_approx(original_player):
 		errors += 1;push_error("Render warmup must restore the camera without moving the player or changing their view")
 	if world.get_node_or_null("EntryRenderWarmup") != null:

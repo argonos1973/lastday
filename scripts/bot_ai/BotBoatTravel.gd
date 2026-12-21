@@ -78,6 +78,8 @@ func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := fal
 		hydration = 100.0 + carried + 45.0 * _empty_bottles(b.proxy)
 	for boat in _sea_boats(manager):
 		var boat_id := str(boat.boat_id)
+		if boat.global_position.x < Coast.BOUNDS.position.x:
+			continue # Vessels up the river are not sea departures.
 		if not _available(boat, int(b.bot_id)):
 			if trace is Array: trace.append({"boat":boat_id,"reason":"unavailable"})
 			continue
@@ -285,10 +287,52 @@ func _start_boat_water_prep(manager, b: Dictionary, route_key: int, water:=Vecto
 	b["_boat_water_retries"] = retries
 	return true
 
-# A river passage is an optional excursion between two dry points on the
-# mainland. Ordinary walking, recovery and unavailable boats keep their
-# existing ground route.
-func _river_boat(manager, b: Dictionary, port: int, assume_prepared := false):
+func _food_seconds(manager, b: Dictionary) -> float:
+	var stats: SurvivalStats = b.vstats
+	var food := float(b.hunger)-Interruptions.hunger_vital_line(b)
+	var saved := SurvivalStats.satiated_seconds(stats.stomach,stats.stomach_rate)
+	for item in b.proxy.get_meta("saved_inventory",[]):
+		if not item is Dictionary or not manager._bot_edible_item(item):
+			continue
+		var count := float(item.get("quantity",1))
+		if str(item.name).ends_with(" abierta"):
+			count *= clampf(float(item.get("durability",100))/float(item.get("max_durability",100)),0,1)
+		var meal := SurvivalStats.food_digestion(item.name)
+		food += count * float(item.get("use_value",18.0))
+		saved += count * SurvivalStats.satiated_seconds(meal.bulk,meal.rate)
+	return food / stats.hunger_decay + saved
+
+func _water_needed(b: Dictionary, seconds: float) -> float:
+	# Walking and rowing both cost twice the idle rate. Allow for sweat.
+	return Interruptions.thirst_vital_line(b) + seconds * b.vstats.thirst_decay * 2.2
+
+func _provisioned(manager, b: Dictionary, origin: int, dest: int, walk: float, hydration: float) -> bool:
+	var terrain = manager.world.get("west_terrain")
+	if terrain == null or manager.world.get("west_lock") == null or b.get("vstats") == null:
+		return false
+	var river := navigation.river
+	river.prepare(terrain)
+	# Only a reusable bottle contributes to later legs. A canteen or a
+	# single disposable drink can still help on the initial walk and row.
+	var capacity: float = 100.0 + 45.0 * (_empty_bottles(b.proxy) + manager._bot_item_count(b.proxy,"Botella de agua llena"))
+	var total := walk + River.shore(dest).distance_to(River.DOCKS.get(dest,River.shore(dest))) / WALK_SPEED
+	var port := origin
+	while port != dest:
+		var next := River.next_call(port,dest)
+		var seconds := river.leg_seconds(port,next)
+		total += seconds
+		# No fresh water on the beach. Budget the return to the lake too.
+		if next == River.BEACH:
+			seconds *= 2.0
+		var available := hydration if port == origin else capacity
+		if available < _water_needed(b,seconds + (walk if port == origin else 0.0)) \
+				or capacity < _water_needed(b,seconds):
+			return false
+		port = next
+	return _food_seconds(manager,b) >= total*2.0
+
+# Ordinary walking, recovery and unavailable boats keep their ground route.
+func _river_boat(manager, b: Dictionary, port: int, assume_prepared := false, dest := 0):
 	if manager.world == null or port == 0 or b.has("_boat_journey") or b.has("_flight_journey") or bool(b.get("sleeping", false)) \
 			or int(b.get("team_leader_id", 0)) != 0 or Time.get_ticks_msec() < int(b.get("_boat_retry_until", 0)):
 		return null
@@ -309,18 +353,31 @@ func _river_boat(manager, b: Dictionary, port: int, assume_prepared := false):
 		var d: float = b.proxy.global_position.distance_to(boat.global_position)
 		if d >= best or boat.find_exit_position().is_empty():
 			continue
-		# Budget the actual river bends plus both shore approaches and return.
-		var seconds := d / 3.5 + 2.0 * navigation.river.crossing_distance() / _passage_speed(boat)
-		var need := 35.0 + (seconds + 70.0) * .2
-		if hydration < need:
-			continue
+		if River.DOCKS.has(port) or River.DOCKS.has(dest):
+			if not _provisioned(manager,b,port,dest,d/WALK_SPEED,hydration):
+				continue
+		else:
+			var seconds := d / WALK_SPEED + 2.0 * navigation.river.crossing_distance() / _passage_speed(boat)
+			if hydration < 35.0 + (seconds + 70.0) * .2:
+				continue
 		chosen = boat
 		best = d
 	return chosen
 
 func river_destination(manager, b: Dictionary) -> int:
 	var port := River.port_near(b.proxy.global_position, River.ACCESS_RADIUS)
-	if port == 0 or _river_boat(manager, b, port, true) == null:
+	if port == 0:
+		return 0
+	if manager.world.get("west_terrain") != null:
+		var options := River.PORTS.duplicate()
+		if River.PORTS.find(port) < River.PORTS.size()/2:
+			options.reverse()
+		for dest: int in options:
+			if dest != port and not manager._is_pos_already_visited(b,River.shore(dest)) \
+					and _river_boat(manager,b,port,true,dest) != null:
+				return dest
+		return 0
+	if _river_boat(manager,b,port,true) == null:
 		return 0
 	return River.BEACH if port == River.LAKE else River.LAKE
 
@@ -340,16 +397,16 @@ func _river_travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	var origin := River.port_near(b.proxy.global_position, River.ACCESS_RADIUS)
 	if origin == 0 or origin == dest:
 		return false
-	var boat = _river_boat(manager, b, origin)
+	var boat = _river_boat(manager, b, origin, false, dest)
 	if boat == null:
-		if _river_boat(manager, b, origin, true) != null and _start_boat_water_prep(manager, b, -dest):
+		if _river_boat(manager, b, origin, true,dest) != null and _start_boat_water_prep(manager, b, -dest):
 			var leg: Dictionary = b["_trip_water_leg"]
 			leg["river_origin"] = origin
 			leg["river_goal"] = goal
 			manager._stop_bot_motion(b)
 			return true
 		return false
-	_start_river_journey(b, boat, dest, goal)
+	_start_river_journey(b, boat, origin, dest, goal)
 	return tick(manager, b, delta)
 
 # A detour to freshwater can take a bot outside the berth's ordinary
@@ -357,15 +414,18 @@ func _river_travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 # actor walks towards the opposite coast or a different landing.
 func resume_river_after_refill(manager, b: Dictionary, leg: Dictionary) -> void:
 	var goal: Vector3 = leg.river_goal
-	var boat = _river_boat(manager, b, int(leg.river_origin))
+	var dest := River.port_near(goal,2.0)
+	var boat = _river_boat(manager, b, int(leg.river_origin),false,dest)
 	if is_instance_valid(boat):
-		_start_river_journey(b, boat, River.port_near(goal, 2.0), goal)
+		_start_river_journey(b, boat, leg.river_origin, dest, goal)
 
-func _start_river_journey(b: Dictionary, boat, dest: int, goal: Vector3) -> void:
+func _start_river_journey(b: Dictionary, boat, origin: int, dest: int, goal: Vector3) -> void:
 	(b.get("_boat_water_retries", {}) as Dictionary).erase(-dest)
 	b["_boat_journey"] = {"boat_id": str(boat.boat_id), "home": boat.find_exit_position().position,
 			"home_boat": boat.global_position, "home_yaw": boat.rotation.y, "mode":"river", "river_port":dest,
 			"elapsed":0.0, "destination":goal, "stage":"approach", "returning":false, "safety_return":false}
+	if River.DOCKS.has(origin) or River.DOCKS.has(dest):
+		b._boat_journey.merge({"river_origin":origin,"at_port":origin})
 
 func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if bool(b.get("_boat_ground_leg",false)):
@@ -636,6 +696,56 @@ func _cancel(manager, b: Dictionary, boat) -> void:
 	b["path_timer"]=0.0
 	manager._stop_bot_motion(b)
 
+func _river_stop(manager, b: Dictionary, trip: Dictionary, delta: float) -> bool:
+	var stats: SurvivalStats = b.vstats
+	var pos: Vector3 = b.proxy.global_position
+	var port: int = trip.at_port
+	var night: bool = manager._is_world_night()
+	# An interruption on land leaves the reservation and the exact leg intact.
+	if b.sleeping or manager._bot_under_immediate_threat(b) or manager._bot_is_freezing(b) \
+			or stats.bleeding > 0 or stats.body_temperature > GameConst.BOT_HEAT_ALERT_TEMP:
+		return false
+	if port != River.BEACH and (not trip.get("refilled",false) or b.thirst < 55):
+		if not manager.world._is_near_river(pos,3.2):
+			_walk(manager,b,trip.landing.shore,delta)
+			return true
+		b._act = "drink"
+		if manager._drink_at_source(b,delta,night):
+			trip.refilled = true
+		return true
+	if b.hunger < Interruptions.hunger_vital_line(b) and not manager._bot_has_edible_food(b.proxy):
+		return false
+	if not trip.returning and port == trip.river_port and not night:
+		if pos.distance_to(trip.destination) > 2.0:
+			b._act = "explore"
+			_walk(manager,b,trip.destination,delta)
+			return true
+		manager._mark_poi_visited(b,pos)
+		trip.returning = true
+		b.explore_target = trip.home
+	var dest: int = trip.river_origin if trip.returning else trip.river_port
+	var river := navigation.river
+	river.prepare(manager.world.west_terrain)
+	var next := River.next_call(port,dest)
+	var seconds := river.leg_seconds(port,next) + pos.distance_to(trip.landing.shore)/WALK_SPEED
+	trip.rest_sleep = minf(55.0,14.0+seconds*stats.sleep_decay)
+	if night or manager._is_pre_night() or stats.sleep < trip.rest_sleep:
+		manager._stop_bot_motion(b)
+		b._act = "rest"
+		if not manager._bot_try_start_sleep(b,night):
+			b.sitting = true
+			b.anim = "sit"
+		return true
+	var water: float = b.thirst+manager._bot_carried_water_value(b.proxy)
+	if water < _water_needed(b,seconds) or b.health < 65:
+		return false
+	trip.erase("rest_sleep")
+	trip.stage = "approach"
+	b.sitting = false
+	b.path = []
+	b.path_timer = 0.0
+	return true
+
 func tick(manager, b: Dictionary, delta: float) -> bool:
 	var trip: Dictionary=b.get("_boat_journey",{})
 	if trip.is_empty():
@@ -648,7 +758,12 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	var aboard: bool=boat.occupant==int(b.bot_id)
 	if aboard and boat.has_method("bot_prepare_departure"):
 		boat.bot_prepare_departure(int(b.bot_id))
-	var danger:=_unsafe(manager,b)
+	var staged := trip.has("river_origin")
+	if staged and trip.stage == "stop":
+		return _river_stop(manager,b,trip,delta)
+	# At sea a poor reserve means turn home. Here the next dry bank is much
+	# closer than home, and a lock will be closed behind the boat.
+	var danger := not staged and _unsafe(manager,b)
 	if str(trip.stage)=="dock_exit":
 		var pos: Vector3=b.proxy.global_position
 		if Navigation.island_at(pos) != 0 or (pos.x<500.4 and absf(pos.z-Coast.PIER.z)<2.5):
@@ -678,7 +793,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		_return(trip)
 	if str(trip.stage)=="approach":
 		if not aboard:
-			if float(trip.elapsed)>JOURNEY_SECONDS and Navigation.island_at(b.proxy.global_position)==0:
+			if not staged and float(trip.elapsed)>JOURNEY_SECONDS and Navigation.island_at(b.proxy.global_position)==0:
 				_cancel(manager,b,boat)
 				return false
 			if manager._bot_under_immediate_threat(b):
@@ -729,7 +844,20 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			boat.request_action(int(b.bot_id),"stand")
 			if boat.occupant_standing:
 				return true
-		if not _plan(boat,trip,b):
+		var planned := false
+		if staged:
+			var course := navigation.river.plan_leg(boat,trip)
+			if not course.is_empty():
+				trip.path = course
+				trip.path_index = 0
+				trip.stage = "row"
+				trip.stalled = 0.0
+				trip.last_boat_pos = boat.global_position
+				trip.last_boat_yaw = boat.rotation.y
+				planned = true
+		else:
+			planned = _plan(boat,trip,b)
+		if not planned:
 			boat.accept_input(int(b.bot_id),Vector2.ZERO)
 			boat.request_action(int(b.bot_id),"exit")
 			if boat.occupant==0:
@@ -750,6 +878,10 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	b["anim"]="idle"
 	b.proxy.set_meta("torch_lit",false)
 	b["_act"]="boat_return" if bool(trip.returning) else "row_boat"
+	if staged and boat.world.west_lock.moving() and boat.world.west_lock._in_range(boat.global_position):
+		boat.accept_input(int(b.bot_id),Vector2.ZERO)
+		trip.stalled = 0.0
+		return true
 	if str(trip.stage)=="fish":
 		boat.accept_input(int(b.bot_id),Vector2.ZERO)
 		if not boat.occupant_standing:
@@ -778,7 +910,15 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			b["pos"]=b.proxy.global_position
 			b["path"]=[]
 			b["path_timer"]=0.0
-			if bool(trip.returning):
+			if staged and trip.bound != trip.river_origin:
+				trip.at_port = trip.bound
+				trip.landing.shore = b.pos
+				trip.stage = "stop"
+				trip.refilled = false
+				trip.erase("path")
+				b.drinking_timer = 0.0
+				manager._stop_bot_motion(b)
+			elif bool(trip.returning):
 				var pos: Vector3=b.proxy.global_position
 				if str(trip.boat_id) in ["east","eastsail","eastlarge"] and Navigation.island_at(pos) == 0 \
 						and pos.x>500.0 and pos.x<530.0 and pos.z>680.0 and pos.z<700.0:
@@ -803,7 +943,13 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	var distance:=direction.length()
 	var final_dock := index==path.size()-1 and (bool(trip.returning) or str(trip.mode)!="fish")
 	var capture := (5.5 if index == path.size() - 1 else 8.0) if sailing else (.7 if index==path.size()-1 else 1.6)
+	var align := staged and index == path.size()-2 and River.DOCKS.has(trip.bound)
+	if align:
+		capture = .65
 	var can_advance := distance < capture
+	if can_advance and align and not navigation.river.confirm_berth(boat,trip):
+		boat.accept_input(int(b.bot_id),Vector2.ZERO)
+		return true
 	if can_advance and sailing and index + 1 < path.size():
 		var next_leg: Vector3 = path[index + 1] - boat.global_position
 		next_leg.y = 0
@@ -818,12 +964,20 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	if can_advance and (not final_dock or not boat.find_exit_position().is_empty()):
 		trip["path_index"]=index+1
 		return true
+	if staged:
+		# Ferry across the current. Pointing straight at a berth lets even
+		# the gentle cross-stream drift pin the stern against its pilings.
+		var current: Vector3 = boat.world.get_river_current_at(boat.global_position)
+		direction -= current * maxf(1.25,distance/boat.MAX_SPEED)
 	var yaw:=atan2(direction.x,direction.z)
 	var difference:=wrapf(yaw-boat.rotation.y,-PI,PI)
 	var reverse:=absf(difference)>PI*.5
 	if reverse:
 		difference=wrapf(yaw+PI-boat.rotation.y,-PI,PI)
 	var throttle:=minf(1.0,distance/4.0) if absf(difference)<.5 else 0.0
+	if staged and not final_dock and not align:
+		# Do not brake at every survey sample on a continuous bend.
+		throttle = cos(difference) if absf(difference) < 1.1 else 0.0
 	if float(b.get("consume_anim_t",0.0))>0:
 		throttle=0
 	if sailing:
@@ -842,7 +996,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		trip["stalled"]=0.0
 	else:
 		trip["stalled"]=float(trip.get("stalled",0.0))+delta
-	if float(trip.stalled)>15:
+	if float(trip.stalled)>15 and not staged:
 		trip["stage"]="approach"
 	return true
 
@@ -857,6 +1011,9 @@ func save_journey(manager, boat) -> String:
 		"backpack","shelter_id","shelter_pos","camp_spot"]:
 		if b.has(key):
 			fields[key]=b[key]
+	if b._boat_journey.has("river_origin"):
+		for key in ["sleeping","sitting","drinking_timer","explore_target"]:
+			fields[key] = b[key]
 	var metas: Dictionary={}
 	for key: StringName in b.proxy.get_meta_list():
 		if str(key).begins_with("saved_"):
@@ -895,6 +1052,9 @@ func restore_pending(manager) -> void:
 		boat.reserved_by=int(b.bot_id)
 		if bool(data.get("aboard",false)):
 			boat.occupant=int(b.bot_id)
-			b["_boat_journey"]["stage"]="approach"
+			# The saved water path knows which side of the gates we came
+			# from. Replanning from the last bank would reverse the stroke.
+			if not data.trip.has("river_origin") or not data.trip.has("path"):
+				b["_boat_journey"]["stage"]="approach"
 		manager._publish_bot_to_net_players(b)
 		boat._send_state()

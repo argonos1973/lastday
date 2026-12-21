@@ -26,6 +26,36 @@ const OUTLET := [
 	Vector2(366,-277), Vector2(388,-273), Vector2(413,-255), Vector2(437,-239),
 	Vector2(465,-235), Vector2(483,-235), Vector2(Mouth.SURFACE_SEAM_X, Mouth.Z), Vector2(505,-235), Vector2(526,-235)]
 const BANK := 6.0
+const PASS_LEVEL := 1.60
+const PASS_MOUTH := Vector2(GameConst.WEST_SEAM, -28)
+const PASS_RADIUS := 4.0
+const PASS_DEPTH := 1.25
+const PASS_FORD := Vector2(-466, -39)
+const WEST_PASS := [
+	PASS_MOUTH, Vector2(-630,-28), Vector2(-607,-34), Vector2(-588,-36),
+	Vector2(-557,-28), Vector2(-534,-26),
+	Vector2(-499,-35), PASS_FORD, Vector2(-448,-36), Vector2(-417,-39),
+	Vector2(-393,-56), Vector2(-375,-53), Vector2(-372,-78), Vector2(-369,-99),
+	Vector2(-352,-122), Vector2(-329,-130), Vector2(-308,-142), Vector2(-300,-159),
+]
+
+## Join the existing fork BELOW the spring. Do not resample its bends: the
+## original chords also key drinking actions, fish and shore harvestables.
+static func west_pass(course: Array) -> Array:
+	var result := []
+	for s: Dictionary in course:
+		# Meet the nearest surveyed section transversely instead of drawing
+		# two nearly parallel surfaces over the same last ten metres.
+		if s.get("reach") == "headwater" and s.a.x < -295 and s.b.x >= -295:
+			var join: Vector3 = s.b
+			_add_reach(result, WEST_PASS + [Vector2(join.x,join.z)], "west_pass", 2*PASS_RADIUS, PASS_LEVEL, join.y)
+			# Canonical point, including the final bit of the float elevation.
+			result.back().b = join
+			break
+	return result
+
+static func at_pass_ford(p: Vector3) -> bool:
+	return absf(p.x - PASS_FORD.x) <= 4.0 and absf(p.z - PASS_FORD.y) <= 9.0
 
 static func segments() -> Array:
 	var result := []
@@ -37,7 +67,7 @@ static func segments() -> Array:
 	return result
 
 static func _add_reach(result: Array, controls: Array, reach: String, width: float, start_y: float, end_y: float) -> void:
-	var full_depth := Mouth.DEPTH if reach == "outlet" else (1.7 if reach == "inlet" else 1.25)
+	var full_depth := Mouth.DEPTH if reach == "outlet" else (1.7 if reach == "inlet" else PASS_DEPTH)
 	var points := PackedVector2Array([controls[0]])
 	for i in range(controls.size()-1):
 		var a: Vector2 = controls[i]
@@ -65,6 +95,9 @@ static func _add_reach(result: Array, controls: Array, reach: String, width: flo
 		heights.append(lerpf(start_y, end_y, t))
 		if reach == "outlet":
 			widths.append(2.0*Mouth.half_width_at(points[i].x))
+		elif reach == "west_pass" and points[i].x < -500:
+			var pool := 1.0-smoothstep(0,32,absf(points[i].x+598))
+			widths.append(width + 5.0*pool)
 		else:
 			widths.append(width * (lerpf(.55,1.0,smoothstep(0,65,distance[i])) if spring else 1.0))
 	for i in range(points.size()-1):

@@ -6,6 +6,7 @@ const Flights = preload("res://tools/debug/BotFlightRegression.gd")
 const H = preload("res://scripts/RescueHelicopter.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const DT := .05
 
 class LocalManager extends Flights.TestManager:
@@ -51,6 +52,8 @@ func run() -> void:
 		actor.free()
 		if "--autonomous" in OS.get_cmdline_user_args():
 			_autonomous(world, mgr, [city_gate, peak_gate])
+		elif "--west" in OS.get_cmdline_user_args():
+			_west(world, mgr, [city_gate, peak_gate])
 		elif "--routes" in OS.get_cmdline_user_args():
 			_routes(world, mgr, [city_gate, peak_gate])
 		else:
@@ -112,6 +115,80 @@ func _autonomous(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 			break
 	check(walked.size() == 2 and returns.size() == 2,
 		"Both survivors explored on foot and completed their trips: walks=%s returns=%s" % [walked, returns])
+
+func _west(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
+	world.day_cycle = DayNightCycle.new()
+	world.add_child(world.day_cycle)
+	world.day_cycle.set_process(false)
+	world.day_cycle.time_of_day = 12.0
+	for i in starts.size():
+		var heli: H = world.helicopters[[H.CITY_ID, H.SUMMIT_ID][i]]
+		var pad := heli.position
+		var b := _explorer(mgr,i,starts[i])
+		# After scouting the islands, the ordinary picker should discover
+		# western clearings without a boat at the departure base.
+		for poi in mgr._explore_pois():
+			if Navigation.island_at(poi.pos) > 0:
+				b._mem.visited.append(mgr._poi_id(poi))
+		var pick := mgr._ai_pick_poi(b,["wild"],[],false)
+		check(pick.get("pos",Vector3.INF).x < GameConst.WEST_SEAM,
+			"%s considers the west after visiting the islands: %s" % [heli.name,pick])
+		b.vstats.sleep = 38.0
+		check(not mgr.flight_travel.can_reach_from_pad(mgr,b,pad,West.LANDING),
+			"Do not commit a tired pilot to the reservoir round trip")
+		b.vstats.sleep = 100.0
+		b.thirst = 68.0
+		check(not mgr.flight_travel.can_reach_from_pad(mgr,b,pad,West.LANDING),
+			"Budget the flight back from the reservoir")
+		for goal: Vector3 in West.SITES:
+			b.erase("_flight_retry_until")
+			b.erase("_flight_last_rejection")
+			b._act = "explore"
+			b.explore_target = goal
+			b.health = 100.0
+			b.hunger = 100.0
+			b.thirst = 100.0
+			b.vstats.sleep = 100.0
+			b.vstats.energy = 100.0
+			b.vstats.body_temperature = 36.6
+			mgr._move_bot_towards(b,goal,3.5,.1,"walk")
+			var visited := false
+			var elapsed := 0.0
+			var landing := Vector3.INF
+			var last_stage := ""
+			var reloaded := false
+			while b.has("_flight_journey") and elapsed < 1050:
+				mgr._tick_bot(b,.1)
+				heli._physics_process(.1)
+				elapsed += .1
+				var stage: String = b.get("_flight_journey",{}).get("stage","done")
+				if "--trace" in OS.get_cmdline_user_args() and (stage != last_stage or int(elapsed * 10) % 200 == 0):
+					var reason := mgr.flight_travel._unsafe_reason(mgr,b,true) if stage == "ashore" else ""
+					print("WEST AIR %.1f %s %s heli=%s bot=%s water=%.1f sleep=%.1f safety=%s" %
+						[elapsed,stage,b._act,heli.position,b.pos,b.thirst,b.vstats.sleep,reason])
+				last_stage = stage
+				if stage == "ashore":
+					landing = heli.position
+					if not reloaded and goal == West.LANDING:
+						var saved := mgr.flight_travel.save_journey(mgr,heli)
+						var before: Vector3 = b.proxy.position
+						b.erase("_flight_journey")
+						b.proxy.position = pad
+						heli.pending_bot_restore = saved
+						mgr.flight_travel.restore_pending(mgr)
+						check(b.proxy.position.distance_to(before) < .01 and heli.reserved_by == 0
+							and b.get("_flight_journey",{}).get("destination") == goal, "Restore the pilot ashore, not on the pad")
+						reloaded = true
+					visited = visited or b.proxy.position.distance_to(goal) < 4.0
+			check(visited and landing.distance_to(goal+West.PAD) < 3 and mgr._is_pos_already_visited(b,goal)
+					and not b.has("_flight_journey") and heli.position.distance_to(pad) < 3 and heli.landed
+					and b.pos.is_equal_approx(b.proxy.global_position) and b.pos.distance_to(heli.position) < 4
+					and b.explore_target == Vector3.INF and (goal != West.LANDING or reloaded)
+					and heli.health == H.MAX_HEALTH and heli.occupant == 0 and heli.reserved_by == 0 and b.thirst > 0 and b.health >= 65,
+				"%s visits %s and returns in %.1fs: landing=%s end=%s bot=%s thirst=%.1f rejection=%s" %
+				[heli.name,goal,elapsed,landing,heli.position,b.pos,b.thirst,b.get("_flight_last_rejection",{})])
+			if not visited or not heli.landed or heli.position.distance_to(pad) > 3:
+				return
 
 func _routes(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 	for i in starts.size():

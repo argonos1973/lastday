@@ -4,6 +4,15 @@ extends RefCounted
 const MAX_BOATS := 9
 
 static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
+	# A distant mooring must not consume a per-pixel mask slot, or the
+	# player's own bilge can flood when more than nine boats exist.
+	if boats.size() > MAX_BOATS:
+		var camera := boats[0].get_viewport().get_camera_3d()
+		if camera != null:
+			var eye := camera.global_position
+			boats = boats.filter(func(b): return b.global_position.distance_squared_to(eye) < 220.0*220.0)
+			if boats.size() > MAX_BOATS:
+				boats.sort_custom(func(a,b): return a.global_position.distance_squared_to(eye) < b.global_position.distance_squared_to(eye))
 	var rows := PackedVector4Array()
 	var kinds := PackedFloat32Array()
 	rows.resize(MAX_BOATS * 3)

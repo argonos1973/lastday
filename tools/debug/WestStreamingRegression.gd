@@ -1,0 +1,207 @@
+extends "res://tools/debug/WestValleyPreview.gd"
+## Use a renderer: the dummy MultiMesh backend returns identity transforms.
+const Growth = preload("res://scripts/TreeRegrowth.gd")
+const Streaming = WorldStreamingManager.SectorState
+var failures := 0
+var sectors: WorldStreamingManager
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(label)
+
+func _drain() -> void:
+	for i in 150:
+		var stats := sectors.get_debug_info()
+		if stats.queued_loads + stats.queued_unloads == 0:
+			await process_frame
+			return
+		sectors._process(0.016)
+	check(false, "Sector queues failed to drain")
+
+func run() -> void:
+	await _fast_world()
+	sectors = world.world_streaming_mgr
+	await _river_join()
+	var key := sectors.world_to_chunk_coords(West.MILL)
+	var next := key + Vector2i.LEFT * (sectors.preload_radius+1)
+	var root_pos: Vector3 = West.tree_transform(world.west_terrain.trees[key][0]).origin
+	var slot: Vector2i = world._tree_mm_slot_key(root_pos)
+	var air := sectors.chunk_coords_to_world_center(key) + Vector3.UP * 130
+	var ground: StaticBody3D = world.get_node("WestValleyFloor")
+	var speed := Vector3.LEFT * preload("res://scripts/RescueHelicopter.gd").MAX_SPEED
+	world.player.position = air
+	world._update_forest_collision()
+	check(world._forest_collision_active_cells.is_empty(), "A high flight must not stream walking colliders below it")
+	world._west_landscape.follow(air, speed)
+	await _drain()
+	check(sectors.get_sector_state(next) == Streaming.PRELOADED, "Load the leading edge before crossing")
+	# Cross a real sector boundary at the player's maximum flight speed.
+	# Neither the camera nor the collision survey should wait for a visual batch.
+	for i in range(1, 241):
+		var p := air + speed * (i / 30.0)
+		var cell := sectors.world_to_chunk_coords(p)
+		check(sectors.get_sector_state(cell) == Streaming.ACTIVE, "Missing forest at flight position " + str(p))
+		world._west_landscape.follow(p, speed)
+		sectors._process(1.0 / 30.0)
+		if i % 20 == 0:
+			await process_frame
+	world._west_landscape.follow(air, -speed)
+	await _drain()
+	check(world._tree_mm_slots.has(slot), "Active sectors must actually render the indexed trees")
+	check(not world.find_children("MillTrim*", "MeshInstance3D", true, false).is_empty(), "Load the sawmill fittings")
+	if world._tree_mm_slots.has(slot):
+		await _tree_cycle(root_pos, slot)
+	sectors.update_player_positions([air, West.LANDING])
+	await _drain()
+	check(sectors.get_sector_state(key) == Streaming.ACTIVE and sectors.get_sector_state(
+		sectors.world_to_chunk_coords(West.LANDING)) == Streaming.ACTIVE, "Disjoint centres must coexist")
+	# Queue an eviction, reverse course before it runs, then leave entirely.
+	sectors.update_player_positions([West.LANDING])
+	sectors.update_player_positions([air])
+	await _drain()
+	check(world._tree_mm_slots.has(slot), "Stale unload removed an occupied sector")
+	sectors.update_player_positions([])
+	await _drain()
+	check(world._tree_mm_slots.is_empty() and sectors.get_debug_info().total_registered == 0,
+		"Released batches must not retain GPU slots")
+	check(is_instance_valid(ground) and world.has_node("WestStructures/Dam"), "Eviction removed the physical map")
+	check(world.find_children("MillTrim*", "MeshInstance3D", true, false).is_empty(), "Fittings leaked out of the pool")
+	await _rowing_approach(key, next)
+	world.free()
+	await process_frame
+	print("WEST_STREAM_ERRORS=", failures)
+	quit(int(failures != 0))
+
+func _rowing_approach(key: Vector2i, next: Vector2i) -> void:
+	# The seated character has no velocity of its own. A networked boat
+	# moves by interpolating transforms, without receiving a throttle speed.
+	var rider := Fixtures.TestPlayer.new()
+	world.add_child(rider)
+	world.player = rider
+	var skiff: Sites.Skiff = world.east_boats.west_mill
+	rider.rowing_boat = skiff
+	var x := sectors.chunk_coords_to_world_center(key).x - West.TILE * .5 + 8
+	var channel: Vector4 = world.west_terrain.section_at(x)
+	skiff.position = Vector3(x, channel.y - skiff.FLOAT_OFFSET, channel.z)
+	skiff._sample_water_velocity(.1)
+	skiff.position.x -= .3
+	skiff._sample_water_velocity(.1)
+	# The render tick can run before the next passenger sync.
+	rider.position = West.PASS
+	world._update_render_sectors()
+	await _drain()
+	var rear := sectors.world_to_chunk_coords(skiff.position) + Vector2i.RIGHT
+	check(sectors.get_sector_state(next) == Streaming.PRELOADED, "Preload upriver before the rower crosses the sector edge")
+	check(sectors.get_sector_state(rear) == Streaming.ACTIVE, "Keep the near bank behind the stern")
+	rider.position = skiff.position
+	for i in 90:
+		skiff.position.x -= .3
+		skiff._sample_water_velocity(.1)
+		rider.position = skiff.position
+		if i % 4 == 0:
+			world._update_render_sectors()
+		sectors._process(.1)
+		check(sectors.get_sector_state(sectors.world_to_chunk_coords(skiff.position)) == Streaming.ACTIVE,
+			"Keep the current river sector active throughout the crossing")
+		if i == 32:
+			check(sectors.get_sector_state(rear) == Streaming.ACTIVE, "A turn at the edge must not rebuild the bank")
+	await _drain()
+	check(sectors.get_sector_state(rear) == Streaming.PRELOADED, "Release bank detail after clearing the hysteresis margin")
+
+func _river_join() -> void:
+	var mouth := West.Course.PASS_MOUTH
+	var eye := Vector3(mouth.x, West.Course.PASS_LEVEL, mouth.y)
+	world._west_landscape.follow(eye,Vector3.ZERO)
+	await _drain()
+	var join := {}
+	var matched := 0
+	# Compare the meshes as uploaded, including depth and both flow axes.
+	for water: RiverWater in get_nodes_in_group("river_water"):
+		if water.mesh == null or not (water.global_transform * water.mesh.get_aabb()).grow(.01).has_point(eye):
+			continue
+		var arrays := water.mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for i in verts.size():
+			var p := water.to_global(verts[i])
+			if absf(p.x - mouth.x) > .001:
+				continue
+			var z := roundi(p.z * 1000)
+			var flow: Color = arrays[Mesh.ARRAY_COLOR][i]
+			var uv: Vector2 = arrays[Mesh.ARRAY_TEX_UV][i]
+			var lateral: Vector2 = arrays[Mesh.ARRAY_TEX_UV2][i]
+			if join.has(z):
+				var other: Dictionary = join[z]
+				matched += 1
+				check(p.distance_to(other.pos) < .001 and uv.distance_to(other.uv) < .001
+					and lateral.distance_to(other.lateral) < .001 and flow.is_equal_approx(other.flow),
+					"Water discontinuity at %s: %s %s %s vs %s" % [p,uv,lateral,flow,other])
+			join[z] = {"pos":p,"uv":uv,"lateral":lateral,"flow":flow}
+	check(matched == 7 and join.size() == matched, "Every vertex of the channel edge must meet the western survey")
+	var gap := 0.0
+	for i in range(-60,61):
+		var p := eye + Vector3.BACK * i * .2
+		var west: float = world.west_terrain.height(p.x,p.z)
+		var east := preload("res://scripts/RiverTerrain.gd").surface_height(world._river_ground_tiles,Vector2(p.x,p.z),world.MAP_EXTENT)
+		gap = maxf(gap,absf(east-west))
+	check(gap < .01, "Ground discontinuity of %.3f m at the apron" % gap)
+	var banks := [0,0]
+	var bad := 0
+	for batch: MultiMeshInstance3D in world.find_children("BankVariant0_*","MultiMeshInstance3D",true,false):
+		for i in batch.multimesh.instance_count:
+			var p := batch.to_global(batch.multimesh.get_instance_transform(i).origin)
+			if absf(p.x-mouth.x) > 32:
+				continue
+			banks[int(p.x > mouth.x)] += 1
+			if absf(p.y - world._get_ground_height(p)) > .02 or world.get_river_depth_at(p) > .02:
+				bad += 1
+	print("WEST join vertices=",matched," bed_gap=",gap," bank_roots=",banks," misplaced=",bad)
+	check(banks.min() > 0 and bad == 0, "Dry, grounded plants on both sides of the survey edge")
+
+func _tree_cycle(p: Vector3, key: Vector2i) -> void:
+	var id := ""
+	for tree: Dictionary in world._tree_grid[world._tree_grid_key(p)]:
+		if tree.pos == p:
+			id = "fell_tree_%d" % tree.id
+	check(not id.is_empty(), "Missing tree action")
+	world.player.position = p + Vector3.UP * 100
+	world._update_tree_interactions(true)
+	check(world._active_tree_entries.is_empty(), "Flying overhead must not spawn logging actions on the ground")
+	world.player.position = p
+	world._update_forest_collision()
+	var cell := Vector2i(p.x / world._forest_collision_grid_size, p.z / world._forest_collision_grid_size)
+	var body: StaticBody3D = world._forest_collision_active_cells.get(cell)
+	check(is_instance_valid(body) and body.get_child_count() > 0, "Load the landing cell before distant trunks")
+	world._update_tree_interactions(true)
+	check(world.world_actions_by_id.has(id), "Harvesting must work after landing")
+	world.player.position.y += 100
+	world._update_tree_interactions()
+	check(not world.world_actions_by_id.has(id), "A vertical takeoff must return the tree to its batch")
+	await process_frame
+	var now: float = world._regrowth_now()
+	world._world_resources_ready = true
+	world._net_resource_regrowth_started(id, p, now, now+Growth.GROW_SECONDS, now)
+	check(world._felled_tree_positions.has(key), "Harvest did not clear the trunk")
+	sectors.update_player_positions([West.LANDING])
+	await _drain()
+	check(not world._tree_mm_slots.has(key), "Eviction should release the cut tree's slot")
+	world._tree_regrow[id].started = now - Growth.GROW_SECONDS
+	Growth.show_growth(world,id,.5)
+	sectors.update_player_positions([p])
+	await _drain()
+	var slots: Array = world._tree_mm_slots[key]
+	var height: float = world._alpine_forest.heights[p]
+	var mesh: MultiMesh = slots[0][0]
+	check(slots.size() == 1 and absf(mesh.get_instance_transform(slots[0][1]).basis.y.length()/height-.5) < .005,
+		"Reload must preserve the sapling, not respawn a mature tree")
+	check(not world.has_node("Regrowth_"+id), "Offscreen growth created a duplicate tree")
+	sectors.update_player_positions([West.LANDING])
+	await _drain()
+	world._net_world_action_respawned(id,p)
+	sectors.update_player_positions([p])
+	await _drain()
+	slots = world._tree_mm_slots[key]
+	mesh = slots[0][0]
+	check(not world._felled_tree_positions.has(key) and not world.has_node("Tree_"+id.trim_prefix("fell_tree_"))
+		and absf(mesh.get_instance_transform(slots[0][1]).basis.y.length()-height)<.001,
+		"Unloaded regrowth must restore the trunk and exactly one full-size tree")

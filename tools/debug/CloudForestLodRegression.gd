@@ -43,6 +43,24 @@ func run() -> void:
 	var changes := [0]
 	for batch: Dictionary in world._forest_lod_batches:
 		batch.leaves.visibility_changed.connect(func(): changes[0] += 1)
+	world._update_forest_visibility()
+	focus.position = world.WestTerrain.BELFRY
+	world._update_forest_visibility()
+	for batch: Dictionary in world._forest_lod_batches:
+		if batch.detailed or batch.trunk.visible or batch.leaves.visible:
+			push_error("Leaving the mainland must retire the entire tree")
+			errors += 1
+	# Return high above the mainland. The tree must reappear before its
+	# detailed branches do, even on a long flight through empty sectors.
+	var approach := {2000.0: false, 1150.0: true, 820.0: true, 390.0: true}
+	for distance: float in approach:
+		focus.position = Vector3(-distance,150,0)
+		world._update_forest_visibility()
+		for batch: Dictionary in world._forest_lod_batches:
+			if batch.detailed or batch.trunk.visible != approach[distance] or batch.leaves.visible:
+				push_error("Wrong distant crown on approach at %s" % distance)
+				errors += 1
+	focus.position = Vector3.ZERO
 	for distance: float in [0.0, 270.0, 280.0, 200.0, 160.0]:
 		var previous: int = changes[0]
 		focus.position.z = distance

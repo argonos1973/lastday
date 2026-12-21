@@ -2456,6 +2456,9 @@ func _sync_camera_lens() -> void:
 	if camera == null:
 		return
 	var want_far := RIFLE_RANGE + 50.0 if _is_aiming else 500.0
+	if global_position.x < -355.0:
+		var reach := 3600.0 if _flight_view != null else 2050.0
+		want_far = maxf(want_far,lerpf(500,reach,smoothstep(355,980,-global_position.x)))
 	if global_position.x > 450.0:
 		want_far = maxf(want_far, preload("res://scripts/CoastLighthouse.gd").VIEW_DISTANCE)
 	if camera.far != want_far:
@@ -12775,6 +12778,15 @@ func _update_walk_motion(delta: float, movement_amount: float) -> void:
 				_cached_cam_z = max(hit_distance - 0.3, 1.0)
 			else:
 				_cached_cam_z = desired_z
+			if global_position.x <= GameConst.WEST_SEAM and _cached_cam_z > 1.0:
+				# A steep bank behind the player can hide the shore from the
+				# reticle even when the horizontal camera boom clears the hill.
+				query.from = global_position + Vector3.UP * GameConst.WATERLINE_CLEARANCE
+				query.to = camera_target - Vector3.UP * .25
+				hit = space_state.intersect_ray(query)
+				if not hit.is_empty():
+					var along := (Vector3(hit.position) - query.from).dot(global_basis.z)
+					_cached_cam_z = clampf(along - .3, 1.0, _cached_cam_z)
 	desired_z = _cached_cam_z if _cached_cam_z > 0.0 else desired_z
 	
 	target_position = Vector3(side_bob * 0.45, third_height, desired_z)

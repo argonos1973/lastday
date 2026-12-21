@@ -2,10 +2,12 @@ class_name WorldStreamingManager
 extends Node
 
 ## Gestor Central de Streaming por Sectores (Chunks) para Mundo Abierto en Godot 4
-## Soporta streaming asíncrono, histéresis anti-oscilación, multijugador y pooling.
+## Trabajo por fotograma, histéresis, multijugador y reciclado de nodos.
 
+signal chunk_preloaded(chunk_coords: Vector2i, sector_node: Node3D)
 signal chunk_activated(chunk_coords: Vector2i, sector_node: Node3D)
 signal chunk_deactivated(chunk_coords: Vector2i)
+signal chunk_unloaded(chunk_coords: Vector2i)
 
 @export_group("Configuración de Sectores")
 @export var chunk_size: float = 256.0
@@ -16,6 +18,8 @@ signal chunk_deactivated(chunk_coords: Vector2i)
 @export_group("Rendimiento por Fotograma")
 @export var max_instantiates_per_frame: int = 2
 @export var max_unloads_per_frame: int = 2
+@export var work_budget_usec := 1600
+var has_content: Callable
 
 # Estado de sectores
 enum SectorState { UNLOADED, PRELOADING, PRELOADED, ACTIVATING, ACTIVE }
@@ -24,19 +28,14 @@ class SectorInfo:
 	var coords: Vector2i
 	var state: SectorState = SectorState.UNLOADED
 	var node: Node3D = null
-	var resource_path: String = ""
-	var is_persistent: bool = false
-	var last_active_time: float = 0.0
+	var target: SectorState
+	var priority := INF
 
 var _sectors: Dictionary = {} # Vector2i -> SectorInfo
-var _player_positions: Array[Vector3] = []
-var _active_chunk_coords: Array[Vector2i] = []
-var _preloaded_chunk_coords: Array[Vector2i] = []
 
 # Colas de procesamiento por fotograma
 var _load_queue: Array[Vector2i] = []
 var _unload_queue: Array[Vector2i] = []
-var _pending_instantiates: Array[Vector2i] = []
 
 # Pool de nodos reciclables
 var _sector_pool: Array[Node3D] = []
@@ -56,9 +55,59 @@ func _exit_tree() -> void:
 func setup(world_node: Node3D) -> void:
 	_world_node = world_node
 
-func update_player_positions(positions: Array[Vector3]) -> void:
-	_player_positions = positions
-	_recalculate_target_chunks()
+func update_player_positions(positions: Array[Vector3], predicted: Array[Vector3] = []) -> void:
+	# A camera cut or course reversal invalidates both queues. Never run a
+	# stale unload against a sector the player has already re-entered.
+	_load_queue.clear()
+	_unload_queue.clear()
+	for info: SectorInfo in _sectors.values():
+		info.target = SectorState.UNLOADED
+		info.priority = INF
+	for pos in positions:
+		_request_neighborhood(pos, false)
+	for pos in predicted:
+		_request_neighborhood(pos, true)
+	for coords: Vector2i in _sectors.keys():
+		var info: SectorInfo = _sectors[coords]
+		if info.target < info.state:
+			var center := chunk_coords_to_world_center(coords)
+			var radius := active_radius if info.state == SectorState.ACTIVE else preload_radius
+			var threshold := (radius + .5)*chunk_size + hysteresis_margin
+			for pos in positions:
+				if maxf(absf(pos.x-center.x),absf(pos.z-center.z)) <= threshold:
+					info.target = info.state
+					break
+		if info.target == SectorState.UNLOADED:
+			if info.node == null:
+				_sectors.erase(coords)
+			else:
+				_unload_queue.append(coords)
+		elif info.target != info.state:
+			_load_queue.append(coords)
+	_load_queue.sort_custom(_nearer)
+
+func _nearer(a: Vector2i, b: Vector2i) -> bool:
+	return _sectors[a].priority < _sectors[b].priority
+
+func _request_neighborhood(pos: Vector3, lookahead: bool) -> void:
+	var home := world_to_chunk_coords(pos)
+	for dx in range(-preload_radius,preload_radius+1):
+		for dz in range(-preload_radius,preload_radius+1):
+			var coords := home + Vector2i(dx,dz)
+			if has_content.is_valid() and not has_content.call(coords):
+				continue
+			var info: SectorInfo = _sectors.get(coords)
+			if info == null:
+				info = SectorInfo.new()
+				info.coords = coords
+				_sectors[coords] = info
+			if not lookahead and maxi(absi(dx),absi(dz)) <= active_radius:
+				info.target = SectorState.ACTIVE
+			elif info.target == SectorState.UNLOADED:
+				info.target = SectorState.PRELOADED
+			var center := chunk_coords_to_world_center(coords)
+			var dist := Vector2(center.x-pos.x,center.z-pos.z).length()
+			info.priority = minf(info.priority, dist + (chunk_size if lookahead else 0.0))
 
 func world_to_chunk_coords(pos: Vector3) -> Vector2i:
 	var cx := int(floor((pos.x + chunk_size * 0.5) / chunk_size))
@@ -74,109 +123,40 @@ func get_sector_state(coords: Vector2i) -> SectorState:
 		return info.state
 	return SectorState.UNLOADED
 
-func _recalculate_target_chunks() -> void:
-	if _player_positions.is_empty():
-		return
-	
-	var target_active: Dictionary = {}
-	var target_preload: Dictionary = {}
-	
-	# Calcular unión de sectores para todos los jugadores (Multijugador)
-	for p_pos in _player_positions:
-		var p_chunk := world_to_chunk_coords(p_pos)
-		
-		# Zona activa (3x3 por defecto)
-		for dx in range(-active_radius, active_radius + 1):
-			for dz in range(-active_radius, active_radius + 1):
-				var coords := Vector2i(p_chunk.x + dx, p_chunk.y + dz)
-				target_active[coords] = true
-				target_preload[coords] = true
-		
-		# Zona de precarga (5x5 por defecto)
-		for dx in range(-preload_radius, preload_radius + 1):
-			for dz in range(-preload_radius, preload_radius + 1):
-				var coords := Vector2i(p_chunk.x + dx, p_chunk.y + dz)
-				target_preload[coords] = true
-	
-	# Aplicar Histéresis: Evitar descarga inminente si el jugador está a menos de (radius * size + hysteresis)
-	for coords in _sectors.keys():
-		var info: SectorInfo = _sectors[coords]
-		if info.state == SectorState.ACTIVE and not target_active.has(coords):
-			# Verificar si algún jugador sigue dentro del margen de histéresis
-			var hill_center := chunk_coords_to_world_center(coords)
-			var keep_active := false
-			var active_threshold := (float(active_radius) + 0.5) * chunk_size + hysteresis_margin
-			for p_pos in _player_positions:
-				var dist_xz := Vector2(p_pos.x - hill_center.x, p_pos.z - hill_center.z).length()
-				if dist_xz <= active_threshold:
-					keep_active = true
-					break
-			if keep_active:
-				target_active[coords] = true
-				target_preload[coords] = true
-	
-	# Encolar sectores para activar / precargar
-	for coords in target_preload.keys():
-		if not _sectors.has(coords):
-			var info := SectorInfo.new()
-			info.coords = coords
-			info.state = SectorState.UNLOADED
-			_sectors[coords] = info
-		
-		var info: SectorInfo = _sectors[coords]
-		if target_active.has(coords):
-			if info.state != SectorState.ACTIVE and info.state != SectorState.ACTIVATING:
-				if not _load_queue.has(coords):
-					_load_queue.append(coords)
-		elif info.state == SectorState.UNLOADED:
-			if not _load_queue.has(coords):
-				_load_queue.append(coords)
-	
-	# Encolar sectores para descargar
-	for coords in _sectors.keys():
-		var info: SectorInfo = _sectors[coords]
-		if not target_preload.has(coords) and (info.state == SectorState.ACTIVE or info.state == SectorState.PRELOADED):
-			if not _unload_queue.has(coords):
-				_unload_queue.append(coords)
-
 func _process(_delta: float) -> void:
-	_process_load_queue()
-	_process_unload_queue()
-
-func _process_load_queue() -> void:
-	var processed := 0
-	while not _load_queue.is_empty() and processed < max_instantiates_per_frame:
+	if _load_queue.is_empty() and _unload_queue.is_empty():
+		return
+	var started := Time.get_ticks_usec()
+	var deadline := started + work_budget_usec
+	for i in max_instantiates_per_frame:
+		if _load_queue.is_empty() or (i > 0 and Time.get_ticks_usec() >= deadline):
+			break
 		var coords: Vector2i = _load_queue.pop_front()
-		if not _sectors.has(coords):
-			continue
 		var info: SectorInfo = _sectors[coords]
-		
-		if info.state == SectorState.UNLOADED:
-			# Activar sector
-			info.state = SectorState.ACTIVE
-			var sector_node := _create_or_recycle_sector_node(coords)
-			info.node = sector_node
-			if _world_node != null:
-				_world_node.add_child(sector_node)
-			chunk_activated.emit(coords, sector_node)
-			processed += 1
-
-func _process_unload_queue() -> void:
-	var processed := 0
-	while not _unload_queue.is_empty() and processed < max_unloads_per_frame:
-		var coords: Vector2i = _unload_queue.pop_front()
-		if not _sectors.has(coords):
-			continue
-		var info: SectorInfo = _sectors[coords]
-		if info.node != null:
+		if info.node == null:
+			info.node = _create_or_recycle_sector_node(coords)
+			_world_node.add_child(info.node)
+		elif info.state == SectorState.ACTIVE:
 			chunk_deactivated.emit(coords)
-			if _world_node != null and info.node.get_parent() == _world_node:
-				_world_node.remove_child(info.node)
-			_recycle_sector_node(info.node)
-			info.node = null
-		info.state = SectorState.UNLOADED
+		if info.target == SectorState.ACTIVE:
+			info.state = SectorState.ACTIVATING
+			chunk_activated.emit(coords,info.node)
+		else:
+			info.state = SectorState.PRELOADING
+			chunk_preloaded.emit(coords,info.node)
+		info.state = info.target
+	for i in max_unloads_per_frame:
+		if _unload_queue.is_empty() or (i > 0 and Time.get_ticks_usec() >= deadline):
+			break
+		var coords: Vector2i = _unload_queue.pop_front()
+		var info: SectorInfo = _sectors[coords]
+		if info.state == SectorState.ACTIVE:
+			chunk_deactivated.emit(coords)
+		chunk_unloaded.emit(coords)
+		_world_node.remove_child(info.node)
+		_recycle_sector_node(info.node)
 		_sectors.erase(coords)
-		processed += 1
+	if CombatProf.enabled: CombatProf.mark("main.sector_work", started)
 
 func _create_or_recycle_sector_node(coords: Vector2i) -> Node3D:
 	var node: Node3D = null
@@ -193,6 +173,7 @@ func _create_or_recycle_sector_node(coords: Vector2i) -> Node3D:
 func _recycle_sector_node(node: Node3D) -> void:
 	# Limpiar hijos dinámicos antes de devolver al pool
 	for child in node.get_children():
+		node.remove_child(child)
 		child.queue_free()
 	node.visible = false
 	if _sector_pool.size() < 30: # Limite del pool

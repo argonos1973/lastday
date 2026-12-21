@@ -45,8 +45,12 @@ const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityStreetscape = preload("res://scripts/CityStreetscape.gd")
 const SouthValley = preload("res://scripts/SouthValley.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
+const WestTerrain = preload("res://scripts/WestTerrain.gd")
+const WestSites = preload("res://scripts/WestSites.gd")
+const WestLandscape = preload("res://scripts/WestLandscape.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
+const RowboatScript = preload("res://scripts/Rowboat.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const HighMountainZone = preload("res://scripts/HighMountainZone.gd")
 const MountainRidge = preload("res://scripts/MountainRidge.gd")
@@ -217,10 +221,11 @@ var _cut_remains_nodes: Dictionary = {}
 const FOREST_MM_VISIBLE_RADIUS := 560.0
 const FOREST_MM_HIDE_RADIUS := 600.0
 var _forest_collision_grid: Dictionary = {} # cell_key -> Array[Vector3]
+var _forest_collision_tops: Dictionary[Vector2i, float] = {}
 var _forest_collision_grid_size := 25.0
 var _forest_collision_active_cells: Dictionary = {} # cell_key -> StaticBody3D
 var _forest_collision_radius := 35.0
-var _forest_collision_check_timer := 0.0
+var _forest_collision_root: Node3D
 var _cached_leafy_material: Material = null
 var _forest_rock_meshes: Array[ArrayMesh] = []
 var _generated_hills: Array = []
@@ -326,6 +331,11 @@ const SHELTER_SCALE := 1.2
 
 var world_streaming_mgr: WorldStreamingManager = null
 var sector_persistence_mgr: SectorPersistenceManager = null
+var west_terrain: WestTerrain
+var west_lock: WestSites.Lock
+var west_nav: RefCounted
+var _west_drink: WorldAction
+var _pass_reaches: Array = []
 var _debug_overlay: CanvasLayer = null
 var _debug_label: Label = null
 var _debug_visible: bool = false
@@ -334,7 +344,7 @@ var _bot_ai_debug_label: Label = null
 var _bot_ai_debug_visible: bool = false
 var _bot_ai_debug_poll: float = 0.0
 var _remote_bot_ai_debug_text: String = ""
-var _streaming_positions: Array[Vector3] = []
+var _west_landscape: WestLandscape
 var _client_profiler: Node = null
 
 const GRASS_BATCH_VARIANTS := 10
@@ -1016,6 +1026,7 @@ func _ready() -> void:
 func _prepare_world_entry_details() -> void:
 	_set_loading_phase("Preparando entorno cercano...")
 	var detail_started := Time.get_ticks_msec()
+	_update_render_sectors()
 	_litter_warming = true
 	var initial_animals: Array = []
 	if net != null and net.is_connected and not net.is_host:
@@ -1052,6 +1063,8 @@ func _world_entry_render_positions(original_position: Vector3) -> Array[Vector3]
 	if get_node_or_null("SouthernCity") != null:
 		for offset in [Vector3(0, 2.2, 0), Vector3(64, 2.2, 96), Vector3(117, 5.5, 48)]:
 			positions.append(CityExpansion.CENTER + offset)
+	if _west_landscape != null:
+		positions.append(WestTerrain.MILL + Vector3(0, 2.2, 4))
 	# Finish at the real spawn, so distance streaming also returns there.
 	positions.append(original_position)
 	return positions
@@ -1074,6 +1087,17 @@ func _prepare_world_entry_render() -> void:
 	var view := original.global_transform
 	warm.global_transform = view
 	warm.make_current()
+	# Draw the first live instrument texture behind the loading screen.
+	# No real cockpit, pilot or aircraft state is changed by the preview.
+	var aircraft: Helicopter = helicopters.get(Helicopter.SUMMIT_ID)
+	if is_instance_valid(aircraft):
+		var panel := Helicopter.FlightDisplay.new()
+		panel.position = Vector3.FORWARD
+		warm.add_child(panel)
+		panel.refresh(aircraft)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		panel.free()
 	# A zero-energy light still selects the positional-light shader variant.
 	# Prepare that too: every actor carries a pooled muzzle light, and entering
 	# its radius used to compile previously unseen building/water materials.
@@ -1482,7 +1506,26 @@ func _update_near_ground_cover() -> void:
 		_near_ground_cover.name = "NearGroundCover"
 		add_child(_near_ground_cover)
 		_near_ground_cover.setup(self)
+	if WestTerrain.contains(focus) and west_terrain != null and focus.y - west_terrain.height(focus.x,focus.z) > 35.0:
+		return
 	_near_ground_cover.update_focus(focus, GraphicsSettings.detail_factor())
+
+func _update_render_sectors() -> void:
+	if _west_landscape == null or not is_instance_valid(player):
+		return
+	# Only local views need meshes. Remote riders still have the full survey,
+	# collision and tree index, even on a headless host with no cameras.
+	var focus: Vector3 = player.global_position
+	var speed: Vector3 = player.velocity if player is CharacterBody3D else Vector3.ZERO
+	if player is PlayerController:
+		var vessel: Node3D = player.rowing_boat
+		if vessel is Helicopter:
+			focus = vessel.global_position
+			speed = vessel.velocity
+		elif vessel is RowboatScript:
+			focus = vessel.global_position
+			speed = vessel.streaming_velocity()
+	_west_landscape.follow(focus, speed)
 
 func _process(delta: float) -> void:
 	if _scene_quitting:
@@ -1518,23 +1561,24 @@ func _process(delta: float) -> void:
 	_tree_check_timer += delta
 	if _tree_check_timer > _tree_check_interval:
 		_tree_check_timer = 0.0
-		profile_started = Time.get_ticks_usec() if client_profiler != null else 0
+		profile_started = Time.get_ticks_usec() if CombatProf.enabled else 0
 		_update_tree_interactions()
 		_update_boulder_interactions()
+		if CombatProf.enabled: CombatProf.mark("main.tree_interactions", profile_started)
 		if net == null or not net.is_dedicated_server:
+			var visibility_started := Time.get_ticks_usec() if CombatProf.enabled else 0
 			_update_forest_visibility()
+			if CombatProf.enabled: CombatProf.mark("main.forest_visibility", visibility_started)
+		var collision_started := Time.get_ticks_usec() if CombatProf.enabled else 0
 		_update_forest_collision()
+		if CombatProf.enabled: CombatProf.mark("main.forest_collision", collision_started)
 		if client_profiler != null: client_profiler.record_section("main.forest_and_interactions", profile_started)
 	_streaming_update_timer += delta
-	if _streaming_update_timer >= 1.0 and world_streaming_mgr != null:
+	if _streaming_update_timer >= .35:
 		_streaming_update_timer = 0.0
-		_streaming_positions.clear()
-		if player != null and is_instance_valid(player):
-			_streaming_positions.append(player.global_position)
-		for r_player in remote_players.values():
-			if r_player != null and is_instance_valid(r_player):
-				_streaming_positions.append(r_player.global_position)
-		world_streaming_mgr.update_player_positions(_streaming_positions)
+		profile_started = Time.get_ticks_usec() if CombatProf.enabled else 0
+		_update_render_sectors()
+		if CombatProf.enabled: CombatProf.mark("main.sector_focus", profile_started)
 
 	if _debug_visible and _debug_label != null:
 		_debug_frame_ms.append(delta * 1000.0)
@@ -7921,6 +7965,8 @@ func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
 		_refresh_backpack_ui()
 
 func _is_water_drop_position(pos: Vector3) -> bool:
+	if west_terrain != null and WestTerrain.contains(pos):
+		return GameConst.wading_depth(self, pos, get_river_depth_at(pos)) > .02
 	if get_sea_depth_at(pos) <= .02 and get_river_depth_at(pos) <= .02:
 		return false
 	return not _pos_on_rowboat_deck(pos)
@@ -8893,7 +8939,9 @@ func _create_map() -> void:
 	_high_mountain_ready = false
 	_hill_grid.clear()
 	_road_segments = _generate_road_segments() # Reserve the real route before generating relief.
-	river_segments_data = _default_river_segments()
+	_pass_reaches = RiverCourse.west_pass(_default_river_segments())
+	var connected_course := _default_river_segments() + _pass_reaches
+	river_segments_data = connected_course
 	var is_client: bool = net != null and net.is_connected and not net.is_host and not net.is_dedicated_server
 	var is_server: bool = net != null and net.is_dedicated_server
 	_create_river_ground(not is_server)
@@ -8902,6 +8950,9 @@ func _create_map() -> void:
 		if _loading_label != null:
 			_set_loading_phase("Generando terreno...")
 		await get_tree().process_frame
+	# Keep the original placement streams. Reject roots in the cut after
+	# their random draws, not before rolling the next legacy slot.
+	river_segments_data = _default_river_segments()
 	# All peers share the same height samples. The dedicated server uses
 	# them for wildlife, drops and flight collisions without rendering a mesh.
 	_create_mountain_backdrop()
@@ -9025,7 +9076,23 @@ func _create_map() -> void:
 		await get_tree().process_frame
 		await get_tree().physics_frame
 		await get_tree().physics_frame
+	river_segments_data = connected_course
 	_create_river_drink_zones()
+	# Append after old placement, loot and litter. The western survey must not
+	# shift any existing tree IDs, random draws or baked mountain sites.
+	west_terrain = load(WestTerrain.FILE)
+	west_terrain.install_floor(self)
+	west_terrain.index_trees(self, is_server)
+	_alpine_forest.scatter_pass(self, is_server)
+	if not is_server:
+		_draw_channels(_pass_reaches)
+		preload("res://scripts/RiverbankDetails.gd").create_course(self, _pass_reaches)
+	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_server,_pass_reaches,west_terrain.willows)
+	var west_sites := WestSites.populate(self, is_server)
+	if not is_server:
+		_west_landscape = WestLandscape.new()
+		_west_landscape.install(self, west_sites)
+		_gt = _gen_elapsed("west_survey", _gt)
 	# Server needs wildlife blockers registered for nav grid (no visuals)
 	if is_server:
 		# Match client roof locations even though the server skips visual props.
@@ -9036,6 +9103,7 @@ func _create_map() -> void:
 		_create_server_structure_colliders()
 	# Only server simulates wildlife AI and navigation
 	if not is_client:
+		west_nav = preload("res://scripts/bot_ai/WestNavigation.gd").new(west_terrain, wildlife_blockers)
 		var animal_blockers := wildlife_blockers + south_caves.nav_blockers(true)
 		nav.build(animal_blockers, _wildlife_water_obstacles())
 		wolf_nav = _new_nav_pathfinding()
@@ -9209,6 +9277,7 @@ func _candidate_road_segs(pos: Vector3, margin: float) -> Array:
 	return idx.get(cell, [])
 
 func _is_on_road(pos: Vector3) -> bool:
+	if west_terrain != null and (RiverCourse.at_pass_ford(pos) or west_terrain.on_road(pos, 0)): return true
 	if CityExpansion.on_road(pos, 0.0, _south_road_end()): return true
 	if HighMountainZone.on_road(pos, 0.0): return true
 	for si: int in _candidate_road_segs(pos, 1.0):
@@ -9227,6 +9296,7 @@ func _is_on_road(pos: Vector3) -> bool:
 	return false
 
 func _is_near_road(pos: Vector3, margin: float) -> bool:
+	if west_terrain != null and west_terrain.on_road(pos, margin): return true
 	if CityExpansion.on_road(pos, margin, _south_road_end()): return true
 	if HighMountainZone.on_road(pos, margin): return true
 	for si: int in _candidate_road_segs(pos, margin):
@@ -11016,6 +11086,8 @@ func _create_harvestable_bush(pos: Vector3, bush_rng: RandomNumberGenerator, is_
 
 func _register_harvestable_bush(bush_id: int, pos: Vector3, is_ded: bool, model_path: String,
 		basis: Basis, radius := .8, tint := .5) -> void:
+	if _in_pass_cut(pos, .4):
+		return
 	var id := "fell_bush_%d" % bush_id
 	if world_actions_by_id.has(id) or is_action_depleted(id):
 		return
@@ -11043,8 +11115,43 @@ func _register_harvestable_bush(bush_id: int, pos: Vector3, is_ded: bool, model_
 	var action = _create_world_action(id, "fell_bush", "Arbusto", pos, Vector3(1.4, 1.2, 1.4), Color(0.08, 0.14, 0.05), false, false)
 	action.set_meta("visual_name", meta_names)
 
+func _can_draw_west_water(actor: Node3D, point: Vector3) -> bool:
+	var feet := actor.global_position
+	if absf(feet.y-point.y) > GameConst.WATERLINE_CLEARANCE or WestTerrain.in_lock(feet) or west_terrain.on_fall(feet):
+		return false
+	if absf(feet.y-west_terrain.surface_y(feet.x,feet.z)) > GameConst.WATERLINE_CLEARANCE:
+		return false
+	# A third-person camera can see over a boulder the player's arms cannot cross.
+	var ray := PhysicsRayQueryParameters3D.create(feet+Vector3.UP,point,1)
+	if actor is CollisionObject3D:
+		ray.exclude = [actor.get_rid()]
+	return actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+# One local action instead of permanent trigger boxes along kilometres of
+# shore. Pin it during a sip or refill so moving away still cancels the action.
+func west_water_target(actor: Node3D, origin: Vector3, end: Vector3, reach: float) -> WorldAction:
+	if west_terrain == null:
+		return null
+	var point := west_terrain.water_hit(origin,end)
+	if not point.is_finite():
+		return null
+	var delta := point-actor.global_position
+	if Vector2(delta.x,delta.z).length() > reach or not _can_draw_west_water(actor,point):
+		return null
+	if _west_drink == null:
+		_west_drink = WorldAction.new()
+		_west_drink.action_id = "west_water"
+		_west_drink.action_type = "drink_water"
+		_west_drink.repeatable = true
+		_west_drink.set_meta("water_requires_facing", true)
+		add_child(_west_drink)
+	if _drink_hold_source != _west_drink and actor.get("_interact_busy") != true:
+		_west_drink.global_position = point
+		_west_drink.set_meta("water_reach",reach)
+	return _west_drink
+
 func _create_river_drink_zones() -> void:
-	var segments := _default_river_segments()
+	var segments := river_segments_data
 	for i in range(segments.size()):
 		var seg: Dictionary = segments[i]
 		if not bool(seg.get("potable",true)): continue
@@ -11648,6 +11755,8 @@ func _create_mushrooms() -> void:
 	_create_stone_loot()
 
 func _mushroom_site_blocked(pos: Vector3) -> bool:
+	if _in_pass_cut(pos, .6):
+		return true
 	if pos.z > 440.0 and (CityExpansion.near_building(pos, .5) or CityStreetscape.on_pavement(pos)):
 		return true
 	if HighMountainZone.in_bounds_xz(pos.x, pos.z) and (HighMountainZone.blocks_vegetation(pos, .7) or _above_soil(pos)):
@@ -13834,7 +13943,10 @@ func confirm_cave_use(fixture: String, actor: Node3D) -> bool:
 func _water_action_error(action, actor) -> String:
 	if not is_instance_valid(action):
 		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
-	return action.water_interaction_error(actor)
+	var error: String = action.water_interaction_error(actor)
+	if error.is_empty() and action == _west_drink and not _can_draw_west_water(actor,action.global_position):
+		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
+	return error
 
 func _await_water_fill(action, actor, bottle, duration: float) -> bool:
 	var remaining := duration
@@ -16263,8 +16375,8 @@ func _create_polyhaven_boulder(pos: Vector3, scale_value: Vector3) -> void:
 	if scale_value.x >= 0.30 and scale_value.z >= 0.30:
 		_create_invisible_collision_box("PolyhavenBoulderCollision", pos, Vector3(scale_value.x * 0.92, scale_value.y, scale_value.z * 0.92))
 
-func _create_mountain_river() -> void:
-	for chunk: Dictionary in RiverCourse.water_chunks(river_segments_data, 110.0, RiverCourse.Mouth.SURFACE_SEAM_X, get_river_depth_at):
+func _draw_channels(course: Array) -> void:
+	for chunk: Dictionary in RiverCourse.water_chunks(course, 110.0, RiverCourse.Mouth.SURFACE_SEAM_X, get_river_depth_at):
 		var reach := RiverWaterScript.new()
 		reach.name = "MountainRiverWater"
 		reach.position = chunk.origin
@@ -16273,6 +16385,10 @@ func _create_mountain_river() -> void:
 		_share_river_surface(reach)
 		reach.add_to_group("river_water")
 		add_child(reach)
+	_river_water_cache_dirty = true
+
+func _create_mountain_river() -> void:
+	_draw_channels(river_segments_data)
 	for i in range(river_segments_data.size()):
 		var segment: Dictionary = river_segments_data[i]
 		var center: Vector3 = segment.center
@@ -16355,8 +16471,16 @@ func _default_river_segments() -> Array:
 		_default_watercourses = RiverCourse.segments()
 	return _default_watercourses
 
+func _in_pass_cut(p: Vector3, margin: float) -> bool:
+	if p.x > -272 or p.x < GameConst.WEST_SEAM or p.z > -10 or p.z < -186:
+		return false
+	for s: Dictionary in _pass_reaches:
+		if absf(s.center.x-p.x) < 22 and RiverCourse.sample(s,Vector2(p.x,p.z)).z < margin:
+			return true
+	return false
+
 func get_river_segments_for_minimap() -> Array:
-	return _default_river_segments()
+	return river_segments_data if not river_segments_data.is_empty() else _default_river_segments()
 
 func get_structures_for_minimap() -> Array:
 	return [
@@ -16384,6 +16508,9 @@ func get_hud():
 
 #region API PÚBLICA DEL MUNDO
 func _exposed_river_depth(segment: Dictionary, section: Vector3, pos: Vector3) -> float:
+	if section.y > 0.0 and segment.reach == "west_pass":
+		var floor_y := RiverTerrain.surface_height(_river_ground_tiles, Vector2(pos.x,pos.z),MAP_EXTENT)
+		return minf(section.y, maxf(0.0, section.x - floor_y))
 	# The cap deliberately overlaps the cliff. Solid terrain displaces the
 	# same water for swimming, surface effects and downstream current.
 	if section.y > 0.0 and segment.reach == "headwater" and HighMountainZone.in_bounds_xz(pos.x,pos.z):
@@ -16394,6 +16521,8 @@ func _exposed_river_depth(segment: Dictionary, section: Vector3, pos: Vector3) -
 	return section.y
 
 func get_river_depth_at(world_pos: Vector3) -> float:
+	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.depth(world_pos,west_lock.level if west_lock != null else WestTerrain.TAILWATER)
 	var p := Vector2(world_pos.x,world_pos.z)
 	var depth := 0.0
 	for i: int in _candidate_river_segs(world_pos,0.0):
@@ -16410,6 +16539,8 @@ func get_river_depth_at(world_pos: Vector3) -> float:
 	return depth
 
 func get_river_current_at(pos: Vector3) -> Vector3:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.current(pos)
 	var p := Vector2(pos.x,pos.z)
 	if p.x >= RiverCourse.SEA_JOIN_X: return Vector3.ZERO
 	var strongest := 0.0
@@ -16461,7 +16592,7 @@ func _legacy_river_depth(segment: Dictionary, world_pos: Vector3) -> float:
 ## Shallow road fords share their physical bed with the water depth query.
 const FORD_DEPTH := 0.45
 func _ford_depth_cap(pos: Vector3, depth: float) -> float:
-	if depth > FORD_DEPTH and _is_on_road(pos):
+	if depth > FORD_DEPTH and (RiverCourse.at_pass_ford(pos) or _is_on_road(pos)):
 		return FORD_DEPTH
 	return depth
 
@@ -16488,6 +16619,11 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 	return 1.0 if get_river_depth_at(pos) <= 0.05 else 0.0
 
 func get_river_surface_y_at(world_pos: Vector3) -> float:
+	if west_lock != null and WestTerrain.in_lock(world_pos):
+		return west_lock.level
+	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
+		var line := west_terrain.surface_y(world_pos.x,world_pos.z)
+		return line if line > west_terrain.height(world_pos.x,world_pos.z) else .085
 	var p := Vector2(world_pos.x,world_pos.z)
 	if Coast.BOUNDS.has_point(p): return Coast.WATER_Y
 	var depth := 0.0
@@ -16506,6 +16642,8 @@ func get_river_surface_y_at(world_pos: Vector3) -> float:
 	return elevation
 
 func get_nearest_river_audio_point(world_pos: Vector3) -> Dictionary:
+	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.river_audio_point(world_pos)
 	var best_pos := Vector3.ZERO
 	var best_distance := 999999.0
 	for segment in river_segments_data:
@@ -16569,6 +16707,8 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return WestSites.inside(pos)
 	if south_caves != null and SouthCaves.inside(pos): return true
 	if Coast.Supplies.inside_house(pos): return true
 	if Coast.Military.inside_shelter(pos): return true
@@ -17949,8 +18089,8 @@ func _clear_lake_granite_grass() -> void:
 var _rowboat_spawned := false
 var lake_rowboat: StaticBody3D
 var east_rowboat: StaticBody3D
-# Every salt-water boat keyed by boat_id ("east" = the authored pier launch,
-# "east2"… = beach rowboats). east_rowboat stays an alias of east_boats["east"].
+# Shared fleet and save registry. Keep the historic east_boats key and
+# east_rowboat alias for the coastal launch. Western berths use west_* IDs.
 var east_boats: Dictionary = {}
 var helicopters: Dictionary = {}
 # The original Cayo handle is an alias, not a second copy of its state.
@@ -18028,7 +18168,7 @@ func _create_lake_rowboat(center: Vector3, size: Vector2, yaw: float) -> void:
 	# client and save generates the identical boat.
 	var rz: float = size.y * 0.5 * 0.85
 	var boat_pos := center + across * (rz - 2.0) + along * 10.0
-	var boat := preload("res://scripts/Rowboat.gd").new()
+	var boat := RowboatScript.new()
 	boat.name = "LakeRowboat"
 	boat.lake_center = center
 	boat.lake_size = size
@@ -19058,6 +19198,8 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 	return false
 
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
+	if west_terrain != null and WestTerrain.contains(pos):
+		return short_grass and west_terrain.allows_cover(pos)
 	# Do not reject forest or harvest candidates here: the next RNG draw
 	# would move the rest of the world. Only the decorative pass may skip.
 	if short_grass and pos.distance_squared_to(_city_gate) < 4.0 * 4.0:
@@ -19077,7 +19219,9 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
 				return false
 		return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
-	if abs(pos.x) > MAP_EXTENT * 0.98 or (abs(pos.z) > MAP_EXTENT * 0.98 and not _is_in_southern_band(pos)):
+	var pass_bank := west_terrain != null and pos.x > GameConst.WEST_SEAM and pos.x < -MAP_EXTENT * .98 \
+		and (short_grass or river_margin < 0.0) and not west_terrain.on_road(pos,.7)
+	if (abs(pos.x) > MAP_EXTENT * 0.98 and not pass_bank) or (abs(pos.z) > MAP_EXTENT * 0.98 and not _is_in_southern_band(pos)):
 		return false
 	if CityExpansion.near_building(pos, 4.0):
 		return false
@@ -19148,6 +19292,8 @@ func _candidate_river_segs(pos: Vector3, margin: float) -> Array:
 	return idx.get(cell, [])
 
 func _is_inside_river_band(pos: Vector3, margin: float) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.near_water(pos, margin)
 	for si: int in _candidate_river_segs(pos, margin):
 		var segment: Dictionary = river_segments_data[si]
 		if segment.has("reach"):
@@ -19246,9 +19392,14 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # When the actor is already in clearance padding, it may follow the edge or
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
+	if west_terrain != null and pos.x < -GameConst.WORLD_LIMIT:
+		if pos.x <= GameConst.MOUNTAIN_WEST + 1 or pos.z <= GameConst.MOUNTAIN_NORTH + 1 or pos.z >= GameConst.MOUNTAIN_SOUTH - 1:
+			return true
+		if west_terrain.yard_blocked(pos) or west_terrain.tree_blocked(self, pos, extra_margin, margin_origin):
+			return true
 	if south_caves != null and SouthCaves.blocked(pos, extra_margin, margin_origin):
 		return true
-	if not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
+	if (west_terrain == null or pos.x >= -GameConst.WORLD_LIMIT) and not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
 		return true
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
@@ -19567,6 +19718,8 @@ func _is_near_house(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _is_near_river(pos: Vector3, margin: float) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.near_water(pos, margin)
 	var p := Vector2(pos.x, pos.z)
 	for si: int in _candidate_river_segs(pos, margin):
 		var segment: Dictionary = river_segments_data[si]
@@ -19596,6 +19749,8 @@ func _is_near_river(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _is_near_lake(pos: Vector3, margin: float) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.near_water(pos, margin)
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var size: Vector2 = segment["size"]
@@ -19619,6 +19774,15 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		for radius in [1.5, 3.0, max_distance]:
+			if radius > max_distance: continue
+			for i in 24:
+				var point: Vector3 = pos + Vector3.RIGHT.rotated(Vector3.UP, TAU*i/24)*radius
+				point.y = get_river_surface_y_at(point)
+				if absf(point.y-pos.y) < 3.0 and get_river_depth_at(point) > .4:
+					return {"valid":true, "point":point, "distance":radius}
+		return {"valid":false, "point":nearest_point, "distance":nearest_distance}
 	if absf(pos.y - Coast.WATER_Y) < 3.0 and Coast.BOUNDS.grow(max_distance).has_point(Vector2(pos.x,pos.z)):
 		for radius in [1.5,3.0,max_distance]:
 			if radius >= nearest_distance or radius > max_distance:
@@ -19673,6 +19837,8 @@ func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) ->
 	}
 
 func _is_in_lake(pos: Vector3) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.depth(pos) > 0
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var size: Vector2 = segment["size"]
@@ -19694,6 +19860,8 @@ func _is_in_lake(pos: Vector3) -> bool:
 	return false
 
 func _is_in_river(pos: Vector3) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
+		return west_terrain.depth(pos) > 0
 	var p := Vector2(pos.x, pos.z)
 	for segment in river_segments_data:
 		var center: Vector3 = segment["center"]
@@ -19940,7 +20108,8 @@ func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
 	# dedicated server the analytic hills and carved channel bed supply the
 	# same terrain elevations, without raycasting for each wildlife step.
 	var analytic_y := _get_ground_height(Vector3(x, 0.0, z))
-	if net != null and net.is_dedicated_server:
+	var surface_probe := from_y < 400 and (x <= GameConst.WEST_SEAM or (absf(x-WestTerrain.STEPS.x)<30 and absf(z-WestTerrain.STEPS.z)<27))
+	if not surface_probe and ((net != null and net.is_dedicated_server) or x <= GameConst.WEST_SEAM):
 		return analytic_y
 	var space_state := get_world_3d().direct_space_state
 	if space_state != null:
@@ -20045,6 +20214,10 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _get_ground_height(pos: Vector3) -> float:
+	if west_terrain != null and WestTerrain.contains(pos):
+		if WestTerrain.on_dam(pos.x,pos.z):
+			return WestTerrain.DAM.y
+		return maxf(west_terrain.height(pos.x, pos.z),WestTerrain.deck_height(pos))
 	# The shifted waterline can push the berm as far west as x≈480, so the
 	# coastal band starts there instead of at the historic 492.
 	if Rect2(480,Coast.BOUNDS.position.y,Coast.BOUNDS.size.x+28,Coast.BOUNDS.size.y).has_point(Vector2(pos.x,pos.z)):
@@ -20378,6 +20551,10 @@ func _register_batched_tree(variant: int, xf: Transform3D) -> void:
 		"active": false, "multimesh": true, "variant_idx": variant, "mm_transform": xf}, variant >= FlightTrees.PINE)
 
 func _append_forest_tree(batches: Array, positions: Array, variant: int, xf: Transform3D, data_only: bool) -> void:
+	if _in_pass_cut(xf.origin, 1.65):
+		return
+	if _in_pass_cut(xf.origin, RiverCourse.BANK):
+		xf.origin.y = _placement_ground_y(xf.origin)
 	# Decide only after drawing the legacy variant, size and yaw. Skipping a
 	# draw on a slope would move all subsequent trees (including saved IDs).
 	if _alpine_forest.replace(self, xf.origin, positions, data_only):
@@ -20954,6 +21131,56 @@ var _forest_visibility_focus := Vector3.INF
 var _forest_visibility_detail := -1.0
 var _forest_visibility_quality := -1
 var _forest_visibility_count := -1
+var _forest_alpine_count := -1
+var _forest_cells: Dictionary[Vector2i, ForestCell] = {}
+const FOREST_SHADOW_MARGIN := 5.0
+
+# The static mainland forest never streams out. Skip a whole cell only if
+# every batch is guaranteed to stay on the same side of all its LOD rings.
+class ForestCell:
+	const SIZE := 96.0
+	enum Band { EDGE, HIDDEN, DISTANT }
+	var center: Vector2
+	var radius := 0.0
+	var batches: Array[int] = []
+	var cloud: Array[Dictionary] = []
+	var alpine: Array[Dictionary] = []
+	var band := Band.EDGE
+
+	func needs_update(focus: Vector2, radii: Vector2, detail_end: float) -> bool:
+		var distance := center.distance_to(focus)
+		var previous := band
+		band = Band.EDGE
+		if distance - radius > detail_end:
+			if distance - radius > radii.y:
+				band = Band.HIDDEN
+			elif distance + radius < radii.x:
+				band = Band.DISTANT
+		return band == Band.EDGE or band != previous
+
+func _forest_cell(pos: Vector3, radius: float) -> ForestCell:
+	var point := Vector2(pos.x, pos.z)
+	var key := Vector2i((point / ForestCell.SIZE).floor())
+	var cell: ForestCell = _forest_cells.get(key)
+	if cell == null:
+		cell = ForestCell.new()
+		cell.center = (Vector2(key) + Vector2(.5, .5)) * ForestCell.SIZE
+		_forest_cells[key] = cell
+	cell.radius = maxf(cell.radius, cell.center.distance_to(point) + radius)
+	return cell
+
+func _index_forest_cells() -> void:
+	_forest_cells.clear()
+	_forest_visibility_count = _forest_multimesh_nodes.size()
+	_forest_alpine_count = _alpine_forest.lod_cells.size()
+	for i in _forest_visibility_count:
+		var radius := _forest_multimesh_radii[i] if i < _forest_multimesh_radii.size() else 0.0
+		_forest_cell(_forest_multimesh_centers[i], radius).batches.append(i)
+	for batch: Dictionary in _forest_lod_batches:
+		_forest_cell(batch.center, batch.radius).cloud.append(batch)
+	for item in _alpine_forest.lod_cells:
+		var bounds: AABB = item.bounds
+		_forest_cell(bounds.get_center(), bounds.size.length() * .5).alpine.append(item)
 
 func _update_forest_visibility() -> void:
 	if _forest_multimesh_nodes.is_empty():
@@ -20962,18 +21189,29 @@ func _update_forest_visibility() -> void:
 		return
 	var ppos: Vector3 = _entry_render_focus if _entry_render_focus.is_finite() else player.global_position
 	var detail := GraphicsSettings.visibility_detail_factor()
-	if ppos == _forest_visibility_focus and detail == _forest_visibility_detail and _shadow_quality == _forest_visibility_quality and _forest_multimesh_nodes.size() == _forest_visibility_count:
+	if _forest_visibility_count != _forest_multimesh_nodes.size() or _forest_alpine_count != _alpine_forest.lod_cells.size():
+		_index_forest_cells()
+	elif ppos == _forest_visibility_focus and detail == _forest_visibility_detail and _shadow_quality == _forest_visibility_quality:
 		return
 	_forest_visibility_focus = ppos
 	_forest_visibility_detail = detail
 	_forest_visibility_quality = _shadow_quality
-	_forest_visibility_count = _forest_multimesh_nodes.size()
-	_alpine_forest.update_detail(ppos)
 	var radii := forest_visibility_radii(detail, ppos.y)
-	var hide_base := radii.y
-	var show_base := radii.x
 	var shadow_radius: float = ShadowQuality.PRESETS[_shadow_quality].forest
-	for i in range(_forest_multimesh_nodes.size()):
+	if _cloud_lod_enter < 0.0 and not _forest_lod_batches.is_empty():
+		_cloud_lod_enter = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-enter", CLOUD_TREE_LOD_ENTER, 5.0, 100000.0)
+		_cloud_lod_exit = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-exit", CLOUD_TREE_LOD_EXIT, 5.0, 100000.0)
+	var detail_end := maxf(shadow_radius + FOREST_SHADOW_MARGIN, _alpine_forest.DETAIL_EXIT)
+	var cloud_end := maxf(detail_end, maxf(_cloud_lod_enter, _cloud_lod_exit))
+	var focus := Vector2(ppos.x, ppos.z)
+	for key in _forest_cells:
+		var cell := _forest_cells[key]
+		if cell.needs_update(focus, radii, detail_end if cell.cloud.is_empty() else cloud_end):
+			_update_forest_cell(cell, ppos, radii, shadow_radius)
+
+func _update_forest_cell(cell: ForestCell, ppos: Vector3, radii: Vector2, shadow_radius: float) -> void:
+	_alpine_forest.update_detail(ppos, cell.alpine)
+	for i in cell.batches:
 		var node: MultiMeshInstance3D = _forest_multimesh_nodes[i]
 		if not is_instance_valid(node):
 			continue
@@ -20981,21 +21219,18 @@ func _update_forest_visibility() -> void:
 		var batch_radius: float = _forest_multimesh_radii[i] if i < _forest_multimesh_radii.size() else 0.0
 		var dist := Vector2(ppos.x - center.x, ppos.z - center.z).length()
 		# Show batch if any tree could be within visible radius
-		var should_show := dist < ((hide_base if node.visible else show_base) + batch_radius)
+		var should_show := dist < ((radii.y if node.visible else radii.x) + batch_radius)
 		if node.visible != should_show:
 			node.visible = should_show
-		var shadow_margin := 5.0 if node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON else 0.0
+		var shadow_margin := FOREST_SHADOW_MARGIN if node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON else 0.0
 		var want_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (should_show and dist < shadow_radius + shadow_margin + batch_radius) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if node.cast_shadow != want_shadow:
 			node.cast_shadow = want_shadow
 	# Cloud LOD pass: near batches render the pack's detailed trunk+branches
 	# meshes (the desktop look), far batches render the author's volumetric
 	# background-tree imposter. Apply the final state to the leaves just once.
-	if GraphicsSettings.cloud_mode() and not _forest_lod_batches.is_empty():
-		if _cloud_lod_enter < 0.0:
-			_cloud_lod_enter = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-enter", CLOUD_TREE_LOD_ENTER, 5.0, 100000.0)
-			_cloud_lod_exit = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-exit", CLOUD_TREE_LOD_EXIT, 5.0, 100000.0)
-		for batch: Dictionary in _forest_lod_batches:
+	if not cell.cloud.is_empty():
+		for batch in cell.cloud:
 			var trunk_mmi: MultiMeshInstance3D = batch.trunk
 			var leaves_mmi: MultiMeshInstance3D = batch.leaves
 			if not is_instance_valid(trunk_mmi) or not is_instance_valid(leaves_mmi):
@@ -21023,11 +21258,13 @@ func _update_forest_visibility() -> void:
 
 func _create_forest_collision(positions: Array) -> void:
 	# Register tree positions in a spatial grid for on-demand collision creation
-	for pos in positions:
+	for pos: Vector3 in positions:
 		var key := Vector2i(int(pos.x / _forest_collision_grid_size), int(pos.z / _forest_collision_grid_size))
 		if not _forest_collision_grid.has(key):
 			_forest_collision_grid[key] = []
 		(_forest_collision_grid[key] as Array).append(pos)
+		var top := pos.y + float(_alpine_forest.heights.get(pos, 6.0))
+		_forest_collision_tops[key] = maxf(top, _forest_collision_tops.get(key, -INF))
 
 func _trunk_shape(pos: Vector3, default_height := 6.0) -> CylinderShape3D:
 	var shape := CylinderShape3D.new()
@@ -21071,11 +21308,16 @@ func _update_forest_collision(unlimited: bool = false) -> void:
 	var pc := Vector2i(int(ppos.x / _forest_collision_grid_size), int(ppos.z / _forest_collision_grid_size))
 	var r := int(_forest_collision_radius / _forest_collision_grid_size) + 1
 	var needed_cells: Dictionary = {}
-	for gx in range(pc.x - r, pc.x + r + 1):
-		for gy in range(pc.y - r, pc.y + r + 1):
-			var key := Vector2i(gx, gy)
-			if _forest_collision_grid.has(key):
-				needed_cells[key] = true
+	# Load the landing spot first. FlightTrees handles rotor/crown contact
+	# independently; walking bodies are irrelevant far above every trunk.
+	for ring in r + 1:
+		for dx in range(-ring, ring + 1):
+			for dz in range(-ring, ring + 1):
+				if maxi(absi(dx), absi(dz)) != ring:
+					continue
+				var key := pc + Vector2i(dx, dz)
+				if _forest_collision_tops.get(key, -INF) >= ppos.y - _forest_collision_radius:
+					needed_cells[key] = true
 	# Create missing collision bodies — limit per tick to avoid stutter
 	var created := 0
 	var create_limit := 999 if unlimited else (8 if _forest_collision_active_cells.is_empty() else 3)
@@ -21103,7 +21345,12 @@ func _update_forest_collision(unlimited: bool = false) -> void:
 				col.shape = shape
 				col.position = pos + Vector3.UP * shape.height * .5
 				body.add_child(col)
-			add_child(body)
+			# Retiring cells must not invalidate the full map's child order.
+			if _forest_collision_root == null:
+				_forest_collision_root = Node3D.new()
+				_forest_collision_root.name = "ForestTrunks"
+				add_child(_forest_collision_root)
+			_forest_collision_root.add_child(body)
 			_forest_collision_active_cells[key] = body
 			created += 1
 	# Remove far collision bodies — limit per tick to avoid stutter
@@ -21297,7 +21544,8 @@ func _update_tree_interactions(unlimited: bool = false) -> void:
 			if not _tree_grid.has(key):
 				continue
 			for entry in _tree_grid[key]:
-				var dist := Vector2(ppos.x - entry.pos.x, ppos.z - entry.pos.z).length()
+				# A pilot passing directly overhead cannot chop a tree.
+				var dist := ppos.distance_to(entry.pos)
 				if dist < _tree_activation_radius and not entry.active:
 					if activated_this_tick < act_limit:
 						_activate_tree(entry)
@@ -21311,7 +21559,7 @@ func _update_tree_interactions(unlimited: bool = false) -> void:
 	for entry in _active_tree_entries.duplicate():
 		if not entry.active:
 			continue
-		var d := Vector2(ppos.x - entry.pos.x, ppos.z - entry.pos.z).length()
+		var d := ppos.distance_to(entry.pos)
 		if d > _tree_deactivation_radius:
 			_deactivate_tree(entry)
 		else:
@@ -21380,6 +21628,10 @@ func _hide_multimesh_tree_at(pos: Vector3) -> void:
 				found = true
 		if found:
 			return
+	if WestTerrain.contains(pos):
+		# A delayed depletion may arrive before this sector is visible.
+		_hidden_tree_transforms[pos] = Transform3D(Basis.IDENTITY, pos)
+		return
 	for mmi in _forest_multimesh_nodes:
 		if not is_instance_valid(mmi):
 			continue
@@ -21414,6 +21666,9 @@ func _show_multimesh_tree_at(pos: Vector3) -> void:
 		if restored:
 			_hidden_tree_transforms.erase(pos_key)
 			return
+	if WestTerrain.contains(pos):
+		_hidden_tree_transforms.erase(pos_key)
+		return
 	for mmi in _forest_multimesh_nodes:
 		if not is_instance_valid(mmi):
 			continue
@@ -22270,6 +22525,8 @@ func _update_grass_visibility() -> void:
 	_grass_any_visible = any_visible
 
 func _road_verge_growth(pos: Vector3) -> float:
+	if west_terrain != null and WestTerrain.contains(pos):
+		return smoothstep(WestTerrain.ROAD_WIDTH-.22, WestTerrain.ROAD_WIDTH+3.0, west_terrain.track_distance(pos.x,pos.z))
 	# Continuous, irregular transition outside the protected road/sidewalk edge.
 	# Includes city streets and the mountain switchbacks through _is_near_road.
 	if not _is_near_road(pos, 6.5):
@@ -22288,6 +22545,8 @@ func _road_verge_growth(pos: Vector3) -> float:
 	return lerpf(.80, 1.0, smoothstep(0.0, width, (low + high)*.5 + .22))
 
 func _queue_grass_instance(pos: Vector3, height: float, radius: float, color: Color) -> void:
+	if _in_pass_cut(pos, .25):
+		return
 	_ensure_grass_batches()
 	var grass_rng := RandomNumberGenerator.new()
 	grass_rng.seed = hash(pos)

@@ -10,6 +10,7 @@ const ASSETS := "res://assets/models/environment/pines/"
 const TIMBERLINE := 48.0
 const MAX_SLOPE := 1.15
 const CROWN_CENTER := .45
+const DETAIL_EXIT := 42.0
 
 var foothills := PackedVector3Array()
 var heights: Dictionary[Vector3, float] = {}
@@ -17,7 +18,7 @@ var ground_normals: Dictionary[Vector3, Vector3] = {}
 var pending_actions: Array[Dictionary] = []
 var _meshes: Dictionary[int, ArrayMesh] = {}
 var _crowns: Dictionary[int, ArrayMesh] = {}
-var _lod_cells: Array[Dictionary] = []
+var lod_cells: Array[Dictionary] = []
 var _batches := {}
 var _groves := FastNoiseLite.new()
 
@@ -106,6 +107,24 @@ func index_harvest(world) -> void:
 		world._index_tree_action(tree, true)
 	pending_actions.clear()
 
+func scatter_pass(world, server_only: bool) -> void:
+	# The old outer apron, between the two seeded forests, was bare ground.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GameConst.WORLD_SEED ^ 0x50415353
+	var trunks := []
+	for i in 1850:
+		var p := Vector3(rng.randf_range(GameConst.WEST_SEAM + .1,-490),0,rng.randf_range(-188,204))
+		if world.west_terrain.on_road(p,2.5) or _groves.get_noise_2d(p.x,p.z) < -.19:
+			continue
+		p.y = world._get_ground_height(p)
+		if p.y > Mountain.DRY_HEIGHT + .01:
+			continue
+		_plant(world,p,Vector3.UP*p.y,trunks,true,server_only)
+	index_harvest(world)
+	if not server_only:
+		flush(world,world,true)
+		world._create_forest_collision(trunks)
+
 func scatter_massif(world, parent: Node3D, server_only: bool) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GameConst.WORLD_SEED ^ 0x4D544E
@@ -152,6 +171,11 @@ func mesh_for(variant: int) -> ArrayMesh:
 			_crowns[id] = _juniper_crown(material) if id == JUNIPER else _projected_crown(id, _crowns.size(), distant)
 		pack.free()
 	return _meshes[variant]
+
+func crown_for(variant: int) -> ArrayMesh:
+	if _crowns.is_empty():
+		mesh_for(variant)
+	return _crowns[variant]
 
 # The squat shrubs are seen from above as often as from the side. Overlap
 # sprays from the juniper tile in three whorls instead of crossing silhouettes.
@@ -207,10 +231,10 @@ static func _projected_crown(variant: int, row: int, material: Material) -> Arra
 	st.generate_tangents()
 	return st.commit()
 
-func update_detail(focus: Vector3) -> void:
+func update_detail(focus: Vector3, cells: Array[Dictionary]) -> void:
 	# Swap only the mesh. Felling and growth own the transforms in these
 	# exact MultiMesh slots, even while a player is looking away.
-	for cell in _lod_cells:
+	for cell in cells:
 		var mm: MultiMesh = cell.mm
 		var bounds: AABB = cell.bounds
 		var distance_sq := focus.distance_squared_to(focus.clamp(bounds.position, bounds.end))
@@ -245,8 +269,8 @@ func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, harvest
 			if harvest and not shrubs:
 				var key: Vector2i = world._tree_mm_slot_key(xf.origin)
 				world._tree_mm_slots.get_or_add(key, []).append([mm, j, xf])
-		_lod_cells.append({"mm": mm, "bounds": bounds, "near_mesh": mm.mesh, "far_mesh": _crowns[variant],
-			"enter_sq": 12 * 12 if shrubs else 32 * 32, "exit_sq": 18 * 18 if shrubs else 42 * 42})
+		lod_cells.append({"mm": mm, "bounds": bounds, "near_mesh": mm.mesh, "far_mesh": _crowns[variant],
+			"enter_sq": 12 * 12 if shrubs else 32 * 32, "exit_sq": 18 * 18 if shrubs else DETAIL_EXIT * DETAIL_EXIT})
 		var node := MultiMeshInstance3D.new()
 		node.name = ("MountainJuniperMM_" if shrubs else "MountainAlpineForestMM_") + "%d_%d" % [variant, i]
 		node.multimesh = mm

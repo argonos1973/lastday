@@ -75,6 +75,7 @@ var east_boat_state: Dictionary = {}
 # Latest snapshot per sea boat: launch, beach rowboats, and the sailing sloop.
 var east_boat_states: Dictionary = {}
 var east_boat_peers: Dictionary = {}
+var west_boat_peers: Dictionary = {}
 var sailboat_peers: Dictionary = {}
 var cruiser_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
@@ -641,6 +642,7 @@ func close_connection() -> void:
 	east_boat_state.clear()
 	east_boat_states.clear()
 	east_boat_peers.clear()
+	west_boat_peers.clear()
 	sailboat_peers.clear()
 	cruiser_peers.clear()
 	chat_groups.clear()
@@ -675,6 +677,7 @@ func _kick_if_unregistered(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	east_boat_peers.erase(id)
+	west_boat_peers.erase(id)
 	sailboat_peers.erase(id)
 	cruiser_peers.erase(id)
 	_ws_congested_since.erase(id)
@@ -1808,6 +1811,14 @@ func request_rowboat(action: String) -> void:
 		return
 	# Older coastal clients apply an unknown boat ID to their lake boat.
 	# A sloop announces itself separately before it can receive its snapshots.
+	if action == "west:hello":
+		if not west_boat_peers.has(sender) and is_instance_valid(scene.get("west_lock")):
+			west_boat_peers[sender] = true
+			scene.west_lock.send_snapshot(sender)
+			for id: String in scene.east_boats:
+				if id.begins_with("west_"):
+					scene.east_boats[id].send_snapshot(sender)
+		return
 	if action == "eastlarge:hello":
 		if not cruiser_peers.has(sender):
 			cruiser_peers[sender] = true
@@ -1842,8 +1853,8 @@ func request_rowboat(action: String) -> void:
 	var key := action.get_slice(":", 0)
 	if scene.has_method("piloted_aircraft") and scene.piloted_aircraft(sender) != null:
 		return
-	if key.begins_with("east"):
-		if not east_boat_peers.has(sender):
+	if key.begins_with("east") or key.begins_with("west_"):
+		if not (west_boat_peers if key.begins_with("west_") else east_boat_peers).has(sender):
 			return
 		var boats: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
 		var vessel = boats.get(key, scene.get("east_rowboat") if key == "east" else null)
@@ -1884,7 +1895,7 @@ func rowboat_push(boat_id: String, direction: Vector3, intensity: float) -> void
 	var vessel = null
 	if boat_id == "lake":
 		vessel = scene.get("lake_rowboat")
-	elif boat_id.begins_with("east"):
+	elif boat_id.begins_with("east") or boat_id.begins_with("west_"):
 		var fleet: Dictionary = scene.get("east_boats") if scene.get("east_boats") != null else {}
 		vessel = fleet.get(boat_id, scene.get("east_rowboat") if boat_id == "east" else null)
 	if not is_instance_valid(vessel) or not vessel.has_method("accept_external_push"):
@@ -1902,7 +1913,7 @@ func sync_rowboat(state: Dictionary) -> void:
 	if is_host:
 		return
 	var boat_id := str(state.get("boat_id", "lake"))
-	if boat_id.begins_with("east"):
+	if boat_id.begins_with("east") or boat_id.begins_with("west_"):
 		east_boat_states[boat_id] = state
 		if boat_id == "east":
 			east_boat_state = state

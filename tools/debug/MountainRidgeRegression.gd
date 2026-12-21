@@ -232,7 +232,10 @@ func _approaches(client: World, server: World) -> int:
 		if not returned or not covered or (start.z < 0 and peak < 5.0):
 			errors += 1
 	var space := client.get_world_3d().direct_space_state
-	for target in [Vector3(-700,68,0), Vector3(0,68,-700), Vector3(0,68,1300),
+	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-502,2,-16), Vector3(-700,2,-16), 1)).is_empty():
+		push_error("Old western fence still seals the pass")
+		errors += 1
+	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,-700), Vector3(0,68,1300),
 			Vector3(530,68,-550), Vector3(530,68,1210)]:
 		var from := Vector3(450,68,target.z) if target.x > 500 else Vector3(0,68,0)
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, target, 1))

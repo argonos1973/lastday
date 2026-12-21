@@ -6,6 +6,7 @@ const TILE := 40
 const GRID := TILE + 1
 const DRY_HEIGHT := 0.1
 const Course = preload("res://scripts/RiverCourse.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 
 static func build(world, render: bool, extent: int, south: int) -> void:
 	world._river_ground_tiles.clear()
@@ -40,6 +41,11 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 		var beach: ShaderMaterial = preload("res://scripts/CoastLandscape.gd").ground_material()
 		for key in ["sand_texture", "sand_normal", "sand_gain"]:
 			mat.set_shader_parameter(key, beach.get_shader_parameter(key))
+	# The original western apron is a dry slab at 0.1 m. The whole bed
+	# crossing it is above that slab. Keep the mainland grid origin fixed.
+	for key: Vector2i in tiles:
+		if key.x < 0:
+			_add_tile(world, body, Vector2(key*TILE) - Vector2.ONE*extent, tiles[key], mat)
 	var nx := ceili(2.0*extent/TILE)
 	for iz in range(ceili(float(south+extent)/TILE)):
 		var dry_start := -1
@@ -112,6 +118,9 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			var p := corner + Vector2(ix,iz)
 			var section := bed(world,p,candidates)
 			heights[i] = lerpf(DRY_HEIGHT,section.x,section.y)
+			var join := 1.0-smoothstep(0,2*West.STEP,p.x-GameConst.WEST_SEAM)
+			if join > 0:
+				heights[i] = lerpf(heights[i],West.pass_height(p.y),join)
 			# The imported beach (and its own collision) covers the mouth. Keep
 			# this bed just beneath it so the visible sand is what you stand on.
 			var beach := p.x >= Course.Mouth.BEACH_COVER_X
@@ -119,7 +128,8 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 				heights[i] = section.x - .01 if section.y > 0.0 and section.x < Course.Mouth.WATER_Y else -1.0
 			if material == null: continue
 			var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
-			verts.append(Vector3(ix,lerpf(-.05,section.x,section.y)-.012-under_beach,iz))
+			var visible_y := lerpf(-.05,section.x,section.y)-.012-under_beach
+			verts.append(Vector3(ix,lerpf(visible_y,heights[i],join),iz))
 			# Fine gravel rather than a three-metre enlargement of the scan.
 			uvs.append(p)
 			var tint := Color(.58,.56,.44).lerp(Color(.13,.15,.13),smoothstep(-.05,2.4,-section.x))
@@ -132,15 +142,22 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 					edge = minf(edge, Course.sample(s, p).z)
 			var wet := Course.Mouth.bank_wetness(edge)
 			wetness.append(Vector2(wet, section.y))
-			drawn.append(1 if section.y > 0.0 and not beach else 0)
+			drawn.append(1 if section.y > 0.0 and not beach and p.x >= GameConst.WEST_SEAM else 0)
 	var cs := CollisionShape3D.new()
 	var shape := HeightMapShape3D.new()
-	shape.map_width = GRID
+	var skip := maxi(0,int(GameConst.WEST_SEAM-corner.x))
+	shape.map_width = GRID-skip
 	shape.map_depth = GRID
-	shape.map_data = heights
+	if skip == 0:
+		shape.map_data = heights
+	else:
+		var cropped := PackedFloat32Array()
+		for row in GRID:
+			cropped.append_array(heights.slice(row*GRID+skip,(row+1)*GRID))
+		shape.map_data = cropped
 	world._river_ground_tiles[Vector2i(corner)] = heights
 	cs.shape = shape
-	cs.position = Vector3(corner.x+TILE*.5,0,corner.y+TILE*.5)
+	cs.position = Vector3(corner.x+(TILE+skip)*.5,0,corner.y+TILE*.5)
 	body.add_child(cs)
 	if material == null: return
 	# Only wet ground and its blending rim need visible triangles. Dry
@@ -148,7 +165,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	for iz in range(TILE):
 		for ix in range(TILE):
 			var i := iz*GRID+ix
-			if drawn[i] or drawn[i+1] or drawn[i+GRID] or drawn[i+GRID+1]:
+			if corner.x+ix >= GameConst.WEST_SEAM and (drawn[i] or drawn[i+1] or drawn[i+GRID] or drawn[i+GRID+1]):
 				indices.append_array([i,i+1,i+GRID,i+1,i+GRID+1,i+GRID])
 	if indices.is_empty(): return
 	var surface := SurfaceTool.new()
