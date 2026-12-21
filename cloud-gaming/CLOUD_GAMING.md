@@ -5,6 +5,7 @@ navegador. No es una exportación WebAssembly. El orquestador controla las
 plazas, no la simulación: el servidor dedicado sigue siendo la autoridad.
 
 **Optimización de fluidez y latencia.** Ver la
+[prueba de la mira del M4 por TURN](#mira-del-m4-por-turn), la
 [segunda ronda privada](#vídeo-y-gpu-compartida), el
 [informe de las fases 0 a 10](#informe-de-optimización-privada), los
 [comandos de reproducción](bench/README.md) y el
@@ -30,6 +31,56 @@ codificador ni un traductor de protocolo para el navegador.
 HTTPS y WebSocket pueden atravesar Cloudflare Tunnel. El vídeo WebRTC usa
 el par elegido por ICE, directo o vía TURN, no el túnel HTTP. La conexión
 de Godot al servidor del mundo es independiente del transporte del vídeo.
+
+## Mira del M4 por TURN
+
+Prueba privada del 21 de diciembre de 2026. **Selkies puede seguir enviando
+30 imágenes por segundo mientras Godot permanece un segundo en la misma
+imagen.** El cliente creaba la mira 3D, sus materiales y el pase MSAA al
+apuntar. Ahora el jugador local la dibuja una vez durante la carga. Se
+reutiliza al apuntar, se actualiza con el disparo o el cambio de tamaño y se
+desactiva al soltar. El mundo y el HUD no se congelan para crear esa imagen.
+
+| Cliente Linux | TURN | Primer clic | Otros 17, p50 / p95 | Peor cuadro de Godot | Cuadros >100 ms |
+|---|---|---:|---:|---:|---:|
+| `8b52931a`, referencia | UDP | 1.361,8 ms | 233,8 / 302,3 ms | 1.036,24 ms | 18 |
+| `55b2d57f`, mira preparada | UDP | 119,7 ms | 114,0 / 146,1 ms | 47,65 ms | 0 |
+| `ad1f5e7f`, también permite reapuntar tras la ráfaga | UDP | 158,2 ms | 132,4 / 164,9 ms | 44,62 ms | 0 |
+| `ad1f5e7f`, repetición | TCP | 175,8 ms | 116,5 / 133,8 ms | 44,83 ms | 0 |
+
+[Medidas por ruta](bench/m4-ads-2026-12-21.csv). Una plaza en el ASUS,
+Vulkan Mobile en Intel, H.264 1280×720 a 30 FPS, cachés propias de cada
+ejecutable, mismo lugar y mediodía. Servidor desechable en loopback, sin
+ataques de bots ni acceso al mundo del HP. Chrome 159 en el Mac, en la
+misma red de acceso: se exigió TURN para el vídeo y los controles y se
+comprobó el par de vídeo `relay` de Cloudflare → `srflx` y `relayProtocol`.
+La señalización iba por SSH. No simula una segunda conexión residencial,
+una red móvil ni una partida larga con dos jugadores.
+
+- Desde `mousedown` hasta el primer cuadro de vídeo con al menos 34 de 44
+  puntos de la mira, usando `requestVideoFrameCallback` y el mayor entre
+  la hora del callback y `expectedDisplayTime`. Tras soltar, exigir menos de
+  19 puntos antes de repetir. No es una medición óptica. Con 17 repeticiones
+  el p95 por rango superior coincide con el máximo. El tiempo de recepción
+  a presentación es solo parte de la respuesta al clic.
+- Godot: las tres ventanas completas de unos 10 s que abarcan las 18
+  pulsaciones, antes de disparar. En `ad1f5e7f` por UDP la activación de
+  la mira costó como máximo 0,30 ms de CPU y hasta el fin del dibujo,
+  36,88 ms. Hubo un cuadro de 102,59 ms más tarde, fuera de esa serie.
+  En un sondeo de 37 el par UDP seleccionado no marcaba `succeeded`;
+  no cambió de identificador, transporte ni candidatos.
+- No hubo pérdida, descarte ni congelaciones registradas por WebRTC al
+  apuntar. Sí hubo un intervalo de 166,7 ms entre callbacks con TURN/TCP.
+  Los contadores de CRC y limitación térmica no aumentaron durante las
+  series de puntería; sí fuera de ellas. No se atribuyen todos los tirones
+  históricos a esta causa.
+- En la repetición se comprobó una ráfaga de tres balas, soltar y volver a
+  apuntar con un clic antes de terminar la animación, cambiar al francotirador
+  y volver con el botón derecho pulsado. La misma partida conservó 27/30,
+  personaje y posición al pasar a LAN y después a WebSocket. Las siete
+  aperturas por ruta son **en caliente**; WebSocket pasó por SSH y se midió
+  sobre el canvas, no sobre el túnel público. Se comprobó el inventario
+  mirando los encabezados del HUD, no contando pulsaciones de Tab.
 
 ## Acceso directo por LAN (2026-12-07)
 
