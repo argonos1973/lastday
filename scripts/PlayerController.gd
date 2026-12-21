@@ -7726,6 +7726,9 @@ func is_performing_interruptible_action() -> bool:
 	if main != null and main.get("_drink_hold_actor") == self:
 		return true
 	if third_person_action_timer > 0.0 and not third_person_action_animation.is_empty():
+		# The fire animation outlasts the burst. It must not consume the next aim click.
+		if _is_rifle_fire_clip(third_person_action_animation):
+			return false
 		if third_person_action_animation not in [third_person_hit_animation, third_person_shot_animation, _bow_shoot_animation, third_person_attack_animation, third_person_punch_animation] and not _throw_aim_hold:
 			return true
 	return false

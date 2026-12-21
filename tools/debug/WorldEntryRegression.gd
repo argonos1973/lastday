@@ -73,11 +73,22 @@ func check_m4_sight(actor: PlayerController) -> int:
 		else:
 			actor._toggle_aim()
 		await process_frame
-	# J swaps shoulders without releasing the right mouse button.
 	if not actor.receive_pickup_item(Item.create(actor.RIFLE_NAME, "weapon_rifle", 3.5)):
 		push_error("Could not pick up the second rifle")
 		return errors + 1
-	actor._toggle_aim()
+	# The burst has ended but the shooter's animation is still playing.
+	actor.third_person_action_animation = actor._rifle_fire_animation
+	actor.third_person_action_timer = .25
+	actor._is_firing = true
+	var aim := InputEventMouseButton.new()
+	aim.button_index = MOUSE_BUTTON_RIGHT
+	aim.pressed = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor._input(aim)
+	if actor._rifle_fire_animation.is_empty() or not actor._is_aiming or not sight.get_parent().is_visible_in_tree():
+		push_error("The first right click after a burst must reopen the M4 sight")
+		return errors + 1
+	# J swaps shoulders without releasing the right mouse button.
 	if not actor.use_back_item(slot) or not is_instance_valid(actor._scope_overlay) \
 			or actor._scope_overlay._iron_sights or sight.get_parent().is_visible_in_tree():
 		errors += 1;push_error("Switching to the sniper rifle must hide the M4 immediately")
