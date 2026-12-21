@@ -5,7 +5,12 @@ const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const Flights = preload("res://tools/debug/BotFlightRegression.gd")
 const H = preload("res://scripts/RescueHelicopter.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
+const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const DT := .05
+
+class LocalManager extends Flights.TestManager:
+	func _ai_provider_key(_provider := -1) -> String: return ""
+	func _ai_router_key() -> String: return ""
 
 func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
@@ -13,7 +18,7 @@ func check(ok: bool, label: String) -> void:
 
 func run() -> void:
 	var world := await generate_world()
-	var mgr := Flights.TestManager.new()
+	var mgr := LocalManager.new()
 	world.add_child(mgr)
 	world.survivor_bot_mgr = mgr
 	mgr.world = world
@@ -44,12 +49,112 @@ func run() -> void:
 		_walk_and_fly(world, actor, city, [city_gate, town * Vector3(-5.8, .12, 8.7), town * Vector3(-22, .12, 8.7)])
 		world.player = null
 		actor.free()
-		_bot_flights(world, mgr, [peak_gate, city_gate])
-		_legacy_and_wreck(world)
+		if "--autonomous" in OS.get_cmdline_user_args():
+			_autonomous(world, mgr, [city_gate, peak_gate])
+		elif "--routes" in OS.get_cmdline_user_args():
+			_routes(world, mgr, [city_gate, peak_gate])
+		else:
+			_bot_flights(world, mgr, [peak_gate, city_gate])
+			_legacy_and_wreck(world)
 	world.free()
 	await process_frame
 	print("HELICOPTER_BASE_ERRORS=", failures)
 	quit(int(failures > 0))
+
+func _explorer(mgr: SurvivorBotManager, index: int, start: Vector3) -> Dictionary:
+	mgr._spawn_bot(mgr.BOT_CONFIGS[index])
+	var b: Dictionary = mgr.bots[901 + index]
+	b.proxy.global_position = start
+	b.pos = start
+	b.camp_spot = start
+	for key in ["thirst", "hunger", "health"]:
+		b[key] = 100.0
+		b.vstats.set(key, 100.0)
+	b.vstats.sleep = 100.0
+	b.vstats.energy = 100.0
+	return b
+
+func _autonomous(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
+	# No directive, destination, artificial POI list, inventory or boarding
+	# command. Run the local advisor, survival, whole-map picker and physics.
+	mgr.boat_travel.navigation.prepare(world)
+	var fleet := [world.helicopters[H.CITY_ID], world.helicopters[H.SUMMIT_ID]]
+	var pads := [fleet[0].position, fleet[1].position]
+	var visits := {}
+	var walked := {}
+	var returns := {}
+	for i in fleet.size():
+		_explorer(mgr, i, starts[i])
+	for step in 8000:
+		if step % 100 == 0:
+			mgr._ai_next_at.clear() # One local review per ten simulated seconds.
+		mgr.tick(.1)
+		for i in fleet.size():
+			var heli: H = fleet[i]
+			heli._physics_process(.1)
+			var b: Dictionary = mgr.bots[901 + i]
+			var trip: Dictionary = b.get("_flight_journey", {})
+			if trip.get("stage") == "ashore" and trip.aircraft_id == heli.boat_id:
+				if not visits.has(i):
+					var island := Navigation.island_at(b.pos)
+					check(island > 0 and island == Navigation.island_at(trip.destination) and heli.landed
+						and heli.occupant == 0 and heli.reserved_by == 0 and not b.has("_boat_journey"),
+						"%s chose %s, landed and released its pilot on island %d" % [heli.name, trip.destination, island])
+					visits[i] = b.pos
+				if b.pos.distance_to(visits[i]) > 3.0:
+					walked[i] = true
+			elif visits.has(i) and trip.is_empty() and not returns.has(i):
+				check(heli.landed and heli.position.distance_to(pads[i]) < 3.0 and heli.health == H.MAX_HEALTH
+					and heli.occupant == 0 and heli.reserved_by == 0 and not b.proxy.get_meta("proxy_dead", false)
+					and not b.has("_flight_last_rejection"), "%s returned to its own pad at %.1fs" % [heli.name, step * .1])
+				returns[i] = true
+		if returns.size() == fleet.size():
+			break
+	check(walked.size() == 2 and returns.size() == 2,
+		"Both survivors explored on foot and completed their trips: walks=%s returns=%s" % [walked, returns])
+
+func _routes(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
+	for i in starts.size():
+		var heli: H = world.helicopters[[H.CITY_ID, H.SUMMIT_ID][i]]
+		var pad := heli.position
+		var b := _explorer(mgr, i, starts[i])
+		var inland := HighMountainZone.BASE_ORIGIN if i == 0 else Vector3(39, 12.66, 750)
+		b["_act"] = "explore"
+		b.explore_target = starts[i] + Vector3.RIGHT * 75.0
+		check(not mgr.flight_travel.travel(mgr, b, b.explore_target, DT), "A local walk does not claim the helicopter")
+		b.thirst = 46.0
+		b.vstats.thirst = b.thirst
+		check(not mgr.flight_travel.can_visit(mgr, b, Coast.NEEDLE_ISLAND)
+			and not mgr.flight_travel.travel(mgr, b, Coast.NEEDLE_ISLAND, DT),
+			"A survivor without enough water for the return does not depart for Aguja")
+		b.thirst = 100.0
+		b.vstats.thirst = b.thirst
+		for goal: Vector3 in Coast.ISLANDS + [inland]:
+			b.erase("_flight_retry_until")
+			b["_act"] = "explore"
+			b.explore_target = goal
+			mgr._move_bot_towards(b, goal, 3.5, DT, "walk")
+			_finish_leg(mgr, b, heli)
+			check(b.get("_flight_journey", {}).get("stage") == "ashore" and heli.landed and heli.occupant == 0
+				and Navigation.island_at(b.pos) == Navigation.island_at(goal) and heli.position.distance_to(goal) < 92.0
+				and absf(heli.position.y - world._get_ground_height(heli.position)) < .65
+				and not mgr._bot_stranded_at_sea(b), "%s landed on terrain near %s: %s" % [heli.name, goal, heli.position])
+			if failures:
+				return
+			if goal == Coast.CAY:
+				# Replay two walks back from outside the walls. A tent corner
+				# inside the compound is not a shortcut to the side gate.
+				b.pos = Vector3(798.56, 0, 720.41) if i == 0 else Vector3(771.3, 0, 659.9)
+				b.pos.y = mgr._ground_y(b.pos.x, b.pos.z)
+				b.proxy.global_position = b.pos
+			mgr._move_bot_towards(b, starts[i], 3.5, DT, "walk")
+			_finish_leg(mgr, b, heli)
+			check(heli.landed and heli.position.distance_to(pad) < 3.0 and heli.health == H.MAX_HEALTH
+				and not b.has("_flight_journey") and heli.occupant == 0 and heli.reserved_by == 0,
+				"%s returned with no damage or stale reservation: %s, bot %s, stage %s" %
+				[heli.name, heli.position, b.pos, b.get("_flight_journey", {}).get("stage", "done")])
+			if failures:
+				return
 
 func _walk_and_fly(world: World, actor: Fixtures.TestPlayer, heli: H, path: Array) -> void:
 	var pad := heli.global_position

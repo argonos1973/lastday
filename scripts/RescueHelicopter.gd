@@ -740,10 +740,12 @@ func save_state() -> Dictionary:
 	var manager = world.get("survivor_bot_mgr")
 	if not destroyed and not pending_bot_restore.is_empty():
 		data["bot_journey"] = pending_bot_restore
-	elif not destroyed and reserved_by != 0 and manager != null and manager.has_method("save_boat_journey"):
+	elif not destroyed and manager != null and manager.has_method("save_boat_journey"):
 		# La aeronave no reanuda el vuelo tras un reinicio: el bot recupera su
 		# cuerpo en tierra junto al aparato y vuelve a planificar la salida.
-		data["bot_journey"] = manager.save_boat_journey(self)
+		var journey: String = manager.save_boat_journey(self)
+		if not journey.is_empty():
+			data["bot_journey"] = journey
 	return data
 
 func restore_state(state: Dictionary) -> void:
@@ -823,8 +825,8 @@ func _ground(p: Vector3, reach: float) -> Vector3:
 # another fan out along the airframe instead of stacking inside each other.
 # Dedicated-server proxies carry no collision shape, so occupancy is tracked
 # logically: a door beside a very recent exit is skipped for a few seconds.
-const EXIT_DOORS := [Vector3(2.12, 0, -1.23), Vector3(-2.12, 0, -1.23),
-	Vector3(2.12, 0, .30), Vector3(-2.12, 0, .30)]
+const COCKPIT_DOORS := [Vector3(2.12, 0, -1.23), Vector3(-2.12, 0, -1.23)]
+const EXIT_DOORS := COCKPIT_DOORS + [Vector3(2.12, 0, .30), Vector3(-2.12, 0, .30)]
 # A full flight has five people and only four doors. The last person can
 # step forward beside the nose, still within reach of a cockpit door.
 const EXIT_SPOTS := EXIT_DOORS + [Vector3(2.12, 0, -2.7), Vector3(-2.12, 0, -2.7)]
@@ -1017,9 +1019,7 @@ func _pad_valid(pos: Vector3, yaw: float) -> bool:
 
 ## Scan rings around the desired spot for a usable pad. Returns the ground
 ## point or Vector3.INF. The probe is world-space and works remotely.
-func scan_landing(center: Vector3, radius := 30.0, yaw := 0.0) -> Vector3:
-	var best := Vector3.INF
-	var best_score := INF
+func scan_landing(center: Vector3, radius := 30.0, yaw := 0.0, terrain_only := false) -> Vector3:
 	for ring in range(0, int(radius) + 1, 4):
 		var steps := maxi(1, ring * 2)
 		for i in steps:
@@ -1027,15 +1027,20 @@ func scan_landing(center: Vector3, radius := 30.0, yaw := 0.0) -> Vector3:
 			var g := _probe_ground(p)
 			if g == -INF or g < _water_level(p) + .04:
 				continue
+			# A flat roof can support both skids but strand a bot above its route.
+			if terrain_only and world.has_method("_get_ground_height") and absf(g - world._get_ground_height(p)) > .65:
+				continue
 			p.y = g + .02
 			if not _pad_valid(p, yaw):
 				continue
-			var score := float(ring)
-			if score < best_score:
-				best_score = score
-				best = p
-		if best.is_finite():
-			return best
+			if terrain_only:
+				# Leave room for the tail and for braking drift at touchdown.
+				if _tree_hazard(p, 9.0):
+					continue
+				var air := Transform3D(Basis(Vector3.UP, yaw), p + Vector3.UP * 40.0)
+				if test_move(air, Vector3.DOWN * 39.8, null, .15):
+					continue
+			return p
 	return Vector3.INF
 
 static func _stick(raw: Vector2) -> Vector2:

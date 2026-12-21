@@ -136,6 +136,14 @@ func run() -> void:
 	if arrived:
 		check(heli.landed and heli.global_position.distance_to(goal) < 90.0,
 			"the pad is near the goal: " + str(heli.global_position))
+		var visitor: Dictionary = JSON.parse_string(JSON.stringify(heli.save_state()))
+		var on_foot: Vector3 = b.proxy.global_position
+		b.erase("_flight_journey")
+		b.proxy.global_position = start
+		heli.restore_state(visitor)
+		mgr.flight_travel.restore_pending(mgr)
+		check(b.get("_flight_journey", {}).get("stage") == "ashore" and b.proxy.global_position.is_equal_approx(on_foot)
+			and heli.occupant == 0 and heli.reserved_by == 0, "A restart ashore preserves the trip without locking the empty cabin")
 	# An explicit return to the island is a return, not a second outward visit.
 	if b.has("_flight_journey"):
 		var home_goal: Vector3 = b["_flight_journey"].home

@@ -19,9 +19,16 @@ espera al aterrizaje y pulsa **F**.
 
 Los aparatos pueden volar a la vez. Cada uno conserva sus propios ocupantes,
 su &uacute;ltimo aterrizaje y sus da&ntilde;os. Si no lo encuentras en la base,
-otro jugador o un bot puede hab&eacute;rselo llevado. Los bots reservan un
-aparato libre cercano para cruzar el mar, vuelan solos y regresan al punto
-de partida. El monitor indica la base de origen incluso lejos del helipuerto.
+otro jugador o un bot puede hab&eacute;rselo llevado. El monitor indica la
+base de origen incluso lejos del helipuerto.
+
+Los bots pueden elegir un vuelo para explorar las cinco islas o para
+ahorrar tiempo en un viaje largo por tierra. Se acercan a pie, reservan
+el aparato libre a menos de 30 m y vuelan solos. Buscan un claro en
+tierra firme, no una azotea. Al bajar dejan el aparato libre mientras
+exploran. Si sigue disponible, vuelven en &eacute;l al lugar de despegue.
+Una amenaza, la proximidad de la noche o la falta de fuerzas o provisiones
+pueden impedir la salida o acortar la visita.
 
 ## Mandos
 
@@ -78,6 +85,8 @@ Conserva junto al GLB las dos texturas que extrae Godot
 "$GODOT" --headless --path . --script tools/debug/HelicopterRegression.gd
 "$GODOT" --path . --script tools/debug/HelicopterRegression.gd -- --preview
 "$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd
+"$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd -- --autonomous
+"$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd -- --routes
 "$GODOT" --headless --path . --script tools/debug/HelicopterNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterHitRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterCrewRegression.gd
@@ -88,7 +97,10 @@ La prueba con ventana usa el personaje real y guarda las capturas en
 `build/tmp/helicopter/`. `HelicopterBasesRegression` genera el mapa completo:
 comprueba el acceso a pie desde las puertas de ambos recintos, el espacio
 para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
-bots tras restaurar dos vuelos en curso. No escribe partidas.
+bots tras restaurar dos vuelos en curso. Con `--autonomous` dos bots
+eligen sus destinos sin recibir una orden de vuelo, exploran y vuelven.
+Con `--routes` salen de cada base continental hacia las cinco islas y
+hacia la otra zona del continente. No escribe partidas.
 
 Las pruebas de red e impactos usan ENet local para comprobar los mandos,
 los pasajeros y los da&ntilde;os en aparatos distintos. La de tripulaci&oacute;n

@@ -4094,17 +4094,21 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	# no en las ruinas que ya se saquearon.
 	var expedition := _bot_can_expedition(b)
 	var river_port := boat_travel.river_destination(self, b) if expedition else 0
+	var flight_pad := flight_travel.expedition_pad(self, b) if expedition else Vector3.INF
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
 	# Visits that actually count against the beach/island bonus: coastal
 	# military tents live in the same x-band regions, so region counts would
 	# suppress the beach for bots that only ever raided the shore camps.
 	var coast_visits := 0
 	var island_visits := 0
+	var island_stops := 0
 	for pid in visited:
 		var sid := str(pid)
+		var px := int(sid.get_slice(":", 1))
+		if px > 600:
+			island_stops += 1
 		if not sid.begins_with("wild:"):
 			continue
-		var px := int(sid.get_slice(":", 1))
 		if px > 600:
 			island_visits += 1
 		elif px > 460:
@@ -4206,7 +4210,11 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 				score += 600.0 / (1.0 + float(region_counts.get(_exploration_region(pp), 0)))
 				# First scout a strand on foot; once there, a nearby unvisited
 				# island is worth a crossing. The bonus decays with actual visits.
-				if not visited.is_empty() and p.get("beach",false) and not near_coast:
+				if flight_pad.is_finite() and island > 0 and not visited.has(pid):
+					# From an airfield the nearest unexplored island is a direct
+					# expedition, not a detour to the beach to look for a boat.
+					score += maxf(180.0, 800.0 - flight_pad.distance_to(pp) * .42) / (1.0 + island_stops)
+				elif not visited.is_empty() and p.get("beach",false) and not near_coast:
 					score += maxf(0,350.0-d*.30)/(1.0+coast_visits)
 				elif near_coast and island>0:
 					score += maxf(0,520.0-d*.55)/(1.0+island_visits)
@@ -21319,6 +21327,8 @@ func _ai_step_evidence(b: Dictionary, d: Dictionary) -> float:
 # El bot esta parado de camino pero trabajando: saqueo, huida, combate,
 # recoleccion, sueno o despiece cuentan como actividad, no como bloqueo.
 func _ai_step_busy(b: Dictionary) -> bool:
+	if b.has("_flight_journey") and b["_flight_journey"].stage != "ashore":
+		return true
 	if not (b.get("_fire_ignition", {}) as Dictionary).is_empty():
 		return true
 	if b.get("aggro_target") != null or float(b.get("flee_until", 0.0)) > 0.0 \
@@ -21344,6 +21354,8 @@ func _ai_bot_eligible(b: Dictionary) -> bool:
 	if proxy.get_meta("proxy_dead", false):
 		return false
 	if bool(b.get("sleeping", false)) or str(b.get("ai_directive", {}).get("state", "")) == "SUSPENDED":
+		return false
+	if b.has("_flight_journey") and b["_flight_journey"].stage != "ashore":
 		return false
 	var lid := int(b.get("team_leader_id", 0))
 	if lid != 0 and not is_bot_peer_id(lid):
@@ -22910,6 +22922,8 @@ func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 		"planning": PlanDiagnostics.snapshot(b, Time.get_ticks_msec()),
 		"boat_last_rejection": _debug_safe_value((b.get("_boat_last_rejection", {}) as Dictionary).duplicate(true)),
 		"boat_rejections": _debug_safe_value((b.get("_boat_rejections", []) as Array).duplicate(true)),
+		"flight_journey": _debug_safe_value(b.get("_flight_journey", {})),
+		"flight_last_rejection": _debug_safe_value(b.get("_flight_last_rejection", {})),
 		"last_nav_block": _debug_safe_value((b.get("_last_nav_block", {}) as Dictionary).duplicate(true)),
 		"blocked": int(b.get("_stuck_count", 0)) > 0 or int(b.get("_water_block_count", 0)) > 0 or not (b.get("_unreachable", []) as Array).is_empty(),
 		"failed_goals": (mem.get("failed_goals", {}) as Dictionary).size(),

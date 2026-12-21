@@ -10399,10 +10399,10 @@ func _build_city_military_base_perimeter(server_only := false) -> void:
 	var seg_idx := 0
 	var camp: MilitaryCamp
 	var gate_center := (gate_x_min + gate_x_max) * .5
+	var origin := base_origin
+	origin.y = _placement_ground_y(origin)
+	_city_gate = origin + Vector3(gate_center, 0, z_max).rotated(Vector3.UP, yaw_rad)
 	if not server_only:
-		var origin := base_origin
-		origin.y = _placement_ground_y(origin)
-		_city_gate = origin + Vector3(gate_center, 0, z_max).rotated(Vector3.UP, yaw_rad)
 		camp = MilitaryCamp.new("city", origin, CITY_TENT_YAW, CITY_BASE_BOUNDS,
 			Vector2(gate_center,z_max+2.0), Vector2(gate_center,8.7))
 		camp.reserve(Vector2(tower_local.x,tower_local.z), Vector2(4,4))
