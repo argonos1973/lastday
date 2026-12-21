@@ -11,6 +11,7 @@ class StubAnimal extends Node3D:
 
 class StubDayCycle extends Node:
 	var temp := 20.0
+	var time_of_day := 12.0
 	func get_ambient_temperature() -> float:
 		return temp
 
@@ -195,12 +196,17 @@ func _initialize() -> void:
 	# Bullet-hole decal churn at cap (forces eviction path).
 	_t("bullet hole decal at cap", func():
 		for i in range(200):
-			PlayerController._bullet_holes.append(Node3D.new())
+			var hole := Node3D.new()
+			scene.add_child(hole)
+			PlayerController._bullet_holes.append(hole)
 		var t := Time.get_ticks_usec()
 		player._spawn_bullet_hole_decal(Vector3.ZERO, Vector3.UP, scene)
 		var inner_us: float = float(Time.get_ticks_usec() - t)
 		print("%9.2f us    inner decal call" % inner_us)
 		PlayerController._bullet_holes.clear(), 1)
 
+	mgr.free()
+	scene.queue_free()
+	await process_frame
 	print("=== done ===")
 	quit(0)

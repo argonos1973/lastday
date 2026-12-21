@@ -38,6 +38,10 @@ func run() -> void:
 	actor.inventory.changed.connect(actor._on_inventory_changed)
 	actor.equip_clothing("Camiseta")
 	actor.equip_clothing("Pantalones")
+	# CharacterFaces supplies an already joined wrist, without a pump mesh swap.
+	var body_hand:=actor._find_mesh_in_third_person("Body_hands")
+	var original_mesh:=body_hand.mesh
+	var original_skin:=body_hand.skin
 	var legacy=Item.from_dict({"name":S.LEGACY_NAME,"type":"collectible","quantity":1,"weight":1.0})
 	check(legacy.item_name==S.NAME and legacy.item_type=="weapon_rifle","La muestra guardada migra a escopeta equipable")
 	check(actor.receive_pickup_item(legacy) and actor.use_back_item(0),"Recoger, colgar y equipar en manos")
@@ -120,8 +124,7 @@ func run() -> void:
 		"La mano izquierda viaja con la pieza animada")
 	check(actor.store_held_on_back(),"Se puede colgar durante la animacion")
 	check(absf(visible_gun_length(actor)-length)<0.005,"La escopeta conserva su longitud en la espalda")
-	var body_hand:=actor._find_mesh_in_third_person("Body_hands")
-	check(body_hand.mesh==body_hand.get_meta("pump_original_hand")[0],
+	check(body_hand.mesh==original_mesh and body_hand.skin==original_skin,
 		"Guardar el arma restaura la malla original del personaje")
 	check(actor.use_back_item(0),"Se puede volver a equipar durante la animacion")
 	pump = actor._rifle_model.find_child("pump", true, false)
