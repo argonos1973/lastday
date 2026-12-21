@@ -179,6 +179,23 @@ Instalado el 2026-12-01 con el cliente `258cd153` (SHA-256 `df2cdb0a…`). Difer
 
 Validado en .52: sesión `minimo` creada por API, contenedor healthy, captura `/api/screenshot` con el menú real del juego, flujo `/play/<sid>/<token>` → cookie → stream 200, HTTPS local 8443 activo y handshake WebSocket `101` desde dentro del contenedor hacia `wss://servidor.cronicasdesupervivencia.com`.
 
+### Recuperación del ASUS
+
+Comprobar primero `systemctl status lastday-cloud-orchestrator.service
+lastday-cloud-tunnel.service`. En este equipo las dos unidades son de
+sistema y ejecutan como `sami`. No arrancar otro orquestador manual ni un
+túnel temporal. El conector necesita la configuración de `~/.cloudflared`
+para el túnel existente de `cloud.cronicasdesupervivencia.com` hacia
+`http://127.0.0.1:8095`. No reutilizar la credencial del HP.
+
+El código y las cachés se regeneran, pero no las identidades. Conservar
+fuera del equipo una copia privada y consistente de `state/accounts.sqlite3`,
+`state/players.json` y `state/cookie-secret`, junto con `state/local-config.json`,
+`secrets/` y la configuración y credencial del túnel. No versionarlos ni
+incluirlos en `web/` o en los ficheros de prueba. Timeshift puede excluir
+todo `/home/sami`. Sin la clave de TURN, omitir `turn_key_file` para que el
+cliente use WebSocket hasta que se recupere la credencial.
+
 
 ## Controles del navegador
 
@@ -1070,20 +1087,24 @@ orientación, escala y color de las hojas; no hay personajes, inventarios,
 La versión del juego, la densidad y la disposición de terreno y árboles deben
 coincidir. Si falta el archivo o falla su validación se genera como antes.
 
-Preparar el archivo **antes** de publicar, con el editor Linux 4.7 contra el
-cliente exportado, un render Vulkan real y un `HOME` temporal sin partidas.
-Ejecutar en un entorno de pruebas sin red, con el directorio de la versión
-nueva como directorio actual. La salida debe ser un archivo nuevo:
+Preparar el archivo **antes** de publicar y sin sesiones ni cola. En el ASUS,
+usar Python 3.12, el editor Linux 4.7 de `/opt/godot` y la imagen local de
+Selkies. Con el cliente exportado y las dos bibliotecas en un directorio
+nuevo, ejecutar desde la raíz del repositorio (o llevar los dos scripts al
+ASUS y ajustar sus rutas):
 
 ```sh
-/opt/godot/godot --main-pack "$PWD/LastDay.x86_64" \
-  --rendering-driver vulkan --rendering-method mobile --audio-driver Dummy \
-  --script res://tools/debug/BakeCloudLitter.gd -- \
-  --cloud-mode --client-visuals --cloud-detail=1 --cloud-visibility=1 \
-  --cloud-vegetation-density=1 --cloud-render-scale=1 --cloud-lod-threshold=2 \
-  --cloud-tree-lod-enter=180 --cloud-tree-lod-exit=260 \
-  --bake-output="$PWD/forest-litter.cache"
+python3 cloud-gaming/bin/bake_cloud_litter.py \
+  "$HOME/lastday-cloud/game-next-<revision>" tools/debug/BakeCloudLitter.gd
 ```
+
+El contenedor no tiene red ni swap, tiene un límite de 8 GiB y monta el
+cliente en solo lectura. Su `HOME` es temporal y no se comparte con el
+anfitrión. `xvfb-run` sin `-glamor -dri /dev/dri/renderD128` puede usar
+`llvmpipe` incluso con Vulkan. El ayudante exige la GPU Intel, densidad 1,
+un fichero de salida nuevo y la suma de integridad correcta. El generador
+recoge los buffers al terminar la hojarasca, antes de cargar el jugador y
+el HUD. No ejecutar en `game` ni con `--headless`.
 
 Verificar `[LITTER_BAKE] ... result=OK`, el SHA-256 del archivo y, en otra
 entrada, `[LITTER] cache hit`, `[GEN] litter` y `[GEN] entry_to_control`
