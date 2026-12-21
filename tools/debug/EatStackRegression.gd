@@ -4,6 +4,10 @@ const ItemScript = preload("res://scripts/Item.gd")
 const Lang = preload("res://scripts/GameLang.gd")
 
 class TestPlayer extends "res://scripts/PlayerController.gd":
+	func _ready() -> void:
+		super._ready()
+		# Only the explicit RMB and M events may move or interrupt the test actor.
+		set_process_input(false)
 	func _create_body() -> void:
 		pass
 	func _capture_mouse() -> void:
