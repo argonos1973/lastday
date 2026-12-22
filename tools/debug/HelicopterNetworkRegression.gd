@@ -234,6 +234,8 @@ func _exercise() -> void:
 		return
 	check(not host.try_exit(observer_id) and not host.can_board_from(host.pilot_position()),
 		"Passengers cannot leave or board an airborne helicopter")
+	check(pilot._player_aboard_weather_cover() and observer._player_aboard_weather_cover(),
+		"Both clients have weather cover while airborne")
 	check(server.server_proxies[observer_id].position.distance_to(host.rider_position(observer_id)) < .02
 		and host.carries(observer_id), "Passenger proxy rides the airframe in flight")
 	local.axes = Vector4(0, 0, 0, -1)
@@ -247,6 +249,8 @@ func _exercise() -> void:
 	check(host.occupant == id and observer.player.rowing_boat == null
 		and server.server_proxies[observer_id].position.distance_to(host.rider_position(id)) > 1.0,
 		"Passenger steps out beside the airframe while the pilot keeps the seat")
+	check(pilot._player_aboard_weather_cover() and not observer._player_aboard_weather_cover(),
+		"Only the pilot remains sheltered after the passenger steps out")
 	var passenger_outside: Vector3 = server.server_proxies[observer_id].position
 	check(observer.player.position.distance_to(passenger_outside) < .05, "Observer avatar lands at the authoritative exit")
 	other.interact(observer.player)

@@ -17293,17 +17293,16 @@ func _is_near_built_shelter(pos: Vector3, radius: float = 3.5) -> bool:
 	return false
 
 func _player_aboard_weather_cover() -> bool:
-	# El camarote del Aurora es un espacio cerrado real: quien está a bordo y
-	# dentro de la caseta queda a cubierto de lluvia, viento y frío. El pozo
-	# de gobierno y la cubierta siguen a la intemperie. Solo las embarcaciones
-	# con caseta implementan is_sheltered; en botes, el balandro o nadando el
-	# personaje sigue expuesto aunque se proyecte bajo el casco.
 	if player == null:
 		return false
 	var boat = player.get("rowing_boat")
-	if boat == null or not is_instance_valid(boat) or not boat.has_method("is_sheltered"):
+	if not is_instance_valid(boat):
 		return false
-	return boat.is_sheltered(boat.to_local(player.global_position))
+	# All five aircraft seats are indoors. Use the seat, not the interpolated
+	# position. On the Aurora a rider can walk out of the cabin onto the deck.
+	if boat is Helicopter:
+		return boat.carries(boat.local_peer())
+	return boat.has_method("is_sheltered") and boat.is_sheltered(boat.to_local(player.global_position))
 
 func _is_near_pelt_lined_shelter(pos: Vector3) -> bool:
 	for sh in _built_shelters:

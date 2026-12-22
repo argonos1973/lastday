@@ -172,6 +172,7 @@ func _run() -> void:
 	flyer.position = Vector3(200, 30, 200)
 	flyer.landed = false
 	flyer.occupant = 7
+	nnet.players[7]["offline"] = true
 	flyer.release_disconnected_peer(7)
 	check(flyer.position.distance_squared_to(pad_before) < 1.0,
 		"Disconnect mid-flight returns the aircraft to its parking")
@@ -179,7 +180,18 @@ func _run() -> void:
 		"The return records the pilot for the reconnection notice")
 
 	# 7. El aviso se entrega una vez cuando el piloto reconecta y luego se limpia.
+	nnet.players[7]["offline"] = false
+	nnet.players[7]["last_seen"] = Time.get_ticks_msec()
 	nnet.players[7]["pos"] = Vector3(60, 1, 60)
+	flyer._poll_return_notice(2.0)
+	check(flyer.notices.is_empty(), "A player list entry is not a restored body")
+	var proxy := Node3D.new()
+	nworld.add_child(proxy)
+	nworld.server_proxies[7] = proxy
+	proxy.set_meta("reconnecting", true)
+	flyer._poll_return_notice(2.0)
+	check(flyer.notices.is_empty(), "Wait for the reconnecting body to finish restoring")
+	proxy.set_meta("reconnecting", false)
 	for i in 80:
 		flyer._poll_return_notice(0.1)
 	check(flyer.notices.size() == 1 and int(flyer.notices[0][0]) == 7
@@ -192,7 +204,6 @@ func _run() -> void:
 
 	# 8. El aviso viaja en el savegame: guardado en pleno vuelo con piloto y
 	# restaurado, para el caso del reinicio del servidor con alguien a los mandos.
-	flyer._return_notice_cid = "cid-piloto"
 	flyer.position = Vector3(150, 40, 150)
 	flyer.landed = false
 	flyer.occupant = 7
@@ -207,7 +218,24 @@ func _run() -> void:
 	await physics_frame
 	rfresh.restore_state(saved_notice)
 	check(rfresh._return_notice_cid == "cid-piloto", "The restore recovers the pending notice")
-	flyer._return_notice_cid = ""
+
+	# A death can trigger a world save before the next aircraft physics tick.
+	nnet.players[7]["anim"] = "dead"
+	check(not snapshot(flyer).has("return_notice"), "Saving a dead pilot does not queue a disconnect notice")
+	flyer._physics_process(1.0 / 60.0)
+	flyer._poll_return_notice(2.0)
+	check(flyer.landed and not flyer.occupant and flyer.position.is_equal_approx(pad_before)
+		and flyer.notices.size() == 1 and flyer._return_notice_cid.is_empty(),
+		"Pilot death parks the aircraft without reporting a lost connection")
+	nnet.players[7]["anim"] = "idle"
+	flyer.position = Vector3(150, 40, 150)
+	flyer.landed = false
+	flyer.occupant = 7
+	nnet.players[7]["last_seen"] = Time.get_ticks_msec() - H.PEER_TIMEOUT - 1
+	flyer._physics_process(1.0 / 60.0)
+	flyer._poll_return_notice(2.0)
+	check(flyer.landed and not flyer.occupant and flyer._return_notice_cid == "cid-piloto"
+		and flyer.notices.size() == 1, "A timeout before transport loss preserves the notice for reconnection")
 
 	nworld._scene_quitting = true
 	nworld.queue_free()

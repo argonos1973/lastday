@@ -4773,9 +4773,8 @@ func _physics_process_impl(delta: float) -> void:
 	if is_instance_valid(rowing_boat):
 		velocity = Vector3.ZERO
 		is_sprinting = false
-		is_in_water = false
-		_water_depth = 0.0
-		_water_sink = 0.0
+		# Aboard, depth is zero but wet garments still need to dry.
+		_update_water_state(delta)
 		_is_swimming = false
 		if is_sleeping:
 			is_rowing = false

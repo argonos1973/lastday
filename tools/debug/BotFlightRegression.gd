@@ -41,6 +41,7 @@ func fly_route(mgr, b: Dictionary, goal: Vector3, heli, stop_stage := "ashore", 
 			crossed_sea = true
 			check(not mgr._bot_stranded_at_sea(b) and b.vstats.wetness == 0.0,
 				"The pilot stays dry over deep water and needs no swimming rescue")
+			check(mgr._bot_is_sheltered(b, b.pos), "The bot pilot has cabin cover over open sea")
 		elapsed += .05
 		var stage: String = str(b.get("_flight_journey", {}).get("stage", "done"))
 		# _land requests a save one AI tick before the pilot steps out.

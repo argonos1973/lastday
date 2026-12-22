@@ -340,7 +340,7 @@ func _rider_proxy(peer_id: int) -> Node3D:
 	var cid := str(world.net.players.get(peer_id, {}).get("client_id", "")) if world.get("net") != null else ""
 	return offline.get(cid) if offline is Dictionary and not cid.is_empty() else null
 
-func _alive(id: int) -> bool:
+func _alive(id: int, require_link := true) -> bool:
 	if id <= 0:
 		return false
 	var bot := _bot_proxy(id)
@@ -352,11 +352,11 @@ func _alive(id: int) -> bool:
 	if not _networked:
 		return id == 1 and is_instance_valid(actor)
 	var data: Dictionary = world.net.players.get(id, {})
-	if data.is_empty() or data.get("offline", false):
+	if data.is_empty() or (require_link and data.get("offline", false)):
 		return false
 	if str(data.get("anim", "")).begins_with("dead") and not data.get("is_ai_bot", false):
 		return false
-	if id != local_peer() and not data.get("is_ai_bot", false) and Time.get_ticks_msec() - int(data.get("last_seen", 0)) > PEER_TIMEOUT:
+	if require_link and id != local_peer() and not data.get("is_ai_bot", false) and Time.get_ticks_msec() - int(data.get("last_seen", 0)) > PEER_TIMEOUT:
 		return false
 	var proxy := _proxy(id)
 	return not is_instance_valid(proxy) or not (proxy.get_meta("proxy_dead",false) or proxy.get_meta("reconnecting",false))
@@ -509,7 +509,7 @@ func _poll_return_notice(delta: float) -> void:
 		var pl: Dictionary = world.net.players[pid]
 		if str(pl.get("client_id", "")) != _return_notice_cid or pl.get("offline", false):
 			continue
-		if not pl.has("pos") or not world.net.peer_alive(pid):
+		if not pl.has("pos") or not world.net.peer_alive(pid) or not is_instance_valid(_proxy(pid)) or not _alive(pid):
 			return
 		_return_notice_cid = ""
 		_deliver_return_notice(pid, Lang.t(
@@ -522,6 +522,13 @@ func _poll_return_notice(delta: float) -> void:
 func _deliver_return_notice(pid: int, text: String) -> void:
 	world.net.notice_to_client.rpc_id(pid, text)
 
+func _return_recipient() -> String:
+	# The heartbeat can expire before peer_disconnected. A living pilot gets
+	# the same notice in either order, but death must not overwrite the cause.
+	if not _networked or occupant <= 0 or _bot_proxy(occupant) != null or not _alive(occupant, false):
+		return ""
+	return str(world.net.players[occupant].get("client_id", ""))
+
 func _return_to_parking() -> void:
 	# A dead or silent pilot can still be connected. Keep sending them the
 	# authoritative seat change until their transport actually disconnects.
@@ -529,11 +536,10 @@ func _return_to_parking() -> void:
 		# Losing the pilot must not teleport a falling wreck back to the pad.
 		_release(_return_point, false)
 		return
-	if _networked and world.net.players.has(occupant) and _bot_proxy(occupant) == null:
-		var cid := str(world.net.players[occupant].get("client_id", ""))
-		if not cid.is_empty() and global_transform.origin.distance_squared_to(_parked.origin) > 4.0:
-			_return_notice_cid = cid
-			_return_notice_pos = _parked.origin
+	var cid := _return_recipient()
+	if not cid.is_empty() and global_transform.origin.distance_squared_to(_parked.origin) > 4.0:
+		_return_notice_cid = cid
+		_return_notice_pos = _parked.origin
 	global_transform = _parked
 	# Los pasajeros viajan dentro: sus asientos acompañan a la aeronave y sus
 	# cuerpos vuelven con ella al aparcamiento, desconectados o no.
@@ -729,11 +735,10 @@ func save_state() -> Dictionary:
 	var data := {"boat_id":boat_id, "pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
 		"health":health, "falling":destroyed and not landed}
 	var cid := _return_notice_cid
-	if cid.is_empty() and not destroyed and not landed and occupant > 0 and _networked \
-			and world.net.players.has(occupant) and _bot_proxy(occupant) == null:
+	if cid.is_empty() and not destroyed and not landed:
 		# Un reinicio ahora reanuda la aeronave en el aparcamiento, no donde vuela:
 		# el piloto merece saber por que.
-		cid = str(world.net.players[occupant].get("client_id", ""))
+		cid = _return_recipient()
 	if not cid.is_empty():
 		data["return_notice"] = cid
 		data["return_pos"] = [_parked.origin.x, _parked.origin.y, _parked.origin.z]

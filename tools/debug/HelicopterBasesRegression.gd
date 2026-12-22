@@ -13,6 +13,9 @@ class LocalManager extends Flights.TestManager:
 	func _ai_provider_key(_provider := -1) -> String: return ""
 	func _ai_router_key() -> String: return ""
 
+class RainHUD extends "res://scripts/HUD.gd":
+	func hide_countdown() -> void: pass
+
 func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
 	super.check(ok, label)
@@ -54,6 +57,8 @@ func run() -> void:
 			_autonomous(world, mgr, [city_gate, peak_gate])
 		elif "--west" in OS.get_cmdline_user_args():
 			_west(world, mgr, [city_gate, peak_gate])
+			if failures == 0:
+				_wet_pilot(world, summit)
 		elif "--routes" in OS.get_cmdline_user_args():
 			_routes(world, mgr, [city_gate, peak_gate])
 		else:
@@ -189,6 +194,59 @@ func _west(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 				[heli.name,goal,elapsed,landing,heli.position,b.pos,b.thirst,b.get("_flight_last_rejection",{})])
 			if not visited or not heli.landed or heli.position.distance_to(pad) > 3:
 				return
+
+func _wet_pilot(world: World, heli: H) -> void:
+	# Reproduce the rainy ford-to-flight sequence with a human, not a bot.
+	var pilot := Fixtures.TestPlayer.new()
+	world.add_child(pilot)
+	world.player = pilot
+	pilot.position = heli.to_global(H.EXIT_DOORS[1])
+	pilot.inventory.add_item(Item.create("Chaqueta de piel", "clothing", 1.8))
+	var jacket: Item = pilot.inventory.items.back()
+	pilot.equip_clothing(jacket.item_name, Color.TRANSPARENT, jacket)
+	pilot.apply_precipitation_wetness(1.5)
+	pilot.stats.body_temperature = 35.1
+	pilot.stats.health = 55.0
+	var wet := jacket.wetness
+	world.hud = RainHUD.new()
+	world.hud._real_weather_code = 81
+	world.hud._real_rain = 3.0
+	world.hud._real_temp_parsed = 10.0
+	world._tick_weather(2.0)
+	check(heli.try_board(1) and pilot._rain_wetting, "Wet player boards at Cima")
+	var pad := West.LANDING + West.PAD
+	var target := Vector3(heli.position.x, 150, heli.position.z)
+	var descending := false
+	for i in int(360 / DT):
+		if heli.position.y > 148.0 and not descending:
+			target = Vector3(pad.x, 150, pad.z)
+			descending = heli.position.distance_to(target) < 6.0
+		if descending:
+			target = pad - Vector3.UP * 1.2
+		heli.accept_input(1, heli.autopilot_input(target, descending))
+		heli.simulate(DT)
+		heli._attach_pilot()
+		world._tick_weather(DT)
+		pilot._physics_process(DT)
+		pilot.stats.tick(DT, false, 10.0, world._player_aboard_weather_cover())
+		if pilot.stats.dead or heli.occupant != 1 or pilot.rowing_boat != heli:
+			check(false, "Pilot lost during the approach to San Miguel")
+			break
+		if i == int(140 / DT):
+			check(not pilot._rain_wetting and jacket.wetness > 0.0 and jacket.wetness < wet,
+				"Rain stays outside and the wet jacket dries gradually in flight")
+		if descending and heli.landed:
+			break
+	check(heli.landed and heli.position.distance_to(pad) < 3.0 and heli.velocity.is_zero_approx()
+		and heli.occupant == 1 and pilot.stats.health > 55.0 and pilot.stats.body_temperature > 35.4,
+		"Pilot recovers and lands at San Miguel: %s, %.1f C, %.1f HP" %
+		[heli.position, pilot.stats.body_temperature, pilot.stats.health])
+	heli.request_exit()
+	world._tick_weather(2.0)
+	check(pilot.rowing_boat == null and pilot.position.distance_to(pad) < 6.0 and pilot._rain_wetting,
+		"Rain resumes only after leaving the aircraft at San Miguel")
+	world.hud.free()
+	world.hud = null
 
 func _routes(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 	for i in starts.size():

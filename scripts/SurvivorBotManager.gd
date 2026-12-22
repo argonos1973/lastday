@@ -17199,6 +17199,8 @@ func _bot_weather_observation() -> Dictionary:
 enum WeatherCover { EXPOSED, ROOF_ONLY, SHELTERED }
 
 func _bot_weather_cover(b: Dictionary, pos: Vector3) -> WeatherCover:
+	if world.has_method("piloted_aircraft") and world.piloted_aircraft(int(b.get("bot_id", 0))) != null:
+		return WeatherCover.SHELTERED
 	if _bot_at_own_built_shelter(b, pos):
 		return WeatherCover.SHELTERED
 	if world.has_method("_is_near_built_shelter") and world._is_near_built_shelter(pos):

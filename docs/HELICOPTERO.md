@@ -17,6 +17,10 @@ viajar&aacute;s en una de las **cuatro plazas de pasajero**: copiloto, dos
 asientos laterales traseros y un asiento de salto central. Para bajar,
 espera al aterrizaje y pulsa **F**.
 
+Las cinco plazas protegen de la lluvia, la nieve y el viento. Si subes
+con la ropa mojada, se seca poco a poco. El fr&iacute;o puede seguir
+haci&eacute;ndote da&ntilde;o mientras recuperas temperatura.
+
 Los aparatos pueden volar a la vez. Cada uno conserva sus propios ocupantes,
 su &uacute;ltimo aterrizaje y sus da&ntilde;os. Si no lo encuentras en la base,
 otro jugador o un bot puede hab&eacute;rselo llevado. El monitor indica la
@@ -87,9 +91,11 @@ Conserva junto al GLB las dos texturas que extrae Godot
 "$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd -- --autonomous
 "$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd -- --routes
+"$GODOT" --headless --path . --script tools/debug/HelicopterBasesRegression.gd -- --west
 "$GODOT" --headless --path . --script tools/debug/HelicopterNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterHitRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterCrewRegression.gd
+"$GODOT" --headless --path . --script tools/debug/HelicopterPersistenceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
 ```
 
@@ -100,7 +106,9 @@ para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
 bots tras restaurar dos vuelos en curso. Con `--autonomous` dos bots
 eligen sus destinos sin recibir una orden de vuelo, exploran y vuelven.
 Con `--routes` salen de cada base continental hacia las cinco islas y
-hacia la otra zona del continente. No escribe partidas.
+hacia la otra zona del continente. Con `--west` se prueban las seis rutas
+de Valdebruma y el vuelo de un jugador mojado desde Cima hasta el aterrizaje
+en San Miguel bajo la lluvia. No escribe partidas.
 
 Las pruebas de red e impactos usan ENet local para comprobar los mandos,
 los pasajeros y los da&ntilde;os en aparatos distintos. La de tripulaci&oacute;n
