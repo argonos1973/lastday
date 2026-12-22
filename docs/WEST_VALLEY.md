@@ -11,6 +11,14 @@ row to the centre and stop. The opposite gate opens after the chamber
 reaches the other level. The lock works in either direction. The side
 streams and plunge pools are for exploration on foot, not boat shortcuts.
 
+Look beside the hand pump at the sawmill for orange and fig trees. More
+grow near the power station, the machine hall and San Miguel. Face the
+trunk and press **F** to shake two pieces of fruit onto the ground. Use
+**C** to collect one or right-click to eat it. The same controls work on
+the mushrooms along the forest road and under the trees. Fruit ripens in
+five real minutes and mushrooms return after 24 real hours. Players and
+bots share the same harvest, including across a server restart.
+
 ## Rebuilding the valley
 
 Run from the project root with Godot 4.7 and Blender 4.2. The first pass
@@ -30,6 +38,10 @@ python3 tools/web/generate_coast_map_features.py
 
 Keep `west_terrain.res`, `west_surface.res`, `west_landmarks.glb` and
 `west_landmarks_physics.glb` together in `assets/models/environment`.
+If the mainland forest models change, rebuild `west_crowns.png` from those
+models with `godot --path . --rendering-method gl_compatibility --script
+tools/debug/BakeAlpineCrowns.gd -- --west`, then import the atlas. Omit
+`--west` to rebuild the separate mountain atlas.
 The generated `escarpes.json` and editable Blender scene are not runtime
 dependencies. The tactical map generator runs `tools/web/WestMapSurvey.gd`
 headlessly to read the shipped heights, roads and waterways. Set `GODOT_BIN`
@@ -54,10 +66,17 @@ snapshots and Playwright before publishing the two monitor pages and scripts.
   ahead, capped at one tile. Use observed hull motion for a remote rower:
   the passenger has no walking velocity and the throttle is not replicated.
   Walking trunks are independent of the rotor and crown collision tests.
-- The bake reports 33,057 trees and 880 willows. Append western positions
-  after mainland placement. A cut tree must stay hidden if its sector was
-  absent when depletion arrived. Recreate growth from the original transform
-  and saved time, not a previously scaled instance.
+- The bake retains the original 33,057 pines and firs and their harvest IDs.
+  Mainland trees, birches and windswept pines bring the total to 157,541,
+  plus 880 willows. Near sectors group each species into 64 m patches.
+  A cut tree must stay hidden if its sector was absent when depletion
+  arrived. Recreate growth from the original transform and saved time,
+  not a previously scaled instance.
+- The food survey runs last, without consuming the mainland placement RNG.
+  There are 157 orange trees, 154 fig trees and 10,162 mushrooms. Only
+  nearby mushroom cells create actions. The host covers each player and
+  the bots' wider search area. Evicting a cell never clears depletion or
+  creates a new deadline. Mushroom IDs use position, not array order.
 - The lock belongs to the world, not to the boat or either player. Save
   its stroke with the hulls. A late observer must also see an unoccupied
   hull rise when its rower disconnects. Only `west:hello` peers receive
@@ -77,6 +96,8 @@ Pass user flags after `--`.
 | `WestBotPassage`, repeat with `--downstream` | Autonomous departures from both ends, occupied berths, provisioning, rest, three restores and return |
 | `HelicopterBases --west` | City and Summit to each apron, on-foot visits and return flights |
 | `ServerWorld`, `ServerHarvestables`, `NavNative` | Presentation-free generation, stable resources and navigation parity |
+| `MushroomRegrow`, `ServerRestart` | Real-time regrowth, saved fruit and shared harvest deadlines |
+| `InteractionRaycast` | Third-person aiming at fruit and mushrooms, body reach and wall occlusion |
 
 For `WestLockNetworkRegression`, start `--listen` on loopback, then a
 rower with no flags after `LOCK LISTENING`, then `--observer` after
@@ -86,8 +107,11 @@ The observer checks the hull through the rower's disconnect.
 Use a real renderer for `WestStreamingRegression -- --client-visuals --noon`,
 `RiverbankRegression`, `AlpineForestRegression`, `NearGroundCoverRegression`
 and `ForestDetailsRegression`. Dummy MultiMesh readback is not evidence of
-placement or regrowth. For `CloudForestLodRegression`, pass the full launcher
-settings below: `--cloud-mode` alone uses different visibility and LOD radii.
+placement or regrowth. Also run `MultiplayerPickupRegression` graphically,
+then repeat with `-- --websocket` to check simultaneous harvests, interrupted
+actions, inventory and late observers. For `CloudForestLodRegression`, pass
+the full launcher settings below: `--cloud-mode` alone uses different
+visibility and LOD radii.
 
 ```sh
 cloud="--cloud-mode --cloud-fps=30 --cloud-render-scale=1.0 --cloud-detail=1.0"
@@ -110,7 +134,7 @@ the Summit pad and flies to the belfry at full throttle with view changes.
 Record the actual viewport in `COMBAT_PROFILE_READY`, not just the requested
 resolution. Do not mix engine timings with decoded video frame intervals.
 
-## Local measurements
+## Local measurements before the mixed forest
 
 Apple M2, 8 GB, Vulkan Mobile, 1920 by 1027 actual pixels, scale 1, 30 fps
 cap. These are development runs, not Internet or Linux benchmarks. Times
@@ -137,3 +161,16 @@ instrumented run still recorded system-wide swap activity on both visits.
 Neither the renderer timings nor the measured script sections explain
 the entire delay. Check the actual pilot and walking controls on the
 streaming host before drawing conclusions about player-visible stalls.
+
+## Local measurements with the mixed forest
+
+On the same Mac and route the repeat flight held 30 fps over 3,932 frames
+(p95 34.75 ms, maximum 81.30 ms). Six frames exceeded 50 ms, none exceeded
+100 ms. The first flight was less smooth: a 1.67 s pause coincided with a
+camera switch. Do not use the repeat alone to assess the first flight.
+
+Across the 16 ground scenarios, 84 of 5,577 frames exceeded 50 ms and 34
+exceeded 100 ms. The longest pause was 1.24 s on the return to the pass.
+The system swapped 5.7 GiB in and 6.8 GiB out during the run. This does
+not isolate the cost of streaming. Check the pass in both directions on
+the cloud host as well as the ford, sawmill and flight.

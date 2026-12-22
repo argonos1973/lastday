@@ -1,6 +1,7 @@
 extends "res://tools/debug/WestValleyPreview.gd"
 ## Use a renderer: the dummy MultiMesh backend returns identity transforms.
 const Growth = preload("res://scripts/TreeRegrowth.gd")
+const Trees = preload("res://scripts/FlightTrees.gd")
 const Streaming = WorldStreamingManager.SectorState
 var failures := 0
 var sectors: WorldStreamingManager
@@ -23,9 +24,11 @@ func run() -> void:
 	await _fast_world()
 	sectors = world.world_streaming_mgr
 	await _river_join()
+	_mushroom_cycle()
 	var key := sectors.world_to_chunk_coords(West.MILL)
 	var next := key + Vector2i.LEFT * (sectors.preload_radius+1)
-	var root_pos: Vector3 = West.tree_transform(world.west_terrain.trees[key][0]).origin
+	var stands: Dictionary = world.west_terrain.trees[key]
+	var root_pos := West.tree_transform(stands[Trees.FOREST][0],Trees.FOREST).origin
 	var slot: Vector2i = world._tree_mm_slot_key(root_pos)
 	var air := sectors.chunk_coords_to_world_center(key) + Vector3.UP * 130
 	var ground: StaticBody3D = world.get_node("WestValleyFloor")
@@ -51,7 +54,10 @@ func run() -> void:
 	check(world._tree_mm_slots.has(slot), "Active sectors must actually render the indexed trees")
 	check(not world.find_children("MillTrim*", "MeshInstance3D", true, false).is_empty(), "Load the sawmill fittings")
 	if world._tree_mm_slots.has(slot):
+		await _mixed_lod(stands,root_pos)
 		await _tree_cycle(root_pos, slot)
+		var pine := West.tree_transform(stands[Trees.PINE][0],Trees.PINE).origin
+		await _tree_cycle(pine, world._tree_mm_slot_key(pine))
 	sectors.update_player_positions([air, West.LANDING])
 	await _drain()
 	check(sectors.get_sector_state(key) == Streaming.ACTIVE and sectors.get_sector_state(
@@ -72,6 +78,36 @@ func run() -> void:
 	await process_frame
 	print("WEST_STREAM_ERRORS=", failures)
 	quit(int(failures != 0))
+
+func _mushroom_cycle() -> void:
+	var p: Vector3 = world.west_terrain.mushrooms[West.forage_cell(West.MILL)][0]
+	var id := West.mushroom_id(p)
+	var visual := NodePath("Pickup_" + id)
+	world.player.position = p
+	world._update_west_mushrooms()
+	check(world.has_node(visual) and world.world_actions_by_id.has(id), "Load the local mushroom patch")
+	var bounds := NodeUtils.compute_node_world_aabb(world.get_node(visual))
+	check((bounds.get_center() * Vector3(1,0,1)).distance_to(p * Vector3(1,0,1)) < .01
+		and absf(bounds.position.y-p.y) < .01, "Mushroom mesh must sit over its interaction point")
+	var now := Time.get_unix_time_from_system()
+	world._net_resource_regrowth_started(id, p, now, now+86400, now)
+	world.player.position = West.LANDING
+	world._update_west_mushrooms()
+	world.player.position = p
+	world._update_west_mushrooms()
+	check(not world.has_node(visual) and not world.world_actions_by_id.has(id) and world._mushroom_regrow[id].until == now+86400,
+		"Returning to a consumed patch must not reset its deadline")
+	world.player.position.y += 100
+	world._update_west_mushrooms()
+	world._net_world_action_respawned(id,p)
+	check(not world.has_node(visual) and world._west_mushroom_cells.is_empty() and not world.is_action_depleted(id),
+		"Offscreen regrowth clears depletion without streaming ground items into the cockpit")
+	world.player.position = p
+	world._update_west_mushrooms()
+	world._net_world_action_respawned(id,p)
+	check(world.has_node(visual) and world.world_actions_by_id.has(id)
+		and WorldAction.get_nearby_interactables(p).count(world.world_actions_by_id[id]) == 1,
+		"Only one ripe mushroom should be interactable after landing")
 
 func _rowing_approach(key: Vector2i, next: Vector2i) -> void:
 	# The seated character has no velocity of its own. A networked boat
@@ -158,12 +194,49 @@ func _river_join() -> void:
 	print("WEST join vertices=",matched," bed_gap=",gap," bank_roots=",banks," misplaced=",bad)
 	check(banks.min() > 0 and bad == 0, "Dry, grounded plants on both sides of the survey edge")
 
+func _mixed_lod(stands: Dictionary, focus: Vector3) -> void:
+	var far := focus + Vector3.LEFT*West.TILE*3 + Vector3.UP*120
+	world._west_landscape.follow(far,Vector3.ZERO)
+	await _drain()
+	var distant := {}
+	for variant: int in stands:
+		var xf := West.tree_transform(stands[variant][0],variant)
+		var slot: Array = world._tree_mm_slots[world._tree_mm_slot_key(xf.origin)][0]
+		var batch: MultiMesh = slot[0]
+		distant[variant] = batch.mesh
+		check(batch.get_instance_transform(slot[1]).is_equal_approx(xf), "Preloaded tree lost its original transform")
+	check(distant.size() == 5 and distant.values().count(distant[Trees.FOREST]) == 1,
+		"Missing original forest crown in flight")
+	world._west_landscape.follow(focus,Vector3.ZERO)
+	await _drain()
+	for variant: int in stands:
+		var xf := West.tree_transform(stands[variant][0],variant)
+		world._west_landscape.follow(xf.origin,Vector3.ZERO)
+		var slots: Array = world._tree_mm_slots[world._tree_mm_slot_key(xf.origin)]
+		var mesh: MultiMesh = slots[0][0]
+		var drawn := mesh.get_instance_transform(slots[0][1])
+		var height := (drawn * mesh.mesh.get_aabb()).end.y - drawn.origin.y
+		check(slots.size() == 1 and drawn.is_equal_approx(xf) and absf(height-world._alpine_forest.heights[xf.origin]) < .025,
+			"Incorrect root, axis or collision height in the near forest")
+		if variant == Trees.FOREST:
+			check(mesh.mesh != distant[variant] and mesh.mesh.get_surface_count() == 2
+				and mesh.mesh.surface_get_material(1) == world._forest_tree_meshes[variant].branch_mesh.surface_get_material(0),
+				"Close tree needs both the original bark and leaves")
+		elif variant == Trees.BIRCH:
+			check(mesh.mesh == world._forest_tree_meshes[variant].mesh, "Do not graft branches onto the bare birch")
+
 func _tree_cycle(p: Vector3, key: Vector2i) -> void:
 	var id := ""
+	var original: Transform3D = world._tree_mm_slots[key][0][2]
 	for tree: Dictionary in world._tree_grid[world._tree_grid_key(p)]:
 		if tree.pos == p:
 			id = "fell_tree_%d" % tree.id
 	check(not id.is_empty(), "Missing tree action")
+	var flight := Trees.new()
+	world.add_child(flight)
+	var tip := p + Vector3.UP * float(world._alpine_forest.heights[p])
+	flight.refresh(world,tip)
+	check(flight._active.has(p), "Missing flight collision at the crown")
 	world.player.position = p + Vector3.UP * 100
 	world._update_tree_interactions(true)
 	check(world._active_tree_entries.is_empty(), "Flying overhead must not spawn logging actions on the ground")
@@ -182,6 +255,8 @@ func _tree_cycle(p: Vector3, key: Vector2i) -> void:
 	world._world_resources_ready = true
 	world._net_resource_regrowth_started(id, p, now, now+Growth.GROW_SECONDS, now)
 	check(world._felled_tree_positions.has(key), "Harvest did not clear the trunk")
+	flight.refresh(world,tip)
+	check(not flight._active.has(p), "Cut tree still blocks the rotor")
 	sectors.update_player_positions([West.LANDING])
 	await _drain()
 	check(not world._tree_mm_slots.has(key), "Eviction should release the cut tree's slot")
@@ -190,9 +265,8 @@ func _tree_cycle(p: Vector3, key: Vector2i) -> void:
 	sectors.update_player_positions([p])
 	await _drain()
 	var slots: Array = world._tree_mm_slots[key]
-	var height: float = world._alpine_forest.heights[p]
 	var mesh: MultiMesh = slots[0][0]
-	check(slots.size() == 1 and absf(mesh.get_instance_transform(slots[0][1]).basis.y.length()/height-.5) < .005,
+	check(slots.size() == 1 and absf(mesh.get_instance_transform(slots[0][1]).basis.x.length()/original.basis.x.length()-.5) < .005,
 		"Reload must preserve the sapling, not respawn a mature tree")
 	check(not world.has_node("Regrowth_"+id), "Offscreen growth created a duplicate tree")
 	sectors.update_player_positions([West.LANDING])
@@ -203,5 +277,8 @@ func _tree_cycle(p: Vector3, key: Vector2i) -> void:
 	slots = world._tree_mm_slots[key]
 	mesh = slots[0][0]
 	check(not world._felled_tree_positions.has(key) and not world.has_node("Tree_"+id.trim_prefix("fell_tree_"))
-		and absf(mesh.get_instance_transform(slots[0][1]).basis.y.length()-height)<.001,
+		and mesh.get_instance_transform(slots[0][1]).is_equal_approx(original),
 		"Unloaded regrowth must restore the trunk and exactly one full-size tree")
+	flight.refresh(world,tip)
+	check(flight._active.has(p), "Mature tree did not recover its crown collision")
+	flight.free()

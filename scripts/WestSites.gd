@@ -73,6 +73,8 @@ static func populate(world, server: bool) -> Array:
 	world.west_lock = Lock.new()
 	solids(world, layout, world.west_lock)
 	var terrain: West = world.west_terrain
+	for tree in terrain.fruit_trees:
+		world._create_fruit_tree(Vector3(tree.x,tree.y,tree.z),int(tree.w))
 	for pool in terrain.cascades:
 		for side: int in [-1,1]:
 			world._register_wildlife_blocker(Vector3(pool.x+side*(pool.w+3),0,pool.z-2),5.2)

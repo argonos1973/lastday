@@ -8,7 +8,8 @@
 # Local tools and editor/system files
 .DS_Store
 work/
-outputs/
+outputs/*
+!outputs/.gdignore
 FBX2glTF*
 
 # Downloaded/source archives and conversion leftovers

@@ -13594,7 +13594,7 @@ func _cancel_bot_ground_pickup(b: Dictionary) -> void:
 	if not id.is_empty() and b.get("_handoff", {}).get("id") == id:
 		_loot_clear(b)
 	var forage: Dictionary = b.get("_forage", {})
-	if str(forage.get("kind", "")) == "eat":
+	if str(forage.get("kind", "")) in ["eat", "fruit"]:
 		forage["t"] = 0.0
 	if str(b.get("anim", "")).begins_with(PlayerController.GroundGesture.PREFIX):
 		b["anim"] = "idle"
@@ -23636,23 +23636,19 @@ func _bot_try_forage(b: Dictionary, delta: float, allow_poi_trip := true) -> boo
 		b["crouching"] = true
 		b["sitting"] = false
 		var duration := float(st.get("t_need", 1.2))
+		if out_of_reach:
+			var unreach: Array = b.get("_unreachable", [])
+			unreach.append({"pos": apos, "until": float(Time.get_ticks_msec()) / 1000.0 + 240.0})
+			b["_unreachable"] = unreach
+		if out_of_reach or not _claim_bot_ground_pickup(b, str(st.get("id", ""))):
+			b["_forage"] = {}
+			b["_forage_scan"] = 0.0
+			_cancel_bot_ground_pickup(b)
+			return false
+		if float(b.get("flinch_timer", 0.0)) > 0.0 or float(b.get("health", 100.0)) <= 0.0:
+			_cancel_bot_ground_pickup(b)
+			return false
 		if eat_job:
-			if out_of_reach:
-				var unreach: Array = b.get("_unreachable", [])
-				unreach.append({"pos": apos, "until": float(Time.get_ticks_msec()) / 1000.0 + 240.0})
-				b["_unreachable"] = unreach
-				b["_forage"] = {}
-				b["_forage_scan"] = 0.0
-				_cancel_bot_ground_pickup(b)
-				return false
-			if not _claim_bot_ground_pickup(b, str(st.get("id", ""))):
-				b["_forage"] = {}
-				b["_forage_scan"] = 0.0
-				_cancel_bot_ground_pickup(b)
-				return false
-			if float(b.get("flinch_timer", 0.0)) > 0.0 or float(b.get("health", 100.0)) <= 0.0:
-				_cancel_bot_ground_pickup(b)
-				return false
 			b["crouching"] = false
 			b["is_aiming"] = false
 			var phase := "pickup" if float(st["t"]) < PlayerController.GroundGesture.DURATION else "eat"
@@ -23906,37 +23902,9 @@ func _bot_forage_complete(b: Dictionary, st: Dictionary) -> void:
 			if gnet != null and gnet.is_host and gnet.peer != null:
 				gnet.ground_craft_state_changed.rpc(aid, new_qty, maxf(new_dur, 0.0))
 	elif kind == "fruit":
-		var now := Time.get_unix_time_from_system()
-		if now < float(action.get_meta("fruit_ready_time", 0.0)):
-			return
-		action.set_meta("fruit_ready_time", now + 300.0)
-		if "_pending_fruit_cooldowns" in world:
-			(world._pending_fruit_cooldowns as Dictionary)[aid] = now + 300.0
-		var fruit_name := str(st.get("fruit", "Higo"))
-		var fruit_use := 20.0 if fruit_name == "Naranja" else 12.0
-		var fruit_w := 0.20 if fruit_name == "Naranja" else 0.10
-		var net2 = world.get("net")
-		var produced_fruit := false
-		for fi in range(2):
-			var fpos := pos + Vector3(randf_range(-1.8, 1.8), 0.0, randf_range(-1.8, 1.8))
-			fpos.y = _ground_y(fpos.x, fpos.z) + 0.06
-			# Fruta que cae al agua se pierde, igual que para el jugador
-			if world.has_method("_is_water_drop_position") and world._is_water_drop_position(fpos):
-				continue
-			var drop_id := "fruit_%d_%d" % [Time.get_ticks_msec(), fi]
-			# Mismo camino que un drop de jugador: _net_item_dropped registra el
-			# objeto, crea su WorldAction y la visual en el servidor; luego se
-			# reenvia a cada cliente para que lo vea y pueda recogerlo.
-			if world.has_method("_net_item_dropped"):
-				produced_fruit = true
-				world._net_item_dropped(drop_id, fruit_name, "food", fruit_w, 1, fruit_use, fpos, Color(0, 0, 0, 0), 0)
-			if net2 != null and net2.is_host and net2.peer != null:
-				for pid in net2.players.keys():
-					if pid != net2.get_my_id() and not is_bot_peer_id(pid) and not net2.players[pid].get("offline", false) and net2.peer_alive(pid):
-						net2.item_dropped.rpc_id(pid, drop_id, fruit_name, "food", fruit_w, 1, fruit_use, fpos, Color(0, 0, 0, 0))
-		if produced_fruit:
+		if world._harvest_fruit(aid, int(b["bot_id"])):
 			_learn_practical_skill(b, "forage", "Recolectó fruta: buscará alimento antes de quedarse sin reservas")
-		b["eat_cooldown"] = 4.0
+			b["eat_cooldown"] = 4.0
 
 # ==================== RECOLECCION DE MATERIALES: TALAR ARBUSTOS ====================
 # El palo no existe como drop libre: un jugador lo consigue cortando arbustos

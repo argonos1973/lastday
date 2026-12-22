@@ -1,5 +1,6 @@
 extends SceneTree
 const Growth = preload("res://scripts/TreeRegrowth.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 # Regresion: el servidor dedicado debe crear las mismas acciones cosechables
 # (pick_fruit, fell_bush) que el cliente — con los mismos ids, porque los ids
 # son el contrato de sincronizacion (depleted_action_ids viaja por red).
@@ -63,11 +64,32 @@ func run() -> void:
 	client._create_fruit_trees()
 	client._create_harvestable_bushes()
 
+	var terrain: West = load(West.FILE)
+	var original_count: int = _collect_ids(ded)["pick_fruit"].size()
+	for world: HarvestWorld in [ded, client]:
+		world.west_terrain = terrain
+		for root_pos in terrain.fruit_trees:
+			world._create_fruit_tree(Vector3(root_pos.x, root_pos.y, root_pos.z), int(root_pos.w))
+		world.player = Node3D.new()
+		world.add_child(world.player)
+		world.player.position = West.MILL
+		world._update_render_sectors()
+	var patches := 0
+	for p in terrain.mushrooms[West.forage_cell(West.MILL)]:
+		var id := West.mushroom_id(p)
+		if ded.world_actions_by_id.has(id) and client.world_actions_by_id.has(id) \
+				and ded.world_actions_by_id[id].position == p and client.world_actions_by_id[id].position == p:
+			patches += 1
+	check(patches > 0 and patches == terrain.mushrooms[West.forage_cell(West.MILL)].size(),
+		"all sawmill mushrooms have the same ID and position on the server and client")
+
 	var d := _collect_ids(ded)
 	var c := _collect_ids(client)
 	print("ded pick_fruit=%d fell_bush=%d | client pick_fruit=%d fell_bush=%d" % [d["pick_fruit"].size(), d["fell_bush"].size(), c["pick_fruit"].size(), c["fell_bush"].size()])
 
 	check(d["pick_fruit"].size() > 0, "dedicated server creates pick_fruit actions")
+	check(d["pick_fruit"].size() == original_count + terrain.fruit_trees.size(),
+		"the complete western survey adds distinct fruit actions without replacing mainland trees")
 	check(d["fell_bush"].size() > 0, "dedicated server creates fell_bush actions")
 	check(c["pick_fruit"].size() > 0, "client creates pick_fruit actions")
 	check(c["fell_bush"].size() > 0, "client creates fell_bush actions")
@@ -109,9 +131,9 @@ func run() -> void:
 		if c["pick_fruit"].has(aid):
 			var pa: Vector3 = d["pick_fruit"][aid].global_position
 			var pb: Vector3 = c["pick_fruit"][aid].global_position
-			if pa.distance_to(pb) > 0.01:
+			if pa.distance_to(pb) > 0.01 or d["pick_fruit"][aid].get_meta("fruit_type_name") != c["pick_fruit"][aid].get_meta("fruit_type_name"):
 				pos_mismatch += 1
-	check(pos_mismatch == 0, "pick_fruit positions identical client/server")
+	check(pos_mismatch == 0, "pick_fruit positions and species identical client/server")
 
 	# Real forest generator: the server keeps only indexed data. The client
 	# uses the real GLB variants, but rendering is omitted in this layout test.

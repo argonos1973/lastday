@@ -130,8 +130,11 @@ func is_action_depleted(action_id: String) -> bool:
 # Setas consumidas pendientes de rebrote: id -> {"pos": Vector3, "until": unix}.
 # El reloj del juego es tiempo real — una seta recogida rebrota al dia siguiente.
 const MUSHROOM_REGROW_SECONDS := 86400.0
+const FRUIT_REGROW_SECONDS := 300.0
+const FORAGE_FOOD := ["Naranja", "Higo", "Seta amanita"]
 var _mushroom_regrow: Dictionary = {}
 var _mushroom_regrow_timer := 0.0
+var _west_mushroom_cells := {}
 var _world_resources_ready := false
 var _tree_regrow: Dictionary = {}
 var _regrowth_clock_offset := 0.0
@@ -141,7 +144,7 @@ var _pickup_claim_until: Dictionary = {}
 var _local_pickup_claim := ""
 var _action_ticket := 0
 var _action_replies: Dictionary = {}
-var _fire_payment_pending := false
+var _inventory_change_pending := false
 var _legit_cut_trees: Array = []
 var _dropped_items: Array = []
 # Contador monotónico para ids de drops: Time.get_ticks_msec() tiene
@@ -1511,6 +1514,8 @@ func _update_near_ground_cover() -> void:
 	_near_ground_cover.update_focus(focus, GraphicsSettings.detail_factor())
 
 func _update_render_sectors() -> void:
+	if west_terrain != null:
+		_update_west_mushrooms()
 	if _west_landscape == null or not is_instance_valid(player):
 		return
 	# Only local views need meshes. Remote riders still have the full survey,
@@ -2821,6 +2826,8 @@ func _load_server_world_state() -> void:
 	for drop in _dropped_items:
 		if world_actions_by_id.has(drop.id):
 			_restore_existing_pickup(drop)
+		elif str(drop.id).begins_with("fruit_") and drop.get("type") == "food":
+			_restore_dropped_item(drop) # Bots also forage uncollected fruit after a restart.
 		if drop.get("type") == "tool_torch":
 			_restore_placed_torch(drop)
 	SaveGameHooks.restore_saved_structures(self, world_data)
@@ -4645,6 +4652,8 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 		_regrowth_clock_offset = float(regrowth.server_unix) + buffered_ms * .001 - Time.get_unix_time_from_system()
 		_tree_regrow = SaveGameHooks.decode_regrowth(regrowth.get("trees", {}))
 		_mushroom_regrow = SaveGameHooks.decode_regrowth(regrowth.get("mushrooms", {}))
+		for id in regrowth.get("fruit", {}):
+			_apply_fruit_deadline(id, float(regrowth.fruit[id]))
 	for action_id in depleted_ids:
 		_net_item_picked_up(str(action_id))
 	for drop in dropped_items:
@@ -4698,16 +4707,40 @@ func _apply_pending_doors() -> void:
 	for door_name in applied:
 		_pending_open_doors.erase(door_name)
 
+static func _is_ground_forage(id: String) -> bool:
+	return id.begins_with("fruit_") or id.begins_with("mushroom_")
+
+func _can_reach_forage(actor: Node3D, action: WorldAction, sender := 0) -> bool:
+	if not is_instance_valid(actor) or not actor.is_inside_tree() or actor.get_meta("proxy_dead", false) \
+			or not is_instance_valid(action) or not action.is_inside_tree() or action.depleted:
+		return false
+	if not InteractionRaycast.within_reach(actor, action, GameConst.INTERACTION_DISTANCE):
+		return false
+	if not SurvivorBotManager.is_bot_peer_id(sender):
+		# The proxy has position only. Its facing comes from the accepted pose.
+		var forward := -actor.global_basis.z
+		if sender != 0:
+			var pose: Dictionary = net.players.get(sender, {})
+			if pose.get("sleeping", false) or pose.get("offline", false):
+				return false
+			forward = Vector3.FORWARD.rotated(Vector3.UP, float(pose.get("rot", 0.0)))
+		if not InteractionRaycast.faces_forage(actor.global_position, action.global_position, forward):
+			return false
+	return InteractionRaycast.has_line_of_sight(actor, action)
+
 func _pickup_within_reach(action_id: String, sender: int) -> bool:
 	# Some legacy map actions only exist on clients. A static id is not an
 	# exemption when the server knows the position (including JSON drops).
-	var pos := _world_pickup_position(action_id, world_actions_by_id.get(action_id))
+	var action = world_actions_by_id.get(action_id)
+	if _is_ground_forage(action_id) or action_id.begins_with("pick_fruit_"):
+		return _can_reach_forage(_server_proxy_for_sender(sender), action, sender)
+	var pos := _world_pickup_position(action_id, action)
 	if pos == Vector3.INF:
 		return not action_id.begins_with("coast_")
 	return _sender_within(sender, pos, 8.0)
 
 func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
-	if SouthCaves.CAMPS.has(action_id) or action_id == SouthCaves.PUMP_ID:
+	if SouthCaves.CAMPS.has(action_id) or action_id == SouthCaves.PUMP_ID or action_id.begins_with("pick_fruit_"):
 		return false
 	if SouthCaves.prepared_fire(action_id):
 		if sender_id != 0:
@@ -4715,8 +4748,8 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 		_remove_burnt_pit(action_id)
 	if net != null and net.is_host and sender_id != 0:
 		var claim_owner := int(_pickup_claims.get(action_id, 0))
-		var claim_active := claim_owner != 0 and claim_owner != sender_id and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
-		if is_action_depleted(action_id) or claim_active:
+		var reserved := claim_owner != 0 and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
+		if is_action_depleted(action_id) or (reserved and claim_owner != sender_id) or (not reserved and _is_ground_forage(action_id)):
 			return false
 		if sender_id != net.get_my_id() and not _pickup_within_reach(action_id, sender_id):
 			return false
@@ -6258,9 +6291,9 @@ func _sync_local_player_state() -> void:
 func _sync_local_player_inventory() -> void:
 	if net == null or player == null or not net.is_connected:
 		return
-	# A periodic or logout sync must not put spent fuel back while the
-	# server's build/ignition receipt is in transit.
-	if net.is_dedicated_server or _fire_payment_pending:
+	# Don't overwrite a just-collected item or restore spent fuel while
+	# the server's inventory receipt is in transit.
+	if net.is_dedicated_server or _inventory_change_pending:
 		return
 	var items_data: Array = player.inventory.to_array() if player.inventory != null else []
 	var hp := 100.0
@@ -8305,9 +8338,25 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 	# for recoverable projectiles) and with a sane payload — otherwise arbitrary
 	# items could be spawned anywhere on the map.
 	if net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id():
+		# A crop is created by the host, never by a client's inventory drop.
+		if _is_ground_forage(drop_id) or drop_id.begins_with("pick_fruit_"):
+			return false
 		var max_drop_reach := 145.0 if (item_type in ["ammo_arrow", "weapon_bola", "tool_spear"] or item_name in ["Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras"]) else 12.0
 		if drop_id.is_empty() or item_name.is_empty() or item_name.length() > 80 or not _sender_within(sender_id, pos, max_drop_reach):
 			return false
+		if item_name in FORAGE_FOOD:
+			# A normal inventory drop is allowed only for fruit or mushrooms
+			# the player actually has. A harvest never enters this branch.
+			var proxy := _server_proxy_for_sender(sender_id)
+			var owned := 0
+			for item in proxy.get_meta("saved_inventory", []):
+				if item.get("name") == item_name and item.get("type") == "food":
+					owned += int(item.get("quantity", 1))
+			var held = proxy.get_meta("saved_extra", {}).get("held_item_data")
+			if held is Dictionary and held.get("name") == item_name and held.get("type") == "food":
+				owned += int(held.get("quantity", 1))
+			if item_type != "food" or item_quantity < 1 or item_quantity > owned:
+				return false
 	if is_action_depleted(drop_id) or world_actions_by_id.has(drop_id) or campfire_fire_timers.has(drop_id):
 		return false
 	if not is_finite(durability) or not is_finite(max_durability) or not is_finite(spoilage) \
@@ -8343,7 +8392,7 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 	item_quantity = clampi(item_quantity, 1, 999)
 	item_use_value = clampf(item_use_value, -100.0, 100.0)
 	contents = contents.slice(0, 64)
-	if net != null and net.is_host:
+	if (net != null and net.is_host) or not SaveGameHooks.is_multiplayer_world(self):
 		var drop_entry := {"id": drop_id, "name": item_name, "type": item_type, "weight": item_weight, "qty": item_quantity, "use": item_use_value, "pos": pos, "camo": camo}
 		if item_type == "tool_torch":
 			drop_entry["lit"] = lit
@@ -10808,13 +10857,22 @@ func _create_fruit_trees() -> void:
 	SouthValley.plant_groves(self)
 
 func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
-	if not _can_place_ground_vegetation(pos, 3.0):
+	var surveyed := west_terrain != null and WestTerrain.contains(pos)
+	var tree_id: int
+	if surveyed:
+		# The bake has already resolved the root against terrain and clearances.
+		tree_id = _tree_slot_id(pos)
+	else:
+		if not _can_place_ground_vegetation(pos, 3.0):
+			return
+		tree_id = absi(roundi(pos.x) * 73856093 ^ roundi(pos.z) * 19349663)
+		pos.y = _placement_ground_y(pos)
+		pos = _harvest_site(pos, true)
+	var action_id := "pick_fruit_%d" % tree_id
+	if world_actions_by_id.has(action_id):
 		return
-	var tree_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
-	if tree_id < 0:
-		tree_id = -tree_id
-	pos.y = _placement_ground_y(pos)
-	pos = _harvest_site(pos, true)
+	if surveyed:
+		_register_wildlife_blocker(pos,1.0)
 	var visual_name := "FruitTree_%d" % tree_id
 	var model_idx := fruit_type_index % FRUIT_TREE_MODELS.size()
 	var model_path: String = FRUIT_TREE_MODELS[model_idx]
@@ -10843,16 +10901,66 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
 			_set_shadow_casting_off_recursive(tree_node)
 		_set_visibility_range_recursive(tree_node, 180.0)
 	# Register as repeatable pick_fruit action — fruit can be harvested periodically
-	var action_id := "pick_fruit_%d" % tree_id
 	var display := "Naranjo" if fruit_type_name == "Naranja" else "Higuera"
 	var action = _create_world_action(action_id, "pick_fruit", display, pos, Vector3(1.35, 3.2, 1.35), Color(0.12, 0.08, 0.035), true, false)
 	action.set_meta("visual_name", visual_name)
 	action.set_meta("fruit_type_name", fruit_type_name)
 	# Restore cooldown from save if available
-	if _pending_fruit_cooldowns.has(action_id):
-		action.set_meta("fruit_ready_time", _pending_fruit_cooldowns[action_id])
-	else:
-		action.set_meta("fruit_ready_time", 0.0)
+	action.set_meta("fruit_ready_time", _pending_fruit_cooldowns.get(action_id, 0.0))
+
+func _apply_fruit_deadline(id: String, until: float) -> void:
+	var tree = world_actions_by_id.get(id)
+	if is_instance_valid(tree) and tree.action_type == "pick_fruit":
+		# WorldAction displays remaining seconds against the local wall clock.
+		tree.set_meta("fruit_ready_time", until - _regrowth_clock_offset)
+
+# The host, never the picker, creates the two items. A client item_dropped
+# packet would also subtract matching fruit from the picker's saved inventory.
+func _harvest_fruit(id: String, sender := 0) -> bool:
+	var tree = world_actions_by_id.get(id)
+	if not is_instance_valid(tree) or tree.action_type != "pick_fruit" or tree.depleted:
+		return false
+	if sender != 0 and (int(_pickup_claims.get(id, 0)) != sender \
+			or int(_pickup_claim_until.get(id, 0)) <= Time.get_ticks_msec() \
+			or not _can_reach_forage(_server_proxy_for_sender(sender), tree, sender)):
+		return false
+	var now := Time.get_unix_time_from_system()
+	if now < float(tree.get_meta("fruit_ready_time", 0.0)):
+		return false
+	var until := now + FRUIT_REGROW_SECONDS
+	tree.set_meta("fruit_ready_time", until)
+	_pending_fruit_cooldowns[id] = until
+	var fruit := str(tree.get_meta("fruit_type_name", "Higo"))
+	var weight := .2 if fruit == "Naranja" else .1
+	var value := 20.0 if fruit == "Naranja" else 12.0
+	var broadcast: bool = net != null and net.is_host and net.peer != null
+	if broadcast:
+		net.resource_regrowth_started.rpc(id, tree.global_position, now, until, now)
+	for i in 2:
+		var angle := i * PI + randf_range(-.4, .4)
+		var p: Vector3 = tree.global_position + Vector3(cos(angle), 0, sin(angle)) * randf_range(1.2, 2.5)
+		p.y = _get_exact_ground_y(p.x, p.z)
+		var drop_id := "fruit_%s_%d_%d" % [id, int(now), i]
+		if not _net_item_dropped(drop_id, fruit, "food", weight, 1, value, p) or not world_actions_by_id.has(drop_id):
+			continue # Fruit that falls in water is lost.
+		if broadcast:
+			for pid in net.players:
+				if pid != net.get_my_id() and _peer_can_receive(pid):
+					net.item_dropped.rpc_id(pid, drop_id, fruit, "food", weight, 1, value, p)
+	_save_world_change_silent()
+	return true
+
+func _finish_fruit_pick(id: String, actor) -> bool:
+	if not SaveGameHooks.is_multiplayer_world(self):
+		return _harvest_fruit(id)
+	if net == null or not net.is_connected or _local_pickup_claim != id:
+		return false
+	if net.is_host:
+		return _harvest_fruit(id)
+	_action_ticket += 1
+	_action_replies[_action_ticket] = null
+	net.request_fruit_harvest.rpc_id(1, id, _action_ticket)
+	return await _await_action_result(actor, _action_ticket)
 
 func _set_shadow_casting_off_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
@@ -11833,7 +11941,54 @@ func _create_stone_loot() -> void:
 		})
 		stone_idx += 1
 
+func _update_west_mushrooms() -> void:
+	# Only people on the ground need pickups. The HP has no camera and must
+	# cover disjoint players and the bots' longer emergency food searches.
+	var wanted := {}
+	if is_instance_valid(player):
+		_request_mushrooms(wanted,player.global_position,WestTerrain.FORAGE_CELL)
+	if net != null and net.is_host:
+		for proxy in server_proxies.values():
+			if is_instance_valid(proxy) and proxy.is_inside_tree():
+				var reach := 200.0 if proxy.is_in_group("ai_survivor_bot") else WestTerrain.FORAGE_CELL
+				_request_mushrooms(wanted,proxy.global_position,reach)
+	for cell in _west_mushroom_cells:
+		if wanted.has(cell):
+			continue
+		for p: Vector3 in west_terrain.mushrooms[cell]:
+			_evict_west_mushroom(WestTerrain.mushroom_id(p))
+	var previous := _west_mushroom_cells
+	_west_mushroom_cells = wanted
+	for cell in wanted:
+		if not previous.has(cell):
+			for p: Vector3 in west_terrain.mushrooms[cell]:
+				_create_mushroom_pickup(WestTerrain.mushroom_id(p),p)
+
+func _evict_west_mushroom(id: String) -> void:
+	# A depleted action may still own its node name after leaving the index.
+	# Release both names immediately, including for same-frame network replay.
+	world_actions_by_id.erase(id)
+	for node_name in ["WorldAction_"+id,"Pickup_"+id]:
+		var node := get_node_or_null(NodePath(node_name))
+		if node != null:
+			remove_child(node)
+			node.queue_free()
+
+func _request_mushrooms(wanted: Dictionary, pos: Vector3, reach: float) -> void:
+	if not pos.is_finite() or pos.x > GameConst.WEST_SEAM+reach or pos.y-west_terrain.height(pos.x,pos.z) > 40.0:
+		return
+	var lo := WestTerrain.forage_cell(pos-Vector3.ONE*reach)
+	var hi := WestTerrain.forage_cell(pos+Vector3.ONE*reach)
+	for x in range(lo.x,hi.x+1):
+		for z in range(lo.y,hi.y+1):
+			var cell := Vector2i(x,z)
+			if west_terrain.mushrooms.has(cell):
+				wanted[cell] = true
+
 func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
+	var surveyed := id.begins_with(WestTerrain.MUSHROOM_PREFIX)
+	if surveyed and not _west_mushroom_cells.has(WestTerrain.forage_cell(pos)):
+		return # Offscreen regrowth only clears depletion.
 	if is_action_depleted(id):
 		# Old saves have depletion IDs but no deadline. Start their first
 		# persisted cycle when the deterministic generator finds the position.
@@ -11845,18 +12000,27 @@ func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
 	var existing = world_actions_by_id.get(id)
 	if is_instance_valid(existing) and not existing.depleted:
 		return
+	if surveyed and has_node(NodePath("WorldAction_"+id)):
+		_evict_west_mushroom(id)
 	var visual_name := "Pickup_" + id
 	var scale_value := 0.04
 	var item_rng := RandomNumberGenerator.new()
 	item_rng.seed = _stable_loot_seed(id)
 	var _yaw := item_rng.randf_range(0, 360)
 	if net == null or not net.is_dedicated_server:
+		if surveyed:
+			scale_value = item_rng.randf_range(.04,.055)
 		var spawned := _try_instance_external_scene(["res://assets/models/environment/mushrooms/amanita_muscaria_mushroom.glb"], visual_name, pos, Vector3.ONE * scale_value, Vector3(0, _yaw, 0), false, 0.0)
 		if not spawned:
 			push_warning("No se crea seta %s porque falta/carga mal el asset .glb" % id)
 			return
 		var sn := get_node_or_null(NodePath(visual_name))
 		if sn is Node3D:
+			if surveyed:
+				# The source scan is off-centre. Keep the cap over the pickup,
+				# even on sloping ground and after a sector reload.
+				var centre := NodeUtils.compute_node_world_aabb(sn).get_center()
+				sn.position += Vector3(pos.x-centre.x,0,pos.z-centre.z)
 			_snap_node_bottom_to_y(sn as Node3D, pos.y)
 			_disable_emission_recursive(sn as Node3D)
 			_mark_world_action_visual(visual_name)
@@ -11906,8 +12070,13 @@ func _regrowth_now() -> float:
 	return Time.get_unix_time_from_system() + _regrowth_clock_offset
 
 func _resource_regrowth_state() -> Dictionary:
-	return {"trees": SaveGameHooks.encode_regrowth(_tree_regrow),
-		"mushrooms": SaveGameHooks.encode_regrowth(_mushroom_regrow), "server_unix": _regrowth_now(),
+	var now := _regrowth_now()
+	var ripening := {}
+	for id in _pending_fruit_cooldowns:
+		if _pending_fruit_cooldowns[id] > now:
+			ripening[id] = _pending_fruit_cooldowns[id]
+	return {"trees": SaveGameHooks.encode_regrowth(_tree_regrow), "fruit": ripening,
+		"mushrooms": SaveGameHooks.encode_regrowth(_mushroom_regrow), "server_unix": now,
 		"campfire_fire_timers": SaveGameHooks.remaining_fire_times(campfire_fire_timers)}
 
 func _tick_resource_regrowth() -> void:
@@ -11926,6 +12095,10 @@ func _track_tree_depleted(action_id: String, pos: Vector3, broadcast := true) ->
 		TreeRegrowth.show_growth(self, action_id, TreeRegrowth.fraction(_tree_regrow[action_id], now))
 
 func _net_resource_regrowth_started(action_id: String, pos: Vector3, started: float, until: float, server_now: float) -> void:
+	if action_id.begins_with("pick_fruit_"):
+		_regrowth_clock_offset = server_now - Time.get_unix_time_from_system()
+		_apply_fruit_deadline(action_id, until)
+		return # The tree stays interactable while it ripens.
 	var tree := action_id.begins_with("fell_tree_")
 	if not tree and not action_id.begins_with("mushroom_"):
 		return
@@ -13538,14 +13711,24 @@ func _apply_ground_pickup_condition(entry: Dictionary) -> void:
 		break
 
 func _net_world_action_completed(action_id: String, spawns: Array, extra_visual: String, extra_pos: Vector3, sender_id: int = 0) -> bool:
-	if SouthCaves.fixed_action(action_id):
+	if SouthCaves.fixed_action(action_id) or action_id.begins_with("pick_fruit_"):
 		return false
 	# Host: validate the client-originated payload before applying or relaying
 	# — spawn entries must be sane and land near the sender, or arbitrary items
 	# could be injected anywhere on the map.
 	var check_sender: bool = net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id()
-	if check_sender and spawns.size() > 16:
-		return false
+	if check_sender:
+		if spawns.size() > 16 or _is_ground_forage(action_id):
+			return false
+		# Validate the entire batch before depleting anything. The RPC relays
+		# this same array, so observers must receive the normalized entries.
+		for i in spawns.size():
+			var entry := _sanitize_spawn_entry(spawns[i])
+			var id := str(entry.get("id", ""))
+			if id.is_empty() or _is_ground_forage(id) or id.begins_with("pick_fruit_") \
+					or entry.name in FORAGE_FOOD or not _sender_within(sender_id, entry.pos, 15.0):
+				return false
+			spawns[i] = entry
 	# The completed action and any extra visual must be near the sender too —
 	# otherwise a client could deplete far-away actions or build a cabin
 	# anywhere on the map.
@@ -13565,10 +13748,8 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 		if not action_id.is_empty() and not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
 		for spawn in spawns:
-			var s: Dictionary = _sanitize_spawn_entry(spawn)
+			var s: Dictionary = spawn if check_sender else _sanitize_spawn_entry(spawn)
 			if s.is_empty():
-				continue
-			if check_sender and not _sender_within(sender_id, s["pos"], 15.0):
 				continue
 			_track_dropped_item(s)
 		if extra_visual == "planted_crop" and extra_pos != Vector3.ZERO:
@@ -13795,6 +13976,10 @@ func _actor_still_reaches(action, actor, max_dist: float) -> bool:
 func _claim_world_pickup(action_id: String, sender: int) -> bool:
 	if action_id.is_empty() or SouthCaves.fixed_action(action_id):
 		return false
+	if action_id.begins_with("pick_fruit_"):
+		var tree = world_actions_by_id.get(action_id)
+		if not is_instance_valid(tree) or Time.get_unix_time_from_system() < float(tree.get_meta("fruit_ready_time", 0.0)):
+			return false
 	if is_action_depleted(action_id):
 		if net != null and net.is_host and sender != 0 and sender != net.get_my_id() and net.peer != null and net.peer_alive(sender):
 			net.item_picked_up.rpc_id(sender, action_id)
@@ -13818,6 +14003,12 @@ func _pickup_actor_cancelled(actor, serial: int) -> bool:
 func _acquire_world_pickup(action, actor = null) -> bool:
 	if not is_instance_valid(action):
 		return false
+	if action.action_type == "pick_fruit":
+		var remaining := ceili(float(action.get_meta("fruit_ready_time", 0.0)) - Time.get_unix_time_from_system())
+		if remaining > 0:
+			if is_instance_valid(actor):
+				actor.notice.emit(GameLang.t("El arbol aun no tiene fruta madura. (%ds)", "The tree has no ripe fruit yet. (%ds)") % remaining)
+			return false
 	if not _pickup_needs_claim(action):
 		return true
 	if net == null or not net.is_connected:
@@ -14360,11 +14551,11 @@ func _execute_world_action(action, actor) -> void:
 			if SaveGameHooks.is_multiplayer_world(self) and (net == null or not net.is_connected):
 				return
 			if net != null and net.is_connected and not net.is_host:
-				var ticket := _begin_fire_payment()
+				var ticket := _begin_inventory_change()
 				if not ticket:
 					return
 				net.request_ignition.rpc_id(1, action.action_id, with_matches, ticket)
-				if not await _finish_fire_payment(ticket):
+				if not await _finish_inventory_change(ticket):
 					actor.notice.emit(GameLang.t("No se pudo encender la fogata.", "Could not light the campfire."))
 					return
 				_consume_ignition_fuel(actor.inventory, with_matches, actor.inventory.items.find(held_m))
@@ -14467,48 +14658,16 @@ func _execute_world_action(action, actor) -> void:
 		"farm_plot":
 			_handle_farm_plot(action, actor)
 		"pick_fruit":
-			var now := Time.get_unix_time_from_system()
-			var ready_time: float = float(action.get_meta("fruit_ready_time", 0.0))
-			if now < ready_time:
-				var remaining := int(ceil(ready_time - now))
-				actor.notice.emit(GameLang.t("El arbol aun no tiene fruta madura. (%ds)", "The tree has no ripe fruit yet. (%ds)") % remaining)
-				return
 			_play_actor_action(actor, "pick_fruit", 3.0)
 			actor.notice.emit(GameLang.t("Recolectando fruta...", "Gathering fruit..."))
 			if hud != null:
 				hud.show_countdown(GameLang.t("Recolectando fruta", "Gathering fruit"), 3.0)
 			if not await _await_actor_action(actor, 3.0):
 				return
-			if not is_instance_valid(action):
+			if not _can_reach_forage(actor, action):
 				return
-			var fruit_name := str(action.get_meta("fruit_type_name", "Higo"))
-			var fruit_type := "food"
-			var fruit_weight := 0.15
-			var fruit_qty := 2
-			var fruit_use := 15.0
-			match fruit_name:
-				"Naranja":
-					fruit_use = 20.0
-					fruit_weight = 0.20
-				"Higo":
-					fruit_use = 12.0
-					fruit_weight = 0.10
-			# Drop fruit on the ground near the tree instead of adding to inventory.
-			# Spread them around the tree base so they don't overlap.
-			var tree_pos: Vector3 = action.global_position if action is Node3D else Vector3.ZERO
-			for fi in range(fruit_qty):
-				var f_angle := (float(fi) / float(fruit_qty)) * TAU + randf_range(-0.4, 0.4)
-				var f_dist := randf_range(1.2, 2.5)
-				var fpos := tree_pos + Vector3(cos(f_angle) * f_dist, 0.0, sin(f_angle) * f_dist)
-				fpos.y = _get_exact_ground_y(fpos.x, fpos.z) + 0.06
-				var drop_id := "fruit_%d_%d" % [Time.get_ticks_msec(), fi]
-				_spawn_dropped_item_visual(drop_id, fruit_name, fruit_type, fruit_weight, 1, fruit_use, fpos, Color(0, 0, 0, 0), false, 0.0)
-				if net != null and net.is_connected and not net.is_host:
-					net.item_dropped.rpc_id(1, drop_id, fruit_name, fruit_type, fruit_weight, 1, fruit_use, fpos, Color(0, 0, 0, 0))
-			actor.notice.emit(GameLang.t("Recoges %d %ss del suelo.", "You pick up %d %ss from the ground.") % [fruit_qty, fruit_name.to_lower()])
-			# Set cooldown: 300 seconds (5 minutes real time)
-			action.set_meta("fruit_ready_time", now + 300.0)
-			_save_world_change_silent()
+			if await _finish_fruit_pick(action.action_id, actor):
+				actor.notice.emit(GameLang.t("La fruta ha caido al suelo.", "The fruit has fallen to the ground."))
 		"fell_tree":
 			var held = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held == null or (actor.has_method("has_axe_in_hand") and not actor.has_axe_in_hand()) or (not actor.has_method("has_axe_in_hand") and held.item_name != "Hacha"):
@@ -15001,6 +15160,12 @@ func _execute_world_action_collect(action, actor) -> void:
 			_finish_pickup_action(action, actor, raw_meat_item, GameLang.t("Coges %s.", "You take %s.") % raw_meat_item.item_name)
 		"eat_food":
 			var eat_item := _item_from_pickup(action)
+			if _is_ground_forage(action.action_id):
+				if not _can_reach_forage(actor, action):
+					return
+				if SaveGameHooks.is_multiplayer_world(self) and (net == null or not net.is_host):
+					await _collect_remote_forage(action.action_id, actor, eat_item)
+					return
 			_finish_pickup_action(action, actor, eat_item, GameLang.t("Coges %s.", "You take %s.") % eat_item.item_name)
 		"pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "plant_seeds":
 			if not action.has_meta("item_name"):
@@ -15157,6 +15322,26 @@ func _execute_shelter_dismantle(action, actor) -> void:
 	if net != null and net.is_connected and not net.is_host:
 		net.shelter_dismantled.rpc_id(1, sh_id)
 
+func _collect_remote_forage(id: String, actor, item: Item) -> void:
+	if _local_pickup_claim != id:
+		return
+	if not actor.inventory.can_receive_food(item):
+		actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
+		return
+	var ticket := _begin_inventory_change()
+	if not ticket:
+		return
+	# Keep the item, not its node: a successful pickup removes the action
+	# on every peer before the server acknowledges it to this picker.
+	net.item_picked_up.rpc_id(1, id, ticket)
+	if not await _finish_inventory_change(ticket) or not is_instance_valid(actor):
+		return
+	if _receive_pickup_item(actor, item):
+		if actor.has_method("refresh_carry_capacity"):
+			actor.refresh_carry_capacity()
+		actor.notice.emit(GameLang.t("Coges %s.", "You take %s.") % item.item_name)
+		call_deferred("_sync_local_player_inventory")
+
 func handle_world_action_eat(action, actor) -> void:
 	# Mismo guard que handle_world_action: bloquear interacciones concurrentes
 	if actor != null and (not is_instance_valid(actor) or actor.get("_interact_busy") == true):
@@ -15195,6 +15380,8 @@ func _take_ground_portion(action, actor) -> Dictionary:
 		return {}
 	var id := str(action.action_id)
 	if world_actions_by_id.get(id) != action or is_action_depleted(id):
+		return {}
+	if _is_ground_forage(id) and not _can_reach_forage(actor, action):
 		return {}
 	var portion := _meal_portion(str(action.get_meta("item_name", "")), int(action.get_meta("item_quantity", 1)),
 		float(action.get_meta("item_durability", 100.0)), float(action.get_meta("item_max_durability", 100.0)))
@@ -15479,20 +15666,20 @@ func campfire_site(pos: Vector3) -> Vector3:
 		return Vector3.INF
 	return south_caves.fire_site(pos) if south_caves != null else pos
 
-func _begin_fire_payment() -> int:
-	if _fire_payment_pending or net == null or not net.is_connected:
+func _begin_inventory_change() -> int:
+	if _inventory_change_pending or net == null or not net.is_connected:
 		return 0
 	_sync_local_player_inventory()
-	_fire_payment_pending = true
+	_inventory_change_pending = true
 	_action_ticket += 1
 	_action_replies[_action_ticket] = null
 	return _action_ticket
 
-func _finish_fire_payment(ticket: int) -> bool:
+func _finish_inventory_change(ticket: int) -> bool:
 	# Cancellation is possible before the request, not after the server
-	# commits. Changing hands during the round trip cannot cancel payment.
+	# commits. Changing hands during the round trip cannot undo the change.
 	var accepted := await _await_action_result(null, ticket)
-	_fire_payment_pending = false
+	_inventory_change_pending = false
 	return accepted
 
 func request_campfire_build(pos: Vector3, from_ground: bool) -> bool:
@@ -15505,11 +15692,11 @@ func request_campfire_build(pos: Vector3, from_ground: bool) -> bool:
 			var used := int(source.item.quantity) - int(source.quantity)
 			if used > 0:
 				sources[source.action.action_id] = used
-	var ticket := _begin_fire_payment()
+	var ticket := _begin_inventory_change()
 	if not ticket:
 		return false
 	net.request_campfire_build.rpc_id(1, pos if _pos_on_rowboat_deck(pos) else _settle_drop_pos(pos), sources, ticket)
-	if not await _finish_fire_payment(ticket):
+	if not await _finish_inventory_change(ticket):
 		return false
 	if not from_ground:
 		CraftingSystemScript.consume_inputs(CraftingSystemScript.CAMPFIRE, player.inventory)
@@ -16854,7 +17041,7 @@ func craft_ground_recipe(actor, recipe: Dictionary) -> bool:
 	return true
 
 func _ground_craft_stock(action_id: String) -> Dictionary:
-	if SouthCaves.fixed_action(action_id):
+	if SouthCaves.fixed_action(action_id) or action_id.begins_with("pick_fruit_"):
 		return {}
 	var action = world_actions_by_id.get(action_id)
 	if is_action_depleted(action_id) or (is_instance_valid(action) and action.depleted):
@@ -16891,7 +17078,10 @@ func _apply_ground_craft_state(action_id: String, quantity: int, durability: flo
 		var reserved := owner != 0 and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
 		if (reserved and owner != sender_id) or (meal and not reserved):
 			return false
-		if sender_id != net.get_my_id() and not _sender_within(sender_id, _world_pickup_position(action_id, action), 5.0 if meal else 15.0):
+		if _is_ground_forage(action_id):
+			if not meal or (sender_id != net.get_my_id() and not _pickup_within_reach(action_id, sender_id)):
+				return false
+		elif sender_id != net.get_my_id() and not _sender_within(sender_id, _world_pickup_position(action_id, action), 5.0 if meal else 15.0):
 			return false
 	if meal:
 		var kind := str(action.get_meta("item_type", "") if live else entry.get("type", ""))
@@ -20519,7 +20709,7 @@ func _pick_forest_tree_variant(rng = null) -> int:
 	# Variant index 1 is the white-birch (bare, no-leaf) tree, which looked
 	# overly dominant when picked with equal (50/50) probability. Bias it
 	# down further and spread the rest evenly across remaining variants.
-	var birch_weight := 0.08
+	var birch_weight := FlightTrees.BIRCH_WEIGHT
 	var source_rng: RandomNumberGenerator = _world_rng if rng == null else rng
 	var r := source_rng.randf()
 	if count == 2:
@@ -20544,9 +20734,9 @@ func _prepare_server_vegetation_layout() -> void:
 	_city_tent2_pos = _find_flat_area_for_city_tent2()
 	HOUSE_FOOTPRINTS.append({"origin": _city_tent2_pos, "w": 9.0, "d": 12.0})
 
-func _register_batched_tree(variant: int, xf: Transform3D) -> void:
+func _register_batched_tree(variant: int, xf: Transform3D, spatial_id := false) -> void:
 	var pos := xf.origin
-	var tree_id := absi(roundi(pos.x) * 73856093 ^ roundi(pos.z) * 19349663)
+	var tree_id := _tree_slot_id(pos) if spatial_id else absi(roundi(pos.x) * 73856093 ^ roundi(pos.z) * 19349663)
 	_register_tree_in_grid({"pos": pos, "id": tree_id, "visual_name": "Tree_%d" % tree_id,
 		"active": false, "multimesh": true, "variant_idx": variant, "mm_transform": xf}, variant >= FlightTrees.PINE)
 
@@ -21466,13 +21656,16 @@ func _register_tree_in_grid(entry: Dictionary, defer_harvest := false) -> void:
 	elif entry.has("id"):
 		_index_tree_action(entry)
 
+static func _tree_slot_id(pos: Vector3) -> int:
+	var slot := _tree_mm_slot_key(pos)
+	return (1 << 40) | ((slot.x & 0xfffff) << 20) | (slot.y & 0xfffff)
+
 func _index_tree_action(entry: Dictionary, keep_owner := false) -> void:
 	# Before the migration the last valley trunk won each rounded hash.
 	# New alpine registrations come last but must never take that saved ID.
 	if _tree_entries_by_id.has(entry.id):
 		var other: Dictionary = entry if keep_owner else _tree_entries_by_id[entry.id]
-		var slot := _tree_mm_slot_key(other.pos)
-		other.id = (1 << 40) | ((slot.x & 0xfffff) << 20) | (slot.y & 0xfffff)
+		other.id = _tree_slot_id(other.pos)
 		if other.has("visual_name"):
 			other.visual_name = "Tree_%d" % other.id
 		_register_tree_action(other)

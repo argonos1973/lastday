@@ -4,9 +4,12 @@ extends Resource
 
 const FILE := "res://assets/models/environment/west_terrain.res"
 const Course = preload("res://scripts/RiverCourse.gd")
+const Trees = preload("res://scripts/FlightTrees.gd")
 const ORIGIN := Vector2(GameConst.MOUNTAIN_WEST, GameConst.MOUNTAIN_NORTH)
 const TILE := 256
 const STEP := 4
+const FORAGE_CELL := 64.0
+const MUSHROOM_PREFIX := "mushroom_west_"
 const COLUMNS := int((GameConst.WEST_SEAM - ORIGIN.x) / TILE)
 const ROWS := ceili((GameConst.MOUNTAIN_SOUTH - ORIGIN.y) / TILE)
 const NX := COLUMNS * TILE / STEP + 1
@@ -54,13 +57,24 @@ const YARD_SCALE := 2
 @export var tributaries: Array[PackedVector4Array] = []
 ## Plunge pool (x, y, z, half width) and local origin of its rock face.
 @export var cascades := PackedVector4Array()
-@export var trees: Dictionary[Vector2i, PackedVector4Array] = {}
+## Sector -> FlightTrees variant -> packed (root x, y, z, model scale).
+@export var trees: Dictionary[Vector2i, Dictionary] = {}
+## Fruit roots include the species index. Mushrooms use smaller walking cells.
+@export var fruit_trees := PackedVector4Array()
+@export var mushrooms: Dictionary[Vector2i, PackedVector3Array] = {}
 @export var willows := PackedVector4Array()
 @export var yards: Dictionary[Vector3, Image] = {}
 @export var hull_masks: Dictionary[Vector3, Image] = {}
 
 static func contains(p: Vector3) -> bool:
 	return p.x <= GameConst.WEST_SEAM and p.x >= ORIGIN.x and p.z >= ORIGIN.y and p.z <= GameConst.MOUNTAIN_SOUTH
+
+static func forage_cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x/FORAGE_CELL), floori(p.z/FORAGE_CELL))
+
+static func mushroom_id(p: Vector3) -> String:
+	# Never renumber harvested patches when a different sector is rebaked.
+	return MUSHROOM_PREFIX + "%d_%d" % [roundi(p.x*10),roundi(p.z*10)]
 
 static func helipad_near(goal: Vector3) -> Vector3:
 	for site: Vector3 in SITES:
@@ -322,26 +336,28 @@ func track_distance(x: float, z: float) -> float:
 			d = minf(d, absf(x-quay.x)*1.7)
 	return d
 
-static func tree_transform(site: Vector4) -> Transform3D:
+static func tree_transform(site: Vector4, variant: int) -> Transform3D:
 	var rotation := fposmod(site.x * 12.31 + site.z * 5.71, TAU)
-	return Transform3D(Basis(Vector3.UP, rotation).scaled(Vector3.ONE * absf(site.w)),
-		Vector3(site.x, site.y, site.z))
-
-static func tree_type(site: Vector4) -> int:
-	const Trees = preload("res://scripts/FlightTrees.gd")
-	return Trees.PINE if site.w > 0 else Trees.FIR
+	var basis := Basis(Vector3.UP, rotation)
+	if variant < Trees.PINE:
+		# The mainland pack is Z-up, unlike the normalised mountain meshes.
+		basis *= Basis(Vector3.RIGHT, -PI*.5)
+	return Transform3D(basis.scaled(Vector3.ONE * site.w), Vector3(site.x,site.y,site.z))
 
 func index_trees(world, server: bool) -> void:
 	# Compact positions are always available for an unattended bot flight.
 	# World actions and regrowth keep their IDs even after a visual unload.
 	var trunks := []
-	for key in trees:
-		for site in trees[key]:
-			var xf := tree_transform(site)
-			world._register_batched_tree(tree_type(site), xf)
-			world._alpine_forest.heights[xf.origin] = absf(site.w)
-			if not server:
-				trunks.append(xf.origin)
+	for sector: Dictionary in trees.values():
+		for variant: int in sector:
+			# Infill must not claim an existing tree's rounded harvest ID.
+			var infill := variant != Trees.PINE and variant != Trees.FIR
+			for site: Vector4 in sector[variant]:
+				var xf := tree_transform(site,variant)
+				world._register_batched_tree(variant, xf, infill)
+				world._alpine_forest.heights[xf.origin] = site.w * Trees.TOP[variant]
+				if not server:
+					trunks.append(xf.origin)
 	world._alpine_forest.index_harvest(world)
 	if not server:
 		world._create_forest_collision(trunks)

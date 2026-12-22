@@ -7,6 +7,7 @@ const Trees = preload("res://scripts/FlightTrees.gd")
 const JUNIPER := 6
 const MODELS := {Trees.PINE: "Pine", Trees.WIND_PINE: "WindPine", Trees.FIR: "Fir", JUNIPER: "Juniper"}
 const ASSETS := "res://assets/models/environment/pines/"
+const WEST_CROWNS := "res://assets/models/environment/west_crowns.png"
 const TIMBERLINE := 48.0
 const MAX_SLOPE := 1.15
 const CROWN_CENTER := .45
@@ -168,7 +169,7 @@ func mesh_for(variant: int) -> ArrayMesh:
 			var mesh: ArrayMesh = pack.get_node(MODELS[id]).mesh.duplicate()
 			mesh.surface_set_material(0, material)
 			_meshes[id] = mesh
-			_crowns[id] = _juniper_crown(material) if id == JUNIPER else _projected_crown(id, _crowns.size(), distant)
+			_crowns[id] = _juniper_crown(material) if id == JUNIPER else projected_crown(id, _crowns.size(), distant)
 		pack.free()
 	return _meshes[variant]
 
@@ -206,11 +207,15 @@ static func _juniper_crown(material: Material) -> ArrayMesh:
 
 # Match the three side projections and overhead view in BakeAlpineCrowns.
 # Crop the vertical cards at the real tip so both LODs have the same height.
-static func _projected_crown(variant: int, row: int, material: Material) -> ArrayMesh:
+static func projected_crown(variant: int, row: int, material: Material) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(material)
 	var span := crown_width(variant)
+	var pack := variant < Trees.PINE
+	var atlas_size := Vector2(4,2 if pack else 4)
+	var axis := Basis(Vector3.RIGHT,PI*.5) if pack else Basis.IDENTITY
+	var height: float = Trees.TOP[variant]
 	for i in 4:
 		var overhead := i == 3
 		var normal := Vector3.UP if overhead else Vector3.BACK.rotated(Vector3.UP, i * PI / 3.0)
@@ -223,9 +228,9 @@ static func _projected_crown(variant: int, row: int, material: Material) -> Arra
 			else:
 				p.y = lerpf(1.0, -.09, corner.y)
 				uv.y = .5 + (CROWN_CENTER - p.y) / span
-			st.set_uv((Vector2(i, row) + uv) * .25)
-			st.set_normal(normal)
-			st.add_vertex(p)
+			st.set_uv((Vector2(i, row) + uv) / atlas_size)
+			st.set_normal(axis*normal)
+			st.add_vertex(axis*p*height)
 		for index in [0, 1, 2, 0, 2, 3]:
 			st.add_index(i * 4 + index)
 	st.generate_tangents()

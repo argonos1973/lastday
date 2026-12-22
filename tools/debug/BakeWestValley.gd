@@ -2,8 +2,10 @@ extends SceneTree
 ## Offline survey. Joining the original apron does not consume any world RNG.
 const West = preload("res://scripts/WestTerrain.gd")
 const Sites = preload("res://scripts/WestSites.gd")
+const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/west_surface.res"
 const CLIFF_SURVEY := "res://outputs/Valle-Oeste/escarpes.json"
+const ROOT_SPACING := 3.45
 const SPINE := [
 	Vector3(-640,.1,-16), Vector3(-728,3,-16), Vector3(-872,17,35),
 	Vector3(-1056,34,-42), Vector3(-1220,44,51), Vector3(-1332,41,145),
@@ -54,6 +56,7 @@ const SPRINGS := [
 	 Vector4(-2252,.8,48,4),Vector4(-2256,0,56,6),Vector4(-2256,0,64,9)],
 ]
 var data := West.new()
+var pines: Dictionary[Vector2i, PackedVector4Array] = {}
 var noise := FastNoiseLite.new()
 var foliage := FastNoiseLite.new()
 var masks := Image.create_empty(West.NX, West.NZ, false, Image.FORMAT_RGB8)
@@ -90,6 +93,7 @@ func _bake() -> void:
 	surface.set_meta("cover", masks)
 	surface.set_meta("water", _water())
 	surface.set_meta("sedges", _riverbanks())
+	count += _mixed_woods()
 	var err := ResourceSaver.save(data, West.FILE, ResourceSaver.FLAG_COMPRESS)
 	if err == OK:
 		err = ResourceSaver.save(surface, Surface, ResourceSaver.FLAG_COMPRESS)
@@ -213,8 +217,8 @@ func _carve_tributaries() -> int:
 	# Cut into the existing woodland, rather than shifting its seeded RNG
 	# sequence (and every subsequent tree) when a bank moves by one metre.
 	var removed := 0
-	for key in data.trees:
-		var sites := data.trees[key]
+	for key in pines:
+		var sites := pines[key]
 		for i in range(sites.size()-1,-1,-1):
 			var site := sites[i]
 			var h := data.height(site.x,site.z)
@@ -270,13 +274,13 @@ func _groves() -> int:
 					continue
 				var key := Vector2i(floori(x/West.TILE+.5),floori(z/West.TILE+.5))
 				var clear := true
-				for tree in data.trees[key]:
+				for tree in pines[key]:
 					if Vector2(tree.x-x,tree.z-z).length_squared() < 14:
 						clear = false
 						break
 				if clear:
 					var scale := rng.randf_range(3.7,10.1)
-					data.trees[key].append(Vector4(x,h,z,scale if rng.randf() < .53 else -scale))
+					pines[key].append(Vector4(x,h,z,scale if rng.randf() < .53 else -scale))
 					planted += 1
 	return planted
 
@@ -369,16 +373,21 @@ func _terrain(x: float, z: float) -> float:
 		h = lerpf(h,bank,(1-smoothstep(5,31,absf(x-pier.x)))*smoothstep(pier.z-21,pier.z-9,z))
 	return snappedf(h, .01)
 
-func _canopy(x: float, z: float, h: float, dist: float) -> float:
+func _clearing(x: float, z: float, h: float, dist: float) -> bool:
 	if dist < 5.5 or (data.water_band(x,z) and h < West.water_level(x,z) + 1.1):
-		return 0.0
+		return true
 	if absf(x-West.DAM.x) < 69 and absf(z-West.DAM.z) < 225:
-		return 0.0
+		return true
 	if _height_distance(HALL,x,z) < 34 or _height_distance(West.BELFRY,x,z) < 122:
-		return 0.0
+		return true
 	for p: Vector3 in West.SITES:
 		if _height_distance(p,x,z) < 42:
-			return 0.0
+			return true
+	return false
+
+func _canopy(x: float, z: float, h: float, dist: float) -> float:
+	if _clearing(x,z,h,dist):
+		return 0.0
 	var woodland := smoothstep(-.18,.35,foliage.get_noise_2d(x,z) + .36*_n(x+340,z-180,400))
 	return (.05 + .95*woodland) * (1.0-smoothstep(75,112,h)) * smoothstep(5.5,18,dist)
 
@@ -402,9 +411,182 @@ func _plant() -> int:
 					continue
 				var scale := rng.randf_range(4.4,11.4) * lerpf(.77,1.25,forest)
 				sites.append(Vector4(x,h,z,scale if rng.randf() < .64 else -scale))
-			data.trees[key] = sites
+			pines[key] = sites
 			total += sites.size()
 	return total
+
+func _mixed_woods() -> int:
+	# Keep the first survey's RNG and roots intact, including the trees
+	# beside the falls. Check spacing across sector boundaries as well.
+	var occupied := {}
+	for key in pines:
+		var sector := {}
+		for tree in pines[key]:
+			var variant := Trees.PINE if tree.w > 0 else Trees.FIR
+			tree.w = absf(tree.w)
+			sector.get_or_add(variant,PackedVector4Array()).append(tree)
+			_reserve(occupied,Vector2(tree.x,tree.z))
+		data.trees[key] = sector
+	for bush in data.willows:
+		_reserve(occupied,Vector2(bush.x,bush.z))
+	var rng := RandomNumberGenerator.new()
+	var planted := 0
+	for key in pines:
+		rng.seed = hash(key) ^ GameConst.WORLD_SEED
+		var corner := (Vector2(key) - Vector2.ONE*.5) * West.TILE
+		var sector := data.trees[key]
+		const SIDE := West.TILE / West.STEP
+		for i in SIDE*SIDE:
+			var x := corner.x + (i%SIDE + rng.randf())*West.STEP
+			var z := corner.y + (i/SIDE + rng.randf())*West.STEP
+			if z > GameConst.MOUNTAIN_SOUTH-5 or x > GameConst.WEST_SEAM-ROOT_SPACING:
+				continue
+			var h := data.height(x,z)
+			var dist := data.track_distance(x,z)
+			if _clearing(x,z,h,dist) or _on_rock(x,z) or h < data.surface_y(x,z)+1.5:
+				continue
+			# The footpath turns off the graded ramp to meet the pier, eight
+			# metres to the west of the road centre.
+			if absf(x-West.PIER.x) < 6 and z >= West.PIER.z-6 and z <= West.LANDING.z:
+				continue
+			# Broad stands with irregular clearings and a broken treeline.
+			var patch := foliage.get_noise_2d(x,z) + .38*_n(x-200,z+190,35)
+			var cover := smoothstep(-.54,.16,patch)
+			var density := (.09+.64*cover) * (1.0-smoothstep(85,125,h)) * smoothstep(5.5,10,dist)
+			if rng.randf() >= density:
+				continue
+			var rise := Vector2(data.height(x+2,z)-h,data.height(x,z+2)-h).length()
+			if rise > 1.85 or not _room_for_root(occupied,Vector2(x,z)):
+				continue
+			var exposure := smoothstep(54,111,h+rise*9)
+			var variant := Trees.FOREST
+			var scale := lerpf(.78,1.45,pow(rng.randf(),.65))
+			if rng.randf() < lerpf(.05,.78,exposure):
+				variant = Trees.WIND_PINE
+				scale = rng.randf_range(7.2,13.8)*lerpf(1,.64,exposure)
+			elif rng.randf() < Trees.BIRCH_WEIGHT:
+				variant = Trees.BIRCH
+			sector.get_or_add(variant,PackedVector4Array()).append(Vector4(x,h,z,scale))
+			_reserve(occupied,Vector2(x,z))
+			if variant == Trees.FOREST:
+				_litter(Vector2(x,z),scale)
+			planted += 1
+	_forage(occupied)
+	return planted
+
+func _litter(root_xz: Vector2, scale: float) -> void:
+	# Extend the floor's leaf mask beneath mature crowns. Green and blue
+	# still describe the surveyed road and shore.
+	var centre := (root_xz-West.ORIGIN)/West.STEP
+	var radius := 8.0*scale/West.STEP
+	for z in range(maxi(0,ceili(centre.y-radius)),mini(West.NZ,ceili(centre.y+radius))):
+		for x in range(maxi(0,ceili(centre.x-radius)),mini(West.NX,ceili(centre.x+radius))):
+			var mask := masks.get_pixel(x,z)
+			var weight := 1.0-smoothstep(.5,radius,centre.distance_to(Vector2(x,z)))
+			mask.r = maxf(mask.r,weight*smoothstep(.25,.53,mask.g))
+			masks.set_pixel(x,z,mask)
+
+func _reserve(occupied: Dictionary, root_xz: Vector2) -> void:
+	occupied.get_or_add(Vector2i((root_xz/ROOT_SPACING).floor()),[]).append(root_xz)
+
+func _room_for_root(occupied: Dictionary, root_xz: Vector2, spacing := ROOT_SPACING) -> bool:
+	var cell := Vector2i((root_xz/ROOT_SPACING).floor())
+	for x in range(cell.x-1,cell.x+2):
+		for z in range(cell.y-1,cell.y+2):
+			for other: Vector2 in occupied.get(Vector2i(x,z),[]):
+				if other.distance_squared_to(root_xz) < spacing*spacing:
+					return false
+	return true
+
+func _forage(occupied: Dictionary) -> void:
+	# Survey food last. Neither a rejected mushroom nor a new orchard can
+	# move a trunk, change a bank or advance the mainland loot stream.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GameConst.WORLD_SEED + 612
+	var orchards := [data.road_at(-709)+Vector3(0,0,12), West.MILL+Vector3(-18,0,16),
+		West.HALL+Vector3(-17,0,25), West.POWER+Vector3(-19,0,17),
+		West.LANDING+Vector3(-23,0,14), West.PIER+Vector3(19,0,32)]
+	for plot: Vector3 in orchards:
+		for i in 6:
+			var x := plot.x + (i%3-1)*6.8 + rng.randf_range(-.85,.85)
+			var z := plot.z + (i/3-.5)*7.0 + rng.randf_range(-.85,.85)
+			_plant_fruit(occupied,x,z,i%2,true)
+	# Escaped fruit trees in sunny gaps on the timber road and lower slopes.
+	for x in range(int(GameConst.WEST_SEAM)-46,int(West.ROAD_END),-128):
+		for side in [-1,1]:
+			for i in 12:
+				var p := data.road_at(x+rng.randf_range(-39,39))
+				if _plant_fruit(occupied,p.x,p.z+side*rng.randf_range(8,19),rng.randi_range(0,1)):
+					break
+	for key in data.trees:
+		rng.seed = hash(key) ^ (GameConst.WORLD_SEED + 612)
+		var centre := Vector2(key)*West.TILE
+		var placed := 0
+		for i in 52:
+			var p := centre + Vector2(rng.randf_range(-124,124),rng.randf_range(-124,124))
+			if _plant_fruit(occupied,p.x,p.y,rng.randi_range(0,1)):
+				placed += 1
+				if placed == 2:
+					break
+	# Let walkers discover patches from the verge as well as under the canopy.
+	for x in range(int(GameConst.WEST_SEAM)-18,int(West.ROAD_END),-22):
+		var p := data.road_at(x+rng.randf_range(-8,8))
+		_mushroom_patch(occupied,rng,p+Vector3.BACK*rng.randf_range(5,10)*(-1 if rng.randf()<.5 else 1))
+	for tree in data.fruit_trees:
+		_mushroom_patch(occupied,rng,Vector3(tree.x,tree.y,tree.z)+Vector3.RIGHT.rotated(Vector3.UP,rng.randf()*TAU)*3.8)
+	for key in data.trees:
+		rng.seed = hash(key) ^ (GameConst.WORLD_SEED + 613)
+		for sites: PackedVector4Array in data.trees[key].values():
+			for tree in sites:
+				if rng.randf() < .056:
+					var offset := Vector3.RIGHT.rotated(Vector3.UP,rng.randf()*TAU)*rng.randf_range(1.5,3.4)
+					_mushroom_patch(occupied,rng,Vector3(tree.x,tree.y,tree.z)+offset)
+	var count := 0
+	for patch in data.mushrooms.values():
+		count += patch.size()
+	print("WEST fruit=",data.fruit_trees.size()," mushrooms=",count," cells=",data.mushrooms.size())
+
+func _forage_clear(p: Vector3, margin: float) -> bool:
+	if not West.contains(p) or p.z > GameConst.MOUNTAIN_SOUTH-10 or p.x < West.ORIGIN.x+12 \
+			or p.z < West.ORIGIN.y+12 or p.x > GameConst.WEST_SEAM-6:
+		return false
+	if not data.allows_cover(p) or data.on_road(p,margin) or _on_rock(p.x,p.z) or West.in_lock(p):
+		return false
+	if absf(p.x-West.PIER.x)<5 and p.z >= West.PIER.z-6 and p.z <= West.LANDING.z:
+		return false
+	for site: Vector3 in West.SITES:
+		if _height_distance(site+West.PAD,p.x,p.z) < 12+margin or _height_distance(site+Sites.PUMP,p.x,p.z) < 2+margin:
+			return false
+	for post in Sites.SIGNS:
+		if Vector2(p.x,p.z).distance_to(post[1]) < 1.5+margin:
+			return false
+	for dir in [Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]:
+		var q: Vector3 = p+dir*margin
+		var h := data.height(q.x,q.z)
+		if absf(h-p.y) > .44*margin or h < data.surface_y(q.x,q.z)+.2:
+			return false
+	return true
+
+func _plant_fruit(occupied: Dictionary, x: float, z: float, kind: int, orchard := false) -> bool:
+	var p := Vector3(x,data.height(x,z),z)
+	if p.y > 80 or not _forage_clear(p,3.0) or not _room_for_root(occupied,Vector2(x,z)):
+		return false
+	if not orchard and _clearing(x,z,p.y,data.track_distance(x,z)):
+		return false
+	data.fruit_trees.append(Vector4(p.x,p.y,p.z,kind))
+	_reserve(occupied,Vector2(x,z))
+	return true
+
+func _mushroom_patch(occupied: Dictionary, rng: RandomNumberGenerator, centre: Vector3) -> void:
+	for i in rng.randi_range(1,3):
+		var p := centre
+		if i > 0:
+			p += Vector3.RIGHT.rotated(Vector3.UP,rng.randf()*TAU)*rng.randf_range(1.3,2.4)
+		p.y = data.height(p.x,p.z)
+		if not _forage_clear(p,1.1) or not _room_for_root(occupied,Vector2(p.x,p.z),1.2):
+			continue
+		data.mushrooms.get_or_add(West.forage_cell(p),PackedVector3Array()).append(p)
+		_reserve(occupied,Vector2(p.x,p.z))
 
 func _riverbanks() -> Dictionary:
 	# Follow the actual wet/dry contour, not a fixed offset from the channel.

@@ -573,7 +573,7 @@ signal item_dropped(item_name: String, item_type: String, item_weight: float, it
 @export var jump_force := 5.0
 @export var sprint_jump_force := 9.0
 @export var mouse_sensitivity := 0.0025
-@export var interaction_distance := 3.5
+@export var interaction_distance := GameConst.INTERACTION_DISTANCE
 @export var jump_stamina_cost := DEFAULT_JUMP_STAMINA
 @export var min_jump_stamina := DEFAULT_JUMP_STAMINA
 

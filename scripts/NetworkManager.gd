@@ -1434,6 +1434,15 @@ func request_pickup_claim(action_id: String) -> void:
 	pickup_claim_result.rpc_id(sender, action_id, accepted)
 
 @rpc("any_peer", "reliable")
+func request_fruit_harvest(action_id: String, ticket: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not _accepts_client_request(sender) or ticket <= 0:
+		return
+	var scene := get_tree().current_scene
+	var accepted := scene != null and scene.has_method("_harvest_fruit") and bool(scene._harvest_fruit(action_id, sender))
+	pickup_claim_result.rpc_id(sender, action_id, accepted, ticket)
+
+@rpc("any_peer", "reliable")
 func request_cave_use(fixture: String, ticket: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_client_request(sender) or ticket <= 0:
@@ -1465,7 +1474,7 @@ func release_pickup_claim(action_id: String) -> void:
 			scene._pickup_claim_until.erase(action_id)
 
 @rpc("any_peer", "reliable")
-func item_picked_up(action_id: String) -> void:
+func item_picked_up(action_id: String, ticket := 0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
 		return
@@ -1473,13 +1482,15 @@ func item_picked_up(action_id: String) -> void:
 	if is_host:
 		# The authority validates first — a rejected pickup is neither applied
 		# nor relayed to other clients.
-		if scene != null and scene.has_method("_net_item_picked_up") and not scene._net_item_picked_up(action_id, sender):
-			return
-		if peer != null:
+		var accepted := scene != null and scene.has_method("_net_item_picked_up") and bool(scene._net_item_picked_up(action_id, sender))
+		if accepted and peer != null:
 			for pid in players.keys():
-				if pid != sender and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
+				if (ticket != 0 or pid != sender) and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
 					if peer_alive(pid):
 						item_picked_up.rpc_id(pid, action_id)
+		if ticket != 0:
+			# As for a meal, send the authoritative ground change before the receipt.
+			pickup_claim_result.rpc_id(sender, action_id, accepted, ticket)
 		return
 	_dispatch_regrowth_event("_net_item_picked_up", [action_id])
 

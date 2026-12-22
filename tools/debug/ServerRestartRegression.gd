@@ -5,6 +5,7 @@ extends SceneTree
 
 class World extends "res://scripts/Main.gd":
 	var preloaded := false
+	var orchard_id := ""
 	const FIGS := {"id": "kitchen", "name": "Higo", "type": "food", "weight": .1,
 		"qty": 3, "use": 12.0, "static_loot": true, "pos": Vector3(2, 0, 3)}
 	const PACK := {"id": "summit_tentB_loot_pack", "name": "Mochila militar", "type": "backpack",
@@ -19,6 +20,13 @@ class World extends "res://scripts/Main.gd":
 		_create_pickup_item(PACK)
 		_create_backpack_pickup(REMOTE, Vector3(202, .1, 435))
 		_create_backpack_pickup("small_backpack_pickup_0", Vector3(3, .1, 2))
+		west_terrain = load(WestTerrain.FILE)
+		for tree in west_terrain.fruit_trees:
+			var p := Vector3(tree.x, tree.y, tree.z)
+			if tree.w == 1 and p.distance_to(WestTerrain.MILL) < 30.0:
+				_create_fruit_tree(p, 1)
+				orchard_id = "pick_fruit_%d" % _tree_slot_id(p)
+				break
 
 class Replica extends "res://scripts/Main.gd":
 	func _ready() -> void: set_process(false)
@@ -144,6 +152,9 @@ func run() -> void:
 	# effect at the end of the frame; inspect the drained writer immediately.
 	world._server_door_states[state.open_doors[0]] = false
 	world._server_save_next_msec = Time.get_ticks_msec() + 60000
+	var fig := world.orchard_id
+	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
+	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
 	# Disconnect immediately after putting the half can into a map-generated
 	# backpack, before the next periodic inventory snapshot can fix the record.
 	var camper := Node3D.new()
@@ -188,7 +199,11 @@ func run() -> void:
 		"offline player survives final save and restart")
 	check(restarted._server_door_states.size() == 1 and restarted._server_door_states.has(state.open_doors[1]),
 		"last door change survives restart")
-	check(restarted._dropped_items.size() == 7 and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
+	var harvest := restarted._dropped_items.filter(func(d): return str(d.id).begins_with("fruit_"))
+	check(harvest.size() == 2 and harvest.all(func(d): return d.name == "Higo" and restarted.world_actions_by_id.has(d.id))
+		and absf(restarted.world_actions_by_id[fig].get_meta("fruit_ready_time") - ripe_at) < .001
+		and not restarted._harvest_fruit(fig), "restart keeps both fallen figs edible without resetting the tree")
+	check(restarted._dropped_items.size() == 7 + harvest.size() and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
 		"drop made after autosave survives restart")
 	check(restarted.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
 		"the migrated stash survives a second boot")

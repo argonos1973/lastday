@@ -4,6 +4,9 @@ extends StaticBody3D
 const EXTRA := &"flight_tree_cells"
 const STEP := 3.0
 const REACH := 23.0 # tail + scaled crown + movement between refreshes
+const FOREST := 0
+const BIRCH := 1
+const BIRCH_WEIGHT := .08
 const PINE := 3
 const WIND_PINE := 4
 const FIR := 5

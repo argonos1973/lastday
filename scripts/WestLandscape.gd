@@ -12,12 +12,16 @@ const POOLS := Vector4(West.DAM.x, West.GRADE_START, West.RESERVOIR, West.TAILWA
 const CROWN_RADIUS := 5
 const LOOKAHEAD_SECONDS := 8.0
 const GROVE := 64.0
+const FOREST_DETAIL := Vector2(180,260)
+const PINE_DETAIL := Vector2(32,43)
 var _terrain: West
 var _masonry: ShaderMaterial
 var _trim := {}
 var _sedges: Dictionary
 var _sectors: WorldStreamingManager
 var _groves := {}
+var _detailed: Dictionary[int, ArrayMesh] = {}
+var _distant: Dictionary[int, ArrayMesh] = {}
 var _focus := Vector3.INF
 var _home := Vector2i.MAX
 var _leading := Vector2i.MAX
@@ -34,7 +38,7 @@ func install(world, layout: Array) -> void:
 	_sectors.chunk_preloaded.connect(_populate.bind(false))
 	_sectors.chunk_activated.connect(_populate.bind(true))
 	_sectors.chunk_unloaded.connect(_forget)
-	world._alpine_forest.mesh_for(Trees.PINE)
+	_prepare_trees(world)
 	var surface := load(SURFACE)
 	_sedges = surface.get_meta("sedges")
 	_relief(surface.get_meta("cover"))
@@ -55,6 +59,33 @@ func install(world, layout: Array) -> void:
 	_plunge_spray()
 	_lock_water(world)
 	_trail(world)
+
+func _prepare_trees(world) -> void:
+	if world._forest_tree_meshes.is_empty():
+		world._load_forest_tree_pack()
+	for variant in [Trees.PINE,Trees.FIR,Trees.WIND_PINE]:
+		_detailed[variant] = world._alpine_forest.mesh_for(variant)
+		_distant[variant] = world._alpine_forest.crown_for(variant)
+	for variant in [Trees.FOREST,Trees.BIRCH]:
+		var entry: Dictionary = world._forest_tree_meshes[variant]
+		var mesh: ArrayMesh = entry.mesh
+		var leaves: ArrayMesh = entry.branch_mesh
+		if leaves != null:
+			# Carry trunk and foliage in one slot through LOD, cuts and growth.
+			# Preserve the imported vertex format, including compressed UVs.
+			mesh = mesh.duplicate()
+			mesh.shadow_mesh = null
+			for i in leaves.get_surface_count():
+				mesh.add_surface_from_arrays(leaves.surface_get_primitive_type(i),
+					leaves.surface_get_arrays(i), [], {}, leaves.surface_get_format(i))
+				mesh.surface_set_material(mesh.get_surface_count()-1, leaves.surface_get_material(i))
+		_detailed[variant] = mesh
+		var material := ShaderMaterial.new()
+		material.shader = load("res://shaders/alpine_pine.gdshader")
+		material.set_shader_parameter("atlas", load(Alpine.WEST_CROWNS))
+		material.set_shader_parameter("distant",true)
+		material.set_shader_parameter("pack_height",Trees.TOP[variant])
+		_distant[variant] = Alpine.projected_crown(variant,variant,material)
 
 func _plunge_spray() -> void:
 	# One culled batch per pool. Animation stays on the GPU.
@@ -235,8 +266,9 @@ func _has_content(key: Vector2i) -> bool:
 func _forget(key: Vector2i) -> void:
 	_groves.erase(key)
 	var world := get_parent()
-	for site: Vector4 in _terrain.trees.get(key, PackedVector4Array()):
-		world._tree_mm_slots.erase(world._tree_mm_slot_key(Vector3(site.x,site.y,site.z)))
+	for sites: PackedVector4Array in _terrain.trees.get(key, {}).values():
+		for site in sites:
+			world._tree_mm_slots.erase(world._tree_mm_slot_key(Vector3(site.x,site.y,site.z)))
 
 func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 	# The distant ring needs just one draw per species. Split the same trees
@@ -261,58 +293,69 @@ func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 		node.visibility_range_end = 475
 		node.visibility_range_end_margin = 20
 		patch.add_child(node, true)
-	var groups := {}
-	for site: Vector4 in _terrain.trees.get(key, PackedVector4Array()):
-		var id := Vector3i(floori(site.x/GROVE) if active else 0, floori(site.z/GROVE) if active else 0,
-			West.tree_type(site))
-		groups.get_or_add(id, []).append(site)
 	var changes := {}
 	if world.sector_persistence_mgr != null:
 		changes = world.sector_persistence_mgr.get_sector_changes(key)
 	var cells := []
-	var forest: Alpine = world._alpine_forest
-	for id: Vector3i in groups:
-		var sites: Array = groups[id]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = forest.crown_for(id.z)
-		mm.instance_count = sites.size()
-		var bounds := AABB()
-		for i in sites.size():
-			var xf := West.tree_transform(sites[i])
-			var p := xf.origin
-			var slot: Vector2i = world._tree_mm_slot_key(p)
-			world._tree_mm_slots[slot] = [[mm,i,xf]]
-			if changes.has(p):
-				var progress := Growth.fraction(changes[p], world._regrowth_now())
-				xf = xf.scaled_local(Vector3.ONE*maxf(.0001,smoothstep(0,1,progress)))
-			elif world._hidden_tree_transforms.has(p) or world._felled_tree_positions.has(slot):
-				xf = xf.scaled_local(Vector3.ONE*.0001)
-			mm.set_instance_transform(i, xf)
-			if active:
-				bounds = AABB(p,Vector3.ZERO) if i == 0 else bounds.expand(p)
-		var batch := MultiMeshInstance3D.new()
-		batch.multimesh = mm
-		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		patch.add_child(batch)
-		if active:
-			cells.append([batch,bounds,forest.mesh_for(id.z),mm.mesh])
+	var stands: Dictionary = _terrain.trees.get(key,{})
+	for variant: int in stands:
+		var sites: PackedVector4Array = stands[variant]
+		if not active:
+			_batch(patch,variant,sites,changes,cells,false)
+			continue
+		var groups := {}
+		for site in sites:
+			var id := Vector2i(floori(site.x/GROVE),floori(site.z/GROVE))
+			groups.get_or_add(id,PackedVector4Array()).append(site)
+		for group in groups.values():
+			_batch(patch,variant,group,changes,cells,true)
 	if active:
 		_groves[key] = cells
 		_update_lod(cells)
 	sector.add_child(patch)
 
+func _batch(patch: Node3D, variant: int, sites: PackedVector4Array, changes: Dictionary, cells: Array, active: bool) -> void:
+	var world := get_parent()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _distant[variant]
+	mm.instance_count = sites.size()
+	var bounds := AABB()
+	for i in sites.size():
+		var xf := West.tree_transform(sites[i],variant)
+		var p := xf.origin
+		var slot: Vector2i = world._tree_mm_slot_key(p)
+		world._tree_mm_slots[slot] = [[mm,i,xf]]
+		if changes.has(p):
+			var progress := Growth.fraction(changes[p], world._regrowth_now())
+			xf = xf.scaled_local(Vector3.ONE*maxf(.0001,smoothstep(0,1,progress)))
+		elif world._hidden_tree_transforms.has(p) or world._felled_tree_positions.has(slot):
+			xf = xf.scaled_local(Vector3.ONE*.0001)
+		mm.set_instance_transform(i, xf)
+		if active:
+			bounds = AABB(p,Vector3.ZERO) if i == 0 else bounds.expand(p)
+	var batch := MultiMeshInstance3D.new()
+	batch.multimesh = mm
+	batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	patch.add_child(batch)
+	if active:
+		cells.append([batch,bounds,variant])
+
 func _update_lod(cells: Array) -> void:
 	for cell: Array in cells:
 		var node: MultiMeshInstance3D = cell[0]
 		var box: AABB = cell[1]
+		var variant: int = cell[2]
+		var detail := FOREST_DETAIL if variant == Trees.FOREST else PINE_DETAIL
 		var distance := _focus.distance_squared_to(_focus.clamp(box.position,box.end))
 		var mm := node.multimesh
-		if mm.mesh == cell[3] and distance < 32*32:
-			mm.mesh = cell[2]
+		if mm.mesh != _detailed[variant] and distance < detail.x*detail.x:
+			mm.mesh = _detailed[variant]
+		elif mm.mesh != _distant[variant] and distance > detail.y*detail.y:
+			mm.mesh = _distant[variant]
+		if distance < PINE_DETAIL.x*PINE_DETAIL.x:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		elif mm.mesh == cell[2] and distance > 43*43:
-			mm.mesh = cell[3]
+		elif distance > PINE_DETAIL.y*PINE_DETAIL.y:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _trail(world) -> void:

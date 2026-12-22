@@ -97,7 +97,7 @@ func _settle_view(pos: Vector3, target: Vector3, fov: float) -> void:
 	camera.look_at(target)
 	camera.fov = fov
 	world.player.global_position = pos
-	world._west_landscape.follow(pos,Vector3.ZERO)
+	world._update_render_sectors()
 	world._update_forest_visibility()
 	for i in 180:
 		await RenderingServer.frame_post_draw

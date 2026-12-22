@@ -138,6 +138,58 @@ func run() -> void:
 	platter.setup("wide_meal", "eat_food", "Comida", Vector3(6, 1, 6), Color.WHITE, false, false)
 	platter.position = Vector3(0, 0, -2.5)
 	check(ray._find_nearest_interactable(player) == platter, "oversized food keeps its full box reach")
+	platter.free()
+	await _orchard(world, player, ray)
 	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", elapsed / 100000.0, " scans=", ray.scans)
 	world.free()
 	quit(1 if failures else 0)
+
+func _orchard(world: Node3D, player: CharacterBody3D, ray: Meter) -> void:
+	player.position = Vector3(-1851.69, 23, 194.43)
+	player.rotation.y = PI
+	var camera := Camera3D.new()
+	player.add_child(camera)
+	camera.position = Vector3(0, 2.8, 6.5)
+	var tree := WorldAction.new()
+	tree.setup("pick_fruit_test", "pick_fruit", "Naranjo", Vector3(1.35, 3.2, 1.35), Color.WHITE, true, false)
+	tree.disable_collision()
+	tree.position = player.position + Vector3.BACK * 2.4
+	world.add_child(tree)
+	camera.look_at(tree.position + Vector3.UP * 1.6)
+	await physics_frame
+	await physics_frame
+	check(ray.get_interactable(player, camera) == tree, "the third-person camera can target a nearby fruit tree")
+	camera.look_at(tree.position + Vector3.UP * 2.9)
+	check(ray.get_aimed_interactable(player, camera) == tree, "looking up the trunk works too")
+	camera.look_at(tree.position + Vector3.RIGHT * 3)
+	check(ray.get_interactable(player, camera) == null, "an off-axis fruit tree does not steal the prompt")
+	var mushroom := WorldAction.new()
+	mushroom.setup("mushroom_test", "eat_food", "Seta", Vector3.ONE * .2, Color.WHITE, false, false)
+	mushroom.disable_collision()
+	mushroom.position = player.position + Vector3(1.1, 0, 1.6)
+	world.add_child(mushroom)
+	camera.look_at(mushroom.position + Vector3.UP * .1)
+	await physics_frame
+	check(ray.get_aimed_interactable(player, camera) == mushroom, "the reticle identifies the exact mushroom at the player's feet")
+	mushroom.position = player.position + Vector3.FORWARD
+	camera.look_at(mushroom.position + Vector3.UP * .1)
+	await physics_frame
+	check(ray.get_interactable(player, camera) == null, "a mushroom between the camera and the player's back is not in front of them")
+	mushroom.free()
+	camera.look_at(tree.position + Vector3.UP * 2.9)
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3, 2.2, .1)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = player.position + Vector3(0, 1.1, 1.2)
+	world.add_child(wall)
+	await physics_frame
+	check(ray.get_interactable(player, camera) == null, "seeing over a wall does not allow harvesting through it")
+	wall.free()
+	player.position.z -= 2.1
+	camera.position.z = 1.0
+	camera.look_at(tree.position + Vector3.UP * 1.6)
+	await physics_frame
+	check(ray.get_interactable(player, camera) == null, "a shortened boom cannot extend the player's reach")

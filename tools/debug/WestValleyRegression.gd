@@ -16,6 +16,8 @@ func run() -> void:
 	var world := await generate_world()
 	check_presentation(world, "west")
 	_survey(world)
+	_woodland(world)
+	_forage(world)
 	var actor := Hiker.new()
 	world.add_child(actor)
 	world.player = actor
@@ -30,7 +32,8 @@ func run() -> void:
 			for tree in cell:
 				var p: Vector3 = tree.pos
 				var summit := p.x <= -300 and p.x >= -560 and p.z <= 12
-				if not summit and world.west_terrain.tributary_at(p.x,p.z).w == 0:
+				var approach := absf(p.x-West.PIER.x) < 6 and p.z >= West.PIER.z and p.z <= West.LANDING.z
+				if not summit and not approach and world.west_terrain.tributary_at(p.x,p.z).w == 0:
 					continue
 				var shape := CollisionShape3D.new()
 				shape.shape = world._trunk_shape(p)
@@ -71,6 +74,61 @@ func _survey(world: World) -> void:
 		check(heli._bounded(p) == p and heli._pad_valid(p,0), "Unusable clearing: " + str(p))
 	check(heli._bounded(Vector3(-6000,130,0)).x == GameConst.MOUNTAIN_WEST + 16,
 		"The aircraft must stop before the new perimeter")
+
+func _woodland(world: World) -> void:
+	# Sample a hectare on each leg, rather than counting trees on distant ridges.
+	var stands := [Rect2(-1090,-80,100,100), Rect2(-1610,180,100,100),
+		Rect2(-2670,155,100,100), Rect2(-3290,-120,100,100), Rect2(-4900,645,100,100)]
+	var counts := [0,0,0,0,0]
+	var leafy := [0,0,0,0,0]
+	var variants := {}
+	var misplaced := 0
+	for tree: Dictionary in world._tree_entries_by_id.values():
+		var p: Vector3 = tree.pos
+		if not West.contains(p):
+			continue
+		var v: int = tree.variant_idx
+		variants[v] = variants.get(v,0) + 1
+		var height: float = tree.tree_scale * world.FlightTrees.TOP[v]
+		var pier_path := absf(p.x-West.PIER.x) < 1 and p.z >= West.PIER.z and p.z <= West.LANDING.z
+		if pier_path or absf(world.west_terrain.height(p.x,p.z)-p.y) > .005 or world.west_terrain.depth(p) > 0 \
+				or world.west_terrain.on_road(p,1) or absf(world._alpine_forest.heights[p]-height) > .01:
+			misplaced += 1
+		for i in stands.size():
+			if stands[i].has_point(Vector2(p.x,p.z)):
+				counts[i] += 1
+				if v == world.FlightTrees.FOREST and height >= 10:
+					leafy[i] += 1
+	print("WEST forest species=",variants," trees/ha=",counts," tall forest/ha=",leafy," misplaced=",misplaced)
+	check(counts.min() >= 110 and leafy.min() >= 30, "Continuous mature woods from the pass to the reservoir")
+	check(variants.get(world.FlightTrees.BIRCH,0) > 1000 and variants.size() >= 5, "Missing birch or mountain species")
+	check(misplaced == 0, "Trees must be grounded, dry, outside roads and match the flight canopy")
+
+func _forage(world: World) -> void:
+	# Follow the same unrendered proxy that a human or a bot uses on the HP.
+	var walker := Node3D.new()
+	world.add_child(walker)
+	world.server_proxies[901] = walker
+	var stops := [world.west_terrain.road_at(-700), West.MILL, West.HALL, West.POWER, West.LANDING]
+	var counts := []
+	for stop: Vector3 in stops:
+		walker.position = stop
+		world._update_render_sectors()
+		var local := {"Seta amanita":0, "Higo":0, "Naranja":0}
+		for action: WorldAction in world.world_actions_by_id.values():
+			if not West.contains(action.position) or action.position.distance_to(stop) > 60:
+				continue
+			if action.action_type == "pick_fruit":
+				local[action.get_meta("fruit_type_name")] += 1
+			elif action.action_type == "eat_food" and action.action_id.begins_with("mushroom_"):
+				local[action.get_meta("item_name")] += 1
+		counts.append(local.values())
+		check(local.values().min() > 0, "No accessible mushrooms, oranges or figs at " + str(stop))
+	print("WEST mushrooms, figs and oranges within 60 m: ",counts)
+	world.server_proxies.erase(901)
+	walker.free()
+	world._update_render_sectors()
+	check_presentation(world,"forage")
 
 func _walk(actor, road: Array, label: String, crosses_ford := false) -> float:
 	actor.position = road[0] + Vector3.UP * .05

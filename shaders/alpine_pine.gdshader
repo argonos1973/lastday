@@ -4,6 +4,8 @@ render_mode cull_disabled, diffuse_burley;
 uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D relief : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform bool distant = false;
+// Only the original forest pack is Z-up and measured in metres.
+uniform float pack_height = 0.0;
 varying float needles;
 varying vec3 tint;
 varying float shelter;
@@ -15,7 +17,8 @@ void vertex() {
 	needles = distant ? 1.0 : max(tile.x, tile.y);
 	vec2 root = MODEL_MATRIX[3].xz;
 	float warmth = fract(sin(dot(root, vec2(.1271, .3117))) * 437.585);
-	float tip = smoothstep(.16, .96, VERTEX.y);
+	vec3 tree = pack_height > 0.0 ? vec3(VERTEX.x, VERTEX.z, -VERTEX.y) / pack_height : VERTEX;
+	float tip = smoothstep(.16, .96, tree.y);
 	vec3 foliage = mix(vec3(.72, .90, 1.01), vec3(.96, 1.01, .81), warmth);
 	tint = mix(vec3(.97, .93, .90), foliage, needles);
 	shelter = distant ? 1.0 : mix(.59, 1.09, clamp(length(VERTEX.xz) * 2.2 + tip * .67, 0., 1.));
@@ -24,7 +27,10 @@ void vertex() {
 		vec3 axis = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
 		facing = abs(dot(axis, normalize(MODELVIEW_MATRIX[3].xyz)));
 	}
-	vec3 canopy = normalize(vec3(VERTEX.x, .14 + tip * .20, VERTEX.z));
+	vec3 canopy = normalize(vec3(tree.x, .14 + tip * .20, tree.z));
+	if (pack_height > 0.) {
+		canopy = vec3(canopy.x, -canopy.z, canopy.y);
+	}
 	NORMAL = distant ? canopy : normalize(mix(NORMAL, canopy, needles * .69));
 	float gust = sin(TIME * 1.35 + dot(root, vec2(.13, .23))) + .26 * sin(TIME * 3.5 + VERTEX.z * 11.);
 	VERTEX.x += .008 * gust * tip * tip;

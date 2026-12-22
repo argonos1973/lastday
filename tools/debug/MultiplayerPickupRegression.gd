@@ -2,6 +2,7 @@ extends SceneTree
 
 const Caves = preload("res://scripts/SouthCaves.gd")
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 
 class TestMain extends "res://scripts/Main.gd":
 	func _ready() -> void:
@@ -411,10 +412,169 @@ func check_meals(main: TestMain, a: ProbeNet, b: ProbeNet, eater: Actor) -> void
 		"only the winner gets the last serving")
 	check(proxy.get_meta("saved_inventory") == before and not main._dropped_items.any(func(d): return d.id == id),
 		"reconnecting before inventory sync cannot recover an eaten item")
+	await check_orchard(main, client, observer, eater, other)
 	await check_player_drops(main, client, observer, other)
 	await check_cave_camp(main, client, observer)
 	b.client_world = null
 	observer.free()
+
+func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker: Actor, other: Actor) -> void:
+	var terrain: West = load(West.FILE)
+	var p := Vector3.INF
+	for tree in terrain.fruit_trees:
+		var root_pos := Vector3(tree.x,tree.y,tree.z)
+		if tree.w == 0 and root_pos.distance_to(West.MILL) < 30:
+			p = root_pos
+			break
+	check(p.is_finite(), "sawmill has an orange tree")
+	if not p.is_finite():
+		return
+	var id := "pick_fruit_%d" % main._tree_slot_id(p)
+	var proxy: Node3D = main.server_proxies[client.net.get_my_id()]
+	var rival: Node3D = main.server_proxies[observer.net.get_my_id()]
+	var inventory: Array = proxy.get_meta("saved_inventory")
+	proxy.set_meta("saved_inventory", [{"name":"Naranja", "type":"food", "quantity":1}])
+	var late := TestMain.new()
+	root.add_child(late)
+	var dedicated: bool = main.net.is_dedicated_server
+	main.net.is_dedicated_server = true
+	for world in [main, client, observer, late]:
+		world.west_terrain = terrain
+		world._create_fruit_tree(p,0)
+		if not world.world_actions_by_id.has(id):
+			check(false,"the western orchard exists on every peer")
+			return
+	for actor in [picker,other,proxy,rival]:
+		actor.position = p+Vector3.BACK*1.6
+	var drops := func(): return main._dropped_items.filter(func(d): return str(d.id).begins_with("fruit_"))
+	var tree: WorldAction = main.world_actions_by_id[id]
+	var local: WorldAction = client.world_actions_by_id[id]
+	var remote: WorldAction = observer.world_actions_by_id[id]
+	# The four copies share a physics space. Each reach check excludes its
+	# own trunk, but the other three copies would act like walls.
+	for view in [main, client, observer, late]:
+		view.world_actions_by_id[id].collision_layer = 0
+	var pid: int = client.net.get_my_id()
+	check(not main._harvest_fruit(id, pid) and not main._net_item_dropped(
+		"fruit_unclaimed", "Naranja", "food", .2, 1, 20.0, p, Color.TRANSPARENT, pid),
+		"a client cannot commit without a reservation or submit its own harvest drops")
+	check(not main._net_item_dropped("drop_extra", "Naranja", "food", .2, 2, 20.0, p, Color.TRANSPARENT, pid),
+		"an ordinary inventory drop cannot create extra oranges")
+	proxy.position = p + Vector3.BACK * 4.5
+	check(not main._claim_world_pickup(id, pid), "the server uses body reach, not camera range")
+	proxy.position = p + Vector3.FORWARD * 1.6
+	check(not main._claim_world_pickup(id, pid), "the server rejects a tree behind the picker")
+	proxy.position = picker.position
+	client.handle_world_action(local,picker)
+	check(await wait_for(func(): return main._pickup_claims.get(id) == client.net.get_my_id()),"fruit tree reserved during the gesture")
+	proxy.position.x += 12
+	check(await wait_for(func(): return not picker._interact_busy and not main._pickup_claims.has(id),5000)
+		and drops.call().is_empty() and local.get_meta("fruit_ready_time") == 0.0, "a picker who left the tree gets no fruit or cooldown")
+	proxy.position = picker.position
+	observer._world_resources_ready = false
+	client.handle_world_action(local,picker)
+	check(await wait_for(func(): return main._pickup_claims.get(id) == client.net.get_my_id()), "picker retries after returning")
+	await observer.handle_world_action(remote,other)
+	check(await wait_for(func(): return not picker._interact_busy and not main._pickup_claims.has(id),5000), "winning fruit claim committed and released")
+	var ready: float = tree.get_meta("fruit_ready_time")
+	var fruit: Array = drops.call()
+	check(fruit.size() == 2 and ready > Time.get_unix_time_from_system()+295.0 and absf(local.get_meta("fruit_ready_time")-ready) < 1.0,
+		"one authoritative crop of two oranges and a five minute cooldown")
+	check(proxy.get_meta("saved_inventory").size() == 1,"harvest is not a drop from the picker's own inventory")
+	check(not main._claim_world_pickup(id,observer.net.get_my_id()), "a new claim cannot bypass ripening")
+	observer._world_resources_ready = true
+	observer.net.flush_regrowth_events(observer)
+	late._net_sync_world_state([],main._world_state_drops(),[],[],[],[],[],main._resource_regrowth_state())
+	for view in [client,observer,late]:
+		check(absf(view.world_actions_by_id[id].get_meta("fruit_ready_time")-ready) < 1.0 and fruit.size() == 2
+			and fruit.all(func(d): return view.world_actions_by_id.has(d.id) and view.world_actions_by_id[d.id].can_eat_from_ground()),
+			"picker, loading observer and late joiner have the same deadlines and edible fruit")
+	if fruit.size() == 2 and observer.world_actions_by_id.has(fruit[0].id):
+		var picked: String = fruit[0].id
+		var old_inventory: Array = rival.get_meta("saved_inventory")
+		rival.set_meta("saved_inventory", [])
+		other.position = fruit[0].pos + Vector3.RIGHT
+		rival.position = other.position
+		var orange: WorldAction = observer.world_actions_by_id[picked]
+		other.inventory.max_weight = 0.0
+		await observer.handle_world_action_collect(orange, other)
+		check(await wait_for(func(): return not main._pickup_claims.has(picked)) and not orange.depleted
+			and drops.call().size() == 2 and rival.get_meta("saved_inventory").is_empty(),
+			"a full pack leaves both oranges on the ground")
+		other.inventory.max_weight = 18.0
+		observer.handle_world_action_collect(orange, other)
+		check(await wait_for(func(): return main._pickup_claims.get(picked) == observer.net.get_my_id()),
+			"orange is reserved during pickup")
+		rival.position.x += 12
+		check(await wait_for(func(): return not other._interact_busy and not main._pickup_claims.has(picked), 5000)
+			and not other.inventory.has_item_name("Naranja") and rival.get_meta("saved_inventory").is_empty()
+			and not orange.depleted and drops.call().size() == 2,
+			"an orange refused at commit is not granted locally or on reconnect")
+		rival.position = other.position
+		if not orange.depleted:
+			await observer.handle_world_action_collect(orange, other)
+		check(await wait_for(func(): return client.is_action_depleted(picked) and not main._pickup_claims.has(picked))
+			and other.inventory.has_item_name("Naranja") and rival.get_meta("saved_inventory").size() == 1
+			and rival.get_meta("saved_inventory")[0].name == "Naranja", "the other player can take one orange and reconnect with it")
+		late._net_sync_world_state([picked],main._world_state_drops(),[],[],[],[],[],main._resource_regrowth_state())
+		check(drops.call().size() == 1 and not late.world_actions_by_id.has(picked)
+			and late.world_actions_by_id.has(fruit[1].id) and absf(late.world_actions_by_id[id].get_meta("fruit_ready_time")-ready) < 1.0,
+			"resync preserves the uncollected orange without refilling the tree")
+		check(not main._net_item_picked_up(fruit[1].id, pid), "fallen fruit still needs a pickup reservation")
+		picker.position = fruit[1].pos + Vector3.LEFT
+		proxy.position = picker.position
+		var hunger: float = picker.stats.hunger
+		await client.handle_world_action_eat(client.world_actions_by_id[fruit[1].id], picker)
+		check(await wait_for(func(): return observer.is_action_depleted(fruit[1].id))
+			and picker.stats.hunger == hunger + 20.0 and not picker.inventory.has_item_name("Naranja")
+			and proxy.get_meta("saved_inventory").size() == 1, "the second orange is eaten, not stored")
+		picker.position = p + Vector3.BACK * 1.6
+		proxy.position = picker.position
+		rival.set_meta("saved_inventory", old_inventory)
+	var fake := {"id":"fruit_unclaimed", "name":"Naranja", "type":"food", "pos":p}
+	check(not main._net_world_action_completed("", [fake], "", Vector3.ZERO, pid),
+		"other world actions cannot supply a client-created crop")
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2, 2.2, .1)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.position = p + Vector3(0, 1.1, 1.0)
+	tree.set_meta("fruit_ready_time", Time.get_unix_time_from_system() - 1)
+	check(main._claim_world_pickup(id, pid), "the tree is available after ripening")
+	main.add_child(wall)
+	await physics_frame
+	await physics_frame
+	check(not main._harvest_fruit(id, pid), "a barrier during the gesture prevents the server harvest")
+	wall.free()
+	check(not main._apply_ground_craft_state(id, 0, 0.0, pid), "a craft cannot consume a fruit tree")
+	main._pickup_claim_until[id] = Time.get_ticks_msec() - 1
+	check(not main._harvest_fruit(id, pid), "an expired claim cannot harvest a ripe tree")
+	client.net.release_pickup_claim.rpc_id(1, id)
+	check(await wait_for(func(): return not main._pickup_claims.has(id)), "interrupted fruit claim released")
+	var cell := West.forage_cell(West.MILL)
+	var cap: Vector3 = terrain.mushrooms[cell][0]
+	var mushroom := West.mushroom_id(cap)
+	for view in [main, client, observer]:
+		view._west_mushroom_cells[cell] = true
+		view._create_mushroom_pickup(mushroom, cap)
+	proxy.position = cap + Vector3.FORWARD
+	check(not main._claim_world_pickup(mushroom, pid), "a player cannot reserve a mushroom behind them")
+	proxy.position = cap + Vector3.BACK
+	picker.position = proxy.position
+	check(not main._net_item_picked_up(mushroom, pid) and not main._net_world_action_completed(mushroom, [], "", cap, pid),
+		"a mushroom cannot be depleted without its own reservation")
+	await client.handle_world_action_collect(client.world_actions_by_id[mushroom], picker)
+	check(await wait_for(func(): return observer._mushroom_regrow.has(mushroom) and not main._pickup_claims.has(mushroom))
+		and picker.inventory.has_item_name("Seta amanita") and main.is_action_depleted(mushroom)
+		and absf(observer._mushroom_regrow[mushroom].until - main._mushroom_regrow[mushroom].until) < .01,
+		"picking a western mushroom shares one real-day deadline")
+	main.net.is_dedicated_server = dedicated
+	proxy.set_meta("saved_inventory",inventory)
+	for actor in [picker,other,proxy,rival]:
+		actor.position = Vector3.ZERO
+	late.free()
 
 func check_cave_camp(main: TestMain, client: TestMain, observer: TestMain) -> void:
 	var id := "cave_cache_north"
@@ -955,8 +1115,10 @@ func run() -> void:
 		proxy.set_meta("saved_inventory", [])
 		main.server_proxies[id] = proxy
 	var gesture := PlayerController.GroundGesture.packet("pickup", "floor|test", "Seta amanita", "food", 0.7)
-	a.sync_player_state.rpc_id(1, aid, Vector3.ZERO, 0.0, gesture, "", "", "")
+	# Poses use unreliable_ordered. Send at the real 20 Hz cadence instead
+	# of requiring one particular datagram to survive the initial sync.
 	for _wait in range(40):
+		a.sync_player_state.rpc_id(1, aid, Vector3.ZERO, 0.0, gesture, "", "", "")
 		await create_timer(0.05).timeout
 		if str(server.players[aid].get("anim", "")) == gesture and str(b.players.get(aid, {}).get("anim", "")) == gesture:
 			break

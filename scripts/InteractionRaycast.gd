@@ -23,7 +23,7 @@ func get_interactable(player: Node3D, camera: Camera3D, screen_offset := Vector2
 	var collider: Object = _get_collider_from_camera(player, camera, screen_offset)
 	if collider != null:
 		var target: Object = _find_interactable_owner(collider)
-		if target != null and _is_close_enough(player, target):
+		if target != null and within_reach(player, target, interaction_distance):
 			return target
 	# Fallback: find nearest interactable within interaction distance
 	return _find_nearest_interactable(player)
@@ -36,7 +36,7 @@ func get_aimed_interactable(player: Node3D, camera: Camera3D, screen_offset := V
 	if collider == null:
 		return null
 	var target: Object = _find_interactable_owner(collider)
-	if target != null and _is_close_enough(player, target):
+	if target != null and within_reach(player, target, interaction_distance):
 		return target
 	return null
 
@@ -56,12 +56,9 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	var aim_point: Vector2 = viewport.get_visible_rect().size * 0.5 + screen_offset
 	var origin: Vector3 = camera.project_ray_origin(aim_point)
 	var direction := camera.project_ray_normal(aim_point)
-	var west_water := player.global_position.x <= GameConst.WEST_SEAM and direction.y < 0.0
-	var distance := camera_trace_distance
-	if west_water:
-		# The third-person boom alone can use up the normal seven-metre trace.
-		# Extend the sight line, not the player's reach or the pickup trace.
-		distance = maxf(distance, origin.distance_to(player.global_position) + interaction_distance)
+	# The third-person boom alone can use up the normal seven-metre trace.
+	# Foraging and water need the sight line to reach beyond the player.
+	var distance := maxf(camera_trace_distance, origin.distance_to(player.global_position) + interaction_distance)
 	var end := origin + direction * distance
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end)
 	query.collide_with_areas = true
@@ -70,16 +67,21 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	_collect_child_collision_rids(player, exclude_rids)
 	query.exclude = exclude_rids
 	var result: Dictionary = camera.get_world_3d().direct_space_state.intersect_ray(query)
-	if west_water:
+	if player.global_position.x <= GameConst.WEST_SEAM and direction.y < 0.0:
 		var world := player.get_tree().current_scene
 		if world != null and world.has_method("west_water_target"):
 			# Stop at the first solid, including a rock or a pier over the water.
 			var water: WorldAction = world.west_water_target(player,origin,result.get("position",end),interaction_distance)
 			if water != null:
 				return water
-		if not result.is_empty() and origin.distance_to(result.position) > camera_trace_distance:
+	var hit: Object = result.get("collider")
+	if hit is WorldAction and hit.action_type in ["pick_fruit", "eat_food"]:
+		if not faces_forage(player.global_position, hit.global_position, -player.global_basis.z):
 			return null
-	return result.get("collider", null)
+		return hit if has_line_of_sight(player, hit) else null
+	if hit != null and origin.distance_to(result.position) > camera_trace_distance:
+		return null
+	return hit
 
 func _find_interactable_owner(node: Object) -> Object:
 	var cursor: Object = node
@@ -89,11 +91,11 @@ func _find_interactable_owner(node: Object) -> Object:
 		cursor = cursor.get_parent() if cursor is Node else null
 	return null
 
-func _collect_child_collision_rids(node: Node, rids: Array[RID]) -> void:
+static func _collect_child_collision_rids(node: Node, rids: Array[RID]) -> void:
 	for child in node.find_children("*", "CollisionObject3D", true, false):
 		rids.append((child as CollisionObject3D).get_rid())
 
-func _is_close_enough(player: Node3D, target: Object) -> bool:
+static func within_reach(player: Node3D, target: Object, distance: float) -> bool:
 	if player == null or not target is Node3D:
 		return false
 	var target_pos := (target as Node3D).global_position
@@ -101,7 +103,7 @@ func _is_close_enough(player: Node3D, target: Object) -> bool:
 	if absf(target_pos.y - player_pos.y) > 2.0:
 		return false
 	if target is WorldAction and target.action_type == "pickup_item":
-		var reach := minf(interaction_distance, 2.0)
+		var reach := minf(distance, 2.0)
 		return player_pos.distance_squared_to(target_pos) <= reach * reach
 	var flat_distance_squared := Vector2(player_pos.x, player_pos.z).distance_squared_to(Vector2(target_pos.x, target_pos.z))
 	# árboles y arbustos requieren estar muy cerca
@@ -119,7 +121,7 @@ func _is_close_enough(player: Node3D, target: Object) -> bool:
 			if child is CollisionShape3D and (child as CollisionShape3D).shape is BoxShape3D:
 				var box := (child as CollisionShape3D).shape as BoxShape3D
 				reach_padding = max(reach_padding, max(box.size.x, box.size.z) * 0.5)
-	var padded_reach := interaction_distance + reach_padding
+	var padded_reach := distance + reach_padding
 	return flat_distance_squared <= padded_reach * padded_reach
 
 func _refresh_props(tree: SceneTree, count: int) -> void:
@@ -142,7 +144,7 @@ func _nearby_props(player: Node3D) -> Array:
 		if not is_instance_valid(node) or not node.is_inside_tree() or not node.is_in_group("interactable"):
 			_refresh_props(tree, count)
 			return _nearby_props(player)
-		if node is Node3D and _is_close_enough(player, node):
+		if node is Node3D and within_reach(player, node, interaction_distance):
 			nearby.append(node)
 	return nearby
 
@@ -152,7 +154,7 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 	var player_pos := player.global_position
 	var candidates := _nearby_props(player)
 	for action in WorldAction.get_nearby_interactables(player_pos, 2.0, interaction_distance):
-		if action.is_in_group("interactable") and _is_close_enough(player, action):
+		if action.is_in_group("interactable") and within_reach(player, action, interaction_distance):
 			candidates.append(action)
 	# Tree-order comparisons walk ancestors. Sorting every distant bed, door
 	# and container in the city at 10 Hz cost several milliseconds per prompt.
@@ -205,7 +207,7 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 					best_dist = total_dist
 					best = node
 					continue
-			if not _has_line_of_sight(player, node):
+			if not has_line_of_sight(player, node):
 				continue
 			var dir_to_node2 := (node_pos - player_pos)
 			dir_to_node2.y = 0.0
@@ -220,14 +222,20 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 			best = node
 	return best
 
-func _has_line_of_sight(player: Node3D, target: Node3D) -> bool:
+static func faces_forage(origin: Vector3, target: Vector3, forward: Vector3) -> bool:
+	# The camera can see behind the player. Allow food directly at their feet.
+	var offset := target - origin
+	offset.y = 0.0
+	return forward.is_finite() and (offset.length_squared() <= .2 * .2 or forward.dot(offset) >= 0.0)
+
+static func has_line_of_sight(player: Node3D, target: Node3D) -> bool:
 	var space_state := player.get_world_3d().direct_space_state
 	if space_state == null:
 		return true
 	var from: Vector3 = player.global_position + Vector3(0, 1.0, 0)
 	var to: Vector3 = target.global_position + Vector3(0, 1.0, 0)
-	# Adjust target point to center of collision box if available
-	if target is CollisionObject3D:
+	# Test the trunk at arm height, not the top of its tall collision box.
+	if target is CollisionObject3D and not (target is WorldAction and target.action_type == "pick_fruit"):
 		for child in (target as Node).get_children():
 			if child is CollisionShape3D and (child as CollisionShape3D).shape is BoxShape3D:
 				var col := child as CollisionShape3D
@@ -237,7 +245,10 @@ func _has_line_of_sight(player: Node3D, target: Node3D) -> bool:
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
-	var exclude_rids: Array[RID] = [player.get_rid()]
+	# The dedicated server represents a player with a plain Node3D.
+	var exclude_rids: Array[RID] = []
+	if player is CollisionObject3D:
+		exclude_rids.append(player.get_rid())
 	_collect_child_collision_rids(player, exclude_rids)
 	if target is CollisionObject3D:
 		exclude_rids.append((target as CollisionObject3D).get_rid())
