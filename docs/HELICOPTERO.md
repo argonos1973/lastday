@@ -106,7 +106,9 @@ para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
 bots tras restaurar dos vuelos en curso. Con `--autonomous` dos bots
 eligen sus destinos sin recibir una orden de vuelo, exploran y vuelven.
 Con `--routes` salen de cada base continental hacia las cinco islas y
-hacia la otra zona del continente. Con `--west` se prueban las seis rutas
+hacia la otra zona del continente. En Bajo de Sal vuelven desde el norte
+por ambos lados del recinto hasta la puerta sur. Si el piloto muere a pie,
+termina el viaje y queda libre el aparato. Con `--west` se prueban las seis rutas
 de Valdebruma y el vuelo de un jugador mojado desde Cima hasta el aterrizaje
 en San Miguel bajo la lluvia. No escribe partidas.
 

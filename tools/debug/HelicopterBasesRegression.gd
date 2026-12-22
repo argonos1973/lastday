@@ -276,10 +276,13 @@ func _routes(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 				and not mgr._bot_stranded_at_sea(b), "%s landed on terrain near %s: %s" % [heli.name, goal, heli.position])
 			if failures:
 				return
-			if goal == Coast.CAY:
-				# Replay two walks back from outside the walls. A tent corner
-				# inside the compound is not a shortcut to the side gate.
-				b.pos = Vector3(798.56, 0, 720.41) if i == 0 else Vector3(771.3, 0, 659.9)
+			if goal in [Coast.CAY, Coast.SALT_ISLAND]:
+				# Return from outside the walls. Salt has only a south gate;
+				# replay the stranded pilot's position and its eastern mirror.
+				if goal == Coast.SALT_ISLAND:
+					b.pos = Vector3(926.49 if i == 0 else 953.51, 0, 498.16)
+				else:
+					b.pos = Vector3(798.56, 0, 720.41) if i == 0 else Vector3(771.3, 0, 659.9)
 				b.pos.y = mgr._ground_y(b.pos.x, b.pos.z)
 				b.proxy.global_position = b.pos
 			mgr._move_bot_towards(b, starts[i], 3.5, DT, "walk")

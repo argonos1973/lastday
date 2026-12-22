@@ -234,6 +234,14 @@ func run() -> void:
 	check(heli.landed and heli.occupant == 0 and heli.reserved_by == 0
 		and b.get("_flight_journey", {}).get("stage") == "ashore" and heli.can_board_from(b.proxy.global_position),
 		"A save at touchdown resumes with a walk-off, not a second takeoff")
+	if b.has("_flight_journey"):
+		b.proxy.global_position = heli.position + Vector3.LEFT * 12.0
+		mgr.flight_travel.travel(mgr, b, b._flight_journey.home, .05)
+		check(heli.reserved_by == 901 and heli.occupant == 0, "The returning pilot has reserved the empty aircraft")
+		mgr._kill_bot(b, "dehydrated")
+		heli._physics_process(.05)
+		check(heli.reserved_by == 0 and not b.has("_flight_journey") and mgr.flight_travel.save_journey(mgr, heli).is_empty(),
+			"Death on the walk back releases the aircraft and ends the journey")
 	print("BOT_FLIGHT_ERRORS=", failures)
 	world.free()
 	quit(int(failures > 0))

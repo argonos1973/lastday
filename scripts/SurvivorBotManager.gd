@@ -8440,6 +8440,7 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	_evolve_personality(b, "death", 0.6)
 	_ai_save_memory()
 	proxy.set_meta("proxy_dead", true)
+	b.erase("_flight_journey")
 	proxy.remove_from_group("net_player_proxy")
 	proxy.add_to_group("interactable")
 	b["anim"] = "dead_melee" if death_kind == "melee" else "dead"

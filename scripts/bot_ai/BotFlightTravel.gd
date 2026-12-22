@@ -316,6 +316,18 @@ func _gate_approach(heli, cur: Vector3) -> Array:
 			else:
 				outward = Vector3.BACK
 				gate = base.origin + outward * half.y
+				# Salt has no rear gate. Round the nearer end of the north
+				# wall before following the outside of the camp to the south.
+				if cur.z < bounds.end.y:
+					var outer := bounds.grow(4.0)
+					var side_x := outer.position.x if cur.x < base.origin.x else outer.end.x
+					if cur.z < bounds.position.y and absf(cur.x - base.origin.x) < half.x:
+						var rear := Vector3(side_x, 0, outer.position.y)
+						rear.y = Coast.EastCoastDepth.ground_height(rear)
+						path.append(rear)
+					var front := Vector3(side_x, 0, outer.end.y)
+					front.y = Coast.EastCoastDepth.ground_height(front)
+					path.append(front)
 			break
 	if not gate.is_finite():
 		return []
