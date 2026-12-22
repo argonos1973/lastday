@@ -8,6 +8,7 @@ const Trees = preload("res://scripts/FlightTrees.gd")
 const ORIGIN := Vector2(GameConst.MOUNTAIN_WEST, GameConst.MOUNTAIN_NORTH)
 const TILE := 256
 const STEP := 4
+const ROOT_SPACING := 3.45
 const FORAGE_CELL := 64.0
 const MUSHROOM_PREFIX := "mushroom_west_"
 const COLUMNS := int((GameConst.WEST_SEAM - ORIGIN.x) / TILE)
@@ -80,6 +81,13 @@ const DRINK_BANKS := [Vector2(-684,-26.18), Vector2(-1448,54.3), Vector2(-2736,2
 
 static func contains(p: Vector3) -> bool:
 	return p.x <= GameConst.WEST_SEAM and p.x >= ORIGIN.x and p.z >= ORIGIN.y and p.z <= GameConst.MOUNTAIN_SOUTH
+
+static func woodland_noise() -> FastNoiseLite:
+	var noise := FastNoiseLite.new()
+	noise.seed = GameConst.WORLD_SEED + 590
+	noise.frequency = .008
+	noise.fractal_octaves = 3
+	return noise
 
 static func forage_cell(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x/FORAGE_CELL), floori(p.z/FORAGE_CELL))

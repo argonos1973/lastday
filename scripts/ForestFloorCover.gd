@@ -1,10 +1,29 @@
 extends RefCounted
 ## Canopy litter mask: generated once from the real forest, no gameplay changes.
+const West = preload("res://scripts/WestTerrain.gd")
+const OVERLAP := 96.0
+
+static func extend_apron(terrain: West, trees: Array) -> void:
+	# Fade the mainland floor into the baked survey. Only read the first
+	# column of sectors, never index all of Valdebruma for loose leaves.
+	for key: Vector2i in terrain.trees:
+		if (key.x+.5)*West.TILE < GameConst.WEST_SEAM-OVERLAP:
+			continue
+		for stand: PackedVector4Array in terrain.trees[key].values():
+			for site: Vector4 in stand:
+				var depth := GameConst.WEST_SEAM-site.x
+				if depth < OVERLAP * (.25 + .75 * (hash(site) & 65535) / 65535.0):
+					trees.append(Vector3(site.x,site.y,site.z))
+
 static func apply(world: Node3D, positions: Array) -> void:
 	var minimum := Vector2(-world.MAP_EXTENT,-world.MAP_EXTENT)
-	var span := Vector2(world.MAP_EXTENT*2.0,world.MAP_EXTENT+preload("res://scripts/CityExpansion.gd").SOUTH_LIMIT)
+	var maximum := Vector2(world.MAP_EXTENT,GameConst.SOUTH_TERRAIN_END)
+	if world.west_terrain != null:
+		minimum = Vector2(GameConst.WEST_SEAM-OVERLAP,GameConst.MOUNTAIN_NORTH-12)
+		maximum.y = GameConst.MOUNTAIN_SOUTH+12
+	var span := maximum - minimum
 	# Keep canopy pixels roughly square and at most two metres as the map grows.
-	var size := Vector2i(512, 16 * ceili(span.y / 32.0))
+	var size := Vector2i(16 * ceili(span.x / 32.0), 16 * ceili(span.y / 32.0))
 	var image := Image.create(size.x,size.y,false,Image.FORMAT_R8)
 	var pixel_size := span / Vector2(size)
 	var radius_pixels := Vector2(11.0,11.0) / pixel_size

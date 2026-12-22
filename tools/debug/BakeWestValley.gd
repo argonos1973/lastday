@@ -5,7 +5,7 @@ const Sites = preload("res://scripts/WestSites.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/west_surface.res"
 const CLIFF_SURVEY := "res://outputs/Valle-Oeste/escarpes.json"
-const ROOT_SPACING := 3.45
+const ROOT_SPACING := West.ROOT_SPACING
 const SPINE := [
 	Vector3(-640,.1,-16), Vector3(-728,3,-16), Vector3(-872,17,35),
 	Vector3(-1056,34,-42), Vector3(-1220,44,51), Vector3(-1332,41,145),
@@ -58,7 +58,7 @@ const SPRINGS := [
 var data := West.new()
 var pines: Dictionary[Vector2i, PackedVector4Array] = {}
 var noise := FastNoiseLite.new()
-var foliage := FastNoiseLite.new()
+var foliage := West.woodland_noise()
 var masks := Image.create_empty(West.NX, West.NZ, false, Image.FORMAT_RGB8)
 
 func _initialize() -> void:
@@ -68,9 +68,6 @@ func _bake() -> void:
 	noise.seed = GameConst.WORLD_SEED + 408
 	noise.frequency = 1.0
 	noise.fractal_octaves = 5
-	foliage.seed = GameConst.WORLD_SEED + 590
-	foliage.frequency = .008
-	foliage.fractal_octaves = 3
 	data.heights.resize(West.NX * West.NZ)
 	_grade_road()
 	_grade_river()

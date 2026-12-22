@@ -47,11 +47,10 @@ func check_presentation(world: World, phase: String) -> void:
 	print("DEDICATED ", phase, " visuals=", visuals.size(), " sounds=", sounds.size(), " cached=", cached)
 	check(visuals.is_empty() and sounds.is_empty() and cached.is_empty(), phase + ": server loaded presentation resources")
 
-func generate_world() -> World:
+func generate_world(world: World = World.new()) -> World:
 	var network := root.get_node("NetworkManager")
 	network.is_dedicated_server = true
 	network.is_host = true
-	var world := World.new()
 	world.net = network
 	root.add_child(world)
 	current_scene = world
@@ -72,7 +71,25 @@ func generate_world() -> World:
 	return world
 
 func run() -> void:
-	var world := await generate_world()
+	var world := World.new()
+	# The HP preloads cuts before either forest exists. These two saved roots
+	# straddle the join: a visible sapling must not be a full rotor obstacle.
+	var cuts := [Vector3(-639.206,.1,550.793), Vector3(-646.511,.125,551.417)]
+	var now := Time.get_unix_time_from_system()
+	for p: Vector3 in cuts:
+		var id := "fell_tree_%d" % world._tree_slot_id(p)
+		world._depleted_action_ids.append(id)
+		world._legit_cut_trees.append(id)
+		world.TreeRegrowth.start(world, id, p, now - world.TreeRegrowth.GROW_SECONDS * .5)
+	await generate_world(world)
+	for p: Vector3 in cuts:
+		var id := "fell_tree_%d" % world._tree_slot_id(p)
+		var tree := world._tree_entry_for_action(id)
+		check(not tree.is_empty() and tree.pos.distance_to(p) < .005, "Saved tree lost its ID at " + str(p))
+		check(world._felled_tree_positions.has(world._tree_mm_slot_key(p)), "Cut tree blocks flight after restart at " + str(p))
+	world.TreeRegrowth.tick(world, now + world.TreeRegrowth.GROW_SECONDS, true)
+	for p: Vector3 in cuts:
+		check(not world._felled_tree_positions.has(world._tree_mm_slot_key(p)), "Regrown tree lost collision at " + str(p))
 	var network := world.net as Node
 	var animals := get_nodes_in_group("wildlife")
 	var collisions := world.find_children("*", "CollisionShape3D", true, false)

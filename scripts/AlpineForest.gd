@@ -4,6 +4,7 @@ extends RefCounted
 
 const Mountain = preload("res://scripts/HighMountainZone.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
+const West = preload("res://scripts/WestTerrain.gd")
 const JUNIPER := 6
 const MODELS := {Trees.PINE: "Pine", Trees.WIND_PINE: "WindPine", Trees.FIR: "Fir", JUNIPER: "Juniper"}
 const ASSETS := "res://assets/models/environment/pines/"
@@ -108,8 +109,9 @@ func index_harvest(world) -> void:
 		world._index_tree_action(tree, true)
 	pending_actions.clear()
 
-func scatter_pass(world, server_only: bool) -> void:
-	# The old outer apron, between the two seeded forests, was bare ground.
+func scatter_pass(world, server_only: bool) -> Array:
+	# Keep the original pass saplings and their harvest IDs. Infill only
+	# after both forests and these small conifers occupy the shared grid.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GameConst.WORLD_SEED ^ 0x50415353
 	var trunks := []
@@ -122,9 +124,63 @@ func scatter_pass(world, server_only: bool) -> void:
 			continue
 		_plant(world,p,Vector3.UP*p.y,trunks,true,server_only)
 	index_harvest(world)
+	var batches := []
+	for i in maxi(2, world._forest_tree_meshes.size()):
+		batches.append([])
+	_fill_apron(world,trunks,batches,server_only)
+	index_harvest(world)
 	if not server_only:
-		flush(world,world,true)
+		world._append_forest_multimeshes(batches)
 		world._create_forest_collision(trunks)
+	return trunks
+
+func _fill_apron(world, trunks: Array, batches: Array, server_only: bool) -> void:
+	var rng := RandomNumberGenerator.new()
+	var woods := West.woodland_noise()
+	# Overlap the original planting limit by ten metres, not a wildlife clamp.
+	var end: float = -world.MAP_EXTENT * .98 + 10.0
+	for z in range(int(GameConst.MOUNTAIN_NORTH),int(GameConst.MOUNTAIN_SOUTH),West.STEP):
+		for x in range(int(GameConst.WEST_SEAM),int(end),West.STEP):
+			rng.seed = hash(Vector2i(x,z)) ^ GameConst.WORLD_SEED
+			var p := Vector3(x+rng.randf_range(.05,West.STEP-.05),0,z+rng.randf_range(.05,West.STEP-.05))
+			var edge := minf(p.z-GameConst.MOUNTAIN_NORTH,GameConst.MOUNTAIN_SOUTH-p.z)
+			if edge < 2.0:
+				continue
+			# Continue the western stands, thinning towards the older, shorter
+			# forest. Vary the transition distance rather than planting a row.
+			var patch := woods.get_noise_2d(p.x,p.z) + .42*_groves.get_noise_2d(p.x,p.z)
+			var east := smoothstep(GameConst.WEST_SEAM,end,p.x + 52*patch)
+			var density := lerpf(.72,.18,east) * lerpf(.16,1.0,smoothstep(-.59,.07,patch))
+			if rng.randf() > density or crowded(world,p,West.ROOT_SPACING):
+				continue
+			if world._is_near_road(p,4.0) or world._is_inside_river_band(p,West.Course.BANK) \
+					or world._is_near_house(p,3.0) or world._is_in_no_grass_area(p,1.0) \
+					or world._is_near_wildlife_blocker(p,.6) or Mountain.blocks_vegetation(p):
+				continue
+			p.y = world._get_ground_height(p)
+			var dx: float = world._get_ground_height(p+Vector3.RIGHT)-world._get_ground_height(p-Vector3.RIGHT)
+			var dz: float = world._get_ground_height(p+Vector3.BACK)-world._get_ground_height(p-Vector3.BACK)
+			var slope := Vector2(dx,dz).length()*.5
+			if slope > .85 or p.y > TIMBERLINE:
+				continue
+			var exposure := smoothstep(.18,.8,slope + p.y/TIMBERLINE)
+			var variant := Trees.FOREST
+			var scale := lerpf(.78,1.45,pow(rng.randf(),.65)) * lerpf(1.0,.84,east)
+			if rng.randf() < lerpf(.23,1.0,exposure):
+				variant = Trees.WIND_PINE if rng.randf() < .15+exposure*.6 else (Trees.PINE if rng.randf() < .64 else Trees.FIR)
+				scale = rng.randf_range(7.2,13.8)*lerpf(1.0,.48,exposure)
+			elif rng.randf() < Trees.BIRCH_WEIGHT:
+				variant = Trees.BIRCH
+			var xf := West.tree_transform(Vector4(p.x,p.y,p.z,scale),variant)
+			world._register_batched_tree(variant,xf,true)
+			heights[p] = scale * Trees.TOP[variant]
+			if not server_only:
+				trunks.append(p)
+				ground_normals[p] = Vector3(-dx,2,-dz).normalized()
+				if variant < Trees.PINE:
+					batches[variant].append(xf)
+				else:
+					_queue(variant,xf)
 
 func scatter_massif(world, parent: Node3D, server_only: bool) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -165,16 +221,28 @@ func mesh_for(variant: int) -> ArrayMesh:
 		distant.shader = material.shader
 		distant.set_shader_parameter("atlas", load(ASSETS + "alpine_crowns.png"))
 		distant.set_shader_parameter("distant", true)
+		var row := 0
 		for id in MODELS:
 			var mesh: ArrayMesh = pack.get_node(MODELS[id]).mesh.duplicate()
 			mesh.surface_set_material(0, material)
 			_meshes[id] = mesh
-			_crowns[id] = _juniper_crown(material) if id == JUNIPER else projected_crown(id, _crowns.size(), distant)
+			_crowns[id] = _juniper_crown(material) if id == JUNIPER else projected_crown(id, row, distant)
+			row += 1
 		pack.free()
 	return _meshes[variant]
 
 func crown_for(variant: int) -> ArrayMesh:
-	if _crowns.is_empty():
+	if _crowns.has(variant):
+		return _crowns[variant]
+	if variant < Trees.PINE:
+		# The two forests share the same Z-up pack, including at flight LOD.
+		var material := ShaderMaterial.new()
+		material.shader = load("res://shaders/alpine_pine.gdshader")
+		material.set_shader_parameter("atlas", load(WEST_CROWNS))
+		material.set_shader_parameter("distant", true)
+		material.set_shader_parameter("pack_height", Trees.TOP[variant])
+		_crowns[variant] = projected_crown(variant, variant, material)
+	else:
 		mesh_for(variant)
 	return _crowns[variant]
 
@@ -267,8 +335,10 @@ func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, harvest
 		mm.mesh = mesh_for(variant)
 		mm.instance_count = cell.size()
 		var bounds := AABB(transforms[cell[0]].origin, Vector3.ZERO)
+		var tall := false
 		for j in cell.size():
 			var xf: Transform3D = transforms[cell[j]]
+			tall = tall or xf.basis.y.length_squared() > 6.0 * 6.0
 			mm.set_instance_transform(j, xf)
 			bounds = bounds.expand(xf.origin)
 			if harvest and not shrubs:
@@ -279,8 +349,11 @@ func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, harvest
 		var node := MultiMeshInstance3D.new()
 		node.name = ("MountainJuniperMM_" if shrubs else "MountainAlpineForestMM_") + "%d_%d" % [variant, i]
 		node.multimesh = mm
-		node.visibility_range_end = 160.0 if shrubs else 390.0
-		node.visibility_range_end_margin = 12.0
+		# Full-size conifers follow the same horizon as the neighbouring
+		# mainland crowns. Keep the shorter range for alpine scrub and saplings.
+		if not tall:
+			node.visibility_range_end = 160.0 if shrubs else 390.0
+			node.visibility_range_end_margin = 12.0
 		if ground_cover:
 			node.name = "CampJuniper_summit_%d" % i
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

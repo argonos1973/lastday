@@ -26,15 +26,12 @@ func run() -> void:
 			push_error("Leafy tree has no distant geometry")
 			errors += 1
 			continue
-		var atlas := false
-		for i in mesh.get_surface_count():
-			var mat := mesh.surface_get_material(i)
-			if mat is StandardMaterial3D:
-				atlas = atlas or mat.albedo_texture != null
-			elif mat is ShaderMaterial:
-				atlas = atlas or mat.get_shader_parameter("albedo_texture") != null
-		if not atlas or absf(mesh.get_aabb().size.z - float(entry.height)) > .05:
-			push_error("Distant tree lost its authored atlas or fitted height")
+		var mat := mesh.surface_get_material(0) as ShaderMaterial
+		# The detailed pack extends almost eight metres below the roots.
+		# Compare the actual crown tip, not the underground part of the AABB.
+		if mat == null or mat.get_shader_parameter("atlas") != load(world._alpine_forest.WEST_CROWNS) \
+				or absf(mesh.get_aabb().end.z - entry.aabb.end.z) > .05:
+			push_error("Distant tree lost its shared crown atlas or above-ground height")
 			errors += 1
 	world._flush_forest_multimeshes(batches)
 	var focus := Node3D.new()
@@ -74,6 +71,14 @@ func run() -> void:
 			if not batch.trunk.visible or batch.detailed != near or batch.leaves.visible != near or batch.leaves.cast_shadow != batch.trunk.cast_shadow or batch.trunk.multimesh.mesh != (entry.mesh if near else entry.multimesh_mesh):
 				push_error("Tree batch did not switch between detailed branches and distant atlas")
 				errors += 1
+	# Same horizontal offset as the last view but well outside the detailed
+	# ring in flight. Both sides of the pass must measure camera altitude.
+	focus.position.y = 230
+	world._update_forest_visibility()
+	for batch: Dictionary in world._forest_lod_batches:
+		if batch.detailed or not batch.trunk.visible or batch.leaves.visible:
+			push_error("The canopy directly below the aircraft did not switch to flight LOD")
+			errors += 1
 	if variants == 0 or world._forest_lod_batches.size() != variants: errors += 1
 	print("CLOUD_FOREST_LOD variants=", variants, " errors=", errors)
 	quit(1 if errors else 0)

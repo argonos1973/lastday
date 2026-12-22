@@ -45,11 +45,11 @@ static func build(world: Node3D, trees: Array) -> void:
 		var b := center+axis*1.2
 		var valid := true
 		for point in [a,center,b]:
-			if not world._can_place_ground_vegetation(point) or world._road_verge_growth(point)<.95: valid=false
+			if not world._can_place_forest_floor(point) or world._road_verge_growth(point)<.95: valid=false
 		if not valid: continue
-		a.y = world._get_exact_ground_y(a.x,a.z)
-		b.y = world._get_exact_ground_y(b.x,b.z)
-		var ground: float = world._get_exact_ground_y(center.x,center.z)
+		a.y = world._cover_surface_y(a)
+		b.y = world._cover_surface_y(b)
+		var ground: float = world._cover_surface_y(center)
 		# Reject uneven beds rather than leaving the wood suspended in mid-air.
 		if absf((a.y+b.y)*.5-ground)>.06 or absf(a.y-b.y)>.65: continue
 		center.y = (a.y+b.y)*.5+.025

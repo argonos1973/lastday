@@ -81,11 +81,17 @@ snapshots and Playwright before publishing the two monitor pages and scripts.
   the passenger has no walking velocity and the throttle is not replicated.
   Walking trunks are independent of the rotor and crown collision tests.
 - The bake retains the original 33,057 pines and firs and their harvest IDs.
-  Mainland trees, birches and windswept pines bring the total to 157,541,
-  plus 880 willows. Near sectors group each species into 64 m patches.
+  Mainland trees, birches and windswept pines bring the western total to
+  157,541, plus 880 willows. Near sectors group each species into 64 m
+  patches. A deterministic pass then adds 4,137 mixed trees along the whole
+  old apron without moving one existing trunk or shifting one harvest ID.
   A cut tree must stay hidden if its sector was absent when depletion
   arrived. Recreate growth from the original transform and saved time,
-  not a previously scaled instance.
+  not a previously scaled instance. Restore saved cuts only after the
+  mainland, western and pass registrations all exist.
+- Distant mainland and western crowns share `west_crowns.png`; full-size
+  alpine conifers use the mainland visibility horizon instead of the short
+  scrub range.
 - The food survey runs last, without consuming the mainland placement RNG.
   There are 157 orange trees, 154 fig trees and 10,162 mushrooms. Only
   nearby mushroom cells create actions. The host covers each player and

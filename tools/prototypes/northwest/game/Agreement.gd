@@ -14,7 +14,7 @@ class World extends "res://scripts/Main.gd":
 	func _create_grass_clump(_pos: Vector3, _height: float, _color: Color, _rng: RandomNumberGenerator = null) -> void: pass
 	func _scatter_forest_grass(_p: Vector3) -> void: pass
 	func _queue_grass_instance(_p: Vector3, _h: float, _r: float, _c: Color) -> void: pass
-	func _build_forest_understory_multimeshes(_p: Array) -> void: pass
+	func _build_forest_understory_multimeshes(_p: Array, _apron := false) -> void: pass
 
 var errors := 0
 

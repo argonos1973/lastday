@@ -24,6 +24,7 @@ func run() -> void:
 	await _fast_world()
 	sectors = world.world_streaming_mgr
 	await _river_join()
+	await _apron_flight()
 	_mushroom_cycle()
 	var key := sectors.world_to_chunk_coords(West.MILL)
 	var next := key + Vector2i.LEFT * (sectors.preload_radius+1)
@@ -74,10 +75,75 @@ func run() -> void:
 	check(is_instance_valid(ground) and world.has_node("WestStructures/Dam"), "Eviction removed the physical map")
 	check(world.find_children("MillTrim*", "MeshInstance3D", true, false).is_empty(), "Fittings leaked out of the pool")
 	await _rowing_approach(key, next)
+	await _apron_detail()
 	world.free()
 	await process_frame
 	print("WEST_STREAM_ERRORS=", failures)
 	quit(int(failures != 0))
+
+func _apron_detail() -> void:
+	var state: int = world._world_rng.state
+	var roots: Array = world._alpine_forest.scatter_pass(world,false)
+	var tree := {}
+	for p: Vector3 in roots:
+		var entry: Dictionary = world._tree_entries_by_id.get(world._tree_slot_id(p),{})
+		if entry.get("variant_idx") == Trees.FOREST and p.z > 500 and p.x < -530:
+			tree = entry
+			break
+	check(not tree.is_empty(), "No mature mainland tree beyond the old southern planting limit")
+	if tree.is_empty():
+		return
+	# The apron is permanent, unlike the sector batches. Both the original
+	# trunk and its separate leaves must survive the second planting pass.
+	var id := "fell_tree_%d" % tree.id
+	var key: Vector2i = world._tree_mm_slot_key(tree.pos)
+	var slots: Array = world._tree_mm_slots.get(key,[])
+	check(slots.size() == 2, "Missing trunk or branch batch on the apron")
+	var now: float = world._regrowth_now()
+	world._net_resource_regrowth_started(id,tree.pos,now,now+Growth.GROW_SECONDS,now)
+	Growth.show_growth(world,id,.5)
+	for slot: Array in slots:
+		check(slot[0].get_instance_transform(slot[1]).is_equal_approx(tree.mm_transform.scaled_local(Vector3.ONE*.5)),
+			"Half-grown tree lost its root or one of its meshes")
+	world._net_world_action_respawned(id,tree.pos)
+	for slot: Array in slots:
+		check(slot[0].get_instance_transform(slot[1]).is_equal_approx(tree.mm_transform)
+			and not world._felled_tree_positions.has(key), "Apron tree did not regrow at full size")
+	preload("res://scripts/ForestFloorCover.gd").extend_apron(world.west_terrain,roots)
+	await world._build_forest_understory_multimeshes(roots,true)
+	for label in ["ForestUnderstory_", "ForestDeadwood_", "ForestMossRocksMM_"]:
+		var counts := [0,0]
+		for node: MultiMeshInstance3D in world.find_children(label+"*", "MultiMeshInstance3D", true, false):
+			for i in node.multimesh.instance_count:
+				var pos := node.to_global(node.multimesh.get_instance_transform(i).origin)
+				if pos.x < -world.MAP_EXTENT and pos.z > 500:
+					counts[int(pos.x > GameConst.WEST_SEAM)] += 1
+		check(counts.min() > 0, "Missing ground detail across the join: %s %s" % [label,counts])
+	check(world._world_rng.state == state, "The extra planting pass moved the gameplay RNG")
+
+func _apron_flight() -> void:
+	var edge := Vector3(GameConst.WEST_SEAM,145,390)
+	var key := sectors.world_to_chunk_coords(edge + Vector3.LEFT)
+	var stand: PackedVector4Array = world.west_terrain.trees[key][Trees.FOREST]
+	var slot: Vector2i = world._tree_mm_slot_key(West.tree_transform(stand[0],Trees.FOREST).origin)
+	var speed := preload("res://scripts/RescueHelicopter.gd").MAX_SPEED
+	var landscape = world._west_landscape
+	# The old 500 m cut-off unloaded the whole slope in this stationary view.
+	landscape.follow(edge + Vector3.RIGHT*780,Vector3.ZERO)
+	await _drain()
+	check(sectors.get_sector_state(key) == Streaming.PRELOADED and world._tree_mm_slots.has(slot),
+		"Missing distant western crowns above the mainland")
+	for direction: Vector3 in [Vector3.LEFT,Vector3.RIGHT]:
+		var start := 780.0 if direction == Vector3.LEFT else -256.0
+		var missed := 0
+		for i in ceili(1036*30/speed):
+			var p := edge + Vector3.RIGHT*start + direction*speed*(i/30.0)
+			if i % 11 == 0:
+				landscape.follow(p,direction*speed)
+			sectors._process(1.0/30)
+			if not world._tree_mm_slots.has(slot) or (absf(p.x-edge.x) < 100 and sectors.get_sector_state(key) != Streaming.ACTIVE):
+				missed += 1
+		check(missed == 0, "Lost the first western grove in flight: %s, %d frames" % [direction,missed])
 
 func _mushroom_cycle() -> void:
 	var p: Vector3 = world.west_terrain.mushrooms[West.forage_cell(West.MILL)][0]
@@ -207,6 +273,9 @@ func _mixed_lod(stands: Dictionary, focus: Vector3) -> void:
 		check(batch.get_instance_transform(slot[1]).is_equal_approx(xf), "Preloaded tree lost its original transform")
 	check(distant.size() == 5 and distant.values().count(distant[Trees.FOREST]) == 1,
 		"Missing original forest crown in flight")
+	if world.GraphicsSettings.cloud_mode():
+		check(distant[Trees.FOREST] == world._forest_tree_meshes[Trees.FOREST].multimesh_mesh,
+			"Opposite sides of the pass must show the same crown in flight")
 	world._west_landscape.follow(focus,Vector3.ZERO)
 	await _drain()
 	for variant: int in stands:

@@ -105,7 +105,10 @@ static func _leaf_material() -> ShaderMaterial:
 	shader.code = """shader_type spatial;
 render_mode cull_disabled;
 varying vec4 tint;
-void vertex(){tint=COLOR;}
+void vertex(){
+ tint=COLOR;
+ if (!OUTPUT_IS_SRGB) tint.rgb*=tint.rgb;
+}
 void fragment(){
  float vein=1.0-smoothstep(.012,.035,abs(UV.x-.5));
  float ribs=pow(max(0.0,cos((UV.y-abs(UV.x-.5)*.65)*85.0)),16.0);
@@ -308,7 +311,7 @@ class Placement:
 		var key := Vector2i(floori(pos.x/CELL),floori(pos.z/CELL))
 		if streaming and key != cell:
 			return
-		if not world._can_place_ground_vegetation(pos):
+		if not world._can_place_forest_floor(pos):
 			return
 		var ground: float = world._get_ground_height(pos)
 		var hit := {}
@@ -323,11 +326,11 @@ class Placement:
 				hit = space.intersect_ray(query)
 		var normal: Vector3
 		if not hit.is_empty():
-			pos.y = hit.position.y + .018
+			pos.y = world._cover_surface_y(pos,hit.position.y) + .018
 			normal = hit.normal
 		else:
 			# Cloud sessions and isolated previews without a physics surface.
-			pos.y = ground + .018
+			pos.y = world._cover_surface_y(pos,ground) + .018
 			var dx: float = (world._get_ground_height(pos+Vector3(.15,0,0))-world._get_ground_height(pos-Vector3(.15,0,0)))/.3
 			var dz: float = (world._get_ground_height(pos+Vector3(0,0,.15))-world._get_ground_height(pos-Vector3(0,0,.15)))/.3
 			normal = Vector3(-dx,1,-dz).normalized()

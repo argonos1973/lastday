@@ -31,7 +31,9 @@ void vertex() {
 	if (pack_height > 0.) {
 		canopy = vec3(canopy.x, -canopy.z, canopy.y);
 	}
-	NORMAL = distant ? canopy : normalize(mix(NORMAL, canopy, needles * .69));
+	// Keep a component perpendicular to the card. A tangent-only normal
+	// produces black streaks and glints along its centre on mobile GPUs.
+	NORMAL = distant ? normalize(canopy + NORMAL * .38) : normalize(mix(NORMAL, canopy, needles * .69));
 	float gust = sin(TIME * 1.35 + dot(root, vec2(.13, .23))) + .26 * sin(TIME * 3.5 + VERTEX.z * 11.);
 	VERTEX.x += .008 * gust * tip * tip;
 }

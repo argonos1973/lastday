@@ -1488,6 +1488,9 @@ func _update_near_ground_cover() -> void:
 	var focus: Vector3 = player.global_position
 	if focus.distance_squared_to(camera.global_position) > 12.0 * 12.0:
 		focus = camera.global_position # detached/aerial views still need detail
+	# Let both banks prefetch on descent, not under a cruising helicopter.
+	if not _litter_warming and focus.y > LeafLitter.WARM_RADIUS and focus.y - _get_ground_height(focus) > LeafLitter.WARM_RADIUS:
+		return
 	# Main._process and the entry warm-up can run during the same frame.
 	if _leaf_litter != null and _litter_frame != Engine.get_process_frames():
 		_litter_frame = Engine.get_process_frames()
@@ -9201,30 +9204,34 @@ func _create_map() -> void:
 	await get_tree().physics_frame
 	_create_fruit_trees()
 	_create_survival_objectives()
+	# Collect the old sources before indexing the 157k western trees, but
+	# place leaves only once both banks and the real pass channel exist.
+	var floor_positions := _forest_floor_positions([]) if not is_server else []
+	river_segments_data = connected_course
+	_create_river_drink_zones()
+	west_terrain = load(WestTerrain.FILE)
+	west_terrain.install_floor(self)
+	west_terrain.index_trees(self, is_server)
+	var apron := _alpine_forest.scatter_pass(self, is_server)
+	# A saved cut can belong to either forest or the pass. Restore it only
+	# once the final harvest IDs and all permanent batches are registered.
+	_hide_depleted_forest_trees()
 	if not is_server:
-		# Wait until fruit trees, individual trees and terrain materials exist.
-		var floor_positions := _forest_floor_positions([])
+		preload("res://scripts/ForestFloorCover.gd").extend_apron(west_terrain, apron)
+		floor_positions.append_array(apron)
 		if _loading_label != null:
 			_set_loading_phase("Plantando la hojarasca...")
-		_gt = _gen_elapsed("objectives", _gt)
+		_gt = _gen_elapsed("objectives_and_woods", _gt)
 		await _prepare_leaf_litter(floor_positions)
 		print("[GEN] litter_index=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
 		preload("res://scripts/ForestFloorCover.gd").apply(self, floor_positions)
+		await _build_forest_understory_multimeshes(apron, true)
 		print("[GEN] floorcover=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
 		await get_tree().process_frame
 		await get_tree().physics_frame
 		await get_tree().physics_frame
-	river_segments_data = connected_course
-	_create_river_drink_zones()
-	# Append after old placement, loot and litter. The western survey must not
-	# shift any existing tree IDs, random draws or baked mountain sites.
-	west_terrain = load(WestTerrain.FILE)
-	west_terrain.install_floor(self)
-	west_terrain.index_trees(self, is_server)
-	_alpine_forest.scatter_pass(self, is_server)
-	if not is_server:
 		_draw_channels(_pass_reaches)
 		preload("res://scripts/RiverbankDetails.gd").create_course(self, _pass_reaches)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_server,_pass_reaches,west_terrain.willows)
@@ -19567,9 +19574,12 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 			if absf(pos.x-site.origin.x)<site.half_x+3 and absf(pos.z-site.origin.z)<site.half_z+3:
 				return false
 		return Coast.Landscape.height_at(pos,Coast.LANDSCAPE_OFFSET)>1.8
-	var pass_bank := west_terrain != null and pos.x > GameConst.WEST_SEAM and pos.x < -MAP_EXTENT * .98 \
+	var apron := west_terrain != null and pos.x > GameConst.WEST_SEAM and pos.x < -MAP_EXTENT * .98 \
 		and (short_grass or river_margin < 0.0) and not west_terrain.on_road(pos,.7)
-	if (abs(pos.x) > MAP_EXTENT * 0.98 and not pass_bank) or (abs(pos.z) > MAP_EXTENT * 0.98 and not _is_in_southern_band(pos)):
+	if absf(pos.x) > MAP_EXTENT * .98 and not apron:
+		return false
+	var apron_cover := apron and short_grass and pos.z >= GameConst.MOUNTAIN_NORTH and pos.z <= GameConst.MOUNTAIN_SOUTH
+	if absf(pos.z) > MAP_EXTENT * .98 and not apron_cover and not _is_in_southern_band(pos):
 		return false
 	if CityExpansion.near_building(pos, 4.0):
 		return false
@@ -19587,6 +19597,22 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 		if _is_inside_river_band(pos, 0.3):
 			return false
 	return not _is_in_no_grass_area(pos, 0.65)
+
+func _can_place_forest_floor(pos: Vector3) -> bool:
+	# Only decorative cover can cross the old planting limit, never loot.
+	var western := west_terrain != null and pos.x < -MAP_EXTENT * .98
+	if western and west_terrain.on_road(pos,.5):
+		return false
+	return _can_place_ground_vegetation(pos, .8, western)
+
+func _cover_surface_y(pos: Vector3, ground := INF) -> float:
+	if ground == INF:
+		ground = _get_exact_ground_y(pos.x,pos.z)
+	# MountainRidge.draw_approaches tilts the visible soil from the survey
+	# to the mainland plane. The walking slab is level, up to 97 mm higher.
+	if pos.x > GameConst.WEST_SEAM and pos.x < -MAP_EXTENT and absf(ground-RiverTerrain.DRY_HEIGHT) < .001:
+		return lerpf(RiverTerrain.DRY_HEIGHT, FOREST_PLANE_Y, inverse_lerp(GameConst.WEST_SEAM,-MAP_EXTENT,pos.x))
+	return ground
 
 #endregion
 
@@ -21023,7 +21049,6 @@ func _create_forest(data_only := false) -> void:
 	SouthCaves.plant_fringe(self, batch_transforms, all_tree_positions, data_only)
 	_alpine_forest.index_harvest(self)
 	if data_only:
-		_hide_depleted_forest_trees()
 		return
 	# Flush batched trees into MultiMesh instances (one per variant)
 	_flush_forest_multimeshes(batch_transforms)
@@ -21031,8 +21056,6 @@ func _create_forest(data_only := false) -> void:
 		func(p: Vector3) -> bool: return not _alpine_forest.heights.has(p)))
 	# Create collision bodies for all batched trees (simple trunk cylinders)
 	_create_forest_collision(all_tree_positions)
-	# Hide MultiMesh instances for trees that were already cut in a previous session
-	_hide_depleted_forest_trees()
 
 func _append_city_avenue_trees(batches: Array, positions: Array) -> void:
 	if _forest_tree_meshes.is_empty(): return
@@ -21258,12 +21281,13 @@ func _scatter_forest_grass(pos: Vector3) -> void:
 func _hide_depleted_forest_trees() -> void:
 	if _depleted_action_ids.is_empty():
 		return
-	for key in _tree_grid.keys():
-		for entry in _tree_grid[key]:
-			var action_id := "fell_tree_%d" % entry.id
-			if is_action_depleted(action_id):
-				_hide_multimesh_tree_at(entry.pos)
-				_create_cut_tree_remains(entry.pos)
+	for action_id in _depleted_action_ids:
+		var entry := _tree_entry_for_action(action_id)
+		if entry.is_empty():
+			continue
+		if net == null or not net.is_dedicated_server:
+			_hide_multimesh_tree_at(entry.pos)
+		_create_cut_tree_remains(entry.pos)
 	TreeRegrowth.tick(self, _regrowth_now(), false)
 
 func _spatial_instance_batches(transforms: Array, cell_size: float, batch_size: int) -> Array:
@@ -21295,10 +21319,11 @@ static func _tree_mm_slot_key(pos: Vector3) -> Vector2i:
 	return Vector2i(int(round(pos.x * 20.0)), int(round(pos.z * 20.0)))
 
 func _flush_forest_multimeshes(batch_transforms: Array) -> void:
-	if _forest_tree_meshes.is_empty():
-		return
 	_tree_mm_slots.clear()
 	_forest_lod_batches.clear()
+	_append_forest_multimeshes(batch_transforms)
+
+func _append_forest_multimeshes(batch_transforms: Array) -> void:
 	# Split each variant into coarser batches of <=1000 for per-batch visibility culling.
 	# Larger spatial groups reduce renderer objects while retaining bounded
 	# per-batch visibility and individual tree activation through _tree_mm_slots.
@@ -21352,7 +21377,7 @@ func _flush_forest_multimeshes(batch_transforms: Array) -> void:
 			# If this variant has a separate branches (leaves) mesh, create a
 			# matching MultiMeshInstance3D sharing the exact same per-instance
 			# transforms so trunk and leaves always render together.
-			var branch_mesh: ArrayMesh = entry.get("multimesh_branch_mesh", entry.get("branch_mesh", null))
+			var branch_mesh: ArrayMesh = entry.get("branch_mesh")
 			var branch_mmi: MultiMeshInstance3D = null
 			if branch_mesh != null:
 				var branch_multimesh := MultiMesh.new()
@@ -21405,10 +21430,10 @@ func _forest_floor_positions(batched_positions: Array) -> Array:
 			unique[_tree_mm_slot_key(node.position)] = node.position
 	return unique.values()
 
-func _build_forest_understory_multimeshes(tree_positions: Array) -> void:
+func _build_forest_understory_multimeshes(tree_positions: Array, apron := false) -> void:
 	if tree_positions.is_empty() or (net != null and net.is_dedicated_server):
 		return
-	await preload("res://scripts/ForestUnderstory.gd").build(self, tree_positions)
+	await preload("res://scripts/ForestUnderstory.gd").build(self, tree_positions, not apron)
 	preload("res://scripts/ForestDeadwood.gd").build(self, tree_positions)
 	var u_rng := RandomNumberGenerator.new()
 	u_rng.seed = GameConst.WORLD_SEED ^ 0x570B05
@@ -21420,15 +21445,18 @@ func _build_forest_understory_multimeshes(tree_positions: Array) -> void:
 		rock_tree_idx += 1
 		if rock_tree_idx % 600 == 0:
 			await get_tree().process_frame
+		# Preserve the mainland sequence; the join has independent per-tree samples.
+		if apron:
+			u_rng.seed = hash(tpos) ^ 0x570B05
 		var hval := u_rng.randf()
 		if hval > 0.92:
 			var rang := u_rng.randf_range(0.0, TAU)
 			var rdist := u_rng.randf_range(0.65, 2.05)
 			var rpos := tpos + Vector3(cos(rang) * rdist, 0.0, sin(rang) * rdist)
-			if not _can_place_ground_vegetation(rpos) or HighMountainZone.on_road(rpos, 4.0) or HighMountainZone.blocks_vegetation(rpos):
+			if not _can_place_forest_floor(rpos) or HighMountainZone.on_road(rpos, 4.0) or HighMountainZone.blocks_vegetation(rpos):
 				continue
 			var rscale := u_rng.randf_range(0.28, 0.68)
-			rpos.y = _get_exact_ground_y(rpos.x, rpos.z) + 0.06 * rscale
+			rpos.y = _cover_surface_y(rpos) + 0.06 * rscale
 			var rbasis := Basis.from_euler(Vector3(u_rng.randf_range(-0.18, 0.18), u_rng.randf_range(0.0, TAU), u_rng.randf_range(-0.18, 0.18))).scaled(Vector3(rscale * 1.15, rscale * 0.78, rscale))
 			var rock_mesh := _get_forest_rock_mesh(rpos)
 			if not rock_variants.has(rock_mesh):
@@ -21444,9 +21472,9 @@ func _build_forest_understory_multimeshes(tree_positions: Array) -> void:
 				for fragment in range(3):
 					var spread := downhill*fragments.randf_range(.5,1.5) + Vector2(downhill.y,-downhill.x)*fragments.randf_range(-.65,.65)
 					var point := rpos+Vector3(spread.x,0,spread.y)
-					if not _can_place_ground_vegetation(point) or _road_verge_growth(point)<.9: continue
+					if not _can_place_forest_floor(point) or _road_verge_growth(point)<.9: continue
 					var size := fragments.randf_range(.10,.24)
-					point.y = _get_exact_ground_y(point.x,point.z)+.06*size
+					point.y = _cover_surface_y(point)+.06*size
 					var basis := Basis(Vector3.UP,fragments.randf_range(0,TAU)).scaled(Vector3(size*1.15,size*.78,size))
 					var mesh := _get_forest_rock_mesh(point)
 					if not rock_variants.has(mesh): rock_variants[mesh]=[]
@@ -21586,15 +21614,15 @@ func _update_forest_cell(cell: ForestCell, ppos: Vector3, radii: Vector2, shadow
 		if node.cast_shadow != want_shadow:
 			node.cast_shadow = want_shadow
 	# Cloud LOD pass: near batches render the pack's detailed trunk+branches
-	# meshes (the desktop look), far batches render the author's volumetric
-	# background-tree imposter. Apply the final state to the leaves just once.
+	# meshes (the desktop look), far batches render the same projected crowns
+	# as the western sectors. Apply the final state to the leaves just once.
 	if not cell.cloud.is_empty():
 		for batch in cell.cloud:
 			var trunk_mmi: MultiMeshInstance3D = batch.trunk
 			var leaves_mmi: MultiMeshInstance3D = batch.leaves
 			if not is_instance_valid(trunk_mmi) or not is_instance_valid(leaves_mmi):
 				continue
-			var nearest: float = Vector2(ppos.x - batch.center.x, ppos.z - batch.center.z).length() - float(batch.radius)
+			var nearest: float = ppos.distance_to(batch.center) - float(batch.radius)
 			var want_detailed: bool = batch.detailed
 			if batch.detailed:
 				if nearest > _cloud_lod_exit:
@@ -22203,136 +22231,6 @@ func _tree_shadow_enabled(pos: Vector3) -> bool:
 		return pos.distance_to(player.global_position) < 80.0
 	return pos.length() < 80.0
 
-static func _append_lowpoly_triangle(vertices: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, a: Vector3, b: Vector3, c: Vector3) -> void:
-	var normal := (b - a).cross(c - a).normalized()
-	if normal.length_squared() < 0.5:
-		normal = Vector3.UP
-	var base := vertices.size()
-	vertices.append(a)
-	vertices.append(b)
-	vertices.append(c)
-	for _n in range(3):
-		normals.append(normal)
-	indices.append_array(PackedInt32Array([base, base + 1, base + 2]))
-
-static func _lowpoly_surface_arrays(vertices: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array) -> Array:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	return arrays
-
-# Cloud LOD: the tree pack ships author's own background trees (volumetric,
-# ~101 tris, same atlas art). Pick the tall candidate whose proportions best
-# match the detailed variant and remap its vertices so height and footprint
-# align exactly with the detailed combined aabb — the same instance transforms
-# then render the imposter standing in the same place as the detailed tree.
-func _cloud_select_atlas_imposter(bg_instances: Array, detail_aabb: AABB) -> ArrayMesh:
-	var detail_ratio: float = detail_aabb.size.z / maxf(0.01, maxf(detail_aabb.size.x, detail_aabb.size.y))
-	var best: MeshInstance3D = null
-	var best_score := INF
-	for mi in bg_instances:
-		var aabb: AABB = (mi as MeshInstance3D).get_aabb()
-		if aabb.size.z < 15.0:
-			continue
-		var ratio: float = aabb.size.z / maxf(0.01, maxf(aabb.size.x, aabb.size.y))
-		var score: float = absf(ratio - detail_ratio)
-		if score < best_score:
-			best_score = score
-			best = mi
-	if best == null:
-		return null
-	var src: ArrayMesh = best.mesh
-	var bg_aabb: AABB = best.get_aabb()
-	var sz: float = detail_aabb.size.z / maxf(0.01, bg_aabb.size.z)
-	var bg_cx: float = bg_aabb.position.x + bg_aabb.size.x * 0.5
-	var bg_cy: float = bg_aabb.position.y + bg_aabb.size.y * 0.5
-	var bg_zmin: float = bg_aabb.position.z
-	var d_cx: float = detail_aabb.position.x + detail_aabb.size.x * 0.5
-	var d_cy: float = detail_aabb.position.y + detail_aabb.size.y * 0.5
-	var d_zmin: float = detail_aabb.position.z
-	var out := ArrayMesh.new()
-	for surf_idx in range(src.get_surface_count()):
-		var arrays: Array = src.surface_get_arrays(surf_idx)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
-		for i in range(vertices.size()):
-			var v: Vector3 = vertices[i]
-			vertices[i] = Vector3(
-				d_cx + (v.x - bg_cx) * sz,
-				d_cy + (v.y - bg_cy) * sz,
-				d_zmin + (v.z - bg_zmin) * sz)
-		arrays[Mesh.ARRAY_VERTEX] = vertices
-		# The atlas stores a third UV set in a float custom channel. Without
-		# its format Godot expects bytes and silently leaves the tree empty.
-		out.add_surface_from_arrays(src.surface_get_primitive_type(surf_idx), arrays, [], {}, src.surface_get_format(surf_idx))
-		if out.get_surface_count() != surf_idx + 1:
-			return null # Let the caller use the volumetric fallback.
-		out.surface_set_material(surf_idx, src.surface_get_material(surf_idx))
-	return out
-
-func _cloud_tree_imposter_mesh(variant_key: String, height: float) -> ArrayMesh:
-	# Volumetric low-poly tree in the GLB pack's z-up local space.  The flat
-	# billboard cross reduced vertex cost but read as cardboard at 720p; these
-	# three conical foliage masses keep a silhouette from every yaw angle while
-	# still costing roughly 60 triangles instead of thousands.
-	var trunk_vertices := PackedVector3Array()
-	var trunk_normals := PackedVector3Array()
-	var trunk_indices := PackedInt32Array()
-	var leaf_vertices := PackedVector3Array()
-	var leaf_normals := PackedVector3Array()
-	var leaf_indices := PackedInt32Array()
-	var radial := 6
-	var trunk_bottom := height * 0.018
-	var trunk_top := height * 0.40
-	var trunk_r0 := height * 0.026
-	var trunk_r1 := height * 0.017
-	for i in range(radial):
-		var a0 := TAU * float(i) / float(radial)
-		var a1 := TAU * float(i + 1) / float(radial)
-		var b0 := Vector3(cos(a0) * trunk_r0, sin(a0) * trunk_r0, trunk_bottom)
-		var b1 := Vector3(cos(a1) * trunk_r0, sin(a1) * trunk_r0, trunk_bottom)
-		var t0 := Vector3(cos(a0) * trunk_r1, sin(a0) * trunk_r1, trunk_top)
-		var t1 := Vector3(cos(a1) * trunk_r1, sin(a1) * trunk_r1, trunk_top)
-		_append_lowpoly_triangle(trunk_vertices, trunk_normals, trunk_indices, b0, b1, t1)
-		_append_lowpoly_triangle(trunk_vertices, trunk_normals, trunk_indices, b0, t1, t0)
-	# Staggered conical masses. Slight radial offsets avoid a perfectly rigid
-	# Christmas-tree silhouette while remaining deterministic across clients.
-	var layers := [
-		[0.24, 0.60, 0.19, Vector2(0.00, 0.00)],
-		[0.42, 0.80, 0.145, Vector2(0.018, -0.012)],
-		[0.62, 0.985, 0.105, Vector2(-0.012, 0.014)]
-	]
-	for layer: Array in layers:
-		var z_base := height * float(layer[0])
-		var z_tip := height * float(layer[1])
-		var radius := height * float(layer[2])
-		var offset: Vector2 = layer[3]
-		var center_base := Vector3(offset.x * height, offset.y * height, z_base)
-		var center_tip := Vector3(offset.x * height * 0.35, offset.y * height * 0.35, z_tip)
-		for i in range(radial):
-			var a0 := TAU * float(i) / float(radial)
-			var a1 := TAU * float(i + 1) / float(radial)
-			var p0 := center_base + Vector3(cos(a0) * radius, sin(a0) * radius, 0.0)
-			var p1 := center_base + Vector3(cos(a1) * radius, sin(a1) * radius, 0.0)
-			_append_lowpoly_triangle(leaf_vertices, leaf_normals, leaf_indices, p0, p1, center_tip)
-			# Dark undersides preserve volume when the player looks upward.
-			_append_lowpoly_triangle(leaf_vertices, leaf_normals, leaf_indices, center_base, p1, p0)
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _lowpoly_surface_arrays(trunk_vertices, trunk_normals, trunk_indices))
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _lowpoly_surface_arrays(leaf_vertices, leaf_normals, leaf_indices))
-	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.16, 0.095, 0.045)
-	trunk_mat.roughness = 1.0
-	trunk_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var leaf_mat := StandardMaterial3D.new()
-	leaf_mat.albedo_color = Color(0.095, 0.22, 0.065)
-	leaf_mat.roughness = 1.0
-	leaf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh.surface_set_material(0, trunk_mat)
-	mesh.surface_set_material(1, leaf_mat)
-	return mesh
-
 func _load_forest_tree_pack() -> void:
 	var scene_resource = _get_external_scene_resource(FOREST_TREE_PACK_MODEL)
 	if scene_resource == null:
@@ -22365,15 +22263,11 @@ func _load_forest_tree_pack() -> void:
 	branch_re.compile("(?i)^tree_branches_(\\d+)")
 	var trunks_by_variant: Dictionary = {}
 	var branches_by_variant: Dictionary = {}
-	var background_tree_meshes: Array = []
 	for mi in meshes:
 		var mesh_inst := mi as MeshInstance3D
 		if mesh_inst.mesh == null:
 			continue
 		var name_lower := mesh_inst.name.to_lower()
-		if name_lower.contains("background_tree"):
-			background_tree_meshes.append(mesh_inst)
-			continue
 		if name_lower.contains("atlas") or name_lower.contains("background") or name_lower.contains("rock"):
 			continue
 		var tm := trunk_re.search(mesh_inst.name)
@@ -22450,17 +22344,7 @@ func _load_forest_tree_pack() -> void:
 			"up_fix_deg": -90.0
 		}
 		if GraphicsSettings.cloud_mode() and not is_bare:
-			var atlas_imposter := _cloud_select_atlas_imposter(background_tree_meshes, combined_aabb)
-			if atlas_imposter != null:
-				for surf_idx in range(atlas_imposter.get_surface_count()):
-					atlas_imposter.surface_set_material(surf_idx, _fix_material.call(atlas_imposter.surface_get_material(surf_idx)))
-				tree_entry["multimesh_mesh"] = atlas_imposter
-			else:
-				tree_entry["multimesh_mesh"] = _cloud_tree_imposter_mesh(variant, combined_aabb.size.z)
-			# Near batches swap back to the detailed meshes: the leaves MultiMesh
-			# must exist, so keep the real branch mesh here — the LOD pass hides
-			# it while the batch renders as an imposter.
-			tree_entry["multimesh_branch_mesh"] = branch_mesh
+			tree_entry["multimesh_mesh"] = _alpine_forest.crown_for(FlightTrees.FOREST)
 		_forest_tree_meshes.append(tree_entry)
 	remove_child(root)
 	root.queue_free()
@@ -23637,11 +23521,13 @@ func _create_textured_visual_box(node_name: String, pos: Vector3, size: Vector3,
 	mesh_instance.material_override = MaterialFactory.make_textured_material(node_name + texture_path, texture_path, fallback_color, Vector3(1.8, 1.8, 1.0))
 	add_child(mesh_instance)
 
+const FOREST_PLANE_Y := .003
+
 func _create_leafy_floor_ground() -> void:
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = "TerrainSurface"
 	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mesh_instance.position = Vector3(0, 0.003, 0)
+	mesh_instance.position = Vector3(0, FOREST_PLANE_Y, 0)
 	var mesh := PlaneMesh.new()
 	mesh.size = Vector2(MAP_EXTENT * 2.0, MAP_EXTENT * 2.0)
 	mesh_instance.mesh = mesh
@@ -23658,7 +23544,7 @@ func _create_leafy_floor_ground() -> void:
 	var extension_mesh := PlaneMesh.new()
 	extension_mesh.size = Vector2(MAP_EXTENT*2.0, CityExpansion.SOUTH_LIMIT-MAP_EXTENT)
 	extension.mesh = extension_mesh
-	extension.position = Vector3(0,0.003,(MAP_EXTENT+CityExpansion.SOUTH_LIMIT)*.5)
+	extension.position = Vector3(0,FOREST_PLANE_Y,(MAP_EXTENT+CityExpansion.SOUTH_LIMIT)*.5)
 	extension.material_override = MaterialFactory.make_forest_ground_material().duplicate()
 	(extension.material_override as ShaderMaterial).set_shader_parameter("cut_water_channels", false)
 	(extension.material_override as ShaderMaterial).set_shader_parameter("coastal_transition", true)

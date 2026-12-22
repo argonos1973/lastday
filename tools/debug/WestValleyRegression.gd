@@ -17,6 +17,7 @@ func run() -> void:
 	check_presentation(world, "west")
 	_survey(world)
 	_woodland(world)
+	_apron(world)
 	_forage(world)
 	var actor := Hiker.new()
 	world.add_child(actor)
@@ -31,9 +32,10 @@ func run() -> void:
 		for cell: Array in cells.values():
 			for tree in cell:
 				var p: Vector3 = tree.pos
-				var summit := p.x <= -300 and p.x >= -560 and p.z <= 12
+				var summit := p.x <= -300 and p.x >= West.PASS.x-6 and p.z <= 12
+				var pass_road := p.x >= GameConst.WEST_SEAM-80 and p.x < West.PASS.x-6 and absf(p.z+16) < 14
 				var approach := absf(p.x-West.PIER.x) < 6 and p.z >= West.PIER.z and p.z <= West.LANDING.z
-				if not summit and not approach and world.west_terrain.tributary_at(p.x,p.z).w == 0:
+				if not summit and not pass_road and not approach and world.west_terrain.tributary_at(p.x,p.z).w == 0:
 					continue
 				var shape := CollisionShape3D.new()
 				shape.shape = world._trunk_shape(p)
@@ -103,6 +105,26 @@ func _woodland(world: World) -> void:
 	check(counts.min() >= 110 and leafy.min() >= 30, "Continuous mature woods from the pass to the reservoir")
 	check(variants.get(world.FlightTrees.BIRCH,0) > 1000 and variants.size() >= 5, "Missing birch or mountain species")
 	check(misplaced == 0, "Trees must be grounded, dry, outside roads and match the flight canopy")
+
+func _apron(world: World) -> void:
+	# A healthy count across the valley used to hide a 150 m wide treeless
+	# strip. Check the entire join, including both ends beyond the pass.
+	var tall: Array[int] = []
+	tall.resize(ceili((GameConst.MOUNTAIN_SOUTH-GameConst.MOUNTAIN_NORTH)/100))
+	var misplaced := 0
+	for tree: Dictionary in world._tree_entries_by_id.values():
+		var p: Vector3 = tree.pos
+		if p.x <= GameConst.WEST_SEAM or p.x >= -world.MAP_EXTENT*.98:
+			continue
+		var height: float = tree.tree_scale * world.FlightTrees.TOP[tree.variant_idx]
+		if height >= 8.0:
+			tall[floori((p.z-GameConst.MOUNTAIN_NORTH)/100)] += 1
+		if absf(world._get_ground_height(p)-p.y) > .005 or world._is_inside_river_band(p,2) \
+				or world._is_near_road(p,2.4) or absf(world._alpine_forest.heights[p]-height) > .01:
+			misplaced += 1
+	print("WEST apron tall trees per 100 m=", tall, " misplaced=", misplaced)
+	check(tall.min() >= 30, "A section of the old mountain apron lacks a mature canopy")
+	check(misplaced == 0, "Apron trunks must match the terrain and flight index and leave the pass clear")
 
 func _forage(world: World) -> void:
 	# Follow the same unrendered proxy that a human or a bot uses on the HP.
@@ -176,6 +198,11 @@ static func summit_path(world: Node3D) -> Array[Vector3]:
 
 func _summit(world: World, actor) -> void:
 	var road := summit_path(world)
+	# Cross the survey boundary with the capsule, not just up to its edge.
+	for i in range(1,19):
+		var p := world.west_terrain.road_at(GameConst.WEST_SEAM-i*West.STEP)
+		p.y = world._get_ground_height(p)
+		road.append(p)
 	_walk(actor,road,"summit descent",true)
 	road.reverse()
 	_walk(actor,road,"summit ascent",true)

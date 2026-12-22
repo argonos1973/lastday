@@ -3,8 +3,8 @@ extends Node3D
 ## fetch the same RF samples in the same triangle order as HeightMapShape3D.
 const West = preload("res://scripts/WestTerrain.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
-const Alpine = preload("res://scripts/AlpineForest.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
+const Graphics = preload("res://scripts/GraphicsSettings.gd")
 const SURFACE := "res://assets/models/environment/west_surface.res"
 const ART := "res://assets/models/environment/west_landmarks.glb"
 const COAST := "res://assets/models/environment/east_coast/cay_"
@@ -80,12 +80,7 @@ func _prepare_trees(world) -> void:
 					leaves.surface_get_arrays(i), [], {}, leaves.surface_get_format(i))
 				mesh.surface_set_material(mesh.get_surface_count()-1, leaves.surface_get_material(i))
 		_detailed[variant] = mesh
-		var material := ShaderMaterial.new()
-		material.shader = load("res://shaders/alpine_pine.gdshader")
-		material.set_shader_parameter("atlas", load(Alpine.WEST_CROWNS))
-		material.set_shader_parameter("distant",true)
-		material.set_shader_parameter("pack_height",Trees.TOP[variant])
-		_distant[variant] = Alpine.projected_crown(variant,variant,material)
+		_distant[variant] = world._alpine_forest.crown_for(variant)
 
 func _plunge_spray() -> void:
 	# One culled batch per pool. Animation stays on the GPU.
@@ -175,6 +170,11 @@ func _relief(cover: Image) -> void:
 	mat.set_shader_parameter("survey_origin",West.ORIGIN)
 	mat.set_shader_parameter("grid_step",float(West.STEP))
 	mat.set_shader_parameter("leaves",ground.get_shader_parameter("leaf_albedo"))
+	mat.set_shader_parameter("leaf_normal",ground.get_shader_parameter("leaf_normal"))
+	mat.set_shader_parameter("leaf_roughness",ground.get_shader_parameter("leaf_roughness"))
+	if ground.get_shader_parameter("canopy_enabled"):
+		for param in ["canopy_enabled", "canopy_mask", "canopy_minimum", "canopy_span"]:
+			mat.set_shader_parameter(param,ground.get_shader_parameter(param))
 	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
 	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
 	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
@@ -236,7 +236,10 @@ func _landmarks(layout: Array) -> void:
 func follow(pos: Vector3, velocity: Vector3) -> void:
 	_focus = pos
 	var ahead := pos + Vector3(velocity.x,0,velocity.z).limit_length(West.TILE/LOOKAHEAD_SECONDS) * LOOKAHEAD_SECONDS
-	if minf(pos.x,ahead.x) > GameConst.WEST_SEAM + 500.0:
+	# Keep the same horizon as the mainland canopy, including on a return
+	# flight. Only distant crowns are needed until a sector becomes active.
+	var radii: Vector2 = get_parent().forest_visibility_radii(Graphics.visibility_detail_factor(),pos.y)
+	if minf(pos.x,ahead.x) > GameConst.WEST_SEAM + minf(radii.y,CROWN_RADIUS*West.TILE):
 		if _home != Vector2i.MAX:
 			_home = Vector2i.MAX
 			_sectors.update_player_positions([])

@@ -4,6 +4,12 @@ render_mode diffuse_burley;
 uniform sampler2D survey : filter_nearest, repeat_disable;
 uniform sampler2D cover : filter_linear, repeat_disable;
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool canopy_enabled = false;
+uniform sampler2D canopy_mask : filter_linear, repeat_disable;
+uniform vec2 canopy_minimum;
+uniform vec2 canopy_span;
 uniform sampler2D gravel : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -83,24 +89,33 @@ void fragment() {
 	base *= mix(.51,1.,smoothstep(-1.3,.8,above_water));
 	base = mix(base,vec3(.053,.079,.071)*(.51+light+grass*.33),apron);
 	ALBEDO = OUTPUT_IS_SRGB ? sqrt(max(vec3(0.),base)) : base;
+	ROUGHNESS = .92-.27*shore;
+	SPECULAR = .21;
 	// Continue the original apron litter and its world-space patches. The
 	// first part of the road here is the same mesh as the summit trail.
 	if (pass_distance < 95.) {
 		float patches = texture(variation,p*.009).r;
 		float detail = texture(variation,p*.057+.31).r;
 		vec3 other = texture(leaves, mat2(vec2(.8,.6),vec2(-.6,.8)) * (p*.45)*.79+vec2(.37,.61)).rgb;
-		vec3 duff = mix(litter,other,smoothstep(.32,.68,detail)*.62);
-		duff *= mix(vec3(.78,.78,.69),vec3(.88,.87,.77),smoothstep(.25,.75,patches));
+		vec3 leaf_mix = mix(litter,other,smoothstep(.32,.68,detail)*.62);
+		vec3 duff = leaf_mix * mix(vec3(.78,.78,.69),vec3(.88,.87,.77),smoothstep(.25,.75,patches));
 		float exposed = smoothstep(.47,.69,patches+detail*.16)*.8;
 		vec3 soil_edge = texture(soil,p*.32).rgb*vec3(.65,.58,.47);
 		duff = mix(duff,soil_edge,exposed);
+		float canopy = canopy_enabled ? texture(canopy_mask,(p-canopy_minimum)/canopy_span).r : 0.;
+		duff = mix(duff,leaf_mix*vec3(.95,.85,.67),canopy*.92);
 		duff *= mix(vec3(1.),vec3(.68,.8,.56),smoothstep(.48,.72,detail)*(1.-exposed)*.58);
 		duff *= mix(.74,1.02,patches)*mix(.72,1.05,smoothstep(.22,.78,detail));
 		float fade = smoothstep(0.,72.,pass_distance*(.70+.65*grass));
 		vec3 pebbles = texture(gravel,p).rgb * vec3(.58,.56,.44);
 		duff = mix(duff,pebbles,smoothstep(.30,.53,track.b));
 		ALBEDO = mix(duff,ALBEDO,fade);
+		vec3 leaf_n = texture(leaf_normal,p*.45).xyz*2.-1.;
+		float strength = mix(.12,.48,1.-smoothstep(12.,55.,eye));
+		vec3 relief = normalize(vec3(leaf_n.x*strength,max(leaf_n.z,.4),leaf_n.y*strength));
+		float weight = (1.-fade)*(1.-shore)*(1.-road);
+		NORMAL = mat3(VIEW_MATRIX)*normalize(mix(n,relief,weight*(1.-exposed*.65)));
+		float rough = clamp(texture(leaf_roughness,p*.45).r,.68,.96);
+		ROUGHNESS = mix(ROUGHNESS,mix(rough,.98,exposed),weight);
 	}
-	ROUGHNESS = .92-.27*shore;
-	SPECULAR = .21;
 }
