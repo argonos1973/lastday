@@ -105,7 +105,8 @@ func run() -> void:
 			for entry in main._tree_grid[cell]:
 				nearest_tree = minf(nearest_tree, Vector2(entry.pos.x - spec[1].x, entry.pos.z - spec[1].z).length())
 		check(nearest_tree > 5.0, "La aparicion de %s queda libre de troncos (%.1f m)" % [spec[0], nearest_tree])
-	for spec in [["ciudad",Vector3(9,0,814)],["playa",Vector3(495+Coast.shore_shift(562),0,562)],["cima",Vector3(-375,56,-360)]] + required:
+	check(not main.resolve_spawn_point(Vector3(9,0,814)).is_finite(), "Do not spawn in the city carriageway")
+	for spec in [["ciudad",Vector3(3,0,810)],["playa",Vector3(495+Coast.shore_shift(562),0,562)],["cima",Vector3(-375,56,-360)]] + required:
 		main._spawn_zones=[spec[1]]
 		var humans:=0
 		var bots:=0

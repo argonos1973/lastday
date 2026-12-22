@@ -4,6 +4,8 @@ const MAX_MEMBERS := 4
 var id := ""
 var members: Array[Node3D] = []
 var leader: Node3D
+var home := Vector3.INF
+var target_size := MAX_MEMBERS
 
 func _init(pack_id := "") -> void:
 	id = pack_id

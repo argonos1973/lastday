@@ -19,6 +19,20 @@ the mushrooms along the forest road and under the trees. Fruit ripens in
 five real minutes and mushrooms return after 24 real hours. Players and
 bots share the same harvest, including across a server restart.
 
+## Starting locations
+
+Players and the four bots share 60 clearings: 20 along the western road,
+six additional starts in the South Valley and 34 in the original rotation.
+Only new lives draw a start. A reconnect keeps its assigned position, even
+if the first connection ended at the name prompt. During dedicated startup
+the server waits for the terrain and the saved world before assigning bodies.
+
+The initial census is still 81 animals. Valdebruma has six deer, four foxes,
+two packs of three wolves, three pairs of birds and two bears. Ground patrols
+use small connected forest grids instead of stretching the mainland grid
+over the reservoir. Hunting retains the lower replenishment thresholds
+and cooldowns; a reserve territory is not an extra animal.
+
 ## Rebuilding the valley
 
 Run from the project root with Godot 4.7 and Blender 4.2. The first pass
@@ -90,6 +104,8 @@ Pass user flags after `--`.
 
 | Test | Checks |
 |---|---|
+| `WestSpawn`, repeat with `--fallback-nav` | Open starts, local food, camps, routes to water, predator grace, species counts, patrols and replacements |
+| `BirdRoute`, `SavePosition`, `ServerSave`, `PhantomPeer --boot` | Shared circuits, saved sectors, interrupted creation and joins during generation |
 | `WestValley`, repeat with `--fallback-nav` | Summit steps both ways, 4.39 km of road, four interiors, aprons, ten pool exits and drinking and refilling on 16 banks |
 | `InventoryWaterCraft` | Body reach, rock occlusion, turning away and interrupted refills |
 | `WestRiver` | 5.76 km survey, 0.45 m fords, physical gates and a beach boat travelling both ways, reloading mid-stroke each way |

@@ -13,6 +13,7 @@ const RANGE_X_MAX := 1000.0
 const ISLAND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 50.0
 const BOUND_X_MIN := -480.0
 const BOUND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 5.0
+const WEST_RANGE := Vector2(GameConst.MOUNTAIN_WEST+80, GameConst.WEST_SEAM-80)
 
 # Boids parameters
 const BOIDS_SEPARATION_RADIUS := 6.0
@@ -29,6 +30,7 @@ const BOIDS_MAX_FORCE := 4.0
 
 var animal_type := "bird"
 var patrol_points: Array = []
+var _flock_bounds := Vector2(BOUND_X_MIN,BOUND_X_MAX)
 var target_index := 0
 var move_speed := 5.0
 var _wing_phase := 0.0
@@ -219,12 +221,15 @@ func _apply_visible_material_override(root: Node) -> void:
 func _set_visibility_range(node: Node, distance: float) -> void:
 	return
 
-func setup(points: Array) -> void:
+func setup(points: Array, offset := Vector3.ZERO) -> void:
 	patrol_points = points.duplicate()
 	if patrol_points.is_empty():
 		patrol_points = [Vector3.ZERO, Vector3(20, 25, 20)]
+	_flock_bounds = Vector2(GameConst.MOUNTAIN_WEST, GameConst.WEST_SEAM) \
+		if patrol_points[0].x <= GameConst.WEST_SEAM else Vector2(BOUND_X_MIN, BOUND_X_MAX)
 	_target_height = randf_range(FLIGHT_HEIGHT_MIN, FLIGHT_HEIGHT_MAX)
-	global_position = patrol_points[0]
+	# Formation spacing belongs to the birds, not to the shared waypoints.
+	global_position = patrol_points[0] + offset
 	global_position.y = _flight_base_y(global_position.x, global_position.z) + _target_height
 	target_index = 1 if patrol_points.size() > 1 else 0
 	move_speed = randf_range(4.0, 7.0)
@@ -250,7 +255,7 @@ func _process(delta: float) -> void:
 		var away := (global_position - _flee_origin).normalized()
 		away.y = 0.4
 		_velocity = _velocity.move_toward(away.normalized() * 12.0, delta * 8.0)
-		global_position += _velocity * delta
+		_advance_flight(delta)
 		global_position.y = maxf(global_position.y, _flight_base_y(global_position.x, global_position.z) + 1.0)
 		rotation.y = lerp_angle(rotation.y, atan2(_velocity.x, _velocity.z), minf(delta * 4.0, 1.0))
 		_wing_phase += delta * _wing_speed * 1.3
@@ -310,11 +315,11 @@ func _process(delta: float) -> void:
 	# World boundary force
 	var boundary_force := _compute_boundary_force()
 
-	# Combine forces
-	var acceleration := Vector3.ZERO
-	acceleration += separation * BOIDS_SEPARATION_WEIGHT
-	acceleration += alignment * BOIDS_ALIGNMENT_WEIGHT
-	acceleration += cohesion * BOIDS_COHESION_WEIGHT
+	# Two close birds can reinforce an initial heading away from the route
+	# indefinitely. Limit their combined steering, not just each component.
+	var flock_force := separation * BOIDS_SEPARATION_WEIGHT + alignment * BOIDS_ALIGNMENT_WEIGHT \
+		+ cohesion * BOIDS_COHESION_WEIGHT
+	var acceleration := flock_force.limit_length(BOIDS_MAX_FORCE)
 	acceleration += path_force * BOIDS_PATH_WEIGHT
 	acceleration += boundary_force
 
@@ -332,7 +337,7 @@ func _process(delta: float) -> void:
 			_velocity = Vector3.FORWARD * BOIDS_MIN_SPEED
 
 	# Move
-	global_position += _velocity * delta
+	_advance_flight(delta)
 
 	# Smooth turn toward velocity direction
 	var target_yaw := atan2(_velocity.x, _velocity.z)
@@ -343,7 +348,7 @@ func _process(delta: float) -> void:
 	# Maintain altitude
 	var current_ground_y := _flight_base_y(global_position.x, global_position.z)
 	var desired_y := current_ground_y + _target_height
-	global_position.y = lerp(global_position.y, desired_y, delta * 0.8)
+	global_position.y = maxf(current_ground_y+1, lerpf(global_position.y, desired_y, delta * 0.8))
 
 	# Check waypoint reached
 	var target: Vector3 = patrol_points[target_index]
@@ -370,10 +375,17 @@ static func island_waypoint(rng: RandomNumberGenerator) -> Vector3:
 	p.z = clampf(p.z, -GameConst.WORLD_LIMIT + 40.0, GameConst.WORLD_LIMIT_Z - 20.0)
 	return p
 
+static func western_waypoint(rng: RandomNumberGenerator) -> Vector3:
+	return Vector3(rng.randf_range(WEST_RANGE.x,WEST_RANGE.y),0,rng.randf_range(-300,1050))
+
 # Circuito completo de bandada: primer destino lejano (mitad de las veces en las
 # islas, para cruzar el mar en el primer vuelo), paseo erratico con corredor x
 # ampliado al mar y visitas insulares inyectadas a lo largo del circuito.
-static func build_flock_route(rng: RandomNumberGenerator, start: Vector3) -> Array:
+static func build_flock_route(rng: RandomNumberGenerator, start: Vector3, spawning := false) -> Array:
+	var allowed := func(_p: Vector3) -> bool: return true
+	if start.x <= GameConst.WEST_SEAM:
+		# A western flock starts at its actual roost, not at a distant island.
+		return WildlifeRoutes.build_roaming_route(rng, start, 36, 150.0, 300.0, allowed, true, WEST_RANGE)
 	var far: Vector3
 	if rng.randf() < 0.5:
 		far = island_waypoint(rng)
@@ -383,12 +395,15 @@ static func build_flock_route(rng: RandomNumberGenerator, start: Vector3) -> Arr
 		far.x = clampf(far.x, RANGE_X_MIN, RANGE_X_MAX)
 		far.z = clampf(far.z, -GameConst.WORLD_LIMIT + 40.0, GameConst.WORLD_LIMIT_Z - 20.0)
 	var route: Array = [far]
-	var allowed := func(_p: Vector3) -> bool: return true
-	route.append_array(WildlifeRoutes.build_roaming_route(rng, start, 36, 150.0, 300.0, allowed, false, Vector2(RANGE_X_MIN, RANGE_X_MAX)))
+	# Start the walk at the shared destination, not at each bird's position.
+	route.append_array(WildlifeRoutes.build_roaming_route(rng, far, 36, 150.0, 300.0, allowed, false, Vector2(RANGE_X_MIN, RANGE_X_MAX)))
 	var inject_at := rng.randi_range(4, 8)
 	while inject_at < route.size():
 		route[inject_at] = island_waypoint(rng)
 		inject_at += rng.randi_range(9, 13)
+	# The distant island is the first destination, not the birthplace.
+	if spawning:
+		route.push_front(start)
 	return route
 
 # Al completar el circuito la bandada genera una ruta nueva. La semilla depende
@@ -400,9 +415,16 @@ func _regenerate_route() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(flock_id) * 73856093 + _route_generation * 19349663
 	var start: Vector3 = patrol_points[0] if not patrol_points.is_empty() else global_position
+	if start.x <= GameConst.WEST_SEAM:
+		# The two birds have different initial offsets, but one shared route.
+		start = western_waypoint(rng)
 	patrol_points = build_flock_route(rng, start)
 
 func _try_start_drinking() -> bool:
+	if _flock_bounds.y == GameConst.WEST_SEAM:
+		# The fishing sequence is tied to the lowland lake at sea level.
+		_drink_cooldown = 120.0
+		return false
 	var scene := get_tree().current_scene
 	if scene == null:
 		return false
@@ -667,13 +689,22 @@ func _compute_path_force() -> Vector3:
 		return steer
 	return Vector3.ZERO
 
+func _advance_flight(delta: float) -> void:
+	# Gunshot flight bypasses steering, but must respect the same hard rim.
+	var p := global_position + _velocity * delta
+	p.x = clampf(p.x,_flock_bounds.x,_flock_bounds.y)
+	p.z = clampf(p.z,-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
+	global_position = p
+
 func _compute_boundary_force() -> Vector3:
 	var margin := 40.0
 	var steer := Vector3.ZERO
-	if global_position.x > BOUND_X_MAX - margin:
-		steer.x = -(global_position.x - (BOUND_X_MAX - margin)) / margin * BOIDS_MAX_FORCE
-	elif global_position.x < BOUND_X_MIN + margin:
-		steer.x = (BOUND_X_MIN + margin - global_position.x) / margin * BOIDS_MAX_FORCE
+	var left := _flock_bounds.x
+	var right := _flock_bounds.y
+	if global_position.x > right - margin:
+		steer.x = -(global_position.x - (right - margin)) / margin * BOIDS_MAX_FORCE
+	elif global_position.x < left + margin:
+		steer.x = (left + margin - global_position.x) / margin * BOIDS_MAX_FORCE
 	if global_position.z > GameConst.WORLD_LIMIT_Z - margin:
 		steer.z = -(global_position.z - (GameConst.WORLD_LIMIT_Z - margin)) / margin * BOIDS_MAX_FORCE
 	elif global_position.z < -GameConst.WORLD_LIMIT + margin:
@@ -728,6 +759,10 @@ func _resolve_player() -> void:
 # Referencia de altura de vuelo: sobre el mar el fondo queda varios metros por
 # debajo del agua; sin este recorte los pajaros bajarian el vuelo al cruzarla.
 func _flight_base_y(x: float, z: float) -> float:
+	if x <= GameConst.WEST_SEAM:
+		var scene := get_tree().current_scene
+		if scene != null and scene.has_method("get_river_surface_y_at"):
+			return maxf(_get_ground_y(x,z),scene.get_river_surface_y_at(Vector3(x,0,z)))
 	return maxf(_get_ground_y(x, z), Coast.WATER_Y)
 
 func _get_ground_y(x: float, z: float) -> float:

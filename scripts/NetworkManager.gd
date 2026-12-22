@@ -423,6 +423,9 @@ var _was_world_built := false
 # el estado del mundo — sin cortar por tiempo mientras el servidor responda.
 var world_ready := false
 signal world_status_received(ready: bool)
+# Authenticated peers can arrive before the save, collision floor and final
+# start zones exist. They are not players or targets until the world is ready.
+var _waiting_for_world: Dictionary[int, Callable] = {}
 
 func _process(_delta: float) -> void:
 	water_world_time += _delta
@@ -629,6 +632,7 @@ func close_connection() -> void:
 	_world_state_seen = false
 	_was_world_built = false
 	world_ready = false
+	_waiting_for_world.clear()
 	authoritative_weather.clear()
 	_weather_source_peer = 0
 	if peer != null:
@@ -663,19 +667,20 @@ func _on_peer_connected(id: int) -> void:
 			ws_conn.heartbeat_interval = 60.0
 	if is_host:
 		_kick_if_unregistered(id)
-	# Don't send player list here — wait for _register_player so client_id is processed
-	# and old offline entries are removed before sending the list
-	player_connected.emit(id)
+	# Dedicated snapshots start on admission, not on transport connection.
+	if not is_dedicated_server:
+		player_connected.emit(id)
 
 func _kick_if_unregistered(id: int) -> void:
 	await get_tree().create_timer(REGISTRATION_TIMEOUT).timeout
-	if not is_host or peer == null or players.has(id):
+	if not is_host or peer == null or players.has(id) or _waiting_for_world.has(id):
 		return
 	var p := multiplayer.multiplayer_peer
 	if p != null and peer_alive(id):
 		p.disconnect_peer(id)
 
 func _on_peer_disconnected(id: int) -> void:
+	_waiting_for_world.erase(id)
 	east_boat_peers.erase(id)
 	west_boat_peers.erase(id)
 	sailboat_peers.erase(id)
@@ -792,8 +797,20 @@ func _register_player(id: int, player_name: String, cid: String = "", pw: String
 		_reject_registration(sender, "password")
 		return
 	# Registration is idempotent; a replay must not reset a live character.
-	if players.has(id) and not players[id].get("offline", false):
+	if _waiting_for_world.has(id) or (players.has(id) and not players[id].get("offline", false)):
 		return
+	if is_dedicated_server and not world_ready:
+		_waiting_for_world[id] = _admit_player.bind(id, player_name, cid)
+		return
+	_admit_player(id, player_name, cid)
+
+func admit_waiting_players() -> void:
+	for id: int in _waiting_for_world.keys():
+		if _waiting_for_world.has(id) and peer_alive(id):
+			_waiting_for_world[id].call()
+	_waiting_for_world.clear()
+
+func _admit_player(id: int, player_name: String, cid: String) -> void:
 	for pid in players:
 		if not cid.is_empty() and pid != id and players[pid].get("client_id", "") == cid and not players[pid].get("offline", false):
 			# Mismo client_id con la conexión anterior aún viva (TCP medio
@@ -818,9 +835,8 @@ func _register_player(id: int, player_name: String, cid: String = "", pw: String
 			if not players[pid].get("offline", false) and not bool(players[pid].get("is_ai_bot", false)):
 				online += 1
 		if online >= MAX_PLAYERS:
-			_reject_registration(sender, "full")
+			_reject_registration(id, "full")
 			return
-	pass # print("[PERSIST] _register_player: id=%d name=%s cid=%s" % [id, player_name, cid])
 	players[id] = {
 		"name": player_name,
 		"pos": SPAWN_POS,
@@ -873,6 +889,8 @@ func _register_player(id: int, player_name: String, cid: String = "", pw: String
 				players[id]["equipped_clothing"] = scene.server_proxies[id].get_meta("saved_clothing", "")
 				players[id]["equipped_backpack"] = scene.server_proxies[id].get_meta("saved_backpack", "")
 				players[id]["held_item"] = scene.server_proxies[id].get_meta("saved_held_item", "")
+	if is_dedicated_server:
+		player_connected.emit(id)
 	# Send updated list to all clients (including new one)
 	_broadcast_player_list()
 	# Send current positions of all online players to the new client
@@ -1028,7 +1046,7 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 			# maul the proxy before the player even sees it.
 			if not proxy.get_meta("client_live", false):
 				proxy.set_meta("client_live", true)
-				proxy.set_meta("protection_timer", 30.0)
+				proxy.set_meta("protection_timer", GameConst.PREDATOR_SPAWN_GRACE)
 			# Dead proxies are pinned at the death position where the loot
 			# dropped — late syncs from the dying client must not move the
 			# corpse. Still relay the dead state onward.

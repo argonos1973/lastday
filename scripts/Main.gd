@@ -47,6 +47,7 @@ const SouthValley = preload("res://scripts/SouthValley.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const WestTerrain = preload("res://scripts/WestTerrain.gd")
 const WestSites = preload("res://scripts/WestSites.gd")
+const WestWildlife = preload("res://scripts/WestWildlife.gd")
 const WestLandscape = preload("res://scripts/WestLandscape.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
@@ -79,7 +80,6 @@ var bot_nav = null
 var bot_dry_nav = null
 var proxy_by_client_id: Dictionary = {}  # client_id -> Node3D (persistent proxy)
 var _server_saved_players: Dictionary = {}  # client_id -> saved player data (server save)
-var pending_client_ids: Dictionary = {}  # peer_id -> client_id (until proxy is created)
 var _restored_player_id := 0
 var _net_sync_timer := 0.0
 var _inv_sync_timer := 0.0
@@ -285,8 +285,8 @@ func _wildlife_mark_replaced(species: String) -> void:
 
 func _far_from_death_sites(species: String, pos: Vector3) -> bool:
 	var radius := BEAR_RESPAWN_AVOID_RADIUS if species == "bear" else WILDLIFE_RESPAWN_AVOID_RADIUS
-	for s in _wildlife_death_sites.get(species, []):
-		if pos.distance_to(s) < radius:
+	for s: Vector3 in _wildlife_death_sites.get(species, []):
+		if Vector2(pos.x-s.x,pos.z-s.z).length_squared() < radius*radius:
 			return false
 	return true
 
@@ -335,6 +335,7 @@ const SHELTER_SCALE := 1.2
 var world_streaming_mgr: WorldStreamingManager = null
 var sector_persistence_mgr: SectorPersistenceManager = null
 var west_terrain: WestTerrain
+var west_wildlife: WestWildlife
 var west_lock: WestSites.Lock
 var west_nav: RefCounted
 var _west_drink: WorldAction
@@ -860,17 +861,6 @@ func _ready() -> void:
 		# is applied only after world gen so the many process_frame awaits used
 		# during generation are not slowed to one step per 16 ms.
 		Engine.max_fps = 60
-		# Clients that registered before this scene existed were never matched:
-		# spawn their proxies and run the saved-state match now.
-		for pid in net.players.keys():
-			if pid == net.get_my_id():
-				continue
-			if not server_proxies.has(pid):
-				_spawn_server_proxy(pid)
-			var sweep_cid: String = str(net.players[pid].get("client_id", ""))
-			var sweep_proxy: Node3D = server_proxies.get(pid)
-			if not sweep_cid.is_empty() and sweep_proxy != null and str(sweep_proxy.get_meta("client_id", "")) != sweep_cid:
-				_match_proxy_to_client(pid, sweep_cid)
 		return
 	# Create loading overlay FIRST, before any heavy initialization
 	var entry_started := Time.get_ticks_msec()
@@ -1630,6 +1620,9 @@ func _process(delta: float) -> void:
 			if _consume_server_stop_flag():
 				_request_server_shutdown()
 				return
+		# Do not refill wildlife, create bodies or autosave a partial map.
+		if not _world_resources_ready:
+			return
 		# Expire heat before assessing offline players and bot survival.
 		var _pt := Time.get_ticks_usec()
 		_tick_campfire_fires()
@@ -2894,7 +2887,7 @@ func _restore_saved_sailors() -> void:
 			if saved.has(key):
 				data[key] = saved[key]
 		net.players[offline_id] = data
-		_spawn_server_proxy(offline_id)
+		_spawn_server_proxy(offline_id, vessel.global_position)
 		var proxy: Node3D = server_proxies[offline_id]
 		proxy.set_meta("client_id", cid)
 		for key in _SERVER_PLAYER_FIELDS:
@@ -3086,24 +3079,37 @@ func _create_day_night() -> void:
 		day_cycle.star_field = celestial.star_field
 		day_cycle.moon_field = celestial.moon_field
 
+func _initial_player_position() -> Vector3:
+	# A spawn can reach the menu before Main exists. Consume it before the
+	# first camera/sector update, unless a newer assignment arrived mid-load.
+	if _mp_session and not net.is_host:
+		if net._has_buffered_spawn_pos:
+			net._has_buffered_spawn_pos = false
+			if not _has_received_spawn_pos:
+				_apply_net_spawn_pos(net._buffered_spawn_pos, net._buffered_spawn_died)
+		if not _has_pending_spawn_pos:
+			# The roster is sent first. Only the reliable spawn RPC unlocks sync.
+			return net.players.get(net.get_my_id(), {}).get("pos", net.SPAWN_POS)
+	if _has_pending_spawn_pos:
+		_has_pending_spawn_pos = false
+		return _pending_spawn_pos
+	return _get_random_spawn_pos()
+
 func _create_player() -> void:
+	var start := _initial_player_position()
 	player = PlayerControllerScript.new()
 	player.name = "Player"
-	player.position = _get_random_spawn_pos()
+	player.position = start
 	add_child(player)
 	# La misma gracia de 30 s que tienen los proxies de red: una partida
 	# cargada puede soltar al personaje dentro del territorio de un lobo
 	# y sin protección moría durante la propia entrada al mundo.
-	player.set_meta("protection_timer", 30.0)
+	player.set_meta("protection_timer", GameConst.PREDATOR_SPAWN_GRACE)
 	if net == null or not net.is_dedicated_server:
 		player.prepare_combat_effects()
 		WildlifeControllerScript.prepare_combat_audio()
 	player.stats.died.connect(_on_player_died)
 	player.item_dropped.connect(_on_item_dropped)
-	# Apply pending spawn position if received before player was ready
-	if _has_pending_spawn_pos:
-		player.global_position = _pending_spawn_pos
-		_has_pending_spawn_pos = false
 
 #endregion
 
@@ -3467,62 +3473,160 @@ var _spawn_zones: Array = [
 	Vector3(495+Coast.shore_shift(1140),0,1140)
 ]
 
-func _distance_to_nearest_live_wolf(pos: Vector3) -> float:
-	var nearest := INF
-	if not is_inside_tree():
-		return nearest
-	for node in get_tree().get_nodes_in_group("wildlife_wolf"):
-		if node is WildlifeController and not node._is_dead:
-			var d: float = Vector2(node.global_position.x - pos.x, node.global_position.z - pos.z).length()
-			if d < nearest:
-				nearest = d
-	return nearest
+# Keep the original exclusion circles for terrain and loot generation. Only
+# after placement, move obstructed starts to open ground in the same area.
+func _finish_spawn_zones() -> void:
+	const CLEARINGS := {
+		Vector3(8,.4,2.5): Vector3(2,.4,2.5),
+		Vector3(15,.4,-35): Vector3(18,.4,-29),
+		Vector3(-40,.4,-30): Vector3(-47,.4,-20),
+		Vector3(40,.4,35): Vector3(31,.4,19),
+		Vector3(-120,.4,-110): Vector3(-98,.4,-133),
+		Vector3(0,.4,200): Vector3(-27,.4,209),
+		Vector3(85,.4,-180): Vector3(88,.4,-181),
+		Vector3(60,.4,200): Vector3(59,.4,199),
+		Vector3(-60,.4,-200): Vector3(-61,.4,-201),
+		Vector3(9,0,652): Vector3(16,0,651),
+		Vector3(9,0,721): Vector3(3,0,721),
+		Vector3(9,0,814): Vector3(3,0,810),
+		Vector3(9,0,862): Vector3(9,0,864),
+		Vector3(-375,56,-360): Vector3(-375,56,-358),
+		Vector3(-385,56,-385): Vector3(-377,56,-393),
+		Vector3(-360,56,-375): Vector3(-365,56,-376),
+	}
+	for i in _spawn_zones.size():
+		_spawn_zones[i] = CLEARINGS.get(_spawn_zones[i],_spawn_zones[i])
+	_spawn_zones.append_array(SouthValley.STARTS)
+	_spawn_zones.append_array(west_terrain.survivor_starts())
 
 func _get_random_spawn_pos() -> Vector3:
-	var spawn_rng := RandomNumberGenerator.new()
-	spawn_rng.randomize()
-	var best_pos := Vector3.ZERO
-	var best_wolf_dist := -1.0
-	for _attempt in range(20):
-		var zone: Vector3 = _spawn_zones[spawn_rng.randi() % _spawn_zones.size()]
-		var offset_x: float = spawn_rng.randf_range(-3.0, 3.0)
-		var offset_z: float = spawn_rng.randf_range(-3.0, 3.0)
-		var base_pos := resolve_spawn_point(Vector3(zone.x + offset_x, zone.y, zone.z + offset_z))
-		if base_pos==Vector3.INF:
+	return pick_survivor_spawn()
+
+# Both humans and bots draw without replacement. A preference can change the
+# order, never bypass terrain, separation or the bot's last death exclusion.
+func pick_survivor_spawn(death := Vector3.INF, separation := Callable(), prefer := Callable()) -> Vector3:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var order := _spawn_zones.duplicate()
+	for i in range(order.size()-1,0,-1):
+		var j := rng.randi_range(0,i)
+		var swap: Vector3 = order[j]
+		order[j] = order[i]
+		order[i] = swap
+	if prefer.is_valid():
+		order = order.filter(prefer) + order.filter(func(p): return not prefer.call(p))
+	var predators: Array[Vector2] = []
+	if is_inside_tree():
+		for a in get_tree().get_nodes_in_group("wildlife_wolf"):
+			if a is WildlifeController and not a._is_dead:
+				predators.append(Vector2(a.global_position.x,a.global_position.z))
+		for a in get_tree().get_nodes_in_group("wildlife"):
+			if a is WildlifeController and not a._is_dead and a.animal_type == "bear":
+				predators.append(Vector2(a.global_position.x,a.global_position.z))
+	var best := Vector3.INF
+	var best_score := -1.0
+	for zone: Vector3 in order:
+		for attempt in 4:
+			var p := zone
+			if attempt < 3:
+				p += Vector3(rng.randf_range(-3,3),0,rng.randf_range(-3,3))
+			var flat := Vector2(p.x,p.z)
+			if death.is_finite() and flat.distance_squared_to(Vector2(death.x,death.z)) < 220*220:
+				continue
+			p = resolve_spawn_point(p)
+			if not p.is_finite():
+				continue
+			var safe := 120.0
+			for predator in predators:
+				safe = minf(safe, flat.distance_to(predator))
+			var space: float = separation.call(p) if separation.is_valid() else _spawn_survivor_distance(p)
+			if safe >= 120 and space >= 80:
+				return p
+			var score := minf(safe / 120.0, space / 80.0)
+			if score > best_score:
+				best_score = score
+				best = p
+			break
+	if best.is_finite():
+		return best
+	# A custom/obstructed zone list may have no usable point. Do not use a
+	# rejected zone centre (e.g. inside a newly built shelter) as a fallback.
+	for fallback: Vector3 in [Vector3(2,0,2.5), Vector3(-35,0,40), Vector3(3,0,810), Vector3(48,0,1130)]:
+		if death.is_finite() and Vector2(fallback.x-death.x,fallback.z-death.z).length() < 220:
 			continue
-		# Los lobos detectan al jugador a <60 m; exige el doble para que el
-		# personaje no aparezca dentro del radio de agresión de ninguno.
-		var wolf_dist := _distance_to_nearest_live_wolf(base_pos)
-		if wolf_dist >= 120.0:
-			return base_pos
-		if wolf_dist > best_wolf_dist:
-			best_wolf_dist = wolf_dist
-			best_pos = base_pos
-	if best_wolf_dist >= 0.0:
-		return best_pos
-	# Fallback: use center zone (safely inland) with ground height
-	var fb := Vector3(8.0, 0.0, 2.5)
-	if _is_near_river(fb, 30.0):
-		fb = Vector3(-35.0, 0.0, 40.0)
-	var h := _get_ground_height(fb)
-	return Vector3(fb.x, h + 0.4, fb.z)
+		var resolved := resolve_spawn_point(fallback)
+		if resolved.is_finite():
+			return resolved
+	push_error("No open survivor start")
+	return TOWN_TEST_SPAWN
+
+func _spawn_survivor_distance(pos: Vector3) -> float:
+	var nearest := INF
+	if is_inside_tree():
+		for other in get_tree().get_nodes_in_group("net_player_proxy"):
+			if other is Node3D and not other.get_meta("proxy_dead",false):
+				nearest = minf(nearest,Vector2(other.global_position.x-pos.x,other.global_position.z-pos.z).length())
+	return nearest
+
+func _spawn_ground_open(p: Vector3) -> bool:
+	if _is_player_in_house(p) or _is_near_built_shelter(p) or is_bot_blocked_at(p,.7):
+		return false
+	# Unstreamed trees have no walking collider on the server. Western
+	# is_bot_blocked_at already checks the same permanent trunk index.
+	if west_terrain != null and p.x >= -GameConst.WORLD_LIMIT and west_terrain.tree_blocked(self,p,.7,Vector2.INF):
+		return false
+	return get_sea_depth_at(p) <= .02 and get_river_depth_at(p) <= .02
+
+func _spawn_support_height(p: Vector3) -> float:
+	var h := _get_ground_height(p)
+	if HighMountainZone.in_bounds_xz(p.x,p.z):
+		h = maxf(h,HighMountainZone.ground_height_at(p))
+	if not is_inside_tree():
+		return h
+	# The dedicated server keeps the summit height map on the flight layer.
+	var mask := 1 | MountainRidge.AIRCRAFT_LAYER if net != null and net.is_dedicated_server else 1
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(p.x,h+1.2,p.z),Vector3(p.x,h-1.2,p.z),mask)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		return -INF if west_terrain != null else h
+	if hit.normal.y < .8 or (WestTerrain.contains(p) and absf(hit.position.y-h) > .08):
+		return -INF
+	return hit.position.y
+
+func _spawn_has_exit(pos: Vector3, capsule: PhysicsShapeQueryParameters3D) -> bool:
+	for direction in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+		var previous := pos.y-.4
+		for step in range(1,7):
+			var p: Vector3 = pos + direction * step
+			p.y = _spawn_support_height(p)
+			if absf(p.y-previous) > .55 or not _spawn_ground_open(p):
+				break
+			previous = p.y
+			capsule.transform.origin = p + Vector3.UP*1.05
+			if not get_world_3d().direct_space_state.intersect_shape(capsule,1).is_empty():
+				break
+			if step == 6:
+				return true
+	return false
 
 func resolve_spawn_point(candidate: Vector3) -> Vector3:
-	if _is_near_river(candidate,30.0) or get_sea_depth_at(candidate)>.05:
+	if not candidate.is_finite() or (candidate.x < -GameConst.WORLD_LIMIT \
+			and (west_terrain == null or not WestTerrain.contains(candidate))):
 		return Vector3.INF
-	var h:=_get_ground_height(candidate)
-	if HighMountainZone.in_bounds_xz(candidate.x,candidate.z):
-		h=maxf(h,HighMountainZone.ground_height_at(candidate))
-	if is_inside_tree():
-		var ground:=PhysicsRayQueryParameters3D.create(Vector3(candidate.x,h+1.2,candidate.z),
-			Vector3(candidate.x,h-1.2,candidate.z),1)
-		var hit:=get_world_3d().direct_space_state.intersect_ray(ground)
-		if not hit.is_empty():
-			if hit.normal.y<.8:
+	if WestTerrain.contains(candidate):
+		if WestTerrain.on_dam(candidate.x,candidate.z) or WestTerrain.in_lock(candidate):
+			return Vector3.INF
+		for site: Vector3 in WestTerrain.SITES:
+			var pad := site + WestTerrain.PAD
+			if Vector2(candidate.x-pad.x,candidate.z-pad.z).length_squared() < 10*10:
 				return Vector3.INF
-			h=hit.position.y
+	if _is_on_road(candidate) or _is_near_river(candidate,30.0):
+		return Vector3.INF
+	var h := _spawn_support_height(candidate)
+	if not is_finite(h):
+		return Vector3.INF
 	var pos:=Vector3(candidate.x,h+.4,candidate.z)
-	if _is_player_in_house(pos) or is_bot_blocked_at(pos,.65):
+	if not _spawn_ground_open(pos):
 		return Vector3.INF
 	if is_inside_tree():
 		var shape:=CapsuleShape3D.new()
@@ -3532,7 +3636,7 @@ func resolve_spawn_point(candidate: Vector3) -> Vector3:
 		q.shape=shape
 		q.transform.origin=Vector3(pos.x,h+1.05,pos.z)
 		q.collision_mask=1
-		if not get_world_3d().direct_space_state.intersect_shape(q,1).is_empty():
+		if not get_world_3d().direct_space_state.intersect_shape(q,1).is_empty() or not _spawn_has_exit(pos,q):
 			return Vector3.INF
 	return pos
 
@@ -3645,9 +3749,6 @@ func _delayed_send_saved_appearance(peer_id: int, cid: String) -> void:
 		wire_name = Grooming.encode_identity(wire_name, str(saved.get("hair_style", "")), int(saved.get("beard_stage", 0)))
 	net.restore_character_appearance.rpc_id(peer_id, wire_name, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
 
-func _delayed_send_new_player_state(peer_id: int) -> void:
-	_delayed_send_spawn_pos(peer_id, _get_random_spawn_pos())
-
 # Spawn position only, no inventory restore — for new players and for bare
 # records/proxies that carry no real state. Sending an empty restore would
 # wipe the client's starting gear and leave the character without clothes.
@@ -3715,12 +3816,12 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			# nothing of the dead character follows the new one (including its tamed wolf).
 			var old_pid := int(existing.get_meta("peer_id", 0))
 			_release_dead_owner_wolves(old_pid, cid, existing, true)
+			var spawn_pos := pick_survivor_spawn(existing.global_position)
 			existing.queue_free()
-			pending_client_ids[peer_id] = cid
 			if not server_proxies.has(peer_id):
-				_spawn_server_proxy(peer_id)
-			var spawn_pos := _get_random_spawn_pos()
-			server_proxies[peer_id].global_position = spawn_pos
+				_spawn_server_proxy(peer_id, spawn_pos)
+			else:
+				server_proxies[peer_id].global_position = spawn_pos
 			server_proxies[peer_id].set_meta("client_id", cid)
 			# Drop the dead record's baseline so the merge can't refill the new
 			# character's record with the corpse's gear.
@@ -3743,7 +3844,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			existing.set_meta("disconnected", false)
 			existing.set_meta("reconnecting", true)
 			existing.set_meta("client_live", false)
-			existing.set_meta("protection_timer", 30.0)
+			existing.set_meta("protection_timer", GameConst.PREDATOR_SPAWN_GRACE)
 			existing.add_to_group("net_player_proxy")
 			server_proxies[peer_id] = existing
 			if vessel != null and vessel.has_method("rebind_rider"):
@@ -3754,10 +3855,12 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			var saved_pos: Vector3 = existing.get_meta("saved_pos", existing.global_position)
 			call_deferred("_delayed_send_saved_appearance", peer_id, cid)
 			if bare_proxy:
+				# Even an unfinished character needs the original assignment
+				# to start sending movement after the name prompt.
+				call_deferred("_delayed_send_spawn_pos", peer_id, saved_pos)
 				if _saved_appearance_args(cid).is_empty() and not existing.get_meta("has_real_pos", false):
 					return false
 				_restore_tamed_wolf(peer_id, str(existing.get_meta("saved_extra", {}).get("tamed_wolf", "")))
-				call_deferred("_delayed_send_spawn_pos", peer_id, saved_pos)
 				return true
 			var saved_inv: Array = existing.get_meta("saved_inventory", [])
 			var saved_hp: float = existing.get_meta("saved_health", 100.0)
@@ -3781,14 +3884,14 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			call_deferred("_restore_tamed_wolf", peer_id, str(cleared_extra.get("tamed_wolf", "")))
 			return true
 	else:
-		# No persisted proxy — ensure the live proxy exists before deciding
-		# (the register RPC can arrive before _update_server_proxies spawns it).
+		# Registration can beat the proxy sweep. Restore directly at the
+		# saved position, without rolling a new sector or testing its floor.
+		var saved: Dictionary = _server_saved_players.get(cid, {})
+		var record_pos := _entry_position(saved)
 		if not server_proxies.has(peer_id):
-			pending_client_ids[peer_id] = cid
-			_spawn_server_proxy(peer_id)
+			_spawn_server_proxy(peer_id, record_pos)
 		server_proxies[peer_id].set_meta("client_id", cid)
 		# Restore this client from the server save if they played before a restart
-		var saved: Dictionary = _server_saved_players.get(cid, {})
 		if not saved.is_empty():
 			if bool(saved.get("dead", false)) or float(saved.get("health", 100.0)) <= 0.0:
 				# A record with hp<=0 but no death flag means the character died
@@ -3799,9 +3902,8 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 					var rec_inv: Array = saved.get("inventory", [])
 					if not rec_inv.is_empty():
 						var dead_proxy: Node3D = server_proxies[peer_id]
-						var rec_pos = saved.get("pos", null)
-						if rec_pos is Array and rec_pos.size() >= 3:
-							dead_proxy.global_position = Vector3(float(rec_pos[0]), float(rec_pos[1]), float(rec_pos[2]))
+						if record_pos.is_finite():
+							dead_proxy.global_position = record_pos
 						dead_proxy.set_meta("saved_inventory", rec_inv)
 						_drop_player_loot(peer_id, dead_proxy)
 						dead_proxy.remove_meta("loot_dropped")
@@ -3811,7 +3913,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 				# copy any saved_* metas onto the fresh proxy.
 				_release_dead_owner_wolves(0, cid, null, true)
 				_server_saved_players.erase(cid)
-				var spawn_pos := _get_random_spawn_pos()
+				var spawn_pos := pick_survivor_spawn(record_pos)
 				server_proxies[peer_id].global_position = spawn_pos
 				call_deferred("_delayed_send_spawn_pos", peer_id, spawn_pos, true)
 				return false
@@ -3820,9 +3922,8 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			for key in _SERVER_PLAYER_FIELDS.keys():
 				if saved.has(key):
 					proxy.set_meta(_SERVER_PLAYER_FIELDS[key], saved[key])
-			var sp = saved.get("pos", null)
-			if sp is Array and sp.size() >= 3:
-				proxy.global_position = SouthCaves.restored_position(Vector3(float(sp[0]), float(sp[1]), float(sp[2])))
+			if record_pos.is_finite():
+				proxy.global_position = SouthCaves.restored_position(record_pos)
 			proxy.set_meta("saved_pos", proxy.global_position)
 			var berth = saved.get("sailboat", {})
 			if berth is Dictionary and not berth.is_empty():
@@ -3855,39 +3956,30 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			call_deferred("_delayed_send_saved_appearance", peer_id, cid)
 			call_deferred("_restore_tamed_wolf", peer_id, str(saved_extra.get("tamed_wolf", "")))
 			return true
-		# Send spawn position to new player too (so client knows when to start sending position)
-		call_deferred("_delayed_send_new_player_state", peer_id)
+		# Send the actual server assignment, not a second random sector.
+		call_deferred("_delayed_send_spawn_pos", peer_id, server_proxies[peer_id].global_position)
 		return false
 
-func _spawn_server_proxy(id: int) -> void:
+func _spawn_server_proxy(id: int, position_hint := Vector3.INF) -> void:
 	if server_proxies.has(id):
 		return
 	var proxy := Node3D.new()
 	proxy.name = "ServerProxy_%d" % id
-	proxy.position = _get_random_spawn_pos()
+	proxy.position = position_hint if position_hint.is_finite() else _get_random_spawn_pos()
 	# Store peer_id as metadata
 	proxy.set_meta("peer_id", id)
 	# The first accepted position packet starts the 30-second gameplay grace.
-	proxy.set_meta("protection_timer", 30.0)
+	proxy.set_meta("protection_timer", GameConst.PREDATOR_SPAWN_GRACE)
 	proxy.set_meta("client_live", false)
 	proxy.set_meta("has_real_pos", false)
 	proxy.set_meta("disconnected", false)
 	proxy.set_meta("reconnecting", true)
 	proxy.set_meta("proxy_health", 100.0)
 	proxy.set_meta("proxy_dead", false)
-	# Set client_id from pending if available (for persistence across reconnects)
-	if pending_client_ids.has(id):
-		proxy.set_meta("client_id", pending_client_ids[id])
-		pending_client_ids.erase(id)
 	add_child(proxy)
 	# Add to group after adding to scene tree so get_nodes_in_group finds it
 	proxy.add_to_group("net_player_proxy")
 	server_proxies[id] = proxy
-	# Set chase cooldown on all wolves so they don't immediately chase
-	var wolves := get_tree().get_nodes_in_group("wildlife_wolf")
-	for w in wolves:
-		if w is Node3D and w.has_method("_wolf_ai"):
-			w.set("_chase_cooldown", 8.0)
 
 # Called by RPC from server on client to apply wolf/PvP damage.
 # `weapon` tags the source: "melee" triggers the hit-reaction flinch.
@@ -4344,9 +4436,6 @@ func _apply_pending_restore() -> void:
 		_net_item_picked_up(str(action_id))
 	# Deliver server state that arrived while Inicio was still the current scene
 	if net != null and not net.is_dedicated_server:
-		if net._has_buffered_spawn_pos:
-			net._has_buffered_spawn_pos = false
-			_apply_net_spawn_pos(net._buffered_spawn_pos, net._buffered_spawn_died)
 		if net._has_buffered_restore:
 			var rb: Array = net._buffered_restore
 			net._has_buffered_restore = false
@@ -4541,7 +4630,9 @@ func _publish_world_ready() -> void:
 	# A client can finish connecting while the map is being built. Never
 	# publish generated quantities before loading the last saved snapshot.
 	net.world_ready = true
-	if not net.is_dedicated_server:
+	if net.is_dedicated_server:
+		net.admit_waiting_players()
+	else:
 		# Players registered in the lobby had no Main scene to create a proxy.
 		for pid in net.players:
 			var entry: Dictionary = net.players[pid]
@@ -9138,6 +9229,7 @@ func _create_map() -> void:
 		preload("res://scripts/RiverbankDetails.gd").create_course(self, _pass_reaches)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_server,_pass_reaches,west_terrain.willows)
 	var west_sites := WestSites.populate(self, is_server)
+	_finish_spawn_zones()
 	if not is_server:
 		_west_landscape = WestLandscape.new()
 		_west_landscape.install(self, west_sites)
@@ -11305,53 +11397,83 @@ func is_deer_allowed_at(pos: Vector3) -> bool:
 		return false
 	return is_wildlife_allowed_at(pos)
 
+# Births need dry, unoccupied ground, even for species that can wade later.
+# Reserve each actual footprint, not just the herd's nominal centre.
+func _reserve_wildlife_start(kind: String, origin: Vector3, occupied: Array) -> Vector3:
+	for i in 48:
+		var p := origin + Vector3.RIGHT.rotated(Vector3.UP,i*2.4)*sqrt(i)*2
+		if WestTerrain.contains(origin) and west_wildlife != null:
+			p = west_wildlife.connected_point(kind,p)
+			if not p.is_finite():
+				continue
+		elif absf(p.x) > GameConst.WORLD_LIMIT or p.z < -GameConst.WORLD_LIMIT or p.z > GameConst.WORLD_LIMIT_Z:
+			continue
+		if not _far_from_death_sites(kind,p) or _is_on_road(p):
+			continue
+		var taken := false
+		for other: Vector3 in occupied:
+			if Vector2(p.x-other.x,p.z-other.z).length_squared() < 2.5*2.5:
+				taken = true
+				break
+		if taken:
+			continue
+		p.y = _placement_ground_y(p)
+		if kind == "deer" and not is_deer_allowed_at(p):
+			continue
+		if kind == "fox" and not is_wildlife_allowed_at(p):
+			continue
+		if kind in ["bear","wolf"] and not is_wolf_allowed_at(p):
+			continue
+		if kind == "bear" and (_is_near_road(p,18.0) or _is_near_wildlife_blocker(p,8.0) \
+				or not _is_far_from_other_bears(p)):
+			continue
+		if west_terrain != null:
+			if not _spawn_ground_open(p) or absf(_spawn_support_height(p)-p.y) > .08:
+				continue
+			if not WestTerrain.contains(p):
+				var grid = wolf_nav if kind in ["wolf","bear"] else nav
+				if grid.is_cell_blocked(grid.world_to_grid(p)):
+					continue
+		occupied.append(p)
+		return p
+	return Vector3.INF
+
+const BEAR_COUNT := 8
+const WEST_BEAR_COUNT := 2
+
 func _create_wildlife() -> void:
 	print("[WILDLIFE] _create_wildlife started")
-	var player_start := Vector3(8, 0.0, 2.5)
-	# Deer: outer forest ring routes well away from the starting village
+	if west_terrain != null:
+		west_wildlife = WestWildlife.new(self)
+	# Preserve species order and the saved animal IDs. Redistribute the same
+	# nine pairs between the original ring, the south and Valdebruma.
 	var deer_routes := [
 		WildlifeRoutes.build_circular_route(_world_rng, 180.0, 0.0, 16, 12.0, is_deer_allowed_at),
-		WildlifeRoutes.build_circular_route(_world_rng, 220.0, PI * 0.5, 16, 14.0, is_deer_allowed_at),
-		WildlifeRoutes.build_circular_route(_world_rng, 265.0, PI, 18, 16.0, is_deer_allowed_at),
 		WildlifeRoutes.build_circular_route(_world_rng, 310.0, PI * 1.5, 20, 18.0, is_deer_allowed_at),
 		WildlifeRoutes.build_circular_route(_world_rng, 355.0, PI * 0.25, 22, 20.0, is_deer_allowed_at),
 		WildlifeRoutes.build_circular_route(_world_rng, 405.0, PI * 0.75, 24, 22.0, is_deer_allowed_at),
-		WildlifeRoutes.build_circular_route(_world_rng, 450.0, PI * 1.25, 26, 24.0, is_deer_allowed_at),
 	]
+	for home: Vector3 in [Vector3(-35,0,525), Vector3(210,0,990)]:
+		deer_routes.append(WildlifeRoutes.build_roaming_route(_world_rng, home, 22, 60.0, 120.0, is_deer_allowed_at, true))
+	if west_wildlife != null:
+		for home: Vector3 in WestWildlife.DEER:
+			deer_routes.append(west_wildlife.patrol("deer",home,_world_rng))
+	else:
+		for angle in [PI*.5, PI, PI*1.25]:
+			deer_routes.append(WildlifeRoutes.build_circular_route(_world_rng,265,angle,18,16,is_deer_allowed_at))
+	var occupied := []
 	for dr in deer_routes:
-		_create_deer_pair(dr)
-	# Deer roaming the southern extension woods (outside the city center).
-	for i in range(2):
-		var sc := Vector3(_world_rng.randf_range(-40.0, 60.0), 0.0, _world_rng.randf_range(470.0, 595.0))
-		for _retry in range(30):
-			if is_deer_allowed_at(sc):
-				break
-			sc = Vector3(_world_rng.randf_range(-40.0, 60.0), 0.0, _world_rng.randf_range(470.0, 595.0))
-		_create_deer_pair(WildlifeRoutes.build_roaming_route(_world_rng, sc, 22, 60.0, 120.0, is_deer_allowed_at, true))
+		_create_deer_pair(dr, occupied)
 
-	# Foxes: 10 animals starting in distinct zones, each roaming the whole map
+	# Keep both sightings near the starting village.
 	var fox_zones := [
-		# Two foxes patrol the outer edge of the starting clearing and are easy to
-		# spot; the remaining packs stay in their existing distant territories.
-		[Vector3(-38, 0, -30), Vector3(-22, 0, -12)],
-		[Vector3(30, 0, 25), Vector3(52, 0, 45)],
-		[Vector3(-200, 0, 120), Vector3(-120, 0, 200)],
-		[Vector3(100, 0, -180), Vector3(180, 0, -100)],
-		[Vector3(-70, 0, 220), Vector3(20, 0, 280)],
-		[Vector3(200, 0, 20), Vector3(280, 0, 90)],
-		[Vector3(-280, 0, -140), Vector3(-180, 0, -220)],
-		[Vector3(220, 0, -200), Vector3(300, 0, -120)],
-		[Vector3(-240, 0, 240), Vector3(-150, 0, 300)],
-		[Vector3(160, 0, 240), Vector3(240, 0, 300)],
-		# Southern extension: two zones inside the new woods/pass.
-		[Vector3(-25, 0, 520), Vector3(35, 0, 580)],
-		[Vector3(45, 0, 750), Vector3(-15, 0, 840)],
+		Vector3(-30,0,-21), Vector3(41,0,35), Vector3(-160,0,160), Vector3(140,0,-140),
+		Vector3(-230,0,-180), Vector3(200,0,270), Vector3(55,0,550), Vector3(-138,0,1010),
 	]
-	for fz in fox_zones:
-		# Ruta larga que recorre el mapa partiendo de la zona de origen
-		var fox_start: Vector3 = (fz[0] as Vector3).lerp(fz[1] as Vector3, 0.5)
-		var fox_route := WildlifeRoutes.build_roaming_route(_world_rng, fox_start, 24, 80.0, 160.0, is_wildlife_allowed_at, true)
-		_create_wildlife_animal("fox", fox_route)
+	fox_zones.append_array(WestWildlife.FOXES if west_wildlife != null else [
+		Vector3(-25,0,250), Vector3(240,0,55), Vector3(260,0,-160), Vector3(-195,0,270)])
+	for home: Vector3 in fox_zones:
+		_create_fox(_prey_route("fox",home), occupied)
 	
 	# The same 23 wolves form seven packs; no population or per-frame manager
 	# is added. Each pack shares a route and starts with one black leader.
@@ -11361,6 +11483,9 @@ func _create_wildlife() -> void:
 		[Vector3(-300, 0, -100), 3], [Vector3(-30, 0, 560), 3],
 		[Vector3(350, 0, 940), 3],
 	]
+	if west_wildlife != null:
+		wolf_packs[2][0] = WestWildlife.PACKS[0]
+		wolf_packs[4][0] = WestWildlife.PACKS[1]
 	for entry in wolf_packs:
 		var anchor: Vector3 = entry[0]
 		var center := anchor + Vector3(_world_rng.randf_range(-20, 20), 0.0, _world_rng.randf_range(-20, 20))
@@ -11370,168 +11495,136 @@ func _create_wildlife() -> void:
 			center = anchor + Vector3(_world_rng.randf_range(-20, 20), 0.0, _world_rng.randf_range(-20, 20))
 		var route := _wolf_roaming_route(center)
 		var group := _new_wolf_pack()
+		group.home = anchor
+		group.target_size = int(entry[1])
 		for slot in int(entry[1]):
-			var wolf := _create_wildlife_animal("wolf", route, group)
-			var offset := Vector3(-3.0 if slot % 2 else 3.0, 0.0, -float(slot) * 2.5)
-			var start := wolf.global_position + offset
-			if slot > 0 and is_wolf_allowed_at(start) and not _is_near_wildlife_blocker(start, 1.0):
-				wolf.global_position = start
-				wolf._snap_to_terrain()
+			var start := _reserve_wildlife_start("wolf", route[0], occupied)
+			if not start.is_finite():
+				continue
+			_create_wildlife_animal("wolf",[start] + route.slice(1),group)
 			var _saved_rng_state := _world_rng.state
 			await get_tree().process_frame
 			_world_rng.state = _saved_rng_state
 	# Birds: flocks roaming the entire map from spread-out starting zones
 	var bird_start_zones := [
-		Vector3(-400, 0, -400), Vector3(400, 0, 400),
-		Vector3(-400, 0, 400), Vector3(400, 0, -400),
-		Vector3(0, 0, -420), Vector3(0, 0, 420),
-		Vector3(-420, 0, 0), Vector3(420, 0, 0),
-		Vector3(-30, 0, 600), Vector3(40, 0, 820),
+		Vector3(-400,0,-400), Vector3(400,0,400), Vector3(-400,0,400),
+		Vector3(400,0,-400), Coast.ISLANDS[0], Vector3(-30,0,600), Vector3(40,0,1060),
 	]
-	for bs in bird_start_zones:
+	bird_start_zones.append_array(WestWildlife.FLOCKS if west_wildlife != null else [
+		Vector3(-420,0,0), Vector3(420,0,0), Vector3(0,0,420)])
+	for bs: Vector3 in bird_start_zones:
 		_bird_flock_counter += 1
-		# La ruta cruza el mapa entero con visitas a las islas del este.
-		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bs)
-		var flock_size := 2
-		for i in range(flock_size):
+		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bs, true)
+		for i in 2:
 			var offset := Vector3(_world_rng.randf_range(-8, 8), 0.0, _world_rng.randf_range(-8, 8))
-			var shifted: Array = []
-			for point in bird_route:
-				shifted.append((point as Vector3) + offset)
-			_create_bird(shifted, _bird_flock_counter)
+			_create_bird(bird_route, _bird_flock_counter, offset)
 	# Solitary bears live in separate deep-forest territories away from roads,
 	# rivers and buildings. Their patrol routes use is_wolf_allowed_at so they
 	# never enter water or buildings.
-	for territory_id in range(_bear_territory_anchors().size()):
-		var bear_center := _bear_spawn_center(territory_id)
-		var bear_route := WildlifeRoutes.build_territory_route(_world_rng, bear_center, 24, 22.0, 58.0, 76.0, is_wolf_allowed_at)
-		_create_bear(territory_id, bear_route)
+	for territory_id in BEAR_COUNT:
+		_spawn_territorial_bear(territory_id, occupied)
 
 var _bird_flock_counter := 0
 
-func _create_bird(points: Array, flock_id: int = 0) -> void:
+func _create_bird(points: Array, flock_id: int = 0, offset := Vector3.ZERO) -> void:
 	var bird = BirdControllerScript.new()
 	bird.name = "Bird_%d" % _animal_id_counter
 	_animal_id_counter += 1
 	add_child(bird)
 	bird.set_flock_id(flock_id)
-	bird.setup(points)
+	bird.setup(points, offset)
+
+# The established replenishment thresholds are lower than the first census.
+# Count living animals once per check, not once per candidate or habitat.
+const WILDLIFE_REFILL := {"wolf":23, "deer":14, "fox":10, "bear":BEAR_COUNT, "bird":3}
+const WEST_REFILL := {"deer":4, "fox":3, "bird":1}
 
 func _check_wildlife_respawn() -> void:
-	var alive_deer := 0
-	var alive_fox := 0
-	var alive_wolf := 0
-	var alive_bird := 0
-	var alive_bear := 0
+	var living := {"wolf":[], "deer":[], "fox":[], "bear":[], "bird":[]}
+	var occupied := []
 	for node in get_tree().get_nodes_in_group("wildlife"):
-		if node is WildlifeController:
-			if not node._is_dead:
-				match node.animal_type:
-					"deer":
-						alive_deer += 1
-					"fox":
-						alive_fox += 1
-					"wolf":
-						alive_wolf += 1
-					"bear":
-						alive_bear += 1
-		elif node is BirdController:
-			if not node._is_dead:
-				alive_bird += 1
-	# Respawn solo cuando la poblacion viva disminuye bajo el maximo.
-	# Los cadaveres persisten pero NO cuentan para la poblacion: cuando un
-	# animal muere, la poblacion viva baja y se repone (tras el timer de 30s).
-	var total_wolf := alive_wolf
-	var total_deer := alive_deer
-	var total_fox := alive_fox
-	if total_wolf < 23 and _wildlife_respawn_ready("wolf"):
-		if _respawn_pack_wolf():
-			_wildlife_mark_replaced("wolf")
-	if total_deer < 14 and _wildlife_respawn_ready("deer"):
-		var deer_route: Array
-		if randf() < 0.3:
-			var d_start := _wildlife_spawn_pos()
-			for _r in range(40):
-				if is_deer_allowed_at(d_start) and _far_from_death_sites("deer", d_start):
-					break
-				d_start = _wildlife_spawn_pos()
-			deer_route = WildlifeRoutes.build_roaming_route(_world_rng, d_start, 22, 70.0, 140.0, is_deer_allowed_at, true)
+		if (node is WildlifeController or node is BirdController) and not node._is_dead:
+			living[node.animal_type].append(node)
+			if node is WildlifeController:
+				occupied.append(node.global_position)
+	for kind: String in living:
+		var missing: int = WILDLIFE_REFILL[kind] - living[kind].size()
+		if missing <= 0 or not _wildlife_respawn_ready(kind):
+			continue
+		var born := 0
+		if kind == "wolf":
+			born = int(_respawn_pack_wolf(occupied))
+		elif kind == "bear":
+			born = int(_respawn_bear(living.bear, occupied))
 		else:
-			var dc_radius := randf_range(175.0, 450.0)
-			var dc_angle := randf() * TAU
-			for _r in range(24):
-				var dc := Vector3(cos(dc_angle) * dc_radius, 0.0, sin(dc_angle) * dc_radius)
-				if _far_from_death_sites("deer", dc):
-					break
-				dc_radius = randf_range(175.0, 450.0)
-				dc_angle = randf() * TAU
-			deer_route = WildlifeRoutes.build_circular_route(_world_rng, dc_radius, dc_angle, 20, 18.0, is_deer_allowed_at)
-		_create_deer_pair(deer_route)
-		_wildlife_mark_replaced("deer")
-	if total_fox < 10 and _wildlife_respawn_ready("fox"):
-		var fox_zone := _wildlife_spawn_pos()
-		for _retry in range(40):
-			if is_wildlife_allowed_at(fox_zone) and _far_from_death_sites("fox", fox_zone):
-				break
-			fox_zone = _wildlife_spawn_pos()
-		var fox_route := WildlifeRoutes.build_roaming_route(_world_rng, fox_zone, 24, 80.0, 160.0, is_wildlife_allowed_at, true)
-		_create_wildlife_animal("fox", fox_route)
-		_wildlife_mark_replaced("fox")
-	var bear_anchors := _bear_territory_anchors()
-	if alive_bear < bear_anchors.size() and _wildlife_respawn_ready("bear"):
-		var territory_counts: Array = []
-		territory_counts.resize(bear_anchors.size())
-		territory_counts.fill(0)
-		for node in get_tree().get_nodes_in_group("wildlife"):
-			if not node is WildlifeController or node._is_dead or node.animal_type != "bear":
+			var home := _replacement_home(kind,living[kind])
+			if not home.is_finite():
 				continue
-			var territory_id := int(node.get_meta("bear_territory_id", -1))
-			if territory_id < 0 or territory_id >= territory_counts.size():
-				territory_id = _nearest_bear_territory(node.global_position)
-				node.set_meta("bear_territory_id", territory_id)
-			territory_counts[territory_id] += 1
-		# El reemplazo nunca nace en el territorio donde murió el oso: se elige
-		# el territorio menos poblado cuyo anchor esté lejos de las muertes
-		# pendientes. Si todas están bloqueadas se usa el menos poblado igual.
-		var next_territory := -1
-		var fallback_territory := 0
-		for i in range(territory_counts.size()):
-			if territory_counts[i] < territory_counts[fallback_territory]:
-				fallback_territory = i
-			if _far_from_death_sites("bear", bear_anchors[i]) and (next_territory < 0 or territory_counts[i] < territory_counts[next_territory]):
-				next_territory = i
-		if next_territory < 0:
-			next_territory = fallback_territory
-		var bear_center := _bear_spawn_center(next_territory)
-		var bear_route := WildlifeRoutes.build_territory_route(_world_rng, bear_center, 24, 22.0, 58.0, 76.0, is_wolf_allowed_at)
-		_create_bear(next_territory, bear_route)
-		_wildlife_mark_replaced("bear")
-	# Respawn birds if population drops below threshold
-	if alive_bird < 3 and _wildlife_respawn_ready("bird"):
-		var bird_start := Vector3(randf_range(-350, 350), 0.0, randf_range(-350.0, 850.0))
-		for _r in range(24):
-			if _far_from_death_sites("bird", bird_start):
-				break
-			bird_start = Vector3(randf_range(-350, 350), 0.0, randf_range(-350.0, 850.0))
-		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bird_start)
-		var flock_size := 1
-		_bird_flock_counter += 1
-		for i in range(flock_size):
-			var offset := Vector3(_world_rng.randf_range(-5, 5), 0.0, _world_rng.randf_range(-5, 5))
-			var shifted: Array = []
-			for point in bird_route:
-				shifted.append((point as Vector3) + offset)
-			_create_bird(shifted, _bird_flock_counter)
-		_wildlife_mark_replaced("bird")
+			if kind == "bird":
+				var route := BirdControllerScript.build_flock_route(_world_rng,home,true)
+				_bird_flock_counter += 1
+				_create_bird(route,_bird_flock_counter)
+				born = 1
+			elif kind == "deer":
+				born = _create_deer_pair(_prey_route(kind,home), occupied, mini(2,missing))
+			else:
+				born = int(_create_fox(_prey_route(kind,home), occupied))
+		for i in born:
+			_wildlife_mark_replaced(kind)
 
-func _wolf_respawn_route(route: Array) -> Array:
+func _replacement_home(kind: String, living: Array) -> Vector3:
+	# Fill a missing western range before rolling another mainland position.
+	# Prefer the clearing farthest from the survivors of the same species.
+	if west_wildlife != null:
+		var western := living.filter(func(a): return WestTerrain.contains(a.global_position))
+		if western.size() < WEST_REFILL[kind]:
+			if kind == "bird":
+				# More deaths can be pending than there are initial flocks.
+				# Birds can use the entire flight range, not just fixed groves.
+				for attempt in 40:
+					var p := BirdControllerScript.western_waypoint(_world_rng)
+					if _far_from_death_sites(kind,p) and not _is_on_road(p) and west_terrain.depth(p) == 0:
+						return p
+				return Vector3.INF
+			var best := Vector3.INF
+			var spacing := 90.0 * 90.0
+			for home: Vector3 in WestWildlife.HOMES[kind]:
+				if not _far_from_death_sites(kind,home):
+					continue
+				var nearest := INF
+				for animal in western:
+					var other: Vector3 = animal.global_position
+					nearest = minf(nearest,Vector2(home.x-other.x,home.z-other.z).length_squared())
+				if nearest > spacing:
+					best = home
+					spacing = nearest
+			if best.is_finite():
+				return best
+	for attempt in 40:
+		var p := _wildlife_spawn_pos()
+		if not _far_from_death_sites(kind,p):
+			continue
+		if kind == "bird" or (is_deer_allowed_at(p) if kind == "deer" else is_wildlife_allowed_at(p)):
+			return p
+	return Vector3.INF
+
+func _prey_route(kind: String, home: Vector3) -> Array:
+	if west_wildlife != null and WestTerrain.contains(home):
+		return west_wildlife.patrol(kind,home,_world_rng)
+	if kind == "deer":
+		return WildlifeRoutes.build_roaming_route(_world_rng,home,22,60,120,is_deer_allowed_at,true)
+	return WildlifeRoutes.build_roaming_route(_world_rng,home,24,80,160,is_wildlife_allowed_at,true)
+
+func _wolf_respawn_route(route: Array, occupied: Array) -> Array:
 	for index in route.size():
 		var pos: Vector3 = route[index]
 		if is_wolf_allowed_at(pos) and not _is_near_wildlife_blocker(pos, 5.0) and _far_from_death_sites("wolf", pos):
-			return route.slice(index) + route.slice(0, index)
+			var start := _reserve_wildlife_start("wolf", pos, occupied)
+			if start.is_finite():
+				return [start] + route.slice(index+1) + route.slice(0,index)
 	return []
 
-func _respawn_pack_wolf() -> bool:
+func _respawn_pack_wolf(occupied: Array = []) -> bool:
 	var center := _wildlife_spawn_pos()
 	var group := _wolf_pack_for_spawn(center)
 	var guide: Node3D = group.guide()
@@ -11539,14 +11632,20 @@ func _respawn_pack_wolf() -> bool:
 	if guide != null:
 		# Stay in the surviving pack's connected area. A random opposite
 		# riverbank can leave the replacement permanently unable to reunite.
-		route = _wolf_respawn_route(guide.patrol_points)
+		route = _wolf_respawn_route(guide.patrol_points, occupied)
 		if route.is_empty():
-			route = _wolf_respawn_route(_wolf_roaming_route(guide.global_position))
+			route = _wolf_respawn_route(_wolf_roaming_route(guide.global_position), occupied)
+	elif WestTerrain.contains(group.home):
+		# A whole pack can die together. Keep its forest, not the kill site.
+		route = _wolf_respawn_route(_wolf_roaming_route(group.home), occupied)
 	else:
+		if group.home.is_finite():
+			center = group.home
 		for _retry in range(40):
 			if is_wolf_allowed_at(center) and not _is_near_wildlife_blocker(center, 5.0) and _far_from_death_sites("wolf", center):
-				route = _wolf_roaming_route(center)
-				break
+				route = _wolf_respawn_route(_wolf_roaming_route(center), occupied)
+				if not route.is_empty():
+					break
 			center = _wildlife_spawn_pos()
 	if route.is_empty():
 		return false
@@ -11554,6 +11653,8 @@ func _respawn_pack_wolf() -> bool:
 	return true
 
 func _wolf_roaming_route(center: Vector3) -> Array:
+	if west_wildlife != null and WestTerrain.contains(center):
+		return west_wildlife.patrol("wolf",center,_world_rng)
 	var route := WildlifeRoutes.build_roaming_route(
 		_world_rng, center, 28, 80.0, 160.0, is_wolf_allowed_at, true)
 	if center.z < SouthValley.OLD_LIMIT or route.size() < 7:
@@ -11594,8 +11695,7 @@ func _wildlife_spawn_pos() -> Vector3:
 	return Vector3(randf_range(-400, 400), 0.0, randf_range(-400, 400))
 
 func _bear_territory_anchors() -> Array[Vector3]:
-	# Deep forest interiors (>200m apart, far from roads, rivers, lakes and buildings)
-	return [
+	var anchors: Array[Vector3] = [
 		Vector3(-230.0, 0.0, -210.0),   # Bosque profundo noroeste
 		Vector3(165.0, 0.0, -140.0),    # Bosque interior noreste
 		Vector3(-240.0, 0.0, 110.0),    # Bosque profundo oeste
@@ -11603,8 +11703,33 @@ func _bear_territory_anchors() -> Array[Vector3]:
 		Vector3(-190.0, 0.0, 320.0),    # Bosque interior suroeste
 		Vector3(185.0, 0.0, 330.0),     # Bosque interior sureste
 		Vector3(-32.0, 0.0, 535.0),     # Bosque denso del paso sur (oeste de la carretera)
-		Vector3(78.0, 0.0, 585.0),      # Bosque denso antes de la ciudad (este)
+		Vector3(-352, 0, 1030),          # Ladera occidental del Valle del Sur
 	]
+	if west_wildlife != null:
+		# One reserve range per side, without spawning an extra bear.
+		anchors.append(anchors[2])
+		anchors[2] = WestWildlife.BEARS[0]
+		anchors[5] = WestWildlife.BEARS[1]
+		anchors.append(WestWildlife.BEARS[2])
+	return anchors
+
+func _respawn_bear(living: Array, occupied: Array) -> bool:
+	var anchors := _bear_territory_anchors()
+	var used := {}
+	var western := 0
+	for bear in living:
+		var id := int(bear.get_meta("bear_territory_id",-1))
+		if id < 0 or id >= anchors.size():
+			id = _nearest_bear_territory(bear.global_position)
+		used[id] = true
+		western += int(WestTerrain.contains(anchors[id]))
+	for prefer_west in [western < WEST_BEAR_COUNT, western >= WEST_BEAR_COUNT]:
+		for i in anchors.size():
+			if used.has(i) or WestTerrain.contains(anchors[i]) != prefer_west:
+				continue
+			if _far_from_death_sites("bear",anchors[i]) and _spawn_territorial_bear(i, occupied):
+				return true
+	return false
 
 func _nearest_bear_territory(pos: Vector3) -> int:
 	var anchors := _bear_territory_anchors()
@@ -11631,6 +11756,8 @@ func _bear_spawn_center(territory_id: int) -> Vector3:
 	var anchors := _bear_territory_anchors()
 	var safe_id := clampi(territory_id, 0, anchors.size() - 1)
 	var anchor: Vector3 = anchors[safe_id]
+	if WestTerrain.contains(anchor):
+		return anchor
 	for _retry in range(80):
 		var angle := _world_rng.randf_range(0.0, TAU)
 		var radius := sqrt(_world_rng.randf()) * 34.0
@@ -11648,13 +11775,45 @@ func _bear_spawn_center(territory_id: int) -> Vector3:
 				return fallback
 	return anchor
 
-func _create_deer_pair(route: Array) -> void:
+func _spawn_territorial_bear(territory_id: int, occupied: Array) -> bool:
+	var center := _bear_spawn_center(territory_id)
+	var start := _reserve_wildlife_start("bear", center, occupied)
+	if not start.is_finite():
+		return false
+	var route: Array
+	if WestTerrain.contains(start):
+		route = west_wildlife.patrol("bear",start,_world_rng)
+	else:
+		route = WildlifeRoutes.build_territory_route(_world_rng,start,24,22,58,76,is_wolf_allowed_at)
+	route[0] = start
+	_create_bear(territory_id,route)
+	return true
+
+func _create_fox(route: Array, occupied: Array) -> bool:
+	var start := _reserve_wildlife_start("fox", route[0], occupied)
+	if not start.is_finite():
+		return false
+	route[0] = start
+	_create_wildlife_animal("fox",route)
+	return true
+
+func _create_deer_pair(route: Array, occupied: Array, count := 2) -> int:
+	var born := 0
 	var offsets := [Vector3(-2.4, 0.0, -1.6), Vector3(2.4, 0.0, 1.6)]
-	for offset in offsets:
-		var shifted: Array = []
-		for point in route:
-			shifted.append((point as Vector3) + offset)
+	for i in count:
+		var start := _reserve_wildlife_start("deer", route[0]+offsets[i], occupied)
+		if not start.is_finite():
+			continue
+		born += 1
+		var shifted := route.duplicate()
+		shifted[0] = start
+		# In dense groves the connected waypoints are shared, not shifted
+		# blindly into neighbouring trunks. Local separation still applies.
+		if not WestTerrain.contains(start):
+			for j in range(1,shifted.size()):
+				shifted[j] += offsets[i]
 		_create_wildlife_animal("deer", shifted)
+	return born
 
 var _animal_id_counter := 0
 var _wolf_packs: Dictionary = {}
@@ -11673,7 +11832,7 @@ func _wolf_pack_for_spawn(pos: Vector3) -> RefCounted:
 		# other vacancies. Existing grey members retain their real coat.
 		if group.leader == null:
 			return group
-		if group.members.size() < WolfPackScript.MAX_MEMBERS:
+		if group.members.size() < group.target_size:
 			var d := pos.distance_squared_to(group.leader.global_position)
 			if d < distance:
 				distance = d
@@ -19520,11 +19679,15 @@ func _is_in_no_grass_area(pos: Vector3, extra_margin := 0.0) -> bool:
 	return false
 
 func is_wolf_allowed_at(pos: Vector3) -> bool:
+	if pos.x <= GameConst.WEST_SEAM:
+		return west_wildlife != null and west_wildlife.allows(pos)
 	if Coast.Landscape.mainland_sand_weight(pos) > 0.27:
 		return false
 	return _is_coastal_wildlife_ground(pos) and not _is_near_wildlife_blocker(pos, 0.0) and not _is_inside_river_band(pos, 1.2)
 
 func is_wildlife_allowed_at(pos: Vector3) -> bool:
+	if pos.x <= GameConst.WEST_SEAM:
+		return west_wildlife != null and west_wildlife.allows(pos)
 	if _is_near_wildlife_blocker(pos, 0.0):
 		return false
 	# Rivers can be crossed; keep the lake and solid obstacles out of routes.
@@ -19544,6 +19707,10 @@ func _is_coastal_wildlife_ground(pos: Vector3) -> bool:
 	return true
 
 func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
+	if west_wildlife != null and pos.x < -GameConst.WORLD_LIMIT:
+		if pos.x <= GameConst.WEST_SEAM:
+			return west_wildlife.allows(pos)
+		return not is_bot_blocked_at(pos,.25) and not _is_near_lake(pos,1.2)
 	if south_caves != null and SouthCaves.wildlife_blocked(pos, .4):
 		return false
 	if not _is_coastal_wildlife_ground(pos):
@@ -20087,7 +20254,9 @@ func _is_inside_closed_house(pos: Vector3) -> bool:
 func get_wildlife_avoidance_vector_at(pos: Vector3) -> Vector3:
 	var push := Vector3.ZERO
 	var p := Vector2(pos.x, pos.z)
-	for blocker in wildlife_blockers:
+	var cell := Vector2i((p / _BLOCKER_CELL).floor())
+	for idx: int in _blocker_grid.get(cell, []):
+		var blocker: Dictionary = wildlife_blockers[idx]
 		var blocker_pos: Vector3 = blocker.get("pos", Vector3.ZERO)
 		var door = blocker.get("door", null)
 		var door_is_open := _check_door_open(door, blocker)
@@ -20114,7 +20283,8 @@ func get_wildlife_avoidance_vector_at(pos: Vector3) -> Vector3:
 			var strength := (radius - distance) / radius
 			push += Vector3(offset.x, 0.0, offset.y).normalized() * strength
 	# Repulsion del lago: empujar a los animales lejos de la orilla del lago
-	for segment in river_segments_data:
+	for index: int in _candidate_river_segs(pos,4.0):
+		var segment: Dictionary = river_segments_data[index]
 		var size: Vector2 = segment["size"]
 		if size.x < 60.0:
 			continue
@@ -24293,6 +24463,9 @@ func _new_nav_pathfinding():
 var _tamed_coast_navigation: RefCounted
 
 func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
+	if west_wildlife != null and pos.x < -GameConst.WORLD_LIMIT:
+		return Vector3(maxf(pos.x,GameConst.MOUNTAIN_WEST+8),pos.y,
+			clampf(pos.z,GameConst.MOUNTAIN_NORTH+8,GameConst.MOUNTAIN_SOUTH-8))
 	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, Coast.BOUNDS.end.x - 2.0),
 		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
 
@@ -24302,6 +24475,11 @@ func can_tamed_wolf_catch_up(start: Vector3, goal: Vector3) -> bool:
 
 func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+	if west_wildlife != null and minf(start.x,goal.x) < -GameConst.WORLD_LIMIT:
+		if maxf(start.x,goal.x) > GameConst.WORLD_LIMIT:
+			return []
+		var path := west_wildlife.find_path(start,goal)
+		return path if not path.is_empty() else west_nav.find_path(start,goal)
 	if not CoastNav.in_world(start) or not CoastNav.in_world(goal):
 		return []
 	if maxf(start.x, goal.x) <= GameConst.WORLD_LIMIT:
@@ -24343,11 +24521,15 @@ func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 	return route
 
 func find_path_wolf(start: Vector3, goal: Vector3) -> Array:
+	if west_wildlife != null and minf(start.x,goal.x) <= GameConst.WEST_SEAM:
+		return west_wildlife.find_path(start,goal)
 	if wolf_nav == null:
 		return find_path_wildlife(start, goal)
 	return wolf_nav.find_path(start, goal)
 
 func find_path_wildlife(start: Vector3, goal: Vector3) -> Array:
+	if west_wildlife != null and minf(start.x,goal.x) <= GameConst.WEST_SEAM:
+		return west_wildlife.find_path(start,goal)
 	if nav == null:
 		return [goal]
 	return nav.find_path(start, goal)

@@ -1900,6 +1900,8 @@ func _clamp_flee_goal(from: Vector3, away: Vector3, dist: float) -> Vector3:
 	var limit := GameConst.WORLD_LIMIT - 4.0
 	var limit_z := GameConst.WORLD_LIMIT_Z - 4.0
 	var goal := from + away.normalized() * dist
+	if from.x <= GameConst.WEST_SEAM:
+		return _clamp_west(goal)
 	if abs(goal.x) <= limit and goal.z > -limit and goal.z < limit_z:
 		return goal
 	var inward := (Vector3(0.0, 0.0, 0.0) - from)
@@ -4632,12 +4634,11 @@ func _move_towards_impl(target_pos: Vector3, speed: float, delta: float, turn_sp
 	# Profundidad de agua: al igual que el jugador, vadear rios/lagos frena al animal
 	if _water_depth > 0.02:
 		speed *= lerp(0.72, 0.32, clamp(_water_depth, 0.0, 1.0))
-	var step := minf(speed * delta, global_position.distance_to(target_pos))
+	var step := minf(speed * delta, _flat_distance_to(target_pos))
 	var next_pos: Vector3 = global_position + dir * step
 	next_pos = _clamp_movement_position(next_pos)
-	if not _is_position_allowed(next_pos):
-		if not _move_with_avoidance(dir, speed, delta, turn_speed):
-			return
+	if not _step_allowed(next_pos):
+		_move_with_avoidance(dir, speed, delta, turn_speed)
 		return
 	global_position = next_pos
 	_snap_to_terrain()
@@ -4650,7 +4651,11 @@ func _snap_to_terrain() -> void:
 
 func _snap_to_terrain_impl() -> void:
 	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("_get_exact_ground_y"):
+	# Wild animals stay on the same collision samples used at birth. The
+	# dedicated sky query alone misses the 10 cm dry tiles between rivers.
+	if tamed_to.is_empty() and scene != null and scene.has_method("_placement_ground_y"):
+		global_position.y = scene._placement_ground_y(global_position)
+	elif scene != null and scene.has_method("_get_exact_ground_y"):
 		global_position.y = float(scene.call("_get_exact_ground_y", global_position.x, global_position.z))
 	elif scene != null and scene.has_method("_get_ground_height"):
 		global_position.y = float(scene.call("_get_ground_height", global_position))
@@ -4775,7 +4780,7 @@ func _move_with_avoidance(dir: Vector3, speed: float, delta: float, turn_speed: 
 		var step_dist := speed * delta
 		var next_pos: Vector3 = global_position + candidate * step_dist
 		next_pos = _clamp_movement_position(next_pos)
-		if not _is_position_allowed(next_pos):
+		if not _step_allowed(next_pos):
 			continue
 		# Anticipación a distancia fija: permite esquivar antes de chocar
 		var lookahead: Vector3 = global_position + candidate * 1.2
@@ -4798,19 +4803,32 @@ func _move_with_avoidance(dir: Vector3, speed: float, delta: float, turn_speed: 
 	return false
 
 
-func _is_path_clear(_next_pos: Vector3, _candidate: Vector3) -> bool:
-	return true
+func _step_allowed(pos: Vector3) -> bool:
+	# Distant packs tick once a second. Their entire stride must clear the
+	# trunks, not just the cell where the next update would put their feet.
+	if global_position.x <= GameConst.WEST_SEAM and global_position.distance_squared_to(pos) > .25:
+		return _direct_route_allowed(pos)
+	return _is_position_allowed(pos)
+
+func _clamp_west(pos: Vector3) -> Vector3:
+	return Vector3(clampf(pos.x,GameConst.MOUNTAIN_WEST+8,GameConst.WEST_SEAM-8),
+		pos.y,clampf(pos.z,GameConst.MOUNTAIN_NORTH+8,GameConst.MOUNTAIN_SOUTH-8))
 
 func _clamp_movement_position(pos: Vector3) -> Vector3:
 	if animal_type == "wolf" and (not tamed_to.is_empty() or global_position.x > GameConst.WORLD_LIMIT):
 		var scene := get_tree().current_scene
 		if scene != null and scene.has_method("clamp_tamed_wolf_position"):
 			return scene.clamp_tamed_wolf_position(pos)
+	if global_position.x <= GameConst.WEST_SEAM:
+		return _clamp_west(pos)
 	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT),
 		pos.y, clampf(pos.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z))
 
 func _direct_route_allowed(goal: Vector3) -> bool:
-	var steps := maxi(1, int(ceil(global_position.distance_to(goal) / 0.5)))
+	var distance := _flat_distance_to(goal)
+	if minf(global_position.x,goal.x) <= GameConst.WEST_SEAM and distance > 80.0:
+		return false
+	var steps := maxi(1, ceili(distance / .5))
 	for i in range(1, steps + 1):
 		if not _is_position_allowed(global_position.lerp(goal, float(i) / steps)):
 			return false

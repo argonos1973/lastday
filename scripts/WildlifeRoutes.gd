@@ -27,12 +27,13 @@ static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_
 	# x_range != Vector2.ZERO amplia el corredor en x (pajaros sobre mar e islas)
 	var x_min := -limit if x_range == Vector2.ZERO else x_range.x
 	var x_max := limit if x_range == Vector2.ZERO else x_range.y
+	var turn_x := clampf(0.0,x_min,x_max) if x_max >= 0.0 else (x_min+x_max)*.5
 	for _i in range(num_points):
 		heading += rng.randf_range(-0.9, 0.9)
 		var step := rng.randf_range(step_min, step_max)
 		var candidate := cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
 		if candidate.x < x_min or candidate.x > x_max or candidate.z < -limit or candidate.z > limit_z:
-			heading = atan2(-cursor.z, -cursor.x) + rng.randf_range(-0.6, 0.6)
+			heading = atan2(-cursor.z, turn_x-cursor.x) + rng.randf_range(-0.6, 0.6)
 			candidate = cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
 		candidate.x = clamp(candidate.x, x_min, x_max)
 		candidate.z = clamp(candidate.z, -limit, limit_z)

@@ -283,23 +283,33 @@ func run() -> void:
 	net.players.erase(77)
 
 	# Unknown client falls back to normal new-player flow
-	var fresh2 := Node3D.new()
-	world.add_child(fresh2)
-	world.server_proxies[8] = fresh2
+	world._spawn_server_proxy(8)
+	var fresh2: Node3D = world.server_proxies[8]
+	var assigned := fresh2.global_position
 	world._match_proxy_to_client(8, "cid_unknown")
+	await process_frame
 	check(fresh2.get_meta("client_id", "") == "cid_unknown", "new player proxy gets client_id")
+	check(world.sent_spawn_only.has([8,assigned]) and fresh2.global_position == assigned,
+		"new client receives exactly the same sector and position as its loading proxy")
+	# No name or inventory was sent before this connection was interrupted.
+	world.server_proxies.erase(8)
+	world.proxy_by_client_id["cid_unknown"] = fresh2
+	check(not world._match_proxy_to_client(10, "cid_unknown"), "Unfinished creation still needs a name")
+	await process_frame
+	check(world.sent_spawn_only.has([10,assigned]) and world.server_proxies[10] == fresh2,
+		"Reconnect during character creation resends the original assignment")
 
 	# Bare saved record (appearance/pos only, no state keys — e.g. stripped by
 	# an old corrupt save): restore the position but never send an empty
 	# inventory restore, which would wipe the client's starting gear.
-	world._server_saved_players["cid_bare"] = {"pos": [5.0, 0.4, 6.0], "char_name": "Bare"}
+	world._server_saved_players["cid_bare"] = {"pos": [-4461.0, 53.4, 548.0], "char_name": "Bare"}
 	world._match_proxy_to_client(11, "cid_bare")
 	await process_frame
 	await process_frame
 	check(world.sent_spawn_only.any(func(e): return e[0] == 11), "bare record sends spawn position only")
 	check(not world.sent_restore.any(func(e): return e[0] == 11), "bare record never sends empty inventory restore")
 	if world.server_proxies.has(11):
-		check(world.server_proxies[11].global_position.distance_to(Vector3(5.0, 0.4, 6.0)) < 0.001, "bare record still restores position")
+		check(world.server_proxies[11].global_position.distance_to(Vector3(-4461,53.4,548)) < 0.001, "bare record still restores position in Valdebruma")
 
 	# Bare live proxy (no saved_* metas — its client never synced): same rule.
 	var bare_live := Node3D.new()
@@ -357,6 +367,10 @@ func run() -> void:
 
 	# Dead record: fresh start — spawn-only, baseline erased so the corpse's
 	# gear can't merge back into the new character's record.
+	var zones := world._spawn_zones
+	# Force the ordinary zone list to surround the corpse. Even the emergency
+	# clearing must keep the same separation as a bot's new life.
+	world._spawn_zones = [Vector3(9, .4, 9)]
 	world._server_saved_players["cid_dead"] = {"pos": [9.0, 0.4, 9.0], "inventory": [{"name": "Hacha"}], "clothing": "Camiseta", "dead": true}
 	world._match_proxy_to_client(90, "cid_dead")
 	await process_frame
@@ -366,6 +380,10 @@ func run() -> void:
 	check(not world._server_saved_players.has("cid_dead"), "dead record baseline erased")
 	if world.server_proxies.has(90):
 		check(not (world.server_proxies[90] as Node3D).has_meta("saved_inventory"), "dead record leaves no gear metas on fresh proxy")
+		var birth: Vector3 = world.server_proxies[90].global_position
+		check(Vector2(birth.x - 9, birth.z - 9).length() >= 220 and world.sent_spawn_only.has([90, birth]),
+			"dead record respawns away from its gear at the server-assigned position")
+	world._spawn_zones = zones
 
 	# hp<=0 without a death flag (quit while dying / decay between saves) counts
 	# as dead: gear drops once at the record position, then a fresh start.
@@ -443,12 +461,15 @@ func run() -> void:
 	net.client_id = "host_cid"
 	var host_player := TestPlayer.new()
 	world.add_child(host_player)
+	host_player.position = Vector3(-4485, 53.4, 560)
 	world.player = host_player
 	world._server_save_next_msec = Time.get_ticks_msec() + 60000
 	sgm._do_save(world)
 	check(not world._server_save_dirty and world._server_save_task == -1, "host close drains queued writes before teardown")
 	var hsave: Dictionary = sgm.load_server_game()
 	check(hsave.get("players", {}).has("host_cid"), "host saves own player under client_id")
+	SaveHooksScript.preload_saved_world_state(world)
+	check(world._initial_player_position().is_equal_approx(host_player.position), "Host opens its saved sector")
 	check(_local_save_hash(sgm) == local_hash_before, "host save still leaves local savegame.json alone")
 
 	# --- Join in flight: peer created but handshake pending (dead/slow server).
@@ -496,6 +517,9 @@ func run() -> void:
 	check(_local_save_hash(sgm) == pre_write_hash, "quitting after a disconnect preserves the local save")
 	check(FileAccess.get_sha256(sgm.SERVER_SAVE_PATH) == server_hash, "a joining client never changes the server save")
 	world._mp_session = false
+	SaveHooksScript.preload_saved_world_state(world)
+	check(world._initial_player_position().is_equal_approx(Vector3(0, .4, 0)),
+		"Single-player entry uses the local save without drawing a new zone")
 	# Restore the real local save byte-for-byte
 	if had_local:
 		var rf := FileAccess.open(save_path, FileAccess.WRITE)

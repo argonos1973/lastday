@@ -2,6 +2,11 @@ extends RefCounted
 ## Valle del Sur. All positions are in world X/Z. Both ends of the loop meet
 ## existing junctions on the south side of the city. The beach continues east.
 const OLD_LIMIT := 900.0
+# Open ground along the loop, between the original farm and meadow starts.
+const STARTS := [
+	Vector3(-41,.4,911), Vector3(57,.4,939), Vector3(118,.4,992),
+	Vector3(-83,.4,1025), Vector3(-38,.4,1092), Vector3(107,.4,1074),
+]
 const ROAD := [
 	Vector2(9,819.5), Vector2(8,852), Vector2(-26,898), Vector2(-98,927),
 	Vector2(-120,987), Vector2(-77,1041), Vector2(-54,1090), Vector2(16,1110),

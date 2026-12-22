@@ -23,6 +23,7 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	seed(GameConst.WORLD_SEED)
 	var world := World.new()
 	root.add_child(world)
 	current_scene = world
@@ -32,27 +33,24 @@ func run() -> void:
 		var bird := Bird.new()
 		world.add_child(bird)
 		bird.set_flock_id(7)
-		bird.setup([Vector3(0, 0, 0), Vector3(8, 0, 0)])
+		var offset := Vector3.BACK * index * 4
+		bird.setup([offset, Vector3(8, 0, 0) + offset])
 		bird._drink_cooldown = 99999.0
 		birds.append(bird)
-	# Fly until the loop completes and the route regenerates
-	var guard := 0
-	while birds[0]._route_generation == 0 and guard < 6000:
+	# Flockmates have different speeds and offsets. Compare the same
+	# generation, not whichever waypoint each has reached on a given tick.
+	for tick in 6000:
 		for bird in birds:
-			bird._process(0.1)
-		guard += 1
-	check(birds[0]._route_generation == 1, "Bird regenerates its route when the loop completes")
+			if bird._route_generation == 0:
+				bird._process(0.1)
+		if birds[0]._route_generation == 1 and birds[1]._route_generation == 1:
+			break
+	check(birds[0]._route_generation == 1 and birds[1]._route_generation == 1, "Both birds complete the loop")
 	check(birds[0].patrol_points.size() == 37, "Regenerated route has far waypoint plus roaming walk")
 	check(birds[0].target_index == 0, "Waypoint index restarts after regeneration")
 	var far: Vector3 = birds[0].patrol_points[0]
 	check(Vector2(far.x, far.z).length() >= 370.0, "First waypoint of a new route is on a distant map rim")
-	var same_route := birds[0].patrol_points.size() == birds[1].patrol_points.size()
-	if same_route:
-		for i in range(birds[0].patrol_points.size()):
-			if birds[0].patrol_points[i] != birds[1].patrol_points[i]:
-				same_route = false
-				break
-	check(same_route, "Flockmates regenerate identical waypoints")
+	check(birds[0].patrol_points == birds[1].patrol_points, "Flockmates regenerate identical waypoints")
 	# Successive generations must visit different distant regions
 	var gen1_first: Vector3 = birds[0].patrol_points[0]
 	birds[0]._regenerate_route()
@@ -72,7 +70,6 @@ func run() -> void:
 			max_z = maxf(max_z, point.z)
 	check(max_x - min_x > 500.0 and max_z - min_z > 500.0, "Routes across generations span most of the map")
 	# Island coverage: over generations the flock must visit every island area
-	var bird_script = load("res://scripts/BirdController.gd")
 	var coast = load("res://scripts/EastCoast.gd")
 	birds[0]._route_generation = 0
 	var visited := {}
@@ -105,6 +102,16 @@ func run() -> void:
 	# Flight height over the sea references the water surface, not the deep bed
 	check(absf(birds[0]._flight_base_y(800.0, 529.0) - coast.WATER_Y) < 0.001, "Flight height over the sea references the water surface")
 	check(absf(birds[0]._flight_base_y(0.0, 0.0) - 12.0) < 0.001, "Flight height inland still uses the terrain")
+	for i in birds.size():
+		birds[i].setup([Vector3(-1500 + i * 6, 0, 260), Vector3(-1700, 0, 260)])
+		birds[i]._route_generation = 0
+	for generation in 4:
+		for bird in birds:
+			bird._regenerate_route()
+		check(birds[0].patrol_points == birds[1].patrol_points, "Western flock lost its shared route")
+		for point: Vector3 in birds[0].patrol_points:
+			check(point.x >= GameConst.MOUNTAIN_WEST and point.x <= GameConst.WEST_SEAM,
+				"Western bird sent to the mainland")
 	world.free()
 	if failures == 0:
 		print("PASS: bird flocks roam new routes across the whole map")

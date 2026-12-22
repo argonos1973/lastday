@@ -508,6 +508,7 @@ func _run() -> void:
 	check(host_ok, "Real ENet test server started via host_game()")
 	if host_ok:
 		net.is_dedicated_server = true
+		net.world_ready = true
 		var cli_a := _make_voice_client("VoiceCliA", "cid_va", "Remy")
 		var cli_b := _make_voice_client("VoiceCliB", "cid_vb", "Alex")
 		var cli_c := _make_voice_client("VoiceCliC", "cid_vc", "Sara")

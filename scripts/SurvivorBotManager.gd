@@ -688,10 +688,16 @@ const NAV_CAMP_MIN_Z := -480.0
 const NAV_CAMP_MAX_Z := GameConst.WORLD_LIMIT_Z - 12.0
 
 func _is_within_camp_bounds(pos: Vector3) -> bool:
+	if West.contains(pos) and world != null and world.get("west_terrain") != null:
+		# Stay within walking distance of the timber road, not on the cliffs
+		# or on the far side of the reservoir.
+		return pos.x >= West.ROAD_END and absf(pos.z-world.west_terrain.road_at(pos.x).z) <= 40
 	return absf(pos.x) <= NAV_CAMP_MAX_X and pos.z >= NAV_CAMP_MIN_Z and pos.z <= NAV_CAMP_MAX_Z
 
 func _is_flat_dry_pos(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 	if world == null or not _is_within_camp_bounds(pos):
+		return false
+	if West.contains(pos) and (world.is_bot_blocked_at(pos,1.6) or West.helipad_near(pos).is_finite()):
 		return false
 	if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > 0.02:
 		return false
@@ -831,6 +837,9 @@ func _band_camp_anchor(bot_id: int, near_pos: Vector3) -> Vector3:
 		if oc == Vector3.INF:
 			continue
 		var d := near_pos.distance_to(oc)
+		# A remembered ally beyond the pass is not a local camp.
+		if (West.contains(near_pos) or West.contains(oc)) and d > 220.0:
+			continue
 		if d < best_d:
 			best_d = d
 			best = oc
@@ -844,6 +853,9 @@ func _pick_camp_anchor(bot_id: int, near_pos: Vector3, mem: Dictionary) -> Vecto
 	return band if band != Vector3.INF else _pick_remote_base_spot(bot_id, near_pos, mem)
 
 func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) -> Vector3:
+	if West.contains(spawn_pos) and world.get("west_terrain") != null:
+		var x := clampf(spawn_pos.x + (96 if bot_id % 2 else -96), West.ROAD_END+32, GameConst.WEST_SEAM-48)
+		return world.west_terrain.road_at(x)
 	var bad: Array = []
 	bad.append_array(mem.get("bad_camp_spots", []))
 	bad.append_array(mem.get("death_spots", []))
@@ -858,6 +870,8 @@ func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) ->
 		if str(p.get("kind", "")) == "wild":
 			cands.append(p["pos"])
 	for c in cands:
+		if West.contains(c):
+			continue
 		var cp: Vector3 = _sanitize_ground_point(c)
 		if not _is_within_camp_bounds(cp):
 			continue
@@ -1064,6 +1078,11 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 		if not b.is_empty() and not desperate and (retry_at > 0.0 or not _bot_supply_goal_allowed(b, target_pt)):
 			return
 		cands.append({"pos":target_pt, "d":d, "retry_at":retry_at})
+	if West.contains(from) and world.get("west_terrain") != null:
+		for bank: Vector2 in West.DRINK_BANKS:
+			var p := Vector3(bank.x, _ground_y(bank.x,bank.y), bank.y)
+			if not _is_pos_blocked(p) and world._is_near_river(p,1.0):
+				add_cand.call(p)
 	for seg in world._default_river_segments():
 		if not (seg is Dictionary) or not bool(seg.get("potable", true)):
 			continue
@@ -1116,6 +1135,8 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 				target_pt = _unblock_bot_point(target_pt, from)
 				if target_pt == Vector3.INF:
 					continue
+			if West.contains(target_pt):
+				target_pt.y = _ground_y(target_pt.x,target_pt.z)
 			add_cand.call(target_pt)
 	if cands.is_empty():
 		return Vector3.INF
@@ -1192,61 +1213,21 @@ func spawn_all_bots() -> void:
 	if net != null and net.is_host and net.peer != null and net.has_method("_broadcast_player_list"):
 		net._broadcast_player_list()
 
-# Spawn dentro de las mismas zonas de spawn que usan los jugadores
-# (_spawn_zones del mundo): se evaluan TODAS las zonas con pequenos offsets
-# y se toma la primera con >=80 m de separacion a cualquier superviviente
-# (bot o jugador humano). Si ninguna llega, se elige la que maximiza la
-# separacion: dos supervivientes nunca comparten punto de aparicion.
-# El respawn ademas queda siempre a >=220 m del punto de muerte.
 func _random_bot_spawn(cfg: Dictionary, avoid_pos: Vector3 = Vector3.INF) -> Vector3:
-	var fallback := Vector3(cfg.get("spawn", Vector3.ZERO))
-	var zones_v = world.get("_spawn_zones") if world != null else null
-	var zones: Array = zones_v if zones_v is Array else []
-	if zones.is_empty():
-		return _sanitize_ground_point(fallback)
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	var order: Array = range(zones.size())
-	for i in range(order.size()):
-		var j: int = rng.randi() % order.size()
-		var t = order[i]
-		order[i] = order[j]
-		order[j] = t
-	var best := Vector3.INF
-	var best_sep := -1.0
-	for zi in order:
-		var zone: Vector3 = zones[zi]
-		for j in range(3):
-			var cand := Vector3(zone.x + rng.randf_range(-3.0, 3.0), 0.0, zone.z + rng.randf_range(-3.0, 3.0))
-			if avoid_pos != Vector3.INF and Vector2(cand.x - avoid_pos.x, cand.z - avoid_pos.z).length() < 220.0:
-				continue
-			if world.has_method("_is_near_river") and world._is_near_river(cand, 30.0):
-				continue
-			if world.has_method("resolve_spawn_point"):
-				cand=world.resolve_spawn_point(cand)
-				if cand==Vector3.INF:
-					continue
-			if _is_pos_blocked(cand, 0.7):
-				continue
-			var sep := _min_dist_to_survivors(cand)
-			if sep >= 80.0:
-				return _sanitize_ground_point(cand)
-			if sep > best_sep:
-				best_sep = sep
-				best = cand
-	if best != Vector3.INF:
-		return _sanitize_ground_point(best)
-	# Sin candidato valido: la zona MAS ALEJADA del punto de muerte (o al azar)
-	var far_zone: Vector3 = zones[rng.randi() % zones.size()]
-	if avoid_pos != Vector3.INF:
-		var far_d := -1.0
-		for z in zones:
-			var zv: Vector3 = z
-			var dz := Vector2(zv.x - avoid_pos.x, zv.z - avoid_pos.z).length()
-			if dz > far_d:
-				far_d = dz
-				far_zone = zv
-	return _sanitize_ground_point(far_zone)
+	if world == null or not world.has_method("pick_survivor_spawn"):
+		return _sanitize_ground_point(cfg.get("spawn",Vector3.ZERO))
+	# Cover both sides of the pass even with a roster of only four. A
+	# respawn can fill an empty region without moving any surviving bot.
+	var prefer := Callable()
+	if world.get("west_terrain") != null and bots.size() == BOT_CONFIGS.size()-1:
+		var western := 0
+		for other: Dictionary in bots.values():
+			western += int(West.contains(other.proxy.global_position))
+		if western == 0 or western == bots.size():
+			prefer = func(p: Vector3): return West.contains(p) == (western == 0)
+	var spawn: Vector3 = world.pick_survivor_spawn(avoid_pos, _min_dist_to_survivors, prefer)
+	spawn.y = _ground_y(spawn.x,spawn.z,spawn.y)
+	return spawn
 
 func _min_dist_to_other_bots(pos: Vector3) -> float:
 	var sep := INF
@@ -1343,7 +1324,7 @@ func _spawn_bot(cfg: Dictionary, previous_home := "") -> void:
 	proxy.set_meta("bot_faction", eff_faction)
 	proxy.set_meta("team_leader_id", 0)
 	proxy.set_meta("bot_follow_mode", "follow")
-	proxy.set_meta("protection_timer", 0.0)
+	proxy.set_meta("protection_timer", GameConst.PREDATOR_SPAWN_GRACE)
 	proxy.set_meta("has_real_pos", true)
 	proxy.set_meta("disconnected", false)
 	proxy.set_meta("reconnecting", false)
@@ -1980,6 +1961,12 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		if float(b["respawn_timer"]) >= 180.0:
 			_respawn_bot(b)
 		return
+
+	# Main skips AI proxies. Their grace starts at birth, without waiting
+	# for a client packet, and expires even during travel or sleep.
+	var grace: float = proxy.get_meta("protection_timer", 0.0)
+	if grace > 0.0:
+		proxy.set_meta("protection_timer", maxf(0.0, grace - delta))
 
 	# Sincronizar vida real desde el proxy (por si recibió daño de lobo, oso o jugador)
 	var live_hp := float(proxy.get_meta("proxy_health", 100.0))

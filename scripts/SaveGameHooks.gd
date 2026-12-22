@@ -74,6 +74,7 @@ static func preload_saved_world_state(main: Node) -> void:
 	if main == null or not is_instance_valid(main):
 		return
 	var save_data: Dictionary = {}
+	var resident: Dictionary = {}
 	var sgm = main.get_node_or_null("/root/SaveGameManager")
 	if is_multiplayer_world(main):
 		# Pure clients never touch save files — the server sends world state via RPC
@@ -86,6 +87,8 @@ static func preload_saved_world_state(main: Node) -> void:
 		if save_data.is_empty():
 			return
 		main._server_saved_players = save_data.get("players", {})
+		if not main.net.is_dedicated_server:
+			resident = main._server_saved_players.get(str(main.net.client_id), {})
 	else:
 		var gsess: Node = main.get_node_or_null("/root/GameSession")
 		if gsess == null or gsess.selected_character_id != "saved":
@@ -95,6 +98,14 @@ static func preload_saved_world_state(main: Node) -> void:
 		save_data = sgm.load_game()
 		if save_data.is_empty():
 			return
+		resident = save_data.get("player", {})
+	# Prepare the saved sector before creating the local actor. Inventory and
+	# boats still restore once the corresponding scene nodes exist.
+	if not resident.is_empty() and not main._has_pending_spawn_pos:
+		var start: Vector3 = main._entry_position(resident)
+		if start.is_finite():
+			main._pending_spawn_pos = start
+			main._has_pending_spawn_pos = true
 	var world_data: Dictionary = save_data.get("world", {})
 	if world_data.has("mushroom_regrow"):
 		main._mushroom_regrow = decode_regrowth(world_data.mushroom_regrow)

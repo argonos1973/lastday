@@ -82,8 +82,10 @@ func run() -> void:
 	world.nav = world._new_nav_pathfinding()
 	world._world_rng.seed = GameConst.WORLD_SEED
 	await world._create_map()
-	world.process_mode = Node.PROCESS_MODE_DISABLED
+	# Disabling the world removes its collision bodies from the spawn probes.
+	await physics_frame
 	current.setup(world)
+	world.process_mode = Node.PROCESS_MODE_DISABLED
 	var old = previous_manager.new()
 	world.add_child(old)
 	old.world = world
@@ -140,7 +142,9 @@ func run() -> void:
 			animals.append(prey)
 		for wolf in wolves:
 			wolf._cached_wildlife = animals
-		if label == "after":
+		# Compare the same workload once HEAD also supports packs. Only the
+		# pre-pack baseline had 23 independent hunters.
+		if label == "after" or wolves.front().has_method("join_pack"):
 			var pack
 			for i in wolves.size():
 				if i % 4 == 0:

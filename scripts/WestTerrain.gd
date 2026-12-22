@@ -48,6 +48,18 @@ const PAD := Vector3(14, 0, 15)
 const YARD_RADIUS := 46
 const YARD_SCALE := 2
 
+# X along the forest road and signed offset to an open verge. These clearings
+# have food nearby and a walking route back to the pass, mill or reservoir.
+const STARTS := [
+	Vector2(-744,8), Vector2(-889,15), Vector2(-1197,-15), Vector2(-1328,-15),
+	Vector2(-1464,7), Vector2(-1660,7), Vector2(-1846,15), Vector2(-2084,8),
+	Vector2(-2392,11), Vector2(-2638,7), Vector2(-2927,11), Vector2(-3238,11),
+	Vector2(-3436,11), Vector2(-3584,-15), Vector2(-3858,8), Vector2(-4050,7),
+	Vector2(-4188,15), Vector2(-4378,8), Vector2(-4488,15), Vector2(-4764,8),
+]
+# Dry feet on the south bank, between the three hand pumps.
+const DRINK_BANKS := [Vector2(-684,-26.18), Vector2(-1448,54.3), Vector2(-2736,244.56)]
+
 @export var heights := PackedFloat32Array()
 @export var road := PackedVector3Array()
 ## One downstream cross section per survey column: x, waterline, z, half width.
@@ -312,6 +324,14 @@ func road_at(x: float) -> Vector3:
 	var t := clampf((GameConst.WEST_SEAM - x) / STEP, 0, road.size()-1)
 	var i := mini(floori(t), road.size()-2)
 	return road[i].lerp(road[i+1], t-i)
+
+func survivor_starts() -> Array[Vector3]:
+	var starts: Array[Vector3] = []
+	for clearing: Vector2 in STARTS:
+		var p := road_at(clearing.x) + Vector3.BACK * clearing.y
+		p.y = height(p.x,p.z) + .4
+		starts.append(p)
+	return starts
 
 func on_road(p: Vector3, margin: float) -> bool:
 	if p.x < ROAD_END - margin or p.x > PASS.x + margin:

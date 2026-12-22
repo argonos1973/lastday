@@ -25,6 +25,15 @@ class World extends Node3D:
 	var server_proxies: Dictionary = {}
 	var _boats: Dictionary = {}
 
+class LoadingWorld extends "res://scripts/Main.gd":
+	var deliveries: Array[Vector3] = []
+	func _ready() -> void:
+		set_process(false)
+		set_physics_process(false)
+	func _save_world_change_silent() -> void: pass
+	func _apply_net_spawn_pos(pos: Vector3, _died := false) -> void:
+		deliveries.append(pos)
+
 var failures := 0
 
 func check(ok: bool, label: String) -> void:
@@ -48,12 +57,61 @@ func _make_probe(scope_name: String, cid: String, register: bool) -> ProbeNet:
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _join_during_boot(net: Node) -> void:
+	var world := LoadingWorld.new()
+	root.add_child(world)
+	current_scene = world
+	world.net = net
+	net.is_dedicated_server = true
+	net.players.clear()
+	net.player_connected.connect(world._on_remote_player_connected)
+	net.player_disconnected.connect(world._on_remote_player_disconnected)
+	world._spawn_zones = [Vector3(2, .4, 2.5)]
+	var visitor := _make_probe("FreshScope", "first", true)
+	var returning := _make_probe("SavedScope", "saved", true)
+	var gone := _make_probe("LeavingScope", "gone", true)
+	for client in [visitor, returning, gone]:
+		client.join_game("127.0.0.1")
+	await create_timer(.8).timeout
+	check(visitor.is_connected and returning.is_connected and gone.is_connected, "Transport is available during generation")
+	var first := visitor.multiplayer.get_unique_id()
+	var saved := returning.multiplayer.get_unique_id()
+	var left := gone.multiplayer.get_unique_id()
+	gone.close_connection()
+	await create_timer(1.7).timeout
+	world._update_server_proxies(.1)
+	check(world.server_proxies.is_empty() and world.proxy_by_client_id.is_empty() and world.deliveries.is_empty(),
+		"No provisional sector or parked body while the map is loading")
+	var clearing := Vector3(-110, .4, 120)
+	var home := Vector3(-4461, 53.4, 548)
+	world._spawn_zones = [clearing]
+	world._server_saved_players["saved"] = {"pos": [home.x, home.y, home.z], "char_name": "Ada"}
+	world._publish_world_ready()
+	await create_timer(2.5).timeout
+	check(world.server_proxies.size() == 2 and not net.players.has(left), "Only still-connected players receive a body")
+	var assigned: Vector3 = net.players.get(first, {}).get("pos", Vector3.INF)
+	check(assigned.distance_to(clearing) < 5 and world.server_proxies.has(first)
+		and world.server_proxies[first].global_position == assigned, "First appearance uses the completed map")
+	check(net.players.get(saved, {}).get("pos") == home and not net.players[saved].has("needs_name"),
+		"Reclaimed character keeps the western position and name")
+	check(world.deliveries.size() == 2 and world.deliveries.has(assigned) and world.deliveries.has(home)
+		and visitor._has_buffered_world_state and returning._has_buffered_world_state, "Each peer receives its position and snapshot")
+	visitor.close_connection()
+	returning.close_connection()
+	net.close_connection()
+	world.free()
+
 func _run() -> void:
 	print("=== PhantomPeerRegression ===")
 	var net = root.get_node_or_null("/root/NetworkManager")
 	if net == null or not net.host_game():
 		print("FAIL: server did not start")
 		quit(1)
+		return
+	if "--boot" in OS.get_cmdline_user_args():
+		await _join_during_boot(net)
+		print("BOOT_JOIN_ERRORS=", failures)
+		quit(int(failures > 0))
 		return
 
 	# --- Phantom: connects at transport level, never registers ---
