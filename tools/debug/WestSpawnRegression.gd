@@ -259,6 +259,14 @@ func _replacements(world: World) -> void:
 		for shot in (3 if kind == "bear" else 1):
 			a.take_damage(260.0,false)
 		check(a._is_dead, "No death recorded for " + str(a.name))
+	# Map generation has populated both grids and the animals, but the
+	# save has not been restored. Even an expired cooldown must wait.
+	var cooldowns := world._wildlife_death_time
+	world._wildlife_death_time = {}
+	world._check_wildlife_respawn()
+	check(get_nodes_in_group("wildlife").size() == original.size(), "Population refilled before world restoration")
+	world._wildlife_death_time = cooldowns
+	world._world_resources_ready = true
 	world._check_wildlife_respawn()
 	check(get_nodes_in_group("wildlife").size() == original.size(),"Population refilled during cooldown")
 	check(world._wildlife_death_sites.size() == 5, "Missing death sites")

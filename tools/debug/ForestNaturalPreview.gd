@@ -51,9 +51,12 @@ func run() -> void:
 			trees.append(pos)
 			var variant := world._pick_forest_tree_variant(rng)
 			var basis := Basis.from_euler(Vector3(-PI*.5,0,rng.randf_range(0,TAU))).scaled(Vector3.ONE*rng.randf_range(.75,1.35))
-			batches[variant].append(Transform3D(basis,pos))
+			var transform := Transform3D(basis,pos)
+			batches[variant].append(transform)
+			world._register_tree_in_grid({"pos":pos,"variant_idx":variant,"mm_transform":transform})
 	world._flush_forest_multimeshes(batches)
-	preload("res://scripts/ForestFloorCover.gd").apply(world,trees)
+	var cover := preload("res://scripts/ForestFloorCover.gd").new()
+	cover.setup(world)
 	var patches := FastNoiseLite.new()
 	patches.seed = 291
 	patches.frequency = .09
@@ -125,6 +128,7 @@ func run() -> void:
 	camera.look_at(Vector3(185,world._get_exact_ground_y(185,180)+1.5,180))
 	camera.fov = 72
 	camera.current = true
+	cover.update_focus(world,camera.position)
 	var near_cover := preload("res://scripts/NearGroundCover.gd").new()
 	world.add_child(near_cover)
 	near_cover.setup(world)

@@ -6,17 +6,16 @@ const Graphics := preload("res://scripts/GraphicsSettings.gd")
 # Only the offline baker and small reference scenes need all cells at once.
 static func build(world: Node3D, trees: Array) -> void:
 	var batches := await _place_clusters(world, trees, _cluster_count())
-	var mesh := _leaf_mesh()
-	var material := _leaf_material()
+	var mesh := leaf_mesh()
 	var distance := _draw_distance()
 	var slice_start := Time.get_ticks_usec()
 	for key: Vector2i in batches:
 		if Time.get_ticks_usec()-slice_start >= 10000:
 			await world.get_tree().process_frame
 			slice_start=Time.get_ticks_usec()
-		_add_batch(world,key,mesh,material,distance,batches[key])
+		_add_batch(world,key,mesh,distance,batches[key])
 
-static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, material: ShaderMaterial, distance: float,
+static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, distance: float,
 		instances: Array, buffer := PackedFloat32Array()) -> MultiMeshInstance3D:
 	var node := MultiMeshInstance3D.new()
 	node.name="ForestLeafLitter_%s_%s"%[key.x,key.y]
@@ -35,90 +34,40 @@ static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, material: Shade
 			transform.origin-=node.position
 			node.multimesh.set_instance_transform(i,transform)
 			node.multimesh.set_instance_color(i,instances[i][1])
-	node.material_override=material
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.visibility_range_end=distance
 	world.add_child(node)
 	return node
 
-static func _leaf_mesh() -> ArrayMesh:
+## The mainland cache and western drifts use the same seven-leaf cluster.
+## Keep the material on the mesh: cached transforms and tints stay unchanged.
+static func leaf_mesh() -> ArrayMesh:
+	var material := ShaderMaterial.new()
+	material.shader = load("res://shaders/forest_floor_card.gdshader")
+	material.set_shader_parameter("leaf_card", load("res://assets/external/polyhaven/forest_floor/scattered_leaves.webp"))
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Five broadleaf silhouettes (beach, oak, birch, aspen, linden-like)
-	# cycle through the seven leaves of each cluster so every cluster mixes
-	# shapes like real leaf litter. Local space: z+ is the tip, z- the stem.
-	var outlines := [
-		[Vector3(0,.004,-.115),Vector3(.026,.008,-.07),Vector3(.05,.012,-.01),Vector3(.042,.015,.05),Vector3(0,.018,.118),Vector3(-.042,.015,.05),Vector3(-.05,.012,-.01),Vector3(-.026,.008,-.07)],
-		[Vector3(0,.005,-.105),Vector3(.032,.009,-.075),Vector3(.055,.013,-.025),Vector3(.052,.016,.03),Vector3(.032,.019,.085),Vector3(0,.02,.118),Vector3(-.032,.019,.085),Vector3(-.052,.016,.03),Vector3(-.055,.013,-.025),Vector3(-.032,.009,-.075)],
-		[Vector3(0,.004,-.11),Vector3(.035,.008,-.085),Vector3(.062,.011,-.045),Vector3(.038,.014,-.015),Vector3(.065,.017,.025),Vector3(.04,.02,.06),Vector3(0,.021,.115),Vector3(-.04,.02,.06),Vector3(-.065,.017,.025),Vector3(-.038,.014,-.015),Vector3(-.062,.011,-.045),Vector3(-.035,.008,-.085)],
-		[Vector3(0,.004,-.10),Vector3(.048,.009,-.055),Vector3(.06,.013,.005),Vector3(.028,.017,.095),Vector3(0,.019,.115),Vector3(-.028,.017,.095),Vector3(-.06,.013,.005),Vector3(-.048,.009,-.055)],
-		[Vector3(0,.004,-.12),Vector3(.018,.007,-.08),Vector3(.03,.011,-.02),Vector3(.026,.015,.04),Vector3(0,.018,.12),Vector3(-.026,.015,.04),Vector3(-.03,.011,-.02),Vector3(-.018,.007,-.08)]
-	]
-	# Per-outline UV bounds so the procedural veins fit every silhouette.
-	var uv_bounds: Array = []
-	for o: Array in outlines:
-		var minx := INF
-		var maxx := -INF
-		var minz := INF
-		var maxz := -INF
-		for p: Vector3 in o:
-			minx = minf(minx, p.x)
-			maxx = maxf(maxx, p.x)
-			minz = minf(minz, p.z)
-			maxz = maxf(maxz, p.z)
-		uv_bounds.append([minx, maxx, minz, maxz])
-	# Dried broadleaf tones cycle through the seven leaves of each cluster:
-	# every cluster mixes dark umber, chestnut, straw, olive and russet like
-	# real litter under the game's broadleaf trees. Vertex colors multiply
-	# the per-instance tint, so clusters still vary in overall warmth.
-	var leaf_tones := [
-		Color(.34,.19,.09),Color(.50,.32,.14),Color(.60,.47,.23),
-		Color(.42,.40,.18),Color(.56,.28,.11),Color(.64,.54,.32)
-	]
-	# Seven overlapping leaves per instance give a readable bed without seven
-	# times as many terrain probes or instance transforms.
-	for leaf in range(7):
-		var outline: Array = outlines[leaf % outlines.size()]
-		var bounds: Array = uv_bounds[leaf % outlines.size()]
-		var angle := float(leaf)*2.399963
-		var offset := Vector3(cos(angle),0,sin(angle))*.18*sqrt(float(leaf)/6.0)
-		# Per-leaf yaw plus a small deterministic tilt so litter is not flat.
-		var leaf_basis := Basis.from_euler(Vector3(sin(float(leaf)*2.13)*.28,angle,cos(float(leaf)*1.71)*.28))
-		var leaf_scale := .60 + .42*float((leaf*37)%11)/10.0
-		var lift := Vector3.UP*float(leaf%3)*.003
-		var tone: Color = leaf_tones[leaf % leaf_tones.size()]*(.90+.10*float((leaf*13)%5)/4.0)
-		for i in range(outline.size()):
-			var a: Vector3 = outline[i]
-			var b: Vector3 = outline[(i+1)%outline.size()]
-			for raw: Vector3 in [Vector3(0,.02,0),b,a]:
-				var u := clampf((raw.x-bounds[0])/(bounds[1]-bounds[0]),0.0,1.0)
-				var v := clampf((raw.z-bounds[2])/(bounds[3]-bounds[2]),0.0,1.0)
-				st.set_uv(Vector2(u,v))
-				st.set_color(tone)
-				st.add_vertex(leaf_basis*(raw*leaf_scale)+offset+lift)
-	st.generate_normals()
+	st.set_material(material)
+	for i in 7:
+		var spin := Basis(Vector3.UP, i * 2.4)
+		var run := .11 + sin(i * 6.8) * .028
+		# The cached ground probe is 18 mm above the supporting triangle.
+		var offset := spin * Vector3(.054 * sqrt(i), -.012 + .002 * (i % 3), .016)
+		var cell := Vector2(i % 4, i / 4)
+		var tone := Color(.81, .89, .72).lerp(Color(.52, .48, .41), float(i) / 6.0)
+		for k in 2:
+			for j in 2:
+				for uv: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1)]:
+					var coord := (uv + Vector2(k, j)) * .5
+					var side := coord.x - .5
+					var curl := .03 * absf(side) * (.6 + sin(i) * .4) + .018 * pow(1.0 - coord.y, 2.0)
+					var point := Vector3(side * run * .49, curl, (coord.y - .5) * run)
+					st.set_normal(spin * Vector3(-side * .72, 1.0, .45 * (1.0 - coord.y)).normalized())
+					st.set_color(tone * lerpf(.51, 1.12, smoothstep(.0, .018, curl)))
+					st.set_uv((cell + coord) * Vector2(.25, .50))
+					st.add_vertex(spin * point + offset)
 	st.index()
 	return st.commit()
-
-static func _leaf_material() -> ShaderMaterial:
-	var shader := Shader.new()
-	shader.code = """shader_type spatial;
-render_mode cull_disabled;
-varying vec4 tint;
-void vertex(){
- tint=COLOR;
- if (!OUTPUT_IS_SRGB) tint.rgb*=tint.rgb;
-}
-void fragment(){
- float vein=1.0-smoothstep(.012,.035,abs(UV.x-.5));
- float ribs=pow(max(0.0,cos((UV.y-abs(UV.x-.5)*.65)*85.0)),16.0);
- ALBEDO=tint.rgb*mix(.75,1.15,UV.y)+vec3(.06,.035,.012)*(vein+ribs*.3);
- ROUGHNESS=.94;
-}
-"""
-	var material := ShaderMaterial.new()
-	material.shader = shader
-	return material
 
 # Only 55 m of curled leaves are visible. Index each source against every
 # 16 m cell its 4 m crown can reach, preserving the original tree order.
@@ -134,7 +83,6 @@ const RELEASE_RADIUS := PREFETCH_RADIUS + 24.0
 
 var _world: Node3D
 var _mesh: ArrayMesh
-var _material: ShaderMaterial
 var _clusters: int
 var _distance: float
 var _cached := false
@@ -160,8 +108,7 @@ static func _cell(x: float, z: float) -> Vector2i:
 
 func setup(world: Node3D, trees: Array) -> void:
 	_world = world
-	_mesh = _leaf_mesh()
-	_material = _leaf_material()
+	_mesh = leaf_mesh()
 	_clusters = _cluster_count()
 	_distance = _draw_distance()
 	# A sidecar supplies native buffers instead of source trees. Neither
@@ -236,7 +183,7 @@ func update_focus(focus: Vector3, budget_us := 0) -> void:
 	while not _pending.is_empty() and Time.get_ticks_usec() < deadline:
 		var key: Vector2i = _pending.back()
 		if _cached:
-			_resident[key] = _add_batch(_world, key, _mesh, _material, _distance, [], _sources[key])
+			_resident[key] = _add_batch(_world, key, _mesh, _distance, [], _sources[key])
 			_pending.pop_back()
 			continue
 		if _current != key:
@@ -257,7 +204,7 @@ func update_focus(focus: Vector3, budget_us := 0) -> void:
 			_tree_index += 1
 			_candidate_index = 0
 		var instances := _placement.instances
-		_resident[key] = null if instances.is_empty() else _add_batch(_world,key,_mesh,_material,_distance,instances)
+		_resident[key] = null if instances.is_empty() else _add_batch(_world,key,_mesh,_distance,instances)
 		_pending.pop_back()
 		_current = Vector2i.MAX
 

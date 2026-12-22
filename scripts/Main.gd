@@ -261,6 +261,7 @@ var _blocker_grid := {}
 const _BLOCKER_CELL := 24.0
 const _BLOCKER_COVER := 40.0
 var _wildlife_respawn_timer := 0.0
+var _wildlife_populated := false
 const WILDLIFE_RESPAWN_DELAY := 60.0   # s mínimos desde la última muerte de la especie
 const BEAR_RESPAWN_DELAY := 120.0      # osos tardan el doble en ser repuestos
 const WILDLIFE_RESPAWN_AVOID_RADIUS := 200.0 # el reemplazo nunca nace en la zona de la muerte
@@ -1029,6 +1030,7 @@ func _prepare_world_entry_details() -> void:
 		_process_pending_puppets()
 		if not initial_animals.is_empty(): _update_puppet_animals()
 		var pending: bool = is_instance_valid(_near_ground_cover) and not _near_ground_cover.pending.is_empty()
+		pending = pending or (is_instance_valid(_forest_floor_detail) and not _forest_floor_detail.pending.is_empty())
 		pending = pending or (_leaf_litter != null and _leaf_litter.has_visible_pending() and get_viewport().get_camera_3d() != null)
 		pending = pending or (player.third_person_model != null and not _pending_puppets.is_empty())
 		for aid in initial_animals:
@@ -1462,6 +1464,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 var _near_ground_cover: Node3D
+var _forest_floor_detail: Node3D
+var _forest_floor_cover: RefCounted = null
 const LeafLitter = preload("res://scripts/ForestLeafLitter.gd")
 var _leaf_litter: LeafLitter
 var _litter_warming := false
@@ -1495,16 +1499,19 @@ func _update_near_ground_cover() -> void:
 	if _leaf_litter != null and _litter_frame != Engine.get_process_frames():
 		_litter_frame = Engine.get_process_frames()
 		_leaf_litter.update_focus(focus, 8000 if _litter_warming else 0)
-	if _grass_batch_nodes.is_empty():
-		return
-	if not is_instance_valid(_near_ground_cover):
-		_near_ground_cover = preload("res://scripts/NearGroundCover.gd").new()
-		_near_ground_cover.name = "NearGroundCover"
-		add_child(_near_ground_cover)
-		_near_ground_cover.setup(self)
 	if WestTerrain.contains(focus) and west_terrain != null and focus.y - west_terrain.height(focus.x,focus.z) > 35.0:
 		return
-	_near_ground_cover.update_focus(focus, GraphicsSettings.detail_factor())
+	var quality := GraphicsSettings.detail_factor()
+	if not _grass_batch_nodes.is_empty():
+		if not is_instance_valid(_near_ground_cover):
+			_near_ground_cover = preload("res://scripts/NearGroundCover.gd").new()
+			_near_ground_cover.name = "NearGroundCover"
+			add_child(_near_ground_cover)
+			_near_ground_cover.setup(self)
+		_near_ground_cover.update_focus(focus,quality)
+	if _forest_floor_cover != null:
+		_forest_floor_cover.update_focus(self,focus)
+		_forest_floor_detail.update_focus(focus,quality)
 
 func _update_render_sectors() -> void:
 	if west_terrain != null:
@@ -9225,7 +9232,6 @@ func _create_map() -> void:
 		await _prepare_leaf_litter(floor_positions)
 		print("[GEN] litter_index=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
-		preload("res://scripts/ForestFloorCover.gd").apply(self, floor_positions)
 		await _build_forest_understory_multimeshes(apron, true)
 		print("[GEN] floorcover=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
@@ -9240,6 +9246,12 @@ func _create_map() -> void:
 	if not is_server:
 		_west_landscape = WestLandscape.new()
 		_west_landscape.install(self, west_sites)
+		_forest_floor_cover = preload("res://scripts/ForestFloorCover.gd").new()
+		_forest_floor_cover.setup(self)
+		_forest_floor_detail = preload("res://scripts/ForestFloorDetailCover.gd").new()
+		_forest_floor_detail.name = "ForestFloorDetailCover"
+		add_child(_forest_floor_detail)
+		_forest_floor_detail.setup(self)
 		_gt = _gen_elapsed("west_survey", _gt)
 	# Server needs wildlife blockers registered for nav grid (no visuals)
 	if is_server:
@@ -11530,6 +11542,7 @@ func _create_wildlife() -> void:
 	# never enter water or buildings.
 	for territory_id in BEAR_COUNT:
 		_spawn_territorial_bear(territory_id, occupied)
+	_wildlife_populated = true
 
 var _bird_flock_counter := 0
 
@@ -11547,6 +11560,11 @@ const WILDLIFE_REFILL := {"wolf":23, "deer":14, "fox":10, "bear":BEAR_COUNT, "bi
 const WEST_REFILL := {"deer":4, "fox":3, "bird":1}
 
 func _check_wildlife_respawn() -> void:
+	# The local 30 s tick can also fall between population and save restoration.
+	if not _world_resources_ready or not _wildlife_populated:
+		return
+	if nav == null or wolf_nav == null or not nav.is_built() or not wolf_nav.is_built():
+		return
 	var living := {"wolf":[], "deer":[], "fox":[], "bear":[], "bird":[]}
 	var occupied := []
 	for node in get_tree().get_nodes_in_group("wildlife"):
@@ -19598,10 +19616,12 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 			return false
 	return not _is_in_no_grass_area(pos, 0.65)
 
-func _can_place_forest_floor(pos: Vector3) -> bool:
+func _can_place_forest_floor(pos: Vector3, radius := 0.0) -> bool:
 	# Only decorative cover can cross the old planting limit, never loot.
 	var western := west_terrain != null and pos.x < -MAP_EXTENT * .98
-	if western and west_terrain.on_road(pos,.5):
+	if western and west_terrain.on_road(pos,maxf(.5,radius)):
+		return false
+	if WestLandscape.on_summit_trail(pos,maxf(.25,radius)):
 		return false
 	return _can_place_ground_vegetation(pos, .8, western)
 
@@ -21664,6 +21684,8 @@ func _remove_felled_tree_collision(pos: Vector3) -> void:
 	if _felled_tree_positions.has(tree_key):
 		return
 	_felled_tree_positions[tree_key] = true
+	if _forest_floor_cover != null:
+		_forest_floor_cover.tree_changed(self,pos)
 	var cell := Vector2i(int(pos.x / _forest_collision_grid_size), int(pos.z / _forest_collision_grid_size))
 	var body = _forest_collision_active_cells.get(cell)
 	if is_instance_valid(body):
@@ -21675,6 +21697,8 @@ func _remove_felled_tree_collision(pos: Vector3) -> void:
 func _restore_felled_tree_collision(pos: Vector3) -> void:
 	var tree_key := _tree_mm_slot_key(pos)
 	_felled_tree_positions.erase(tree_key)
+	if _forest_floor_cover != null:
+		_forest_floor_cover.tree_changed(self,pos)
 	var cell := Vector2i(int(pos.x/_forest_collision_grid_size), int(pos.z/_forest_collision_grid_size))
 	var body = _forest_collision_active_cells.get(cell)
 	if not is_instance_valid(body):

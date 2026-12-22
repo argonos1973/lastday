@@ -21,6 +21,8 @@ varying vec3 world_position;
 varying vec3 world_normal;
 varying vec4 ridge;
 
+#include "res://shaders/forest_floor.gdshaderinc"
+
 vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 w) {
 	return texture(tex, p.zy).rgb * w.x
 		+ texture(tex, p.xz).rgb * w.y
@@ -173,6 +175,10 @@ void fragment() {
 	float rock_rough = mix(0.88, 0.72, seepage * 0.6);
 	ROUGHNESS = mix(base_rough, rock_rough, rock_weight);
 	SPECULAR = mix(0.20, 0.28, rock_weight);
+	// Continue the forest onto low slopes. Cliffs, talus and the island's
+	// painted sand and footpaths retain their own surfaces.
+	forest_floor(world_position.xz, length(VERTEX), (1.0 - rock_weight) * (1.0 - talus),
+		leaves_a, n, mat3(VIEW_MATRIX), ALBEDO, NORMAL, ROUGHNESS);
 
 	if (island) {
 		// The Terrain3D controls use COLOR. UV carries the surveyed beach

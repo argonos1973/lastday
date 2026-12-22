@@ -25,7 +25,13 @@ func coast_transition(world: Node3D, forest: ShaderMaterial) -> void:
 	# Render the same small patch with each production material. Different
 	# textures, canopy masks or blend coordinates recreate the hard seam.
 	var coast := preload("res://scripts/CoastLandscape.gd").mainland_ground_material()
-	preload("res://scripts/ForestFloorCover.gd").apply(world,[Vector3(488,0,200)])
+	var cover := preload("res://scripts/ForestFloorCover.gd").new()
+	var tree := Vector3(488,0,200)
+	world._register_tree_in_grid({"pos":tree})
+	cover.setup(world)
+	cover.update_focus(world,tree)
+	check(forest.get_shader_parameter("canopy_mask") == cover.texture and coast.get_shader_parameter("canopy_mask") == cover.texture,
+		"Beach and mainland share the same active canopy")
 	var viewport := SubViewport.new()
 	viewport.size=Vector2i(32,32)
 	viewport.own_world_3d=true

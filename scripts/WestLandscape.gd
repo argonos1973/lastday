@@ -15,6 +15,7 @@ const GROVE := 64.0
 const FOREST_DETAIL := Vector2(180,260)
 const PINE_DETAIL := Vector2(32,43)
 var _terrain: West
+var ground_material: ShaderMaterial
 var _masonry: ShaderMaterial
 var _trim := {}
 var _sedges: Dictionary
@@ -172,9 +173,7 @@ func _relief(cover: Image) -> void:
 	mat.set_shader_parameter("leaves",ground.get_shader_parameter("leaf_albedo"))
 	mat.set_shader_parameter("leaf_normal",ground.get_shader_parameter("leaf_normal"))
 	mat.set_shader_parameter("leaf_roughness",ground.get_shader_parameter("leaf_roughness"))
-	if ground.get_shader_parameter("canopy_enabled"):
-		for param in ["canopy_enabled", "canopy_mask", "canopy_minimum", "canopy_span"]:
-			mat.set_shader_parameter(param,ground.get_shader_parameter(param))
+	ground_material = mat
 	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
 	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
 	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
@@ -361,6 +360,27 @@ func _update_lod(cells: Array) -> void:
 		elif distance > PINE_DETAIL.y*PINE_DETAIL.y:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+static func _trail_half_width(distance: float) -> float:
+	return 1.03 + .16*sin(distance*.55) + smoothstep(320,425,distance)*2.25
+
+static func on_summit_trail(p: Vector3, margin: float) -> bool:
+	# WestTerrain.on_road covers the survey, not the winding mainland descent.
+	var pad := West.ROAD_WIDTH + margin
+	if p.x <= GameConst.WEST_SEAM or p.x > West.TRAIL[0].x + pad \
+			or p.z < West.TRAIL[0].y - pad or p.z > West.PASS.z + pad:
+		return false
+	var point := Vector2(p.x,p.z)
+	var distance := 0.0
+	for i in range(1,West.TRAIL.size()):
+		var a: Vector2 = West.TRAIL[i-1]
+		var b: Vector2 = West.TRAIL[i]
+		var closest := Geometry2D.get_closest_point_to_segment(point,a,b)
+		var gap := point.distance_to(closest)
+		if gap <= pad and gap <= _trail_half_width(distance + a.distance_to(closest)) + margin:
+			return true
+		distance += a.distance_to(b)
+	return false
+
 func _trail(world) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -381,7 +401,7 @@ func _trail(world) -> void:
 			var pos := a.lerp(b,float(j)/count)
 			if j > 0:
 				distance += a.distance_to(b)/count
-			var width := 1.03 + .16*sin(distance*.55) + smoothstep(320,425,distance)*2.25
+			var width := _trail_half_width(distance)
 			for column in 5:
 				var uv := column/4.0
 				var xz := pos + side * (uv*2-1) * width

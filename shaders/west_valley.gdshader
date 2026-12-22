@@ -6,10 +6,6 @@ uniform sampler2D cover : filter_linear, repeat_disable;
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D leaf_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform bool canopy_enabled = false;
-uniform sampler2D canopy_mask : filter_linear, repeat_disable;
-uniform vec2 canopy_minimum;
-uniform vec2 canopy_span;
 uniform sampler2D gravel : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -21,6 +17,8 @@ varying vec3 slope;
 varying vec2 mask_uv;
 varying float apron;
 varying float pass_distance;
+
+#include "res://shaders/forest_floor.gdshaderinc"
 
 float ground(ivec2 cell) {
 	return texelFetch(survey, clamp(cell, ivec2(0), textureSize(survey,0)-ivec2(1)), 0).r;
@@ -69,17 +67,17 @@ void fragment() {
 	float forest = track.r;
 	float crag = smoothstep(.16,.42,1.-n.y + .13*(grass-.4));
 	vec3 litter = texture(leaves,p*.45).rgb;
-	vec3 grit = texture(gravel,p*.46).rgb;
-	vec3 earth = texture(soil,p*.28).rgb;
+	vec3 grit = floor_linear(texture(gravel,p*.46).rgb);
+	vec3 earth = floor_linear(texture(soil,p*.28).rgb);
 	vec2 scarp = abs(n.z)>abs(n.x) ? place.xy : place.zy;
-	vec3 stone = texture(rock,scarp*.14).rgb;
+	vec3 stone = floor_linear(texture(rock,scarp*.14).rgb);
 	float gray = dot(stone,vec3(.24,.68,.08));
 	stone = mix(vec3(gray),stone,.24)*mix(.63,1.06,light);
 	float moss = smoothstep(.32,.73,grass+.18*(fine-.5))*smoothstep(.06,.8,n.y);
 	stone *= mix(vec3(.82,.86,.89),vec3(.43,.58,.32),moss);
 	vec3 meadow = mix(vec3(.082,.131,.047),vec3(.244,.23,.116),smoothstep(.3,.78,grass));
 	meadow *= mix(.55,1.32,light) * (.56+fine*.62);
-	vec3 floor_color = mix(litter*vec3(.81,.87,.63),earth*vec3(.64,.60,.45),grass);
+	vec3 floor_color = mix(floor_linear(litter)*vec3(.81,.87,.63),earth*vec3(.64,.60,.45),grass);
 	vec3 base = mix(floor_color, meadow, (.27+.66*smoothstep(0.,51.,eye))*(1.-forest*.79));
 	base *= mix(1.,.67,forest);
 	base = mix(base,stone*vec3(.87,.85,.79),crag*.97);
@@ -102,8 +100,6 @@ void fragment() {
 		float exposed = smoothstep(.47,.69,patches+detail*.16)*.8;
 		vec3 soil_edge = texture(soil,p*.32).rgb*vec3(.65,.58,.47);
 		duff = mix(duff,soil_edge,exposed);
-		float canopy = canopy_enabled ? texture(canopy_mask,(p-canopy_minimum)/canopy_span).r : 0.;
-		duff = mix(duff,leaf_mix*vec3(.95,.85,.67),canopy*.92);
 		duff *= mix(vec3(1.),vec3(.68,.8,.56),smoothstep(.48,.72,detail)*(1.-exposed)*.58);
 		duff *= mix(.74,1.02,patches)*mix(.72,1.05,smoothstep(.22,.78,detail));
 		float fade = smoothstep(0.,72.,pass_distance*(.70+.65*grass));
@@ -118,4 +114,8 @@ void fragment() {
 		float rough = clamp(texture(leaf_roughness,p*.45).r,.68,.96);
 		ROUGHNESS = mix(ROUGHNESS,mix(rough,.98,exposed),weight);
 	}
+	// Blend the survey and mainland first. A single world-space layer then
+	// crosses the join, without painting over the track or the riverbank.
+	forest_floor(p, eye, (1.-road)*(1.-shore)*(1.-crag)*(1.-apron),
+		litter, n, mat3(VIEW_MATRIX), ALBEDO, NORMAL, ROUGHNESS);
 }

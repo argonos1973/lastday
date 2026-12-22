@@ -18,6 +18,11 @@ func run() -> void:
 	if world._road_verge_growth(edge) < .80: errors += 1
 	if world._road_verge_growth(Vector3(123.48,0,200)) < .80: errors += 1
 	if not world._can_place_ground_vegetation(Vector3(123.48,0,200),.8,true): errors += 1
+	# The upper summit footpath is a separate mesh, not a road segment.
+	var trail := Vector3(-465.5,0,-55)
+	if world._can_place_forest_floor(trail) or not world._can_place_forest_floor(trail + Vector3.RIGHT * 3):
+		push_error("Keep the summit footpath clear without stripping its verge")
+		errors += 1
 	var mountain_points := HighMountainZone.get_road_polyline_3d()
 	var mountain_verge_found := false
 	for point: Vector3 in mountain_points:

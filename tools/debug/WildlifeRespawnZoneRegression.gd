@@ -61,6 +61,20 @@ func _init() -> void:
 	_check(m._far_from_death_sites("bear", Vector3(210.0, 0.0, 140.0)),
 		"bear death does not block a distant territory anchor")
 
+	# Long generation or cloud litter bakes can exceed the 30 s respawn tick.
+	# No replacement may be attempted before the initial wildlife pass has
+	# built both navigation grids and the first population.
+	m._world_resources_ready = true
+	m._check_wildlife_respawn()
+	_check(m.get_child_count() == 0, "respawn stays inactive before initial wildlife creation")
+	m._wildlife_populated = true
+	m._check_wildlife_respawn()
+	_check(m.get_child_count() == 0, "respawn stays inactive until navigation grids exist")
+	m.nav = m._new_nav_pathfinding()
+	m.wolf_nav = m._new_nav_pathfinding()
+	m._check_wildlife_respawn()
+	_check(m.get_child_count() == 0, "allocated grids alone are not ready for respawn")
+
 	m.free()
 	print("ERRORS=%d" % _fails)
 	quit(_fails)
