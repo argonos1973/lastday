@@ -85,14 +85,11 @@
 
   .top-grid {
     display: grid;
-    grid-template-columns: 420px 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     margin-bottom: 14px;
   }
-  @media (max-width: 1100px) {
-    .top-grid { grid-template-columns: minmax(0, 1fr); }
-    #summaryTableWrap { overflow-x: auto; }
-  }
+  #summaryTableWrap { overflow-x: auto; }
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -109,10 +106,11 @@
     padding-bottom: 7px;
     border-bottom: 1px solid var(--border);
   }
+  #mapCard { scroll-margin-top: 48px; }
   #mapCard .card-title { flex-wrap: wrap; gap: 4px 8px; }
   #mapCanvas {
     width: 100%;
-    height: 360px;
+    height: 362px;
     background: #080d0b;
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -127,18 +125,20 @@
     border: 1px solid var(--border);
     color: var(--text);
     border-radius: 5px;
-    min-width: 22px;
-    height: 20px;
+    min-width: 30px;
+    height: 29px;
     cursor: pointer;
     font-size: 12px;
     line-height: 1;
-    padding: 0 5px;
+    padding: 0 9px;
   }
+  #mapWest { color: #ffda97; border-color: #8c744d; }
   #mapSouth { color: var(--accent); border-color: #365845; }
-  #mapBeach { color: #aedff1; border-color: #2f6372; }
+  #mapBeach, #mapDam, #mapRiver { color: #aedff1; border-color: #2f6372; }
+  .map-btn[aria-pressed="true"] { background: #294237; box-shadow: inset 0 -2px currentColor; }
   .map-btn:hover { border-color: var(--accent); color: var(--accent); }
-  .map-ctl { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  .map-ctl label { cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+  .map-ctl { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 10px; }
+  .map-ctl label { cursor: pointer; display: inline-flex; gap: 5px; align-items: center; margin-left: auto; }
   .legend {
     display: flex;
     flex-wrap: wrap;
@@ -354,28 +354,34 @@
       <span id="mapTitle">Real-Time Tactical Map</span>
       <span id="mapClock" style="color:var(--muted);font-size:12px;">Live (2s)</span>
     </summary>
-    <canvas id="mapCanvas" width="400" height="360"></canvas>
+    <div class="map-ctl">
+      <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
+      <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
+      <button class="map-btn" id="mapFit" data-region="world" title="Fit whole map">World</button>
+      <button class="map-btn" id="mapWest" data-region="valdebruma" title="From the Summit through the western valley to the reservoir">Valdebruma</button>
+      <button class="map-btn" id="mapDam" data-region="embalse" title="Show the reservoir and lock">Dam and San Miguel</button>
+      <button class="map-btn" id="mapRiver" data-region="cascadas" title="Show the tributaries and sawmill">Waterfalls</button>
+      <button class="map-btn" id="mapSouth" data-region="sur" title="Show the southern farms">South Valley</button>
+      <button class="map-btn" id="mapBeach" data-region="costa" title="Show the beach from the east pier to the south end of the valley">South coast</button>
+      <label title="Auto-frame living players and bots"><input type="checkbox" id="mapAutoChk" />Auto</label>
+    </div>
+    <canvas id="mapCanvas" width="400" height="360" aria-label="Last Day world map"></canvas>
     <div class="legend">
       <span><i class="dot" style="background:var(--elena)"></i> Elena (901)</span>
       <span><i class="dot" style="background:var(--carlos)"></i> Carlos (902)</span>
       <span><i class="dot" style="background:var(--kael)"></i> Kael (903)</span>
+      <span><i class="dot" style="background:var(--accent)"></i> Ataulfo (904)</span>
       <span><i class="dot" style="background:#6c8cff"></i> House / City</span>
       <span><i class="dot" style="background:#d7ad71"></i> Barn</span>
       <span><i class="dot" style="background:#d96b27"></i> Military / Tower</span>
       <span><i class="dot" style="background:#e8b84a"></i> ▲ Summit Base</span>
       <span><i class="dot" style="background:#f2f5f3"></i> ◆ Player</span>
-      <span><i class="dot" style="background:#1d6b7d"></i> Sea / coast</span>
+      <span><i class="dot" style="background:#59b6ca"></i> Water</span>
+      <span><i class="dot" style="background:#dab47a"></i> Road</span>
       <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
       <span><i class="dot" style="background:#4fc3f7"></i> ET-071 military helicopters</span>
-      <span class="map-ctl">
-        <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
-        <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
-        <button class="map-btn" id="mapFit" title="Fit whole map">⤢</button>
-        <button class="map-btn" id="mapSouth" title="Show the southern farms">South Valley</button>
-        <button class="map-btn" id="mapBeach" title="Show the beach from the east pier to the south end of the valley">South coast</button>
-        <label title="Auto-frame living bots"><input type="checkbox" id="mapAutoChk" />auto</label>
-      </span>
+      <span>H &middot; Helipad</span>
     </div>
   </details>
 
@@ -396,8 +402,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=ranges1"></script>
-<script src="./coast_map_overlay.js?v=beach1"></script>
+<script src="./coast_map_features.js?v=valdebruma1"></script>
+<script src="./coast_map_overlay.js?v=valdebruma1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -595,7 +601,7 @@ function renderSummary(data) {
 // Tactical map view: wheel zoom (anchored to the cursor), drag panning and
 // auto-focus on living actors. Mode and manual view are persisted in
 // localStorage across reloads and polls.
-const MAP_MIN_SPAN = 40;   // minimum visible half-width (m)
+const MAP_MIN_SPAN = 40;   // minimum visible half-height (m)
 const MAP_PAD = 1.08;      // margin when framing the whole world
 let mapWorldExt = 500;
 let mapAuto = localStorage.getItem("botMapAuto") === "1";
@@ -624,7 +630,7 @@ function mapGridStep(halfSpan) {
 
 // Auto framing: covers every actor with 60 m of margin, without zooming out
 // past the world or zooming in to less than a 75 m field.
-function autoMapView(ext, actors) {
+function autoMapView(ext, actors, aspect = 1) {
   let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
   for (const a of actors) {
     if (a[0] < minX) minX = a[0];
@@ -636,21 +642,20 @@ function autoMapView(ext, actors) {
   return {
     cx: (minX + maxX) / 2,
     cz: (minZ + maxZ) / 2,
-    halfSpan: Math.min(ext * MAP_PAD, Math.max((maxX - minX) * 0.5 + 60, (maxZ - minZ) * 0.5 + 60, 75))
+    halfSpan: Math.min(ext * MAP_PAD, Math.max(((maxX - minX) * 0.5 + 60) / aspect, (maxZ - minZ) * 0.5 + 60, 75))
   };
 }
 
-// Reads mapView from scope: {cx:0,cz:0,halfSpan:ext} reproduces the classic
-// mapping world[-ext,ext] -> canvas with a 12 px margin.
+// Keep a metre the same length on both axes, including after rotating a phone.
 function makeMapToScreen(W, H) {
-  return (x, z) => [
-    ((x - mapView.cx) / mapView.halfSpan * 0.5 + 0.5) * (W - 24) + 12,
-    ((z - mapView.cz) / mapView.halfSpan * 0.5 + 0.5) * (H - 24) + 12
-  ];
+  const scale = (H - 24) / (2 * mapView.halfSpan);
+  return (x, z) => [W/2 + (x-mapView.cx)*scale, H/2 + (z-mapView.cz)*scale];
 }
 // MAPVIEW-PURE-END
 
 function renderMap(data) {
+  lastMapData = data;
+  data ??= {};
   const canvas = document.getElementById("mapCanvas");
   if (canvas.clientWidth > 0 && canvas.width !== Math.round(canvas.clientWidth)) canvas.width = Math.round(canvas.clientWidth);
   const ctx = canvas.getContext("2d");
@@ -658,8 +663,7 @@ function renderMap(data) {
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // The world extends east and south of the old mainland. Fitting a square
-  // centred at (0,0) wastes most of the canvas west and north of the map.
+  const aspect = Math.max(1, W - 24) / (H - 24);
   const features = window.COAST_MAP_FEATURES;
   const limits = [[-500,-500], [500,500]];
   for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds]) {
@@ -683,18 +687,21 @@ function renderMap(data) {
     if (b.pos) actors.push([b.pos[0], b.pos[2]]);
     for (const pos of [b.pos,b.explore_target,b.shelter_pos,b.camp_spot,b.last_death_pos,b.wolf?.pos]) include(pos);
   }
-  const frame = autoMapView(Infinity, limits);
+  const frame = autoMapView(Infinity, limits, aspect);
   frame.halfSpan *= MAP_PAD;
   mapWorldExt = frame.halfSpan;
-  if (mapAuto) mapView = actors.length ? autoMapView(mapWorldExt, actors) : frame;
-  if (!mapView || mapView.fit) mapView = { ...frame, fit:true };
+  if (mapAuto) mapView = actors.length ? autoMapView(mapWorldExt, actors, aspect) : frame;
+  else if (mapView?.region && typeof coastMapRegion === "function") {
+    const points = coastMapRegion(mapView.region);
+    mapView = points ? {...autoMapView(mapWorldExt, points, aspect), region:mapView.region} : null;
+  }
+  if (!mapView?.halfSpan || mapView.fit) mapView = { ...frame, fit:true };
   const zoomX = frame.halfSpan / mapView.halfSpan;
   document.getElementById("mapTitle").textContent = `Real-Time Tactical Map (×${zoomX.toFixed(1)}${mapAuto ? " auto" : ""})`;
   const autoChk = document.getElementById("mapAutoChk");
   if (autoChk) autoChk.checked = mapAuto;
-  lastMapData = data;
-
   const toScreen = makeMapToScreen(W, H);
+  const compact = (H - 24) / (2 * mapView.halfSpan) < .092;
 
   if (typeof drawCoastMapLayer === "function") drawCoastMapLayer(ctx, toScreen, mapView.halfSpan);
 
@@ -702,7 +709,8 @@ function renderMap(data) {
   const gstep = mapGridStep(mapView.halfSpan);
   ctx.strokeStyle = "rgba(38, 56, 48, 0.45)";
   ctx.lineWidth = 1;
-  for (let g = Math.ceil((mapView.cx - mapView.halfSpan) / gstep) * gstep; g <= mapView.cx + mapView.halfSpan; g += gstep) {
+  const halfWidth = mapView.halfSpan * aspect;
+  for (let g = Math.ceil((mapView.cx - halfWidth) / gstep) * gstep; g <= mapView.cx + halfWidth; g += gstep) {
     const [gx] = toScreen(g, 0);
     ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
   }
@@ -726,6 +734,8 @@ function renderMap(data) {
     ctx.fill();
   }
 
+  if (typeof drawWestLandmarks === "function") drawWestLandmarks(ctx, toScreen);
+
   // Fixed world landmarks (summit military base, etc.): golden triangle
   // with label — they are not bot exploration POIs.
   for (const l of (data.landmarks || [])) {
@@ -741,11 +751,13 @@ function renderMap(data) {
     ctx.strokeStyle = "#080d0b";
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    if (l.label) {
+    if (l.label && lx >= 0 && lx <= W) {
       ctx.fillStyle = "#e8b84a";
       ctx.font = "bold 10px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(l.label, lx, lz + 16);
+      const label = l.label === "Base Cima" ? "Summit Base" : l.label;
+      const pad = ctx.measureText(label).width/2 + 4;
+      ctx.fillText(label, Math.max(pad,Math.min(W-pad,lx)), lz + 16);
       ctx.textAlign = "left";
     }
   }
@@ -805,11 +817,17 @@ function renderMap(data) {
       ctx.moveTo(hx + 6, hz - 6); ctx.lineTo(hx - 6, hz + 6);
       ctx.stroke();
     }
+    if (hx < 0 || hx > W || hz < 12 || hz > H) continue;
+    if (heli.landed && !wreck && !heli.occupied && (compact || actors.some(p => {
+      const [x,z] = toScreen(...p);
+      return Math.abs(x-hx)<54 && Math.abs(z-hz)<24;
+    }))) continue;
     ctx.fillStyle = wreck ? "rgba(224,85,85,0.85)" : "#4fc3f7";
     ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
-    const label = airBases[id] ? "ET-071 " + airBases[id] : "ET-071";
-    ctx.fillText(label + (heli.occupied && !heli.landed && !wreck ? " ✈" : ""), hx, hz - 12);
+    const label = (airBases[id] ? "ET-071 " + airBases[id] : "ET-071") + (heli.occupied && !heli.landed && !wreck ? " ✈" : "");
+    const pad = ctx.measureText(label).width/2 + 4;
+    ctx.fillText(label, Math.max(pad,Math.min(W-pad,hx)), heli.occupied ? Math.min(H-4,hz+21) : hz-12);
     ctx.textAlign = "left";
   }
 
@@ -895,14 +913,26 @@ function renderMap(data) {
     const label = `${b.name} (${b.hp}%)`;
     ctx.font = "bold 11px sans-serif";
     const width = ctx.measureText(label)?.width || 85;
-    const x = bx + width + 10 < W ? bx + 9 : bx - width - 9;
-    let y = Math.max(12, Math.min(H-4, bz + 4));
-    while (labels.some(p => x < p.end && x+width > p.x && Math.abs(y-p.y)<13)) y += bz < H/2 ? 14 : -14;
-    labels.push({x, end:x+width, y});
-    ctx.strokeStyle = "#080d0b";
-    ctx.lineWidth = 3;
+    const x = compact ? Math.max(5, Math.min(W-width-5,bx-width/2)) : bx + width + 10 < W ? bx + 9 : bx - width - 9;
+    const dir = bz < H/2 ? -1 : 1;
+    let y = compact ? H/2 + dir*106 : Math.max(12, Math.min(H-4, bz + 4));
+    while (labels.some(p => x < p.end && x+width > p.x && Math.abs(y-p.y)<13)) y += (compact ? dir : -dir)*14;
+    labels.push({x, end:x+width, y, label, col});
+    if (compact) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = .8;
+      ctx.beginPath();
+      ctx.moveTo(bx,bz);
+      ctx.lineTo(x+width/2,y-4);
+      ctx.stroke();
+    }
+  }
+  ctx.font = "bold 11px sans-serif";
+  ctx.strokeStyle = "#080d0b";
+  ctx.lineWidth = 3;
+  for (const {label,x,y,col} of labels) {
     ctx.strokeText(label, x, y);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = compact ? col : "#fff";
     ctx.fillText(label, x, y);
   }
 
@@ -1443,18 +1473,23 @@ _botsGrid.addEventListener("dragend", () => {
 // double click = re-enable auto-focus. Any manual gesture disables auto
 // and persists the view; repaint is immediate with the last snapshot.
 const _mapCanvas = document.getElementById("mapCanvas");
-function _mapRedraw() { if (lastMapData) renderMap(lastMapData); }
+function _mapRedraw() {
+  renderMap(lastMapData);
+  const selected = mapAuto ? null : mapView.fit ? "world" : mapView.region;
+  for (const b of document.querySelectorAll(".map-btn[data-region]")) b.setAttribute("aria-pressed", b.dataset.region === selected);
+}
 window.addEventListener("resize", _mapRedraw);
 document.getElementById("mapCard").addEventListener("toggle", _mapRedraw);
 function _screenToWorld(mx, my) {
   return [
-    mapView.cx + ((mx - 12) / (_mapCanvas.width - 24) - 0.5) * 2 * mapView.halfSpan,
-    mapView.cz + ((my - 12) / (_mapCanvas.height - 24) - 0.5) * 2 * mapView.halfSpan
+    mapView.cx + (mx - _mapCanvas.width/2) / (_mapCanvas.height - 24) * 2 * mapView.halfSpan,
+    mapView.cz + (my - _mapCanvas.height/2) / (_mapCanvas.height - 24) * 2 * mapView.halfSpan
   ];
 }
 function _mapZoomStep(f) {
   if (!mapView) mapView = { cx: 0, cz: 0, halfSpan: mapWorldExt * MAP_PAD };
   delete mapView.fit;
+  delete mapView.region;
   mapView.halfSpan = Math.min(mapWorldExt * MAP_PAD, Math.max(MAP_MIN_SPAN, mapView.halfSpan * f));
   mapAuto = false;
   saveMapView();
@@ -1487,7 +1522,8 @@ _mapCanvas.addEventListener("pointermove", e => {
   const dx = (e.clientX - _mapDrag.x) * (_mapCanvas.width / Math.max(_mapDrag.w, 1));
   const dy = (e.clientY - _mapDrag.y) * (_mapCanvas.height / Math.max(_mapDrag.h, 1));
   delete mapView.fit;
-  mapView.cx = _mapDrag.cx - dx / (_mapCanvas.width - 24) * 2 * mapView.halfSpan;
+  delete mapView.region;
+  mapView.cx = _mapDrag.cx - dx / (_mapCanvas.height - 24) * 2 * mapView.halfSpan;
   mapView.cz = _mapDrag.cz - dy / (_mapCanvas.height - 24) * 2 * mapView.halfSpan;
   mapAuto = false;
   _mapRedraw();
@@ -1503,30 +1539,14 @@ _mapCanvas.addEventListener("pointercancel", _mapEndDrag);
 _mapCanvas.addEventListener("dblclick", () => { mapAuto = true; saveMapView(); _mapRedraw(); });
 document.getElementById("mapZoomIn").addEventListener("click", () => _mapZoomStep(1 / 1.4));
 document.getElementById("mapZoomOut").addEventListener("click", () => _mapZoomStep(1.4));
-document.getElementById("mapFit").addEventListener("click", () => {
+for (const b of document.querySelectorAll(".map-btn[data-region]")) b.addEventListener("click", () => {
   mapAuto = false;
-  mapView = null;
-  saveMapView();
+  mapView = b.id === "mapFit" ? null : {region:b.dataset.region};
   _mapRedraw();
-});
-document.getElementById("mapSouth").addEventListener("click", () => {
-  const south = window.COAST_MAP_FEATURES?.south;
-  if (!south?.road?.length) return;
-  mapAuto = false;
-  mapView = autoMapView(mapWorldExt, [...south.road, [0,south.bounds[3]]]);
   saveMapView();
-  _mapRedraw();
-});
-document.getElementById("mapBeach").addEventListener("click", () => {
-  const coast = window.COAST_MAP_FEATURES;
-  if (!coast?.south?.road?.length) return;
-  mapAuto = false;
-  // Show the pier, the old coastline, both farms and the new southern shore.
-  mapView = autoMapView(mapWorldExt, [...coast.south.road, coast.pier.pos, [coast.sea[0]+100,coast.sea[3]]]);
-  saveMapView();
-  _mapRedraw();
 });
 document.getElementById("mapAutoChk").addEventListener("change", e => { mapAuto = !!e.target.checked; saveMapView(); _mapRedraw(); });
+_mapRedraw();
 
 let pollInFlight = false;
 let lastStatusText = null;
@@ -1558,7 +1578,8 @@ async function pollStatus() {
 }
 
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollStatus(); });
-pollStatus();
+// The first snapshot expands the header, shifting the map down the page.
+pollStatus().then(() => { if (typeof followMapLink === "function") followMapLink(); });
 setInterval(pollStatus, 2000);
 </script>
 </body>

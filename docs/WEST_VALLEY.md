@@ -31,8 +31,13 @@ python3 tools/web/generate_coast_map_features.py
 Keep `west_terrain.res`, `west_surface.res`, `west_landmarks.glb` and
 `west_landmarks_physics.glb` together in `assets/models/environment`.
 The generated `escarpes.json` and editable Blender scene are not runtime
-dependencies. The tactical map takes the mainland bounds from `GameConst`.
-Neither cave entrance is a map feature.
+dependencies. The tactical map generator runs `tools/web/WestMapSurvey.gd`
+headlessly to read the shipped heights, roads and waterways. Set `GODOT_BIN`
+if Godot 4.7 is not in `work/godot4.7` or on the path. The houses come from
+the Blender source; neither cave entrance is a map feature. Run
+`node tools/debug/BotPlanMonitorBrowser.cjs --map-only` with the monitor
+snapshots and Playwright before publishing the two monitor pages and scripts.
+`#valdebruma`, `#embalse` and `#cascadas` open the corresponding map views.
 
 ## What streams
 

@@ -2,7 +2,7 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
 const html = fs.readFileSync('tools/web/bot_monitor.html','utf8');
-const source = html.slice(html.indexOf('let pollInFlight ='),html.indexOf('\npollStatus();',html.indexOf('let pollInFlight =')));
+const source = html.slice(html.indexOf('let pollInFlight ='),html.indexOf('\npollStatus()',html.indexOf('let pollInFlight =')));
 let calls = 0, renders = 0, resolveFetch, listener;
 const context = {AbortController, JSON, Date, setTimeout, clearTimeout,
  document:{hidden:false,addEventListener:(_n,fn)=>listener=fn,getElementById:()=>({textContent:''})},
@@ -29,8 +29,10 @@ const mvCtx = { Math, mapView: { cx: 0, cz: 0, halfSpan: 500 }, MAP_PAD: 1.08 };
 vm.createContext(mvCtx); vm.runInContext(mvSrc, mvCtx);
 const ts = mvCtx.makeMapToScreen(400, 360);
 assert.deepEqual(ts(0, 0).map(Math.round), [200, 180], 'vista por defecto reproduce el centro del mapeo clasico');
-assert.deepEqual(ts(-500, -500).map(Math.round), [12, 12], 'esquina NO');
-assert.deepEqual(ts(500, 500).map(Math.round), [388, 348], 'esquina SE');
+assert.deepEqual(ts(-500, -500).map(Math.round), [32, 12], 'esquina NO con escala uniforme');
+assert.deepEqual(ts(500, 500).map(Math.round), [368, 348], 'esquina SE con escala uniforme');
+const wide = mvCtx.makeMapToScreen(1440, 360);
+assert.equal(wide(500,0)[0]-wide(0,0)[0], wide(0,500)[1]-wide(0,0)[1], 'a metre has the same length on both axes');
 assert.equal(mvCtx.mapGridStep(500), 200, 'grid legado a zoom mundo');
 assert.equal(mvCtx.mapGridStep(60), 50, 'grid adaptativa a zoom cercano');
 const av = mvCtx.autoMapView(800, [[10, 20], [40, 80]]);
@@ -55,6 +57,10 @@ vm.runInContext(fs.readFileSync('tools/web/coast_map_features.js','utf8'),mapCon
 assert.equal(vm.runInContext("mapAuto", mapContext), false, "default view remains the full world");
 mapContext.renderMap({bots:[],players:[]});
 const project = mapContext.makeMapToScreen(canvas.width,canvas.height);
+for (const [x,z] of mapContext.COAST_MAP_FEATURES.west.reservoir.flat()) {
+ const [sx,sy] = project(x,z);
+ assert(sx>0 && sx<canvas.width && sy>0 && sy<canvas.height, 'the unvisited reservoir fits the default map');
+}
 for (const island of mapContext.COAST_MAP_FEATURES.islands) {
  for (const [x,z] of island.points) {
   const [sx,sy] = project(x,z);

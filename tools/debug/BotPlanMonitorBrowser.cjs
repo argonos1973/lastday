@@ -52,13 +52,14 @@ const server = http.createServer((req,res)=>{
       }
       assert(await page.locator("#mapCanvas").count(),"tactical map preserved");
       const coastProbe = await page.evaluate(() => {
-        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d"), mv = eval("mapView");
+        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d"), mv = mapView;
+        const project = makeMapToScreen(c.width,c.height);
         const sample = (x,z) => {
-          const sx = ((x - mv.cx) / mv.halfSpan * 0.5 + 0.5) * (c.width - 24) + 12;
-          const sz = ((z - mv.cz) / mv.halfSpan * 0.5 + 0.5) * (c.height - 24) + 12;
+          const [sx,sz] = project(x,z);
           return Array.from(ctx.getImageData(Math.round(sx), Math.round(sz), 1, 1).data);
         };
         return {halfSpan:mv.halfSpan,sea:sample(700,500),island:sample(850,640),beach:sample(498,500),
+          reservoir:sample(-4300,200),bank:sample(-4300,770),
           northSea:sample(700,-200),northBeach:sample(498,-200)};
       });
       assert(coastProbe.halfSpan >= 1000, "coastal POIs expand the tactical map extent");
@@ -67,8 +68,23 @@ const server = http.createServer((req,res)=>{
       assert(coastProbe.beach[0] > coastProbe.beach[2], "beach layer visible");
       assert(coastProbe.northSea[2]>coastProbe.northSea[0] && coastProbe.northSea[1]>coastProbe.northSea[0], "north sea visible");
       assert(coastProbe.northBeach[0]>coastProbe.northBeach[2], "north beach visible");
+      assert(coastProbe.reservoir[2]>coastProbe.reservoir[1] && coastProbe.bank[1]>coastProbe.bank[2],
+        "world view draws the flooded valley and its dry bank before any western POI arrives");
       const card = page.locator("#mapCard");
       await card.screenshot({path:`${output}/world-${lang}.png`});
+      await page.locator("#mapAutoChk").check();
+      await page.goto(`http://127.0.0.1:${server.address().port}${url}?map#valdebruma`);
+      await page.waitForFunction(()=>mapView.region==="valdebruma" && !mapAuto && !!lastMapData);
+      const west = await page.evaluate(() => {
+        const project = makeMapToScreen(mapCanvas.width,mapCanvas.height), ctx = mapCanvas.getContext("2d");
+        const read = (x,z) => Array.from(ctx.getImageData(...project(x,z).map(Math.floor),1,1).data);
+        return {river:read(-3056,33), road:read(-2512,370), ford:read(-466,-39), mill:read(-1840,184),
+          visible:mapCanvas.getBoundingClientRect().bottom<=innerHeight};
+      });
+      assert(west.visible && west.river[2]>west.river[1] && west.road[0]>west.road[1] && west.ford[2]>west.ford[0],
+        "Valdebruma link overrides actor focus and shows both routes back to the ford");
+      assert(west.mill[0]>west.mill[2], "the helipad does not hide the sawmill");
+      await card.screenshot({path:`${output}/west-${lang}.png`});
       await page.locator("#mapSouth").click();
       const valley = await page.evaluate(() => {
         const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");
@@ -104,6 +120,21 @@ const server = http.createServer((req,res)=>{
       const mobile = await card.boundingBox();
       assert(mobile.x>=0 && mobile.x + mobile.width<=390, "mobile map and controls fit the viewport");
       await card.screenshot({path:`${output}/south-mobile-${lang}.png`});
+      await page.locator("#mapDam").click();
+      const dam = await page.evaluate(() => {
+        const project = makeMapToScreen(mapCanvas.width,mapCanvas.height), ctx = mapCanvas.getContext("2d");
+        const read = (x,z) => Array.from(ctx.getImageData(...project(x,z).map(Math.floor),1,1).data);
+        return {lock:read(-3656,112), wall:read(-3680,184), village:read(-4476,354)};
+      });
+      assert(dam.lock[2]>dam.lock[0] && dam.wall[0]>dam.wall[2] && dam.village[0]>dam.village[2],
+        "mobile detail shows both sides of the lock and the flooded village");
+      await card.screenshot({path:`${output}/reservoir-mobile-${lang}.png`});
+      await page.locator("#mapRiver").click();
+      const falls = await page.evaluate(() => {
+        const project = makeMapToScreen(mapCanvas.width,mapCanvas.height), ctx = mapCanvas.getContext("2d");
+        return COAST_MAP_FEATURES.west.falls.map(p=>Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data));
+      });
+      assert(falls.length===5 && falls.every(([r,g,b])=>b>r && g>190), "all five waterfall markers in the mobile view");
       await page.locator("#mapBeach").click();
       await card.screenshot({path:`${output}/beach-mobile-${lang}.png`});
       await page.setViewportSize({width:1440,height:1100});

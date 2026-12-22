@@ -17,6 +17,9 @@ RNG = Random(80313)
 UP = Vector((0, 1, 0))
 BOX = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2),
        (2, 6, 7, 3), (3, 7, 4, 0)]
+VILLAGE_HOUSES = ((-54, -57), (-26, -48), (24, -45), (46, -36), (62, -14),
+                  (-63, -19), (-39, -17), (-25, 1), (28, 1), (52, 9), (-59, 16),
+                  (-37, 29), (23, 25), (50, 37), (-63, 47), (-24, 55), (26, 62))
 # Pigment in sRGB and substrate index in UV.x. Godot adds the same tiling
 # scans already used in the village, rather than embedding them in each prop.
 PALETTE = {
@@ -388,9 +391,7 @@ def chapel(b):
 
 def village(b):
     chapel(b)
-    for i, (x, z) in enumerate(((-54, -57), (-26, -48), (24, -45), (46, -36), (62, -14),
-                                (-63, -19), (-39, -17), (-25, 1), (28, 1), (52, 9), (-59, 16),
-                                (-37, 29), (23, 25), (50, 37), (-63, 47), (-24, 55), (26, 62))):
+    for i, (x, z) in enumerate(VILLAGE_HOUSES):
         h = z*.066
         b.pivot((x, h, z), RNG.uniform(-.32, .32) + (pi/2 if i % 3 else pi))
         w, d = RNG.uniform(3.65, 5.75), RNG.uniform(4.65, 7.5)

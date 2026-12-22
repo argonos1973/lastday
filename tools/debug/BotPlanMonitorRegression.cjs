@@ -40,6 +40,14 @@ const featureContext = {window:{}};
 vm.createContext(featureContext);
 vm.runInContext(fs.readFileSync("tools/web/coast_map_features.js", "utf8"), featureContext);
 const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
+const west = coastFeatures.west;
+assert.equal(west.houses.length,17,"San Miguel houses");
+assert.equal(west.streams.length,3,"western tributaries");
+assert.deepEqual(west.trail.at(-1),west.road[0],"Summit trail meets the western road");
+const pass = west.channels.west_pass;
+for (const [x,z] of [pass[0],pass.at(-1)]) {
+  assert(west.river.some(([rx,rz])=>rx===x && rz===z),"the western river and Summit reach share both banks");
+}
 assert.deepEqual(coastFeatures.islands.map(i => i.id), ["cay", "salt", "north", "faro", "aguja"], "all five island coast contours");
 assert(coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
 const {sea,south,shore,beach,beach_width} = coastFeatures;

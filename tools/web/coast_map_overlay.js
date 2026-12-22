@@ -18,14 +18,227 @@ function _coastRect(ctx, toScreen, cx, cz, hx, hz) {
 
 function _coastLabel(ctx, toScreen, text, x, z, color, dy) {
   const [sx, sz] = toScreen(x, z);
+  if (sx < 0 || sx > ctx.canvas.width || sz+dy < 0 || sz+dy > ctx.canvas.height) return;
+  ctx.save();
   ctx.font = "bold 9px sans-serif";
+  const pad = ctx.measureText(text).width/2 + 3;
+  const tx = Math.max(pad, Math.min(ctx.canvas.width-pad, sx));
   ctx.textAlign = "center";
   ctx.lineWidth = 3;
   ctx.strokeStyle = "rgba(3,7,6,0.82)";
-  ctx.strokeText(text, sx, sz + dy);
+  ctx.strokeText(text, tx, sz + dy);
   ctx.fillStyle = color;
-  ctx.fillText(text, sx, sz + dy);
-  ctx.textAlign = "left";
+  ctx.fillText(text, tx, sz + dy);
+  ctx.restore();
+}
+
+// Frame the survey even when no bot has discovered any of its destinations.
+function coastMapRegion(name) {
+  const {west, south, sea, pier} = window.COAST_MAP_FEATURES || {};
+  switch (name) {
+    case "valdebruma": return west && [...west.road, ...west.trail, ...west.reservoir.flat(), ...west.summitRoad];
+    case "embalse": return west && [[west.village[0]-170, west.dam[1]-200], [west.hall[0]+170, west.landing[1]+60]];
+    case "cascadas": return west && [...west.streams.flat(), west.mill, west.ford];
+    case "sur": return south && [...south.road, [0, south.bounds[3]]];
+    case "costa": return south && [...south.road, pier.pos, [sea[0] + 100, sea[3]]];
+  }
+}
+
+function followMapLink() {
+  const target = [...document.querySelectorAll(".map-btn[data-region]")].find(b => "#" + b.dataset.region === location.hash);
+  if (!target) return;
+  const card = document.getElementById("mapCard");
+  openChats.add(card.id);
+  card.open = true;
+  target.click();
+  card.scrollIntoView();
+  // Subsequent manual zoom/pan must survive a reload of this tab.
+  history.replaceState(null, "", "#mapCard");
+}
+window.addEventListener("hashchange", followMapLink);
+
+function _drawWestTerrain(ctx, toScreen, f) {
+  const w = f.west;
+  const [x0, z0] = toScreen(f.mainland[0], f.mainland[1]);
+  const [x1, z1] = toScreen(f.mainland[2], f.mainland[3]);
+  if (x1 < 0 || x0 > ctx.canvas.width || z1 < 0 || z0 > ctx.canvas.height) return;
+  ctx.save();
+  ctx.fillStyle = "#142a21";
+  ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+  if (toScreen(w.road[0][0], 0)[0] > 0) {
+    const bands = ["#1d382a", "#2a4633", "#405339", "#646342"];
+    ctx.lineWidth = .7;
+    ctx.strokeStyle = "rgba(167,190,134,.17)";
+    w.ridges.forEach((rings, i) => {
+      ctx.fillStyle = bands[i];
+      for (const ring of rings) {
+        // Round the corners of the coarser relief grid, never the shoreline.
+        let [x,z] = toScreen(...ring[ring.length-1]);
+        ctx.beginPath();
+        for (const point of ring) {
+          const [nx,nz] = toScreen(...point);
+          if (x === x0 || z === z0 || z === z1) ctx.lineTo(x,z);
+          ctx.quadraticCurveTo(x,z,(x+nx)/2,(z+nz)/2);
+          x = nx;
+          z = nz;
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    });
+  }
+  ctx.restore();
+}
+
+function _drawWestRoutes(ctx, toScreen, w, scale) {
+  const [left] = toScreen(w.road[0][0], 0);
+  const [, bottom] = toScreen(0, 680);
+  if (bottom < 0 || toScreen(0, -460)[1] > ctx.canvas.height) return;
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.fillStyle = "#18627b";
+  ctx.strokeStyle = "#59b6ca";
+  ctx.lineWidth = 1.2;
+  function water(points) {
+    _coastPath(ctx, toScreen, points);
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (left >= 0) {
+    w.reservoir.forEach(water);
+    water(w.river);
+    w.streams.forEach(water);
+  }
+  if (left < ctx.canvas.width) {
+    Object.values(w.channels).forEach(water);
+    const [x,z,rx,rz] = w.lake;
+    ctx.beginPath();
+    ctx.ellipse(...toScreen(x,z), rx*scale, rz*scale, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function road(points, metres, color) {
+    ctx.beginPath();
+    for (const [x,z] of points) ctx.lineTo(...toScreen(x,z));
+    ctx.lineWidth = Math.max(1.25, metres*scale);
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+  const [dx,dz] = w.dam;
+  const [upper,lockZ,lower,width] = w.lock;
+  road(w.road, 7, "#dab47a");
+  road(w.service, 4, "#c39963");
+  road(w.summitRoad, 7, "#a0a797");
+  road(w.trail, 2, "#efce90");
+  road([[dx,dz+176], [dx,w.power[1]]], 7, "#dab47a");
+  road([[dx,dz-176], [dx,dz+176]], 11.6, "#d2d1bc");
+  road([[dx,lockZ], [lower,lockZ]], width, "#76d6e9");
+  if (scale > .16) {
+    for (const gate of [upper,lower]) road([[gate,lockZ-width/2], [gate,lockZ+width/2]], 2, "#ffce74");
+    for (const [i,[x,z]] of w.piers.entries()) {
+      const yard = [w.mill,w.hall,w.landing][i];
+      road([[x,yard[1]],[x,z]], 4, "#c39963");
+      road([[x,z],[x,z-(i===2 ? 34 : 16)]], 3, "#f0ce90");
+    }
+  }
+  if (scale >= .092) {
+    ctx.fillStyle = "#86e6ef";
+    ctx.strokeStyle = "#0b3548";
+    ctx.lineWidth = 1;
+    for (const p of w.falls) {
+      ctx.beginPath();
+      ctx.arc(...toScreen(...p), Math.max(2.6, 5*scale), 0, 2*Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  if (scale > .16) {
+    for (const p of w.houses) {
+      _coastRect(ctx,toScreen,...p,4.5,5.5);
+      ctx.fillStyle = "#b7b3a2";
+      ctx.fill();
+      ctx.strokeStyle = "#164858";
+      ctx.lineWidth = .9;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawWestLandmarks(ctx, toScreen) {
+  const w = window.COAST_MAP_FEATURES?.west;
+  if (!w || toScreen(w.ford[0],0)[0] < 0) return;
+  const scale = toScreen(1,0)[0] - toScreen(0,0)[0];
+  const compact = scale < .092;
+  const en = document.documentElement.lang === "en";
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  const water = "#95e1f0", sand = "#ffda97";
+  function mark(pos, text, dy, color = sand, dx = 0) {
+    const [x, y] = toScreen(...pos);
+    if (x < 0 || x > W || y < 0 || y > H) return;
+    ctx.font = "bold 11px sans-serif";
+    const pad = ctx.measureText(text).width/2 + 5;
+    const tx = Math.max(pad, Math.min(W-pad, x+dx));
+    const ty = Math.max(12, Math.min(H-6, y+dy));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x,y);
+    ctx.lineTo(tx,ty-4);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillRect(x-2.5,y-2.5,5,5);
+    ctx.strokeStyle = "#08110e";
+    ctx.strokeRect(x-2.5,y-2.5,5,5);
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(text,tx,ty);
+    ctx.fillText(text,tx,ty);
+  }
+  const [damX,damZ] = w.dam;
+  const [upper,lockZ,lower] = w.lock;
+  const detail = scale > .16;
+  if (scale < .32) {
+    const [tx,ty] = toScreen((damX + w.mill[0])/2,-380);
+    ctx.font = "bold 12px sans-serif";
+    ctx.fillStyle = "#acc7a3";
+    ctx.fillText("VALDEBRUMA",tx,ty-(compact ? 37 : 0));
+  }
+  mark(w.village, "San Miguel", compact ? 39 : detail ? -24 : 25, sand, detail ? 39 : 0);
+  mark(w.dam, en ? "Dam" : "Presa", compact ? -32 : -9, sand, compact ? -17 : -34);
+  mark(w.mill, en ? "Sawmill" : "Aserradero", compact ? 55 : 30, sand, detail ? -14 : 0);
+  if (!compact) {
+    mark([(upper+lower)/2,lockZ], en ? "Lock" : "Esclusa", -25, water, 27);
+    mark(w.hall, en ? "Powerhouse" : "Central", detail ? 10 : 21, sand, detail ? 46 : 27);
+    mark(w.ford, en ? "Ford" : "Vado", 23, water, -20);
+    mark(w.falls[1], en ? "Waterfalls" : "Cascadas", -19, water);
+    _coastLabel(ctx, toScreen, en ? "Reservoir" : "Embalse", w.village[0]-(detail ? 70 : 325), damZ, water, 0);
+  }
+  if (detail) {
+    mark(w.piers[2], en ? "Village pier" : "Embarcadero", 17, sand, -36);
+    mark(w.power, en ? "Control room" : "Control", 26, sand, -21);
+  }
+  // Each pad is only 20 m from its yard. Leave room for both symbols.
+  if (scale >= .45) {
+    for (const p of w.pads) {
+      const [x,z] = toScreen(...p);
+      ctx.beginPath();
+      ctx.arc(x,z,6,0,Math.PI*2);
+      ctx.fillStyle = "#162628";
+      ctx.fill();
+      ctx.strokeStyle = "#acd8df";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = "bold 9px sans-serif";
+      ctx.fillStyle = "#c8edf2";
+      ctx.fillText("H",x,z+3);
+    }
+  }
+  ctx.restore();
 }
 
 function _drawSouthValley(ctx, toScreen, halfSpan, south) {
@@ -129,6 +342,8 @@ function _drawSouthValley(ctx, toScreen, halfSpan, south) {
 function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   const f = window.COAST_MAP_FEATURES;
   if (!f) return;
+  const scale = toScreen(1,0)[0] - toScreen(0,0)[0];
+  if (f.west) _drawWestTerrain(ctx,toScreen,f);
   if (f.south) _drawSouthValley(ctx, toScreen, halfSpan, f.south);
   const detail = halfSpan <= 620;
   const seaTop = f.sea[1], seaBottom = f.sea[3], seaEast = f.sea[2];
@@ -191,6 +406,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   });
   ctx.stroke();
 
+  if (f.west) _drawWestRoutes(ctx,toScreen,f.west,scale);
   for (const island of f.islands) {
     _coastPath(ctx, toScreen, island.points);
     ctx.fillStyle = "rgba(38,83,49,0.88)";
@@ -232,6 +448,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   ctx.lineCap = "butt";
 
   for (const island of f.islands) {
+    if (scale < .092) continue;
     const xOffset = island.id === "cay" ? (detail ? 20 : 100) : (island.id === "north" ? 24 : 30);
     const yOffset = island.id === "cay" ? 19 : -13;
     _coastLabel(ctx, toScreen, _coastText(island), island.label[0] + xOffset, island.label[1], "#c9ead5", yOffset);
