@@ -120,6 +120,7 @@
     touch-action: none;
     user-select: none;
   }
+  #mapCanvas.north-detail { height: clamp(430px, 56vh, 620px); }
   #mapCanvas.dragging { cursor: grabbing; }
   .map-btn {
     background: var(--panel-alt);
@@ -404,8 +405,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=valle-norte1"></script>
-<script src="./coast_map_overlay.js?v=valle-norte1"></script>
+<script src="./coast_map_features.js?v=valle-norte2"></script>
+<script src="./coast_map_overlay.js?v=valle-norte2"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -659,14 +660,21 @@ function renderMap(data) {
   lastMapData = data;
   data ??= {};
   const canvas = document.getElementById("mapCanvas");
-  if (canvas.clientWidth > 0 && canvas.width !== Math.round(canvas.clientWidth)) canvas.width = Math.round(canvas.clientWidth);
   const ctx = canvas.getContext("2d");
+  const features = window.COAST_MAP_FEATURES;
+  const nb = features?.north?.bounds;
+  const northDetail = !mapAuto && mapView && !mapView.fit && (mapView.region === "norte"
+    || (nb && Number.isFinite(mapView.cx) && mapView.cz < -520 && mapView.cz > -1450
+      && mapView.cx > nb[0] && mapView.cx < nb[2]));
+  canvas.classList.toggle("north-detail", !!northDetail);
+  const cssW = Math.round(canvas.clientWidth), cssH = Math.round(canvas.clientHeight);
+  if (cssW > 0 && canvas.width !== cssW) canvas.width = cssW;
+  if (cssH > 0 && canvas.height !== cssH) canvas.height = cssH;
   const W = canvas.width;
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
   const aspect = Math.max(1, W - 24) / (H - 24);
-  const features = window.COAST_MAP_FEATURES;
   const limits = [[-500,-500], [500,500]];
   for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds, features?.north?.bounds]) {
     if (bounds) limits.push(bounds.slice(0,2), bounds.slice(2,4));

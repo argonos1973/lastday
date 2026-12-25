@@ -36,8 +36,7 @@ function _coastLabel(ctx, toScreen, text, x, z, color, dy) {
 function coastMapRegion(name) {
   const {west, north, south, sea, pier} = window.COAST_MAP_FEATURES || {};
   switch (name) {
-    case "norte": return north && [...north.trail, ...north.lake, north.refuge, north.landing,
-      [north.bounds[0],north.bounds[1]], [north.bounds[2],north.bounds[3]]];
+    case "norte": return north && [...north.trail, ...north.lake, north.refuge, north.landing];
     case "valdebruma": return west && [...west.road, ...west.trail, ...west.reservoir.flat(), ...west.summitRoad];
     case "embalse": return west && [[west.village[0]-170, west.dam[1]-200], [west.hall[0]+170, west.landing[1]+60]];
     case "cascadas": return west && [...west.streams.flat(), west.mill, west.ford];
@@ -243,6 +242,57 @@ function drawWestLandmarks(ctx, toScreen) {
   ctx.restore();
 }
 
+function _northMix(a, b, t) {
+  return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+}
+
+function _northElevationColor(h) {
+  const stops = [
+    [0,[19,45,33]], [34,[28,62,42]], [58,[43,79,49]], [92,[84,82,58]],
+    [140,[104,105,94]], [180,[188,204,205]], [230,[235,243,241]],
+  ];
+  if (h <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; ++i) {
+    if (h <= stops[i][0]) {
+      const t = (h-stops[i-1][0])/(stops[i][0]-stops[i-1][0]);
+      return _northMix(stops[i-1][1],stops[i][1],t);
+    }
+  }
+  return stops[stops.length-1][1];
+}
+
+let _northReliefBitmap = null;
+function _northReliefCanvas(n) {
+  const r = n.relief;
+  if (!r || !r.heights?.length) return null;
+  if (_northReliefBitmap) return _northReliefBitmap;
+  const rows = r.heights.length, cols = r.heights[0].length;
+  const canvas = document.createElement("canvas");
+  canvas.width = cols;
+  canvas.height = rows;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(cols,rows);
+  for (let z = 0; z < rows; ++z) {
+    for (let x = 0; x < cols; ++x) {
+      const row = r.heights[z], h = row[x];
+      const west = row[Math.max(0,x-1)], east = row[Math.min(cols-1,x+1)];
+      const north = r.heights[Math.max(0,z-1)][x], south = r.heights[Math.min(rows-1,z+1)][x];
+      const shade = Math.max(.58, Math.min(1.34, 1 + ((east-west)+(south-north))*.035));
+      let color = _northElevationColor(h);
+      const cover = r.forest?.[z]?.[x] || 0;
+      if (cover) color = _northMix(color,[13,45,28],Math.min(.62,cover/14));
+      const o = (z*cols+x)*4;
+      img.data[o] = Math.max(0,Math.min(255,color[0]*shade));
+      img.data[o+1] = Math.max(0,Math.min(255,color[1]*shade));
+      img.data[o+2] = Math.max(0,Math.min(255,color[2]*shade));
+      img.data[o+3] = 255;
+    }
+  }
+  ctx.putImageData(img,0,0);
+  _northReliefBitmap = canvas;
+  return canvas;
+}
+
 function _drawNorthTerrain(ctx, toScreen, n) {
   const [x0, z0] = toScreen(n.bounds[0], n.bounds[1]);
   const [x1, z1] = toScreen(n.bounds[2], n.bounds[3]);
@@ -250,17 +300,19 @@ function _drawNorthTerrain(ctx, toScreen, n) {
   ctx.save();
   ctx.fillStyle = "#142a21";
   ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+  const relief = _northReliefCanvas(n);
+  if (relief) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(relief,x0,z0,x1-x0,z1-z0);
+  }
   ctx.beginPath();
   ctx.rect(x0, z0, x1 - x0, z1 - z0);
   ctx.clip();
-  const bands = ["#1d382a", "#405339", "#696c5c", "#d7e1e3"];
-  ctx.lineWidth = .7;
-  ctx.strokeStyle = "rgba(190,207,184,.18)";
+  ctx.lineWidth = .75;
   n.ridges.forEach((rings, i) => {
-    ctx.fillStyle = bands[i];
+    ctx.strokeStyle = `rgba(218,230,211,${.11+i*.035})`;
     for (const ring of rings) {
       _coastPath(ctx, toScreen, ring);
-      ctx.fill();
       ctx.stroke();
     }
   });
@@ -273,25 +325,65 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
   if (x1 < 0 || x0 > ctx.canvas.width || z1 < 0 || z0 > ctx.canvas.height) return;
   ctx.save();
   ctx.lineCap = ctx.lineJoin = "round";
+  const r = n.relief;
+  if (r && scale >= .16) {
+    const radius = Math.max(1.2,r.step*scale*.42);
+    for (let z = 0; z < r.forest.length; ++z) {
+      const wz = r.origin[1]+z*r.step;
+      if (wz < -640) continue;
+      for (let x = 0; x < r.forest[z].length; ++x) {
+        const cover = r.forest[z][x];
+        if (!cover) continue;
+        const wx = r.origin[0]+x*r.step+r.step/2;
+        const [sx,sz] = toScreen(wx,wz+r.step/2);
+        if (sx < -radius || sx > ctx.canvas.width+radius || sz < -radius || sz > ctx.canvas.height+radius) continue;
+        ctx.beginPath();
+        ctx.arc(sx,sz,radius*(.55+Math.min(.45,cover/18)),0,Math.PI*2);
+        ctx.fillStyle = `rgba(18,61,35,${Math.min(.5,.12+cover*.025)})`;
+        ctx.fill();
+      }
+    }
+  }
   _coastPath(ctx, toScreen, n.lake);
-  ctx.fillStyle = "#18627b";
-  ctx.strokeStyle = "#59b6ca";
-  ctx.lineWidth = 1.2;
+  ctx.fillStyle = "#1f7187";
+  ctx.strokeStyle = "#72c9d8";
+  ctx.lineWidth = Math.max(1.2,1.8*scale);
   ctx.fill();
   ctx.stroke();
+  if (scale >= .16) {
+    for (const [cx,cz] of [n.refuge,n.landing]) {
+      const [mx,mz] = toScreen(cx,cz);
+      ctx.beginPath();
+      ctx.arc(mx,mz,28*scale,0,Math.PI*2);
+      ctx.fillStyle = "rgba(105,122,69,.24)";
+      ctx.fill();
+    }
+  }
   ctx.beginPath();
   for (const [x,z] of n.trail) ctx.lineTo(...toScreen(x,z));
-  ctx.lineWidth = Math.max(1.2, 2*scale);
+  if (scale >= .16) {
+    ctx.lineWidth = Math.max(3.4,5*scale);
+    ctx.strokeStyle = "rgba(35,29,17,.82)";
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.6,2.4*scale);
+  } else {
+    ctx.lineWidth = 1.2;
+  }
   ctx.strokeStyle = "#efce90";
   ctx.stroke();
-  const [lx,lz] = toScreen(...n.landing);
   if (scale >= .16) {
+    const [rx,rz] = toScreen(...n.refuge);
+    ctx.fillStyle = "#d7ad71";
+    ctx.fillRect(rx-3,rz-3,6,6);
+    ctx.strokeStyle = "rgba(24,19,12,.8)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(rx-3,rz-3,6,6);
+    const [lx,lz] = toScreen(...n.landing);
     ctx.beginPath();
     ctx.arc(lx,lz,5,0,Math.PI*2);
     ctx.fillStyle = "#162628";
     ctx.fill();
     ctx.strokeStyle = "#acd8df";
-    ctx.lineWidth = 1;
     ctx.stroke();
     ctx.font = "bold 8px sans-serif";
     ctx.textAlign = "center";
@@ -312,6 +404,7 @@ function drawNorthLandmarks(ctx, toScreen) {
   if (scale >= .16) {
     _coastLabel(ctx, toScreen, en ? "Refuge" : "Refugio", n.refuge[0], n.refuge[1], "#efce90", -8);
     _coastLabel(ctx, toScreen, en ? "Lake" : "Lago", -552, -1135, "#95e1f0", 0);
+    _coastLabel(ctx, toScreen, en ? "Cima pass" : "Paso de Cima", -116, -642, "#efce90", 16);
   }
 }
 

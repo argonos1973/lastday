@@ -100,9 +100,14 @@ const server = http.createServer((req,res)=>{
           lake:read(-552,-1135),
           trail:read(-248,-900),
           rim:read(-875,-750),
+          floor:read(-330,-1000),
+          detail:c.classList.contains("north-detail"),
+          heightSynced:c.height===c.clientHeight,
           view:mapView,
         };
       });
+      assert(northProbe.detail && northProbe.heightSynced, "north detail uses the tall synchronized canvas");
+      assert(northProbe.floor[1]>northProbe.floor[0] && northProbe.floor[1]>northProbe.floor[2], "northern forest relief visible");
       assert(northProbe.framed, "north shortcut frames the whole walking route and lake");
       assert(northProbe.lake[2]>northProbe.lake[1] && northProbe.lake[1]>northProbe.lake[0], "northern lake water visible");
       assert(northProbe.trail[0]>northProbe.trail[1] && northProbe.trail[1]>northProbe.trail[2], "northern trail visible");
@@ -126,9 +131,11 @@ const server = http.createServer((req,res)=>{
           barns:south.farms.map(f=>read(f.barn)),
           groves:south.groves.map(read),
           loop:read([16,1110]),
+          northDetail:c.classList.contains("north-detail"),
           saved:JSON.parse(localStorage.getItem("botMapView"))
         };
       });
+      assert(!valley.northDetail, "leaving the north restores the standard canvas height");
       assert(valley.all && valley.saved.cz>900 && valley.saved.halfSpan<340, "south shortcut frames the whole route and southern edge");
       assert(valley.houses.length===2 && valley.houses.every(([r,g,b])=>b>g && g>r), "both homes visible in blue");
       assert(valley.barns.length===2 && valley.barns.every(([r,g,b])=>r>g && g>b), "both barns visible in ochre");

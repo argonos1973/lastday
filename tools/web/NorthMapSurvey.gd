@@ -46,6 +46,33 @@ func lake_outline() -> Array:
 			snappedf(North.LAKE_CENTER.y+sin(angle)*North.LAKE_RADII.y*edge,.1)])
 	return ring
 
+
+func relief_grid(terrain: North) -> Dictionary:
+	var pitch := North.STEP * 4
+	var cols := int((North.END.x-North.ORIGIN.x)/pitch)+1
+	var hrows := int((North.END.y-North.ORIGIN.y)/pitch)+1
+	var south_rows := int((-480.0-North.ORIGIN.y)/pitch)+1
+	var heights := []
+	var forest := []
+	for z in hrows:
+		var row := []
+		for x in cols:
+			row.append(snappedf(terrain.heights[z*4*North.NX+x*4],.5))
+		heights.append(row)
+	for z in south_rows:
+		var row := []
+		row.resize(cols)
+		row.fill(0)
+		forest.append(row)
+	for sector: Dictionary in terrain.trees.values():
+		for packed in sector.values():
+			for site: Vector4 in packed:
+				var cx := floori((site.x-North.ORIGIN.x)/pitch)
+				var cz := floori((site.z-North.ORIGIN.y)/pitch)
+				if cx >= 0 and cx < cols and cz >= 0 and cz < south_rows:
+					forest[cz][cx] = mini(forest[cz][cx]+1,15)
+	return {"step":pitch,"origin":[North.ORIGIN.x,North.ORIGIN.y],"heights":heights,"forest":forest}
+
 func _initialize() -> void:
 	var terrain := load(North.FILE) as North
 	var ridges := []
@@ -59,6 +86,7 @@ func _initialize() -> void:
 		"refuge":[North.REFUGE.x,North.REFUGE.y],
 		"landing":[North.LANDING.x,North.LANDING.y],
 		"label":[North.REFUGE.x+80,North.REFUGE.y+40],
+		"relief":relief_grid(terrain),
 	}
 	print("NORTH_MAP=",JSON.stringify(survey))
 	quit()
