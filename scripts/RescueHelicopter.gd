@@ -786,7 +786,10 @@ func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
 	var south := Sea.BOUNDS.end.y - 16.0
 	p.x = clampf(p.x, GameConst.MOUNTAIN_WEST + 16.0, Sea.BOUNDS.end.x - 9.0)
 	p.y = minf(p.y, ALTITUDE_LIMIT)
-	p.z = clampf(p.z, GameConst.MOUNTAIN_NORTH + 16.0, GameConst.MOUNTAIN_SOUTH - 16.0)
+	var north_edge := GameConst.MOUNTAIN_NORTH + 16.0
+	if p.x >= GameConst.NORTH_WEST + 16.0 and p.x <= GameConst.NORTH_EAST - 16.0:
+		north_edge = GameConst.NORTH_FAR + 16.0
+	p.z = clampf(p.z, north_edge, GameConst.MOUNTAIN_SOUTH - 16.0)
 	if p.x > inland and (p.z < north or p.z > south):
 		if origin.z < north or origin.z > south:
 			p.x = inland

@@ -4,6 +4,7 @@ class_name WildlifeController
 const WildlifeAudio = preload("res://scripts/WildlifeAudio.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 const WolfPack = preload("res://scripts/WolfPack.gd")
+const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
 
 var pack_id := ""
 var pack: RefCounted = null
@@ -4814,11 +4815,22 @@ func _clamp_west(pos: Vector3) -> Vector3:
 	return Vector3(clampf(pos.x,GameConst.MOUNTAIN_WEST+8,GameConst.WEST_SEAM-8),
 		pos.y,clampf(pos.z,GameConst.MOUNTAIN_NORTH+8,GameConst.MOUNTAIN_SOUTH-8))
 
+func _clamp_north(pos: Vector3) -> Vector3:
+	# The pass and the first valley form one continuous legal range. The old
+	# mainland clamp used Z=-480 as its northern edge and teleported animals
+	# back south on their first step; here only the outer surveyed rim and the
+	# ordinary southern/eastern world limits apply.
+	return Vector3(clampf(pos.x,GameConst.NORTH_WEST+8.0,GameConst.NORTH_EAST-8.0),
+		pos.y,clampf(pos.z,GameConst.NORTH_FAR+8.0,GameConst.WORLD_LIMIT_Z))
+
 func _clamp_movement_position(pos: Vector3) -> Vector3:
 	if animal_type == "wolf" and (not tamed_to.is_empty() or global_position.x > GameConst.WORLD_LIMIT):
 		var scene := get_tree().current_scene
 		if scene != null and scene.has_method("clamp_tamed_wolf_position"):
 			return scene.clamp_tamed_wolf_position(pos)
+	if NorthTerrain.contains(pos) or NorthTerrain.contains(global_position) \
+			or NorthTerrain.in_passage(pos) or NorthTerrain.in_passage(global_position):
+		return _clamp_north(pos)
 	if global_position.x <= GameConst.WEST_SEAM:
 		return _clamp_west(pos)
 	return Vector3(clampf(pos.x, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT),

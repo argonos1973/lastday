@@ -47,9 +47,9 @@ func check_presentation(world: World, phase: String) -> void:
 	print("DEDICATED ", phase, " visuals=", visuals.size(), " sounds=", sounds.size(), " cached=", cached)
 	check(visuals.is_empty() and sounds.is_empty() and cached.is_empty(), phase + ": server loaded presentation resources")
 
-func generate_world(world: World = World.new()) -> World:
+func generate_world(world: World = World.new(), dedicated := true, visual_environment := false) -> World:
 	var network := root.get_node("NetworkManager")
-	network.is_dedicated_server = true
+	network.is_dedicated_server = dedicated
 	network.is_host = true
 	world.net = network
 	root.add_child(world)
@@ -65,6 +65,9 @@ func generate_world(world: World = World.new()) -> World:
 	world.add_child(world.sector_persistence_mgr)
 	world.survivor_bot_mgr = Node.new()
 	world.add_child(world.survivor_bot_mgr)
+	if visual_environment and not dedicated:
+		world._create_environment()
+		world._create_day_night()
 	await world._create_map()
 	await physics_frame
 	await physics_frame

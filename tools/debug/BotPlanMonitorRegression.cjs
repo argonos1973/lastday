@@ -24,6 +24,7 @@ for (const lang of ["es", "en"]) {
   assert(html.includes('setInterval(pollStatus, 2000)'));
   assert(html.includes('coast_map_features.js') && html.includes('coast_map_overlay.js'), 'coastal map scripts loaded');
   assert(html.includes('id="mapBeach"') && html.includes('id="mapSouth"'), 'separate south coast and farm views');
+  assert(html.includes('id="mapNorth"') && html.includes('data-region="norte"'), 'north valley shortcut present');
   assert(html.includes('drawCoastMapLayer(ctx, toScreen, mapView.halfSpan)'), 'coastal layer rendered under grid');
   for (const section of ["renderMap", "renderChat", "renderBots", "food_eaten", "relationships", "inventory", "ai_stats", "renderHeader"]) assert(html.includes(section), section);
 }
@@ -41,6 +42,13 @@ vm.createContext(featureContext);
 vm.runInContext(fs.readFileSync("tools/web/coast_map_features.js", "utf8"), featureContext);
 const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
 const west = coastFeatures.west;
+const north = coastFeatures.north;
+assert(north, "northern valley survey embedded");
+assert.deepEqual(north.bounds, [-896, -1408, 384, -640], "first northern valley bounds");
+assert.deepEqual(north.trail[0], [-127, -493], "northern trail starts in the Summit forest");
+assert.deepEqual(north.trail.at(-1), north.refuge, "northern trail reaches the refuge");
+assert(north.lake.length >= 64 && north.ridges.every(rings => rings.length), "northern lake and relief contours");
+assert(north.landing[0] === -486 && north.landing[1] === -1246, "northern helicopter clearing marked");
 assert.equal(west.houses.length,17,"San Miguel houses");
 assert.equal(west.streams.length,3,"western tributaries");
 assert.deepEqual(west.trail.at(-1),west.road[0],"Summit trail meets the western road");

@@ -85,6 +85,29 @@ const server = http.createServer((req,res)=>{
         "Valdebruma link overrides actor focus and shows both routes back to the ford");
       assert(west.mill[0]>west.mill[2], "the helipad does not hide the sawmill");
       await card.screenshot({path:`${output}/west-${lang}.png`});
+      await page.goto(`http://127.0.0.1:${server.address().port}${url}?map#norte`);
+      await page.waitForFunction(()=>mapView.region==="norte" && !mapAuto && !!lastMapData);
+      const northProbe = await page.evaluate(() => {
+        const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");
+        const project = makeMapToScreen(c.width,c.height), north = window.COAST_MAP_FEATURES.north;
+        const read = (x,z) => Array.from(ctx.getImageData(...project(x,z).map(Math.floor),1,1).data);
+        const inside = ([x,z]) => {
+          const [sx,sy] = project(x,z);
+          return sx>0 && sx<c.width && sy>0 && sy<c.height;
+        };
+        return {
+          framed:north.trail.every(inside) && north.lake.every(inside),
+          lake:read(-552,-1135),
+          trail:read(-248,-900),
+          rim:read(-875,-750),
+          view:mapView,
+        };
+      });
+      assert(northProbe.framed, "north shortcut frames the whole walking route and lake");
+      assert(northProbe.lake[2]>northProbe.lake[1] && northProbe.lake[1]>northProbe.lake[0], "northern lake water visible");
+      assert(northProbe.trail[0]>northProbe.trail[1] && northProbe.trail[1]>northProbe.trail[2], "northern trail visible");
+      assert(northProbe.rim[0]>150 && northProbe.rim[1]>150, "snowy northern rim visible");
+      await card.screenshot({path:`${output}/north-${lang}.png`});
       await page.locator("#mapSouth").click();
       const valley = await page.evaluate(() => {
         const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");

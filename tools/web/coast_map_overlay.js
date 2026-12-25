@@ -34,8 +34,10 @@ function _coastLabel(ctx, toScreen, text, x, z, color, dy) {
 
 // Frame the survey even when no bot has discovered any of its destinations.
 function coastMapRegion(name) {
-  const {west, south, sea, pier} = window.COAST_MAP_FEATURES || {};
+  const {west, north, south, sea, pier} = window.COAST_MAP_FEATURES || {};
   switch (name) {
+    case "norte": return north && [...north.trail, ...north.lake, north.refuge, north.landing,
+      [north.bounds[0],north.bounds[1]], [north.bounds[2],north.bounds[3]]];
     case "valdebruma": return west && [...west.road, ...west.trail, ...west.reservoir.flat(), ...west.summitRoad];
     case "embalse": return west && [[west.village[0]-170, west.dam[1]-200], [west.hall[0]+170, west.landing[1]+60]];
     case "cascadas": return west && [...west.streams.flat(), west.mill, west.ford];
@@ -241,6 +243,78 @@ function drawWestLandmarks(ctx, toScreen) {
   ctx.restore();
 }
 
+function _drawNorthTerrain(ctx, toScreen, n) {
+  const [x0, z0] = toScreen(n.bounds[0], n.bounds[1]);
+  const [x1, z1] = toScreen(n.bounds[2], n.bounds[3]);
+  if (x1 < 0 || x0 > ctx.canvas.width || z1 < 0 || z0 > ctx.canvas.height) return;
+  ctx.save();
+  ctx.fillStyle = "#142a21";
+  ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+  ctx.beginPath();
+  ctx.rect(x0, z0, x1 - x0, z1 - z0);
+  ctx.clip();
+  const bands = ["#1d382a", "#405339", "#696c5c", "#d7e1e3"];
+  ctx.lineWidth = .7;
+  ctx.strokeStyle = "rgba(190,207,184,.18)";
+  n.ridges.forEach((rings, i) => {
+    ctx.fillStyle = bands[i];
+    for (const ring of rings) {
+      _coastPath(ctx, toScreen, ring);
+      ctx.fill();
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
+}
+
+function _drawNorthRoutes(ctx, toScreen, n, scale) {
+  const [x0, z0] = toScreen(n.bounds[0], n.bounds[1]);
+  const [x1, z1] = toScreen(n.bounds[2], n.bounds[3]);
+  if (x1 < 0 || x0 > ctx.canvas.width || z1 < 0 || z0 > ctx.canvas.height) return;
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = "round";
+  _coastPath(ctx, toScreen, n.lake);
+  ctx.fillStyle = "#18627b";
+  ctx.strokeStyle = "#59b6ca";
+  ctx.lineWidth = 1.2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  for (const [x,z] of n.trail) ctx.lineTo(...toScreen(x,z));
+  ctx.lineWidth = Math.max(1.2, 2*scale);
+  ctx.strokeStyle = "#efce90";
+  ctx.stroke();
+  const [lx,lz] = toScreen(...n.landing);
+  if (scale >= .16) {
+    ctx.beginPath();
+    ctx.arc(lx,lz,5,0,Math.PI*2);
+    ctx.fillStyle = "#162628";
+    ctx.fill();
+    ctx.strokeStyle = "#acd8df";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.font = "bold 8px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#c8edf2";
+    ctx.fillText("H",lx,lz+3);
+  }
+  ctx.restore();
+}
+
+function drawNorthLandmarks(ctx, toScreen) {
+  const n = window.COAST_MAP_FEATURES?.north;
+  if (!n) return;
+  const scale = toScreen(1,0)[0] - toScreen(0,0)[0];
+  const en = document.documentElement.lang === "en";
+  if (scale < .32) {
+    _coastLabel(ctx, toScreen, en ? "NORTH VALLEY" : "VALLE DEL NORTE", n.label[0], n.label[1], "#c9ead5", 0);
+  }
+  if (scale >= .16) {
+    _coastLabel(ctx, toScreen, en ? "Refuge" : "Refugio", n.refuge[0], n.refuge[1], "#efce90", -8);
+    _coastLabel(ctx, toScreen, en ? "Lake" : "Lago", -552, -1135, "#95e1f0", 0);
+  }
+}
+
 function _drawSouthValley(ctx, toScreen, halfSpan, south) {
   const [west, north, east, end] = south.bounds;
   const [left, top] = toScreen(west, north);
@@ -344,6 +418,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   if (!f) return;
   const scale = toScreen(1,0)[0] - toScreen(0,0)[0];
   if (f.west) _drawWestTerrain(ctx,toScreen,f);
+  if (f.north) _drawNorthTerrain(ctx,toScreen,f.north);
   if (f.south) _drawSouthValley(ctx, toScreen, halfSpan, f.south);
   const detail = halfSpan <= 620;
   const seaTop = f.sea[1], seaBottom = f.sea[3], seaEast = f.sea[2];
@@ -407,6 +482,7 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan) {
   ctx.stroke();
 
   if (f.west) _drawWestRoutes(ctx,toScreen,f.west,scale);
+  if (f.north) _drawNorthRoutes(ctx,toScreen,f.north,scale);
   for (const island of f.islands) {
     _coastPath(ctx, toScreen, island.points);
     ctx.fillStyle = "rgba(38,83,49,0.88)";

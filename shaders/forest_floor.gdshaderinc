@@ -23,9 +23,9 @@ void forest_floor(vec2 p, float eye, float land, vec3 moss, vec3 ground_up, mat3
 	float weight = land * smoothstep(.015, .34, crown.a) * (1.0 - smoothstep(12.0, 26.0, eye));
 	if (weight < .001) { return; }
 
-	float damp = texture(variation, p * .014 + .5).r;
-	float scatter = texture(variation, p * .075).r;
-	float fleck = texture(variation, p * .21 + vec2(.73, .51)).r;
+	float damp = forest_floor_noise(p * .014 + .5);
+	float scatter = forest_floor_noise(p * .075);
+	float fleck = forest_floor_noise(p * .21 + vec2(.73, .51));
 	mat2 spin = mat2(vec2(.8, .6), vec2(-.6, .8));
 	vec2 bend = p + vec2(scatter, fleck) * .058;
 	vec3 soil_uv = vec3(spin * bend / 1.53, 0.0);
@@ -49,7 +49,10 @@ void forest_floor(vec2 p, float eye, float land, vec3 moss, vec3 ground_up, mat3
 
 	vec2 soil_xy = transpose(spin) * ((soil_pack.rg * 2.0 - 1.0) * vec2(1.0, -1.0));
 	vec2 leaf_xy = (leaf_pack.rg * 2.0 - 1.0) * vec2(1.0, -1.0);
-	vec2 moss_xy = (texture(leaf_normal, p * .45).rg * 2.0 - 1.0) * vec2(1.0, -1.0);
+	// Moss can reuse the scanned leaf normal already fetched for the drift.
+	// Keeping a second moss sampler here pushes the northern terrain past the
+	// 16-image-unit limit of the compatibility renderer.
+	vec2 moss_xy = vec2(-leaf_xy.y, leaf_xy.x);
 	vec2 bump = mix(mix(soil_xy, leaf_xy, dry), moss_xy, green);
 	vec3 tilted = normalize(ground_up + vec3(bump.x, 0.0, bump.y) * (1.0 - smoothstep(3.0, 18.0, eye)));
 	normal = normalize(mix(normal, view * tilted, weight));

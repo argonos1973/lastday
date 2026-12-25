@@ -162,20 +162,26 @@ static func _patch() -> ArrayMesh:
 	return patch
 
 func _relief(cover: Image) -> void:
-	var image := Image.create_from_data(West.NX,West.NZ,false,Image.FORMAT_RF,_terrain.heights.to_byte_array())
+	# Pack the survey and coverage masks in one texture. Height remains in R;
+	# G/B/A are the former cover RGB channels. GLES3 exposes only sixteen
+	# fragment image units, and one static sampler decides whether the valley
+	# material links at all.
+	var image := Image.create(West.NX,West.NZ,false,Image.FORMAT_RGBAF)
+	for z in West.NZ:
+		for x in West.NX:
+			var mask := cover.get_pixel(x,z)
+			image.set_pixel(x,z,Color(_terrain.heights[z*West.NX+x],mask.r,mask.g,mask.b))
 	var ground := MaterialFactory.make_forest_ground_material()
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/west_valley.gdshader")
 	mat.set_shader_parameter("survey",ImageTexture.create_from_image(image))
-	mat.set_shader_parameter("cover",ImageTexture.create_from_image(cover))
 	mat.set_shader_parameter("survey_origin",West.ORIGIN)
 	mat.set_shader_parameter("grid_step",float(West.STEP))
 	mat.set_shader_parameter("leaves",ground.get_shader_parameter("leaf_albedo"))
-	mat.set_shader_parameter("leaf_normal",ground.get_shader_parameter("leaf_normal"))
-	mat.set_shader_parameter("leaf_roughness",ground.get_shader_parameter("leaf_roughness"))
+	mat.set_shader_parameter("leaf_nhr",ground.get_shader_parameter("leaf_nhr"))
+	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
 	ground_material = mat
 	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
-	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
 	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
 	mat.set_shader_parameter("gravel",MaterialFactory.load_texture(MaterialFactory.POLY_RIVER_PEBBLES_DIFF))
 	var patch := _patch()
@@ -185,6 +191,8 @@ func _relief(cover: Image) -> void:
 	const RIM := 12
 	for x in range(-1,West.COLUMNS):
 		for z in range(-1,West.ROWS+1):
+			if x == West.COLUMNS-1 and z < 0:
+				continue
 			var tile := MeshInstance3D.new()
 			tile.name = "Relief_%d_%d" % [x,z]
 			tile.mesh = patch

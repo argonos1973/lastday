@@ -14,12 +14,12 @@ static func build_circular_route(rng: RandomNumberGenerator, radius: float, angl
 		route.append(pos)
 	return route
 
-static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_points: int, step_min: float, step_max: float, is_allowed: Callable, include_start := false, x_range := Vector2.ZERO) -> Array:
+static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_points: int, step_min: float, step_max: float, is_allowed: Callable, include_start := false, x_range := Vector2.ZERO, z_range := Vector2.ZERO) -> Array:
 	var route: Array = []
 	var cursor := start
 	if include_start:
 		if not is_allowed.call(cursor):
-			cursor = find_allowed_near(cursor, 105.0, is_allowed, x_range)
+			cursor = find_allowed_near(cursor, 105.0, is_allowed, x_range, z_range)
 		route.append(cursor)
 	var heading := rng.randf_range(0.0, TAU)
 	var limit := GameConst.WORLD_LIMIT
@@ -27,18 +27,21 @@ static func build_roaming_route(rng: RandomNumberGenerator, start: Vector3, num_
 	# x_range != Vector2.ZERO amplia el corredor en x (pajaros sobre mar e islas)
 	var x_min := -limit if x_range == Vector2.ZERO else x_range.x
 	var x_max := limit if x_range == Vector2.ZERO else x_range.y
+	var z_min := -limit if z_range == Vector2.ZERO else z_range.x
+	var z_max := limit_z if z_range == Vector2.ZERO else z_range.y
 	var turn_x := clampf(0.0,x_min,x_max) if x_max >= 0.0 else (x_min+x_max)*.5
+	var turn_z := 0.0 if z_range == Vector2.ZERO else (z_min+z_max)*.5
 	for _i in range(num_points):
 		heading += rng.randf_range(-0.9, 0.9)
 		var step := rng.randf_range(step_min, step_max)
 		var candidate := cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
-		if candidate.x < x_min or candidate.x > x_max or candidate.z < -limit or candidate.z > limit_z:
-			heading = atan2(-cursor.z, turn_x-cursor.x) + rng.randf_range(-0.6, 0.6)
+		if candidate.x < x_min or candidate.x > x_max or candidate.z < z_min or candidate.z > z_max:
+			heading = atan2(turn_z-cursor.z, turn_x-cursor.x) + rng.randf_range(-0.6, 0.6)
 			candidate = cursor + Vector3(cos(heading) * step, 0.0, sin(heading) * step)
 		candidate.x = clamp(candidate.x, x_min, x_max)
-		candidate.z = clamp(candidate.z, -limit, limit_z)
+		candidate.z = clamp(candidate.z, z_min, z_max)
 		if not is_allowed.call(candidate):
-			candidate = find_allowed_near(candidate, 26.0, is_allowed, x_range)
+			candidate = find_allowed_near(candidate, 26.0, is_allowed, x_range, z_range)
 		route.append(candidate)
 		cursor = candidate
 	return route
@@ -86,9 +89,11 @@ static func build_zigzag_route(rng: RandomNumberGenerator, corner_a: Vector3, co
 		route.append(pos)
 	return route
 
-static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Callable, x_range := Vector2.ZERO) -> Vector3:
+static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Callable, x_range := Vector2.ZERO, z_range := Vector2.ZERO) -> Vector3:
 	var x_min := -GameConst.WORLD_LIMIT if x_range == Vector2.ZERO else x_range.x
 	var x_max := GameConst.WORLD_LIMIT if x_range == Vector2.ZERO else x_range.y
+	var z_min := -GameConst.WORLD_LIMIT if z_range == Vector2.ZERO else z_range.x
+	var z_max := GameConst.WORLD_LIMIT_Z if z_range == Vector2.ZERO else z_range.y
 	for radius in [2.0, 4.0, 6.0, 9.0, 13.0, 18.0, 26.0]:
 		if radius > max_radius and max_radius > 0.0:
 			break
@@ -96,7 +101,7 @@ static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Ca
 			var angle := TAU * float(i) / 16.0
 			var candidate := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
 			candidate.x = clamp(candidate.x, x_min, x_max)
-			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+			candidate.z = clamp(candidate.z, z_min, z_max)
 			if is_allowed.call(candidate):
 				return candidate
 	# Some water bodies (the lake is ~130 m across) are wider than max_radius.
@@ -106,7 +111,7 @@ static func find_allowed_near(origin: Vector3, max_radius: float, is_allowed: Ca
 			var angle := TAU * float(i) / 24.0
 			var candidate := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
 			candidate.x = clamp(candidate.x, x_min, x_max)
-			candidate.z = clamp(candidate.z, -GameConst.WORLD_LIMIT, GameConst.WORLD_LIMIT_Z)
+			candidate.z = clamp(candidate.z, z_min, z_max)
 			if is_allowed.call(candidate):
 				return candidate
 	return origin

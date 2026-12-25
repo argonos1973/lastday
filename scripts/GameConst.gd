@@ -14,6 +14,11 @@ const WEST_SEAM := -640.0
 const MOUNTAIN_WEST := -5760.0
 const MOUNTAIN_NORTH := -640.0
 const MOUNTAIN_SOUTH := 1260.0
+# First northern valley: five 256 m sectors west-east and three south-north.
+# The separate origin keeps Valdebruma and the mainland grids unchanged.
+const NORTH_WEST := -896.0
+const NORTH_EAST := 384.0
+const NORTH_FAR := -1408.0
 const WORLD_SEED := 1337
 const PREDATOR_SPAWN_GRACE := 30.0
 const CHARACTER_WALK_SPEED := 4.0

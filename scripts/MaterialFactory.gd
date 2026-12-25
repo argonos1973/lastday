@@ -208,8 +208,7 @@ static func make_forest_ground_material() -> ShaderMaterial:
 	material.set_shader_parameter("rock_albedo", load_texture(POLY_ROCK_07_DIFF))
 	var base := "res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_"
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
-	material.set_shader_parameter("leaf_normal", load_texture(base + "nor_gl_2k.jpg"))
-	material.set_shader_parameter("leaf_roughness", load_texture(base + "rough_2k.jpg"))
+	material.set_shader_parameter("leaf_nhr", load_texture(base + "nor_rough_2k.webp"))
 	material.set_shader_parameter("soil_albedo", load_texture(POLY_ROCKY_TERRAIN_DIFF))
 	material.set_shader_parameter("variation", forest_variation_texture())
 	var scans := "res://assets/external/polyhaven/forest_floor/forest_floor_"
@@ -229,17 +228,26 @@ static func make_mountain_terrain_material(outcrop := false) -> ShaderMaterial:
 	material.set_shader_parameter("outcrop", outcrop)
 	var base := "res://assets/external/polyhaven/forest_leaves_02/textures/forest_leaves_02_"
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
-	material.set_shader_parameter("leaf_normal", load_texture(base + "nor_gl_2k.jpg"))
-	material.set_shader_parameter("leaf_roughness", load_texture(base + "rough_2k.jpg"))
+	material.set_shader_parameter("leaf_nhr", load_texture(base + "nor_rough_2k.webp"))
 	material.set_shader_parameter("soil_albedo", load_texture(POLY_ROCKY_TERRAIN_DIFF))
 	# rock_07 is a UV atlas. A cliff needs a tileable surface and height
 	# samples belonging to the same photograph for its world projections.
 	var face := "res://assets/external/polyhaven/rock_face_03/textures/rock_face_03_"
-	material.set_shader_parameter("rock_albedo", load_texture(face + "diff_2k.jpg"))
+	material.set_shader_parameter("rock_albedo", load_texture(face + "diff_disp_2k.webp"))
 	material.set_shader_parameter("granite_albedo", load_texture("res://assets/models/props/lake/lake_boulder_0_lake_granite.jpg"))
+	# South caves still copy this legacy scalar texture into their own shader.
 	material.set_shader_parameter("rock_height", load_texture(face + "disp_2k.jpg"))
 	material.set_shader_parameter("variation", forest_variation_texture())
 	_mat_cache[key] = material
+	return material
+
+static func make_island_terrain_material() -> ShaderMaterial:
+	if _mat_cache.has("island_terrain"):
+		return _mat_cache["island_terrain"]
+	var material := make_mountain_terrain_material().duplicate() as ShaderMaterial
+	material.shader = load("res://shaders/mountain_island.gdshader")
+	material.set_shader_parameter("island", true)
+	_mat_cache["island_terrain"] = material
 	return material
 
 static func make_forest_rock_material(tint := Vector3(1.0, 1.0, 1.0)) -> ShaderMaterial:

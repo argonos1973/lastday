@@ -32,20 +32,65 @@ static func build_approaches(world, extent: float, south: float, floor_y: float)
 	var west := GameConst.MOUNTAIN_WEST
 	var north := GameConst.MOUNTAIN_NORTH
 	var end := GameConst.MOUNTAIN_SOUTH
-	var corners := [Vector2(extent, -extent), Vector2(extent, north), Vector2(west, north),
-		Vector2(west, end), Vector2(extent, end), Vector2(extent, south)]
-	for i in range(1, corners.size()):
-		var mid: Vector2 = (corners[i-1] + corners[i]) * .5
-		var span: Vector2 = (corners[i] - corners[i-1]).abs()
-		world._create_invisible_collision_box("MountainLimit%d" % i, Vector3(mid.x, -1, mid.y),
-			Vector3(span.x + .5, 190 if mid.x < 0 else 70, span.y + .5))
+	# Open exactly the surveyed mouth of the first northern valley. Every
+	# other approach keeps the old wall; the valley's own outer rim is closed
+	# by the last three segments so nobody can walk or fly into unbuilt ground.
+	var corners := [
+		[Vector2(extent, -extent), Vector2(extent, north)],
+		[Vector2(extent, north), Vector2(GameConst.NORTH_EAST, north)],
+		[Vector2(GameConst.NORTH_WEST, north), Vector2(west, north)],
+		[Vector2(west, north), Vector2(west, end)],
+		[Vector2(west, end), Vector2(extent, end)],
+		[Vector2(extent, end), Vector2(extent, south)],
+		[Vector2(GameConst.NORTH_WEST, north), Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)],
+		[Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR), Vector2(GameConst.NORTH_EAST, GameConst.NORTH_FAR)],
+		[Vector2(GameConst.NORTH_EAST, GameConst.NORTH_FAR), Vector2(GameConst.NORTH_EAST, north)],
+	]
+	for i in range(corners.size()):
+		var mid: Vector2 = (corners[i][0] + corners[i][1]) * .5
+		var span: Vector2 = (corners[i][1] - corners[i][0]).abs()
+		# The first northern valley rises to 225 m at its outer rim. The old
+		# 190 m wall was enough for the 56 m massif, but here its top would be a
+		# walkable shortcut into unbuilt ground. Keep the mouth itself unchanged.
+		var height := 500.0 if i >= 6 else (190.0 if mid.x < 0 or mid.y <= north+1.0 else 70.0)
+		world._create_invisible_collision_box("MountainLimit%d" % (i+1), Vector3(mid.x, -1, mid.y),
+			Vector3(span.x + .5, height, span.y + .5))
+
+static func _outside_north_valley(strip: Rect2) -> Array[Rect2]:
+	# The decorative apron predates the first valley and is a single flat plane.
+	# Where the surveyed mountain now exists, that plane slices through the new
+	# cliffs as enormous straight shards. Carve only the visual strips; the
+	# physical fallback still comes from the original unsplit rectangles.
+	var valley := Rect2(GameConst.NORTH_WEST,-100000.0,
+		GameConst.NORTH_EAST-GameConst.NORTH_WEST,100000.0+GameConst.MOUNTAIN_NORTH)
+	if not strip.intersects(valley):
+		return [strip]
+	var left := maxf(strip.position.x,valley.position.x)
+	var right := minf(strip.end.x,valley.end.x)
+	var top := maxf(strip.position.y,valley.position.y)
+	var bottom := minf(strip.end.y,valley.end.y)
+	var pieces: Array[Rect2] = []
+	if top > strip.position.y:
+		pieces.append(Rect2(strip.position.x,strip.position.y,strip.size.x,top-strip.position.y))
+	if bottom < strip.end.y:
+		pieces.append(Rect2(strip.position.x,bottom,strip.size.x,strip.end.y-bottom))
+	if left > strip.position.x:
+		pieces.append(Rect2(strip.position.x,top,left-strip.position.x,bottom-top))
+	if right < strip.end.x:
+		pieces.append(Rect2(right,top,strip.end.x-right,bottom-top))
+	return pieces
 
 static func draw_approaches(world, extent: float, south: float, material: Material, y: float) -> void:
 	# Continue the same world-space soil past the outer fence so a player
 	# looking back from a summit never sees a cut edge against the sky.
+	var pieces := []
 	var strips := approaches(extent, south, 2500.0)
 	for i in strips.size():
-		var strip := strips[i]
+		for strip: Rect2 in _outside_north_valley(strips[i]):
+			pieces.append([strip,i])
+	for i in pieces.size():
+		var strip: Rect2 = pieces[i][0]
+		var source: int = pieces[i][1]
 		var mid := strip.get_center()
 		var terrain := MeshInstance3D.new()
 		terrain.name = "MountainApproach%d" % i
@@ -53,7 +98,7 @@ static func draw_approaches(world, extent: float, south: float, material: Materi
 		plane.size = strip.size
 		terrain.mesh = plane
 		terrain.position = Vector3(mid.x, y, mid.y)
-		if i == 0:
+		if source == 0:
 			# Meet the exact dry survey edge, then descend to the original
 			# forest plane. A vertical gap here shows the sky at grazing angles.
 			var rise := preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT - y

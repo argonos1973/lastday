@@ -5,6 +5,8 @@ const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityBlock = preload("res://scripts/CityBlock.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const NorthNavigation = preload("res://scripts/bot_ai/NorthNavigation.gd")
+const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
 const ElevationRoutes = preload("res://scripts/BotElevationRoutes.gd")
 const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
@@ -692,12 +694,16 @@ func _is_within_camp_bounds(pos: Vector3) -> bool:
 		# Stay within walking distance of the timber road, not on the cliffs
 		# or on the far side of the reservoir.
 		return pos.x >= West.ROAD_END and absf(pos.z-world.west_terrain.road_at(pos.x).z) <= 40
+	if NorthTerrain.contains(pos) and world != null and world.get("north_terrain") != null:
+		return true
 	return absf(pos.x) <= NAV_CAMP_MAX_X and pos.z >= NAV_CAMP_MIN_Z and pos.z <= NAV_CAMP_MAX_Z
 
 func _is_flat_dry_pos(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 	if world == null or not _is_within_camp_bounds(pos):
 		return false
 	if West.contains(pos) and (world.is_bot_blocked_at(pos,1.6) or West.helipad_near(pos).is_finite()):
+		return false
+	if NorthTerrain.contains(pos) and world.is_bot_blocked_at(pos,1.6):
 		return false
 	if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > 0.02:
 		return false
@@ -722,6 +728,13 @@ func _is_flat_dry_pos(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 func _is_settled_area(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 	if world == null:
 		return false
+	if NorthTerrain.contains(pos):
+		if NorthTerrain.on_trail(pos, 2.2):
+			return true
+		var refuge := Vector2(NorthTerrain.REFUGE.x, NorthTerrain.REFUGE.y)
+		var landing := Vector2(NorthTerrain.LANDING.x, NorthTerrain.LANDING.y)
+		if Vector2(pos.x, pos.z).distance_to(refuge) < 18.0 or Vector2(pos.x, pos.z).distance_to(landing) < 16.0:
+			return true
 	# Nucleo del pueblo inicial (casas y plaza alrededor del origen)
 	if Vector2(pos.x, pos.z).length() < 78.0:
 		return true
@@ -861,8 +874,12 @@ func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) ->
 	bad.append_array(mem.get("death_spots", []))
 	var sector := TAU * float(bot_id % 97) / 7.0
 	var anchor := spawn_pos + Vector3(cos(sector), 0.0, sin(sector)) * 230.0
-	anchor.x = clampf(anchor.x, -460.0, 460.0)
-	anchor.z = clampf(anchor.z, -460.0, NAV_CAMP_MAX_Z - 20.0)
+	if NorthTerrain.contains(anchor):
+		anchor.x = clampf(anchor.x, GameConst.NORTH_WEST + 24.0, GameConst.NORTH_EAST - 24.0)
+		anchor.z = clampf(anchor.z, GameConst.NORTH_FAR + 24.0, GameConst.MOUNTAIN_NORTH - 8.0)
+	else:
+		anchor.x = clampf(anchor.x, -460.0, 460.0)
+		anchor.z = clampf(anchor.z, -460.0, NAV_CAMP_MAX_Z - 20.0)
 	var best := anchor
 	var best_score := -1.0
 	var cands: Array = [anchor]
@@ -871,6 +888,11 @@ func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) ->
 			cands.append(p["pos"])
 	for c in cands:
 		if West.contains(c):
+			continue
+		# Northern camps are for survivors already operating there. Letting a
+		# mainland spawn score the remote valley simply for being far from the
+		# origin would empty the original territories.
+		if NorthTerrain.contains(c) and not NorthTerrain.contains(anchor):
 			continue
 		var cp: Vector3 = _sanitize_ground_point(c)
 		if not _is_within_camp_bounds(cp):
@@ -951,7 +973,11 @@ func _base_spot_safety(mem: Dictionary, cp: Vector3) -> float:
 # preferiblemente junto a arboles (oculto) en vez de en mitad del campo.
 func _find_valid_camp_spot(preferred: Vector3, _near: Vector3, ally_id: int = 0, avoid_spots: Array = [], self_id: int = 0) -> Vector3:
 	if not _is_within_camp_bounds(preferred):
-		preferred = Vector3(clampf(preferred.x, -460.0, 460.0), preferred.y, clampf(preferred.z, -460.0, NAV_CAMP_MAX_Z - 20.0))
+		if NorthTerrain.contains(preferred):
+			preferred = Vector3(clampf(preferred.x, GameConst.NORTH_WEST + 24.0, GameConst.NORTH_EAST - 24.0), preferred.y,
+				clampf(preferred.z, GameConst.NORTH_FAR + 24.0, GameConst.MOUNTAIN_NORTH - 8.0))
+		else:
+			preferred = Vector3(clampf(preferred.x, -460.0, 460.0), preferred.y, clampf(preferred.z, -460.0, NAV_CAMP_MAX_Z - 20.0))
 	var best := preferred
 	var best_score := -1.0
 	var found := false
@@ -1082,6 +1108,17 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 		for bank: Vector2 in West.DRINK_BANKS:
 			var p := Vector3(bank.x, _ground_y(bank.x,bank.y), bank.y)
 			if not _is_pos_blocked(p) and world._is_near_river(p,1.0):
+				add_cand.call(p)
+	if NorthTerrain.contains(from) and world.get("north_terrain") != null:
+		# The northern lake is a surveyed water body, not one of the legacy
+		# river segments. Offer dry points just outside its ellipse as real
+		# refill destinations instead of sending a thirsty bot back to Cima.
+		for i in 32:
+			var angle := TAU * float(i) / 32.0
+			var shore_2 := Vector2(NorthTerrain.LAKE_CENTER.x,NorthTerrain.LAKE_CENTER.y) + Vector2(cos(angle)*(NorthTerrain.LAKE_RADII.x+5.0),sin(angle)*(NorthTerrain.LAKE_RADII.y+5.0))
+			var p := Vector3(shore_2.x,0,shore_2.y)
+			p.y = _ground_y(p.x,p.z)
+			if world.get_river_depth_at(p) <= .02 and world._is_near_lake(p,1.5) and not _is_pos_blocked(p):
 				add_cand.call(p)
 	for seg in world._default_river_segments():
 		if not (seg is Dictionary) or not bool(seg.get("potable", true)):
@@ -3516,6 +3553,19 @@ func _explore_pois() -> Array:
 				_poi_cache.append({"pos": z, "kind": "wild"})
 	# Zona del Lago (NE) y perímetro exterior del mapa para que los bots
 	# exploren los cuatro cuadrantes completos, no solo el anillo ±200 m.
+	if world.get("north_terrain") != null:
+		for north_p in [
+			Vector3(-150.0,0.0,-690.0),  # primer bosque del paso norte
+			Vector3(-240.0,0.0,-820.0),  # claro bajo de ciervos y setas
+			Vector3(-310.0,0.0,-956.0),  # valle inferior
+			Vector3(-420.0,0.0,-1010.0), # bosque central y manada
+			Vector3(-474.0,0.0,-1135.0), # orilla este accesible del lago
+			Vector3(-513.0,0.0,-1187.0), # orilla seca y llana del sudeste
+			Vector3(-500.0,0.0,-1260.0), # pradera alta junto al refugio
+			Vector3(-520.0,0.0,-1234.0), # refugio del valle
+		]:
+			north_p.y = _ground_y(north_p.x,north_p.z)
+			_poi_cache.append({"pos":north_p,"kind":"wild" if north_p.z > -1200 else "house"})
 	for ext_p in [
 		Vector3(162.0, 0.4, -307.0), # Orilla oeste del lago / embarcadero
 		Vector3(250.0, 0.4, -368.0), # Orilla norte del lago
@@ -16394,6 +16444,11 @@ func _seg2d_crosses_rect_wall(pa: Vector2, pb: Vector2, r: Rect2, gaps: Array) -
 # puntos de get_road_polyline_3d() desde el pie (-252, 0.8, -268) hasta la
 # entrada sureste de la base (-356, 56, -356).
 func _resolve_mountain_road_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
+	# The first northern valley overlaps the old massif in X/Z but is a separate
+	# walking network. Treating it as summit slope pulled every northbound bot
+	# back towards the military road before the northern guide could take over.
+	if NorthNavigation.in_corridor(cur) or NorthNavigation.in_corridor(goal):
+		return goal
 	var on_summit_cur: bool = Vector2(cur.x, cur.z).distance_to(HighMountainZone.SUMMIT_CENTER) < 38.0 and cur.y >= 55.0
 	var goal_is_summit: bool = Vector2(goal.x, goal.z).distance_to(HighMountainZone.SUMMIT_CENTER) < 38.0 and goal.y >= 55.0
 	var goal_on_mountain: bool = goal.x >= HighMountainZone.MASSIF_MIN and goal.x < -235.0 and goal.z < -235.0 and goal.y > 1.3
@@ -16565,7 +16620,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		b["_stuck_count"] = 0
 		b["_water_block_count"] = 0
 	b["_interior_last_waypoint"] = goal
-	var on_mountain_3d: bool = road_goal != raw_goal or (cur.x >= HighMountainZone.MASSIF_MIN and cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0)
+	var north_route_context := NorthNavigation.in_corridor(cur) or NorthNavigation.in_corridor(raw_goal)
+	var on_mountain_3d: bool = not north_route_context and (road_goal != raw_goal or (cur.x >= HighMountainZone.MASSIF_MIN and cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0))
 	var flat_dist := Vector2(goal.x - cur.x, goal.z - cur.z).length()
 	# The karst is a roof for weather and combat but has no door or stairs.
 	# Its winding corridors and central pillar are part of the ground grid.
@@ -16595,7 +16651,24 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var coastal_world := is_instance_valid(world) and is_instance_valid(world.get("east_rowboat"))
 	if coastal_island==0 and goal_island>0 and cur.x>600.0:
 		coastal_island=goal_island
-	if minf(cur.x,goal.x) < -GameConst.WORLD_LIMIT and is_instance_valid(world) and world.get("west_nav") != null and cur.x <= 465:
+	var north_guide = world.get("north_nav") if is_instance_valid(world) else null
+	# Ownership follows the physical corridor, not the small delivery radius.
+	# ENTRY/EXIT remain valid endpoints for the guide, but once the bot steps
+	# back into the Z=-500…-480 overlap the mainland grid must keep the goal;
+	# otherwise EXIT attracts it forever precisely because it is inside the
+	# radius that was meant only to make the handoff reachable.
+	var cur_north := north_guide != null and NorthNavigation.in_corridor(cur)
+	var goal_north := north_guide != null and NorthNavigation.in_corridor(goal)
+	if north_guide != null and (cur_north or goal_north):
+		if cur_north:
+			bot_nav_ref = north_guide
+			if not goal_north:
+				goal = NorthNavigation.EXIT
+		else:
+			# The mainland graph ends at Z=-500. Reach its last overlap first;
+			# on the next movement tick the corridor guide owns the connector.
+			goal = NorthNavigation.ENTRY
+	elif minf(cur.x,goal.x) < -GameConst.WORLD_LIMIT and is_instance_valid(world) and world.get("west_nav") != null and cur.x <= 465:
 		# Both grids reach the flat saddle. Aim through it, not at the
 		# clamped edge of the original mainland grid.
 		if cur.x < -GameConst.WORLD_LIMIT or cur.distance_to(West.PASS) < 7.0:

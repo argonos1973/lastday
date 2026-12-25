@@ -49,6 +49,10 @@ const WestTerrain = preload("res://scripts/WestTerrain.gd")
 const WestSites = preload("res://scripts/WestSites.gd")
 const WestWildlife = preload("res://scripts/WestWildlife.gd")
 const WestLandscape = preload("res://scripts/WestLandscape.gd")
+const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
+const NorthSites = preload("res://scripts/NorthSites.gd")
+const NorthLandscape = preload("res://scripts/NorthLandscape.gd")
+const NorthWildlife = preload("res://scripts/NorthWildlife.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
 const RowboatScript = preload("res://scripts/Rowboat.gd")
@@ -336,9 +340,12 @@ const SHELTER_SCALE := 1.2
 var world_streaming_mgr: WorldStreamingManager = null
 var sector_persistence_mgr: SectorPersistenceManager = null
 var west_terrain: WestTerrain
+var north_terrain: NorthTerrain
 var west_wildlife: WestWildlife
+var north_wildlife: NorthWildlife
 var west_lock: WestSites.Lock
 var west_nav: RefCounted
+var north_nav: RefCounted
 var _west_drink: WorldAction
 var _pass_reaches: Array = []
 var _debug_overlay: CanvasLayer = null
@@ -350,6 +357,8 @@ var _bot_ai_debug_visible: bool = false
 var _bot_ai_debug_poll: float = 0.0
 var _remote_bot_ai_debug_text: String = ""
 var _west_landscape: WestLandscape
+var _north_landscape: NorthLandscape
+var _north_mushroom_cells := {}
 var _client_profiler: Node = null
 
 const GRASS_BATCH_VARIANTS := 10
@@ -1501,6 +1510,8 @@ func _update_near_ground_cover() -> void:
 		_leaf_litter.update_focus(focus, 8000 if _litter_warming else 0)
 	if WestTerrain.contains(focus) and west_terrain != null and focus.y - west_terrain.height(focus.x,focus.z) > 35.0:
 		return
+	if NorthTerrain.contains(focus) and north_terrain != null and focus.y - north_terrain.height(focus.x,focus.z) > 35.0:
+		return
 	var quality := GraphicsSettings.detail_factor()
 	if not _grass_batch_nodes.is_empty():
 		if not is_instance_valid(_near_ground_cover):
@@ -1516,7 +1527,9 @@ func _update_near_ground_cover() -> void:
 func _update_render_sectors() -> void:
 	if west_terrain != null:
 		_update_west_mushrooms()
-	if _west_landscape == null or not is_instance_valid(player):
+	if north_terrain != null:
+		_update_north_mushrooms()
+	if (_west_landscape == null and _north_landscape == null) or not is_instance_valid(player):
 		return
 	# Only local views need meshes. Remote riders still have the full survey,
 	# collision and tree index, even on a headless host with no cameras.
@@ -1530,7 +1543,10 @@ func _update_render_sectors() -> void:
 		elif vessel is RowboatScript:
 			focus = vessel.global_position
 			speed = vessel.streaming_velocity()
-	_west_landscape.follow(focus, speed)
+	if _west_landscape != null:
+		_west_landscape.follow(focus, speed)
+	if _north_landscape != null:
+		_north_landscape.follow(focus, speed)
 
 func _process(delta: float) -> void:
 	if _scene_quitting:
@@ -9219,6 +9235,10 @@ func _create_map() -> void:
 	west_terrain = load(WestTerrain.FILE)
 	west_terrain.install_floor(self)
 	west_terrain.index_trees(self, is_server)
+	north_terrain = load(NorthTerrain.FILE)
+	north_terrain.install_floor(self)
+	north_terrain.index_trees(self, is_server)
+	var north_floor_positions := north_terrain.tree_positions()
 	var apron := _alpine_forest.scatter_pass(self, is_server)
 	# A saved cut can belong to either forest or the pass. Restore it only
 	# once the final harvest IDs and all permanent batches are registered.
@@ -9226,13 +9246,14 @@ func _create_map() -> void:
 	if not is_server:
 		preload("res://scripts/ForestFloorCover.gd").extend_apron(west_terrain, apron)
 		floor_positions.append_array(apron)
+		floor_positions.append_array(north_floor_positions)
 		if _loading_label != null:
 			_set_loading_phase("Plantando la hojarasca...")
 		_gt = _gen_elapsed("objectives_and_woods", _gt)
 		await _prepare_leaf_litter(floor_positions)
 		print("[GEN] litter_index=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
-		await _build_forest_understory_multimeshes(apron, true)
+		await _build_forest_understory_multimeshes(apron + north_floor_positions, true)
 		print("[GEN] floorcover=", Time.get_ticks_msec()-_gt, "ms")
 		_gt = Time.get_ticks_msec()
 		await get_tree().process_frame
@@ -9242,10 +9263,13 @@ func _create_map() -> void:
 		preload("res://scripts/RiverbankDetails.gd").create_course(self, _pass_reaches)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_server,_pass_reaches,west_terrain.willows)
 	var west_sites := WestSites.populate(self, is_server)
+	NorthSites.populate(self, is_server)
 	_finish_spawn_zones()
 	if not is_server:
 		_west_landscape = WestLandscape.new()
 		_west_landscape.install(self, west_sites)
+		_north_landscape = NorthLandscape.new()
+		_north_landscape.install(self)
 		_forest_floor_cover = preload("res://scripts/ForestFloorCover.gd").new()
 		_forest_floor_cover.setup(self)
 		_forest_floor_detail = preload("res://scripts/ForestFloorDetailCover.gd").new()
@@ -9264,6 +9288,7 @@ func _create_map() -> void:
 	# Only server simulates wildlife AI and navigation
 	if not is_client:
 		west_nav = preload("res://scripts/bot_ai/WestNavigation.gd").new(west_terrain, wildlife_blockers)
+		north_nav = preload("res://scripts/bot_ai/NorthNavigation.gd").new(self)
 		var animal_blockers := wildlife_blockers + south_caves.nav_blockers(true)
 		nav.build(animal_blockers, _wildlife_water_obstacles())
 		wolf_nav = _new_nav_pathfinding()
@@ -10968,7 +10993,8 @@ func _create_fruit_trees() -> void:
 	SouthValley.plant_groves(self)
 
 func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
-	var surveyed := west_terrain != null and WestTerrain.contains(pos)
+	var surveyed := (west_terrain != null and WestTerrain.contains(pos)) \
+		or (north_terrain != null and NorthTerrain.contains(pos))
 	var tree_id: int
 	if surveyed:
 		# The bake has already resolved the root against terrain and clearances.
@@ -11334,11 +11360,13 @@ func _register_harvestable_bush(bush_id: int, pos: Vector3, is_ded: bool, model_
 	var action = _create_world_action(id, "fell_bush", "Arbusto", pos, Vector3(1.4, 1.2, 1.4), Color(0.08, 0.14, 0.05), false, false)
 	action.set_meta("visual_name", meta_names)
 
-func _can_draw_west_water(actor: Node3D, point: Vector3) -> bool:
+func _can_draw_survey_water(actor: Node3D, point: Vector3, terrain) -> bool:
 	var feet := actor.global_position
-	if absf(feet.y-point.y) > GameConst.WATERLINE_CLEARANCE or WestTerrain.in_lock(feet) or west_terrain.on_fall(feet):
+	if absf(feet.y-point.y) > GameConst.WATERLINE_CLEARANCE:
 		return false
-	if absf(feet.y-west_terrain.surface_y(feet.x,feet.z)) > GameConst.WATERLINE_CLEARANCE:
+	if terrain is WestTerrain and (WestTerrain.in_lock(feet) or west_terrain.on_fall(feet)):
+		return false
+	if absf(feet.y-terrain.surface_y(feet.x,feet.z)) > GameConst.WATERLINE_CLEARANCE:
 		return false
 	# A third-person camera can see over a boulder the player's arms cannot cross.
 	var ray := PhysicsRayQueryParameters3D.create(feet+Vector3.UP,point,1)
@@ -11346,16 +11374,31 @@ func _can_draw_west_water(actor: Node3D, point: Vector3) -> bool:
 		ray.exclude = [actor.get_rid()]
 	return actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _can_draw_west_water(actor: Node3D, point: Vector3) -> bool:
+	return _can_draw_survey_water(actor,point,west_terrain)
+
+func _can_draw_north_water(actor: Node3D, point: Vector3) -> bool:
+	return _can_draw_survey_water(actor,point,north_terrain)
+
 # One local action instead of permanent trigger boxes along kilometres of
 # shore. Pin it during a sip or refill so moving away still cancels the action.
 func west_water_target(actor: Node3D, origin: Vector3, end: Vector3, reach: float) -> WorldAction:
-	if west_terrain == null:
-		return null
-	var point := west_terrain.water_hit(origin,end)
+	var point := Vector3.INF
+	var northern := false
+	if west_terrain != null and actor.global_position.x <= GameConst.WEST_SEAM:
+		point = west_terrain.water_hit(origin,end)
+	if not point.is_finite() and north_terrain != null and NorthTerrain.bounds().grow(maxf(8.0,reach)).has_point(Vector2(actor.global_position.x,actor.global_position.z)):
+		point = north_terrain.water_hit(origin,end)
+		northern = point.is_finite()
 	if not point.is_finite():
 		return null
 	var delta := point-actor.global_position
-	if Vector2(delta.x,delta.z).length() > reach or not _can_draw_west_water(actor,point):
+	if Vector2(delta.x,delta.z).length() > reach:
+		return null
+	if northern:
+		if not _can_draw_north_water(actor,point):
+			return null
+	elif not _can_draw_west_water(actor,point):
 		return null
 	if _west_drink == null:
 		_west_drink = WorldAction.new()
@@ -11425,6 +11468,10 @@ func _reserve_wildlife_start(kind: String, origin: Vector3, occupied: Array) -> 
 			p = west_wildlife.connected_point(kind,p)
 			if not p.is_finite():
 				continue
+		elif NorthTerrain.contains(origin) and north_wildlife != null:
+			p = north_wildlife.connected_point(kind,p)
+			if not p.is_finite():
+				continue
 		elif absf(p.x) > GameConst.WORLD_LIMIT or p.z < -GameConst.WORLD_LIMIT or p.z > GameConst.WORLD_LIMIT_Z:
 			continue
 		if not _far_from_death_sites(kind,p) or _is_on_road(p):
@@ -11449,7 +11496,7 @@ func _reserve_wildlife_start(kind: String, origin: Vector3, occupied: Array) -> 
 		if west_terrain != null:
 			if not _spawn_ground_open(p) or absf(_spawn_support_height(p)-p.y) > .08:
 				continue
-			if not WestTerrain.contains(p):
+			if not WestTerrain.contains(p) and not NorthTerrain.contains(p):
 				var grid = wolf_nav if kind in ["wolf","bear"] else nav
 				if grid.is_cell_blocked(grid.world_to_grid(p)):
 					continue
@@ -11464,6 +11511,8 @@ func _create_wildlife() -> void:
 	print("[WILDLIFE] _create_wildlife started")
 	if west_terrain != null:
 		west_wildlife = WestWildlife.new(self)
+	if north_terrain != null:
+		north_wildlife = NorthWildlife.new(self)
 	# Preserve species order and the saved animal IDs. Redistribute the same
 	# nine pairs between the original ring, the south and Valdebruma.
 	var deer_routes := [
@@ -11480,6 +11529,9 @@ func _create_wildlife() -> void:
 	else:
 		for angle in [PI*.5, PI, PI*1.25]:
 			deer_routes.append(WildlifeRoutes.build_circular_route(_world_rng,265,angle,18,16,is_deer_allowed_at))
+	if north_wildlife != null:
+		for home: Vector3 in NorthWildlife.DEER:
+			deer_routes.append(north_wildlife.patrol("deer",home,_world_rng))
 	var occupied := []
 	for dr in deer_routes:
 		_create_deer_pair(dr, occupied)
@@ -11491,6 +11543,8 @@ func _create_wildlife() -> void:
 	]
 	fox_zones.append_array(WestWildlife.FOXES if west_wildlife != null else [
 		Vector3(-25,0,250), Vector3(240,0,55), Vector3(260,0,-160), Vector3(-195,0,270)])
+	if north_wildlife != null:
+		fox_zones.append_array(NorthWildlife.FOXES)
 	for home: Vector3 in fox_zones:
 		_create_fox(_prey_route("fox",home), occupied)
 	
@@ -11505,6 +11559,10 @@ func _create_wildlife() -> void:
 	if west_wildlife != null:
 		wolf_packs[2][0] = WestWildlife.PACKS[0]
 		wolf_packs[4][0] = WestWildlife.PACKS[1]
+	if north_wildlife != null:
+		# Redistribute the southern pack instead of adding predators: the new
+		# valley is remote habitat and the total wolf census stays unchanged.
+		wolf_packs[6][0] = NorthWildlife.PACKS[0]
 	for entry in wolf_packs:
 		var anchor: Vector3 = entry[0]
 		var center := anchor + Vector3(_world_rng.randf_range(-20, 20), 0.0, _world_rng.randf_range(-20, 20))
@@ -11531,6 +11589,8 @@ func _create_wildlife() -> void:
 	]
 	bird_start_zones.append_array(WestWildlife.FLOCKS if west_wildlife != null else [
 		Vector3(-420,0,0), Vector3(420,0,0), Vector3(0,0,420)])
+	if north_wildlife != null:
+		bird_start_zones.append_array(NorthWildlife.FLOCKS)
 	for bs: Vector3 in bird_start_zones:
 		_bird_flock_counter += 1
 		var bird_route: Array = BirdControllerScript.build_flock_route(_world_rng, bs, true)
@@ -11558,6 +11618,7 @@ func _create_bird(points: Array, flock_id: int = 0, offset := Vector3.ZERO) -> v
 # Count living animals once per check, not once per candidate or habitat.
 const WILDLIFE_REFILL := {"wolf":23, "deer":14, "fox":10, "bear":BEAR_COUNT, "bird":3}
 const WEST_REFILL := {"deer":4, "fox":3, "bird":1}
+const NORTH_REFILL := {"deer":4, "fox":3, "bird":2}
 
 func _check_wildlife_respawn() -> void:
 	# The local 30 s tick can also fall between population and save restoration.
@@ -11598,6 +11659,30 @@ func _check_wildlife_respawn() -> void:
 			_wildlife_mark_replaced(kind)
 
 func _replacement_home(kind: String, living: Array) -> Vector3:
+	# Fill a missing northern range before rolling another mainland position.
+	# The quotas count animals inside the first valley, not fixed spawn IDs.
+	if north_wildlife != null and NORTH_REFILL.has(kind):
+		var northern := living.filter(func(a): return NorthTerrain.contains(a.global_position))
+		if northern.size() < int(NORTH_REFILL[kind]):
+			if kind == "bird":
+				for home: Vector3 in NorthWildlife.FLOCKS:
+					if _far_from_death_sites(kind,home) and not _is_on_road(home):
+						return home
+				return Vector3.INF
+			var north_best := Vector3.INF
+			var north_spacing := -1.0
+			for home: Vector3 in NorthWildlife.HOMES[kind]:
+				if not _far_from_death_sites(kind,home):
+					continue
+				var nearest := INF
+				for animal in northern:
+					var other: Vector3 = animal.global_position
+					nearest = minf(nearest,Vector2(home.x-other.x,home.z-other.z).length_squared())
+				if nearest > north_spacing:
+					north_best = home
+					north_spacing = nearest
+			if north_best.is_finite():
+				return north_best
 	# Fill a missing western range before rolling another mainland position.
 	# Prefer the clearing farthest from the survivors of the same species.
 	if west_wildlife != null:
@@ -11636,6 +11721,8 @@ func _replacement_home(kind: String, living: Array) -> Vector3:
 func _prey_route(kind: String, home: Vector3) -> Array:
 	if west_wildlife != null and WestTerrain.contains(home):
 		return west_wildlife.patrol(kind,home,_world_rng)
+	if north_wildlife != null and NorthTerrain.contains(home):
+		return north_wildlife.patrol(kind,home,_world_rng)
 	if kind == "deer":
 		return WildlifeRoutes.build_roaming_route(_world_rng,home,22,60,120,is_deer_allowed_at,true)
 	return WildlifeRoutes.build_roaming_route(_world_rng,home,24,80,160,is_wildlife_allowed_at,true)
@@ -11660,7 +11747,7 @@ func _respawn_pack_wolf(occupied: Array = []) -> bool:
 		route = _wolf_respawn_route(guide.patrol_points, occupied)
 		if route.is_empty():
 			route = _wolf_respawn_route(_wolf_roaming_route(guide.global_position), occupied)
-	elif WestTerrain.contains(group.home):
+	elif WestTerrain.contains(group.home) or NorthTerrain.contains(group.home):
 		# A whole pack can die together. Keep its forest, not the kill site.
 		route = _wolf_respawn_route(_wolf_roaming_route(group.home), occupied)
 	else:
@@ -11680,6 +11767,8 @@ func _respawn_pack_wolf(occupied: Array = []) -> bool:
 func _wolf_roaming_route(center: Vector3) -> Array:
 	if west_wildlife != null and WestTerrain.contains(center):
 		return west_wildlife.patrol("wolf",center,_world_rng)
+	if north_wildlife != null and NorthTerrain.contains(center):
+		return north_wildlife.patrol("wolf",center,_world_rng)
 	var route := WildlifeRoutes.build_roaming_route(
 		_world_rng, center, 28, 80.0, 160.0, is_wolf_allowed_at, true)
 	if center.z < SouthValley.OLD_LIMIT or route.size() < 7:
@@ -11736,6 +11825,10 @@ func _bear_territory_anchors() -> Array[Vector3]:
 		anchors[2] = WestWildlife.BEARS[0]
 		anchors[5] = WestWildlife.BEARS[1]
 		anchors.append(WestWildlife.BEARS[2])
+	if north_wildlife != null:
+		# Keep eight active territories. The remote northern slope replaces the
+		# duplicate southwestern range rather than adding another bear.
+		anchors[7] = NorthWildlife.BEARS[0]
 	return anchors
 
 func _respawn_bear(living: Array, occupied: Array) -> bool:
@@ -11781,7 +11874,7 @@ func _bear_spawn_center(territory_id: int) -> Vector3:
 	var anchors := _bear_territory_anchors()
 	var safe_id := clampi(territory_id, 0, anchors.size() - 1)
 	var anchor: Vector3 = anchors[safe_id]
-	if WestTerrain.contains(anchor):
+	if WestTerrain.contains(anchor) or NorthTerrain.contains(anchor):
 		return anchor
 	for _retry in range(80):
 		var angle := _world_rng.randf_range(0.0, TAU)
@@ -11808,6 +11901,8 @@ func _spawn_territorial_bear(territory_id: int, occupied: Array) -> bool:
 	var route: Array
 	if WestTerrain.contains(start):
 		route = west_wildlife.patrol("bear",start,_world_rng)
+	elif NorthTerrain.contains(start):
+		route = north_wildlife.patrol("bear",start,_world_rng)
 	else:
 		route = WildlifeRoutes.build_territory_route(_world_rng,start,24,22,58,76,is_wolf_allowed_at)
 	route[0] = start
@@ -11834,7 +11929,7 @@ func _create_deer_pair(route: Array, occupied: Array, count := 2) -> int:
 		shifted[0] = start
 		# In dense groves the connected waypoints are shared, not shifted
 		# blindly into neighbouring trunks. Local separation still applies.
-		if not WestTerrain.contains(start):
+		if not WestTerrain.contains(start) and not NorthTerrain.contains(start):
 			for j in range(1,shifted.size()):
 				shifted[j] += offsets[i]
 		_create_wildlife_animal("deer", shifted)
@@ -12169,9 +12264,47 @@ func _request_mushrooms(wanted: Dictionary, pos: Vector3, reach: float) -> void:
 			if west_terrain.mushrooms.has(cell):
 				wanted[cell] = true
 
+func _update_north_mushrooms() -> void:
+	var wanted := {}
+	if is_instance_valid(player):
+		_request_north_mushrooms(wanted,player.global_position,NorthTerrain.FORAGE_CELL)
+	if net != null and net.is_host:
+		for proxy in server_proxies.values():
+			if is_instance_valid(proxy) and proxy.is_inside_tree():
+				var reach := 200.0 if proxy.is_in_group("ai_survivor_bot") else NorthTerrain.FORAGE_CELL
+				_request_north_mushrooms(wanted,proxy.global_position,reach)
+	for cell in _north_mushroom_cells:
+		if wanted.has(cell):
+			continue
+		for p: Vector3 in north_terrain.mushrooms[cell]:
+			_evict_west_mushroom(NorthTerrain.mushroom_id(p))
+	var previous := _north_mushroom_cells
+	_north_mushroom_cells = wanted
+	for cell in wanted:
+		if not previous.has(cell):
+			for p: Vector3 in north_terrain.mushrooms[cell]:
+				_create_mushroom_pickup(NorthTerrain.mushroom_id(p),p)
+
+func _request_north_mushrooms(wanted: Dictionary, pos: Vector3, reach: float) -> void:
+	if not pos.is_finite() or north_terrain == null or not NorthTerrain.bounds().grow(reach).has_point(Vector2(pos.x,pos.z)):
+		return
+	if pos.y-north_terrain.height(pos.x,pos.z) > 40.0:
+		return
+	var lo := NorthTerrain.forage_cell(pos-Vector3.ONE*reach)
+	var hi := NorthTerrain.forage_cell(pos+Vector3.ONE*reach)
+	for x in range(lo.x,hi.x+1):
+		for z in range(lo.y,hi.y+1):
+			var cell := Vector2i(x,z)
+			if north_terrain.mushrooms.has(cell):
+				wanted[cell] = true
+
 func _create_mushroom_pickup(id: String, pos: Vector3) -> void:
-	var surveyed := id.begins_with(WestTerrain.MUSHROOM_PREFIX)
-	if surveyed and not _west_mushroom_cells.has(WestTerrain.forage_cell(pos)):
+	var west_surveyed := id.begins_with(WestTerrain.MUSHROOM_PREFIX)
+	var north_surveyed := id.begins_with(NorthTerrain.MUSHROOM_PREFIX)
+	var surveyed := west_surveyed or north_surveyed
+	if west_surveyed and not _west_mushroom_cells.has(WestTerrain.forage_cell(pos)):
+		return # Offscreen regrowth only clears depletion.
+	if north_surveyed and not _north_mushroom_cells.has(NorthTerrain.forage_cell(pos)):
 		return # Offscreen regrowth only clears depletion.
 	if is_action_depleted(id):
 		# Old saves have depletion IDs but no deadline. Start their first
@@ -14319,8 +14452,11 @@ func _water_action_error(action, actor) -> String:
 	if not is_instance_valid(action):
 		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
 	var error: String = action.water_interaction_error(actor)
-	if error.is_empty() and action == _west_drink and not _can_draw_west_water(actor,action.global_position):
-		return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
+	if error.is_empty() and action == _west_drink:
+		var northern := north_terrain != null and NorthTerrain.contains(action.global_position)
+		var reachable := _can_draw_north_water(actor,action.global_position) if northern else _can_draw_west_water(actor,action.global_position)
+		if not reachable:
+			return GameLang.t("Ya no puedes alcanzar el agua.", "You can no longer reach the water.")
 	return error
 
 func _await_water_fill(action, actor, bottle, duration: float) -> bool:
@@ -16892,6 +17028,8 @@ func _exposed_river_depth(segment: Dictionary, section: Vector3, pos: Vector3) -
 	return section.y
 
 func get_river_depth_at(world_pos: Vector3) -> float:
+	if north_terrain != null and NorthTerrain.contains(world_pos):
+		return north_terrain.depth(world_pos)
 	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.depth(world_pos,west_lock.level if west_lock != null else WestTerrain.TAILWATER)
 	var p := Vector2(world_pos.x,world_pos.z)
@@ -16910,6 +17048,8 @@ func get_river_depth_at(world_pos: Vector3) -> float:
 	return depth
 
 func get_river_current_at(pos: Vector3) -> Vector3:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return north_terrain.current(pos)
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.current(pos)
 	var p := Vector2(pos.x,pos.z)
@@ -16990,6 +17130,8 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 	return 1.0 if get_river_depth_at(pos) <= 0.05 else 0.0
 
 func get_river_surface_y_at(world_pos: Vector3) -> float:
+	if north_terrain != null and NorthTerrain.contains(world_pos):
+		return north_terrain.surface_y(world_pos.x,world_pos.z)
 	if west_lock != null and WestTerrain.in_lock(world_pos):
 		return west_lock.level
 	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
@@ -17106,6 +17248,8 @@ func _is_player_in_house(pos: Vector3) -> bool:
 	# Hiking hut near lake
 	var hut_origin := Vector3(250, 0, -258)
 	if abs(pos.x - hut_origin.x) < 6.0 and abs(pos.z - hut_origin.z) < 6.0:
+		return true
+	if north_terrain != null and NorthSites.inside_refuge(pos, _get_ground_height(NorthSites.HUT_POS)):
 		return true
 	return false
 
@@ -19571,6 +19715,8 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 	return false
 
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return short_grass and north_terrain.allows_cover(pos)
 	if west_terrain != null and WestTerrain.contains(pos):
 		return short_grass and west_terrain.allows_cover(pos)
 	# Do not reject forest or harvest candidates here: the next RNG draw
@@ -19619,11 +19765,12 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 func _can_place_forest_floor(pos: Vector3, radius := 0.0) -> bool:
 	# Only decorative cover can cross the old planting limit, never loot.
 	var western := west_terrain != null and pos.x < -MAP_EXTENT * .98
+	var northern := north_terrain != null and NorthTerrain.contains(pos)
 	if western and west_terrain.on_road(pos,maxf(.5,radius)):
 		return false
 	if WestLandscape.on_summit_trail(pos,maxf(.25,radius)):
 		return false
-	return _can_place_ground_vegetation(pos, .8, western)
+	return _can_place_ground_vegetation(pos, .8, western or northern)
 
 func _cover_surface_y(pos: Vector3, ground := INF) -> float:
 	if ground == INF:
@@ -19725,6 +19872,8 @@ func _is_in_no_grass_area(pos: Vector3, extra_margin := 0.0) -> bool:
 	return false
 
 func is_wolf_allowed_at(pos: Vector3) -> bool:
+	if NorthTerrain.contains(pos):
+		return north_wildlife != null and north_wildlife.allows(pos)
 	if pos.x <= GameConst.WEST_SEAM:
 		return west_wildlife != null and west_wildlife.allows(pos)
 	if Coast.Landscape.mainland_sand_weight(pos) > 0.27:
@@ -19732,6 +19881,8 @@ func is_wolf_allowed_at(pos: Vector3) -> bool:
 	return _is_coastal_wildlife_ground(pos) and not _is_near_wildlife_blocker(pos, 0.0) and not _is_inside_river_band(pos, 1.2)
 
 func is_wildlife_allowed_at(pos: Vector3) -> bool:
+	if NorthTerrain.contains(pos):
+		return north_wildlife != null and north_wildlife.allows(pos)
 	if pos.x <= GameConst.WEST_SEAM:
 		return west_wildlife != null and west_wildlife.allows(pos)
 	if _is_near_wildlife_blocker(pos, 0.0):
@@ -19753,6 +19904,8 @@ func _is_coastal_wildlife_ground(pos: Vector3) -> bool:
 	return true
 
 func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
+	if north_wildlife != null and NorthTerrain.contains(pos):
+		return north_wildlife.allows(pos)
 	if west_wildlife != null and pos.x < -GameConst.WORLD_LIMIT:
 		if pos.x <= GameConst.WEST_SEAM:
 			return west_wildlife.allows(pos)
@@ -19794,14 +19947,20 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # When the actor is already in clearance padding, it may follow the edge or
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
-	if west_terrain != null and pos.x < -GameConst.WORLD_LIMIT:
+	var in_north := north_terrain != null and NorthTerrain.in_passage(pos)
+	if in_north:
+		if NorthTerrain.contains(pos) and (pos.x <= GameConst.NORTH_WEST + 1 or pos.x >= GameConst.NORTH_EAST - 1 or pos.z <= GameConst.NORTH_FAR + 1):
+			return true
+		if north_terrain.depth(pos) > .02 or north_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
+			return true
+	if not in_north and west_terrain != null and pos.x < -GameConst.WORLD_LIMIT:
 		if pos.x <= GameConst.MOUNTAIN_WEST + 1 or pos.z <= GameConst.MOUNTAIN_NORTH + 1 or pos.z >= GameConst.MOUNTAIN_SOUTH - 1:
 			return true
 		if west_terrain.yard_blocked(pos) or west_terrain.tree_blocked(self, pos, extra_margin, margin_origin):
 			return true
 	if south_caves != null and SouthCaves.blocked(pos, extra_margin, margin_origin):
 		return true
-	if (west_terrain == null or pos.x >= -GameConst.WORLD_LIMIT) and not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
+	if not in_north and (west_terrain == null or pos.x >= -GameConst.WORLD_LIMIT) and not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
 		return true
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
@@ -20151,6 +20310,8 @@ func _is_near_river(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _is_near_lake(pos: Vector3, margin: float) -> bool:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return north_terrain.near_water(pos, margin)
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.near_water(pos, margin)
 	var p := Vector2(pos.x, pos.z)
@@ -20176,6 +20337,15 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
+	if north_terrain != null and NorthTerrain.bounds().grow(max_distance).has_point(Vector2(pos.x,pos.z)):
+		for radius in [1.5, 3.0, max_distance]:
+			if radius > max_distance: continue
+			for i in 24:
+				var point: Vector3 = pos + Vector3.RIGHT.rotated(Vector3.UP, TAU*i/24)*radius
+				point.y = get_river_surface_y_at(point)
+				if absf(point.y-pos.y) < 3.0 and get_river_depth_at(point) > .4:
+					return {"valid":true, "point":point, "distance":radius}
+		return {"valid":false, "point":nearest_point, "distance":nearest_distance}
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		for radius in [1.5, 3.0, max_distance]:
 			if radius > max_distance: continue
@@ -20619,6 +20789,8 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 	return pos
 
 func _get_ground_height(pos: Vector3) -> float:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return north_terrain.height(pos.x,pos.z)
 	if west_terrain != null and WestTerrain.contains(pos):
 		if WestTerrain.on_dam(pos.x,pos.z):
 			return WestTerrain.DAM.y
@@ -24373,6 +24545,9 @@ func _new_nav_pathfinding():
 var _tamed_coast_navigation: RefCounted
 
 func clamp_tamed_wolf_position(pos: Vector3) -> Vector3:
+	if north_wildlife != null and (NorthTerrain.contains(pos) or NorthTerrain.in_passage(pos)):
+		return Vector3(clampf(pos.x,GameConst.NORTH_WEST+8.0,GameConst.NORTH_EAST-8.0),pos.y,
+			clampf(pos.z,GameConst.NORTH_FAR+8.0,GameConst.WORLD_LIMIT_Z))
 	if west_wildlife != null and pos.x < -GameConst.WORLD_LIMIT:
 		return Vector3(maxf(pos.x,GameConst.MOUNTAIN_WEST+8),pos.y,
 			clampf(pos.z,GameConst.MOUNTAIN_NORTH+8,GameConst.MOUNTAIN_SOUTH-8))
@@ -24385,6 +24560,12 @@ func can_tamed_wolf_catch_up(start: Vector3, goal: Vector3) -> bool:
 
 func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
+	if north_wildlife != null and NorthTerrain.contains(start) and NorthTerrain.contains(goal):
+		return north_wildlife.find_path(start,goal)
+	if north_wildlife != null and (NorthTerrain.contains(start) or NorthTerrain.contains(goal)):
+		var north_path := _north_crossing_wildlife_path(start,goal,false)
+		if not north_path.is_empty():
+			return north_path
 	if west_wildlife != null and minf(start.x,goal.x) < -GameConst.WORLD_LIMIT:
 		if maxf(start.x,goal.x) > GameConst.WORLD_LIMIT:
 			return []
@@ -24430,7 +24611,46 @@ func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 			route.append(point)
 	return route
 
+func _join_paths(first: Array, second: Array) -> Array:
+	if first.is_empty() or second.is_empty():
+		return []
+	var route := first.duplicate()
+	for point in second:
+		if route.is_empty() or (route.back() as Vector3).distance_squared_to(point) > 0.01:
+			route.append(point)
+	return route
+
+func _north_crossing_wildlife_path(start: Vector3, goal: Vector3, predator := false) -> Array:
+	if north_nav == null:
+		return []
+	const NorthGuide = preload("res://scripts/bot_ai/NorthNavigation.gd")
+	var start_north := NorthTerrain.contains(start)
+	var goal_north := NorthTerrain.contains(goal)
+	if start_north == goal_north:
+		return []
+	if NorthGuide.in_network(start) and NorthGuide.in_network(goal):
+		return north_nav.find_path(start,goal)
+	var grid = wolf_nav if predator else nav
+	if grid == null:
+		return []
+	if goal_north:
+		# Enter through the last overlap of the mainland grid, then follow the
+		# surveyed pass. This is also the route home for animals dragged out
+		# of the valley during a chase.
+		var first: Array = grid.find_path(start,NorthGuide.ENTRY)
+		var second: Array = north_nav.find_path(NorthGuide.ENTRY,goal)
+		return _join_paths(first,second)
+	var first_out: Array = north_nav.find_path(start,NorthGuide.EXIT)
+	var second_out: Array = grid.find_path(NorthGuide.EXIT,goal)
+	return _join_paths(first_out,second_out)
+
 func find_path_wolf(start: Vector3, goal: Vector3) -> Array:
+	if north_wildlife != null and NorthTerrain.contains(start) and NorthTerrain.contains(goal):
+		return north_wildlife.find_path(start,goal)
+	if north_wildlife != null and (NorthTerrain.contains(start) or NorthTerrain.contains(goal)):
+		var north_path := _north_crossing_wildlife_path(start,goal,true)
+		if not north_path.is_empty():
+			return north_path
 	if west_wildlife != null and minf(start.x,goal.x) <= GameConst.WEST_SEAM:
 		return west_wildlife.find_path(start,goal)
 	if wolf_nav == null:
@@ -24438,6 +24658,12 @@ func find_path_wolf(start: Vector3, goal: Vector3) -> Array:
 	return wolf_nav.find_path(start, goal)
 
 func find_path_wildlife(start: Vector3, goal: Vector3) -> Array:
+	if north_wildlife != null and NorthTerrain.contains(start) and NorthTerrain.contains(goal):
+		return north_wildlife.find_path(start,goal)
+	if north_wildlife != null and (NorthTerrain.contains(start) or NorthTerrain.contains(goal)):
+		var north_path := _north_crossing_wildlife_path(start,goal,false)
+		if not north_path.is_empty():
+			return north_path
 	if west_wildlife != null and minf(start.x,goal.x) <= GameConst.WEST_SEAM:
 		return west_wildlife.find_path(start,goal)
 	if nav == null:

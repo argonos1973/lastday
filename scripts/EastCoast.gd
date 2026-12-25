@@ -72,9 +72,12 @@ static func station_shelters(pos: Vector3) -> bool:
 
 static func _island_ground() -> ShaderMaterial:
 	if _island_material == null:
-		_island_material = MaterialFactory.make_mountain_terrain_material().duplicate()
-		_island_material.set_shader_parameter("island", true)
-		Landscape.apply_shore_textures(_island_material)
+		_island_material = MaterialFactory.make_island_terrain_material().duplicate()
+		# The island variant packs beach-normal X/Y in the alpha channels of
+		# the two colour maps it already samples. This keeps the complete
+		# Terrain3D material within the sixteen GLES3 image units.
+		_island_material.set_shader_parameter("sand_texture",load("res://assets/external/polyhaven/aerial_beach_01/textures/aerial_beach_01_diff_nx_2k.webp"))
+		_island_material.set_shader_parameter("soil_texture",load("res://assets/textures/dirt_road/Ground038_1K_Color_beachny.webp"))
 	return _island_material
 
 static func _island_floor(world: Node3D, key: String, origin: Vector3, yaw: float) -> void:

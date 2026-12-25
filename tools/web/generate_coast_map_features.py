@@ -144,17 +144,21 @@ def south_valley(sea):
     }
 
 
-def west_valley():
+def godot_survey(script, prefix, description):
     local = ROOT / "work/godot4.7/Godot.app/Contents/MacOS/Godot"
     godot = os.environ.get("GODOT_BIN") or (local if local.is_file() else shutil.which("godot4") or shutil.which("godot"))
     if not godot:
-        raise RuntimeError("Set GODOT_BIN to Godot 4.7 to read west_terrain.res")
-    result = subprocess.run([godot, "--headless", "--path", ROOT, "--script", "tools/web/WestMapSurvey.gd"],
+        raise RuntimeError(f"Set GODOT_BIN to Godot 4.7 to read {description}")
+    result = subprocess.run([godot, "--headless", "--path", ROOT, "--script", script],
                             stdout=subprocess.PIPE, text=True, check=True, timeout=60)
-    survey = next((line.removeprefix("WEST_MAP=") for line in result.stdout.splitlines() if line.startswith("WEST_MAP=")), None)
+    survey = next((line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)), None)
     if not survey:
-        raise RuntimeError("Missing western survey; import the Godot project before regenerating the map")
-    west = json.loads(survey)
+        raise RuntimeError(f"Missing {description}; import the Godot project before regenerating the map")
+    return json.loads(survey)
+
+
+def west_valley():
+    west = godot_survey("tools/web/WestMapSurvey.gd", "WEST_MAP=", "western survey")
 
     # Keep both banks: a single fixed-width line loses the basin below the lock.
     def ribbon(banks, tolerance):
@@ -173,6 +177,12 @@ def west_valley():
     x, z = west["village"]
     west["houses"] = [[x + dx, z + dz] for dx, dz in offsets]
     return west
+
+
+def north_valley():
+    north = godot_survey("tools/web/NorthMapSurvey.gd", "NORTH_MAP=", "northern survey")
+    north["trail"] = simplify(north["trail"], .5)
+    return north
 
 
 def main():
@@ -228,6 +238,7 @@ def main():
         "sea": sea,
         "south": south,
         "west": west_valley(),
+        "north": north_valley(),
         "shore": shore,
         "shore_x": west,
         "beach_width": beach_width,

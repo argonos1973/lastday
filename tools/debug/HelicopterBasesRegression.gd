@@ -7,6 +7,7 @@ const H = preload("res://scripts/RescueHelicopter.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const North = preload("res://scripts/NorthTerrain.gd")
 const DT := .05
 
 class LocalManager extends Flights.TestManager:
@@ -59,6 +60,8 @@ func run() -> void:
 			_west(world, mgr, [city_gate, peak_gate])
 			if failures == 0:
 				_wet_pilot(world, summit)
+		elif "--north" in OS.get_cmdline_user_args():
+			await _north(world, mgr, peak_gate)
 		elif "--routes" in OS.get_cmdline_user_args():
 			_routes(world, mgr, [city_gate, peak_gate])
 		else:
@@ -194,6 +197,60 @@ func _west(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 				[heli.name,goal,elapsed,landing,heli.position,b.pos,b.thirst,b.get("_flight_last_rejection",{})])
 			if not visited or not heli.landed or heli.position.distance_to(pad) > 3:
 				return
+
+
+func _north(world: World, mgr: SurvivorBotManager, start: Vector3) -> void:
+	# A complete autopilot expedition through the northern air corridor: board
+	# at Cima, enter below the existing ceiling, land in the refuge clearing,
+	# walk out and return to the original pad without lowering the perimeter.
+	var heli: H = world.helicopters[H.SUMMIT_ID]
+	var pad := heli.position
+	var b := _explorer(mgr,1,start)
+	var goal := Vector3(North.REFUGE.x,0,North.REFUGE.y)
+	goal.y = world._get_exact_ground_y(goal.x,goal.z)
+	b._act = "explore"
+	b.explore_target = goal
+	b.vstats.body_temperature = 36.6
+	mgr._move_bot_towards(b,goal,3.5,.1,"walk")
+	check(b.has("_flight_journey"),"The northern refuge goal engages the helicopter from Cima")
+	var visited := false
+	var elapsed := 0.0
+	var landing := Vector3.INF
+	var highest := 0.0
+	var cruise_target := 0.0
+	var last_stage := ""
+	var physics_ticks := 0
+	var real_frames := "--real-frames" in OS.get_cmdline_user_args()
+	while b.has("_flight_journey") and elapsed < 900:
+		mgr._tick_bot(b,.1)
+		heli._physics_process(.1)
+		physics_ticks += 1
+		elapsed += .1
+		if real_frames and physics_ticks % 100 == 0:
+			# Exercise the production physics step as well as the accelerated
+			# simulation. This is the mixture that once exposed a native crash.
+			await physics_frame
+		highest = maxf(highest,heli.position.y)
+		var trip: Dictionary = b.get("_flight_journey",{})
+		var stage: String = trip.get("stage","done")
+		if stage == "cruise" and cruise_target == 0.0:
+			cruise_target = float(trip.get("cruise_alt",0.0))
+		if stage != last_stage:
+			print("NORTH AIR %.1f stage=%s heli=%s bot=%s" % [elapsed,stage,heli.position,b.pos])
+			last_stage = stage
+		if stage == "ashore":
+			landing = heli.position
+			visited = visited or b.proxy.position.distance_to(goal) < 8.0
+	var clearing := Vector3(North.LANDING.x,0,North.LANDING.y)
+	check(visited and landing.is_finite() and Vector2(landing.x-clearing.x,landing.z-clearing.z).length() < 8.0,
+		"Autopilot lands in the northern clearing: "+str(landing))
+	check(highest <= H.ALTITUDE_LIMIT + .1 and cruise_target <= 150.0 and highest < cruise_target + 3.0,
+		"Northern corridor stays below the existing ceiling without skimming the rim (max %.1f, cruise %.1f)" % [highest,cruise_target])
+	check(not b.has("_flight_journey") and heli.landed and heli.position.distance_to(pad) < 3.0
+		and heli.occupant == 0 and heli.reserved_by == 0 and heli.health == H.MAX_HEALTH
+		and b.pos.is_equal_approx(b.proxy.global_position) and b.thirst > 0.0 and b.health >= 65.0,
+		"Autopilot completes the northern round trip in %.1fs: heli=%s bot=%s rejection=%s" %
+		[elapsed,heli.position,b.pos,b.get("_flight_last_rejection",{})])
 
 func _wet_pilot(world: World, heli: H) -> void:
 	# Reproduce the rainy ford-to-flight sequence with a human, not a bot.

@@ -359,6 +359,7 @@
       <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
       <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
       <button class="map-btn" id="mapFit" data-region="world" title="Fit whole map">World</button>
+      <button class="map-btn" id="mapNorth" data-region="norte" title="Show the Summit pass, northern lake and refuge">North Valley</button>
       <button class="map-btn" id="mapWest" data-region="valdebruma" title="From the Summit through the western valley to the reservoir">Valdebruma</button>
       <button class="map-btn" id="mapDam" data-region="embalse" title="Show the reservoir and lock">Dam and San Miguel</button>
       <button class="map-btn" id="mapRiver" data-region="cascadas" title="Show the tributaries and sawmill">Waterfalls</button>
@@ -403,8 +404,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=valdebruma1"></script>
-<script src="./coast_map_overlay.js?v=valdebruma1"></script>
+<script src="./coast_map_features.js?v=valle-norte1"></script>
+<script src="./coast_map_overlay.js?v=valle-norte1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -667,7 +668,7 @@ function renderMap(data) {
   const aspect = Math.max(1, W - 24) / (H - 24);
   const features = window.COAST_MAP_FEATURES;
   const limits = [[-500,-500], [500,500]];
-  for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds]) {
+  for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds, features?.north?.bounds]) {
     if (bounds) limits.push(bounds.slice(0,2), bounds.slice(2,4));
   }
   const include = pos => {
@@ -736,6 +737,7 @@ function renderMap(data) {
   }
 
   if (typeof drawWestLandmarks === "function") drawWestLandmarks(ctx, toScreen);
+  if (typeof drawNorthLandmarks === "function") drawNorthLandmarks(ctx, toScreen);
 
   // Fixed world landmarks (summit military base, etc.): golden triangle
   // with label — they are not bot exploration POIs.

@@ -2,24 +2,21 @@ shader_type spatial;
 render_mode diffuse_burley;
 
 uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_nhr : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D granite_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_height : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform float leaf_scale = 0.45;
 uniform bool outcrop = false;
-uniform bool island = false;
-uniform sampler2D sand_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D sand_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D soil_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec3 sand_gain = vec3(1.14, 1.16, 1.10);
 
 varying vec3 world_position;
 varying vec3 world_normal;
 varying vec4 ridge;
+
+float forest_floor_noise(vec2 uv) {
+	return texture(variation, uv).r;
+}
 
 #include "res://shaders/forest_floor.gdshaderinc"
 
@@ -29,10 +26,10 @@ vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 w) {
 		+ texture(tex, p.xy).rgb * w.z;
 }
 
-float triplanar_r(sampler2D tex, vec3 p, vec3 w) {
-	return texture(tex, p.zy).r * w.x
-		+ texture(tex, p.xz).r * w.y
-		+ texture(tex, p.xy).r * w.z;
+vec4 triplanar_rgba(sampler2D tex, vec3 p, vec3 w) {
+	return texture(tex, p.zy) * w.x
+		+ texture(tex, p.xz) * w.y
+		+ texture(tex, p.xy) * w.z;
 }
 
 void vertex() {
@@ -53,19 +50,12 @@ void fragment() {
 	float macro_var = texture(variation, world_position.xz * 0.0032 + vec2(0.17, 0.73)).r;
 	// Break up the tiles on open headlands, without shifting the mainland
 	// UVs where the ridge fades into forest_ground.
-	vec2 drift = island ? vec2(patches, macro_var) - vec2(0.5) : vec2(0.0);
+	vec2 drift = vec2(0.0);
 	uv += drift * 0.78;
 
 	vec3 leaves_a = texture(leaf_albedo, uv).rgb;
 	vec3 leaves_b = texture(leaf_albedo, mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * uv * 0.79 + vec2(0.37, 0.61)).rgb;
 	vec3 leaves = mix(leaves_a, leaves_b, smoothstep(0.32, 0.68, detail) * 0.62);
-	if (island) {
-		// At sea and in flight the small leaf pattern reads as a grid. Use
-		// only the low-frequency colour of the scan for distant headlands.
-		vec2 turf_uv = world_position.xz * .031 + drift.yx * .43;
-		vec3 turf = textureLod(leaf_albedo, turf_uv, 5.0).rgb;
-		leaves = mix(leaves, turf, .86 * smoothstep(12.0, 65.0, length(VERTEX)));
-	}
 
 	vec3 p_soil = world_position * 0.32;
 	p_soil.xz += drift.yx * 0.54;
@@ -78,10 +68,6 @@ void fragment() {
 	vec3 forest_surface = mix(leaves * needles_tint, soil, exposed);
 	float moss = smoothstep(0.48, 0.72, detail) * (1.0 - exposed) * 0.58;
 	forest_surface = mix(forest_surface, forest_surface * vec3(0.69, 0.79, 0.55), moss);
-	if (island) {
-		float scrub = smoothstep(0.27, 0.69, macro_var * 0.44 + patches * 0.38 + detail * 0.18);
-		forest_surface *= mix(vec3(0.97, 1.04, 0.96), vec3(0.56, 1.14, 0.74), scrub);
-	}
 	float micro_ao = mix(0.88, 1.03, smoothstep(0.22, 0.78, detail));
 	forest_surface *= mix(0.88, 1.04, patches) * micro_ao;
 
@@ -94,10 +80,12 @@ void fragment() {
 	joint.y += dot(joint.xz, vec2(-0.33, 0.26));
 	joint.xz += joint.y * vec2(0.33, -0.26);
 	vec3 grain = face * 0.37 + vec3(1.7, 0.9, 2.3);
-	vec3 rock_macro = triplanar_rgb(rock_albedo, joint, weights);
-	vec3 rock_mid = triplanar_rgb(rock_albedo, grain, weights);
-	float h_coarse = triplanar_r(rock_height, joint, weights);
-	float h_fine = triplanar_r(rock_height, grain, weights);
+	vec4 rock_macro_pack = triplanar_rgba(rock_albedo, joint, weights);
+	vec4 rock_mid_pack = triplanar_rgba(rock_albedo, grain, weights);
+	vec3 rock_macro = rock_macro_pack.rgb;
+	vec3 rock_mid = rock_mid_pack.rgb;
+	float h_coarse = rock_macro_pack.a;
+	float h_fine = rock_mid_pack.a;
 	vec3 granite_fine = triplanar_rgb(granite_albedo, world_position * 0.48, weights);
 	float distance_fade = 1.0 - smoothstep(25.0, 145.0, length(VERTEX));
 	float grain_mix = mix(0.25, 0.52, distance_fade) + (detail - 0.5) * 0.23;
@@ -165,13 +153,14 @@ void fragment() {
 	vec3 rock_gradient = sign(det) * (dFdx(h_rock) * r1 + dFdy(h_rock) * r2);
 	vec3 bumped_view_n = normalize(abs(det) * NORMAL - rock_gradient * bump_strength);
 
-	vec3 leaf_n = texture(leaf_normal, uv).xyz * 2.0 - 1.0;
+	vec4 leaf_pack = texture(leaf_nhr, uv);
+	vec3 leaf_n = leaf_pack.xyz * 2.0 - 1.0;
 	vec3 relief_world = normalize(vec3(leaf_n.x * 0.68, max(leaf_n.z, 0.22), leaf_n.y * 0.68));
 	vec3 forest_view_n = normalize((VIEW_MATRIX * vec4(normalize(mix(n, relief_world, weights.y * (1.0 - exposed * 0.65) * distance_fade)), 0.0)).xyz);
 
 	NORMAL = normalize(mix(forest_view_n, bumped_view_n, clamp(rock_weight * 0.88 + foot_blend * 0.35, 0.0, 1.0)));
 
-	float base_rough = mix(clamp(texture(leaf_roughness, uv).r, 0.68, 0.96), 0.96, exposed);
+	float base_rough = mix(clamp(leaf_pack.a, 0.68, 0.96), 0.96, exposed);
 	float rock_rough = mix(0.88, 0.72, seepage * 0.6);
 	ROUGHNESS = mix(base_rough, rock_rough, rock_weight);
 	SPECULAR = mix(0.20, 0.28, rock_weight);
@@ -180,25 +169,4 @@ void fragment() {
 	forest_floor(world_position.xz, length(VERTEX), (1.0 - rock_weight) * (1.0 - talus),
 		leaves_a, n, mat3(VIEW_MATRIX), ALBEDO, NORMAL, ROUGHNESS);
 
-	if (island) {
-		// The Terrain3D controls use COLOR. UV carries the surveyed beach
-		// fringe and wetness; UV2.x keeps paths and camp traffic in metres.
-		vec2 p = world_position.xz;
-		vec2 macro_uv = p / 27.0;
-		vec2 ripple_uv = mat2(vec2(.8,.6),vec2(-.6,.8)) * p / 3.1;
-		float fine = dot(texture(sand_texture, ripple_uv).rgb, vec3(.30,.55,.15));
-		vec3 sand = texture(sand_texture, macro_uv).rgb * sand_gain * mix(.84,1.12,smoothstep(.25,.75,fine));
-		float fringe = clamp(UV.x + (detail-.5)*.8*UV.x*(1.0-UV.x)*4.0, 0.0, 1.0);
-		float wet = max(UV.y, 1.0-smoothstep(.29,.92,world_position.y+.16*(detail-.5)));
-		vec2 track_uv = mat2(vec2(.93,.37),vec2(-.37,.93))*p*.32;
-		vec3 track = mix(texture(soil_texture, track_uv).rgb, texture(soil_texture, track_uv*.37+vec2(.23,.71)).rgb, .32);
-		float wear = clamp(UV2.x + (detail-.5)*.20, 0.0, 1.0);
-		vec3 inland = mix(ALBEDO, track * mix(vec3(.68,.65,.57),vec3(.91,.87,.76),patches), wear);
-		ALBEDO = mix(sand, inland, fringe) * mix(vec3(1.0),vec3(.45,.44,.42),wet);
-		vec2 ripples = (texture(sand_normal,macro_uv).rg*2.0-1.0)*.55 + (texture(sand_normal,ripple_uv).rg*2.0-1.0)*.75;
-		vec3 beach_n = normalize(n + vec3(ripples.x,0.0,-ripples.y)*.32*mix(1.0,.35,wet));
-		NORMAL = normalize(mix((VIEW_MATRIX * vec4(beach_n,0.0)).xyz, NORMAL, fringe));
-		ROUGHNESS = mix(mix(.95,.30,wet), ROUGHNESS, fringe);
-		SPECULAR = mix(mix(.12,.55,wet), SPECULAR, fringe);
-	}
 }

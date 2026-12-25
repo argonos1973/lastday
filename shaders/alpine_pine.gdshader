@@ -24,8 +24,9 @@ void vertex() {
 	shelter = distant ? 1.0 : mix(.59, 1.09, clamp(length(VERTEX.xz) * 2.2 + tip * .67, 0., 1.));
 	facing = 1.0;
 	if (distant) {
-		vec3 axis = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
-		facing = abs(dot(axis, normalize(MODELVIEW_MATRIX[3].xyz)));
+		vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.)).xyz;
+		vec3 axis = normalize(mat3(MODEL_MATRIX) * NORMAL);
+		facing = abs(dot(axis, normalize(CAMERA_POSITION_WORLD - world)));
 	}
 	vec3 canopy = normalize(vec3(tree.x, .14 + tip * .20, tree.z));
 	if (pack_height > 0.) {

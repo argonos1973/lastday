@@ -5,6 +5,7 @@ const FLIGHT_HEIGHT_MIN := 40.0
 const FLIGHT_HEIGHT_MAX := 70.0
 const AI_LOD_CULL := 500.0
 const Coast = preload("res://scripts/EastCoast.gd")
+const North = preload("res://scripts/NorthTerrain.gd")
 # Los pajaros vuelan por todo el mapa. El paseo erratico se queda sobre tierra
 # y las islas cercanas; solo el destino insular y el limite duro llegan hasta
 # el extremo del mar abierto (Coast.BOUNDS), para alcanzar la isla del faro.
@@ -14,6 +15,8 @@ const ISLAND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 50.0
 const BOUND_X_MIN := -480.0
 const BOUND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 5.0
 const WEST_RANGE := Vector2(GameConst.MOUNTAIN_WEST+80, GameConst.WEST_SEAM-80)
+const NORTH_X_RANGE := Vector2(GameConst.NORTH_WEST+48.0, GameConst.NORTH_EAST-48.0)
+const NORTH_Z_RANGE := Vector2(GameConst.NORTH_FAR+48.0, GameConst.MOUNTAIN_NORTH-18.0)
 
 # Boids parameters
 const BOIDS_SEPARATION_RADIUS := 6.0
@@ -31,6 +34,7 @@ const BOIDS_MAX_FORCE := 4.0
 var animal_type := "bird"
 var patrol_points: Array = []
 var _flock_bounds := Vector2(BOUND_X_MIN,BOUND_X_MAX)
+var _flock_z_bounds := Vector2(-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
 var target_index := 0
 var move_speed := 5.0
 var _wing_phase := 0.0
@@ -225,8 +229,15 @@ func setup(points: Array, offset := Vector3.ZERO) -> void:
 	patrol_points = points.duplicate()
 	if patrol_points.is_empty():
 		patrol_points = [Vector3.ZERO, Vector3(20, 25, 20)]
-	_flock_bounds = Vector2(GameConst.MOUNTAIN_WEST, GameConst.WEST_SEAM) \
-		if patrol_points[0].x <= GameConst.WEST_SEAM else Vector2(BOUND_X_MIN, BOUND_X_MAX)
+	if North.contains(patrol_points[0]):
+		_flock_bounds = NORTH_X_RANGE
+		_flock_z_bounds = NORTH_Z_RANGE
+	elif patrol_points[0].x <= GameConst.WEST_SEAM:
+		_flock_bounds = Vector2(GameConst.MOUNTAIN_WEST, GameConst.WEST_SEAM)
+		_flock_z_bounds = Vector2(-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
+	else:
+		_flock_bounds = Vector2(BOUND_X_MIN, BOUND_X_MAX)
+		_flock_z_bounds = Vector2(-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
 	_target_height = randf_range(FLIGHT_HEIGHT_MIN, FLIGHT_HEIGHT_MAX)
 	# Formation spacing belongs to the birds, not to the shared waypoints.
 	global_position = patrol_points[0] + offset
@@ -378,11 +389,18 @@ static func island_waypoint(rng: RandomNumberGenerator) -> Vector3:
 static func western_waypoint(rng: RandomNumberGenerator) -> Vector3:
 	return Vector3(rng.randf_range(WEST_RANGE.x,WEST_RANGE.y),0,rng.randf_range(-300,1050))
 
+static func northern_waypoint(rng: RandomNumberGenerator) -> Vector3:
+	return Vector3(rng.randf_range(NORTH_X_RANGE.x,NORTH_X_RANGE.y),0,rng.randf_range(NORTH_Z_RANGE.x,NORTH_Z_RANGE.y))
+
 # Circuito completo de bandada: primer destino lejano (mitad de las veces en las
 # islas, para cruzar el mar en el primer vuelo), paseo erratico con corredor x
 # ampliado al mar y visitas insulares inyectadas a lo largo del circuito.
 static func build_flock_route(rng: RandomNumberGenerator, start: Vector3, spawning := false) -> Array:
 	var allowed := func(_p: Vector3) -> bool: return true
+	if North.contains(start):
+		# A northern flock stays inside the valley rim; the ordinary bird
+		# circuit never crosses the new far-north rectangle.
+		return WildlifeRoutes.build_roaming_route(rng, start, 36, 110.0, 220.0, allowed, true, NORTH_X_RANGE, NORTH_Z_RANGE)
 	if start.x <= GameConst.WEST_SEAM:
 		# A western flock starts at its actual roost, not at a distant island.
 		return WildlifeRoutes.build_roaming_route(rng, start, 36, 150.0, 300.0, allowed, true, WEST_RANGE)
@@ -415,7 +433,9 @@ func _regenerate_route() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(flock_id) * 73856093 + _route_generation * 19349663
 	var start: Vector3 = patrol_points[0] if not patrol_points.is_empty() else global_position
-	if start.x <= GameConst.WEST_SEAM:
+	if North.contains(start):
+		start = northern_waypoint(rng)
+	elif start.x <= GameConst.WEST_SEAM:
 		# The two birds have different initial offsets, but one shared route.
 		start = western_waypoint(rng)
 	patrol_points = build_flock_route(rng, start)
@@ -693,7 +713,7 @@ func _advance_flight(delta: float) -> void:
 	# Gunshot flight bypasses steering, but must respect the same hard rim.
 	var p := global_position + _velocity * delta
 	p.x = clampf(p.x,_flock_bounds.x,_flock_bounds.y)
-	p.z = clampf(p.z,-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
+	p.z = clampf(p.z,_flock_z_bounds.x,_flock_z_bounds.y)
 	global_position = p
 
 func _compute_boundary_force() -> Vector3:
@@ -705,10 +725,10 @@ func _compute_boundary_force() -> Vector3:
 		steer.x = -(global_position.x - (right - margin)) / margin * BOIDS_MAX_FORCE
 	elif global_position.x < left + margin:
 		steer.x = (left + margin - global_position.x) / margin * BOIDS_MAX_FORCE
-	if global_position.z > GameConst.WORLD_LIMIT_Z - margin:
-		steer.z = -(global_position.z - (GameConst.WORLD_LIMIT_Z - margin)) / margin * BOIDS_MAX_FORCE
-	elif global_position.z < -GameConst.WORLD_LIMIT + margin:
-		steer.z = (-GameConst.WORLD_LIMIT + margin - global_position.z) / margin * BOIDS_MAX_FORCE
+	if global_position.z > _flock_z_bounds.y - margin:
+		steer.z = -(global_position.z - (_flock_z_bounds.y - margin)) / margin * BOIDS_MAX_FORCE
+	elif global_position.z < _flock_z_bounds.x + margin:
+		steer.z = (_flock_z_bounds.x + margin - global_position.z) / margin * BOIDS_MAX_FORCE
 	return steer
 
 func _animate_wings() -> void:

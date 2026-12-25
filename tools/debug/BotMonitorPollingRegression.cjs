@@ -68,6 +68,11 @@ for (const island of mapContext.COAST_MAP_FEATURES.islands) {
    'the unvisited '+island.name_en+' coastline fits the default map');
  }
 }
+for (const [x,z] of [...mapContext.COAST_MAP_FEATURES.north.trail, ...mapContext.COAST_MAP_FEATURES.north.lake]) {
+ const [sx,sy] = project(x,z);
+ assert(sx>=0 && sx<=canvas.width && sy>=0 && sy<=canvas.height,
+  'the unvisited northern valley fits the default map');
+}
 vm.runInContext("mapAuto=true", mapContext); // Auto framing is an explicit UI option.
 const aliveBot = {bot_id:901,name:'Bot',hp:100,pos:[10,0,20]};
 const human = {id:2,name:'Jugador',pos:[800,0,700]};

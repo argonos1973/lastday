@@ -2,8 +2,7 @@ shader_type spatial;
 render_mode diffuse_burley;
 
 uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_nhr : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -17,6 +16,10 @@ uniform sampler2D beach_albedo : source_color, filter_linear_mipmap_anisotropic,
 uniform sampler2D beach_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 world_position;
 varying vec3 world_normal;
+
+float forest_floor_noise(vec2 uv) {
+	return texture(variation, uv).r;
+}
 
 #include "res://shaders/forest_floor.gdshaderinc"
 
@@ -77,11 +80,12 @@ void fragment() {
 		wet_bank *= .35 + detail*.45;
 	}
 	ALBEDO = surface * mix(0.74, 1.02, patches) * micro_ao * (1.0-wet_bank*.24);
-	vec3 leaf_n = texture(leaf_normal, uv).xyz * 2.0 - 1.0;
+	vec4 leaf_pack = texture(leaf_nhr, uv);
+	vec3 leaf_n = leaf_pack.xyz * 2.0 - 1.0;
 	float relief_strength = mix(0.12, 0.48, 1.0 - smoothstep(12.0, 55.0, length(VERTEX)));
 	vec3 relief = normalize(vec3(leaf_n.x * relief_strength, max(leaf_n.z, 0.4), leaf_n.y * relief_strength));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(mix(n, relief, weights.y * (1.0 - exposed * 0.65) * (1.0-bedrock))), 0.0)).xyz);
-	ROUGHNESS = mix(clamp(texture(leaf_roughness, uv).r, 0.68, 0.96), 0.98, exposed);
+	ROUGHNESS = mix(clamp(leaf_pack.a, 0.68, 0.96), 0.98, exposed);
 	forest_floor(world_position.xz, length(VERTEX), (1.0 - bedrock) * (1.0 - wet_bank),
 		leaves_a, n, mat3(VIEW_MATRIX), ALBEDO, NORMAL, ROUGHNESS);
 	ROUGHNESS = max(.65, ROUGHNESS-wet_bank*.18);

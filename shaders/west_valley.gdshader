@@ -1,11 +1,9 @@
 shader_type spatial;
 render_mode diffuse_burley;
 
-uniform sampler2D survey : filter_nearest, repeat_disable;
-uniform sampler2D cover : filter_linear, repeat_disable;
+uniform sampler2D survey : filter_linear, repeat_disable;
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D leaf_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D leaf_nhr : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D gravel : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -17,6 +15,18 @@ varying vec3 slope;
 varying vec2 mask_uv;
 varying float apron;
 varying float pass_distance;
+
+float west_tex_noise(vec2 uv) {
+	return texture(variation, uv).r;
+}
+
+float west_tex_noise_vertex(vec2 uv, float lod) {
+	return textureLod(variation, uv, lod).r;
+}
+
+float forest_floor_noise(vec2 uv) {
+	return west_tex_noise(uv);
+}
 
 #include "res://shaders/forest_floor.gdshaderinc"
 
@@ -36,8 +46,8 @@ void vertex() {
 	float outer = length(grid-clamp(grid, vec2(0.), size-1.))*grid_step;
 	apron = smoothstep(0., 340., outer);
 	if (outer > 0.) {
-		float crest = textureLod(variation, p*.00084, 1.).r;
-		float ridges = textureLod(variation, p*.0038, 2.).r;
+		float crest = west_tex_noise_vertex(p*.00084,1.);
+		float ridges = west_tex_noise_vertex(p*.0038,2.);
 		float profile = 44.+140.*crest+59.*ridges+min(outer*.042,115.);
 		VERTEX.y = mix(VERTEX.y, profile * smoothstep(0.,230.,-grid.x*grid_step+size.x*grid_step), apron);
 	}
@@ -56,10 +66,10 @@ void fragment() {
 		n *= sign(n.y);
 		NORMAL = mat3(VIEW_MATRIX)*n;
 	}
-	vec3 track = texture(cover,mask_uv).rgb;
-	float light = texture(variation,p*.0038).r;
-	float grass = texture(variation,p*.014+.5).r;
-	float fine = texture(variation,p*.075).r;
+	vec3 track = texture(survey,mask_uv).gba;
+	float light = west_tex_noise(p*.0038);
+	float grass = west_tex_noise(p*.014+.5);
+	float fine = west_tex_noise(p*.075);
 	float eye = length(VERTEX);
 	float road = (1.-smoothstep(.17,.30,track.g + .062*(fine-.5))) * (1.-apron);
 	float above_water = (0.5-track.b)*5.;
@@ -92,8 +102,8 @@ void fragment() {
 	// Continue the original apron litter and its world-space patches. The
 	// first part of the road here is the same mesh as the summit trail.
 	if (pass_distance < 95.) {
-		float patches = texture(variation,p*.009).r;
-		float detail = texture(variation,p*.057+.31).r;
+		float patches = west_tex_noise(p*.009);
+		float detail = west_tex_noise(p*.057+.31);
 		vec3 other = texture(leaves, mat2(vec2(.8,.6),vec2(-.6,.8)) * (p*.45)*.79+vec2(.37,.61)).rgb;
 		vec3 leaf_mix = mix(litter,other,smoothstep(.32,.68,detail)*.62);
 		vec3 duff = leaf_mix * mix(vec3(.78,.78,.69),vec3(.88,.87,.77),smoothstep(.25,.75,patches));
@@ -106,12 +116,13 @@ void fragment() {
 		vec3 pebbles = texture(gravel,p).rgb * vec3(.58,.56,.44);
 		duff = mix(duff,pebbles,smoothstep(.30,.53,track.b));
 		ALBEDO = mix(duff,ALBEDO,fade);
-		vec3 leaf_n = texture(leaf_normal,p*.45).xyz*2.-1.;
+		vec4 leaf_pack = texture(leaf_nhr,p*.45);
+		vec3 leaf_n = leaf_pack.xyz*2.-1.;
 		float strength = mix(.12,.48,1.-smoothstep(12.,55.,eye));
 		vec3 relief = normalize(vec3(leaf_n.x*strength,max(leaf_n.z,.4),leaf_n.y*strength));
 		float weight = (1.-fade)*(1.-shore)*(1.-road);
 		NORMAL = mat3(VIEW_MATRIX)*normalize(mix(n,relief,weight*(1.-exposed*.65)));
-		float rough = clamp(texture(leaf_roughness,p*.45).r,.68,.96);
+		float rough = clamp(leaf_pack.a,.68,.96);
 		ROUGHNESS = mix(ROUGHNESS,mix(rough,.98,exposed),weight);
 	}
 	// Blend the survey and mainland first. A single world-space layer then

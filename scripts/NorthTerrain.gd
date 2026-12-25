@@ -1,0 +1,319 @@
+extends Resource
+## Immutable survey of the first northern valley. The same samples support
+## walking, projectiles, flight scans, bot routes and the client-only relief.
+## Distances are world metres; the south row joins the existing Z=-640 apron.
+
+const FILE := "res://assets/models/environment/north_terrain.res"
+const Trees = preload("res://scripts/FlightTrees.gd")
+
+const TILE := 256
+const STEP := 4
+const ROOT_SPACING := 3.45
+const FORAGE_CELL := 64.0
+const MUSHROOM_PREFIX := "mushroom_north_"
+const ORIGIN := Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)
+const END := Vector2(GameConst.NORTH_EAST, GameConst.MOUNTAIN_NORTH)
+const COLUMNS := int((END.x - ORIGIN.x) / TILE)
+const ROWS := int((END.y - ORIGIN.y) / TILE)
+const NX := COLUMNS * TILE / STEP + 1
+const NZ := ROWS * TILE / STEP + 1
+
+# The first pass is the continuation of the verified walking line behind
+# Cima. It then follows the valley floor northwest to the refuge meadow.
+const TRAIL := [
+	Vector2(-110,-636), Vector2(-118,-680), Vector2(-142,-724), Vector2(-178,-780),
+	Vector2(-205,-840), Vector2(-248,-900), Vector2(-310,-956), Vector2(-360,-1015),
+	Vector2(-398,-1075), Vector2(-442,-1138), Vector2(-486,-1194), Vector2(-520,-1234),
+]
+const TRAIL_LENGTH := 733.491
+const TRAIL_HALF_WIDTH := 1.45
+# Baked vegetation fades out below the snowfields instead of painting green
+# forest across the high rock. BakeNorthValley uses the same two heights.
+const TREE_LINE_START := 58.0
+const TREE_LINE_END := 92.0
+# Verified walking line through the old Z=-640…-500 apron. The final point
+# is also the first point of TRAIL; keep both in walking order.
+const APPROACH := [
+	Vector2(-155,-248), Vector2(-156,-332), Vector2(-150,-338), Vector2(-148,-378),
+	Vector2(-144,-382), Vector2(-144,-386), Vector2(-141,-390), Vector2(-140,-401),
+	Vector2(-130,-411), Vector2(-130,-417), Vector2(-132,-419), Vector2(-132,-432),
+	Vector2(-125,-439), Vector2(-125,-451), Vector2(-129,-455), Vector2(-129,-463),
+	Vector2(-127,-465), Vector2(-127,-493), Vector2(-110,-636),
+]
+
+const LAKE_CENTER := Vector2(-552,-1135)
+const LAKE_RADII := Vector2(72,54)
+const LAKE_LEVEL := 36.5
+const REFUGE := Vector2(-520,-1234)
+const LANDING := Vector2(-486,-1246)
+const CLEARING_RADIUS := 28.0
+
+@export var heights := PackedFloat32Array()
+## Baked centreline as (x, surveyed y, z), including the refuge end.
+@export var trail := PackedVector3Array()
+## Sector -> FlightTrees variant -> packed (root x, y, z, model scale). The
+## southern approach rows are included so the existing forest crosses Z=-640.
+@export var trees: Dictionary[Vector2i, Dictionary] = {}
+## Fruit roots include the species index. Mushrooms use independent 64 m cells.
+@export var fruit_trees := PackedVector4Array()
+@export var mushrooms: Dictionary[Vector2i, PackedVector3Array] = {}
+
+static func contains(p: Vector3) -> bool:
+	return p.x >= ORIGIN.x and p.x <= END.x and p.z >= ORIGIN.y and p.z <= END.y
+
+static func bounds() -> Rect2:
+	return Rect2(ORIGIN, END - ORIGIN)
+
+static func sector_key(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x / TILE + .5), floori(z / TILE + .5))
+
+static func forage_cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / FORAGE_CELL), floori(p.z / FORAGE_CELL))
+
+static func mushroom_id(p: Vector3) -> String:
+	return MUSHROOM_PREFIX + "%d_%d" % [roundi(p.x * 10), roundi(p.z * 10)]
+
+static func trail_info(x: float, z: float) -> Vector3:
+	var point := Vector2(x,z)
+	var best := INF
+	var best_distance := 0.0
+	var best_side := 0.0
+	var travelled := 0.0
+	for i in range(TRAIL.size()-1):
+		var a: Vector2 = TRAIL[i]
+		var b: Vector2 = TRAIL[i+1]
+		var ab := b-a
+		var length := ab.length()
+		var t := clampf((point-a).dot(ab)/maxf(length*length,.001),0.0,1.0)
+		var closest := a+ab*t
+		var d := point.distance_to(closest)
+		if d < best:
+			best = d
+			best_distance = travelled+length*t
+			best_side = signf(ab.x*(point.y-closest.y)-ab.y*(point.x-closest.x))
+		travelled += length
+	return Vector3(best,best_distance,best_side)
+
+static func trail_height(distance: float) -> float:
+	var t := clampf(distance/TRAIL_LENGTH,0.0,1.0)
+	# A long steady climb with shallow shelves; never a sudden step at the join.
+	return .1 + 49.9*pow(smoothstep(0.0,1.0,t),.86) \
+		+ 1.35*sin(distance*.041)*smoothstep(90.0,260.0,distance)*(1.0-smoothstep(610.0,TRAIL_LENGTH,distance))
+
+static func sample_trail(distance: float) -> Vector2:
+	var travelled := 0.0
+	for i in range(TRAIL.size()-1):
+		var a: Vector2 = TRAIL[i]
+		var b: Vector2 = TRAIL[i+1]
+		var length := a.distance_to(b)
+		if distance <= travelled+length or i == TRAIL.size()-2:
+			return a.lerp(b,clampf((distance-travelled)/maxf(length,.001),0.0,1.0))
+		travelled += length
+	return TRAIL.back()
+
+static func trail_distance(x: float, z: float) -> float:
+	return trail_info(x,z).x
+
+# Combined walking route: the verified old-map approach followed by the
+# valley trail. Along distance is continuous through the shared seam point.
+static func route_info(x: float, z: float) -> Vector3:
+	var point := Vector2(x,z)
+	var best := INF
+	var best_distance := 0.0
+	var best_side := 0.0
+	var travelled := 0.0
+	var lines: Array = [APPROACH,TRAIL]
+	for line_index in lines.size():
+		var line: Array = lines[line_index]
+		var first := 1 # only the shared endpoint repeats; its first leg does not
+		for i in range(first,line.size()):
+			var a: Vector2 = line[i-1]
+			var b: Vector2 = line[i]
+			var ab := b-a
+			var length := ab.length()
+			if length <= .001:
+				continue
+			var t := clampf((point-a).dot(ab)/(length*length),0.0,1.0)
+			var closest := a+ab*t
+			var d := point.distance_to(closest)
+			if d < best:
+				best = d
+				best_distance = travelled+length*t
+				best_side = signf(ab.x*(point.y-closest.y)-ab.y*(point.x-closest.x))
+			travelled += length
+	return Vector3(best,best_distance,best_side)
+
+static func sample_route(distance: float) -> Vector2:
+	var travelled := 0.0
+	var lines: Array = [APPROACH,TRAIL]
+	for line_index in lines.size():
+		var line: Array = lines[line_index]
+		var first := 1
+		for i in range(first,line.size()):
+			var a: Vector2 = line[i-1]
+			var b: Vector2 = line[i]
+			var length := a.distance_to(b)
+			if length <= .001:
+				continue
+			if distance <= travelled+length:
+				return a.lerp(b,clampf((distance-travelled)/length,0.0,1.0))
+			travelled += length
+	return TRAIL.back()
+
+static func route_length() -> float:
+	var total := 0.0
+	var lines: Array = [APPROACH,TRAIL]
+	for line_index in lines.size():
+		var line: Array = lines[line_index]
+		var first := 1
+		for i in range(first,line.size()):
+			total += (line[i] as Vector2).distance_to(line[i-1])
+	return total
+
+static func in_passage(p: Vector3) -> bool:
+	if contains(p):
+		return true
+	if p.z > -480.0 or p.z < GameConst.MOUNTAIN_NORTH:
+		return false
+	return route_info(p.x,p.z).x < 42.0
+
+static func on_trail(p: Vector3, margin: float) -> bool:
+	return trail_distance(p.x,p.z) < TRAIL_HALF_WIDTH + margin
+
+static func lake_factor(x: float, z: float) -> float:
+	var offset := Vector2(x,z)-LAKE_CENTER
+	var angle := atan2(offset.y/LAKE_RADII.y,offset.x/LAKE_RADII.x)
+	var edge := 1.0 + .11*sin(angle*3.0+1.7) + .065*sin(angle*7.0-.4) + .04*cos(angle*5.0+2.1)
+	return Vector2(offset.x/LAKE_RADII.x,offset.y/LAKE_RADII.y).length()/edge
+
+static func in_lake(x: float, z: float) -> bool:
+	return lake_factor(x,z) < 1.0
+
+static func surface_y(x: float, z: float) -> float:
+	return LAKE_LEVEL if lake_factor(x,z) < 1.12 else -INF
+
+static func tree_transform(site: Vector4, variant: int) -> Transform3D:
+	var rotation := fposmod(site.x*12.31+site.z*5.71,TAU)
+	var basis := Basis(Vector3.UP,rotation)
+	if variant < Trees.PINE:
+		basis *= Basis(Vector3.RIGHT,-PI*.5)
+	return Transform3D(basis.scaled(Vector3.ONE*site.w),Vector3(site.x,site.y,site.z))
+
+static func helipad_near(goal: Vector3) -> Vector3:
+	var pad := Vector3(LANDING.x,0,LANDING.y)
+	if contains(goal) and Vector2(goal.x-pad.x,goal.z-pad.z).length() <= 46.0:
+		return pad
+	return Vector3.INF
+
+static func clearing_at(x: float, z: float, margin := 0.0) -> bool:
+	var point := Vector2(x,z)
+	return point.distance_to(REFUGE) < CLEARING_RADIUS+margin \
+		or point.distance_to(LANDING) < CLEARING_RADIUS+margin
+
+func height(x: float, z: float) -> float:
+	var u := clampf((x-ORIGIN.x)/STEP,0,NX-1)
+	var v := clampf((z-ORIGIN.y)/STEP,0,NZ-1)
+	var ix := mini(floori(u),NX-2)
+	var iz := mini(floori(v),NZ-2)
+	var i := iz*NX+ix
+	u -= ix
+	v -= iz
+	# HeightMapShape3D uses this diagonal; interpolation elsewhere would step
+	# through the collision surface at sharp valley edges.
+	if u+v <= 1.0:
+		return heights[i]+u*(heights[i+1]-heights[i])+v*(heights[i+NX]-heights[i])
+	i += NX+1
+	return heights[i]+(1.0-u)*(heights[i-1]-heights[i])+(1.0-v)*(heights[i-NX]-heights[i])
+
+func depth(p: Vector3) -> float:
+	if not contains(p) or not in_lake(p.x,p.z):
+		return 0.0
+	return maxf(0.0,LAKE_LEVEL-height(p.x,p.z))
+
+func near_water(p: Vector3, margin: float) -> bool:
+	if not contains(p):
+		return false
+	if depth(p) > 0.0:
+		return true
+	if margin <= 0.0:
+		return false
+	for i in 12:
+		var q := p+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/12.0)*margin
+		if in_lake(q.x,q.z):
+			return true
+	return false
+
+func current(_p: Vector3) -> Vector3:
+	return Vector3.ZERO
+
+func slope_at(x: float, z: float, span := 2.0) -> float:
+	var dx := height(x+span,z)-height(x-span,z)
+	var dz := height(x,z+span)-height(x,z-span)
+	return Vector2(dx,dz).length()/(2.0*span)
+
+func allows_cover(p: Vector3) -> bool:
+	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
+		return false
+	if on_trail(p,-.18) or clearing_at(p.x,p.z,2.0):
+		return false
+	return slope_at(p.x,p.z) < .82
+
+func install_floor(world: Node3D) -> void:
+	assert(heights.size() == NX*NZ)
+	var body := StaticBody3D.new()
+	body.name = "NorthValleyFloor"
+	body.collision_mask = 3
+	var surface := HeightMapShape3D.new()
+	surface.map_width = NX
+	surface.map_depth = NZ
+	surface.map_data = heights
+	var shape := CollisionShape3D.new()
+	shape.shape = surface
+	shape.scale = Vector3(STEP,1,STEP)
+	shape.position = Vector3(ORIGIN.x+(NX-1)*STEP*.5,0,ORIGIN.y+(NZ-1)*STEP*.5)
+	body.add_child(shape)
+	world.add_child(body)
+
+func tree_positions() -> Array:
+	var result := []
+	for sector: Dictionary in trees.values():
+		for sites: PackedVector4Array in sector.values():
+			for site: Vector4 in sites:
+				result.append(Vector3(site.x,site.y,site.z))
+	return result
+
+func water_hit(origin: Vector3, end: Vector3) -> Vector3:
+	var steps := maxi(1,ceili(origin.distance_to(end)/(STEP*.25)))
+	for i in range(1,steps+1):
+		var p := origin.lerp(end,float(i)/steps)
+		if depth(p) > .02 and p.y <= LAKE_LEVEL+.08:
+			return p
+	return Vector3.INF
+
+func index_trees(world, server: bool) -> void:
+	var trunks := []
+	for sector: Dictionary in trees.values():
+		for variant: int in sector:
+			for site: Vector4 in sector[variant]:
+				var xf := tree_transform(site,variant)
+				world._register_batched_tree(variant,xf,true)
+				world._alpine_forest.heights[xf.origin] = site.w*Trees.TOP[variant]
+				if not server:
+					trunks.append(xf.origin)
+	world._alpine_forest.index_harvest(world)
+	if not server:
+		world._create_forest_collision(trunks)
+
+func tree_blocked(world, p: Vector3, margin: float, origin: Vector2) -> bool:
+	var first: Vector2i = world._tree_grid_key(p-Vector3.ONE*(1+absf(margin)))
+	var last: Vector2i = world._tree_grid_key(p+Vector3.ONE*(1+absf(margin)))
+	for x in range(first.x,last.x+1):
+		for z in range(first.y,last.y+1):
+			for tree in world._tree_grid.get(Vector2i(x,z),[]):
+				var root: Vector3 = tree.pos
+				var d := Vector2(root.x-p.x,root.z-p.z)
+				if d.length() > maxf(.28,.56+margin) or world._felled_tree_positions.has(world._tree_mm_slot_key(root)):
+					continue
+				if not origin.is_finite() or d.length_squared() < origin.distance_squared_to(Vector2(root.x,root.z)):
+					return true
+	return false

@@ -181,8 +181,8 @@ func _approaches(client: World, server: World) -> int:
 	client._create_leafy_floor_ground()
 	client._high_mountain_ready = true
 	var planes := client.find_children("MountainApproach*", "MeshInstance3D", false, false)
-	if planes.size() != 3:
-		push_error("Missing approach surfaces")
+	if planes.size() != 4:
+		push_error("Missing carved approach surfaces")
 		errors += 1
 	var walker := Walker.new()
 	client.add_child(walker)
@@ -235,13 +235,30 @@ func _approaches(client: World, server: World) -> int:
 	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-502,2,-16), Vector3(-700,2,-16), 1)).is_empty():
 		push_error("Old western fence still seals the pass")
 		errors += 1
-	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,-700), Vector3(0,68,1300),
+	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,1300),
 			Vector3(530,68,-550), Vector3(530,68,1210)]:
 		var from := Vector3(450,68,target.z) if target.x > 500 else Vector3(0,68,0)
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, target, 1))
 		if hit.is_empty() or not str(hit.collider.name).begins_with("MountainLimit"):
 			push_error("Open edge at " + str(target))
 			errors += 1
+	# Z=-700 is no longer a wall inside the surveyed first valley. The boundary
+	# moved to the valley's outer rim; probe it above the 225 m terrain so the
+	# ray tests the containment wall rather than the rock itself.
+	for pair in [
+		[Vector3(GameConst.NORTH_WEST-5,240,-700),Vector3(GameConst.NORTH_WEST+5,240,-700)],
+		[Vector3(GameConst.NORTH_EAST+5,240,-700),Vector3(GameConst.NORTH_EAST-5,240,-700)],
+		[Vector3(0,240,GameConst.NORTH_FAR-5),Vector3(0,240,GameConst.NORTH_FAR+5)],
+	]:
+		var rim_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pair[0],pair[1],1))
+		if rim_hit.is_empty() or not str(rim_hit.collider.name).begins_with("MountainLimit"):
+			push_error("Open northern rim at " + str(pair[1]))
+			errors += 1
+	var mouth_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		Vector3(0,240,-650),Vector3(0,240,-750),1))
+	if not mouth_hit.is_empty() and str(mouth_hit.collider.name).begins_with("MountainLimit"):
+		push_error("Northern valley mouth is accidentally sealed")
+		errors += 1
 	print("RIDGE APPROACH errors=", errors)
 	return errors
 
