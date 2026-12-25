@@ -5,6 +5,7 @@ extends RefCounted
 const Mountain = preload("res://scripts/HighMountainZone.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const North = preload("res://scripts/NorthTerrain.gd")
 const JUNIPER := 6
 const MODELS := {Trees.PINE: "Pine", Trees.WIND_PINE: "WindPine", Trees.FIR: "Fir", JUNIPER: "Juniper"}
 const ASSETS := "res://assets/models/environment/pines/"
@@ -65,6 +66,8 @@ func crowded(world, pos: Vector3, spacing: float) -> bool:
 	return false
 
 func _plant(world, pos: Vector3, surface: Vector3, trunks: Array, harvest: bool, data_only: bool, local_rise := 0.0) -> void:
+	if North.route_clears_vegetation(pos):
+		return
 	var slope := Vector2(surface.x, surface.z).length()
 	if slope > MAX_SLOPE or pos.y > 59 or world._is_inside_river_band(pos, 2.0):
 		return

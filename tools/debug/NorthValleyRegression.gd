@@ -34,6 +34,7 @@ func run() -> void:
 	var world: World = await generate_world()
 	await physics_frame
 	_check_survey(world)
+	_check_trail_corridor(world)
 	_check_ground_cover_permission(world)
 	_check_seam(world)
 	_check_water(world)
@@ -59,12 +60,31 @@ func _check_survey(world: World) -> void:
 		"Northern floor collision exists on the server")
 	check(not world.north_terrain.trees.is_empty() and world.north_terrain.fruit_trees.size() >= 4,
 		"Northern forest and orchard are baked")
+	var interior := 0
+	var west_half := 0
+	var high_forest := 0
+	var low_forest := 0
 	var highest_tree := -INF
 	for tree_pos: Vector3 in world.north_terrain.tree_positions():
+		if tree_pos.z > GameConst.MOUNTAIN_NORTH:
+			continue
+		interior += 1
+		if tree_pos.x < -600.0:
+			west_half += 1
+		if tree_pos.y > 92.0:
+			high_forest += 1
+		if tree_pos.y < 35.0:
+			low_forest += 1
 		highest_tree = maxf(highest_tree,tree_pos.y)
-	print("NORTH_TIMBERLINE highest=",highest_tree)
-	check(highest_tree <= North.TREE_LINE_END + .01,
-		"Baked northern trees respect the alpine timberline")
+	print("NORTH_FOREST interior=",interior," west=",west_half," low=",low_forest," high=",high_forest," highest=",highest_tree)
+	check(interior >= 6500,
+		"Baked northern valley is continuous forest instead of a huge empty meadow (%d trees)" % interior)
+	check(low_forest >= 1200,
+		"Northern forest fills the low valley instead of stopping at the unrelated lake level (%d trees)" % low_forest)
+	check(west_half >= interior*.20,
+		"Northern forest reaches the lake side instead of clustering in the east (%d/%d)" % [west_half,interior])
+	check(high_forest >= 1500 and highest_tree > 100.0,
+		"Vegetation climbs the green northern mountains (high=%d highest=%.1f)" % [high_forest,highest_tree])
 	var owned := 0
 	for sector: Dictionary in world.north_terrain.trees.values():
 		for sites: PackedVector4Array in sector.values():
@@ -75,6 +95,24 @@ func _check_survey(world: World) -> void:
 					owned += 1
 	check(owned == world.north_terrain.tree_positions().size(),
 		"Every baked northern tree owns its deterministic position (%d/%d)" % [owned,world.north_terrain.tree_positions().size()])
+
+func _check_trail_corridor(world: World) -> void:
+	var intrusions := []
+	var nearby := 0
+	for cell: Array in world._tree_grid.values():
+		for entry: Dictionary in cell:
+			var pos: Vector3 = entry.pos
+			if pos.z > -230.0 or pos.z < GameConst.MOUNTAIN_NORTH-12.0:
+				continue
+			var info := North.route_info(pos.x,pos.z)
+			var width := North.route_clearance_width(info.y)
+			if info.x < width+2.0:
+				nearby += 1
+			if info.x < width:
+				intrusions.append(pos)
+	print("NORTH_TRAIL_CLEARANCE intrusions=",intrusions.size()," nearby=",nearby)
+	check(intrusions.is_empty(),
+		"Cima junction and northern walking corridor are visibly clear of tree trunks "+str(intrusions.slice(0,4)))
 
 func _check_ground_cover_permission(world: World) -> void:
 	# The eastern half of the valley is still decorative forest floor. A legacy

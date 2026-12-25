@@ -27,6 +27,7 @@ static func populate(world, server: bool) -> void:
 	for tree: Vector4 in world.north_terrain.fruit_trees:
 		world._create_fruit_tree(Vector3(tree.x,tree.y,tree.z),int(tree.w))
 	_install_hut(world,server)
+	_install_trail_marker(world,server)
 	_supplies(world)
 
 static func _rotated(pos: Vector3, local: Vector3, yaw: float) -> Vector3:
@@ -68,6 +69,56 @@ static func _sloped_roof_shell(world, body_name: String, pos: Vector3, yaw: floa
 static func _box(world, label: String, pos: Vector3, local: Vector3, size: Vector3, yaw: float) -> void:
 	var body: StaticBody3D = world._create_invisible_collision_box_rotated(label,_rotated(pos,local,yaw),size,yaw)
 	body.add_to_group("prop_collision")
+
+
+static func _install_trail_marker(world, server: bool) -> void:
+	var pos := Vector3(-151.8,0,-250.6)
+	pos.y = world._get_ground_height(pos)
+	world._create_invisible_collision_box("NorthTrailMarkerPost",pos+Vector3.UP*1.075,Vector3(.18,2.15,.18))
+	if server:
+		return
+	var marker := Node3D.new()
+	marker.name = "NorthTrailMarker"
+	marker.position = pos
+	marker.rotation_degrees.y = 31.0
+	world.add_child(marker)
+	var wood := MaterialFactory.make_material(Color(.20,.115,.055),true)
+	var paint := MaterialFactory.make_material(Color(.72,.62,.38),true)
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(.16,2.15,.16)
+	var post := MeshInstance3D.new()
+	post.mesh = post_mesh
+	post.position.y = 1.075
+	post.material_override = wood
+	marker.add_child(post)
+	for spec in [["LAGO  →",1.68],["←  CIMA",1.30]]:
+		var board_mesh := BoxMesh.new()
+		board_mesh.size = Vector3(1.66,.29,.07)
+		var board := MeshInstance3D.new()
+		board.mesh = board_mesh
+		board.position.y = spec[1]
+		board.material_override = wood
+		marker.add_child(board)
+		var stripe_mesh := BoxMesh.new()
+		stripe_mesh.size = Vector3(1.52,.025,.074)
+		var stripe := MeshInstance3D.new()
+		stripe.mesh = stripe_mesh
+		stripe.position = Vector3(0,spec[1]+.105,.002)
+		stripe.material_override = paint
+		marker.add_child(stripe)
+		var label := Label3D.new()
+		label.text = spec[0]
+		label.font_size = 52
+		label.pixel_size = .0045
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.double_sided = true
+		label.shaded = false
+		label.modulate = Color(.93,.82,.52)
+		label.outline_size = 5
+		label.outline_modulate = Color(.055,.035,.018)
+		label.position = Vector3(0,spec[1],.038)
+		marker.add_child(label)
 
 static func _install_hut(world, server: bool) -> void:
 	var pos := HUT_POS
@@ -113,7 +164,7 @@ static func _supplies(world) -> void:
 	for i in 3:
 		var stick_pos := _rotated(pos,Vector3(-1.1+i*.28,.025,2.65+(i%2)*.16),HUT_YAW)
 		world._create_pickup_item({"id":"north_refuge_stick_%d"%i,"name":"Palo","type":"material","weight":.3,"qty":1,"use":0.0,
-			"paths":["res://assets/models/props/wood_stick.glb"],"scale":1.0,"rot":Vector3(0,20+i*55,0),
+			"paths":["res://assets/models/props/wood_stick.glb"],"scale":0.28,"rot":Vector3(0,20+i*55,0),
 			"pos":stick_pos,"color":Color(.25,.15,.06)})
 	for i in 2:
 		var log_pos := _rotated(pos,Vector3(1.25+i*.42,.04,2.55-i*.12),HUT_YAW)

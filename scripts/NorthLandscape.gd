@@ -255,7 +255,8 @@ func _update_lod(cells: Array) -> void:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 static func _trail_half_width(distance: float) -> float:
-	return 1.02 + .13*sin(distance*.47) + smoothstep(640.0,735.0,distance)*1.55
+	return 1.02 + .13*sin(distance*.47) + smoothstep(640.0,735.0,distance)*1.55 \
+		+ (1.0-smoothstep(0.0,42.0,distance))*2.30
 
 func _trail(world) -> void:
 	var st := SurfaceTool.new()
@@ -282,7 +283,7 @@ func _trail(world) -> void:
 				var uv := column/4.0
 				var xz := pos+side*(uv*2.0-1.0)*width
 				var p := Vector3(xz.x,0,xz.y)
-				p.y = world._get_ground_height(p)+.018
+				p.y = world._get_ground_height(p)+.035
 				st.set_uv(Vector2(uv,distance))
 				st.set_uv2(Vector2.ZERO)
 				st.set_normal(Vector3.UP)
@@ -297,6 +298,7 @@ func _trail(world) -> void:
 	trail.mesh = st.commit()
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/west_trail.gdshader")
+	mat.set_shader_parameter("junction_boost",1.0)
 	mat.set_shader_parameter("dirt",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
 	mat.set_shader_parameter("stain",MaterialFactory.forest_variation_texture())
 	trail.material_override = mat

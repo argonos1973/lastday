@@ -128,13 +128,15 @@ func _grade_trail() -> void:
 		var xz := North.sample_trail(d)
 		data.trail.append(Vector3(xz.x,data.height(xz.x,xz.y),xz.y))
 
+func _lake_shore(x: float, z: float) -> bool:
+	return North.lake_factor(x,z) < 1.35
+
 func _canopy(x: float, z: float, h: float) -> float:
-	if North.clearing_at(x,z,2.0) or North.on_trail(Vector3(x,h,z),1.4) or h < North.LAKE_LEVEL+.3:
+	if North.clearing_at(x,z,2.0) or North.on_trail(Vector3(x,h,z),1.4) or (_lake_shore(x,z) and h < North.LAKE_LEVEL+.3):
 		return 0.0
 	var patch := woodland.get_noise_2d(x,z)+.36*_n(x+340,z-180,400)
 	var wood := smoothstep(-.30,.28,patch)
-	var altitude := 1.0-smoothstep(North.TREE_LINE_START,North.TREE_LINE_END,h)
-	return clampf((.08+.92*wood)*altitude,0.0,1.0)
+	return clampf(.08+.92*wood,0.0,1.0)
 
 func _seed_existing_wood(world: World) -> void:
 	occupied.clear()
@@ -222,7 +224,7 @@ func plant_woods() -> void:
 				if not North.contains(Vector3(x,0,z)):
 					continue
 				var h := data.height(x,z)
-				if h < North.LAKE_LEVEL+.42 or North.in_lake(x,z) or North.clearing_at(x,z,7.5):
+				if (_lake_shore(x,z) and h < North.LAKE_LEVEL+.42) or North.in_lake(x,z) or North.clearing_at(x,z,7.5):
 					continue
 				if North.on_trail(Vector3(x,h,z),2.7) or not _room_for_root(Vector3(x,h,z)):
 					continue
@@ -231,7 +233,9 @@ func plant_woods() -> void:
 					continue
 				var patch := woodland.get_noise_2d(x,z)+.34*_n(x+340,z-180,400)
 				var grove := smoothstep(-.34,.30,patch)
-				var density := (.065+.34*grove)*(1.0-smoothstep(North.TREE_LINE_START,North.TREE_LINE_END,h))
+				var density := .08+.42*grove
+				if North.trail_distance(x,z) < 70.0 and h < 68.0:
+					density += .10
 				if rng.randf() >= density:
 					continue
 				var variant := _species(rng,x,z,h,slope)
@@ -301,7 +305,7 @@ func plant_fruit() -> void:
 		var z := rng.randf_range(-1120.0,-700.0)
 		var p := Vector3(x,0,z)
 		var h := data.height(x,z)
-		if h > 48.0 or h < North.LAKE_LEVEL+1.1 or North.in_lake(x,z) or North.clearing_at(x,z,4.0) \
+		if h > 48.0 or (_lake_shore(x,z) and h < North.LAKE_LEVEL+1.1) or North.in_lake(x,z) or North.clearing_at(x,z,4.0) \
 				or North.on_trail(Vector3(x,h,z),2.7) or data.slope_at(x,z) > .65 or not _room_for_root(p,2.4):
 			continue
 		data.fruit_trees.append(Vector4(x,h,z,rng.randi()%2))
@@ -323,7 +327,7 @@ func plant_mushrooms() -> void:
 					if not North.contains(p) or North.in_lake(p.x,p.z) or North.clearing_at(p.x,p.z,1.0) or North.on_trail(p,.25):
 						continue
 					p.y = data.height(p.x,p.z)+.02
-					if p.y < North.LAKE_LEVEL+.3 or data.slope_at(p.x,p.z) > .8:
+					if (_lake_shore(p.x,p.z) and p.y < North.LAKE_LEVEL+.3) or data.slope_at(p.x,p.z) > .8:
 						continue
 					var cell := North.forage_cell(p)
 					var duplicate := false

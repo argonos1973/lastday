@@ -27,10 +27,6 @@ const TRAIL := [
 ]
 const TRAIL_LENGTH := 733.491
 const TRAIL_HALF_WIDTH := 1.45
-# Baked vegetation fades out below the snowfields instead of painting green
-# forest across the high rock. BakeNorthValley uses the same two heights.
-const TREE_LINE_START := 58.0
-const TREE_LINE_END := 92.0
 # Verified walking line through the old Z=-640…-500 apron. The final point
 # is also the first point of TRAIL; keep both in walking order.
 const APPROACH := [
@@ -180,6 +176,33 @@ static func in_passage(p: Vector3) -> bool:
 static func on_trail(p: Vector3, margin: float) -> bool:
 	return trail_distance(p.x,p.z) < TRAIL_HALF_WIDTH + margin
 
+# Vegetation clearance for the visible walking corridor in the old map. The
+# mouth opens like a small forest junction, then narrows into the ordinary
+# footpath instead of looking like a cleared straight line.
+static func route_clearance_width(distance: float) -> float:
+	return lerpf(7.2,3.25,smoothstep(28.0,92.0,distance))
+
+static func route_clears_vegetation(pos: Vector3) -> bool:
+	if pos.z > -230.0 or pos.z < GameConst.MOUNTAIN_NORTH - 12.0:
+		return false
+	var info := route_info(pos.x,pos.z)
+	return info.x < route_clearance_width(info.y)
+
+# Grass belongs on the widened shoulder of the junction; only the dirt ribbon
+# itself stays bare. Returning a scale rather than a boolean lets the mouth be
+# a living forest clearing instead of a bulldozed yellow patch.
+static func route_grass_scale(pos: Vector3) -> float:
+	if pos.z > -230.0 or pos.z < GameConst.MOUNTAIN_NORTH - 12.0:
+		return 1.0
+	var info := route_info(pos.x,pos.z)
+	var clearance := route_clearance_width(info.y)
+	if info.x >= clearance:
+		return 1.0
+	var dirt_half := lerpf(3.15,1.20,smoothstep(0.0,42.0,info.y))
+	if info.x < dirt_half+.20:
+		return 0.0
+	return lerpf(.38,.78,smoothstep(dirt_half+.20,clearance,info.x))
+
 static func lake_factor(x: float, z: float) -> float:
 	var offset := Vector2(x,z)-LAKE_CENTER
 	var angle := atan2(offset.y/LAKE_RADII.y,offset.x/LAKE_RADII.x)
@@ -255,6 +278,19 @@ func allows_cover(p: Vector3) -> bool:
 	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
 		return false
 	if on_trail(p,-.18) or clearing_at(p.x,p.z,2.0):
+		return false
+	return slope_at(p.x,p.z) < .82
+
+# Trees stay out of the refuge and landing clearings, but those clearings are
+# meadows rather than shaved clay. Only the hut pad and helicopter pad itself
+# remain bare enough to read as maintained ground.
+func allows_meadow_cover(p: Vector3) -> bool:
+	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
+		return false
+	if on_trail(p,-.18):
+		return false
+	var point := Vector2(p.x,p.z)
+	if point.distance_to(REFUGE) < 10.5 or point.distance_to(LANDING) < 9.5:
 		return false
 	return slope_at(p.x,p.z) < .82
 

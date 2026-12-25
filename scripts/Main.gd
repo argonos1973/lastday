@@ -9270,6 +9270,7 @@ func _create_map() -> void:
 		_west_landscape.install(self, west_sites)
 		_north_landscape = NorthLandscape.new()
 		_north_landscape.install(self)
+		await _create_north_meadow_cover()
 		_forest_floor_cover = preload("res://scripts/ForestFloorCover.gd").new()
 		_forest_floor_cover.setup(self)
 		_forest_floor_detail = preload("res://scripts/ForestFloorDetailCover.gd").new()
@@ -20925,6 +20926,70 @@ func _create_grass_ground_cover() -> void:
 				await get_tree().process_frame
 				_world_rng.state = _saved_rng_state
 
+func _create_north_meadow_cover() -> void:
+	# The original carpet predates the northern survey and cannot reach it.
+	# Use an independent decorative stream: gameplay loot and tree IDs do not
+	# move when grass quality or meadow density changes.
+	if north_terrain == null:
+		return
+	_ensure_grass_batches()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = GameConst.WORLD_SEED ^ 0x4D454144
+	var bounds := NorthTerrain.bounds()
+	var spacing := 6.0
+	var base_color := Color(.16,.31,.085)
+	var dry_color := Color(.34,.40,.14)
+	var rows := int(bounds.size.y/spacing)
+	for rz in range(rows+1):
+		var z := bounds.position.y+rz*spacing
+		for rx in range(int(bounds.size.x/spacing)+1):
+			var x := bounds.position.x+rx*spacing
+			if rng.randf() < .38:
+				continue
+			var center := Vector3(x+rng.randf_range(-3.2,3.2),0,z+rng.randf_range(-3.2,3.2))
+			if not NorthTerrain.contains(center):
+				continue
+			center.y = north_terrain.height(center.x,center.z)
+			if not north_terrain.allows_meadow_cover(center):
+				continue
+			var exposure := smoothstep(58.0,135.0,center.y)
+			var height := rng.randf_range(.20,.42)*lerpf(1.12,.66,exposure)
+			var radius := rng.randf_range(.30,.54)
+			var tint := base_color.lerp(dry_color,clampf(rng.randf()*.58+_ground_patch_density(center)*.30,0.0,1.0))
+			_queue_north_meadow_patch(center,height,radius,tint.darkened(rng.randf_range(0.0,.10)))
+			# Occasional seed heads make the open meadow read as vegetation from
+			# the trail, while high exposed shelves stay short and wind-cropped.
+			if rng.randf() < .11 and center.y < 82.0:
+				for k in 2:
+					var tall := center+Vector3(rng.randf_range(-3.0,3.0),0,rng.randf_range(-3.0,3.0))
+					if not NorthTerrain.contains(tall) or not north_terrain.allows_meadow_cover(tall):
+						continue
+					tall.y = north_terrain.height(tall.x,tall.z)+.012
+					_queue_tall_grass_instance(tall,rng.randf_range(.52,.92),base_color.lerp(dry_color,rng.randf()*.55),rng)
+		if rz % 12 == 0:
+			await get_tree().process_frame
+
+func _queue_north_meadow_patch(center: Vector3, height: float, radius: float, color: Color) -> void:
+	# Same fixed-candidate quality contract as the mainland carpet, but sampled
+	# analytically. Tens of thousands of physics raycasts here would make the
+	# cloud client spend its loading time probing a heightmap it already owns.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(center) ^ 0x4D454144
+	var detail := clampf(GraphicsSettings.detail_factor(), .6, 1.35) / 1.35
+	for i in range(6):
+		var angle := rng.randf_range(0.0, TAU)
+		var spread := sqrt(rng.randf()) * 2.3
+		var pos := center + Vector3(cos(angle),0,sin(angle))*spread
+		var density := _ground_patch_density(pos)
+		if rng.randf() > lerpf(.16,.94,density) or rng.randf() > detail:
+			continue
+		if not NorthTerrain.contains(pos) or not north_terrain.allows_meadow_cover(pos):
+			continue
+		pos.y = north_terrain.height(pos.x,pos.z)+.008
+		var h := height * rng.randf_range(.65,1.2) * lerpf(.72,1.28,density)
+		var r := radius * rng.randf_range(.65,1.05)
+		_queue_grass_instance(pos,h,r,color.lerp(Color(.32,.35,.17),density*.22))
+
 func _create_grass_carpet() -> void:
 	_ensure_grass_batches()
 	var coverage := MAP_EXTENT * 0.98
@@ -21129,6 +21194,8 @@ func _register_batched_tree(variant: int, xf: Transform3D, spatial_id := false) 
 
 func _append_forest_tree(batches: Array, positions: Array, variant: int, xf: Transform3D, data_only: bool) -> void:
 	if _in_pass_cut(xf.origin, 1.65):
+		return
+	if NorthTerrain.route_clears_vegetation(xf.origin):
 		return
 	if _in_pass_cut(xf.origin, RiverCourse.BANK):
 		xf.origin.y = _placement_ground_y(xf.origin)
@@ -22987,8 +23054,10 @@ func _road_verge_growth(pos: Vector3) -> float:
 	return lerpf(.80, 1.0, smoothstep(0.0, width, (low + high)*.5 + .22))
 
 func _queue_grass_instance(pos: Vector3, height: float, radius: float, color: Color) -> void:
-	if _in_pass_cut(pos, .25):
+	var route_grass := NorthTerrain.route_grass_scale(pos)
+	if _in_pass_cut(pos, .25) or route_grass <= 0.0:
 		return
+	height *= route_grass
 	_ensure_grass_batches()
 	var grass_rng := RandomNumberGenerator.new()
 	grass_rng.seed = hash(pos)
@@ -23076,6 +23145,11 @@ func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color, rn
 	var verge := _road_verge_growth(pos)
 	if verge < .5:
 		_queue_grass_instance(pos, scale_val*.45, .24, color)
+		return
+	var route_grass := NorthTerrain.route_grass_scale(pos)
+	if route_grass < 1.0:
+		if route_grass > 0.0:
+			_queue_grass_instance(pos, scale_val*.48, .24, color)
 		return
 	basis = basis.scaled(Vector3.ONE * lerpf(.45,1.0,verge))
 	(_tall_grass_transforms[variant] as Array).append(Transform3D(basis, pos))

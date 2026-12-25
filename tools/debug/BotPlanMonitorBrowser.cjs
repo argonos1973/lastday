@@ -111,7 +111,7 @@ const server = http.createServer((req,res)=>{
       assert(northProbe.framed, "north shortcut frames the whole walking route and lake");
       assert(northProbe.lake[2]>northProbe.lake[1] && northProbe.lake[1]>northProbe.lake[0], "northern lake water visible");
       assert(northProbe.trail[0]>northProbe.trail[1] && northProbe.trail[1]>northProbe.trail[2], "northern trail visible");
-      assert(northProbe.rim[0]>150 && northProbe.rim[1]>150, "snowy northern rim visible");
+      assert(northProbe.rim[0]<160 && northProbe.rim[1]<160 && northProbe.rim[2]<135, "vegetated northern rim visible");
       await card.screenshot({path:`${output}/north-${lang}.png`});
       await page.locator("#mapSouth").click();
       const valley = await page.evaluate(() => {

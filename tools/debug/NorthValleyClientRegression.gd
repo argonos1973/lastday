@@ -13,6 +13,9 @@ func run() -> void:
 		quit(1)
 		return
 	var world: World = await generate_world(World.new(),false,true)
+	if world.day_cycle != null and not _preview_output().is_empty():
+		world.day_cycle.fixed_time = true
+		world.day_cycle.time_of_day = 12.0
 	await physics_frame
 	await physics_frame
 	var errors_before := failures
@@ -33,6 +36,8 @@ func run() -> void:
 	check(west_valley != null and west_valley.get_node_or_null("Relief_%d_-1" % [West.COLUMNS-1]) == null,
 		"Valdebruma's old northern apron does not overlap the first valley")
 	_check_understory(world)
+	_check_meadow_cover(world)
+	_check_trailhead_and_refuge_props(world)
 	var refuge := world.get_node_or_null("NorthRefugeHut")
 	check(refuge is Node3D,"Client draws the refuge scan")
 	if refuge is Node3D:
@@ -99,6 +104,72 @@ func run() -> void:
 	print("NORTH_CLIENT failures=",failures)
 	quit(1 if failures else 0)
 
+
+func _check_meadow_cover(world: World) -> void:
+	var meadow := 0
+	var clearing := 0
+	var junction_grass := 0
+	var batches := 0
+	for source in world._grass_sources.values():
+		if not ("transforms" in source):
+			continue
+		var counted := false
+		for xf: Transform3D in source.transforms:
+			if xf.origin.z <= -230.0 and xf.origin.z >= GameConst.MOUNTAIN_NORTH-12.0:
+				if North.route_grass_scale(xf.origin) <= 0.0:
+					junction_grass += 1
+			if North.contains(xf.origin):
+				meadow += 1
+				if Vector2(xf.origin.x,xf.origin.z).distance_to(North.REFUGE) < 24.0:
+					clearing += 1
+				counted = true
+		if counted:
+			batches += 1
+	for node: MultiMeshInstance3D in world.find_children("*GrassBatch_*","MultiMeshInstance3D",true,false):
+		var mm := node.multimesh
+		if mm == null:
+			continue
+		var counted := false
+		for i in mm.instance_count:
+			var pos := node.to_global(mm.get_instance_transform(i).origin)
+			if pos.z <= -230.0 and pos.z >= GameConst.MOUNTAIN_NORTH-12.0:
+				if North.route_grass_scale(pos) <= 0.0:
+					junction_grass += 1
+			if North.contains(pos):
+				meadow += 1
+				if Vector2(pos.x,pos.z).distance_to(North.REFUGE) < 24.0:
+					clearing += 1
+				counted = true
+		if counted:
+			batches += 1
+	print("NORTH_MEADOW tufts=",meadow," clearing=",clearing," junction_grass=",junction_grass," batches=",batches)
+	check(meadow >= 5000 and batches >= 12,
+		"Northern open ground carries real grass vegetation instead of a huge bare meadow (%d tufts)" % meadow)
+	check(clearing >= 20,
+		"Refuge clearing is a living meadow rather than a bare lawn (%d tufts)" % clearing)
+	check(junction_grass == 0,
+		"Cima junction corridor is clear of obscuring grass clumps (%d)" % junction_grass)
+
+func _check_trailhead_and_refuge_props(world: World) -> void:
+	var marker := world.get_node_or_null("NorthTrailMarker")
+	check(marker is Node3D,"Northern trailhead has a visible Cima junction marker")
+	if marker is Node3D:
+		var labels := []
+		for child in marker.get_children():
+			if child is Label3D:
+				labels.append(child.text)
+		check("LAGO  →" in labels and "←  CIMA" in labels,
+			"Northern junction marker points to the lake and back to Cima: "+str(labels))
+	for i in 3:
+		var stick := world.get_node_or_null("Pickup_north_refuge_stick_%d" % i)
+		check(stick is Node3D,"Refuge stick pickup visual exists: %d" % i)
+		if stick is Node3D:
+			var box := NodeUtils.compute_node_world_aabb(stick)
+			var longest := maxf(box.size.x,maxf(box.size.y,box.size.z))
+			print("NORTH_PLACEMENT stick",i," size=",box.size)
+			check(longest > .8 and longest < 1.7,
+				"Refuge stick keeps hand-carried scale instead of becoming a huge pole (%.2f m)" % longest)
+
 func _check_understory(world: World) -> void:
 	var east := 0
 	var west := 0
@@ -141,6 +212,7 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 	for view in [
 		["paso-cima-norte",Vector3(-126,4,-492),Vector3(-150,6,-710),Vector3(-150,0,-710)],
 		["paso-cima-sur",Vector3(-134,5,-570),Vector3(-140,3,-420),Vector3(-134,0,-570)],
+		["cruce-cima",Vector3(-126,2.1,-242.4),Vector3(-154,1.0,-252.5),Vector3(-151,0,-257)],
 		["valle-inferior",Vector3(-202,16,-800),Vector3(-330,25,-990),Vector3(-260,0,-900)],
 		["lago-refugio",Vector3(-482,62,-1088),Vector3(-535,42,-1210),Vector3(-520,0,-1160)],
 		["refugio-suelo",Vector3(-515,52.2,-1226),Vector3(-528,50.6,-1238),Vector3(-520,0,-1230)],
