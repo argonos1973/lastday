@@ -5,6 +5,10 @@ extends RefCounted
 const FILE_NAME := "forest-litter.cache"
 const FLOATS_PER_INSTANCE := 16 # 3D MultiMesh: three transform rows plus RGBA.
 const MAX_BYTES := 128 * 1024 * 1024
+const MAX_UNCOMPRESSED_BYTES := 192 * 1024 * 1024
+
+static func _compressed_magic() -> PackedByteArray:
+	return PackedByteArray([76, 68, 67, 49]) # LDC1
 
 static func digest(data: PackedByteArray) -> PackedByteArray:
 	var ctx := HashingContext.new()
@@ -29,9 +33,17 @@ static func read_cells(path: String, key: PackedByteArray) -> Dictionary:
 	if file == null or file.get_length() <= 64 or file.get_length() > MAX_BYTES or file.get_buffer(32) != key:
 		return {}
 	var checksum := file.get_buffer(32)
-	var payload := file.get_buffer(file.get_length() - 64)
-	if digest(payload) != checksum:
+	var stored := file.get_buffer(file.get_length() - 64)
+	if digest(stored) != checksum:
 		return {}
+	var payload := stored
+	if stored.size() >= 8 and stored.slice(0, 4) == _compressed_magic():
+		var uncompressed_size := stored.decode_u32(4)
+		if uncompressed_size == 0 or uncompressed_size > MAX_UNCOMPRESSED_BYTES:
+			return {}
+		payload = stored.slice(8).decompress(uncompressed_size, FileAccess.COMPRESSION_ZSTD)
+		if payload.size() != uncompressed_size:
+			return {}
 	var cells: Variant = bytes_to_var(payload)
 	if not cells is Dictionary:
 		return {}
@@ -47,9 +59,20 @@ static func write_cells(path: String, key: PackedByteArray, cells: Dictionary) -
 	if FileAccess.file_exists(path):
 		return ERR_ALREADY_EXISTS
 	var payload := var_to_bytes(cells)
-	if payload.size() + 64 > MAX_BYTES:
+	if payload.size() > MAX_UNCOMPRESSED_BYTES:
+		return ERR_OUT_OF_MEMORY
+	var compressed := payload.compress(FileAccess.COMPRESSION_ZSTD)
+	if compressed.is_empty():
+		return ERR_OUT_OF_MEMORY
+	var stored := _compressed_magic()
+	var size := PackedByteArray()
+	size.resize(4)
+	size.encode_u32(0, payload.size())
+	stored.append_array(size)
+	stored.append_array(compressed)
+	if stored.size() + 64 > MAX_BYTES:
 		return ERR_OUT_OF_MEMORY
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	return OK if file.store_buffer(key) and file.store_buffer(digest(payload)) and file.store_buffer(payload) else ERR_FILE_CANT_WRITE
+	return OK if file.store_buffer(key) and file.store_buffer(digest(stored)) and file.store_buffer(stored) else ERR_FILE_CANT_WRITE
