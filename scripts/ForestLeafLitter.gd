@@ -85,7 +85,6 @@ var _world: Node3D
 var _mesh: ArrayMesh
 var _clusters: int
 var _distance: float
-var _cached := false
 var _sources := {}
 var _resident := {}
 var _pending: Array[Vector2i] = []
@@ -111,8 +110,8 @@ func setup(world: Node3D, trees: Array) -> void:
 	_mesh = leaf_mesh()
 	_clusters = _cluster_count()
 	_distance = _draw_distance()
-	# A sidecar supplies native buffers instead of source trees. Neither
-	# path should create thousands of distant nodes before the first frame.
+	# Each cell has either a complete baked buffer or its ordered source
+	# trees. A crown can straddle the edge of the precomputed area.
 	if Graphics.cloud_mode():
 		var path := OS.get_environment("LD_CLOUD_LITTER_CACHE")
 		if path.is_empty():
@@ -120,10 +119,9 @@ func setup(world: Node3D, trees: Array) -> void:
 		if FileAccess.file_exists(path):
 			_sources = Cache.read_cells(path, Cache.layout_key(world, trees, _clusters))
 			if not _sources.is_empty():
-				_cached = true
 				print("[LITTER] cache hit cells=", _sources.size())
-				return
-			push_warning("[LITTER] Incompatible cache; streaming nearby cells")
+			else:
+				push_warning("[LITTER] Incompatible cache; streaming nearby cells")
 	_placement = Placement.new(world, true)
 	for tree: Vector3 in trees:
 		var low := _cell(tree.x-CROWN, tree.z-CROWN)
@@ -133,7 +131,8 @@ func setup(world: Node3D, trees: Array) -> void:
 				var key := Vector2i(x,z)
 				if not _sources.has(key):
 					_sources[key] = []
-				_sources[key].append(tree)
+				if _sources[key] is Array:
+					_sources[key].append(tree)
 
 func _distance_squared(key: Vector2i) -> float:
 	return _centre.distance_squared_to((Vector2(key)+Vector2(.5,.5))*CELL)
@@ -182,7 +181,7 @@ func update_focus(focus: Vector3, budget_us := 0) -> void:
 	# next tick. A teleport can discard partial work without attaching it.
 	while not _pending.is_empty() and Time.get_ticks_usec() < deadline:
 		var key: Vector2i = _pending.back()
-		if _cached:
+		if _sources[key] is PackedFloat32Array:
 			_resident[key] = _add_batch(_world, key, _mesh, _distance, [], _sources[key])
 			_pending.pop_back()
 			continue

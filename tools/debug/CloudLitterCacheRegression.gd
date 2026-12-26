@@ -41,7 +41,7 @@ func run() -> void:
 		push_error("Supply a new LD_CLOUD_LITTER_CACHE test path")
 		quit(1)
 		return
-	var trees := [Vector3(150,0,150), Vector3(179,0,148), Vector3(163,1,167)]
+	var trees := [Vector3(150,0,150), Vector3(179,0,148), Vector3(162,1,150)]
 	var focus: Vector3 = trees[0]
 	var world := World.new()
 	root.add_child(world)
@@ -52,11 +52,14 @@ func run() -> void:
 	world.free()
 	world = World.new()
 	root.add_child(world)
-	trees.append(Vector3(-160,0,-160))
+	trees.append(Vector3(-220,0,-220))
 	var key := Cache.layout_key(world, trees, 72)
 	await Litter.build(world, trees)
 	var baked := Baker.buffers_from(world)
 	check(baked.size() > original.size() and world.placements == 288, "Only the baker builds the distant grove")
+	var window := Baker.BakeWorld.entry_window(trees, 2)
+	var partial := Baker.buffers_from(world, window)
+	check(window.end.x == 160 and partial.size() == 1, "Keep the complete entry cell, not the outer part of its neighbour's crown")
 	check(Cache.write_cells(path, key, baked) == OK, "Bake stores native transform and color buffers")
 	world.free()
 	world = World.new()
@@ -88,5 +91,22 @@ func run() -> void:
 	var fallback := await _nearby(world, trees, focus)
 	check(world.placements == 216 and fallback == original, "Damaged cache falls back without building distant cells")
 	world.free()
+	# An entry cache can cover only part of a grove. One crown can feed
+	# both a cached cell and a neighbouring cell generated during travel.
+	var mixed_path := path + ".mixed"
+	check(Cache.write_cells(mixed_path, key, partial) == OK, "Write partial entry cache")
+	OS.set_environment("LD_CLOUD_LITTER_CACHE", mixed_path)
+	world = World.new()
+	root.add_child(world)
+	var mixed := await _nearby(world, trees, focus)
+	check(mixed == original and world.placements > 0 and world.placements < 216, "Only missing cells are generated, with identical buffers")
+	world._leaf_litter.update_focus(trees.back(), 100000)
+	await process_frame
+	check(Baker.buffers_from(world) == distant, "Travel beyond the cache keeps every leaf")
+	world._leaf_litter.update_focus(focus, 100000)
+	await process_frame
+	check(Baker.buffers_from(world) == original, "Returning across the cache edge never duplicates a leaf")
+	world.free()
+	OS.set_environment("LD_CLOUD_LITTER_CACHE", path)
 	print("CLOUD_LITTER_CACHE cells=", original.size(), " errors=", failures)
 	quit(0 if failures == 0 else 1)

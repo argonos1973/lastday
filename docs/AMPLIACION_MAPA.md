@@ -1,8 +1,8 @@
 # LAST DAY: ampliación del mapa por fases
 
-**Fases 2C a 5 validadas en local.** Desde Cima puedes ir al lago, cruzar las minas y bajar a Valdebruma por la presa. Desde allí puedes seguir hasta La Ferrera y el aeropuerto de La Vega, rodear el pantano y volver por las granjas. En el este hay once islas. La cordillera es verde, sin nieve permanente.
+**Mundo conectado: fases 2C a 5.** Desde Cima puedes ir al lago, cruzar las minas y bajar a Valdebruma por la presa. Desde allí puedes seguir hasta La Ferrera y el aeropuerto de La Vega, rodear el pantano y volver por las granjas. En el este hay once islas. La cordillera es verde, sin nieve permanente.
 
-El plano representa el **mundo de desarrollo, no una publicación en Cloud**. Abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`. Las coordenadas se dan en metros, con el norte arriba (Z decreciente). Consulta también la [guía de vehículos y helicópteros](HELICOPTERO.md).
+El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`. Las coordenadas se dan en metros, con el norte arriba (Z decreciente). Consulta también la [guía de vehículos y helicópteros](HELICOPTERO.md).
 
 ![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y las dos bocas de la mina.](AMPLIACION_MAPA.jpg)
 
@@ -39,6 +39,8 @@ En el antiguo borde este, `X=384`, el terreno físico y la guía de costa ahora 
 
 La cordillera debe parecerse al resto del mundo: bosque mixto y coníferas, claros irregulares, praderas verdes, matorral, musgo y roca donde la pendiente lo exija. Las cotas altas no serán blancas por defecto. Se permiten pedregales, crestas desnudas puntuales y clima frío/ventoso, pero **no campos de nieve ni cumbres alpinas blancas**.
 
+En Cloud se precalculan las celdas de hojarasca cercanas a la aldea que caben en la caché de entrada. Al viajar fuera de esa zona, el cliente genera las demás a medida que te acercas. Ambas rutas usan la misma densidad y colocación, incluso si la copa de un árbol cruza el límite de la caché.
+
 ## Fases revisadas
 
 | Fase | Objetivo | Contenido | Estado |
@@ -47,11 +49,11 @@ La cordillera debe parecerse al resto del mundo: bosque mixto y coníferas, clar
 | 1 | Valle occidental, bosque, presa y embalse | Valdebruma, vado, aserradero, cascadas, esclusa y San Miguel | Realizada |
 | 2A | **Corregir el primer valle** | Eliminar nieve permanente, reforestar el valle, corregir palos del refugio y hacer visible la bifurcación desde la carretera de Cima | Realizada |
 | 2B | **Desagüe del lago y costa norte** | Salida al estuario existente, franja costera y mar ampliado | Realizada; revisión de riberas en 2C |
-| 2C | **Cordillera oeste y minas** | Ruta refugio–minas–Base Lince–presa, riberas y regreso por Valdebruma | Validada en local |
-| 2D | **Cordillera completa y observatorio** | Rutas altas, refugios forestales, fauna y Peña Alta | Validada en local |
-| 3 | Ciudad industrial y aeropuerto | Dos accesos a La Ferrera y La Vega | Validada en local |
-| 4 | Llanuras y pantanos del sur | Circuito por Junquera, La Sauceda y Salinas | Validada en local |
-| 5 | Océano y archipiélago exterior | Seis islas al este de Faro y Aguja | Validada en local |
+| 2C | **Cordillera oeste y minas** | Ruta refugio–minas–Base Lince–presa, riberas y regreso por Valdebruma | Realizada |
+| 2D | **Cordillera completa y observatorio** | Rutas altas, refugios forestales, fauna y Peña Alta | Realizada |
+| 3 | Ciudad industrial y aeropuerto | Dos accesos a La Ferrera y La Vega | Realizada |
+| 4 | Llanuras y pantanos del sur | Circuito por Junquera, La Sauceda y Salinas | Realizada |
+| 5 | Océano y archipiélago exterior | Seis islas al este de Faro y Aguja | Realizada |
 
 ## Fase 2A — corrección del valle actual
 
