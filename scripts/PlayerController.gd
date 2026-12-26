@@ -656,6 +656,7 @@ var is_sleeping_on_bed := false
 var _sleep_recovery_needed := true
 var _saved_collision_mask := 0xFFFFFFFF
 var _bed_sleep_position := Vector3.ZERO
+var _bed_yaw_locked := false
 var is_sitting := false
 var rowing_boat: Node3D
 var _boat_local_offset := Vector2.ZERO
@@ -2658,7 +2659,11 @@ func _input(event: InputEvent) -> void:
 					if _is_aiming and _has_rifle_equipped():
 						_on_game_mouse_button_pressed(event)
 					else:
-						var closest := 9.5 if rowing_boat.has_method("flight_controls") and not rowing_boat.road_vehicle else 3.0
+						var closest := 3.0
+						if rowing_boat.has_method("flight_controls"):
+							closest = 5.0 if rowing_boat.road_vehicle else 9.5
+							if rowing_boat.vehicle_kind == "apache":
+								closest = 15.5
 						_rowing_view_dist = maxf(_rowing_view_dist - 0.8, closest)
 					return
 				elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -2715,7 +2720,7 @@ func _input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT and _is_aiming:
 			_toggle_aim()
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not _aerial_camera:
-		if is_sleeping_on_bed and SouthCaves.on_cot(_bed_sleep_position):
+		if is_sleeping_on_bed and _bed_yaw_locked:
 			return
 		rotate_y(-event.relative.x * mouse_sensitivity)
 		_turn_input = clamp(event.relative.x, -80.0, 80.0)
@@ -8435,9 +8440,13 @@ func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 	_rifle_in_hands = false
 	if on_bed:
 		is_sleeping_on_bed = true
-		_bed_sleep_position = bed_pos
-		global_position = bed_pos
-		if SouthCaves.on_cot(bed_pos):
+		var bed := BedInteractable.fixed_at(self, bed_pos)
+		_bed_sleep_position = bed.bed_position if bed != null else bed_pos
+		global_position = _bed_sleep_position
+		_bed_yaw_locked = bed != null or SouthCaves.on_cot(bed_pos)
+		if bed != null:
+			rotation.y = bed.sleep_yaw
+		elif _bed_yaw_locked:
 			rotation.y = SouthCaves.cot_yaw(bed_pos)
 		if collision_mask != 0:
 			_saved_collision_mask = collision_mask
@@ -13715,8 +13724,10 @@ func _update_sailing_pose() -> void:
 			# La cámara no puede usar la raíz de la pose: queda junto al costado
 			# del casco y se metería en la pared. Desde el pasillo se ve el cuerpo
 			# entero en la litera sin atravesar el mástil ni el mamparo.
-			camera.global_position = view * (pillow + Vector3(inward * .72, .92, -.68))
-			camera.look_at(view * (pillow + Vector3(inward * .10, .12, .30)), view.basis.y)
+			var eye: Vector3 = pose.get("bunk_eye",pillow + Vector3(inward * .72, .92, -.68))
+			var focus: Vector3 = pose.get("bunk_focus",pillow + Vector3(inward * .10, .12, .30))
+			camera.global_position = view * eye
+			camera.look_at(view * focus, view.basis.y)
 		return
 	if rowing_boat.has_method("deck_command") and _sailing_ik.is_empty():
 		_ensure_sailing_ik()
@@ -13773,6 +13784,9 @@ func _update_sailing_pose() -> void:
 			follow.origin = base.origin.lerp(view.origin, .58)
 		var desired := follow * Vector3(sin(_rowing_view_yaw) * _rowing_view_dist, _rowing_view_height, cos(_rowing_view_yaw) * _rowing_view_dist)
 		var pivot := follow * Vector3(0, 2.1, -.6)
+		if _flight_view != null and rowing_boat.road_vehicle:
+			# See over the roof and keep the rear tyres in shot at the default zoom.
+			pivot = follow * Vector3(0, 2.68 if rowing_boat.vehicle_kind == "van" else 2.28, -1.0)
 		var query := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
 		query.exclude = [get_rid(), rowing_boat.get_rid()]
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
@@ -13948,8 +13962,18 @@ func begin_rowing(boat: Node3D) -> void:
 		_pitch = deg_to_rad(-12.0)
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
-		_rowing_view_dist = 7.8 if boat.road_vehicle else 12.5
-		_rowing_view_height = 3.9 if boat.road_vehicle else 5.2
+		_rowing_view_dist = 8.35 if boat.road_vehicle else 12.5
+		_rowing_view_height = 4.95 if boat.road_vehicle else 5.2
+		if boat.vehicle_kind == "jeep":
+			_rowing_view_dist = 6.15
+			_rowing_view_height = 3.95
+		elif boat.vehicle_kind == "van":
+			_rowing_view_dist = 8.9
+			_rowing_view_height = 5.65
+		elif boat.vehicle_kind == "apache":
+			# Leave the long tail clear for the passengers' orbit as well.
+			_rowing_view_dist = 18.5
+			_rowing_view_height = 7.6
 		# Stow only the rendered gear, for both local and remote pilots.
 		if is_instance_valid(third_person_back_item_root) and third_person_back_item_root.visible:
 			_flight_stowed_gear = third_person_back_item_root

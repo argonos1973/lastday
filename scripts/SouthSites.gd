@@ -109,7 +109,7 @@ func _bay(p: Vector3, number: int, hangar: bool, yaw := 0.0) -> void:
 	Airbase.roof_collision(root,Vector3.ZERO,hangar)
 	if not _server:
 		Sites.Art.place(root,"BarrelRoof" if hangar else "Sawtooth",Vector3.ZERO,0,1400)
-	_label(root,("V G A   /   " if hangar else "F E   /   ")+"%02d"%number,Vector3(0,top+.39,-d-.41),.49)
+	_label(root,("V G A   /   " if hangar else "F E   /   ")+"%02d"%number,Vector3(0,top+.39,-d-.56),.49)
 
 func _furniture(root: StaticBody3D, model: String, at: Vector3, yaw := 0.0) -> void:
 	var size := Vector3(3.65,1.12,.85) if model=="ConcourseSeats" else Vector3(4.9,1.16,1.23)
@@ -142,6 +142,14 @@ func _block(number: int) -> void:
 			for i in 3:
 				Sites.solid(root,Vector3(0,11.6+i*1.23,-5.5),Vector3(14-3*i,1.53,6.4))
 			Sites.solid(root,Vector3(0,9,-8.6),Vector3(7,10,1.8))
+	if not _server:
+		# Shade only the shop windows; keep the full central opening clear.
+		if spec[2] in ["ECONOMATO","VIAJEROS","CORREOS"]:
+			for x in [-14.24,-10.68,-7.12,7.12,10.68,14.24]:
+				Sites.Art.place(root,"Arcade",Vector3(x,3.38,-8.19),PI,185)
+		if model=="Dispensary":
+			for x in [-10.68,10.68]:
+				Sites.Art.place(root,"Balconette",Vector3(x,4.704,-8.112),PI,165)
 	_furniture(root,"TicketDesk",Vector3(-7,0,3))
 	_furniture(root,"ConcourseSeats",Vector3(12,0,-3),PI)
 	_label(root,spec[2],Vector3(0,3.6,-10.53),.42)
@@ -248,7 +256,7 @@ func install(world: Node3D, server: bool) -> void:
 			var tree := hut(i)+Vector3((j*2-1)*7,0,5)
 			if Roads.distance_to_road(tree)>7:
 				tree.y = world._get_ground_height(tree)
-				world._create_fruit_tree(tree,j)
+				world._create_fruit_tree(tree,j,true)
 	for spec in SIGNS:
 		Signs._install_marker(world,server,"SouthernSign",spec[0],spec[1],[[spec[2],1.68],[spec[3],1.30]])
 	for i in Roads.FISHING.size():

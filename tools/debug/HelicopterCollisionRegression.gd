@@ -74,10 +74,14 @@ func _route(server: bool) -> void:
 	world.add_child(tower)
 	world._create_invisible_collision_box("Roof",Vector3(-70,6,0),Vector3(20,.5,20),4)
 	world._create_invisible_collision_box("Pole",Vector3(-113,8,2.4),Vector3(.35,20,.35))
+	var slope := Vector3(-2460,139,-1200)
+	world._create_invisible_collision_box("Slope",slope,Vector3(40,1,64)).rotation.x = .10
 	var tree := Vector3(150,0,90)
 	var transform := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*1.5),tree)
 	world._register_tree_in_grid({"pos":tree,"id":342,"variant_idx":0,"mm_transform":transform})
 	Trees.register_extra(world,Vector3(90,36,-20),0,1.1)
+	var pine := Vector3(-2540,150,-1200)
+	Trees.register_extra(world,pine,Trees.WIND_PINE,10.0)
 	heli = H.new()
 	heli.position = Vector3(820,4.22,690)
 	world.add_child(heli)
@@ -116,6 +120,18 @@ func _route(server: bool) -> void:
 	check(events == 0 and heli.position.z < tree.z, "clear passage over canopy")
 	fly(Vector3(90,41,3),fast,FORWARD)
 	check(events == 1 and heli.position.z > -16, "alpine trees outside chopping index")
+	fly(slope+Vector3(0,2,14),fast,FORWARD)
+	check(heli.position.z > slope.z-10 and heli.health == H.MAX_HEALTH,
+		"A skid grazing a 10% grade is not a 32 m/s head-on collision")
+	fly(pine+Vector3(0,9.85,19),fast,FORWARD)
+	check(events > 0 and heli.health < H.MAX_HEALTH and heli.health > H.MAX_HEALTH*.5,
+		"A swept contact with the flexible treetop is not a concrete wall")
+	fly(pine+Vector3(0,10.25,19),fast,FORWARD)
+	check(events == 0 and heli.position.z < pine.z and heli.health == H.MAX_HEALTH,
+		"Passing above the actual tip leaves the hull intact")
+	fly(pine+Vector3.UP*29,Vector3.UP*8,Vector4(0,0,0,1),540)
+	check(heli.position.y > 290 and heli.position.y <= H.ALTITUDE_LIMIT and heli.health == H.MAX_HEALTH,
+		"Climb across the former ceiling and clear the 272 m northern canopy")
 	fly(Vector3(-70,10,0),Vector3.DOWN*5.2,DOWN)
 	check(events == 0 and heli.landed and heli.health==H.MAX_HEALTH and absf(heli.position.y - 6.52)<.06, "roof layer catches skids without damage")
 	for x in [-4200.0, 490.0, 501.0, 803.0, 2200.0, 5720.0]:

@@ -1,16 +1,17 @@
 # Last Day | Helic&oacute;pteros y veh&iacute;culos terrestres
 
-Un mundo nuevo tiene **seis helic&oacute;pteros y cuatro veh&iacute;culos
+Un mundo nuevo tiene **seis helic&oacute;pteros y cinco veh&iacute;culos
 terrestres**. La [gu&iacute;a del mapa](AMPLIACION_MAPA.md) explica los
 accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 
 | Modelo | D&oacute;nde buscarlo al empezar (X, Z) | Plazas en el juego | Dep&oacute;sito + reserva |
 | --- | --- | ---: | ---: |
 | 3 ET-071 | Cima, Ciudad y Cayo de Pinos | 5 | 820 + 80 L |
-| 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 5 | 820 + 80 L |
+| 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 2 | 820 + 80 L |
 | 2 Humvees | Parque al este de los hangares de Lince | 4 | 95 + 16 L |
 | Pickup Vega | Aserradero de Valdebruma `(-1863,178)` | 4 | 68 + 12 L |
 | Furgoneta Senda | Taller al sur de Ciudad `(111,784)` | 2 | 74 + 12 L |
+| Jeep Willys | Junto al surtidor de La Ferrera `(-4126,2472)` | 3 | 57 + 10 L |
 
 **F** junto a una puerta permite subir. El primero conduce o pilota;
 los dem&aacute;s ocupan las plazas libres. Espera a que se detenga el
@@ -65,12 +66,15 @@ pueden impedir la salida o acortar la visita.
 Al soltar los mandos, el aparato frena y queda en vuelo estacionario.
 Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con
 **Ctrl**. Deja espacio junto a una puerta para poder salir con **F**.
+El techo de vuelo es de **320 m sobre el nivel del mar**, no sobre el suelo.
+En la cordillera hay copas a unos 272 m. Si ves **OBST&Aacute;CULO**,
+frena o gana altura: las palas y la cola pueden chocar antes que la cabina.
 
 - **1**: piloto. La pantalla izquierda indica rotor, velocidad vertical y
   estado del fuselaje. La derecha muestra rumbo, horizonte artificial,
   velocidad horizontal y altitud sobre el nivel del mar.
 - **2**: copiloto. **3** y **4**: ventanillas izquierda y derecha.
-- **5**: cabina trasera. **6**: exterior. Mira alrededor con el rat&oacute;n;
+- **5**: cabina trasera del ET-071 o cola del Apache. **6**: exterior. Mira alrededor con el rat&oacute;n;
   vuelve a pulsar la misma tecla para centrar la vista interior.
 - **0**: vuelve a mostrar la ayuda durante siete segundos.
 
@@ -84,14 +88,21 @@ Desde el refugio del lago, sigue la senda hacia la presa. Tras la mina
 toma el acceso de `(-2416,-1072)`. Si vienes de Valdebruma, entra por
 `(-2504,-1144)`. El helipuerto occidental queda libre para visitantes.
 
-- **Bot&oacute;n derecho:** mantenlo pulsado y mueve el rat&oacute;n para apuntar.
-- **Bot&oacute;n izquierdo:** dispara o mantenlo para una r&aacute;faga.
-  Solo dispara el piloto, con combustible y el rotor al menos al 95 %.
+Hay **dos plazas**: piloto detr&aacute;s y copiloto delante. Las teclas de
+c&aacute;mara cambian la vista, no el asiento. Solo dispara el piloto,
+con combustible, munici&oacute;n y el rotor al menos al 95 %.
+
+- **6, vista exterior:** mueve el rat&oacute;n para apuntar con la ret&iacute;cula
+  y haz clic izquierdo para disparar. Mant&eacute;n el clic para una r&aacute;faga.
+- **Bot&oacute;n derecho:** activa la mira con zoom mientras lo mantienes
+  pulsado. Es opcional. Al soltarlo recuperas la vista anterior.
 - **Rearme:** aterriza a menos de 5 m del centro de cualquiera de las cuatro
   plataformas de Lince. Permanece al mando sin disparar durante 5 segundos
   para recuperar los 120 proyectiles. Repostar en otro lugar no repone munici&oacute;n.
 
-El servidor calcula el disparo y el primer impacto. El metal produce
+El servidor simula la trayectoria de cada proyectil, con ca&iacute;da y
+resistencia del aire. La comprobaci&oacute;n empieza dentro del ca&ntilde;&oacute;n:
+no se puede disparar a trav&eacute;s de una pared pegada al morro. El metal produce
 chispas, el agua levanta una columna y un impacto en tierra levanta polvo.
 El da&ntilde;o de la explosi&oacute;n disminuye con la distancia y una pared
 puede bloquearlo. Un veh&iacute;culo destruido puede hacer estallar otro;
@@ -103,9 +114,14 @@ Conduce con **W/S**, gira con **A/D** y frena con **Espacio**. El rat&oacute;n
 permite mirar alrededor. Los golpes fuertes contra obst&aacute;culos da&ntilde;an
 el veh&iacute;culo; un roce no equivale a destruirlo.
 
+La **Vega** lleva dos filas de asientos y caja abierta. En el **Jeep Willys**
+hay dos plazas delanteras y una trasera entre las ruedas. No tiene techo.
+En la **Senda** las vistas **3** y **4** muestran el interior y la cama.
+
 Para hacer una camper, sube al volante de la **Senda** y pulsa **C** con
 la furgoneta parada junto al surtidor **FUEL** del taller o de otra
-estaci&oacute;n. La conversi&oacute;n se conserva. Despu&eacute;s puedes
+estaci&oacute;n. La conversi&oacute;n se conserva. La puerta corredera se
+abre al parar y se cierra al arrancar. Despu&eacute;s puedes
 aparcar fuera del taller y pulsar **B** para dormir a cubierto. Pulsa **B**
 de nuevo para despertar. No se puede conducir mientras se usa la cama.
 En multijugador, si pierdes la conexi&oacute;n mientras duermes, tu personaje
@@ -114,11 +130,19 @@ reinicio del servidor, recuperas la cama. Al salir o morir la dejas libre.
 
 ## Combustible y guardado
 
-El conductor o piloto pulsa **R** estando detenido o en tierra. Cerca de
-un surtidor o de una plataforma de servicio se rellenan el dep&oacute;sito
-y la reserva. Fuera de servicio, **R** solo trasvasa la reserva que quede.
+El indicador del surtidor muestra los litros del dep&oacute;sito y de la
+reserva. La barra avisa al llegar al 15 %. Para repostar:
+
+1. Sigue la flecha y la distancia a **FUEL**. Frena o aterriza a la altura
+   del surtidor o de la plataforma de servicio, a no m&aacute;s de 22 m.
+2. Sin salir del veh&iacute;culo, pulsa **R** cuando aparezca **Repostar + reserva**.
+   Solo puede hacerlo el conductor o piloto. **Repostado** confirma que han subido los litros.
+3. Fuera de una estaci&oacute;n, **R** con el veh&iacute;culo parado solo
+   pasa al dep&oacute;sito el combustible disponible en la reserva.
+
 Hay combustible en Lince, en Valdebruma, junto a la mina y el observatorio,
-en La Ferrera, en La Vega y en las ocho paradas del sur.
+en el taller de Ciudad, en La Ferrera, en La Vega, en las ocho paradas
+del sur y en los helipuertos de origen de los ET-071.
 
 Si se agota el combustible en vuelo, el aparato desciende en
 autorrotaci&oacute;n. Busca suelo seco y despejado. El juego guarda por
@@ -135,7 +159,7 @@ y la conversi&oacute;n de la Senda.
 | Cayo de Pinos | `RescueHelicopter` | `rescue_helicopter` | Sin cambios |
 
 Los otros identificadores son `apache_1` a `apache_3`, `humvee_1`,
-`humvee_2`, `vega_1` y `senda_1`. Si un veh&iacute;culo no figura en una
+`humvee_2`, `vega_1`, `senda_1` y `jeep_1`. Si un veh&iacute;culo no figura en una
 partida anterior, aparece en su base. Un reinicio devuelve cada vuelo al &uacute;ltimo punto de aterrizaje
 seguro; los restos de un aparato destruido permanecen donde se estrell&oacute;.
 En multijugador, al reconectar un pasajero se recuperan su aparato y su asiento.
@@ -143,23 +167,30 @@ El servidor simula cada vuelo y transmite los cuatro ejes. Cada cliente mueve
 las piezas del GLB y usa sus anclajes para las manos y los pies. Solo el
 piloto local necesita las pantallas en vivo.
 
-Para regenerar el modelo con Blender 4.2 y Godot 4.7, ejecuta desde la
-carpeta del proyecto:
+Los modelos de carretera y el Apache se ajustan a la altura visible del
+personaje sin modificar el jugador. La Vega y la Senda se generan en Blender.
+Para adaptar los otros tres modelos se necesitan los originales en la ra&iacute;z:
+`ah-64djp_with_agm-114k_hellfire.glb`, `ukrainian_modified_humvee.glb` y
+`jeep_willy_-_wyend.glb`. `adapt_lince_models.py` los lee sin modificarlos.
+Los [cr&eacute;ditos y licencias](../THIRD_PARTY_ASSETS.md#vehicles) se
+pueden consultar tambi&eacute;n desde el engranaje del men&uacute; de inicio.
+
+Para regenerar la flota con Blender 4.2 y Godot 4.7, ejecuta desde la ra&iacute;z:
 
 ```sh
 export TMPDIR=/Volumes/copia/Temporales/lastday_tmp
 GODOT=work/godot4.7/Godot.app/Contents/MacOS/Godot
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/create_rescue_helicopter.py
-for model in apache humvee vega senda; do
+for model in apache humvee jeep vega senda; do
   /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
     --python-exit-code 1 --python tools/blender/create_lince_fleet.py -- "$model"
 done
 "$GODOT" --headless --path . --import
 ```
 
-Conserva junto al GLB las dos texturas que extrae Godot
-(`PinosWoodland` y `PinosCanvas`) y sus archivos `.import`.
+Conserva las texturas que extrae Godot junto a los modelos generados y sus
+archivos `.import`. El Apache, el Humvee y el Jeep llevan los mapas integrados.
 
 ```sh
 "$GODOT" --headless --path . --script tools/debug/HelicopterRegression.gd
@@ -175,9 +206,14 @@ Conserva junto al GLB las dos texturas que extrae Godot
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
+"$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --websocket
 "$GODOT" --headless --path . --script tools/debug/HelicopterDamageRegression.gd
+"$GODOT" --headless --path . --script tools/debug/HelicopterCollisionRegression.gd
+"$GODOT" --headless --path . --script tools/debug/HelicopterBotRegression.gd
+"$GODOT" --headless --path . --script tools/debug/FrontierAccessRegression.gd
 "$GODOT" --path . --script tools/debug/HelicopterPresentationRegression.gd
-"$GODOT" --path . --script tools/debug/LinceClientRegression.gd
+"$GODOT" --path . --script tools/debug/LinceClientRegression.gd -- --preview-output="$PWD/build/tmp/flota-real/lince"
+"$GODOT" --path . --script tools/debug/SouthPlainsClientRegression.gd -- --preview-output="$PWD/build/tmp/flota-real/sur"
 ```
 
 La prueba con ventana usa el personaje real y guarda las capturas en
@@ -197,13 +233,20 @@ No escribe partidas.
 
 Las pruebas de red e impactos usan ENet local para comprobar los mandos,
 los pasajeros y los da&ntilde;os en aparatos distintos. La de tripulaci&oacute;n
-cubre las cinco plazas, la negativa del sexto ocupante, las salidas sin
-apilar cuerpos y la reconexi&oacute;n en los tres aparatos. `BotFlightRegression`
+cubre las cinco plazas del ET-071, la negativa del sexto ocupante, las salidas sin
+apilar cuerpos y la reconexi&oacute;n. Tambi&eacute;n comprueba que una partida antigua
+no a&ntilde;ada asientos al Apache. `BotFlightRegression`
 comprueba el viaje de ida y vuelta entre Cayo y tierra firme, los viajes
 interrumpidos y la carga de partidas anteriores.
 
-`FleetNetworkRegression` usa un servidor y dos clientes en bucle local:
-comprueba la autoridad del piloto, el impacto y la cobertura, el repostaje
-y la camper. `HelicopterPresentationRegression` mide el giro de ambos
+`FleetNetworkRegression` conecta hasta tres clientes a un servidor local por
+ENet o, con `--websocket`, por WebSocket. Comprueba que el tercer jugador
+no pueda subir al Apache, pero s&iacute; conducir el Jeep, y que la Vega y el
+Humvee conserven su combustible por separado. Tambi&eacute;n verifica la
+autoridad del piloto, los impactos, el repostaje y la cama de la Senda.
+`HelicopterPresentationRegression` mide el giro de ambos
 rotores y la mezcla de sonido. `LinceClientRegression` usa la escena
-renderizada, las puertas, los mandos, la mira y la cama reales.
+renderizada, las puertas, los mandos, el disparo exterior, la mira y la cama.
+`FrontierAccessRegression` recorre las entradas, camas y garajes en el
+mapa completo. `SouthPlainsClientRegression` comprueba las copas de los
+frutales y la postura al dormir y recargar una partida en las caba&ntilde;as.

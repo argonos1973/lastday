@@ -13,7 +13,7 @@ func run() -> void:
 	world.survivor_bot_mgr = mgr
 	mgr.world = world
 	mgr.set_process(false)
-	check(world.has_node("BaseLince") and world.helicopters.size()==6 and world.ground_vehicles.size()==4, "Missing base or fleet")
+	check(world.has_node("BaseLince") and world.helicopters.size()==6 and world.ground_vehicles.size()==5, "Missing base or fleet")
 	if failures == 0:
 		for vehicle in world.helicopters.values()+world.ground_vehicles.values():
 			vehicle.set_physics_process(false)
@@ -75,9 +75,9 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 	for i in 3:
 		var heli: Attack = world.helicopters["apache_%d" % (i+1)]
 		var pad := Site.pad(i)
-		var door := heli.to_global(heli.COCKPIT_DOORS[0])
+		var door := heli.to_global(Site.APACHE_DOOR)
 		pilot.position = pad+Vector3(8,.05,18)
-		var approach := pilot.move_and_collide(Vector3(0,0,-19.23))
+		var approach := pilot.move_and_collide(Vector3(0,0,Site.APACHE_DOOR.z-18))
 		check(not approach and not pilot.move_and_collide(door-pilot.position) and pilot._nearby_rowboat()==heli,
 			"Reach the Apache door from the service lane: "+heli.boat_id)
 		pilot._interact()
@@ -133,7 +133,7 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 			"Shell splashes at the surface instead of detonating on the bed: "+str(contact))
 	mgr._spawn_bot(mgr.BOT_CONFIGS[0])
 	var bot: Dictionary = mgr.bots[901]
-	bot.proxy.position = first.to_global(first.COCKPIT_DOORS[0])
+	bot.proxy.position = first.to_global(Site.APACHE_DOOR)
 	check(not first.reserve_for_bot(901) and not first.try_board(901) and not mgr.flight_travel._available(first,901),
 		"Explorers cannot reserve attack aircraft")
 	check(first.apply_hull_damage(120,2),"Live hull damage")
@@ -145,6 +145,12 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 	check(first.position.distance_to(Site.pad(0))<.06 and first.ammo==first.CAPACITY-1
 		and first.health==first.MAX_HEALTH-120 and world.helicopters.apache_2.health==first.MAX_HEALTH,
 		"Restart keeps independent position, hull and ammunition")
+	var door := first.to_global(Site.APACHE_DOOR)
+	check(first.restore_rider(2,{"boat_id":first.boat_id,"seat":0,"return":[door.x,door.y,door.z]})
+		and first.occupant==0 and first.has_crew(2),"Restore the copilot without a pilot")
+	check(mgr.get_full_web_status().helicopters.apache_1.occupied,"Monitor keeps the copilot-only Apache occupied")
+	check(first.try_exit(2) and not mgr.get_full_web_status().helicopters.apache_1.occupied,
+		"Monitor clears the Apache when the last person gets out")
 
 func _drive_route(truck: Truck, route: Array[Vector3], step := STEP, throttle := .35) -> void:
 	var next := 0
@@ -215,7 +221,8 @@ func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
 		var second: Truck = world.ground_vehicles.humvee_2
 		first.apply_hull_damage(120,2)
 		var status := mgr.get_full_web_status()
-		check(status.ground_vehicles.size()==4 and status.ground_vehicles.humvee_1.health==480
+		check(status.ground_vehicles.size()==5 and status.ground_vehicles.humvee_1.health==480
+			and status.ground_vehicles.jeep_1.kind=="jeep" and status.ground_vehicles.jeep_1.fuel==57
 			and status.helicopters.size()==6 and status.helicopters.apache_2.ammo==119,"Monitor tracks both fleets")
 		check(status.boats.size()==world.east_boats.size()+1 and status.boats.has("lake")
 			and status.boats.get("eastlarge",{}).get("kind")=="cruiser" and status.boats.get("eastsail",{}).get("kind")=="sail"
@@ -249,17 +256,26 @@ func _civilians(world: World) -> void:
 	world.player = actor
 	actor.stats.set_process(false)
 	await physics_frame
-	for id: String in ["senda_1","vega_1"]:
+	for id: String in ["senda_1","vega_1","jeep_1"]:
 		var vehicle: Truck = world.ground_vehicles[id]
 		var at := vehicle.position
 		vehicle.restore_state(JSON.parse_string(JSON.stringify(vehicle.save_state())))
 		check(vehicle.position.distance_to(at)<.001,"First reload keeps all four wheels seated "+id)
-		actor.position = vehicle.to_global(Truck.DOORS[0])
+		actor.position = vehicle.to_global(vehicle._exit_spots[0])
 		actor._interact()
 		check(actor.rowing_boat==vehicle and vehicle.at_depot(),"Drivable civilian access "+id)
 		if actor.rowing_boat!=vehicle:
 			continue
 		var van := id=="senda_1"
+		if id=="jeep_1":
+			check(not world._player_aboard_weather_cover(),"The open Jeep has no weatherproof roof")
+			var berth := {"boat_id":id,"seat":0,"return":[at.x,at.y,at.z]}
+			check(vehicle.restore_rider(22,berth),"Willys front passenger")
+			berth.seat = 1
+			check(vehicle.restore_rider(23,berth),"Willys rear cushion")
+			berth.seat = 2
+			check(not vehicle.restore_rider(24,berth) and vehicle.try_exit(22) and vehicle.try_exit(23)
+				and vehicle.crew_exit[22].distance_to(vehicle.crew_exit[23])>1,"Two separate exits, no additional rear occupant")
 		check(vehicle.service(1,"convert")==van and not vehicle.service(1,"convert"),"Only Senda converts once at a depot")
 		if van:
 			check(vehicle.service(1,"sleep") and vehicle.is_sleeping_aboard(1) and actor.is_sleeping
@@ -277,7 +293,7 @@ func _civilians(world: World) -> void:
 			vehicle.simulate(STEP)
 		var distance := vehicle.position.distance_to(at)
 		print("LINCE ",id," distance=",distance," fuel=",vehicle.fuel," camper=",vehicle.camper)
-		check(distance>5.0 and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
+		check(distance>5.0 and vehicle.health==vehicle.MAX_HEALTH and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
 			and not vehicle.try_exit(1),"Drive, consume fuel and block servicing in motion "+id)
 		vehicle.accept_input(1,Vector4(0,0,0,1))
 		for i in 80:

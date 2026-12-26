@@ -155,10 +155,10 @@ static func _outpost(world, server: bool, i: int) -> void:
 	Camp.add_helipad(world,"IslandPad_"+key,pad(i),0)
 	var placard := Label3D.new()
 	placard.text = "%02d   %s"%[i+1,key.to_upper()]
-	placard.position = at+Vector3(0,3.11,-4.17)
+	placard.position = at+Vector3(0,3.24,-4.28)
 	placard.rotation.y = PI
 	placard.font_size = 64
-	placard.pixel_size = .005
+	placard.pixel_size = .004
 	placard.modulate = Color("f1e2b6")
 	placard.visibility_range_end = 100
 	world.add_child(placard)

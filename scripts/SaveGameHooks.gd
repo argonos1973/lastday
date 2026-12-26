@@ -608,8 +608,12 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	player.is_sitting = bool(data.get("sitting", false))
 	player.is_prone = bool(data.get("prone", false))
 	player.is_crouching = bool(data.get("crouching", false))
-	if bool(data.get("sleeping", false)) and SouthCaves.inside(player.global_position):
-		player.start_sleep(player.global_position, SouthCaves.on_cot(player.global_position))
+	if bool(data.get("sleeping", false)):
+		var pos: Vector3 = player.global_position
+		if SouthCaves.inside(pos):
+			player.start_sleep(pos, SouthCaves.on_cot(pos))
+		elif BedInteractable.fixed_at(player, pos) != null:
+			player.start_sleep(pos, true)
 	# Restore _initializing flag
 	player.set("_initializing", prev_init)
 

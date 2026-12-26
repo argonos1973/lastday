@@ -7,6 +7,8 @@ const REACH := 23.0 # tail + scaled crown + movement between refreshes
 const FOREST := 0
 const BIRCH := 1
 const BIRCH_WEIGHT := .08
+const FRUIT := 2
+const FRUIT_RADIUS := 1.9
 const PINE := 3
 const WIND_PINE := 4
 const FIR := 5
@@ -36,11 +38,20 @@ func _init() -> void:
 	_profiles = [
 		_hull([Vector2(.33,0), Vector2(2.55,3.0), Vector2(1.6,8.0), Vector2(.16,TOP[0])]),
 		_hull([Vector2(.25,0), Vector2(.76,3.2), Vector2(.65,5.1), Vector2(.1,TOP[1])]),
-		_hull([Vector2(.25,0), Vector2(1.9,2.3), Vector2(1.4,3.4), Vector2(.32,TOP[2])]),
-		_hull([Vector2(.025,0), Vector2(.28,.18), Vector2(.27,.68), Vector2(.13,TOP[PINE])]),
-		_hull([Vector2(.024,0), Vector2(.33,.24), Vector2(.30,.65), Vector2(.19,TOP[WIND_PINE])]),
-		_hull([Vector2(.022,0), Vector2(.33,.17), Vector2(.21,.58), Vector2(.06,TOP[FIR])]),
+		_hull([Vector2(.25,0), Vector2(FRUIT_RADIUS,2.3), Vector2(1.4,3.4), Vector2(.32,TOP[FRUIT])]),
+		_hull([Vector2(.025,0), Vector2(.21,.18), Vector2(.16,.68), Vector2(.035,TOP[PINE])]),
+		_hull([Vector2(.024,0), Vector2(.23,.24), Vector2(.17,.65), Vector2(.04,TOP[WIND_PINE])]),
+		_hull([Vector2(.022,0), Vector2(.21,.17), Vector2(.13,.58), Vector2(.025,TOP[FIR])]),
 	]
+
+func strike_speed(hit: KinematicCollision3D, speed: float) -> float:
+	# The convex crown stops the rotor, but its upper branches give way.
+	# Hits at trunk height still transmit the full normal speed.
+	var owner_id := shape_find_owner(hit.get_collider_shape_index())
+	var variant := _profiles.find(shape_owner_get_shape(owner_id,0))
+	var tree := shape_owner_get_transform(owner_id)
+	var height: float = (hit.get_position().y-tree.origin.y)/(tree.basis.y.length()*TOP[variant])
+	return speed*lerpf(1.0,.45,smoothstep(.25,.85,height))
 
 static func _hull(rings: Array[Vector2]) -> ConvexPolygonShape3D:
 	var points := PackedVector3Array()

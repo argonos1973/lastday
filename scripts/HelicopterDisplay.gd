@@ -14,6 +14,7 @@ const ALERT := Color("#ff6546")
 
 var heading := 0
 var altitude := 0
+var tandem := false
 var _speed := 0
 var _climb := 0.0
 var _rotor := 0.0
@@ -32,7 +33,7 @@ func _ready() -> void:
 	_screen.add_child(_ink)
 	_ink.draw.connect(_paint)
 	var panel := QuadMesh.new()
-	panel.size = Vector2(FACE) * .001
+	panel.size = Vector2(FACE) * (.00064 if tandem else .001)
 	var glass := StandardMaterial3D.new()
 	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
@@ -41,9 +42,11 @@ func _ready() -> void:
 	mesh = panel
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# A short, warm wash from the ceiling brings out the bezels, harness and hands.
-	for z in [-1.12, .12]:
+	var lamps := [Vector3(0,4.03,-1.87),Vector3(0,3.51,-3.89)] if tandem else \
+		[Vector3(0,2.14,-1.12),Vector3(0,2.14,.12)]
+	for position: Vector3 in lamps:
 		var lamp := OmniLight3D.new()
-		lamp.position = get_parent().transform.affine_inverse() * Vector3(0, 2.14, z)
+		lamp.position = get_parent().transform.affine_inverse() * position
 		lamp.light_color = Color("#ffe7cb")
 		lamp.light_energy = .55
 		lamp.light_specular = .35

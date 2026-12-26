@@ -374,7 +374,7 @@ func _menu_button_style(color: Color, border := Color(0,0,0,0)) -> StyleBoxFlat:
 # izquierda; el panel se posiciona encima en _relayout_menu.
 func _options_tooltip() -> String:
 	if GraphicsSettings.cloud_mode():
-		return GameLang.t("Idioma", "Language")
+		return GameLang.t("Idioma y créditos", "Language and credits")
 	return GameLang.t("Opciones de rendimiento", "Performance options")
 
 func _build_options_button() -> void:
@@ -439,6 +439,32 @@ func _build_options_panel() -> void:
 	if not GraphicsSettings.cloud_mode():
 		_add_performance_options(box)
 	_add_language_option(box)
+	var credits := Button.new()
+	credits.text = GameLang.t("Créditos de vehículos", "Vehicle credits")
+	credits.pressed.connect(_show_vehicle_credits)
+	box.add_child(credits)
+
+func _show_vehicle_credits() -> void:
+	# Keep attribution available offline without loading the three GLBs into the menu.
+	var dialog := AcceptDialog.new()
+	dialog.title = GameLang.t("Créditos de vehículos", "Vehicle credits")
+	dialog.ok_button_text = GameLang.t("Cerrar", "Close")
+	var details := RichTextLabel.new()
+	details.bbcode_enabled = true
+	details.selection_enabled = true
+	details.text = "\n\n".join([
+		"[b]AH-64DJP with AGM-114K Hellfire · Jeyhun1985[/b]\nhttps://sketchfab.com/3d-models/ah-64djp-with-agm-114k-hellfire-ce66d8b260cc453db926138a3f9332ba",
+		"[b]Ukrainian modified Humvee · 42manako[/b]\nhttps://sketchfab.com/3d-models/ukrainian-modified-humvee-e804fc759a744e4f9b96348713d5933a",
+		"[b]Jeep Willy - Wyend · Francesco Coldesina[/b]\nhttps://sketchfab.com/3d-models/jeep-willy-wyend-dfdc3b3be30247b6a28beff6dc944f63",
+		"[b]CC BY 4.0[/b]   https://creativecommons.org/licenses/by/4.0/",
+		GameLang.t("Adaptaciones: escala, asientos, mandos y piezas móviles. En el Jeep también se simplificó la malla y se añadió el cristal del parabrisas.",
+			"Adaptations: scale, seats, controls and moving parts. The Jeep also has a simplified mesh and added windscreen glass."),
+	])
+	dialog.add_child(details)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered_clamped(Vector2i(880,390))
 
 func _add_performance_options(box: VBoxContainer) -> void:
 	var screen_options := OptionButton.new()

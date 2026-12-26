@@ -1,6 +1,8 @@
 extends RayCast3D
 class_name InteractionRaycast
 
+const FlightTrees = preload("res://scripts/FlightTrees.gd")
+
 @export var interaction_distance := 0.5:
 	set(value):
 		interaction_distance = max(0.05, value)
@@ -66,7 +68,7 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	var exclude_rids: Array[RID] = [player.get_rid()]
 	_collect_child_collision_rids(player, exclude_rids)
 	query.exclude = exclude_rids
-	var result: Dictionary = camera.get_world_3d().direct_space_state.intersect_ray(query)
+	var result := _interaction_hit(camera.get_world_3d().direct_space_state, query)
 	var world := player.get_tree().current_scene
 	if direction.y < 0.0 and world != null and world.has_method("west_water_target"):
 		# Stop at the first solid, including a rock or a pier over the water.
@@ -86,6 +88,17 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 				and hit.water_interaction_error(player).is_empty():
 			return hit
 		return null
+	return hit
+
+static func _interaction_hit(space: PhysicsDirectSpaceState3D, query: PhysicsRayQueryParameters3D) -> Dictionary:
+	# Each nearby aircraft streams a second canopy over the solid trunk.
+	# Ignore only those bodies: the flight layer also contains rocks and terrain.
+	var hit := space.intersect_ray(query)
+	while not hit.is_empty() and hit.collider is FlightTrees:
+		var ignored := query.exclude
+		ignored.append(hit.rid)
+		query.exclude = ignored
+		hit = space.intersect_ray(query)
 	return hit
 
 func _find_interactable_owner(node: Object) -> Object:
@@ -259,5 +272,4 @@ static func has_line_of_sight(player: Node3D, target: Node3D) -> bool:
 		exclude_rids.append((target as CollisionObject3D).get_rid())
 		_collect_child_collision_rids(target, exclude_rids)
 	query.exclude = exclude_rids
-	var result: Dictionary = space_state.intersect_ray(query)
-	return result.is_empty()
+	return _interaction_hit(space_state, query).is_empty()

@@ -17,9 +17,9 @@ func _init(pivot: Node3D, main: bool, apache: bool, radius: float) -> void:
 	var azimuths := []
 	if main:
 		for i in 4:
-			azimuths.append((.422 if apache else .252)+i*PI*.5)
+			azimuths.append((-.046 if apache else .252)+i*PI*.5)
 	elif apache:
-		azimuths = [.26,1.51,PI+.26,PI+1.51]
+		azimuths = [.08,1.04,PI+.08,PI+1.04]
 	else:
 		azimuths = [.635,PI+.635]
 	var pitch: float = azimuths[1]-azimuths[0]

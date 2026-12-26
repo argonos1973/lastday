@@ -7,6 +7,7 @@ const Pass = preload("res://scripts/NorthPass.gd")
 const Works = preload("res://scripts/FrontierWorks.gd")
 const CITY := Vector3(111,preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT,784)
 const MILL := West.MILL + Vector3(-23,0,-6)
+const RADIUS := 22.0
 const DEPOTS := [
 	["taller",Vector3(104,0,782)], ["aserradero",West.MILL+Vector3(-30,0,6)],
 	["central",West.POWER+Vector3(-21,0,4)], ["embalse",West.LANDING+Vector3(-22,0,5)],
@@ -46,10 +47,23 @@ static func depot(world, server: bool, id: String, at: Vector3) -> void:
 			plate.visibility_range_end = 80
 			tank.add_child(plate)
 
-static func nearby(world: Node, p: Vector3) -> bool:
+static func in_range(p: Vector3, site: Vector3) -> bool:
+	return absf(p.y-site.y)<2.25 and p.distance_squared_to(site)<=RADIUS*RADIUS
+
+static func closest(world: Node, p: Vector3) -> Vector3:
 	var sites = world.get("fuel_sites")
+	var nearest := Vector3.INF
+	var best := INF
 	if sites is Dictionary:
 		for pos: Vector3 in sites.values():
-			if absf(p.y-pos.y)<2.25 and p.distance_squared_to(pos)<=22.0*22.0:
-				return true
-	return false
+			# An adjacent pump up a slope must not mask a usable level pad.
+			if in_range(p,pos):
+				return pos
+			var distance := p.distance_squared_to(pos)
+			if distance < best:
+				nearest = pos
+				best = distance
+	return nearest
+
+static func nearby(world: Node, p: Vector3) -> bool:
+	return in_range(p,closest(world,p))

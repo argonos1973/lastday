@@ -115,7 +115,7 @@ Hay tres refugios forestales con camas, provisiones y agua. El claro de aterriza
 
 | Trayecto | Cómo recorrerlo |
 | --- | --- |
-| Embalse → La Ferrera | Desde `(-4212,574)`, subir al puerto y seguir al sur hasta `(-4200,2456)`. La fundición, las naves, el surtidor, la bomba y la zona de aterrizaje quedan junto al barrio industrial. |
+| Embalse → La Ferrera | Desde `(-4212,574)`, subir al puerto y seguir al sur hasta `(-4200,2456)`. La fundición, las naves, el surtidor, la bomba y la zona de aterrizaje quedan junto al barrio industrial. El Jeep Willys empieza al lado del surtidor, en `(-4126,2472)`. |
 | La Ferrera → La Vega | Seguir al sur hasta `(-4020,3704)`. La terminal y los cinco hangares están al norte de la pista de 1.200 × 40 m. El helipuerto está en `(-4060,3756)`. |
 | Vuelta corta | Desde La Ferrera, ir al este por Ventorro, Los Llanos y El Encinar. El ramal costero enlaza con la carretera de las granjas en `(65,912)` sin atravesar las colinas. |
 | Vuelta larga | Desde La Vega, seguir por El Canal, La Sauceda y Salinas. La carretera rodea Junquera y vuelve a El Encinar. En Salinas hay un desvío a la playa y una barca. |

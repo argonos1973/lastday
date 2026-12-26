@@ -178,6 +178,10 @@ const server = http.createServer((req,res)=>{
         current = prior;
       }
       async function checkFrontier(suffix) {
+        const beforeJeep = current;
+        current = {...current,ground_vehicles:{...current.ground_vehicles,
+          jeep_1:{kind:"jeep",pos:[-4126,38,2472],rot:0,landed:true,fuel:57}}};
+        await page.waitForFunction(() => lastMapData?.ground_vehicles?.jeep_1?.kind==="jeep");
         for (const region of ["observatorio","llanuras","ferrera","aeropuerto","pantano","archipielago"]) {
           await page.locator(`[data-region="${region}"]`).click();
           const probe = await page.evaluate(region => {
@@ -200,7 +204,7 @@ const server = http.createServer((req,res)=>{
               archipielago:[pier.pos,...islands.flatMap(i=>i.points)]
             }[region];
             const colors = {
-              observatorio:[n.high.observatory], llanuras:[p.stops[6]], ferrera:[p.fuel[0],p.pumps[0]],
+              observatorio:[n.high.observatory], llanuras:[p.stops[6]], ferrera:[p.fuel[0],p.pumps[0],[-4126,2472]],
               aeropuerto:[[x-210,z],[x+245,z]], pantano:[[-1300,3900],[-2000,4032]],
               archipielago:islands.slice(5).map(i=>i.center)
             }[region].map(read);
@@ -209,11 +213,13 @@ const server = http.createServer((req,res)=>{
           assert(probe.framed,`${region} fits ${lang}${suffix}`);
           if (region==="observatorio") assert(probe.colors[0][0]>probe.colors[0][2],"station marker");
           if (region==="ferrera") assert(probe.colors[0][0]>probe.colors[0][2] && probe.colors[1][2]>probe.colors[1][0],"fuel and water");
+          if (region==="ferrera") assert(probe.colors[2][1]>200 && probe.colors[2][2]>175 && probe.colors[2][0]<160,"civilian Jeep by the pump");
           if (region==="aeropuerto") assert(probe.colors.every(([r,g,b])=>r>55 && b>55 && Math.abs(g-b)<35),"runway on both sides");
           if (region==="pantano") assert(probe.colors.every(([r,g,b])=>b>g && g>r),"marsh channels");
           if (region==="archipielago") assert(probe.colors.every(([r,g,b])=>g>r && g>b),"outer island interiors");
           await card.screenshot({path:`${output}/${region}${suffix}-${lang}.png`});
         }
+        current = beforeJeep;
         const select = page.locator("#mapIsland");
         const options = await select.locator("option").allTextContents();
         assert.equal(options.length,12);

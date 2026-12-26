@@ -550,7 +550,7 @@ function drawNorthLandmarks(ctx, toScreen) {
 function drawLinceVehicles(ctx,toScreen,data) {
   const scale = toScreen(1,0)[0]-toScreen(0,0)[0];
   for (const [id,v] of Object.entries({...data.helicopters,...data.ground_vehicles})) {
-    const civil = v?.kind === "van" || v?.kind === "pickup";
+    const civil = v?.kind === "van" || v?.kind === "pickup" || v?.kind === "jeep";
     const truck = v?.kind === "humvee" || civil;
     if ((!truck && v?.kind !== "apache") || !v.pos) continue;
     const [x,z] = toScreen(v.pos[0],v.pos[2]);
@@ -584,7 +584,7 @@ function drawLinceVehicles(ctx,toScreen,data) {
     ctx.restore();
     const number = id.split("_").at(-1);
     if (scale >= .7 || v.occupied) {
-      const model = v.camper ? "Senda Camper" : v.kind === "van" ? "Senda" : "Vega";
+      const model = v.camper ? "Senda Camper" : v.kind === "van" ? "Senda" : v.kind === "jeep" ? "Jeep Willys" : "Vega";
       let label = civil ? model : truck ? (scale < 4 && !v.occupied ? `V${number}` : `Humvee ${number}`)
         : (scale < 1.6 && !v.occupied ? `A${number}` : `Apache ${number}`);
       if (Number.isFinite(v.fuel) && (v.occupied || scale > 5)) label += ` · ${v.fuel} L`;

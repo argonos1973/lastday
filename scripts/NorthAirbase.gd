@@ -19,6 +19,7 @@ const HANGAR_HALF := Vector2(14,14)
 const HANGAR_Z := 39.0
 const PARK_POS_Z := 12.0
 const HANGAR_H := 8.5
+const APACHE_DOOR := Vector3(2.24,0,-2.71)
 static var _structures: Array = []
 static var _footprints: Array[Rect2] = []
 
@@ -33,7 +34,7 @@ static func paths() -> Array:
 	for i in range(PADS.size()-1,-1,-1):
 		var turn := CENTER+Vector2(PADS[i]+8,18)
 		service.append(turn)
-		spurs.append([turn,CENTER+Vector2(PADS[i]+8,-1.23),CENTER+Vector2(PADS[i]+2.12,-1.23)])
+		spurs.append([turn,CENTER+Vector2(PADS[i]+8,APACHE_DOOR.z),CENTER+Vector2(PADS[i]+APACHE_DOOR.x,APACHE_DOOR.z)])
 		spurs.append([turn,CENTER+Vector2(PADS[i]+8,HANGAR_Z)])
 	return [
 		[Vector2(EAST.x,EAST.z),a,b,Vector2(WEST.x,WEST.z)],
@@ -88,7 +89,8 @@ static func sheltered(p: Vector3) -> bool:
 			return true
 	return absf(q.x-GARAGE.x) <= 11 and absf(q.z-GARAGE.y) <= 10 and q.y < 5
 
-static func _solid(pos: Vector3, size: Vector3, finish: String) -> void:
+## A finish draws a perimeter box. The other solids sit inside Blender models.
+static func _solid(pos: Vector3, size: Vector3, finish := "") -> void:
 	_structures.append([pos,size,finish])
 	if pos.y-size.y*.5 < 2.0:
 		var span := Vector2(size.x,size.z)
@@ -109,25 +111,25 @@ static func structures() -> Array:
 		for side in [-1,1]:
 			_solid(Vector3(x+side*GATE_HALF,2.6,-HALF.y),Vector3(.56,5.2,.65),"steel")
 		_solid(Vector3(x,5.2,-HALF.y),Vector3(GATE_HALF*2+1,1.2,.6),"green")
-		_solid(Vector3(x+9,1.55,-54),Vector3(5,3.1,5),"green")
+		_solid(Vector3(x+9,1.55,-54),Vector3(5,3.1,5))
 		left = x+GATE_HALF
 	_solid(Vector3((left+HALF.x)*.5,1.35,-HALF.y),Vector3(HALF.x-left,2.7,.38),"concrete")
 	for x: int in PADS:
 		for side in [-1,1]:
-			_solid(Vector3(x+side*HANGAR_HALF.x,HANGAR_H*.5,HANGAR_Z),Vector3(.42,HANGAR_H,28),"green")
-			_solid(Vector3(x+side*12,3.5,25),Vector3(4,7,.56),"steel")
-		_solid(Vector3(x,4.25,53),Vector3(28,HANGAR_H,.46),"green")
-		_solid(Vector3(x,7.7,25),Vector3(28,1.6,.65),"green")
-		_solid(Vector3(x,8.6,HANGAR_Z),Vector3(29,.36,29),"roof")
+			_solid(Vector3(x+side*HANGAR_HALF.x,HANGAR_H*.5,HANGAR_Z),Vector3(.42,HANGAR_H,28))
+			_solid(Vector3(x+side*12,3.5,25),Vector3(4,7,.56))
+		_solid(Vector3(x,4.25,53),Vector3(28,HANGAR_H,.46))
+		_solid(Vector3(x,7.7,25),Vector3(28,1.6,.65))
+		_solid(Vector3(x,8.6,HANGAR_Z),Vector3(29,.36,29))
 	for side in [-1,1]:
-		_solid(Vector3(GARAGE.x+side*11,2.5,GARAGE.y),Vector3(.38,5,20),"concrete")
-	_solid(Vector3(GARAGE.x,2.5,48),Vector3(22,5,.38),"concrete")
-	_solid(Vector3(GARAGE.x,5.2,GARAGE.y),Vector3(23,.5,21),"roof")
-	_solid(Vector3(TOWER.x,7,TOWER.y),Vector3(7,14,7),"concrete")
-	_solid(Vector3(TOWER.x,15.9,TOWER.y),Vector3(11,4,11),"steel")
-	_solid(Vector3(TOWER.x,19,TOWER.y),Vector3(12,.5,12),"roof")
-	_solid(Vector3(TOWER.x,18.3,TOWER.y),Vector3(11.2,1.2,11.2),"steel")
-	_solid(Vector3(TOWER.x,23,TOWER.y),Vector3(.28,8,.28),"steel")
+		_solid(Vector3(GARAGE.x+side*11,2.5,GARAGE.y),Vector3(.38,5,20))
+	_solid(Vector3(GARAGE.x,2.5,48),Vector3(22,5,.38))
+	_solid(Vector3(GARAGE.x,5.2,GARAGE.y),Vector3(23,.5,21))
+	_solid(Vector3(TOWER.x,7,TOWER.y),Vector3(7,14,7))
+	_solid(Vector3(TOWER.x,15.9,TOWER.y),Vector3(11,4,11))
+	_solid(Vector3(TOWER.x,19,TOWER.y),Vector3(12,.5,12))
+	_solid(Vector3(TOWER.x,18.3,TOWER.y),Vector3(11.2,1.2,11.2))
+	_solid(Vector3(TOWER.x,23,TOWER.y),Vector3(.28,8,.28))
 	for bay: Vector2 in DEPOTS:
 		_solid(Vector3(bay.x,1.5,bay.y),Vector3(12,3,4),"khaki")
 	return _structures

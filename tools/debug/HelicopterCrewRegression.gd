@@ -4,6 +4,7 @@ extends SceneTree
 const Fixture = preload("res://tools/debug/EastCoastRegression.gd")
 const C = preload("res://scripts/EastCoast.gd")
 const H = preload("res://scripts/RescueHelicopter.gd")
+const Apache = preload("res://scripts/Apache.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
 const DT := 1.0/60.0
 const PAD := C.Military.HELIPAD
@@ -35,9 +36,31 @@ func check_reconnect(berth: Dictionary) -> int:
 		var seat := berth.duplicate()
 		seat.boat_id = id
 		world._server_saved_players["passenger-" + id] = {"sailboat": seat, "health": 81.0, "inventory": []}
+	world._spawn_helicopter("apache_1",PAD+Vector3.RIGHT*50,0)
+	var apache: H = world.helicopters.apache_1
+	for seat in range(-1,4):
+		world._server_saved_players["tandem%d"%seat] = {"inventory":[], "pos":[0,156,0],
+			"sailboat":{"boat_id":"apache_1","seat":seat,"return":[12,.05,8]}}
 	world._restore_saved_sailors()
-	await physics_frame
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(world._collect_server_players()))
+	check(apache.occupant < -1 and apache._crew_count()==1 and saved.tandem0.sailboat.seat==0
+		and saved["tandem-1"].sailboat.seat==-1, "Only pilot and copilot are restored aboard the Apache")
+	for seat in range(1,4):
+		var cid := "tandem%d"%seat
+		check(not world.proxy_by_client_id.has(cid) and world._entry_position(world._server_saved_players[cid]).is_equal_approx(Vector3(12,.05,8)),
+			"Former transport berth %d returns to ground, not an in-flight position"%seat)
+	await physics_frame
+	await physics_frame
+	var old_id := int(apache.crew[0])
+	check(apache.occupant==0 and old_id < -1, "A disconnected pilot releases the controls but not the copilot's place")
+	world.net.players.erase(old_id)
+	world.net.players[78] = {"client_id":"tandem0","pos":Vector3.ZERO}
+	check(world._match_proxy_to_client(78,"tandem0") and apache.crew==[78] and not apache.carries(old_id),
+		"Reconnecting Apache copilot reclaims the front seat once")
+	for peer in [79,80]:
+		world.net.players[peer] = {"pos":apache.to_global(Apache.Base.APACHE_DOOR),"last_seen":Time.get_ticks_msec()}
+	check(apache.try_board(79) and not apache.try_board(80) and not apache.restore_rider(80,saved.tandem0.sailboat),
+		"A new pilot can board, but a third rider cannot take the restored copilot's place")
 	for i in ids.size():
 		var heli: H = world.helicopters[ids[i]]
 		var cid := "passenger-" + heli.boat_id
@@ -276,6 +299,6 @@ func run() -> void:
 			heli.simulate(DT)
 		check(heli.global_position.distance_to(before) < 2.0, "autopilot holds a hover: " + str(heli.global_position.distance_to(before)))
 	world.free()
-	check((await check_reconnect(json_rider)) == 3, "All three aircraft completed passenger reconnection")
+	check((await check_reconnect(json_rider)) == 4, "Three transports and an Apache completed passenger reconnection")
 	print("HelicopterCrewRegression errors=", errors)
 	quit(int(errors > 0))

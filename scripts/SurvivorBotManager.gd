@@ -23612,7 +23612,7 @@ func get_full_web_status() -> Dictionary:
 			"max_health": int(heli.MAX_HEALTH),
 			"destroyed": bool(heli.destroyed),
 			"landed": bool(heli.landed),
-			"occupied": int(heli.occupant) != 0,
+			"occupied": heli.occupant != 0 or heli._crew_count() > 0,
 		}
 		if heli.vehicle_kind == "apache":
 			fleet[heli.boat_id]["ammo"] = heli.ammo

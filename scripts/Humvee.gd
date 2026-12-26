@@ -3,66 +3,78 @@ extends "res://scripts/RescueHelicopter.gd"
 ## For a truck, "landed" means stopped. No aircraft thrust, rotor or autopilot.
 const TOP_SPEED := 19.0
 const REVERSE := 7.0
-const WHEELBASE := 3.212
-const TRACK := 1.93
+const UNIT := 1.4 # 2.70 m standing Mixamo rig; see create_lince_fleet.py
 const WHEELS := [Vector3(-.965,0,-1.622),Vector3(.965,0,-1.622),
 	Vector3(-.965,0,1.59),Vector3(.965,0,1.59)]
-const DOORS := [Vector3(-1.96,0,-.64),Vector3(1.96,0,-.64),
-	Vector3(-1.96,0,.82),Vector3(1.96,0,.82)]
+const DOORS := [Vector3(-2.56,0,-.84),Vector3(2.56,0,-.84),
+	Vector3(-2.56,0,.87),Vector3(2.56,0,.87)]
 const MAX_GRADE := .54
 var _wheels: Array[Node3D] = []
+var _contacts: Array
+var _wheelbase: float
+var _track: float
+var _half_size := Vector2(1.15,2.46)
 var _steering: Node3D
 var _spin := 0.0
 var _turn := 0.0
 var _road := PhysicsRayQueryParameters3D.new()
 var _obstacle := KinematicCollision3D.new()
-var _wheel_radius := .455
+var _wheel_radius := .455*UNIT
 var _speed_limit := TOP_SPEED
 var _model_name := "Humvee"
 
-func _init() -> void:
+func _init(contacts := WHEELS) -> void:
+	_contacts = contacts
+	_wheelbase = (contacts[2].z-contacts[0].z)*UNIT
+	_track = (contacts[1].x-contacts[0].x)*UNIT
 	vehicle_kind = "humvee"
+	_model_unit = UNIT
 	road_vehicle = true
 	fuel_capacity = 95
 	reserve_capacity = 16
 	_rotor_radius = 0.0
 	_model_path = "res://assets/models/props/humvee.glb"
 	_engine_path = "res://assets/audio/humvee_engine.wav"
-	_pilot_seat = Vector3(-.489,.98,-.396)
-	_passenger_seats = [Vector3(.489,.98,-.396),Vector3(-.489,.98,.597),Vector3(.489,.98,.597)]
+	_pilot_seat = Vector3(-.75,1.015,-.218)
+	_passenger_seats = [Vector3(.75,1.015,-.218),Vector3(-.75,1.015,.657),Vector3(.75,1.015,.657)]
 	_exit_spots = DOORS
-	view_seats = [Vector3(-.489,1.82,-.55),Vector3(.489,1.82,-.55),
-		Vector3(-.489,1.82,.45),Vector3(.489,1.82,.45),Vector3(0,1.46,-1.32)]
+	view_seats = [Vector3(-.75,1.69,-.34),Vector3(.75,1.69,-.34),
+		Vector3(-.75,1.67,.53),Vector3(.75,1.67,.53),Vector3(0,1.56,-1.32)]
 	view_angles = [Vector3(0,-8,80),Vector3(0,-8,80),Vector3(65,-9,78),Vector3(-65,-9,78),Vector3(0,-7,76)]
 	_road.collision_mask = FLIGHT_MASK
 
 func _build_hull() -> void:
-	_box(Vector3(0,.84,-.08),Vector3(2.3,.91,4.91))
-	_box(Vector3(0,1.62,.14),Vector3(2.05,.86,2.32))
-	_box(Vector3(0,2.12,.21),Vector3(1.06,.24,1.06))
+	_box(Vector3(0,.86,.15),Vector3(2.24,.95,4.66))
+	_box(Vector3(0,1.64,.11),Vector3(2.13,.74,1.93))
+	_box(Vector3(0,1.77,1.36),Vector3(1.96,.77,.75))
+	_box(Vector3(.27,1.31,2.55),Vector3(.87,.88,.30))
+	_box(Vector3(0,2.33,-.22),Vector3(.53,.59,.94))
 	for p: Vector3 in WHEELS:
 		_box(p+Vector3.UP*.48,Vector3(.40,.62,.78))
 
 func _setup_model() -> void:
 	_engine.name = "Diesel"
-	_engine.position = Vector3(0,.87,-1.55)
+	_engine.position = Vector3(0,.87,-1.55)*UNIT
 	_engine.unit_size = 8.0
 	_engine.max_distance = 135.0
-	_damage_fx.vent = Vector3(0,1.33,-1.62)
+	_damage_fx.vent = Vector3(0,1.33,-1.62)*UNIT
 	for part in ["FrontLeft","FrontRight","RearLeft","RearRight"]:
 		_wheels.append(_visual.get_node(part))
 	_steering = _visual.get_node("Steering")
 
+func hull_center() -> Vector3:
+	return to_global(Vector3(0,1.03,-.08)*UNIT)
+
 func boarding_distance(pos: Vector3) -> float:
 	var p := to_local(pos)
-	return Vector3(absf(p.x)-1.09,p.y,maxf(0,absf(p.z)-.6)).length()
+	return Vector3(absf(p.x)-1.09*UNIT,p.y,maxf(0,absf(p.z)-.6*UNIT)).length()
 
 func get_interaction_text(_actor = null) -> String:
 	if destroyed:
 		return Lang.t("Vehículo destruido","Vehicle destroyed")
 	var title := _model_name if not camper else "Senda Camper"
 	if occupant == 0:
-		return Lang.t("[F] Conducir %s","[F] Drive %s") % title
+		return Lang.t("[F] Conducir %s","[F] Drive %s") % title + _service_hint()
 	if _crew_count() < _passenger_seats.size():
 		return Lang.t("[F] Subir a %s","[F] Ride in %s") % title
 	return Lang.t("Sin plazas libres","No free seats")
@@ -86,12 +98,12 @@ func rider_pose(actor: Node) -> Dictionary:
 	var index := _rider_index(actor)
 	var seat: Vector3 = _pilot_seat if index < 0 else _passenger_seats[index]
 	var pose := _seated_pose(seat)
-	pose.left_foot = seat + Vector3(-.14,-.30,-.57)
-	pose.right_foot = seat + Vector3(.14,-.30,-.57)
+	pose.left_foot = seat + Vector3(-.14,-.30,-.57)*UNIT
+	pose.right_foot = seat + Vector3(.14,-.30,-.57)*UNIT
 	if index < 0 and _steering != null:
 		pose.helm = true
-		pose.left = _steering.transform * Vector3(-.181,.05,0)
-		pose.right = _steering.transform * Vector3(.181,.05,0)
+		pose.left = _steering.transform * (Vector3(-.181,.05,0)*UNIT)
+		pose.right = _steering.transform * (Vector3(.181,.05,0)*UNIT)
 		pose.left_axis = _steering.basis.y
 		pose.right_axis = _steering.basis.y
 		pose.left_palm = Vector3.RIGHT
@@ -116,10 +128,10 @@ func _support(pose: Transform3D) -> Transform3D:
 	var h := Vector4.ZERO
 	_road.exclude = _exclude_rids()
 	var space := get_world_3d().direct_space_state
-	for i in WHEELS.size():
-		var at: Vector3 = pose*WHEELS[i]
-		_road.from = at+Vector3.UP*.49
-		_road.to = at-Vector3.UP*.67
+	for i in _contacts.size():
+		var at: Vector3 = pose*(_contacts[i]*UNIT)
+		_road.from = at+Vector3.UP*.49*UNIT
+		_road.to = at-Vector3.UP*.67*UNIT
 		var hit := space.intersect_ray(_road)
 		if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider is Trees \
 				or hit.collider.is_in_group("water_boats") or hit.normal.y < .80:
@@ -127,8 +139,8 @@ func _support(pose: Transform3D) -> Transform3D:
 		h[i] = hit.position.y
 		if _water_level(hit.position) > h[i]+.22:
 			return Transform3D()
-	var up := (h.x+h.y-h.z-h.w)*.5/WHEELBASE
-	var across := (h.y+h.w-h.x-h.z)*.5/TRACK
+	var up := (h.x+h.y-h.z-h.w)*.5/_wheelbase
+	var across := (h.y+h.w-h.x-h.z)*.5/_track
 	if up*up+across*across > MAX_GRADE*MAX_GRADE or absf(h.x+h.w-h.y-h.z) > .52:
 		return Transform3D()
 	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
@@ -143,22 +155,23 @@ func _pedestrian_blocked(next: Transform3D) -> bool:
 			continue
 		for actor in group.values():
 			if not is_instance_valid(actor) or actor.get_meta("proxy_dead",false) \
-					or next.origin.distance_squared_to(actor.global_position)>20.0:
+				or next.origin.distance_squared_to(actor.global_position)>36.0:
 				continue
 			if carries(int(actor.get_meta("peer_id",0))):
 				continue
 			var p: Vector3 = next.inverse()*actor.global_position
-			if p.y > 2.2 or p.y < -1.5:
+			if p.y > 2.2*UNIT or p.y < -1.5:
 				continue
 			var old := to_local(actor.global_position)
-			var margin := maxf(absf(p.x)-1.55,absf(p.z+.08)-2.85)
-			if margin < 0 and margin < maxf(absf(old.x)-1.55,absf(old.z+.08)-2.85):
+			var extents := _half_size*UNIT+Vector2.ONE*.4
+			var margin := maxf(absf(p.x)-extents.x,absf(p.z)-extents.y)
+			if margin < 0 and margin < maxf(absf(old.x)-extents.x,absf(old.z)-extents.y):
 				return true
 	return false
 
 func _drive(speed: float, delta: float) -> bool:
 	var pose := global_transform
-	_yaw_rate = clampf(speed*_turn/WHEELBASE,-1.24,1.24)
+	_yaw_rate = clampf(speed*_turn/_wheelbase,-1.24,1.24)
 	pose.basis = Basis(Vector3.UP,_yaw_rate*delta)*pose.basis
 	pose.origin -= pose.basis.z*speed*delta
 	if _bounded(pose.origin,global_position) != pose.origin:

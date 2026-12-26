@@ -47,7 +47,10 @@ static func cabin(world, server: bool, id: String, at: Vector3) -> void:
 		var bed := BedInteractable.new()
 		bed.name = "CotLeft" if side < 0 else "CotRight"
 		bed.position = cot+Vector3.UP*.53
-		bed.bed_position = at+bed.position
+		# The sleeping clip is off-centre and angled. Opposite headboards
+		# keep both the animation root and the camera on the aisle side.
+		bed.bed_position = at+bed.position+Vector3(-side*.49,.07,side*.09)
+		bed.sleep_yaw = -side*PI*.5-deg_to_rad(12)
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
 		box.size = Vector3(1.72,.75,3.44)
@@ -55,7 +58,7 @@ static func cabin(world, server: bool, id: String, at: Vector3) -> void:
 		bed.add_child(shape)
 		root.add_child(bed)
 	solid(root,Vector3(0,1.7,4),Vector3(10,3.4,.26))
-	solid(root,Vector3(0,3.08,-4),Vector3(2.5,.67,.3))
+	solid(root,Vector3(0,3.19,-4),Vector3(2.5,.42,.48))
 	for side in [-1,1]:
 		solid(root,Vector3(side*2.76,4.4,-.15),Vector3(6,.23,9.55),0,-side*.379)
 	solid(root,Vector3(-3.15,5.1,2.2),Vector3(.8,2.6,.8))

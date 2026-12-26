@@ -69,6 +69,7 @@ const Helicopter = preload("res://scripts/RescueHelicopter.gd")
 const Apache = preload("res://scripts/Apache.gd")
 const Humvee = preload("res://scripts/Humvee.gd")
 const CivilVehicle = preload("res://scripts/CivilVehicle.gd")
+const Willys = preload("res://scripts/Willys.gd")
 const VehicleService = preload("res://scripts/VehicleService.gd")
 const RowboatScript = preload("res://scripts/Rowboat.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
@@ -404,6 +405,8 @@ const FRUIT_TREE_MODELS := [
 	"res://assets/models/environment/fruit_trees/realistic_hd_sour_orange_1630.glb",
 	"res://assets/models/environment/fruit_trees/realistic_hd_common_fig_tree_1830.glb",
 ]
+# Radius and height of each unscaled crown, measured from the GLB vertices.
+const FRUIT_TREE_BOUNDS := [Vector2(1.78,2.59), Vector2(2.29,3.58)]
 const TREE_BILLBOARD_TEXTURES := [
 	"res://assets/external/tree_billboards/png/lake_pine_01.png",
 	"res://assets/external/tree_billboards/png/lake_pine_02.png",
@@ -2892,6 +2895,19 @@ func _load_server_world_state() -> void:
 	SaveGameHooks.restore_boats(self, world_data)
 	_restore_saved_sailors()
 
+func _saved_berth(saved: Dictionary) -> Dictionary:
+	var berth = saved.get("sailboat")
+	if not berth is Dictionary:
+		return {}
+	# Old Apaches saved three extra riders at in-flight coordinates. Recover
+	# their own last safe ground position, never overwrite the front occupant.
+	if int(berth.get("seat", -1)) > 0 and str(berth.get("boat_id", "")).begins_with("apache_"):
+		if Helicopter._saved_vector(berth.get("return")).is_finite():
+			saved["pos"] = berth["return"]
+		saved.erase("sailboat")
+		return {}
+	return berth
+
 ## Recreate saved sailors after the hulls load. Negative IDs belong only to
 ## offline bodies (below the -1 sentinel); connections reclaim them by client_id.
 func _restore_saved_sailors() -> void:
@@ -2900,8 +2916,8 @@ func _restore_saved_sailors() -> void:
 	var offline_id := -2
 	for cid in _server_saved_players:
 		var saved: Dictionary = _server_saved_players[cid]
-		var berth = saved.get("sailboat", {})
-		if not berth is Dictionary or berth.is_empty() or proxy_by_client_id.has(cid):
+		var berth := _saved_berth(saved)
+		if berth.is_empty() or proxy_by_client_id.has(cid):
 			continue
 		if bool(saved.get("dead", false)) or float(saved.get("health", 100.0)) <= 0.0:
 			continue
@@ -3940,6 +3956,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 		# Registration can beat the proxy sweep. Restore directly at the
 		# saved position, without rolling a new sector or testing its floor.
 		var saved: Dictionary = _server_saved_players.get(cid, {})
+		var berth := _saved_berth(saved)
 		var record_pos := _entry_position(saved)
 		if not server_proxies.has(peer_id):
 			_spawn_server_proxy(peer_id, record_pos)
@@ -3978,8 +3995,7 @@ func _match_proxy_to_client(peer_id: int, cid: String) -> bool:
 			if record_pos.is_finite():
 				proxy.global_position = SouthCaves.restored_position(record_pos)
 			proxy.set_meta("saved_pos", proxy.global_position)
-			var berth = saved.get("sailboat", {})
-			if berth is Dictionary and not berth.is_empty():
+			if not berth.is_empty():
 				var vessel = vessel_by_id(str(berth.get("boat_id", "")))
 				if is_instance_valid(vessel) and vessel.has_method("restore_rider") and vessel.restore_rider(peer_id, berth):
 					proxy.set_meta("restored_sailor", saved.has("inventory") or saved.has("clothing"))
@@ -9317,6 +9333,7 @@ func _create_map() -> void:
 	south_sites.install(self,is_server)
 	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_1",VehicleService.CITY,0)
 	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_1",VehicleService.MILL,-PI/2)
+	_register_vehicle(Willys.new(),ground_vehicles,"jeep_1",SouthSites.MILL_DEPOT+Vector3.LEFT*10,0)
 	_finish_spawn_zones()
 	if not is_server:
 		_west_landscape = WestLandscape.new()
@@ -11053,7 +11070,7 @@ func _create_fruit_trees() -> void:
 		south_placed += 1
 	SouthValley.plant_groves(self)
 
-func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
+func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0, pruned := false) -> void:
 	var surveyed := (west_terrain != null and WestTerrain.contains(pos)) \
 		or (north_terrain != null and NorthTerrain.contains(pos)) \
 		or (south_terrain != null and SouthTerrain.contains(pos))
@@ -11079,15 +11096,23 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
 	var _visual_rng := RandomNumberGenerator.new()
 	_visual_rng.seed = tree_id
 	var tree_scale := _visual_rng.randf_range(3.0, 4.0)
+	# At a roadside cabin the same draw is a height in metres, not a GLB
+	# multiplier. Fit the crown to its flight shape without moving the fruit ID.
+	var profile_scale := tree_scale / (FlightTrees.TOP[FlightTrees.FRUIT] if pruned else 3.5)
 	# En el servidor dedicado la accion pick_fruit se crea igual pero sin malla:
 	# los bots forrajean contra la WorldAction, no contra el visual.
 	var is_ded: bool = net != null and net.is_dedicated_server
 	var spawned := false
 	if not is_ded:
-		spawned = _try_instance_external_scene([model_path], visual_name, pos, Vector3.ONE * tree_scale, Vector3(0, _visual_rng.randf_range(0, 360), 0), true, 0.0)
+		var model_scale := Vector3.ONE * tree_scale
+		if pruned:
+			var bounds: Vector2 = FRUIT_TREE_BOUNDS[model_idx]
+			var width := FlightTrees.FRUIT_RADIUS * profile_scale / bounds.x
+			model_scale = Vector3(width, tree_scale / bounds.y, width)
+		spawned = _try_instance_external_scene([model_path], visual_name, pos, model_scale, Vector3(0, _visual_rng.randf_range(0, 360), 0), true, 0.0)
 		if not spawned:
 			return
-	FlightTrees.register_extra(self, pos, 2, tree_scale / 3.5)
+	FlightTrees.register_extra(self, pos, FlightTrees.FRUIT, profile_scale)
 	var tree_node := get_node_or_null(visual_name)
 	if tree_node != null:
 		tree_node.add_to_group("world_action_visual")
@@ -11101,7 +11126,9 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0) -> void:
 		_set_visibility_range_recursive(tree_node, 180.0)
 	# Register as repeatable pick_fruit action — fruit can be harvested periodically
 	var display := "Naranjo" if fruit_type_name == "Naranja" else "Higuera"
-	var action = _create_world_action(action_id, "pick_fruit", display, pos, Vector3(1.35, 3.2, 1.35), Color(0.12, 0.08, 0.035), true, false)
+	# This box is solid too. Keep its upper corners inside even a 3 m pruned crown.
+	var trunk := Vector3(1.35, 2.25 if pruned else 3.2, 1.35)
+	var action = _create_world_action(action_id, "pick_fruit", display, pos, trunk, Color(0.12, 0.08, 0.035), true, false)
 	action.set_meta("visual_name", visual_name)
 	action.set_meta("fruit_type_name", fruit_type_name)
 	# Restore cooldown from save if available
@@ -17831,10 +17858,10 @@ func _player_aboard_weather_cover() -> bool:
 	var boat = player.get("rowing_boat")
 	if not is_instance_valid(boat):
 		return false
-	# All five aircraft seats are indoors. Use the seat, not the interpolated
+	# Use the seat of enclosed vehicles, not the interpolated
 	# position. On the Aurora a rider can walk out of the cabin onto the deck.
 	if boat is Helicopter:
-		return boat.carries(boat.local_peer())
+		return boat.vehicle_kind != "jeep" and boat.carries(boat.local_peer())
 	return boat.has_method("is_sheltered") and boat.is_sheltered(boat.to_local(player.global_position))
 
 func _is_near_pelt_lined_shelter(pos: Vector3) -> bool:

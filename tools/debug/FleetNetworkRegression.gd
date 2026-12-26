@@ -1,5 +1,7 @@
 extends "res://tools/debug/HelicopterNetworkRegression.gd"
-## Three isolated worlds exercising the production vehicle RPCs over loopback.
+## Isolated worlds exercising the production vehicle RPCs over ENet or --websocket.
+const WS_PORT := 19086
+const Truck = preload("res://scripts/Humvee.gd")
 const Van = preload("res://scripts/CivilVehicle.gd")
 const Attack = preload("res://scripts/Apache.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
@@ -9,29 +11,47 @@ class DriverVan extends "res://scripts/CivilVehicle.gd":
 	func flight_controls() -> Vector4:
 		return axes
 
+class DriverJeep extends "res://scripts/Willys.gd":
+	var axes := Vector4.ZERO
+	func flight_controls() -> Vector4:
+		return axes
+
 func _fleet(world: Node) -> void:
 	world.fuel_sites["fixture"] = PAD
 	world._register_vehicle(DriverVan.new(true),world.ground_vehicles,"senda_1",PAD,0)
+	world._register_vehicle(DriverJeep.new(),world.ground_vehicles,"jeep_1",PAD+Vector3.RIGHT*13,0)
+	world._register_vehicle(Van.new(),world.ground_vehicles,"vega_1",PAD+Vector3.RIGHT*26,0)
+	world._register_vehicle(Truck.new(),world.ground_vehicles,"humvee_1",PAD+Vector3.RIGHT*39,0)
 	world._spawn_helicopter("apache_1",Vector3(-35,0,12),0)
 
 func _exercise() -> void:
 	var server := _world("Host",true)
 	current_scene = server
-	var peer: ENetMultiplayerPeer = server.net.peer
-	peer.set_bind_ip("127.0.0.1")
-	if not check(peer.create_server(0,2)==OK,"Loopback"):
-		return
-	server.multiplayer.multiplayer_peer = peer
+	var port := WS_PORT
+	if "--websocket" in OS.get_cmdline_user_args():
+		var ws := WebSocketMultiplayerPeer.new()
+		if not check(ws.create_server(port,"127.0.0.1")==OK,"WebSocket loopback"):
+			return
+		server.net.peer = ws
+	else:
+		var peer: ENetMultiplayerPeer = server.net.peer
+		peer.set_bind_ip("127.0.0.1")
+		if not check(peer.create_server(0,3)==OK,"ENet loopback"):
+			return
+		port = peer.host.get_local_port()
+	server.multiplayer.multiplayer_peer = server.net.peer
 	_fleet(server)
 	var host: Van = server.ground_vehicles.senda_1
 	var gun: Attack = server.helicopters.apache_1
 	host.fuel = 0
+	server.ground_vehicles.vega_1.fuel = 36.5
+	server.ground_vehicles.humvee_1.fuel = 82
 	gun.ammo = 27
 	gun.fuel = 111.5
 	var driver := _world("Driver",false)
 	var visitor := _world("Visitor",false)
 	for client in [driver,visitor]:
-		if not await _connect_peer(client,server,peer.host.get_local_port()):
+		if not await _connect_peer(client,server,port):
 			return
 		_fleet(client)
 	var a: DriverVan = driver.ground_vehicles.senda_1
@@ -70,13 +90,62 @@ func _exercise() -> void:
 	a.request_exit()
 	await until(func(): return not b.occupant and driver.player.rowing_boat==null,"Driver dismount replicated")
 	var id: int = visitor.net.get_my_id()
-	visitor.player.position = gun.to_global(gun.COCKPIT_DOORS[0])
+	visitor.player.position = gun.to_global(Attack.Base.APACHE_DOOR)
 	server.server_proxies[id].position = visitor.player.position
 	ap.interact(visitor.player)
 	if not await until(func(): return gun.occupant==id and gun.rpm>.95,"Second client pilots the Apache"):
 		return
-	server._create_invisible_collision_box("RangeBackstop",Vector3(-35,0,-8),Vector3(12,4,.3))
 	var bystander: Node3D = server.server_proxies[driver_id]
+	bystander.position = gun.to_global(Attack.Base.APACHE_DOOR)
+	driver.player.position = bystander.position
+	observer.interact(driver.player)
+	if not await until(func(): return gun.has_crew(driver_id) and ap.has_crew(driver_id) \
+			and driver.player.rowing_boat==observer,"Front cockpit replicated to both clients"):
+		return
+	check(bystander.position.is_equal_approx(gun.seat_position(0)) and not gun.accept_gunner(driver_id,Vector2.ZERO,true),
+		"The copilot sits in front and cannot override the pilot's gun")
+	var third := _world("Third",false)
+	if not await _connect_peer(third,server,port):
+		return
+	_fleet(third)
+	var guest: Attack = third.helicopters.apache_1
+	var guest_id: int = third.net.get_my_id()
+	if not await until(func(): return guest.has_crew(driver_id),"Late join sees the occupied Apache"):
+		return
+	third.player.position = gun.to_global(Attack.Base.APACHE_DOOR)
+	server.server_proxies[guest_id].position = third.player.position
+	guest._request_seat.rpc_id(1,true)
+	await create_timer(.2).timeout
+	check(not "[F]" in guest.get_interaction_text() and not gun.carries(guest_id) and third.player.rowing_boat==null,
+		"A third survivor cannot board a two-seat Apache, even by direct RPC")
+	guest._motion([guest._serial+1,gun.global_transform,Vector3.ZERO,0.0,1.0,true,id,DOOR,0.0,gun.health,
+		[driver_id,guest_id,0,0]])
+	check(guest.has_crew(driver_id) and not guest.carries(guest_id) and third.player.rowing_boat==null,
+		"An old four-passenger snapshot cannot attach a rider behind the cockpit")
+	observer.request_exit()
+	if not await until(func(): return gun._crew_count()==0 and driver.player.rowing_boat==null and not ap.has_crew(driver_id),
+			"The copilot can exit without unseating the pilot"):
+		return
+	var jeep: DriverJeep = third.ground_vehicles.jeep_1
+	var willys: DriverJeep = server.ground_vehicles.jeep_1
+	third.player.position = willys.to_global(willys._exit_spots[0])
+	server.server_proxies[guest_id].position = third.player.position
+	jeep.interact(third.player)
+	if not await until(func(): return jeep.occupant==guest_id and willys.occupant==guest_id,"Third survivor drives the civilian Jeep"):
+		return
+	jeep.axes = Vector4(.55,.2,0,0)
+	if not await until(func(): return willys.position.z<10 and driver.ground_vehicles.jeep_1.position.z<11 and jeep.fuel<57,
+			"Jeep steering, motion and fuel replicate separately from the van"):
+		return
+	for client in [driver,visitor,third]:
+		check(client.ground_vehicles.vega_1.fuel==36.5 and client.ground_vehicles.humvee_1.fuel==82,
+			"Parked Vega and Humvee retain independent server fuel on "+str(client.name))
+	jeep.axes = Vector4(0,0,0,1)
+	await until(func(): return willys.landed and jeep.landed,"Jeep stops")
+	jeep.request_exit()
+	await until(func(): return not willys.occupant and third.player.rowing_boat==null,"Jeep releases its driver")
+	third.net.close_connection()
+	server._create_invisible_collision_box("RangeBackstop",Vector3(-35,0,-8),Vector3(12,4,.3))
 	bystander.position = Vector3(-33,0,-6)
 	visitor.net.damage_player.rpc_id(1,driver_id,55.0,"explosion")
 	visitor.net.damage_player.rpc_id(1,driver_id,55.0,"apache")
@@ -105,7 +174,7 @@ func _exercise() -> void:
 	driver.net.close_connection()
 	await until(func(): return not host._subscribers.has(driver_id),"Remove the departed driver")
 	var late := _world("Rejoin",false)
-	if await _connect_peer(late,server,peer.host.get_local_port()):
+	if await _connect_peer(late,server,port):
 		_fleet(late)
 		var rejoined: Van = late.ground_vehicles.senda_1
 		await until(func(): return rejoined.camper and not rejoined.bunk and absf(rejoined.fuel-host.fuel)<.001 \
@@ -206,7 +275,7 @@ func _observe_flight(server, gun: Attack, driver, observer: Attack) -> void:
 	for i in 94:
 		gun.simulate(1.0/60.0)
 	gun._controls = Vector4.ZERO
-	if not await until(func(): return observer.position.y>4 and not observer.landed, "Remote flight from ENet motion"):
+	if not await until(func(): return observer.position.y>4 and not observer.landed, "Remote flight from replicated motion"):
 		return
 	camera.position = gun.position+Vector3(12,4,12)
 	camera.fov = 43

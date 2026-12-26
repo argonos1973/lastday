@@ -454,6 +454,15 @@ func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker:
 	# own trunk, but the other three copies would act like walls.
 	for view in [main, client, observer, late]:
 		view.world_actions_by_id[id].collision_layer = 0
+	# A passing helicopter must not block a valid harvest or hide a real wall.
+	var canopy := TestMain.FlightTrees.new()
+	main.add_child(canopy)
+	canopy.refresh(main, p + Vector3.UP * 8)
+	await physics_frame
+	await physics_frame
+	var sight := PhysicsRayQueryParameters3D.create(proxy.position + Vector3.UP, p + Vector3.UP)
+	check(main.get_world_3d().direct_space_state.intersect_ray(sight).get("collider") == canopy,
+		"the aircraft canopy crosses the server's harvest trace")
 	var pid: int = client.net.get_my_id()
 	check(not main._harvest_fruit(id, pid) and not main._net_item_dropped(
 		"fruit_unclaimed", "Naranja", "food", .2, 1, 20.0, p, Color.TRANSPARENT, pid),
@@ -548,6 +557,7 @@ func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker:
 	await physics_frame
 	check(not main._harvest_fruit(id, pid), "a barrier during the gesture prevents the server harvest")
 	wall.free()
+	canopy.free()
 	check(not main._apply_ground_craft_state(id, 0, 0.0, pid), "a craft cannot consume a fruit tree")
 	main._pickup_claim_until[id] = Time.get_ticks_msec() - 1
 	check(not main._harvest_fruit(id, pid), "an expired claim cannot harvest a ripe tree")

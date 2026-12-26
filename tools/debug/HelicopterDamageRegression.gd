@@ -1,6 +1,7 @@
 extends SceneTree
 ## Vehicle lifecycle and persistence with the production body and player seat.
 const H = preload("res://scripts/RescueHelicopter.gd")
+const Truck = preload("res://scripts/Humvee.gd")
 const Fixture = preload("res://scripts/RowboatRegression.gd")
 const PAD := Vector3(15, .02, 12)
 const DOOR := PAD + Vector3(2.12, .03, -1.23)
@@ -134,21 +135,32 @@ func _blast(world: Node) -> void:
 	world.add_child(gun)
 	gun.set_physics_process(false)
 	for i in 4:
-		var truck := preload("res://scripts/Humvee.gd").new()
-		world._register_vehicle(truck,world.ground_vehicles,"test%d"%i,Vector3(i*3.25,0,0),0)
+		var truck := Truck.new()
+		world._register_vehicle(truck,world.ground_vehicles,"test%d"%i,Vector3(i*4.1,0,0),0)
 		truck.set_physics_process(false)
 	var direct = world.ground_vehicles.test0
 	var near = world.ground_vehicles.test1
 	var far = world.ground_vehicles.test2
 	var outside = world.ground_vehicles.test3
+	# The temporary flight tree collider is parented to the vehicle which
+	# streamed it, even though the actual tree can be 20 m away.
+	var tree := Vector3(0,0,-18)
+	H.Trees.register_extra(world,tree,H.Trees.PINE,8)
+	direct._trees.refresh(world,direct.position)
 	# physics_frame precedes the solver. Let the new fleet enter broadphase.
 	await physics_frame
 	await physics_frame
+	var canopy: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(
+		PhysicsRayQueryParameters3D.create(tree+Vector3.UP*10,tree,H.FLIGHT_MASK))
+	if not canopy.is_empty():
+		gun._contact(canopy.collider,canopy.position,27,canopy.normal,1,world.player)
+	check(canopy.get("collider")==direct._trees and direct.health==H.MAX_HEALTH,
+		"A shell striking a streamed tree cannot damage its distant owner")
 	var sight := PhysicsRayQueryParameters3D.create(near.hull_center(),outside.hull_center(),H.FLIGHT_MASK,[near.get_rid()])
 	sight.hit_from_inside = true
 	var stop: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(sight)
 	check(stop.get("collider")==far,"A parked vehicle stands across the blast line")
-	gun._contact(direct,Vector3(1.15,.9,1.96),1,Vector3.RIGHT,1,world.player)
+	gun._contact(direct,Vector3(1.15,.9,1.96)*Truck.UNIT,1,Vector3.RIGHT,1,world.player)
 	check(direct.health==480 and near.health<600 and far.health==600,
 		"One direct hit, weaker splash on a neighbour, none outside the shell radius")
 	check(near.apply_hull_damage(near.health-10,1) and near.health==10,"Weaken the second hull")
@@ -162,7 +174,7 @@ func _blast(world: Node) -> void:
 	check(not direct.apply_hull_damage(600,1) and hp==far.health,
 		"Neither a saved wreck nor shooting it again repeats its explosion")
 	# Drive into the rear bumper twice with the other vehicle unoccupied.
-	far.position = outside.position + Vector3.BACK * 5.15
+	far.position = outside.position + Vector3.BACK * (4.91*Truck.UNIT+.24)
 	await physics_frame
 	var before: float = outside.health
 	far._drive(12.0,1.0/30)

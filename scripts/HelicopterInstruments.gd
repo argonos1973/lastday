@@ -1,9 +1,12 @@
 extends Control
 ## Pilot only. Keep the horizon clear and separate the timed card from telemetry.
 const Lang = preload("res://scripts/GameLang.gd")
+const Service = preload("res://scripts/VehicleService.gd")
 const ACCENT := Color("#ffd179")
 const INK := Color("#f1f5ef")
 const MUTED := Color("#b8c6c7")
+const MINT := Color("#88f2c5")
+const ALERT := Color("#ff865e")
 var player: Node
 var inventory_panel: Control
 var _status := ""
@@ -14,6 +17,18 @@ var _kind := ""
 var _aim := Vector2.INF
 var _ammo := ""
 var _fuel := ""
+var _reserve := ""
+var _level := 0
+var _service := ""
+var _distance := ""
+var _bearing := Vector2.ZERO
+var _vehicle: Node
+var _last_tank := 0.0
+var _last_reserve := 0.0
+var _confirmed := 0.0
+var _check_time := 0.0
+var _site := Vector3.INF
+var _obstacle := false
 var _low := false
 var _camper := false
 var _panel := StyleBoxFlat.new()
@@ -22,6 +37,7 @@ var _key := StyleBoxFlat.new()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	process_priority = 110 # Project the reticle after the pilot camera moves.
 	set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
 	offset_left = -322
 	offset_right = -18
@@ -33,31 +49,70 @@ func _ready() -> void:
 	_key.set_corner_radius_all(4)
 	hide()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(player.rowing_boat) \
 			or player._flight_view == null or player.is_dead \
 			or (is_instance_valid(inventory_panel) and inventory_panel.is_visible_in_tree()):
+		_vehicle = null
 		hide()
 		return
 	var help := clampf(player._boat_prompt_timer / .35, 0, 1)
 	var mode: int = player._flight_view.mode
 	var vehicle = player.rowing_boat
 	var kind: String = vehicle.vehicle_kind
+	var pilot: bool = vehicle.passenger==player and not vehicle.destroyed and not vehicle.bunk
+	_confirmed = maxf(0,_confirmed-delta)
+	if _vehicle != vehicle:
+		_vehicle = vehicle
+		_check_time = 0.0
+		_confirmed = 0.0
+	elif pilot and (vehicle.fuel > _last_tank+.001 or vehicle.reserve > _last_reserve+.001):
+		# A keypress is not a receipt. Wait for the host's actual litres.
+		_confirmed = 2.5
+	_last_tank = vehicle.fuel
+	_last_reserve = vehicle.reserve
+	_check_time -= delta
+	var position: Vector3 = vehicle.global_position
+	if _check_time <= 0.0:
+		_check_time = .2
+		_site = Service.closest(vehicle.world,position)
+		_obstacle = pilot and not vehicle.road_vehicle and not vehicle.landed and vehicle.velocity.length() > 7.0 \
+			and vehicle.test_move(vehicle.global_transform,vehicle.velocity*1.8)
+	var close := _site.is_finite() and Vector2(_site.x-position.x,_site.z-position.z).length() <= Service.RADIUS
 	# Both front seats can read the real panel. Keep landing and damage alerts.
 	if kind == "rescue" and mode in [1, 2] and help <= 0.0 and not vehicle.landed and not vehicle.destroyed \
-			and vehicle.fuel>vehicle.fuel_capacity*.15:
+			and vehicle.fuel>vehicle.fuel_capacity*.15 and not close and not _obstacle:
 		hide()
 		return
-	var status: String = vehicle.passenger_prompt()
+	var status: String = Lang.t("¡OBSTÁCULO!","OBSTACLE!") if _obstacle else vehicle.passenger_prompt()
 	var condition: float = vehicle.health / vehicle.MAX_HEALTH
 	var ammo := ""
 	var low: bool = vehicle.fuel <= vehicle.fuel_capacity*.15
 	var label := "%d L  /  %d L" % [ceili(vehicle.fuel),vehicle.fuel_capacity]
-	if vehicle.landed and vehicle.passenger==player and not vehicle.bunk:
-		label = ("R  %s  %d L" % [Lang.t("Repostar","Refuel"),ceili(vehicle.fuel)]) if vehicle.at_depot() \
-			else "%d L  /  R +%d L" % [ceili(vehicle.fuel),ceili(vehicle.reserve)]
-	else:
-		label = Lang.t("Depósito  ","Fuel  ")+label
+	var reserve := Lang.t("Reserva %d L","Reserve %d L") % ceili(vehicle.reserve)
+	var level := ceili(100*vehicle.fuel/vehicle.fuel_capacity)
+	var service := ""
+	var distance := ""
+	var bearing := Vector2.ZERO
+	if pilot:
+		if vehicle.landed and _confirmed > 0.0:
+			service = Lang.t("Repostado","Refuelled") if vehicle.at_depot() else Lang.t("Reserva transferida","Reserve transferred")
+		elif vehicle.landed and vehicle.at_depot():
+			service = Lang.t("[R] Repostar + reserva","[R] Refuel + fill reserve")
+		elif close and not vehicle.landed:
+			service = Lang.t("FUEL  /  Frena para repostar","FUEL  /  Stop to refuel") if vehicle.road_vehicle \
+				else Lang.t("FUEL  /  Aterriza para repostar","FUEL  /  Land to refuel")
+		else:
+			service = Lang.t("FUEL cercano","Nearest fuel")
+			if vehicle.landed:
+				service = Lang.t("[R] Usar reserva","[R] Use reserve") if vehicle.reserve>0 else Lang.t("Sin reserva","No reserve")
+			if _site.is_finite():
+				var offset: Vector3 = vehicle.to_local(_site)
+				var flat := Vector2(offset.x,offset.z)
+				bearing = flat.normalized().snapped(Vector2(.04,.04))
+				distance = "%d m" % roundi(flat.length()) if flat.length()<1000 else "%.1f km" % (flat.length()*.001)
+				if vehicle.landed:
+					distance = "FUEL  "+distance
 	var aim := Vector2.INF
 	if kind == "apache" and vehicle.passenger == player and not vehicle.destroyed:
 		ammo = Lang.t("CAÑÓN  %03d", "CANNON  %03d") % vehicle.ammo
@@ -71,9 +126,15 @@ func _process(_delta: float) -> void:
 			help = 0.0
 	if visible and status == _status and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
+			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
 			and vehicle.camper == _camper:
 		return
 	_fuel = label
+	_reserve = reserve
+	_level = level
+	_service = service
+	_distance = distance
+	_bearing = bearing
 	_low = low
 	_camper = vehicle.camper
 	_kind = kind
@@ -88,15 +149,12 @@ func _process(_delta: float) -> void:
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	var truck := _kind in ["humvee","van","pickup"]
+	var truck: bool = _vehicle.road_vehicle
 	var y := 0.0 if _help > 0 else size.y * .5 - 17
 	var width := size.x if _help > 0 else 178.0
 	draw_style_box(_panel, Rect2(size.x-width, y, width, 34))
-	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, INK)
-	var fuel_y := y-32-int(_condition<1.0)*32-int(not _ammo.is_empty())*32
-	draw_style_box(_panel,Rect2(size.x-178,fuel_y,178,29))
-	draw_string(font,Vector2(size.x-170,fuel_y+19),_fuel,HORIZONTAL_ALIGNMENT_CENTER,160,14,
-		Color("#fd7651") if _low else MUTED)
+	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, ALERT if _obstacle else INK)
+	_draw_fuel(font,y-int(_condition<1.0)*32-int(not _ammo.is_empty())*32)
 	if _aim.is_finite():
 		var centre := get_global_transform_with_canvas().affine_inverse()*_aim
 		for c in [Color(0,0,0,.8),Color("#c3fa92")]:
@@ -125,6 +183,10 @@ func _draw() -> void:
 	var title := Lang.t("VUELO","FLIGHT") if _kind == "rescue" else _kind.to_upper()
 	if _kind=="van":
 		title = "CAMPER" if _camper else "SENDA"
+	elif _kind=="jeep":
+		title = "JEEP WILLYS"
+	elif _kind=="pickup":
+		title = "VEGA"
 	draw_string(font, Vector2(14,22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT * Color(1,1,1,_help))
 	var fade := Color(1, 1, 1, _help)
 	_card.bg_color = _panel.bg_color * fade
@@ -152,12 +214,14 @@ func _draw() -> void:
 		if _kind=="van":
 			names[2] = Lang.t("Interior","Inside")
 			names[3] = Lang.t("Cama","Bed")
+	elif _kind == "apache":
+		names[4] = Lang.t("Cola","Tail")
 	for i in names.size():
 		_row(12 + (i % 2)*144, 195 + floori(i*.5)*26, 26, str(i+1), names[i], _mode == i+1, fade)
 	_row(12, 280, 26, "0", Lang.t("Mostrar controles", "Show controls"), false, fade)
 	var hint := Lang.t("Ratón para mirar alrededor", "Move mouse to look around")
 	if _kind == "apache":
-		hint = Lang.t("Clic der.: apuntar  /  Izq.: disparar", "Right: aim  /  Left: fire")
+		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind=="van":
 		hint = Lang.t("C: camperizar en FUEL / B: dormir","C: convert at FUEL / B: sleep")
 	elif truck:
@@ -165,6 +229,35 @@ func _draw() -> void:
 	elif not Input.get_connected_joypads().is_empty():
 		hint = Lang.t("Mando: izq. mover / der. giro y altura", "Gamepad: left move / right turn and lift")
 	draw_string(font, Vector2(12,319), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, MUTED * fade)
+
+func _draw_fuel(font: Font, bottom: float) -> void:
+	var height := 48 if _service.is_empty() else 81
+	var p := Vector2(size.x-266,bottom-height-4)
+	draw_style_box(_panel,Rect2(p,Vector2(266,height)))
+	var tint := ALERT if _low else MINT
+	# Pump, sight glass and hose.
+	draw_rect(Rect2(p+Vector2(13,10),Vector2(13,17)),tint)
+	draw_rect(Rect2(p+Vector2(15,12),Vector2(9,6)),_panel.bg_color)
+	draw_line(p+Vector2(11,27),p+Vector2(28,27),tint,2)
+	draw_polyline(PackedVector2Array([p+Vector2(25,20),p+Vector2(29,20),p+Vector2(29,25),
+		p+Vector2(33,25),p+Vector2(33,14),p+Vector2(29,10)]),tint,2,true)
+	draw_string(font,p+Vector2(43,24),_fuel,HORIZONTAL_ALIGNMENT_LEFT,-1,16,ALERT if _low else INK)
+	draw_string(font,p+Vector2(155,24),_reserve,HORIZONTAL_ALIGNMENT_RIGHT,98,14,MUTED)
+	draw_rect(Rect2(p+Vector2(13,34),Vector2(240,5)),Color("#405157"))
+	draw_rect(Rect2(p+Vector2(13,34),Vector2(2.4*_level,5)),tint)
+	if _service.is_empty():
+		return
+	var key := _service.begins_with("[R]")
+	var x := 13 if not key else 48
+	if key:
+		draw_rect(Rect2(p+Vector2(13,48),Vector2(26,24)),ACCENT)
+		draw_string(font,p+Vector2(13,66),"R",HORIZONTAL_ALIGNMENT_CENTER,26,16,_panel.bg_color)
+	draw_string(font,p+Vector2(x,65),_service.trim_prefix("[R] "),HORIZONTAL_ALIGNMENT_LEFT,-1,15,ACCENT if key else MINT)
+	if not _distance.is_empty():
+		var point := p+Vector2(245,59)
+		draw_string(font,p+Vector2(133,65),_distance,HORIZONTAL_ALIGNMENT_RIGHT,95,13,INK)
+		draw_colored_polygon(PackedVector2Array([point+_bearing*11,point+_bearing.rotated(2.45)*10,
+			point-_bearing*4,point+_bearing.rotated(-2.45)*10]),ACCENT)
 
 func _row(x: int, y: int, w: int, label: String, description: String, active: bool, fade: Color) -> void:
 	var font := ThemeDB.fallback_font

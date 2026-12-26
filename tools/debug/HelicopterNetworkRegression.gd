@@ -91,9 +91,13 @@ func _spawn(world: Node, aircraft_id := Aircraft.BOAT_ID, pad := PAD) -> Aircraf
 
 func _connect_peer(world: Node, host: Node, port: int) -> bool:
 	var net = world.net
-	if not check(net.peer.create_client("127.0.0.1", port) == OK, "ENet client opened"):
-		return false
-	world.multiplayer.multiplayer_peer = net.peer
+	if host.net.peer is WebSocketMultiplayerPeer:
+		if not check(net.join_game("ws://127.0.0.1:%d" % port), "WebSocket client opened"):
+			return false
+	else:
+		if not check(net.peer.create_client("127.0.0.1", port) == OK, "ENet client opened"):
+			return false
+		world.multiplayer.multiplayer_peer = net.peer
 	if not await until(func(): return net.get_my_id() > 1 and host.net.players.has(net.get_my_id()), "Client registered on the server"):
 		return false
 	net.is_connected = true

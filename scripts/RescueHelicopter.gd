@@ -25,8 +25,9 @@ const PASSENGER_SEATS := [
 	Vector3(.55, .98, .08),
 	Vector3(0.0, .98, .55),
 ]
-const CREW_SEATS := 4
-const ALTITUDE_LIMIT := 180.0
+const CREW_SEATS := 4 # ET-071 capacity and legacy packet width, excluding the pilot.
+# Absolute altitude: the northern survey now reaches 265 m, 272 m with trees.
+const ALTITUDE_LIMIT := 320.0
 const MAX_SPEED := 32.0
 const SEND_INTERVAL := 1.0 / 15.0
 const INPUT_TIMEOUT := .4
@@ -49,6 +50,7 @@ var reserve := 80.0
 var camper := false
 var bunk := false
 var _model_path := MODEL
+var _model_unit := 1.0
 var _engine_path := "res://assets/audio/helicopter_rotor.wav"
 var _pilot_seat := SEAT
 var _passenger_seats := PASSENGER_SEATS
@@ -66,7 +68,7 @@ var destroyed: bool:
 var occupant := 0
 var reserved_by := 0
 var passenger: Node3D # pilot actor; cabin riders live in crew_actors
-var crew: Array = [0, 0, 0, 0]
+var crew: Array = []
 var crew_return: Dictionary = {}
 var crew_exit: Dictionary = {}
 var crew_actors: Dictionary = {}
@@ -94,6 +96,7 @@ var _impact_kick := 0.0
 var _visual: Node3D
 var _damage_fx: DamageFX
 var _rotor_disc: CollisionShape3D
+var _tail_disc: CollisionShape3D
 var _main_rotor: Node3D
 var _tail_rotor: Node3D
 var _main_spin: Rotor
@@ -119,6 +122,8 @@ var pending_bot_restore := ""
 
 func _ready() -> void:
 	world = get_parent()
+	crew.resize(_passenger_seats.size())
+	crew.fill(0)
 	fuel = fuel_capacity
 	reserve = reserve_capacity
 	_networked = world.get("net") != null and SaveGameHooks.is_multiplayer_world(world)
@@ -130,15 +135,19 @@ func _ready() -> void:
 	collision_mask = FLIGHT_MASK
 	add_to_group("interactable")
 	add_child(_trees)
+	# Match the units baked into the Blender vertices and hinge origins.
+	# Never scale a physics body or mutate a shared seat array.
+	if _model_unit != 1.0:
+		var fit := func(p: Vector3) -> Vector3: return p*_model_unit
+		_pilot_seat *= _model_unit
+		_passenger_seats = _passenger_seats.map(fit)
+		view_seats = view_seats.map(fit)
+		_landing_points = _landing_points.map(fit)
+		_rotor_radius *= _model_unit
+		_rotor_height *= _model_unit
 	_build_hull()
 	if _rotor_radius > 0.0:
-		_rotor_disc = CollisionShape3D.new()
-		var shape := CylinderShape3D.new()
-		shape.radius = _rotor_radius
-		shape.height = .12
-		_rotor_disc.shape = shape
-		_rotor_disc.position.y = _rotor_height
-		add_child(_rotor_disc)
+		_rotor_disc = _disc(Vector3.UP*_rotor_height,_rotor_radius,.12)
 	if world.get("net") == null or not world.net.is_dedicated_server:
 		_visual = load(_model_path).instantiate()
 		add_child(_visual)
@@ -183,21 +192,31 @@ func _setup_model() -> void:
 	_tail_rotor = _visual.get_node("TailRotor")
 	var apache := vehicle_kind == "apache"
 	_main_spin = Rotor.new(_main_rotor,true,apache,_rotor_radius)
-	_tail_spin = Rotor.new(_tail_rotor,false,apache,1.05 if apache else .866)
+	_tail_spin = Rotor.new(_tail_rotor,false,apache,_tail_disc.shape.radius if _tail_disc else .866)
+
+func _disc(center: Vector3, radius: float, thickness: float) -> CollisionShape3D:
+	var col := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = thickness
+	col.shape = shape
+	col.position = center
+	add_child(col)
+	return col
 
 func _box(center: Vector3, size: Vector3) -> void:
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = size
+	shape.size = size*_model_unit
 	col.shape = shape
-	col.position = center
+	col.position = center*_model_unit
 	add_child(col)
 
 func local_peer() -> int:
 	return world.net.get_my_id() if _networked else 1
 
 func hull_center() -> Vector3:
-	return to_global(HULL_CENTER)
+	return to_global(HULL_CENTER*_model_unit)
 
 # Only a resolved collision in the local simulation or on the host can
 # change durability. This is deliberately not a client-callable RPC.
@@ -206,12 +225,15 @@ func apply_hull_damage(amount: float, source_id: int) -> bool:
 		return false
 	if source_id == occupant or crew.has(source_id) or source_id <= 0:
 		return false
-	_damage(amount,source_id)
+	_damage(amount,source_id,"projectile/blast")
 	return true
 
-func _damage(amount: float, source_id := 0) -> void:
+func _damage(amount: float, source_id := 0, cause := "blast") -> void:
 	if not _authority or destroyed:
 		return
+	if not landed and not road_vehicle:
+		print("[FLIGHT] %s at %s cause=%s source=%d hp=%.1f->%.1f" % [
+			boat_id,global_position,cause,source_id,health,maxf(0.0,health-amount)])
 	_set_health(maxf(0.0, health - amount), true)
 	if destroyed:
 		_controls = Vector4.ZERO
@@ -239,8 +261,9 @@ func _collision_damage(speed: float, other: Object = null) -> void:
 	if is_instance_valid(other) and other != self and other.has_method("_collision_damage") \
 			and other._authority and not other.destroyed and other._impact_wait <= 0:
 		other._impact_wait = .72
-		other._damage(loss*.75)
-	_damage(loss)
+		other._damage(loss*.75,0,boat_id)
+	var obstacle := "tree" if other is Trees else (str(other.name) if other is Node else "yaw")
+	_damage(loss,0,"%s %.1f m/s" % [obstacle,speed])
 
 func _set_health(value: float, live: bool) -> void:
 	if health == value:
@@ -251,6 +274,8 @@ func _set_health(value: float, live: bool) -> void:
 		# The swept rotor disc only exists while the aircraft can fly.
 		if _rotor_disc != null:
 			_rotor_disc.set_deferred("disabled", destroyed)
+		if _tail_disc != null:
+			_tail_disc.set_deferred("disabled", destroyed)
 		_trees.clear()
 	if is_instance_valid(_damage_fx):
 		_damage_fx.set_condition(health / MAX_HEALTH, destroyed, live)
@@ -343,9 +368,11 @@ func get_interaction_text(_actor = null) -> String:
 		return Lang.t("Helicóptero reservado por un superviviente", "Helicopter reserved by a survivor")
 	if occupant == 0:
 		if vehicle_kind == "apache":
-			return Lang.t("[F] Pilotar Apache", "[F] Fly Apache")
-		return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")
+			return Lang.t("[F] Pilotar Apache", "[F] Fly Apache")+_service_hint()
+		return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")+_service_hint()
 	if _crew_count() < _passenger_seats.size():
+		if vehicle_kind == "apache":
+			return Lang.t("[F] Subir de copiloto al Apache", "[F] Board Apache as copilot")
 		return Lang.t("[F] Subir al helicóptero de pasajero", "[F] Ride the helicopter as a passenger")
 	return Lang.t("Helicóptero completo", "Helicopter full")
 
@@ -362,7 +389,13 @@ func passenger_prompt() -> String:
 func at_depot() -> bool:
 	return landed and Service.nearby(world,global_position)
 
+func _service_hint() -> String:
+	return Lang.t("  ·  [R] Repostar a bordo","  ·  [R] Refuel aboard") if at_depot() else ""
+
 func request_service(action: String) -> void:
+	if action == "fuel" and local_peer()==occupant and not destroyed and not landed and is_instance_valid(passenger):
+		passenger.notice.emit(Lang.t("Frena para repostar.","Stop to refuel.") if road_vehicle else
+			Lang.t("Aterriza para repostar.","Land to refuel."))
 	if local_peer() != occupant or destroyed or not landed:
 		return
 	if _authority:
@@ -760,7 +793,7 @@ func _sync_riders() -> void:
 		if _networked and world.net.players.has(occupant):
 			world.net.players[occupant]["pos"] = pos
 			world.net.players[occupant]["rot"] = rotation.y
-	for seat in CREW_SEATS:
+	for seat in crew.size():
 		var id := int(crew[seat])
 		if id == 0:
 			continue
@@ -788,7 +821,7 @@ func _sync_crew() -> void:
 	for id in crew_actors.keys():
 		if not crew.has(int(id)):
 			_detach_crew_actor(int(id), crew_exit.get(id, crew_return.get(id, global_position)))
-	for seat in CREW_SEATS:
+	for seat in crew.size():
 		var id := int(crew[seat])
 		if id == 0:
 			continue
@@ -959,7 +992,7 @@ func _ground(p: Vector3, reach: float) -> Vector3:
 	var q := PhysicsRayQueryParameters3D.create(p+Vector3.UP*reach,p-Vector3.UP*reach,FLIGHT_MASK,_exclude_rids())
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var min_up := .84 if road_vehicle else .94
-	if hit.is_empty() or hit.normal.y < min_up or not hit.collider is StaticBody3D or hit.collider == _trees or hit.collider.is_in_group("water_boats"):
+	if hit.is_empty() or hit.normal.y < min_up or not hit.collider is StaticBody3D or hit.collider is Trees or hit.collider.is_in_group("water_boats"):
 		return Vector3.INF
 	if hit.position.y < _water_level(hit.position) + .04:
 		return Vector3.INF
@@ -1098,7 +1131,7 @@ func _probe_ground(p: Vector3) -> float:
 	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 90.0, p - Vector3.UP * 30.0,
 		FLIGHT_MASK, _exclude_rids())
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider == _trees or hit.collider.is_in_group("water_boats"):
+	if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider is Trees or hit.collider.is_in_group("water_boats"):
 		return -INF
 	return hit.position.y
 
@@ -1148,6 +1181,9 @@ func _pad_valid(pos: Vector3, yaw: float) -> bool:
 		return false
 	if _tree_hazard(pos, _rotor_radius+2.15):
 		return false
+	# During a remote scan these trees may not have streamed into physics.
+	if _tail_disc and _tree_hazard(xform*_tail_disc.position,_tail_disc.shape.radius+2.15):
+		return false
 	xform.origin.y = top+.02
 	if vehicle_kind == "apache" and test_move(xform,Vector3.ZERO,null,.001,true):
 		return false
@@ -1155,11 +1191,11 @@ func _pad_valid(pos: Vector3, yaw: float) -> bool:
 	var q := PhysicsShapeQueryParameters3D.new()
 	var disc := CylinderShape3D.new()
 	disc.radius = _rotor_radius+.25
-	disc.height = 4.4
+	disc.height = 4.4*_model_unit
 	q.shape = disc
 	q.exclude = _exclude_rids()
 	q.collision_mask = FLIGHT_MASK
-	q.transform = Transform3D(Basis.IDENTITY, Vector3(pos.x, top + 2.3, pos.z))
+	q.transform = Transform3D(Basis.IDENTITY, Vector3(pos.x, top + disc.height*.5+.1, pos.z))
 	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 ## Scan rings around the desired spot for a usable pad. Returns the ground
@@ -1302,12 +1338,12 @@ func _autorotate(delta: float) -> void:
 	hit = move_and_collide(Vector3.UP*dy,false,.001)
 	if not hit and global_position.y>limit+.001:
 		return
-	if hit and hit.get_collider()!=_trees and hit.get_normal().y>.94 and _land():
+	if hit and not hit.get_collider() is Trees and hit.get_normal().y>.94 and _land():
 		_collision_damage(drift.length(),hit.get_collider())
 		_broadcast(true)
 	else:
 		landed = true
-		_damage(MAX_HEALTH)
+		_damage(MAX_HEALTH,0,"autorotation")
 
 func simulate(delta: float) -> void:
 	if not _authority:
@@ -1343,7 +1379,7 @@ func simulate(delta: float) -> void:
 		if not test_move(next,Vector3.ZERO,null,.001,true):
 			global_transform = next
 		else:
-			hit_speed = absf(_yaw_rate) * 7.3
+			hit_speed = absf(_yaw_rate) * 7.3*_model_unit
 			_yaw_rate = 0
 	var target := global_basis * Vector3(_controls.z * 11.0, 0,
 		-_controls.x * (MAX_SPEED if _controls.x > 0 else 12.0))
@@ -1353,17 +1389,19 @@ func simulate(delta: float) -> void:
 	if horizontal.length_squared() > 0:
 		var hit := move_and_collide(horizontal, false, .001)
 		if hit:
-			# Dissipate speed into the wall, retain some tangent and kick back
-			# from hard contacts. Never move the craft again without a sweep.
+			# Measure the impact in 3D before projecting the steering response.
+			# Flattening first turns a shallow grade into a vertical wall.
 			var normal := hit.get_normal()
+			var inward := maxf(-normal.dot(v), 0.0)
+			if hit.get_collider() is Trees:
+				inward = hit.get_collider().strike_speed(hit,inward)
+			if inward > hit_speed:
+				struck = hit.get_collider()
+				hit_speed = inward
 			normal.y = 0
 			normal = normal.normalized()
 			if normal.is_zero_approx():
 				normal = -v.normalized()
-			var inward := maxf(-normal.dot(v), 0.0)
-			if inward > hit_speed:
-				struck = hit.get_collider()
-			hit_speed = maxf(hit_speed, inward)
 			v = v.slide(normal) * .45 + normal * clampf((inward-1.0)*.18, 0, 3)
 		else:
 			# A correction at a world boundary must never add kinetic energy.
@@ -1384,12 +1422,13 @@ func simulate(delta: float) -> void:
 		var contact := move_and_collide(Vector3.UP*dy, false, .001)
 		if contact:
 			velocity.y = 0.0
-			if dy < 0 and contact.get_collider() != _trees and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
+			if dy < 0 and not contact.get_collider() is Trees and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
 				_broadcast(true)
 				return
-			if absf(dy)/delta > hit_speed:
+			var inward := maxf(0.0,-contact.get_normal().y*dy/delta)
+			if inward > hit_speed:
 				struck = contact.get_collider()
-				hit_speed = absf(dy)/delta
+				hit_speed = inward
 			velocity.y = -signf(dy)*clampf((absf(dy)/delta-1.0)*.25, 0, 2)
 	_collision_damage(hit_speed,struck)
 
@@ -1503,8 +1542,12 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	# a reliable damage event cannot discard the condition change.
 	# Controls keep their slot even after the pilot leaves: passenger exits
 	# must not shift one field to the left on the very last disembarkation.
+	# Older clients expect exactly four entries. Padding is never a seat.
+	var seats := [0, 0, 0, 0]
+	for i in crew.size():
+		seats[i] = crew[i]
 	var state := [_serial, global_transform, velocity, _yaw_rate, rpm, landed, occupant, _exit, impact,
-		health, crew.duplicate(), reserved_by, _controls, crew_exit.duplicate()]
+		health, seats, reserved_by, _controls, crew_exit.duplicate()]
 	_append_payload(state)
 	# Append after the variant payload (Apache gun remains at index 14).
 	state.append(Vector4(fuel,reserve,float(camper),float(bunk)))
@@ -1564,7 +1607,9 @@ func _motion(state: Array) -> void:
 		crew_exit = (state[12] as Dictionary).duplicate()
 	else:
 		crew_exit.clear()
-	if next_crew.size() == CREW_SEATS and next_crew != crew:
+	if next_crew.size() == CREW_SEATS and crew.size() < CREW_SEATS:
+		next_crew = next_crew.slice(0, crew.size())
+	if next_crew.size() == crew.size() and next_crew != crew:
 		# Riders leaving their seat detach at their exit point; new riders
 		# attach in _sync_crew once their puppet exists on this client.
 		for id in crew:
@@ -1585,6 +1630,7 @@ func _update_instruments(delta: float) -> void:
 	if not is_instance_valid(_readout):
 		_readout = FlightDisplay.new()
 		_readout.name = "FlightDisplay"
+		_readout.tandem = vehicle_kind == "apache"
 		_visual.get_node("DisplayMount").add_child(_readout)
 	_readout_timer -= delta
 	if _readout.visible and _readout_timer > 0.0:

@@ -1,0 +1,113 @@
+extends "res://tools/debug/LinceRegression.gd"
+## Walk through the actual entrances, not just a waist-high ray. Exercise
+## the same solid kit at rotated sites and on the outer islands.
+
+func run() -> void:
+	var world := await generate_world()
+	world.survivor_bot_mgr = null
+	check_presentation(world,"frontier buildings")
+	for vehicle in world.helicopters.values()+world.ground_vehicles.values():
+		vehicle.set_physics_process(false)
+	var actor := Walker.new()
+	world.add_child(actor)
+	world.player = actor
+	actor.stats.set_process(false)
+	actor.walk_speed = 5.0
+	actor.collision_mask = 5
+	actor.camera.make_current()
+	await physics_frame
+	var rooms := 0
+	var lodges := 0
+	var bays := 0
+	for building in world.get_children():
+		if not building is StaticBody3D:
+			continue
+		var depth := 0
+		var label := str(building.name)
+		if building.has_node("CotLeft"):
+			depth = 4
+			lodges += 1
+		elif label.begins_with("FerreraBlock") or label == "Observatory":
+			depth = 8
+		elif label == "VegaTerminal":
+			depth = 12
+		elif label.begins_with("FerreraMill") or label.begins_with("Hangar"):
+			depth = 10 if label.begins_with("FerreraMill") else 14
+			_bay(world.ground_vehicles.senda_1,building.global_transform,depth,label)
+			bays += 1
+		else:
+			continue
+		_enter(actor,building,depth)
+		rooms += 1
+	for i in Site.PADS.size():
+		_bay(world.ground_vehicles.senda_1,Transform3D(Basis.IDENTITY,Site.pad(i)+Vector3.BACK*Site.HANGAR_Z),
+			14,"Lince hangar %d"%(i+1))
+		bays += 1
+	for i in Site.PARKING.size():
+		var truck: Truck = world.ground_vehicles["humvee_%d"%(i+1)]
+		var centre := Site.ORIGIN+Vector3(Site.PARKING[i],0,Site.GARAGE.y)
+		_bay(truck,Transform3D(Basis.IDENTITY,centre),10,truck.boat_id)
+		bays += 1
+	check(rooms==37 and lodges==18 and bays==16,"Missing buildings or vehicle approaches")
+	print("FRONTIER rooms=",rooms," beds=",lodges*2," bays=",bays," failures=",failures)
+	quit(int(failures>0))
+
+func _walk(actor: Walker, to: Vector3, label: String) -> void:
+	Input.action_press("move_forward")
+	for i in 540:
+		var d := actor.position-to
+		if Vector2(d.x,d.z).length()<.22:
+			break
+		actor.rotation.y = atan2(d.x,d.z)
+		actor._physics_process_impl(STEP)
+	Input.action_release("move_forward")
+	check(actor.position.distance_to(to)<.48 and not actor._is_swimming,
+		"%s: stalled at %s on the way to %s"%[label,actor.position,to])
+
+func _enter(actor: Walker, building: StaticBody3D, depth: int) -> void:
+	var outside := building.to_global(Vector3(0,0,-depth-3))
+	var inside := building.position
+	if building.name=="VegaTerminal":
+		inside = building.to_global(Vector3(0,0,depth+3))
+	# The visible character is taller than the movement capsule.
+	var top := Vector3.UP*2.85
+	var ray := PhysicsRayQueryParameters3D.create(outside+top,inside+top,1)
+	check(actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),"Headroom "+str(building.name))
+	actor.position = outside+Vector3.UP*.045
+	actor.velocity = Vector3.ZERO
+	_walk(actor,inside,building.name)
+	if building.has_node("CotLeft"):
+		for side in ["Left","Right"]:
+			var bed: BedInteractable = building.get_node("Cot"+side)
+			var aisle := building.to_global(Vector3(signf(bed.position.x)*1.9,0,bed.position.z))
+			_walk(actor,aisle,building.name)
+			actor.camera.position = Vector3.UP*1.6
+			actor.camera.look_at(bed.global_position)
+			actor.stats.sleep = 10
+			check(actor._get_interaction_target()==bed,"Reach "+str(bed.get_path()))
+			actor._interact()
+			actor._physics_process_impl(.1)
+			check(actor.is_sleeping_on_bed and actor.stats.sleep>10 and actor.position.distance_to(bed.bed_position)<.02,
+				"Sleep on "+str(bed.get_path()))
+			actor.stop_sleep()
+			check(actor.collision_mask==5,"Restore collision on waking")
+			_walk(actor,inside,building.name)
+	_walk(actor,outside,building.name)
+
+func _bay(truck: Truck, bay: Transform3D, depth: int, label: String) -> void:
+	# Reverse into the bay, then leave nose first, testing all four tyre
+	# contacts and both the swept and the final hull at each step.
+	var parked := truck.global_transform
+	var start := bay.translated_local(Vector3(0,.02,-depth-6))
+	truck.global_transform = start
+	for speed in [-5.0,5.0]:
+		for i in (depth+6)*4:
+			if not truck._drive(speed,.05):
+				check(false,"Blocked %s at %s"%[label,truck.position])
+				truck.global_transform = parked
+				return
+		var target := bay.origin if speed<0 else start.origin
+		check(truck.position.distance_to(target)<.12 and truck.health==truck.MAX_HEALTH,"Undamaged "+label)
+		if speed<0 and truck.vehicle_kind=="humvee":
+			check(truck.at_depot(),"Refuel in the motor pool: "+label)
+	truck.global_transform = parked

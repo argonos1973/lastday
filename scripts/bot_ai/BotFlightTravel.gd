@@ -290,8 +290,7 @@ func _north_air_route(origin: Vector3, site: Vector3) -> Array:
 	var from_high := North.helipad_near(origin) == High.LANDING
 	var to_high := North.helipad_near(site) == High.LANDING
 	if from_high != to_high:
-		# Follow the low western spur. Flying directly over the old northern
-		# rim would hit terrain above the 180 m ceiling.
+		# The northern rim exceeds the autopilot's 150 m cruise altitude.
 		var base := site if from_high else origin
 		var gates := _pass_gates(base,High.WEST[0])
 		gates.append_array(High.WEST)

@@ -5,9 +5,7 @@ const Fixture = preload("res://tools/debug/BotUnderFireRegression.gd")
 const Network = preload("res://scripts/RowboatRegression.gd").TestNetwork
 const H = preload("res://scripts/RescueHelicopter.gd")
 
-class Arena extends Fixture.Arena:
-	var helicopters := {}
-	var player: Node3D
+class Arena extends Fixture.CombatWorld:
 	var trees_block := false
 	func raycast_distant_props(_from: Vector3, to: Vector3) -> Dictionary:
 		return {"position":to} if trees_block else {}
@@ -121,6 +119,17 @@ func _run() -> void:
 	arena.player = pilot
 	craft.occupant = 1
 	check(mgr._find_combat_foe(b) == pilot, "Local solo pilot uses the same visibility rule")
+	# The server checks the attacker's reach. One bystander is connected
+	# (in both registries), the other only has a persistent body.
+	arena.server_proxies[b.bot_id] = proxy
+	for id in [3,4]:
+		var body := Node3D.new()
+		arena.add_child(body)
+		body.position = craft.hull_center()+Vector3(4 if id==3 else -4,-.88,0)
+		body.set_meta("peer_id",id)
+		arena.proxy_by_client_id[str(id)] = body
+		if id==3:
+			arena.server_proxies[id] = body
 	# Finish the same undamaged-at-spawn vehicle using the station duty
 	# branch. Ammo, cooldown and reload all come from the normal bot loop.
 	b["_overwatch"] = {"post":proxy.global_position}
@@ -136,6 +145,11 @@ func _run() -> void:
 			break
 	check(craft.health == 0.0 and reloaded and arena.shots > 5, "Successive physical hits deplete the full hull")
 	check(craft.destroyed and mgr._find_combat_foe(b) == null, "Lethal hit releases the target while the wreck falls")
+	# Halfway through the eight-metre radius, a single blast deals 34 HP.
+	for id in [3,4]:
+		var body: Node3D = arena.proxy_by_client_id[str(id)]
+		check(is_equal_approx(body.get_meta("proxy_health",100.0),66.0) and body.get_meta("saved_health",100.0)==body.get_meta("proxy_health"),
+			"Wreck damages and persists bystander %d exactly once" % id)
 	mgr.bots.clear()
 	arena.queue_free()
 	await process_frame

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Server-side splash. The direct hit is resolved separately, once, even on
 ## a listen host with both a visible puppet and a physics-less proxy.
+const Trees = preload("res://scripts/FlightTrees.gd")
 const SHELL_RADIUS := 4.8
 const WRECK_RADIUS := 8.0
 
@@ -14,7 +15,7 @@ static func _exposure(vehicle, origin: Vector3, target: Node3D, at: Vector3, rad
 			query.exclude = [vehicle.get_rid()]
 		query.hit_from_inside = true
 		var hit := vehicle.get_world_3d().direct_space_state.intersect_ray(query) as Dictionary
-		if not hit.is_empty() and hit.collider != target and not target.is_ancestor_of(hit.collider):
+		if not hit.is_empty() and hit.collider != target and (hit.collider is Trees or not target.is_ancestor_of(hit.collider)):
 			return 0.0
 	return 1.0-smoothstep(0.0,radius,d)
 

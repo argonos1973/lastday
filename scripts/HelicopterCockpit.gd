@@ -23,6 +23,7 @@ class Linkage:
 	var _right: Node3D
 	var _pedal_z: float
 	var _grip: Vector3
+	var _front_grip: Vector3
 	var _lift: Vector3
 	var _axes := Vector4.ZERO
 
@@ -34,6 +35,8 @@ class Linkage:
 		_right = model.get_node("PedalRight")
 		_pedal_z = _left.position.z
 		_grip = _stick.get_node("StickGrip").position
+		var front := _copilot.get_node_or_null("CopilotGrip") as Node3D
+		_front_grip = front.position if front else _grip
 		_lift = _collective.get_node("LiftGrip").position
 
 	func drive(target: Vector4, delta: float) -> void:
@@ -61,14 +64,13 @@ class Linkage:
 			"left_foot_pole":seat+Vector3(-.27,.45,-.55), "right_foot_pole":seat+Vector3(.48,.39,-.55),
 			"left_foot":_left.position, "right_foot":_right.position}
 
-	# The copilot stick mirrors the pilot's and its geometry is the same
-	# part, so the grip rides at the same local offset inside the hinge.
+	# The front station of the tandem Apache has a shorter stick.
 	func copilot_pose(seat: Vector3) -> Dictionary:
 		var frame := _copilot.basis * Basis(Vector3.UP, deg_to_rad(CYCLIC_YAW))
 		var backrest := Basis(Vector3.RIGHT, .10) * Basis(Vector3.UP, PI)
 		return {"clip":"CrewPort", "t":0.0, "helm":false,
 			"seat":Transform3D(backrest, seat), "hip_lift":0.0,
-			"right":_copilot.transform * _grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
+			"right":_copilot.transform * _front_grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
 			"left_foot":seat+Vector3(.15, -.26, -.73), "right_foot":seat+Vector3(-.19, -.26, -.73)}
 
 var mode := EXTERIOR

@@ -4,6 +4,7 @@ extends "res://tools/debug/NorthValleyClientRegression.gd"
 const Site = Pass.Airbase
 const Attack = preload("res://scripts/Apache.gd")
 const Truck = preload("res://scripts/Humvee.gd")
+const CivilCar = preload("res://scripts/CivilVehicle.gd")
 const Pilot = preload("res://tools/debug/SailboatRegression.gd").VisualPlayer
 const Instruments = preload("res://scripts/HelicopterInstruments.gd")
 const STEP := 1.0/60.0
@@ -36,19 +37,43 @@ func run() -> void:
 	var truck: Truck = world.ground_vehicles.humvee_1
 	heli.set_physics_process(false)
 	truck.set_physics_process(false)
-	check(heli._visual.get_node("PilotSeat").position.distance_to(heli._pilot_seat)<.001
+	check(heli.crew.size()==1 and heli._visual.get_node("PilotSeat").position.distance_to(heli._pilot_seat)<.001
 		and heli._visual.get_node("FrontSeat").position.distance_to(heli._passenger_seats[0])<.001,
-		"Model and flight seats agree")
-	check(heli._turret.position.distance_to(Attack.PIVOT)<.001 and heli._turret.has_node("Muzzle")
-		and heli._main_rotor.position.y==heli._rotor_disc.position.y,"Muzzle, radar and rotor pivots")
+		"Two tandem seats match the flight model")
+	check(heli._turret.position.distance_to(Attack.PIVOT)<.001
+		and absf(heli._turret.get_node("Muzzle").position.z+Attack.BARREL)<.001
+		and is_equal_approx(heli._main_rotor.position.y,heli._rotor_disc.position.y),"Muzzle, radar and rotor pivots")
 	check(truck._wheels.size()==4 and truck._engine.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,
 		"Four separate wheels and looping engine")
-	for i in 4:
-		check(truck._wheels[i].position.distance_to(Truck.WHEELS[i]+Vector3.UP*.455)<.001,
-			"Wheel pivot on suspension contact")
-	for vehicle in [heli,truck]:
+	check(truck._visual.get_node("DriverSeat").position.distance_to(truck._pilot_seat)<.001,
+		"Driver sits behind the imported steering column")
+	check(heli._tail_rotor.position.distance_to(heli._tail_disc.position)<.001
+		and absf(heli._tail_rotor.get_aabb().size.y*.5-heli._tail_disc.shape.radius)<.02,
+		"Tail rotor sweeps the same circle on the host and the client")
+	for car in world.ground_vehicles.values():
+		for i in 4:
+			var contact: Vector3 = car._wheels[i].position-Vector3.UP*car._wheel_radius
+			check(contact.distance_to(car._contacts[i]*Truck.UNIT)<.001,"Wheel pivot on suspension contact "+car.boat_id)
+	var jeep: Truck = world.ground_vehicles.jeep_1
+	check(jeep._visual.get_node("DriverSeat").position.distance_to(jeep._pilot_seat)<.001
+		and jeep._visual.get_node("FrontSeat").position.distance_to(jeep._passenger_seats[0])<.001
+		and jeep._visual.get_node("Bench").position.distance_to(jeep._passenger_seats[1])<.001,
+		"Three seated rigs on the original Willys cushions")
+	for vehicle in [heli,truck,jeep,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:
 		var frame: MeshInstance3D = vehicle._visual.get_node("Airframe")
-		check(frame.get_active_material(0).vertex_color_use_as_albedo,"Imported vehicle paint")
+		var painted := false
+		var glass := false
+		for surface in frame.mesh.get_surface_count():
+			var material := frame.get_active_material(surface) as StandardMaterial3D
+			if material.albedo_texture != null and material.albedo_texture.get_width() >= 1024 \
+					and (not vehicle is CivilCar or material.vertex_color_use_as_albedo):
+				painted = true
+			# Godot can import glTF BLEND with a depth prepass. Opaque decals do not count as glass.
+			if material.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA,BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS] \
+					and material.albedo_color.a > 0 and material.albedo_color.a < 1:
+				glass = true
+		check(painted,"Body paint map "+vehicle.boat_id)
+		check(glass,"Translucent glazing "+vehicle.boat_id)
 	var north := world.get_node("NorthValley")
 	north.follow(Site.ORIGIN,Vector3.ZERO)
 	focus.position = Site.ORIGIN
@@ -60,8 +85,8 @@ func run() -> void:
 			["base",Vector3(40,125,-135),Vector3(0,0,1),54],
 			["gate",Vector3(35,2,-77),Vector3(30,3,-45),51],
 			["apron",Vector3(-68,7,-22),Vector3(0,2,9),49],
-			["apache",Vector3(10,3.5,-11),Vector3(0,1.8,.95),39],
-			["humvee",Vector3(54,2.2,5),Vector3(60,1.17,12),30],
+			["apache",Vector3(14,4.65,-15),Vector3(0,2.79,1.86),36],
+			["humvee",Vector3(52,3.1,2),Vector3(60,1.68,12),29],
 		]:
 			camera.fov = shot[3]
 			await _capture(world,camera,output,shot[0],Site.ORIGIN+shot[1],Site.ORIGIN+shot[2],8)
@@ -75,7 +100,7 @@ func run() -> void:
 	root.add_child(panel)
 	await physics_frame
 	await _controls(actor,panel,heli,truck)
-	await _camper(world,actor,camera)
+	await _civilians(world,actor,camera)
 	await _blast(world,actor,camera)
 	await _wash(world,camera)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -93,7 +118,7 @@ func _blast(world: World,actor: Pilot,camera: Camera3D) -> void:
 	world._update_forest_visibility()
 	await _frame("convoy")
 	Engine.time_scale = .22
-	gun._contact(target,target.position+Vector3(.23,.86,-2.42),32,Vector3.FORWARD,1,actor)
+	gun._contact(target,target.position+Vector3(.23,.86,-2.18)*Truck.UNIT,32,Vector3.FORWARD,1,actor)
 	await _frame("shell")
 	check(world.has_node("ShellBurst/Sparks") and target.health==480 and not world.has_node("ShellBurst/Fuel")
 		and not world.has_node("ShellBurst/Dust"),"Metal strike sprays sparks, not a fuel explosion")
@@ -197,7 +222,9 @@ func _frame(label: String) -> void:
 
 func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> void:
 	var lens := Vector2(actor.camera.near,actor.camera.fov)
-	actor.position = heli.to_global(heli.COCKPIT_DOORS[0])
+	heli.fuel = 312
+	heli.reserve = 14
+	actor.position = heli.to_global(Site.APACHE_DOOR)
 	_key(actor,KEY_F)
 	if actor.rowing_boat!=heli:
 		check(false,"Enter with F")
@@ -208,20 +235,72 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	check(panel.visible and panel._kind=="apache" and panel._aim.is_finite() and "120" in panel._ammo,
 		"Pilot sees weapon status and reticle")
 	actor._boat_prompt_timer = 0
+	check("[R]" in panel._service and "312" in panel._fuel and "14" in panel._reserve,
+		"The pad offers fuel with the actual tank and reserve")
+	_key(actor,KEY_R)
+	await _frame("refuel_apache")
+	check(heli.fuel==heli.fuel_capacity and heli.reserve==heli.reserve_capacity and panel._confirmed>0,
+		"Confirmation follows the two replenished tanks")
 	_key(actor,KEY_1)
 	await _frame("pilot")
 	check(heli._readout!=null and heli._readout.visible,"Local cockpit screen")
+	var copilot := Pilot.new()
+	heli.world.add_child(copilot)
+	copilot.stats.set_process(false)
+	copilot.is_puppet = true
+	copilot.third_person_model.show()
+	actor.camera.make_current()
+	heli.world.remote_players[2] = copilot
+	var berth := {"boat_id":heli.boat_id,"seat":0,"return":[0,0,0]}
+	check(heli.restore_rider(2,berth) and not heli.restore_rider(3,{"boat_id":heli.boat_id,"seat":1,"return":[0,0,0]}),
+		"No extra cabin seats on the Apache")
+	heli._sync_crew()
+	await _frame("tandem")
+	check(heli.crew_actors.size()==1 and copilot.rowing_boat==heli
+		and heli.rider_pose(copilot).seat.origin.is_equal_approx(heli._passenger_seats.front()),"Copilot at the front stick")
+	check(heli.try_exit(2) and copilot.rowing_boat==null and heli.crew_actors.is_empty(),"Copilot leaves without a stale puppet")
+	# Flush the puppet's dismount transform before simulating a whole ascent.
+	await physics_frame
+	await physics_frame
 	_key(actor,KEY_6)
+	var from := heli.position.y
 	heli.accept_input(1,Vector4(0,0,0,1))
 	for i in 165:
 		heli.simulate(STEP)
+	check(heli.position.y>from+12,"The aircraft clears the dismounted copilot at the door")
+	heli.world.remote_players.erase(2)
+	copilot.queue_free()
 	heli.accept_input(1,Vector4.ZERO)
 	for i in 60:
 		heli.simulate(STEP)
 	heli._attach_pilot()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	_button(actor,MOUSE_BUTTON_RIGHT,true)
 	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(-74,120)
+	actor._input(motion)
+	_button(actor,MOUSE_BUTTON_LEFT,true)
+	_button(actor,MOUSE_BUTTON_LEFT,false)
+	heli._physics_process(STEP)
+	var shot := heli.world.get_node_or_null("ApacheRound") as Attack.Round
+	check(not heli.sight and heli.ammo==119 and heli.aim.x>.1 and heli.aim.y<-.2 and shot!=null
+		and shot.velocity.normalized().dot(-heli._gun_basis().z)>.999,
+		"An exterior tap fires a live round without RMB: aim=%s ammo=%d shot=%s rpm=%.2f landed=%s" %
+		[heli.aim,heli.ammo,shot,heli.rpm,heli.landed])
+	var start_shell := heli._shell.global_position
+	heli._process(STEP)
+	check(heli._shell.visible and heli._shell.mesh.get_aabb().size.length()<.5
+		and heli._shell.global_position.distance_to(start_shell)>8 and not heli.world.has_node("BulletTracer"),
+		"A compact moving shell, not the rifle's long streak")
+	for i in 12:
+		heli._physics_process(STEP)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await _frame("exterior_fire")
+	check(actor.camera.is_position_in_frustum(heli.to_global(heli._landing_points.back())),
+		"Default firing view keeps the tailwheel in frame when aiming down")
+	check(panel._aim.distance_to(root.get_visible_rect().size*.5)<2 and heli.ammo==119 and not heli._trigger,
+		"Exterior reticle stays clear of the airframe and release ends the burst")
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_button(actor,MOUSE_BUTTON_RIGHT,true)
 	motion.relative = Vector2(-227,262)
 	actor._input(motion)
 	_button(actor,MOUSE_BUTTON_LEFT,true)
@@ -229,7 +308,7 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_button(actor,MOUSE_BUTTON_LEFT,false)
 	heli._physics_process(STEP)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	check(heli.sight and heli.ammo==119 and heli._flash.visible and heli._sound.playing and not heli._trigger,
+	check(heli.sight and heli.ammo==118 and heli._flash.visible and heli._sound.playing and not heli._trigger,
 		"RMB tracks, LMB shoots exactly once with flash and audio")
 	await _frame("sight")
 	check(heli.aim.x>.15 and heli.aim.y<-.25 and actor.camera.fov==42
@@ -249,6 +328,15 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	if actor.rowing_boat!=truck:
 		check(false,"Enter truck with F")
 		return
+	truck.fuel = 8
+	actor._boat_prompt_timer = 0
+	await _frame("refuel_humvee")
+	check(panel.visible and panel._low and "[R]" in panel._service and "95" in panel._fuel,
+		"The driver sees a persistent refuel key and low tank after the help card closes")
+	_key(actor,KEY_R)
+	await process_frame
+	await process_frame
+	check(truck.fuel==truck.fuel_capacity and panel._confirmed>0,"Road service updates the driver HUD")
 	var start := truck.position
 	truck.accept_input(1,Vector4(.52,.25,0,0))
 	for i in 65:
@@ -268,40 +356,78 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_key(actor,KEY_F)
 	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Stop and dismount with F")
 
-func _camper(world: World,actor: Pilot,camera: Camera3D) -> void:
-	var van = world.ground_vehicles.senda_1
-	var pickup = world.ground_vehicles.vega_1
-	van.set_physics_process(false)
-	for car in [van,pickup]:
-		check(car._wheels.size()==4 and car._visual.get_node("Airframe").get_active_material(0).vertex_color_use_as_albedo,
-			"Body paint and wheel pivots "+car.boat_id)
+func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
+	for car in [world.ground_vehicles.jeep_1,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:
+		car.set_physics_process(false)
+		if car is CivilCar:
+			check(car._visual.get_node("DriverSeat").position.distance_to(car._pilot_seat)<.001
+				and car._visual.get_node("FrontSeat").position.distance_to(car._passenger_seats[0])<.001,
+				"Front seats match the model "+car.boat_id)
 		if not output.is_empty():
 			camera.make_current()
-			camera.fov = 35
+			camera.fov = 29
 			var p: Vector3 = car.position
 			var focus := Node3D.new()
 			world.add_child(focus)
 			world.player = focus
 			world._west_landscape.follow(p,Vector3.ZERO)
-			await _capture(world,camera,output,car.boat_id,car.to_global(Vector3(6.1,2.7,-7.8)),p+Vector3.UP*1.27,16)
+			world._north_landscape.follow(p,Vector3.ZERO)
+			var jeep: bool = car.vehicle_kind=="jeep"
+			var view := Vector3(5.4,2.87,-7.4) if jeep else Vector3(7.2,3.4,-10.2)
+			await _capture(world,camera,output,car.boat_id,car.to_global(view),p+Vector3.UP*(1.08 if jeep else 1.57),16)
 			world.player = actor
 			focus.free()
-	actor.position = van.to_global(Truck.DOORS[0])
-	actor.camera.make_current()
-	_key(actor,KEY_F)
-	if actor.rowing_boat!=van:
-		check(false,"Enter Senda at the city workshop")
-		return
+		if car is CivilCar:
+			actor.position = car.to_global(Truck.DOORS[0])
+			actor.camera.make_current()
+			_key(actor,KEY_F)
+			check(actor.rowing_boat==car,"Enter "+car.boat_id)
+			if actor.rowing_boat!=car:
+				continue
+			if car.vehicle_kind=="van":
+				await _camper(car,actor)
+			_key(actor,KEY_1)
+			actor._boat_prompt_timer = 0
+			var start: Vector3 = car.position
+			var rest: float = car._speedometer.rotation.z
+			car.accept_input(1,Vector4(.55,.24,0,0))
+			for i in 65:
+				car.simulate(STEP)
+			car._attach_pilot()
+			await _frame(car.boat_id+"_driver")
+			check(car.position.distance_to(start)>2 and car.fuel<car.fuel_capacity and car._engine.playing
+				and car._speedometer.rotation.z<rest and car._tachometer.rotation.z<rest
+				and car._steering.rotation.z>0 and car._wheels[0].basis!=car._wheels[2].basis,
+				"Live gauges, front steering and fuel consumption "+car.boat_id)
+			if car.camper:
+				check(car._door.position.is_zero_approx(),"Close camper while moving")
+			car.accept_input(1,Vector4(0,0,0,1))
+			for i in 60:
+				car.simulate(STEP)
+			_key(actor,KEY_F)
+			check(actor.rowing_boat==null,"Brake and exit "+car.boat_id)
+
+func _camper(van: CivilCar,actor: Pilot) -> void:
+	check(not van._kit.visible and van._door.position.is_zero_approx(),"Unconverted cargo bay")
 	van.fuel = 0.0
 	_key(actor,KEY_R)
 	_key(actor,KEY_C)
+	_key(actor,KEY_4)
+	actor._boat_prompt_timer = 0
 	await _frame("converted")
+	var door := van._door as MeshInstance3D
 	check(van.fuel==van.fuel_capacity and van.camper and van._kit.visible and van._door.position.z>1,
 		"R fills the tank; C installs furniture and opens the side door")
+	check((door.transform*door.get_aabb()).position.y>van._wheels[3].position.y+van._wheel_radius,
+		"Sliding panel clears the rear tyre")
 	_key(actor,KEY_B)
 	await _frame("bunk")
-	check(actor.is_sleeping and van.bunk,"B uses the actual camper bed")
+	var skel: Skeleton3D = actor._find_skeleton(actor.third_person_model)
+	var head := skel.find_bone(actor._resolve_mixamo_bone_name(skel,"mixamorig_Head"))
+	var pillow: Vector3 = van._visual.get_node("Pillow").global_position
+	check(actor.is_sleeping and van.bunk and actor.camera.is_position_in_frustum(pillow)
+		and skel.to_global(skel.get_bone_global_pose(head).origin).distance_to(pillow)<.27,
+		"B places the sleeper's head on the visible camper pillow")
 	_key(actor,KEY_B)
 	await process_frame
-	_key(actor,KEY_F)
-	check(not actor.is_sleeping and not van.bunk and actor.rowing_boat==null,"Wake and exit camper")
+	check(not actor.is_sleeping and not van.bunk,"Wake before driving")
