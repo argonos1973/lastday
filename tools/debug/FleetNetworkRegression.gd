@@ -153,12 +153,15 @@ func _exercise() -> void:
 	await create_timer(.17).timeout
 	check(bystander.get_meta("proxy_health",100.0)==100.0,"No client-reported explosions or Apache hits")
 	check(gun.ammo==27,"Observers cannot fire the cannon")
+	# A single network poll can deliver both edges, with the mouse already off target.
 	ap._command_gun.rpc_id(1,Vector2.ZERO,true)
-	await until(func(): return observer.ammo<27 and observer.ammo==ap.ammo and observer.fuel<111.5,
-		"Apache fire and consumption replicated together")
-	ap._command_gun.rpc_id(1,Vector2.ZERO,false)
-	await until(func(): return visitor.has_node("ShellBurst") and driver.has_node("ShellBurst"),
-		"Both clients see a burst at the actual impact")
+	ap._command_gun.rpc_id(1,Vector2(.9,0),false)
+	if not await until(func(): return gun.ammo==26 and not gun._trigger and observer.ammo==26 and ap.ammo==26 and observer.fuel<111.5,
+			"One Apache tap replicates a single shot and fuel consumption"):
+		return
+	if not await until(func(): return visitor.has_node("ShellBurst") and driver.has_node("ShellBurst"),
+			"Both clients see a burst at the actual impact"):
+		return
 	check(not server.has_node("ShellBurst") and bystander.get_meta("proxy_health",100.0)<100.0 \
 		and bystander.get_meta("saved_health",0.0)==bystander.get_meta("proxy_health",100.0),
 		"Only the host resolves and saves blast damage to a remote survivor")
@@ -166,6 +169,7 @@ func _exercise() -> void:
 	bystander.position = Vector3(-35,0,-9)
 	server.net.players[driver_id].pos = bystander.position
 	await create_timer(.26).timeout
+	check(gun.ammo==26 and ap.ammo==26 and observer.ammo==26,"Releasing the trigger prevents another round")
 	gun._shoot(id)
 	await create_timer(.2).timeout
 	check(bystander.get_meta("proxy_health",0.0)==hp,"Concrete stops both the shell and its blast")

@@ -26,6 +26,7 @@ var aim := REST
 var sight := false
 var rearming := 0.0
 var _trigger := false
+var _press_aim := Vector2.INF
 var _pressed := false
 var _tap := false
 var _last_trigger := false
@@ -170,9 +171,9 @@ func _track_exterior(actor: Node) -> void:
 	_aim_range = offset.length()
 	aim = Vector2(atan2(-offset.x,-offset.z),atan2(offset.y,Vector2(offset.x,offset.z).length())).clamp(MIN_AIM,MAX_AIM)
 
-func _gun_basis() -> Basis:
-	var pitch := maxf(aim.y,.0) if landed else aim.y
-	return global_basis*Basis.from_euler(Vector3(pitch,aim.x,0))
+func _gun_basis(angles: Vector2 = aim) -> Basis:
+	var pitch := maxf(angles.y,.0) if landed else angles.y
+	return global_basis*Basis.from_euler(Vector3(pitch,angles.x,0))
 
 func sight_camera(actor: Node) -> bool:
 	if actor != passenger or destroyed:
@@ -206,6 +207,7 @@ func _detach_pilot() -> void:
 	_command_age = INF
 	_send_gun_age = INF
 	_trigger = false
+	_press_aim = Vector2.INF
 	aim = REST
 	_exterior_pitch = -.14
 	_aim_range = MAX_RANGE
@@ -251,6 +253,10 @@ func accept_gunner(id: int, angles: Vector2, firing: bool) -> bool:
 		return false
 	aim = angles.clamp(MIN_AIM,MAX_AIM)
 	_command_age = 0.0
+	# A network poll can deliver both edges before physics runs. Keep the
+	# press and its aim for one step, never a backlog of shots during cooldown.
+	if firing and not _trigger:
+		_press_aim = aim
 	_trigger = firing
 	return true
 
@@ -272,7 +278,10 @@ func simulate(delta: float) -> void:
 	_command_age += delta
 	if _command_age > INPUT_TIMEOUT or destroyed or not occupant or fuel<=0:
 		_trigger = false
-	if not destroyed and occupant and not _trigger and ammo < CAPACITY and _at_service_pad():
+		_press_aim = Vector2.INF
+	var shot_aim := aim if _trigger else _press_aim
+	_press_aim = Vector2.INF
+	if not destroyed and occupant and not shot_aim.is_finite() and ammo < CAPACITY and _at_service_pad():
 		rearming += delta
 		if rearming >= REARM_SECONDS:
 			ammo = CAPACITY
@@ -280,16 +289,16 @@ func simulate(delta: float) -> void:
 			_broadcast(true)
 	else:
 		rearming = 0.0
-	if _trigger and rpm >= .95 and ammo > 0 and _cooldown <= .00001:
+	if shot_aim.is_finite() and rpm >= .95 and ammo > 0 and _cooldown <= .00001:
 		_cooldown = SHOT_INTERVAL
 		ammo -= 1
-		_shoot(occupant)
+		_shoot(occupant,shot_aim)
 
-func _shoot(id: int) -> void:
+func _shoot(id: int, angles: Vector2 = aim) -> void:
 	# Sweep from the breech, not the barrel tip: a wall touching the nose
 	# must intercept the round even when the animated barrel pokes through.
 	var origin := to_global(PIVOT)
-	var direction := -_gun_basis().z
+	var direction := -_gun_basis(angles).z
 	var shot := Round.new()
 	shot.name = "ApacheRound"
 	shot.collision_mask = FLIGHT_MASK
