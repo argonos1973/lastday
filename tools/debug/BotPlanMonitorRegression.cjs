@@ -44,11 +44,22 @@ const coastFeatures = featureContext.window.COAST_MAP_FEATURES;
 const west = coastFeatures.west;
 const north = coastFeatures.north;
 assert(north, "northern valley survey embedded");
-assert.deepEqual(north.bounds, [-896, -1408, 384, -640], "first northern valley bounds");
+assert.deepEqual(north.bounds, [-896, -1408, 840, -640], "northern valley and coastal mountain bounds");
 assert.deepEqual(north.trail[0], [-127, -493], "northern trail starts in the Summit forest");
 assert.deepEqual(north.trail.at(-1), north.refuge, "northern trail reaches the refuge");
 assert(north.lake.length >= 64 && north.ridges.every(rings => rings.length), "northern lake and relief contours");
 assert(north.landing[0] === -486 && north.landing[1] === -1246, "northern helicopter clearing marked");
+assert(north.river.length > 100 && north.river[0][0] === -476 && north.river.at(-1).join() === "526,-235",
+  "northern outflow continues to the existing river mouth");
+for (let i = 1; i < north.river.length; ++i) {
+  const dx = north.river[i][0]-north.river[i-1][0], dz = north.river[i][1]-north.river[i-1][1];
+  assert(dx*dx+dz*dz < 18*18, "continuous northern outflow polyline");
+}
+assert(north.relief.heights[0].length > 100, "coastal mountain relief embedded");
+assert.equal(north.coast_trails.length,2,"separate beach and collado branches");
+assert.deepEqual(north.coast_trails[0][0],[-114.5,-661],"coastal trail starts on the existing lake trail");
+assert.deepEqual(north.coast_trails[0].at(-1),[532,-680],"coastal trail reaches the northern beach");
+assert.deepEqual(north.coast_trails[1].at(-1),[500,-1200],"collado trail reaches the high vegetated flank");
 assert.equal(west.houses.length,17,"San Miguel houses");
 assert.equal(west.streams.length,3,"western tributaries");
 assert.deepEqual(west.trail.at(-1),west.road[0],"Summit trail meets the western road");
@@ -59,16 +70,16 @@ for (const [x,z] of [pass[0],pass.at(-1)]) {
 assert.deepEqual(coastFeatures.islands.map(i => i.id), ["cay", "salt", "north", "faro", "aguja"], "all five island coast contours");
 assert(coastFeatures.islands.every(i => i.points.length >= 20), "real island coast contours");
 const {sea,south,shore,beach,beach_width} = coastFeatures;
-assert.equal(sea[3], 1180, "sea covers the expanded valley");
+assert.deepEqual(sea, [500, -1408, 2250, 1180], "sea covers the northern coast and expanded valley");
 assert.equal(sea[3], south.bounds[3]);
 assert.equal(shore[0][1], sea[1]);
 assert.equal(shore.at(-1)[1], sea[3]);
 assert.equal(beach[3], sea[3]);
 assert.equal(beach_width,11);
-assert.equal(shore.filter(([,z])=>z===south.bounds[1]).length,1,"exactly one seam at the former southern edge");
+assert(shore.some(([,z])=>Math.abs(z-south.bounds[1])<=4),"shore sampling crosses the former southern edge without a gap");
 assert(shore.every(([x,z],i)=> !i || (z>shore[i-1][1] && z-shore[i-1][1]<=8)), "ordered shore with no duplicate or missing section");
 // Reference samples of EastCoast.shore_x before, across and after the old limit.
-for (const [z,x] of [[692,501.3],[900,500.966],[1012,502.2655],[1180,509.2493]]) {
+for (const [z,x] of [[-1408,802.28],[-1200,768.49],[-640,528.7],[696,501.3],[904,501.29],[1016,502.12],[1180,509.25]]) {
   const sample = shore.find(p=>p[1]===z);
   assert(sample && Math.abs(sample[0]-x)<.01, "coast position at z="+z);
 }

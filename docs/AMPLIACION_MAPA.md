@@ -28,9 +28,9 @@ La cordillera debe parecerse al resto del mundo: bosque mixto y coníferas, clar
 | --- | --- | --- | --- |
 | 0 | Optimización y carga dinámica | Sectores de 256 m, precarga direccional y streaming en Valdebruma y el primer valle | Operativa, debe extenderse a cada nueva cuña |
 | 1 | Valle occidental, bosque, presa y embalse | Valdebruma, vado, aserradero, cascadas, esclusa y San Miguel | Realizada |
-| 2A | **Corregir el primer valle** | Eliminar nieve permanente, reforestar el valle, corregir palos del refugio y hacer visible la bifurcación desde la carretera de Cima | Siguiente corrección |
-| 2B | **Desagüe del lago y costa norte** | Cauce continuo desde el lago hasta el mar, franja costera nororiental y mar ampliado hacia el norte | Pendiente |
-| 2C | **Cordillera oeste y minas** | Unir el valle del lago con la presa de Valdebruma por pasos forestales, minas y un circuito de regreso | Pendiente |
+| 2A | **Corregir el primer valle** | Eliminar nieve permanente, reforestar el valle, corregir palos del refugio y hacer visible la bifurcación desde la carretera de Cima | Realizada |
+| 2B | **Desagüe del lago y costa norte** | Cauce continuo desde el lago hasta el río existente y el mar, franja costera nororiental y mar ampliado hacia el norte | Realizada en esta entrega |
+| 2C | **Cordillera oeste y minas** | Unir el valle del lago con la presa de Valdebruma por pasos forestales, minas y un circuito de regreso | Siguiente |
 | 2D | **Cordillera completa y observatorio** | Ampliar hasta el extremo noroeste, observatorio, refugios, fauna y rutas de altura sin nieve | Pendiente |
 | 3 | Ciudad industrial y aeropuerto | Suroeste, al sur del embalse | Pendiente |
 | 4 | Llanuras y pantanos del sur | Más allá de las granjas del Valle del Sur | Pendiente |
@@ -56,13 +56,13 @@ Validación mínima: capturas renderizadas a mediodía, conteo de árboles por z
 
 Objetivo: el lago del norte deja de ser una lámina aislada.
 
-1. **Cauce de salida.** La lámina actual (`(-552,-1135)`, cota 36,5 m) debe tener un desagüe permanente. La solución de diseño preferida es un río corto hacia el este/nordeste, atravesando una nueva cuña costera hasta desembocar en el mar ampliado. El cauce debe tener profundidad, corriente, orillas, vados o pasos y continuidad altimétrica estricta: nada de tramos que suban aguas abajo.
+1. **Cauce de salida.** La lámina actual (`(-552,-1135)`, cota 36,5 m) debe tener un desagüe permanente. La solución implementada es un río hacia el este/nordeste que cruza la entrada de Cima en un vado somero, baja por la franja costera interior y **se une al río existente antes de la desembocadura validada**. Así el agua del lago llega al mar de forma continua sin crear un segundo estuario ni mover marea, oleaje, barcas o puerto. El cauce debe tener profundidad, corriente, orillas, vados o pasos y continuidad altimétrica estricta: nada de tramos que suban aguas abajo.
 2. **Cuña costera nororiental.** Extender terreno jugable desde el borde actual `X=384` hacia la costa, con bosque, ribera, playa o acantilado bajo según la pendiente. No debe ser un pasillo plano de relleno.
 3. **Mar ampliado al norte.** La primera ampliación debe cubrir al menos la latitud del lago y del valle actual; el diseño final debe llegar al límite norte de la cordillera. La costa debe curvar o retroceder hacia el este para que las montañas no queden aplastadas contra el agua.
 4. **Generación única.** `SeaSwell.BOUNDS`, la malla costera de Blender, el horizonte, la profundidad, las olas, los límites de navegación y el monitor web deben salir de las mismas constantes. No se acepta extender el agua visual sin colisión ni profundidad real.
 5. **Hidrología integrada.** El desagüe debe responder en `depth`, `surface_y`, `current`, interacciones de beber/llenar, fauna, bloqueo de bots y minimapa. Si no es navegable, debe serlo por estrechez o pendiente de forma intencionada, no porque el agua sea decorativa.
 
-Validación mínima: muestreo continuo lago-mar sin saltos positivos de cota, profundidad real en el cauce, desembocadura visible, costa caminable, barcas existentes sin regresiones, monitor actualizado y pruebas de cliente/servidor.
+Validación mínima: muestreo continuo lago-mar sin saltos positivos de cota, profundidad real en el cauce, unión visible con el río existente y continuidad hasta la desembocadura, costa caminable, barcas existentes sin regresiones, monitor actualizado y pruebas de cliente/servidor.
 
 ## Fase 2C — unir la cordillera con Valdebruma
 

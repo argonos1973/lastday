@@ -36,7 +36,7 @@ function _coastLabel(ctx, toScreen, text, x, z, color, dy) {
 function coastMapRegion(name) {
   const {west, north, south, sea, pier} = window.COAST_MAP_FEATURES || {};
   switch (name) {
-    case "norte": return north && [...north.trail, ...north.lake, north.refuge, north.landing];
+    case "norte": return north && [[north.bounds[0],north.bounds[1]],[north.bounds[2],north.bounds[3]],...north.trail,...(north.coast_trails||[]).flat(),...north.lake,north.refuge,north.landing];
     case "valdebruma": return west && [...west.road, ...west.trail, ...west.reservoir.flat(), ...west.summitRoad];
     case "embalse": return west && [[west.village[0]-170, west.dam[1]-200], [west.hall[0]+170, west.landing[1]+60]];
     case "cascadas": return west && [...west.streams.flat(), west.mill, west.ford];
@@ -344,6 +344,16 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
       }
     }
   }
+  if (n.river && n.river.length > 1) {
+    ctx.beginPath();
+    for (const [x,z] of n.river) ctx.lineTo(...toScreen(x,z));
+    ctx.lineWidth = Math.max(2.4,6*scale);
+    ctx.strokeStyle = "rgba(8,42,54,.78)";
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.1,2.6*scale);
+    ctx.strokeStyle = "#58bdd2";
+    ctx.stroke();
+  }
   _coastPath(ctx, toScreen, n.lake);
   ctx.fillStyle = "#1f7187";
   ctx.strokeStyle = "#72c9d8";
@@ -359,18 +369,21 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
       ctx.fill();
     }
   }
-  ctx.beginPath();
-  for (const [x,z] of n.trail) ctx.lineTo(...toScreen(x,z));
-  if (scale >= .16) {
-    ctx.lineWidth = Math.max(3.4,5*scale);
-    ctx.strokeStyle = "rgba(35,29,17,.82)";
+  const trailLines = [n.trail, ...(n.coast_trails || [])];
+  for (const line of trailLines) {
+    ctx.beginPath();
+    for (const [x,z] of line) ctx.lineTo(...toScreen(x,z));
+    if (scale >= .16) {
+      ctx.lineWidth = Math.max(3.4,5*scale);
+      ctx.strokeStyle = "rgba(35,29,17,.82)";
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1.6,2.4*scale);
+    } else {
+      ctx.lineWidth = 1.2;
+    }
+    ctx.strokeStyle = "#efce90";
     ctx.stroke();
-    ctx.lineWidth = Math.max(1.6,2.4*scale);
-  } else {
-    ctx.lineWidth = 1.2;
   }
-  ctx.strokeStyle = "#efce90";
-  ctx.stroke();
   if (scale >= .16) {
     const [rx,rz] = toScreen(...n.refuge);
     ctx.fillStyle = "#d7ad71";
@@ -405,6 +418,8 @@ function drawNorthLandmarks(ctx, toScreen) {
     _coastLabel(ctx, toScreen, en ? "Refuge" : "Refugio", n.refuge[0], n.refuge[1], "#efce90", -8);
     _coastLabel(ctx, toScreen, en ? "Lake" : "Lago", -552, -1135, "#95e1f0", 0);
     _coastLabel(ctx, toScreen, en ? "Cima pass" : "Paso de Cima", -116, -642, "#efce90", 16);
+    _coastLabel(ctx, toScreen, en ? "Green collado" : "Collado verde", 500, -1200, "#c9ead5", -12);
+    _coastLabel(ctx, toScreen, en ? "North beach" : "Playa norte", 532, -680, "#efce90", 18);
   }
 }
 

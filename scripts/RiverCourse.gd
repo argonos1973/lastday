@@ -4,6 +4,7 @@ extends RefCounted
 const LAKE := Vector3(250.0, .42, -307.0)
 const LAKE_SIZE := Vector2(150, 90)
 const Mouth = preload("res://scripts/RiverMouth.gd")
+const NorthRiver = preload("res://scripts/NorthRiver.gd")
 const SEA_Y := Mouth.WATER_Y
 const SEA_JOIN_X := Mouth.COAST_ORIGIN_X
 const HEADWATER := [
@@ -63,7 +64,43 @@ static func segments() -> Array:
 	_add_reach(result, SOUTH_FORK, "south_fork", 7.0, 1.30, .64)
 	_add_reach(result, INLET, "inlet", 10.0, .64, LAKE.y)
 	_add_reach(result, OUTLET, "outlet", 16.0, LAKE.y, SEA_Y)
+	# The northern lake joins this same outlet upstream of the estuary. The
+	# regional heightfield owns the centreline north of its surveyed seam; the
+	# ordinary mainland riverbed owns everything south of it. Assigning whole
+	# sections by their centres keeps one owner per section with no water gap.
+	for section: Dictionary in NorthRiver.segments():
+		if section.center.z > GameConst.MOUNTAIN_NORTH:
+			result.append(section)
 	result.append({"center": LAKE, "size": LAKE_SIZE, "yaw": 0.0, "reach": "lake"})
+	return result
+
+
+## Rendering follows the complete northern watercourse, including the part
+## whose bed belongs to the regional heightfield. `segments()` remains the
+## collision/navigation authority for the mainland-owned southern sections.
+static func water_segments() -> Array:
+	var result := []
+	var inserted := false
+	for section: Dictionary in segments():
+		if section.get("reach") == "north_river":
+			if not inserted:
+				result.append_array(NorthRiver.segments())
+				inserted = true
+			continue
+		result.append(section)
+	if not inserted:
+		result.append_array(NorthRiver.segments())
+	return result
+
+## The regional NorthLandscape node renders the watercourse sections owned by
+## the northern heightfield. Mainland rendering uses the complementary set;
+## both sides assign whole sections at the same centre rule, with no overlap or gap.
+static func mainland_water_segments() -> Array:
+	var result := []
+	for section: Dictionary in water_segments():
+		if section.get("reach") == "north_river" and section.center.z <= GameConst.MOUNTAIN_NORTH:
+			continue
+		result.append(section)
 	return result
 
 static func _add_reach(result: Array, controls: Array, reach: String, width: float, start_y: float, end_y: float) -> void:

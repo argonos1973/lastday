@@ -18,9 +18,11 @@ SITES = [
 # East-west extent of the playable sea from the mainland datum (world x=500).
 # Must match SeaSwell.BOUNDS, which EastCoast, the boats and the shader share.
 SEA_WIDTH = 1750.0
-SEA_Z_MIN = -500.0
+SEA_Z_MIN = -1408.0
 SEA_Z_MAX = 1180.0
 SEA_LENGTH = SEA_Z_MAX - SEA_Z_MIN
+# Shared with RiverMouth.Z; the water mesh keeps this exact cross-section.
+RIVER_MOUTH_Z = -235.0
 # Authored relief on top of the shared island profile. Offsets are metres from
 # the island centre in Blender axes (x east, y north); bays and capes use the
 # profile's normalized radius. Islands without an entry keep the plain profile.
@@ -83,6 +85,12 @@ for site in SITES_MILITARY:
 def shore_shift(z):
     w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
     w = 0.7*w + 3.0  # seaward bias: keep the waterline east of the x=500 ground box
+    # North of the established beach the coast bends eastwards to make room
+    # for the vegetated mountain front. It is exactly zero at the old seam.
+    def smooth(a,b,x):
+        q = min(1.0, max(0.0, (x-a)/(b-a)))
+        return q*q*(3-2*q)
+    w += 300.0*smooth(0.0,908.0,-500.0-z)
     t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
     return w * t*t*(3-2*t)
 

@@ -20,6 +20,10 @@ def shore_shift(z):
     # Must match CoastLandscape.shore_shift / coast_islands.shore_shift.
     w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
     w = 0.7*w + 3.0  # seaward bias: keep the waterline east of the x=500 ground box
+    def smooth(a,b,x):
+        q = min(1.0, max(0.0, (x-a)/(b-a)))
+        return q*q*(3-2*q)
+    w += 300.0*smooth(0.0,908.0,-500.0-z)
     t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
     return w * t*t*(3-2*t)
 

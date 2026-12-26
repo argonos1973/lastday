@@ -14,8 +14,12 @@ static func shore_shift(z: float) -> float:
 	# x=500 with its top at y=0.1, so a waterline further west leaves that box
 	# standing as an invisible underwater wall that swimmers can never climb.
 	w = 0.7*w + 3.0
+	# North of the established beach the coast bends eastwards to make room
+	# for the vegetated mountain front. The smoothstep is exactly zero at the
+	# old Z=-500 seam, so the existing pier, boats and estuary do not move.
+	var northward := 300.0*smoothstep(0.0,908.0,-500.0-z)
 	# The pier and its berth keep the historic waterline.
-	return w * smoothstep(18.0, 55.0, absf(z-690.0))
+	return (w+northward) * smoothstep(18.0, 55.0, absf(z-690.0))
 const Fish = preload("res://scripts/FishController.gd")
 const Water = preload("res://scripts/RiverWater.gd")
 static var _data: Dictionary = {}
@@ -270,6 +274,10 @@ static func fish_specs(offset: Vector3, depth: Callable, east_only := true) -> A
 	if east_only:
 		for z in range(-450,350,160):
 			centres.append(Vector3(515,WATER_Y,z))
+		# The curved northern coast keeps the same 14 m offshore berth as the
+		# historic beach, but its x coordinate must follow the shared waterline.
+		for z in range(-1400,-500,160):
+			centres.append(Vector3(515+shore_shift(z),WATER_Y,z))
 	for centre: Vector3 in centres:
 		for i in 20:
 			var p:=centre+Vector3(rng.randf_range(-3,3),0,rng.randf_range(-2,2))

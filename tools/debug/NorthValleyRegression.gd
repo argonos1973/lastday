@@ -7,6 +7,9 @@ const Fixtures = preload("res://scripts/RowboatRegression.gd")
 const North = preload("res://scripts/NorthTerrain.gd")
 const NorthAnimals = preload("res://scripts/NorthWildlife.gd")
 const NorthSites = preload("res://scripts/NorthSites.gd")
+const NorthRiver = preload("res://scripts/NorthRiver.gd")
+const NorthCoast = preload("res://scripts/NorthCoastTerrain.gd")
+const EastCoast = preload("res://scripts/EastCoast.gd")
 const FlightTravel = preload("res://scripts/bot_ai/BotFlightTravel.gd")
 
 class Walker extends Fixtures.TestPlayer:
@@ -38,12 +41,15 @@ func run() -> void:
 	_check_ground_cover_permission(world)
 	_check_seam(world)
 	_check_water(world)
+	_check_outflow(world)
+	_check_coast(world)
 	_check_bot_paths(world)
 	_check_wildlife(world)
 	await _check_walk(world,true)
 	await _check_walk(world,false)
 	await _check_bot_travel(world,Vector3(-150,0,-330),Vector3(-520,0,-1234),"outbound")
 	await _check_bot_travel(world,Vector3(-520,0,-1234),Vector3(-150,0,-330),"return")
+	await _check_bot_travel(world,Vector3(532,0,-680),Vector3(500,0,-1200),"coast_summit")
 	await _check_refuge(world)
 	await _check_refuge_survival(world)
 	_check_survival_systems(world)
@@ -139,16 +145,24 @@ func _check_ground_cover_permission(world: World) -> void:
 func _check_seam(world: World) -> void:
 	var worst := 0.0
 	var at := Vector2.ZERO
+	var river_worst := 0.0
 	for i in 65:
 		var x := lerpf(GameConst.NORTH_WEST+8.0,GameConst.NORTH_EAST-8.0,float(i)/64.0)
 		var south := world._get_ground_height(Vector3(x,0,GameConst.MOUNTAIN_NORTH+0.02))
 		var north := world._get_ground_height(Vector3(x,0,GameConst.MOUNTAIN_NORTH-0.02))
 		var error := absf(south-north)
-		if error > worst:
+		var river := NorthRiver.sample(Vector2(x,GameConst.MOUNTAIN_NORTH))
+		# The shared channel crosses the seam. Both sides use the same centreline,
+		# so a 4 cm horizontal offset inside its steep bank legitimately measures
+		# a larger height difference; away from the bank the old 35 mm rule stays.
+		var tolerance := .16 if not river.is_empty() and float(river.edge) < NorthRiver.BANK else .035
+		if error > worst and error > tolerance:
 			worst = error
 			at = Vector2(x,error)
-	check(worst < .035,
-		"South and north ground join within 35 mm across the opened mouth (worst=%.4f x=%.1f)" % [worst,at.x])
+		river_worst = maxf(river_worst,error)
+	print("NORTH_SEAM river_worst=",river_worst)
+	check(worst == 0.0,
+		"South and north ground join across the opened mouth (worst=%.4f x=%.1f)" % [worst,at.x])
 	var space := world.get_world_3d().direct_space_state
 	var misses := 0
 	var worst_ray := 0.0
@@ -177,18 +191,142 @@ func _check_water(world: World) -> void:
 	check(world.get_river_depth_at(dry_pass) == 0.0 and world.get_river_surface_y_at(dry_pass) == -INF,
 		"Dry northern ground does not inherit the lake surface")
 	var shore := Vector3.ZERO
+	var fish := {}
+	# The outlet shore itself is shallow running water, not a fishing swim.
+	# Survey the whole littoral and use the first dry shore which really reaches
+	# deep water instead of assuming the old outletless shoreline at angle zero.
 	for i in 96:
 		var q := Vector2(North.LAKE_CENTER.x,North.LAKE_CENTER.y)+Vector2.RIGHT.rotated(TAU*i/96.0)*(North.LAKE_RADII.x+8.0)
 		var p := Vector3(q.x,0,q.y)
 		p.y = world._get_ground_height(p)
 		if world.get_river_depth_at(p) <= .02 and world._is_near_lake(p,2.0):
-			shore = p
-			break
+			var candidate := world.get_nearest_fishing_water_point(p,5.0)
+			if bool(candidate.get("valid",false)) and world.get_river_depth_at(candidate.point) > .4:
+				shore = p
+				fish = candidate
+				break
 	check(shore.is_finite(),"Northern lake has a dry fishing shore")
-	if shore.is_finite():
-		var fish := world.get_nearest_fishing_water_point(shore,5.0)
-		check(bool(fish.get("valid",false)) and world.get_river_depth_at(fish.point) > .4,
-			"Fishing query reaches northern water from the shore")
+	check(not fish.is_empty(),"Fishing query reaches northern water from the shore")
+
+func _check_outflow(world: World) -> void:
+	var wet := 0
+	var monotone := true
+	var previous := INF
+	for section: Dictionary in NorthRiver.segments():
+		var center: Vector3 = section.center
+		if center.y > previous+.02:
+			monotone = false
+		previous = center.y
+		if world.get_river_depth_at(center) > .05:
+			wet += 1
+	print("NORTH_OUTFLOW sections=",NorthRiver.segments().size()," wet=",wet)
+	check(wet == NorthRiver.segments().size() and monotone,
+		"Northern lake drains through one continuous downhill watercourse (%d/%d sections wet)" % [wet,NorthRiver.segments().size()])
+	var ford := Vector3(-110.6,0,-639.2)
+	ford.y = world._get_exact_ground_y(ford.x,ford.z)
+	var ford_depth := world.get_river_depth_at(ford)
+	check(ford_depth > .16 and ford_depth <= .45 and North.ford_at(ford),
+		"Cima trail crosses the outflow at a shallow wet ford (depth %.2f)" % ford_depth)
+	var bed_errors := []
+	var tree_intrusions := []
+	for cell: Array in world._tree_grid.values():
+		for entry: Dictionary in cell:
+			var p: Vector3 = entry.pos
+			if p.z > -230.0 or p.z < GameConst.NORTH_FAR:
+				continue
+			var sample := NorthRiver.sample(Vector2(p.x,p.z))
+			if not sample.is_empty() and float(sample.edge) < -.05:
+				tree_intrusions.append(p)
+	for section: Dictionary in NorthRiver.segments():
+		var center: Vector3 = section.center
+		if center.z <= GameConst.MOUNTAIN_NORTH:
+			continue
+		# Inside the confluence the older outlet rightly owns the deeper shared
+		# bed. Exact equality there would require one watercourse to fill the other.
+		if Vector2(center.x-437.0,center.z+239.0).length() < 80.0:
+			continue
+		var sample := NorthRiver.sample(Vector2(center.x,center.z))
+		var expected := float(sample.surface)-float(sample.depth)
+		var actual := world._get_exact_ground_y(center.x,center.z)
+		if absf(actual-expected) > .16:
+			bed_errors.append([center,expected,actual])
+	var drink_actions := 0
+	for action in world.find_children("WorldAction_drink_*","WorldAction",true,false):
+		if action.global_position.z < -640.0 or action.global_position.z > -500.0:
+			continue
+		if action.global_position.x > -140.0 and action.global_position.x < 485.0:
+			drink_actions += 1
+	print("NORTH_OUTFLOW_BED errors=",bed_errors.size()," tree_intrusions=",tree_intrusions.size()," drink_actions=",drink_actions," detail=",bed_errors.slice(0,3))
+	check(drink_actions >= 20,
+		"Northern outflow plain offers real drinking/bottle-fill actions along the channel")
+	check(bed_errors.is_empty(),
+		"Mainland outflow bed is physically carved along the centreline "+str(bed_errors.slice(0,3)))
+	check(tree_intrusions.is_empty(),
+		"No tree trunks occupy the northern outflow water "+str(tree_intrusions.slice(0,4)))
+	var junction := Vector3(437,0,-239)
+	check(world.get_river_depth_at(junction) > .7 and world.get_river_surface_y_at(junction) > .2,
+		"Northern outflow joins the navigable outlet before the sea")
+	check(world._is_near_river(ford,2.0) and world._is_inside_river_band(ford,2.0),
+		"Northern water proximity queries see the ford inside the valley")
+	var corridor_water := Vector3(420,0,-550)
+	check(world._is_near_river(corridor_water,2.0) and world._is_inside_river_band(corridor_water,2.0),
+		"Northern water proximity queries see the outflow east of the valley")
+	check(not world._is_near_river(Vector3(420,0,-570),1.0),
+		"Northern water proximity queries do not flood the dry corridor banks")
+
+func _check_coast(world: World) -> void:
+	check(world.north_coast_terrain != null and world.north_coast_terrain.heights.size() == NorthCoast.NX*NorthCoast.NZ,
+		"Northern coastal mountain survey is loaded")
+	check(world.get_node_or_null("NorthCoastFloor") is StaticBody3D,
+		"Northern coastal floor collision exists on the server")
+	var space := world.get_world_3d().direct_space_state
+	var misses := 0
+	var worst_ray := 0.0
+	for probe: Vector3 in [Vector3(420,0,-680),Vector3(500,0,-760),Vector3(620,0,-1050),Vector3(740,0,-1320),Vector3(408,0,-1240)]:
+		var p: Vector3 = probe
+		p.y = world.north_coast_terrain.height(p.x,p.z)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*7,p-Vector3.UP*5,1))
+		if hit.is_empty():
+			misses += 1
+		else:
+			worst_ray = maxf(worst_ray,absf(hit.position.y-p.y))
+	check(misses == 0 and worst_ray < .025,
+		"Physics floor matches the coastal mountain survey (misses=%d error=%.4f)" % [misses,worst_ray])
+	var worst := 0.0
+	for iz in range(0,NorthCoast.NZ,8):
+		var z := NorthCoast.ORIGIN.y+iz*NorthCoast.STEP
+		worst = maxf(worst,absf(world.north_terrain.height(North.END.x-.01,z)-world.north_coast_terrain.height(NorthCoast.ORIGIN.x,z)))
+	check(worst < .02,
+		"Coastal mountains continue the valley's eastern rim within 20 mm (worst %.4f)" % worst)
+	var tree_count := world.north_coast_terrain.tree_positions().size()
+	var high := 0
+	for p: Vector3 in world.north_coast_terrain.tree_positions():
+		if p.y > 80.0:
+			high += 1
+	print("NORTH_COAST_TREES total=",tree_count," high=",high)
+	check(tree_count >= 2400 and high >= 500,
+		"Coastal mountains are continuously vegetated rather than bare rock (%d trees, %d high)" % [tree_count,high])
+	var missing_harvest := 0
+	var sample_action := ""
+	for tree_pos: Vector3 in world.north_coast_terrain.tree_positions():
+		var found := false
+		for entry: Dictionary in world._tree_grid.get(world._tree_grid_key(tree_pos),[]):
+			if entry.pos == tree_pos:
+				found = true
+				if sample_action.is_empty():
+					sample_action = "fell_tree_%d" % int(entry.id)
+				break
+		if not found:
+			missing_harvest += 1
+	check(missing_harvest == 0 and not sample_action.is_empty(),
+		"Every coastal tree keeps its deterministic harvest identity (%d missing)" % missing_harvest)
+	var slope_probe := Vector3(600,0,-1000)
+	check(world.north_coast_terrain.height(slope_probe.x,slope_probe.z) > 10.0 and world.get_sea_depth_at(slope_probe) == 0.0,
+		"Playable sea does not flood the vegetated coastal mountainside")
+	var z := -1200.0
+	var edge := NorthCoast.inland_edge(z)
+	check(world.get_sea_depth_at(Vector3(edge+30.0,0,z)) > .5,
+		"Shifted northern coastline reaches real salt water east of the mountain front")
 
 func _route() -> Array[Vector3]:
 	var line: Array[Vector2] = []
@@ -274,6 +412,18 @@ func _check_bot_paths(world: World) -> void:
 		"Northern bot guide routes from the mainland overlap to the refuge")
 	check(home.size() > 8 and home.back() == exit,
 		"Northern bot guide routes back to the mainland overlap")
+	var beach := Vector3(532,0,-680)
+	var collado := Vector3(500,0,-1200)
+	var coast_route: Array = world.north_nav.find_path(beach,collado)
+	var refuge_beach: Array = world.north_nav.find_path(refuge,beach)
+	check(coast_route.size() > 60 and coast_route.back() == collado,
+		"Northern bot guide follows the coastal footpath from beach to green collado")
+	check(refuge_beach.size() > 120 and refuge_beach.back() == beach,
+		"Northern bot guide connects the refuge, Cima trail and northern beach")
+	for p: Vector3 in coast_route:
+		if NorthCoast.contains(p) or p.x > GameConst.NORTH_EAST:
+			check(not world.is_bot_blocked_at(p,.15),
+				"Coastal bot route is unblocked at "+str(p))
 	for p: Vector3 in outbound:
 		if North.contains(p):
 			var blocked := world.is_bot_blocked_at(p,.15)
@@ -282,8 +432,10 @@ func _check_bot_paths(world: World) -> void:
 					" tree=",world.north_terrain.tree_blocked(world,p,.15,Vector2.INF),
 					" contains=",North.contains(p)," passage=",North.in_passage(p),
 					" near_blocker=",world._is_near_wildlife_blocker(p,.15))
-			check(world.get_river_depth_at(p) <= .02 and not blocked,
-				"Northern bot route stays dry and unblocked at "+str(p))
+			var depth := world.get_river_depth_at(p)
+			var dry_or_ford: bool = depth <= .02 or (North.ford_at(p) and depth <= .45)
+			check(dry_or_ford and not blocked,
+				"Northern bot route stays dry or uses only the shallow ford, unblocked at "+str(p))
 
 func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: String) -> void:
 	var manager := SurvivorBotManager.new()

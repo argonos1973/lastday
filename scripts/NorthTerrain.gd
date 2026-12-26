@@ -5,6 +5,8 @@ extends Resource
 
 const FILE := "res://assets/models/environment/north_terrain.res"
 const Trees = preload("res://scripts/FlightTrees.gd")
+const River = preload("res://scripts/NorthRiver.gd")
+const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
 
 const TILE := 256
 const STEP := 4
@@ -192,16 +194,25 @@ static func route_clears_vegetation(pos: Vector3) -> bool:
 # itself stays bare. Returning a scale rather than a boolean lets the mouth be
 # a living forest clearing instead of a bulldozed yellow patch.
 static func route_grass_scale(pos: Vector3) -> float:
-	if pos.z > -230.0 or pos.z < GameConst.MOUNTAIN_NORTH - 12.0:
+	if pos.z > -230.0 or pos.z < GameConst.NORTH_FAR:
 		return 1.0
-	var info := route_info(pos.x,pos.z)
-	var clearance := route_clearance_width(info.y)
-	if info.x >= clearance:
-		return 1.0
-	var dirt_half := lerpf(3.15,1.20,smoothstep(0.0,42.0,info.y))
-	if info.x < dirt_half+.20:
-		return 0.0
-	return lerpf(.38,.78,smoothstep(dirt_half+.20,clearance,info.x))
+	var best_scale := 1.0
+	if pos.z >= GameConst.MOUNTAIN_NORTH - 12.0:
+		var info := route_info(pos.x,pos.z)
+		var clearance := route_clearance_width(info.y)
+		if info.x < clearance:
+			var dirt_half := lerpf(3.15,1.20,smoothstep(0.0,42.0,info.y))
+			if info.x < dirt_half+.20:
+				best_scale = 0.0
+			else:
+				best_scale = lerpf(.38,.78,smoothstep(dirt_half+.20,clearance,info.x))
+	var access := CoastTrail.info(pos.x,pos.z)
+	var access_clearance := CoastTrail.clearance_width(access.y)
+	if access.x < access_clearance:
+		if access.x < 1.35:
+			return 0.0
+		best_scale = minf(best_scale,lerpf(.42,.82,smoothstep(1.35,access_clearance,access.x)))
+	return best_scale
 
 static func lake_factor(x: float, z: float) -> float:
 	var offset := Vector2(x,z)-LAKE_CENTER
@@ -213,7 +224,14 @@ static func in_lake(x: float, z: float) -> bool:
 	return lake_factor(x,z) < 1.0
 
 static func surface_y(x: float, z: float) -> float:
-	return LAKE_LEVEL if lake_factor(x,z) < 1.12 else -INF
+	var surface := LAKE_LEVEL if lake_factor(x,z) < 1.12 else -INF
+	var river := River.sample(Vector2(x,z))
+	if not river.is_empty() and float(river.edge) < 0.0:
+		surface = maxf(surface,float(river.surface))
+	return surface
+
+static func ford_at(p: Vector3) -> bool:
+	return River.ford_at(Vector2(p.x,p.z))
 
 static func tree_transform(site: Vector4, variant: int) -> Transform3D:
 	var rotation := fposmod(site.x*12.31+site.z*5.71,TAU)
@@ -249,25 +267,40 @@ func height(x: float, z: float) -> float:
 	return heights[i]+(1.0-u)*(heights[i-1]-heights[i])+(1.0-v)*(heights[i-NX]-heights[i])
 
 func depth(p: Vector3) -> float:
-	if not contains(p) or not in_lake(p.x,p.z):
+	if not contains(p):
 		return 0.0
-	return maxf(0.0,LAKE_LEVEL-height(p.x,p.z))
+	var result := 0.0
+	if in_lake(p.x,p.z):
+		result = maxf(0.0,LAKE_LEVEL-height(p.x,p.z))
+	var river := River.sample(Vector2(p.x,p.z))
+	if not river.is_empty() and float(river.edge) < 0.0:
+		result = maxf(result,maxf(0.0,float(river.surface)-height(p.x,p.z)))
+	return result
 
 func near_water(p: Vector3, margin: float) -> bool:
 	if not contains(p):
 		return false
 	if depth(p) > 0.0:
 		return true
+	var river := River.sample(Vector2(p.x,p.z))
+	if not river.is_empty() and float(river.edge) < margin:
+		return true
 	if margin <= 0.0:
 		return false
 	for i in 12:
 		var q := p+Vector3.RIGHT.rotated(Vector3.UP,i*TAU/12.0)*margin
-		if in_lake(q.x,q.z):
+		if depth(q) > 0.0:
 			return true
 	return false
 
-func current(_p: Vector3) -> Vector3:
-	return Vector3.ZERO
+func current(p: Vector3) -> Vector3:
+	if depth(p) <= .02:
+		return Vector3.ZERO
+	var river := River.sample(Vector2(p.x,p.z))
+	if river.is_empty() or float(river.edge) >= 0.0:
+		return Vector3.ZERO
+	var axis: Vector2 = river.axis
+	return Vector3(axis.x,0.0,axis.y)*(.22+.38*clampf(depth(p)/1.2,0.0,1.0))
 
 func slope_at(x: float, z: float, span := 2.0) -> float:
 	var dx := height(x+span,z)-height(x-span,z)
@@ -277,7 +310,7 @@ func slope_at(x: float, z: float, span := 2.0) -> float:
 func allows_cover(p: Vector3) -> bool:
 	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
 		return false
-	if on_trail(p,-.18) or clearing_at(p.x,p.z,2.0):
+	if on_trail(p,-.18) or clearing_at(p.x,p.z,2.0) or CoastTrail.distance(p.x,p.z) < 1.27:
 		return false
 	return slope_at(p.x,p.z) < .82
 
@@ -287,7 +320,7 @@ func allows_cover(p: Vector3) -> bool:
 func allows_meadow_cover(p: Vector3) -> bool:
 	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
 		return false
-	if on_trail(p,-.18):
+	if on_trail(p,-.18) or CoastTrail.distance(p.x,p.z) < 1.27:
 		return false
 	var point := Vector2(p.x,p.z)
 	if point.distance_to(REFUGE) < 10.5 or point.distance_to(LANDING) < 9.5:
@@ -322,7 +355,7 @@ func water_hit(origin: Vector3, end: Vector3) -> Vector3:
 	var steps := maxi(1,ceili(origin.distance_to(end)/(STEP*.25)))
 	for i in range(1,steps+1):
 		var p := origin.lerp(end,float(i)/steps)
-		if depth(p) > .02 and p.y <= LAKE_LEVEL+.08:
+		if depth(p) > .02 and p.y <= surface_y(p.x,p.z)+.08:
 			return p
 	return Vector3.INF
 

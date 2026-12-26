@@ -28,6 +28,7 @@ static func populate(world, server: bool) -> void:
 		world._create_fruit_tree(Vector3(tree.x,tree.y,tree.z),int(tree.w))
 	_install_hut(world,server)
 	_install_trail_marker(world,server)
+	_install_coast_trail_marker(world,server)
 	_supplies(world)
 
 static func _rotated(pos: Vector3, local: Vector3, yaw: float) -> Vector3:
@@ -72,15 +73,20 @@ static func _box(world, label: String, pos: Vector3, local: Vector3, size: Vecto
 
 
 static func _install_trail_marker(world, server: bool) -> void:
-	var pos := Vector3(-151.8,0,-250.6)
+	_install_marker(world,server,"NorthTrailMarker",Vector3(-151.8,0,-250.6),31.0,[["LAGO  →",1.68],["←  CIMA",1.30]])
+
+static func _install_coast_trail_marker(world, server: bool) -> void:
+	_install_marker(world,server,"NorthCoastTrailMarker",Vector3(-111.8,0,-656.4),-72.0,[["COSTA  →",1.68],["←  LAGO",1.30]])
+
+static func _install_marker(world, server: bool, label: String, pos: Vector3, yaw: float, specs: Array) -> void:
 	pos.y = world._get_ground_height(pos)
-	world._create_invisible_collision_box("NorthTrailMarkerPost",pos+Vector3.UP*1.075,Vector3(.18,2.15,.18))
+	world._create_invisible_collision_box(label+"Post",pos+Vector3.UP*1.075,Vector3(.18,2.15,.18))
 	if server:
 		return
 	var marker := Node3D.new()
-	marker.name = "NorthTrailMarker"
+	marker.name = label
 	marker.position = pos
-	marker.rotation_degrees.y = 31.0
+	marker.rotation_degrees.y = yaw
 	world.add_child(marker)
 	var wood := MaterialFactory.make_material(Color(.20,.115,.055),true)
 	var paint := MaterialFactory.make_material(Color(.72,.62,.38),true)
@@ -91,7 +97,7 @@ static func _install_trail_marker(world, server: bool) -> void:
 	post.position.y = 1.075
 	post.material_override = wood
 	marker.add_child(post)
-	for spec in [["LAGO  →",1.68],["←  CIMA",1.30]]:
+	for spec in specs:
 		var board_mesh := BoxMesh.new()
 		board_mesh.size = Vector3(1.66,.29,.07)
 		var board := MeshInstance3D.new()
@@ -106,19 +112,19 @@ static func _install_trail_marker(world, server: bool) -> void:
 		stripe.position = Vector3(0,spec[1]+.105,.002)
 		stripe.material_override = paint
 		marker.add_child(stripe)
-		var label := Label3D.new()
-		label.text = spec[0]
-		label.font_size = 52
-		label.pixel_size = .0045
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.double_sided = true
-		label.shaded = false
-		label.modulate = Color(.93,.82,.52)
-		label.outline_size = 5
-		label.outline_modulate = Color(.055,.035,.018)
-		label.position = Vector3(0,spec[1],.038)
-		marker.add_child(label)
+		var text := Label3D.new()
+		text.text = spec[0]
+		text.font_size = 52
+		text.pixel_size = .0045
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		text.double_sided = true
+		text.shaded = false
+		text.modulate = Color(.93,.82,.52)
+		text.outline_size = 5
+		text.outline_modulate = Color(.055,.035,.018)
+		text.position = Vector3(0,spec[1],.038)
+		marker.add_child(text)
 
 static func _install_hut(world, server: bool) -> void:
 	var pos := HUT_POS

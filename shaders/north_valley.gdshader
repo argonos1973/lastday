@@ -9,6 +9,7 @@ uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform vec2 survey_origin;
 uniform float grid_step;
+uniform float shore_cut = 0.0;
 varying vec3 place;
 varying vec3 slope;
 varying vec2 mask_uv;
@@ -24,6 +25,13 @@ float north_tex_noise_vertex(vec2 uv, float lod) {
 
 float forest_floor_noise(vec2 uv) {
 	return north_tex_noise(uv);
+}
+
+float coast_shore_shift(float z) {
+	float w = 5.2*sin(z*0.011+1.3) + 3.1*sin(z*0.024+4.2) + 1.8*sin(z*0.047+0.6);
+	w = 0.7*w + 3.0;
+	float northward = 300.0*smoothstep(0.0,908.0,-500.0-z);
+	return (w+northward) * smoothstep(18.0,55.0,abs(z-690.0));
 }
 
 #include "res://shaders/forest_floor.gdshaderinc"
@@ -57,6 +65,8 @@ void vertex() {
 
 void fragment() {
 	vec2 p = place.xz;
+	if (shore_cut > .5 && place.x > 488.0+coast_shore_shift(place.z)-.01)
+		discard;
 	vec3 n = normalize(slope);
 	if (apron > .01) {
 		vec3 facet = normalize(cross(dFdy(place), dFdx(place)));

@@ -50,8 +50,11 @@ const WestSites = preload("res://scripts/WestSites.gd")
 const WestWildlife = preload("res://scripts/WestWildlife.gd")
 const WestLandscape = preload("res://scripts/WestLandscape.gd")
 const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
+const NorthRiver = preload("res://scripts/NorthRiver.gd")
 const NorthSites = preload("res://scripts/NorthSites.gd")
 const NorthLandscape = preload("res://scripts/NorthLandscape.gd")
+const NorthCoastTerrain = preload("res://scripts/NorthCoastTerrain.gd")
+const NorthCoastLandscape = preload("res://scripts/NorthCoastLandscape.gd")
 const NorthWildlife = preload("res://scripts/NorthWildlife.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
@@ -341,6 +344,7 @@ var world_streaming_mgr: WorldStreamingManager = null
 var sector_persistence_mgr: SectorPersistenceManager = null
 var west_terrain: WestTerrain
 var north_terrain: NorthTerrain
+var north_coast_terrain: NorthCoastTerrain
 var west_wildlife: WestWildlife
 var north_wildlife: NorthWildlife
 var west_lock: WestSites.Lock
@@ -358,6 +362,7 @@ var _bot_ai_debug_poll: float = 0.0
 var _remote_bot_ai_debug_text: String = ""
 var _west_landscape: WestLandscape
 var _north_landscape: NorthLandscape
+var _north_coast_landscape: NorthCoastLandscape
 var _north_mushroom_cells := {}
 var _client_profiler: Node = null
 
@@ -1547,6 +1552,8 @@ func _update_render_sectors() -> void:
 		_west_landscape.follow(focus, speed)
 	if _north_landscape != null:
 		_north_landscape.follow(focus, speed)
+	if _north_coast_landscape != null:
+		_north_coast_landscape.follow(focus, speed)
 
 func _process(delta: float) -> void:
 	if _scene_quitting:
@@ -9238,7 +9245,11 @@ func _create_map() -> void:
 	north_terrain = load(NorthTerrain.FILE)
 	north_terrain.install_floor(self)
 	north_terrain.index_trees(self, is_server)
+	north_coast_terrain = load(NorthCoastTerrain.FILE)
+	north_coast_terrain.install_floor(self)
+	north_coast_terrain.index_trees(self, is_server)
 	var north_floor_positions := north_terrain.tree_positions()
+	north_floor_positions.append_array(north_coast_terrain.tree_positions())
 	var apron := _alpine_forest.scatter_pass(self, is_server)
 	# A saved cut can belong to either forest or the pass. Restore it only
 	# once the final harvest IDs and all permanent batches are registered.
@@ -9270,6 +9281,8 @@ func _create_map() -> void:
 		_west_landscape.install(self, west_sites)
 		_north_landscape = NorthLandscape.new()
 		_north_landscape.install(self)
+		_north_coast_landscape = NorthCoastLandscape.new()
+		_north_coast_landscape.install(self)
 		await _create_north_meadow_cover()
 		_forest_floor_cover = preload("res://scripts/ForestFloorCover.gd").new()
 		_forest_floor_cover.setup(self)
@@ -11414,7 +11427,7 @@ func west_water_target(actor: Node3D, origin: Vector3, end: Vector3, reach: floa
 	return _west_drink
 
 func _create_river_drink_zones() -> void:
-	var segments := river_segments_data
+	var segments := RiverCourse.water_segments()
 	for i in range(segments.size()):
 		var seg: Dictionary = segments[i]
 		if not bool(seg.get("potable",true)): continue
@@ -16896,7 +16909,11 @@ func _draw_channels(course: Array) -> void:
 	_river_water_cache_dirty = true
 
 func _create_mountain_river() -> void:
-	_draw_channels(river_segments_data)
+	# NorthLandscape owns the water inside the northern heightfield because it
+	# is installed after that survey exists. The mainland renderer starts at
+	# the same whole-section ownership boundary; drawing both would overlap
+	# identical water sheets and z-fight through the valley.
+	_draw_channels(RiverCourse.mainland_water_segments())
 	for i in range(river_segments_data.size()):
 		var segment: Dictionary = river_segments_data[i]
 		var center: Vector3 = segment.center
@@ -17031,6 +17048,8 @@ func _exposed_river_depth(segment: Dictionary, section: Vector3, pos: Vector3) -
 func get_river_depth_at(world_pos: Vector3) -> float:
 	if north_terrain != null and NorthTerrain.contains(world_pos):
 		return north_terrain.depth(world_pos)
+	if NorthRiver.in_outflow_plain(world_pos):
+		return NorthRiver.outflow_depth(world_pos)
 	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.depth(world_pos,west_lock.level if west_lock != null else WestTerrain.TAILWATER)
 	var p := Vector2(world_pos.x,world_pos.z)
@@ -17051,6 +17070,8 @@ func get_river_depth_at(world_pos: Vector3) -> float:
 func get_river_current_at(pos: Vector3) -> Vector3:
 	if north_terrain != null and NorthTerrain.contains(pos):
 		return north_terrain.current(pos)
+	if NorthRiver.in_outflow_plain(pos):
+		return NorthRiver.outflow_current(pos)
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.current(pos)
 	var p := Vector2(pos.x,pos.z)
@@ -17133,6 +17154,10 @@ func _is_bot_river_dry_cell(pos: Vector3) -> float:
 func get_river_surface_y_at(world_pos: Vector3) -> float:
 	if north_terrain != null and NorthTerrain.contains(world_pos):
 		return north_terrain.surface_y(world_pos.x,world_pos.z)
+	if NorthRiver.in_outflow_plain(world_pos):
+		var outflow_surface := NorthRiver.outflow_surface(world_pos)
+		if outflow_surface > -INF:
+			return outflow_surface
 	if west_lock != null and WestTerrain.in_lock(world_pos):
 		return west_lock.level
 	if west_terrain != null and world_pos.x <= GameConst.WEST_SEAM:
@@ -18646,6 +18671,13 @@ func east_ground_hit(pos: Vector3) -> Dictionary:
 func get_sea_depth_at(pos: Vector3) -> float:
 	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
 		return 0
+	# The nominal seabed box continues underneath the surveyed coastal
+	# mountains. Surveyed land wins over that containment floor.
+	if north_coast_terrain != null and NorthCoastTerrain.contains(pos):
+		# The heightfield owns the mountainside even in slight backshore
+		# hollows. Otherwise the ray falls between the first beach column and
+		# the survey edge, hits the containment box and invents six metres of sea.
+		return maxf(0.0,Coast.WATER_Y-north_coast_terrain.height(pos.x,pos.z))
 	var hit := east_ground_hit(pos)
 	# Las pasarelas del muelle están en BED_LAYER para caminar, pero son
 	# estructuras sobre el agua, no fondo marino: bajo ellas la profundidad
@@ -18660,6 +18692,11 @@ func get_sea_walk_depth_at(pos: Vector3) -> float:
 	# actual seabed. Treat the raised pier as land without filling in its sea.
 	if not Coast.BOUNDS.has_point(Vector2(pos.x,pos.z)):
 		return 0.0
+	if north_coast_terrain != null and NorthCoastTerrain.contains(pos):
+		# The heightfield owns the mountainside even in slight backshore
+		# hollows. Otherwise the ray falls between the first beach column and
+		# the survey edge, hits the containment box and invents six metres of sea.
+		return maxf(0.0,Coast.WATER_Y-north_coast_terrain.height(pos.x,pos.z))
 	var hit := east_ground_hit(pos)
 	if hit.is_empty():
 		return Coast.EastCoastDepth.depth(pos)
@@ -19718,6 +19755,8 @@ func _is_in_house_doorway(pos: Vector3, margin := 4.0) -> bool:
 func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass := false) -> bool:
 	if north_terrain != null and NorthTerrain.contains(pos):
 		return short_grass and north_terrain.allows_cover(pos)
+	if north_coast_terrain != null and NorthCoastTerrain.contains(pos):
+		return short_grass and north_coast_terrain.allows_cover(pos)
 	if west_terrain != null and WestTerrain.contains(pos):
 		return short_grass and west_terrain.allows_cover(pos)
 	# Do not reject forest or harvest candidates here: the next RNG draw
@@ -19766,7 +19805,8 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 func _can_place_forest_floor(pos: Vector3, radius := 0.0) -> bool:
 	# Only decorative cover can cross the old planting limit, never loot.
 	var western := west_terrain != null and pos.x < -MAP_EXTENT * .98
-	var northern := north_terrain != null and NorthTerrain.contains(pos)
+	var northern := (north_terrain != null and NorthTerrain.contains(pos)) \
+		or (north_coast_terrain != null and NorthCoastTerrain.contains(pos))
 	if western and west_terrain.on_road(pos,maxf(.5,radius)):
 		return false
 	if WestLandscape.on_summit_trail(pos,maxf(.25,radius)):
@@ -19834,6 +19874,11 @@ func _candidate_river_segs(pos: Vector3, margin: float) -> Array:
 	return idx.get(cell, [])
 
 func _is_inside_river_band(pos: Vector3, margin: float) -> bool:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return north_terrain.near_water(pos,margin)
+	if NorthRiver.in_outflow_plain(pos):
+		var north_section := NorthRiver.sample(Vector2(pos.x,pos.z))
+		return not north_section.is_empty() and float(north_section.edge) <= margin
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.near_water(pos, margin)
 	for si: int in _candidate_river_segs(pos, margin):
@@ -19949,10 +19994,17 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF) -> bool:
 	var in_north := north_terrain != null and NorthTerrain.in_passage(pos)
+	var in_north_coast := north_coast_terrain != null and NorthCoastTerrain.contains(pos)
+	if in_north_coast:
+		if pos.z <= GameConst.NORTH_FAR + 1:
+			return true
+		if north_coast_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
+			return true
 	if in_north:
 		if NorthTerrain.contains(pos) and (pos.x <= GameConst.NORTH_WEST + 1 or pos.x >= GameConst.NORTH_EAST - 1 or pos.z <= GameConst.NORTH_FAR + 1):
 			return true
-		if north_terrain.depth(pos) > .02 or north_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
+		var north_depth := maxf(north_terrain.depth(pos),NorthRiver.outflow_depth(pos))
+		if (north_depth > .02 and not NorthTerrain.ford_at(pos)) or north_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
 			return true
 	if not in_north and west_terrain != null and pos.x < -GameConst.WORLD_LIMIT:
 		if pos.x <= GameConst.MOUNTAIN_WEST + 1 or pos.z <= GameConst.MOUNTAIN_NORTH + 1 or pos.z >= GameConst.MOUNTAIN_SOUTH - 1:
@@ -19961,7 +20013,7 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vecto
 			return true
 	if south_caves != null and SouthCaves.blocked(pos, extra_margin, margin_origin):
 		return true
-	if not in_north and (west_terrain == null or pos.x >= -GameConst.WORLD_LIMIT) and not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
+	if not in_north and not in_north_coast and (west_terrain == null or pos.x >= -GameConst.WORLD_LIMIT) and not preload("res://scripts/bot_ai/BotCoastNavigation.gd").in_world(pos):
 		return true
 	var p := Vector2(pos.x, pos.z)
 	var cell := Vector2i(floori(pos.x / _BLOCKER_CELL), floori(pos.z / _BLOCKER_CELL))
@@ -20280,6 +20332,11 @@ func _is_near_house(pos: Vector3, margin: float) -> bool:
 	return false
 
 func _is_near_river(pos: Vector3, margin: float) -> bool:
+	if north_terrain != null and NorthTerrain.contains(pos):
+		return north_terrain.near_water(pos,margin)
+	if NorthRiver.in_outflow_plain(pos):
+		var north_section := NorthRiver.sample(Vector2(pos.x,pos.z))
+		return not north_section.is_empty() and float(north_section.edge) <= margin
 	if west_terrain != null and pos.x <= GameConst.WEST_SEAM:
 		return west_terrain.near_water(pos, margin)
 	var p := Vector2(pos.x, pos.z)
@@ -20338,7 +20395,9 @@ func _is_near_lake(pos: Vector3, margin: float) -> bool:
 func get_nearest_fishing_water_point(pos: Vector3, max_distance: float = 5.0) -> Dictionary:
 	var nearest_point := Vector3.ZERO
 	var nearest_distance := INF
-	if north_terrain != null and NorthTerrain.bounds().grow(max_distance).has_point(Vector2(pos.x,pos.z)):
+	var in_northern_fishing_bounds := north_terrain != null \
+		and NorthTerrain.bounds().grow(max_distance).has_point(Vector2(pos.x,pos.z))
+	if in_northern_fishing_bounds or NorthRiver.in_outflow_plain(pos):
 		for radius in [1.5, 3.0, max_distance]:
 			if radius > max_distance: continue
 			for i in 24:
@@ -20674,8 +20733,11 @@ func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
 		if section.g > 0:
 			return RiverTerrain.DRY_HEIGHT
 		return maxf(RiverTerrain.DRY_HEIGHT, _get_ground_height(Vector3(x,0,z)))
+	var ground_probe := Vector3(x,0,z)
+	if north_coast_terrain != null and NorthCoastTerrain.contains(ground_probe):
+		return north_coast_terrain.height(x,z)
 	if Coast.BOUNDS.has_point(Vector2(x,z)):
-		var bed := east_ground_hit(Vector3(x,0,z))
+		var bed := east_ground_hit(ground_probe)
 		if not bed.is_empty():
 			return bed.position.y
 		return Coast.EastCoastDepth.ground_height(Vector3(x,0,z))
@@ -20792,6 +20854,8 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 func _get_ground_height(pos: Vector3) -> float:
 	if north_terrain != null and NorthTerrain.contains(pos):
 		return north_terrain.height(pos.x,pos.z)
+	if north_coast_terrain != null and NorthCoastTerrain.contains(pos):
+		return north_coast_terrain.height(pos.x,pos.z)
 	if west_terrain != null and WestTerrain.contains(pos):
 		if WestTerrain.on_dam(pos.x,pos.z):
 			return WestTerrain.DAM.y

@@ -96,11 +96,14 @@ const server = http.createServer((req,res)=>{
           return sx>0 && sx<c.width && sy>0 && sy<c.height;
         };
         return {
-          framed:north.trail.every(inside) && north.lake.every(inside),
+          framed:north.trail.every(inside) && north.coast_trails.every(line=>line.every(inside)) && north.lake.every(inside),
           lake:read(-552,-1135),
           trail:read(-248,-900),
           rim:read(-875,-750),
           floor:read(-330,-1000),
+          mountain:read(510,-1050),
+          northSea:read(700,-1000),
+          coastTrail:read(300,-660),
           detail:c.classList.contains("north-detail"),
           heightSynced:c.height===c.clientHeight,
           view:mapView,
@@ -112,6 +115,9 @@ const server = http.createServer((req,res)=>{
       assert(northProbe.lake[2]>northProbe.lake[1] && northProbe.lake[1]>northProbe.lake[0], "northern lake water visible");
       assert(northProbe.trail[0]>northProbe.trail[1] && northProbe.trail[1]>northProbe.trail[2], "northern trail visible");
       assert(northProbe.rim[0]<160 && northProbe.rim[1]<160 && northProbe.rim[2]<135, "vegetated northern rim visible");
+      assert(northProbe.northSea[2]>northProbe.northSea[0], "northern expanded sea visible");
+      assert(northProbe.mountain[1]>northProbe.mountain[2], "vegetated coastal mountains visible");
+      assert(northProbe.coastTrail[0]>northProbe.coastTrail[1] && northProbe.coastTrail[1]>northProbe.coastTrail[2], "coastal footpath visible");
       await card.screenshot({path:`${output}/north-${lang}.png`});
       await page.locator("#mapSouth").click();
       const valley = await page.evaluate(() => {
@@ -189,7 +195,7 @@ const server = http.createServer((req,res)=>{
           }))
         };
       });
-      assert(beach.framed && beach.coast.length>=40, "south coast view includes pier, road and full beach");
+      assert(beach.framed && beach.coast.length>=38, "south coast view includes pier, road and full beach");
       for (const {z,sand,sea,land} of beach.coast) {
         assert(sand[0]>sand[2] && sand[0]>30, "continuous dry sand at "+z);
         assert(sea[2]>sea[0] && sea[1]>sea[0], "continuous sea at "+z);

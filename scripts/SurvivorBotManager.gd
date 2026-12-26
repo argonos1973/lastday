@@ -15206,6 +15206,9 @@ const WADE_DEPTH := 0.55
 # calor, igual que el jugador humano). Solo el agua por encima de eso — el
 # corazon del lago (hasta 4 m) — queda fuera: ahi no llega ni el ciervo.
 const FORD_MAX_DEPTH := 2.55
+# Knee-deep swash on the upper beach is slow, cold walking water, not a swim
+# or an impassable sea. Anything deeper still repels autonomous travel.
+const SEA_WADE_BLOCK_DEPTH := 0.32
 
 func _bot_vehicle(b: Dictionary) -> Node3D:
 	var id := int(b.bot_id)
@@ -15318,7 +15321,7 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = false) -> bool:
 	if world == null:
 		return false
-	if not allow_deep and InterruptionManager.sea_walk_depth(world, pos) > 0.05:
+	if not allow_deep and InterruptionManager.sea_walk_depth(world, pos) > SEA_WADE_BLOCK_DEPTH:
 		return true
 	if not allow_deep and world.has_method("get_river_depth_at") and InterruptionManager.river_walk_depth(world,pos) > FORD_MAX_DEPTH:
 		return true
@@ -15348,7 +15351,7 @@ func _is_step_blocked(from_pos: Vector3, to_pos: Vector3, allow_deep: bool = fal
 	# Permitir salir del mar, nunca entrar desde tierra o internarse mas.
 	if allow_deep:
 		var sea_to := InterruptionManager.sea_walk_depth(world, to_pos)
-		if sea_to > 0.05 and sea_to > InterruptionManager.sea_walk_depth(world, from_pos):
+		if sea_to > SEA_WADE_BLOCK_DEPTH and sea_to > InterruptionManager.sea_walk_depth(world, from_pos):
 			_mark_step_block("deeper_sea", from_pos, to_pos)
 			return true
 	if _is_pos_blocked(to_pos, 0.42, allow_deep):

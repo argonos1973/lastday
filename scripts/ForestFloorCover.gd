@@ -46,6 +46,8 @@ func setup(world: Node3D) -> void:
 		register_material(world._west_landscape.ground_material)
 	if world._north_landscape != null:
 		register_material(world._north_landscape.ground_material)
+	if world._north_coast_landscape != null:
+		register_material(world._north_coast_landscape.ground_material)
 
 func register_material(material: Material) -> void:
 	if not material is ShaderMaterial or material in _materials:

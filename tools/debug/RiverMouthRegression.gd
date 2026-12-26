@@ -35,7 +35,17 @@ func _run() -> void:
 	var dry_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(dry_berm+Vector3.UP*6, dry_berm+Vector3.DOWN*10))
 	check(not dry_hit.is_empty() and dry_hit.position.y > Mouth.WATER_Y, "Beach berm beyond the cut must remain dry")
 	var art: Node3D = load(DIR+"estuary_mainland.glb").instantiate()
-	var beach: MeshInstance3D = art.find_child("PlayaTramo_02", true, false)
+	var beach: MeshInstance3D = null
+	for candidate: MeshInstance3D in art.find_children("PlayaTramo_*","MeshInstance3D",true,false):
+		var extent: AABB = candidate.transform * candidate.mesh.get_aabb()
+		if extent.position.z <= Mouth.Z and extent.end.z >= Mouth.Z:
+			beach = candidate
+			break
+	check(beach != null, "Beach piece containing the river mouth exists")
+	if beach == null:
+		print("RiverMouthRegression errors=",errors)
+		quit(1)
+		return
 	var mesh: Mesh = beach.mesh
 	var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]

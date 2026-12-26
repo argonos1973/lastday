@@ -72,7 +72,7 @@ func allows(p: Vector3, margin := .25) -> bool:
 	if not North.contains(p):
 		return false
 	var h := _terrain.height(p.x,p.z)
-	if _terrain.depth(p) > .02:
+	if _terrain.depth(p) > .02 and not North.ford_at(p):
 		return false
 	var dx := _terrain.height(p.x+1.5,p.z)-_terrain.height(p.x-1.5,p.z)
 	var dz := _terrain.height(p.x,p.z+1.5)-_terrain.height(p.x,p.z-1.5)

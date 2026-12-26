@@ -282,10 +282,17 @@ static func create(world, server: bool) -> void:
 # A pure sampler is available during generation, before physics has registered
 # the imported collision shapes. It never marks the sea as drinking water.
 class EastCoastDepth:
+	const NorthCoast = preload("res://scripts/NorthCoastTerrain.gd")
+	static var _north_coast: Resource = load(NorthCoast.FILE)
 	static func depth(pos: Vector3) -> float:
 		return maxf(0,WATER_Y-ground_height(pos))
 	static func ground_height(pos: Vector3) -> float:
 		var floor_y:=Landscape.height_at(pos,LANDSCAPE_OFFSET)
+		# The playable sea rectangle overlaps the surveyed coastal mountains
+		# west of the shifted waterline. That land wins over the nominal beach
+		# profile; otherwise bots, fish and swimming see a flooded mountainside.
+		if _north_coast != null and NorthCoast.contains(pos):
+			floor_y = maxf(floor_y,_north_coast.height(pos.x,pos.z))
 		# u is the cross-shore coordinate after the wavy waterline shift.
 		var u:=pos.x-Landscape.shore_shift(pos.z)
 		if u<488:

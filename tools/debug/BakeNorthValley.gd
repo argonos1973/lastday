@@ -4,6 +4,9 @@ extends "res://tools/debug/ServerWorldRegression.gd"
 ## never moves a saved tree or mushroom.
 
 const North = preload("res://scripts/NorthTerrain.gd")
+const NorthRiver = preload("res://scripts/NorthRiver.gd")
+const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
+const RiverCourse = preload("res://scripts/RiverCourse.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/north_surface.res"
 
@@ -40,7 +43,7 @@ func run() -> void:
 	plant_mushrooms()
 	var surface := Resource.new()
 	surface.set_meta("cover",masks)
-	surface.set_meta("water",_water_mesh())
+	surface.set_meta("water",_water_specs())
 	var err := ResourceSaver.save(data,North.FILE,ResourceSaver.FLAG_COMPRESS)
 	if err == OK:
 		err = ResourceSaver.save(surface,Surface,ResourceSaver.FLAG_COMPRESS)
@@ -98,6 +101,20 @@ func _raw_height(x: float, z: float) -> float:
 	var clearing := minf(Vector2(x,z).distance_to(North.REFUGE),Vector2(x,z).distance_to(North.LANDING))
 	var shelf := 1.0-smoothstep(18.0,48.0,clearing)
 	h = lerpf(h,50.0+(z+1234.0)*.012,shelf*.94)
+
+	# The lake outlet is part of the terrain, not a decorative ribbon. Inside
+	# the wet cross-section the analytic depth keys the bed; outside it a six
+	# metre bank blends back into the valley. At the lake edge the bed starts
+	# from the existing lake floor so the outlet never becomes an impossible dam.
+	var river := NorthRiver.sample(Vector2(x,z))
+	if not river.is_empty() and float(river.edge) < NorthRiver.BANK:
+		var bed := float(river.surface)-float(river.depth)
+		if float(river.edge) <= 0.0:
+			var outlet_blend := smoothstep(0.0,6.0,float(river.along))
+			h = lerpf(h,bed,outlet_blend)
+		else:
+			var bank := smoothstep(0.0,NorthRiver.BANK,float(river.edge))
+			h = lerpf(float(river.surface)+.035,h,bank)
 	return h
 
 func _grade_heights() -> void:
@@ -116,8 +133,11 @@ func _grade_heights() -> void:
 		for ix in North.NX:
 			var x := North.ORIGIN.x+ix*North.STEP
 			var h := data.heights[iz*North.NX+ix]
-			var trail := clampf(North.trail_distance(x,z)/13.0,0.0,1.0)
+			var trail := minf(clampf(North.trail_distance(x,z)/13.0,0.0,1.0),CoastTrail.trail_factor(x,z))
 			var wet := clampf(.5+(North.LAKE_LEVEL-h)*.22,0.0,1.0) if North.lake_factor(x,z) < 1.35 else 0.0
+			var river_info := NorthRiver.sample(Vector2(x,z))
+			if not river_info.is_empty() and float(river_info.edge) < NorthRiver.BANK:
+				wet = maxf(wet,1.0-float(river_info.edge)/NorthRiver.BANK)
 			masks.set_pixel(ix,iz,Color(_canopy(x,z,h),trail,wet))
 
 func _grade_trail() -> void:
@@ -132,7 +152,7 @@ func _lake_shore(x: float, z: float) -> bool:
 	return North.lake_factor(x,z) < 1.35
 
 func _canopy(x: float, z: float, h: float) -> float:
-	if North.clearing_at(x,z,2.0) or North.on_trail(Vector3(x,h,z),1.4) or (_lake_shore(x,z) and h < North.LAKE_LEVEL+.3):
+	if North.clearing_at(x,z,2.0) or North.on_trail(Vector3(x,h,z),1.4) or CoastTrail.distance(x,z) < 2.0 or (_lake_shore(x,z) and h < North.LAKE_LEVEL+.3):
 		return 0.0
 	var patch := woodland.get_noise_2d(x,z)+.36*_n(x+340,z-180,400)
 	var wood := smoothstep(-.30,.28,patch)
@@ -224,9 +244,10 @@ func plant_woods() -> void:
 				if not North.contains(Vector3(x,0,z)):
 					continue
 				var h := data.height(x,z)
-				if (_lake_shore(x,z) and h < North.LAKE_LEVEL+.42) or North.in_lake(x,z) or North.clearing_at(x,z,7.5):
+				if (_lake_shore(x,z) and h < North.LAKE_LEVEL+.42) or North.in_lake(x,z) or North.clearing_at(x,z,7.5) \
+						or NorthRiver.vegetation_clearance(Vector2(x,z),2.5):
 					continue
-				if North.on_trail(Vector3(x,h,z),2.7) or not _room_for_root(Vector3(x,h,z)):
+				if North.on_trail(Vector3(x,h,z),2.7) or CoastTrail.clears_vegetation(x,z) or not _room_for_root(Vector3(x,h,z)):
 					continue
 				var slope := data.slope_at(x,z)
 				if slope > 1.05:
@@ -306,6 +327,7 @@ func plant_fruit() -> void:
 		var p := Vector3(x,0,z)
 		var h := data.height(x,z)
 		if h > 48.0 or (_lake_shore(x,z) and h < North.LAKE_LEVEL+1.1) or North.in_lake(x,z) or North.clearing_at(x,z,4.0) \
+				or NorthRiver.vegetation_clearance(Vector2(x,z),1.6) \
 				or North.on_trail(Vector3(x,h,z),2.7) or data.slope_at(x,z) > .65 or not _room_for_root(p,2.4):
 			continue
 		data.fruit_trees.append(Vector4(x,h,z,rng.randi()%2))
@@ -324,7 +346,8 @@ func plant_mushrooms() -> void:
 				for j in rng.randi_range(1,2):
 					var angle := rng.randf()*TAU
 					var p := Vector3(tree.x+cos(angle)*rng.randf_range(.8,2.6),0,tree.z+sin(angle)*rng.randf_range(.8,2.6))
-					if not North.contains(p) or North.in_lake(p.x,p.z) or North.clearing_at(p.x,p.z,1.0) or North.on_trail(p,.25):
+					if not North.contains(p) or North.in_lake(p.x,p.z) or North.clearing_at(p.x,p.z,1.0) or North.on_trail(p,.25) \
+							or NorthRiver.vegetation_clearance(Vector2(p.x,p.z),.4):
 						continue
 					p.y = data.height(p.x,p.z)+.02
 					if (_lake_shore(p.x,p.z) and p.y < North.LAKE_LEVEL+.3) or data.slope_at(p.x,p.z) > .8:
@@ -349,6 +372,19 @@ func _mushroom_count() -> int:
 	for sites: PackedVector3Array in data.mushrooms.values():
 		total += sites.size()
 	return total
+
+
+func _water_specs() -> Array:
+	var specs := [{"mesh":_water_mesh(),"origin":Vector3.ZERO,"lake":true,"name":"NorthLake"}]
+	var northern := []
+	for section: Dictionary in NorthRiver.segments():
+		if section.center.z <= GameConst.MOUNTAIN_NORTH:
+			northern.append(section)
+	var index := 0
+	for chunk: Dictionary in RiverCourse.water_chunks(northern,110.0,INF):
+		specs.append({"mesh":chunk.mesh,"origin":chunk.origin,"lake":false,"name":"NorthRiver%02d" % index})
+		index += 1
+	return specs
 
 func _water_mesh() -> ArrayMesh:
 	var arrays := []

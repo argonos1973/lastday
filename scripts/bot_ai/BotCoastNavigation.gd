@@ -137,6 +137,10 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 	# open sea needs no depth samples however far the rectangle extends.
 	var margin:=clearance+SEA_CELL
 	var shallows: Array[Rect2]=[Rect2(Coast.BOUNDS.position,Vector2(40.0,Coast.BOUNDS.size.y)).grow(margin)]
+	# The northern mountain front pushes the beach as much as 300 m east of
+	# the historic x=500 coastline. Sample that whole curved shelf; treating it
+	# as automatically deep would route hulls across dry slopes.
+	shallows.append(Rect2(Coast.BOUNDS.position,Vector2(340.0,-500.0-Coast.BOUNDS.position.y)).grow(margin))
 	for field: Dictionary in Coast.Landscape.data().fields:
 		shallows.append(Rect2(Vector2(float(field.x)+Coast.LANDSCAPE_OFFSET.x,float(field.z)+Coast.LANDSCAPE_OFFSET.z),
 			Vector2((int(field.nx)-1)*float(field.step),(int(field.nz)-1)*float(field.step))).grow(margin))

@@ -1151,9 +1151,11 @@ def build_water_meshes(collection, depth_fn, sea_mat):
         grid_x.append(width)
     nx = len(strip) + len(grid_x)
     nz = math.ceil(islands.SEA_LENGTH / 8.0) + 1
+    zrows = sorted({min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + 8.0 * j) for j in range(nz)}
+                   | {islands.RIVER_MOUTH_Z})
+    nz = len(zrows)
     verts, faces, uvs = [], [], []
-    for j in range(nz):
-        gz = min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + 8.0 * j)
+    for gz in zrows:
         yb = -gz
         shore = 1.3 + islands.shore_shift(gz)
         for xl in [shore + s for s in strip] + grid_x:

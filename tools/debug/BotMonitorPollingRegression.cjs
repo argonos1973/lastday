@@ -47,7 +47,7 @@ console.log('BotMonitorMapRegression errors=0');
 // Exercise the full renderer: autoMapView alone cannot catch omitted actors.
 const mapSource = html.slice(html.indexOf('const MAP_MIN_SPAN'), html.indexOf('const CHAT_KIND'));
 const canvasContext = new Proxy({}, {get:(obj,key)=>obj[key] || (()=>{}), set:(obj,key,val)=>(obj[key]=val,true)});
-const canvas = {width:400,height:360,clientWidth:400,getContext:()=>canvasContext};
+const canvas = {width:400,height:360,clientWidth:400,clientHeight:360,classList:{toggle(){},contains(){return false}},getContext:()=>canvasContext};
 const mapContext = {Math, JSON, Number, String, isFinite, BOT_COLORS:{}, drawCoastMapLayer:()=>{},
  localStorage:{getItem:()=>null,setItem:()=>{}},
  document:{getElementById:id=>id==='mapCanvas' ? canvas : {}}};
@@ -68,10 +68,13 @@ for (const island of mapContext.COAST_MAP_FEATURES.islands) {
    'the unvisited '+island.name_en+' coastline fits the default map');
  }
 }
-for (const [x,z] of [...mapContext.COAST_MAP_FEATURES.north.trail, ...mapContext.COAST_MAP_FEATURES.north.lake]) {
+for (const [x,z] of [...mapContext.COAST_MAP_FEATURES.north.trail, ...mapContext.COAST_MAP_FEATURES.north.lake,
+  [mapContext.COAST_MAP_FEATURES.north.bounds[0],mapContext.COAST_MAP_FEATURES.north.bounds[1]],
+  [mapContext.COAST_MAP_FEATURES.north.bounds[2],mapContext.COAST_MAP_FEATURES.north.bounds[3]],
+  ...mapContext.COAST_MAP_FEATURES.north.river]) {
  const [sx,sy] = project(x,z);
  assert(sx>=0 && sx<=canvas.width && sy>=0 && sy<=canvas.height,
-  'the unvisited northern valley fits the default map');
+  'the unvisited northern valley, coastal mountains and outflow fit the default map');
 }
 vm.runInContext("mapAuto=true", mapContext); // Auto framing is an explicit UI option.
 const aliveBot = {bot_id:901,name:'Bot',hp:100,pos:[10,0,20]};

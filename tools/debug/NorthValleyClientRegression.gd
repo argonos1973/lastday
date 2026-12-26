@@ -3,6 +3,7 @@ extends "res://tools/debug/ServerWorldRegression.gd"
 ## mesh, streaming and client-only site errors that a dedicated world cannot see.
 
 const North = preload("res://scripts/NorthTerrain.gd")
+const NorthCoast = preload("res://scripts/NorthCoastTerrain.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
 const West = preload("res://scripts/WestTerrain.gd")
@@ -26,12 +27,24 @@ func run() -> void:
 		quit(1)
 		return
 	var relief := valley.find_children("Relief_*","MeshInstance3D",false,false)
-	check(relief.size() == (North.COLUMNS+2)*(North.ROWS+1),
-		"Northern relief tiles cover the survey and outer rims")
+	check(relief.size() == (North.COLUMNS+1)*(North.ROWS+1),
+		"Northern relief tiles cover the survey and outer rims without overlapping the coast")
 	check(valley.get_node_or_null("NorthLake") is MeshInstance3D,
 		"Northern lake mesh exists")
 	check(valley.ground_material != null and valley.ground_material.shader != null,
 		"Northern ground material compiled")
+	var coast := world.get_node_or_null("NorthCoast")
+	check(coast != null and coast.get_node_or_null("NorthCoastRelief") is MeshInstance3D,
+		"Client installs the surveyed northern coastal mountains")
+	var northern_sheets := 0
+	var mainland_below_seam := []
+	for water in world.get_tree().get_nodes_in_group("river_water"):
+		if str(water.name).begins_with("NorthRiver"):
+			northern_sheets += 1
+		elif str(water.name) == "MountainRiverWater" and water.position.z <= GameConst.MOUNTAIN_NORTH:
+			mainland_below_seam.append(water.position)
+	check(northern_sheets > 0 and mainland_below_seam.is_empty(),
+		"Northern river water is rendered once by its regional landscape, never duplicated by the mainland "+str(mainland_below_seam))
 	var west_valley := world.get_node_or_null("Valdebruma")
 	check(west_valley != null and west_valley.get_node_or_null("Relief_%d_-1" % [West.COLUMNS-1]) == null,
 		"Valdebruma's old northern apron does not overlap the first valley")
@@ -81,6 +94,7 @@ func run() -> void:
 		world.player = Node3D.new()
 		world.add_child(world.player)
 	await _tree_cycle(world,valley,key)
+	_check_coastal_harvest_action(world)
 	await _flight_streaming(world,valley)
 	# A camera far south still needs the northern crowns when the slope is visible.
 	valley.follow(Vector3(-110,8,-610),Vector3.ZERO)
@@ -160,6 +174,15 @@ func _check_trailhead_and_refuge_props(world: World) -> void:
 				labels.append(child.text)
 		check("LAGO  →" in labels and "←  CIMA" in labels,
 			"Northern junction marker points to the lake and back to Cima: "+str(labels))
+	var coast_marker := world.get_node_or_null("NorthCoastTrailMarker")
+	check(coast_marker is Node3D,"Coastal pass junction has a visible marker")
+	if coast_marker is Node3D:
+		var coast_labels := []
+		for child in coast_marker.get_children():
+			if child is Label3D:
+				coast_labels.append(child.text)
+		check("COSTA  →" in coast_labels and "←  LAGO" in coast_labels,
+			"Coastal junction marker points to the pass and back to the lake: "+str(coast_labels))
 	for i in 3:
 		var stick := world.get_node_or_null("Pickup_north_refuge_stick_%d" % i)
 		check(stick is Node3D,"Refuge stick pickup visual exists: %d" % i)
@@ -173,21 +196,25 @@ func _check_trailhead_and_refuge_props(world: World) -> void:
 func _check_understory(world: World) -> void:
 	var east := 0
 	var west := 0
+	var coastal := 0
 	for node: MultiMeshInstance3D in world.find_children("ForestUnderstory_*","MultiMeshInstance3D",true,false):
 		var mm := node.multimesh
 		if mm == null:
 			continue
 		for i in mm.instance_count:
 			var pos := node.to_global(mm.get_instance_transform(i).origin)
-			if not North.contains(pos):
-				continue
-			if pos.x > -490.0:
-				east += 1
-			else:
-				west += 1
-	print("NORTH_UNDERSTORY east=",east," west=",west)
+			if NorthCoast.contains(pos):
+				coastal += 1
+			elif North.contains(pos):
+				if pos.x > -490.0:
+					east += 1
+				else:
+					west += 1
+	print("NORTH_UNDERSTORY east=",east," west=",west," coast=",coastal)
 	check(east >= 250 and west >= 250,
 		"Northern forest floor plants reach both halves of the valley (east=%d west=%d)" % [east,west])
+	check(coastal >= 250,
+		"Northern forest floor plants climb the vegetated coastal mountains (coast=%d)" % coastal)
 
 func _preview_output() -> String:
 	for arg in OS.get_cmdline_user_args():
@@ -218,8 +245,16 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 		["refugio-suelo",Vector3(-515,52.2,-1226),Vector3(-528,50.6,-1238),Vector3(-520,0,-1230)],
 		["refugio-puerta",Vector3(-520.4,51.8,-1227.4),Vector3(-526,51.0,-1238),Vector3(-520,0,-1230)],
 		["aerea-valle",Vector3(-220,150,-760),Vector3(-470,42,-1190),Vector3(-350,0,-1000)],
+		["vado-desague",Vector3(-125,4.5,-615),Vector3(-104,.6,-644),Vector3(-112,0,-640)],
+		["union-rio",Vector3(382,20,-310),Vector3(455,2,-245),Vector3(430,0,-270)],
+		["paso-costero",Vector3(330,32,-640),Vector3(455,10,-672),Vector3(430,0,-665)],
+		["sotobosque-costero",Vector3(508,35.3,-760),Vector3(508,24.0,-728),Vector3(508,0,-744)],
+		["costa-montana",Vector3(690,72,-900),Vector3(500,65,-1010),Vector3(540,0,-950)],
+		["playa-norte",Vector3(552,5,-710),Vector3(505,8,-675),Vector3(510,0,-690)],
 	]:
 		world._north_landscape.follow(view[3],Vector3.ZERO)
+		if world._north_coast_landscape != null:
+			world._north_coast_landscape.follow(view[3],Vector3.ZERO)
 		for i in 12:
 			await process_frame
 		await _capture(world,camera,out,view[0],view[1],view[2],4)
@@ -262,6 +297,27 @@ func _drain_sectors(sectors: WorldStreamingManager) -> void:
 			return
 		sectors._process(0.016)
 	check(false,"Northern sector queues failed to drain")
+
+
+func _check_coastal_harvest_action(world: World) -> void:
+	var best := Vector3.INF
+	var best_distance := INF
+	for tree_pos: Vector3 in world.north_coast_terrain.tree_positions():
+		var d := Vector2(tree_pos.x-508.0,tree_pos.z+800.0).length_squared()
+		if d < best_distance:
+			best_distance = d
+			best = tree_pos
+	check(best.is_finite(),"Coastal mountain forest has a harvestable tree near the footpath")
+	if not best.is_finite():
+		return
+	world.player.position = best
+	world._update_tree_interactions(true)
+	var id := ""
+	for entry: Dictionary in world._tree_grid.get(world._tree_grid_key(best),[]):
+		if entry.pos == best:
+			id = "fell_tree_%d" % int(entry.id)
+	check(not id.is_empty() and world.world_actions_by_id.has(id),
+		"Coastal mountain tree becomes harvestable beside the player")
 
 func _tree_cycle(world: World, valley, sector_key: Vector2i) -> void:
 	var stands: Dictionary = world.north_terrain.trees.get(sector_key,{})

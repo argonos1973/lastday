@@ -43,8 +43,10 @@ static func build_approaches(world, extent: float, south: float, floor_y: float)
 		[Vector2(west, end), Vector2(extent, end)],
 		[Vector2(extent, end), Vector2(extent, south)],
 		[Vector2(GameConst.NORTH_WEST, north), Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)],
-		[Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR), Vector2(GameConst.NORTH_EAST, GameConst.NORTH_FAR)],
-		[Vector2(GameConst.NORTH_EAST, GameConst.NORTH_FAR), Vector2(GameConst.NORTH_EAST, north)],
+		# The eastern rim is no longer a wall: the surveyed coastal mountains
+		# continue beyond it. Only the outer northern perimeter remains closed,
+		# now extended across that coastal survey until the sea boundary takes over.
+		[Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR), Vector2(840.0, GameConst.NORTH_FAR)],
 	]
 	for i in range(corners.size()):
 		var mid: Vector2 = (corners[i][0] + corners[i][1]) * .5
@@ -62,7 +64,7 @@ static func _outside_north_valley(strip: Rect2) -> Array[Rect2]:
 	# cliffs as enormous straight shards. Carve only the visual strips; the
 	# physical fallback still comes from the original unsplit rectangles.
 	var valley := Rect2(GameConst.NORTH_WEST,-100000.0,
-		GameConst.NORTH_EAST-GameConst.NORTH_WEST,100000.0+GameConst.MOUNTAIN_NORTH)
+		840.0-GameConst.NORTH_WEST,100000.0+GameConst.MOUNTAIN_NORTH)
 	if not strip.intersects(valley):
 		return [strip]
 	var left := maxf(strip.position.x,valley.position.x)

@@ -41,7 +41,8 @@ func install(world) -> void:
 	_prepare_trees(world)
 	var surface := load(SURFACE)
 	_relief(surface.get_meta("cover"))
-	_water(world,surface.get_meta("water"))
+	for spec: Dictionary in surface.get_meta("water"):
+		_water(world,spec)
 	_trail(world)
 
 func _prepare_trees(world) -> void:
@@ -119,10 +120,11 @@ func _relief(cover: Image) -> void:
 	var rim_corner := _patch(256,256)
 	for mesh in [patch,rim_x,rim_z,rim_corner]:
 		mesh.surface_set_material(0,mat)
-	# Extend west, east and the far north as a coarse backdrop. There is no
+	# Extend west and the far north as a coarse backdrop. The eastern side is
+	# real surveyed coastal terrain now, not a decorative wall. There is no
 	# south rim: the last surveyed row is the walkable join with the old map.
 	const RIM := 10
-	for x in range(-1,North.COLUMNS+1):
+	for x in range(-1,North.COLUMNS):
 		for z in range(-1,North.ROWS):
 			var tile := MeshInstance3D.new()
 			tile.name = "Relief_%d_%d" % [x,z]
@@ -136,11 +138,12 @@ func _relief(cover: Image) -> void:
 			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(tile)
 
-func _water(world, mesh: ArrayMesh) -> void:
+func _water(world, spec: Dictionary) -> void:
 	var water := RiverWater.new()
-	water.name = "NorthLake"
-	water.mesh = mesh
-	water.set_is_lake(true)
+	water.name = spec.get("name","NorthWater")
+	water.mesh = spec.mesh
+	water.position = spec.get("origin",Vector3.ZERO)
+	water.set_is_lake(bool(spec.get("lake",false)))
 	water.scene_reflections_enabled = false
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	water.material_override = world._water_surface_material()

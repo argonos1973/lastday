@@ -272,7 +272,7 @@ func architecture(world) -> void:
 				break
 	proxy.free()
 	manager.free()
-	for z in [-480,-200,0,300,850]:
+	for z in [-1400,-1200,-1000,-800,-640,-480,-200,0,300,850]:
 		var shift := C.shore_shift(z)
 		var p:=Vector3(497+shift,0,z)
 		var hit: Dictionary=world.east_ground_hit(p)
@@ -756,6 +756,15 @@ func south_edge(world: CoastWorld) -> void:
 	var boat_path := coast.sea_path(Vector3(568,C.MOORING.y,880),destination)
 	check(not boat_path.is_empty() and boat_path.back().distance_to(destination) < 4,
 		"Los bots pueden trazar una ruta marítima que cruza la antigua frontera")
+	var north_start := Vector3(560,C.MOORING.y,-620)
+	var north_end := Vector3(830,C.MOORING.y,-1320)
+	var north_route := coast.sea_path(north_start,north_end)
+	var north_wet := not north_route.is_empty()
+	for p: Vector3 in north_route:
+		north_wet = north_wet and C.EastCoastDepth.depth(p) >= .30
+	print("NORTH_SEA_ROUTE points=",north_route.size()," end=",north_route.back() if not north_route.is_empty() else Vector3.INF)
+	check(north_route.size() > 10 and north_route.back().distance_to(north_end) < 5 and north_wet,
+		"Boats route around the curved northern mountain front without crossing land")
 	for id in ["east", "eastsail", "eastlarge"]:
 		var boat = world.east_boats[id]
 		check(boat.contains_hull_at(destination,0) and not boat.contains_hull_at(destination + Vector3.BACK*14,0),
@@ -1013,6 +1022,7 @@ func run() -> void:
 	var beach: Node3D=load(C.DIR+"estuary_mainland.glb").instantiate()
 	var pieces:={}
 	var clutter:={}
+	var north_dressing:=false
 	var weights_ok:=true
 	var wet_seen:=false
 	var dry_seen:=false
@@ -1024,7 +1034,7 @@ func run() -> void:
 		var start_z := C.BOUNDS.position.y+100*section
 		var end_z := minf(start_z+100,C.BOUNDS.end.y)
 		if str(m.name).begins_with("PlayaTramo"):
-			pieces[section] = true
+			pieces[int(str(m.name).get_slice("_",1))] = true
 			weights_ok=weights_ok and absf(bounds.position.z-start_z)<.05 and absf(bounds.end.z-end_z)<.05
 			var vertices: PackedVector3Array=m.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 			for i in vertices.size():
@@ -1036,12 +1046,14 @@ func run() -> void:
 				wet_seen=wet_seen or c.b>.95
 				dry_seen=dry_seen or (c.b<.05 and c.r<.05)
 		elif str(m.name).begins_with("PlayaDressing"):
-			clutter[section] = true
+			clutter[int(str(m.name).get_slice("_",1))] = true
+			north_dressing=north_dressing or bounds.end.z < -500.0
 			weights_ok=weights_ok and cols!=null and cols.size()>500 and bounds.size.z<=104.0
 	beach.free()
-	for section in 17:
+	var expected_sections := ceili(C.BOUNDS.size.y/100.0)
+	for section in expected_sections:
 		weights_ok=weights_ok and pieces.has(section) and clutter.has(section)
-	check(pieces.size()==17 and clutter.size()==17 and weights_ok and wet_seen and dry_seen,
+	check(pieces.size()==expected_sections and clutter.size()==expected_sections and weights_ok and wet_seen and dry_seen and north_dressing,
 		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces.size(),clutter.size()])
 	check(inland_dry,"La franja interior detras de la duna no se pinta como arena mojada")
 	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
@@ -1203,8 +1215,11 @@ func run() -> void:
 	var wash_chunks:=0
 	var south_wash:=-INF
 	var south_breaker:=-INF
+	var north_wash:=INF
+	var north_breaker:=INF
 	for strip in swell._strips:
 		south_breaker=maxf(south_breaker,strip.mi.position.z)
+		north_breaker=minf(north_breaker,strip.mi.position.z)
 	var islands_wet: Dictionary={}
 	for child in swell.get_children():
 		if str(child.name).begins_with("IslandWash_"):
@@ -1223,6 +1238,7 @@ func run() -> void:
 		for i in range(0,wv.size(),7):
 			if wc[i].a>.01:
 				south_wash=maxf(south_wash,wv[i].z)
+				north_wash=minf(north_wash,wv[i].z)
 			var bed: Dictionary=world.east_ground_hit(wv[i])
 			# The film rides just above the real sand or the sea surface,
 			# never buried and never floating; the harbour stays clear.
@@ -1236,11 +1252,15 @@ func run() -> void:
 	check(wash_chunks>=10 and wash_ok,"Rompiente: la cinta de espuma sigue el lecho real y evita el puerto (%d tramos)"%wash_chunks)
 	check(minf(south_wash,south_breaker)>C.BOUNDS.end.y-14,
 		"El oleaje y la espuma llegan al sur (z=%.1f, %.1f)"%[south_breaker,south_wash])
+	check(maxf(north_wash,north_breaker)<C.BOUNDS.position.y+42.0,
+		"El oleaje y la espuma llegan a la costa norte (z=%.1f, %.1f)"%[north_breaker,north_wash])
 	# The mainland ground box ends at x=500 (top y=0.1): a waterline west of
 	# it turns that box into an invisible underwater wall for swimmers.
 	var shore_clear:=true
 	for zi in range(int(C.BOUNDS.position.y), int(C.BOUNDS.end.y)+1):
-		var max_shift := 7.6 if zi <= Valley.OLD_LIMIT else 8.0
+		# The northern expansion deliberately moves the waterline up to 300 m
+		# eastward. South of the old seam the historic beach remains unchanged.
+		var max_shift := 308.0 if zi < -500.0 else (7.6 if zi <= Valley.OLD_LIMIT else 8.0)
 		if C.shore_shift(zi)< -2.0 or C.shore_shift(zi)>max_shift:
 			shore_clear=false
 	check(shore_clear,"La orilla irregular nunca retrocede tras el borde del suelo continental")

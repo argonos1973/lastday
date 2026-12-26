@@ -116,6 +116,11 @@ func _apron(world: World) -> void:
 		var p: Vector3 = tree.pos
 		if p.x <= GameConst.WEST_SEAM or p.x >= -world.MAP_EXTENT*.98:
 			continue
+		# This regression owns the historic apron between Valdebruma and the
+		# original map. The same X range continues into the separate northern
+		# valley, where lake/river margins are intentionally different.
+		if p.z < GameConst.MOUNTAIN_NORTH or p.z > GameConst.MOUNTAIN_SOUTH:
+			continue
 		var height: float = tree.tree_scale * world.FlightTrees.TOP[tree.variant_idx]
 		if height >= 8.0:
 			tall[floori((p.z-GameConst.MOUNTAIN_NORTH)/100)] += 1

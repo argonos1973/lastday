@@ -73,11 +73,19 @@ func _area(mesh: Mesh) -> float:
 
 func _check_water_chunks(reaches: Dictionary) -> int:
 	var original := Course.segments()
-	var chunks := Course.water_chunks(original)
-	check(chunks.size() <= 20, "River surfaces must remain spatially batched")
+	var chunks := Course.water_chunks(Course.water_segments())
+	check(chunks.size() <= 38, "River surfaces must remain spatially batched, including the northern outflow")
 	var pass_chunks := Course.water_chunks(Course.west_pass(original))
 	check(not pass_chunks.is_empty() and pass_chunks.size() <= 5, "Keep the western approach batched")
 	chunks.append_array(pass_chunks)
+	var mainland_north := 0
+	for section: Dictionary in Course.mainland_water_segments():
+		if section.get("reach") == "north_river":
+			mainland_north += 1
+			check(section.center.z > GameConst.MOUNTAIN_NORTH,
+				"Mainland water rendering must not duplicate a northern-heightfield section")
+	check(mainland_north > 0 and mainland_north < preload("res://scripts/NorthRiver.gd").segments().size(),
+		"Northern water rendering is split exactly once across the heightfield seam")
 	var areas := {}
 	var endpoints := {}
 	for chunk: Dictionary in chunks:
@@ -117,9 +125,10 @@ func _check_water_chunks(reaches: Dictionary) -> int:
 		endpoints[chunk.reach] = by_reach
 	# Outside the newly curved mouth, batching must preserve the full old
 	# surface area, including both spring caps and every section after them.
-	for reach in ["headwater", "south_fork", "inlet", "west_pass"]:
+	for reach in ["headwater", "south_fork", "inlet", "west_pass", "north_river"]:
 		var original_area := 0.0
-		for segment: Dictionary in reaches[reach]:
+		var source: Array = preload("res://scripts/NorthRiver.gd").segments() if reach == "north_river" else reaches[reach]
+		for segment: Dictionary in source:
 			original_area += _area(Course.water_mesh(segment))
 		check(absf(float(areas.get(reach,0.0))-original_area) < .02,
 				"Batching changed water coverage on %s" % reach)
