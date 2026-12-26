@@ -252,6 +252,8 @@ func _civilians(world: World) -> void:
 	for id: String in ["senda_1","vega_1"]:
 		var vehicle: Truck = world.ground_vehicles[id]
 		var at := vehicle.position
+		vehicle.restore_state(JSON.parse_string(JSON.stringify(vehicle.save_state())))
+		check(vehicle.position.distance_to(at)<.001,"First reload keeps all four wheels seated "+id)
 		actor.position = vehicle.to_global(Truck.DOORS[0])
 		actor._interact()
 		check(actor.rowing_boat==vehicle and vehicle.at_depot(),"Drivable civilian access "+id)

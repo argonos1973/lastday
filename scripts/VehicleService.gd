@@ -5,7 +5,7 @@ const Lince = preload("res://scripts/NorthAirbase.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 const Pass = preload("res://scripts/NorthPass.gd")
 const Works = preload("res://scripts/FrontierWorks.gd")
-const CITY := Vector3(111,0,784)
+const CITY := Vector3(111,preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT,784)
 const MILL := West.MILL + Vector3(-23,0,-6)
 const DEPOTS := [
 	["taller",Vector3(104,0,782)], ["aserradero",West.MILL+Vector3(-30,0,6)],
