@@ -348,6 +348,10 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 	var island: int = mgr.boat_travel.navigation.island_at(goal)
 	var launch = world.east_rowboat
 	var supplies: Array = b.proxy.get_meta("saved_inventory").duplicate(true)
+	# In light wind the slower cruiser needs two full, refillable bottles
+	# rather than the two smaller drinks carried on the short rowing trip.
+	if boat.boat_id == "eastlarge" and "--light-wind" in OS.get_cmdline_user_args():
+		supplies[1] = {"name":"Botella de agua llena","type":"water","quantity":2,"use_value":45.0,"weight":.6}
 	b.proxy.set_meta("saved_inventory", [])
 	var sail_budget: float = mgr.boat_travel._trip_hydration_needed(b, boat, island)
 	var row_budget: float = mgr.boat_travel._trip_hydration_needed(b, launch, island)
@@ -384,6 +388,11 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 		var returned := await route(mgr, b, home, boat, limit)
 		check(returned and boat.occupant == 0 and boat.reserved_by == 0,
 			"El bot vuelve contra el viento, desembarca en el muelle y libera el velero")
+		if boat.boat_id == "eastlarge":
+			var tender = world.east_boats.easttender
+			check(boat.towed_boat == tender and tender.position.distance_to(boat.position)<boat.TOW_BREAK_DISTANCE
+				and tender.contains_hull_at(tender.position,tender.rotation.y,true),
+				"The tender follows the cruiser back to the pier without grounding")
 		if not "--adverse-wind" in OS.get_cmdline_user_args():
 			check(returned and sail_budget >= 35.0 + (outbound_seconds + route_seconds + 60.0) * .2,
 				"El presupuesto de sed cubre las maniobras, la caminata y el regreso al agua potable")
@@ -391,11 +400,27 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 			# Start another departure with the hull pivoting in place. Only a
 			# subsequent stretch with no turn or displacement should force a replan.
 			b["_boat_retry_until"] = 0
-			# The fleet physics has released the dummy reservation on the closer launch.
-			launch.reserved_by = 999
-			b.proxy.global_position = boat.find_exit_position().position
+			# Fleet physics releases the absent owners' test reservations.
+			# Reboard the same ship on foot, even after a crosswind landing.
+			for other in world.east_boats.values():
+				if other != boat:
+					other.reserved_by = 999
 			mgr.boat_travel.travel(mgr, b, goal, .05)
 			var trip: Dictionary = b.get("_boat_journey", {})
+			for j in 400:
+				if not b.has("_boat_journey") or trip.stage != "approach":
+					break
+				mgr.boat_travel.tick(mgr,b,.05)
+			check(boat.occupant == 901 and trip.get("stage") == "row",
+				"Reboard %s from land: bot=%s exit=%s rejection=%s" %
+				[boat.boat_id,b.proxy.global_position,boat.find_exit_position(),b.get("_boat_last_rejection",{})])
+			# A close departure gate may already be in the capture radius.
+			# Consume those normally before timing an immobile hull.
+			for j in trip.get("path",[]).size():
+				var before: int = trip.path_index
+				mgr.boat_travel.tick(mgr,b,.05)
+				if trip.path_index == before:
+					break
 			boat.rotate_y(.4)
 			mgr.boat_travel.tick(mgr, b, 15.1)
 			check(boat.occupant == 901 and trip.get("stage") == "row", "The first turn before making headway is not a stall")

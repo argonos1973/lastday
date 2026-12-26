@@ -58,7 +58,11 @@ func run() -> void:
 	check(max_swash <= .32,
 		"Beach approach never requires more than knee-deep swash (max=%.3f)" % max_swash)
 	await walk_route(world,beach,"beach")
+	beach.reverse()
+	await walk_route(world,beach,"beach_return")
 	await walk_route(world,summit,"summit")
+	summit.reverse()
+	await walk_route(world,summit,"summit_return")
 	print("NORTH_COAST_ACCESS failures=",failures)
 	quit(1 if failures else 0)
 

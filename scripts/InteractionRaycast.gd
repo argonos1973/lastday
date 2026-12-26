@@ -1,8 +1,6 @@
 extends RayCast3D
 class_name InteractionRaycast
 
-const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
-
 @export var interaction_distance := 0.5:
 	set(value):
 		interaction_distance = max(0.05, value)
@@ -70,22 +68,23 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	query.exclude = exclude_rids
 	var result: Dictionary = camera.get_world_3d().direct_space_state.intersect_ray(query)
 	var world := player.get_tree().current_scene
-	var survey_water := player.global_position.x <= GameConst.WEST_SEAM
-	if not survey_water and world != null and world.get("north_terrain") != null:
-		var xz := Vector2(player.global_position.x,player.global_position.z)
-		survey_water = NorthTerrain.bounds().grow(8.0).has_point(xz)
-	if survey_water and direction.y < 0.0:
-		if world != null and world.has_method("west_water_target"):
-			# Stop at the first solid, including a rock or a pier over the water.
-			var water: WorldAction = world.west_water_target(player,origin,result.get("position",end),interaction_distance)
-			if water != null:
-				return water
+	if direction.y < 0.0 and world != null and world.has_method("west_water_target"):
+		# Stop at the first solid, including a rock or a pier over the water.
+		var water: WorldAction = world.west_water_target(player,origin,result.get("position",end),interaction_distance)
+		if water != null:
+			return water
 	var hit: Object = result.get("collider")
 	if hit is WorldAction and hit.action_type in ["pick_fruit", "eat_food"]:
 		if not faces_forage(player.global_position, hit.global_position, -player.global_basis.z):
 			return null
 		return hit if has_line_of_sight(player, hit) else null
 	if hit != null and origin.distance_to(result.position) > camera_trace_distance:
+		# The third-person boom alone can put a reachable water trigger past
+		# seven metres. Measure to the hit, not to the long box's centre.
+		if hit is WorldAction and hit.action_type == "drink_water" \
+				and player.global_position.distance_to(result.position) <= interaction_distance \
+				and hit.water_interaction_error(player).is_empty():
+			return hit
 		return null
 	return hit
 

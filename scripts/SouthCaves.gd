@@ -180,7 +180,7 @@ func setup(world, server: bool) -> void:
 	Supplies.hand_pump(world, server, "spring", ORIGIN + PUMP, "cave_pump_")
 	if not server:
 		var surface := load(SURFACE)
-		var material := _stone_material(world)
+		var material := stone_material(world,Vector2(PUMP.x,PUMP.z))
 		for tile: ArrayMesh in surface.get_meta("tiles"):
 			var stone := MeshInstance3D.new()
 			stone.mesh = tile
@@ -383,11 +383,11 @@ func clip_camera(feet: Vector3, target: Vector3) -> Vector3:
 			result = result.move_toward(eye, .2)
 	return result
 
-func _stone_material(world) -> ShaderMaterial:
+static func stone_material(world, spring: Vector2) -> ShaderMaterial:
 	var mountain := MaterialFactory.make_mountain_terrain_material(true)
 	var stone := ShaderMaterial.new()
 	stone.shader = load("res://shaders/south_caves.gdshader")
-	stone.set_shader_parameter("spring", Vector2(PUMP.x, PUMP.z))
+	stone.set_shader_parameter("spring",spring)
 	stone.set_shader_parameter("moss_albedo", load(world.TEX_BASE_MOSS))
 	for key in ["rock_albedo", "rock_height", "soil_albedo", "granite_albedo", "variation", "leaf_albedo"]:
 		stone.set_shader_parameter(key, mountain.get_shader_parameter(key))

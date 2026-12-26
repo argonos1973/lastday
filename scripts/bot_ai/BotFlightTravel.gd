@@ -8,6 +8,8 @@ const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const Interruptions = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 const North = preload("res://scripts/NorthTerrain.gd")
+const NorthCoast = preload("res://scripts/NorthCoastTerrain.gd")
+const South = preload("res://scripts/SouthTerrain.gd")
 const VISIT_SECONDS := 180.0
 const JOURNEY_SECONDS := 600.0
 const RETRY_SECONDS := 90.0
@@ -30,13 +32,18 @@ const ISLAND_CLEARINGS := [
 	Coast.CAY, Coast.SALT_ISLAND + Vector3(0, 0, 8), Vector3(692, 0, -275),
 	Vector3(1448, 0, 179), Vector3(1973, 0, -111),
 ]
+const NORTH_GATES := [
+	Vector3(-110,0,-636), Vector3(-178,0,-780), Vector3(-248,0,-900),
+	Vector3(-360,0,-1015), Vector3(-442,0,-1138),
+] + North.Pass.AIR_GATES
 
 static func fleet(world: Node) -> Dictionary:
 	var aircraft = world.get("helicopters") if is_instance_valid(world) else null
 	return aircraft if aircraft is Dictionary else {}
 
 func _available(heli, id: int) -> bool:
-	return is_instance_valid(heli) and not heli.destroyed and heli.occupant in [0, id] and heli.reserved_by in [0, id] \
+	return is_instance_valid(heli) and heli.vehicle_kind == "rescue" and not heli.destroyed \
+		and heli.occupant in [0, id] and heli.reserved_by in [0, id] \
 		and heli._crew_count() == 0 and heli.pending_bot_restore.is_empty()
 
 func _note_rejection(b: Dictionary, reason: String, details: Dictionary = {}) -> void:
@@ -69,10 +76,16 @@ func _outbound_cost(b: Dictionary, pad: Vector3, goal: Vector3) -> float:
 	var landing := West.helipad_near(goal)
 	if not landing.is_finite():
 		landing = North.helipad_near(goal)
+	if not landing.is_finite():
+		landing = South.Roads.landing_for(goal)
+	var island := Navigation.island_at(goal)
+	if island > Coast.INNER.size():
+		landing = Coast.Supplies.pad(island-1-Coast.INNER.size())
 	var walk := pad.distance_to(b.proxy.global_position)
 	if landing.is_finite():
 		walk += 2.0 * landing.distance_to(goal)
-	return 2.0 * (CLIMB_AND_LAND_SECONDS + pad.distance_to(goal) / CRUISE_SPEED \
+	var site := landing if landing.is_finite() else goal
+	return 2.0 * (CLIMB_AND_LAND_SECONDS + _air_distance(pad,site,_north_air_route(pad,site)) / CRUISE_SPEED \
 		+ walk / WALK_SPEED)
 
 func _unsafe_reason(manager, b: Dictionary, visiting := false, cost := 0.0) -> String:
@@ -87,18 +100,24 @@ func _unsafe_reason(manager, b: Dictionary, visiting := false, cost := 0.0) -> S
 	if float(b.get("health", 100)) < 65:
 		return "health_low"
 	var st: SurvivalStats = b.get("vstats")
-	var water := Interruptions.thirst_vital_line(b) + 5.0
+	var reserve := Interruptions.thirst_vital_line(b) + 5.0
+	var water := reserve
 	var food := Interruptions.hunger_vital_line(b) + 5.0
 	if visiting and st != null:
 		var trip: Dictionary = b["_flight_journey"]
 		var site: Vector3 = trip.site
-		cost = CLIMB_AND_LAND_SECONDS + site.distance_to(trip.get("home_pad", trip.home)) / CRUISE_SPEED \
+		var home: Vector3 = trip.get("home_pad",trip.home)
+		cost = CLIMB_AND_LAND_SECONDS + _air_distance(site,home,_north_air_route(site,home)) / CRUISE_SPEED \
 			+ 2.0 * site.distance_to(b.proxy.global_position) / WALK_SPEED
 	if st != null:
 		water += cost * st.thirst_decay
 		food += cost * st.hunger_decay * .5
-	if float(b.get("thirst", 100)) < water:
-		return "body_water_low"
+	var body := float(b.get("thirst", 100))
+	if body < water:
+		# Horizonte can cost more than a full thirst bar. Cover the outward
+		# leg and reserve in the body; only real drinks can cover the rest.
+		if body < reserve + (water-reserve)*.5 or body + manager._bot_carried_water_value(b.proxy) < water:
+			return "body_water_low"
 	if float(b.get("hunger", 100)) < food:
 		return "hunger_low"
 	if st != null:
@@ -170,6 +189,12 @@ func _departure_reason(manager, b: Dictionary, here: int, departure: Dictionary,
 		if not heli.landed:
 			rejection = "heli_airborne"
 			continue
+		var flight_time := 180.0
+		if goal.is_finite():
+			flight_time += 2.0*_air_distance(heli.global_position,goal,_north_air_route(heli.global_position,goal))/CRUISE_SPEED
+		if heli.fuel < flight_time*.48 and not heli.at_depot():
+			rejection = "fuel"
+			continue
 		if distance < best:
 			best = distance
 			departure["heli"] = heli
@@ -211,7 +236,9 @@ func _landing_site(heli, b: Dictionary, goal: Vector3, returning := false) -> Ve
 	var island := Navigation.island_at(goal)
 	var center := goal
 	if not returning and island > 0:
-		center = ISLAND_CLEARINGS[island - 1]
+		center = Coast.Supplies.pad(island-1-Coast.INNER.size()) if island > Coast.INNER.size() else ISLAND_CLEARINGS[island-1]
+	elif not returning and South.Roads.landing_for(goal).is_finite():
+		center = South.Roads.landing_for(goal)
 	elif not returning and West.contains(goal):
 		var apron := West.helipad_near(goal)
 		if apron.is_finite():
@@ -241,27 +268,58 @@ func _landing_site(heli, b: Dictionary, goal: Vector3, returning := false) -> Ve
 	b["_flight_site_cache"] = cache
 	return site
 
+func _north_gate(p: Vector3) -> int:
+	# Approach from the nearest open end, never diagonally over the rim.
+	p.y = 0
+	if not North.contains(p):
+		return 0 if p.distance_squared_to(NORTH_GATES.front()) < p.distance_squared_to(NORTH_GATES.back()) else NORTH_GATES.size()-1
+	var nearest := 0
+	var best := INF
+	for i in NORTH_GATES.size():
+		var gate: Vector3 = NORTH_GATES[i]
+		var distance := Vector2(p.x-gate.x,p.z-gate.z).length_squared()
+		if distance < best:
+			nearest = i
+			best = distance
+	return nearest
+
 func _north_air_route(origin: Vector3, site: Vector3) -> Array:
-	# Aircraft enter the first valley through the same broad pass used on foot.
-	# Flying a straight line would either hit the rim or require climbing over
-	# the containment wall; these gates keep the autopilot inside open air.
-	var northward := North.contains(site) and not North.contains(origin)
-	var southward := North.contains(origin) and not North.contains(site)
-	if not northward and not southward:
+	if not North.contains(origin) and not North.contains(site):
 		return []
-	var gates := [
-		Vector3(-110,0,-636), Vector3(-178,0,-780), Vector3(-248,0,-900),
-		Vector3(-360,0,-1015), Vector3(-442,0,-1138),
-	]
-	if southward:
-		gates.reverse()
+	const High = North.Pass.High
+	var from_high := North.helipad_near(origin) == High.LANDING
+	var to_high := North.helipad_near(site) == High.LANDING
+	if from_high != to_high:
+		# Follow the low western spur. Flying directly over the old northern
+		# rim would hit terrain above the 180 m ceiling.
+		var base := site if from_high else origin
+		var gates := _pass_gates(base,High.WEST[0])
+		gates.append_array(High.WEST)
+		gates.append_array(High.RIDGE.slice(High.RIDGE.find(High.WEST_FORK)+1,High.RIDGE.find(High.LANDING)))
+		if from_high:
+			gates.reverse()
+		return gates
+	return _pass_gates(origin,site)
+
+func _pass_gates(origin: Vector3, site: Vector3) -> Array:
+	var first := _north_gate(origin)
+	var last := _north_gate(site)
+	var step := signi(last-first)
 	var route := []
-	for gate: Vector3 in gates:
-		if northward and gate.z < origin.z - 10.0 and gate.z > site.z + 8.0:
-			route.append(gate)
-		elif southward and gate.z > origin.z + 10.0 and gate.z < site.z - 8.0:
+	if step == 0:
+		return route
+	for i in range(first,last+step,step):
+		var gate: Vector3 = NORTH_GATES[i]
+		if Vector2(origin.x-gate.x,origin.z-gate.z).length() > 24 and Vector2(site.x-gate.x,site.z-gate.z).length() > 24:
 			route.append(gate)
 	return route
+
+func _air_distance(origin: Vector3, site: Vector3, gates: Array) -> float:
+	var length := 0.0
+	for gate: Vector3 in gates:
+		length += origin.distance_to(gate)
+		origin = gate
+	return length+origin.distance_to(site)
 
 func _measure_cruise_point(heli, probe: Vector3) -> float:
 	# The northern rim rises beyond the vertical reach of the ordinary probe.
@@ -270,10 +328,13 @@ func _measure_cruise_point(heli, probe: Vector3) -> float:
 	var north_terrain = heli.world.get("north_terrain") if is_instance_valid(heli.world) else null
 	if north_terrain != null and North.contains(probe):
 		return north_terrain.height(probe.x, probe.z)
+	if NorthCoast.contains(probe) and is_instance_valid(heli.world) and heli.world.get("north_coast_terrain") != null:
+		return heli.world.north_coast_terrain.height(probe.x,probe.z)
 	return heli._probe_ground(probe)
 
 func _cruise_altitude(heli, origin: Vector3, site: Vector3, air_route: Array = []) -> float:
-	if minf(origin.x, site.x) < GameConst.WEST_SEAM or North.contains(origin) or North.contains(site):
+	if minf(origin.x, site.x) < GameConst.WEST_SEAM or minf(origin.z,site.z) <= GameConst.MOUNTAIN_NORTH \
+			or maxf(origin.z,site.z) >= GameConst.MOUNTAIN_SOUTH or maxf(origin.x,site.x) > 2250:
 		# Four intervals miss entire ridges on a 4 km flight. Start above
 		# the crests so a high ridge cannot be above the ground probe.
 		var high := maxf(origin.y, site.y)
@@ -306,15 +367,7 @@ func _begin_leg(b: Dictionary, heli) -> bool:
 	trip["site"] = site
 	trip["air_route"] = _north_air_route(heli.global_position, site)
 	trip["cruise_alt"] = _cruise_altitude(heli, heli.global_position, site, trip.air_route)
-	var air_distance: float = heli.global_position.distance_to(site)
-	if not (trip.air_route as Array).is_empty():
-		air_distance = 0.0
-		var cursor: Vector3 = heli.global_position
-		var timed_route: Array = (trip.air_route as Array).duplicate()
-		timed_route.append(site)
-		for gate: Vector3 in timed_route:
-			air_distance += cursor.distance_to(gate)
-			cursor = gate
+	var air_distance := _air_distance(heli.global_position,site,trip.air_route)
 	trip["cruise_timeout"] = maxf(CRUISE_TIMEOUT, air_distance / CRUISE_SPEED + CRUISE_MARGIN)
 	trip["stage"] = "climb"
 	trip["stage_age"] = 0.0
@@ -462,7 +515,8 @@ func approach_yard(manager, b: Dictionary, delta: float) -> bool:
 	if trip.get("stage") != "ashore" or trip.get("visited", false):
 		return false
 	var goal: Vector3 = trip.destination
-	if (not West.helipad_near(goal).is_finite() and not North.helipad_near(goal).is_finite()) or manager._is_goal_blacklisted(b, goal):
+	if (not West.helipad_near(goal).is_finite() and not North.helipad_near(goal).is_finite() \
+			and not South.Roads.landing_for(goal).is_finite()) or manager._is_goal_blacklisted(b, goal):
 		return false
 	var here: Vector3 = b.proxy.global_position
 	if here.distance_to(goal) < 3.0 and manager._at_exploration_level(here, goal):
@@ -534,6 +588,8 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		b.proxy.set_meta("saved_held_item", "")
 		if not heli.try_board(int(b.bot_id)):
 			_cancel(manager, b, heli)
+		elif heli.at_depot() and heli.fuel < heli.fuel_capacity*.8:
+			heli.service(int(b.bot_id),"fuel")
 		return true
 	if not aboard:
 		_cancel(manager, b, heli)

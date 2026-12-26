@@ -10,6 +10,7 @@ var _timer := 0.0
 
 func _ready() -> void:
 	_player = AudioStreamPlayer.new()
+	_player.bus = AudioSystem.exterior_bus()
 	_player.name = "SeaLoop"
 	var stream := load("res://ruido_de_mar.mp3")
 	if stream is AudioStreamMP3:
@@ -18,6 +19,7 @@ func _ready() -> void:
 	_player.volume_db = -80.0
 	add_child(_player)
 	_offshore = AudioStreamPlayer.new()
+	_offshore.bus = _player.bus
 	_offshore.name = "OffshoreLoop"
 	var offshore := load("res://assets/audio/sailing/open_sea_loop.wav") as AudioStreamWAV
 	offshore = offshore.duplicate()

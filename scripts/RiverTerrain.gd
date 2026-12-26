@@ -7,6 +7,8 @@ const GRID := TILE + 1
 const DRY_HEIGHT := 0.1
 const Course = preload("res://scripts/RiverCourse.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const North = preload("res://scripts/NorthTerrain.gd")
+const Outflow = preload("res://scripts/NorthRiver.gd")
 
 static func build(world, render: bool, extent: int, south: int) -> void:
 	world._river_ground_tiles.clear()
@@ -45,9 +47,14 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 	# crossing it is above that slab. Keep the mainland grid origin fixed.
 	for key: Vector2i in tiles:
 		if key.x < 0:
-			_add_tile(world, body, Vector2(key*TILE) - Vector2.ONE*extent, tiles[key], mat)
+			_add_tile(world, body, Vector2(key*TILE) - Vector2.ONE*extent, tiles[key], mat, extent)
 	var nx := ceili(2.0*extent/TILE)
-	for iz in range(ceili(float(south+extent)/TILE)):
+	# Keep (0,0) at the original grid origin. Negative rows replace the
+	# northern approach slab, including the partial tile at the valley seam.
+	var first_row := floori((GameConst.MOUNTAIN_NORTH+extent)/TILE)
+	for iz in range(first_row,ceili(float(south+extent)/TILE)):
+		var top := maxf(iz*TILE-extent,GameConst.MOUNTAIN_NORTH)
+		var bottom := (iz+1)*TILE-extent
 		var dry_start := -1
 		for ix in range(nx+1):
 			var candidates: Array = tiles.get(Vector2i(ix,iz),[])
@@ -57,13 +64,13 @@ static func build(world, render: bool, extent: int, south: int) -> void:
 			if dry_start >= 0:
 				var collision := CollisionShape3D.new()
 				var box := BoxShape3D.new()
-				box.size = Vector3((ix-dry_start)*TILE,2.0*DRY_HEIGHT,TILE)
-				collision.position = Vector3((dry_start+ix)*TILE*.5-extent,0,(iz+.5)*TILE-extent)
+				box.size = Vector3((ix-dry_start)*TILE,2.0*DRY_HEIGHT,bottom-top)
+				collision.position = Vector3((dry_start+ix)*TILE*.5-extent,0,(top+bottom)*.5)
 				collision.shape = box
 				body.add_child(collision)
 				dry_start = -1
 			if ix < nx:
-				_add_tile(world,body, Vector2(ix*TILE-extent,iz*TILE-extent), candidates,mat)
+				_add_tile(world,body, Vector2(ix*TILE-extent,iz*TILE-extent), candidates,mat,extent)
 
 ## x = elevation, y = influence. The deepest overlapping bed opens both
 ## lake shores and confluences, eliminating ridges underneath the boat.
@@ -78,13 +85,19 @@ static func bed(world, p: Vector2, candidates: Array, indexed := false) -> Vecto
 		if v.z > Course.BANK: continue
 		var weight := 1.0-smoothstep(0.0,Course.BANK,v.z)
 		influence = maxf(influence,weight)
+		# Continue the upstream lip across the last metre of the finer grid.
+		# Otherwise the diagonal between two wet vertices cuts under the edge
+		# of the water ribbon. The deeper outlet still wins at the confluence.
+		var lip := Outflow.BANK_LIP if s.reach == "north_river" else .08
 		if v.y > 0.0:
 			var depth := v.y
 			if s.reach != "outlet" and s.reach != "lake" and depth > world.FORD_DEPTH:
 				depth = world._ford_depth_cap(Vector3(p.x,0,p.y),depth)
+			if s.reach == "north_river":
+				depth -= lip*smoothstep(-1.2,0.0,v.z)
 			wet_floor = minf(wet_floor, v.x-depth)
 		else:
-			bank_height = maxf(bank_height, weight*(v.x+.08))
+			bank_height = maxf(bank_height, weight*(v.x+lip))
 	return Vector2(wet_floor if wet_floor != INF else bank_height,influence)
 
 ## Sample the actual collision triangles. Analytic ford edges can change depth
@@ -103,7 +116,17 @@ static func surface_height(tiles: Dictionary, p: Vector2, extent: float) -> floa
 	return heights[i+GRID+1]+(1.0-fraction.x)*(heights[i+GRID]-heights[i+GRID+1]) \
 		+(1.0-fraction.y)*(heights[i+1]-heights[i+GRID+1])
 
-static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Array, material: Material) -> void:
+static func _joint_sample(x: float) -> float:
+	var river := Outflow.sample(Vector2(x,GameConst.MOUNTAIN_NORTH))
+	if river.is_empty() or river.edge >= Course.BANK:
+		return DRY_HEIGHT
+	return snappedf(Outflow.survey_height(river,DRY_HEIGHT),.01)
+
+static func north_joint(x: float) -> float:
+	var left := floorf(x/North.STEP)*North.STEP
+	return lerpf(_joint_sample(left),_joint_sample(left+North.STEP),(x-left)/North.STEP)
+
+static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Array, material: Material, extent: float) -> void:
 	var heights := PackedFloat32Array()
 	heights.resize(GRID*GRID)
 	var verts := PackedVector3Array()
@@ -112,23 +135,41 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	var wetness := PackedVector2Array()
 	var drawn := PackedByteArray()
 	var indices := PackedInt32Array()
+	var trim := maxi(0,int(GameConst.MOUNTAIN_NORTH-corner.y))
 	for iz in range(GRID):
 		for ix in range(GRID):
 			var i := iz*GRID+ix
 			var p := corner + Vector2(ix,iz)
 			var section := bed(world,p,candidates)
 			heights[i] = lerpf(DRY_HEIGHT,section.x,section.y)
+			if p.y == GameConst.MOUNTAIN_NORTH:
+				heights[i] = north_joint(p.x)
+				if not is_equal_approx(heights[i],DRY_HEIGHT):
+					section.y = 1.0
+			elif p.y > GameConst.MOUNTAIN_NORTH and p.y < GameConst.MOUNTAIN_NORTH+2*North.STEP:
+				# A bend crosses the joint obliquely. The nearest section may
+				# still belong to the valley even south of its last grid row.
+				var river := Outflow.sample(p)
+				if not river.is_empty() and river.edge < Course.BANK:
+					var mix := smoothstep(0,2*North.STEP,p.y-GameConst.MOUNTAIN_NORTH)
+					heights[i] = lerpf(Outflow.survey_height(river,DRY_HEIGHT),heights[i],mix)
+					section.y = maxf(section.y,1.0-smoothstep(0,Course.BANK,river.edge))
 			var join := 1.0-smoothstep(0,2*West.STEP,p.x-GameConst.WEST_SEAM)
 			if join > 0:
 				heights[i] = lerpf(heights[i],West.pass_height(p.y),join)
 			# The imported beach (and its own collision) covers the mouth. Keep
 			# this bed just beneath it so the visible sand is what you stand on.
-			var beach := p.x >= Course.Mouth.BEACH_COVER_X
+			var beach := p.x >= Course.Mouth.BEACH_COVER_X and absf(p.y-Course.Mouth.Z) < Course.Mouth.BANK_WIDTH+2.0
 			if beach:
 				heights[i] = section.x - .01 if section.y > 0.0 and section.x < Course.Mouth.WATER_Y else -1.0
 			if material == null: continue
 			var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
 			var visible_y := lerpf(-.05,section.x,section.y)-.012-under_beach
+			if p.y < -extent and p.y >= GameConst.MOUNTAIN_NORTH:
+				# Meet the survey exactly at the ford. Sink only the outer,
+				# dry fringe into the forest plane, not the wetted bank.
+				var apron := inverse_lerp(GameConst.MOUNTAIN_NORTH,-extent,p.y)
+				visible_y = heights[i]-(.10*apron+.01)*(1.0-section.y)
 			verts.append(Vector3(ix,lerpf(visible_y,heights[i],join),iz))
 			# Fine gravel rather than a three-metre enlargement of the scan.
 			uvs.append(p)
@@ -147,22 +188,22 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 	var shape := HeightMapShape3D.new()
 	var skip := maxi(0,int(GameConst.WEST_SEAM-corner.x))
 	shape.map_width = GRID-skip
-	shape.map_depth = GRID
-	if skip == 0:
+	shape.map_depth = GRID-trim
+	if skip == 0 and trim == 0:
 		shape.map_data = heights
 	else:
 		var cropped := PackedFloat32Array()
-		for row in GRID:
+		for row in range(trim,GRID):
 			cropped.append_array(heights.slice(row*GRID+skip,(row+1)*GRID))
 		shape.map_data = cropped
 	world._river_ground_tiles[Vector2i(corner)] = heights
 	cs.shape = shape
-	cs.position = Vector3(corner.x+(TILE+skip)*.5,0,corner.y+TILE*.5)
+	cs.position = Vector3(corner.x+(TILE+skip)*.5,0,corner.y+(TILE+trim)*.5)
 	body.add_child(cs)
 	if material == null: return
 	# Only wet ground and its blending rim need visible triangles. Dry
 	# terrain already draws with the forest material over the rest of the tile.
-	for iz in range(TILE):
+	for iz in range(trim,TILE):
 		for ix in range(TILE):
 			var i := iz*GRID+ix
 			if corner.x+ix >= GameConst.WEST_SEAM and (drawn[i] or drawn[i+1] or drawn[i+GRID] or drawn[i+GRID+1]):

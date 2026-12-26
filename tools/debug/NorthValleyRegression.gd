@@ -49,6 +49,10 @@ func run() -> void:
 	await _check_walk(world,false)
 	await _check_bot_travel(world,Vector3(-150,0,-330),Vector3(-520,0,-1234),"outbound")
 	await _check_bot_travel(world,Vector3(-520,0,-1234),Vector3(-150,0,-330),"return")
+	var crossing := Vector3(-114.5,0,-661)
+	var beach := Vector3(532,0,-680)
+	await _check_bot_travel(world,crossing,beach,"valley_beach")
+	await _check_bot_travel(world,beach,crossing,"beach_valley")
 	await _check_bot_travel(world,Vector3(532,0,-680),Vector3(500,0,-1200),"coast_summit")
 	await _check_refuge(world)
 	await _check_refuge_survival(world)
@@ -71,8 +75,10 @@ func _check_survey(world: World) -> void:
 	var high_forest := 0
 	var low_forest := 0
 	var highest_tree := -INF
-	for tree_pos: Vector3 in world.north_terrain.tree_positions():
-		if tree_pos.z > GameConst.MOUNTAIN_NORTH:
+	# The 36 new sectors must not mask a bare lake valley.
+	var trees := world.north_terrain.tree_positions()
+	for tree_pos: Vector3 in trees:
+		if tree_pos.z > GameConst.MOUNTAIN_NORTH or tree_pos.z < -1408 or tree_pos.x < North.ORIGIN.x:
 			continue
 		interior += 1
 		if tree_pos.x < -600.0:
@@ -92,15 +98,11 @@ func _check_survey(world: World) -> void:
 	check(high_forest >= 1500 and highest_tree > 100.0,
 		"Vegetation climbs the green northern mountains (high=%d highest=%.1f)" % [high_forest,highest_tree])
 	var owned := 0
-	for sector: Dictionary in world.north_terrain.trees.values():
-		for sites: PackedVector4Array in sector.values():
-			for site: Vector4 in sites:
-				var pos := Vector3(site.x,site.y,site.z)
-				var key: Vector2i = world._tree_mm_slot_key(pos)
-				if world._tree_grid.get(world._tree_grid_key(pos),[]).any(func(tree): return tree.pos == pos):
-					owned += 1
-	check(owned == world.north_terrain.tree_positions().size(),
-		"Every baked northern tree owns its deterministic position (%d/%d)" % [owned,world.north_terrain.tree_positions().size()])
+	for pos: Vector3 in trees:
+		if world._tree_grid.get(world._tree_grid_key(pos),[]).any(func(tree): return tree.pos == pos):
+			owned += 1
+	check(owned == trees.size(),
+		"Every baked northern tree owns its deterministic position (%d/%d)" % [owned,trees.size()])
 
 func _check_trail_corridor(world: World) -> void:
 	var intrusions := []
@@ -237,28 +239,54 @@ func _check_outflow(world: World) -> void:
 			var sample := NorthRiver.sample(Vector2(p.x,p.z))
 			if not sample.is_empty() and float(sample.edge) < -.05:
 				tree_intrusions.append(p)
+	# An analytical ground query cannot detect a second slab over the river.
+	# Trace the actual layer-1 triangles, including the lip and the confluence.
+	var space := world.get_world_3d().direct_space_state
+	var start := Vector3(North.LAKE_CENTER.x,North.LAKE_LEVEL,North.LAKE_CENTER.y)
+	var samples := 0
+	var shallowest := INF
+	for section: Dictionary in [{"a":start,"b":NorthRiver.POINTS[0]}]+NorthRiver.segments():
+		var count := ceili((section.a as Vector3).distance_to(section.b)*2.0)
+		for i in count:
+			var p: Vector3 = section.a.lerp(section.b,float(i)/count)
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*1.5,p-Vector3.UP*10,1))
+			var physical := p.y-float(hit.position.y) if not hit.is_empty() else -INF
+			var reported := world.get_river_depth_at(p)
+			if physical < .05 or absf(physical-reported) > .045:
+				bed_errors.append([p,physical,reported])
+			shallowest = minf(shallowest,physical)
+			samples += 1
+	print("NORTH_BED_RAYS samples=",samples," shallowest=",shallowest)
+	# Count usable sections on each side, not the invisible trigger boxes
+	# that used to overlap the sloping water at the ford.
+	var actor := Walker.new()
+	world.add_child(actor)
+	actor.stats.set_process(false)
+	var drink_banks := [0,0]
 	for section: Dictionary in NorthRiver.segments():
-		var center: Vector3 = section.center
-		if center.z <= GameConst.MOUNTAIN_NORTH:
+		var mid: Vector3 = section.center
+		if not NorthRiver.in_outflow_plain(mid):
 			continue
-		# Inside the confluence the older outlet rightly owns the deeper shared
-		# bed. Exact equality there would require one watercourse to fill the other.
-		if Vector2(center.x-437.0,center.z+239.0).length() < 80.0:
-			continue
-		var sample := NorthRiver.sample(Vector2(center.x,center.z))
-		var expected := float(sample.surface)-float(sample.depth)
-		var actual := world._get_exact_ground_y(center.x,center.z)
-		if absf(actual-expected) > .16:
-			bed_errors.append([center,expected,actual])
-	var drink_actions := 0
-	for action in world.find_children("WorldAction_drink_*","WorldAction",true,false):
-		if action.global_position.z < -640.0 or action.global_position.z > -500.0:
-			continue
-		if action.global_position.x > -140.0 and action.global_position.x < 485.0:
-			drink_actions += 1
-	print("NORTH_OUTFLOW_BED errors=",bed_errors.size()," tree_intrusions=",tree_intrusions.size()," drink_actions=",drink_actions," detail=",bed_errors.slice(0,3))
-	check(drink_actions >= 20,
-		"Northern outflow plain offers real drinking/bottle-fill actions along the channel")
+		var normal: Vector2 = (section.normal_a+section.normal_b).normalized()
+		for side in 2:
+			var outward := Vector3(normal.x,0,normal.y)*(2*side-1)
+			var bank: Vector3 = mid+outward*((section.wa+section.wb)*.5+.45)
+			bank.y = world._get_ground_height(bank)
+			if world.get_river_depth_at(bank) > .02:
+				continue
+			actor.position = bank
+			actor.rotation.y = atan2(outward.x,outward.z)
+			var sip := bank-outward*2.0
+			sip.y = world.get_river_surface_y_at(sip)
+			if not is_finite(sip.y):
+				continue
+			var tap := world.west_water_target(actor,bank+Vector3.UP*1.6,sip,actor.interaction_distance)
+			if tap and tap.position.distance_to(sip) < .04 and world._water_action_error(tap,actor).is_empty():
+				drink_banks[side] += 1
+	actor.free()
+	print("NORTH_OUTFLOW_BED errors=",bed_errors.size()," tree_intrusions=",tree_intrusions.size()," drink_banks=",drink_banks," detail=",bed_errors.slice(0,3))
+	check(drink_banks.min() >= 20,
+		"Northern outflow plain offers drinking/bottle-fill actions on both sides")
 	check(bed_errors.is_empty(),
 		"Mainland outflow bed is physically carved along the centreline "+str(bed_errors.slice(0,3)))
 	check(tree_intrusions.is_empty(),
@@ -282,6 +310,18 @@ func _check_coast(world: World) -> void:
 	var space := world.get_world_3d().direct_space_state
 	var misses := 0
 	var worst_ray := 0.0
+	var max_depth := 0.0
+	for z in range(int(GameConst.MOUNTAIN_NORTH)+1,-500,2):
+		var span := NorthCoast.inland_edge(z)-EastCoast.BOUNDS.position.x
+		if span <= 0:
+			continue
+		for i in range(1,9):
+			var p := Vector3(EastCoast.BOUNDS.position.x+span*i/9,0,z)
+			var hit := world.east_ground_hit(p)
+			if hit.is_empty() or hit.position.y < -.08:
+				misses += 1
+			max_depth = maxf(max_depth,world.get_sea_walk_depth_at(p))
+	check(misses == 0 and max_depth < .35,"No seabed trench inside the shifted beach: "+str(max_depth))
 	for probe: Vector3 in [Vector3(420,0,-680),Vector3(500,0,-760),Vector3(620,0,-1050),Vector3(740,0,-1320),Vector3(408,0,-1240)]:
 		var p: Vector3 = probe
 		p.y = world.north_coast_terrain.height(p.x,p.z)
@@ -416,6 +456,15 @@ func _check_bot_paths(world: World) -> void:
 	var collado := Vector3(500,0,-1200)
 	var coast_route: Array = world.north_nav.find_path(beach,collado)
 	var refuge_beach: Array = world.north_nav.find_path(refuge,beach)
+	for pair in [[refuge,beach],[beach,refuge],[beach,collado],[collado,beach]]:
+		var escort := world.find_path_tamed_wolf(pair[0],pair[1])
+		check(not escort.is_empty() and escort.back() == pair[1],"Tamed wolf follows the northern guide "+str(pair))
+		for p: Vector3 in escort:
+			if p.x < 0.0:
+				continue
+			if world.clamp_tamed_wolf_position(p) != p or not world.is_tamed_wolf_allowed_at(p):
+				check(false,"Tamed wolf can cross the coastal trail at "+str(p))
+				break
 	check(coast_route.size() > 60 and coast_route.back() == collado,
 		"Northern bot guide follows the coastal footpath from beach to green collado")
 	check(refuge_beach.size() > 120 and refuge_beach.back() == beach,
@@ -437,7 +486,7 @@ func _check_bot_paths(world: World) -> void:
 			check(dry_or_ford and not blocked,
 				"Northern bot route stays dry or uses only the shallow ford, unblocked at "+str(p))
 
-func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: String) -> void:
+func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: String, limit := 14000) -> void:
 	var manager := SurvivorBotManager.new()
 	root.add_child(manager)
 	manager.world = world
@@ -451,7 +500,7 @@ func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: Strin
 		"rot":0.0,"stuck_timer":0.0,"_stuck_count":0,"avoid_t":0.0,"avoid_sign":1.0,
 		"health":100.0,"hunger":90.0,"thirst":90.0,"pos":start}
 	var ticks := 0
-	for tick in 14000:
+	for tick in limit:
 		ticks = tick+1
 		manager._move_bot_towards(state,goal,3.8,.05,"walk")
 		if Vector2(proxy.global_position.x-goal.x,proxy.global_position.z-goal.z).length() < .8:
@@ -459,8 +508,8 @@ func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: Strin
 	var reached := Vector2(proxy.global_position.x-goal.x,proxy.global_position.z-goal.z).length() < .8
 	print("NORTH_BOT ",label," start=",start," pos=",proxy.global_position," goal=",goal,
 		" reached=",reached," ticks=",ticks," path_goal=",state.get("_path_goal",Vector3.INF),
-		" block=",state.get("_last_step_block",{})," path=",state.get("path",[]))
-	check(reached,"Bot travels through the Cima connector "+label)
+		" block=",state.get("_last_step_block",{}))
+	check(reached,"Bot travels through the northern network "+label)
 	manager.free()
 	proxy.free()
 	await process_frame

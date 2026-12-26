@@ -2515,8 +2515,15 @@ func _boat_sleep_key_pressed() -> void:
 func _flight_input(event: InputEvent) -> bool:
 	if _flight_view == null:
 		return false
+	if rowing_boat.has_method("weapon_input") and rowing_boat.weapon_input(self,event):
+		return true
 	if event is InputEventKey:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if code == KEY_R or (rowing_boat.vehicle_kind=="van" and code in [KEY_C,KEY_B]):
+			if event.pressed and not event.echo and rowing_boat.passenger==self:
+				var command := "fuel" if code==KEY_R else ("convert" if code==KEY_C else "sleep")
+				rowing_boat.request_service(command)
+			return true
 		var number := code - KEY_KP_0 if code >= KEY_KP_0 and code <= KEY_KP_6 else code - KEY_0
 		if number < 0 or number > FlightView.EXTERIOR:
 			return false
@@ -2651,7 +2658,7 @@ func _input(event: InputEvent) -> void:
 					if _is_aiming and _has_rifle_equipped():
 						_on_game_mouse_button_pressed(event)
 					else:
-						var closest := 9.5 if rowing_boat.has_method("flight_controls") else 3.0
+						var closest := 9.5 if rowing_boat.has_method("flight_controls") and not rowing_boat.road_vehicle else 3.0
 						_rowing_view_dist = maxf(_rowing_view_dist - 0.8, closest)
 					return
 				elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -4573,20 +4580,12 @@ func _update_crouch_collision() -> void:
 	var capsule := _collision_shape.shape as CapsuleShape3D
 	if capsule == null:
 		return
-	# Keep capsule bottom at fixed Y (0.025) so player doesn't float when crouching on objects
-	var bottom_y := 0.025
-	if is_prone:
-		capsule.height = 0.4
-		_collision_shape.position.y = bottom_y + 0.2
-	elif is_sitting:
-		capsule.height = 0.8
-		_collision_shape.position.y = bottom_y + 0.4
-	elif is_crouching:
-		capsule.height = 1.1
-		_collision_shape.position.y = bottom_y + 0.55
-	else:
-		capsule.height = 1.75
-		_collision_shape.position.y = bottom_y + 0.875
+	# Keep the foot plane fixed through posture changes.
+	var height := GameConst.character_height(is_prone,is_sitting,is_crouching)
+	capsule.height = height
+	# Godot shrinks the radius when lying down but does not restore it on standing.
+	capsule.radius = GameConst.character_radius(height)
+	_collision_shape.position.y = GameConst.CHARACTER_FOOT_CLEARANCE + height*.5
 
 func _on_forward_press() -> void:
 	var now := Time.get_ticks_msec() / 1000.0
@@ -6567,16 +6566,16 @@ func _create_body() -> void:
 	floor_snap_length = 0.45
 	_collision_shape = CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.35
-	capsule.height = 1.75
+	capsule.radius = GameConst.CHARACTER_RADIUS
+	capsule.height = GameConst.character_height()
 	_collision_shape.shape = capsule
-	_collision_shape.position.y = 0.9
+	_collision_shape.position.y = GameConst.CHARACTER_FOOT_CLEARANCE + capsule.height*.5
 	add_child(_collision_shape)
 	_cached_rids_dirty = true
 
 	var mesh := MeshInstance3D.new()
 	var capsule_mesh := CapsuleMesh.new()
-	capsule_mesh.radius = 0.35
+	capsule_mesh.radius = GameConst.CHARACTER_RADIUS
 	capsule_mesh.height = 1.65
 	mesh.mesh = capsule_mesh
 	mesh.position.y = 0.9
@@ -8453,6 +8452,9 @@ func stop_sleep() -> void:
 	if not is_sleeping:
 		return
 	is_sleeping = false
+	if not is_puppet and is_instance_valid(rowing_boat) and rowing_boat.has_method("_cabin_action") \
+			and rowing_boat.bunk and rowing_boat.passenger==self:
+		rowing_boat.request_service("wake")
 	if is_sleeping_on_bed:
 		collision_mask = _saved_collision_mask
 	is_sleeping_on_bed = false
@@ -13490,9 +13492,9 @@ func _nearby_rowboat() -> Node3D:
 	if main == null or is_dead or is_sleeping or is_instance_valid(rowing_boat) or _overboard_velocity.is_finite():
 		return null
 	var boats := [main.get("lake_rowboat")]
-	var aircraft = main.get("helicopters")
-	if aircraft is Dictionary:
-		boats.append_array(aircraft.values())
+	for fleet in [main.get("helicopters"), main.get("ground_vehicles")]:
+		if fleet is Dictionary:
+			boats.append_array(fleet.values())
 	var east = main.get("east_boats")
 	if east is Dictionary:
 		boats.append_array(east.values())
@@ -13753,6 +13755,8 @@ func _update_sailing_pose() -> void:
 	_update_backpack_socket()
 	_update_hand_socket()
 	_update_head_worn_items()
+	if _flight_view != null and rowing_boat.has_method("sight_camera") and rowing_boat.sight_camera(self):
+		return
 	if _flight_view != null and _flight_view.mode != FlightView.EXTERIOR:
 		_flight_view.apply(camera, view)
 		return
@@ -13854,7 +13858,7 @@ func _defer_boat_equipment(item, slot: int) -> bool:
 	if not _is_sailing() or _boat_standing:
 		return false
 	if rowing_boat.has_method("flight_controls"):
-		notice.emit(GameLang.t("Baja del helicóptero para usar el equipo.", "Leave the helicopter to use equipment."))
+		notice.emit(GameLang.t("Baja del vehículo para usar el equipo.", "Leave the vehicle to use equipment."))
 		return true
 	if not rowing_boat.has_method("deck_command") or not rowing_boat.carries(rowing_boat.local_peer()):
 		notice.emit(GameLang.t("Deja el timón para usar el equipo.", "Leave the helm to use your equipment."))
@@ -13944,14 +13948,14 @@ func begin_rowing(boat: Node3D) -> void:
 		_pitch = deg_to_rad(-12.0)
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
-		_rowing_view_dist = 12.5
-		_rowing_view_height = 5.2
+		_rowing_view_dist = 7.8 if boat.road_vehicle else 12.5
+		_rowing_view_height = 3.9 if boat.road_vehicle else 5.2
 		# Stow only the rendered gear, for both local and remote pilots.
 		if is_instance_valid(third_person_back_item_root) and third_person_back_item_root.visible:
 			_flight_stowed_gear = third_person_back_item_root
 			_flight_stowed_gear.hide()
 		if not is_puppet and camera != null:
-			_flight_view = FlightView.new(camera)
+			_flight_view = FlightView.new(camera,boat)
 			_boat_prompt_timer = FlightView.HELP_SECONDS
 			prompt_changed.emit("")
 	_boat_standing = false
@@ -15969,7 +15973,7 @@ func apply_damage(amount: float, cause: String = "") -> void:
 	var min_hp := minf(1.0, stats.health) if (nonlethal_arrow and stats.health > 0.0) else 0.0
 	var health_before: float = stats.health
 	stats.health = max(min_hp, stats.health - amount)
-	if cause == "melee" or cause.ends_with("_bite") or cause in ["rifle", "m4", "arco", "arco_head", "lanza", "bola"]:
+	if cause == "melee" or cause.ends_with("_bite") or cause in ["rifle", "m4", "arco", "arco_head", "lanza", "bola", "apache", "explosion"]:
 		is_sitting = false
 		is_prone = false
 		_sit_cooldown = 0.0
@@ -17183,7 +17187,7 @@ func _spawn_bullet_tracer(from_pos: Vector3, dir: Vector3) -> void:
 	tracer.global_position = from_pos + forward * (length * 0.5)
 	tracer.look_at(from_pos + forward * length, Vector3.UP)
 	var t := get_tree().create_timer(0.09)
-	t.timeout.connect(func(): if is_instance_valid(tracer): tracer.queue_free())
+	t.timeout.connect(tracer.queue_free)
 
 static var _blood_drops_ramp: GradientTexture1D = null
 static var _blood_mist_ramp: GradientTexture1D = null

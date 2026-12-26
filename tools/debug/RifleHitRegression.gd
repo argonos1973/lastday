@@ -85,6 +85,8 @@ func run() -> void:
 		check("¡Disparo en la cabeza!" in notices, "head hit reports '¡Disparo en la cabeza!'")
 
 	await check_local_firearm_hits(world, shooter)
+	# Let the audio driver mix the two queued hit sounds before tearing down the world.
+	await create_timer(.2).timeout
 	world.free()
 	await process_frame
 	if failures == 0:

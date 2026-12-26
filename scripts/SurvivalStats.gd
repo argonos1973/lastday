@@ -295,7 +295,7 @@ func tick(delta: float, sprinting: bool, ambient_temperature: float, sheltered: 
 		died.emit()
 
 static func wound_severity(cause: String, damage := 40.0) -> float:
-	if cause in ["rifle", "m4"]:
+	if cause in ["rifle", "m4", "apache", "explosion"]:
 		# Pellets arrive individually through the rifle damage route. A small
 		# pellet wound must not bleed as much as a full-power rifle hit.
 		return clampf(damage / 40.0, 0.0, 1.5)

@@ -2,6 +2,7 @@ extends Node
 class_name AudioSystem
 
 const WildlifeAudio = preload("res://scripts/WildlifeAudio.gd")
+const EXTERIOR := &"Exterior"
 
 const AMBIENT_DAY_PATHS := []
 const AMBIENT_NIGHT_PATHS := [
@@ -127,6 +128,26 @@ var _spatial_audio_refresh_accum := 0.10
 var _cached_river_audio: Dictionary = {}
 var _cached_forest_audio: Dictionary = {}
 var _cached_campfire_audio: Dictionary = {}
+var _cabin_muted := false
+
+## The coast and the wildlife can start before the local listener exists.
+static func exterior_bus() -> StringName:
+	if AudioServer.get_bus_index(EXTERIOR) < 0:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count-1,EXTERIOR)
+	return EXTERIOR
+
+func _isolate_cabin(active: bool) -> void:
+	if active == _cabin_muted:
+		return
+	var bus := AudioServer.get_bus_index(EXTERIOR)
+	if bus < 0 or (active and AudioServer.is_bus_mute(bus)):
+		return
+	AudioServer.set_bus_mute(bus,active)
+	_cabin_muted = active
+
+func _exit_tree() -> void:
+	_isolate_cabin(false)
 
 func setup(new_player, new_day_cycle) -> void:
 	player = new_player
@@ -137,7 +158,11 @@ func setup(new_player, new_day_cycle) -> void:
 	_load_audio()
 
 func _process(delta: float) -> void:
-	if player == null or day_cycle == null:
+	# Follow the listener's seat, not the camera or a nearby aircraft.
+	var seat = player.get("rowing_boat") if is_instance_valid(player) else null
+	_isolate_cabin(is_instance_valid(seat) and seat.has_method("flight_controls")
+		and not seat.road_vehicle and seat.carries(seat.local_peer()))
+	if not is_instance_valid(player) or day_cycle == null:
 		return
 	_spatial_audio_refresh_accum += delta
 	var refresh_spatial := _spatial_audio_refresh_accum >= 0.10
@@ -261,6 +286,10 @@ func _create_players() -> void:
 	forest_player.name = "ForestBirds"
 	forest_player.volume_db = -80.0
 	add_child(forest_player)
+	var outdoor := exterior_bus()
+	for voice in get_children():
+		if voice is AudioStreamPlayer or voice is AudioStreamPlayer3D:
+			voice.bus = outdoor
 
 func _load_audio() -> void:
 	_assign_loop(ambient_day_player, _load_first_stream(AMBIENT_DAY_PATHS))

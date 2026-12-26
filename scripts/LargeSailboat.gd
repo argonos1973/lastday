@@ -1566,18 +1566,28 @@ func _update_tow(delta: float) -> void:
 	if distance > TOW_BREAK_DISTANCE:
 		release_tow("cuerda rota por distancia")
 		return
-	if not towed_boat.has_method("contains_hull_at") \
-			or not towed_boat.contains_hull_at(target, rotation.y, true):
-		# Aguas demasiado someras para el bote: no lo arrastres a tierra.
-		# Se queda donde está; si la distancia crece, la cuerda romperá.
+	if not towed_boat.has_method("contains_hull_at"):
 		return
-	var step: Vector3 = towed_boat.global_position.lerp(target, 1.0 - exp(-delta * 1.6))
-	if not towed_boat.contains_hull_at(step, rotation.y):
+	var start: Vector3 = towed_boat.global_position
+	var yaw := rotation.y
+	if not towed_boat.contains_hull_at(target, yaw, true):
+		# On a turn the projected wake can swing onto the beach. A taut
+		# line pulls the tender towards the stern, not sideways onto land.
+		var pull := _tow_point_world() - start
+		pull.y = 0
+		var slack := TOW_ROPE_LENGTH + 2.0
+		if pull.length() <= slack:
+			return
+		target = start + pull.limit_length(pull.length() - slack)
+		yaw = atan2(pull.x,pull.z)
+	var step := start.lerp(target, 1.0 - exp(-delta * 1.6))
+	yaw = lerp_angle(towed_boat.rotation.y, yaw, 1.0 - exp(-delta * 1.2))
+	if not towed_boat.contains_hull_at(step, yaw):
 		return
 	if towed_boat.has_method("_float_at"):
 		step = towed_boat._float_at(step)
 	towed_boat.global_position = step
-	towed_boat.rotation.y = lerp_angle(towed_boat.rotation.y, rotation.y, 1.0 - exp(-delta * 1.2))
+	towed_boat.rotation.y = yaw
 	_update_tow_rope()
 
 

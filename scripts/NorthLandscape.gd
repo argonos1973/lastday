@@ -1,9 +1,10 @@
 extends Node3D
-## Client-only presentation of the first northern valley. Physical trees are
+## Client-only presentation of the northern range. Physical trees are
 ## already indexed by NorthTerrain; this node only chooses their meshes and
 ## streams the small 256 m sectors independently from Valdebruma.
 
 const North = preload("res://scripts/NorthTerrain.gd")
+const Grid = preload("res://scripts/SurveyGrid.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Graphics = preload("res://scripts/GraphicsSettings.gd")
@@ -15,8 +16,10 @@ const FOREST_DETAIL := Vector2(180,260)
 const PINE_DETAIL := Vector2(32,43)
 
 var _terrain: North
+var _stands := {}
 var ground_material: ShaderMaterial
 var _sectors: WorldStreamingManager
+var _sedges: Dictionary
 var _groves := {}
 var _detailed: Dictionary[int, ArrayMesh] = {}
 var _distant: Dictionary[int, ArrayMesh] = {}
@@ -40,10 +43,19 @@ func install(world) -> void:
 	_sectors.chunk_unloaded.connect(_forget)
 	_prepare_trees(world)
 	var surface := load(SURFACE)
+	_sedges = surface.get_meta("sedges").duplicate()
+	_stands = _terrain.trees.duplicate()
 	_relief(surface.get_meta("cover"))
+	load("res://scripts/NorthMineDetails.gd").new().build(world,surface.get_meta("mine"))
 	for spec: Dictionary in surface.get_meta("water"):
 		_water(world,spec)
 	_trail(world)
+
+func add_groves(stands: Dictionary, sedges: Dictionary) -> void:
+	# Disjoint sector keys use the same meshes, LOD, cut slots and regrowth.
+	# Never merge into the immutable terrain resources themselves.
+	_stands.merge(stands)
+	_sedges.merge(sedges)
 
 func _prepare_trees(world) -> void:
 	if world._forest_tree_meshes.is_empty():
@@ -66,77 +78,42 @@ func _prepare_trees(world) -> void:
 		_detailed[variant] = mesh
 		_distant[variant] = world._alpine_forest.crown_for(variant)
 
-static func _patch(x_steps: int, z_steps: int) -> ArrayMesh:
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
-	var row := x_steps+1
-	for z in z_steps+1:
-		for x in x_steps+1:
-			var i := points.size()
-			points.append(Vector3(x * float(North.TILE)/x_steps, 0, z * float(North.TILE)/z_steps))
-			normals.append(Vector3.UP)
-			if x < x_steps and z < z_steps:
-				indices.append_array([i,i+1,i+row, i+row,i+1,i+row+1])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var patch := ArrayMesh.new()
-	patch.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return patch
-
 func _relief(cover: Image) -> void:
 	# Pack the survey and coverage masks in one texture. Height remains in R;
 	# G/B/A are the former cover RGB channels. GLES3 exposes only sixteen
 	# fragment image units, and one static sampler decides whether the valley
 	# material links at all.
-	var image := Image.create(North.NX,North.NZ,false,Image.FORMAT_RGBAF)
+	# The two physical grids share a column. Upload it once so both sides
+	# also sample each other's slopes and cover at the joint.
+	var image := Image.create(North.TOTAL_NX,North.NZ,false,Image.FORMAT_RGBAF)
 	for z in North.NZ:
-		for x in North.NX:
+		for x in North.TOTAL_NX:
 			var mask := cover.get_pixel(x,z)
-			image.set_pixel(x,z,Color(_terrain.heights[z*North.NX+x],mask.r,mask.g,mask.b))
+			var column := x-(North.RANGE_NX-1)
+			var height := _terrain.range_heights[z*North.RANGE_NX+x] if column < 0 else _terrain.heights[z*North.NX+column]
+			image.set_pixel(x,z,Color(height,mask.r,mask.g,mask.b))
+	var mat := survey_material(image,North.RANGE_ORIGIN)
+	mat.set_shader_parameter("mine",Vector4(North.Pass.MINE.x,North.Pass.MINE.z,North.Pass.PORTAL,North.Pass.DEEP))
+	var base := North.Pass.Airbase.CENTER
+	var half := North.Pass.Airbase.HALF
+	mat.set_shader_parameter("airbase",Vector4(base.x,base.y,half.x,half.y))
+	ground_material = mat
+	Grid.draw_relief(self,mat,North.RANGE_ORIGIN,image.get_size(),North.TILE,420)
+
+static func survey_material(image: Image, origin: Vector2, beach := false) -> ShaderMaterial:
 	var ground := MaterialFactory.make_forest_ground_material()
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/north_valley.gdshader")
 	mat.set_shader_parameter("survey",ImageTexture.create_from_image(image))
-	mat.set_shader_parameter("survey_origin",North.ORIGIN)
+	mat.set_shader_parameter("survey_origin",origin)
 	mat.set_shader_parameter("grid_step",float(North.STEP))
 	mat.set_shader_parameter("leaves",ground.get_shader_parameter("leaf_albedo"))
 	mat.set_shader_parameter("leaf_nhr",ground.get_shader_parameter("leaf_nhr"))
 	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
 	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
 	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
-	mat.set_shader_parameter("gravel",MaterialFactory.load_texture(MaterialFactory.POLY_RIVER_PEBBLES_DIFF))
-	ground_material = mat
-	var patch := _patch(North.TILE/North.STEP,North.TILE/North.STEP)
-	# A perimeter tile covers ten survey tiles. Give its stretched axis the
-	# same nominal 10 m resolution; 40 m noise samples otherwise alias into
-	# white needles instead of a continuous massif. The interior keeps the
-	# physical 4 m sampling and its original vertex budget.
-	var rim_x := _patch(256,North.TILE/North.STEP)
-	var rim_z := _patch(North.TILE/North.STEP,256)
-	var rim_corner := _patch(256,256)
-	for mesh in [patch,rim_x,rim_z,rim_corner]:
-		mesh.surface_set_material(0,mat)
-	# Extend west and the far north as a coarse backdrop. The eastern side is
-	# real surveyed coastal terrain now, not a decorative wall. There is no
-	# south rim: the last surveyed row is the walkable join with the old map.
-	const RIM := 10
-	for x in range(-1,North.COLUMNS):
-		for z in range(-1,North.ROWS):
-			var tile := MeshInstance3D.new()
-			tile.name = "Relief_%d_%d" % [x,z]
-			var side_rim := x < 0 or x == North.COLUMNS
-			var far_rim := z < 0
-			tile.mesh = rim_corner if side_rim and far_rim else rim_x if side_rim else rim_z if far_rim else patch
-			tile.scale = Vector3(RIM if x < 0 or x == North.COLUMNS else 1,1,RIM if z < 0 else 1)
-			tile.position = Vector3(North.ORIGIN.x + (x if x >= 0 else -RIM)*North.TILE,
-				0,North.ORIGIN.y + (z if z >= 0 else -RIM)*North.TILE)
-			tile.custom_aabb = AABB(Vector3.ZERO,Vector3(North.TILE,420,North.TILE))
-			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(tile)
+	mat.set_shader_parameter("gravel",ground.get_shader_parameter("beach_albedo") if beach else MaterialFactory.load_texture(MaterialFactory.POLY_RIVER_PEBBLES_DIFF))
+	return mat
 
 func _water(world, spec: Dictionary) -> void:
 	var water := RiverWater.new()
@@ -173,12 +150,12 @@ func follow(pos: Vector3, velocity: Vector3) -> void:
 		_update_lod(cells)
 
 func _has_content(key: Vector2i) -> bool:
-	return _terrain.trees.has(key) and not _terrain.trees[key].is_empty()
+	return _sedges.has(key) or (_stands.has(key) and not _stands[key].is_empty())
 
 func _forget(key: Vector2i) -> void:
 	_groves.erase(key)
 	var world := get_parent()
-	for sites: PackedVector4Array in _terrain.trees.get(key, {}).values():
+	for sites: PackedVector4Array in _stands.get(key, {}).values():
 		for site in sites:
 			world._tree_mm_slots.erase(world._tree_mm_slot_key(Vector3(site.x,site.y,site.z)))
 
@@ -192,11 +169,13 @@ func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 	var patch := Node3D.new()
 	patch.name = "NorthGrove"
 	patch.position = -sector.position # baked transforms use absolute world metres
+	if active and _sedges.has(key):
+		preload("res://scripts/RiverbankDetails.gd").create_sedges(patch,_sedges[key])
 	var changes := {}
 	if world.sector_persistence_mgr != null:
 		changes = world.sector_persistence_mgr.get_sector_changes(key)
 	var cells := []
-	var stands: Dictionary = _terrain.trees.get(key,{})
+	var stands: Dictionary = _stands.get(key,{})
 	for variant: int in stands:
 		var sites: PackedVector4Array = stands[variant]
 		if not active:

@@ -139,7 +139,9 @@ func run() -> void:
             check(above_bed,"fish remain above the sloping lake bed throughout their paths")
         check(smooth,"continuous paths without wrap teleport")
         var mask := world._make_water_channel_mask().get_image()
-        var pixel := Vector2i((Vector2(origin.x,origin.z)/1000.0+Vector2(.5,.5))*4096.0)
+        # The northern apron adds rows above the mainland, not below it.
+        var pixel := Vector2i((Vector2(origin.x,origin.z)/(2.0*world.MAP_EXTENT)+Vector2(.5,.5))*mask.get_width())
+        pixel.y += mask.get_height()-mask.get_width()
         check(mask.get_pixelv(pixel).r>.5,"terrain exposes underwater channel")
         check(mask.get_pixel(0,0).r<.5,"dry terrain remains intact")
     var river_appearance := {}

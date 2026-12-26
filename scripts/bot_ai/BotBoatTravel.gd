@@ -571,6 +571,10 @@ func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 			if boat.has_method("autopilot_input"):
 				score+=maxf(0.0,1.0-depth)*30.0
 			if score<best_score:
+				# The broad transom can ground on a shelf that clears the bow.
+				# Keep a two-way channel from each new cove to turning depth.
+				if island > Coast.INNER.size() and not _clear_channel(boat,p,outward,yaw):
+					continue
 				best_score=score
 				best={"boat":p,"shore":exit.position,"approach":p+outward*12}
 			break
@@ -578,6 +582,13 @@ func _landing(boat, goal: Vector3, island: int) -> Dictionary:
 		_landing_cache.clear()
 	_landing_cache[key]={"until":now_ms+20000,"value":best.duplicate(true)}
 	return best
+
+func _clear_channel(boat, p: Vector3, outward: Vector3, yaw: float) -> bool:
+	for step in range(0,13,2):
+		var here := p+outward*step
+		if not boat.contains_hull_at(here,yaw) or not boat.contains_hull_at(here,yaw+PI):
+			return false
+	return true
 
 # The first 12 m from the launch still lie alongside the cruiser. Follow
 # the channel to a sea-grid node outside both hulls before changing heading.
@@ -771,7 +782,17 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			return false
 		var lane_z: float = _pier_lane_z(str(trip.boat_id))
 		var point: Vector3
-		if pos.x>506.0:
+		# A crosswind can put the skipper on the narrow tender landing.
+		# Go through the rear door and down the front stairs, not across
+		# the wall to the side gallery used on departure.
+		if pos.x > 506.0 and absf(pos.z-Coast.PIER.z) < 4.0:
+			if pos.x > 512.8:
+				point=Vector3(512.6,0,686.3)
+			elif pos.x > 510.0:
+				point=Vector3(509,0,689.2)
+			else:
+				point=Vector3(505.4,0,689.2)
+		elif pos.x>506.0:
 			point=Vector3(505.4,0,lane_z)
 		elif absf(pos.z-Coast.PIER.z)>.55:
 			point=Vector3(505.3,0,Coast.PIER.z)

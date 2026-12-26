@@ -231,11 +231,11 @@ static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, a
 	# Hull validation and re-floating must see the saved waterline first.
 	if is_instance_valid(main.get("west_lock")) and world.get("west_lock") is Dictionary:
 		main.west_lock.restore_state(world.west_lock)
-	var aircraft = main.get("helicopters")
-	if aircraft is Dictionary:
-		for id in aircraft:
-			if is_instance_valid(aircraft[id]) and world.get(id) is Dictionary:
-				aircraft[id].restore_state(world[id])
+	for fleet in [main.get("helicopters"), main.get("ground_vehicles")]:
+		if fleet is Dictionary:
+			for id in fleet:
+				if is_instance_valid(fleet[id]) and world.get(id) is Dictionary:
+					fleet[id].restore_state(world[id])
 	if is_instance_valid(main.get("lake_rowboat")):
 		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
 	var saved_boats: Dictionary = world.get("east_boats", {})
@@ -295,11 +295,11 @@ static func collect_world_data(main: Node) -> Dictionary:
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
 	if main.get("survivor_bot_mgr") is SurvivorBotManager and is_instance_valid(main.get("south_caves")):
 		data["cave_residents"] = main.survivor_bot_mgr.save_cave_residents()
-	var aircraft = main.get("helicopters")
-	if aircraft is Dictionary:
-		for id in aircraft:
-			if is_instance_valid(aircraft[id]):
-				data[id] = aircraft[id].save_state()
+	for fleet in [main.get("helicopters"), main.get("ground_vehicles")]:
+		if fleet is Dictionary:
+			for id in fleet:
+				if is_instance_valid(fleet[id]):
+					data[id] = fleet[id].save_state()
 	if is_instance_valid(main.get("lake_rowboat")):
 		data["rowboat"] = main.lake_rowboat.save_state()
 	var boat_states := {}

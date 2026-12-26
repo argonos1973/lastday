@@ -1,22 +1,39 @@
 # LAST DAY: ampliación del mapa por fases
 
-**Revisión de diseño tras la primera partida real en el valle norte:** la cordillera del norte **no será nevada**. Será una cordillera verde, con bosque, praderas, matorral, roca solo en los farallones y cumbres accesibles por valles y collados. La nieve permanente queda descartada como bioma y como objetivo visual.
+**Fases 2C a 5 validadas en local.** Desde Cima puedes ir al lago, cruzar las minas y bajar a Valdebruma por la presa. Desde allí puedes seguir hasta La Ferrera y el aeropuerto de La Vega, rodear el pantano y volver por las granjas. En el este hay once islas. La cordillera es verde, sin nieve permanente.
 
-El primer valle ya existe al norte de Cima, pero la revisión ha confirmado que todavía es un valle cerrado y demasiado pelado. Las siguientes fases deben convertirlo en el extremo este de una cordillera continua, unida a la base de Cima, a Valdebruma y a una costa norte ampliada. No debe quedar ninguna franja decorativa sin vegetación ni ningún camino que nazca de la nada.
+El plano representa el **mundo de desarrollo, no una publicación en Cloud**. Abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`. Las coordenadas se dan en metros, con el norte arriba (Z decreciente). Consulta también la [guía de vehículos y helicópteros](HELICOPTERO.md).
 
-![Plano revisado de la cordillera verde, el desagüe y las fases](AMPLIACION_MAPA.jpg)
+![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y las dos bocas de la mina.](AMPLIACION_MAPA.jpg)
 
-## Diagnóstico del primer valle
+## Cómo recorrer el norte
 
-Medido sobre el recurso horneado actual y con capturas renderizadas a mediodía:
+| Tramo | Referencias (X, Z en metros) | Qué buscar |
+| --- | --- | --- |
+| Cima → lago | `(-155,-248)` → `(-110.5,-638.6)` → `(-520,-1234)` | Bifurcación en la carretera, vado de piedra, margen del lago y refugio. |
+| Costa | `(-114.5,-661)` → `(448,-660)` | Después del vado, seguir hacia el este. El ramal bajo llega a la playa `(532,-680)` y el alto al collado `(500,-1200)`. |
+| Refugio → minas | `(-520,-1234)` → `(-2176,-1000)` | Seguir los hitos hacia el oeste. Hay agua en el pinar y en la explanada de la mina. |
+| Galerías | La Veta `(-2152,-1032)` ↔ El Pinar `(-2200,-1032)` | El crucero interior pasa por `(-2176,-1072)`. Las dos entradas y el helipuerto `(-2176,-964)` comunican con la misma senda. |
+| Base Lince | `(-2416,-1072)` → `(-2448,-944)` → `(-2504,-1144)` | Tras la mina, bajar por el primer acceso. Se puede salir por el segundo y continuar hacia la presa. |
+| Minas → presa | `(-2176,-1000)` → `(-3681,-640)` → `(-3681,420)` | Dos bombas más, descenso por bosque y cruce sobre la coronación de la presa. La esclusa sigue navegable por debajo. |
+| Collado → observatorio | `(500,-1200)` → `(-5500,-2200)` | Seguir la divisoria. Hay ramales de regreso al lago, al paso de Lince y a la bajada occidental. |
 
-- **Reparto forestal incorrecto.** Hay 3.648 árboles hornados, pero 1.341 están en la aproximación sur (`Z=-640…-500`). Dentro del valle quedan 2.307, casi todos en la mitad este: solo **110** están al oeste de `X=-600`. No hay ninguno en cotas bajas (`<35 m`) ni en cotas altas (`>92 m`). El resultado es una pradera enorme y paredes desnudas.
-- **La línea de árboles es demasiado baja.** El horneado empieza a retirar bosque a 58 m y lo elimina a 92 m; el 53 % del área del valle está por encima de 92 m. El shader además convierte la altura en roca desnuda y pinta nieve permanente desde las laderas altas.
-- **Los palos del refugio están mal escalados.** `wood_stick.glb` mide 5,29 m con escala 1,0. Con la escala normal de un palo (`0,28`) mide 1,48 m. Por eso aparecen “palos enormes” junto al refugio.
-- **El camino sí empieza en la carretera, pero no lo parece.** El primer punto de la aproximación, `(-155,-248)`, coincide exactamente con un punto de la carretera de subida a Cima. Lo que falta es una bifurcación visible: rastro de tierra, huellas, hitos o señalización que lo una a la base/cima y continúe hacia el norte.
-- **El lago está aislado.** Su agua solo existe dentro de la lámina del lago; no hay cauce, corriente ni continuidad hacia ningún río o mar.
-- **La costa no llega al norte.** El mar jugable termina en `Z=-500`, mientras el primer valle llega a `Z=-1408`. Además el valle termina en `X=384` y la costa actual empieza cerca de `X=500`, dejando una franja nororiental sin construir.
-- **El valle es un anfiteatro cerrado.** Las murallas y el fondo decorativo impiden salir hacia el oeste, el norte y el este. Eso fue aceptable para abrir el primer tramo, pero no debe ser la forma final de la cordillera.
+## Cómo usar el monitor
+
+**Mundo** encuadra todas las regiones, aunque los bots aún no las conozcan. **Auto** sigue a los personajes vivos. Para explorar, elige una zona, arrastra el mapa o acerca con la rueda. La vista manual se conserva al recargar. Los enlaces funcionan en ambos idiomas; por ejemplo, `?map#lince` o `?map#isla-alisos`.
+
+| Zona | Atajos de la vista |
+| --- | --- |
+| Lago, costa norte y cordillera | `#norte` para el valle y su desagüe; `#cordillera` para el paso a la presa; `#minas`, `#lince` y `#observatorio` para el detalle. |
+| Oeste | `#valdebruma`, `#embalse` y `#cascadas`. |
+| Sur | `#sur` para las granjas; `#costa` para la playa y el muelle; `#llanuras`, `#ferrera`, `#aeropuerto` y `#pantano` para el circuito largo. |
+| Este | `#archipielago` y el selector de isla. Al acercar aparecen las curvas de nivel, el bosque y los puntos de agua. |
+
+## Diagnóstico inicial y correcciones
+
+En la primera apertura había 3.648 árboles, 1.341 en la aproximación sur y ninguno por debajo de 35 m ni por encima de 92 m en el valle. El filtro de orilla se aplicaba a toda la montaña. Ahora se limita al lago: en el primer valle hay 13.360 árboles interiores, incluidos 2.100 en cotas bajas y 7.128 en cotas altas. Los palos del refugio pasan de 5,29 m a 1,48 m y el arranque de la senda está despejado y señalizado.
+
+En el antiguo borde este, `X=384`, el terreno físico y la guía de costa ahora continúan sin la barrera anterior. El personaje, los bots y el lobo domesticado pueden cruzar; el límite de vuelo tampoco desplaza el helicóptero hacia el sur. El mar y el relieve llegan a la misma latitud.
 
 ## Regla de paisaje
 
@@ -26,15 +43,15 @@ La cordillera debe parecerse al resto del mundo: bosque mixto y coníferas, clar
 
 | Fase | Objetivo | Contenido | Estado |
 | --- | --- | --- | --- |
-| 0 | Optimización y carga dinámica | Sectores de 256 m, precarga direccional y streaming en Valdebruma y el primer valle | Operativa, debe extenderse a cada nueva cuña |
+| 0 | Optimización y carga dinámica | Sectores de 256 m, precarga direccional y streaming en Valdebruma, cordillera y costa | Operativa |
 | 1 | Valle occidental, bosque, presa y embalse | Valdebruma, vado, aserradero, cascadas, esclusa y San Miguel | Realizada |
 | 2A | **Corregir el primer valle** | Eliminar nieve permanente, reforestar el valle, corregir palos del refugio y hacer visible la bifurcación desde la carretera de Cima | Realizada |
-| 2B | **Desagüe del lago y costa norte** | Cauce continuo desde el lago hasta el río existente y el mar, franja costera nororiental y mar ampliado hacia el norte | Realizada en esta entrega |
-| 2C | **Cordillera oeste y minas** | Unir el valle del lago con la presa de Valdebruma por pasos forestales, minas y un circuito de regreso | Siguiente |
-| 2D | **Cordillera completa y observatorio** | Ampliar hasta el extremo noroeste, observatorio, refugios, fauna y rutas de altura sin nieve | Pendiente |
-| 3 | Ciudad industrial y aeropuerto | Suroeste, al sur del embalse | Pendiente |
-| 4 | Llanuras y pantanos del sur | Más allá de las granjas del Valle del Sur | Pendiente |
-| 5 | Océano y archipiélago exterior | Este, más allá de Faro y Aguja | Pendiente |
+| 2B | **Desagüe del lago y costa norte** | Salida al estuario existente, franja costera y mar ampliado | Realizada; revisión de riberas en 2C |
+| 2C | **Cordillera oeste y minas** | Ruta refugio–minas–Base Lince–presa, riberas y regreso por Valdebruma | Validada en local |
+| 2D | **Cordillera completa y observatorio** | Rutas altas, refugios forestales, fauna y Peña Alta | Validada en local |
+| 3 | Ciudad industrial y aeropuerto | Dos accesos a La Ferrera y La Vega | Validada en local |
+| 4 | Llanuras y pantanos del sur | Circuito por Junquera, La Sauceda y Salinas | Validada en local |
+| 5 | Océano y archipiélago exterior | Seis islas al este de Faro y Aguja | Validada en local |
 
 ## Fase 2A — corrección del valle actual
 
@@ -56,7 +73,7 @@ Validación mínima: capturas renderizadas a mediodía, conteo de árboles por z
 
 Objetivo: el lago del norte deja de ser una lámina aislada.
 
-1. **Cauce de salida.** La lámina actual (`(-552,-1135)`, cota 36,5 m) debe tener un desagüe permanente. La solución implementada es un río hacia el este/nordeste que cruza la entrada de Cima en un vado somero, baja por la franja costera interior y **se une al río existente antes de la desembocadura validada**. Así el agua del lago llega al mar de forma continua sin crear un segundo estuario ni mover marea, oleaje, barcas o puerto. El cauce debe tener profundidad, corriente, orillas, vados o pasos y continuidad altimétrica estricta: nada de tramos que suban aguas abajo.
+1. **Cauce de salida.** El lago norte `(-552,-1135)`, a 36,5 m, desagua hacia el sureste. El río cruza la senda de Cima por el vado, gira hacia el este y después al sur, por el interior de la playa. Se une al río existente en `(437,-239)` y comparte su desembocadura hasta `(526,-235)`. No hay un segundo estuario. El lago de la llanura `(250,-307)` es otra masa de agua.
 2. **Cuña costera nororiental.** Extender terreno jugable desde el borde actual `X=384` hacia la costa, con bosque, ribera, playa o acantilado bajo según la pendiente. No debe ser un pasillo plano de relleno.
 3. **Mar ampliado al norte.** La primera ampliación debe cubrir al menos la latitud del lago y del valle actual; el diseño final debe llegar al límite norte de la cordillera. La costa debe curvar o retroceder hacia el este para que las montañas no queden aplastadas contra el agua.
 4. **Generación única.** `SeaSwell.BOUNDS`, la malla costera de Blender, el horizonte, la profundidad, las olas, los límites de navegación y el monitor web deben salir de las mismas constantes. No se acepta extender el agua visual sin colisión ni profundidad real.
@@ -64,25 +81,61 @@ Objetivo: el lago del norte deja de ser una lámina aislada.
 
 Validación mínima: muestreo continuo lago-mar sin saltos positivos de cota, profundidad real en el cauce, unión visible con el río existente y continuidad hasta la desembocadura, costa caminable, barcas existentes sin regresiones, monitor actualizado y pruebas de cliente/servidor.
 
-## Fase 2C — unir la cordillera con Valdebruma
+## Revisión de las dos riberas
 
-Objetivo: dejar de tener una expansión pequeña y aislada al norte de Cima.
+La comprobación sigue los dos bordes de la malla de agua, no solo el eje del río. En `Z=-640` los dos terrenos comparten el perfil del lecho. Cada sección de agua tiene un solo propietario. En la confluencia se conserva el lecho más profundo para no formar un dique bajo las barcas.
 
-1. **Abrir un corredor occidental real.** Desde el valle del lago hacia el oeste, con valles, collados y bosque continuo. Las actuales murallas del anfiteatro solo se retirarán donde ya exista suelo físico, árboles, navegación y colisiones.
-2. **Enlazar con la presa.** La ruta debe bajar hasta el acceso ya probado del extremo norte de la presa (`(-3681,4) → (-3681,-636)`) y cerrar el circuito Cima → lago → minas/paso oeste → presa → Valdebruma.
-3. **Minas integradas.** Las galerías deben estar en laderas vegetadas, con entrada caminable, fauna excluida correctamente, botas/casco/lámpara si procede, suministros y navegación segura. No colocarlas como un recinto aislado en una montaña vacía.
-4. **Bosque sin costuras.** La unión no debe repetir la franja vacía de 140 m que apareció entre Cima y Valdebruma. Cada sector nuevo se medirá por densidad de árboles, matorral y continuidad visual desde tierra y aire.
-5. **Bots, fauna y vuelo.** Rutas regionales conectadas en ambos sentidos; fauna con territorios que crucen los collados; helicóptero por corredores inferiores a su techo o revisión explícita del techo solo cuando haya terreno real.
+| Comprobación local | Resultado |
+| --- | --- |
+| `NorthRiverbankRegression` | 52.682 rayos sobre lecho, borde y talud. Ningún borde al aire. 11 secciones transversales, 22 salidas de jugador y bot, 22 bebidas y 22 botellas llenas. Girarse interrumpe la interacción. |
+| Orilla ocupada | Si un jugador local, remoto u otro bot ocupa el acceso, el bot busca un punto libre de la misma ribera. No aumenta el alcance de 3,5 m ni abre un cruce fuera del vado. |
+| `NorthValleyClientRegression` | 10.490 juncos y 242 sauces recolectables en el levantamiento norte; 1.855 juncos en los afluentes occidentales. Raíces sobre suelo seco. |
+| `WestRiverRegression` y `WestValleyRegression` | 2.230 comprobaciones de contacto sin fugas en los tres afluentes. 10 salidas de pozas y 16 accesos para beber y llenar. |
+| `RiverCrossingRegression`, `RiverMouthRegression` y `RiverBoatPassageRegression` | Vados a pie en ambos sentidos, sin puentes nuevos. La ruta de barca conserva unos 2,40 m de calado mínimo y sus amarres. |
+
+## Fase 2C — enlace con Valdebruma
+
+- **Suelo y bosque.** El borde oeste pasa de `X=-896` a `X=-3968`: 3.072 m de anchura nueva en 36 sectores, con 30.994 árboles y un mínimo de 650 por sector. Se comprueban las juntas de altura y las siete franjas de 20 m contiguas a Valdebruma.
+- **Recorrido.** La distancia caminada desde el refugio hasta la carretera al sur de la presa es de 4,66 km por sentido. La cota máxima de la senda es de unos 108 m. Los bots completan el viaje hasta la carretera occidental y el regreso.
+- **Mina.** Dos bocas, vías y entibación, lámparas, vagoneta y crucero forman un circuito de unos 191 m entre ambos accesos de la explanada. Hay siete recogidas independientes: luz frontal, casco, botas, pico, comida, botella y piedra. Las galerías protegen de la intemperie y excluyen a la fauna.
+- **Base Lince.** Recinto de 176 × 120 m con dos accesos, tres hangares, torre, taller, combustible y cuatro helipuertos. El del oeste está libre para visitantes. Los otros tres alojan los Apache. Los dos Humvees salen del parque junto al taller.
+- **Supervivencia y vuelo.** Cuatro bombas repartidas por la ruta. Los territorios de ciervos, zorros y oso se redistribuyen sin duplicar efectivos. El helicóptero usa los collados para volar de Valdebruma a la mina sin rodear por Cima.
+
+`NorthPassRegression` comprueba el trazado, la mina y los suministros. `NorthCoastAccessRegression` recorre los dos ramales costeros a pie. `HelicopterBasesRegression` prueba los vuelos de ida y vuelta. Las pruebas de mundo usan un escenario dedicado sin abrir puertos ni cargar partidas.
 
 ## Fase 2D — cordillera completa y observatorio
 
-Objetivo final de la fase 2: una cordillera verde continua desde la costa norte hasta el extremo noroeste.
+La ruta de altura recorre unos **6,75 km por sentido** desde el collado de la costa hasta el observatorio. También se puede subir desde la senda baja en `(-610,-1242)`, `(-2680,-1128)` y `(-3204,-952)`. El segundo refugio da acceso al mirador de Peña Alta `(-3232,-2300)`.
 
-- Extensión orientativa del rectángulo norteño: hasta `Z=-2432` y hacia el oeste de Valdebruma, sin mover las cotas ni los sistemas ya jugables.
-- Observatorio meteorológico en el extremo noroeste, alrededor de `(-5500,-2200)`, integrado con una ruta de montaña y no como un punto aislado en la cumbre.
-- Refugios forestales, miradores, crestas accesibles por collados, cabañas de cazadores y restos de infraestructura forestal.
-- Sin nieve permanente. Las cotas altas usarán pradera ventada, matorral, pinos retorcidos, musgo y roca.
-- Revisar el techo de vuelo únicamente cuando existan cumbres o collados físicos que lo requieran. No aumentar el techo para atravesar murallas temporales.
+Hay tres refugios forestales con camas, provisiones y agua. El claro de aterrizaje del observatorio está en `(-5460,-2224)`. `HighPassRegression` comprueba los ocho tramos, los refugios, la fauna y la vuelta de los bots al lago.
+
+## Fases 3 y 4 — circuito del sur
+
+| Trayecto | Cómo recorrerlo |
+| --- | --- |
+| Embalse → La Ferrera | Desde `(-4212,574)`, subir al puerto y seguir al sur hasta `(-4200,2456)`. La fundición, las naves, el surtidor, la bomba y la zona de aterrizaje quedan junto al barrio industrial. |
+| La Ferrera → La Vega | Seguir al sur hasta `(-4020,3704)`. La terminal y los cinco hangares están al norte de la pista de 1.200 × 40 m. El helipuerto está en `(-4060,3756)`. |
+| Vuelta corta | Desde La Ferrera, ir al este por Ventorro, Los Llanos y El Encinar. El ramal costero enlaza con la carretera de las granjas en `(65,912)` sin atravesar las colinas. |
+| Vuelta larga | Desde La Vega, seguir por El Canal, La Sauceda y Salinas. La carretera rodea Junquera y vuelve a El Encinar. En Salinas hay un desvío a la playa y una barca. |
+
+Las ocho paradas tienen cabaña, provisiones, agua y combustible. En el pantano hay cuatro accesos para pescar y llenar botellas: norte `(-1264,3540)`, oeste `(-2076,4032)`, sur `(-1460,4556)` y este `(-476,4128)`. La pista del oeste permite regresar a Los Llanos sin vadear el pantano.
+
+`SouthPlainsRegression` comprueba las juntas, los arcenes y los edificios. Las opciones `--walk`, `--drive`, `--bots` y `--marsh` ejercitan los recorridos a pie, en pickup, con bots y dentro y fuera del agua.
+
+## Fase 5 — archipiélago exterior
+
+En el Muelle Este `(509,690)` se puede llenar la botella antes de zarpar. Las cinco primeras islas conservan su orden: Cayo de Pinos, Bajo de Sal, Norte, Faro y Aguja. Cada isla tiene bomba de agua y caña de pescar. Las seis exteriores añaden una cabaña con dos camas, provisiones y un claro de aterrizaje.
+
+| Isla | Centro (X, Z), m | Enlace del monitor |
+| --- | --- | --- |
+| Brezo | `(2580,-860)` | `#isla-brezo` |
+| Los Alisos | `(2850,600)` | `#isla-alisos` |
+| Vigía | `(3360,80)` | `#isla-vigia` |
+| Junco | `(2450,3440)` | `#isla-junco` |
+| Arco | `(4370,2820)` | `#isla-arco` |
+| Horizonte | `(5720,1560)` | `#isla-horizonte` |
+
+`ArchipelagoRegression` comprueba el calado y la salida a tierra en 36 trayectos: ida y vuelta a las seis islas con lancha, velero Esperanza y crucero Aurora. El monitor traza la costa sobre los mismos triángulos del terreno: el agua de la cala occidental de Los Alisos no se rellena al unir los dos cabos.
 
 ## Decisiones técnicas para no romper el mundo actual
 
@@ -93,14 +146,14 @@ Objetivo final de la fase 2: una cordillera verde continua desde la costa norte 
 5. **Métricas de vegetación.** Cada horneado debe imprimir árboles por zona, altura y mitad este/oeste, además de matorral y continuidad de unión. Una expansión con grandes celdas vacías no se despliega.
 6. **Despliegue.** Cualquier cambio de jugabilidad o terreno sigue la regla “mundo nuevo siempre”: exportar cliente y servidor, validar, archivar la partida anterior y arrancar un mundo nuevo. Las correcciones del monitor web se pueden publicar aparte, como ya se hizo con `0cffa130`.
 
-## Accesos comprobados en el mapa actual
+## Levantamiento original de los accesos
 
 | Acceso | Inicio (X, Z), m | Último punto (X, Z), m | Ida | Vuelta |
 | --- | --- | --- | ---: | ---: |
 | A. Carretera de Cima | `(-155, -248)` | `(-110, -636)` | 406,7 m | 406,8 m |
 | B. Extremo norte de la presa | `(-3681, 4)` | `(-3681, -636)` | 685,0 m | 685,0 m |
 
-**A.** El inicio coincide con un punto de la carretera de Cima, pero la fase 2A debe convertirlo en una bifurcación visible. **B.** Sigue siendo la referencia para cerrar el circuito oeste de la fase 2C.
+Estas medidas corresponden a las exploraciones iniciales, antes de perfilar el paso. El trazado vigente sale de `NorthTerrain.APPROACH`, `NorthTerrain.TRAIL`, `NorthCoastTrail.LINES`, `NorthPass.paths()`, `HighPass` y `SouthRoutes`. Tras hornear los terrenos, `python3 tools/web/generate_coast_map_features.py` actualiza el monitor. Después, `node tools/web/render_expansion_plan.cjs` genera el plano de esta página con esos mismos datos y la misma escala en ambos ejes. Utiliza Playwright y Chromium (`PLAYWRIGHT_MODULE` y `CHROME_PATH` si no están en las ubicaciones predeterminadas).
 
 <details>
 <summary>Puntos de paso probados (X, Z en metros)</summary>

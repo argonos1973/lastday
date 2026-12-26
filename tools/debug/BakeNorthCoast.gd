@@ -34,7 +34,7 @@ func _init() -> void:
 	west_edge.resize(Coast.NZ)
 	for iz in Coast.NZ:
 		var z := Coast.ORIGIN.y+iz*Coast.STEP
-		west_edge[iz] = north.height(North.END.x-.01,z)
+		west_edge[iz] = north.height(North.END.x,z)
 	_grade()
 	plant_woods()
 	var surface := Resource.new()
@@ -87,6 +87,12 @@ func _raw_height(x: float, z: float) -> float:
 	# the visible seabed never diverge inside the overlap.
 	if t > 1.0:
 		h = _shore_profile(x-(edge-488.0))
+	elif z == GameConst.MOUNTAIN_NORTH:
+		h = lerpf(west,-.04,clampf((x-500.0)/(edge-500.0),0,1))
+	elif x > Coast.ORIGIN.x:
+		var weight := smoothstep(0.0,9.0,edge-x)*smoothstep(0.0,12.0,x-Coast.ORIGIN.x)
+		h = lerpf(h,CoastTrail.bench(x,z,h),weight)
+		h = CoastTrail.High.grade(x,z,h)
 	return h
 
 func _grade() -> void:
@@ -168,9 +174,10 @@ func _add_tree(variant: int, site: Vector4) -> void:
 	planted += 1
 
 func plant_woods() -> void:
-	for zi in range(int((Coast.END.y-Coast.ORIGIN.y)/4.0)+1):
+	var old_start := int((-1408.0-Coast.ORIGIN.y)/Coast.STEP)
+	for zi: int in range(old_start,Coast.NZ)+range(0,old_start):
 		for xi in range(int((Coast.END.x-Coast.ORIGIN.x)/4.0)+1):
-			var rng := _tree_rng(xi,zi,619)
+			var rng := _tree_rng(xi,zi-old_start,619)
 			var x := Coast.ORIGIN.x+xi*4.0+rng.randf()*4.0
 			var z := Coast.ORIGIN.y+zi*4.0+rng.randf()*4.0
 			var p := Vector3(x,0,z)

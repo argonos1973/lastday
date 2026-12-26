@@ -1,0 +1,307 @@
+extends "res://tools/debug/NorthValleyClientRegression.gd"
+## Inspect the actual client, including the baked apron material, GLB pivots,
+## animated seating, camera projection and mouse dispatch. No game save.
+const Site = Pass.Airbase
+const Attack = preload("res://scripts/Apache.gd")
+const Truck = preload("res://scripts/Humvee.gd")
+const Pilot = preload("res://tools/debug/SailboatRegression.gd").VisualPlayer
+const Instruments = preload("res://scripts/HelicopterInstruments.gd")
+const STEP := 1.0/60.0
+var output := ""
+
+func run() -> void:
+	if DisplayServer.get_name()=="headless":
+		push_error("Run LinceClientRegression with a renderer")
+		quit(1)
+		return
+	output = _preview_output()
+	if not output.is_empty():
+		DirAccess.make_dir_recursive_absolute(output)
+	var world := await generate_world(World.new(),false,true)
+	world.survivor_bot_mgr = null
+	world.day_cycle.fixed_time = true
+	world.day_cycle.time_of_day = 12.0
+	world.day_cycle._update_lighting()
+	var camera := Camera3D.new()
+	camera.far = 2500
+	world.add_child(camera)
+	camera.make_current()
+	var focus := Node3D.new()
+	world.player = focus
+	world.add_child(focus)
+	check(world.has_node("BaseLince/LinceApron") and world.has_node("LinceVisitor"),"Base and visitor pad installed")
+	for i in 3:
+		check(world.has_node("LincePad%d" % (i+1)),"Visible pad marking %d" % (i+1))
+	var heli: Attack = world.helicopters.apache_2
+	var truck: Truck = world.ground_vehicles.humvee_1
+	heli.set_physics_process(false)
+	truck.set_physics_process(false)
+	check(heli._visual.get_node("PilotSeat").position.distance_to(heli._pilot_seat)<.001
+		and heli._visual.get_node("FrontSeat").position.distance_to(heli._passenger_seats[0])<.001,
+		"Model and flight seats agree")
+	check(heli._turret.position.distance_to(Attack.PIVOT)<.001 and heli._turret.has_node("Muzzle")
+		and heli._main_rotor.position.y==heli._rotor_disc.position.y,"Muzzle, radar and rotor pivots")
+	check(truck._wheels.size()==4 and truck._engine.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,
+		"Four separate wheels and looping engine")
+	for i in 4:
+		check(truck._wheels[i].position.distance_to(Truck.WHEELS[i]+Vector3.UP*.455)<.001,
+			"Wheel pivot on suspension contact")
+	for vehicle in [heli,truck]:
+		var frame: MeshInstance3D = vehicle._visual.get_node("Airframe")
+		check(frame.get_active_material(0).vertex_color_use_as_albedo,"Imported vehicle paint")
+	var north := world.get_node("NorthValley")
+	north.follow(Site.ORIGIN,Vector3.ZERO)
+	focus.position = Site.ORIGIN
+	world._update_forest_visibility()
+	for i in 24:
+		await process_frame
+	if not output.is_empty():
+		for shot in [
+			["base",Vector3(40,125,-135),Vector3(0,0,1),54],
+			["gate",Vector3(35,2,-77),Vector3(30,3,-45),51],
+			["apron",Vector3(-68,7,-22),Vector3(0,2,9),49],
+			["apache",Vector3(10,3.5,-11),Vector3(0,1.8,.95),39],
+			["humvee",Vector3(54,2.2,5),Vector3(60,1.17,12),30],
+		]:
+			camera.fov = shot[3]
+			await _capture(world,camera,output,shot[0],Site.ORIGIN+shot[1],Site.ORIGIN+shot[2],8)
+	var actor := Pilot.new()
+	world.add_child(actor)
+	world.player = actor
+	actor.stats.set_process(false)
+	actor.camera.make_current()
+	var panel := Instruments.new()
+	panel.player = actor
+	root.add_child(panel)
+	await physics_frame
+	await _controls(actor,panel,heli,truck)
+	await _camper(world,actor,camera)
+	await _blast(world,actor,camera)
+	await _wash(world,camera)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	print("LINCE_CLIENT failures=",failures)
+	quit(int(failures>0))
+
+func _blast(world: World,actor: Pilot,camera: Camera3D) -> void:
+	var target: Truck = world.ground_vehicles.humvee_2
+	var gun: Attack = world.helicopters.apache_3
+	camera.make_current()
+	camera.fov = 47
+	camera.position = target.position+Vector3(9,4,-12)
+	camera.look_at(target.hull_center())
+	actor.position = camera.position
+	world._update_forest_visibility()
+	await _frame("convoy")
+	Engine.time_scale = .22
+	gun._contact(target,target.position+Vector3(.23,.86,-2.42),32,Vector3.FORWARD,1,actor)
+	await _frame("shell")
+	check(world.has_node("ShellBurst/Sparks") and target.health==480 and not world.has_node("ShellBurst/Fuel")
+		and not world.has_node("ShellBurst/Dust"),"Metal strike sprays sparks, not a fuel explosion")
+	target.apply_hull_damage(target.health,1)
+	await create_timer(.12).timeout
+	await _frame("blast")
+	var wreck := target._damage_fx._burst
+	check(is_instance_valid(wreck) and wreck.has_node("Flash") and wreck.has_node("Fuel") and wreck.has_node("Dust")
+		and wreck.has_node("Fragments") and wreck.has_node("Report"),"Fuel ignition and ground shock")
+	await create_timer(.19).timeout
+	await _frame("blast_roll")
+	await create_timer(.48).timeout
+	await _frame("blast_soot")
+	check(is_instance_valid(wreck) and not wreck.has_node("Ignition") and wreck.has_node("Smoke"),
+		"Blast light fades before the drifting soot")
+	var ground := target.position+Vector3(3,0,-5)
+	gun._contact(null,ground,40,Vector3.UP,1,actor)
+	await _frame("shell_ground")
+	var sea := Vector3(1260,.265,-325)
+	camera.position = sea+Vector3(4,3,10)
+	camera.look_at(sea+Vector3.UP)
+	gun._splash(sea)
+	await create_timer(.23).timeout
+	await _frame("plume")
+	check(world.has_node("WaterPlume/Jet") and world.has_node("WaterPlume/Crown") and not world.has_node("WaterPlume/Flash"),
+		"Shell splash at sea without flame")
+	Engine.time_scale = 1
+
+func _wash(world, camera: Camera3D) -> void:
+	var water: RiverWater = world.get_node("CoastalWater")
+	var material: ShaderMaterial = water.material_override
+	var sea := Vector3(1260,.265,-325)
+	var apache: Attack = world.helicopters.apache_3
+	var rescue = world.helicopters.rescue_helicopter
+	for heli in [apache,rescue]:
+		heli.set_physics_process(false)
+		heli.occupant = 3
+		heli.rpm = 1
+		heli.landed = false
+	camera.make_current()
+	camera.fov = 50
+	camera.position = sea+Vector3(15,18,16)
+	camera.look_at(sea+Vector3.UP*1.5)
+	apache.position = sea+Vector3.UP*28
+	await _frame("wash_clear")
+	check(water._wash._count==0,"High pass leaves the sea undisturbed")
+	apache.position.y = 2.6
+	await _frame("wash_hover")
+	var rows: PackedVector4Array = material.get_shader_parameter("rotor_wash")
+	var hover := rows[0].w
+	check(material.get_shader_parameter("rotor_count")==1 and hover>.87 and water.has_node("RotorMist"),
+		"An Apache hovering over open sea stirs the shared water and throws spray")
+	camera.position = sea+Vector3(13,4,-11)
+	camera.look_at(sea+Vector3.UP*2)
+	await _frame("wash_low")
+	apache.position.y = 11.5
+	await process_frame
+	await process_frame
+	var weaker: PackedVector4Array = material.get_shader_parameter("rotor_wash")
+	print("ROTOR_WASH hover=",hover," climb=",weaker[0].w)
+	check(weaker[0].w>0 and weaker[0].w<hover,"Wash fades with increasing height")
+	rescue.position = sea+Vector3(-19,3,5)
+	apache.position.y = 2.6
+	apache.rpm = .59
+	camera.position = sea+Vector3(8,25,30)
+	camera.look_at(sea+Vector3.LEFT*9)
+	await _frame("wash_pair")
+	var pair: PackedVector4Array = material.get_shader_parameter("rotor_wash")
+	check(material.get_shader_parameter("rotor_count")==2 and minf(pair[0].w,pair[1].w)<.55,
+		"Each rotor has independent thrust on the same sea material")
+	apache.landed = true
+	rescue.position = preload("res://scripts/EastCoast.gd").Military.HELIPAD+Vector3.UP*2
+	camera.position = rescue.position+Vector3(14,12,11)
+	camera.look_at(rescue.position)
+	await create_timer(.8).timeout
+	await _frame("wash_land")
+	check(material.get_shader_parameter("rotor_count")==0 and water._wash._sprays.is_empty(),
+		"Touchdown and dry island ground clear spray, including from a distant observer")
+
+func _key(actor: Pilot, code: int) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.physical_keycode = code
+	event.pressed = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	actor._input(event)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _button(actor: Pilot, button: int, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = pressed
+	actor._input(event)
+
+func _frame(label: String) -> void:
+	for i in 9:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	if not output.is_empty():
+		check(root.get_texture().get_image().save_png(output.path_join(label+".png"))==OK,"Save "+label)
+
+func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> void:
+	var lens := Vector2(actor.camera.near,actor.camera.fov)
+	actor.position = heli.to_global(heli.COCKPIT_DOORS[0])
+	_key(actor,KEY_F)
+	if actor.rowing_boat!=heli:
+		check(false,"Enter with F")
+		return
+	for i in 145:
+		heli.simulate(STEP)
+	await _frame("flight")
+	check(panel.visible and panel._kind=="apache" and panel._aim.is_finite() and "120" in panel._ammo,
+		"Pilot sees weapon status and reticle")
+	actor._boat_prompt_timer = 0
+	_key(actor,KEY_1)
+	await _frame("pilot")
+	check(heli._readout!=null and heli._readout.visible,"Local cockpit screen")
+	_key(actor,KEY_6)
+	heli.accept_input(1,Vector4(0,0,0,1))
+	for i in 165:
+		heli.simulate(STEP)
+	heli.accept_input(1,Vector4.ZERO)
+	for i in 60:
+		heli.simulate(STEP)
+	heli._attach_pilot()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_button(actor,MOUSE_BUTTON_RIGHT,true)
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(-227,262)
+	actor._input(motion)
+	_button(actor,MOUSE_BUTTON_LEFT,true)
+	heli._physics_process(STEP)
+	_button(actor,MOUSE_BUTTON_LEFT,false)
+	heli._physics_process(STEP)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	check(heli.sight and heli.ammo==119 and heli._flash.visible and heli._sound.playing and not heli._trigger,
+		"RMB tracks, LMB shoots exactly once with flash and audio")
+	await _frame("sight")
+	check(heli.aim.x>.15 and heli.aim.y<-.25 and actor.camera.fov==42
+		and panel._aim.distance_to(root.get_visible_rect().size*.5)<2.0,"Sight camera aligned with the cannon")
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_button(actor,MOUSE_BUTTON_RIGHT,false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	heli.accept_input(1,Vector4(0,0,0,-1))
+	for i in 480:
+		heli.simulate(STEP)
+		if heli.landed:
+			break
+	_key(actor,KEY_F)
+	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Restore lens on exit")
+	actor.position = truck.to_global(Truck.DOORS[0])
+	_key(actor,KEY_F)
+	if actor.rowing_boat!=truck:
+		check(false,"Enter truck with F")
+		return
+	var start := truck.position
+	truck.accept_input(1,Vector4(.52,.25,0,0))
+	for i in 65:
+		truck.simulate(STEP)
+	truck._attach_pilot()
+	await _frame("drive")
+	check(truck.position.distance_to(start)>2 and not truck._wheels[0].basis.is_equal_approx(Basis.IDENTITY)
+		and panel._kind=="humvee" and panel._ammo.is_empty() and truck._engine.playing,"Road HUD, wheels and engine")
+	_key(actor,KEY_1)
+	actor._boat_prompt_timer = 0
+	await _frame("driver")
+	_key(actor,KEY_F)
+	check(actor.rowing_boat==truck,"Do not jump out at speed")
+	truck.accept_input(1,Vector4(0,0,0,1))
+	for i in 60:
+		truck.simulate(STEP)
+	_key(actor,KEY_F)
+	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Stop and dismount with F")
+
+func _camper(world: World,actor: Pilot,camera: Camera3D) -> void:
+	var van = world.ground_vehicles.senda_1
+	var pickup = world.ground_vehicles.vega_1
+	van.set_physics_process(false)
+	for car in [van,pickup]:
+		check(car._wheels.size()==4 and car._visual.get_node("Airframe").get_active_material(0).vertex_color_use_as_albedo,
+			"Body paint and wheel pivots "+car.boat_id)
+		if not output.is_empty():
+			camera.make_current()
+			camera.fov = 35
+			var p: Vector3 = car.position
+			var focus := Node3D.new()
+			world.add_child(focus)
+			world.player = focus
+			world._west_landscape.follow(p,Vector3.ZERO)
+			await _capture(world,camera,output,car.boat_id,car.to_global(Vector3(6.1,2.7,-7.8)),p+Vector3.UP*1.27,16)
+			world.player = actor
+			focus.free()
+	actor.position = van.to_global(Truck.DOORS[0])
+	actor.camera.make_current()
+	_key(actor,KEY_F)
+	if actor.rowing_boat!=van:
+		check(false,"Enter Senda at the city workshop")
+		return
+	van.fuel = 0.0
+	_key(actor,KEY_R)
+	_key(actor,KEY_C)
+	await _frame("converted")
+	check(van.fuel==van.fuel_capacity and van.camper and van._kit.visible and van._door.position.z>1,
+		"R fills the tank; C installs furniture and opens the side door")
+	_key(actor,KEY_B)
+	await _frame("bunk")
+	check(actor.is_sleeping and van.bunk,"B uses the actual camper bed")
+	_key(actor,KEY_B)
+	await process_frame
+	_key(actor,KEY_F)
+	check(not actor.is_sleeping and not van.bunk and actor.rowing_boat==null,"Wake and exit camper")

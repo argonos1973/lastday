@@ -120,7 +120,7 @@
     touch-action: none;
     user-select: none;
   }
-  #mapCanvas.north-detail { height: clamp(430px, 56vh, 620px); }
+  #mapCanvas.north-detail, #mapCanvas.atlas { height: min(clamp(430px, 56vh, 620px), max(238px, 63vw)); }
   #mapCanvas.dragging { cursor: grabbing; }
   .map-btn {
     background: var(--panel-alt);
@@ -134,9 +134,9 @@
     line-height: 1;
     padding: 0 9px;
   }
-  #mapWest { color: #ffda97; border-color: #8c744d; }
-  #mapSouth { color: var(--accent); border-color: #365845; }
-  #mapBeach, #mapDam, #mapRiver { color: #aedff1; border-color: #2f6372; }
+  #mapWest, #mapMine, #mapLince, #mapTown, #mapAirport { color: #ffda97; border-color: #8c744d; }
+  #mapSouth, #mapNorth, #mapRange, #mapHigh, #mapPlains { color: var(--accent); border-color: #365845; }
+  #mapBeach, #mapDam, #mapRiver, #mapMarsh, #mapOcean, #mapIsland { color: #aedff1; border-color: #2f6372; }
   .map-btn[aria-pressed="true"] { background: #294237; box-shadow: inset 0 -2px currentColor; }
   .map-btn:hover { border-color: var(--accent); color: var(--accent); }
   .map-ctl { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 10px; }
@@ -360,12 +360,22 @@
       <button class="map-btn" id="mapZoomIn" title="Zoom in">+</button>
       <button class="map-btn" id="mapZoomOut" title="Zoom out">−</button>
       <button class="map-btn" id="mapFit" data-region="world" title="Fit whole map">World</button>
-      <button class="map-btn" id="mapNorth" data-region="norte" title="Show the Summit pass, northern lake and refuge">North Valley</button>
+      <button class="map-btn" id="mapNorth" data-region="norte" title="From the Summit road to the refuge and from the lake to the sea">North Valley</button>
+      <button class="map-btn" id="mapRange" data-region="cordillera" title="From the refuge to Valdebruma dam via the mines">North Range</button>
+      <button class="map-btn" id="mapMine" data-region="minas" title="Show both entrances, the gallery and the helipad">Mines</button>
+      <button class="map-btn" id="mapLince" data-region="lince" title="Air base approaches, helipads and motor pool">Lince Air Base</button>
+      <button class="map-btn" id="mapHigh" data-region="observatorio" title="High trail from the coast past the lodges to the observatory">Observatory</button>
       <button class="map-btn" id="mapWest" data-region="valdebruma" title="From the Summit through the western valley to the reservoir">Valdebruma</button>
       <button class="map-btn" id="mapDam" data-region="embalse" title="Show the reservoir and lock">Dam and San Miguel</button>
       <button class="map-btn" id="mapRiver" data-region="cascadas" title="Show the tributaries and sawmill">Waterfalls</button>
       <button class="map-btn" id="mapSouth" data-region="sur" title="Show the southern farms">South Valley</button>
       <button class="map-btn" id="mapBeach" data-region="costa" title="Show the beach from the east pier to the south end of the valley">South coast</button>
+      <button class="map-btn" id="mapPlains" data-region="llanuras" title="Roads from the reservoir and farms to Salinas">Plains</button>
+      <button class="map-btn" id="mapTown" data-region="ferrera" title="Industrial town and foundry">La Ferrera</button>
+      <button class="map-btn" id="mapAirport" data-region="aeropuerto" title="La Vega Airport, hangars and terminal">Airport</button>
+      <button class="map-btn" id="mapMarsh" data-region="pantano" title="Levee, water access and shelters">Marsh</button>
+      <button class="map-btn" id="mapOcean" data-region="archipielago" title="All eleven islands and East Pier">Archipelago</button>
+      <select class="map-btn" id="mapIsland" aria-label="Zoom to an island"><option value="">Select island</option></select>
       <label title="Auto-frame living players and bots"><input type="checkbox" id="mapAutoChk" />Auto</label>
     </div>
     <canvas id="mapCanvas" width="400" height="360" aria-label="Last Day world map"></canvas>
@@ -381,9 +391,18 @@
       <span><i class="dot" style="background:#f2f5f3"></i> ◆ Player</span>
       <span><i class="dot" style="background:#59b6ca"></i> Water</span>
       <span><i class="dot" style="background:#dab47a"></i> Road</span>
+      <span><i class="dot" style="background:#74e8f8"></i> Water pump</span>
+      <span><i class="dot" style="background:#f2bc6f;border-radius:0"></i> Mine &middot; Dashed gallery</span>
       <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
       <span><i class="dot" style="background:#4fc3f7"></i> ET-071 military helicopters</span>
+      <span><i class="dot" style="background:#ffb952"></i> Apache (A)</span>
+      <span><i class="dot" style="background:#b3f994"></i> Humvee (V)</span>
+      <span><i class="dot" style="background:#74ebe0"></i> Pickup / Van</span>
+      <span><i class="dot" style="background:#ff9653;border-radius:0"></i> Fuel</span>
+      <span><i class="dot" style="background:#e1b87b;border-radius:0"></i> Lodge</span>
+      <span><i class="dot" style="background:#83d9ff"></i> Rowboat / Sailboat</span>
+      <span><i class="dot" style="background:#f3bb57"></i> Buoy</span>
       <span>H &middot; Helipad</span>
     </div>
   </details>
@@ -405,8 +424,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=valle-norte2"></script>
-<script src="./coast_map_overlay.js?v=valle-norte2"></script>
+<script src="./coast_map_features.js?v=archipielago-5"></script>
+<script src="./coast_map_overlay.js?v=archipielago-5"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -633,7 +652,7 @@ function mapGridStep(halfSpan) {
 
 // Auto framing: covers every actor with 60 m of margin, without zooming out
 // past the world or zooming in to less than a 75 m field.
-function autoMapView(ext, actors, aspect = 1) {
+function autoMapView(ext, actors, aspect = 1, pad = 60) {
   let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
   for (const a of actors) {
     if (a[0] < minX) minX = a[0];
@@ -645,7 +664,7 @@ function autoMapView(ext, actors, aspect = 1) {
   return {
     cx: (minX + maxX) / 2,
     cz: (minZ + maxZ) / 2,
-    halfSpan: Math.min(ext * MAP_PAD, Math.max(((maxX - minX) * 0.5 + 60) / aspect, (maxZ - minZ) * 0.5 + 60, 75))
+    halfSpan: Math.min(ext * MAP_PAD, Math.max(((maxX - minX) * 0.5 + pad) / aspect, (maxZ - minZ) * 0.5 + pad, 75))
   };
 }
 
@@ -662,11 +681,10 @@ function renderMap(data) {
   const canvas = document.getElementById("mapCanvas");
   const ctx = canvas.getContext("2d");
   const features = window.COAST_MAP_FEATURES;
-  const nb = features?.north?.bounds;
-  const northDetail = !mapAuto && mapView && !mapView.fit && (mapView.region === "norte"
-    || (nb && Number.isFinite(mapView.cx) && mapView.cz < -520 && mapView.cz > -1450
-      && mapView.cx > nb[0] && mapView.cx < nb[2]));
-  canvas.classList.toggle("north-detail", !!northDetail);
+  const northDetail = ["norte","cordillera","minas","lince","observatorio"].includes(mapView?.region);
+  canvas.classList.toggle("north-detail", !mapAuto && northDetail);
+  canvas.classList.toggle("atlas", !mapAuto && (!mapView || mapView.fit || mapView.tall ||
+    ["llanuras","ferrera","aeropuerto","pantano","archipielago"].includes(mapView.region) || !!mapView.region?.startsWith("isla-")));
   const cssW = Math.round(canvas.clientWidth), cssH = Math.round(canvas.clientHeight);
   if (cssW > 0 && canvas.width !== cssW) canvas.width = cssW;
   if (cssH > 0 && canvas.height !== cssH) canvas.height = cssH;
@@ -676,7 +694,7 @@ function renderMap(data) {
 
   const aspect = Math.max(1, W - 24) / (H - 24);
   const limits = [[-500,-500], [500,500]];
-  for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds, features?.north?.bounds]) {
+  for (const bounds of [features?.mainland, features?.sea, features?.south?.bounds, features?.plains?.bounds, features?.north?.bounds]) {
     if (bounds) limits.push(bounds.slice(0,2), bounds.slice(2,4));
   }
   const include = pos => {
@@ -691,6 +709,8 @@ function renderMap(data) {
   }
   const aircraft = Object.entries(data.helicopters ?? {rescue_helicopter: data.helicopter}).filter(([, h]) => h?.pos);
   for (const [, heli] of aircraft) include(heli.pos);
+  for (const vehicle of Object.values(data.ground_vehicles || {})) include(vehicle.pos);
+  for (const boat of Object.values(data.boats || {})) include(boat.pos);
   const isBotDead = b => !!(b && (b.dead || String(b.anim || "").startsWith("dead") || b.act === "dead" || Number(b.hp ?? b.health ?? 100) <= 0));
   for (const b of (data.bots || [])) {
     if (isBotDead(b)) continue;
@@ -703,7 +723,8 @@ function renderMap(data) {
   if (mapAuto) mapView = actors.length ? autoMapView(mapWorldExt, actors, aspect) : frame;
   else if (mapView?.region && typeof coastMapRegion === "function") {
     const points = coastMapRegion(mapView.region);
-    mapView = points ? {...autoMapView(mapWorldExt, points, aspect), region:mapView.region} : null;
+    const pad = mapView.region === "lince" ? 24 : mapView.region === "minas" || mapView.region.startsWith("isla-") ? 30 : 60;
+    mapView = points ? {...autoMapView(mapWorldExt, points, aspect, pad), region:mapView.region} : null;
   }
   if (!mapView?.halfSpan || mapView.fit) mapView = { ...frame, fit:true };
   const zoomX = frame.halfSpan / mapView.halfSpan;
@@ -746,6 +767,8 @@ function renderMap(data) {
 
   if (typeof drawWestLandmarks === "function") drawWestLandmarks(ctx, toScreen);
   if (typeof drawNorthLandmarks === "function") drawNorthLandmarks(ctx, toScreen);
+  if (typeof drawSouthLandmarks === "function") drawSouthLandmarks(ctx, toScreen);
+  if (typeof drawBoats === "function") drawBoats(ctx, toScreen, data.boats);
 
   // Fixed world landmarks (summit military base, etc.): golden triangle
   // with label — they are not bot exploration POIs.
@@ -798,7 +821,9 @@ function renderMap(data) {
   // ET-071: top-view silhouette with cross rotor. The wreck is
   // drawn dimmed with an X — still locatable, which is what matters.
   const airBases = {rescue_helicopter: "Pine Cay", summit_helicopter: "Summit", city_helicopter: "City"};
+  if (typeof drawLinceVehicles === "function") drawLinceVehicles(ctx, toScreen, data);
   for (const [id, heli] of aircraft) {
+    if (heli.kind === "apache") continue;
     const hp = heli.pos;
     const [hx, hz] = toScreen(hp[0], hp[2]);
     const wreck = !!heli.destroyed;
@@ -926,7 +951,8 @@ function renderMap(data) {
     const width = ctx.measureText(label)?.width || 85;
     const x = compact ? Math.max(5, Math.min(W-width-5,bx-width/2)) : bx + width + 10 < W ? bx + 9 : bx - width - 9;
     const dir = bz < H/2 ? -1 : 1;
-    let y = compact ? H/2 + dir*106 : Math.max(12, Math.min(H-4, bz + 4));
+    const offset = Math.min(106,H/2-14*(data.bots || []).length);
+    let y = compact ? H/2 + dir*offset : Math.max(12, Math.min(H-4, bz + 4));
     while (labels.some(p => x < p.end && x+width > p.x && Math.abs(y-p.y)<13)) y += (compact ? dir : -dir)*14;
     labels.push({x, end:x+width, y, label, col});
     if (compact) {
@@ -1488,6 +1514,7 @@ function _mapRedraw() {
   renderMap(lastMapData);
   const selected = mapAuto ? null : mapView.fit ? "world" : mapView.region;
   for (const b of document.querySelectorAll(".map-btn[data-region]")) b.setAttribute("aria-pressed", b.dataset.region === selected);
+  document.getElementById("mapIsland").value = selected?.startsWith("isla-") ? selected : "";
 }
 window.addEventListener("resize", _mapRedraw);
 document.getElementById("mapCard").addEventListener("toggle", _mapRedraw);
@@ -1497,12 +1524,16 @@ function _screenToWorld(mx, my) {
     mapView.cz + (my - _mapCanvas.height/2) / (_mapCanvas.height - 24) * 2 * mapView.halfSpan
   ];
 }
-function _mapZoomStep(f) {
-  if (!mapView) mapView = { cx: 0, cz: 0, halfSpan: mapWorldExt * MAP_PAD };
+function _mapManual() {
+  // A change of canvas height during the gesture would move the cursor anchor.
+  mapView.tall = _mapCanvas.classList.contains("north-detail") || _mapCanvas.classList.contains("atlas");
   delete mapView.fit;
   delete mapView.region;
-  mapView.halfSpan = Math.min(mapWorldExt * MAP_PAD, Math.max(MAP_MIN_SPAN, mapView.halfSpan * f));
   mapAuto = false;
+}
+function _mapZoomStep(f) {
+  _mapManual();
+  mapView.halfSpan = Math.min(mapWorldExt * MAP_PAD, Math.max(MAP_MIN_SPAN, mapView.halfSpan * f));
   saveMapView();
   _mapRedraw();
 }
@@ -1515,8 +1546,8 @@ _mapCanvas.addEventListener("wheel", e => {
   const [wx, wz] = _screenToWorld(mx, my);
   const nh = Math.min(mapWorldExt * MAP_PAD, Math.max(MAP_MIN_SPAN, mapView.halfSpan * (e.deltaY < 0 ? 1 / 1.25 : 1.25)));
   const k = nh / mapView.halfSpan;
-  mapView = { cx: wx - (wx - mapView.cx) * k, cz: wz - (wz - mapView.cz) * k, halfSpan: nh };
-  mapAuto = false;
+  _mapManual();
+  Object.assign(mapView, {cx:wx-(wx-mapView.cx)*k, cz:wz-(wz-mapView.cz)*k, halfSpan:nh});
   saveMapView();
   _mapRedraw();
 }, { passive: false });
@@ -1532,11 +1563,9 @@ _mapCanvas.addEventListener("pointermove", e => {
   if (!_mapDrag) return;
   const dx = (e.clientX - _mapDrag.x) * (_mapCanvas.width / Math.max(_mapDrag.w, 1));
   const dy = (e.clientY - _mapDrag.y) * (_mapCanvas.height / Math.max(_mapDrag.h, 1));
-  delete mapView.fit;
-  delete mapView.region;
+  _mapManual();
   mapView.cx = _mapDrag.cx - dx / (_mapCanvas.height - 24) * 2 * mapView.halfSpan;
   mapView.cz = _mapDrag.cz - dy / (_mapCanvas.height - 24) * 2 * mapView.halfSpan;
-  mapAuto = false;
   _mapRedraw();
 });
 const _mapEndDrag = () => {
@@ -1550,12 +1579,13 @@ _mapCanvas.addEventListener("pointercancel", _mapEndDrag);
 _mapCanvas.addEventListener("dblclick", () => { mapAuto = true; saveMapView(); _mapRedraw(); });
 document.getElementById("mapZoomIn").addEventListener("click", () => _mapZoomStep(1 / 1.4));
 document.getElementById("mapZoomOut").addEventListener("click", () => _mapZoomStep(1.4));
-for (const b of document.querySelectorAll(".map-btn[data-region]")) b.addEventListener("click", () => {
+function selectMapRegion(region) {
   mapAuto = false;
-  mapView = b.id === "mapFit" ? null : {region:b.dataset.region};
+  mapView = region === "world" ? null : {region};
   _mapRedraw();
   saveMapView();
-});
+}
+for (const b of document.querySelectorAll(".map-btn[data-region]")) b.addEventListener("click", () => selectMapRegion(b.dataset.region));
 document.getElementById("mapAutoChk").addEventListener("change", e => { mapAuto = !!e.target.checked; saveMapView(); _mapRedraw(); });
 _mapRedraw();
 

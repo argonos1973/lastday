@@ -3,7 +3,9 @@ extends RefCounted
 const Coast=preload("res://scripts/EastCoast.gd")
 const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
 var river := River.new()
-const SEA_CELL:=4.0
+# The ocean now spans 46 km2. Match the sea mesh offshore; the berth
+# approach and the final landing still sample the full hull at metre scale.
+const SEA_CELL:=8.0
 const HULL_CLEARANCE:=3.2
 ## Sea graphs keyed by quantized requirements:
 ## a 15 m cruiser cannot pivot where a rowboat barely floats, so every draft
@@ -74,10 +76,11 @@ func island_nav(world, island: int) -> NavPathfinding:
 	var nav:=IslandNav.new()
 	# Island id 1..N maps to Coast.ISLANDS[id-1]; grid size follows land size.
 	const GRIDS := {1:Vector2i(144,100),2:Vector2i(100,80),3:Vector2i(130,110),
-		4:Vector2i(190,130),5:Vector2i(145,110)}
+		4:Vector2i(190,130),5:Vector2i(145,110),6:Vector2i(160,120),7:Vector2i(190,130),
+		8:Vector2i(152,116),9:Vector2i(174,132),10:Vector2i(180,146),11:Vector2i(160,120)}
 	if island>=1 and island<=Coast.ISLANDS.size():
 		nav.origin=Coast.ISLANDS[island-1]
-		var g: Vector2i=GRIDS.get(island,Vector2i(120,100))
+		var g: Vector2i=GRIDS[island]
 		nav._grid_size=g.x
 		nav._grid_size_z=g.y
 	if island==0:
@@ -102,7 +105,11 @@ func island_nav(world, island: int) -> NavPathfinding:
 				if (tent.pos as Vector3).distance_squared_to(blocker.pos)<.1:
 					tent_shell=true
 					break
-		if not tent_shell:
+		if island > Coast.INNER.size():
+			# A lodge's narrow wall can lie between two 2 m grid centres.
+			# Dilate on the graph only, leaving the centre of the doorway open.
+			blockers.append({"pos":blocker.pos,"radius":float(blocker.radius)+.66})
+		elif not tent_shell:
 			blockers.append(blocker)
 	nav.build(blockers,[])
 	_islands[island]=nav
@@ -127,10 +134,14 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 	if _sea_grids.has(key):
 		return _sea_grids[key]
 	var grid:=AStarGrid2D.new()
-	grid.region=Rect2i(Vector2i.ZERO,Vector2i(ceilf(Coast.BOUNDS.size.x/SEA_CELL),ceilf(Coast.BOUNDS.size.y/SEA_CELL)))
-	grid.offset=Coast.BOUNDS.position
+	grid.offset=Coast.BOUNDS.position+Vector2.ONE*SEA_CELL*.5
+	var interior:=Coast.BOUNDS.grow(-clearance)
+	var start:=Vector2i(((interior.position-grid.offset)/SEA_CELL).ceil())
+	var end:=Vector2i(((interior.end-grid.offset)/SEA_CELL).ceil())
+	grid.region=Rect2i(start,end-start)
 	grid.cell_size=Vector2.ONE*SEA_CELL
 	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.default_estimate_heuristic=AStarGrid2D.HEURISTIC_OCTILE
 	grid.update()
 	# Only the mainland shelf and the padded island heightfields can be
 	# shallow. Everywhere else the bed is 6 m down by construction, so the
@@ -144,23 +155,20 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 	for field: Dictionary in Coast.Landscape.data().fields:
 		shallows.append(Rect2(Vector2(float(field.x)+Coast.LANDSCAPE_OFFSET.x,float(field.z)+Coast.LANDSCAPE_OFFSET.z),
 			Vector2((int(field.nx)-1)*float(field.step),(int(field.nz)-1)*float(field.step))).grow(margin))
-	var interior:=Coast.BOUNDS.grow(-clearance)
-	for x in grid.region.size.x:
-		for z in grid.region.size.y:
-			var p:=Coast.BOUNDS.position+Vector2(x,z)*SEA_CELL
-			var deep:=interior.has_point(p)
-			if deep:
-				for area: Rect2 in shallows:
-					if area.has_point(p):
-						deep=false
-						break
-			if not deep:
-				grid.set_point_solid(Vector2i(x,z),not _safe_water(Vector3(p.x,0,p.y),draft,clearance))
+	for area: Rect2 in shallows:
+		var lo:=Vector2i(((area.position-grid.offset)/SEA_CELL).ceil()).max(start)
+		var hi:=Vector2i(((area.end-grid.offset)/SEA_CELL).ceil()).min(end)
+		for x in range(lo.x,hi.x):
+			for z in range(lo.y,hi.y):
+				var cell:=Vector2i(x,z)
+				var p:=grid.get_point_position(cell)
+				if not _safe_water(Vector3(p.x,0,p.y),draft,clearance):
+					grid.set_point_solid(cell)
 	_sea_grids[key]=grid
 	return grid
 
 func _wet_cell(pos: Vector3, grid: AStarGrid2D) -> Vector2i:
-	var c:=Vector2i((Vector2(pos.x,pos.z)-Coast.BOUNDS.position)/SEA_CELL)
+	var c:=Vector2i(((Vector2(pos.x,pos.z)-grid.offset)/SEA_CELL).round())
 	for r in range(11):
 		var best:=Vector2i(-1,-1)
 		var distance:=INF
@@ -179,10 +187,16 @@ func _wet_cell(pos: Vector3, grid: AStarGrid2D) -> Vector2i:
 
 func _water_line_clear(a: Vector2, b: Vector2, grid: AStarGrid2D) -> bool:
 	var steps:=maxi(1,ceili(a.distance_to(b)/(SEA_CELL*.5)))
+	var prev:=Vector2i(((a-grid.offset)/SEA_CELL).round())
 	for i in range(steps+1):
-		var c:=Vector2i((a.lerp(b,float(i)/steps)-Coast.BOUNDS.position)/SEA_CELL)
+		var c:=Vector2i(((a.lerp(b,float(i)/steps)-grid.offset)/SEA_CELL).round())
 		if not grid.region.has_point(c) or grid.is_point_solid(c):
 			return false
+		# The shortcut must obey the same corner rule as the A* search.
+		if c.x!=prev.x and c.y!=prev.y and (grid.is_point_solid(Vector2i(c.x,prev.y)) \
+				or grid.is_point_solid(Vector2i(prev.x,c.y))):
+			return false
+		prev=c
 	return true
 
 ## draft/clearance select the vessel's graph: the default is the rowing floor,
@@ -219,9 +233,7 @@ func _open_sea_path(start: Vector3, goal: Vector3, draft := .32, clearance := HU
 	if a.x<0 or b.x<0:
 		return []
 	# The sea graph and bathymetry are static during a session. Boats ask for
-	# the same berth/island corridors repeatedly, and the line-of-sight
-	# simplifier below samples every candidate segment; cache by wet endpoint
-	# cell instead of paying that quadratic scan on every bot plan.
+	# the same berth/island corridors repeatedly. Cache by wet endpoint cell.
 	var key := "%s|%d:%d>%d:%d" % [_draft_key(draft, clearance),a.x,a.y,b.x,b.y]
 	if _open_sea_cache.has(key):
 		return (_open_sea_cache[key] as Array).duplicate()
@@ -230,12 +242,22 @@ func _open_sea_path(start: Vector3, goal: Vector3, draft := .32, clearance := HU
 	var i:=0
 	while i<raw.size():
 		result.append(Vector3(raw[i].x,Coast.MOORING.y,raw[i].y))
-		var next:=i+1
-		for j in range(i+2,raw.size()):
-			if not _water_line_clear(raw[i],raw[j],grid):
-				break
-			next=j
-		i=next
+		if i+1==raw.size():
+			break
+		# Test the whole leg first, then shorten to a verified shortcut.
+		# A multi-kilometre straight crossing needs just one visibility scan.
+		var near:=i+1
+		var far:=raw.size()-1
+		if _water_line_clear(raw[i],raw[far],grid):
+			i=far
+			continue
+		while far-near>1:
+			var mid: int = (near+far)/2
+			if _water_line_clear(raw[i],raw[mid],grid):
+				near=mid
+			else:
+				far=mid
+		i=near
 	if _open_sea_cache.size()>256:
 		_open_sea_cache.clear()
 	_open_sea_cache[key]=result.duplicate()

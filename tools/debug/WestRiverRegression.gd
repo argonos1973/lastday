@@ -71,6 +71,7 @@ func _tributaries(exclude: Array[RID]) -> void:
 		var current := 0.0
 		var missed := 0
 		var leaks := 0
+		var banks := 0
 		for i in range(1, rows.size()):
 			var row := rows[i]
 			jump = maxf(jump,rows[i-1].y-row.y)
@@ -96,17 +97,37 @@ func _tributaries(exclude: Array[RID]) -> void:
 				if point.y > .05:
 					for side: int in [-1,1]:
 						var edge := p + Vector3.RIGHT*side*(point.w+3*West.STEP-.1)
-						if terrain.depth(edge) > .01:
+						if terrain.depth(edge) > .01 or not _bank_contact(p,edge,exclude):
 							leaks += 1
+						banks += 1
 		var mouth := rows[-1]
 		var river := terrain.section_at(mouth.x)
 		check(jump > 8 and current > .5 and missed == 0 and worst < .005,
 			"Continuous moving water over the physical bed, not a boat ramp")
 		check(absf(last-river.y) < .001 and absf(mouth.z-river.z) < river.w,
 			"Tributary must meet the navigable channel at the same height")
-		check(leaks == 0, "Raised water must end inside the banks, not in mid-air")
+		check(banks > 0 and leaks == 0, "Raised water must end inside the banks, not in mid-air")
 		print("WEST tributary mouth=",mouth.x," fall_m=",jump," samples=",(rows.size()-1)*8,
-			" missed=",missed," leaks=",leaks," bed_error_m=",worst)
+			" missed=",missed," banks=",banks," leaks=",leaks," bed_error_m=",worst)
+
+func _bank_contact(wet: Vector3, dry: Vector3, exclude: Array[RID]) -> bool:
+	# The creek is a clipped heightfield, not a ribbon ending at row.w.
+	# Find the actual shoreline and check the solid side, including rock faces.
+	var terrain := world.west_terrain
+	for i in 10:
+		var mid := wet.lerp(dry,.5)
+		if terrain.depth(mid) > 0.0:
+			wet = mid
+		else:
+			dry = mid
+	var level := terrain.surface_y(dry.x,dry.z)
+	if not is_finite(level):
+		return false
+	var top := Vector3(dry.x,level,dry.z)
+	var ray := PhysicsRayQueryParameters3D.create(top+Vector3.UP*10,top-Vector3.UP*2,1)
+	ray.exclude = exclude
+	var hit := world.get_world_3d().direct_space_state.intersect_ray(ray)
+	return not hit.is_empty() and hit.position.y >= level-.005
 
 func _empty_call() -> void:
 	var lock := world.west_lock

@@ -20,15 +20,12 @@ float west_tex_noise(vec2 uv) {
 	return texture(variation, uv).r;
 }
 
-float west_tex_noise_vertex(vec2 uv, float lod) {
-	return textureLod(variation, uv, lod).r;
-}
-
 float forest_floor_noise(vec2 uv) {
 	return west_tex_noise(uv);
 }
 
 #include "res://shaders/forest_floor.gdshaderinc"
+#include "res://shaders/survey_rim.gdshaderinc"
 
 float ground(ivec2 cell) {
 	return texelFetch(survey, clamp(cell, ivec2(0), textureSize(survey,0)-ivec2(1)), 0).r;
@@ -44,12 +41,9 @@ void vertex() {
 	VERTEX.y = ground(cell);
 	// Beyond the last walking row continue the rim, not a flat cut into the sky.
 	float outer = length(grid-clamp(grid, vec2(0.), size-1.))*grid_step;
-	apron = smoothstep(0., 340., outer);
+	apron = smoothstep(0.,300.,outer);
 	if (outer > 0.) {
-		float crest = west_tex_noise_vertex(p*.00084,1.);
-		float ridges = west_tex_noise_vertex(p*.0038,2.);
-		float profile = 44.+140.*crest+59.*ridges+min(outer*.042,115.);
-		VERTEX.y = mix(VERTEX.y, profile * smoothstep(0.,230.,-grid.x*grid_step+size.x*grid_step), apron);
+		VERTEX.y = mix(VERTEX.y, survey_rim(p,outer), apron);
 	}
 	vec2 rise = vec2(ground(cell+ivec2(1,0))-ground(cell-ivec2(1,0)),
 		ground(cell+ivec2(0,1))-ground(cell-ivec2(0,1)));

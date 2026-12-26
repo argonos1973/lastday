@@ -4,9 +4,14 @@ extends "res://tools/debug/ServerWorldRegression.gd"
 
 const North = preload("res://scripts/NorthTerrain.gd")
 const NorthCoast = preload("res://scripts/NorthCoastTerrain.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const South = preload("res://scripts/SouthTerrain.gd")
+
+class Hiker extends PlayerController:
+	func _capture_mouse() -> void: pass
 
 func run() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -27,7 +32,7 @@ func run() -> void:
 		quit(1)
 		return
 	var relief := valley.find_children("Relief_*","MeshInstance3D",false,false)
-	check(relief.size() == (North.COLUMNS+1)*(North.ROWS+1),
+	check(relief.size() == (North.COLUMNS+North.RANGE_COLUMNS+1)*(North.ROWS+1),
 		"Northern relief tiles cover the survey and outer rims without overlapping the coast")
 	check(valley.get_node_or_null("NorthLake") is MeshInstance3D,
 		"Northern lake mesh exists")
@@ -46,8 +51,11 @@ func run() -> void:
 	check(northern_sheets > 0 and mainland_below_seam.is_empty(),
 		"Northern river water is rendered once by its regional landscape, never duplicated by the mainland "+str(mainland_below_seam))
 	var west_valley := world.get_node_or_null("Valdebruma")
-	check(west_valley != null and west_valley.get_node_or_null("Relief_%d_-1" % [West.COLUMNS-1]) == null,
-		"Valdebruma's old northern apron does not overlap the first valley")
+	for column in range(West.COLUMNS-1-North.RANGE_COLUMNS,West.COLUMNS):
+		check(west_valley != null and west_valley.get_node_or_null("Relief_%d_-1" % column) == null,
+			"Valdebruma's old northern apron does not overlap column "+str(column))
+	check(world.has_node("NorthMine/Tejo") and world.has_node("NorthMineApron"),"Mine shell and landing marker are visible")
+	_check_banks(world,valley._sedges,west_valley._sedges)
 	_check_understory(world)
 	_check_meadow_cover(world)
 	_check_trailhead_and_refuge_props(world)
@@ -115,8 +123,78 @@ func run() -> void:
 	var out := _preview_output()
 	if not out.is_empty():
 		await _capture_previews(world,camera,out)
+	await _bank_interactions(world,valley,out)
 	print("NORTH_CLIENT failures=",failures)
 	quit(1 if failures else 0)
+
+func _bank_interactions(world: World, valley, out: String) -> void:
+	var banks := North.River.drinking_banks()
+	var site := world.north_terrain.willows[0]
+	var id := "fell_bush_river_%d_%d" % [roundi(site.x*10),roundi(site.z*10)]
+	var willow: WorldAction = world.world_actions_by_id.get(id)
+	if willow == null:
+		check(false,"Northern willow missing on the observer")
+		return
+	var entry: Dictionary = world._bush_mm_entries[world._bush_pos_key(willow.position)]
+	var batch: MultiMesh = entry.mmis[0].multimesh
+	var before := batch.get_instance_transform(entry.inst)
+	check(before.basis.get_scale().length() > .01 and (entry.mmis[0].global_transform*before).origin.distance_to(willow.position) < .01,
+		"Willow action and rendered root coincide")
+	world._net_world_action_completed(id,[],"",Vector3.ZERO)
+	valley.follow(Pass.LANDING,Vector3.ZERO)
+	for i in 24:
+		await process_frame
+	valley.follow(willow.position,Vector3.ZERO)
+	for i in 24:
+		await process_frame
+	check(world.is_action_depleted(id) and batch.get_instance_transform(entry.inst).basis.get_scale().length() < .001,
+		"A replicated cut stays hidden after leaving and returning to the northern bank")
+	# Use the production body, camera boom, right hand and E handler. Only
+	# input capture and automatic walking are disabled during the shot.
+	var previous = world.player
+	var actor := Hiker.new()
+	world.player = actor
+	world.add_child(actor)
+	actor.set_physics_process(false)
+	actor.set_process_input(false)
+	actor.stats.set_process(false)
+	actor.camera.make_current()
+	actor.notice.connect(func(text): print("NORTH_PLAYER ",text))
+	# Both sides above, across and below the survey seam at the ford.
+	for i in [4,5,10,11,16,17]:
+		var p := banks[i]
+		var sip := p.move_toward(banks[i^1],2.25)
+		p.y = world._get_ground_height(p)
+		actor.position = p
+		actor.rotation.y = atan2(p.x-sip.x,p.z-sip.z)
+		valley.follow(p,Vector3.ZERO)
+		var bottle = preload("res://scripts/Item.gd").create("Botella de plastico","misc",.1)
+		actor.inventory.items = [bottle]
+		actor._select_held_item(0)
+		await physics_frame
+		actor._update_walk_motion(.1,0)
+		actor.camera.look_at(sip)
+		await RenderingServer.frame_post_draw
+		var action := actor._get_interaction_target() as WorldAction
+		if not action or action != world._west_drink or action.position.distance_to(sip) > .2 \
+				or not world._water_action_error(action,actor).is_empty():
+			check(false,"No refill prompt for the rendered player at "+str(p))
+			continue
+		actor._interact()
+		var timeout := create_timer(9.0)
+		var captured := false
+		while actor._interact_busy and timeout.time_left > 0:
+			await process_frame
+			if not out.is_empty() and not captured and timeout.time_left < 7.5:
+				captured = true
+				await RenderingServer.frame_post_draw
+				check(root.get_texture().get_image().save_png(out.path_join("llenado-%d.png"%i)) == OK,"Save rendered refill")
+		var filled: bool = actor.get_held_item() == bottle and bottle.item_name == "Botella de agua llena" and bottle.durability == 100
+		print("NORTH_CLIENT_REFILL bank=",i," source=",action.action_id," full=",filled)
+		check(filled and not actor._interact_busy,"Rendered third-person refill on the dry bank "+str(p))
+		actor.clear_hands()
+	world.player = previous
+	actor.free()
 
 
 func _check_meadow_cover(world: World) -> void:
@@ -196,6 +274,7 @@ func _check_trailhead_and_refuge_props(world: World) -> void:
 func _check_understory(world: World) -> void:
 	var east := 0
 	var west := 0
+	var range_floor := 0
 	var coastal := 0
 	for node: MultiMeshInstance3D in world.find_children("ForestUnderstory_*","MultiMeshInstance3D",true,false):
 		var mm := node.multimesh
@@ -206,15 +285,70 @@ func _check_understory(world: World) -> void:
 			if NorthCoast.contains(pos):
 				coastal += 1
 			elif North.contains(pos):
-				if pos.x > -490.0:
+				if pos.x < North.ORIGIN.x:
+					range_floor += 1
+				elif pos.x > -490.0:
 					east += 1
 				else:
 					west += 1
-	print("NORTH_UNDERSTORY east=",east," west=",west," coast=",coastal)
+	print("NORTH_UNDERSTORY east=",east," west=",west," range=",range_floor," coast=",coastal)
 	check(east >= 250 and west >= 250,
 		"Northern forest floor plants reach both halves of the valley (east=%d west=%d)" % [east,west])
+	check(range_floor >= 250,"Forest floor continues west towards the mine and dam")
 	check(coastal >= 250,
 		"Northern forest floor plants climb the vegetated coastal mountains (coast=%d)" % coastal)
+
+func _check_banks(world: World, shared: Dictionary, west: Dictionary) -> void:
+	var reeds := 0
+	var marsh := 0
+	var flooded := 0
+	var deepest := 0.0
+	var creeks := 0
+	var bad := []
+	var bad_marsh := []
+	for sector: PackedVector4Array in shared.values():
+		for site in sector:
+			var p := Vector3(site.x,site.y,site.z)
+			var ground := world._get_ground_height(p)
+			var depth := world.get_river_depth_at(p)
+			# The same streamer carries dry riverbanks and shallow marsh beds.
+			if South.contains(p):
+				marsh += 1
+				flooded += int(depth > 0.0)
+				deepest = maxf(deepest,depth)
+				if not South.WETLAND.has_point(Vector2(p.x,p.z)) or absf(p.y-ground) > .02 \
+						or depth > .1801 or ground > South.WATER+.62 or South.Roads.distance_to_road(p) <= South.Roads.WIDTH:
+					bad_marsh.append(p)
+			elif depth > 0.0 or absf(p.y-ground) > .02 or North.on_trail(p,1.3) or North.route_clears_vegetation(p):
+				bad.append(p)
+			else:
+				reeds += 1
+	for sector: PackedVector4Array in west.values():
+		for site in sector:
+			if world.west_terrain.tributary_at(site.x,site.z).w <= 0.0:
+				continue
+			var p := Vector3(site.x,site.y,site.z)
+			if world.get_river_depth_at(p) > 0.0 or absf(p.y-world.west_terrain.height(p.x,p.z)) > .02:
+				bad.append(p)
+			creeks += 1
+	for site in world.north_terrain.willows + world.south_terrain.willows:
+		var id := "fell_bush_river_%d_%d" % [roundi(site.x*10),roundi(site.z*10)]
+		var action: WorldAction = world.world_actions_by_id.get(id)
+		var southern := South.contains(Vector3(site.x,site.y,site.z))
+		if not action or not world._bush_mm_entries.has(world._bush_pos_key(action.position)) \
+				or world.get_river_depth_at(action.position) > 0.0 \
+				or absf(action.position.y-world._get_ground_height(action.position)) > .025 \
+				or (southern and South.Roads.distance_to_road(action.position) <= South.Roads.WIDTH):
+			if southern:
+				bad_marsh.append(id)
+			else:
+				bad.append(id)
+	print("NORTH_BANK_COVER reeds=",reeds," tributaries=",creeks," invalid=",bad.size())
+	print("MARSH_COVER reeds=",marsh," flooded=",flooded," deepest=",deepest,
+		" willows=",world.south_terrain.willows.size()," invalid=",bad_marsh.size())
+	check(flooded > 0 and marsh > flooded and not world.south_terrain.willows.is_empty() and bad_marsh.is_empty(),
+		"Shallow marsh reeds and dry harvestable willows clear of roads "+str(bad_marsh.slice(0,4)))
+	check(reeds > 0 and creeks > 0 and bad.is_empty(),"Grounded bank foliage and harvestable willows "+str(bad.slice(0,4)))
 
 func _preview_output() -> String:
 	for arg in OS.get_cmdline_user_args():
@@ -225,6 +359,8 @@ func _preview_output() -> String:
 func _capture(world, camera: Camera3D, dir: String, label: String, pos: Vector3, target: Vector3, wait := 5) -> void:
 	camera.global_position = pos
 	camera.look_at(target,Vector3.UP)
+	world.player.global_position = pos
+	world._update_forest_visibility()
 	for i in wait:
 		await process_frame
 	await RenderingServer.frame_post_draw
@@ -236,7 +372,37 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	# Activate the sectors visible in each view before capturing, exactly as
 	# the follow logic would during a walking or flying approach.
-	for view in [
+	var views := [
+		["costa-agua",Vector3(963,3,-2178),Vector3(590,77,-2510)],
+		["costa-aire",Vector3(912,154,-2240),Vector3(534,84,-2415)],
+		["estacion",Pass.High.OBSERVATORY+Vector3(13,3,-29),Pass.High.OBSERVATORY+Vector3.UP*7],
+		["sierra",Pass.High.LANDING+Vector3(66,51,95),Pass.High.OBSERVATORY],
+		["refugio-sierra",Pass.High.BENCHES[1]+Vector3(-6,2,-3),Pass.High.BENCHES[1]+Vector3(0,2,13)],
+		["ribera-boca",Vector3(-485,42,-1130),Vector3(-452,35,-1098)],
+		["ribera-ladera",Vector3(-415,43,-1033),Vector3(-381,33,-989)],
+		["ribera-alta",Vector3(-333,35,-930),Vector3(-290,24,-880)],
+		["ribera-rapidos",Vector3(-241,19,-824),Vector3(-205,10,-790)],
+		["ribera-valle",Vector3(-202,16,-790),Vector3(-171,5,-735)],
+		["ribera-vado",Vector3(-123,4,-654),Vector3(-105,.4,-638)],
+		["ribera-union",Vector3(-104,15,-616),Vector3(-114,.4,-641)],
+		["ribera-llano",Vector3(-53,3,-630),Vector3(30,.38,-619)],
+		["ribera-costa",Vector3(186,3,-606),Vector3(220,.3,-598)],
+		["ribera-curva",Vector3(418,18,-551),Vector3(449,.3,-520)],
+		["ribera-mar",Vector3(462,6,-510),Vector3(458,.2,-475)],
+		["ribera-salida",Vector3(442,11,-288),Vector3(437,.3,-239)],
+		["ribera-oeste",Vector3(-1081,6.4,-169),Vector3(-1068,14,-189)],
+		["ribera-cascada",Vector3(-1369,6.85,53),Vector3(-1389,13,14)],
+		["ribera-poza",Vector3(-2234,11.1,77),Vector3(-2263,20,27)],
+	]
+	var banks := North.River.drinking_banks()
+	for i in [4,5,10,11,16,17]:
+		var bank := banks[i]
+		var across := banks[i ^ 1]-bank
+		var along := Vector3(-across.z,0,across.x).normalized()
+		var eye := Vector3(bank.x,world._get_ground_height(bank)+1.65,bank.z)
+		views.append(["orilla-%d"%i,eye,bank+across*.72+along*5])
+	if not "--riberas" in OS.get_cmdline_user_args():
+		views.append_array([
 		["paso-cima-norte",Vector3(-126,4,-492),Vector3(-150,6,-710),Vector3(-150,0,-710)],
 		["paso-cima-sur",Vector3(-134,5,-570),Vector3(-140,3,-420),Vector3(-134,0,-570)],
 		["cruce-cima",Vector3(-126,2.1,-242.4),Vector3(-154,1.0,-252.5),Vector3(-151,0,-257)],
@@ -251,10 +417,22 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 		["sotobosque-costero",Vector3(508,35.3,-760),Vector3(508,24.0,-728),Vector3(508,0,-744)],
 		["costa-montana",Vector3(690,72,-900),Vector3(500,65,-1010),Vector3(540,0,-950)],
 		["playa-norte",Vector3(552,5,-710),Vector3(505,8,-675),Vector3(510,0,-690)],
-	]:
-		world._north_landscape.follow(view[3],Vector3.ZERO)
+		["collado-costa",Vector3(500,126,-1200),Vector3(520,110,-1148)],
+		["paso-lago",Vector3(-595,76,-1202),Vector3(-708,71,-1196)],
+		["collado-oeste",Vector3(-820,127,-1090),Vector3(-1076,93,-1100)],
+		["minas",Pass.MINE+Vector3(50,47,78),Pass.MINE+Vector3(0,1,0)],
+		["bocamina",Pass.MINE+Vector3(23,2.2,14),Pass.MINE+Vector3(24,2,0)],
+		["galeria",Pass.MINE+Vector3(24,1.75,-5.5),Pass.MINE+Vector3(24,1.35,-22)],
+		["crucero",Pass.MINE+Vector3(16,1.7,-40),Pass.MINE+Vector3(-4,1.4,-40)],
+		["paso-presa",Vector3(-3691,99,-590),Vector3(-3675,69,-728)],
+		["presa",Vector3(-3681,54.8,18),Vector3(-3681,53,0)],
+		])
+	for view in views:
+		var focus: Vector3 = view[3] if view.size()>3 else view[1]
+		world._north_landscape.follow(focus,Vector3.ZERO)
+		world._west_landscape.follow(focus,Vector3.ZERO)
 		if world._north_coast_landscape != null:
-			world._north_coast_landscape.follow(view[3],Vector3.ZERO)
+			world._north_coast_landscape.follow(focus,Vector3.ZERO)
 		for i in 12:
 			await process_frame
 		await _capture(world,camera,out,view[0],view[1],view[2],4)
@@ -264,26 +442,30 @@ func _flight_streaming(world: World, valley) -> void:
 	# Follow the surveyed pass at maximum helicopter speed. The current cell
 	# must already be active whenever it contains trees; preload alone is too
 	# late at 69 m/s.
-	var start_xz := North.sample_route(0.0)
-	var previous := Vector3(start_xz.x,110.0,start_xz.y)
+	var line := North.APPROACH + North.TRAIL.slice(1) + Pass.spine().slice(1)
+	var previous := Vector3(line[0].x,150.0,line[0].y)
 	var dt := 1.0/30.0
-	var checked := 0
-	for step in range(1,501):
-		var distance := minf(North.route_length(),step*dt*preload("res://scripts/RescueHelicopter.gd").MAX_SPEED)
-		var xz := North.sample_route(distance)
-		var pos := Vector3(xz.x,110.0,xz.y)
-		var velocity := (pos-previous)/dt
-		valley.follow(pos,velocity)
-		valley._sectors._process(dt)
-		var key: Vector2i = valley._sectors.world_to_chunk_coords(pos)
-		if world.north_terrain.trees.has(key):
-			checked += 1
-			check(valley._sectors.get_sector_state(key) == WorldStreamingManager.SectorState.ACTIVE,
-				"Northern flight stream active at %.1f m sector %s state %s" % [distance,key,valley._sectors.get_sector_state(key)])
-		previous = pos
-		if step % 20 == 0:
-			await process_frame
-	check(checked >= 20,"Northern flight streaming crossed enough populated sectors (%d)" % checked)
+	var checked := {}
+	var step := 0
+	for target: Vector2 in line.slice(1):
+		var end := Vector3(target.x,previous.y,target.y)
+		while previous != end:
+			var pos := previous.move_toward(end,dt*preload("res://scripts/RescueHelicopter.gd").MAX_SPEED)
+			valley.follow(pos,(pos-previous)/dt)
+			valley._sectors._process(dt)
+			var key: Vector2i = valley._sectors.world_to_chunk_coords(pos)
+			if world.north_terrain.trees.has(key):
+				checked[key] = true
+				if valley._sectors.get_sector_state(key) != WorldStreamingManager.SectorState.ACTIVE:
+					check(false,"Unloaded northern flight sector %s at %s" % [key,pos])
+					return
+			previous = pos
+			step += 1
+			if step % 20 == 0:
+				await process_frame
+	print("NORTH_FLIGHT_SECTORS count=",checked.size()," steps=",step)
+	check(checked.size() >= North.RANGE_COLUMNS and checked.has(North.sector_key(Pass.MINE.x,Pass.MINE.z)),
+		"Northern flight streaming reaches the western pass via the mine")
 
 
 func _focus_positions(p: Vector3) -> Array[Vector3]:

@@ -1,0 +1,229 @@
+extends "res://tools/debug/HelicopterNetworkRegression.gd"
+## Three isolated worlds exercising the production vehicle RPCs over loopback.
+const Van = preload("res://scripts/CivilVehicle.gd")
+const Attack = preload("res://scripts/Apache.gd")
+const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+
+class DriverVan extends "res://scripts/CivilVehicle.gd":
+	var axes := Vector4.ZERO
+	func flight_controls() -> Vector4:
+		return axes
+
+func _fleet(world: Node) -> void:
+	world.fuel_sites["fixture"] = PAD
+	world._register_vehicle(DriverVan.new(true),world.ground_vehicles,"senda_1",PAD,0)
+	world._spawn_helicopter("apache_1",Vector3(-35,0,12),0)
+
+func _exercise() -> void:
+	var server := _world("Host",true)
+	current_scene = server
+	var peer: ENetMultiplayerPeer = server.net.peer
+	peer.set_bind_ip("127.0.0.1")
+	if not check(peer.create_server(0,2)==OK,"Loopback"):
+		return
+	server.multiplayer.multiplayer_peer = peer
+	_fleet(server)
+	var host: Van = server.ground_vehicles.senda_1
+	var gun: Attack = server.helicopters.apache_1
+	host.fuel = 0
+	gun.ammo = 27
+	gun.fuel = 111.5
+	var driver := _world("Driver",false)
+	var visitor := _world("Visitor",false)
+	for client in [driver,visitor]:
+		if not await _connect_peer(client,server,peer.host.get_local_port()):
+			return
+		_fleet(client)
+	var a: DriverVan = driver.ground_vehicles.senda_1
+	var b: DriverVan = visitor.ground_vehicles.senda_1
+	var driver_id: int = driver.net.get_my_id()
+	var ap: Attack = visitor.helicopters.apache_1
+	var observer: Attack = driver.helicopters.apache_1
+	if not await until(func(): return a.visible and b.visible and a.fuel==0 and b.fuel==0 and ap.ammo==27 \
+			and observer.fuel==111.5,"Model-specific payloads receive independent fuel and ammunition"):
+		return
+	a.interact(driver.player)
+	if not await until(func(): return host.occupant==driver_id and driver.player.rowing_boat==a and b.occupant==driver_id,
+			"Driver seat confirmed by the server"):
+		return
+	b._request_service.rpc_id(1,"convert")
+	b._request_service.rpc_id(1,"fuel")
+	b._steer.rpc_id(1,Vector4.ONE)
+	await create_timer(.25).timeout
+	check(not host.camper and host.fuel==0 and host.landed,"Another connection cannot fuel, convert or drive")
+	a.request_service("fuel")
+	a.request_service("convert")
+	a.request_service("sleep")
+	if not await until(func(): return a.bunk and b.bunk and driver.player.is_sleeping and b._kit.visible and b.fuel>73,
+			"Both clients see the conversion, berth and refuel"):
+		return
+	a.axes = Vector4(1,0,0,0)
+	await create_timer(.25).timeout
+	check(host.landed and server.server_proxies[driver_id].position.is_equal_approx(host.pilot_position()),
+		"No driving while asleep, host proxy follows berth")
+	a.request_service("wake")
+	if not await until(func(): return not b.bunk and not driver.player.is_sleeping and host.position.z<8 and b.position.z<10,
+			"Wake, close and drive with a replicated position"):
+		return
+	a.axes = Vector4(0,0,0,1)
+	await until(func(): return a.landed and b.landed and b.fuel<73.95,"Brake and consume real fuel")
+	a.request_exit()
+	await until(func(): return not b.occupant and driver.player.rowing_boat==null,"Driver dismount replicated")
+	var id: int = visitor.net.get_my_id()
+	visitor.player.position = gun.to_global(gun.COCKPIT_DOORS[0])
+	server.server_proxies[id].position = visitor.player.position
+	ap.interact(visitor.player)
+	if not await until(func(): return gun.occupant==id and gun.rpm>.95,"Second client pilots the Apache"):
+		return
+	server._create_invisible_collision_box("RangeBackstop",Vector3(-35,0,-8),Vector3(12,4,.3))
+	var bystander: Node3D = server.server_proxies[driver_id]
+	bystander.position = Vector3(-33,0,-6)
+	visitor.net.damage_player.rpc_id(1,driver_id,55.0,"explosion")
+	visitor.net.damage_player.rpc_id(1,driver_id,55.0,"apache")
+	observer._command_gun.rpc_id(1,Vector2.ZERO,true)
+	await create_timer(.17).timeout
+	check(bystander.get_meta("proxy_health",100.0)==100.0,"No client-reported explosions or Apache hits")
+	check(gun.ammo==27,"Observers cannot fire the cannon")
+	ap._command_gun.rpc_id(1,Vector2.ZERO,true)
+	await until(func(): return observer.ammo<27 and observer.ammo==ap.ammo and observer.fuel<111.5,
+		"Apache fire and consumption replicated together")
+	ap._command_gun.rpc_id(1,Vector2.ZERO,false)
+	await until(func(): return visitor.has_node("ShellBurst") and driver.has_node("ShellBurst"),
+		"Both clients see a burst at the actual impact")
+	check(not server.has_node("ShellBurst") and bystander.get_meta("proxy_health",100.0)<100.0 \
+		and bystander.get_meta("saved_health",0.0)==bystander.get_meta("proxy_health",100.0),
+		"Only the host resolves and saves blast damage to a remote survivor")
+	var hp: float = bystander.get_meta("proxy_health",100.0)
+	bystander.position = Vector3(-35,0,-9)
+	server.net.players[driver_id].pos = bystander.position
+	await create_timer(.26).timeout
+	gun._shoot(id)
+	await create_timer(.2).timeout
+	check(bystander.get_meta("proxy_health",0.0)==hp,"Concrete stops both the shell and its blast")
+	if "--preview" in OS.get_cmdline_user_args():
+		await _observe_flight(server,gun,driver,observer)
+	driver.net.close_connection()
+	await until(func(): return not host._subscribers.has(driver_id),"Remove the departed driver")
+	var late := _world("Rejoin",false)
+	if await _connect_peer(late,server,peer.host.get_local_port()):
+		_fleet(late)
+		var rejoined: Van = late.ground_vehicles.senda_1
+		await until(func(): return rejoined.camper and not rejoined.bunk and absf(rejoined.fuel-host.fuel)<.001 \
+			and rejoined.position.distance_to(host.position)<.01,"New connection gets the converted, parked van")
+		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
+		await _camper_disconnect(server,late,host,rejoined)
+
+func _camper_disconnect(server, client, host: Van, local: Van) -> void:
+	var id: int = client.net.get_my_id()
+	var body: Node3D = server.server_proxies[id]
+	var cid: String = body.get_meta("client_id")
+	server.net.players[id].client_id = cid
+	body.set_meta("saved_inventory",[])
+	body.position = host.to_global(Van.DOORS[0])
+	client.player.position = body.position
+	local.interact(client.player)
+	if not await until(func(): return local.occupant==id,"Reboard the parked camper"):
+		return
+	local.request_service("sleep")
+	if not await until(func(): return client.player.is_sleeping and host.is_sleeping_aboard(id),"Sleep before losing the link"):
+		return
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(server._collect_server_players()[cid]))
+	var parked: Dictionary = JSON.parse_string(JSON.stringify(host.save_state()))
+	client.net.close_connection()
+	if not await until(func(): return server.proxy_by_client_id.has(cid),"Disconnect in the camper"):
+		return
+	await physics_frame
+	check(host.is_sleeping_aboard(id) and body.position.distance_to(host.to_global(Van.BED))<.01,
+		"The offline sleeper stays in the bunk, not on the road")
+	var offline_save: Dictionary = JSON.parse_string(JSON.stringify(server._collect_server_players()[cid]))
+	check(offline_save.sleeping and offline_save.sailboat==saved.sailboat,
+		"Saving after disconnect preserves the same berth and safe exit")
+
+	# Recreate both the hull and its offline survivor through the server save path.
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	root.add_child(viewport)
+	var world := Sailing.PersistentWorld.new()
+	viewport.add_child(world)
+	world.net = Sailing.SailNetwork.new()
+	world.add_child(world.net)
+	world.net.players.clear()
+	world._create_invisible_collision_box("Ground",Vector3.DOWN,Vector3(200,1,200))
+	var van := Van.new(true)
+	world._register_vehicle(van,world.ground_vehicles,"senda_1",PAD,0)
+	await physics_frame
+	SaveGameHooks.restore_boats(world,{"senda_1":parked})
+	world._server_saved_players[cid] = saved
+	world._restore_saved_sailors()
+	await physics_frame
+	var offline := van.occupant
+	check(offline < -1 and van.is_sleeping_aboard(offline) and world._collect_server_players()[cid].sleeping,
+		"Restart keeps the occupied bunk while the sleeper is offline")
+	world.net.players.erase(offline)
+	world.net.players[71] = {"client_id":cid,"last_seen":Time.get_ticks_msec()}
+	check(world._match_proxy_to_client(71,cid),"Recover the sleeper by identity")
+	await process_frame
+	await physics_frame
+	check(van.is_sleeping_aboard(71) and not van.carries(offline) and world.restored_positions.get(71,Vector3.INF).distance_to(van.to_global(Van.BED))<.01,
+		"Reconnect at the bunk with no duplicate driver")
+	world.server_proxies[71].set_meta("reconnecting",false)
+	check(van.service(71,"wake") and van.try_exit(71) and not van.occupant and not van.bunk,
+		"Wake and release the camper after reconnect")
+	check(van.try_board(71) and van.service(71,"sleep"),"Use the bunk again after a normal exit")
+	world.server_proxies[71].set_meta("proxy_dead",true)
+	await physics_frame
+	check(not van.occupant and not van.bunk,"A dead sleeper does not reserve the camper")
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	viewport.free()
+
+func _observe_flight(server, gun: Attack, driver, observer: Attack) -> void:
+	var out := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			out = arg.trim_prefix("--preview-output=")
+	if out.is_empty() or DisplayServer.get_name()=="headless":
+		check(false,"Remote preview requires a renderer and --preview-output")
+		return
+	DirAccess.make_dir_recursive_absolute(out)
+	var viewport := driver.get_viewport() as SubViewport
+	viewport.size = Vector2i(1024,576)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var camera := Camera3D.new()
+	driver.add_child(camera)
+	camera.make_current()
+	var sun := DirectionalLight3D.new()
+	driver.add_child(sun)
+	sun.rotation_degrees = Vector3(-54,51,0)
+	var sky := WorldEnvironment.new()
+	sky.environment = Environment.new()
+	sky.environment.background_mode = Environment.BG_COLOR
+	sky.environment.background_color = Color(.55,.72,.88)
+	sky.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	sky.environment.ambient_light_color = Color(.55,.64,.72)
+	driver.add_child(sky)
+	gun._controls = Vector4(0,0,0,1)
+	for i in 94:
+		gun.simulate(1.0/60.0)
+	gun._controls = Vector4.ZERO
+	if not await until(func(): return observer.position.y>4 and not observer.landed, "Remote flight from ENet motion"):
+		return
+	camera.position = gun.position+Vector3(12,4,12)
+	camera.fov = 43
+	camera.look_at(gun.position+Vector3(0,3.3,1))
+	await create_timer(.74).timeout
+	var old: Basis
+	for i in 3:
+		await RenderingServer.frame_post_draw
+		check(not old.is_equal_approx(observer._main_rotor.basis) and observer._engine.playing,
+			"Remote pilot's rotor advances with sound")
+		old = observer._main_rotor.basis
+		check(viewport.get_texture().get_image().save_png(out.path_join("observer_%d.png"%i))==OK,"Observer capture")
+	gun.velocity = Vector3(-3,0,0)
+	gun.apply_hull_damage(gun.health,driver.net.get_my_id())
+	await until(func(): return is_instance_valid(observer._damage_fx._burst), "Observer receives airborne destruction")
+	await create_timer(.42).timeout
+	await RenderingServer.frame_post_draw
+	check(viewport.get_texture().get_image().save_png(out.path_join("observer_fall.png"))==OK,"Remote explosion capture")
+	check(observer.destroyed and not server.has_node("WaterPlume") and gun._visual==null and gun._damage_fx==null,
+		"Dedicated flight and damage stay visual-free")

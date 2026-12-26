@@ -4,11 +4,11 @@ extends SceneTree
 const Caves = preload("res://scripts/SouthCaves.gd")
 const Ridge = preload("res://scripts/MountainRidge.gd")
 const Valley = preload("res://scripts/SouthValley.gd")
+const RockSurfaceNet = preload("res://tools/debug/RockSurfaceNet.gd")
 const N := Caves.SAMPLES
 const NX := int(Caves.BOUNDS.size.x) * N + 1
 const NZ := int(Caves.BOUNDS.size.y) * N + 1
 const NY := 23 * N + 1
-const AXES := [1, NX, NX * NY]
 const BASE := Vector3(Caves.OFFSET.x, -1, Caves.OFFSET.y)
 const SPURS := [
 	Vector4(8,-21,10.6,13.5), Vector4(-2,-23,7,9), Vector4(16,-26,5,10),
@@ -27,20 +27,18 @@ var plan := Image.create_empty(NX, NZ, false, Image.FORMAT_RGBAH)
 var verts := PackedVector3Array()
 var colours := PackedColorArray()
 var triangles := PackedInt32Array()
-var cells := PackedInt32Array()
 
 func _initialize() -> void:
 	noise.seed = 71488
 	noise.frequency = 1
 	noise.fractal_octaves = 3
 	field.resize(NX * NY * NZ)
-	cells.resize(field.size())
 	for z in NZ:
 		for x in NX:
 			_column(x, z)
 	_remove_loose_stone()
 	_sections()
-	_surface_net()
+	RockSurfaceNet.extract(field,Vector3i(NX,NY,NZ),BASE,N,verts,triangles,_paint)
 	var shape := ConcavePolygonShape3D.new()
 	var faces := PackedVector3Array()
 	faces.resize(triangles.size())
@@ -202,51 +200,10 @@ func _pierce_slopes() -> Array[ArrayMesh]:
 		print("CAVE slope ", key, " removed=", (original.size() - kept.size()) / 3)
 	return slopes
 
-# Every cell straddling the rock face contributes one vertex. Each changing
-# grid edge joins the four adjacent cells, wound towards the air side.
-func _surface_net() -> void:
-	var corners := [0, 1, NX, 1+NX, NX*NY, NX*NY+1, NX*NY+NX, NX*NY+NX+1]
-	for z in NZ-1:
-		for y in NY-1:
-			for x in NX-1:
-				var k := x + y * NX + z * NX * NY
-				var solid := field[k] > 0
-				var mixed := false
-				for offset in corners:
-					if (field[k + offset] > 0) != solid:
-						mixed = true
-						break
-				if not mixed:
-					continue
-				var total := Vector3.ZERO
-				var count := 0
-				for j in 7:
-					var a: int = k + corners[j]
-					for axis in 3:
-						if j & (1 << axis):
-							continue
-						var b: int = a + AXES[axis]
-						if (field[a] > 0) == (field[b] > 0):
-							continue
-						var offset := Vector3(j & 1, (j >> 1) & 1, j >> 2)
-						offset[axis] = field[a] / (field[a] - field[b])
-						total += offset
-						count += 1
-				var pos := BASE + (Vector3(x,y,z) + total / count) / N
-				var cut := plan.get_pixel(x,z)
-				var depth := smoothstep(.1, 5.5, cut.b) * smoothstep(.5, 3.0, cut.a - pos.y)
-				var idx := verts.size()
-				cells[k] = idx
-				verts.append(pos)
-				colours.append(Color(depth, smoothstep(-.2, 1.55, pos.y), 0, 1))
-				if x == 0 or y == 0 or z == 0:
-					continue
-				for axis in 3:
-					if (field[k + AXES[axis]] > 0) == solid:
-						continue
-					var u: int = AXES[(axis + (2 if solid else 1)) % 3]
-					var v: int = AXES[(axis + (1 if solid else 2)) % 3]
-					_quad(idx, cells[k-u], cells[k-u-v], cells[k-v])
+func _paint(pos: Vector3, x: int, z: int) -> void:
+	var cut := plan.get_pixel(x,z)
+	var depth := smoothstep(.1,5.5,cut.b)*smoothstep(.5,3.0,cut.a-pos.y)
+	colours.append(Color(depth,smoothstep(-.2,1.55,pos.y),0,1))
 
 func _quad(a: int, b: int, c: int, d: int) -> void:
 	triangles.append_array(PackedInt32Array([a,b,c, a,c,d]))

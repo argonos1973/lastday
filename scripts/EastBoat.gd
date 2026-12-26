@@ -79,7 +79,7 @@ func _ready() -> void:
 						var paint := ShaderMaterial.new()
 						paint.shader=load("res://shaders/beach_boat_paint.gdshader")
 						paint.set_shader_parameter("wood",base.albedo_texture)
-						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d")]
+						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d"),Color("#ac722d")]
 						paint.set_shader_parameter("enamel", Color("#28605b") if boat_id == "easttender" else finishes[int(boat_id.trim_prefix("east"))-2])
 						m.set_surface_override_material(i,paint)
 

@@ -1578,6 +1578,7 @@ func _create_water_fx() -> void:
 			["slap", "", 9.0 + hull.y * 4, 62.0, Vector3(0, .25, 3.05 * hull.y)], ["ping", "", 3.0, 40.0, Vector3(0, 6.0, 1.25)],
 			["gybe", "gybe_bang", 6.0, 70.0, Vector3(0, 2.0, -.5)]]:
 		var player := AudioStreamPlayer3D.new()
+		player.bus = AudioSystem.exterior_bus()
 		player.name = "Sail" + str(spec[0]).capitalize() + "Audio"
 		player.unit_size = float(spec[2])
 		player.max_distance = float(spec[3])

@@ -4,9 +4,13 @@ class_name SurvivorBotManager
 const CityExpansion = preload("res://scripts/CityExpansion.gd")
 const CityBlock = preload("res://scripts/CityBlock.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
+const South = preload("res://scripts/SouthTerrain.gd")
+const SouthSites = preload("res://scripts/SouthSites.gd")
+const SouthNavigation = preload("res://scripts/bot_ai/SouthNavigation.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 const NorthNavigation = preload("res://scripts/bot_ai/NorthNavigation.gd")
 const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
+const NorthPass = preload("res://scripts/NorthPass.gd")
 const ElevationRoutes = preload("res://scripts/BotElevationRoutes.gd")
 const PlanManager = preload("res://scripts/bot_ai/BotPlanManager.gd")
 const GoalValidator = preload("res://scripts/bot_ai/BotGoalValidator.gd")
@@ -729,7 +733,8 @@ func _is_settled_area(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 	if world == null:
 		return false
 	if NorthTerrain.contains(pos):
-		if NorthTerrain.on_trail(pos, 2.2):
+		if NorthTerrain.on_trail(pos,2.2) or NorthPass.mine_apron(pos.x,pos.z,5) \
+				or NorthPass.Airbase.cleared(pos.x,pos.z,5) or NorthPass.High.clearing(pos.x,pos.z,5):
 			return true
 		var refuge := Vector2(NorthTerrain.REFUGE.x, NorthTerrain.REFUGE.y)
 		var landing := Vector2(NorthTerrain.LANDING.x, NorthTerrain.LANDING.y)
@@ -1035,7 +1040,7 @@ func _ensure_world_action_caches() -> void:
 			_cached_mat_ids.append(aid)
 		elif at == "wood" or at == "stone":
 			_cached_mat_ids.append(aid)
-		elif at == "drink_water":
+		elif at == "drink_water" and not a.has_meta("river_segment_trigger"):
 			_cached_drink_ids.append(aid)
 		elif at == "eat_food":
 			_cached_eat_ids.append(aid)
@@ -1085,45 +1090,97 @@ func _nearest_water_pos(from: Vector3, b: Dictionary = {}) -> Vector3:
 func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 	if world == null or not world.has_method("_default_river_segments"):
 		return Vector3.INF
-	# Los vetos tambien cuentan con sed critica: ignorarlos reelegia el mismo
-	# brocal inalcanzable cada 12 s hasta morir. Se conservan como candidatos
-	# para el fallback de ultimo recurso, pero la seleccion prefiere siempre
-	# un acceso no vetado aunque este mas lejos.
 	var desperate := not b.is_empty() and float(b.get("thirst", 100.0)) < 18.0
-	var cands: Array = []
+	var origin := Vector2(from.x,from.z)
 	var land := BoatTravel.Navigation.island_at(from)
+	var now_s := Time.get_ticks_msec()/1000.0
+	var veto_dirs := []
+	for entry in b.get("_bad_water",[]):
+		if entry is Dictionary and float(entry.get("until",0.0)) > now_s and entry.get("pos") is Vector3:
+			var offset := Vector2(entry.pos.x,entry.pos.z)-origin
+			if offset.length_squared() > 1.0:
+				veto_dirs.append(offset.angle())
+	# Only a reachable, untried source outside the vetoed bearings can
+	# shorten the search. A last-resort retry must never hide a fresh access.
+	var best := {"pos":Vector3.INF,"d":650.0}
+	var fallback := {"pos":Vector3.INF,"d":INF,"retry_at":INF}
 	var add_cand := func(target_pt: Vector3) -> void:
-		# Refilling is a walking leg. A closer pump across open sea cannot
-		# provision the boat the actor would need to reach that very pump.
-		if BoatTravel.Navigation.island_at(target_pt) != land:
-			return
-		var d := Vector2(from.x - target_pt.x, from.z - target_pt.z).length()
-		if d >= 650.0:
+		var delta := Vector2(target_pt.x,target_pt.z)-origin
+		var d := delta.length()
+		if d >= best.d or BoatTravel.Navigation.island_at(target_pt) != land:
 			return
 		var retry_at := _water_retry_at(b, target_pt)
 		if not b.is_empty() and not desperate and (retry_at > 0.0 or not _bot_supply_goal_allowed(b, target_pt)):
 			return
-		cands.append({"pos":target_pt, "d":d, "retry_at":retry_at})
+		var fresh := retry_at == 0.0
+		for direction: float in veto_dirs:
+			if absf(angle_difference(delta.angle(),direction)) < PI/4:
+				fresh = false
+				break
+		if fresh:
+			best.pos = target_pt
+			best.d = d
+		elif retry_at < fallback.retry_at or (retry_at == fallback.retry_at and d < fallback.d):
+			fallback.pos = target_pt
+			fallback.d = d
+			fallback.retry_at = retry_at
+	if South.contains(from) and world.get("south_terrain") != null:
+		for i in South.Roads.FISHING.size():
+			var stand := South.Roads.bank(i)
+			if stand.distance_squared_to(from)<650*650 and not _is_pos_blocked(stand):
+				add_cand.call(stand)
 	if West.contains(from) and world.get("west_terrain") != null:
 		for bank: Vector2 in West.DRINK_BANKS:
+			if origin.distance_to(bank) >= best.d:
+				continue
 			var p := Vector3(bank.x, _ground_y(bank.x,bank.y), bank.y)
 			if not _is_pos_blocked(p) and world._is_near_river(p,1.0):
 				add_cand.call(p)
-	if NorthTerrain.contains(from) and world.get("north_terrain") != null:
+	var has_north := world.get("north_terrain") != null
+	if NorthTerrain.contains(from) and has_north:
+		# The upper reaches live in the terrain survey, not in the mainland
+		# segment list. Aim for a dry opening on the survivor's own bank.
+		var banks := NorthTerrain.River.drinking_banks()
+		for i in banks.size():
+			var bank := banks[i]
+			if not NorthTerrain.contains(bank) or bank.distance_squared_to(from) >= 650.0*650.0:
+				continue
+			# Stations are paired across the current. A blocked or vetoed
+			# approach is not a reason to send a bot to the far shore.
+			if bank.distance_squared_to(from) > banks[i^1].distance_squared_to(from):
+				continue
+			var ground := _ground_y(bank.x,bank.z)
+			if absf(ground-bank.y) > GameConst.WATERLINE_CLEARANCE:
+				continue
+			bank.y = ground
+			if not _is_pos_blocked(bank):
+				add_cand.call(bank)
 		# The northern lake is a surveyed water body, not one of the legacy
 		# river segments. Offer dry points just outside its ellipse as real
 		# refill destinations instead of sending a thirsty bot back to Cima.
 		for i in 32:
 			var angle := TAU * float(i) / 32.0
-			var shore_2 := Vector2(NorthTerrain.LAKE_CENTER.x,NorthTerrain.LAKE_CENTER.y) + Vector2(cos(angle)*(NorthTerrain.LAKE_RADII.x+5.0),sin(angle)*(NorthTerrain.LAKE_RADII.y+5.0))
+			var shore_2 := NorthTerrain.LAKE_CENTER + Vector2.from_angle(angle)*(NorthTerrain.LAKE_RADII+Vector2.ONE*5.0)
+			if origin.distance_to(shore_2) >= best.d:
+				continue
 			var p := Vector3(shore_2.x,0,shore_2.y)
 			p.y = _ground_y(p.x,p.z)
 			if world.get_river_depth_at(p) <= .02 and world._is_near_lake(p,1.5) and not _is_pos_blocked(p):
 				add_cand.call(p)
+	var lower_banks: Array[Dictionary] = []
 	for seg in world._default_river_segments():
 		if not (seg is Dictionary) or not bool(seg.get("potable", true)):
 			continue
 		var c: Vector3 = seg.get("center", Vector3.ZERO)
+		if has_north and seg.get("reach") == "north_river":
+			# Downstream of the ford the old rectangular approximation put
+			# the walking goal inside the channel, even for a dry approach.
+			if c.distance_squared_to(from) < 665.0*665.0:
+				var bank := NorthTerrain.River.nearest_bank(seg,origin,NorthTerrain.River.DRINK_SETBACK)
+				var d := origin.distance_to(Vector2(bank.x,bank.z))
+				if d < best.d:
+					lower_banks.append({"pos":bank,"d":d})
+			continue
 		var sz: Vector2 = seg.get("size", Vector2.ZERO)
 		var yaw: float = deg_to_rad(float(seg.get("yaw", 0.0)))
 		var along := Vector3(cos(yaw), 0.0, -sin(yaw))
@@ -1149,10 +1206,18 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 			var hw := maxf(0.5, sz.y * 0.5 - 0.35)
 			target_pt = c + along * lf + across * (side_sign * hw)
 		add_cand.call(target_pt)
-	# Fuentes y otras zonas drink_water en tierra firme (p.ej. la fuente de la
-	# plaza de la ciudad): el bot puede beber y rellenar su botella en ellas
-	# igual que un jugador con E mantenida. Las acciones drink_N del rio/lago
-	# caen dentro del agua y ya las cubren los segmentos de arriba.
+	# Project in XZ first. Sample ground, depth and blockers only while a
+	# downstream bank can still beat the closest verified drinking spot.
+	lower_banks.sort_custom(func(a,b): return a.d < b.d)
+	for candidate in lower_banks:
+		if candidate.d >= best.d:
+			break
+		var bank: Vector3 = candidate.pos
+		bank.y = _ground_y(bank.x,bank.z)
+		if world.get_river_depth_at(bank) <= .02 and not _is_pos_blocked(bank):
+			add_cand.call(bank)
+	# Pumps, fountains and dry stands around the lowland lake. The spout
+	# can be blocked even when the rim on the survivor's side is walkable.
 	if "world_actions_by_id" in world:
 		_ensure_world_action_caches()
 		for aid in _cached_drink_ids:
@@ -1165,53 +1230,27 @@ func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 				add_cand.call(SouthCaves.PUMP_STAND)
 				continue
 			var ap: Vector3 = (a as Node3D).global_position
-			if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(ap)) >= 0.05:
+			if str(aid).begins_with("north_pump_") or str(aid).begins_with("south_pump_") or str(aid).begins_with("coast_pump_"):
+				var stand := ap+Vector3.BACK*1.3
+				if origin.distance_to(Vector2(stand.x,stand.z)) >= best.d:
+					continue
+				stand.y = _ground_y(stand.x,stand.z)
+				if not _is_pos_blocked(stand):
+					add_cand.call(stand)
 				continue
 			var target_pt := Vector3(ap.x, 0.0, ap.z)
 			if world.has_method("is_bot_blocked_at") and world.is_bot_blocked_at(target_pt):
 				target_pt = _unblock_bot_point(target_pt, from)
 				if target_pt == Vector3.INF:
 					continue
+			if origin.distance_to(Vector2(target_pt.x,target_pt.z)) >= best.d:
+				continue
+			if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(ap)) >= 0.05:
+				continue
 			if West.contains(target_pt):
 				target_pt.y = _ground_y(target_pt.x,target_pt.z)
 			add_cand.call(target_pt)
-	if cands.is_empty():
-		return Vector3.INF
-	# Si los vetos _bad_water se acumulan en un mismo rumbo, el "siguiente mas
-	# cercano" cae en la misma orilla bloqueada (la muerte de Elena en la
-	# ciudad del sur): preferir el candidato no vetado mas cercano con un rumbo
-	# a >=45° de TODOS los puntos vetados vigentes.
-	var now_s := float(Time.get_ticks_msec()) / 1000.0
-	var veto_dirs: Array = []
-	for e in (b.get("_bad_water", []) as Array):
-		if e is Dictionary and float(e.get("until", 0.0)) > now_s and e.get("pos") is Vector3:
-			var vd := Vector2((e["pos"] as Vector3).x - from.x, (e["pos"] as Vector3).z - from.z)
-			if vd.length() > 1.0:
-				veto_dirs.append(vd.angle())
-	if not veto_dirs.is_empty():
-		var best_dir := Vector3.INF
-		var best_dir_d := INF
-		for c in cands:
-			if float(c["retry_at"]) > 0.0:
-				continue
-			var cp: Vector3 = c["pos"]
-			var cd := Vector2(cp.x - from.x, cp.z - from.z).angle()
-			var blocked_dir := false
-			for va in veto_dirs:
-				if absf(wrapf(cd - float(va), -PI, PI)) < deg_to_rad(45.0):
-					blocked_dir = true
-					break
-			if not blocked_dir and float(c["d"]) < best_dir_d:
-				best_dir_d = float(c["d"])
-				best_dir = cp
-		if best_dir != Vector3.INF:
-			return best_dir
-	# Untried first; if all failed (desperate), retry the least recently blocked access.
-	var choice: Dictionary = cands[0]
-	for c in cands:
-		if c.retry_at < choice.retry_at or (c.retry_at == choice.retry_at and c.d < choice.d):
-			choice = c
-	return choice.pos
+	return best.pos if best.pos.is_finite() else fallback.pos
 
 # Punto dentro de un bloqueador circular (la fuente de la plaza es un bloque
 # solido de radio 2.0): proyecta el destino al brocal del bloqueo, hacia el
@@ -1220,7 +1259,9 @@ func _unblock_bot_point(blocked: Vector3, from: Vector3) -> Vector3:
 	if world == null:
 		return Vector3.INF
 	var blockers: Array = world.get("wildlife_blockers") if world.get("wildlife_blockers") != null else []
-	for bl in blockers:
+	var indices: Array = world.bot_blocker_indices_at(blocked) if world.has_method("bot_blocker_indices_at") else range(blockers.size())
+	for index: int in indices:
+		var bl = blockers[index]
 		if not (bl is Dictionary) or bl.has("house_bounds") or bool(bl.get("tent_open", false)):
 			continue
 		var bp: Vector3 = bl.get("pos", Vector3.ZERO)
@@ -2288,12 +2329,13 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 		var cur_depth := InterruptionManager.river_walk_depth(world,proxy.global_position)
 		var stranded := _bot_stranded_at_sea(b)
 		if stranded or _bot_needs_water_escape(b, cur_depth):
-			var need_dry_ground := stranded or _bot_cold_water_guard(b)
+			var dry_exit := South.contains(proxy.global_position) or (NorthTerrain.in_passage(proxy.global_position) and not NorthTerrain.ford_at(proxy.global_position))
+			var shore_depth := 0.05 if stranded or _bot_cold_water_guard(b) else WADE_DEPTH
 			b["drink_at"] = Vector3.INF
 			b["drinking_timer"] = 0.0
 			b["crouching"] = false
 			b["sitting"] = false
-			var esc := _bot_committed_shore_goal(b, proxy.global_position, 0.05 if need_dry_ground else WADE_DEPTH, delta)
+			var esc := _bot_committed_shore_goal(b, proxy.global_position, .02 if dry_exit else shore_depth, delta)
 			if esc != Vector3.INF:
 				b["_act"] = "water_escape"
 				_move_bot_towards(b, esc, 6.5, delta, "run")
@@ -2736,11 +2778,35 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			var feet_wet := false
 			if world != null and world.has_method("get_river_depth_at"):
 				feet_wet = float(world.get_river_depth_at(proxy.global_position)) > 0.05
-			var at_shore: bool = d_water <= 4.5 or feet_wet or (world != null and world.has_method("_is_near_river") and bool(world._is_near_river(proxy.global_position, 3.2)))
-			if b["drink_at"] == SouthCaves.PUMP_STAND:
+			# Survey targets are dry stands, not the centre of a channel.
+			# The pump stand is already 1.3 m from the 2.4 m spout.
+			var southern := South.contains(b["drink_at"])
+			var island_pump := BoatTravel.Navigation.island_at(b["drink_at"]) > 0
+			var landing := South.Roads.bank_at(b["drink_at"]) if southern else -1
+			var stop_distance := 1.0 if NorthTerrain.contains(b["drink_at"]) or southern or island_pump else 4.5
+			var at_shore: bool = d_water <= stop_distance or feet_wet or (world != null and world.has_method("_is_near_river") and bool(world._is_near_river(proxy.global_position, 3.2)))
+			if island_pump:
+				at_shore = d_water <= stop_distance
+			elif southern:
+				at_shore = d_water <= stop_distance and (landing < 0 or world.bot_reaches_marsh_water(proxy,landing))
+			elif b["drink_at"] == SouthCaves.PUMP_STAND:
 				at_shore = d_water <= 1.0 and SouthCaves.inside(proxy.global_position)
+			elif at_shore and world != null and world.get("north_terrain") != null \
+					and (NorthTerrain.near_watercourse(proxy.global_position,4.5) or NorthTerrain.near_watercourse(b["drink_at"],1.0)):
+				at_shore = world.bot_reaches_north_water(proxy)
 			if not at_shore:
 				b["drinking_timer"] = 0.0
+				if d_water < 7.0 and world != null and (landing >= 0 or (world.get("north_terrain") != null \
+						and NorthTerrain.near_watercourse(b["drink_at"],GameConst.INTERACTION_DISTANCE))):
+					var stand := _free_bank_approach(proxy,b["drink_at"],landing)
+					if not stand.is_finite():
+						_stop_bot_motion(b)
+						_abandon_water_access(b)
+						return
+					if stand != b["drink_at"]:
+						b["drink_at"] = stand
+						b["path"] = []
+						b["path_timer"] = 0.0
 				# Only a concrete meal outranks a nonurgent *journey* to water.
 				checked_food = float(b["hunger"]) < 14.0 and float(b["thirst"]) >= 22.0
 				if checked_food:
@@ -3566,6 +3632,22 @@ func _explore_pois() -> Array:
 		]:
 			north_p.y = _ground_y(north_p.x,north_p.z)
 			_poi_cache.append({"pos":north_p,"kind":"wild" if north_p.z > -1200 else "house"})
+		for p: Vector3 in [NorthPass.MINE+Vector3(NorthPass.PORTAL,0,6),NorthPass.MINE+Vector3(-NorthPass.PORTAL,0,6),
+				NorthPass.MINE+Vector3(0,0,-NorthPass.DEEP),NorthPass.SPINE[15],NorthPass.SPINE[33],NorthPass.SPINE[-2]]:
+			_poi_cache.append({"pos":p,"kind":"wild"})
+		var garage := NorthPass.Airbase.GARAGE
+		_poi_cache.append({"pos":NorthPass.Airbase.ORIGIN+Vector3(garage.x,0,garage.y),"kind":"military"})
+		for stop: Vector3 in NorthPass.High.BENCHES:
+			_poi_cache.append({"pos":stop+NorthPass.High.HUT_OFFSET,"kind":"house"})
+		_poi_cache.append({"pos":NorthPass.High.OBSERVATORY,"kind":"house"})
+		_poi_cache.append({"pos":NorthPass.High.LOOKOUT[-1],"kind":"wild"})
+	if world.get("south_nav") != null:
+		for i in South.Roads.STOPS.size():
+			_poi_cache.append({"pos":SouthSites.hut(i),"kind":"house"})
+		for p: Vector3 in [SouthSites.TERMINAL,SouthSites.MILL,SouthSites.BARRACKS]:
+			_poi_cache.append({"pos":p,"kind":"house"})
+		for i in South.Roads.FISHING.size():
+			_poi_cache.append({"pos":South.Roads.bank(i),"kind":"wild"})
 	for ext_p in [
 		Vector3(162.0, 0.4, -307.0), # Orilla oeste del lago / embarcadero
 		Vector3(250.0, 0.4, -368.0), # Orilla norte del lago
@@ -3618,10 +3700,12 @@ func _explore_pois() -> Array:
 		# The depot's open front reads as a lootable shelter.
 		var dep: Dictionary = preload("res://scripts/CoastMilitary.gd").DEPOT
 		_poi_cache.append({"pos":Vector3(dep.pos),"kind":"house"})
-		for isl: Vector3 in EC.ISLANDS:
+		for isl: Vector3 in EC.INNER:
 			var p := Vector3(isl.x,0,isl.z)
 			p.y = _ground_y(p.x,p.z)
 			_poi_cache.append({"pos":p,"kind":"wild"})
+		for i in EC.Supplies.OUTER.size():
+			_poi_cache.append({"pos":EC.Supplies.hut(i),"kind":"house"})
 		_poi_cache.append({"pos":EC.Supplies.Lighthouse.origin()+Vector3(-7,.08,5.6),"kind":"house"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
@@ -4263,6 +4347,50 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	if best == Vector3.INF:
 		return {}
 	return {"pos": best, "id": _poi_id(best_p), "kind": str(best_p.get("kind", "")), "route": best_p.get("route")}
+
+## The last few metres may have become occupied since the water search.
+## Check the walk up to the stand, not just the ray from it to the water.
+func _free_bank_approach(proxy: Node3D, goal: Vector3, landing := -1) -> Vector3:
+	var feet := proxy.global_position
+	var start := Vector2(feet.x,feet.z)
+	var stand := Vector2(goal.x,goal.z)
+	var occupied := PackedVector2Array()
+	var actors: Array = world.server_proxies.values()
+	if is_instance_valid(world.player):
+		actors.append(world.player)
+	for other: Node3D in actors:
+		if other == proxy or not Awareness.present(other):
+			continue
+		var p := other.global_position
+		if absf(feet.y-p.y) < GameConst.character_height() and feet.distance_squared_to(p) < 9*9:
+			occupied.append(Vector2(p.x,p.z))
+	if occupied.is_empty() or _bank_lane_clear(start,stand,occupied):
+		return goal
+	var tangent: Vector2
+	if landing >= 0:
+		var toward: Vector3 = South.Roads.INTO_WATER[landing]
+		tangent = Vector2(toward.x,toward.z).orthogonal()
+	else:
+		var river := NorthTerrain.River.sample(stand)
+		tangent = river.axis if not river.is_empty() and river.edge <= GameConst.INTERACTION_DISTANCE \
+			else (stand-NorthTerrain.LAKE_CENTER).normalized().orthogonal()
+	for shift: float in [1.5,-1.5,2.7,-2.7]:
+		var side := stand+tangent*shift
+		if not _bank_lane_clear(start,side,occupied):
+			continue
+		var p := Vector3(side.x,_ground_y(side.x,side.y),side.y)
+		if absf(p.y-goal.y) <= GameConst.WATERLINE_CLEARANCE and world.get_river_depth_at(p) <= .02 \
+				and not _is_pos_blocked(p):
+			return p
+	return Vector3.INF
+
+static func _bank_lane_clear(start: Vector2, stand: Vector2, occupied: PackedVector2Array) -> bool:
+	const SEPARATION := GameConst.CHARACTER_RADIUS*2+.10
+	for person in occupied:
+		var nearest := Geometry2D.get_closest_point_to_segment(person,start,stand)
+		if person.distance_squared_to(nearest) < SEPARATION*SEPARATION:
+			return false
+	return true
 
 ## A verified bank or water action is required before starting this gesture.
 func _drink_at_source(b: Dictionary, delta: float, night: bool) -> bool:
@@ -5886,6 +6014,8 @@ func _bot_has_own_base(b: Dictionary) -> bool:
 # equipo, directivas tacticas de la IA, reencuentro social pendiente o la
 # necesidad de equipo basico (sin arma ni filo encima ni en el alijo).
 func _exploration_region(pos: Vector3) -> String:
+	if South.contains(pos):
+		return "south:%d:%d" % [floori(pos.x/1024),floori(pos.z/1024)]
 	if West.contains(pos):
 		return "west:%d" % floori(pos.x / 1024.0)
 	# The coast band (x>460) and the islands (x>600) are their own regions so
@@ -15223,6 +15353,12 @@ func _bot_stranded_at_sea(b: Dictionary) -> bool:
 func _bot_needs_water_escape(b: Dictionary, depth: float) -> bool:
 	if depth > FORD_MAX_DEPTH:
 		return true
+	# The northern guide avoids even shallow stretches outside the marked
+	# ford. Someone pushed into one must be able to get back to dry ground.
+	var proxy: Node3D = b.get("proxy")
+	if depth > .02 and is_instance_valid(proxy) and _bot_vehicle(b) == null and (South.contains(proxy.global_position) \
+			or (NorthTerrain.in_passage(proxy.global_position) and not NorthTerrain.ford_at(proxy.global_position))):
+		return true
 	if depth <= 0.05 or not _bot_cold_water_guard(b):
 		return false
 	# Finish on dry land: cancelling at WADE_DEPTH let a fire on the other
@@ -15231,7 +15367,6 @@ func _bot_needs_water_escape(b: Dictionary, depth: float) -> bool:
 		return true
 	# A cold bot can also start/reload on that shallow lip without a prior
 	# escape. Road fords remain usable for directed trips to heat/shelter.
-	var proxy: Node3D = b.get("proxy")
 	return _bot_cold_disengage_temp_reached(b) and is_instance_valid(proxy) \
 		and not (world.has_method("_is_on_road") and world._is_on_road(proxy.global_position))
 
@@ -15245,7 +15380,10 @@ func _bot_shoreward_goal(pos: Vector3, max_shore_depth: float = WADE_DEPTH) -> V
 	var best := Vector3.INF
 	var best_depth := maxf(sea_depth, world.get_river_depth_at(pos))
 	# El fondo junto a la costa puede ser plano en los primeros anillos.
-	for r in ([1.8, 3.6, 6.0, 12.0, 24.0, 48.0] if sea_depth > 0.05 else [1.8, 3.6, 6.0]):
+	var rings := [1.8, 3.6, 6.0, 12.0, 24.0, 48.0] if sea_depth > 0.05 else [1.8, 3.6, 6.0]
+	if South.contains(pos):
+		rings = [1.8,3.6,6.0,12.0,24.0,48.0,96.0,192.0,384.0,768.0]
+	for r in rings:
 		for i in range(16):
 			var dir := Vector3.RIGHT.rotated(Vector3.UP, TAU * float(i) / 16.0)
 			var cand: Vector3 = pos + dir * r
@@ -15276,6 +15414,10 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 		if flat.length_squared() < 0.01:
 			return first
 		b["_water_escape"] = {"dir": flat.normalized(), "ref": pos, "t": 0.0, "depth": depth0}
+		if South.contains(pos) and flat.length_squared() > 9*9:
+			# A flooded channel can have a level bed for hundreds of metres.
+			# Keep the verified dry exit rather than scanning all rings each tick.
+			b["_water_escape"]["bank"] = first
 		return first
 	var base_dir: Vector3 = st.get("dir", Vector3.RIGHT)
 	var ref: Vector3 = st.get("ref", pos)
@@ -15290,6 +15432,8 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 		b.erase("_water_escape")
 		return _bot_committed_shore_goal(b, pos, max_shore_depth, 0.0)
 	b["_water_escape"] = st
+	if st.has("bank") and pos.distance_squared_to(st.bank) > 9*9:
+		return st.bank
 	var best := Vector3.INF
 	var best_depth := depth0
 	for r in [1.8, 3.6, 6.0, 9.0]:
@@ -15303,7 +15447,7 @@ func _bot_committed_shore_goal(b: Dictionary, pos: Vector3, max_shore_depth: flo
 					st["dir"] = dry_flat.normalized()
 					b["_water_escape"] = st
 				return cand
-			if dc < best_depth - 0.02 and not _is_pos_blocked(cand, 0.45, sea_depth > 0.05):
+			if dc < best_depth - 0.02 and not _is_pos_blocked(cand, 0.45, sea_depth > 0.05 or South.contains(pos)):
 				best_depth = dc
 				best = cand
 	if best == Vector3.INF:
@@ -15332,6 +15476,8 @@ func _is_pos_blocked(pos: Vector3, margin: float = 0.45, allow_deep: bool = fals
 	if not tower.is_empty() and ElevationRoutes.on_corridor(pos,tower["points"]):
 		return false
 	if world.has_method("is_bot_blocked_at"):
+		if allow_deep and (NorthTerrain.in_passage(pos) or South.contains(pos)):
+			return world.is_bot_blocked_at(pos,margin,Vector2.INF,true)
 		return world.is_bot_blocked_at(pos, margin)
 	if world.has_method("_is_near_wildlife_blocker") and world._is_near_wildlife_blocker(pos, margin):
 		return true
@@ -16626,9 +16772,11 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var north_route_context := NorthNavigation.in_corridor(cur) or NorthNavigation.in_corridor(raw_goal)
 	var on_mountain_3d: bool = not north_route_context and (road_goal != raw_goal or (cur.x >= HighMountainZone.MASSIF_MIN and cur.x < -235.0 and cur.z < -235.0 and cur.y > 2.0))
 	var flat_dist := Vector2(goal.x - cur.x, goal.z - cur.z).length()
-	# The karst is a roof for weather and combat but has no door or stairs.
-	# Its winding corridors and central pillar are part of the ground grid.
-	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur)) \
+	var coastal_island:=BoatTravel.Navigation.island_at(cur)
+	# Single-level lodges, like the karst, use a walking grid even under
+	# a roof. Bypassing it sends the return leg through a bed or wall.
+	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur) and not South.contains(cur) \
+			and not NorthPass.inside_gallery(cur) and not NorthPass.High.sheltered(cur) and coastal_island<=BoatTravel.Coast.INNER.size()) \
 		or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
 	# Inercia como un jugador: tras una pausa >0.5 s arranca desde parado, sin
 	# saltos bruscos de velocidad ni giros instantaneos.
@@ -16649,12 +16797,16 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		bot_nav_ref = world.get("bot_dry_nav")
 	if bot_nav_ref == null and world != null:
 		bot_nav_ref = world.get("wolf_nav")
-	var coastal_island:=BoatTravel.Navigation.island_at(cur)
 	var goal_island:=BoatTravel.Navigation.island_at(raw_goal)
 	var coastal_world := is_instance_valid(world) and is_instance_valid(world.get("east_rowboat"))
 	if coastal_island==0 and goal_island>0 and cur.x>600.0:
 		coastal_island=goal_island
 	var north_guide = world.get("north_nav") if is_instance_valid(world) else null
+	var south_guide = world.get("south_nav") if is_instance_valid(world) else null
+	var cur_south := south_guide != null and South.Roads.in_corridor(cur)
+	var goal_south := south_guide != null and South.Roads.in_corridor(goal)
+	if goal_south and not cur_south:
+		goal = SouthNavigation.gateway(cur,true)
 	# Ownership follows the physical corridor, not the small delivery radius.
 	# ENTRY/EXIT remain valid endpoints for the guide, but once the bot steps
 	# back into the Z=-500…-480 overlap the mainland grid must keep the goal;
@@ -16662,11 +16814,22 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	# radius that was meant only to make the handoff reachable.
 	var cur_north := north_guide != null and NorthNavigation.in_corridor(cur)
 	var goal_north := north_guide != null and NorthNavigation.in_corridor(goal)
-	if north_guide != null and (cur_north or goal_north):
+	var leaving_survey_water: bool = (cur_north or cur_south) and b.get("_act") == "water_escape" and b.has("_water_escape")
+	if leaving_survey_water:
+		# The guide is on dry land and can lead away from the closest shore.
+		bot_nav_ref = null
+	elif cur_south:
+		bot_nav_ref = south_guide
+		if not goal_south:
+			goal = SouthNavigation.gateway(goal)
+	elif north_guide != null and (cur_north or goal_north):
 		if cur_north:
 			bot_nav_ref = north_guide
 			if not goal_north:
-				goal = NorthNavigation.EXIT
+				goal = NorthPass.ROAD if West.contains(goal) else NorthNavigation.EXIT
+		elif West.contains(cur) and world.get("west_nav") != null:
+			bot_nav_ref = world.west_nav
+			goal = NorthNavigation.DAM_ENTRY
 		else:
 			# The mainland graph ends at Z=-500. Reach its last overlap first;
 			# on the next movement tick the corridor guide owns the connector.
@@ -16779,7 +16942,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 			depth_ahead = InterruptionManager.river_walk_depth(world,probe)
 			if depth_ahead > depth_next:
 				ahead_xz = probe
-	var deep_now: bool = leaving_sea or depth_cur > FORD_MAX_DEPTH
+	var deep_now: bool = leaving_sea or depth_cur > FORD_MAX_DEPTH or (leaving_survey_water and depth_cur > .02)
 	if not in_building_3d and (depth_next > FORD_MAX_DEPTH or (not nav_guided and depth_ahead > FORD_MAX_DEPTH)) and depth_cur <= FORD_MAX_DEPTH:
 		var surf_y := _ground_y(ahead_xz.x, ahead_xz.z, cur.y)
 		var ty := 0.375
@@ -17101,9 +17264,10 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 # Perception, diplomacy and memories are attached to a real actor, never
 # to a parked vehicle. Resolve the server proxy or local pilot by seat ID.
 func _bot_pilot_vehicle(actor: Node3D) -> Node3D:
-	var aircraft := FlightTravel.fleet(world)
-	for id in aircraft:
-		var craft = aircraft[id]
+	var vehicles := FlightTravel.fleet(world).values()
+	if world != null and world.get("ground_vehicles") is Dictionary:
+		vehicles.append_array(world.ground_vehicles.values())
+	for craft in vehicles:
 		if is_instance_valid(craft) and craft.occupant > 0 and _find_actor_by_peer_id(craft.occupant) == actor:
 			return craft
 	return null
@@ -23427,11 +23591,21 @@ func get_full_web_status() -> Dictionary:
 		landmarks_out.append({"kind": "summit_base", "label": "Base Cima", "pos": [snappedf(summit.x, 0.1), snappedf(summit.y, 0.1), snappedf(summit.z, 0.1)]})
 	# Keep the Cayo snapshot for older monitors.
 	var aircraft_out := {}
-	for heli in FlightTravel.fleet(world).values():
+	var trucks_out := {}
+	var vehicles := FlightTravel.fleet(world).values()
+	if world != null and world.get("ground_vehicles") is Dictionary:
+		vehicles.append_array(world.ground_vehicles.values())
+	for heli in vehicles:
 		if not is_instance_valid(heli):
 			continue
 		var hp: Vector3 = heli.global_position
-		aircraft_out[heli.boat_id] = {
+		var fleet := trucks_out if heli.road_vehicle else aircraft_out
+		fleet[heli.boat_id] = {
+			"kind": heli.vehicle_kind,
+			"fuel": ceili(heli.fuel),
+			"capacity": int(heli.fuel_capacity),
+			"reserve": ceili(heli.reserve),
+			"camper": heli.camper,
 			"pos": [snappedf(hp.x, 0.1), snappedf(hp.y, 0.1), snappedf(hp.z, 0.1)],
 			"rot": snappedf(heli.global_transform.basis.get_euler().y, 0.01),
 			"health": int(heli.health),
@@ -23440,6 +23614,23 @@ func get_full_web_status() -> Dictionary:
 			"landed": bool(heli.landed),
 			"occupied": int(heli.occupant) != 0,
 		}
+		if heli.vehicle_kind == "apache":
+			fleet[heli.boat_id]["ammo"] = heli.ammo
+	var boats_out := {}
+	if world != null:
+		var boats := [world.get("lake_rowboat")]
+		if world.get("east_boats") is Dictionary:
+			boats.append_array(world.east_boats.values())
+		for boat in boats:
+			if not is_instance_valid(boat):
+				continue
+			var at: Vector3 = boat.global_position
+			boats_out[boat.boat_id] = {
+				"kind": "cruiser" if boat.has_method("tow_boat") else ("sail" if boat.has_method("sailing_status") else "row"),
+				"pos": [snappedf(at.x, 0.1), snappedf(at.y, 0.1), snappedf(at.z, 0.1)],
+				"rot": snappedf(boat.rotation.y, 0.01),
+				"occupied": boat.occupant != 0 or (boat.has_method("_crew_count") and boat._crew_count() > 0),
+			}
 	# Jugadores humanos: el diccionario en Main es server_proxies (conectados)
 	# y proxy_by_client_id (desconectados en el mundo), mas net.players.
 	var players_out: Array = []
@@ -23579,6 +23770,8 @@ func get_full_web_status() -> Dictionary:
 		"landmarks": landmarks_out,
 		"helicopter": aircraft_out.get("rescue_helicopter", {}),
 		"helicopters": aircraft_out,
+		"ground_vehicles": trucks_out,
+		"boats": boats_out,
 		"players": players_out,
 		"bots": bots_out,
 		"teams": teams_out,

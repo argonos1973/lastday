@@ -68,13 +68,14 @@ for (const island of mapContext.COAST_MAP_FEATURES.islands) {
    'the unvisited '+island.name_en+' coastline fits the default map');
  }
 }
-for (const [x,z] of [...mapContext.COAST_MAP_FEATURES.north.trail, ...mapContext.COAST_MAP_FEATURES.north.lake,
+const north = mapContext.COAST_MAP_FEATURES.north;
+for (const [x,z] of [...north.trail, ...north.lake, ...north.pass, ...north.mine.galleries, ...north.river_banks,
   [mapContext.COAST_MAP_FEATURES.north.bounds[0],mapContext.COAST_MAP_FEATURES.north.bounds[1]],
   [mapContext.COAST_MAP_FEATURES.north.bounds[2],mapContext.COAST_MAP_FEATURES.north.bounds[3]],
   ...mapContext.COAST_MAP_FEATURES.north.river]) {
  const [sx,sy] = project(x,z);
  assert(sx>=0 && sx<=canvas.width && sy>=0 && sy<=canvas.height,
-  'the unvisited northern valley, coastal mountains and outflow fit the default map');
+  'the unvisited northern range, mines, coastal mountains and outflow fit the default map');
 }
 vm.runInContext("mapAuto=true", mapContext); // Auto framing is an explicit UI option.
 const aliveBot = {bot_id:901,name:'Bot',hp:100,pos:[10,0,20]};

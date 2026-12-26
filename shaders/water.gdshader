@@ -43,6 +43,8 @@ uniform vec4 sea_wave_a;
 uniform vec4 sea_wave_b;
 uniform float sea_seconds = 0.0;
 uniform float sea_state = 0.0;
+uniform int rotor_count = 0;
+uniform vec4 rotor_wash[6]; // XZ centre, footprint radius, thrust at the surface
 uniform vec2 sea_wind = vec2(1.0, 0.0);
 // Wind travel in metres, wrapped at 100 m. Scale only by whole hundredths
 // in repeating UVs, without rotating the travel vector or multiplying by TIME.
@@ -252,6 +254,29 @@ void fragment() {
         sea_ridge = sea_w*smoothstep(mix(.75,.49,sea_state),1.0,crest+(still_patch-.5)*1.18)
             *smoothstep(.035,.69,sea_state);
     }
+    // Short radial waves are finer than the sea's 8 m triangles. Perturb
+    // the refracting surface itself, without lifting boats or the shoreline.
+    float rotor_foam = 0.0;
+    for (int i = 0; i < rotor_count; i++) {
+        vec4 source = rotor_wash[i];
+        vec2 offset = p - source.xy;
+        float d2 = dot(offset,offset);
+        if (d2 > 9.0*source.z*source.z) { continue; }
+        float d = sqrt(d2);
+        vec2 outward = offset / max(.01,d);
+        float r = d / source.z;
+        float swirl = dot(broad.xy,outward)+.36*dot(slopes,outward.yx);
+        float ring = r+.082*swirl;
+        float power = source.w*(1.0-smoothstep(1.03,2.94,r))*smoothstep(.04,.5,r);
+        float wash = 1.0-smoothstep(.08,.58,abs(ring-.93));
+        float phase = d*2.95 - TIME*8.8 + swirl*1.55;
+        float wave = sin(phase)+.37*sin(phase*1.83+.76*broad.z);
+        vec2 push = outward*wave*(.23+.23*wash)+slopes*wash*.56;
+        world_normal = normalize(world_normal-vec3(push.x,0.,push.y)*power);
+        float crest = smoothstep(.41,1.1,wave);
+        float bubbles = smoothstep(.19,.73,mix(still_patch,river_patch,riv)+.26*broad.z);
+        rotor_foam = max(rotor_foam,power*(wash*(.37+.73*bubbles)+crest*(.38+.46*bubbles)));
+    }
     vec3 eye = normalize(INV_VIEW_MATRIX[3].xyz-world_pos);
     // Subpixel slopes at the horizon otherwise reflect the unlit underside
     // of the sky as black stripes. Preserve broad waves, filter their normals.
@@ -347,7 +372,7 @@ void fragment() {
         *river_flecks*smoothstep(.48,.67,patch)*smoothstep(.39,.60,broken)*(.27+shoal*.38);
     float sea_foam = sea_ridge*smoothstep(.45,.66,patch)*smoothstep(.37,.62,broken)*.48;
     float foam_on = mix(use_foam ? 1.0 : 0.0,1.0,riv*(use_river_flow ? 0.0 : 1.0));
-    float foam = clamp(max(sea_foam,bank_foam+stream_foam)*foam_on,0.0,1.0);
+    float foam = clamp(max(rotor_foam,max(sea_foam,bank_foam+stream_foam))*foam_on,0.0,1.0);
     if (foam > .005) {
         vec2 still_foam_uv = sea ? p*.21-sea_drift*.09+broad.xy*.052 : p*.14+vec2(TIME*.012,-TIME*.008);
         float cells = riv > .999 ? 0.0 : texture(foam_detail_texture,still_foam_uv).r;

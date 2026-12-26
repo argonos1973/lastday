@@ -1008,25 +1008,23 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 	var boat_scene := get_tree().current_scene
 	if is_host and boat_scene != null and boat_scene.has_method("occupied_boat"):
 		var boat = boat_scene.occupied_boat(id)
-		var aircraft = boat_scene.piloted_aircraft(id) if boat_scene.has_method("piloted_aircraft") else null
-		if boat != null or aircraft != null:
-			pos = aircraft.pilot_position() if aircraft != null else boat.global_position
-			var sailing: bool = aircraft == null and boat.has_method("rider_position")
+		var vehicle = boat_scene.occupied_vehicle(id) if boat_scene.has_method("occupied_vehicle") else null
+		if boat != null or vehicle != null:
+			pos = vehicle.rider_position(id) if vehicle != null else boat.global_position
+			var sailing: bool = vehicle == null and boat.has_method("rider_position")
 			var on_deck: bool = sailing and boat.standing_offset(id).is_finite()
-			if aircraft != null and aircraft.has_method("rider_position"):
-				pos = aircraft.rider_position(id)
-			elif sailing:
+			if sailing:
 				pos = boat.rider_position(id)
 			# The hull owns every position, but walking, facing and equipment
 			# belong to the sailor. Seated riders can only show a bite or sip.
 			sleeping = false
 			if not on_deck:
-				rot = aircraft.rotation.y if aircraft != null else boat.rotation.y + PI
+				rot = vehicle.rotation.y if vehicle != null else boat.rotation.y + PI
 				var awake: bool = sailing and not (boat.has_method("is_sleeping_aboard") and boat.is_sleeping_aboard(id))
 				var bottle := held_item in Item.DRINK_BOTTLES
 				var food := held_item.length() <= 48 and Item.is_food_visual_name(held_item)
 				if not awake or not ((anim == "drink" and bottle) or (anim == "eat" and food)):
-					anim = "idle" if aircraft != null else "rowing/Stroke"
+					anim = "idle" if vehicle != null else "rowing/Stroke"
 					held_item = ""
 				is_aiming = false
 				has_rifle = false
@@ -1356,7 +1354,8 @@ func broadcast_player_death(peer_id: int, pos: Vector3, rot: float, cause: Strin
 @rpc("any_peer", "reliable")
 func damage_player(target_peer_id: int, amount: float, weapon: String = "melee") -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	if not _accepts_client_request(sender):
+	# Only the simulated projectile or a live hull transition can cause these.
+	if not _accepts_client_request(sender) or weapon in ["apache", "explosion"]:
 		return
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_damage_player"):
@@ -1880,7 +1879,7 @@ func request_rowboat(action: String) -> void:
 			scene.east_rowboat.send_snapshot(sender)
 		return
 	var key := action.get_slice(":", 0)
-	if scene.has_method("piloted_aircraft") and scene.piloted_aircraft(sender) != null:
+	if scene.has_method("occupied_vehicle") and scene.occupied_vehicle(sender) != null:
 		return
 	if key.begins_with("east") or key.begins_with("west_"):
 		if not (west_boat_peers if key.begins_with("west_") else east_boat_peers).has(sender):

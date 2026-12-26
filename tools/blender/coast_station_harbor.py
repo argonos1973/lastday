@@ -774,6 +774,7 @@ SHORE_COLUMNS = [-12.0, -11.0, -10.0, -9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, 
                  0.0, 0.35, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.2, 4.0, 5.5, 8.0, 12.0, 19.0, 26.0]
 SHORE_ROW_STEP = 2.0
 DRESS_CHUNK = 100.0
+NORTH_APRON_Z = -640.0  # GameConst.MOUNTAIN_NORTH
 
 
 def _smooth(t):
@@ -842,6 +843,31 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
             # Winding reversed like MarCostero: upward normals or the berm is
             # invisible to rays and backface-culled in renders.
             faces.append((a, a + nx, a + nx + 1, a + 1))
+    # Between the last surveyed mountain row and the old beach the shifted
+    # inland column curves east of x=500. Carry both sheets back to the dry
+    # mainland slab, rather than exposing the six-metre containment floor.
+    apron = {}
+    for j in range(nz):
+        x, y, _ = verts[j * nx]
+        if -y >= NORTH_APRON_Z and x > 0:
+            apron[j] = len(verts)
+            verts.append((0.0, y, 0.10))
+            blend.append((1.0, 0.0, 0.0, 1.0))
+
+    def apron_faces(start, end, base):
+        result = []
+        for j in range(start, end):
+            if j not in apron:
+                continue
+            k = base[j]
+            a = (j - start) * nx
+            if j + 1 in apron:
+                result.append((k, base[j + 1], a + nx, a))
+            else:
+                result.append((k, a + nx, a))
+        return result
+
+    faces.extend(apron_faces(0, nz - 1, apron))
     me = bpy.data.meshes.new("PlayaContinental")
     # Uniform upward winding already; recalc_face_normals would flip the
     # whole open sheet to match Blender's "outside" heuristic.
@@ -884,6 +910,12 @@ def build_mainland_shore(collection, terrain_mat, rock_mat):
             for i in range(nx - 1):
                 a = j * nx + i
                 cfaces.append((a, a + nx, a + nx + 1, a + 1))
+        local_apron = {}
+        for j in range(r0, r1 + 1):
+            if j in apron:
+                local_apron[j] = len(ids)
+                ids.append(apron[j])
+        cfaces.extend(apron_faces(r0, r1, local_apron))
         cme = bpy.data.meshes.new("PlayaTramo_%02d" % chunk)
         cme.from_pydata([verts[k] for k in ids], [], cfaces)
         cme.update()
@@ -1101,13 +1133,15 @@ def build_beach_dressing(collection):
 
 def build_seabed_and_water(collection, sand_mat, sea_mat):
     """Blender-authored seabed & horizon skirt meshes so GDScript never builds procedural PlaneMesh/SurfaceTool."""
-    # Seabed under the whole playable sea, local to the coast origin (500, 0, 0):
-    # Keep the seabed at the old 175 m pitch. Only the last row is trimmed.
+    # The horizon has water but no depth buffer behind it. Carry the sand
+    # shelf past all three boundaries and taper into deep water out of play.
+    # This is only FondoMarino, never the collision sheet or the hull grid.
     width = islands.SEA_WIDTH
     pitch = 175.0
     rows = math.ceil(islands.SEA_LENGTH / pitch)
+    cols = round(width / 137.5)
     centre_z = (islands.SEA_Z_MIN + islands.SEA_Z_MAX) * 0.5
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=round(width / 137.5), y_subdivisions=rows, size=1.0,
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=cols+2, y_subdivisions=rows+4, size=1.0,
                                     location=(width * 0.5, -centre_z, -6.0))
     bed = bpy.context.object
     for c in list(bed.users_collection):
@@ -1115,9 +1149,11 @@ def build_seabed_and_water(collection, sand_mat, sea_mat):
     collection.objects.link(bed)
     bed.name = "FondoMarino"
     for vertex in bed.data.vertices:
-        row = round((0.5 - vertex.co.y) * rows)
-        vertex.co.y = centre_z - min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + pitch * row)
-    bed.scale = (width, 1.0, 1.0)
+        row = round((0.5 - vertex.co.y) * (rows+4)) - 2
+        col = round((0.5 + vertex.co.x) * (cols+2))
+        vertex.co.x = (min(col,cols)/cols-.5)*width + max(0,col-cols)*pitch
+        vertex.co.y = centre_z - min(islands.SEA_Z_MAX, islands.SEA_Z_MIN + pitch * row) - max(0,row-rows)*pitch
+        vertex.co.z -= 42.0 * max(0, col-cols-1, -row-1, row-rows-1)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     bed.data.materials.append(sand_mat)
     if not bed.data.uv_layers:
@@ -1158,7 +1194,12 @@ def build_water_meshes(collection, depth_fn, sea_mat):
     for gz in zrows:
         yb = -gz
         shore = 1.3 + islands.shore_shift(gz)
-        for xl in [shore + s for s in strip] + grid_x:
+        # At the northern headland the beach is 300 m east of the datum.
+        # Ease its offset out across open water instead of folding the first
+        # offshore cell back through the entire beach. Leave the mouth fixed.
+        shift = max(0.0, shore - 2.0) if gz < -500 else 0.0
+        rows = [xl + shift * max(0.0, (748.0-xl)/712.0) for xl in grid_x]
+        for xl in [shore + s for s in strip] + rows:
             d = float(depth_fn(500.0 + xl, gz))
             wet = max(0.0, min(1.0, d / 2.6))
             verts.append((xl, yb, 0.0))

@@ -1,5 +1,5 @@
 extends Resource
-## Immutable survey of the first northern valley. The same samples support
+## Joined immutable surveys of the northern range. The same samples support
 ## walking, projectiles, flight scans, bot routes and the client-only relief.
 ## Distances are world metres; the south row joins the existing Z=-640 apron.
 
@@ -7,18 +7,23 @@ const FILE := "res://assets/models/environment/north_terrain.res"
 const Trees = preload("res://scripts/FlightTrees.gd")
 const River = preload("res://scripts/NorthRiver.gd")
 const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
 
 const TILE := 256
 const STEP := 4
 const ROOT_SPACING := 3.45
 const FORAGE_CELL := 64.0
 const MUSHROOM_PREFIX := "mushroom_north_"
-const ORIGIN := Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)
+const RANGE_ORIGIN := Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)
+const ORIGIN := Vector2(GameConst.NORTH_VALLEY_WEST, GameConst.NORTH_FAR)
 const END := Vector2(GameConst.NORTH_EAST, GameConst.MOUNTAIN_NORTH)
 const COLUMNS := int((END.x - ORIGIN.x) / TILE)
 const ROWS := int((END.y - ORIGIN.y) / TILE)
 const NX := COLUMNS * TILE / STEP + 1
 const NZ := ROWS * TILE / STEP + 1
+const RANGE_COLUMNS := int((ORIGIN.x - RANGE_ORIGIN.x) / TILE)
+const RANGE_NX := RANGE_COLUMNS * TILE / STEP + 1
+const TOTAL_NX := RANGE_NX + NX - 1
 
 # The first pass is the continuation of the verified walking line behind
 # Cima. It then follows the valley floor northwest to the refuge meadow.
@@ -47,6 +52,8 @@ const LANDING := Vector2(-486,-1246)
 const CLEARING_RADIUS := 28.0
 
 @export var heights := PackedFloat32Array()
+@export var range_heights := PackedFloat32Array()
+@export var mine_collision: ConcavePolygonShape3D
 ## Baked centreline as (x, surveyed y, z), including the refuge end.
 @export var trail := PackedVector3Array()
 ## Sector -> FlightTrees variant -> packed (root x, y, z, model scale). The
@@ -55,12 +62,13 @@ const CLEARING_RADIUS := 28.0
 ## Fruit roots include the species index. Mushrooms use independent 64 m cells.
 @export var fruit_trees := PackedVector4Array()
 @export var mushrooms: Dictionary[Vector2i, PackedVector3Array] = {}
+@export var willows := PackedVector4Array()
 
 static func contains(p: Vector3) -> bool:
-	return p.x >= ORIGIN.x and p.x <= END.x and p.z >= ORIGIN.y and p.z <= END.y
+	return p.x >= RANGE_ORIGIN.x and p.x <= END.x and p.z >= ORIGIN.y and p.z <= END.y
 
 static func bounds() -> Rect2:
-	return Rect2(ORIGIN, END - ORIGIN)
+	return Rect2(RANGE_ORIGIN, END - RANGE_ORIGIN)
 
 static func sector_key(x: float, z: float) -> Vector2i:
 	return Vector2i(floori(x / TILE + .5), floori(z / TILE + .5))
@@ -176,7 +184,8 @@ static func in_passage(p: Vector3) -> bool:
 	return route_info(p.x,p.z).x < 42.0
 
 static func on_trail(p: Vector3, margin: float) -> bool:
-	return trail_distance(p.x,p.z) < TRAIL_HALF_WIDTH + margin
+	var width := TRAIL_HALF_WIDTH + margin
+	return Pass.distance_to_trail(p.x,p.z) < width or (p.x > REFUGE.x-width and trail_distance(p.x,p.z) < width)
 
 # Vegetation clearance for the visible walking corridor in the old map. The
 # mouth opens like a small forest junction, then narrows into the ordinary
@@ -194,9 +203,13 @@ static func route_clears_vegetation(pos: Vector3) -> bool:
 # itself stays bare. Returning a scale rather than a boolean lets the mouth be
 # a living forest clearing instead of a bulldozed yellow patch.
 static func route_grass_scale(pos: Vector3) -> float:
+	if pos.x < -500.0:
+		if Pass.mine_apron(pos.x,pos.z) or Pass.Airbase.cleared(pos.x,pos.z):
+			return 0.0
+		return smoothstep(1.25,3.25,Pass.distance_to_trail(pos.x,pos.z))
 	if pos.z > -230.0 or pos.z < GameConst.NORTH_FAR:
 		return 1.0
-	var best_scale := 1.0
+	var best_scale := smoothstep(1.25,3.25,Pass.High.trail_distance(pos.x,pos.z))
 	if pos.z >= GameConst.MOUNTAIN_NORTH - 12.0:
 		var info := route_info(pos.x,pos.z)
 		var clearance := route_clearance_width(info.y)
@@ -214,21 +227,27 @@ static func route_grass_scale(pos: Vector3) -> float:
 		best_scale = minf(best_scale,lerpf(.42,.82,smoothstep(1.35,access_clearance,access.x)))
 	return best_scale
 
+static func _lake_radius(angle: float) -> float:
+	return 1.0+.11*sin(angle*3.0+1.7)+.065*sin(angle*7.0-.4)+.04*cos(angle*5.0+2.1)
+
 static func lake_factor(x: float, z: float) -> float:
-	var offset := Vector2(x,z)-LAKE_CENTER
-	var angle := atan2(offset.y/LAKE_RADII.y,offset.x/LAKE_RADII.x)
-	var edge := 1.0 + .11*sin(angle*3.0+1.7) + .065*sin(angle*7.0-.4) + .04*cos(angle*5.0+2.1)
-	return Vector2(offset.x/LAKE_RADII.x,offset.y/LAKE_RADII.y).length()/edge
+	var offset := (Vector2(x,z)-LAKE_CENTER)/LAKE_RADII
+	return offset.length()/_lake_radius(offset.angle())
 
 static func in_lake(x: float, z: float) -> bool:
 	return lake_factor(x,z) < 1.0
 
+static func lake_rim(angle: float) -> Vector2:
+	return LAKE_CENTER+Vector2.from_angle(angle)*LAKE_RADII*_lake_radius(angle)
+
 static func surface_y(x: float, z: float) -> float:
-	var surface := LAKE_LEVEL if lake_factor(x,z) < 1.12 else -INF
+	var radius := lake_factor(x,z)
+	if radius < 1.0:
+		return LAKE_LEVEL
 	var river := River.sample(Vector2(x,z))
 	if not river.is_empty() and float(river.edge) < 0.0:
-		surface = maxf(surface,float(river.surface))
-	return surface
+		return river.surface
+	return LAKE_LEVEL if radius < 1.12 else -INF
 
 static func ford_at(p: Vector3) -> bool:
 	return River.ford_at(Vector2(p.x,p.z))
@@ -241,6 +260,12 @@ static func tree_transform(site: Vector4, variant: int) -> Transform3D:
 	return Transform3D(basis.scaled(Vector3.ONE*site.w),Vector3(site.x,site.y,site.z))
 
 static func helipad_near(goal: Vector3) -> Vector3:
+	if Vector2(goal.x-Pass.High.OBSERVATORY.x,goal.z-Pass.High.OBSERVATORY.z).length_squared() < 86*86:
+		return Pass.High.LANDING
+	if Pass.Airbase.inside(goal.x,goal.z):
+		return Pass.Airbase.VISITOR
+	if Vector2(goal.x-Pass.MINE.x,goal.z-Pass.MINE.z).length() <= 78.0:
+		return Pass.LANDING
 	var pad := Vector3(LANDING.x,0,LANDING.y)
 	if contains(goal) and Vector2(goal.x-pad.x,goal.z-pad.z).length() <= 46.0:
 		return pad
@@ -249,25 +274,31 @@ static func helipad_near(goal: Vector3) -> Vector3:
 static func clearing_at(x: float, z: float, margin := 0.0) -> bool:
 	var point := Vector2(x,z)
 	return point.distance_to(REFUGE) < CLEARING_RADIUS+margin \
-		or point.distance_to(LANDING) < CLEARING_RADIUS+margin
+		or point.distance_to(LANDING) < CLEARING_RADIUS+margin or Pass.mine_apron(x,z,margin) \
+		or Pass.Airbase.cleared(x,z,margin) or Pass.High.clearing(x,z,margin)
 
 func height(x: float, z: float) -> float:
-	var u := clampf((x-ORIGIN.x)/STEP,0,NX-1)
+	if x < ORIGIN.x and not range_heights.is_empty():
+		return _sample(range_heights,RANGE_NX,(x-RANGE_ORIGIN.x)/STEP,z)
+	return _sample(heights,NX,(x-ORIGIN.x)/STEP,z)
+
+static func _sample(grid: PackedFloat32Array, width: int, column: float, z: float) -> float:
+	var u := clampf(column,0,width-1)
 	var v := clampf((z-ORIGIN.y)/STEP,0,NZ-1)
-	var ix := mini(floori(u),NX-2)
+	var ix := mini(floori(u),width-2)
 	var iz := mini(floori(v),NZ-2)
-	var i := iz*NX+ix
+	var i := iz*width+ix
 	u -= ix
 	v -= iz
 	# HeightMapShape3D uses this diagonal; interpolation elsewhere would step
 	# through the collision surface at sharp valley edges.
 	if u+v <= 1.0:
-		return heights[i]+u*(heights[i+1]-heights[i])+v*(heights[i+NX]-heights[i])
-	i += NX+1
-	return heights[i]+(1.0-u)*(heights[i-1]-heights[i])+(1.0-v)*(heights[i-NX]-heights[i])
+		return grid[i]+u*(grid[i+1]-grid[i])+v*(grid[i+width]-grid[i])
+	i += width+1
+	return grid[i]+(1.0-u)*(grid[i-1]-grid[i])+(1.0-v)*(grid[i-width]-grid[i])
 
 func depth(p: Vector3) -> float:
-	if not contains(p):
+	if not contains(p) or p.x < ORIGIN.x:
 		return 0.0
 	var result := 0.0
 	if in_lake(p.x,p.z):
@@ -318,7 +349,7 @@ func allows_cover(p: Vector3) -> bool:
 # meadows rather than shaved clay. Only the hut pad and helicopter pad itself
 # remain bare enough to read as maintained ground.
 func allows_meadow_cover(p: Vector3) -> bool:
-	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z):
+	if not contains(p) or depth(p) > 0.0 or in_lake(p.x,p.z) or Pass.mine_apron(p.x,p.z) or Pass.Airbase.cleared(p.x,p.z) or Pass.High.clearing(p.x,p.z):
 		return false
 	if on_trail(p,-.18) or CoastTrail.distance(p.x,p.z) < 1.27:
 		return false
@@ -328,18 +359,32 @@ func allows_meadow_cover(p: Vector3) -> bool:
 	return slope_at(p.x,p.z) < .82
 
 func install_floor(world: Node3D) -> void:
-	assert(heights.size() == NX*NZ)
+	_install_grid(world,"NorthValleyFloor",ORIGIN,NX,heights)
+	if not range_heights.is_empty():
+		_install_grid(world,"NorthRangeFloor",RANGE_ORIGIN,RANGE_NX,range_heights)
+		var body := StaticBody3D.new()
+		body.name = "NorthMine"
+		body.position = Pass.MINE
+		body.collision_mask = 0
+		body.add_to_group("prop_collision")
+		var shape := CollisionShape3D.new()
+		shape.shape = mine_collision
+		body.add_child(shape)
+		world.add_child(body)
+
+static func _install_grid(world: Node3D, label: String, origin: Vector2, width: int, grid: PackedFloat32Array) -> void:
+	assert(grid.size() == width*NZ)
 	var body := StaticBody3D.new()
-	body.name = "NorthValleyFloor"
+	body.name = label
 	body.collision_mask = 3
 	var surface := HeightMapShape3D.new()
-	surface.map_width = NX
+	surface.map_width = width
 	surface.map_depth = NZ
-	surface.map_data = heights
+	surface.map_data = grid
 	var shape := CollisionShape3D.new()
 	shape.shape = surface
 	shape.scale = Vector3(STEP,1,STEP)
-	shape.position = Vector3(ORIGIN.x+(NX-1)*STEP*.5,0,ORIGIN.y+(NZ-1)*STEP*.5)
+	shape.position = Vector3(origin.x+(width-1)*STEP*.5,0,origin.y+(NZ-1)*STEP*.5)
 	body.add_child(shape)
 	world.add_child(body)
 
@@ -351,11 +396,35 @@ func tree_positions() -> Array:
 				result.append(Vector3(site.x,site.y,site.z))
 	return result
 
-func water_hit(origin: Vector3, end: Vector3) -> Vector3:
+# The outflow crosses the survey boundary at the ford and continues over
+# RiverTerrain. Use one water line on both sides, not a box per section.
+static func near_watercourse(p: Vector3, reach: float) -> bool:
+	if p.x < ORIGIN.x or p.z < ORIGIN.y or p.z > River.POINTS[-1].z + River.BANK + reach:
+		return false
+	if lake_factor(p.x,p.z) < 1.12:
+		return true
+	var river := River.sample(Vector2(p.x,p.z))
+	return not river.is_empty() and river.edge <= reach + .1
+
+static func water_hit(origin: Vector3, end: Vector3) -> Vector3:
+	if origin.y <= end.y:
+		return Vector3.INF
 	var steps := maxi(1,ceili(origin.distance_to(end)/(STEP*.25)))
 	for i in range(1,steps+1):
 		var p := origin.lerp(end,float(i)/steps)
-		if depth(p) > .02 and p.y <= surface_y(p.x,p.z)+.08:
+		var level := surface_y(p.x,p.z)
+		if not is_finite(level) or p.y > level+.001:
+			continue
+		# Refine the first submerged metre of the ray. Using its endpoint
+		# instead can anchor a refill below the bed or past arm's reach.
+		var a := origin.lerp(end,float(i-1)/steps)
+		for j in 6:
+			var mid := a.lerp(p,.5)
+			if mid.y > surface_y(mid.x,mid.z):
+				a = mid
+			else:
+				p = mid
+		if absf(p.y-surface_y(p.x,p.z)) < .025:
 			return p
 	return Vector3.INF
 

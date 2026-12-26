@@ -96,7 +96,8 @@ const server = http.createServer((req,res)=>{
           return sx>0 && sx<c.width && sy>0 && sy<c.height;
         };
         return {
-          framed:north.trail.every(inside) && north.coast_trails.every(line=>line.every(inside)) && north.lake.every(inside),
+          framed:north.trail.every(inside) && north.coast_trails.every(line=>line.every(inside)) && north.lake.every(inside)
+            && north.river_banks.every(inside) && north.river.every(inside),
           lake:read(-552,-1135),
           trail:read(-248,-900),
           rim:read(-875,-750),
@@ -119,6 +120,144 @@ const server = http.createServer((req,res)=>{
       assert(northProbe.mountain[1]>northProbe.mountain[2], "vegetated coastal mountains visible");
       assert(northProbe.coastTrail[0]>northProbe.coastTrail[1] && northProbe.coastTrail[1]>northProbe.coastTrail[2], "coastal footpath visible");
       await card.screenshot({path:`${output}/north-${lang}.png`});
+      async function checkRange(suffix) {
+        await page.locator("#mapRange").click();
+        const range = await page.evaluate(() => {
+          const n = COAST_MAP_FEATURES.north, c = mapCanvas, ctx = c.getContext("2d");
+          const project = makeMapToScreen(c.width,c.height);
+          const inside = p => {
+            const [x,y] = project(...p);
+            return x>0 && y>0 && x<c.width && y<c.height;
+          };
+          const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
+          return {framed:[...n.pass,...n.pumps,...n.trail,...n.mine.galleries,n.mine.landing].every(inside),
+            mine:read(n.mine.site), wood:read([-2600,-960]), detail:c.classList.contains("north-detail")};
+        });
+        assert(range.framed && range.detail && range.wood[1]>range.wood[2], "forested pass and both ends fit");
+        assert(range.mine[0]>range.mine[2], "mine marker on the crossing");
+        await card.screenshot({path:`${output}/range${suffix}-${lang}.png`});
+        await page.locator("#mapMine").click();
+        const detail = await page.evaluate(() => {
+          const n = COAST_MAP_FEATURES.north, c = mapCanvas, ctx = c.getContext("2d");
+          const project = makeMapToScreen(c.width,c.height);
+          const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
+          const g = n.mine.galleries;
+          return {entrances:[read(g[1]),read(g.at(-2))], pump:read(n.pumps[1]),
+            separation:project(...g[1])[0]-project(...g.at(-2))[0],
+            selected:document.querySelector("#mapMine").getAttribute("aria-pressed")};
+        });
+        assert(detail.selected==="true" && detail.separation>55 && detail.entrances.every(([r,g,b])=>r>g && g>b),
+          "two distinct marked mine entrances even on a phone");
+        assert(detail.pump[2]>detail.pump[0] && detail.pump[1]>detail.pump[0],"water pump visible by the mine");
+        await card.screenshot({path:`${output}/mine${suffix}-${lang}.png`});
+        await page.locator("#mapLince").click();
+        // Supply vehicles through status.json, not by painting over the page.
+        const base = await page.evaluate(() => COAST_MAP_FEATURES.north.airbase);
+        const fleet = (kind,points) => Object.fromEntries(points.map(([x,z],i) =>
+          [`${kind}_${i+1}`,{kind,pos:[x,94,z],rot:0,landed:true}]));
+        const prior = current;
+        current = {...prior,
+          helicopters:{...prior.helicopters,...fleet("apache",base.pads.slice(1))},
+          ground_vehicles:{...prior.ground_vehicles,...fleet("humvee",base.parking)}};
+        await page.waitForFunction(() => lastMapData?.helicopters?.apache_3 && lastMapData.ground_vehicles?.humvee_2);
+        const lince = await page.evaluate(() => {
+          const b = COAST_MAP_FEATURES.north.airbase, c = mapCanvas;
+          const project = makeMapToScreen(c.width,c.height);
+          const inside = p => {
+            const [x,y] = project(...p);
+            return x>0 && y>0 && x<c.width && y<c.height;
+          };
+          const ctx = c.getContext("2d");
+          const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
+          return {fit:[...b.corners,...b.gates,...b.parking,...b.pads].every(inside),
+            gunships:b.pads.slice(1).map(read), trucks:b.parking.map(read)};
+        });
+        assert(lince.fit && lince.gunships.every(([r,g,b])=>r>g && g>b) &&
+          lince.trucks.every(([r,g,b])=>g>r && g>b), "Lince: access, three Apaches and two Humvees");
+        await card.screenshot({path:`${output}/lince${suffix}-${lang}.png`});
+        current = prior;
+      }
+      async function checkFrontier(suffix) {
+        for (const region of ["observatorio","llanuras","ferrera","aeropuerto","pantano","archipielago"]) {
+          await page.locator(`[data-region="${region}"]`).click();
+          const probe = await page.evaluate(region => {
+            const {north:n,plains:p,islands,shore,pier} = COAST_MAP_FEATURES;
+            const c=mapCanvas, ctx=c.getContext("2d"), screen=makeMapToScreen(c.width,c.height);
+            function inside(point) {
+              const [x,y]=screen(...point);
+              return x>0 && y>0 && x<c.width && y<c.height;
+            }
+            function read(point) {
+              return Array.from(ctx.getImageData(...screen(...point).map(Math.floor),1,1).data);
+            }
+            const [x,z,w,h]=p.runway;
+            const points = {
+              observatorio:[...n.high.trails.flat(),...n.high.huts,n.high.pad],
+              llanuras:[...p.roads.flat(),...p.tracks.flat(),...shore.filter(([,z])=>z>=pier.pos[1])],
+              ferrera:[...p.blocks,...p.bays,p.pads[0]],
+              aeropuerto:[...p.hangars,p.tower,p.terminal,[x-w,z-h],[x+w,z+h]],
+              pantano:[...p.banks,...p.tracks[1]],
+              archipielago:[pier.pos,...islands.flatMap(i=>i.points)]
+            }[region];
+            const colors = {
+              observatorio:[n.high.observatory], llanuras:[p.stops[6]], ferrera:[p.fuel[0],p.pumps[0]],
+              aeropuerto:[[x-210,z],[x+245,z]], pantano:[[-1300,3900],[-2000,4032]],
+              archipielago:islands.slice(5).map(i=>i.center)
+            }[region].map(read);
+            return {framed:mapView.region===region && c.height===c.clientHeight && points.every(inside), colors};
+          },region);
+          assert(probe.framed,`${region} fits ${lang}${suffix}`);
+          if (region==="observatorio") assert(probe.colors[0][0]>probe.colors[0][2],"station marker");
+          if (region==="ferrera") assert(probe.colors[0][0]>probe.colors[0][2] && probe.colors[1][2]>probe.colors[1][0],"fuel and water");
+          if (region==="aeropuerto") assert(probe.colors.every(([r,g,b])=>r>55 && b>55 && Math.abs(g-b)<35),"runway on both sides");
+          if (region==="pantano") assert(probe.colors.every(([r,g,b])=>b>g && g>r),"marsh channels");
+          if (region==="archipielago") assert(probe.colors.every(([r,g,b])=>g>r && g>b),"outer island interiors");
+          await card.screenshot({path:`${output}/${region}${suffix}-${lang}.png`});
+        }
+        const select = page.locator("#mapIsland");
+        const options = await select.locator("option").allTextContents();
+        assert.equal(options.length,12);
+        assert.equal(options.at(-1),lang==="es"?"Isla del Horizonte":"Horizon Isle");
+        await select.selectOption("isla-alisos");
+        const sampleInlet = () => page.evaluate(() => {
+          const c=mapCanvas, ctx=c.getContext("2d"), project=makeMapToScreen(c.width,c.height);
+          const read=(x,z)=>Array.from(ctx.getImageData(...project(x,z).map(Math.floor),1,1).data);
+          return {sea:read(2718,610.5),tips:[read(2718,550),read(2718,650)],berth:read(2698,610)};
+        });
+        const before = await sampleInlet();
+        const prior = current;
+        current = {...prior,boats:{...prior.boats,eastlarge:{kind:"cruiser",pos:[2698,.265,610],rot:0}}};
+        await page.waitForFunction(() => lastMapData?.boats?.eastlarge?.pos[0]===2698);
+        const inlet = await sampleInlet();
+        assert(inlet.sea[2]>inlet.sea[0] && inlet.tips.every(([r,g,b])=>g>b),"Alisos cove is open to the sea");
+        assert(inlet.berth[2]-before.berth[2]>100,"live cruiser in front of the inlet");
+        await card.screenshot({path:`${output}/alisos${suffix}-${lang}.png`});
+        current = prior;
+        await select.selectOption("isla-horizonte");
+        const close = await page.evaluate(() => {
+          const island = COAST_MAP_FEATURES.islands.at(-1), c=mapCanvas, ctx=c.getContext("2d");
+          const project=makeMapToScreen(c.width,c.height);
+          const [r,g,b]=ctx.getImageData(...project(...island.pump).map(Math.floor),1,1).data;
+          return mapView.region==="isla-horizonte" && mapView.halfSpan<200 && b>r && g>r &&
+            [...island.points,island.pad,island.hut,island.pump].every(p=>{
+              const [x,y]=project(...p);
+              return x>0 && y>0 && x<c.width && y<c.height;
+            });
+        });
+        assert(close, "island, landing and potable water visible");
+        await card.screenshot({path:`${output}/horizonte${suffix}-${lang}.png`});
+        const zoom = await page.evaluate(() => {
+          const c=mapCanvas, rect=c.getBoundingClientRect();
+          const x=c.width*.38, y=c.height*.72;
+          const before=_screenToWorld(x,y), span=mapView.halfSpan;
+          c.dispatchEvent(new WheelEvent("wheel",{clientX:rect.left+rect.width*.38,clientY:rect.top+rect.height*.72,deltaY:-1}));
+          const after=_screenToWorld(x,y);
+          return !mapView.region && mapView.halfSpan<span && Math.hypot(before[0]-after[0],before[1]-after[1])<1;
+        });
+        assert(zoom,"manual zoom keeps the island point under the cursor");
+      }
+      await checkRange("");
+      await checkFrontier("");
       await page.locator("#mapSouth").click();
       const valley = await page.evaluate(() => {
         const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d");
@@ -156,6 +295,10 @@ const server = http.createServer((req,res)=>{
       const mobile = await card.boundingBox();
       assert(mobile.x>=0 && mobile.x + mobile.width<=390, "mobile map and controls fit the viewport");
       await card.screenshot({path:`${output}/south-mobile-${lang}.png`});
+      await page.locator("#mapNorth").click();
+      await card.screenshot({path:`${output}/north-mobile-${lang}.png`});
+      await checkRange("-mobile");
+      await checkFrontier("-mobile");
       await page.locator("#mapDam").click();
       const dam = await page.evaluate(() => {
         const project = makeMapToScreen(mapCanvas.width,mapCanvas.height), ctx = mapCanvas.getContext("2d");
@@ -188,14 +331,15 @@ const server = http.createServer((req,res)=>{
           return Array.from(ctx.getImageData(Math.round(sx),Math.round(sy),1,1).data);
         };
         return {
-          framed:inside(pier.pos) && inside(shore.at(-1)) && south.road.every(inside),
+          framed:inside(pier.pos) && shore.filter(([,z])=>z>=pier.pos[1] && z<=south.bounds[3]).every(inside)
+            && south.road.every(inside),
           // Read the water just beyond the strand, clear of the offshore name.
           coast:shore.filter(([,z])=>z>=860 && z<=1172).map(([x,z])=>({
             z,sand:read(x-beach_width/2,z),sea:read(x+14,z),land:read(x-55,z)
           }))
         };
       });
-      assert(beach.framed && beach.coast.length>=38, "south coast view includes pier, road and full beach");
+      assert(beach.framed && beach.coast.length>=38, "valley detail includes pier, road and the full farm beach");
       for (const {z,sand,sea,land} of beach.coast) {
         assert(sand[0]>sand[2] && sand[0]>30, "continuous dry sand at "+z);
         assert(sea[2]>sea[0] && sea[1]>sea[0], "continuous sea at "+z);

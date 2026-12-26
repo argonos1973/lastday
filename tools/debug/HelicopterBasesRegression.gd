@@ -8,6 +8,8 @@ const Coast = preload("res://scripts/EastCoast.gd")
 const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 const North = preload("res://scripts/NorthTerrain.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
+const South = preload("res://scripts/SouthSites.gd")
 const DT := .05
 
 class LocalManager extends Flights.TestManager:
@@ -31,8 +33,8 @@ func run() -> void:
 	var cay = world.rescue_helicopter
 	var summit = world.vessel_by_id(H.SUMMIT_ID)
 	var city = world.vessel_by_id(H.CITY_ID)
-	check(cay != null and summit != null and city != null and world.helicopters.size() == 3
-		and world.vessel_by_id("unknown_helicopter") == null, "Three registered aircraft, no fallback for unknown IDs")
+	check(cay != null and summit != null and city != null and world.helicopters.size() == 6
+		and world.vessel_by_id("unknown_helicopter") == null, "Three transports and three Apaches, no fallback for unknown IDs")
 	if failures == 0:
 		check(cay.name == "RescueHelicopter" and cay.position.distance_to(Coast.Military.HELIPAD) < .03,
 			"Cayo retains its original spawn and RPC path")
@@ -60,8 +62,18 @@ func run() -> void:
 			_west(world, mgr, [city_gate, peak_gate])
 			if failures == 0:
 				_wet_pilot(world, summit)
-		elif "--north" in OS.get_cmdline_user_args():
-			await _north(world, mgr, peak_gate)
+		elif "--dam" in OS.get_cmdline_user_args() or "--observatory" in OS.get_cmdline_user_args() or "--vega" in OS.get_cmdline_user_args():
+			# A helicopter parked by a previous expedition must return to
+			# Valdebruma, not fly the Cima approach backwards.
+			var pad: Vector3 = summit.scan_landing(West.POWER+West.PAD,8.0,0.0,true)
+			check(pad.is_finite(),"Usable departure pad by the dam")
+			if pad.is_finite():
+				summit.restore_state({"pos":[pad.x,pad.y,pad.z]})
+				await physics_frame
+				check(summit.position.distance_to(pad)<.1,"Restore the parked helicopter at Valdebruma")
+				await _survey_roundtrip(world, mgr, pad+Vector3(6,0,4), true)
+		elif "--north" in OS.get_cmdline_user_args() or "--mine" in OS.get_cmdline_user_args():
+			await _survey_roundtrip(world, mgr, peak_gate, "--mine" in OS.get_cmdline_user_args())
 		elif "--routes" in OS.get_cmdline_user_args():
 			_routes(world, mgr, [city_gate, peak_gate])
 		else:
@@ -199,21 +211,27 @@ func _west(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 				return
 
 
-func _north(world: World, mgr: SurvivorBotManager, start: Vector3) -> void:
-	# A complete autopilot expedition through the northern air corridor: board
-	# at Cima, enter below the existing ceiling, land in the refuge clearing,
-	# walk out and return to the original pad without lowering the perimeter.
+func _survey_roundtrip(world: World, mgr: SurvivorBotManager, start: Vector3, mine: bool) -> void:
 	var heli: H = world.helicopters[H.SUMMIT_ID]
 	var pad := heli.position
 	var b := _explorer(mgr,1,start)
-	var goal := Vector3(North.REFUGE.x,0,North.REFUGE.y)
+	var goal := Pass.MINE+Vector3(0,0,-Pass.DEEP) if mine else Vector3(North.REFUGE.x,0,North.REFUGE.y)
+	var high := "--observatory" in OS.get_cmdline_user_args()
+	var airport := "--vega" in OS.get_cmdline_user_args()
+	if high:
+		goal = Pass.High.OBSERVATORY
+	if airport:
+		goal = South.TERMINAL
 	goal.y = world._get_exact_ground_y(goal.x,goal.z)
 	b._act = "explore"
 	b.explore_target = goal
 	b.vstats.body_temperature = 36.6
 	mgr._move_bot_towards(b,goal,3.5,.1,"walk")
-	check(b.has("_flight_journey"),"The northern refuge goal engages the helicopter from Cima")
+	check(b.has("_flight_journey"),"Survey destination engages the helicopter from %s: %s" % [pad,goal])
 	var visited := false
+	var from_dam := West.contains(pad) and not airport
+	var dam_pass := [false,false]
+	var easternmost := pad.x
 	var elapsed := 0.0
 	var landing := Vector3.INF
 	var highest := 0.0
@@ -233,23 +251,35 @@ func _north(world: World, mgr: SurvivorBotManager, start: Vector3) -> void:
 		highest = maxf(highest,heli.position.y)
 		var trip: Dictionary = b.get("_flight_journey",{})
 		var stage: String = trip.get("stage","done")
+		if from_dam and stage == "cruise":
+			easternmost = maxf(easternmost,heli.position.x)
+			var gate: Vector3 = Pass.AIR_GATES[-1]
+			if Vector2(heli.position.x-gate.x,heli.position.z-gate.z).length() < 32.0:
+				dam_pass[int(trip.returning)] = true
 		if stage == "cruise" and cruise_target == 0.0:
 			cruise_target = float(trip.get("cruise_alt",0.0))
 		if stage != last_stage:
-			print("NORTH AIR %.1f stage=%s heli=%s bot=%s" % [elapsed,stage,heli.position,b.pos])
+			print(("SOUTH" if airport else "NORTH")+" AIR %.1f stage=%s heli=%s bot=%s" % [elapsed,stage,heli.position,b.pos])
 			last_stage = stage
 		if stage == "ashore":
 			landing = heli.position
-			visited = visited or b.proxy.position.distance_to(goal) < 8.0
-	var clearing := Vector3(North.LANDING.x,0,North.LANDING.y)
+			visited = visited or b.proxy.position.distance_to(goal) < (3.0 if mine else 8.0)
+	var clearing := Pass.LANDING if mine else Vector3(North.LANDING.x,0,North.LANDING.y)
+	if high:
+		clearing = Pass.High.LANDING
+	if airport:
+		clearing = South.Roads.AIRPAD
+	if from_dam:
+		check(dam_pass[0] and dam_pass[1] and easternmost < Pass.LANDING.x+40,
+			"Both legs cross the dam saddle without a detour to Cima: %s, east %.1f" % [dam_pass,easternmost])
 	check(visited and landing.is_finite() and Vector2(landing.x-clearing.x,landing.z-clearing.z).length() < 8.0,
-		"Autopilot lands in the northern clearing: "+str(landing))
+		"Autopilot lands in the clearing: "+str(landing))
 	check(highest <= H.ALTITUDE_LIMIT + .1 and cruise_target <= 150.0 and highest < cruise_target + 3.0,
-		"Northern corridor stays below the existing ceiling without skimming the rim (max %.1f, cruise %.1f)" % [highest,cruise_target])
+		"Flight stays below the existing ceiling without skimming the rim (max %.1f, cruise %.1f)" % [highest,cruise_target])
 	check(not b.has("_flight_journey") and heli.landed and heli.position.distance_to(pad) < 3.0
 		and heli.occupant == 0 and heli.reserved_by == 0 and heli.health == H.MAX_HEALTH
 		and b.pos.is_equal_approx(b.proxy.global_position) and b.thirst > 0.0 and b.health >= 65.0,
-		"Autopilot completes the northern round trip in %.1fs: heli=%s bot=%s rejection=%s" %
+		"Autopilot completes the round trip in %.1fs: heli=%s bot=%s rejection=%s" %
 		[elapsed,heli.position,b.pos,b.get("_flight_last_rejection",{})])
 
 func _wet_pilot(world: World, heli: H) -> void:
@@ -321,16 +351,28 @@ func _routes(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 			"A survivor without enough water for the return does not depart for Aguja")
 		b.thirst = 100.0
 		b.vstats.thirst = b.thirst
-		for goal: Vector3 in Coast.ISLANDS + [inland]:
+		var destinations := Coast.INNER.duplicate()
+		for j in Coast.Supplies.OUTER.size():
+			destinations.append(Coast.Supplies.hut(j))
+		for goal: Vector3 in destinations + [inland]:
 			b.erase("_flight_retry_until")
+			b.erase("_flight_last_rejection")
 			b["_act"] = "explore"
 			b.explore_target = goal
+			var island := Navigation.island_at(goal)
+			if island == Coast.ISLANDS.size() or (i == 1 and island == Coast.ISLANDS.size()-1):
+				b.proxy.set_meta("saved_inventory",[])
+				check(not mgr.flight_travel.can_visit(mgr,b,goal),
+					"%s needs a water reserve to return from %s" % [heli.name,goal])
+				b.proxy.set_meta("saved_inventory",[
+					{"name":"Botella de agua llena","type":"water","quantity":1,"use_value":45.0,"weight":.6}])
 			mgr._move_bot_towards(b, goal, 3.5, DT, "walk")
 			_finish_leg(mgr, b, heli)
 			check(b.get("_flight_journey", {}).get("stage") == "ashore" and heli.landed and heli.occupant == 0
 				and Navigation.island_at(b.pos) == Navigation.island_at(goal) and heli.position.distance_to(goal) < 92.0
 				and absf(heli.position.y - world._get_ground_height(heli.position)) < .65
-				and not mgr._bot_stranded_at_sea(b), "%s landed on terrain near %s: %s" % [heli.name, goal, heli.position])
+				and not mgr._bot_stranded_at_sea(b), "%s landed on terrain near %s: %s, rejection=%s" %
+				[heli.name, goal, heli.position,b.get("_flight_last_rejection",{})])
 			if failures:
 				return
 			if goal in [Coast.CAY, Coast.SALT_ISLAND]:
@@ -409,7 +451,8 @@ func _bot_flights(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 	if failures:
 		return
 	var status := mgr.get_full_web_status()
-	check(status.helicopters.size() == 3 and not status.helicopter.occupied
+	check(status.helicopters.size() == 6 and not status.helicopter.occupied
+		and status.helicopters.apache_1.kind == "apache" and not status.helicopters.apache_1.occupied
 		and status.helicopters[H.SUMMIT_ID].occupied and status.helicopters[H.CITY_ID].occupied,
 		"The monitor distinguishes simultaneous flights from the stationary Cayo aircraft")
 	world.helicopters[H.CITY_ID].apply_hull_damage(100, 2)
@@ -444,7 +487,12 @@ func _bot_flights(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 		"Neither automated flight used or damaged the Cayo aircraft")
 
 func _finish_leg(mgr: SurvivorBotManager, b: Dictionary, heli: H) -> void:
-	for tick in 5000:
+	# Horizonte lies over 5 km from the old bases. Keep a hard deadline,
+	# allowing for the actual cruise time in addition to climb and descent.
+	var trip: Dictionary = b.get("_flight_journey",{})
+	var destination: Vector3 = trip.get("destination",heli.position)
+	var limit := 180.0 + heli.position.distance_to(destination)/mgr.flight_travel.CRUISE_SPEED
+	for tick in ceili(limit/DT):
 		mgr.flight_travel.tick(mgr, b, DT)
 		heli._physics_process(DT)
 		if not b.has("_flight_journey") or b._flight_journey.stage == "ashore":

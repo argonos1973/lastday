@@ -4,6 +4,7 @@ extends Resource
 ## the irregular eastern edge hands swimmers and boats to the imported beach.
 const FILE := "res://assets/models/environment/north_coast_terrain.res"
 const Trees = preload("res://scripts/FlightTrees.gd")
+const Survey = preload("res://scripts/SurveyGrid.gd")
 const Coastland = preload("res://scripts/CoastLandscape.gd")
 const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
 
@@ -39,11 +40,7 @@ static func sector_key(x: float, z: float) -> Vector2i:
 	return Vector2i(floori(x / TILE + .5), floori(z / TILE + .5))
 
 static func tree_transform(site: Vector4, variant: int) -> Transform3D:
-	var rotation := fposmod(site.x*12.31+site.z*5.71,TAU)
-	var basis := Basis(Vector3.UP,rotation)
-	if variant < Trees.PINE:
-		basis *= Basis(Vector3.RIGHT,-PI*.5)
-	return Transform3D(basis.scaled(Vector3.ONE*site.w),Vector3(site.x,site.y,site.z))
+	return Survey.tree_transform(site,variant)
 
 func height(x: float, z: float) -> float:
 	var u := clampf((x-ORIGIN.x)/STEP,0,NX-1)
@@ -106,18 +103,7 @@ func tree_positions() -> Array:
 	return result
 
 func index_trees(world, server: bool) -> void:
-	var trunks := []
-	for sector: Dictionary in trees.values():
-		for variant: int in sector:
-			for site: Vector4 in sector[variant]:
-				var xf := tree_transform(site,variant)
-				world._register_batched_tree(variant,xf,true)
-				world._alpine_forest.heights[xf.origin] = site.w*Trees.TOP[variant]
-				if not server:
-					trunks.append(xf.origin)
-	world._alpine_forest.index_harvest(world)
-	if not server:
-		world._create_forest_collision(trunks)
+	Survey.index_stands(world,server,trees)
 
 func tree_blocked(world, p: Vector3, margin: float, origin: Vector2) -> bool:
 	var first: Vector2i = world._tree_grid_key(p-Vector3.ONE*(1+absf(margin)))

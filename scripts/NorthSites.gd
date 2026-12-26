@@ -3,6 +3,11 @@ extends RefCounted
 ## exists on the HP as well; scanned art is client-only.
 
 const North = preload("res://scripts/NorthTerrain.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
+const High = Pass.High
+const Sites = High.Sites
+const Camp = preload("res://scripts/MilitaryCamp.gd")
+const Supplies = preload("res://scripts/CoastSupplies.gd")
 const HUT := "res://assets/external/realistic/root_glb/hiking_hut_-_scan.glb"
 const HUT_POS := Vector3(-526.0,0.0,-1238.0)
 const HUT_YAW := 118.0
@@ -30,6 +35,106 @@ static func populate(world, server: bool) -> void:
 	_install_trail_marker(world,server)
 	_install_coast_trail_marker(world,server)
 	_supplies(world)
+	if world.has_node("NorthMine"):
+		_mining_route(world,server)
+		_high_route(world,server)
+		Pass.Airbase.install(world,server)
+		for gate: Vector3 in Pass.Airbase.JUNCTIONS:
+			_install_marker(world,server,"LinceSign",gate+Vector3(7,0,14),180,
+				[["BASE LINCE",1.68],["HELIPUERTO",1.30]])
+		var depot := Pass.Airbase.ORIGIN + Vector3(65,.035,38)
+		for item: Dictionary in [
+			{"id":"lince_ration","name":"Lata de comida","type":"food","weight":.35,"use":32.0,
+				"paths":[world.CANNED_FOOD_LOW_MODEL],"scale":.0005,"pos":depot+Vector3.RIGHT},
+			{"id":"lince_bottle","name":"Botella de plastico","type":"misc","weight":.1,"use":0.0,
+				"paths":[world.PLASTIC_BOTTLE_MODEL],"scale":.02,"pos":depot+Vector3.LEFT},
+		]:
+			item.merge({"qty":1,"rot":Vector3.ZERO,"fixed_floor":true,"floor_y":Pass.Airbase.ORIGIN.y+.01})
+			world._create_pickup_item(item)
+
+static func _high_route(world, server: bool) -> void:
+	for i in High.BENCHES.size():
+		var stop: Vector3 = High.BENCHES[i]
+		var at := stop+High.HUT_OFFSET
+		var key := "sierra_%d" % (i+1)
+		Sites.cabin(world,server,"ForestLodge%d" % (i+1),at)
+		Sites.provisions(world,key,at+Vector3(2,0,-1))
+		Supplies.hand_pump(world,server,key,stop+High.PUMP_OFFSET,"north_pump_")
+		var timber := Sites.structure(world,"TimberRack%d" % (i+1),stop+Vector3(9,0,13))
+		Sites.solid(timber,Vector3(0,.81,0),Vector3(2.25,1.62,5.5))
+		if not server:
+			Sites.Art.place(timber,"TimberRack",Vector3.ZERO,0,350)
+	for branch: Array in [High.LAKE,High.RIDGE,High.LINCE,High.WEST]:
+		_install_marker(world,server,"UpperPassSign",branch[0]+Vector3(4,0,-6),0,
+			[["ALTA SIERRA",1.68],["OBSERVATORIO",1.30]])
+	_install_marker(world,server,"LookoutSign",High.LOOKOUT[0]+Vector3(6,0,-5),0,[["MIRADOR",1.68]])
+	_install_marker(world,server,"SummitPost",High.LOOKOUT[-1]+Vector3(-2,0,-2),0,[["PENA ALTA",1.68],["159 m",1.30]])
+	var station := Sites.structure(world,"Observatory",High.OBSERVATORY)
+	for i in 16:
+		var yaw := i*PI/8
+		var wall := Vector3(0,2.9,-8).rotated(Vector3.UP,yaw)
+		if i == 0:
+			Sites.solid(station,wall+Vector3.UP*1.6,Vector3(3.25,2.6,.35))
+		else:
+			Sites.solid(station,wall,Vector3(3.25,5.8,.35),yaw)
+	Sites.solid(station,Vector3(0,1,5.85),Vector3(4.37,2,1.05))
+	for spec in [[5.76,.93,8.4],[6.69,3.5,6.82],[10.19,2.7,4.67],[12.89,8.15,.84]]:
+		var roof := CylinderShape3D.new()
+		roof.radius = spec[2]
+		roof.height = spec[1]
+		var collider := CollisionShape3D.new()
+		collider.position.y = spec[0]+spec[1]*.5
+		collider.shape = roof
+		station.add_child(collider)
+	Sites.provisions(world,"observatory",High.OBSERVATORY+Vector3(-3,0,1))
+	Supplies.hand_pump(world,server,"observatory",High.STATION_PUMP,"north_pump_")
+	if not server:
+		Sites.Art.place(station,"WeatherStation",Vector3.ZERO,0,1900)
+		Camp.add_helipad(world,"ObservatoryPad",High.LANDING,0)
+
+static func _mining_route(world, server: bool) -> void:
+	var rock: StaticBody3D = world.get_node("NorthMine")
+	for x: float in [-Pass.PORTAL,Pass.PORTAL]:
+		for z: int in Pass.FRAMES:
+			for side in [-1,1]:
+				_support(rock,Vector3(x+side*1.95,1.54,z),Pass.POST)
+			_support(rock,Vector3(x,3.2,z),Pass.HEADER)
+	_support(rock,Pass.CART,Pass.CART_SIZE)
+	world._register_wildlife_blocker(Pass.MINE+Pass.CART,1.34)
+	for key: String in Pass.PUMPS:
+		var p: Vector2 = Pass.PUMPS[key]
+		Supplies.hand_pump(world,server,key,Vector3(p.x,world.north_terrain.height(p.x,p.y),p.y),"north_pump_")
+	_install_marker(world,server,"LakePassSign",Vector3(-535,0,-1227),-60,[["<  MINAS",1.68],["LAGO  >",1.30]])
+	_install_marker(world,server,"MinePassSign",Pass.MINE+Vector3(4,0,29),-40,[["<  PRESA",1.68],["LAGO  >",1.30]])
+	_install_marker(world,server,"DamPassSign",Vector3(Pass.ROAD.x+3,0,5),0,[["MINAS",1.68],["LAGO NORTE",1.30]])
+	_install_marker(world,server,"CoastForkSign",Vector3(448,0,-663),-65,[["<  COLLADO",1.68],["PLAYA  >",1.30]])
+	# Standard, individually claimed pickups. Don't advance a mainland loot
+	# stream or manufacture duplicate equipment when a sector is reloaded.
+	for item in [
+		["lamp",GameConst.HEADLAMP_ITEM_NAME,"clothing",.22,0.0,Vector3(Pass.PORTAL-1.35,0,5)],
+		["helmet","Casco militar","clothing",.9,.05,Vector3(Pass.PORTAL-1.35,0,6)],
+		["boots","Botas de montaña","clothing",.9,.16,Vector3(-Pass.PORTAL+1.35,0,5)],
+		["pick","Pico","tool_pickaxe",1.35,0.0,Vector3(-Pass.PORTAL+1.35,0,6.4)],
+		["ration","Lata de comida","food",.35,32.0,Vector3(1,0,-Pass.DEEP+1.2)],
+		["bottle","Botella de plastico","misc",.1,0.0,Vector3(-1,0,-Pass.DEEP+1.2)],
+		["stone","Piedra","resource",.45,0.0,Vector3(0,0,-Pass.DEEP-1.35)],
+	]:
+		var pos: Vector3 = Pass.MINE+item[5]
+		pos.y = world._get_ground_height(pos)+.03
+		var flat: bool = item[0] in ["boots","pick"]
+		var paths: Array = world._get_drop_model_paths(item[1],item[2])
+		var scale: float = world._get_drop_scale(item[1],item[2])
+		world._create_pickup_item({"id":"north_mine_"+item[0],"name":item[1],"type":item[2],"weight":item[3],
+			"qty":4 if item[0]=="stone" else 1,"use":item[4],"paths":paths,"scale":scale,
+			"rot":Vector3(90 if flat else 0,24,0),"pos":pos,"color":Color.TRANSPARENT})
+
+static func _support(body: StaticBody3D, pos: Vector3, size: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var collider := CollisionShape3D.new()
+	collider.position = pos
+	collider.shape = shape
+	body.add_child(collider)
 
 static func _rotated(pos: Vector3, local: Vector3, yaw: float) -> Vector3:
 	return pos + Vector3(local.x,0,local.z).rotated(Vector3.UP,deg_to_rad(yaw)) + Vector3.UP*local.y
@@ -80,7 +185,7 @@ static func _install_coast_trail_marker(world, server: bool) -> void:
 
 static func _install_marker(world, server: bool, label: String, pos: Vector3, yaw: float, specs: Array) -> void:
 	pos.y = world._get_ground_height(pos)
-	world._create_invisible_collision_box(label+"Post",pos+Vector3.UP*1.075,Vector3(.18,2.15,.18))
+	world._create_invisible_collision_box(label+"Post",pos,Vector3(.18,2.15,.18))
 	if server:
 		return
 	var marker := Node3D.new()

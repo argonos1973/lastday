@@ -12,6 +12,8 @@ const LOOKAHEAD_SECONDS := 8.0
 const GROVE := 64.0
 const FOREST_DETAIL := Vector2(180,260)
 const PINE_DETAIL := Vector2(32,43)
+const RIM_STEPS := Coast.Survey.RIM_STEPS
+const RIM_PITCH := Coast.Survey.RIM_PITCH
 
 var _terrain: Coast
 var ground_material: ShaderMaterial
@@ -67,19 +69,8 @@ func _relief(cover: Image) -> void:
 		for x in Coast.NX:
 			var mask := cover.get_pixel(x,z)
 			image.set_pixel(x,z,Color(_terrain.heights[z*Coast.NX+x],mask.r,mask.g,mask.b))
-	var ground := MaterialFactory.make_forest_ground_material()
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/north_valley.gdshader")
-	mat.set_shader_parameter("survey",ImageTexture.create_from_image(image))
-	mat.set_shader_parameter("survey_origin",Coast.ORIGIN)
-	mat.set_shader_parameter("grid_step",float(Coast.STEP))
+	var mat := preload("res://scripts/NorthLandscape.gd").survey_material(image,Coast.ORIGIN,true)
 	mat.set_shader_parameter("shore_cut",1.0)
-	mat.set_shader_parameter("leaves",ground.get_shader_parameter("leaf_albedo"))
-	mat.set_shader_parameter("leaf_nhr",ground.get_shader_parameter("leaf_nhr"))
-	mat.set_shader_parameter("variation",ground.get_shader_parameter("variation"))
-	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
-	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
-	mat.set_shader_parameter("gravel",MaterialFactory.load_texture(MaterialFactory.POLY_RIVER_PEBBLES_DIFF))
 	ground_material = mat
 
 	var vertices := PackedVector3Array()
@@ -87,12 +78,23 @@ func _relief(cover: Image) -> void:
 	var indices := PackedInt32Array()
 	var xsteps := Coast.NX-1
 	var zsteps := Coast.NZ-1
-	for z in Coast.NZ:
+	# Continue the outermost row at the exact 10 m pitch of NorthLandscape's
+	# northern apron. Without this return the massif ends in mid-air at x=384.
+	var noise := FastNoiseLite.new()
+	noise.seed = GameConst.WORLD_SEED ^ 0x43415045
+	noise.frequency = .011
+	noise.fractal_octaves = 4
+	for z in range(-RIM_STEPS,Coast.NZ):
 		for x in Coast.NX:
-			vertices.append(Vector3(x*Coast.STEP,0,z*Coast.STEP))
+			var p := Vector3(x*Coast.STEP,0,z*(RIM_PITCH if z<0 else Coast.STEP))
+			if z < 0:
+				p.y = _headland(p.x+Coast.ORIGIN.x,-p.z,noise)
+			elif z == 0:
+				p.y = _terrain.heights[x]
+			vertices.append(p)
 			normals.append(Vector3.UP)
 			if x < xsteps and z < zsteps:
-				var i := z*Coast.NX+x
+				var i := (z+RIM_STEPS)*Coast.NX+x
 				indices.append_array([i,i+1,i+Coast.NX,i+Coast.NX,i+1,i+Coast.NX+1])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -106,9 +108,71 @@ func _relief(cover: Image) -> void:
 	relief.name = "NorthCoastRelief"
 	relief.mesh = mesh
 	relief.position = Vector3(Coast.ORIGIN.x,0,Coast.ORIGIN.y)
-	relief.custom_aabb = AABB(Vector3.ZERO,Vector3(Coast.END.x-Coast.ORIGIN.x,430,Coast.END.y-Coast.ORIGIN.y))
+	relief.custom_aabb = AABB(Vector3(0,-6,-RIM_STEPS*RIM_PITCH),
+		Vector3(Coast.END.x-Coast.ORIGIN.x,560,Coast.END.y-Coast.ORIGIN.y+RIM_STEPS*RIM_PITCH))
 	relief.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(relief)
+	_headland_woods(relief,vertices,noise)
+
+# Beyond the northern wall the horizon already carries the sea. Bend the
+# last beach into it instead of extruding a straight, bare survey column.
+func _headland(x: float, distance: float, noise: FastNoiseLite) -> float:
+	var t := smoothstep(0,340,distance)
+	var shift := Coast.inland_edge(Coast.ORIGIN.y-distance)-Coast.inland_edge(Coast.ORIGIN.y)
+	shift += t*(-84+62*sin(distance*.009)+26*sin(distance*.024))
+	var inland := Coast.inland_edge(Coast.ORIGIN.y)-x+shift
+	var base := _terrain.height(x-shift,Coast.ORIGIN.y)
+	var rough := noise.get_noise_2d(x,distance)
+	var rise := t*smoothstep(0,320,inland)*(138+63*rough+42*sin(distance*.014+x*.007))
+	# Unlike the playable swash mesh the horizon extends under the whole
+	# headland. Keep the back of the berm above it, not a second waterline.
+	var dune := .45+.23*rough+.055*(inland+7)
+	var beach := smoothstep(0,16,distance)*(1.-smoothstep(3,22,inland))
+	return lerpf(base,maxf(base,dune),beach)+rise-smoothstep(18,42,-inland)*4
+
+func _headland_woods(relief: MeshInstance3D, vertices: PackedVector3Array, noise: FastNoiseLite) -> void:
+	# Crown impostors only, rooted on the actual triangles outside the fence.
+	# The first 64 m across blend into the shader on the adjoining west tile.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = noise.seed
+	var stands := {}
+	for row in range(1,90):
+		for x in range(16,Coast.NX-1):
+			var i := (RIM_STEPS-row)*Coast.NX+x
+			var p := vertices[i]
+			var cover := noise.get_noise_2d(p.x*.55+400,p.z*.55)
+			var density := .16+.64*smoothstep(-.33,.31,cover)
+			if rng.randf() > density*(1.-smoothstep(210,890,-p.z))*smoothstep(64,124,p.x):
+				continue
+			var u := rng.randf()
+			var v := rng.randf()
+			if u+v <= 1:
+				p += (vertices[i+1]-p)*u+(vertices[i+Coast.NX]-p)*v
+			else:
+				p = vertices[i+Coast.NX+1]
+				p += (vertices[i+Coast.NX]-p)*(1-u)+(vertices[i+1]-p)*(1-v)
+			var grade := Vector2(vertices[i+1].y-vertices[i].y,(vertices[i+Coast.NX].y-vertices[i].y)*.4).length() / Coast.STEP
+			if p.y < 1.4+2.8*absf(cover) or p.y > 162+cover*81 or grade > 1.04:
+				continue
+			var variant := Trees.FIR if rng.randf()<.58 else Trees.PINE
+			if rng.randf() < .45*smoothstep(25,106,p.y):
+				variant = Trees.WIND_PINE
+			var basis := Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*rng.randf_range(6.7,14.8))
+			stands.get_or_add(variant,[]).append(Transform3D(basis,p))
+	var woods := Node3D.new()
+	woods.name = "HeadlandWoods"
+	relief.add_child(woods)
+	for variant: int in stands:
+		var trees: Array = stands[variant]
+		var crowns := MultiMeshInstance3D.new()
+		crowns.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		crowns.multimesh = MultiMesh.new()
+		crowns.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		crowns.multimesh.mesh = _distant[variant]
+		crowns.multimesh.instance_count = trees.size()
+		for i in trees.size():
+			crowns.multimesh.set_instance_transform(i,trees[i])
+		woods.add_child(crowns)
 
 func follow(pos: Vector3, velocity: Vector3) -> void:
 	_focus = pos

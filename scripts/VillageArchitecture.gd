@@ -96,6 +96,15 @@ static func decorate(world: Node3D, origin: Vector3, label: String, width: float
 			part.position.y = seat - 0.14 - part.scale.y * 0.5
 			part.material_override = material("brick", Color(0.78,0.73,0.67))
 	_joinery(root, stone, hw, hd, height, window_x, window_w, style, pot_base)
+	var works = preload("res://scripts/FrontierWorks.gd")
+	var variant := int(style.index)
+	if variant in [1,3,6,8]:
+		works.place(root,"Receiver",Vector3(hw+.18,2.01,-hd*.31),PI/2,95)
+	if variant in [0,2,5,7,9]:
+		var sill := height*.60-window_w*float(style.window_ratio)*.5
+		works.place(root,"Balconette",Vector3(-window_x,sill-.16,hd+.34),0,85)
+	if variant in [2,4,8]:
+		works.place(root,"Arcade",Vector3(-hw-.18,height-.48,depth*.28),-PI/2,90)
 	if style["timber"]:
 		var truss_h := rise * (1.0 - hw*0.55/roof_half) - 0.14
 		for x in [-hw * 0.55, hw * 0.55]:

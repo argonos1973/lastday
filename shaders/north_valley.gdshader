@@ -8,8 +8,12 @@ uniform sampler2D rock : source_color, filter_linear_mipmap_anisotropic, repeat_
 uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform vec2 survey_origin;
+uniform vec4 mine = vec4(0.);
+uniform vec4 airbase = vec4(0.);
 uniform float grid_step;
 uniform float shore_cut = 0.0;
+uniform bool plains = false;
+uniform vec4 industrial = vec4(0.);
 varying vec3 place;
 varying vec3 slope;
 varying vec2 mask_uv;
@@ -19,22 +23,14 @@ float north_tex_noise(vec2 uv) {
 	return texture(variation,uv).r;
 }
 
-float north_tex_noise_vertex(vec2 uv, float lod) {
-	return textureLod(variation, uv, lod).r;
-}
-
 float forest_floor_noise(vec2 uv) {
 	return north_tex_noise(uv);
 }
 
-float coast_shore_shift(float z) {
-	float w = 5.2*sin(z*0.011+1.3) + 3.1*sin(z*0.024+4.2) + 1.8*sin(z*0.047+0.6);
-	w = 0.7*w + 3.0;
-	float northward = 300.0*smoothstep(0.0,908.0,-500.0-z);
-	return (w+northward) * smoothstep(18.0,55.0,abs(z-690.0));
-}
-
+#include "res://shaders/coastal_shore.gdshaderinc"
+#include "res://shaders/survey_rim.gdshaderinc"
 #include "res://shaders/forest_floor.gdshaderinc"
+#include "res://shaders/airstrip.gdshaderinc"
 
 float ground(ivec2 cell) {
 	return texelFetch(survey, clamp(cell, ivec2(0), textureSize(survey,0)-ivec2(1)), 0).r;
@@ -46,15 +42,22 @@ void vertex() {
 	ivec2 cell = ivec2(round(grid));
 	vec2 size = vec2(textureSize(survey,0));
 	mask_uv = (grid+.5)/size;
+	float headland = VERTEX.y;
 	VERTEX.y = ground(cell);
 	// The outer rim continues beyond the playable wall as a broken massif.
 	// It is a backdrop only: all physical access ends at the surveyed rim.
 	float outer = length(grid-clamp(grid, vec2(0.), size-1.))*grid_step;
 	apron = smoothstep(0.,300.,outer);
 	if (outer > 0.) {
-		float crest = north_tex_noise_vertex(p*.00091,1.);
-		float ridges = .72*north_tex_noise_vertex(p*.0016,1.)+.28*north_tex_noise_vertex(p*.005,2.);
-		VERTEX.y += apron*(30.+78.*crest+44.*ridges+min(outer*.16,105.));
+		float rise = plains ? smoothstep(0.,430.,500.-p.x) : 1.;
+		VERTEX.y = mix(VERTEX.y, rise*survey_rim(p,outer), apron);
+		if (shore_cut > .5)
+			VERTEX.y = mix(VERTEX.y, headland, smoothstep(0.,64.,p.x-survey_origin.x));
+	} else if (shore_cut > .5 || plains) {
+		// Tuck the last survey cell under the imported berm. Clipping on
+		// the exact sine left cracks against its two-metre chords.
+		float overlap = p.x - 488. - coast_shore_shift(p.y);
+		VERTEX.y -= .22*smoothstep(0.,4.,overlap);
 	}
 	vec2 rise = vec2(ground(cell+ivec2(1,0))-ground(cell-ivec2(1,0)),
 		ground(cell+ivec2(0,1))-ground(cell-ivec2(0,1)));
@@ -65,7 +68,7 @@ void vertex() {
 
 void fragment() {
 	vec2 p = place.xz;
-	if (shore_cut > .5 && place.x > 488.0+coast_shore_shift(place.z)-.01)
+	if (shore_cut > .5 && place.z >= survey_origin.y && place.x > 492.+coast_shore_shift(place.z))
 		discard;
 	vec3 n = normalize(slope);
 	if (apron > .01) {
@@ -114,6 +117,58 @@ void fragment() {
 
 	float rut = 1.-smoothstep(.012,.060,abs(track.g-.10));
 	base = mix(base,mix(earth,grit,.24)*vec3(.91,.82,.68)*(.90+rut*.18),trail);
+	// Ballast on the actual walking surface, including the crosscut. The
+	// coastal material shares this shader but has no underground workings.
+	vec2 pit = p - mine.xy;
+	pit.x = abs(pit.x) - mine.z;
+	float drift = length(vec2(pit.x, pit.y - clamp(pit.y,-mine.w,8.)));
+	float crosscut = length(vec2(max(0.,pit.x),pit.y+mine.w));
+	float ballast = step(1.,mine.w) * (1.-smoothstep(3.,6.,min(drift,crosscut)+fine));
+	base = mix(base,mix(grit,earth,.29)*vec3(.57,.52,.48),ballast);
+	trail = max(trail,ballast);
+	// The apron is paint on the surveyed terrain, not a second floor.
+	vec2 yard = p - airbase.xy;
+	vec2 edge = abs(yard) - airbase.zw;
+	bool works = false;
+	if (plains) {
+		vec2 block = abs(p - industrial.xy) - industrial.zw;
+		if (max(block.x,block.y) < max(edge.x,edge.y)) {
+			works = true;
+			edge = block;
+			yard = p - industrial.xy;
+		}
+	}
+	if (airbase.z > 0. && max(edge.x,edge.y) < 4.) {
+		float border = max(edge.x,edge.y);
+		if (plains) {
+			border += light*17.+grass*7.+fine*1.7;
+			if (works && yard.x > 7.) {
+				// Grass in the residential courtyards, worn walks along the shops.
+				vec2 lawn = abs(yard-vec2(73.,-51.))-vec2(54.,8.);
+				vec2 trees = abs(yard-vec2(76.,32.))-vec2(60.,8.);
+				float green = min(max(lawn.x,lawn.y),max(trees.x,trees.y));
+				green = max(green,14.-length(yard-vec2(84.,48.)));
+				border = max(border,-green+fine*2.);
+			}
+		}
+		vec2 joint = abs(fract(yard/5.4+.5)-.5)*5.4;
+		float aa = max(.005,length(fwidth(yard))*.5);
+		float seam = 1.-smoothstep(.008,.026+aa,min(joint.x,joint.y));
+		vec3 slab = vec3(.158,.165,.153)*(.65+.36*fine+.15*light+grit.g*.26);
+		slab *= 1.-.54*seam*(1.-smoothstep(.08,.86,aa));
+		slab *= 1.-.20*(1.-smoothstep(5.3,6.,abs(yard.y+32.)));
+		if (plains) {
+			slab *= .76+.44*grass+.17*earth;
+			float stalls = stripe(mod(yard.x,3.1),.12,aa)*step(abs(yard.y-14.),3.);
+			stalls += stripe(yard.y-17.,.11,aa);
+			float row = step(33.,yard.x)*step(yard.x,76.);
+			slab = mix(slab,vec3(.92,.68,.25),row*min(stalls,1.)*fine);
+		}
+		float hard = 1.-smoothstep(.2,3.1,border+fine);
+		base = mix(base,slab,hard);
+		trail = max(trail,hard);
+	}
+	if (plains) airstrip(p,earth,base);
 	base *= mix(.50,1.,smoothstep(-1.2,.8,above_water));
 	vec3 backdrop_tint = vec3(.54,.63,.58)*(.68+.26*light+.18*grass);
 	base *= mix(vec3(1.),backdrop_tint,apron*.35);
@@ -125,4 +180,17 @@ void fragment() {
 	// real crowns. It never paints open rock, the trail or the shore.
 	forest_floor(p, eye, (1.-trail)*(1.-shore)*(1.-surface_crag)*(1.-apron),
 		litter, n, mat3(VIEW_MATRIX), ALBEDO, NORMAL, ROUGHNESS);
+	if ((shore_cut > .5 || plains) && place.y < 10. && p.x > 452.) {
+		// Continue the imported beach, including its exact wet fringe. The
+		// coast reuses the upland gravel slot for sand on 16-sampler GPUs.
+		float d = max(0.,survey_origin.y-p.y);
+		float bend = smoothstep(0.,340.,d)*(-84.+62.*sin(d*.009)+26.*sin(d*.024));
+		float inland = p.x-500.-coast_shore_shift(p.y)-bend;
+		float strand = coastal_sand_weight(p,inland)*(1.-smoothstep(4.,10.,place.y));
+		vec3 sand = strand_color(gravel,p/27.,mat2(vec2(.8,.6),vec2(-.6,.8))*p/3.1);
+		float wet = (1.-smoothstep(.30,.57,place.y))*smoothstep(-1.8,-.4,inland);
+		ALBEDO = mix(ALBEDO,sand*mix(vec3(1.),vec3(.50,.47,.44),wet),strand);
+		ROUGHNESS = mix(ROUGHNESS,mix(.95,.30,wet),strand);
+		SPECULAR = mix(SPECULAR,mix(.12,.55,wet),strand);
+	}
 }

@@ -33,11 +33,19 @@ func check_presentation(world: World, phase: String) -> void:
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
 			"assets/models/props/sailboat.glb", "assets/models/props/rescue_helicopter.glb",
+			"assets/models/props/apache.glb", "assets/models/props/humvee.glb",
+			"assets/models/props/vega.glb", "assets/models/props/senda.glb",
+			"assets/models/environment/frontier_works.glb",
+			"assets/audio/apache_cannon.wav", "assets/audio/humvee_engine.wav",
+			"assets/audio/vehicle_blast.wav", "assets/textures/blast_cloud.png",
+			"assets/audio/shell_impact.wav", "assets/audio/shell_water.wav", "assets/textures/fuel_burst.png",
 			"assets/models/props/realistic_campfire.glb", "assets/models/props/branch_shelter.glb",
 			"assets/animations/torch_stick.glb", "assets/audio/moscas.wav", "assets/audio/helicopter_rotor.wav",
 			"assets/audio/helicopter_impact.wav", "assets/animations/third_person_animations.res",
 			"assets/models/environment/northwest/massif.res", "assets/models/environment/mountains/meshes.res",
 			"assets/models/environment/west_landmarks.glb", "assets/models/environment/west_surface.res",
+			"assets/models/environment/north_surface.res", "assets/models/environment/north_coast_surface.res",
+			"assets/models/environment/south_surface.res",
 			"assets/models/environment/pines/alpine_pines.glb",
 			"assets/models/environment/field_camp/field_camp.glb", "assets/models/environment/field_camp/plates.png",
 			"assets/models/props/military_comms_tower.glb", "assets/external/buildings/old_wooden_barn_house_4.glb",
@@ -104,8 +112,10 @@ func run() -> void:
 		for tree: Dictionary in cell:
 			if tree.has("id"):
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
-	check(world.helicopters.size() == 3, "Missing aircraft")
-	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge")] + world.helicopters.values():
+	check(world.helicopters.size() == 6, "Missing aircraft")
+	check(world.ground_vehicles.size() == 4 and world.ground_vehicles.has("senda_1") \
+		and world.ground_vehicles.has("vega_1"), "Missing motor pool or civilian fleet")
+	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge")] + world.helicopters.values() + world.ground_vehicles.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")
 
@@ -121,6 +131,13 @@ func run() -> void:
 	deer._rot_timer = 250.0
 	deer._process_body(1.0)
 	check(deer._rot_timer < 250.0, "Corpse simulation must still run")
+	var bird := get_first_node_in_group("birds") as BirdController
+	check(is_instance_valid(bird), "Missing birds")
+	if bird != null:
+		bird._create_fish_in_talons()
+		check(bird._has_fish and bird._fish_mesh == null, "A dedicated catch does not allocate an orphan mesh")
+		bird._update_fish_eat(31.0)
+		check(not bird._has_fish, "The bird still eats its catch")
 	world._net_item_dropped("meat", "Carne cruda", "food", .3, 1, 15, pos)
 	for drop in world._dropped_items:
 		if drop.id == "meat":

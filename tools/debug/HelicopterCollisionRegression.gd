@@ -24,6 +24,8 @@ func check(ok: bool, label: String) -> void:
 	errors += int(not ok)
 
 func fly(start: Vector3, velocity: Vector3, controls: Vector4, ticks := 28) -> void:
+	# Each obstacle is an independent collision with an intact test vehicle.
+	heli._set_health(H.MAX_HEALTH,false)
 	heli.global_transform = Transform3D(Basis.IDENTITY,start)
 	heli.velocity = velocity
 	heli.landed = false
@@ -90,6 +92,7 @@ func _route(server: bool) -> void:
 	check(events == 0 and heli.position.y > 28, "clear take-off at the island helipad")
 	fly(highrise.global_position+top+Vector3.BACK*29,fast,FORWARD,60)
 	check(events == 1 and heli.position.z > highrise.global_position.z+9 and heli.velocity.length() < 1.0, "upper storey stops the rotor")
+	check(heli.health < H.MAX_HEALTH*.5, "A frontal strike at cruise speed damages the airframe")
 	fly(tower.position+Vector3(0,20,24),fast,FORWARD)
 	check(events == 1 and heli.position.z > tower.position.z+6, "clock tower")
 	# Approach the real eastern spur from its clear southern apron.
@@ -114,18 +117,27 @@ func _route(server: bool) -> void:
 	fly(Vector3(90,41,3),fast,FORWARD)
 	check(events == 1 and heli.position.z > -16, "alpine trees outside chopping index")
 	fly(Vector3(-70,10,0),Vector3.DOWN*5.2,DOWN)
-	check(events == 0 and heli.landed and absf(heli.position.y - 6.52)<.06, "roof layer catches skids")
-	for x in [490.0, 501.0, 803.0, 2200.0]:
-		var south := Vector3(x,60,1164)
+	check(events == 0 and heli.landed and heli.health==H.MAX_HEALTH and absf(heli.position.y - 6.52)<.06, "roof layer catches skids without damage")
+	for x in [-4200.0, 490.0, 501.0, 803.0, 2200.0, 5720.0]:
+		var south := Vector3(x,60,GameConst.SOUTH_FAR-16)
 		check(heli._bounded(south) == south and heli._bounded(south + Vector3.BACK*30) == south,
 			"flight to southern margin across land, beach and sea at x=%d" % x)
+		for z in [1164,1194,1261,2456,3904]:
+			var p := Vector3(x,120,z)
+			check(heli._bounded(p,p-Vector3.BACK) == p,"No displacement over the southern links at "+str(p))
 	check(heli._water_level(Vector3(803,60,1010)) == .265, "water beneath southern flight path")
 	check(heli._bounded(Vector3(375,60,1140)) == Vector3(375,60,1140), "inland expansion remains accessible")
 	for p in [Vector3(-575,80,-105), Vector3(260,80,-555), Vector3(-464,80,1210)]:
 		check(heli._bounded(p) == p, "flight over the mountain rim %s" % p)
-	check(heli._bounded(Vector3(820,60,-567)).z == -484 \
-		and heli._bounded(Vector3(485,60,-567), Vector3(483,60,-567)) == Vector3(484,60,-567),
-		"the northern sea stays bounded without jumping at the headland")
+	for x in [367,369,384,485,520,820,2200]:
+		var point := Vector3(x,140,-1250)
+		check(heli._bounded(point,point-Vector3.RIGHT) == point, "no flight snap at northern seam x=%d" % x)
+		check(heli._bounded(Vector3(x,140,GameConst.NORTH_FAR-20)).z == Coast.BOUNDS.position.y+16.0,
+			"flight stops at the shared northern perimeter x=%d" % x)
+	var corner := Vector3(GameConst.NORTH_WEST+16,110,GameConst.NORTH_FAR+16)
+	var outside := corner+Vector3(-1,0,-1)
+	check(heli._bounded(outside,corner) == corner and heli._bounded(corner+Vector3(0,0,1100))==corner+Vector3(0,0,1100),
+		"The northwest corner is closed only at the outer ridge")
 	fly(Vector3(270,9,1050),fast,FORWARD,64)
 	check(events > 0 and heli.position.z > 986 and heli.position.z < 1040, "southern valley ridge")
 	world._scene_quitting = true

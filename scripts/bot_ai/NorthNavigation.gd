@@ -1,70 +1,53 @@
 extends RefCounted
-## Route authority for the first northern valley and its coastal mountain
-## footpath network. The mainland grid ends at Z=-500 and Valdebruma follows
-## its road; this guide follows surveyed foot routes instead of allocating
-## another world-sized grid.
+## A sparse network from the Cima grid to the coast and the Valdebruma road.
 
 const North = preload("res://scripts/NorthTerrain.gd")
 const CoastTerrain = preload("res://scripts/NorthCoastTerrain.gd")
 const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
 const ENTRY := Vector3(-127,0,-493)   # last overlap inside the mainland nav grid
 const EXIT := Vector3(-127,0,-465)    # far enough south to hand back without oscillation
+const DAM_ENTRY := Pass.ROAD+Vector3(0,0,-24)
 const MAX_LATERAL := 55.0
 const STEP := 6.0
 
 var _world: Node
-var _terrain: North
-var _nodes: Array[Vector2] = []
-var _edges: Array = []
+var _graph := AStar2D.new()
+var _points := PackedVector3Array()
 
 func _init(world: Node) -> void:
 	_world = world
-	_terrain = world.north_terrain
 	_build_graph()
 
 static func in_corridor(p: Vector3) -> bool:
-	if North.in_passage(p):
-		return true
+	return North.in_passage(p) or on_coast(p) or Pass.on_dam_approach(p)
+
+static func on_coast(p: Vector3) -> bool:
 	# The coast is a footpath network, not open navigation authority over the
 	# whole mountainside. Within one replanning radius of the signed line the
 	# guide owns the bot; beyond it ordinary local steering/coastal navigation
 	# must not mistake steep forest for a grid cell.
-	return p.z >= GameConst.NORTH_FAR and p.z <= GameConst.MOUNTAIN_NORTH+4.0 		and p.x <= CoastTerrain.inland_edge(p.z)+32.0 and CoastTrail.distance(p.x,p.z) <= MAX_LATERAL
+	return p.x >= GameConst.NORTH_EAST and p.z >= GameConst.NORTH_FAR and p.z <= GameConst.MOUNTAIN_NORTH \
+		and p.x <= CoastTerrain.inland_edge(p.z)+32.0 and CoastTrail.distance(p.x,p.z) <= MAX_LATERAL
 
 static func in_network(p: Vector3) -> bool:
-	return in_corridor(p) or p.distance_to(ENTRY) < 7.0 or p.distance_to(EXIT) < 7.0
-
-func _ground(p: Vector3) -> float:
-	return _world._get_ground_height(p) if _world != null else p.y
-
-func _node_position(index: int) -> Vector3:
-	var xz: Vector2 = _nodes[index]
-	return Vector3(xz.x,_ground(Vector3(xz.x,0,xz.y)),xz.y)
+	return in_corridor(p) or p.distance_to(ENTRY) < 7.0 or p.distance_to(EXIT) < 7.0 or p.distance_to(Pass.ROAD) < 7.0
 
 func _add_node(p: Vector2) -> int:
-	for i in _nodes.size():
-		if _nodes[i].distance_squared_to(p) < .42*.42:
-			return i
-	_nodes.append(p)
-	_edges.append([])
-	return _nodes.size()-1
-
-func _connect(a: int, b: int) -> void:
-	if a == b:
-		return
-	var cost := _nodes[a].distance_to(_nodes[b])
-	for edge: Array in _edges[a]:
-		if edge[0] == b:
-			return
-	_edges[a].append([b,cost])
-	_edges[b].append([a,cost])
+	var other := _graph.get_closest_point(p)
+	if other >= 0 and _graph.get_point_position(other).distance_squared_to(p) < .42*.42:
+		return other
+	var index := _points.size()
+	_graph.add_point(index,p)
+	_points.append(Vector3(p.x,_world._get_ground_height(Vector3(p.x,0,p.y)),p.y))
+	return index
 
 func _add_line(points: Array) -> void:
 	var previous := -1
 	for p: Vector2 in points:
 		var id := _add_node(p)
-		if previous >= 0:
-			_connect(previous,id)
+		if previous >= 0 and id != previous:
+			_graph.connect_points(previous,id)
 		previous = id
 
 func _dense_line(line: Array) -> Array:
@@ -99,63 +82,15 @@ func _build_graph() -> void:
 		main.append(North.sample_route(distance))
 		last = distance
 	_add_line(main)
-	for line: Array in CoastTrail.LINES:
+	for line: Array in CoastTrail.LINES+Pass.paths():
 		_add_line(_dense_line(line))
 
 func _nearest_node(p: Vector3) -> int:
 	var point := Vector2(p.x,p.z)
-	var best := -1
-	var best_distance := INF
-	for i in _nodes.size():
-		var d := _nodes[i].distance_squared_to(point)
-		if d < best_distance:
-			best_distance = d
-			best = i
-	if best_distance > MAX_LATERAL*MAX_LATERAL:
+	var best := _graph.get_closest_point(point)
+	if best < 0 or _graph.get_point_position(best).distance_squared_to(point) > MAX_LATERAL*MAX_LATERAL:
 		return -1
 	return best
-
-func _graph_path(start_node: int, goal_node: int) -> Array:
-	if start_node < 0 or goal_node < 0:
-		return []
-	var open := [start_node]
-	var cost := {start_node:0.0}
-	var parent := {}
-	var closed := {}
-	while not open.is_empty():
-		var best_index := 0
-		var best_score := INF
-		for i in open.size():
-			var node: int = open[i]
-			var score := float(cost[node])+_nodes[node].distance_to(_nodes[goal_node])
-			if score < best_score:
-				best_score = score
-				best_index = i
-		var current: int = open[best_index]
-		open.remove_at(best_index)
-		if current == goal_node:
-			var nodes := []
-			var p := current
-			while true:
-				nodes.push_front(p)
-				if p == start_node:
-					break
-				p = parent[p]
-			return nodes
-		if closed.has(current):
-			continue
-		closed[current] = true
-		for edge: Array in _edges[current]:
-			var next: int = edge[0]
-			if closed.has(next):
-				continue
-			var next_cost := float(cost[current])+float(edge[1])
-			if cost.has(next) and float(cost[next]) <= next_cost:
-				continue
-			cost[next] = next_cost
-			parent[next] = current
-			open.append(next)
-	return []
 
 ## Both endpoints must belong to the surveyed network. Off-trail starts and
 ## goals are joined through their nearest node; the valley and coastal benches
@@ -163,18 +98,22 @@ func _graph_path(start_node: int, goal_node: int) -> Array:
 func find_path(start: Vector3, goal: Vector3) -> Array:
 	if not in_network(start) or not in_network(goal):
 		return []
-	if start.distance_squared_to(goal) < 42.0*42.0:
+	# Two points a few metres apart can be separated by the wall at the
+	# crosscut. Keep the mine bends and the dam switchbacks even on short legs.
+	if start.x > North.ORIGIN.x and start.distance_squared_to(goal) < 42.0*42.0:
 		return [goal]
+	if Pass.blocked(start,0) or Pass.blocked(goal,0) or Pass.Airbase.blocked(start,0) or Pass.Airbase.blocked(goal,0):
+		return []
 	var start_node := _nearest_node(start)
 	var goal_node := _nearest_node(goal)
 	if start_node < 0 or goal_node < 0:
 		return []
-	var route_nodes := _graph_path(start_node,goal_node)
+	var route_nodes := _graph.get_id_path(start_node,goal_node)
 	if route_nodes.is_empty():
 		return []
 	var path := []
 	for node: int in route_nodes:
-		var p := _node_position(node)
+		var p := _points[node]
 		if path.is_empty() or (path.back() as Vector3).distance_squared_to(p) > .01:
 			path.append(p)
 	# A nearest node may sit a couple of metres behind an already-moving bot.

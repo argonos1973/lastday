@@ -1,0 +1,293 @@
+extends "res://tools/debug/NorthPassRegression.gd"
+## Full dedicated map. No listener, saved world or external bot services.
+const Site = Pass.Airbase
+const Attack = preload("res://scripts/Apache.gd")
+const Truck = preload("res://scripts/Humvee.gd")
+const STEP := 1.0/60.0
+
+func run() -> void:
+	var world := await generate_world()
+	check_presentation(world,"Lince")
+	var mgr := TestManager.new()
+	world.add_child(mgr)
+	world.survivor_bot_mgr = mgr
+	mgr.world = world
+	mgr.set_process(false)
+	check(world.has_node("BaseLince") and world.helicopters.size()==6 and world.ground_vehicles.size()==4, "Missing base or fleet")
+	if failures == 0:
+		for vehicle in world.helicopters.values()+world.ground_vehicles.values():
+			vehicle.set_physics_process(false)
+		await _site(world)
+		await _aircraft(world,mgr)
+		await _ground_fleet(world,mgr)
+		await _civilians(world)
+	print("LINCE failures=",failures)
+	quit(int(failures>0))
+
+func _site(world: World) -> void:
+	var low := INF
+	var high := -INF
+	var wet := 0
+	for x in range(-88,89,2):
+		for z in range(-60,61,2):
+			var p := Site.ORIGIN+Vector3(x,0,z)
+			var height := world.north_terrain.height(p.x,p.z)
+			low = minf(height,low)
+			high = maxf(height,high)
+			wet += int(world.get_river_depth_at(p)>.02)
+	var trees := 0
+	for key in world.north_terrain.trees:
+		for group: PackedVector4Array in world.north_terrain.trees[key].values():
+			for tree in group:
+				trees += int(Site.cleared(tree.x,tree.z))
+	print("LINCE apron=",low,"..",high," wet=",wet," trees=",trees)
+	check(wet==0 and trees==0 and low>93.96 and high<94.04, "Dry, cleared and level airfield")
+	check(world.world_actions_by_id.has("lince_ration") and world.world_actions_by_id.has("lince_bottle"),
+		"Shared garage supplies")
+	check(not world.is_wildlife_allowed_at(Site.ORIGIN) and not world.is_wolf_allowed_at(Site.ORIGIN),
+		"Wild animals avoid the compound")
+	check(world.is_bot_blocked_at(Site.ORIGIN+Vector3(-70,0,38),.3)
+		and not world.is_bot_blocked_at(Site.ORIGIN+Vector3(0,0,38),.3),"Tower solid; hangar open")
+	var first: Attack = world.helicopters.apache_1
+	check(first.scan_landing(Site.VISITOR,0,0,true).distance_to(Site.VISITOR)<.06,
+		"Free arrival pad next to the tower")
+	for i in 3:
+		var center := Site.pad(i)+Vector3(0,0,Site.HANGAR_Z)
+		check(world._is_player_in_house(center) and not world._is_player_in_house(Site.pad(i))
+			and not world._is_player_in_house(center+Vector3.UP*11),
+			"Hangar %d shelters survivors" % (i+1))
+		var ray := PhysicsRayQueryParameters3D.create(center+Vector3.UP,center+Vector3.UP*10,1)
+		var roof := world.get_world_3d().direct_space_state.intersect_ray(ray)
+		check(roof.get("collider")==world.get_node("BaseLince"),"Solid hangar roof %d" % (i+1))
+	var line := Site.paths()[0] as Array
+	await _hike(world,line.duplicate(),"gate_to_gate")
+	await _hike(world,Site.paths()[1].slice(0,3)+Site.paths()[2].slice(1),"garage")
+	var garage := Site.ORIGIN+Vector3(Site.GARAGE.x,0,Site.GARAGE.y)
+	await _check_bot_travel(world,Site.EAST,garage,"lince_motor_pool",2200)
+	await _check_bot_travel(world,garage,Site.WEST,"lince_pass",3000)
+
+func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
+	var pilot := Walker.new()
+	world.add_child(pilot)
+	world.player = pilot
+	pilot.stats.set_process(false)
+	await physics_frame
+	for i in 3:
+		var heli: Attack = world.helicopters["apache_%d" % (i+1)]
+		var pad := Site.pad(i)
+		var door := heli.to_global(heli.COCKPIT_DOORS[0])
+		pilot.position = pad+Vector3(8,.05,18)
+		var approach := pilot.move_and_collide(Vector3(0,0,-19.23))
+		check(not approach and not pilot.move_and_collide(door-pilot.position) and pilot._nearby_rowboat()==heli,
+			"Reach the Apache door from the service lane: "+heli.boat_id)
+		pilot._interact()
+		check(heli.occupant==1 and world.piloted_aircraft(1)==heli and pilot.rowing_boat==heli,
+			"Board with F: "+heli.boat_id)
+		if heli.occupant != 1:
+			continue
+		check(not heli.accept_gunner(2,Vector2.ZERO,true) and not heli.accept_gunner(1,Vector2.INF,true),
+			"Reject wrong seat and non-finite aim")
+		heli.accept_input(1,Vector4(0,0,0,1))
+		for step in 310:
+			heli.simulate(STEP)
+		check(not heli.landed and heli.position.y > pad.y+17 and not heli.try_exit(1),"Airborne with doors closed")
+		heli.accept_input(1,Vector4.ZERO)
+		for step in 60:
+			heli.simulate(STEP)
+		check(heli.accept_gunner(1,Vector2(.1,-.68),true),"Pilot operates turret")
+		heli.simulate(STEP)
+		var shot := world.get_node_or_null("ApacheRound")
+		check(shot != null and heli.ammo==heli.CAPACITY-1,"One live server round")
+		if shot != null:
+			var contact := []
+			shot.impact.connect(func(body,point,_d,_n): contact.append([body,point]))
+			for frame in 10:
+				if not contact.is_empty():
+					break
+				await physics_frame
+			check(not contact.is_empty() and contact[0][0] is StaticBody3D and absf(contact[0][1].y-pad.y)<.05,
+				"Turret pitch hits the actual apron, not a proxy or the aircraft: "+str(contact))
+		heli.accept_gunner(1,Vector2.ZERO,false)
+		heli.accept_input(1,Vector4(0,0,0,-1))
+		for step in 500:
+			heli.simulate(STEP)
+			if heli.landed:
+				break
+		check(heli.landed and heli.position.distance_to(pad)<.06 and heli.try_exit(1) and pilot.rowing_boat==null
+			and heli.can_board_from(pilot.position),"Apache landing and safe dismount: "+heli.boat_id)
+		check(heli.fuel<heli.fuel_capacity-1.0,"Powered flight burns fuel")
+		print("LINCE Apache ",i+1," pad=",heli.position," exit=",pilot.position," rounds=",heli.ammo)
+	world.player = null
+	pilot.free()
+	var first: Attack = world.helicopters.apache_1
+	for p: Vector3 in [Vector3(North.LAKE_CENTER.x,North.LAKE_LEVEL,North.LAKE_CENTER.y),Vector3(1260,.265,-325)]:
+		var round_ := Attack.Round.new()
+		var contact := []
+		round_.water_impact.connect(func(point): contact.append(point))
+		round_.impact.connect(func(_body,point,_d,_n): contact.append(point))
+		round_.position = p+Vector3.UP*10
+		round_.velocity = Vector3.DOWN*Attack.SPEED
+		world.add_child(round_)
+		round_._physics_process(.04)
+		check(contact.size()==1 and contact.front().distance_to(p)<.02,
+			"Shell splashes at the surface instead of detonating on the bed: "+str(contact))
+	mgr._spawn_bot(mgr.BOT_CONFIGS[0])
+	var bot: Dictionary = mgr.bots[901]
+	bot.proxy.position = first.to_global(first.COCKPIT_DOORS[0])
+	check(not first.reserve_for_bot(901) and not first.try_board(901) and not mgr.flight_travel._available(first,901),
+		"Explorers cannot reserve attack aircraft")
+	check(first.apply_hull_damage(120,2),"Live hull damage")
+	var state: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world)))
+	first.free()
+	world._spawn_helicopter("apache_1",Vector3.ZERO,0)
+	SaveGameHooks.restore_boats(world,state)
+	first = world.helicopters.apache_1
+	check(first.position.distance_to(Site.pad(0))<.06 and first.ammo==first.CAPACITY-1
+		and first.health==first.MAX_HEALTH-120 and world.helicopters.apache_2.health==first.MAX_HEALTH,
+		"Restart keeps independent position, hull and ammunition")
+
+func _drive_route(truck: Truck, route: Array[Vector3], step := STEP, throttle := .35) -> void:
+	var next := 0
+	var peak := 0.0
+	var height_change := 0.0
+	var length := truck.position.distance_to(route[0])
+	for i in range(1,route.size()):
+		length += route[i-1].distance_to(route[i])
+	# Include the acceleration, bends and braking on the longer west road.
+	var seconds := length/(Truck.TOP_SPEED*.35)+5
+	for i in ceili(seconds/step):
+		var q := truck.to_local(route[next])
+		var distance := Vector2(q.x,q.z).length()
+		if distance < (2.0 if next == route.size()-1 else 7.5):
+			next += 1
+			if next==route.size():
+				break
+			continue
+		var steer := clampf(atan2(-q.x,-q.z)*2.6,-1,1)
+		truck.accept_input(1,Vector4(throttle,steer,0,0))
+		var previous := truck.position.y
+		truck.simulate(step)
+		if i % 60 == 59:
+			# Flush moved shapes and the streamed tree contacts on long routes.
+			await physics_frame
+		peak = maxf(peak,truck.velocity.length())
+		height_change = maxf(height_change,absf(previous-truck.position.y))
+		if i==80:
+			check(not truck.try_exit(1),"Moving driver cannot dismount")
+		if i>10 and truck.landed:
+			break
+	truck.accept_input(1,Vector4(0,0,0,1))
+	for i in 45:
+		truck.simulate(step)
+	print("LINCE ",truck.boat_id," route=",next,"/",route.size()," end=",truck.position,
+		" peak=",peak," step=",height_change," hp=",truck.health)
+	check(next==route.size() and peak>6 and peak<=Truck.TOP_SPEED and height_change<maxf(.08,peak*step*.2)
+		and truck.landed and truck.health==truck.MAX_HEALTH,"Drive away from the apron over the graded approach")
+
+func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
+	var driver := Walker.new()
+	world.add_child(driver)
+	world.player = driver
+	driver.stats.set_process(false)
+	await physics_frame
+	var parking := []
+	for i in 2:
+		var truck: Truck = world.ground_vehicles["humvee_%d" % (i+1)]
+		var bay := Site.parking(i)
+		check(truck.position.distance_to(bay)<.05 and not truck.test_move(truck.global_transform,Vector3.FORWARD*3),
+			"Truck rests at its own bay with a straight departure")
+		driver.position = truck.to_global(Truck.DOORS[0])
+		check(driver._nearby_rowboat()==truck,"The driver door can be selected")
+		driver._interact()
+		check(driver.rowing_boat==truck and world.occupied_vehicle(1)==truck and world.piloted_aircraft(1)==null
+			and not truck.apply_hull_damage(100,1),"Board as driver, not as pilot or damage source")
+		if truck.occupant != 1:
+			continue
+		var gate: Vector3 = Site.JUNCTIONS[i]
+		await _drive_route(truck,[Vector3(bay.x,bay.y,bay.z-44),Vector3(gate.x,94,Site.ORIGIN.z-32),
+			Vector3(gate.x,94,Site.ORIGIN.z-60),gate+Vector3(0,0,10)])
+		parking.append(truck.position)
+		truck.request_exit()
+		check(driver.rowing_boat==null and truck.can_board_from(driver.position) and not driver.is_in_water,
+			"Stop, leave and return to the Humvee on the slope")
+	if parking.size()==2:
+		var first: Truck = world.ground_vehicles.humvee_1
+		var second: Truck = world.ground_vehicles.humvee_2
+		first.apply_hull_damage(120,2)
+		var status := mgr.get_full_web_status()
+		check(status.ground_vehicles.size()==4 and status.ground_vehicles.humvee_1.health==480
+			and status.helicopters.size()==6 and status.helicopters.apache_2.ammo==119,"Monitor tracks both fleets")
+		check(status.boats.size()==world.east_boats.size()+1 and status.boats.has("lake")
+			and status.boats.get("eastlarge",{}).get("kind")=="cruiser" and status.boats.get("eastsail",{}).get("kind")=="sail"
+			and status.boats.get("east6",{}).get("pos",[0,0,0])[2]==4696.0,"Monitor tracks the lake, coast and Salinas boats")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world)))
+		first.position = Site.parking(0)
+		second.position = Site.parking(1)
+		SaveGameHooks.restore_boats(world,saved)
+		check(first.position.distance_to(parking[0])<.08 and first.health==480
+			and second.position.distance_to(parking[1])<.08 and second.health==600,"Independent Humvee saves on a slope")
+		var depot := Site.parking(1)+Vector3.UP*.02
+		second.restore_state({"pos":[depot.x,depot.y,depot.z]})
+		driver.position = second.to_global(Truck.DOORS[1])
+		driver._interact()
+		second.accept_input(1,Vector4(1,0,0,0))
+		for i in 360:
+			second.simulate(STEP)
+			if second.landed:
+				break
+		check(second.landed and second.health<600 and second.position.z>Site.ORIGIN.z-46
+			and second.position.z<Site.ORIGIN.z-36,"The container stops a fast vehicle and damages the armour")
+		second.apply_hull_damage(600,3)
+		check(second.destroyed and driver.rowing_boat==null and not second.try_board(1),
+			"Destroyed Humvee releases occupants and cannot restart")
+	world.player = null
+	driver.free()
+
+func _civilians(world: World) -> void:
+	var actor := Walker.new()
+	world.add_child(actor)
+	world.player = actor
+	actor.stats.set_process(false)
+	await physics_frame
+	for id: String in ["senda_1","vega_1"]:
+		var vehicle: Truck = world.ground_vehicles[id]
+		var at := vehicle.position
+		actor.position = vehicle.to_global(Truck.DOORS[0])
+		actor._interact()
+		check(actor.rowing_boat==vehicle and vehicle.at_depot(),"Drivable civilian access "+id)
+		if actor.rowing_boat!=vehicle:
+			continue
+		var van := id=="senda_1"
+		check(vehicle.service(1,"convert")==van and not vehicle.service(1,"convert"),"Only Senda converts once at a depot")
+		if van:
+			check(vehicle.service(1,"sleep") and vehicle.is_sleeping_aboard(1) and actor.is_sleeping
+				and world._player_aboard_weather_cover(),"Camper bed grants sheltered sleep")
+			vehicle.accept_input(1,Vector4(1,0,0,0))
+			vehicle.simulate(.5)
+			check(vehicle.position==at and not vehicle.service(2,"wake") and vehicle.service(1,"wake")
+				and not actor.is_sleeping,"Sleeping driver stays parked until waking")
+		vehicle.fuel = 0
+		vehicle.accept_input(1,Vector4(1,0,0,0))
+		vehicle.simulate(.25)
+		check(vehicle.position==at and vehicle.rpm==0 and not vehicle.service(2,"fuel") and vehicle.service(1,"fuel")
+			and vehicle.fuel==vehicle.fuel_capacity,"Only stopped driver refuels an empty tank")
+		for i in 100:
+			vehicle.simulate(STEP)
+		var distance := vehicle.position.distance_to(at)
+		print("LINCE ",id," distance=",distance," fuel=",vehicle.fuel," camper=",vehicle.camper)
+		check(distance>5.0 and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
+			and not vehicle.try_exit(1),"Drive, consume fuel and block servicing in motion "+id)
+		vehicle.accept_input(1,Vector4(0,0,0,1))
+		for i in 80:
+			vehicle.simulate(STEP)
+		var tank := vehicle.fuel
+		check(vehicle.try_exit(1),"Civilian doors usable on arrival")
+		var state: Dictionary = JSON.parse_string(JSON.stringify(vehicle.save_state()))
+		vehicle.fuel = 0.0
+		vehicle.camper = false
+		vehicle.restore_state(state)
+		check(vehicle.camper==van and absf(vehicle.fuel-tank)<.001,"Permanent conversion and exact saved litres")
+		vehicle.restore_state({"pos":[at.x,at.y,at.z]})
+		check(not vehicle.camper and vehicle.fuel==vehicle.fuel_capacity,"Legacy parked state")
+	world.player = null
+	actor.free()

@@ -1,6 +1,26 @@
-# ET-071 | Bases de la cima, la ciudad y Cayo de Pinos
+# Last Day | Helic&oacute;pteros y veh&iacute;culos terrestres
 
-Al iniciar un mundo hay **tres helic&oacute;pteros independientes**. Busca
+Un mundo nuevo tiene **seis helic&oacute;pteros y cuatro veh&iacute;culos
+terrestres**. La [gu&iacute;a del mapa](AMPLIACION_MAPA.md) explica los
+accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
+
+| Modelo | D&oacute;nde buscarlo al empezar (X, Z) | Plazas en el juego | Dep&oacute;sito + reserva |
+| --- | --- | ---: | ---: |
+| 3 ET-071 | Cima, Ciudad y Cayo de Pinos | 5 | 820 + 80 L |
+| 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 5 | 820 + 80 L |
+| 2 Humvees | Parque al este de los hangares de Lince | 4 | 95 + 16 L |
+| Pickup Vega | Aserradero de Valdebruma `(-1863,178)` | 4 | 68 + 12 L |
+| Furgoneta Senda | Taller al sur de Ciudad `(111,784)` | 2 | 74 + 12 L |
+
+**F** junto a una puerta permite subir. El primero conduce o pilota;
+los dem&aacute;s ocupan las plazas libres. Espera a que se detenga el
+veh&iacute;culo o a que aterrice el helic&oacute;ptero para salir con **F**.
+El monitor muestra los veh&iacute;culos en su posici&oacute;n actual,
+no necesariamente en la de la tabla.
+
+## ET-071 | Cima, Ciudad y Cayo de Pinos
+
+Busca
 el c&iacute;rculo amarillo con la H blanca dentro de cada recinto:
 
 - **Cima:** sube por la carretera de la monta&ntilde;a del noroeste. Entra
@@ -10,8 +30,7 @@ el c&iacute;rculo amarillo con la H blanca dentro de cada recinto:
   frente a las tiendas hasta el extremo del recinto.
 - **Cayo de Pinos:** se conserva el helipuerto original en la base de la isla.
 
-Pulsa **F** junto a una puerta. Si el puesto de piloto est&aacute; libre,
-espera a que el rotor alcance el 95 % y mant&eacute;n **Espacio** para subir.
+Si pilotas, espera a que el rotor alcance el 95 % y mant&eacute;n **Espacio** para subir.
 En la cima, gana altura antes de avanzar hacia la torre. Si ya hay piloto,
 viajar&aacute;s en una de las **cuatro plazas de pasajero**: copiloto, dos
 asientos laterales traseros y un asiento de salto central. Para bajar,
@@ -26,15 +45,15 @@ su &uacute;ltimo aterrizaje y sus da&ntilde;os. Si no lo encuentras en la base,
 otro jugador o un bot puede hab&eacute;rselo llevado. El monitor indica la
 base de origen incluso lejos del helipuerto.
 
-Los bots pueden elegir un vuelo para explorar las cinco islas o para
-ahorrar tiempo en un viaje largo por tierra. Se acercan a pie, reservan
+Los bots solo pilotan los ET-071. Pueden volar para explorar las once islas
+o ahorrar tiempo en un viaje largo por tierra. Se acercan a pie, reservan
 el aparato libre a menos de 30 m y vuelan solos. Buscan un claro en
 tierra firme, no una azotea. Al bajar dejan el aparato libre mientras
 exploran. Si sigue disponible, vuelven en &eacute;l al lugar de despegue.
 Una amenaza, la proximidad de la noche o la falta de fuerzas o provisiones
 pueden impedir la salida o acortar la visita.
 
-## Mandos
+## Mandos de vuelo
 
 | Maniobra | Teclado | Mando |
 | --- | --- | --- |
@@ -55,6 +74,58 @@ Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con
   vuelve a pulsar la misma tecla para centrar la vista interior.
 - **0**: vuelve a mostrar la ayuda durante siete segundos.
 
+En cabina se silencia el ambiente exterior, no el rotor ni los avisos.
+Al volar bajo sobre el agua se ven ondas y roc&iacute;o. El efecto se
+aten&uacute;a con la altura y depende de las revoluciones.
+
+## Apache | Base Lince
+
+Desde el refugio del lago, sigue la senda hacia la presa. Tras la mina
+toma el acceso de `(-2416,-1072)`. Si vienes de Valdebruma, entra por
+`(-2504,-1144)`. El helipuerto occidental queda libre para visitantes.
+
+- **Bot&oacute;n derecho:** mantenlo pulsado y mueve el rat&oacute;n para apuntar.
+- **Bot&oacute;n izquierdo:** dispara o mantenlo para una r&aacute;faga.
+  Solo dispara el piloto, con combustible y el rotor al menos al 95 %.
+- **Rearme:** aterriza a menos de 5 m del centro de cualquiera de las cuatro
+  plataformas de Lince. Permanece al mando sin disparar durante 5 segundos
+  para recuperar los 120 proyectiles. Repostar en otro lugar no repone munici&oacute;n.
+
+El servidor calcula el disparo y el primer impacto. El metal produce
+chispas, el agua levanta una columna y un impacto en tierra levanta polvo.
+El da&ntilde;o de la explosi&oacute;n disminuye con la distancia y una pared
+puede bloquearlo. Un veh&iacute;culo destruido puede hacer estallar otro;
+cargar los restos de una partida no repite la explosi&oacute;n.
+
+## Carretera y camper
+
+Conduce con **W/S**, gira con **A/D** y frena con **Espacio**. El rat&oacute;n
+permite mirar alrededor. Los golpes fuertes contra obst&aacute;culos da&ntilde;an
+el veh&iacute;culo; un roce no equivale a destruirlo.
+
+Para hacer una camper, sube al volante de la **Senda** y pulsa **C** con
+la furgoneta parada junto al surtidor **FUEL** del taller o de otra
+estaci&oacute;n. La conversi&oacute;n se conserva. Despu&eacute;s puedes
+aparcar fuera del taller y pulsar **B** para dormir a cubierto. Pulsa **B**
+de nuevo para despertar. No se puede conducir mientras se usa la cama.
+En multijugador, si pierdes la conexi&oacute;n mientras duermes, tu personaje
+sigue en la cama y la Senda permanece aparcada. Al volver, incluso tras un
+reinicio del servidor, recuperas la cama. Al salir o morir la dejas libre.
+
+## Combustible y guardado
+
+El conductor o piloto pulsa **R** estando detenido o en tierra. Cerca de
+un surtidor o de una plataforma de servicio se rellenan el dep&oacute;sito
+y la reserva. Fuera de servicio, **R** solo trasvasa la reserva que quede.
+Hay combustible en Lince, en Valdebruma, junto a la mina y el observatorio,
+en La Ferrera, en La Vega y en las ocho paradas del sur.
+
+Si se agota el combustible en vuelo, el aparato desciende en
+autorrotaci&oacute;n. Busca suelo seco y despejado. El juego guarda por
+separado la posici&oacute;n segura, el estado, el combustible y la reserva
+de cada veh&iacute;culo, adem&aacute;s de la munici&oacute;n de cada Apache
+y la conversi&oacute;n de la Senda.
+
 ## Modelo y pruebas
 
 | Base | Nodo de red | Clave de guardado | Ampliaci&oacute;n lateral |
@@ -63,8 +134,9 @@ Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con
 | Ciudad | `CityHelicopter` | `city_helicopter` | 15,6 m |
 | Cayo de Pinos | `RescueHelicopter` | `rescue_helicopter` | Sin cambios |
 
-Una partida anterior restaura el aparato de Cayo y deja los dos nuevos en
-sus bases. Un reinicio devuelve cada vuelo al &uacute;ltimo punto de aterrizaje
+Los otros identificadores son `apache_1` a `apache_3`, `humvee_1`,
+`humvee_2`, `vega_1` y `senda_1`. Si un veh&iacute;culo no figura en una
+partida anterior, aparece en su base. Un reinicio devuelve cada vuelo al &uacute;ltimo punto de aterrizaje
 seguro; los restos de un aparato destruido permanecen donde se estrell&oacute;.
 En multijugador, al reconectar un pasajero se recuperan su aparato y su asiento.
 El servidor simula cada vuelo y transmite los cuatro ejes. Cada cliente mueve
@@ -79,6 +151,10 @@ export TMPDIR=/Volumes/copia/Temporales/lastday_tmp
 GODOT=work/godot4.7/Godot.app/Contents/MacOS/Godot
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/create_rescue_helicopter.py
+for model in apache humvee vega senda; do
+  /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+    --python-exit-code 1 --python tools/blender/create_lince_fleet.py -- "$model"
+done
 "$GODOT" --headless --path . --import
 ```
 
@@ -97,6 +173,11 @@ Conserva junto al GLB las dos texturas que extrae Godot
 "$GODOT" --headless --path . --script tools/debug/HelicopterCrewRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterPersistenceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
+"$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
+"$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
+"$GODOT" --headless --path . --script tools/debug/HelicopterDamageRegression.gd
+"$GODOT" --path . --script tools/debug/HelicopterPresentationRegression.gd
+"$GODOT" --path . --script tools/debug/LinceClientRegression.gd
 ```
 
 La prueba con ventana usa el personaje real y guarda las capturas en
@@ -105,12 +186,14 @@ comprueba el acceso a pie desde las puertas de ambos recintos, el espacio
 para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
 bots tras restaurar dos vuelos en curso. Con `--autonomous` dos bots
 eligen sus destinos sin recibir una orden de vuelo, exploran y vuelven.
-Con `--routes` salen de cada base continental hacia las cinco islas y
+Con `--routes` salen de cada base continental hacia las once islas y
 hacia la otra zona del continente. En Bajo de Sal vuelven desde el norte
 por ambos lados del recinto hasta la puerta sur. Si el piloto muere a pie,
 termina el viaje y queda libre el aparato. Con `--west` se prueban las seis rutas
 de Valdebruma y el vuelo de un jugador mojado desde Cima hasta el aterrizaje
-en San Miguel bajo la lluvia. No escribe partidas.
+en San Miguel bajo la lluvia. Las opciones `--north`, `--mine`, `--dam`,
+`--observatory` y `--vega` comprueban las rutas de la ampliaci&oacute;n.
+No escribe partidas.
 
 Las pruebas de red e impactos usan ENet local para comprobar los mandos,
 los pasajeros y los da&ntilde;os en aparatos distintos. La de tripulaci&oacute;n
@@ -118,3 +201,9 @@ cubre las cinco plazas, la negativa del sexto ocupante, las salidas sin
 apilar cuerpos y la reconexi&oacute;n en los tres aparatos. `BotFlightRegression`
 comprueba el viaje de ida y vuelta entre Cayo y tierra firme, los viajes
 interrumpidos y la carga de partidas anteriores.
+
+`FleetNetworkRegression` usa un servidor y dos clientes en bucle local:
+comprueba la autoridad del piloto, el impacto y la cobertura, el repostaje
+y la camper. `HelicopterPresentationRegression` mide el giro de ambos
+rotores y la mezcla de sonido. `LinceClientRegression` usa la escena
+renderizada, las puertas, los mandos, la mira y la cama reales.

@@ -3,10 +3,12 @@ class_name RiverWater
 
 const Swell = preload("res://scripts/SeaSwell.gd")
 const BoatMask = preload("res://scripts/BoatWaterMask.gd")
+const Wash = preload("res://scripts/RotorWash.gd")
 const WATER_LAYER := 1 << 19
 var open_sea := false
 var river_mouth_seam := Vector3.ZERO
 var sea_surface: Swell.SurfaceSampler
+var _wash: Wash
 var _sea_drift := Vector2.ZERO
 var _underwater: MeshInstance3D
 var _time := 0.0
@@ -79,6 +81,7 @@ func _ready() -> void:
 			_material.set_shader_parameter("river_mouth_seam", river_mouth_seam)
 			_material.set_shader_parameter("shallow_strength", 1.0)
 			sea_surface = Swell.SurfaceSampler.new(mesh,global_transform)
+			_wash = Wash.new()
 			sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 		_material.set_shader_parameter("use_river_flow", not _is_lake)
 		_material.set_shader_parameter("flow_speed", .35 if _is_lake else .48)
@@ -99,6 +102,7 @@ func _process(delta: float) -> void:
 			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
 	if open_sea and _material is ShaderMaterial:
 		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
+		_wash.update(self,_material,sea_surface)
 		# Integrate the current wind instead of rotating distant islands' UVs
 		# about (0,0) on every gust. Only the sea owner advances the material.
 		var wind: Vector2 = _material.get_shader_parameter("sea_wind")

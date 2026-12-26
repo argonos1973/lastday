@@ -2,6 +2,8 @@
 import json
 import math
 import random
+import re
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -14,13 +16,18 @@ SITES = [
     ("Isla Norte",250,985,95,70,12,False),
     ("Isla del Faro",990,534,150,105,21,False),
     ("Isla de la Aguja",1530,839,112,86,13,False),
+    ("Isla del Brezo",2070,1544,123,96,19,False),
+    ("Isla de los Alisos",2340,84,151,107,13,False),
+    ("Isla del Vigia",2850,604,113,91,23,False),
+    ("Isla del Junco",1940,-2756,131,104,12,False),
+    ("Isla del Arco",3860,-2136,154,119,18,False),
+    ("Isla del Horizonte",5210,-876,124,96,22,False),
 ]
-# East-west extent of the playable sea from the mainland datum (world x=500).
-# Must match SeaSwell.BOUNDS, which EastCoast, the boats and the shader share.
-SEA_WIDTH = 1750.0
-SEA_Z_MIN = -1408.0
-SEA_Z_MAX = 1180.0
-SEA_LENGTH = SEA_Z_MAX - SEA_Z_MIN
+_swell = (Path(__file__).resolve().parents[2]/"scripts/SeaSwell.gd").read_text()
+_bounds = re.search(r"^const BOUNDS := Rect2\(([^)]+)\)", _swell, re.M)
+SEA_X, SEA_Z_MIN, SEA_WIDTH, SEA_LENGTH = map(float, _bounds[1].split(","))
+assert SEA_X == 500
+SEA_Z_MAX = SEA_Z_MIN + SEA_LENGTH
 # Shared with RiverMouth.Z; the water mesh keeps this exact cross-section.
 RIVER_MOUTH_Z = -235.0
 # Authored relief on top of the shared island profile. Offsets are metres from
@@ -63,6 +70,58 @@ SITE_FEATURES = {
         "clearings": [(-38, -17, 8), (77, 12, 7), (51, 30, 15)],
         "rocks": 110,
     },
+    "Isla del Brezo": {
+        "shelf": 1.65, "smooth_centre": True,
+        "bays": [(-.59, -.46, .062, .048, .25), (.61, .53, .04, .18, .34)],
+        "hills": [(36,32,31,24,27), (-36,51,24,15,10)], "ridge": (36,32),
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":19, "height":6}],
+        "path": [(-91,-31),(-67,-21),(-42,-16),(-14,-23),(21,-18),(46,-8),(78,-6)],
+        "clearings": [(-42,-16,19), (36,32,14)], "rocks": 117,
+    },
+    "Isla de los Alisos": {
+        "shelf": 1.72, "smooth_centre": True,
+        "bays": [(-.63,.19,.13,.11,.29), (.23,-.77,.045,.135,.29)],
+        "capes": [(-.7,-.58,.04,.09,.21), (.66,.64,.08,.07,.19)],
+        "hills": [(69,35,39,32,7), (-22,-64,37,22,5)],
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":18, "height":5}],
+        "path": [(-119,-35),(-96,-31),(-68,-16),(-42,-16),(-13,3),(36,8),(75,-7),(108,-16)],
+        "clearings": [(-42,-16,19)], "rocks": 74,
+    },
+    "Isla del Vigia": {
+        "shelf": 1.61, "smooth_centre": True,
+        "bays": [(.06,.79,.065,.19,.43), (.7,-.38,.06,.045,.21)],
+        "capes": [(-.82,.43,.025,.1,.26)],
+        "hills": [(46,7,22,39,17), (52,26,12,16,21), (-58,40,21,16,12)],
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":18, "height":6.5}],
+        "path": [(-94,-19),(-67,-14),(-42,-16),(-11,-21),(10,-16),(14,6),(3,33)],
+        "clearings": [(-42,-16,19)], "rocks": 98,
+    },
+    "Isla del Junco": {
+        "shelf": 1.72, "smooth_centre": True,
+        "bays": [(-.65,-.17,.078,.047,.22), (.36,.6,.1,.23,.32)],
+        "capes": [(.75,-.36,.06,.11,.16)],
+        "hills": [(53,-39,36,22,5), (-16,31,41,24,8)],
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":19, "height":4.5}],
+        "path": [(-102,-25),(-68,-21),(-42,-16),(-15,-6),(25,-22),(72,-22)],
+        "clearings": [(-42,-16,19)], "rocks": 53,
+    },
+    "Isla del Arco": {
+        "shelf": 1.6, "smooth_centre": True,
+        "bays": [(-.7,-.29,.062,.061,.21), (.72,.05,.25,.12,.49)],
+        "capes": [(.61,.54,.077,.068,.18), (.54,-.52,.07,.1,.14)],
+        "hills": [(39,55,35,18,23), (60,-52,39,19,17)], "ridge": (39,55),
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":18, "height":5.5}],
+        "path": [(-111,-29),(-71,-18),(-42,-16),(-14,8),(7,31),(35,34),(87,43)],
+        "clearings": [(-42,-16,19), (39,55,12)], "rocks": 116,
+    },
+    "Isla del Horizonte": {
+        "shelf": 1.68, "smooth_centre": True,
+        "bays": [(-.76,-.22,.071,.085,.24), (-.32,.72,.075,.14,.27)],
+        "hills": [(46,6,38,36,22), (63,20,12,17,26), (-19,45,21,21,13)], "ridge": (63,20),
+        "pads": [{"x":-42, "y":-16, "radius":16, "blend":19, "height":6.0}],
+        "path": [(-94,-25),(-69,-20),(-42,-16),(-8,0),(-9,17),(6,42),(35,54)],
+        "clearings": [(-42,-16,19), (63,20,14)], "rocks": 142,
+    },
 }
 STEP = 3.0
 FOREST = []
@@ -84,12 +143,13 @@ for site in SITES_MILITARY:
 # Must match CoastLandscape.shore_shift: same sines, same pier pinning.
 def shore_shift(z):
     w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
-    w = 0.7*w + 3.0  # seaward bias: keep the waterline east of the x=500 ground box
     # North of the established beach the coast bends eastwards to make room
     # for the vegetated mountain front. It is exactly zero at the old seam.
     def smooth(a,b,x):
         q = min(1.0, max(0.0, (x-a)/(b-a)))
         return q*q*(3-2*q)
+    outer = smooth(1140,1180,z) + smooth(1408,1540,-z)
+    w = (0.7-0.3*outer)*w + 3.0
     w += 300.0*smooth(0.0,908.0,-500.0-z)
     t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
     return w * t*t*(3-2*t)

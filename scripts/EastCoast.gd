@@ -17,17 +17,20 @@ const SALT_ISLAND := Vector3(940,0,529)
 const NORTH_ISLAND := Vector3(760,0,-301)
 const LIGHTHOUSE_ISLAND := Vector3(1500,0,150)
 const NEEDLE_ISLAND := Vector3(2040,0,-155)
-const ISLANDS := [CAY, SALT_ISLAND, NORTH_ISLAND, LIGHTHOUSE_ISLAND, NEEDLE_ISLAND]
+const INNER := [CAY, SALT_ISLAND, NORTH_ISLAND, LIGHTHOUSE_ISLAND, NEEDLE_ISLAND]
+const ISLANDS := INNER + Supplies.OUTER
 const ISLAND_TERRAIN := {"cay":"Cayo de Pinos", "salt_island":"Bajo de Sal", "north_island":"Isla Norte",
-	"lighthouse_island":"Isla del Faro", "needle_island":"Isla de la Aguja"}
+	"lighthouse_island":"Isla del Faro", "needle_island":"Isla de la Aguja",
+	"heath_island":"Isla del Brezo","alder_island":"Isla de los Alisos","watch_island":"Isla del Vigia",
+	"reed_island":"Isla del Junco","arch_island":"Isla del Arco","horizon_island":"Isla del Horizonte"}
 static var _island_material: ShaderMaterial
 # Farthest dry ground from each island's centre, with a margin: landing
 # authority, wave rays and navigation grids stop here.
-const ISLAND_REACH := [175.0, 175.0, 175.0, 210.0, 155.0]
+const ISLAND_REACH := [175.0, 175.0, 175.0, 210.0, 155.0, 165.0, 195.0, 155.0, 175.0, 190.0, 165.0]
 const MOORING := Vector3(514.5,.065,698.0)
 # Floating rowboats moored just past the waterline, at profile u≈505
 # (pos.x = 505 + shore_shift(z)) so the bow stays wet and the stern shoreward.
-const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0}
+const BEACH_BOATS := {"east2":-300.0,"east3":120.0,"east4":470.0,"east5":835.0,"east6":4696.0}
 const BOUNDS := Swell.BOUNDS
 const FLOOR_HEIGHT := 3.8
 const STATION_GROUND := .15
@@ -115,6 +118,12 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 			# Island ground is already installed. Its buildings are solid,
 			# but their roofs and shelves must not count as the seabed.
 			for body in part.find_children("*","StaticBody3D",true,false):
+				# import_dock_pier.py keeps the original walls and railings
+				# alongside the walk surfaces. Their tops are not a floor.
+				if name_ == "dock_pier":
+					if "VdHWalls" in body.name or "Fence" in body.name:
+						continue
+					body.add_to_group("pier_walkway")
 				body.collision_layer |= BED_LAYER
 		if suffix.is_empty():
 			for m in part.find_children("*","MeshInstance3D",true,false):
@@ -150,11 +159,9 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
 	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
-	install_part(world,"cay",LANDSCAPE_OFFSET,server,650)
-	install_part(world,"salt_island",LANDSCAPE_OFFSET,server,650)
-	install_part(world,"north_island",LANDSCAPE_OFFSET,server,650)
-	install_part(world,"lighthouse_island",LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE)
-	install_part(world,"needle_island",LANDSCAPE_OFFSET,server,1050.0)
+	for key: String in ISLAND_TERRAIN:
+		var distance := 650.0 if key in ["cay","salt_island","north_island"] else 1050.0
+		install_part(world,key,LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE if key=="lighthouse_island" else distance)
 	Military.create(world,server)
 	var door := Door.new()
 	door.name = "litoral_07_door"
@@ -288,14 +295,20 @@ class EastCoastDepth:
 		return maxf(0,WATER_Y-ground_height(pos))
 	static func ground_height(pos: Vector3) -> float:
 		var floor_y:=Landscape.height_at(pos,LANDSCAPE_OFFSET)
+		if pos.x >= NorthCoast.END.x:
+			return floor_y
 		# The playable sea rectangle overlaps the surveyed coastal mountains
 		# west of the shifted waterline. That land wins over the nominal beach
 		# profile; otherwise bots, fish and swimming see a flooded mountainside.
-		if _north_coast != null and NorthCoast.contains(pos):
+		if _north_coast != null and NorthCoast.survey_contains(pos):
 			floor_y = maxf(floor_y,_north_coast.height(pos.x,pos.z))
 		# u is the cross-shore coordinate after the wavy waterline shift.
 		var u:=pos.x-Landscape.shore_shift(pos.z)
-		if u<488:
+		if u < 488.0 and pos.x >= BOUNDS.position.x and pos.z > GameConst.MOUNTAIN_NORTH:
+			# Match the Blender backshore apron between the slab and first beach column.
+			var span := NorthCoast.inland_edge(pos.z)-BOUNDS.position.x
+			floor_y = maxf(floor_y,lerpf(.10,-.04,(pos.x-BOUNDS.position.x)/span))
+		elif u<488:
 			floor_y=maxf(floor_y,0.0)
 		elif u<492:
 			floor_y=maxf(floor_y,lerpf(-.04,.11,(u-488)/4))
@@ -369,6 +382,10 @@ static func append_ground_cover(world) -> void:
 						continue
 					shore_cover=1.0-Landscape.mainland_sand_weight(p)
 					p.y=world._get_exact_ground_y(p.x,p.z)
+					# The curved backshore has low spots inside the sea footprint.
+					# The old mainland slab west of it is dry even at y=0.
+					if p.x>=BOUNDS.position.x and p.y<WATER_Y:
+						continue
 					if p.y>1.0 or world._is_near_road(p,1.0) or shore_cover<.04:
 						continue
 				else:
@@ -424,6 +441,8 @@ static func _create_island_orchards(world) -> void:
 		elif isl == NEEDLE_ISLAND:
 			# Keep the approach clear and avoid the steep northern ridge.
 			plots = [Vector2(-49,26),Vector2(-35,33),Vector2(-30,7),Vector2(-12,23),Vector2(6,34)]
+		elif isl in Supplies.OUTER:
+			plots = [Vector2(-61,36),Vector2(-48,43),Vector2(-33,39),Vector2(-20,34),Vector2(-16,3)]
 		for off: Vector2 in plots:
 			var pos := Vector3(isl.x+off.x,0,isl.z+off.y)
 			if world._can_place_ground_vegetation(pos):
@@ -436,30 +455,36 @@ static func _create_saltwater_actions(world) -> void:
 	# then each later island are appended after the original shores.
 	for z in range(355,897,6):
 		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
-	var original := ["Cayo de Pinos","Bajo de Sal","Isla Norte"]
-	var fields: Array = Landscape.data().fields
-	for later in [false,true]:
-		for field: Dictionary in fields:
-			if str(field.name)=="Faro del Oeste" or original.has(str(field.name))==later:
-				continue
-			for i in field.heights.size():
-				var h:=float(field.heights[i])
-				if h<-.25 or h>.28:
-					continue
-				var p:=Vector3(field.x+(i%int(field.nx))*field.step,WATER_Y,
-					field.z+floorf(float(i)/int(field.nx))*field.step)+LANDSCAPE_OFFSET
-				var near:=false
-				for other: Vector3 in points:
-					if p.distance_squared_to(other)<5.5*5.5:
-						near=true
-						break
-				if not near:
-					points.append(p)
-		if not later:
+	# Preserve the order even if Blender changes the order of its fields.
+	var fields := {}
+	for field: Dictionary in Landscape.data().fields:
+		fields[field.name] = field
+	for key: String in ISLAND_TERRAIN:
+		if key=="lighthouse_island":
 			for z in range(-495,355,6):
 				points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
-	# Append after the islands, keeping their persistent action IDs intact.
-	for z in range(901, int(BOUNDS.end.y)-3, 6):
+		elif key=="heath_island":
+			for z in range(901,int(GameConst.SOUTH_TERRAIN_END)-3,6):
+				points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+		var field: Dictionary = fields[ISLAND_TERRAIN[key]]
+		# Island shorelines are disjoint. Only compare points on this island.
+		var first := points.size()
+		for i in field.heights.size():
+			var h:=float(field.heights[i])
+			if h<-.25 or h>.28:
+				continue
+			var p:=Vector3(field.x+(i%int(field.nx))*field.step,WATER_Y,
+				field.z+floorf(float(i)/int(field.nx))*field.step)+LANDSCAPE_OFFSET
+			var near:=false
+			for j in range(first,points.size()):
+				if p.distance_squared_to(points[j])<5.5*5.5:
+					near=true
+					break
+			if not near:
+				points.append(p)
+	for z in range(int(GameConst.SOUTH_TERRAIN_END)-3,int(BOUNDS.end.y)-3,6):
+		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
+	for z in range(-501,int(BOUNDS.position.y)+2,-6):
 		points.append(Vector3(503.3+shore_shift(z),WATER_Y,z))
 	for i in points.size():
 		var action=world._create_world_action("coast_seawater_%d"%i,"drink_seawater","Agua del mar",

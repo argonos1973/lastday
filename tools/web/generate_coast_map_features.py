@@ -11,21 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "assets/models/environment/east_coast/islands.tres"
 OUT = ROOT / "tools/web/coast_map_features.js"
-OFFSET_X = 510.0
-OFFSET_Z = 684.0
-LAND_Y = 0.25
-
-
-def shore_shift(z):
-    # Must match CoastLandscape.shore_shift / coast_islands.shore_shift.
-    w = 5.2*math.sin(z*0.011+1.3) + 3.1*math.sin(z*0.024+4.2) + 1.8*math.sin(z*0.047+0.6)
-    w = 0.7*w + 3.0  # seaward bias: keep the waterline east of the x=500 ground box
-    def smooth(a,b,x):
-        q = min(1.0, max(0.0, (x-a)/(b-a)))
-        return q*q*(3-2*q)
-    w += 300.0*smooth(0.0,908.0,-500.0-z)
-    t = min(1.0, max(0.0, (abs(z-690.0)-18.0)/(55.0-18.0)))
-    return w * t*t*(3-2*t)
 
 
 def load_islands():
@@ -60,26 +45,45 @@ def simplify(points, tolerance):
     return simplify(points[:index + 1], tolerance)[:-1] + simplify(points[index:], tolerance)
 
 
-def silhouette(field):
-    nx = int(field["nx"])
-    step = float(field["step"])
+def island_contours(field, level, offset):
+    # Trace the NW-SE triangles from CoastLandscape._sample_field. Taking the
+    # first and last dry point in a column closes the inlets at Alisos and Arco.
+    nx, nz, step = field["nx"], field["nz"], field["step"]
     heights = field["heights"]
-    columns = {}
-    for i, height in enumerate(heights):
-        if float(height) <= LAND_Y:
-            continue
-        ix = i % nx
-        iz = int(i / nx)
-        columns.setdefault(ix, []).append(iz)
-    upper = []
-    lower = []
-    for ix in sorted(columns):
-        x = OFFSET_X + float(field["x"]) + ix * step
-        z_values = [OFFSET_Z + float(field["z"]) + iz * step for iz in columns[ix]]
-        upper.append((round(x, 1), round(min(z_values), 1)))
-        lower.append((round(x, 1), round(max(z_values), 1)))
-    points = simplify(upper + list(reversed(lower)), 2.0)
-    return [[x, z] for x, z in points]
+    links = {}
+    for z in range(nz - 1):
+        for i in range(z * nx, (z + 1) * nx - 1):
+            for triangle in ((i, i+1, i+nx+1), (i, i+nx+1, i+nx)):
+                a, b, c = triangle
+                if (heights[a] > level) == (heights[b] > level) == (heights[c] > level):
+                    continue
+                # Key by edge indices, not rounded crossing positions.
+                for u, v in ((a, b), (b, c), (c, a)):
+                    if heights[u] > level >= heights[v]:
+                        start = (u, v)
+                    elif heights[u] <= level < heights[v]:
+                        end = (v, u)
+                links[start] = end
+
+    def crossing(edge):
+        a, b = edge
+        t = (level - heights[a]) / (heights[b] - heights[a])
+        x = a % nx + t * (b % nx - a % nx)
+        z = a // nx + t * (b // nx - a // nx)
+        return [round(offset[0] + field["x"] + x * step, 1), round(offset[1] + field["z"] + z * step, 1)]
+
+    rings = []
+    while links:
+        first = next(iter(links))
+        line = [crossing(first)]
+        edge = links.pop(first)
+        while edge != first:
+            line.append(crossing(edge))
+            edge = links.pop(edge)
+        ring = simplify(line + [line[0]], .75)[:-1]
+        if len(ring) >= 3:
+            rings.append(ring)
+    return sorted(rings, key=len, reverse=True)
 
 
 def gd_const(src, name):
@@ -154,7 +158,9 @@ def godot_survey(script, prefix, description):
     if not godot:
         raise RuntimeError(f"Set GODOT_BIN to Godot 4.7 to read {description}")
     result = subprocess.run([godot, "--headless", "--path", ROOT, "--script", script],
-                            stdout=subprocess.PIPE, text=True, check=True, timeout=60)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    if result.returncode or "ERROR:" in result.stdout:
+        raise RuntimeError(f"Failed {description}: {result.stdout[:1000]}")
     survey = next((line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)), None)
     if not survey:
         raise RuntimeError(f"Missing {description}; import the Godot project before regenerating the map")
@@ -191,65 +197,75 @@ def north_valley():
 
 def main():
     data = load_islands()
-    names = {
-        "Cayo de Pinos": ["Cayo de Pinos", "Pine Cay"],
-        "Bajo de Sal": ["Bajo de Sal", "Salt Shoal"],
-        "Isla Norte": ["Isla Norte", "North Isle"],
-        "Isla del Faro": ["Isla del Faro", "Lighthouse Isle"],
-        "Isla de la Aguja": ["Isla de la Aguja", "Needle Isle"],
+    frontier = godot_survey("tools/web/FrontierMapSurvey.gd", "FRONTIER_MAP=", "southern and island survey")
+    names_en = {
+        "cay": "Pine Cay", "salt": "Salt Shoal", "north": "North Isle",
+        "faro": "Lighthouse Isle", "aguja": "Needle Isle", "brezo": "Heath Isle",
+        "alisos": "Alder Isle", "vigia": "Lookout Isle", "junco": "Reed Isle",
+        "arco": "Arch Isle", "horizonte": "Horizon Isle",
     }
-    island_ids = {
-        "Cayo de Pinos": "cay", "Bajo de Sal": "salt", "Isla Norte": "north",
-        "Isla del Faro": "faro", "Isla de la Aguja": "aguja",
-    }
-    islands = []
-    for field in data["fields"]:
-        name = str(field["name"])
-        if name not in names:
-            continue
-        points = silhouette(field)
-        cx = sum(p[0] for p in points) / len(points)
-        cz = sum(p[1] for p in points) / len(points)
-        islands.append({
-            "id": island_ids[name],
-            "name_es": names[name][0],
-            "name_en": names[name][1],
-            "label": [round(cx, 1), round(cz, 1)],
+    fields = {field["name"]: field for field in data["fields"] if field["name"] != "Faro del Oeste"}
+    islands = frontier["islands"]
+    offset = frontier["offset"]
+    levels = [1.4, 3, 6, 10, 16, 24, 34, 45, 56]
+    for island in islands:
+        name = island.pop("terrain")
+        field = fields.pop(name)
+        # Each playable island has one continuous coast, but may have multiple peaks.
+        points, = island_contours(field, frontier["sea_level"], offset)
+        xs, zs = zip(*points)
+        top = max(field["heights"])
+        island.update({
+            "name_es": name.replace("Vigia", "Vigía"),
+            "name_en": names_en[island["id"]],
+            "label": island["center"],
             "points": points,
+            "bounds": [min(xs), min(zs), max(xs), max(zs)],
+            "contours": [island_contours(field, h, offset) for h in levels if h < top],
+            "trees": [[round(t["pos"][0] + offset[0], 1), round(t["pos"][2] + offset[1], 1)]
+                      for t in data["trees"] if t["island"] == name],
         })
+    if fields:
+        raise RuntimeError(f"Unmapped eastern terrain: {list(fields)}")
     sites = []
     for site in data["military"]:
         sites.append({
             "id": site["id"],
-            "pos": [round(float(site["x"]) + OFFSET_X, 1), round(float(site["z"]) + OFFSET_Z, 1)],
+            "pos": [round(float(site["x"]) + offset[0], 1), round(float(site["z"]) + offset[1], 1)],
             "half_x": float(site["half_x"]),
             "half_z": float(site["half_z"]),
         })
-    west, north, width, height = gd_const((ROOT / "scripts/SeaSwell.gd").read_text(), "BOUNDS")
-    sea = [west, north, west + width, north + height]
+    sea = frontier["sea"]
+    west, north = sea[:2]
     south = south_valley(sea)
-    if sea[3] != south["bounds"][3]:
-        raise RuntimeError("Sea and South Valley have different southern boundaries")
-    # One continuous sample chain across the former limit. Match EastCoast.shore_x
-    # on the 8 m SeaSwell grid, including the exact end and only one point at each Z.
-    stations = [north + i * 8 for i in range(math.ceil(height / 8))] + [sea[3]]
-    shore = [[round(501.3 + shore_shift(z), 2), z] for z in stations]
+    # EastCoast.shore_x is sampled by Godot across both former limits.
+    shore = frontier["shore"]
+    if shore[0][1] != north or shore[-1][1] != sea[3] or sea[3] != frontier["plains"]["bounds"][3]:
+        raise RuntimeError("Inconsistent shoreline, sea and plains boundaries")
     beach_width = 11
     limits = (ROOT / "scripts/GameConst.gd").read_text()
+    western = west_valley()
+    northern = north_valley()
+    # Draw the entire outflow from its two measured banks, not a duplicate
+    # lowland ribbon under a constant-width line from the lake.
+    northern["river_banks"] = western["channels"].pop("north_river")
     payload = {
         "mainland": [gd_const(limits, "MOUNTAIN_WEST"), gd_const(limits, "MOUNTAIN_NORTH"),
                      west, gd_const(limits, "MOUNTAIN_SOUTH")],
         "sea": sea,
         "south": south,
-        "west": west_valley(),
-        "north": north_valley(),
+        "plains": frontier["plains"],
+        "west": western,
+        "north": northern,
         "shore": shore,
         "shore_x": west,
         "beach_width": beach_width,
         "beach": [min(p[0] for p in shore) - beach_width, north, max(p[0] for p in shore), sea[3]],
-        "pier": {"pos": [516, 693], "name_es": "Muelle Este", "name_en": "East Pier"},
-        "station": {"pos": [25, 630], "half_x": 7, "half_z": 5, "name_es": "Comisaría Marítima", "name_en": "Maritime Police Station"},
+        "pier": {"pos": frontier["pier"], "pump": frontier["pier_pump"], "name_es": "Muelle Este", "name_en": "East Pier"},
+        "station": {"pos": frontier["station"], "half_x": 7, "half_z": 5, "name_es": "Comisaría Marítima", "name_en": "Maritime Police Station"},
         "islands": islands,
+        "buoys": frontier["buoys"],
+        "fuel": frontier["fuel"],
         "military_sites": sites,
         "labels": {
             "south_beach": ["Playa del Sur", "South Beach"],

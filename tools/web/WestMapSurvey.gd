@@ -2,6 +2,7 @@ extends SceneTree
 ## Read the shipped terrain, not a second approximation of the terrain bake.
 const West = preload("res://scripts/WestTerrain.gd")
 const Course = preload("res://scripts/RiverCourse.gd")
+const Relief = preload("res://tools/web/MapRelief.gd")
 
 func xz(p) -> Array:
 	return [snappedf(p.x, .1), snappedf(p.z, .1)]
@@ -43,7 +44,8 @@ func channel(rows: PackedVector4Array, offset: Vector2) -> Array:
 	return banks
 
 func inland() -> Dictionary:
-	var course := Course.segments()
+	# Include the northern heightfield's rows as well as the mainland bed.
+	var course := Course.water_segments()
 	var reaches := {}
 	for s: Dictionary in course + Course.west_pass(course):
 		if s.reach == "lake":
@@ -73,6 +75,8 @@ func _initialize() -> void:
 	for level in [40,65,90,115]:
 		ridges.append(contours(terrain,level,4))
 	var survey := {
+		"relief":Relief.sample(West.ORIGIN,Vector2(GameConst.WEST_SEAM,GameConst.MOUNTAIN_SOUTH),
+			West.STEP*4,terrain.height,[terrain.trees]),
 		"ridges":ridges, "reservoir":contours(terrain,West.RESERVOIR,1,true),
 		"river":channel(terrain.river,Vector2.DOWN), "streams":streams, "falls":path(terrain.cascades),
 		"channels":inland(), "lake":xz(Course.LAKE)+[Course.LAKE_SIZE.x*.425,Course.LAKE_SIZE.y*.425],

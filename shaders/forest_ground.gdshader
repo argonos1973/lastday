@@ -23,19 +23,7 @@ float forest_floor_noise(vec2 uv) {
 
 #include "res://shaders/forest_floor.gdshaderinc"
 
-// Shared by the flat mainland and the authored beach. Keep these placement
-// equations in sync with CoastLandscape.mainland_sand_weight.
-float coastal_x(vec2 p) {
-	float w = 5.2*sin(p.y*.011+1.3) + 3.1*sin(p.y*.024+4.2) + 1.8*sin(p.y*.047+.6);
-	float shift = (.7*w+3.0)*smoothstep(18.0,55.0,abs(p.y-690.0));
-	return p.x-500.0-shift;
-}
-
-float coastal_sand_weight(vec2 p, float inland) {
-	float edge = -18.0 + 4.0*sin(p.y*.037+.8) + 2.5*sin(p.y*.109+2.4);
-	float fingers = 1.2*sin(p.x*.43+p.y*.19)*sin(p.y*.31-p.x*.17);
-	return smoothstep(-8.0,7.0,inland-edge+fingers);
-}
+#include "res://shaders/coastal_shore.gdshaderinc"
 
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -43,7 +31,15 @@ void vertex() {
 }
 
 void fragment() {
-	if (cut_water_channels && texture(water_channel_mask, world_position.xz/(terrain_extent*2.0)+vec2(.5)).r > .5) { discard; }
+	vec2 channel = vec2(0.);
+	if (cut_water_channels) {
+		// Extra rows extend the mask north, keeping the old pixels anchored at the south edge.
+		vec2 size = vec2(textureSize(water_channel_mask,0));
+		vec2 uv_mask = world_position.xz/(terrain_extent*2.0)+vec2(.5);
+		uv_mask.y = 1.0-(1.0-uv_mask.y)*size.x/size.y;
+		channel = texture(water_channel_mask,uv_mask).rg;
+		if (channel.r > .5) { discard; }
+	}
 	vec3 n = normalize(world_normal);
 	vec3 weights = pow(abs(n), vec3(4.0));
 	weights /= max(dot(weights, vec3(1.0)), 0.001);
@@ -75,8 +71,7 @@ void fragment() {
 	surface = mix(surface,rock*.85,bedrock);
 	float wet_bank = 0.0;
 	if (cut_water_channels) {
-		vec2 mask_uv = world_position.xz/(terrain_extent*2.0)+vec2(.5);
-		wet_bank = texture(water_channel_mask,mask_uv).g;
+		wet_bank = channel.g;
 		wet_bank *= .35 + detail*.45;
 	}
 	ALBEDO = surface * mix(0.74, 1.02, patches) * micro_ao * (1.0-wet_bank*.24);
@@ -92,7 +87,7 @@ void fragment() {
 	SPECULAR = mix(.20,.28,wet_bank);
 	if (coastal_transition && world_position.x > 460.0) {
 		vec2 coast_p = world_position.xz;
-		float inland = coastal_x(coast_p);
+		float inland = coast_p.x-500.0-coast_shore_shift(coast_p.y);
 		float sand_weight = coastal_sand_weight(coast_p,inland);
 		// Imported river-mouth cuts carry alpha 0. Their floor continues
 		// the wet riverbed, including on the inland side of the beach berm.
@@ -100,10 +95,7 @@ void fragment() {
 		sand_weight = max(sand_weight,channel_floor);
 		vec2 macro_uv = coast_p/27.0;
 		vec2 detail_uv = mat2(vec2(.8,.6),vec2(-.6,.8))*coast_p/3.1;
-		vec3 detail_sand = texture(beach_albedo,detail_uv).rgb;
-		float fine = dot(detail_sand,vec3(.30,.55,.15));
-		vec3 sand = texture(beach_albedo,macro_uv).rgb*vec3(1.14,1.16,1.10)
-			*mix(.84,1.12,smoothstep(.25,.75,fine));
+		vec3 sand = strand_color(beach_albedo,macro_uv,detail_uv);
 		if (coastal_mesh) {
 			sand = mix(sand,texture(rock_albedo,coast_p*.32).rgb*.85,COLOR.g);
 		}

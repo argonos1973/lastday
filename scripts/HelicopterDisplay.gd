@@ -18,6 +18,7 @@ var _speed := 0
 var _climb := 0.0
 var _rotor := 0.0
 var _condition := 1.0
+var _fuel := 1.0
 var _attitude := Vector3.ZERO
 var _screen := SubViewport.new()
 var _ink := Control.new()
@@ -56,6 +57,7 @@ func refresh(aircraft) -> void:
 	_climb = aircraft.velocity.y
 	_rotor = aircraft.rpm
 	_condition = aircraft.health / aircraft.MAX_HEALTH
+	_fuel = aircraft.fuel / aircraft.fuel_capacity
 	_attitude = aircraft.hull_swell.basis.get_euler()
 	_ink.queue_redraw()
 	_screen.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -70,6 +72,7 @@ func _paint() -> void:
 	_gauge(104, "ROTOR", _rotor, "%d%%" % roundi(_rotor*100), MINT if _rotor >= .95 else GOLD)
 	_gauge(300, "m/s", .5 + _climb/20, "%+.1f" % _climb, WHITE)
 	_gauge(496, Lang.t("FUSELAJE", "HULL"), _condition, "%d%%" % ceili(_condition*100), hull_colour)
+	_label(Vector2(300,249), "FUEL %d%%" % ceili(_fuel*100), 26, ALERT if _fuel<.15 else MINT)
 	for x in [201, 399]:
 		_ink.draw_line(Vector2(x, 28), Vector2(x, 245), RIM, 2)
 	# A heading tape above the attitude indicator. Carry the numeric readouts

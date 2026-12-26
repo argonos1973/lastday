@@ -13,7 +13,7 @@ static var _visuals: Resource
 static func approaches(extent: float, south: float, horizon := 0.0) -> Array[Rect2]:
 	var west := GameConst.WEST_SEAM
 	var north := GameConst.MOUNTAIN_NORTH - horizon
-	var end := GameConst.MOUNTAIN_SOUTH + horizon
+	var end := GameConst.MOUNTAIN_SOUTH
 	return [
 		Rect2(west, north, -extent - west, end - north),
 		Rect2(-extent, north, 2.0 * extent, -extent - north),
@@ -23,29 +23,19 @@ static func approaches(extent: float, south: float, horizon := 0.0) -> Array[Rec
 static func build_approaches(world, extent: float, south: float, floor_y: float) -> void:
 	var strips := approaches(extent, south)
 	for i in strips.size():
+		if i == 1:
+			continue # RiverTerrain now owns the entire northern strip.
 		var strip := strips[i]
 		var mid := strip.get_center()
 		world._create_invisible_collision_box("MountainGround%d" % i, Vector3(mid.x, -floor_y, mid.y),
 			Vector3(strip.size.x, 2.0 * floor_y, strip.size.y))
-	# Only close the two short eastern ends. The entire beach between them
-	# remains open, including the old southern edge of the valley.
+	# The strips still meet at the old ridges. Only the perimeter moves:
+	# Valdebruma and the farms now share a floor with the southern plains.
 	var west := GameConst.MOUNTAIN_WEST
-	var north := GameConst.MOUNTAIN_NORTH
-	var end := GameConst.MOUNTAIN_SOUTH
-	# Open exactly the surveyed mouth of the first northern valley. Every
-	# other approach keeps the old wall; the valley's own outer rim is closed
-	# by the last three segments so nobody can walk or fly into unbuilt ground.
+	var end := GameConst.SOUTH_FAR
 	var corners := [
-		[Vector2(extent, -extent), Vector2(extent, north)],
-		[Vector2(extent, north), Vector2(GameConst.NORTH_EAST, north)],
-		[Vector2(GameConst.NORTH_WEST, north), Vector2(west, north)],
-		[Vector2(west, north), Vector2(west, end)],
+		[Vector2(west, GameConst.NORTH_FAR), Vector2(west, end)],
 		[Vector2(west, end), Vector2(extent, end)],
-		[Vector2(extent, end), Vector2(extent, south)],
-		[Vector2(GameConst.NORTH_WEST, north), Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR)],
-		# The eastern rim is no longer a wall: the surveyed coastal mountains
-		# continue beyond it. Only the outer northern perimeter remains closed,
-		# now extended across that coastal survey until the sea boundary takes over.
 		[Vector2(GameConst.NORTH_WEST, GameConst.NORTH_FAR), Vector2(840.0, GameConst.NORTH_FAR)],
 	]
 	for i in range(corners.size()):
@@ -54,9 +44,8 @@ static func build_approaches(world, extent: float, south: float, floor_y: float)
 		# The first northern valley rises to 225 m at its outer rim. The old
 		# 190 m wall was enough for the 56 m massif, but here its top would be a
 		# walkable shortcut into unbuilt ground. Keep the mouth itself unchanged.
-		var height := 500.0 if i >= 6 else (190.0 if mid.x < 0 or mid.y <= north+1.0 else 70.0)
 		world._create_invisible_collision_box("MountainLimit%d" % (i+1), Vector3(mid.x, -1, mid.y),
-			Vector3(span.x + .5, height, span.y + .5))
+			Vector3(span.x + .5, 560.0, span.y + .5))
 
 static func _outside_north_valley(strip: Rect2) -> Array[Rect2]:
 	# The decorative apron predates the first valley and is a single flat plane.
@@ -107,7 +96,17 @@ static func draw_approaches(world, extent: float, south: float, material: Materi
 			terrain.position.y += rise*.5
 			terrain.rotation.z = -atan2(rise,strip.size.x)
 			plane.size.x = Vector2(strip.size.x,rise).length()
-		terrain.material_override = material
+		elif source == 1:
+			var rise := preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT - y
+			terrain.position.y += rise*.5
+			terrain.rotation.x = atan2(rise,strip.size.y)
+			plane.size.y = Vector2(strip.size.y,rise).length()
+		else:
+			var rise := preload("res://scripts/RiverTerrain.gd").DRY_HEIGHT - y
+			terrain.position.y += rise*.5
+			terrain.rotation.x = -atan2(rise,strip.size.y)
+			plane.size.y = Vector2(strip.size.y,rise).length()
+		terrain.material_override = world._cached_leafy_material if source == 1 else material
 		terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world.add_child(terrain)
 

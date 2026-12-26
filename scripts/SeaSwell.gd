@@ -5,14 +5,17 @@ const WAVE_A := Vector4(.166, .07, 1.03, .38)
 const WAVE_B := Vector4(.064, -.18, .83, .17)
 ## Playable salt water in world X/Z metres. The coast, the boats, this sampler
 ## and water.gdshader fade the swell to the flat horizon skirt along its edges.
-## Match the baked sea and horizon skirt. The south edge is GameConst.SOUTH_TERRAIN_END.
-const BOUNDS := Rect2(500, -1408, 1750, 2588)
+## Literal survey read by Blender and the map generator. Keep the original
+## South Valley limit separate from the new coast beyond the farms.
+const BOUNDS := Rect2(500, -2432, 5740, 8000)
 const Wind = preload("res://scripts/SeaWind.gd")
 
 ## Samples the triangles actually displaced by water.gdshader. Evaluating
 ## the sine at the boat alone misses interpolation across the 8 m sea grid.
 class SurfaceSampler extends RefCounted:
-	const CELL_SIZE := 8.0
+	# One bin for 4x4 open-water quads. The mesh still resolves 8 m crests;
+	# a separate Dictionary and allocation per quad costs more than the sea.
+	const CELL_SIZE := 32.0
 	# The shader pins the swell along the river seam; so does the hull sampler.
 	const Mouth = preload("res://scripts/RiverMouth.gd")
 	var points := PackedVector3Array()

@@ -1,10 +1,12 @@
 extends Node3D
 ## Game ballistics: finite flight time, gravity and drag. Swept segments stop at cover.
 signal impact(collider, position: Vector3, distance: float, normal: Vector3)
+signal water_impact(position: Vector3)
 signal expired(position: Vector3)
 var velocity := Vector3.ZERO
 var wind_velocity := Vector3.ZERO
 var max_distance := 150.0
+var collision_mask := 5
 var excluded: Array[RID] = []
 var traveled := 0.0
 # Per-ammo ballistics: light fletched shafts bleed speed much faster than
@@ -29,11 +31,12 @@ func _physics_process(delta: float) -> void:
 	if _prof: CombatProf.mark("proj.refresh_candidates", _cpt)
 	_p_ray = 0; _p_props = 0; _p_cap = 0; _p_water = 0; _p_steps = 0
 	var space := get_world_3d().direct_space_state
-	var world := get_tree().current_scene
+	var world := get_parent() if get_parent().has_method("get_river_depth_at") else get_tree().current_scene
 	var has_distant_props := world != null and world.has_method("raycast_distant_props")
 	var has_water := world != null and world.has_method("get_river_surface_y_at") and world.has_method("get_river_depth_at")
+	var custom_splash := water_impact.has_connections()
 	var query := _ray_query
-	query.collision_mask = 5
+	query.collision_mask = collision_mask
 	query.exclude = excluded
 	query.collide_with_areas = true
 	query.hit_from_inside = true
@@ -68,24 +71,30 @@ func _physics_process(delta: float) -> void:
 		# el impacto de la raycast, la bala los alcanza a ellos primero.
 		var cap := _proxy_segment_hit(global_position, end)
 		if _prof: var _n3 := Time.get_ticks_usec(); _p_cap += _n3 - _pt; _pt = _n3
-		if not cap.is_empty() and (hit.is_empty() or global_position.distance_to(cap.position) < global_position.distance_to(hit.position)):
+		var touches_proxy := not cap.is_empty() and (hit.is_empty() or global_position.distance_to(cap.position) < global_position.distance_to(hit.position))
+		if touches_proxy:
+			end = cap.position
+		if has_water:
+			var surface_y: float = world.get_river_surface_y_at(end)
+			if global_position.y > surface_y and end.y <= surface_y:
+				var t := (global_position.y-surface_y)/maxf(.00001,global_position.y-end.y)
+				var water_point := global_position.lerp(end,t)
+				if float(world.get_river_depth_at(water_point)) > .02 or (custom_splash and world.has_method("get_sea_depth_at") and world.get_sea_depth_at(water_point) > .02):
+					if custom_splash:
+						water_impact.emit(water_point)
+					elif world.has_method("_play_water_drop_effect"):
+						world._play_water_drop_effect(water_point)
+					if _prof: _prof_flush(); CombatProf.mark("proj.water_impact", _cpt)
+					queue_free()
+					return
+		if _prof: var _n4 := Time.get_ticks_usec(); _p_water += _n4 - _pt; _pt = _n4
+		if touches_proxy:
 			traveled += global_position.distance_to(cap.position)
 			if _prof: _prof_flush(); _pt = Time.get_ticks_usec()
 			impact.emit(cap.node, cap.position, traveled, cap.normal)
 			if _prof: CombatProf.mark("proj.impact_handler", _pt); CombatProf.mark("proj.capsule_impact", _cpt)
 			queue_free()
 			return
-		if has_water:
-			var surface_y: float = world.get_river_surface_y_at(end)
-			if global_position.y > surface_y and end.y <= surface_y:
-				var t := (global_position.y-surface_y)/maxf(.00001,global_position.y-end.y)
-				var water_point := global_position.lerp(end,t)
-				if float(world.get_river_depth_at(water_point)) > .02:
-					if world.has_method("_play_water_drop_effect"): world._play_water_drop_effect(water_point)
-					if _prof: _prof_flush(); CombatProf.mark("proj.water_impact", _cpt)
-					queue_free()
-					return
-		if _prof: var _n4 := Time.get_ticks_usec(); _p_water += _n4 - _pt; _pt = _n4
 		if not hit.is_empty():
 			traveled += global_position.distance_to(hit.position)
 			if _prof: _prof_flush(); _pt = Time.get_ticks_usec()

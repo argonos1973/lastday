@@ -1,7 +1,16 @@
 extends Node3D
 ## Client-only, driven by authoritative condition changes rather than polling.
-const VENT := Vector3(0, 2.67, 1.94)
+var vent := Vector3(0, 2.67, 1.94)
 const IMPACT := "res://assets/audio/helicopter_impact.wav"
+const BLAST := "res://assets/audio/vehicle_blast.wav"
+const SHELL := "res://assets/audio/shell_impact.wav"
+const WATER := "res://assets/audio/shell_water.wav"
+const CLOUD := "res://assets/textures/blast_cloud.png"
+const FUEL := "res://assets/textures/fuel_burst.png"
+const Wind = preload("res://scripts/SeaWind.gd")
+const WRECK_DURATION := 2.8
+static var _quads := {}
+static var _fuel: ShaderMaterial
 
 enum Stage { INTACT, DAMAGED, CRITICAL, WRECK }
 
@@ -13,6 +22,10 @@ var _originals := {}
 
 func setup(visual: Node3D) -> void:
 	_visual = visual
+	if _fuel == null:
+		_fuel = ShaderMaterial.new()
+		_fuel.shader = load("res://shaders/fuel_burst.gdshader")
+		_fuel.set_shader_parameter("atlas",load(FUEL))
 
 func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 	var stage := Stage.INTACT
@@ -37,7 +50,8 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 			_smoke = null
 		return
 	if not is_instance_valid(_smoke):
-		_smoke = _particles(false)
+		_smoke = _cloud(false)
+		_smoke.position = vent
 		add_child(_smoke)
 	_smoke.scale_amount_min = [.0, .72, 1.18, 1.65][stage]
 	_smoke.scale_amount_max = _smoke.scale_amount_min * 1.9
@@ -45,7 +59,7 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 	if destroyed:
 		_scorch()
 		if play_burst:
-			_flash()
+			_burst = burst(self,to_global(vent*.72),Vector3.UP,true)
 
 func _scorch() -> void:
 	# The GLB uses shared vertex-painted materials. Preserve their detail and
@@ -73,26 +87,31 @@ func _restore_paint() -> void:
 				part.set_surface_override_material(i, _originals[part][i])
 	_originals.clear()
 
-func _particles(flash: bool) -> CPUParticles3D:
-	var texture := GradientTexture2D.new()
-	texture.fill = GradientTexture2D.FILL_RADIAL
-	texture.fill_from = Vector2(.5,.5)
-	texture.fill_to = Vector2(1,.5)
-	texture.gradient = Gradient.new()
-	texture.gradient.colors = PackedColorArray([Color.WHITE, Color(1,1,1,0)])
+static func _quad(flash: bool) -> QuadMesh:
+	if _quads.has(flash):
+		return _quads[flash]
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = texture
+	mat.albedo_texture = load(CLOUD)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo = true
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.billboard_keep_scale = true
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if flash else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	if flash:
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	var quad := QuadMesh.new()
 	quad.material = mat
+	_quads[flash] = quad
+	return quad
+
+static func _cloud(flash: bool) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.name = "Flash" if flash else "Smoke"
-	p.position = Vector3(0,1.8,.25) if flash else VENT
-	p.mesh = quad
+	p.mesh = _quad(flash)
+	p.angle_min = -180
+	p.angle_max = 180
+	p.angular_velocity_min = -60
+	p.angular_velocity_max = 60
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.one_shot = flash
 	p.local_coords = false
@@ -115,32 +134,208 @@ func _particles(flash: bool) -> CPUParticles3D:
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0,.12,.57,1])
 	if flash:
-		ramp.colors = PackedColorArray([Color(1,.98,.79), Color(1,.77,.24), Color(.94,.24,.02,.68), Color(.27,.12,.04,0)])
+		ramp.colors = PackedColorArray([Color(1,.98,.79), Color(1,.61,.09), Color(.98,.12,.012,.82), Color(.24,.04,.01,0)])
 	else:
 		ramp.colors = PackedColorArray([Color(1,1,1,0), Color.WHITE, Color(1,1,1,.6), Color(1,1,1,0)])
 	p.color_ramp = ramp
 	p.emitting = true
 	return p
 
-func _flash() -> void:
-	_burst = Node3D.new()
-	add_child(_burst)
-	_burst.add_child(_particles(true))
+static func _puff(parent: Node, at: Vector3, label: String) -> Node3D:
+	var root := Node3D.new()
+	root.name = label
+	# The explosion must not travel with a falling helicopter.
+	root.top_level = true
+	parent.add_child(root,true)
+	root.global_position = at
+	var cloud := _cloud(false)
+	cloud.one_shot = true
+	cloud.explosiveness = .91
+	cloud.lifetime = 1.16
+	cloud.amount = 17
+	cloud.draw_order = CPUParticles3D.DRAW_ORDER_VIEW_DEPTH
+	root.add_child(cloud)
+	return root
+
+static func _report(root: Node3D, path: String, pitch: float, volume: float, range_m: float, duration: float) -> void:
+	var listener := root.get_viewport().get_camera_3d()
+	var distance := root.global_position.distance_to(listener.global_position) if listener else 0.0
+	var lifetime := duration
+	if distance < range_m:
+		var sound := AudioStreamPlayer3D.new()
+		sound.name = "Report"
+		sound.stream = load(path)
+		sound.pitch_scale = pitch
+		sound.volume_db = volume
+		sound.unit_size = 38 if path==BLAST else 21
+		sound.max_distance = range_m
+		root.add_child(sound)
+		# The flash is immediate; the report reaches a distant observer later.
+		var delay := distance/343.0
+		lifetime = maxf(lifetime,delay+sound.stream.get_length()/pitch+.1)
+		root.create_tween().tween_callback(sound.play).set_delay(delay)
+	root.create_tween().tween_callback(root.queue_free).set_delay(lifetime)
+
+static func _fragments(root: Node3D, direction: Vector3, hot: bool, wreck: bool) -> void:
+	var p := CPUParticles3D.new()
+	p.name = "Sparks" if hot else "Fragments"
+	p.one_shot = true
+	p.amount = (54 if wreck else 26) if hot else (26 if wreck else 11)
+	p.lifetime = (.84 if wreck else .44) if hot else (1.64 if wreck else .81)
+	p.lifetime_randomness = .46
+	p.explosiveness = .97
+	p.direction = direction
+	p.spread = 84 if wreck else 68
+	p.gravity = Vector3.DOWN*13
+	p.initial_velocity_min = 7.0 if hot else 2.2
+	p.initial_velocity_max = (26 if wreck else 18) if hot else (13 if wreck else 8)
+	p.damping_min = 4 if hot else 1
+	p.damping_max = 12 if hot else 3
+	p.scale_amount_min = .28
+	p.scale_amount_max = 1.0
+	p.particle_flag_align_y = hot
+	p.angular_velocity_max = 0 if hot else 880
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ramp := Gradient.new()
+	if hot:
+		ramp.colors = PackedColorArray([Color(1,.94,.67),Color(1,.44,.05),Color(.76,.13,.012,0)])
+		ramp.offsets = PackedFloat32Array([0,.45,1])
+	else:
+		ramp.colors = PackedColorArray([Color(.31,.25,.16),Color(.075,.065,.05),Color(.07,.06,.05,0)])
+		ramp.offsets = PackedFloat32Array([0,.7,1])
+	p.color_ramp = ramp
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.vertex_color_use_as_albedo = true
+	if hot:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.render_priority = 2
+	var piece := BoxMesh.new()
+	piece.material = material
+	piece.size = Vector3(.025,.38,.025) if hot else Vector3(.15,.048,.26)*(1.0 if wreck else .48)
+	p.mesh = piece
+	root.add_child(p)
+
+static func _fireball(root: Node3D, wind: Vector3) -> void:
+	var flame := MeshInstance3D.new()
+	flame.name = "Fuel"
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(9.4,9.4)
+	flame.mesh = mesh
+	var mat := _fuel.duplicate() as ShaderMaterial
+	flame.material_override = mat
+	flame.extra_cull_margin = 5
+	root.add_child(flame)
+	var lift := root.create_tween().set_parallel()
+	lift.tween_method(func(t: float): mat.set_shader_parameter("progress",t),0.0,1.0,1.57)
+	lift.tween_property(flame,"position",wind*.27+Vector3.UP*4.9,1.57)
+	lift.chain().tween_callback(flame.queue_free)
+
+static func _dust_ring(root: Node3D, ground: Vector3, wreck: bool) -> void:
+	var dust := _cloud(false)
+	dust.name = "Dust"
+	dust.one_shot = true
+	dust.explosiveness = .95
+	dust.lifetime = 1.32 if wreck else .78
+	dust.amount = 32 if wreck else 16
+	dust.emission_sphere_radius = .14
+	dust.direction = Vector3.UP
+	dust.spread = 180
+	dust.flatness = .98
+	dust.initial_velocity_min = 5.0 if wreck else 2.0
+	dust.initial_velocity_max = 10.0 if wreck else 5.0
+	dust.damping_min = 4
+	dust.damping_max = 8
+	dust.gravity = Vector3.UP*.42
+	dust.color = Color(.61,.52,.4,.61)
+	dust.scale_amount_min = .74
+	dust.scale_amount_max = 2.56 if wreck else 1.3
+	dust.position = root.to_local(ground)+Vector3.UP*.09
+	root.add_child(dust)
+
+static func spray(world: Node, point: Vector3) -> void:
+	var plume := _puff(world,point,"WaterPlume")
+	var jet: CPUParticles3D = plume.get_node("Smoke")
+	jet.name = "Jet"
+	jet.color = Color(.84,.94,1,.95)
+	jet.amount = 59
+	jet.spread = 10
+	jet.emission_sphere_radius = .19
+	jet.initial_velocity_min = 5.5
+	jet.initial_velocity_max = 16
+	jet.scale_amount_min = 1.1
+	jet.scale_amount_max = 2.03
+	jet.gravity = Vector3.DOWN*24
+	var mist := jet.duplicate() as CPUParticles3D
+	mist.name = "Crown"
+	mist.color = Color(.73,.84,.9,.71)
+	mist.spread = 80
+	mist.amount = 68
+	mist.initial_velocity_min = 2
+	mist.initial_velocity_max = 8
+	mist.scale_amount_min = .46
+	mist.scale_amount_max = .96
+	mist.gravity = Vector3.DOWN*13
+	plume.add_child(mist)
+	var actor = world.get("player")
+	if is_instance_valid(actor) and actor.has_method("_spawn_water_ripples"):
+		actor._spawn_water_ripples(point,1.0,Vector3.ZERO,plume)
+	_report(plume,WATER,.96,-5,340,2.45)
+
+static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false) -> Node3D:
+	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")
+	var wind := Wind.velocity(root.get_tree().current_scene,Wind.seconds())
+	var scale_factor := 1.0 if wreck else .32
+	var cloud: CPUParticles3D = root.get_node("Smoke")
+	cloud.color = Color(.14,.13,.12,.94) if wreck else (Color(.35,.35,.34,.53) if metal else Color(.55,.48,.36,.93))
+	cloud.direction = (normal+Vector3.UP*.42).normalized()
+	cloud.spread = 52 if wreck else 67
+	cloud.lifetime = 2.33 if wreck else 1.13
+	cloud.initial_velocity_min = 1.88 if wreck else .69
+	cloud.initial_velocity_max = 4.23 if wreck else 3.51
+	cloud.scale_amount_min = 2.53 if wreck else .69
+	cloud.scale_amount_max = 4.75 if wreck else 1.76
+	cloud.gravity = wind*.32+Vector3.UP*.41
+	cloud.damping_min = .66
+	cloud.damping_max = 1.4
+	var flame := _cloud(true)
+	flame.direction = cloud.direction
+	flame.spread = 72
+	flame.emission_sphere_radius = .88 if wreck else .08
+	flame.initial_velocity_min = 4
+	flame.initial_velocity_max = 11 if wreck else 5
+	flame.scale_amount_min *= scale_factor
+	flame.scale_amount_max *= scale_factor
+	flame.lifetime = .18 if wreck else (.085 if metal else .14)
+	root.add_child(flame)
+	_fragments(root,cloud.direction,false,wreck)
+	if wreck or metal:
+		_fragments(root,cloud.direction,true,wreck)
+	if wreck:
+		_fireball(root,wind)
+		# Don't project a ground shock onto open water or below an airborne wreck.
+		var vehicle = parent.get_parent()
+		var query := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*3.2,1,[vehicle.get_rid()])
+		var hit := root.get_world_3d().direct_space_state.intersect_ray(query)
+		if not hit.is_empty() and hit.normal.y > .82 and hit.position.y > vehicle._water_level(hit.position):
+			_dust_ring(root,hit.position,true)
+	elif not metal and normal.y > .85:
+		_dust_ring(root,point,false)
 	var light := OmniLight3D.new()
-	light.position.y = 2.85
-	light.light_color = Color(1,.56,.19)
-	light.light_energy = 12
-	light.omni_range = 10
-	_burst.add_child(light)
-	var sound := AudioStreamPlayer3D.new()
-	sound.stream = load(IMPACT)
-	sound.position.y = 1.8
-	sound.pitch_scale = .65
-	sound.unit_size = 23.0
-	sound.max_distance = 230.0
-	_burst.add_child(sound)
-	sound.play()
-	var fade := _burst.create_tween()
-	fade.tween_property(light, "light_energy", .0, .36)
-	fade.tween_interval(.85)
-	fade.tween_callback(_burst.queue_free)
+	light.name = "Ignition"
+	light.position = normal*scale_factor
+	light.light_color = Color(1,.72,.38)
+	light.light_energy = 32*scale_factor
+	light.omni_range = 16*scale_factor
+	root.add_child(light)
+	var fade := root.create_tween()
+	fade.tween_property(light,"light_energy",10.0 if wreck else 0.0,.1)
+	if wreck:
+		light.light_color = Color(1,.45,.11)
+		fade.tween_property(light,"light_energy",0.0,.79)
+	fade.tween_callback(light.queue_free)
+	var pitch := .97 if wreck else (.99 if metal else .83)+.15*fposmod(point.z*.721,1.0)
+	_report(root,BLAST if wreck else SHELL,pitch,-1 if wreck else -6,580,WRECK_DURATION if wreck else 1.36)
+	return root

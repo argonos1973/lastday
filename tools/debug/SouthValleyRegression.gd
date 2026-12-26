@@ -1,6 +1,7 @@
 extends SceneTree
 ## Exercise the same home/loot/fruit and terrain functions as the actual map.
 const Valley = preload("res://scripts/SouthValley.gd")
+const Roads = preload("res://scripts/SouthRoutes.gd")
 const Coast = preload("res://scripts/CoastLandscape.gd")
 const City = preload("res://scripts/CityExpansion.gd")
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
@@ -75,7 +76,7 @@ func run() -> void:
 	await world._append_southern_growth([[],[]],positions,rng,true,true)
 	var encroach := 0
 	for pos: Vector3 in positions:
-		if Valley.on_road(pos,2.4) or Valley.farm_clearing(pos) or Coast.mainland_sand_weight(pos) > .27:
+		if Valley.on_road(pos,2.4) or Roads.farm_spur(pos,2.4) or Valley.farm_clearing(pos) or Coast.mainland_sand_weight(pos) > .27:
 			encroach += 1
 	check(positions.size()>900 and encroach == 0, "trees=%d conflicts=%d" % [positions.size(), encroach])
 	await physics_frame
@@ -87,11 +88,11 @@ func run() -> void:
 	for z in [901, 970, 1040, 1140, 1178]:
 		var beach_ray := PhysicsRayQueryParameters3D.create(Vector3(497,1.1,z),Vector3(510,1.1,z),1)
 		check(space.intersect_ray(beach_ray).is_empty(), "open approach to the beach at z=%d" % z)
-	for to in [Vector3(-680,68,970),Vector3(0,68,1280)]:
+	for to in [Vector3(GameConst.MOUNTAIN_WEST-10,68,970),Vector3(0,68,GameConst.SOUTH_FAR+10)]:
 		var from := Vector3(0,to.y,970)
 		var ray := PhysicsRayQueryParameters3D.create(from,to,1)
 		var edge := space.intersect_ray(ray)
-		check(not edge.is_empty() and (edge.position.x < -650 or edge.position.z > 1250),"outer boundary beyond ridges " + str(to))
+		check(not edge.is_empty() and (edge.position.x < GameConst.MOUNTAIN_WEST+1 or edge.position.z > GameConst.SOUTH_FAR-1),"outer boundary beyond ridges " + str(to))
 	var navs: Array = [NavPathfinding.new()]
 	if ClassDB.class_exists("LastDayNav"):
 		navs.append(ClassDB.instantiate("LastDayNav"))

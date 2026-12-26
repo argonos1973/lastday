@@ -59,6 +59,7 @@ func set_open(value: bool, audible := true) -> void:
 	if audible and DisplayServer.get_name() != "headless":
 		if not is_instance_valid(_door_audio):
 			_door_audio = AudioStreamPlayer3D.new()
+			_door_audio.bus = AudioSystem.exterior_bus()
 			_door_audio.position = Vector3(0.4, 1.1, 0)
 			_door_audio.max_distance = 35.0
 			_door_audio.unit_size = 9.0

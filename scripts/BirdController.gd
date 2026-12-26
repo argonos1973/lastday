@@ -6,6 +6,7 @@ const FLIGHT_HEIGHT_MAX := 70.0
 const AI_LOD_CULL := 500.0
 const Coast = preload("res://scripts/EastCoast.gd")
 const North = preload("res://scripts/NorthTerrain.gd")
+const South = preload("res://scripts/SouthTerrain.gd")
 # Los pajaros vuelan por todo el mapa. El paseo erratico se queda sobre tierra
 # y las islas cercanas; solo el destino insular y el limite duro llegan hasta
 # el extremo del mar abierto (Coast.BOUNDS), para alcanzar la isla del faro.
@@ -17,6 +18,8 @@ const BOUND_X_MAX := Coast.BOUNDS.position.x + Coast.BOUNDS.size.x - 5.0
 const WEST_RANGE := Vector2(GameConst.MOUNTAIN_WEST+80, GameConst.WEST_SEAM-80)
 const NORTH_X_RANGE := Vector2(GameConst.NORTH_WEST+48.0, GameConst.NORTH_EAST-48.0)
 const NORTH_Z_RANGE := Vector2(GameConst.NORTH_FAR+48.0, GameConst.MOUNTAIN_NORTH-18.0)
+const MARSH_X := Vector2(South.WETLAND.position.x,South.WETLAND.end.x)
+const MARSH_Z := Vector2(South.WETLAND.position.y,South.WETLAND.end.y)
 
 # Boids parameters
 const BOIDS_SEPARATION_RADIUS := 6.0
@@ -229,7 +232,10 @@ func setup(points: Array, offset := Vector3.ZERO) -> void:
 	patrol_points = points.duplicate()
 	if patrol_points.is_empty():
 		patrol_points = [Vector3.ZERO, Vector3(20, 25, 20)]
-	if North.contains(patrol_points[0]):
+	if South.contains(patrol_points[0]):
+		_flock_bounds = MARSH_X
+		_flock_z_bounds = MARSH_Z
+	elif North.contains(patrol_points[0]):
 		_flock_bounds = NORTH_X_RANGE
 		_flock_z_bounds = NORTH_Z_RANGE
 	elif patrol_points[0].x <= GameConst.WEST_SEAM:
@@ -237,7 +243,7 @@ func setup(points: Array, offset := Vector3.ZERO) -> void:
 		_flock_z_bounds = Vector2(-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
 	else:
 		_flock_bounds = Vector2(BOUND_X_MIN, BOUND_X_MAX)
-		_flock_z_bounds = Vector2(-GameConst.WORLD_LIMIT,GameConst.WORLD_LIMIT_Z)
+		_flock_z_bounds = Vector2(Coast.BOUNDS.position.y,Coast.BOUNDS.end.y)
 	_target_height = randf_range(FLIGHT_HEIGHT_MIN, FLIGHT_HEIGHT_MAX)
 	# Formation spacing belongs to the birds, not to the shared waypoints.
 	global_position = patrol_points[0] + offset
@@ -383,7 +389,7 @@ static func island_waypoint(rng: RandomNumberGenerator) -> Vector3:
 	var radius := rng.randf_range(15.0, 100.0)
 	var p := isl + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
 	p.x = clampf(p.x, RANGE_X_MIN + 500.0, ISLAND_X_MAX)
-	p.z = clampf(p.z, -GameConst.WORLD_LIMIT + 40.0, GameConst.WORLD_LIMIT_Z - 20.0)
+	p.z = clampf(p.z,Coast.BOUNDS.position.y+40,Coast.BOUNDS.end.y-40)
 	return p
 
 static func western_waypoint(rng: RandomNumberGenerator) -> Vector3:
@@ -397,6 +403,8 @@ static func northern_waypoint(rng: RandomNumberGenerator) -> Vector3:
 # ampliado al mar y visitas insulares inyectadas a lo largo del circuito.
 static func build_flock_route(rng: RandomNumberGenerator, start: Vector3, spawning := false) -> Array:
 	var allowed := func(_p: Vector3) -> bool: return true
+	if South.contains(start):
+		return WildlifeRoutes.build_roaming_route(rng,start,36,130.0,310.0,allowed,true,MARSH_X,MARSH_Z)
 	if North.contains(start):
 		# A northern flock stays inside the valley rim; the ordinary bird
 		# circuit never crosses the new far-north rectangle.
@@ -433,7 +441,9 @@ func _regenerate_route() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(flock_id) * 73856093 + _route_generation * 19349663
 	var start: Vector3 = patrol_points[0] if not patrol_points.is_empty() else global_position
-	if North.contains(start):
+	if South.contains(start):
+		start = Vector3(rng.randf_range(MARSH_X.x,MARSH_X.y),0,rng.randf_range(MARSH_Z.x,MARSH_Z.y))
+	elif North.contains(start):
 		start = northern_waypoint(rng)
 	elif start.x <= GameConst.WEST_SEAM:
 		# The two birds have different initial offsets, but one shared route.
@@ -547,7 +557,6 @@ func _process_drink_state(delta: float) -> void:
 			_wing_speed = lerp(_wing_speed, 3.0, delta * 3.0)
 			# Al tocar el agua, atrapar el pez
 			if flat_dist_f < 2.0 and abs(global_position.y - target_y_f) < 0.15:
-				_has_fish = true
 				_create_fish_in_talons()
 				_drink_state = DrinkState.ASCENDING
 				_drink_timer = 0.0
@@ -585,6 +594,9 @@ func _create_fish_in_talons() -> void:
 	_remove_fish_from_talons()
 	_has_fish = true
 	_fish_eat_timer = 30.0
+	# A dedicated bird still eats its catch but has no model to own a mesh.
+	if not is_instance_valid(_bird_root):
+		return
 	var fish_mesh := SphereMesh.new()
 	fish_mesh.radius = 0.06
 	fish_mesh.height = 0.22
@@ -598,8 +610,7 @@ func _create_fish_in_talons() -> void:
 	# Colgar debajo del pajaro, entre las patas
 	_fish_mesh.position = Vector3(0.0, -0.15, 0.0)
 	_fish_mesh.rotation_degrees.x = 90.0
-	if _bird_root != null:
-		_bird_root.add_child(_fish_mesh)
+	_bird_root.add_child(_fish_mesh)
 
 func _remove_fish_from_talons() -> void:
 	if _fish_mesh != null and is_instance_valid(_fish_mesh):
@@ -779,7 +790,7 @@ func _resolve_player() -> void:
 # Referencia de altura de vuelo: sobre el mar el fondo queda varios metros por
 # debajo del agua; sin este recorte los pajaros bajarian el vuelo al cruzarla.
 func _flight_base_y(x: float, z: float) -> float:
-	if x <= GameConst.WEST_SEAM:
+	if x <= GameConst.WEST_SEAM or South.WETLAND.has_point(Vector2(x,z)):
 		var scene := get_tree().current_scene
 		if scene != null and scene.has_method("get_river_surface_y_at"):
 			return maxf(_get_ground_y(x,z),scene.get_river_surface_y_at(Vector3(x,0,z)))
@@ -997,6 +1008,7 @@ func _spawn_hit_feedback() -> void:
 	if stream == null:
 		return
 	var player := AudioStreamPlayer3D.new()
+	player.bus = AudioSystem.exterior_bus()
 	player.stream = stream
 	player.volume_db = -4.0 - (dist / 18.0) * 10.0
 	player.pitch_scale = randf_range(0.9, 1.2)

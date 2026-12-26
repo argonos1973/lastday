@@ -81,7 +81,11 @@ func _run() -> void:
 	var space := client.get_world_3d().direct_space_state
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1234
+	var unused: Dictionary = Ridge._data().get_meta("sizes").duplicate()
 	for hill: Dictionary in terrain:
+		if not unused.erase(hill.key):
+			push_error("Duplicate or unbaked terrain stamp at " + str(hill.key))
+			errors += 1
 		aircraft.position = hill.pos + Vector3.UP * 100
 		var contact := aircraft.move_and_collide(Vector3.DOWN * 110, true)
 		if contact == null or contact.get_collider() != body or contact.get_position().y <= 0.0:
@@ -152,7 +156,17 @@ func _run() -> void:
 				if errors < 4:
 					push_error("Terrain raised above road at %s" % p)
 				errors += 1
-	if shapes != terrain.size() or painted != 264 or peaks != 69:
+	# Six of the 264 original stamps overlap the new outflow. Account for
+	# each missing peak, not just the remaining number of rendered meshes.
+	for key: Vector2i in unused:
+		var size: Vector3 = unused[key]
+		var p := Vector3(key.x,0,key.y)
+		if size.y < 9.5 or not server.NorthRiver.in_outflow_plain(p) \
+				or not server._is_near_river(p,maxf(size.x,size.z)*1.35+1.0):
+			push_error("Lost a peak outside the river clearance at " + str(key))
+			errors += 1
+	if unused.size() != 6 or shapes != terrain.size() or painted+unused.size() != 264 or peaks+unused.size() != 69:
+		push_error("Unexpected ridge coverage: %d painted, %d peaks, %d reserved" % [painted,peaks,unused.size()])
 		errors += 1
 	print("RIDGES hills=", shapes, " painted=", painted, " peaks=", peaks, " sweeps=", terrain.size(),
 		" rays=", tested, " worst_m=", worst_error, " errors=", errors)
@@ -181,8 +195,11 @@ func _approaches(client: World, server: World) -> int:
 	client._create_leafy_floor_ground()
 	client._high_mountain_ready = true
 	var planes := client.find_children("MountainApproach*", "MeshInstance3D", false, false)
-	if planes.size() != 4:
-		push_error("Missing carved approach surfaces")
+	# The eastern wedge is now surveyed coast, not a fourth apron. The
+	# northern strip must use the channel mask and have no solid slab.
+	if planes.size() != 3 or client.has_node("MountainGround1") \
+			or planes.filter(func(p): return p.material_override == client._cached_leafy_material).size() != 1:
+		push_error("Expected west, south and river-cut north approaches")
 		errors += 1
 	var walker := Walker.new()
 	client.add_child(walker)
@@ -229,14 +246,19 @@ func _approaches(client: World, server: World) -> int:
 				break
 		Input.action_release("move_forward")
 		print("RIDGE WALK ", start, " reached=", crossed, " returned=", returned, " peak=", peak, " visible=", covered, " end=", walker.position)
-		if not returned or not covered or (start.z < 0 and peak < 5.0):
+		var correct_profile := true
+		if heading == Vector3.FORWARD:
+			correct_profile = peak < .2
+		elif heading == Vector3.LEFT and start.z < 0:
+			correct_profile = peak > 5.0
+		if not returned or not covered or not correct_profile:
+			push_error("Incorrect approach profile at " + str(start))
 			errors += 1
 	var space := client.get_world_3d().direct_space_state
 	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-502,2,-16), Vector3(-700,2,-16), 1)).is_empty():
 		push_error("Old western fence still seals the pass")
 		errors += 1
-	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,1300),
-			Vector3(530,68,-550), Vector3(530,68,1210)]:
+	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,1300),Vector3(530,68,1210)]:
 		var from := Vector3(450,68,target.z) if target.x > 500 else Vector3(0,68,0)
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, target, 1))
 		if hit.is_empty() or not str(hit.collider.name).begins_with("MountainLimit"):
@@ -247,18 +269,23 @@ func _approaches(client: World, server: World) -> int:
 	# ray tests the containment wall rather than the rock itself.
 	for pair in [
 		[Vector3(GameConst.NORTH_WEST-5,240,-700),Vector3(GameConst.NORTH_WEST+5,240,-700)],
-		[Vector3(GameConst.NORTH_EAST+5,240,-700),Vector3(GameConst.NORTH_EAST-5,240,-700)],
+		[Vector3(540,240,GameConst.NORTH_FAR-5),Vector3(540,240,GameConst.NORTH_FAR+5)],
 		[Vector3(0,240,GameConst.NORTH_FAR-5),Vector3(0,240,GameConst.NORTH_FAR+5)],
 	]:
 		var rim_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pair[0],pair[1],1))
 		if rim_hit.is_empty() or not str(rim_hit.collider.name).begins_with("MountainLimit"):
 			push_error("Open northern rim at " + str(pair[1]))
 			errors += 1
-	var mouth_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
-		Vector3(0,240,-650),Vector3(0,240,-750),1))
-	if not mouth_hit.is_empty() and str(mouth_hit.collider.name).begins_with("MountainLimit"):
-		push_error("Northern valley mouth is accidentally sealed")
-		errors += 1
+	for pair in [
+		[Vector3(0,68,-635),Vector3(0,68,-650)],
+		[Vector3(GameConst.NORTH_EAST-5,68,-700),Vector3(GameConst.NORTH_EAST+5,68,-700)],
+		[Vector3(490,4,-615),Vector3(520,4,-615)],
+		[Vector3(440,4,-630),Vector3(440,4,-650)],
+	]:
+		var mouth_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pair[0],pair[1],1))
+		if not mouth_hit.is_empty() and str(mouth_hit.collider.name).begins_with("MountainLimit"):
+			push_error("Northern walking seam is accidentally sealed at "+str(pair[0]))
+			errors += 1
 	print("RIDGE APPROACH errors=", errors)
 	return errors
 

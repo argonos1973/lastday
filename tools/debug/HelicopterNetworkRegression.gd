@@ -180,6 +180,12 @@ func _exercise() -> void:
 		return
 	var hover_pose := local.rider_pose(pilot.player)
 	check(other.rider_pose(remote).left.distance_to(hover_pose.left) < .002, "Observer follows the collective on takeoff")
+	await process_frame
+	var main := other._main_rotor.basis
+	var tail := other._tail_rotor.basis
+	await process_frame
+	check(not main.is_equal_approx(other._main_rotor.basis) and not tail.is_equal_approx(other._tail_rotor.basis)
+		and other._main_rotor.get_node("Shutter").is_visible_in_tree(), "Observer sees both rotors turn between snapshots")
 	local.axes = Vector4(.6, .35, 0, 0)
 	local._request_seat.rpc_id(1, false)
 	if not await until(func(): return host.position.z < PAD.z - 1 and absf(host.rotation.y) > .05, "Pilot controls translation and yaw"):
@@ -290,6 +296,9 @@ func _exercise() -> void:
 	local.axes = Vector4(1,0,0,0)
 	if not await until(func(): return impacts.size() == 3, "Server impact reaches pilot and observer"):
 		return
+	var post_collision := host.health
+	check(post_collision<host.MAX_HEALTH-230 and local.health==post_collision and other.health==post_collision,
+		"Impact loss replicates on top of projectile damage")
 	local.axes = Vector4.ZERO
 	check(impacts.host > .3 and is_equal_approx(impacts.host, impacts.pilot) and is_equal_approx(impacts.host, impacts.observer)
 		and (parked.affine_inverse()*host.position).z > -10.0, "Synchronized impact magnitude and rotor clearance")
@@ -325,7 +334,7 @@ func _exercise() -> void:
 	other.request_exit()
 	await until(func(): return not other.occupant and other.rpm == 0.0 and host.rpm == 0.0,
 		"Final parked state reaches the client with rotor stopped")
-	check(host.health == host.MAX_HEALTH - 230 and other.health == host.health,
+	check(host.health == post_collision and other.health == host.health,
 		"Disconnect and reboarding do not repair the aircraft")
 	other.interact(observer.player)
 	other.axes = Vector4(0,0,0,1)

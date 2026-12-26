@@ -58,7 +58,7 @@ class Linkage:
 			"seat":Transform3D(backrest, seat), "hip_lift":0.0,
 			"right":_stick.transform * _grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
 			"left":_collective.transform * _lift, "left_axis":_collective.basis.x, "left_palm":-_collective.basis.y,
-			"left_foot_pole":Vector3(.16,1.55,-1.65), "right_foot_pole":Vector3(.91,1.49,-1.65),
+			"left_foot_pole":seat+Vector3(-.27,.45,-.55), "right_foot_pole":seat+Vector3(.48,.39,-.55),
 			"left_foot":_left.position, "right_foot":_right.position}
 
 	# The copilot stick mirrors the pilot's and its geometry is the same
@@ -69,16 +69,21 @@ class Linkage:
 		return {"clip":"CrewPort", "t":0.0, "helm":false,
 			"seat":Transform3D(backrest, seat), "hip_lift":0.0,
 			"right":_copilot.transform * _grip, "right_axis":frame.y, "right_palm":-frame.x, "cyclic":true,
-			"left_foot":Vector3(-.28, .84, -1.83), "right_foot":Vector3(-.62, .84, -1.83)}
+			"left_foot":seat+Vector3(.15, -.26, -.73), "right_foot":seat+Vector3(-.19, -.26, -.73)}
 
 var mode := EXTERIOR
 var _look := Vector2.ZERO
 var _near: float
 var _fov: float
+var _seats := SEATS
+var _angles := ANGLES
 
-func _init(camera: Camera3D) -> void:
+func _init(camera: Camera3D, vehicle: Node3D = null) -> void:
 	_near = camera.near
 	_fov = camera.fov
+	if vehicle != null:
+		_seats = vehicle.view_seats
+		_angles = vehicle.view_angles
 
 func select(camera: Camera3D, number: int) -> void:
 	mode = number
@@ -88,15 +93,15 @@ func select(camera: Camera3D, number: int) -> void:
 		camera.fov = _fov
 	else:
 		camera.near = .255 if mode == 1 else .045
-		camera.fov = ANGLES[mode-1].z
+		camera.fov = _angles[mode-1].z
 
 func move_look(motion: Vector2) -> void:
 	_look.x = clampf(_look.x - motion.x, -1.35, 1.35)
 	_look.y = clampf(_look.y - motion.y, -.92, .95)
 
 func apply(camera: Camera3D, airframe: Transform3D) -> void:
-	var angles: Vector3 = ANGLES[mode-1]
-	var eye: Vector3 = SEATS[mode-1]
+	var angles: Vector3 = _angles[mode-1]
+	var eye: Vector3 = _seats[mode-1]
 	var lower := -1.48
 	if mode == 1:
 		# Lean towards the glazing for a side check instead of turning the

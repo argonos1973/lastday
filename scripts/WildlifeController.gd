@@ -5,6 +5,7 @@ const WildlifeAudio = preload("res://scripts/WildlifeAudio.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 const WolfPack = preload("res://scripts/WolfPack.gd")
 const NorthTerrain = preload("res://scripts/NorthTerrain.gd")
+const SouthTerrain = preload("res://scripts/SouthTerrain.gd")
 
 var pack_id := ""
 var pack: RefCounted = null
@@ -1901,6 +1902,10 @@ func _clamp_flee_goal(from: Vector3, away: Vector3, dist: float) -> Vector3:
 	var limit := GameConst.WORLD_LIMIT - 4.0
 	var limit_z := GameConst.WORLD_LIMIT_Z - 4.0
 	var goal := from + away.normalized() * dist
+	if SouthTerrain.contains(from):
+		return _clamp_south(goal)
+	if NorthTerrain.in_passage(from) or NorthTerrain.in_passage(goal):
+		return _clamp_north(goal)
 	if from.x <= GameConst.WEST_SEAM:
 		return _clamp_west(goal)
 	if abs(goal.x) <= limit and goal.z > -limit and goal.z < limit_z:
@@ -4168,6 +4173,7 @@ func _play_pain_sound() -> void:
 	if network != null and network.is_dedicated_server: return
 	if _wolf_pain_player == null:
 		_wolf_pain_player = AudioStreamPlayer3D.new()
+		_wolf_pain_player.bus = AudioSystem.exterior_bus()
 		_wolf_pain_player.name = "PainSound"
 		_wolf_pain_player.unit_size = 7.0
 		_wolf_pain_player.max_distance = 60.0 if animal_type == "bear" else 35.0
@@ -4324,6 +4330,7 @@ func _update_wolf_sounds(delta: float) -> void:
 func _prepare_animal_voice() -> void:
 	if _wolf_audio_player == null:
 		_wolf_audio_player = AudioStreamPlayer3D.new()
+		_wolf_audio_player.bus = AudioSystem.exterior_bus()
 		_wolf_audio_player.name = "WolfSound"
 		_wolf_audio_player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_SQUARE_DISTANCE
 		add_child(_wolf_audio_player)
@@ -4400,6 +4407,7 @@ func _play_wolf_sound(sound_type: String) -> void:
 			return
 		if _wolf_howl_2d_player == null:
 			_wolf_howl_2d_player = AudioStreamPlayer.new()
+			_wolf_howl_2d_player.bus = AudioSystem.exterior_bus()
 			_wolf_howl_2d_player.name = "WolfHowl2D"
 			add_child(_wolf_howl_2d_player)
 		if _wolf_howl_2d_player.playing:
@@ -4815,6 +4823,10 @@ func _clamp_west(pos: Vector3) -> Vector3:
 	return Vector3(clampf(pos.x,GameConst.MOUNTAIN_WEST+8,GameConst.WEST_SEAM-8),
 		pos.y,clampf(pos.z,GameConst.MOUNTAIN_NORTH+8,GameConst.MOUNTAIN_SOUTH-8))
 
+func _clamp_south(pos: Vector3) -> Vector3:
+	return Vector3(clampf(pos.x,GameConst.MOUNTAIN_WEST+8,GameConst.WORLD_LIMIT),
+		pos.y,clampf(pos.z,GameConst.MOUNTAIN_SOUTH+8,GameConst.SOUTH_FAR-8))
+
 func _clamp_north(pos: Vector3) -> Vector3:
 	# The pass and the first valley form one continuous legal range. The old
 	# mainland clamp used Z=-480 as its northern edge and teleported animals
@@ -4828,6 +4840,8 @@ func _clamp_movement_position(pos: Vector3) -> Vector3:
 		var scene := get_tree().current_scene
 		if scene != null and scene.has_method("clamp_tamed_wolf_position"):
 			return scene.clamp_tamed_wolf_position(pos)
+	if SouthTerrain.contains(global_position):
+		return _clamp_south(pos)
 	if NorthTerrain.contains(pos) or NorthTerrain.contains(global_position) \
 			or NorthTerrain.in_passage(pos) or NorthTerrain.in_passage(global_position):
 		return _clamp_north(pos)

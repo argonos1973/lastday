@@ -4,10 +4,11 @@ extends Resource
 
 const FILE := "res://assets/models/environment/west_terrain.res"
 const Course = preload("res://scripts/RiverCourse.gd")
+const Survey = preload("res://scripts/SurveyGrid.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const ORIGIN := Vector2(GameConst.MOUNTAIN_WEST, GameConst.MOUNTAIN_NORTH)
 const TILE := 256
-const STEP := 4
+const STEP := Survey.STEP
 const ROOT_SPACING := 3.45
 const FORAGE_CELL := 64.0
 const MUSHROOM_PREFIX := "mushroom_west_"
@@ -15,6 +16,7 @@ const COLUMNS := int((GameConst.WEST_SEAM - ORIGIN.x) / TILE)
 const ROWS := ceili((GameConst.MOUNTAIN_SOUTH - ORIGIN.y) / TILE)
 const NX := COLUMNS * TILE / STEP + 1
 const NZ := ROWS * TILE / STEP + 1
+const LIVE_NZ := int((GameConst.MOUNTAIN_SOUTH-ORIGIN.y)/STEP)+1
 const PASS := Vector3(-474, .1, -10)
 const STEPS := Vector3(-407, 18.45, -264)
 const TRAIL := [
@@ -176,7 +178,9 @@ static func in_lock(p: Vector3) -> bool:
 func depth(p: Vector3, chamber := TAILWATER) -> float:
 	if not contains(p):
 		return 0.0
-	if on_dam(p.x,p.z) and absf(p.z-LOCK_Z) >= LOCK_WIDTH*.5:
+	# The lock channel stays navigable under the crest; an actor on the
+	# deck above the same X/Z is standing on dry concrete.
+	if on_dam(p.x,p.z) and (p.y >= DAM.y-.5 or absf(p.z-LOCK_Z) >= LOCK_WIDTH*.5):
 		return 0.0
 	var line := chamber if in_lock(p) else surface_y(p.x,p.z)
 	if line == -INF:
@@ -299,34 +303,13 @@ func near_water(p: Vector3, margin: float) -> bool:
 	return wet
 
 func height(x: float, z: float) -> float:
-	var u := clampf((x - ORIGIN.x) / STEP, 0, NX - 1)
-	var v := clampf((z - ORIGIN.y) / STEP, 0, NZ - 1)
-	var ix := mini(floori(u), NX - 2)
-	var iz := mini(floori(v), NZ - 2)
-	var i := iz * NX + ix
-	u -= ix
-	v -= iz
-	# HeightMapShape3D splits on the NE-SW diagonal, not a bilinear patch.
-	if u + v <= 1:
-		return heights[i] + u * (heights[i+1] - heights[i]) + v * (heights[i+NX] - heights[i])
-	i += NX + 1
-	return heights[i] + (1-u) * (heights[i-1] - heights[i]) + (1-v) * (heights[i-NX] - heights[i])
+	return Survey.sample(heights,NX,ORIGIN,x,z)
 
 func install_floor(world: Node3D) -> void:
 	assert(heights.size() == NX * NZ)
-	var body := StaticBody3D.new()
-	body.name = "WestValleyFloor"
-	body.collision_mask = 3
-	var surface := HeightMapShape3D.new()
-	surface.map_width = NX
-	surface.map_depth = NZ
-	surface.map_data = heights
-	var shape := CollisionShape3D.new()
-	shape.shape = surface
-	shape.scale = Vector3(STEP, 1, STEP)
-	shape.position = Vector3(ORIGIN.x + (NX-1)*STEP*.5, 0, ORIGIN.y + (NZ-1)*STEP*.5)
-	body.add_child(shape)
-	world.add_child(body)
+	# Keep the padded rows for the offline survey, never as a second floor
+	# underneath the road or the flats on the far side of the saddle.
+	Survey.install(world,"WestValleyFloor",heights.slice(0,NX*LIVE_NZ),NX,ORIGIN)
 
 func road_at(x: float) -> Vector3:
 	var t := clampf((GameConst.WEST_SEAM - x) / STEP, 0, road.size()-1)

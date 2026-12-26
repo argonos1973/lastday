@@ -57,6 +57,12 @@ func helipad(world: Node3D) -> void:
 	check(space.intersect_ray(route).is_empty(), "Acceso al helipuerto desde ambas entradas")
 
 func ground_cover(world) -> void:
+	# The northern beach bends 300 m east. Its inland apron rests on the
+	# surveyed slopes, not on the box at the bottom of the shipping channel.
+	world.north_coast_terrain = load(C.EastCoastDepth.NorthCoast.FILE)
+	world.north_coast_terrain.install_floor(world)
+	world.south_terrain = load(preload("res://scripts/SouthTerrain.gd").FILE)
+	world.south_terrain.install_floor(world)
 	var rng_state: int=world._world_rng.state
 	var actions: int=world.world_actions_by_id.size()
 	var bodies: int=world.find_children("*","StaticBody3D",true,false).size()
@@ -65,6 +71,9 @@ func ground_cover(world) -> void:
 	check(world.grass_batch_transforms.is_empty(),"El dedicado no genera vegetacion decorativa")
 	world.net.is_dedicated_server=false
 	await physics_frame
+	for p in [Vector3(581.665,0,-839.939),Vector3(594.257,0,-863.815)]:
+		check(world._get_exact_ground_y(p.x,p.z) > C.WATER_Y+.2 and world.get_sea_depth_at(p)==0
+			and C.EastCoastDepth.depth(p)==0,"Dry terrain overlapping the first beach column is not a pier: "+str(p))
 	await C.append_ground_cover(world)
 	check(world._world_rng.state==rng_state and world.world_actions_by_id.size()==actions \
 		and world.find_children("*","StaticBody3D",true,false).size()==bodies,
@@ -73,31 +82,38 @@ func ground_cover(world) -> void:
 	counts.resize(C.ISLANDS.size())
 	counts.fill(0)
 	var clear:=true
-	var grounded:=true
+	var misplaced: Array[Vector3]=[]
 	var paths_clear:=true
 	var south_grass:=0
+	var north_grass:=0
 	var all_batches: Array=world.grass_batch_transforms+world._tall_grass_transforms
 	for batch: Array in all_batches:
 		for t: Transform3D in batch:
 			var p:=t.origin
 			for rect: Rect2 in C.Military.ground_cover_clearances():
 				clear=clear and not rect.has_point(Vector2(p.x,p.z))
-			if p.x<600:
+			var shore:=C.shore_x(p.z)
+			if p.x<shore+50:
 				if p.z > Valley.OLD_LIMIT:
 					south_grass+=1
-					grounded=grounded and p.x < C.shore_x(p.z) and world.get_sea_depth_at(p)==0.0
+				if p.x>600 and p.z<GameConst.MOUNTAIN_NORTH:
+					north_grass+=1
+				if p.x>=shore or world.get_sea_depth_at(p)>0.0 or absf(p.y-world._get_exact_ground_y(p.x,p.z)-.008)>.002:
+					misplaced.append(p)
 				continue
 			var h:=C.Landscape.height_at(p,C.LANDSCAPE_OFFSET)
-			grounded=grounded and h>=.75 and absf(p.y-h-.008)<.002
+			if h<.75 or absf(p.y-h-.008)>=.002:
+				misplaced.append(p)
 			paths_clear=paths_clear and C.Landscape.wear_at(p,C.LANDSCAPE_OFFSET)<.88
 			for i in C.ISLANDS.size():
 				var island: Vector3=C.ISLANDS[i]
 				if Vector2(p.x-island.x,p.z-island.z).length()<60:
 					counts[i]+=1
 	check(counts.min()>100,"Vegetacion en todas las islas: %s"%str(counts))
+	check(north_grass>0,"Vegetacion en la costa al este de la cordillera: %d"%north_grass)
 	check(south_grass>0,"Vegetación al borde de la playa del valle: %d" % south_grass)
 	check(clear and paths_clear,"Tiendas, deposito, torres, helipuerto y caminos despejados")
-	check(grounded,"Vegetacion sobre el terreno triangular real y fuera del agua")
+	check(misplaced.is_empty(),"Vegetacion sobre el terreno triangular real y fuera del agua: %d %s"%[misplaced.size(),misplaced.slice(0,5)])
 	var small_clear:=true
 	for rect: Rect2 in C.Military.ground_cover_clearances():
 		var p:=rect.get_center()
@@ -689,8 +705,33 @@ func sea_trial(world: CoastWorld) -> void:
 		"Boyas sobre agua navegable sin fisica frente a las islas: %d" % buoys)
 	check(moves, "Las boyas siguen el oleaje")
 
+func _northern_passage(world: CoastWorld, coast, boat, start: Vector3, end: Vector3) -> void:
+	var req: Vector2 = boat.nav_requirements()
+	var route: Array = coast.sea_path(start,end,req.x,req.y)
+	var wet: bool = not route.is_empty() and route.front().distance_to(start)<5 and route.back().distance_to(end)<5
+	# Count neither grid cells nor turns: a valid shortcut may be a single
+	# leg. Test the swept hull, including the joins to the actual endpoints.
+	route.push_front(start)
+	route.append(end)
+	var samples := 0
+	for i in range(1,route.size()):
+		var a: Vector3 = route[i-1]
+		var b: Vector3 = route[i]
+		var count := ceili(a.distance_to(b))
+		if not count:
+			continue
+		var yaw := atan2(b.x-a.x,b.z-a.z)
+		for j in count+1:
+			var p := a.lerp(b,float(j)/count)
+			samples += 1
+			if C.EastCoastDepth.depth(p)<req.x or world.get_sea_depth_at(p)<req.x or not boat.contains_hull_at(p,yaw):
+				check(false,"%s northern route runs aground at %s: %s"%[boat.boat_id,p,route])
+				return
+	print("NORTH_SEA_ROUTE points=",route.size()-2," samples=",samples," end=",end," boat=",boat.boat_id)
+	check(wet,"Boats round the northern mountain front and reach "+str(end))
+
 func south_edge(world: CoastWorld) -> void:
-	const SOUTH := GameConst.SOUTH_TERRAIN_END
+	const SOUTH := GameConst.SOUTH_FAR
 	check(C.BOUNDS.end.y == SOUTH, "Tierra y mar terminan juntos al sur")
 	var bad_rows := 0
 	for z in range(int(Valley.OLD_LIMIT)-1, int(SOUTH)):
@@ -714,7 +755,7 @@ func south_edge(world: CoastWorld) -> void:
 	for z in salt:
 		largest_gap = maxf(largest_gap,z-previous_z)
 		previous_z = z
-	check(largest_gap <= 6.0 and previous_z >= GameConst.WORLD_LIMIT_Z-3.5,
+	check(largest_gap <= 6.0 and previous_z >= SOUTH-9,
 		"Acciones de agua salada al alcance en toda la playa sur")
 	var space := world.get_world_3d().direct_space_state
 	for point in [Vector3(500.5,1.1,SOUTH),Vector3(565,-1,SOUTH),Vector3(2220,-5.7,SOUTH)]:
@@ -750,23 +791,21 @@ func south_edge(world: CoastWorld) -> void:
 	check(not world.is_bot_blocked_at(C.Military.HELIPAD) and world.is_tamed_wolf_allowed_at(C.Military.HELIPAD),
 		"El helipuerto de Pinos sigue accesible para bots y lobos")
 	check(world.clamp_tamed_wolf_position(beach) == beach
-		and world.clamp_tamed_wolf_position(outside) == Vector3(outside.x,0,GameConst.WORLD_LIMIT_Z),
+		and world.clamp_tamed_wolf_position(outside) == Vector3(outside.x,0,SOUTH-8),
 		"El lobo recorre la arena hasta el nuevo límite sin saltar tierra adentro")
 	var destination := Vector3(568,C.MOORING.y,SOUTH-12)
 	var boat_path := coast.sea_path(Vector3(568,C.MOORING.y,880),destination)
 	check(not boat_path.is_empty() and boat_path.back().distance_to(destination) < 4,
 		"Los bots pueden trazar una ruta marítima que cruza la antigua frontera")
-	var north_start := Vector3(560,C.MOORING.y,-620)
-	var north_end := Vector3(830,C.MOORING.y,-1320)
-	var north_route := coast.sea_path(north_start,north_end)
-	var north_wet := not north_route.is_empty()
-	for p: Vector3 in north_route:
-		north_wet = north_wet and C.EastCoastDepth.depth(p) >= .30
-	print("NORTH_SEA_ROUTE points=",north_route.size()," end=",north_route.back() if not north_route.is_empty() else Vector3.INF)
-	check(north_route.size() > 10 and north_route.back().distance_to(north_end) < 5 and north_wet,
-		"Boats route around the curved northern mountain front without crossing land")
+	# The direct chord to this second cape actually crosses the mountain.
+	var cove := Vector3(544,C.MOORING.y,-620)
+	var cape := Vector3(824,C.MOORING.y,-1604)
+	check(C.EastCoastDepth.depth(cove.lerp(cape,.6))==0,"The northern detour cannot be sailed straight")
 	for id in ["east", "eastsail", "eastlarge"]:
 		var boat = world.east_boats[id]
+		_northern_passage(world,coast,boat,Vector3(560,C.MOORING.y,-620),Vector3(830,C.MOORING.y,-1320))
+		_northern_passage(world,coast,boat,cove,cape)
+		_northern_passage(world,coast,boat,cape,cove)
 		check(boat.contains_hull_at(destination,0) and not boat.contains_hull_at(destination + Vector3.BACK*14,0),
 			"El casco navega por el nuevo mar sin rebasar el límite: " + id)
 	var previous = world.nav
@@ -1089,6 +1128,7 @@ func run() -> void:
 	check(sheltered,"Tiendas militares protegen del frio bajo su techo")
 	var military_count:=0
 	var lighthouse_count:=0
+	var outer_count:=0
 	var beach_count:=0
 	var depot_count:=0
 	var tool_count:=0
@@ -1109,6 +1149,9 @@ func run() -> void:
 		elif str(id).begins_with("coast_lighthouse_loot_"):
 			if C.Supplies.Lighthouse.inside_shelter(entry.pos) and entry.fixed_floor:
 				lighthouse_count+=1
+		elif str(id).get_slice("_",1) in C.Supplies.KEYS:
+			if entry.fixed_floor and (entry.name=="Tronco" or C.Supplies.inside_house(entry.pos)):
+				outer_count+=1
 		else:
 			military_count+=1
 			military_items[entry.name]=int(military_items.get(entry.name,0))+1
@@ -1125,6 +1168,7 @@ func run() -> void:
 			floor_y=terrain_y
 		dry_loot=dry_loot and not floor_hit.is_empty() and entry.pos.y>=floor_y-.01
 	check(lighthouse_count==6,"Seis suministros sobre muebles dentro de la caseta del faro")
+	check(outer_count==6*C.Supplies.OUTER.size(),"Rations, matches, bottle and three logs per outer refuge: %d"%outer_count)
 	check(military_count==72 and depot_count==10 and tool_count==8 and beach_count>=90 and dry_loot,
 		"Botin real: %d militar, %d deposito, %d herramientas, %d playa; todo en seco"%[military_count,depot_count,tool_count,beach_count])
 	check(int(military_items.get("Rifle francotirador",0))==6 and int(military_items.get("Fusil de asalto",0))==6

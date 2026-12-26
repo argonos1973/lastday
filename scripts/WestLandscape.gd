@@ -140,27 +140,6 @@ func _lock_water(world) -> void:
 	lock.surface = water
 	lock.add_child(water)
 
-static func _patch() -> ArrayMesh:
-	const SIDE := West.TILE / West.STEP + 1
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
-	for z in SIDE:
-		for x in SIDE:
-			var i := points.size()
-			points.append(Vector3(x * West.STEP, 0, z * West.STEP))
-			normals.append(Vector3.UP)
-			if x < SIDE-1 and z < SIDE-1:
-				indices.append_array([i,i+1,i+SIDE, i+SIDE,i+1,i+SIDE+1])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var patch := ArrayMesh.new()
-	patch.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return patch
-
 func _relief(cover: Image) -> void:
 	# Pack the survey and coverage masks in one texture. Height remains in R;
 	# G/B/A are the former cover RGB channels. GLES3 exposes only sixteen
@@ -184,25 +163,7 @@ func _relief(cover: Image) -> void:
 	mat.set_shader_parameter("soil",ground.get_shader_parameter("soil_albedo"))
 	mat.set_shader_parameter("rock",MaterialFactory.make_mountain_terrain_material().get_shader_parameter("rock_albedo"))
 	mat.set_shader_parameter("gravel",MaterialFactory.load_texture(MaterialFactory.POLY_RIVER_PEBBLES_DIFF))
-	var patch := _patch()
-	patch.surface_set_material(0,mat)
-	# Stretch only the outward axis of perimeter patches. All shared edges
-	# retain 4 m samples, including the seam with the old mountain apron.
-	const RIM := 12
-	for x in range(-1,West.COLUMNS):
-		for z in range(-1,West.ROWS+1):
-			if x == West.COLUMNS-1 and z < 0:
-				continue
-			var tile := MeshInstance3D.new()
-			tile.name = "Relief_%d_%d" % [x,z]
-			tile.mesh = patch
-			tile.scale = Vector3(RIM if x < 0 else 1, 1, RIM if z < 0 or z == West.ROWS else 1)
-			tile.position = Vector3(West.ORIGIN.x + (x if x >= 0 else -RIM)*West.TILE,
-				0, West.ORIGIN.y + (z if z >= 0 else -RIM)*West.TILE)
-			var rim := x < 0 or z < 0 or z == West.ROWS
-			tile.custom_aabb = AABB(Vector3.ZERO,Vector3(West.TILE,400 if rim else 134,West.TILE))
-			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(tile)
+	West.Survey.draw_relief(self,mat,West.ORIGIN,Vector2i(West.NX,West.LIVE_NZ),West.TILE,134)
 
 func _landmarks(layout: Array) -> void:
 	_masonry = ShaderMaterial.new()

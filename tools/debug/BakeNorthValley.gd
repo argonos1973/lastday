@@ -1,12 +1,15 @@
 extends "res://tools/debug/ServerWorldRegression.gd"
-## Offline survey of the first northern valley. Terrain and vegetation are
+## Offline surveys of the northern valley and the Valdebruma link. Terrain and vegetation are
 ## immutable: gameplay only loads the resource, so adding huts or actions
 ## never moves a saved tree or mushroom.
 
 const North = preload("res://scripts/NorthTerrain.gd")
 const NorthRiver = preload("res://scripts/NorthRiver.gd")
 const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
+const BakeMine = preload("res://tools/debug/BakeNorthMine.gd")
 const RiverCourse = preload("res://scripts/RiverCourse.gd")
+const RiverTerrain = preload("res://scripts/RiverTerrain.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/north_surface.res"
 
@@ -14,11 +17,17 @@ const APPROACH := North.APPROACH
 
 var data := North.new()
 var edge_heights := PackedFloat32Array()
-var masks := Image.create_empty(North.NX,North.NZ,false,Image.FORMAT_RGB8)
+var masks := Image.create_empty(North.TOTAL_NX,North.NZ,false,Image.FORMAT_RGB8)
 var noise := FastNoiseLite.new()
 var woodland := FastNoiseLite.new()
 var occupied := {}
 var planted := 0
+
+class Mainland extends World:
+	func _create_map() -> void:
+		Coast.EastCoastDepth._north_coast = null
+		await _create_mainland(true)
+		_alpine_forest.scatter_pass(self,true)
 
 func run() -> void:
 	noise.seed = GameConst.WORLD_SEED + 907
@@ -27,15 +36,17 @@ func run() -> void:
 	woodland.seed = GameConst.WORLD_SEED + 0xB01E
 	woodland.frequency = .0065
 	woodland.fractal_octaves = 4
-	var world: World = await generate_world()
+	var world: World = await generate_world(Mainland.new())
 	# The south row is a physical join with the live map, not a decorative
 	# backdrop. Sample it before any future north resource can answer itself.
 	edge_heights.resize(North.NX)
 	for ix in North.NX:
 		var x := North.ORIGIN.x+ix*North.STEP
-		edge_heights[ix] = world._get_ground_height(Vector3(x,0,GameConst.MOUNTAIN_NORTH+0.02))
+		edge_heights[ix] = RiverTerrain.north_joint(x) if NorthRiver.in_outflow_plain(Vector3(x,0,GameConst.MOUNTAIN_NORTH)) \
+			else world._get_ground_height(Vector3(x,0,GameConst.MOUNTAIN_NORTH+0.02))
 	_seed_existing_wood(world)
 	_grade_heights()
+	_grade_range(world.west_terrain)
 	_grade_trail()
 	plant_woods()
 	plant_approach_woods(world)
@@ -44,15 +55,18 @@ func run() -> void:
 	var surface := Resource.new()
 	surface.set_meta("cover",masks)
 	surface.set_meta("water",_water_specs())
+	surface.set_meta("sedges",_riverbanks(world))
+	BakeMine.bake(data,surface)
 	var err := ResourceSaver.save(data,North.FILE,ResourceSaver.FLAG_COMPRESS)
 	if err == OK:
 		err = ResourceSaver.save(surface,Surface,ResourceSaver.FLAG_COMPRESS)
 	var low := INF
 	var high := -INF
-	for h in data.heights:
-		low = minf(low,h)
-		high = maxf(high,h)
-	print("NORTH survey=",North.NX,"x",North.NZ," heights=",snappedf(low,.01),"/",snappedf(high,.01),
+	for grid: PackedFloat32Array in [data.heights,data.range_heights]:
+		for h in grid:
+			low = minf(low,h)
+			high = maxf(high,h)
+	print("NORTH survey=",North.TOTAL_NX,"x",North.NZ," heights=",snappedf(low,.01),"/",snappedf(high,.01),
 		" trees=",planted," sectors=",data.trees.size()," mushrooms=",_mushroom_count()," fruit=",data.fruit_trees.size()," ",error_string(err))
 	quit(int(err != OK))
 
@@ -89,9 +103,9 @@ func _raw_height(x: float, z: float) -> float:
 	# Irregular mountain lake. The bed meets the waterline just inside the
 	# analytic shore, while the outer blend leaves a narrow beach shelf.
 	var q := North.lake_factor(x,z)
-	if q < 1.22:
-		var bed := North.LAKE_LEVEL-4.2+4.0*pow(clampf(q,0.0,1.0),1.9)
-		h = lerpf(h,bed,1.0-smoothstep(.98,1.22,q))
+	if q < 1.52:
+		var bed := North.LAKE_LEVEL-4.2+4.36*pow(minf(q,1.15),2.65)
+		h = lerpf(bed,h,smoothstep(1.08,1.52,q))
 
 	# The foot route is a narrow bench cut into the slope, not a flat stripe.
 	var route := 1.0-smoothstep(2.1,19.0,distance)
@@ -102,20 +116,100 @@ func _raw_height(x: float, z: float) -> float:
 	var shelf := 1.0-smoothstep(18.0,48.0,clearing)
 	h = lerpf(h,50.0+(z+1234.0)*.012,shelf*.94)
 
-	# The lake outlet is part of the terrain, not a decorative ribbon. Inside
-	# the wet cross-section the analytic depth keys the bed; outside it a six
-	# metre bank blends back into the valley. At the lake edge the bed starts
-	# from the existing lake floor so the outlet never becomes an impossible dam.
-	var river := NorthRiver.sample(Vector2(x,z))
-	if not river.is_empty() and float(river.edge) < NorthRiver.BANK:
-		var bed := float(river.surface)-float(river.depth)
-		if float(river.edge) <= 0.0:
-			var outlet_blend := smoothstep(0.0,6.0,float(river.along))
-			h = lerpf(h,bed,outlet_blend)
-		else:
-			var bank := smoothstep(0.0,NorthRiver.BANK,float(river.edge))
-			h = lerpf(float(river.surface)+.035,h,bank)
+	if x < North.REFUGE.x:
+		var pass_info := _pass_section(x,z)
+		var opening := maxf(smoothstep(648,888,-x),1.0-smoothstep(7,82,pass_info.x))
+		opening *= smoothstep(520,555,-x)*smoothstep(1.2,1.48,q)
+		h = lerpf(h,_range_height(x,z,pass_info),opening)
 	return h
+
+# Closest point of the graded route, not the infinite line through its two
+# ends. Crossfall is added outside the tread, so the pass can wind around
+# spurs without introducing steps at the corners.
+func _pass_section(x: float, z: float) -> Vector2:
+	var best := INF
+	var grade := 0.0
+	var point := Vector2(x,z)
+	for i in range(1,Pass.SPINE.size()):
+		var a: Vector3 = Pass.SPINE[i-1]
+		var b: Vector3 = Pass.SPINE[i]
+		if x < b.x-320 or x > a.x+320:
+			continue
+		var axis := Vector2(b.x-a.x,b.z-a.z)
+		var offset := point-Vector2(a.x,a.z)
+		var t := clampf(offset.dot(axis)/axis.length_squared(),0,1)
+		var d := (offset-t*axis).length_squared()
+		if d < best:
+			best = d
+			grade = lerpf(a.y,b.y,t)
+	return Vector2(sqrt(best),grade)
+
+func _range_height(x: float, z: float, section: Vector2) -> float:
+	var distance := section.x
+	var rim := minf(x-North.RANGE_ORIGIN.x,z-North.RANGE_ORIGIN.y)
+	var ridge := 1.0-absf(_n(x+220,z-67,295))
+	var rough := _n(x,z,180)*7.0+_n(x+300,z,63)*2.8+_n(x-700,z,20)*.68
+	var summit := 104.0+ridge*ridge*48+38.0*_n(x+45,z,580)+rough
+	summit += (1.0-smoothstep(0.0,190.0,rim))*(54.0+_n(x,z,220)*14)
+	var width := 55.0+_n(x+50,z,290)*23
+	var meadow := section.y+(5.5+rough*.65)*smoothstep(5,width,distance)
+	var h := lerpf(meadow,summit,smoothstep(width*.55,206.0+width*.6,distance))
+	# Keep one full survey cell beyond the tunnels flat. Bring the hill
+	# back up *inside* the rear and sides of the rock, not beyond them.
+	var q := Vector2(x-Pass.MINE.x,z-Pass.MINE.z)
+	if absf(q.x) < 112 and absf(q.y) < 144:
+		var cut := maxf(absf(q.x)-Pass.PORTAL-8.0,-q.y-Pass.DEEP-4.0)
+		var pit := maxf(cut,q.y-12.0)
+		var pad := Vector2(x-Pass.LANDING.x,z-Pass.LANDING.z).length()
+		h = lerpf(Pass.MINE.y,h,smoothstep(0,24,pit)*smoothstep(16,43,pad))
+		var shoulder := (q+Vector2(0,54))/Vector2(106,86)
+		var blend := (1.0-smoothstep(.53,1.0,shoulder.length()))*(1.0-smoothstep(-18,14,q.y))
+		var crown := 24.0+rough+6.0*_n(x,z,24)
+		h = lerpf(h,maxf(h,Pass.MINE.y+crown),blend*smoothstep(0,17,cut))
+	return minf(h,232.0)
+
+func _grade_range(west) -> void:
+	data.range_heights.resize(North.RANGE_NX*North.NZ)
+	for ix in North.RANGE_NX:
+		var x := North.RANGE_ORIGIN.x+ix*North.STEP
+		var edge: float = west.height(x,GameConst.MOUNTAIN_NORTH)
+		for iz in North.NZ:
+			var z := North.RANGE_ORIGIN.y+iz*North.STEP
+			var section := _pass_section(x,z)
+			var d := GameConst.MOUNTAIN_NORTH-z
+			var seam := smoothstep(0,88,d)
+			# Keep the whole first row exact. Blend out of the old survey
+			# earlier on the dam track than on the adjacent forest slopes.
+			var approach := 1.0-smoothstep(6,28,section.x)
+			seam = lerpf(seam,smoothstep(0,18,d),approach)
+			var h := lerpf(edge,_range_height(x,z,section),seam)
+			if absf(x-Pass.Airbase.ORIGIN.x) < 140:
+				h = Pass.Airbase.grade(x,z,h,section.x)
+			h = Pass.High.grade(x,z,h)
+			if ix == North.RANGE_NX-1:
+				h = data.heights[iz*North.NX]
+			data.range_heights[iz*North.RANGE_NX+ix] = snappedf(h,.01)
+			var trail := minf(1.0,Pass.distance_to_trail(x,z)/11.0)
+			if Pass.Airbase.cleared(x,z,5):
+				trail *= .62
+			masks.set_pixel(ix,iz,Color(_canopy(x,z,h),trail,0))
+
+func _carve_outlet(x: float, z: float, h: float) -> float:
+	# Cut after the approach blend: interpolating the bank across the mouth
+	# used to fill the last bend and leave a dry sill in the middle of the ford.
+	var river := NorthRiver.sample(Vector2(x,z))
+	if river.is_empty() or river.edge > 38.0:
+		return h
+	var grade := NorthRiver.survey_height(river,h,_n(x,z,23))
+	# A triangle straddling both contours otherwise cuts diagonally through
+	# the two little spits at the mouth. Lift the tips, not the channel.
+	var lake := North.lake_factor(x,z)
+	if lake < 1.12:
+		var tip := (1.0-smoothstep(.03,.11,absf(lake-1.0)))*(1.0-smoothstep(1,4,absf(river.edge)))
+		return lerpf(minf(h,grade),grade,smoothstep(1.04,1.12,lake))+.42*tip
+	if river.edge > NorthRiver.BANK:
+		grade = lerpf(h,grade,smoothstep(2.0,7.0,North.trail_distance(x,z)))
+	return grade
 
 func _grade_heights() -> void:
 	data.heights.resize(North.NX*North.NZ)
@@ -126,6 +220,10 @@ func _grade_heights() -> void:
 		for ix in North.NX:
 			var x := North.ORIGIN.x+ix*North.STEP
 			var h := lerpf(edge_heights[ix],_raw_height(x,z),seam)
+			if inward > 0.0:
+				h = CoastTrail.bench(x,z,h)
+				h = Pass.High.grade(x,z,h)
+				h = _carve_outlet(x,z,h)
 			data.heights[iz*North.NX+ix] = snappedf(h,.01)
 	# Cover is visual only; gameplay reads the terrain and tree survey.
 	for iz in North.NZ:
@@ -137,8 +235,9 @@ func _grade_heights() -> void:
 			var wet := clampf(.5+(North.LAKE_LEVEL-h)*.22,0.0,1.0) if North.lake_factor(x,z) < 1.35 else 0.0
 			var river_info := NorthRiver.sample(Vector2(x,z))
 			if not river_info.is_empty() and float(river_info.edge) < NorthRiver.BANK:
-				wet = maxf(wet,1.0-float(river_info.edge)/NorthRiver.BANK)
-			masks.set_pixel(ix,iz,Color(_canopy(x,z,h),trail,wet))
+				wet = maxf(wet,clampf(.5+(float(river_info.surface)-h)*.46,0,1))
+			trail = minf(trail,Pass.distance_to_trail(x,z)/11.0)
+			masks.set_pixel(ix+North.RANGE_NX-1,iz,Color(_canopy(x,z,h),trail,wet))
 
 func _grade_trail() -> void:
 	data.trail.clear()
@@ -160,19 +259,13 @@ func _canopy(x: float, z: float, h: float) -> float:
 
 func _seed_existing_wood(world: World) -> void:
 	occupied.clear()
-	# Generating the scaffold now loads the previous north survey. Those roots
-	# are output being replaced, not legitimate occupants of the old apron.
-	var stale := {}
-	if world.north_terrain != null:
-		for p: Vector3 in world.north_terrain.tree_positions():
-			stale[world._tree_mm_slot_key(p)] = true
 	for cell: Array in world._tree_grid.values():
 		for entry: Dictionary in cell:
 			var p: Vector3 = entry.pos
-			if stale.has(world._tree_mm_slot_key(p)):
-				continue
-			if p.x > -680.0 and p.x < North.END.x+8.0 and p.z > -680.0 and p.z < -470.0:
+			if p.x > North.RANGE_ORIGIN.x-8 and p.x < world.MAP_EXTENT and p.z > GameConst.MOUNTAIN_NORTH and p.z < -470.0:
 				_mark_root(p)
+	for pump: Vector2 in Pass.PUMPS.values():
+		_mark_root(Vector3(pump.x,0,pump.y))
 
 func _root_cell(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x/4.0),floori(p.z/4.0))
@@ -233,8 +326,15 @@ func _tree_scale(variant: int, rng: RandomNumberGenerator) -> float:
 func plant_woods() -> void:
 	# Exact 256 m sector ownership. The first tree has the same root on a
 	# client, on the HP and after adding a building because this loop is baked.
-	for keyx in range(-3,2):
-		for keyz in range(-5,-2):
+	var first := North.sector_key(North.ORIGIN.x,North.ORIGIN.y)
+	var end := North.sector_key(North.END.x,North.END.y)
+	var keys := range(first.x,end.x)
+	keys.append_array(range(first.x-North.RANGE_COLUMNS,first.x))
+	# Keep the three original rows first so new sectors cannot reserve their roots.
+	var rows := range(end.y-3,end.y) + range(first.y,end.y-3)
+	var census := {}
+	for keyx in keys:
+		for keyz in rows:
 			var key := Vector2i(keyx,keyz)
 			var corner := Vector2(keyx*North.TILE,keyz*North.TILE)-Vector2.ONE*(North.TILE*.5)
 			for i in 64*64:
@@ -255,12 +355,17 @@ func plant_woods() -> void:
 				var patch := woodland.get_noise_2d(x,z)+.34*_n(x+340,z-180,400)
 				var grove := smoothstep(-.34,.30,patch)
 				var density := .08+.42*grove
-				if North.trail_distance(x,z) < 70.0 and h < 68.0:
+				if z < -1408 or x < -3968:
+					density *= lerpf(.82,.41,smoothstep(98,184,h))
+				if x >= North.ORIGIN.x and North.trail_distance(x,z) < 70.0 and h < 68.0:
 					density += .10
 				if rng.randf() >= density:
 					continue
 				var variant := _species(rng,x,z,h,slope)
 				_add_tree(key,variant,Vector4(x,h,z,_tree_scale(variant,rng)))
+				var band := Vector3i(int(x < -3968),int(z < -1408),floori(h/75))
+				census[band] = census.get(band,0)+1
+	print("NORTH FOREST (far west, high trail, 75m band) ",census)
 
 func _approach_distance(x: float, z: float) -> float:
 	var point := Vector2(x,z)
@@ -276,14 +381,16 @@ func _approach_distance(x: float, z: float) -> float:
 func plant_approach_woods(world: World) -> void:
 	# Fill only the verified empty apron. The western join already belongs to
 	# Valdebruma's apron and the mainland forest resumes south of Z=-500.
-	for keyx in range(-2,2):
+	for keyx in range(-2,3):
 		var key := Vector2i(keyx,-2)
 		var corner := Vector2(keyx*North.TILE,-512)-Vector2.ONE*(North.TILE*.5)
 		for i in 64*35:
 			var rng := _tree_rng(key,i,177)
 			var x := corner.x+(i%64+rng.randf())*4.0
 			var z := -640.0+(i/64+rng.randf())*4.0
-			if x < -500.0 or x > North.END.x-3.0 or z > -500.0:
+			if x < -world.MAP_EXTENT or x > 480.0 or z > -world.MAP_EXTENT:
+				continue
+			if NorthRiver.vegetation_clearance(Vector2(x,z)):
 				continue
 			if _approach_distance(x,z) < 4.1 or not _room_for_root(Vector3(x,0,z)):
 				continue
@@ -332,6 +439,19 @@ func plant_fruit() -> void:
 			continue
 		data.fruit_trees.append(Vector4(x,h,z,rng.randi()%2))
 		_mark_root(p)
+	# Remnants of the miners' orchards within reach of each water stop.
+	for pump: Vector2 in Pass.PUMPS.values():
+		var count := 0
+		for i in 32:
+			var spot := pump+Vector2.from_angle(i*2.4)*(8.0+.5*i)
+			var p := Vector3(spot.x,data.height(spot.x,spot.y),spot.y)
+			if North.clearing_at(p.x,p.z,3) or North.on_trail(p,3) or not _room_for_root(p) or data.slope_at(p.x,p.z) > .35:
+				continue
+			data.fruit_trees.append(Vector4(p.x,p.y,p.z,count%2))
+			_mark_root(p)
+			count += 1
+			if count == 4:
+				break
 
 func plant_mushrooms() -> void:
 	var used := {}
@@ -373,6 +493,70 @@ func _mushroom_count() -> int:
 		total += sites.size()
 	return total
 
+func _riverbanks(world: World) -> Dictionary:
+	# The legacy scatter stops at Z=-490. Survey the missing banks only, and
+	# do it after forage so a change in grass density never moves a tree.
+	var sedges := {}
+	for section: Dictionary in NorthRiver.segments():
+		if section.a.z > -480:
+			break
+		var stations := ceili(Vector2(section.axis).length()/1.15)
+		for i in stations:
+			var f := (i+.5)/stations
+			var metre := lerpf(section.along_a,section.along_b,f)
+			if NorthRiver.BANK_OPENINGS.any(func(d): return absf(metre-d) < 3.5):
+				continue
+			var mid: Vector3 = section.a.lerp(section.b,f)
+			var wing: Vector2 = (section.normal_a*section.wa).lerp(section.normal_b*section.wb,f)
+			for side: int in [-1,1]:
+				var edge := Vector2(mid.x,mid.z)+wing*side
+				_plant_bank(world,sedges,edge,wing.normalized()*side)
+	for i in 340:
+		var angle := TAU*i/340
+		var axis := North.lake_rim(angle+.01)-North.lake_rim(angle-.01)
+		_plant_bank(world,sedges,North.lake_rim(angle),axis.orthogonal().normalized())
+	var count := 0
+	for sites: PackedVector4Array in sedges.values():
+		count += sites.size()
+	print("NORTH banks: ",data.willows.size()," willows, ",count," sedges in ",sedges.size()," sectors")
+	return sedges
+
+func _plant_bank(world: World, sedges: Dictionary, edge: Vector2, outward: Vector2) -> void:
+	var grove := _n(edge.x+57,edge.y,17)
+	if grove < -.22:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(edge) ^ (GameConst.WORLD_SEED+581)
+	for i in roundi(6+5*grove):
+		var willow := i == 0
+		if willow and rng.randf() > .13:
+			continue
+		var offset := rng.randf_range(1.0,3.1) if willow else rng.randf_range(.36,4.5+grove*2)
+		var q := edge+outward*offset+outward.orthogonal()*rng.randf_range(-.78,.78)
+		var p := Vector3(q.x,0,q.y)
+		if p.z >= -world.MAP_EXTENT*.98 or North.in_lake(p.x,p.z) or North.on_trail(p,1.35) \
+				or North.route_clears_vegetation(p) or CoastTrail.clears_vegetation(p.x,p.z):
+			continue
+		var river := NorthRiver.sample(q)
+		if not river.is_empty() and river.edge < (.85 if willow else .32):
+			continue
+		if not _room_for_root(p,1.4 if willow else .55):
+			continue
+		if North.contains(p):
+			p.y = data.height(p.x,p.z)
+			if data.depth(p) > 0 or data.slope_at(p.x,p.z) > .63:
+				continue
+		else:
+			p.y = world._get_ground_height(p)
+			if world.get_river_depth_at(p) > 0 or world._is_on_road(p):
+				continue
+		var scale := rng.randf_range(.71,1.18) if willow else rng.randf_range(.36,1.04)
+		var site := Vector4(p.x,p.y+.008,p.z,scale)
+		if willow:
+			data.willows.append(site)
+			_mark_root(p)
+		else:
+			sedges.get_or_add(North.sector_key(p.x,p.z),PackedVector4Array()).append(site)
 
 func _water_specs() -> Array:
 	var specs := [{"mesh":_water_mesh(),"origin":Vector3.ZERO,"lake":true,"name":"NorthLake"}]
@@ -381,7 +565,7 @@ func _water_specs() -> Array:
 		if section.center.z <= GameConst.MOUNTAIN_NORTH:
 			northern.append(section)
 	var index := 0
-	for chunk: Dictionary in RiverCourse.water_chunks(northern,110.0,INF):
+	for chunk: Dictionary in RiverCourse.water_chunks(northern,110.0,INF,data.depth):
 		specs.append({"mesh":chunk.mesh,"origin":chunk.origin,"lake":false,"name":"NorthRiver%02d" % index})
 		index += 1
 	return specs
@@ -400,9 +584,9 @@ func _water_mesh() -> ArrayMesh:
 		var fraction := float(ring)/RINGS
 		for segment in range(SEGMENTS+1):
 			var angle := TAU*segment/SEGMENTS
-			var edge := 1.0+.11*sin(angle*3.0+1.7)+.065*sin(angle*7.0-.4)+.04*cos(angle*5.0+2.1)
-			var x := North.LAKE_CENTER.x+cos(angle)*North.LAKE_RADII.x*edge*fraction
-			var z := North.LAKE_CENTER.y+sin(angle)*North.LAKE_RADII.y*edge*fraction
+			var point := North.LAKE_CENTER.lerp(North.lake_rim(angle),fraction)
+			var x := point.x
+			var z := point.y
 			var depth := maxf(0.0,North.LAKE_LEVEL-data.height(x,z))
 			vertices.append(Vector3(x,North.LAKE_LEVEL,z))
 			normals.append(Vector3.UP)

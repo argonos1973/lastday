@@ -215,6 +215,8 @@ func load_building(i: int) -> Node3D:
   if i % 4 == 0 or i % 4 == 3:
    _build_slate_roof_architecture(building, i)
  _upgrade_building_materials(building, i)
+ if not definition.has("asset"):
+  preload("res://scripts/FrontierWorks.gd").street(building,i)
  # Keep physics and doors resident; small interior props need not draw across town.
  var interior:Node3D=building.get_node("Interior")
  for mesh in interior.find_children("*","GeometryInstance3D",true,false):

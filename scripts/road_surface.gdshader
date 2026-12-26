@@ -3,6 +3,7 @@ render_mode cull_disabled;
 
 uniform bool farm_track = false;
 uniform float paved_length = 0.0;
+uniform vec4 junctions = vec4(0.);
 uniform sampler2D aggregate : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 
 float hash21(vec2 p) {
@@ -88,6 +89,17 @@ void fragment() {
 	float dash = 1.0 - smoothstep(3.0, 3.05, mod(distance_along, 7.0));
 	float paint_wear = smoothstep(0.46, 0.70, erosion(UV * 3.8)) * smoothstep(0.28, 0.58, chips);
 	float paint = center * dash * paint_wear * 0.48 * (1.0 - river_prox);
+	if (junctions.x != 0.0 && !farm_track) {
+		vec2 town = abs(UV*2. - junctions.xy);
+		vec2 airport = abs(UV*2. - junctions.zw);
+		float crossing = max(step(abs(max(town.x,town.y)-9.),1.75),
+			step(abs(airport.x-36.),1.75)*step(airport.y,4.25));
+		float bar = 1.-smoothstep(.22,.25+aa*4.,abs(fract(across*4.)-.5));
+		float edge = 1.-smoothstep(.012,.021+aa,abs(abs(across)-.79));
+		float marking = mix(max(edge,center*dash),bar*step(abs(across),.89),crossing);
+		paint = marking*(.26+.41*chips+.17*paint_wear);
+		asphalt += vec3(.046,.051,.049)*(.72+detail);
+	}
 
 	vec3 road_col = mix(mix(asphalt, gravel, shoulder), vec3(0.68, 0.65, 0.54), paint);
 
@@ -106,6 +118,9 @@ void fragment() {
 	// Micro-normal from aggregate + cracks + broken asphalt edge
 	float h_here = detail * 0.55 - cracks * 0.35 - bank_break * 0.45 + pebbles * bank_break * 0.35;
 	vec3 n_perturb = normalize(vec3(-dFdx(h_here) * 3.2, 1.0, -dFdy(h_here) * 3.2));
+	if (junctions.x != 0.0) {
+		n_perturb = mat3(VIEW_MATRIX) * n_perturb;
+	}
 	NORMAL = normalize(mix(NORMAL, n_perturb, 0.42));
 
 	if (farm_track) {

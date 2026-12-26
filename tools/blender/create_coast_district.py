@@ -332,7 +332,7 @@ export("station",["01  Puesto de mareas"])
 export("launch",["03  Lancha de servicio"])
 export("littoral",["04  Continente",*(s[0] for s in islands.SITES),"05  Cantil"])
 export("coast_mainland",["11  Costa principal"])
-if EXPORT_ASSETS == {"coast_mainland"} and "--export-only" in sys.argv:
+if EXPORT_ASSETS and EXPORT_ASSETS <= {"coast_mainland", "littoral"} and "--export-only" in sys.argv:
     print("ART_BUDGET",json.dumps(stats))
     sys.exit(0)
 group("07  Caja precintada")

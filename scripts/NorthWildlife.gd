@@ -1,17 +1,19 @@
 extends RefCounted
-## Territorial wildlife for the first northern valley. Like Valdebruma, small
+## Territorial wildlife for the northern valley and passes. Like Valdebruma, small
 ## connected groves are cheaper and safer than another map-wide grid on the
 ## steep surveyed terrain.
 const North = preload("res://scripts/NorthTerrain.gd")
-const Sites = preload("res://scripts/NorthSites.gd")
 
-const DEER := [Vector3(-240, 0, -820), Vector3(-500, 0, -1260)]
-const FOXES := [Vector3(-180, 0, -760), Vector3(-420, 0, -1010), Vector3(-500, 0, -1260)]
+# Move three existing territories, keeping the animal IDs, pack sizes and
+# number of patrol rolls unchanged. Both sides of the mine have feeding grounds.
+const DEER := [Vector3(-240, 0, -820), Vector3(-2756, 0, -1148)]
+const HIGH_DEER := [Vector3(-1596,0,-1800),Vector3(-4984,0,-2080)]
+const FOXES := [Vector3(-180, 0, -760), Vector3(-1876, 0, -1072), Vector3(-500, 0, -1260)]
 const PACKS := [Vector3(-420, 0, -1010)]
-const BEARS := [Vector3(-650, 0, -1210)]
+const BEARS := [Vector3(-982, 0, -1100)]
 const FLOCKS := [Vector3(-552, 0, -1135)]
 const HOMES := {
-	"deer": DEER + FOXES,
+	"deer": DEER + FOXES + HIGH_DEER,
 	"fox": FOXES + DEER,
 	"wolf": PACKS,
 	"bear": BEARS,
@@ -65,11 +67,11 @@ class Grove extends NavPathfinding:
 func _init(world: Node) -> void:
 	_world = world
 	_terrain = world.north_terrain
-	for home: Vector3 in DEER + FOXES + PACKS + BEARS:
+	for home: Vector3 in DEER + FOXES + PACKS + BEARS + HIGH_DEER:
 		_groves[home] = Grove.new(home,home in PACKS,allows)
 
-func allows(p: Vector3, margin := .25) -> bool:
-	if not North.contains(p):
+func allows(p: Vector3, margin := .25, companion := false) -> bool:
+	if not North.contains(p) or North.Pass.under_rock(p,margin):
 		return false
 	var h := _terrain.height(p.x,p.z)
 	if _terrain.depth(p) > .02 and not North.ford_at(p):
@@ -79,10 +81,13 @@ func allows(p: Vector3, margin := .25) -> bool:
 	if dx*dx+dz*dz > 1.8*1.8:
 		return false
 	p.y = h
-	if Vector2(p.x-North.REFUGE.x,p.z-North.REFUGE.y).length() < 9.0 + margin:
-		return false
-	if Vector2(p.x-North.LANDING.x,p.z-North.LANDING.y).length() < 10.0 + margin:
-		return false
+	if not companion:
+		if North.Pass.Airbase.inside(p.x,p.z,margin) or North.Pass.High.clearing(p.x,p.z,margin):
+			return false
+		var point := Vector2(p.x,p.z)
+		if point.distance_to(North.REFUGE) < 9.0+margin or point.distance_to(North.LANDING) < 10.0+margin \
+				or point.distance_to(Vector2(North.Pass.LANDING.x,North.Pass.LANDING.z)) < 12.0+margin:
+			return false
 	return not _world.is_bot_blocked_at(p,margin)
 
 func _nearest(kind: String, p: Vector3) -> Vector3:
@@ -118,7 +123,7 @@ func patrol(kind: String, start: Vector3, rng: RandomNumberGenerator) -> Array:
 	return points
 
 func find_path(start: Vector3, goal: Vector3) -> Array:
-	if not North.contains(start) or not North.contains(goal):
+	if not North.contains(start) or not North.contains(goal) or North.Pass.under_rock(goal):
 		return []
 	for grove: Grove in _groves.values():
 		if not grove.contains(start) or not grove.contains(goal):
@@ -132,4 +137,6 @@ func find_path(start: Vector3, goal: Vector3) -> Array:
 	# trees and structures at every step.
 	if start.distance_squared_to(goal) < 80*80 and allows(goal):
 		return [goal]
+	if _world.north_nav != null and allows(goal) and North.on_trail(start,8) and North.on_trail(goal,8):
+		return _world.north_nav.find_path(start,goal)
 	return []

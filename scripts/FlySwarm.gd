@@ -42,6 +42,7 @@ func _ready() -> void:
 			stream.loop_begin = 0
 			stream.loop_end = int(stream.data.size() / 2)
 		_audio = AudioStreamPlayer3D.new()
+		_audio.bus = AudioSystem.exterior_bus()
 		_audio.stream = stream
 		_audio.unit_size = 1.5
 		_audio.max_distance = 18.0

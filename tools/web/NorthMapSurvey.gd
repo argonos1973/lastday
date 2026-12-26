@@ -5,129 +5,135 @@ const Coast = preload("res://scripts/NorthCoastTerrain.gd")
 const River = preload("res://scripts/NorthRiver.gd")
 const Course = preload("res://scripts/RiverCourse.gd")
 const CoastTrail = preload("res://scripts/NorthCoastTrail.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
+const Base = Pass.Airbase
+const High = Pass.High
+const Relief = preload("res://tools/web/MapRelief.gd")
+
+func high_trails() -> Dictionary:
+	var huts := []
+	var pumps := [xz(High.STATION_PUMP)]
+	for p: Vector3 in High.BENCHES:
+		huts.append(xz(p+High.HUT_OFFSET))
+		pumps.append(xz(p+High.PUMP_OFFSET))
+	return {"trails":High.guide().paths.map(path),"huts":huts,"pumps":pumps,
+		"lookout":xz(High.LOOKOUT[-1]),"observatory":xz(High.OBSERVATORY),"pad":xz(High.LANDING)}
+
+func airbase() -> Dictionary:
+	var pads := [xz(Base.VISITOR)]
+	var hangars := []
+	var parking := []
+	for i in Base.PADS.size():
+		pads.append(xz(Base.pad(i)))
+		hangars.append(xz(Base.pad(i)+Vector3(0,0,Base.HANGAR_Z)))
+	for i in Base.PARKING.size():
+		parking.append(xz(Base.parking(i)))
+	var corners := path([Base.CENTER-Base.HALF,Base.CENTER+Base.HALF])
+	return {"site":xz(Base.ORIGIN),"corners":corners,"gates":Base.JUNCTIONS.map(xz),
+		"roads":Base.paths().slice(0,3).map(path),"pads":pads,"hangars":hangars,"parking":parking,
+		"tower":path([Base.CENTER+Base.TOWER])[0],"garage":path([Base.CENTER+Base.GARAGE])[0]}
 
 func xz(p) -> Array:
 	return [snappedf(p.x, .1), snappedf(p.z, .1)]
 
-func contours(terrain: North, level: float, stride: int) -> Array:
-	var pitch := North.STEP * stride
-	var size := Vector2i(roundi((North.END.x-North.ORIGIN.x)/pitch), roundi((North.END.y-North.ORIGIN.y)/pitch))
+func path(points: Array) -> Array:
+	var line := []
+	for p: Vector2 in points:
+		line.append([p.x,p.y])
+	return line
+
+func contours(relief: Dictionary, level: float) -> Array:
+	var size := Vector2i(relief.heights[0].size()-1,relief.heights.size()-1)
 	var mask := BitMap.new()
 	mask.create(size)
 	for z in size.y:
 		for x in size.x:
-			if terrain.heights[z * stride * North.NX + x * stride] >= level:
+			if relief.heights[z][x] >= level:
 				mask.set_bit(x,z,true)
 	var rings := []
 	for poly in mask.opaque_to_polygons(Rect2i(Vector2i.ZERO,size),1.1):
 		var ring := []
 		for p: Vector2 in poly:
-			var pos := North.ORIGIN + p*pitch
+			var pos: Vector2 = North.RANGE_ORIGIN + p*relief.step
 			ring.append([int(pos.x), int(pos.y)])
 		if ring.size() >= 3:
 			rings.append(ring)
 	return rings
 
-func walking_trail() -> Array:
-	var line := []
-	var started := false
-	for p: Vector2 in North.APPROACH:
-		if p.y <= -493.0:
-			started = true
-		if started:
-			line.append([p.x,p.y])
-	for p: Vector2 in North.TRAIL:
-		if line.is_empty() or Vector2(line.back()[0],line.back()[1]).distance_squared_to(p) > .01:
-			line.append([p.x,p.y])
-	return line
-
-func coastal_trails() -> Array:
-	var lines := []
-	for line: Array in CoastTrail.LINES:
-		var row := []
-		for p: Vector2 in line:
-			row.append([p.x,p.y])
-		lines.append(row)
-	return lines
+func ford(trail: Array) -> Array:
+	for s: Dictionary in River.segments():
+		if s.along_b < River.FORD_START or s.along_a > River.FORD_END:
+			continue
+		for i in range(1,trail.size()):
+			var point = Geometry2D.segment_intersects_segment(trail[i-1],trail[i],
+				Vector2(s.a.x,s.a.z),Vector2(s.b.x,s.b.z))
+			if point != null:
+				return [snappedf(point.x,.1),snappedf(point.y,.1)]
+	return []
 
 func lake_outline() -> Array:
 	var ring := []
 	for i in 96:
-		var angle := TAU*i/96.0
-		var edge := 1.0 + .11*sin(angle*3.0+1.7) + .065*sin(angle*7.0-.4) + .04*cos(angle*5.0+2.1)
-		ring.append([snappedf(North.LAKE_CENTER.x+cos(angle)*North.LAKE_RADII.x*edge,.1),
-			snappedf(North.LAKE_CENTER.y+sin(angle)*North.LAKE_RADII.y*edge,.1)])
+		var p := North.lake_rim(TAU*i/96.0)
+		ring.append([snappedf(p.x,.1),snappedf(p.y,.1)])
 	return ring
 
 
 func relief_grid(terrain: North, coastal: Coast) -> Dictionary:
-	var pitch := North.STEP * 4
-	var cols := int((Coast.END.x-North.ORIGIN.x)/pitch)+1
-	var hrows := int((North.END.y-North.ORIGIN.y)/pitch)+1
-	var south_rows := int((-480.0-North.ORIGIN.y)/pitch)+1
-	var heights := []
-	var forest := []
-	for z in hrows:
-		var row := []
-		for x in cols:
-			var wx: float = North.ORIGIN.x+x*pitch
-			var wz: float = North.ORIGIN.y+z*pitch
-			var p := Vector3(wx,0,wz)
-			var h := 0.0
-			if wx < Coast.ORIGIN.x:
-				h = terrain.height(wx,wz)
-			elif Coast.survey_contains(p):
-				h = coastal.height(wx,wz)
-			row.append(snappedf(h,.5))
-		heights.append(row)
-	for z in south_rows:
-		var row := []
-		row.resize(cols)
-		row.fill(0)
-		forest.append(row)
-	for source in [terrain.trees,coastal.trees]:
-		for sector: Dictionary in source.values():
-			for packed in sector.values():
-				for site: Vector4 in packed:
-					var cx := floori((site.x-North.ORIGIN.x)/pitch)
-					var cz := floori((site.z-North.ORIGIN.y)/pitch)
-					if cx >= 0 and cx < cols and cz >= 0 and cz < south_rows:
-						forest[cz][cx] = mini(forest[cz][cx]+1,15)
-	return {"step":pitch,"origin":[North.ORIGIN.x,North.ORIGIN.y],"heights":heights,"forest":forest}
+	# Eight metres divides both the mountain tiles and the 456 m coast.
+	# With sixteen the final half-cell shifted the relief under the trails.
+	var height := func(x: float, z: float) -> float:
+		if x < Coast.ORIGIN.x:
+			return terrain.height(x,z)
+		return coastal.height(x,z) if Coast.survey_contains(Vector3(x,0,z)) else 0.0
+	return Relief.sample(North.RANGE_ORIGIN, Vector2(Coast.END.x,North.END.y),
+		North.STEP*2, height, [terrain.trees,coastal.trees])
 
 func outflow_line() -> Array:
 	var line := []
 	for section: Dictionary in River.segments():
 		if line.is_empty():
-			line.append([snappedf(section.a.x,.1),snappedf(section.a.z,.1)])
-		line.append([snappedf(section.b.x,.1),snappedf(section.b.z,.1)])
+			line.append(xz(section.a))
+		line.append(xz(section.b))
 	# Continue down the existing outlet so the monitor shows the physical
 	# continuity all the way to the sea instead of a tributary ending in space.
 	for section: Dictionary in Course.segments():
-		if section.get("reach") != "outlet" or section.b.x < 437.0:
+		if section.get("reach") != "outlet" or section.b.x < River.POINTS[-1].x:
 			continue
-		var end := [snappedf(section.b.x,.1),snappedf(section.b.z,.1)]
-		if line.is_empty() or end != line.back():
+		var end := xz(section.b)
+		if end != line.back():
 			line.append(end)
 	return line
 
 func _initialize() -> void:
 	var terrain := load(North.FILE) as North
 	var coastal := load(Coast.FILE) as Coast
+	var relief := relief_grid(terrain,coastal)
 	var ridges := []
 	for level in [60,100,140,180]:
-		ridges.append(contours(terrain,level,4))
+		ridges.append(contours(relief,level))
+	var trail := North.APPROACH + North.TRAIL.slice(1)
+	var routes := Pass.paths()
 	var survey := {
-		"bounds":[North.ORIGIN.x,North.ORIGIN.y,Coast.END.x,North.END.y],
+		"bounds":[North.RANGE_ORIGIN.x,North.RANGE_ORIGIN.y,Coast.END.x,North.END.y],
+		# Preserve the close view of Cima, the lake and the outflow.
+		"valley_bounds":[North.ORIGIN.x,-1408,Coast.END.x,North.END.y],
+		"high":high_trails(),
 		"ridges":ridges,
-		"trail":walking_trail(),
-		"coast_trails":coastal_trails(),
+		"trail":path(trail),
+		"coast_trails":CoastTrail.LINES.map(path),
+		"pass":path(routes[0]+routes[1].slice(1)),
+		"airbase":airbase(),
+		"mine":{"site":xz(Pass.MINE),"landing":xz(Pass.LANDING),
+			"galleries":path(routes[2]),"access":path(routes[3])},
+		"pumps":path(Pass.PUMPS.values()),
 		"lake":lake_outline(),
+		"lake_center":[North.LAKE_CENTER.x,North.LAKE_CENTER.y],
 		"river":outflow_line(),
+		"ford":ford(trail),
 		"refuge":[North.REFUGE.x,North.REFUGE.y],
 		"landing":[North.LANDING.x,North.LANDING.y],
-		"label":[North.REFUGE.x+80,North.REFUGE.y+40],
-		"relief":relief_grid(terrain,coastal),
+		"relief":relief,
 	}
 	print("NORTH_MAP=",JSON.stringify(survey))
 	quit()

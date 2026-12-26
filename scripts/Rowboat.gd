@@ -1203,6 +1203,7 @@ func _create_water_fx() -> void:
 	_oar_splash_l = _make_splash(Vector3(-2.1, WATER_Y, -1))
 	_oar_splash_r = _make_splash(Vector3(2.1, WATER_Y, -1))
 	_oar_audio = AudioStreamPlayer3D.new()
+	_oar_audio.bus = AudioSystem.exterior_bus()
 	_oar_audio.name = "OarSplashAudio"
 	_oar_audio.unit_size = 5.0
 	_oar_audio.max_distance = 45.0
@@ -1210,6 +1211,7 @@ func _create_water_fx() -> void:
 	_oar_audio.position = Vector3(0, WATER_Y, 0.3)
 	add_child(_oar_audio)
 	_wake_audio = AudioStreamPlayer3D.new()
+	_wake_audio.bus = AudioSystem.exterior_bus()
 	_wake_audio.name = "WakeAudio"
 	_wake_audio.unit_size = 7.0
 	_wake_audio.max_db = -3.0

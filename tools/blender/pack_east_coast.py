@@ -153,7 +153,13 @@ if __name__ == "__main__":
                         ("salt_island",{"Bajo de Sal-col","Bajo de SalDetails"}),
                         ("north_island",{"Isla Norte-col","Isla NorteDetails"}),
                         ("lighthouse_island",{"Isla del Faro-col","Isla del FaroDetails"}),
-                        ("needle_island",{"Isla de la Aguja-col","Isla de la AgujaDetails"})]:
+                        ("needle_island",{"Isla de la Aguja-col","Isla de la AgujaDetails"}),
+                        ("heath_island",{"Isla del Brezo-col","Isla del BrezoDetails"}),
+                        ("alder_island",{"Isla de los Alisos-col","Isla de los AlisosDetails"}),
+                        ("watch_island",{"Isla del Vigia-col","Isla del VigiaDetails"}),
+                        ("reed_island",{"Isla del Junco-col","Isla del JuncoDetails"}),
+                        ("arch_island",{"Isla del Arco-col","Isla del ArcoDetails"}),
+                        ("horizon_island",{"Isla del Horizonte-col","Isla del HorizonteDetails"})]:
         pack("littoral",name,nodes)
         pack("littoral",name+"_physics",{"MuelleEsteBase-colonly"} if name=="pier" else
              {n for n in nodes if n.endswith("-col")} | ({"DepositoMuebles-colonly"} if name=="cay" else set()),True)
@@ -173,6 +179,8 @@ if __name__ == "__main__":
     # a JSON opened by FileAccess alone would be absent from the final PCK.
     (DST/"islands.tres").write_text('[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/json = '+
                                    json.dumps((SRC/"islands.json").read_text())+'\n')
+    if TARGETS:
+        raise SystemExit(0)
     # The pilot runs the same water/fish code. Copy verbatim instead of keeping
     # a simplified shader or a separate, drifting simulation implementation.
     preview=SRC.parent

@@ -14,17 +14,30 @@ const WEST_SEAM := -640.0
 const MOUNTAIN_WEST := -5760.0
 const MOUNTAIN_NORTH := -640.0
 const MOUNTAIN_SOUTH := 1260.0
-# First northern valley: five 256 m sectors west-east and three south-north.
-# The separate origin keeps Valdebruma and the mainland grids unchanged.
-const NORTH_WEST := -896.0
+# Keep the first valley and the mainland grid origins fixed when adding sectors.
+const NORTH_WEST := -5760.0
+const NORTH_VALLEY_WEST := -896.0
 const NORTH_EAST := 384.0
-const NORTH_FAR := -1408.0
+const NORTH_FAR := -2432.0
+const SOUTH_FAR := 5568.0
 const WORLD_SEED := 1337
 const PREDATOR_SPAWN_GRACE := 30.0
 const CHARACTER_WALK_SPEED := 4.0
+const CHARACTER_RADIUS := .35
+const CHARACTER_FOOT_CLEARANCE := .025
 const INTERACTION_DISTANCE := 3.5
 const MPS_TO_KNOTS := 3600.0 / 1852.0
 const WATERLINE_CLEARANCE := .5
+
+static func character_height(prone := false, sitting := false, crouching := false) -> float:
+	if prone:
+		return .4
+	if sitting:
+		return .8
+	return 1.1 if crouching else 1.75
+
+static func character_radius(height: float) -> float:
+	return minf(CHARACTER_RADIUS,height*.5)
 
 static func wading_speed_factor(depth: float) -> float:
 	# Beyond the river channel, keep forward movement possible in deep lakes:

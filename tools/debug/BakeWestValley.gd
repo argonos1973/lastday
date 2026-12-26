@@ -1,6 +1,8 @@
 extends SceneTree
 ## Offline survey. Joining the original apron does not consume any world RNG.
 const West = preload("res://scripts/WestTerrain.gd")
+const Pass = preload("res://scripts/NorthPass.gd")
+const Roads = preload("res://scripts/SouthRoutes.gd")
 const Sites = preload("res://scripts/WestSites.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/west_surface.res"
@@ -91,11 +93,100 @@ func _bake() -> void:
 	surface.set_meta("water", _water())
 	surface.set_meta("sedges", _riverbanks())
 	count += _mixed_woods()
+	count -= _clear_dam_trail()
+	count -= _southern_pass()
 	var err := ResourceSaver.save(data, West.FILE, ResourceSaver.FLAG_COMPRESS)
 	if err == OK:
 		err = ResourceSaver.save(surface, Surface, ResourceSaver.FLAG_COMPRESS)
 	print("WEST survey=", West.NX, "x", West.NZ, " trees=", count, " tiles=", data.trees.size(), " ", error_string(err))
 	quit(int(err != OK))
+
+func _southern_pass() -> int:
+	# Finish planting before grading the new branch. An extra clearing during
+	# _plant would reroll every subsequent tree in the original world.
+	var route := Roads.guide()
+	for z in range(int(Roads.RESERVOIR.z)-2,int(GameConst.MOUNTAIN_SOUTH)+West.STEP,West.STEP):
+		for x in range(-4412,-4120,West.STEP):
+			var section := route.section(x,z)
+			if section.x >= 64:
+				continue
+			var pixel := Vector2i((Vector2(x,z)-West.ORIGIN)/West.STEP)
+			var i := pixel.y*West.NX+pixel.x
+			var grade := smoothstep(Roads.RESERVOIR.z,Roads.RESERVOIR.z+25,z)*(1-smoothstep(9,64,section.x))
+			data.heights[i] = lerpf(data.heights[i],section.y,grade)
+			var mask := masks.get_pixelv(pixel)
+			mask.g = minf(mask.g,section.x/18)
+			mask.r *= smoothstep(6,18,section.x)
+			masks.set_pixelv(pixel,mask)
+	var removed := 0
+	for key: Vector2i in data.trees:
+		if key.y < 2 or absf(key.x*West.TILE+4268)>West.TILE:
+			continue
+		for variant: int in data.trees[key]:
+			var sites: PackedVector4Array = data.trees[key][variant]
+			for i in range(sites.size()-1,-1,-1):
+				var site := sites[i]
+				var d := route.section(site.x,site.z).x
+				if d < 7:
+					sites.remove_at(i)
+					removed += 1
+				elif d < 72:
+					site.y = data.height(site.x,site.z)
+					sites[i] = site
+	for i in range(data.fruit_trees.size()-1,-1,-1):
+		var site := data.fruit_trees[i]
+		var d := route.section(site.x,site.z).x
+		if d < 7:
+			data.fruit_trees.remove_at(i)
+		elif d < 72:
+			site.y = data.height(site.x,site.z)
+			data.fruit_trees[i] = site
+	for patch: PackedVector3Array in data.mushrooms.values():
+		for i in range(patch.size()-1,-1,-1):
+			var d := route.section(patch[i].x,patch[i].z).x
+			if d < 5:
+				patch.remove_at(i)
+			elif d < 72:
+				patch[i].y = data.height(patch[i].x,patch[i].z)
+	print("WEST reservoir pass cleared=",removed)
+	return removed
+
+func _clear_dam_trail() -> int:
+	# Filter after all RNG draws, including forage: no old stand changes its
+	# sequence or harvest identity when the trail is cut through this strip.
+	var removed := 0
+	for key: Vector2i in data.trees:
+		if absf(key.x*West.TILE-Pass.ROAD.x) > West.TILE or key.y > 0:
+			continue
+		var sector: Dictionary = data.trees[key]
+		for variant: int in sector:
+			var kept := PackedVector4Array()
+			for tree: Vector4 in sector[variant]:
+				if tree.z < 8 and Pass.distance_to_trail(tree.x,tree.z) < 3.3:
+					removed += 1
+				else:
+					kept.append(tree)
+			sector[variant] = kept
+	for i in range(data.fruit_trees.size()-1,-1,-1):
+		var site := data.fruit_trees[i]
+		if site.z < 8 and Pass.distance_to_trail(site.x,site.z) < 3.3:
+			data.fruit_trees.remove_at(i)
+	for cell in data.mushrooms:
+		var patch := data.mushrooms[cell]
+		for i in range(patch.size()-1,-1,-1):
+			if patch[i].z < 8 and Pass.distance_to_trail(patch[i].x,patch[i].z) < 1.45:
+				patch.remove_at(i)
+	for z in range(int(GameConst.MOUNTAIN_NORTH),12,West.STEP):
+		for x in range(int(Pass.ROAD.x)-31,int(Pass.ROAD.x)+32,West.STEP):
+			var distance := Pass.distance_to_trail(x,z)
+			if distance >= 8.0:
+				continue
+			var pixel := Vector2i((Vector2(x,z)-West.ORIGIN)/West.STEP)
+			var mask := masks.get_pixelv(pixel)
+			mask.g = minf(mask.g,distance/8.0)
+			masks.set_pixelv(pixel,mask)
+	print("WEST dam trail cleared=",removed)
+	return removed
 
 # The real Blender solids determine which cells are walkable, including the
 # gaps between machines and the open doors. No physics scan at join time.

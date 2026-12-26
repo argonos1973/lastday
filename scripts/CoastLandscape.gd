@@ -10,10 +10,10 @@ const WATER_Y := .265
 # the Blender shore mesh and into the map overlay, so it must stay in sync.
 static func shore_shift(z: float) -> float:
 	var w := 5.2*sin(z*0.011+1.3) + 3.1*sin(z*0.024+4.2) + 1.8*sin(z*0.047+0.6)
-	# Biased seaward (range -2.0..+7.2): the legacy mainland ground box ends at
-	# x=500 with its top at y=0.1, so a waterline further west leaves that box
-	# standing as an invisible underwater wall that swimmers can never climb.
-	w = 0.7*w + 3.0
+	# On the longer beaches the three sines can peak together. Ease their
+	# amplitude down so the southern swash stays east of the x=500 slab.
+	var outer := smoothstep(1140.0,1180.0,z)+smoothstep(1408.0,1540.0,-z)
+	w = (0.7-0.3*outer)*w + 3.0
 	# North of the established beach the coast bends eastwards to make room
 	# for the vegetated mountain front. The smoothstep is exactly zero at the
 	# old Z=-500 seam, so the existing pier, boats and estuary do not move.
@@ -23,6 +23,8 @@ static func shore_shift(z: float) -> float:
 const Fish = preload("res://scripts/FishController.gd")
 const Water = preload("res://scripts/RiverWater.gd")
 static var _data: Dictionary = {}
+const FIELD_CELL := 128.0
+static var _field_tiles := {}
 
 static var _ground_material: ShaderMaterial = null
 static var _mainland_material: ShaderMaterial = null
@@ -123,6 +125,16 @@ static func data() -> Dictionary:
 				var grid: Image = ridge.grid_for(field.name)
 				assert(grid.get_size() == Vector2i(field.nx, field.nz))
 				field.heights = Array(grid.get_data().to_float32_array())
+		# Keep overlapping shelves in survey order, but do not scan every
+		# island for every hull sample, shoreline ray or blade of grass.
+		for field: Dictionary in _data.fields:
+			var end: Vector2 = Vector2(field.x,field.z)+Vector2(field.nx-1,field.nz-1)*field.step
+			for x in range(floori(field.x/FIELD_CELL),floori(end.x/FIELD_CELL)+1):
+				for z in range(floori(field.z/FIELD_CELL),floori(end.y/FIELD_CELL)+1):
+					var key := Vector2i(x,z)
+					if not _field_tiles.has(key):
+						_field_tiles[key] = []
+					_field_tiles[key].append(field)
 	return _data
 
 static func height_at(pos: Vector3, offset := Vector3.ZERO) -> float:
@@ -134,7 +146,12 @@ static func wear_at(pos: Vector3, offset := Vector3.ZERO) -> float:
 static func _sample_field(pos: Vector3, offset: Vector3, channel: String, empty: float) -> float:
 	var p := pos-offset
 	var highest:=empty
-	for field: Dictionary in data().fields:
+	if _data.is_empty():
+		data()
+	var key := Vector2i(floori(p.x/FIELD_CELL),floori(p.z/FIELD_CELL))
+	if not _field_tiles.has(key):
+		return empty
+	for field: Dictionary in _field_tiles[key]:
 		if not field.has(channel):
 			continue
 		var x := (p.x-float(field.x))/float(field.step)
