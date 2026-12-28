@@ -355,6 +355,15 @@ function _drawNorthTerrain(ctx, toScreen, n, shore) {
   ctx.restore();
 }
 
+// Keep the generic military dot at wide zooms, but never over a tent symbol.
+const LINCE_DETAIL = .35, VEGA_DETAIL = .2;
+function hasTentMarker(x, z, scale) {
+  const f = window.COAST_MAP_FEATURES;
+  const here = ([tx,tz]) => tx === x && tz === z;
+  return (scale >= LINCE_DETAIL && f?.north?.airbase?.tents.some(here)) ||
+    (scale >= VEGA_DETAIL && f?.plains?.tents.some(here));
+}
+
 function _drawTents(ctx, toScreen, tents, scale) {
   ctx.save();
   ctx.fillStyle = "#daec90";
@@ -462,7 +471,7 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
     ctx.strokeStyle = "#e4bb77";
     ctx.stroke();
     trail(base.roads[0]);
-    if (scale >= .35) {
+    if (scale >= LINCE_DETAIL) {
       for (const road of base.roads.slice(1)) trail(road);
       const structure = (p,w,d,color) => {
         _coastRect(ctx,toScreen,...p,w/2,d/2);
@@ -527,7 +536,7 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
     ctx.strokeRect(rx-3,rz-3,6,6);
     ctx.font = "bold 8px sans-serif";
     ctx.textAlign = "center";
-    for (const p of [n.landing,mine.landing,n.high.pad,...(scale >= .35 && base ? base.pads : [])]) {
+    for (const p of [n.landing,mine.landing,n.high.pad,...(scale >= LINCE_DETAIL && base ? base.pads : [])]) {
       const [lx,lz] = toScreen(...p);
       ctx.beginPath();
       ctx.arc(lx,lz,5,0,Math.PI*2);
@@ -862,7 +871,7 @@ function _drawSouthernRoutes(ctx, toScreen, p, scale) {
   ctx.strokeStyle = "#f2f4dc";
   ctx.stroke();
   ctx.setLineDash([]);
-  if (scale>=.2) {
+  if (scale >= VEGA_DETAIL) {
     for (const pt of p.blocks) block(pt,17,8,"#a2b6ba");
     for (const pt of p.bays) block(pt,12,10,"#bc8565");
     for (const pt of p.hangars) block(pt,14,14,"#a3b6b1");

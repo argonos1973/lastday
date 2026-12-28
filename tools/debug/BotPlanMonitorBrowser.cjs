@@ -9,6 +9,9 @@ const snapshots = JSON.parse(fs.readFileSync("build/tmp/phase1-monitor-states.js
 const coastPois = [
   {kind:"military",pos:[773,4.2,675]},{kind:"military",pos:[795,4.2,675]},
   {kind:"military",pos:[930,3.2,525]},{kind:"military",pos:[950,3.2,525]},
+  // The live exploration feed also marks the four airfield tents as military POIs.
+  {kind:"military",pos:[-2466,94,-992]},{kind:"military",pos:[-2444,94,-992]},
+  {kind:"military",pos:[-4162,24,3752]},{kind:"military",pos:[-4184,24,3752]},
   // These two barns are reported as houses by the live exploration feed.
   {kind:"house",pos:[-68,0,950]},{kind:"house",pos:[87,0,1024]}
 ];

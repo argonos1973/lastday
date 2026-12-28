@@ -429,7 +429,7 @@
 
 <script src="./bot_plans.js"></script>
 <script src="./coast_map_features.js?v=veta-1"></script>
-<script src="./coast_map_overlay.js?v=veta-1"></script>
+<script src="./coast_map_overlay.js?v=veta-2"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -736,7 +736,8 @@ function renderMap(data) {
   const autoChk = document.getElementById("mapAutoChk");
   if (autoChk) autoChk.checked = mapAuto;
   const toScreen = makeMapToScreen(W, H);
-  const compact = (H - 24) / (2 * mapView.halfSpan) < .092;
+  const scale = (H - 24) / (2 * mapView.halfSpan);
+  const compact = scale < .092;
 
   if (typeof drawCoastMapLayer === "function") drawCoastMapLayer(ctx, toScreen, mapView.halfSpan);
 
@@ -758,6 +759,7 @@ function renderMap(data) {
   const farms = window.COAST_MAP_FEATURES?.south?.farms ?? [];
   for (const poi of (data.pois || [])) {
     const [x, , z] = poi.pos;
+    if (poi.kind === "military" && window.hasTentMarker?.(x,z,scale)) continue;
     const [px, pz] = toScreen(x, z);
     const barn = poi.kind === "barn" || (poi.kind === "house" &&
       farms.some(farm => farm.barn[0] === x && farm.barn[1] === z));
