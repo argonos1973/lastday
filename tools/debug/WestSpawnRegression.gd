@@ -3,6 +3,8 @@ extends "res://tools/debug/ServerWorldRegression.gd"
 
 const West = preload("res://scripts/WestTerrain.gd")
 const South = preload("res://scripts/SouthValley.gd")
+const NorthSites = preload("res://scripts/NorthSites.gd")
+const SouthSites = preload("res://scripts/SouthSites.gd")
 const Manager = preload("res://tools/debug/WestBotPassageRegression.gd").LocalManager
 const DT := .1
 
@@ -13,11 +15,13 @@ func run() -> void:
 	if "--survivors" not in OS.get_cmdline_user_args():
 		_fauna(world)
 	if "--fauna" not in OS.get_cmdline_user_args():
-		check(zones.size() == 20 and world._spawn_zones.size() == 60, "Missing survivor starts")
+		check(zones.size() == 20 and NorthSites.STARTS.size() >= 13 and SouthSites.STARTS.size() >= 12
+			and world._spawn_zones.size() == 60+NorthSites.STARTS.size()+SouthSites.STARTS.size(), "Missing survivor starts")
 		if not zones.is_empty():
 			_survivors(world, zones)
 	if "--survivors" not in OS.get_cmdline_user_args():
 		_replacements(world)
+		_south_replacements(world)
 	world.free()
 	await process_frame
 	print("WEST_SPAWN_ERRORS=", failures)
@@ -47,10 +51,12 @@ func _survivors(world: World, zones: Array) -> void:
 		check(usable, "Obstructed start or approach: " + str(zone))
 	print("OPEN zones=",open,"/",original.size())
 	for bad: Vector3 in [West.BELFRY, West.HALL, West.DAM, West.MILL+West.PAD,
-			Vector3(GameConst.MOUNTAIN_WEST-2,0,0), Vector3(-3000,0,GameConst.MOUNTAIN_SOUTH+8)]:
+			Vector3(GameConst.MOUNTAIN_WEST-2,0,0), Vector3(-3000,0,GameConst.SOUTH_FAR+8),
+			Vector3(-3000,0,GameConst.MOUNTAIN_SOUTH+8),
+			SouthSites.Roads.RUNWAY, NorthSites.High.LANDING, NorthSites.Pass.Airbase.ORIGIN, NorthSites.Pass.MINE]:
 		check(not world.resolve_spawn_point(bad).is_finite(), "Unsafe start accepted: " + str(bad))
 	var regions := {}
-	var new_starts := zones + South.STARTS
+	var new_starts := zones + South.STARTS + NorthSites.STARTS + SouthSites.STARTS
 	for zone: Vector3 in new_starts:
 		check(zone in original, "Missing clearing: " + str(zone))
 		world._spawn_zones = [zone]
@@ -58,7 +64,7 @@ func _survivors(world: World, zones: Array) -> void:
 		if West.contains(zone):
 			regions[floori(-zone.x / 1000)] = true
 		for action in world.world_actions_by_id.values():
-			if action.action_type in ["pick_fruit", "eat_food"]:
+			if action.action_type in ["pick_fruit", "eat_food"] or (action.action_type == "pickup_item" and action.get_meta("item_type","") == "food"):
 				food = minf(food, zone.distance_to(action.global_position))
 		check(food < 90, "No food near " + str(zone))
 		var camp := manager._find_valid_camp_spot(manager._pick_camp_anchor(901, zone, {}), zone)
@@ -76,10 +82,10 @@ func _survivors(world: World, zones: Array) -> void:
 	check(regions.size() >= 5, "Starts should extend from the pass to beyond San Miguel")
 	world._spawn_zones = original
 	manager.spawn_all_bots()
-	var samples := {"west":0,"south":0,"mainland":0}
+	var samples := {"west":0,"south":0,"north":0,"central":0}
 	for attempt in 180:
 		var p := world._get_random_spawn_pos()
-		var region := "west" if West.contains(p) else ("south" if p.z > 900 else "mainland")
+		var region := Manager._spawn_region(p)
 		samples[region] += 1
 		check(not world._is_on_road(p), "Spawn on a carriageway: " + str(p))
 		check(world._spawn_survivor_distance(p) >= 80.0, "Player next to an existing survivor")
@@ -88,15 +94,15 @@ func _survivors(world: World, zones: Array) -> void:
 				check(Vector2(p.x-a.global_position.x,p.z-a.global_position.z).length() >= 120,
 					"Player in predator range at "+str(p))
 	print("DRAWS ",samples)
-	check(samples.west > 12 and samples.south > 3 and samples.mainland > 12, "Biased or missing spawn region")
-	var western := 0
+	check(samples.west > 12 and samples.south > 3 and samples.north > 3 and samples.central > 12, "Biased or missing spawn region")
+	var roster := {}
 	for b: Dictionary in manager.bots.values():
-		western += int(West.contains(b.pos))
+		roster[Manager._spawn_region(b.pos)] = b.bot_id
 		check(b.proxy.get_meta("protection_timer") == 30.0, "Missing initial protection for " + str(b.bot_id))
 		for other: Dictionary in manager.bots.values():
 			if b.bot_id != other.bot_id:
 				check(b.pos.distance_to(other.pos) >= 80, "Two survivors share a spawn")
-	check(western > 0 and western < manager.bots.size(), "A new roster should cover both sides of the pass")
+	check(roster.size() == 4, "Four new survivors should cover all four regions: "+str(roster))
 	world._spawn_zones = zones
 	for zone: Vector3 in zones:
 		var fresh := manager._random_bot_spawn(manager.BOT_CONFIGS[0], zone)
@@ -129,7 +135,7 @@ func _survivors(world: World, zones: Array) -> void:
 		print("WALK ", zone, " to ", source, " end=", b.pos, " t=", ticks*DT)
 		check(ticks < 1500 and absf(b.pos.y-source.y) < 1.2 and world.get_river_depth_at(b.pos) < .05,
 			"Cannot reach fresh water on foot from " + str(zone))
-	print("ROSTER west=", western, " mainland=", manager.bots.size()-western)
+	print("ROSTER ",roster)
 	_bot_grace(world, manager, b, zones[0])
 
 func _bot_grace(world: World, manager: Manager, b: Dictionary, clearing: Vector3) -> void:
@@ -180,7 +186,7 @@ func _fauna(world: World) -> void:
 				flocks[a.flock_id] = a
 		else:
 			_check_feet(world,a)
-		if start.z > 900:
+		if world.SouthTerrain.contains(start):
 			south[kind] = south.get(kind,0)+1
 		if not West.contains(start):
 			continue
@@ -222,12 +228,12 @@ func _fauna(world: World) -> void:
 	for a in distances:
 		check(distances[a] > 6, "Stationary animal: " + str(a.name))
 	print("WILDLIFE west=", west, " south=",south," total=", counts," connected legs=",legs)
-	check(counts == {"deer":18,"fox":12,"wolf":23,"bear":8,"bird":20}, "Do not raise the initial server budget")
+	check(counts == {"deer":22,"fox":15,"wolf":23,"bear":8,"bird":22}, "Keep the 90 animals of the expanded map")
 	for kind: String in counts:
 		check(west.get(kind,0) >= 2 and west.get(kind,0) < counts[kind], "Missing habitat for " + kind)
 		check(south.has(kind),"Missing southern habitat for " + kind)
 	check(packs.size() >= 2 and world._wolf_packs.size() == 7, "Western wolves need intact packs")
-	check(flocks.size() == 10, "Keep ten two-bird flocks")
+	check(flocks.size() == 11, "Keep eleven two-bird flocks")
 
 func _check_feet(world: World, a: Node3D) -> void:
 	var p := a.global_position
@@ -238,18 +244,12 @@ func _check_feet(world: World, a: Node3D) -> void:
 
 func _replacements(world: World) -> void:
 	# Empty every western range, except for the first pack's grey members.
-	# Leave two eastern birds to trigger the original flock refill threshold.
 	var original := get_nodes_in_group("wildlife")
-	var east_birds := 0
 	var guide: WildlifeController
 	for a in original:
 		var kind: String = a.animal_type
 		if not West.contains(a.global_position):
-			if kind != "bird":
-				continue
-			east_birds += 1
-			if east_birds <= 2:
-				continue
+			continue
 		if kind == "wolf":
 			if guide == null:
 				guide = a.pack.members[1]
@@ -319,7 +319,7 @@ func _replacements(world: World) -> void:
 	for wave in 5:
 		var flock := get_nodes_in_group("wildlife").filter(func(a):
 			return a.animal_type == "bird" and not a._is_dead and West.contains(a.global_position))
-		if flock.size() != 1:
+		if flock.size() != world.WEST_REFILL.bird:
 			check(false, "Missing or duplicated western bird in wave " + str(wave))
 			break
 		flock.front().take_damage(260, false)
@@ -335,3 +335,34 @@ func _replacements(world: World) -> void:
 			"Invalid roost: " + str(p))
 		for death: Vector3 in deaths:
 			check(Vector2(p.x-death.x,p.z-death.z).length() >= 200, "Reused a blocked roost")
+
+func _south_replacements(world: World) -> void:
+	var before := get_nodes_in_group("wildlife")
+	var killed := {}
+	for animal in before:
+		var kind: String = animal.animal_type
+		if animal._is_dead or killed.has(kind) or not world.SouthTerrain.contains(animal.global_position):
+			continue
+		killed[kind] = animal.global_position
+		for shot in (3 if kind == "bear" else 1):
+			animal.take_damage(260,false)
+		world._wildlife_death_time[kind] -= world.BEAR_RESPAWN_DELAY+1.0
+	world._check_wildlife_respawn()
+	var born := {}
+	for a in get_nodes_in_group("wildlife"):
+		if a in before:
+			continue
+		var p: Vector3 = a.global_position
+		var kind: String = a.animal_type
+		var death: Vector3 = killed[kind]
+		check(world.SouthTerrain.contains(p) and Vector2(p.x-death.x,p.z-death.z).length() >= (150 if kind=="bear" else 200),
+			"Southern replacement near a kill or outside the plains: "+str(a.name)+" "+str(p))
+		if kind != "bird":
+			_check_feet(world,a)
+		if kind == "wolf":
+			var mate = a.pack.members.filter(func(m):return m != a and not m._is_dead).front()
+			var path := world.find_path_wolf(p,mate.global_position)
+			check(not path.is_empty() and path.back().distance_to(mate.global_position)<4,"Southern wolf cannot rejoin pack")
+		born[kind] = born.get(kind,0)+1
+	print("SOUTH_REPLACEMENTS ",born)
+	check(born=={"deer":1,"fox":1,"wolf":1,"bear":1,"bird":1},"Restore one vacancy per southern species")

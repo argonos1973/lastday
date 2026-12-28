@@ -101,7 +101,11 @@ func _plant(world, pos: Vector3, surface: Vector3, trunks: Array, harvest: bool,
 		if not data_only:
 			ground_normals[pos] = Vector3(-surface.x, 1, -surface.z).normalized()
 	else:
-		Trees.register_extra(world, pos, variant, height)
+		var tree := Trees.register_extra(world, pos, variant, height)
+		tree.id = world._tree_slot_id(pos)
+		if not data_only:
+			tree.mm_transform = xf
+		world._register_tree_action(tree)
 	trunks.append(pos)
 	heights[pos] = height
 	if not data_only:
@@ -205,7 +209,7 @@ func scatter_massif(world, parent: Node3D, server_only: bool) -> void:
 			continue
 		_plant(world, p, surface, trunks, false, server_only)
 	if not server_only:
-		flush(world, parent, false)
+		flush(world, parent)
 		world._create_forest_collision(trunks)
 
 func _queue(variant: int, xf: Transform3D) -> void:
@@ -320,15 +324,15 @@ func update_detail(focus: Vector3, cells: Array[Dictionary]) -> void:
 		elif distance_sq < cell.enter_sq:
 			mm.mesh = cell.near_mesh
 
-func flush(world, parent: Node3D, harvest: bool) -> void:
+func flush(world, parent: Node3D) -> void:
 	for variant: int in _batches:
-		_draw_cells(world, parent, variant, _batches[variant], harvest)
+		_draw_cells(world, parent, variant, _batches[variant])
 	_batches.clear()
 
 func add_ground_junipers(world, transforms: Array[Transform3D]) -> void:
-	_draw_cells(world, world, JUNIPER, transforms, false, true)
+	_draw_cells(world, world, JUNIPER, transforms, true)
 
-func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, harvest: bool, ground_cover := false) -> void:
+func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, ground_cover := false) -> void:
 	var shrubs := variant == JUNIPER
 	var cells: Array = world._spatial_instance_batches(transforms, 22.0 if ground_cover else 40.0, 512)
 	for i in cells.size():
@@ -344,7 +348,7 @@ func _draw_cells(world, parent: Node3D, variant: int, transforms: Array, harvest
 			tall = tall or xf.basis.y.length_squared() > 6.0 * 6.0
 			mm.set_instance_transform(j, xf)
 			bounds = bounds.expand(xf.origin)
-			if harvest and not shrubs:
+			if not shrubs:
 				var key: Vector2i = world._tree_mm_slot_key(xf.origin)
 				world._tree_mm_slots.get_or_add(key, []).append([mm, j, xf])
 		lod_cells.append({"mm": mm, "bounds": bounds, "near_mesh": mm.mesh, "far_mesh": _crowns[variant],

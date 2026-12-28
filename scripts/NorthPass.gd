@@ -7,12 +7,40 @@ const High = preload("res://scripts/HighPass.gd")
 const MINE := Vector3(-2176,76,-1032)
 const LANDING := Vector3(-2176,76,-964)
 const PORTAL := 24.0
-const DEEP := 40.0
-const FRAMES := [1,-5,-11,-17,-23,-29,-35]
-const POST := Vector3(.26,3.12,.26)
-const HEADER := Vector3(4.7,.30,.32)
-const CART := Vector3(19,.69,11)
-const CART_SIZE := Vector3(1.55,1.38,2.12)
+const MOUTH := MINE+Vector3(PORTAL,0,0)
+# Fixed survey relative to the mouth bench. Each 1:5 incline finishes on a
+# level turnout. Only the first point intersects the outdoor walking guide.
+const LEVELS := [Vector3(24,-20,-126),Vector3(-102,-40,-126),Vector3(-102,-60,-254)]
+const DECLINE := [
+	Vector3(PORTAL,0,0),Vector3(24,0,-12),Vector3(24,-20,-112),LEVELS[0],
+	Vector3(12,-20,-126),Vector3(-88,-40,-126),LEVELS[1],
+	Vector3(-102,-40,-140),Vector3(-102,-60,-240),LEVELS[2],
+	Vector3(-124,-60,-254),Vector3(-146,-60,-270),
+]
+const HEADINGS := [
+	[LEVELS[0],Vector3(47,-20,-126),Vector3(71,-20,-120)],
+	[LEVELS[1],Vector3(-129,-40,-126),Vector3(-149,-40,-138)],
+	[LEVELS[2],Vector3(-102,-60,-282),Vector3(-90,-60,-296)],
+]
+const DRIVES := [DECLINE]+HEADINGS
+const FACES := [HEADINGS[0][-1],HEADINGS[1][-1],HEADINGS[2][-1],DECLINE[-1]]
+const ROOMS := LEVELS+FACES
+# Surveyed wall normals, clear of the machinery and the arriving tracks.
+const VEIN_YAWS := [-158.0,116.0,0.0,67.0]
+const WORKINGS := Rect2(MINE.x-162,MINE.z-306,244,308)
+# Only the first 40 m of the decline intersect the outdoor survey. Beyond
+# the cut the complete height map remains in place over the underground roof.
+const CUT := Rect2(MOUTH.x-8,MOUTH.z-48,16,40)
+const HALF_WIDTH := 3.2
+const HEADFRAME := Vector3(9,0,8.5)
+# Turnout on the main line, wagon centre and straight track beyond its axles.
+const SIDINGS := [
+	[Vector3(PORTAL,0,21),Vector3(18.8,0,10.5),Vector3(0,0,-6)],
+	[LEVELS[1]+Vector3(0,0,-9),LEVELS[1]+Vector3(-2.55,0,1.96),Vector3(0,0,2.45)],
+	[FACES[0]+Vector3(-10.4,0,-2.6),FACES[0]+Vector3(-1,0,-3.2),Vector3(2.8,0,.7)],
+	[FACES[3]+Vector3(8.8,0,6.4),FACES[3]+Vector3(-2.82,0,1.82),Vector3(-2.2,0,-1.6)],
+]
+const BENCHES := [Vector3(28.3,0,6.3),LEVELS[0]+Vector3(3.1,0,3.35),LEVELS[1]+Vector3(2.8,0,3.35)]
 const SPINE := [
 	Vector3(-520,50,-1234), Vector3(-538,50,-1229), Vector3(-570,50,-1234),
 	Vector3(-610,54,-1242), Vector3(-652,61,-1222), Vector3(-708,71,-1196),
@@ -48,10 +76,6 @@ const PUMPS := {
 	"collado":Vector2(-3020,-996), "presa":Vector2(-3685,-688),
 }
 const YARD := Rect2(MINE.x-54,MINE.z-61,108,68)
-const ADITS := [
-	Vector2(PORTAL,32), Vector2(PORTAL,0), Vector2(PORTAL,-DEEP),
-	Vector2(0,-DEEP), Vector2(-PORTAL,-DEEP), Vector2(-PORTAL,0), Vector2(-PORTAL,32),
-]
 const CELL := 48.0
 static var _nearby := {}
 
@@ -61,14 +85,38 @@ static func spine() -> Array:
 		points.append(Vector2(p.x,p.z))
 	return points
 
-static func galleries() -> Array:
+static func galleries(line: Array = DECLINE) -> Array:
 	var points := []
-	for p: Vector2 in ADITS:
-		points.append(Vector2(MINE.x,MINE.z)+p)
+	for p: Vector3 in line:
+		points.append(Vector2(MINE.x+p.x,MINE.z+p.z))
 	return points
 
+static func vein_frame(i: int) -> Transform3D:
+	var facing := Basis(Vector3.UP,deg_to_rad(VEIN_YAWS[i]))
+	return Transform3D(facing,FACES[i]-facing.z*6.16)
+
+## Vertical sets, including on the inclines. Keep the full bell of every
+## junction open for the cross tracks and the side routes to the faces.
+static func sets(drive: Array) -> Array[Transform3D]:
+	var frames: Array[Transform3D] = []
+	for i in range(1,drive.size()):
+		var a: Vector3 = drive[i-1]
+		var b: Vector3 = drive[i]
+		var along := Vector3(b.x-a.x,0,b.z-a.z)
+		var facing := Basis.looking_at(along)
+		var count := ceili(along.length()/6.0)
+		for step in count:
+			var p := a.lerp(b,float(step)/count)
+			if p == DECLINE[0]:
+				p.z = .86
+			if not ROOMS.any(func(room: Vector3): return room.distance_squared_to(p)<9*9):
+				frames.append(Transform3D(facing,p))
+	return frames
+
 static func paths() -> Array:
-	return [spine(), DAM_PATH, galleries(), [Vector2(MINE.x,MINE.z+32),Vector2(LANDING.x,LANDING.z)]] \
+	# Keep underground track out of the surface masks, tree spacing and roads.
+	return [spine(), DAM_PATH, [Vector2(MOUTH.x,MOUTH.z+32),Vector2(MOUTH.x,MOUTH.z)],
+		[Vector2(MINE.x,MINE.z+32),Vector2(LANDING.x,LANDING.z)]] \
 		+ Airbase.paths() + High.guide().paths
 
 static func _index_paths() -> void:
@@ -102,21 +150,54 @@ static func mine_apron(x: float, z: float, margin := 0.0) -> bool:
 	return absf(x-MINE.x) < 70.0+margin and (YARD.grow(margin).has_point(Vector2(x,z)) \
 		or Vector2(x-LANDING.x,z-LANDING.z).length_squared() < pow(21.0+margin,2.0))
 
+# Signed lateral clearance, surveyed rail bed and crown above that bed.
+# All three dimensions are shared by the offline rock cut and both peers.
+static func section(q: Vector2) -> Vector3:
+	var nearest := INF
+	var grade := 0.0
+	for drive: Array in DRIVES:
+		for i in range(1,drive.size()):
+			var a: Vector3 = drive[i-1]
+			var b: Vector3 = drive[i]
+			var along := Vector2(b.x-a.x,b.z-a.z)
+			var offset := q-Vector2(a.x,a.z)
+			var t := clampf(offset.dot(along)/along.length_squared(),0,1)
+			var d := (offset-along*t).length_squared()
+			if d < nearest:
+				nearest = d
+				grade = lerpf(a.y,b.y,t)
+	var clearance := HALF_WIDTH-sqrt(nearest)
+	var crown := 4.85
+	for room: Vector3 in ROOMS:
+		var radius := 8.2 if room in LEVELS else 6.6
+		var distance := q.distance_to(Vector2(room.x,room.z))
+		clearance = maxf(clearance,radius-distance)
+		crown = maxf(crown,4.85+3.15*(1.0-smoothstep(1,radius+3,distance)))
+	return Vector3(clearance,grade,crown)
+
+static func floor_y(p: Vector3) -> float:
+	if p.z > MOUTH.z or not WORKINGS.has_point(Vector2(p.x,p.z)):
+		return -INF
+	var cut := section(Vector2(p.x-MINE.x,p.z-MINE.z))
+	var floor := MINE.y+cut.y
+	if cut.x < -.36 or p.y < floor-.6 or p.y > floor+cut.z+.42:
+		return -INF
+	return floor
+
 static func inside_gallery(p: Vector3) -> bool:
-	var q := p-MINE
-	return q.y >= -.5 and q.y < 3.4 and q.z < -.5 and gallery_distance(Vector2(q.x,q.z)) < 2.6
+	return p.z < MOUTH.z-.5 and floor_y(p) > -INF
 
 static func under_rock(p: Vector3, margin := 0.0) -> bool:
 	# Animals plan in XZ before their feet are snapped to the survey.
-	return p.z <= MINE.z+margin and YARD.grow(margin).has_point(Vector2(p.x,p.z))
-
-static func gallery_distance(local: Vector2) -> float:
-	var along := Vector2(absf(local.x)-PORTAL,local.y-clampf(local.y,-DEEP,0))
-	var across := Vector2(maxf(0,absf(local.x)-PORTAL),local.y+DEEP)
-	return sqrt(minf(along.length_squared(),across.length_squared()))
+	var xz := Vector2(p.x,p.z)
+	return p.z <= MINE.z+margin and (YARD.grow(margin).has_point(xz) \
+		or (WORKINGS.grow(margin).has_point(xz) and section(xz-Vector2(MINE.x,MINE.z)).x >= -1.0-margin))
 
 static func blocked(p: Vector3, margin: float) -> bool:
-	var q := p-MINE
-	if q.z > margin or absf(q.x) > 56.0+margin or q.z < -60.0-margin:
+	if p.z > MINE.z+margin or not WORKINGS.has_point(Vector2(p.x,p.z)):
 		return false
-	return gallery_distance(Vector2(q.x,minf(q.z,0))) > 1.92-margin
+	var q := p-MINE
+	var cut := section(Vector2(q.x,minf(q.z,0)))
+	if cut.x < -1.5 and not YARD.has_point(Vector2(p.x,p.z)):
+		return q.y < -.6
+	return cut.x < 1.0+margin or absf(q.y-cut.y)>3.0

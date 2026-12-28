@@ -97,12 +97,7 @@ func _ready() -> void:
 	collision_layer = 1
 	collision_mask = 0
 	process_priority = 100
-	var col := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(1.95, 0.8, 5.3)
-	col.shape = shape
-	col.position = Vector3(0, 0.49, 0.15)
-	add_child(col)
+	_create_hull_collision()
 	if not _dedicated():
 		add_to_group("water_boats")
 		visual = _create_visual()
@@ -126,6 +121,17 @@ func _ready() -> void:
 			_join_fleet()
 		else:
 			world.net.connection_succeeded.connect(_join_fleet, CONNECT_ONE_SHOT)
+
+func _create_hull_collision() -> void:
+	_add_hull_box(Vector3(0, .49, .15), Vector3(1.95, .8, 5.3))
+
+func _add_hull_box(center: Vector3, size: Vector3) -> void:
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	col.position = center
+	add_child(col)
 
 func _join_fleet() -> void:
 	var state: Dictionary = world.net.rowboat_state if boat_id == "lake" \
@@ -196,6 +202,10 @@ func can_board_from(pos: Vector3) -> bool:
 # Ranks boats a player could board from the same spot (pier berths overlap).
 func boarding_distance(pos: Vector3) -> float:
 	return Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z))
+
+# A finite offset means the rider boards on foot, not at a seat.
+func _boarding_offset(_pos: Vector3) -> Vector3:
+	return Vector3.INF
 
 # Hull footprint (boat-local) where a drop lands on the deck, not in the water.
 func deck_contains(local: Vector3) -> bool:
@@ -490,6 +500,11 @@ func boat_deck_height(local: Vector2) -> float:
 	return STAND_Y
 
 
+func step_on_deck(feet: Vector3, target: Vector2) -> Vector3:
+	var next := clamp_boat_local_move(Vector2(feet.x, feet.z), target)
+	return Vector3(next.x, boat_deck_height(next), next.y)
+
+
 func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
 		return
@@ -511,8 +526,9 @@ func request_action(sender: int, action: String) -> void:
 		return_position = pos
 		occupant = sender
 		_axis = Vector2.ZERO
-		_stand_offset = Vector3.ZERO
-		occupant_standing = false
+		var feet := _boarding_offset(pos)
+		occupant_standing = feet.is_finite()
+		_stand_offset = feet if occupant_standing else Vector3.ZERO
 		_input_age = 0.0
 		_sync_passenger()
 		_board_companion(sender)
@@ -540,8 +556,7 @@ func accept_input(sender: int, axis: Vector2) -> void:
 		# De pie en el casco el vector lleva el desplazamiento local del
 		# ocupante (x = bordo, y = proa-popa), no la direccion de remo. Se
 		# permite pasar de la borda: simulate() lo detecta como caida al agua.
-		var clamped := clamp_boat_local_move(Vector2(_stand_offset.x, _stand_offset.z), Vector2(axis.x, axis.y))
-		_stand_offset = Vector3(clamped.x, boat_deck_height(clamped), clamped.y)
+		_stand_offset = step_on_deck(_stand_offset, axis)
 	else:
 		_axis = axis.limit_length(1.0)
 
@@ -1064,7 +1079,7 @@ func _shore_hit(point: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(q)
 
 func _find_bank_exit(at: Vector3) -> Dictionary:
-	if at.x > Coast.PIER.x + 15 and world.get_sea_depth_at(at) > 1.8:
+	if at.x > Coast.PIER.x + 15 and world.get_sea_depth_at(at) > 1.8 and not Coast.near_salinas_pier(at):
 		return {}
 	var waterline: float = world.get_river_surface_y_at(at)
 	if West.in_lock(at):
@@ -1552,15 +1567,25 @@ func save_state() -> Dictionary:
 		saved["bot_journey"]=manager.save_boat_journey(self)
 	return saved
 
-func restore_state(state: Dictionary, actor: Node3D = null) -> void:
+func restore_hull(state: Dictionary, defer_contacts := false) -> bool:
 	if state.is_empty() or not _authority():
-		return
+		return false
 	var pos := Vector3(float(state.get("x", global_position.x)), lake_center.y, float(state.get("z", global_position.z)))
 	var yaw := float(state.get("yaw", rotation.y))
 	if not pos.is_finite() or not is_finite(yaw):
-		return
+		return false
 	rotation.y = yaw
-	global_position = clamp_to_lake(pos)
+	# The solver leaves a smaller gap than the extra clearance for new
+	# moorings. Only an actual overlap should invalidate a saved position.
+	if contains_hull_at(pos, yaw, true) and (defer_contacts or _contacts_clear(pos, yaw)):
+		global_position = _float_at(pos)
+	elif not defer_contacts:
+		global_position = clamp_to_lake(pos)
+	return true
+
+func restore_state(state: Dictionary, actor: Node3D = null) -> void:
+	if not restore_hull(state):
+		return
 	var dry = state.get("return", [])
 	if dry is Array and dry.size() == 3:
 		return_position = Vector3(float(dry[0]), float(dry[1]), float(dry[2]))

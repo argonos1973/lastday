@@ -1,10 +1,10 @@
 # LAST DAY: ampliación del mapa por fases
 
-**Mundo conectado: fases 2C a 5.** Desde Cima puedes ir al lago, cruzar las minas y bajar a Valdebruma por la presa. Desde allí puedes seguir hasta La Ferrera y el aeropuerto de La Vega, rodear el pantano y volver por las granjas. En el este hay once islas. La cordillera es verde, sin nieve permanente.
+**Mundo conectado: fases 2C a 5.** Desde Cima puedes ir al lago, seguir la senda que pasa junto a La Veta y bajar a Valdebruma por la presa. Desde allí puedes seguir hasta La Ferrera y el aeropuerto de La Vega, rodear el pantano y volver por las granjas. En el este hay once islas. La cordillera es verde, sin nieve permanente.
 
 El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`. Las coordenadas se dan en metros, con el norte arriba (Z decreciente). Consulta también la [guía de vehículos y helicópteros](HELICOPTERO.md).
 
-![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y las dos bocas de la mina.](AMPLIACION_MAPA.jpg)
+![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y los tres niveles de La Veta.](AMPLIACION_MAPA.jpg)
 
 ## Cómo recorrer el norte
 
@@ -13,10 +13,30 @@ El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`.
 | Cima → lago | `(-155,-248)` → `(-110.5,-638.6)` → `(-520,-1234)` | Bifurcación en la carretera, vado de piedra, margen del lago y refugio. |
 | Costa | `(-114.5,-661)` → `(448,-660)` | Después del vado, seguir hacia el este. El ramal bajo llega a la playa `(532,-680)` y el alto al collado `(500,-1200)`. |
 | Refugio → minas | `(-520,-1234)` → `(-2176,-1000)` | Seguir los hitos hacia el oeste. Hay agua en el pinar y en la explanada de la mina. |
-| Galerías | La Veta `(-2152,-1032)` ↔ El Pinar `(-2200,-1032)` | El crucero interior pasa por `(-2176,-1072)`. Las dos entradas y el helipuerto `(-2176,-964)` comunican con la misma senda. |
+| La Veta | Helipuerto `(-2176,-964)` → bocamina `(-2152,-1032)` | Cruza la senda y sigue las vías junto al castillete. La única salida es la misma bocamina. Para ir a Lince, vuelve a la senda de superficie. |
 | Base Lince | `(-2416,-1072)` → `(-2448,-944)` → `(-2504,-1144)` | Tras la mina, bajar por el primer acceso. Se puede salir por el segundo y continuar hacia la presa. |
 | Minas → presa | `(-2176,-1000)` → `(-3681,-640)` → `(-3681,420)` | Dos bombas más, descenso por bosque y cruce sobre la coronación de la presa. La esclusa sigue navegable por debajo. |
 | Collado → observatorio | `(500,-1200)` → `(-5500,-2200)` | Seguir la divisoria. Hay ramales de regreso al lago, al paso de Lince y a la bajada occidental. |
+
+### Descenso a La Veta
+
+Llena la botella en la bomba de la explanada `(-2184,-1004)`. Junto al ventilador de la entrada hay una linterna frontal y un casco. Las líneas discontinuas del mapa señalan galerías bajo la montaña, no caminos en la ladera. Las cotas indican el desnivel respecto a la entrada.
+
+| Nivel | Cruce (X, Z) | Recorrido |
+| --- | --- | --- |
+| 01 · −20 m | `(-2152,-1158)` | El frente 01 queda al este. Busca el pico y las botas en el banco. La rampa oeste baja al siguiente nivel. |
+| 02 · −40 m | `(-2278,-1158)` | Junto a la tolva encontrarás comida y una botella. El frente 02 queda al oeste. Para bajar, sigue las vías hacia el norte. |
+| 03 · −60 m | `(-2278,-1286)` | El ramal norte conduce al frente 03 y el oeste al frente 04, donde hay piedra. Los dos terminan en roca. Sigue los carteles **SALIDA** cuesta arriba. |
+
+**Extracción.** Recoge el pico del primer nivel con `C` y equípalo. Acércate a la roca bajo un cartel **VETA 01–04** y pulsa `F`. Quédate frente a la veta durante cinco segundos. Si cancelas, te apartas o guardas el pico, no se desgasta. Cada veta se trabaja una vez y deja cuatro piedras en el suelo. Apunta al montón y pulsa `C` para recogerlo. Si vas cargado, puedes dejarlo para después. Tanto las vetas agotadas como las piedras que queden se comparten y se guardan.
+
+**Fabricación en el suelo.** Antes de recoger el montón, pulsa `K` y elige **Piedra afilada**. La receta consume dos piedras y deja el resultado en el suelo. Si empezaste con cuatro, verás `Piedra x2` junto a `C`. Mientras trabajas, nadie más puede usar ese montón. Si cancelas, las piedras vuelven a estar disponibles.
+
+### Torres y tiendas militares
+
+En **Base Lince** la torre `(-2518,-906)` está al oeste de los hangares. En **La Vega** la torre `(-4112,3759)` está entre el helipuerto y las tiendas. Entra por la puerta **TWR** a nivel de la plataforma. Los ocho tramos de escalera llevan a la cabina acristalada, a 15,2 m del suelo. Baja por la misma escalera.
+
+Las tiendas están al norte de las plataformas de los Apache en Lince y al oeste de la torre en La Vega. En cada aeródromo hay una **armería** con dos fusiles, cargadores, casco y chaleco, y una tienda de **intendencia** con mochila, frontal, tela de camuflaje, comida, agua y venda. Apunta al objeto y pulsa `C` para recogerlo. Las 24 recogidas son compartidas: lo que se lleva un jugador o un bot no reaparece al reconectar o reiniciar el servidor.
 
 ## Cómo usar el monitor
 
@@ -26,8 +46,14 @@ El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`.
 | --- | --- |
 | Lago, costa norte y cordillera | `#norte` para el valle y su desagüe; `#cordillera` para el paso a la presa; `#minas`, `#lince` y `#observatorio` para el detalle. |
 | Oeste | `#valdebruma`, `#embalse` y `#cascadas`. |
-| Sur | `#sur` para las granjas; `#costa` para la playa y el muelle; `#llanuras`, `#ferrera`, `#aeropuerto` y `#pantano` para el circuito largo. |
-| Este | `#archipielago` y el selector de isla. Al acercar aparecen las curvas de nivel, el bosque y los puntos de agua. |
+| Sur | `#sur` para las granjas; `#costa` para la playa del valle y el Muelle Este; `#tejeras` para el pueblo; `#salinas` para el segundo muelle; `#llanuras`, `#ferrera`, `#aeropuerto` y `#pantano` para el circuito largo. |
+| Este | `#archipielago` encuadra los dos muelles y las once islas. Al elegir una isla aparecen las curvas de nivel, el bosque y los puntos de agua. |
+
+## Apariciones y fauna
+
+Jugadores y bots comparten **86 zonas de aparición**. Hay puntos junto a la costa norte, Lince, las minas, el observatorio, las carreteras del sur, Las Tejeras y el camino al muelle de Salinas. No todos están disponibles a la vez: se comprueba el suelo y se busca separación respecto a otros supervivientes y a los depredadores. Al iniciar una partida, los cuatro bots dan prioridad a regiones distintas: centro, oeste, norte y sur.
+
+La reposición mantiene el censo de **90 animales**: 22 ciervos, 15 zorros, 23 lobos, 22 aves y 8 osos. Los territorios del oeste y del sur se repueblan sin aumentar ese total.
 
 ## Diagnóstico inicial y correcciones
 
@@ -99,11 +125,13 @@ La comprobación sigue los dos bordes de la malla de agua, no solo el eje del r�
 
 - **Suelo y bosque.** El borde oeste pasa de `X=-896` a `X=-3968`: 3.072 m de anchura nueva en 36 sectores, con 30.994 árboles y un mínimo de 650 por sector. Se comprueban las juntas de altura y las siete franjas de 20 m contiguas a Valdebruma.
 - **Recorrido.** La distancia caminada desde el refugio hasta la carretera al sur de la presa es de 4,66 km por sentido. La cota máxima de la senda es de unos 108 m. Los bots completan el viaje hasta la carretera occidental y el regreso.
-- **Mina.** Dos bocas, vías y entibación, lámparas, vagoneta y crucero forman un circuito de unos 191 m entre ambos accesos de la explanada. Hay siete recogidas independientes: luz frontal, casco, botas, pico, comida, botella y piedra. Las galerías protegen de la intemperie y excluyen a la fauna.
+- **Mina.** Tres rampas con pendiente del 20 % conectan los cuatro frentes con una única bocamina. Las vías tienen desvíos para las vagonetas y pasan junto a cabrestantes, ventiladores y tolvas. Las galerías protegen de la intemperie y excluyen a la fauna.
 - **Base Lince.** Recinto de 176 × 120 m con dos accesos, tres hangares, torre, taller, combustible y cuatro helipuertos. El del oeste está libre para visitantes. Los otros tres alojan los Apache. Los dos Humvees salen del parque junto al taller.
 - **Supervivencia y vuelo.** Cuatro bombas repartidas por la ruta. Los territorios de ciervos, zorros y oso se redistribuyen sin duplicar efectivos. El helicóptero usa los collados para volar de Valdebruma a la mina sin rodear por Cima.
 
-`NorthPassRegression` comprueba el trazado, la mina y los suministros. `NorthCoastAccessRegression` recorre los dos ramales costeros a pie. `HelicopterBasesRegression` prueba los vuelos de ida y vuelta. Las pruebas de mundo usan un escenario dedicado sin abrir puertos ni cargar partidas.
+`NorthPassRegression` comprueba suelo, techo y paredes, recorre los cuatro frentes y regresa a la entrada. `NorthValleyClientRegression -- --mine` prueba la extracción, la fabricación y la recogida con el menú del juego. `NorthCoastAccessRegression` recorre los dos ramales costeros a pie. `HelicopterBasesRegression` prueba los vuelos de ida y vuelta.
+
+`AirfieldRegression` recorre las cuatro tiendas y comprueba que el personaje y los bots suben a las dos cabinas y vuelven a la pista. `AirfieldClientRegression` compara los peldaños del modelo con sus colisiones. `AirfieldNetworkRegression` usa dos clientes locales para disputar un fusil, una veta y un montón de piedra. Reinicia el servidor con un guardado aislado y comprueba el botín, las posiciones y las cantidades restantes. Se repite con `-- --websocket`.
 
 ## Fase 2D — cordillera completa y observatorio
 
@@ -118,11 +146,22 @@ Hay tres refugios forestales con camas, provisiones y agua. El claro de aterriza
 | Embalse → La Ferrera | Desde `(-4212,574)`, subir al puerto y seguir al sur hasta `(-4200,2456)`. La fundición, las naves, el surtidor, la bomba y la zona de aterrizaje quedan junto al barrio industrial. El Jeep Willys empieza al lado del surtidor, en `(-4126,2472)`. |
 | La Ferrera → La Vega | Seguir al sur hasta `(-4020,3704)`. La terminal y los cinco hangares están al norte de la pista de 1.200 × 40 m. El helipuerto está en `(-4060,3756)`. |
 | Vuelta corta | Desde La Ferrera, ir al este por Ventorro, Los Llanos y El Encinar. El ramal costero enlaza con la carretera de las granjas en `(65,912)` sin atravesar las colinas. |
-| Vuelta larga | Desde La Vega, seguir por El Canal, La Sauceda y Salinas. La carretera rodea Junquera y vuelve a El Encinar. En Salinas hay un desvío a la playa y una barca. |
+| Granjas → Las Tejeras | En `(167.5,1972)`, antes de El Encinar, tomar el desvío señalizado hacia el este. La plaza queda a unos 73 m. |
+| Vuelta larga | Desde La Vega, seguir por El Canal, La Sauceda y Salinas. La carretera rodea Junquera y vuelve a El Encinar. En Salinas hay un desvío a la playa y al segundo muelle. |
 
 Las ocho paradas tienen cabaña, provisiones, agua y combustible. En el pantano hay cuatro accesos para pescar y llenar botellas: norte `(-1264,3540)`, oeste `(-2076,4032)`, sur `(-1460,4556)` y este `(-476,4128)`. La pista del oeste permite regresar a Los Llanos sin vadear el pantano.
 
-`SouthPlainsRegression` comprueba las juntas, los arcenes y los edificios. Las opciones `--walk`, `--drive`, `--bots` y `--marsh` ejercitan los recorridos a pie, en pickup, con bots y dentro y fuera del agua.
+En **Salinas** `(324,4696)`, sigue el cartel **MUELLE** hacia el este. Al final de la pista queda la barca de remos. Unos pasos al sur empieza la pasarela del **Muelle 02**, a 4 km del Muelle Este. El [Gelliswick](VELERO.md#gelliswick) empieza amarrado en la cara sur, con la escalerilla junto a `(532,4710)`. La cara norte queda libre para atracar. El monitor muestra el casco donde se encuentra, no donde apareció al inicio de la partida.
+
+### Las Tejeras
+
+La plaza `(240,1972)` tiene una bomba de agua, tres frutales y cinco edificios. En la **Casa del Olmo** y en la **botica** hay dos camas por casa. Entra también en la **venta**, la **ermita** y el **horno**: cada edificio guarda una ración, una botella y cerillas. Los faroles señalan las entradas por la noche.
+
+El mapa táctico marca con una cruz cada edificio derrumbado. Los escombros cambian el paso a pie; ya no hay techo ni camas. Los bots pueden volver a buscar suministros y regresar al muelle de Salinas.
+
+El pueblo es una escena fija, no se genera al jugar. Edita `tools/blender/sources/las_tejeras.blend` y expórtala con `tools/blender/export_tejeras.py`. Conserva juntos `las_tejeras.glb` y `las_tejeras_layout.tres`: este último contiene las colisiones, las ruinas y los puntos de interacción que comparten cliente y servidor. El claro y el acceso están horneados en el terreno.
+
+`SouthPlainsRegression` comprueba las juntas, los arcenes y los edificios. Las opciones `--walk`, `--drive`, `--bots` y `--marsh` ejercitan los recorridos a pie, en pickup, con bots y dentro y fuera del agua. `--village` recorre la ruta desde el pesquero y las cinco casas antes y después del derrumbe.
 
 ## Fase 5 — archipiélago exterior
 

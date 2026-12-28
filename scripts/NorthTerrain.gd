@@ -264,7 +264,7 @@ static func helipad_near(goal: Vector3) -> Vector3:
 		return Pass.High.LANDING
 	if Pass.Airbase.inside(goal.x,goal.z):
 		return Pass.Airbase.VISITOR
-	if Vector2(goal.x-Pass.MINE.x,goal.z-Pass.MINE.z).length() <= 78.0:
+	if Vector2(goal.x-Pass.MINE.x,goal.z-Pass.MINE.z).length() <= 78.0 or Pass.inside_gallery(goal):
 		return Pass.LANDING
 	var pad := Vector3(LANDING.x,0,LANDING.y)
 	if contains(goal) and Vector2(goal.x-pad.x,goal.z-pad.z).length() <= 46.0:
@@ -361,7 +361,7 @@ func allows_meadow_cover(p: Vector3) -> bool:
 func install_floor(world: Node3D) -> void:
 	_install_grid(world,"NorthValleyFloor",ORIGIN,NX,heights)
 	if not range_heights.is_empty():
-		_install_grid(world,"NorthRangeFloor",RANGE_ORIGIN,RANGE_NX,range_heights)
+		_install_grid(world,"NorthRangeFloor",RANGE_ORIGIN,RANGE_NX,range_heights,Pass.CUT)
 		var body := StaticBody3D.new()
 		body.name = "NorthMine"
 		body.position = Pass.MINE
@@ -372,21 +372,38 @@ func install_floor(world: Node3D) -> void:
 		body.add_child(shape)
 		world.add_child(body)
 
-static func _install_grid(world: Node3D, label: String, origin: Vector2, width: int, grid: PackedFloat32Array) -> void:
+static func _install_grid(world: Node3D, label: String, origin: Vector2, width: int,
+		grid: PackedFloat32Array, cut := Rect2()) -> void:
 	assert(grid.size() == width*NZ)
 	var body := StaticBody3D.new()
 	body.name = label
 	body.collision_mask = 3
+	if cut.has_area():
+		# Four patches sharing boundary samples. Godot Physics can hit NaN
+		# hole vertices when computing normals even on a horizontal ray.
+		var a := Vector2i((cut.position-origin)/STEP)
+		var b := Vector2i((cut.end-origin)/STEP)
+		_grid_patch(body,origin,width,grid.slice(0,(a.y+1)*width))
+		_grid_patch(body,Vector2(origin.x,cut.end.y),width,grid.slice(b.y*width))
+		for span in [Vector2i(0,a.x),Vector2i(b.x,width-1)]:
+			var strip := PackedFloat32Array()
+			for row in range(a.y,b.y+1):
+				strip.append_array(grid.slice(row*width+span.x,row*width+span.y+1))
+			_grid_patch(body,Vector2(origin.x+span.x*STEP,cut.position.y),span.y-span.x+1,strip)
+	else:
+		_grid_patch(body,origin,width,grid)
+	world.add_child(body)
+
+static func _grid_patch(body: StaticBody3D, origin: Vector2, width: int, grid: PackedFloat32Array) -> void:
 	var surface := HeightMapShape3D.new()
 	surface.map_width = width
-	surface.map_depth = NZ
+	surface.map_depth = grid.size()/width
 	surface.map_data = grid
 	var shape := CollisionShape3D.new()
 	shape.shape = surface
 	shape.scale = Vector3(STEP,1,STEP)
-	shape.position = Vector3(origin.x+(width-1)*STEP*.5,0,origin.y+(NZ-1)*STEP*.5)
+	shape.position = Vector3(origin.x+(width-1)*STEP*.5,0,origin.y+(surface.map_depth-1)*STEP*.5)
 	body.add_child(shape)
-	world.add_child(body)
 
 func tree_positions() -> Array:
 	var result := []

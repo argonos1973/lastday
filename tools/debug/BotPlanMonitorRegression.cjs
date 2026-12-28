@@ -27,7 +27,7 @@ for (const lang of ["es", "en"]) {
   assert(html.includes('id="mapNorth"') && html.includes('data-region="norte"'), 'north valley shortcut present');
   assert(html.includes('data-region="cordillera"') && html.includes('data-region="minas"'), 'range and mine shortcuts present');
   assert(html.includes('data-region="lince"') && html.includes('drawLinceVehicles'), 'Lince shortcut and vehicle telemetry');
-  for (const name of ["observatorio","llanuras","ferrera","aeropuerto","pantano","archipielago"])
+  for (const name of ["observatorio","llanuras","tejeras","ferrera","aeropuerto","pantano","salinas","archipielago"])
     assert(html.includes(`data-region="${name}"`), lang+" "+name+" shortcut");
   assert(html.includes('id="mapIsland"'), "individual island selector");
   assert(html.includes('drawCoastMapLayer(ctx, toScreen, mapView.halfSpan)'), 'coastal layer rendered under grid');
@@ -60,13 +60,23 @@ const base = north.airbase;
 assert(base.pads.length===4 && base.hangars.length===3 && base.parking.length===2);
 assert(base.gates.every(g=>north.pass.some(p=>p[0]===g[0] && p[1]===g[1])), "both access roads start on the pass");
 assert.deepEqual([base.roads[0][0],base.roads[0].at(-1)],base.gates);
-assert.deepEqual(north.mine.access.at(-1), north.mine.landing);
-const gallery = north.mine.galleries;
-assert.deepEqual(gallery[1], [-2152,-1032], "eastern portal");
-assert.deepEqual(gallery.at(-2), [-2200,-1032], "western portal");
-for (const start of [gallery[0],gallery.at(-1),north.mine.access[0]]) {
-  assert(north.pass.some(p=>p.join()===start.join()), "both portals and the pad join the hiking route");
+const mine = north.mine;
+assert.deepEqual(mine.access.at(-1), mine.landing);
+assert.deepEqual(mine.site, [-2152,-1032], "La Veta entrance");
+assert.deepEqual(mine.approach.at(-1), mine.site);
+assert.deepEqual(mine.galleries[0], mine.site);
+for (const approach of [mine.approach,mine.access]) {
+  assert(north.pass.some(p=>p.join()===approach[0].join()), "entrance and pad join the surface trail");
 }
+assert.deepEqual(mine.levels.map(p=>p[2]),[-20,-40,-60]);
+assert.equal(mine.headings.length, mine.levels.length);
+mine.headings.forEach((drive,i)=>{
+  assert.deepEqual(drive[0],mine.levels[i].slice(0,2));
+  assert(mine.galleries.some(p=>p.join()===drive[0].join()),"side drive joins the decline");
+});
+const drives = [...mine.headings,mine.galleries];
+assert.equal(new Set(drives.map(d=>d.at(-1).join())).size,4,"four distinct working faces");
+assert.deepEqual(drives.flat().filter(p=>p[1]>=mine.site[1]),[mine.site],"no second exit onto the bench");
 assert.equal(north.pumps.length,4,"all mountain water stops mapped");
 assert(north.lake.length >= 64 && north.ridges.every(rings => rings.length), "northern lake and relief contours");
 assert(north.landing[0] === -486 && north.landing[1] === -1246, "northern helicopter clearing marked");
@@ -156,8 +166,18 @@ assert.deepEqual(ring.at(-1),farms.at(-1));
 assert.deepEqual(east.at(-1),farms.at(-1));
 assert.equal(plains.runway[2]*2,1200);
 assert.equal(plains.hangars.length,5);
+for (const airfield of [base,plains]) {
+  assert.equal(airfield.tents.length,2);
+  assert.equal(new Set([airfield.tower,...airfield.tents].map(pt=>pt.join())).size,3,"tower and two supply tents");
+}
 assert.equal(plains.fuel.length,10);
-assert.equal(plains.pumps.length,10);
+assert.equal(plains.pumps.length,11);
+const village = plains.tejeras;
+assert.deepEqual(village.pos,[240,1972]);
+assert.deepEqual(village.houses.map(h=>h.id).sort(),["tejeras_botica","tejeras_ermita","tejeras_horno","tejeras_olmo","tejeras_venta"]);
+assert(plains.pumps.some(p=>p.join()===village.pump.join()),"plaza water");
+assert(farms.some(p=>p.join()===village.turn.join()) && plains.tracks.some(line=>line[0].join()===village.turn.join()
+  && Math.hypot(line.at(-1)[0]-village.pos[0],line.at(-1)[1]-village.pos[1])<=15),"a lane links the village to the farm road");
 assert.equal(plains.banks.length,4);
 const marsh = plains.marsh;
 const wet = ([x,z]) => (marsh.rows[Math.floor((z-marsh.bounds[1])/marsh.step)] || [])
@@ -179,4 +199,9 @@ for (const [z,x] of [[-2432,804.09],[-1408,802.28],[-1200,768.49],[-640,528.7],[
   assert(sample && Math.abs(sample[0]-x)<.01, "coast position at z="+z);
 }
 assert(coastFeatures.military_sites.length === 2 && coastFeatures.station && coastFeatures.pier, "coastal landmarks present");
+const {salinas, pier} = coastFeatures;
+assert(salinas.pos[1]-pier.pos[1]>4000, "Salinas serves the far southern coast");
+assert.deepEqual(salinas.road[0],plains.stops[6], "pier access from Salinas");
+assert.equal(salinas.ramp[2],salinas.head[0], "ramp reaches the quay");
+assert(salinas.ramp[0]<sea[0] && salinas.head[0]>sea[0], "pier spans the shoreline");
 console.log("BotPlanMonitorRegression errors=0 (ES/EN, real Godot telemetry)");

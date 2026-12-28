@@ -15,14 +15,15 @@ func run() -> void:
 	var world := await generate_world(World.new(),false,true)
 	world.survivor_bot_mgr = null
 	world.day_cycle.fixed_time = true
-	world.day_cycle.time_of_day = 12
-	world.day_cycle._update_lighting()
+	world.day_cycle.skip_to_morning()
 	var camera := Camera3D.new()
 	camera.far = 3600
 	world.add_child(camera)
 	camera.make_current()
 	world.player = camera
-	for part in ["VegaTerminal/Terminal","VegaControl/TowerCab","FerreraBlock0/WorksFlats",
+	await _tejeras(world,camera,out)
+	for part in ["VegaTerminal/Terminal","VegaControl/ControlHouse","VegaControl/Switchback",
+			"VegaTerminal/VegaGates","ReliefTransport/ReliefTransport","FerreraBlock0/WorksFlats",
 			"FerreraBlock1/Dispensary","FerreraBlock2/Exchange","VegaTerminal/ConcourseSeats",
 			"Hangar1/AircraftBay","Kilns0/Kilns","Roadhouse_junquera/TimberLodge",
 			"SouthernPlains/Runway09","SouthernPlains/Runway27","SouthernPlains/MarshWater","FerreraPad","VegaPad"]:
@@ -94,11 +95,109 @@ func run() -> void:
 	actor.stats.set_process(false)
 	actor.third_person_model.show()
 	await _check_orchards(world,actor)
-	await _lodge(world,actor,camera,out)
+	for house in ["Roadhouse_junquera","TejerasOlmo","TejerasBotica"]:
+		await _lodge(world,actor,camera,out,house)
 	world.player = camera
 	actor.free()
 	print("SOUTH_CLIENT failures=",failures)
 	quit(int(failures>0))
+
+func _tejeras(world: World, camera: Camera3D, out: String) -> void:
+	var village := world.get_node("LasTejeras")
+	var center := Roads.TEJERAS
+	var kiln: StaticBody3D = world.get_node("TejerasHorno")
+	var lights := village.get_node("Plaza/Lanterns")
+	# Probe the imported triangles independently of the server's box shapes.
+	var art := StaticBody3D.new()
+	art.collision_layer = 1 << 26
+	art.collision_mask = 0
+	world.add_child(art)
+	art.position = center
+	for part: MeshInstance3D in village.find_children("*","MeshInstance3D",true,false):
+		if not part.is_visible_in_tree() or not part.mesh is ArrayMesh or str(part.name).begins_with("Mueble_"):
+			continue
+		var col := CollisionShape3D.new()
+		col.shape = part.mesh.create_trimesh_shape()
+		art.add_child(col)
+		col.global_transform = part.global_transform
+	await physics_frame
+	await physics_frame
+	var space := world.get_world_3d().direct_space_state
+	for offset: Vector3 in [Vector3(7,0,-2),Vector3(-7,0,0),Vector3(0,0,8)]:
+		var p := center+offset
+		var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP,p,art.collision_layer))
+		check(not floor_hit.is_empty() and floor_hit.normal.y>.99 and floor_hit.position.y-p.y<.1,
+			"Upward-facing paving on the walking surface at "+str(p))
+	for key: String in ["Olmo","Ermita","Botica","Horno","Venta"]:
+		var lot: Node3D = village.get_node(key)
+		var body: StaticBody3D = world.get_node("Tejeras"+key)
+		check(lot.global_transform.is_equal_approx(body.global_transform)
+			and lot.get_node(key+"House").is_visible_in_tree() and not lot.get_node(key+"Ruin").visible,
+			"Physics and intact artwork share the same lot: "+key)
+		# Sample the pitched tiles clear of the flue's iron hoops. Check
+		# the chimney itself at the centre of its cap, not a tapered edge.
+		var probes := [Vector3(-2,0,-2),Vector3(2,0,2),Vector3(-3.5,0,2.4),Vector3(3.5,0,-3.5)]
+		if key == "Horno":
+			probes.append(Vector3(-4.77,0,3.716))
+		for corner: Vector3 in probes:
+			var p := body.to_global(corner)
+			var ray := PhysicsRayQueryParameters3D.create(p+Vector3.UP*16,p,art.collision_layer)
+			var surface := space.intersect_ray(ray)
+			ray.collision_mask = 1
+			var roof := space.intersect_ray(ray)
+			check(not surface.is_empty() and roof.get("collider")==body and roof.normal.dot(surface.normal)>.99
+				and absf(surface.position.y-roof.position.y)<.1,
+				"Roof or chimney alignment: %s %s art=%s solid=%s"%[key,corner,surface,roof])
+	art.free()
+	check(not lights.visible,"No lamplight at midday")
+	var original := camera.fov
+	camera.fov = 54
+	if not out.is_empty():
+		var views := [
+			["claro",Vector3(-51,51,-29),Vector3(0,1,0)],
+			["entrada",Vector3(-47,2.6,-1),Vector3(-30,2,-6.2)],
+			["tejeras",Vector3(-26,4.25,1),Vector3(3,3.22,-.4)],
+			["venta",Vector3(-6,2.23,3),Vector3(5.4,4,-19)],
+			["ermita",Vector3(-2,2.46,8),Vector3(22,5,-1.68)],
+			["botica",Vector3(-4,2.05,2),Vector3(9,3,19)],
+			["olmo",Vector3(-10.55,2.56,-3.46),Vector3(-21,2.54,-18)],
+			["horno",Vector3(-7,3.27,1.6),Vector3(-21,5,21)],
+			["barra",Vector3(.55,1.75,-19.19),Vector3(5.9,1.5,-24.6)],
+			["camas",Vector3(9,1.85,17.7),Vector3(12.4,1.31,24.2)],
+		]
+		for spec in views:
+			camera.position = center+spec[1]
+			world._north_landscape.follow(camera.position,Vector3.ZERO)
+			await _drain_sectors(world._north_landscape._sectors)
+			for i in 45:
+				world._update_near_ground_cover()
+			await _capture(world,camera,out,spec[0],camera.position,center+spec[2],9)
+	world.day_cycle.time_of_day = 23
+	world.day_cycle._update_lighting()
+	world.day_cycle.time_changed.emit()
+	check(lights.is_visible_in_tree(),"Lamplight reaches the square at night")
+	if not out.is_empty():
+		await _capture(world,camera,out,"faroles",center+Vector3(-20,2.83,-2),center+Vector3(8,3,0),12)
+	world.day_cycle.skip_to_morning()
+	var from := kiln.to_global(Vector3(3.4,2.8,-18))
+	var to := kiln.to_global(Vector3(4.5,2.28,-6))
+	for point: Vector3 in [to-Vector3.RIGHT*.83,to+Vector3.UP,to+Vector3.RIGHT*.78]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from,point,1))
+		check(hit.get("collider")==kiln,"A round reaches the face of the kiln")
+		if hit.get("collider")==kiln:
+			world.war_damage.strike(kiln,hit.position,hit.normal)
+	check(world.war_damage._canvas.multimesh.visible_instance_count==3,"Three visible scars")
+	if not out.is_empty():
+		await _capture(world,camera,out,"marcas",from,to,9)
+	world.war_damage.wear("tejeras_horno",6*world.war_damage.ROUND_DAMAGE)
+	check(village.get_node("Horno/HornoRuin").is_visible_in_tree()
+		and not village.get_node("Horno/HornoHouse").is_visible_in_tree()
+		and world.war_damage._canvas.multimesh.visible_instance_count==0,"The scars leave with the facade")
+	if not out.is_empty():
+		await _capture(world,camera,out,"derrumbe",center+Vector3(-7,3.27,1.6),center+Vector3(-21,5,21),12)
+		await create_timer(5.4).timeout
+		await _capture(world,camera,out,"ruinas",center+Vector3(-7,3.27,1.6),center+Vector3(-21,5,21))
+	camera.fov = original
 
 func _check_orchards(world: World, actor: Hiker) -> void:
 	var count := 0
@@ -147,22 +246,22 @@ func _check_orchards(world: World, actor: Hiker) -> void:
 	check(count==15 and intrusions==0,"Roadside fruit is outside the lodges")
 	check(max_gap<.05,"Orchard flight collisions follow the visible crowns within 5 cm")
 
-func _lodge(world: World, actor: Hiker, camera: Camera3D, out: String) -> void:
+func _lodge(world: World, actor: Hiker, camera: Camera3D, out: String, house: String) -> void:
 	var skel := actor._find_skeleton(actor.third_person_model)
 	var head := skel.find_bone(actor._resolve_mixamo_bone_name(skel,"mixamorig_Head"))
 	var anim := actor.third_person_animation_player
-	var lodge := world.get_node("Roadhouse_junquera")
+	var lodge := world.get_node(house)
 	for side in ["Left","Right"]:
 		var bed: BedInteractable = lodge.get_node("Cot"+side)
 		var sign_x := signf(bed.position.x)
-		actor.position = lodge.position+Vector3(sign_x*1.9,.02,1.52)
+		actor.position = bed.to_global(Vector3(-sign_x*2.1,-1.01,-.56))
 		actor.camera.make_current()
 		actor.camera.position = Vector3.UP*1.6
 		actor.camera.look_at(bed.global_position)
 		actor.stats.sleep = 11
 		actor._interact()
 		if not actor.is_sleeping_on_bed:
-			check(false,"Bed not reachable: "+side)
+			check(false,"Bed not reachable: "+house+side)
 			continue
 		anim.advance(.55)
 		var fits := true
@@ -170,19 +269,20 @@ func _lodge(world: World, actor: Hiker, camera: Camera3D, out: String) -> void:
 			anim.seek(anim.current_animation_length*sample/12.0,true)
 			actor._physics_process_impl(.1)
 			for i in skel.get_bone_count():
-				var p := skel.to_global(skel.get_bone_global_pose(i).origin)-bed.global_position
+				var p := bed.to_local(skel.to_global(skel.get_bone_global_pose(i).origin))
 				fits = fits and absf(p.x)<.8 and absf(p.z)<1.67
 				if i==head:
 					fits = fits and absf(p.z-sign_x*1.076)<.25 and p.y>.07 and p.y<.36
 		check(head>=0 and fits and world._is_player_in_house(actor.camera.global_position),
-			"Sleep inside the mattress with head on pillow and camera in the aisle: "+side)
+			"Sleep inside the mattress with head on pillow and camera in the aisle: "+house+side)
 		if not out.is_empty():
 			camera.make_current()
 			camera.fov = 44
-			camera.position = bed.global_position+Vector3(-sign_x*3.8,1.78,-1.12)
+			camera.position = bed.to_global(Vector3(-sign_x*3.8,1.78,-1.12))
 			camera.look_at(bed.global_position)
 			await RenderingServer.frame_post_draw
-			check(root.get_texture().get_image().save_png(out.path_join("cama_"+side+".png"))==OK,"Save bed preview")
+			var prefix := "cama_" if house=="Roadhouse_junquera" else house+"_"
+			check(root.get_texture().get_image().save_png(out.path_join(prefix+side+".png"))==OK,"Save bed preview")
 		var state: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_player_data(actor)))
 		actor.stop_sleep()
 		if side=="Left":
@@ -191,7 +291,7 @@ func _lodge(world: World, actor: Hiker, camera: Camera3D, out: String) -> void:
 			state.rot = 0
 		SaveGameHooks.apply_saved_player_data(actor,state)
 		check(actor.is_sleeping_on_bed and actor.position.distance_to(bed.bed_position)<.01
-			and is_equal_approx(actor.rotation.y,bed.sleep_yaw),"Restore fixed bed: "+side)
+			and is_zero_approx(angle_difference(actor.rotation.y,bed.sleep_yaw)),"Restore fixed bed: "+house+side)
 		actor.stop_sleep()
 
 func _check_join(first: MeshInstance3D, second: MeshInstance3D, z: float) -> void:

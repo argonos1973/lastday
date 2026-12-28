@@ -236,16 +236,24 @@ static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, a
 			for id in fleet:
 				if is_instance_valid(fleet[id]) and world.get(id) is Dictionary:
 					fleet[id].restore_state(world[id])
-	if is_instance_valid(main.get("lake_rowboat")):
-		main.lake_rowboat.restore_state(world.get("rowboat", {}), actor if aboard == "lake" else null)
+	var pending := {}
+	if is_instance_valid(main.get("lake_rowboat")) and world.has("rowboat"):
+		pending[main.lake_rowboat] = world.rowboat
 	var saved_boats: Dictionary = world.get("east_boats", {})
 	var live_boats = main.get("east_boats")
 	if live_boats is Dictionary:
 		for id in live_boats:
 			var boat = live_boats[id]
-			if is_instance_valid(boat):
-				var state: Dictionary = world.get("east_rowboat", {}) if id == "east" else saved_boats.get(id, {})
-				boat.restore_state(state, actor if aboard == id else null)
+			var state: Dictionary = world.get("east_rowboat", {}) if id == "east" else saved_boats.get(id, {})
+			if is_instance_valid(boat) and not state.is_empty():
+				pending[boat] = state
+	# A saved hull may be in another boat's vacated home berth. Float them
+	# all before checking hull contacts or attaching any riders.
+	if pending.size() > 1:
+		for boat in pending:
+			boat.restore_hull(pending[boat], true)
+	for boat in pending:
+		boat.restore_state(pending[boat], actor if aboard == boat.boat_id else null)
 
 ## Preserve absolute deadlines and positions through the JSON save format.
 static func encode_regrowth(entries: Dictionary) -> Dictionary:
@@ -291,6 +299,8 @@ static func collect_world_data(main: Node) -> Dictionary:
 	var data := {}
 	if is_instance_valid(main.get("west_lock")):
 		data["west_lock"] = main.west_lock.save_state()
+	if is_instance_valid(main.get("war_damage")):
+		data["war_damage"] = main.war_damage.save_state()
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
 	if main.get("survivor_bot_mgr") is SurvivorBotManager and is_instance_valid(main.get("south_caves")):
@@ -618,6 +628,9 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	player.set("_initializing", prev_init)
 
 static func restore_saved_structures(main: Node, data: Dictionary) -> void:
+	# This is also the dedicated server's restore path, after site registration.
+	if is_instance_valid(main.get("war_damage")) and data.get("war_damage") is Dictionary:
+		main.war_damage.restore_state(data.war_damage)
 	main._restore_structures(data.get("built_campfires", []), data.get("lit_campfires", []),
 		data.get("built_shelters", []), data.get("campfire_fire_timers", {}))
 	# A resident's inventory belongs in the save, never in a joining peer's

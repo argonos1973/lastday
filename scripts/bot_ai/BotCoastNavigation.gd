@@ -44,7 +44,7 @@ func prepare(world) -> void:
 	# Build each hull class during loading, not on the first bot's boarding tick.
 	if world.get("east_boats") is Dictionary:
 		for boat in world.east_boats.values():
-			if is_instance_valid(boat) and boat.has_method("nav_requirements"):
+			if is_instance_valid(boat) and boat.boat_id != "eastfish" and boat.has_method("nav_requirements"):
 				var req: Vector2 = boat.nav_requirements()
 				_build_sea(req.x, req.y)
 	for island in range(Coast.ISLANDS.size()+1):
@@ -148,6 +148,10 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 	# open sea needs no depth samples however far the rectangle extends.
 	var margin:=clearance+SEA_CELL
 	var shallows: Array[Rect2]=[Rect2(Coast.BOUNDS.position,Vector2(40.0,Coast.BOUNDS.size.y)).grow(margin)]
+	# Reserve the working berth even when the trawler is out. A shortcut can
+	# pass half a cell closer to the quay than the centre of its grid square.
+	var port := Coast.SALINAS_RAMP.merge(Coast.SALINAS_HEAD).merge(Coast.FISHING_BERTH).grow(clearance+SEA_CELL*.5)
+	shallows.append(port)
 	# The northern mountain front pushes the beach as much as 300 m east of
 	# the historic x=500 coastline. Sample that whole curved shelf; treating it
 	# as automatically deep would route hulls across dry slopes.
@@ -162,7 +166,7 @@ func _build_sea(draft := .32, clearance := HULL_CLEARANCE) -> AStarGrid2D:
 			for z in range(lo.y,hi.y):
 				var cell:=Vector2i(x,z)
 				var p:=grid.get_point_position(cell)
-				if not _safe_water(Vector3(p.x,0,p.y),draft,clearance):
+				if port.has_point(p) or not _safe_water(Vector3(p.x,0,p.y),draft,clearance):
 					grid.set_point_solid(cell)
 	_sea_grids[key]=grid
 	return grid

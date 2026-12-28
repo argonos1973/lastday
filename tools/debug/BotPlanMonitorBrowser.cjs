@@ -130,7 +130,7 @@ const server = http.createServer((req,res)=>{
             return x>0 && y>0 && x<c.width && y<c.height;
           };
           const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
-          return {framed:[...n.pass,...n.pumps,...n.trail,...n.mine.galleries,n.mine.landing].every(inside),
+          return {framed:[...n.pass,...n.pumps,...n.trail,...n.mine.galleries,...n.mine.headings.flat(),n.mine.landing].every(inside),
             mine:read(n.mine.site), wood:read([-2600,-960]), detail:c.classList.contains("north-detail")};
         });
         assert(range.framed && range.detail && range.wood[1]>range.wood[2], "forested pass and both ends fit");
@@ -141,13 +141,15 @@ const server = http.createServer((req,res)=>{
           const n = COAST_MAP_FEATURES.north, c = mapCanvas, ctx = c.getContext("2d");
           const project = makeMapToScreen(c.width,c.height);
           const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
-          const g = n.mine.galleries;
-          return {entrances:[read(g[1]),read(g.at(-2))], pump:read(n.pumps[1]),
-            separation:project(...g[1])[0]-project(...g.at(-2))[0],
+          const m = n.mine;
+          return {mouth:read(m.site), closed:read([-2200,-1032]), pump:read(n.pumps[1]),
+            faces:[...m.headings,m.galleries].map(d=>read(d.at(-1))),
+            descent:project(...m.site)[1]-project(...m.levels[2])[1],
             selected:document.querySelector("#mapMine").getAttribute("aria-pressed")};
         });
-        assert(detail.selected==="true" && detail.separation>55 && detail.entrances.every(([r,g,b])=>r>g && g>b),
-          "two distinct marked mine entrances even on a phone");
+        assert(detail.selected==="true" && detail.descent>110 && detail.mouth[0]>200 && detail.closed[0]<180,
+          "only La Veta opens onto the bench");
+        assert(detail.faces.every(([r,g,b])=>r>205 && r-g>65 && g>b), "all four blind ends are marked even on a phone");
         assert(detail.pump[2]>detail.pump[0] && detail.pump[1]>detail.pump[0],"water pump visible by the mine");
         await card.screenshot({path:`${output}/mine${suffix}-${lang}.png`});
         await page.locator("#mapLince").click();
@@ -169,23 +171,26 @@ const server = http.createServer((req,res)=>{
           };
           const ctx = c.getContext("2d");
           const read = p => Array.from(ctx.getImageData(...project(...p).map(Math.floor),1,1).data);
-          return {fit:[...b.corners,...b.gates,...b.parking,...b.pads].every(inside),
-            gunships:b.pads.slice(1).map(read), trucks:b.parking.map(read)};
+          return {fit:[...b.corners,...b.gates,...b.parking,...b.pads,...b.tents,b.tower].every(inside),
+            gunships:b.pads.slice(1).map(read), trucks:b.parking.map(read), tents:b.tents.map(read)};
         });
         assert(lince.fit && lince.gunships.every(([r,g,b])=>r>g && g>b) &&
           lince.trucks.every(([r,g,b])=>g>r && g>b), "Lince: access, three Apaches and two Humvees");
+        assert(lince.tents.every(([r,g,b])=>g>r && r>b && r>145),"both Lince tents visible");
         await card.screenshot({path:`${output}/lince${suffix}-${lang}.png`});
         current = prior;
       }
       async function checkFrontier(suffix) {
         const beforeJeep = current;
-        current = {...current,ground_vehicles:{...current.ground_vehicles,
+        current = {...current,ruins:["tejeras_horno"],boats:{...current.boats,
+          eastfish:{kind:"fishing",pos:[542,.065,4718.6],rot:Math.PI/2},east6:{kind:"row",pos:[509,.065,4696]}},
+          ground_vehicles:{...current.ground_vehicles,
           jeep_1:{kind:"jeep",pos:[-4126,38,2472],rot:0,landed:true,fuel:57}}};
-        await page.waitForFunction(() => lastMapData?.ground_vehicles?.jeep_1?.kind==="jeep");
-        for (const region of ["observatorio","llanuras","ferrera","aeropuerto","pantano","archipielago"]) {
+        await page.waitForFunction(() => lastMapData?.ground_vehicles?.jeep_1?.kind==="jeep" && lastMapData.boats?.eastfish);
+        for (const region of ["observatorio","llanuras","tejeras","ferrera","aeropuerto","pantano","salinas","archipielago"]) {
           await page.locator(`[data-region="${region}"]`).click();
           const probe = await page.evaluate(region => {
-            const {north:n,plains:p,islands,shore,pier} = COAST_MAP_FEATURES;
+            const {north:n,plains:p,islands,shore,pier,salinas} = COAST_MAP_FEATURES;
             const c=mapCanvas, ctx=c.getContext("2d"), screen=makeMapToScreen(c.width,c.height);
             function inside(point) {
               const [x,y]=screen(...point);
@@ -198,24 +203,40 @@ const server = http.createServer((req,res)=>{
             const points = {
               observatorio:[...n.high.trails.flat(),...n.high.huts,n.high.pad],
               llanuras:[...p.roads.flat(),...p.tracks.flat(),...shore.filter(([,z])=>z>=pier.pos[1])],
+              tejeras:[p.tejeras.turn,p.tejeras.pump,...p.tejeras.houses.flatMap(h=>h.outline)],
               ferrera:[...p.blocks,...p.bays,p.pads[0]],
-              aeropuerto:[...p.hangars,p.tower,p.terminal,[x-w,z-h],[x+w,z+h]],
+              aeropuerto:[...p.hangars,p.tower,...p.tents,p.terminal,[x-w,z-h],[x+w,z+h]],
               pantano:[...p.banks,...p.tracks[1]],
-              archipielago:[pier.pos,...islands.flatMap(i=>i.points)]
+              salinas:[...salinas.road,salinas.head.slice(2),[542,4718.6]],
+              archipielago:[pier.pos,salinas.pos,...islands.flatMap(i=>i.points)]
             }[region];
             const colors = {
               observatorio:[n.high.observatory], llanuras:[p.stops[6]], ferrera:[p.fuel[0],p.pumps[0],[-4126,2472]],
-              aeropuerto:[[x-210,z],[x+245,z]], pantano:[[-1300,3900],[-2000,4032]],
+              aeropuerto:[[x-210,z],[x+245,z],p.tower,...p.tents], pantano:[[-1300,3900],[-2000,4032]],
+              tejeras:[p.tejeras.pump,[243.4,1951],[215,1993.3]],
+              salinas:[[548,4708],[531,4718.6],[509,4696]],
               archipielago:islands.slice(5).map(i=>i.center)
             }[region].map(read);
             return {framed:mapView.region===region && c.height===c.clientHeight && points.every(inside), colors};
           },region);
           assert(probe.framed,`${region} fits ${lang}${suffix}`);
           if (region==="observatorio") assert(probe.colors[0][0]>probe.colors[0][2],"station marker");
+          if (region==="tejeras") {
+            const [pump,inn,kiln]=probe.colors;
+            assert(pump[2]>pump[0] && inn[0]>180 && kiln[0]<120,"village pump, intact inn and ruined kiln");
+          }
           if (region==="ferrera") assert(probe.colors[0][0]>probe.colors[0][2] && probe.colors[1][2]>probe.colors[1][0],"fuel and water");
           if (region==="ferrera") assert(probe.colors[2][1]>200 && probe.colors[2][2]>175 && probe.colors[2][0]<160,"civilian Jeep by the pump");
-          if (region==="aeropuerto") assert(probe.colors.every(([r,g,b])=>r>55 && b>55 && Math.abs(g-b)<35),"runway on both sides");
+          if (region==="aeropuerto") {
+            assert(probe.colors.slice(0,2).every(([r,g,b])=>r>55 && b>55 && Math.abs(g-b)<35),"runway on both sides");
+            assert(probe.colors[2][0]>190 && probe.colors[2][1]>probe.colors[2][2],"control tower");
+            assert(probe.colors.slice(3).every(([r,g,b])=>g>r && r>b && r>125),"both La Vega tents visible");
+          }
           if (region==="pantano") assert(probe.colors.every(([r,g,b])=>b>g && g>r),"marsh channels");
+          if (region==="salinas") {
+            const [[r,g,b],...boats]=probe.colors;
+            assert(r>g && g>b && boats.every(([r,g,b])=>b>g && g>r && b>140),"quay, Gelliswick stern and beach rowboat");
+          }
           if (region==="archipielago") assert(probe.colors.every(([r,g,b])=>g>r && g>b),"outer island interiors");
           await card.screenshot({path:`${output}/${region}${suffix}-${lang}.png`});
         }

@@ -69,7 +69,7 @@ for (const island of mapContext.COAST_MAP_FEATURES.islands) {
  }
 }
 const north = mapContext.COAST_MAP_FEATURES.north;
-for (const [x,z] of [...north.trail, ...north.lake, ...north.pass, ...north.mine.galleries, ...north.river_banks,
+for (const [x,z] of [...north.trail, ...north.lake, ...north.pass, ...north.mine.galleries, ...north.mine.headings.flat(), ...north.river_banks,
   [mapContext.COAST_MAP_FEATURES.north.bounds[0],mapContext.COAST_MAP_FEATURES.north.bounds[1]],
   [mapContext.COAST_MAP_FEATURES.north.bounds[2],mapContext.COAST_MAP_FEATURES.north.bounds[3]],
   ...mapContext.COAST_MAP_FEATURES.north.river]) {

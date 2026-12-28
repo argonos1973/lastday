@@ -1,6 +1,7 @@
 extends RefCounted
 ## Client-side fittings, in the same unscaled, heeling frame as the deckhouse.
 
+const Lights = preload("res://scripts/MarineLights.gd")
 const WARM := Color(1.0, .78, .51)
 const DIAL_RANGE := 32.0
 
@@ -58,8 +59,8 @@ func mount(visual: Node3D) -> bool:
 	fittings.add_child(_navigation)
 	_light(_cabin, Vector3(0, 3.26, 1.72), WARM, 3.35, .78)
 	_light(_cabin, Vector3(0, 3.09, 3.98), WARM, 3.15, .68)
-	_lantern(fittings.get_node_or_null("PortLens"), Color(1.0, .035, .015))
-	_lantern(fittings.get_node_or_null("StarboardLens"), Color(.035, 1.0, .29))
+	_lantern(fittings.get_node_or_null("PortLens"), Lights.PORT)
+	_lantern(fittings.get_node_or_null("StarboardLens"), Lights.STARBOARD)
 	_lantern(fittings.get_node_or_null("SternLens"), Color(1.0, .96, .88))
 	for part: MeshInstance3D in dials:
 		part.visibility_range_end = DIAL_RANGE
@@ -92,18 +93,8 @@ func _lantern(lens: MeshInstance3D, color: Color) -> void:
 	glass.emission_energy_multiplier = 2.8
 	_lenses.append(glass)
 	_light(_navigation, lens.position, color, 1.12, .85)
-	var flare := ShaderMaterial.new()
-	flare.shader = load("res://shaders/aurora_lantern.gdshader")
-	flare.set_shader_parameter("tint", color)
-	flare.set_shader_parameter("mount", Vector2(lens.position.x, lens.position.z))
-	var halo := MeshInstance3D.new()
-	halo.mesh = QuadMesh.new()
-	halo.material_override = flare
-	halo.position = lens.position
-	halo.extra_cull_margin = 6.0
+	var halo := Lights.halo(lens.position, color, .102, true)
 	halo.layers = lens.layers
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	halo.visibility_range_end = 420.0
 	_navigation.add_child(halo)
 
 func cabin(on: bool) -> void:

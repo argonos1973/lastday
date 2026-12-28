@@ -78,6 +78,7 @@ var east_boat_peers: Dictionary = {}
 var west_boat_peers: Dictionary = {}
 var sailboat_peers: Dictionary = {}
 var cruiser_peers: Dictionary = {}
+var fishing_boat_peers: Dictionary = {}
 var chat_groups: Dictionary = {} # group_id -> { "id": String, "name": String, "members": Array, "member_names": Array }
 var _chat_group_seq := 0
 
@@ -649,6 +650,7 @@ func close_connection() -> void:
 	west_boat_peers.clear()
 	sailboat_peers.clear()
 	cruiser_peers.clear()
+	fishing_boat_peers.clear()
 	chat_groups.clear()
 	_chat_group_seq = 0
 
@@ -685,6 +687,7 @@ func _on_peer_disconnected(id: int) -> void:
 	west_boat_peers.erase(id)
 	sailboat_peers.erase(id)
 	cruiser_peers.erase(id)
+	fishing_boat_peers.erase(id)
 	_ws_congested_since.erase(id)
 	if is_host and id == _weather_source_peer:
 		_weather_source_peer = 0
@@ -1442,12 +1445,13 @@ func animal_gutted(animal_name: String, meat_drops: Array) -> void:
 
 # Client tells server it picked up an item (server relays to all other clients)
 @rpc("any_peer", "reliable")
-func request_pickup_claim(action_id: String) -> void:
+func request_pickup_claim(action_id: String, expected_quantity := -1) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_client_request(sender):
 		return
 	var scene := get_tree().current_scene
-	var accepted := scene != null and scene.has_method("_claim_world_pickup") and bool(scene._claim_world_pickup(action_id, sender))
+	var accepted := scene != null and scene.has_method("_claim_world_pickup") \
+		and bool(scene._claim_world_pickup(action_id, sender, expected_quantity))
 	pickup_claim_result.rpc_id(sender, action_id, accepted)
 
 @rpc("any_peer", "reliable")
@@ -1457,6 +1461,15 @@ func request_fruit_harvest(action_id: String, ticket: int) -> void:
 		return
 	var scene := get_tree().current_scene
 	var accepted := scene != null and scene.has_method("_harvest_fruit") and bool(scene._harvest_fruit(action_id, sender))
+	pickup_claim_result.rpc_id(sender, action_id, accepted, ticket)
+
+@rpc("any_peer", "reliable")
+func request_tool_harvest(action_id: String, ticket: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not _accepts_client_request(sender) or ticket <= 0:
+		return
+	var scene := get_tree().current_scene
+	var accepted := scene != null and scene.has_method("_request_tool_harvest") and bool(scene._request_tool_harvest(sender, action_id))
 	pickup_claim_result.rpc_id(sender, action_id, accepted, ticket)
 
 @rpc("any_peer", "reliable")
@@ -1589,6 +1602,16 @@ func notify_death(inventory_data: Array = [], hp: float = 0.0, hunger: float = 0
 		scene._net_player_died(sender, inventory_data, death_pos, backpack, held)
 
 @rpc("any_peer", "reliable")
+func request_site_craft(recipe: int, stacks: Dictionary, tool: String, ticket: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if ticket <= 0 or not _accepts_client_request(sender):
+		return
+	var scene := get_tree().current_scene
+	var accepted := scene != null and scene.has_method("_request_site_craft") \
+		and bool(scene._request_site_craft(sender, recipe, stacks, tool))
+	pickup_claim_result.rpc_id(sender, "", accepted, ticket)
+
+@rpc("any_peer", "reliable")
 func ground_craft_state_changed(action_id: String, quantity: int, durability: float, meal_ticket := 0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
@@ -1636,7 +1659,10 @@ func world_action_completed(action_id: String, spawns: Array, extra_visual: Stri
 					if peer_alive(pid):
 						world_action_completed.rpc_id(pid, action_id, spawns, extra_visual, extra_pos)
 		return
-	if scene != null and scene.has_method("_net_world_action_completed"):
+	if action_id.begins_with("fell_tree_") or action_id.begins_with("north_mine_"):
+		# A harvest can finish before this peer has built the forest or mine.
+		_dispatch_regrowth_event("_net_world_action_completed", [action_id, spawns, extra_visual, extra_pos])
+	elif scene != null and scene.has_method("_net_world_action_completed"):
 		scene._net_world_action_completed(action_id, spawns, extra_visual, extra_pos)
 
 # Resource deadlines and completion share the reliable channel with world state.
@@ -1846,6 +1872,13 @@ func request_rowboat(action: String) -> void:
 			for id: String in scene.east_boats:
 				if id.begins_with("west_"):
 					scene.east_boats[id].send_snapshot(sender)
+		return
+	if action == "eastfish:hello":
+		if not fishing_boat_peers.has(sender):
+			fishing_boat_peers[sender] = true
+			var fleet = scene.get("east_boats")
+			if fleet is Dictionary and is_instance_valid(fleet.get("eastfish")):
+				fleet.eastfish.send_snapshot(sender)
 		return
 	if action == "eastlarge:hello":
 		if not cruiser_peers.has(sender):

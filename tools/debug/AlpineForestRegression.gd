@@ -4,6 +4,7 @@ extends SceneTree
 const Mountain = preload("res://scripts/HighMountainZone.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
+const Strike = preload("res://scripts/CannonStrike.gd")
 
 class World extends "res://scripts/Main.gd":
 	func _ready() -> void:
@@ -127,6 +128,7 @@ func _verify(client: World, server: World) -> void:
 	var woods := 0
 	var shrubs := 0
 	var harvest := {}
+	var infill := []
 	var checked_roots := 0
 	for node: MultiMeshInstance3D in client.find_children("*", "MultiMeshInstance3D", true, false):
 		var scrub := node.name.begins_with("MountainJuniperMM_")
@@ -175,7 +177,10 @@ func _verify(client: World, server: World) -> void:
 				continue
 			_check(local.variant_idx == crown.variant_idx and absf(Trees.TOP[crown.variant_idx] * crown.tree_scale - height) < .03,
 				"Collision does not fit drawn crown at " + str(p))
-			if local.has("id") and Mountain.in_bounds_xz(p.x, p.z) and p.y > 15:
+			if client.get_meta(Trees.EXTRA, {}).get(client._tree_grid_key(p), []).has(local):
+				if infill.is_empty():
+					infill = [mm, i]
+			elif local.has("id") and Mountain.in_bounds_xz(p.x, p.z) and p.y > 15:
 				_check(crown.get("id") == local.id, "Different client and server tree IDs")
 				harvest[local.variant_idx] = local
 	for p: Vector3 in local_trees:
@@ -191,6 +196,31 @@ func _verify(client: World, server: World) -> void:
 	client.add_child(client.player)
 	for tree in harvest.values():
 		await _growth(client, tree)
+	_check(not infill.is_empty(), "No ornamental pine on the summit slopes")
+	if not infill.is_empty():
+		await _shell_infill(client, server, infill[0], infill[1])
+
+func _shell_infill(client: World, server: World, mm: MultiMesh, index: int) -> void:
+	var original := mm.get_instance_transform(index)
+	var p := original.origin
+	var action := "fell_tree_%d" % client._tree_slot_id(p)
+	_check(server._tree_entry_for_action(action).get("pos") == p, "Server resolves the same summit pine")
+	client.player.position = p + Vector3.RIGHT
+	server.server_proxies[2] = client.player
+	_check(not server._pickup_within_reach(action, 2), "A cannon-only pine became an axe target")
+	server.server_proxies.erase(2)
+	# On the client the fall arrives before the replicated stump.
+	Strike.animate_fall(client, p, Vector3.RIGHT)
+	var trunk := get_first_node_in_group("fallen_trees") as Node3D
+	_check(trunk != null and trunk.transform.is_equal_approx(original), "Falling pine changed orientation or scale")
+	_check(client._net_world_action_completed(action, [], "tree_remains", p), "Summit pine ignored the hit")
+	await process_frame
+	_check(mm.get_instance_transform(index).basis.x.length() < .001, "Original pine still standing after impact")
+	Growth.show_growth(client, action, .5)
+	_check(mm.get_instance_transform(index).is_equal_approx(original.scaled_local(Vector3.ONE * .5)),
+		"An ornamental sapling must reuse its original draw slot")
+	_check(Growth.finish(client, action) and mm.get_instance_transform(index).is_equal_approx(original),
+		"Regrowth left the original summit pine hidden")
 
 func _streamed_trunk(world: World, p: Vector3) -> CylinderShape3D:
 	var size: float = world._forest_collision_grid_size

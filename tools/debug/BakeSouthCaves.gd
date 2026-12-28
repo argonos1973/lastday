@@ -230,56 +230,8 @@ func _floor() -> void:
 			if x and z and floor_id[k-1] and floor_id[k-1-NX] and floor_id[k-NX]:
 				_quad(i, floor_id[k-1], floor_id[k-1-NX], floor_id[k-NX])
 
-# One AABB over both mountains forces the entire range to LOD0 at either
-# entrance. Split only the render mesh, after sharing normals across seams.
 func _tiles() -> Array[ArrayMesh]:
-	var normals := PackedVector3Array()
-	normals.resize(verts.size())
-	var groups := {}
-	for i in range(0, triangles.size(), 3):
-		var a := triangles[i]
-		var b := triangles[i+1]
-		var c := triangles[i+2]
-		# Both triangles of each surface-net quad have the same first vertex.
-		var key := Vector2i((Vector2(verts[a].x, verts[a].z) / 26.0).round())
-		if not groups.has(key):
-			groups[key] = PackedInt32Array()
-		var group: PackedInt32Array = groups[key]
-		group.append(a)
-		group.append(b)
-		group.append(c)
-		var n := (verts[c] - verts[a]).cross(verts[b] - verts[a])
-		normals[a] += n
-		normals[b] += n
-		normals[c] += n
-	for i in normals.size():
-		normals[i] = normals[i].normalized() if normals[i] != Vector3.ZERO else Vector3.UP
-	var tiles: Array[ArrayMesh] = []
-	for indices: PackedInt32Array in groups.values():
-		tiles.append(_tile(indices, normals))
+	var normals := RockSurfaceNet.normals_for(verts,triangles)
+	var tiles := RockSurfaceNet.tiles(verts,triangles,normals,colours,26.0)
 	print("CAVE render tiles=", tiles.size(), " triangles=", triangles.size()/3)
 	return tiles
-
-func _tile(indices: PackedInt32Array, normals: PackedVector3Array) -> ArrayMesh:
-	var local := {}
-	var points := PackedVector3Array()
-	var shading := PackedVector3Array()
-	var paint := PackedColorArray()
-	for i in indices.size():
-		var source := indices[i]
-		if not local.has(source):
-			local[source] = points.size()
-			points.append(verts[source])
-			shading.append(normals[source])
-			paint.append(colours[source])
-		indices[i] = local[source]
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_NORMAL] = shading
-	arrays[Mesh.ARRAY_COLOR] = paint
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var lod := ImporterMesh.new()
-	lod.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	lod.generate_lods(60, 25, [])
-	return lod.get_mesh()

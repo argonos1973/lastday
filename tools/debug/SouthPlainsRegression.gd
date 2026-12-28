@@ -34,6 +34,8 @@ func run() -> void:
 	if "--walk" in args:
 		for i in Roads.guide().paths.size():
 			await _hike(world,Roads.guide().paths[i].duplicate(),"south_%d"%i)
+	if "--village" in args:
+		await _village(world)
 	print("SOUTH_PLAINS failures=",failures)
 	quit(int(failures>0))
 
@@ -56,14 +58,19 @@ func _seam(world: World) -> void:
 	check(missing==0 and gap<.005,"The entire old southern rim meets the new survey")
 	var roots := 0
 	var suspended := 0
+	var intrusions := 0
 	for sector: Dictionary in world.south_terrain.trees.values():
 		for trees: PackedVector4Array in sector.values():
 			for tree in trees:
 				roots += 1
+				if Roads.terrace(tree.x,tree.z,Roads.TEJERAS,Roads.GREEN) <= 0:
+					intrusions += 1
 				if absf(tree.y-world.south_terrain.height(tree.x,tree.z)) > .005:
 					suspended += 1
 	print("SOUTH_FOREST roots=",roots," off_ground=",suspended)
 	check(roots > 0 and suspended == 0,"Tree roots follow the final grade, including the western foothills")
+	check(not intrusions and not world.is_wildlife_allowed_at(Roads.TEJERAS)
+		and not world.is_wolf_allowed_at(Roads.TEJERAS),"The surveyed forest and wildlife leave the village clear")
 
 func _roads(world: World) -> void:
 	check(Valley.on_road(Roads.FARM,0) and world.west_terrain.on_road(Roads.RESERVOIR,0),"Both old roads meet the new junctions")
@@ -132,8 +139,25 @@ func _buildings(world: World) -> void:
 			continue
 		var p: Vector3 = building.position+Vector3.UP
 		var axis: Vector3 = building.basis.z
-		var depth := 4 if building.has_node("CotLeft") else (8 if str(building.name).begins_with("FerreraBlock") \
-			else (10 if str(building.name).begins_with("FerreraMill") else (12 if building.name=="VegaTerminal" else 14)))
+		var depth := 14
+		if building.has_meta(&"war_bounds"):
+			depth = ceili(-building.get_meta(&"war_bounds").position.z+.3)
+		elif building.has_node("CotLeft"):
+			depth = 4
+		elif str(building.name).begins_with("FerreraBlock"):
+			depth = 8
+		elif str(building.name).begins_with("FerreraMill"):
+			depth = 10
+		elif building.name=="VegaTerminal":
+			depth = 12
+		elif building.is_in_group("airfield_tower"):
+			if not building.has_node("Floors"):
+				continue # The consoles are furniture inside the cabin.
+			p -= axis*3.1 # Ground landing, before the central stair wall.
+			depth = 3
+		elif str(building.name).begins_with("VegaSupply"):
+			axis = -axis
+			depth = 6
 		var outside := p-axis*(depth+2)
 		check(space.intersect_ray(PhysicsRayQueryParameters3D.create(outside,p,1)).is_empty() \
 			and not world._is_player_in_house(outside) and not world.is_bot_blocked_at(p,.45),"Open doorway "+str(building.name))
@@ -143,10 +167,10 @@ func _buildings(world: World) -> void:
 				var bed: BedInteractable = building.get_node("Cot"+side)
 				check(bed.is_in_group("interactable") and world._is_player_in_house(bed.bed_position),"Bed "+str(building.name)+side)
 		rooms += 1
-	check(rooms==27,"Roadhouses, flats, mills, hangars, crew cabin and terminal: "+str(rooms))
+	check(rooms==35,"Roadhouses, flats, mills, hangars, crew cabin, terminal, tower, tents and village: "+str(rooms))
 	var supplies := 0
 	for key: String in world.world_actions_by_id:
-		if not key.begins_with("ferrera_") and not key.begins_with("vega_") and not key.begins_with("south_"):
+		if not key.begins_with("ferrera_") and not key.begins_with("vega_") and not key.begins_with("south_") and not key.begins_with("tejeras_"):
 			continue
 		var action: WorldAction = world.world_actions_by_id[key]
 		if not South.contains(action.position) or not key.get_slice("_",key.count("_")) in ["matches","ration","bottle"]:
@@ -155,7 +179,7 @@ func _buildings(world: World) -> void:
 		check(world._is_player_in_house(p) and not world.is_bot_blocked_at(p,.42)
 			and absf(world._get_ground_height(p)-p.y)<.1,"Sheltered, reachable pickup "+key)
 		supplies += 1
-	check(supplies==51,"Independent supplies at all 17 stops and service buildings: "+str(supplies))
+	check(supplies==66,"Independent supplies at all 22 stops and buildings: "+str(supplies))
 	var pumps := 0
 	for key: String in world.world_actions_by_id:
 		if not key.begins_with("south_pump_"):
@@ -163,7 +187,7 @@ func _buildings(world: World) -> void:
 		var pump: WorldAction = world.world_actions_by_id[key]
 		check(not world.is_bot_blocked_at(pump.position+Vector3.BACK*1.3,.42),"Water approach "+key)
 		pumps += 1
-	check(pumps==10,"Working fresh water taps")
+	check(pumps==11,"Working fresh water taps")
 	var heli = world.helicopters.summit_helicopter
 	for center: Vector3 in [Roads.TOWN,Roads.FIELD]:
 		var pad := Roads.landing_for(center)
@@ -175,7 +199,7 @@ func _buildings(world: World) -> void:
 			check(absf(world._get_ground_height(p)-p.y)<.01 and not world.is_bot_blocked_at(p,1),"Runway surface "+str(p))
 
 func _ranges(world: World) -> void:
-	var herd := {"deer":0,"fox":0,"bird":0}
+	var herd := {"deer":0,"fox":0,"bird":0,"wolf":0,"bear":0}
 	for animal in get_nodes_in_group("wildlife"):
 		if not South.contains(animal.position):
 			continue
@@ -188,7 +212,7 @@ func _ranges(world: World) -> void:
 			check(animal._clamp_movement_position(animal.position)==animal.position
 				and not world.find_path_wildlife(animal.position,points[6]).is_empty(),"Southern grove is navigable "+str(animal.name))
 	print("SOUTH_WILDLIFE ",herd)
-	check(herd=={"deer":2,"fox":1,"bird":2},"Pasture herd, fox and wetland flock")
+	check(herd=={"deer":2,"fox":2,"bird":2,"wolf":3,"bear":1},"Pasture, foothills, pine pack, bear and wetland flock")
 
 func _drive(world: World) -> void:
 	var driver := Walker.new()
@@ -196,6 +220,7 @@ func _drive(world: World) -> void:
 	world.player = driver
 	driver.stats.set_process(false)
 	var pickup: Truck = world.ground_vehicles.vega_1
+	var initial := pickup.save_state()
 	var farms := Roads.FARMS.duplicate()
 	farms.reverse()
 	var east := Roads.EAST.duplicate()
@@ -223,6 +248,8 @@ func _drive(world: World) -> void:
 		pickup.position = p
 		pickup.restore_state(state)
 		check(pickup.position.distance_to(parked)<.1,"Restore on the southern surface "+str(parked))
+	# The last stop otherwise leaves the tailgate across the east bank footpath.
+	pickup.restore_state(initial)
 	world.player = null
 	driver.free()
 
@@ -320,10 +347,57 @@ func _landings(world: World) -> void:
 	world.survivor_bot_mgr = null
 	mgr.free()
 
+func _village(world: World) -> void:
+	var space := world.get_world_3d().direct_space_state
+	var damage := world.war_damage
+	var center := Roads.TEJERAS
+	var water: Vector3 = center+Sites.Village.LAYOUT.get_meta("lots").Plaza.pump+Vector3.BACK*1.9
+	var quay: Vector3 = world.east_boats.eastfish.find_exit_position().position
+	var fruit := 0
+	for action: WorldAction in world.world_actions_by_id.values():
+		if action.action_type == "pick_fruit" and action.position.distance_to(center)<40:
+			fruit += 1
+	check(fruit==3 and not world.is_bot_blocked_at(water,.45),"Three fruit trees and a clear approach to the pump")
+	await _check_bot_travel(world,quay,water,"salinas_tejeras_fountain",21000)
+	for key: String in ["Botica","Ermita","Horno","Olmo","Venta"]:
+		var id := "tejeras_"+key.to_lower()
+		var house: StaticBody3D = world.get_node("Tejeras"+key)
+		var loot: Vector3 = world.world_actions_by_id[id+"_ration"].position
+		await _check_bot_travel(world,center,loot,id+"_enter",450)
+		await _check_bot_travel(world,loot,center,id+"_leave",450)
+		var origin := house.position+Vector3.UP*2.9
+		var ceiling := PhysicsRayQueryParameters3D.create(origin,origin+Vector3.UP*10,1)
+		var ray := PhysicsRayQueryParameters3D.create(origin+house.basis.z*14,origin,1)
+		var hit := space.intersect_ray(ray)
+		check(hit.get("collider")==house and space.intersect_ray(ceiling).get("collider")==house,
+			"Solid back wall and roof: "+id)
+		if hit.get("collider")!=house:
+			continue
+		damage.strike(house,hit.position,hit.normal)
+		check(damage.marks.size()==1 and not damage.is_ruined(id),"First impact scars "+id)
+		for i in 16:
+			damage.strike(house,hit.position,hit.normal)
+			if damage.is_ruined(id):
+				break
+		await physics_frame
+		await physics_frame
+		check(damage.is_ruined(id) and damage.marks.is_empty() and not world._is_player_in_house(house.position)
+			and not house.has_node("CotLeft") and space.intersect_ray(ceiling).is_empty()
+			and space.intersect_ray(ray).is_empty(),"Ruin has no old wall, roof, bed or shelter: "+id)
+		for kind in ["ration","bottle","matches"]:
+			var item: WorldAction = world.world_actions_by_id[id+"_"+kind]
+			check(not world.is_bot_blocked_at(item.position,.42),"Supplies clear of debris: "+str(item.name)+" "+id)
+		await _check_bot_travel(world,center,loot,id+"_ruin",450)
+	await _check_bot_travel(world,water,quay,"tejeras_return_salinas",21000)
+	check(damage.ruined.size()==5,"Five independent collapses")
+
 func _travel(world: World) -> void:
 	var farm := Vector3(73,0,819)
 	var lake := world.west_terrain.road_at(-4168)
+	var quay: Vector3 = world.east_boats.eastfish.find_exit_position().position
 	var tests := [
+		[Roads.POINT,quay,"salinas_out",1600],
+		[quay,Roads.POINT,"salinas_back",1600],
 		[farm,Sites.hut(7),"farm_encinar",15000],
 		[Sites.hut(7),farm,"encinar_farm",15000],
 		[lake,Sites.MILL,"reservoir_mill",15000],

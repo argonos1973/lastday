@@ -1,8 +1,8 @@
 // Match the launch's authored cross sections (coast_boatyard.hull). Cut only
 // inside the planking; the surrounding water still reaches the outside hull.
 uniform int boat_count = 0;
-uniform vec4 boat_rows[27];
-uniform float boat_kinds[9];
+uniform vec4 boat_rows[30];
+uniform float boat_kinds[10];
 
 // Negative inside a dry volume. Just outside it, the overhanging hull
 // screens part of the sky. Reuse the mask loop for this contact shading.
@@ -12,8 +12,18 @@ float hull_occlusion(vec3 world_point) {
 	for (int i = 0; i < boat_count; i++) {
 		vec3 local = vec3(dot(boat_rows[i*3], p), dot(boat_rows[i*3+1], p),
 			dot(boat_rows[i*3+2], p));
-		if (abs(local.x) > 2.65 || abs(local.z) > 7.95 || local.y > 1.65 || local.y < -.32) { continue; }
 		float kind = boat_kinds[i];
+		if (kind > 3.5) {
+			// Gelliswick: dry working deck, narrow entry at the bow and a
+			// rounded transom. Never cut the water around the boarding ladders.
+			if (abs(local.x) > 7.6 || abs(local.z) > 19.6 || local.y > 2.3 || local.y < -.8) { continue; }
+			vec2 q = local.xz / vec2(7.6, 19.6);
+			shade = max(shade, 1.0 - smoothstep(.42, 1.0, dot(q, q)));
+			float width = 5.8 - .54 * max(0.0, local.z - 9.0) - .64 * max(0.0, -local.z - 14.0);
+			if (local.z > -17.4 && local.z < 17.9 && abs(local.x) < width && local.y > .02) { return -1.0; }
+			continue;
+		}
+		if (abs(local.x) > 2.65 || abs(local.z) > 7.95 || local.y > 1.65 || local.y < -.32) { continue; }
 		vec2 radius = kind > 2.5 ? vec2(2.58, 7.92) : (kind > 1.5 ? vec2(1.62, 3.94) : vec2(1.34, 3.05));
 		vec2 d = local.xz / radius;
 		shade = max(shade, 1.0 - smoothstep(.33, 1.0, dot(d, d)));

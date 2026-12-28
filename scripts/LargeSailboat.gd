@@ -1,4 +1,4 @@
-extends "res://scripts/Sailboat.gd"
+extends "res://scripts/CabinBoat.gd"
 
 ## Velero grande habitable — "LargeSailboat".
 ##
@@ -53,7 +53,6 @@ var _wheel: Node3D
 var _anchor: Node3D
 var _console: AuroraConsole
 var _camera_hull: TriangleMesh
-var _local_bunk := false
 var _last_tender_id := "easttender"
 const LARGE_LENGTH := 15.1
 const LARGE_BEAM := 4.55
@@ -81,7 +80,6 @@ const AFT_DECK := -6.0
 const FOREDECK := 5.20
 const RAIL_MARGIN := .20
 const WHEEL_REACH := 1.2
-const OVERBOARD_SPEED := 3.0
 const CRUISER_SECTIONS := [Vector3(.24, .66, 6.40), Vector3(1.06, 1.0, 3.40),
 	Vector3(1.38, 1.13, 0), Vector3(1.31, 1.29, -3.40), Vector3(.61, 1.74, -7.20)]
 const SHEET_GUIDE_Y := 4.02
@@ -93,7 +91,6 @@ const HOLD_HEAVY_FRACTION := 0.75  # a partir de aquí la carga frena el barco
 const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,75
 
 # ------------------------------------------------------------------ camarote
-const BUNKS := 2
 const CABIN_SOLE := .60
 const COCKPIT_SOLE := .68
 const BUNK_POS := [Vector3(-.69, 1.25, 4.0), Vector3(.69, 1.25, 4.0)]
@@ -107,7 +104,6 @@ const PORTLIGHT_POS := [Vector3(-1.38, 2.72, 1.68), Vector3(-1.26, 2.72, 3.0), V
 	Vector3(1.38, 2.72, 1.68), Vector3(1.26, 2.72, 3.0), Vector3(.88, 2.72, 4.25)]
 const CABIN_DOOR_POS := Vector3(.55, 1.0, .8)
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
-const SLEEP_RATE := 1.0            # segundos de sueño recuperado por segundo (x1: tiempo real)
 
 # ------------------------------------------------------------------ remolque
 const TOW_ROPE_LENGTH := 9.0       # distancia popa -> proa del bote remolcado
@@ -127,15 +123,11 @@ const ANCHOR_ROLLER := Vector3(0, 2.18, 7.74)
 
 # ------------------------------------------------------------------ estado
 var hold_items: Array = []         # Array[Item]; Item es class_name de Item.gd
-var anchored := false
 var anchor_position := Vector3.INF
 var anchor_yaw := 0.0
 var anchor_depth := 0.0
 var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
 var towed_boat_id := ""
-var sleepers: Dictionary = {}      # peer_id (int) -> {"bunk": int, "seconds": float}
-var _walk_time: Dictionary = {}
-var _water_exit: Dictionary = {}
 var sails_lowered := true
 var cabin_lights := false:
 	set(on):
@@ -170,17 +162,15 @@ var _galley_heat: MeshInstance3D
 var _fish_prop: Node3D
 
 
+func _create_hull_collision() -> void:
+	_add_hull_box(Vector3(0, .55, .05), Vector3(4.7, 1.35, 15.2))
+
+
 func _ready() -> void:
 	super()
 	# Sailboat._ready() pone mooring = BERTH (el amarre del sloop); el
 	# grande usa el suyo, así que se asigna DESPUÉS de super().
 	mooring = LARGE_BERTH
-	# El sloop pone la caja de colisión a 2,3 x 0,95 x 7,0; el casco grande
-	# necesita la suya: 4,7 x 1,35 x 15,2, centrada como en Sailboat._ready().
-	for child in get_children():
-		if child is CollisionShape3D and child.shape is BoxShape3D:
-			(child.shape as BoxShape3D).size = Vector3(4.7, 1.35, 15.2)
-			child.position = Vector3(0, .55, .05)
 	set_meta("contents", [])
 	_station_timer = Timer.new()
 	_station_timer.one_shot = true
@@ -537,23 +527,7 @@ func rider_pose(actor: Node) -> Dictionary:
 	if sleepers.has(id):
 		pose["bunk"] = true
 	elif actor == passenger:
-		pose.seat = Transform3D(Basis.IDENTITY, _seat_origin(-1))
-		# No reutilizar CrewPort: es una animación SENTADA del balandro.
-		# El jugador usa idle erguido y contactos IK en manos y pies.
-		pose.standing_helm = true
-		pose.helm = true
-		pose.t = 0.0
-		pose.clip = "StandingHelm"
-		for hand: String in ["left","right"]:
-			var side := 1.0 if hand == "left" else -1.0
-			# Regrip the upper rim rather than dragging a hand under the
-			# wheel at full rudder, beyond the standing character's reach.
-			var angle := side * .45 + clampf(-rudder * 2.6, -.35, .35)
-			var radial := Vector3(side * cos(angle), side * sin(angle), 0)
-			pose[hand] = WHEEL_POS + WHEEL_RADIUS * radial
-			pose[hand+"_axis"] = Vector3(-radial.y,radial.x,0)
-			pose[hand+"_palm"] = -radial
-			pose[hand+"_foot"] = Vector3(side * .22, .68, -5.10)
+		return _wheel_pose(_seat_origin(-1), WHEEL_POS, WHEEL_RADIUS)
 	else:
 		# The cruiser has a padded backrest. Rest the hands over the front
 		# edge of this cushion, not on the much lower gunwale of the sloop.
@@ -564,10 +538,6 @@ func rider_pose(actor: Node) -> Dictionary:
 			pose[hand] = pose.seat.origin + Vector3(-side * .26, .07, side * along)
 			pose[hand + "_palm"] = Vector3(side, -.35, 0)
 	return pose
-
-
-func is_at_helm(peer_id: int) -> bool:
-	return occupant != 0 and occupant == peer_id and not occupant_standing and not sleepers.has(peer_id)
 
 
 func _near_wheel(feet: Vector3) -> bool:
@@ -751,79 +721,8 @@ func _leave_for_water(sender: int, jump: bool) -> void:
 	var direction := _rail_direction(point)
 	if direction.is_zero_approx() or (not jump and not open_transom(point)) or not _rate_ok(sender):
 		return
-	var actor := _actor_for(sender)
-	if actor != null and (actor.get("is_sitting") == true or actor.get("is_prone") == true \
-			or actor.get("is_sleeping") == true or (jump and (actor.get("_is_aiming") == true or actor.get("_is_fishing") == true))):
-		return
-	var saved_stats := {}
-	if sender == local_peer():
-		if jump and (actor == null or actor.stats.energy < actor.min_jump_stamina):
-			return
-	else:
-		var state: Dictionary = world.net.players[sender]
-		if state.get("sitting", false) or state.get("prone", false) or (jump and state.get("is_aiming", false)):
-			return
-		var proxy := _rider_proxy(sender)
-		if jump and proxy != null:
-			var stats = proxy.get_meta("saved_extra", {}).get("stats_extra", {})
-			if not stats is Dictionary:
-				return
-			saved_stats = stats
-			var energy = saved_stats.get("energy", 100.0)
-			if not (energy is float or energy is int) or not is_finite(energy) or energy < PlayerController.DEFAULT_JUMP_STAMINA:
-				return
-	# No target or velocity comes from the client. Derive both from this
-	# sailor's accepted deck point and the moving, turning hull.
 	feet.y = boat_deck_height(point)
-	var origin := to_global(feet)
-	var drift := velocity + (Vector3.UP * yaw_rate).cross(origin - global_position)
-	var outward := global_basis * direction
-	# Above hull speed wave drag brakes the transom hard during flight.
-	# Compensate for the lost headway only when leaping against it.
-	var excess := maxf(0.0, -drift.dot(outward) - HULL_SPEED)
-	var push := outward * (OVERBOARD_SPEED + .5 * excess)
-	var rise := PlayerController.RAIL_JUMP_FORCE if jump else 0.0
-	var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
-	var height := origin.y - EastCoastRef.WATER_Y
-	var flight := (rise + sqrt(rise * rise + 2.0 * gravity * height)) / gravity
-	var water := origin + drift * flight + push * (flight - (PlayerController.RAIL_RISE_SECONDS if jump else 0.0))
-	water.y = EastCoastRef.WATER_Y
-	if not water.is_finite() or not EastCoastRef.BOUNDS.has_point(Vector2(water.x, water.z)) \
-			or EastCoastRef.pier_hull_blocked(water) or world.get_sea_walk_depth_at(water) <= .1 or not _exit_clear(water):
-		return
-	var path := PhysicsRayQueryParameters3D.create(origin + Vector3.UP, water + Vector3.UP * .6, 1)
-	path.exclude = [get_rid(), actor.get_rid()] if actor is CollisionObject3D else [get_rid()]
-	if not get_world_3d().direct_space_state.intersect_ray(path).is_empty():
-		return
-	# Persist a safe water position even if the peer vanishes in flight.
-	# Only the reliable release snapshot carries the initial impulse.
-	_water_exit = {"peer": sender, "origin": origin, "drift": drift, "push": push, "jump": jump}
-	if sender != local_peer():
-		# Preserve the charge on an immediate disconnect. The next inventory
-		# snapshot replaces this value with the client's absolute energy.
-		if saved_stats.has("energy"):
-			saved_stats.energy -= PlayerController.DEFAULT_JUMP_STAMINA
-		_request_times[sender] += ceili(flight * 1000) - 250 # No reboarding before splashdown.
-	if sender == occupant:
-		exit_position = water
-		_release_passenger()
-		_send_state()
-	else:
-		_release_crew(sender, water)
-	_launch_local_sailor(_water_exit)
-	_water_exit = {}
-
-
-func _launch_local_sailor(event: Dictionary) -> void:
-	if event.get("peer") != local_peer():
-		return
-	var actor := _actor_for(local_peer())
-	if is_instance_valid(actor):
-		actor.begin_water_exit(event.origin, event.drift, event.push, event.jump)
-
-
-func request_toggle_stand() -> void:
-	deck_command("stand")
+	_launch_from_deck(sender, feet, direction, jump)
 
 
 func _stand_or_take_wheel(sender: int, action: String) -> void:
@@ -1047,44 +946,8 @@ func hold_from_dict(data: Dictionary) -> void:
 
 
 # ================================================================ camarote
-func free_bunk() -> int:
-	for i in BUNKS:
-		if not _bunk_taken(i):
-			return i
-	return -1
-
-
-func _bunk_taken(bunk: int) -> bool:
-	for sleeper in sleepers.values():
-		if sleeper is Dictionary and int(sleeper.get("bunk", -1)) == bunk:
-			return true
-	return false
-
-
-func _nearest_free_bunk(local: Vector3, max_distance := 1.45) -> int:
-	var best := -1
-	var best_distance := max_distance
-	for i in BUNKS:
-		if _bunk_taken(i):
-			continue
-		var flat := Vector2(local.x - BUNK_POS[i].x, local.z - BUNK_POS[i].z).length()
-		if flat < best_distance:
-			best_distance = flat
-			best = i
-	return best
-
-
-## A dedicated server has no rendered player. Its accepted walking offset is
-## the authoritative position for deck actions, including bunk proximity.
-func _actor_local_on_deck(peer_id: int) -> Vector3:
-	if _authority() and _networked() and peer_id != local_peer():
-		return standing_offset(peer_id)
-	var actor := _actor_for(peer_id)
-	return to_local(actor.global_position) if actor != null else Vector3.INF
-
-
-func can_sleep(peer_id: int) -> bool:
-	return sleep_block_reason(peer_id).is_empty()
+func _bunk_center(bunk: int) -> Vector3:
+	return BUNK_POS[bunk]
 
 
 func sleep_block_reason(peer_id: int) -> String:
@@ -1104,87 +967,10 @@ func sleep_block_reason(peer_id: int) -> String:
 	return ""
 
 
-func sleep_in_cabin(peer_id: int) -> bool:
-	# La litera acompaña al casco, también durante la navegación.
-	if not _authority():
-		return false
-	if sleepers.has(peer_id):
-		return true
-	if not can_sleep(peer_id):
-		return false
-	var local := _actor_local_on_deck(peer_id)
-	var bunk := _nearest_free_bunk(local)
-	if bunk < 0:
-		return false
-	sleepers[peer_id] = {"bunk": bunk, "seconds": 0.0}
-	if peer_id == occupant:
-		# Mientras duerme no está de pie: la sincronización y la pose usan la
-		# litera exacta. Al despertar volverá al pasillo junto a esa litera.
-		occupant_standing = false
-	else:
-		crew_offsets.erase(peer_id)
-	_send_state()
-	return true
-
-
 func _bunk_aisle_position(bunk: int) -> Vector3:
 	var aisle_x := signf(BUNK_POS[clampi(bunk, 0, BUNKS - 1)].x) * .16
 	var z: float = BUNK_POS[clampi(bunk, 0, BUNKS - 1)].z
 	return Vector3(aisle_x, boat_deck_height(Vector2(aisle_x, z)), z)
-
-
-func wake_up(peer_id: int) -> bool:
-	if not sleepers.has(peer_id):
-		return false
-	var data = sleepers[peer_id]
-	sleepers.erase(peer_id)
-	var bunk := int(data.get("bunk", 0)) if data is Dictionary else 0
-	if peer_id == occupant:
-		occupant_standing = true
-		_stand_offset = _bunk_aisle_position(bunk)
-	elif has_crew(peer_id):
-		crew_offsets[peer_id] = _bunk_aisle_position(bunk)
-	_send_state()
-	return true
-
-
-func is_sleeping_aboard(peer_id: int) -> bool:
-	return sleepers.has(peer_id)
-
-
-func _tick_sleepers(delta: float) -> void:
-	if sleepers.is_empty():
-		return
-	for peer_id in sleepers.keys():
-		var data = sleepers[peer_id]
-		if not data is Dictionary:
-			continue
-		if not carries(int(peer_id)):
-			wake_up(int(peer_id))
-			continue
-		data["seconds"] = float(data.get("seconds", 0.0)) + delta * SLEEP_RATE
-
-
-func _sync_sleepers() -> void:
-	var actor = world.get("player")
-	if not is_instance_valid(actor) or not actor.has_method("start_sleep"):
-		return
-	# Boat snapshots may overtake the reliable inventory restore. Default
-	# full rest must not wake a reclaimed sleeper before their stats arrive.
-	if restored_riders.has(local_peer()) and world.get("_restored_player_id") != local_peer():
-		_local_bunk = false
-		return
-	var in_bunk := carries(local_peer()) and sleepers.has(local_peer())
-	if in_bunk != _local_bunk:
-		_local_bunk = in_bunk
-		if in_bunk:
-			actor.start_sleep(actor.global_position, true)
-			if actor.is_sleeping and actor.has_signal("notice"):
-				actor.notice.emit(GameLang.t("Durmiendo en la litera... pulsa D para despertar.", "Sleeping in the bunk... press D to wake up."))
-		elif actor.is_sleeping:
-			actor.stop_sleep()
-	elif in_bunk and not actor.is_sleeping:
-		deck_command("wake")
 
 
 # ========================================================== pesca y cocina
@@ -1920,38 +1706,6 @@ func passage_speed_estimate() -> float:
 	return clampf(Wind.mean(world, Wind.seconds()).x * .20, 0.9, 2.0)
 
 
-func accept_input(sender: int, axis: Vector2) -> void:
-	if not _authority() or not carries(sender) or sleepers.has(sender) or not axis.is_finite():
-		return
-	var feet := standing_offset(sender)
-	if not feet.is_finite():
-		if sender == occupant and not anchored and absf(axis.x) <= 1.0 and absf(axis.y) <= 1.0:
-			super(sender, axis)
-		return
-	if not boat_local_walkable(axis):
-		return
-	var current := Vector2(feet.x, feet.z)
-	var target := axis
-	# A 10 Hz packet is an absolute point, never a helm axis or an exit.
-	# Budget by berth and elapsed time, allowing jitter but not a teleport
-	# across the deck or a burst of packets to bypass the walking speed.
-	var remote := _networked() and sender != local_peer() and _bot_proxy(sender) == null
-	var seat := crew.find(sender)
-	var now := Time.get_ticks_msec() * .001
-	var rate := PlayerController.BOAT_WALK_SPEED * 1.35
-	var credit := clampf((now - float(_walk_time.get(seat, now - .3))) * rate, 0.0, .60)
-	if remote:
-		target = current.move_toward(target, credit)
-	var next := clamp_boat_local_move(current, target)
-	if remote:
-		_walk_time[seat] = now - maxf(0.0, credit - current.distance_to(next)) / rate
-	var offset := Vector3(next.x, boat_deck_height(next), next.y)
-	if sender == occupant:
-		_stand_offset = offset
-	else:
-		crew_offsets[sender] = offset
-
-
 # ================================================================ acciones
 func deck_command(action: String) -> void:
 	if action in ["galley", "troll"]:
@@ -2071,15 +1825,6 @@ func deck_controls() -> PackedStringArray:
 		controls.append(GameLang.t("E: levantarse y caminar", "E: stand up and walk"))
 	controls.append(GameLang.t("K: bodega · Tab: inventario", "K: hold · Tab: inventory"))
 	return controls
-
-
-func compass_heading() -> float:
-	# The bow is +Z, whereas north in SeaWind and on the map is -Z.
-	return atan2(global_basis.z.x, -global_basis.z.z)
-
-
-func heading_degrees() -> int:
-	return posmod(roundi(rad_to_deg(compass_heading())), 360)
 
 
 func sailing_status() -> Dictionary:
@@ -2399,39 +2144,6 @@ func save_state() -> Dictionary:
 				"seconds": float(data.get("seconds", 0.0))})
 	saved["large_sleepers"] = sleep_data
 	return saved
-
-
-func rider_save_state(peer_id: int) -> Dictionary:
-	var saved := super(peer_id)
-	if not saved.is_empty() and sleepers.has(peer_id):
-		saved["bunk"] = int(sleepers[peer_id].bunk)
-		saved["sleep_seconds"] = float(sleepers[peer_id].get("seconds", 0.0))
-	return saved
-
-
-func restore_rider(peer_id: int, saved: Dictionary) -> bool:
-	var bunk := int(saved.get("bunk", -1))
-	if bunk < -1 or bunk >= BUNKS or (bunk >= 0 and bool(saved.get("standing", false))):
-		return false
-	if bunk >= 0:
-		for id in sleepers:
-			if id != peer_id and int(sleepers[id].bunk) == bunk:
-				return false
-	if not super(peer_id, saved):
-		return false
-	if bunk >= 0:
-		sleepers[peer_id] = {"bunk": bunk, "seconds": maxf(0.0, float(saved.get("sleep_seconds", 0.0)))}
-		_sync_authoritative_position()
-	return true
-
-
-func rebind_rider(previous: int, peer_id: int) -> void:
-	if not _authority() or previous == peer_id or not carries(previous):
-		return
-	if sleepers.has(previous):
-		sleepers[peer_id] = sleepers[previous]
-		sleepers.erase(previous)
-	super(previous, peer_id)
 
 
 func restore_state(state: Dictionary, actor: Node3D = null) -> void:

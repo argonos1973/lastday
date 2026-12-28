@@ -136,7 +136,7 @@
   }
   #mapWest, #mapMine, #mapLince, #mapTown, #mapAirport { color: #ffda97; border-color: #8c744d; }
   #mapSouth, #mapNorth, #mapRange, #mapHigh, #mapPlains { color: var(--accent); border-color: #365845; }
-  #mapBeach, #mapDam, #mapRiver, #mapMarsh, #mapOcean, #mapIsland { color: #aedff1; border-color: #2f6372; }
+  #mapBeach, #mapDam, #mapRiver, #mapMarsh, #mapSalinas, #mapOcean, #mapIsland { color: #aedff1; border-color: #2f6372; }
   .map-btn[aria-pressed="true"] { background: #294237; box-shadow: inset 0 -2px currentColor; }
   .map-btn:hover { border-color: var(--accent); color: var(--accent); }
   .map-ctl { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 10px; }
@@ -362,8 +362,8 @@
       <button class="map-btn" id="mapFit" data-region="world" title="Fit whole map">World</button>
       <button class="map-btn" id="mapNorth" data-region="norte" title="From the Summit road to the refuge and from the lake to the sea">North Valley</button>
       <button class="map-btn" id="mapRange" data-region="cordillera" title="From the refuge to Valdebruma dam via the mines">North Range</button>
-      <button class="map-btn" id="mapMine" data-region="minas" title="Show both entrances, the gallery and the helipad">Mines</button>
-      <button class="map-btn" id="mapLince" data-region="lince" title="Air base approaches, helipads and motor pool">Lince Air Base</button>
+      <button class="map-btn" id="mapMine" data-region="minas" title="La Veta: entrance, three levels down to -60 m and four working faces">Mines</button>
+      <button class="map-btn" id="mapLince" data-region="lince" title="Air base approaches, tower, tents, helipads and motor pool">Lince Air Base</button>
       <button class="map-btn" id="mapHigh" data-region="observatorio" title="High trail from the coast past the lodges to the observatory">Observatory</button>
       <button class="map-btn" id="mapWest" data-region="valdebruma" title="From the Summit through the western valley to the reservoir">Valdebruma</button>
       <button class="map-btn" id="mapDam" data-region="embalse" title="Show the reservoir and lock">Dam and San Miguel</button>
@@ -371,10 +371,12 @@
       <button class="map-btn" id="mapSouth" data-region="sur" title="Show the southern farms">South Valley</button>
       <button class="map-btn" id="mapBeach" data-region="costa" title="Show the beach from the east pier to the south end of the valley">South coast</button>
       <button class="map-btn" id="mapPlains" data-region="llanuras" title="Roads from the reservoir and farms to Salinas">Plains</button>
+      <button class="map-btn" id="mapTejeras" data-region="tejeras" title="Farm road junction, village square, houses and pump">Las Tejeras</button>
       <button class="map-btn" id="mapTown" data-region="ferrera" title="Industrial town and foundry">La Ferrera</button>
-      <button class="map-btn" id="mapAirport" data-region="aeropuerto" title="La Vega Airport, hangars and terminal">Airport</button>
+      <button class="map-btn" id="mapAirport" data-region="aeropuerto" title="La Vega: runway, hangars, terminal, tower and tents">Airport</button>
       <button class="map-btn" id="mapMarsh" data-region="pantano" title="Levee, water access and shelters">Marsh</button>
-      <button class="map-btn" id="mapOcean" data-region="archipielago" title="All eleven islands and East Pier">Archipelago</button>
+      <button class="map-btn" id="mapSalinas" data-region="salinas" title="Beach access and Gelliswick's home pier">Salinas</button>
+      <button class="map-btn" id="mapOcean" data-region="archipielago" title="All eleven islands and both piers">Archipelago</button>
       <select class="map-btn" id="mapIsland" aria-label="Zoom to an island"><option value="">Select island</option></select>
       <label title="Auto-frame living players and bots"><input type="checkbox" id="mapAutoChk" />Auto</label>
     </div>
@@ -392,7 +394,9 @@
       <span><i class="dot" style="background:#59b6ca"></i> Water</span>
       <span><i class="dot" style="background:#dab47a"></i> Road</span>
       <span><i class="dot" style="background:#74e8f8"></i> Water pump</span>
-      <span><i class="dot" style="background:#f2bc6f;border-radius:0"></i> Mine &middot; Dashed gallery</span>
+      <span><i class="dot" style="background:#f2bc6f;border-radius:0"></i> Mine entrance &middot; Dashed galleries</span>
+      <span><i class="dot" style="background:#ff996e"></i> Working face</span>
+      <span><i class="dot" style="background:#daec90;clip-path:polygon(50% 0,100% 100%,0 100%);border-radius:0"></i> Military tent</span>
       <span><i class="dot" style="background:#355f3d"></i> Islands</span>
       <span><i class="dot" style="background:#52d18a"></i> Bot Shelter</span>
       <span><i class="dot" style="background:#4fc3f7"></i> ET-071 military helicopters</span>
@@ -401,7 +405,7 @@
       <span><i class="dot" style="background:#74ebe0"></i> Jeep / Pickup / Van</span>
       <span><i class="dot" style="background:#ff9653;border-radius:0"></i> Fuel</span>
       <span><i class="dot" style="background:#e1b87b;border-radius:0"></i> Lodge</span>
-      <span><i class="dot" style="background:#83d9ff"></i> Rowboat / Sailboat</span>
+      <span><i class="dot" style="background:#83d9ff"></i> Rowboat / Sailboat / Fishing boat</span>
       <span><i class="dot" style="background:#f3bb57"></i> Buoy</span>
       <span>H &middot; Helipad</span>
     </div>
@@ -424,8 +428,8 @@
 <div class="bots-grid" id="botsContainer"></div>
 
 <script src="./bot_plans.js"></script>
-<script src="./coast_map_features.js?v=archipielago-5"></script>
-<script src="./coast_map_overlay.js?v=flota-6"></script>
+<script src="./coast_map_features.js?v=veta-1"></script>
+<script src="./coast_map_overlay.js?v=veta-1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -684,7 +688,7 @@ function renderMap(data) {
   const northDetail = ["norte","cordillera","minas","lince","observatorio"].includes(mapView?.region);
   canvas.classList.toggle("north-detail", !mapAuto && northDetail);
   canvas.classList.toggle("atlas", !mapAuto && (!mapView || mapView.fit || mapView.tall ||
-    ["llanuras","ferrera","aeropuerto","pantano","archipielago"].includes(mapView.region) || !!mapView.region?.startsWith("isla-")));
+    ["llanuras","tejeras","ferrera","aeropuerto","pantano","salinas","archipielago"].includes(mapView.region) || !!mapView.region?.startsWith("isla-")));
   const cssW = Math.round(canvas.clientWidth), cssH = Math.round(canvas.clientHeight);
   if (cssW > 0 && canvas.width !== cssW) canvas.width = cssW;
   if (cssH > 0 && canvas.height !== cssH) canvas.height = cssH;
@@ -723,7 +727,7 @@ function renderMap(data) {
   if (mapAuto) mapView = actors.length ? autoMapView(mapWorldExt, actors, aspect) : frame;
   else if (mapView?.region && typeof coastMapRegion === "function") {
     const points = coastMapRegion(mapView.region);
-    const pad = mapView.region === "lince" ? 24 : mapView.region === "minas" || mapView.region.startsWith("isla-") ? 30 : 60;
+    const pad = ["lince","tejeras"].includes(mapView.region) ? 24 : mapView.region === "minas" || mapView.region.startsWith("isla-") ? 30 : 60;
     mapView = points ? {...autoMapView(mapWorldExt, points, aspect, pad), region:mapView.region} : null;
   }
   if (!mapView?.halfSpan || mapView.fit) mapView = { ...frame, fit:true };
@@ -767,7 +771,7 @@ function renderMap(data) {
 
   if (typeof drawWestLandmarks === "function") drawWestLandmarks(ctx, toScreen);
   if (typeof drawNorthLandmarks === "function") drawNorthLandmarks(ctx, toScreen);
-  if (typeof drawSouthLandmarks === "function") drawSouthLandmarks(ctx, toScreen);
+  if (typeof drawSouthLandmarks === "function") drawSouthLandmarks(ctx, toScreen, data.ruins);
   if (typeof drawBoats === "function") drawBoats(ctx, toScreen, data.boats);
 
   // Fixed world landmarks (summit military base, etc.): golden triangle

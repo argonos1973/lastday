@@ -13,6 +13,16 @@ const South = preload("res://scripts/SouthTerrain.gd")
 class Hiker extends PlayerController:
 	func _capture_mouse() -> void: pass
 
+	func press(code: Key) -> void:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = true
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_input(event)
+		get_parent()._input(event)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
 func run() -> void:
 	if DisplayServer.get_name() == "headless":
 		push_error("NorthValleyClientRegression requires a renderer")
@@ -55,6 +65,28 @@ func run() -> void:
 		check(west_valley != null and west_valley.get_node_or_null("Relief_%d_-1" % column) == null,
 			"Valdebruma's old northern apron does not overlap column "+str(column))
 	check(world.has_node("NorthMine/Tejo") and world.has_node("NorthMineApron"),"Mine shell and landing marker are visible")
+	var mine := world.get_node("NorthMine")
+	for model in ["PitHead","PitTrack","PitSet","PitLines","VentStation","PitWinch","PitChest","OreTub","OreChute"]:
+		check(mine.has_node(model),"Mine model: "+model)
+	for item: String in ["lamp","helmet","boots","pick","ration","bottle","stone"]:
+		var id := "north_mine_"+item
+		var node := world.get_node_or_null("Pickup_"+id)
+		check(node != null,"Visible mine pickup: "+item)
+		if node:
+			var box := NodeUtils.compute_node_world_aabb(node)
+			var p: Vector3 = world.world_actions_by_id[id].position
+			check(absf(box.position.y-p.y+.05)<.02 and Vector2(box.get_center().x-p.x,box.get_center().z-p.z).length()<.04,
+				"Mine pickup over its own support: "+item+" at "+str(box))
+	if "--mine" in OS.get_cmdline_user_args():
+		var lens := Camera3D.new()
+		world.add_child(lens)
+		world.player = lens
+		lens.make_current()
+		await _mine_previews(world,lens,_preview_output())
+		await _mine_action(world,lens,_preview_output())
+		print("MINE_CLIENT failures=",failures)
+		quit(int(failures>0))
+		return
 	_check_banks(world,valley._sedges,west_valley._sedges)
 	_check_understory(world)
 	_check_meadow_cover(world)
@@ -420,10 +452,6 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 		["collado-costa",Vector3(500,126,-1200),Vector3(520,110,-1148)],
 		["paso-lago",Vector3(-595,76,-1202),Vector3(-708,71,-1196)],
 		["collado-oeste",Vector3(-820,127,-1090),Vector3(-1076,93,-1100)],
-		["minas",Pass.MINE+Vector3(50,47,78),Pass.MINE+Vector3(0,1,0)],
-		["bocamina",Pass.MINE+Vector3(23,2.2,14),Pass.MINE+Vector3(24,2,0)],
-		["galeria",Pass.MINE+Vector3(24,1.75,-5.5),Pass.MINE+Vector3(24,1.35,-22)],
-		["crucero",Pass.MINE+Vector3(16,1.7,-40),Pass.MINE+Vector3(-4,1.4,-40)],
 		["paso-presa",Vector3(-3691,99,-590),Vector3(-3675,69,-728)],
 		["presa",Vector3(-3681,54.8,18),Vector3(-3681,53,0)],
 		])
@@ -436,6 +464,140 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 		for i in 12:
 			await process_frame
 		await _capture(world,camera,out,view[0],view[1],view[2],4)
+	await _mine_previews(world,camera,out)
+
+func _mine_previews(world, camera: Camera3D, out: String) -> void:
+	if out.is_empty():
+		return
+	DirAccess.make_dir_recursive_absolute(out)
+	var views := [
+		["minas",Vector3(58,39,71),Vector3(7,3,5)],
+		["castillete",Vector3(26,3.6,23),Vector3(13,6,6)],
+		["bocamina",Vector3(21.4,2.2,14.6),Vector3(24,2,0)],
+		["equipo",Vector3(26.9,2,7.9),Vector3(28.3,1.02,6.27)],
+		["galeria",Vector3(24.65,1.85,-4),Vector3(24,1.7,-14)],
+		["rampa",Vector3(23.05,-1.37,-28),Vector3(24,-5.05,-45)],
+		["nivel-1",Vector3(24.8,-18.3,-105),Vector3(24,-17.9,-117)],
+		["crucero",Pass.LEVELS[0]+Vector3(-1.6,2.1,5.9),Pass.LEVELS[0]+Vector3(0,1.74,0)],
+		["herramientas",Pass.BENCHES[1]+Vector3(-1.4,2,2.2),Pass.BENCHES[1]+Vector3(0,1,0)],
+		["taller",Pass.FACES[0]+Vector3(-4,1.81,.4),Pass.FACES[0]+Vector3(2,1.8,-.84)],
+		["nivel-2",Pass.LEVELS[1]+Vector3(6.7,2.13,-1.2),Pass.LEVELS[1]+Vector3(0,1.9,1.11)],
+		["carga",Pass.LEVELS[1]+Vector3(2.15,1.86,-2.2),Pass.LEVELS[1]+Vector3(-2.65,2.3,3.71)],
+		["nivel-3",Pass.LEVELS[2]+Vector3(.4,1.81,5.83),Pass.LEVELS[2]+Vector3(-.63,1.82,0)],
+		["torno",Pass.FACES[2]+Vector3(-1.1,1.86,2.5),Pass.FACES[2]+Vector3(1.2,1.54,-3)],
+		["frente",Pass.FACES[3]+Vector3(2.12,2.43,4.91),Pass.FACES[3]+Vector3(0,2,-1.6)],
+		["regreso",Pass.LEVELS[1]+Vector3(3.4,1.9,-.45),Pass.LEVELS[1]+Vector3(15,2.5,0)],
+		["salida",Vector3(24,1.75,-9),Vector3(24,1.9,2)],
+	]
+	for night in [false,true]:
+		world.day_cycle.time_of_day = 23 if night else 12
+		world.day_cycle._update_lighting()
+		for view in views:
+			if night and not view[0] in ["bocamina","rampa","frente","castillete","nivel-2"]:
+				continue
+			var focus: Vector3 = Pass.MINE+view[1]
+			world._north_landscape.follow(focus,Vector3.ZERO)
+			await _drain_sectors(world._north_landscape._sectors)
+			await _capture(world,camera,out,view[0]+("-noche" if night else ""),focus,Pass.MINE+view[2],6)
+	world.day_cycle.time_of_day = 12
+	world.day_cycle._update_lighting()
+
+func _mine_action(world: World, lens: Camera3D, out: String) -> void:
+	for i in Pass.FACES.size():
+		var vein: WorldAction = world.world_actions_by_id.get("north_mine_vein_%d"%(i+1))
+		check(vein != null and vein._mesh_instance != null and vein._mesh_instance.is_visible_in_tree(),
+			"Visible working face %d"%(i+1))
+		if vein and not out.is_empty():
+			await _capture(world,lens,out,"veta-%d"%(i+1),vein.to_global(Vector3(0,1.86,5.6)),
+				vein.to_global(Vector3(0,1.5,0)))
+	var face: WorldAction = world.world_actions_by_id.north_mine_vein_1
+	var frame := face.global_transform
+	var actor := Hiker.new()
+	world.player = actor
+	world.add_child(actor)
+	actor.set_physics_process(false)
+	actor.set_process_input(false)
+	actor.stats.set_process(false)
+	actor.global_transform = frame.translated_local(Vector3(0,-.02,1.56))
+	actor.inventory.items = [world._item_from_pickup(world.world_actions_by_id.north_mine_pick)]
+	actor._select_held_item(0)
+	world._create_audio()
+	world._create_hud()
+	actor.camera.make_current()
+	await physics_frame
+	actor._update_walk_motion(.1,0)
+	actor.camera.look_at(frame*Vector3(0,1.1,0))
+	actor._update_interaction_prompt()
+	check(actor._get_interaction_target()==face and world.hud.prompt_label.text.contains("[F]"),
+		"Reach the vein with the gameplay camera")
+	actor.press(KEY_F)
+	await process_frame
+	check(actor._get_current_anim()==PlayerController.MINING_CLIP and world.audio_system.action_player.playing
+		and world.audio_system.action_player.stream.resource_path==AudioSystem.PICKAXE_STRIKES,
+		"The miner swings to the dedicated strike recording")
+	var started := Time.get_ticks_msec()
+	var captured := false
+	world.hud.hide()
+	lens.global_position = frame*Vector3(2.45,1.8,2.58)
+	lens.look_at(frame*Vector3(0,1.5,.85))
+	lens.make_current()
+	while actor._interact_busy and Time.get_ticks_msec()-started<9000:
+		await process_frame
+		actor._update_walk_motion(root.get_process_delta_time(),0)
+		if not out.is_empty() and not captured and actor.third_person_animation_player.current_animation_position >= .55:
+			captured = true
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png(out.path_join("picando.png"))
+	var pile: WorldAction = world.world_actions_by_id.get("north_mine_pile_1")
+	check(pile != null and face.depleted and not face._mesh_instance.is_visible_in_tree(),
+		"The slab disappears, leaving a single actionable pile")
+	if not pile:
+		return
+	actor.camera.make_current()
+	world.hud.show()
+	for count in [4,2]:
+		if count == 2:
+			actor.press(KEY_K)
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var make: Button
+			for button: Button in world.hud.craft_panel_items.find_children("*","Button",true,false):
+				if button.get_meta("recipe",{}).get("output",{}).get("name")=="Piedra afilada":
+					make = button
+			var ready := make != null and make.is_visible_in_tree() and not make.disabled
+			check(ready,"K offers a sharp stone with four stones on the ground")
+			if not ready:
+				return
+			if not out.is_empty():
+				root.get_texture().get_image().save_png(out.path_join("fabricar.png"))
+			make.pressed.emit()
+			await process_frame
+			check(not world.hud.craft_panel_visible and actor._local_action_pending,"Start work from the recipe card")
+			var wait := create_timer(4)
+			while actor.is_performing_interruptible_action() and wait.time_left>0:
+				await process_frame
+				actor._update_walk_motion(root.get_process_delta_time(),0)
+			check(world._dropped_items.filter(func(d): return d.name=="Piedra afilada").size()==1,
+				"Make one sharp stone beside the vein")
+		await physics_frame
+		actor.camera.look_at(pile.position)
+		actor._update_interaction_prompt()
+		await RenderingServer.frame_post_draw
+		var rocks := []
+		NodeUtils.collect_mesh_instances(world.get_node("Pickup_"+pile.action_id),rocks)
+		var visible := rocks.filter(func(rock): return rock.is_visible_in_tree()).size()
+		var text: String = world.hud.prompt_label.text
+		print("MINE_HUD stones=",visible," text=",text)
+		check(visible==count and text.contains("x%d"%count) and text.contains("[C]"),
+			"The visible pile and HUD agree before and after crafting")
+		if not out.is_empty():
+			root.get_texture().get_image().save_png(out.path_join("piedras-%d.png"%count))
+	actor.press(KEY_C)
+	var deadline := create_timer(4)
+	while actor._interact_busy and deadline.time_left>0:
+		await process_frame
+	check(actor.inventory.get_item_count("Piedra")==2 and world.is_action_depleted("north_mine_pile_1"),
+		"Collect only the remaining stones with C")
 
 
 func _flight_streaming(world: World, valley) -> void:

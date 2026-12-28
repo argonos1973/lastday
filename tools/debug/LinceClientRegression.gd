@@ -10,6 +10,11 @@ const Instruments = preload("res://scripts/HelicopterInstruments.gd")
 const STEP := 1.0/60.0
 var output := ""
 
+class TrunkHUD extends Control:
+	var chat_open := false
+	var inventory_visible := false
+	var craft_panel_visible := false
+
 func run() -> void:
 	if DisplayServer.get_name()=="headless":
 		push_error("Run LinceClientRegression with a renderer")
@@ -101,6 +106,7 @@ func run() -> void:
 	await physics_frame
 	await _controls(actor,panel,heli,truck)
 	await _civilians(world,actor,camera)
+	await _netting(world,actor,camera)
 	await _blast(world,actor,camera)
 	await _wash(world,camera)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -348,13 +354,131 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_key(actor,KEY_1)
 	actor._boat_prompt_timer = 0
 	await _frame("driver")
+	_key(actor,KEY_G)
 	_key(actor,KEY_F)
-	check(actor.rowing_boat==truck,"Do not jump out at speed")
+	check(actor.rowing_boat==truck and truck.occupant==1,"Do not jump out or abandon the wheel at speed")
 	truck.accept_input(1,Vector4(0,0,0,1))
 	for i in 60:
 		truck.simulate(STEP)
+	_key(actor,KEY_G)
+	_key(actor,KEY_6)
+	await _frame("gunner")
+	check(truck.gunner_actor()==actor and not truck.occupant and "120" in panel._ammo and panel._aim.is_finite(),
+		"G from the wheel to the turret keeps the rider and opens the exterior sight")
+	if truck.gunner_actor()==actor:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		motion.relative = Vector2(305,-60)
+		actor._input(motion)
+		_button(actor,MOUSE_BUTTON_LEFT,true)
+		_button(actor,MOUSE_BUTTON_LEFT,false)
+		truck._physics_process(STEP)
+		check(truck.ammo==119 and not truck.sight and truck._shell.visible and absf(truck.aim.x)>.35,
+			"Humvee exterior mouse aim and left tap without RMB")
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_key(actor,KEY_1)
+		await _frame("gunner_bore")
+		var eye: Vector3 = truck._turret.to_global(Truck.EYE*Truck.UNIT)
+		check(eye.distance_to(actor.camera.global_position)<.01,"Camera follows the turning sight")
+		var observer := Camera3D.new()
+		truck.world.add_child(observer)
+		observer.make_current()
+		observer.fov = 34
+		actor._boat_prompt_timer = 0
+		observer.position = truck.to_global(Vector3(5.7,4.45,-3.6))
+		observer.look_at(truck.to_global(Vector3(0,3.45,.85)))
+		await _frame("gunner_mount")
+		actor.camera.make_current()
+		observer.queue_free()
+		_key(actor,KEY_G)
+		truck._physics_process(STEP)
+		check(truck.occupant==1 and not truck.gunner_id() and not truck._trigger,"Return to the wheel releases trigger")
 	_key(actor,KEY_F)
 	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Stop and dismount with F")
+	var world: World = truck.world
+	actor.position = truck.to_global(Vector3(0,0,4.65))
+	world.hud = TrunkHUD.new()
+	root.add_child(world.hud)
+	world.hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	actor.inventory.add_item(Item.create("Tronco","resource",1.2,2,0.0))
+	var key := InputEventKey.new()
+	key.keycode = KEY_K
+	key.pressed = true
+	world._input(key)
+	check(world._backpack_action==truck and "[K]" in truck.get_interaction_text(actor),"Rear prompt opens the Humvee trunk")
+	_double_click_log(world._backpack_panel)
+	await _frame("trunk")
+	check(is_equal_approx(truck.hold_weight(),1.2) and actor.inventory.get_item_count("Tronco")==1,"Move one unit to the trunk")
+	_double_click_log(world._backpack_panel)
+	world._input(key)
+	check(truck.hold_items.is_empty() and actor.inventory.get_item_count("Tronco")==2 and world._backpack_panel==null,"Take back the same unit and close with K")
+	world.hud.queue_free()
+	world.hud = null
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _double_click_log(panel: Control) -> void:
+	for card in panel.find_children("*","PanelContainer",true,false):
+		if card.gui_input.has_connections() and card.find_children("*","Label",true,false).any(
+				func(label): return "Tronco" in label.text):
+			var click := InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.double_click = true
+			click.pressed = true
+			card.gui_input.emit(click)
+			return
+	check(false,"Missing log in the visible container")
+
+func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
+	camera.make_current()
+	for craft in [world.helicopters.apache_1,world.rescue_helicopter,world.ground_vehicles.humvee_2,
+			world.ground_vehicles.jeep_1,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:
+		craft.set_physics_process(false)
+		for tick in 180:
+			if craft.rpm==0:
+				break
+			craft.simulate(STEP)
+		actor.position = craft.to_global(craft._exit_spots[0])
+		world._update_forest_visibility()
+		var keys: bool = craft.vehicle_kind == "apache"
+		if keys:
+			# VisualPlayer normally freezes the animation clock. Let the actual
+			# forage clip finish so F isn't consumed as a cancellation.
+			actor.set_physics_process(true)
+			actor.inventory.add_item(Item.create("Linterna","tool",.3))
+			actor.flashlight_charge = 90
+			_key(actor,KEY_L)
+			check(actor.flashlight.visible,"Without a net L still lights the way beside a vehicle")
+			_key(actor,KEY_L)
+			actor.inventory.add_item(Item.create("Tela de camuflaje","material",.8))
+			_key(actor,KEY_L)
+			check(not actor.flashlight.visible,"Covering the Apache must not switch on the flashlight")
+			await create_timer(2.6).timeout
+			check(not world._player_has_camo_net(actor),"L uses one net")
+		else:
+			craft.set_camo(true)
+		if not craft.camo:
+			actor.set_physics_process(false)
+			check(false,"Cannot drape parked "+craft.boat_id)
+			continue
+		var door: Vector3 = craft._exit_spots[0]
+		actor.position = craft.to_global(door+Vector3.RIGHT*signf(door.x)*1.8)
+		check(actor._nearby_rowboat()==craft and "[F]" in craft.get_interaction_text(actor),"Reach net from outside "+craft.boat_id)
+		check(craft._net_cover.is_visible_in_tree() and not craft.try_board(1) and craft.save_state().camo,
+			"Visible net blocks boarding and survives in save: "+craft.boat_id)
+		camera.fov = 41
+		camera.position = craft.to_global(Vector3(7,5.2,-8) if craft.road_vehicle else Vector3(17,12,-15))
+		camera.look_at(craft.to_global(Vector3(0,1.6,0) if craft.road_vehicle else Vector3(0,3,1.5)))
+		await _frame("net_"+craft.vehicle_kind)
+		if craft.vehicle_kind == "van":
+			check(craft.camper and craft._door.position.is_zero_approx(),"Shut the camper door under the net")
+		if keys:
+			check(not actor.is_performing_interruptible_action(),"Covering action finished")
+			_key(actor,KEY_F)
+			await create_timer(2.6).timeout
+			actor.set_physics_process(false)
+			check(actor.inventory.get_item_count("Tela de camuflaje")==1 and actor.rowing_boat==null,"F recovers a single net without boarding")
+		else:
+			craft.set_camo(false)
+		check(not craft.camo and craft._net_cover==null,"Recover net: "+craft.boat_id)
 
 func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
 	for car in [world.ground_vehicles.jeep_1,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:

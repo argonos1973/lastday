@@ -1,6 +1,8 @@
 # Un dia mas
 
-Prototipo jugable en Godot 4.x de supervivencia single player sin zombies.
+Juego de supervivencia sin zombies en Godot 4.7, en solitario o en multijugador con servidor dedicado.
+
+[Mapa y rutas](docs/AMPLIACION_MAPA.md) | [Helicopteros y coches](docs/HELICOPTERO.md) | [Pesquero y veleros](docs/VELERO.md)
 
 ## Como abrirlo
 
@@ -23,11 +25,15 @@ Opcion desde Godot:
 - Shift: correr
 - Ctrl: agacharse
 - F: interactuar
-- L: linterna personal
+- L: linterna personal. Si aparece la opcion de cubrir un vehiculo con tela, L la coloca y F la retira desde fuera.
+- Apache: 6 para ver desde fuera, raton para apuntar y clic izquierdo para disparar. El zoom con el boton derecho es opcional.
+- Humvee: G para pasar a la torreta o dejarla. K abre el maletero con el vehiculo parado, desde dentro o junto al porton.
+- R en un vehiculo: repostar en una estacion o usar la reserva, en tierra y en parado.
 - I o Tab: mostrar u ocultar inventario
 - T o Enter: abrir el chat. [Hablar con los supervivientes](docs/CHAT_SUPERVIVIENTES.md)
 - V: voz entre jugadores humanos, nunca con bots
-- A bordo de un velero, 0 oculta o muestra el panel de viento.
+- En los veleros y el pesquero, 0 oculta o muestra los instrumentos.
+- Gelliswick: en el muelle de Salinas, F junto a la escalerilla de popa. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guia del pesquero](docs/VELERO.md#gelliswick)
 - Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.
 - Aurora: E para dejar el timon, Mayus+F para pescar a popa, C junto al fogon y Tab para comer. [Guia de los veleros](docs/VELERO.md)
 - R: cambiar el objeto visible en la mano
@@ -35,13 +41,16 @@ Opcion desde Godot:
 - Escape: liberar o capturar el raton
 - Q: salir del juego
 
-## Lo que incluye esta primera entrega
+## Mundo y supervivencia
 
 - Movimiento 3D con camara controlada por raton.
 - Estadisticas de supervivencia: salud, hambre, sed, energia y temperatura.
 - Inventario por slots con peso, objetos iniciales y uso de comida, agua y vendas.
 - Loot escaso en armarios, cajas, mochilas, coches y edificios.
-- Mapa de prueba con refugio, cinco casas con tejados, puertas, interiores detallados, carretera, bosque mas denso, gasolinera, comisaria, punto de radio, coches abandonados, vallas, postes, barricadas, chatarra, arbustos, hierba, grietas, nubes y cielo procedural.
+- Base Lince y aeropuerto de La Vega: entra por la puerta TWR y sube los 80 peldaños hasta la cabina. Cada recinto tiene una armería y una tienda de intendencia con botín compartido.
+- Mina La Veta: una sola entrada, tres niveles y cuatro frentes hasta 60 m bajo la bocamina. Equipa el pico del primer nivel y pulsa `F` frente a una veta. Usa `K` para fabricar con las piedras del suelo o `C` para recogerlas. Sigue las vías y los carteles de SALIDA para regresar.
+- 86 zonas de aparicion, cuatro bots y 90 animales. Los bots pueden pilotar los ET-071 y Apache y conducir los Humvees libres.
+- Dos muelles y once islas. En el camino de las granjas a Salinas, el desvio de Las Tejeras lleva a la plaza, la fuente y cinco edificios con provisiones.
 - Ciclo de dia y noche de 10 minutos reales.
 - Frio aumentado durante la noche.
 - Linterna que consume pilas.
@@ -58,4 +67,4 @@ Opcion desde Godot:
 
 ## Notas de diseno
 
-La escena usa geometria procedural generada por scripts para mantener el prototipo ligero. Ya no depende solo de cubos: usa terreno plano, cielo procedural, cilindros, esferas, conos y tejados triangulares. Para acercarse de verdad a un aspecto DayZ, la siguiente mejora natural es incorporar un asset pack de edificios, vegetacion, armas y vehiculos, anadir sonidos ambientales y ampliar la IA humana con armas, cobertura y rutas de patrulla mas largas.
+Las Tejeras es una escena fija de Blender con edificios intactos y en ruinas. Los impactos del Apache y del Humvee dejan marcas, derriban arboles y pueden destruir las cinco casas del pueblo. La partida conserva los danos y el rebrote del bosque al reconectar o reiniciar.

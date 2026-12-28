@@ -262,6 +262,8 @@ def main():
         "beach_width": beach_width,
         "beach": [min(p[0] for p in shore) - beach_width, north, max(p[0] for p in shore), sea[3]],
         "pier": {"pos": frontier["pier"], "pump": frontier["pier_pump"], "name_es": "Muelle Este", "name_en": "East Pier"},
+        "salinas": {**frontier["salinas"], "name_es": "Muelle de Salinas", "name_en": "Salinas Pier"},
+        "gelliswick": frontier["gelliswick"],
         "station": {"pos": frontier["station"], "half_x": 7, "half_z": 5, "name_es": "Comisaría Marítima", "name_en": "Maritime Police Station"},
         "islands": islands,
         "buoys": frontier["buoys"],

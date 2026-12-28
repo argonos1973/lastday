@@ -81,10 +81,18 @@ void fragment() {
 		pigment *= (.78 + .51 * grit) * (1. - .37 * gap);
 		rough = .53 + grit * .32;
 		relief = .004 * (grit - gap);
-	} else {
+	} else if (finish < 9.5) {
 		float stripe = fract((UV.x + UV.y) * 1.69);
 		float yellow = mix(.5, smoothstep(.47,.52,stripe), near_detail);
 		pigment = mix(vec3(.115,.132,.127), paint, yellow) * (.72 + .63 * grit);
+	} else {
+		float field = texture(oxidation, p * .135).g + .34 * grit;
+		vec2 weave = abs(fract(UV * 12.) - .5);
+		float thread = smoothstep(.43,.49,max(weave.x,weave.y)) * near_detail;
+		float blotch = smoothstep(.47,.51,field) + smoothstep(.63,.68,field);
+		pigment *= (.67 + .18 * blotch + .27 * grit + .12 * thread) * (1. - damp * .41);
+		relief = .005 * (grit + thread * .17);
+		rough = .96;
 	}
 	// Derive close-up relief in view space, including on curved metal and logs.
 	vec3 du = dFdx(VERTEX), dv = dFdy(VERTEX);

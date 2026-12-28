@@ -94,7 +94,10 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 		heli.accept_input(1,Vector4.ZERO)
 		for step in 60:
 			heli.simulate(STEP)
-		check(heli.accept_gunner(1,Vector2(.1,-.68),true),"Pilot operates turret")
+		# The middle pad now faces the cargo between the supply tents.
+		var freight := Site.ORIGIN+Vector3(-7,0,-49)
+		var angles := heli._bearing(heli.to_local(freight+Vector3(1.4,1,0))) if i==1 else Vector2(.1,-.68)
+		check(heli.accept_gunner(1,angles,true),"Pilot operates turret")
 		heli.simulate(STEP)
 		var shot := world.get_node_or_null("ApacheRound")
 		check(shot != null and heli.ammo==heli.CAPACITY-1,"One live server round")
@@ -105,8 +108,13 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 				if not contact.is_empty():
 					break
 				await physics_frame
-			check(not contact.is_empty() and contact[0][0] is StaticBody3D and absf(contact[0][1].y-pad.y)<.05,
-				"Turret pitch hits the actual apron, not a proxy or the aircraft: "+str(contact))
+			check(contact.size()==1 and contact[0][0] is StaticBody3D,"One solid impact: "+str(contact))
+			if not contact.is_empty():
+				if i==1:
+					check(contact[0][0].global_position.distance_to(freight)<.01 and contact[0][1].y>pad.y+.5,
+						"Pallet stops the shell before the ground: "+str(contact))
+				else:
+					check(absf(contact[0][1].y-pad.y)<.05,"Turret pitch hits the actual apron: "+str(contact))
 		heli.accept_gunner(1,Vector2.ZERO,false)
 		heli.accept_input(1,Vector4(0,0,0,-1))
 		for step in 500:
@@ -134,8 +142,9 @@ func _aircraft(world: World, mgr: SurvivorBotManager) -> void:
 	mgr._spawn_bot(mgr.BOT_CONFIGS[0])
 	var bot: Dictionary = mgr.bots[901]
 	bot.proxy.position = first.to_global(Site.APACHE_DOOR)
-	check(not first.reserve_for_bot(901) and not first.try_board(901) and not mgr.flight_travel._available(first,901),
-		"Explorers cannot reserve attack aircraft")
+	check(mgr.flight_travel._available(first,901) and first.reserve_for_bot(901) and first.try_board(901)
+		and first.occupant==901 and first.try_exit(901) and first.reserved_by==0,
+		"An explorer can take and release the pilot seat of a free Apache")
 	check(first.apply_hull_damage(120,2),"Live hull damage")
 	var state: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world)))
 	first.free()
@@ -226,6 +235,7 @@ func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
 			and status.helicopters.size()==6 and status.helicopters.apache_2.ammo==119,"Monitor tracks both fleets")
 		check(status.boats.size()==world.east_boats.size()+1 and status.boats.has("lake")
 			and status.boats.get("eastlarge",{}).get("kind")=="cruiser" and status.boats.get("eastsail",{}).get("kind")=="sail"
+			and status.boats.get("eastfish",{}).get("kind")=="fishing"
 			and status.boats.get("east6",{}).get("pos",[0,0,0])[2]==4696.0,"Monitor tracks the lake, coast and Salinas boats")
 		var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world)))
 		first.position = Site.parking(0)

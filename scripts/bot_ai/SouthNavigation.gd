@@ -2,11 +2,19 @@ extends RefCounted
 ## The long legs use actual road junctions. Only the level service areas need
 ## metre-scale cells for the last few metres through doors and around machinery.
 const Roads = preload("res://scripts/SouthRoutes.gd")
+const Coast = preload("res://scripts/EastCoast.gd")
 const SPACING := 8.0
 var _world: Node
 var _roads := AStar2D.new()
 var _points := PackedVector3Array()
 var _yards: Array[AStarGrid2D] = []
+
+static func _on_pier(p: Vector3) -> bool:
+	var point := Vector2(p.x,p.z)
+	return Coast.SALINAS_HEAD.has_point(point) or Coast.SALINAS_RAMP.has_point(point)
+
+static func in_corridor(p: Vector3) -> bool:
+	return Roads.in_corridor(p) or _on_pier(p)
 
 static func gateway(other: Vector3, entering := false) -> Vector3:
 	# Aim beyond the handoff when arriving from the old grid. On return
@@ -18,7 +26,14 @@ static func gateway(other: Vector3, entering := false) -> Vector3:
 func _init(world: Node) -> void:
 	_world = world
 	var ids := {}
-	for line: Array in Roads.guide().paths:
+	# Keep the footway off the terrain-cutting road network. Turn onto the
+	# centreline before the railings and stay there until the landing.
+	var paths: Array = Roads.guide().paths.duplicate()
+	var beach: Vector3 = Roads.BEACH[-1]
+	var z := Coast.SALINAS_PIER.z
+	paths.append([Vector2(beach.x,beach.z), Vector2(Coast.SALINAS_RAMP.position.x-3,z),
+		Vector2(Coast.SALINAS_HEAD.position.x,z), Vector2(Coast.SALINAS_HEAD.end.x-2,z)])
+	for line: Array in paths:
 		var prev := -1
 		for i in range(1,line.size()):
 			var a: Vector2 = line[i-1]
@@ -29,64 +44,76 @@ func _init(world: Node) -> void:
 				if not ids.has(p):
 					ids[p] = _points.size()
 					_roads.add_point(ids[p],p)
-					_points.append(Vector3(p.x,world._get_ground_height(Vector3(p.x,0,p.y)),p.y))
+					var pos := Vector3(p.x,0,p.y)
+					pos.y = world._get_exact_ground_y(p.x,p.y) if _on_pier(pos) else world._get_ground_height(pos)
+					_points.append(pos)
 				var id: int = ids[p]
 				if prev >= 0:
 					_roads.connect_points(prev,id)
 				prev = id
 	_yard(Roads.TOWN,Vector2i(184,136))
 	_yard(Roads.FIELD,Vector2i(268,112))
+	refresh_tejeras()
 	for stop: Vector3 in Roads.STOPS:
 		_yard(stop,Vector2i(29,29))
 
-func _yard(at: Vector3, half: Vector2i) -> void:
+func refresh_tejeras() -> void:
+	_yards.erase(_at(Roads.TEJERAS))
+	# The chapel's open doors leave a clear aisle between metre grid lines.
+	_yard(Roads.TEJERAS,Vector2i(46,40),.5)
+
+func _yard(at: Vector3, half: Vector2i, step := 1.0) -> void:
 	var grid := AStarGrid2D.new()
-	grid.region = Rect2i(_cell(at)-half,half*2+Vector2i.ONE)
+	grid.cell_size = Vector2.ONE*step
+	var extent := Vector2i(Vector2(half)/step)
+	grid.region = Rect2i(_cell(at,grid)-extent,extent*2+Vector2i.ONE)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
 	for blocker: Dictionary in _world.wildlife_blockers:
 		var p: Vector3 = blocker.pos
-		if absf(p.x-at.x)>half.x+12 or absf(p.z-at.z)>half.y+12:
+		if absf(p.x-at.x)>half.x+12 or absf(p.z-at.z)>half.y+12 or blocker.get("retired",false):
 			continue
 		var radius: float = blocker.radius+.79
-		var c := _cell(p)
-		var reach := ceili(radius)
+		var c := _cell(p,grid)
+		var reach := ceili(radius/step)
 		for x in range(c.x-reach,c.x+reach+1):
 			for z in range(c.y-reach,c.y+reach+1):
 				var key := Vector2i(x,z)
-				if grid.region.has_point(key) and Vector2(x-p.x,z-p.z).length_squared() < radius*radius:
+				if grid.region.has_point(key) and Vector2(x*step-p.x,z*step-p.z).length_squared() < radius*radius:
 					grid.set_point_solid(key)
 	_yards.append(grid)
 
-static func _cell(p: Vector3) -> Vector2i:
-	return Vector2i(roundi(p.x),roundi(p.z))
+static func _cell(p: Vector3, grid: AStarGrid2D) -> Vector2i:
+	return Vector2i((Vector2(p.x,p.z)/grid.cell_size).round())
 
 func _at(p: Vector3) -> AStarGrid2D:
-	var cell := _cell(p)
 	for grid in _yards:
-		if grid.region.has_point(cell):
+		if grid.region.has_point(_cell(p,grid)):
 			return grid
 	return null
 
 func _approach(grid: AStarGrid2D, p: Vector3) -> Vector2i:
-	var center := _cell(p)
+	var center := _cell(p,grid)
 	if not grid.is_point_solid(center):
 		return center
 	var best := center
 	var distance := INF
-	for x in range(center.x-2,center.x+3):
-		for z in range(center.y-2,center.y+3):
+	var reach := ceili(2.0/grid.cell_size.x)
+	for x in range(center.x-reach,center.x+reach+1):
+		for z in range(center.y-reach,center.y+reach+1):
 			var key := Vector2i(x,z)
-			var d := Vector2(x-p.x,z-p.z).length_squared()
-			if d < distance and grid.region.has_point(key) and not grid.is_point_solid(key):
+			if not grid.region.has_point(key) or grid.is_point_solid(key):
+				continue
+			var d := grid.get_point_position(key).distance_squared_to(Vector2(p.x,p.z))
+			if d < distance:
 				best = key
 				distance = d
 	return best
 
 func _local(grid: AStarGrid2D, a: Vector3, b: Vector3) -> Array:
-	if grid == null or not grid.region.has_point(_cell(a)) or not grid.region.has_point(_cell(b)):
+	if grid == null or not grid.region.has_point(_cell(a,grid)) or not grid.region.has_point(_cell(b,grid)):
 		return [b]
-	var cells := grid.get_id_path(_approach(grid,a),_approach(grid,b))
+	var cells := grid.get_point_path(_approach(grid,a),_approach(grid,b))
 	var route := []
 	for k in range(1,cells.size()):
 		var cell := cells[k]
@@ -104,7 +131,7 @@ func find_path(start: Vector3, goal: Vector3) -> Array:
 	var last := _at(goal)
 	if first != null and first == last:
 		return _local(first,start,goal)
-	if first == null and last == null and start.distance_squared_to(goal) < 24*24:
+	if first == null and last == null and start.distance_squared_to(goal) < 24*24 and not (_on_pier(start) or _on_pier(goal)):
 		return [goal]
 	var a := _roads.get_closest_point(Vector2(start.x,start.z))
 	var b := _roads.get_closest_point(Vector2(goal.x,goal.z))

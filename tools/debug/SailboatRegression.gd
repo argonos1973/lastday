@@ -794,13 +794,18 @@ func persistent_riders() -> void:
 	shirt.reduce_durability(1.0)
 	shirt.set_meta("clothing_color", Color(.25, .5, .75))
 	var cargo := [shirt.to_dict(), Item.create("Trapos", "resource", .05, 3).to_dict()]
-	for scenario in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-crew", "aurora-bunk"]:
+	for scenario: String in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-crew", "aurora-bunk",
+			"gelliswick-helm", "gelliswick-crew", "gelliswick-engine", "gelliswick-bunk"]:
 		var world := PersistentWorld.new()
 		root.add_child(world)
 		current_scene = world
 		world.net = net
 		net.players.clear()
-		var ship = load("res://scripts/LargeSailboat.gd" if scenario.begins_with("aurora") else "res://scripts/Sailboat.gd").new()
+		var hull_type := scenario.get_slice("-", 0)
+		var vessel_id: String = {"sloop":"eastsail", "aurora":"eastlarge", "gelliswick":"eastfish"}[hull_type]
+		var script_name: String = {"sloop":"Sailboat", "aurora":"LargeSailboat", "gelliswick":"Gelliswick"}[hull_type]
+		var ship = load("res://scripts/%s.gd" % script_name).new()
+		ship.boat_id = vessel_id
 		world.add_child(ship)
 		ship.set_process(false)
 		ship.set_physics_process(false)
@@ -829,7 +834,13 @@ func persistent_riders() -> void:
 			ship.accept_input(42, Vector2(-.45, -2.60))
 			check(ship.standing_offset(42).is_finite() and not ship.occupant_standing,
 				"A passenger walks independently without claiming an empty wheel")
-		elif scenario == "aurora-bunk":
+		elif scenario == "gelliswick-crew":
+			ship.crew_offsets[42] = ship.Deck.HELM
+		elif scenario == "gelliswick-engine":
+			ship.occupant_standing = true
+			ship._stand_offset = Vector3(0, ship.Deck.DECK, ship.Deck.HELM.z)
+		elif scenario.ends_with("-bunk"):
+			ship.cabin_lights = false
 			ship.sleepers[42] = {"bunk": 1, "seconds": 17.0}
 			proxy.set_meta("saved_sleeping", true)
 			ship.request_action(42, "lights_on")
@@ -863,7 +874,7 @@ func persistent_riders() -> void:
 			scenario + ": reconnect keeps the current hull position, health, and equipment")
 		check(world.restored_inventory.get(77) == cargo,
 			scenario + ": the new peer receives the worn clothing, tint and stack intact")
-		if scenario == "aurora-bunk":
+		if scenario.ends_with("-bunk"):
 			check(ship.sleepers.has(77) and not ship.sleepers.has(42) and int(ship.sleepers[77].bunk) == 1,
 				"The sleeping sailor reclaims the same bunk without duplicating its reservation")
 		var hull: Dictionary = JSON.parse_string(JSON.stringify(ship.save_state()))
@@ -876,6 +887,7 @@ func persistent_riders() -> void:
 		var vessel_script = ship.get_script()
 		ship.free()
 		ship = vessel_script.new()
+		ship.boat_id = vessel_id
 		world.add_child(ship)
 		ship.set_process(false)
 		ship.set_physics_process(false)
@@ -902,7 +914,7 @@ func persistent_riders() -> void:
 			await process_frame
 			check(world.restored_inventory.get(88) == JSON.parse_string(JSON.stringify(cargo)),
 				scenario + ": restart preserves the full inventory sent on reconnect")
-			if scenario == "aurora-bunk":
+			if scenario.ends_with("-bunk"):
 				check(ship.sleepers.has(88) and int(ship.sleepers[88].bunk) == 1,
 					"The restored bunk survives a server restart")
 			net.players.erase(88)

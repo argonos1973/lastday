@@ -21,7 +21,7 @@ RUST, WOOD, OAK, ZINC = "a05432", "94694c", "724632", "c2c4bc"
 GLAZE, PLASTER, CREAM, CHERRY = "608597", "c9c3af", "e8dfc4", "ae4731"
 PI = math.pi
 # UV2.x in frontier_works.gdshader. Only actual see-through panes need a second surface.
-FINISHES = ("Matte", "Enamel", "Alloy", "Brick", "Timber", "Window", "Sheet", "Lamp", "Tile", "Hazard")
+FINISHES = ("Matte", "Enamel", "Alloy", "Brick", "Timber", "Window", "Sheet", "Lamp", "Tile", "Hazard", "Ripstop")
 
 
 class Building(Part):

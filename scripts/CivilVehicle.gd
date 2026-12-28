@@ -12,6 +12,7 @@ var _tachometer: Node3D
 func _init(van := false) -> void:
 	super()
 	vehicle_kind = "van" if van else "pickup"
+	armed = false
 	_model_name = "Senda" if van else "Vega"
 	_model_path = "res://assets/models/props/senda.glb" if van else "res://assets/models/props/vega.glb"
 	_speed_limit = 21 if van else 25
@@ -95,7 +96,7 @@ func _detach_pilot() -> void:
 func _update_cabin() -> void:
 	if _kit:
 		_kit.visible = camper
-		_door.position = Vector3(.152,0,1.29)*UNIT if camper and landed and not destroyed else Vector3.ZERO
+		_door.position = Vector3(.152,0,1.29)*UNIT if camper and landed and not destroyed and not camo else Vector3.ZERO
 	if occupant and is_instance_valid(passenger) and passenger==world.get("player"):
 		if bunk and not passenger.is_sleeping:
 			passenger.start_sleep()

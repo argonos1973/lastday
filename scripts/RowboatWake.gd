@@ -23,6 +23,7 @@ func _ready() -> void:
 	material.shader = preload("res://shaders/rowboat_wake.gdshader")
 	material.set_shader_parameter("turbulence", preload("res://shaders/wave_field.png"))
 	material.set_shader_parameter("foam_cells", preload("res://shaders/water_foam.tres"))
+	material.set_shader_parameter("breadth", smoothstep(3.0, 6.0, wake_scale))
 	# Surface foam follows the refracting water pass, independent of mesh centers.
 	material.render_priority = 3
 	material_override = material

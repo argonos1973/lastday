@@ -442,6 +442,7 @@ const THIRD_PERSON_GATHER_ANIM_OFFSET := 4.2
 # bend sits at ~2.6s of a 4.7s clip.
 const THIRD_PERSON_INTERACT_ANIM_OFFSET := 1.55
 const THIRD_PERSON_EXTERNAL_ATTACK_ANIMATION := "AttackExternal"
+const MINING_CLIP := "external/Pickaxe"
 const THIRD_PERSON_EXTERNAL_PUNCH_ANIMATION := "PunchExternal"
 const THIRD_PERSON_EXTERNAL_MELEE_DEATH_ANIMATION := "MeleeDeathExternal"
 const THIRD_PERSON_EXTERNAL_HIT_ANIMATION := "HitExternal"
@@ -660,6 +661,7 @@ var _bed_yaw_locked := false
 var is_sitting := false
 var rowing_boat: Node3D
 var _boat_local_offset := Vector2.ZERO
+var _boat_local_height := 0.0
 var _boat_standing := false
 var _boat_forced_crouch := false
 var _pending_boat_equipment: Dictionary = {}
@@ -1457,7 +1459,9 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 	if third_person_animation_player != null and anim != _puppet_current_anim:
 		var target := ""
 		# Try exact animation name first (both clients load same animations)
-		if not anim.is_empty() and third_person_animation_player.has_animation(anim):
+		if anim == MINING_CLIP:
+			target = _mining_clip()
+		elif not anim.is_empty() and third_person_animation_player.has_animation(anim):
 			target = anim
 		else:
 			# Fall back to keyword matching
@@ -1527,7 +1531,7 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 			# A model can finish loading in the middle of the sip. Seek once,
 			# not on each pose packet, and never seek the underlying seated clip.
 			var joining := consumption_ms > 0 and anim in ["drink", "eat"]
-			third_person_animation_player.play(target, 0.0 if joining and consumption_ms >= 150 else 0.15)
+			third_person_animation_player.play(target, 0.0 if joining and consumption_ms >= 150 else 0.15, _action_speed(target))
 			# Gesture clips (kneel/talk) keep a canonical start offset so remote
 			# players see the same readable part of the clip as the sender.
 			var clip_offset := _third_person_clip_start_offset(target)
@@ -1566,6 +1570,7 @@ func _sync_puppet_action_audio(anim: String, consumption_ms := 0) -> void:
 		if lower.contains("eat"): kind = "eat"
 		elif lower.contains("drink"): kind = "drink"
 		elif lower.contains("reload"): kind = "reload"
+		elif anim == MINING_CLIP: kind = "mine"
 		elif lower.contains("chop"): kind = "chop"
 	# A drinking puppet uses the same left-hand bottle as the local actor.
 	# Recheck after model creation, even when the audio action is unchanged.
@@ -1595,7 +1600,7 @@ func _sync_puppet_action_audio(anim: String, consumption_ms := 0) -> void:
 		"drink": _play_consumption_audio(true, _drink_animation_length if _uses_consumption_overlay() else 1.8, serial)
 		"eat": _play_consumption_audio(false, 2.0 if _uses_consumption_overlay() else 1.6, serial)
 		"reload": _play_reload_sound()
-		"chop": _play_puppet_chop_sound()
+		"chop", "mine": _play_puppet_chop_sound(kind == "mine")
 
 func puppet_apply_visuals(clothing: String, held_item: String, backpack: String, clothing_colors: Array = []) -> void:
 	if not is_puppet:
@@ -2520,6 +2525,10 @@ func _flight_input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventKey:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if code == KEY_G and rowing_boat.armed and rowing_boat.has_method("request_station"):
+			if event.pressed and not event.echo:
+				rowing_boat.request_station()
+			return true
 		if code == KEY_R or (rowing_boat.vehicle_kind=="van" and code in [KEY_C,KEY_B]):
 			if event.pressed and not event.echo and rowing_boat.passenger==self:
 				var command := "fuel" if code==KEY_R else ("convert" if code==KEY_C else "sleep")
@@ -2591,11 +2600,13 @@ func _input(event: InputEvent) -> void:
 		if _overboard_velocity.is_finite():
 			return
 		var fleet = get_parent().get("east_boats")
-		var cruiser = fleet.get("eastlarge") if fleet is Dictionary else null
-		if is_instance_valid(cruiser) and cruiser.can_board_from(global_position):
-			cruiser.interact(self)
-			get_viewport().set_input_as_handled()
-			return
+		if fleet is Dictionary:
+			for id in ["eastlarge", "eastfish"]:
+				var ship = fleet.get(id)
+				if is_instance_valid(ship) and ship.can_board_from(global_position):
+					ship.interact(self)
+					get_viewport().set_input_as_handled()
+					return
 	if is_instance_valid(rowing_boat):
 		var free_view := rowing_boat.has_method("deck_camera_position")
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J and event.shift_pressed:
@@ -2613,14 +2624,18 @@ func _input(event: InputEvent) -> void:
 						rowing_boat.deck_command("overboard")
 					return
 				KEY_G: command = "anchor_up" if rowing_boat.anchored else "anchor_down"
-				KEY_Y: command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
+				KEY_Y:
+					if rowing_boat.has_method("tow_boat"):
+						command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
-				KEY_C: command = "galley"
+				KEY_C:
+					if rowing_boat.has_method("use_galley"):
+						command = "galley"
 				KEY_F:
-					if event.shift_pressed:
+					if event.shift_pressed and rowing_boat.has_method("use_galley"):
 						command = "troll"
 				KEY_R:
-					if event.shift_pressed:
+					if event.shift_pressed and "sails_lowered" in rowing_boat:
 						command = "sails_raise" if rowing_boat.sails_lowered else "sails_lower"
 			if not command.is_empty():
 				rowing_boat.deck_command(command)
@@ -2629,7 +2644,7 @@ func _input(event: InputEvent) -> void:
 		var zoom: bool = event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
 		var change_view: bool = event is InputEventMouseMotion or (event is InputEventMouseButton and event.pressed \
 			and (zoom or event.button_index == MOUSE_BUTTON_MIDDLE))
-		if free_view and change_view and not _is_aiming:
+		if free_view and change_view and not _is_aiming and rowing_boat.has_method("viewing_instruments"):
 			if rowing_boat.viewing_instruments():
 				return
 			rowing_boat.release_station_view()
@@ -2702,7 +2717,8 @@ func _input(event: InputEvent) -> void:
 				notice.emit(GameLang.t("No tienes objetos en los hombros.", "You have no items on your shoulders."))
 			return
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R and _is_sailing() and not _has_rifle_equipped():
-			rowing_boat.request_toggle_autotrim()
+			if not rowing_boat.has_method("helm_chase_camera"):
+				rowing_boat.request_toggle_autotrim()
 			return
 		elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_D:
 			_boat_sleep_key_pressed()
@@ -2738,6 +2754,12 @@ func _input(event: InputEvent) -> void:
 		else:
 			_collect()
 	if event.is_action_pressed("flashlight"):
+		# L belongs to the net only while the vehicle offers that action.
+		var parked := _nearby_rowboat()
+		if parked != null and parked.has_method("can_drape_net") and parked.can_drape_net(self):
+			get_parent().toggle_vehicle_camo(parked)
+			get_viewport().set_input_as_handled()
+			return
 		_toggle_flashlight()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
 		var scene := get_tree().current_scene
@@ -4822,12 +4844,12 @@ func _physics_process_impl(delta: float) -> void:
 			var desired_offset := Vector2(
 				_boat_local_offset.x + boat_move.x * boat_speed * delta,
 				_boat_local_offset.y + boat_move.y * boat_speed * delta)
-			if rowing_boat.has_method("clamp_boat_local_move"):
-				_boat_local_offset = rowing_boat.clamp_boat_local_move(_boat_local_offset, desired_offset)
-			else:
-				_boat_local_offset = desired_offset
-			var deck_y: float = rowing_boat.boat_deck_height(_boat_local_offset) if rowing_boat.has_method("boat_deck_height") else 0.5
-			global_position = rowing_boat.to_global(Vector3(_boat_local_offset.x, deck_y, _boat_local_offset.y))
+			# Keep the previous sole as well as X/Z: several decks may overlap.
+			var feet := Vector3(_boat_local_offset.x, _boat_local_height, _boat_local_offset.y)
+			feet = rowing_boat.step_on_deck(feet, desired_offset)
+			_boat_local_offset = Vector2(feet.x, feet.z)
+			_boat_local_height = feet.y
+			global_position = rowing_boat.to_global(feet)
 			# Only the openings beside the stern light lack lifelines. Require
 			# continued outward input, not a stray diagonal step along the rail.
 			if boat_move.y < -.6 and rowing_boat.has_method("open_transom") and rowing_boat.open_transom(_boat_local_offset):
@@ -7843,6 +7865,22 @@ func _ground_pickup_clip() -> String:
 	var food: bool = _ground_gesture != null and _ground_gesture.item.item_type == "food"
 	return _motion("pickup_ground_food" if food else "pickup_ground", third_person_gather_animation)
 
+# Reuse the retargeted overhead swing without making ordinary melee attacks
+# loop. The distinct clip name also tells observers which tool sound to play.
+func _mining_clip() -> String:
+	if third_person_attack_animation.is_empty():
+		return third_person_interact_animation
+	if not third_person_animation_player.has_animation(MINING_CLIP):
+		var swing: Animation = third_person_animation_player.get_animation(third_person_attack_animation).duplicate()
+		swing.loop_mode = Animation.LOOP_LINEAR
+		third_person_animation_player.get_animation_library("external").add_animation("Pickaxe", swing)
+	return MINING_CLIP
+
+func _action_speed(clip: String) -> float:
+	if clip == MINING_CLIP:
+		return third_person_animation_player.get_animation(clip).length * 3.0 / WorldAction.MINING_SECONDS
+	return 1.0
+
 func play_action_animation(action_name: String, duration := 1.1) -> void:
 	if is_dead or third_person_animation_player == null:
 		return
@@ -7908,6 +7946,8 @@ func play_action_animation(action_name: String, duration := 1.1) -> void:
 			target_animation = _bow_shoot_animation
 			if target_animation.is_empty():
 				target_animation = third_person_attack_animation
+		"mine":
+			target_animation = _mining_clip()
 		"interact", "chop":
 			target_animation = third_person_attack_animation
 			if target_animation.is_empty():
@@ -7927,7 +7967,7 @@ func play_action_animation(action_name: String, duration := 1.1) -> void:
 		var rod_action := third_person_animation_player.get_animation(target_animation)
 		if rod_action != null and rod_action.length > 0.0:
 			_rod_action_speed_scale = rod_action.length / duration
-	third_person_animation_player.play(target_animation, 0.08)
+	third_person_animation_player.play(target_animation, 0.08, _action_speed(target_animation))
 	if anim_start_offset > 0.0:
 		third_person_animation_player.seek(anim_start_offset, true)
 	third_person_animation_player.speed_scale = EAT_GESTURE_SPEED if target_animation == third_person_eat_animation else _rod_action_speed_scale
@@ -8555,12 +8595,32 @@ func craft_recipe(recipe: Dictionary, from_ground: bool = false) -> void:
 	if from_ground:
 		if main == null or not main.has_method("craft_ground_recipe"):
 			return
-		if not CraftingSystemScript.can_craft_with_ground(recipe, get_ground_crafting_tools(), main.get_nearby_ground_items(global_position)):
-			notice.emit(GameLang.t("No tienes los materiales cercanos necesarios.", "You do not have the needed materials nearby."))
-			return
-	elif not CraftingSystemScript.can_craft_with(recipe, inventory.items):
+		if await main.craft_ground_recipe(self, recipe):
+			_post_craft_success(recipe, out)
+		elif not CraftingSystemScript.craft_error.is_empty():
+			notice.emit(CraftingSystemScript.craft_error)
+		return
+	if not CraftingSystemScript.can_craft_with(recipe, inventory.items):
 		notice.emit(GameLang.t("No tienes los materiales necesarios.", "You do not have the needed materials."))
 		return
+	if not await _await_recipe_work(main, out):
+		return
+	var worn_inputs: Array = []
+	for name_in_recipe in recipe.inputs:
+		var slot: String = CLOTHING_SLOTS.get(name_in_recipe, "")
+		if not slot.is_empty() and _equipped_slots.get(slot) == name_in_recipe:
+			var garment = _equipped_item_for_slot(slot)
+			if garment != null:
+				worn_inputs.append(garment)
+	if not CraftingSystemScript.craft(recipe, inventory):
+		notice.emit(CraftingSystemScript.craft_error)
+		return
+	for garment in worn_inputs:
+		if not inventory.items.has(garment):
+			unequip_clothing(garment.item_name)
+	_post_craft_success(recipe, out)
+
+func _await_recipe_work(main: Node, out: Dictionary) -> bool:
 	var opening_can := str(out["name"]).contains("abierta")
 	var duration := 1.5 if opening_can else 2.0
 	play_action_animation("plant" if opening_can else "forage", duration)
@@ -8570,24 +8630,7 @@ func craft_recipe(recipe: Dictionary, from_ground: bool = false) -> void:
 		craft_hud.show_countdown(GameLang.t("Abriendo lata", "Opening can") if opening_can else GameLang.t("Crafteando", "Crafting"), duration)
 	# Commit only after the interruptible action, using the current ingredients
 	# and capacity. Cancelling must not produce an item or wear out the tool.
-	if not await _await_local_action(duration):
-		return
-	var worn_inputs: Array = []
-	if not from_ground:
-		for name_in_recipe in recipe.inputs:
-			var slot: String = CLOTHING_SLOTS.get(name_in_recipe, "")
-			if not slot.is_empty() and _equipped_slots.get(slot) == name_in_recipe:
-				var garment = _equipped_item_for_slot(slot)
-				if garment != null:
-					worn_inputs.append(garment)
-	var crafted: bool = main.craft_ground_recipe(self, recipe) if from_ground else CraftingSystemScript.craft(recipe, inventory)
-	if not crafted:
-		notice.emit(CraftingSystemScript.craft_error)
-		return
-	for garment in worn_inputs:
-		if not inventory.items.has(garment):
-			unequip_clothing(garment.item_name)
-	_post_craft_success(recipe, out)
+	return await _await_local_action(duration)
 
 func _post_craft_success(_recipe: Dictionary, out: Dictionary) -> void:
 	if (str(out.get("type", "")) == "weapon_bow" or str(out.get("name", "")) in ["Arco de madera", "Arco reforzado"]) and _find_free_back_slot() >= 0:
@@ -13800,8 +13843,12 @@ func _hide_for_deck_camera(hidden: bool) -> void:
 	third_person_model.visible = not hidden and not (_is_aiming and _has_rifle_equipped())
 
 func _update_deck_camera(view: Transform3D) -> void:
-	if rowing_boat.frame_station(camera):
+	if rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
 		_hide_for_deck_camera(false)
+		return
+	if not _boat_standing and not _deck_first_person and rowing_boat.has_method("helm_chase_camera"):
+		_hide_for_deck_camera(false)
+		camera.global_transform = rowing_boat.helm_chase_camera(_rowing_view_yaw, _pitch, _rowing_view_dist)
 		return
 	var height := 1.65
 	if is_prone:
@@ -13810,6 +13857,8 @@ func _update_deck_camera(view: Transform3D) -> void:
 		height = .92
 	elif is_crouching:
 		height = 1.15
+	elif rowing_boat.has_method("helm_chase_camera"):
+		height = 2.13
 	var feet := rowing_boat.to_local(global_position)
 	var eye := feet + Vector3.UP * height
 	var pivot := view * eye
@@ -13917,7 +13966,7 @@ func prepare_to_row() -> bool:
 	if get_held_item() != null:
 		_store_held_item()
 		if get_held_item() != null:
-			notice.emit(GameLang.t("Necesitas las manos libres para sentarte a remar.", "You need your hands free to sit and row."))
+			notice.emit(GameLang.t("Necesitas las manos libres para gobernar el barco.", "You need your hands free to steer."))
 			return false
 	return true
 
@@ -13960,6 +14009,8 @@ func begin_rowing(boat: Node3D) -> void:
 		_deck_view_dist = 4.2
 		_deck_first_person = false
 		_pitch = deg_to_rad(-12.0)
+		if boat.has_method("helm_chase_camera"):
+			_deck_first_person = true
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 8.35 if boat.road_vehicle else 12.5
@@ -14124,6 +14175,7 @@ func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 			_clear_sailing_ik()
 		var initial_offset = offset if offset.is_finite() else rowing_boat.get("_stand_offset")
 		_boat_local_offset = Vector2(initial_offset.x, initial_offset.z) if initial_offset is Vector3 else Vector2.ZERO
+		_boat_local_height = initial_offset.y if initial_offset is Vector3 else 0.0
 		_boat_forced_crouch = rowing_boat.has_method("boat_local_requires_crouch") and rowing_boat.boat_local_requires_crouch(_boat_local_offset)
 		is_crouching = _boat_forced_crouch
 		_update_crouch_collision()
@@ -14137,6 +14189,10 @@ func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 		_boat_forced_crouch = false
 		is_crouching = false
 		_update_crouch_collision()
+		if rowing_boat.has_method("helm_chase_camera"):
+			_deck_first_person = true
+			_rowing_view_yaw = PI
+			_pitch = deg_to_rad(-10.0)
 		if not is_puppet:
 			if _is_aiming:
 				_toggle_aim()
@@ -14347,7 +14403,7 @@ func _start_fishing_near_water() -> void:
 			# Land a shore catch at the angler's feet, not in front of them
 			# in the surf (the normal drop handler discards submerged items).
 			var drop_pos := global_position + Vector3.UP*.05
-			if on_boat:
+			if on_boat and not rowing_boat.has_method("fishing_water_point"):
 				var deck_point := rowing_boat.to_local(drop_pos - global_basis.z*.6)
 				deck_point.x = clampf(deck_point.x,-.85,.85)
 				deck_point.z = clampf(deck_point.z,-2.4,2.5)
@@ -17782,14 +17838,14 @@ func _play_reload_sound() -> void:
 					and _puppet_action_audio_kind == "reload" and _held_rifle_name() == Shotgun.NAME:
 				_play_reload_sound())
 
-func _play_puppet_chop_sound() -> void:
+func _play_puppet_chop_sound(mining: bool) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var sc := get_tree().current_scene if get_tree() != null else null
 	if sc != null and sc.get("player") is Node3D and is_instance_valid(sc.player):
 		if global_position.distance_to((sc.player as Node3D).global_position) > 40.0:
 			return
-	var st := _load_audio_stream("res://cortarArbol.mp3")
+	var st := _load_audio_stream(AudioSystem.PICKAXE_STRIKES if mining else "res://cortarArbol.mp3")
 	if st == null:
 		return
 	if not is_instance_valid(_consumption_audio):
@@ -17802,7 +17858,7 @@ func _play_puppet_chop_sound() -> void:
 	_consumption_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	_consumption_audio.volume_db = 4.0
 	_consumption_audio.stream = st
-	_consumption_audio.pitch_scale = randf_range(0.94, 1.05)
+	_consumption_audio.pitch_scale = 1.0 if mining else randf_range(0.94, 1.05)
 	_consumption_audio.play()
 
 func play_rifle_shot_remote(_origin: Vector3, _dir: Vector3, wind: Vector3 = Vector3.ZERO) -> void:

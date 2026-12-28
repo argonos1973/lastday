@@ -153,6 +153,8 @@
     color: var(--accent2);
   }
   section.bloque { margin-bottom: 56px; }
+  #lince { scroll-margin-top: 60px; }
+  #lince > p { margin: 14px 0; line-height: 1.65; }
   section.bloque h3 {
     font-size: 1.05rem;
     letter-spacing: .14em;
@@ -285,6 +287,7 @@
     font-weight: 600;
   }
   .bloque h4 {
+    scroll-margin-top: 60px;
     color: var(--accent);
     font-size: .92rem;
     letter-spacing: .12em;
@@ -393,7 +396,7 @@
   <p class="tagline">Survive. Build. Endure.</p>
   <p class="desc">
     Realistic multiplayer survival on an abandoned coast: village and city,
-    river and lake, open sea and a five-island archipelago. Manage hunger, cold
+    river and lake, open sea and an eleven-island archipelago. Manage hunger, cold
     and energy; loot, build, fish, sail and tame wolves — alone or with up to 4 players.
   </p>
 
@@ -461,7 +464,7 @@
     <div class="gear-grid">
       <div class="gear"><img src="iconos/cana_pescar.png" alt="Fishing rod"><b>Fishing rod</b><span class="sub">3 uses</span><span>Fish in the river and the lake: renewable food.</span></div>
       <div class="gear"><img src="iconos/antorcha.png" alt="Torch"><b>Torch</b><span class="sub">Portable light</span><span>Scares wolves away and lights the deepest night.</span></div>
-      <div class="gear"><img src="iconos/pico.png" alt="Pickaxe"><b>Pickaxe</b><span class="sub">Mining</span><span>Extracts stone from rocky outcrops.</span></div>
+      <div class="gear"><img src="iconos/pico.png" alt="Pickaxe"><b>Pickaxe</b><span class="sub">Mining</span><span>Extracts stone from the four veins in the mine.</span></div>
       <div class="gear"><img src="iconos/pala.png" alt="Shovel"><b>Shovel</b><span class="sub">Digging</span><span>Unearths buried objects and moves terrain.</span></div>
       <div class="gear"><img src="iconos/martillo.png" alt="Hammer"><b>Hammer</b><span class="sub">Demolition</span><span>Takes down constructions and recovers materials.</span></div>
       <div class="gear"><img src="iconos/azada.png" alt="Hoe"><b>Hoe</b><span class="sub">Farming</span><span>Tills the soil to sow seeds.</span></div>
@@ -546,9 +549,10 @@
       <li><b>Building</b> Campfires for cooking and warmth, persistent shelters to sleep in and store supplies.</li>
       <li><b>AI wildlife</b> Hunting wolf packs, deer, foxes, bears, birds and fish. Wolves can be tamed with food.</li>
       <li><b>Combat &amp; stealth</b> Fists, blades, bows, a pump-action shotgun and a rifle with held breath; crouch and use the night to your advantage.</li>
-      <li><b>Fishing &amp; sailing</b> Fish in the river, the lake and the sea; cross the water in a rowboat or hoist the sails of the sloop and Aurora.</li>
-      <li><b>The archipelago</b> Five islands in open sea: a military base, a habitable lighthouse, hidden fresh water and loot that does not exist on the mainland — reachable only by sea… or by air.</li>
-      <li><b>Three flyable helicopters</b> Take off from the summit, the city base or Cayo de Pinos with up to four passengers.</li>
+      <li><b>Fishing &amp; sailing</b> Fish in the river, the lake and the sea. Set sail from East Pier or take the helm of the fishing boat Gelliswick at Salinas.</li>
+      <li><b>The archipelago</b> Eleven islands in open sea: a military base, a habitable lighthouse, hidden fresh water and loot that does not exist on the mainland — reachable only by sea… or by air.</li>
+      <li><b>Six helicopters</b> The three ET-071s carry up to four passengers each. Lince Air Base has three two-seat Apaches, each with a pilot and a co-pilot.</li>
+      <li><b>On the road</b> Drive the Vega pickup, the Jeep Willys or the Senda camper van. The two Humvees at Lince have a trunk for supplies and a roof gun for a gunner.</li>
       <li><b>Death with consequences</b> When you die, your corpse keeps all your loot: you can come back for it… if you get there before the others.</li>
       <li><b>Your character stays</b> When you log out, your character remains in the world: wolves and other players can attack it if they find it. Sheltering or hiding well is the only way to come back alive.</li>
       <li><b>Dedicated server</b> Persistent world during the session — every player connects to the official server.</li>
@@ -558,7 +562,7 @@
   <section class="bloque">
     <h3>How to play</h3>
     <ol class="pasos">
-      <li><b>Explore the village.</b> You spawn with just your clothes. Enter the houses and gather food, clothes and tools — loot does not regenerate and the others want it too.</li>
+      <li><b>Get your bearings.</b> You can start in 86 areas across the mainland. Look for a road, a water pump and a place to spend the night. Supplies in houses run out.</li>
       <li><b>Cover the essentials.</b> Eat, drink from the river, find warm clothes and something to defend yourself with. A campfire saves your first night.</li>
       <li><b>Build your base.</b> Raise a shelter, store supplies and sleep to recover. The backpack increases what you can carry.</li>
       <li><b>Manage your energy.</b> Sprinting burns stamina — without it you can only walk. Cold and rain drain your body; wet clothes are your enemy.</li>
@@ -567,12 +571,30 @@
     </ol>
   </section>
 
+  <section class="bloque" id="lince">
+    <h3>Lince Air Base and La Vega Airport</h3>
+    <p>Look for the Lince hangars between La Veta and the dam. To reach La Vega, take the road south from La Ferrera.</p>
+    <ul class="feats">
+      <li><b>Control towers</b> Enter through the door marked TWR and climb the 80 steps to the glass-walled control room. Take the same stairs back down to the apron.</li>
+      <li><b>Military tents</b> Each airfield has an armoury and a supply tent. Aim at an item and press <kbd>C</kbd> to pick it up. Once another player or a bot takes it, the slot stays empty even after a restart.</li>
+      <li><b>Apache</b> Top speed is 169 km/h compared with 115 for the ET-071. As pilot, press <kbd>6</kbd>, aim with the mouse and left-click to fire. Hold the right button to zoom.</li>
+      <li><b>Humvee</b> Press <kbd>G</kbd> to man or leave the turret. Stop first if you are driving. Only the gunner can fire. When stopped, press <kbd>K</kbd> inside or by the tailgate to open the trunk.</li>
+      <li><b>Impacts</b> Both guns knock down trees and leave scars on buildings. In Las Tejeras, repeated hits can bring down walls.</li>
+      <li><b>Camouflage</b> Park, get out and wait for the engine to stop. With netting in your inventory, press <kbd>L</kbd> by the door. The car or helicopter disappears from the tactical map until you remove the netting with <kbd>F</kbd>.</li>
+    </ul>
+    <p>Bots can fly unoccupied Apaches and drive unoccupied Humvees too.</p>
+    <h4 id="minas">La Veta Mine</h4>
+    <p>From the lakeside refuge, follow the trail west to the winding tower. Fill your bottle in the yard and look for a headlamp by the entrance. The tracks lead to three levels, 20, 40 and 60 metres below the entrance. All four working faces end in solid rock. Follow the <b>EXIT</b> signs back up to the only way out.</p>
+    <p>Pick up the pickaxe on the bench at the first level and equip it. Approach a rock marked <b>VEIN</b>, press <kbd>F</kbd> and stay facing it for five seconds. Each vein yields four stones. Press <kbd>C</kbd> to pick them up or leave them on the ground if your pack is full. All players share the veins and the stones.</p>
+    <p>To craft a <b>sharp stone</b>, leave the stones on the ground and press <kbd>K</kbd>. The recipe uses two of the four stones. Press <kbd>C</kbd> to pick up the sharp stone and the two remaining stones.</p>
+  </section>
+
   <section class="bloque" id="sea">
     <h3>The sea and the archipelago</h3>
     <p>
       To the east the coast opens into open sea: real swell, shifting wind and
       foam breaking on the shores. The salt water sickens and dehydrates you —
-      the archipelago's five islands hide fresh-water pumps, berry shrubs and
+      the archipelago's eleven islands hide fresh-water pumps, berry shrubs and
       buoys marking the channels so you do not run aground.
     </p>
 
@@ -581,19 +603,34 @@
       <li><b>Rowboat</b> Humble and always useful: silent, independent of the wind and able to beach on any shore. Aurora can carry one lashed alongside as a tender.</li>
       <li><b>Sloop sailboat</b> Your first sailing boat: helm, sheet and automatic trim to learn the ropes. Carries passengers and anchors by the shore.</li>
       <li><b>Aurora · cruising yacht</b> A floating home: a cabin with bunks to sleep in even under way, a hold for provisions and deck for the whole crew. If you disconnect aboard, your character stays with the boat.</li>
+      <li><b>Gelliswick · fishing boat</b> Moored at Salinas, 4 km south of East Pier. Fish from the deck, walk through the engine room or rest in one of two cabins while another crew member steers from the bridge.</li>
       <li><b>ET-071 military helicopter</b> Each base has its own aircraft. Fly with a keyboard or gamepad, choose from five interior views and an exterior camera, and check the live flight instruments in the cockpit. Impacts can damage the hull and bring the helicopter down.</li>
     </ul>
 
-    <h4>The five islands</h4>
+    <h4 id="salinas">Getting under way at Salinas</h4>
+    <ol class="pasos">
+      <li>Follow the <b>MUELLE</b> sign to the beach. Walk past the rowboat and along the pier. Press <kbd>F</kbd> at the yellow ladder near the stern.</li>
+      <li>The door between the lifebuoys leads to the engine room. Climb the outside stairs to the cabins, then the centre stairs to the bridge. Press <kbd>E</kbd> at the wheel.</li>
+      <li>Press <kbd>G</kbd> to weigh anchor and use the arrow keys to steer and control speed. Clear the pier before turning.</li>
+      <li>Stop alongside the pier. When the panel shows the port or starboard ladder, anchor with <kbd>G</kbd>, leave the helm with <kbd>E</kbd> and press <kbd>F</kbd> at the indicated ladder near the stern.</li>
+    </ol>
+
+    <h4>The eleven islands</h4>
     <ul class="feats">
       <li><b>Cayo de Pinos</b> The big cay: a walled military base with watchtowers, a supply depot and the helicopter's helipad — the best loot at sea, well defended.</li>
       <li><b>Lighthouse Island</b> A real lighthouse: stairs up to the gallery, a rotating light sweeping the sea at night and the keeper's refuge with its bed — a home in the middle of the ocean.</li>
       <li><b>North Island</b> A lonely house still stands in the north: a roof, fresh water and fishing far from everything.</li>
       <li><b>Bajo de Sal</b> Shallow waters between the cay and the lighthouse: a stopover with berries, fishing and buoys marking the channel.</li>
-      <li><b>Needle Island</b> The farthest, to the northeast: its cove is the end of the known world — whoever arrives stays alone with the wind.</li>
+      <li><b>Needle Island</b> Look for its cove northeast of the lighthouse.</li>
+      <li><b>Outer islands</b> Heath, Alder and Lookout to the north; Reed and Arch off the southern plains. Horizon is the farthest from the mainland.</li>
     </ul>
 
     <h4>The South Valley</h4>
+    <p id="tejeras">
+      Between the farms and Salinas, take the turn for <b>Las Tejeras</b>.
+      The square has a water pump. Casa del Olmo and the pharmacy have beds.
+      Look for supplies in the inn, chapel and kiln too.
+    </p>
     <p>
       The mainland grows south too: abandoned farms, forests, prairies and a
       long deserted beach. Wolf packs patrol the valley without stepping on the
@@ -604,8 +641,8 @@
       <summary>A hint for finding shelter in the valley</summary>
       <p>
         Where the woods meet the rock, look for a gap between the ferns.
-        The caves are not marked on the minimap. Both entrances lead to the
-        same passages, and another survivor may already live there.
+        The South Valley caves are not marked on the minimap.
+        Another survivor may already be living in one of the camps.
       </p>
       <ul class="feats">
         <li><b>Two camps</b> Each has two cots and a chest. Press <kbd>F</kbd> at a free cot to sleep and <kbd>D</kbd> to wake up. Open the chest with <kbd>F</kbd> or <kbd>K</kbd>. Bots store and take supplies here too.</li>

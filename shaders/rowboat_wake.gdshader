@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled;
 uniform sampler2D turbulence : repeat_enable, filter_linear_mipmap;
 uniform sampler2D foam_cells : repeat_enable, filter_linear_mipmap;
+// 0 for a boat, 1 for a hull whose churn spans several texture repeats.
+uniform float breadth = 0.0;
 varying vec4 tint;
 varying vec3 water_position;
 
@@ -18,6 +20,14 @@ void fragment() {
 	vec2 swirl = p + eddy.xy * (.42 + tint.g * .75);
 	vec4 fine = texture(turbulence, swirl * .31 + vec2(-.017, .024) * TIME);
 	float cells = texture(foam_cells, swirl * .45 + fine.xy * .024).r;
+	if (breadth > 0.0) {
+		// Cross both patterns with turned, larger copies to hide the grid.
+		vec2 turned = mat2(vec2(.79, .61), vec2(-.61, .79)) * swirl;
+		vec4 broad = texture(turbulence, turned * .043 + vec2(.006, -.004) * TIME);
+		float weight = breadth * smoothstep(.36, .64, broad.r);
+		cells = mix(cells, texture(foam_cells, turned * .23 + broad.gb * .3).r, weight);
+		fine = mix(fine, texture(turbulence, turned * .137 + broad.bg * .2), weight);
+	}
 	float lace = 1.0 - smoothstep(.05, .32, cells);
 	float across = UV.x * 2.0 - 1.0;
 	float crest = 1.0 - smoothstep(.16, .96, abs(across + eddy.x * .82 + (fine.y - .5) * .52));

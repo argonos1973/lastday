@@ -78,7 +78,8 @@ func _bed_y(world, x: float, z: float) -> float:
 	# covers worlds (tests) that never loaded it.
 	if world != null and world.has_method("east_ground_hit"):
 		var hit: Dictionary = world.east_ground_hit(Vector3(x, 0, z))
-		if not hit.is_empty():
+		# Surf runs up the beach under a pier, never over its boards.
+		if not hit.is_empty() and not hit.collider.is_in_group("pier_walkway"):
 			return hit.position.y
 	return Coast.EastCoastDepth.ground_height(Vector3(x, 0, z))
 

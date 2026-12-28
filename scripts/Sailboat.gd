@@ -122,19 +122,19 @@ var _bow_rise := 0.0
 var _bow_cooldown := 0.0
 var _audio_rng := RandomNumberGenerator.new()
 
+func _create_hull_collision() -> void:
+	_add_hull_box(Vector3(0, .55, .05), Vector3(2.3, .95, 7.0))
+
 func _ready() -> void:
 	mooring = BERTH
 	super()
-	for child in get_children():
-		if child is CollisionShape3D and child.shape is BoxShape3D:
-			(child.shape as BoxShape3D).size = Vector3(2.3, .95, 7.0)
-			child.position = Vector3(0, .55, .05)
-	if visual != null:
+	var fittings := _detail_model() if visual != null else null
+	if fittings != null:
 		for m in visual.find_children("*", "MeshInstance3D", true, false):
 			var mesh_name := str(m.name)
 			m.visibility_range_end = 420.0 if mesh_name in ["MainSail", "JibSail", "Rig", "Hull", "BoomMesh"] else 160.0
 		# Fit hardware to the unscaled hull, never to Aurora's enlarged rig.
-		var details := _detail_model().instantiate()
+		var details := fittings.instantiate()
 		visual.add_child(details)
 		for part: MeshInstance3D in details.find_children("*", "MeshInstance3D", true, false):
 			part.layers = 1 << 17
@@ -361,7 +361,7 @@ func interact(actor: Node) -> void:
 	if actor.get_held_item() != null:
 		actor._store_held_item()
 		if actor.get_held_item() != null:
-			actor.notice.emit(GameLang.t("Guarda el objeto de las manos antes de subir al velero.", "Put away what you are holding before boarding."))
+			actor.notice.emit(GameLang.t("Guarda el objeto de las manos antes de embarcar.", "Put away what you are holding before boarding."))
 			return
 	if _authority():
 		request_action(local_peer(), "enter")
@@ -437,6 +437,9 @@ func _board_crew(sender: int) -> void:
 	crew[seat] = sender
 	crew_return[sender] = pos
 	crew_exit.erase(sender)
+	var feet := _boarding_offset(pos)
+	if feet.is_finite():
+		crew_offsets[sender] = feet
 	_sync_crew()
 	_send_state()
 
@@ -601,6 +604,9 @@ static func _saved_vector(value: Variant) -> Vector3:
 			return Vector3.INF
 	return Vector3(float(value[0]), float(value[1]), float(value[2]))
 
+func _valid_saved_offset(offset: Vector3) -> bool:
+	return boat_local_walkable(Vector2(offset.x, offset.z))
+
 ## Reserve a saved berth without replacing another sailor or trusting a client's position.
 func restore_rider(peer_id: int, state: Dictionary) -> bool:
 	if not _authority() or peer_id == 0 or str(state.get("boat_id", "")) != boat_id:
@@ -615,7 +621,7 @@ func restore_rider(peer_id: int, state: Dictionary) -> bool:
 	if (seat < 0 and occupant not in [0, peer_id]) or (seat >= 0 and int(crew[seat]) not in [0, peer_id]):
 		return false
 	var standing := bool(state.get("standing", false))
-	if standing and ((seat >= 0 and not has_method("deck_command")) or not boat_local_walkable(Vector2(offset.x, offset.z))):
+	if standing and ((seat >= 0 and not has_method("deck_command")) or not _valid_saved_offset(offset)):
 		return false
 	if seat < 0:
 		occupant = peer_id
@@ -729,7 +735,10 @@ func _physics_process(delta: float) -> void:
 	super(delta)
 	if _authority() and occupant == 0 and _crew_count() > 0 and _exit_timer <= 0:
 		_exit_timer = .3
-		_can_exit = not find_exit_position().is_empty()
+		var shore := find_exit_position()
+		_can_exit = not shore.is_empty()
+		if _can_exit:
+			exit_position = shore.position
 	if _authority() and _networked() and occupant == 0:
 		_sail_send_timer += delta
 		if _sail_send_timer >= .1 and (_crew_count() > 0 or velocity.length() > .05 or (hoist > .001 and hoist < .999)):
@@ -805,7 +814,7 @@ func _board_reach() -> float:
 	return BOARD_DISTANCE
 
 func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
-	if world.get_sea_depth_at(at) > 3.0 and at.x > Coast.PIER.x + 20:
+	if world.get_sea_depth_at(at) > 3.0 and at.x > Coast.PIER.x + 20 and not Coast.near_salinas_pier(at):
 		return {}
 	var yaw := rotation.y if is_nan(heading_yaw) else heading_yaw
 	var heading := Vector3(sin(yaw), 0, cos(yaw))
@@ -994,6 +1003,14 @@ func simulate(delta: float) -> void:
 	# tiller still swings the bow so a boat caught head to wind can escape.
 	var steer := rudder * (u * .115 + .16) - heel * .03 * clampf(u, 0.0, 4.0)
 	yaw_rate = lerpf(yaw_rate, steer, 1.0 - exp(-delta * 2.2))
+	_move_hull(delta, anchored, bot and _ap_departing)
+	_fend_off_bottom(delta, bot, underway)
+	_resolve_hull_contacts(delta)
+	speed = velocity.dot(fwd)
+	rowing = false
+
+# Propulsion is vessel-specific; turning, grounding and hull impulses are not.
+func _move_hull(delta: float, anchored: bool, departing := false) -> void:
 	if absf(yaw_rate) > 1e-5:
 		var yaw := rotation.y + yaw_rate * delta
 		if contains_hull_at(global_position, yaw, true):
@@ -1045,8 +1062,10 @@ func simulate(delta: float) -> void:
 				yaw_rate *= .3
 				break
 		_resolve_hull_contacts(step_delta)
-	if not moved and motion.length_squared() <= 1e-8 and not (bot and _ap_departing):
+	if not moved and motion.length_squared() <= 1e-8 and not departing:
 		_pinned_time = 0.0
+
+func _fend_off_bottom(delta: float, bot: bool, underway: bool) -> void:
 	if bot and _ap_departing and _ap_stop and absf(_ap_error) > .15 and absf(yaw_rate) < .04:
 		_pinned_time += delta
 	# In knee-deep marginal water the crew can fend the hull off the bottom
@@ -1066,9 +1085,6 @@ func simulate(delta: float) -> void:
 				var push_step := global_position + push * delta * .42
 				if contains_hull_at(push_step, rotation.y, true):
 					global_position = _float_at(push_step)
-	_resolve_hull_contacts(delta)
-	speed = velocity.dot(fwd)
-	rowing = false
 #endregion
 
 #region Autopilot (bots)
@@ -1571,6 +1587,9 @@ func _create_water_fx() -> void:
 	rail_mat.scale_max = .14
 	add_child(rail)
 	_fx["rail"] = rail
+	_create_water_audio(hull)
+
+func _create_water_audio(hull: Vector2) -> void:
 	# The chase camera is well behind the stern. Scale the audible source
 	# with hull length but cap its gain when the listener comes up to it.
 	for spec: Array in [["wind", "wind_loop", 9.0, 70.0, Vector3(0, 5.0, .5)], ["rush", "hull_rush_loop", 6.5 + hull.y * 3, 55.0, Vector3(0, .3, -.6)],

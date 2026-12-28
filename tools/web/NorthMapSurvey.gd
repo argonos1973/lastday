@@ -31,7 +31,17 @@ func airbase() -> Dictionary:
 	var corners := path([Base.CENTER-Base.HALF,Base.CENTER+Base.HALF])
 	return {"site":xz(Base.ORIGIN),"corners":corners,"gates":Base.JUNCTIONS.map(xz),
 		"roads":Base.paths().slice(0,3).map(path),"pads":pads,"hangars":hangars,"parking":parking,
-		"tower":path([Base.CENTER+Base.TOWER])[0],"garage":path([Base.CENTER+Base.GARAGE])[0]}
+		"tower":xz(Base.CONTROL),"tents":Base.TENTS.map(xz),"garage":path([Base.CENTER+Base.GARAGE])[0]}
+
+func mine(routes: Array) -> Dictionary:
+	var levels := []
+	var headings := []
+	for level: Vector3 in Pass.LEVELS:
+		levels.append(xz(Pass.MINE+level)+[level.y])
+	for drive: Array in Pass.HEADINGS:
+		headings.append(path(Pass.galleries(drive)))
+	return {"site":xz(Pass.MOUTH),"landing":xz(Pass.LANDING),"access":path(routes[3]),
+		"approach":path(routes[2]),"galleries":path(Pass.galleries()),"headings":headings,"levels":levels}
 
 func xz(p) -> Array:
 	return [snappedf(p.x, .1), snappedf(p.z, .1)]
@@ -124,8 +134,7 @@ func _initialize() -> void:
 		"coast_trails":CoastTrail.LINES.map(path),
 		"pass":path(routes[0]+routes[1].slice(1)),
 		"airbase":airbase(),
-		"mine":{"site":xz(Pass.MINE),"landing":xz(Pass.LANDING),
-			"galleries":path(routes[2]),"access":path(routes[3])},
+		"mine":mine(routes),
 		"pumps":path(Pass.PUMPS.values()),
 		"lake":lake_outline(),
 		"lake_center":[North.LAKE_CENTER.x,North.LAKE_CENTER.y],

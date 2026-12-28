@@ -120,7 +120,7 @@ static func within_reach(player: Node3D, target: Object, distance: float) -> boo
 	var player_pos := player.global_position
 	if absf(target_pos.y - player_pos.y) > 2.0:
 		return false
-	if target is WorldAction and target.action_type == "pickup_item":
+	if target is WorldAction and target.action_type in ["pickup_item", "mine_vein"]:
 		var reach := minf(distance, 2.0)
 		return player_pos.distance_squared_to(target_pos) <= reach * reach
 	var flat_distance_squared := Vector2(player_pos.x, player_pos.z).distance_squared_to(Vector2(target_pos.x, target_pos.z))
@@ -186,7 +186,7 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 			if wa.depleted and not wa.repeatable:
 				continue
 			# Only use fallback for choppable objects and pickup items
-			if wa.action_type not in ["fell_tree", "fell_bush", "cut_log", "pickup_item", "eat_food", "light_campfire", "cook", "gut_wolf", "shelter", "cave_cache"]:
+			if wa.action_type not in ["fell_tree", "fell_bush", "cut_log", "mine_vein", "pickup_item", "eat_food", "light_campfire", "cook", "gut_wolf", "shelter", "cave_cache"]:
 				continue
 		var node_pos := (node as Node3D).global_position
 		var dx := player_pos.x - node_pos.x

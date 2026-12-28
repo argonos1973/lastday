@@ -9,6 +9,7 @@ uniform sampler2D soil : source_color, filter_linear_mipmap_anisotropic, repeat_
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform vec2 survey_origin;
 uniform vec4 mine = vec4(0.);
+uniform vec2 portal;
 uniform vec4 airbase = vec4(0.);
 uniform float grid_step;
 uniform float shore_cut = 0.0;
@@ -68,6 +69,9 @@ void vertex() {
 
 void fragment() {
 	vec2 p = place.xz;
+	// Excavate the first incline only. Beyond it the mountain is intact.
+	if (p.x>mine.x && p.x<mine.z && p.y>mine.y && p.y<mine.w)
+		discard;
 	if (shore_cut > .5 && place.z >= survey_origin.y && place.x > 492.+coast_shore_shift(place.z))
 		discard;
 	vec3 n = normalize(slope);
@@ -117,14 +121,17 @@ void fragment() {
 
 	float rut = 1.-smoothstep(.012,.060,abs(track.g-.10));
 	base = mix(base,mix(earth,grit,.24)*vec3(.91,.82,.68)*(.90+rut*.18),trail);
-	// Ballast on the actual walking surface, including the crosscut. The
-	// coastal material shares this shader but has no underground workings.
-	vec2 pit = p - mine.xy;
-	pit.x = abs(pit.x) - mine.z;
-	float drift = length(vec2(pit.x, pit.y - clamp(pit.y,-mine.w,8.)));
-	float crosscut = length(vec2(max(0.,pit.x),pit.y+mine.w));
-	float ballast = step(1.,mine.w) * (1.-smoothstep(3.,6.,min(drift,crosscut)+fine));
-	base = mix(base,mix(grit,earth,.29)*vec3(.57,.52,.48),ballast);
+	vec2 pit = p-portal;
+	float drift = length(vec2(pit.x, pit.y - clamp(pit.y,-8.,15.)));
+	float ballast = step(1.,mine.w-mine.y) * (1.-smoothstep(3.,6.,drift+fine));
+	if (ballast > 0.) {
+		// Crushed stone gives way to packed earth before the rail bed
+		// passes from the outdoor survey to the underground mesh.
+		float dust = 1.-smoothstep(1.,7.,p.y-mine.w + 1.6*(fine-.5)-.65*abs(pit.x));
+		vec3 bed = mix(grit,earth,.29+.55*dust);
+		bed *= mix(vec3(.57,.52,.48),vec3(.21,.15,.11),dust);
+		base = mix(base,bed,ballast);
+	}
 	trail = max(trail,ballast);
 	// The apron is paint on the surveyed terrain, not a second floor.
 	vec2 yard = p - airbase.xy;
@@ -142,6 +149,9 @@ void fragment() {
 		float border = max(edge.x,edge.y);
 		if (plains) {
 			border += light*17.+grass*7.+fine*1.7;
+			if (!works && abs(yard.x)<216. && yard.y>70.) {
+				border = min(border,yard.y-115.+fine);
+			}
 			if (works && yard.x > 7.) {
 				// Grass in the residential courtyards, worn walks along the shops.
 				vec2 lawn = abs(yard-vec2(73.,-51.))-vec2(54.,8.);
@@ -164,6 +174,7 @@ void fragment() {
 			float row = step(33.,yard.x)*step(yard.x,76.);
 			slab = mix(slab,vec3(.92,.68,.25),row*min(stalls,1.)*fine);
 		}
+		if (!works) slab = apron_paint(slab,yard,aa,fine);
 		float hard = 1.-smoothstep(.2,3.1,border+fine);
 		base = mix(base,slab,hard);
 		trail = max(trail,hard);

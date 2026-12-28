@@ -21,7 +21,7 @@ class Actor extends PlayerController:
 	func _ready() -> void: set_process(false); set_physics_process(false)
 	func _play_consumption_audio(drinking: bool, _duration: float, _serial: int) -> void: events.append("drink" if drinking else "eat")
 	func _play_reload_sound() -> void: events.append("reload")
-	func _play_puppet_chop_sound() -> void: events.append("chop")
+	func _play_puppet_chop_sound(mining: bool) -> void: events.append("mine" if mining else "chop")
 class Manager extends SurvivorBotManager:
 	var events: Array = []
 	func _emit_bot_condition_audio(b: Dictionary, kind: String) -> void: events.append([b.bot_id,kind])
@@ -104,12 +104,13 @@ func run() -> void:
 	check(audio._remote_locomotion.is_empty(),"despawned actor releases its voice")
 	actor.is_dead = false
 	actor.is_crouching = false
-	for kind in ["eat","drink","RifleReload","chop"]:
+	for kind in ["eat","drink","RifleReload","chop",PlayerController.MINING_CLIP]:
 		actor.puppet_apply(actor.position,0,"idle")
 		n = actor.events.size()
 		for _packet in 30: actor.puppet_apply(actor.position,0,kind)
 		check(actor.events.size()==n+1,"%s sounds once even before model is ready" % kind)
 		check(actor._is_consumption_audio_active()==(kind in ["eat","drink"]),kind+" consumption lifetime")
+	check(actor.events.back()=="mine","Mining uses the timed pickaxe strikes, not the axe recording")
 	actor.puppet_apply(actor.position,0,"dead")
 	check(actor._puppet_action_audio_kind.is_empty(),"death cancels action audio")
 	actor.is_dead = false

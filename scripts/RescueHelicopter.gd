@@ -43,14 +43,22 @@ var boat_id := BOAT_ID
 # contract. Their geometry, propulsion and optional payload remain local.
 var vehicle_kind := "rescue"
 var road_vehicle := false
+var armed := false
 var fuel_capacity := 820.0
 var reserve_capacity := 80.0
 var fuel := 820.0
 var reserve := 80.0
 var camper := false
 var bunk := false
+var camo := false
+var _net_cover: Node3D
 var _model_path := MODEL
 var _model_unit := 1.0
+var _max_speed := MAX_SPEED
+var _back_speed := 12.0
+var _side_speed := 11.0
+var _climb_speed := 8.5
+var _agility := 10.0
 var _engine_path := "res://assets/audio/helicopter_rotor.wav"
 var _pilot_seat := SEAT
 var _passenger_seats := PASSENGER_SEATS
@@ -236,6 +244,8 @@ func _damage(amount: float, source_id := 0, cause := "blast") -> void:
 			boat_id,global_position,cause,source_id,health,maxf(0.0,health-amount)])
 	_set_health(maxf(0.0, health - amount), true)
 	if destroyed:
+		camo = false
+		_show_camo()
 		_controls = Vector4.ZERO
 		_yaw_rate = 0.0
 		# The hull has already transitioned to a wreck, so a secondary blast
@@ -358,18 +368,22 @@ func boarding_distance(pos: Vector3) -> float:
 	return Vector3(absf(p.x) - 1.16, p.y, p.z + 1.24).length()
 
 func can_board_from(pos: Vector3) -> bool:
-	return (_authority or _serial > 0) and not destroyed and landed \
-		and boarding_distance(pos) < 1.85 and absf(pos.y - global_position.y) < 1.0
+	if not (_authority or _serial > 0) or destroyed or not landed or absf(pos.y-global_position.y) >= 1.0:
+		return false
+	# The covered prompt removes the net from its skirt, not from inside it.
+	return cover_reaches(pos) if camo else boarding_distance(pos) < 1.85
 
 func get_interaction_text(_actor = null) -> String:
 	if destroyed:
 		return Lang.t("Helicóptero destruido", "Helicopter destroyed")
+	if camo:
+		return _camo_hint(_actor)
 	if reserved_by != 0:
 		return Lang.t("Helicóptero reservado por un superviviente", "Helicopter reserved by a survivor")
 	if occupant == 0:
 		if vehicle_kind == "apache":
-			return Lang.t("[F] Pilotar Apache", "[F] Fly Apache")+_service_hint()
-		return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")+_service_hint()
+			return Lang.t("[F] Pilotar Apache", "[F] Fly Apache")+_service_hint()+_camo_hint(_actor)
+		return Lang.t("[F] Pilotar helicóptero militar", "[F] Fly military helicopter")+_service_hint()+_camo_hint(_actor)
 	if _crew_count() < _passenger_seats.size():
 		if vehicle_kind == "apache":
 			return Lang.t("[F] Subir de copiloto al Apache", "[F] Board Apache as copilot")
@@ -434,8 +448,74 @@ func service(id: int, action: String) -> bool:
 func _cabin_action(_action: String) -> bool:
 	return false
 
+#region Camouflage netting
+const COVER_REACH := 3.4
+
+func can_cover() -> bool:
+	return landed and rpm <= 0.0 and occupant == 0 and _crew_count() == 0 and reserved_by == 0 \
+		and not destroyed and pending_bot_restore.is_empty()
+
+func cover_reaches(pos: Vector3) -> bool:
+	return pos.is_finite() and boarding_distance(pos) <= COVER_REACH
+
+func can_drape_net(actor) -> bool:
+	return not camo and can_cover() and world.has_method("_player_has_camo_net") and world._player_has_camo_net(actor)
+
+func _camo_hint(actor = null) -> String:
+	if camo:
+		return Lang.t("[F] Quitar la tela de camuflaje","[F] Remove the camouflage netting")
+	if can_drape_net(actor):
+		return Lang.t("  ·  [L] Cubrir con tela","  ·  [L] Cover with netting")
+	return ""
+
+## Host only. The caller has already settled who owns the piece of netting.
+func set_camo(covered: bool) -> bool:
+	if not _authority or camo == covered or (covered and not can_cover()):
+		return false
+	camo = covered
+	_show_camo()
+	_broadcast(true)
+	if world.has_method("_save_world_change_silent"):
+		world.call_deferred("_save_world_change_silent")
+	return true
+
+func _show_camo() -> void:
+	if _visual == null or camo == is_instance_valid(_net_cover):
+		return
+	if not camo:
+		_net_cover.queue_free()
+		_net_cover = null
+		return
+	if _main_spin != null:
+		# Match the stopped blade positions used by create_vehicle_nets.py.
+		_main_spin.park(PI*.25)
+		_tail_spin.park(0.0)
+	_net_cover = load("res://assets/models/props/camo_%s.glb" % vehicle_kind).instantiate()
+	_net_cover.name = "CamouflageNet"
+	add_child(_net_cover)
+	if world.has_method("_apply_camo_net_material"):
+		world._apply_camo_net_material(_net_cover)
+
+func request_camo(cover: bool, ticket: int) -> void:
+	_request_camo.rpc_id(1,cover,ticket)
+
+@rpc("any_peer","reliable")
+func _request_camo(cover: bool, ticket: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if ticket <= 0 or not _authority or not _subscribers.has(sender) or not world.net._accepts_client_request(sender):
+		return
+	var body := _rider_proxy(sender)
+	var done: bool = is_instance_valid(body) and cover_reaches(body.global_position) \
+		and world._settle_vehicle_camo(self,sender,cover)
+	world.net.pickup_claim_result.rpc_id(sender,boat_id,done,ticket)
+#endregion
+
 func interact(actor: Node) -> void:
 	if actor != world.get("player") or not can_board_from(actor.global_position):
+		return
+	if camo:
+		if world.has_method("toggle_vehicle_camo"):
+			world.toggle_vehicle_camo(self)
 		return
 	if reserved_by != 0 or (occupant != 0 and _crew_count() >= _passenger_seats.size()):
 		return
@@ -526,11 +606,14 @@ func _claimed_elsewhere(peer_id: int) -> bool:
 				return true
 	return false
 
+func bot_operable() -> bool:
+	return vehicle_kind in ["rescue", "apache", "humvee"] and not camo and not destroyed
+
 func reserve_for_bot(peer_id: int) -> bool:
-	if vehicle_kind != "rescue":
+	if not _authority or not bot_operable():
 		return false
 	var proxy := _bot_proxy(peer_id)
-	if proxy == null or not _alive(peer_id) or occupant not in [0, peer_id] or reserved_by not in [0, peer_id] or destroyed:
+	if proxy == null or not _alive(peer_id) or occupant not in [0, peer_id] or reserved_by not in [0, peer_id]:
 		return false
 	if not landed or _crew_count() > 0 or not pending_bot_restore.is_empty() or proxy.global_position.distance_to(global_position) > 30.0:
 		return false
@@ -547,7 +630,7 @@ func release_reservation(peer_id: int) -> void:
 		_broadcast(true)
 
 func try_board(id: int) -> bool:
-	if not _authority or destroyed or not landed or not _alive(id):
+	if not _authority or destroyed or camo or not landed or not _alive(id):
 		return false
 	if not pending_bot_restore.is_empty():
 		return false
@@ -555,9 +638,9 @@ func try_board(id: int) -> bool:
 		return false
 	if reserved_by not in [0, id] or carries(id):
 		return false
-	# A bot flies alone, even if the previous pilot left people in the cabin.
+	# Automated trips never take passengers, including an occupied turret.
 	var bot := _bot_proxy(id)
-	if bot != null and vehicle_kind != "rescue":
+	if bot != null and not bot_operable():
 		return false
 	if (bot != null and (occupant != 0 or _crew_count() > 0)) or (occupant != 0 and _bot_proxy(occupant) != null):
 		return false
@@ -867,7 +950,11 @@ func restore_rider(peer_id: int, state: Dictionary) -> bool:
 		return false
 	var seat := int(state.get("seat", -2))
 	var shore := _saved_vector(state.get("return"))
-	if destroyed or seat < -1 or seat >= _passenger_seats.size() or not shore.is_finite():
+	if destroyed or camo or seat < -1 or seat >= _passenger_seats.size() or not shore.is_finite():
+		return false
+	if reserved_by not in [0,peer_id] or (occupant != peer_id and _bot_proxy(occupant) != null):
+		return false
+	if _bot_proxy(peer_id) != null and (not bot_operable() or seat != -1 or _crew_count() > 0):
 		return false
 	if carries(peer_id) and seat != (-1 if occupant == peer_id else crew.find(peer_id)):
 		return false
@@ -898,6 +985,8 @@ func save_state() -> Dictionary:
 	var p := pose.origin
 	var data := {"boat_id":boat_id, "pos":[p.x,p.y,p.z], "yaw":pose.basis.get_euler().y,
 		"health":health,"fuel":fuel,"reserve":reserve,"falling":destroyed and not landed}
+	if camo:
+		data["camo"] = true
 	if vehicle_kind == "van":
 		data["camper"] = camper
 	var cid := _return_notice_cid
@@ -909,13 +998,12 @@ func save_state() -> Dictionary:
 		data["return_notice"] = cid
 		data["return_pos"] = [_parked.origin.x, _parked.origin.y, _parked.origin.z]
 	var manager = world.get("survivor_bot_mgr")
-	if vehicle_kind != "rescue":
+	if not bot_operable():
 		return data
-	if not destroyed and not pending_bot_restore.is_empty():
+	if not pending_bot_restore.is_empty():
 		data["bot_journey"] = pending_bot_restore
-	elif not destroyed and manager != null and manager.has_method("save_boat_journey"):
-		# La aeronave no reanuda el vuelo tras un reinicio: el bot recupera su
-		# cuerpo en tierra junto al aparato y vuelve a planificar la salida.
+	elif manager != null and manager.has_method("save_boat_journey"):
+		# Restart from the last safe pad or road position, never in mid-air.
 		var journey: String = manager.save_boat_journey(self)
 		if not journey.is_empty():
 			data["bot_journey"] = journey
@@ -938,6 +1026,8 @@ func restore_state(state: Dictionary) -> void:
 	reserve = clampf(can,0,reserve_capacity)
 	camper = vehicle_kind == "van" and state.get("camper",false) == true
 	bunk = false
+	camo = state.get("camo",false) == true and hp > 0
+	_show_camo()
 	_impact_wait = 0
 	_set_health(clampf(hp, 0.0, MAX_HEALTH), false)
 	landed = not (destroyed and state.get("falling", false) == true)
@@ -950,7 +1040,7 @@ func restore_state(state: Dictionary) -> void:
 	var rp = state.get("return_pos")
 	if rp is Array and rp.size() == 3:
 		_return_notice_pos = Vector3(float(rp[0]), float(rp[1]), float(rp[2]))
-	pending_bot_restore = "" if destroyed or vehicle_kind != "rescue" else str(state.get("bot_journey", ""))
+	pending_bot_restore = str(state.get("bot_journey", "")) if bot_operable() else ""
 	_restore_payload(state)
 	_broadcast(true)
 
@@ -1108,7 +1198,7 @@ func autopilot_input(target: Vector3, final: bool) -> Vector4:
 	var to := target - global_position
 	var flat := Vector3(to.x, 0.0, to.z)
 	var dist := flat.length()
-	var cruise := 11.0 if final else 24.0
+	var cruise := 11.0 if final else _max_speed * .75
 	var want := Vector3.ZERO
 	if dist > .05:
 		want = flat / dist * minf(cruise, dist * .9)
@@ -1354,7 +1444,7 @@ func simulate(delta: float) -> void:
 		return
 	_impact_wait = maxf(0.0, _impact_wait-delta)
 	if occupant:
-		var burn := .066 if landed else .25+.14*minf(1,velocity.length()/MAX_SPEED)+.08*maxf(_controls.w,0)
+		var burn := .066 if landed else .25+.14*minf(1,velocity.length()/_max_speed)+.08*maxf(_controls.w,0)
 		fuel = maxf(0,fuel-burn*delta)
 		if fuel <= 0:
 			if landed:
@@ -1381,10 +1471,10 @@ func simulate(delta: float) -> void:
 		else:
 			hit_speed = absf(_yaw_rate) * 7.3*_model_unit
 			_yaw_rate = 0
-	var target := global_basis * Vector3(_controls.z * 11.0, 0,
-		-_controls.x * (MAX_SPEED if _controls.x > 0 else 12.0))
-	var v := Vector3(velocity.x,0,velocity.z).move_toward(target,delta*10.0)
-	var up := move_toward(velocity.y, _controls.w * (8.5 if _controls.w > 0 else 5.2), delta*9.5)
+	var target := global_basis * Vector3(_controls.z * _side_speed, 0,
+		-_controls.x * (_max_speed if _controls.x > 0 else _back_speed))
+	var v := Vector3(velocity.x,0,velocity.z).move_toward(target,delta*_agility)
+	var up := move_toward(velocity.y, _controls.w * (_climb_speed if _controls.w > 0 else 5.2), delta*maxf(9.5,_agility))
 	var horizontal := _bounded(global_position + v*delta, global_position) - global_position
 	if horizontal.length_squared() > 0:
 		var hit := move_and_collide(horizontal, false, .001)
@@ -1450,7 +1540,8 @@ func _physics_process(delta: float) -> void:
 		_release_dead_crew()
 		if occupant and not _alive(occupant):
 			_return_to_parking()
-		if not occupant and rpm <= 0.0 and landed:
+		var idle := not occupant and rpm <= 0.0 and landed and not _manned()
+		if idle:
 			# A parked hull can be struck again without ever starting its engine.
 			_impact_wait = maxf(0.0, _impact_wait-delta)
 			return
@@ -1468,9 +1559,10 @@ func _physics_process(delta: float) -> void:
 		if occupant or _crew_count() > 0:
 			_sync_riders()
 		_send_age += delta
-		if _send_age >= SEND_INTERVAL or (not occupant and rpm == 0 and landed):
+		var stopped := not occupant and rpm == 0.0 and landed and not _manned()
+		if _send_age >= SEND_INTERVAL or stopped:
 			_send_age = 0
-			_broadcast(not occupant and rpm == 0.0 and landed)
+			_broadcast(stopped)
 	else:
 		if not occupant and rpm <= 0.0 and landed:
 			return
@@ -1528,6 +1620,10 @@ func _steer(axes: Vector4) -> void:
 		_controls = axes.clampf(-1.0,1.0)
 		_input_age = 0
 
+## Someone works a station that needs snapshots with the engine off.
+func _manned() -> bool:
+	return false
+
 func _append_payload(_state: Array) -> void:
 	pass
 
@@ -1550,7 +1646,7 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 		health, seats, reserved_by, _controls, crew_exit.duplicate()]
 	_append_payload(state)
 	# Append after the variant payload (Apache gun remains at index 14).
-	state.append(Vector4(fuel,reserve,float(camper),float(bunk)))
+	state.append(Vector4(fuel,reserve,float(camper),int(bunk)+2*int(camo)))
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -1581,13 +1677,19 @@ func _motion(state: Array) -> void:
 		global_transform = _target
 	if state.size() >= 10:
 		_set_health(state[9], live)
-	_read_payload(state)
-	if state.size() >= (16 if vehicle_kind=="apache" else 15) and state.back() is Vector4:
+	# A 15-field Apache predates fuel; a 15-field Humvee predates its gun.
+	# On current armed vehicles the gun precedes the final tank vector.
+	var has_gun := armed and (not road_vehicle or state.size() >= 16)
+	if has_gun:
+		_read_payload(state)
+	if state.size() >= (16 if has_gun else 15) and state.back() is Vector4:
 		var tanks: Vector4 = state.back()
 		fuel = tanks.x
 		reserve = tanks.y
 		camper = vehicle_kind=="van" and tanks.z>0
-		bunk = camper and tanks.w>0 and landed and not destroyed and state[6]!=0
+		camo = (int(tanks.w)&2) != 0
+		_show_camo()
+		bunk = camper and (int(tanks.w)&1) != 0 and landed and not destroyed and state[6]!=0
 	var next_crew: Array = state[10] if state.size() > 10 and state[10] is Array else [0, 0, 0, 0]
 	reserved_by = int(state[11]) if state.size() > 11 else 0
 	visible = true
@@ -1596,8 +1698,15 @@ func _motion(state: Array) -> void:
 	if occupant != state[6]:
 		_trees.clear()
 		_impact_kick = 0
+		if occupant and next_crew.has(occupant) and is_instance_valid(passenger):
+			# Climbed to another station without leaving the vehicle.
+			crew_actors[occupant] = passenger
+			passenger = null
 		_detach_pilot()
 		occupant = state[6]
+		if occupant and crew.has(occupant) and crew_actors.has(occupant):
+			passenger = crew_actors[occupant]
+			crew_actors.erase(occupant)
 		if occupant:
 			_attach_pilot()
 	if state.size() > 13 and state[13] is Dictionary:
@@ -1664,7 +1773,7 @@ func _process(delta: float) -> void:
 	if rpm > .0 and not destroyed:
 		# The governed rotor changes little at full speed. Increase load on
 		# climb and at cruise, smoothing the transitions between snapshots.
-		var load_factor := clampf(velocity.length() / MAX_SPEED + maxf(velocity.y, 0.0) * .085, 0.0, 1.0)
+		var load_factor := clampf(velocity.length() / _max_speed + maxf(velocity.y, 0.0) * .085, 0.0, 1.0)
 		_engine_load = lerpf(_engine_load, load_factor, 1.0-exp(-delta*3.0))
 		_engine.pitch_scale = lerpf(.36, 1.0, rpm) + .038*_engine_load
 		_engine.volume_db = lerpf(-48.0, -7.0, smoothstep(.02, .99, rpm)) + _engine_load*3.0

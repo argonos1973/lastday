@@ -56,6 +56,11 @@ func _init(pivot: Node3D, main: bool, apache: bool, radius: float) -> void:
 	_sweep.hide()
 	_pivot.add_child(_sweep)
 
+## Index stationary blades before draping netting; resume from this same angle.
+func park(angle: float) -> void:
+	_phase = angle
+	advance(0.0,0.0)
+
 func advance(delta: float, rpm: float) -> void:
 	# At 20.37 FPS a full-speed four-blade rotor would advance exactly
 	# one blade per frame. Stay below half a pitch, including dropped frames.

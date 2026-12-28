@@ -154,11 +154,11 @@ func _range_height(x: float, z: float, section: Vector2) -> float:
 	var width := 55.0+_n(x+50,z,290)*23
 	var meadow := section.y+(5.5+rough*.65)*smoothstep(5,width,distance)
 	var h := lerpf(meadow,summit,smoothstep(width*.55,206.0+width*.6,distance))
-	# Keep one full survey cell beyond the tunnels flat. Bring the hill
-	# back up *inside* the rear and sides of the rock, not beyond them.
+	# The quarry bench ends under the back and sides of the portal spur.
+	# Below this point there is a separate rail bed, not a graded surface road.
 	var q := Vector2(x-Pass.MINE.x,z-Pass.MINE.z)
 	if absf(q.x) < 112 and absf(q.y) < 144:
-		var cut := maxf(absf(q.x)-Pass.PORTAL-8.0,-q.y-Pass.DEEP-4.0)
+		var cut := maxf(absf(q.x)-Pass.PORTAL-8.0,Pass.CUT.position.y+North.STEP-z)
 		var pit := maxf(cut,q.y-12.0)
 		var pad := Vector2(x-Pass.LANDING.x,z-Pass.LANDING.z).length()
 		h = lerpf(Pass.MINE.y,h,smoothstep(0,24,pit)*smoothstep(16,43,pad))

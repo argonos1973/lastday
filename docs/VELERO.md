@@ -1,6 +1,46 @@
-# Veleros Aurora y Esperanza
+# Navegación: Gelliswick, Aurora y Esperanza
 
-En el muelle del continente encontrarás el crucero **Aurora** (15,1 m, al sur,
+## Gelliswick
+
+El pesquero parte del **muelle de Salinas**, 4 km al sur del Muelle Este.
+En la carretera de Salinas `(324,4696)` toma el camino de la playa. Deja la
+barca de remos a la izquierda y sigue la pasarela hasta la escalerilla
+amarilla en el costado derecho del muelle `(532,4710)`. Pulsa **F** para
+subir de pie a la cubierta de popa. Camina con las **flechas** en la
+dirección de la cámara.
+
+- **Máquinas.** Entra por la puerta central entre los dos salvavidas.
+  El pasillo pasa entre los motores. Vuelve a salir a popa para subir.
+- **Camarotes.** Sube por la escalera exterior. Hay un camarote a cada lado
+  del distribuidor. Junto a una cama libre, **B** o **F** para dormir;
+  **D** para despertar. Puedes descansar durante la travesía.
+- **Puente.** Sube por la escalera central. Junto a la rueda, **E** toma
+  o suelta el timón. **G** leva el ancla. Usa **↑ / ↓** para avante y atrás,
+  **← / →** para virar. Al soltar las flechas el barco pierde velocidad.
+  El motor alcanza **12,6 nudos** sin depender del viento. Sal recto al este
+  antes de girar para que la popa no golpee el muelle.
+- **Atraque.** Detente junto al muelle. Cuando haya una salida a tierra,
+  el panel del puente indicará la escalerilla de **babor** (izquierda
+  mirando a proa) o **estribor** (derecha). Pulsa **G** para fondear,
+  suelta el timón con **E** y baja las dos escaleras. Guarda la caña y
+  pulsa **F** en la escalerilla indicada.
+
+Para ir al **Muelle Este** con la flota en sus amarres, sal de Salinas
+rumbo 090° hasta `X=604`. Vira al norte (000°) y sigue hasta `Z=704`.
+Desde allí, enfila el extremo de la pasarela a 291° y reduce la marcha
+para detenerte cerca de `(523,673)`. Gira en parado hacia estribor hasta
+unos 344°. Cuando el panel indique **babor**, ya puedes fondear. Para
+salir, vuelve a 291° y da marcha atrás hasta dejar libre el muelle.
+
+**Clic central** alterna la vista interior y exterior. **Mayús+L** controla
+las luces interiores. **0** oculta o recupera el panel de rumbo, velocidad
+y profundidad. Para pescar, ponte de pie mirando al agua en un costado o
+en la popa. Desde una escalerilla con agua libre, **Espacio** permite saltar
+al mar; vuelve a la escalerilla y pulsa **J** para subir con el barco parado.
+
+## Veleros del Muelle Este
+
+En el Muelle Este encontrarás el crucero **Aurora** (15,1 m, al sur,
 x 524,2 / z 694,2) y el balandro **Esperanza** (7,2 m, al norte, x 514 / z 680).
 El Esperanza admite **un patrón y tres pasajeros**.
 
@@ -170,7 +210,7 @@ Si el casco queda apoyado contra un bajo fondo y ni la caña ni la vela consigue
 sacarlo, la tripulación tarda unos segundos en apartarlo lentamente hacia agua
 más profunda; esa maniobra solo sirve para desvarar y no sustituye a la vela.
 
-Los veleros, la lancha y las barcas siguen la misma superficie que dibuja el
+El pesquero, los veleros, la lancha y las barcas siguen la misma superficie que dibuja el
 agua. La espuma recorre los costados y la estela permanece en el agua al
 virar. Al retroceder se invierten los extremos de entrada y salida. En las
 barcas, cada palada deja una turbulencia breve. La cámara acompaña solo parte
@@ -183,12 +223,15 @@ y, cuando la proa entra en una ola, el golpe coincide con la salpicadura.
 ## Bots, guardado y multijugador
 
 Los bots pueden navegar en el Aurora y el Esperanza, además de usar las
-barcas de remo. No puedes embarcar en un velero reservado por un bot.
+barcas de remo. Rodean el amarre de Salinas y dejan el Gelliswick para
+los jugadores. No puedes embarcar en un velero reservado por un bot.
 
 El servidor valida el puesto, el alcance y el ingrediente antes de completar
-la acción. En ambos veleros el personaje desconectado permanece a bordo.
+la acción. En el pesquero y los dos veleros, el personaje desconectado permanece a bordo.
 Puede recuperarse en su puesto, en cubierta o en la litera aunque se haya
-movido el casco. Un pasajero puede relevar a un patrón desconectado.
+movido el casco. En el Gelliswick, otro tripulante puede tomar la rueda con
+**E** si se desconecta el patrón. Cuando vuelva, aparecerá de pie en el
+puente sin quitarle el timón a su relevo.
 
 El guardado local del Aurora recupera al patrón o al pasajero en su puesto
 o en el punto de cubierta donde estaba caminando. Los viajes de los bots
@@ -197,6 +240,13 @@ conserva los personajes mediante la identidad persistente del jugador,
 sin reutilizar identificadores temporales de conexión como plazas.
 
 ## Autoría y verificación
+
+`tools/blender/create_gelliswick.py` adapta el [escaneo exterior de Sircher](../THIRD_PARTY_ASSETS.md#vehicles)
+sin modificar el GLB de la raíz. Genera juntos `gelliswick.glb` y
+`gelliswick_deck.tres`: tanto la cubierta como los camarotes y el puente
+pueden compartir X/Z. `tools/blender/create_salinas_pier.py` genera el
+muelle y su colisión. Ejecuta cada generador por separado en Blender 4.2
+con `--background --factory-startup --python` y vuelve a importar en Godot.
 
 Los generadores de Blender son `tools/blender/create_sailboat.py` y
 `tools/blender/create_sailing_poses.py`. Exportan `assets/models/props/sailboat.glb`
@@ -238,6 +288,13 @@ Desde la raíz del proyecto:
 export TMPDIR=/Volumes/copia/Temporales/lastday_tmp
 GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --check-only --script scripts/Main.gd
+"$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickRegression.gd
+"$GODOT_SAIL" --path . --script tools/debug/GelliswickRegression.gd -- --preview
+"$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --south-only
+# Tres terminales. Esperar GELLISWICK_NETWORK_READY; repetir con --websocket en los tres.
+"$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-server
+"$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-client
+"$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-client --crew
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --persistence
 "$GODOT_SAIL" --path . --script tools/debug/SailboatRegression.gd -- --render

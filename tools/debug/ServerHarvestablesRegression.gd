@@ -156,9 +156,13 @@ func run() -> void:
 		if not client._tree_entries_by_id.has(id) or ded._tree_entries_by_id[id].pos.distance_to(client._tree_entries_by_id[id].pos) > 0.001:
 			layout_mismatches += 1
 	check(layout_mismatches == 0, "every generated server tree has the same client ID and position")
-	var origin: Vector3 = ded._tree_entries_by_id.values()[100].pos
+	# Only the harvest grid excludes fruit trees and cannon-only pines.
+	var origin: Vector3 = ded._tree_grid.values().front().front().pos
 	var target := ded._find_bot_tree_target(origin, 24.0, origin)
 	check(not target.is_empty(), "bot finds a generated tree without any manually inserted action")
+	if target.is_empty():
+		quit(1)
+		return
 	ded._pickup_claims[target.id] = 901
 	check(ded._find_bot_tree_target(origin, 24.0, origin).get("id", "") != target.id, "spatial query respects another actor's tree reservation")
 	ded._pickup_claims.clear()

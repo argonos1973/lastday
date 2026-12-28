@@ -98,11 +98,15 @@ func remove_index(index: int, amount := 1):
 func can_receive_food(meal: Item, ingredient: Item = null) -> bool:
 	if meal == null or meal.item_type != "food" or meal.quantity != 1:
 		return false
+	if ingredient != null and (not items.has(ingredient) or ingredient.item_type != "food" or ingredient.quantity < 1):
+		return false
+	return can_receive_stack(meal, ingredient)
+
+## Check the entire pickup before asking the server to remove it from the ground.
+func can_receive_stack(stack: Item, ingredient: Item = null) -> bool:
 	var slots := get_stored_count()
-	var weight := get_total_weight() + meal.weight
+	var weight := get_total_weight() + stack.weight * stack.quantity
 	if ingredient != null:
-		if not items.has(ingredient) or ingredient.item_type != "food" or ingredient.quantity < 1:
-			return false
 		weight -= ingredient.weight
 		if ingredient.quantity == 1:
 			slots -= 1
@@ -111,7 +115,7 @@ func can_receive_food(meal: Item, ingredient: Item = null) -> bool:
 	if slots < max_slots:
 		return true
 	for other in items:
-		if other != ingredient and other.can_stack_with(meal):
+		if other != ingredient and other.can_stack_with(stack):
 			return true
 	return false
 

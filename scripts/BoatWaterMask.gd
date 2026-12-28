@@ -1,11 +1,11 @@
 extends RefCounted
 ## Water surfaces exclude the dry volume inside each rendered hull. The mask
 ## follows presentation heave/roll, without changing collision or network state.
-const MAX_BOATS := 9
+const MAX_BOATS := 10
 
 static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 	# A distant mooring must not consume a per-pixel mask slot, or the
-	# player's own bilge can flood when more than nine boats exist.
+	# player's own bilge can flood when the full fleet is present.
 	if boats.size() > MAX_BOATS:
 		var camera := boats[0].get_viewport().get_camera_3d()
 		if camera != null:
@@ -28,6 +28,7 @@ static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 				inverse.basis.z[axis], inverse.origin[axis])
 		# Aurora now has its own shell and raised sole, not a scaled sloop.
 		match boat.get("boat_id"):
+			"eastfish": kinds[count] = 4.0
 			"eastlarge": kinds[count] = 3.0
 			"eastsail": kinds[count] = 2.0
 			"east": kinds[count] = 1.0

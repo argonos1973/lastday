@@ -19,6 +19,8 @@ var spin_speed := 0.0
 # Node3D puros en el servidor): el rayo de fisicas nunca los toca, asi que
 # cada subpaso comprueba ademas la capsula vertical del superviviente.
 var shooter: Node3D = null
+# Explosive rounds also burst in crowns that have no physics body.
+var crown_sweep := Callable()
 # One query per projectile, reused by every swept integration step.
 var _ray_query := PhysicsRayQueryParameters3D.new()
 
@@ -40,6 +42,8 @@ func _physics_process(delta: float) -> void:
 	query.exclude = excluded
 	query.collide_with_areas = true
 	query.hit_from_inside = true
+	var frame_start := global_position
+	var crown: Dictionary = crown_sweep.call(frame_start,frame_start+velocity*delta) if crown_sweep.is_valid() else {}
 	var remaining := delta
 	while remaining > 0.000001:
 		var step := minf(remaining, 1.0 / 240.0)
@@ -63,6 +67,9 @@ func _physics_process(delta: float) -> void:
 			var endpoint: Vector3 = hit.position if not hit.is_empty() else global_position+displacement
 			var distant: Dictionary = world.raycast_distant_props(global_position, endpoint)
 			if not distant.is_empty(): hit = distant
+		if not crown.is_empty():
+			var reach: Vector3 = hit.position if not hit.is_empty() else global_position+displacement
+			if frame_start.distance_squared_to(crown.position) <= frame_start.distance_squared_to(reach): hit = crown
 		if _prof: var _n2 := Time.get_ticks_usec(); _p_props += _n2 - _pt; _pt = _n2
 		# Transparent rivers/lakes have no physics surface: stop at the water
 		# before a submerged terrain hit, and use the existing splash/ripple FX.

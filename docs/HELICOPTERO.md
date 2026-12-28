@@ -8,7 +8,7 @@ accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 | --- | --- | ---: | ---: |
 | 3 ET-071 | Cima, Ciudad y Cayo de Pinos | 5 | 820 + 80 L |
 | 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 2 | 820 + 80 L |
-| 2 Humvees | Parque al este de los hangares de Lince | 4 | 95 + 16 L |
+| 2 Humvees | Parque al este de los hangares de Lince | 4 en cabina + 1 artillero | 95 + 16 L |
 | Pickup Vega | Aserradero de Valdebruma `(-1863,178)` | 4 | 68 + 12 L |
 | Furgoneta Senda | Taller al sur de Ciudad `(111,784)` | 2 | 74 + 12 L |
 | Jeep Willys | Junto al surtidor de La Ferrera `(-4126,2472)` | 3 | 57 + 10 L |
@@ -46,9 +46,9 @@ su &uacute;ltimo aterrizaje y sus da&ntilde;os. Si no lo encuentras en la base,
 otro jugador o un bot puede hab&eacute;rselo llevado. El monitor indica la
 base de origen incluso lejos del helipuerto.
 
-Los bots solo pilotan los ET-071. Pueden volar para explorar las once islas
-o ahorrar tiempo en un viaje largo por tierra. Se acercan a pie, reservan
-el aparato libre a menos de 30 m y vuelan solos. Buscan un claro en
+Los bots pilotan tanto los ET-071 como los Apache. Pueden volar para explorar
+las islas o ahorrar tiempo en un viaje largo por tierra. Se acercan a pie,
+reservan el aparato libre a menos de 30 m y vuelan solos. Buscan un claro en
 tierra firme, no una azotea. Al bajar dejan el aparato libre mientras
 exploran. Si sigue disponible, vuelven en &eacute;l al lugar de despegue.
 Una amenaza, la proximidad de la noche o la falta de fuerzas o provisiones
@@ -91,6 +91,8 @@ toma el acceso de `(-2416,-1072)`. Si vienes de Valdebruma, entra por
 Hay **dos plazas**: piloto detr&aacute;s y copiloto delante. Las teclas de
 c&aacute;mara cambian la vista, no el asiento. Solo dispara el piloto,
 con combustible, munici&oacute;n y el rotor al menos al 95 %.
+En vuelo horizontal el Apache alcanza **169 km/h** frente a **115 km/h**
+del ET-071.
 
 - **6, vista exterior:** mueve el rat&oacute;n para apuntar con la ret&iacute;cula
   y haz clic izquierdo para disparar. Mant&eacute;n el clic para una r&aacute;faga.
@@ -107,6 +109,46 @@ chispas, el agua levanta una columna y un impacto en tierra levanta polvo.
 El da&ntilde;o de la explosi&oacute;n disminuye con la distancia y una pared
 puede bloquearlo. Un veh&iacute;culo destruido puede hacer estallar otro;
 cargar los restos de una partida no repite la explosi&oacute;n.
+
+## Humvee | Maletero y artillero
+
+- **K** con el Humvee parado abre el maletero desde dentro o junto al
+  port&oacute;n trasero. Haz doble clic en un objeto para guardar o retirar
+  una unidad. Cada Humvee tiene su propio inventario de **24 huecos y 180 kg**.
+- **G** pasa del asiento a la torreta. Si conduces, frena antes de dejar el
+  volante. Un pasajero puede subir sin interrumpir la marcha del conductor.
+  Solo dispara quien ocupa la torreta. Pulsa **G** para volver a la cabina
+  si hay sitio.
+- **1** mira por el ca&ntilde;&oacute;n y **6** desde fuera. Apunta con el
+  rat&oacute;n, dispara con el bot&oacute;n izquierdo y usa el derecho para
+  acercar la mira. Para rearmar, aparca en una estaci&oacute;n de combustible
+  y espera cinco segundos en la torreta sin disparar. Caben 120 proyectiles.
+- Los bots pueden conducir un Humvee libre. Por ejemplo, salen de Lince,
+  aparcan en la explanada de la mina, contin&uacute;an a pie y regresan.
+  No toman un veh&iacute;culo con pasajeros, aunque el volante est&eacute; libre.
+
+## Impactos y camuflaje
+
+El Humvee y el Apache disparan el mismo proyectil. Un disparo que derriba
+un &aacute;rbol deja **dos troncos** en el suelo. Si alguien lo estaba
+talando, no gasta el hacha ni recibe troncos adicionales. Si la tala
+termina primero, quedan los **cuatro troncos** de la tala normal.
+El &aacute;rbol tarda **72 horas reales** en volver a crecer. Tambi&eacute;n
+pueden caer los frutales y los pinos peque&ntilde;os que no admiten hacha.
+
+Las marcas en los edificios se conservan al reconectar. En **Las Tejeras**,
+cualquiera de los cinco edificios puede derrumbarse. Se pierde el techo y
+las camas, pero las provisiones sin recoger siguen entre los escombros.
+Fuera del pueblo los disparos dejan marcas sin derrumbar el edificio.
+
+Para ocultar un coche o helic&oacute;ptero, det&eacute;n el veh&iacute;culo,
+baja con toda la tripulaci&oacute;n y espera a que el rotor se pare.
+Con una **Tela de camuflaje**, pulsa **L** junto a la puerta y permanece
+cerca mientras la colocas. Mientras est&eacute; cubierto no aparece en el
+mapa t&aacute;ctico, nadie puede subir y los bots no lo reservan.
+**F** desde fuera retira la tela. Si no cabe en tu inventario, queda en
+el suelo. Cuando no se ofrece cubrir el veh&iacute;culo, **L** sigue siendo
+la linterna.
 
 ## Carretera y camper
 
@@ -146,9 +188,9 @@ del sur y en los helipuertos de origen de los ET-071.
 
 Si se agota el combustible en vuelo, el aparato desciende en
 autorrotaci&oacute;n. Busca suelo seco y despejado. El juego guarda por
-separado la posici&oacute;n segura, el estado, el combustible y la reserva
-de cada veh&iacute;culo, adem&aacute;s de la munici&oacute;n de cada Apache
-y la conversi&oacute;n de la Senda.
+separado la posici&oacute;n segura, el estado, el combustible, la reserva
+y la tela de cada veh&iacute;culo, la munici&oacute;n de los Apache y
+Humvees, los maleteros y la conversi&oacute;n de la Senda.
 
 ## Modelo y pruebas
 
@@ -186,6 +228,8 @@ for model in apache humvee jeep vega senda; do
   /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
     --python-exit-code 1 --python tools/blender/create_lince_fleet.py -- "$model"
 done
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+  --python-exit-code 1 --python tools/blender/create_vehicle_nets.py
 "$GODOT" --headless --path . --import
 ```
 
@@ -204,6 +248,8 @@ archivos `.import`. El Apache, el Humvee y el Jeep llevan los mapas integrados.
 "$GODOT" --headless --path . --script tools/debug/HelicopterCrewRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterPersistenceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
+"$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd
+"$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --websocket
@@ -243,7 +289,11 @@ interrumpidos y la carga de partidas anteriores.
 ENet o, con `--websocket`, por WebSocket. Comprueba que el tercer jugador
 no pueda subir al Apache, pero s&iacute; conducir el Jeep, y que la Vega y el
 Humvee conserven su combustible por separado. Tambi&eacute;n verifica la
-autoridad del piloto, los impactos, el repostaje y la cama de la Senda.
+autoridad del piloto y del artillero, los impactos, el repostaje y la cama
+de la Senda. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
+y el derrumbe de la botica tras reconectar: arranca `-- --net-server` y,
+cuando imprima `CONVOY_READY`, `-- --net-client` en otra terminal.
+Repite con `--websocket` en ambos procesos.
 `HelicopterPresentationRegression` mide el giro de ambos
 rotores y la mezcla de sonido. `LinceClientRegression` usa la escena
 renderizada, las puertas, los mandos, el disparo exterior, la mira y la cama.

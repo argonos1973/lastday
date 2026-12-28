@@ -93,7 +93,9 @@ func _relief(cover: Image) -> void:
 			var height := _terrain.range_heights[z*North.RANGE_NX+x] if column < 0 else _terrain.heights[z*North.NX+column]
 			image.set_pixel(x,z,Color(height,mask.r,mask.g,mask.b))
 	var mat := survey_material(image,North.RANGE_ORIGIN)
-	mat.set_shader_parameter("mine",Vector4(North.Pass.MINE.x,North.Pass.MINE.z,North.Pass.PORTAL,North.Pass.DEEP))
+	var cut := North.Pass.CUT
+	mat.set_shader_parameter("mine",Vector4(cut.position.x,cut.position.y,cut.end.x,cut.end.y))
+	mat.set_shader_parameter("portal",Vector2(North.Pass.MOUTH.x,North.Pass.MOUTH.z))
 	var base := North.Pass.Airbase.CENTER
 	var half := North.Pass.Airbase.HALF
 	mat.set_shader_parameter("airbase",Vector4(base.x,base.y,half.x,half.y))

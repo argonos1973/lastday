@@ -1,0 +1,198 @@
+extends "res://tools/debug/SailboatRegression.gd"
+## Three processes: --net-server, --net-client and --net-client --crew.
+## Use --websocket on all three for the second transport. Loopback only.
+const Vessel = preload("res://scripts/Gelliswick.gd")
+const PORT := 15688
+var ship: Vessel
+var net
+var sailor: PlayerController
+var departed := 0
+var returning := 0
+
+func run() -> void:
+	var args := OS.get_cmdline_user_args()
+	await session(args, false)
+	if "--net-client" in args and "--crew" not in args and not errors:
+		# A new scene and transport, not a local reassignment of the peer ID.
+		await session(args, true)
+	print("GELLISWICK_NETWORK_ERRORS=",errors)
+	quit(int(errors > 0))
+
+func session(args: PackedStringArray, rejoin: bool) -> void:
+	var host := "--net-server" in args
+	var ws := "--websocket" in args
+	var world := PersistentWorld.new()
+	root.add_child(world)
+	current_scene = world
+	net = root.get_node("NetworkManager")
+	var api := world.multiplayer
+	for signal_name in ["peer_connected", "peer_disconnected", "connected_to_server", "server_disconnected", "connection_failed"]:
+		for connection in api.get_signal_connection_list(signal_name):
+			api.disconnect(signal_name, connection.callable)
+	world.net = net
+	net.is_host = host
+	net.is_connected = host
+	net.is_dedicated_server = host
+	net.peer = WebSocketMultiplayerPeer.new() if ws else ENetMultiplayerPeer.new()
+	C.create(world, host)
+	ship = world.east_boats.eastfish
+	await physics_frame
+	await physics_frame
+	var landing := ship.find_exit_position()
+	if landing.is_empty():
+		check(false, "No physical Salinas landing")
+	elif host:
+		api.peer_connected.connect(func(id: int):
+			if departed > 0:
+				returning = id
+				net.players[id] = {"pos":landing.position, "anim":"idle"}
+				return
+			var cid := "sailor-"+str(id)
+			net.players[id] = {"client_id":cid, "pos":landing.position, "anim":"idle"}
+			world._spawn_server_proxy(id, landing.position)
+			world.server_proxies[id].set_meta("client_id",cid)
+			world.server_proxies[id].set_meta("saved_inventory",[])
+		)
+		api.peer_disconnected.connect(func(id: int):
+			net._on_peer_disconnected(id)
+			departed += 1
+		)
+		net.player_disconnected.connect(world._on_remote_player_disconnected)
+		if not ws:
+			net.peer.set_bind_ip("127.0.0.1")
+		var result: int = net.peer.create_server(PORT, "127.0.0.1") if ws else net.peer.create_server(PORT, 2)
+		check(result == OK, "Isolated listener")
+		if result == OK:
+			api.multiplayer_peer = net.peer
+			await serve(world)
+	else:
+		sailor = Fixtures.TestPlayer.new()
+		world.player = sailor
+		world.add_child(sailor)
+		sailor.position = landing.position
+		var result: int = net.peer.create_client("ws://127.0.0.1:%d" % PORT) if ws else net.peer.create_client("127.0.0.1",PORT)
+		check(result == OK, "Loopback client")
+		if result == OK:
+			api.multiplayer_peer = net.peer
+			await voyage("--crew" in args, rejoin)
+	world._scene_quitting = true
+	world._quit_final_sent = true
+	net.close_connection()
+	world.queue_free()
+	await create_timer(.45).timeout
+
+func serve(world: PersistentWorld) -> void:
+	print("GELLISWICK_NETWORK_READY")
+	if not await wait_for(func(): return ship.occupant != 0 and ship._crew_count() == 1, 30, "Two sailors aboard"): return
+	var first := ship.occupant
+	var second: int = ship.crew.filter(func(id): return id != 0).front()
+	if not await wait_for(func(): return not ship.anchored and ship.speed > 1 and ship.sleepers.has(second),
+			38, "Engine under way with a sleeping passenger"): return
+	check(ship.is_at_helm(first) and ship.position.x > ship.mooring.x
+		and world.server_proxies[second].position.distance_to(ship.rider_position(second)) < .25,
+		"Authority keeps the other proxy in its moving bunk")
+	if not await wait_for(func(): return departed > 0, 30, "Skipper disconnected"): return
+	check(ship.is_at_helm(first) and not ship.cabin_lights, "No takeover while the original skipper was online")
+	if not await wait_for(func(): return ship.is_at_helm(second) and ship.has_crew(first), 6,
+		"Crew can take the wheel from the disconnected skipper"): return
+	if not await wait_for(func(): return returning > 0, 12, "Original skipper reconnected"): return
+	var client_id: String = net.players[first].client_id
+	var proxy = world.proxy_by_client_id[client_id]
+	net.players.erase(first)
+	net.players[returning] = {"client_id":client_id, "pos":ship.position, "anim":"idle"}
+	check(world._match_proxy_to_client(returning,client_id) and world.server_proxies[returning] == proxy
+		and returning != first and not ship.carries(first) and ship.has_crew(returning) and ship.is_at_helm(second),
+		"One body per identity; a returning skipper does not displace their relief")
+	await wait_for(func(): return departed == 3, 12, "Both sailors disconnected")
+	check(ship.deck.supported(ship.standing_offset(returning)) and world.proxy_by_client_id.size() == 2
+		and net.fishing_boat_peers.is_empty(), "Two persistent sailors and no stale subscriptions")
+
+func voyage(mate: bool, rejoin: bool) -> void:
+	if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED, 6,
+			"Connection established"): return
+	net.is_connected = true
+	net.request_rowboat.rpc_id(1, "east:hello")
+	if not await wait_for(func(): return net.east_boat_states.has("east"), 6, "Coastal fleet"): return
+	check(not net.east_boat_states.has("eastfish"), "No fishing boat sent to a legacy subscriber")
+	net.connection_succeeded.emit()
+	if not await wait_for(func(): return ship._last_sequence >= 0 and (not mate or ship.occupant != 0), 10,
+			"Initial Gelliswick snapshot"): return
+	var id := ship.local_peer()
+	if rejoin:
+		if not await wait_for(func(): return ship.has_crew(id) and sailor.rowing_boat == ship and sailor._boat_standing, 6,
+				"Rejoined on foot as crew"): return
+		var feet := ship.to_local(sailor.position)
+		check(ship.deck.supported(feet) and absf(feet.y - Vessel.Deck.BRIDGE) < .02
+			and feet.distance_to(Vessel.Deck.HELM) > 1.2 and ship.is_at_helm(ship.occupant),
+			"Rejoined beside the wheel, not inside the new skipper or back on the pier")
+		return
+	# At takeoff the last position received by the server is still on the pier.
+	sailor.is_jumping = true
+	ship.interact(sailor)
+	await create_timer(.45).timeout
+	check(not ship.carries(id), "No boarding on the first frame of a jump")
+	sailor.is_jumping = false
+	ship.interact(sailor)
+	if not await wait_for(func(): return sailor.rowing_boat == ship and sailor._boat_standing, 5, "Board via ladder"): return
+	if mate:
+		ship._remote_action("take_helm")
+		ship._remote_action("anchor_up")
+	if not await follow([Vector3(2.91,2.1,-10.05), Vector3(2.91,5.6,-3.15)]): return
+	check(ship.anchored and not ship.is_at_helm(id), "Both sailors walk, neither controls the engine from the stairs")
+	if mate:
+		if not await follow([Vector3(2.51,5.6,-3.15), Vector3(2.51,5.6,3.92),
+				Vector3(2.12,5.6,3.92), Vector3(2.12,5.6,7.72)]): return
+		ship.deck_command("cabin")
+		if not await wait_for(func(): return sailor.is_sleeping and ship.velocity.length() > 1.0, 15, "Asleep as the other sailor casts off"): return
+		ship.deck_command("wake")
+		if not await wait_for(func(): return sailor._boat_standing and not sailor.is_sleeping, 3, "Wake up under way"): return
+		if not await follow([Vector3(2.12,5.6,3.92), Vector3(2.51,5.6,3.92), Vector3(2.51,5.6,-3.15)]): return
+	if not await follow([Vector3(0,5.6,-3.15), Vector3(0,9.1,4.6), Vessel.Deck.HELM]): return
+	if mate:
+		var original := ship.occupant
+		ship._remote_action("take_helm")
+		await create_timer(.4).timeout
+		check(ship.has_crew(id) and not ship.is_at_helm(id) and not ship._wheel_free(), "Cannot take an occupied wheel")
+		ship.deck_command("lights_off")
+		if not await wait_for(func(): return not ship.cabin_lights, 3, "Replicated cabin switch"): return
+		await create_timer(.3).timeout
+		if not await wait_for(ship._wheel_free, 6, "Wheel becomes available on the remaining client"): return
+		ship.request_toggle_stand()
+		if not await wait_for(func(): return ship.is_at_helm(id) and not sailor._boat_standing, 4,
+				"Take over after disconnect with the normal E command"): return
+		await wait_for(func(): return not ship.carries(original) and ship._crew_count() == 1 and ship.is_at_helm(id),
+			12, "Still steering after the skipper rejoins")
+		return
+	ship.request_toggle_stand()
+	if not await wait_for(func(): return ship.is_at_helm(id) and not ship.sleepers.is_empty(), 13, "Skipper at helm, crew in cabin"): return
+	var port := ship.GameLang.t("babor", "port ladder")
+	check(port in ship.passenger_prompt(), "The bridge reports the server's port landing")
+	await create_timer(.35).timeout
+	ship.deck_command("anchor_up")
+	if not await wait_for(func(): return not ship.anchored, 4, "Weigh anchor"): return
+	ship.set_physics_process(false)
+	for frame in 48:
+		net.rowboat_input.rpc_id(1,Vector2.UP)
+		await create_timer(.08).timeout
+	check(ship.position.x > ship.mooring.x + 3 and port not in ship.passenger_prompt(),
+		"Skipper sees movement and the landing hint clears under way")
+	ship.set_physics_process(true)
+	await wait_for(func(): return not ship.cabin_lights, 30, "Other sailor reaches the bridge and switches off lights")
+
+func follow(points: Array) -> bool:
+	for target: Vector3 in points:
+		var deadline := Time.get_ticks_msec()+11000
+		while Time.get_ticks_msec() < deadline:
+			await physics_frame
+			var feet := ship.to_local(sailor.position)
+			var step := Vector2(feet.x,feet.z).move_toward(Vector2(target.x,target.z),PlayerController.BOAT_WALK_SPEED/60.0)
+			var p := ship.step_on_deck(feet,step)
+			sailor._boat_local_offset = Vector2(p.x,p.z)
+			sailor._boat_local_height = p.y
+			if p.distance_to(target) < .035 and ship.standing_offset(ship.local_peer()).distance_to(target) < .055:
+				break
+		var accepted := ship.standing_offset(ship.local_peer())
+		if accepted.distance_to(target) > .06:
+			check(false,"Server stopped at %s going to %s" % [accepted,target])
+			return false
+	return true

@@ -24,6 +24,8 @@ static func resolve(vehicle, origin: Vector3, source_id: int, wreck: bool, direc
 		return
 	var world = vehicle.world
 	var radius := WRECK_RADIUS if wreck else SHELL_RADIUS
+	if wreck and is_instance_valid(world.get("war_damage")):
+		world.war_damage.blast(origin,radius)
 	var peak := 68.0 if wreck else 44.0
 	var attacker = vehicle._rider_proxy(source_id) if source_id > 0 else null
 	if source_id == vehicle.local_peer():

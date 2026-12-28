@@ -15,6 +15,10 @@ const STRIP := Vector2(600,20)
 const PRAIRIE := Vector3(-1440,13,2472)
 const MARSH := Vector3(-1264,6.4,3400)
 const POINT := Vector3(324,4,4696)
+const TEJERAS := Vector3(240,9,1972)
+const GREEN := Vector2(40,35)
+const TURN := Vector3(167.5,7.875,1972)
+const VILLAGE_LANE := [TURN,TEJERAS+Vector3.LEFT*40,TEJERAS+Vector3.LEFT*15]
 const STOPS := [Vector3(-4232,66,1968),Vector3(-2856,18,2320),PRAIRIE,MARSH,
 	Vector3(-2640,10,4096),Vector3(-1224,8,5080),POINT,Vector3(188,7,2440)]
 const WEST := [
@@ -46,7 +50,7 @@ const FARMS := [
 	Vector3(461,0,1016),Vector3(462,0,1060),Vector3(473,0,1128),Vector3(474,0,1160),
 	Vector3(474,.1,1200),DUNES,Vector3(422,2,1340),Vector3(324,6,1456),
 	Vector3(168,9,1580),Vector3(96,8,1744),Vector3(112,9,1888),
-	Vector3(260,6,2112),Vector3(268,6,2272),STOPS[7],
+	TURN,Vector3(260,6,2112),Vector3(268,6,2272),STOPS[7],
 ]
 const RING := [
 	FIELD,FIELD+Vector3(240,0,0),Vector3(-3440,21,3632),Vector3(-3240,19,3672),
@@ -75,7 +79,8 @@ const EAST_BANK := [RING[21],Vector3(0,6,3940),Vector3(-168,6,4128),Vector3(-456
 const FISHING := [CAUSEWAY[-1],REED_BED[-1],SOUTH_BANK[-1],EAST_BANK[-1]]
 const INTO_WATER := [Vector3.BACK,Vector3.RIGHT,Vector3.FORWARD,Vector3.LEFT]
 const BEACH := [POINT,Vector3(424,2,4696),Vector3(478,.18,4696)]
-const TRACKS := [CAUSEWAY,LEVEE,REED_BED,SOUTH_BANK,EAST_BANK,BEACH]
+const BACKROADS := [CAUSEWAY,LEVEE,REED_BED,SOUTH_BANK,EAST_BANK,BEACH]
+const TRACKS := BACKROADS+[VILLAGE_LANE]
 static var _road: Grade
 
 static func bank(i: int) -> Vector3:
@@ -89,16 +94,19 @@ static func bank_at(p: Vector3) -> int:
 
 static func guide() -> Grade:
 	if _road == null:
-		var lines := [WEST,AIRPORT,EAST,FARMS,RING]
-		for side in [-1,1]:
-			var edge := TOWN+Vector3(side*144,0,0)
-			var offset := Vector3(0,0,104)
-			lines.append([TOWN-offset,edge-offset,edge,edge+offset,TOWN+offset])
-		lines.append([TOWN-Vector3(144,0,0),TOWN])
-		lines.append([FIELD-Vector3(240,0,0),FIELD])
-		lines.append_array(TRACKS)
-		_road = Grade.new(lines,80)
+		_road = network(TRACKS)
 	return _road
+
+static func network(tracks: Array) -> Grade:
+	var lines := [WEST,AIRPORT,EAST,FARMS,RING]
+	for side in [-1,1]:
+		var edge := TOWN+Vector3(side*144,0,0)
+		var offset := Vector3(0,0,104)
+		lines.append([TOWN-offset,edge-offset,edge,edge+offset,TOWN+offset])
+	lines.append([TOWN-Vector3(144,0,0),TOWN])
+	lines.append([FIELD-Vector3(240,0,0),FIELD])
+	lines.append_array(tracks)
+	return Grade.new(lines,80)
 
 static func distance_to_road(p: Vector3) -> float:
 	if p.z < RESERVOIR.z-24 or (p.z < SADDLE.z and p.x < 0 and absf(p.x+4268) > 164):

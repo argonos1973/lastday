@@ -18,6 +18,7 @@ const RIVER_WATER_PATHS := [
 const AXE_CHOP_PATHS := [
 	"res://cortarArbol.mp3"
 ]
+const PICKAXE_STRIKES := "res://assets/audio/pickaxe.wav"
 const FOREST_BIRD_PATHS := [
 	"res://assets/external/audio/downloaded/pajaros.mp3"
 ]
@@ -657,6 +658,11 @@ func _update_animal_calls(delta: float) -> void:
 
 func play_chop_at(pos: Vector3) -> void:
 	_play_one_shot_at(action_player, chop_sounds, pos, 4.0, randf_range(0.90, 1.06))
+
+func play_pickaxe_at(pos: Vector3) -> void:
+	# All three strikes are timed to the animation, so keep the pitch fixed.
+	stop_chop()
+	_play_one_shot_at(action_player, [load(PICKAXE_STRIKES)], pos, 4.0, 1.0)
 
 ## Splash when an object hits the water. Kept separate from footsteps so a
 ## dropped item does not cut off the character's movement sound.

@@ -1525,7 +1525,7 @@ func _update_craft_hint_state() -> void:
 		return
 	# K opens Aurora's hold even when moored beside loose materials.
 	var boat = player.get("rowing_boat")
-	if is_instance_valid(boat) and boat.has_method("hold_to_dict"):
+	if is_instance_valid(boat) and boat.has_method("hold_to_dict") and (not boat.has_method("has_trunk") or boat.has_trunk()):
 		return
 	var main = player.get_parent()
 	if main == null or not main.has_method("get_nearby_ground_items"):

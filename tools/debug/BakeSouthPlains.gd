@@ -16,7 +16,7 @@ const POOLS := [
 var data := South.new()
 var relief := FastNoiseLite.new()
 var forest := FastNoiseLite.new()
-var route := Roads.guide()
+var route := Roads.network(Roads.BACKROADS)
 var sedges := {}
 var survey := Image.create_empty(South.NX,South.NZ,false,Image.FORMAT_RGBAF)
 
@@ -46,6 +46,7 @@ func _initialize() -> void:
 	print("PLAINS survey=",South.NX,"x",South.NZ)
 	_plant()
 	_fold_foothills(west)
+	_clear_tejeras()
 	var surface := Resource.new()
 	surface.set_meta("survey",survey)
 	surface.set_meta("sedges",sedges)
@@ -153,6 +154,45 @@ func _fold_foothills(west: West) -> void:
 					tree.y = data.height(tree.x,tree.z)
 					trees[i] = tree
 	print("PLAINS steep roots removed=",removed)
+
+func _clear_tejeras() -> void:
+	# Grade the surveyed parcel AFTER planting. Skipping even one random
+	# draw in _plant would relocate unrelated trees and saved harvests.
+	var village := Roads.TEJERAS
+	var lane := Roads.Grade.new([Roads.VILLAGE_LANE],32)
+	for x in range(160,304,STEP):
+		for z in range(1916,2032,STEP):
+			var cell := Vector2i((Vector2(x,z)-BASIS)/STEP)
+			var edge := Roads.terrace(x,z,village,Roads.GREEN)
+			var shoulder := lane.section(x,z).x
+			var apron := 1.0-smoothstep(0,18,edge)
+			var drive := 1.0-smoothstep(7,20,shoulder)
+			var influence := maxf(apron,drive)*smoothstep(7,15,route.section(x,z).x)
+			if influence <= 0:
+				continue
+			var pixel := survey.get_pixelv(cell)
+			var ramp := lerpf(Roads.TURN.y,village.y,smoothstep(174,199,x))
+			pixel.r = snappedf(lerpf(pixel.r,ramp,influence),.01)
+			pixel.g *= 1-influence
+			pixel.b = minf(pixel.b,shoulder/18.0)
+			data.heights[cell.y*South.NX+cell.x] = pixel.r
+			survey.set_pixelv(cell,pixel)
+	var removed := 0
+	for key: Vector2i in data.trees:
+		if (Vector2(key)*South.TILE-Vector2(village.x,village.z)).length() > 300:
+			continue
+		for stand: PackedVector4Array in data.trees[key].values():
+			for i in range(stand.size()-1,-1,-1):
+				var tree := stand[i]
+				if absf(tree.x-village.x)>80 or absf(tree.z-village.z)>60:
+					continue
+				if Roads.terrace(tree.x,tree.z,village,Roads.GREEN) < 4 or lane.section(tree.x,tree.z).x < 10:
+					stand.remove_at(i)
+					removed += 1
+				elif absf(tree.y-data.height(tree.x,tree.z))>.0001:
+					tree.y = data.height(tree.x,tree.z)
+					stand[i] = tree
+	print("TEJERAS clearing=",removed)
 
 func _cover(x: float, z: float) -> float:
 	var cover := forest.get_noise_2d(x,z)+relief.get_noise_2d(x/414,z/414)*.39

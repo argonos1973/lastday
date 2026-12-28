@@ -52,7 +52,8 @@ func _sea_boats(manager) -> Array:
 		for boat in boats.values():
 			# Los supervivientes también saben gobernar veleros. La hidratación
 			# y la reserva siguen decidiendo si conviene una vela o un bote de remos.
-			if is_instance_valid(boat):
+			# The motor ship boards at a ladder, not directly at the helm.
+			if is_instance_valid(boat) and boat.boat_id != "eastfish":
 				result.append(boat)
 	if result.is_empty() and is_instance_valid(manager.world.get("east_rowboat")):
 		result.append(manager.world.east_rowboat)

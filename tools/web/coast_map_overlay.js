@@ -35,13 +35,13 @@ function _coastLabel(ctx, toScreen, text, x, z, color, dy) {
 
 // Frame the survey even when no bot has discovered any of its destinations.
 function coastMapRegion(name) {
-  const {west, north, south, sea, pier, plains, islands} = window.COAST_MAP_FEATURES || {};
+  const {west, north, south, sea, pier, salinas, plains, islands} = window.COAST_MAP_FEATURES || {};
   switch (name) {
     case "norte": return north && [north.valley_bounds.slice(0,2), north.valley_bounds.slice(2),
       ...north.trail, ...north.coast_trails.flat(), ...north.river, ...north.lake, north.landing];
     case "cordillera": return north && [...north.pass, ...north.trail, ...north.lake];
     case "observatorio": return north?.high?.trails.flat();
-    case "minas": return north && [...north.mine.galleries, north.mine.landing];
+    case "minas": return north && [...north.mine.galleries, ...north.mine.headings.flat(), ...north.mine.access];
     case "lince": return north?.airbase && [...north.airbase.corners, ...north.airbase.gates];
     case "valdebruma": return west && [...west.road, ...west.trail, ...west.reservoir.flat(), ...west.summitRoad];
     case "embalse": return west && [[west.village[0]-170, west.dam[1]-200], [west.hall[0]+170, west.landing[1]+60]];
@@ -49,16 +49,18 @@ function coastMapRegion(name) {
     case "sur": return south && [...south.road, [0, south.bounds[3]]];
     case "costa": return south && [...south.road, pier.pos, [sea[0] + 100, south.bounds[3]]];
     case "llanuras": return plains && [...plains.roads.flat(), ...plains.tracks.flat(), ...plains.huts,
-      [sea[0]+50,sea[3]],[plains.runway[0]-plains.runway[2],plains.runway[1]]];
+      [salinas.head[2],sea[3]],[plains.runway[0]-plains.runway[2],plains.runway[1]]];
+    case "salinas": return salinas && [...salinas.road, salinas.head.slice(2)];
+    case "tejeras": return plains?.tejeras && [plains.tejeras.turn,...plains.tejeras.houses.flatMap(h=>h.outline)];
     case "ferrera": return plains && [...plains.blocks, ...plains.town_bounds];
     case "aeropuerto": {
       if (!plains) return;
       const [x,z,w,h] = plains.runway;
-      return [[x-w,z+h],[x+w,z+h], ...plains.hangars, plains.terminal];
+      return [[x-w,z+h],[x+w,z+h], ...plains.hangars, ...plains.tents, plains.tower, plains.terminal];
     }
     case "pantano": return plains && [plains.marsh.bounds.slice(0,2),plains.marsh.bounds.slice(2),
       ...plains.banks,...plains.tracks[1],plains.stops[5]];
-    case "archipielago": return islands && [pier.pos, ...islands.flatMap(i=>i.points)];
+    case "archipielago": return islands && [pier.pos, salinas.pos, ...islands.flatMap(i=>i.points)];
   }
   return islands?.find(i => name === "isla-"+i.id)?.points;
 }
@@ -353,6 +355,38 @@ function _drawNorthTerrain(ctx, toScreen, n, shore) {
   ctx.restore();
 }
 
+function _drawTents(ctx, toScreen, tents, scale) {
+  ctx.save();
+  ctx.fillStyle = "#daec90";
+  ctx.strokeStyle = "#1e2919";
+  ctx.lineWidth = 1;
+  const r = Math.max(2.5, 5*scale);
+  for (const p of tents) {
+    // On phones the tents are only five pixels apart. Keep one whole
+    // canvas pixel inside each symbol rather than on its sloping edge.
+    const [x,z] = toScreen(...p).map(v=>Math.floor(v)+.5);
+    ctx.beginPath();
+    ctx.moveTo(x-r,z+.7*r);
+    ctx.lineTo(x,z-1.3*r);
+    ctx.lineTo(x+r,z+.7*r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function _tentLabels(ctx, toScreen, tents, scale, en) {
+  const [[ax,z],[bx]] = tents;
+  if (scale < .9) {
+    _coastLabel(ctx,toScreen,en ? "Tents" : "Tiendas",(ax+bx)/2-(scale<.4 ? 31/scale : 0),z,"#e2f9a4",scale<.4 ? 3 : -16);
+  } else {
+    const offset = Math.sign(bx-ax)*Math.max(0,33/scale-Math.abs(bx-ax)/2);
+    _coastLabel(ctx,toScreen,en ? "Armoury" : "Armería",ax-offset,z,"#e2f9a4",-5-12*scale);
+    _coastLabel(ctx,toScreen,en ? "Supplies" : "Intendencia",bx+offset,z,"#e2f9a4",-5-12*scale);
+  }
+}
+
 function _drawNorthRoutes(ctx, toScreen, n, scale) {
   const [x0, z0] = toScreen(n.bounds[0], n.bounds[1]);
   const [x1, z1] = toScreen(n.bounds[2], n.pass.at(-1)[1]);
@@ -394,7 +428,7 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
       ctx.fill();
     }
   }
-  const mine = n.mine, tunnels = mine.galleries;
+  const mine = n.mine;
   function trail(line, underground = false) {
     ctx.beginPath();
     for (const [x,z] of line) ctx.lineTo(...toScreen(x,z));
@@ -442,13 +476,24 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
       structure(base.tower,12,12,"#e2a15e");
       structure(base.garage,22,20,"#93ab84");
       for (const p of base.parking) structure(p,6,9,"#e6d7a1");
+      _drawTents(ctx,toScreen,base.tents,scale);
     }
   }
   if (scale >= .16) {
     trail(mine.access);
-    trail(tunnels.slice(0,2));
-    trail(tunnels.slice(-2));
-    trail(tunnels.slice(1,-1),true);
+    trail(mine.approach);
+    for (const drive of [mine.galleries,...mine.headings]) {
+      trail(drive,true);
+      if (scale >= .42) {
+        ctx.beginPath();
+        ctx.arc(...toScreen(...drive.at(-1)),3,0,2*Math.PI);
+        ctx.fillStyle = "#ff996e";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#24180e";
+        ctx.stroke();
+      }
+    }
   }
   // Leave the ford wet and legible even when zoomed in to the width of the trail.
   if (scale >= .22) {
@@ -460,12 +505,9 @@ function _drawNorthRoutes(ctx, toScreen, n, scale) {
   ctx.lineWidth = 1;
   ctx.strokeStyle = "#211a10";
   ctx.fillStyle = "#f2bc6f";
-  const portals = scale >= .32 ? [tunnels[1],tunnels.at(-2)] : [mine.site];
-  for (const p of portals) {
-    const [x,z] = toScreen(...p);
-    ctx.fillRect(x-3,z-3,6,6);
-    ctx.strokeRect(x-3,z-3,6,6);
-  }
+  const [mx,mz] = toScreen(...mine.site);
+  ctx.fillRect(mx-3,mz-3,6,6);
+  ctx.strokeRect(mx-3,mz-3,6,6);
   if (scale >= .22) {
     for (const p of [...n.pumps,...n.high.pumps]) {
       ctx.beginPath();
@@ -505,7 +547,7 @@ function drawNorthLandmarks(ctx, toScreen) {
   if (!n) return;
   const scale = toScreen(1,0)[0] - toScreen(0,0)[0];
   const en = document.documentElement.lang === "en";
-  const mine = n.mine, tunnels = mine.galleries;
+  const mine = n.mine;
   const base = n.airbase;
   _coastLabel(ctx,toScreen,en ? "Observatory" : "Observatorio",...n.high.observatory,"#ffda97",18);
   if (scale >= .045) {
@@ -520,14 +562,20 @@ function drawNorthLandmarks(ctx, toScreen) {
       _coastLabel(ctx,toScreen,en ? "Tower" : "Torre",base.tower[0]-offset,base.tower[1],"#ffdd95",4);
       _coastLabel(ctx,toScreen,en ? "Garage" : "Taller",base.garage[0]+offset,base.garage[1],"#e4fbd3",4);
       base.hangars.forEach((p,i) => _coastLabel(ctx,toScreen,`0${i+1}`,...p,"#fff6da",4));
+      _tentLabels(ctx,toScreen,base.tents,scale,en);
     }
   }
-  if (scale >= 1.2) {
-    _coastLabel(ctx,toScreen,en ? "The Vein" : "La Veta",...tunnels[1],"#ffd8a0",-10);
-    _coastLabel(ctx,toScreen,en ? "Pine Drift" : "El Pinar",...tunnels.at(-2),"#ffd8a0",-10);
-    _coastLabel(ctx,toScreen,en ? "Galleries" : "Galerías",...tunnels[3],"#ffd8a0",-10);
+  if (scale >= .42) {
+    _coastLabel(ctx,toScreen,"La Veta",mine.site[0]+28/scale,mine.site[1],"#ffd8a0",3);
+    mine.levels.forEach(([x,z,depth],i) =>
+      _coastLabel(ctx,toScreen,`${depth} m`,x+(i ? 22/scale : 0),z,"#fff3bb",i===2 ? 4 : -9));
+    [...mine.headings,mine.galleries].forEach((drive,i) => {
+      const [x,z] = drive.at(-1);
+      const side = Math.sign(x-drive.at(-2)[0]);
+      _coastLabel(ctx,toScreen,(en ? "Face " : "Frente ")+`0${i+1}`,x+side*32/scale,z,"#ffb892",4);
+    });
     _coastLabel(ctx,toScreen,en ? "Landing" : "Helipuerto",...mine.landing,"#c8edf2",17);
-    for (const p of n.pumps) _coastLabel(ctx,toScreen,en ? "Pump" : "Bomba",...p,"#86e6ef",17);
+    for (const [x,z] of n.pumps) _coastLabel(ctx,toScreen,en ? "Pump" : "Bomba",x-26/scale,z,"#86e6ef",3);
   } else if (scale >= .065) {
     _coastLabel(ctx,toScreen,en ? "Mines" : "Minas",...mine.site,"#ffd8a0",-10-40*scale);
   }
@@ -600,12 +648,40 @@ function drawBoats(ctx,toScreen,boats) {
   for (const [id,v] of Object.entries(boats || {})) {
     if (!v?.pos || (scale<.16 && !v.occupied)) continue;
     const [x,z] = toScreen(v.pos[0],v.pos[2]);
-    if (x < -8 || x > ctx.canvas.width+8 || z < -8 || z > ctx.canvas.height+8) continue;
+    const ship = v.kind==="fishing" && window.COAST_MAP_FEATURES?.gelliswick;
+    const margin = ship ? Math.max(10,20*scale) : 8;
+    if (x < -margin || x > ctx.canvas.width+margin || z < -margin || z > ctx.canvas.height+margin) continue;
     const size = Math.max(.48,Math.min(1,scale*.8)) * (v.kind==="cruiser" ? 1.35 : 1);
     ctx.save();
     ctx.translate(x,z);
     // The bow points along local +Z, unlike the nose of the aircraft.
     ctx.rotate(-v.rot || 0);
+    if (ship) {
+      // Use live position and heading, never a ship painted into the berth.
+      const s = Math.max(.46,scale);
+      ctx.scale(s,s);
+      ctx.beginPath();
+      for (const [dx,dz] of ship.rail) ctx.lineTo(dx,dz);
+      for (let i=ship.rail.length-1; i>=0; --i) ctx.lineTo(-ship.rail[i][0],ship.rail[i][1]);
+      ctx.closePath();
+      ctx.lineWidth = 1.4/s;
+      ctx.strokeStyle = "#081e27";
+      ctx.fillStyle = v.occupied ? "#ffffff" : "#83d9ff";
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#163544";
+      ctx.fillRect(-4.5,-4,9,14);
+      ctx.fillStyle = "#ffb952";
+      ctx.fillRect(-3.5,-3,7,10);
+      const [rail,aft] = ship.ladder;
+      for (const side of [-1,1]) ctx.fillRect(side*rail-1,aft-1.4,2,2.8);
+      ctx.restore();
+      if (scale>.35 || v.occupied) {
+        const offset = s*(7+12*Math.abs(Math.cos(v.rot || 0)))+15;
+        _coastLabel(ctx,toScreen,"Gelliswick",v.pos[0],v.pos[2],"#83d9ff",offset);
+      }
+      continue;
+    }
     ctx.scale(size,size);
     ctx.lineWidth=1.4;
     ctx.strokeStyle="#081e27";
@@ -774,6 +850,9 @@ function _drawSouthernRoutes(ctx, toScreen, p, scale) {
     ctx.stroke();
   }
   const [x,z,w,h] = p.runway;
+  if (scale >= .2) {
+    for (const side of [-1,1]) block([x+side*204,z-52],10,39,"#626b6a");
+  }
   block([x,z],w,h,"#626b6a");
   ctx.beginPath();
   ctx.moveTo(...toScreen(x-w,z));
@@ -782,12 +861,15 @@ function _drawSouthernRoutes(ctx, toScreen, p, scale) {
   ctx.setLineDash([Math.max(4,scale*31),Math.max(3,scale*17)]);
   ctx.strokeStyle = "#f2f4dc";
   ctx.stroke();
-  if (scale>=.22) {
+  ctx.setLineDash([]);
+  if (scale>=.2) {
     for (const pt of p.blocks) block(pt,17,8,"#a2b6ba");
     for (const pt of p.bays) block(pt,12,10,"#bc8565");
     for (const pt of p.hangars) block(pt,14,14,"#a3b6b1");
     block(p.terminal,29,12,"#b8d9dd");
-    block(p.tower,6,6,"#e4b878");
+    const tower = Math.max(6,2.5/scale);
+    block(p.tower,tower,tower,"#e4b878");
+    _drawTents(ctx,toScreen,p.tents,scale);
   }
   ctx.restore();
 }
@@ -817,6 +899,7 @@ function _drawFrontierSites(ctx, toScreen, f, scale) {
     ctx.fillText("H",x,y+3);
   }
   mark(high.observatory,"#ffda97",4);
+  if (p.tejeras && scale<.45) mark(p.tejeras.pos,"#f6b47b",3.5,true);
   mark(high.lookout,"#e7ead4");
   for (const pos of [...high.huts,...p.huts]) mark(pos,"#e1b87b",scale<.22 ? 2.5 : 3.5,true);
   for (const pos of p.banks) mark(pos,"#80eee1",3);
@@ -836,26 +919,71 @@ function _drawFrontierSites(ctx, toScreen, f, scale) {
   ctx.restore();
 }
 
-function drawSouthLandmarks(ctx,toScreen) {
+function _drawTejeras(ctx,toScreen,village,scale,en,ruins) {
+  const names = {tejeras_olmo:"Olmo", tejeras_venta:en?"Inn":"Venta", tejeras_ermita:en?"Chapel":"Ermita",
+    tejeras_botica:en?"Pharmacy":"Botica", tejeras_horno:en?"Kiln":"Horno"};
+  ctx.save();
+  ctx.lineJoin = "round";
+  const [cx,cz] = toScreen(...village.pos);
+  ctx.strokeStyle = "#dfbb85";
+  ctx.beginPath();
+  ctx.arc(cx,cz,4.6*scale,0,2*Math.PI);
+  ctx.stroke();
+  for (const house of village.houses) {
+    const fallen = ruins.includes(house.id);
+    _coastPath(ctx,toScreen,house.outline);
+    ctx.fillStyle = fallen ? "#514a46" : "#ca8760";
+    ctx.fill();
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = fallen ? "#b8aaa0" : "#371f15";
+    ctx.stroke();
+    // The survey starts with the facade facing the square (local -Z).
+    const [a,b,c,d] = house.outline.map(p=>toScreen(...p));
+    ctx.beginPath();
+    if (fallen) {
+      ctx.moveTo(...a); ctx.lineTo(...c);
+      ctx.moveTo(...b); ctx.lineTo(...d);
+      ctx.strokeStyle = "#ff9980";
+    } else {
+      ctx.moveTo((a[0]*.6+b[0]*.4),(a[1]*.6+b[1]*.4));
+      ctx.lineTo((a[0]*.4+b[0]*.6),(a[1]*.4+b[1]*.6));
+      ctx.strokeStyle = "#ffedac";
+      ctx.lineWidth = 2.5;
+    }
+    ctx.stroke();
+    if (scale >= 1.25) {
+      const dy = house.pos[1] > village.pos[1] ? 7*scale+11 : -7*scale-3;
+      _coastLabel(ctx,toScreen,names[house.id],...house.pos,fallen?"#ffab96":"#f9dfb8",dy);
+    }
+  }
+  ctx.restore();
+}
+
+function drawSouthLandmarks(ctx,toScreen,ruins=[]) {
   const p = window.COAST_MAP_FEATURES?.plains;
   if (!p) return;
   const scale = toScreen(1,0)[0]-toScreen(0,0)[0];
   const en = document.documentElement.lang === "en";
   const town = (pos,text,color,dy) => _coastLabel(ctx,toScreen,text,...pos,color,dy);
+  if (p.tejeras) {
+    if (scale>=.45) _drawTejeras(ctx,toScreen,p.tejeras,scale,en,ruins);
+    if (scale>=.035) town(p.tejeras.pos,"Las Tejeras","#ffdcad",scale<.45 ? -9 : -29*scale-18);
+  }
   town(p.town,"La Ferrera","#ffdcad",-10);
-  town(p.airport,scale < .1 ? "La Vega" : en ? "La Vega Airport" : "Aeropuerto La Vega","#d1f6ff",-12);
+  town(p.airport,scale < .1 ? "La Vega" : en ? "La Vega Airport" : "Aeropuerto La Vega","#d1f6ff",scale >= .2 ? -72*scale-10 : -12);
   if (scale >= .035) town(p.stops[3],en ? "Junquera marsh" : "Pantano de Junquera","#91eee6",-11);
   if (scale >= .065) {
-    const stops = ["El Puerto","Ventorro","Los Llanos","","El Canal","La Sauceda","Salinas","El Encinar"];
+    const stops = ["El Puerto","Ventorro","Los Llanos","","El Canal","La Sauceda",scale>.25 ? "Salinas" : "","El Encinar"];
     p.stops.forEach((pos,i) => {
       if (stops[i]) town(pos,stops[i],"#ffdfa6",i===0 ? -9 : 16);
     });
   }
   if (scale>=.18) p.banks.forEach((pos,i) => town(pos,(en ? "Fishing " : "Pesca ")+(i+1),"#91eee6",16));
-  if (scale>=.4) {
-    town(p.mill,en ? "Foundry" : "Fundición","#ffd0ae",-11);
+  if (scale>=.4) town(p.mill,en ? "Foundry" : "Fundición","#ffd0ae",-11);
+  if (scale>=.2) {
+    _tentLabels(ctx,toScreen,p.tents,scale,en);
     town(p.terminal,"Terminal","#d1f6ff",24);
-    town(p.tower,en ? "Tower" : "Torre","#ffdfa6",16);
+    town(p.tower,en ? "Tower" : "Torre","#ffdfa6",scale<.4 ? 13 : 16);
   }
 }
 
@@ -1009,8 +1137,27 @@ function drawCoastMapLayer(ctx, toScreen, halfSpan, labels=true) {
   ctx.stroke();
   ctx.lineCap = "butt";
 
+  const salinas = f.salinas;
+  ctx.save();
+  ctx.strokeStyle = "#d7b47a";
+  ctx.setLineDash([3,3]);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(...toScreen(...salinas.road.at(-1)));
+  ctx.lineTo(...toScreen(salinas.ramp[0],salinas.pos[1]));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const [x0,z0,x1,z1] of [salinas.ramp,salinas.head]) {
+    const [x,z] = toScreen(x0,(z0+z1)/2);
+    const h = Math.max(2,(z1-z0)*scale);
+    ctx.fillStyle = "#d7a565";
+    ctx.fillRect(x,z-h/2,(x1-x0)*scale,h);
+  }
+  ctx.restore();
+
   _drawFrontierSites(ctx,toScreen,f,scale);
   if (!labels) return;
+  if (scale >= .035) _coastLabel(ctx,toScreen,_coastText(salinas),...salinas.pos,"#ffdfa6",-12-3*scale);
   for (const [index,island] of f.islands.entries()) {
     if (scale < .092 && index<5) continue;
     const name = _coastText(island);

@@ -215,14 +215,14 @@ func _survey_roundtrip(world: World, mgr: SurvivorBotManager, start: Vector3, mi
 	var heli: H = world.helicopters[H.SUMMIT_ID]
 	var pad := heli.position
 	var b := _explorer(mgr,1,start)
-	var goal := Pass.MINE+Vector3(0,0,-Pass.DEEP) if mine else Vector3(North.REFUGE.x,0,North.REFUGE.y)
+	var goal := Pass.MINE+Pass.LEVELS[0] if mine else Vector3(North.REFUGE.x,0,North.REFUGE.y)
 	var high := "--observatory" in OS.get_cmdline_user_args()
 	var airport := "--vega" in OS.get_cmdline_user_args()
 	if high:
 		goal = Pass.High.OBSERVATORY
 	if airport:
 		goal = South.TERMINAL
-	goal.y = world._get_exact_ground_y(goal.x,goal.z)
+	goal.y = world._get_ground_height(goal)
 	b._act = "explore"
 	b.explore_target = goal
 	b.vstats.body_temperature = 36.6
@@ -272,7 +272,8 @@ func _survey_roundtrip(world: World, mgr: SurvivorBotManager, start: Vector3, mi
 	if from_dam:
 		check(dam_pass[0] and dam_pass[1] and easternmost < Pass.LANDING.x+40,
 			"Both legs cross the dam saddle without a detour to Cima: %s, east %.1f" % [dam_pass,easternmost])
-	check(visited and landing.is_finite() and Vector2(landing.x-clearing.x,landing.z-clearing.z).length() < 8.0,
+	check(visited,"The pilot reaches the actual destination on foot: "+str(goal))
+	check(landing.is_finite() and Vector2(landing.x-clearing.x,landing.z-clearing.z).length() < 8.0,
 		"Autopilot lands in the clearing: "+str(landing))
 	check(highest <= H.ALTITUDE_LIMIT + .1 and cruise_target <= 150.0 and highest < cruise_target + 3.0,
 		"Flight stays below the existing ceiling without skimming the rim (max %.1f, cruise %.1f)" % [highest,cruise_target])

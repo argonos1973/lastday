@@ -1,6 +1,7 @@
 extends RefCounted
 ## Lince occupies a bench south of the mine road. Coordinates on the apron
 ## are relative to the centre pad; the two road junctions are world positions.
+const Field = preload("res://scripts/Airfield.gd")
 const ORIGIN := Vector3(-2448,94,-944)
 const CENTER := Vector2(ORIGIN.x,ORIGIN.z)
 const HALF := Vector2(88,60)
@@ -14,7 +15,9 @@ const GATE_HALF := 6.0
 const CROSSING := -32.0
 const GARAGE := Vector2(65,38)
 const TOWER := Vector2(-70,38)
-const DEPOTS := [Vector2(-72,-44),Vector2(-18,-48),Vector2(4,-48),Vector2(69,-48)]
+const CONTROL := ORIGIN+Vector3(TOWER.x,0,TOWER.y)
+const DEPOTS := [Vector2(-72,-44),Vector2(69,-48)]
+const TENTS := [ORIGIN+Vector3(-18,0,-48),ORIGIN+Vector3(4,0,-48)]
 const HANGAR_HALF := Vector2(14,14)
 const HANGAR_Z := 39.0
 const PARK_POS_Z := 12.0
@@ -31,13 +34,18 @@ static func paths() -> Array:
 	var e := Vector2(WEST.x,d.y)
 	var service := [d]
 	var spurs := []
+	var crossing := [Vector2(EAST.x,EAST.z),a]
+	for tent: Vector3 in [TENTS[1],TENTS[0]]:
+		var junction := Vector2(tent.x,a.y)
+		crossing.append(junction)
+		spurs.append([junction,Vector2(tent.x,tent.z),Vector2(tent.x,tent.z-3.4)])
 	for i in range(PADS.size()-1,-1,-1):
 		var turn := CENTER+Vector2(PADS[i]+8,18)
 		service.append(turn)
 		spurs.append([turn,CENTER+Vector2(PADS[i]+8,APACHE_DOOR.z),CENTER+Vector2(PADS[i]+APACHE_DOOR.x,APACHE_DOOR.z)])
 		spurs.append([turn,CENTER+Vector2(PADS[i]+8,HANGAR_Z)])
 	return [
-		[Vector2(EAST.x,EAST.z),a,b,Vector2(WEST.x,WEST.z)],
+		crossing+[b,Vector2(WEST.x,WEST.z)],
 		[a,c]+service+[e,b],
 		[d,CENTER+Vector2(GARAGE.x,18),CENTER+GARAGE],
 		[e,CENTER+Vector2(-68,18),CENTER+Vector2(-68,9)],
@@ -81,6 +89,8 @@ static func parking(index: int) -> Vector3:
 	return ORIGIN+Vector3(PARKING[index],0,PARK_POS_Z)
 
 static func sheltered(p: Vector3) -> bool:
+	if Field.in_tower(p-CONTROL) or Field.in_tents(p,TENTS):
+		return true
 	var q := p-ORIGIN
 	if absf(q.x) > HALF.x or q.y < -.5 or q.y > HANGAR_H or absf(q.z-HANGAR_Z) > HANGAR_HALF.y:
 		return false
@@ -125,11 +135,6 @@ static func structures() -> Array:
 		_solid(Vector3(GARAGE.x+side*11,2.5,GARAGE.y),Vector3(.38,5,20))
 	_solid(Vector3(GARAGE.x,2.5,48),Vector3(22,5,.38))
 	_solid(Vector3(GARAGE.x,5.2,GARAGE.y),Vector3(23,.5,21))
-	_solid(Vector3(TOWER.x,7,TOWER.y),Vector3(7,14,7))
-	_solid(Vector3(TOWER.x,15.9,TOWER.y),Vector3(11,4,11))
-	_solid(Vector3(TOWER.x,19,TOWER.y),Vector3(12,.5,12))
-	_solid(Vector3(TOWER.x,18.3,TOWER.y),Vector3(11.2,1.2,11.2))
-	_solid(Vector3(TOWER.x,23,TOWER.y),Vector3(.28,8,.28))
 	for bay: Vector2 in DEPOTS:
 		_solid(Vector3(bay.x,1.5,bay.y),Vector3(12,3,4),"khaki")
 	return _structures
@@ -183,5 +188,8 @@ static func install(world, server: bool) -> void:
 	for x in PADS:
 		roof_collision(base,Vector3(x,0,HANGAR_Z),true)
 	roof_collision(base,Vector3(GARAGE.x,0,GARAGE.y),false)
+	Field.control(world,server,CONTROL,true)
+	Field.lince_yard(world,server,ORIGIN)
+	Field.supplies(world,server,TENTS,true)
 	if not server:
 		load("res://scripts/AirbaseDetails.gd").new().build(world,base)

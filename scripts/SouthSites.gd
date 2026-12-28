@@ -3,6 +3,7 @@ extends RefCounted
 ## of the Blender kit, in metres. Front doors face local -Z.
 const Roads = preload("res://scripts/SouthRoutes.gd")
 const Sites = preload("res://scripts/FrontierSites.gd")
+const Village = preload("res://scripts/LasTejeras.gd")
 const Airbase = preload("res://scripts/NorthAirbase.gd")
 const Fuel = preload("res://scripts/VehicleService.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
@@ -18,6 +19,7 @@ const MILL_PUMP := TOWN+Vector3(21,0,14)
 const FIELD_DEPOT := FIELD+Vector3(-42,0,21)
 const FIELD_PUMP := TERMINAL+Vector3(-13,0,-18)
 const TOWER := FIELD+Vector3(-92,0,55)
+const TENTS := [FIELD+Vector3(-142,0,48),FIELD+Vector3(-164,0,48)]
 const HANGARS := [-194,-140,-86,130,184]
 const BAYS := [MILL+Vector3.LEFT*33,MILL,MILL+Vector3.RIGHT*33,
 	TOWN+Vector3(-112,0,32),TOWN+Vector3(-78,0,32),TOWN+Vector3(-44,0,32)]
@@ -32,14 +34,22 @@ const BLOCKS := [
 const HUTS := [Vector3(16,0,-10),Vector3(0,0,18),Vector3(14,0,-16),Vector3(16,0,10),
 	Vector3(-16,0,12),Vector3(0,0,18),Vector3(16,0,14),Vector3(16,0,12)]
 const KEYS := ["puerto","ventorro","llanos","junquera","canal","sauceda","salinas","encinar"]
+# One clearing beside each road stop, plus Ferrera, La Vega, the pier road and Las Tejeras.
+const STARTS := [
+	Vector3(-4220,66,1968), Vector3(-2848,18,2312), Vector3(-1440,13,2460), Vector3(-1252,7,3400),
+	Vector3(-2628,10,4096), Vector3(-1224,8,5068), Vector3(329,4,4707), Vector3(200,7,2440),
+	Vector3(-4174,38,2488), Vector3(-4268,38,2520), Vector3(-3964,24,3735), Vector3(418,3,4685),
+	Roads.TEJERAS+Vector3(-5,0,3),
+]
 const SIGNS := [
 	[Roads.RESERVOIR+Vector3(-9,0,9),180,"FERRERA","AEROPUERTO"],
 	[Roads.FARM+Vector3(10,0,-9),-90,"LOS LLANOS","FERRERA"],
+	[Roads.TURN+Vector3(9,0,-7),-146,"< TEJERAS","SALINAS"],
 	[TOWN+Vector3(10,0,11),180,"AEROPUERTO","GRANJAS >"],
 	[FIELD+Vector3(12,0,12),180,"LA VEGA","PANTANO >"],
 	[Roads.PRAIRIE+Vector3(-10,0,10),90,"JUNQUERA","FUENTE"],
 	[Roads.STOPS[7]+Vector3(-11,0,10),0,"< FERRERA","SALINAS"],
-	[Roads.POINT+Vector3(9,0,-10),0,"PLAYA","FERRERA"],
+	[Roads.POINT+Vector3(9,0,-10),0,"MUELLE >","FERRERA"],
 	[Roads.LEVEE[0]+Vector3(10,0,9),-19,"DIQUE","JUNQUERA"],
 	[Roads.LEVEE[2]+Vector3(11,0,-9),100,"CARRIZAL","PESCA"],
 	[Roads.SOUTH_BANK[0]+Vector3(10,0,11),-12,"SAUCEDA","PESCA"],
@@ -49,6 +59,7 @@ const SIGNS := [
 var _server: bool
 var _world: Node3D
 var _interiors: Array[AABB] = []
+var _village := Village.new()
 
 static func hut(i: int) -> Vector3:
 	return Roads.STOPS[i]+HUTS[i]
@@ -64,6 +75,8 @@ static func depot(i: int) -> Vector3:
 func inside(p: Vector3) -> bool:
 	if p.z < 1900 or p.z > 5110:
 		return false
+	if _village.inside(p) or Airbase.Field.in_tower(p-TOWER) or Airbase.Field.in_tents(p,TENTS):
+		return true
 	for room in _interiors:
 		if room.has_point(p):
 			return true
@@ -204,7 +217,7 @@ func _airport() -> void:
 		Sites.solid(root,Vector3(0,6.46,s*12),Vector3(10,3.1,.46))
 		Sites.solid(root,Vector3(0,4.76,s*14),Vector3(21.43,.34,4.43))
 		Sites.solid(root,Vector3(s*15.5,9.24,0),Vector3(31.42,.48,31),0,s*.069)
-		_label(root,"L A   V E G A",Vector3(0,6.55,s*12.34),1.05,PI if s<0 else 0.0)
+		_label(root,"V G A   /   0 9 - 2 7",Vector3(0,6.55,s*12.34),.71,PI if s<0 else 0.0)
 		_furniture(root,"ConcourseSeats",Vector3(s*14,0,-13.85))
 		for x in [10,17,24]:
 			_furniture(root,"ConcourseSeats",Vector3(x,0,s*4),PI if s<0 else 0)
@@ -213,13 +226,11 @@ func _airport() -> void:
 			Sites.solid(root,Vector3(x,3.62,s*5),Vector3(4.22,1.14,.25))
 		_label(root,"SALIDAS    /    DEPARTURES" if s>0 else "LLEGADAS    /    ARRIVALS",
 			Vector3(-17.5,7.32,s*11.8),.58,PI if s>0 else 0.0)
-	var tower := Sites.structure(_world,"VegaControl",TOWER)
-	Sites.solid(tower,Vector3(0,7,0),Vector3(7.3,14,7.3))
-	Sites.solid(tower,Vector3(0,16.36,0),Vector3(12,5,12))
-	Sites.solid(tower,Vector3(0,22.71,0),Vector3(.31,7.82,.31))
+	Airbase.Field.control(_world,_server,TOWER,false)
+	Airbase.Field.vega_yard(_world,_server,FIELD,root)
+	Airbase.Field.supplies(_world,_server,TENTS,false)
 	if not _server:
-		Sites.Art.place(tower,"TowerCab",Vector3.ZERO,0,1700)
-		Sites.Art.place(tower,"TowerCatwalk",Vector3.ZERO,0,900)
+		Airbase.Field.runway_lights(_world,Roads.RUNWAY,Roads.STRIP,Roads.AIRPAD)
 	for i in HANGARS.size():
 		_bay(FIELD+Vector3(HANGARS[i],0,-52),i+1,true,PI)
 	for i in 8:
@@ -236,6 +247,7 @@ func install(world: Node3D, server: bool) -> void:
 	_world = world
 	_foundry()
 	_airport()
+	_village.install(world,server)
 	for center: Vector3 in [TOWN,FIELD]:
 		var row := Sites.structure(world,"FerreraLights" if center==TOWN else "TerminalLights",center)
 		for i in range(-5,6):

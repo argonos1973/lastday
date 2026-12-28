@@ -445,7 +445,7 @@ func _build_options_panel() -> void:
 	box.add_child(credits)
 
 func _show_vehicle_credits() -> void:
-	# Keep attribution available offline without loading the three GLBs into the menu.
+	# Keep attribution available offline without loading models into the menu.
 	var dialog := AcceptDialog.new()
 	dialog.title = GameLang.t("Créditos de vehículos", "Vehicle credits")
 	dialog.ok_button_text = GameLang.t("Cerrar", "Close")
@@ -456,15 +456,18 @@ func _show_vehicle_credits() -> void:
 		"[b]AH-64DJP with AGM-114K Hellfire · Jeyhun1985[/b]\nhttps://sketchfab.com/3d-models/ah-64djp-with-agm-114k-hellfire-ce66d8b260cc453db926138a3f9332ba",
 		"[b]Ukrainian modified Humvee · 42manako[/b]\nhttps://sketchfab.com/3d-models/ukrainian-modified-humvee-e804fc759a744e4f9b96348713d5933a",
 		"[b]Jeep Willy - Wyend · Francesco Coldesina[/b]\nhttps://sketchfab.com/3d-models/jeep-willy-wyend-dfdc3b3be30247b6a28beff6dc944f63",
+		"[b]Svitzer Gelliswick - Fishing boat 3D Scan · Sircher[/b]\nhttps://sketchfab.com/3d-models/svitzer-gelliswick-fishing-boat-3d-scan-172f7b2cddb942c4a6867e55bea4c47a",
 		"[b]CC BY 4.0[/b]   https://creativecommons.org/licenses/by/4.0/",
-		GameLang.t("Adaptaciones: escala, asientos, mandos y piezas móviles. En el Jeep también se simplificó la malla y se añadió el cristal del parabrisas.",
-			"Adaptations: scale, seats, controls and moving parts. The Jeep also has a simplified mesh and added windscreen glass."),
+		GameLang.t("Adaptaciones: escala, asientos, mandos y piezas móviles. Apache y Humvee: cañones articulados.\nJeep: malla simplificada y cristal del parabrisas añadido.",
+			"Adaptations: scale, seats, controls and moving parts. Apache and Humvee: articulated guns.\nJeep: simplified mesh and added windscreen glass."),
+		GameLang.t("Gelliswick: casco reparado, nueva línea de flotación, cubiertas, interiores y puente funcional.",
+			"Gelliswick: repaired hull, new waterline, walkable decks, interiors and working bridge."),
 	])
 	dialog.add_child(details)
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered_clamped(Vector2i(880,390))
+	dialog.popup_centered_clamped(Vector2i(880,520))
 
 func _add_performance_options(box: VBoxContainer) -> void:
 	var screen_options := OptionButton.new()

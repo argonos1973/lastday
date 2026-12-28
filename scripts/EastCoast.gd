@@ -11,6 +11,10 @@ const Swell = preload("res://scripts/SeaSwell.gd")
 const STATION := Vector3(25, 0, 630)
 const DOOR := STATION + Vector3(-1.1,.15,4.86)
 const PIER := Vector3(509,0,690)
+const SALINAS_PIER := Vector3(500,0,4708)
+const SALINAS_HEAD := Rect2(520,4705,40,6)
+const SALINAS_RAMP := Rect2(496,4706,24,4)
+const FISHING_BERTH := Rect2(522,4711,40,15.2)
 const LANDSCAPE_OFFSET := Vector3(510,0,684)
 const CAY := Vector3(800,0,690)
 const SALT_ISLAND := Vector3(940,0,529)
@@ -46,10 +50,14 @@ const SHELL_TYPE := "ammo_shell"
 # The shoreline is no longer a straight line at x≈501: a sum of sines shifts
 # the whole profile east/west with z (single source: CoastLandscape).
 
-# Approximate waterline footprint of the stilted pier hut. Boats are moved
-# kinematically, so their hull probes need this authored obstruction even
-# though the walking collision itself is a normal physics GLB.
+static func near_salinas_pier(point: Vector3) -> bool:
+	return SALINAS_HEAD.grow(15).has_point(Vector2(point.x,point.z))
+
+# Kinematic hulls need the waterline footprint in addition to the walking GLB.
 static func pier_hull_blocked(point: Vector3) -> bool:
+	if absf(point.z-SALINAS_PIER.z) <= 3.5:
+		var at := Vector2(point.x,point.z)
+		return SALINAS_HEAD.grow(.40).has_point(at) or SALINAS_RAMP.has_point(at)
 	return (point.x >= 498.0 and point.x <= 515 and point.z >= 681.65 and point.z <= 696.9) \
 		or (point.x >= 515 and point.x <= 518.2 and point.z >= 685.7 and point.z <= 687)
 
@@ -124,8 +132,14 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					if "VdHWalls" in body.name or "Fence" in body.name:
 						continue
 					body.add_to_group("pier_walkway")
+				elif name_ == "salinas_pier":
+					if not str(body.name).begins_with("SalinasWalk"):
+						continue
+					body.add_to_group("pier_walkway")
 				body.collision_layer |= BED_LAYER
 		if suffix.is_empty():
+			if name_ == "salinas_pier" and world.get("day_cycle") is DayNightCycle:
+				preload("res://scripts/MarineLights.gd").new().mount_pier(part, world.day_cycle)
 			for m in part.find_children("*","MeshInstance3D",true,false):
 				m.visibility_range_end = 45 if str(m.name).begins_with("Interior") else distance
 				if str(m.name) == island:
@@ -159,6 +173,7 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 static func create(world, server: bool) -> void:
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
 	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
+	install_part(world,"salinas_pier",SALINAS_PIER,server,450)
 	for key: String in ISLAND_TERRAIN:
 		var distance := 650.0 if key in ["cay","salt_island","north_island"] else 1050.0
 		install_part(world,key,LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE if key=="lighthouse_island" else distance)
@@ -264,6 +279,14 @@ static func create(world, server: bool) -> void:
 	tender.rotation.y = large.rotation.y
 	boats[tender.boat_id] = tender
 	world.add_child(tender)
+	var fishing = load("res://scripts/Gelliswick.gd").new()
+	fishing.name = "SvitzerGelliswick"
+	fishing.boat_id = "eastfish"
+	var berth := FISHING_BERTH.get_center()
+	fishing.position = Vector3(berth.x, MOORING.y, berth.y)
+	fishing.rotation.y = PI / 2
+	boats[fishing.boat_id] = fishing
+	world.add_child(fishing)
 	world.east_boats = boats
 	if large._authority():
 		large.tow_boat(tender)

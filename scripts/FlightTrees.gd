@@ -19,15 +19,17 @@ var _active := {}
 var _center := Vector3.INF
 var _cut_count := -1
 
-# Non-interactive trees must not acquire harvest actions or alter the litter map.
-static func register_extra(world: Node3D, pos: Vector3, variant: int, tree_scale: float) -> void:
+# Extra trunks can fall to a round, but never enter the axe or litter grids.
+static func register_extra(world: Node3D, pos: Vector3, variant: int, tree_scale: float) -> Dictionary:
 	if not world.has_meta(EXTRA):
 		world.set_meta(EXTRA, {})
 	var cells: Dictionary = world.get_meta(EXTRA)
 	var cell: Vector2i = world._tree_grid_key(pos)
 	if not cells.has(cell):
 		cells[cell] = []
-	cells[cell].append({"pos": pos, "variant_idx": variant, "tree_scale": tree_scale})
+	var entry := {"pos": pos, "variant_idx": variant, "tree_scale": tree_scale, "cannon_only": true}
+	cells[cell].append(entry)
+	return entry
 
 func _init() -> void:
 	top_level = true

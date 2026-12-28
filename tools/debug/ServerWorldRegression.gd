@@ -33,9 +33,15 @@ func check_presentation(world: World, phase: String) -> void:
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
 			"assets/models/props/sailboat.glb", "assets/models/props/rescue_helicopter.glb",
+			"assets/models/props/gelliswick.glb", "assets/models/environment/east_coast/salinas_pier.glb",
 			"assets/models/props/apache.glb", "assets/models/props/humvee.glb",
 			"assets/models/props/vega.glb", "assets/models/props/senda.glb", "assets/models/props/jeep.glb",
 			"assets/models/environment/frontier_works.glb",
+			"assets/models/environment/airfields.glb",
+			"assets/models/environment/la_veta.glb",
+			"assets/models/environment/village/las_tejeras.glb",
+			"assets/models/props/camo_apache.glb", "assets/models/props/camo_humvee.glb",
+			"assets/audio/tree_fall.wav", "assets/audio/building_collapse.wav", "assets/audio/pickaxe.wav",
 			"assets/audio/apache_cannon.wav", "assets/audio/humvee_engine.wav",
 			"assets/audio/vehicle_blast.wav", "assets/textures/blast_cloud.png",
 			"assets/audio/shell_impact.wav", "assets/audio/shell_water.wav", "assets/textures/fuel_burst.png",
@@ -115,7 +121,8 @@ func run() -> void:
 	check(world.helicopters.size() == 6, "Missing aircraft")
 	check(world.ground_vehicles.size() == 5 and world.ground_vehicles.has("senda_1") and world.ground_vehicles.has("jeep_1") \
 		and world.ground_vehicles.has("vega_1"), "Missing motor pool or civilian fleet")
-	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge")] + world.helicopters.values() + world.ground_vehicles.values():
+	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge"),
+			world.east_boats.get("eastfish")] + world.helicopters.values() + world.ground_vehicles.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")
 

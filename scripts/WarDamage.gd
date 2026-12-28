@@ -1,0 +1,270 @@
+extends Node3D
+## Lasting cannon scars and collapsed buildings. The host owns both lists.
+## Clients subscribe once their world exists and only draw what they are told.
+const CAPACITY := 400
+const ROUND_DAMAGE := 42.0
+const WRECK_DAMAGE := 260.0
+enum Kind { MASONRY, TIMBER, METAL, GROUND }
+const SIZES := [1.5,1.35,1.15,3.1]
+const WORDS := {
+	Kind.METAL: ["fuel","tank","hangar","freight","container","ferreramill","control","lamp","light","bus","aircraft","mast","antenna"],
+	Kind.TIMBER: ["roadhouse","cabin","lodge","barn","hut","pier","dock","walk","shelter","porch","flightcrew","refug","pole","post","plank","granero","leñera"],
+	Kind.GROUND: ["floor_","ground","terrain","massif","ridge","beach","playa","seabed","hill","valley","mainland","foothill","riverbed"],
+}
+const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
+var world: Node
+var marks: Array = []
+var ruined := {}
+var _sites := {}
+var _wear := {}
+var _next := 0
+var _canvas: MultiMeshInstance3D
+var _authority := true
+var _networked := false
+var _subscribers := {}
+
+func _ready() -> void:
+	world = get_parent()
+	_networked = world.get("net") != null and SaveGameHooks.is_multiplayer_world(world)
+	_authority = not _networked or world.net.is_host
+	if world.get("net") == null or not world.net.is_dedicated_server:
+		_canvas = MultiMeshInstance3D.new()
+		var quads := MultiMesh.new()
+		quads.transform_format = MultiMesh.TRANSFORM_3D
+		quads.use_custom_data = true
+		quads.mesh = QuadMesh.new()
+		quads.instance_count = CAPACITY
+		quads.visible_instance_count = 0
+		_canvas.multimesh = quads
+		var paint := ShaderMaterial.new()
+		paint.shader = load("res://shaders/blast_scar.gdshader")
+		paint.set_shader_parameter("albedo_atlas",load("res://assets/textures/blast_scars.png"))
+		paint.set_shader_parameter("normal_atlas",load("res://assets/textures/blast_scars_normal.png"))
+		paint.render_priority = 1
+		_canvas.material_override = paint
+		_canvas.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Scars are spread over the whole map: never cull them as one box.
+		_canvas.custom_aabb = AABB(Vector3(-8000,-200,-8000),Vector3(16000,1200,16000))
+		add_child(_canvas)
+	if not _authority:
+		if not world.net.is_connected:
+			await world.net.connection_succeeded
+		_subscribe.rpc_id(1)
+
+## The site keeps its own colliders and furniture; on_ruin swaps them once.
+func register(id: String, root: Node3D, strength: float, on_ruin: Callable) -> void:
+	_sites[id] = {"root":root,"strength":strength,"ruin":on_ruin}
+	root.set_meta(&"war_site",id)
+	if ruined.has(id):
+		on_ruin.call(false)
+
+func is_ruined(id: String) -> bool:
+	return ruined.has(id)
+
+static func surface(collider: Node, normal: Vector3) -> Kind:
+	var node := collider
+	var label := ""
+	for i in 4:
+		if node == null:
+			break
+		if node.has_meta(&"war_surface"):
+			return node.get_meta(&"war_surface")
+		label += " "+str(node.name).to_lower()
+		node = node.get_parent()
+	if normal.y > .55 and not collider.is_in_group("prop_collision") and WORDS[Kind.GROUND].any(func(word): return word in label):
+		return Kind.GROUND
+	for kind in [Kind.METAL,Kind.TIMBER]:
+		if WORDS[kind].any(func(word): return word in label):
+			return kind
+	return Kind.GROUND if normal.y > .8 and not collider.is_in_group("prop_collision") else Kind.MASONRY
+
+func _site_of(collider: Node) -> String:
+	var node := collider
+	while node != null and node != world:
+		if node.has_meta(&"war_site"):
+			return node.get_meta(&"war_site")
+		node = node.get_parent()
+	return ""
+
+func strike(collider: Node3D, point: Vector3, normal: Vector3, _direction := Vector3.ZERO) -> void:
+	if not _authority or not point.is_finite() or not normal.is_finite():
+		return
+	var id := _site_of(collider)
+	if not id.is_empty() and not ruined.has(id):
+		wear(id,ROUND_DAMAGE)
+		if ruined.has(id):
+			return
+	var kind := surface(collider,normal)
+	var size: float = _fit(point,normal,SIZES[kind]*randf_range(.86,1.14),kind)
+	for i in range(maxi(0,marks.size()-60),marks.size()):
+		# Repeated hits deepen the first scar; stacked quads only shimmer.
+		if marks[i][5] == id and marks[i][0].distance_squared_to(point) < pow(size*.22,2):
+			return
+	_place([point,normal,size,kind,randf()*TAU,id])
+
+func wear(id: String, amount: float) -> void:
+	if not _authority or ruined.has(id) or not _sites.has(id):
+		return
+	_wear[id] = float(_wear.get(id,0.0))+amount
+	if _wear[id] >= _sites[id].strength:
+		_wear.erase(id)
+		_ruin(id,true)
+		_publish(func(peer): _collapse.rpc_id(peer,id))
+		_bury(id)
+	preload("res://scripts/CannonStrike.gd").save_soon(world)
+
+## A wreck beside a house weakens it like a short burst.
+func blast(point: Vector3, radius: float) -> void:
+	for id in _sites:
+		var root: Node3D = _sites[id].root
+		if is_instance_valid(root) and not ruined.has(id) and root.global_position.distance_to(point) < radius+7.0:
+			wear(id,WRECK_DAMAGE)
+
+func _bury(id: String) -> void:
+	# The roof comes down on whoever is under it, connected or asleep.
+	var root: Node3D = _sites[id].root
+	var bounds: AABB = root.get_meta(&"war_bounds",AABB(Vector3(-5,-.4,-4),Vector3(10,6,8)))
+	var hit := {}
+	for group in [world.get("server_proxies"),world.get("proxy_by_client_id")]:
+		if not group is Dictionary:
+			continue
+		for body in group.values():
+			if not is_instance_valid(body) or body.get_meta("proxy_dead",false):
+				continue
+			var peer := int(body.get_meta("peer_id",0))
+			if peer and not hit.has(peer) and bounds.has_point(root.to_local(body.global_position)):
+				hit[peer] = true
+				world._net_damage_player(peer,46.0,0,"explosion")
+	var actor = world.get("player")
+	if is_instance_valid(actor) and actor.has_method("apply_damage") and bounds.has_point(root.to_local(actor.global_position)):
+		world._net_apply_damage(46.0,"explosion")
+
+func _fit(point: Vector3, normal: Vector3, size: float, kind: Kind) -> float:
+	if kind == Kind.GROUND or not is_inside_tree():
+		return size
+	# Shrink the scar at a corner, sill or doorway instead of hanging it in air.
+	var side := normal.cross(Vector3.UP if absf(normal.y) < .9 else Vector3.RIGHT).normalized()
+	var up := side.cross(normal)
+	var space := get_world_3d().direct_space_state
+	for scale: float in [1.0,.72,.5]:
+		var held := 0
+		for i in 8:
+			var rim := point+(side*cos(TAU*i/8)+up*sin(TAU*i/8))*size*scale*.36
+			var ray := PhysicsRayQueryParameters3D.create(rim+normal*.3,rim-normal*.3,5)
+			held += int(not space.intersect_ray(ray).is_empty())
+		if held >= 7:
+			return size*scale
+	return size*.38
+
+func _place(mark: Array) -> void:
+	if marks.size() < CAPACITY:
+		marks.append(mark)
+		_draw(marks.size()-1)
+	else:
+		marks[_next] = mark
+		_draw(_next)
+		_next = (_next+1)%CAPACITY
+	_publish(func(peer): _scar.rpc_id(peer,mark))
+	if _authority:
+		preload("res://scripts/CannonStrike.gd").save_soon(world)
+
+func _draw(index: int) -> void:
+	if _canvas == null:
+		return
+	var mark: Array = marks[index]
+	var normal: Vector3 = mark[1]
+	var axis := Basis.looking_at(-normal,Vector3.UP if absf(normal.y) < .95 else Vector3.RIGHT)
+	# Boards run level: only turn a splintered hole a few degrees.
+	var turn: float = mark[4] if mark[3] != Kind.TIMBER else sin(mark[4])*.12
+	axis = axis*Basis(Vector3.BACK,turn)
+	_canvas.multimesh.set_instance_transform(index,Transform3D(axis.scaled_local(Vector3.ONE*mark[2]),mark[0]+normal*.02))
+	_canvas.multimesh.set_instance_custom_data(index,Color(mark[3],0,0,0))
+	_canvas.multimesh.visible_instance_count = marks.size()
+
+func _redraw() -> void:
+	if _canvas != null:
+		_canvas.multimesh.visible_instance_count = marks.size()
+	for i in marks.size():
+		_draw(i)
+
+func _ruin(id: String, live: bool) -> void:
+	if ruined.has(id):
+		return
+	ruined[id] = true
+	var site: Dictionary = _sites.get(id,{})
+	if site.is_empty() or not is_instance_valid(site.root):
+		return
+	var root: Node3D = site.root
+	# A tall gable may be farther from its origin than the next building.
+	var reach: float = root.get_meta(&"war_reach",6.0)
+	marks = _oldest_first().filter(func(mark): return mark[5] != id)
+	_next = 0
+	_redraw()
+	site.ruin.call(live)
+	if live and _canvas != null:
+		DamageFX.collapse(world,root.global_position,reach)
+
+func _publish(send: Callable) -> void:
+	if not _networked or not _authority or not world.net.is_connected:
+		return
+	for peer in _subscribers:
+		if world.net.peer_alive(peer):
+			send.call(peer)
+
+@rpc("any_peer","reliable")
+func _subscribe() -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if _authority and _networked and peer > 1 and world.net.players.has(peer):
+		_subscribers[peer] = true
+		_state.rpc_id(peer,_oldest_first(),ruined.keys())
+
+@rpc("authority","reliable")
+func _state(list: Array, fallen: Array) -> void:
+	marks = list.filter(_valid)
+	_next = 0
+	_redraw()
+	for id in fallen:
+		_ruin(str(id),false)
+
+@rpc("authority","reliable")
+func _scar(mark: Array) -> void:
+	if _valid(mark):
+		_place(mark)
+
+@rpc("authority","reliable")
+func _collapse(id: String) -> void:
+	_ruin(id,true)
+
+static func _valid(mark) -> bool:
+	return mark is Array and mark.size() == 6 and mark[5] is String and mark[0] is Vector3 and mark[1] is Vector3 and mark[0].is_finite() \
+		and absf(mark[1].length()-1.0) < .05 and is_finite(mark[2]) and mark[2] > 0 and mark[2] < 6 and int(mark[3]) in [0,1,2,3] and is_finite(mark[4])
+
+func forget(peer: int) -> void:
+	_subscribers.erase(peer)
+
+func _oldest_first() -> Array:
+	return marks if _next == 0 else marks.slice(_next)+marks.slice(0,_next)
+
+func save_state() -> Dictionary:
+	return {"marks":_oldest_first().map(func(m): return [m[0].x,m[0].y,m[0].z,m[1].x,m[1].y,m[1].z,snappedf(m[2],.01),m[3],snappedf(m[4],.01),m[5]]),
+		"ruined":ruined.keys(),"wear":_wear.duplicate()}
+
+func restore_state(state: Dictionary) -> void:
+	if not _authority:
+		return
+	marks.clear()
+	_next = 0
+	_wear.clear()
+	for m in state.get("marks",[]):
+		if m is Array and m.size() in [9,10]:
+			var mark := [Vector3(m[0],m[1],m[2]),Vector3(m[3],m[4],m[5]).normalized(),float(m[6]),int(m[7]),float(m[8]),m[9] if m.size()==10 else ""]
+			if _valid(mark) and marks.size() < CAPACITY:
+				marks.append(mark)
+	_redraw()
+	for id in state.get("ruined",[]):
+		_ruin(str(id),false)
+	var worn = state.get("wear",{})
+	if worn is Dictionary:
+		for id in worn:
+			if _sites.has(id) and is_finite(float(worn[id])):
+				_wear[id] = float(worn[id])

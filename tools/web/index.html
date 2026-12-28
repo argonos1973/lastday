@@ -153,6 +153,8 @@
     color: var(--accent2);
   }
   section.bloque { margin-bottom: 56px; }
+  #lince { scroll-margin-top: 60px; }
+  #lince > p { margin: 14px 0; line-height: 1.65; }
   section.bloque h3 {
     font-size: 1.05rem;
     letter-spacing: .14em;
@@ -285,6 +287,7 @@
     font-weight: 600;
   }
   .bloque h4 {
+    scroll-margin-top: 60px;
     color: var(--accent);
     font-size: .92rem;
     letter-spacing: .12em;
@@ -393,7 +396,7 @@
   <p class="tagline">Sobrevive. Construye. Resiste.</p>
   <p class="desc">
     Supervivencia realista multijugador en una costa abandonada: aldea y ciudad,
-    río y lago, mar abierto y un archipiélago de cinco islas. Gestiona hambre, frío
+    río y lago, mar abierto y un archipiélago de once islas. Gestiona hambre, frío
     y energía; lotea, construye, pesca, navega y domestica lobos — solo o con hasta 4 jugadores.
   </p>
 
@@ -461,7 +464,7 @@
     <div class="gear-grid">
       <div class="gear"><img src="iconos/cana_pescar.png" alt="Caña de pescar"><b>Caña de pescar</b><span class="sub">3 usos</span><span>Pesca en el río y el lago: comida renovable.</span></div>
       <div class="gear"><img src="iconos/antorcha.png" alt="Antorcha"><b>Antorcha</b><span class="sub">Luz portátil</span><span>Ahuyenta lobos y alumbra la noche profunda.</span></div>
-      <div class="gear"><img src="iconos/pico.png" alt="Pico"><b>Pico</b><span class="sub">Minería</span><span>Extrae piedra de afloramientos rocosos.</span></div>
+      <div class="gear"><img src="iconos/pico.png" alt="Pico"><b>Pico</b><span class="sub">Minería</span><span>Extrae piedra de las cuatro vetas de la mina.</span></div>
       <div class="gear"><img src="iconos/pala.png" alt="Pala"><b>Pala</b><span class="sub">Excavar</span><span>Desentierra objetos enterrados y remueve terreno.</span></div>
       <div class="gear"><img src="iconos/martillo.png" alt="Martillo"><b>Martillo</b><span class="sub">Demolición</span><span>Desmonta construcciones y recupera materiales.</span></div>
       <div class="gear"><img src="iconos/azada.png" alt="Azada"><b>Azada</b><span class="sub">Agricultura</span><span>Labra el suelo para sembrar semillas.</span></div>
@@ -546,9 +549,10 @@
       <li><b>Construcción</b> Fogatas para cocinar y calentarse, refugios persistentes donde dormir y guardar provisiones.</li>
       <li><b>Fauna con IA</b> Manadas de lobos que cazan, ciervos, zorros, osos, pájaros y peces. Los lobos pueden domesticarse a base de comida.</li>
       <li><b>Combate y sigilo</b> Puños, armas blancas, arcos, escopeta de corredera y rifle con respiración contenida; agáchate y usa la noche a tu favor.</li>
-      <li><b>Pesca y náutica</b> Pesca en el río, el lago y el mar; cruza el agua en bote de remos o iza las velas del balandro y del Aurora.</li>
-      <li><b>El archipiélago</b> Cinco islas en mar abierto: base militar, un faro habitable, agua dulce escondida y botín que no existe en el continente — solo se llega por mar… o por aire.</li>
-      <li><b>Tres helicópteros pilotables</b> Despega desde la cima, la base de la ciudad o Cayo de Pinos con hasta cuatro pasajeros.</li>
+      <li><b>Pesca y náutica</b> Pesca en el río, el lago y el mar. Zarpa a vela del Muelle Este o gobierna el pesquero Gelliswick desde Salinas.</li>
+      <li><b>El archipiélago</b> Once islas en mar abierto: base militar, un faro habitable, agua dulce escondida y botín que no existe en el continente — solo se llega por mar… o por aire.</li>
+      <li><b>Seis helicópteros</b> Los tres ET-071 llevan hasta cuatro pasajeros. En Base Lince hay tres Apache de dos plazas: piloto y copiloto.</li>
+      <li><b>Por carretera</b> Conduce la pickup Vega, el Jeep Willys o la Senda camperizable. En los dos Humvees de Lince puedes llevar provisiones en el maletero y viajar con un artillero.</li>
       <li><b>Muerte con consecuencias</b> Al morir, tu cadáver conserva todo el loot: puedes volver a por él… si llegas antes que los demás.</li>
       <li><b>Tu personaje permanece</b> Al salir de la partida, tu personaje se queda en el mundo: lobos y otros jugadores pueden atacarlo si lo encuentran. Refugiarte o esconderte bien es la única forma de volver con vida.</li>
       <li><b>Servidor dedicado</b> Mundo persistente durante la sesión — todos los jugadores se conectan al servidor oficial.</li>
@@ -558,7 +562,7 @@
   <section class="bloque">
     <h3>Cómo se juega</h3>
     <ol class="pasos">
-      <li><b>Explora la aldea.</b> Apareces con lo puesto. Entra en las casas y recoge comida, ropa y herramientas — el loot no se regenera y los demás también lo quieren.</li>
+      <li><b>Oriéntate.</b> Puedes aparecer en 86 zonas del continente. Busca una carretera, una fuente y un lugar donde pasar la noche. Las provisiones de las casas se agotan.</li>
       <li><b>Cúbrete lo esencial.</b> Come, bebe del río, busca ropa abrigada y algo con lo que defenderte. Una fogata te salva la primera noche.</li>
       <li><b>Construye tu base.</b> Levanta un refugio, guarda provisiones y duerme para recuperarte. La mochila aumenta lo que puedes cargar.</li>
       <li><b>Gestiona la energía.</b> Correr gasta stamina — sin ella solo podrás caminar. El frío y la lluvia drenan tu cuerpo; la ropa mojada es tu enemiga.</li>
@@ -567,11 +571,29 @@
     </ol>
   </section>
 
+  <section class="bloque" id="lince">
+    <h3>Base Lince y aeropuerto de La Vega</h3>
+    <p>Busca los hangares de Lince entre La Veta y la presa. Para llegar a La Vega, sigue la carretera hacia el sur desde La Ferrera.</p>
+    <ul class="feats">
+      <li><b>Torres de control</b> Entra por la puerta TWR y sube los 80 peldaños hasta la cabina acristalada. Puedes volver a la plataforma por la misma escalera.</li>
+      <li><b>Tiendas militares</b> En cada recinto hay una armería y una tienda de intendencia. Apunta a un objeto y pulsa <kbd>C</kbd> para recogerlo. Si otro jugador o un bot se lo lleva, el hueco queda vacío incluso al reiniciar.</li>
+      <li><b>Apache</b> Alcanza 169 km/h frente a los 115 del ET-071. Como piloto, pulsa <kbd>6</kbd>, apunta con el ratón y dispara con el botón izquierdo. El derecho acerca la mira.</li>
+      <li><b>Humvee</b> Pulsa <kbd>G</kbd> para subir a la torreta o dejarla. Si conduces, frena primero. Solo dispara el artillero. Con el vehículo parado, <kbd>K</kbd> abre el maletero desde dentro o junto al portón trasero.</li>
+      <li><b>Impactos</b> Ambos cañones derriban árboles y dejan marcas en los edificios. En Las Tejeras, los muros pueden ceder tras varios disparos.</li>
+      <li><b>Camuflaje</b> Aparca, baja y espera a que se pare el motor. Con una tela en el inventario, pulsa <kbd>L</kbd> junto a la puerta. El coche o helicóptero desaparece del mapa táctico hasta que retires la tela con <kbd>F</kbd>.</li>
+    </ul>
+    <p>Los bots también pueden pilotar los Apache y conducir los Humvees si están libres.</p>
+    <h4 id="minas">Mina La Veta</h4>
+    <p>Desde el refugio del lago, sigue la senda hacia el oeste hasta el castillete. Llena la botella en la explanada y busca el frontal junto a la entrada. Las vías descienden por tres niveles, a 20, 40 y 60 metros bajo la bocamina. Los cuatro frentes terminan en roca. Sigue los carteles de <b>SALIDA</b> para volver por la única entrada.</p>
+    <p>Recoge el pico en el banco del primer nivel y equípalo. Acércate a una roca marcada <b>VETA</b>, pulsa <kbd>F</kbd> y quédate frente a ella cinco segundos. Cada veta deja cuatro piedras. Recógelas con <kbd>C</kbd> o déjalas en el suelo si vas cargado. Todos los jugadores comparten las vetas y las piedras.</p>
+    <p>Para fabricar una <b>piedra afilada</b>, deja las piedras en el suelo y pulsa <kbd>K</kbd>. La receta usa dos de las cuatro. Tanto la piedra afilada como las dos restantes se recogen con <kbd>C</kbd>.</p>
+  </section>
+
   <section class="bloque" id="mar">
     <h3>El mar y el archipiélago</h3>
     <p>
       Al este, la costa se abre al mar: oleaje real, viento cambiante y espuma
-      rompiendo en las orillas. El agua salada enferma y deshidrata — las cinco
+      rompiendo en las orillas. El agua salada enferma y deshidrata — las once
       islas del archipiélago esconden bombas de agua dulce, arbustos de bayas y
       boyas que marcan los canales para no encallar.
     </p>
@@ -581,19 +603,34 @@
       <li><b>Bote de remos</b> Humilde y siempre útil: silencioso, no depende del viento y vara en cualquier playa. El Aurora puede llevar uno amarrado como bote auxiliar.</li>
       <li><b>Velero balandro</b> El primer barco a vela: timón, escota y trimado automático para aprender a navegar. Lleva pasajeros y fondea junto a la orilla.</li>
       <li><b>Aurora · yate crucero</b> Un hogar flotante: camarote con literas donde dormir incluso navegando, bodega para provisiones y cubierta para toda la tripulación. Si te desconectas a bordo, tu personaje sigue con el barco.</li>
+      <li><b>Gelliswick · pesquero a motor</b> Amarrado en Salinas, 4 km al sur del Muelle Este. Pesca desde la cubierta, recorre la sala de máquinas o descansa en uno de los dos camarotes mientras otro tripulante gobierna desde el puente.</li>
       <li><b>Helicóptero militar ET-071</b> Cada base tiene su propio aparato. Pilota con teclado o mando, elige entre cinco vistas interiores y una exterior y consulta los instrumentos de vuelo en la cabina. Los impactos pueden dañar el fuselaje y derribarlo.</li>
     </ul>
 
-    <h4>Las cinco islas</h4>
+    <h4 id="salinas">Cómo zarpar de Salinas</h4>
+    <ol class="pasos">
+      <li>Sigue el cartel <b>MUELLE</b> hasta la playa. Pasa junto al bote de remos y sube por la pasarela. Pulsa <kbd>F</kbd> junto a la escalerilla amarilla de popa.</li>
+      <li>La puerta entre los salvavidas lleva a máquinas. Sube la escalera exterior hasta los camarotes y la central hasta el puente. Pulsa <kbd>E</kbd> junto a la rueda.</li>
+      <li>Pulsa <kbd>G</kbd> para levar el ancla y navega con las flechas. Sal en línea recta antes de virar.</li>
+      <li>Detente junto al muelle. Cuando el panel indique babor o estribor, fondea con <kbd>G</kbd>, suelta el timón con <kbd>E</kbd> y pulsa <kbd>F</kbd> en la escalerilla de popa indicada.</li>
+    </ol>
+
+    <h4>Las once islas</h4>
     <ul class="feats">
       <li><b>Cayo de Pinos</b> La isla grande: base militar amurallada con torres de vigilancia, depósito de suministros y el helipuerto del helicóptero — el mejor botín del mar, bien defendido.</li>
       <li><b>Isla del Faro</b> Un faro de verdad: escalera hasta la galería, luz giratoria que barre el mar de noche y el refugio del farero con su cama — un hogar en mitad del océano.</li>
       <li><b>Isla Norte</b> Una casa solitaria sigue en pie en el norte: techo, agua dulce y pesca lejos de todo.</li>
       <li><b>Bajo de Sal</b> Aguas someras entre el cayo y el faro: escala de paso con bayas, pesca y boyas que marcan el canal.</li>
-      <li><b>Isla de la Aguja</b> La más remota, al nordeste: su cala es el fin del mundo conocido — quien llega se queda solo con el viento.</li>
+      <li><b>Isla de la Aguja</b> Busca su cala al nordeste del faro.</li>
+      <li><b>Islas exteriores</b> Brezo, Alisos y Vigía al norte; Junco y Arco frente a las llanuras del sur. Horizonte es la escala más alejada de la costa.</li>
     </ul>
 
     <h4>El Valle del Sur</h4>
+    <p id="tejeras">
+      Entre las granjas y Salinas, toma el desvío de <b>Las Tejeras</b>.
+      En la plaza hay una bomba de agua. La Casa del Olmo y la botica tienen camas.
+      Busca provisiones también en la venta, la ermita y el horno.
+    </p>
     <p>
       El continente también crece hacia el sur: granjas abandonadas, bosques,
       praderas y una playa larga y desierta. Las manadas de lobos patrullan el
@@ -604,8 +641,8 @@
       <summary>Una pista para encontrar refugio en el valle</summary>
       <p>
         Donde el bosque se junta con la roca, busca un paso entre los helechos.
-        Las cuevas no aparecen en el minimapa. Las dos entradas llevan a las
-        mismas galerías y puede que otro superviviente ya viva allí.
+        Las cuevas del Valle del Sur no aparecen en el minimapa.
+        Puede que otro superviviente ya viva en uno de sus campamentos.
       </p>
       <ul class="feats">
         <li><b>Dos campamentos</b> Cada uno tiene dos camas y un cofre. Pulsa <kbd>F</kbd> ante una cama libre y <kbd>D</kbd> para despertar. Abre el cofre con <kbd>F</kbd> o <kbd>K</kbd>: los bots también guardan y retiran provisiones.</li>

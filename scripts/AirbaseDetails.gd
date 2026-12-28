@@ -19,12 +19,15 @@ func build(world, base: StaticBody3D) -> void:
 		if not spec[2].is_empty():
 			_box(spec[0],spec[1],spec[2])
 	_perimeter()
-	_control_tower()
 	_motor_pool()
+	var pads := [Site.VISITOR]
 	for i in Site.PADS.size():
 		_hangar(Site.PADS[i],i+1)
-		Camp.add_helipad(world,"LincePad%d" % (i+1),Site.pad(i),0)
+		var pad := Site.pad(i)
+		pads.append(pad)
+		Camp.add_helipad(world,"LincePad%d" % (i+1),pad,0)
 	Camp.add_helipad(world,"LinceVisitor",Site.VISITOR,0)
+	Site.Field.beacons(world,"LinceBeacons",Site.ORIGIN,pads)
 	_taxiway()
 	_flush()
 
@@ -88,15 +91,6 @@ func _hangar(x: int, number: int) -> void:
 		_box(p+Vector3(s*9,8.21,-14.22),Vector3(8,.18,.12),"amber")
 	_mark("L N C   /   0%d" % number,p+Vector3(0,7.29,-14.56),.58)
 	_mark("0%d" % number,p+Vector3(0,1.91,13.74),2.65)
-
-func _control_tower() -> void:
-	var p := Vector3(Site.TOWER.x,0,Site.TOWER.y)
-	Works.place(_root,"TowerCab",p,0,1370)
-	Works.place(_root,"TowerCatwalk",p,0,740)
-	for s in [-1,1]:
-		_box(p+Vector3(-.58,8,s*3.685),Vector3(4.23,1.48,.14),"green")
-		_mark("LINCE",p+Vector3(-.58,8,s*3.782),.97,0 if s>0 else PI)
-	_box(p+Vector3.UP*26.73,Vector3(.42,.38,.42),"beacon")
 
 func _motor_pool() -> void:
 	var p := Vector3(Site.GARAGE.x,0,Site.GARAGE.y)

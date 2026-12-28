@@ -678,8 +678,8 @@ func sea_trial(world: CoastWorld) -> void:
 			"Espuma y estela sobre el oleaje, con salpicadura en proa: %s (%.4f / %.4f m)" % [id,foam_error,wake_error])
 		var kinds = water.material_override.get_shader_parameter("boat_kinds")
 		check(int(water.material_override.get_shader_parameter("boat_count")) == world.east_boats.size()
-			and kinds.count(3.0) == 1 and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
-			"El agua distingue el camarote del Aurora, el balandro, la lancha y las barcas")
+			and kinds.count(4.0) == 1 and kinds.count(3.0) == 1 and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
+			"El agua distingue el pesquero, el Aurora, el balandro, la lancha y las barcas")
 		boat._release_passenger()
 		# Both trials use the same channel. An idle hull at the finish
 		# line would correctly stop the next rowboat before its goal.
@@ -705,7 +705,7 @@ func sea_trial(world: CoastWorld) -> void:
 		"Boyas sobre agua navegable sin fisica frente a las islas: %d" % buoys)
 	check(moves, "Las boyas siguen el oleaje")
 
-func _northern_passage(world: CoastWorld, coast, boat, start: Vector3, end: Vector3) -> void:
+func _coastal_passage(world: CoastWorld, coast, boat, start: Vector3, end: Vector3) -> void:
 	var req: Vector2 = boat.nav_requirements()
 	var route: Array = coast.sea_path(start,end,req.x,req.y)
 	var wet: bool = not route.is_empty() and route.front().distance_to(start)<5 and route.back().distance_to(end)<5
@@ -725,10 +725,10 @@ func _northern_passage(world: CoastWorld, coast, boat, start: Vector3, end: Vect
 			var p := a.lerp(b,float(j)/count)
 			samples += 1
 			if C.EastCoastDepth.depth(p)<req.x or world.get_sea_depth_at(p)<req.x or not boat.contains_hull_at(p,yaw):
-				check(false,"%s northern route runs aground at %s: %s"%[boat.boat_id,p,route])
+				check(false,"%s coastal route obstructed at %s: %s"%[boat.boat_id,p,route])
 				return
-	print("NORTH_SEA_ROUTE points=",route.size()-2," samples=",samples," end=",end," boat=",boat.boat_id)
-	check(wet,"Boats round the northern mountain front and reach "+str(end))
+	print("COAST_SEA_ROUTE points=",route.size()-2," samples=",samples," end=",end," boat=",boat.boat_id)
+	check(wet,"Boats round coastal obstacles and reach "+str(end))
 
 func south_edge(world: CoastWorld) -> void:
 	const SOUTH := GameConst.SOUTH_FAR
@@ -800,12 +800,16 @@ func south_edge(world: CoastWorld) -> void:
 	# The direct chord to this second cape actually crosses the mountain.
 	var cove := Vector3(544,C.MOORING.y,-620)
 	var cape := Vector3(824,C.MOORING.y,-1604)
+	var north := Vector3(536,C.MOORING.y,4668)
+	var south := Vector3(536,C.MOORING.y,4740)
 	check(C.EastCoastDepth.depth(cove.lerp(cape,.6))==0,"The northern detour cannot be sailed straight")
 	for id in ["east", "eastsail", "eastlarge"]:
 		var boat = world.east_boats[id]
-		_northern_passage(world,coast,boat,Vector3(560,C.MOORING.y,-620),Vector3(830,C.MOORING.y,-1320))
-		_northern_passage(world,coast,boat,cove,cape)
-		_northern_passage(world,coast,boat,cape,cove)
+		_coastal_passage(world,coast,boat,Vector3(560,C.MOORING.y,-620),Vector3(830,C.MOORING.y,-1320))
+		_coastal_passage(world,coast,boat,cove,cape)
+		_coastal_passage(world,coast,boat,cape,cove)
+		_coastal_passage(world,coast,boat,north,south)
+		_coastal_passage(world,coast,boat,south,north)
 		check(boat.contains_hull_at(destination,0) and not boat.contains_hull_at(destination + Vector3.BACK*14,0),
 			"El casco navega por el nuevo mar sin rebasar el límite: " + id)
 	var previous = world.nav
@@ -1062,6 +1066,7 @@ func run() -> void:
 	var pieces:={}
 	var clutter:={}
 	var north_dressing:=false
+	var ramp_litter:=0
 	var weights_ok:=true
 	var wet_seen:=false
 	var dry_seen:=false
@@ -1087,6 +1092,10 @@ func run() -> void:
 		elif str(m.name).begins_with("PlayaDressing"):
 			clutter[int(str(m.name).get_slice("_",1))] = true
 			north_dressing=north_dressing or bounds.end.z < -500.0
+			if bounds.position.z<C.SALINAS_RAMP.end.y and bounds.end.z>C.SALINAS_RAMP.position.y:
+				for p in m.mesh.get_faces():
+					var at:=m.transform*p+Vector3(500,0,0)
+					ramp_litter+=int(C.SALINAS_RAMP.has_point(Vector2(at.x,at.z)))
 			weights_ok=weights_ok and cols!=null and cols.size()>500 and bounds.size.z<=104.0
 	beach.free()
 	var expected_sections := ceili(C.BOUNDS.size.y/100.0)
@@ -1094,6 +1103,7 @@ func run() -> void:
 		weights_ok=weights_ok and pieces.has(section) and clutter.has(section)
 	check(pieces.size()==expected_sections and clutter.size()==expected_sections and weights_ok and wet_seen and dry_seen and north_dressing,
 		"Playa horneada: %d tramos con arena seca/mojada y %d tramos de atrezo"%[pieces.size(),clutter.size()])
+	check(ramp_litter==0,"Sin hierba ni restos a través de la rampa de Salinas: %d"%ramp_litter)
 	check(inland_dry,"La franja interior detras de la duna no se pinta como arena mojada")
 	for tex_path in ["aerial_beach_01/textures/aerial_beach_01_diff_2k.jpg","aerial_beach_01/textures/aerial_beach_01_nor_gl_2k.jpg",
 			"rock_07/textures/rock_07_diff_4k.jpg","forest_leaves_02/textures/forest_leaves_02_diffuse_2k.jpg"]:
@@ -1286,7 +1296,11 @@ func run() -> void:
 			var bed: Dictionary=world.east_ground_hit(wv[i])
 			# The film rides just above the real sand or the sea surface,
 			# never buried and never floating; the harbour stays clear.
-			var floor_y:=maxf(bed.position.y if not bed.is_empty() else -9.0,C.WATER_Y)
+			# Under a pier that sand is the beach below, not its boards.
+			var sand: float=bed.position.y if not bed.is_empty() else -9.0
+			if not bed.is_empty() and bed.collider.is_in_group("pier_walkway"):
+				sand=C.EastCoastDepth.ground_height(wv[i])
+			var floor_y:=maxf(sand,C.WATER_Y)
 			if wc[i].a>.01 and (wv[i].y<floor_y+.005 or wv[i].y>floor_y+.08):
 				wash_ok=false
 			if absf(wv[i].z-690.0)<18.0 and wc[i].a>.01:

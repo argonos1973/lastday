@@ -8,9 +8,20 @@ const High = Pass.High
 const Sites = High.Sites
 const Camp = preload("res://scripts/MilitaryCamp.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
+const MINE_KIT = preload("res://assets/models/environment/la_veta_layout.tres")
+const VEIN_PREFIX := "north_mine_vein_"
+const PILE_PREFIX := "north_mine_pile_"
 const HUT := "res://assets/external/realistic/root_glb/hiking_hut_-_scan.glb"
 const HUT_POS := Vector3(-526.0,0.0,-1238.0)
 const HUT_YAW := 118.0
+# Surveyed shoulders: valley, refuge, pass, Lince, coast and high lodges.
+const STARTS := [
+	Vector3(-134,6,-754), Vector3(-311,30,-971), Vector3(-507,50,-1234),
+	Vector3(-1377,70,-963), Vector3(-2192,76,-1010), Vector3(-2410,93,-1021),
+	Vector3(-3035,83,-998), Vector3(-3674,66,-689), Vector3(499,43,-796),
+	Vector3(-1254,112,-1886), Vector3(-3059,105,-2023), Vector3(-4737,94,-1963),
+	Vector3(-5482,108,-2198),
+]
 
 static func refuge_center() -> Vector3:
 	return Vector3(North.REFUGE.x,0,North.REFUGE.y)
@@ -39,6 +50,14 @@ static func populate(world, server: bool) -> void:
 		_mining_route(world,server)
 		_high_route(world,server)
 		Pass.Airbase.install(world,server)
+		# The gate and the coastal climb are hundreds of metres from a stream.
+		for key: String in ["lince_gate","coast_climb"]:
+			var p := Vector3(-2408,0,-1032) if key == "lince_gate" else Vector3(500,0,-785)
+			p.y = world._get_ground_height(p)
+			Supplies.hand_pump(world,server,key,p,"north_pump_")
+			p.x += 1.8
+			p.y = world._get_ground_height(p)
+			Sites.provisions(world,key,p)
 		for gate: Vector3 in Pass.Airbase.JUNCTIONS:
 			_install_marker(world,server,"LinceSign",gate+Vector3(7,0,14),180,
 				[["BASE LINCE",1.68],["HELIPUERTO",1.30]])
@@ -92,15 +111,49 @@ static func _high_route(world, server: bool) -> void:
 		Sites.Art.place(station,"WeatherStation",Vector3.ZERO,0,1900)
 		Camp.add_helipad(world,"ObservatoryPad",High.LANDING,0)
 
+static func is_mine_stock(id: String) -> bool:
+	return id == "north_mine_stone" or id.begins_with(PILE_PREFIX)
+
 static func _mining_route(world, server: bool) -> void:
 	var rock: StaticBody3D = world.get_node("NorthMine")
-	for x: float in [-Pass.PORTAL,Pass.PORTAL]:
-		for z: int in Pass.FRAMES:
-			for side in [-1,1]:
-				_support(rock,Vector3(x+side*1.95,1.54,z),Pass.POST)
-			_support(rock,Vector3(x,3.2,z),Pass.HEADER)
-	_support(rock,Pass.CART,Pass.CART_SIZE)
-	world._register_wildlife_blocker(Pass.MINE+Pass.CART,1.34)
+	for drive: Array in Pass.DRIVES:
+		for frame in Pass.sets(drive):
+			_mine_part(rock,server,"PitSet",frame)
+	for p: Vector3 in Pass.BENCHES:
+		_mine_part(rock,server,"PitChest",Transform3D(Basis.IDENTITY,p))
+	for siding: Array in Pass.SIDINGS:
+		_mine_part(rock,server,"OreTub",Transform3D(Basis.looking_at(siding[2]),siding[1]))
+	# Keep the clear line of the tracks through each junction. Machinery
+	# occupies sidings, not the walking line or the mouth of a side drive.
+	for part in [
+		["PitHead",Pass.HEADFRAME,0.0],
+		["VentStation",Vector3(32.4,0,3.6),-.24],
+		["PitScree",Vector3(16.3,0,2.7),.12],
+		["PitScree",Vector3(-24,0,2.5),.19],
+		["PitWinch",Pass.LEVELS[0]+Vector3(0,0,-5.1),0.0],
+		["VentStation",Pass.FACES[0]+Vector3(4.2,0,.85),-1.816],
+		["OreChute",Pass.LEVELS[1]+Vector3(-2.55,0,4.5),PI],
+		["PitWinch",Pass.FACES[1]+Vector3(-3.55,0,-2.0),1.04],
+		["PitScree",Pass.FACES[1]+Vector3(1.4,0,-3.95),-.29],
+		["VentStation",Pass.LEVELS[2]+Vector3(5,0,0),-PI*.5],
+		["PitScree",Pass.LEVELS[2]+Vector3(3.5,0,-4.9),-.59],
+		["PitWinch",Pass.FACES[2]+Vector3(2.4,0,-3.25),-.7],
+		["PitScree",Pass.FACES[2]+Vector3(-2.8,0,-2.95),.71],
+		["OreChute",Pass.FACES[3]+Vector3(0,0,-3.48),0.0],
+		["PitScree",Pass.FACES[3]+Vector3(3.46,0,-2.85),-.83],
+	]:
+		_mine_part(rock,server,part[0],Transform3D(Basis(Vector3.UP,part[2]),part[1]))
+	for i in Pass.FACES.size():
+		var id := VEIN_PREFIX+str(i+1)
+		if world.is_action_depleted(id):
+			continue
+		var frame := rock.global_transform*Pass.vein_frame(i)
+		var vein: WorldAction = world._create_world_action(id,"mine_vein","Veta de piedra",
+			frame.origin,Vector3(1.96,2.04,.54),Color.TRANSPARENT,false,false)
+		vein.global_basis = frame.basis
+		vein.collision_layer = 3
+		if not server:
+			vein._mesh_instance = Sites.Art.place(vein,"PitVein",Vector3.ZERO,0,88)
 	for key: String in Pass.PUMPS:
 		var p: Vector2 = Pass.PUMPS[key]
 		Supplies.hand_pump(world,server,key,Vector3(p.x,world.north_terrain.height(p.x,p.y),p.y),"north_pump_")
@@ -111,30 +164,39 @@ static func _mining_route(world, server: bool) -> void:
 	# Standard, individually claimed pickups. Don't advance a mainland loot
 	# stream or manufacture duplicate equipment when a sector is reloaded.
 	for item in [
-		["lamp",GameConst.HEADLAMP_ITEM_NAME,"clothing",.22,0.0,Vector3(Pass.PORTAL-1.35,0,5)],
-		["helmet","Casco militar","clothing",.9,.05,Vector3(Pass.PORTAL-1.35,0,6)],
-		["boots","Botas de montaña","clothing",.9,.16,Vector3(-Pass.PORTAL+1.35,0,5)],
-		["pick","Pico","tool_pickaxe",1.35,0.0,Vector3(-Pass.PORTAL+1.35,0,6.4)],
-		["ration","Lata de comida","food",.35,32.0,Vector3(1,0,-Pass.DEEP+1.2)],
-		["bottle","Botella de plastico","misc",.1,0.0,Vector3(-1,0,-Pass.DEEP+1.2)],
-		["stone","Piedra","resource",.45,0.0,Vector3(0,0,-Pass.DEEP-1.35)],
+		["lamp",GameConst.HEADLAMP_ITEM_NAME,"clothing",.22,0.0,Pass.BENCHES[0]+Vector3.LEFT*.72],
+		["helmet","Casco militar","clothing",.9,.05,Pass.BENCHES[0]+Vector3.RIGHT*.72],
+		["boots","Botas de montaña","clothing",.9,.16,Pass.BENCHES[1]+Vector3.LEFT*.83],
+		["pick","Pico","tool_pickaxe",1.35,0.0,Pass.BENCHES[1]+Vector3.RIGHT*.63],
+		["ration","Lata de comida","food",.35,32.0,Pass.BENCHES[2]+Vector3.LEFT*.65],
+		["bottle","Botella de plastico","misc",.1,0.0,Pass.BENCHES[2]+Vector3.RIGHT*.65],
+		["stone","Piedra","resource",.45,0.0,Pass.FACES[3]+Vector3(0,0,1.85)],
 	]:
 		var pos: Vector3 = Pass.MINE+item[5]
-		pos.y = world._get_ground_height(pos)+.03
+		var surface: float = world._get_ground_height(pos)+(.008 if item[0]=="stone" else .994)
+		pos.y = surface+.05
 		var flat: bool = item[0] in ["boots","pick"]
 		var paths: Array = world._get_drop_model_paths(item[1],item[2])
 		var scale: float = world._get_drop_scale(item[1],item[2])
 		world._create_pickup_item({"id":"north_mine_"+item[0],"name":item[1],"type":item[2],"weight":item[3],
 			"qty":4 if item[0]=="stone" else 1,"use":item[4],"paths":paths,"scale":scale,
-			"rot":Vector3(90 if flat else 0,24,0),"pos":pos,"color":Color.TRANSPARENT})
+			"fixed_floor":true,"floor_y":surface,
+			"rot":Vector3(90 if flat else 0,82 if item[0]=="pick" else 24,0),"pos":pos,"color":Color.TRANSPARENT})
 
-static func _support(body: StaticBody3D, pos: Vector3, size: Vector3) -> void:
-	var shape := BoxShape3D.new()
-	shape.size = size
-	var collider := CollisionShape3D.new()
-	collider.position = pos
-	collider.shape = shape
-	body.add_child(collider)
+static func _mine_part(rock: StaticBody3D, server: bool, model: String, frame: Transform3D) -> void:
+	for box: Array in MINE_KIT.get_meta("solids")[model]:
+		Sites.box_shape(rock,frame*box[1],box[2],(frame.basis*Basis.from_euler(box[3])).get_euler())
+	if frame.origin.z>1:
+		var world := rock.get_parent()
+		if model=="PitChest":
+			for x in [-1,0,1]:
+				world._register_wildlife_blocker(rock.to_global(frame*Vector3(x,0,0)),.62)
+		else:
+			var radius := 4.1 if model=="PitHead" else (1.34 if model=="OreTub" else 1.85)
+			world._register_wildlife_blocker(rock.to_global(frame.origin),radius)
+	if not server:
+		var part := Sites.Art.place(rock,model,frame.origin,0,980 if model=="PitHead" else 155)
+		part.basis = frame.basis
 
 static func _rotated(pos: Vector3, local: Vector3, yaw: float) -> Vector3:
 	return pos + Vector3(local.x,0,local.z).rotated(Vector3.UP,deg_to_rad(yaw)) + Vector3.UP*local.y
@@ -207,14 +269,14 @@ static func _install_marker(world, server: bool, label: String, pos: Vector3, ya
 		board_mesh.size = Vector3(1.66,.29,.07)
 		var board := MeshInstance3D.new()
 		board.mesh = board_mesh
-		board.position.y = spec[1]
+		board.position = Vector3(0,spec[1],(post_mesh.size.z+board_mesh.size.z)*.5)
 		board.material_override = wood
 		marker.add_child(board)
 		var stripe_mesh := BoxMesh.new()
 		stripe_mesh.size = Vector3(1.52,.025,.074)
 		var stripe := MeshInstance3D.new()
 		stripe.mesh = stripe_mesh
-		stripe.position = Vector3(0,spec[1]+.105,.002)
+		stripe.position = board.position + Vector3(0,.105,.002)
 		stripe.material_override = paint
 		marker.add_child(stripe)
 		var text := Label3D.new()
@@ -228,7 +290,7 @@ static func _install_marker(world, server: bool, label: String, pos: Vector3, ya
 		text.modulate = Color(.93,.82,.52)
 		text.outline_size = 5
 		text.outline_modulate = Color(.055,.035,.018)
-		text.position = Vector3(0,spec[1],.038)
+		text.position = board.position + Vector3(0,0,.038)
 		marker.add_child(text)
 
 static func _install_hut(world, server: bool) -> void:

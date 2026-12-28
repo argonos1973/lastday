@@ -144,6 +144,15 @@ func _exercise() -> void:
 	await until(func(): return willys.landed and jeep.landed,"Jeep stops")
 	jeep.request_exit()
 	await until(func(): return not willys.occupant and third.player.rowing_boat==null,"Jeep releases its driver")
+	await _turret(server,driver,third)
+	# Before the roof gun, the only Vector4 after crew_exit was the tank.
+	var old: Truck = third.ground_vehicles.humvee_1
+	var rounds := old.ammo
+	var bearing := old.aim
+	old._motion([old._serial+1,old.global_transform,Vector3.ZERO,0.0,0.0,true,0,DOOR,0.0,old.health,
+		[0,0,0,0],0,Vector4.ZERO,{},Vector4(52.5,8.5,0,0)])
+	check(old.fuel==52.5 and old.reserve==8.5 and old.ammo==rounds and old.aim==bearing,
+		"An unarmed Humvee snapshot updates fuel, not the gun: %s L, %s rounds"%[old.fuel,old.ammo])
 	third.net.close_connection()
 	server._create_invisible_collision_box("RangeBackstop",Vector3(-35,0,-8),Vector3(12,4,.3))
 	bystander.position = Vector3(-33,0,-6)
@@ -185,6 +194,38 @@ func _exercise() -> void:
 			and rejoined.position.distance_to(host.position)<.01,"New connection gets the converted, parked van")
 		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
 		await _camper_disconnect(server,late,host,rejoined)
+
+func _turret(server, driver, visitor) -> void:
+	var host: Truck = server.ground_vehicles.humvee_1
+	var cab: Truck = driver.ground_vehicles.humvee_1
+	var ring: Truck = visitor.ground_vehicles.humvee_1
+	var first: int = driver.net.get_my_id()
+	var second: int = visitor.net.get_my_id()
+	for client in [driver,visitor]:
+		var id: int = client.net.get_my_id()
+		client.player.position = host.to_global(Truck.DOORS[0 if id==first else 1])
+		server.server_proxies[id].position = client.player.position
+		client.ground_vehicles.humvee_1.interact(client.player)
+		if not await until(func(): return client.player.rowing_boat==client.ground_vehicles.humvee_1,
+				"Humvee occupant "+str(client.name)): return
+	ring.request_station()
+	if not await until(func(): return host.occupant==first and host.gunner_id()==second and cab.gunner_id()==second \
+			and ring.gunner_actor()==visitor.player,"Passenger climbs into the ring without moving the driver"): return
+	cab._request_station.rpc_id(1)
+	cab._command_gun.rpc_id(1,Vector2.ZERO,true)
+	await create_timer(.22).timeout
+	check(host.ammo==120 and host.occupant==first and host.gunner_id()==second,"Driver cannot take or fire the occupied gun")
+	ring._command_gun.rpc_id(1,Vector2(.4,0),true)
+	ring._command_gun.rpc_id(1,Vector2(.4,0),false)
+	if not await until(func(): return host.ammo==119 and cab.ammo==119 and ring.ammo==119,
+			"Only the gunner fires, both riders see the same ammunition"): return
+	ring.request_station()
+	if not await until(func(): return host.gunner_id()==0 and host.has_crew(second) and ring.gunner_id()==0 \
+			and visitor.player.rowing_boat==ring,"G returns to a cabin seat while the driver stays at the wheel"): return
+	ring.request_exit()
+	cab.request_exit()
+	await until(func(): return not host.occupant and host._crew_count()==0 and driver.player.rowing_boat==null \
+		and visitor.player.rowing_boat==null,"Both Humvee riders dismount")
 
 func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	var id: int = client.net.get_my_id()

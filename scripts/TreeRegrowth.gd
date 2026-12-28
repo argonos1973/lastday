@@ -29,6 +29,19 @@ static func fraction(entry: Dictionary, now: float) -> float:
 	var started := float(entry.get("started", until - GROW_SECONDS))
 	return clampf((now - started) / maxf(until - started, 1.0), 0.0, 1.0)
 
+## Keep the same fruit action and visual, including its pruned crown and Y offset.
+static func set_fruit_cut(world: Node, tree: Dictionary, cut: bool) -> void:
+	var action: WorldAction = tree.fruit
+	action.depleted = cut
+	action.collision_layer = 0 if cut else 1
+	if cut:
+		action.remove_from_group("interactable")
+	else:
+		action.add_to_group("interactable")
+	var visual := world.get_node_or_null(action.get_meta("visual_name")) as Node3D
+	if visual != null:
+		visual.transform = tree.fruit_transform.scaled_local(Vector3.ONE * (.0001 if cut else 1.0))
+
 static func tick(world: Node, now: float, authority: bool) -> bool:
 	var changed := false
 	for id: String in world._tree_regrow.keys():
@@ -54,6 +67,11 @@ static func show_growth(world: Node, id: String, progress: float) -> void:
 	if progress >= STUMP_CLEAR_PROGRESS:
 		_clear_stump_remains(world, pos)
 	var scale_value := maxf(.0001, smoothstep(0.0, 1.0, progress))
+	if tree.has("fruit"):
+		var fruit := world.get_node_or_null(tree.fruit.get_meta("visual_name")) as Node3D
+		if fruit != null:
+			fruit.transform = tree.fruit_transform.scaled_local(Vector3.ONE * scale_value)
+		return
 	if streamed(pos):
 		# Index only changed slots. The authoritative clock still lives in
 		# the normal world save, not in a second copy of the forest.
@@ -101,7 +119,7 @@ static func finish(world: Node, id: String) -> bool:
 	world._depleted_action_ids.erase(id)
 	world._depleted_id_set_size = -1
 	world._legit_cut_trees.erase(id)
-	world._restore_felled_tree_collision(pos)
+	world._restore_felled_tree_collision(pos, not tree.has("fruit"))
 	var action = world.world_actions_by_id.get(id)
 	if is_instance_valid(action):
 		action.queue_free()
@@ -113,6 +131,9 @@ static func finish(world: Node, id: String) -> bool:
 			node.queue_free()
 	world._cut_remains_nodes.erase(key)
 	world._cut_remains_positions.erase(key)
+	if tree.has("fruit"):
+		set_fruit_cut(world, tree, false)
+		return true
 	tree["active"] = false
 	world._active_tree_entries.erase(tree)
 	if world.net != null and world.net.is_dedicated_server:

@@ -284,6 +284,28 @@ static func spray(world: Node, point: Vector3) -> void:
 		actor._spawn_water_ripples(point,1.0,Vector3.ZERO,plume)
 	_report(plume,WATER,.96,-5,340,2.45)
 
+## Dust and debris rolling out of a building as its roof comes down.
+static func collapse(world: Node, at: Vector3, reach: float) -> void:
+	var root := _puff(world,at+Vector3.UP*2.2,"Collapse")
+	var cloud: CPUParticles3D = root.get_node("Smoke")
+	cloud.color = Color(.66,.60,.52,.9)
+	cloud.amount = 74
+	cloud.lifetime = 4.6
+	cloud.explosiveness = .82
+	cloud.emission_sphere_radius = reach*.62
+	cloud.direction = Vector3.UP
+	cloud.spread = 86
+	cloud.initial_velocity_min = 1.2
+	cloud.initial_velocity_max = 5.4
+	cloud.damping_min = .7
+	cloud.damping_max = 1.6
+	cloud.scale_amount_min = 3.2
+	cloud.scale_amount_max = 7.4
+	cloud.gravity = Wind.velocity(root.get_tree().current_scene,Wind.seconds())*.2+Vector3.UP*.24
+	_fragments(root,Vector3.UP,false,true)
+	_dust_ring(root,at,true)
+	_report(root,"res://assets/audio/building_collapse.wav",1.0,1,620,5.2)
+
 static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false) -> Node3D:
 	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")
 	var wind := Wind.velocity(root.get_tree().current_scene,Wind.seconds())

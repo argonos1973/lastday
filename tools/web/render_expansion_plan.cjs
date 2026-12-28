@@ -3,7 +3,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 function drawPlan() {
-  const {north:n, west:w, plains:p, islands, pier, sea} = window.COAST_MAP_FEATURES;
+  const {north:n, west:w, plains:p, islands, pier, salinas, sea} = window.COAST_MAP_FEATURES;
   const water = "#a2ebf3", trail = "#ffde95", ink = "#f4f0da";
   function panel(id, left, top, span) {
     const canvas = document.getElementById(id);
@@ -60,7 +60,7 @@ function drawPlan() {
   world.label(n.high.lookout,"Pe\u00f1a Alta",0,-10);
   n.high.huts.forEach((pt,i)=>world.label(pt,`Refugio 0${i+1}`,0,24));
   world.label(n.airbase.site,"Base Lince",-15,27,trail);
-  world.label(n.mine.site,"Minas",15,-14,trail);
+  world.label(n.mine.site,"La Veta",15,-14,trail);
   world.label(n.lake_center,"Lago norte",-14,25,water);
   world.label(n.coast_trails[1].at(-1),"Collado verde",36,-12);
   world.label(n.trail[0],"Cima",-36,0);
@@ -69,7 +69,9 @@ function drawPlan() {
   world.label(w.mill,"Aserradero",0,29);
   world.label(w.falls[1],"Valdebruma",-52,-36,"#c1d6b8",21);
   world.label(pier.pos,"Muelle Este",-57,-8,water);
+  world.label(salinas.pos,salinas.name_es,84,-8,water);
   world.label(p.roads[3][0],"Granjas",-34,26);
+  world.label(p.tejeras.pos,"Las Tejeras",56,3,trail);
   world.label(p.town,"La Ferrera",0,-26,trail,21);
   world.label(p.airport,"Aeropuerto La Vega",0,-25,ink,18);
   world.label(p.stops[3],"Pantano de Junquera",6,-22,water,18);
@@ -109,7 +111,7 @@ function drawPlan() {
   label(n.pass.at(-1),"Valdebruma",287,-157,"#aac4a3",23);
   label(n.pumps[3],"Bajada a la presa",-87,-5,trail);
   label(n.pumps[2],"Collado",0,26,trail);
-  label(n.mine.site,"Minas",0,-28,trail);
+  label(n.mine.site,"La Veta",0,-28,trail);
   label(n.airbase.site,"Base Lince",0,34,trail);
   label(n.pumps[0],"Pinar",0,26,trail);
   label(n.refuge,"Refugio",0,-17,trail);
@@ -127,15 +129,19 @@ function drawPlan() {
   delta.label(n.trail[0],"A Cima",0,28,trail);
   delta.label(w.lake,"Lago de la llanura",-60,-33,water);
   delta.label(n.river.at(-1),"Estuario",37,-12,water);
-  const mine = panel("mine",n.mine.site[0]-113,n.mine.site[1]-65,226);
-  const g = n.mine.galleries;
-  mine.label(g[1],"La Veta",43,5,trail);
-  mine.label(g.at(-2),"El Pinar",-45,5,trail);
-  mine.label(g[3],"Galer\u00eda",0,-15,trail);
-  mine.label(n.pumps[1],"Bomba",-38,-9,water);
-  mine.label(n.mine.landing,"Helipuerto",0,27,water);
-  mine.label(g[0],"Al lago",93,-10,trail);
-  mine.label(g.at(-1),"A la presa",-93,-10,trail);
+  const mine = panel("mine",-2630,-1360,760);
+  mine.label(n.mine.site,"La Veta",43,5,trail);
+  mine.label(n.pumps[1],"Bomba",-39,-7,water);
+  mine.label(n.mine.landing,"Helipuerto",0,25,water);
+  mine.label(n.airbase.site,"Base Lince",0,55,trail);
+  mine.label(n.mine.approach[0],"Al lago",112,-15,trail);
+  mine.label(n.airbase.gates[1],"A la presa",-20,-18,trail);
+  n.mine.levels.forEach(([x,z,depth],i) =>
+    mine.label([x,z],`${depth} m`,i ? 32 : 0,i===2 ? 5 : -12));
+  [...n.mine.headings,n.mine.galleries].forEach((drive,i) => {
+    const face = drive.at(-1);
+    mine.label(face,`Frente 0${i+1}`,Math.sign(face[0]-drive.at(-2)[0])*49,5,"#ffb892");
+  });
 }
 
 (async () => {
@@ -167,7 +173,7 @@ function drawPlan() {
       <canvas id="world" width="1520" height="1024"></canvas>
       <aside><span><strong>Norte</strong> &nbsp; Del collado costero al observatorio</span>
         <span><strong>Sur</strong> &nbsp; Del embalse a La Vega y vuelta por las granjas</span>
-        <span><strong>Este</strong> &nbsp; Agua y pesca en las once islas</span></aside>
+        <span><strong>Este</strong> &nbsp; Dos muelles y once islas</span></aside>
       <header><div><small>DETALLE &nbsp; / &nbsp; FASE 2C</small>
         <h1>Cordillera verde del norte</h1></div>
         <div><small>REFUGIO &ndash; PRESA</small><b>4,66 km a pie</b></div>
@@ -182,10 +188,10 @@ function drawPlan() {
         <span><i style="height:0;border-top:4px dashed #ffd8a0"></i>Galer&iacute;a</span></aside>
       <section>
         <div><h2>Del vado al estuario</h2><canvas id="mouth" width="588" height="338"></canvas></div>
-        <div><h2>Las dos bocas de la mina</h2><canvas id="mine" width="504" height="338"></canvas></div>
+        <div><h2>La Veta: descenso de 60 m</h2><canvas id="mine" width="504" height="338"></canvas></div>
         <article><h2>Gu&iacute;a de ruta</h2>
           <small>01 &nbsp; DESDE CIMA</small><p>Cruza el vado y sigue la senda del lago hasta el refugio. El ramal del este baja a la playa.</p>
-          <small>02 &nbsp; HACIA EL OESTE</small><p>Tras las minas, baja a Base Lince o sigue por el collado hasta la presa.</p>
+          <small>02 &nbsp; HACIA EL OESTE</small><p>Vuelve por la misma bocamina. Sigue la senda de superficie hacia Lince y la presa.</p>
           <small>03 &nbsp; REGRESO</small><p>Al sur de la presa, toma la carretera hacia el aserradero y el vado de Valdebruma.</p>
         </article>
       </section></main></html>`);

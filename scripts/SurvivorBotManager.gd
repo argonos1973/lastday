@@ -666,6 +666,9 @@ static func is_bot_peer_id(pid: int) -> bool:
 # a 0.025 - min_foot_model_y). Colocando el origen del bot en ground_y - 0.025,
 # las suelas apoyan exactamente sobre el suelo igual que el jugador local.
 func _ground_y(x: float, z: float, from_y: float = -INF) -> float:
+	var bed := NorthPass.floor_y(Vector3(x,from_y,z))
+	if bed > -INF:
+		return bed - .025
 	var ty := 0.375
 	if world != null and world.has_method("_get_exact_ground_y"):
 		ty = world._get_exact_ground_y(x, z) - 0.025
@@ -694,11 +697,13 @@ const NAV_CAMP_MIN_Z := -480.0
 const NAV_CAMP_MAX_Z := GameConst.WORLD_LIMIT_Z - 12.0
 
 func _is_within_camp_bounds(pos: Vector3) -> bool:
+	if South.contains(pos) and world != null and world.get("south_terrain") != null:
+		return South.Roads.distance_to_road(pos) < 55 or South.Roads.yard_distance(pos.x,pos.z) < 0
 	if West.contains(pos) and world != null and world.get("west_terrain") != null:
 		# Stay within walking distance of the timber road, not on the cliffs
 		# or on the far side of the reservoir.
 		return pos.x >= West.ROAD_END and absf(pos.z-world.west_terrain.road_at(pos.x).z) <= 40
-	if NorthTerrain.contains(pos) and world != null and world.get("north_terrain") != null:
+	if (NorthTerrain.contains(pos) or NorthNavigation.on_coast(pos)) and world != null and world.get("north_terrain") != null:
 		return true
 	return absf(pos.x) <= NAV_CAMP_MAX_X and pos.z >= NAV_CAMP_MIN_Z and pos.z <= NAV_CAMP_MAX_Z
 
@@ -707,7 +712,7 @@ func _is_flat_dry_pos(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 		return false
 	if West.contains(pos) and (world.is_bot_blocked_at(pos,1.6) or West.helipad_near(pos).is_finite()):
 		return false
-	if NorthTerrain.contains(pos) and world.is_bot_blocked_at(pos,1.6):
+	if (South.contains(pos) or NorthNavigation.in_corridor(pos)) and world.is_bot_blocked_at(pos,1.6):
 		return false
 	if world.has_method("get_river_depth_at") and float(world.get_river_depth_at(pos)) > 0.02:
 		return false
@@ -732,6 +737,11 @@ func _is_flat_dry_pos(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 func _is_settled_area(pos: Vector3, ignore_shelter_id: String = "") -> bool:
 	if world == null:
 		return false
+	if South.contains(pos) and (South.Roads.landing_for(pos).is_finite() \
+			or South.Roads.terrace(pos.x,pos.z,South.Roads.RUNWAY,South.Roads.STRIP) < 15):
+		return true
+	if NorthNavigation.on_coast(pos) and NorthTerrain.CoastTrail.distance(pos.x,pos.z) < 4:
+		return true
 	if NorthTerrain.contains(pos):
 		if NorthTerrain.on_trail(pos,2.2) or NorthPass.mine_apron(pos.x,pos.z,5) \
 				or NorthPass.Airbase.cleared(pos.x,pos.z,5) or NorthPass.High.clearing(pos.x,pos.z,5):
@@ -856,7 +866,7 @@ func _band_camp_anchor(bot_id: int, near_pos: Vector3) -> Vector3:
 			continue
 		var d := near_pos.distance_to(oc)
 		# A remembered ally beyond the pass is not a local camp.
-		if (West.contains(near_pos) or West.contains(oc)) and d > 220.0:
+		if d > 220.0 and (_spawn_region(near_pos) != "central" or _spawn_region(oc) != "central"):
 			continue
 		if d < best_d:
 			best_d = d
@@ -871,6 +881,11 @@ func _pick_camp_anchor(bot_id: int, near_pos: Vector3, mem: Dictionary) -> Vecto
 	return band if band != Vector3.INF else _pick_remote_base_spot(bot_id, near_pos, mem)
 
 func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) -> Vector3:
+	# Start the camp search on the same side of the ridge or wetland as the
+	# new survivor. The old mainland clamp could put it kilometres away.
+	if (South.contains(spawn_pos) and world.get("south_nav") != null) \
+			or (NorthNavigation.in_corridor(spawn_pos) and world.get("north_nav") != null):
+		return spawn_pos
 	if West.contains(spawn_pos) and world.get("west_terrain") != null:
 		var x := clampf(spawn_pos.x + (96 if bot_id % 2 else -96), West.ROAD_END+32, GameConst.WEST_SEAM-48)
 		return world.west_terrain.road_at(x)
@@ -892,7 +907,7 @@ func _pick_remote_base_spot(bot_id: int, spawn_pos: Vector3, mem: Dictionary) ->
 		if str(p.get("kind", "")) == "wild":
 			cands.append(p["pos"])
 	for c in cands:
-		if West.contains(c):
+		if West.contains(c) or South.contains(c):
 			continue
 		# Northern camps are for survivors already operating there. Letting a
 		# mainland spawn score the remote valley simply for being far from the
@@ -1090,6 +1105,10 @@ func _nearest_water_pos(from: Vector3, b: Dictionary = {}) -> Vector3:
 func _nearest_water_pos_impl(from: Vector3, b: Dictionary) -> Vector3:
 	if world == null or not world.has_method("_default_river_segments"):
 		return Vector3.INF
+	# There is only one way to any outdoor water source. The apparently
+	# nearer Lince pump is on the other side of the mountain.
+	if NorthPass.inside_gallery(from):
+		from = NorthPass.MOUTH
 	var desperate := not b.is_empty() and float(b.get("thirst", 100.0)) < 18.0
 	var origin := Vector2(from.x,from.z)
 	var land := BoatTravel.Navigation.island_at(from)
@@ -1291,18 +1310,24 @@ func spawn_all_bots() -> void:
 	if net != null and net.is_host and net.peer != null and net.has_method("_broadcast_player_list"):
 		net._broadcast_player_list()
 
+static func _spawn_region(p: Vector3) -> String:
+	if South.contains(p):
+		return "south"
+	if NorthTerrain.contains(p) or NorthNavigation.on_coast(p):
+		return "north"
+	return "west" if West.contains(p) else "central"
+
 func _random_bot_spawn(cfg: Dictionary, avoid_pos: Vector3 = Vector3.INF) -> Vector3:
 	if world == null or not world.has_method("pick_survivor_spawn"):
 		return _sanitize_ground_point(cfg.get("spawn",Vector3.ZERO))
-	# Cover both sides of the pass even with a roster of only four. A
-	# respawn can fill an empty region without moving any surviving bot.
+	# Draw an unrepresented region first. Safety and the death exclusion
+	# still take precedence, including when the roster is partially restored.
 	var prefer := Callable()
-	if world.get("west_terrain") != null and bots.size() == BOT_CONFIGS.size()-1:
-		var western := 0
+	if world.get("west_terrain") != null and not bots.is_empty():
+		var occupied := {}
 		for other: Dictionary in bots.values():
-			western += int(West.contains(other.proxy.global_position))
-		if western == 0 or western == bots.size():
-			prefer = func(p: Vector3): return West.contains(p) == (western == 0)
+			occupied[_spawn_region(other.proxy.global_position)] = true
+		prefer = func(p: Vector3): return not occupied.has(_spawn_region(p))
 	var spawn: Vector3 = world.pick_survivor_spawn(avoid_pos, _min_dist_to_survivors, prefer)
 	spawn.y = _ground_y(spawn.x,spawn.z,spawn.y)
 	return spawn
@@ -3632,11 +3657,14 @@ func _explore_pois() -> Array:
 		]:
 			north_p.y = _ground_y(north_p.x,north_p.z)
 			_poi_cache.append({"pos":north_p,"kind":"wild" if north_p.z > -1200 else "house"})
-		for p: Vector3 in [NorthPass.MINE+Vector3(NorthPass.PORTAL,0,6),NorthPass.MINE+Vector3(-NorthPass.PORTAL,0,6),
-				NorthPass.MINE+Vector3(0,0,-NorthPass.DEEP),NorthPass.SPINE[15],NorthPass.SPINE[33],NorthPass.SPINE[-2]]:
+		for p: Vector3 in [NorthPass.MOUTH+Vector3.BACK*6,NorthPass.SPINE[15],NorthPass.SPINE[33],NorthPass.SPINE[-2]]:
 			_poi_cache.append({"pos":p,"kind":"wild"})
+		for level: Vector3 in NorthPass.LEVELS:
+			_poi_cache.append({"pos":NorthPass.MINE+level,"kind":"wild"})
 		var garage := NorthPass.Airbase.GARAGE
 		_poi_cache.append({"pos":NorthPass.Airbase.ORIGIN+Vector3(garage.x,0,garage.y),"kind":"military"})
+		for tent: Vector3 in NorthPass.Airbase.TENTS:
+			_poi_cache.append({"pos":tent,"kind":"military"})
 		for stop: Vector3 in NorthPass.High.BENCHES:
 			_poi_cache.append({"pos":stop+NorthPass.High.HUT_OFFSET,"kind":"house"})
 		_poi_cache.append({"pos":NorthPass.High.OBSERVATORY,"kind":"house"})
@@ -3646,6 +3674,8 @@ func _explore_pois() -> Array:
 			_poi_cache.append({"pos":SouthSites.hut(i),"kind":"house"})
 		for p: Vector3 in [SouthSites.TERMINAL,SouthSites.MILL,SouthSites.BARRACKS]:
 			_poi_cache.append({"pos":p,"kind":"house"})
+		for tent: Vector3 in SouthSites.TENTS:
+			_poi_cache.append({"pos":tent,"kind":"military"})
 		for i in South.Roads.FISHING.size():
 			_poi_cache.append({"pos":South.Roads.bank(i),"kind":"wild"})
 	for ext_p in [
@@ -3714,6 +3744,9 @@ func _explore_pois() -> Array:
 		_poi_cache.append({"pos": (wtc as Array).back(), "kind": "tower", "route": wtc})
 	for route in ElevationRoutes.summit_routes():
 		_poi_cache.append({"pos": route["points"].back(), "kind": "tower"})
+	if "_control_towers" in world:
+		for route: Dictionary in world._control_towers:
+			_poi_cache.append({"pos":route.points.back(),"kind":"tower"})
 	# Southern expansion and outer forest: cover the full playable rectangle.
 	for p in [Vector3(-400,0,420), Vector3(-240,0,580), Vector3(-300,0,840), Vector3(260,0,840), Vector3(340,0,570), Vector3(420,0,-100), Vector3(360,0,-440), Vector3(-80,0,-440),
 			Vector3(-94,0,970), Vector3(65,0,1042), Vector3(16,0,1106)]:
@@ -3731,6 +3764,13 @@ func _poi_id(p: Dictionary) -> String:
 
 func _at_exploration_level(actor: Vector3, target: Vector3) -> bool:
 	if absf(actor.y - target.y) < 1.9:
+		# The last flight rises 1.9 m directly below the control room.
+		# Finish the turn onto the cabin floor before stopping to explore.
+		if world != null and "_control_towers" in world:
+			for tower: Dictionary in world._control_towers:
+				var cabin: Vector3 = tower.points.back()
+				if target.is_equal_approx(cabin):
+					return actor.distance_squared_to(cabin) < 1.0
 		return true
 	# Some outdoor markers use a nominal low Y on uneven terrain. Accept
 	# those from the ground, never from a floor or roof above the marker.
@@ -6014,6 +6054,8 @@ func _bot_has_own_base(b: Dictionary) -> bool:
 # equipo, directivas tacticas de la IA, reencuentro social pendiente o la
 # necesidad de equipo basico (sin arma ni filo encima ni en el alijo).
 func _exploration_region(pos: Vector3) -> String:
+	if NorthTerrain.contains(pos) or NorthNavigation.on_coast(pos):
+		return "north:%d:%d" % [floori(pos.x/1024),floori(pos.z/1024)]
 	if South.contains(pos):
 		return "south:%d:%d" % [floori(pos.x/1024),floori(pos.z/1024)]
 	if West.contains(pos):
@@ -13931,6 +13973,12 @@ func _broadcast_bot_loot(id: String, spawns: Array, pos: Vector3) -> void:
 func _bot_can_reach_loot(from: Vector3, pos: Vector3) -> bool:
 	if Vector2(from.x-pos.x,from.z-pos.z).length() > 2.1 or absf(from.y-pos.y) > 1.8:
 		return false
+	# Raised supply chests are almost a metre above the aisle. Don't
+	# stop at a flat 2.1 m when the server measures the full hand-off.
+	if (NorthPass.Airbase.Field.in_tents(pos,NorthPass.Airbase.TENTS) \
+			or NorthPass.Airbase.Field.in_tents(pos,SouthSites.TENTS) or NorthPass.inside_gallery(pos)) \
+			and from.distance_squared_to(pos)>4.0:
+		return false
 	if _wall_between(from,pos):
 		return false
 	# Check the hand-to-item segment too: a closed door or a floor between
@@ -15343,6 +15391,8 @@ const SEA_WADE_BLOCK_DEPTH := 0.32
 func _bot_vehicle(b: Dictionary) -> Node3D:
 	var id := int(b.bot_id)
 	var boat = world.occupied_boat(id) if world.has_method("occupied_boat") else null
+	if boat == null and world.has_method("occupied_vehicle"):
+		return world.occupied_vehicle(id)
 	if boat == null and world.has_method("piloted_aircraft"):
 		return world.piloted_aircraft(id)
 	return boat
@@ -15571,6 +15621,12 @@ func _bot_tower_routes() -> Array:
 	return routes
 
 func _bot_tower_at(pos: Vector3, elevated_only: bool = false) -> Dictionary:
+	if world != null and "_control_towers" in world:
+		for tower: Dictionary in world._control_towers:
+			# Keep the bottom landing on the return route. The apron grid
+			# must take over outside the door, not halfway down the last ramp.
+			if NorthPass.Airbase.Field.in_tower(pos-tower.center) or (not elevated_only and tower.entry.has_point(pos)):
+				return tower
 	for route in _bot_tower_routes():
 		if ElevationRoutes.contains(route, pos, elevated_only):
 			return route
@@ -16757,7 +16813,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		b["last_move_pos"] = cur
 		b["macro_timer"] = 0.0
 		b["macro_pos"] = cur
-	var road_goal := raw_goal if not _bot_tower_at(cur, true).is_empty() else _resolve_mountain_road_waypoint(cur, raw_goal)
+	var on_tower := not _bot_tower_at(cur, true).is_empty()
+	var road_goal := raw_goal if on_tower else _resolve_mountain_road_waypoint(cur, raw_goal)
 	var goal := _resolve_building_interior_waypoint(b, cur, road_goal)
 	var exterior_goal := _building_exterior_waypoint(b,cur,goal)
 	var facade_route := exterior_goal != goal
@@ -16775,7 +16832,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var coastal_island:=BoatTravel.Navigation.island_at(cur)
 	# Single-level lodges, like the karst, use a walking grid even under
 	# a roof. Bypassing it sends the return leg through a bed or wall.
-	var in_building_3d: bool = (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur) and not South.contains(cur) \
+	var in_building_3d: bool = on_tower or (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur) and not South.contains(cur) \
+			and not NorthPass.Airbase.Field.in_tents(cur,NorthPass.Airbase.TENTS) \
 			and not NorthPass.inside_gallery(cur) and not NorthPass.High.sheltered(cur) and coastal_island<=BoatTravel.Coast.INNER.size()) \
 		or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
 	# Inercia como un jugador: tras una pausa >0.5 s arranca desde parado, sin
@@ -16803,8 +16861,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		coastal_island=goal_island
 	var north_guide = world.get("north_nav") if is_instance_valid(world) else null
 	var south_guide = world.get("south_nav") if is_instance_valid(world) else null
-	var cur_south := south_guide != null and South.Roads.in_corridor(cur)
-	var goal_south := south_guide != null and South.Roads.in_corridor(goal)
+	var cur_south := south_guide != null and SouthNavigation.in_corridor(cur)
+	var goal_south := south_guide != null and SouthNavigation.in_corridor(goal)
 	if goal_south and not cur_south:
 		goal = SouthNavigation.gateway(cur,true)
 	# Ownership follows the physical corridor, not the small delivery radius.
@@ -17427,7 +17485,7 @@ func _bot_weather_observation() -> Dictionary:
 enum WeatherCover { EXPOSED, ROOF_ONLY, SHELTERED }
 
 func _bot_weather_cover(b: Dictionary, pos: Vector3) -> WeatherCover:
-	if world.has_method("piloted_aircraft") and world.piloted_aircraft(int(b.get("bot_id", 0))) != null:
+	if world.has_method("occupied_vehicle") and world.occupied_vehicle(int(b.get("bot_id", 0))) != null:
 		return WeatherCover.SHELTERED
 	if _bot_at_own_built_shelter(b, pos):
 		return WeatherCover.SHELTERED
@@ -23596,7 +23654,8 @@ func get_full_web_status() -> Dictionary:
 	if world != null and world.get("ground_vehicles") is Dictionary:
 		vehicles.append_array(world.ground_vehicles.values())
 	for heli in vehicles:
-		if not is_instance_valid(heli):
+		# Netting hides a parked vehicle from the public tactical map.
+		if not is_instance_valid(heli) or heli.camo:
 			continue
 		var hp: Vector3 = heli.global_position
 		var fleet := trucks_out if heli.road_vehicle else aircraft_out
@@ -23614,7 +23673,7 @@ func get_full_web_status() -> Dictionary:
 			"landed": bool(heli.landed),
 			"occupied": heli.occupant != 0 or heli._crew_count() > 0,
 		}
-		if heli.vehicle_kind == "apache":
+		if heli.armed:
 			fleet[heli.boat_id]["ammo"] = heli.ammo
 	var boats_out := {}
 	if world != null:
@@ -23625,8 +23684,15 @@ func get_full_web_status() -> Dictionary:
 			if not is_instance_valid(boat):
 				continue
 			var at: Vector3 = boat.global_position
+			var kind := "row"
+			if boat.boat_id == "eastfish":
+				kind = "fishing"
+			elif boat.has_method("tow_boat"):
+				kind = "cruiser"
+			elif boat.has_method("sailing_status"):
+				kind = "sail"
 			boats_out[boat.boat_id] = {
-				"kind": "cruiser" if boat.has_method("tow_boat") else ("sail" if boat.has_method("sailing_status") else "row"),
+				"kind": kind,
 				"pos": [snappedf(at.x, 0.1), snappedf(at.y, 0.1), snappedf(at.z, 0.1)],
 				"rot": snappedf(boat.rotation.y, 0.01),
 				"occupied": boat.occupant != 0 or (boat.has_method("_crew_count") and boat._crew_count() > 0),
@@ -23771,6 +23837,7 @@ func get_full_web_status() -> Dictionary:
 		"helicopter": aircraft_out.get("rescue_helicopter", {}),
 		"helicopters": aircraft_out,
 		"ground_vehicles": trucks_out,
+		"ruins": world.war_damage.ruined.keys() if world != null and is_instance_valid(world.get("war_damage")) else [],
 		"boats": boats_out,
 		"players": players_out,
 		"bots": bots_out,
@@ -24074,7 +24141,7 @@ func _find_forage_target_impl(b: Dictionary, radius: float) -> Dictionary:
 		var a = world.world_actions_by_id.get(aid)
 		if a == null or not is_instance_valid(a):
 			continue
-		if str(a.get("action_type")) != "pick_fruit" or world.is_action_depleted(aid):
+		if str(a.get("action_type")) != "pick_fruit" or a.depleted or world.is_action_depleted(aid):
 			continue
 		if now < float(a.get_meta("fruit_ready_time", 0.0)):
 			continue
@@ -24946,7 +25013,7 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 		return
 	var action = world.world_actions_by_id.get(aid) if "world_actions_by_id" in world else null
 	var tree: Dictionary = world._tree_entry_for_action(aid) if world.has_method("_tree_entry_for_action") else {}
-	if tree.is_empty() and (not is_instance_valid(action) or str(action.get("action_type")) != "fell_tree"):
+	if tree.get("cannon_only", false) or (tree.is_empty() and (not is_instance_valid(action) or str(action.get("action_type")) != "fell_tree")):
 		return
 	var actual_pos: Vector3 = tree.pos if not tree.is_empty() else action.global_position
 	if pos.distance_to(actual_pos) > 0.1 or proxy.global_position.distance_to(actual_pos) > 3.0:
@@ -24958,14 +25025,7 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 	var axe := _bot_axe_tool(proxy)
 	if axe.is_empty():
 		return
-	var offsets: Array = [Vector3(1.0, 0.06, 0.3), Vector3(1.5, 0.06, -0.2), Vector3(0.5, 0.06, 0.8), Vector3(2.0, 0.06, 0.1)]
-	var spawns: Array = []
-	world._drop_seq += 1
-	var harvest_id := "%d_%d" % [int(Time.get_unix_time_from_system()*1000.0), int(world._drop_seq)]
-	for off in offsets:
-		# A regrown tree has a new harvest; old log IDs remain depleted.
-		spawns.append({"id": "pickup_Tronco_%s_%s_%d" % [aid, harvest_id, spawns.size()], "name": "Tronco", "type": "resource", "pos": pos + off, "weight": 1.2, "qty": 1, "use": 0.0})
-	if not world.has_method("_net_world_action_completed") or world._net_world_action_completed(aid, spawns, "tree_remains", pos, 0) == false:
+	if not world._fell_tree(aid, actual_pos):
 		return
 	b["_fire_tree_count"] = int(b.get("_fire_tree_count", 0)) + 1
 	_reduce_bot_item_durability(proxy, axe, 10.0)
@@ -24973,11 +25033,6 @@ func _bot_fell_tree_complete(b: Dictionary, st: Dictionary) -> void:
 		world._attract_wolves_to_noise(pos, 45.0)
 	if world.has_method("_save_world_change_silent"):
 		world._save_world_change_silent()
-	var net = world.get("net")
-	if net != null and net.is_host and net.peer != null:
-		for pid in net.players.keys():
-			if pid != net.get_my_id() and not is_bot_peer_id(pid) and not net.players[pid].get("offline", false) and net.peer_alive(pid):
-				net.world_action_completed.rpc_id(pid, aid, spawns, "tree_remains", pos)
 	# Troncos al suelo: refresco de sentidos para recogerlos al tick siguiente.
 	_loot_clear(b)
 	b["sense_t"] = 0.0

@@ -16,6 +16,7 @@ FBX2glTF*
 tools/blender/sources/polyhaven_coast/
 *.zip
 *.blend
+!tools/blender/sources/las_tejeras.blend
 *.blend1
 *.fbm/
 low_poly_concrete_barricade_44_tris_-_game_ready*
@@ -56,3 +57,4 @@ version.txt
 # Unused generated asset (tools/blender/create_broken_city_road.py); regenerable, not referenced yet.
 assets/models/environment/city/broken_road*
 app_userdata/
+tools/blender/sources/polyhaven/

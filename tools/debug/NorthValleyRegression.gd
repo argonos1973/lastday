@@ -492,8 +492,10 @@ func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: Strin
 	manager.world = world
 	var proxy := Node3D.new()
 	world.add_child(proxy)
-	start.y = world._get_exact_ground_y(start.x,start.z)
-	goal.y = world._get_exact_ground_y(goal.x,goal.z)
+	if not North.Pass.inside_gallery(start):
+		start.y = world._get_exact_ground_y(start.x,start.z)
+	if not North.Pass.inside_gallery(goal):
+		goal.y = world._get_exact_ground_y(goal.x,goal.z)
 	proxy.global_position = start
 	proxy.set_meta("saved_pos",start)
 	var state := {"bot_id":902,"proxy":proxy,"path":[],"path_timer":0.0,"path_idx":0,
@@ -506,6 +508,8 @@ func _check_bot_travel(world: World, start: Vector3, goal: Vector3, label: Strin
 		if Vector2(proxy.global_position.x-goal.x,proxy.global_position.z-goal.z).length() < .8:
 			break
 	var reached := Vector2(proxy.global_position.x-goal.x,proxy.global_position.z-goal.z).length() < .8
+	if North.Pass.inside_gallery(start) or North.Pass.inside_gallery(goal):
+		reached = reached and absf(proxy.global_position.y-goal.y)<.35
 	print("NORTH_BOT ",label," start=",start," pos=",proxy.global_position," goal=",goal,
 		" reached=",reached," ticks=",ticks," path_goal=",state.get("_path_goal",Vector3.INF),
 		" block=",state.get("_last_step_block",{}))

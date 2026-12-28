@@ -66,6 +66,8 @@ func slope_at(x: float, z: float) -> float:
 func allows_cover(p: Vector3, margin := 0.0) -> bool:
 	if p.x > 470 or Roads.distance_to_road(p) <= Roads.WIDTH+margin or Roads.yard_distance(p.x,p.z)<1+margin:
 		return false
+	if Roads.terrace(p.x,p.z,Roads.TEJERAS,Roads.GREEN) < margin:
+		return false
 	var stop := Roads.stop_near(p.x,p.z)
 	if stop.is_finite() and Roads.terrace(p.x,p.z,stop,Vector2(24,24)) < margin:
 		return false

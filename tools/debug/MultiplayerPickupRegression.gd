@@ -56,8 +56,12 @@ class ProbeNet extends "res://scripts/NetworkManager.gd":
 			client_world._net_backpack_give(data)
 	@rpc("any_peer", "reliable")
 	func world_action_completed(id: String, spawns: Array, extra: String, pos: Vector3) -> void:
-		if _accepts_world_sender(multiplayer.get_remote_sender_id()) and is_instance_valid(client_world):
-			client_world._net_world_action_completed(id, spawns, extra, pos)
+		if not is_instance_valid(client_world):
+			return
+		var previous := get_tree().current_scene
+		get_tree().current_scene = client_world
+		super(id, spawns, extra, pos)
+		get_tree().current_scene = previous
 
 class NightBots extends "res://scripts/SurvivorBotManager.gd":
 	func _is_world_night() -> bool: return true
@@ -216,6 +220,7 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	check(await wait_for(func(): return clients.all(pit_gone)), "burnout removes the pit on both peers")
 	await check_resource_regrowth(main, a, b, clients)
 	await check_chat_delivery(main, manager, a, b, clients)
+	await check_player_tree_cut(main, a, b)
 	for peer in [a, b]:
 		peer.client_world = null
 	for view in clients:
@@ -226,6 +231,45 @@ func check_bot_tree_chain(main, a: ProbeNet, b: ProbeNet) -> void:
 	proxy.free()
 	manager.free()
 	main.net.is_dedicated_server = old_dedicated
+
+func check_player_tree_cut(main: TestMain, cutter: ProbeNet, loading: ProbeNet) -> void:
+	# The bot's tree has regrown; the remaining logs from its first harvest are still there.
+	var id := "fell_tree_987654"
+	var pos: Vector3 = main._tree_entry_for_action(id).pos
+	var client: TestMain = cutter.client_world
+	var observer: TestMain = loading.client_world
+	var peer := cutter.get_my_id()
+	var proxy := Node3D.new()
+	main.add_child(proxy)
+	main.server_proxies[peer] = proxy
+	proxy.position = pos + Vector3.RIGHT
+	var actor := Fixtures.TestPlayer.new()
+	client.add_child(actor)
+	client.player = actor
+	actor.position = proxy.position
+	var action: WorldAction = client._create_world_action(id, "fell_tree", "Arbol", pos, Vector3.ONE, Color.WHITE, false, false)
+	var before := main._dropped_items.size()
+	check(await client._acquire_world_pickup(action, actor) and not await client._finish_tool_harvest(action)
+		and not main.is_action_depleted(id), "an empty hand cannot complete a tree claim")
+	client._release_world_pickup(action, id)
+	actor.inventory.add_item(Item.create("Hacha", "tool_axe", 1.2))
+	actor.equip_item_by_name("Hacha")
+	observer._world_resources_ready = false
+	await client.handle_world_action(action, actor)
+	var logs := main._dropped_items.slice(before)
+	var saved: Array = proxy.get_meta("saved_inventory", [])
+	check(logs.size() == 4 and action.depleted and logs.all(func(drop): return client.world_actions_by_id.has(drop.id))
+		and saved.size() == 1 and saved[0].durability == actor.get_held_item().durability and saved[0].durability < 100,
+		"real axe action confirms four new pickups and identical wear before the next inventory sync")
+	check(await wait_for(func(): return loading._buffered_regrowth_events.size() == 2 and not main._pickup_claims.has(id))
+		and not observer.is_action_depleted(id), "the loading peer queues the deadline and the confirmed harvest")
+	observer._world_resources_ready = true
+	loading.flush_regrowth_events(observer)
+	check(observer.is_action_depleted(id) and logs.all(func(drop): return observer.world_actions_by_id.has(drop.id))
+		and absf(float(observer._tree_regrow[id].until) - float(main._tree_regrow[id].until)) < .001,
+		"an unactivated sector receives the same logs and growth deadline after loading")
+	main.server_proxies.erase(peer)
+	proxy.free()
 
 func check_chat_delivery(main, manager: SurvivorBotManager, a: ProbeNet, b: ProbeNet, clients: Array) -> void:
 	var id := a.multiplayer.get_unique_id()

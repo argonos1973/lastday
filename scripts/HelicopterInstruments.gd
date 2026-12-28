@@ -114,13 +114,13 @@ func _process(delta: float) -> void:
 				if vehicle.landed:
 					distance = "FUEL  "+distance
 	var aim := Vector2.INF
-	if kind == "apache" and vehicle.passenger == player and not vehicle.destroyed:
+	if vehicle.armed and vehicle.gunner_actor() == player and not vehicle.destroyed:
 		ammo = Lang.t("CAÑÓN  %03d", "CANNON  %03d") % vehicle.ammo
 		if vehicle.rearming > 0:
 			ammo += "   +%ds" % ceili(vehicle.REARM_SECONDS-vehicle.rearming)
 		elif vehicle.ammo == 0:
-			ammo += "   > LINCE"
-		if vehicle.rpm >= .95 and vehicle.ammo > 0:
+			ammo += "   > LINCE" if kind == "apache" else "   > FUEL"
+		if vehicle.can_fire() and vehicle.ammo > 0:
 			aim = vehicle.reticle_position(player.camera).round()
 		if vehicle.sight:
 			help = 0.0
@@ -192,6 +192,7 @@ func _draw() -> void:
 	_card.bg_color = _panel.bg_color * fade
 	_key.bg_color = Color(1, 1, 1, .10 * _help)
 	draw_style_box(_card, Rect2(0, 38, size.x, 294))
+	var gunner := truck and not _ammo.is_empty()
 	var rows := [
 		["W / S", Lang.t("Avanzar / retroceder", "Forward / reverse")],
 		["A / D", Lang.t("Girar", "Turn")],
@@ -203,6 +204,8 @@ func _draw() -> void:
 		rows[2] = [Lang.t("Espacio","Space"),Lang.t("Frenar","Brake")]
 		rows[3] = [Lang.t("Ratón","Mouse"),Lang.t("Mirar alrededor","Look around")]
 		rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
+		if _kind == "humvee":
+			rows[3] = ["G",Lang.t("Dejar el cañón","Leave the gun") if gunner else Lang.t("Puesto de artillero","Gunner's station")]
 	for i in rows.size():
 		_row(12, 49 + i * 26, 101, rows[i][0], rows[i][1], false, fade)
 	draw_line(Vector2(14,185), Vector2(size.x-14,185), Color(1,1,1,.16*_help))
@@ -211,6 +214,8 @@ func _draw() -> void:
 	if truck:
 		names[0] = Lang.t("Conductor","Driver")
 		names[4] = Lang.t("Capó","Bonnet")
+		if gunner:
+			names[0] = Lang.t("Cañón","Gun")
 		if _kind=="van":
 			names[2] = Lang.t("Interior","Inside")
 			names[3] = Lang.t("Cama","Bed")
@@ -220,10 +225,12 @@ func _draw() -> void:
 		_row(12 + (i % 2)*144, 195 + floori(i*.5)*26, 26, str(i+1), names[i], _mode == i+1, fade)
 	_row(12, 280, 26, "0", Lang.t("Mostrar controles", "Show controls"), false, fade)
 	var hint := Lang.t("Ratón para mirar alrededor", "Move mouse to look around")
-	if _kind == "apache":
+	if _kind == "apache" or gunner:
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind=="van":
 		hint = Lang.t("C: camperizar en FUEL / B: dormir","C: convert at FUEL / B: sleep")
+	elif _kind == "humvee":
+		hint = Lang.t("K: maletero en parado", "K: trunk when stopped")
 	elif truck:
 		hint = Lang.t("Frena antes de bajar", "Brake before getting out")
 	elif not Input.get_connected_joypads().is_empty():

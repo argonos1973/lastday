@@ -1,0 +1,45 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/solids = {
+"PitSet": [
+["wall", Vector3(-2.45, 1.83, 0), Vector3(0.31, 3.74, 0.32), Vector3(0, 0, 0)],
+["wall", Vector3(2.45, 1.83, 0), Vector3(0.31, 3.74, 0.32), Vector3(0, 0, 0)],
+["wall", Vector3(0, 3.83, 0), Vector3(5.9, 0.36, 0.41), Vector3(0, 0, 0)]
+],
+"PitHead": [
+["wall", Vector3(-2.61, 0.39, -2.45), Vector3(1.03, 0.81, 1.04), Vector3(0, 0, 0)],
+["wall", Vector3(-2.61, 6.06, -2.45), Vector3(0.32, 11.8, 0.36), Vector3(0, 0, 0)],
+["wall", Vector3(-2.61, 0.39, 2.45), Vector3(1.03, 0.81, 1.04), Vector3(0, 0, 0)],
+["wall", Vector3(-2.61, 6.06, 2.45), Vector3(0.32, 11.8, 0.36), Vector3(0, 0, 0)],
+["wall", Vector3(2.61, 0.39, -2.45), Vector3(1.03, 0.81, 1.04), Vector3(0, 0, 0)],
+["wall", Vector3(2.61, 6.06, -2.45), Vector3(0.32, 11.8, 0.36), Vector3(0, 0, 0)],
+["wall", Vector3(2.61, 0.39, 2.45), Vector3(1.03, 0.81, 1.04), Vector3(0, 0, 0)],
+["wall", Vector3(2.61, 6.06, 2.45), Vector3(0.32, 11.8, 0.36), Vector3(0, 0, 0)],
+["wall", Vector3(0, 14.3, 0), Vector3(4.74, 4.75, 0.74), Vector3(0, 0, 0)],
+["wall", Vector3(0, 11.725, 0), Vector3(6.55, 0.34, 6.22), Vector3(0, 0, 0)],
+["wall", Vector3(0, 4.33, 0), Vector3(5.55, 0.26, 5.18), Vector3(0, 0, 0)],
+["wall", Vector3(0, 1.92, 0), Vector3(3.24, 3.86, 3.69), Vector3(0, 0, 0)]
+],
+"OreTub": [
+["wall", Vector3(0, 0.78, 0), Vector3(1.55, 1.55, 2.16), Vector3(0, 0, 0)]
+],
+"VentStation": [
+["wall", Vector3(0, 0.34, 0), Vector3(3.88, 0.68, 2.22), Vector3(0, 0, 0)],
+["wall", Vector3(0, 2.01, 0), Vector3(3.44, 3.67, 2.1), Vector3(0, 0, 0)]
+],
+"PitWinch": [
+["wall", Vector3(0, 0.13, 0), Vector3(3.72, 0.26, 1.865), Vector3(0, 0, 0)],
+["wall", Vector3(0, 0.95, 0), Vector3(3.5, 1.55, 1.7), Vector3(0, 0, 0)]
+],
+"OreChute": [
+["wall", Vector3(0, 2.61, 0), Vector3(3.63, 5.22, 2.84), Vector3(0, 0, 0)],
+["wall", Vector3(0, 1.69, 1.045), Vector3(1.83, 0.15, 2.37), Vector3(0.27, 0, 0)]
+],
+"PitChest": [
+["wall", Vector3(0, 0.466, 0), Vector3(3.36, 0.932, 1.14), Vector3(0, 0, 0)]
+],
+"PitScree": [
+["wall", Vector3(0, 0.46, 0), Vector3(3.18, 0.92, 1.76), Vector3(0, 0, 0)]
+]
+}

@@ -45,6 +45,10 @@ func _draw() -> void:
 	draw_style_box(_panel_style(), Rect2(Vector2.ZERO, size))
 	var font := ThemeDB.fallback_font
 	var ink := Color(.88, .94, .96)
+	if status.get("motor", false):
+		_draw_motor(font, ink)
+		_draw_deck_controls(font, ink)
+		return
 	var center := Vector2(49, 49)
 	draw_arc(center, 33, 0, TAU, 48, Color(.48, .65, .71), 1.2, true)
 	var no_go := PackedVector2Array([center])
@@ -79,10 +83,7 @@ func _draw() -> void:
 		"stowed": advice = Lang.t("Velas recogidas", "Sails stowed")
 	draw_string(font, Vector2(12, 99), advice, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#eac56d"))
 	if status.has("deck_controls"):
-		var y := 123.0
-		for text: String in status.deck_controls:
-			draw_string(font, Vector2(12, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink)
-			y += 19.0
+		_draw_deck_controls(font, ink)
 		return
 	var controls := Lang.t("Pasajero · E: tomar el timón libre", "Crew · E: take the free helm")
 	if bool(status.helm):
@@ -95,6 +96,38 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(.65, .78, .82))
 	draw_string(font, Vector2(12, 168), Lang.t("F: bajar junto a la orilla", "F: leave near shore"),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(.65, .78, .82))
+
+func _draw_deck_controls(font: Font, ink: Color) -> void:
+	var y := 123.0
+	for text: String in status.deck_controls:
+		draw_string(font, Vector2(12, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ink)
+		y += 19.0
+
+func _draw_motor(font: Font, ink: Color) -> void:
+	var brass := Color("#ffcf79")
+	var center := Vector2(46, 44)
+	var heading := deg_to_rad(float(status.heading))
+	draw_arc(center, 32, 0, TAU, 48, Color("#709ba9"), 1.1, true)
+	for i in 36:
+		var tick := Vector2.UP.rotated(i*TAU/36.0-heading)
+		draw_line(center+tick*(23 if i%9 == 0 else 28), center+tick*32, brass if i==0 else ink, 1.2)
+	draw_string(font, center+Vector2(-16,6), "%03d°" % status.heading, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+	draw_colored_polygon(PackedVector2Array([Vector2(40,6), Vector2(52,6), Vector2(46,16)]), brass)
+	draw_string(font, Vector2(94,22), "GELLISWICK", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, brass)
+	draw_string(font, Vector2(192,22), Lang.t("0: ocultar","0: hide"), HORIZONTAL_ALIGNMENT_RIGHT, size.x-204, 12, ink)
+	draw_string(font, Vector2(94,50), "%.1f kn" % (float(status.speed)*GameConst.MPS_TO_KNOTS),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 23, ink)
+	var gear := Lang.t("Avante", "Ahead") if status.speed > .08 else Lang.t("Parado", "Stopped")
+	if status.anchored:
+		gear = Lang.t("Fondeado", "Anchored")
+	elif status.astern:
+		gear = Lang.t("Atrás", "Astern")
+	draw_string(font, Vector2(190,49), gear, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, brass)
+	draw_string(font, Vector2(94,71), Lang.t("Sonda  %.1f m", "Depth  %.1f m") % status.depth, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+	var advice: String = status.advice
+	var width := font.get_string_size(advice, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	var points := mini(13, floori(13*(size.x-24)/maxf(1,width)))
+	draw_string(font, Vector2(12,99), advice, HORIZONTAL_ALIGNMENT_LEFT, -1, points, brass)
 
 func _panel_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()

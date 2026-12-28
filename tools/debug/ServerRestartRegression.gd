@@ -4,10 +4,15 @@ extends SceneTree
 # a stdin thread, or access to an existing world's saves and stop flag.
 
 class World extends "res://scripts/Main.gd":
+	const Truck = preload("res://scripts/Humvee.gd")
+	const Damage = preload("res://scripts/WarDamage.gd")
+	const VILLAGE_PROVISIONS := 5*3
 	var preloaded := false
 	var orchard_id := ""
 	const FIGS := {"id": "kitchen", "name": "Higo", "type": "food", "weight": .1,
 		"qty": 3, "use": 12.0, "static_loot": true, "pos": Vector3(2, 0, 3)}
+	const STONES := {"id": "north_mine_stone", "name": "Piedra", "type": "resource",
+		"weight": .45, "qty": 4, "pos": Vector3(-2322, 16, -1300)}
 	const PACK := {"id": "summit_tentB_loot_pack", "name": "Mochila militar", "type": "backpack",
 		"weight": 1.8, "qty": 1, "static_loot": true, "pos": Vector3(-367, 56, -384)}
 	const REMOTE := "remote_tent_backpack_0"
@@ -17,9 +22,16 @@ class World extends "res://scripts/Main.gd":
 		set_process(false)
 		preloaded = is_action_depleted("loot_fake_1") and _server_saved_players.has("cid_x")
 		_create_pickup_item(FIGS)
+		_create_pickup_item(STONES)
 		_create_pickup_item(PACK)
 		_create_backpack_pickup(REMOTE, Vector3(202, .1, 435))
 		_create_backpack_pickup("small_backpack_pickup_0", Vector3(3, .1, 2))
+		_register_vehicle(Truck.new(),ground_vehicles,"humvee_1",Vector3(37,.1,78),0)
+		war_damage = Damage.new()
+		add_child(war_damage)
+		south_terrain = load(SouthTerrain.FILE)
+		south_sites = SouthSites.new()
+		south_sites._village.install(self,true)
 		west_terrain = load(WestTerrain.FILE)
 		for tree in west_terrain.fruit_trees:
 			var p := Vector3(tree.x, tree.y, tree.z)
@@ -100,7 +112,7 @@ func run() -> void:
 	check(not original.is_empty() and FileAccess.get_sha256(sgm.SERVER_SAVE_PATH) == original, "boot preserves the save")
 	check(world._server_door_states.size() == 2 and world._server_door_states.get(state.open_doors[0], false), "open doors restored")
 	var changes := world._world_state_drops()
-	check(world._dropped_items.size() == 4 and changes.size() == 2 and changes.any(func(d): return d.id == "drop_old_1")
+	check(world._dropped_items.size() == 5 + World.VILLAGE_PROVISIONS and changes.size() == 2 and changes.any(func(d): return d.id == "drop_old_1")
 		and world._dropped_items.any(func(d): return d.id == World.PACK.id)
 		and not world.world_actions_by_id.has("small_backpack_pickup_0"), "legacy boot keeps new static loot but not depleted loot")
 	var remote_cargo: Array = world.world_actions_by_id[World.REMOTE].get_meta("contents", [])
@@ -152,6 +164,15 @@ func run() -> void:
 	# effect at the end of the frame; inspect the drained writer immediately.
 	world._server_door_states[state.open_doors[0]] = false
 	world._server_save_next_msec = Time.get_ticks_msec() + 60000
+	var truck: World.Truck = world.ground_vehicles.humvee_1
+	truck.ammo = 93
+	truck.hold_from_dict({"items":[Item.create("Tronco","resource",1.2,3).to_dict()]})
+	check(truck.set_camo(true),"Cover loaded vehicle before shutdown")
+	var facade: StaticBody3D = world.get_node("TejerasBotica")
+	var impact := facade.to_global(Vector3(0,3,5.69))
+	world.war_damage.wear("tejeras_olmo",500)
+	world.war_damage.wear("tejeras_botica",World.Damage.WRECK_DAMAGE)
+	world.war_damage.strike(facade,impact,facade.basis.z)
 	var fig := world.orchard_id
 	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
 	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
@@ -172,6 +193,7 @@ func run() -> void:
 	var pit := Vector3(5, 0, 5)
 	var hut := Vector3(16, .1, 10)
 	var stash := [{"name": "Palo", "type": "resource", "quantity": 3}]
+	check(world._apply_ground_craft_state(World.STONES.id, 2, 100), "craft with half the mine stock")
 	check(world._apply_ground_craft_state("kitchen", 2, 100, 0, true)
 		and world._net_item_dropped("tin", "Lata de guiso abierta", "food", .2, 1, 20, hut)
 		and world._apply_ground_craft_state("tin", 1, 50, 0, true), "one fig and half a can consumed before shutdown")
@@ -199,11 +221,22 @@ func run() -> void:
 		"offline player survives final save and restart")
 	check(restarted._server_door_states.size() == 1 and restarted._server_door_states.has(state.open_doors[1]),
 		"last door change survives restart")
+	truck = restarted.ground_vehicles.humvee_1
+	check(truck.camo and truck.ammo==93 and is_equal_approx(truck.hold_weight(),3.6) and truck._net_cover==null,
+		"The covered Humvee, cargo and ammunition survive a disk save and dedicated restart")
+	facade = restarted.get_node("TejerasBotica")
+	check(restarted.war_damage.is_ruined("tejeras_olmo") and not restarted._is_player_in_house(restarted.get_node("TejerasOlmo").position)
+		and restarted.world_actions_by_id.has("tejeras_olmo_ration"),"The ruined house loses shelter but keeps unclaimed supplies")
+	check(restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.size()==1
+		and restarted.war_damage.marks[0][0].distance_to(impact)<.01,"The pharmacy retains its scar in a different lot")
+	restarted.war_damage.strike(facade,impact,facade.basis.z)
+	check(not restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.is_empty(),
+		"Next hit completes the collapse after restart")
 	var harvest := restarted._dropped_items.filter(func(d): return str(d.id).begins_with("fruit_"))
 	check(harvest.size() == 2 and harvest.all(func(d): return d.name == "Higo" and restarted.world_actions_by_id.has(d.id))
 		and absf(restarted.world_actions_by_id[fig].get_meta("fruit_ready_time") - ripe_at) < .001
 		and not restarted._harvest_fruit(fig), "restart keeps both fallen figs edible without resetting the tree")
-	check(restarted._dropped_items.size() == 7 + harvest.size() and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
+	check(restarted._dropped_items.size() == 8 + World.VILLAGE_PROVISIONS + harvest.size() and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
 		"drop made after autosave survives restart")
 	check(restarted.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
 		"the migrated stash survives a second boot")
@@ -227,6 +260,11 @@ func run() -> void:
 	check(packs.size() == 2 and visible.size() == 1 and visible[0].durability == 50 and visitor._dropped_items.size() == 2
 		and visitor.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
 		"replayed late joins restore both stashes without spawning extra bags")
+	visitor._create_pickup_item(World.STONES)
+	visitor._net_sync_world_state([], restarted._world_state_drops().filter(func(d): return d.id == World.STONES.id), [], [], [])
+	check(restarted.world_actions_by_id[World.STONES.id].get_meta("item_quantity") == 2
+		and visitor.world_actions_by_id[World.STONES.id].get_meta("item_quantity") == 2,
+		"The mine stock must not refill on restart or late join")
 	visitor.free()
 	var meals := restarted._world_state_drops().filter(func(d): return d.id in ["kitchen", "tin"])
 	check(restarted.world_actions_by_id.kitchen.get_meta("item_quantity") == 2 and meals.size() == 2

@@ -135,6 +135,15 @@ def humvee(parts):
     wheel.rotation_euler.x = -.465
     wheel.data.transform(Matrix.Rotation(.465, 4, "X"))
     rig += [wheel, marker("DriverSeat", (-.75, 1.015, -.218))]
+    # The open hatch, its lid and the pintle turn as one ring around the
+    # gunner. Elevate the gun at bore height so local -Z is its line of fire.
+    axis, breech = Vector((.0265, 2.21, .615)), Vector((.0265, 2.604, .208))
+    ring = hinge(join("TurretRing", [parts.pop(key) for key in (28, 29, 30)]), "TurretRing", axis)
+    gun = hinge(join("CannonMount", [parts.pop(25), parts.pop(26)]), "CannonMount", breech)
+    gun.parent = ring
+    gun.location = local(breech - axis)
+    rig += [ring, gun, marker("Muzzle", (0, 0, -1.24), gun),
+            marker("GunGrip", (-.0145, -.134, .262), gun), marker("GunStock", (-.0145, -.072, .40), gun)]
     return rig
 
 

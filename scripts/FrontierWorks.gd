@@ -2,6 +2,8 @@ extends RefCounted
 ## Instantiated on clients only. Keep a mesh reference, not a second copy of
 ## every building or an off-tree node hierarchy per streaming sector.
 const FILE := "res://assets/models/environment/frontier_works.glb"
+const AIRFIELDS := "res://assets/models/environment/airfields.glb"
+const MINE := "res://assets/models/environment/la_veta.glb"
 const TEXTURE := "res://assets/models/environment/east_coast/"
 static var _meshes := {}
 
@@ -17,7 +19,11 @@ static func _load_kit() -> void:
 	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	glass.albedo_color = Color(.35,.59,.67,.28)
 	glass.roughness = .16
-	var kit: Node = load(FILE).instantiate()
+	for file: String in [FILE,AIRFIELDS,MINE]:
+		_read_kit(file,finish,glass)
+
+static func _read_kit(file: String, finish: Material, glass: Material) -> void:
+	var kit: Node = load(file).instantiate()
 	for part: MeshInstance3D in kit.find_children("*","MeshInstance3D",true,false):
 		_meshes[str(part.name)] = part.mesh
 		for surface in part.mesh.get_surface_count():
@@ -26,11 +32,14 @@ static func _load_kit() -> void:
 			part.mesh.surface_set_material(surface,glass if clear else finish)
 	kit.free()
 
-static func place(parent: Node3D, key: String, at: Vector3, yaw := 0.0, distance := 900.0) -> MeshInstance3D:
+static func mesh(key: String) -> Mesh:
 	if _meshes.is_empty():
 		_load_kit()
+	return _meshes[key]
+
+static func place(parent: Node3D, key: String, at: Vector3, yaw := 0.0, distance := 900.0) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	node.mesh = _meshes[key]
+	node.mesh = mesh(key)
 	node.name = key
 	node.position = at
 	node.rotation.y = yaw

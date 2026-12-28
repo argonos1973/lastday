@@ -4,6 +4,9 @@ extends EditorScenePostImport
 ## The artist's beach lattice, basement faces and water UV depth share one section.
 const Mouth = preload("res://scripts/RiverMouth.gd")
 const ORIGIN := Vector3(Mouth.COAST_ORIGIN_X, 0.0, 0.0)
+# EastCoast.SALINAS_RAMP plus the reach of a leaning blade. Loading EastCoast
+# here would make this import depend on the scenes it is importing.
+const RAMP := Rect2(495.6, 4705.6, 24.8, 4.8)
 
 func _post_import(scene: Node) -> Object:
 	for shape: CollisionShape3D in scene.find_children("*", "CollisionShape3D", true, false):
@@ -18,7 +21,9 @@ func _post_import(scene: Node) -> Object:
 			shape.shape.set_faces(faces)
 	for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		var bounds := node.transform * node.get_aabb()
-		if bounds.position.z > Mouth.Z + Mouth.BANK_WIDTH + 4.0 or bounds.end.z < Mouth.Z - Mouth.BANK_WIDTH - 4.0:
+		var at_mouth := bounds.position.z <= Mouth.Z + Mouth.BANK_WIDTH + 4.0 and bounds.end.z >= Mouth.Z - Mouth.BANK_WIDTH - 4.0
+		var at_ramp := node.name.begins_with("PlayaDressing") and bounds.position.z <= RAMP.end.y and bounds.end.z >= RAMP.position.y
+		if not (at_mouth or at_ramp):
 			continue
 		if node.name == &"MarCostero" or node.name.begins_with("Playa"):
 			_cut_mesh(node, _placement(node, scene))
@@ -45,12 +50,13 @@ func _cut_mesh(node: MeshInstance3D, placement: Transform3D) -> void:
 		elif node.name.begins_with("PlayaTramo"):
 			_carve_beach(vertices, arrays, placement)
 		else:
-			# Beach litter and the occasional decorative rock would float over the cut.
+			# Beach litter and the occasional decorative rock would float over the cut
+			# or grow through the boards of the Salinas ramp.
 			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 			var retained := PackedInt32Array()
 			for i in range(0, indices.size(), 3):
 				var c := placement * ((vertices[indices[i]] + vertices[indices[i+1]] + vertices[indices[i+2]]) / 3.0)
-				if absf(c.z - Mouth.Z) > Mouth.cut_extent(c.x):
+				if absf(c.z - Mouth.Z) > Mouth.cut_extent(c.x) and not RAMP.has_point(Vector2(c.x, c.z)):
 					retained.append(indices[i])
 					retained.append(indices[i+1])
 					retained.append(indices[i+2])

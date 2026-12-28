@@ -92,10 +92,13 @@ func _runway() -> void:
 		var number := Label3D.new()
 		number.text = "09" if x<0 else "27"
 		number.name = "Runway"+number.text
-		number.rotation = Vector3(-PI*.5,-x*PI*.5,0)
+		# The top of each digit points along the inbound heading.
+		number.rotation = Vector3(-PI*.5,x*PI*.5,0)
+		number.scale.y = 2.0
 		number.pixel_size = .118
 		number.font_size = 100
 		number.outline_size = 0
+		number.shaded = true
 		number.modulate = Color("e0dbc8")
 		number.position = Roads.RUNWAY+Vector3(x*(Roads.STRIP.x-60),.085,0)
 		number.visibility_range_end = 760

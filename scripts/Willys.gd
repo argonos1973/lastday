@@ -6,6 +6,7 @@ const AXLES := [Vector3(-.6263,0,-1.03321),Vector3(.6263,0,-1.03321),
 func _init() -> void:
 	super(AXLES)
 	vehicle_kind = "jeep"
+	armed = false
 	_model_name = "Jeep Willys"
 	_model_path = "res://assets/models/props/jeep.glb"
 	_half_size = Vector2(.78,1.78)

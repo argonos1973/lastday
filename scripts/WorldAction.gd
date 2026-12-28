@@ -2,6 +2,7 @@ extends StaticBody3D
 class_name WorldAction
 
 const GameLang = preload("res://scripts/GameLang.gd")
+const MINING_SECONDS := 5
 
 @export var action_id := ""
 @export var action_type := "":
@@ -60,7 +61,7 @@ func _update_interaction_index() -> void:
 		add_to_group("wolf_meat_pickups")
 	elif is_in_group("wolf_meat_pickups"):
 		remove_from_group("wolf_meat_pickups")
-	var spatial := action_type in ["fell_tree", "fell_bush", "pickup_item", "wolf_meat_raw", "bird_meat_raw", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "plant_seeds", "farm_plot", "gut_wolf"]
+	var spatial := action_type in ["fell_tree", "fell_bush", "mine_vein", "pickup_item", "wolf_meat_raw", "bird_meat_raw", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "plant_seeds", "farm_plot", "gut_wolf"]
 	# Ordinary food has a padded interaction range, unlike e.g. pickups.
 	# Leave oversized boxes on the unrestricted path with shelters and logs.
 	if action_type == "eat_food":
@@ -180,6 +181,8 @@ func interact(player) -> void:
 		main.handle_world_action(self, player)
 
 func collect(player) -> void:
+	if action_type == "mine_vein":
+		return
 	if has_meta("no_pickup") and bool(get_meta("no_pickup")):
 		player.notice.emit("%s esta rota y no se puede coger." % display_name)
 		return
@@ -330,6 +333,11 @@ func get_interaction_text(_player = null) -> String:
 			if _player == null or not _player.has_method("_get_aimed_interaction_target") or _player._get_aimed_interaction_target() == self:
 				mouse += " / [M]"
 			return "%s - %s %s | %s" % [label, mouse, ground_eat_label(), pickup]
+		"mine_vein":
+			var tool = _player.get_held_item() if _player != null and _player.has_method("get_held_item") else null
+			if not can_mine_with(tool):
+				return GameLang.t("Veta de piedra - Equipa un pico en buen estado", "Stone vein - Equip a working pickaxe")
+			return GameLang.t("Veta de piedra - [F] Picar (%d s)", "Stone vein - [F] Mine (%d s)") % MINING_SECONDS
 		"fell_tree":
 			if not _player_has_axe(_player):
 				return ""
@@ -345,6 +353,8 @@ func get_interaction_text(_player = null) -> String:
 		"build_cabin":
 			return "%s - [F] Construir cabana" % display_name
 		"pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat":
+			if get_meta("item_name", "") == "Piedra":
+				return GameLang.t("Piedra x%d - [C] Coger", "Stone x%d - [C] Pick up") % int(get_meta("item_quantity", 1))
 			if action_type == "backpack_pickup" or str(get_meta("item_type", "")) == "backpack":
 				var n_contents: int = (get_meta("contents", []) as Array).size()
 				var count_tag := " (%d)" % n_contents if n_contents > 0 else ""
@@ -645,6 +655,9 @@ func _is_clothing() -> bool:
 	if action_type == "pickup_item" and has_meta("item_type"):
 		return str(get_meta("item_type")) == "clothing"
 	return false
+
+static func can_mine_with(tool: Item) -> bool:
+	return tool != null and tool.item_type == "tool_pickaxe" and tool.item_name == "Pico" and not tool.is_broken()
 
 func _player_has_axe(player) -> bool:
 	if player == null or not player.has_method("get_held_item"):

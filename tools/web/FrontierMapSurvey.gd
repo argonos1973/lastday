@@ -4,6 +4,7 @@ const South = preload("res://scripts/SouthTerrain.gd")
 const Roads = South.Roads
 const Sites = preload("res://scripts/SouthSites.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
+const FishingBoat = preload("res://scripts/Gelliswick.gd")
 const Supplies = Coast.Supplies
 const Relief = preload("res://tools/web/MapRelief.gd")
 
@@ -32,10 +33,28 @@ func marsh(terrain: South) -> Dictionary:
 		rows.append(spans)
 	return {"bounds":xz(South.WETLAND.position)+xz(South.WETLAND.end),"step":South.STEP,"rows":rows}
 
+func village() -> Dictionary:
+	var lots: Dictionary = Sites.Village.LAYOUT.get_meta("lots")
+	var houses := []
+	for key: String in lots:
+		var lot: Dictionary = lots[key]
+		if not lot.strength:
+			continue
+		var frame := Transform3D(Basis(Vector3.UP,lot.yaw),Roads.TEJERAS+lot.at)
+		var room: AABB = lot.room
+		var corners := []
+		for i in [0,4,5,1]:
+			corners.append(xz(frame*room.get_endpoint(i)))
+		houses.append({"id":"tejeras_"+key.to_lower(),"pos":xz(frame.origin),"outline":corners})
+	return {"pos":xz(Roads.TEJERAS),"pump":xz(Roads.TEJERAS+lots.Plaza.pump),
+		"turn":xz(Roads.TURN),"houses":houses}
+
 func plains() -> Dictionary:
 	var terrain := load(South.FILE) as South
 	var huts := [xz(Sites.BARRACKS)]
 	var pumps := [xz(Sites.MILL_PUMP),xz(Sites.FIELD_PUMP)]
+	var tejeras := village()
+	pumps.append(tejeras.pump)
 	var fuel := [xz(Sites.MILL_DEPOT),xz(Sites.FIELD_DEPOT)]
 	for i in Roads.STOPS.size():
 		huts.append(xz(Sites.hut(i)))
@@ -55,10 +74,10 @@ func plains() -> Dictionary:
 	return {"bounds":xz(South.ORIGIN)+xz(South.END),"relief":relief,"marsh":marsh(terrain),
 		"roads":lines.slice(0,lines.size()-Roads.TRACKS.size()).map(path),"width":2*Roads.WIDTH,
 		"tracks":Roads.TRACKS.map(path),"banks":banks,"huts":huts,"pumps":pumps,"fuel":fuel,
-		"stops":path(Roads.STOPS),"town":xz(Sites.TOWN),"mill":xz(Sites.MILL),"blocks":blocks,
+		"stops":path(Roads.STOPS),"town":xz(Sites.TOWN),"mill":xz(Sites.MILL),"blocks":blocks,"tejeras":tejeras,
 		"town_bounds":path([Sites.TOWN-Vector3(180,0,134),Sites.TOWN+Vector3(180,0,134)]),"bays":path(Sites.BAYS),
 		"pads":[xz(Roads.landing_for(Sites.TOWN)),xz(Roads.AIRPAD)],"airport":xz(Sites.FIELD),
-		"terminal":xz(Sites.TERMINAL),"hangars":hangars,"tower":xz(Sites.TOWER),
+		"terminal":xz(Sites.TERMINAL),"hangars":hangars,"tower":xz(Sites.TOWER),"tents":path(Sites.TENTS),
 		"runway":xz(Roads.RUNWAY)+xz(Roads.STRIP)}
 
 func islands() -> Array:
@@ -88,8 +107,15 @@ func _initialize() -> void:
 	var shore := []
 	for z in range(int(Coast.BOUNDS.position.y),int(Coast.BOUNDS.end.y)+1,8):
 		shore.append([snappedf(Coast.shore_x(z),.01),z])
+	var rail := []
+	for station: Vector3 in FishingBoat.STATIONS:
+		rail.append([station.y,station.x])
 	print("FRONTIER_MAP=",JSON.stringify({"plains":plains(),"islands":islands(),"shore":shore,
 		"offset":xz(Coast.LANDSCAPE_OFFSET),"station":xz(Coast.STATION),
 		"sea":xz(Coast.BOUNDS.position)+xz(Coast.BOUNDS.end),"sea_level":Coast.WATER_Y,"pier":xz(Coast.PIER),
+		"salinas":{"pos":xz(Coast.SALINAS_HEAD.get_center()),"road":path(Roads.BEACH),
+			"ramp":xz(Coast.SALINAS_RAMP.position)+xz(Coast.SALINAS_RAMP.end),
+			"head":xz(Coast.SALINAS_HEAD.position)+xz(Coast.SALINAS_HEAD.end)},
+		"gelliswick":{"rail":rail,"ladder":[FishingBoat.Deck.GATE_X,FishingBoat.Deck.GATE_Z]},
 		"buoys":path(Supplies.BUOYS),"fuel":fuel,"pier_pump":xz(Supplies.MAINLAND_PUMPS.pier)}))
 	quit()
