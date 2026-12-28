@@ -13,12 +13,15 @@ const STEP := .26
 const CLEARANCE := .34
 const HEADROOM := 2.72
 
-var floors: Array[AABB] = LAYOUT.get_meta("floors")
-var solids: Array[AABB] = LAYOUT.get_meta("solids")
+var floors: Array[AABB] = []
+var solids: Array[AABB] = []
 var _blocked: Array[AABB] = []
 var _camera: Array[AABB] = []
 
 func _init() -> void:
+	# Binary exports keep the AABBs but lose the array type in resource metadata.
+	floors.assign(LAYOUT.get_meta("floors"))
+	solids.assign(LAYOUT.get_meta("solids"))
 	for box in solids:
 		# Inflate once for the footprint and the visible (not shrunken) avatar.
 		_blocked.append(AABB(box.position - Vector3(CLEARANCE, HEADROOM, CLEARANCE),
