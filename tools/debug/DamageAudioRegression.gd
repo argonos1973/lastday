@@ -183,6 +183,8 @@ func run() -> void:
 
 	world.free()
 	scene.free()
+	# The last hit can still be in the mixer's playback queue.
+	await create_timer(.15).timeout
 	if failures == 0:
 		print("PASS: damage audio and shot reaction verified")
 	quit(1 if failures else 0)

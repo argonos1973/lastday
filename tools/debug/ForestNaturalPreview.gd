@@ -1,6 +1,7 @@
 # Isolated art benchmark: no world startup, saves, networking or gameplay RNG.
 # Run without --headless to write build/tmp/forest_natural_preview.png.
 extends SceneTree
+const Understory = preload("res://scripts/ForestUnderstory.gd")
 
 class PreviewWorld extends "res://scripts/Main.gd":
 	func _ready() -> void:
@@ -82,7 +83,7 @@ func run() -> void:
 	for plant_batch in world.get_children():
 		if str(plant_batch.name).begins_with("ForestUnderstory_") or str(plant_batch.name).begins_with("ForestDeadwood_") or str(plant_batch.name).begins_with("ForestLeafLitter_"):
 			plant_batch.free()
-	await preload("res://scripts/ForestUnderstory.gd").build(world,trees)
+	await Understory.build(world,trees)
 	await preload("res://scripts/ForestLeafLitter.gd").build(world,trees)
 	preload("res://scripts/ForestDeadwood.gd").build(world,trees)
 	var errors := 0
@@ -157,10 +158,8 @@ func run() -> void:
 	nearest = Vector3(185,world._get_exact_ground_y(185,210),210)
 	for variant in range(3):
 		var plant := MeshInstance3D.new()
-		plant.mesh = preload("res://scripts/ForestUnderstory.gd").bramble_mesh() if variant == 2 else preload("res://scripts/ForestUnderstory.gd").mesh_for(variant == 1)
-		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://shaders/forest_understory.gdshader")
-		plant.material_override = mat
+		plant.mesh = Understory.mesh(Understory.SPECIMENS[variant])
+		plant.material_override = Understory.foliage(plant.mesh)
 		plant.position = nearest + Vector3((float(variant)-1.0)*1.0,0,0)
 		plant.position.y = world._get_exact_ground_y(plant.position.x,plant.position.z)+.005
 		world.add_child(plant)

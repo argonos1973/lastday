@@ -89,7 +89,7 @@ func _run() -> void:
 	district.position = world.CityExpansion.CENTER
 	world.add_child(district)
 	for i in City.BUILDINGS.size():
-		var building := district.load_building(i)
+		var building := district.bake_contact_model(i)
 		_pack(City.BUILDINGS[i].id, building, City.asset_path(i))
 	Streets.create(world, false)
 	for id in ["CityClockTower", "DistrictPlaza"]:

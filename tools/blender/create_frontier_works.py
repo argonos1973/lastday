@@ -1,6 +1,6 @@
-"""Architectural kit for Last Day. Blender 4.2 background, factory startup.
-One mesh per prefab; metres, Godot Y up, door at -Z. The two service roofs
-and the aircraft bays are shared by La Vega and Lince.
+"""Legacy blockouts and shared kit primitives for La Veta and the airfields.
+The fitted buildings now live in sources/frontier.blend. Use
+export_frontier_works.py on that file for the game, not these blockouts.
 """
 import math
 import sys
@@ -15,7 +15,7 @@ from create_rescue_helicopter import (
     Part, box, contact_shade, pod, tube,
 )
 
-OUT = ROOT / "assets/models/environment/frontier_works.glb"
+OUT = ROOT / "build/frontier_blockouts.glb"
 SLATE, IRON, BLUE, TEAL = "455056", "555953", "386374", "477c77"
 RUST, WOOD, OAK, ZINC = "a05432", "94694c", "724632", "c2c4bc"
 GLAZE, PLASTER, CREAM, CHERRY = "608597", "c9c3af", "e8dfc4", "ae4731"

@@ -7,6 +7,7 @@ const DIR := "res://assets/models/environment/east_coast/"
 const Lighthouse = preload("res://scripts/CoastLighthouse.gd")
 const Camp = preload("res://scripts/MilitaryCamp.gd")
 const Sites = preload("res://scripts/FrontierSites.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const HOUSE := Vector2(703, -269.5)
 # Outer IDs follow the five historical islands. Each Blender field has a
 # 16 m level clearing west of its ridge. Keep the approach opposite the hut.
@@ -118,9 +119,18 @@ static func create(world, server: bool) -> void:
 		if shape.shape is ConcavePolygonShape3D:
 			# The authored wall sheets also stop movement from inside the room.
 			shape.shape.backface_collision = true
-	world._register_wildlife_blocker(p, 6.0)
+	var idx: int = world._register_wildlife_blocker(p, 6.0)
+	world.wildlife_blockers[idx].tent_open = true
+	world._hut_portals.append({"id":"NorthIslandHouse","pos":p+Vector3.UP*.613,"yaw":0.0,
+		"half_w":3.7,"half_d":3.7,"door_x":-1.95,"gap_half":.9,"porch":4.55})
+	var room := Heritage.add_fittings(shell,"litoral","IslandRoom")
+	var bed := room.get_node("Bed") as CollisionShape3D
+	Sites.bed_at(room,bed.position+Vector3.UP*.52)
 	if not server:
 		_visual(world, "north_house", "NorthIslandHouse", p, 190.0)
+		Heritage.place(shell,"litoral","IslandRoom",Vector3.ZERO,85)
+		Heritage.place(shell,"litoral","IslandPorch",Vector3.ZERO,125)
+		world.refuge_map.hang(shell,Vector3(-.14,2.27,-3.65),0,1.32)
 	for key: String in PUMPS:
 		hand_pump(world, server, key, on_island(PUMPS[key]))
 	for key: String in MAINLAND_PUMPS:
@@ -148,8 +158,8 @@ static func _outpost(world, server: bool, i: int) -> void:
 		var log_pos := on_island(_station(i,Vector2(5,-1.6-j*.42)))
 		world._create_pickup_item({"id":"coast_%s_log_%d"%[key,j],"name":"Tronco","type":"resource",
 			"weight":1.2,"qty":1,"use":0.0,"pos":log_pos+Vector3.UP*.04,"fixed_floor":true,
-			"floor_y":log_pos.y+.01,"rot":Vector3(0,90+j*3,0),"scale":1.0,
-			"paths":["res://assets/external/kenney_survival_kit/Models/GLB format/tree-log-small.glb"]})
+			"floor_y":log_pos.y+.01,"rot":Vector3(0,90+j*3,0),"scale":.65,
+			"paths":[GameConst.LOG_MODEL]})
 	if server:
 		return
 	Camp.add_helipad(world,"IslandPad_"+key,pad(i),0)

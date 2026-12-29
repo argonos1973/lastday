@@ -1,6 +1,7 @@
 // Paint directly on the graded strip. At flight distances a second plane
 // 24 mm above it was below the precision of the depth buffer.
 uniform vec4 runway;
+uniform vec4 pasture;
 
 float stripe(float d, float width, float aa) {
 	return 1.-smoothstep(width-aa, width+aa,abs(d));
@@ -37,7 +38,20 @@ vec3 apron_paint(vec3 slab, vec2 p, float aa, float grit) {
 		yellow = stripe(r-8.42,.16,aa);
 		white = stripe(r-8.03,.10,aa);
 		white += step(abs(p.y+24.),1.79)*step(abs(p.x+7.),16.)*stripe(mod(p.x,.92)-.46,.22,aa);
-		yellow += stripe(abs(p.y+32.)-4.6,.122,aa)*step(6.5,abs(p.x+56.))*step(6.5,abs(p.x-32.));
+		// Lince's markings wear with the apron instead of floating above it.
+		float gate = min(abs(p.x+56.),abs(p.x-32.));
+		yellow += stripe(abs(p.y+32.)-4.6,.122,aa)*step(6.5,gate);
+		white += stripe(p.y+32.,.08,aa)*step(abs(p.x),80.)*stripe(mod(p.x+3.,6.)-3.,1.7,aa);
+		white += stripe(gate,.08,aa)*step(abs(p.y+50.),9.5)*stripe(mod(p.y,4.)-2.,1.2,aa);
+		white += stripe(max(pad.x,pad.y)-10.,.08,aa);
+		yellow += stripe(pad.x,.10,aa)*step(abs(pad.y-17.),7.);
+		vec2 hatch = vec2(pad.x-11.5,p.y-18.7);
+		yellow += step(-50.,p.x)*step(abs(hatch.x),1.)*step(abs(hatch.y),1.6)
+			*stripe(mod(hatch.y-.48*hatch.x+.325,.65)-.325,.13,aa);
+		float bay = abs(p.x-65.)-5.;
+		white += stripe(abs(bay)-3.,.065,aa)*step(abs(p.y-24.),14.5);
+		white += stripe(p.y-10.,.065,aa)*step(abs(abs(bay)-3.),.775);
+		yellow += stripe(p.y-40.,.06,aa)*step(abs(bay),3.);
 	}
 	float wear = smoothstep(.24,.69,grit)*.75+.21;
 	slab = mix(slab,vec3(.89,.84,.72),clamp(white,0.,1.)*wear);
@@ -45,6 +59,20 @@ vec3 apron_paint(vec3 slab, vec2 p, float aa, float grit) {
 }
 
 void airstrip(vec2 world, vec3 grain, inout vec3 base) {
+	vec2 grass = abs(world-pasture.xy);
+	if (grass.x < pasture.z+8. && grass.y < pasture.w+6.) {
+		// Mown swaths, tread wear and paired white threshold panels, no asphalt.
+		vec2 edge = grass-pasture.zw;
+		float trim = 1.-smoothstep(-1.,4.,max(edge.x,edge.y)+grain.g*2.);
+		float swath = smoothstep(-.25,.25,cos(grass.y*1.53+grain.g*.26));
+		float track = 1.-smoothstep(.1,1.2,abs(grass.y-1.32+sin(grass.x*.045)*.15));
+		vec3 mown = mix(vec3(.13,.159,.063),vec3(.24,.19,.096),swath*.17+.43*track);
+		vec3 turf = mown*(.74+grain*1.76);
+		float boards = step(abs(edge.x+3.),2.)*step(abs(grass.y-8.),5.);
+		boards += step(abs(mod(grass.x+2.,50.)-2.),1.8)*step(abs(edge.y+1.5),.6);
+		base = mix(base,mix(turf,vec3(.77,.75,.63),min(boards,1.)),trim);
+		return;
+	}
 	vec2 metres = world-runway.xy;
 	vec2 half_span = runway.zw;
 	vec2 p = abs(metres);

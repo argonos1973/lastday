@@ -7,13 +7,14 @@ const STEP := 1.0/60.0
 
 func run() -> void:
 	var world := await generate_world()
+	check(not SaveGameHooks.is_multiplayer_world(world), "Local pilots and drivers require an offline test world")
 	check_presentation(world,"Lince")
 	var mgr := TestManager.new()
 	world.add_child(mgr)
 	world.survivor_bot_mgr = mgr
 	mgr.world = world
 	mgr.set_process(false)
-	check(world.has_node("BaseLince") and world.helicopters.size()==6 and world.ground_vehicles.size()==5, "Missing base or fleet")
+	check(world.has_node("BaseLince") and world.helicopters.size()==7 and world.ground_vehicles.size()==15, "Missing base or fleet")
 	if failures == 0:
 		for vehicle in world.helicopters.values()+world.ground_vehicles.values():
 			vehicle.set_physics_process(false)
@@ -169,17 +170,27 @@ func _drive_route(truck: Truck, route: Array[Vector3], step := STEP, throttle :=
 	for i in range(1,route.size()):
 		length += route[i-1].distance_to(route[i])
 	# Include the acceleration, bends and braking on the longer west road.
-	var seconds := length/(Truck.TOP_SPEED*.35)+5
+	var seconds := length/(truck.gearbox.top_speed*throttle)+18
 	for i in ceili(seconds/step):
 		var q := truck.to_local(route[next])
 		var distance := Vector2(q.x,q.z).length()
-		if distance < (2.0 if next == route.size()-1 else 7.5):
+		while next < route.size()-1 and distance < 7.5:
 			next += 1
-			if next==route.size():
-				break
-			continue
+			q = truck.to_local(route[next])
+			distance = Vector2(q.x,q.z).length()
+		var speed := truck.velocity.length()
+		var stopping := speed*speed/(2.0*Truck.Transmission.BRAKE)+speed*step
+		if next == route.size()-1 and distance < maxf(1.0,stopping+.4):
+			next += 1
+			break
 		var steer := clampf(atan2(-q.x,-q.z)*2.6,-1,1)
-		truck.accept_input(1,Vector4(throttle,steer,0,0))
+		# Slow before a right-angle junction rather than entering at 45 km/h
+		# and demanding a parking-speed turning radius.
+		var corner := absf(steer) > .7
+		if next+1 < route.size() and distance < 12.0+stopping:
+			corner = corner or (route[next]-truck.position).angle_to(route[next+1]-route[next]) > .8
+		var brake := corner and speed > 7.8
+		truck.accept_input(1,Vector4(throttle,steer,0,int(brake)))
 		var previous := truck.position.y
 		truck.simulate(step)
 		if i % 60 == 59:
@@ -192,11 +203,14 @@ func _drive_route(truck: Truck, route: Array[Vector3], step := STEP, throttle :=
 		if i>10 and truck.landed:
 			break
 	truck.accept_input(1,Vector4(0,0,0,1))
-	for i in 45:
+	for i in ceili(2.0/step):
 		truck.simulate(step)
+		if truck.landed:
+			break
 	print("LINCE ",truck.boat_id," route=",next,"/",route.size()," end=",truck.position,
 		" peak=",peak," step=",height_change," hp=",truck.health)
-	check(next==route.size() and peak>6 and peak<=Truck.TOP_SPEED and height_change<maxf(.08,peak*step*.2)
+	check(next==route.size() and truck.position.distance_to(route.back())<2.5
+		and peak>6 and peak<=truck.gearbox.top_speed+.001 and height_change<maxf(.08,peak*step*.2)
 		and truck.landed and truck.health==truck.MAX_HEALTH,"Drive away from the apron over the graded approach")
 
 func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
@@ -230,9 +244,10 @@ func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
 		var second: Truck = world.ground_vehicles.humvee_2
 		first.apply_hull_damage(120,2)
 		var status := mgr.get_full_web_status()
-		check(status.ground_vehicles.size()==5 and status.ground_vehicles.humvee_1.health==480
+		check(status.ground_vehicles.size()==world.ground_vehicles.size() and status.ground_vehicles.humvee_1.health==480
 			and status.ground_vehicles.jeep_1.kind=="jeep" and status.ground_vehicles.jeep_1.fuel==57
-			and status.helicopters.size()==6 and status.helicopters.apache_2.ammo==119,"Monitor tracks both fleets")
+			and status.helicopters.size()==world.helicopters.size() and status.helicopters.cessna_1.kind=="cessna"
+			and status.helicopters.apache_2.ammo==119,"Monitor tracks both fleets")
 		check(status.boats.size()==world.east_boats.size()+1 and status.boats.has("lake")
 			and status.boats.get("eastlarge",{}).get("kind")=="cruiser" and status.boats.get("eastsail",{}).get("kind")=="sail"
 			and status.boats.get("eastfish",{}).get("kind")=="fishing"
@@ -248,7 +263,7 @@ func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
 		driver.position = second.to_global(Truck.DOORS[1])
 		driver._interact()
 		second.accept_input(1,Vector4(1,0,0,0))
-		for i in 360:
+		for i in 600:
 			second.simulate(STEP)
 			if second.landed:
 				break
@@ -299,11 +314,12 @@ func _civilians(world: World) -> void:
 		vehicle.simulate(.25)
 		check(vehicle.position==at and vehicle.rpm==0 and not vehicle.service(2,"fuel") and vehicle.service(1,"fuel")
 			and vehicle.fuel==vehicle.fuel_capacity,"Only stopped driver refuels an empty tank")
-		for i in 100:
+		for i in 180:
 			vehicle.simulate(STEP)
 		var distance := vehicle.position.distance_to(at)
 		print("LINCE ",id," distance=",distance," fuel=",vehicle.fuel," camper=",vehicle.camper)
-		check(distance>5.0 and vehicle.health==vehicle.MAX_HEALTH and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
+		check(distance>5.0 and distance<10.0 and vehicle.gearbox.gear==2 and vehicle.health==vehicle.MAX_HEALTH
+			and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
 			and not vehicle.try_exit(1),"Drive, consume fuel and block servicing in motion "+id)
 		vehicle.accept_input(1,Vector4(0,0,0,1))
 		for i in 80:

@@ -165,8 +165,9 @@ func run() -> void:
 		errors += 1
 	var previous_children: Array = cover.get_children()
 	var cells := cover.chunks.size()
+	# _drain resumes after drawing, past this frame's deletion pass.
 	world.queue_free()
-	await process_frame
+	await RenderingServer.frame_post_draw
 	for node in previous_children:
 		if is_instance_valid(node):
 			push_error("A pooled detail batch outlived its world")

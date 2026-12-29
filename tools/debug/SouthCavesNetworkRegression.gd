@@ -79,6 +79,8 @@ func _listen(ws: bool, dedicated: bool) -> void:
 		check(await _wait(func(): return world.proxy_by_client_id.has(CLIENT), 9000)
 			and world.proxy_by_client_id[CLIENT] == camper and parked.call()
 			and chest.get_meta("contents").size() == 4, "Second logout keeps the same sleeper and just one withdrawal")
+	if dedicated:
+		check_presentation(world, "cave reconnect")
 	net.close_connection()
 	world.free()
 

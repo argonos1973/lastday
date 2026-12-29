@@ -17,11 +17,11 @@ const HOMES := [
 	{"pos":Vector3(-94,0,958), "w":11.4, "d":9.4, "h":4.35, "label":"Casa abandonada 11", "id":"house_11"},
 	{"pos":Vector3(65,0,1031), "w":9.0, "d":7.5, "h":3.9, "label":"Casa abandonada 12", "id":"house_12"},
 ]
-const FLOOR_PLANS := {"house_11":"house_1", "house_12":"house_3"}
 const HOLLOW_PEAKS := [Vector2i(-260,966), Vector2i(-216,1062)]
 const BARNS := [Vector3(-68,0,950), Vector3(87,0,1024)]
 const GROVES := [Vector2(-53,960), Vector2(33,1045)]
 const HALF_WIDTH := 3.5
+const Grade = preload("res://scripts/RouteGrade.gd")
 const DRIVES := [
 	[Vector2(-119,975), Vector2(-105,974), Vector2(-89,976), Vector2(-76,975), Vector2(-71,973), Vector2(-68,968), Vector2(-68,959)],
 	[Vector2(109,1046), Vector2(96,1047), Vector2(86,1045), Vector2(73,1046), Vector2(68,1044), Vector2(65,1041), Vector2(65,1035)],
@@ -55,8 +55,8 @@ static func paths() -> Array[PackedVector2Array]:
 			ring.append(a.cubic_interpolate(b,ROAD[maxi(0,i-1)],ROAD[mini(ROAD.size()-1,i+2)],float(j)/count))
 	ring.append(ROAD.back())
 	_paths.append(ring)
-	for drive in DRIVES:
-		_paths.append(PackedVector2Array(drive))
+	for drive: Array in DRIVES:
+		_paths.append(PackedVector2Array(Grade.fillets(drive,3.4)))
 	# Short, pre-indexed segments for the vegetation and route queries.
 	for i in _paths.size():
 		var line := _paths[i]
@@ -137,7 +137,7 @@ static func supplies(world, food: Array, gear: Array) -> void:
 		for barn in [false,true]:
 			var center: Vector3 = BARNS[i] if barn else HOMES[i].pos
 			var pool := gear if barn else food
-			var obstacles: Array = world.BARN_LAYOUT.loot_obstacles() if barn else []
+			var obstacles: Array = world.BARN_LAYOUT.loot_obstacles() if barn else world.VillageArchitecture.loot_obstacles(HOMES[i].id)
 			for n in 4:
 				var item: Dictionary = pool[rng.randi_range(0,pool.size()-1)].duplicate()
 				item.id = "valley_%d_%s_%d" % [i, "barn" if barn else "house",n]
@@ -149,6 +149,8 @@ static func supplies(world, food: Array, gear: Array) -> void:
 					item.pos.z = center.z + .5 # in front of the timber stall
 				if barn:
 					world._reserve_barn_spot(item, center, obstacles)
+				else:
+					world._reserve_room_spot(item, center, HOMES[i].w * .5, HOMES[i].d * .5, obstacles)
 				world._create_pickup_item(item)
 	world._world_rng.state = old_state
 
@@ -179,10 +181,15 @@ static func field_edges(batches: Dictionary, cell_size: float, quality: float) -
 				batches[key] = []
 			batches[key].append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3.ONE*size),pos))
 
+static func ring_gap(p: Vector2) -> float:
+	var line := paths()[0]
+	var d := INF
+	for j in range(1,line.size()):
+		d = minf(d,p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,line[j-1],line[j])))
+	return sqrt(d)-HALF_WIDTH
+
 static func build_road(world) -> void:
-	var material := ShaderMaterial.new()
-	material.shader = load("res://scripts/road_surface.gdshader")
-	material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+	var material := MaterialFactory.road_surface()
 	var tracks := material.duplicate()
 	tracks.set_shader_parameter("farm_track",true)
 	var routes := paths()
@@ -192,6 +199,7 @@ static func build_road(world) -> void:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var along := 0.0
 		var width := HALF_WIDTH if i==0 else 1.65
+		var cuts := Grade.mouth(line[0],line[1],width,ring_gap) if i else PackedFloat32Array()
 		for j in line.size():
 			var a := line[maxi(0,j-1)]
 			var b := line[mini(j+1,line.size()-1)]
@@ -201,6 +209,8 @@ static func build_road(world) -> void:
 			for col in 5:
 				var across := float(col)*.5 - 1.0
 				var p := line[j] + Vector2(dir.y,-dir.x)*width*across
+				if i and not j:
+					p += dir*cuts[col]
 				var y := .040 if i == 0 else .024 + i*.002
 				if col == 0 or col == 4:
 					y = .008

@@ -1,6 +1,4 @@
-"""Paint the camp plates with Pillow. Then run tools/debug/BakeCampCharts.gd
-in the imported game to fill the reserved atlas tiles with the terrain maps.
-"""
+"""Paint the camp plates with Pillow. RefugeMap supplies the separate world print."""
 from pathlib import Path
 
 from PIL import Image, ImageDraw

@@ -68,6 +68,8 @@ func run() -> void:
 	var mine := world.get_node("NorthMine")
 	for model in ["PitHead","PitTrack","PitSet","PitLines","VentStation","PitWinch","PitChest","OreTub","OreChute"]:
 		check(mine.has_node(model),"Mine model: "+model)
+	if mine.has_node("PitTrack") and mine.has_node("OreTub") and mine.has_node("PitSet"):
+		_check_mine_track(mine)
 	for item: String in ["lamp","helmet","boots","pick","ration","bottle","stone"]:
 		var id := "north_mine_"+item
 		var node := world.get_node_or_null("Pickup_"+id)
@@ -284,6 +286,8 @@ func _check_trailhead_and_refuge_props(world: World) -> void:
 				labels.append(child.text)
 		check("LAGO  →" in labels and "←  CIMA" in labels,
 			"Northern junction marker points to the lake and back to Cima: "+str(labels))
+		check(marker.get_node("Fingerpost").mesh is ArrayMesh and "LAGO  ←" in labels and "→  CIMA" in labels,
+			"Imported wooden boards with reversed arrows on the way back")
 	var coast_marker := world.get_node_or_null("NorthCoastTrailMarker")
 	check(coast_marker is Node3D,"Coastal pass junction has a visible marker")
 	if coast_marker is Node3D:
@@ -466,6 +470,60 @@ func _capture_previews(world, camera: Camera3D, out: String) -> void:
 		await _capture(world,camera,out,view[0],view[1],view[2],4)
 	await _mine_previews(world,camera,out)
 
+func _check_mine_track(mine: Node3D) -> void:
+	var sleeper: MultiMesh = mine.get_node("PitTrack").multimesh
+	var tub: Mesh = mine.get_node("OreTub").mesh
+	var rail_faces := sleeper.mesh.get_faces()
+	var wheel_faces := tub.get_faces()
+	# Visible rails are batched, not physics bodies. Probe each wheel against
+	# the actual instance under it, including the two oblique sidings.
+	var rails: Array[Transform3D] = []
+	for batch: MultiMeshInstance3D in mine.find_children("*","MultiMeshInstance3D",false,false):
+		if batch.multimesh.mesh == sleeper.mesh:
+			for i in batch.multimesh.instance_count:
+				rails.append((batch.transform*batch.multimesh.get_instance_transform(i)).affine_inverse())
+	var wheels := 0
+	for wagon: MeshInstance3D in mine.find_children("*","MeshInstance3D",false,false):
+		if wagon.mesh != tub:
+			continue
+		for side in [-1,1]:
+			for z in [-.38,.35]:
+				var tread := Vector3(.49*side,0,z)
+				var flange := Vector3(.43*side,0,z)
+				var supported := false
+				for inverse in rails:
+					var local := inverse*wagon.transform
+					var p: Vector3 = local*tread
+					if absf(p.z) > .5 or absf(absf(p.x)-.49) > .01 or absf(p.y) > .1:
+						continue
+					var contact := _mesh_height(rail_faces,p,true)
+					var bottom := (local*(tread+Vector3.UP*_mesh_height(wheel_faces,tread,false))).y
+					var rim := (local*(flange+Vector3.UP*_mesh_height(wheel_faces,flange,false))).y
+					if absf(contact-bottom) < .003 and rim > _mesh_height(rail_faces,local*flange,true):
+						supported = true
+						break
+				check(supported,"Wheel on rail with clear flange: %s at %s" % [tread,wagon.position])
+				wheels += int(supported)
+	check(wheels == Pass.SIDINGS.size()*4,"All mine carts rest on both rails")
+	var timber: Mesh = mine.get_node("PitSet").mesh
+	var opening := AABB(Vector3(-2.25,0,-.4),Vector3(4.5,2.7,.8))
+	var faces := timber.get_faces()
+	for i in range(0,faces.size(),3):
+		var triangle := AABB(faces[i],Vector3.ZERO).expand(faces[i+1]).expand(faces[i+2])
+		if opening.intersects(triangle):
+			check(false,"Visible support in the walking clearance: "+str(triangle))
+			break
+	print("MINE_TRACK wheels=",wheels," rails=",rails.size())
+
+func _mesh_height(faces: PackedVector3Array, p: Vector3, from_above: bool) -> float:
+	var height := -INF if from_above else INF
+	for i in range(0,faces.size(),3):
+		var hit = Geometry3D.segment_intersects_triangle(p+Vector3.UP*.16,p-Vector3.UP*.02,
+			faces[i],faces[i+1],faces[i+2])
+		if hit != null:
+			height = maxf(height,hit.y) if from_above else minf(height,hit.y)
+	return height
+
 func _mine_previews(world, camera: Camera3D, out: String) -> void:
 	if out.is_empty():
 		return
@@ -473,6 +531,9 @@ func _mine_previews(world, camera: Camera3D, out: String) -> void:
 	var views := [
 		["minas",Vector3(58,39,71),Vector3(7,3,5)],
 		["castillete",Vector3(26,3.6,23),Vector3(13,6,6)],
+		["maquinaria",Vector3(13.6,1.8,14.4),Pass.HEADFRAME+Vector3(0,2.2,0)],
+		["vagoneta",Vector3(21,.94,12.37),Pass.SIDINGS[0][1]+Vector3(0,.67,0)],
+		["ruedas",Vector3(20.23,.24,10.6),Pass.SIDINGS[0][1]+Vector3(.48,.23,0)],
 		["bocamina",Vector3(21.4,2.2,14.6),Vector3(24,2,0)],
 		["equipo",Vector3(26.9,2,7.9),Vector3(28.3,1.02,6.27)],
 		["galeria",Vector3(24.65,1.85,-4),Vector3(24,1.7,-14)],

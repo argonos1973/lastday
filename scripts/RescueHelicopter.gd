@@ -181,6 +181,7 @@ func _ready() -> void:
 		_setup_model()
 	else:
 		set_process(false)
+	WindowGlass.install(world,self,boat_id,_model_path.get_file().get_basename(),_visual)
 	if not _authority:
 		# Do not display a duplicate at the pad while waiting for the real position.
 		visible = false
@@ -298,7 +299,7 @@ func _set_health(value: float, live: bool) -> void:
 	if not occupant:
 		_impact_kick = 0.0
 	if is_instance_valid(passenger) and passenger == world.get("player"):
-		if road_vehicle:
+		if road_vehicle or vehicle_kind == "cessna":
 			passenger.notice.emit(Lang.t("Vehículo destruido", "Vehicle destroyed") if destroyed else
 				Lang.t("Estado del vehículo: %d%%", "Vehicle condition: %d%%") % roundi(100.0*health/MAX_HEALTH))
 			return
@@ -607,7 +608,7 @@ func _claimed_elsewhere(peer_id: int) -> bool:
 	return false
 
 func bot_operable() -> bool:
-	return vehicle_kind in ["rescue", "apache", "humvee"] and not camo and not destroyed
+	return not camo and not destroyed and not bunk
 
 func reserve_for_bot(peer_id: int) -> bool:
 	if not _authority or not bot_operable():
@@ -684,11 +685,11 @@ func try_board(id: int) -> bool:
 	_broadcast(true)
 	return true
 
-func try_exit(id: int) -> bool:
+func try_exit(id: int, towards := Vector3.INF) -> bool:
 	if not _authority or not landed or id <= 0:
 		return false
 	if id == occupant:
-		var point := _exit_point()
+		var point := _exit_point_at(global_transform,.78,towards)
 		if not point.is_finite():
 			return false
 		_release(point)
@@ -755,8 +756,8 @@ func _poll_return_notice(delta: float) -> void:
 			return
 		_return_notice_cid = ""
 		_deliver_return_notice(pid, Lang.t(
-			"El helicóptero regresó a su aparcamiento cuando te desconectaste en vuelo.",
-			"The helicopter returned to its parking spot when you disconnected mid-flight."))
+			"La aeronave regresó a su aparcamiento cuando te desconectaste en vuelo.",
+			"The aircraft returned to its parking spot when you disconnected mid-flight."))
 		if world.has_method("_save_world_change_silent"):
 			world.call_deferred("_save_world_change_silent")
 		return
@@ -1118,7 +1119,7 @@ func _exit_blocked(p: Vector3) -> bool:
 			return true
 	return false
 
-func _exit_point_at(xform: Transform3D, reach := .78) -> Vector3:
+func _exit_point_at(xform: Transform3D, reach := .78, towards := Vector3.INF) -> Vector3:
 	var q := PhysicsShapeQueryParameters3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = .41
@@ -1127,6 +1128,7 @@ func _exit_point_at(xform: Transform3D, reach := .78) -> Vector3:
 	q.exclude = _exclude_rids()
 	q.collision_mask = FLIGHT_MASK
 	var fallback := Vector3.INF
+	var best := Vector3.INF
 	for door in _exit_spots:
 		var p := _ground(xform * door, reach)
 		if not p.is_finite():
@@ -1138,7 +1140,14 @@ func _exit_point_at(xform: Transform3D, reach := .78) -> Vector3:
 			if not fallback.is_finite():
 				fallback = p + Vector3.UP * .05
 			continue
-		return p + Vector3.UP * .05
+		if not towards.is_finite():
+			return p + Vector3.UP * .05
+		# A walking route can start underneath the parked vehicle. Prefer a
+		# clear door on the destination side without bypassing the exit probes.
+		if not best.is_finite() or p.distance_squared_to(towards) < best.distance_squared_to(towards):
+			best = p
+	if best.is_finite():
+		return best + Vector3.UP * .05
 	# Every door beside a fresh exit still beats staying inside a full cabin.
 	return fallback
 
@@ -1630,6 +1639,14 @@ func _append_payload(_state: Array) -> void:
 func _read_payload(_state: Array) -> void:
 	pass
 
+func _vehicle_flags() -> int:
+	return int(bunk) | (int(camo) << 1)
+
+func _read_vehicle_flags(flags: int, occupied: bool) -> void:
+	camo = (flags & 2) != 0
+	_show_camo()
+	bunk = camper and (flags & 1) != 0 and landed and not destroyed and occupied
+
 func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 	if not _networked or not _authority or _subscribers.is_empty() or not world.net.is_connected:
 		return
@@ -1646,7 +1663,7 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 		health, seats, reserved_by, _controls, crew_exit.duplicate()]
 	_append_payload(state)
 	# Append after the variant payload (Apache gun remains at index 14).
-	state.append(Vector4(fuel,reserve,float(camper),int(bunk)+2*int(camo)))
+	state.append(Vector4(fuel,reserve,float(camper),_vehicle_flags()))
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -1680,16 +1697,14 @@ func _motion(state: Array) -> void:
 	# A 15-field Apache predates fuel; a 15-field Humvee predates its gun.
 	# On current armed vehicles the gun precedes the final tank vector.
 	var has_gun := armed and (not road_vehicle or state.size() >= 16)
-	if has_gun:
+	if has_gun or vehicle_kind == "cessna":
 		_read_payload(state)
 	if state.size() >= (16 if has_gun else 15) and state.back() is Vector4:
 		var tanks: Vector4 = state.back()
 		fuel = tanks.x
 		reserve = tanks.y
 		camper = vehicle_kind=="van" and tanks.z>0
-		camo = (int(tanks.w)&2) != 0
-		_show_camo()
-		bunk = camper and (int(tanks.w)&1) != 0 and landed and not destroyed and state[6]!=0
+		_read_vehicle_flags(int(tanks.w), state[6]!=0)
 	var next_crew: Array = state[10] if state.size() > 10 and state[10] is Array else [0, 0, 0, 0]
 	reserved_by = int(state[11]) if state.size() > 11 else 0
 	visible = true
@@ -1740,6 +1755,7 @@ func _update_instruments(delta: float) -> void:
 		_readout = FlightDisplay.new()
 		_readout.name = "FlightDisplay"
 		_readout.tandem = vehicle_kind == "apache"
+		_readout.piston = vehicle_kind == "cessna"
 		_visual.get_node("DisplayMount").add_child(_readout)
 	_readout_timer -= delta
 	if _readout.visible and _readout_timer > 0.0:

@@ -108,33 +108,6 @@ def lantern(b):
         b.cyl("Detail", "Arrow", (.57,h+6+rise,0), (.96,h+6,0), .035, "brass", 8)
 
 
-def cottage_trim(b):
-    for side in (-1, 1):
-        x = -7+side*2.56
-        b.box("Detail", "Fascia", (x,2.7,2), (.10,.19,6.54), "wood")
-        for z in (-1.20, 5.20):
-            b.cyl("Detail", "Bargeboard", (x,2.77,z), (-7,3.61,z), .115, "wood", 6)
-        for i in range(12):
-            z = -1.16+i*.575
-            b.cyl("Detail", "StandingSeam", (x,2.82,z), (-7,3.66,z), .027, "iron", 6)
-        for z in (.79, 3.01):
-            for i in range(5):
-                b.box("Detail", "ShutterSlat", (x-side*.004,1.78,z+(i-2)*.14), (.055,1.15,.13), "copper")
-            for y in (1.42, 2.14):
-                b.box("Detail", "Strap", (x+side*.04,y,z), (.04,.055,.70), "iron")
-    b.cyl("Detail", "Ridge", (-7,3.62,-1.30), (-7,3.62,5.30), .10, "copper", 12)
-    b.box("Solid", "Chimney", (-8.32,3.63,.18), (.54,1.64,.55), "stone")
-    b.box("Detail", "Coping", (-8.32,4.46,.18), (.68,.14,.67), "red")
-    b.cyl("Detail", "Flue", (-8.32,4.51,.18), (-8.32,4.8,.18), .16, "iron", 12)
-    for x in (-7.92,-6.08):
-        b.box("Detail", "Portal", (x,1.34,5.14), (.15,2.56,.12), "copper")
-    b.box("Detail", "PortalHead", (-7,2.55,5.18), (2.18,.16,.19), "wood")
-    b.box("Detail", "LampBack", (-8.39,1.9,5.17), (.28,.42,.13), "iron")
-    b.cyl("Detail", "Lamp", (-8.39,1.78,5.32), (-8.39,2.05,5.32), .112, "linen", 12)
-    for y in (1.75,2.08):
-        b.cyl("Detail", "LampCap", (-8.39,y,5.32), (-8.39,y+.04,5.32), .15, "iron", 12)
-
-
 def build():
     SCRATCH.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -152,8 +125,6 @@ def build():
         "iron": make_solid_mat("LighthouseIron", (.055, .075, .08), .55, .65),
         "roof": make_solid_mat("KeeperSlate", (.13, .20, .23), .85),
         "copper": make_solid_mat("WeatheredCopper", (.058, .194, .165), .67, .28),
-        "cloth": make_solid_mat("KeeperBlanket", (.30, .37, .28), 1.0),
-        "linen": make_solid_mat("KeeperLinen", (.70, .68, .54), 1.0),
         "brass": make_solid_mat("BeaconBrass", (.49, .34, .12), .36, .75),
         "lens": make_solid_mat("BeaconLens", (.9, .72, .38), .2, .15),
         "glass": make_solid_mat("LanternGlass", (.13, .25, .27), .12, .3),
@@ -249,7 +220,8 @@ def build():
     ring("Solid_LanternCornice", 2.72, 3.08, GALLERY+3.12, GALLERY+3.35, b.mats["iron"])
     lantern(b)
 
-    # The keeper's hut sits entirely on the authored summit terrace.
+    # Collision only. Keeper and KeeperRoom in heritage/litoral.blend use
+    # these openings, bed and worktops relative to the shifted cottage.
     tower_parts = set(bpy.context.scene.objects)
     b.box("Solid", "KeeperSlab", (-7, -.12, 2), (4.8, .40, 6.0), "stone")
     b.wall_x("KeeperBack", .08, 2.8, -1, -9.4, -4.6, [], "white", thick=.22)
@@ -270,18 +242,12 @@ def build():
         for z in (.2, 2.35):
             b.box("Solid", "BedLeg", (x, .23, z), (.08, .40, .08), "wood")
     b.box("Solid", "BedFrame", (-8.125, .43, 1.275), (1.30, .18, 2.34), "wood", bevel=.02)
-    b.box("Detail", "Mattress", (-8.125, .58, 1.275), (1.18, .22, 2.18), "linen", bevel=.07)
-    b.box("Detail", "Blanket", (-8.125, .71, 1.65), (1.20, .045, 1.40), "cloth", bevel=.02)
-    b.box("Detail", "Pillow", (-8.125, .75, .51), (.85, .19, .45), "linen", bevel=.07)
     b.box("Solid", "KeeperTable", (-5.3, .84, .15), (1.12, .10, 1.55), "wood")
     for x in (-5.72, -4.88):
         for z in (-.48, .78):
             b.box("Solid", "TableLeg", (x, .45, z), (.08, .80, .08), "wood")
-    b.box("Detail", "KeeperShelf", (-5.0, 1.7, -.72), (.85, .08, .40), "wood")
     b.box("Solid", "KeeperChest", (-5.35, .36, 3.9), (1.1, .62, .75), "wood", bevel=.035)
-    for x in (-5.7, -5.0):
-        b.box("Detail", "ChestStrap", (x, .69, 3.9), (.06, .03, .78), "iron")
-    cottage_trim(b)
+    b.box("Solid", "Chimney", (-8.32,3.63,.18), (.54,1.64,.55), "stone")
     for obj in set(bpy.context.scene.objects)-tower_parts:
         obj.location.x += HUT_SHIFT
 
@@ -290,7 +256,7 @@ def build():
               if obj.type == "MESH" and obj.name.startswith(("Solid_", "Shell_", "Stair_"))]
     stair = [obj for obj in solids if obj.name.startswith("Stair_")]
     shell = [obj for obj in solids if obj not in stair]
-    visuals = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
+    visuals = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and obj in tower_parts]
     physics = []
     for source, name in ((shell, "LighthouseShell-colonly"), (stair, "LighthouseStairs-colonly")):
         copies = []

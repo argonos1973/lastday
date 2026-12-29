@@ -18,6 +18,7 @@ func reset(actor):
 	actor._pain_sound_timer = 0
 	actor._last_shot_received_audio_msec = -10000
 	actor._last_bite_audio_msec = -10000
+	actor._last_primitive_hurt_audio_msec = -10000
 	for voice in [actor._shot_audio_player,actor._pain_audio_player,actor._bite_audio_player]:
 		if is_instance_valid(voice): voice.stop()
 func voice_for(actor, weapon: String):

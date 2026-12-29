@@ -2,6 +2,7 @@ extends RayCast3D
 class_name InteractionRaycast
 
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
+const FieldOptics = preload("res://scripts/FieldOptics.gd")
 
 @export var interaction_distance := 0.5:
 	set(value):
@@ -68,6 +69,17 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	var exclude_rids: Array[RID] = [player.get_rid()]
 	_collect_child_collision_rids(player, exclude_rids)
 	query.exclude = exclude_rids
+	var vessel = player.get("rowing_boat")
+	if is_instance_valid(vessel) and vessel.has_meta(&"field_glasses"):
+		# Camera and deck art ride the swell, but tables and triggers belong
+		# to the level collision hull. Test both in that frame.
+		var unroll: Transform3D = vessel.global_transform * vessel.hull_swell.affine_inverse() * vessel.global_transform.affine_inverse()
+		var deck := PhysicsRayQueryParameters3D.create(unroll*origin,unroll*end,1 | FieldOptics.LAYER,exclude_rids)
+		deck.collide_with_areas = true
+		var lens = camera.get_world_3d().direct_space_state.intersect_ray(deck).get("collider")
+		if lens is FieldOptics.Instrument:
+			return lens
+		query.collision_mask &= ~FieldOptics.LAYER
 	var result := _interaction_hit(camera.get_world_3d().direct_space_state, query)
 	var world := player.get_tree().current_scene
 	if direction.y < 0.0 and world != null and world.has_method("west_water_target"):
@@ -76,11 +88,17 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 		if water != null:
 			return water
 	var hit: Object = result.get("collider")
+	if hit is FieldOptics.Instrument:
+		return hit # The normal boom is already 6.5 m long. Check reach from the eyes.
 	if hit is WorldAction and hit.action_type in ["pick_fruit", "eat_food"]:
 		if not faces_forage(player.global_position, hit.global_position, -player.global_basis.z):
 			return null
 		return hit if has_line_of_sight(player, hit) else null
 	if hit != null and origin.distance_to(result.position) > camera_trace_distance:
+		# The boom must not turn an aimed, reachable pickup into a nearest-item
+		# search. Both callers still apply the two-metre limit from the player.
+		if hit is WorldAction and hit.action_type in ["pickup_item", "mine_vein"]:
+			return hit if has_line_of_sight(player, hit) else null
 		# The third-person boom alone can put a reachable water trigger past
 		# seven metres. Measure to the hit, not to the long box's centre.
 		if hit is WorldAction and hit.action_type == "drink_water" \
@@ -116,6 +134,8 @@ static func _collect_child_collision_rids(node: Node, rids: Array[RID]) -> void:
 static func within_reach(player: Node3D, target: Object, distance: float) -> bool:
 	if player == null or not target is Node3D:
 		return false
+	if target is FieldOptics.Instrument:
+		return target.in_reach(player)
 	var target_pos := (target as Node3D).global_position
 	var player_pos := player.global_position
 	if absf(target_pos.y - player_pos.y) > 2.0:

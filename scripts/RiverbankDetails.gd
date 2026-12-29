@@ -23,10 +23,10 @@ static func _load_meshes() -> void:
 		var parts := source.find_children("*", "MeshInstance3D", true, false)
 		if not parts.is_empty():
 			_meshes[variant] = (parts[0] as MeshInstance3D).mesh
+			var photo := _meshes[variant].surface_get_material(0) as BaseMaterial3D
 			var foliage := ShaderMaterial.new()
 			foliage.shader = load("res://shaders/riparian_foliage.gdshader")
-			foliage.set_shader_parameter("sedge", variant == 0)
-			foliage.set_shader_parameter("leaf_color", Color(.055,.13,.035) if variant == 1 else Color(.25,.30,.115))
+			foliage.set_shader_parameter("pigment", photo.albedo_texture)
 			_meshes[variant].surface_set_material(0, foliage)
 		source.free()
 
@@ -166,6 +166,9 @@ static func create_harvestable_bushes(world, dedicated: bool, course: Array = []
 
 static func _build_batches(world, batches: Array, harvestable := false) -> Node3D:
 	_load_meshes()
+	# Survey sectors pass a plain Node3D and their baked root heights. The
+	# mainland bed has a separate visible rim below its walking triangles.
+	var fit_bank: bool = world.has_method("_cover_surface_y") and world._cover_ground != null
 	var root := Node3D.new()
 	root.name = "ReferenceRiverbanksShrubs" if harvestable else "ReferenceRiverbanks"
 	world.add_child(root)
@@ -174,6 +177,15 @@ static func _build_batches(world, batches: Array, harvestable := false) -> Node3
 			continue
 		var cells := {}
 		for transform: Transform3D in batches[variant]:
+			if fit_bank and not harvestable:
+				var root_pos := transform.origin
+				if world._cover_ground.reserved(root_pos):
+					continue
+				root_pos.y = world._cover_surface_y(root_pos, root_pos.y)
+				if world._cover_ground.obstruction(root_pos) > root_pos.y or world._cover_ground.bare_rock(world, root_pos):
+					continue
+				if world._cover_ground.mainland(root_pos):
+					transform.origin.y = root_pos.y + world._cover_ground.ROOT_LIFT
 			var cell := Vector2i(floori(transform.origin.x/48.0),floori(transform.origin.z/48.0))
 			if not cells.has(cell):
 				cells[cell] = []
@@ -185,14 +197,22 @@ static func _build_batches(world, batches: Array, harvestable := false) -> Node3
 			multi.use_colors = variant == 0
 			multi.mesh = _meshes[variant]
 			multi.instance_count = cells[cell].size()
+			var node := MultiMeshInstance3D.new()
 			for i in range(multi.instance_count):
-				var local: Transform3D = cells[cell][i]
+				var visual: Transform3D = cells[cell][i]
+				var site := visual.origin
+				if fit_bank and harvestable and world._cover_ground.mainland(site):
+					visual.origin.y = world._cover_surface_y(site) + world._cover_ground.ROOT_LIFT
+				var local := visual
 				local.origin -= origin
 				multi.set_instance_transform(i,local)
 				if variant == 0:
-					var tone := posmod(hash(cells[cell][i].origin),GRASS_TINTS.size())
+					var tone := posmod(hash(site),GRASS_TINTS.size())
 					multi.set_instance_color(i,GRASS_TINTS[tone])
-			var node := MultiMeshInstance3D.new()
+				elif harvestable:
+					world._bush_mm_entries[world._bush_pos_key(site)] = {
+						"mmis":[node], "inst":i, "t":visual, "pos":site,
+						"path":GameConst.RIVERBANK_DIR+ASSETS[1]+".glb"}
 			node.name = "BankVariant%d_%d_%d" % [variant,cell.x,cell.y]
 			node.position = origin
 			node.multimesh = multi
@@ -200,10 +220,4 @@ static func _build_batches(world, batches: Array, harvestable := false) -> Node3
 			node.visibility_range_end_margin = 15.0
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(node)
-			if harvestable and variant == 1:
-				for i in multi.instance_count:
-					var transform: Transform3D = cells[cell][i]
-					world._bush_mm_entries[world._bush_pos_key(transform.origin)] = {
-						"mmis":[node], "inst":i, "t":transform, "pos":transform.origin,
-						"path":GameConst.RIVERBANK_DIR+ASSETS[1]+".glb"}
 	return root

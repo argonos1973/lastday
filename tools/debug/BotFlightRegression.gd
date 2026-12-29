@@ -139,7 +139,15 @@ func run() -> void:
 			"the pad is near the goal: " + str(heli.global_position))
 		var visitor: Dictionary = JSON.parse_string(JSON.stringify(heli.save_state()))
 		var on_foot: Vector3 = b.proxy.global_position
-		b.erase("_flight_journey")
+		# Rebuilding a fleet can leave a freed node in the registry for a tick.
+		heli.free()
+		check(not mgr.flight_travel.tick(mgr,b,.05) and not b.has("_flight_journey")
+			and b.pos.is_equal_approx(on_foot), "A missing aircraft ends the visit without moving the survivor")
+		world._spawn_helicopter(H.BOAT_ID,Coast.Military.HELIPAD,Coast.Military.HELIPAD_YAW)
+		heli = world.rescue_helicopter as H
+		heli.set_physics_process(false)
+		heli.set_process(false)
+		b.erase("_flight_retry_until")
 		b.proxy.global_position = start
 		heli.restore_state(visitor)
 		mgr.flight_travel.restore_pending(mgr)

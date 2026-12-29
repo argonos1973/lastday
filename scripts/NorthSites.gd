@@ -8,6 +8,8 @@ const High = Pass.High
 const Sites = High.Sites
 const Camp = preload("res://scripts/MilitaryCamp.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
+const Optics = preload("res://scripts/FieldOptics.gd")
 const MINE_KIT = preload("res://assets/models/environment/la_veta_layout.tres")
 const VEIN_PREFIX := "north_mine_vein_"
 const PILE_PREFIX := "north_mine_pile_"
@@ -28,11 +30,12 @@ static func refuge_center() -> Vector3:
 
 
 static func inside_refuge(p: Vector3, ground_y: float) -> bool:
-	var local := (p-HUT_POS).rotated(Vector3.UP,-deg_to_rad(HUT_YAW))
-	var height := p.y-ground_y
+	return inside_hut((p-HUT_POS).rotated(Vector3.UP,-deg_to_rad(HUT_YAW)),p.y-ground_y)
+
+static func inside_hut(local: Vector3, height: float) -> bool:
 	if height < -.35 or height > 4.9:
 		return false
-	if local.x < -2.15 or local.x > 1.75:
+	if local.x < -2.15 or local.x > 1.0:
 		return false
 	# The open gable is still the same roof: use the triangular section rather
 	# than a square that would count rain cover outside the sloping scan.
@@ -96,7 +99,9 @@ static func _high_route(world, server: bool) -> void:
 			Sites.solid(station,wall+Vector3.UP*1.6,Vector3(3.25,2.6,.35))
 		else:
 			Sites.solid(station,wall,Vector3(3.25,5.8,.35),yaw)
-	Sites.solid(station,Vector3(0,1,5.85),Vector3(4.37,2,1.05))
+	Sites.solid(station,Vector3(-1.313,.964,5.873),Vector3(1.733,1.89,1.05))
+	Sites.solid(station,Vector3(.871,.566,5.873),Vector3(2.61,1.107,1.036))
+	Heritage.add_fittings(station,"sierra","Telescope")
 	for spec in [[5.76,.93,8.4],[6.69,3.5,6.82],[10.19,2.7,4.67],[12.89,8.15,.84]]:
 		var roof := CylinderShape3D.new()
 		roof.radius = spec[2]
@@ -109,6 +114,10 @@ static func _high_route(world, server: bool) -> void:
 	Supplies.hand_pump(world,server,"observatory",High.STATION_PUMP,"north_pump_")
 	if not server:
 		Sites.Art.place(station,"WeatherStation",Vector3.ZERO,0,1900)
+		Heritage.place(station,"sierra","Drum",Vector3.ZERO,245)
+		Heritage.place(station,"sierra","Telescope",Vector3.ZERO,105)
+		Optics.mount(station,Vector3(2.51,1.91,1.48),-1.54,station.global_position+Vector3.UP*12.66)
+		Optics.mount(station,Vector3(1.325,1.193,5.684),.11)
 		Camp.add_helipad(world,"ObservatoryPad",High.LANDING,0)
 
 static func is_mine_stock(id: String) -> bool:
@@ -207,7 +216,7 @@ static func _sloped_roof_shell(world, body_name: String, pos: Vector3, yaw: floa
 	# shells keep the survivor inside the real triangular roof instead of using
 	# vertical invisible walls that either clip the scan or waste its interior.
 	var x0 := -2.2
-	var x1 := 1.8
+	var x1 := 1.15
 	var eave := 2.38
 	var ridge_z := .04
 	var ridge_y := 4.92
@@ -255,58 +264,52 @@ static func _install_marker(world, server: bool, label: String, pos: Vector3, ya
 	marker.position = pos
 	marker.rotation_degrees.y = yaw
 	world.add_child(marker)
-	var wood := MaterialFactory.make_material(Color(.20,.115,.055),true)
-	var paint := MaterialFactory.make_material(Color(.72,.62,.38),true)
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(.16,2.15,.16)
-	var post := MeshInstance3D.new()
-	post.mesh = post_mesh
-	post.position.y = 1.075
-	post.material_override = wood
-	marker.add_child(post)
+	Heritage.place(marker,"senderos","LookoutPost" if specs.size()==1 else "Fingerpost",Vector3.ZERO,190)
 	for spec in specs:
-		var board_mesh := BoxMesh.new()
-		board_mesh.size = Vector3(1.66,.29,.07)
-		var board := MeshInstance3D.new()
-		board.mesh = board_mesh
-		board.position = Vector3(0,spec[1],(post_mesh.size.z+board_mesh.size.z)*.5)
-		board.material_override = wood
-		marker.add_child(board)
-		var stripe_mesh := BoxMesh.new()
-		stripe_mesh.size = Vector3(1.52,.025,.074)
-		var stripe := MeshInstance3D.new()
-		stripe.mesh = stripe_mesh
-		stripe.position = board.position + Vector3(0,.105,.002)
-		stripe.material_override = paint
-		marker.add_child(stripe)
-		var text := Label3D.new()
-		text.text = spec[0]
-		text.font_size = 52
-		text.pixel_size = .0045
-		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		text.double_sided = true
-		text.shaded = false
-		text.modulate = Color(.93,.82,.52)
-		text.outline_size = 5
-		text.outline_modulate = Color(.055,.035,.018)
-		text.position = board.position + Vector3(0,0,.038)
-		marker.add_child(text)
+		var front := str(spec[0]).replace("<","←").replace(">","→")
+		# Both faces point at the same turn, not the same side of the screen.
+		var rear := front.replace("→","←") if "→" in front else front.replace("←","→")
+		for side in [1,-1]:
+			var text := Label3D.new()
+			text.text = front if side==1 else rear
+			text.font_size = 52
+			var width := ThemeDB.fallback_font.get_string_size(text.text,HORIZONTAL_ALIGNMENT_LEFT,-1,text.font_size).x
+			text.pixel_size = minf(.0041,1.44/width)
+			text.double_sided = false
+			text.modulate = Color(.93,.86,.68)
+			text.outline_size = 2
+			text.outline_modulate = Color(.055,.035,.018)
+			text.position = Vector3(0,spec[1],side*.155)
+			text.rotation.y = PI if side<0 else 0.0
+			text.visibility_range_end = 85
+			marker.add_child(text)
+
+static func hut_shell(world, label: String, pos: Vector3, yaw: float, radius: float) -> void:
+	# Both lakes use the same scan. The opening faces local -X and the
+	# interior ends at the timber back wall, not the outer roof overhang.
+	_box(world,label+"BackGable",pos,Vector3(1.13,0,0),Vector3(.2,3,3.8),yaw)
+	_sloped_roof_shell(world,label+"RoofShell",pos,yaw)
+	_box(world,label+"DoorLeft",pos,Vector3(-2.0,0,-1.57),Vector3(.24,2.8,1.05),yaw)
+	_box(world,label+"DoorRight",pos,Vector3(-2.0,0,1.57),Vector3(.24,2.8,1.05),yaw)
+	_box(world,label+"Roof",pos,Vector3(-.5,2.84,0),Vector3(3.45,.18,2.24),yaw)
+	var idx: int = world._register_wildlife_blocker(pos,radius)
+	world.wildlife_blockers[idx].tent_open = true
+	world._hut_portals.append({"id":label,"pos":_rotated(pos,Vector3.LEFT*.5,yaw),
+		"yaw":deg_to_rad(yaw-90),"half_w":1.95,"half_d":1.58,"gap_half":.95})
+
+static func hut_chart(world, pos: Vector3, yaw: float) -> void:
+	# The planks above the horizontal brace are recessed by the frame depth.
+	world.refuge_map.hang(world,_rotated(pos,Vector3(1.023,1.83,0),yaw),deg_to_rad(yaw-90),1.1)
 
 static func _install_hut(world, server: bool) -> void:
 	var pos := HUT_POS
 	pos.y = world._get_ground_height(pos)
-	# The scan is an elongated A-frame whose open gable faces local -X.
-	# Its sloping long sides run along X; the rear gable is the solid +X end.
-	_box(world,"NorthRefugeBackGable",pos,Vector3(2.0,0,0),Vector3(.24,2.8,3.8),HUT_YAW)
-	_sloped_roof_shell(world,"NorthRefugeRoofShell",pos,HUT_YAW)
-	_box(world,"NorthRefugeDoorLeft",pos,Vector3(-2.0,0,-1.57),Vector3(.24,2.8,1.05),HUT_YAW)
-	_box(world,"NorthRefugeDoorRight",pos,Vector3(-2.0,0,1.57),Vector3(.24,2.8,1.05),HUT_YAW)
-	_box(world,"NorthRefugeRoof",pos,Vector3(0,2.72,0),Vector3(4.55,.34,4.25),HUT_YAW)
-	world._register_wildlife_blocker(pos,4.6)
+	hut_shell(world,"NorthRefuge",pos,HUT_YAW,4.6)
 	if server:
 		return
-	if world._try_instance_external_scene([HUT],"NorthRefugeHut",pos,Vector3.ONE*1.5,Vector3(0,HUT_YAW,0),true,0.0):
+	hut_chart(world,pos,HUT_YAW)
+	# The ground apron of the scan sits 21 cm below its planked floor.
+	if world._try_instance_external_scene([HUT],"NorthRefugeHut",pos-Vector3.UP*.21,Vector3.ONE*1.5,Vector3(0,HUT_YAW,0),true,0.0):
 		var hut: Node = world.get_node_or_null("NorthRefugeHut")
 		if hut is Node3D:
 			world._disable_emission_recursive(hut)
@@ -319,7 +322,7 @@ static func _supplies(world) -> void:
 	var items := [
 		{"id":"north_refuge_axe","name":"Hacha","type":"tool_axe","weight":1.2,"qty":1,"use":0.0,
 			"paths":["res://assets/models/props/simple_axe.glb"],"scale":1.2,"rot":Vector3(0,45,0),
-			"pos":_rotated(pos,Vector3(.65,.03,-.55),HUT_YAW),"color":Color(.10,.095,.07)},
+			"pos":_rotated(pos,Vector3(.14,.03,.62),HUT_YAW),"color":Color(.10,.095,.07)},
 		{"id":"north_refuge_matches","name":"Cerillas","type":"tool_matches","weight":.1,"qty":10,"use":0.0,
 			"paths":["res://assets/models/props/box_of_matches_north_korea_1955.glb"],"scale":.0005,"rot":Vector3.ZERO,
 			"pos":_rotated(pos,Vector3(-.45,.03,-.72),HUT_YAW),"color":Color(.3,.2,.1)},
@@ -342,5 +345,5 @@ static func _supplies(world) -> void:
 	for i in 2:
 		var log_pos := _rotated(pos,Vector3(1.25+i*.42,.04,2.55-i*.12),HUT_YAW)
 		world._create_pickup_item({"id":"north_refuge_log_%d"%i,"name":"Tronco","type":"resource","weight":1.2,"qty":1,"use":0.0,
-			"paths":["res://assets/external/kenney_survival_kit/Models/GLB format/tree-log-small.glb"],"scale":1.0,"rot":Vector3(0,95+i*30,0),
+			"paths":[GameConst.LOG_MODEL],"scale":.65,"rot":Vector3(0,95+i*30,0),
 			"pos":log_pos,"color":Color(.25,.15,.06)})

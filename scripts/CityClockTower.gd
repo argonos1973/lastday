@@ -1,4 +1,5 @@
 extends Node3D
+const Art = preload("res://scripts/Heritage.gd")
 const WORLD_POSITION := Vector3(41,0,750)
 const FLOOR_HEIGHT := 4.2
 const TOP_FLOOR := 29.4
@@ -20,6 +21,9 @@ func _ready() -> void:
      if body is StaticBody3D:body.add_to_group("stair_surface")
   else:
    _upgrade_tower_mesh_materials(mi)
+ Art.place(self,"distrito","CasaConsistorial",Vector3.ZERO,120)
+ Art.place(self,"distrito","Archivo",Vector3.ZERO,50)
+ Art.add_fittings(self,"distrito","Archivo")
  for kind in ["Hour","Minute"]:
   for face in range(4):
    var hand:Node3D=model.find_child("Clock%s_%d"%[kind,face],true,false)

@@ -1,36 +1,65 @@
 extends RefCounted
 ## Thin fallen deadwood, kept low enough to be floor dressing, not a new obstacle.
-static func mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(preload("res://scripts/MaterialFactory.gd").make_log_bark_material())
-	for ring in range(5):
-		for side in range(12):
-			for ij in [Vector2i(0,0),Vector2i(1,0),Vector2i(0,1),Vector2i(1,0),Vector2i(1,1),Vector2i(0,1)]:
-				var along := float(ring+ij.x)/5.0
-				var angle := float(side+ij.y)/12.0*TAU
-				var radius := lerpf(.08,.035,along)*(1.0+.12*sin(angle*3.0+along*4.0))
-				st.set_uv(Vector2(along*2.0,float(side+ij.y)/12.0))
-				st.add_vertex(Vector3((along-.5)*2.4,cos(angle)*radius,sin(angle)*radius))
-	st.generate_normals()
-	var result := st.commit()
-	st.clear()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var end_material: ShaderMaterial = preload("res://scripts/MaterialFactory.gd").make_log_end_material().duplicate()
-	var end_shader := Shader.new()
-	end_shader.code = end_material.shader.code.replace("vec2 p = lpos.xz * 6.5", "vec2 p = (UV - vec2(.5)) * 1.6")
-	end_material.shader = end_shader
-	st.set_material(end_material)
-	for end in [0.0,1.0]:
-		for side in range(12):
-			for corner in ([-1,side,side+1] if end == 0.0 else [-1,side+1,side]):
-				var angle := float(corner)/12.0*TAU
-				var radius := lerpf(.08,.035,end)*(1.0+.12*sin(angle*3.0+end*4.0)) if corner>=0 else 0.0
-				st.set_uv(Vector2(.5,.5)+Vector2(cos(angle),sin(angle))*.48*(1.0 if corner>=0 else 0.0))
-				st.add_vertex(Vector3((end-.5)*2.4,cos(angle)*radius,sin(angle)*radius))
-	st.generate_normals()
-	st.commit(result)
-	return result
+const Art = preload("res://scripts/Heritage.gd")
+const BRANCHES := ["RamaSeca", "Sarmiento", "RamaRota"]
+
+static func mesh() -> Mesh:
+	return Art.mesh("monte", "Horquilla")
+
+## The axe drops are spaced across X. Keep the individual logs in their
+## lanes on all clients, including when recreated from a saved drop.
+static func lay_log(world: Node3D, log_node: Node3D, id: String) -> void:
+	var angle := deg_to_rad(float(hash(id) % 25) - 12.0)
+	var half := Vector3.BACK.rotated(Vector3.UP, angle) * log_node.scale.z * .5
+	var a: float = world._cover_surface_y(log_node.position - half, world._placement_ground_y(log_node.position - half))
+	var b: float = world._cover_surface_y(log_node.position + half, world._placement_ground_y(log_node.position + half))
+	log_node.position.y = world._cover_surface_y(log_node.position, log_node.position.y)
+	log_node.rotation = Vector3(atan2(a - b, half.length() * 2.0), angle, 0)
+
+## The cut is the only solid remnant. The authority already places the
+## collectable logs; do not leave uncollectable copies beside them.
+static func cut(world: Node3D, pos: Vector3, height: float, alpine: float) -> Array[Node]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2(pos.x, pos.z)) ^ 0xDEA02
+	var radius: float = world._alpine_forest.trunk_radius(alpine) if alpine > 0 else .32
+	var skirt := radius * 1.15 if alpine > 0 else 0.0
+	var stump := StaticBody3D.new()
+	stump.name = "CutTreeStump"
+	stump.position = pos
+	stump.add_to_group("cut_tree_remains")
+	stump.add_to_group("prop_collision")
+	stump.set_meta("tree_stump", true)
+	world.add_child(stump)
+	var trunk := Art.place(stump, "monte", "Tocon", Vector3.ZERO, 85)
+	trunk.scale = Vector3(radius, height, radius)
+	trunk.rotation.y = rng.randf_range(0, TAU)
+	var hit := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height + skirt
+	hit.shape = shape
+	hit.position.y = (height - skirt) * .5
+	stump.add_child(hit)
+
+	# Use the surveyed slope even when restoring before physics is ready.
+	var normal: Vector3 = world._alpine_forest.ground_normals.get(pos, Vector3.UP)
+	if alpine <= 0:
+		var dx: float = world._get_ground_height(pos + Vector3.LEFT * .5) - world._get_ground_height(pos + Vector3.RIGHT * .5)
+		var dz: float = world._get_ground_height(pos + Vector3.FORWARD * .5) - world._get_ground_height(pos + Vector3.BACK * .5)
+		normal = Vector3(dx, 1, dz).normalized()
+	var size := clampf(alpine / 6.0, .32, .85) if alpine > 0 else 1.0
+	var slope := Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * size)
+	var nodes: Array[Node] = [stump]
+	for i in BRANCHES.size():
+		var angle := (i - 1) * 1.7 + rng.randf_range(-.32, .32)
+		var offset := Vector3.LEFT.rotated(Vector3.UP, angle) * rng.randf_range(.68, 1.12)
+		var site := pos + slope * offset
+		site.y = world._cover_surface_y(site, world._get_ground_height(site))
+		var branch := Art.place(world, "monte", BRANCHES[i], site, 46)
+		branch.basis = slope * Basis(Vector3.UP, angle + PI * .5 + rng.randf_range(-.6, .6))
+		branch.add_to_group("cut_tree_remains")
+		nodes.append(branch)
+	return nodes
 
 static func build(world: Node3D, trees: Array) -> void:
 	var batches: Dictionary = {}
@@ -52,7 +81,7 @@ static func build(world: Node3D, trees: Array) -> void:
 		var ground: float = world._cover_surface_y(center)
 		# Reject uneven beds rather than leaving the wood suspended in mid-air.
 		if absf((a.y+b.y)*.5-ground)>.06 or absf(a.y-b.y)>.65: continue
-		center.y = (a.y+b.y)*.5+.025
+		center.y = (a.y+b.y)*.5+.005
 		var x := (b-a).normalized()
 		var z := x.cross(Vector3.UP).normalized()
 		var basis := Basis(x,z.cross(x).normalized(),z)

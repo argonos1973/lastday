@@ -13,6 +13,7 @@ var panel: Control
 var stairs := {}
 var walked := 0
 var unsupported := []
+var one_rod_save := {}
 
 func run() -> void:
 	preview = "--preview" in OS.get_cmdline_user_args()
@@ -191,6 +192,7 @@ func vessel_trial(world: CoastWorld) -> void:
 	operate("stand")
 	operate("anchor_up")
 	check(not ship.is_at_helm(1) and ship.anchored and not ship.can_sleep(1), "No helm, anchor or sleep from the boarding ladder")
+	check(not ship.take_rod(1,0) and not ship.take_rod(1,1), "No taking rods from the ladder")
 	check(ship.fishing_water_point(ship.to_global(Vector3(-5.42,2.1,-10)), -ship.global_basis.x).is_finite()
 		and not ship.fishing_water_point(ship.to_global(Vector3(0,2.1,0)), ship.global_basis.x).is_finite(),
 		"Cast out from the working deck, not through a bulkhead")
@@ -202,6 +204,7 @@ func vessel_trial(world: CoastWorld) -> void:
 		await swim_back()
 		if not ship.carries(1): return
 	if not walk_aboard([Vector3(0,2.1,-10.05)]): return
+	if not await fishing_trial(): return
 	if not walk_aboard([Vector3(0,2.1,-16.2),Vector3(0,2.1,-10.05)]): return
 	await shot("03-cubierta", PI, -4)
 	if not walk_aboard([Vector3(0,2.1,-2.84)]): return
@@ -250,6 +253,9 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(port in ship.passenger_prompt(), "The helm identifies the port ladder at the home berth")
 	await shot("11-timon", PI, -10)
 	if preview:
+		check(ship._sounder.visible and ship._sounder._heading == ship.heading_degrees()
+			and absf(ship._sounder._depths[0] - world.get_sea_depth_at(berth)) < .02,
+			"Live helm depth and course agree with the boat")
 		var language := ship.GameLang.lang()
 		ship.GameLang._cached = "en"
 		await shot("11-helm-en", PI, -10)
@@ -302,6 +308,70 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(not ship.carries(1) and sailor.rowing_boat==null and world.get_sea_walk_depth_at(sailor.position) == 0
 		and ship.can_board_from(sailor.position), "Back on dry boards next to the ladder")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func fishing_trial() -> bool:
+	if not walk_aboard([Vector3(0,2.1,-12.25)]): return false
+	await shot("03-popa", 0, -7)
+	for slot in 2:
+		var rack := ship.deck.rod_racks[slot]
+		var mark := rack + Vector3.BACK*1.04
+		if not walk_aboard([Vector3(mark.x,2.1,-12.25), mark]): return false
+		sailor.rotation.y = ship.rotation.y
+		sailor._rowing_view_yaw = 0
+		check(ship.rod_in_reach(feet()) == slot and not ship.take_rod(1,1-slot)
+			and sailor._get_fishing_water_state().facing, "Reach the right rack and cast over the stern: "+str(slot))
+		if preview:
+			var part: MeshInstance3D = ship.visual.get_node(Vessel.RODS[slot])
+			check(part.visible and part.get_aabb().size.y > 2 and ship.visual.get_node("RodRack"+Vessel.RODS[slot].trim_prefix("Rod")).position.distance_to(rack)<.01,
+				"Authored rod and exported grip location agree")
+			await shot("03-soporte-%d"%slot, 0, -23)
+		var limit: float = sailor.inventory.max_weight
+		sailor.inventory.max_weight = .1
+		check(not ship.take_rod(1,slot) and ship.rod_available(slot), "Too heavy: rod stays in its rack")
+		sailor.inventory.max_weight = limit
+		if preview:
+			operate("interact")
+		else:
+			ship.use_rod_rack()
+		var rod: Item = sailor.get_held_item()
+		check(rod != null and rod.item_type == "tool_fishing" and not ship.rod_available(slot)
+			and not ship.take_rod(1,slot) and (not preview or not ship.visual.get_node(Vessel.RODS[slot]).visible),
+			"Exactly one held rod, matching mesh removed: "+str(slot))
+		if rod == null: return false
+		if slot == 0:
+			one_rod_save = JSON.parse_string(JSON.stringify(ship.save_state()))
+		if preview:
+			await cast_aboard(slot)
+		else:
+			sailor._store_held_item()
+		if not walk_aboard([Vector3(mark.x,2.1,-12.25)]): return false
+	check(ship.rods_taken == 3 and sailor._back_slot_count() == 2 and sailor.get_held_item() == null,
+		"Two physical rods on shoulders, none left in the racks")
+	return walk_aboard([Vector3(0,2.1,-12.25)])
+
+func cast_aboard(slot: int) -> void:
+	var speed := Engine.time_scale
+	Engine.time_scale = 4
+	sailor._deck_first_person = false
+	sailor._pitch = deg_to_rad(-10)
+	operate("interact")
+	var seen := false
+	for i in 1600:
+		if not sailor._is_fishing: break
+		await physics_frame
+		sailor._physics_process_impl(1.0/60.0)
+		ship._process(1.0/60.0)
+		if not seen and sailor._active_rod_visual_key == sailor.THIRD_PERSON_EXTERNAL_ROD_IDLE_ANIMATION \
+				and sailor._active_rod_visual_player.current_animation_position > .16:
+			seen = true
+			await shot("03-lance-%d"%slot, 0, -10)
+	Engine.time_scale = speed
+	sailor._deck_first_person = true
+	var worn := 0
+	for entry in sailor._stored_back_items:
+		if entry is Dictionary and entry.get("type") == "tool_fishing" and entry.durability < entry.max_durability:
+			worn += 1
+	check(seen and worn == slot+1 and not sailor._is_fishing, "F casts, animates the line, wears and stows rod "+str(slot))
 
 func swim_back() -> void:
 	operate("overboard")
@@ -369,7 +439,7 @@ func operate(action: String) -> void:
 	if preview:
 		var key := InputEventKey.new()
 		key.keycode = {"anchor_up":KEY_G,"anchor_down":KEY_G,"lights_on":KEY_L,"lights_off":KEY_L,
-			"stand":KEY_E,"cabin":KEY_B,"wake":KEY_D,"exit":KEY_F}[action]
+			"stand":KEY_E,"cabin":KEY_B,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F}[action]
 		key.physical_keycode = key.keycode
 		key.pressed = true
 		key.shift_pressed = key.keycode == KEY_L
@@ -384,7 +454,6 @@ func check_local_reload(world, saved: Dictionary) -> void:
 	if not preview:
 		# In the headless run the shore fixture deliberately has no local save.
 		check(not saved.has("local_berth"),"Dedicated hull does not store ephemeral peer IDs")
-		return
 	var clone := Vessel.new()
 	clone.boat_id = "eastfish"
 	world.add_child(clone)
@@ -396,9 +465,15 @@ func check_local_reload(world, saved: Dictionary) -> void:
 	# A reload replaces the original ship in the fleet, not a second hull
 	# competing for the exact same berth.
 	world.east_boats[ship.boat_id] = clone
-	clone.restore_state(saved,actor)
-	check(not clone.cabin_lights and clone.anchored and clone.standing_offset(1).distance_to(Deck.HELM)<.05
-		and actor.rowing_boat == clone and clone.position.distance_to(ship.position)<.05, "JSON reload keeps bridge, lights, anchor and hull position")
+	clone.restore_state(one_rod_save)
+	check(not clone.rod_available(0) and clone.rod_available(1) and (not preview or
+		(not clone.visual.get_node("RodPort").visible and clone.visual.get_node("RodStarboard").visible)),
+		"JSON reload leaves only the unclaimed rod")
+	clone.restore_state(saved, actor if preview else null)
+	check(clone.rods_taken == 3, "No rod respawns on a second reload")
+	if preview:
+		check(not clone.cabin_lights and clone.anchored and clone.standing_offset(1).distance_to(Deck.HELM)<.05
+			and actor.rowing_boat == clone and clone.position.distance_to(ship.position)<.05, "JSON reload keeps bridge, lights, anchor and hull position")
 	world.east_boats[ship.boat_id] = ship
 	clone.free()
 	world.player = sailor

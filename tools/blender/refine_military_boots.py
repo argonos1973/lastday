@@ -1,4 +1,4 @@
-"""Bake military boots, their rigid pickup and over-boot cuffs on the existing rig."""
+"""Fit high boots, exposed calves and over-boot cuffs on the existing rig."""
 
 import sys
 from math import atan, atan2, cos, hypot, sin, tau
@@ -110,6 +110,8 @@ def uniform_hem(obj, bm, high):
             t = 1 - smooth(42, 56, p.y)
             p.x += side * (21.4 + (abs(p.x) - 20.9) * .39 - abs(p.x)) * t
             p.z += (-7.4 + (p.z + 8.2) * .40 - p.z) * t
+            # Stop above the hiking boot's closed lining, below both rims.
+            p.y += .5 * max(0, 48 - p.y)
         else:
             # A straight, full-width hem for bare ankles and low shoes.
             t = 1 - smooth(32, 49, p.y)
@@ -195,6 +197,79 @@ def tuck_calf(obj, bm):
         if p.y < 50:
             weight(obj, v, deform, smooth(12, 32, p.y))
     ankle(obj, bm)
+
+
+def hiking_boot(obj, bm):
+    # The brown pair was scaled as one object. Its shafts are 8 cm farther
+    # apart than the two shins. Move each boot as a unit, including its laces.
+    deform = bm.verts.layers.deform.active
+    for v in bm.verts:
+        p = v.co
+        side = 1 if p.x > 0 else -1
+        x = p.x - (side * 23.35 + .175)
+        z = p.z + 8.0
+        shaft = smooth(17, 36, p.y)
+        p.x = side * 19.2 + x * (1 + .09 * shaft)
+        p.z += 1.6 * shaft
+        # Sink the donor's closed insole inside the collar, below the ankle cut.
+        r = hypot(x / 8.3, z / 10.7)
+        if p.y > 37:
+            p.y -= (p.y - 35) * (1 - smooth(.73, .97, r))
+        shin = smooth(16, 34, p.y - .45 * max(p.z, 0))
+        weight(obj, v, deform, shin, (1 - shin) * .30 * smooth(7, 27, p.z))
+
+
+def survival_boot(obj, bm):
+    # The leather and hide variants share this narrow, sloping collar. Open
+    # its lining around the fitted ankle ring without moving the sole or toe.
+    deform = bm.verts.layers.deform.active
+    for v in bm.verts:
+        p = v.co
+        if p.y < 20:
+            continue
+        shaft = smooth(20, 34, p.y)
+        x, z = p.x - (19.2 if p.x > 0 else -19.2), p.z + 6.4
+        radius = hypot(x, z * .875)
+        ease = .5 * max(0, 11 / radius - 1) * shaft
+        p.x += x * ease
+        p.z += z * ease
+        p.y += 4 * shaft
+        weight(obj, v, deform, smooth(17, 34, p.y - .45 * max(p.z, 0)))
+
+    # Follow the inside lip from each heel. The tongue and laces have
+    # separate open edges at the same height; leave those panels alone.
+    bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if v.co.y > 34], dist=.0002)
+    rim = []
+    for side in (-1, 1):
+        heel = min((v for v in bm.verts if v.is_boundary and v.co.y > 35 and v.co.x * side > 0),
+                   key=lambda v: v.co.z)
+        v = heel
+        while True:
+            edge = next(e for e in v.link_edges if e.is_boundary and e not in rim)
+            rim.append(edge)
+            v = edge.other_vert(v)
+            if v == heel:
+                break
+    assert len(rim) == 60 and all(v.co.y > 35 for e in rim for v in e.verts)
+
+    # Continue the lining below the shared 38 cm ankle cut. The new ring
+    # inherits the shin weights so the heel can rotate without opening it.
+    new = bmesh.ops.extrude_edge_only(bm, edges=rim)['geom']
+    for v in (v for v in new if isinstance(v, bmesh.types.BMVert)):
+        p = v.co
+        cx = 19.2 if p.x > 0 else -19.2
+        p.x = cx + .87 * (p.x - cx)
+        p.z = -6.4 + .87 * (p.z + 6.4)
+        p.y = 34
+    bottom = [e for e in new if isinstance(e, bmesh.types.BMEdge) and e.is_boundary]
+    caps = bmesh.ops.holes_fill(bm, edges=bottom)['faces']
+    assert len(caps) == 2
+    uv = bm.loops.layers.uv.active
+    for f in caps + [f for f in new if isinstance(f, bmesh.types.BMFace)]:
+        assert all(e.is_manifold and e.is_contiguous for e in f.edges)
+        for loop in f.loops:
+            p = loop.vert.co
+            loop[uv].uv = (.32 + .006 * (abs(p.x) - 19.2), .13 + .006 * (p.z + 6.4))
 
 
 def sole(bm, shade):
@@ -429,7 +504,7 @@ def pickup(boots):
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(ASSETS / 'player_with_clothes.glb'))
 rig = bpy.data.objects['military_boots'].find_armature()
-for name in ('autumn_pants', 'cargo_kneepad_pants'):
+for name in ('autumn_pants', 'cargo_kneepad_pants', 'autumn_boots'):
     bpy.ops.import_scene.gltf(filepath=str(ASSETS / 'civil' / (name + '.glb')))
     obj = bpy.data.objects[name]
     assert [g.name for g in obj.vertex_groups] == [b.name for b in rig.data.bones]
@@ -438,13 +513,17 @@ for name in ('autumn_pants', 'cargo_kneepad_pants'):
 
 bpy.ops.object.select_all(action='DESELECT')
 rig.select_set(True)
-for name in ['military_boots', 'Desnudo_feet', *CALVES, *TROUSERS]:
+for name in ['military_boots', 'autumn_boots', 'cloth_feet', 'Desnudo_feet', *CALVES, *TROUSERS]:
     obj = bpy.data.objects[name]
     assert [g.name for g in obj.vertex_groups] == [b.name for b in rig.data.bones]
     mesh = bmesh.new()
     mesh.from_mesh(obj.data)
     if name == 'military_boots':
         boot(obj, mesh)
+    elif name == 'autumn_boots':
+        hiking_boot(obj, mesh)
+    elif name == 'cloth_feet':
+        survival_boot(obj, mesh)
     elif name == 'Desnudo_feet':
         ankle(obj, mesh)
     elif name == 'soldier_legs':
@@ -468,7 +547,7 @@ for name in ['military_boots', 'Desnudo_feet', *CALVES, *TROUSERS]:
         tuck_calf(obj, mesh)
     mesh.to_mesh(obj.data)
     mesh.free()
-    if name not in ('autumn_pants', 'cargo_kneepad_pants'):
+    if name not in ('autumn_pants', 'cargo_kneepad_pants', 'autumn_boots', 'cloth_feet'):
         bpy.context.view_layer.objects.active = obj
         bpy.ops.mesh.customdata_custom_splitnormals_clear()
     if name in ('Desnudo_feet', 'Desnudo_legs', 'Body_legs'):

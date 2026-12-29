@@ -1,0 +1,303 @@
+extends StaticBody3D
+class_name WindowGlass
+## One collision batch per glazed assembly. Intact windows use the original
+## imported mesh. Never duplicate a building or mutate a shared GLB resource.
+const LAYOUT = preload("res://assets/models/environment/glazing.res")
+const LAYER := 1 << 27
+const SOUND := "res://assets/audio/glass_shatter.wav"
+const LINKS := &"glazing"
+var site: String
+var plan: Dictionary
+var broken := {}
+var _damage: Node
+var _shape: CollisionShape3D
+var _panel: MeshInstance3D
+var _remaining: MeshInstance3D
+var _fit := Vector3.ONE
+var _radius := 0.0
+var _hull := false
+var _walls: Array[StaticBody3D] = []
+static var _clear: StandardMaterial3D
+static var _glint: StandardMaterial3D
+
+static func install(world, body: Node3D, id: String, model: String, display: Node3D,
+		at := Vector3.ZERO, fit := Vector3.ONE) -> WindowGlass:
+	if not is_instance_valid(world) or not is_instance_valid(world.get("war_damage")) or not LAYOUT.get_meta("plans").has(model):
+		return null
+	var batch := new()
+	batch.site = id
+	batch.plan = LAYOUT.get_meta("plans")[model]
+	batch.name = "Glass_"+id
+	batch.position = at
+	batch._damage = world.war_damage
+	batch._fit = fit
+	batch._hull = body.has_method("apply_hull_damage")
+	# A moving vehicle must never collide with its own windscreen.
+	batch.collision_layer = LAYER if batch._hull or model=="gelliswick" else LAYER | 1
+	batch.collision_mask = 0
+	batch._shape = CollisionShape3D.new()
+	batch.add_child(batch._shape)
+	if body!=world:
+		if body is StaticBody3D:
+			batch._walls.append(body)
+		elif not batch._hull:
+			batch._walls.assign(body.find_children("*","StaticBody3D",true,false))
+		for wall in ([body] if batch._hull else batch._walls):
+			var links: Array = wall.get_meta(LINKS,[])
+			links.append(batch)
+			wall.set_meta(LINKS,links)
+	body.add_child(batch)
+	if display:
+		batch._panel = display if display is MeshInstance3D else display.find_child(batch.plan.node,true,false)
+	world.war_damage.register_glass(batch)
+	return batch
+
+func _exit_tree() -> void:
+	# Ruins keep their root and replace all the shapes underneath it.
+	for wall in ([get_parent()] if _hull else _walls):
+		if is_instance_valid(wall) and wall.has_meta(LINKS):
+			var links: Array = wall.get_meta(LINKS)
+			links.erase(self)
+			if links.is_empty():
+				wall.remove_meta(LINKS)
+	if is_instance_valid(_damage) and _damage.glazing.get(site)==self:
+		_damage.glazing.erase(site)
+
+func near_shot(origin: Vector3, direction: Vector3, reach: float) -> bool:
+	if _shape.shape==null:
+		return false
+	var offset := global_position-origin
+	var along := clampf(offset.dot(direction),0,reach)
+	return offset.distance_squared_to(direction*along)<=pow(_radius+along*.12,2)
+
+## The first physical contact wins. Some shells are thicker than their
+## glazing: only look through that skin, and only on the same collider.
+static func contact(hit: Dictionary, direction: Vector3) -> void:
+	var body = hit.collider
+	if not body is CollisionObject3D:
+		return
+	if not body is WindowGlass and not body.has_meta(LINKS):
+		return
+	for glass: WindowGlass in ([body] if body is WindowGlass else body.get_meta(LINKS)):
+		if not is_instance_valid(glass) or glass.is_queued_for_deletion():
+			continue
+		var index := glass._find_pane(hit.position,direction,body==glass)
+		if index<0:
+			continue
+		glass._damage.shatter(glass.site,index,hit.position)
+		# Vehicle health still belongs to the hull, not a separate damage target.
+		hit.collider = glass.get_parent() if glass._hull else glass
+		return
+
+func _find_pane(point: Vector3, direction: Vector3, on_sheet: bool) -> int:
+	var a := to_local(point-direction*.012)/_fit
+	var b := to_local(point+direction*(.025 if on_sheet else .62))/_fit
+	var best := INF
+	var index := -1
+	for i in plan.panes.size():
+		var pane: Dictionary = plan.panes[i]
+		if broken.has(i) or pane.bounds.grow(.002).intersects_segment(a,b)==null:
+			continue
+		var points: PackedVector3Array = pane.faces
+		for j in range(0,points.size(),3):
+			var cut = Geometry3D.segment_intersects_triangle(a,b,points[j],points[j+1],points[j+2])
+			if cut!=null and a.distance_squared_to(cut)<best:
+				best = a.distance_squared_to(cut)
+				index = i
+	return index
+
+func apply(indices: Array) -> void:
+	var changed := false
+	for index in indices:
+		if not index is int or index<0 or index>=plan.panes.size() or broken.has(index):
+			continue
+		broken[index] = true
+		changed = true
+		if not _walls.is_empty():
+			_open(plan.panes[index].faces)
+	if not changed and _radius>0:
+		return
+	var faces := PackedVector3Array()
+	for i in plan.panes.size():
+		if not broken.has(i):
+			faces.append_array(plan.panes[i].faces)
+	if _fit!=Vector3.ONE:
+		faces = Transform3D(Basis.from_scale(_fit),Vector3.ZERO)*faces
+	if faces.is_empty():
+		_shape.shape = null
+	else:
+		var shell := ConcavePolygonShape3D.new()
+		shell.backface_collision = true
+		shell.set_faces(faces)
+		_shape.shape = shell
+		if _radius==0:
+			for p in faces:
+				_radius = maxf(_radius,p.length())
+	if changed and is_instance_valid(_panel):
+		_redraw()
+
+func bind_display(display: MeshInstance3D) -> void:
+	_panel = display
+	if not broken.is_empty():
+		_redraw()
+
+func _redraw() -> void:
+	var surface: int = plan.surface
+	if not _remaining:
+		_remaining = MeshInstance3D.new()
+		_remaining.name = "RemainingGlass"
+		_remaining.material_override = _panel.get_active_material(surface)
+		_remaining.visibility_range_end = _panel.visibility_range_end
+		_remaining.visibility_range_end_margin = _panel.visibility_range_end_margin
+		_panel.add_child(_remaining)
+		if _clear==null:
+			_clear = StandardMaterial3D.new()
+			_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_clear.albedo_color = Color.TRANSPARENT
+		_panel.set_surface_override_material(surface,_clear)
+	if broken.size()==plan.panes.size() and plan.fixed.is_empty():
+		_remaining.mesh = null
+		return
+	if plan.divided:
+		# These are untextured sheets cut along the original metal bars.
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in plan.panes.size():
+			if not broken.has(i):
+				for point: Vector3 in plan.panes[i].faces:
+					st.add_vertex(point)
+		st.generate_normals()
+		_remaining.mesh = st.commit()
+	else:
+		# Keep UVs, tint, curved normals and any non-window pieces sharing
+		# the material. Only the glass index buffer changes.
+		var indices: PackedInt32Array = plan.fixed.duplicate()
+		for i in plan.panes.size():
+			if not broken.has(i):
+				indices.append_array(plan.panes[i].indices)
+		var arrays := _panel.mesh.surface_get_arrays(surface)
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		_remaining.mesh = mesh
+
+## Split only the wall backing this pane. Keep the original prop, door
+## hinge, floor, frame and all other shapes on the same physics body.
+func _open(faces: PackedVector3Array) -> void:
+	var points := global_transform*Transform3D(Basis.from_scale(_fit),Vector3.ZERO)*faces
+	for wall in _walls:
+		for child in wall.get_children():
+			if not child is CollisionShape3D or child.disabled or child.is_queued_for_deletion():
+				continue
+			var local: PackedVector3Array = child.global_transform.affine_inverse()*points
+			var hole := AABB(local[0],Vector3.ZERO)
+			for p in local:
+				hole = hole.expand(p)
+			var axis := hole.get_shortest_axis_index()
+			if hole.size[axis]>.12:
+				continue
+			hole.position[axis] -= .56
+			hole.size[axis] += 1.12
+			if child.shape is BoxShape3D:
+				var size: Vector3 = child.shape.size
+				if size[axis]<=.8 and hole.intersects(AABB(-size*.5,size)):
+					_split_box(child,hole,axis,size)
+			elif child.shape is ConcavePolygonShape3D:
+				_cut_faces(child,hole)
+
+func _split_box(source: CollisionShape3D, hole: AABB, axis: int, size: Vector3) -> void:
+	var low := -size*.5
+	var high := size*.5
+	for i in 3:
+		if i==axis:
+			continue
+		var a := high
+		a[i] = minf(a[i],hole.position[i])
+		_piece(source,low,a)
+		var b := low
+		b[i] = maxf(b[i],hole.end[i])
+		_piece(source,b,high)
+		low[i] = a[i]
+		high[i] = b[i]
+	source.disabled = true
+	source.queue_free()
+
+func _piece(source: CollisionShape3D, low: Vector3, high: Vector3) -> void:
+	if (high-low)[(high-low).min_axis_index()]<.002:
+		return
+	var shape := BoxShape3D.new()
+	shape.size = high-low
+	var part := CollisionShape3D.new()
+	part.shape = shape
+	part.transform = source.transform.translated_local((low+high)*.5)
+	source.get_parent().add_child(part)
+
+## The keeper's hut and valley have imported triangle shells, not boxes.
+## Clip only intersecting faces; the collision library is shared by peers.
+func _cut_faces(source: CollisionShape3D, hole: AABB) -> void:
+	var original := source.shape as ConcavePolygonShape3D
+	var triangles := original.get_faces()
+	var kept := PackedVector3Array()
+	var cut := false
+	for j in range(0,triangles.size(),3):
+		var bounds := AABB(triangles[j],Vector3.ZERO).expand(triangles[j+1]).expand(triangles[j+2])
+		var inside := triangles.slice(j,j+3)
+		if not bounds.intersects(hole):
+			kept.append_array(inside)
+			continue
+		cut = true
+		for axis: Vector3 in [Vector3.UP,Vector3.DOWN,Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]:
+			if inside.size()<3:
+				break
+			var plane := Plane(axis,hole.get_center()+axis*hole.size*.5)
+			var outside := Geometry3D.clip_polygon(inside,-plane)
+			for i in range(2,outside.size()):
+				kept.append_array(PackedVector3Array([outside[0],outside[i-1],outside[i]]))
+			inside = Geometry3D.clip_polygon(inside,plane)
+	if cut:
+		var shell := ConcavePolygonShape3D.new()
+		shell.backface_collision = original.backface_collision
+		shell.set_faces(kept)
+		source.shape = shell
+
+static func play_break(world: Node3D, point: Vector3) -> void:
+	var ear := world.get_viewport().get_camera_3d()
+	if ear!=null and ear.global_position.distance_squared_to(point)>85*85:
+		return
+	var sound := AudioStreamPlayer3D.new()
+	sound.name = "ShatteringGlass"
+	sound.stream = load(SOUND)
+	sound.bus = AudioSystem.exterior_bus()
+	sound.unit_size = 12
+	sound.max_distance = 85
+	sound.pitch_scale = randf_range(.94,1.06)
+	world.add_child(sound)
+	sound.global_position = point
+	sound.finished.connect(sound.queue_free)
+	sound.play()
+	var chips := CPUParticles3D.new()
+	chips.one_shot = true
+	chips.amount = 62
+	chips.explosiveness = .81
+	chips.lifetime = .82
+	chips.direction = Vector3.UP
+	chips.spread = 125
+	chips.initial_velocity_min = .8
+	chips.initial_velocity_max = 3.8
+	chips.angular_velocity_max = 920
+	chips.angular_velocity_min = -820
+	chips.angle_min = -180
+	chips.angle_max = 180
+	chips.scale_amount_min = .22
+	chips.mesh = load("res://assets/models/props/glass_chip.obj")
+	if _glint==null:
+		_glint = StandardMaterial3D.new()
+		_glint.albedo_color = Color(.74,.94,.99,.68)
+		_glint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_glint.roughness = .06
+		_glint.emission_enabled = true
+		_glint.emission = Color(.18,.24,.29)
+	chips.material_override = _glint
+	chips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sound.add_child(chips)
+	chips.restart()

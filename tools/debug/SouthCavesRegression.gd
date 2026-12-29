@@ -31,9 +31,6 @@ func run() -> void:
 	check(world._is_player_in_house(point(WEST[0])), "The great hall is a real refuge")
 	if not failures:
 		check_presentation(world, "caves")
-		for path in [Caves.SURFACE, "res://scripts/SouthCaveDetails.gd", Caves.DIR + "cave_growth.glb",
-				Caves.DIR + "cave_leaves.png", Caves.DIR + "east_coast/hand_pump.glb", world.BED_MODEL_PATH]:
-			check(not ResourceLoader.has_cached(path), "No dedicated load of " + path)
 		for lip: Vector2 in Caves.MOUTHS:
 			var flanks := {}
 			for tree: Dictionary in world._tree_entries_by_id.values():

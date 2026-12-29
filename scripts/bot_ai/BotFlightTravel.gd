@@ -2,6 +2,7 @@ extends RefCounted
 ## Server-owned motor transport. The same survivor, seat and visit follow a
 ## trip across restarts; only the route and controls differ on the road.
 const Road = preload("res://scripts/bot_ai/BotRoadTravel.gd")
+const Airstrip = preload("res://scripts/bot_ai/BotAirstripTravel.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const Navigation = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const Interruptions = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
@@ -197,7 +198,12 @@ func _departure_reason(manager, b: Dictionary, here: int, departure: Dictionary,
 		var flight_time := 180.0
 		if goal.is_finite():
 			flight_time += 2.0*_air_distance(heli.global_position,goal,_north_air_route(heli.global_position,goal))/CRUISE_SPEED
-		if heli.fuel < flight_time*.48 and not heli.at_depot():
+		var fuel_needed := flight_time*.48
+		if heli is Airstrip.Cessna:
+			if not Airstrip.connects(heli.global_position,goal):
+				continue
+			fuel_needed = Airstrip.MIN_FUEL
+		if heli.fuel < fuel_needed and not heli.at_depot():
 			rejection = "fuel"
 			continue
 		if distance < best:
@@ -221,12 +227,16 @@ func _saves_time(cur: Vector3, pad: Vector3, goal: Vector3) -> bool:
 	return by_air < on_foot
 
 func _cancel(manager, b: Dictionary, heli) -> void:
+	if not b.has("_flight_journey"):
+		return
 	var id := int(b.bot_id)
 	if is_instance_valid(heli):
-		if heli.occupant == id and not heli.try_exit(id):
-			# Use the same safe parking recovery as a lost pilot, never a midair exit.
-			heli._return_to_parking()
-		heli.release_reservation(id)
+		# Both exit paths release the pilot's reservation themselves.
+		if heli.occupant != id:
+			heli.release_reservation(id)
+		elif not heli.landed or not heli.try_exit(id):
+			if is_instance_valid(heli):
+				heli._return_to_parking()
 	b["pos"] = b.proxy.global_position
 	b.erase("_flight_journey")
 	b["_flight_retry_until"] = Time.get_ticks_msec() + int(RETRY_SECONDS * 1000)
@@ -361,15 +371,29 @@ func _cruise_altitude(heli, origin: Vector3, site: Vector3, air_route: Array = [
 		peak = 0.0
 	return clampf(peak + 62.0, 82.0, 150.0)
 
+func _away_from_base(trip: Dictionary, heli) -> bool:
+	# Two mainland pads share island 0. A restored first flight may already
+	# have a planned site, but the aircraft is still parked at its home pad.
+	return trip.has("site") and heli.global_position.distance_to(trip.get("home_pad", trip.home)) > 3.0
+
 func _begin_leg(b: Dictionary, heli) -> bool:
 	var trip: Dictionary = b["_flight_journey"]
 	if trip.has("road"):
 		return Road.begin(heli,trip)
 	var goal: Vector3 = trip.get("home_pad", trip.home) if bool(trip.returning) else trip.destination
+	if heli is Airstrip.Cessna:
+		return Airstrip.begin(heli,trip,goal)
 	var site := _landing_site(heli, b, goal, trip.returning)
 	if site == Vector3.INF:
 		_note_rejection(b, "landing_none", {"goal": goal, "island": Navigation.island_at(goal), "phase": "plan"})
-		return false
+		if trip.returning or not _away_from_base(trip, heli):
+			return false
+		# A new destination picked during a visit can lack a safe landing.
+		# Keep the return leg instead of leaving the pilot at the last stop.
+		_next_leg(trip,trip.home)
+		site = _landing_site(heli,b,trip.get("home_pad",trip.home),true)
+		if not site.is_finite():
+			return false
 	trip["site"] = site
 	trip["air_route"] = _north_air_route(heli.global_position, site)
 	trip["cruise_alt"] = _cruise_altitude(heli, heli.global_position, site, trip.air_route)
@@ -503,10 +527,10 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 				# A descent is still a local visit to the mine. Measure from
 				# its only entrance, not straight through the mountain.
 				var destination := North.Pass.MOUTH if North.Pass.inside_gallery(goal) else goal
-				if here != 0 or destination.distance_to(trip.site) <= VISIT_RADIUS:
+				if here != 0 or destination.distance_to(trip.site) <= VISIT_RADIUS or destination==trip.destination:
 					return false
 				_next_leg(trip, trip.home)
-			elif trip.has("road"):
+			elif trip.has("road") or trip.aircraft_id == Airstrip.Cessna.ID:
 				_next_leg(trip, trip.home)
 			else:
 				_next_leg(trip, goal)
@@ -553,7 +577,7 @@ func approach_yard(manager, b: Dictionary, delta: float) -> bool:
 	if trip.get("stage") != "ashore" or trip.get("visited", false):
 		return false
 	var goal: Vector3 = trip.destination
-	if (not trip.has("road") and not West.helipad_near(goal).is_finite() and not North.helipad_near(goal).is_finite() \
+	if (not trip.has("road") and trip.aircraft_id != Airstrip.Cessna.ID and not West.helipad_near(goal).is_finite() and not North.helipad_near(goal).is_finite() \
 			and not South.Roads.landing_for(goal).is_finite()) or manager._is_goal_blacklisted(b, goal):
 		return false
 	var here: Vector3 = b.proxy.global_position
@@ -593,8 +617,8 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	if stage == "board":
 		if not bool(trip.returning) and not _unsafe_reason(manager, b, false,
 				float(trip.cost) if driving else _outbound_cost(b, heli.global_position, trip.destination)).is_empty():
-			# Cancel at the departure island, but keep the way home from a visit.
-			if Navigation.island_at(b.proxy.global_position) == Navigation.island_at(trip.home):
+			# Reject the unsafe onward flight, not the return from a visit.
+			if not _away_from_base(trip, heli):
 				_cancel(manager, b, heli)
 				return false
 			_next_leg(trip, trip.home)
@@ -657,6 +681,13 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			return true
 	else:
 		b["_act"] = "fly_return" if bool(trip.returning) else "fly_heli"
+	if heli is Airstrip.Cessna and stage != "park":
+		if not Airstrip.fly(heli,trip,delta):
+			_note_rejection(b,"runway_blocked",{"phase":stage})
+			_cancel(manager,b,heli)
+		elif stage == "takeoff" and trip.stage == "cruise":
+			manager._ai_stat_inc(b,"flight_departures")
+		return true
 	if stage == "climb":
 		var target := Vector3(heli.global_position.x, float(trip.cruise_alt), heli.global_position.z)
 		heli.accept_input(int(b.bot_id), heli.autopilot_input(target, false))
@@ -701,10 +732,11 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		var site: Vector3 = trip.site
 		# Aim below the pad: the proportional loop would otherwise hold a
 		# hover a hand above the skids and never let the touchdown trigger.
-		heli.accept_input(int(b.bot_id), Road.BRAKE if driving else heli.autopilot_input(site - Vector3.UP * 1.2, true))
+		if not heli is Airstrip.Cessna:
+			heli.accept_input(int(b.bot_id), Road.BRAKE if driving else heli.autopilot_input(site - Vector3.UP * 1.2, true))
 		if heli.landed:
 			heli.accept_input(int(b.bot_id), Vector4.ZERO)
-			heli.try_exit(int(b.bot_id))
+			heli.try_exit(int(b.bot_id),trip.destination if driving and not trip.returning else Vector3.INF)
 			if heli.occupant == 0:
 				b["pos"] = b.proxy.global_position
 				b["path"] = []
@@ -814,6 +846,9 @@ func _restore_journey(manager, heli) -> void:
 			if index < 0 or index >= trip.road.size() or index == (trip.road.size()-1 if trip.returning else 0) \
 					or not trip.has("reverse") or not trip.has("stopped") or heli.occupant != 0:
 				return
+	elif heli is Airstrip.Cessna:
+		if trip.get("stage") not in ["board","taxi","takeoff","cruise","final","rollout","park","ashore"]:
+			return
 	elif trip.get("stage") not in ["board","climb","cruise","descend","ashore"]:
 		return
 	trip["aircraft_id"] = heli.boat_id
@@ -839,7 +874,7 @@ func _restore_journey(manager, heli) -> void:
 	if aboard:
 		# A live flight restarts at the previous pad. A save between touchdown
 		# and disembarking already has the aircraft on the destination pad.
-		if not heli.road_vehicle and (trip.get("stage") != "descend" or heli.global_position.distance_to(trip.get("site", Vector3.INF)) > 3.0):
+		if not heli.road_vehicle and (trip.get("stage") not in ["descend","park"] or heli.global_position.distance_to(trip.get("site", Vector3.INF)) > 3.0):
 			trip["stage"] = "board"
 		trip["stage_age"] = 0.0
 	else:

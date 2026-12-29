@@ -13,7 +13,7 @@ from mathutils import Vector
 
 
 OUT = Path(__file__).resolve().parents[2] / "assets/models/environment/field_camp"
-CONCRETE, FRAME, STUD, REFLECTOR, HAZARD, SIGN, GLASS, WOOD, RUBBER, GRIT, CHART = range(11)
+CONCRETE, FRAME, STUD, REFLECTOR, HAZARD, SIGN, GLASS, WOOD, RUBBER = range(9)
 pieces = []
 kit = []
 
@@ -49,7 +49,7 @@ def spar(a, b, width):
     part(FRAME, points, [(i, (i+1) % 4, (i+1) % 4 + 4, i+4) for i in range(4)])
 
 
-def finish_mesh(name, foliage=False):
+def finish_mesh(name):
     data = bpy.data.meshes.new(name)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.new("Metres")
@@ -64,18 +64,13 @@ def finish_mesh(name, foliage=False):
             edges = {e for v in verts for e in v.link_edges}
             bmesh.ops.bevel(bm, geom=list(edges) + verts, offset=bevel, segments=1, affect="EDGES")
         group = [face for face in bm.faces if face not in old]
-        if not foliage:
-            bmesh.ops.recalc_face_normals(bm, faces=group)
+        bmesh.ops.recalc_face_normals(bm, faces=group)
         bm.normal_update()
         for face in group:
             nx, ny, nz = face.normal
             for loop in face.loops:
                 x, y, z = loop.vert.co
-                if foliage:
-                    u, v = x, z
-                elif material == CHART:
-                    u, v = .5 + x/3.68, .5 + (z-2.13)/1.84
-                elif material == SIGN:
+                if material == SIGN:
                     # The sign has the same proportions on the two sides of a gate.
                     u = .5 + (x + (.34 if name == "Portal" else 0)) * (1 if ny < 0 else -1) / (2.06 if name == "Portal" else 1.48)
                     v = .5 + (z - (1.118 if name == "Portal" else 3.94)) / (.77 if name == "Portal" else .54)
@@ -163,8 +158,7 @@ def tent():
     for x in (-.27, -.137, 0, .137, .27):
         box(FRAME, (x, 3.513, 4.464), (.014, .142, .021))
     box(FRAME, (0, 3.453, 4.407), (.582, .026, .178))
-    # Fit between the three pairs of windows. Keep the chart behind the
-    # rear collider and the lamp above the ceiling used by gameplay.
+    # The arches fit between the three pairs of windows.
     drum(FRAME, (0, 5.48, -1.27), .048, 10.85)
     for z in (-5.98, -2.83, .22, 3.36):
         for side in (-1, 1):
@@ -182,15 +176,16 @@ def tent():
         box(FRAME, (i*.18, 3.241, .22), (.017, .145, .224))
     for z in (.10, .34):
         box(FRAME, (0, 3.179, z), (1.16, .026, .028))
-    box(WOOD, (0, 2.13, -6.50), (3.99, 2.08, .074), .025)
-    box(CHART, (0, 2.13, -6.45), (3.68, 1.84, .008))
-    for x in (-1.905, 1.905):
-        box(FRAME, (x, 2.13, -6.48), (.085, 2.13, .105))
-        for y in (1.17, 3.09):
-            drum(STUD, (x, y, -6.42), .025, .023)
-    for x in (-1.69, -.2, .2, 1.69):
-        box(FRAME, (x, 3.025, -6.441), (.093, .135, .024), .009)
-        drum(STUD, (x, 3.055, -6.423), .015, .021)
+    # Bolt the backing to the rear arch, not behind the wall collider.
+    # MilitaryCamp hangs the shared 3 x 1.75 m print under the four clips.
+    box(WOOD, (0, 1.90, -5.85), (3.30, 2.0, .074), .025)
+    for y, span in ((1.10, 7.63), (2.70, 6.40)):
+        box(FRAME, (0, y, -5.931), (span, .085, .105))
+        for x in (-1.57, 1.57):
+            drum(STUD, (x, y, -5.807), .025, .023)
+    for x in (-1.34, -.2, .2, 1.34):
+        box(FRAME, (x, 2.796, -5.797), (.093, .135, .04), .009)
+        drum(STUD, (x, 2.826, -5.773), .015, .021)
     finish_mesh("Badge")
 
     rng = Random(53)
@@ -204,43 +199,23 @@ def tent():
     finish_mesh("Duckboard")
 
 
-def cover():
-    rng = Random(996)
-    for i in range(30):
-        a = i*2.4
-        t = (i/30)**.65
-        d = Vector((cos(a), 0, sin(a)))
-        w = Vector((-sin(a), 0, cos(a)))*rng.uniform(.012, .029)
-        start = d*(t*.093) + Vector((0, -.082, 0))
-        h = rng.uniform(.76, 1.06)*(1-.57*t*t)
-        mid = d*(t*.247) + Vector((0, h*.63, 0))
-        tip = d*(t*.508) + Vector((0, h, 0)) + w*rng.uniform(-4, 4)
-        part(0, [start-w, start+w, mid-w*.68, mid+w*.68, tip],
-             [(0, 1, 3, 2), (2, 3, 4)], shade=rng.uniform(.61, 1.33))
-        if i < 4:
-            part(1, [tip-w*.6, tip+w*.6, tip+(tip-mid)*.43], [(0, 1, 2)])
-    finish_mesh("Tussock", True)
-
-    for i, size in enumerate([.41, .232, .135, .085, .068, .05, .037]):
-        a = 2.4*i
-        centre = Vector((cos(a), 0, sin(a))) * (.0 if not i else rng.uniform(.36, .61))
-        points = []
-        for y, r in [(-.24, .78), (.15, 1.), (.53, .64)]:
-            for j in range(6):
-                angle = j*pi/3 + y*.47
-                points.append(centre+Vector((cos(angle)*r*rng.uniform(.8, 1.13),
-                                            y+rng.uniform(-.13, .13), sin(angle)*r*.78))*size)
-        part(GRIT, points, [range(6), range(12, 18)] +
-             [(k+j, k+(j+1) % 6, k+(j+1) % 6+6, k+j+6)
-              for k in (0, 6) for j in range(6)], shade=rng.uniform(.67, 1.22))
-    finish_mesh("Scree")
+def scree():
+    # The cave renderer also takes its small rocks from this module.
+    bpy.ops.import_scene.gltf(filepath=str(OUT.parents[1] / "props/shore/shore_pebbles_a.glb"))
+    stones = bpy.data.objects["PebblePatch"]
+    stones.name = "Scree"
+    for vertex in stones.data.vertices:
+        vertex.co *= 1.25
+        vertex.co.z *= 1.45
+    kit.append(stones)
 
 
 if __name__ == "__main__":
     bpy.ops.object.select_all(action="DESELECT")
     wall()
     tent()
-    cover()
+    scree()
+    bpy.ops.object.select_all(action="DESELECT")
     for module in kit:
         module.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(OUT / "field_camp.glb"), use_selection=True,

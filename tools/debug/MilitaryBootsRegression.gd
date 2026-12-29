@@ -93,21 +93,44 @@ func _check_trouser_items(remote: Actor) -> void:
 		pickup.free()
 	catalog.free()
 
-func _check_collar(actor: Actor, calf_name: String) -> void:
-	var boot: MeshInstance3D = actor._survival_cloth_nodes["military_boots"]
+func _check_collar(actor: Actor, calf_name: String, boot_name := "military_boots") -> void:
+	var boot: MeshInstance3D = actor._survival_cloth_nodes[boot_name]
 	var calf := boot.get_parent().get_node(calf_name) as MeshInstance3D
 	check(boot.visible and calf.visible, "Missing boot or " + calf_name)
+	check(calf.get_aabb().position.y < boot.get_aabb().end.y, calf_name + " ends above " + boot_name)
+	for part in ["Body_feet", "Desnudo_feet", "Shoes"]:
+		check(not boot.get_parent().get_node(part).visible, boot_name + " exposes " + part)
 	var shell := boot.mesh.generate_triangle_mesh()
 	# The foot is hidden, but both lower-leg donors continue into the shaft.
 	# Neither one's ankle edges may cross the leather at the tongue or sides.
 	var faces := calf.mesh.get_faces()
+	if boot_name == "cloth_feet" and calf_name in ["Body_legs", "Desnudo_legs"]:
+		# The ankle cut must sit over the lining, not look through to the
+		# back of the outer leather when the heel lifts.
+		var cut := calf.get_aabb().position.y
+		for point in faces:
+			if is_equal_approx(point.y, cut) and shell.intersect_segment(point, point + Vector3.DOWN * .08).is_empty():
+				check(false, "Open lining below " + calf_name + " at " + str(point))
+				return
 	for i in range(0, faces.size(), 3):
 		for j in 3:
 			var a := faces[i + j]
 			var b := faces[i + (j + 1) % 3]
 			if minf(a.y, b.y) < boot.get_aabb().end.y and not shell.intersect_segment(a, b).is_empty():
-				check(false, calf_name + " intersects boot at " + str(a))
+				check(false, calf_name + " intersects " + boot_name + " at " + str(a))
 				return
+
+func _check_shorts(actor: Actor) -> void:
+	# Both the starter and fitted calves must overlap the hem. Detached
+	# pieces higher up on the thigh showed through the fabric mid-stride.
+	var shorts: MeshInstance3D = actor._survival_body_nodes["Bottoms"]
+	var calf := actor._find_mesh_in_third_person("Body_legs")
+	var fabric := shorts.mesh.get_aabb()
+	var skin := calf.mesh.get_aabb()
+	var overlap := skin.end.y - fabric.position.y
+	check(shorts.visible and calf.visible and skin.position.y < fabric.position.y
+		and overlap > 0 and overlap < fabric.size.y * .25,
+		"Calves must end inside the lower hem: " + str(actor._equipped_slots.get("feet", "")))
 
 func _check_changes() -> void:
 	var world := Node3D.new()
@@ -115,9 +138,20 @@ func _check_changes() -> void:
 	current_scene = world
 	var actor := Actor.new()
 	world.add_child(actor)
+	_check_shorts(actor)
 	actor.equip_clothing("Botas militares")
 	_check_collar(actor, "Body_legs")
+	_check_shorts(actor)
+	actor.equip_clothing("Botas survival")
+	_check_collar(actor, "Body_legs", "cloth_feet")
+	var leather := actor._survival_cloth_nodes["cloth_feet"] as MeshInstance3D
+	var material := leather.get_active_material(0) as StandardMaterial3D
+	check(material != null and not material.grow, "Split normals open the survival boot sole when inflated")
+	actor.equip_clothing("Botas de monta\u00f1a")
+	_check_collar(actor, "Body_legs", "autumn_boots")
 	actor.unequip_clothing("Pantalones")
+	_check_collar(actor, "Desnudo_legs", "autumn_boots")
+	actor.equip_clothing("Botas militares")
 	_check_collar(actor, "Desnudo_legs")
 	actor.unequip_clothing("Botas militares")
 	actor.equip_clothing("Pantalones militares")
@@ -131,6 +165,8 @@ func _check_changes() -> void:
 		actor.equip_clothing(other)
 		check(not boots.visible and pants.visible and pants.mesh != wide, "Military cuff retained with " + other)
 		check(pants.mesh.get_aabb().position.y > 0.15, "Trousers have their own toes with " + other)
+		if other != "Zapatillas":
+			_check_collar(actor, "soldier_legs", PlayerController.SURVIVAL_CLOTHING[other].mesh)
 	actor.unequip_clothing("Zapatillas")
 	check(pants.mesh == original and actor._find_mesh_in_third_person("Desnudo_feet").visible,
 		"Bare ankles must recover the low hem and visible feet")
@@ -144,6 +180,11 @@ func _check_changes() -> void:
 	remote.puppet_apply_visuals("", "", "")
 	check(remote._equipped_slots.is_empty() and remote._find_mesh_in_third_person("Desnudo_feet").visible
 		and not remote._survival_body_nodes["Shoes"].visible, "First empty snapshot kept starter clothes")
+	remote.puppet_apply_visuals("Pantalones,Botas de monta\u00f1a,Chaqueta camuflaje,Chaleco t\u00e1ctico", "", "Mochila militar")
+	_check_collar(remote, "Body_legs", "autumn_boots")
+	_check_shorts(remote)
+	remote.puppet_apply_visuals("Camiseta,Botas de piel|zorro", "", "")
+	_check_collar(remote, "Desnudo_legs", "cloth_feet")
 	_check_trouser_items(remote)
 	for item in ["Pantalones camuflaje", "Pantalones de senderismo", "Pantalones cargo con rodilleras"]:
 		remote.puppet_apply_visuals("Camiseta,Botas militares," + item, "", "")

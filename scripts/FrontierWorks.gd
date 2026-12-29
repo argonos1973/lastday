@@ -1,6 +1,7 @@
 extends RefCounted
 ## Instantiated on clients only. Keep a mesh reference, not a second copy of
 ## every building or an off-tree node hierarchy per streaming sector.
+const Heritage = preload("res://scripts/Heritage.gd")
 const FILE := "res://assets/models/environment/frontier_works.glb"
 const AIRFIELDS := "res://assets/models/environment/airfields.glb"
 const MINE := "res://assets/models/environment/la_veta.glb"
@@ -19,22 +20,37 @@ static func _load_kit() -> void:
 	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	glass.albedo_color = Color(.35,.59,.67,.28)
 	glass.roughness = .16
-	for file: String in [FILE,AIRFIELDS,MINE]:
+	# The fitted terminal, control house and tents share the apron kit's sockets.
+	for file: String in [AIRFIELDS,FILE]:
 		_read_kit(file,finish,glass)
 
-static func _read_kit(file: String, finish: Material, glass: Material) -> void:
+static func _read_kit(file: String, finish: Material = null, glass: Material = null) -> void:
 	var kit: Node = load(file).instantiate()
 	for part: MeshInstance3D in kit.find_children("*","MeshInstance3D",true,false):
+		Heritage.share_maps(part.mesh)
 		_meshes[str(part.name)] = part.mesh
+		if not finish:
+			continue
 		for surface in part.mesh.get_surface_count():
 			var mat := part.get_active_material(surface) as StandardMaterial3D
+			# UV2 and vertex paint encode finishes on kit parts only. Never
+			# overwrite the photographed albedo, normals or glazing of a scan.
+			if mat.albedo_texture != null:
+				mat.vertex_color_use_as_albedo = false
+				continue
 			var clear := mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 			part.mesh.surface_set_material(surface,glass if clear else finish)
 	kit.free()
 
 static func mesh(key: String) -> Mesh:
-	if _meshes.is_empty():
-		_load_kit()
+	if key in ["AirFreight", "ApronFlood", "WindCone"]:
+		return Heritage.mesh("lince", key)
+	if not _meshes.has(key):
+		# The mine uses the original materials, including the lamp's untextured glass.
+		if key.begins_with("Pit") or key in ["OreTub", "OreChute", "VentStation"]:
+			_read_kit(MINE)
+		else:
+			_load_kit()
 	return _meshes[key]
 
 static func place(parent: Node3D, key: String, at: Vector3, yaw := 0.0, distance := 900.0) -> MeshInstance3D:

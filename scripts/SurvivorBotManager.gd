@@ -685,7 +685,9 @@ func _ground_y(x: float, z: float, from_y: float = -INF) -> float:
 	var hit := w3d.direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
 		var hy := float((hit["position"] as Vector3).y)
-		if hy >= ty - 0.05 and hy <= from_y + 1.15:
+		# The sky ray can hit the roof of a multi-storey shell on a local host.
+		# A walkable floor within reach takes precedence over that overhead hit.
+		if hy >= ty - 0.05 or (ty > q.from.y and hit.normal.y > 0.42):
 			return hy - 0.025
 	return ty
 
@@ -3041,7 +3043,7 @@ func _tick_bot(b: Dictionary, delta: float) -> void:
 			_stop_bot_motion(b)
 			_tick_loot_pickup(b, loot_action, delta)
 		else:
-			var approach:=preload("res://scripts/CoastMilitary.gd").loot_approach(str(loot_action.get("id","")),lpos)
+			var approach := _loot_approach(str(loot_action.get("id","")),lpos)
 			var loot_dist := Vector2(proxy.global_position.x - approach.x, proxy.global_position.z - approach.z).length()
 			if not roof_wary and loot_dist > 30.0:
 				# Botin lejano (isla, cadaver propio): el sprint continuo se
@@ -3663,6 +3665,12 @@ func _explore_pois() -> Array:
 			_poi_cache.append({"pos":NorthPass.MINE+level,"kind":"wild"})
 		var garage := NorthPass.Airbase.GARAGE
 		_poi_cache.append({"pos":NorthPass.Airbase.ORIGIN+Vector3(garage.x,0,garage.y),"kind":"military"})
+		for gate: Vector3 in NorthPass.Airbase.JUNCTIONS:
+			_poi_cache.append({"pos":NorthPass.Airbase.ORIGIN+NorthPass.Airbase.guard(gate),"kind":"military"})
+		for bay: Vector2 in NorthPass.Airbase.DEPOTS:
+			_poi_cache.append({"pos":NorthPass.Airbase.ORIGIN+Vector3(bay.x,0,bay.y),"kind":"military"})
+		for i in NorthPass.Airbase.PADS.size():
+			_poi_cache.append({"pos":NorthPass.Airbase.pad(i)+Vector3.BACK*NorthPass.Airbase.HANGAR_Z,"kind":"military"})
 		for tent: Vector3 in NorthPass.Airbase.TENTS:
 			_poi_cache.append({"pos":tent,"kind":"military"})
 		for stop: Vector3 in NorthPass.High.BENCHES:
@@ -3672,8 +3680,12 @@ func _explore_pois() -> Array:
 	if world.get("south_nav") != null:
 		for i in South.Roads.STOPS.size():
 			_poi_cache.append({"pos":SouthSites.hut(i),"kind":"house"})
-		for p: Vector3 in [SouthSites.TERMINAL,SouthSites.MILL,SouthSites.BARRACKS]:
+		for p: Vector3 in [SouthSites.TERMINAL,SouthSites.BARRACKS]+SouthSites.BAYS:
 			_poi_cache.append({"pos":p,"kind":"house"})
+		for i in SouthSites.HANGARS.size():
+			_poi_cache.append({"pos":SouthSites.hangar_at(i),"kind":"house"})
+		for i in SouthSites.BLOCKS.size():
+			_poi_cache.append({"pos":SouthSites.block_frame(i)*SouthSites.GALLERY_STOCK,"kind":"house"})
 		for tent: Vector3 in SouthSites.TENTS:
 			_poi_cache.append({"pos":tent,"kind":"military"})
 		for i in South.Roads.FISHING.size():
@@ -3736,7 +3748,12 @@ func _explore_pois() -> Array:
 			_poi_cache.append({"pos":p,"kind":"wild"})
 		for i in EC.Supplies.OUTER.size():
 			_poi_cache.append({"pos":EC.Supplies.hut(i),"kind":"house"})
-		_poi_cache.append({"pos":EC.Supplies.Lighthouse.origin()+Vector3(-7,.08,5.6),"kind":"house"})
+		var keeper = EC.Supplies.Lighthouse
+		_poi_cache.append({"pos":keeper.origin()+keeper.HUT_SHIFT+Vector3(-7,.08,3.5),"kind":"house"})
+		_poi_cache.append({"pos":keeper.stair_route().points.back(),"kind":"tower"})
+	if "_hut_portals" in world:
+		for portal: Dictionary in world._hut_portals:
+			_poi_cache.append({"pos":portal.pos,"kind":"house"})
 	# La torre militar es un POI con altura: la ruta en caracol de sus
 	# escaleras la guarda el mundo en _watchtower_climb.
 	var wtc = world.get("_watchtower_climb")
@@ -4097,7 +4114,7 @@ func _abandon_unreachable_goal(b: Dictionary, goal: Vector3, nav_reason: String 
 	var sl_pos := _loot_entry_pos(sl)
 	var sl_id := str(sl.get("id", ""))
 	if not sl.is_empty() and (sl_pos.distance_squared_to(goal) < 4.0 or
-			preload("res://scripts/CoastMilitary.gd").loot_approach(sl_id, sl_pos).distance_squared_to(goal) < 4.0):
+			_loot_approach(sl_id, sl_pos).distance_squared_to(goal) < 4.0):
 		if not sl_pos.is_equal_approx(goal):
 			kept.append({"pos": sl_pos, "until": now_s + 240.0})
 		if sl_id.begins_with("death_loot_%d_" % int(b.get("bot_id", 0))):
@@ -8326,6 +8343,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.drag_coeff = drag if drag >= 0.0 else _bot_projectile_drag(item_name)
 	projectile.launch_speed = speed
 	projectile.set_meta("shotgun",item_name==PlayerController.Shotgun.NAME)
+	projectile.break_glass = item_name in PlayerController.Shotgun.GUNS
 	projectile.align_flight = item_name.begins_with("Flecha") or item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]
 	projectile.spin_speed = 22.0 if is_bola else 0.0
 	(world as Node3D).add_child(projectile)
@@ -9079,7 +9097,7 @@ func _tick_teammate_behavior(b: Dictionary, leader: Node3D, delta: float) -> voi
 			var grab_limit := 4.0 if leader_moving else idle_grab
 			if d_nl <= grab_limit and absf(cur.y - lp.y) <= 1.8 and dist <= 20.0 \
 					and (not leader_inside or _pos_in_house_bounds(lp)):
-				_move_bot_towards(b, lp, 4.2, delta, "walk")
+				_move_bot_towards(b, _loot_approach(nearby_loot.id,lp), 4.2, delta, "walk")
 				return
 		if not leader_moving and not leader_inside and _bot_escort_patrol(b, leader, delta):
 			return
@@ -13716,6 +13734,13 @@ func _tick_bot_climb(b: Dictionary, delta: float) -> void:
 	else:
 		b["climb_i"] = ni2
 
+func _loot_approach(id: String, pos: Vector3) -> Vector3:
+	if (id.begins_with("frontier_") or id.begins_with("ferrera_")) and world != null and "world_actions_by_id" in world:
+		var slot: WorldAction = world.world_actions_by_id.get(id)
+		if is_instance_valid(slot):
+			return slot.get_meta(&"bot_approach",pos)
+	return preload("res://scripts/CoastMilitary.gd").loot_approach(id,pos)
+
 func _loot_entry_pos(entry: Dictionary) -> Vector3:
 	var p = entry.get("pos", Vector3.ZERO)
 	if p is Vector3:
@@ -13973,11 +13998,10 @@ func _broadcast_bot_loot(id: String, spawns: Array, pos: Vector3) -> void:
 func _bot_can_reach_loot(from: Vector3, pos: Vector3) -> bool:
 	if Vector2(from.x-pos.x,from.z-pos.z).length() > 2.1 or absf(from.y-pos.y) > 1.8:
 		return false
-	# Raised supply chests are almost a metre above the aisle. Don't
-	# stop at a flat 2.1 m when the server measures the full hand-off.
-	if (NorthPass.Airbase.Field.in_tents(pos,NorthPass.Airbase.TENTS) \
-			or NorthPass.Airbase.Field.in_tents(pos,SouthSites.TENTS) or NorthPass.inside_gallery(pos)) \
-			and from.distance_squared_to(pos)>4.0:
+	# The authority checks the full distance to indoor pickups, including
+	# shelf height. A flat 2.1 m stop leaves a bot outside the claim radius.
+	if from.distance_squared_to(pos)>4.0 and world != null and world.has_method("_is_player_in_house") \
+			and world._is_player_in_house(pos):
 		return false
 	if _wall_between(from,pos):
 		return false
@@ -15287,16 +15311,16 @@ func _bot_has_fishing_rod(proxy: Node3D) -> bool:
 func _bot_wear_fishing_rod(proxy: Node3D) -> void:
 	var inv: Array = proxy.get_meta("saved_inventory", [])
 	for it in inv.duplicate():
-		if it is Dictionary and str(it.get("type", "")) == "tool_fishing":
+		if it is Dictionary and str(it.get("type", "")) == "tool_fishing" and float(it.get("durability", 3.0)) > 0:
 			it["durability"] = float(it.get("durability", 3.0)) - 3.0
 			if float(it["durability"]) <= 0.0:
 				inv.erase(it)
 			break
 	proxy.set_meta("saved_inventory", inv)
 
-func _bot_fish_resolve(b: Dictionary) -> void:
+func _bot_fish_resolve(b: Dictionary, caught: bool) -> void:
 	var proxy: Node3D = b["proxy"]
-	if randf() < BOT_FISH_CHANCE:
+	if caught:
 		var inv: Array = proxy.get_meta("saved_inventory", [])
 		var entry := {"name": "Pez crudo", "type": "food", "weight": 0.55, "quantity": 1, "use_value": 24.0}
 		# Sin hueco el pez cae a sus pies, igual que al jugador en la orilla.
@@ -15313,6 +15337,11 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 	var fishing_boat = world.occupied_boat(int(b["bot_id"])) if world.has_method("occupied_boat") else null
 	if fishing_boat!=null and not fishing_boat.occupant_standing:
 		return false
+	var deck_cast: bool = fishing_boat != null and fishing_boat.has_method("fishing_water_point")
+	if deck_cast:
+		var forward := Vector3.FORWARD.rotated(Vector3.UP, float(b.rot))
+		if not fishing_boat.fishing_water_point(proxy.global_position, forward).is_finite():
+			return false
 	b["fish_cd"] = maxf(0.0, float(b.get("fish_cd", 0.0)) - delta)
 	var st: Dictionary = b.get("_fish_state", {})
 	if not st.is_empty():
@@ -15335,9 +15364,13 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		b["held_item"] = rod_wait
 		proxy.set_meta("saved_held_item", rod_wait)
 		if float(st["t"]) >= BOT_FISH_WAIT_SEC:
+			if not st.has("bite"):
+				st.bite = randf() < BOT_FISH_CHANCE
+			if deck_cast and st.bite and float(st.t) < BOT_FISH_WAIT_SEC + PlayerController.FISHING_REEL_DURATION:
+				return true
 			b["_fish_state"] = {}
 			b["fish_cd"] = BOT_FISH_COOLDOWN_SEC
-			_bot_fish_resolve(b)
+			_bot_fish_resolve(b, st.bite)
 		return true
 	if float(b["fish_cd"]) > 0.0:
 		return false
@@ -15353,10 +15386,10 @@ func _bot_try_fish(b: Dictionary, delta: float) -> bool:
 		return false
 	if _bot_item_count(proxy, "Pez crudo") >= BOT_FISH_MAX_RAW:
 		return false
-	if not _bot_has_fishing_rod(proxy):
-		return false
 	if fishing_boat==null and boat_travel.try_fishing_trip(self,b):
 		return true
+	if not _bot_has_fishing_rod(proxy):
+		return false
 	var wp: Vector3=proxy.global_position if fishing_boat!=null else boat_travel.fishing_shore(self,b)
 	if wp==Vector3.INF:
 		wp=_nearest_water_pos(proxy.global_position, b)
@@ -15621,6 +15654,12 @@ func _bot_tower_routes() -> Array:
 	return routes
 
 func _bot_tower_at(pos: Vector3, elevated_only: bool = false) -> Dictionary:
+	if absf(pos.x-BoatTravel.Coast.Supplies.Lighthouse.SITE.x)<5 and world is Node and world.has_node("LighthouseCollision"):
+		return BoatTravel.Coast.Supplies.Lighthouse.stair_at(pos,elevated_only)
+	if absf(pos.z-SouthSites.TOWN.z)<95 and world != null and world.get("south_sites") != null:
+		var gallery: Dictionary = world.south_sites.gallery_at(pos,elevated_only)
+		if not gallery.is_empty():
+			return gallery
 	if world != null and "_control_towers" in world:
 		for tower: Dictionary in world._control_towers:
 			# Keep the bottom landing on the return route. The apron grid
@@ -15928,6 +15967,8 @@ func _bot_tent_defs() -> Array:
 	var yaw := deg_to_rad(HighMountainZone.BASE_YAW_DEG)
 	out.append({"id":"summit_tent_a", "pos":summit + HighMountainZone.TENT_A_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw + PI * .5})
 	out.append({"id":"summit_tent_b", "pos":summit + HighMountainZone.TENT_B_OFFSET.rotated(Vector3.UP, yaw), "yaw":yaw - PI * .5})
+	if "_hut_portals" in world:
+		out.append_array(world._hut_portals)
 	if is_instance_valid(world.get("east_rowboat")):
 		for tent: Dictionary in preload("res://scripts/CoastMilitary.gd").tents():
 			out.append({"id":tent.id,"pos":tent.pos,"yaw":deg_to_rad(tent.yaw)})
@@ -15961,15 +16002,23 @@ func _resolve_tent_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
 	if not cur_tent.is_empty() and (goal_tent.is_empty() or str(cur_tent.get("id", "")) != str(goal_tent.get("id", ""))):
 		var lc0: Vector3 = cur_tent.get("local", Vector3.ZERO)
 		var depth:=float(cur_tent.get("half_d",6.0))
-		if absf(lc0.x) > 1.45 or lc0.z < depth-1.3:
-			return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, depth-.8))
-		return _bot_tent_world(cur_tent, Vector3(0.0, lc0.y, depth+2.3))
+		var x := float(cur_tent.get("door_x",0.0))
+		if absf(lc0.x-x) > minf(1.45,float(cur_tent.get("gap_half",2))-.42) or lc0.z < depth-1.3:
+			return _bot_tent_world(cur_tent, Vector3(x,lc0.y,depth-.8))
+		var outside := _bot_tent_world(cur_tent, Vector3(x,lc0.y,depth+float(cur_tent.get("porch",2.3))))
+		if cur_tent.has("porch"):
+			outside.y = _ground_y(outside.x,outside.z)
+		return outside
 	if not goal_tent.is_empty() and (cur_tent.is_empty() or str(cur_tent.get("id", "")) != str(goal_tent.get("id", ""))):
 		var lg0 := (cur - (goal_tent["pos"] as Vector3)).rotated(Vector3.UP, -float(goal_tent["yaw"]))
 		var depth:=float(goal_tent.get("half_d",6.0))
-		if lg0.z > depth-.35 and absf(lg0.x) <= 1.75:
-			return _bot_tent_world(goal_tent, Vector3(0.0, goal.y - (goal_tent["pos"] as Vector3).y, depth-1.6))
-		return _bot_tent_world(goal_tent, Vector3(0.0, .1, depth+2.4))
+		var x := float(goal_tent.get("door_x",0.0))
+		if lg0.z > depth-.35 and absf(lg0.x-x) <= minf(1.75,float(goal_tent.get("gap_half",2.2))-.42):
+			return _bot_tent_world(goal_tent, Vector3(x,0.0,depth-1.6))
+		var outside := _bot_tent_world(goal_tent, Vector3(x,.1,depth+float(goal_tent.get("porch",2.4))))
+		if goal_tent.has("porch"):
+			outside.y = _ground_y(outside.x,outside.z)
+		return outside
 	return goal
 
 func _resolve_building_interior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> Vector3:
@@ -16432,9 +16481,11 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 				return qw
 			if not is_open or along < -0.25 or across > 0.65 or along > 3.0:
 				return Vector3(dc.x + out_dir.x * 2.4, cur.y, dc.z + out_dir.y * 2.4)
-			if along > -0.8:
+			if absf((p_goal - Vector2(dc.x,dc.z)).dot(side_dir)) <= .65:
 				return goal
-			return goal
+			# Aim through the opening, not diagonally at loot by the side
+			# wall. The outdoor grid otherwise steers back into the jamb.
+			return Vector3(dc.x + out_dir.x * BOT_PORTAL_ENTER_ALONG, cur.y, dc.z + out_dir.y * BOT_PORTAL_ENTER_ALONG)
 		# Saliendo de la casa al exterior: alinearse primero con el vano interior
 		# y cruzar recto hacia fuera.
 		if not is_open or across > 0.65 or along < -1.8:
@@ -16464,7 +16515,8 @@ func _building_exterior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 			if blk is Dictionary and blk.has("house_bounds") and int(blk.get("city_building_index",-1)) < 0:
 				shapes.append({"origin":Vector3.ZERO,"yaw":0.0,"bounds":blk.house_bounds})
 	for tent in _bot_tent_defs():
-		shapes.append({"origin": tent["pos"], "yaw": float(tent["yaw"]), "bounds": Rect2(-4.5, -6.0, 9.0, 12.0)})
+		var half := Vector2(tent.get("half_w",4.5),tent.get("half_d",6.0))
+		shapes.append({"origin":tent.pos, "yaw":tent.yaw, "bounds":Rect2(-half,half*2)})
 	for def in CityBlock.BUILDINGS:
 		var fp: Vector2 = def.get("footprint",Vector2(6,6))
 		shapes.append({"origin":CityExpansion.CENTER+def.position,"yaw":float(def.get("yaw",0.0)),"bounds":Rect2(-fp,fp*2.0)})
@@ -16550,7 +16602,7 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 		var half_d:=float(tent.get("half_d",6.0))+.3
 		var rect := Rect2(-half_w, -half_d, half_w*2, half_d*2)
 		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect,
-				[{"edge": 2, "at": 0.0, "half": float(tent.get("gap_half",2.0))}]):
+				[{"edge":2,"at":float(tent.get("door_x",0.0)),"half":float(tent.get("gap_half",2.0))}]):
 			return true
 	if world != null and ("wildlife_blockers" in world):
 		for blk in world.wildlife_blockers:
@@ -16833,7 +16885,7 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	# Single-level lodges, like the karst, use a walking grid even under
 	# a roof. Bypassing it sends the return leg through a bed or wall.
 	var in_building_3d: bool = on_tower or (_is_in_any_building_3d(cur) and not SouthCaves.inside(cur) and not West.contains(cur) and not South.contains(cur) \
-			and not NorthPass.Airbase.Field.in_tents(cur,NorthPass.Airbase.TENTS) \
+			and not NorthPass.Airbase.inside(cur.x,cur.z) \
 			and not NorthPass.inside_gallery(cur) and not NorthPass.High.sheltered(cur) and coastal_island<=BoatTravel.Coast.INNER.size()) \
 		or (goal != road_goal and flat_dist <= 8.5 and not _wall_between(cur, goal))
 	# Inercia como un jugador: tras una pausa >0.5 s arranca desde parado, sin
@@ -17485,8 +17537,13 @@ func _bot_weather_observation() -> Dictionary:
 enum WeatherCover { EXPOSED, ROOF_ONLY, SHELTERED }
 
 func _bot_weather_cover(b: Dictionary, pos: Vector3) -> WeatherCover:
-	if world.has_method("occupied_vehicle") and world.occupied_vehicle(int(b.get("bot_id", 0))) != null:
+	var id := int(b.get("bot_id", 0))
+	if world.has_method("occupied_vehicle") and world.occupied_vehicle(id) != null:
 		return WeatherCover.SHELTERED
+	if b.has("_boat_journey") and world.has_method("occupied_boat"):
+		var ship = world.occupied_boat(id)
+		if is_instance_valid(ship) and ship.has_method("is_sheltered"):
+			return WeatherCover.SHELTERED if ship.is_sheltered(ship.to_local(pos)) else WeatherCover.EXPOSED
 	if _bot_at_own_built_shelter(b, pos):
 		return WeatherCover.SHELTERED
 	if world.has_method("_is_near_built_shelter") and world._is_near_built_shelter(pos):
@@ -17852,7 +17909,7 @@ func _bot_survival_tick(b: Dictionary, delta: float) -> void:
 	st.wetness = clampf(effective_wet, 0.0, 1.0)
 	var sleeping := bool(b.get("sleeping", false))
 	var anim_now := str(b["anim"])
-	var moving: bool = (anim_now in ["walk", "run"] or (aboard!=null and aboard.rowing)) and not sleeping
+	var moving: bool = (anim_now in ["walk", "run", "stairs"] or (aboard!=null and aboard.rowing)) and not sleeping
 	var sprinting: bool = anim_now == "run" and not sleeping
 	var carry_ratio := _bot_carry_ratio(b)
 	var sun := 1.0 - (float(dc.get("weather_darkness")) if dc != null else 0.0)
@@ -25362,7 +25419,7 @@ func _bot_try_fire_material_pickup(b: Dictionary, delta: float, radius: float, m
 	else:
 		b["sitting"] = false
 		b["crouching"] = false
-		_move_bot_towards(b, pos, 4.8, delta, "run")
+		_move_bot_towards(b, _loot_approach(entry.id,pos), 4.8, delta, "run")
 	return true
 
 # Busqueda dirigida de material de fuego al anochecer: va solo a por lo que

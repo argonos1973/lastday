@@ -6,37 +6,44 @@ and dropping an item from above the ridge need different height queries.
 
 ## Rebuilding the rock and foliage
 
-Use Godot 4.7 and Blender 4.2 from the project root. After changing the
-passages, spurs or hollow peaks, rebuild both rock resources together:
+Use Godot 4.7 and Blender 4.2 from the project root. Only after changing
+the passages, spurs or hollow peaks, rebuild both rock resources together:
 
 ```sh
 godot --headless --path . --script tools/debug/BakeSouthCaves.gd -- --blender
-blender --background --factory-startup --python-exit-code 1 \
-  --python tools/blender/create_cave_growth.py
-godot --headless --path . --import
 ```
 
 - `south_caves_collision.res` contains the rock, pierced slopes and section
   map used for navigation and shelter. `south_caves.res` holds the matching
   render tiles, thin floor and slope meshes. Only clients load the visuals.
 - `--blender` writes `build/tmp/south_caves.f32` before adding the cosmetic
-  floor. The generator fits stems and roots to those actual triangles. It
-  writes the packed, editable `outputs/Cuevas.blend` and exports only the six
-  plant meshes to `cave_growth.glb`. Save manual edits elsewhere before
-  regenerating. Do not export the reference rock, ground or cameras.
-- Keep the thickets visible at distance even when smaller fronds fade. The
-  ivy shader uses the active vertex colour and `cave_leaves.png`. None of
-  the foliage in the GLB has collision. Trees flanking the rock use the
-  normal harvest registry on both peers and an independent random seed.
+  floor: the two local mouth X/Z pairs followed by triangles (float32 XYZ).
+  Use the survey to refit the reference cliffs, roots and hanging plants in
+  `tools/blender/sources/cave_growth.blend`. The exporter does not place or
+  regenerate plants. The reference rock is not part of the GLB.
 
-The atlas is already in Git LFS. To rebuild it before running Blender, use
-Python with Pillow and the original [ambientCG LeafSet017](https://ambientcg.com/view?id=LeafSet017)
-2K JPG archive (CC0). The other scans are the project's Poly Haven `fern_02`,
-`grass_bermuda_01` and `periwinkle_plant` (CC0).
+Export the edited scenes independently, then import in Godot:
 
 ```sh
-python3 tools/blender/cave_atlas.py /path/to/LeafSet017_2K-JPG.zip
+tools/stamp_version.sh
+blender --background --factory-startup --python-exit-code 1 \
+  --python tools/blender/create_cave_growth.py
+blender --background tools/blender/sources/heritage/galeria.blend \
+  --python-exit-code 1 --python tools/blender/export_heritage.py
+godot --headless --path . --import
 ```
+
+- `cave_growth.glb` has three collections per mouth. `Thicket` keeps the
+  inner scan and its texture visible as far as the cliff. `Ivy` and
+  `Understory` use the cutout shader and the same `cave_leaves.png`, exported
+  from the packed `CaveLeaves` atlas. Keep `Canopy` active on those two
+  layers: it holds the leaf tints and shade baked against the reference
+  cliffs, not the cutout alpha. Keep the atlas and GLB together. The foliage
+  has no collision. Harvestable trees use the normal registry on both peers.
+- `heritage/galeria.glb` contains the six chambers, `Arcon` and two parts
+  with a shared hearth origin. `Hogar` is permanent; `Lena` belongs to the
+  finite fire action. Replacing burned fuel must not add a second stone ring.
+  See [asset credits](../THIRD_PARTY_ASSETS.md) for the scans and foliage.
 
 ## Verification
 

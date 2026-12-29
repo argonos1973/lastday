@@ -240,6 +240,8 @@ static func apply_saved_equipment_preview(model: Node3D, cfg: Dictionary) -> voi
 	var show_shoes := has_feet and (feet_item == "Zapatillas")
 	var show_cloth_feet := has_feet and (is_survival_feet or is_pelt_feet)
 	var show_military_feet := has_feet and is_military_feet
+	if show_soldier_torso:
+		MilitaryJacketsScript.fit_arms(model)
 	var meshes: Array = []
 	_collect_meshes(model, meshes)
 	for mi in meshes:
@@ -419,8 +421,6 @@ static func _apply_equipment_overrides(meshes: Array, items: Array) -> void:
 			m.visible = false
 
 static func _mat(m: MeshInstance3D, c: Color) -> void:
-	if m.name == "soldier_torso":
-		preload("res://scripts/MilitaryJackets.gd").fit_legacy_hem(m)
 	var kind := MaterialFactory.clothing_kind_for_mesh(str(m.name))
 	if not kind.is_empty():
 		var grow := -999.0
@@ -447,8 +447,6 @@ static func _make_camo_texture(base_color: Color = Color(0.25, 0.3, 0.15)) -> Te
 	return MaterialFactory.make_camo_texture(base_color)
 
 static func _mat_camo(m: MeshInstance3D, base_color: Color = Color(0.25, 0.3, 0.15)) -> void:
-	if m.name == "soldier_torso":
-		preload("res://scripts/MilitaryJackets.gd").fit_legacy_hem(m)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = _make_camo_texture(base_color)
 	mat.albedo_color = Color.WHITE
@@ -662,10 +660,7 @@ static func _add_preview_held(model: Node3D, item_name: String) -> void:
 		return
 	var node: Node3D = null
 	if item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]:
-		var prim := MaterialFactory.build_primitive_item_mesh(item_name)
-		if prim != null:
-			node = Node3D.new()
-			node.add_child(prim)
+		node = MaterialFactory.build_crafted_item(item_name)
 	else:
 		var packed := load(str(cfg["path"]))
 		if packed != null and packed is PackedScene:

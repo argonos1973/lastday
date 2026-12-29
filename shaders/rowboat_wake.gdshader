@@ -37,6 +37,17 @@ void fragment() {
 	float streak = texture(turbulence, vec2(across * .89, UV.y * .095) + eddy.xy * .23).g;
 	float density = eddy.z * .45 + fine.b * .46 + fine.a * .24 + lace * .29 + streak * .21;
 	float bubbles = smoothstep(.22, .71, density + tint.b * .12 - tint.g * .31);
+	if (breadth > 0.0) {
+		// Stretch bubbles along the track, with torn, irregular margins.
+		vec2 trail = vec2(across * .57, UV.y * .047) + .14 * eddy.yz;
+		float lane = texture(turbulence, trail).b;
+		float scatter = eddy.x * .85 + (lane - .5) * .70 + (fine.a - .5) * .48;
+		float arm = smoothstep(.04, .97, 1.0 - abs(across + scatter));
+		float broken = smoothstep(.23, .83, density + lane * .32 - tint.g * .34);
+		bubbles = mix(bubbles, broken, breadth);
+		shape = mix(shape, arm * (1.0 - smoothstep(.68, 1.0, abs(across))), breadth * .82);
+		shape *= mix(1., smoothstep(.10, .61, lane + eddy.z * .38 + (1.-abs(across)) * .25), breadth);
+	}
 	ALBEDO = mix(vec3(.16, .43, .43), vec3(1.05, 1.11, 1.12), bubbles);
 	BACKLIGHT = ALBEDO * .19;
 	ROUGHNESS = mix(.22, .62, bubbles);

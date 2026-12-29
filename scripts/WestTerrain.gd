@@ -19,12 +19,12 @@ const NZ := ROWS * TILE / STEP + 1
 const LIVE_NZ := int((GameConst.MOUNTAIN_SOUTH-ORIGIN.y)/STEP)+1
 const PASS := Vector3(-474, .1, -10)
 const STEPS := Vector3(-407, 18.45, -264)
-const TRAIL := [
+static var TRAIL := preload("res://scripts/RouteGrade.gd").fillets([
 	Vector2(-379,-240), Vector2(-381,-227), Vector2(-381,-214), Vector2(-387,-192),
 	Vector2(-444,-133), Vector2(-445,-122), Vector2(-452,-115), Vector2(-452,-101),
 	Vector2(-458,-95), Vector2(-458,-85), Vector2(-465,-78), Vector2(-466,-32),
 	Vector2(-472,-26), Vector2(-474,-10), Vector2(-508,-12), Vector2(-537,-16), Vector2(-640,-16),
-]
+],4)
 const DAM := Vector3(-3680, 53, 184)
 const RESERVOIR := 49.0
 const TAILWATER := 10.5

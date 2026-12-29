@@ -34,9 +34,19 @@ salir, vuelve a 291° y da marcha atrás hasta dejar libre el muelle.
 
 **Clic central** alterna la vista interior y exterior. **Mayús+L** controla
 las luces interiores. **0** oculta o recupera el panel de rumbo, velocidad
-y profundidad. Para pescar, ponte de pie mirando al agua en un costado o
-en la popa. Desde una escalerilla con agua libre, **Espacio** permite saltar
+y profundidad. Desde una escalerilla con agua libre, **Espacio** permite saltar
 al mar; vuelve a la escalerilla y pulsa **J** para subir con el barco parado.
+
+**Pesca en cubierta.** En popa hay dos cañas, una a cada lado del paso
+central. Acércate a un soporte y pulsa **F** para coger la caña. De pie,
+mira hacia mar abierto desde popa o desde un costado y pulsa **F** o haz
+clic izquierdo para lanzar. Espera sin moverte hasta recoger el sedal.
+**H** guarda la caña. Cada caña pertenece a quien la recoge: el soporte
+queda vacío también para los demás jugadores y al cargar la partida.
+
+La sonda del puente indica la profundidad bajo el barco. Para mirar por los
+prismáticos del puente o del camarote, suelta el timón, apunta al instrumento
+y pulsa **F**. La rueda cambia el aumento; **F** o **Esc** cierra la vista.
 
 ## Veleros del Muelle Este
 
@@ -180,8 +190,8 @@ Las manos siguen los mandos durante todo el recorrido del timón y los pies
 mantienen contacto con la bañera.
 
 Las velas se recogen cuando queda libre el timón. Un barco vacío queda
-amarrado. En este velero se navega sentado; los bots siguen utilizando las
-barcas de remo para pescar de pie.
+amarrado. En este velero se navega sentado. Para pescar de pie, los bots
+usan las barcas de remo o el Gelliswick.
 
 ## Comer y beber a bordo
 
@@ -191,8 +201,8 @@ con la derecha. La otra mano mantiene su apoyo. Al terminar, la mano vuelve
 a la rueda, la caña, la escota o el banco, según la plaza.
 Mientras dura el trago o el bocado el barco no responde a la caña ni a la
 escota, así que conviene hacerlo con rumbo libre o mar abierto.
-Esperanza keeps its seated sailing controls; Aurora allows weapons and tools
-after leaving its wheel.
+En el Esperanza se gobierna desde el asiento. En el Aurora puedes usar
+armas y herramientas después de soltar la rueda.
 
 En el Aurora se puede comer y beber de pie en cubierta o dentro del camarote.
 También se conserva la postura si estás sentado, agachado o tumbado.
@@ -222,9 +232,16 @@ y, cuando la proa entra en una ola, el golpe coincide con la salpicadura.
 
 ## Bots, guardado y multijugador
 
-Los bots pueden navegar en el Aurora y el Esperanza, además de usar las
-barcas de remo. Rodean el amarre de Salinas y dejan el Gelliswick para
-los jugadores. No puedes embarcar en un velero reservado por un bot.
+Los bots usan los veleros y las barcas de remo para viajar. En Salinas
+pueden salir a pescar en el **Gelliswick** si está libre y fondeado junto
+al muelle. Necesitan agua para volver y una caña propia o disponible a bordo.
+No puedes embarcar mientras un bot tenga reservado el barco.
+
+El bot embarca por la escalerilla, sube los dos tramos hasta la rueda y
+navega unos 72 m por el canal. Fondea, baja a popa para pescar y regresa
+al mismo muelle. Si cae la noche o corre peligro, vuelve antes. El puente
+y los camarotes protegen de la intemperie; la popa queda expuesta.
+Un reinicio conserva el peldaño o puesto, el lance y el desgaste de la caña.
 
 El servidor valida el puesto, el alcance y el ingrediente antes de completar
 la acción. En el pesquero y los dos veleros, el personaje desconectado permanece a bordo.
@@ -241,9 +258,11 @@ sin reutilizar identificadores temporales de conexión como plazas.
 
 ## Autoría y verificación
 
-`tools/blender/create_gelliswick.py` adapta el [escaneo exterior de Sircher](../THIRD_PARTY_ASSETS.md#vehicles)
-sin modificar el GLB de la raíz. Genera juntos `gelliswick.glb` y
-`gelliswick_deck.tres`: tanto la cubierta como los camarotes y el puente
+Edita `tools/blender/sources/gelliswick.blend`, que incluye el
+[escaneo exterior de Sircher](../THIRD_PARTY_ASSETS.md#vehicles), los interiores,
+las dos cañas y la geometría de paso. `tools/blender/create_gelliswick.py`
+exporta juntos `gelliswick.glb` y `gelliswick_deck.tres`. Al caminar y guardar
+conserva la altura de los pies: la cubierta, los camarotes y el puente
 pueden compartir X/Z. `tools/blender/create_salinas_pier.py` genera el
 muelle y su colisión. Ejecuta cada generador por separado en Blender 4.2
 con `--background --factory-startup --python` y vuelve a importar en Godot.
@@ -295,6 +314,11 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-server
 "$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-client
 "$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-client --crew
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotTrawlerRegression.gd
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotTrawlerRegression.gd -- --fallback-nav
+# Dos terminales. Esperar BOT_TRAWLER_READY; repetir con --websocket en ambos.
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotTrawlerNetworkRegression.gd -- --net-server
+"$GODOT_SAIL" --headless --path . --script tools/debug/BotTrawlerNetworkRegression.gd -- --net-client
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd
 "$GODOT_SAIL" --headless --path . --script tools/debug/SailboatRegression.gd -- --persistence
 "$GODOT_SAIL" --path . --script tools/debug/SailboatRegression.gd -- --render
@@ -318,6 +342,25 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --cruiser
 "$GODOT_SAIL" --headless --path . --script tools/debug/BotBoatRegression.gd -- --cruiser --fallback-nav
 ```
+
+`BotTrawlerRegression` reinicia el viaje en una escalera, al timón, junto a
+las cañas y durante una picada. `BotTrawlerNetworkRegression` comprueba el
+lance, el sedal y la vuelta al muelle desde un cliente observador. Las dos
+pruebas de red de Salinas usan el puerto 15688: termina cada sesión antes
+de iniciar la siguiente.
+
+En Linux, desde el directorio de **cada** exportación, con
+`native/bin/liblastday_nav.so` instalado, comprueba el paquete incrustado
+con el ejecutable del editor Godot 4.7 para Linux:
+
+```sh
+godot --headless --main-pack "$BINARIO" --script res://tools/debug/GelliswickRegression.gd -- --deck-only
+```
+
+`BINARIO` es la ruta absoluta a `LastDay.x86_64` o `LastDayServer.x86_64`.
+Exige los 28 peldaños, `GELLISWICK_ERRORS=0` y ningún error de script.
+Probar solo el proyecto fuente no detecta la pérdida de tipos de los
+arrays de metadatos al convertir el plano de cubierta a `.res`.
 
 La prueba gráfica necesita un renderizador y una salida de audio reales.
 Captura las cuatro plazas en ambas bandas, ambas posturas y todo el recorrido

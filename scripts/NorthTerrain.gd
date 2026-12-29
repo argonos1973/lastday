@@ -27,22 +27,22 @@ const TOTAL_NX := RANGE_NX + NX - 1
 
 # The first pass is the continuation of the verified walking line behind
 # Cima. It then follows the valley floor northwest to the refuge meadow.
-const TRAIL := [
+static var TRAIL := Pass.High.Grade.fillets([
 	Vector2(-110,-636), Vector2(-118,-680), Vector2(-142,-724), Vector2(-178,-780),
 	Vector2(-205,-840), Vector2(-248,-900), Vector2(-310,-956), Vector2(-360,-1015),
 	Vector2(-398,-1075), Vector2(-442,-1138), Vector2(-486,-1194), Vector2(-520,-1234),
-]
-const TRAIL_LENGTH := 733.491
+],14)
+static var TRAIL_LENGTH := _length(TRAIL)
 const TRAIL_HALF_WIDTH := 1.45
 # Verified walking line through the old Z=-640…-500 apron. The final point
 # is also the first point of TRAIL; keep both in walking order.
-const APPROACH := [
+static var APPROACH := Pass.High.Grade.fillets([
 	Vector2(-155,-248), Vector2(-156,-332), Vector2(-150,-338), Vector2(-148,-378),
 	Vector2(-144,-382), Vector2(-144,-386), Vector2(-141,-390), Vector2(-140,-401),
 	Vector2(-130,-411), Vector2(-130,-417), Vector2(-132,-419), Vector2(-132,-432),
 	Vector2(-125,-439), Vector2(-125,-451), Vector2(-129,-455), Vector2(-129,-463),
 	Vector2(-127,-465), Vector2(-127,-493), Vector2(-110,-636),
-]
+],3)
 
 const LAKE_CENTER := Vector2(-552,-1135)
 const LAKE_RADII := Vector2(72,54)
@@ -78,6 +78,12 @@ static func forage_cell(p: Vector3) -> Vector2i:
 
 static func mushroom_id(p: Vector3) -> String:
 	return MUSHROOM_PREFIX + "%d_%d" % [roundi(p.x * 10), roundi(p.z * 10)]
+
+static func _length(path: Array) -> float:
+	var total := 0.0
+	for i in range(1,path.size()):
+		total += path[i-1].distance_to(path[i])
+	return total
 
 static func trail_info(x: float, z: float) -> Vector3:
 	var point := Vector2(x,z)
@@ -167,14 +173,7 @@ static func sample_route(distance: float) -> Vector2:
 	return TRAIL.back()
 
 static func route_length() -> float:
-	var total := 0.0
-	var lines: Array = [APPROACH,TRAIL]
-	for line_index in lines.size():
-		var line: Array = lines[line_index]
-		var first := 1
-		for i in range(first,line.size()):
-			total += (line[i] as Vector2).distance_to(line[i-1])
-	return total
+	return _length(APPROACH)+TRAIL_LENGTH
 
 static func in_passage(p: Vector3) -> bool:
 	if contains(p):

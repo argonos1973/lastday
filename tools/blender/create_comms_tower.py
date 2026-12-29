@@ -231,10 +231,6 @@ for i in range(RIB_COUNT):
 	p_top = (math.sin(ang) * r_top, 13.8, math.cos(ang) * r_top)
 	rod('FluteRib_%d' % i, p_bot, p_top, 0.11, concrete_rib, verts=6, solid=False)
 
-# Caseta de entrada blindada al pie de la torre (lado Sur/Oeste)
-box('EntryBunker', (-4.8, 1.6, 2.6), (3.2, 3.2, 3.6), concrete_dark, solid=True)
-box('EntryDoorFrame', (-6.42, 1.25, 2.6), (0.18, 2.3, 1.35), olive_metal, solid=False)
-
 # ---------------------------------------------------------------------------
 # 2. CONO BLANCO INTERMEDIO (y = 25 .. 41 m) Y FUSTE ROJO/BLANCO (y = 41 .. 56 m)
 # ---------------------------------------------------------------------------
@@ -590,25 +586,6 @@ for ct_i, ca in enumerate([150.0, 330.0]):
 			(0.34, y_next - y_cur + 0.15, 0.14), steel_dark, solid=False, yaw=ca_r)
 		y_cur = y_next
 
-# Caseta de servicio de la operadora junto a la base (lado Este del zócalo)
-box('ServiceShed', (5.9, 1.15, 3.4), (2.9, 2.3, 2.5), olive_metal, solid=True, yaw=0.0)
-box('ServiceShedRoof', (5.9, 2.36, 3.4), (3.16, 0.14, 2.76), concrete_dark, solid=False, yaw=0.0)
-box('ServiceShedDoor', (4.42, 0.95, 3.4), (0.10, 1.9, 0.9), steel_dark, solid=False, yaw=0.0)
-box('ServiceShedSwitchbox', (4.41, 1.35, 2.55), (0.14, 0.52, 0.38), steel_galv, solid=False, yaw=0.0)
-box('ServiceShedVent', (5.9, 2.15, 4.62), (0.9, 0.35, 0.08), steel_galv, solid=False, yaw=0.0)
-
-# Hoja de la puerta blindada del búnker de entrada + losa de visera y lámpara enrejada
-box('EntryBunkerRoof', (-4.8, 3.28, 2.6), (3.48, 0.18, 3.88), concrete_rib, solid=False, yaw=0.0)
-box('EntryBunkerCanopy', (-6.65, 2.52, 2.6), (0.65, 0.12, 1.65), concrete_dark, solid=False, yaw=0.0)
-box('EntryBunkerDoor', (-6.44, 1.12, 2.6), (0.10, 2.05, 1.15), steel_dark, solid=False, yaw=0.0)
-rod('EntryBunkerDoorBar', (-6.52, 1.12, 2.25), (-6.52, 1.12, 2.95), 0.03, steel_galv)
-bpy.ops.mesh.primitive_torus_add(major_radius=0.22, minor_radius=0.025, major_segments=16, minor_segments=6, location=v((-6.53, 1.15, 2.6)))
-wheel = bpy.context.object
-wheel.name = 'Detail_BunkerWheel'
-wheel.rotation_euler = (0.0, math.pi * 0.5, 0.0)
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-wheel.data.materials.append(steel_galv)
-
 # Balizas rojas de altura media (normativa aeronáutica) en el cuerpo blanco
 for b_i, (by, ba) in enumerate([(21.0, 200.0), (36.5, 20.0)]):
 	ba_r = math.radians(ba)
@@ -646,9 +623,6 @@ for y in range(4,50,3):
     for angle in (150,330):
         a=math.radians(angle);r=shaft_radius(y)+.19
         box('CableTrayClamp',(math.sin(a)*r,y,math.cos(a)*r),(.43,.065,.08),steel_galv,solid=False,yaw=a)
-# Recessed louvres instead of a featureless ventilation rectangle.
-for h in range(6):
-    box('VentLouvre',(5.9,2.04+h*.047,4.68),(.82,.018,.065),steel_dark,solid=False)
 # Thin tapered runoff stains on the lower shaft, flush with each polygon face.
 rng=random.Random(1304)
 for i in range(48):
@@ -661,6 +635,39 @@ for i in range(48):
             verts.append(v((math.sin(a)*r+math.cos(a)*w*side,y,math.cos(a)*r-math.sin(a)*w*side)))
     mesh=bpy.data.meshes.new('Runoff');mesh.from_pydata(verts,[],[(0,1,3,2)])
     o=bpy.data.objects.new('Detail_Runoff',mesh);bpy.context.collection.objects.link(o);mesh.materials.append(rust)
+# The two accessible rooms and their colliders are in heritage/sierra.blend.
+# Cut through the shaft, flutes and raised plinth, including the thresholds.
+# Work in Blender space (x, -z, y), before baking the shared tower collision.
+def recess(obj, side, back, near, far, head):
+    planes = [((side, 0, 0), back), ((0, -1, 0), near),
+              ((0, 1, 0), -far), ((0, 0, -1), -head)]
+    corners = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
+    if any(max(p.dot(n) for p in corners) < d for n, d in planes):
+        return True
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    for normal, distance in planes:
+        bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces],
+                               dist=.00001, plane_no=normal, plane_co=Vector(normal)*distance)
+    cut = [f for f in bm.faces if all(f.calc_center_median().dot(n) > d for n, d in planes)]
+    bmesh.ops.delete(bm, geom=cut, context='FACES')
+    bm.transform(obj.matrix_world.inverted())
+    bm.to_mesh(obj.data)
+    bm.free()
+    if not obj.data.polygons:
+        bpy.data.objects.remove(obj, do_unlink=True)
+        return False
+    return True
+
+
+bpy.context.view_layer.update()
+for obj in list(bpy.context.scene.objects):
+    if obj.type != 'MESH':
+        continue
+    if recess(obj, -1, 3.2, .80, 4.40, 3.20):
+        recess(obj, 1, 4.45, -.50, 2.00, 3.20)
+
 # World-sized UVs eliminate stretched concrete and oversized rust patterns.
 for o in list(bpy.context.scene.objects):
     if o.type!='MESH' or o.name.startswith('Collision_'):continue

@@ -1,9 +1,8 @@
 extends SceneTree
 
 # Reproduces the reported bug: a death drop inside a house renders below the
-# house floor. The dedicated server never builds houses, so a proxy standing
-# "inside" one records terrain height (~0.056), and the synced drop snaps its
-# bottom to that y — while the client-side floor top sits at y=0.08.
+# house floor. Legacy records can specify terrain height (~0.056) rather than
+# the shared floor surface at y=0.08.
 
 const MainScript = preload("res://scripts/Main.gd")
 const MilitaryBoots = preload("res://scripts/MilitaryBoots.gd")
@@ -69,12 +68,17 @@ func run() -> void:
 	world.add_child(network)
 	world.net = network
 
-	# Build the real house floor exactly as _create_house does (top at 0.08)
+	# Before the buildings are instantiated, the saved height is authoritative.
+	for p in [Vector3(-20, 4.7, 30), Vector3(38, 29.4, 754), Vector3(-375, 108.06, -385)]:
+		check(world._settle_drop_pos(p) == p, "preserve pending roof or deck at " + str(p))
+
 	var origin := Vector3(-20, 0, 30)
-	world._create_house_floor(origin, "Casa abandonada 10", 7.5, 6.5)
+	world._create_house(origin, "Casa abandonada 10", "house_10", 7.5, 6.5, 3.6, true)
 	# Let the floor collider register in the physics space
 	await physics_frame
 	await physics_frame
+	var roof: Vector3 = world._settle_drop_pos(origin + Vector3.UP * 4.7)
+	check(is_equal_approx(roof.y, 4.3), "registered roof supports the drop instead of the room below")
 
 	# Spawn the real drop visual for the saved death-loot entries
 	var drop_pos := Vector3(-16.69, 0.0558, 31.42)
@@ -109,9 +113,6 @@ func run() -> void:
 	var gp_action = world.world_actions_by_id.get("pickup_air_0")
 	check(gp_action != null and gp_action.position.y < 0.5, "ground pickup snaps down to terrain")
 
-	# The same missing ray hit can be a real upper floor during world restore.
-	for p in [Vector3(-20, 4.7, 30), Vector3(38, 29.4, 754), Vector3(-375, 108.06, -385)]:
-		check(world._settle_drop_pos(p) == p, "preserve pending roof or deck at " + str(p))
 	network.is_dedicated_server = true
 	world._spawn_dropped_item_visual("server_drop", "Botas militares", "clothing", 1.4, 1, .22, air_pos)
 	world._spawn_ground_pickup("Botas militares", "clothing", pickup_pos, 1.4, 1, .22, "server_pickup")
@@ -121,7 +122,21 @@ func run() -> void:
 			"dedicated server keeps the submitted " + id + " position")
 		check(not world.has_node("Pickup_" + id), "no dedicated visual for " + id)
 	check(not ResourceLoader.has_cached(MilitaryBoots.PICKUP), "dedicated drops skip boot assets")
+	world._spawn_ground_pickup("Lanza", "tool_spear", pickup_pos, 1.0, 1, 0.0, "server_spear")
+	check(world.world_actions_by_id.has("server_spear") and not world.has_node("Pickup_server_spear")
+		and not ResourceLoader.has_cached("res://assets/models/environment/heritage/utensilios.glb"),
+		"Dedicated tools have a pickup action without loading their mesh kit")
 	network.is_dedicated_server = false
+
+	for tool in ["Lanza", "Lanza de hueso", "Palo afilado", "Flecha improvisada", "Boleadoras",
+			"Pluma", "Piedra afilada", "Cuchillo de piedra", "Cuchillo de hueso"]:
+		var key := "tool_%d" % tool.hash()
+		world._spawn_dropped_item_visual(key, tool, "tool", .3, 1, 0.0, drop_pos)
+		var dropped := world.get_node_or_null("Pickup_"+key)
+		var action = world.world_actions_by_id.get(key)
+		check(dropped and action and dropped.get_child(0) is MeshInstance3D
+			and dropped.get_child(0).mesh is ArrayMesh and absf(lowest_y(dropped)-action.position.y)<.005
+			and highest_y(dropped)-lowest_y(dropped)<.12, tool+": authored tool lies flat at its pickup")
 
 	# Tall non-walkable colliders (tree trunks are 6m cylinders in layer 1) must
 	# not count as ground — otherwise drops land floating on their invisible top.

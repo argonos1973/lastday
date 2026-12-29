@@ -1,6 +1,13 @@
 class_name MaterialFactory
 extends RefCounted
 
+const Heritage = preload("res://scripts/Heritage.gd")
+const CRAFTED_PARTS := {
+	"Flecha improvisada": "BareArrow", "Lanza": "FlintSpear", "Lanza de hueso": "BoneSpear",
+	"Palo afilado": "FireHardened", "Boleadoras": "Bolas", "Pluma": "Feather",
+	"Piedra afilada": "Handaxe", "Cuchillo de piedra": "FlintKnife", "Cuchillo de hueso": "BoneKnife",
+}
+
 static var _mat_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 static var CAMO_WOODLAND: Texture2D:
@@ -143,6 +150,15 @@ static func make_textured_material(key: String, tp: String, fc: Color, uvs: Vect
 	_mat_cache[ck] = m
 	return m
 
+static func road_surface() -> ShaderMaterial:
+	var dir := "res://assets/textures/dirt_road/"
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://scripts/road_surface.gdshader")
+	mat.set_shader_parameter("asphalt_scan",load_texture(dir+"asphalt_02.webp"))
+	mat.set_shader_parameter("weathering",load_texture(dir+"aerial_asphalt_01.webp"))
+	mat.set_shader_parameter("aggregate",load_texture(dir+"gravel_ground_01.webp"))
+	return mat
+
 static func make_rocky_ground_material(fc: Color) -> StandardMaterial3D:
 	if _mat_cache.has("rocky_ground"):
 		return _mat_cache["rocky_ground"]
@@ -235,8 +251,6 @@ static func make_mountain_terrain_material(outcrop := false) -> ShaderMaterial:
 	var face := "res://assets/external/polyhaven/rock_face_03/textures/rock_face_03_"
 	material.set_shader_parameter("rock_albedo", load_texture(face + "diff_disp_2k.webp"))
 	material.set_shader_parameter("granite_albedo", load_texture("res://assets/models/props/lake/lake_boulder_0_lake_granite.jpg"))
-	# South caves still copy this legacy scalar texture into their own shader.
-	material.set_shader_parameter("rock_height", load_texture(face + "disp_2k.jpg"))
 	material.set_shader_parameter("variation", forest_variation_texture())
 	_mat_cache[key] = material
 	return material
@@ -261,6 +275,20 @@ static func make_forest_rock_material(tint := Vector3(1.0, 1.0, 1.0)) -> ShaderM
 	material.set_shader_parameter("variation", forest_variation_texture())
 	material.set_shader_parameter("tint", tint)
 	_mat_cache[key] = material
+	return material
+
+## The packed stones and the camp scree keep the UVs of the same three scans.
+static func make_shore_stone_material() -> StandardMaterial3D:
+	if _mat_cache.has("shore_stone"):
+		return _mat_cache["shore_stone"]
+	const ATLAS := "res://assets/external/polyhaven/forest_floor/rock_moss_set_02_rock_moss_set_02_"
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = load_texture(ATLAS + "diff_1k.jpg")
+	material.normal_enabled = true
+	material.normal_texture = load_texture(ATLAS + "nor_gl_1k.jpg")
+	material.roughness_texture = load_texture(ATLAS + "rough_1k.jpg")
+	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	_mat_cache["shore_stone"] = material
 	return material
 
 static func make_lake_rock_material(source: StandardMaterial3D, ground_y: float, center: Vector3, size: Vector2, yaw: float) -> ShaderMaterial:
@@ -389,10 +417,10 @@ static func cloth_detail(m: StandardMaterial3D, kind: String, unit_scale: float 
 		# Values are tuned for the player_with_clothes bind space (1.0 ≈ 1 cm);
 		# meter-space models (Remy.glb previews, loose pickups) must pass
 		# unit_scale=0.01 or the garment explodes metres off the body.
-		# The fitted boot already has clearance. Growing split normals opens
+		# The fitted boots already have clearance. Growing split normals opens
 		# cracks along the leather/rubber seam and the edge of the tread.
-		m.grow = kind != "mboots"
-		m.grow_amount = {"top": 3.0, "bottom": 1.0, "soldier": 0.0, "shoes": 2.5, "boots": 1.0, "mboots": 0.0, "pelt_boot_pickup": 0.6, "gloves": 0.6}.get(kind, 0.5) * unit_scale
+		m.grow = kind not in ["boots", "mboots"]
+		m.grow_amount = {"top": 3.0, "bottom": 1.0, "soldier": 0.0, "shoes": 2.5, "pelt_boot_pickup": 0.6, "gloves": 0.6}.get(kind, 0.0) * unit_scale
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 static func make_clothing_material(kind: String, color: Color, grow_override: float = -999.0, unit_scale: float = 1.0) -> StandardMaterial3D:
@@ -406,7 +434,7 @@ static func make_clothing_material(kind: String, color: Color, grow_override: fl
 	m.albedo_texture = load_texture(CLOTH_DIR + prefix + "_albedo.png")
 	m.albedo_color = color
 	cloth_detail(m, kind, unit_scale)
-	if grow_override > -900.0 and kind != "mboots":
+	if grow_override > -900.0 and kind not in ["boots", "mboots"]:
 		m.grow = true
 		m.grow_amount = grow_override * unit_scale
 	_mat_cache[key] = m
@@ -935,365 +963,9 @@ static func apply_realistic_shelter_materials(root: Node) -> void:
 					_mat_cache[lkey] = lm
 				mi.set_surface_override_material(s, _mat_cache[lkey])
 
-static func build_primitive_item_mesh(item_name: String) -> Node3D:
+## The same authored pivot is used for the grip, shoulder, inventory and flight.
+static func build_crafted_item(item_name: String) -> Node3D:
 	var root := Node3D.new()
-	root.name = "PrimitiveVisual"
-	var wood_mat := StandardMaterial3D.new()
-	wood_mat.albedo_color = Color(0.42, 0.28, 0.15)
-	wood_mat.roughness = 0.88
-	var bone_mat := StandardMaterial3D.new()
-	bone_mat.albedo_color = Color(0.86, 0.83, 0.75)
-	bone_mat.roughness = 0.72
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.albedo_color = Color(0.46, 0.45, 0.42)
-	stone_mat.roughness = 0.92
-	var granite_diff_path := "res://assets/models/props/lake/lake_boulder_0_lake_granite.jpg"
-	var stone_tex: Texture2D = load_texture(granite_diff_path) as Texture2D
-	if stone_tex == null:
-		stone_tex = load_texture(POLY_ROCKY_TERRAIN_DIFF) as Texture2D
-	if stone_tex != null:
-		stone_mat.albedo_texture = stone_tex
-		stone_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
-		stone_mat.uv1_offset = Vector3(0.25, 0.25, 0.0)
-	var cord_mat := StandardMaterial3D.new()
-	cord_mat.albedo_color = Color(0.62, 0.50, 0.34)
-	cord_mat.roughness = 0.88
-	var wrap_mat := StandardMaterial3D.new()
-	wrap_mat.albedo_color = Color(0.36, 0.25, 0.14)
-	wrap_mat.roughness = 0.90
-	var feather_mat := StandardMaterial3D.new()
-	feather_mat.albedo_color = Color(0.78, 0.76, 0.72)
-	feather_mat.roughness = 0.80
-	feather_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	match item_name:
-		"Arco de madera", "Arco reforzado":
-			var is_reinf := item_name == "Arco reforzado"
-			var segs := 8
-			for i in range(segs):
-				var t0 := -0.52 + float(i) / float(segs) * 1.04
-				var t1 := -0.52 + float(i + 1) / float(segs) * 1.04
-				var tm := (t0 + t1) * 0.5
-				var z_curve := (0.27 - tm * tm) * 0.75
-				var seg := MeshInstance3D.new()
-				var cyl := CylinderMesh.new()
-				cyl.top_radius = 0.014 - absf(tm) * 0.012
-				cyl.bottom_radius = 0.016 - absf(tm) * 0.012
-				cyl.height = 0.145
-				seg.mesh = cyl
-				seg.position = Vector3(0.0, tm, -z_curve)
-				seg.rotation.x = -tm * 0.65
-				seg.material_override = bone_mat if (is_reinf and (i == 0 or i == segs - 1 or i == 3 or i == 4)) else wood_mat
-				root.add_child(seg)
-			var string_mi := MeshInstance3D.new()
-			var scyl := CylinderMesh.new()
-			scyl.top_radius = 0.0025
-			scyl.bottom_radius = 0.0025
-			scyl.height = 1.02
-			string_mi.mesh = scyl
-			string_mi.position = Vector3(0.0, 0.0, 0.01)
-			string_mi.material_override = cord_mat
-			root.add_child(string_mi)
-		"Flecha improvisada":
-			# Bare sharpened stick: no stone tip, no fletching — crude but
-			# craftable from a single stick and any edged tool.
-			var ishaft := MeshInstance3D.new()
-			var icyl := CylinderMesh.new()
-			icyl.top_radius = 0.006
-			icyl.bottom_radius = 0.0075
-			icyl.height = 0.60
-			ishaft.mesh = icyl
-			ishaft.rotation_degrees.x = 90.0
-			ishaft.material_override = wood_mat
-			root.add_child(ishaft)
-			var itip := MeshInstance3D.new()
-			var itip_cyl := CylinderMesh.new()
-			itip_cyl.top_radius = 0.001
-			itip_cyl.bottom_radius = 0.0075
-			itip_cyl.height = 0.12
-			itip.mesh = itip_cyl
-			itip.position = Vector3(0.0, 0.0, -0.355)
-			itip.rotation_degrees.x = -90.0
-			itip.material_override = wood_mat
-			root.add_child(itip)
-		"Flecha de madera", "Flecha de piedra", "Flecha de hueso":
-			var shaft := MeshInstance3D.new()
-			var scyl := CylinderMesh.new()
-			scyl.top_radius = 0.0045
-			scyl.bottom_radius = 0.0045
-			scyl.height = 0.68
-			shaft.mesh = scyl
-			shaft.rotation_degrees.x = 90.0
-			shaft.material_override = wood_mat
-			root.add_child(shaft)
-			var tip := MeshInstance3D.new()
-			var tip_cyl := CylinderMesh.new()
-			tip_cyl.top_radius = 0.001
-			tip_cyl.bottom_radius = 0.011
-			tip_cyl.height = 0.065
-			tip.mesh = tip_cyl
-			tip.position = Vector3(0.0, 0.0, -0.36)
-			tip.rotation_degrees.x = -90.0
-			tip.material_override = bone_mat if item_name == "Flecha de hueso" else (stone_mat if item_name == "Flecha de piedra" else wood_mat)
-			root.add_child(tip)
-			for f_ang in [0.0, 120.0, 240.0]:
-				var van := MeshInstance3D.new()
-				var box := BoxMesh.new()
-				box.size = Vector3(0.002, 0.022, 0.085)
-				van.mesh = box
-				van.position = Vector3(0.0, 0.0, 0.28)
-				van.rotation_degrees.z = f_ang
-				van.material_override = feather_mat
-				root.add_child(van)
-		"Lanza", "Lanza de hueso", "Palo afilado":
-			var shaft := MeshInstance3D.new()
-			var scyl := CylinderMesh.new()
-			scyl.top_radius = 0.016
-			scyl.bottom_radius = 0.018
-			scyl.height = 1.65
-			shaft.mesh = scyl
-			shaft.material_override = wood_mat
-			root.add_child(shaft)
-			var tip := MeshInstance3D.new()
-			var tip_cyl := CylinderMesh.new()
-			tip_cyl.top_radius = 0.002
-			tip_cyl.bottom_radius = 0.024
-			tip_cyl.height = 0.18
-			tip.mesh = tip_cyl
-			tip.position = Vector3(0.0, 0.90, 0.0)
-			tip.material_override = bone_mat if item_name == "Lanza de hueso" else (stone_mat if item_name == "Lanza" else wood_mat)
-			root.add_child(tip)
-		"Boleadoras":
-			var knot := MeshInstance3D.new()
-			var k_sph := SphereMesh.new()
-			k_sph.radius = 0.014
-			k_sph.height = 0.024
-			knot.mesh = k_sph
-			knot.material_override = wrap_mat
-			root.add_child(knot)
-			for idx in range(3):
-				var ang := TAU * float(idx) / 3.0
-				var dir := Vector3(cos(ang), 0.0, sin(ang))
-				var cord := MeshInstance3D.new()
-				var ccyl := CylinderMesh.new()
-				ccyl.top_radius = 0.0045
-				ccyl.bottom_radius = 0.0045
-				ccyl.height = 0.20
-				cord.mesh = ccyl
-				cord.position = dir * 0.10
-				cord.rotation.z = PI * 0.5
-				cord.rotation.y = -ang
-				cord.material_override = cord_mat
-				root.add_child(cord)
-				var ball := MeshInstance3D.new()
-				var sph := SphereMesh.new()
-				sph.radius = 0.038
-				sph.height = 0.068
-				sph.radial_segments = 12
-				sph.rings = 6
-				ball.mesh = sph
-				ball.position = dir * 0.20
-				ball.scale = Vector3(1.18, 0.84, 0.96)
-				ball.rotation = Vector3(0.2 * float(idx), ang, 0.15)
-				ball.material_override = stone_mat
-				root.add_child(ball)
-				var strap := MeshInstance3D.new()
-				var storus := TorusMesh.new()
-				storus.inner_radius = 0.030
-				storus.outer_radius = 0.039
-				strap.mesh = storus
-				strap.position = dir * 0.20
-				strap.rotation.z = PI * 0.5
-				strap.rotation.y = -ang
-				strap.material_override = wrap_mat
-				root.add_child(strap)
-		"Hueso":
-			var shaft := MeshInstance3D.new()
-			var bcyl := CylinderMesh.new()
-			bcyl.top_radius = 0.016
-			bcyl.bottom_radius = 0.016
-			bcyl.height = 0.28
-			shaft.mesh = bcyl
-			shaft.rotation_degrees.z = 90.0
-			shaft.material_override = bone_mat
-			root.add_child(shaft)
-			for sx in [-0.14, 0.14]:
-				for sy in [-0.012, 0.012]:
-					var knob := MeshInstance3D.new()
-					var ksph := SphereMesh.new()
-					ksph.radius = 0.022
-					ksph.height = 0.044
-					knob.mesh = ksph
-					knob.position = Vector3(sx, sy, 0.0)
-					knob.material_override = bone_mat
-					root.add_child(knob)
-		"Tendón":
-			var loop := MeshInstance3D.new()
-			var tor := TorusMesh.new()
-			tor.inner_radius = 0.055
-			tor.outer_radius = 0.075
-			loop.mesh = tor
-			loop.material_override = cord_mat
-			root.add_child(loop)
-		"Pluma":
-			var quill := MeshInstance3D.new()
-			var qbox := BoxMesh.new()
-			qbox.size = Vector3(0.05, 0.004, 0.22)
-			quill.mesh = qbox
-			quill.material_override = feather_mat
-			root.add_child(quill)
-		"Piedra afilada":
-			stone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			var flint_edge_mat := StandardMaterial3D.new()
-			flint_edge_mat.albedo_color = Color(0.76, 0.75, 0.71)
-			flint_edge_mat.roughness = 0.58
-			flint_edge_mat.metallic = 0.10
-			flint_edge_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			if stone_tex != null:
-				flint_edge_mat.albedo_texture = stone_tex
-				flint_edge_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
-				flint_edge_mat.uv1_offset = Vector3(0.25, 0.25, 0.0)
-			var biface := MeshInstance3D.new()
-			biface.name = "KnappedStoneBiface"
-			biface.mesh = _build_knapped_stone_mesh(stone_mat, flint_edge_mat)
-			root.add_child(biface)
-		"Cuchillo de piedra", "Cuchillo de hueso":
-			var handle := MeshInstance3D.new()
-			var hcyl := CylinderMesh.new()
-			hcyl.top_radius = 0.013
-			hcyl.bottom_radius = 0.015
-			hcyl.height = 0.11
-			handle.mesh = hcyl
-			handle.position = Vector3(0.0, -0.055, 0.0)
-			handle.material_override = wood_mat
-			root.add_child(handle)
-			var lashing := MeshInstance3D.new()
-			var lcyl := CylinderMesh.new()
-			lcyl.top_radius = 0.0155
-			lcyl.bottom_radius = 0.0155
-			lcyl.height = 0.026
-			lashing.mesh = lcyl
-			lashing.position = Vector3(0.0, -0.004, 0.0)
-			lashing.material_override = wrap_mat
-			root.add_child(lashing)
-			var blade := MeshInstance3D.new()
-			if item_name == "Cuchillo de piedra":
-				stone_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				var flint_mat := StandardMaterial3D.new()
-				flint_mat.albedo_color = Color(0.76, 0.75, 0.71)
-				flint_mat.roughness = 0.60
-				flint_mat.metallic = 0.08
-				flint_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				if stone_tex != null:
-					flint_mat.albedo_texture = stone_tex
-					flint_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
-					flint_mat.uv1_offset = Vector3(0.25, 0.25, 0.0)
-				blade.mesh = _build_knapped_stone_mesh(stone_mat, flint_mat, true)
-				blade.scale = Vector3(0.46, 0.95, 0.44)
-				blade.position = Vector3(0.0, 0.058, 0.0)
-			else:
-				var prism := PrismMesh.new()
-				prism.size = Vector3(0.038, 0.14, 0.012)
-				blade.mesh = prism
-				blade.position = Vector3(0.0, 0.06, 0.0)
-				blade.material_override = bone_mat
-			root.add_child(blade)
+	root.name = "CraftedItem"
+	Heritage.place(root, "utensilios", CRAFTED_PARTS[item_name])
 	return root
-
-static func _build_knapped_stone_mesh(core_mat: Material, edge_mat: Material, tang_base: bool = false) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
-	# Anillos de un bifaz/lasca de piedra tallada: talón redondeado para la palma
-	# (abajo, y=-0.064..0.0) y filo/punta lascada arriba (y=0.0..0.072).
-	var ring_y := [-0.056, -0.036, -0.006, 0.022, 0.048, 0.068]
-	var ring_rx := [0.016, 0.028, 0.042, 0.036, 0.022, 0.004] if tang_base else [0.024, 0.041, 0.046, 0.038, 0.023, 0.0035]
-	var ring_rz := [0.010, 0.016, 0.020, 0.014, 0.008, 0.0015] if tang_base else [0.016, 0.025, 0.024, 0.016, 0.008, 0.0015]
-	var ring_shift_x := [0.000, 0.000, 0.000, 0.002, 0.003, 0.001] if tang_base else [-0.001, -0.002, 0.000, 0.002, 0.003, 0.002]
-	var segs := 12
-	var rings := ring_y.size()
-	var ring_pts: Array = []
-	for r in range(rings):
-		var pts: Array[Vector3] = []
-		var y: float = ring_y[r]
-		var rx: float = ring_rx[r]
-		var rz: float = ring_rz[r]
-		var sx: float = ring_shift_x[r]
-		var edge_t := clampf(float(r - 1) / float(rings - 2), 0.0, 1.0)
-		for s in range(segs):
-			var a := TAU * float(s) / float(segs)
-			var ca := cos(a)
-			var sa := sin(a)
-			var facet := 1.0 + 0.04 * cos(a * 2.0 + float(r) * 0.9) - 0.03 * sin(a * 3.0 - float(r) * 0.6)
-			# Sección lenticular suave hacia los filos (+X / -X) en la mitad superior
-			var lens := 1.0 - 0.34 * edge_t * ca * ca
-			var px := sx + ca * rx * facet
-			var pz := sa * rz * facet * lens
-			pts.append(Vector3(px, y, pz))
-		ring_pts.append(pts)
-
-	var st_core := SurfaceTool.new()
-	st_core.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_edge := SurfaceTool.new()
-	st_edge.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Tapa inferior redondeada (talón de roca)
-	var bottom_center := Vector3(ring_shift_x[0], -0.062, 0.0)
-	for s in range(segs):
-		var sn := (s + 1) % segs
-		var p0: Vector3 = ring_pts[0][s]
-		var p1: Vector3 = ring_pts[0][sn]
-		var n := ((p0 + p1) * 0.5 - Vector3(ring_shift_x[0], -0.015, 0.0)).normalized()
-		st_core.set_normal(n)
-		st_core.set_uv(Vector2(0.5, 0.5)); st_core.add_vertex(bottom_center)
-		st_core.set_uv(Vector2(float(sn) / float(segs), 0.0)); st_core.add_vertex(p1)
-		st_core.set_uv(Vector2(float(s) / float(segs), 0.0)); st_core.add_vertex(p0)
-
-	# Bandas entre anillos: el núcleo/talón usa core_mat; el bisel cortante y punta usan edge_mat
-	for r in range(rings - 1):
-		var v0 := float(r) / float(rings - 1)
-		var v1 := float(r + 1) / float(rings - 1)
-		for s in range(segs):
-			var sn := (s + 1) % segs
-			var a_mid := TAU * (float(s) + 0.5) / float(segs)
-			var is_flaked_edge: bool = (r >= 3) or (r >= 2 and absf(cos(a_mid)) > 0.38) or (r >= 0 and cos(a_mid) > 0.52)
-			var st: SurfaceTool = st_edge if is_flaked_edge else st_core
-			var p00: Vector3 = ring_pts[r][s]
-			var p01: Vector3 = ring_pts[r][sn]
-			var p10: Vector3 = ring_pts[r + 1][s]
-			var p11: Vector3 = ring_pts[r + 1][sn]
-			var u0 := float(s) / float(segs)
-			var u1 := float(s + 1) / float(segs)
-			var n1 := (p10 - p00).cross(p01 - p00).normalized()
-			if n1.y < 0.18:
-				n1 = Vector3(n1.x, 0.18, n1.z).normalized()
-			st.set_normal(n1)
-			st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p01)
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p10)
-			var n2 := (p10 - p01).cross(p11 - p01).normalized()
-			if n2.y < 0.18:
-				n2 = Vector3(n2.x, 0.18, n2.z).normalized()
-			st.set_normal(n2)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p01)
-			st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p10)
-
-	# Cierre de la punta superior
-	var tip_vertex := Vector3(0.002, 0.072, 0.0)
-	var top_ring: Array = ring_pts[rings - 1]
-	for s in range(segs):
-		var sn := (s + 1) % segs
-		var p0: Vector3 = top_ring[s]
-		var p1: Vector3 = top_ring[sn]
-		var n := (tip_vertex - p0).cross(p1 - p0).normalized()
-		st_edge.set_normal(n)
-		st_edge.set_uv(Vector2(float(s) / float(segs), 0.92)); st_edge.add_vertex(p0)
-		st_edge.set_uv(Vector2(float(sn) / float(segs), 0.92)); st_edge.add_vertex(p1)
-		st_edge.set_uv(Vector2(0.5, 1.0)); st_edge.add_vertex(tip_vertex)
-
-	st_core.commit(mesh)
-	if mesh.get_surface_count() > 0:
-		mesh.surface_set_material(0, core_mat)
-	st_edge.commit(mesh)
-	if mesh.get_surface_count() > 1:
-		mesh.surface_set_material(1, edge_mat)
-	return mesh

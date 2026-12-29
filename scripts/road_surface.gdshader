@@ -5,6 +5,12 @@ uniform bool farm_track = false;
 uniform float paved_length = 0.0;
 uniform vec4 junctions = vec4(0.);
 uniform sampler2D aggregate : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D asphalt_scan : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D weathering : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+
+vec3 scan(vec3 c) {
+	return OUTPUT_IS_SRGB ? c*c : c;
+}
 
 float hash21(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -57,38 +63,28 @@ void fragment() {
 		}
 	}
 
-	vec3 grain = texture(aggregate, UV * 1.4).rgb;
-	float detail = dot(grain, vec3(0.299, 0.587, 0.114));
-	vec3 coarse_grain = texture(aggregate, UV * 3.2 + vec2(0.37, 0.19)).rgb;
-	float pebbles = dot(coarse_grain, vec3(0.333));
-
-	vec3 asphalt = vec3(0.095, 0.10, 0.106) * (0.68 + detail * 1.05);
-	float broad = erosion(UV * 1.1);
-	float chips = fine_noise;
-	float edge_damage = erosion(vec2(across * 3.0, distance_along * 0.38));
-
-	// Subtle polished wheel tracks along both lanes
-	float rut = exp(-pow((abs(across) - 0.42) * 5.2, 2.0));
-	asphalt *= mix(1.0, 0.84, rut * 0.65);
-
-	float shoulder = smoothstep(0.64, 0.97, abs(across) + (edge_damage - 0.45) * 0.40 + (chips - 0.5) * 0.10);
-	vec3 gravel = vec3(0.28, 0.245, 0.195) * (0.62 + detail * 0.95);
-
-	// Irregular tarmac repairs, weathered tar patches and branching cracks
-	float patches = smoothstep(0.58, 0.76, broad + (chips - 0.5) * 0.16);
-	asphalt = mix(asphalt, vec3(0.175, 0.158, 0.128) * (0.72 + detail), patches * 0.75);
-
-	float fracture_field = erosion(UV * 2.2 + vec2(erosion(UV * 5.0)) * 0.5);
-	float fracture_width = max(fwidth(fracture_field), 0.002);
-	float cracks = (1.0 - smoothstep(0.004, 0.004 + fracture_width, abs(fracture_field - 0.48))) * smoothstep(0.34, 0.60, broad);
-	asphalt = mix(asphalt, vec3(0.022, 0.020, 0.016), cracks * 0.85);
+	// The metre-scale aggregate and the broad survey stay fixed in world
+	// space, including where two ribbons meet. Only paint follows the turn.
+	vec2 metres = UV * 2.;
+	vec3 gravel = scan(texture(aggregate, metres / 3.).rgb);
+	vec3 pavement = scan(texture(asphalt_scan, metres / 3.).rgb);
+	vec3 repairs = scan(texture(weathering, mat2(vec2(.8,.6),vec2(-.6,.8))*metres / 30.).rgb);
+	float detail = dot(pavement, vec3(.299,.587,.114));
+	float pebbles = dot(gravel, vec3(.333));
+	float chips = clamp(fine_noise * .65 + detail * 2., 0., 1.);
+	float rut = 1.-smoothstep(.025,.14,abs(abs(abs(across)-.46)-.205));
+	vec3 asphalt = mix(pavement,repairs,mix(.32,.78,breakup_noise)) * vec3(.83,.85,.82);
+	asphalt *= 1.0 - rut*.095;
+	float shoulder = smoothstep(.80,.97,abs(across)+(breakup_noise-.5)*.17+(chips-.5)*.11);
+	shoulder *= 1.-COLOR.b;
+	gravel *= vec3(.82,.81,.76);
 
 	// Center line & faded urban crosswalk bars near street intersections
 	float aa = max(fwidth(across), 0.0005);
 	float center = 1.0 - smoothstep(0.012 - aa, 0.012 + aa, abs(across));
 	float dash = 1.0 - smoothstep(3.0, 3.05, mod(distance_along, 7.0));
-	float paint_wear = smoothstep(0.46, 0.70, erosion(UV * 3.8)) * smoothstep(0.28, 0.58, chips);
-	float paint = center * dash * paint_wear * 0.48 * (1.0 - river_prox);
+	float paint_wear = smoothstep(.12,.55,breakup_noise) * smoothstep(.14,.54,chips);
+	float paint = center * dash * paint_wear * .53 * (1.0 - river_prox);
 	if (junctions.x != 0.0 && !farm_track) {
 		vec2 town = abs(UV*2. - junctions.xy);
 		vec2 airport = abs(UV*2. - junctions.zw);
@@ -97,9 +93,9 @@ void fragment() {
 		float bar = 1.-smoothstep(.22,.25+aa*4.,abs(fract(across*4.)-.5));
 		float edge = 1.-smoothstep(.012,.021+aa,abs(abs(across)-.79));
 		float marking = mix(max(edge,center*dash),bar*step(abs(across),.89),crossing);
-		paint = marking*(.26+.41*chips+.17*paint_wear);
-		asphalt += vec3(.046,.051,.049)*(.72+detail);
+		paint = marking*(.14+.22*chips+.34*paint_wear);
 	}
+	paint *= (1.-COLOR.b)*(1.-smoothstep(.02,.13,aa));
 
 	vec3 road_col = mix(mix(asphalt, gravel, shoulder), vec3(0.68, 0.65, 0.54), paint);
 
@@ -115,20 +111,16 @@ void fragment() {
 	river_shingle *= mix(1.0, 0.58, wetness);
 	road_col = mix(road_col, river_shingle, bank_break);
 
-	// Micro-normal from aggregate + cracks + broken asphalt edge
-	float h_here = detail * 0.55 - cracks * 0.35 - bank_break * 0.45 + pebbles * bank_break * 0.35;
-	vec3 n_perturb = normalize(vec3(-dFdx(h_here) * 3.2, 1.0, -dFdy(h_here) * 3.2));
-	if (junctions.x != 0.0) {
-		n_perturb = mat3(VIEW_MATRIX) * n_perturb;
-	}
-	NORMAL = normalize(mix(NORMAL, n_perturb, 0.42));
-
 	if (farm_track) {
-		float track = 1.0 - smoothstep(.025, .28, abs(abs(across) - .53 + (.5 - breakup_noise)*.23));
-		vec3 earth = mix(vec3(.095,.064,.043), vec3(.28,.201,.127), clamp(.26 + detail + pebbles*.8, 0., 1.));
-		road_col = earth * (.84 + .38 * chips) * (1.0 - track * (.24 + .38 * fine_noise));
+		float track = 1.0-smoothstep(.05,.24,abs(abs(across)-.43+(.5-breakup_noise)*.14));
+		vec3 earth = gravel*vec3(.95,.77,.62);
+		road_col = earth*(.81+.34*breakup_noise)*(1.-track*(.21+.21*fine_noise));
+		paint = 0.;
 	}
-	ALBEDO = road_col;
+	float relief = mix(detail, pebbles, farm_track ? 1. : max(shoulder,bank_break));
+	vec3 micro = vec3(-dFdx(relief), -dFdy(relief), 0.);
+	NORMAL = normalize(NORMAL+micro*(1.-smoothstep(6.,35.,length(VERTEX))));
+	ALBEDO = OUTPUT_IS_SRGB ? sqrt(max(road_col,vec3(0.))) : road_col;
 	float base_rough = mix(0.92, 0.78, rut * 0.5 + paint * 0.6);
 	ROUGHNESS = mix(base_rough, 0.26, wetness * 0.85);
 	SPECULAR = mix(0.18, 0.48, wetness);

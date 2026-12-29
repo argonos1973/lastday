@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""Generates the river/lake shore assets for Un dia mas.
+"""Export the scanned river/lake props for Un dia mas.
 
-Bakes a cross-shore texture strip (shore_band_{albedo,normal,roughness}.png)
-where V=0 sits under the waterline and V=1 fades into the terrain, and
-exports weathered shore props (driftwood, flat stones, pebble patch) as GLB.
+Without --props-only, also bake the old ShorePreview texture strip.
 
 Run headless:
-    Blender --background --factory-startup --python tools/blender/generate_shore_assets.py
+    Blender --background --factory-startup --python tools/blender/generate_shore_assets.py -- --props-only
 """
-import bpy
 import math
 import sys
 from pathlib import Path
 
+import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TEX_OUT = ROOT / "assets" / "textures" / "shore"
@@ -23,6 +22,75 @@ PROP_OUT.mkdir(parents=True, exist_ok=True)
 
 TEX_W = 1024
 TEX_H = 256
+
+
+def export_props():
+    """Fit the CC0 scans without baking six more copies of the shared textures."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for path in ("models/environment/heritage/monte.glb",
+                 "external/polyhaven/forest_floor/rock_moss_set_02.glb"):
+        bpy.ops.import_scene.gltf(filepath=str(ROOT / "assets" / path))
+
+    def fit(source, width, height=None):
+        original = bpy.data.objects[source]
+        obj = bpy.data.objects.new(source, original.data.copy())
+        bpy.context.collection.objects.link(obj)
+        obj.data.transform(original.matrix_world.to_3x3().to_4x4())
+        obj.data.update()
+        lo, hi = Vector(obj.bound_box[0]), Vector(obj.bound_box[6])
+        scale = width / (hi.x - lo.x)
+        if height is None:
+            # The branch scans already have rooted contact points on Z=0.
+            obj.data.transform(Matrix.Scale(scale, 4))
+        else:
+            centre = (lo + hi) * .5
+            centre.z = lo.z + (hi.z - lo.z) * .35
+            obj.data.transform(Matrix.Diagonal((scale, scale, height / (hi.z - lo.z), 1)) @
+                               Matrix.Translation(-centre))
+        return obj
+
+    def export(obj, name, filename):
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.name = name
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        result = bpy.ops.export_scene.gltf(
+            filepath=str(PROP_OUT / ("shore_" + filename + ".glb")), use_selection=True,
+            export_format="GLB", export_materials="NONE", export_texcoords=True,
+            export_animations=False, export_apply=True)
+        assert "FINISHED" in result
+        print("SHORE_PROP_EXPORTED", name, obj.dimensions[:], flush=True)
+
+    export(fit("Horquilla", 1.7), "DriftwoodA", "driftwood_a")
+    export(fit("RamaSeca", 1.1), "DriftwoodB", "driftwood_b")
+    rocks = ["rock_moss_set_02_rock" + n for n in ("08", "09", "12")]
+    for i, (width, height) in enumerate(((.42, .11), (.30, .09), (.60, .13))):
+        export(fit(rocks[i], width, height), "FlatStone" + "ABC"[i], "flatstone_" + "abc"[i])
+
+    # A fixed group with one exposed stone and a receding tail of chips.
+    group = []
+    for index, x, y, width, angle in [
+            (2, -.19, .11, .33, 17), (0, -.04, -.08, .16, 115),
+            (1, -.34, -.09, .12, 54), (2, .14, -.14, .105, 65),
+            (1, .30, -.18, .14, 120), (0, .42, -.29, .078, 204),
+            (0, .28, -.05, .063, 15), (1, -.04, .29, .11, -30)]:
+        stone = fit(rocks[index], width, width * .42)
+        stone.data.transform(Matrix.Translation((x, y, 0)) @ Matrix.Rotation(math.radians(angle), 4, "Z"))
+        stone.modifiers.new("Pebble LOD", "DECIMATE").ratio = .18
+        group.append(stone)
+    bpy.ops.object.select_all(action="DESELECT")
+    for stone in group:
+        stone.select_set(True)
+        bpy.context.view_layer.objects.active = stone
+        bpy.ops.object.modifier_apply(modifier=stone.modifiers[0].name)
+    bpy.context.view_layer.objects.active = group[0]
+    bpy.ops.object.join()
+    export(group[0], "PebblePatch", "pebbles_a")
+
+
+if "--props-only" in sys.argv:
+    export_props()
+    sys.exit(0)
 
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_EEVEE_NEXT"
@@ -249,174 +317,5 @@ albedo_image.save()
 print("SHORE_TEXTURES_COMPLETE", flush=True)
 
 
-# ---------------------------------------------------------------------------
-# Shore props -> GLB
-# ---------------------------------------------------------------------------
-for obj in list(scene.objects):
-    bpy.data.objects.remove(obj, do_unlink=True)
-for mat in list(bpy.data.materials):
-    bpy.data.materials.remove(mat)
-
-
-def prop_material(name, color, rough=0.9):
-    mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
-    bsdf.inputs["Roughness"].default_value = rough
-    return mat
-
-
-WOOD = prop_material("ShoreWood", (0.10, 0.085, 0.065), 0.92)
-WOOD_LIGHT = prop_material("ShoreWoodPale", (0.16, 0.14, 0.115), 0.95)
-STONE_GRAY = prop_material("ShoreStoneGray", (0.085, 0.082, 0.075), 0.88)
-STONE_TAN = prop_material("ShoreStoneTan", (0.115, 0.10, 0.078), 0.90)
-STONE_DARK = prop_material("ShoreStoneDark", (0.055, 0.052, 0.048), 0.85)
-
-
-def tapered_log(name, length, r0, r1, bend, stubs, material, seed):
-    """A weathered log lying on its side: bent tapered cylinder + stubs."""
-    rng = np.random.default_rng(seed)
-    rings = 14
-    sides = 10
-    verts = []
-    faces = []
-    for i in range(rings + 1):
-        t = i / rings
-        cx = (t - 0.5) * length
-        radius = r0 + (r1 - r0) * t
-        # Gentle S-bend + droop so it reads as driftwood, not lumber.
-        cy = bend * math.sin(t * math.pi) + rng.uniform(-0.008, 0.008)
-        cz = bend * 0.6 * math.sin(t * math.tau * 0.5 + 0.6)
-        for j in range(sides):
-            a = j / sides * math.tau
-            wobble = 1.0 + rng.uniform(-0.10, 0.10)
-            verts.append((cx, cy + math.cos(a) * radius * wobble,
-                          cz + math.sin(a) * radius * wobble))
-    for i in range(rings):
-        for j in range(sides):
-            a = i * sides + j
-            b = i * sides + (j + 1) % sides
-            c = (i + 1) * sides + (j + 1) % sides
-            d = (i + 1) * sides + j
-            faces.append((a, b, c, d))
-    faces.append(tuple(reversed(range(sides))))
-    base = rings * sides
-    faces.append(tuple(base + j for j in range(sides)))
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(verts, [], faces)
-    mesh.update()
-    obj = bpy.data.objects.new(name, mesh)
-    scene.collection.objects.link(obj)
-    obj.data.materials.append(material)
-    # Broken branch stubs.
-    for k in range(stubs):
-        t = rng.uniform(0.25, 0.75)
-        a = rng.uniform(0.4, math.pi - 0.4)
-        stub_len = rng.uniform(0.06, 0.16)
-        stub_r = rng.uniform(0.015, 0.035)
-        cx = (t - 0.5) * length
-        cy = bend * math.sin(t * math.pi)
-        bpy.ops.mesh.primitive_cone_add(radius1=stub_r, radius2=stub_r * 0.4,
-                                        depth=stub_len, vertices=6)
-        stub = bpy.context.object
-        stub.name = "%s_stub%d" % (name, k)
-        stub.location = (cx, cy + math.cos(a) * 0.05, math.sin(a) * 0.05)
-        stub.rotation_euler = (a - math.pi * 0.5, rng.uniform(-0.4, 0.4), math.pi * 0.5)
-        stub.data.materials.append(material)
-        bpy.ops.object.select_all(action="DESELECT")
-        stub.select_set(True)
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.join()
-    bpy.ops.object.shade_smooth()
-    return obj
-
-
-def flat_stone(name, radius, squash, material, seed):
-    rng = np.random.default_rng(seed)
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=radius)
-    obj = bpy.context.object
-    obj.name = name
-    for vert in obj.data.vertices:
-        vert.co.z *= squash
-        n = 1.0 + rng.uniform(-0.14, 0.14)
-        vert.co.x *= n
-        vert.co.y *= 1.0 + rng.uniform(-0.14, 0.14)
-    obj.data.materials.append(material)
-    bpy.ops.object.shade_smooth()
-    # Auto-smooth keeps the silhouette round but the broad faces slightly
-    # faceted — real water-worn stones are not perfect spheres.
-    for poly in obj.data.polygons:
-        poly.use_smooth = True
-    return obj
-
-
-def pebble_patch(name, count, spread, seed):
-    rng = np.random.default_rng(seed)
-    parts = []
-    mats = [STONE_GRAY, STONE_TAN, STONE_DARK]
-    for i in range(count):
-        r = rng.uniform(0.03, 0.09)
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r)
-        p = bpy.context.object
-        p.scale = (rng.uniform(0.8, 1.4), rng.uniform(0.8, 1.4), rng.uniform(0.3, 0.55))
-        p.location = (rng.uniform(-spread, spread), rng.uniform(-spread, spread), r * 0.22)
-        p.rotation_euler = (rng.uniform(0, math.pi), rng.uniform(0, math.pi), 0)
-        p.data.materials.append(mats[i % len(mats)])
-        parts.append(p)
-    # Bake each pebble's transform into its mesh first — join() re-expresses
-    # everything in the active object's frame, so a rotated active part would
-    # tilt the whole patch (it exported standing upright).
-    bpy.ops.object.select_all(action="DESELECT")
-    for p in parts:
-        p.select_set(True)
-    bpy.context.view_layer.objects.active = parts[0]
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    bpy.ops.object.join()
-    parts[0].name = name
-    bpy.ops.object.shade_smooth()
-    return parts[0]
-
-
-def export_glb(obj, filename):
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.ops.export_scene.gltf(
-        filepath=str(PROP_OUT / filename),
-        use_selection=True,
-        export_yup=True,
-        export_apply=True,
-    )
-    print("SHORE_PROP_EXPORTED", filename, flush=True)
-
-
-# Blender is Z-up; props are modeled lying on Z and export converts to Y-up.
-log_a = tapered_log("DriftwoodA", 1.7, 0.10, 0.045, 0.10, 2, WOOD, 11)
-log_a.location.z = 0.07
-export_glb(log_a, "shore_driftwood_a.glb")
-bpy.data.objects.remove(log_a, do_unlink=True)
-
-log_b = tapered_log("DriftwoodB", 1.1, 0.13, 0.07, -0.12, 3, WOOD_LIGHT, 23)
-log_b.location.z = 0.09
-export_glb(log_b, "shore_driftwood_b.glb")
-bpy.data.objects.remove(log_b, do_unlink=True)
-
-stone_a = flat_stone("FlatStoneA", 0.20, 0.26, STONE_GRAY, 5)
-export_glb(stone_a, "shore_flatstone_a.glb")
-bpy.data.objects.remove(stone_a, do_unlink=True)
-
-stone_b = flat_stone("FlatStoneB", 0.14, 0.34, STONE_TAN, 7)
-export_glb(stone_b, "shore_flatstone_b.glb")
-bpy.data.objects.remove(stone_b, do_unlink=True)
-
-stone_c = flat_stone("FlatStoneC", 0.28, 0.18, STONE_DARK, 9)
-export_glb(stone_c, "shore_flatstone_c.glb")
-bpy.data.objects.remove(stone_c, do_unlink=True)
-
-patch = pebble_patch("PebblePatch", 14, 0.55, 13)
-export_glb(patch, "shore_pebbles_a.glb")
-bpy.data.objects.remove(patch, do_unlink=True)
-
-bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "work" / "shore_assets.blend"))
+export_props()
 print("SHORE_ASSETS_COMPLETE", flush=True)

@@ -116,26 +116,20 @@ static func apply_woodland_camo_recursive(node: Node) -> void:
 	for child in node.get_children():
 		apply_woodland_camo_recursive(child)
 
-static func fit_legacy_hem(mesh: MeshInstance3D) -> void:
-	if mesh == null or mesh.mesh == null or mesh.has_meta("hem_fitted"):
+static func fit_arms(model: Node3D) -> void:
+	var arms := model.find_child("Desnudo_arms", true, false) as MeshInstance3D
+	if arms == null or arms.has_meta("refined_elbows"):
 		return
-	# Source torso ends above the default trousers; extend only the lower
-	# 40 cm of its bind-space hem, retaining all skin weights and UVs.
-	var source := mesh.mesh
-	var bottom := source.get_aabb().position.y
-	var center := source.get_aabb().get_center()
-	var fitted := ArrayMesh.new()
-	for surface in range(source.get_surface_count()):
-		var arrays := source.surface_get_arrays(surface)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
-		for index in range(vertices.size()):
-			var blend := 1.0 - smoothstep(bottom, bottom + 0.4, vertices[index].y)
-			vertices[index].y -= 0.20 * blend
-			# Leave clearance around trousers instead of sharing their surface.
-			vertices[index].x = center.x + (vertices[index].x-center.x) * (1.0+0.06*blend)
-			vertices[index].z = center.z + (vertices[index].z-center.z) * (1.0+0.06*blend)
-		arrays[Mesh.ARRAY_VERTEX] = vertices
-		fitted.add_surface_from_arrays(source.surface_get_primitive_type(surface), arrays, [], {}, source.surface_get_format(surface))
-		fitted.surface_set_material(surface, source.surface_get_material(surface))
-	mesh.mesh = fitted
-	mesh.set_meta("hem_fitted", true)
+	# Both wrist cuts, the gloves and the uniform are fitted together in Blender.
+	# Keep the skin atlas and the actor's own clothing material and visibility.
+	var rig := arms.get_parent()
+	var source := (load("res://assets/characters/adapted/arms_refined.glb") as PackedScene).instantiate()
+	for node: MeshInstance3D in source.find_children("*", "MeshInstance3D", true, false):
+		var part := rig.get_node_or_null(NodePath(node.name)) as MeshInstance3D
+		if part != null and node.skin != null:
+			var original := part.get_active_material(0)
+			part.mesh = node.mesh
+			part.skin = node.skin
+			part.set_surface_override_material(0, original)
+			part.set_meta("refined_elbows", true)
+	source.free()

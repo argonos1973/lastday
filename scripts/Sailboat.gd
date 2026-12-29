@@ -152,6 +152,9 @@ func _detail_model() -> PackedScene:
 func _water_fx_scale() -> Vector2:
 	return Vector2.ONE
 
+func _full_wash_speed() -> float:
+	return 4.4
+
 func _wash_sections() -> Array:
 	return SLOOP_SECTIONS
 
@@ -416,7 +419,7 @@ func request_action(sender: int, action: String) -> void:
 
 func _rate_ok(sender: int) -> bool:
 	var now := Time.get_ticks_msec()
-	if now - int(_request_times.get(sender, -1000)) < 250:
+	if now - int(_request_times.get(sender, -1000)) < 250 and _bot_proxy(sender) == null:
 		return false
 	_request_times[sender] = now
 	return true
@@ -1638,15 +1641,16 @@ func _emit_sail_fx(delta: float, teleported: bool) -> void:
 	var hull := _water_fx_scale()
 	var longitudinal := _fx_velocity.dot(global_basis.z)
 	var moving := not teleported and _fx_speed > .25
-	var strength := clampf(_fx_speed / 4.4, 0.0, 1.0)
-	var ahead := clampf(absf(longitudinal) / 4.4, 0.0, 1.0) if moving else 0.0
+	var wash_speed := _full_wash_speed()
+	var strength := clampf(_fx_speed / wash_speed, 0.0, 1.0)
+	var ahead := clampf(absf(longitudinal) / wash_speed, 0.0, 1.0) if moving else 0.0
 	# Do not swap the wake between ends on small amounts of sideways drift.
 	var travel := signf(longitudinal) if absf(longitudinal) > .25 else _bow_travel
 	var sections := _wash_sections()
 	# In reverse the stem extends past the forward spray station.
 	_wake.position = _water_contact(Vector3(0, WATERLINE, -3.45 * travel * hull.y))
 	if _surface_wake != null:
-		_surface_wake.advance(delta, _wake.global_position + Vector3.UP * .02, global_basis.x, strength if moving else 0.0, teleported)
+		_surface_wake.advance(delta, _wake.global_position + Vector3.UP * .02, global_basis.x, strength if moving else 0.0, teleported, travel < 0.0)
 	_wake.emitting = moving
 	_wake.amount_ratio = maxf(.05, strength * strength)
 	var wake_mat := _wake.process_material as ParticleProcessMaterial

@@ -86,7 +86,9 @@ void fragment() {
 	float grass = north_tex_noise(p*.013+.5);
 	float fine = north_tex_noise(p*.071);
 	float eye = length(VERTEX);
-	float trail = (1.-smoothstep(.15,.34,track.g + .055*(fine-.5))) * (1.-apron);
+	// The plains carry a separate sealed or gravel ribbon. Don't paint a
+	// second, wider dirt road outside it, especially on the narrow spurs.
+	float trail = (1.-smoothstep(.11,plains ? .18 : .34,track.g + .055*(fine-.5))) * (1.-apron);
 	float above_water = (0.5-track.b)*5.;
 	float shore = 1.-smoothstep(.10,2.15,above_water+.90*(fine-.5));
 	float forest = track.r;

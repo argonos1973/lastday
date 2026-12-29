@@ -29,13 +29,18 @@ void vertex() {
 	// without moving the entire pattern abruptly as TIME * speed would.
 	float phase = abs(root.z - entry.z) - flow;
 	float chop = sin(phase * 9.0 + side * 4.0) * .17 + sin(phase * 16.0 - u * 5.0) * .11;
+	// A displacement hull does not throw sheets sideways in proportion to
+	// its beam. Let the outer edge stream aft into the two quarter waves.
+	float ship = smoothstep(2., 5., beam_scale);
+	float scale = mix(beam_scale, 2.1, ship);
 	float width = (.30 + 1.48 * sqrt(t) + .28 * smoothstep(.72, 1., t))
-		* beam_scale * (.40 + .60 * pressure);
+		* scale * (.40 + .60 * pressure);
 	float curl = (1.0 - smoothstep(.10, .52, t)) * smoothstep(.0, .12, t);
 	curl += .30 * smoothstep(.64, .92, t);
 	float crest = sin(PI * pow(u, .7));
-	float lift = curl * (.065 + .30 * pressure) * sqrt(beam_scale) * (.92 + chop) * crest * crest;
-	root.x += side * (width * u * (1.0 + chop * .45) - .10 * beam_scale);
+	float lift = curl * (.065 + .30 * pressure) * sqrt(scale) * (.92 + chop) * crest * crest;
+	root.x += side * (width * u * (1.0 + chop * .45) - .10 * scale);
+	root.z -= sign(entry.z) * ship * width * u * (1.25 + .69 * t);
 	root.y += .022 + lift;
 	VERTEX = root;
 	NORMAL = normalize(vec3(side * (u - .36) * 2.0 * curl, 1.0, .25 * curl * sign(entry.z)));
@@ -65,6 +70,7 @@ void fragment() {
 	float waist = smoothstep(.18, .54, UV.y) * (1. - smoothstep(.62, .96, UV.y));
 	float mask = 1.0 - smoothstep(.32, 1., UV.x * (1. + waist) + (.5 - clump) * .44);
 	float edge = smoothstep(0., .065, UV.y) * (1. - smoothstep(.86, 1., UV.y));
+	edge *= 1.0 - smoothstep(2., 5., beam_scale) * smoothstep(.69, .98, UV.y + .1 * UV.x);
 	float white = smoothstep(.17, .76, bubbles + mask * .16 - .10 * waist);
 	ALBEDO = mix(vec3(.20, .52, .55), vec3(.97, .99, 1.), white);
 	BACKLIGHT = ALBEDO * .26;

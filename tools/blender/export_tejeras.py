@@ -71,7 +71,7 @@ def export():
     target = DEST / "las_tejeras.glb"
     result = bpy.ops.export_scene.gltf(
         filepath=str(target), export_format="GLB", use_selection=True, export_yup=True,
-        export_animations=False, export_apply=True, export_image_format="JPEG", export_jpeg_quality=89)
+        export_animations=False, export_extras=True, export_apply=True, export_image_format="JPEG", export_jpeg_quality=89)
     assert "FINISHED" in result
     (DEST / "las_tejeras_layout.tres").write_text(
         '[gd_resource type="Resource" format=3]\n\n[resource]\nmetadata/lots = {\n' + records + '\n}\n')

@@ -389,6 +389,6 @@ static func stone_material(world, spring: Vector2) -> ShaderMaterial:
 	stone.shader = load("res://shaders/south_caves.gdshader")
 	stone.set_shader_parameter("spring",spring)
 	stone.set_shader_parameter("moss_albedo", load(world.TEX_BASE_MOSS))
-	for key in ["rock_albedo", "rock_height", "soil_albedo", "granite_albedo", "variation", "leaf_albedo"]:
+	for key in ["rock_albedo", "soil_albedo", "granite_albedo", "variation", "leaf_albedo"]:
 		stone.set_shader_parameter(key, mountain.get_shader_parameter(key))
 	return stone

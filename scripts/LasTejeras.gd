@@ -5,6 +5,7 @@ const Roads = preload("res://scripts/SouthRoutes.gd")
 const Sites = preload("res://scripts/FrontierSites.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const Lights = preload("res://scripts/MarineLights.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const LAYOUT = preload("res://assets/models/environment/village/las_tejeras_layout.tres")
 const MODEL := "res://assets/models/environment/village/las_tejeras.glb"
 const CENTER := Roads.TEJERAS
@@ -25,6 +26,7 @@ func install(world, server: bool) -> void:
 		art.name = "LasTejeras"
 		art.position = CENTER
 		for part: MeshInstance3D in art.find_children("*","MeshInstance3D",true,false):
+			Heritage.share_maps(part.mesh)
 			part.visibility_range_end = 128 if str(part.name).begins_with("Mueble_") else 920
 			part.visibility_range_end_margin = 10
 		world.add_child(art)
@@ -50,7 +52,11 @@ func install(world, server: bool) -> void:
 			continue
 		for bed: Vector3 in lot.bed:
 			Sites.bed_at(body,bed)
+		if not server and not lot.bed.is_empty():
+			# Olmo and Botica both have a glazed rear bay and a free side wall.
+			world.refuge_map.hang(body,Vector3(lot.room.position.x+.08,1.73,-.36),PI*.5,1.36)
 		var id := "tejeras_"+key.to_lower()
+		WindowGlass.install(world,body,id,key,intact)
 		Sites.provisions(world,id,body.to_global(lot.supply)+Vector3.UP*.03,body.basis.z)
 		_rooms[body] = lot.room
 		body.set_meta(&"war_bounds",lot.room)

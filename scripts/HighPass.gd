@@ -24,7 +24,8 @@ const RIDGE := [
 	Vector3(-4112,88,-1856), Vector3(-4280,101,-1920), Vector3(-4428,112,-2004),
 	Vector3(-4552,104,-2012), BENCHES[2], Vector3(-4864,87,-1976),
 	Vector3(-4984,90,-2080), Vector3(-5128,99,-2116), Vector3(-5260,107,-2208),
-	Vector3(-5360,108,-2248), LANDING, Vector3(-5500,108,-2224), OBSERVATORY,
+	# Finish the turn outside the observatory; cross the narrow doorway square on.
+	Vector3(-5360,108,-2248), LANDING, Vector3(-5500,108,-2224), Vector3(-5500,108,-2215), OBSERVATORY,
 ]
 const LAKE := [
 	Vector3(-610,54,-1242), Vector3(-616,62,-1308), Vector3(-580,72,-1392),
@@ -50,7 +51,7 @@ static var _grade: Grade
 
 static func guide() -> Grade:
 	if _grade == null:
-		var lines := [RIDGE,LAKE,LINCE,WEST,LOOKOUT]
+		var lines := [RIDGE,LAKE,LINCE,WEST,LOOKOUT].map(Grade.curve)
 		for stop: Vector3 in BENCHES:
 			lines.append([stop,stop+HUT_OFFSET])
 		_grade = Grade.new(lines,98)

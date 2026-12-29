@@ -6,8 +6,9 @@ const Damage = preload("res://scripts/WarDamage.gd")
 const Sites = preload("res://scripts/SouthSites.gd")
 const Grid = preload("res://scripts/SurveyGrid.gd")
 const PORT := 15689
-# Face the rear wall of the pharmacy across the practice ground.
-const PAD := Sites.Roads.TEJERAS+Vector3(9,0,137)
+# Face the masonry to the left of the pharmacy's rear window. A broken
+# pane intentionally leaves no scar for the returning gunner to find.
+const PAD := Sites.Roads.TEJERAS+Vector3(6,0,137)
 const DOOR := PAD+Vector3(-2.56,.02,-.84)
 const TREE := PAD+Vector3.FORWARD*75
 const CLOTH := "Tela de camuflaje"
@@ -97,7 +98,8 @@ func _serve() -> void:
 	if not await wait_for(func(): return departures>0,40,"First connection closed"): return
 	var state: Dictionary = JSON.parse_string(JSON.stringify(truck.save_state()))
 	check(state.get("camo",false) and state.get("trunk",[]).size()==1 and state.ammo==118
-		and world.war_damage.marks.size()==1 and world.war_damage.marks[0][5]=="tejeras_botica"
+		and world.war_damage.shattered.is_empty() and world.war_damage.marks.size()==1
+		and world.war_damage.marks[0][5]=="tejeras_botica"
 		and world._tree_regrow.has(cut) and world._world_state_drops().size()==2,
 		"One stored item, one net, one wall hit and one cut with two logs")
 	check(truck._visual==null and world.war_damage._canvas==null and not world.has_node("ShellBurst"),

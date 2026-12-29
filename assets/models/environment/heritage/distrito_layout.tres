@@ -1,0 +1,19 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/lots = {
+"Archivo": [
+["Bench2", Vector3(-5.38,8.83,-2.71), Vector3(0.72,0.86,2.39)],
+["Bench4", Vector3(-5.38,17.23,-2.71), Vector3(0.72,0.86,2.39)],
+["Bench5", Vector3(-5.38,21.43,2.71), Vector3(0.72,0.86,2.39)],
+["Desk1", Vector3(-5.22,4.735,2.71), Vector3(1.07,1.07,2.73)],
+["Desk3", Vector3(-5.22,13.135,2.71), Vector3(1.07,1.07,2.73)],
+["Desk6", Vector3(-5.22,25.735,-2.71), Vector3(1.07,1.07,2.73)],
+["Shelf1", Vector3(-5.51,5.56,-2.87), Vector3(0.53,2.72,2.49)],
+["Shelf2", Vector3(-5.51,9.76,2.87), Vector3(0.53,2.72,2.49)],
+["Shelf3", Vector3(-5.51,13.96,-2.87), Vector3(0.53,2.72,2.49)],
+["Shelf4", Vector3(-5.51,18.16,2.87), Vector3(0.53,2.72,2.49)],
+["Shelf5", Vector3(-5.51,22.36,-2.87), Vector3(0.53,2.72,2.49)],
+["Shelf6", Vector3(-5.51,26.56,2.87), Vector3(0.53,2.72,2.49)]
+]
+}

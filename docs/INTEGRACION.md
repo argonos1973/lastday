@@ -1,5 +1,8 @@
 # Integración — LargeSailboat.gd
 
+> Nota histórica de la integración inicial. Consulta la [guía de navegación](VELERO.md)
+> para los modelos actuales, los mandos, los viajes de los bots y las pruebas.
+
 Archivo nuevo: `scripts/LargeSailboat.gd` (clase que extiende `scripts/Sailboat.gd`).
 Repo: `argonos1973/lastday`, rama `perf/montana-personajes-pausas`, HEAD `2ea2aae`.
 No se toca `Sailboat.gd`, `Rowboat.gd` ni `EastBoat.gd`.
@@ -26,8 +29,9 @@ muelle (`PIER (509, 0, 690)`). Si es somero, mover el amarre hacia +X
 
 ## 2. Bots
 
-Los bots usan los botes de remos del muelle y las playas. Los veleros,
-incluido el Aurora, quedan reservados para los jugadores.
+Los bots pueden usar los botes de remos y los dos veleros para viajar.
+El pesquero de Salinas tiene una ruta de pesca propia: `BotTrawlerTravel`
+lo devuelve al muelle en vez de intentar desembarcar en una playa.
 
 Un viaje desde el interior puede incluir una parada en la fuente del
 muelle: se comprueban por separado el agua necesaria para llegar a ella

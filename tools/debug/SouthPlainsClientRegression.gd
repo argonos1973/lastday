@@ -23,7 +23,7 @@ func run() -> void:
 	world.player = camera
 	await _tejeras(world,camera,out)
 	for part in ["VegaTerminal/Terminal","VegaControl/ControlHouse","VegaControl/Switchback",
-			"VegaTerminal/VegaGates","ReliefTransport/ReliefTransport","FerreraBlock0/WorksFlats",
+			"VegaTerminal/VegaGates","Cessna1/Cessna172/Airframe","FerreraBlock0/WorksFlats",
 			"FerreraBlock1/Dispensary","FerreraBlock2/Exchange","VegaTerminal/ConcourseSeats",
 			"Hangar1/AircraftBay","Kilns0/Kilns","Roadhouse_junquera/TimberLodge",
 			"SouthernPlains/Runway09","SouthernPlains/Runway27","SouthernPlains/MarshWater","FerreraPad","VegaPad"]:
@@ -38,11 +38,18 @@ func run() -> void:
 		var mesh: ArrayMesh = world.get_node("SouthernPlains/SouthernRoad%d"%i).mesh
 		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		var gap := 0.0
+		var verge := INF
 		for v: Vector3 in vertices:
 			gap = maxf(gap,absf(v.y-world._cover_surface_y(v,world._get_ground_height(v))))
+			if i >= lines.size()-Roads.TRACKS.size():
+				verge = minf(verge,Roads.pavement_gap(Vector2(v.x,v.z)))
+		check(verge >= -.20,"Gravel laid across the pavement on branch %d: %.2f m"%[i,-verge])
 		check(gap < .07 and vertices.size() > 10,"Missing or floating road %d: gap %.3f"%[i,gap])
 	var marsh := Roads.CAUSEWAY[-1] as Vector3
 	var views := [
+		["desvio",Roads.TURN+Vector3(-6,19,14),Roads.TURN],
+		["curva",Vector3(-4220,143,3150),Vector3(-4325,31,3016)],
+		["enlace",Roads.TOWN+Vector3(-190,79,137),Roads.TOWN+Vector3(-101,0,74)],
 		["embalse",Roads.RESERVOIR+Vector3(-37,44,-55),Roads.RESERVOIR+Vector3(0,0,54)],
 		["puerto",Roads.SADDLE+Vector3(145,72,214),Roads.SADDLE],
 		["contrapuerto",West.LANDING+Vector3(182,125,-175),Roads.SADDLE+Vector3.LEFT*875],
@@ -58,6 +65,7 @@ func run() -> void:
 		["salidas",Sites.TERMINAL+Vector3(4,1.72,-7),Sites.TERMINAL+Vector3(-13,2,4)],
 		["pista",Roads.RUNWAY+Vector3(-620,7,0),Roads.RUNWAY],
 		["llanos",Roads.PRAIRIE+Vector3(-65,43,-41),Roads.PRAIRIE],
+		["aerodromo",Roads.GRASS_RUNWAY+Vector3(-345,46,43),Roads.GRASS_RUNWAY],
 		["junquera",Sites.hut(3)+Vector3(-12,2.2,-16),Sites.hut(3)+Vector3(0,2,0)],
 		["marisma",marsh+Vector3(145,152,-145),marsh+Vector3(0,0,295)],
 		["carrizal",Roads.bank(1)+Vector3(-8,1.9,1),Roads.bank(1)+Vector3(28,1,4)],
@@ -200,7 +208,7 @@ func _tejeras(world: World, camera: Camera3D, out: String) -> void:
 	camera.fov = original
 
 func _check_orchards(world: World, actor: Hiker) -> void:
-	var count := 0
+	var trees := {}
 	var intrusions := 0
 	var max_gap := 0.0
 	var apache: World.Helicopter = world.helicopters.apache_1
@@ -210,7 +218,12 @@ func _check_orchards(world: World, actor: Hiker) -> void:
 		var stop := Roads.stop_near(tree.position.x,tree.position.z)
 		if not stop.is_finite():
 			continue
-		var hut := Sites.hut(Roads.STOPS.find(stop))
+		var index := Roads.STOPS.find(stop)
+		var hut := Sites.hut(index)
+		var location := Vector2i(index,int(signf(tree.position.x-hut.x)))
+		check(location.y != 0 and not trees.has(location) and Roads.shoulder(tree.position)>2.75,
+			"Distinct fruit trees clear of the carriageway: "+str(tree.position))
+		trees[location] = true
 		var room := AABB(hut-Vector3(5.2,0,4.2),Vector3(10.4,3.4,8.4))
 		var action: WorldAction = world.world_actions_by_id.get("pick_fruit_%d"%world._tree_slot_id(tree.position))
 		actor.position = tree.global_position+Vector3.BACK*1.6
@@ -240,10 +253,11 @@ func _check_orchards(world: World, actor: Hiker) -> void:
 				max_gap = maxf(max_gap,absf(hit.position.y-tip.y))
 			else:
 				check(false,"Expected streamed crown at %s, got %s"%[tip,hit.get("collider")])
-		count += 1
 	apache._trees.clear()
-	print("SOUTH_ORCHARDS trees=",count," intrusions=",intrusions," max_tip_gap=",max_gap)
-	check(count==15 and intrusions==0,"Roadside fruit is outside the lodges")
+	print("SOUTH_ORCHARDS trees=",trees.size()," intrusions=",intrusions," max_tip_gap=",max_gap)
+	for i in Roads.STOPS.size():
+		check(trees.has(Vector2i(i,-1)) and trees.has(Vector2i(i,1)), "Fruit on each side of "+Sites.KEYS[i])
+	check(intrusions==0,"Roadside fruit is outside the lodges")
 	check(max_gap<.05,"Orchard flight collisions follow the visible crowns within 5 cm")
 
 func _lodge(world: World, actor: Hiker, camera: Camera3D, out: String, house: String) -> void:

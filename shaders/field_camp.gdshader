@@ -76,19 +76,6 @@ void fragment() {
 	} else if (kind < 7.5) {
 		float rings = texture(grain, uv.yx*vec2(1.87,.38)).r;
 		pigment = mix(vec3(.084,.058,.036), vec3(.42,.32,.20), rings) * UV2.y * (.66+grit);
-	} else if (kind > 9.5) {
-		// Two folded sheets from the unused part of the plate atlas.
-		vec2 page = vec2(fract(UV.x*2.0),1.0-UV.y);
-		float coast = abs(step(.5, UV.x)-step(16.0, first_plate));
-		vec2 atlas = (vec2(518.5+coast*256.0,262.5)+page*243.0)/1024.0;
-		vec2 edge = min(page,1.0-page);
-		vec3 ink = texture(plates,atlas).rgb;
-		vec3 paper = mix(vec3(.83,.76,.58),ink,step(.039,min(edge.x,edge.y)));
-		vec2 fold = abs(fract(page*vec2(4.0,2.0)+.5)-.5);
-		pigment = paper * (.86+.34*grit) * (.73+.27*smoothstep(.0,.073,min(fold.x,fold.y)));
-		pigment *= .42+.58*smoothstep(.0,.009,edge.x);
-	} else if (kind > 8.5) {
-		pigment = mix(vec3(base.g),base,.28) * vec3(1.31,1.36,1.45) * UV2.y * (.67+.48*patina);
 	} else {
 		pigment = mix(vec3(.023,.025,.022), base * .62, step(1.94,abs(local.x)));
 	}

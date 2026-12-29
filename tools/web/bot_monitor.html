@@ -828,7 +828,7 @@ function renderMap(data) {
   const airBases = {rescue_helicopter: "Cayo", summit_helicopter: "Cima", city_helicopter: "Ciudad"};
   if (typeof drawLinceVehicles === "function") drawLinceVehicles(ctx, toScreen, data);
   for (const [id, heli] of aircraft) {
-    if (heli.kind === "apache") continue;
+    if (heli.kind === "apache" || heli.kind === "cessna") continue;
     const hp = heli.pos;
     const [hx, hz] = toScreen(hp[0], hp[2]);
     const wreck = !!heli.destroyed;

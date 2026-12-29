@@ -28,7 +28,12 @@ else
 		cp native/bin/lastday_nav.dll "$TARGET/"
 		echo "installed lastday_nav.dll -> $TARGET"
 	else
-		cp native/bin/liblastday_nav.so "$TARGET/"
-		echo "installed liblastday_nav.so -> $TARGET"
+		# Linux exports can load the copy beside the ELF before the res:// mirror.
+		for dir in "$DEST" "$TARGET"; do
+			if ! cmp -s native/bin/liblastday_nav.so "$dir/liblastday_nav.so"; then
+				cp native/bin/liblastday_nav.so "$dir/"
+			fi
+			echo "installed liblastday_nav.so -> $dir"
+		done
 	fi
 fi

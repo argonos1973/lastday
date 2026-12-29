@@ -2,6 +2,7 @@ extends RefCounted
 ## Solid shells are shared by all peers. Only the rendered world instances
 ## the detailed Blender kit. Dimensions are in metres, origins at floor level.
 const Art = preload("res://scripts/FrontierWorks.gd")
+const Stock = preload("res://scripts/SiteStock.gd")
 
 static func structure(world, label: String, origin: Vector3) -> StaticBody3D:
 	var root := StaticBody3D.new()
@@ -51,10 +52,15 @@ static func solid(root: StaticBody3D, center: Vector3, size: Vector3, yaw := 0.0
 		if length == 0:
 			break
 
-static func cabin(world, server: bool, id: String, at: Vector3) -> void:
+static func cabin(world, server: bool, id: String, at: Vector3, model := "TimberLodge") -> void:
 	var root := structure(world,id,at)
 	if not server:
-		Art.place(root,"TimberLodge",Vector3.ZERO)
+		Art.place(root,model,Vector3.ZERO)
+		if model == "PineHouse":
+			# All three rear bays are windows. Use the pier beside the right cot.
+			world.refuge_map.hang(root,Vector3(4.69,1.82,-.17),-PI*.5,1.32)
+		else:
+			world.refuge_map.hang(root,Vector3(.28,1.67,3.63),PI)
 	for side in [-1,1]:
 		solid(root,Vector3(side*5,1.7,0),Vector3(.36,3.4,8.4))
 		solid(root,Vector3(side*3.13,1.7,-4),Vector3(3.86,3.4,.38))
@@ -63,14 +69,21 @@ static func cabin(world, server: bool, id: String, at: Vector3) -> void:
 		bed_at(root,cot+Vector3.UP*.53)
 	solid(root,Vector3(0,1.7,4),Vector3(10,3.4,.26))
 	solid(root,Vector3(0,3.19,-4),Vector3(2.5,.42,.48))
+	if model == "PineHouse":
+		box_shape(root,Vector3(0,3.43,0),Vector3(10,.12,8))
+	# Both fitted roofs run along X, unlike the old end-on blockout.
 	for side in [-1,1]:
-		solid(root,Vector3(side*2.76,4.4,-.15),Vector3(6,.23,9.55),0,-side*.379)
+		solid(root,Vector3(0,4.42,side*2.19),Vector3(10.95,.23,4.95),0,0,side*.46)
 	solid(root,Vector3(-3.15,5.1,2.2),Vector3(.8,2.6,.8))
+	solid(root,Vector3(-3.86,.46,-1.8),Vector3(1.09,.92,2.28))
+	solid(root,Vector3(-2.94,.48,-1.94),Vector3(.55,.96,.45))
+	solid(root,Vector3(4.08,.28,-2.82),Vector3(1.22,.55,.64))
+	WindowGlass.install(world,root,id,model,root.get_node_or_null(model))
 
-static func bed_at(root: StaticBody3D, mattress: Vector3) -> void:
+static func bed_at(root: StaticBody3D, mattress: Vector3, label := "") -> void:
 	var side := signf(mattress.x)
 	var bed := BedInteractable.new()
-	bed.name = "CotLeft" if side < 0 else "CotRight"
+	bed.name = label if not label.is_empty() else ("CotLeft" if side < 0 else "CotRight")
 	bed.position = mattress
 	# The sleeping clip is off-centre and angled. Opposite headboards
 	# keep both the animation root and the camera on the aisle side.
@@ -85,16 +98,27 @@ static func bed_at(root: StaticBody3D, mattress: Vector3) -> void:
 
 static func inside_cabin(p: Vector3, at: Vector3) -> bool:
 	var q := p-at
-	return absf(q.x) < 4.84 and absf(q.z) < 3.92 and q.y >= -.25 and q.y < 5.3-absf(q.x)*.4
+	return absf(q.x) < 4.84 and absf(q.z) < 3.92 and q.y >= -.25 and q.y < 5.33-absf(q.z)*.5
+
+static func stock(world, templates: Dictionary, id: String, key: String, surface: Vector3,
+		aisle := Vector3.INF) -> void:
+	# A fixed socket; never consume the village loot RNG or use a node index as the save key.
+	var item: Dictionary = templates[key].duplicate()
+	item.merge({"id":"frontier_"+id,"pos":surface+Vector3.UP*.06,
+		"fixed_floor":true,"floor_y":surface.y+.004},true)
+	world._create_pickup_item(item)
+	if aisle.is_finite() and world.world_actions_by_id.has(item.id):
+		world.world_actions_by_id[item.id].set_meta(&"bot_approach",aisle)
+
+static func bay_fittings(hangar: bool) -> Array:
+	# The workbenches and packing crates are outside both vehicle lanes.
+	if hangar:
+		return [[Vector3(12.36,.81,7.36),Vector3(1,1.62,2.02)],
+			[Vector3(11.07,.4,7.36),Vector3(.95,.8,1.85)],
+			[Vector3(12.5,.59,4.26),Vector3(1.4,1.18,2.93)]]
+	return [[Vector3(-9.79,.6,-1.7),Vector3(1.4,1.2,2.96)],
+		[Vector3(-9.79,.62,1.1),Vector3(.93,1.24,1.55)],
+		[Vector3(5.94,.42,8.88),Vector3(1.97,.84,1.02)]]
 
 static func provisions(world, id: String, at: Vector3, along := Vector3.BACK) -> void:
-	for item in [
-		["ration","Lata de comida","food",.35,32.0,world.CANNED_FOOD_LOW_MODEL,.0005],
-		["bottle","Botella de plastico","misc",.1,0.0,world.PLASTIC_BOTTLE_MODEL,.02],
-		["matches","Cerillas","tool_matches",.1,0.0,"res://assets/models/props/box_of_matches_north_korea_1955.glb",.0005],
-	]:
-		world._create_pickup_item({"id":id+"_"+item[0],"name":item[1],"type":item[2],
-			"weight":item[3],"qty":4 if item[0]=="matches" else 1,"use":item[4],
-			"pos":at+Vector3.UP*.035,"fixed_floor":true,"floor_y":at.y+.01,
-			"paths":[item[5]],"scale":item[6],"rot":Vector3(0,25,0)})
-		at += along*.78
+	Stock.provisions(world,id,at,along)

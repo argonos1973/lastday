@@ -5,6 +5,7 @@ const West = preload("res://scripts/WestTerrain.gd")
 const Lock = preload("res://scripts/WestLock.gd")
 const Skiff = preload("res://scripts/WestBoat.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const PHYSICS := "res://assets/models/environment/west_landmarks_physics.glb"
 const PLACES := {
 	"Dam": West.DAM, "Hall": West.HALL, "Power": West.POWER, "Mill": West.MILL,
@@ -64,6 +65,10 @@ static func solids(parent: Node3D, layout: Array, chamber: Lock = null) -> void:
 		for shape: CollisionShape3D in body.get_children():
 			shape.shape.backface_collision = true
 		shell.add_child(body, true)
+		if item[0] in ["Hall","Power","Landing"]:
+			WindowGlass.install(parent,body,"west_"+item[0],item[0],null)
+		if item[0] in ["Power", "Landing", "Mill"]:
+			Heritage.add_fittings(body,"valle",item[0])
 	if chamber != null:
 		chamber.install(parent,source.get_node("Sluice"))
 	source.free()

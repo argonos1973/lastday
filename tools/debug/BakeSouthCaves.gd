@@ -116,6 +116,13 @@ func _column(x: int, z: int) -> void:
 		bluff += noise.get_noise_3d(p.x * .22, h * .32, p.y * .22) * 1.52 + crease * .55
 		var passage := hollow + crease * .43 - .38 * maxf(0, 1.0 - h) - maxf(0, h - 2.2) * .54
 		field[k] = minf(minf(bluff, summit - h + crease), maxf(-passage, h - vault + crease))
+	# Two thin flakes on the north crest let daylight through a single
+	# missing sample. Join them to the ledge without moving the skyline.
+	if p.distance_squared_to(Vector2(3.75, -35.4)) < 1.0:
+		for y in range(7 * N, NY - 1):
+			var k := x + y * NX + z * NX * NY
+			if field[k] <= 0 and field[k - NX] > 0 and field[k + NX] > 0:
+				field[k] = .5 * (field[k - NX] + field[k + NX])
 
 func _distance(p: Vector2, line: Array) -> float:
 	var nearest := INF

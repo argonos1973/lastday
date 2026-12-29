@@ -23,6 +23,14 @@ func run() -> void:
 	if world._can_place_forest_floor(trail) or not world._can_place_forest_floor(trail + Vector3.RIGHT * 3):
 		push_error("Keep the summit footpath clear without stripping its verge")
 		errors += 1
+	# Match the first forest pass: harvest candidates still use the old reaches.
+	world.river_segments_data = world._default_river_segments()
+	world._pass_reaches = world.RiverCourse.west_pass(world.river_segments_data)
+	var channel := Vector3(-325.4873, 0, -133.916)
+	if not world._can_place_ground_vegetation(channel) or world._can_place_forest_floor(channel) \
+			or not world._can_place_forest_floor(channel + Vector3.BACK * 12):
+		push_error("Keep the western tributary clear without moving harvest slots or stripping its dry bank")
+		errors += 1
 	var mountain_points := HighMountainZone.get_road_polyline_3d()
 	var mountain_verge_found := false
 	for point: Vector3 in mountain_points:
@@ -67,10 +75,7 @@ func run() -> void:
 		st.add_vertex(p+Vector3.UP*.01)
 	var road := MeshInstance3D.new()
 	road.mesh = st.commit()
-	var material := ShaderMaterial.new()
-	material.shader = preload("res://scripts/road_surface.gdshader")
-	material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
-	road.material_override = material
+	road.material_override = MaterialFactory.road_surface()
 	world.add_child(road)
 	await world._flush_grass_batches()
 	var sun := DirectionalLight3D.new()

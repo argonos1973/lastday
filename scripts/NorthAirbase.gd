@@ -2,6 +2,7 @@ extends RefCounted
 ## Lince occupies a bench south of the mine road. Coordinates on the apron
 ## are relative to the centre pad; the two road junctions are world positions.
 const Field = preload("res://scripts/Airfield.gd")
+const Sites = Field.Sites
 const ORIGIN := Vector3(-2448,94,-944)
 const CENTER := Vector2(ORIGIN.x,ORIGIN.z)
 const HALF := Vector2(88,60)
@@ -88,42 +89,112 @@ static func pad(index: int) -> Vector3:
 static func parking(index: int) -> Vector3:
 	return ORIGIN+Vector3(PARKING[index],0,PARK_POS_Z)
 
+static func guard(gate: Vector3) -> Vector3:
+	return Vector3(gate.x-ORIGIN.x+9,0,-54)
+
+static func access_paths() -> Array:
+	# Footpaths only. Tie the new doorways to existing apron junctions, not
+	# to the nearest road sample on the other side of a wall.
+	var lines := []
+	for gate: Vector3 in JUNCTIONS:
+		var post := guard(gate)
+		lines.append([Vector2(gate.x,CENTER.y+CROSSING),CENTER+Vector2(post.x,CROSSING),
+			CENTER+Vector2(post.x,post.z+4),CENTER+Vector2(post.x,post.z)])
+	for bay: Vector2 in DEPOTS:
+		lines.append([CENTER+Vector2(-56 if bay.x<0 else 52,CROSSING),
+			CENTER+Vector2(bay.x,CROSSING),CENTER+bay,CENTER+bay+Vector2.RIGHT*4])
+	return lines
+
 static func sheltered(p: Vector3) -> bool:
+	if not inside(p.x,p.z):
+		return false
 	if Field.in_tower(p-CONTROL) or Field.in_tents(p,TENTS):
 		return true
 	var q := p-ORIGIN
-	if absf(q.x) > HALF.x or q.y < -.5 or q.y > HANGAR_H or absf(q.z-HANGAR_Z) > HANGAR_HALF.y:
+	if q.y < -.5 or q.y > HANGAR_H:
+		return false
+	if q.z < CROSSING:
+		for gate: Vector3 in JUNCTIONS:
+			var d := (q-guard(gate)).abs()
+			if d.x < 2.38 and d.z < 2.35 and d.y < 3.23:
+				return true
+		for bay: Vector2 in DEPOTS:
+			var d := (Vector2(q.x,q.z)-bay).abs()
+			if d.x < 5.9 and d.y < 1.9 and q.y < 3.28:
+				return true
+		return false
+	if absf(q.z-HANGAR_Z) > HANGAR_HALF.y:
 		return false
 	for x: int in PADS:
 		if absf(q.x-x) < HANGAR_HALF.x:
 			return true
 	return absf(q.x-GARAGE.x) <= 11 and absf(q.z-GARAGE.y) <= 10 and q.y < 5
 
-## A finish draws a perimeter box. The other solids sit inside Blender models.
-static func _solid(pos: Vector3, size: Vector3, finish := "") -> void:
-	_structures.append([pos,size,finish])
+static func _solid(pos: Vector3, size: Vector3) -> void:
+	_structures.append([pos,size])
 	if pos.y-size.y*.5 < 2.0:
 		var span := Vector2(size.x,size.z)
 		_footprints.append(Rect2(Vector2(pos.x,pos.z)-span*.5,span))
+
+static func _gatehouse(p: Vector3, store: bool) -> void:
+	# Both models face the apron (+Z). Only the two jambs occupy the front wall.
+	var w := 6.0 if store else 2.5
+	var d := 2.0 if store else 2.5
+	var gap := 1.65 if store else 1.16
+	for side in [-1,1]:
+		_solid(p+Vector3(side*w,1.62,0),Vector3(.26,3.24,2*d))
+		_solid(p+Vector3(side*(w+gap)*.5,1.5,d),Vector3(w-gap,3,.29))
+	_solid(p+Vector3(0,1.62,-d),Vector3(2*w,3.24,.3))
+	_solid(p+Vector3(0,3.12,d),Vector3(2*w,.26,.32))
+	_solid(p+Vector3.UP*3.33,Vector3(2*w+.25,.2,2*d+.25))
+	if store:
+		_solid(p+Vector3(4.62,.48,-1.24),Vector3(2.36,.96,1.1))
+		_solid(p+Vector3(-4.5,.65,-1.11),Vector3(1.67,1.3,.85))
+	else:
+		_solid(p+Vector3(1.68,.36,-1.04),Vector3(.84,.73,1.78))
+		_solid(p+Vector3(-1.53,.22,-1.67),Vector3(1.04,.45,.58))
+
+static func stock(world, kit: Dictionary) -> void:
+	for i in JUNCTIONS.size():
+		var at := ORIGIN+guard(JUNCTIONS[i])
+		Sites.stock(world,kit,"lince_guard_%d"%i,["medical","water"][i],at+Vector3(1.47,.73,-.72),at)
+	for i in DEPOTS.size():
+		var bay: Vector2 = DEPOTS[i]
+		var at := ORIGIN+Vector3(bay.x,0,bay.y)
+		Sites.stock(world,kit,"lince_store_%d"%i,["food","headlamp"][i],at+Vector3(3.88,.96,-.88),at+Vector3.RIGHT*4)
+	for i in PADS.size():
+		var at := pad(i)+Vector3.BACK*(HANGAR_Z+4.26)
+		Sites.stock(world,kit,"lince_bay_%d"%i,["water","medical","food"][i],at+Vector3(12,1.19,0),at+Vector3.RIGHT*10.8)
+	Sites.stock(world,kit,"lince_control","water",CONTROL+Vector3(.86,Field.LEVEL,-3.35))
+
+## End each run at the gateposts. The scanned panels and the continuous
+## physics walls must leave exactly the same two openings.
+static func fence_runs() -> Array:
+	var runs := []
+	for side in [-1,1]:
+		runs.append([Vector3(side*HALF.x,1.35,0),Vector3(.38,2.7,HALF.y*2)])
+	runs.append([Vector3(0,1.35,HALF.y),Vector3(HALF.x*2,2.7,.38)])
+	var left := -HALF.x
+	for gate: Vector3 in [WEST,EAST]:
+		var x := gate.x-ORIGIN.x
+		runs.append([Vector3((left+x-GATE_HALF)*.5,1.35,-HALF.y),Vector3(x-GATE_HALF-left,2.7,.38)])
+		left = x+GATE_HALF
+	runs.append([Vector3((left+HALF.x)*.5,1.35,-HALF.y),Vector3(HALF.x-left,2.7,.38)])
+	return runs
 
 ## The dedicated server, pedestrian guide and client all use these walls.
 ## In particular no box closes the door of a hangar or crosses the taxiway.
 static func structures() -> Array:
 	if not _structures.is_empty():
 		return _structures
-	for side in [-1,1]:
-		_solid(Vector3(side*HALF.x,1.35,0),Vector3(.38,2.7,HALF.y*2),"concrete")
-	_solid(Vector3(0,1.35,HALF.y),Vector3(HALF.x*2,2.7,.38),"concrete")
-	var left := -HALF.x
+	for run: Array in fence_runs():
+		_solid(run[0],run[1])
 	for gate: Vector3 in [WEST,EAST]:
 		var x := gate.x-ORIGIN.x
-		_solid(Vector3((left+x-GATE_HALF)*.5,1.35,-HALF.y),Vector3(x-GATE_HALF-left,2.7,.38),"concrete")
 		for side in [-1,1]:
-			_solid(Vector3(x+side*GATE_HALF,2.6,-HALF.y),Vector3(.56,5.2,.65),"steel")
-		_solid(Vector3(x,5.2,-HALF.y),Vector3(GATE_HALF*2+1,1.2,.6),"green")
-		_solid(Vector3(x+9,1.55,-54),Vector3(5,3.1,5))
-		left = x+GATE_HALF
-	_solid(Vector3((left+HALF.x)*.5,1.35,-HALF.y),Vector3(HALF.x-left,2.7,.38),"concrete")
+			_solid(Vector3(x+side*GATE_HALF,2.6,-HALF.y),Vector3(.56,5.2,.65))
+		_solid(Vector3(x,5.2,-HALF.y),Vector3(GATE_HALF*2+1,1.2,.6))
+		_gatehouse(guard(gate),false)
 	for x: int in PADS:
 		for side in [-1,1]:
 			_solid(Vector3(x+side*HANGAR_HALF.x,HANGAR_H*.5,HANGAR_Z),Vector3(.42,HANGAR_H,28))
@@ -131,12 +202,16 @@ static func structures() -> Array:
 		_solid(Vector3(x,4.25,53),Vector3(28,HANGAR_H,.46))
 		_solid(Vector3(x,7.7,25),Vector3(28,1.6,.65))
 		_solid(Vector3(x,8.6,HANGAR_Z),Vector3(29,.36,29))
+		for fitting: Array in Sites.bay_fittings(true):
+			_solid(Vector3(x,0,HANGAR_Z)+fitting[0],fitting[1])
 	for side in [-1,1]:
 		_solid(Vector3(GARAGE.x+side*11,2.5,GARAGE.y),Vector3(.38,5,20))
 	_solid(Vector3(GARAGE.x,2.5,48),Vector3(22,5,.38))
 	_solid(Vector3(GARAGE.x,5.2,GARAGE.y),Vector3(23,.5,21))
+	for fitting: Array in Sites.bay_fittings(false):
+		_solid(Vector3(GARAGE.x,0,GARAGE.y)+fitting[0],fitting[1])
 	for bay: Vector2 in DEPOTS:
-		_solid(Vector3(bay.x,1.5,bay.y),Vector3(12,3,4),"khaki")
+		_gatehouse(Vector3(bay.x,0,bay.y),true)
 	return _structures
 
 static func blocked(p: Vector3, margin: float) -> bool:
@@ -146,13 +221,12 @@ static func blocked(p: Vector3, margin: float) -> bool:
 		structures()
 	var point := Vector2(p.x,p.z)-CENTER
 	for rect: Rect2 in _footprints:
-		if rect.grow(maxf(margin,-.15)).has_point(point):
+		if rect.grow(maxf(margin,-.12)).has_point(point):
 			return true
 	return false
 
-static func roof_collision(base: StaticBody3D, center: Vector3, barrel: bool) -> void:
-	# Use one solid convex prism above the ceiling instead of loading render
-	# meshes into the dedicated world. No extra floor in the hangar.
+static func roof_collision(base: StaticBody3D, center: Vector3, barrel: bool, scale_factor := Vector3.ONE) -> void:
+	# The warehouse has a raised central clerestory and two lower side aisles.
 	var points := PackedVector3Array()
 	for side in [-1,1]:
 		if barrel:
@@ -160,10 +234,10 @@ static func roof_collision(base: StaticBody3D, center: Vector3, barrel: bool) ->
 				var a := PI*(i/16.0-.5)
 				points.append(Vector3(14.46*sin(a),8.76+3.59*cos(a),side*14.46))
 		else:
-			for z in [-10.37,10.36]:
-				points.append(Vector3(11.51*side,5.33,z))
-			for z in [-4.77,9.05]:
-				points.append(Vector3(11.51*side,7.53,z))
+			for profile: Vector2 in [Vector2(-7,5.31),Vector2(-7,8),Vector2(0,8.65),Vector2(7,8),Vector2(7,5.31)]:
+				points.append(Vector3(profile.x,profile.y,10.36*side)*scale_factor)
+			var wing := Vector3(9.24*side,5.70,0)*scale_factor
+			Sites.box_shape(base,center+wing,Vector3(4.64,.68,20.72)*scale_factor,Vector3(0,0,-side*.15))
 	var hull := ConvexPolygonShape3D.new()
 	hull.points = points
 	var shape := CollisionShape3D.new()
@@ -187,7 +261,13 @@ static func install(world, server: bool) -> void:
 		base.add_child(shape)
 	for x in PADS:
 		roof_collision(base,Vector3(x,0,HANGAR_Z),true)
+		WindowGlass.install(world,base,"lince_bay_%d"%x,"AircraftBay",null,Vector3(x,0,HANGAR_Z))
 	roof_collision(base,Vector3(GARAGE.x,0,GARAGE.y),false)
+	for bay: Vector2 in DEPOTS:
+		roof_collision(base,Vector3(bay.x,0,bay.y),false,Vector3(.545,.605,.2))
+	for gate: Vector3 in JUNCTIONS:
+		for side in [-1,1]:
+			Sites.box_shape(base,guard(gate)+Vector3(0,3.81,side*1.39),Vector3(5.62,.16,3.06),Vector3(side*.37,0,0))
 	Field.control(world,server,CONTROL,true)
 	Field.lince_yard(world,server,ORIGIN)
 	Field.supplies(world,server,TENTS,true)

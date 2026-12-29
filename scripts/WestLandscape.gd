@@ -5,6 +5,8 @@ const West = preload("res://scripts/WestTerrain.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Graphics = preload("res://scripts/GraphicsSettings.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
+const BUILDINGS := ["Hall", "Power", "Mill", "Landing", "Belfry"]
 const SURFACE := "res://assets/models/environment/west_surface.res"
 const ART := "res://assets/models/environment/west_landmarks.glb"
 const COAST := "res://assets/models/environment/east_coast/cay_"
@@ -29,6 +31,7 @@ var _leading := Vector2i.MAX
 var _edge := Vector2i.ZERO
 
 func install(world, layout: Array) -> void:
+	Heritage.request("valle")
 	name = "Valdebruma"
 	world.add_child(self)
 	_terrain = world.west_terrain
@@ -180,19 +183,32 @@ func _landmarks(layout: Array) -> void:
 		var shell := MeshInstance3D.new()
 		shell.name = label
 		shell.transform = xf
-		shell.mesh = source.get_node(label).mesh
-		if label.begins_with("Cascade"):
-			shell.material_override = MaterialFactory.make_mountain_terrain_material(true)
-			shell.visibility_range_end = 1160
+		var trim: Mesh
+		var finish: Material
+		if label in BUILDINGS:
+			shell.mesh = Heritage.mesh("valle",label)
+			trim = Heritage.mesh("valle",label+"Trim")
 		else:
-			shell.material_override = _masonry
+			shell.mesh = source.get_node(label).mesh
+			if label.begins_with("Cascade"):
+				shell.material_override = MaterialFactory.make_mountain_terrain_material(true)
+				shell.visibility_range_end = 1160
+			else:
+				shell.material_override = _masonry
+			var detail := source.get_node_or_null(label+"Trim") as MeshInstance3D
+			if detail != null:
+				trim = detail.mesh
+				finish = _masonry
 		if label.ends_with("Sign"):
 			shell.visibility_range_end = 260
 		add_child(shell,true)
-		var detail := source.get_node_or_null(label+"Trim") as MeshInstance3D
-		if detail != null:
+		if label in ["Hall","Power","Landing"]:
+			var glass: WindowGlass = get_parent().get_node_or_null("WestStructures/"+label+"/Glass_west_"+label)
+			if glass:
+				glass.bind_display(shell)
+		if trim != null:
 			var key := _sectors.world_to_chunk_coords(xf.origin)
-			_trim.get_or_add(key,[]).append([xf,detail.mesh,label+"Trim"])
+			_trim.get_or_add(key,[]).append([xf,trim,label+"Trim",finish])
 	var lock = get_parent().west_lock
 	for gate: StaticBody3D in [lock.lower,lock.upper]:
 		var panel := MeshInstance3D.new()
@@ -260,7 +276,7 @@ func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 		node.name = part[2]
 		node.mesh = part[1]
 		node.transform = part[0]
-		node.material_override = _masonry
+		node.material_override = part[3]
 		node.visibility_range_end = 475
 		node.visibility_range_end_margin = 20
 		patch.add_child(node, true)

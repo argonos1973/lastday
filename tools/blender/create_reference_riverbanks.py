@@ -1,4 +1,6 @@
-"""Reference-inspired six metre riverbank modules: wet cobbles to grassy soil.
+"""Export the two individual riparian plants from the packed Blender source.
+
+Pass -- --plants-only to skip the old six-metre shoreline preview fixture.
 
 References: view-riverbed-rocks.jpg, narrow-river-green-land-with-lot-trees.jpg,
 forest-near-river-landscape.jpg (user supplied). Photos guide geometry/palette;
@@ -16,6 +18,24 @@ OUT = ROOT/'assets/models/props/shore'
 SOURCE = ROOT / 'outputs/coast/riparian-banks.blend'
 bpy.ops.wm.read_factory_settings(use_empty=True)
 OUT.mkdir(parents=True,exist_ok=True)
+
+# Keep the gallery offsets in the editable file, never in a rooted instance.
+with bpy.data.libraries.load(str(ROOT/'tools/blender/sources/heritage/ribera.blend')) as (_, plants):
+    plants.objects = ['riparian_sedge', 'riparian_willow']
+for i, plant in enumerate(plants.objects):
+    bpy.context.collection.objects.link(plant)
+    bpy.ops.object.select_all(action='DESELECT')
+    plant.location.x = 0
+    plant.select_set(True)
+    bpy.context.view_layer.objects.active = plant
+    result = bpy.ops.export_scene.gltf(filepath=str(OUT/(plant.name+'.glb')), export_format='GLB',
+        use_selection=True, export_animations=False, export_extras=True, export_image_format='AUTO')
+    assert 'FINISHED' in result
+    plant.location.x = 21 + i*2
+    print('RIPARIAN', plant.name, len(plant.data.polygons))
+if '--plants-only' in sys.argv:
+    sys.exit(0)
+
 texture = bpy.data.images.load(str(ROOT/'assets/external/polyhaven/rock_07/textures/rock_07_diff_4k.jpg'))
 texture.scale(1024,1024)
 pixels=np.empty(1024*1024*4,dtype=np.float32);texture.pixels.foreach_get(pixels)
@@ -146,65 +166,6 @@ def build(variant):
 
 for variant in range(3): build(variant)
 
-
-def plant_asset(name, shrub):
-    """Small independent rooted plants, so terrain placement never lifts a 6 m bush strip."""
-    rng = random.Random(623 + int(shrub))
-    verts, faces = [], []
-    def ribbon(points, widths):
-        start=len(verts)
-        for i,p in enumerate(points):
-            tangent = Vector(points[min(i+1,len(points)-1)])-Vector(points[max(0,i-1)])
-            side = tangent.cross(Vector((0,1,0))).normalized()
-            if side.length < .1: side=Vector((1,0,0))
-            for s in [-1,1]:
-                q=Vector(p)+side*widths[i]*s
-                verts.append((q.x,-q.z,q.y))
-        for i in range(len(points)-1):
-            a=start+i*2
-            faces.append((a,a+1,a+3,a+2))
-    if not shrub:
-        for i in range(76):
-            angle=rng.random()*math.tau
-            x,z=rng.uniform(-.52,.52),rng.uniform(-.52,.52)
-            height=rng.uniform(.48,1.35)
-            bend=rng.uniform(.16,.45)
-            points=[(x+math.cos(angle)*bend*t*t,height*t,z+math.sin(angle)*bend*t*t)
-                    for t in [0,.25,.55,.8,1]]
-            ribbon(points,[.014,.030,.026,.016,0])
-    else:
-        for branch in range(26):
-            angle=rng.random()*math.tau
-            spread=rng.uniform(.35,.85)
-            height=rng.uniform(.65,1.55)
-            stem=[(math.cos(angle)*spread*t*t,height*t,math.sin(angle)*spread*t*t)
-                  for t in [0,.33,.66,1]]
-            ribbon(stem,[.012,.010,.006,.002])
-            for leaf in range(12):
-                t=rng.uniform(.35,.98)
-                base=Vector((math.cos(angle)*spread*t*t,height*t,math.sin(angle)*spread*t*t))
-                az=angle+(-1 if leaf%2 else 1)*rng.uniform(.6,1.8)
-                length=rng.uniform(.16,.30)
-                tip=base+Vector((math.cos(az)*length,rng.uniform(-.05,.10),math.sin(az)*length))
-                mid=base.lerp(tip,.48)+Vector((0,.035,0))
-                ribbon([base,mid,tip],[0,length*.21,0])
-    mesh=bpy.data.meshes.new(name)
-    mesh.from_pydata(verts,[],faces)
-    mesh.update()
-    mat=material('Willow foliage' if shrub else 'Tall sedge',(.10,.23,.055) if shrub else (.22,.32,.075),.92)
-    mat.use_backface_culling=False
-    mesh.materials.append(mat)
-    obj=bpy.data.objects.new(name,mesh)
-    bpy.context.collection.objects.link(obj)
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active=obj
-    bpy.ops.export_scene.gltf(filepath=str(OUT/(name+'.glb')),export_format='GLB',use_selection=True)
-    obj.location.x=23 if shrub else 21
-
-
-plant_asset('riparian_sedge',False)
-plant_asset('riparian_willow',True)
 if '--save-blend' in sys.argv:
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE))
 print('REFERENCE_RIVERBANKS_EXPORTED',OUT)

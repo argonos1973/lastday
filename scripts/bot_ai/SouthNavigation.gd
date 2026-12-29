@@ -29,6 +29,7 @@ func _init(world: Node) -> void:
 	# Keep the footway off the terrain-cutting road network. Turn onto the
 	# centreline before the railings and stay there until the landing.
 	var paths: Array = Roads.guide().paths.duplicate()
+	paths.append([Vector2(Roads.PRAIRIE.x,Roads.PRAIRIE.z),Vector2(Roads.GRASS_STAND.x,Roads.GRASS_STAND.z)])
 	var beach: Vector3 = Roads.BEACH[-1]
 	var z := Coast.SALINAS_PIER.z
 	paths.append([Vector2(beach.x,beach.z), Vector2(Coast.SALINAS_RAMP.position.x-3,z),

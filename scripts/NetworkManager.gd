@@ -105,6 +105,13 @@ func _arg_value(flag: String) -> String:
 			return String(src[i + 1])
 	return ""
 
+func _enter_tree() -> void:
+	# Only the host forwards accepted actions. Godot's peer relay would also
+	# forward private client RPCs and notify already-closed ENet peers when
+	# several players leave in the same poll. Use the same topology at both ends.
+	if multiplayer is SceneMultiplayer:
+		multiplayer.server_relay = false
+
 func _ready() -> void:
 	# Auto-start dedicated server if --server argument is passed or this is a dedicated-server export
 	var args := OS.get_cmdline_args()
@@ -162,9 +169,8 @@ func start_dedicated_server(from_retry: bool = false) -> bool:
 	if err != OK:
 		push_error("[SERVER] No se pudo bindear el puerto %d (err %d) — ¿queda otro servidor vivo?" % [bind_port, err])
 		peer = null
-		# A process without a bound socket still deletes the save and generates
-		# a world nobody can join — retry briefly while an old instance finishes
-		# releasing the port, then exit so a zombie is never left serving.
+		# Retry while the old instance releases the port; never start a
+		# second world sharing its save without a working listener.
 		if not from_retry:
 			_dedicated_bind_retries = 10
 		return false
@@ -2011,10 +2017,9 @@ func player_shot_rifle(shooter_id: int, origin: Vector3, dir: Vector3, wind: Vec
 	if is_host and peer != null:
 		# Don't relay shots from dead or unknown shooters.
 		if scene == null or not scene.has_method("_is_shooter_valid") or scene._is_shooter_valid(shooter_id):
-			# Only a remote human needs the server to resolve a vehicle
-			# collision here. Bots and the local host already simulate it.
-			if sender > 1 and scene != null and scene.has_method("_server_check_aircraft_shot"):
-				scene._server_check_aircraft_shot(sender, origin, dir, wind)
+			# Bots and a local host already simulate first contact.
+			if sender > 1 and scene != null and scene.has_method("_server_check_world_shot"):
+				scene._server_check_world_shot(sender, origin, dir, wind)
 			for pid in players.keys():
 				if pid != shooter_id and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
 					if peer_alive(pid):

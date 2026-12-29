@@ -10,12 +10,11 @@ var _speedometer: Node3D
 var _tachometer: Node3D
 
 func _init(van := false) -> void:
-	super()
+	super(WHEELS,21.0 if van else 25.0,1.96 if van else 2.4)
 	vehicle_kind = "van" if van else "pickup"
 	armed = false
 	_model_name = "Senda" if van else "Vega"
 	_model_path = "res://assets/models/props/senda.glb" if van else "res://assets/models/props/vega.glb"
-	_speed_limit = 21 if van else 25
 	_half_size.y = 2.68
 	_wheel_radius = (.377 if van else .414)*UNIT
 	fuel_capacity = 74 if van else 68
@@ -37,7 +36,7 @@ func _init(van := false) -> void:
 func _build_hull() -> void:
 	_box(Vector3(0,.82,0),Vector3(2.15,.895,5.31))
 	if vehicle_kind=="van":
-		_box(Vector3(0,1.866,.76),Vector3(2.09,1.431,3.65))
+		_box(Vector3(0,1.76,.76),Vector3(2.09,1.27,3.65))
 		_box(Vector3(0,1.46,-1.324),Vector3(2.03,.478,.534))
 	else:
 		_box(Vector3(0,1.589,.035),Vector3(2.06,.874,2.17))
@@ -48,6 +47,7 @@ func _setup_model() -> void:
 	super()
 	_speedometer = _visual.get_node("Speedometer")
 	_tachometer = _visual.get_node("Tachometer")
+	_update_gauges()
 	if vehicle_kind=="van":
 		_kit = _visual.get_node("Camper")
 		_door = _visual.get_node("SlidingDoor")
@@ -96,7 +96,7 @@ func _detach_pilot() -> void:
 func _update_cabin() -> void:
 	if _kit:
 		_kit.visible = camper
-		_door.position = Vector3(.152,0,1.29)*UNIT if camper and landed and not destroyed and not camo else Vector3.ZERO
+		_door.position = Vector3(.228,0,1.29)*UNIT if camper and landed and not destroyed and not camo else Vector3.ZERO
 	if occupant and is_instance_valid(passenger) and passenger==world.get("player"):
 		if bunk and not passenger.is_sleeping:
 			passenger.start_sleep()
@@ -107,10 +107,13 @@ func _restore_payload(state: Dictionary) -> void:
 	super(state)
 	_update_cabin()
 
+func _update_gauges() -> void:
+	_speedometer.rotation.z = lerpf(2.2,-2.2,clampf(velocity.length()*3.6/160,0,1))
+	_tachometer.rotation.z = lerpf(2.2,-2.2,rpm)
+
 func _process(delta: float) -> void:
 	if _kit:
 		_update_cabin()
 	if occupant or _engine.playing or not landed:
-		_speedometer.rotation.z = lerpf(2.2,-2.2,clampf(velocity.length()*3.6/160,0,1))
-		_tachometer.rotation.z = lerpf(2.2,-2.2,rpm)
+		_update_gauges()
 	super(delta)

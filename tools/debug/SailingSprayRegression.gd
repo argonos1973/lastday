@@ -1,6 +1,6 @@
 extends "res://tools/debug/SailboatRegression.gd"
-## Run headless or add -- --preview with a renderer to inspect both actual
-## boats on the coastal water. Never load a save or join a live session.
+## Run headless or add -- --preview to inspect the boats on coastal water.
+## Never load a save or join a live session.
 const OUTPUT := "res://build/tmp/sailing_spray/"
 
 func run() -> void:
@@ -23,7 +23,8 @@ func run() -> void:
 			craft.set_physics_process(false)
 	else:
 		world.east_boats = {"eastsail": preload("res://scripts/Sailboat.gd").new(),
-			"eastlarge": preload("res://scripts/LargeSailboat.gd").new()}
+			"eastlarge": preload("res://scripts/LargeSailboat.gd").new(),
+			"eastfish": preload("res://scripts/Gelliswick.gd").new()}
 		for craft in world.east_boats.values():
 			world.add_child(craft)
 			craft.set_process(false)
@@ -66,10 +67,62 @@ func run() -> void:
 		boat._process(DT)
 		check(boat._surface_wake.samples.is_empty() and not boat._bow_crests[1].visible and
 			not boat._bow_foam[0].emitting and is_zero_approx(boat._bow_rise), id + " network jump clears wake")
+	await _trawler(world.east_boats.eastfish, camera)
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	print("SAILING_SPRAY_ERRORS=", errors)
 	quit(1 if errors else 0)
+
+
+func _trawler(boat, camera: Camera3D) -> void:
+	reset(boat, OPEN_WATER + Vector3.RIGHT * 90, PI / 2)
+	boat._process(DT)
+	var wake = boat._surface_wake
+	check(wake.samples.is_empty() and not boat._wake.emitting, "No diesel wash at the mooring")
+	boat.anchored = false
+	var dt := 1.0 / 24
+	for stage in ["slow", "cruise", "turn", "reverse", "stop"]:
+		var speed: float = {"slow":1.4, "cruise":boat.CRUISE, "turn":boat.CRUISE,
+			"reverse":-boat.ASTERN, "stop":0.0}[stage]
+		var previous_track: int = wake.track
+		var before: Vector3 = boat._wake.global_position
+		for i in (216 if stage in ["cruise", "stop"] else 82):
+			if stage == "turn":
+				boat.rotation.y -= .17 * dt
+			boat.velocity = boat.global_basis.z * speed
+			boat.global_position += boat.velocity * dt
+			boat._process(dt)
+		if stage == "stop":
+			check(not boat._wake.emitting and wake.samples.is_empty() and wake.mesh.get_surface_count() == 0,
+				"Residual trail dissipates at rest")
+			continue
+		if wake.samples.is_empty():
+			check(false, "Missing trail: " + stage)
+			return
+		var tip: Dictionary = wake.samples.back()
+		var off: Vector3 = boat.to_local(tip.pos)
+		check(absf(off.x) < 1.0 and absf(off.z + signf(speed) * 18.4) < 1.1
+			and absf(tip.pos.y - boat.surface_height_at(tip.pos) - .02) < .01,
+			"Foam starts at the trailing waterline: " + stage)
+		if stage == "cruise":
+			check(tip.span < 5.9 and tip.span + tip.width < 8.6 and wake.samples[0].span > 14,
+				"Quarter waves leave the rounded stern before spreading")
+		if stage == "turn":
+			var held := false
+			for row in wake.samples:
+				held = held or (row.pos.distance_to(before) < 1.4 and row.right.angle_to(tip.right) > .45)
+			check(held, "The stern turns without dragging older foam sideways")
+		if stage == "reverse":
+			check(tip.track != previous_track and tip.span < 1.6, "No band across the ship on reversal")
+		if camera != null:
+			var sign_z := signf(speed)
+			camera.position = boat.to_global(Vector3(32, 46, -52 * sign_z))
+			camera.look_at(boat.to_global(Vector3(0, 1, -19 * sign_z)))
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png(OUTPUT + "eastfish_" + stage + ".png")
+	boat.position.x += 200
+	boat._process(DT)
+	check(wake.samples.is_empty() and not boat._wake.emitting, "No foam after a network snap")
 
 
 func _preview_camera(world) -> Camera3D:

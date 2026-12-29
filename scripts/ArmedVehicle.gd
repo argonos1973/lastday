@@ -286,6 +286,9 @@ func _shoot(id: int, angles: Vector2 = aim) -> void:
 	shot.name = "ApacheRound"
 	shot.collision_mask = FLIGHT_MASK
 	shot.excluded = _exclude_rids()
+	shot.break_glass = true
+	for glass: WindowGlass in get_meta(WindowGlass.LINKS,[]):
+		shot.excluded.append(glass.get_rid())
 	shot.shooter = _rider_proxy(id)
 	if not is_instance_valid(shot.shooter):
 		shot.shooter = _actor(id)

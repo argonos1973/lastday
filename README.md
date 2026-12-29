@@ -2,7 +2,7 @@
 
 Juego de supervivencia sin zombies en Godot 4.7, en solitario o en multijugador con servidor dedicado.
 
-[Mapa y rutas](docs/AMPLIACION_MAPA.md) | [Helicopteros y coches](docs/HELICOPTERO.md) | [Pesquero y veleros](docs/VELERO.md)
+[Mapa y rutas](docs/AMPLIACION_MAPA.md) | [Aeronaves y coches](docs/HELICOPTERO.md) | [Pesquero y veleros](docs/VELERO.md)
 
 ## Como abrirlo
 
@@ -19,37 +19,51 @@ Opcion desde Godot:
 
 ## Controles
 
-- WASD o flechas de direccion: moverse
+- Flechas de dirección: caminar. Al volante también puedes usar WASD.
 - Raton: mirar
 - Clic en la ventana: capturar el raton si no responde
 - Shift: correr
 - Ctrl: agacharse
-- F: interactuar
+- F: interactuar. Para recoger un objeto del suelo, una mesa o una estantería, apunta y pulsa C.
+- Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
+- Telescopio y prismáticos: apunta al ocular y pulsa F. Cambia el aumento con la rueda y sal con F o Esc.
 - L: linterna personal. Si aparece la opcion de cubrir un vehiculo con tela, L la coloca y F la retira desde fuera.
 - Apache: 6 para ver desde fuera, raton para apuntar y clic izquierdo para disparar. El zoom con el boton derecho es opcional.
 - Humvee: G para pasar a la torreta o dejarla. K abre el maletero con el vehiculo parado, desde dentro o junto al porton.
+- Cessna 172: en La Vega, gira con A/D, acelera con W y despega con Espacio a partir de 83 km/h. Ctrl para descender y S para frenar.
 - R en un vehiculo: repostar en una estacion o usar la reserva, en tierra y en parado.
-- I o Tab: mostrar u ocultar inventario
+- Tab: mostrar u ocultar el inventario
 - T o Enter: abrir el chat. [Hablar con los supervivientes](docs/CHAT_SUPERVIVIENTES.md)
 - V: voz entre jugadores humanos, nunca con bots
 - En los veleros y el pesquero, 0 oculta o muestra los instrumentos.
 - Gelliswick: en el muelle de Salinas, F junto a la escalerilla de popa. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guia del pesquero](docs/VELERO.md#gelliswick)
+- Pesca en el Gelliswick: pulsa F junto a una de las dos cañas de popa. Con la caña en la mano, mira al mar y pulsa F o haz clic izquierdo para lanzar. H la guarda.
 - Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.
 - Aurora: E para dejar el timon, Mayus+F para pescar a popa, C junto al fogon y Tab para comer. [Guia de los veleros](docs/VELERO.md)
-- R: cambiar el objeto visible en la mano
-- 1-4: usar los primeros objetos del inventario
+- H: guardar lo que tienes en la mano. J: equipar un objeto de los hombros.
+- R con un arma de fuego: recargar
+- 1-4: cambiar la vista de la cámara
 - Escape: liberar o capturar el raton
-- Q: salir del juego
+- Shift+Q: salir del juego. Esc cancela la cuenta atrás.
+
+### Conducir y cruzar un río
+
+Pulsa **F** junto a la puerta. La caja empieza en automático: **W** acelera, **A/D** giran y **Espacio** frena. **S** frena primero; mantenla con el coche parado para dar marcha atrás. Pulsa **F** en parado para bajar.
+
+**M** alterna entre automático y manual. En manual, **Q** baja una marcha y **E** sube una (`R`, `N`, `1` a `5`). Para retroceder, detente, pasa por `N` hasta `R` y acelera con **W**. **0** muestra los mandos.
+
+Busca una orilla con poca pendiente y entra despacio. Puedes vadear hasta **50 cm** incluso fuera de carretera. Si aparece **Agua profunda**, retrocede por donde entraste.
 
 ## Mundo y supervivencia
 
 - Movimiento 3D con camara controlada por raton.
 - Estadisticas de supervivencia: salud, hambre, sed, energia y temperatura.
 - Inventario por slots con peso, objetos iniciales y uso de comida, agua y vendas.
-- Loot escaso en armarios, cajas, mochilas, coches y edificios.
+- En La Ferrera, busca conservas, fruta y agua en el economato y vendajes en el dispensario. Los suministros son compartidos y no reaparecen al cargar la partida.
 - Base Lince y aeropuerto de La Vega: entra por la puerta TWR y sube los 80 peldaños hasta la cabina. Cada recinto tiene una armería y una tienda de intendencia con botín compartido.
+- Un disparo rompe el cristal que alcanza. Puedes volver a disparar por el hueco, pero los marcos de metal siguen parando las balas.
 - Mina La Veta: una sola entrada, tres niveles y cuatro frentes hasta 60 m bajo la bocamina. Equipa el pico del primer nivel y pulsa `F` frente a una veta. Usa `K` para fabricar con las piedras del suelo o `C` para recogerlas. Sigue las vías y los carteles de SALIDA para regresar.
-- 86 zonas de aparicion, cuatro bots y 90 animales. Los bots pueden pilotar los ET-071 y Apache y conducir los Humvees libres.
+- 86 zonas de aparición, cuatro bots y 90 animales. Los bots usan los coches, las aeronaves y los barcos libres. En Salinas pueden sacar el pesquero, pescar y devolverlo al muelle.
 - Dos muelles y once islas. En el camino de las granjas a Salinas, el desvio de Las Tejeras lleva a la plaza, la fuente y cinco edificios con provisiones.
 - Ciclo de dia y noche de 10 minutos reales.
 - Frio aumentado durante la noche.

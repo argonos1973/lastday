@@ -107,14 +107,14 @@ func run() -> void:
 			missing_on_ded += 1
 	check(missing_on_ded == 0, "every client fell_bush id exists on the server")
 	var river_bushes := 0
-	var river_mismatches := 0
+	var root_mismatches := 0
 	for aid: String in c["fell_bush"]:
 		if aid.begins_with("fell_bush_river_"):
 			river_bushes += 1
-			if not d["fell_bush"].has(aid) or c["fell_bush"][aid].position.distance_to(d["fell_bush"][aid].position) > .001:
-				river_mismatches += 1
-	check(river_bushes > 100 and river_mismatches == 0,"Riverside shrub IDs and roots match client/server")
-	check(ded._bush_mm_entries.is_empty(),"Dedicated riverside harvestables allocate no plant render batches")
+		if not d["fell_bush"].has(aid) or c["fell_bush"][aid].position.distance_to(d["fell_bush"][aid].position) > .001:
+			root_mismatches += 1
+	check(river_bushes > 100 and root_mismatches == 0,"Inland and riverside shrub roots match client/server")
+	check(ded._bush_mm_entries.is_empty() and ded._pending_bushes.is_empty(),"Dedicated harvestables allocate no plant render batches")
 
 	# Metas que consumen los bots en _find_forage_target/_bot_forage_complete.
 	var some_fruit = d["pick_fruit"].values()[0]

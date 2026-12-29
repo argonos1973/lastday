@@ -10,6 +10,9 @@ const ALERT := Color("#ff865e")
 var player: Node
 var inventory_panel: Control
 var _status := ""
+var _gear := ""
+var _rev := 0
+var _manual := false
 var _mode := 0
 var _help := 0.0
 var _condition := 1.0
@@ -77,6 +80,7 @@ func _process(delta: float) -> void:
 		_check_time = .2
 		_site = Service.closest(vehicle.world,position)
 		_obstacle = pilot and not vehicle.road_vehicle and not vehicle.landed and vehicle.velocity.length() > 7.0 \
+			and not (kind == "cessna" and vehicle.velocity.y < 0 and vehicle.velocity.y > -4.0) \
 			and vehicle.test_move(vehicle.global_transform,vehicle.velocity*1.8)
 	var close := _site.is_finite() and Vector2(_site.x-position.x,_site.z-position.z).length() <= Service.RADIUS
 	# Both front seats can read the real panel. Keep landing and damage alerts.
@@ -85,6 +89,13 @@ func _process(delta: float) -> void:
 		hide()
 		return
 	var status: String = Lang.t("¡OBSTÁCULO!","OBSTACLE!") if _obstacle else vehicle.passenger_prompt()
+	var gear := ""
+	var rev := 0
+	if vehicle.road_vehicle and not vehicle.destroyed and not vehicle.bunk:
+		gear = vehicle.gearbox.label()
+		rev = roundi(vehicle.rpm*100)
+		if vehicle.landed:
+			status = "0 km/h    " + status
 	var condition: float = vehicle.health / vehicle.MAX_HEALTH
 	var ammo := ""
 	var low: bool = vehicle.fuel <= vehicle.fuel_capacity*.15
@@ -124,7 +135,7 @@ func _process(delta: float) -> void:
 			aim = vehicle.reticle_position(player.camera).round()
 		if vehicle.sight:
 			help = 0.0
-	if visible and status == _status and help == _help and mode == _mode and _condition == condition \
+	if visible and status == _status and gear == _gear and rev == _rev and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
 			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
 			and vehicle.camper == _camper:
@@ -142,6 +153,9 @@ func _process(delta: float) -> void:
 	_ammo = ammo
 	_condition = condition
 	_status = status
+	_gear = gear
+	_rev = rev
+	_manual = vehicle.road_vehicle and vehicle.gearbox.manual
 	_help = help
 	_mode = mode
 	show()
@@ -151,9 +165,14 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var truck: bool = _vehicle.road_vehicle
 	var y := 0.0 if _help > 0 else size.y * .5 - 17
-	var width := size.x if _help > 0 else 178.0
+	var width := size.x if _help > 0 else (266.0 if truck else 178.0)
 	draw_style_box(_panel, Rect2(size.x-width, y, width, 34))
 	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, ALERT if _obstacle else INK)
+	if not _gear.is_empty():
+		var x := size.x-width+12.0
+		draw_string(font,Vector2(x,y+22),_gear,HORIZONTAL_ALIGNMENT_LEFT,-1,15,ACCENT)
+		draw_rect(Rect2(x,y+29,width-24,2),Color("#445457"))
+		draw_rect(Rect2(x,y+29,(width-24)*_rev/100.0,2),ALERT if _rev>=88 else MINT)
 	_draw_fuel(font,y-int(_condition<1.0)*32-int(not _ammo.is_empty())*32)
 	if _aim.is_finite():
 		var centre := get_global_transform_with_canvas().affine_inverse()*_aim
@@ -187,7 +206,10 @@ func _draw() -> void:
 		title = "JEEP WILLYS"
 	elif _kind=="pickup":
 		title = "VEGA"
-	draw_string(font, Vector2(14,22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT * Color(1,1,1,_help))
+	elif _kind=="cessna":
+		title = "CESSNA 172"
+	if _gear.is_empty():
+		draw_string(font, Vector2(14,22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT * Color(1,1,1,_help))
 	var fade := Color(1, 1, 1, _help)
 	_card.bg_color = _panel.bg_color * fade
 	_key.bg_color = Color(1, 1, 1, .10 * _help)
@@ -201,11 +223,18 @@ func _draw() -> void:
 		["F", Lang.t("Salir en tierra", "Exit when landed")],
 	]
 	if truck:
-		rows[2] = [Lang.t("Espacio","Space"),Lang.t("Frenar","Brake")]
-		rows[3] = [Lang.t("Ratón","Mouse"),Lang.t("Mirar alrededor","Look around")]
+		rows[0][1] = Lang.t("Acelerar / frenar","Throttle / brake") if _manual else Lang.t("Avanzar / frenar y atrás","Drive / brake and reverse")
+		rows[2] = [Lang.t("Espacio / F","Space / F"),Lang.t("Frenar / salir en parado","Brake / exit when stopped")]
+		rows[3] = ["M",Lang.t("Automático / manual","Automatic / manual")]
+		rows[4] = ["Q / E",Lang.t("Bajar / subir (R N 1-5)","Down / up (R N 1-5)")]
+		if gunner:
+			rows[3] = ["G",Lang.t("Dejar el cañón","Leave the gun")]
+			rows[4] = [Lang.t("Ratón","Mouse"),Lang.t("Apuntar","Aim")]
+	elif _kind == "cessna":
+		rows[0] = ["W / S",Lang.t("Acelerar / frenar","Throttle / brake")]
+		rows[2] = ["Q / E",Lang.t("Timón","Rudder")]
+		rows[3] = [Lang.t("Espacio / Ctrl","Space / Ctrl"),Lang.t("Subir a 83 km/h / bajar","Lift at 83 km/h / descend")]
 		rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
-		if _kind == "humvee":
-			rows[3] = ["G",Lang.t("Dejar el cañón","Leave the gun") if gunner else Lang.t("Puesto de artillero","Gunner's station")]
 	for i in rows.size():
 		_row(12, 49 + i * 26, 101, rows[i][0], rows[i][1], false, fade)
 	draw_line(Vector2(14,185), Vector2(size.x-14,185), Color(1,1,1,.16*_help))
@@ -230,9 +259,9 @@ func _draw() -> void:
 	elif _kind=="van":
 		hint = Lang.t("C: camperizar en FUEL / B: dormir","C: convert at FUEL / B: sleep")
 	elif _kind == "humvee":
-		hint = Lang.t("K: maletero en parado", "K: trunk when stopped")
+		hint = Lang.t("G: artillero  /  K: maletero en parado", "G: gunner  /  K: trunk when stopped")
 	elif truck:
-		hint = Lang.t("Frena antes de bajar", "Brake before getting out")
+		hint = title+"   /   "+Lang.t("Ratón para mirar","Move mouse to look")
 	elif not Input.get_connected_joypads().is_empty():
 		hint = Lang.t("Mando: izq. mover / der. giro y altura", "Gamepad: left move / right turn and lift")
 	draw_string(font, Vector2(12,319), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, MUTED * fade)

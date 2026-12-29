@@ -69,7 +69,7 @@ func run() -> void:
 			["municion",Base.TENTS[0],Vector3(-1.28,2.07,-2.4),Vector3(-2.49,.94,-3.21)],
 			["vega",Vega.FIELD,Vector3(-156,96,212),Vector3(-26,0,10)],
 			["terminal",Vega.TERMINAL,Vector3(-29,4.51,-46),Vector3(0,5,0)],
-			["avion",Vega.FIELD+Base.Field.FREIGHT,Vector3(21,4,19),Vector3(0,3,0)],
+			["avion",Vega.FIELD+Base.Field.FREIGHT,Vector3(-10,3.1,9),Vector3(0,1.75,0)],
 			["aproximacion",Vega.Roads.RUNWAY,Vector3(-702,30,-14),Vector3(-280,0,-10)],
 			["pista-27",Vega.Roads.RUNWAY,Vector3(652,38,0),Vector3(486,0,0)],
 			["vega-torre",Vega.TOWER,Vector3(16,3.3,26),Vector3(0,10,0)],

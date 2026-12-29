@@ -247,6 +247,14 @@ func _river_join() -> void:
 		var east := preload("res://scripts/RiverTerrain.gd").surface_height(world._river_ground_tiles,Vector2(p.x,p.z),world.MAP_EXTENT)
 		gap = maxf(gap,absf(east-west))
 	check(gap < .01, "Ground discontinuity of %.3f m at the apron" % gap)
+	var rim_gap := 0.0
+	for i in range(1, 4 * West.STEP):
+		for side in [-1, 1]:
+			var p := eye + Vector3(i * .5, 0, side * (West.Course.PASS_RADIUS + West.Course.BANK + .1))
+			var y := preload("res://scripts/RiverTerrain.gd").surface_height(world._river_ground_tiles, Vector2(p.x,p.z), world.MAP_EXTENT)
+			if y > .1:
+				rim_gap = maxf(rim_gap, absf(world._get_ground_height(p) - y))
+	check(rim_gap < .001, "Walking support matches the surveyed bank beyond the channel: %.4f" % rim_gap)
 	var banks := [0,0]
 	var bad := 0
 	for batch: MultiMeshInstance3D in world.find_children("BankVariant0_*","MultiMeshInstance3D",true,false):

@@ -6,6 +6,7 @@ const KIT := "res://assets/models/environment/field_camp/"
 const COAST := "res://assets/models/environment/east_coast/"
 const DIRT := "res://assets/textures/dirt_road/Ground038_1K-JPG_"
 const Graphics = preload("res://scripts/GraphicsSettings.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const Understory = preload("res://scripts/ForestUnderstory.gd")
 const PLATES := {"summit": 0, "city": 4, "field": 8, "remote": 12, "cay_base": 16, "salt_camp": 24}
 const PITCH := 3.9
@@ -147,6 +148,11 @@ func _wall_ends() -> Array[Transform3D]:
 func build(world: Node3D, meadow_radius := 0.0) -> void:
 	_meadow_radius = meadow_radius
 	world._camp_tents.append_array(_tents)
+	for tent: Transform3D in _tents:
+		world.refuge_map.hang(world,tent*Vector3(0,1.90,-5.808),tent.basis.get_euler().y,3.0,false)
+		var office := Heritage.place(world,"sierra","CampOffice",tent.origin,72)
+		office.transform = tent
+		preload("res://scripts/FieldOptics.gd").mount(office,Vector3(-1.652,.524,-5.414),PI+.165)
 	if not _panels.is_empty():
 		# Keep the original reference panel's pivot for footing probes. Every
 		# physical wall still has its own named body, but they draw together.
@@ -317,23 +323,26 @@ func _plant(world: Node3D) -> void:
 				chips.append(Transform3D(basis.scaled_local(Vector3(.63,.48,.64) * size), root))
 			else:
 				var height := .54 if alpine else (.61 if coastal else .55)
-				grass.append(Transform3D(basis.scaled_local(Vector3(width,height,width*.82) * size), root))
+				grass.append(Transform3D(basis.scaled_local(Vector3(width*.56,height,width*.46) * size), root))
 			# Deposit a little humus on the same metre grid as the gravel.
 			var cell := Vector2i(p.round())
 			_growth[cell] = minf(1.0, _growth.get(cell, 0.0) + (.94 if shrub else .21) * size)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/camp_grass.gdshader")
+	var tuft := Understory.grass(2 if alpine else (4 if coastal else 0))
+	var photo := tuft.surface_get_material(0) as BaseMaterial3D
+	mat.set_shader_parameter("shoots", photo.albedo_texture)
 	mat.set_shader_parameter("leaf", Color("87954f") if alpine else (Color("999550") if coastal else Color("738c3e")))
-	_batch(world, "CampTuft_" + _site, _meshes.Tussock, mat, grass, 100)
-	_batch(world, "CampScree_" + _site, _meshes.Scree, _finish, chips, 80)
+	_batch(world, "CampTuft_" + _site, tuft, mat, grass, 100)
+	var stone := MaterialFactory.make_shore_stone_material()
+	_batch(world, "CampScree_" + _site, _meshes.Scree, stone, chips, 80)
 	if alpine:
 		world._alpine_forest.add_ground_junipers(world, shrubs)
 	else:
 		var kind := "Rosette" if coastal else "Bramble"
 		if not _meshes.has(kind):
-			_meshes[kind] = Understory.mesh_for(true) if coastal else Understory.bramble_mesh()
-		var foliage := ShaderMaterial.new()
-		foliage.shader = load("res://shaders/forest_understory.gdshader")
+			_meshes[kind] = Understory.mesh("Roseta" if coastal else "Ribazo")
+		var foliage := Understory.foliage(_meshes[kind])
 		_batch(world, "Camp" + kind + "_" + _site, _meshes[kind], foliage, shrubs, 100)
 
 func _yard(world: Node3D) -> void:

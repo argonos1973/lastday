@@ -4,6 +4,10 @@
 
 El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`. Las coordenadas se dan en metros, con el norte arriba (Z decreciente). Consulta también la [guía de vehículos y helicópteros](HELICOPTERO.md).
 
+**Mapas de los refugios.** Apunta al plano de la pared y pulsa **F**. La marca indica tu posición, no la del refugio ni la del anfitrión. Usa la rueda para ampliar hasta 4 veces, arrastra con el botón izquierdo y pulsa **F** o **Esc** para cerrar.
+
+**Telescopio y prismáticos.** Apunta al ocular y pulsa **F**. La rueda cambia el aumento: de 4 a 64 veces en el telescopio del observatorio y de 2 a 12 en los prismáticos. Pulsa **F** o **Esc** para volver a la vista del personaje.
+
 ![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y los tres niveles de La Veta.](AMPLIACION_MAPA.jpg)
 
 ## Cómo recorrer el norte
@@ -35,6 +39,8 @@ Llena la botella en la bomba de la explanada `(-2184,-1004)`. Junto al ventilado
 ### Torres y tiendas militares
 
 En **Base Lince** la torre `(-2518,-906)` está al oeste de los hangares. En **La Vega** la torre `(-4112,3759)` está entre el helipuerto y las tiendas. Entra por la puerta **TWR** a nivel de la plataforma. Los ocho tramos de escalera llevan a la cabina acristalada, a 15,2 m del suelo. Baja por la misma escalera.
+
+Los disparos rompen solo el cristal alcanzado. Se oye la rotura y el siguiente disparo puede atravesar el hueco. Los montantes de metal siguen parando las balas. Quien se conecta más tarde ve el hueco sin volver a oír la rotura.
 
 Las tiendas están al norte de las plataformas de los Apache en Lince y al oeste de la torre en La Vega. En cada aeródromo hay una **armería** con dos fusiles, cargadores, casco y chaleco, y una tienda de **intendencia** con mochila, frontal, tela de camuflaje, comida, agua y venda. Apunta al objeto y pulsa `C` para recogerlo. Las 24 recogidas son compartidas: lo que se lleva un jugador o un bot no reaparece al reconectar o reiniciar el servidor.
 
@@ -129,7 +135,9 @@ La comprobación sigue los dos bordes de la malla de agua, no solo el eje del r�
 - **Base Lince.** Recinto de 176 × 120 m con dos accesos, tres hangares, torre, taller, combustible y cuatro helipuertos. El del oeste está libre para visitantes. Los otros tres alojan los Apache. Los dos Humvees salen del parque junto al taller.
 - **Supervivencia y vuelo.** Cuatro bombas repartidas por la ruta. Los territorios de ciervos, zorros y oso se redistribuyen sin duplicar efectivos. El helicóptero usa los collados para volar de Valdebruma a la mina sin rodear por Cima.
 
-`NorthPassRegression` comprueba suelo, techo y paredes, recorre los cuatro frentes y regresa a la entrada. `NorthValleyClientRegression -- --mine` prueba la extracción, la fabricación y la recogida con el menú del juego. `NorthCoastAccessRegression` recorre los dos ramales costeros a pie. `HelicopterBasesRegression` prueba los vuelos de ida y vuelta.
+La maquinaria se edita en `tools/blender/sources/la_veta.blend`. Exporta con `tools/blender/create_la_veta.py` y conserva juntos `la_veta.glb` y `la_veta_layout.tres`. Los marcadores de `Physics` son locales a cada pieza. El servidor usa el plano sin cargar el modelo. El perímetro, los pórticos y las balizas de Lince se editan en `tools/blender/sources/heritage/lince.blend` y se exportan con `tools/blender/export_heritage.py`.
+
+`NorthPassRegression` comprueba suelo, techo y paredes, recorre los cuatro frentes y regresa a la entrada. `NorthValleyClientRegression -- --mine` comprueba el apoyo de las 16 ruedas en los carriles, el paso bajo las vigas, la extracción, la fabricación y la recogida con el menú del juego. `NorthCoastAccessRegression` recorre los dos ramales costeros a pie. `HelicopterBasesRegression` prueba los vuelos de ida y vuelta.
 
 `AirfieldRegression` recorre las cuatro tiendas y comprueba que el personaje y los bots suben a las dos cabinas y vuelven a la pista. `AirfieldClientRegression` compara los peldaños del modelo con sus colisiones. `AirfieldNetworkRegression` usa dos clientes locales para disputar un fusil, una veta y un montón de piedra. Reinicia el servidor con un guardado aislado y comprueba el botín, las posiciones y las cantidades restantes. Se repite con `-- --websocket`.
 
@@ -149,19 +157,29 @@ Hay tres refugios forestales con camas, provisiones y agua. El claro de aterriza
 | Granjas → Las Tejeras | En `(167.5,1972)`, antes de El Encinar, tomar el desvío señalizado hacia el este. La plaza queda a unos 73 m. |
 | Vuelta larga | Desde La Vega, seguir por El Canal, La Sauceda y Salinas. La carretera rodea Junquera y vuelve a El Encinar. En Salinas hay un desvío a la playa y al segundo muelle. |
 
+En **La Ferrera**, busca conservas, fruta, semillas y agua en las estanterías del **economato**. En el **dispensario** hay vendas, vendajes y agua en el mostrador, las baldas y la zona de curas. Apunta al objeto y pulsa **C**. Los bots también pueden recogerlo.
+
 Las ocho paradas tienen cabaña, provisiones, agua y combustible. En el pantano hay cuatro accesos para pescar y llenar botellas: norte `(-1264,3540)`, oeste `(-2076,4032)`, sur `(-1460,4556)` y este `(-476,4128)`. La pista del oeste permite regresar a Los Llanos sin vadear el pantano.
 
 En **Salinas** `(324,4696)`, sigue el cartel **MUELLE** hacia el este. Al final de la pista queda la barca de remos. Unos pasos al sur empieza la pasarela del **Muelle 02**, a 4 km del Muelle Este. El [Gelliswick](VELERO.md#gelliswick) empieza amarrado en la cara sur, con la escalerilla junto a `(532,4710)`. La cara norte queda libre para atracar. El monitor muestra el casco donde se encuentra, no donde apareció al inicio de la partida.
 
 ### Las Tejeras
 
-La plaza `(240,1972)` tiene una bomba de agua, tres frutales y cinco edificios. En la **Casa del Olmo** y en la **botica** hay dos camas por casa. Entra también en la **venta**, la **ermita** y el **horno**: cada edificio guarda una ración, una botella y cerillas. Los faroles señalan las entradas por la noche.
+La plaza `(240,1972)` tiene una bomba de agua, tres frutales y cinco edificios. La **Casa del Olmo** y la **botica** tienen dos camas cada una. Busca semillas en la casa, vendas en la botica y la **ermita**, atún y un cuchillo en la **venta**, y guiso, guantes y cerillas en el **horno**. Los faroles señalan las entradas por la noche.
 
 El mapa táctico marca con una cruz cada edificio derrumbado. Los escombros cambian el paso a pie; ya no hay techo ni camas. Los bots pueden volver a buscar suministros y regresar al muelle de Salinas.
 
 El pueblo es una escena fija, no se genera al jugar. Edita `tools/blender/sources/las_tejeras.blend` y expórtala con `tools/blender/export_tejeras.py`. Conserva juntos `las_tejeras.glb` y `las_tejeras_layout.tres`: este último contiene las colisiones, las ruinas y los puntos de interacción que comparten cliente y servidor. El claro y el acceso están horneados en el terreno.
 
 `SouthPlainsRegression` comprueba las juntas, los arcenes y los edificios. Las opciones `--walk`, `--drive`, `--bots` y `--marsh` ejercitan los recorridos a pie, en pickup, con bots y dentro y fuera del agua. `--village` recorre la ruta desde el pesquero y las cinco casas antes y después del derrumbe.
+
+### Comprobar los interiores
+
+Ejecuta las pruebas de `tools/debug/` con Godot 4.7 tras importar el proyecto. Para `RefugeMapRegression` y `FieldOpticsRegression` usa una ventana: necesitan la cámara del personaje. El resto admite `--headless`.
+
+- `FrontierAccessRegression` comprueba puertas, camas y accesos de vehículos. `FrontierLootRegression` recorre la entrada, la recogida y la salida; con `-- --shops` prueba los 77 puntos de La Ferrera. Repite ambos recorridos de botín añadiendo `--fallback-nav` a los argumentos del juego.
+- `GlassRegression` comprueba disparos, marcos, colisión y guardado. `GlassNetworkRegression` verifica el sonido y el hueco desde dos clientes y una conexión tardía; repite con `-- --websocket`.
+- Si se cambia el acristalamiento, vuelve a importar los GLB y ejecuta `tools/debug/BakeGlazing.gd` para actualizar `glazing.res`. El servidor usa esos datos sin cargar los modelos visibles.
 
 ## Fase 5 — archipiélago exterior
 

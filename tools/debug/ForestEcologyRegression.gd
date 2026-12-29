@@ -12,11 +12,14 @@ func run() -> void:
 	root.add_child(world)
 	world.river_segments_data = [{"center":Vector3.ZERO,"size":Vector2(20,10),"yaw":0.0}]
 	var image: Image = world._make_water_channel_mask().get_image()
-	var pixel := 1000.0/4096.0
-	var center := image.get_pixel(2048,2048)
-	var near_bank := image.get_pixel(2048,int(2048+7.0/pixel))
-	var far_bank := image.get_pixel(2048,int(2048+9.0/pixel))
-	var dry := image.get_pixel(2048,int(2048+12.0/pixel))
+	# The northern approach adds rows above the old square mainland.
+	var pixel := world.MAP_EXTENT * 2.0 / image.get_width()
+	var x := image.get_width() / 2
+	var z := image.get_height() - x
+	var center := image.get_pixel(x, z)
+	var near_bank := image.get_pixel(x, z + int(7.0/pixel))
+	var far_bank := image.get_pixel(x, z + int(9.0/pixel))
+	var dry := image.get_pixel(x, z + int(12.0/pixel))
 	check(center.r>.9 and near_bank.r<.1,"Water cutout remains separate from wet soil")
 	check(near_bank.g>far_bank.g and far_bank.g>dry.g and dry.g==0.0,"Bank dampness decreases gradually")
 	var cover := Cover.new()

@@ -609,7 +609,8 @@ function drawLinceVehicles(ctx,toScreen,data) {
   for (const [id,v] of Object.entries({...data.helicopters,...data.ground_vehicles})) {
     const civil = v?.kind === "van" || v?.kind === "pickup" || v?.kind === "jeep";
     const truck = v?.kind === "humvee" || civil;
-    if ((!truck && v?.kind !== "apache") || !v.pos) continue;
+    const airplane = v?.kind === "cessna";
+    if ((!truck && !airplane && v?.kind !== "apache") || !v.pos) continue;
     const [x,z] = toScreen(v.pos[0],v.pos[2]);
     const color = v.destroyed ? "#ed6b5b" : civil ? "#74ebe0" : (truck ? "#b3f994" : "#ffb952");
     const size = truck ? Math.min(1,Math.max(.45,scale*.85)) : Math.min(1,Math.max(.5,scale*2));
@@ -627,7 +628,10 @@ function drawLinceVehicles(ctx,toScreen,data) {
       ctx.fillRect(-3,-3,6,2);
     } else {
       ctx.beginPath();
-      for (const p of [[0,-9],[4,-1],[9,2],[2,2],[0,10],[-2,2],[-9,2],[-4,-1]]) ctx.lineTo(...p);
+      const outline = airplane
+        ? [[0,-8],[1,-6],[1,-3],[10,-2],[10,0],[1,0],[1,5],[4,6],[4,7],[-4,7],[-4,6],[-1,5],[-1,0],[-10,0],[-10,-2],[-1,-3],[-1,-6]]
+        : [[0,-9],[4,-1],[9,2],[2,2],[0,10],[-2,2],[-9,2],[-4,-1]];
+      for (const p of outline) ctx.lineTo(...p);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -642,7 +646,7 @@ function drawLinceVehicles(ctx,toScreen,data) {
     const number = id.split("_").at(-1);
     if (scale >= .7 || v.occupied) {
       const model = v.camper ? "Senda Camper" : v.kind === "van" ? "Senda" : v.kind === "jeep" ? "Jeep Willys" : "Vega";
-      let label = civil ? model : truck ? (scale < 4 && !v.occupied ? `V${number}` : `Humvee ${number}`)
+      let label = airplane ? "Cessna 172" : civil ? model : truck ? (scale < 4 && !v.occupied ? `V${number}` : `Humvee ${number}`)
         : (scale < 1.6 && !v.occupied ? `A${number}` : `Apache ${number}`);
       if (Number.isFinite(v.fuel) && (v.occupied || scale > 5)) label += ` · ${v.fuel} L`;
       const offset = truck && number==="2" && scale<1.15 ? 17/scale : 0;
@@ -848,17 +852,22 @@ function _drawSouthernRoutes(ctx, toScreen, p, scale) {
   }
   block(p.town,180,134,"#494f45");
   block(p.airport,267,118,"#47534f");
-  for (const [lines,color] of [[p.roads,"#e5c48c"],[p.tracks,"#cb9d60"]]) {
+  for (const [lines,color,width] of [[p.tracks,"#cb9d60",p.track_width || p.width],[p.roads,"#e5c48c",p.width]]) {
     ctx.beginPath();
     for (const line of lines) {
       ctx.moveTo(...toScreen(...line[0]));
       for (const point of line.slice(1)) ctx.lineTo(...toScreen(...point));
     }
-    ctx.lineWidth = Math.max(1.25,p.width*scale);
+    ctx.lineWidth = Math.max(1.25,width*scale);
     ctx.strokeStyle = color;
     ctx.stroke();
   }
   const [x,z,w,h] = p.runway;
+  if (p.pasture) {
+    const [gx,gz,gw,gh] = p.pasture;
+    block([gx,gz],gw,gh,"#879457");
+    for (const side of [-1,1]) block([gx+side*(gw-3),gz],3,gh,"#e5e0c5");
+  }
   if (scale >= .2) {
     for (const side of [-1,1]) block([x+side*204,z-52],10,39,"#626b6a");
   }

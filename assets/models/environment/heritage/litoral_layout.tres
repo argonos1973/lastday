@@ -1,0 +1,11 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/lots = {
+"IslandRoom": [
+["Bed", Vector3(-2.687,1.123,-1.687), Vector3(1.587,1,3.318)],
+["Chair", Vector3(2.978,1.173,1.667), Vector3(1.075,1.129,1.139)],
+["Desk", Vector3(1.581,1.11,2.847), Vector3(2.17,0.978,0.91)],
+["Dresser", Vector3(2.347,1.254,-2.972), Vector3(1.87,1.27,0.91)]
+]
+}

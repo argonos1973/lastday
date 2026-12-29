@@ -6,16 +6,15 @@ uniform sampler2D granite_albedo : source_color, filter_linear_mipmap_anisotropi
 uniform sampler2D soil_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D moss_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_height : filter_linear_mipmap, repeat_enable;
 uniform sampler2D variation : filter_linear_mipmap, repeat_enable;
 uniform vec2 spring;
 
 varying vec3 p;
 varying vec3 n;
 
-vec3 stone(sampler2D tex, vec3 pos, vec3 weights) {
-	return texture(tex, pos.zy).rgb * weights.x + texture(tex, pos.xz).rgb * weights.y
-		+ texture(tex, pos.xy).rgb * weights.z;
+vec4 stone(sampler2D tex, vec3 pos, vec3 weights) {
+	return texture(tex, pos.zy) * weights.x + texture(tex, pos.xz) * weights.y
+		+ texture(tex, pos.xy) * weights.z;
 }
 
 void vertex() {
@@ -32,12 +31,12 @@ void fragment() {
 	float patches = texture(variation, p.xz * .044 + p.y * .013).r;
 	vec3 bedding = face * vec3(.163, .21, .163) + .051 * patches;
 	vec3 detail = face * .55;
-	vec3 coarse = stone(rock_albedo, bedding, weights);
-	vec3 fine = stone(granite_albedo, detail, weights);
-	float height = dot(vec3(texture(rock_height, bedding.zy).r, texture(rock_height, bedding.xz).r,
-		texture(rock_height, bedding.xy).r), weights);
+	// Sample relief with the same footprint as the colour, including oblique faces.
+	vec4 layer = stone(rock_albedo, bedding, weights);
+	vec3 fine = stone(granite_albedo, detail, weights).rgb;
+	float height = layer.a;
 	float cavities = smoothstep(.14, .63, height);
-	vec3 slate = mix(coarse, fine, .18 + .24 * patches);
+	vec3 slate = mix(layer.rgb, fine, .18 + .24 * patches);
 	slate = mix(vec3(dot(slate, vec3(.23,.67,.1))), slate, .4);
 	vec3 col = slate * mix(vec3(.87,.91,.87), vec3(1.17,1.09,.98), patches);
 	col *= mix(.59, 1.13, cavities);
@@ -63,14 +62,16 @@ void fragment() {
 		float shelter = .46 * patches + .33 * pockets + .21 * seepage + .25 * n.y;
 		shelter += .18 * (1.0 - smoothstep(.0, 3.4, p.y)) - .16 * cavities;
 		float moss = smoothstep(.41, .62, shelter) * (1.0 - COLOR.r) * smoothstep(-.6,-.02,n.y);
-		vec3 velvet = stone(moss_albedo, face * .39, weights) * vec3(.82, .95, .76);
+		vec3 velvet = stone(moss_albedo, face * .39, weights).rgb * vec3(.82, .95, .76);
 		col = mix(col, velvet * (.53 + .93 * height), moss * .89);
 	}
 	vec3 r1 = cross(dFdy(VERTEX), NORMAL);
 	vec3 r2 = cross(NORMAL, dFdx(VERTEX));
 	float det = dot(dFdx(VERTEX), r1);
 	vec3 slope = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
-	NORMAL = normalize(abs(det) * NORMAL - slope * mix(.102, .038, COLOR.b));
+	// Bound the normal tilt across sharp steps in the compressed height map.
+	slope *= mix(.046, .025, COLOR.b);
+	NORMAL = normalize(max(abs(det), 2.0 * length(slope)) * NORMAL - slope);
 	ALBEDO = col * (1.0 - .21 * damp) * mix(.54, 1.0, COLOR.g);
 	AO = mix(1.0, .20, COLOR.r);
 	AO_LIGHT_AFFECT = 0.0;

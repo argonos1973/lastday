@@ -1,8 +1,9 @@
 extends "res://scripts/ArmedVehicle.gd"
 ## Reuse the authoritative vehicle seats, snapshots and recovery protocol.
 ## For a truck, "landed" means stopped. No aircraft thrust, rotor or autopilot.
+const Transmission = preload("res://scripts/RoadTransmission.gd")
 const TOP_SPEED := 19.0
-const REVERSE := 7.0
+const REVERSE := Transmission.REVERSE
 const STEER_LIMIT := .56
 const UNIT := 1.4 # 2.70 m standing Mixamo rig; see create_lince_fleet.py
 const WHEELS := [Vector3(-.965,0,-1.622),Vector3(.965,0,-1.622),
@@ -10,6 +11,9 @@ const WHEELS := [Vector3(-.965,0,-1.622),Vector3(.965,0,-1.622),
 const DOORS := [Vector3(-2.56,0,-.84),Vector3(2.56,0,-.84),
 	Vector3(-2.56,0,.87),Vector3(2.56,0,.87)]
 const MAX_GRADE := .54
+const WADING_DEPTH := .5
+const WADING_SPEED := 4.5
+const BANK_REACH := 12.0
 # Roof ring: the gunner stands in the open hatch and turns with the gun.
 const RING := Vector3(.0265,2.21,.615)
 const TRUNNION := Vector3(0,.394,-.407)
@@ -41,12 +45,17 @@ var _steering: Node3D
 var _spin := 0.0
 var _turn := 0.0
 var _road := PhysicsRayQueryParameters3D.new()
-var _obstacle := KinematicCollision3D.new()
+var _wading := false
+var _too_deep := false
+var _spray_wait := 0.0
+var _sweep := PhysicsTestMotionParameters3D.new()
+var _obstacle := PhysicsTestMotionResult3D.new()
 var _wheel_radius := .455*UNIT
-var _speed_limit := TOP_SPEED
+var gearbox: Transmission
 var _model_name := "Humvee"
 
-func _init(contacts := WHEELS) -> void:
+func _init(contacts := WHEELS, limit := TOP_SPEED, acceleration := 2.1) -> void:
+	gearbox = Transmission.new(limit,acceleration)
 	_contacts = contacts
 	_wheelbase = (contacts[2].z-contacts[0].z)*UNIT
 	_track = (contacts[1].x-contacts[0].x)*UNIT
@@ -71,6 +80,7 @@ func _init(contacts := WHEELS) -> void:
 		Vector3(-.75,1.67,.53),Vector3(.75,1.67,.53),Vector3(0,1.56,-1.32)]
 	view_angles = [Vector3(0,-8,80),Vector3(0,-8,80),Vector3(65,-9,78),Vector3(-65,-9,78),Vector3(0,-7,76)]
 	_road.collision_mask = FLIGHT_MASK
+	_sweep.margin = .002
 
 func _build_hull() -> void:
 	_box(Vector3(0,.86,.15),Vector3(2.24,.95,4.66))
@@ -118,6 +128,10 @@ func passenger_prompt() -> String:
 		return Lang.t("B  /  Despertar","B  /  Wake up")
 	if fuel <= 0:
 		return Lang.t("Sin combustible","Out of fuel")
+	if landed and _too_deep:
+		return Lang.t("Agua profunda","Too deep")
+	if _wading:
+		return Lang.t("Vadeando","Fording") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
 	if landed and vehicle_kind == "van":
 		if camper:
 			return Lang.t("B  /  Dormir","B  /  Sleep")
@@ -125,8 +139,7 @@ func passenger_prompt() -> String:
 			return Lang.t("C  /  Camperizar","C  /  Convert")
 	if landed:
 		return Lang.t("Parado  /  F salir","Stopped  /  F exit")
-	var gear := "R" if velocity.dot(global_basis.z)>0 else "D"
-	return "%s   %d km/h" % [gear,roundi(velocity.length()*3.6)]
+	return "%d km/h" % roundi(velocity.length()*3.6)
 
 ## Hands and feet follow the ring, whatever the hull is doing underneath.
 func _gunner_pose() -> Dictionary:
@@ -248,6 +261,8 @@ func try_station(id: int) -> bool:
 	var body = _proxy_collision if from == WHEEL else _crew_collision.get(id)
 	if from == WHEEL:
 		back = _return_point
+		gearbox.reset()
+		_turn = 0.0
 		occupant = 0
 		passenger = null
 		_proxy_collision = null
@@ -376,11 +391,62 @@ func rider_pose(actor: Node) -> Dictionary:
 	return pose
 
 func flight_controls() -> Vector4:
-	if is_instance_valid(passenger) and passenger._is_chat_open():
-		return Vector4.ZERO
-	var move := super()
-	# Keyboard and the left gamepad stick both steer; no lateral sliding.
-	return Vector4(move.x,clampf(move.y-move.z,-1,1),0,maxf(0,move.w))
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused \
+			or (is_instance_valid(passenger) and passenger._is_chat_open()):
+		return Vector4(0,0,0,1)
+	# Independent axes: turning with an arrow key must not cut the throttle.
+	var drive := Input.get_axis("move_back","move_forward") + int(Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
+	var steer := Input.get_axis("move_right","move_left") + int(Input.is_key_pressed(KEY_A)) - int(Input.is_key_pressed(KEY_D))
+	var brake := float(Input.is_key_pressed(KEY_SPACE))
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		var stick := pad_controls(pads[0])
+		drive += stick.x
+		steer -= stick.z
+		brake = maxf(brake,stick.w)
+	return Vector4(drive,steer,0,brake).clampf(-1,1)
+
+func request_shift(step: int) -> void:
+	if occupant != local_peer() or destroyed or bunk:
+		return
+	if _authority:
+		shift(occupant,step)
+	else:
+		_request_shift.rpc_id(1,step)
+
+@rpc("any_peer","reliable")
+func _request_shift(step: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if _authority and _subscribers.has(id) and world.net._accepts_client_request(id):
+		shift(id,step)
+
+func shift(id: int, step: int) -> bool:
+	if not _authority or id <= 0 or id != occupant or destroyed or bunk or step not in [-1,0,1]:
+		return false
+	if not gearbox.select(step,-velocity.dot(global_basis.z)):
+		return false
+	_broadcast(true)
+	return true
+
+func _vehicle_flags() -> int:
+	# Bits 0-1 remain bunk/net. A zero gear field denotes a legacy snapshot.
+	return super() | ((gearbox.gear+2) << 2) | (int(gearbox.manual) << 5) \
+		| (int(_wading) << 6) | (int(_too_deep) << 7)
+
+func _read_vehicle_flags(flags: int, occupied: bool) -> void:
+	super(flags,occupied)
+	var code := (flags >> 2) & 7
+	gearbox.gear = code-2 if code else (-1 if velocity.dot(global_basis.z)>0 else 1)
+	gearbox.manual = (flags & 32) != 0
+	_wading = (flags & 64) != 0
+	_too_deep = (flags & 128) != 0
+
+func _steering_angle(speed: float, delta: float) -> float:
+	# Keep full parking lock, then limit lateral acceleration at road speed.
+	var lock := minf(STEER_LIMIT,9.5*_wheelbase/maxf(1.0,speed*speed))
+	var steer := _controls.y if occupant and not bunk else 0.0
+	var rate := 4.8 if absf(steer)<absf(_turn/lock) else 2.55
+	return move_toward(_turn,steer*lock,delta*lock*rate)
 
 func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
 	var q := super(p,origin)
@@ -391,6 +457,7 @@ func _support(pose: Transform3D) -> Transform3D:
 	# Probe the footprints independently. Never follow a roof from a sky
 	# ray or average across a cliff, missing wheel or submerged riverbed.
 	var h := Vector4.ZERO
+	var wet := false
 	_road.exclude = _exclude_rids()
 	var space := get_world_3d().direct_space_state
 	for i in _contacts.size():
@@ -398,16 +465,39 @@ func _support(pose: Transform3D) -> Transform3D:
 		_road.from = at+Vector3.UP*.49*UNIT
 		_road.to = at-Vector3.UP*.67*UNIT
 		var hit := space.intersect_ray(_road)
+		if hit.is_empty():
+			# At a heightmap cell seam, conversion to shape-local coordinates
+			# can round a ray onto the wrong triangle. Retry within the tread.
+			const TREAD_OFFSET := Vector3(.008,0,.004)
+			_road.from += TREAD_OFFSET
+			_road.to += TREAD_OFFSET
+			hit = space.intersect_ray(_road)
 		if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider is Trees \
-				or hit.collider.is_in_group("water_boats") or hit.normal.y < .80:
+				or hit.collider.is_in_group("water_boats"):
 			return Transform3D()
 		h[i] = hit.position.y
-		if _water_level(hit.position) > h[i]+.22:
+		var depth := _water_level(hit.position)-h[i]
+		# Use the physical riverbed, including shallow reaches off the road.
+		# Don't extend the same allowance to the open sea.
+		if depth > WADING_DEPTH or (depth > .22 and Sea.BOUNDS.has_point(Vector2(at.x,at.z))):
+			_too_deep = true
 			return Transform3D()
+		# A single wet triangle at the lip can be steeper than the grade
+		# across the axles. Keep the whole-vehicle grade limit below.
+		if hit.normal.y < (.70 if depth > .0 else .80):
+			return Transform3D()
+		wet = wet or depth > .02
 	var up := (h.x+h.y-h.z-h.w)*.5/_wheelbase
 	var across := (h.y+h.w-h.x-h.z)*.5/_track
-	if up*up+across*across > MAX_GRADE*MAX_GRADE or absf(h.x+h.w-h.y-h.z) > .52:
+	# Residual travel of one suspension corner from the fitted plane. The
+	# slanting ford lip loads diagonally opposite wheels at different times.
+	var travel := absf(h.x+h.w-h.y-h.z)*.25
+	if up*up+across*across > MAX_GRADE*MAX_GRADE or travel > .32:
 		return Transform3D()
+	if travel > .13 and not wet and not world._is_near_river(pose.origin,BANK_REACH):
+		return Transform3D()
+	_wading = wet
+	_too_deep = false
 	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
 	pose.basis = Basis.from_euler(Vector3(atan(up),pose.basis.get_euler().y,atan(across)))
 	return pose
@@ -434,6 +524,31 @@ func _pedestrian_blocked(next: Transform3D) -> bool:
 				return true
 	return false
 
+func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
+	# Four tyre rays follow the bank. The rigid chassis (and the bot's
+	# straight braking probe) would otherwise ram the same rising ground.
+	# Repeat this sweep without the supporting heightmap, not its obstacles.
+	_sweep.from = pose
+	_sweep.motion = motion
+	_sweep.recovery_as_collision = recovery
+	_sweep.exclude_bodies = []
+	while PhysicsServer3D.body_test_motion(get_rid(),_sweep,_obstacle):
+		var body := _obstacle.get_collider() as StaticBody3D
+		# The bank can crest between the axles. A horizontal edge normal
+		# is only acceptable low down, where the wheel boxes graze the bed.
+		if not body or (_obstacle.get_collision_normal().y < .80 \
+				and (pose.inverse()*_obstacle.get_collision_point()).y > _wheel_radius+.15):
+			return true
+		var owner_id := body.shape_find_owner(_obstacle.get_collider_shape())
+		var contact := body.shape_owner_get_owner(owner_id) as CollisionShape3D
+		if not contact or not contact.shape is HeightMapShape3D \
+				or not world._is_near_river(_obstacle.get_collision_point(),BANK_REACH):
+			return true
+		var excluded := _sweep.exclude_bodies
+		excluded.append(body.get_rid())
+		_sweep.exclude_bodies = excluded
+	return false
+
 func _drive(speed: float, delta: float) -> bool:
 	var pose := global_transform
 	_yaw_rate = clampf(speed*_turn/_wheelbase,-1.24,1.24)
@@ -445,11 +560,10 @@ func _drive(speed: float, delta: float) -> bool:
 	pose = _support(pose)
 	if pose == Transform3D() or _pedestrian_blocked(pose):
 		return false
-	if test_move(global_transform,pose.origin-global_position,_obstacle,.002,true) \
-			or test_move(pose,Vector3.ZERO,_obstacle,.002,true):
+	if road_blocked(global_transform,pose.origin-global_position) or road_blocked(pose,Vector3.ZERO):
 		# A clipped mirror is not a head-on collision. Reject unsafe grades,
 		# map limits and pedestrian proximity without inventing a solid hit.
-		var normal := _obstacle.get_normal()
+		var normal := _obstacle.get_collision_normal()
 		_collision_damage(maxf(0,speed*pose.basis.z.dot(normal)),_obstacle.get_collider())
 		return false
 	global_transform = pose
@@ -466,6 +580,32 @@ func _park_here() -> void:
 func _return_to_parking() -> void:
 	_park_here()
 	super()
+
+func _release(point: Vector3, stopped := true) -> void:
+	gearbox.reset()
+	_turn = 0.0
+	_too_deep = false
+	super(point,stopped)
+
+func rider_save_state(peer_id: int) -> Dictionary:
+	var data := super(peer_id)
+	if not data.is_empty() and peer_id == occupant and gearbox.manual:
+		data["manual_gear"] = gearbox.gear
+	return data
+
+func restore_rider(peer_id: int, state: Dictionary) -> bool:
+	var seated := carries(peer_id)
+	if not super(peer_id,state):
+		return false
+	# Restore the selector with its driver, not as a surprise for the next
+	# person (or bot) to get into an empty parked car.
+	var gear = state.get("manual_gear")
+	if not seated and peer_id == occupant and landed and _bot_proxy(peer_id) == null \
+			and (gear is int or gear is float) and gear >= -1 and gear <= Transmission.REDLINE.size():
+		gearbox.manual = true
+		gearbox.gear = int(gear)
+		_broadcast(true)
+	return true
 
 func save_state() -> Dictionary:
 	var data := super()
@@ -485,6 +625,7 @@ func _restore_payload(state: Dictionary) -> void:
 		_target = pose
 		_parked = pose
 	landed = true
+	gearbox.reset()
 	_turn = 0.0
 
 func simulate(delta: float) -> void:
@@ -504,19 +645,18 @@ func _roll(delta: float) -> void:
 	var was_moving := not landed
 	var running := occupant != 0 and not bunk and fuel>0
 	if running:
-		var effort := maxf(absf(_controls.x),absf(speed)/_speed_limit)
+		var effort := maxf(gearbox.pedal,absf(speed)/gearbox.top_speed)
 		fuel = maxf(0,fuel-delta*(.005+.056*effort)*fuel_capacity/95.0)
 		running = fuel>0
-	var throttle := _controls.x if running and _controls.w<=0 else 0.0
-	var target := throttle*(_speed_limit if throttle>=0 else REVERSE)
-	var rate := 13.5 if _controls.w>0 or speed*throttle<0 else (4.5 if throttle==0 else 6.2)
-	speed = move_toward(speed,target,rate*delta)
-	_turn = move_toward(_turn,_controls.y*STEER_LIMIT,delta*2.6)
-	rpm = move_toward(rpm,.33+.67*absf(speed)/_speed_limit if running else 0.0,delta*1.8)
+	var brake := _controls.w>0 or _input_age > INPUT_TIMEOUT or not occupant or bunk
+	speed = gearbox.advance(speed,_controls.x,brake,running,delta,WADING_SPEED if _wading else INF)
+	_turn = _steering_angle(speed,delta)
 	if not is_zero_approx(speed) and not _drive(speed,delta):
 		speed = 0.0
+		gearbox.pedal = 0.0
 		if destroyed:
 			return
+	rpm = move_toward(rpm,gearbox.revs(speed) if running else 0.0,delta*1.8)
 	landed = is_zero_approx(speed)
 	velocity = -global_basis.z*speed
 	if landed:
@@ -526,17 +666,36 @@ func _roll(delta: float) -> void:
 	if was_moving and landed:
 		_broadcast(true)
 
+func _tyre_spray(delta: float) -> void:
+	_spray_wait -= delta
+	if _spray_wait > 0 or velocity.length_squared() < .25:
+		return
+	_spray_wait = .2
+	var player := world.get("player") as PlayerController
+	if not is_instance_valid(player) or player.global_position.distance_squared_to(global_position)>75*75:
+		return
+	var strength := clampf(velocity.length()*.11,.12,.72)
+	for wheel: Vector3 in _contacts:
+		var p := to_global(wheel*UNIT)
+		var water := _water_level(p)
+		if water > p.y:
+			p.y = water
+			player._spawn_water_splash(p,strength,global_basis.x*signf(wheel.x)*3.0-velocity*.4,world)
+
 func _process(delta: float) -> void:
 	if armed:
 		_present_gun(delta)
 	_sync_crew()
 	if not occupant and crew_actors.is_empty() and rpm==0 and not _engine.playing:
 		return
+	if _wading and not landed:
+		_tyre_spray(delta)
 	_spin = wrapf(_spin+velocity.dot(global_basis.z)*delta/_wheel_radius,-PI,PI)
-	var angle := _turn if _authority else _controls.y*STEER_LIMIT
+	if not _authority:
+		_turn = _steering_angle(velocity.length(),delta)
 	for i in _wheels.size():
-		_wheels[i].basis = Basis(Vector3.UP,angle if i<2 else 0)*Basis(Vector3.RIGHT,_spin)
-	_steering.rotation.z = angle*1.3
+		_wheels[i].basis = Basis(Vector3.UP,_turn if i<2 else 0)*Basis(Vector3.RIGHT,_spin)
+	_steering.rotation.z = _turn*1.3
 	if is_instance_valid(passenger) and not passenger.is_dead:
 		passenger.update_rowing_pose(0.0)
 	for actor in crew_actors.values():

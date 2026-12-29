@@ -84,7 +84,7 @@ func _build_graph() -> void:
 		main.append(North.sample_route(distance))
 		last = distance
 	_add_line(main)
-	for line: Array in CoastTrail.LINES+Pass.paths():
+	for line: Array in CoastTrail.LINES+Pass.paths()+Pass.Airbase.access_paths():
 		_add_line(_dense_line(line))
 	for drive: Array in Pass.DRIVES:
 		_add_line(_dense_line(Pass.galleries(drive)),true)
@@ -136,7 +136,7 @@ func find_path(start: Vector3, goal: Vector3) -> Array:
 
 func _open_walk(a: Vector3, b: Vector3) -> bool:
 	for p: Vector3 in [a,b]:
-		if p.distance_squared_to(Pass.High.OBSERVATORY) > 28*28 and not (
+		if not Pass.Airbase.inside(p.x,p.z) and p.distance_squared_to(Pass.High.OBSERVATORY) > 28*28 and not (
 				absf(p.x-Pass.MINE.x) < 54 and p.z >= Pass.MINE.z and p.z <= Pass.MINE.z+42):
 			return false
 	var chest := Vector3.UP*.9

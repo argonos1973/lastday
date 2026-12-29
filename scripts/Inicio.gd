@@ -440,28 +440,41 @@ func _build_options_panel() -> void:
 		_add_performance_options(box)
 	_add_language_option(box)
 	var credits := Button.new()
-	credits.text = GameLang.t("Créditos de vehículos", "Vehicle credits")
-	credits.pressed.connect(_show_vehicle_credits)
+	credits.text = GameLang.t("Modelos 3D y texturas", "3D models and textures")
+	credits.pressed.connect(_show_asset_credits)
 	box.add_child(credits)
 
-func _show_vehicle_credits() -> void:
+func _show_asset_credits() -> void:
 	# Keep attribution available offline without loading models into the menu.
 	var dialog := AcceptDialog.new()
-	dialog.title = GameLang.t("Créditos de vehículos", "Vehicle credits")
+	dialog.title = GameLang.t("Créditos de modelos 3D y texturas", "3D model and texture credits")
 	dialog.ok_button_text = GameLang.t("Cerrar", "Close")
 	var details := RichTextLabel.new()
 	details.bbcode_enabled = true
 	details.selection_enabled = true
+	var credits: Resource = load("res://assets/models/credits.tres")
 	details.text = "\n\n".join([
-		"[b]AH-64DJP with AGM-114K Hellfire · Jeyhun1985[/b]\nhttps://sketchfab.com/3d-models/ah-64djp-with-agm-114k-hellfire-ce66d8b260cc453db926138a3f9332ba",
-		"[b]Ukrainian modified Humvee · 42manako[/b]\nhttps://sketchfab.com/3d-models/ukrainian-modified-humvee-e804fc759a744e4f9b96348713d5933a",
-		"[b]Jeep Willy - Wyend · Francesco Coldesina[/b]\nhttps://sketchfab.com/3d-models/jeep-willy-wyend-dfdc3b3be30247b6a28beff6dc944f63",
-		"[b]Svitzer Gelliswick - Fishing boat 3D Scan · Sircher[/b]\nhttps://sketchfab.com/3d-models/svitzer-gelliswick-fishing-boat-3d-scan-172f7b2cddb942c4a6867e55bea4c47a",
+		credits.get_meta("text"),
 		"[b]CC BY 4.0[/b]   https://creativecommons.org/licenses/by/4.0/",
 		GameLang.t("Adaptaciones: escala, asientos, mandos y piezas móviles. Apache y Humvee: cañones articulados.\nJeep: malla simplificada y cristal del parabrisas añadido.",
 			"Adaptations: scale, seats, controls and moving parts. Apache and Humvee: articulated guns.\nJeep: simplified mesh and added windscreen glass."),
-		GameLang.t("Gelliswick: casco reparado, nueva línea de flotación, cubiertas, interiores y puente funcional.",
-			"Gelliswick: repaired hull, new waterline, walkable decks, interiors and working bridge."),
+		GameLang.t("Vega: cabina ampliada, segunda fila y cristales. Senda: techo elevado, pintura, puerta corredera, cama y fregadero adaptados.",
+			"Vega: extended cab, second row and glass. Senda: raised roof, paint, sliding door, refitted berth and sink."),
+		GameLang.t("Gelliswick: casco reparado, nueva línea de flotación, cubiertas y puente funcional. Muebles, instrumentos, maquinaria y cañas: escala, montaje, simplificación y atlas de texturas.",
+			"Gelliswick: repaired hull, new waterline, walkable decks and working bridge. Furniture, instruments, machinery and rods: resized, fitted and simplified meshes with texture atlases."),
+		GameLang.t("Cessna: escala, materiales, cabina, hélice, tren de aterrizaje, mandos y superficies de vuelo articuladas.",
+			"Cessna: scale, materials, cockpit, animated propeller, landing gear, yokes and flight surfaces."),
+		GameLang.t("Edificios: escala, recortes, simplificación, accesos, cristales, cubiertas e interiores.",
+			"Buildings: resized and simplified meshes, cut openings, glazing, roof and interior refits."),
+		GameLang.t("Señales, herramientas y suministros: piezas adaptadas, texturas reducidas y puntos de agarre ajustados.",
+			"Signs, tools and supplies: adapted parts, reduced textures and fitted grip points."),
+		GameLang.t("Vallas, tocones y troncos: tramos ajustados al terreno, escaneos simplificados y reorientados.",
+			"Fences, stumps and logs: sections fitted to the terrain, scans simplified and reoriented."),
+		GameLang.t("La Veta y Lince: vías, maquinaria, pórticos y luces adaptados al terreno. Cuevas: roca y vegetación adaptadas, texturas combinadas y leña separada del hogar.",
+			"La Veta and Lince: refitted track, machinery, gates and lighting. Caves: fitted rock and plants, repacked textures and separated firewood from the stone ring."),
+		GameLang.t("Ropa civil: prendas separadas y ajustadas al cuerpo y al esqueleto del personaje.",
+			"Civilian clothing: separated garments fitted and weighted to the character rig."),
+		credits.get_meta("cc0"),
 	])
 	dialog.add_child(details)
 	add_child(dialog)

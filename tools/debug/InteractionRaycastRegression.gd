@@ -139,10 +139,36 @@ func run() -> void:
 	platter.position = Vector3(0, 0, -2.5)
 	check(ray._find_nearest_interactable(player) == platter, "oversized food keeps its full box reach")
 	platter.free()
+	await _table(world, player, ray)
 	await _orchard(world, player, ray)
 	print("INTERACTION_RAYCAST failures=", failures, " mean_query_ms=", elapsed / 100000.0, " scans=", ray.scans)
 	world.free()
 	quit(1 if failures else 0)
+
+func _table(world: Node3D, player: CharacterBody3D, ray: Meter) -> void:
+	player.position = Vector3(20, 0, 20)
+	var camera := Camera3D.new()
+	player.add_child(camera)
+	camera.position = PlayerController.THIRD_PERSON_CAMERA_POS
+	var supplies: Array[WorldAction] = []
+	for id in ["bottle", "bandage"]:
+		var item := WorldAction.new()
+		item.setup(id, "pickup_item", id, Vector3(.54, .39, .54), Color.WHITE, false, false)
+		item.disable_collision()
+		item.position = player.position + Vector3(.78 * supplies.size(), .96, -1.3)
+		world.add_child(item)
+		supplies.append(item)
+	var bandage := supplies[1]
+	camera.look_at(bandage.position + Vector3.UP * .1)
+	await physics_frame
+	check(ray.get_aimed_interactable(player, camera) == bandage and ray.get_interactable(player, camera) == bandage,
+		"The third-person reticle selects the bandage, not the nearer bottle")
+	player.position.z += .55
+	camera.look_at(bandage.position + Vector3.UP * .1)
+	check(ray.get_aimed_interactable(player, camera) == null, "The extended camera trace cannot collect beyond two metres")
+	for item in supplies:
+		item.free()
+	camera.free()
 
 func _orchard(world: Node3D, player: CharacterBody3D, ray: Meter) -> void:
 	player.position = Vector3(-1851.69, 23, 194.43)

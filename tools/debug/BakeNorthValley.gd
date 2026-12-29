@@ -13,8 +13,7 @@ const RiverTerrain = preload("res://scripts/RiverTerrain.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const Surface := "res://assets/models/environment/north_surface.res"
 
-const APPROACH := North.APPROACH
-
+var pass_grade := Pass.High.Grade.new([Pass.graded()],260)
 var data := North.new()
 var edge_heights := PackedFloat32Array()
 var masks := Image.create_empty(North.TOTAL_NX,North.NZ,false,Image.FORMAT_RGB8)
@@ -117,32 +116,11 @@ func _raw_height(x: float, z: float) -> float:
 	h = lerpf(h,50.0+(z+1234.0)*.012,shelf*.94)
 
 	if x < North.REFUGE.x:
-		var pass_info := _pass_section(x,z)
+		var pass_info := pass_grade.section(x,z)
 		var opening := maxf(smoothstep(648,888,-x),1.0-smoothstep(7,82,pass_info.x))
 		opening *= smoothstep(520,555,-x)*smoothstep(1.2,1.48,q)
 		h = lerpf(h,_range_height(x,z,pass_info),opening)
 	return h
-
-# Closest point of the graded route, not the infinite line through its two
-# ends. Crossfall is added outside the tread, so the pass can wind around
-# spurs without introducing steps at the corners.
-func _pass_section(x: float, z: float) -> Vector2:
-	var best := INF
-	var grade := 0.0
-	var point := Vector2(x,z)
-	for i in range(1,Pass.SPINE.size()):
-		var a: Vector3 = Pass.SPINE[i-1]
-		var b: Vector3 = Pass.SPINE[i]
-		if x < b.x-320 or x > a.x+320:
-			continue
-		var axis := Vector2(b.x-a.x,b.z-a.z)
-		var offset := point-Vector2(a.x,a.z)
-		var t := clampf(offset.dot(axis)/axis.length_squared(),0,1)
-		var d := (offset-t*axis).length_squared()
-		if d < best:
-			best = d
-			grade = lerpf(a.y,b.y,t)
-	return Vector2(sqrt(best),grade)
 
 func _range_height(x: float, z: float, section: Vector2) -> float:
 	var distance := section.x
@@ -175,7 +153,7 @@ func _grade_range(west) -> void:
 		var edge: float = west.height(x,GameConst.MOUNTAIN_NORTH)
 		for iz in North.NZ:
 			var z := North.RANGE_ORIGIN.y+iz*North.STEP
-			var section := _pass_section(x,z)
+			var section := pass_grade.section(x,z)
 			var d := GameConst.MOUNTAIN_NORTH-z
 			var seam := smoothstep(0,88,d)
 			# Keep the whole first row exact. Blend out of the old survey
@@ -370,9 +348,9 @@ func plant_woods() -> void:
 func _approach_distance(x: float, z: float) -> float:
 	var point := Vector2(x,z)
 	var best := INF
-	for i in range(APPROACH.size()-1):
-		var a: Vector2 = APPROACH[i]
-		var b: Vector2 = APPROACH[i+1]
+	for i in range(North.APPROACH.size()-1):
+		var a: Vector2 = North.APPROACH[i]
+		var b: Vector2 = North.APPROACH[i+1]
 		var ab := b-a
 		var t := clampf((point-a).dot(ab)/maxf(ab.length_squared(),.001),0.0,1.0)
 		best = minf(best,point.distance_to(a+ab*t))

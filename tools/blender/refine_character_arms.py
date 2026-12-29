@@ -107,6 +107,46 @@ def line_gloves(gloves, lining, wrists):
             v.co += offset * (t*t*(3-2*t))
 
 
+def smooth(lo, hi, x):
+    t = max(0, min(1, (x - lo) / (hi - lo)))
+    return t * t * (3 - 2 * t)
+
+
+def fit_uniform(coat, rig, wrists):
+    # The donor bends 8 cm past our elbow and its cuff covers the palm.
+    # Keep the existing folds, UVs and turned edge, but centre the last
+    # section on the hand opening (not on the offset Mixamo wrist joint).
+    local = coat.matrix_world.inverted() @ rig.matrix_world
+    bottom = min(v.co.y for v in coat.data.vertices)
+    for side, (wrist, direction, centre) in zip(('Left', 'Right'), wrists):
+        prefix = 'mixamorig:' + side
+        elbow = local @ rig.data.bones[prefix + 'ForeArm'].head_local
+        arm, fore, hand = [coat.vertex_groups[prefix + name] for name in ('Arm', 'ForeArm', 'Hand')]
+        for v in coat.data.vertices:
+            p = v.co
+            if p.dot(direction) < 64:
+                continue
+            along = (p - elbow).dot(direction)
+            blend = smooth(0, 54, along)
+            p.x += direction.x * (abs(wrist.x) + 1.5 - 158) * blend
+            p.y += (centre.y - 303 - (p.y - 303) * .15) * blend
+            p.z += (centre.z - (-11.5) - (p.z + 11.5) * .08) * blend
+            bend = smooth(-18, 18, along)
+            follow = .82 * smooth(-14, 1, (p - wrist).dot(direction))
+            for g in list(v.groups):
+                coat.vertex_groups[g.group].remove([v.index])
+            for group, amount in ((arm, 1 - bend), (fore, bend - follow), (hand, follow)):
+                if amount > 0:
+                    group.add([v.index], amount, 'REPLACE')
+    # Bake the waistband fit once instead of rebuilding the mesh on each spawn.
+    for v in coat.data.vertices:
+        p = v.co
+        tuck = 1 - smooth(bottom, bottom + 40, p.y)
+        p.y -= 20 * tuck
+        p.x *= 1 + .06 * tuck
+        p.z *= 1 + .06 * tuck
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(ROOT / 'assets/characters/adapted/player_with_clothes.glb'))
 o=bpy.data.objects['Desnudo_arms']; rig=o.find_armature()
@@ -131,9 +171,11 @@ hands = bpy.data.objects['Desnudo_hands']
 wrists = close_wrists(o, hands, rig)
 gloves = bpy.data.objects['cloth_hands']
 line_gloves(gloves, bpy.data.objects['Body_hands'], wrists)
+uniform = bpy.data.objects['soldier_torso']
+fit_uniform(uniform, rig, wrists)
 for p in o.data.polygons:p.use_smooth=True
 bpy.ops.object.select_all(action='DESELECT')
-for part in (o, hands, gloves, rig):
+for part in (o, hands, gloves, uniform, rig):
     part.select_set(True)
 bpy.ops.export_scene.gltf(filepath=str(ROOT / 'assets/characters/adapted/arms_refined.glb'),export_format='GLB',use_selection=True,export_animations=False,export_skins=True,export_materials='NONE')
 print('REFINED_ARMS',len(o.data.vertices))

@@ -142,6 +142,8 @@ func _run() -> void:
 	for pid in legit.players.keys():
 		check(not (legit.players[pid] is Dictionary and legit.players[pid].has("client_id")), "broadcast list leaks client_id of peer %d" % pid)
 	check(not phantom.players.has(1) and phantom.players.size() == 1, "phantom never received the player list")
+	check(legit.multiplayer.get_peers() == PackedInt32Array([1]) and phantom.multiplayer.get_peers() == PackedInt32Array([1]),
+		"Client broadcasts can reach the host but never an unregistered transport")
 
 	# Ignored packets during restore must not start the gameplay grace period.
 	# The first accepted packet, rather than registration or restore delivery,
@@ -160,7 +162,7 @@ func _run() -> void:
 	check(not proxy.get_meta("client_live", false), "ignored pre-restore packet does not mark client live")
 	check(proxy.get_meta("protection_timer") == 0.0, "ignored packet does not spend the gameplay grace")
 	proxy.set_meta("reconnecting", false)
-	legit.sync_player_state.rpc_id(1, legit_id, Vector3(9, .4, 2.5), 0.0, "run", "", "", "")
+	legit.sync_player_state.rpc(legit_id, Vector3(9, .4, 2.5), 0.0, "run", "", "", "")
 	await create_timer(0.1).timeout
 	check(proxy.get_meta("client_live", false), "first accepted state marks the client live")
 	check(proxy.get_meta("protection_timer") == 30.0, "first accepted state starts full gameplay grace")

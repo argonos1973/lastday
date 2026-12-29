@@ -4,17 +4,18 @@ render_mode cull_disabled, diffuse_burley;
 uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 
 void vertex() {
-	bool woody = UV.x > .75 && UV.y > .75;
-	float tip = woody ? 0.0 : 1.0 - fract(UV.y * 4.0);
+	bool ivy = UV.x > .5 && UV.y > .5;
 	float breeze = sin(TIME * 1.2 + VERTEX.x * .87 + VERTEX.z * .58);
-	VERTEX.x += .018 * tip * breeze * smoothstep(.01, .6, VERTEX.y);
+	float flex = ivy ? 1.0 - smoothstep(1.6, 3.3, VERTEX.y) : smoothstep(.02, .9, VERTEX.y);
+	VERTEX.x += .015 * breeze * flex;
 }
 
 void fragment() {
 	vec4 leaf = texture(atlas, UV);
 	ALPHA = leaf.a;
 	ALPHA_SCISSOR_THRESHOLD = mix(.44, .19, smoothstep(8., 58., length(VERTEX)));
-	ALBEDO = leaf.rgb * COLOR.rgb * vec3(1.24, 1.16, .98);
+	ALBEDO = leaf.rgb * COLOR.rgb;
+	BACKLIGHT = ALBEDO * .18;
 	vec3 up = VIEW_MATRIX[1].xyz;
 	NORMAL = normalize((FRONT_FACING ? NORMAL : -NORMAL) + up * .46);
 	ROUGHNESS = .87;

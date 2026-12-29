@@ -1,6 +1,6 @@
-# Last Day | Helic&oacute;pteros y veh&iacute;culos terrestres
+# Last Day | Aeronaves y veh&iacute;culos terrestres
 
-Un mundo nuevo tiene **seis helic&oacute;pteros y cinco veh&iacute;culos
+Un mundo nuevo tiene **seis helic&oacute;pteros, una avioneta y quince veh&iacute;culos
 terrestres**. La [gu&iacute;a del mapa](AMPLIACION_MAPA.md) explica los
 accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 
@@ -8,10 +8,11 @@ accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 | --- | --- | ---: | ---: |
 | 3 ET-071 | Cima, Ciudad y Cayo de Pinos | 5 | 820 + 80 L |
 | 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 2 | 820 + 80 L |
+| Cessna 172 | Aeropuerto de La Vega | 4 | 159 + 18 L |
 | 2 Humvees | Parque al este de los hangares de Lince | 4 en cabina + 1 artillero | 95 + 16 L |
-| Pickup Vega | Aserradero de Valdebruma `(-1863,178)` | 4 | 68 + 12 L |
-| Furgoneta Senda | Taller al sur de Ciudad `(111,784)` | 2 | 74 + 12 L |
-| Jeep Willys | Junto al surtidor de La Ferrera `(-4126,2472)` | 3 | 57 + 10 L |
+| 5 pickups Vega | Aserradero de Valdebruma `(-1863,178)`, pueblo y tres en Ciudad | 4 | 68 + 12 L |
+| 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo y dos en Ciudad | 2 | 74 + 12 L |
+| 4 Jeep Willys | Surtidor de La Ferrera `(-4126,2472)` y tres en Ciudad | 3 | 57 + 10 L |
 
 **F** junto a una puerta permite subir. El primero conduce o pilota;
 los dem&aacute;s ocupan las plazas libres. Espera a que se detenga el
@@ -54,7 +55,7 @@ exploran. Si sigue disponible, vuelven en &eacute;l al lugar de despegue.
 Una amenaza, la proximidad de la noche o la falta de fuerzas o provisiones
 pueden impedir la salida o acortar la visita.
 
-## Mandos de vuelo
+## Mandos de los helic&oacute;pteros
 
 | Maniobra | Teclado | Mando |
 | --- | --- | --- |
@@ -110,6 +111,19 @@ El da&ntilde;o de la explosi&oacute;n disminuye con la distancia y una pared
 puede bloquearlo. Un veh&iacute;culo destruido puede hacer estallar otro;
 cargar los restos de una partida no repite la explosi&oacute;n.
 
+## Cessna 172 | La Vega y Los Llanos
+
+La avioneta tiene cuatro plazas. Rueda con **W**, gira con **A/D** y
+frena con **S**. Alinea el morro con la pista y acelera en recta.
+A partir de **83 km/h**, pulsa **Espacio** para despegar. **Ctrl** baja
+el morro. A diferencia del helic&oacute;ptero, la avioneta sigue avanzando
+al soltar los mandos y pierde altura si vuela demasiado despacio.
+
+Para aterrizar, encara la pista con antelaci&oacute;n, reduce la velocidad
+y desciende suavemente. Frena hasta detenerte antes de bajar con **F**.
+Los bots usan la pista de La Vega `(-4020,3904)` y la de hierba al norte
+de Los Llanos `(-1440,2376)`, no los helipuertos.
+
 ## Humvee | Maletero y artillero
 
 - **K** con el Humvee parado abre el maletero desde dentro o junto al
@@ -141,8 +155,8 @@ cualquiera de los cinco edificios puede derrumbarse. Se pierde el techo y
 las camas, pero las provisiones sin recoger siguen entre los escombros.
 Fuera del pueblo los disparos dejan marcas sin derrumbar el edificio.
 
-Para ocultar un coche o helic&oacute;ptero, det&eacute;n el veh&iacute;culo,
-baja con toda la tripulaci&oacute;n y espera a que el rotor se pare.
+Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
+baja con toda la tripulaci&oacute;n y espera a que se pare el motor.
 Con una **Tela de camuflaje**, pulsa **L** junto a la puerta y permanece
 cerca mientras la colocas. Mientras est&eacute; cubierto no aparece en el
 mapa t&aacute;ctico, nadie puede subir y los bots no lo reservan.
@@ -152,9 +166,23 @@ la linterna.
 
 ## Carretera y camper
 
-Conduce con **W/S**, gira con **A/D** y frena con **Espacio**. El rat&oacute;n
-permite mirar alrededor. Los golpes fuertes contra obst&aacute;culos da&ntilde;an
-el veh&iacute;culo; un roce no equivale a destruirlo.
+La caja arranca en **autom&aacute;tico**. **W** acelera, **A/D** giran y
+**Espacio** frena sin cambiar de sentido. **S** frena primero: mantenla
+con el coche ya parado para dar marcha atr&aacute;s. Para volver a avanzar,
+mant&eacute;n **W**. Las flechas y el stick izquierdo tambi&eacute;n sirven.
+
+**M** alterna entre autom&aacute;tico y manual. En **manual**, **Q** baja
+una marcha y **E** sube una (`R`, `N`, `1` a `5`). **W** da gas en la marcha
+elegida, incluida `R`; **S** solo frena. Pasa por punto muerto en parado.
+La caja rechaza reducciones que excedan el l&iacute;mite de revoluciones.
+El panel indica modo, marcha, km/h y revoluciones. **0** recuerda los
+controles y **F** permite bajar en parado. Si cargas una partida al volante,
+conservas la marcha manual. Un conductor nuevo empieza en autom&aacute;tico.
+
+Puedes vadear r&iacute;os por carretera o campo a trav&eacute;s. Entra despacio
+y busca una orilla de poca pendiente. El agua frena el coche hasta unos
+**16 km/h**. Si bajo una rueda hay m&aacute;s de **50 cm** de agua, el coche
+se detiene y el panel indica **Agua profunda**. Retrocede por donde entraste.
 
 La **Vega** lleva dos filas de asientos y caja abierta. En el **Jeep Willys**
 hay dos plazas delanteras y una trasera entre las ruedas. No tiene techo.
@@ -186,8 +214,8 @@ Hay combustible en Lince, en Valdebruma, junto a la mina y el observatorio,
 en el taller de Ciudad, en La Ferrera, en La Vega, en las ocho paradas
 del sur y en los helipuertos de origen de los ET-071.
 
-Si se agota el combustible en vuelo, el aparato desciende en
-autorrotaci&oacute;n. Busca suelo seco y despejado. El juego guarda por
+Si se agota el combustible en vuelo, el helic&oacute;ptero desciende en
+autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado. El juego guarda por
 separado la posici&oacute;n segura, el estado, el combustible, la reserva
 y la tela de cada veh&iacute;culo, la munici&oacute;n de los Apache y
 Humvees, los maleteros y la conversi&oacute;n de la Senda.
@@ -200,8 +228,8 @@ Humvees, los maleteros y la conversi&oacute;n de la Senda.
 | Ciudad | `CityHelicopter` | `city_helicopter` | 15,6 m |
 | Cayo de Pinos | `RescueHelicopter` | `rescue_helicopter` | Sin cambios |
 
-Los otros identificadores son `apache_1` a `apache_3`, `humvee_1`,
-`humvee_2`, `vega_1`, `senda_1` y `jeep_1`. Si un veh&iacute;culo no figura en una
+Los otros identificadores son `apache_1` a `apache_3`, `cessna_1`, `humvee_1` a
+`humvee_2`, `vega_1` a `vega_5`, `senda_1` a `senda_4` y `jeep_1` a `jeep_4`. Si un veh&iacute;culo no figura en una
 partida anterior, aparece en su base. Un reinicio devuelve cada vuelo al &uacute;ltimo punto de aterrizaje
 seguro; los restos de un aparato destruido permanecen donde se estrell&oacute;.
 En multijugador, al reconectar un pasajero se recuperan su aparato y su asiento.
@@ -210,10 +238,14 @@ las piezas del GLB y usa sus anclajes para las manos y los pies. Solo el
 piloto local necesita las pantallas en vivo.
 
 Los modelos de carretera y el Apache se ajustan a la altura visible del
-personaje sin modificar el jugador. La Vega y la Senda se generan en Blender.
+personaje sin modificar el jugador. La Vega y la Senda se editan en
+`tools/blender/sources/vega.blend` y `tools/blender/sources/senda.blend`.
+Cada colecci&oacute;n incluye el pivote y el eje de su pieza m&oacute;vil.
 Para adaptar los otros tres modelos se necesitan los originales en la ra&iacute;z:
 `ah-64djp_with_agm-114k_hellfire.glb`, `ukrainian_modified_humvee.glb` y
 `jeep_willy_-_wyend.glb`. `adapt_lince_models.py` los lee sin modificarlos.
+Para la Cessna, pasa el GLB original de TonyWony a Blender con
+`--background --factory-startup --python tools/blender/adapt_cessna.py -- /ruta/original.glb`.
 Los [cr&eacute;ditos y licencias](../THIRD_PARTY_ASSETS.md#vehicles) se
 pueden consultar tambi&eacute;n desde el engranaje del men&uacute; de inicio.
 
@@ -221,6 +253,7 @@ Para regenerar la flota con Blender 4.2 y Godot 4.7, ejecuta desde la ra&iacute;
 
 ```sh
 export TMPDIR=/Volumes/copia/Temporales/lastday_tmp
+tools/stamp_version.sh
 GODOT=work/godot4.7/Godot.app/Contents/MacOS/Godot
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/create_rescue_helicopter.py
@@ -233,8 +266,8 @@ done
 "$GODOT" --headless --path . --import
 ```
 
-Conserva las texturas que extrae Godot junto a los modelos generados y sus
-archivos `.import`. El Apache, el Humvee y el Jeep llevan los mapas integrados.
+Conserva los archivos `.import`. El Apache y los cuatro modelos de
+carretera llevan los mapas de textura integrados en sus GLB.
 
 ```sh
 "$GODOT" --headless --path . --script tools/debug/HelicopterRegression.gd
@@ -249,6 +282,10 @@ archivos `.import`. El Apache, el Humvee y el Jeep llevan los mapas integrados.
 "$GODOT" --headless --path . --script tools/debug/HelicopterPersistenceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotFlightRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd
+"$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --plane
+"$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --civilian
+"$GODOT" --headless --path . --script tools/debug/DrivingRegression.gd
+"$GODOT" --headless --path . --script tools/debug/VehicleFordsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
@@ -263,7 +300,13 @@ archivos `.import`. El Apache, el Humvee y el Jeep llevan los mapas integrados.
 ```
 
 La prueba con ventana usa el personaje real y guarda las capturas en
-`build/tmp/helicopter/`. `HelicopterBasesRegression` genera el mapa completo:
+`build/tmp/helicopter/`. `DrivingRegression` comprueba los pedales y los
+cambios de marcha. `VehicleFordsRegression` cruza en ambos sentidos con los
+cuatro modelos y comprueba que pueden retroceder en el canal profundo.
+`BotMotorRegression -- --plane` recorre las dos pistas y `--civilian` prueba
+la ida y la vuelta de los trece coches civiles.
+
+`HelicopterBasesRegression` genera el mapa completo:
 comprueba el acceso a pie desde las puertas de ambos recintos, el espacio
 para los rotores y la cola, el despegue, el aterrizaje y el regreso de los
 bots tras restaurar dos vuelos en curso. Con `--autonomous` dos bots

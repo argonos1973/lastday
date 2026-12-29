@@ -89,12 +89,18 @@ func _woodland(world: World) -> void:
 		var p: Vector3 = tree.pos
 		if not West.contains(p):
 			continue
+		# Fruit is indexed for cannon damage but has its own flight profile,
+		# not the harvestable forest's height/collision dictionary.
+		if tree.get("cannon_only",false):
+			var cells: Dictionary = world.get_meta(world.FlightTrees.EXTRA)
+			check(cells.get(world._tree_grid_key(p),[]).has(tree),"Missing extra crown at "+str(p))
+			continue
 		var v: int = tree.variant_idx
 		variants[v] = variants.get(v,0) + 1
 		var height: float = tree.tree_scale * world.FlightTrees.TOP[v]
 		var pier_path := absf(p.x-West.PIER.x) < 1 and p.z >= West.PIER.z and p.z <= West.LANDING.z
 		if pier_path or absf(world.west_terrain.height(p.x,p.z)-p.y) > .005 or world.west_terrain.depth(p) > 0 \
-				or world.west_terrain.on_road(p,1) or absf(world._alpine_forest.heights[p]-height) > .01:
+				or world.west_terrain.on_road(p,1) or absf(world._alpine_forest.heights.get(p,INF)-height) > .01:
 			misplaced += 1
 		for i in stands.size():
 			if stands[i].has_point(Vector2(p.x,p.z)):
@@ -125,7 +131,7 @@ func _apron(world: World) -> void:
 		if height >= 8.0:
 			tall[floori((p.z-GameConst.MOUNTAIN_NORTH)/100)] += 1
 		if absf(world._get_ground_height(p)-p.y) > .005 or world._is_inside_river_band(p,2) \
-				or world._is_near_road(p,2.4) or absf(world._alpine_forest.heights[p]-height) > .01:
+				or world._is_near_road(p,2.4) or absf(world._alpine_forest.heights.get(p,INF)-height) > .01:
 			misplaced += 1
 	print("WEST apron tall trees per 100 m=", tall, " misplaced=", misplaced)
 	check(tall.min() >= 30, "A section of the old mountain apron lacks a mature canopy")

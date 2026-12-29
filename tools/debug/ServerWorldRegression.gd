@@ -14,6 +14,10 @@ class World extends "res://scripts/Main.gd":
 var failures := 0
 
 func _initialize() -> void:
+	# The dedicated export opens a listener in NetworkManager._ready(), even
+	# under --script. Close it after startup, before tests supply their own peers.
+	if OS.has_feature("dedicated_server"):
+		root.get_node("NetworkManager").call_deferred("close_connection")
 	call_deferred("run")
 
 func check(ok: bool, label: String) -> void:
@@ -30,13 +34,34 @@ func check_presentation(world: World, phase: String) -> void:
 		for file in DirAccess.get_files_at(folder):
 			if file.ends_with(".gdshader") and ResourceLoader.has_cached(folder.path_join(file)):
 				cached.append(file)
+	for path in world.SHORE_DRIFTWOOD + world.SHORE_FLATSTONES + world.SHORE_PEBBLES \
+			+ world.LAKE_GRANITE_BOULDERS + world.LAKE_GRANITE_OUTCROPS + world.LAKE_GRANITE_SLABS \
+			+ [world.SouthCaves.SURFACE, world.BED_MODEL_PATH]:
+		if ResourceLoader.has_cached(path):
+			cached.append(path)
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
 			"assets/models/props/sailboat.glb", "assets/models/props/rescue_helicopter.glb",
 			"assets/models/props/gelliswick.glb", "assets/models/environment/east_coast/salinas_pier.glb",
+			"assets/models/props/cana_de_pescar.glb", "scripts/GelliswickSounder.gd",
 			"assets/models/props/apache.glb", "assets/models/props/humvee.glb",
+			"assets/models/props/cessna_172.glb", "assets/models/props/camo_cessna.glb", "assets/audio/cessna_engine.wav",
 			"assets/models/props/vega.glb", "assets/models/props/senda.glb", "assets/models/props/jeep.glb",
 			"assets/models/environment/frontier_works.glb",
+			"assets/models/environment/heritage/mercado.glb", "assets/models/environment/heritage/botiquin.glb",
+			"assets/models/environment/heritage/conservas.glb",
+			"assets/audio/glass_shatter.wav", "assets/models/props/glass_chip.obj",
+			"assets/models/environment/heritage/caserio.glb", "assets/models/environment/heritage/portal.glb",
+			"assets/models/environment/heritage/senderos.glb", "assets/models/environment/heritage/utensilios.glb",
+			"assets/models/environment/heritage/monte.glb", "assets/models/environment/heritage/sotobosque.glb",
+			"assets/models/environment/heritage/tronco.glb", "assets/models/environment/heritage/prado.glb",
+			"assets/models/environment/heritage/galeria.glb", "assets/models/environment/heritage/lince.glb",
+			"scripts/SouthCaveDetails.gd", "assets/models/environment/cave_growth.glb",
+			"assets/models/environment/cave_leaves.png", "assets/models/environment/east_coast/hand_pump.glb",
+			"assets/models/props/shore/riparian_sedge.glb", "assets/models/props/shore/riparian_willow.glb",
+			"assets/models/environment/heritage/distrito.glb", "assets/models/environment/heritage/valle.glb",
+			"assets/models/environment/heritage/litoral.glb", "assets/models/environment/heritage/sierra.glb",
+			"assets/textures/refuge_map.webp", "assets/textures/refuge_pin.svg",
 			"assets/models/environment/airfields.glb",
 			"assets/models/environment/la_veta.glb",
 			"assets/models/environment/village/las_tejeras.glb",
@@ -118,11 +143,10 @@ func run() -> void:
 		for tree: Dictionary in cell:
 			if tree.has("id"):
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
-	check(world.helicopters.size() == 6, "Missing aircraft")
-	check(world.ground_vehicles.size() == 5 and world.ground_vehicles.has("senda_1") and world.ground_vehicles.has("jeep_1") \
+	check(world.helicopters.size() == 7 and world.helicopters.has("cessna_1"), "Missing aircraft")
+	check(world.ground_vehicles.size() == 15 and world.ground_vehicles.has("senda_1") and world.ground_vehicles.has("jeep_1") \
 		and world.ground_vehicles.has("vega_1"), "Missing motor pool or civilian fleet")
-	for vehicle in [world.lake_rowboat, world.east_boats.get("eastsail"), world.east_boats.get("eastlarge"),
-			world.east_boats.get("eastfish")] + world.helicopters.values() + world.ground_vehicles.values():
+	for vehicle in [world.lake_rowboat] + world.east_boats.values() + world.helicopters.values() + world.ground_vehicles.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")
 

@@ -52,6 +52,9 @@ func session(args: PackedStringArray, rejoin: bool) -> void:
 			world._spawn_server_proxy(id, landing.position)
 			world.server_proxies[id].set_meta("client_id",cid)
 			world.server_proxies[id].set_meta("saved_inventory",[])
+			# The isolated listener skips the initial character restore. Finish
+			# that handshake before allowing any inventory transactions.
+			world.server_proxies[id].set_meta("reconnecting",false)
 		)
 		api.peer_disconnected.connect(func(id: int):
 			net._on_peer_disconnected(id)
@@ -86,8 +89,13 @@ func serve(world: PersistentWorld) -> void:
 	if not await wait_for(func(): return ship.occupant != 0 and ship._crew_count() == 1, 30, "Two sailors aboard"): return
 	var first := ship.occupant
 	var second: int = ship.crew.filter(func(id): return id != 0).front()
+	if not await wait_for(func(): return ship.rods_taken == 1, 22, "A single port rod is gone"): return
+	var a: Node3D = world.server_proxies[first]
+	var b: Node3D = world.server_proxies[second]
+	check(rod_count(a) + rod_count(b) == 1, "Server commits one rod before acknowledging the race")
 	if not await wait_for(func(): return not ship.anchored and ship.speed > 1 and ship.sleepers.has(second),
-			38, "Engine under way with a sleeping passenger"): return
+			44, "Engine under way with a sleeping passenger"): return
+	check(ship.rods_taken == 1 and rod_count(a) + rod_count(b) == 1, "Inventory sync cannot duplicate the contested rod")
 	check(ship.is_at_helm(first) and ship.position.x > ship.mooring.x
 		and world.server_proxies[second].position.distance_to(ship.rider_position(second)) < .25,
 		"Authority keeps the other proxy in its moving bunk")
@@ -103,9 +111,31 @@ func serve(world: PersistentWorld) -> void:
 	check(world._match_proxy_to_client(returning,client_id) and world.server_proxies[returning] == proxy
 		and returning != first and not ship.carries(first) and ship.has_crew(returning) and ship.is_at_helm(second),
 		"One body per identity; a returning skipper does not displace their relief")
+	check(rod_count(proxy) + rod_count(b) == 1, "One owner across a disconnect and peer ID change")
 	await wait_for(func(): return departed == 3, 12, "Both sailors disconnected")
 	check(ship.deck.supported(ship.standing_offset(returning)) and world.proxy_by_client_id.size() == 2
 		and net.fishing_boat_peers.is_empty(), "Two persistent sailors and no stale subscriptions")
+
+func rod_count(proxy: Node3D) -> int:
+	var extra: Dictionary = proxy.get_meta("saved_extra", {})
+	var items: Array = proxy.get_meta("saved_inventory", []).duplicate()
+	items.append_array(extra.get("back_items", []))
+	items.append(extra.get("held_item_data", {}))
+	var count := 0
+	for it in items:
+		if it is Dictionary and it.get("type") == "tool_fishing":
+			count += int(it.get("quantity", 1))
+	return count
+
+func at_rack() -> bool:
+	if ship.rods_taken != 0:
+		return true
+	if ship.rod_in_reach(ship.standing_offset(ship.occupant)) != 0:
+		return false
+	for id in ship.crew:
+		if id != 0 and ship.rod_in_reach(ship.standing_offset(id)) == 0:
+			return true
+	return false
 
 func voyage(mate: bool, rejoin: bool) -> void:
 	if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED, 6,
@@ -122,6 +152,8 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		if not await wait_for(func(): return ship.has_crew(id) and sailor.rowing_boat == ship and sailor._boat_standing, 6,
 				"Rejoined on foot as crew"): return
 		var feet := ship.to_local(sailor.position)
+		check(ship.rods_taken == 1 and not ship.visual.get_node("RodPort").visible and ship.visual.get_node("RodStarboard").visible,
+			"Joining late does not refill an empty rack")
 		check(ship.deck.supported(feet) and absf(feet.y - Vessel.Deck.BRIDGE) < .02
 			and feet.distance_to(Vessel.Deck.HELM) > 1.2 and ship.is_at_helm(ship.occupant),
 			"Rejoined beside the wheel, not inside the new skipper or back on the pier")
@@ -137,6 +169,22 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	if mate:
 		ship._remote_action("take_helm")
 		ship._remote_action("anchor_up")
+	await ship._request_rod(sailor, 1)
+	check(sailor.get_held_item() == null and ship.rod_available(1), "Server refuses a rod request from the ladder")
+	var mark := ship.deck.rod_racks[0]+Vector3.BACK*1.04
+	var turn := Vector3(mark.x,mark.y,Vessel.Deck.GATE_Z)
+	if not await follow([turn,mark]): return
+	if not await wait_for(at_rack, 12, "Two requests for the same port rack"): return
+	await ship._request_rod(sailor, 0)
+	var won := sailor._has_fishing_rod_in_hand()
+	await ship._request_rod(sailor, 0)
+	check(ship.rods_taken == 1 and not ship.visual.get_node("RodPort").visible and ship.visual.get_node("RodStarboard").visible
+		and sailor._has_fishing_rod_in_hand() == won and sailor.inventory.get_item_count("Caña de pescar") == 0,
+		"Only the winner equips the rod; rejected retries add nothing (won=%s)" % won)
+	if won:
+		sailor._store_held_item()
+		ship.commit_provisions()
+	if not await follow([turn]): return
 	if not await follow([Vector3(2.91,2.1,-10.05), Vector3(2.91,5.6,-3.15)]): return
 	check(ship.anchored and not ship.is_at_helm(id), "Both sailors walk, neither controls the engine from the stairs")
 	if mate:

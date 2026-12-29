@@ -15,6 +15,7 @@ const HEADROOM := 2.72
 
 var floors: Array[AABB] = []
 var solids: Array[AABB] = []
+var rod_racks: PackedVector3Array = LAYOUT.get_meta("rod_racks")
 var _blocked: Array[AABB] = []
 var _camera: Array[AABB] = []
 

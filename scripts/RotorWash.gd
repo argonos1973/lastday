@@ -22,7 +22,7 @@ func update(water: MeshInstance3D, material: ShaderMaterial, sea: Swell.SurfaceS
 	var now := Swell.seconds()
 	for id in fleet:
 		var heli = fleet[id]
-		if not is_instance_valid(heli) or heli.landed or heli.destroyed or not heli.is_visible_in_tree() or heli.rpm < .2:
+		if not is_instance_valid(heli) or heli.landed or heli.destroyed or not heli.is_visible_in_tree() or heli.rpm < .2 or heli._rotor_radius <= 0:
 			continue
 		var p: Vector3 = heli.global_position
 		if camera != null and camera.global_position.distance_squared_to(p) > RANGE*RANGE:

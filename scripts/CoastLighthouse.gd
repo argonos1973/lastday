@@ -1,10 +1,12 @@
 extends Node3D
 ## The authored lighthouse shares the coast's terrain, interactions, and loot.
 const Landscape = preload("res://scripts/CoastLandscape.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const DIR := "res://assets/models/environment/east_coast/"
 const OFFSET := Vector3(510, 0, 684)
 const SITE := Vector2(1601, 107)
 const GALLERY_Y := 21.68
+const LANTERN_STOCK := Vector3(-.86,GALLERY_Y,-2.15)
 const HUT_SHIFT := Vector3(-1.6, 0, 0)
 const BED := Vector3(-8.125, .83, 1.275) + HUT_SHIFT
 const HUT := Rect2(-9.4 + HUT_SHIFT.x, -1, 4.8, 6.0)
@@ -18,11 +20,40 @@ var _lens: StandardMaterial3D
 var _beam_material := ShaderMaterial.new()
 var _halo_material := ShaderMaterial.new()
 var _power := -1.0
+static var _stair := {}
 
 static func origin() -> Vector3:
 	var p := Vector3(SITE.x, 0, SITE.y)
 	p.y = Landscape.height_at(p, OFFSET)
 	return p
+
+static func stair_route() -> Dictionary:
+	if _stair.is_empty():
+		# Centre of each annular tread in the fixed Blender stair. The island
+		# grid owns the path as far as the west door, not the five turns above.
+		var base := origin()
+		var points := [base+Vector3(-4.5,.08,0)]
+		for i in 120:
+			var angle := PI+(i+.5)*TAU/24.0
+			points.append(base+Vector3(cos(angle)*2,.08+(i+1)*.18,sin(angle)*2))
+		points.append(base+Vector3(-2,GALLERY_Y,-.45))
+		points.append(base+Vector3(-1.52,GALLERY_Y,-1.38))
+		_stair = {"id":"faro","points":points,"center":base}
+	return _stair
+
+static func stair_at(pos: Vector3, climbing: bool) -> Dictionary:
+	if absf(pos.x-SITE.x)>4.6 or absf(pos.z-SITE.y)>4.5:
+		return {}
+	var route := stair_route()
+	var p: Vector3 = pos-route.center
+	# The first waypoint is outside. Do not project a departing bot back
+	# onto it when it turns along the wall towards the keeper's hut.
+	if p.y < -.22 or p.y > GALLERY_Y+1.5 or (climbing and p.x < -4.08 and p.y<.55):
+		return {}
+	if (p.x < -2.7 and absf(p.z)<.68 and p.y<.55) \
+			or Vector2(p.x,p.z).length() < (4.4 if p.y>GALLERY_Y-.3 else 2.9):
+		return route
+	return {}
 
 static func inside_shelter(pos: Vector3) -> bool:
 	var p := pos - origin()
@@ -68,12 +99,14 @@ static func create(world, server: bool) -> void:
 	shape.shape = box
 	bed.add_child(shape)
 	world.add_child(bed)
+	WindowGlass.install(world,shell,"faro","Keeper",null,HUT_SHIFT)
 	if server:
 		return
 	var display: Node3D = load(DIR + "lighthouse.glb").instantiate()
 	display.name = "Lighthouse"
 	display.position = base
 	world.add_child(display)
+	world.refuge_map.hang(display,HUT_SHIFT+Vector3(-6.95,1.75,-.84),0,1.18)
 	for mesh: MeshInstance3D in display.find_children("*", "MeshInstance3D", true, false):
 		mesh.visibility_range_end = VIEW_DISTANCE
 		mesh.visibility_range_end_margin = 60.0
@@ -90,6 +123,12 @@ static func create(world, server: bool) -> void:
 		elif mesh.name == &"LighthouseSteps":
 			mesh.visibility_range_end = 110.0
 			mesh.visibility_range_end_margin = 12.0
+	var keeper := Heritage.place(display,"litoral","Keeper",HUT_SHIFT,650)
+	var glass: WindowGlass = shell.get_node_or_null("Glass_faro")
+	if glass:
+		glass.bind_display(keeper)
+	Heritage.place(display,"litoral","KeeperRoom",HUT_SHIFT,85)
+	Heritage.place(display,"litoral","Signal",Vector3.ZERO,275)
 	var beacon: Node3D = load("res://scripts/CoastLighthouse.gd").new()
 	beacon.name = "LighthouseBeacon"
 	beacon.position = base + Vector3(0, GALLERY_Y + 1.8, 0)

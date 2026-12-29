@@ -99,8 +99,8 @@ func set_model(paths: Array, scale_value: float = 1.0, extra_rotation_deg: Vecto
 			var rag := MaterialFactory.build_rag_mesh()
 			_model_root.add_child(rag)
 			_frame_camera(rag, 0.85)
-		elif not proc_kind.is_empty():
-			var prim := MaterialFactory.build_primitive_item_mesh(proc_kind)
+		elif MaterialFactory.CRAFTED_PARTS.has(proc_kind):
+			var prim := MaterialFactory.build_crafted_item(proc_kind)
 			_model_root.add_child(prim)
 			if proc_kind == "Piedra afilada":
 				prim.rotation_degrees = Vector3(-15.0, 38.0, -22.0)

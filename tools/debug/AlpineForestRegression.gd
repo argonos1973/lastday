@@ -40,7 +40,7 @@ func _world(dedicated: bool) -> World:
 	world._terrain_rng.seed = world.TERRAIN_SEED
 	world._road_segments = world._generate_road_segments()
 	world.river_segments_data = world._default_river_segments()
-	world._create_river_ground(false)
+	world._create_river_ground(not dedicated)
 	world._create_mountain_backdrop()
 	await world._create_rocky_foothills()
 	world.SouthValley.build_relief(world)
@@ -64,12 +64,35 @@ func _run() -> void:
 	await physics_frame
 	_check(server._generated_hills == client._generated_hills and client._terrain_rng.state == server._terrain_rng.state,
 		"Planting changed terrain generation")
+	client._cover_ground.reserve(client)
+	_check_cover(client)
 	_check_outcrops(client, server)
 	await _verify(client, server)
 	client.free()
 	server.free()
 	print("ALPINE errors=", errors)
 	quit(1 if errors else 0)
+
+func _check_cover(world: World) -> void:
+	# Same rotated ridge, with the dry meadow and the painted cliff only
+	# metres apart. The cliff's geometry alone still allows a grass tuft.
+	var cover := world._cover_ground
+	var meadow := Vector3(-194.1291, 0, 139.1442)
+	var cliff := Vector3(-198.7811, 0, 153.761)
+	var ledge := Vector3(-473.9975, 0, -344.5434)
+	var tuft := Basis.from_scale(Vector3(.28, .45, .28))
+	var state := world._world_rng.state
+	var root := cover.grass(world, Transform3D(tuft, meadow))
+	_check(root != Transform3D.IDENTITY and absf(root.origin.y - world._get_ground_height(meadow) - cover.ROOT_LIFT) < .001,
+		"Meadow roots do not follow the visible hillside")
+	cliff.y = world._get_ground_height(cliff)
+	_check(cover.bare_rock(world, cliff) and cover.grass(world, Transform3D(tuft, cliff)) == Transform3D.IDENTITY,
+		"Grass growing through the painted rock face")
+	_check(cover.grass(world, Transform3D(tuft, ledge)) == Transform3D.IDENTITY, "Grass straddles the edge of a cliff")
+	for p in [Vector3(-462.0217, 0, -313.986), Vector3(310.4231, 0, 974.8548)]:
+		p.y = world._get_ground_height(p)
+		_check(cover.bare_rock(world, p), "Averaged footprint hides a steep root triangle at " + str(p))
+	_check(world._world_rng.state == state, "Decorative cover changed the gameplay RNG")
 
 func _check_outcrops(client: World, server: World) -> void:
 	var sites := client._boulder_registry
@@ -102,6 +125,7 @@ func _check_outcrops(client: World, server: World) -> void:
 		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 10, p, Mountain.OUTCROP_LAYER)
 		_check(not space.intersect_ray(query).is_empty() and server._is_near_wildlife_blocker(p, 0),
 			"Missing foothill rock or navigation obstacle at " + str(p))
+		_check(client._cover_ground.bare_rock(client, p), "Grass can grow under an outcrop at " + str(p))
 		_check(not client._alpine_forest.crowded(client, p, site.radius + .3)
 			and not client._is_near_road(p, site.radius), "Rock overlaps road or trunk at " + str(p))
 	_check(ids.size() == 54, "Missing stone pickups")

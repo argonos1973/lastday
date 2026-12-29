@@ -597,19 +597,16 @@ func _create_fish_in_talons() -> void:
 	# A dedicated bird still eats its catch but has no model to own a mesh.
 	if not is_instance_valid(_bird_root):
 		return
-	var fish_mesh := SphereMesh.new()
-	fish_mesh.radius = 0.06
-	fish_mesh.height = 0.22
-	fish_mesh.radial_segments = 8
-	fish_mesh.rings = 4
-	_fish_mesh = MeshInstance3D.new()
+	_fish_mesh = FishController.Loader.new().load_node3d(
+		FishController.MODEL_PATHS[0], FishController.COLORS[0]) as MeshInstance3D
+	if _fish_mesh == null:
+		return
 	_fish_mesh.name = "CaughtFish"
-	_fish_mesh.mesh = fish_mesh
-	_fish_mesh.material_override = _make_material(Color(0.5, 0.45, 0.3))
-	_fish_mesh.scale = Vector3(0.7, 0.5, 1.8)
-	# Colgar debajo del pajaro, entre las patas
-	_fish_mesh.position = Vector3(0.0, -0.15, 0.0)
-	_fish_mesh.rotation_degrees.x = 90.0
+	var box := _fish_mesh.get_aabb()
+	# The imported bird's feet are at the origin after height normalization.
+	_fish_mesh.scale = Vector3.ONE * (.22 / maxf(.001, box.size.z * _bird_root.scale.z))
+	_fish_mesh.position = (Vector3.DOWN*.025 - _bird_root.position) / _bird_root.scale - box.get_center()*_fish_mesh.scale
+	_fish_mesh.visibility_range_end = FishController.VISUAL_DISTANCE
 	_bird_root.add_child(_fish_mesh)
 
 func _remove_fish_from_talons() -> void:

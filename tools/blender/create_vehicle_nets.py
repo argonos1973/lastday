@@ -19,6 +19,7 @@ NETS = {
     "pickup": ("vega", 8.6, 12.0, 0, 9),
     "van": ("senda", 10.2, 13.7, .05, 9),
     "jeep": ("jeep", 7.5, 10.2, .1, 9),
+    "cessna": ("cessna_172", 22.8, 18.3, 1.8, 9),
     "rescue": ("rescue_helicopter", 14.4, 19.8, 1.9, 9),
     "apache": ("apache", 21.8, 32.4, 2.9, 7.0),
 }

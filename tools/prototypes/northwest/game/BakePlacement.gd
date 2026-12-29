@@ -1,5 +1,5 @@
 extends SceneTree
-## Re-measure village interiors after changing a GLB. Use --legacy only for
+## Re-bake after changing the Blender floor plans or city kit. Use --legacy only for
 ## the one-time migration, in an imported copy with the old grass generator.
 const Placement = preload("res://scripts/WorldPlacement.gd")
 
@@ -53,16 +53,9 @@ func _run() -> void:
 		_migrate(world, data)
 	else:
 		data = load("res://assets/models/environment/world_placement.res").duplicate(true)
-		for h in world._HOUSE_SHELL_LAYOUT:
-			world._create_house_interior(Vector3(h[2], 0, h[3]), h[0], h[1], h[4], h[5], h[6])
 	data.furniture.clear()
 	for h in world._HOUSE_SHELL_LAYOUT:
-		var rects: Array[Rect2] = []
-		for suffix in [" Bed", " Furniture", " Fridge", " Toilet", " Sink", " Stove", " SinkCabinet"]:
-			var node := world.get_node(String(h[0]) + suffix)
-			var bounds := NodeUtils.compute_node_world_aabb(node)
-			rects.append(Rect2(bounds.position.x - h[2], bounds.position.z - h[3], bounds.size.x, bounds.size.z))
-		data.furniture[h[1]] = rects
+		data.furniture[h[1]] = world.VillageArchitecture.loot_obstacles(h[1])
 	var district := world.CityExpansion.BLOCK.new()
 	world.add_child(district)
 	district.position = world.CityExpansion.CENTER

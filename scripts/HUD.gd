@@ -2969,7 +2969,9 @@ func _create_inventory_slot(index: int, item) -> void:
 			mesh_tint = cloth_colors["tint"]
 			mesh_camo = cloth_colors["camo"]
 			mesh_pelt = str(cloth_colors.get("pelt", ""))
-		var proc_kind_name := "rag" if str(item.item_name) == "Trapos" else (str(item.item_name) if str(item.item_name) in ["Piedra afilada", "Cuchillo de piedra", "Cuchillo de hueso", "Boleadoras", "Lanza", "Lanza de hueso", "Palo afilado", "Flecha improvisada", "Pluma"] else "")
+		var proc_kind_name := "rag" if str(item.item_name) == "Trapos" else ""
+		if MaterialFactory.CRAFTED_PARTS.has(item.item_name):
+			proc_kind_name = str(item.item_name)
 		if not model_paths.is_empty() or not mesh_pelt.is_empty() or not proc_kind_name.is_empty():
 			var thumb3d := ItemThumbnail3DScript.new()
 			thumb3d.custom_minimum_size = Vector2(48, 42)

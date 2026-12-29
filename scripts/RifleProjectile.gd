@@ -7,6 +7,7 @@ var velocity := Vector3.ZERO
 var wind_velocity := Vector3.ZERO
 var max_distance := 150.0
 var collision_mask := 5
+var break_glass := false
 var excluded: Array[RID] = []
 var traveled := 0.0
 # Per-ammo ballistics: light fletched shafts bleed speed much faster than
@@ -38,7 +39,7 @@ func _physics_process(delta: float) -> void:
 	var has_water := world != null and world.has_method("get_river_surface_y_at") and world.has_method("get_river_depth_at")
 	var custom_splash := water_impact.has_connections()
 	var query := _ray_query
-	query.collision_mask = collision_mask
+	query.collision_mask = collision_mask | (WindowGlass.LAYER if break_glass else 0)
 	query.exclude = excluded
 	query.collide_with_areas = true
 	query.hit_from_inside = true
@@ -105,6 +106,9 @@ func _physics_process(delta: float) -> void:
 		if not hit.is_empty():
 			traveled += global_position.distance_to(hit.position)
 			if _prof: _prof_flush(); _pt = Time.get_ticks_usec()
+			# Only after resolving nearer water, trees and survivor capsules.
+			if break_glass:
+				WindowGlass.contact(hit,displacement.normalized())
 			impact.emit(hit.collider, hit.position, traveled, hit.normal)
 			if _prof: CombatProf.mark("proj.impact_handler", _pt); CombatProf.mark("proj.phys_impact", _cpt)
 			queue_free()

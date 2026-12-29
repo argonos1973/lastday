@@ -16,7 +16,7 @@ const POOLS := [
 var data := South.new()
 var relief := FastNoiseLite.new()
 var forest := FastNoiseLite.new()
-var route := Roads.network(Roads.BACKROADS)
+var route := Roads.Grade.new(Roads.streets()+Roads.BACKROADS.map(Roads.Grade.curve),80)
 var sedges := {}
 var survey := Image.create_empty(South.NX,South.NZ,false,Image.FORMAT_RGBAF)
 
@@ -30,22 +30,15 @@ func _initialize() -> void:
 	var west: West = load(West.FILE)
 	var edge: Image = load("res://assets/models/environment/west_surface.res").get_meta("cover")
 	data.heights.resize(South.NX*South.NZ)
-	for ix in South.NX:
-		var x := BASIS.x+ix*STEP
-		var seam := west.height(x,BASIS.y) if x <= GameConst.WEST_SEAM else .1
-		for iz in South.NZ:
-			var z := BASIS.y+iz*STEP
-			var section := route.section(x,z)
-			var h := _height(x,z,seam,section)
-			data.heights[iz*South.NX+ix] = h
-			var wet := clampf(.5+(South.WATER-h)*.20,0,1) if South.WETLAND.has_point(Vector2(x,z)) else 0.0
-			var trees := _cover(x,z)
-			if iz < 8 and ix < West.NX:
-				trees = lerpf(edge.get_pixel(ix,West.LIVE_NZ-1).r,trees,smoothstep(0,8,iz))
-			survey.set_pixel(ix,iz,Color(h,trees,minf(1,section.x/18.0),wet))
-	print("PLAINS survey=",South.NX,"x",South.NZ)
+	# Placement consumes one continuous RNG stream. Plant on the original
+	# survey, then cut the bends and refit only roots affected by the cut.
+	var original := Roads.Grade.new(Roads.streets(false)+Roads.BACKROADS,80)
+	_survey(west,edge,original)
 	_plant()
+	_survey(west,edge,route)
 	_fold_foothills(west)
+	_grass_strip()
+	_fit_roots()
 	_clear_tejeras()
 	var surface := Resource.new()
 	surface.set_meta("survey",survey)
@@ -56,6 +49,65 @@ func _initialize() -> void:
 		err = ResourceSaver.save(surface,South.SURFACE,ResourceSaver.FLAG_COMPRESS)
 	print("PLAINS bake=",error_string(err))
 	quit(int(err != OK))
+
+func _survey(west: West, edge: Image, layout: Roads.Grade) -> void:
+	for ix in South.NX:
+		var x := BASIS.x+ix*STEP
+		var seam := west.height(x,BASIS.y) if x <= GameConst.WEST_SEAM else .1
+		for iz in South.NZ:
+			var z := BASIS.y+iz*STEP
+			var section := layout.section(x,z)
+			var h := _height(x,z,seam,section)
+			data.heights[iz*South.NX+ix] = h
+			var wet := clampf(.5+(South.WATER-h)*.20,0,1) if South.WETLAND.has_point(Vector2(x,z)) else 0.0
+			var trees := _cover(x,z)
+			if iz < 8 and ix < West.NX:
+				trees = lerpf(edge.get_pixel(ix,West.LIVE_NZ-1).r,trees,smoothstep(0,8,iz))
+			survey.set_pixel(ix,iz,Color(h,trees,minf(1,section.x/18.0),wet))
+	print("PLAINS survey=",South.NX,"x",South.NZ)
+
+func _grass_strip() -> void:
+	# Grade the landing field after planting to keep the harvest IDs outside it.
+	var centre := Roads.GRASS_RUNWAY
+	var cell := Vector2i(((Vector2(centre.x,centre.z)-BASIS)/STEP).round())
+	for x in range(cell.x-112,cell.x+113):
+		for z in range(cell.y-18,cell.y+29):
+			var point := BASIS+Vector2(x,z)*STEP
+			var d := Roads.grass_clearance(point.x,point.y)
+			if d >= 46:
+				continue
+			var weight := (1-smoothstep(2,46,d))*smoothstep(9,23,route.section(point.x,point.y).x)
+			var mask := survey.get_pixel(x,z)
+			mask.r = lerpf(mask.r,centre.y,weight)
+			mask.g *= 1-weight
+			data.heights[z*South.NX+x] = mask.r
+			survey.set_pixel(x,z,mask)
+
+func _fit_roots() -> void:
+	for sector: Dictionary in data.trees.values():
+		for trees: PackedVector4Array in sector.values():
+			for i in range(trees.size()-1,-1,-1):
+				var tree := trees[i]
+				tree.y = data.height(tree.x,tree.z)
+				if Roads.shoulder(Vector3(tree.x,tree.y,tree.z)) < 4 or Roads.grass_clearance(tree.x,tree.z) < 2 \
+						or data.slope_at(tree.x,tree.z) > .84 \
+						or (South.WETLAND.has_point(Vector2(tree.x,tree.z)) and tree.y < South.WATER+.86):
+					trees.remove_at(i)
+				else:
+					trees[i] = tree
+	_fit_bank(data.willows,.16,.86)
+	for stand: PackedVector4Array in sedges.values():
+		_fit_bank(stand,-.18,.62)
+
+func _fit_bank(stand: PackedVector4Array, low: float, high: float) -> void:
+	for i in range(stand.size()-1,-1,-1):
+		var p := stand[i]
+		var h := data.height(p.x,p.z)
+		if h < South.WATER+low or h >= South.WATER+high or Roads.distance_to_road(Vector3(p.x,h,p.z)) < 7:
+			stand.remove_at(i)
+		else:
+			p.y = h+.008
+			stand[i] = p
 
 func _height(x: float, z: float, seam: float, road: Vector2) -> float:
 	if z == BASIS.y:

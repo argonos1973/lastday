@@ -9,8 +9,12 @@ func check(ok:bool,label:String):
 func _initialize():call_deferred("run")
 func run():
  var world:=World.new();root.add_child(world);current_scene=world
+ world.net=root.get_node("NetworkManager")
+ world.net.is_dedicated_server=true
+ world.net.is_host=true
  world.river_segments_data=world._default_river_segments()
  var district:=await preload("res://scripts/CityExpansion.gd").create(world,true)
+ world._spawn_parked_vehicles()
  check(district.buildings.size()==preload("res://scripts/CityBlock.gd").BUILDINGS.size(),"all resident houses")
  var ids:Dictionary={}
  for i in range(district.buildings.size()):
@@ -28,17 +32,22 @@ func run():
   check(world.get_river_depth_at(pos)<=0,"new street is dry")
  await physics_frame
  await physics_frame
- for i in range(8):
-  check(world.has_node("DistrictParkedCar%dCollision"%i),"server parked car collision")
-  var car:Node3D=world.get_node("DistrictParkedCar%dCollision"%i)
-  var ray:=PhysicsRayQueryParameters3D.create(car.global_position+Vector3(-3,.65,0),car.global_position+Vector3(3,.65,0),5)
+ for bay in world.CityStreetscape.PARKING:
+  var car=world.vessel_by_id(bay[0])
+  check(car!=null and car.bot_operable() and car.road_vehicle,"drivable district vehicle "+bay[0])
+  if car==null: continue
+  var ray:=PhysicsRayQueryParameters3D.create(car.to_global(Vector3(-2.2,.65,0)),car.to_global(Vector3(2.2,.65,0)),5)
   var impact:=world.get_world_3d().direct_space_state.intersect_ray(ray)
   check(not impact.is_empty() and impact.collider==car,"parked car protects a crouched torso (no floating collision)")
-  var car_pos:Vector3=preload("res://scripts/CityStreetscape.gd").CAR_POSITIONS[i]
+  var car_pos:Vector3=car.position-world.CityStreetscape.ORIGIN
   var nearest_lane:=minf(absf(car_pos.x),absf(car_pos.x-64))
-  check(nearest_lane-1.0>6.0,"parked car leaves pavement clear")
+  check(nearest_lane-car._half_size.y*car.UNIT>6.0,"parked car leaves pavement clear")
+  car.position.z+=10
+  await physics_frame
+  check(world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),"no invisible wreck after departure")
  check(world.find_children("*","VisualInstance3D",true,false).is_empty(),"dedicated city has no visual nodes")
  check(not ResourceLoader.has_cached(district.asset_path(0)) and not ResourceLoader.has_cached("res://assets/models/environment/city/clock_tower.glb"),"no building or tower GLB on server")
+ check(world.has_node("CityClockTower/ArchivoFittings/Shelf6"),"archive fittings included in dedicated physics bake")
  check(world.has_node("DistrictPavementCollision"),"server pavement collider")
  var pavement: CollisionShape3D=world.get_node("DistrictPavementCollision").get_child(0)
  var bounds := AABB()

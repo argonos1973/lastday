@@ -10,9 +10,8 @@ const South = preload("res://scripts/SouthTerrain.gd")
 const GROW_SECONDS := 72.0 * 3600.0
 
 # The stump only tells "this tree was just felled". Once the sapling starts
-# showing the two visuals would overlap, so the stump and its cut surface are
-# removed early in the cycle; the fallen logs and branches stay as deadfall
-# until the tree matures.
+# showing the two visuals would overlap, so remove the stump early. Broken
+# branches stay until maturity; real logs belong to the pickup system.
 const STUMP_CLEAR_PROGRESS := 0.03
 
 static func streamed(pos: Vector3) -> bool:

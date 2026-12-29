@@ -66,6 +66,7 @@ func run() -> void:
 	await _furnishings(world, actor)
 	await _flames(world, actor)
 	await _water(world, actor)
+	await _remote_sleepers(world)
 	var cot := world.south_caves.beds[0].bed_position
 	actor.global_position = REST
 	actor.stats.sleep = 44
@@ -114,9 +115,40 @@ func run() -> void:
 	print("SOUTH_CAVES_PLAY_ERRORS=", failures)
 	quit(int(failures > 0))
 
+func _remote_sleepers(world: World) -> void:
+	# The model can become ready between two pose packets, on either side of the aisle.
+	for pid in [-2, 901]:
+		await process_frame
+		var cot: Vector3 = world.south_caves.beds[0 if pid < 0 else 3].bed_position
+		var yaw := Caves.cot_yaw(cot)
+		world.net.players[pid] = {"pos": cot, "rot": yaw, "sleeping": true, "offline": pid < 0,
+			"anim": world.player.third_person_sleep_animation if pid < 0 else "sleep",
+			"equipped_clothing": "Camiseta,Pantalones,Zapatillas"}
+		world._spawn_remote_player(pid)
+		world._process_pending_puppets()
+		world._update_remote_players(1.0 / 60.0, false)
+		var actor: PlayerController = world.remote_players[pid]
+		var rig := actor._spine_skeleton
+		var head := rig.to_global(rig.get_bone_global_pose(actor._head_bone_idx).origin) - cot
+		check(actor.is_sleeping and actor.position.is_equal_approx(cot) and is_equal_approx(actor.rotation.y, yaw)
+			and head.y > 0.0 and head.y < .5 and head.x * signf(cot.x - Caves.ORIGIN.x) > .7,
+			"First visible pose on the mattress, head toward the headboard: %d %s" % [pid, head])
+		var mixer := actor.third_person_animation_player
+		mixer.advance(.05)
+		world._update_remote_players()
+		check(mixer.current_animation == actor.third_person_sleep_animation and is_equal_approx(mixer.current_animation_position, .05),
+			"The first network refresh continues sleep without restarting it")
+		world.net.players.erase(pid)
+		world._prune_remote_players()
+
 func _restock(world: World, actor: PlayerController) -> void:
 	var site: Vector3 = Caves.ORIGIN + Caves.CAMPS[HOME].pit
-	check(world.south_caves.has_node("Hearths"), "Both stone rings remain after the wood burns out")
+	var rings := world.south_caves.get_node_or_null("Hearths")
+	check(rings != null and rings.get_child_count() == Caves.CAMPS.size(), "One stone ring per camp after reloading")
+	for camp: Dictionary in Caves.CAMPS.values():
+		var ring := world.south_caves.get_node_or_null("Hearths/" + camp.fire_id) as MeshInstance3D
+		check(ring != null and ring.mesh != null and ring.is_visible_in_tree()
+			and ring.global_position.is_equal_approx(Caves.ORIGIN + camp.pit), "Stone ring stays at " + camp.fire_id)
 	actor.position = site + Vector3(.35, 0, 1.65)
 	actor.rotation = Vector3.ZERO
 	actor.inventory.items = [Item.create("Tronco", "resource", 1, 4), Item.create("Palo", "resource", .3, 2)]
@@ -124,6 +156,10 @@ func _restock(world: World, actor: PlayerController) -> void:
 	await actor._craft_campfire()
 	check(world._built_campfires.size() == before + 1 and world._built_campfires.back().pos.is_equal_approx(site)
 		and actor.inventory.get_item_count("Tronco") == 2, "Fresh wood fits the empty stone ring without free fuel")
+	var fuel := world.get_node_or_null("PlayerCampfire_" + world._built_campfires.back().id) as MeshInstance3D
+	var other := world.get_node_or_null("PlayerCampfire_cave_fire_south") as MeshInstance3D
+	check(fuel != null and other != null and fuel.mesh == other.mesh and fuel.global_position.is_equal_approx(site),
+		"A replacement fire adds only the fuel mesh, not a second ring")
 	actor.cancel_active_action()
 	await actor._craft_campfire()
 	check(world._built_campfires.size() == before + 1 and actor.inventory.has_item_name("Palo")

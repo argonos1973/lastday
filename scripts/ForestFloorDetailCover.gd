@@ -6,6 +6,7 @@ const West = preload("res://scripts/WestTerrain.gd")
 const HighMountain = preload("res://scripts/HighMountainZone.gd")
 const Cover = preload("res://scripts/ForestFloorCover.gd")
 const Litter = preload("res://scripts/ForestLeafLitter.gd")
+const Understory = preload("res://scripts/ForestUnderstory.gd")
 
 const CELL := Litter.CELL
 const RADIUS := 1
@@ -279,7 +280,7 @@ func _offset(rng: RandomNumberGenerator, low: float, high: float) -> Vector3:
 	return Vector3.RIGHT.rotated(Vector3.UP, rng.randf_range(0.0, TAU)) * rng.randf_range(low, high)
 
 func _available(p: Vector3, radius: float, bulky: bool) -> bool:
-	if not world._can_place_forest_floor(p, radius) or world._in_pass_cut(p, radius):
+	if not world._can_place_forest_floor(p, radius):
 		return false
 	if HighMountain.blocks_vegetation(p, radius) or (p.x > GameConst.WEST_SEAM and radius > .5 and world._is_near_road(p, radius)):
 		return false
@@ -314,11 +315,13 @@ func _place(type: String, p: Vector3, rotation: float, size: float, lift := 0.0,
 	if not _available(p, _radii[type] * size, fern or type.begins_with("rock_")):
 		return
 	var ground := _surface_y(p)
+	if fern and world._cover_ground != null and world._cover_ground.bare_rock(world, Vector3(p.x, ground, p.z)):
+		return
 	if is_instance_valid(world._near_ground_cover):
 		var cell := Vector2i((Vector2(p.x, p.z) / world.LAKE_ROCK_GRID).floor())
 		if world._near_ground_cover.grass_surface.get(cell, -INF) > ground + .04:
 			return
-	var scan_west := materials.has(type) and world._west_landscape != null and West.contains(p)
+	var scan_west: bool = materials.has(type) and materials[type].has("west") and West.contains(p)
 	var group_type := type + ("#west" if scan_west else "")
 	var basis := Basis(Vector3.UP, rotation)
 	if not scan_west and not fern:
@@ -372,43 +375,8 @@ func _build_library() -> void:
 				western.set_shader_parameter("conform_to_survey", true)
 				materials[type].west = western
 		scene.free()
-	_build_card_meshes()
-
-func _build_card_meshes() -> void:
-	var card_shader: Shader = load("res://shaders/forest_floor_card.gdshader")
-	var fern_material := ShaderMaterial.new()
-	fern_material.shader = card_shader
-	fern_material.set_shader_parameter("leaf_card", load(ASSET_ROOT + "fern_atlas.webp"))
-	meshes["fern0"] = _make_fern(0, fern_material)
-	meshes["fern1"] = _make_fern(1, fern_material)
+	meshes["fern0"] = Understory.mesh("HelechoAlto")
+	meshes["fern1"] = Understory.mesh("HelechoBajo")
+	for type in ["fern0", "fern1"]:
+		materials[type] = {"flat": Understory.foliage(meshes[type], Vector2(10, 15))}
 	meshes["curled"] = Litter.leaf_mesh()
-
-func _make_fern(shape: int, mat: Material) -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = shape + 1801
-	var strips := [Rect2(.085, .11, .15, .84), Rect2(.31, .02, .147, .751), Rect2(.715, .101, .126, .80)]
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(mat)
-	for f in (10 if shape == 0 else 7):
-		var rect: Rect2 = strips[rng.randi_range(0, 2)]
-		var yaw := f * 2.39996 + rng.randf_range(-.22, .22)
-		var ray := Vector3(cos(yaw), 0, sin(yaw))
-		var side := ray.cross(Vector3.UP)
-		var reach := rng.randf_range(.24, .42) if f < 6 else rng.randf_range(.12, .23)
-		var tip := rng.randf_range(.05, .19) if f < 6 else rng.randf_range(.21, .34)
-		var length := Vector2(reach, tip).length()
-		var arch := rng.randf_range(.065, .155)
-		var roll := rng.randf_range(-.43, .43)
-		var pigment := Color(.99, 1.16, .87).lerp(Color(1.45, 1.46, .82), rng.randf())
-		for j in 5:
-			for uv: Vector2 in [Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(1, 0)]:
-				var t := (j + uv.y) / 5.0
-				var l := (uv.x - .5) * length * .255
-				var center := ray * (.013 + reach * pow(t, 1.23)) + Vector3.UP * (tip * t + arch * sin(t * PI))
-				st.set_color(pigment * lerpf(.41, 1.28, smoothstep(.0, .75, t)))
-				st.set_normal((Vector3.UP - (tip + arch * PI * cos(t * PI)) * ray - side * roll).normalized())
-				st.set_uv(rect.position + rect.size * Vector2(uv.x, 1.0 - t))
-				st.add_vertex(center + side * l + Vector3.UP * (l * roll))
-	st.index()
-	return st.commit()

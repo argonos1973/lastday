@@ -665,6 +665,7 @@ func run() -> void:
 	root.add_child(world)
 	current_scene = world
 	world._register_server_house_blockers()
+	world.VillageArchitecture.fences(world, true)
 	for h in world._HOUSE_SHELL_LAYOUT:
 		world._create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],true)
 	var barns := [Vector3(45,0,120),Vector3(-340,0,280)] + world.SouthValley.BARNS
@@ -703,6 +704,15 @@ func run() -> void:
 		actor.free(); manager.free(); world.free()
 		quit(1 if errors else 0)
 		return
+	# Rebuilding the door cache must never open a straight path through a
+	# fence. Exercise the actual bot steps as well as the grid route.
+	for mid: Vector3 in [Vector3(-8,.1,0), Vector3(16,.1,40)]:
+		var left := mid + Vector3.LEFT * 4
+		var right := mid + Vector3.RIGHT * 4
+		check(not world.bot_nav._is_path_clear(left,right), "Fence survives door updates at " + str(mid))
+		actor.position = left
+		await travel(right, "Around the village fence at " + str(mid))
+		await travel(left, "Return around the village fence at " + str(mid))
 	for h in world._HOUSE_SHELL_LAYOUT:
 		var center := Vector3(h[2],0,h[3])
 		var target := center+Vector3(0,0,-1)

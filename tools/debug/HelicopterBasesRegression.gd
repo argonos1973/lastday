@@ -33,13 +33,16 @@ func run() -> void:
 	var cay = world.rescue_helicopter
 	var summit = world.vessel_by_id(H.SUMMIT_ID)
 	var city = world.vessel_by_id(H.CITY_ID)
-	check(cay != null and summit != null and city != null and world.helicopters.size() == 6
-		and world.vessel_by_id("unknown_helicopter") == null, "Three transports and three Apaches, no fallback for unknown IDs")
+	check(cay != null and summit != null and city != null and world.helicopters.size() == 7
+		and world.vessel_by_id("unknown_helicopter") == null, "Six helicopters and one fixed-wing aircraft, no fallback for unknown IDs")
 	if failures == 0:
 		check(cay.name == "RescueHelicopter" and cay.position.distance_to(Coast.Military.HELIPAD) < .03,
 			"Cayo retains its original spawn and RPC path")
 		for heli in world.helicopters.values():
 			heli.set_physics_process(false)
+			if heli.vehicle_kind=="cessna":
+				check(heli._rotor_disc==null and heli._exit_point().is_finite(),"Usable apron without a rotor disc")
+				continue
 			check(not heli.is_in_group("east_coast") and heli._pad_valid(heli.position, heli.rotation.y)
 				and not heli.test_move(heli.global_transform, Vector3.UP * 72.0),
 				"%s: dry pad, doors, tail and vertical rotor clearance" % heli.name)
@@ -188,7 +191,8 @@ func _west(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 						[elapsed,stage,b._act,heli.position,b.pos,b.thirst,b.vstats.sleep,reason])
 				last_stage = stage
 				if stage == "ashore":
-					landing = heli.position
+					if not landing.is_finite():
+						landing = heli.position
 					if not reloaded and goal == West.LANDING:
 						var saved := mgr.flight_travel.save_journey(mgr,heli)
 						var before: Vector3 = b.proxy.position
@@ -262,7 +266,9 @@ func _survey_roundtrip(world: World, mgr: SurvivorBotManager, start: Vector3, mi
 			print(("SOUTH" if airport else "NORTH")+" AIR %.1f stage=%s heli=%s bot=%s" % [elapsed,stage,heli.position,b.pos])
 			last_stage = stage
 		if stage == "ashore":
-			landing = heli.position
+			# A subsequent island visit must not replace the surveyed touchdown.
+			if not landing.is_finite():
+				landing = heli.position
 			visited = visited or b.proxy.position.distance_to(goal) < (3.0 if mine else 8.0)
 	var clearing := Pass.LANDING if mine else Vector3(North.LANDING.x,0,North.LANDING.y)
 	if high:
@@ -452,7 +458,7 @@ func _bot_flights(world: World, mgr: SurvivorBotManager, starts: Array) -> void:
 	if failures:
 		return
 	var status := mgr.get_full_web_status()
-	check(status.helicopters.size() == 6 and not status.helicopter.occupied
+	check(status.helicopters.size() == 7 and not status.helicopter.occupied
 		and status.helicopters.apache_1.kind == "apache" and not status.helicopters.apache_1.occupied
 		and status.helicopters[H.SUMMIT_ID].occupied and status.helicopters[H.CITY_ID].occupied,
 		"The monitor distinguishes simultaneous flights from the stationary Cayo aircraft")

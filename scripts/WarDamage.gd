@@ -1,5 +1,5 @@
 extends Node3D
-## Lasting cannon scars and collapsed buildings. The host owns both lists.
+## Lasting cannon scars, collapsed buildings and shattered windows.
 ## Clients subscribe once their world exists and only draw what they are told.
 const CAPACITY := 400
 const ROUND_DAMAGE := 42.0
@@ -15,6 +15,8 @@ const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
 var world: Node
 var marks: Array = []
 var ruined := {}
+var glazing := {}
+var shattered := {}
 var _sites := {}
 var _wear := {}
 var _next := 0
@@ -61,6 +63,47 @@ func register(id: String, root: Node3D, strength: float, on_ruin: Callable) -> v
 func is_ruined(id: String) -> bool:
 	return ruined.has(id)
 
+func register_glass(glass: WindowGlass) -> void:
+	glazing[glass.site] = glass
+	glass.apply(shattered.get(glass.site,[]))
+
+func shot_near_glass(origin: Vector3, direction: Vector3, reach: float) -> bool:
+	for glass in glazing.values():
+		if is_instance_valid(glass) and glass.near_shot(origin,direction,reach):
+			return true
+	return false
+
+func shatter(id: String, index: int, point: Vector3) -> void:
+	if not _authority or not is_instance_valid(glazing.get(id)) or glazing[id].broken.has(index):
+		return
+	_break_pane(id,index,point)
+	_publish(func(peer): _break_pane.rpc_id(peer,id,index,point))
+	preload("res://scripts/CannonStrike.gd").save_soon(world)
+
+@rpc("authority","reliable")
+func _break_pane(id: String, index: int, point: Vector3) -> void:
+	var gone: Array = shattered.get_or_add(id,[])
+	if index in gone:
+		return
+	gone.append(index)
+	# The subscription can precede this building on a loading client.
+	var glass: WindowGlass = glazing.get(id)
+	if is_instance_valid(glass):
+		glass.apply([index])
+		if _canvas!=null:
+			WindowGlass.play_break(world,point)
+
+func _restore_glass(state: Dictionary) -> void:
+	for id in state:
+		if not id is String or not state[id] is Array or ruined.has(id):
+			continue
+		var gone: Array = shattered.get_or_add(id,[])
+		for n in state[id]:
+			if (n is int or n is float) and int(n) not in gone:
+				gone.append(int(n))
+		if is_instance_valid(glazing.get(id)):
+			glazing[id].apply(gone)
+
 static func surface(collider: Node, normal: Vector3) -> Kind:
 	var node := collider
 	var label := ""
@@ -94,6 +137,8 @@ func strike(collider: Node3D, point: Vector3, normal: Vector3, _direction := Vec
 		wear(id,ROUND_DAMAGE)
 		if ruined.has(id):
 			return
+	if collider is WindowGlass:
+		return # No masonry decal floating in the new opening.
 	var kind := surface(collider,normal)
 	var size: float = _fit(point,normal,SIZES[kind]*randf_range(.86,1.14),kind)
 	for i in range(maxi(0,marks.size()-60),marks.size()):
@@ -191,6 +236,7 @@ func _ruin(id: String, live: bool) -> void:
 	if ruined.has(id):
 		return
 	ruined[id] = true
+	shattered.erase(id)
 	var site: Dictionary = _sites.get(id,{})
 	if site.is_empty() or not is_instance_valid(site.root):
 		return
@@ -216,15 +262,16 @@ func _subscribe() -> void:
 	var peer := multiplayer.get_remote_sender_id()
 	if _authority and _networked and peer > 1 and world.net.players.has(peer):
 		_subscribers[peer] = true
-		_state.rpc_id(peer,_oldest_first(),ruined.keys())
+		_state.rpc_id(peer,_oldest_first(),ruined.keys(),shattered)
 
 @rpc("authority","reliable")
-func _state(list: Array, fallen: Array) -> void:
+func _state(list: Array, fallen: Array, panes := {}) -> void:
 	marks = list.filter(_valid)
 	_next = 0
 	_redraw()
 	for id in fallen:
 		_ruin(str(id),false)
+	_restore_glass(panes)
 
 @rpc("authority","reliable")
 func _scar(mark: Array) -> void:
@@ -247,7 +294,7 @@ func _oldest_first() -> Array:
 
 func save_state() -> Dictionary:
 	return {"marks":_oldest_first().map(func(m): return [m[0].x,m[0].y,m[0].z,m[1].x,m[1].y,m[1].z,snappedf(m[2],.01),m[3],snappedf(m[4],.01),m[5]]),
-		"ruined":ruined.keys(),"wear":_wear.duplicate()}
+		"ruined":ruined.keys(),"wear":_wear.duplicate(),"glass":shattered.duplicate(true)}
 
 func restore_state(state: Dictionary) -> void:
 	if not _authority:
@@ -263,6 +310,8 @@ func restore_state(state: Dictionary) -> void:
 	_redraw()
 	for id in state.get("ruined",[]):
 		_ruin(str(id),false)
+	if state.get("glass") is Dictionary:
+		_restore_glass(state.glass)
 	var worn = state.get("wear",{})
 	if worn is Dictionary:
 		for id in worn:

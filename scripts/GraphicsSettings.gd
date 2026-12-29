@@ -212,7 +212,7 @@ static func apply_render_scale(viewport: Viewport) -> void:
 # Geometry LOD keeps objects/collisions visible, unlike shorter tree culling.
 static func apply_detail(viewport: Viewport) -> void:
 	viewport.mesh_lod_threshold = cloud_arg_float("--cloud-lod-threshold", 6.0, 1.0, 8.0) if cloud_mode() else [4.0, 2.0, 1.0][detail_index()]
-	if cloud_mode():
+	if cloud_mode() and RenderingServer.get_current_rendering_method() in ["forward_plus", "mobile"]:
 		# Smooth grass and wires before video compression, without multisampling
 		# the entire world on the GPU shared by both sessions.
 		viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA

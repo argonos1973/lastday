@@ -11,10 +11,11 @@ func _bake() -> void:
 		if arg.begins_with("--output="):
 			path = arg.trim_prefix("--output=")
 	var data := Data.new()
-	for i in Data.ROCKS.size():
+	for i in Data.SHORE_ROCKS.size():
 		var rock := Data.rock_mesh(i)
-		var bounds := rock.get_aabb()
-		data.radii.append(bounds.position.abs().max(bounds.end.abs()).length())
+		if i < Data.ROCKS.size():
+			var bounds := rock.get_aabb()
+			data.radii.append(bounds.position.abs().max(bounds.end.abs()).length())
 		data.rock_faces.append(rock.get_faces())
 	var tower := (load(Data.TOWER_PATH) as PackedScene).instantiate() as Node3D
 	root.add_child(tower)

@@ -1,6 +1,7 @@
 extends Node3D
 ## Pilot district: assets stream independently; door state outlives their nodes.
 const StructurePhysics = preload("res://scripts/StructurePhysics.gd")
+const Art = preload("res://scripts/Heritage.gd")
 const BUILDINGS := [
  {"id":"city_01", "position":Vector3(-16,0,-17), "yaw":0.0},
  {"id":"city_02", "position":Vector3(16,0,-17), "yaw":0.0},
@@ -59,7 +60,7 @@ static func loot_obstacles(building: Node3D, i: int) -> Array:
  return obstacles
 
 ## Furniture scale vs a 1.75 m character — sized to match the VILLAGE houses'
-## placed props (Main._create_house_interior): bed 4.1x1.6x1.7, hutch 2.8 tall,
+## placed props (VillageArchitecture): bed 4.1x1.6x1.7, hutch 2.8 tall,
 ## fridge 1.9, stove/sink 1.4-1.5, toilet 1.4, bath sink 1.8. Pieces with no
 ## village counterpart (sofas, chairs, tables, shelves) share the same chunky
 ## ~1.4x proportion so rooms read like the village. Colliders inherit node.scale.
@@ -107,7 +108,7 @@ const FURNITURE := [
  ["bed", -3.55, -4.75, 1, 0.0, false, 0.0],
  ["side_table", -0.75, -5.3, 1, 0.0, false, 0.0],
  ["tall_dresser", 1.9, -5.15, 1, 0.0, true, 0.0],
- ["picture", -3.55, -5.76, 1, 0.0, false, 1.7],
+ ["picture", -.75, -5.76, 1, 0.0, false, 1.7],
  ["chair_b", -1.2, -4.6, 1, 30.0, false, 0.0],
  ["cardboard_box_0", 0.4, -2.0, 1, 20.0, false, 0.0],
  # Upper floor — front room with the bathroom corner.
@@ -143,21 +144,15 @@ const LOOT_BLOCK_RECTS := {
 var observer: Node3D
 var buildings: Dictionary = {}
 var door_states: Dictionary = {}
-var _requested: Dictionary = {}
-var _failed: Dictionary = {}
 var _tick := 0.0
 var physics: StructurePhysics
+var _plans: StructurePhysics
 
 func _ready() -> void:
- if physics != null or DisplayServer.get_name() == "headless": return
- var requested_paths: Dictionary = {}
- for i in range(BUILDINGS.size()):
-  var path := asset_path(i)
-  if not requested_paths.has(path):
-   ResourceLoader.load_threaded_request(path)
-   requested_paths[path] = true
-  _requested[i] = true
+ if physics == null:
+  Art.request("distrito")
 
+## Only the offline physics bake needs the original contact meshes.
 static func asset_path(i: int) -> String:
  if BUILDINGS[i].has("asset"):
   return str(BUILDINGS[i].asset)
@@ -177,55 +172,58 @@ func update_observer(local_position: Vector3) -> void:
   var distance: float = Vector2(local_position.x-BUILDINGS[i].position.x, local_position.z-BUILDINGS[i].position.z).length()
   if buildings.has(i):
    if distance > UNLOAD_DISTANCE: unload_building(i)
-  elif distance < LOAD_DISTANCE and not loaded_one and not _failed.has(i):
-   if not _requested.has(i) or ResourceLoader.load_threaded_get_status(asset_path(i)) == ResourceLoader.THREAD_LOAD_LOADED:
-    load_building(i)
-    loaded_one = true
+  elif distance < LOAD_DISTANCE and not loaded_one and not Art.loading("distrito"):
+   load_building(i)
+   loaded_one = true
+
+func bake_contact_model(i: int) -> Node3D:
+ var building: Node3D = load(asset_path(i)).instantiate()
+ _place_building(building, i)
+ _collisions(building)
+ if not BUILDINGS[i].has("asset"):
+  _add_stair_landing_supports(building, i % 4 == 1 or i % 4 == 2)
+ _furnish_rooms(building, i)
+ return building
 
 func load_building(i: int) -> Node3D:
  if buildings.has(i): return buildings[i]
- if physics != null:
-  var shell := physics.instantiate(BUILDINGS[i].id)
-  _place_building(shell, i)
-  _add_door(shell, i)
-  buildings[i] = shell
-  return shell
- var packed: PackedScene = ResourceLoader.load_threaded_get(asset_path(i)) if _requested.has(i) else load(asset_path(i))
- if packed == null:
-  # Threaded get can return null when the request was issued inside a
-  # deferred/ready context (harnesses); a blocking load still works.
-  packed = load(asset_path(i))
- if packed == null:
-  push_error("CityBlock: no se pudo cargar %s" % asset_path(i))
-  _failed[i] = true
-  return null
- var building: Node3D = packed.instantiate()
+ if _plans == null:
+  _plans = physics if physics != null else load(StructurePhysics.PATH)
+ var building := _plans.instantiate(BUILDINGS[i].id)
+ # Clients install the real furniture with its own colliders and bed areas.
+ # Discard the server's substitutes before they enter the physics space.
+ if physics == null:
+  building.get_node("Interior").free()
  _place_building(building, i)
- _collisions(building)
- var definition: Dictionary = BUILDINGS[i]
- if not definition.has("asset"):
-  _add_stair_landing_supports(building, i % 4 == 1 or i % 4 == 2)
  _add_door(building, i)
- if int(definition.get("floors", 2)) > 2:
-  _furnish_highrise(building, i, int(definition.floors))
+ buildings[i] = building
+ if physics != null: return building
+ var high: bool = BUILDINGS[i].has("asset")
+ var plan := "%02d" % (5 if high else i % 4 + 1)
+ Art.place(building,"distrito","Finca"+plan)
+ Art.place(building,"distrito","Portales"+plan,Vector3.ZERO,105)
+ _furnish_rooms(building, i)
+ if high:
   _dress_highrise_facade(building, i)
  else:
-  _furnish(building, i)
   _dress_facade(building, i)
-  if i % 4 == 0 or i % 4 == 3:
-   _build_slate_roof_architecture(building, i)
- _upgrade_building_materials(building, i)
- if not definition.has("asset"):
   preload("res://scripts/FrontierWorks.gd").street(building,i)
  # Keep physics and doors resident; small interior props need not draw across town.
  var interior:Node3D=building.get_node("Interior")
+ Art.place(interior,"distrito","Vivienda"+plan)
  for mesh in interior.find_children("*","GeometryInstance3D",true,false):
   mesh.visibility_range_end=48.0
   mesh.visibility_range_end_margin=6.0
  for mesh in building.find_children("Decals_*","MeshInstance3D",true,false):
   mesh.visibility_range_end=85.0
- buildings[i] = building
  return building
+
+func _furnish_rooms(building: Node3D, i: int) -> void:
+ var floors := int(BUILDINGS[i].get("floors",2))
+ if floors > 2:
+  _furnish_highrise(building, i, floors)
+ else:
+  _furnish(building, i)
 
 func _place_building(building: Node3D, i: int) -> void:
  building.name = BUILDINGS[i].id
@@ -239,7 +237,9 @@ func _add_door(building: Node3D, i: int) -> void:
  door.name = str(definition.id)+"_door"
  door.position = definition.get("door_position", Vector3(-.85,.12,6.08))
  building.add_child(door)
- door.setup(str(definition.get("door_label", "Puerta de vivienda")), definition.get("door_size", Vector3(1.7,2.8,.12)), Color.SADDLE_BROWN,-100,"",physics != null)
+ var size: Vector3 = definition.get("door_size", Vector3(1.7,2.8,.12))
+ door.setup(str(definition.get("door_label", "Puerta de vivienda")), size, Color.SADDLE_BROWN,-100,"",physics != null)
+ door.fit_glass(get_parent(),str(door.name),size)
  door.is_open = bool(door_states.get(str(door.name), false))
  door.rotation_degrees.y = door.open_yaw if door.is_open else door.closed_yaw
 
@@ -296,6 +296,12 @@ func _furnish(building: Node3D, i: int) -> void:
   if not item[5] and model in ["chair_a", "chair_b", "armchair", "floor_lamp", "side_table"] and rng.randf() < .45:
    tilt = Vector3(0, 0, deg_to_rad(rng.randf_range(80, 95)))
   var yaw: float = item[4] + rng.randf_range(-6.0, 6.0)
+  # The lamps and papers in Vivienda rest on these tables. Keep the random
+  # draws above so the rest of the room still matches its baked layout.
+  if model == "side_table":
+   tilt = Vector3.ZERO
+  if model == "picture":
+   yaw = item[4]
   var placed := _place(root, model, Vector3(item[1], FLOOR_Y[item[3]] + item[6], item[2]), yaw, tilt, item[5])
   if item[0] == "bed" and placed != null:
    _make_bed_sleepable(building, placed, FLOOR_Y[item[3]])
@@ -580,198 +586,6 @@ static func _pbr_mat(kind: String, tint: Color, uv_scale: float = 0.34, normal_s
  m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
  _city_pbr_cache[key] = m
  return m
-
-const BUILDING_PALETTES := [
- {"wall": "ochre", "tint": Color(0.88, 0.80, 0.68), "brick": Color(0.76, 0.54, 0.44)},
- {"wall": "lime", "tint": Color(0.78, 0.82, 0.79), "brick": Color(0.68, 0.52, 0.46)},
- {"wall": "clay", "tint": Color(0.86, 0.68, 0.58), "brick": Color(0.72, 0.46, 0.38)},
- {"wall": "stone", "tint": Color(0.78, 0.80, 0.82), "brick": Color(0.65, 0.50, 0.44)},
- {"wall": "brick", "tint": Color(0.84, 0.64, 0.54), "brick": Color(0.78, 0.52, 0.42)},
- {"wall": "lime", "tint": Color(0.86, 0.84, 0.76), "brick": Color(0.74, 0.54, 0.44)},
- {"wall": "ochre", "tint": Color(0.82, 0.72, 0.60), "brick": Color(0.70, 0.48, 0.38)},
- {"wall": "clay", "tint": Color(0.80, 0.74, 0.68), "brick": Color(0.68, 0.50, 0.42)},
-]
-
-static func _make_slate_roof_material() -> ShaderMaterial:
- if _city_pbr_cache.has("slate_roof_shader"):
-  return _city_pbr_cache["slate_roof_shader"]
- var sm := ShaderMaterial.new()
- var sh := Shader.new()
- sh.code = """
-shader_type spatial;
-render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
-uniform sampler2D slate_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D slate_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-varying vec3 lpos;
-varying vec3 lnorm;
-
-float hash21(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-void vertex() {
-	lpos = VERTEX;
-	lnorm = NORMAL;
-}
-
-void fragment() {
-	// Pitched roof slopes along Z (ridge at z=0, eaves at z=+-6) and runs along X
-	float slope_u = lpos.x * 2.2;
-	float slope_v = abs(lpos.z) * 3.4;
-	float row = floor(slope_v);
-	float col_shift = mod(row, 2.0) * 0.5;
-	vec2 tile_uv = vec2(slope_u + col_shift, slope_v);
-	vec2 tile_id = floor(tile_uv);
-	vec2 f = fract(tile_uv);
-
-	// Overlapping slate shingle edges + lower lip shadow
-	float side_gap = 1.0 - smoothstep(0.018, 0.045, min(f.x, 1.0 - f.x));
-	float overlap_lip = 1.0 - smoothstep(0.02, 0.09, f.y);
-	float under_shadow = smoothstep(0.88, 0.99, f.y);
-
-	vec3 tex_col = texture(slate_tex, vec2(lpos.x, lpos.z) * 0.45).rgb;
-	float rnd = hash21(tile_id);
-	float rnd2 = hash21(tile_id + vec2(19.3, 47.1));
-
-	// Natural blue-grey / charcoal slate palette with per-shingle variation
-	vec3 base_slate = mix(vec3(0.17, 0.19, 0.22), vec3(0.26, 0.28, 0.31), rnd);
-	base_slate *= (0.75 + dot(tex_col, vec3(0.333)) * 0.55);
-
-	// Subtle weathered moss/lichen in shingle crevices and lower eaves
-	float eave_factor = smoothstep(2.5, 5.8, abs(lpos.z));
-	float moss_mask = smoothstep(0.74, 0.95, rnd2) * (0.35 + 0.65 * eave_factor) * smoothstep(0.0, 0.25, f.y);
-	vec3 moss_col = vec3(0.18, 0.25, 0.13);
-	vec3 col = mix(base_slate, moss_col, moss_mask * 0.55);
-
-	// Darken joints and shingle overlap steps
-	col *= (1.0 - side_gap * 0.55);
-	col *= (1.0 - under_shadow * 0.48);
-	col *= (1.0 + overlap_lip * 0.12);
-
-	vec3 n_tex = texture(slate_nor, vec2(lpos.x, lpos.z) * 0.55).rgb * 2.0 - 1.0;
-	float step_ny = (overlap_lip - under_shadow) * 0.35;
-	float step_nx = (smoothstep(0.0, 0.04, f.x) - smoothstep(0.96, 1.0, f.x)) * 0.22;
-	NORMAL = normalize(NORMAL + vec3(step_nx + n_tex.x * 0.35, n_tex.y * 0.35, step_ny));
-	ALBEDO = col;
-	ROUGHNESS = clamp(0.68 + rnd * 0.18 - overlap_lip * 0.08 + moss_mask * 0.2, 0.52, 0.92);
-	METALLIC = 0.06;
-	SPECULAR = 0.38;
-}
-"""
- sm.shader = sh
- sm.set_shader_parameter("slate_tex", MaterialFactory.load_texture("res://assets/textures/overgrowth/village_slate_albedo.png"))
- sm.set_shader_parameter("slate_nor", MaterialFactory.load_texture("res://assets/textures/overgrowth/village_slate_normal.png"))
- _city_pbr_cache["slate_roof_shader"] = sm
- return sm
-
-func _build_slate_roof_architecture(building: Node3D, _index: int) -> void:
- if building.has_node("SlateRoofTrim"):
-  return
- var root := Node3D.new()
- root.name = "SlateRoofTrim"
- building.add_child(root)
- var slate_mat := _make_slate_roof_material()
- var wood_mat := _pbr_mat("wood", Color(0.38, 0.26, 0.16), 0.42, 1.25)
- var stone_mat := _pbr_mat("stone", Color(0.58, 0.59, 0.56), 0.36, 1.35)
- var metal_mat := _pbr_mat("stone", Color(0.22, 0.24, 0.25), 0.50, 0.90, 0.72, 0.38)
- # Continuous pitched slate planes (sealing the missing tile gaps in the raw GLB)
- # Ridge at y=10.46, z=0; eaves at z=+-6.25, y=8.14 -> slope angle = atan2(2.31, 6.25)
- var half_span := 6.28
- var rise := 2.32
- var slope_len := sqrt(half_span * half_span + rise * rise)
- var pitch := atan2(rise, half_span)
- for side in [-1.0, 1.0]:
-  var deck := MeshInstance3D.new()
-  deck.name = "SlateDeck_" + ("N" if side < 0.0 else "S")
-  var box := BoxMesh.new()
-  box.size = Vector3(13.1, 0.07, slope_len)
-  deck.mesh = box
-  deck.material_override = slate_mat
-  deck.position = Vector3(0.0, 10.46 - rise * 0.5 + 0.02, side * half_span * 0.5)
-  deck.rotation.x = side * pitch
-  root.add_child(deck)
-  # Timber fascia board along the eave
-  var fascia := MeshInstance3D.new()
-  var fbox := BoxMesh.new()
-  fbox.size = Vector3(13.15, 0.18, 0.06)
-  fascia.mesh = fbox
-  fascia.material_override = wood_mat
-  fascia.position = Vector3(0.0, 8.10, side * (half_span + 0.02))
-  root.add_child(fascia)
-  # Exposed wooden rafter tails under the eave overhang
-  for rx in range(-6, 7):
-   var rafter := MeshInstance3D.new()
-   var rbox := BoxMesh.new()
-   rbox.size = Vector3(0.09, 0.11, 0.42)
-   rafter.mesh = rbox
-   rafter.material_override = wood_mat
-   rafter.position = Vector3(float(rx), 8.05, side * (half_span - 0.14))
-   rafter.rotation.x = side * pitch
-   root.add_child(rafter)
- # Lead/zinc ridge cap along the apex (y=10.52)
- var ridge := MeshInstance3D.new()
- ridge.name = "SlateRidgeCap"
- var ridge_box := BoxMesh.new()
- ridge_box.size = Vector3(13.2, 0.14, 0.34)
- ridge.mesh = ridge_box
- ridge.material_override = metal_mat
- ridge.position = Vector3(0.0, 10.50, 0.0)
- root.add_child(ridge)
- # Stone gable verge coping on both ends (x = -6.52 and +6.52)
- for gx in [-6.52, 6.52]:
-  for side in [-1.0, 1.0]:
-   var barge := MeshInstance3D.new()
-   var bbox := BoxMesh.new()
-   bbox.size = Vector3(0.14, 0.16, slope_len + 0.08)
-   barge.mesh = bbox
-   barge.material_override = stone_mat
-   barge.position = Vector3(gx, 10.46 - rise * 0.5 + 0.04, side * half_span * 0.5)
-   barge.rotation.x = side * pitch
-   root.add_child(barge)
-
-func _upgrade_building_materials(building: Node3D, index: int) -> void:
- var pal: Dictionary = BUILDING_PALETTES[index % BUILDING_PALETTES.size()]
- var wall_mat := _pbr_mat(str(pal["wall"]), pal["tint"], 0.30, 1.35)
- var brick_mat := _pbr_mat("brick", pal["brick"], 0.38, 1.45)
- var stone_mat := _pbr_mat("stone", Color(0.64, 0.65, 0.62), 0.36, 1.35)
- var wood_mat := _pbr_mat("wood", Color(0.48, 0.34, 0.22), 0.42, 1.20)
- var roof_mat := _make_slate_roof_material()
- var iron_mat := _pbr_mat("stone", Color(0.18, 0.19, 0.18), 0.50, 0.90, 0.78, 0.42)
- var glass_mat: StandardMaterial3D = _city_pbr_cache.get("city_glass")
- if glass_mat == null:
-  glass_mat = StandardMaterial3D.new()
-  glass_mat.albedo_color = Color(0.36, 0.48, 0.54, 0.72)
-  glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-  glass_mat.roughness = 0.08
-  glass_mat.metallic = 0.25
-  glass_mat.metallic_specular = 0.85
-  _city_pbr_cache["city_glass"] = glass_mat
- for node in building.find_children("*", "MeshInstance3D", true, false):
-  var mi := node as MeshInstance3D
-  if mi == null or mi.mesh == null:
-   continue
-  var nname := str(mi.name)
-  if nname.begins_with("Collision_") or nname.begins_with("Decals_"):
-   continue
-  if mi.get_parent() != null and mi.get_parent().name == "Interior":
-   continue
-  for s in range(mi.mesh.get_surface_count()):
-   var smat := mi.mesh.surface_get_material(s)
-   var mname := str(smat.resource_name).to_lower() if smat != null else ""
-   if "plaster" in mname or "lime" in mname:
-    mi.set_surface_override_material(s, wall_mat)
-   elif "brick" in mname:
-    mi.set_surface_override_material(s, brick_mat)
-   elif "foundation" in mname or "concrete" in mname or "stone" in mname:
-    mi.set_surface_override_material(s, stone_mat)
-   elif "wood" in mname or "timber" in mname:
-    mi.set_surface_override_material(s, wood_mat)
-   elif "iron" in mname or "metal" in mname:
-    mi.set_surface_override_material(s, iron_mat)
-   elif "glass" in mname:
-    mi.set_surface_override_material(s, glass_mat)
-   elif "roof" in nname.to_lower() or "slate" in mname:
-    mi.set_surface_override_material(s, roof_mat)
 
 func _dress_highrise_facade(building: Node3D, i: int) -> void:
  var rng := RandomNumberGenerator.new()

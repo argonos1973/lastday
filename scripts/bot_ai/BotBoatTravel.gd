@@ -4,6 +4,7 @@ const Coast=preload("res://scripts/EastCoast.gd")
 const Navigation=preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 const Interruptions=preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const River = preload("res://scripts/bot_ai/BotRiverPassage.gd")
+const Trawler = preload("res://scripts/bot_ai/BotTrawlerTravel.gd")
 const VISIT_SECONDS:=180.0
 const JOURNEY_SECONDS:=600.0
 const RETRY_SECONDS:=90.0
@@ -50,10 +51,7 @@ func _sea_boats(manager) -> Array:
 	var boats = manager.world.get("east_boats")
 	if boats is Dictionary:
 		for boat in boats.values():
-			# Los supervivientes también saben gobernar veleros. La hidratación
-			# y la reserva siguen decidiendo si conviene una vela o un bote de remos.
-			# The motor ship boards at a ladder, not directly at the helm.
-			if is_instance_valid(boat) and boat.boat_id != "eastfish":
+			if is_instance_valid(boat):
 				result.append(boat)
 	if result.is_empty() and is_instance_valid(manager.world.get("east_rowboat")):
 		result.append(manager.world.east_rowboat)
@@ -79,6 +77,8 @@ func _pick_boat(manager, b: Dictionary, destination := 0, assume_prepared := fal
 		hydration = 100.0 + carried + 45.0 * _empty_bottles(b.proxy)
 	for boat in _sea_boats(manager):
 		var boat_id := str(boat.boat_id)
+		if boat_id == "eastfish":
+			continue # The trawler needs a quay, not an island beach.
 		if boat.global_position.x < Coast.BOUNDS.position.x:
 			continue # Vessels up the river are not sea departures.
 		if not _available(boat, int(b.bot_id)):
@@ -484,8 +484,21 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	return tick(manager,b,delta)
 
 func try_fishing_trip(manager, b: Dictionary) -> bool:
-	if b.has("_boat_journey") or b.has("_flight_journey") or _unsafe(manager,b) or not manager._bot_has_fishing_rod(b.proxy) \
+	if b.has("_boat_journey") or b.has("_flight_journey") \
 		or Time.get_ticks_msec()<int(b.get("_boat_retry_until",0)) or int(b.get("team_leader_id",0))!=0:
+		return false
+	var ship = _boat(manager, "eastfish")
+	var nearby: bool = _available(ship, int(b.bot_id)) and b.proxy.global_position.distance_to(ship.global_position) <= Trawler.APPROACH
+	var has_rod: bool = manager._bot_has_fishing_rod(b.proxy)
+	if (not nearby and not has_rod) or _unsafe(manager,b):
+		return false
+	if nearby and float(b.get("thirst",100)) + manager._bot_carried_water_value(b.proxy) \
+			>= _water_walk_budget(b.proxy.global_position,ship.global_position) + (Trawler.ABOARD_SECONDS + 60.0)*.2:
+		var trip := Trawler.plan(manager, b, ship, has_rod)
+		if not trip.is_empty():
+			b["_boat_journey"] = trip
+			return true
+	if not has_rod:
 		return false
 	var candidates: Array = [_boat(manager, "lake")]
 	candidates.append_array(_sea_boats(manager))
@@ -768,6 +781,11 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		return false
 	trip["elapsed"]=float(trip.get("elapsed",0.0))+delta
 	var aboard: bool=boat.occupant==int(b.bot_id)
+	var trawler := str(trip.get("mode","")) == "trawl"
+	if trawler and not aboard and (trip.stage != "approach" or not boat.anchored \
+			or boat.global_position.distance_to(trip.home_boat) > .2 or absf(angle_difference(boat.rotation.y, trip.home_yaw)) > .01):
+		_cancel(manager,b,boat)
+		return false
 	if aboard and boat.has_method("bot_prepare_departure"):
 		boat.bot_prepare_departure(int(b.bot_id))
 	var staged := trip.has("river_origin")
@@ -808,7 +826,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			_return(trip,danger)
 		else:
 			return false
-	if danger and not bool(trip.returning):
+	if danger and not bool(trip.returning) and not (trawler and aboard):
 		if not aboard and Navigation.island_at(b.proxy.global_position)==0:
 			_cancel(manager,b,boat)
 			return false
@@ -834,7 +852,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 				_cancel(manager,b,boat)
 				return false
 			b["_act"]="board_boat"
-			if not boat.can_board_from(b.proxy.global_position):
+			if not boat.can_board_from(b.proxy.global_position) or (trawler and not boat._boarding_clear(int(b.bot_id))):
 				var point: Vector3=exit.position
 				var pier_boat: bool = (boat.boat_id=="east" and boat.global_position.distance_to(Coast.MOORING)<20) \
 					or (boat.boat_id=="eastsail" and boat.global_position.distance_to(Vector3(514.0,.065,680.0))<20) \
@@ -860,6 +878,9 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			boat.request_action(int(b.bot_id),"enter")
 			if boat.occupant!=int(b.bot_id):
 				return true
+		if trawler:
+			trip.stage = "deck"
+			return true
 		if boat.occupant_standing:
 			b["held_item"]=""
 			b.proxy.set_meta("saved_held_item","")
@@ -890,7 +911,8 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	if not aboard:
 		return false
 	b["pos"]=b.proxy.global_position
-	b["rot"]=boat.rotation.y+PI
+	if not trawler or not boat.occupant_standing:
+		b["rot"]=boat.rotation.y+PI
 	b["sleeping"]=false
 	b["sitting"]=false
 	b["prone"]=false
@@ -900,6 +922,12 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	b["anim"]="idle"
 	b.proxy.set_meta("torch_lit",false)
 	b["_act"]="boat_return" if bool(trip.returning) else "row_boat"
+	if trawler:
+		Trawler.tick(manager, b, boat, trip, delta, danger or float(trip.elapsed) > JOURNEY_SECONDS)
+		b.pos = b.proxy.global_position
+		if boat.occupant == 0:
+			_cancel(manager,b,boat)
+		return true
 	if staged and boat.world.west_lock.moving() and boat.world.west_lock._in_range(boat.global_position):
 		boat.accept_input(int(b.bot_id),Vector2.ZERO)
 		trip.stalled = 0.0
@@ -1040,9 +1068,14 @@ func save_journey(manager, boat) -> String:
 	for key: StringName in b.proxy.get_meta_list():
 		if str(key).begins_with("saved_"):
 			metas[key]=b.proxy.get_meta(key)
-	return var_to_str({"id":int(b.bot_id),"pos":b.proxy.global_position,"fields":fields,
+	var saved := {"id":int(b.bot_id),"pos":b.proxy.global_position,"fields":fields,
 		"stats":b.vstats.to_dict(),"metas":metas,"gun_ammo":b.proxy.get_meta("bot_gun_ammo",{}),
-		"trip":b["_boat_journey"],"aboard":boat.occupant==int(b.bot_id)})
+		"trip":b["_boat_journey"],"aboard":boat.occupant==int(b.bot_id)}
+	if boat.boat_id == "eastfish" and saved.aboard:
+		saved.rider = boat.rider_save_state(int(b.bot_id))
+		fields.fish_cd = b.get("fish_cd", 0.0)
+		fields._fish_state = b.get("_fish_state", {})
+	return var_to_str(saved)
 
 func restore_pending(manager) -> void:
 	var boats: Array = [_boat(manager, "lake")]
@@ -1060,6 +1093,12 @@ func restore_pending(manager) -> void:
 			or not (data.get("pos") is Vector3) or not (data.pos as Vector3).is_finite() \
 			or boat.occupant not in [0,int(data.id)]:
 			continue
+		var aboard := bool(data.get("aboard",false))
+		if boat_id == "eastfish":
+			if not _available(boat,int(data.id)) or data.trip.get("mode") != "trawl":
+				continue
+			if aboard and not boat.restore_rider(int(data.id), data.get("rider",{})):
+				continue
 		for key in data.get("fields",{}):
 			b[key]=data.fields[key]
 		for key in data.get("metas",{}):
@@ -1069,14 +1108,21 @@ func restore_pending(manager) -> void:
 		b.proxy.set_meta("proxy_dead",false)
 		b.proxy.set_meta("proxy_health",b.vstats.health)
 		b["_boat_journey"]=data.trip
-		b.proxy.global_position=boat.global_position if data.get("aboard",false) else data.pos
-		b["pos"]=b.proxy.global_position
 		boat.reserved_by=int(b.bot_id)
-		if bool(data.get("aboard",false)):
+		b.proxy.global_position = data.pos
+		if aboard and boat_id == "eastfish":
+			# Rejoin the exact tread or helm. Replanning from the pier can put
+			# someone in the wheelhouse with their feet still on the lower deck.
+			boat._sync_authoritative_position()
+			if not b.get("_fish_state",{}).is_empty():
+				b._fish_state.at = Time.get_ticks_msec()
+		elif aboard:
+			b.proxy.global_position = boat.global_position
 			boat.occupant=int(b.bot_id)
 			# The saved water path knows which side of the gates we came
 			# from. Replanning from the last bank would reverse the stroke.
 			if not data.trip.has("river_origin") or not data.trip.has("path"):
 				b["_boat_journey"]["stage"]="approach"
+		b["pos"]=b.proxy.global_position
 		manager._publish_bot_to_net_players(b)
 		boat._send_state()

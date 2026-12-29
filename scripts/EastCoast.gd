@@ -7,6 +7,7 @@ const Landscape = preload("res://scripts/CoastLandscape.gd")
 const Ridge = preload("res://scripts/MountainRidge.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const Swell = preload("res://scripts/SeaSwell.gd")
 const STATION := Vector3(25, 0, 630)
 const DOOR := STATION + Vector3(-1.1,.15,4.86)
@@ -171,6 +172,8 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 					m.visibility_range_fade_mode=GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 static func create(world, server: bool) -> void:
+	if not server:
+		Heritage.request("litoral")
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
 	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
 	install_part(world,"salinas_pier",SALINAS_PIER,server,450)
@@ -178,6 +181,11 @@ static func create(world, server: bool) -> void:
 		var distance := 650.0 if key in ["cay","salt_island","north_island"] else 1050.0
 		install_part(world,key,LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE if key=="lighthouse_island" else distance)
 	Military.create(world,server)
+	if not server:
+		Heritage.place(world,"litoral","Precinct",STATION,180)
+		var office := Heritage.place(world,"litoral","Briefing",STATION,55)
+		preload("res://scripts/FieldOptics.gd").mount(office,Vector3(-.716,4.877,.278),PI)
+		Heritage.place(world,"litoral","Stores",Military.DEPOT.pos,85)
 	var door := Door.new()
 	door.name = "litoral_07_door"
 	door.position = DOOR
@@ -438,11 +446,9 @@ static func append_ground_cover(world) -> void:
 				if mainland and kind_roll<.045 and patch>.55 and shore_cover>.18 and shore_cover<.88:
 					# Decorative scrub uses the existing bush batches without
 					# adding harvest actions or consuming the gameplay RNG.
-					var path: String = world.REAL_BUSH_MODELS[0]
 					var scale_value := lerpf(.15,.25,size_roll)
-					var root: Vector3 = p-Vector3.UP*(world._bush_unit_offset(path)*scale_value)
 					var basis := Basis(Vector3.UP,width_roll*TAU).scaled(Vector3.ONE*scale_value)
-					world._pending_bushes.append({"path":path,"pos":p,"t":Transform3D(basis,root)})
+					world._pending_bushes.append({"part":"Mata","t":Transform3D(basis,p)})
 				elif kind_roll<(.18 if mainland else .075) and patch>.55 and wear<.35:
 					var tuft_rng:=RandomNumberGenerator.new()
 					tuft_rng.seed=hash(p)

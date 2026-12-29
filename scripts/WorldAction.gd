@@ -417,7 +417,7 @@ func get_interaction_text(_player = null) -> String:
 						return "Cocinar - [F] (pondras la carne ensartada en la mano)"
 			return "Fogata encendida - lleva carne o pez ensartado en la mano"
 		"cave_cache":
-			return GameLang.t("%s - [F] o [K] Abrir", "%s - [F] or [K] Open") % display_name
+			return GameLang.t("%s - [F] o [K] Abrir   [Z] Mapa", "%s - [F] or [K] Open   [Z] Map") % display_name
 		"shelter":
 			var stash_n: int = (get_meta("contents", []) as Array).size()
 			var stash_tag := " (%d)" % stash_n if stash_n > 0 else ""
@@ -445,6 +445,7 @@ func get_interaction_text(_player = null) -> String:
 					lines.append("[C] Forrar suelo con 4 pieles (%d/4)" % pelt_count)
 			lines.append("[N] Desmontar refugio (11 palos)")
 			lines.append("[K] Objetos%s" % stash_tag)
+			lines.append(GameLang.t("[Z] Mapa del mundo","[Z] World map"))
 			return "\n".join(PackedStringArray(lines))
 	return "%s - [F]" % display_name
 

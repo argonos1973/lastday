@@ -59,6 +59,11 @@ func run() -> void:
 		for i in 4:
 			var contact: Vector3 = car._wheels[i].position-Vector3.UP*car._wheel_radius
 			check(contact.distance_to(car._contacts[i]*Truck.UNIT)<.001,"Wheel pivot on suspension contact "+car.boat_id)
+			if car is CivilCar:
+				var rim: MeshInstance3D = car._wheels[i]
+				var bounds := rim.get_aabb()
+				check(absf(bounds.position.y + car._wheel_radius)<.004 and bounds.get_center().length()<.004,
+					"Tyre sits on the road without wobbling "+car.boat_id)
 	var jeep: Truck = world.ground_vehicles.jeep_1
 	check(jeep._visual.get_node("DriverSeat").position.distance_to(jeep._pilot_seat)<.001
 		and jeep._visual.get_node("FrontSeat").position.distance_to(jeep._passenger_seats[0])<.001
@@ -71,7 +76,7 @@ func run() -> void:
 		for surface in frame.mesh.get_surface_count():
 			var material := frame.get_active_material(surface) as StandardMaterial3D
 			if material.albedo_texture != null and material.albedo_texture.get_width() >= 1024 \
-					and (not vehicle is CivilCar or material.vertex_color_use_as_albedo):
+					and (not vehicle is CivilCar or (material.normal_enabled and material.normal_texture != null)):
 				painted = true
 			# Godot can import glTF BLEND with a depth prepass. Opaque decals do not count as glass.
 			if material.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA,BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS] \
@@ -89,6 +94,11 @@ func run() -> void:
 		for shot in [
 			["base",Vector3(40,125,-135),Vector3(0,0,1),54],
 			["gate",Vector3(35,2,-77),Vector3(30,3,-45),51],
+			["west-gate",Vector3(-51,1.68,-44),Vector3(-56,3,-60),48],
+			["fence",Vector3(25,1.68,-64),Vector3(18,1.47,-60),52],
+			["freight",Vector3(-27,1.68,-38),Vector3(-30,1.12,-43),54],
+			["windsock",Vector3(-77,5.7,-61),Vector3(-80,7.1,-51),40],
+			["flood",Vector3(-13,4,13),Vector3(-18,9,29),55],
 			["apron",Vector3(-68,7,-22),Vector3(0,2,9),49],
 			["apache",Vector3(14,4.65,-15),Vector3(0,2.79,1.86),36],
 			["humvee",Vector3(52,3.1,2),Vector3(60,1.68,12),29],
@@ -106,6 +116,7 @@ func run() -> void:
 	await physics_frame
 	await _controls(actor,panel,heli,truck)
 	await _civilians(world,actor,camera)
+	await _ford(world,actor,camera,panel)
 	await _netting(world,actor,camera)
 	await _blast(world,actor,camera)
 	await _wash(world,camera)
@@ -343,14 +354,23 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	await process_frame
 	await process_frame
 	check(truck.fuel==truck.fuel_capacity and panel._confirmed>0,"Road service updates the driver HUD")
+	_key(actor,KEY_M)
+	_key(actor,KEY_E)
+	await process_frame
+	check(panel._gear=="MAN 2" and truck.gearbox.gear==2,"M and E change the actual transmission")
+	for i in 20:
+		truck.simulate(STEP)
+	_key(actor,KEY_Q)
+	check(truck.gearbox.gear==1,"Q downshifts without steering")
 	var start := truck.position
 	truck.accept_input(1,Vector4(.52,.25,0,0))
-	for i in 65:
+	for i in 160:
 		truck.simulate(STEP)
 	truck._attach_pilot()
 	await _frame("drive")
 	check(truck.position.distance_to(start)>2 and not truck._wheels[0].basis.is_equal_approx(Basis.IDENTITY)
-		and panel._kind=="humvee" and panel._ammo.is_empty() and truck._engine.playing,"Road HUD, wheels and engine")
+		and panel._kind=="humvee" and panel._ammo.is_empty() and truck._engine.playing
+		and panel._gear=="MAN 1" and "km/h" in panel._status,"Road HUD, wheels and engine")
 	_key(actor,KEY_1)
 	actor._boat_prompt_timer = 0
 	await _frame("driver")
@@ -484,9 +504,15 @@ func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
 	for car in [world.ground_vehicles.jeep_1,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:
 		car.set_physics_process(false)
 		if car is CivilCar:
+			check(car._speedometer.rotation.z > 2 and car._tachometer.rotation.z > 2,
+				"Parked needles point to zero before the first drive "+car.boat_id)
 			check(car._visual.get_node("DriverSeat").position.distance_to(car._pilot_seat)<.001
 				and car._visual.get_node("FrontSeat").position.distance_to(car._passenger_seats[0])<.001,
 				"Front seats match the model "+car.boat_id)
+			if car.vehicle_kind=="pickup":
+				check(car._visual.get_node("RearDriverSeat").position.distance_to(car._passenger_seats[1])<.001
+					and car._visual.get_node("RearFrontSeat").position.distance_to(car._passenger_seats[2])<.001,
+					"Both rear passengers fit the extended cab")
 		if not output.is_empty():
 			camera.make_current()
 			camera.fov = 29
@@ -515,7 +541,7 @@ func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
 			var start: Vector3 = car.position
 			var rest: float = car._speedometer.rotation.z
 			car.accept_input(1,Vector4(.55,.24,0,0))
-			for i in 65:
+			for i in 150:
 				car.simulate(STEP)
 			car._attach_pilot()
 			await _frame(car.boat_id+"_driver")
@@ -531,6 +557,53 @@ func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
 			_key(actor,KEY_F)
 			check(actor.rowing_boat==null,"Brake and exit "+car.boat_id)
 
+func _ford(world: World, actor: Pilot, camera: Camera3D, panel: Instruments) -> void:
+	var car: CivilCar = world.ground_vehicles.vega_2
+	car.set_physics_process(false)
+	var site := Vector3(9,0,385)
+	var at := site+Vector3.BACK*14
+	at.y = world._get_ground_height(at)+.02
+	car.global_transform = Transform3D(Basis.IDENTITY,at)
+	actor.position = car.to_global(Truck.DOORS[0])
+	world._update_forest_visibility()
+	await physics_frame
+	_key(actor,KEY_F)
+	check(actor.rowing_boat==car,"Board pickup on the river bank")
+	if actor.rowing_boat!=car:
+		return
+	_key(actor,KEY_6)
+	actor._boat_prompt_timer = 0
+	car.accept_input(1,Vector4(.5,0,0,0))
+	for i in 450:
+		car.simulate(STEP)
+		if car.position.z < site.z:
+			break
+	car._attach_pilot()
+	camera.make_current()
+	camera.fov = 33
+	camera.position = car.position+Vector3(9,3.1,-9)
+	camera.look_at(car.hull_center())
+	await _frame("vega_ford")
+	check(car._wading and "km/h" in panel._status and panel._status==car.passenger_prompt(),
+		"The driver sees the current ford speed")
+	# Only the first burst keeps the name WaterSplash. It can expire while
+	# the later bursts are still being rendered at all four tyre contacts.
+	var sprays := world.find_children("*","GPUParticles3D",false,false)
+	for wheel: Vector3 in car._contacts:
+		var contact := car.to_global(wheel*Truck.UNIT)
+		contact.y = car._water_level(contact)
+		check(sprays.any(func(s): return s.emitting and s.global_position.distance_to(contact)<.1),
+			"Water thrown at the submerged tyre "+str(contact))
+	for i in 320:
+		car.simulate(STEP)
+	car.accept_input(1,Vector4(0,0,0,1))
+	for i in 80:
+		car.simulate(STEP)
+	car._attach_pilot()
+	_key(actor,KEY_F)
+	check(not car._wading and car.position.z<site.z-10 and actor.rowing_boat==null,
+		"Drive out and dismount on the dry opposite bank")
+
 func _camper(van: CivilCar,actor: Pilot) -> void:
 	check(not van._kit.visible and van._door.position.is_zero_approx(),"Unconverted cargo bay")
 	van.fuel = 0.0
@@ -542,8 +615,9 @@ func _camper(van: CivilCar,actor: Pilot) -> void:
 	var door := van._door as MeshInstance3D
 	check(van.fuel==van.fuel_capacity and van.camper and van._kit.visible and van._door.position.z>1,
 		"R fills the tank; C installs furniture and opens the side door")
-	check((door.transform*door.get_aabb()).position.y>van._wheels[3].position.y+van._wheel_radius,
-		"Sliding panel clears the rear tyre")
+	var tyre := van._wheels[3] as MeshInstance3D
+	check((door.transform*door.get_aabb()).position.x > (tyre.transform*tyre.get_aabb()).end.x,
+		"Sliding panel passes outside the rear tyre")
 	_key(actor,KEY_B)
 	await _frame("bunk")
 	var skel: Skeleton3D = actor._find_skeleton(actor.third_person_model)

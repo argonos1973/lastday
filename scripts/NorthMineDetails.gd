@@ -39,12 +39,6 @@ static func show_pile(root: Node3D, quantity: int) -> void:
 func build(world, tiles: Array) -> void:
 	_site = world.get_node("NorthMine")
 	var material := Caves.stone_material(world,Vector2(Pass.FACES[2].x,Pass.FACES[2].z))
-	var mineral := ShaderMaterial.new()
-	mineral.shader = load("res://shaders/mine_stone.gdshader")
-	for channel in ["rock_albedo","granite_albedo"]:
-		mineral.set_shader_parameter(channel,material.get_shader_parameter(channel))
-	for part in ["PitVein","PitScree"]:
-		Sites.Art.mesh(part).surface_set_material(0,mineral)
 	for mesh: ArrayMesh in tiles:
 		var stone := MeshInstance3D.new()
 		stone.name = "Tejo"
@@ -72,15 +66,9 @@ func build(world, tiles: Array) -> void:
 	for i in Pass.DRIVES.size():
 		_dress_drive(Pass.sets(Pass.DRIVES[i]),i)
 	for room: Vector3 in Pass.ROOMS:
-		var chain := MeshInstance3D.new()
-		var bar := BoxMesh.new()
-		bar.size = Vector3(.046,4.7,.046)
-		chain.mesh = bar
-		chain.position = room+Vector3.UP*6.99
-		chain.material_override = MaterialFactory.make_material(Color(.14,.13,.12),true)
-		chain.visibility_range_end = 95
-		_site.add_child(chain)
-		_lantern(room+Vector3.UP*4.32,Color("a3e1ee") if room in Pass.LEVELS else Color("ffc27b"),12.0)
+		var hook := room+Vector3.UP*4.32
+		Sites.Art.place(_site,"PitChain",hook,0,112)
+		_lantern(hook,Color("a3e1ee") if room in Pass.LEVELS else Color("ffc27b"),12.0)
 	for i in Pass.FACES.size():
 		var frame := Pass.vein_frame(i)
 		var bracket := Sites.Art.place(_site,"PitSurvey",frame.origin,frame.basis.get_euler().y,95)

@@ -96,7 +96,10 @@ func run():
 	quit(1 if errors else 0)
 
 func _check_bot_and_vehicle_cover(world) -> void:
-	world._create_road_vehicle_colliders()
+	world.net = root.get_node("NetworkManager")
+	world.net.is_dedicated_server = true
+	world.net.is_host = true
+	world._spawn_parked_vehicles()
 	var manager := BotManager.new()
 	world.add_child(manager); manager.world = world
 	var shooter := Node3D.new(); world.add_child(shooter)
@@ -117,8 +120,8 @@ func _check_bot_and_vehicle_cover(world) -> void:
 	var b := {"proxy": shooter, "bot_id": 901, "held_item": "Lanza", "anim": "idle", "health": 100.0, "energy": 100.0}
 	await physics_frame
 	await physics_frame
-	for car_name in ["JunkCarCollision0", "ScrapBarricadeCarCollision"]:
-		var car: Node3D = world.get_node(car_name)
+	for car_name in ["vega_2", "senda_2"]:
+		var car: Node3D = world.vessel_by_id(car_name)
 		var side := car.basis.x
 		shooter.global_position = car.global_position - side * 8.0
 		victim.global_position = car.global_position + side * 3.0

@@ -2,6 +2,7 @@ extends RefCounted
 ## Low curled leaves supplement the canopy texture at walking distance.
 const Cache := preload("res://scripts/CloudLitterCache.gd")
 const Graphics := preload("res://scripts/GraphicsSettings.gd")
+const Art := preload("res://scripts/Heritage.gd")
 
 # Only the offline baker and small reference scenes need all cells at once.
 static func build(world: Node3D, trees: Array) -> void:
@@ -41,33 +42,15 @@ static func _add_batch(world: Node3D, key: Vector2i, mesh: Mesh, distance: float
 
 ## The mainland cache and western drifts use the same seven-leaf cluster.
 ## Keep the material on the mesh: cached transforms and tints stay unchanged.
-static func leaf_mesh() -> ArrayMesh:
+static func leaf_mesh() -> Mesh:
+	var mesh := Art.mesh("prado", "Hojarasca")
+	if mesh.surface_get_material(0) is ShaderMaterial:
+		return mesh
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/forest_floor_card.gdshader")
 	material.set_shader_parameter("leaf_card", load("res://assets/external/polyhaven/forest_floor/scattered_leaves.webp"))
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(material)
-	for i in 7:
-		var spin := Basis(Vector3.UP, i * 2.4)
-		var run := .11 + sin(i * 6.8) * .028
-		# The cached ground probe is 18 mm above the supporting triangle.
-		var offset := spin * Vector3(.054 * sqrt(i), -.012 + .002 * (i % 3), .016)
-		var cell := Vector2(i % 4, i / 4)
-		var tone := Color(.81, .89, .72).lerp(Color(.52, .48, .41), float(i) / 6.0)
-		for k in 2:
-			for j in 2:
-				for uv: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1)]:
-					var coord := (uv + Vector2(k, j)) * .5
-					var side := coord.x - .5
-					var curl := .03 * absf(side) * (.6 + sin(i) * .4) + .018 * pow(1.0 - coord.y, 2.0)
-					var point := Vector3(side * run * .49, curl, (coord.y - .5) * run)
-					st.set_normal(spin * Vector3(-side * .72, 1.0, .45 * (1.0 - coord.y)).normalized())
-					st.set_color(tone * lerpf(.51, 1.12, smoothstep(.0, .018, curl)))
-					st.set_uv((cell + coord) * Vector2(.25, .50))
-					st.add_vertex(spin * point + offset)
-	st.index()
-	return st.commit()
+	mesh.surface_set_material(0, material)
+	return mesh
 
 # Only 55 m of curled leaves are visible. Index each source against every
 # 16 m cell its 4 m crown can reach, preserving the original tree order.
@@ -82,7 +65,7 @@ const PREFETCH_RADIUS := WARM_RADIUS + 24.0
 const RELEASE_RADIUS := PREFETCH_RADIUS + 24.0
 
 var _world: Node3D
-var _mesh: ArrayMesh
+var _mesh: Mesh
 var _clusters: int
 var _distance: float
 var _sources := {}

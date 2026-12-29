@@ -116,11 +116,84 @@ func run() -> void:
 	var joint := Banks.create(world, Vector3.ZERO, Vector2(30,8), 0)
 	check(joint.get_child_count() == 0, "Overlapping water at a junction suppresses bank props")
 	world.free()
+	await shore_regression()
 	await harvest_regression()
 	if errors == 0:
 		print("PASS: varied grounded banks, clear approaches, cuttable shrubs, observer depletion and saved cuts")
 	print("RIVERBANK_ERRORS=",errors)
 	quit(1 if errors else 0)
+
+func shore_regression() -> void:
+	var server := HarvestWorld.new()
+	root.add_child(server)
+	server.river_segments_data = server._default_river_segments()
+	server._create_river_ground(false)
+	server._create_lake_granite_shore(server.RiverCourse.LAKE, server.RiverCourse.LAKE_SIZE, 0, true)
+	var shapes := {}
+	for rock: Node3D in server.find_children("LakeGranite*", "Node3D", false, false):
+		var col := rock.find_children("*", "CollisionShape3D", true, false)[0] as CollisionShape3D
+		shapes[rock.name] = col.global_transform * col.shape.get_faces()
+	check(not shapes.is_empty() and server.find_children("*", "VisualInstance3D", true, false).is_empty(),
+		"Dedicated lake has granite collision without visuals")
+	server.free()
+	var world := HarvestWorld.new()
+	root.add_child(world)
+	world.river_segments_data = world._default_river_segments()
+	world._road_segments = world._generate_road_segments()
+	world._create_river_ground(true)
+	var state := world._world_rng.state
+	world._create_lake_granite_shore(world.RiverCourse.LAKE, world.RiverCourse.LAKE_SIZE, 0)
+	for rock: Node3D in world.find_children("LakeGranite*", "Node3D", false, false):
+		var mi := rock.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+		var col := rock.find_children("*", "CollisionShape3D", true, false)[0] as CollisionShape3D
+		var visible_faces := mi.global_transform * mi.mesh.get_faces()
+		check(shapes.get(rock.name) == visible_faces and col.global_transform * col.shape.get_faces() == visible_faces,
+			"Lake collision differs from the visible scan: " + str(rock.name))
+		shapes.erase(rock.name)
+	check(shapes.is_empty(), "Unexpected lake blockers on dedicated server")
+	world._cover_ground.reserve(world)
+	await physics_frame
+	await physics_frame
+	# The centre of each 30 cm cell is clear but the root touches the lip.
+	for edge in [Vector3(303.7291, 0, -330.0093), Vector3(301.7921, 0, -282.9844)]:
+		edge.y = world._cover_surface_y(edge)
+		check(world._cover_ground.bare_rock(world, edge), "Missed granite lip at " + str(edge))
+	var bodies := world.find_children("*", "CollisionObject3D", true, false).size()
+	await world.CityExpansion._ford(world)
+	for segment: Dictionary in world.river_segments_data:
+		world._scatter_shore_props(segment.center, segment.size, segment.yaw)
+	await world._flush_prop_batches()
+	check(world._world_rng.state == state, "Shore dressing leaves the gameplay RNG alone")
+	check(world.find_children("*", "CollisionObject3D", true, false).size() == bodies,
+		"Decorative gravel and wood must not add client-only obstacles at the ford")
+	var branches := {}
+	var stones := 0
+	var ungrounded := 0
+	var wrong_material := 0
+	var bark := world.ForestDeadwood.mesh().surface_get_material(0) as BaseMaterial3D
+	for node: MultiMeshInstance3D in world.find_children("ShorePropMM_*","MultiMeshInstance3D",false,false):
+		var mm := node.multimesh
+		var path := mm.mesh.resource_path.get_slice("::",0)
+		var wood := path in world.SHORE_DRIFTWOOD
+		var mat := node.material_override as BaseMaterial3D
+		if not mat or not mat.albedo_texture or not mat.normal_texture or (mat == bark) != wood:
+			wrong_material += 1
+		if not wood:
+			stones += mm.instance_count
+			continue
+		branches[path] = int(branches.get(path,0)) + mm.instance_count
+		var half := mm.mesh.get_aabb().size.x * .5
+		for i in mm.instance_count:
+			var t := node.global_transform * mm.get_instance_transform(i)
+			for sign_x: int in [-1, 0, 1]:
+				var p := t.origin + t.basis.x * (half * sign_x)
+				if absf(p.y - world._cover_surface_y(p)) > .025 or world.get_river_depth_at(p) > .01:
+					ungrounded += 1
+	print("SHORE wood=", branches, " stones=", stones, " materials=", wrong_material, " unsupported=", ungrounded)
+	check(branches.size() == 2 and stones > 0, "Both branch scans and stones reach the renderer")
+	check(wrong_material == 0, "Shore meshes keep their own photographic colour and normal maps")
+	check(ungrounded == 0, "Both ends of the driftwood rest on dry bank triangles")
+	world.free()
 
 func harvest_world(depleted: Array = []) -> HarvestWorld:
 	var world := HarvestWorld.new()

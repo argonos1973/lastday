@@ -145,7 +145,6 @@ def south_valley(sea):
         "city": [cx+x, cz+z, cx+x+w, cz+z+h],
         "road": sample_road(gd_const(valley, "ROAD")),
         "width": 2 * gd_const(valley, "HALF_WIDTH"),
-        "drives": gd_const(valley, "DRIVES"),
         "groves": gd_const(valley, "GROVES"),
         "ridges": ridges,
         "farms": farms,
@@ -238,6 +237,7 @@ def main():
     sea = frontier["sea"]
     west, north = sea[:2]
     south = south_valley(sea)
+    south["drives"] = frontier["drives"]
     # EastCoast.shore_x is sampled by Godot across both former limits.
     shore = frontier["shore"]
     if shore[0][1] != north or shore[-1][1] != sea[3] or sea[3] != frontier["plains"]["bounds"][3]:

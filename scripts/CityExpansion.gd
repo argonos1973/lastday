@@ -67,6 +67,9 @@ static func create(world: Node3D, server: bool) -> Node3D:
   var building:Node3D=district.load_building(i)
   if interiors != null:
    interiors.register_interior(building.get_node("Interior"))
+   # The shop's wider entrance leaves room for a frame only beyond the window.
+   var mount := Vector3(5.1,1.82,5.81) if BLOCK.BUILDINGS[i].has("asset") else Vector3(1.85,1.82,5.75)
+   world.refuge_map.hang(building,mount,PI,1.02)
   var door:Door=building.get_node(str(BLOCK.BUILDINGS[i].id)+"_door")
   var footprint:Vector2=BLOCK.BUILDINGS[i].get("footprint",Vector2(6,6))
   var yaw:float=float(BLOCK.BUILDINGS[i].get("yaw",0.0))
@@ -99,7 +102,6 @@ static func create(world: Node3D, server: bool) -> Node3D:
   await _ford(world)
   await world.get_tree().process_frame
   await _road_grass(world)
-  # Cars and plaza are shared with dedicated-server collision setup.
  return district
 
 ## Dress the shallow road crossing with gravel and stones on its bed and banks.
@@ -116,7 +118,8 @@ static func _ford(world: Node3D) -> void:
   z += 0.5
  if wet0 < 0.0:
   return
- var rng: RandomNumberGenerator = world._world_rng
+ var rng := RandomNumberGenerator.new()
+ rng.seed = GameConst.WORLD_SEED ^ 0x464F5244
  var z0 := wet0 - 8.5
  var z1 := wet1 + 8.5
  var rows := 36
@@ -157,15 +160,14 @@ static func _ford(world: Node3D) -> void:
    var xx := CENTER.x + side * rng.randf_range(3.3, 5.8)
    var zz: float = zw + rng.randf_range(-1.6, 1.6)
    var pos := Vector3(xx, 0.0, zz)
-   pos.y = world._road_ground_y(xx, zz) + 0.01
+   # Only dress the dry fringe. The shared riverbed is the sole support
+   # for wheels and feet; individual gravel chips must not stop a vehicle.
+   if world._is_on_road(pos) or world.get_river_depth_at(pos) > 0.0:
+    continue
    if rng.randf() < 0.55:
-    world._try_instance_external_scene(NodeUtils.shuffled_paths(world.SHORE_PEBBLES, rng), "ShorePebblePatch", pos, Vector3.ONE * rng.randf_range(0.6, 1.15), Vector3(0, rng.randf_range(0, 360), 0), false, 0.0)
+    world._create_river_pebble_cluster(pos)
    else:
-    var before_cnt := world.get_child_count()
-    var sc := rng.randf_range(0.22, 0.40)
-    if world._try_instance_external_scene(NodeUtils.shuffled_paths(world.SHORE_FLATSTONES, rng), "FordStone", pos, Vector3(sc, sc * 0.7, sc), Vector3(0, rng.randf_range(0, 360), 0), false, 0.0):
-     if world.get_child_count() > before_cnt and world.has_method("_add_rock_collision"):
-      world._add_rock_collision(world.get_child(world.get_child_count() - 1))
+    world._create_shore_stone(pos)
 
 # Same verge grass as Main._create_road: tufts fading outward from both edges,
 # queued into the shared grass MultiMesh batches before they flush.
@@ -217,7 +219,8 @@ static func _verge_grass(world: Node3D, rng: RandomNumberGenerator, base: Color,
 static func _verge_tuft(world: Node3D, rng: RandomNumberGenerator, pos: Vector3, base: Color, varc: Color, t: float) -> void:
  var streetscape := preload("res://scripts/CityStreetscape.gd")
  if streetscape.on_pavement(pos,0.0) or near_building(pos,0.4) or world._is_near_river(pos,2.0): return
- for car in streetscape.CAR_POSITIONS:
-  if Vector2(pos.x,pos.z).distance_squared_to(Vector2(streetscape.ORIGIN.x+car.x,streetscape.ORIGIN.z+car.z))<6.8: return
+ for bay in streetscape.PARKING:
+  var offset:Vector3 = pos - streetscape.ORIGIN - bay[1]
+  if absf(offset.x) < 1.8 and absf(offset.z) < 3.8: return
  pos.y = world._get_exact_ground_y(pos.x,pos.z)+0.02
  world._queue_grass_instance(pos,rng.randf_range(0.15,0.35)*(1.0-t),rng.randf_range(0.18,0.38),base.lerp(varc,rng.randf()).darkened(rng.randf_range(0.0,0.12)))

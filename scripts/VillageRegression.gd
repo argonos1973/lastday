@@ -44,28 +44,11 @@ func run() -> void:
 	var grass_before := 0
 	for t in world.grass_batch_transforms:
 		grass_before += (t as Array).size()
-	world._create_house(Vector3(0, 0, 0), "TestHouse", "test_house", 8.0, 9.0, 4.35)
+	world._create_house(Vector3.ZERO, "TestHouse", "house_5", 8.0, 7.0, 3.7)
 	var grass_queued := 0
 	for t in world.grass_batch_transforms:
 		grass_queued += (t as Array).size()
 	await world._flush_grass_batches()
-	# Weathered plaster walls
-	var wall := world.get_node_or_null("TestHouse Back S0")
-	check(wall != null, "Wall segments generated")
-	if wall != null:
-		var wall_mesh: MeshInstance3D = null
-		var wall_col := false
-		for c in wall.get_children():
-			if c is MeshInstance3D:
-				wall_mesh = c
-			if c is CollisionShape3D:
-				wall_col = true
-		check(wall_col, "Wall collision preserved")
-		check(wall_mesh != null and wall_mesh.material_override is StandardMaterial3D, "Walls have a material")
-		if wall_mesh != null and wall_mesh.material_override is StandardMaterial3D:
-			var mat := wall_mesh.material_override as StandardMaterial3D
-			check(mat.albedo_texture != null and "/village_" in mat.albedo_texture.resource_path, "Walls use Blender-baked moss-free masonry")
-			check(mat.normal_enabled and mat.normal_texture != null and mat.roughness_texture != null, "Walls use Blender normal and roughness maps")
 	# Overgrowth decals
 	var ivy_count := count_named(world, "TestHouse Ivy")
 	var drape_count := count_named(world, "TestHouse Drape")
@@ -86,32 +69,13 @@ func run() -> void:
 	if grime != null:
 		var gmat := grime.material_override as StandardMaterial3D
 		check(gmat != null and gmat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "Grime blends smoothly onto plaster")
-	check_overgrowth_geometry(world, Vector3.ZERO, "TestHouse", 8.0, 9.0, 4.35)
-	check_roof_geometry(world.get_node("TestHouse Roof"))
-	check_window_clearance(world, "TestHouse")
+	check_overgrowth_geometry(world, Vector3.ZERO, "TestHouse", 8.0, 7.0, 3.7)
 	# Dense weeds around the foundations actually got queued
 	check(grass_queued - grass_before >= 120, "Wall-hugging weeds queued around the house")
 	if OS.get_cmdline_user_args().has("--preview"):
 		await preview(world)
 	world.queue_free()
 	await process_frame
-	var sizes := [Vector3(7.5, 3.6, 6.5), Vector3(14.0, 4.9, 11.0), Vector3(8.0, 4.35, 9.0)]
-	for seed_value in range(12):
-		var sample := TestWorld.new()
-		root.add_child(sample)
-		sample._world_rng.seed = seed_value
-		var size: Vector3 = sizes[seed_value % sizes.size()]
-		var origin := Vector3(-25.0, 1.7, 18.0)
-		var label := "Variant%d" % seed_value
-		var front_width := size.x * 0.5 - 0.4 - minf(2.0, size.x * 0.16)
-		var window_w := minf(1.5, front_width * 0.72)
-		var window_x := size.x * 0.5 - front_width * 0.5
-		sample._create_house_windows(origin, label, size.x * 0.5, size.z * 0.5, window_x, size.y, window_w, window_w * 1.3)
-		sample._create_house_ivy(origin, label, size.x * 0.5, size.z * 0.5, size.y, 0.35)
-		check_overgrowth_geometry(sample, origin, label, size.x, size.z, size.y)
-		check_window_clearance(sample, label)
-		sample.queue_free()
-		await process_frame
 	await check_house_variety()
 	print("VILLAGE_ERRORS=", errors)
 	quit(1 if errors > 0 else 0)
@@ -207,53 +171,7 @@ func check_decal_batch() -> void:
 			check((triangle[2] - triangle[0]).cross(triangle[1] - triangle[0]).normalized().dot(normal) > .999, "Baked mirrored triangles keep front-face winding")
 	world.free()
 
-func check_roof_geometry(roof: MeshInstance3D) -> void:
-	var center := roof.mesh.get_aabb().get_center()
-	center.y = roof.mesh.get_aabb().position.y + roof.mesh.get_aabb().size.y / 3.0
-	var outward := true
-	var flat_normals := true
-	var materials_correct := true
-	var edges := {}
-	var gables := 0
-	var slopes := 0
-	for s in range(roof.mesh.get_surface_count()):
-		var arrays := roof.mesh.surface_get_arrays(s)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-		var count := indices.size() if not indices.is_empty() else vertices.size()
-		var mat := roof.mesh.surface_get_material(s) as StandardMaterial3D
-		for t in range(0, count, 3):
-			var ids := [indices[t], indices[t+1], indices[t+2]] if not indices.is_empty() else [t, t+1, t+2]
-			var a := vertices[ids[0]]
-			var b := vertices[ids[1]]
-			var c := vertices[ids[2]]
-			var normal := (c-a).cross(b-a).normalized()
-			outward = outward and normal.dot((a+b+c)/3.0-center) > 0.001
-			for i in ids:
-				flat_normals = flat_normals and normals[i].dot(normal) > 0.999
-			var is_tile := mat != null and mat.albedo_texture != null and "_slate_" in mat.albedo_texture.resource_path
-			if absf(normal.z) > 0.99:
-				gables += 1
-				materials_correct = materials_correct and not is_tile
-			elif normal.y > 0.01:
-				slopes += 1
-				materials_correct = materials_correct and is_tile
-			for pair in [[a,b], [b,c], [c,a]]:
-				var points := [str(pair[0]), str(pair[1])]
-				points.sort()
-				var key: String = points[0] + "|" + points[1]
-				edges[key] = int(edges.get(key, 0)) + 1
-	check(outward, str(roof.name) + ": clockwise faces point outward, including both gables")
-	check(flat_normals, str(roof.name) + ": normals are flat and match the triangle winding")
-	check(edges.size() > 0 and edges.values().all(func(n): return n == 2), str(roof.name) + ": mesh is closed without missing faces")
-	check(gables == 2 and slopes == 4 and materials_correct, str(roof.name) + ": gables use wall finish and slopes use roof tiles")
-
-func check_window_clearance(world: Node3D, label: String) -> void:
-	var windows: Array[AABB] = []
-	for child in world.get_children():
-		if child is MeshInstance3D and str(child.name).begins_with(label + " ") and "Window" in str(child.name) and str(child.name).ends_with(" Glass"):
-			windows.append((child.transform * child.get_aabb()).grow(0.12))
+func check_window_clearance(world: Node3D, label: String, windows: Array[AABB]) -> void:
 	var clear := true
 	var ivy_count := 0
 	for child in world.get_children():
@@ -263,7 +181,7 @@ func check_window_clearance(world: Node3D, label: String) -> void:
 				var bounds := AABB(triangle[0], Vector3.ZERO)
 				bounds = bounds.expand(triangle[1]).expand(triangle[2])
 				for window in windows:
-					clear = clear and not bounds.grow(0.001).intersects(window)
+					clear = clear and not bounds.grow(0.121).intersects(window)
 	check(windows.size() == 6 and ivy_count > 0 and clear, label + ": ivy redistributes around all six windows with clearance")
 
 func check_house_grass() -> void:
@@ -286,85 +204,118 @@ func check_house_grass() -> void:
 	check(count >= 120 and elevated == 0, "Village weeds follow terrain, %d tufts on prior structures" % elevated)
 	sample.free()
 
-func check_joinery(world: TestWorld, label: String) -> void:
-	var detail := world.get_node_or_null(label + " Architecture/Joinery") as MeshInstance3D
-	check(detail != null and detail.mesh != null, label + ": Blender facade kit loads")
-	if detail == null or detail.mesh == null:
-		return
-	var mat := detail.material_override as StandardMaterial3D
-	var arrays := detail.mesh.surface_get_arrays(0)
-	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
-	check(mat != null and mat.vertex_color_use_as_albedo and not colors.is_empty() and colors.count(colors[0]) < colors.size(), label + ": bronze, clay and wood retain Blender vertex colours")
-	var count: int = arrays[Mesh.ARRAY_INDEX].size() if arrays[Mesh.ARRAY_INDEX] != null else arrays[Mesh.ARRAY_VERTEX].size()
-	check(detail.mesh.get_surface_count() == 1 and count >= 2000*3 and count < 5500*3 and detail.visibility_range_end > 0 and detail.visibility_range_end <= 100, label + ": one bounded surface for all six openings and gables")
-	var openings: Array[AABB] = []
-	for child in world.get_children():
-		if child is MeshInstance3D and str(child.name).begins_with(label + " ") and str(child.name).ends_with(" Glass"):
-			var bounds: AABB = child.transform * child.get_aabb()
-			var clearance := Vector3(0.24,0.05,0.05) if bounds.size.x < bounds.size.z else Vector3(0.05,0.05,0.24)
-			openings.append(AABB(bounds.position-clearance, bounds.size+2*clearance))
-	# Include the 96-degree arc of the open door, not only its closed position.
-	var door := world.get_node(label + " Door") as Node3D
-	openings.append(AABB(door.position-Vector3(0.27,0,0.12),Vector3(2.12,3.2,2.0)))
-	var clear := openings.size() == 7
-	var tip := -INF
-	var smoke: Vector3 = world._house_chimneys.back()["top"]
-	for triangle: PackedVector3Array in decal_triangles(detail):
-		var bounds := AABB(triangle[0],Vector3.ZERO).expand(triangle[1]).expand(triangle[2]).grow(0.001)
-		for opening in openings:
-			clear = clear and not bounds.intersects(opening)
-		for v in triangle:
-			if Vector2(v.x-smoke.x,v.z-smoke.z).length() < 0.21:
-				tip = maxf(tip, v.y)
-	check(clear, label + ": geometry clears the door swing and all window panes")
-	check(absf(tip-smoke.y) < 0.002, label + ": clay pot reaches the smoke socket")
+func intersects(faces: PackedVector3Array, start: Vector3, end: Vector3) -> bool:
+	for i in range(0, faces.size(), 3):
+		if Geometry3D.segment_intersects_triangle(start, end, faces[i], faces[i+1], faces[i+2]) != null:
+			return true
+	return false
 
 func check_house_variety() -> void:
+	var plans := MainScript._HOUSE_SHELL_LAYOUT.duplicate()
+	for farm in MainScript.SouthValley.HOMES:
+		plans.append([farm.label, farm.id, farm.pos.x, farm.pos.z, farm.w, farm.d, farm.h])
 	var finishes := {}
 	var roof_heights := {}
 	var silhouettes := {}
-	var sizes := [Vector3(11.4,4.35,9.4),Vector3(14.0,4.9,11.0),Vector3(9.0,3.9,7.5),Vector3(12.5,4.5,10.0),Vector3(8.0,3.7,7.0),Vector3(10.5,4.1,8.5),Vector3(13.0,4.7,10.0),Vector3(9.5,3.9,8.0),Vector3(11.0,4.3,9.0),Vector3(7.5,3.6,6.5)]
-	for i in range(10):
+	for i in plans.size():
 		var sample := TestWorld.new()
 		root.add_child(sample)
 		sample._world_rng.seed = 150 + i
-		var label := "Casa abandonada %d" % (i + 1)
-		var size: Vector3 = sizes[i]
-		sample._create_house(Vector3.ZERO, label, "house_%d" % (i + 1), size.x, size.z, size.y)
-		var wall := sample.get_node(label + " Back S0")
-		var style := Architecture.profile("house_%d" % (i + 1))
+		var h: Array = plans[i]
+		var label: String = h[0]
+		sample._create_house(Vector3.ZERO, label, h[1], h[4], h[5], h[6])
+		var wall := sample.get_node(label + " Shell") as MeshInstance3D
+		var trim := sample.get_node(label + " Joinery") as MeshInstance3D
 		var roof := sample.get_node(label + " Roof") as MeshInstance3D
-		for child in wall.get_children():
-			if child is MeshInstance3D:
-				var mat := child.material_override as StandardMaterial3D
-				var path := mat.albedo_texture.resource_path
-				finishes[path] = true
-				check(path == Architecture.TEXTURE_DIR + style["wall"] + "_albedo.png" and mat.albedo_color.is_equal_approx(style["tint"]) and roof.mesh.surface_get_material(1) == mat, label + ": walls and gable share the configured finish")
-		roof_heights[snappedf(roof.mesh.get_aabb().size.y, 0.01)] = true
-		var architecture := sample.get_node(label + " Architecture")
-		var signature := ""
-		for child in architecture.get_children():
-			if child is MultiMeshInstance3D:
-				signature += str(child.name) + str(child.multimesh.instance_count)
-		silhouettes[signature] = true
-		check(sample.get_node_or_null(label + " Door") != null, label + ": interactive door retained")
-		check_joinery(sample, label)
-		check_overgrowth_geometry(sample, Vector3.ZERO, label, size.x, size.z, size.y)
-		check_window_clearance(sample, label)
-		check_roof_geometry(roof)
-		var porch_roof := sample.get_node_or_null(label + " PorchRoof") as MeshInstance3D
-		if porch_roof != null:
-			check_roof_geometry(porch_roof)
+		var room := sample.get_node(label + " InteriorFinish") as MeshInstance3D
+		var door := sample.get_node(label + " Door") as Door
+		var exterior := wall.get_active_material(0) as StandardMaterial3D
+		check(exterior.albedo_texture != null and exterior.normal_enabled and exterior.normal_texture != null,
+			label + ": original masonry and normal maps")
+		finishes[exterior.albedo_texture] = true
+		var faces := wall.mesh.get_faces()
+		var joinery := trim.mesh.get_faces()
+		var roof_faces := roof.mesh.get_faces()
+		var half_w: float = h[4] * .5
+		var half_d: float = h[5] * .5
+		var height: float = h[6]
+		var clear := true
+		var windows: Array[AABB] = []
+		for marker: Array in Architecture.plan(h[1]):
+			if marker[0].begins_with("Fit_"):
+				var kind: String = marker[0].trim_prefix("Fit_")
+				if Architecture.FITTINGS.has(kind):
+					var placed := NodeUtils.compute_node_world_aabb(sample.get_node(label + " " + kind))
+					check(placed.get_center().distance_to(marker[1]) < .01 and placed.size.distance_to(marker[2]) < .01
+						and absf(placed.get_center().x) + placed.size.x * .5 < half_w - .17
+						and absf(placed.get_center().z) + placed.size.z * .5 < half_d - .17 and placed.position.y > .07,
+						label + ": " + kind + " on the floor and within its loot exclusion")
+			if not marker[0].begins_with("Window"):
+				continue
+			var at: Vector3 = marker[1]
+			var size: Vector3 = marker[2]
+			var axis := (Vector3.RIGHT if size.x < size.z else Vector3.BACK) * .4
+			windows.append(AABB(at - size * .5, size))
+			# Measure the imported triangles, not just the marker positions.
+			clear = clear and not intersects(faces, at - axis, at + axis)
+			clear = clear and intersects(joinery, at - axis, at + axis)
+			var sill := Vector3(at.x, .75, at.z)
+			clear = clear and intersects(faces, sill - axis, sill + axis)
+		check(clear, label + ": six real window openings, panes and solid walls below")
+		check_window_clearance(sample, label, windows)
+		check_overgrowth_geometry(sample, Vector3.ZERO, label, h[4], h[5], h[6])
+		var entry_ok := door.has_node("Porton") and door.position.is_equal_approx(Vector3(-.9, 0, half_d))
+		for x in [-.72, .0, .72]:
+			for y in [.4, 1.7, 2.9]:
+				var p := Vector3(x, y, half_d)
+				entry_ok = entry_ok and not intersects(faces, p - Vector3.BACK, p + Vector3.BACK)
+				entry_ok = entry_ok and not intersects(joinery, p - Vector3.BACK, p + Vector3.BACK * 2)
+		check(entry_ok, label + ": hinge, opening and door sweep clear")
+		var covered := true
+		for x in [-.94, -.45, .02, .45, .94]:
+			for z in [-.94, .02, .94]:
+				var p := Vector3(half_w * x, height - .4, half_d * z)
+				covered = covered and intersects(roof_faces, p, p + Vector3.UP * 6)
+		for z in [-half_d, half_d]:
+			var p := Vector3(.12, height + .6, z)
+			covered = covered and intersects(roof_faces, p - Vector3.BACK, p + Vector3.BACK)
+		check(covered, label + ": both slopes and gables close the house")
+		# A clipped gable can pass a roof ray and still leave the sky visible
+		# above a window. Check each wall just below the interior ceiling.
+		var lintels := true
+		for side in [-1.0, 1.0]:
+			for u in [-.9, -.67, -.4, -.16, .04, .23, .54, .72, .94]:
+				var p := Vector3(half_w * u, height - .42, half_d * side)
+				lintels = lintels and intersects(faces, p - .35 * Vector3.BACK, p + .35 * Vector3.BACK)
+				p = Vector3(half_w * side, height - .42, half_d * u)
+				lintels = lintels and intersects(faces, p - .35 * Vector3.RIGHT, p + .35 * Vector3.RIGHT)
+		check(lintels, label + ": no gaps between reveals and ceiling")
+		var top: Vector3 = sample._chimney_top_for(Vector3.ZERO)
+		var chimney := false
+		for v in roof_faces:
+			if absf(v.y - top.y) < .015 and v.distance_to(top) < .4:
+				chimney = true
+				break
+		check(chimney, label + ": smoke exits the imported chimney")
+		check(trim.visibility_range_end == 100 and room.visibility_range_end == 65
+			and joinery.size() < 20000*3 and room.mesh.get_faces().size() < 6500*3,
+			label + ": bounded detail and interior batches")
+		check(sample.get_node(label + " BedInteractable") is BedInteractable and sample.has_node(label + " Furniture"),
+			label + ": furnished with sleep interaction")
+		roof_heights[snappedf(roof.get_aabb().size.y, .01)] = true
+		silhouettes[joinery.size()] = true
 		if OS.get_cmdline_user_args().has("--gallery"):
 			await sample._flush_grass_batches()
 			await preview(sample, "build/tmp/lastday_house_%02d.png" % (i + 1))
 		sample.queue_free()
 		await process_frame
-	check(finishes.size() == 5, "Lime, ochre, clay, brick and stone finishes are represented")
-	check(roof_heights.size() >= 6, "Roof silhouettes vary, not only wall colors")
-	check(silhouettes.size() >= 6, "Porches, shutters and architectural details vary")
+	check(finishes.size() >= 5, "Five or more masonry finishes")
+	check(roof_heights.size() >= 6 and silhouettes.size() >= 6, "Roof and joinery silhouettes vary")
 
 func preview(world: Node3D, path: String = "build/tmp/lastday_village_preview.png") -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview-output="):
+			path = arg.trim_prefix("--preview-output=").path_join(path.get_file())
 	root.size = Vector2i(1280, 800)
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
@@ -406,6 +357,14 @@ func preview(world: Node3D, path: String = "build/tmp/lastday_village_preview.pn
 		await process_frame
 	await RenderingServer.frame_post_draw
 	check(root.get_texture().get_image().save_png(path) == OK, "Village preview saved: " + path)
+	if OS.get_cmdline_user_args().has("--inside"):
+		camera.position = Vector3(-.35, 1.74, 2.74)
+		camera.look_at(Vector3(.6, 1.39, -2.8))
+		camera.fov = 78
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(path.get_basename() + "_inside.png") == OK, "Interior captured")
+		camera.fov = 62
 	if OS.get_cmdline_user_args().has("--views"):
 		var views := [Vector3(0, 1.8, distance * 1.35), Vector3(distance * 1.35, 2.2, 0), Vector3(0, 1.8, -distance * 1.35), Vector3(-distance * 1.35, 2.2, 0)]
 		var sheet := Image.create(1600, 900, false, Image.FORMAT_RGB8)

@@ -4,6 +4,8 @@ class_name HighMountainZone
 const Ridge = preload("res://scripts/MountainRidge.gd")
 const Sierra = preload("res://scripts/MountainData.gd")
 const Camp = preload("res://scripts/MilitaryCamp.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
+const Sites = preload("res://scripts/FrontierSites.gd")
 
 # Centro de la meseta militar en la cumbre Noroeste y su cota (+56 m)
 const SUMMIT_CENTER := Vector2(-375.0, -375.0)
@@ -126,6 +128,13 @@ static func get_road_polyline_3d() -> PackedVector3Array:
 
 
 const COMMS_TOWER_OFFSET := Vector3(0.0, 0.0, -10.5)
+# Door frames in tower space. Local +Z points out towards the yard.
+const TOWER_ROOMS := [
+	{"id":"RadioRoom","pos":Vector3(-4.8,0,2.6),"yaw":-PI*.5,"half_w":1.8,"half_d":1.6,
+		"gap_half":1.02,"stock":"summit_radio","item":"food","surface":Vector3(.02,1.02,-.89)},
+	{"id":"Relay","pos":Vector3(5.9,0,.75),"yaw":PI*.5,"half_w":1.25,"half_d":1.45,
+		"gap_half":.905,"stock":"summit_relay","item":"headlamp","surface":Vector3(.35,1.02,-.61)},
+]
 const WATCH_TOWER_OFFSET := Vector3(13.5, 0.0, 11.5)
 const TENT_A_OFFSET := Vector3(-13.5, 0.0, 4.5)
 const TENT_B_OFFSET := Vector3(13.5, 0.0, -2.5)
@@ -223,11 +232,11 @@ static func inside_summit_shelter(pos: Vector3) -> bool:
 			return true
 	var ct_pos := base_origin + COMMS_TOWER_OFFSET.rotated(Vector3.UP, yaw_rad)
 	var tower_local := (pos - ct_pos).rotated(Vector3.UP, -yaw_rad)
-	# Entry bunker (-4.8, 1.6, 2.6) size (3.2, 3.2, 3.6) & service shed (5.9, 1.15, 3.4) size (2.9, 2.3, 2.5)
-	if absf(tower_local.x - (-4.8)) < 1.6 and absf(tower_local.z - 2.6) < 1.8 and tower_local.y <= 3.3:
-		return true
-	if absf(tower_local.x - 5.9) < 1.45 and absf(tower_local.z - 3.4) < 1.25 and tower_local.y <= 2.4:
-		return true
+	if tower_local.y >= -.15 and tower_local.y < 3.19:
+		for room: Dictionary in TOWER_ROOMS:
+			var p := tower_local - (room.pos as Vector3)
+			if absf(p.x) < room.half_d-.09 and absf(p.z) < room.half_w-.09:
+				return true
 	return false
 
 
@@ -250,6 +259,8 @@ static func create(world: Node3D, server_only: bool = false) -> void:
 	world.add_child(root)
 	world.set("_high_mountain_ready", true)
 
+	if not server_only:
+		Heritage.request("sierra")
 	_build_mountain_terrain_mesh(world, root, server_only)
 	if not server_only:
 		await world.get_tree().process_frame
@@ -324,12 +335,8 @@ static func _build_mountain_road_mesh(_world: Node3D, parent: Node3D) -> void:
 	road_mi.name = "HighMountainRoad"
 	road_mi.mesh = st.commit()
 	road_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var asphalt_mat := ShaderMaterial.new()
-	asphalt_mat.shader = load("res://scripts/road_surface.gdshader")
+	var asphalt_mat := MaterialFactory.road_surface()
 	asphalt_mat.set_shader_parameter("paved_length", length)
-	var color_tex := load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg")
-	if color_tex != null:
-		asphalt_mat.set_shader_parameter("aggregate", color_tex)
 	road_mi.material_override = asphalt_mat
 	parent.add_child(road_mi)
 
@@ -470,7 +477,7 @@ static func build_foothill_outcrops(world: Node3D, sites: Array[Dictionary], ser
 		site.pos = p
 		site.radius = radius
 		world._register_wildlife_blocker(p, radius)
-	_install_outcrops(parent, buckets, server_only, true)
+	_install_outcrops(world, parent, buckets, server_only, true)
 
 
 static func _spring_outcrops(buckets: Array) -> void:
@@ -492,7 +499,7 @@ static func _spring_outcrops(buckets: Array) -> void:
 		buckets[spec[0]].append(Transform3D(basis.scaled(Vector3.ONE * scale_factor), Vector3(p.x,y,p.y)))
 
 
-static func _build_mountain_rock_outcrops(_world: Node3D, parent: Node3D, server_only := false) -> void:
+static func _build_mountain_rock_outcrops(world: Node3D, parent: Node3D, server_only := false) -> void:
 	var mesh_rads := _collision.radii
 	var rng := RandomNumberGenerator.new()
 	rng.seed = GameConst.WORLD_SEED ^ 0x4D524F4B # "MROK" — stream aislado
@@ -553,10 +560,10 @@ static func _build_mountain_rock_outcrops(_world: Node3D, parent: Node3D, server
 		_seat_outcrop(buckets[m_idx], cpos, surface, mesh_rads[m_idx], radius, rng)
 
 	_spring_outcrops(buckets)
-	_install_outcrops(parent, buckets, server_only)
+	_install_outcrops(world, parent, buckets, server_only)
 
 
-static func _install_outcrops(parent: Node3D, buckets: Array, server_only: bool, dispersed := false) -> void:
+static func _install_outcrops(world: Node3D, parent: Node3D, buckets: Array, server_only: bool, dispersed := false) -> void:
 	for b_i in buckets.size():
 		var xforms: Array = buckets[b_i]
 		if xforms.is_empty():
@@ -565,6 +572,10 @@ static func _install_outcrops(parent: Node3D, buckets: Array, server_only: bool,
 		if server_only:
 			continue
 		var rock := Sierra.rock_mesh(b_i).duplicate() as ArrayMesh
+		if world.get("_cover_ground") != null:
+			var bounds := rock.get_aabb()
+			for xf: Transform3D in xforms:
+				world._cover_ground.outcrop(xf * bounds)
 		for surface in rock.get_surface_count():
 			rock.surface_set_material(surface, MaterialFactory.make_mountain_terrain_material(true))
 		if dispersed:
@@ -670,6 +681,10 @@ static func spawn_summit_base_loot(world: Node3D, tmpl: Dictionary) -> void:
 	]
 	for s in foot_spots:
 		put.call(s[0], s[1], tower_local.call(s[2]), floor_y)
+	for room: Dictionary in TOWER_ROOMS:
+		if tmpl.has(room.item):
+			var desk := Transform3D(Basis(Vector3.UP,yaw_rad+room.yaw),tower_local.call(room.pos))
+			Sites.stock(world,tmpl,room.stock,room.item,desk*room.surface,desk*Vector3(0,0,.39))
 
 	# Plataforma de la torre de vigilancia de la base (~9.4 m sobre la meseta)
 	var wt_top_y := 64.45
@@ -882,7 +897,27 @@ static func _spawn_green_mountain_comms_tower(world: Node3D, parent: Node3D, tow
 		lnode.add_to_group("ladder_volume")
 		parent.add_child(lnode)
 
-	world._register_wildlife_blocker(tower_pos, 7.8)
+	# A single radius over the whole plinth also barred both open entrances.
+	# Keep the full wildlife exclusion, but give walkers just the shaft and walls.
+	var index: int = world._register_wildlife_blocker(tower_pos,7.8)
+	world.wildlife_blockers[index].tent_open = true
+	world._register_wildlife_blocker(tower_pos,3.45)
+	for i in 24:
+		var point := Vector3(0,0,4.63).rotated(Vector3.UP,i*TAU/24)
+		var room: Dictionary = TOWER_ROOMS[0 if point.x < 0 else 1]
+		if absf(point.z-room.pos.z) < room.half_w+.45:
+			continue
+		world._register_wildlife_blocker(inst.to_global(point),.83)
+	for spec: Dictionary in TOWER_ROOMS:
+		var room := Heritage.add_fittings(inst,"sierra",spec.id)
+		room.transform = Transform3D(Basis(Vector3.UP,spec.yaw),spec.pos)
+		var portal := spec.duplicate()
+		portal.pos = room.global_position
+		portal.yaw = yaw_rad+spec.yaw
+		world._hut_portals.append(portal)
+		if not server_only:
+			Heritage.place(room,"sierra",spec.id,Vector3.ZERO,205)
+		WindowGlass.install(world,room,spec.id,spec.id,room.get_node_or_null(spec.id))
 
 
 static func _build_summit_watchtower_collision(world: Node3D, tower_pos: Vector3, tower_scale: Vector3, yaw_deg: float) -> void:

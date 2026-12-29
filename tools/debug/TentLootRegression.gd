@@ -99,9 +99,12 @@ func check_routes(source: World) -> int:
  await HighMountainZone.create(world, true)
  for i in 2:
   var shell := world.get_node_or_null("SummitMilitaryTent_%d_Col" % i)
-  if shell == null or shell.get_child_count() != 5:
+  if shell == null or shell.find_children("*", "CollisionShape3D", false, false).size() != 5:
    errors += 1
    push_error("Summit tent %d must have the same five wall colliders as the client" % i)
+  elif not shell.has_node("CampOfficeFittings/Radio") or not shell.has_node("CampOfficeFittings/Trunks"):
+   errors += 1
+   push_error("Summit tent %d is missing the desk or supply trunks" % i)
  var manager := SurvivorBotManager.new()
  world.add_child(manager)
  world.survivor_bot_mgr = manager

@@ -360,6 +360,8 @@ func _fast_world() -> void:
 	Coast.create(world, false)
 	world._world_rng.seed = GameConst.WORLD_SEED
 	await world._create_mountain_river()
+	world._cover_ground.reserve(world)
+	preload("res://scripts/RiverbankDetails.gd").create_course(world)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(world,false)
 	await world._flush_prop_batches()
 	world._load_forest_tree_pack()
@@ -407,6 +409,9 @@ func run() -> void:
 	world.add_child(camera)
 	camera.make_current()
 	await create_timer(2.0).timeout
+	# Timers run after skeleton updates. Let rigs created by _shots() bind
+	# their skins before the first draw, including the shadow pass.
+	await process_frame
 	_inventory()
 	for spec in _shots():
 		await _shot(spec[0], spec[1], spec[2], spec[3])

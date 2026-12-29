@@ -17,6 +17,23 @@ func check(ok: bool, message: String):
   errors += 1
   push_error(message)
 func _initialize(): call_deferred("run")
+func check_cuffs(jacket: MeshInstance3D, hands: MeshInstance3D) -> void:
+ # In the shared T-pose the cuff should overlap the wrist cut, not the thumb.
+ var sleeves: PackedVector3Array = jacket.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+ var palms: PackedVector3Array = hands.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+ for side in [-1, 1]:
+  var edge := AABB()
+  var wrist := AABB()
+  for v in sleeves:
+   if v.x * side > 1.42:
+    edge = edge.expand(v) if edge != AABB() else AABB(v, Vector3.ZERO)
+  for v in palms:
+   if v.x * side > 0 and absf(v.x) < 1.43:
+    wrist = wrist.expand(v) if wrist != AABB() else AABB(v, Vector3.ZERO)
+  var tip := maxf(absf(edge.position.x), absf(edge.end.x))
+  var overlap := tip - absf(wrist.get_center().x)
+  check(wrist.size.y > .05 and overlap > .025 and overlap < .08, "Sleeve ends at the wrist, before the thumb")
+  check((edge.get_center() - wrist.get_center()).slide(Vector3.RIGHT).length() < .025, "Cuff centred around the exposed hand")
 func run():
  var world := World.new()
  root.add_child(world)
@@ -41,6 +58,7 @@ func run():
  check(jacket.material_override.albedo_texture == preload("res://scripts/MaterialFactory.gd").CAMO_WOODLAND, "Saved tint cannot erase jacket camouflage")
  check(jacket.mesh.get_aabb().position.y < 2.05, "Jacket hem overlaps trousers")
  check(jacket.material_override.grow_amount < 0.02, "Jacket is not inflated by centimetre/metre mismatch")
+ check_cuffs(jacket, actor._find_mesh_in_third_person("Desnudo_hands"))
  actor.set_meta("last_dropped_camo", true)
  world._on_item_dropped("Pantalones", "clothing", 0.4, 1, 0.0, Vector3(3, 0, 0))
  var entry: Dictionary = world._dropped_items.back()

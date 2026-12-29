@@ -242,6 +242,9 @@ static func _trail_half_width(distance: float) -> float:
 	return 1.02 + .13*sin(distance*.47) + smoothstep(640.0,735.0,distance)*1.55 \
 		+ (1.0-smoothstep(0.0,42.0,distance))*2.30
 
+static func _summit_gap(p: Vector2) -> float:
+	return HighMountainZone._terrain_road_info(p).x-HighMountainZone.ASPHALT_HALF_W
+
 func _trail(world) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -251,6 +254,7 @@ func _trail(world) -> void:
 			points.append(point)
 	var row := 0
 	var distance := 0.0
+	var cuts := North.Pass.High.Grade.mouth(points[0],points[1],_trail_half_width(0),_summit_gap)
 	for i in points.size()-1:
 		var a: Vector2 = points[i]
 		var b: Vector2 = points[i+1]
@@ -266,6 +270,8 @@ func _trail(world) -> void:
 			for column in 5:
 				var uv := column/4.0
 				var xz := pos+side*(uv*2.0-1.0)*width
+				if i == 0:
+					xz += a.direction_to(b)*cuts[column]*(1.0-float(j)/count)
 				var p := Vector3(xz.x,0,xz.y)
 				p.y = world._get_ground_height(p)+.035
 				st.set_uv(Vector2(uv,distance))

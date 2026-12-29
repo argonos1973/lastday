@@ -5,7 +5,10 @@ extends RefCounted
 const Pass = preload("res://scripts/NorthPass.gd")
 const Base = Pass.Airbase
 const South = preload("res://scripts/SouthRoutes.gd")
+const Valley = preload("res://scripts/SouthValley.gd")
+const City = preload("res://scripts/CityStreetscape.gd")
 const West = preload("res://scripts/WestTerrain.gd")
+const Transmission = preload("res://scripts/RoadTransmission.gd")
 const BOARD_RANGE := 115.0
 const MIN_TRIP := 155.0
 const CRUISE := 9.5
@@ -14,6 +17,35 @@ var _roads := AStar2D.new()
 
 static func _flat(p: Vector3) -> Vector2:
 	return Vector2(p.x,p.z)
+
+func _district(world, lines: Array) -> void:
+	var center := _flat(City.ORIGIN)
+	for x: float in City.NS_LANES:
+		var junctions := City.EW_LANES.duplicate()
+		for bay in City.PARKING:
+			var spot := _flat(bay[1])
+			if absf(spot.x-x) > 11:
+				continue
+			lines.append([center+spot,center+Vector2(x,spot.y)])
+			if spot.y not in junctions:
+				junctions.append(spot.y)
+		junctions.sort()
+		lines.append(junctions.map(func(z): return center + Vector2(x,z)))
+	for z: float in City.EW_LANES:
+		lines.append(City.NS_LANES.map(func(x): return center + Vector2(x,z)))
+	# Use the actual curved road and both ends of the loop. The farm junction
+	# in the loop is also the first point of South.FARMS.
+	var ring := Array(Valley.paths()[0])
+	ring.push_front(Vector2(ring.front().x,center.y+City.EW_LANES.back()))
+	ring.append(Vector2(ring.back().x,center.y+City.EW_LANES.back()))
+	lines.append(ring)
+	var segments = world.get("_road_segments")
+	if segments is Array and not segments.is_empty():
+		var road := []
+		for segment in segments:
+			road.append(_flat(segment.center))
+		road.append(Vector2(center.x,center.y+City.EW_LANES.front()))
+		lines.append(road)
 
 func _build(world) -> void:
 	var lines := [Pass.spine()]
@@ -29,7 +61,7 @@ func _build(world) -> void:
 		lane.append(Vector2(bay.x,cross))
 		lines.append([bay,lane.back()])
 	lines.append(lane)
-	# A player may have left a Humvee on the mainland highways instead.
+	_district(world,lines)
 	lines.append_array(South.guide().paths)
 	if world.get("west_terrain") != null:
 		var road := []
@@ -63,12 +95,17 @@ func plan(truck, start: Vector3, goal: Vector3) -> Dictionary:
 		_build(truck.world)
 	var from := _roads.get_closest_point(at)
 	var to := _roads.get_closest_point(end)
-	if at.distance_to(_roads.get_point_position(from)) > 14 or end.distance_to(_roads.get_point_position(to)) > 72:
+	var approach := at.distance_to(_roads.get_point_position(from))
+	if approach > 18 or end.distance_to(_roads.get_point_position(to)) > 72:
 		return {}
 	var path := _roads.get_point_path(from,to)
 	if path.size() < 3:
 		return {}
-	path[0] = at
+	if approach > 8:
+		# Leave the bay before turning along the road, not across a tree row.
+		path.insert(0,at)
+	else:
+		path[0] = at
 	# Stop a turning radius past the mine junction. That leaves the tail
 	# room to swing into the clear access lane, not into the trees beside it.
 	var portal := path[-1] == _flat(Pass.MOUTH)+Vector2(0,32)
@@ -137,7 +174,7 @@ static func drive(truck, trip: Dictionary, delta: float) -> void:
 		# at Lince's acute east junction and sends the bonnet into the pines.
 		var angle := absf((path[i]-path[i-step]).angle_to(path[i+step]-path[i]))
 		var lead: float = truck._wheelbase/truck.STEER_LIMIT*tan(angle*.5)+speed*.15
-		if at.distance_to(path[i]) > clampf(lead,5,13.5):
+		if at.distance_to(path[i]) > clampf(lead,5,16):
 			break
 		# A returned truck faces the garage. Reverse up its own bay and
 		# straighten on the cross lane before driving out through the gate.
@@ -148,7 +185,8 @@ static func drive(truck, trip: Dictionary, delta: float) -> void:
 		i += step
 	trip.next = i
 	var distance := at.distance_to(path[i])
-	if i == end and distance <= maxf(1.25,.6 + speed*speed/27.0 + speed*delta):
+	var stopping := speed*speed/(2.0*Transmission.BRAKE) + speed*delta
+	if i == end and distance <= maxf(1.25,.6 + stopping):
 		truck.accept_input(truck.occupant,BRAKE)
 		if truck.landed:
 			trip.site = truck.global_position
@@ -158,13 +196,14 @@ static func drive(truck, trip: Dictionary, delta: float) -> void:
 	var dir := -1.0 if trip.reverse else 1.0
 	var target: Vector3 = truck.to_local(Vector3(path[i].x,truck.global_position.y,path[i].y))
 	var steer := clampf(atan2(-target.x,-target.z*dir)*2.8,-1,1)
-	var limit: float = truck.REVERSE if trip.reverse else truck.TOP_SPEED
+	var limit: float = truck.REVERSE if trip.reverse else truck.gearbox.top_speed
 	var cruise := minf(CRUISE,limit)*(1.0-.37*absf(steer))
 	if i == end:
 		cruise = minf(cruise,maxf(1.4,distance*1.2))
-	# Stop short of a solid obstacle instead of applying power into a wall.
-	if truck.test_move(truck.global_transform,-truck.global_basis.z*dir*(1.2+speed*speed/22.0)):
-		truck.accept_input(truck.occupant,BRAKE)
+	# The braking probe looks straight ahead. Keep steering while slowing:
+	# centring the wheels here sends the nose outside an acute bend at Lince.
+	if truck.road_blocked(truck.global_transform,-truck.global_basis.z*dir*(1.2+stopping),false):
+		truck.accept_input(truck.occupant,Vector4(0,steer,0,1))
 	else:
 		truck.accept_input(truck.occupant,Vector4(dir*cruise/limit,steer,0,0))
 	trip.stopped = float(trip.stopped)+delta if speed < .3 else 0.0

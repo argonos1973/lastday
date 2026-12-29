@@ -1,6 +1,6 @@
 extends SceneTree
 ## City furniture must match the VILLAGE houses' placed sizes
-## (Main._create_house_interior) and every bed must be sleepable through a
+## (VillageArchitecture) and every bed must be sleepable through a
 ## BedInteractable area that encloses its frame collider (aim-ray safe).
 var failures := 0
 func check(ok: bool, label: String, extra := "") -> void:
@@ -17,6 +17,15 @@ func world_aabb(n: Node3D) -> AABB:
 	return r
 func _initialize() -> void:
 	call_deferred("run")
+
+func covered(faces: PackedVector3Array, x: float, z: float) -> bool:
+	var from := Vector3(x, 15, z)
+	var to := Vector3(x, 8.1, z)
+	for i in range(0, faces.size(), 3):
+		if Geometry3D.segment_intersects_triangle(from, to, faces[i], faces[i+1], faces[i+2]) != null:
+			return true
+	return false
+
 func run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -33,6 +42,17 @@ func run() -> void:
 	var house: Node3D = block.load_building(0)
 	check(house != null, "building 0 loads")
 	var interior: Node3D = house.get_node("Interior")
+	# Check the visible roof, not the intact ceiling of the physics shell.
+	var slopes: PackedVector3Array = house.get_node("Finca01").mesh.get_faces()
+	for z in [-5.7, -4.5, 4.5, 5.7]:
+		for x in [-5.75, -2.5, .4, 2.5, 5.75]:
+			check(covered(slopes, x, z), "pitched roof covers bedroom", str(Vector2(x, z)))
+	for prop: Node3D in interior.get_children():
+		if prop.scene_file_path.ends_with("/picture.glb"):
+			var frame := house.global_transform.affine_inverse() * world_aabb(prop)
+			for x in [-3.5, 3.5]:
+				var pane := AABB(Vector3(x-.75, 4.85, -6.2), Vector3(1.5, 1.6, .65))
+				check(not frame.intersects(pane), "no picture across upstairs window")
 	# Village reference sizes (measured placed): bed 4.13x1.60x1.73,
 	# hutch 2.79 tall, fridge 1.90, stove 1.36, sink cab 1.51, toilet 1.42,
 	# bath sink 1.79. Compare each placed piece's height and longest footprint.

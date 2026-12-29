@@ -61,11 +61,12 @@ func _run() -> void:
 	if stone == outcrop or stone.get_shader_parameter("outcrop") or not outcrop.get_shader_parameter("outcrop"):
 		push_error("Rock blocks must keep their own surface on the horizontal faces")
 		errors += 1
-	for param in ["rock_albedo", "rock_height"]:
-		var tex := stone.get_shader_parameter(param) as Texture2D
-		if tex == null or not tex.resource_path.contains("/rock_face_03/") or outcrop.get_shader_parameter(param) != tex:
-			push_error("Missing or mismatched mountain texture " + param)
-			errors += 1
+	var cave := client.SouthCaves.stone_material(client, Vector2.ZERO)
+	var tex := stone.get_shader_parameter("rock_albedo") as Texture2D
+	if tex == null or not tex.resource_path.ends_with("/rock_face_03_diff_disp_2k.webp") \
+			or outcrop.get_shader_parameter("rock_albedo") != tex or cave.get_shader_parameter("rock_albedo") != tex:
+		push_error("Ridges, outcrops and caves must share the packed rock colour and relief")
+		errors += 1
 	var terrain := client._generated_hills
 	if terrain != server._generated_hills or client._terrain_rng.state != server._terrain_rng.state:
 		push_error("Dedicated and rendered terrain diverged")
@@ -258,11 +259,13 @@ func _approaches(client: World, server: World) -> int:
 	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-502,2,-16), Vector3(-700,2,-16), 1)).is_empty():
 		push_error("Old western fence still seals the pass")
 		errors += 1
-	for target in [Vector3(GameConst.MOUNTAIN_WEST-10,68,0), Vector3(0,68,1300),Vector3(530,68,1210)]:
-		var from := Vector3(450,68,target.z) if target.x > 500 else Vector3(0,68,0)
-		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, target, 1))
-		if hit.is_empty() or not str(hit.collider.name).begins_with("MountainLimit"):
-			push_error("Open edge at " + str(target))
+	# The plains continue beyond the old apron. Check the actual perimeter,
+	# not an earlier wall that would cut off the farms or the beach.
+	var origin := Vector3(0,68,0)
+	for rim in [Vector3(GameConst.MOUNTAIN_WEST,68,0), Vector3(0,68,GameConst.SOUTH_FAR)]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, rim + origin.direction_to(rim) * 10, 1))
+		if hit.is_empty() or not str(hit.collider.name).begins_with("MountainLimit") or hit.position.distance_to(rim) > 1.0:
+			push_error("Missing or misplaced outer edge at " + str(rim))
 			errors += 1
 	# Z=-700 is no longer a wall inside the surveyed first valley. The boundary
 	# moved to the valley's outer rim; probe it above the 225 m terrain so the
@@ -277,6 +280,8 @@ func _approaches(client: World, server: World) -> int:
 			push_error("Open northern rim at " + str(pair[1]))
 			errors += 1
 	for pair in [
+		[Vector3(0,68,GameConst.MOUNTAIN_SOUTH-10),Vector3(0,68,GameConst.MOUNTAIN_SOUTH+10)],
+		[Vector3(450,68,1210),Vector3(530,68,1210)],
 		[Vector3(0,68,-635),Vector3(0,68,-650)],
 		[Vector3(GameConst.NORTH_EAST-5,68,-700),Vector3(GameConst.NORTH_EAST+5,68,-700)],
 		[Vector3(490,4,-615),Vector3(520,4,-615)],
@@ -284,7 +289,7 @@ func _approaches(client: World, server: World) -> int:
 	]:
 		var mouth_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pair[0],pair[1],1))
 		if not mouth_hit.is_empty() and str(mouth_hit.collider.name).begins_with("MountainLimit"):
-			push_error("Northern walking seam is accidentally sealed at "+str(pair[0]))
+			push_error("Walking seam is accidentally sealed at "+str(pair[0]))
 			errors += 1
 	print("RIDGE APPROACH errors=", errors)
 	return errors

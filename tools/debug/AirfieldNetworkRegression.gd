@@ -5,6 +5,9 @@ const Miner = preload("res://scripts/RowboatRegression.gd").TestPlayer
 const Pass = preload("res://scripts/NorthPass.gd")
 const RIFLE := "airfield_lince_arms_loot_m4"
 const OTHER := "airfield_vega_arms_loot_m4"
+const GALLERY := "frontier_gallery_1"
+const PANTRY := "ferrera_0_preserve"
+const MEDICAL := "ferrera_1_firstaid"
 const STONE := "north_mine_stone"
 const PICK := "north_mine_pick"
 const VEIN := "north_mine_vein_3"
@@ -311,6 +314,28 @@ func run() -> void:
 	loser.item_picked_up.rpc_id(1,STONE)
 	check(await _wait(func(): return world.is_action_depleted(STONE)),"Commit the underground stack")
 	await _mine(world,loser,winner)
+	var bandage: WorldAction = world.world_actions_by_id[GALLERY]
+	duplicate.position = bandage.position+Vector3.DOWN*4
+	check(not world._claim_world_pickup(GALLERY,loser.get_my_id()),"No pickup through the gallery floor")
+	duplicate.position = bandage.position+Vector3.BACK
+	loser.request_pickup_claim.rpc_id(1,GALLERY)
+	check(await _wait(func(): return loser.replies.has(GALLERY)) and loser.replies[GALLERY],
+		"Reserve the bandage upstairs")
+	loser.item_picked_up.rpc_id(1,GALLERY)
+	check(await _wait(func(): return world.is_action_depleted(GALLERY)),"Collect the gallery bandage")
+	var cans: WorldAction = world.world_actions_by_id[PANTRY]
+	check(cans.get_meta("item_quantity")==3 and not world._claim_world_pickup(PANTRY,loser.get_my_id()),
+		"No remote claim from the dispensary")
+	for client: Probe in [a,b]:
+		world.server_proxies[client.get_my_id()].position = cans.get_meta(&"bot_approach")
+		client.request_pickup_claim.rpc_id(1,PANTRY)
+	check(await _wait(func(): return a.replies.has(PANTRY) and b.replies.has(PANTRY))
+		and a.replies[PANTRY] != b.replies[PANTRY],"One reservation for the entire shelf pack")
+	var shopper := a if a.replies.get(PANTRY,false) else b
+	var pilot_shopped := shopper==winner
+	shopper.item_picked_up.rpc_id(1,PANTRY)
+	check(await _wait(func(): return world.is_action_depleted(PANTRY)),"Shelf pack taken")
+	var firstaid: Vector3 = world.world_actions_by_id[MEDICAL].position
 	var cabin := Pass.Airbase.CONTROL+Vector3(0,Pass.Airbase.Field.LEVEL,-3.5)
 	picker.position = cabin
 	picker.set_meta("saved_pos",picker.position)
@@ -325,12 +350,22 @@ func run() -> void:
 	await process_frame
 	net.is_connected = true
 	var restored := await generate_world(Restart.new())
-	for id in [RIFLE,STONE,PICK,VEIN,PILE,LAST_VEIN]:
+	for id in [RIFLE,STONE,PICK,VEIN,PILE,LAST_VEIN,GALLERY,PANTRY]:
 		check(restored.is_action_depleted(id) and not restored.world_actions_by_id.has(id),"Empty after restart: "+id)
 	var stock := restored._dropped_items.filter(func(d): return World._is_site_supply(d.id) and d.get("static_loot",false))
-	check(stock.size()==28 and restored.world_actions_by_id.has(OTHER)
+	var frontier := stock.filter(func(d): return d.id.begins_with("frontier_"))
+	var field_mine := stock.filter(func(d): return d.id.begins_with("airfield_") or d.id.begins_with("north_mine_"))
+	check(field_mine.size()==28 and restored.world_actions_by_id.has(OTHER)
 		and stock.all(func(d): return restored.world_actions_by_id.has(d.id) and d.static_loot),
 		"23 airfield and five mine supplies remain after restart")
+	check(frontier.size()==26+HighMountainZone.TOWER_ROOMS.size()
+		and restored.world_actions_by_id.frontier_lince_store_0.has_meta(&"bot_approach")
+		and HighMountainZone.TOWER_ROOMS.all(func(room): return restored.world_actions_by_id.has("frontier_"+room.stock)),
+		"The remaining frontier supplies and shelf approaches survive restart: %d"%frontier.size())
+	var aid := stock.filter(func(d): return d.id==MEDICAL)
+	check(aid.size()==1 and aid[0].type=="medical" and aid[0].name=="Vendaje"
+		and restored.world_actions_by_id[MEDICAL].position.is_equal_approx(firstaid)
+		and restored.world_actions_by_id[MEDICAL].has_meta(&"bot_approach"),"Unclaimed kit stays on its shelf")
 	var unclaimed := restored._world_state_drops().filter(func(d): return d.id==LAST_PILE)
 	check(unclaimed.size()==1 and unclaimed[0].qty==2 and restored.world_actions_by_id.has(LAST_PILE)
 		and restored.world_actions_by_id[LAST_PILE].get_meta("item_quantity")==2
@@ -340,13 +375,16 @@ func run() -> void:
 		"Each pair of stones yields one sharp stone with its own condition")
 	check(restored._match_proxy_to_client(42,cid),"Reclaim the saved character on a new peer")
 	var inventory: Array = restored.server_proxies[42].get_meta("saved_inventory",[])
-	check(inventory.size()==2 and inventory[0].name==name and inventory[0].quantity==1
+	check(inventory.size()==2+int(pilot_shopped) and inventory[0].name==name and inventory[0].quantity==1
 		and inventory[1].name=="Pico" and inventory[1].durability==100
 		and restored.server_proxies[42].position.distance_to(cabin)<.01,"Exactly one rifle in the control cabin on reconnect")
 	check(restored._match_proxy_to_client(43,loser.client_id),"Reclaim the miner on a new peer")
 	var stones: Array = restored.server_proxies[43].get_meta("saved_inventory",[])
-	check(stones.size()==2 and stones[0].name=="Piedra" and stones[0].quantity==6
+	check(stones.size()==3+int(not pilot_shopped) and stones[0].name=="Piedra" and stones[0].quantity==6
 		and stones[1].name=="Pico" and stones[1].durability==91
+		and stones[2].name=="Venda" and stones[2].quantity==1
 		and restored.server_proxies[43].position.distance_to(face)<.01,"Merged stack and twice-used pick on reconnect")
+	var bag: Array = inventory if pilot_shopped else stones
+	check(bag.back().name=="Lata de comida" and bag.back().quantity==3,"One complete pack after reconnect")
 	print("AIRFIELD_NET ws=",ws," winner=",cid," item=",name," remaining=",stock.size()," failures=",failures)
 	quit(int(failures>0))

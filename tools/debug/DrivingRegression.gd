@@ -1,0 +1,87 @@
+extends "res://tools/debug/ServerWorldRegression.gd"
+## A flat test strip, real four-wheel support and the same input as a remote driver.
+
+const Truck = preload("res://scripts/Humvee.gd")
+const Civil = preload("res://scripts/CivilVehicle.gd")
+const Jeep = preload("res://scripts/Willys.gd")
+const START := Vector3(-64,2,210)
+const STEP := 1.0/60
+
+func run() -> void:
+	var world := World.new()
+	world.net = root.get_node("NetworkManager")
+	world.net.is_host = true
+	world.net.is_dedicated_server = true
+	root.add_child(world)
+	current_scene = world
+	world._create_invisible_collision_box("TestTrack",Vector3(-64,1,-65),Vector3(90,1,780))
+	await physics_frame
+	for car: Truck in [Truck.new(),Civil.new(),Civil.new(true),Jeep.new()]:
+		world._register_vehicle(car,world.ground_vehicles,car.vehicle_kind,START,0)
+		car.set_physics_process(false)
+		car.occupant = 1
+		await physics_frame
+		_measure(car)
+		_shifts(car)
+		world.ground_vehicles.erase(car.vehicle_kind)
+		car.free()
+	check_presentation(world,"driving")
+	print("DRIVING failures=",failures)
+	quit(int(failures>0))
+
+func _pedal(car: Truck, amount: float, ticks: int, brake := false) -> void:
+	car.accept_input(1,Vector4(amount,0,0,int(brake)))
+	for i in ticks:
+		car.simulate(STEP)
+
+func _measure(car: Truck) -> void:
+	var origin := car.position
+	_pedal(car,1,15)
+	_pedal(car,0,60)
+	var tap := car.position.distance_to(origin)
+	var start := car.position
+	_pedal(car,1,60)
+	var one := car.velocity.length()*3.6
+	_pedal(car,1,120)
+	var three := car.velocity.length()*3.6
+	var span := start.distance_to(car.position)
+	var ratios := {}
+	for i in 60*21:
+		_pedal(car,1,1)
+		ratios[car.gearbox.gear] = true
+	check(ratios.keys()==[2,3,4,5],"Successive automatic shifts "+car.vehicle_kind)
+	var top := car.velocity.length()
+	var stop := car.position
+	_pedal(car,0,240,true)
+	print("DRIVE %s tap=%.2fm first=%.1fkm/h 3s=%.1fkm/h distance=%.2fm top=%.1fkm/h brake=%.2fm" % [
+		car.vehicle_kind,tap,one,three,span,top*3.6,car.position.distance_to(stop)])
+	check(tap>0 and tap<.25 and one>2 and one<8 and three>10 and three<23,
+		"Fine control from rest: "+car.vehicle_kind)
+	check(absf(top-car.gearbox.top_speed)<.1 and car.landed and car.health==car.MAX_HEALTH
+		and car.gearbox.gear==1 and car.position.distance_to(stop)<39,
+		"Cruise and stop: "+car.vehicle_kind)
+
+func _shifts(car: Truck) -> void:
+	var id := car.vehicle_kind
+	_pedal(car,1,100)
+	_pedal(car,-1,30)
+	check(car.landed,"Opposite pedal brakes without reversing "+id)
+	_pedal(car,-1,240)
+	check(car.velocity.dot(car.global_basis.z)>3 and car.velocity.length()<3.7
+		and car.gearbox.gear==-1,"Limited reverse "+id)
+	_pedal(car,1,120,true)
+	check(car.landed and not car.shift(2,0) and not car.shift(1,3),"Brake priority and driver only "+id)
+	check(car.shift(1,0) and car.gearbox.manual and car.shift(1,1),"Manual R to N "+id)
+	_pedal(car,1,45)
+	check(car.landed and car.gearbox.gear==0 and car.rpm>.8,"No drive in neutral "+id)
+	check(car.shift(1,1),"Select first "+id)
+	_pedal(car,1,240)
+	var first := car.velocity.length()
+	check(first>3 and first<5 and car.rpm>.9 and not car.shift(1,-1),"Hold first at the limiter "+id)
+	check(car.shift(1,1),"Select second "+id)
+	_pedal(car,1,24)
+	check(car.rpm<.8 and car.velocity.length()<first+.5,"Clutch interrupts drive and revs drop "+id)
+	_pedal(car,1,210)
+	check(car.velocity.length()>first*1.6 and not car.shift(1,-1),"Reject over-revving downshift "+id)
+	_pedal(car,0,90,true)
+	check(car.landed and car.shift(1,-1) and car.shift(1,0) and not car.gearbox.manual,"Resume automatic "+id)

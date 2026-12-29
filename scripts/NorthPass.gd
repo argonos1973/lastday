@@ -59,13 +59,13 @@ const SPINE := [
 	Vector3(-3504,80,-808), Vector3(-3592,73,-784), Vector3(-3656,67,-736),
 	Vector3(-3681,65,-688), Vector3(-3681,65,GameConst.MOUNTAIN_NORTH),
 ]
-const DAM_PATH := [
+static var DAM_PATH := High.Grade.fillets([
 	Vector2(-3681,GameConst.MOUNTAIN_NORTH), Vector2(-3681,-603), Vector2(-3688,-560),
 	Vector2(-3675,-494), Vector2(-3681,-449), Vector2(-3685,-400), Vector2(-3680,-358),
 	Vector2(-3684,-307), Vector2(-3692,-269), Vector2(-3685,-222), Vector2(-3670,-192),
 	Vector2(-3672,-145), Vector2(-3684,-103), Vector2(-3680,-66), Vector2(-3681,4),
 	Vector2(-3681,420),
-]
+],13)
 const ROAD := Vector3(-3681,53,420)
 # The two approaches share these low saddles. The last gate is directly
 # over the north end of the dam trail, not the old Cima entrance.
@@ -78,10 +78,16 @@ const PUMPS := {
 const YARD := Rect2(MINE.x-54,MINE.z-61,108,68)
 const CELL := 48.0
 static var _nearby := {}
+static var _pass: Array
+
+static func graded() -> Array:
+	if _pass.is_empty():
+		_pass = High.Grade.curve(SPINE)
+	return _pass
 
 static func spine() -> Array:
 	var points := []
-	for p: Vector3 in SPINE:
+	for p: Vector3 in graded():
 		points.append(Vector2(p.x,p.z))
 	return points
 

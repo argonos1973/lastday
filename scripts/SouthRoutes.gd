@@ -3,6 +3,7 @@ extends RefCounted
 ## the roadbed; travel, wheels and markers use the resulting triangles.
 const Grade = preload("res://scripts/RouteGrade.gd")
 const WIDTH := 4.25
+const TRACK_WIDTH := 2.45
 const RESERVOIR := Vector3(-4212,68,574)
 const SADDLE := Vector3(-4304,106,GameConst.MOUNTAIN_SOUTH)
 const FARM := Vector3(65,0,912)
@@ -13,6 +14,10 @@ const RUNWAY := FIELD+Vector3(0,0,200)
 const AIRPAD := FIELD+Vector3(-40,0,52)
 const STRIP := Vector2(600,20)
 const PRAIRIE := Vector3(-1440,13,2472)
+# The relief flight uses a short mown strip north of the Los Llanos inn.
+const GRASS_RUNWAY := PRAIRIE+Vector3(0,0,-96)
+const GRASS_STRIP := Vector2(310,15)
+const GRASS_STAND := GRASS_RUNWAY+Vector3(0,0,28)
 const MARSH := Vector3(-1264,6.4,3400)
 const POINT := Vector3(324,4,4696)
 const TEJERAS := Vector3(240,9,1972)
@@ -82,6 +87,7 @@ const BEACH := [POINT,Vector3(424,2,4696),Vector3(478,.18,4696)]
 const BACKROADS := [CAUSEWAY,LEVEE,REED_BED,SOUTH_BANK,EAST_BANK,BEACH]
 const TRACKS := BACKROADS+[VILLAGE_LANE]
 static var _road: Grade
+static var _paved: Grade
 
 static func bank(i: int) -> Vector3:
 	return FISHING[i]+INTO_WATER[i]*20.0-Vector3.UP*.1
@@ -94,19 +100,44 @@ static func bank_at(p: Vector3) -> int:
 
 static func guide() -> Grade:
 	if _road == null:
-		_road = network(TRACKS)
+		var highways := streets()
+		_paved = Grade.new(highways,28)
+		_road = Grade.new(highways+TRACKS.map(Grade.curve),80)
 	return _road
 
-static func network(tracks: Array) -> Grade:
+static func streets(bends := true) -> Array:
 	var lines := [WEST,AIRPORT,EAST,FARMS,RING]
+	if bends:
+		# Keep a straight apron past the hangar forecourts and floodlights.
+		lines[4] = RING.duplicate()
+		lines[4].insert(1,FIELD+Vector3.RIGHT*190)
+		for i in lines.size():
+			# Farms and the east side of the ring are a through road at El
+			# Encinar. The spur from Ferrera ends at that same junction.
+			var end := Vector2.DOWN if i == 3 else (Vector2.UP if i == 4 else Vector2.ZERO)
+			lines[i] = Grade.curve(lines[i],end)
 	for side in [-1,1]:
 		var edge := TOWN+Vector3(side*144,0,0)
 		var offset := Vector3(0,0,104)
-		lines.append([TOWN-offset,edge-offset,edge,edge+offset,TOWN+offset])
+		var loop := [TOWN-offset,edge-offset,edge,edge+offset,TOWN+offset]
+		if bends:
+			var points := Grade.fillets(loop.map(func(p: Vector3): return Vector2(p.x,p.z)),22)
+			loop = points.map(func(p: Vector2): return Vector3(p.x,TOWN.y,p.y))
+		lines.append(loop)
 	lines.append([TOWN-Vector3(144,0,0),TOWN])
 	lines.append([FIELD-Vector3(240,0,0),FIELD])
-	lines.append_array(tracks)
-	return Grade.new(lines,80)
+	return lines
+
+static func pavement_gap(p: Vector2) -> float:
+	if _paved == null:
+		guide()
+	return _paved.section(p.x,p.y).x-WIDTH
+
+static func shoulder(p: Vector3) -> float:
+	var d := distance_to_road(p)
+	if d > 28:
+		return d-WIDTH
+	return minf(d-TRACK_WIDTH,pavement_gap(Vector2(p.x,p.z)))
 
 static func distance_to_road(p: Vector3) -> float:
 	if p.z < RESERVOIR.z-24 or (p.z < SADDLE.z and p.x < 0 and absf(p.x+4268) > 164):
@@ -129,6 +160,12 @@ static func farm_spur(p: Vector3, margin := 0.0) -> bool:
 static func terrace(x: float, z: float, at: Vector3, half: Vector2) -> float:
 	var d := Vector2(absf(x-at.x),absf(z-at.z))-half
 	return maxf(d.x,d.y)
+
+static func grass_clearance(x: float, z: float) -> float:
+	var strip := terrace(x,z,GRASS_RUNWAY,GRASS_STRIP+Vector2(86,6))
+	var stand := terrace(x,z,GRASS_STAND,Vector2(58,14))
+	var approach := terrace(x,z,PRAIRIE+Vector3.FORWARD*36,Vector2(5,36))
+	return minf(strip,minf(stand,approach))
 
 static func yard_distance(x: float, z: float) -> float:
 	if z < 3000:

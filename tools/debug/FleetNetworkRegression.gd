@@ -4,6 +4,7 @@ const WS_PORT := 19086
 const Truck = preload("res://scripts/Humvee.gd")
 const Van = preload("res://scripts/CivilVehicle.gd")
 const Attack = preload("res://scripts/Apache.gd")
+const Cessna = preload("res://scripts/Cessna.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
 
 class DriverVan extends "res://scripts/CivilVehicle.gd":
@@ -16,7 +17,15 @@ class DriverJeep extends "res://scripts/Willys.gd":
 	func flight_controls() -> Vector4:
 		return axes
 
+class Aviator extends "res://scripts/Cessna.gd":
+	var axes := Vector4.ZERO
+	func flight_controls() -> Vector4:
+		return axes
+
 func _fleet(world: Node) -> void:
+	if "--plane" in OS.get_cmdline_user_args():
+		world._register_vehicle(Aviator.new(),world.helicopters,Cessna.ID,Vector3(0,0,75),0)
+		return
 	world.fuel_sites["fixture"] = PAD
 	world._register_vehicle(DriverVan.new(true),world.ground_vehicles,"senda_1",PAD,0)
 	world._register_vehicle(DriverJeep.new(),world.ground_vehicles,"jeep_1",PAD+Vector3.RIGHT*13,0)
@@ -41,6 +50,9 @@ func _exercise() -> void:
 		port = peer.host.get_local_port()
 	server.multiplayer.multiplayer_peer = server.net.peer
 	_fleet(server)
+	if "--plane" in OS.get_cmdline_user_args():
+		await _plane(server,port)
+		return
 	var host: Van = server.ground_vehicles.senda_1
 	var gun: Attack = server.helicopters.apache_1
 	host.fuel = 0
@@ -68,9 +80,11 @@ func _exercise() -> void:
 		return
 	b._request_service.rpc_id(1,"convert")
 	b._request_service.rpc_id(1,"fuel")
+	b._request_shift.rpc_id(1,0)
 	b._steer.rpc_id(1,Vector4.ONE)
 	await create_timer(.25).timeout
-	check(not host.camper and host.fuel==0 and host.landed,"Another connection cannot fuel, convert or drive")
+	check(not host.camper and host.fuel==0 and host.landed and not host.gearbox.manual,
+		"Another connection cannot fuel, convert, shift or drive")
 	a.request_service("fuel")
 	a.request_service("convert")
 	a.request_service("sleep")
@@ -78,17 +92,27 @@ func _exercise() -> void:
 			"Both clients see the conversion, berth and refuel"):
 		return
 	a.axes = Vector4(1,0,0,0)
+	a._request_shift.rpc_id(1,0)
 	await create_timer(.25).timeout
-	check(host.landed and server.server_proxies[driver_id].position.is_equal_approx(host.pilot_position()),
+	check(host.landed and not host.gearbox.manual and server.server_proxies[driver_id].position.is_equal_approx(host.pilot_position()),
 		"No driving while asleep, host proxy follows berth")
 	a.request_service("wake")
 	if not await until(func(): return not b.bunk and not driver.player.is_sleeping and host.position.z<8 and b.position.z<10,
 			"Wake, close and drive with a replicated position"):
 		return
+	a.request_shift(0)
+	if not await until(func(): return a.gearbox.manual and b.gearbox.manual and host.gearbox.manual,
+			"Moving driver selects manual on all peers"): return
+	var target := host.gearbox.gear+1
+	await create_timer(.3).timeout
+	a.request_shift(1)
+	if not await until(func(): return a.gearbox.gear==target and b.gearbox.gear==target and host.gearbox.gear==target \
+			and b.camper and not b.bunk and not b.camo,"Gear replicates independently of camper and net flags"): return
 	a.axes = Vector4(0,0,0,1)
 	await until(func(): return a.landed and b.landed and b.fuel<73.95,"Brake and consume real fuel")
 	a.request_exit()
-	await until(func(): return not b.occupant and driver.player.rowing_boat==null,"Driver dismount replicated")
+	await until(func(): return not b.occupant and driver.player.rowing_boat==null \
+		and not b.gearbox.manual and b.gearbox.gear==1,"Driver dismount clears manual for the next driver")
 	var id: int = visitor.net.get_my_id()
 	visitor.player.position = gun.to_global(Attack.Base.APACHE_DOOR)
 	server.server_proxies[id].position = visitor.player.position
@@ -195,6 +219,56 @@ func _exercise() -> void:
 		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
 		await _camper_disconnect(server,late,host,rejoined)
 
+func _plane(server, port: int) -> void:
+	var host: Aviator = server.helicopters[Cessna.ID]
+	var pilot := _world("Aviator",false)
+	var visitor := _world("Cabin",false)
+	server._create_invisible_collision_box("Runway",Vector3(0,-1,-250),Vector3(100,1,300))
+	for client in [pilot,visitor]:
+		if not await _connect_peer(client,server,port):
+			return
+		_fleet(client)
+		var plane: Aviator = client.helicopters[Cessna.ID]
+		var id: int = client.net.get_my_id()
+		client.player.position = host.to_global(Cessna.DOORS[0 if client==pilot else 1])
+		server.server_proxies[id].position = client.player.position
+		if not await until(func(): return plane.visible,"Receive Cessna at the stand"): return
+		plane.interact(client.player)
+		if not await until(func(): return host.carries(id) and client.player.rowing_boat==plane,"Board "+str(client.name)): return
+	var local: Aviator = pilot.helicopters[Cessna.ID]
+	var cabin: Aviator = visitor.helicopters[Cessna.ID]
+	var pilot_id: int = pilot.net.get_my_id()
+	var guest: int = visitor.net.get_my_id()
+	check(host.occupant==pilot_id and host.has_crew(guest) and host.crew.size()==3 and host._visual==null,
+		"Four seats on an authoritative, mesh-free host")
+	cabin._steer.rpc_id(1,Vector4.ONE)
+	local.axes.w = 1
+	await create_timer(.3).timeout
+	check(host.landed and host.position.distance_to(Vector3(0,.02,75))<.01,"No vertical takeoff or steering from a passenger")
+	# This fixture has no ordinary on-foot heartbeat packets.
+	var pulse := func():
+		for id in [pilot_id,guest]:
+			server.net.players[id]["last_seen"] = Time.get_ticks_msec()
+	physics_frame.connect(pulse)
+	local.axes = Vector4(1,0,0,1)
+	if not await until(func(): return not cabin.landed and cabin.on_wheels and cabin.velocity.length()>4,"Taxi before lifting off"): return
+	if not await until(func(): return not cabin.on_wheels and cabin.position.y>2,"Take off at speed, replicated to the cabin",10500): return
+	cabin.request_exit()
+	local.axes = Vector4(0,0,0,-.46)
+	await create_timer(.35).timeout
+	check(host.has_crew(guest) and not host.try_exit(pilot_id),"No mid-air dismounts")
+	if not await until(func(): return local.on_wheels and cabin.on_wheels,"Touch down before braking",9500): return
+	local.axes = Vector4(-1,0,0,0)
+	if not await until(func(): return host.landed and cabin.landed and local.landed,"Stop on the runway",7500): return
+	check(host.health==host.MAX_HEALTH and host.fuel<host.fuel_capacity and absf(host.fuel-cabin.fuel)<.1,
+		"Soft landing, fuel and hull replicated")
+	cabin.request_exit()
+	local.request_exit()
+	await until(func(): return host.occupant==0 and host._crew_count()==0 and pilot.player.rowing_boat==null \
+		and visitor.player.rowing_boat==null,"Both doors and avatars released")
+	check(pilot.player.position.distance_to(visitor.player.position)>1,"Separate exit positions")
+	physics_frame.disconnect(pulse)
+
 func _turret(server, driver, visitor) -> void:
 	var host: Truck = server.ground_vehicles.humvee_1
 	var cab: Truck = driver.ground_vehicles.humvee_1
@@ -238,6 +312,12 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	local.interact(client.player)
 	if not await until(func(): return local.occupant==id,"Reboard the parked camper"):
 		return
+	local.request_shift(0)
+	if not await until(func(): return local.gearbox.manual,"Choose manual before saving"):
+		return
+	local.request_shift(1)
+	if not await until(func(): return local.gearbox.gear==2,"Select second before sleeping"):
+		return
 	local.request_service("sleep")
 	if not await until(func(): return client.player.is_sleeping and host.is_sleeping_aboard(id),"Sleep before losing the link"):
 		return
@@ -271,8 +351,9 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	world._restore_saved_sailors()
 	await physics_frame
 	var offline := van.occupant
-	check(offline < -1 and van.is_sleeping_aboard(offline) and world._collect_server_players()[cid].sleeping,
-		"Restart keeps the occupied bunk while the sleeper is offline")
+	check(offline < -1 and van.is_sleeping_aboard(offline) and world._collect_server_players()[cid].sleeping
+		and van.gearbox.manual and van.gearbox.gear==2,
+		"Restart keeps the occupied bunk and its driver's selector while offline")
 	world.net.players.erase(offline)
 	world.net.players[71] = {"client_id":cid,"last_seen":Time.get_ticks_msec()}
 	check(world._match_proxy_to_client(71,cid),"Recover the sleeper by identity")

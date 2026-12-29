@@ -2,7 +2,18 @@ extends RefCounted
 const StructurePhysics = preload("res://scripts/StructurePhysics.gd")
 const Tower = preload("res://scripts/CityClockTower.gd")
 const ORIGIN := Vector3(9,0,680)
-const CAR_POSITIONS := [Vector3(-7.5,0,-30),Vector3(7.5,0,35),Vector3(56.5,0,-30),Vector3(71.5,0,35),Vector3(-7.5,0,66),Vector3(7.5,0,125),Vector3(56.5,0,66),Vector3(71.5,0,125)]
+const PLAZA := Vector3(32,0,48)
+const PLAZA_SIZE := Vector2(20,18)
+const NS_LANES := [-40.0, 0.0, 64.0, 104.0]
+const EW_LANES := [-40.0, 0.0, 96.0, 136.0]
+const COURTYARD_BIRCHES := [Vector3(-28,0,-27), Vector3(28,0,26), Vector3(-29,0,22), Vector3(28,0,-26)]
+# Reverse-park between the trees, nose towards the avenue, clear of the pavement.
+const PARKING := [
+ ["jeep_2", Vector3(-10.5,0,-31.5), -PI*.5], ["senda_3", Vector3(10.5,0,31.5), PI*.5],
+ ["jeep_3", Vector3(53.5,0,-31.5), -PI*.5], ["vega_3", Vector3(74.5,0,40.5), PI*.5],
+ ["vega_4", Vector3(-10.5,0,67.5), -PI*.5], ["jeep_4", Vector3(10.5,0,121.5), PI*.5],
+ ["senda_4", Vector3(53.5,0,67.5), -PI*.5], ["vega_5", Vector3(74.5,0,122.5), PI*.5],
+]
 const APOCALYPSE_KIT := "res://assets/external/quaternius_zombie_apocalypse/Environment/glTF/"
 const STREET_LAMP_MODEL := "res://assets/models/environment/city/props/street_lamp_01.glb"
 const BUS_STOP_MODEL := "res://assets/models/environment/city/props/bus_stop.glb"
@@ -18,10 +29,10 @@ const STREET_LAMP_OFFSETS := [
 # covers the asphalt so verge dressing can simply skip the whole corridor.
 static func on_pavement(pos: Vector3, margin: float = 0.0) -> bool:
  var local := pos - ORIGIN
- for x in [-40.0, 0.0, 64.0, 104.0]:
+ for x in NS_LANES:
   if absf(local.x - x) < 6.2 + margin and local.z > -46.0 - margin and local.z < 142.0 + margin:
    return true
- for z in [-40.0, 0.0, 96.0, 136.0]:
+ for z in EW_LANES:
   if absf(local.z - z) < 6.2 + margin and local.x > -46.0 - margin and local.x < 110.0 + margin:
    return true
  return false
@@ -32,6 +43,8 @@ static func tree_positions() -> Array[Vector3]:
   for z in range(-36,134,9):
    if absf(z)<10 or absf(z-96)<10: continue
    for side in [-1,1]: result.append(ORIGIN+Vector3(x+side*9,0,z))
+ # Append after the avenue trees so their seeded transforms stay intact.
+ for pos: Vector3 in COURTYARD_BIRCHES: result.append(ORIGIN + pos)
  return result
 
 static func create(world: Node3D, server: bool) -> void:
@@ -51,7 +64,7 @@ static func create(world: Node3D, server: bool) -> void:
  world.wildlife_blockers[ct_idx]["is_clock_tower"]=true
 
  var plaza: Node3D = physics.instantiate("DistrictPlaza") if server else load("res://assets/models/environment/city/district_plaza.glb").instantiate()
- plaza.name="DistrictPlaza";plaza.position=ORIGIN+Vector3(32,0,48)
+ plaza.name="DistrictPlaza";plaza.position=ORIGIN+PLAZA
  world.add_child(plaza)
  if not server:
   for mi in plaza.find_children("*","MeshInstance3D",true,false):
@@ -61,7 +74,7 @@ static func create(world: Node3D, server: bool) -> void:
     mi.visible = false
    elif mname.begins_with("Solid_"):
     mi.create_trimesh_collision()
-  var paving:=MeshInstance3D.new();var plane:=PlaneMesh.new();plane.size=Vector2(20,18)
+  var paving:=MeshInstance3D.new();var plane:=PlaneMesh.new();plane.size=PLAZA_SIZE
   paving.mesh=plane;paving.position=plaza.position+Vector3(0,.008,0)
   paving.material_override=_make_pavement_material(true);world.add_child(paving)
  _fountain(world,server,plaza.position)
@@ -69,21 +82,6 @@ static func create(world: Node3D, server: bool) -> void:
  _urban_details(world,server)
  if not server:
   _telephone_poles(world)
- for i in range(CAR_POSITIONS.size()):
-  var pos: Vector3=ORIGIN+CAR_POSITIONS[i]
-  var name: String="DistrictParkedCar%d"%i
-  var paths: Array=[world.ABANDONED_JUNK_CAR_MODEL] if i%2==0 else [world.SCRAP_BARRICADE_CAR_MODEL]
-  var factor: float=2.0 if i%2==0 else .5
-  var yaw: float=0.0 if i%2==0 else 180.0
-  # Both hosts and clients receive the same solid footprint.
-  world._create_invisible_collision_box_rotated(name+"Collision",pos,Vector3(2,1.6,4.2),yaw)
-  world._register_wildlife_blocker(pos,2.4)
-  if not server:
-   world._try_instance_external_scene(paths,name,pos,Vector3.ONE*factor,Vector3(0,yaw,0),true,0.0)
-   var car:Node3D=world.get_node_or_null(name)
-   if car!=null:
-    world._disable_emission_recursive(car)
-    if i%2:car.position.y+=world.SCRAP_CAR_Y_CORRECTION
 
 # Street furniture gives the residential grid a readable urban scale: full-size
 # PBR lamps, traffic control at the two main crossings, and small abandoned
@@ -251,8 +249,8 @@ static func _tele_keep_out_positions() -> Array:
  for b in [Vector3(26, 0, 48), Vector3(38, 0, 48), Vector3(32, 0, 42), Vector3(32, 0, 54)]:
   pts.append(ORIGIN + b)
  pts.append(ORIGIN + Vector3(-35, 0, -34))
- for c in CAR_POSITIONS:
-  pts.append(ORIGIN + c)
+ for bay in PARKING:
+  pts.append(ORIGIN + bay[1])
  return pts
 
 static func _weather_prop(root: Node, tint: Color) -> void:
@@ -479,17 +477,15 @@ static func _pavement_mesh() -> Mesh:
 
 static func _pavements(world: Node3D, physics: StructurePhysics) -> void:
  var placements:Array[Transform3D]=[]
- var ns_lanes := [-40.0, 0.0, 64.0, 104.0]
- var ew_lanes := [-40.0, 0.0, 96.0, 136.0]
  # Sidewalks along all 4 N-S streets (interior avenues + west/east perimeter roads)
- for x in ns_lanes:
+ for x in NS_LANES:
   for z in range(-44, 142, 2):
    for side in [-1, 1]:
     var px: float = x + float(side) * 5.0
     var pz: float = float(z)
     # Skip modules that would sit directly across an intersecting E-W roadway
     var on_ew_road := false
-    for zw in ew_lanes:
+    for zw in EW_LANES:
      if absf(pz - zw) < 3.8 and px > -43.5 and px < 107.5:
       on_ew_road = true
       break
@@ -497,14 +493,14 @@ static func _pavements(world: Node3D, physics: StructurePhysics) -> void:
      continue
     placements.append(Transform3D(Basis.IDENTITY, ORIGIN + Vector3(px, 0.0, pz)))
  # Sidewalks along all 4 E-W streets (interior cross streets + north/south perimeter roads)
- for z in ew_lanes:
+ for z in EW_LANES:
   for x in range(-44, 110, 2):
    for side in [-1, 1]:
     var px: float = float(x)
     var pz: float = z + float(side) * 5.0
     # Skip modules that would sit on an intersecting N-S roadway or overlap a N-S sidewalk corner
     var skip := false
-    for xw in ns_lanes:
+    for xw in NS_LANES:
      if absf(px - xw) < 5.8 and pz > -45.0 and (pz < 141.0 or (pz == 141.0 and xw in [0.0, 64.0])):
       skip = true
       break

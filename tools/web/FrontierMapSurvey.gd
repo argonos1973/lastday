@@ -3,6 +3,7 @@ extends SceneTree
 const South = preload("res://scripts/SouthTerrain.gd")
 const Roads = South.Roads
 const Sites = preload("res://scripts/SouthSites.gd")
+const Valley = preload("res://scripts/SouthValley.gd")
 const Coast = preload("res://scripts/EastCoast.gd")
 const FishingBoat = preload("res://scripts/Gelliswick.gd")
 const Supplies = Coast.Supplies
@@ -73,12 +74,13 @@ func plains() -> Dictionary:
 	var relief := Relief.sample(South.ORIGIN,South.END,South.STEP*4,terrain.height,[terrain.trees])
 	return {"bounds":xz(South.ORIGIN)+xz(South.END),"relief":relief,"marsh":marsh(terrain),
 		"roads":lines.slice(0,lines.size()-Roads.TRACKS.size()).map(path),"width":2*Roads.WIDTH,
-		"tracks":Roads.TRACKS.map(path),"banks":banks,"huts":huts,"pumps":pumps,"fuel":fuel,
+		"tracks":lines.slice(lines.size()-Roads.TRACKS.size()).map(path),"track_width":2*Roads.TRACK_WIDTH,
+		"banks":banks,"huts":huts,"pumps":pumps,"fuel":fuel,
 		"stops":path(Roads.STOPS),"town":xz(Sites.TOWN),"mill":xz(Sites.MILL),"blocks":blocks,"tejeras":tejeras,
 		"town_bounds":path([Sites.TOWN-Vector3(180,0,134),Sites.TOWN+Vector3(180,0,134)]),"bays":path(Sites.BAYS),
 		"pads":[xz(Roads.landing_for(Sites.TOWN)),xz(Roads.AIRPAD)],"airport":xz(Sites.FIELD),
 		"terminal":xz(Sites.TERMINAL),"hangars":hangars,"tower":xz(Sites.TOWER),"tents":path(Sites.TENTS),
-		"runway":xz(Roads.RUNWAY)+xz(Roads.STRIP)}
+		"runway":xz(Roads.RUNWAY)+xz(Roads.STRIP),"pasture":xz(Roads.GRASS_RUNWAY)+xz(Roads.GRASS_STRIP)}
 
 func islands() -> Array:
 	var keys := ["cay","salt","north","faro","aguja"]+Supplies.KEYS
@@ -110,7 +112,10 @@ func _initialize() -> void:
 	var rail := []
 	for station: Vector3 in FishingBoat.STATIONS:
 		rail.append([station.y,station.x])
-	print("FRONTIER_MAP=",JSON.stringify({"plains":plains(),"islands":islands(),"shore":shore,
+	var drives := []
+	for line in Valley.paths().slice(1):
+		drives.append(path(Array(line)))
+	print("FRONTIER_MAP=",JSON.stringify({"plains":plains(),"drives":drives,"islands":islands(),"shore":shore,
 		"offset":xz(Coast.LANDSCAPE_OFFSET),"station":xz(Coast.STATION),
 		"sea":xz(Coast.BOUNDS.position)+xz(Coast.BOUNDS.end),"sea_level":Coast.WATER_Y,"pier":xz(Coast.PIER),
 		"salinas":{"pos":xz(Coast.SALINAS_HEAD.get_center()),"road":path(Roads.BEACH),

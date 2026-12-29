@@ -74,6 +74,8 @@ func _seam(world: World) -> void:
 
 func _roads(world: World) -> void:
 	check(Valley.on_road(Roads.FARM,0) and world.west_terrain.on_road(Roads.RESERVOIR,0),"Both old roads meet the new junctions")
+	for spec: Array in Sites.SIGNS:
+		check(Roads.shoulder(spec[0])>2.8,"Signpost intrudes on the driving line: "+str(spec[0]))
 	for x in [9,73]:
 		var exit := Vector3(x,0,819.5)
 		var path: Array = world.bot_nav.find_path(exit,Roads.FARM)
@@ -83,6 +85,7 @@ func _roads(world: World) -> void:
 	query.collision_mask = 1
 	for line: Array in Roads.guide().paths:
 		var samples := 0
+		var bend := 0.0
 		var blocked := []
 		var grade := 0.0
 		var crossfall := 0.0
@@ -92,6 +95,8 @@ func _roads(world: World) -> void:
 		for i in range(1,line.size()):
 			var a: Vector2 = line[i-1]
 			var b: Vector2 = line[i]
+			if i > 1:
+				bend = maxf(bend,absf((a-line[i-2]).angle_to(b-a)))
 			var count := ceili(a.distance_to(b))
 			var across := a.direction_to(b).orthogonal()
 			var last := Vector3.ZERO
@@ -120,7 +125,8 @@ func _roads(world: World) -> void:
 				crossfall = maxf(crossfall,maxf(absf(heights.x-heights.y),absf(heights.z-heights.y))/Roads.WIDTH)
 				last = heights
 		print("SOUTH_ROAD ",line[0]," -> ",line[-1]," samples=",samples," grade=",grade,
-			" crossfall=",crossfall," physical=",gap," wet=",wet," blocked=",blocked)
+			" bend=",rad_to_deg(bend)," crossfall=",crossfall," physical=",gap," wet=",wet," blocked=",blocked)
+		check(bend<deg_to_rad(8),"Abrupt change in heading on "+str(line[0]))
 		check(grade<.18 and crossfall<.1 and gap<.015 and wet==0 and blocked.is_empty(),"Road and both verges "+str(line[0])+" "+str(worst))
 	for i in Roads.STOPS.size():
 		var step := 0.0
@@ -176,8 +182,10 @@ func _buildings(world: World) -> void:
 		if not South.contains(action.position) or not key.get_slice("_",key.count("_")) in ["matches","ration","bottle"]:
 			continue
 		var p := action.position
-		check(world._is_player_in_house(p) and not world.is_bot_blocked_at(p,.42)
-			and absf(world._get_ground_height(p)-p.y)<.1,"Sheltered, reachable pickup "+key)
+		var aisle: Vector3 = action.get_meta(&"bot_approach",p)
+		check(world._is_player_in_house(p) and not world.is_bot_blocked_at(aisle,.42)
+			and absf(world._get_ground_height(aisle)-aisle.y)<.1 and aisle.distance_to(p)<=2.0,
+			"Sheltered, reachable pickup "+key)
 		supplies += 1
 	check(supplies==66,"Independent supplies at all 22 stops and buildings: "+str(supplies))
 	var pumps := 0
@@ -221,14 +229,15 @@ func _drive(world: World) -> void:
 	driver.stats.set_process(false)
 	var pickup: Truck = world.ground_vehicles.vega_1
 	var initial := pickup.save_state()
-	var farms := Roads.FARMS.duplicate()
+	var streets := Roads.streets()
+	var farms := (streets[3] as Array).duplicate()
 	farms.reverse()
-	var east := Roads.EAST.duplicate()
+	var east := (streets[2] as Array).duplicate()
 	east.reverse()
-	var west := Roads.WEST.duplicate()
+	var west := (streets[0] as Array).duplicate()
 	west.reverse()
-	for route: Array in [Roads.WEST+Roads.AIRPORT.slice(1),Roads.RING+farms.slice(1),
-			Roads.FARMS+east.slice(1)+west.slice(1),Roads.CAUSEWAY,Roads.LEVEE,Roads.REED_BED,Roads.SOUTH_BANK,Roads.EAST_BANK]:
+	for route: Array in [streets[0]+streets[1].slice(1),streets[4]+farms.slice(1),
+			streets[3]+east.slice(1)+west.slice(1)]+Roads.BACKROADS.slice(0,5).map(Roads.Grade.curve):
 		var p: Vector3 = route[0]
 		var heading: Vector3 = p-route[1]
 		pickup.restore_state({"pos":[p.x,p.y+.02,p.z],"yaw":atan2(heading.x,heading.z)})

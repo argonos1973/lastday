@@ -11,9 +11,7 @@ var _offset := Vector3.ZERO
 func _ready() -> void:
  var material: ShaderMaterial
  if not collision_only:
-  material = ShaderMaterial.new()
-  material.shader = load("res://scripts/road_surface.gdshader")
-  material.set_shader_parameter("aggregate",load("res://assets/textures/dirt_road/Ground038_1K-JPG_Color.jpg"))
+  material = MaterialFactory.road_surface()
  if expanded:
   for x in [0.0,64.0]:
    _offset=Vector3(x,0,0)

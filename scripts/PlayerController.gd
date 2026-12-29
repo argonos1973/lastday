@@ -12,6 +12,7 @@ class_name PlayerController
 @export var strap_debug_points: bool = false
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
+const FieldOptics = preload("res://scripts/FieldOptics.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const RoadFooting = preload("res://scripts/RoadFooting.gd")
 const ConsumptionPose = preload("res://scripts/ConsumptionPose.gd")
@@ -527,7 +528,9 @@ const ROD_WALK_GLB := ""
 const ROD_CAST_GLB := ""
 const ROD_IDLE_GLB := "res://assets/animations/fishing_idle_rod_line.glb"
 const ROD_FISH_END_GLB := "res://assets/animations/fishing_end_catch.glb"
+const FISHING_CAST_DURATION := 2.0
 const FISHING_IDLE_DURATION := 10.0
+const FISHING_REEL_DURATION := 4.04
 const ROD_MODEL_PATH := "res://assets/models/props/cana_de_pescar.glb"
 const NORMAL_FISHING_ROD_GRIP_CORRECTION := Vector3(-0.058, 0.051, -0.100)
 const THIRD_PERSON_EXTERNAL_ROD_WALK_ANIMATION := "RodWalkExternal"
@@ -761,6 +764,7 @@ var _hit_reaction_forced := false
 var _attack_cooldown := 0.0
 var _is_aiming := false
 var _scope_overlay: Control = null
+var _optics: FieldOptics
 var _m4_sight: Control
 var _rifle_model_node: Node3D = null
 var _shoot_cooldown := 0.0
@@ -1458,6 +1462,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 		return
 	if third_person_animation_player != null and anim != _puppet_current_anim:
 		var target := ""
+		if anim.begins_with("rod/"):
+			_load_rod_animations()
 		# Try exact animation name first (both clients load same animations)
 		if anim == MINING_CLIP:
 			target = _mining_clip()
@@ -1531,7 +1537,11 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 			# A model can finish loading in the middle of the sip. Seek once,
 			# not on each pose packet, and never seek the underlying seated clip.
 			var joining := consumption_ms > 0 and anim in ["drink", "eat"]
-			third_person_animation_player.play(target, 0.0 if joining and consumption_ms >= 150 else 0.15, _action_speed(target))
+			# Blending from the placeholder idle would align the sleeper's
+			# standing hips to the mattress and sink the body through it.
+			var already_asleep := target == third_person_sleep_animation and _puppet_current_anim.is_empty()
+			var skip_blend := already_asleep or (joining and consumption_ms >= 150)
+			third_person_animation_player.play(target, 0.0 if skip_blend else 0.15, _action_speed(target))
 			# Gesture clips (kneel/talk) keep a canonical start offset so remote
 			# players see the same readable part of the clip as the sender.
 			var clip_offset := _third_person_clip_start_offset(target)
@@ -2035,9 +2045,9 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 		"Botella":
 			visual_type = "water"
 			_build_third_person_bottle()
-		"Vendaje":
+		"Venda", "Vendaje":
 			visual_type = "medical"
-			_build_third_person_bandage()
+			_build_third_person_bandage(item_name)
 		"Bateria":
 			visual_type = "battery"
 			_build_third_person_battery()
@@ -2217,6 +2227,8 @@ func _process(delta: float) -> void:
 			if third_person_animation_player.active and third_person_animation_player.is_playing():
 				third_person_animation_player.advance(pose_delta)
 			_spine_skeleton.advance(pose_delta)
+		if _has_fishing_rod or _active_rod_visual_root != null:
+			_update_puppet_rod_visual()
 		if is_dead:
 			_sync_puppet_action_audio("dead")
 			_update_death_pose(delta)
@@ -2244,11 +2256,11 @@ func _process(delta: float) -> void:
 			_was_critical = false
 			_critical_sound_timer = 0.0
 	# Detectar hold de F y G por polling (mas fiable que eventos)
-	var f_held := Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) \
+	var f_held := _optics == null and Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) \
 		or (_boat_standing and not (rowing_boat.has_method("deck_command") and Input.is_key_pressed(KEY_SHIFT))))
 	# G operates the cruiser's anchor even while walking; it must not also
 	# discard/throw the item in the skipper's hand.
-	var g_held := Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
+	var g_held := _optics == null and Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
 		or (_boat_standing and not rowing_boat.has_method("deck_command")))
 	# F: press ya llama _interact() en _input; aqui solo track hold para guardar
 	if f_held and not _f_holding:
@@ -2525,6 +2537,10 @@ func _flight_input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventKey:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if rowing_boat.road_vehicle and code in [KEY_M,KEY_Q,KEY_E] and not event.shift_pressed:
+			if event.pressed and not event.echo and rowing_boat.passenger == self:
+				rowing_boat.request_shift(0 if code == KEY_M else (-1 if code == KEY_Q else 1))
+			return true
 		if code == KEY_G and rowing_boat.armed and rowing_boat.has_method("request_station"):
 			if event.pressed and not event.echo:
 				rowing_boat.request_station()
@@ -2555,6 +2571,14 @@ func _input(event: InputEvent) -> void:
 	if get_parent().has_node("ShelterPlacement") and not event is InputEventMouseMotion:
 		return
 	if is_puppet or is_dead:
+		return
+	if _optics != null:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or event.is_action_pressed("toggle_inventory") \
+				or (event is InputEventKey and event.pressed and event.keycode in [KEY_K,KEY_T,KEY_ENTER,KEY_KP_ENTER,KEY_O,KEY_P]):
+			_optics.close()
+			return # The HUD and Main still need the menu key.
+		_optics.handle(event)
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and is_instance_valid(rowing_boat) and rowing_boat.has_method("sailing_status"):
 		# Let the GUI and Main handle the panel key without interrupting a meal, cast or nap.
@@ -2693,6 +2717,11 @@ func _input(event: InputEvent) -> void:
 			if not _boat_standing:
 				return
 		elif event.is_action_pressed("interact") and not event.is_echo():
+			var instrument := _deck_instrument()
+			if instrument != null:
+				instrument.interact(self)
+				get_viewport().set_input_as_handled()
+				return
 			if rowing_boat.has_method("can_sleep") and rowing_boat.can_sleep(rowing_boat.local_peer()):
 				rowing_boat.deck_command("cabin")
 				get_viewport().set_input_as_handled()
@@ -2702,6 +2731,8 @@ func _input(event: InputEvent) -> void:
 			if _boat_standing and _has_fishing_rod_in_hand():
 				if not _is_fishing:
 					_start_fishing_near_water()
+			elif _boat_standing and rowing_boat.has_method("use_rod_rack") and rowing_boat.use_rod_rack():
+				get_viewport().set_input_as_handled()
 			else:
 				rowing_boat.request_exit()
 			return
@@ -3456,38 +3487,10 @@ func unequip_clothing(item_name: String) -> void:
 	if inventory != null:
 		inventory.changed.emit()
 
-# Caches the deformable survival garment meshes inside the adapted model and
-# hides them all (they are revealed one by one as the player equips them).
-func _refine_character_arms() -> void:
-	if is_custom_character:
-		return
-	var arms := _find_mesh_in_third_person("Desnudo_arms")
-	if arms == null or arms.has_meta("refined_elbows"):
-		return
-	if not ResourceLoader.exists("res://assets/characters/adapted/arms_refined.glb"):
-		return
-	var scene: PackedScene = load("res://assets/characters/adapted/arms_refined.glb")
-	if scene == null:
-		return
-	var source := scene.instantiate()
-	var nodes: Array[Node] = [source]
-	while not nodes.is_empty():
-		var node := nodes.pop_back() as Node
-		nodes.append_array(node.get_children())
-		if node is MeshInstance3D and node.name in [&"Desnudo_arms", &"Desnudo_hands", &"cloth_hands"]:
-			# Both sides of the wrist share a weighted rim. Keep each part's
-			# skin material, visibility and original skeleton attachment.
-			var part := arms if node.name == &"Desnudo_arms" else _find_mesh_in_third_person(node.name)
-			if part != null:
-				var skin_material := part.get_active_material(0)
-				part.mesh = node.mesh
-				part.skin = node.skin
-				part.set_surface_override_material(0, skin_material)
-				part.set_meta("refined_elbows", true)
-	source.free()
-
+# Cache the skinned garments and reveal them as the player equips them.
 func _init_survival_clothing(root: Node) -> void:
-	_refine_character_arms()
+	if not is_custom_character:
+		MilitaryJackets.fit_arms(third_person_model)
 	_survival_cloth_nodes.clear()
 	_survival_body_nodes.clear()
 	var wanted := {}
@@ -3504,8 +3507,6 @@ func _init_survival_clothing(root: Node) -> void:
 		var node: Node = stack.pop_back()
 		if node is MeshInstance3D:
 			var mi := node as MeshInstance3D
-			if mi.name == "soldier_torso":
-				MilitaryJackets.fit_legacy_hem(mi)
 			if str(mi.name).begins_with("military_boots_"):
 				mi.hide()
 			if wanted.has(mi.name):
@@ -4428,11 +4429,14 @@ func _recalculate_carry_capacity() -> void:
 		_drop_excess_items(stored_count - slots)
 
 func _compute_carry_capacity(with_backpack := true) -> Dictionary:
+	return carry_capacity_for(_equipped_slots, equipped_backpack if with_backpack else "")
+
+static func carry_capacity_for(clothes: Dictionary, pack: String) -> Dictionary:
 	var slots := BASE_CARRY_SLOTS
 	var weight := BASE_CARRY_WEIGHT
 	# Bonus per equipped clothing slot
-	for slot in _equipped_slots:
-		var equipped_item_name: String = str(_equipped_slots[slot])
+	for slot in clothes:
+		var equipped_item_name: String = str(clothes[slot])
 		if equipped_item_name.is_empty():
 			continue
 		var is_military := equipped_item_name.find("militar") >= 0 or equipped_item_name.find("camuflaje") >= 0
@@ -4457,16 +4461,41 @@ func _compute_carry_capacity(with_backpack := true) -> Dictionary:
 				slots += VEST_CARRY_SLOTS
 				weight += VEST_CARRY_WEIGHT
 	# Backpack bonus only if actually equipped (not just in inventory)
-	if with_backpack and not equipped_backpack.is_empty():
-		var bpc := backpack_capacity()
+	if not pack.is_empty():
+		var bpc := _pack_bonus(pack)
 		slots += int(bpc["slots"])
 		weight += float(bpc["weight"])
 	return {"slots": slots, "weight": weight}
 
 func backpack_capacity(item_name: String = equipped_backpack) -> Dictionary:
+	return _pack_bonus(item_name)
+
+static func _pack_bonus(item_name: String) -> Dictionary:
 	if item_name == "Mochila militar":
 		return {"slots": MILITARY_BACKPACK_SLOTS, "weight": MILITARY_BACKPACK_WEIGHT}
 	return {"slots": SMALL_BACKPACK_SLOTS, "weight": SMALL_BACKPACK_WEIGHT}
+
+static func proxy_can_receive(proxy: Node3D, item: Item) -> bool:
+	# Inventory.to_array only stores the backpack binding. Rebind one copy
+	# per worn garment before counting slots/weight, as on the local player.
+	var clothes := {}
+	for label in str(proxy.get_meta("saved_clothing", "")).split(",", false):
+		var garment := label.get_slice("|", 0).strip_edges()
+		if CLOTHING_SLOTS.has(garment):
+			clothes[CLOTHING_SLOTS[garment]] = garment
+	var capacity := carry_capacity_for(clothes, str(proxy.get_meta("saved_backpack", "")))
+	var bag := InventoryScript.new()
+	bag.max_slots = capacity.slots
+	bag.max_weight = capacity.weight
+	bag.from_array(proxy.get_meta("saved_inventory", []), false)
+	for it in bag.items:
+		var slot: String = CLOTHING_SLOTS.get(it.item_name, "")
+		if clothes.get(slot) == it.item_name:
+			it.set_meta("equipped_slot", slot)
+			clothes.erase(slot)
+	var fits := bag.can_receive_stack(item)
+	bag.free()
+	return fits
 
 # Suelta la última mochila: los objetos que ya no caben sin su bonus se meten
 # dentro del propio drop (meta "pending_backpack_contents" → WorldAction "contents")
@@ -4693,7 +4722,7 @@ func _physics_process_impl(delta: float) -> void:
 	_attack_cooldown = max(0.0, _attack_cooldown - delta)
 	_shoot_cooldown = max(0.0, _shoot_cooldown - delta)
 	var headless_run := DisplayServer.get_name() == "headless"
-	var lmb_live := not headless_run and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _aerial_camera
+	var lmb_live := _optics == null and not headless_run and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _aerial_camera
 	if _fire_button_held and (is_dead or _is_reloading or not _held_is_m4() or (not headless_run and not lmb_live)):
 		_fire_button_held = false
 	if (_fire_button_held or (lmb_live and _held_is_m4() and not is_dead and not _is_reloading)) and _held_is_m4() and _shoot_cooldown <= 0.0:
@@ -4828,7 +4857,7 @@ func _physics_process_impl(delta: float) -> void:
 			elif _boat_forced_crouch:
 				_boat_forced_crouch = false
 				is_crouching = false
-			elif Input.is_action_just_pressed("crouch"):
+			elif _optics == null and Input.is_action_just_pressed("crouch"):
 				is_crouching = not is_crouching
 			_update_crouch_collision()
 			var boat_move := _boat_movement_input()
@@ -4870,6 +4899,7 @@ func _physics_process_impl(delta: float) -> void:
 				_update_walk_motion(delta, boat_move.length())
 			else:
 				_update_third_person_animation(is_moving, delta)
+			_update_rod_visual_overlay()
 		else:
 			# Remar exige como caminar: el occupante no se desplaza pero si trabaja.
 			is_moving = false
@@ -4947,7 +4977,8 @@ func _physics_process_impl(delta: float) -> void:
 		_update_head_worn_items()
 		return
 	var chat_typing := _is_chat_open()
-	var input_dir := Vector2.ZERO if chat_typing else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var stationary := chat_typing or (_optics != null and _optics.fixed)
+	var input_dir := Vector2.ZERO if stationary else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	is_moving = input_dir.length() > 0.1 and not is_dead
 	if _sit_cooldown > 0.0:
@@ -4960,7 +4991,7 @@ func _physics_process_impl(delta: float) -> void:
 			velocity.x = 0.0
 			velocity.z = 0.0
 			direction = Vector3.ZERO
-	if not chat_typing and Input.is_action_just_pressed("crouch"):
+	if not chat_typing and _optics == null and Input.is_action_just_pressed("crouch"):
 		is_crouching = not is_crouching
 		_force_crouch = false
 	if _force_crouch and input_dir.length() < 0.1:
@@ -9382,7 +9413,9 @@ func _try_spawn_item_visual(parent: Node3D, item, item_name: String) -> bool:
 		"Cuchillo":
 			model_path = GameConst.KNIFE_MODEL
 		"Palo", "Palo afilado":
-			model_path = REAL_WOOD_MODEL
+			model_path = REAL_WOOD_STICK_MODEL
+		"Tronco":
+			model_path = GameConst.LOG_MODEL
 		"Piedra":
 			model_path = REAL_STONE_MODEL
 		_:
@@ -9812,7 +9845,7 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 				_build_third_person_bottle()
 			_clear_rifle_attachment()
 		"medical":
-			_build_third_person_bandage()
+			_build_third_person_bandage(str(held_item.item_name))
 			_clear_rifle_attachment()
 		"battery":
 			_build_third_person_battery()
@@ -10349,10 +10382,8 @@ func _build_stored_back_visual(slot: int) -> void:
 	if item_type == "weapon_bow":
 		var bpath := REINFORCED_BOW_MODEL if item_name == "Arco reforzado" else WOODEN_BOW_MODEL
 		visual = _load_external_node3d(bpath)
-		if visual == null:
-			visual = MaterialFactory.build_primitive_item_mesh(item_name)
 	elif item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]:
-		visual = MaterialFactory.build_primitive_item_mesh(item_name)
+		visual = MaterialFactory.build_crafted_item(item_name)
 	else:
 		if item_type == "weapon_rifle":
 			path = _rifle_model_path_for(item_name)
@@ -12419,8 +12450,7 @@ func _build_third_person_bottle() -> void:
 	_try_add_model_to_parent(third_person_hand_item_root, REAL_BOTTLE_MODEL, "ThirdPersonBottle", Vector3(0, 0, -0.12), Vector3(0, 0, 0), Vector3.ONE * 0.5)
 
 func _build_third_person_plastic_bottle() -> void:
-	if _try_add_model_to_parent(third_person_hand_item_root, REAL_PLASTIC_BOTTLE_MODEL, "ThirdPersonPlasticBottle", Vector3(0, 0, -0.12), Vector3(180, 0, 0), Vector3.ONE * 0.015):
-		_fix_bottle_materials(third_person_hand_item_root.get_node("ThirdPersonPlasticBottle"))
+	_try_add_model_to_parent(third_person_hand_item_root, REAL_PLASTIC_BOTTLE_MODEL, "ThirdPersonPlasticBottle", Vector3(0, 0, -0.12), Vector3(180, 0, 0), Vector3.ONE * 0.015)
 
 func _build_eating_prop() -> void:
 	if not is_instance_valid(_drink_hand_root) or not is_instance_valid(third_person_hand_item_root):
@@ -12449,27 +12479,11 @@ func _build_third_person_drink_bottle_left_hand() -> void:
 	var cap := bottle.find_child("Object_3", true, false) as Node3D
 	if cap != null:
 		cap.hide()
-	_fix_bottle_materials(bottle)
 	_drink_hand_root.add_child(bottle)
 	_drink_grip = ConsumptionPose.new(self, true, neck.length() * ConsumptionPose.BOTTLE_SCALE, 4.5 * ConsumptionPose.BOTTLE_SCALE)
 	third_person_hand_item_root.visible = false
 	_generic_hand_grip = false
 	_update_drink_hand_socket()
-
-func _fix_bottle_materials(root: Node) -> void:
-	for child in root.get_children():
-		if child is MeshInstance3D:
-			for i in range(child.get_surface_override_material_count()):
-				var mat: Material = child.get_surface_override_material(i)
-				if mat == null and child.mesh != null:
-					mat = child.mesh.surface_get_material(i)
-				if mat is StandardMaterial3D:
-					var smat := mat as StandardMaterial3D
-					smat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-					smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
-					smat.no_depth_test = false
-					child.set_surface_override_material(i, smat)
-		_fix_bottle_materials(child)
 
 func _print_tree_debug(node: Node, depth: int) -> void:
 	var prefix = ""
@@ -12497,8 +12511,11 @@ func _clear_third_person_drink_bottle_left_hand() -> void:
 func _build_third_person_drink_bottle() -> void:
 	_try_add_model_to_parent(third_person_hand_item_root, REAL_PLASTIC_BOTTLE_MODEL, "ThirdPersonDrinkBottle", Vector3(0, 0, -0.12), Vector3(180, 0, 0), Vector3.ONE * 0.5)
 
-func _build_third_person_bandage() -> void:
-	_add_held_cylinder(third_person_hand_item_root, "BandageRoll", 0.035, 0.08, Vector3.ZERO, Color(0.88, 0.86, 0.76), Vector3.ZERO)
+func _build_third_person_bandage(item_name: String) -> void:
+	if item_name == "Vendaje":
+		_add_named_held_model(GameConst.DRESSING_MODEL, "FieldDressing")
+	else:
+		_add_named_held_model(GameConst.BANDAGE_MODEL, "BandageRoll")
 
 func _build_third_person_battery() -> void:
 	_add_held_cylinder(third_person_hand_item_root, "BatteryBody", 0.014, 0.055, Vector3.ZERO, Color(0.15, 0.16, 0.18), Vector3.ZERO)
@@ -12512,11 +12529,7 @@ func _build_third_person_resource(item_name: String) -> void:
 	elif item_name == "Piedra":
 		_try_add_model_to_parent(third_person_hand_item_root, REAL_STONE_MODEL, "ThirdPersonStone", Vector3(0, 0, -0.12), Vector3(8, 18, 6), Vector3.ONE * 0.11)
 	elif item_name == "Tronco":
-		_add_named_held_model("res://assets/external/kenney_survival_kit/Models/GLB format/tree-log.glb", "HeldLog")
-		if third_person_hand_item_root != null:
-			var held_log := third_person_hand_item_root.find_child("HeldLog", true, false)
-			if held_log != null:
-				MaterialFactory.apply_realistic_log_materials(held_log)
+		_add_named_held_model(GameConst.LOG_MODEL, "HeldLog")
 	elif item_name == "Semillas":
 		_build_third_person_seed_bag()
 	elif item_name == "Trapos":
@@ -12555,8 +12568,10 @@ func _build_third_person_primitive(item_name: String) -> void:
 	var prim: Node3D = null
 	if not glb_path.is_empty():
 		prim = _load_external_node3d(glb_path)
+	elif MaterialFactory.CRAFTED_PARTS.has(item_name):
+		prim = MaterialFactory.build_crafted_item(item_name)
 	if prim == null:
-		prim = MaterialFactory.build_primitive_item_mesh(item_name)
+		return
 	prim.name = "HeldPrimitive"
 	if item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]:
 		prim.rotation_degrees = Vector3(85.0, 0.0, 0.0)
@@ -13837,6 +13852,8 @@ func _update_sailing_pose() -> void:
 		camera.look_at(pivot, Vector3.UP.slerp(follow.basis.y, .5))
 
 func _hide_for_deck_camera(hidden: bool) -> void:
+	if _optics != null:
+		return
 	if hidden == _deck_model_hidden:
 		return
 	_deck_model_hidden = hidden
@@ -14021,6 +14038,9 @@ func begin_rowing(boat: Node3D) -> void:
 		elif boat.vehicle_kind == "van":
 			_rowing_view_dist = 8.9
 			_rowing_view_height = 5.65
+		elif boat.vehicle_kind == "cessna":
+			_rowing_view_dist = 15.6
+			_rowing_view_height = 6.2
 		elif boat.vehicle_kind == "apache":
 			# Leave the long tail clear for the passengers' orbit as well.
 			_rowing_view_dist = 18.5
@@ -14275,6 +14295,21 @@ func _get_current_anim() -> String:
 		return third_person_animation_player.current_animation
 	return "idle"
 
+func use_optics(instrument: FieldOptics.Instrument) -> void:
+	if _optics != null or _aerial_camera or _g_holding or _is_swimming or is_climbing_ladder \
+			or is_performing_interruptible_action() or not is_instance_valid(third_person_model):
+		return
+	_cancel_aim()
+	_fire_button_held = false
+	_optics = FieldOptics.new()
+	_optics.begin(self,instrument)
+	prompt_changed.emit("")
+
+func _deck_instrument() -> FieldOptics.Instrument:
+	if _boat_standing and rowing_boat.has_meta(&"field_glasses"):
+		return _get_aimed_interaction_target() as FieldOptics.Instrument
+	return null
+
 func _interact() -> void:
 	if _interact_busy:
 		return
@@ -14298,7 +14333,7 @@ func _interact() -> void:
 	if target == null:
 		notice.emit(GameLang.t("No hay nada al alcance.", "Nothing within reach."))
 		return
-	if camera != null:
+	if camera != null and not target is FieldOptics.Instrument:
 		var tw := create_tween()
 		tw.tween_property(camera, "fov", 72.0, 0.12).set_ease(Tween.EASE_OUT)
 		tw.chain().tween_property(camera, "fov", 75.0, 0.18).set_ease(Tween.EASE_IN_OUT)
@@ -14338,7 +14373,7 @@ func _start_fishing_near_water() -> void:
 	var session := _fishing_session
 	var fishing_origin := global_position
 	var fish_start_anim := _rod_fish_start_animation
-	var fish_start_duration := 2.0
+	var fish_start_duration := FISHING_CAST_DURATION
 	if not fish_start_anim.is_empty():
 		play_action_animation("fish", fish_start_duration)
 	elif not _rod_cast_animation.is_empty():
@@ -14378,7 +14413,7 @@ func _start_fishing_near_water() -> void:
 	_is_fishing_idle = false
 	if caught_fish and not _rod_fish_end_animation.is_empty():
 		var end_animation := third_person_animation_player.get_animation(_rod_fish_end_animation)
-		var end_duration := end_animation.length if end_animation != null else 4.04
+		var end_duration := end_animation.length if end_animation != null else FISHING_REEL_DURATION
 		play_action_animation("fish_end", end_duration)
 		if main.get("hud") != null and main.hud.has_method("show_countdown"):
 			main.hud.show_countdown(GameLang.t("Recogiendo", "Reeling in"), end_duration)
@@ -14502,6 +14537,8 @@ func _open_pointed_container(target) -> void:
 
 #region INTERACCIÓN Y UI
 func _update_interaction_prompt() -> void:
+	if _optics != null:
+		return
 	if _boat_push_active():
 		var sailing := _pushing_boat.has_method("rider_pose")
 		prompt_changed.emit(GameLang.t("Empujando el velero", "Pushing the sailboat") if sailing else GameLang.t("Empujando el bote", "Pushing the boat"))
@@ -14509,6 +14546,10 @@ func _update_interaction_prompt() -> void:
 	if is_instance_valid(rowing_boat):
 		if _flight_view != null:
 			# Flight telemetry changes continuously. It must not re-arm help.
+			return
+		var instrument := _deck_instrument()
+		if instrument != null:
+			prompt_changed.emit(instrument.get_interaction_text())
 			return
 		# El aviso del bote se muestra unos segundos y luego se oculta solo;
 		# reaparece cuando cambia el estado (entrar, sentarse, poder salir...).
@@ -15623,6 +15664,18 @@ func _deactivate_rod_visual_overlay() -> void:
 	_active_rod_visual_animation = ""
 	_set_normal_fishing_rod_visible(_has_fishing_rod)
 
+func _update_puppet_rod_visual() -> void:
+	# Pose and equipment arrive independently. The remote has no local
+	# fishing timer or inventory; follow the actual clip after both updates.
+	var key := ""
+	if not is_dead and _has_fishing_rod and _puppet_anim.begins_with("rod/") \
+			and third_person_animation_player != null and third_person_animation_player.assigned_animation == _puppet_anim:
+		key = _puppet_anim.trim_prefix("rod/")
+	if key != _active_rod_visual_key:
+		_activate_rod_visual_overlay(key)
+	if _active_rod_visual_player != null:
+		_sync_rod_visual_time()
+
 func _update_rod_visual_overlay() -> void:
 	if _active_rod_visual_root == null or _active_rod_visual_player == null:
 		return
@@ -15642,6 +15695,9 @@ func _update_rod_visual_overlay() -> void:
 	if not _has_fishing_rod_in_hand() or not is_matching_action or (needs_action_timer and third_person_action_timer <= 0.0):
 		_deactivate_rod_visual_overlay()
 		return
+	_sync_rod_visual_time()
+
+func _sync_rod_visual_time() -> void:
 	var visual_animation := _active_rod_visual_player.get_animation(_active_rod_visual_animation)
 	if visual_animation == null or third_person_animation_player == null:
 		_deactivate_rod_visual_overlay()
@@ -17350,9 +17406,7 @@ func prepare_combat_effects() -> void:
 	for _wpath in warm_paths:
 		var _warm := _load_external_node3d(_wpath)
 		if _warm != null:
-			if _wpath == REAL_PLASTIC_BOTTLE_MODEL:
-				_fix_bottle_materials(_warm)
-			elif _wpath in [GameConst.MILITARY_HELMET_MODEL, REAL_WOOD_STICK_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL]:
+			if _wpath in [GameConst.MILITARY_HELMET_MODEL, REAL_WOOD_STICK_MODEL, REAL_AXE_MODEL, REAL_TORCH_MODEL]:
 				for mesh in _warm.find_children("*", "MeshInstance3D", true, false):
 					if mesh.mesh != null:
 						preload("res://scripts/HeadwearFit.gd")._surface_arrays(mesh.mesh)
@@ -17424,9 +17478,7 @@ func begin_combat_render_warmup() -> void:
 		var wm: Node3D = _load_external_node3d(wpath)
 		if wm != null:
 			_combat_warm_holder.add_child(wm)
-			if wpath == REAL_PLASTIC_BOTTLE_MODEL:
-				_fix_bottle_materials(wm)
-			elif wpath == GameConst.MILITARY_BACKPACK_MODEL or wpath.ends_with("military_jacket_olive.glb"):
+			if wpath == GameConst.MILITARY_BACKPACK_MODEL or wpath.ends_with("military_jacket_olive.glb"):
 				MilitaryJackets.apply_woodland_camo_recursive(wm)
 			var bounds := _local_aabb_in(wm, wm, false)
 			var extent := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
@@ -17569,6 +17621,8 @@ func _hit_marker(lethal: bool) -> void:
 		main.hud.show_hit_marker(lethal)
 
 func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, collider) -> void:
+	if collider is WindowGlass:
+		return
 	var _cpt := Time.get_ticks_usec()
 	if hit_normal.length_squared() < 0.01:
 		hit_normal = Vector3.UP
@@ -17916,7 +17970,7 @@ func _launch_rifle_projectile(origin: Vector3, direction: Vector3, wind: Vector3
 		Shotgun.cycle(self)
 	var weapon := Shotgun.NAME if shotgun else (M4_NAME if is_m4 else RIFLE_NAME)
 	var on_hit := _apply_rifle_damage.bind(is_m4, shotgun) if deal_damage else _remote_surface_impact
-	launch_firearm_projectiles(get_tree().current_scene, origin, direction, wind, excluded, weapon, on_hit)
+	launch_firearm_projectiles(get_tree().current_scene, origin, direction, wind, excluded, weapon, on_hit, null, deal_damage)
 	if CombatProf.enabled: CombatProf.mark("pc.launch_projectile", _cpt)
 
 func _remote_surface_impact(collider, point: Vector3, _distance: float, normal: Vector3) -> void:
@@ -17927,10 +17981,10 @@ func _remote_surface_impact(collider, point: Vector3, _distance: float, normal: 
 		target = target.get_parent()
 	_spawn_bullet_impact(point, normal, collider)
 
-## A server flight checking the aircraft uses exactly the local simulation,
+## Server checks of hulls and windows use exactly the local simulation,
 ## with its own impact handler and no audio, animation, or hit reports.
 static func launch_firearm_projectiles(scene: Node, origin: Vector3, direction: Vector3, wind: Vector3,
-		excluded: Array[RID], weapon: String, on_hit: Callable, source: Node3D = null) -> void:
+		excluded: Array[RID], weapon: String, on_hit: Callable, source: Node3D = null, live := true) -> void:
 	var shotgun := weapon == Shotgun.NAME
 	var directions: Array[Vector3] = [direction.normalized()]
 	if shotgun:
@@ -17938,6 +17992,7 @@ static func launch_firearm_projectiles(scene: Node, origin: Vector3, direction: 
 	var speed := Shotgun.SPEED if shotgun else (M4_MUZZLE_SPEED if weapon == M4_NAME else RIFLE_MUZZLE_SPEED)
 	for ray in directions:
 		var projectile := preload("res://scripts/RifleProjectile.gd").new()
+		projectile.break_glass = live
 		projectile.velocity = ray * speed
 		projectile.wind_velocity = wind
 		projectile.max_distance = Shotgun.RANGE if shotgun else RIFLE_RANGE
@@ -18309,9 +18364,11 @@ func _build_arrow_or_spear_visual(item_name: String, item_type: String, for_flig
 				# GLB shafts are modeled head-at-+Z; projectile forward is -Z, so
 				# flip the visual or the arrow flies fletching-first.
 				vis.rotation_degrees.y = 180.0
-	if vis == null:
-		vis = MaterialFactory.build_primitive_item_mesh(item_name)
+	if MaterialFactory.CRAFTED_PARTS.has(item_name):
+		vis = MaterialFactory.build_crafted_item(item_name)
 		vis.rotation_degrees.x = -90.0 if (item_type != "ammo_arrow" and item_name != "Boleadoras") else 0.0
+	if vis == null:
+		return wrapper
 	wrapper.add_child(vis)
 	if for_flight and item_name == "Boleadoras":
 		vis.scale = Vector3.ONE * 1.85
@@ -18446,7 +18503,7 @@ func _attach_bola_snare_visual(target: Node3D, duration: float = 6.0) -> void:
 		prev.queue_free()
 	var wrap := Node3D.new()
 	wrap.name = "BolaSnareWrap"
-	var mesh_root := MaterialFactory.build_primitive_item_mesh("Boleadoras")
+	var mesh_root := MaterialFactory.build_crafted_item("Boleadoras")
 	mesh_root.scale = Vector3(1.12, 0.95, 1.12)
 	wrap.add_child(mesh_root)
 	var ring_mi := MeshInstance3D.new()

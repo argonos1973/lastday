@@ -1139,18 +1139,27 @@ func probe(label: String) -> ProbeNet:
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var server = root.get_node("NetworkManager")
-	if not server.host_game():
-		check(false, "test port available")
-		quit(1)
-		return
+	# Do not advertise the test world on the LAN or open UDP for a WebSocket run.
+	var err: Error
 	if OS.get_cmdline_user_args().has("--websocket"):
-		server.peer.close()
 		var ws := WebSocketMultiplayerPeer.new()
 		ws.outbound_buffer_size = 4 * 1024 * 1024
 		ws.inbound_buffer_size = 1024 * 1024
-		check(ws.create_server(19081, "127.0.0.1") == OK, "isolated WebSocket listener")
+		err = ws.create_server(19081, "127.0.0.1")
 		server.peer = ws
-		server.multiplayer.multiplayer_peer = ws
+	else:
+		var enet := ENetMultiplayerPeer.new()
+		enet.set_bind_ip("127.0.0.1")
+		err = enet.create_server(GameConst.GAME_PORT, 2)
+		server.peer = enet
+	if err != OK:
+		check(false, "loopback listener: " + error_string(err))
+		quit(1)
+		return
+	server.multiplayer.multiplayer_peer = server.peer
+	server.is_host = true
+	server.is_connected = true
+	server.players[1] = {"name": "Host", "pos": server.SPAWN_POS, "rot": 0.0, "ready": true}
 	var main := TestMain.new()
 	root.add_child(main)
 	current_scene = main

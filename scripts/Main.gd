@@ -9,16 +9,21 @@ var _shadow_quality: int = ShadowQuality.selected()
 const PlayerControllerScript = preload("res://scripts/PlayerController.gd")
 const MilitaryBoots = preload("res://scripts/MilitaryBoots.gd")
 const MilitaryCamp = preload("res://scripts/MilitaryCamp.gd")
+const RefugeMap = preload("res://scripts/RefugeMap.gd")
 const MilitaryJackets = preload("res://scripts/MilitaryJackets.gd")
 const AutumnClothes = preload("res://scripts/AutumnClothes.gd")
 const SaveGameHooks = preload("res://scripts/SaveGameHooks.gd")
 const TreeRegrowth = preload("res://scripts/TreeRegrowth.gd")
+const ForestDeadwood = preload("res://scripts/ForestDeadwood.gd")
+const Understory = preload("res://scripts/ForestUnderstory.gd")
+const CoverSurface = preload("res://scripts/GroundCoverSurface.gd")
+const Heritage = preload("res://scripts/Heritage.gd")
 const HUDScript = preload("res://scripts/HUD.gd")
 const DayNightCycleScript = preload("res://scripts/DayNightCycle.gd")
 const SaveSystemScript = preload("res://scripts/SaveSystem.gd")
 const NPCControllerScript = preload("res://scripts/NPCController.gd")
 const LootContainerScript = preload("res://scripts/LootContainer.gd")
-const DoorScript = preload("res://scripts/Door.gd")
+const VillageArchitecture = preload("res://scripts/VillageArchitecture.gd")
 const ItemScript = preload("res://scripts/Item.gd")
 const ItemThumbnail3DScript = preload("res://scripts/ItemThumbnail3D.gd")
 const AudioSystemScript = preload("res://scripts/AudioSystem.gd")
@@ -66,6 +71,7 @@ const NorthCoastLandscape = preload("res://scripts/NorthCoastLandscape.gd")
 const NorthWildlife = preload("res://scripts/NorthWildlife.gd")
 const FlightTrees = preload("res://scripts/FlightTrees.gd")
 const Helicopter = preload("res://scripts/RescueHelicopter.gd")
+const Cessna = preload("res://scripts/Cessna.gd")
 const Apache = preload("res://scripts/Apache.gd")
 const Humvee = preload("res://scripts/Humvee.gd")
 const CivilVehicle = preload("res://scripts/CivilVehicle.gd")
@@ -365,6 +371,13 @@ var north_terrain: NorthTerrain
 var north_coast_terrain: NorthCoastTerrain
 var south_terrain: SouthTerrain
 var south_sites: SouthSites
+var _hut_portals: Array[Dictionary] = []
+var refuge_map: RefugeMap:
+	get:
+		if refuge_map == null:
+			refuge_map = RefugeMap.new()
+			add_child(refuge_map)
+		return refuge_map
 var south_wildlife: SouthWildlife
 var west_wildlife: WestWildlife
 var north_wildlife: NorthWildlife
@@ -389,15 +402,14 @@ var _south_landscape: SouthLandscape
 var _north_mushroom_cells := {}
 var _client_profiler: Node = null
 
-const GRASS_BATCH_VARIANTS := 10
 var grass_batch_meshes: Array = []
 var grass_batch_transforms: Array = []
 var grass_batch_colors: Array = []
-var grass_batch_material: Material = null
+var grass_batch_material: ShaderMaterial
 var _tall_grass_meshes: Array = []
 var _tall_grass_transforms: Array = []
 var _tall_grass_colors: Array = []
-var _tall_grass_material: StandardMaterial3D = null
+var _tall_grass_material: ShaderMaterial
 var _grass_batch_nodes: Array[MultiMeshInstance3D] = []
 var _grass_batch_centers: Array[Vector3] = []
 var _grass_batch_radii: Array[float] = []
@@ -463,14 +475,12 @@ const TEX_DIR := "res://assets/external/textures/"
 const TEX_PLASTER_DIFF := TEX_DIR + "plaster_brick_01/plaster_brick_01_diff_4k.jpg"
 const TEX_PLASTER_ROUGH := TEX_DIR + "plaster_brick_01/plaster_brick_01_rough_4k.jpg"
 const TEX_RUST_DIFF := TEX_DIR + "rusty_metal_03/rusty_metal_03_diff_4k.jpg"
-const TEX_WOOD_FLOOR_DIFF := TEX_DIR + "wood_floor_deck/wood_floor_deck_diff_4k.jpg"
 const TEX_CONCRETE_DIFF := TEX_DIR + "concrete_floor_02/concrete_floor_02_diff_4k.jpg"
 const TEX_BRICK_DIFF := TEX_DIR + "red_brick_03/red_brick_03_diff_4k.jpg"
 const TEX_OVERGROWTH_DIR := "res://assets/textures/overgrowth/"
 const TEX_IVY_SHEET := TEX_OVERGROWTH_DIR + "ivy_sheet.png"
 const TEX_IVY_DRAPE := TEX_OVERGROWTH_DIR + "ivy_drape.png"
 const TEX_BASE_MOSS := TEX_OVERGROWTH_DIR + "village_base_moss_albedo.png"
-const TEX_PLASTER_AGED := TEX_OVERGROWTH_DIR + "plaster_aged_2k.jpg"
 const BED_MODEL_PATH := "res://assets/models/props/post_apocalyptic_bed.glb"
 const BACKPACK_ITEM_SCENE := "res://scenes/items/BackpackItem.tscn"
 const WATER_BOTTLE_ITEM_SCENE := "res://scenes/items/WaterBottleItem.tscn"
@@ -478,17 +488,8 @@ const PLASTIC_BOTTLE_MODEL := "res://assets/models/props/plastic_water_bottle.gl
 const CANNED_FOOD_LOW_MODEL := "res://assets/models/props/canned_food_low.glb"
 const FOOD_CAN_415G_MODEL := "res://assets/models/props/food_can_415g.glb"
 const ROOT_BACKPACK_MODEL := "res://assets/characters/adapted/backpack_detailed.glb"
-const ABANDONED_JUNK_CAR_MODEL := ROOT_GLB_DIR + "abandoned_junk_car.glb"
-const SCRAP_BARRICADE_CAR_MODEL := ROOT_GLB_DIR + "scrap_barricade_car_free_raw_scan.glb"
-const SCRAP_CAR_Y_CORRECTION := -0.6
 const ROOT_CONTAINER_MODEL := ROOT_GLB_DIR + "shipping_container_anos.glb"
 const ROOT_FURNITURE_MODEL := ROOT_GLB_DIR + "tinylivingpack.glb"
-const POST_APO_FURNITURE_MODEL := "res://assets/models/props/post_apocalyptic_furniture.glb"
-const POST_APO_FRIDGE_MODEL := "res://assets/models/props/post_apocalyptic_fridge.glb"
-const TOILET_MODEL := "res://assets/models/props/souce_toilet_dirty_2.glb"
-const BATHROOM_SINK_MODEL := "res://assets/models/props/source_bathroom_sink.glb"
-const KITCHEN_STOVE_MODEL := "res://assets/models/props/old_rusty_kitchen_stove__dirty_damaged.glb"
-const SINK_CABINET_MODEL := "res://assets/models/props/clogged_old_sink_cabinet.glb"
 const ROOT_AXE_CS2_MODEL := ROOT_GLB_DIR + "tool__axe_weapon_model_cs2.glb"
 const ROOT_SOFA_MODEL := ROOT_GLB_DIR + "trashy_backyard_sofa.glb"
 const HIKING_HUT_MODEL := ROOT_GLB_DIR + "hiking_hut_-_scan.glb"
@@ -528,12 +529,6 @@ const POLY_FURNITURE_MODELS := [
 	POLY_FURNITURE_DIR + "vintage_cabinet_01.glb",
 	POLY_FURNITURE_DIR + "side_table_01.glb"
 ]
-const UPRIGHT_GRASS_ASSET_MODELS := [
-	Q_NATURE + "Grass_Wispy_Tall.gltf",
-	Q_NATURE + "Grass_Common_Tall.gltf",
-	Q_NATURE + "Grass_Wispy_Short.gltf",
-	Q_NATURE + "Grass_Common_Short.gltf"
-]
 const SURVIVAL_TOOL_MODELS := {
 	"axe": K_SURVIVAL + "tool-axe.glb",
 	"hoe": TOOLS_DIR + "tool_hoe.glb",
@@ -558,39 +553,12 @@ const REAL_ROCK_MODELS := [
 	GameConst.LAKE_DIR + "lake_boulder_1.glb",
 	GameConst.LAKE_DIR + "lake_boulder_2.glb",
 ]
+# WorldPlacement stores slot numbers, and the legacy shuffle consumes 17 draws.
+# Keep all 18 slots even when they share a rooted specimen in sotobosque.glb.
 const REAL_BUSH_MODELS := [
-	POLY_MODEL_DIR + "fern_02/fern_02_1k.gltf",
-	POLY_MODEL_DIR + "nettle_plant/nettle_plant_1k.gltf",
-	POLY_MODEL_DIR + "shrub_01/shrub_01_1k.gltf",
-	POLY_MODEL_DIR + "shrub_02/shrub_02_1k.gltf",
-	POLY_MODEL_DIR + "shrub_03/shrub_03_1k.gltf",
-	POLY_MODEL_DIR + "shrub_04/shrub_04_1k.gltf",
-	POLY_MODEL_DIR + "shrub_sorrel_01/shrub_sorrel_01_1k.gltf",
-	POLY_MODEL_DIR + "weed_plant_02/weed_plant_02_1k.gltf",
-	POLY_MODEL_DIR + "tree_stump_01/tree_stump_01_1k.gltf",
-	POLY_MODEL_DIR + "tree_stump_02/tree_stump_02_1k.gltf",
-	# Retire the white Bush_Common variant. Keep its slot so seeded shuffles
-	# consume the same random draws and existing world positions stay aligned.
-	Q_NATURE + "Bush_Common_Flowers.gltf",
-	Q_NATURE + "Bush_Common_Flowers.gltf",
-	Q_NATURE + "Plant_1.gltf",
-	Q_NATURE + "Plant_1_Big.gltf",
-	Q_NATURE + "Plant_7.gltf",
-	Q_NATURE + "Plant_7_Big.gltf",
-	Q_NATURE + "Clover_1.gltf",
-	Q_NATURE + "Clover_2.gltf"
-]
-const REAL_CAR_MODELS := [
-	"res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Pickup_Armored.gltf",
-	"res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Truck_Armored.gltf",
-	"res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Sports_Armored.gltf",
-	"res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Pickup.gltf",
-	"res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Truck.gltf",
-]
-const REAL_VAN_MODEL := "res://assets/external/quaternius_zombie_apocalypse/Vehicles/glTF/Vehicle_Truck.gltf"
-
-const DOOR_MODELS := [
-	"res://assets/external/doors/simple_room_door.glb",
+	"Mata", "Lentisco", "Espino", "Matorral", "Espino", "Lentisco",
+	"Mata", "Matorral", "Lentisco", "Espino", "Matorral", "Matorral",
+	"Mata", "Espino", "Lentisco", "Matorral", "Mata", "Lentisco",
 ]
 
 const Q_ENV := "res://assets/external/quaternius_zombie_apocalypse/Environment/glTF/"
@@ -1477,7 +1445,14 @@ func _input(event: InputEvent) -> void:
 			_open_wolf_menu()
 			get_viewport().set_input_as_handled()
 			return
-		# [Z] ya no abre ordenes de bots: se dan por chat de texto.
+		if event.keycode == KEY_Z and not is_instance_valid(player.rowing_boat) and not player.is_sleeping \
+				and not hud.inventory_visible and not hud.craft_panel_visible and not hud.players_list_visible \
+				and _loot_panel == null and _wolf_menu == null:
+			var target = player._get_interaction_target()
+			if target is WorldAction and target.action_type in ["shelter","cave_cache"]:
+				refuge_map.read(player,target)
+				get_viewport().set_input_as_handled()
+				return
 		if event.keycode == KEY_ESCAPE:
 			if _wolf_menu != null:
 				_close_wolf_orders()
@@ -1604,10 +1579,6 @@ func _process(delta: float) -> void:
 	if client_profiler != null: client_profiler.record_section("main.near_ground_cover", profile_started)
 	if _wolf_menu != null:
 		_update_wolf_menu_stats()
-	if _grass_any_visible:
-		_wind_time += delta
-		if grass_batch_material is ShaderMaterial:
-			(grass_batch_material as ShaderMaterial).set_shader_parameter("time_var", _wind_time)
 	_grass_vis_timer += delta
 	if _grass_vis_timer >= 1.0:
 		_grass_vis_timer = 0.0
@@ -3703,7 +3674,8 @@ func resolve_spawn_point(candidate: Vector3) -> Vector3:
 		if pad.is_finite() and Vector2(candidate.x-pad.x,candidate.z-pad.z).length_squared() < 15*15:
 			return Vector3.INF
 	elif SouthTerrain.contains(candidate):
-		if south_terrain == null or SouthRoutes.terrace(candidate.x,candidate.z,SouthRoutes.RUNWAY,SouthRoutes.STRIP) < 12:
+		if south_terrain == null or SouthRoutes.terrace(candidate.x,candidate.z,SouthRoutes.RUNWAY,SouthRoutes.STRIP) < 12 \
+				or SouthRoutes.grass_clearance(candidate.x,candidate.z) < 2:
 			return Vector3.INF
 		# The extended survey includes the far side of the old mountain
 		# barrier. Require an approach to a road or a navigable service yard.
@@ -4912,7 +4884,8 @@ static func _is_ground_forage(id: String) -> bool:
 	return id.begins_with("fruit_") or id.begins_with("mushroom_")
 
 static func _is_site_supply(id: String) -> bool:
-	return id.begins_with("airfield_") or id.begins_with("north_mine_")
+	return id.begins_with("airfield_") or id.begins_with("north_mine_") or id.begins_with("frontier_") \
+		or SouthSites.Sites.Stock.is_supply(id)
 
 func _can_reach_forage(actor: Node3D, action: WorldAction, sender := 0) -> bool:
 	if not is_instance_valid(actor) or not actor.is_inside_tree() or actor.get_meta("proxy_dead", false) \
@@ -5009,9 +4982,9 @@ func _is_shooter_valid(shooter_id: int) -> bool:
 	var sp: Node3D = server_proxies.get(shooter_id)
 	return sp != null and not sp.get_meta("proxy_dead", false)
 
-# Only called from the existing authenticated shot event. The client never
-# supplies a vehicle target, a hit result, or the amount of hull damage.
-func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
+# Only the authenticated shot event can trigger a server flight. The client
+# never supplies a vehicle, window index, hit result or amount of damage.
+func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
 	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id):
 		return
 	var state: Dictionary = net.players.get(id, {})
@@ -5031,7 +5004,7 @@ func _server_check_aircraft_shot(id: int, origin: Vector3, dir: Vector3, wind: V
 		if offset.distance_squared_to(dir * along) <= margin * margin:
 			in_range = true
 			break
-	if not in_range:
+	if not in_range and not (is_instance_valid(war_damage) and war_damage.shot_near_glass(origin,dir,reach)):
 		return
 	var proxy: Node3D = server_proxies[id]
 	if proxy.get_meta("reconnecting", false) or not _sender_within(id, origin, 5.0):
@@ -6465,6 +6438,13 @@ func _process_pending_puppets() -> void:
 					avatar.puppet_apply_appearance(wire_cn, pdata2.get("top_color", Color(0.5,0.5,0.5)), pdata2.get("bottom_color", Color(0.3,0.3,0.3)), pdata2.get("shoes_color", Color(0.15,0.15,0.15)), pdata2.get("hair_color", Color(0.2,0.15,0.1)), pdata2.get("skin_color", Color(0.8,0.7,0.6)), pdata2.get("top_camo", false), pdata2.get("bottom_camo", false))
 				if avatar.has_method("puppet_apply_visuals"):
 					avatar.puppet_apply_visuals(str(pdata2.get("equipped_clothing", "Camiseta,Pantalones,Zapatillas")), str(pdata2.get("held_item", "")), str(pdata2.get("equipped_backpack", "")), pdata2.get("clothing_colors", []))
+				# The next 20 Hz refresh may be several frames away. Start an
+				# existing sleeper in place, without replaying other actions.
+				if avatar is PlayerController and pdata2.get("sleeping", false) and not is_instance_valid(avatar.rowing_boat):
+					var pose := str(pdata2.get("anim", "sleep"))
+					if pose == "sleep" or pose == avatar.third_person_sleep_animation:
+						avatar.puppet_set_state_flags(true, false, false, false)
+						avatar.puppet_apply(pdata2.get("pos", avatar.global_position), pdata2.get("rot", 0.0), pose)
 			ready.append(avatar)
 	for avatar in ready:
 		_pending_puppets.erase(avatar)
@@ -8478,6 +8458,8 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 			var landed_visual := get_node_or_null(NodePath(visual_name))
 			if landed_visual is Node3D:
 				_snap_node_bottom_to_y(landed_visual as Node3D, pos.y)
+				if item_name == "Tronco" and drop_id.begins_with("pickup_Tronco_fell_tree_"):
+					ForestDeadwood.lay_log(self, landed_visual, drop_id)
 		if lay_flat or pre_flat:
 			var laid := get_node_or_null(NodePath(visual_name))
 			if laid is Node3D:
@@ -8498,14 +8480,8 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 			rag.position = pos + Vector3(0, 0.02, 0)
 			rag.rotation_degrees.y = randf_range(0, 360)
 			add_child(rag)
-		elif item_name in ["Arco de madera", "Arco reforzado", "Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Flecha improvisada", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras", "Hueso", "Tendón", "Pluma", "Piedra afilada", "Cuchillo de piedra", "Cuchillo de hueso"]:
-			var prim := MaterialFactory.build_primitive_item_mesh(item_name)
-			prim.name = visual_name
-			prim.position = pos + Vector3(0, 0.04, 0)
-			prim.rotation_degrees.y = randf_range(0, 360)
-			if item_name in ["Arco de madera", "Arco reforzado", "Lanza", "Lanza de hueso", "Palo afilado"]:
-				prim.rotation_degrees.x = 90.0
-			add_child(prim)
+		elif MaterialFactory.CRAFTED_PARTS.has(item_name):
+			_place_crafted_item(visual_name, item_name, pos)
 		elif item_name == "Naranja":
 			_create_visual_sphere(visual_name, pos + Vector3(0, 0.15, 0), Vector3(0.15, 0.15, 0.15), Color(1.0, 0.5, 0.05))
 		elif item_name == "Pez crudo":
@@ -8710,6 +8686,16 @@ func _drop_paths_are_box_only(paths: Array) -> bool:
 			return false
 	return true
 
+func _place_crafted_item(visual_name: String, item_name: String, pos: Vector3) -> void:
+	var model := MaterialFactory.build_crafted_item(item_name)
+	model.name = visual_name
+	model.position = pos
+	model.rotation.y = randf_range(0, TAU)
+	if item_name not in ["Flecha improvisada", "Boleadoras", "Pluma"]:
+		model.rotation.x = PI * .5
+	add_child(model)
+	_snap_node_bottom_to_y(model, pos.y)
+
 func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = "") -> Array:
 	var coast_model := Coast.item_model(item_name)
 	if not coast_model.is_empty():
@@ -8736,12 +8722,14 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 		"Cuerda":
 			return ["res://assets/models/props/rope_coil.glb"]
 		"Venda":
-			return ["res://assets/models/props/bandage_roll.glb"]
+			return [GameConst.BANDAGE_MODEL]
+		"Vendaje":
+			return [GameConst.DRESSING_MODEL]
 		"Hueso":
 			return ["res://assets/models/props/animal_bone.glb"]
 		"Tendón":
 			return ["res://assets/models/props/animal_sinew.glb"]
-	if item_name in ["Flecha improvisada", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras", "Pluma", "Piedra afilada", "Cuchillo de piedra", "Cuchillo de hueso"]:
+	if MaterialFactory.CRAFTED_PARTS.has(item_name):
 		return []
 	# Harvested and bush-dropped seeds share the pouch model across item types.
 	if item_name == "Semillas":
@@ -8768,7 +8756,7 @@ func _get_drop_model_paths(item_name: String, item_type: String, pelt: String = 
 			if item_name == "Piedra":
 				return [SURVIVAL_TOOL_MODELS["stone"]]
 			if item_name == "Tronco":
-				return [K_SURVIVAL + "tree-log.glb", K_SURVIVAL + "tree-log-small.glb", "res://assets/models/props/wood_stick_01.glb"]
+				return [GameConst.LOG_MODEL]
 			if item_name == "Palo":
 				return ["res://assets/models/props/wood_stick.glb"]
 			if item_name == "Trapos":
@@ -9276,7 +9264,8 @@ func _create_mainland(is_server: bool) -> Array:
 		await get_tree().process_frame
 	else:
 		for segment in river_segments_data:
-			if segment.size.x >= 60.0:
+			if segment.reach == "lake":
+				_create_lake_granite_shore(segment.center, segment.size, segment.yaw, true)
 				_create_lake_rowboat(segment.center, segment.size, segment.yaw)
 	if not is_server:
 		_create_road()
@@ -9328,6 +9317,7 @@ func _create_mainland(is_server: bool) -> Array:
 		await get_tree().process_frame
 		_tm = _gen_elapsed("dense_vegetation", _tm)
 	if not is_server:
+		_cover_ground.reserve(self)
 		if _loading_label != null:
 			_set_loading_phase("Plantando bosque...")
 		await _create_forest()
@@ -9395,6 +9385,7 @@ func _create_map() -> void:
 	# once the final harvest IDs and all permanent batches are registered.
 	_hide_depleted_forest_trees()
 	if not is_server:
+		_cover_ground.reserve(self)
 		preload("res://scripts/ForestFloorCover.gd").extend_apron(west_terrain, apron)
 		apron.append_array(north_terrain.tree_positions())
 		apron.append_array(north_coast_terrain.tree_positions())
@@ -9412,7 +9403,8 @@ func _create_map() -> void:
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 		_draw_channels(_pass_reaches)
-		preload("res://scripts/RiverbankDetails.gd").create_course(self, _pass_reaches)
+		# Batch both waterways once, with the roads, granite and summit in place.
+		preload("res://scripts/RiverbankDetails.gd").create_course(self)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_server,_pass_reaches,
 		west_terrain.willows + north_terrain.willows + south_terrain.willows)
 	var west_sites := WestSites.populate(self, is_server)
@@ -9425,9 +9417,11 @@ func _create_map() -> void:
 	VehicleService.install(self,is_server)
 	south_sites = SouthSites.new()
 	south_sites.install(self,is_server)
+	_register_vehicle(Cessna.new(),helicopters,Cessna.ID,Cessna.STAND,PI*.5)
 	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_1",VehicleService.CITY,0)
 	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_1",VehicleService.MILL,-PI/2)
 	_register_vehicle(Willys.new(),ground_vehicles,"jeep_1",SouthSites.MILL_DEPOT+Vector3.LEFT*10,0)
+	_spawn_parked_vehicles()
 	_finish_spawn_zones()
 	if not is_server:
 		_west_landscape = WestLandscape.new()
@@ -9632,7 +9626,7 @@ func _candidate_road_segs(pos: Vector3, margin: float) -> Array:
 	return idx.get(cell, [])
 
 func _is_on_road(pos: Vector3) -> bool:
-	if south_terrain != null and SouthRoutes.distance_to_road(pos) <= SouthRoutes.WIDTH: return true
+	if south_terrain != null and SouthRoutes.shoulder(pos) <= 0: return true
 	if west_terrain != null and (RiverCourse.at_pass_ford(pos) or west_terrain.on_road(pos, 0)): return true
 	if CityExpansion.on_road(pos, 0.0, _south_road_end()): return true
 	if HighMountainZone.on_road(pos, 0.0): return true
@@ -9652,7 +9646,7 @@ func _is_on_road(pos: Vector3) -> bool:
 	return false
 
 func _is_near_road(pos: Vector3, margin: float) -> bool:
-	if south_terrain != null and SouthRoutes.distance_to_road(pos) <= SouthRoutes.WIDTH+margin: return true
+	if south_terrain != null and SouthRoutes.shoulder(pos) <= margin: return true
 	if west_terrain != null and west_terrain.on_road(pos, margin): return true
 	if CityExpansion.on_road(pos, margin, _south_road_end()): return true
 	if HighMountainZone.on_road(pos, margin): return true
@@ -9726,6 +9720,10 @@ func _create_dry_road_shoulders(main: PackedVector3Array) -> void:
 				continue
 			for j in 3:
 				var a := base + i + j - 4
+				if _cover_ground != null and j != 1:
+					var edge := i + j - 4
+					_cover_ground.shoulder(rows[edge], rows[edge+4], rows[edge+1])
+					_cover_ground.shoulder(rows[edge+1], rows[edge+4], rows[edge+5])
 				for index in [a, a+4, a+1, a+1, a+4, a+5]:
 					st.add_index(index)
 		base += rows.size()
@@ -9762,8 +9760,6 @@ func _create_road() -> void:
 			road_z_end = z_test - seg_length
 			break
 		_zi += 1
-	var tex_dir := "res://assets/textures/dirt_road/"
-	var color_tex := load(tex_dir + "Ground038_1K-JPG_Color.jpg")
 	# Filter segments by slope: skip those outside the flat road range
 	var filtered_segments: Array = []
 	for seg in _road_segments:
@@ -9772,9 +9768,8 @@ func _create_road() -> void:
 			continue
 		filtered_segments.append(seg)
 	_road_segments = filtered_segments
-	var asphalt_mat := ShaderMaterial.new()
-	asphalt_mat.shader = load("res://scripts/road_surface.gdshader")
-	asphalt_mat.set_shader_parameter("aggregate", color_tex)
+	var asphalt_mat := MaterialFactory.road_surface()
+	var travelled := 0.0
 	var shoulders := PackedVector3Array()
 	for si in range(_road_segments.size()):
 		var seg: Dictionary = _road_segments[si]
@@ -9830,8 +9825,9 @@ func _create_road() -> void:
 				var gy: float = _road_ground_y(world_pos.x, world_pos.z) + lerpf(0.001, 0.004, river_prox)
 				st.set_color(Color(river_prox, submerged, 0.0, 1.0))
 				st.set_uv(Vector2(world_pos.x,world_pos.z) * 0.5)
-				st.set_uv2(Vector2(t_w * 2.0 - 1.0, world_pos.z))
+				st.set_uv2(Vector2(t_w * 2.0 - 1.0, travelled+t_l*start_center.distance_to(end_center)))
 				st.add_vertex(Vector3(world_pos.x, gy, world_pos.z))
+		travelled += start_center.distance_to(end_center)
 		for iz in range(grid_l):
 			for ix in range(grid_w):
 				var t_q := (float(iz) + 0.5) / float(grid_l)
@@ -10059,8 +10055,8 @@ const _HOUSE_SHELL_LAYOUT := [
 # (muros con huecos reales de ventana, suelo, techo y el nodo Door que
 # _net_door_state_changed ya sabe abrir/cerrar), sin mallas ni rng draws.
 func _create_server_structure_colliders() -> void:
-	_create_road_vehicle_colliders()
 	_create_village_containers(true)
+	VillageArchitecture.fences(self, true)
 	_create_city_container(true)
 	_create_hut_colliders()
 	for h in SouthValley.HOMES:
@@ -10078,10 +10074,8 @@ func _create_server_structure_colliders() -> void:
 
 func _create_hut_colliders() -> void:
 	var hut_pos := HIKING_HUT_POS
-	_create_invisible_collision_box("HikingHutWallNorth", hut_pos + Vector3(0, 0, 1.8), Vector3(4.0, 3.0, 0.4)).add_to_group("prop_collision")
-	_create_invisible_collision_box("HikingHutWallEast", hut_pos + Vector3(1.8, 0, 0), Vector3(0.4, 3.0, 4.0)).add_to_group("prop_collision")
-	_create_invisible_collision_box("HikingHutWallWest", hut_pos + Vector3(-1.8, 0, 0), Vector3(0.4, 3.0, 4.0)).add_to_group("prop_collision")
-	_register_wildlife_blocker(hut_pos, 6.0)
+	hut_pos.y = _placement_ground_y(hut_pos)
+	NorthSites.hut_shell(self,"HikingHut",hut_pos,270,6.0)
 
 func _create_barn_shell_colliders(origin: Vector3, name_suffix := "") -> Vector3:
 	origin.y = _placement_ground_y(origin)
@@ -10127,6 +10121,7 @@ func _create_tent_shell_colliders(pos: Vector3, yaw: float, body_name: String, r
 	front_right.shape.size = Vector3(tw - door_w, th * 2.0, 0.3)
 	front_right.position = Vector3((tw + door_w) * 0.5, th, td)
 	body.add_child(front_right)
+	MilitaryCamp.Heritage.add_fittings(body,"sierra","CampOffice")
 	_add_collision_to_prop_group(body)
 	_create_invisible_collision_box_rotated(roof_name, body.global_position + Vector3(0, th * 2.0, 0), Vector3(tw * 2.0, 0.7, td * 2.0), yaw, 4)
 
@@ -10142,132 +10137,30 @@ func _create_barn(origin: Vector3, name_suffix := "") -> void:
 	_create_barn_grass(base + Vector3(center.x, 0, center.y), bounds.size.x * .5, bounds.size.y * .5, base.y)
 
 func _create_house(origin: Vector3, label: String, id_prefix: String, width: float, depth: float, height: float, collision_only := false) -> void:
-	var style := preload("res://scripts/VillageArchitecture.gd").profile(id_prefix)
 	var half_w := width * 0.5
 	var half_d := depth * 0.5
-	var door_w := 1.8
-	var return_w: float = min(2.0, half_w * 0.32)
-	var front_seg_w: float = half_w - door_w * 0.5 - return_w + 0.5
-	var front_seg_c: float = half_w - front_seg_w * 0.5
-	var return_c: float = door_w * 0.5 + return_w * 0.5
-	var door_h := 3.2
-	var wall_t := 0.35
-	var win_y := height * 0.6
-	var win_w: float = min(1.5, front_seg_w * 0.72)
-	var win_h: float = win_w * style["window_ratio"]
-	# collision_only (servidor dedicado): solo cascara fisica identica al
-	# cliente — muros con huecos, suelo, techo y el nodo Door — para que
-	# _has_clear_shot y los proyectiles no atraviesen la casa. Sin mallas,
-	# sin rng draws y reutilizando el blocker analitico ya registrado.
 	var blocker_idx := -1
 	if collision_only:
 		blocker_idx = _find_blocker_by_door_name(label + " Door")
 	else:
 		blocker_idx = _register_wildlife_blocker(origin, max(half_w, half_d) + 2.0)
-		#_create_label(label, origin + Vector3(0, 4.05, -4.65))
 		_create_house_overgrowth(origin, label, half_w, half_d)
-		_create_house_foundation(origin, label, half_w, half_d, front_seg_c, front_seg_w)
-		_create_house_floor(origin, label, width, depth)
-	if collision_only:
-		_create_invisible_collision_box(label + " Floor", origin, Vector3(width - 0.4, 0.08, depth - 0.4))
-	# Back wall with two window holes (closer to center for smaller houses)
-	var back_win_x := width * 0.22
-	_create_textured_wall_with_openings(label + " Back", origin + Vector3(0, 0, -half_d), Vector3(width, height, wall_t), Vector3.ZERO, [
-		[-back_win_x, win_y, win_w, win_h],
-		[back_win_x, win_y, win_w, win_h],
-	], collision_only)
-	# Left wall with one window hole (closer to front/door)
-	var side_win_z := depth * 0.28
-	_create_textured_wall_with_openings(label + " Left", origin + Vector3(-half_w, 0, 0), Vector3(wall_t, height, depth), Vector3.ZERO, [
-		[side_win_z, win_y, win_w, win_h],
-	], collision_only)
-	# Right wall with one window hole
-	_create_textured_wall_with_openings(label + " Right", origin + Vector3(half_w, 0, 0), Vector3(wall_t, height, depth), Vector3.ZERO, [
-		[side_win_z, win_y, win_w, win_h],
-	], collision_only)
-	# FrontA with window hole
-	_create_textured_wall_with_openings(label + " FrontA", origin + Vector3(-front_seg_c, 0, half_d), Vector3(front_seg_w, height, wall_t), Vector3.ZERO, [
-		[0.0, win_y, win_w, win_h],
-	], collision_only)
-	# FrontB with window hole
-	_create_textured_wall_with_openings(label + " FrontB", origin + Vector3(front_seg_c, 0, half_d), Vector3(front_seg_w, height, wall_t), Vector3.ZERO, [
-		[0.0, win_y, win_w, win_h],
-	], collision_only)
-	_create_textured_wall(label + " FrontLeftReturn", origin + Vector3(-return_c, 0, half_d), Vector3(return_w, height, wall_t), Vector3.ZERO, collision_only)
-	_create_textured_wall(label + " FrontRightReturn", origin + Vector3(return_c, 0, half_d), Vector3(return_w, height, wall_t), Vector3.ZERO, collision_only)
-	# Door lintel
-	_create_textured_wall(label + " DoorLintel", origin + Vector3(0, door_h, half_d), Vector3(door_w, height - door_h, wall_t), Vector3.ZERO, collision_only)
-	if collision_only:
-		_create_interactive_door(label + " Door", origin + Vector3(-door_w * 0.5, 0.0, half_d), Vector3(door_w, door_h, 0.11), Color(0.13, 0.075, 0.04), -96.0, true)
-	else:
-		_create_house_details(origin, label, width, depth, height, half_w, half_d, front_seg_c, style)
-		_create_house_ivy(origin, label, half_w, half_d, height, wall_t)
-		# The farm shells match village floor plans 1 and 3. Door and loot IDs stay unique.
-		var floor_plan: String = SouthValley.FLOOR_PLANS.get(id_prefix, id_prefix)
-		_create_house_interior(origin, label, floor_plan, width, depth, height)
-		preload("res://scripts/VillageArchitecture.gd").interior(self, origin, label, width, depth, height)
-	# Roof collision on the dedicated surface layer (4): players still stand on
-	# it (mask=3 collides with layer 1), and _get_exact_ground_y can land drops
-	# and campfires on the roof when the caller passes the player's height.
-	_create_invisible_collision_box(label + " RoofCollision", origin + Vector3(0, height, 0), Vector3(width, 0.7, depth), 4)
+	var lot := VillageArchitecture.install(self, origin, label, id_prefix, collision_only)
+	if not collision_only:
+		# Preserve the old 24 wall UV offsets and door choice in the shared loot RNG.
+		for i in 48:
+			_world_rng.randf()
+		_create_house_entry_grass(origin, label, half_d)
+		_world_rng.randi()
+		_create_house_ivy(origin, label, half_w, half_d, height, lot.windows)
 	# Link door to wildlife blocker so wolves can enter when door is open
-	var door_node := get_node_or_null(label + " Door")
-	if door_node != null and blocker_idx >= 0:
-		wildlife_blockers[blocker_idx]["door"] = door_node
+	if blocker_idx >= 0:
+		wildlife_blockers[blocker_idx]["door"] = lot.door
 		wildlife_blockers[blocker_idx]["door_name"] = label + " Door"
-		wildlife_blockers[blocker_idx]["door_pos"] = Vector3(origin.x - 0.9, 0.0, origin.z + half_d)
-		wildlife_blockers[blocker_idx]["door_center"] = Vector3(origin.x + 0.15, 0.0, origin.z + half_d)
+		wildlife_blockers[blocker_idx]["door_pos"] = lot.door.position
+		wildlife_blockers[blocker_idx]["door_center"] = lot.entry + Vector3.RIGHT * .15
 		wildlife_blockers[blocker_idx]["door_out_dir"] = Vector2(0.0, 1.0)
 		wildlife_blockers[blocker_idx]["house_bounds"] = Rect2(origin.x - half_w - 0.3, origin.z - half_d - 0.5, width + 0.6, depth + 1.0)
-
-func _create_house_foundation(origin: Vector3, label: String, half_w: float, half_d: float, front_seg_c: float, front_seg_w: float) -> void:
-	# Concrete skirting (perimeter beams) under the brick walls, so the houses
-	# read as "brick over a concrete base" without covering the wooden floor.
-	# Front is split (FrontLeft/FrontRight) to leave the doorway gap clear.
-	var beams := [
-		{"pos": Vector3(0, 0, -(half_d + 0.08)), "size": Vector3(half_w * 2.0 + 0.9, 0.5, 0.6)},
-		{"pos": Vector3(-front_seg_c, 0, half_d + 0.08), "size": Vector3(front_seg_w + 0.9, 0.5, 0.6)},
-		{"pos": Vector3(front_seg_c, 0, half_d + 0.08), "size": Vector3(front_seg_w + 0.9, 0.5, 0.6)},
-		{"pos": Vector3(-(half_w + 0.08), 0, 0), "size": Vector3(0.6, 0.5, half_d * 2.0 + 0.8)},
-		{"pos": Vector3(half_w + 0.08, 0, 0), "size": Vector3(0.6, 0.5, half_d * 2.0 + 0.8)}
-	]
-	for i in range(beams.size()):
-		var beam: Dictionary = beams[i]
-		var beam_size: Vector3 = beam["size"]
-		var mesh_instance := MeshInstance3D.new()
-		mesh_instance.name = label + " Foundation_%d" % i
-		mesh_instance.position = origin + Vector3(beam["pos"].x, -0.14 + beam_size.y * 0.5, beam["pos"].z)
-		mesh_instance.mesh = _get_shared_box_mesh()
-		mesh_instance.scale = beam_size
-		var uv_scale := Vector3(max(beam_size.x, beam_size.z) / 2.0, beam_size.y / 2.0, 1.0)
-		mesh_instance.material_override = MaterialFactory.make_textured_material("ConcreteBase" + TEX_CONCRETE_DIFF, TEX_CONCRETE_DIFF, Color(0.55, 0.54, 0.52), uv_scale)
-		add_child(mesh_instance)
-
-func _create_house_floor(origin: Vector3, label: String, width: float, depth: float) -> void:
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.28, 0.20, 0.10)
-	floor_mat.roughness = 0.9
-	floor_mat.uv1_scale = Vector3(4.0, 3.3, 1.0)
-	var floor_tex = MaterialFactory.load_texture(TEX_WOOD_FLOOR_DIFF)
-	if floor_tex != null:
-		floor_mat.albedo_texture = floor_tex
-		floor_mat.albedo_color = Color(0.78, 0.70, 0.58)
-	var body := StaticBody3D.new()
-	body.name = label + " Floor"
-	body.position = origin
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = _get_shared_box_mesh()
-	mesh_instance.scale = Vector3(width - 0.4, 0.08, depth - 0.4)
-	mesh_instance.position.y = 0.04
-	mesh_instance.material_override = floor_mat
-	body.add_child(mesh_instance)
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(width - 0.4, 0.08, depth - 0.4)
-	collision.shape = shape
-	collision.position.y = 0.04
-	body.add_child(collision)
-	add_child(body)
 
 func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, half_d: float) -> void:
 	# Dense weeds hugging the wall bases — the houses read as abandoned.
@@ -10307,22 +10200,16 @@ func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, hal
 func _create_house_grass_asset(node_name: String, pos: Vector3, scale_value: float) -> void:
 	_create_grass_clump(pos, scale_value * 1.6, Color(0.17, 0.33, 0.10).lerp(Color(0.35, 0.43, 0.15), _world_rng.randf()))
 
-func _create_house_ivy(origin: Vector3, label: String, half_w: float, half_d: float, height: float, wall_t: float) -> void:
+func _create_house_ivy(origin: Vector3, label: String, half_w: float, half_d: float, height: float, windows: Array[AABB]) -> void:
 	var decal_start := get_child_count()
 	var ivy_mat := MaterialFactory.make_overgrowth_material("ivy_sheet", TEX_IVY_SHEET, 0.28)
 	var drape_mat := MaterialFactory.make_overgrowth_material("ivy_drape", TEX_IVY_DRAPE, 0.3)
 	var grime_mat := MaterialFactory.make_overgrowth_material("base_damp", TEX_BASE_MOSS, 0.0, true)
 	grime_mat.albedo_color = Color(0.55, 0.48, 0.35, 0.65)
 	var moss_mat := MaterialFactory.make_overgrowth_material("base_moss", TEX_BASE_MOSS, 0.0, true)
-	var base_height := minf(preload("res://scripts/VillageArchitecture.gd").MOSS_MAX_HEIGHT, height * 0.24)
-	var face_z := half_d + wall_t * 0.5 + 0.03
-	var face_x := half_w + wall_t * 0.5 + 0.03
-	var windows: Array[AABB] = []
-	for child in get_children():
-		if child is MeshInstance3D and str(child.name).begins_with(label + " ") and "Window" in str(child.name) and str(child.name).ends_with(" Glass"):
-			var bounds: AABB = child.transform * child.get_aabb()
-			bounds.position -= origin
-			windows.append(bounds)
+	var base_height := minf(VillageArchitecture.MOSS_MAX_HEIGHT, height * 0.24)
+	var face_z := half_d + .205
+	var face_x := half_w + .205
 	var faces := [
 		{"u_axis": "x", "side": -1.0, "extent": half_w, "face": face_z, "is_front": false},
 		{"u_axis": "x", "side": 1.0, "extent": half_w, "face": face_z, "is_front": true},
@@ -10526,7 +10413,7 @@ func _create_wall_decal(origin: Vector3, node_name: String, u_axis: String, side
 	add_child(mesh_instance)
 
 func _create_barn_grass(origin: Vector3, half_w: float, half_d: float, ground_y: float) -> void:
-	# Short procedural grass hugging barn exterior walls
+	# Short clumps along the outside of the barn.
 	var base_color := Color(0.18, 0.32, 0.12)
 	var color_var := Color(0.34, 0.44, 0.16)
 	# Grass along the four walls, tight to the base
@@ -10548,47 +10435,7 @@ func _create_barn_grass(origin: Vector3, half_w: float, half_d: float, ground_y:
 		var c := base_color.lerp(color_var, _world_rng.randf()).darkened(_world_rng.randf_range(0.0, 0.12))
 		_queue_grass_instance(pos, h, r, c)
 
-func _create_road_vehicle_colliders() -> void:
-	# This shell is shared by clients and the headless server. The old road
-	# cars only existed in the visual world, so server projectiles crossed them.
-	for spec in [
-			["JunkCarCollision0", Vector3(9, 0, -30), Vector3(2, 2.0, 4), 70.0],
-			["ScrapBarricadeCarCollision", Vector3(9, 0, 20), Vector3(2, 1.6, 4), -40.0]]:
-		if get_node_or_null(NodePath(spec[0])) != null:
-			continue
-		var pos: Vector3 = spec[1]
-		pos.y = _placement_ground_y(pos)
-		var body := _create_invisible_collision_box_rotated(spec[0], pos, spec[2], spec[3])
-		body.add_to_group("prop_collision")
-		_register_wildlife_blocker(pos, 2.4)
-
 func _create_new_world_props() -> void:
-	_create_road_vehicle_colliders()
-	var space_state := get_world_3d().direct_space_state
-	# Abandoned junk car on the road (angled across road)
-	var car_s := Vector3.ONE * 2.0
-	var car_pos := Vector3(9.0, 0.0, -30.0)
-	var car_rot := Vector3(0, 70, 0)
-	var car_ground_y := NodeUtils.raycast_ground_y(space_state, car_pos)
-	if _try_instance_external_scene([ABANDONED_JUNK_CAR_MODEL], "JunkCar0", car_pos, car_s, car_rot, true, car_ground_y):
-		var junk_node := get_node_or_null("JunkCar0")
-		if junk_node != null and junk_node is Node3D:
-			var jn := junk_node as Node3D
-			jn.force_update_transform()
-			_disable_emission_recursive(jn)
-	# Scrap barricade car abandoned on the road (different angle)
-	var scrap_s := Vector3.ONE * 0.5
-	var scrap_pos := Vector3(9.0, 0.0, 20.0)
-	var scrap_rot := Vector3(0, -40, 0)
-	var scrap_ground_y := NodeUtils.raycast_ground_y(space_state, scrap_pos)
-	var scrap_ok := _try_instance_external_scene([SCRAP_BARRICADE_CAR_MODEL], "ScrapBarricadeCar", scrap_pos, scrap_s, scrap_rot, true, scrap_ground_y)
-	if scrap_ok:
-		var scrap_node := get_node_or_null("ScrapBarricadeCar")
-		if scrap_node != null and scrap_node is Node3D:
-			var sn := scrap_node as Node3D
-			sn.force_update_transform()
-			sn.position.y += SCRAP_CAR_Y_CORRECTION
-			_disable_emission_recursive(sn)
 	_create_village_containers(false)
 	var sofa_s := Vector3.ONE * 0.009
 	_try_instance_external_scene([ROOT_SOFA_MODEL], "BackyardSofaA", Vector3(-24.0, 0.0, -5.0), sofa_s, Vector3(0, 45, 0), true, 0.0)
@@ -10596,6 +10443,7 @@ func _create_new_world_props() -> void:
 	# Hiking hut near the lake shore (lake center 250,-307, size 150x90; south shore ~z=-262)
 	var hut_pos := HIKING_HUT_POS
 	var hut_ground_y := _placement_ground_y(hut_pos)
+	hut_pos.y = -.21
 	var hut_scale := 1.5
 	if _try_instance_external_scene([HIKING_HUT_MODEL], "HikingHut", hut_pos, Vector3.ONE * hut_scale, Vector3(0, 270, 0), true, hut_ground_y):
 		var hut_node := get_node_or_null("HikingHut")
@@ -10604,6 +10452,7 @@ func _create_new_world_props() -> void:
 			_remove_collision_from_node(hut_node)
 			_generate_lods_for_node(hut_node as Node3D)
 	_create_hut_colliders()
+	NorthSites.hut_chart(self,Vector3(hut_pos.x,hut_ground_y,hut_pos.z),270)
 
 func _create_village_containers(server_only: bool) -> void:
 	var sites := [[Vector3(14, 0, -50), 0.0], [Vector3(56, 0, 38), 180.0], [Vector3(58, 0, -52), 90.0]]
@@ -10992,8 +10841,7 @@ func _watchtower_ramp(body: StaticBody3D, a: Vector3, b: Vector3, width: float) 
 
 func _create_world_details() -> void:
 	_create_new_world_props()
-	_create_fence_line(Vector3(-8, 0, -9), Vector3(-8, 0, 8), 5)
-	_create_fence_line(Vector3(16, 0, 32), Vector3(16, 0, 48), 6)
+	VillageArchitecture.fences(self, false)
 	# Military tent — find flat area far from village
 	var tent_pos := _find_flat_area_for_tent()
 	var tent_ground_y := _get_exact_ground_y(tent_pos.x, tent_pos.z)
@@ -11433,23 +11281,19 @@ func _create_survival_objectives() -> void:
 	#_create_label("Objetivo: construir una cabana", Vector3(-54, 2.8, 48))
 	for i in range(5):
 		var wood_pos := Vector3(_world_rng.randf_range(-62, -28), 0.04, _world_rng.randf_range(12, 62))
-		var wood_rot_a := _world_rng.randf_range(0, 180)
-		var wood_rot_b := _world_rng.randf_range(0, 180)
+		var wood_rot_a := _world_rng.randf_range(-20, 20)
+		var wood_rot_b := _world_rng.randf_range(-20, 20)
 		if is_action_depleted("wood_%d" % i):
 			continue
 		var log_a_name := "HarvestableLogA_%d" % i
 		var log_b_name := "HarvestableLogB_%d" % i
 		if not is_ded:
-			var wood_spawned_a := _try_instance_external_scene([SURVIVAL_TOOL_MODELS["wood"]], log_a_name, wood_pos + Vector3(-0.25, 0.04, 0.0), Vector3.ONE * 0.72, Vector3(0, wood_rot_a, 0), true, 0.04)
-			var wood_spawned_b := _try_instance_external_scene([SURVIVAL_TOOL_MODELS["wood"]], log_b_name, wood_pos + Vector3(0.25, 0.04, 0.08), Vector3.ONE * 0.58, Vector3(0, wood_rot_b, 0), true, 0.04)
-			if not wood_spawned_a or not wood_spawned_b:
-				continue
-			for ln in [log_a_name, log_b_name]:
-				var lnode := get_node_or_null(ln)
-				if lnode != null:
-					_remove_collision_from_node(lnode)
-			_mark_world_action_visual(log_a_name)
-			_mark_world_action_visual(log_b_name)
+			var a := wood_pos + Vector3(-.28, 0, 0)
+			var b := wood_pos + Vector3(.28, 0, .08)
+			a.y = _cover_surface_y(a, _placement_ground_y(a))
+			b.y = _cover_surface_y(b, _placement_ground_y(b))
+			_try_instance_external_scene([GameConst.LOG_MODEL], log_a_name, a, Vector3.ONE * .72, Vector3(0, wood_rot_a, 0))
+			_try_instance_external_scene([GameConst.LOG_MODEL], log_b_name, b, Vector3.ONE * .58, Vector3(0, wood_rot_b, 0))
 		var wood_action = _create_world_action("wood_%d" % i, "wood", "Troncos aprovechables", wood_pos, Vector3(1.9, 0.8, 1.2), Color(0.20, 0.12, 0.055), false, false)
 		wood_action.set_meta("visual_name", log_a_name + "|" + log_b_name)
 	# The four persistent starter pickups belong beside the village. Chord
@@ -11533,9 +11377,9 @@ func _hut_entrance_point(x: float, z: float) -> Vector3:
 
 func _create_hut_supplies() -> void:
 	_create_tool_pickup("hut_axe", "axe_tool", "Hacha", "res://assets/models/props/simple_axe.glb", _hut_entrance_point(-1.5, -2.5), 1.2, Vector3(0, 45, 0))
-	_create_pickup_item({"id": "hut_bottle", "name": "Botella de plastico", "type": "misc", "weight": 0.1, "qty": 1, "use": 0.0, "pos": _hut_entrance_point(1.0, -2.8), "paths": [PLASTIC_BOTTLE_MODEL], "scale": 0.02, "rot": Vector3(0, 20, 0), "color": Color(0.15, 0.18, 0.20)})
-	_create_pickup_item({"id": "hut_food", "name": "Lata de comida", "type": "food", "weight": 0.35, "qty": 1, "use": 32.0, "pos": _hut_entrance_point(0.3, -3.2), "paths": [CANNED_FOOD_LOW_MODEL], "scale": 0.0005, "rot": Vector3(0, 90, 0), "color": Color(0.6, 0.4, 0.2)})
-	_create_pickup_item({"id": "hut_matches", "name": "Cerillas", "type": "tool_matches", "weight": 0.1, "qty": 10, "use": 0.0, "pos": _hut_entrance_point(-0.8, -3.0), "paths": ["res://assets/models/props/box_of_matches_north_korea_1955.glb"], "scale": 0.0005, "rot": Vector3(0, 0, 0), "color": Color(0.3, 0.2, 0.1)})
+	_create_pickup_item({"id": "hut_bottle", "name": "Botella de plastico", "type": "misc", "weight": 0.1, "qty": 1, "use": 0.0, "pos": _hut_entrance_point(.73, -.75), "paths": [PLASTIC_BOTTLE_MODEL], "scale": 0.02, "rot": Vector3(0, 20, 0), "color": Color(0.15, 0.18, 0.20)})
+	_create_pickup_item({"id": "hut_food", "name": "Lata de comida", "type": "food", "weight": 0.35, "qty": 1, "use": 32.0, "pos": _hut_entrance_point(.68, .1), "paths": [CANNED_FOOD_LOW_MODEL], "scale": 0.0005, "rot": Vector3(0, 90, 0), "color": Color(0.6, 0.4, 0.2)})
+	_create_pickup_item({"id": "hut_matches", "name": "Cerillas", "type": "tool_matches", "weight": 0.1, "qty": 10, "use": 0.0, "pos": _hut_entrance_point(-.72, -.4), "paths": ["res://assets/models/props/box_of_matches_north_korea_1955.glb"], "scale": 0.0005, "rot": Vector3(0, 0, 0), "color": Color(0.3, 0.2, 0.1)})
 	_create_pickup_item({"id": "hut_fishing_rod", "name": "Caña de pescar", "type": "tool_fishing", "weight": 0.6, "qty": 1, "use": 0.0, "pos": _hut_entrance_point(1.2, -2.5), "paths": ["res://assets/models/props/cana_de_pescar.glb"], "scale": 1.0, "rot": Vector3(0, 45, 0), "color": Color(0.25, 0.18, 0.10)})
 
 # Arbustos cosechables (fell_bush) con ids identicos en cliente y servidor
@@ -11584,59 +11428,28 @@ func _create_harvestable_bushes() -> void:
 		_register_harvestable_bush(WORLD_PLACEMENT.shrub_ids[i], pos, is_ded, model, root.basis)
 	preload("res://scripts/RiverbankDetails.gd").create_harvestable_bushes(self,is_ded)
 
-# Un arbusto cosechable: consume los mismos draws de bush_rng en cliente y
-# servidor (shuffle -> scale -> yaw / base_color) para que la posicion del
-# siguiente no se desplace; el servidor solo crea la WorldAction fell_bush.
+# Keep the historical shuffle, size, yaw and tint draws on both peers.
 func _create_harvestable_bush(pos: Vector3, bush_rng: RandomNumberGenerator, is_ded: bool) -> void:
-	var bush_id := int(round(pos.x)) * 73856093 ^ int(round(pos.z)) * 19349663
-	if bush_id < 0:
-		bush_id = -bush_id
-	var shuffled := NodeUtils.shuffled_paths(REAL_BUSH_MODELS, bush_rng)
-	var model_path := ""
-	if not is_ded:
-		for p in shuffled:
-			if MaterialFactory.resource_path_exists(str(p)):
-				model_path = str(p)
-				break
-	# Draws incondicionales: si un modelo faltara solo en un lado, el numero de
-	# consumos sigue siendo el mismo y las posiciones no divergen.
+	var bush_id := absi(roundi(pos.x) * 73856093 ^ roundi(pos.z) * 19349663)
+	var part: String = NodeUtils.shuffled_paths(REAL_BUSH_MODELS, bush_rng)[0]
 	var radius := bush_rng.randf_range(0.8, 1.4)
 	var s := bush_rng.randf_range(radius * 0.22, radius * 0.42)
 	var yaw := bush_rng.randf_range(0, 360)
-	var tint := bush_rng.randf()
+	bush_rng.randf() # former fallback tint
 	var basis := Basis(Vector3.UP, deg_to_rad(yaw)).scaled(Vector3.ONE * s)
-	_register_harvestable_bush(bush_id, pos, is_ded, model_path, basis, radius, tint)
+	_register_harvestable_bush(bush_id, pos, is_ded, part, basis)
 
-func _register_harvestable_bush(bush_id: int, pos: Vector3, is_ded: bool, model_path: String,
-		basis: Basis, radius := .8, tint := .5) -> void:
+func _register_harvestable_bush(bush_id: int, pos: Vector3, is_ded: bool, part: String, basis: Basis) -> void:
 	if _in_pass_cut(pos, .4):
 		return
 	var id := "fell_bush_%d" % bush_id
 	if world_actions_by_id.has(id) or is_action_depleted(id):
 		return
 	pos = _harvest_site(pos, false)
-	var visual_name := "Bush_%d" % bush_id
-	var meta_names := ""
 	if not is_ded:
-		if not model_path.is_empty():
-			var origin := pos - Vector3.UP * (_bush_unit_offset(model_path) * basis.get_scale().y)
-			_pending_bushes.append({"path": model_path, "pos": pos, "t": Transform3D(basis, origin), "id": id})
-			meta_names = visual_name
-		else:
-			var base_color := Color(0.05, 0.12, 0.045).lerp(Color(0.10, 0.17, 0.075), tint)
-			var parts := ["_Core", "_LobeA", "_LobeB"]
-			var offsets := [Vector3(0, radius * 0.25, 0), Vector3(radius * 0.30, radius * 0.35, -radius * 0.12), Vector3(-radius * 0.28, radius * 0.28, radius * 0.18)]
-			var sizes := [Vector3(radius, radius * 0.48, radius * 0.82), Vector3(radius * 0.55, radius * 0.36, radius * 0.50), Vector3(radius * 0.48, radius * 0.34, radius * 0.52)]
-			var colors := [base_color, base_color.darkened(0.10), base_color.lightened(0.06)]
-			for i in range(3):
-				var pname: String = visual_name + parts[i]
-				_create_visual_sphere(pname, pos + offsets[i], sizes[i], colors[i])
-				var pnode := get_node_or_null(pname)
-				if pnode != null:
-					pnode.add_to_group("world_action_visual")
-			meta_names = visual_name + "_Core|" + visual_name + "_LobeA|" + visual_name + "_LobeB"
+		_pending_bushes.append({"part": part, "t": Transform3D(basis, pos), "id": id})
 	var action = _create_world_action(id, "fell_bush", "Arbusto", pos, Vector3(1.4, 1.2, 1.4), Color(0.08, 0.14, 0.05), false, false)
-	action.set_meta("visual_name", meta_names)
+	action.set_meta("visual_name", "" if is_ded else "Bush_%d" % bush_id)
 
 func _can_draw_survey_water(actor: Node3D, point: Vector3, terrain) -> bool:
 	var feet := actor.global_position
@@ -13386,9 +13199,20 @@ func _create_house_loot() -> void:
 	field_kit.camonet = {"name":"Tela de camuflaje","type":"material","weight":.8,"qty":1,"use":0.0,
 		"paths":["res://assets/models/props/camo_net_pickup.glb"],"scale":1.0,"rot":Vector3.ZERO,"color":Color.TRANSPARENT}
 	field_kit.medical = {"name":"Venda","type":"medical","weight":.12,"qty":1,"use":24.0,
-		"paths":["res://assets/models/props/bandage_roll.glb"],"scale":1.0}
+		"paths":[GameConst.BANDAGE_MODEL],"scale":1.0}
 	NorthPass.Airbase.Field.stock(self,NorthPass.Airbase.TENTS,true,field_kit)
 	NorthPass.Airbase.Field.stock(self,SouthSites.TENTS,false,field_kit)
+	field_kit.knife = house_loot_pool[0]
+	field_kit.axe = house_loot_pool[1]
+	NorthPass.Airbase.stock(self,field_kit)
+	SouthSites.stock(self,field_kit)
+	if has_node("NorthHouseCollision"):
+		var house: Node3D = get_node("NorthHouseCollision")
+		SouthSites.Sites.stock(self,field_kit,"north_house","medical",house.position+Vector3(.8,.613,.45))
+	if has_node("LighthouseCollision"):
+		var stair := Coast.Supplies.Lighthouse.stair_route()
+		SouthSites.Sites.stock(self,field_kit,"lighthouse","headlamp",
+			stair.center+Coast.Supplies.Lighthouse.LANTERN_STOCK,stair.points.back())
 	# Coastal weights: half food, then seeds and cultivation tools; bottles
 	# occupy two of 24 slots. This pool uses the coast's own RNG and IDs.
 	var beach_seeds := {"name":"Semillas","type":"resource","weight":.05,"qty":3,"use":0.0,
@@ -13614,7 +13438,7 @@ func _create_house_loot() -> void:
 			"weight": 0.12,
 			"qty": 1,
 			"use": 24.0,
-			"paths": ["res://assets/models/props/bandage_roll.glb"],
+			"paths": [GameConst.BANDAGE_MODEL],
 			"scale": 1.0,
 			"rot": Vector3.ZERO,
 			"color": Color.TRANSPARENT,
@@ -14067,7 +13891,7 @@ func _create_pickup_item(data: Dictionary) -> void:
 				push_warning("Eliminado %s: el modelo carga pero no tiene mallas visibles" % item_name)
 				return
 	var action_kind := WorldActionScript.pickup_kind(item_name, item_type)
-	var action = _create_world_action(id, action_kind, item_name, pos, Vector3(1.0, 0.72, 1.0), color, false, false)
+	var action = _create_world_action(id, action_kind, item_name, pos, data.get("pickup_size",Vector3(1.0, 0.72, 1.0)), color, false, false)
 	var stored_visual_name := visual_name
 	action.set_meta("visual_name", stored_visual_name)
 	action.set_meta("item_name", item_name)
@@ -14179,13 +14003,13 @@ func _create_choppable_tree(id: String, pos: Vector3) -> void:
 func _create_choppable_bush(id: String, pos: Vector3) -> void:
 	var visual_name := "ChoppableBush_" + id
 	var scale_value := Vector3.ONE * _world_rng.randf_range(0.8, 1.3)
-	if not _try_instance_external_scene(NodeUtils.shuffled_paths(REAL_BUSH_MODELS, _world_rng), visual_name, pos, scale_value, Vector3(0, _world_rng.randf_range(0, 360), 0), true, 0.0):
-		var base_color := Color(0.05, 0.12, 0.045).lerp(Color(0.10, 0.17, 0.075), _world_rng.randf())
-		_create_visual_sphere(visual_name, pos + Vector3(0, 0.35, 0), Vector3(0.8, 0.5, 0.8), base_color)
-	var visual_node := get_node_or_null(visual_name)
-	if visual_node != null:
+	var part: String = NodeUtils.shuffled_paths(REAL_BUSH_MODELS, _world_rng)[0]
+	var yaw := _world_rng.randf_range(0, TAU)
+	if net == null or not net.is_dedicated_server:
+		var visual_node := Heritage.place(self, "sotobosque", part, pos, 160, visual_name)
+		visual_node.scale = scale_value * .42
+		visual_node.rotation.y = yaw
 		visual_node.add_to_group("world_action_visual")
-		_remove_collision_from_node(visual_node)
 	var action = _create_world_action(id, "fell_bush", "Arbusto", pos, Vector3(0.9, 0.8, 0.9), Color(0.08, 0.14, 0.05), false, false)
 	action.set_meta("visual_name", visual_name)
 
@@ -14234,10 +14058,12 @@ func _shrink_bush_animation(action) -> void:
 func _create_cut_log_action(pos: Vector3) -> void:
 	var id := "cut_log_%d" % [_world_rng.randi() % 100000]
 	var visual_name := "CutLog_" + id
-	_create_static_box(visual_name, pos + Vector3(0, 0.2, 0), Vector3(3.5, 0.4, 0.4), Color(0.25, 0.15, 0.06))
-	var visual_node := get_node_or_null(visual_name)
-	if visual_node != null:
-		visual_node.add_to_group("world_action_visual")
+	var body := _create_invisible_collision_box(visual_name, pos, Vector3(3.5, .4, .4))
+	body.add_to_group("world_action_visual")
+	if net == null or not net.is_dedicated_server:
+		var log_mesh := Heritage.place(body, "tronco", "Tronco")
+		log_mesh.rotation.y = PI * .5
+		log_mesh.scale = Vector3(1.38, 1.69, 3.5)
 	var action = _create_world_action(id, "cut_log", "Tronco", pos, Vector3(3.0, 0.5, 0.5), Color(0.25, 0.15, 0.06), false, false)
 	action.set_meta("visual_name", visual_name)
 
@@ -14294,8 +14120,10 @@ func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, we
 		if spawned:
 			var snapped_ground_node := get_node_or_null(NodePath(visual_name))
 			if snapped_ground_node is Node3D:
-				# Keep the interaction point's clearance, but plant both soles.
-				_snap_node_bottom_to_y(snapped_ground_node as Node3D, floor_y if item_name == "Botas militares" else pos.y)
+				# Keep the interaction point's clearance, not a gap under the model.
+				_snap_node_bottom_to_y(snapped_ground_node as Node3D, floor_y if item_name in ["Botas militares", "Tronco"] else pos.y)
+				if item_name == "Tronco" and id.begins_with("pickup_Tronco_fell_tree_"):
+					ForestDeadwood.lay_log(self, snapped_ground_node, id)
 	if render_pickup and not spawned:
 		if item_name.begins_with("Piel de "):
 			_create_pelt_visual(visual_name, pos, item_name)
@@ -14305,14 +14133,8 @@ func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, we
 			rag.position = pos + Vector3(0, 0.02, 0)
 			rag.rotation_degrees.y = randf_range(0, 360)
 			add_child(rag)
-		elif item_name in ["Arco de madera", "Arco reforzado", "Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Flecha improvisada", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras", "Hueso", "Tendón", "Pluma", "Piedra afilada", "Cuchillo de piedra", "Cuchillo de hueso"]:
-			var prim := MaterialFactory.build_primitive_item_mesh(item_name)
-			prim.name = visual_name
-			prim.position = pos + Vector3(0, 0.04, 0)
-			prim.rotation_degrees.y = randf_range(0, 360)
-			if item_name in ["Arco de madera", "Arco reforzado", "Lanza", "Lanza de hueso", "Palo afilado"]:
-				prim.rotation_degrees.x = 90.0
-			add_child(prim)
+		elif MaterialFactory.CRAFTED_PARTS.has(item_name):
+			_place_crafted_item(visual_name, item_name, pos)
 		else:
 			_create_visual_cylinder(visual_name, pos + Vector3(0, 0.1, 0), 0.12, 0.5, Color(0.25, 0.15, 0.06), Vector3(90, randf_range(0, 180), 0))
 	_mark_world_action_visual(visual_name)
@@ -16377,6 +16199,11 @@ func _spawn_player_campfire_with_id(cf_id: String, pos: Vector3) -> void:
 	campfire_action.set_meta("visual_name", "PlayerCampfire_" + cf_id)
 
 func _create_campfire_visual(cf_id: String, pos: Vector3) -> void:
+	# A player can refuel an empty cave ring under a new action ID.
+	for camp: Dictionary in SouthCaves.CAMPS.values():
+		if pos.is_equal_approx(SouthCaves.ORIGIN + camp.pit):
+			Heritage.place(self, "galeria", "Lena", pos, 54, "PlayerCampfire_" + cf_id)
+			return
 	var spawned := _try_instance_external_scene(["res://assets/models/props/realistic_campfire.glb", K_SURVIVAL + "campfire-pit.glb"], "PlayerCampfire_" + cf_id, pos, Vector3(1.15, 1.15, 1.15), Vector3.ZERO, true, 0.0)
 	if spawned:
 		var cf_vis := get_node_or_null(NodePath("PlayerCampfire_" + cf_id))
@@ -16566,6 +16393,8 @@ func _spawn_player_shelter_with_id(sh_id: String, pos: Vector3, yaw: float = 0.0
 		var sh_vis := get_node_or_null("PlayerShelter_%s" % sh_id)
 		if sh_vis != null:
 			MaterialFactory.apply_realistic_shelter_materials(sh_vis)
+			# Pin it to the woven side panel, clear of the diagonal brace and foliage.
+			refuge_map.hang(sh_vis,Vector3(1.19,.91,.26),-PI*.5,.59,false)
 	# Register as world action so it syncs
 	var shelter_action = _create_world_action(sh_id, "shelter", "Refugio", pos, Vector3(2.0, 1.5, 3.0) * SHELTER_SCALE, Color(0.15, 0.12, 0.08), false, false)
 	shelter_action.set_meta("visual_name", "PlayerShelter_%s" % sh_id)
@@ -17422,7 +17251,6 @@ func _create_mountain_river() -> void:
 			_create_lake_rowboat(center,size,yaw)
 		if i % 12 == 11:
 			await get_tree().process_frame
-	preload("res://scripts/RiverbankDetails.gd").create_course(self)
 	_river_water_cache_dirty = true
 
 func _create_spring_rocks(s: Dictionary) -> void:
@@ -17458,12 +17286,14 @@ func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) 
 
 var _riverbed_installed := false
 var _river_ground_tiles: Dictionary = {}
+var _cover_ground: CoverSurface
 var _default_watercourses: Array = []
 
 func has_physical_riverbed() -> bool:
 	return _riverbed_installed
 
 func _create_river_ground(render: bool) -> void:
+	_cover_ground = CoverSurface.new() if render else null
 	RiverTerrain.build(self,render,int(MAP_EXTENT),int(CityExpansion.SOUTH_LIMIT))
 	MountainRidge.build_approaches(self, MAP_EXTENT, CityExpansion.SOUTH_LIMIT, RiverTerrain.DRY_HEIGHT)
 	_riverbed_installed = true
@@ -17773,9 +17603,9 @@ func _is_player_in_house(pos: Vector3) -> bool:
 		if absf(local_pos.x) < 4.0 and absf(local_pos.z) < 5.5:
 			return true
 	# Hiking hut near lake
-	var hut_origin := Vector3(250, 0, -258)
-	if abs(pos.x - hut_origin.x) < 6.0 and abs(pos.z - hut_origin.z) < 6.0:
-		return true
+	var lake := pos - HIKING_HUT_POS
+	if absf(lake.x)<2.4 and absf(lake.z)<2.4:
+		return NorthSites.inside_hut(Vector3(lake.z,0,-lake.x),pos.y-_get_ground_height(HIKING_HUT_POS))
 	if north_terrain != null and NorthSites.inside_refuge(pos, _get_ground_height(NorthSites.HUT_POS)):
 		return true
 	return false
@@ -18596,7 +18426,7 @@ func _create_river_edge_blend(center: Vector3, size: Vector2, yaw: float) -> voi
 			if not _can_place_ground_vegetation(edge_pos, -1.0):
 				continue
 			if i % 14 == 0:
-				_create_river_pebble_cluster(edge_pos, along, across, side)
+				_create_river_pebble_cluster(edge_pos)
 			if _world_rng.randf() < 0.98:
 				var grass_pos: Vector3 = edge_pos + across * side * _world_rng.randf_range(0.10, 1.45) + along * _world_rng.randf_range(-0.90, 0.90)
 				grass_pos.y = 0.052
@@ -18628,9 +18458,9 @@ func _create_river_end_blend(center: Vector3, size: Vector2, yaw: float) -> void
 			if not _can_place_ground_vegetation(cap_pos, -1.0):
 				continue
 			if i % 15 == 0:
-				_create_shore_stone(cap_pos + across * side * _world_rng.randf_range(0.15, 0.55), Vector3(_world_rng.randf_range(0.30, 0.78), _world_rng.randf_range(0.12, 0.36), _world_rng.randf_range(0.30, 0.78)))
+				_create_shore_stone(cap_pos + across * side * _world_rng.randf_range(0.15, 0.55))
 			elif i % 7 == 0:
-				_create_river_pebble_cluster(cap_pos, along, across, side)
+				_create_river_pebble_cluster(cap_pos)
 			else:
 				_create_river_reed_cluster(cap_pos, _world_rng.randf_range(1.25, 2.25), side)
 				_create_grass_clump(cap_pos + along * end * _world_rng.randf_range(0.05, 0.95), _world_rng.randf_range(1.05, 1.85), Color(0.13, 0.30, 0.09).lerp(Color(0.32, 0.40, 0.13), _world_rng.randf()))
@@ -18641,7 +18471,7 @@ func _create_river_end_blend(center: Vector3, size: Vector2, yaw: float) -> void
 				var corner_pos: Vector3 = corner_center + along * end * _world_rng.randf_range(-0.85, 1.15) + across * corner_side * _world_rng.randf_range(-0.35, 1.15)
 				if not _can_place_ground_vegetation(corner_pos, -1.0):
 					continue
-				_create_river_pebble_cluster(corner_pos, along, across, corner_side)
+				_create_river_pebble_cluster(corner_pos)
 				if _world_rng.randf() < 0.82:
 					_create_river_reed_cluster(corner_pos + across * corner_side * _world_rng.randf_range(0.15, 0.55), _world_rng.randf_range(1.15, 1.95), corner_side)
 
@@ -18659,24 +18489,17 @@ func _create_river_seam_cover(center: Vector3, size: Vector2, yaw: float) -> voi
 			if not _can_place_ground_vegetation(seam_pos, -1.0):
 				continue
 			if i % 10 == 0:
-				_create_shore_stone(seam_pos + across * side * _world_rng.randf_range(0.0, 0.45), Vector3(_world_rng.randf_range(0.24, 0.62), _world_rng.randf_range(0.10, 0.28), _world_rng.randf_range(0.24, 0.62)))
+				_create_shore_stone(seam_pos + across * side * _world_rng.randf_range(0.0, 0.45))
 			elif i % 6 == 0:
-				_create_river_pebble_cluster(seam_pos, along, across, side)
+				_create_river_pebble_cluster(seam_pos)
 			else:
 				_create_river_reed_cluster(seam_pos + across * side * _world_rng.randf_range(0.05, 0.50), _world_rng.randf_range(1.35, 2.35), side)
 				_create_grass_clump(seam_pos + along * end * _world_rng.randf_range(0.0, 0.75), _world_rng.randf_range(1.10, 1.95), Color(0.12, 0.28, 0.08).lerp(Color(0.34, 0.43, 0.13), _world_rng.randf()))
 
-func _create_river_pebble_cluster(pos: Vector3, along: Vector3, across: Vector3, side: float) -> void:
-	# Half the clusters come from the Blender pebble patch (real small stones);
-	# the rest are small textured spheres — pebble-sized, not slabs.
-	if _world_rng.randf() < 0.5 and _queue_shore_prop(NodeUtils.shuffled_paths(SHORE_PEBBLES, _world_rng), pos, Vector3.ONE * _world_rng.randf_range(0.55, 1.0), Vector3(0, _world_rng.randf_range(0, 360), 0), Vector3(0.34, 0.35, 0.37)):
-		return
-	for i in range(3 + _world_rng.randi() % 4):
-		var pebble_pos: Vector3 = pos + along * _world_rng.randf_range(-0.65, 0.65) + across * side * _world_rng.randf_range(-0.22, 0.56)
-		pebble_pos.y = 0.055
-		var pebble_scale: Vector3 = Vector3(_world_rng.randf_range(0.05, 0.15), _world_rng.randf_range(0.02, 0.05), _world_rng.randf_range(0.05, 0.13))
-		var _texture_roll := _world_rng.randf() < 0.62
-		_queue_rock_sphere(pebble_pos, pebble_scale, Vector3(0.38, 0.40, 0.42))
+func _create_river_pebble_cluster(pos: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2(pos.x, pos.z)) ^ GameConst.WORLD_SEED
+	_queue_shore_prop(SHORE_PEBBLES[0], pos, rng.randf_range(.48, .94), rng.randf() * TAU)
 
 # --- Orillas reales: banda texturizada de arena/barro + props de Blender ---
 
@@ -18850,6 +18673,8 @@ func _create_shore_band(center: Vector3, size: Vector2, yaw: float) -> void:
 	add_child(mi)
 
 func _scatter_shore_props(center: Vector3, size: Vector2, yaw: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([center, size, yaw, GameConst.WORLD_SEED])
 	var angle := deg_to_rad(yaw)
 	var along := Vector3(cos(angle), 0, -sin(angle))
 	var across := Vector3(sin(angle), 0, cos(angle))
@@ -18861,7 +18686,7 @@ func _scatter_shore_props(center: Vector3, size: Vector2, yaw: float) -> void:
 		if is_lake:
 			var half_l: float = size.x * 0.5
 			var half_w: float = size.y * 0.5
-			var theta := _world_rng.randf_range(0.0, TAU)
+			var theta := rng.randf_range(0.0, TAU)
 			var rx: float = half_l * 0.85
 			var rz: float = half_w * 0.85
 			var nx: float = cos(theta) / rx
@@ -18869,47 +18694,31 @@ func _scatter_shore_props(center: Vector3, size: Vector2, yaw: float) -> void:
 			var n_len: float = sqrt(nx * nx + nz * nz)
 			nx /= max(0.01, n_len)
 			nz /= max(0.01, n_len)
-			var off := _world_rng.randf_range(-0.3, 2.6)
+			var off := rng.randf_range(-0.3, 2.6)
 			pos = center + along * (cos(theta) * rx + nx * off) + across * (sin(theta) * rz + nz * off)
-			shore_dir = Vector3(-sin(theta) * rx, 0, cos(theta) * rz).normalized()
+			shore_dir = (across * cos(theta) * rz - along * sin(theta) * rx).normalized()
 		else:
 			var side := -1.0 if i % 2 == 0 else 1.0
-			pos = center + along * _world_rng.randf_range(-size.x * 0.46, size.x * 0.46) + across * side * _world_rng.randf_range(size.y * 0.42, size.y * 0.5 + 2.0)
+			pos = center + along * rng.randf_range(-size.x * 0.46, size.x * 0.46) + across * side * rng.randf_range(size.y * 0.42, size.y * 0.5 + 2.0)
 			shore_dir = along
-		if get_river_depth_at(pos) > 0.015:
+		if get_river_depth_at(pos) > 0.0 or not _can_place_ground_vegetation(pos, -1.0):
 			continue
-		if not _can_place_ground_vegetation(pos, -1.0):
-			continue
-		var ground_y := _get_ground_height(pos) + 0.01
-		pos.y = ground_y
-		var roll := _world_rng.randf()
+		var roll := rng.randf()
 		if roll < 0.28:
-			# Driftwood lies roughly parallel to the waterline
-			var tangent_yaw := rad_to_deg(atan2(-shore_dir.z, shore_dir.x)) + _world_rng.randf_range(-28.0, 28.0)
-			var sc := _world_rng.randf_range(0.7, 1.1)
-			_queue_shore_prop(NodeUtils.shuffled_paths(SHORE_DRIFTWOOD, _world_rng), pos, Vector3.ONE * sc, Vector3(0, tangent_yaw, 0), Vector3(0.40, 0.35, 0.29))
+			var tangent := atan2(-shore_dir.z, shore_dir.x) + rng.randf_range(-.48, .48)
+			if rng.randf() < .5:
+				tangent += PI
+			_queue_shore_prop(SHORE_DRIFTWOOD[rng.randi() % SHORE_DRIFTWOOD.size()], pos, rng.randf_range(.7, 1.1), tangent)
 		elif roll < 0.55:
-			_create_shore_stone(pos, Vector3(_world_rng.randf_range(0.3, 0.8), _world_rng.randf_range(0.15, 0.4), _world_rng.randf_range(0.3, 0.8)))
+			_create_shore_stone(pos)
 		else:
-			var sc3 := _world_rng.randf_range(0.5, 0.95)
-			_queue_shore_prop(NodeUtils.shuffled_paths(SHORE_PEBBLES, _world_rng), pos, Vector3.ONE * sc3, Vector3(0, _world_rng.randf_range(0, 360), 0), Vector3(0.34, 0.35, 0.37))
+			_create_river_pebble_cluster(pos)
 
-# Flat water-worn stone for river/lake edges — falls back to the textured
-# boulder if the Blender props are unavailable.
-func _create_shore_stone(pos: Vector3, fallback_scale: Vector3) -> void:
-	var sc := _world_rng.randf_range(0.09, 0.22)
-	if _queue_shore_prop(NodeUtils.shuffled_paths(SHORE_FLATSTONES, _world_rng), pos, Vector3(sc, sc * 0.6, sc), Vector3(0, _world_rng.randf_range(0, 360), 0), Vector3(0.38, 0.40, 0.42)):
-		return
-	_create_polyhaven_boulder(pos, fallback_scale)
-
-# The Blender shore props ship flat colors; the triplanar forest-rock shader
-# gives them real grain and darkens their base like a wet waterline stone.
-func _apply_rock_material(node: Node, tint := Vector3(0.38, 0.40, 0.42)) -> void:
-	var mat := MaterialFactory.make_forest_rock_material(tint)
-	var meshes: Array = []
-	NodeUtils.collect_mesh_instances(node, meshes)
-	for mi in meshes:
-		(mi as MeshInstance3D).material_override = mat
+func _create_shore_stone(pos: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2(pos.x, pos.z)) ^ GameConst.WORLD_SEED
+	var path: String = SHORE_FLATSTONES[rng.randi() % SHORE_FLATSTONES.size()]
+	_queue_shore_prop(path, pos, rng.randf_range(.28, .82), rng.randf() * TAU)
 
 #endregion
 
@@ -18933,16 +18742,16 @@ func _decorate_river_area(center: Vector3, size: Vector2, yaw: float) -> void:
 		if not _can_place_ground_vegetation(bank_pos, -1.0):
 			continue
 		if i % 10 == 0:
-			_create_shore_stone(bank_pos, Vector3(_world_rng.randf_range(0.35, 1.15), _world_rng.randf_range(0.18, 0.55), _world_rng.randf_range(0.35, 1.05)))
+			_create_shore_stone(bank_pos)
 		elif i % 5 == 1:
-			_create_river_pebble_cluster(bank_pos, along, across, side)
+			_create_river_pebble_cluster(bank_pos)
 		else:
 			_create_river_reed_cluster(bank_pos, _world_rng.randf_range(0.75, 1.35), side)
 			_create_grass_clump(bank_pos + along * _world_rng.randf_range(-0.55, 0.55) + across * side * _world_rng.randf_range(0.25, 0.75), _world_rng.randf_range(0.62, 1.05), Color(0.14, 0.29, 0.10).lerp(Color(0.34, 0.42, 0.14), _world_rng.randf()))
 		if _world_rng.randf() < 0.18:
 			var pebble_pos := center + along * _world_rng.randf_range(-size.x * 0.48, size.x * 0.48) + across * side * _world_rng.randf_range(size.y * 0.35, size.y * 0.72)
 			pebble_pos.y = 0.041
-			_create_river_pebble_cluster(pebble_pos, along, across, side)
+			_create_river_pebble_cluster(pebble_pos)
 	for i in range(28):
 		var side := -1.0 if i % 2 == 0 else 1.0
 		var plant_pos := center + along * _world_rng.randf_range(-size.x * 0.48, size.x * 0.48) + across * side * _world_rng.randf_range(size.y * 0.82, size.y * 1.55)
@@ -19089,11 +18898,11 @@ func _create_lake_shore_rocks(center: Vector3, size: Vector2, yaw: float) -> voi
 		bank_pos.y = _get_ground_height(bank_pos) + 0.01
 		var side: float = 1.0 if sin(theta) >= 0.0 else -1.0
 		if i % 10 == 0:
-			_create_shore_stone(bank_pos, Vector3(_world_rng.randf_range(0.5, 1.2), _world_rng.randf_range(0.25, 0.6), _world_rng.randf_range(0.5, 1.1)))
+			_create_shore_stone(bank_pos)
 			_create_grass_clump(bank_pos + along * _world_rng.randf_range(-0.5, 0.5), _world_rng.randf_range(1.0, 1.6), Color(0.10, 0.26, 0.08).lerp(Color(0.28, 0.40, 0.11), _world_rng.randf()))
 			_create_grass_clump(bank_pos + across * side * _world_rng.randf_range(0.2, 0.6), _world_rng.randf_range(0.4, 0.8), Color(0.15, 0.33, 0.10).lerp(Color(0.30, 0.42, 0.15), _world_rng.randf()))
 		elif i % 10 == 5:
-			_create_river_pebble_cluster(bank_pos, along, across, side)
+			_create_river_pebble_cluster(bank_pos)
 			_create_grass_clump(bank_pos, _world_rng.randf_range(0.8, 1.4), Color(0.12, 0.28, 0.08).lerp(Color(0.30, 0.42, 0.12), _world_rng.randf()))
 			_create_grass_clump(bank_pos + along * _world_rng.randf_range(-0.4, 0.4) + across * _world_rng.randf_range(-0.4, 0.4), _world_rng.randf_range(0.4, 0.8), Color(0.15, 0.33, 0.10).lerp(Color(0.30, 0.42, 0.15), _world_rng.randf()))
 		elif i % 5 == 2:
@@ -19118,11 +18927,10 @@ func _lake_channel_opening(pos: Vector3) -> bool:
 			return true
 	return false
 
-func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> void:
+func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float, dedicated := false) -> void:
 	var first_rock := get_child_count()
-	var saved_rng := _world_rng
-	_world_rng = RandomNumberGenerator.new()
-	_world_rng.seed = hash(Vector3(center.x, yaw, center.z)) ^ GameConst.WORLD_SEED ^ 0x1A6E
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3(center.x, yaw, center.z)) ^ GameConst.WORLD_SEED ^ 0x1A6E
 	var angle := deg_to_rad(yaw)
 	var along := Vector3(cos(angle), 0, -sin(angle))
 	var across := Vector3(sin(angle), 0, cos(angle))
@@ -19132,9 +18940,9 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 
 	var slab_count := int(round(PI * (rx + rz) / 15.0))
 	for i in range(slab_count):
-		var theta := float(i) / float(slab_count) * TAU + _world_rng.randf_range(-0.06, 0.06)
+		var theta := float(i) / float(slab_count) * TAU + rng.randf_range(-0.06, 0.06)
 		var exposure := sin(theta * 3.0 + .8) + .45 * cos(theta * 7.0)
-		if exposure < .25 or _world_rng.randf() < .18:
+		if exposure < .25 or rng.randf() < .18:
 			continue
 		var ex: float = cos(theta) * rx
 		var ez: float = sin(theta) * rz
@@ -19144,19 +18952,20 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		nx /= max(0.01, n_len)
 		nz /= max(0.01, n_len)
 		var nworld := (along * nx + across * nz).normalized()
-		var off := _world_rng.randf_range(-0.8, 1.8)
+		var off := rng.randf_range(-0.8, 1.8)
 		var pos := center + along * (ex + nx * off) + across * (ez + nz * off)
 		# Slab origin sits at the waterline: any deeper and undulation valleys
 		# on the plate fill with water and read as dark enclosed pools. A
 		# little per-plate height jitter leaves visible seams between slabs.
-		pos.y = water_y + _world_rng.randf_range(0.02, 0.14)
-		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-18.0, 18.0)
-		var sc := _world_rng.randf_range(0.45, .70)
+		pos.y = water_y + rng.randf_range(0.02, 0.14)
+		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + rng.randf_range(-18.0, 18.0)
+		var sc := rng.randf_range(0.45, .70)
 		if _lake_channel_opening(pos): continue
-		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_SLABS, _world_rng), "LakeGraniteSlab%d" % i, pos, Vector3(sc, sc * _world_rng.randf_range(0.65, 1.15), sc), Vector3(0, yaw_deg, 0), false, 0.0)
+		_place_lake_granite(NodeUtils.shuffled_paths(LAKE_GRANITE_SLABS, rng)[0], "LakeGraniteSlab%d" % i,
+			pos, Vector3(sc, sc * rng.randf_range(0.65, 1.15), sc), yaw_deg, dedicated)
 
 	for i in range(12):
-		var theta := _world_rng.randf() * TAU
+		var theta := rng.randf() * TAU
 		var ex: float = cos(theta) * rx
 		var ez: float = sin(theta) * rz
 		var nx: float = cos(theta) / rx
@@ -19164,21 +18973,22 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		var n_len := sqrt(nx * nx + nz * nz)
 		nx /= max(0.01, n_len)
 		nz /= max(0.01, n_len)
-		var off := _world_rng.randf_range(-1.3, 1.7)
+		var off := rng.randf_range(-1.3, 1.7)
 		var pos := center + along * (ex + nx * off) + across * (ez + nz * off)
 		if off > 0.4:
 			pos.y = _get_ground_height(pos) + 0.02
 		else:
 			# Waterline boulders sit mostly above the surface — a sunk one
 			# renders as a dark wet ring and reads as a hole, not a rock.
-			pos.y = water_y + _world_rng.randf_range(-0.02, 0.08)
-		var sc := _world_rng.randf_range(0.38, .72)
+			pos.y = water_y + rng.randf_range(-0.02, 0.08)
+		var sc := rng.randf_range(0.38, .72)
 		if _lake_channel_opening(pos): continue
-		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_BOULDERS, _world_rng), "LakeGraniteBoulder%d" % i, pos, Vector3.ONE * sc, Vector3(0, _world_rng.randf_range(0, 360), 0), false, 0.0)
+		_place_lake_granite(NodeUtils.shuffled_paths(LAKE_GRANITE_BOULDERS, rng)[0], "LakeGraniteBoulder%d" % i,
+			pos, Vector3.ONE * sc, rng.randf_range(0, 360), dedicated)
 
-	var outcrop_theta := -.65 + _world_rng.randf_range(-.15, .15)
+	var outcrop_theta := -.65 + rng.randf_range(-.15, .15)
 	for j in range(2):
-		var theta := outcrop_theta + float(j) * _world_rng.randf_range(0.06, 0.14)
+		var theta := outcrop_theta + float(j) * rng.randf_range(0.06, 0.14)
 		var ex: float = cos(theta) * rx
 		var ez: float = sin(theta) * rz
 		var nx: float = cos(theta) / rx
@@ -19187,35 +18997,46 @@ func _create_lake_granite_shore(center: Vector3, size: Vector2, yaw: float) -> v
 		nx /= max(0.01, n_len)
 		nz /= max(0.01, n_len)
 		var nworld := (along * nx + across * nz).normalized()
-		var off := _world_rng.randf_range(-0.7, 0.1)
+		var off := rng.randf_range(-0.7, 0.1)
 		var pos := center + along * (ex + nx * off) + across * (ez + nz * off)
-		pos.y = water_y - _world_rng.randf_range(0.10, 0.25)
-		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + _world_rng.randf_range(-22.0, 22.0)
-		var sc := _world_rng.randf_range(.55, .80)
+		pos.y = water_y - rng.randf_range(0.10, 0.25)
+		var yaw_deg := rad_to_deg(atan2(nworld.x, nworld.z)) + rng.randf_range(-22.0, 22.0)
+		var sc := rng.randf_range(.55, .80)
 		if _lake_channel_opening(pos): continue
-		_try_instance_external_scene(NodeUtils.shuffled_paths(LAKE_GRANITE_OUTCROPS, _world_rng), "LakeGraniteOutcrop%d" % j, pos, Vector3.ONE * sc, Vector3(0, yaw_deg, 0), false, 0.0)
-	_world_rng = saved_rng
-	var shapes := {}
+		_place_lake_granite(NodeUtils.shuffled_paths(LAKE_GRANITE_OUTCROPS, rng)[0], "LakeGraniteOutcrop%d" % j,
+			pos, Vector3.ONE * sc, yaw_deg, dedicated)
+	if dedicated:
+		return
 	for i in range(first_rock, get_child_count()):
-		var rock := get_child(i)
-		rock.add_to_group("lake_granite")
-		var meshes: Array = []
-		NodeUtils.collect_mesh_instances(rock, meshes)
-		for mi: MeshInstance3D in meshes:
-			if mi.mesh == null:
-				continue
+		var rock := get_child(i) as Node3D
+		for mi: MeshInstance3D in rock.find_children("*", "MeshInstance3D", true, false):
 			var source := mi.get_active_material(0) as StandardMaterial3D
-			if source != null:
-				mi.material_override = MaterialFactory.make_lake_rock_material(source, _get_ground_height(rock.position), center, size, yaw)
-			if not shapes.has(mi.mesh):
-				shapes[mi.mesh] = mi.mesh.create_trimesh_shape()
-			var body := StaticBody3D.new()
-			var collision := CollisionShape3D.new()
-			collision.shape = shapes[mi.mesh]
-			body.add_child(collision)
-			mi.add_child(body)
+			mi.material_override = MaterialFactory.make_lake_rock_material(source, _get_ground_height(rock.position), center, size, yaw)
+			if _cover_ground != null:
+				_cover_ground.outcrop(rock.transform * mi.transform * mi.mesh.get_aabb())
 
-const LAKE_ROCK_GRID := .3
+func _place_lake_granite(path: String, label: String, pos: Vector3, size: Vector3, yaw: float, dedicated: bool) -> void:
+	# The same baked shape supports both peers without importing a GLB on the server.
+	var rock := Node3D.new() if dedicated else (_get_external_scene_resource(path) as PackedScene).instantiate() as Node3D
+	rock.name = label
+	rock.position = pos
+	rock.scale = size
+	rock.rotation_degrees = Vector3(0, yaw, 0)
+	rock.add_to_group("lake_granite")
+	add_child(rock)
+	if not dedicated:
+		rock.add_to_group("world_action_visual")
+		_apply_prop_culling(rock)
+	if not _rock_trimesh_cache.has(path):
+		_rock_trimesh_cache[path] = HighMountainZone._collision.shore_shape(path)
+	var body := StaticBody3D.new()
+	body.collision_layer = 1 | HighMountainZone.OUTCROP_LAYER
+	var collision := CollisionShape3D.new()
+	collision.shape = _rock_trimesh_cache[path]
+	body.add_child(collision)
+	rock.add_child(body)
+
+const LAKE_ROCK_GRID := CoverSurface.ROCK_CELL
 
 func _lake_granite_surface_grid() -> Dictionary:
 	var surface := {}
@@ -19303,6 +19124,18 @@ var rescue_helicopter: CharacterBody3D:
 func _spawn_helicopter(id: String, pad: Vector3, yaw: float) -> void:
 	var heli: Helicopter = Apache.new() if id.begins_with("apache_") else Helicopter.new()
 	_register_vehicle(heli,helicopters,id,pad,yaw)
+
+func _spawn_parked_vehicles() -> void:
+	# The vehicle itself is the cover on both peers. No fixed collision or
+	# navigation obstacle should remain at the kerb when it drives away.
+	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_2",Vector3(8,RiverTerrain.DRY_HEIGHT,-30),PI)
+	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_2",Vector3(4,RiverTerrain.DRY_HEIGHT,20),0)
+	for bay in CityStreetscape.PARKING:
+		var id: String = bay[0]
+		var car: Humvee = Willys.new() if id.begins_with("jeep_") else CivilVehicle.new(id.begins_with("senda_"))
+		var point: Vector3 = CityStreetscape.ORIGIN+bay[1]
+		point.y = RiverTerrain.DRY_HEIGHT
+		_register_vehicle(car,ground_vehicles,id,point,bay[2])
 
 func _register_vehicle(vehicle: Helicopter, fleet: Dictionary, id: String, pad: Vector3, yaw: float) -> void:
 	vehicle.boat_id = id
@@ -19461,132 +19294,7 @@ func _create_mountain_peak(node_name: String, pos: Vector3, radius_x: float, rad
 	body.add_child(mesh_instance)
 	add_child(body)
 
-func _create_house_details(origin: Vector3, label: String, width: float, depth: float, height: float, half_w: float, half_d: float, front_seg_c: float, style: Dictionary) -> void:
-	var return_w: float = min(2.0, half_w * 0.32)
-	var front_seg_w: float = half_w - 1.8 * 0.5 - return_w + 0.5
-	var win_w: float = min(1.5, front_seg_w * 0.72)
-	var win_h: float = win_w * style["window_ratio"]
-	var rise: float = style["rise"]
-	var run := half_w + 0.6
-	_create_visual_gable_roof(label + " Roof", origin + Vector3(0, height - 0.1, 0), width + 1.2, depth + 0.8, rise, Color(0.11, 0.085, 0.06))
-	_create_house_exterior_assets(origin, label, half_w, half_d, height)
-	var chimney_x: float = half_w * 0.46 * style["chimney_side"]
-	var chimney_y := height - 0.1 + rise * (1.0 - absf(chimney_x) / run) + 0.2
-	_create_static_box(label + " Chimney", origin + Vector3(chimney_x, chimney_y, -(half_d * 0.38)), Vector3(0.62, 1.5, 0.62), Color(0.25, 0.22, 0.19))
-	_house_chimneys.append({
-		"bounds": Rect2(Vector2(origin.x - half_w, origin.z - half_d), Vector2(width, depth)),
-		"top": origin + Vector3(chimney_x, chimney_y + 1.58, -(half_d * 0.38)),
-	})
-	_create_house_doorway(origin, label, half_d, height)
-	_create_house_windows(origin, label, half_w, half_d, front_seg_c, height, win_w, win_h)
-	preload("res://scripts/VillageArchitecture.gd").decorate(self, origin, label, width, depth, height, front_seg_c, win_w, style)
-	_create_visual_box(label + " BrokenGlassA", origin + Vector3(-front_seg_c, height * 0.44, half_d + 0.3), Vector3(0.12, 0.32, 0.035), Color(0.50, 0.62, 0.66, 0.72), Vector3(0, 0, -18))
-	if int(style["index"]) % 3 == 0:
-		var patch_x := half_w * 0.55
-		var patch_y := height - 0.1 + rise * (1.0 - patch_x / run) + 0.045
-		_create_visual_box(label + " BigRustRoofPatch", origin + Vector3(patch_x, patch_y, half_d * 0.29), Vector3(1.55, 0.05, 1.0), Color(0.23, 0.14, 0.08), Vector3(0, 0, -rad_to_deg(atan2(rise, run))))
-
-func _create_house_doorway(origin: Vector3, label: String, half_d: float, height: float) -> void:
-	var door_h := 3.2
-	var door_w := 1.8
-	var dz := half_d
-	var frame_depth := 0.44  # protrudes past wall_t (0.35) on both faces so it's visible as trim
-	var frame_offset := door_w * 0.5 + 0.09
-	_create_visual_box(label + " DoorFrameLeft", origin + Vector3(-frame_offset, door_h * 0.5, dz), Vector3(0.18, door_h + 0.12, frame_depth), Color(0.22, 0.13, 0.07), Vector3.ZERO)
-	_create_visual_box(label + " DoorFrameRight", origin + Vector3(frame_offset, door_h * 0.5, dz), Vector3(0.18, door_h + 0.12, frame_depth), Color(0.22, 0.13, 0.07), Vector3.ZERO)
-	_create_visual_box(label + " DoorFrameTop", origin + Vector3(0.0, door_h + 0.09, dz), Vector3(door_w + 0.36, 0.18, frame_depth), Color(0.19, 0.11, 0.06), Vector3.ZERO)
-	# Inner trim lip (slightly darker) framing the opening edge for depth
-	_create_visual_box(label + " DoorFrameLeftInner", origin + Vector3(-door_w * 0.5 - 0.015, door_h * 0.5, dz), Vector3(0.03, door_h, frame_depth + 0.02), Color(0.10, 0.06, 0.03), Vector3.ZERO)
-	_create_visual_box(label + " DoorFrameRightInner", origin + Vector3(door_w * 0.5 + 0.015, door_h * 0.5, dz), Vector3(0.03, door_h, frame_depth + 0.02), Color(0.10, 0.06, 0.03), Vector3.ZERO)
-	_create_interactive_door(label + " Door", origin + Vector3(-door_w * 0.5, 0.0, half_d), Vector3(door_w, door_h, 0.11), Color(0.13, 0.075, 0.04), -96.0)
-
-func _create_interactive_door(node_name: String, hinge_pos: Vector3, size: Vector3, color: Color, open_angle: float, collision_only := false) -> void:
-	var door = DoorScript.new()
-	door.name = node_name
-	door.position = hinge_pos
-	add_child(door)
-	if collision_only:
-		door.setup("Puerta", size, color, open_angle, "", true)
-		return
-	var door_model: String = DOOR_MODELS[_world_rng.randi() % DOOR_MODELS.size()]
-	# House doors use the detailed two-sided panel construction, sized to the opening.
-	if node_name.begins_with("Casa abandonada") or node_name.begins_with("VillageHouse"):
-		door_model = ""
-	door.setup("Puerta", size, color, open_angle, door_model)
-
-func _create_house_windows(origin: Vector3, label: String, half_w: float, half_d: float, front_seg_c: float, height: float, win_w: float, win_h: float) -> void:
-	var win_y := height * 0.6
-	var back_win_x := half_w * 0.44
-	var side_win_z := half_d * 0.56
-	_create_front_window(label + " FrontWindowLeft", origin + Vector3(-front_seg_c, win_y, half_d), win_w, win_h)
-	_create_front_window(label + " FrontWindowRight", origin + Vector3(front_seg_c, win_y, half_d), win_w, win_h)
-	_create_front_window(label + " BackWindowA", origin + Vector3(-back_win_x, win_y, -half_d), win_w, win_h)
-	_create_front_window(label + " BackWindowB", origin + Vector3(back_win_x, win_y, -half_d), win_w, win_h)
-	_create_side_window(label + " LeftSideWindow", origin + Vector3(-half_w, win_y, side_win_z), win_w, win_h)
-	_create_side_window(label + " RightSideWindow", origin + Vector3(half_w, win_y, side_win_z), win_w, win_h)
-
-func _create_front_window(node_name: String, center: Vector3, width: float, height: float) -> void:
-	var frame := Color(0.19, 0.12, 0.065)
-	var frame_dark := Color(0.14, 0.085, 0.045)
-	var sill := Color(0.12, 0.09, 0.07)
-	var ft := 0.06  # frame thickness
-	var wall_t := 0.35
-	var fd := 0.44  # frame depth — protrudes past wall_t on both faces so it's visible as trim
-	# Sill (alféizar)
-	_create_visual_box(node_name + " Sill", center + Vector3(0, -height * 0.5 - 0.04, fd * 0.5 + 0.04), Vector3(width, 0.06, 0.16), sill, Vector3.ZERO)
-	# Glass (kept at wall thickness, recessed within the frame)
-	var gw := width - ft * 2.0
-	var gh := height - ft * 2.0
-	_create_glass_panel(node_name + " Glass", center, Vector3(gw, gh, wall_t), false)
-	# Frame boards — outer edge exactly at opening edge
-	_create_visual_box(node_name + " FrameTop", center + Vector3(0, height * 0.5 - ft * 0.5, 0.0), Vector3(width, ft, fd), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameBottom", center + Vector3(0, -height * 0.5 + ft * 0.5, 0.0), Vector3(width, ft, fd), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameLeft", center + Vector3(-width * 0.5 + ft * 0.5, 0, 0.0), Vector3(ft, height, fd), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameRight", center + Vector3(width * 0.5 - ft * 0.5, 0, 0.0), Vector3(ft, height, fd), frame, Vector3.ZERO)
-	# Inner mullions (cross dividers)
-	_create_visual_box(node_name + " MullionVertical", center + Vector3(0, 0, 0.0), Vector3(0.04, gh, fd), frame_dark, Vector3.ZERO)
-	_create_visual_box(node_name + " MullionHorizontal", center + Vector3(0, 0, 0.0), Vector3(gw, 0.04, fd), frame_dark, Vector3.ZERO)
-
-func _create_side_window(node_name: String, center: Vector3, width: float, height: float) -> void:
-	var frame := Color(0.19, 0.12, 0.065)
-	var frame_dark := Color(0.14, 0.085, 0.045)
-	var sill := Color(0.12, 0.09, 0.07)
-	var ft := 0.06
-	var wall_t := 0.35
-	var fd := 0.44  # frame depth — protrudes past wall_t on both faces so it's visible as trim
-	# Sill
-	_create_visual_box(node_name + " Sill", center + Vector3(fd * 0.5 + 0.04, -height * 0.5 - 0.04, 0), Vector3(0.16, 0.06, width), sill, Vector3.ZERO)
-	# Glass (kept at wall thickness, recessed within the frame)
-	var gw := width - ft * 2.0
-	var gh := height - ft * 2.0
-	_create_glass_panel(node_name + " Glass", center, Vector3(wall_t, gh, gw), true)
-	# Frame boards — outer edge exactly at opening edge
-	_create_visual_box(node_name + " FrameTop", center + Vector3(0, height * 0.5 - ft * 0.5, 0), Vector3(fd, ft, width), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameBottom", center + Vector3(0, -height * 0.5 + ft * 0.5, 0), Vector3(fd, ft, width), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameLeft", center + Vector3(0, 0, -width * 0.5 + ft * 0.5), Vector3(fd, height, ft), frame, Vector3.ZERO)
-	_create_visual_box(node_name + " FrameRight", center + Vector3(0, 0, width * 0.5 - ft * 0.5), Vector3(fd, height, ft), frame, Vector3.ZERO)
-	# Inner mullions
-	_create_visual_box(node_name + " MullionVertical", center + Vector3(0, 0, 0), Vector3(fd, gh, 0.04), frame_dark, Vector3.ZERO)
-	_create_visual_box(node_name + " MullionHorizontal", center + Vector3(0, 0, 0), Vector3(fd, 0.04, gw), frame_dark, Vector3.ZERO)
-
-func _create_glass_panel(node_name: String, pos: Vector3, size: Vector3, is_side: bool) -> void:
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = node_name
-	mesh_instance.position = pos
-	mesh_instance.mesh = _get_shared_box_mesh()
-	mesh_instance.scale = size
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.04, 0.09, 0.12, 0.2)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.05
-	mat.metallic = 0.3
-	mat.emission = Color(0.03, 0.05, 0.07)
-	mat.emission_energy_multiplier = 0.5
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh_instance.material_override = mat
-	add_child(mesh_instance)
-
-func _create_house_exterior_assets(origin: Vector3, label: String, half_w: float, half_d: float, height: float) -> void:
+func _create_house_entry_grass(origin: Vector3, label: String, half_d: float) -> void:
 	var fgl_pos := origin + Vector3(-1.75, 0.0, half_d + 1.05)
 	fgl_pos.y = _get_exact_ground_y(fgl_pos.x, fgl_pos.z) + 0.02
 	_create_house_grass_asset(label + " FrontGrassLeft", fgl_pos, 0.34)
@@ -19596,233 +19304,6 @@ func _create_house_exterior_assets(origin: Vector3, label: String, half_w: float
 	var fgs_pos := origin + Vector3(0.0, 0.0, half_d + 1.95)
 	fgs_pos.y = _get_exact_ground_y(fgs_pos.x, fgs_pos.z) + 0.02
 	_create_house_grass_asset(label + " FrontGrassSide", fgs_pos, 0.26)
-	_create_visual_box(label + " RoofEaveFront", origin + Vector3(0, height - 0.07, half_d + 0.52), Vector3(half_w * 2.0 + 1.5, 0.16, 0.32), Color(0.095, 0.055, 0.035), Vector3.ZERO)
-	_create_visual_box(label + " RoofEaveBack", origin + Vector3(0, height - 0.07, -(half_d + 0.52)), Vector3(half_w * 2.0 + 1.5, 0.16, 0.32), Color(0.085, 0.05, 0.035), Vector3.ZERO)
-	return
-	_try_instance_external_scene([K_SURVIVAL + "structure-metal-wall.glb"], label + " ExteriorMetalWallLeft", origin + Vector3(-4.28, 1.15, -1.2), Vector3(1.8, 1.8, 1.8), Vector3(0, 90, 0))
-	_try_instance_external_scene([K_SURVIVAL + "structure-metal-wall.glb"], label + " ExteriorMetalWallRight", origin + Vector3(4.28, 1.12, 1.15), Vector3(1.55, 1.55, 1.55), Vector3(0, -90, 0))
-	_try_instance_external_scene([K_SURVIVAL + "structure-canvas.glb"], label + " TornCanvasBack", origin + Vector3(-2.0, 1.25, -3.78), Vector3(1.6, 1.55, 1.6), Vector3(0, 0, 0))
-	_try_instance_external_scene([K_SURVIVAL + "structure.glb"], label + " ExteriorWoodPatch", origin + Vector3(2.5, 1.05, -3.82), Vector3(1.45, 1.45, 1.45), Vector3(0, 0, 0))
-	_try_instance_external_scene([K_SURVIVAL + "metal-panel-screws.glb"], label + " BigRustPanelFrontA", origin + Vector3(-3.0, 1.2, 3.92), Vector3(1.25, 1.45, 1.25), Vector3(0, 180, 3))
-	_try_instance_external_scene([K_SURVIVAL + "metal-panel-narrow.glb"], label + " BigRustPanelFrontB", origin + Vector3(3.25, 1.15, 3.92), Vector3(1.1, 1.5, 1.1), Vector3(0, 180, -5))
-	_try_instance_external_scene([K_SURVIVAL + "fence.glb"], label + " BrokenPorchFenceA", origin + Vector3(-3.05, 0.04, 4.55), Vector3(0.95, 1.0, 0.95), Vector3(0, 6, 0), true, origin.y)
-	_try_instance_external_scene([K_SURVIVAL + "fence-fortified.glb"], label + " BrokenPorchFenceB", origin + Vector3(3.05, 0.04, 4.5), Vector3(0.9, 0.95, 0.9), Vector3(0, -10, 0), true, origin.y)
-	_create_visual_box(label + " ClearEntryPath", origin + Vector3(0.0, 0.031, 2.35), Vector3(2.2, 0.035, 2.9), Color(0.10, 0.095, 0.075), Vector3.ZERO)
-	_create_visual_box(label + " RoofEaveFront", origin + Vector3(0, 2.72, 4.05), Vector3(9.4, 0.16, 0.28), Color(0.095, 0.055, 0.035), Vector3.ZERO)
-	_create_visual_box(label + " RoofEaveBack", origin + Vector3(0, 2.72, -4.05), Vector3(9.4, 0.16, 0.28), Color(0.085, 0.05, 0.035), Vector3.ZERO)
-	_create_visual_box(label + " FrontDirtMat", origin + Vector3(0.0, 0.025, 4.1), Vector3(1.3, 0.035, 0.75), Color(0.065, 0.055, 0.04), Vector3.ZERO)
-
-func _create_house_interior(origin: Vector3, label: String, id_prefix: String, width: float, depth: float, height: float) -> void:
-	var half_w := width * 0.5
-	var half_d := depth * 0.5
-	# Bed against the back-left corner
-	var bed_pos := origin + Vector3(-half_w + 2.2, 0, -half_d + 1.7)
-	_try_instance_external_scene([BED_MODEL_PATH], label + " Bed", bed_pos, Vector3.ONE * 2.0, Vector3(0, 0, 0), true, 0.0)
-	# Remove collision from the bed model so it doesn't push the player through the roof
-	var bed_node := get_node_or_null(label + " Bed")
-	if bed_node != null:
-		_remove_collision_from_node(bed_node)
-	else:
-		push_warning("Bed node not found: " + label + " Bed")
-	# Add interactable area so the player can sleep in the bed
-	var bed_area := Area3D.new()
-	bed_area.name = label + " BedInteractable"
-	var bed_col := CollisionShape3D.new()
-	var bed_shape := BoxShape3D.new()
-	bed_shape.size = Vector3(1.5, 1.5, 2.5)
-	bed_col.shape = bed_shape
-	bed_area.add_child(bed_col)
-	bed_area.set_script(load("res://scripts/BedInteractable.gd"))
-	bed_area.position = bed_pos + Vector3(0, 0.8, 0)
-	bed_area.set("bed_position", bed_pos + Vector3(0, 0.9, 0))
-	add_child(bed_area)
-	# Post-apocalyptic furniture: different placement per house (relative to house dimensions)
-	# Bed is at back-left corner (-half_w + 2.2, -half_d + 1.7), furniture goes back-right
-	var furniture_layouts := {
-		"house_1": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.6},
-		"house_2": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.4},
-		"house_3": {"pos": Vector3(half_w - 0.8, 0, -half_d + 2.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.3},
-		"house_4": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.6},
-		"house_5": {"pos": Vector3(half_w - 0.8, 0, -half_d + 2.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.2},
-		"house_6": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.5},
-		"house_7": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.5},
-		"house_8": {"pos": Vector3(half_w - 0.8, 0, -half_d + 2.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.3},
-		"house_9": {"pos": Vector3(half_w - 1.0, 0, -half_d + 2.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.5},
-		"house_10": {"pos": Vector3(half_w - 0.7, 0, -half_d + 1.8), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 2.0},
-	}
-	# Fridge on front-right area, with clearance from wall, away from windows, furniture and bed
-	var fridge_layouts := {
-		"house_1": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.35, 0.45, 0.35)},
-		"house_2": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.32, 0.42, 0.32)},
-		"house_3": {"pos": Vector3(half_w - 0.9, 0, half_d - 1.2), "rot": Vector3(0, -90, 0), "scale": Vector3(0.30, 0.39, 0.30)},
-		"house_4": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.35, 0.45, 0.35)},
-		"house_5": {"pos": Vector3(half_w - 0.9, 0, half_d - 1.2), "rot": Vector3(0, -90, 0), "scale": Vector3(0.28, 0.37, 0.28)},
-		"house_6": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.33, 0.43, 0.33)},
-		"house_7": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.34, 0.44, 0.34)},
-		"house_8": {"pos": Vector3(half_w - 0.9, 0, half_d - 1.2), "rot": Vector3(0, -90, 0), "scale": Vector3(0.30, 0.39, 0.30)},
-		"house_9": {"pos": Vector3(half_w - 1.1, 0, half_d - 1.5), "rot": Vector3(0, -90, 0), "scale": Vector3(0.33, 0.43, 0.33)},
-		"house_10": {"pos": Vector3(half_w - 0.8, 0, half_d - 1.0), "rot": Vector3(0, -90, 0), "scale": Vector3(0.26, 0.35, 0.26)},
-	}
-	# Bathroom: toilet + sink together in front-left corner, away from bed (back-left), furniture (back-right), fridge (front-right)
-	var toilet_layouts := {
-		"house_1": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.7},
-		"house_2": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.6},
-		"house_3": {"pos": Vector3(-half_w + 0.4, 0, half_d - 1.9), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.4},
-		"house_4": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.7},
-		"house_5": {"pos": Vector3(-half_w + 0.4, 0, half_d - 1.9), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.3},
-		"house_6": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.6},
-		"house_7": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.7},
-		"house_8": {"pos": Vector3(-half_w + 0.4, 0, half_d - 1.9), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.4},
-		"house_9": {"pos": Vector3(-half_w + 0.5, 0, half_d - 2.1), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.6},
-		"house_10": {"pos": Vector3(-half_w + 0.3, 0, half_d - 1.6), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.2},
-	}
-	var sink_layouts := {
-		"house_1": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 2.1},
-		"house_2": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.9},
-		"house_3": {"pos": Vector3(-half_w + 0.4, 0.1, half_d - 2.6), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.7},
-		"house_4": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 2.1},
-		"house_5": {"pos": Vector3(-half_w + 0.4, 0.1, half_d - 2.6), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.6},
-		"house_6": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 2.0},
-		"house_7": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 2.1},
-		"house_8": {"pos": Vector3(-half_w + 0.4, 0.1, half_d - 2.6), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.7},
-		"house_9": {"pos": Vector3(-half_w + 0.5, 0.1, half_d - 3.0), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 2.0},
-		"house_10": {"pos": Vector3(-half_w + 0.3, 0.1, half_d - 2.2), "rot": Vector3(0, 90, 0), "scale": Vector3.ONE * 1.5},
-	}
-	# Kitchen stove next to the sink cabinet, against the same (+X) wall
-	var stove_layouts := {
-		"house_1": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.5},
-		"house_2": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.4},
-		"house_3": {"pos": Vector3(half_w - 0.9, 0, half_d - 4.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.3},
-		"house_4": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.5},
-		"house_5": {"pos": Vector3(half_w - 0.9, 0, half_d - 4.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.2},
-		"house_6": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.4},
-		"house_7": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.5},
-		"house_8": {"pos": Vector3(half_w - 0.9, 0, half_d - 4.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.3},
-		"house_9": {"pos": Vector3(half_w - 1.1, 0, half_d - 4.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.4},
-		"house_10": {"pos": Vector3(half_w - 0.8, 0, half_d - 3.5), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 1.1},
-	}
-	# Sink cabinet to the left of fridge, against the same (+X) wall
-	var sink_cabinet_layouts := {
-		"house_1": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.042},
-		"house_2": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.04},
-		"house_3": {"pos": Vector3(half_w - 0.9, 0, half_d - 2.6), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.038},
-		"house_4": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.042},
-		"house_5": {"pos": Vector3(half_w - 0.9, 0, half_d - 2.6), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.035},
-		"house_6": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.04},
-		"house_7": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.042},
-		"house_8": {"pos": Vector3(half_w - 0.9, 0, half_d - 2.6), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.038},
-		"house_9": {"pos": Vector3(half_w - 1.1, 0, half_d - 3.0), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.04},
-		"house_10": {"pos": Vector3(half_w - 0.8, 0, half_d - 2.2), "rot": Vector3(0, -90, 0), "scale": Vector3.ONE * 0.032},
-	}
-	if furniture_layouts.has(id_prefix):
-		var fl: Dictionary = furniture_layouts[id_prefix]
-		var furn_pos: Vector3 = origin + fl.pos
-		var furn_scale: Vector3 = fl.scale
-		var furn_rot: Vector3 = fl.rot
-		_try_instance_external_scene([POST_APO_FURNITURE_MODEL], label + " Furniture", furn_pos, furn_scale, furn_rot, true, 0.0)
-		var furn_node := get_node_or_null(label + " Furniture")
-		if furn_node != null:
-			_remove_collision_from_node(furn_node)
-	if fridge_layouts.has(id_prefix):
-		var frl: Dictionary = fridge_layouts[id_prefix]
-		var fridge_pos: Vector3 = origin + frl.pos
-		var fridge_scale: Vector3 = frl.scale
-		var fridge_rot: Vector3 = frl.rot
-		_try_instance_external_scene([POST_APO_FRIDGE_MODEL], label + " Fridge", fridge_pos, fridge_scale, fridge_rot, true, 0.0)
-		var fridge_node := get_node_or_null(label + " Fridge")
-		if fridge_node != null:
-			_remove_collision_from_node(fridge_node)
-	if toilet_layouts.has(id_prefix):
-		var tl: Dictionary = toilet_layouts[id_prefix]
-		var toilet_pos: Vector3 = origin + tl.pos
-		var toilet_scale: Vector3 = tl.scale
-		var toilet_rot: Vector3 = tl.rot
-		_try_instance_external_scene([TOILET_MODEL], label + " Toilet", toilet_pos, toilet_scale, toilet_rot, true, 0.0)
-		var toilet_node := get_node_or_null(label + " Toilet")
-		if toilet_node != null:
-			_remove_collision_from_node(toilet_node)
-	if sink_layouts.has(id_prefix):
-		var sl: Dictionary = sink_layouts[id_prefix]
-		var sink_pos: Vector3 = origin + sl.pos
-		var sink_scale: Vector3 = sl.scale
-		var sink_rot: Vector3 = sl.rot
-		_try_instance_external_scene([BATHROOM_SINK_MODEL], label + " Sink", sink_pos, sink_scale, sink_rot, true, 0.0)
-		var sink_node := get_node_or_null(label + " Sink")
-		if sink_node != null:
-			_remove_collision_from_node(sink_node)
-	if stove_layouts.has(id_prefix):
-		var stl: Dictionary = stove_layouts[id_prefix]
-		var stove_pos: Vector3 = origin + stl.pos
-		var stove_scale: Vector3 = stl.scale
-		var stove_rot: Vector3 = stl.rot
-		_try_instance_external_scene([KITCHEN_STOVE_MODEL], label + " Stove", stove_pos, stove_scale, stove_rot, true, 0.0)
-		var stove_node := get_node_or_null(label + " Stove")
-		if stove_node != null:
-			_remove_collision_from_node(stove_node)
-	if sink_cabinet_layouts.has(id_prefix):
-		var scl: Dictionary = sink_cabinet_layouts[id_prefix]
-		var cabinet_pos: Vector3 = origin + scl.pos
-		var cabinet_scale: Vector3 = scl.scale
-		var cabinet_rot: Vector3 = scl.rot
-		_try_instance_external_scene([SINK_CABINET_MODEL], label + " SinkCabinet", cabinet_pos, cabinet_scale, cabinet_rot, true, 0.0)
-		var cabinet_node := get_node_or_null(label + " SinkCabinet")
-		if cabinet_node != null:
-			_remove_collision_from_node(cabinet_node)
-			var fridge_ref := get_node_or_null(label + " Fridge")
-			if fridge_ref != null:
-				fridge_ref.force_update_transform()
-				cabinet_node.force_update_transform()
-				var fridge_aabb: AABB = NodeUtils.compute_node_world_aabb(fridge_ref)
-				var cabinet_aabb: AABB = NodeUtils.compute_node_world_aabb(cabinet_node)
-				var gap := 0.05
-				# Both are against the +X wall: align back faces (max X) to same wall plane
-				var fridge_back_x := fridge_aabb.position.x + fridge_aabb.size.x
-				var cabinet_back_x := cabinet_aabb.position.x + cabinet_aabb.size.x
-				var delta_x := fridge_back_x - cabinet_back_x
-				cabinet_node.position.x += delta_x
-				# Place cabinet to the LEFT of the fridge along the wall (-Z side): cabinet max Z = fridge min Z - gap
-				var fridge_left_z := fridge_aabb.position.z
-				var cabinet_max_z := cabinet_aabb.position.z + cabinet_aabb.size.z
-				var delta_z := (fridge_left_z - gap) - cabinet_max_z
-				cabinet_node.position.z += delta_z
-				# Align bases (min Y) to same floor height
-				var fridge_bottom_y := fridge_aabb.position.y
-				var cabinet_bottom_y := cabinet_aabb.position.y
-				var delta_y := fridge_bottom_y - cabinet_bottom_y
-				cabinet_node.position.y += delta_y
-				cabinet_node.force_update_transform()
-				# Verify final placement
-				var final_fridge_aabb := NodeUtils.compute_node_world_aabb(fridge_ref)
-				var final_cabinet_aabb := NodeUtils.compute_node_world_aabb(cabinet_node)
-				# Log each mesh child to find origin offsets
-				var cabinet_meshes := []
-				NodeUtils.collect_mesh_instances(cabinet_node, cabinet_meshes)
-				var actual_gap := final_fridge_aabb.position.z - (final_cabinet_aabb.position.z + final_cabinet_aabb.size.z)
-				if actual_gap < -0.001:
-					push_warning("[SINK_CABINET] %s OVERLAP detected! Gap=%.4f" % [label, actual_gap])
-				elif actual_gap > 0.06:
-					push_warning("[SINK_CABINET] %s Gap too large: %.4f m (expected 0.05)" % [label, actual_gap])
-				# Place the stove to the LEFT of the sink cabinet, against the same (+X) wall
-				var stove_ref := get_node_or_null(label + " Stove")
-				if stove_ref != null:
-					stove_ref.force_update_transform()
-					var stove_aabb: AABB = NodeUtils.compute_node_world_aabb(stove_ref)
-					var cab_aabb2: AABB = NodeUtils.compute_node_world_aabb(cabinet_node)
-					var stove_gap := 0.05
-					# Align back faces (max X) to same wall plane as cabinet
-					var cab_back_x := cab_aabb2.position.x + cab_aabb2.size.x
-					var stove_back_x := stove_aabb.position.x + stove_aabb.size.x
-					stove_ref.position.x += cab_back_x - stove_back_x
-					# Place stove to the LEFT of the cabinet (-Z side): stove max Z = cabinet min Z - gap
-					var cab_left_z := cab_aabb2.position.z
-					var stove_max_z := stove_aabb.position.z + stove_aabb.size.z
-					stove_ref.position.z += (cab_left_z - stove_gap) - stove_max_z
-					stove_ref.force_update_transform()
-					var final_stove_aabb := NodeUtils.compute_node_world_aabb(stove_ref)
-					var final_cab_aabb := NodeUtils.compute_node_world_aabb(cabinet_node)
-					var stove_actual_gap := final_cab_aabb.position.z - (final_stove_aabb.position.z + final_stove_aabb.size.z)
-					if stove_actual_gap < -0.001:
-						push_warning("[STOVE] %s OVERLAP with cabinet! Gap=%.4f" % [label, stove_actual_gap])
 
 func _chimney_top_for(pos: Vector3) -> Variant:
 	if south_caves != null and SouthCaves.inside(pos):
@@ -19933,21 +19414,6 @@ func _create_torch_fire(node_name: String, pos: Vector3, durability: float) -> v
 		effects.smoke_origin = torch_chimney_top
 	light.add_child(effects)
 
-func _create_visible_house_interior_details(_origin: Vector3, _label: String) -> void:
-	return
-
-func _create_extra_house_furniture(_origin: Vector3, _label: String) -> void:
-	return
-
-func _create_house_living_room(_origin: Vector3, _label: String) -> void:
-	return
-
-func _create_house_bedroom(_origin: Vector3, _label: String) -> void:
-	return
-
-func _create_house_warehouse(_origin: Vector3, _label: String) -> void:
-	return
-
 func _create_road_checkpoint(origin: Vector3) -> void:
 	_register_wildlife_blocker(origin, 5.7)
 	_create_static_box("CheckpointBarrierA", origin + Vector3(-2.2, 0, 0), Vector3(3.4, 0.75, 0.45), Color(0.34, 0.31, 0.24))
@@ -19982,128 +19448,6 @@ func _create_broken_road_details() -> void:
 		var side := -1.0 if i % 2 == 0 else 1.0
 		var grass_pos := Vector3(8.0 + side * _world_rng.randf_range(2.0, 5.4), 0.05, _world_rng.randf_range(-60.0, 60.0))
 		_create_grass_clump(grass_pos, _world_rng.randf_range(0.35, 0.85), Color(0.15, 0.28, 0.09).lerp(Color(0.30, 0.40, 0.13), _world_rng.randf()))
-
-func _create_wrecked_car(pos: Vector3, yaw: float, color: Color) -> void:
-	if not _is_vehicle_spawn_clear(pos):
-		return
-	_register_wildlife_blocker(pos, 3.8)
-	if _try_instance_external_scene(NodeUtils.shuffled_paths(REAL_CAR_MODELS, _world_rng), "RealAbandonedCar", pos + Vector3(0, 0.05, 0), Vector3(1.45, 1.45, 1.45), Vector3(0, yaw, 0), true, 0.0):
-		var car_node := get_node_or_null("RealAbandonedCar")
-		var car_height := 2.3
-		if car_node != null and car_node is Node3D:
-			car_height = NodeUtils.get_node_world_aabb_height(car_node as Node3D)
-			car_height += 0.15
-			if car_height < 0.5:
-				car_height = 2.3
-			_disable_emission_recursive(car_node as Node3D)
-		_create_invisible_collision_box("RealCarCollision", pos, Vector3(2.7, car_height, 4.5))
-		var _rcc := get_node_or_null("RealCarCollision")
-		if _rcc != null:
-			_rcc.add_to_group("prop_collision")
-		_add_vehicle_visibility_overlays(pos, yaw, color)
-		return
-	_create_static_box_rotated("WreckBody", pos + Vector3(0, 0, 0), Vector3(2.4, 0.9, 4.2), color, Vector3(0, yaw, 0))
-	_create_static_box_rotated("WreckCabin", pos + Vector3(0, 0.75, -0.25), Vector3(1.8, 0.65, 1.7), color.darkened(0.15), Vector3(0, yaw, 0))
-	_create_static_box_rotated("WreckHoodRust", pos + Vector3(0, 0.55, 1.35), Vector3(2.0, 0.18, 1.0), Color(0.28, 0.13, 0.06), Vector3(0, yaw + 4.0, 0))
-	_create_static_cylinder("WreckWheelA", pos + Vector3(-1.25, 0, -1.35), 0.28, 0.28, Color(0.02, 0.02, 0.02))
-	_create_static_cylinder("WreckWheelB", pos + Vector3(1.25, 0, 1.25), 0.28, 0.28, Color(0.02, 0.02, 0.02))
-
-func _create_visible_vehicle_asset(pos: Vector3, yaw: float, model_index: int) -> void:
-	if not _is_vehicle_spawn_clear(pos):
-		return
-	_register_wildlife_blocker(pos, 4.1)
-	var path: String = str(REAL_CAR_MODELS[model_index % REAL_CAR_MODELS.size()])
-	if _try_instance_external_scene([path], "ExternalVehicleVisible", pos + Vector3(0, 0.05, 0), Vector3(1.75, 1.75, 1.75), Vector3(0, yaw, 0), true, 0.0):
-		var vis_node := get_node_or_null("ExternalVehicleVisible")
-		var vis_height := 2.8
-		if vis_node != null and vis_node is Node3D:
-			vis_height = NodeUtils.get_node_world_aabb_height(vis_node as Node3D)
-			vis_height += 0.15
-			if vis_height < 0.5:
-				vis_height = 2.8
-			_disable_emission_recursive(vis_node as Node3D)
-		_create_invisible_collision_box("ExternalVehicleVisibleCollision", pos, Vector3(3.0, vis_height, 5.0))
-		var _evc := get_node_or_null("ExternalVehicleVisibleCollision")
-		if _evc != null:
-			_evc.add_to_group("prop_collision")
-		_add_vehicle_visibility_overlays(pos, yaw, Color(0.18, 0.11, 0.075))
-		return
-	_create_wrecked_car(pos, yaw, Color(0.18, 0.11, 0.075))
-
-func _add_vehicle_visibility_overlays(pos: Vector3, yaw: float, color: Color) -> void:
-	_create_static_box_rotated("VehicleDarkWindows", pos + Vector3(0, 1.02, -0.35), Vector3(1.75, 0.38, 1.15), Color(0.025, 0.035, 0.04), Vector3(0, yaw, 0))
-	_create_static_box_rotated("VehicleRustHood", pos + Vector3(0, 0.82, 1.45), Vector3(1.95, 0.08, 1.0), Color(0.36, 0.12, 0.045), Vector3(0, yaw + 3.0, 0))
-	_create_static_box_rotated("VehicleRustDoorPatch", pos + Vector3(-1.05, 0.72, -0.15), Vector3(0.08, 0.72, 0.85), color.lightened(0.18), Vector3(0, yaw, 0))
-	_apply_clearcoat_to_children("RealAbandonedCar", pos)
-	_apply_clearcoat_to_children("ExternalVehicleVisible", pos)
-	_apply_clearcoat_to_children("RealAbandonedVan", pos)
-
-func _apply_clearcoat_to_children(node_name: String, pos: Vector3) -> void:
-	var node := get_node_or_null(node_name)
-	if node == null:
-		return
-	var dist := global_position.distance_to(pos)
-	if dist > 40.0:
-		return
-	_apply_clearcoat_recursive(node)
-
-func _apply_clearcoat_recursive(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		for i in range(mi.get_surface_override_material_count()):
-			var mat := mi.get_surface_override_material(i)
-			if mat is StandardMaterial3D:
-				(mat as StandardMaterial3D).clearcoat_enabled = true
-				(mat as StandardMaterial3D).clearcoat = 0.8
-				(mat as StandardMaterial3D).clearcoat_roughness = 0.3
-	for child in node.get_children():
-		_apply_clearcoat_recursive(child)
-
-func _is_vehicle_spawn_clear(pos: Vector3) -> bool:
-	var house_centers := [
-		Vector3(-25, 0, -18),
-		Vector3(-38, 0, 18),
-		Vector3(23, 0, 18),
-		Vector3(42, 0, 26),
-		Vector3(-12, 0, 42)
-	]
-	for center in house_centers:
-		if absf(pos.x - center.x) < 8.0 and absf(pos.z - center.z) < 10.0:
-			return false
-	var other_blocked := [
-		Vector3(0, 0, 0),
-		Vector3(33, 0, -30),
-		Vector3(45, 0, 0),
-		Vector3(-42, 0, -42)
-	]
-	for center in other_blocked:
-		if absf(pos.x - center.x) < 9.0 and absf(pos.z - center.z) < 8.0:
-			return false
-	if _is_in_house_doorway(pos, 8.0):
-		return false
-	return true
-
-func _create_wrecked_van(pos: Vector3, yaw: float) -> void:
-	_register_wildlife_blocker(pos, 4.4)
-	if _try_instance_external_scene([REAL_VAN_MODEL], "RealAbandonedVan", pos + Vector3(0, 0.05, 0), Vector3(1.55, 1.55, 1.55), Vector3(0, yaw, 0), true, 0.0):
-		var van_node := get_node_or_null("RealAbandonedVan")
-		var van_height := 2.8
-		if van_node != null and van_node is Node3D:
-			van_height = NodeUtils.get_node_world_aabb_height(van_node as Node3D)
-			van_height += 0.15
-			if van_height < 0.5:
-				van_height = 2.8
-			_disable_emission_recursive(van_node as Node3D)
-		_create_invisible_collision_box("RealVanCollision", pos, Vector3(3.0, van_height, 5.2))
-		var _rvc := get_node_or_null("RealVanCollision")
-		if _rvc != null:
-			_rvc.add_to_group("prop_collision")
-		return
-	_create_static_box_rotated("WreckVanBody", pos, Vector3(2.8, 1.6, 5.0), Color(0.17, 0.18, 0.15), Vector3(0, yaw, 0))
-	_create_static_box_rotated("WreckVanCabinDark", pos + Vector3(0, 1.0, -1.0), Vector3(2.3, 0.6, 1.8), Color(0.06, 0.07, 0.065), Vector3(0, yaw, 0))
-	_create_static_box_rotated("WreckVanOpenDoor", pos + Vector3(1.55, 0.5, 1.0), Vector3(0.12, 1.2, 1.0), Color(0.12, 0.13, 0.11), Vector3(0, yaw + 34.0, 0))
-	_create_static_cylinder("VanWheelA", pos + Vector3(-1.45, 0, -1.6), 0.32, 0.32, Color(0.015, 0.015, 0.015))
-	_create_static_cylinder("VanWheelB", pos + Vector3(1.45, 0, 1.6), 0.32, 0.32, Color(0.015, 0.015, 0.015))
 
 func _create_road_crack(pos: Vector3, yaw: float) -> void:
 	_create_visual_box("RoadCrack", pos, Vector3(_world_rng.randf_range(1.2, 2.7), 0.025, 0.08), Color(0.018, 0.018, 0.018), Vector3(0, yaw, 0))
@@ -20342,21 +19686,6 @@ func _build_telephone_wires(poles: Array[Node3D], wire_name := "RoadTelephoneWir
 	wire_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(wire_mi)
 
-func _create_fence_line(start: Vector3, end: Vector3, posts: int) -> void:
-	for i in range(posts):
-		var t := float(i) / float(max(posts - 1, 1))
-		var pos := start.lerp(end, t)
-		_create_static_box("FencePost", pos, Vector3(0.22, 1.7, 0.22), Color(0.12, 0.09, 0.06))
-	for i in range(posts - 1):
-		var t0 := float(i) / float(max(posts - 1, 1))
-		var t1 := float(i + 1) / float(max(posts - 1, 1))
-		var a := start.lerp(end, t0)
-		var b := start.lerp(end, t1)
-		var mid := a.lerp(b, 0.5) + Vector3(0, 0.9, 0)
-		var length := a.distance_to(b)
-		var yaw := rad_to_deg(atan2((b - a).x, (b - a).z))
-		_create_static_box_rotated("FenceRail", mid, Vector3(0.12, 0.14, length), Color(0.12, 0.09, 0.06), Vector3(0, yaw, 0))
-
 func _create_scrap_pile(pos: Vector3) -> void:
 	_register_wildlife_blocker(pos, 3.0)
 	_create_static_box_rotated("ScrapSheetA", pos + Vector3(0, 0, 0), Vector3(1.8, 0.14, 0.9), Color(0.25, 0.24, 0.22), Vector3(0, 23, 12))
@@ -20479,9 +19808,12 @@ func _can_place_ground_vegetation(pos: Vector3, river_margin := 0.8, short_grass
 	return not _is_in_no_grass_area(pos, 0.65)
 
 func _can_place_forest_floor(pos: Vector3, radius := 0.0) -> bool:
+	if _cover_ground != null and (_cover_ground.reserved(pos) or _cover_ground.obstruction(pos) > -INF \
+			or _inside_city_base(pos, radius)):
+		return false
 	if south_terrain != null and SouthTerrain.contains(pos):
 		return south_terrain.allows_cover(pos,radius)
-	if SouthRoutes.farm_spur(pos,radius) or (south_terrain != null and SouthRoutes.distance_to_road(pos) < SouthRoutes.WIDTH+radius):
+	if SouthRoutes.farm_spur(pos,radius) or (south_terrain != null and SouthRoutes.shoulder(pos) < radius):
 		return false
 	# Only decorative cover can cross the old planting limit, never loot.
 	var western := west_terrain != null and pos.x < -MAP_EXTENT * .98
@@ -20489,22 +19821,16 @@ func _can_place_forest_floor(pos: Vector3, radius := 0.0) -> bool:
 		or (north_coast_terrain != null and NorthCoastTerrain.contains(pos))
 	if western and (west_terrain.on_road(pos,maxf(.5,radius)) or NorthPass.distance_to_trail(pos.x,pos.z) < 1.45+radius):
 		return false
-	if WestLandscape.on_summit_trail(pos,maxf(.25,radius)):
+	# The first understory pass runs before the western branch joins
+	# river_segments_data, to keep the original harvest RNG sequence.
+	if WestLandscape.on_summit_trail(pos,maxf(.25,radius)) or _in_pass_cut(pos,maxf(.8,radius)):
 		return false
 	return _can_place_ground_vegetation(pos, .8, western or northern)
 
 func _cover_surface_y(pos: Vector3, ground := INF) -> float:
-	if ground == INF:
-		ground = _get_exact_ground_y(pos.x,pos.z)
-	# MountainRidge.draw_approaches tilts the visible soil from the survey
-	# to the mainland plane. The walking slab is level, up to 97 mm higher.
-	if pos.x > GameConst.WEST_SEAM and pos.x < -MAP_EXTENT and absf(ground-RiverTerrain.DRY_HEIGHT) < .001:
-		return lerpf(RiverTerrain.DRY_HEIGHT, FOREST_PLANE_Y, inverse_lerp(GameConst.WEST_SEAM,-MAP_EXTENT,pos.x))
-	if pos.z > GameConst.MOUNTAIN_NORTH and pos.z < -MAP_EXTENT and absf(pos.x) <= MAP_EXTENT and absf(ground-RiverTerrain.DRY_HEIGHT) < .001:
-		return lerpf(RiverTerrain.DRY_HEIGHT, FOREST_PLANE_Y, inverse_lerp(GameConst.MOUNTAIN_NORTH,-MAP_EXTENT,pos.z))
-	if pos.z > GameConst.SOUTH_TERRAIN_END and pos.z < GameConst.MOUNTAIN_SOUTH and absf(pos.x) <= MAP_EXTENT and absf(ground-RiverTerrain.DRY_HEIGHT) < .001:
-		return lerpf(FOREST_PLANE_Y,RiverTerrain.DRY_HEIGHT,inverse_lerp(GameConst.SOUTH_TERRAIN_END,GameConst.MOUNTAIN_SOUTH,pos.z))
-	return ground
+	if _cover_ground != null and CoverSurface.mainland(pos):
+		return _cover_ground.height(self, pos)
+	return _get_exact_ground_y(pos.x, pos.z) if ground == INF else ground
 
 #endregion
 
@@ -21003,14 +20329,18 @@ func _refresh_nav_door_caches(force: bool = false) -> void:
 			changed = true
 	if not changed:
 		return
+	# Both navigators can open approach cells around a closed house. Never
+	# offer a static obstacle (e.g. a fence post) as a potential doorway.
+	var passages := wildlife_blockers.filter(func(blocker: Dictionary) -> bool:
+		return blocker.has("house_bounds") or blocker.door_open or blocker.get("tent_open", false))
 	if nav != null:
-		nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
+		nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if wolf_nav != null:
-		wolf_nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
+		wolf_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if bot_nav != null:
-		bot_nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
+		bot_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
 	if bot_dry_nav != null:
-		bot_dry_nav.update_door_cache(wildlife_blockers, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
+		bot_dry_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
 
 func _wildlife_water_obstacles() -> Array:
 	return river_segments_data.filter(func(segment): return segment["size"].x >= 60.0)
@@ -21638,19 +20968,26 @@ func _get_ground_height(pos: Vector3) -> float:
 			and pos.x >= GameConst.MOUNTAIN_WEST and pos.x <= MAP_EXTENT \
 			and pos.z >= GameConst.MOUNTAIN_NORTH and pos.z <= GameConst.MOUNTAIN_SOUTH:
 		max_h = RiverTerrain.DRY_HEIGHT
-	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
-	for hill_idx in _hill_grid.get(hcell, []):
-		var h := _hill_surface_height(_generated_hills[hill_idx], pos.x, pos.z)
-		if h > max_h:
-			max_h = h
+		# The west survey blends across the first two grid steps. Its rim
+		# can still be above the apron outside the analytic river band.
+		if pos.x < GameConst.WEST_SEAM + 2 * WestTerrain.STEP:
+			max_h = maxf(max_h, RiverTerrain.surface_height(_river_ground_tiles, Vector2(pos.x, pos.z), MAP_EXTENT))
+	max_h = _relief_height(pos, max_h)
 	if _high_mountain_ready:
-		max_h = maxf(max_h, HighMountainZone.ground_height_at(pos))
 		# Dedicated actors have no ground ray. Include the dry tile under the
 		# approach, but never raise the sampled ford or bank returned above.
 		if max_h < RiverTerrain.DRY_HEIGHT and not _river_ground_tiles.is_empty() \
 				and (_pavement_edge(pos) < 1.2 or (south_terrain != null and SouthRoutes.farm_spur(pos,1.2))):
 			return RiverTerrain.DRY_HEIGHT
 	return max_h
+
+func _relief_height(pos: Vector3, floor_y: float) -> float:
+	var hcell := Vector2i(floori(pos.x / _HILL_CELL), floori(pos.z / _HILL_CELL))
+	for hill_idx in _hill_grid.get(hcell, []):
+		floor_y = maxf(floor_y, _hill_surface_height(_generated_hills[hill_idx], pos.x, pos.z))
+	if _high_mountain_ready:
+		floor_y = maxf(floor_y, HighMountainZone.ground_height_at(pos))
+	return floor_y
 
 func _hill_surface_height(hill: Dictionary, x: float, z: float) -> float:
 	return MountainRidge.surface_height(hill, x, z)
@@ -21899,7 +21236,7 @@ func _queue_road_edge_grass() -> void:
 				if rng.randf() > detail: continue
 				if not _can_place_ground_vegetation(pos,.8,true): continue
 				if HighMountainZone.blocks_vegetation(pos,-.22): continue
-				pos.y = _get_exact_ground_y(pos.x,pos.z)+.008
+				pos.y = _cover_surface_y(pos)+.008
 				_queue_grass_instance(pos,height,radius,Color(.23,.33,.13))
 
 
@@ -21932,7 +21269,7 @@ func _queue_natural_ground_patch(center: Vector3, height: float, radius: float, 
 			continue
 		if HighMountainZone.blocks_vegetation(pos, -.10):
 			continue
-		pos.y = _get_exact_ground_y(pos.x,pos.z) + .008
+		pos.y = _cover_surface_y(pos) + .008
 		_queue_grass_instance(pos,h,r,color.lerp(Color(.32,.35,.17),density*.25))
 
 func _create_billboard_underbrush_fields() -> void:
@@ -22143,12 +21480,13 @@ func _append_city_avenue_trees(batches: Array, positions: Array) -> void:
 	if _forest_tree_meshes.is_empty(): return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 681907
-	for pos: Vector3 in preload("res://scripts/CityStreetscape.gd").tree_positions():
+	for pos: Vector3 in CityStreetscape.tree_positions():
 		if CityExpansion.near_building(pos, 1.5) or get_river_depth_at(pos)>0.0: continue
+		var courtyard := CityStreetscape.COURTYARD_BIRCHES.has(pos - CityStreetscape.ORIGIN)
 		pos.y = _get_ground_height(pos)
-		var variant := _pick_forest_tree_variant(rng)
+		var variant := FlightTrees.BIRCH if courtyard else _pick_forest_tree_variant(rng)
 		var entry: Dictionary = _forest_tree_meshes[variant]
-		var scale_value := 5.5 / maxf(1.0,float(entry.get("height",5.0)))
+		var scale_value := 1.0 if courtyard else 5.5 / maxf(1.0,float(entry.get("height",5.0)))
 		var basis := Basis.from_euler(Vector3(deg_to_rad(float(entry.get("up_fix_deg",-90.0))),0,rng.randf()*TAU)).scaled(Vector3.ONE*scale_value)
 		var transform := Transform3D(basis,pos)
 		batches[variant].append(transform)
@@ -22355,7 +21693,7 @@ func _scatter_forest_grass(pos: Vector3) -> void:
 		var point := pos + Vector3(cos(angle), 0, sin(angle)) * distance
 		if not _can_place_ground_vegetation(point):
 			continue
-		point.y = (_get_ground_height(point) if GraphicsSettings.cloud_mode() else _get_exact_ground_y(point.x, point.z)) + 0.008
+		point.y = _cover_surface_y(point, _get_ground_height(point) if GraphicsSettings.cloud_mode() else INF) + 0.008
 		var color := Color(0.18, 0.30, 0.09).lerp(Color(0.35, 0.42, 0.16), rng.randf())
 		if i == 0 and patch > 0.55:
 			_queue_tall_grass_instance(point, rng.randf_range(0.32, 0.58), color.darkened(0.08))
@@ -22517,8 +21855,8 @@ func _forest_floor_positions(batched_positions: Array) -> Array:
 func _build_forest_understory_multimeshes(tree_positions: Array, apron := false) -> void:
 	if tree_positions.is_empty() or (net != null and net.is_dedicated_server):
 		return
-	await preload("res://scripts/ForestUnderstory.gd").build(self, tree_positions, not apron)
-	preload("res://scripts/ForestDeadwood.gd").build(self, tree_positions)
+	await Understory.build(self, tree_positions, not apron)
+	ForestDeadwood.build(self, tree_positions)
 	var u_rng := RandomNumberGenerator.new()
 	u_rng.seed = GameConst.WORLD_SEED ^ 0x570B05
 	_get_forest_rock_mesh(Vector3.ZERO) # Load the shared granite variants once.
@@ -23435,53 +22773,16 @@ func _load_forest_tree_pack() -> void:
 
 func _create_cut_tree_remains(pos: Vector3) -> void:
 	_remove_felled_tree_collision(pos)
-	var pos_key := Vector3(round(pos.x * 10.0) * 0.1, round(pos.y * 10.0) * 0.1, round(pos.z * 10.0) * 0.1)
+	var pos_key := TreeRegrowth.remains_key(pos)
 	if _cut_remains_positions.has(pos_key):
 		return
 	_cut_remains_positions[pos_key] = true
 	if net != null and net.is_dedicated_server:
 		return
-	var first_child := get_child_count()
-	var _remains_rng := RandomNumberGenerator.new()
-	_remains_rng.seed = int(round(pos.x * 100.0)) ^ int(round(pos.z * 100.0))
 	var alpine: float = _alpine_forest.heights.get(pos, 0.0)
-	var radius := _alpine_forest.trunk_radius(alpine) if alpine > 0 else .32
 	var cut_height := clampf(alpine * .105, .16, .36) if alpine > 0 else .55
-	var skirt := radius * 1.15 if alpine > 0 else 0.0
-	var stump := _create_static_cylinder("CutTreeStump", pos - Vector3.UP * skirt, radius, cut_height + skirt, Color(0.18, 0.105, 0.045))
-	stump.add_to_group("cut_tree_remains")
-	stump.set_meta("tree_stump", true)
-	for ch in stump.get_children():
-		if ch is MeshInstance3D:
-			(ch as MeshInstance3D).material_override = MaterialFactory.make_log_bark_material()
-	var cap := radius * .11
-	var stump_top := _create_visual_cylinder("CutTreeStumpTop", pos + Vector3.UP * (cut_height + cap * .5),
-		radius * 1.015, cap, Color(0.36, 0.24, 0.12), Vector3.ZERO)
-	stump_top.material_override = MaterialFactory.make_log_end_material()
-	stump_top.set_meta("tree_stump", true)
-	var first_log := get_child_count()
-	var yaw_a := _remains_rng.randf_range(0.0, 180.0)
-	var yaw_b := yaw_a + _remains_rng.randf_range(42.0, 86.0)
-	if not _try_instance_external_scene([SURVIVAL_TOOL_MODELS["wood"]], "CutTreeLogAssetA", pos + Vector3(0.72, 0.12, 0.18), Vector3.ONE * 0.75, Vector3(0, yaw_a, 0), true, pos.y + 0.06):
-		_create_visual_cylinder("CutTreeLogA", pos + Vector3(0.72, 0.22, 0.18), 0.18, 2.2, Color(0.20, 0.12, 0.055), Vector3(90, yaw_a, 0))
-	if not _try_instance_external_scene([SURVIVAL_TOOL_MODELS["wood"]], "CutTreeLogAssetB", pos + Vector3(-0.58, 0.12, -0.28), Vector3.ONE * 0.62, Vector3(0, yaw_b, 0), true, pos.y + 0.06):
-		_create_visual_cylinder("CutTreeLogB", pos + Vector3(-0.58, 0.20, -0.28), 0.15, 1.65, Color(0.16, 0.09, 0.04), Vector3(90, yaw_b, 0))
-	for i in range(3):
-		var branch_pos := pos + Vector3(_remains_rng.randf_range(-0.7, 0.7), 0.10, _remains_rng.randf_range(-0.7, 0.7))
-		_create_visual_cylinder("CutTreeBranch", branch_pos, _remains_rng.randf_range(0.035, 0.06), _remains_rng.randf_range(0.7, 1.15), Color(0.13, 0.075, 0.035), Vector3(90, _remains_rng.randf_range(0, 180), _remains_rng.randf_range(-12, 12)))
-	if alpine > 0:
-		# Rest the smaller logs and twigs on the original slope, including
-		# when restoring a save before the massif has a physics collider.
-		var normal: Vector3 = _alpine_forest.ground_normals.get(pos, Vector3.UP)
-		var lay := Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * clampf(alpine / 6.0, .32, .85))
-		for index in range(first_log, get_child_count()):
-			var piece := get_child(index) as Node3D
-			piece.transform = Transform3D(lay * piece.basis, pos + lay * (piece.position - pos))
-	_spawn_wood_chips(pos + Vector3.UP * (cut_height if alpine > 0 else 1.5))
-	var nodes: Array[Node] = []
-	for index in range(first_child, get_child_count()):
-		nodes.append(get_child(index))
-	_cut_remains_nodes[pos_key] = nodes
+	_cut_remains_nodes[pos_key] = ForestDeadwood.cut(self, pos, cut_height, alpine)
+	_spawn_wood_chips(pos + Vector3.UP * cut_height)
 
 func _spawn_wood_chips(origin: Vector3) -> void:
 	var particles := CPUParticles3D.new()
@@ -23502,8 +22803,7 @@ func _spawn_wood_chips(origin: Vector3) -> void:
 	particles.hue_variation_min = -0.05
 	particles.hue_variation_max = 0.05
 	particles.color = Color(0.42, 0.26, 0.12)
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.12, 0.06, 0.12)
+	particles.mesh = Heritage.mesh("monte", "Astilla")
 	add_child(particles)
 	get_tree().create_timer(2.5).timeout.connect(particles.queue_free)
 
@@ -23585,123 +22885,14 @@ func _create_river_reed_cluster(pos: Vector3, height: float, side: float) -> voi
 func _create_grass_tuft(_node_name: String, pos: Vector3, height: float, radius: float, color: Color) -> void:
 	_queue_grass_instance(pos, height, radius, color)
 
-# Builds a normalized grass tuft mesh (height 1.0, radius 1.0) used as a shared
-# MultiMesh source. Variants give a bit of visual variety without per-clump meshes.
-func _build_grass_variant_mesh(variant_seed: int, coarse: bool = false) -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = variant_seed
-	var vertices := PackedVector3Array()
-	var indices := PackedInt32Array()
-	var uvs := PackedVector2Array()
-	var blade_count := 5 if coarse else 16 + rng.randi() % 9
-	var blade_segs := 2 if coarse else 4
-	for i in range(blade_count):
-		var angle := rng.randf_range(0.0, TAU)
-		var spread := sqrt(rng.randf()) * 0.95
-		var base := Vector3(cos(angle) * spread, 0.0, sin(angle) * spread)
-		var blade_height := rng.randf_range(0.48, 1.2)
-		var blade_width := rng.randf_range(0.018, 0.042)
-		var outward := Vector3(cos(angle), 0, sin(angle))
-		var lean := outward * rng.randf_range(0.32, 1.05)
-		var right := Vector3(-sin(angle), 0, cos(angle)) * blade_width
-		var droop := rng.randf_range(0.05, 0.42) * blade_height
-		var twist := rng.randf_range(-0.55, 0.55)
-		var start_index := vertices.size()
-		# Four curved sections and a drooping tip instead of upright ribbons;
-		# the coarse far-LOD variant takes two sections instead.
-		for segment in range(blade_segs):
-			var t := float(segment) / float(blade_segs)
-			var center := base + Vector3.UP * (blade_height * t - droop * pow(t, 3.0)) + lean * t * t
-			var width := right.rotated(outward, twist * t) * pow(1.0 - t, 0.72)
-			vertices.append(center - width)
-			vertices.append(center + width)
-			uvs.append(Vector2(0, t))
-			uvs.append(Vector2(1, t))
-		vertices.append(base + Vector3.UP * (blade_height - droop) + lean)
-		uvs.append(Vector2(0.5, 1))
-		for segment in range(blade_segs - 1):
-			var j := start_index + segment * 2
-			indices.append_array(PackedInt32Array([j, j + 1, j + 2, j + 1, j + 3, j + 2]))
-		indices.append_array(PackedInt32Array([start_index + blade_segs * 2 - 2, start_index + blade_segs * 2 - 1, start_index + blade_segs * 2]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_INDEX] = indices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var surface := SurfaceTool.new()
-	surface.create_from(mesh, 0)
-	surface.generate_normals()
-	surface.index()
-	return surface.commit()
-
 func _ensure_grass_batches() -> void:
 	if not grass_batch_meshes.is_empty():
 		return
-	for i in range(GRASS_BATCH_VARIANTS):
-		grass_batch_meshes.append(_build_grass_variant_mesh(0x9E37 + i * 1013))
+	for i in Understory.GRASSES.size():
+		grass_batch_meshes.append(Understory.grass(i))
 		grass_batch_transforms.append([])
 		grass_batch_colors.append([])
-	var texture := MaterialFactory.forest_variation_texture()
-	# Crear shader de viento preservando la textura
-	_ensure_wind_shader()
-	var wind_mat := ShaderMaterial.new()
-	wind_mat.shader = _wind_shader
-	wind_mat.set_shader_parameter("albedo_tex", texture)
-	wind_mat.set_shader_parameter("albedo_color", Color(1, 1, 1, 1))
-	wind_mat.set_shader_parameter("wind_strength", 0.12)
-	wind_mat.set_shader_parameter("wind_speed", 1.8)
-	wind_mat.set_shader_parameter("wind_frequency", 1.5)
-	wind_mat.set_shader_parameter("time_var", 0.0)
-	grass_batch_material = wind_mat
-
-var _wind_shader: Shader = null
-var _wind_time: float = 0.0
-
-func _ensure_wind_shader() -> void:
-	if _wind_shader != null:
-		return
-	_wind_shader = Shader.new()
-	_wind_shader.code = """
-shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, diffuse_burley, world_vertex_coords;
-
-uniform sampler2D albedo_tex : filter_linear_mipmap, repeat_enable;
-uniform vec4 albedo_color : source_color = vec4(1.0);
-uniform float wind_strength = 0.15;
-uniform float wind_speed = 1.5;
-uniform float wind_frequency = 2.0;
-uniform float time_var = 0.0;
-varying vec2 world_xz;
-
-void vertex() {
-	world_xz = VERTEX.xz;
-	// Instance pigments are linear. Compatibility lights in display space,
-	// so the tufts at the foot of the houses otherwise read as black spikes.
-	if (OUTPUT_IS_SRGB) {
-		COLOR.rgb = sqrt(max(COLOR.rgb, vec3(0.0))) * 0.88;
-	}
-	float height_factor = UV.y * UV.y;
-	float wind_phase = dot(world_xz, vec2(0.7, 0.45)) * wind_frequency + time_var * wind_speed;
-	float gust = sin(wind_phase) + 0.35 * sin(wind_phase * 0.43 + time_var * 0.7);
-	VERTEX.xz += vec2(1.0, 0.45) * (gust * wind_strength * height_factor);
-	float distance_to_camera = distance(MODEL_MATRIX[3].xz, CAMERA_POSITION_WORLD.xz);
-	VERTEX.y = mix(VERTEX.y, MODEL_MATRIX[3].y, smoothstep(48.0, 68.0, distance_to_camera));
-}
-
-void fragment() {
-	float patch = texture(albedo_tex, world_xz * 0.018).r;
-	float blade = mix(0.69, 1.12, smoothstep(0.0, 0.85, UV.y));
-	float vein = 0.90 + 0.10 * sin(UV.x * 3.14159);
-	vec3 dry_tint = mix(vec3(0.90, 1.0, 0.86), vec3(1.04, 1.0, 0.87), smoothstep(0.48, 0.7, patch));
-	ALBEDO = albedo_color.rgb * COLOR.rgb * dry_tint * blade * vein;
-	NORMAL = normalize((FRONT_FACING ? NORMAL : -NORMAL) + (VIEW_MATRIX * vec4(0.0, 0.58, 0.0, 0.0)).xyz);
-	ROUGHNESS = 0.94;
-	SPECULAR = 0.12;
-	BACKLIGHT = ALBEDO * 0.16 * UV.y;
-}
-"""
+	grass_batch_material = Understory.grass_material()
 
 const GRASS_VISIBLE_RADIUS := 50.0
 const GRASS_HIDE_RADIUS := 70.0
@@ -23714,8 +22905,6 @@ const TALL_GRASS_GRID_CELL := 24.0
 var _grass_vis_timer: float = 0.0
 var _grass_any_visible: bool = false
 var _grass_batch_lod: Array = []
-var _tall_grass_imposter: ArrayMesh = null
-var _grass_far_meshes: Dictionary = {}
 
 var _grass_visibility_focus := Vector2.INF
 var _grass_visibility_detail := -1.0
@@ -23856,7 +23045,7 @@ func _update_grass_visibility() -> void:
 
 func _road_verge_growth(pos: Vector3) -> float:
 	if SouthRoutes.farm_spur(pos,3) or (south_terrain != null and SouthRoutes.in_corridor(pos)):
-		return smoothstep(SouthRoutes.WIDTH-.1,SouthRoutes.WIDTH+3,SouthRoutes.distance_to_road(pos))
+		return smoothstep(-.1,3,SouthRoutes.shoulder(pos))
 	if west_terrain != null and WestTerrain.contains(pos):
 		return smoothstep(WestTerrain.ROAD_WIDTH-.22, WestTerrain.ROAD_WIDTH+3.0, west_terrain.track_distance(pos.x,pos.z))
 	# Continuous, irregular transition outside the protected road/sidewalk edge.
@@ -23890,7 +23079,7 @@ func _queue_grass_instance(pos: Vector3, height: float, radius: float, color: Co
 	height *= lerpf(.45, 1.0, verge)
 	radius *= lerpf(.55, 1.0, verge)
 	color = color.lerp(Color(.30,.29,.17), (1.0-verge)*.38)
-	var variant := grass_rng.randi() % GRASS_BATCH_VARIANTS
+	var variant := grass_rng.randi() % grass_batch_meshes.size()
 	var basis := Basis(Vector3.UP, grass_rng.randf_range(0.0, TAU)).scaled(Vector3(radius, height, radius))
 	(grass_batch_transforms[variant] as Array).append(Transform3D(basis, pos))
 	var tint := color.lerp(Color(0.35, 0.33, 0.16), grass_rng.randf_range(0.08, 0.28))
@@ -23899,62 +23088,11 @@ func _queue_grass_instance(pos: Vector3, height: float, radius: float, color: Co
 func _ensure_tall_grass_batches() -> void:
 	if not _tall_grass_meshes.is_empty():
 		return
-	var paths := [
-		Q_NATURE + "Grass_Wispy_Tall.gltf",
-		Q_NATURE + "Grass_Common_Tall.gltf"
-	]
-	for path in paths:
-		var node: Node3D = _load_gltf_scene_from_file(path)
-		if node == null:
-			continue
-		var meshes: Array = []
-		NodeUtils.collect_mesh_instances(node, meshes)
-		for m in meshes:
-			var mi := m as MeshInstance3D
-			if mi.mesh != null:
-				_tall_grass_meshes.append(mi.mesh)
-				_tall_grass_transforms.append([])
-				_tall_grass_colors.append([])
-		node.queue_free()
-	if _tall_grass_meshes.is_empty():
-		return
-	_tall_grass_material = StandardMaterial3D.new()
-	_tall_grass_material.roughness = 0.95
-	_tall_grass_material.metallic_specular = 0.15
-	_tall_grass_material.metallic = 0.0
-	_tall_grass_material.vertex_color_use_as_albedo = true
-	_tall_grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_tall_grass_material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
-
-# Far LOD for tall-grass GLTF tufts: three crossed quads keep the silhouette —
-# 326-622 triangles per instance become 6 past GRASS_LOD_RADIUS. Vertex colors
-# stay near-white so the per-instance colors keep tinting.
-func _build_tall_grass_imposter() -> ArrayMesh:
-	var verts := PackedVector3Array()
-	var colors := PackedColorArray()
-	var indices := PackedInt32Array()
-	for q in range(3):
-		var yaw := q * PI / 3.0
-		var dx := cos(yaw) * 0.5
-		var dz := sin(yaw) * 0.5
-		var b := verts.size()
-		verts.push_back(Vector3(-dx, 0.0, -dz)); verts.push_back(Vector3(dx, 0.0, dz))
-		verts.push_back(Vector3(dx, 1.15, dz)); verts.push_back(Vector3(-dx, 1.15, -dz))
-		var base := Color(0.62, 0.66, 0.52)
-		var top := Color(0.96, 0.96, 0.82)
-		colors.push_back(base); colors.push_back(base); colors.push_back(top); colors.push_back(top)
-		indices.append_array(PackedInt32Array([b, b + 1, b + 2, b, b + 2, b + 3]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var surface := SurfaceTool.new()
-	surface.create_from(mesh, 0)
-	surface.generate_normals()
-	return surface.commit()
+	for i in Understory.SEED_HEADS.size():
+		_tall_grass_meshes.append(Understory.grass(i, true))
+		_tall_grass_transforms.append([])
+		_tall_grass_colors.append([])
+	_tall_grass_material = Understory.grass_material(true)
 
 func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color, rng: RandomNumberGenerator = null) -> void:
 	_ensure_tall_grass_batches()
@@ -23980,8 +23118,10 @@ func _queue_tall_grass_instance(pos: Vector3, scale_val: float, color: Color, rn
 
 # Standalone scenery previews have no player or visibility tick.
 func _flush_grass_batches(stream := false) -> void:
-	_clear_lake_granite_grass()
+	if _cover_ground == null:
+		_clear_lake_granite_grass()
 	const GRASS_BATCH_SIZE := 1200
+	var started := Time.get_ticks_usec()
 	for tall: bool in [false, true]:
 		var meshes := _tall_grass_meshes if tall else grass_batch_meshes
 		var grid_size := TALL_GRASS_GRID_CELL if tall else GRASS_GRID_CELL
@@ -23990,15 +23130,13 @@ func _flush_grass_batches(stream := false) -> void:
 			var colors: Array = (_tall_grass_colors if tall else grass_batch_colors)[variant]
 			if transforms.is_empty():
 				continue
-			if tall:
-				if _tall_grass_imposter == null:
-					_tall_grass_imposter = _build_tall_grass_imposter()
-			elif not _grass_far_meshes.has(variant):
-				_grass_far_meshes[variant] = _build_grass_variant_mesh(0x51F7 + variant * 733, true)
-			var lod := [meshes[variant], _tall_grass_imposter if tall else _grass_far_meshes[variant],
+			var lod := [meshes[variant], Understory.grass(variant, tall, true),
 				TALL_GRASS_LOD_RADIUS if tall else GRASS_LOD_RADIUS]
 			var spatial_batches := _spatial_instance_batches(transforms, grid_size, GRASS_BATCH_SIZE)
 			for b in spatial_batches.size():
+				if Time.get_ticks_usec() - started >= 25000:
+					await get_tree().process_frame
+					started = Time.get_ticks_usec()
 				var indices: Array = spatial_batches[b]
 				var source := GrassBatch.new()
 				source.label = ("TallGrassBatch_%d_%d" if tall else "GrassBatch_%d_%d") % [variant, b]
@@ -24006,10 +23144,18 @@ func _flush_grass_batches(stream := false) -> void:
 				var center := Vector3.ZERO
 				for idx: int in indices:
 					var xf: Transform3D = transforms[idx]
+					# Early scatter predates the houses, pass and summit. Resolve
+					# the visible root only now, after all legacy placement draws.
+					if _cover_ground != null:
+						xf = _cover_ground.grass(self, xf)
+						if xf == Transform3D.IDENTITY:
+							continue
 					source.transforms.append(xf)
 					source.colors.append(colors[idx])
 					center += xf.origin
-				center /= float(indices.size())
+				if source.transforms.is_empty():
+					continue
+				center /= float(source.transforms.size())
 				var batch_radius := 0.0
 				for xf in source.transforms:
 					batch_radius = maxf(batch_radius, center.distance_to(xf.origin))
@@ -24033,12 +23179,9 @@ func _flush_grass_batches(stream := false) -> void:
 # every instance costs per-frame render-server bookkeeping regardless of
 # visibility, so props are queued during generation and flushed into spatially
 # chunked MultiMeshes — same strategy as the grass/forest batches.
-var _prop_batch_items: Array = []        # {path|mesh, tint, t}
-var _prop_model_cache: Dictionary = {}   # path -> [{mesh, local, mat}]
-var _prop_mat_cache: Dictionary = {}     # tint -> Material
-var _pending_bushes: Array = []          # {path, pos, t}
-var _bush_mm_entries: Dictionary = {}    # pos key -> {mmis, inst, t, pos, path}
-var _bush_unit_offsets: Dictionary = {}  # path -> float
+var _prop_batch_items: Dictionary = {}   # path -> Array[Transform3D]
+var _pending_bushes: Array = []          # {part, t, optional harvest id}
+var _bush_mm_entries: Dictionary = {}    # harvest site -> batch slot and original transform
 
 func _node_transform_relative_to(root: Node3D, node: Node3D) -> Transform3D:
 	var t := node.transform
@@ -24049,8 +23192,6 @@ func _node_transform_relative_to(root: Node3D, node: Node3D) -> Transform3D:
 	return t
 
 func _prop_model_submeshes(path: String) -> Array:
-	if _prop_model_cache.has(path):
-		return _prop_model_cache[path]
 	var subs: Array = []
 	var scene = _get_external_scene_resource(path)
 	var inst: Node = null
@@ -24067,70 +23208,36 @@ func _prop_model_submeshes(path: String) -> Array:
 			var mi := m as MeshInstance3D
 			if mi.mesh == null:
 				continue
-			subs.append({"mesh": mi.mesh, "local": _node_transform_relative_to(root, mi), "mat": mi.get_active_material(0)})
+			subs.append({"mesh": mi.mesh, "local": _node_transform_relative_to(root, mi)})
 		inst.free()
-	_prop_model_cache[path] = subs
 	return subs
 
-func _bush_unit_offset(path: String) -> float:
-	if _bush_unit_offsets.has(path):
-		return float(_bush_unit_offsets[path])
-	var unit := 1000000.0
-	for sm in _prop_model_submeshes(path):
-		var aabb: AABB = (sm.local as Transform3D) * (sm.mesh as Mesh).get_aabb()
-		unit = minf(unit, aabb.position.y)
-	if unit > 999999.0:
-		unit = 0.0
-	_bush_unit_offsets[path] = unit
-	return unit
-
-func _queue_shore_prop(paths: Array, pos: Vector3, scale_value: Vector3, rot: Vector3, tint: Vector3) -> bool:
-	for path in paths:
-		if not MaterialFactory.resource_path_exists(path):
-			continue
-		var e := Vector3(deg_to_rad(rot.x), deg_to_rad(rot.y), deg_to_rad(rot.z))
-		_prop_batch_items.append({"path": str(path), "tint": tint, "t": Transform3D(Basis.from_euler(e).scaled(scale_value), pos)})
-		return true
-	return false
-
-func _queue_rock_sphere(pos: Vector3, scale_value: Vector3, tint: Vector3) -> void:
-	# Consumes the same RNG calls in the same order as the node-based
-	# _create_textured_visual_sphere so the world layout stays deterministic.
-	var rot := Vector3(deg_to_rad(_world_rng.randf_range(-4.0, 4.0)), deg_to_rad(_world_rng.randf_range(0.0, 360.0)), deg_to_rad(_world_rng.randf_range(-4.0, 4.0)))
-	_prop_batch_items.append({"mesh": _get_forest_rock_mesh(pos), "tint": tint, "t": Transform3D(Basis.from_euler(rot).scaled(scale_value), pos)})
-
-func _prop_rock_material(tint: Vector3) -> Material:
-	var key := str(tint)
-	if not _prop_mat_cache.has(key):
-		_prop_mat_cache[key] = MaterialFactory.make_forest_rock_material(tint)
-	return _prop_mat_cache[key]
+func _queue_shore_prop(path: String, pos: Vector3, size: float, yaw: float) -> void:
+	var basis := Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size)
+	_prop_batch_items.get_or_add(path, []).append(Transform3D(basis, pos))
 
 func _flush_prop_batches() -> void:
-	if _prop_batch_items.is_empty():
-		return
-	var by_key := {}
-	for it in _prop_batch_items:
-		var path: String = str(it.get("path", ""))
-		var key := path if not path.is_empty() else "rock%d" % (it.mesh as Mesh).get_instance_id()
-		key += "|" + str(it.tint)
-		if not by_key.has(key):
-			by_key[key] = {"items": [], "tint": it.tint, "path": path}
-		(by_key[key]["items"] as Array).append(it)
 	var flushed := 0
-	for key in by_key:
-		var group: Dictionary = by_key[key]
-		var path: String = group.path
-		var subs: Array
-		if not path.is_empty():
-			subs = _prop_model_submeshes(path)
-		else:
-			subs = [{"mesh": (group.items[0] as Dictionary).mesh, "local": Transform3D.IDENTITY, "mat": null}]
+	for path: String in _prop_batch_items:
+		var subs := _prop_model_submeshes(path)
 		if subs.is_empty():
 			continue
-		var mat := _prop_rock_material(group.tint)
+		# The fitted GLBs retain the UVs of their donor meshes. Share their
+		# maps rather than baking a copy into every variant.
+		var mat := ForestDeadwood.mesh().surface_get_material(0) if path in SHORE_DRIFTWOOD \
+				else MaterialFactory.make_shore_stone_material()
+		var bounds := AABB()
+		for sm in subs:
+			bounds = bounds.merge(sm.local * sm.mesh.get_aabb())
 		var transforms: Array = []
-		for it in group.items:
-			transforms.append(it.t)
+		for t: Transform3D in _prop_batch_items[path]:
+			if _cover_ground != null:
+				t = _cover_ground.shore(self, t, bounds.size * .5)
+				if t == Transform3D.IDENTITY:
+					continue
+			else:
+				t.origin.y = _get_ground_height(t.origin)
+			transforms.append(t)
 		var spatial := _spatial_instance_batches(transforms, 48.0, 1200)
 		for indices in spatial:
 			var center := Vector3.ZERO
@@ -24241,18 +23348,14 @@ func _bush_pos_key(pos: Vector3) -> String:
 func _flush_bush_multimeshes() -> void:
 	if _pending_bushes.is_empty():
 		return
-	var by_path := {}
-	for b in _pending_bushes:
-		var p: String = b.path
-		if not by_path.has(p):
-			by_path[p] = []
-		by_path[p].append(b)
+	var by_part := {}
+	for b: Dictionary in _pending_bushes:
+		by_part.get_or_add(b.part, []).append(b)
 	var flushed := 0
-	for path in by_path:
-		var subs := _prop_model_submeshes(path)
-		if subs.is_empty():
-			continue
-		var items: Array = by_path[path]
+	for part: String in by_part:
+		var source := Understory.mesh(part)
+		var foliage := Understory.foliage(source, Vector2(130, 158))
+		var items: Array = by_part[part]
 		var transforms: Array = []
 		for b in items:
 			transforms.append(b.t)
@@ -24262,34 +23365,31 @@ func _flush_bush_multimeshes() -> void:
 			for j in indices:
 				center += (transforms[j] as Transform3D).origin
 			center /= float(indices.size())
-			var batch_mmis: Array = []
-			for sm in subs:
-				var mm := MultiMesh.new()
-				mm.transform_format = MultiMesh.TRANSFORM_3D
-				mm.mesh = sm.mesh
-				mm.instance_count = indices.size()
-				for j in range(indices.size()):
-					var inst_xf: Transform3D = (transforms[indices[j]] as Transform3D) * (sm.local as Transform3D)
-					inst_xf.origin -= center
-					mm.set_instance_transform(j, inst_xf)
-				var mmi := MultiMeshInstance3D.new()
-				mmi.name = "BushMM_%d" % flushed
-				mmi.position = center
-				mmi.multimesh = mm
-				if sm.mat != null:
-					mmi.material_override = sm.mat
-				mmi.visibility_range_end = 160.0
-				mmi.visibility_range_end_margin = 12.0
-				mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-				add_child(mmi)
-				batch_mmis.append(mmi)
-				flushed += 1
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = source
+			mm.instance_count = indices.size()
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "BushMM_%d" % flushed
+			mmi.position = center
+			mmi.multimesh = mm
+			mmi.material_override = foliage
+			mmi.visibility_range_end = 160.0
+			add_child(mmi)
+			flushed += 1
 			for j in range(indices.size()):
 				var b: Dictionary = items[indices[j]]
+				var visual: Transform3D = b.t
+				var pos := visual.origin
 				if b.has("id"):
-					_bush_mm_entries[_bush_pos_key(b.pos)] = {"mmis": batch_mmis, "inst": j, "t": b.t, "pos": b.pos, "path": path}
+					visual.origin.y = _cover_surface_y(pos, pos.y)
+				var local := visual
+				local.origin -= center
+				mm.set_instance_transform(j, local)
+				if b.has("id"):
+					_bush_mm_entries[_bush_pos_key(pos)] = {"mmis": [mmi], "inst": j, "t": visual, "pos": pos, "part": part}
 					if is_action_depleted(b.id):
-						_hide_batched_bush(b.pos)
+						_hide_batched_bush(pos)
 		await get_tree().process_frame
 	_pending_bushes.clear()
 
@@ -24316,15 +23416,14 @@ func _materialize_bush_node(visual_name: String, pos: Vector3) -> void:
 	var entry: Dictionary = _bush_mm_entries.get(_bush_pos_key(pos), {})
 	if entry.is_empty():
 		return
-	var scene = _get_external_scene_resource(str(entry.path))
-	var inst: Node = null
-	if scene is PackedScene:
-		inst = (scene as PackedScene).instantiate()
-	elif scene is Node3D:
-		inst = (scene as Node3D).duplicate(Node.DUPLICATE_GROUPS | Node.DUPLICATE_SCRIPTS | Node.DUPLICATE_USE_INSTANTIATION)
-	if not (inst is Node3D):
+	# The riparian and inland batches each contain one rooted specimen.
+	# Animate that same mesh, not every plant in the source collection.
+	var source: MultiMeshInstance3D = entry.mmis[0]
+	if not is_instance_valid(source) or source.multimesh == null:
 		return
-	var node := inst as Node3D
+	var node := MeshInstance3D.new()
+	node.mesh = source.multimesh.mesh
+	node.material_override = source.material_override
 	node.name = visual_name
 	node.transform = entry.t
 	add_child(node)
@@ -24372,91 +23471,6 @@ func _create_static_box(node_name: String, pos: Vector3, size: Vector3, color: C
 	mesh_instance.scale = size
 	mesh_instance.position.y = size.y * 0.5
 	mesh_instance.material_override = MaterialFactory.make_material(color, true)
-	body.add_child(mesh_instance)
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	collision.shape = shape
-	collision.position.y = size.y * 0.5
-	body.add_child(collision)
-	add_child(body)
-	return body
-
-func _create_textured_wall_with_openings(node_name: String, pos: Vector3, size: Vector3, rot: Vector3, openings: Array, collision_only := false) -> void:
-	var is_x_wall := size.x > size.z
-	var wall_w := size.x if is_x_wall else size.z
-	var wall_h := size.y
-	var wall_t := size.z if is_x_wall else size.x
-	var holes: Array = []
-	for op in openings:
-		holes.append({
-			"x0": float(op[0]) - float(op[2]) * 0.5,
-			"x1": float(op[0]) + float(op[2]) * 0.5,
-			"y0": float(op[1]) - float(op[3]) * 0.5,
-			"y1": float(op[1]) + float(op[3]) * 0.5,
-		})
-	var ys: Array = [0.0, wall_h]
-	for h in holes:
-		ys.append(h["y0"])
-		ys.append(h["y1"])
-	ys.sort()
-	var seg := 0
-	for yi in range(ys.size() - 1):
-		var y0: float = ys[yi]
-		var y1: float = ys[yi + 1]
-		if y1 - y0 < 0.005:
-			continue
-		var yh := y1 - y0
-		var xs: Array = [-wall_w * 0.5, wall_w * 0.5]
-		for h in holes:
-			if h["y0"] <= y0 + 0.005 and h["y1"] >= y1 - 0.005:
-				xs.append(h["x0"])
-				xs.append(h["x1"])
-		xs.sort()
-		for xi in range(xs.size() - 1):
-			var x0: float = xs[xi]
-			var x1: float = xs[xi + 1]
-			if x1 - x0 < 0.005:
-				continue
-			var is_hole := false
-			for h in holes:
-				if h["y0"] <= y0 + 0.005 and h["y1"] >= y1 - 0.005:
-					if x0 >= h["x0"] - 0.005 and x1 <= h["x1"] + 0.005:
-						is_hole = true
-						break
-			if is_hole:
-				continue
-			var xmid := (x0 + x1) * 0.5
-			var xw := x1 - x0
-			var seg_pos: Vector3
-			var seg_size: Vector3
-			if is_x_wall:
-				seg_pos = pos + Vector3(xmid, y0, 0)
-				seg_size = Vector3(xw, yh, wall_t)
-			else:
-				seg_pos = pos + Vector3(0, y0, xmid)
-				seg_size = Vector3(wall_t, yh, xw)
-			_create_textured_wall(node_name + " S" + str(seg), seg_pos, seg_size, rot, collision_only)
-			seg += 1
-
-func _create_textured_wall(node_name: String, pos: Vector3, size: Vector3, rot: Vector3, collision_only := false) -> StaticBody3D:
-	# Servidor dedicado: mismo cuerpo sin la malla (la colision es identica).
-	if collision_only:
-		if not rot.is_zero_approx():
-			return _create_invisible_collision_box_rotated(node_name, pos, size, rot.y, 1)
-		return _create_invisible_collision_box(node_name, pos, size, 1)
-	var body := StaticBody3D.new()
-	body.name = node_name
-	body.position = pos
-	body.rotation_degrees = rot
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = _get_shared_box_mesh()
-	mesh_instance.scale = size
-	mesh_instance.position.y = size.y * 0.5
-	var uv_scale := Vector3(max(size.x, size.z) / 2.2, size.y / 2.2, 1.0)
-	var wall_mat := MaterialFactory.make_textured_material(node_name + TEX_PLASTER_AGED, TEX_PLASTER_AGED, Color(0.70, 0.70, 0.64), uv_scale)
-	wall_mat.uv1_offset = Vector3(_world_rng.randf(), _world_rng.randf(), 0.0)
-	mesh_instance.material_override = wall_mat
 	body.add_child(mesh_instance)
 	var collision := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -24614,7 +23628,7 @@ func _create_textured_visual_box(node_name: String, pos: Vector3, size: Vector3,
 	mesh_instance.material_override = MaterialFactory.make_textured_material(node_name + texture_path, texture_path, fallback_color, Vector3(1.8, 1.8, 1.0))
 	add_child(mesh_instance)
 
-const FOREST_PLANE_Y := .003
+const FOREST_PLANE_Y := RiverTerrain.FOREST_PLANE_Y
 
 func _create_leafy_floor_ground() -> void:
 	var mesh_instance := MeshInstance3D.new()

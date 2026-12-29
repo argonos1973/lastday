@@ -23,11 +23,9 @@ func setup(source: Node3D) -> void:
 	world = source
 	world._ensure_grass_batches()
 	material = world.grass_batch_material.duplicate()
-	# Local detail has its own distance fade and uses engine time for wind.
-	var shader := Shader.new()
-	shader.code = world._wind_shader.code.replace("time_var *", "TIME *").replace("smoothstep(48.0, 68.0", "smoothstep(17.0, 23.0")
-	material.shader = shader
-	grass_surface = world._grass_surface_grid()
+	material.set_shader_parameter("fade_range", Vector2(17, 23))
+	if world._cover_ground == null:
+		grass_surface = world._grass_surface_grid()
 
 func update_focus(focus: Vector3, quality: float) -> void:
 	var cell := Vector2i(floori(focus.x/CELL),floori(focus.z/CELL))
@@ -87,12 +85,19 @@ func _build_chunk(cell: Vector2i, quality: float) -> bool:
 		if preload("res://scripts/HighMountainZone.gd").blocks_vegetation(pos, -.22): continue
 		var verge: float = world._road_verge_growth(pos)
 		if verge <= 0.0 or density_sample > lerpf(.65,1.0,verge): continue
-		pos.y = world._cover_surface_y(pos,world._get_ground_height(pos))+.008
-		var cell_key := Vector2i((Vector2(pos.x,pos.z)/world.LAKE_ROCK_GRID).floor())
-		if float(grass_surface.get(cell_key,-INF)) > pos.y+.04: continue
 		height *= lerpf(.45,1.0,verge)
 		radius *= lerpf(.55,1.0,verge)
-		transforms.append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(radius,height,radius)),pos-origin))
+		var t := Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(radius,height,radius)),pos)
+		if world._cover_ground == null or not world._cover_ground.mainland(pos):
+			t.origin.y = world._get_ground_height(pos) + .008
+		if world._cover_ground != null:
+			t = world._cover_ground.grass(world, t)
+			if t == Transform3D.IDENTITY: continue
+		else:
+			var cell_key := Vector2i((Vector2(pos.x,pos.z)/world.LAKE_ROCK_GRID).floor())
+			if float(grass_surface.get(cell_key,-INF)) > t.origin.y+.04: continue
+		t.origin -= origin
+		transforms.append(t)
 		colors.append(MaterialFactory.grass_pigment(Color(.20,.29,.105).lerp(Color(.32,.35,.17),density*.6)))
 	if int(job.next) < CANDIDATES_PER_CELL: return false
 	var node: MultiMeshInstance3D = _pool.pop_back() if not _pool.is_empty() else MultiMeshInstance3D.new()

@@ -15,6 +15,7 @@ const ALERT := Color("#ff6546")
 var heading := 0
 var altitude := 0
 var tandem := false
+var piston := false
 var _speed := 0
 var _climb := 0.0
 var _rotor := 0.0
@@ -25,7 +26,7 @@ var _screen := SubViewport.new()
 var _ink := Control.new()
 
 func _ready() -> void:
-	_screen.size = FACE
+	_screen.size = Vector2i(FACE.x,426) if piston else FACE
 	_screen.disable_3d = true
 	_screen.gui_disable_input = true
 	_screen.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -38,12 +39,29 @@ func _ready() -> void:
 	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	glass.albedo_texture = _screen.get_texture()
+	if piston:
+		# Both G1000 bezels use the same render target. The left seat
+		# faces the horizon, with engine instruments across the radio stack.
+		_ink.position.y = 75
+		panel.size = Vector2(.234,.166)
+		panel.center_offset.x = -.17995
+		glass.uv1_scale.x = 600.0/FACE.x
+		glass.uv1_offset.x = 800.0/FACE.x
+		var right := MeshInstance3D.new()
+		right.mesh = panel
+		right.position.x = .3599
+		right.material_override = glass.duplicate()
+		right.material_override.uv1_offset.x = 0.0
+		right.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(right)
 	panel.material = glass
 	mesh = panel
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# A short, warm wash from the ceiling brings out the bezels, harness and hands.
 	var lamps := [Vector3(0,4.03,-1.87),Vector3(0,3.51,-3.89)] if tandem else \
 		[Vector3(0,2.14,-1.12),Vector3(0,2.14,.12)]
+	if piston:
+		lamps = [Vector3(0,2.48,-.65)]
 	for position: Vector3 in lamps:
 		var lamp := OmniLight3D.new()
 		lamp.position = get_parent().transform.affine_inverse() * position
@@ -70,9 +88,17 @@ func _label(centre: Vector2, value: String, size_px: int, colour: Color = WHITE)
 		HORIZONTAL_ALIGNMENT_CENTER, 220, size_px, colour)
 
 func _paint() -> void:
-	_ink.draw_rect(Rect2(Vector2.ZERO, FACE), INK)
+	_ink.draw_rect(Rect2(-_ink.position, _screen.size), INK)
 	var hull_colour := ALERT if _condition <= .35 else (GOLD if _condition <= .70 else MINT)
-	_gauge(104, "ROTOR", _rotor, "%d%%" % roundi(_rotor*100), MINT if _rotor >= .95 else GOLD)
+	if piston:
+		_label(Vector2(300,-39), "CESSNA  172", 35, MINT)
+		_label(Vector2(1100,-39), "HDG", 30, MINT)
+		_ink.draw_rect(Rect2(30,295,540*_fuel,19), ALERT if _fuel<.15 else MINT)
+		_ink.draw_rect(Rect2(30,295,540,19), WHITE, false, 2)
+		_label(Vector2(1100,303), "V/S  %+.1f m/s" % _climb, 34, MINT)
+		_gauge(104, "RPM", _rotor, str(roundi(_rotor*2400)), MINT)
+	else:
+		_gauge(104, "ROTOR", _rotor, "%d%%" % roundi(_rotor*100), MINT if _rotor >= .95 else GOLD)
 	_gauge(300, "m/s", .5 + _climb/20, "%+.1f" % _climb, WHITE)
 	_gauge(496, Lang.t("FUSELAJE", "HULL"), _condition, "%d%%" % ceili(_condition*100), hull_colour)
 	_label(Vector2(300,249), "FUEL %d%%" % ceili(_fuel*100), 26, ALERT if _fuel<.15 else MINT)

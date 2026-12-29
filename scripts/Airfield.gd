@@ -25,6 +25,7 @@ static func supplies(world, server: bool, sites: Array, lince: bool) -> void:
 		root.name = ("Lince" if lince else "Vega")+"Supply"+str(i)
 		if server:
 			continue
+		world.refuge_map.hang(root,Vector3(0,1.69,-5.927),0,1.48,false)
 		var title := Lang.t("ARMERIA","ARMOURY") if i == 0 else Lang.t("INTENDENCIA","SUPPLIES")
 		Sites.lettering(root,title,Vector3(0,4.02,6.275),.376,0)
 		for side in [-1,1]:
@@ -62,9 +63,25 @@ static func in_tower(q: Vector3) -> bool:
 
 static func _fit(root: StaticBody3D, model: String, server: bool, distance: float,
 		floor_body: StaticBody3D = null) -> void:
+	var mullions: StaticBody3D
+	if model=="ControlHouse" and is_instance_valid(root.get_parent().get("war_damage")):
+		mullions = StaticBody3D.new()
+		mullions.name = "Mullions"
+		mullions.collision_mask = 0
+		mullions.add_to_group("airfield_tower")
+		root.add_child(mullions)
 	for box: Array in KIT.get_meta("solids")[model]:
 		var angles: Vector3 = box[3]
-		if box[0] == "wall":
+		if mullions and not is_zero_approx(angles.x):
+			# A rectangular cut in the sloping windshield would also cut
+			# the diverging posts. Match the nine beams in create_airfields.
+			var frame := Basis.from_euler(angles)
+			for j in range(-4,5):
+				var rise := Vector2(j*.155,3.04)
+				var tilt := Basis(Vector3.FORWARD,atan2(rise.x,rise.y))
+				Sites.box_shape(mullions,box[1]+frame.x*(j*1.6445),
+					Vector3(.104,rise.length(),.104),(frame*tilt).get_euler())
+		elif box[0] == "wall":
 			Sites.solid(root,box[1],box[2],angles.y,angles.z,angles.x)
 		else:
 			# Keep landings and ramps out of the prop exclusion list. A drop
@@ -123,6 +140,9 @@ static func control(world, server: bool, at: Vector3, lince: bool) -> void:
 	root.add_child(floors)
 	_fit(root,"ControlHouse",server,1700,floors)
 	_fit(root,"Switchback",server,240,floors)
+	var windows := WindowGlass.install(world,root,str(root.name),"ControlHouse",root.get_node_or_null("ControlHouse"))
+	if windows:
+		windows.add_to_group("airfield_tower")
 	for spec in [[Vector3(0,LEVEL,-5.34),0.0],[Vector3(-5.36,LEVEL,.14),PI*.5]]:
 		var desk := _part(world,server,"ApproachConsole",root.to_global(spec[0]),root.rotation.y+spec[1],165)
 		desk.add_to_group("airfield_tower")
@@ -157,7 +177,7 @@ static func _flood(world, server: bool, at: Vector3, yaw: float) -> void:
 
 static func lince_yard(world, server: bool, origin: Vector3) -> void:
 	_part(world,server,"WindCone",origin+Vector3(-82,0,-51))
-	_part(world,server,"BaggageTrain",origin+Vector3(80,0,-14))
+	_part(world,server,"AirFreight",origin+Vector3(80,0,-14),PI*.5,235)
 	for p in [Vector3(-30,0,-43),Vector3(-7,0,-49),Vector3(16,0,-51),Vector3(79,0,23)]:
 		_part(world,server,"AirFreight",origin+p,.17,235)
 	for x in [-18,18]:
@@ -167,14 +187,8 @@ static func lince_yard(world, server: bool, origin: Vector3) -> void:
 
 static func vega_yard(world, server: bool, field: Vector3, terminal: StaticBody3D) -> void:
 	_fit(terminal,"VegaGates",server,1200)
-	var transport := _part(world,server,"ReliefTransport",field+FREIGHT,-2.52,1350)
-	if not server:
-		for side in [-1,1]:
-			Sites.lettering(transport,"LV 421",Vector3(side*.137,6.54,10.74),.52,side*PI*.5)
-			Sites.lettering(transport,"S A R   /   V E G A",Vector3(side*1.756,2.91,-3.16),.29,side*PI*.5)
-	_part(world,server,"BaggageTrain",field+Vector3(-144,0,91),PI*.5)
-	_part(world,server,"BaggageTrain",terminal.position+Vector3(26,0,22),PI*.5)
-	for p in [Vector3(-141,0,85),Vector3(-156,0,47),Vector3(-127,0,52),Vector3(127,0,45),Vector3(154,0,61)]:
+	# Keep the stand and the two taxiway bends free of static bodies.
+	for p in [Vector3(-144,0,75),Vector3(-156,0,47),Vector3(-127,0,52),Vector3(127,0,45),Vector3(154,0,61)]:
 		_part(world,server,"AirFreight",field+p,-.12,230)
 	var lobby := _night(terminal,world.day_cycle) if not server else null
 	for s in [-1,1]:

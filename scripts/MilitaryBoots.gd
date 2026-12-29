@@ -25,13 +25,18 @@ static func fit(model: Node3D) -> void:
 	var rig := boots.get_parent()
 	var feet := rig.get_node_or_null("Desnudo_feet") as MeshInstance3D
 	var bare := feet != null and feet.visible
+	var tall := false
+	for name in ["military_boots", "autumn_boots", "cloth_feet"]:
+		var pair := rig.get_node_or_null(name) as MeshInstance3D
+		if pair != null:
+			_swap(pair, pair.visible)
+			tall = tall or pair.visible
 	var uniform := rig.get_node_or_null("soldier_legs") as MeshInstance3D
-	_swap(boots, boots.visible)
 	_swap(feet, bare)
 	for calf in ["Body_legs", "Desnudo_legs"]:
-		_swap(rig.get_node_or_null(calf), boots.visible or bare)
+		_swap(rig.get_node_or_null(calf), tall or bare)
 	for trousers in ["cargo_kneepad_pants", "autumn_pants"]:
-		_swap(rig.get_node_or_null(trousers), boots.visible)
+		_swap(rig.get_node_or_null(trousers), tall)
 	if uniform != null and uniform.visible:
 		# Only the military pair wears the full-width hem over the shaft.
 		var hem := &"soldier_legs"

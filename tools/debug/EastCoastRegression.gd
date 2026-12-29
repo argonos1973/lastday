@@ -761,6 +761,9 @@ func south_edge(world: CoastWorld) -> void:
 	for point in [Vector3(500.5,1.1,SOUTH),Vector3(565,-1,SOUTH),Vector3(2220,-5.7,SOUTH)]:
 		var ray := PhysicsRayQueryParameters3D.create(point + Vector3.FORWARD*2,point + Vector3.BACK*2,1)
 		check(not space.intersect_ray(ray).is_empty(), "Borde sur cerrado a pie y a nado en %s" % point)
+	var east := Vector3(C.BOUNDS.end.x, -1, 1210)
+	var edge := space.intersect_ray(PhysicsRayQueryParameters3D.create(east + Vector3.LEFT*2, east + Vector3.RIGHT*2, 1))
+	check(not edge.is_empty() and absf(edge.position.x - east.x) < .5, "Sea boundary east of the southern approach")
 	var coast := preload("res://scripts/bot_ai/BotCoastNavigation.gd").new()
 	var shore := coast.island_nav(world, 0)
 	var land := Vector3(492,0,Valley.OLD_LIMIT+4)

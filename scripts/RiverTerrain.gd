@@ -5,6 +5,7 @@ extends RefCounted
 const TILE := 40
 const GRID := TILE + 1
 const DRY_HEIGHT := 0.1
+const FOREST_PLANE_Y := .003
 const Course = preload("res://scripts/RiverCourse.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 const North = preload("res://scripts/NorthTerrain.gd")
@@ -126,10 +127,21 @@ static func north_joint(x: float) -> float:
 	var left := floorf(x/North.STEP)*North.STEP
 	return lerpf(_joint_sample(left),_joint_sample(left+North.STEP),(x-left)/North.STEP)
 
+## Match the three sloped planes in MountainRidge.draw_approaches.
+static func dry_surface(p: Vector2, extent: float) -> float:
+	if p.x < -extent:
+		return lerpf(DRY_HEIGHT, FOREST_PLANE_Y, inverse_lerp(GameConst.WEST_SEAM, -extent, p.x))
+	if p.y < -extent:
+		return lerpf(DRY_HEIGHT, FOREST_PLANE_Y, inverse_lerp(GameConst.MOUNTAIN_NORTH, -extent, p.y))
+	if p.y > GameConst.SOUTH_TERRAIN_END:
+		return lerpf(FOREST_PLANE_Y, DRY_HEIGHT, inverse_lerp(GameConst.SOUTH_TERRAIN_END, GameConst.MOUNTAIN_SOUTH, p.y))
+	return FOREST_PLANE_Y
+
 static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Array, material: Material, extent: float) -> void:
 	var heights := PackedFloat32Array()
 	heights.resize(GRID*GRID)
 	var verts := PackedVector3Array()
+	var visible_heights := PackedFloat32Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
 	var wetness := PackedVector2Array()
@@ -163,14 +175,18 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			if beach:
 				heights[i] = section.x - .01 if section.y > 0.0 and section.x < Course.Mouth.WATER_Y else -1.0
 			if material == null: continue
-			var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
-			var visible_y := lerpf(-.05,section.x,section.y)-.012-under_beach
-			if p.y < -extent and p.y >= GameConst.MOUNTAIN_NORTH:
-				# Meet the survey exactly at the ford. Sink only the outer,
-				# dry fringe into the forest plane, not the wetted bank.
-				var apron := inverse_lerp(GameConst.MOUNTAIN_NORTH,-extent,p.y)
-				visible_y = heights[i]-(.10*apron+.01)*(1.0-section.y)
-			verts.append(Vector3(ix,lerpf(visible_y,heights[i],join),iz))
+			# The bank follows the walkable triangles. Only tuck its outer
+			# fringe under the forest, not the whole slope under the roots.
+			var fringe := DRY_HEIGHT - dry_surface(p, extent) + .004
+			var inset := lerpf(fringe, .012, smoothstep(0.0, .20, section.y))
+			var visible_y := heights[i] - inset * (1.0 - join)
+			if p.y <= GameConst.MOUNTAIN_NORTH:
+				visible_y = heights[i] if section.y > 0 else heights[i] - .004
+			if p.x >= Course.Mouth.BEACH_COVER_X-2.0:
+				var under_beach := .06*smoothstep(Course.Mouth.BEACH_COVER_X-2.0, Course.Mouth.BEACH_COVER_X, p.x)
+				visible_y = lerpf(-.05,section.x,section.y)-.012-under_beach
+			visible_heights.append(visible_y)
+			verts.append(Vector3(ix,visible_y,iz))
 			# Fine gravel rather than a three-metre enlargement of the scan.
 			uvs.append(p)
 			var tint := Color(.58,.56,.44).lerp(Color(.13,.15,.13),smoothstep(-.05,2.4,-section.x))
@@ -209,6 +225,7 @@ static func _add_tile(world,body: StaticBody3D, corner: Vector2, candidates: Arr
 			if corner.x+ix >= GameConst.WEST_SEAM and (drawn[i] or drawn[i+1] or drawn[i+GRID] or drawn[i+GRID+1]):
 				indices.append_array([i,i+1,i+GRID,i+1,i+GRID+1,i+GRID])
 	if indices.is_empty(): return
+	world._cover_ground.banks[Vector2i(corner)] = visible_heights
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(verts.size()):
