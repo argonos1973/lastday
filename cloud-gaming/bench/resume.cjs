@@ -339,7 +339,21 @@ async function measure() {
       await page.waitForFunction(() => !document.querySelector("#player-modal").open &&
         !sessionStorage.getItem("ldcloud-session") && !document.querySelector("#play").hidden, null, {timeout: 40000});
       assert.equal(await page.inputValue("#stream-profile"), "bajo");
-      assert.equal((await (await second.request.get("/api/status")).json()).sessions_active, 0);
+      // The modal closes at "stopping", but the slot stays occupied until
+      // the reaper finishes archiving the session and removing its container.
+      const deadline = performance.now() + 12000;
+      for (;;) {
+        const response = await second.request.get("/api/status", {timeout: 3000});
+        assert(response.ok(), `Status HTTP ${response.status()}`);
+        const {sessions_active, sessions_available} = await response.json();
+        if (sessions_active === 0) {
+          assert.equal(sessions_available, 1);
+          break;
+        }
+        assert.equal(sessions_active, 1);
+        assert(performance.now() < deadline, "Player death did not release the cloud slot");
+        await sleep(250);
+      }
     } else {
       assert((await second.request.delete(session.control_url)).ok());
     }

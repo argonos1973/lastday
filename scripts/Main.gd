@@ -6967,6 +6967,8 @@ func _broadcast_animals() -> void:
 	# so big wildlife populations don't produce oversized unreliable packets.
 	# "_gen"/"_total" let the client drop animals the server stopped sending.
 	_animal_broadcast_gen += 1
+	if recipients.is_empty():
+		return
 	var chunk := {}
 	var keys := data.keys()
 	# Bears are intentionally rare and live in distant territories. Put their
@@ -6980,15 +6982,18 @@ func _broadcast_animals() -> void:
 	for i in range(keys.size()):
 		chunk[keys[i]] = data[keys[i]]
 		if var_to_bytes(chunk).size() > 900:
-			chunk["_gen"] = _animal_broadcast_gen
-			chunk["_total"] = keys.size()
-			for pid in recipients:
-				net.sync_animals.rpc_id(pid, chunk)
+			_send_animal_chunk(chunk, keys.size(), recipients)
 			chunk = {}
 	if not chunk.is_empty() or keys.is_empty():
-		chunk["_gen"] = _animal_broadcast_gen
-		chunk["_total"] = keys.size()
-		for pid in recipients:
+		_send_animal_chunk(chunk, keys.size(), recipients)
+
+func _send_animal_chunk(chunk: Dictionary, total: int, recipients: Array[int]) -> void:
+	chunk["_gen"] = _animal_broadcast_gen
+	chunk["_total"] = total
+	for pid in recipients:
+		# A write can close a WebSocket before the next multiplayer poll
+		# removes it from the peer list. Keep sending to the other players.
+		if not net.peer is WebSocketMultiplayerPeer or net.can_send_snapshot(pid):
 			net.sync_animals.rpc_id(pid, chunk)
 
 # Client: spawn/update visual-only puppet animals from server data

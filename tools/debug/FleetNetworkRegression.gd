@@ -242,7 +242,7 @@ func _exercise() -> void:
 		await until(func(): return rejoined.camper and rejoined.headlights and not rejoined.bunk and absf(rejoined.fuel-host.fuel)<.001 \
 			and rejoined.position.distance_to(host.position)<.01,"New connection gets the converted, parked van")
 		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
-		await _camper_disconnect(server,late,host,rejoined)
+		await _camper_disconnect(server,late,host,rejoined,visitor)
 
 func _plane(server, port: int) -> void:
 	var host: Aviator = server.helicopters[Cessna.ID]
@@ -372,7 +372,7 @@ func _cargo(server, driver, visitor) -> void:
 		proxy.position = DOOR
 		proxy.set_meta("saved_inventory",[])
 
-func _camper_disconnect(server, client, host: Van, local: Van) -> void:
+func _camper_disconnect(server, client, host: Van, local: Van, observer) -> void:
 	var id: int = client.net.get_my_id()
 	var body: Node3D = server.server_proxies[id]
 	var cid: String = body.get_meta("client_id")
@@ -399,7 +399,23 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 		return
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(server._collect_server_players()[cid]))
 	var parked: Dictionary = JSON.parse_string(JSON.stringify(host.save_state()))
+	var ws := server.net.peer is WebSocketMultiplayerPeer
+	if ws:
+		for peer_id in [id,observer.net.get_my_id()]:
+			server.net.players[peer_id].in_world = true
+		for i in 32:
+			var deer := WildlifeController.new()
+			deer.name = "Deer_"+str(i)
+			deer.process_mode = Node.PROCESS_MODE_DISABLED
+			server.add_child(deer)
+			server._cached_wildlife.append(deer)
 	client.net.close_connection()
+	if ws:
+		# The sleeper left between polls. A send can close its server socket
+		# partway through this batch; the other player still needs every chunk.
+		server._broadcast_animals()
+		await until(func(): return observer.net._animals_seen.size()==32,
+			"Observer receives the entire wildlife batch as the camper disconnects")
 	if not await until(func(): return server.proxy_by_client_id.has(cid),"Disconnect in the camper"):
 		return
 	await physics_frame
