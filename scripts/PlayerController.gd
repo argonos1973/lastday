@@ -12,6 +12,8 @@ class_name PlayerController
 @export var strap_debug_points: bool = false
 
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
+const WaterContact = preload("res://scripts/WaterContact.gd")
+const WarDamage = preload("res://scripts/WarDamage.gd")
 const FieldOptics = preload("res://scripts/FieldOptics.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const RoadFooting = preload("res://scripts/RoadFooting.gd")
@@ -1176,10 +1178,9 @@ var _water_depth := 0.0
 
 var _water_step_timer := 0.0
 var _water_step_left := false
-var _water_ripple_shader: Shader
-var _water_droplet_mesh: SphereMesh
-var _water_fade_ramp_tex: GradientTexture1D
-var _water_ripple_torus: TorusMesh
+var _last_water_pos := Vector3.INF
+var _water_motion_pause := 0.0
+var _raised_swim_hands := 0
 var _water_sink := 0.0
 var _water_notice_cooldown := 0.0
 var _water_query_timer := 0.0
@@ -6360,33 +6361,9 @@ func _update_water_state(delta: float) -> void:
 	# and remain protected from rain outside the pack.
 	var stored_dry_rate := 0.0035 + maxf(0.0, _ambient_temperature() - 10.0) * 0.0007
 	_dry_inventory_items(delta * stored_dry_rate * 0.4)
-	_water_step_timer = maxf(0.0, _water_step_timer - delta)
 	_water_notice_cooldown = max(0.0, _water_notice_cooldown - delta)
 	_sample_wading_depth(delta)
 	if is_in_water:
-		var water_speed := Vector2(velocity.x, velocity.z).length()
-		if _water_step_timer <= 0.0 and water_speed > 0.4 and is_on_floor():
-			var water_scene := get_tree().current_scene
-			var motion := Vector3(velocity.x, 0.0, velocity.z)
-			_water_step_left = not _water_step_left
-			var side := -1.0 if _water_step_left else 1.0
-			var splash_pos := global_position + global_basis.x.normalized() * side * 0.16
-			if is_instance_valid(_hand_skeleton):
-				var foot_name := "LeftFoot" if _water_step_left else "RightFoot"
-				for prefix in ["mixamorig:", "mixamorig_", ""]:
-					var foot_idx := _hand_skeleton.find_bone(prefix + foot_name)
-					if foot_idx >= 0:
-						splash_pos = _hand_skeleton.global_transform * _hand_skeleton.get_bone_global_pose(foot_idx).origin
-						break
-			if water_scene != null and water_scene.has_method("get_river_surface_y_at") and water_scene.has_method("get_river_depth_at"):
-				if float(water_scene.get_river_depth_at(splash_pos)) > 0.02:
-					splash_pos.y = float(water_scene.get_river_surface_y_at(splash_pos))
-					var strength := clampf(water_speed / 5.0, 0.2, 0.8)
-					var spray_strength := strength * lerpf(1.0, 0.45, clampf(_water_depth / 1.2, 0.0, 1.0))
-					_spawn_water_splash(splash_pos, spray_strength, motion)
-					_spawn_water_ripples(splash_pos, strength, motion)
-					# Footstep audio is owned by AudioSystem, for every actor.
-			_water_step_timer = clampf(0.95 / water_speed, 0.28, 0.65)
 		wetness = min(1.0, wetness + delta * (0.38 + _water_depth * 0.55))
 		_soaked_each_equipped(delta * (0.38 + _water_depth * 0.55))
 		stats.energy = max(0.0, stats.energy - delta * 0.018 * (0.8 + _water_depth))
@@ -6535,10 +6512,95 @@ func _sample_wading_depth(delta: float) -> void:
 		is_in_water = _water_depth > 0.02
 		if is_in_water and _overboard_velocity.is_finite():
 			var contact := Vector3(global_position.x, _swim_surface_y(), global_position.z)
-			_spawn_water_splash(contact)
-			_spawn_water_ripples(contact)
+			WaterContact.splash(get_tree().current_scene, contact)
 			_play_water_splash_sound(contact)
 		_update_swimming_state()
+	if is_in_water:
+		_water_motion_effects(delta)
+	elif _last_water_pos.is_finite():
+		_last_water_pos = Vector3.INF
+		_water_motion_pause = 0.0
+		_raised_swim_hands = 0
+		_water_step_timer = 0.0
+
+# The same samples drive the local body and interpolated humans/bots. An
+# unchanged pose packet, a spawn or a position correction is not a stride.
+func _water_motion_effects(delta: float) -> void:
+	var previous := _last_water_pos
+	_last_water_pos = global_position
+	_water_step_timer = maxf(0., _water_step_timer - delta)
+	if not previous.is_finite() or delta <= 0. or is_dead or is_sitting or is_sleeping or is_prone \
+			or is_jumping or (is_puppet and _puppet_anim.findn("jump") >= 0):
+		_raised_swim_hands = 0
+		_water_motion_pause = 0.
+		return
+	var motion := global_position - previous
+	motion.y = 0.
+	# Offline puppets only advance on simulation ticks. Dividing a whole
+	# 20 Hz step by a single render frame looks like a teleport at 120 Hz.
+	if is_puppet and motion.length_squared() < .000001:
+		_water_motion_pause = minf(.1, _water_motion_pause + delta)
+		return
+	motion /= delta + _water_motion_pause
+	_water_motion_pause = 0.
+	var speed := motion.length()
+	if speed < .4 or speed > 9.:
+		_raised_swim_hands = 0
+		return
+	var world := get_tree().current_scene
+	if world == null or (world.get("net") != null and world.net.is_dedicated_server):
+		return
+	if is_puppet:
+		var view := get_viewport().get_camera_3d()
+		if view and view.global_position.distance_squared_to(global_position) > 60.*60.:
+			return
+	if _is_swimming or (is_puppet and _puppet_anim.contains("swim")):
+		_swim_contacts(world, motion)
+		return
+	_raised_swim_hands = 0
+	if _water_step_timer > 0. or (not is_puppet and not is_on_floor()):
+		return
+	_water_step_timer = clampf(.95 / speed, .28, .65)
+	_water_step_left = not _water_step_left
+	var side := -1. if _water_step_left else 1.
+	var foot := global_position + global_basis.x.normalized() * side * .16
+	if is_instance_valid(_hand_skeleton):
+		var name_ := "mixamorig:LeftFoot" if _water_step_left else "mixamorig:RightFoot"
+		var bone := _hand_skeleton.find_bone(_resolve_mixamo_bone_name(_hand_skeleton, name_))
+		if bone >= 0:
+			foot = _hand_skeleton.global_transform * _hand_skeleton.get_bone_global_pose(bone).origin
+	var strength := clampf(speed / 5., .2, .8) * lerpf(1., .45, clampf(_water_depth / 1.2, 0., 1.))
+	_splash_at_surface(world, foot, strength, motion)
+
+func _splash_at_surface(world: Node, point: Vector3, strength: float, motion: Vector3, kind := WaterContact.Source.STEP) -> void:
+	# A hand can land on the bank even while the capsule is in the river.
+	# Only resample on contact, not on every animation frame.
+	var surface := GameConst.water_contact_height(world, point)
+	if is_finite(surface) and global_position.y <= surface + .15:
+		point.y = surface
+		WaterContact.splash(world, point, strength, motion, kind)
+
+func _swim_contacts(world: Node, motion: Vector3) -> void:
+	var waterline := _swim_surface_y()
+	if global_position.y >= waterline:
+		return
+	if _water_step_timer <= 0.:
+		_water_step_timer = .46
+		_splash_at_surface(world, global_position, .24, -motion, WaterContact.Source.WAKE)
+	if not is_instance_valid(_hand_skeleton):
+		return
+	# Arm a wrist above the surface and splash only on the downward crossing.
+	for side in 2:
+		var bone := _hand_bone_idx if side == 0 else _left_hand_bone_idx
+		if bone < 0:
+			continue
+		var wrist := _hand_skeleton.global_transform * _hand_skeleton.get_bone_global_pose(bone).origin
+		var bit := 1 << side
+		if wrist.y > waterline + .035:
+			_raised_swim_hands |= bit
+		elif wrist.y <= waterline and _raised_swim_hands & bit:
+			_raised_swim_hands &= ~bit
+			_splash_at_surface(world, wrist, .47, -motion)
 
 func _update_swimming_state() -> void:
 	if is_puppet:
@@ -9399,66 +9461,56 @@ func _spawn_thrown_item_physics(unit: Dictionary, color: Color, camo: bool, star
 	body.linear_velocity = velocity
 	body.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-3, 3), randf_range(-3, 3))
 	# Monitorear colisiones para detectar aterrizaje
-	var landed := false
-	var land_pos := start_pos
+	var water_y := NAN
 	var timeout := 8.0
 	var rest_time := 0.0
-	while not landed and timeout > 0.0 and is_instance_valid(body):
+	while timeout > 0.0 and is_instance_valid(body):
 		await get_tree().physics_frame
-		timeout -= 0.016
+		if not is_instance_valid(body):
+			return
+		var tick := body.get_physics_process_delta_time()
+		timeout -= tick
 		# Detectar contacto con suelo/agua; la velocidad baja por sí sola no basta,
 		# porque podía convertir un objeto aún en el aire en un drop prematuro.
 		var speed := body.linear_velocity.length()
-		var water_depth_now := float(scene.call("get_river_depth_at", body.global_position)) if scene.has_method("get_river_depth_at") else 0.0
-		var water_surface_y := float(scene.call("get_river_surface_y_at", body.global_position)) if scene.has_method("get_river_surface_y_at") else 0.085
-		var ground_y := 0.0
-		if scene.has_method("_get_exact_ground_y"):
-			ground_y = float(scene.call("_get_exact_ground_y", body.global_position.x, body.global_position.z, body.global_position.y + 5.0))
-		var contact_y := water_surface_y if water_depth_now > 0.02 else ground_y
-		var crossed_water_surface := water_depth_now > 0.02 and body.global_position.y <= water_surface_y + 0.08
-		var reached_ground := water_depth_now <= 0.02 and body.global_position.y <= contact_y + 0.10 and body.linear_velocity.y <= 0.5
+		var pos := body.global_position
+		water_y = GameConst.water_contact_height(scene, pos)
+		if is_finite(water_y):
+			if pos.y <= water_y + .08:
+				break
+		elif body.linear_velocity.y <= .5:
+			var ground_y: float = scene._get_exact_ground_y(pos.x, pos.z, pos.y + 5.) if scene.has_method("_get_exact_ground_y") else 0.
+			if pos.y <= ground_y + .10:
+				break
 		# Un objeto quieto apoyado sobre algo que no es suelo (p.ej. la tapa del
 		# collider de un tronco) no cumple reached_ground — tras un reposo breve
 		# se toma como aterrizado y el drop final se baja a la superficie real.
 		if speed < 0.25:
-			rest_time += 0.016
+			rest_time += tick
 		else:
 			rest_time = 0.0
-		if crossed_water_surface or reached_ground or rest_time > 0.8:
-			landed = true
-			land_pos = body.global_position
+		if rest_time > 0.8:
 			break
 	if not is_instance_valid(body) or not inventory.in_flight.has(unit) or is_dead:
 		if is_instance_valid(body):
 			body.queue_free()
 		return
-	land_pos = body.global_position
-	# Comprobar si cae al agua
-	var water_depth := 0.0
-	if scene.has_method("get_river_depth_at"):
-		water_depth = float(scene.call("get_river_depth_at", land_pos))
-	if water_depth > 0.02:
-		land_pos.y = float(scene.call("get_river_surface_y_at", land_pos)) if scene.has_method("get_river_surface_y_at") else 0.085
-		# Splash + ondas + hundir el objeto
-		_spawn_water_splash(land_pos)
-		_spawn_water_ripples(land_pos)
-		_play_water_splash_sound(land_pos)
+	var land_pos := body.global_position
+	if is_finite(water_y):
+		land_pos.y = water_y
 		notice.emit(GameLang.t("Cae al agua con un chapoteo.", "It falls into the water with a splash."))
-		# Hundir el objeto visualmente
 		_sink_thrown_item(body, land_pos)
-		inventory.in_flight.erase(unit)
-		var world := get_parent()
-		if world != null and world.has_method("_sync_local_player_inventory"):
-			world.call_deferred("_sync_local_player_inventory")
-		return
-	# RigidBody origin is at its centre, so its Y value is deliberately above
-	# the floor. The world pickup, however, expects its origin on the ground.
-	if scene.has_method("_get_exact_ground_y"):
-		land_pos.y = float(scene.call("_get_exact_ground_y", land_pos.x, land_pos.z, land_pos.y + 5.0)) + 0.06
 	else:
-		land_pos.y = 0.06
-	body.queue_free()
-	# Wait for any unrelated pickup receipt before sending the landing snapshot.
+		# A terrain probe would move the item from the hull to the seabed.
+		if scene.has_method("_pos_on_rowboat_deck") and scene._pos_on_rowboat_deck(land_pos):
+			land_pos.y -= shape.size.y * .5
+		elif scene.has_method("_get_exact_ground_y"):
+			land_pos.y = float(scene.call("_get_exact_ground_y", land_pos.x, land_pos.z, land_pos.y + 5.0)) + 0.06
+		else:
+			land_pos.y = 0.06
+		body.queue_free()
+	# A splash is a completed throw too. Commit the flight through the same
+	# reliable drop as dry cargo, even if we disconnect before the next sync.
 	while not _prepare_player_drop({"flight": unit.flight_id}):
 		await get_tree().process_frame
 		if is_dead or not inventory.in_flight.has(unit):
@@ -9640,132 +9692,12 @@ func warm_water_step(camera: Camera3D) -> void:
 	var holder := Node3D.new()
 	add_child(holder)
 	var pos := camera.to_global(Vector3(0, -0.35, -2.5))
-	_spawn_water_splash(pos, 0.8, Vector3.FORWARD, holder)
-	_spawn_water_ripples(pos, 0.8, Vector3.FORWARD, holder)
+	WaterContact.splash(holder, pos, .8, Vector3.FORWARD)
 	for frame in 8:
 		await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 	holder.free()
 
-func _spawn_water_splash(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO, parent: Node3D = null) -> void:
-	var scene := parent if parent != null else get_tree().current_scene
-	if scene == null:
-		return
-	strength = clampf(strength, 0.1, 1.0)
-	if _water_droplet_mesh == null:
-		_water_droplet_mesh = SphereMesh.new()
-		_water_droplet_mesh.radius = 0.012
-		_water_droplet_mesh.height = 0.034
-		_water_droplet_mesh.radial_segments = 8
-		_water_droplet_mesh.rings = 4
-		var droplet_mat := StandardMaterial3D.new()
-		droplet_mat.albedo_color = Color(0.64, 0.77, 0.80, 0.72)
-		droplet_mat.roughness = 0.16
-		droplet_mat.metallic_specular = 0.8
-		droplet_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		droplet_mat.vertex_color_use_as_albedo = true
-		droplet_mat.render_priority = 3
-		_water_droplet_mesh.material = droplet_mat
-	var particles := GPUParticles3D.new()
-	particles.name = "WaterSplash"
-	particles.emitting = false
-	particles.amount = int(lerpf(14.0, 48.0, strength))
-	particles.lifetime = lerpf(0.38, 0.8, strength)
-	particles.explosiveness = 0.94
-	particles.one_shot = true
-	particles.local_coords = false
-	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := ParticleProcessMaterial.new()
-	mat.direction = (Vector3.UP + motion.limit_length(5.0) * 0.12).normalized()
-	mat.spread = lerpf(48.0, 65.0, strength)
-	mat.initial_velocity_min = lerpf(0.65, 1.6, strength)
-	mat.initial_velocity_max = lerpf(1.2, 3.4, strength)
-	mat.gravity = Vector3(0, -9.8, 0)
-	mat.scale_min = 0.35
-	mat.scale_max = lerpf(0.85, 1.5, strength)
-	if _water_fade_ramp_tex == null:
-		_water_fade_ramp_tex = _make_fade_ramp(0.03, 0.35)
-	mat.color_ramp = _water_fade_ramp_tex
-	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	mat.emission_sphere_radius = lerpf(0.045, 0.14, strength)
-	particles.visibility_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
-	particles.process_material = mat
-	particles.draw_pass_1 = _water_droplet_mesh
-	scene.add_child(particles)
-	particles.global_position = at_pos + Vector3(0, 0.025, 0)
-	particles.emitting = true
-	var cleanup := particles.create_tween()
-	cleanup.tween_interval(particles.lifetime + 0.2)
-	cleanup.tween_callback(particles.queue_free)
-
-# Ondas concéntricas en el agua: anillos que se expanden y se desvanecen
-func _spawn_water_ripples(at_pos: Vector3, strength: float = 1.0, motion: Vector3 = Vector3.ZERO, parent: Node3D = null) -> void:
-	var scene := parent if parent != null else get_tree().current_scene
-	if scene == null:
-		return
-	strength = clampf(strength, 0.1, 1.0)
-	if _water_ripple_shader == null:
-		_water_ripple_shader = Shader.new()
-		_water_ripple_shader.code = """
-shader_type spatial;
-render_mode cull_disabled, blend_mix, depth_draw_never;
-uniform float progress = 0.0;
-uniform float travel = 1.0;
-uniform float phase = 0.0;
-uniform float opacity = 0.3;
-void vertex() {
-	vec2 radial = normalize(VERTEX.xz);
-	float angle = atan(radial.y, radial.x);
-	float wobble = sin(angle * 5.0 + phase) * 0.012 + sin(angle * 9.0 - phase) * 0.006;
-	VERTEX.xz += radial * (travel * progress + wobble * smoothstep(0.0, 0.2, progress));
-	VERTEX.y *= 1.0 - progress * 0.8;
-}
-void fragment() {
-	float breakup = 0.65 + 0.35 * sin(UV.x * 43.9823 + phase + progress * 2.0);
-	float envelope = smoothstep(0.0, 0.08, progress) * pow(1.0 - progress, 1.7);
-	ALBEDO = vec3(0.40, 0.57, 0.60);
-	ROUGHNESS = 0.19;
-	SPECULAR = 0.8;
-	ALPHA = opacity * envelope * breakup;
-}
-"""
-	if _water_ripple_torus == null:
-		_water_ripple_torus = TorusMesh.new()
-		_water_ripple_torus.inner_radius = 0.10
-		_water_ripple_torus.outer_radius = 0.13
-		_water_ripple_torus.rings = 64
-		_water_ripple_torus.ring_segments = 6
-	var ring_count := 3 if strength >= 0.65 else 2
-	for i in range(ring_count):
-		var ring := MeshInstance3D.new()
-		ring.name = "WaterRipple_%d" % i
-		ring.mesh = _water_ripple_torus
-		var mat := ShaderMaterial.new()
-		mat.shader = _water_ripple_shader
-		mat.render_priority = 3
-		var travel := lerpf(0.45, 1.65, strength) * (1.0 - float(i) * 0.12)
-		mat.set_shader_parameter("travel", travel)
-		mat.set_shader_parameter("phase", randf_range(0.0, TAU) if parent == null else float(i))
-		mat.set_shader_parameter("opacity", lerpf(0.30, 0.55, strength) / (1.0 + float(i) * 0.4))
-		ring.material_override = mat
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ring.custom_aabb = AABB(Vector3(-2.0, -0.1, -2.0), Vector3(4.0, 0.2, 4.0))
-		scene.add_child(ring)
-		ring.global_position = at_pos + Vector3(0, 0.022 + float(i) * 0.002, 0)
-		ring.rotation.y = atan2(motion.x, motion.z)
-		ring.scale = Vector3(1.0, 0.22, 1.0 + minf(motion.length() * 0.025, 0.12))
-		# TorusMesh ya está orientado alrededor del eje Y: queda horizontal sobre
-		# la superficie del agua (rotarlo en X lo dejaba vertical).
-		# Animar expansión y fade
-		ring.visible = false
-		var delay := i * 0.16
-		var tween := ring.create_tween()
-		tween.tween_interval(delay)
-		tween.tween_callback(func(): ring.visible = true)
-		tween.tween_method(func(progress: float):
-			mat.set_shader_parameter("progress", progress)
-		, 0.0, 1.0, lerpf(1.1, 2.1, strength))
-		tween.tween_callback(ring.queue_free)
 #endregion
 
 
@@ -17567,15 +17499,17 @@ func _prepare_blood_effects() -> Node3D:
 	return pool
 
 func prepare_combat_effects() -> void:
+	WindowGlass.prepare_break()
 	_prepare_muzzle_flash().warm_up()
 	_prepare_casing_effects()
 	var pool := _prepare_blood_effects()
 	if pool != null: pool.warm_up()
 	var impacts := _prepare_impact_effects()
 	if impacts != null: impacts.warm_up()
-	_get_bullet_hole_texture()
 	_get_bullet_hole_mesh_pair(false)
 	_get_bullet_hole_mesh_pair(true)
+	for kind in WarDamage.Kind.values():
+		_bullet_hole_finish(kind)
 	# Los GLB de armas se instancian la primera vez que un puppet las muestra;
 	# un load() frio dentro del RPC de disparo eran ~100 ms de parseo GLB en
 	# pleno combate (el congelamiento del primer tiro). _model_cache es
@@ -17660,6 +17594,7 @@ func begin_combat_render_warmup() -> void:
 	if is_instance_valid(camera):
 		_combat_warm_holder.global_transform = camera.global_transform
 		_combat_warm_holder.translate_object_local(Vector3(0, 0, -3.0))
+	WindowGlass.warm_fracture(_combat_warm_holder)
 	for index in warm_paths.size():
 		var wpath: String = warm_paths[index]
 		var wm: Node3D = _load_external_node3d(wpath)
@@ -17759,7 +17694,7 @@ func _update_bleeding_visuals(delta: float) -> void:
 			0.12 + bleeding * 0.035, true)
 
 # --- Impactos en superficies no vivas ---
-static var _bullet_hole_texture: Texture2D = null
+static var _bullet_hole_materials := {}
 static var _soft_particle_texture: Texture2D = null
 static var _bullet_holes: Array = []
 const MAX_BULLET_HOLES := 160
@@ -17781,10 +17716,8 @@ func _get_soft_particle_texture() -> Texture2D:
 
 func _make_fade_ramp(fade_in_end := 0.15, fade_out_start := 0.55) -> GradientTexture1D:
 	var grad := Gradient.new()
-	grad.set_color(0, Color(1, 1, 1, 0.0))
-	grad.add_point(fade_in_end, Color(1, 1, 1, 1.0))
-	grad.add_point(fade_out_start, Color(1, 1, 1, 0.85))
-	grad.set_color(1, Color(1, 1, 1, 0.0))
+	grad.offsets = PackedFloat32Array([0., fade_in_end, fade_out_start, 1.])
+	grad.colors = PackedColorArray([Color(1,1,1,0), Color.WHITE, Color(1,1,1,.85), Color(1,1,1,0)])
 	var tex := GradientTexture1D.new()
 	tex.gradient = grad
 	return tex
@@ -17810,50 +17743,28 @@ func _hit_marker(lethal: bool) -> void:
 func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, collider) -> void:
 	if collider is WindowGlass:
 		return
+	var scene := get_tree().current_scene
+	if scene == null or (scene.get("net") != null and scene.net.is_dedicated_server):
+		return
 	var _cpt := Time.get_ticks_usec()
 	if hit_normal.length_squared() < 0.01:
 		hit_normal = Vector3.UP
 	hit_normal = hit_normal.normalized()
-	var dust_color := _guess_surface_dust_color(hit_normal, collider)
-	var names := ""
 	var surface: Node = collider as Node
 	for i in 6:
 		if surface == null: break
-		if _is_rifle_damage_target(surface):
+		if _is_rifle_damage_target(surface) or surface is RiverWater:
 			return
-		names += String(surface.name).to_lower()+"|"
 		surface = surface.get_parent()
-	var water := "water" in names or "agua" in names
-	var aircraft: bool = collider is Node3D and collider.has_method("apply_hull_damage")
-	var metal := aircraft or "metal" in names or "barrel" in names or "vehicle" in names or "car_" in names
-	_spawn_impact_dust(hit_pos, hit_normal, dust_color)
-	_spawn_impact_chips(hit_pos, hit_normal, dust_color, metal)
+	var kind := WarDamage.surface(collider,hit_normal)
+	var effects := _prepare_impact_effects()
+	if effects != null:
+		effects.impact(hit_pos,hit_normal,kind)
 	# The aircraft uses an invisible swept volume, including the rotor.
 	# A persistent decal on it would appear to float outside the mesh.
-	if not water and not aircraft:
-		_spawn_bullet_hole_decal(hit_pos, hit_normal, collider)
+	if not (collider is Node3D and collider.has_method("apply_hull_damage")):
+		_spawn_bullet_hole_decal(hit_pos, hit_normal, collider, kind)
 	if CombatProf.enabled: CombatProf.mark("pc.bullet_impact", _cpt)
-
-func _guess_surface_dust_color(hit_normal: Vector3, collider) -> Color:
-	# Heuristica por nombre del collider y sus padres
-	var path_names := ""
-	var c: Node = collider as Node
-	var depth := 0
-	while c != null and depth < 6:
-		path_names += str(c.name).to_lower() + "|"
-		c = c.get_parent()
-		depth += 1
-	if "water" in path_names or "agua" in path_names or "lake" in path_names or "lago" in path_names:
-		return Color(0.75, 0.82, 0.9, 0.7)   # salpicadura
-	if "wood" in path_names or "madera" in path_names or "tree" in path_names or "arbol" in path_names or "tronco" in path_names or "barn" in path_names or "granero" in path_names or "fence" in path_names or "door" in path_names or "puerta" in path_names or "hut" in path_names or "refugio" in path_names or "plank" in path_names:
-		return Color(0.5, 0.38, 0.24, 0.85)  # madera
-	if "metal" in path_names or "tent" in path_names or "tienda" in path_names or "barrel" in path_names or "bidon" in path_names:
-		return Color(0.7, 0.68, 0.6, 0.85)   # metal
-	if "wall" in path_names or "pared" in path_names or "house" in path_names or "casa" in path_names or "stone" in path_names or "piedra" in path_names or "rock" in path_names or "roca" in path_names or "concrete" in path_names or "boulder" in path_names or "brick" in path_names or "ladrillo" in path_names:
-		return Color(0.6, 0.58, 0.52, 0.85)  # piedra/hormigon
-	if hit_normal.y > 0.6:
-		return Color(0.48, 0.38, 0.26, 0.8)  # tierra
-	return Color(0.55, 0.52, 0.46, 0.8)    # generico
 
 func _prepare_impact_effects() -> Node3D:
 	var scene := get_tree().current_scene
@@ -17874,27 +17785,19 @@ func _spawn_impact_chips(hit_pos: Vector3, hit_normal: Vector3, color: Color, sp
 	var pool := _prepare_impact_effects()
 	if pool != null: pool.burst("sparks" if sparks else "chips", hit_pos, hit_normal, color)
 
-func _get_bullet_hole_texture() -> Texture2D:
-	if _bullet_hole_texture != null:
-		return _bullet_hole_texture
-	var size := 96
-	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var center := Vector2(size, size) * 0.5
-	for y in range(size):
-		for x in range(size):
-			var offset := Vector2(x, y) - center
-			var d: float = offset.length() / (size * 0.5)
-			var angle := atan2(offset.y, offset.x)
-			# Borde irregular astillado con grietas radiales
-			var crack := maxf(0.0, cos(angle * 7.0 + 0.4) * 0.14 + sin(angle * 13.0 + 1.9) * 0.09)
-			var edge := 0.48 + 0.11 * sin(angle * 5.0 + 0.7) + 0.07 * sin(angle * 11.0 + 2.1) + crack
-			var a := clampf(1.0 - d / max(edge, 0.01), 0.0, 1.0)
-			a = pow(a, 0.48)
-			# Centro perforado negro profundo + anillo astillado/desconchado alrededor
-			var shade := 0.01 if d < edge * 0.42 else (0.22 if d < edge * 0.72 else 0.08)
-			img.set_pixel(x, y, Color(shade, shade * 0.95, shade * 0.88, a * 0.96))
-	_bullet_hole_texture = ImageTexture.create_from_image(img)
-	return _bullet_hole_texture
+static func _bullet_hole_finish(kind: int) -> StandardMaterial3D:
+	if not _bullet_hole_materials.has(kind):
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = load("res://assets/textures/blast_scars.png")
+		m.normal_enabled = true
+		m.normal_texture = load("res://assets/textures/blast_scars_normal.png")
+		m.uv1_scale = Vector3(.5,.5,1.)
+		m.uv1_offset = Vector3(kind % 2,kind >> 1,0) * .5
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.roughness = .43 if kind == WarDamage.Kind.METAL else .91
+		m.render_priority = 4
+		_bullet_hole_materials[kind] = m
+	return _bullet_hole_materials[kind]
 
 static var _bullet_hole_mesh_pairs: Dictionary = {}
 
@@ -17904,19 +17807,11 @@ func _get_bullet_hole_mesh_pair(is_ground: bool) -> Array:
 	var quad := QuadMesh.new()
 	var hole_size := 0.20 if is_ground else 0.16
 	quad.size = Vector2(hole_size, hole_size)
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = _get_bullet_hole_texture()
-	m.albedo_color = Color.WHITE
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.render_priority = 4
-	quad.material = m
 	# Núcleo volumétrico achatado: garantiza que en troncos curvos de árboles,
 	# rocas y terreno con desnivel o hierba la marca nunca quede enterrada.
 	var core_sphere := SphereMesh.new()
-	core_sphere.radius = hole_size * 0.28
-	core_sphere.height = hole_size * 0.22
+	core_sphere.radius = hole_size * .086
+	core_sphere.height = hole_size * .064
 	core_sphere.radial_segments = 10
 	core_sphere.rings = 5
 	var core_mat := StandardMaterial3D.new()
@@ -17928,11 +17823,13 @@ func _get_bullet_hole_mesh_pair(is_ground: bool) -> Array:
 	_bullet_hole_mesh_pairs[is_ground] = pair
 	return pair
 
-func _spawn_bullet_hole_decal(hit_pos: Vector3, hit_normal: Vector3, collider = null) -> void:
+func _spawn_bullet_hole_decal(hit_pos: Vector3, hit_normal: Vector3, collider = null, kind := -1) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
-	var is_ground := hit_normal.y > 0.55
+	if kind < 0:
+		kind = WarDamage.surface(collider,hit_normal)
+	var is_ground := kind == WarDamage.Kind.GROUND
 	var is_tree_or_rock := false
 	var is_building := false
 	var can_parent_to_collider := false
@@ -17952,20 +17849,24 @@ func _spawn_bullet_hole_decal(hit_pos: Vector3, hit_normal: Vector3, collider = 
 	mi.name = "BulletHole"
 	var pair := _get_bullet_hole_mesh_pair(is_ground)
 	mi.mesh = pair[0]
+	mi.material_override = _bullet_hole_finish(kind)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var core := MeshInstance3D.new()
 	core.name = "BulletHoleCore"
 	core.mesh = pair[1]
+	core.rotation.x = PI * .5
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.add_child(core)
 	if can_parent_to_collider:
 		(collider as Node3D).add_child(mi)
 	else:
 		scene.add_child(mi)
-	var surface_offset := 0.038 if is_ground else (0.062 if is_tree_or_rock else (0.056 if is_building else 0.028))
+	var surface_offset := .026 if is_ground else (.042 if is_tree_or_rock else (.013 if is_building else .006))
 	var pos := hit_pos + hit_normal * surface_offset
 	var up := Vector3.UP if absf(hit_normal.y) < 0.95 else Vector3.RIGHT
-	var basis_ := Basis.looking_at(-hit_normal, up) * Basis(Vector3.BACK, randf() * TAU)
+	var variation := float(hash(hit_pos) % 1009) / 1009.
+	var turn := (variation - .5) * .34 if kind == WarDamage.Kind.TIMBER else variation * TAU
+	var basis_ := Basis.looking_at(-hit_normal, up) * Basis(Vector3.BACK, turn)
 	mi.global_transform = Transform3D(basis_, pos)
 	_bullet_holes.append(mi)
 	while _bullet_holes.size() > MAX_BULLET_HOLES:
@@ -18179,6 +18080,7 @@ static func launch_firearm_projectiles(scene: Node, origin: Vector3, direction: 
 	var speed := Shotgun.SPEED if shotgun else (M4_MUZZLE_SPEED if weapon == M4_NAME else RIFLE_MUZZLE_SPEED)
 	for ray in directions:
 		var projectile := preload("res://scripts/RifleProjectile.gd").new()
+		projectile.firearm = true
 		projectile.break_glass = live
 		projectile.velocity = ray * speed
 		projectile.wind_velocity = wind
@@ -18767,7 +18669,8 @@ func _play_arrow_stick_sound(hit_pos: Vector3, hit_dist: float, hit_flesh: bool)
 func _recover_primitive_item(hit_pos: Vector3, hit_normal: Vector3, item_name: String, item_type: String, item_weight: float, item_use: float, recovered_state: Dictionary = {}, flight_dir: Vector3 = Vector3.ZERO, target_node: Node = null, collider = null) -> void:
 	var drop_pos := hit_pos + hit_normal * 0.08
 	var scene := get_tree().current_scene
-	if scene != null and scene.has_method("_get_exact_ground_y"):
+	if scene != null and scene.has_method("_get_exact_ground_y") \
+			and not (scene.has_method("_pos_on_rowboat_deck") and scene._pos_on_rowboat_deck(drop_pos)):
 		drop_pos.y = float(scene.call("_get_exact_ground_y", drop_pos.x, drop_pos.z, hit_pos.y + 2.0)) + 0.06
 	# Drop handlers consume these synchronously; each projectile owns its state.
 	for key in ["last_dropped_durability", "last_dropped_max_durability"]:

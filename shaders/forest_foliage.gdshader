@@ -17,14 +17,21 @@ void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	tree_tone = fract(sin(dot(origin.xz, vec2(0.1271, 0.3117))) * 437.585);
 	tree_warmth = fract(sin(dot(origin.xz, vec2(0.2695, 0.1833))) * 291.731);
-	float crown = smoothstep(1.1, 5.2, VERTEX.z);
+	float height = VERTEX.z * length(MODEL_MATRIX[2].xyz);
+	float crown = smoothstep(1.6, 6.0, height);
 	crown_factor = crown;
 	float radial = length(VERTEX.xy);
 	// The two trees beside the city gate keep their trunks, crowns and
 	// harvest slots. Trim the low sprays in both batched and active trees.
 	vec2 gate = origin.xz - pruned_gate;
-	branches = dot(gate, gate) < 36.0 ? smoothstep(2.4, 3.9, VERTEX.z + .13 * radial) : 1.0;
-	radial_ao = clamp(smoothstep(0.15, 1.65, radial) * 0.55 + crown * 0.45, 0.38, 1.0);
+	// The scan extends eight metres below its pivot. Thin the old sprays
+	// by height above the roots, not by camera distance or tree scale.
+	float skirt = mix(1.95, 3.7, tree_warmth) + .35 * sin(VERTEX.x * 1.8 + VERTEX.y);
+	branches = smoothstep(skirt - .4, skirt + 1.25, height + .16 * radial);
+	if (dot(gate, gate) < 36.0) {
+		branches *= smoothstep(2.4, 3.9, VERTEX.z + .13 * radial);
+	}
+	radial_ao = clamp(smoothstep(0.15, 1.65, radial) * 0.55 + crown * 0.45, 0.48, 1.0);
 	float phase = origin.x * 0.19 + origin.z * 0.14 + tree_tone * 6.28318;
 	float gust = sin(TIME * 1.15 + phase) + 0.35 * sin(TIME * 0.53 + phase * 1.7);
 	float flutter = sin(TIME * 2.85 + VERTEX.x * 2.6 + VERTEX.y * 2.1 + phase);
@@ -46,14 +53,14 @@ void fragment() {
 	vec3 palette = mix(deep_pine, lush_moss, tree_tone);
 	palette = mix(palette, sun_warm, smoothstep(0.62, 0.98, tree_warmth) * 0.48);
 	// Sombreado interno del tronco/ramas bajas y puntas mas luminosas arriba
-	float foliage_shade = mix(0.66, 1.08, radial_ao) * mix(0.84, 1.06, crown_factor);
+	float foliage_shade = mix(0.78, 1.14, radial_ao) * mix(0.90, 1.06, crown_factor);
 	ALBEDO = tex.rgb * palette * foliage_shade;
-	ALPHA = tex.a * branches;
-	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
+	ALPHA = tex.a * branches * smoothstep(.32, 1.08, length(VERTEX));
+	ALPHA_SCISSOR_THRESHOLD = mix(alpha_cutoff, .26, smoothstep(22., 105., length(VERTEX)));
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 	AO = clamp(radial_ao * 1.05, 0.42, 1.0);
 	AO_LIGHT_AFFECT = 0.45;
 	ROUGHNESS = mix(0.93, 0.82, crown_factor);
 	SPECULAR = 0.20;
-	BACKLIGHT = ALBEDO * mix(0.18, 0.36, crown_factor) * vec3(1.05, 1.02, 0.78);
+	BACKLIGHT = ALBEDO * mix(0.32, 0.45, crown_factor) * vec3(1.05, 1.02, 0.78);
 }

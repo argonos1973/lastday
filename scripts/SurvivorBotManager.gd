@@ -223,6 +223,7 @@ var _last_step_block_diag: Dictionary = {}
 var _indexed_blockers: Array = []
 var _indexed_blocker_count := -1
 var _house_blockers_cache: Array[Dictionary] = []
+var _city_blockers_cache := {}
 var _door_portals_cache: Array = []
 var bots: Dictionary = {} # bot_id -> Dictionary state
 var _pelt_clothing_recipes: Array = []
@@ -15725,6 +15726,7 @@ func _refresh_building_index() -> void:
 	_indexed_blockers = blockers
 	_indexed_blocker_count = blockers.size()
 	_house_blockers_cache.clear()
+	_city_blockers_cache.clear()
 	_door_portals_cache.clear()
 	for bi in blockers.size():
 		var blk = blockers[bi]
@@ -15732,6 +15734,8 @@ func _refresh_building_index() -> void:
 			continue
 		var dblk: Dictionary = blk
 		_house_blockers_cache.append(dblk)
+		if dblk.has("city_building_index"):
+			_city_blockers_cache[dblk.city_building_index] = dblk
 		if bool(dblk.get("barn_door_always_open", false)):
 			continue
 		var bpos: Vector3 = dblk.get("pos", Vector3.ZERO)
@@ -15960,11 +15964,12 @@ func _is_city_building_door_open(b_idx: int, door_world: Vector3) -> bool:
 	if "_server_door_states" in world and (world._server_door_states as Dictionary).has(dname):
 		if bool((world._server_door_states as Dictionary)[dname]):
 			return true
-	for blk in _house_blockers():
-		if int(blk.get("city_building_index", -1)) == b_idx:
-			if world.has_method("_check_door_open"):
-				return bool(world._check_door_open(blk.get("door", null), blk))
-			return bool(blk.get("door_open", false))
+	_refresh_building_index()
+	if _city_blockers_cache.has(b_idx):
+		var blk: Dictionary = _city_blockers_cache[b_idx]
+		if world.has_method("_check_door_open"):
+			return bool(world._check_door_open(blk.get("door", null), blk))
+		return bool(blk.get("door_open", false))
 	return false
 
 # Resuelve el paso exacto de entrada/salida por puertas y de subida/bajada por
@@ -16209,7 +16214,34 @@ func _resolve_clock_tower_waypoint(b: Dictionary, cur: Vector3, goal: Vector3, c
 		return CT_ORIGIN + Vector3(0.4, 0.06, -5.0)
 	return goal
 
+# The opening is narrower than an outdoor grid cell. Cross it straight,
+# only from the same side room, never through the partition or from upstairs.
+func _breach_waypoint(gap: Dictionary, cur: Vector3, goal: Vector3, entering: bool) -> Vector3:
+	var center: Vector3 = gap.center
+	var out: Vector3 = gap.out
+	var along := (cur-center).dot(out)
+	var target := (goal-center).dot(out)
+	var across := absf(cur.z-center.z)
+	if cur.y > center.y+1. or goal.y > center.y+1. or absf(goal.z-center.z) > 1.1:
+		return Vector3.INF
+	if entering:
+		if along < -.5 or along > 9. or target > -.55 or across > 2.:
+			return Vector3.INF
+		if across > gap.half or along > 2.8:
+			return center + out * 1.75
+		return center + out * maxf(-1.45,target)
+	if along < -5. or target < .55 or across > .8:
+		return Vector3.INF
+	if across > gap.half or along < -1.8:
+		return center - out * 1.3
+	return center + out * minf(target,3.2)
+
 func _resolve_city_building_waypoint(b: Dictionary, cur: Vector3, goal: Vector3, b_idx: int, cur_in: bool, goal_in: bool) -> Vector3:
+	_refresh_building_index()
+	if cur_in != goal_in and _city_blockers_cache.has(b_idx) and _city_blockers_cache[b_idx].has("breach"):
+		var shortcut := _breach_waypoint(_city_blockers_cache[b_idx].breach,cur,goal,goal_in)
+		if shortcut.is_finite():
+			return shortcut
 	var def: Dictionary = CityBlock.BUILDINGS[b_idx]
 	var b_origin: Vector3 = CityExpansion.CENTER + (def["position"] as Vector3)
 	var yaw: float = float(def.get("yaw", 0.0))
@@ -16445,6 +16477,10 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 			return world.BARN_LAYOUT.inside_waypoint(cur, goal, hb)
 		if cur_in == goal_in:
 			continue
+		if dblk.has("breach"):
+			var shortcut := _breach_waypoint(dblk.breach,cur,goal,goal_in)
+			if shortcut.is_finite():
+				return shortcut
 		var bpos: Vector3 = dblk.get("pos", Vector3.ZERO)
 		if bool(dblk.get("barn_door_always_open", false)):
 			# Both barn gates are open. Choose the entrance on the actor's side
@@ -16642,7 +16678,11 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 		var hinge: Vector3 = def.get("door_position", Vector3(-0.85, 0.12, 6.08))
 		var door_size: Vector3 = def.get("door_size", Vector3(1.7, 2.8, 0.12))
 		var gap := {"edge": 2, "at": hinge.x + door_size.x * 0.5, "half": door_size.x * 0.5}
-		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect, [gap]):
+		var gaps := [gap]
+		if maxf(a.y,bpt.y) < 2.5 and _city_blockers_cache.has(i) and _city_blockers_cache[i].has("breach"):
+			var bay: Dictionary = _city_blockers_cache[i].breach
+			gaps.append({"edge":3, "at":bay.local_z, "half":bay.half})
+		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect, gaps):
 			return true
 	return false
 
@@ -16678,7 +16718,10 @@ func _house_wall_gaps(dblk: Dictionary, hb: Rect2) -> Array:
 		m = dw
 	if de < m:
 		edge = 1
-	return [{"edge": edge, "at": dp.x if (edge == 0 or edge == 2) else dp.y, "half": gap_half}]
+	var gaps := [{"edge": edge, "at": dp.x if (edge == 0 or edge == 2) else dp.y, "half": gap_half}]
+	if dblk.has("breach"):
+		gaps.append(dblk.breach)
+	return gaps
 
 func _seg2d_crosses_rect_wall(pa: Vector2, pb: Vector2, r: Rect2, gaps: Array) -> bool:
 	var c0 := r.position

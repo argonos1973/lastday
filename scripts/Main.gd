@@ -24,6 +24,7 @@ const SaveSystemScript = preload("res://scripts/SaveSystem.gd")
 const NPCControllerScript = preload("res://scripts/NPCController.gd")
 const LootContainerScript = preload("res://scripts/LootContainer.gd")
 const VillageArchitecture = preload("res://scripts/VillageArchitecture.gd")
+const WallSection = preload("res://scripts/WallSection.gd")
 const ItemScript = preload("res://scripts/Item.gd")
 const ItemThumbnail3DScript = preload("res://scripts/ItemThumbnail3D.gd")
 const AudioSystemScript = preload("res://scripts/AudioSystem.gd")
@@ -8346,33 +8347,40 @@ func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
 		_refresh_backpack_ui()
 
 func _is_water_drop_position(pos: Vector3) -> bool:
-	if west_terrain != null and WestTerrain.contains(pos):
-		return GameConst.wading_depth(self, pos, get_river_depth_at(pos)) > .02
-	if get_sea_depth_at(pos) <= .02 and get_river_depth_at(pos) <= .02:
-		return false
-	return not _pos_on_rowboat_deck(pos)
+	return is_finite(GameConst.water_contact_height(self, pos))
+
+# River depth includes the channel under fixed quays. Unlike a moving
+# hull, their planks already participate in the floor ray for pickups.
+func _deck_covers_water(pos: Vector3) -> bool:
+	if west_terrain != null and pos.x <= GameConst.WEST_SEAM and is_finite(WestTerrain.deck_height(pos)):
+		return true
+	return _pos_on_rowboat_deck(pos)
 
 # Dentro de la huella del casco y por encima de la linea de flotacion un drop
 # cae sobre la cubierta, no al agua (el raycast de suelo ignora prop_collision).
 func _pos_on_rowboat_deck(pos: Vector3) -> bool:
-	var boats := [lake_rowboat]
-	boats.append_array(east_boats.values())
-	for boat in boats:
+	if is_instance_valid(lake_rowboat) and lake_rowboat.deck_contains(lake_rowboat.to_local(pos)):
+		return true
+	for id in east_boats:
+		var boat = east_boats[id]
 		if is_instance_valid(boat) and boat.deck_contains(boat.to_local(pos)):
 			return true
 	return false
 
-func _play_water_drop_effect(pos: Vector3) -> void:
+func _play_water_drop_effect(pos: Vector3, shot := Vector3.ZERO) -> void:
+	if net != null and net.is_dedicated_server:
+		return
 	var splash_pos := pos
 	if has_method("get_river_surface_y_at"):
 		splash_pos.y = float(get_river_surface_y_at(pos))
 	if audio_system != null and audio_system.has_method("play_water_splash"):
 		audio_system.call("play_water_splash", splash_pos, true)
-	if player != null and is_instance_valid(player):
-		if player.has_method("_spawn_water_splash"):
-			player.call("_spawn_water_splash", splash_pos)
-		if player.has_method("_spawn_water_ripples"):
-			player.call("_spawn_water_ripples", splash_pos)
+	if is_instance_valid(player):
+		const Contact = preload("res://scripts/WaterContact.gd")
+		if shot.is_zero_approx():
+			Contact.splash(self, splash_pos)
+		else:
+			Contact.splash(self, splash_pos, .78, shot * 2., Contact.Source.ROUND)
 
 func _on_item_dropped(item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), broken: bool = false, spoilage: float = 0.0) -> void:
 	var source: Dictionary = {}
@@ -8426,7 +8434,10 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 	# objetos flotando al soltar en bordes de colina o sobre desniveles. En
 	# superficies elevadas (azotea/torre) además se recoloca en el mismo nivel
 	# si el punto cae por el hueco de la escalera o más allá del pretil.
-	if not _pos_on_rowboat_deck(pos):
+	# A throw that already hit open water must not snap sideways onto a
+	# nearby pier when the bed is more than two metres below the surface.
+	var splash := is_equal_approx(pos.y, GameConst.water_contact_height(self, pos))
+	if not splash:
 		pos = _settle_drop_pos(pos)
 		if item_name not in ["campfire", "shelter"]:
 			pos = _spread_overlapping_drop_pos(pos)
@@ -8456,7 +8467,7 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 		return
 	# A normal drop made over the lake or river is lost below the surface too;
 	# it must not become a recoverable pickup floating at ground height.
-	if _is_water_drop_position(pos):
+	if splash or _is_water_drop_position(pos):
 		_play_water_drop_effect(pos)
 		if net != null and net.is_connected and not net.is_host:
 			var water_drop_id := "water_drop_%d_%d" % [Time.get_ticks_msec(), randi() % 1000]
@@ -8547,7 +8558,7 @@ func _spawn_dropped_item_visual(drop_id: String, item_name: String, item_type: S
 	# dedicado no existen colliders de techos/torre: respetar la y resuelta por
 	# el cliente para no arrastrar drops de azoteas al terreno.
 	var render_drop: bool = net == null or not net.is_dedicated_server
-	if render_drop and not _pos_on_rowboat_deck(pos):
+	if render_drop:
 		pos = _settle_drop_pos(pos)
 	var visual_name := "Pickup_" + drop_id
 	var paths: Array = _get_drop_model_paths(item_name, item_type, pelt)
@@ -8745,7 +8756,7 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 	# o aterrizajes sobre colliders altos) — fijarla a la superficie real. En
 	# servidor dedicado no hay geometría de techos/ciudad, así que mantenemos la
 	# y que ya resolvió el cliente en `_on_item_dropped`.
-	if not _pos_on_rowboat_deck(pos) and (net == null or not net.is_dedicated_server):
+	if net == null or not net.is_dedicated_server:
 		pos = _settle_drop_pos(pos)
 	item_weight = clampf(item_weight, 0.0, 100.0)
 	item_quantity = clampi(item_quantity, 1, 999)
@@ -10278,13 +10289,17 @@ func _create_house(origin: Vector3, label: String, id_prefix: String, width: flo
 		blocker_idx = _register_wildlife_blocker(origin, max(half_w, half_d) + 2.0)
 		_create_house_overgrowth(origin, label, half_w, half_d)
 	var lot := VillageArchitecture.install(self, origin, label, id_prefix, collision_only)
+	var growth := []
 	if not collision_only:
 		# Preserve the old 24 wall UV offsets and door choice in the shared loot RNG.
 		for i in 48:
 			_world_rng.randf()
 		_create_house_entry_grass(origin, label, half_d)
 		_world_rng.randi()
+		var first := get_child_count()
 		_create_house_ivy(origin, label, half_w, half_d, height, lot.windows)
+		for i in range(first, get_child_count()):
+			growth.append(get_child(i))
 	# Link door to wildlife blocker so wolves can enter when door is open
 	if blocker_idx >= 0:
 		wildlife_blockers[blocker_idx]["door"] = lot.door
@@ -10293,6 +10308,8 @@ func _create_house(origin: Vector3, label: String, id_prefix: String, width: flo
 		wildlife_blockers[blocker_idx]["door_center"] = lot.entry + Vector3.RIGHT * .15
 		wildlife_blockers[blocker_idx]["door_out_dir"] = Vector2(0.0, 1.0)
 		wildlife_blockers[blocker_idx]["house_bounds"] = Rect2(origin.x - half_w - 0.3, origin.z - half_d - 0.5, width + 0.6, depth + 1.0)
+	if is_instance_valid(war_damage):
+		WallSection.house(self, id_prefix, origin, lot, wildlife_blockers[blocker_idx] if blocker_idx >= 0 else {}, growth)
 
 func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, half_d: float) -> void:
 	# Dense weeds hugging the wall bases — the houses read as abandoned.
@@ -10315,11 +10332,19 @@ func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, hal
 		# Keep the doorway and front path walkable.
 		if pos.z > origin.z and absf(pos.x - origin.x) < 1.6:
 			continue
+		# The final ground-cover pass reserves the shell plus its apron.
+		# Reuse the same draws outside it, in uneven banks along the ivy.
+		var along := pos.x if side < 2 else pos.z
+		var bank := .5 + .32 * sin(along * 1.67) + .18 * sin(along * 4.17 + origin.x)
+		if side < 2:
+			pos.z += (-1 if side == 0 else 1) * (.95 + bank * .82)
+		else:
+			pos.x += (-1 if side == 2 else 1) * (.78 + bank * .82)
 		pos.y = _get_ground_height(pos) + 0.02
 		var h := _world_rng.randf_range(0.18, 0.55)
 		var r := _world_rng.randf_range(0.22, 0.5)
 		var c := base_color.lerp(color_var, _world_rng.randf()).darkened(_world_rng.randf_range(0.0, 0.12))
-		_queue_grass_instance(pos, h, r, c)
+		_queue_grass_instance(pos, h * (.64 + bank * .63), r * 1.45, c)
 	# Light grass fill from house edge to 12 units
 	var grass_radius: float = max(half_w, half_d) + 2.0
 	for i in range(500):
@@ -16440,7 +16465,7 @@ func request_campfire_build(pos: Vector3, from_ground: bool) -> bool:
 	var ticket := _begin_inventory_change()
 	if not ticket:
 		return false
-	net.request_campfire_build.rpc_id(1, pos if _pos_on_rowboat_deck(pos) else _settle_drop_pos(pos), sources, ticket)
+	net.request_campfire_build.rpc_id(1, _settle_drop_pos(pos), sources, ticket)
 	if not await _finish_inventory_change(ticket):
 		return false
 	if not from_ground:
@@ -20254,6 +20279,10 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vecto
 			# facade and the closed doorway belong to the wall padding.
 			if not bounds.grow(0.45 + extra_margin).has_point(p) or bounds.grow(-0.45).has_point(p):
 				continue
+			if blocker.has("breach") and pos.y < 2.5:
+				var bay: Dictionary = blocker.breach
+				if absf(pos.x - bay.center.x) < 1.8 and absf(pos.z - bay.at) <= bay.half:
+					continue
 			if door_is_open and _bot_house_pos_ok(p, bounds, blocker_pos, blocker):
 				continue
 		else:
@@ -20468,6 +20497,11 @@ func _is_in_bot_house_nav(pos: Vector3, blocker: Dictionary) -> bool:
 	# en las 4 paredes salvo el puente recto del vano cuando la puerta está abierta.
 	if not bounds.grow(1.8).has_point(p):
 		return true
+	if blocker.has("breach"):
+		var bay: Dictionary = blocker.breach
+		# Each 2 m grid gets an entrance; real steps still need capsule clearance.
+		if bounds.grow(-.5).has_point(p) or (absf(pos.x - bay.center.x) <= 2.5 and absf(pos.z - bay.at) <= 1.05):
+			return true
 	var dc_closed := _blocker_door_center(blocker, blocker_pos, bounds)
 	var door_is_open := _check_door_open(blocker.get("door", null), blocker)
 	if not door_is_open:
@@ -20507,6 +20541,12 @@ func _is_in_bot_house_nav(pos: Vector3, blocker: Dictionary) -> bool:
 
 var _last_door_states: Dictionary = {}
 var _last_door_blockers_count := -1
+
+func invalidate_wall_routes() -> void:
+	# A save may restore many breaches in one frame. Refresh both grids once.
+	if bot_nav != null and _last_door_blockers_count != -1:
+		_last_door_blockers_count = -1
+		_refresh_nav_door_caches.call_deferred()
 
 func _refresh_nav_door_caches(force: bool = false) -> void:
 	var changed := force or _last_door_blockers_count != wildlife_blockers.size()
@@ -21034,6 +21074,10 @@ func _get_exact_ground_y(x: float, z: float, from_y: float = 500.0) -> float:
 	return analytic_y
 
 func _settle_drop_pos(pos: Vector3) -> Vector3:
+	# The ground ray excludes hulls. Preserve the occupied deck level, even
+	# for a restored pickup or a drop that didn't come from the inventory.
+	if _pos_on_rowboat_deck(pos):
+		return pos
 	# Resuelve la superficie real bajo un drop/crafteo. Si el punto cae sobre el
 	# hueco de la escalera de la torre, más allá de un pretil o sobre un collider
 	# de techo que aún no está registrado en física, el raycast devuelve un piso
@@ -21058,9 +21102,8 @@ func _settle_drop_pos(pos: Vector3) -> Vector3:
 				if g >= pos.y - 1.6 and g <= max_g:
 					return Vector3(px, g, pz)
 	# A missing deck/roof collider must not pull a saved drop downstairs.
-	# The coastal probe only returns the seabed, not elevated walkways.
 	var xz := Vector2(pos.x, pos.z)
-	if (net != null and net.is_dedicated_server) or _pos_on_rowboat_deck(pos) or Coast.BOUNDS.has_point(xz) \
+	if (net != null and net.is_dedicated_server) or Coast.BOUNDS.has_point(xz) \
 			or _is_near_house(pos, 1.4) or CityExpansion.near_building(pos, 1.4) \
 			or HighMountainZone._inside_military_base_compound(xz):
 		return pos
@@ -21082,7 +21125,7 @@ func _spread_overlapping_drop_pos(pos: Vector3) -> Vector3:
 			continue
 		if absf(epos.y - pos.y) < 1.0 and Vector2(epos.x - pos.x, epos.z - pos.z).length() < 0.32:
 			overlap_count += 1
-	if overlap_count <= 0:
+	if overlap_count <= 0 or _pos_on_rowboat_deck(pos):
 		return pos
 	var golden_angle := 2.39996323
 	for attempt in range(overlap_count, overlap_count + 12):
@@ -22903,19 +22946,12 @@ func _load_forest_tree_pack() -> void:
 			if sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 				sm.alpha_scissor_threshold = 0.4
-				# Godot bakes mipmaps for the leaf alpha texture assuming
-				# alpha-blend, so most mip levels end up with an average
-				# alpha below the scissor threshold. At any distance this
-				# makes the leaves vanish while the trunk stays, making
-				# trees look bald/dead far more often than intended.
-				# Disabling mipmaps for this material keeps full leaf
-				# coverage at all distances (small tradeoff: some texture
-				# aliasing/shimmer far away, but no more disappearing leaves).
-				sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 				var foliage := MaterialFactory.make_forest_foliage_material(sm)
 				if _city_gate.is_finite():
 					foliage.set_shader_parameter("pruned_gate", Vector2(_city_gate.x, _city_gate.z))
 				return foliage
+			if sm.resource_name == "Tree_Trunk_01":
+				return MaterialFactory.make_forest_bark_material(sm)
 			sm.roughness = 0.96
 			sm.metallic = 0.0
 			sm.albedo_color = sm.albedo_color * Color(0.88, 0.85, 0.78)
@@ -23834,6 +23870,7 @@ func _create_leafy_floor_ground() -> void:
 	_cached_leafy_material.set_shader_parameter("cut_water_channels", true)
 	_cached_leafy_material.set_shader_parameter("terrain_extent", MAP_EXTENT)
 	_cached_leafy_material.set_shader_parameter("water_channel_mask", _make_water_channel_mask())
+	VillageArchitecture.dress_ground(_cached_leafy_material,HOUSE_DATA.slice(0,_HOUSE_SHELL_LAYOUT.size()))
 	mesh_instance.material_override = _cached_leafy_material
 	add_child(mesh_instance)
 	# New southern terrain shares the forest material, without shifting the old water mask.
@@ -23846,6 +23883,7 @@ func _create_leafy_floor_ground() -> void:
 	extension.material_override = MaterialFactory.make_forest_ground_material().duplicate()
 	(extension.material_override as ShaderMaterial).set_shader_parameter("cut_water_channels", false)
 	(extension.material_override as ShaderMaterial).set_shader_parameter("coastal_transition", true)
+	VillageArchitecture.dress_ground(extension.material_override,SouthValley.HOMES)
 	extension.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(extension)
 	MountainRidge.draw_approaches(self, MAP_EXTENT, CityExpansion.SOUTH_LIMIT, extension.material_override, extension.position.y)

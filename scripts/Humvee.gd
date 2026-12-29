@@ -716,7 +716,7 @@ func _tyre_spray(delta: float) -> void:
 	_spray_wait -= delta
 	if _spray_wait > 0 or velocity.length_squared() < .25:
 		return
-	_spray_wait = .2
+	_spray_wait = PlayerController.WaterContact.TYRE_INTERVAL
 	var player := world.get("player") as PlayerController
 	if not is_instance_valid(player) or player.global_position.distance_squared_to(global_position)>75*75:
 		return
@@ -726,7 +726,8 @@ func _tyre_spray(delta: float) -> void:
 		var water := _water_level(p)
 		if water > p.y:
 			p.y = water
-			player._spawn_water_splash(p,strength,global_basis.x*signf(wheel.x)*3.0-velocity*.4,world)
+			var spray := global_basis.x*signf(wheel.x)*3.0-velocity*.4
+			PlayerController.WaterContact.splash(world,p,strength,spray,PlayerController.WaterContact.Source.TYRE,self)
 
 func _process(delta: float) -> void:
 	if armed:

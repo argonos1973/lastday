@@ -33,6 +33,9 @@ class World extends "res://scripts/Main.gd":
 		_register_vehicle(Truck.new(),ground_vehicles,"humvee_1",Vector3(37,.1,78),0)
 		war_damage = Damage.new()
 		add_child(war_damage)
+		_register_server_house_blockers()
+		for h in _HOUSE_SHELL_LAYOUT.slice(0,2):
+			_create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],true)
 		south_terrain = load(SouthTerrain.FILE)
 		south_sites = SouthSites.new()
 		south_sites._village.install(self,true)
@@ -208,6 +211,9 @@ func run() -> void:
 	world.war_damage.wear("tejeras_olmo",500)
 	world.war_damage.wear("tejeras_botica",World.Damage.WRECK_DAMAGE)
 	world.war_damage.strike(facade,impact,facade.basis.z)
+	world.war_damage.wear("house_1_breach",World.Damage.ROUND_DAMAGE * 3)
+	world.war_damage.wear("house_2_breach",World.Damage.ROUND_DAMAGE * 2)
+	world.war_damage.shatter("house_1",0,world.war_damage.glazing.house_1.global_position)
 	var fig := world.orchard_id
 	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
 	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
@@ -269,6 +275,13 @@ func run() -> void:
 	restarted.war_damage.strike(facade,impact,facade.basis.z)
 	check(not restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.is_empty(),
 		"Next hit completes the collapse after restart")
+	var breached := restarted.get_node("house_1_breach")
+	var worn := restarted.get_node("house_2_breach")
+	check(breached._blocker.has("breach") and breached._shapes.front().shape is ConcavePolygonShape3D
+		and restarted.war_damage.glazing.house_1.broken.has(0) and not worn._blocker.has("breach")
+		and not restarted.has_node("Collapse"),"Restart keeps independent masonry and window openings, silently")
+	restarted.war_damage.wear("house_2_breach",World.Damage.ROUND_DAMAGE)
+	check(worn._blocker.has("breach"),"Partial damage survived: the third round opens the second house")
 	var harvest := restarted._dropped_items.filter(func(d): return str(d.id).begins_with("fruit_"))
 	check(harvest.size() == 2 and harvest.all(func(d): return d.name == "Higo" and restarted.world_actions_by_id.has(d.id))
 		and absf(restarted.world_actions_by_id[fig].get_meta("fruit_ready_time") - ripe_at) < .001

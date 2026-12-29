@@ -3,6 +3,7 @@ const CENTER := Vector3(9,0,680)
 const SOUTH_LIMIT := GameConst.SOUTH_TERRAIN_END
 const ROAD_RING := Rect2(-40.0,-40.0,144.0,176.0) # local X/Z: world x=-31..113, z=640..816
 const BLOCK := preload("res://scripts/CityBlock.gd")
+const WallSection = preload("res://scripts/WallSection.gd")
 
 static func reserves_terrain(pos: Vector3, radius: float = 0.0) -> bool:
  # An open southern pass, then the new district. Existing inner terrain remains.
@@ -83,6 +84,8 @@ static func create(world: Node3D, server: bool) -> Node3D:
   world.wildlife_blockers[index]["city_building_index"]=i
   world.wildlife_blockers[index]["building_yaw"]=yaw
   world.wildlife_blockers[index]["house_bounds"]=Rect2(Vector2(building.global_position.x-footprint.x,building.global_position.z-footprint.y),footprint*2.0)
+  if not BLOCK.BUILDINGS[i].has("asset") and is_instance_valid(world.get("war_damage")):
+   WallSection.city(world,building,i,world.wildlife_blockers[index],server)
  await world.get_tree().process_frame
  preload("res://scripts/CityStreetscape.gd").create(world, server)
  await world.get_tree().process_frame

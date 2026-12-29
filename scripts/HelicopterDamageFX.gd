@@ -255,18 +255,29 @@ static func _dust_ring(root: Node3D, ground: Vector3, wreck: bool) -> void:
 	dust.position = root.to_local(ground)+Vector3.UP*.09
 	root.add_child(dust)
 
-static func spray(world: Node, point: Vector3) -> void:
+static func spray(world: Node, point: Vector3, direction := Vector3.DOWN) -> void:
+	const Contact = preload("res://scripts/WaterContact.gd")
+	if world.get("net") != null and world.net.is_dedicated_server:
+		return
+	var camera := world.get_viewport().get_camera_3d()
+	if camera and camera.global_position.distance_squared_to(point) > 340.*340.:
+		return
+	var travel := direction.slide(Vector3.UP)
+	Contact.splash(world,point,1.,travel * 2.,Contact.Source.CANNON)
 	var plume := _puff(world,point,"WaterPlume")
 	var jet: CPUParticles3D = plume.get_node("Smoke")
 	jet.name = "Jet"
-	jet.color = Color(.84,.94,1,.95)
+	jet.mesh = Contact.mist_mesh()
+	jet.particle_flag_align_y = true
+	jet.direction = (Vector3.UP + travel * .32).normalized()
+	jet.color = Color(.93,.98,1,.94)
 	jet.amount = 59
-	jet.spread = 10
-	jet.emission_sphere_radius = .19
-	jet.initial_velocity_min = 5.5
+	jet.spread = 15
+	jet.emission_sphere_radius = .12
+	jet.initial_velocity_min = 2.1
 	jet.initial_velocity_max = 16
-	jet.scale_amount_min = 1.1
-	jet.scale_amount_max = 2.03
+	jet.scale_amount_min = .42
+	jet.scale_amount_max = 1.31
 	jet.gravity = Vector3.DOWN*24
 	var mist := jet.duplicate() as CPUParticles3D
 	mist.name = "Crown"
@@ -279,32 +290,30 @@ static func spray(world: Node, point: Vector3) -> void:
 	mist.scale_amount_max = .96
 	mist.gravity = Vector3.DOWN*13
 	plume.add_child(mist)
-	var actor = world.get("player")
-	if is_instance_valid(actor) and actor.has_method("_spawn_water_ripples"):
-		actor._spawn_water_ripples(point,1.0,Vector3.ZERO,plume)
 	_report(plume,WATER,.96,-5,340,2.45)
 
 ## Dust and debris rolling out of a building as its roof comes down.
 static func collapse(world: Node, at: Vector3, reach: float) -> void:
-	var root := _puff(world,at+Vector3.UP*2.2,"Collapse")
+	var section := reach < 2.
+	var root := _puff(world,at+Vector3.UP*(1.2 if section else 2.2),"Collapse")
 	var cloud: CPUParticles3D = root.get_node("Smoke")
 	cloud.color = Color(.66,.60,.52,.9)
-	cloud.amount = 74
-	cloud.lifetime = 4.6
+	cloud.amount = 32 if section else 74
+	cloud.lifetime = 2.1 if section else 4.6
 	cloud.explosiveness = .82
 	cloud.emission_sphere_radius = reach*.62
 	cloud.direction = Vector3.UP
 	cloud.spread = 86
 	cloud.initial_velocity_min = 1.2
-	cloud.initial_velocity_max = 5.4
+	cloud.initial_velocity_max = 3.4 if section else 5.4
 	cloud.damping_min = .7
 	cloud.damping_max = 1.6
-	cloud.scale_amount_min = 3.2
-	cloud.scale_amount_max = 7.4
+	cloud.scale_amount_min = .9 if section else 3.2
+	cloud.scale_amount_max = 2.7 if section else 7.4
 	cloud.gravity = Wind.velocity(root.get_tree().current_scene,Wind.seconds())*.2+Vector3.UP*.24
-	_fragments(root,Vector3.UP,false,true)
-	_dust_ring(root,at,true)
-	_report(root,"res://assets/audio/building_collapse.wav",1.0,1,620,5.2)
+	_fragments(root,Vector3.UP,false,not section)
+	_dust_ring(root,at,not section)
+	_report(root,"res://assets/audio/building_collapse.wav",1.3 if section else 1.,-5 if section else 1,320 if section else 620,5.2)
 
 static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false) -> Node3D:
 	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")

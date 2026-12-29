@@ -5,6 +5,7 @@ class World extends Node3D:
 	var remote_players: Dictionary = {}
 	var puppet_animals: Dictionary = {}
 	func get_river_depth_at(_p: Vector3) -> float: return .2 if surface == "water" else 0.0
+	func get_sea_walk_depth_at(_p: Vector3) -> float: return 2. if surface == "sea" else 0.
 	func get_river_surface_y_at(_p: Vector3) -> float: return 0.0
 	func _is_player_in_house(_p: Vector3) -> bool: return surface == "wood"
 	func _is_on_road(_p: Vector3) -> bool: return surface == "road"
@@ -93,7 +94,25 @@ func run() -> void:
 	audio._play_remote_locomotion("p:901",Vector3(0,3,0),"run")
 	check(audio._remote_locomotion["p:901"].stream == audio.run_stream,"bridge above water does not play splashes")
 	audio._stop_remote_locomotion("p:901")
+	world.surface = "sea"
+	actor.is_dead = false
+	actor.is_crouching = false
+	for clip in ["swim", "motion/swim"]:
+		actor.position += Vector3.RIGHT * .1
+		audio._remote_actor_steps({}, "p:901", actor, clip, .05, actor.position, false)
+		check(audio._remote_locomotion.has("p:901") and audio._remote_locomotion["p:901"].stream == audio.water_footstep_splashes[0],
+			"Remote swimmer uses water audio: " + clip)
+	actor.rowing_boat = Node3D.new()
+	world.add_child(actor.rowing_boat)
+	actor.position += Vector3.RIGHT * .1
+	audio._remote_actor_steps({}, "p:901", actor, "swim", .05, actor.position, false)
+	check(audio._remote_locomotion.is_empty(), "Boarding stops the previous swim sound even before the new pose arrives")
+	actor.rowing_boat.free()
+	actor.rowing_boat = null
 	world.surface = "grass"
+	actor.position += Vector3.RIGHT * .1
+	audio._remote_actor_steps({}, "p:901", actor, "swim", .05, actor.position, false)
+	check(audio._remote_locomotion.is_empty(), "A stale swim tag on land cannot play water or dry steps")
 	for i in 100: audio._play_remote_locomotion("p:%d" % i, Vector3.ZERO,"walk")
 	check(audio._remote_locomotion.size() == AudioSystem.REMOTE_LOCOMOTION_POOL,"many nearby actors cannot grow the audio pool")
 	for key in audio._remote_locomotion.keys(): audio._stop_remote_locomotion(key)

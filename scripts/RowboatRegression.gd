@@ -68,6 +68,38 @@ func check(ok: bool, label: String) -> void:
 	if not ok:
 		errors += 1
 
+func _deck_landings(world: TestWorld, actor: PlayerScript, boat: TestBoat, deck: Vector3) -> void:
+	# The previous step moved the hull directly from shore to the lake centre.
+	await physics_frame
+	await physics_frame
+	var before := world._dropped_items.size()
+	actor.item_dropped.connect(world._on_item_dropped)
+	var shot_hits := []
+	var spray := []
+	for point: Vector3 in [deck, deck + boat.global_basis.x * 3.]:
+		var shot := preload("res://scripts/RifleProjectile.gd").new()
+		world.add_child(shot)
+		shot.global_position = point + Vector3.UP * 2.
+		shot.velocity = Vector3.DOWN * 150.
+		shot.impact.connect(func(body, p, _d, _n): shot_hits.append([body,p]))
+		shot.water_impact.connect(func(p): spray.append(p))
+		shot._physics_process(.03)
+		var unit: Dictionary = ItemScript.create("Piedra", "resource", .45).to_dict()
+		unit.flight_id = Time.get_ticks_usec()
+		actor.inventory.in_flight.append(unit)
+		await actor._spawn_thrown_item_physics(unit, Color.WHITE, false, point + Vector3.UP, Vector3.DOWN, Node3D.new())
+	check(shot_hits.size() == 1 and shot_hits[0][0] == boat and spray.size() == 1
+		and is_equal_approx(spray[0].y, world.get_river_surface_y_at(spray[0])),
+		"Only the shot beside the hull hits water: solid=%s spray=%s" % [shot_hits, spray])
+	check(world._dropped_items.size() == before + 1 and world._pos_on_rowboat_deck(world._dropped_items.back().pos)
+		and actor.inventory.in_flight.is_empty(),
+		"A thrown stone stays on the hull, not on the lake bed; a throw overboard sinks")
+	if not shot_hits.is_empty():
+		actor._recover_primitive_item(shot_hits[0][1], Vector3.UP, "Flecha de madera", "ammo_arrow", .05, 0.)
+		check(world._dropped_items.size() == before + 2 and world._pos_on_rowboat_deck(world._dropped_items.back().pos),
+			"A recovered arrow remains on deck")
+	actor.item_dropped.disconnect(world._on_item_dropped)
+
 func run() -> void:
 	var world := TestWorld.new()
 	root.add_child(world)
@@ -256,7 +288,11 @@ func run() -> void:
 	var fish_deck := boat.to_global(Vector3(0, BoatScript.STAND_Y, 0))
 	check(world._pos_on_rowboat_deck(fish_deck), "Deck drop position detected")
 	check(not world._is_water_drop_position(fish_deck), "Drops on deck are not lost to the water")
+	check(not is_finite(GameConst.water_contact_height(world, fish_deck)), "The deck masks water contacts at the landing point")
 	check(world._is_water_drop_position(fish_deck + Vector3(3, 0, 0)), "Drops beside the hull still splash")
+	check(is_zero_approx(GameConst.wading_depth(world, fish_deck, world.get_river_depth_at(fish_deck))),
+		"The deck stays dry even before the boarding snapshot arrives")
+	await _deck_landings(world, actor, boat, fish_deck)
 	var seen_text := {"t": "init"}
 	actor.prompt_changed.connect(func(t): seen_text["t"] = t)
 	actor._boat_prompt_shown = ""

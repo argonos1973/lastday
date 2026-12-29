@@ -3,7 +3,9 @@ class World extends Node3D:
 	var hud = null
 	var survivor_bot_mgr = null
 	var submerged := false
+	var at_sea := false
 	func get_river_depth_at(_point: Vector3) -> float: return 1.0 if submerged else 0.0
+	func get_sea_walk_depth_at(_point: Vector3) -> float: return 2.0 if at_sea else 0.0
 	func get_river_surface_y_at(_point: Vector3) -> float: return 0.5
 class Listener extends Node:
 	var origins: Array[Vector3] = []
@@ -157,13 +159,20 @@ func casing_contacts(scene: Node3D, actor: PlayerController) -> void:
 	effects.eject("rifle", Vector3(0, 1, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
 	await create_timer(1.2).timeout
 	check(contacts.size() == 4 and effects.voice_cursor == 3, "Cases reaching a riverbed do not make an underwater metal clink")
+	scene.submerged = false
+	scene.at_sea = true
+	effects.eject("m4", Vector3(0, 1, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
+	await create_timer(1.2).timeout
+	check(contacts.size() == 5 and effects.voice_cursor == 3, "No metallic landing on the seabed")
+	scene.at_sea = false
+	scene.submerged = true
 	floor_body.name = "WoodBridgeDeck"
 	floor_body.position.y = 1.0
 	await physics_frame
 	await physics_frame
 	effects.eject("rifle", Vector3(0, 2, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)
 	await create_timer(1.2).timeout
-	check(contacts.size() == 5 and effects.voice_cursor == 4 and contacts.back()[2],
+	check(contacts.size() == 6 and effects.voice_cursor == 4 and contacts.back()[2],
 		"A case on a bridge above a river still makes its dry landing sound")
 	for count in 100:
 		effects.eject("m4", Vector3(0, 2, 0), Vector3.FORWARD, Vector3.ZERO, no_bodies)

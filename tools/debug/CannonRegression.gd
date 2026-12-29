@@ -170,12 +170,32 @@ func _range(gun) -> void:
 	await _tap(gun,Vector2.ZERO)
 	check(damage.is_ruined(name_) and wall.collision_layer==0 and damage.marks.is_empty(),
 		"Remaining hit collapses the wall without floating scars")
+	await _masonry(gun)
 	check(world.TreeRegrowth.finish(world,id) and not world._felled_tree_positions.has(world._tree_mm_slot_key(tree)),
 		"Normal regrowth after a cannon hit")
 	if gun.road_vehicle:
 		check(gun.try_station(1) and gun.occupant==1 and not gun.gunner_id() and gun.try_exit(1),"Return to wheel and dismount")
 	else:
 		gun._return_to_parking()
+
+func _masonry(gun) -> void:
+	# An oblique shot into a real bay, without bypassing the vehicle trigger,
+	# flight or first-contact test. Keep the other range's line of fire clear.
+	var h: Array = world._HOUSE_SHELL_LAYOUT[1 if gun.road_vehicle else 0]
+	var origin := Vector3(gun.position.x+35,0,gun.position.z-32)
+	world._create_house(origin,h[0],h[1],h[4],h[5],h[6],true)
+	var at := origin + Vector3(-h[4]*.5,1.5,-.45)
+	var id: String = h[1]+"_breach"
+	var damage: Damage = world.war_damage
+	await physics_frame
+	for n in 3:
+		var hit := await _tap(gun,gun._bearing(gun.to_local(at)))
+		check(hit.get("body")==world.get_node(h[0]+" Left S0")
+			and damage.is_ruined(id)==(n==2),"%s chips the correct bay, round %d" % [gun.boat_id,n+1])
+	var query := PhysicsRayQueryParameters3D.create(at+Vector3.LEFT,at+Vector3.RIGHT,5)
+	check(world.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+		and damage.marks.is_empty() and not world.get_node(h[0]+" Door").is_open,
+		"Clear shot through breach, no floating scar, door still closed")
 
 func _active_trunk(gun: Truck) -> void:
 	# On a playable host, a nearby axe target has its own mesh and collider.

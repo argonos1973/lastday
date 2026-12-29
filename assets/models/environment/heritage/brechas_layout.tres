@@ -1,0 +1,11 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/lots = {
+"Mamposteria": [
+["Corte", Vector3(0.07,1.46,-0), Vector3(1.14,3.28,2.16)]
+],
+"Medianera": [
+["Corte", Vector3(0.07,1.46,-0), Vector3(1.14,3.28,2.16)]
+]
+}

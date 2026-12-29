@@ -302,6 +302,11 @@ func dock_access(world: CoastWorld) -> void:
 		"Pier is dry navigation above real sea depth for fish and boats")
 	check(world.get_sea_walk_depth_at(Vector3(510,0,697.5)) > .5,
 		"Water beside the gallery stays blocked to walking")
+	var beside := Vector3(510,C.WATER_Y,697.5)
+	check(not world._is_water_drop_position(gallery) and not is_finite(GameConst.water_contact_height(world,gallery)),
+		"An item dropped on the gallery stays dry, even with open sea below")
+	check(world._is_water_drop_position(beside) and is_equal_approx(GameConst.water_contact_height(world,beside), C.WATER_Y),
+		"An item dropped off the gallery still splashes")
 	check(world.east_rowboat._companion_dry(gallery) and not world.east_rowboat._companion_dry(Vector3(510,0,697.5)),
 		"El lobo distingue la pasarela seca del agua junto al muelle")
 	# La cápsula REAL del jugador necesita el mismo snap que la utilizada
@@ -392,6 +397,28 @@ func dock_access(world: CoastWorld) -> void:
 			break
 	check(reached_all and dry and player.position.y > .60,
 		"Real player reaches the berth on the gangways without swimming or sinking")
+	var before := world._dropped_items.size()
+	world._on_item_dropped("Piedra", "resource", .45, 1, 0., gallery)
+	world._on_item_dropped("Piedra", "resource", .45, 1, 0., beside)
+	check(world._dropped_items.size() == before + 1 and world.world_actions_by_id.has(world._dropped_items.back().id)
+		and world._dropped_items.back().pos.distance_to(gallery) < .15,
+		"Only the stone on the planks survives as a pickup at deck level")
+	# Launch from directly above each surface to exercise rigid body landings,
+	# not just the location test used by an ordinary inventory drop.
+	before = world._dropped_items.size()
+	player.item_dropped.connect(world._on_item_dropped)
+	for target: Vector3 in [gallery, beside]:
+		var stone: Dictionary = Item.create("Piedra", "resource", .45).to_dict()
+		stone.flight_id = Time.get_ticks_usec()
+		player.inventory.in_flight.append(stone)
+		await player._spawn_thrown_item_physics(stone, Color.WHITE, false, target + Vector3.UP * 1.5,
+			Vector3.DOWN, Node3D.new())
+	# The stone can roll after impact; check the supporting planks, not the launch X/Z.
+	var landed := world._dropped_items.slice(before)
+	var support := world.east_ground_hit(landed[0].pos) if landed.size() == 1 else {}
+	check(not support.is_empty() and support.collider.is_in_group("pier_walkway")
+		and absf(landed[0].pos.y - support.position.y) < .10 and player.inventory.in_flight.is_empty(),
+		"A thrown stone lands on the pier but sinks in the sea beside it")
 	world.player = previous_player
 	player.free()
 

@@ -35,9 +35,9 @@ func until(test: Callable, label: String, timeout_ms := 4000) -> bool:
 		await physics_frame
 	return check(test.call(), label)
 
-func _world(label: String, host: bool) -> Fixtures.TestWorld:
+func _world(label: String, host: bool, main_view: bool = host) -> Fixtures.TestWorld:
 	var view: Viewport = root
-	if not host:
+	if not main_view:
 		var client_view := SubViewport.new()
 		client_view.name = label + "Viewport"
 		client_view.own_world_3d = true

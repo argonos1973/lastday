@@ -8,6 +8,7 @@ var wind_velocity := Vector3.ZERO
 var max_distance := 150.0
 var collision_mask := 5
 var break_glass := false
+var firearm := false
 var excluded: Array[RID] = []
 var traveled := 0.0
 # Per-ammo ballistics: light fletched shafts bleed speed much faster than
@@ -87,11 +88,15 @@ func _physics_process(delta: float) -> void:
 			if global_position.y > surface_y and end.y <= surface_y:
 				var t := (global_position.y-surface_y)/maxf(.00001,global_position.y-end.y)
 				var water_point := global_position.lerp(end,t)
-				if float(world.get_river_depth_at(water_point)) > .02 or (custom_splash and world.has_method("get_sea_depth_at") and world.get_sea_depth_at(water_point) > .02):
+				var round_hit := firearm or break_glass
+				if float(world.get_river_depth_at(water_point)) > .02 or ((custom_splash or round_hit) and world.has_method("get_sea_depth_at") and world.get_sea_depth_at(water_point) > .02):
 					if custom_splash:
 						water_impact.emit(water_point)
 					elif world.has_method("_play_water_drop_effect"):
-						world._play_water_drop_effect(water_point)
+						if round_hit:
+							world._play_water_drop_effect(water_point, displacement.normalized())
+						else:
+							world._play_water_drop_effect(water_point)
 					if _prof: _prof_flush(); CombatProf.mark("proj.water_impact", _cpt)
 					queue_free()
 					return

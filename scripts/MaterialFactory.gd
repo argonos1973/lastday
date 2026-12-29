@@ -226,6 +226,7 @@ static func make_forest_ground_material() -> ShaderMaterial:
 	material.set_shader_parameter("leaf_albedo", load_texture(base + "diffuse_2k.jpg"))
 	material.set_shader_parameter("leaf_nhr", load_texture(base + "nor_rough_2k.webp"))
 	material.set_shader_parameter("soil_albedo", load_texture(POLY_ROCKY_TERRAIN_DIFF))
+	material.set_shader_parameter("yard_gravel", load_texture("res://assets/textures/dirt_road/gravel_ground_01.webp"))
 	material.set_shader_parameter("variation", forest_variation_texture())
 	var scans := "res://assets/external/polyhaven/forest_floor/forest_floor_"
 	material.set_shader_parameter("floor_albedo", load(scans + "diff_atlas_1k.webp"))
@@ -310,6 +311,15 @@ static func make_lake_rock_material(source: StandardMaterial3D, ground_y: float,
 	material.set_shader_parameter("shore_radii", size * .425)
 	material.set_shader_parameter("shore_yaw", deg_to_rad(yaw))
 	_mat_cache[key] = material
+	return material
+
+static func make_forest_bark_material(source: StandardMaterial3D) -> ShaderMaterial:
+	const PINE := "res://assets/models/environment/pines/pine_sapling_medium_pine_sapling_medium_bark_"
+	var material := ShaderMaterial.new()
+	material.shader = load("res://shaders/forest_bark.gdshader")
+	material.set_shader_parameter("trunk", source.albedo_texture)
+	material.set_shader_parameter("bark", load_texture(PINE + "diff_1k.png"))
+	material.set_shader_parameter("ridges", load_texture(PINE + "nor_gl_1k.png"))
 	return material
 
 static func make_forest_foliage_material(source: StandardMaterial3D) -> ShaderMaterial:

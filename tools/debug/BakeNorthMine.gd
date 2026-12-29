@@ -8,7 +8,9 @@ const SAMPLES := 2
 # the west side of face 02 if the last sign change is in column zero.
 const BASE := Vector3(-158,-61.25,-306)
 const SIZE := Vector3i(477,181,625)
-const SPUR := Rect2(-54,-59,108,65)
+# Rect2 excludes its far edge. Sample air all the way through the last
+# slice (z=6), or the solid default closes the yard in front of the portal.
+const SPUR := Rect2(-54,-59,108,66)
 
 static func bake(terrain, surface: Resource) -> void:
 	var noise := FastNoiseLite.new()

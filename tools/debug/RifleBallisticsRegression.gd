@@ -3,10 +3,15 @@ const Bullet = preload("res://scripts/RifleProjectile.gd")
 class World extends Node3D:
 	var distant_wall := false
 	var water := false
+	var sea := false
 	var splashes := 0
+	var course := Vector3.ZERO
 	func get_river_surface_y_at(_p): return 9.0
 	func get_river_depth_at(_p): return 2.0 if water else 0.0
-	func _play_water_drop_effect(_p): splashes += 1
+	func get_sea_depth_at(_p): return 4.0 if sea else 0.0
+	func _play_water_drop_effect(_p, ray := Vector3.ZERO):
+		splashes += 1
+		course = ray
 	func raycast_distant_props(a: Vector3, b: Vector3) -> Dictionary:
 		if distant_wall and a.z > -15.0 and b.z <= -15.0:
 			return {"position":a.lerp(b,(-15.0-a.z)/(b.z-a.z)),"normal":Vector3.BACK,"collider":self}
@@ -67,6 +72,14 @@ func run():
 	world.water=true;world.distant_wall=false
 	var wet=bullet(world);wet.velocity=Vector3(0,-100,0);wet._physics_process(.02)
 	check(wet.is_queued_for_deletion() and world.splashes==1,"Water stops the bullet and creates one splash")
+	world.water=false;world.sea=true
+	var salt=bullet(world)
+	salt.firearm=true
+	salt.velocity=Vector3(30,-100,0)
+	salt._physics_process(.02)
+	check(salt.is_queued_for_deletion() and world.splashes==2 and world.course.dot(salt.velocity.normalized())>.999,
+		"The sea stops a rifle round and the spray carries its incoming direction")
+	world.sea=false
 	var actor:=Actor.new();actor.name="Player";world.add_child(actor)
 	actor.camera=Camera3D.new();actor.add_child(actor.camera)
 	actor._camera_fov=55

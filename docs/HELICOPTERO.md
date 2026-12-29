@@ -154,10 +154,18 @@ termina primero, quedan los **cuatro troncos** de la tala normal.
 El &aacute;rbol tarda **72 horas reales** en volver a crecer. Tambi&eacute;n
 pueden caer los frutales y los pinos peque&ntilde;os que no admiten hacha.
 
-Las marcas en los edificios se conservan al reconectar. En **Las Tejeras**,
-cualquiera de los cinco edificios puede derrumbarse. Se pierde el techo y
-las camas, pero las provisiones sin recoger siguen entre los escombros.
-Fuera del pueblo los disparos dejan marcas sin derrumbar el edificio.
+Para abrir una **brecha** con el Apache o la torreta del Humvee, mira
+el edificio desde la puerta principal y ve al lateral izquierdo. Apunta
+al centro del tramo de muro de la planta baja, a la altura del pecho.
+Concentra **tres impactos** en una de las 12 casas o **cuatro** en uno de
+los 16 bloques de dos plantas de Ciudad. Puedes pasar entre los escombros
+sin abrir la puerta. El resto del edificio se mantiene en pie.
+
+En **Las Tejeras**, cualquiera de los cinco edificios puede derrumbarse
+por completo. Se pierden el techo y las camas, pero las provisiones sin
+recoger siguen entre los escombros. En otros muros los impactos dejan
+marcas. Las marcas, los cristales rotos, las brechas y el da&ntilde;o
+acumulado se conservan al reconectar y al cargar la partida.
 
 Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
 baja con toda la tripulaci&oacute;n y espera a que se pare el motor.

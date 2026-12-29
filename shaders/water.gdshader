@@ -196,12 +196,15 @@ void fragment() {
         vec2 n2 = texture(wave_field, carried.yx*vec2(.46,.26)+vec2(.37,.19+run*.083)).yx*2.0-1.0;
         vec2 micro = texture(water_noise_2,carried*vec2(.54,1.08)+vec2(run*.16,-TIME*.035)).xy*2.0-1.0;
         vec2 local = n1.xy*(.78+.22*n1.z)+n2*.50+micro*.38;
+        // Gravel beds split the current into broken, steeper standing waves.
+        // The carried detail travels through the stationary disturbance.
+        float riffle = (1.0-smoothstep(.16,.55,edge_dist))*smoothstep(-.24,.65,broad.z);
         river_slopes = (fdir*local.x + fperp*local.y)*(1.0-distant*.54)
-            *(.94+eddy*.73)+broad.xy*.28;
+            *(.82+eddy*.67+riffle*.51)+broad.xy*.26;
         vec2 lane = carried*vec2(.14,.57);
         river_patch = texture(foam_texture,lane).r;
         river_broken = texture(foam_texture,carried*vec2(.61,1.37)+vec2(.21+run*.09,.61)).r;
-        river_flecks = smoothstep(.51,.68,river_patch*.6+river_broken*.4+eddy*.14);
+        river_flecks = smoothstep(.49,.69,river_patch*.57+river_broken*.43+eddy*.17+riffle*.11);
         river_foam_uv = carried*vec2(.17,.24);
     }
     // ---- Lake breeze or coastal wind. Offset adjacent wavelengths slightly
@@ -308,12 +311,14 @@ void fragment() {
     optical_depth = min(optical_depth,40.0);
     // Green light travels further through the shallows. Absorption follows
     // the ray length so sand, stones and fish remain visible at close range.
-    vec3 extinction = mix(vec3(.59,.225,.41),vec3(.65,.173,.57),riv);
+    vec3 extinction = mix(vec3(.61,.235,.31),vec3(.62,.205,.39),riv);
     vec3 transmission = exp(-optical_depth*beers_law*extinction);
     float absorption = 1.0-exp(-water_depth*beers_law*.73);
     vec3 tint = mix(water_color,night_water_color,night_amount);
     vec3 shallow_tint = mix(shallow_color*.57,night_water_color,night_amount);
-    vec3 body_tint = mix(shallow_tint,tint,absorption)*(1.0+broad.y*.06);
+    float silt = riv*(1.-smoothstep(.4,1.6,water_depth))*(.48+.27*broad.z);
+    shallow_tint = mix(shallow_tint,shallow_tint*vec3(1.72,.88,.76),silt);
+    vec3 body_tint = mix(shallow_tint,tint,absorption)*(1.0+broad.y*.09);
     // Thin crests scatter more light than troughs, following the hull swell.
     body_tint = mix(body_tint,shallow_tint,sea_lift*(.42+.30*sea_state));
     ALBEDO = body_tint*(vec3(1.0)-transmission);
@@ -344,7 +349,7 @@ void fragment() {
             vec2 focus = bed.xz*.125+vec2(TIME*.013,-TIME*.009)+broad.xy*.016;
             float light_a = texture(wave_field,focus).a;
             float light_b = texture(wave_field,focus.yx*1.34+vec2(.03,-.014)*TIME).a;
-            float caustic = light_a+light_b-.44;
+            float caustic = light_a+light_b-.44 + 1.4*light_a*light_b;
             transmitted *= 1.0+caustic*caustic_mask*caustic_strength;
         }
     }
@@ -365,12 +370,16 @@ void fragment() {
     // still follow the same wind-driven swell that moves the hulls.
     float patch = mix(still_patch, river_patch, riv);
     float broken = mix(still_broken, river_broken, riv);
-    float contact = (1.0-smoothstep(.10,.55,water_depth))*smoothstep(.012,.065,water_depth);
-    float bank_foam = contact*mix(still_flecks*.20,river_flecks*.65,riv);
+    float contact = (1.0-smoothstep(.045,.32,water_depth))*smoothstep(.008,.055,water_depth);
+    float bank_foam = contact*mix(still_flecks*.42,river_flecks*.86,riv);
+    // The thin, aerated lip stays on the actual waterline, even around
+    // emergent rocks. Leave breaks in it rather than outlining every object.
+    float lip = 1.0-smoothstep(.008,.07,abs(water_depth-.064-.033*broad.z));
+    bank_foam += lip*smoothstep(.37,.64,patch*.68+broken*.32)*.5;
     float shoal = 1.0-smoothstep(.35,1.35,water_depth);
     float stream_foam = riv*(1.0-distant)*smoothstep(.04,.18,water_depth)
-        *river_flecks*smoothstep(.48,.67,patch)*smoothstep(.39,.60,broken)*(.27+shoal*.38);
-    float sea_foam = sea_ridge*smoothstep(.45,.66,patch)*smoothstep(.37,.62,broken)*.48;
+        *river_flecks*smoothstep(.42,.62,patch)*smoothstep(.34,.60,broken)*(.22+shoal*.58);
+    float sea_foam = sea_ridge*smoothstep(.41,.64,patch)*smoothstep(.34,.58,broken)*.68;
     float foam_on = mix(use_foam ? 1.0 : 0.0,1.0,riv*(use_river_flow ? 0.0 : 1.0));
     float foam = clamp(max(rotor_foam,max(sea_foam,bank_foam+stream_foam))*foam_on,0.0,1.0);
     if (foam > .005) {
@@ -378,7 +387,7 @@ void fragment() {
         float cells = riv > .999 ? 0.0 : texture(foam_detail_texture,still_foam_uv).r;
         if (riv > .001) { cells = mix(cells,texture(foam_detail_texture,river_foam_uv).r,riv); }
         float lace = 1.0-smoothstep(.045,.24,cells);
-        foam *= .35+.65*lace;
+        foam *= .29+.71*lace;
     }
     if (cascade > .001) {
         // Metres along the actual drop, not just the horizontal distance.
@@ -435,7 +444,7 @@ void light() {
     // Mobile uses a linear target before tone mapping. Keep reflections
     // resolved there, even after the 30 Hz stream is downsampled to 4:2:0.
     float flash = glint*glint;
-    float shine = flash*(3.25+4.0*flash) + haze*haze*.27;
+    float shine = flash*(3.05+4.0*flash) + haze*haze*.21;
     if (!OUTPUT_IS_SRGB) { shine *= 1.65; }
     // Only the brightest, sunlit parts of a crest approach white.
     float peak = max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b));

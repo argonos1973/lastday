@@ -7,11 +7,12 @@ const WRECK_DAMAGE := 260.0
 enum Kind { MASONRY, TIMBER, METAL, GROUND }
 const SIZES := [1.5,1.35,1.15,3.1]
 const WORDS := {
-	Kind.METAL: ["fuel","tank","hangar","freight","container","ferreramill","control","lamp","light","bus","aircraft","mast","antenna"],
-	Kind.TIMBER: ["roadhouse","cabin","lodge","barn","hut","pier","dock","walk","shelter","porch","flightcrew","refug","pole","post","plank","granero","leñera"],
+	Kind.METAL: ["fuel","tank","hangar","freight","container","ferreramill","control","lamp","light","bus","aircraft","mast","antenna","metal","barrel","vehicle","car_","bidon"],
+	Kind.TIMBER: ["roadhouse","cabin","lodge","barn","hut","pier","dock","walk","shelter","porch","flightcrew","refug","pole","post","plank","granero","leñera","wood","madera","tree","arbol","forestcol","tronco","fence","door","puerta"],
 	Kind.GROUND: ["floor_","ground","terrain","massif","ridge","beach","playa","seabed","hill","valley","mainland","foothill","riverbed"],
 }
 const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
+const WallSection = preload("res://scripts/WallSection.gd")
 var world: Node
 var marks: Array = []
 var ruined := {}
@@ -58,7 +59,7 @@ func register(id: String, root: Node3D, strength: float, on_ruin: Callable) -> v
 	_sites[id] = {"root":root,"strength":strength,"ruin":on_ruin}
 	root.set_meta(&"war_site",id)
 	if ruined.has(id):
-		on_ruin.call(false)
+		_apply_ruin(id,false)
 
 func is_ruined(id: String) -> bool:
 	return ruined.has(id)
@@ -73,15 +74,21 @@ func shot_near_glass(origin: Vector3, direction: Vector3, reach: float) -> bool:
 			return true
 	return false
 
-func shatter(id: String, index: int, point: Vector3) -> void:
-	if not _authority or not is_instance_valid(glazing.get(id)) or glazing[id].broken.has(index):
+func shatter(id: String, index: int, point: Vector3, incoming := Vector3.BACK, face := 0) -> void:
+	if not _authority or not is_instance_valid(glazing.get(id)):
 		return
-	_break_pane(id,index,point)
-	_publish(func(peer): _break_pane.rpc_id(peer,id,index,point))
+	var glass: WindowGlass = glazing[id]
+	if index < 0 or index >= glass.plan.panes.size() or glass.broken.has(index):
+		return
+	# Local coordinates keep the hit on a moving windscreen or hinged door.
+	var local := glass.to_local(point)
+	var direction := glass.global_basis.inverse() * incoming
+	_break_pane(id,index,local,direction,face)
+	_publish(func(peer): _break_pane.rpc_id(peer,id,index,local,direction,face))
 	preload("res://scripts/CannonStrike.gd").save_soon(world)
 
 @rpc("authority","reliable")
-func _break_pane(id: String, index: int, point: Vector3) -> void:
+func _break_pane(id: String, index: int, local: Vector3, direction: Vector3, face: int) -> void:
 	var gone: Array = shattered.get_or_add(id,[])
 	if index in gone:
 		return
@@ -91,7 +98,7 @@ func _break_pane(id: String, index: int, point: Vector3) -> void:
 	if is_instance_valid(glass):
 		glass.apply([index])
 		if _canvas!=null:
-			WindowGlass.play_break(world,point)
+			glass.play_break(world,index,local,direction,face)
 
 func _restore_glass(state: Dictionary) -> void:
 	for id in state:
@@ -105,6 +112,10 @@ func _restore_glass(state: Dictionary) -> void:
 			glazing[id].apply(gone)
 
 static func surface(collider: Node, normal: Vector3) -> Kind:
+	if collider == null:
+		return Kind.GROUND if normal.y > .55 else Kind.MASONRY
+	if collider.has_method("apply_hull_damage"):
+		return Kind.METAL
 	var node := collider
 	var label := ""
 	for i in 4:
@@ -121,9 +132,12 @@ static func surface(collider: Node, normal: Vector3) -> Kind:
 			return kind
 	return Kind.GROUND if normal.y > .8 and not collider.is_in_group("prop_collision") else Kind.MASONRY
 
-func _site_of(collider: Node) -> String:
+func _site_of(collider: Node, point: Vector3, normal: Vector3) -> String:
 	var node := collider
 	while node != null and node != world:
+		if node.has_meta(&"wall_section"):
+			var bay: WallSection = node.get_meta(&"wall_section")
+			return bay.get_meta(&"war_site") if bay.takes_hit(point,normal) else ""
 		if node.has_meta(&"war_site"):
 			return node.get_meta(&"war_site")
 		node = node.get_parent()
@@ -132,20 +146,21 @@ func _site_of(collider: Node) -> String:
 func strike(collider: Node3D, point: Vector3, normal: Vector3, _direction := Vector3.ZERO) -> void:
 	if not _authority or not point.is_finite() or not normal.is_finite():
 		return
-	var id := _site_of(collider)
+	if collider is WindowGlass:
+		return # No masonry damage or floating decal in the new opening.
+	var id := _site_of(collider,point,normal)
 	if not id.is_empty() and not ruined.has(id):
 		wear(id,ROUND_DAMAGE)
 		if ruined.has(id):
 			return
-	if collider is WindowGlass:
-		return # No masonry decal floating in the new opening.
 	var kind := surface(collider,normal)
-	var size: float = _fit(point,normal,SIZES[kind]*randf_range(.86,1.14),kind)
+	var variation := float(hash(point) % 1009) / 1009.
+	var size: float = _fit(point,normal,SIZES[kind]*lerpf(.86,1.14,variation),kind)
 	for i in range(maxi(0,marks.size()-60),marks.size()):
 		# Repeated hits deepen the first scar; stacked quads only shimmer.
 		if marks[i][5] == id and marks[i][0].distance_squared_to(point) < pow(size*.22,2):
 			return
-	_place([point,normal,size,kind,randf()*TAU,id])
+	_place([point,normal,size,kind,variation*TAU,id])
 
 func wear(id: String, amount: float) -> void:
 	if not _authority or ruined.has(id) or not _sites.has(id):
@@ -162,7 +177,10 @@ func wear(id: String, amount: float) -> void:
 func blast(point: Vector3, radius: float) -> void:
 	for id in _sites:
 		var root: Node3D = _sites[id].root
-		if is_instance_valid(root) and not ruined.has(id) and root.global_position.distance_to(point) < radius+7.0:
+		if not is_instance_valid(root) or ruined.has(id):
+			continue
+		var reach := float(root.get_meta(&"war_reach")) if root is WallSection else 7.0
+		if root.global_position.distance_to(point) < radius+reach:
 			wear(id,WRECK_DAMAGE)
 
 func _bury(id: String) -> void:
@@ -237,13 +255,19 @@ func _ruin(id: String, live: bool) -> void:
 		return
 	ruined[id] = true
 	shattered.erase(id)
+	_apply_ruin(id,live)
+
+# The collapse RPC can overtake the lot's construction on a joining client.
+# Remove its marks when the real wall exists, even on a silent restore.
+func _apply_ruin(id: String, live: bool) -> void:
 	var site: Dictionary = _sites.get(id,{})
 	if site.is_empty() or not is_instance_valid(site.root):
 		return
 	var root: Node3D = site.root
 	# A tall gable may be farther from its origin than the next building.
 	var reach: float = root.get_meta(&"war_reach",6.0)
-	marks = _oldest_first().filter(func(mark): return mark[5] != id)
+	marks = _oldest_first().filter(func(mark):
+		return mark[5] != id and not (root is WallSection and root.takes_hit(mark[0],mark[1])))
 	_next = 0
 	_redraw()
 	site.ruin.call(live)

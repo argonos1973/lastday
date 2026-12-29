@@ -6,6 +6,7 @@ const LAYOUT = preload("res://assets/models/environment/glazing.res")
 const LAYER := 1 << 27
 const SOUND := "res://assets/audio/glass_shatter.wav"
 const LINKS := &"glazing"
+const Cut = preload("res://scripts/WallCut.gd")
 var site: String
 var plan: Dictionary
 var broken := {}
@@ -19,6 +20,9 @@ var _hull := false
 var _walls: Array[StaticBody3D] = []
 static var _clear: StandardMaterial3D
 static var _glint: StandardMaterial3D
+static var _chip: Mesh
+static var _fracture: Shader
+static var _recording: AudioStream
 
 static func install(world, body: Node3D, id: String, model: String, display: Node3D,
 		at := Vector3.ZERO, fit := Vector3.ONE) -> WindowGlass:
@@ -81,19 +85,19 @@ static func contact(hit: Dictionary, direction: Vector3) -> void:
 	for glass: WindowGlass in ([body] if body is WindowGlass else body.get_meta(LINKS)):
 		if not is_instance_valid(glass) or glass.is_queued_for_deletion():
 			continue
-		var index := glass._find_pane(hit.position,direction,body==glass)
-		if index<0:
+		var pane := glass._find_pane(hit.position,direction,body==glass)
+		if pane.is_empty():
 			continue
-		glass._damage.shatter(glass.site,index,hit.position)
+		glass._damage.shatter(glass.site,pane.index,pane.point,direction,pane.face)
 		# Vehicle health still belongs to the hull, not a separate damage target.
 		hit.collider = glass.get_parent() if glass._hull else glass
 		return
 
-func _find_pane(point: Vector3, direction: Vector3, on_sheet: bool) -> int:
+func _find_pane(point: Vector3, direction: Vector3, on_sheet: bool) -> Dictionary:
 	var a := to_local(point-direction*.012)/_fit
 	var b := to_local(point+direction*(.025 if on_sheet else .62))/_fit
 	var best := INF
-	var index := -1
+	var nearest := {}
 	for i in plan.panes.size():
 		var pane: Dictionary = plan.panes[i]
 		if broken.has(i) or pane.bounds.grow(.002).intersects_segment(a,b)==null:
@@ -103,8 +107,8 @@ func _find_pane(point: Vector3, direction: Vector3, on_sheet: bool) -> int:
 			var cut = Geometry3D.segment_intersects_triangle(a,b,points[j],points[j+1],points[j+2])
 			if cut!=null and a.distance_squared_to(cut)<best:
 				best = a.distance_squared_to(cut)
-				index = i
-	return index
+				nearest = {"index":i,"point":to_global(cut*_fit),"face":j}
+	return nearest
 
 func apply(indices: Array) -> void:
 	var changed := false
@@ -237,66 +241,121 @@ func _piece(source: CollisionShape3D, low: Vector3, high: Vector3) -> void:
 func _cut_faces(source: CollisionShape3D, hole: AABB) -> void:
 	var original := source.shape as ConcavePolygonShape3D
 	var triangles := original.get_faces()
-	var kept := PackedVector3Array()
-	var cut := false
-	for j in range(0,triangles.size(),3):
-		var bounds := AABB(triangles[j],Vector3.ZERO).expand(triangles[j+1]).expand(triangles[j+2])
-		var inside := triangles.slice(j,j+3)
-		if not bounds.intersects(hole):
-			kept.append_array(inside)
-			continue
-		cut = true
-		for axis: Vector3 in [Vector3.UP,Vector3.DOWN,Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]:
-			if inside.size()<3:
-				break
-			var plane := Plane(axis,hole.get_center()+axis*hole.size*.5)
-			var outside := Geometry3D.clip_polygon(inside,-plane)
-			for i in range(2,outside.size()):
-				kept.append_array(PackedVector3Array([outside[0],outside[i-1],outside[i]]))
-			inside = Geometry3D.clip_polygon(inside,plane)
-	if cut:
+	var kept := Cut.faces(triangles,hole)
+	if kept != triangles:
 		var shell := ConcavePolygonShape3D.new()
 		shell.backface_collision = original.backface_collision
 		shell.set_faces(kept)
 		source.shape = shell
 
-static func play_break(world: Node3D, point: Vector3) -> void:
+static func prepare_break() -> void:
+	if _glint != null:
+		return
+	_recording = load(SOUND)
+	_fracture = load("res://shaders/glass_fracture.gdshader")
+	_chip = load("res://assets/models/props/glass_chip.obj")
+	_glint = StandardMaterial3D.new()
+	_glint.albedo_color = Color(.74,.94,.99,.55)
+	_glint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glint.roughness = .06
+	_glint.metallic_specular = .92
+	_glint.emission_enabled = true
+	_glint.emission = Color(.09,.12,.15)
+
+static func warm_fracture(holder: Node3D) -> void:
+	prepare_break()
+	var sample := MeshInstance3D.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = _fracture
+	sample.mesh = QuadMesh.new()
+	sample.material_override = mat
+	sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(sample)
+
+## The fracture is confined to the original triangles. Even raked tower
+## glazing and curved windscreens keep their outline as the cracks spread.
+func _crack(index: int, local: Vector3, face: int) -> Vector3:
+	var points: PackedVector3Array = plan.panes[index].faces
+	var a := (points[face+1]-points[face])*_fit
+	var b := (points[face+2]-points[face])*_fit
+	var normal := a.cross(b).normalized()
+	var u := a.normalized().rotated(normal, float(hash(local) % 631)*.01)
+	var v := normal.cross(u)
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	var vertices := PackedVector3Array()
+	var coords := PackedVector2Array()
+	var radius := .01
+	for i in range(0,points.size(),3):
+		# Draw the struck skin only, not the bevels or the far side.
+		var p := (points[i+1]-points[i])*_fit
+		var q := (points[i+2]-points[i])*_fit
+		if p.cross(q).normalized().dot(normal) < .3:
+			continue
+		for j in range(i,i+3):
+			var vertex := points[j]*_fit
+			var delta := vertex-local
+			vertices.append(vertex)
+			coords.append(Vector2(delta.dot(u),delta.dot(v)))
+			radius = maxf(radius,delta.length())
+	data[Mesh.ARRAY_VERTEX] = vertices
+	data[Mesh.ARRAY_TEX_UV] = coords
+	var sheet := ArrayMesh.new()
+	sheet.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
+	var mat := ShaderMaterial.new()
+	mat.shader = _fracture
+	mat.set_shader_parameter("radius",radius)
+	var web := MeshInstance3D.new()
+	web.name = "GlassFracture"
+	web.mesh = sheet
+	web.material_override = mat
+	web.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(web)
+	var fall := web.create_tween()
+	fall.tween_method(func(t: float): mat.set_shader_parameter("age",t),0.,1.,.24)
+	fall.tween_callback(web.queue_free)
+	return normal
+
+func play_break(world: Node3D, index: int, local: Vector3, direction: Vector3, face: int) -> void:
+	var point := to_global(local)
 	var ear := world.get_viewport().get_camera_3d()
 	if ear!=null and ear.global_position.distance_squared_to(point)>85*85:
 		return
+	prepare_break()
 	var sound := AudioStreamPlayer3D.new()
 	sound.name = "ShatteringGlass"
-	sound.stream = load(SOUND)
+	sound.stream = _recording
 	sound.bus = AudioSystem.exterior_bus()
 	sound.unit_size = 12
 	sound.max_distance = 85
-	sound.pitch_scale = randf_range(.94,1.06)
+	sound.pitch_scale = .94 + float(hash(local) % 121) * .001
 	world.add_child(sound)
 	sound.global_position = point
 	sound.finished.connect(sound.queue_free)
 	sound.play()
+	if ear!=null and ear.global_position.distance_squared_to(point)>48*48:
+		return
+	var normal := _crack(index,local,face)
+	if normal.dot(direction) < 0:
+		normal = -normal
 	var chips := CPUParticles3D.new()
+	chips.name = "GlassSpray"
 	chips.one_shot = true
 	chips.amount = 62
-	chips.explosiveness = .81
+	chips.explosiveness = .9
 	chips.lifetime = .82
-	chips.direction = Vector3.UP
-	chips.spread = 125
-	chips.initial_velocity_min = .8
-	chips.initial_velocity_max = 3.8
+	chips.direction = (global_basis*(direction.normalized()+normal*.36)).normalized()
+	chips.spread = 75
+	chips.particle_flag_rotate_y = true
+	chips.initial_velocity_min = .45
+	chips.initial_velocity_max = 5.2
+	chips.gravity = Vector3.DOWN*10.8
 	chips.angular_velocity_max = 920
 	chips.angular_velocity_min = -820
 	chips.angle_min = -180
 	chips.angle_max = 180
 	chips.scale_amount_min = .22
-	chips.mesh = load("res://assets/models/props/glass_chip.obj")
-	if _glint==null:
-		_glint = StandardMaterial3D.new()
-		_glint.albedo_color = Color(.74,.94,.99,.68)
-		_glint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_glint.roughness = .06
-		_glint.emission_enabled = true
-		_glint.emission = Color(.18,.24,.29)
+	chips.mesh = _chip
 	chips.material_override = _glint
 	chips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sound.add_child(chips)

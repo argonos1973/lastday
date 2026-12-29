@@ -52,7 +52,7 @@ static func wading_depth(world: Node, feet: Vector3, channel_depth: float) -> fl
 	# The channel query uses X/Z only; a deck above the water is dry.
 	if world.has_method("get_river_surface_y_at"):
 		var clearance := feet.y - float(world.get_river_surface_y_at(feet))
-		if clearance > WATERLINE_CLEARANCE:
+		if clearance > WATERLINE_CLEARANCE or (clearance > 0.0 and _on_deck(world, feet)):
 			return 0.0
 		# Low pier boards need the physical support check. Lowering the
 		# general threshold would also hide immersion on uneven river banks.
@@ -60,6 +60,23 @@ static func wading_depth(world: Node, feet: Vector3, channel_depth: float) -> fl
 				and world.get_sea_depth_at(feet) > .02 and world.get_sea_walk_depth_at(feet) <= .02:
 			return 0.0
 	return channel_depth
+
+static func _on_deck(world: Node, point: Vector3) -> bool:
+	return world.has_method("_deck_covers_water") and world._deck_covers_water(point)
+
+## Use the same exposed surface for footsteps, splashes and dropped objects.
+static func water_contact_height(world: Node, point: Vector3) -> float:
+	if world == null or not world.has_method("get_river_surface_y_at"):
+		return NAN
+	var depth: float = world.get_river_depth_at(point) if world.has_method("get_river_depth_at") else 0.
+	if depth <= .02 and world.has_method("get_sea_walk_depth_at"):
+		depth = world.get_sea_walk_depth_at(point)
+	if depth <= .02:
+		return NAN
+	var surface: float = world.get_river_surface_y_at(point)
+	if point.y > surface and _on_deck(world, point):
+		return NAN
+	return surface
 
 const CAMPFIRE_INPUTS := {"Tronco": 2, "Palo": 1}
 const CAMPFIRE_MATCH_SECONDS := 1.5

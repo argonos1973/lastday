@@ -48,9 +48,18 @@ void fragment() {
 		shape = mix(shape, arm * (1.0 - smoothstep(.68, 1.0, abs(across))), breadth * .82);
 		shape *= mix(1., smoothstep(.10, .61, lane + eddy.z * .38 + (1.-abs(across)) * .25), breadth);
 	}
-	ALBEDO = mix(vec3(.16, .43, .43), vec3(1.05, 1.11, 1.12), bubbles);
+	// A thin pressure wave precedes each foamy wake arm. The two slopes
+	// face opposite sides of the trail, catching light as the hull turns.
+	float front = across + eddy.y * .55 + (fine.r - .5) * .31;
+	float ridge = 1. - smoothstep(.02, .23, abs(front));
+	float live = (1. - smoothstep(.1,.83,tint.g)) * tint.r * tint.b;
+	vec3 across_dir = normalize(dFdx(water_position) * dFdy(UV.y) - dFdy(water_position) * dFdx(UV.y) + vec3(.000001));
+	vec3 slope = across_dir * front * ridge * live * 3.5 + vec3(fine.x-.5, 0., fine.y-.5) * .33;
+	NORMAL = mat3(VIEW_MATRIX) * normalize(vec3(0.,1.,0.) + slope);
+	bubbles = min(1., bubbles * (.73 + .52 * lace) + ridge * live * (.34 + fine.z * .32));
+	ALBEDO = mix(vec3(.12, .34, .36), vec3(.95, 1.04, 1.06), bubbles);
 	BACKLIGHT = ALBEDO * .19;
 	ROUGHNESS = mix(.22, .62, bubbles);
 	SPECULAR = .36;
-	ALPHA = shape * tint.a * (.15 + .85 * bubbles);
+	ALPHA = shape * tint.a * (.10 + .90 * bubbles);
 }

@@ -1,15 +1,30 @@
 extends "res://tools/debug/HelicopterNetworkRegression.gd"
-## One authoritative rifle shot, two subscribers and a late join. Run again
+## Authoritative glass and wall hits, two subscribers and a late join. Run again
 ## with --websocket. No aircraft nearby to trigger the vehicle broad phase.
 const Field = preload("res://scripts/Airfield.gd")
 const Damage = preload("res://scripts/WarDamage.gd")
 const TARGET := Vector3(.8,17.45,-6.56)
 const FROM := TARGET+Vector3.FORWARD*5
+const BAY := "house_1_breach"
 
 func _damage(world: Node) -> void:
 	world.war_damage = Damage.new()
 	world.war_damage.name = "WarDamage"
 	world.add_child(world.war_damage)
+
+func _house(world: Node) -> void:
+	var h: Array = world._HOUSE_SHELL_LAYOUT[0]
+	if not world.net.is_dedicated_server:
+		world._cover_ground = world.CoverSurface.new()
+	world._create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],world.net.is_dedicated_server)
+
+func _open_bay(world: Node, live: bool) -> void:
+	var bay := world.get_node(BAY) as Node3D
+	var point := bay.global_position+Vector3.UP
+	var ray := PhysicsRayQueryParameters3D.create(point+Vector3.LEFT,point+Vector3.RIGHT,5)
+	check(world.war_damage.marks.is_empty() and world.has_node("Collapse")==live and bay.has_node("Mamposteria")
+		and world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),
+		"Replicated breach without stale scars or replay on "+world.name)
 
 func _exercise() -> void:
 	var server := _world("Host",true)
@@ -28,6 +43,7 @@ func _exercise() -> void:
 		port = peer.host.get_local_port()
 	server.multiplayer.multiplayer_peer = server.net.peer
 	_damage(server)
+	_house(server)
 	Field.control(server,true,Vector3.ZERO,true)
 	var shooter := _world("Shooter",false)
 	var witness := _world("Observer",false)
@@ -35,6 +51,9 @@ func _exercise() -> void:
 		if not await _connect_peer(client,server,port):
 			return
 		_damage(client)
+		# The observer is still building this district when the wall falls.
+		if client == shooter:
+			_house(client)
 		Field.control(client,false,Vector3.ZERO,true)
 	var host: Damage = server.war_damage
 	if not await until(func(): return host._subscribers.size()==2,"Both subscribed"):
@@ -52,8 +71,19 @@ func _exercise() -> void:
 		return
 	net.player_shot_rifle.rpc_id(1,id,FROM+Vector3.FORWARD*7,Vector3.BACK)
 	shooter.war_damage.shatter("LinceControl",2,FROM)
+	shooter.war_damage.wear(BAY,500.)
 	await create_timer(.14).timeout
-	check(host.shattered.is_empty() and shooter.war_damage.shattered.is_empty(),"No arbitrary client damage or remote muzzle")
+	check(host.shattered.is_empty() and shooter.war_damage.shattered.is_empty()
+		and not shooter.war_damage.is_ruined(BAY) and not host.is_ruined(BAY),"No arbitrary client damage or remote muzzle")
+	var source: WindowGlass = host.glazing.LinceControl
+	var probe := PhysicsRayQueryParameters3D.create(FROM,TARGET+Vector3.BACK,WindowGlass.LAYER)
+	var entry := server.get_world_3d().direct_space_state.intersect_ray(probe)
+	if not check(entry.get("collider")==source,"Measured point on raked glass"):
+		return
+	# As on a moving windscreen, one observer has a more recent transform.
+	var moved: WindowGlass = witness.war_damage.glazing.LinceControl
+	moved.get_parent().rotate_y(.4)
+	moved.get_parent().position.x += .7
 	net.player_shot_rifle.rpc_id(1,id,FROM,Vector3.BACK)
 	if not await until(func(): return witness.war_damage.shattered.has("LinceControl") and shooter.war_damage.shattered.has("LinceControl"),"Validated shot reached both clients"):
 		return
@@ -62,15 +92,38 @@ func _exercise() -> void:
 	for client in [shooter,witness]:
 		check(client.war_damage.shattered==host.shattered and client.has_node("ShatteringGlass")
 			and client.war_damage.glazing.LinceControl.broken.size()==1,"One local shatter on "+client.name)
+		var pane: WindowGlass = client.war_damage.glazing.LinceControl
+		var spray := client.get_node_or_null("ShatteringGlass/GlassSpray") as CPUParticles3D
+		check(spray!=null and pane.to_local(spray.global_position).distance_to(source.to_local(entry.position))<.005
+			and spray.direction.dot(pane.global_basis*source.global_basis.inverse()*Vector3.BACK)>.94,
+			"Shards follow the entry point and shot in pane coordinates on "+client.name)
+	var wall := server.get_node("Casa abandonada 1 Left S0") as StaticBody3D
+	var hit: Vector3 = server.get_node(BAY).global_position+Vector3.UP+Vector3.LEFT*.175
+	for i in 2:
+		host.strike(wall,hit,Vector3.LEFT)
+	if not await until(func(): return witness.war_damage.marks.size()==1 and shooter.war_damage.marks.size()==1,
+			"Repeated hits share one scar before breakthrough"):
+		return
+	host.strike(wall,hit,Vector3.LEFT)
+	if not await until(func(): return witness.war_damage.is_ruined(BAY) and shooter.war_damage.is_ruined(BAY),
+			"Both clients get the breach"):
+		return
+	_house(witness)
+	await physics_frame
+	_open_bay(shooter,true)
+	_open_bay(witness,false)
+	check(not server.has_node("Collapse") and not server.get_node(BAY).get_child_count(),"No debris or sound on the authority")
 	var late := _world("Late",false)
 	if not await _connect_peer(late,server,port):
 		return
 	_damage(late)
-	if not await until(func(): return late.war_damage.shattered==host.shattered,"Damage arrives while scene is loading"):
+	if not await until(func(): return late.war_damage.shattered==host.shattered and late.war_damage.is_ruined(BAY),"Damage arrives while scene is loading"):
 		return
+	_house(late)
 	Field.control(late,false,Vector3.ZERO,true)
 	await physics_frame
 	await physics_frame
+	_open_bay(late,false)
 	var ray := PhysicsRayQueryParameters3D.create(FROM,TARGET+Vector3.BACK*.8,5)
 	var glass: WindowGlass = late.war_damage.glazing.LinceControl
 	check(not late.has_node("ShatteringGlass") and glass._remaining!=null

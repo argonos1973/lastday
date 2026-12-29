@@ -7,11 +7,15 @@ const West = preload("res://scripts/WestTerrain.gd")
 
 class TestMain extends "res://scripts/Main.gd":
 	var at_hand_commit := {}
+	var splashes: Array[Vector3] = []
 
 	func _ready() -> void:
 		set_process(false)
 		set_physics_process(false)
 	func _exit_tree() -> void: pass
+	func _play_water_drop_effect(pos: Vector3, _shot := Vector3.ZERO) -> void:
+		if not net.is_dedicated_server:
+			splashes.append(pos)
 	func _save_world_change_silent() -> void:
 		# Snapshot before sending the receipt, not after the client syncs.
 		if net != null and net.is_host and at_hand_commit.is_empty() and is_action_depleted(Optics.PICKUP_PREFIX + "race"):
@@ -1220,9 +1224,34 @@ func check_player_drops(main: TestMain, client: TestMain, observer: TestMain, ea
 			"The thrown shirt keeps its own tint, camouflage and wetness across a mid-flight sync")
 	else:
 		check(false, "Thrown shirt lands")
+	await check_sunk_throw(main, client, observer, giver, sender)
 	client.player = null
 	giver.free()
 	await check_inherited_drops(main, client, observer)
+
+func check_sunk_throw(main: TestMain, client: TestMain, observer: TestMain, giver: PlayerController, sender: Node3D) -> void:
+	var target := Vector3(9, .5, 4)
+	var peers := [main, client, observer]
+	var counts := []
+	for view in peers:
+		view.river_segments_data = [{"center":target, "size":Vector2(6, 6), "yaw":0.}]
+		view.splashes.clear()
+		counts.append(view._dropped_items.size())
+	var cargo: Array = giver.inventory.to_array()
+	var stone: Dictionary = Item.create("Piedra", "resource", .45).to_dict()
+	stone.flight_id = Time.get_ticks_usec()
+	giver.inventory.in_flight.append(stone)
+	client._sync_local_player_inventory()
+	check(await wait_for(func(): return sender.get_meta("saved_inventory") == giver.inventory.to_array()),
+		"The host can restore an unfinished throw")
+	await giver._spawn_thrown_item_physics(stone, Color.TRANSPARENT, false, target + Vector3.UP, Vector3.DOWN, Node3D.new())
+	client.player = null # Disconnect before any deferred inventory update.
+	check(await wait_for(func(): return sender.get_meta("saved_inventory") == cargo and observer.splashes.size() == 1)
+		and client.splashes.size() == 1 and client.splashes[0].distance_to(observer.splashes[0]) < .01
+		and giver.inventory.to_array() == cargo and counts == peers.map(func(view): return view._dropped_items.size()),
+		"A throw into water splashes once for each client and cannot reappear on reconnect")
+	for view in peers:
+		view.river_segments_data = []
 
 func check_inherited_drops(main: TestMain, client: TestMain, observer: TestMain) -> void:
 	# The same saved gear reaches a playing peer, a loading peer and a late

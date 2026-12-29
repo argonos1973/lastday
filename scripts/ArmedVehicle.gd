@@ -64,8 +64,8 @@ func _limit_aim(angles: Vector2) -> Vector2:
 func _setup_gun(mount: Node3D) -> void:
 	_turret = mount
 	_flash = MeshInstance3D.new()
-	_flash.mesh = SphereMesh.new()
-	_flash.scale = Vector3(.24,.11,.32)
+	_flash.mesh = preload("res://scripts/CombatMuzzleFlash.gd").jet_mesh()
+	_flash.scale = Vector3(2.1,2.1,2.7)
 	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var flare := StandardMaterial3D.new()
 	flare.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -73,7 +73,6 @@ func _setup_gun(mount: Node3D) -> void:
 	flare.emission_enabled = true
 	flare.emission = Color(1,.51,.13)
 	flare.emission_energy_multiplier = 4.0
-	_flash.material_override = flare
 	_flash.hide()
 	_turret.get_node("Muzzle").add_child(_flash)
 	# The incandescent base is visible for less than a shot interval. Reuse
@@ -83,8 +82,8 @@ func _setup_gun(mount: Node3D) -> void:
 	_shell.top_level = true
 	_shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var shell := CapsuleMesh.new()
-	shell.radius = .083
-	shell.height = .29
+	shell.radius = .043
+	shell.height = .42
 	shell.radial_segments = 8
 	shell.rings = 3
 	shell.material = flare
@@ -298,14 +297,14 @@ func _shoot(id: int, angles: Vector2 = aim) -> void:
 	shot.velocity = direction*SPEED
 	shot.crown_sweep = Strike.crown_on_path.bind(world)
 	shot.impact.connect(_contact.bind(id,shot.shooter,direction))
-	shot.water_impact.connect(_splash)
+	shot.water_impact.connect(_splash.bind(direction))
 	world.add_child(shot)
 	shot.global_position = origin
 	_send_effect(origin,direction,Effect.MUZZLE)
 
-func _splash(point: Vector3) -> void:
+func _splash(point: Vector3, direction := Vector3.DOWN) -> void:
 	if _authority:
-		_send_effect(point,Vector3.UP,Effect.WATER)
+		_send_effect(point,direction,Effect.WATER)
 
 func _contact(collider, point: Vector3, distance: float, normal: Vector3, id: int, source, direction := Vector3.ZERO) -> void:
 	if not _authority:
@@ -355,6 +354,7 @@ func _cannon_fx(point: Vector3, axis: Vector3, effect: Effect) -> void:
 	var actor = world.get("player")
 	if effect == Effect.MUZZLE:
 		_sound.play()
+		_flash.rotation.z = Time.get_ticks_msec() * .027
 		_flash.show()
 		_flash_time = .055
 		_shell_origin = point
@@ -366,7 +366,7 @@ func _cannon_fx(point: Vector3, axis: Vector3, effect: Effect) -> void:
 		_shell.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,axis)),point+axis*_barrel)
 		_shell.visible = _shell_end > _barrel
 	elif effect == Effect.WATER:
-		DamageFX.spray(world,point)
+		DamageFX.spray(world,point,axis)
 	else:
 		DamageFX.burst(world,point,axis,false,effect==Effect.METAL)
 		if is_instance_valid(actor) and actor.has_method("_spawn_impact_chips"):

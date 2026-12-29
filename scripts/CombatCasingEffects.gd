@@ -150,9 +150,8 @@ func _hard_surface(collider: Node) -> bool:
 	return false
 
 func _play_landing(kind: String, point: Vector3, hard: bool) -> void:
-	var world := get_tree().current_scene
-	if world != null and world.has_method("get_river_depth_at") and world.has_method("get_river_surface_y_at") \
-			and world.get_river_depth_at(point) > 0.05 and point.y < world.get_river_surface_y_at(point):
+	var surface := GameConst.water_contact_height(get_tree().current_scene, point)
+	if is_finite(surface) and point.y < surface:
 		return
 	var voice := voices[voice_cursor]
 	voice_cursor = (voice_cursor + 1) % voices.size()

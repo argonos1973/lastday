@@ -66,6 +66,41 @@ func run() -> void:
 	var expected := 0.085 - PlayerController.SWIM_BODY_DRAFT - puppet.global_position.y
 	check(absf(model_y - expected) < 0.01,
 		"swimming puppet body floats at the surface line: %.3f" % model_y)
+	# Offline bots advance on the 20 Hz state tick, not every render frame.
+	puppet.camera.make_current()
+	puppet._water_query_timer = .25
+	for frame in 120:
+		if frame % 6 == 0:
+			puppet.puppet_move(puppet.position + Vector3.RIGHT * .1, 0.)
+		puppet._process(1. / 120.)
+	var waves: Array = world.get_meta("water_contacts", [])
+	check(waves.size() >= 2, "20 Hz movement still leaves a wake at 120 FPS")
+	var count := waves.size()
+	for frame in 90:
+		puppet._process(1. / 120.)
+	# No frame is drawn in this loop: existing slots cannot expire or be reused.
+	check(waves.size() == count, "A stale swim animation does not keep displacing water")
+	puppet.puppet_move(puppet.position + Vector3.BACK * 10., 0.)
+	puppet._process(.05)
+	for frame in 20:
+		puppet.puppet_move(puppet.position + Vector3.RIGHT * .004, 0.)
+		puppet._process(.05)
+	check(waves.size() == count, "Teleporting within the lake and network drift leave no trail")
+	for posture in ["is_sitting", "is_sleeping", "is_prone", "is_dead"]:
+		puppet.set(posture, true)
+		for frame in 12:
+			puppet.puppet_move(puppet.position + Vector3.RIGHT * .1, 0.)
+			puppet._process(.05)
+		check(waves.size() == count, "No spray while " + posture)
+		puppet.set(posture, false)
+	# A dry-bank correction between depth samples can retain the swim clip.
+	puppet._water_query_timer = 0.
+	puppet.puppet_move(Vector3(0,.07,0), 0.)
+	puppet._process(1. / 120.)
+	for frame in 6:
+		puppet.puppet_move(puppet.position + Vector3.RIGHT * .02, 0.)
+		puppet._process(1. / 120.)
+	check(world.get_meta("water_contacts", []).size() == count, "No wake on dry ground before the next depth sample")
 	puppet.free()
 	actor.free()
 	await physics_frame

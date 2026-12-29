@@ -47,6 +47,7 @@ func run() -> void:
 	_summit(world,actor)
 	_road(world, actor)
 	_sites(world, actor)
+	await _quay_drops(world, actor)
 	_water(world, actor)
 	await _pools(world, actor)
 	world.free()
@@ -254,6 +255,27 @@ func _sites(world: World, actor) -> void:
 	for key in ["Mill","Power","Landing","Hall"]:
 		for kind in ["gear","food"]:
 			check(world.world_actions_by_id.has("west_%s_%s" % [key,kind]), "Missing %s supplies" % key)
+
+func _quay_drops(world: World, actor: Hiker) -> void:
+	actor.item_dropped.connect(world._on_item_dropped)
+	for dock: Vector3 in West.PORTS.values():
+		var boards := dock + Vector3.FORWARD * (32. if dock == West.PIER else 12.)
+		# One berth already has a real skiff. Throw into the unoccupied one.
+		var beside := West.berth(dock, -1.)
+		beside.y = boards.y
+		check(world.get_river_depth_at(boards) > .5 and not world._is_water_drop_position(boards)
+			and world._is_water_drop_position(beside), "Only the planks mask the water at " + str(dock))
+		var before := world._dropped_items.size()
+		for target: Vector3 in [boards, beside]:
+			var stone: Dictionary = Fixtures.ItemScript.create("Piedra", "resource", .45).to_dict()
+			stone.flight_id = Time.get_ticks_usec()
+			actor.inventory.in_flight.append(stone)
+			await actor._spawn_thrown_item_physics(stone, Color.WHITE, false, target + Vector3.UP * 1.5,
+				Vector3.DOWN, Node3D.new())
+		var landed := world._dropped_items.slice(before)
+		check(landed.size() == 1 and absf(West.deck_height(landed[0].pos) - landed[0].pos.y) < .1
+			and actor.inventory.in_flight.is_empty(), "Only the throw onto the quay survives at " + str(dock))
+	actor.item_dropped.disconnect(world._on_item_dropped)
 
 func _water(world: World, actor) -> void:
 	for site in [West.DAM + Vector3(-80,0,0), West.DAM + Vector3(100,0,0)]:

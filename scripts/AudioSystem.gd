@@ -812,18 +812,18 @@ func _stop_remote_locomotion(key: String) -> void:
 	_remote_locomotion_free.append(voice)
 
 func _play_remote_locomotion(key: String, pos: Vector3, kind: String) -> void:
+	var in_water := _is_step_in_water(pos)
+	if kind == "swim" and not in_water:
+		_stop_remote_locomotion(key)
+		return
 	if not _remote_locomotion.has(key):
 		if _remote_locomotion_free.is_empty(): return
 		_remote_locomotion[key] = _remote_locomotion_free.pop_back()
-	_play_locomotion_loop(_remote_locomotion[key], pos, kind, _is_step_in_water(pos), 5.0)
+	_play_locomotion_loop(_remote_locomotion[key], pos, kind, in_water, 5.0)
 
 func _is_step_in_water(pos: Vector3) -> bool:
-	var scene := get_tree().current_scene
-	if scene == null or not scene.has_method("get_river_depth_at") or float(scene.get_river_depth_at(pos)) <= .05:
-		return false
-	# Depth is an XZ terrain query; a bridge or upper floor above a river
-	# must not produce splashes at the actor's feet.
-	return not scene.has_method("get_river_surface_y_at") or pos.y <= float(scene.get_river_surface_y_at(pos)) + .15
+	var surface := GameConst.water_contact_height(get_tree().current_scene, pos)
+	return is_finite(surface) and pos.y <= surface + .15
 
 static func _step_interval(speed: float, crouched: bool) -> float:
 	return clampf(1.05 / maxf(speed,.1), .62, .95) if crouched else clampf(1.65 / maxf(speed,.1), .29, .65)
@@ -895,7 +895,9 @@ func _remote_actor_steps(seen: Dictionary, key: String, node: Node3D, anim: Stri
 	_remote_step_motion[key] = motion
 	var speed := float(motion.speed)
 	var kind := ""
-	if anim_l.find("sneak") >= 0 or node.get("is_crouching") == true:
+	if not is_animal and anim_l.contains("swim"):
+		kind = "swim"
+	elif anim_l.find("sneak") >= 0 or node.get("is_crouching") == true:
 		kind = "sneak"
 	elif anim_l.find("run") >= 0 or anim_l.find("chase") >= 0 or anim_l.find("trot") >= 0 or anim_l.find("gallop") >= 0 or anim_l.find("charge") >= 0:
 		kind = "run"
@@ -903,7 +905,8 @@ func _remote_actor_steps(seen: Dictionary, key: String, node: Node3D, anim: Stri
 		kind = "walk"
 	elif anim_l.contains("ladder") or anim_l.contains("climbing"):
 		kind = "walk"
-	if node.get("is_dead") == true or node.get("is_sleeping") == true or node.get("is_sitting") == true or node.get("is_prone") == true:
+	if node.get("is_dead") == true or node.get("is_sleeping") == true or node.get("is_sitting") == true \
+			or node.get("is_prone") == true or (not is_animal and is_instance_valid(node.get("rowing_boat"))):
 		kind = ""
 	var d := pos.distance_to(ear)
 	if kind.is_empty() or d > REMOTE_STEP_MAX_DIST or speed < .15 or teleported:

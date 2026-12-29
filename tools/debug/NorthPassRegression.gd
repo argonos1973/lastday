@@ -80,6 +80,13 @@ func _check_territories(world: World, road: Vector3) -> void:
 func _check_rock(world: World) -> void:
 	var rock := world.get_node("NorthMine")
 	var space := world.get_world_3d().direct_space_state
+	# Shoot across the former sampling boundary, both beside the track
+	# and above it. The first face must be the actual outcrop, not a curtain.
+	for local: Vector3 in [Vector3(-24,2.8,9),Vector3(0,1.65,9),Vector3(19,1.6,9),Vector3(Pass.PORTAL,7,9)]:
+		var start := Pass.MINE+local
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(start,start+Vector3.FORWARD*22,1))
+		check(hit.get("collider")==rock and hit.position.z<Pass.MINE.z+3.0,
+			"Single exposed face behind the clear mine yard: "+str(local))
 	var old := Pass.MINE+Vector3(-Pass.PORTAL,1.55,9)
 	check(space.intersect_ray(PhysicsRayQueryParameters3D.create(old,old+Vector3.FORWARD*18,1)).get("collider")==rock,
 		"No second exit at the old western portal")
