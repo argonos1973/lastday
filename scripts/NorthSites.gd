@@ -111,13 +111,13 @@ static func _high_route(world, server: bool) -> void:
 		collider.shape = roof
 		station.add_child(collider)
 	Sites.provisions(world,"observatory",High.OBSERVATORY+Vector3(-3,0,1))
+	Optics.place(world,"observatory",station.to_global(Vector3(1.325,1.12,5.684)),.11)
 	Supplies.hand_pump(world,server,"observatory",High.STATION_PUMP,"north_pump_")
 	if not server:
 		Sites.Art.place(station,"WeatherStation",Vector3.ZERO,0,1900)
 		Heritage.place(station,"sierra","Drum",Vector3.ZERO,245)
 		Heritage.place(station,"sierra","Telescope",Vector3.ZERO,105)
-		Optics.mount(station,Vector3(2.51,1.91,1.48),-1.54,station.global_position+Vector3.UP*12.66)
-		Optics.mount(station,Vector3(1.325,1.193,5.684),.11)
+		station.add_child(Optics.Telescope.new(Vector3(2.51,1.91,1.48),-1.54,station.global_position+Vector3.UP*12.66))
 		Camp.add_helipad(world,"ObservatoryPad",High.LANDING,0)
 
 static func is_mine_stock(id: String) -> bool:

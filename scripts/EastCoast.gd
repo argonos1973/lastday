@@ -8,6 +8,7 @@ const Ridge = preload("res://scripts/MountainRidge.gd")
 const Military = preload("res://scripts/CoastMilitary.gd")
 const Supplies = preload("res://scripts/CoastSupplies.gd")
 const Heritage = preload("res://scripts/Heritage.gd")
+const Optics = preload("res://scripts/FieldOptics.gd")
 const Swell = preload("res://scripts/SeaSwell.gd")
 const STATION := Vector3(25, 0, 630)
 const DOOR := STATION + Vector3(-1.1,.15,4.86)
@@ -72,6 +73,7 @@ static func item_model(item_name: String) -> String:
 	match item_name:
 		SAMPLE, "Muestra de escopeta": return preload("res://scripts/Shotgun.gd").MODEL
 		SHELLS: return DIR + "shell_box.glb"
+		Optics.ITEM: return Optics.MODEL
 	return ""
 
 static func station_contains(pos: Vector3, margin := 0.0) -> bool:
@@ -183,8 +185,7 @@ static func create(world, server: bool) -> void:
 	Military.create(world,server)
 	if not server:
 		Heritage.place(world,"litoral","Precinct",STATION,180)
-		var office := Heritage.place(world,"litoral","Briefing",STATION,55)
-		preload("res://scripts/FieldOptics.gd").mount(office,Vector3(-.716,4.877,.278),PI)
+		Heritage.place(world,"litoral","Briefing",STATION,55)
 		Heritage.place(world,"litoral","Stores",Military.DEPOT.pos,85)
 	var door := Door.new()
 	door.name = "litoral_07_door"
@@ -302,6 +303,7 @@ static func create(world, server: bool) -> void:
 	_create_saltwater_actions(world)
 	_create_island_orchards(world)
 	Supplies.create(world, server)
+	Optics.place(world,"litoral_07",STATION+Vector3(-.716,4.778,.278),PI)
 	if not server:
 		var sea: Node = load("res://scripts/SeaAmbience.gd").new()
 		world.add_child(sea)

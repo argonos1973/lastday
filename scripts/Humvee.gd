@@ -5,6 +5,7 @@ const Transmission = preload("res://scripts/RoadTransmission.gd")
 const TOP_SPEED := 19.0
 const REVERSE := Transmission.REVERSE
 const STEER_LIMIT := .56
+const MAX_SLIP := .75 # radians between the chassis and the direction of travel
 const UNIT := 1.4 # 2.70 m standing Mixamo rig; see create_lince_fleet.py
 const WHEELS := [Vector3(-.965,0,-1.622),Vector3(.965,0,-1.622),
 	Vector3(-.965,0,1.59),Vector3(.965,0,1.59)]
@@ -43,7 +44,10 @@ var _track: float
 var _half_size := Vector2(1.15,2.46)
 var _steering: Node3D
 var _spin := 0.0
+var _rear_spin := 0.0
 var _turn := 0.0
+var handbrake := false
+var _slip := 0.0
 var _road := PhysicsRayQueryParameters3D.new()
 var _wading := false
 var _too_deep := false
@@ -117,11 +121,13 @@ func get_interaction_text(_actor = null) -> String:
 	if trunk_reaches(_actor):
 		return Lang.t("[K] Abrir maletero  (%d/%d)","[K] Open trunk  (%d/%d)") % [hold_items.size(),HOLD_SLOTS]+_camo_hint(_actor)
 	if occupant == 0:
-		return Lang.t("[F] Conducir %s","[F] Drive %s") % title + _service_hint()+_camo_hint(_actor)
+		var gun := Lang.t("  ·  [G] Torreta en parado","  ·  [G] Gun when stopped") if armed and not gunner_id() else ""
+		return Lang.t("[F] Conducir %s","[F] Drive %s") % title + gun + _service_hint()+_camo_hint(_actor)
 	if _crew_count() < _passenger_seats.size():
 		if armed and crew[GUNNER] == 0 and not crew.slice(0,GUNNER).has(0):
 			return Lang.t("[F] Subir de artillero al %s","[F] Man the gun on the %s") % title
-		return Lang.t("[F] Subir a %s","[F] Ride in %s") % title
+		var gun := Lang.t("  ·  [G] Torreta","  ·  [G] Roof gun") if armed and not gunner_id() else ""
+		return Lang.t("[F] Subir a %s","[F] Ride in %s") % title + gun
 	return Lang.t("Sin plazas libres","No free seats")
 
 func passenger_prompt() -> String:
@@ -131,6 +137,8 @@ func passenger_prompt() -> String:
 		return Lang.t("Sin combustible","Out of fuel")
 	if landed and _too_deep:
 		return Lang.t("Agua profunda","Too deep")
+	if handbrake:
+		return Lang.t("Freno de mano","Handbrake") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
 	if _wading:
 		return Lang.t("Vadeando","Fording") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
 	if landed and vehicle_kind == "van":
@@ -235,6 +243,8 @@ func request_station() -> void:
 		actor.notice.emit(Lang.t("Frena antes de dejar el volante.","Stop before leaving the wheel."))
 	elif id != gunner_id() and gunner_id() != 0:
 		actor.notice.emit(Lang.t("El puesto de artillero está ocupado.","The gunner's station is taken."))
+	elif id == gunner_id() and _cabin_seat(id) == GUNNER:
+		actor.notice.emit(Lang.t("No queda sitio en la cabina.","No free cabin seats."))
 	elif _authority:
 		try_station(id)
 	else:
@@ -246,14 +256,20 @@ func _request_station() -> void:
 	if _authority and _subscribers.has(sender) and world.net._accepts_client_request(sender):
 		try_station(sender)
 
+func _cabin_seat(id: int) -> int:
+	if occupant == 0 and reserved_by in [0,id]:
+		return WHEEL
+	var seat := crew.slice(0,GUNNER).find(0)
+	return seat if seat >= 0 else GUNNER
+
 func try_station(id: int) -> bool:
 	if not _authority or not armed or destroyed or not carries(id) or not _alive(id):
 		return false
 	var from := WHEEL if id == occupant else crew.find(id)
 	var to := GUNNER
 	if from == GUNNER:
-		to = WHEEL if occupant == 0 and reserved_by in [0,id] else crew.slice(0,GUNNER).find(0)
-		if to == WHEEL and occupant != 0:
+		to = _cabin_seat(id)
+		if to == GUNNER:
 			return false
 	elif crew[GUNNER] != 0 or (from == WHEEL and not landed):
 		return false
@@ -262,8 +278,7 @@ func try_station(id: int) -> bool:
 	var body = _proxy_collision if from == WHEEL else _crew_collision.get(id)
 	if from == WHEEL:
 		back = _return_point
-		gearbox.reset()
-		_turn = 0.0
+		_reset_drive()
 		occupant = 0
 		passenger = null
 		_proxy_collision = null
@@ -399,13 +414,17 @@ func flight_controls() -> Vector4:
 	var drive := Input.get_axis("move_back","move_forward") + int(Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
 	var steer := Input.get_axis("move_right","move_left") + int(Input.is_key_pressed(KEY_A)) - int(Input.is_key_pressed(KEY_D))
 	var brake := float(Input.is_key_pressed(KEY_SPACE))
+	var rear := Input.is_action_pressed("sprint")
 	var pads := Input.get_connected_joypads()
 	if not pads.is_empty():
 		var stick := pad_controls(pads[0])
 		drive += stick.x
 		steer -= stick.z
 		brake = maxf(brake,stick.w)
-	return Vector4(drive,steer,0,brake).clampf(-1,1)
+		rear = rear or Input.is_joy_button_pressed(pads[0],JOY_BUTTON_A)
+	# Only road vehicles use the third axis for the handbrake. Bots keep
+	# their existing fourth-axis service brake, as do timeouts and UI stops.
+	return Vector4(drive,steer,float(rear),brake).clampf(-1,1)
 
 func request_shift(step: int) -> void:
 	if occupant != local_peer() or destroyed or bunk:
@@ -432,7 +451,7 @@ func shift(id: int, step: int) -> bool:
 func _vehicle_flags() -> int:
 	# Bits 0-1 remain bunk/net. A zero gear field denotes a legacy snapshot.
 	return super() | ((gearbox.gear+2) << 2) | (int(gearbox.manual) << 5) \
-		| (int(_wading) << 6) | (int(_too_deep) << 7)
+		| (int(_wading) << 6) | (int(_too_deep) << 7) | (int(handbrake) << 8)
 
 func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	super(flags,occupied)
@@ -441,6 +460,7 @@ func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	gearbox.manual = (flags & 32) != 0
 	_wading = (flags & 64) != 0
 	_too_deep = (flags & 128) != 0
+	handbrake = occupied and not destroyed and not bunk and (flags & 256) != 0
 
 func _steering_angle(speed: float, delta: float) -> float:
 	# Keep full parking lock, then limit lateral acceleration at road speed.
@@ -553,11 +573,24 @@ func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
 		_sweep.exclude_bodies = excluded
 	return false
 
+func _travel(basis: Basis, speed: float) -> Vector3:
+	if _slip == 0.0:
+		return -basis.z*speed
+	return (basis.x*sin(_slip) - basis.z*cos(_slip))*speed
+
 func _drive(speed: float, delta: float) -> bool:
 	var pose := global_transform
-	_yaw_rate = clampf(speed*_turn/_wheelbase,-1.24,1.24)
+	# Locked rear wheels let the chassis turn under its momentum. Front
+	# steering still works; counter-steering or releasing restores grip.
+	var grip_loss := smoothstep(3.5,9.0,speed) if handbrake and not _wading else 0.0
+	_yaw_rate = clampf(speed*_turn/_wheelbase*(1.0+grip_loss),-1.24,1.24)
+	if grip_loss > 0.0 or _slip != 0.0:
+		var limit := MAX_SLIP*smoothstep(2.0,7.0,speed)
+		_slip = clampf(_slip+_yaw_rate*delta*grip_loss,-limit,limit)
+		_slip = move_toward(_slip,0.0,lerpf(1.6,.14,grip_loss)*delta)
 	pose.basis = Basis(Vector3.UP,_yaw_rate*delta)*pose.basis
-	pose.origin -= pose.basis.z*speed*delta
+	var motion := _travel(pose.basis,speed)
+	pose.origin += motion*delta
 	if _bounded(pose.origin,global_position) != pose.origin:
 		return false
 	_trees.refresh(world,global_position)
@@ -568,7 +601,7 @@ func _drive(speed: float, delta: float) -> bool:
 		# A clipped mirror is not a head-on collision. Reject unsafe grades,
 		# map limits and pedestrian proximity without inventing a solid hit.
 		var normal := _obstacle.get_collision_normal()
-		_collision_damage(maxf(0,speed*pose.basis.z.dot(normal)),_obstacle.get_collider())
+		_collision_damage(maxf(0,-motion.dot(normal)),_obstacle.get_collider())
 		return false
 	global_transform = pose
 	return true
@@ -585,9 +618,14 @@ func _return_to_parking() -> void:
 	_park_here()
 	super()
 
-func _release(point: Vector3, stopped := true) -> void:
+func _reset_drive() -> void:
 	gearbox.reset()
 	_turn = 0.0
+	_slip = 0.0
+	handbrake = false
+
+func _release(point: Vector3, stopped := true) -> void:
+	_reset_drive()
 	_too_deep = false
 	super(point,stopped)
 
@@ -629,8 +667,7 @@ func _restore_payload(state: Dictionary) -> void:
 		_target = pose
 		_parked = pose
 	landed = true
-	gearbox.reset()
-	_turn = 0.0
+	_reset_drive()
 
 func simulate(delta: float) -> void:
 	if not _authority:
@@ -641,11 +678,13 @@ func simulate(delta: float) -> void:
 
 func _roll(delta: float) -> void:
 	if destroyed:
+		handbrake = false
+		_slip = 0.0
 		if not landed:
 			_finish_crash()
 		return
 	_impact_wait = maxf(0.0,_impact_wait-delta)
-	var speed := -velocity.dot(global_basis.z)
+	var speed := velocity.length() if _slip != 0.0 else -velocity.dot(global_basis.z)
 	var was_moving := not landed
 	var running := occupant != 0 and not bunk and fuel>0
 	if running:
@@ -653,7 +692,8 @@ func _roll(delta: float) -> void:
 		fuel = maxf(0,fuel-delta*(.005+.056*effort)*fuel_capacity/95.0)
 		running = fuel>0
 	var brake := _controls.w>0 or _input_age > INPUT_TIMEOUT or not occupant or bunk
-	speed = gearbox.advance(speed,_controls.x,brake,running,delta,WADING_SPEED if _wading else INF)
+	handbrake = _controls.z > .5 and not brake
+	speed = gearbox.advance(speed,_controls.x,brake,running,delta,WADING_SPEED if _wading else INF,handbrake)
 	_turn = _steering_angle(speed,delta)
 	if not is_zero_approx(speed) and not _drive(speed,delta):
 		speed = 0.0
@@ -662,7 +702,9 @@ func _roll(delta: float) -> void:
 			return
 	rpm = move_toward(rpm,gearbox.revs(speed) if running else 0.0,delta*1.8)
 	landed = is_zero_approx(speed)
-	velocity = -global_basis.z*speed
+	if landed or _wading:
+		_slip = 0.0
+	velocity = _travel(global_basis,speed)
 	if landed:
 		_yaw_rate = 0
 	if was_moving and landed or global_position.distance_squared_to(_parked.origin)>9.0:
@@ -694,11 +736,14 @@ func _process(delta: float) -> void:
 		return
 	if _wading and not landed:
 		_tyre_spray(delta)
-	_spin = wrapf(_spin+velocity.dot(global_basis.z)*delta/_wheel_radius,-PI,PI)
+	var roll := velocity.dot(global_basis.z)*delta/_wheel_radius
+	_spin = wrapf(_spin+roll,-PI,PI)
+	if not handbrake:
+		_rear_spin = wrapf(_rear_spin+roll,-PI,PI)
 	if not _authority:
 		_turn = _steering_angle(velocity.length(),delta)
 	for i in _wheels.size():
-		_wheels[i].basis = Basis(Vector3.UP,_turn if i<2 else 0)*Basis(Vector3.RIGHT,_spin)
+		_wheels[i].basis = Basis(Vector3.UP,_turn if i<2 else 0)*Basis(Vector3.RIGHT,_spin if i<2 else _rear_spin)
 	_steering.rotation.z = _turn*1.3
 	if is_instance_valid(passenger) and not passenger.is_dead:
 		passenger.update_rowing_pose(0.0)

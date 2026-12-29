@@ -94,11 +94,21 @@ const HOLD_SLOWEST_FACTOR := 0.75   # con la bodega llena, tope de velocidad x0,
 const CABIN_SOLE := .60
 const COCKPIT_SOLE := .68
 const BUNK_POS := [Vector3(-.69, 1.25, 4.0), Vector3(.69, 1.25, 4.0)]
-const GALLEY_POS := Vector3(-.815, 1.80, 1.70)
+const GALLEY_POS := Vector3(-.68792, 1.80552, 1.84384)
+# Local joint offsets (degrees) on the curled sleep key. The V-berths
+# narrow at the mast: tuck the legs back and rest the forearm by the face.
+const BERTH_CURL := {
+	"Hips": Vector3(9.7, 3.6, -7.3), "Head": Vector3(2.3, 5.2, 5.8),
+	"LeftArm": Vector3(-5.7, -22.3, -44.3), "LeftForeArm": Vector3(8.7, 52.8, 62.2),
+	"LeftHand": Vector3(-26.4, 14.8, -38.9), "RightArm": Vector3(-7.6, 2.8, -1.7),
+	"RightForeArm": Vector3(-1.9, 16.1, .8), "RightHand": Vector3(16.7, 4.0, -44.7),
+	"LeftUpLeg": Vector3(-6.4, 2.5, 8.4), "LeftLeg": Vector3(-66.3, -17.8, 11.9),
+	"LeftFoot": Vector3(-1.6, -2.2, -3.0), "RightUpLeg": Vector3(-6.1, 7.6, 2.1),
+	"RightLeg": Vector3(-9.9, -.8, .9), "RightFoot": Vector3(-23.9, -.2, -1.6),
+}
 const ROD_SOCKET := Vector3(-.87, 1.74, -5.80)
 const ROD_TIP := Vector3(-.61, 2.14, -1.70)
 const TROLL_SECONDS := PlayerController.FISHING_IDLE_DURATION + 2.0
-const GALLEY_SECONDS := 10.0
 const HOLD_HATCH_POS := Vector3(0.0, .70, -1.0)
 const PORTLIGHT_POS := [Vector3(-1.38, 2.72, 1.68), Vector3(-1.26, 2.72, 3.0), Vector3(-.88, 2.72, 4.25),
 	Vector3(1.38, 2.72, 1.68), Vector3(1.26, 2.72, 3.0), Vector3(.88, 2.72, 4.25)]
@@ -146,20 +156,9 @@ var _anchor_home := Transform3D.IDENTITY
 var _anchor_fixed := Transform3D.IDENTITY
 var _anchor_progress := 0.0
 var _anchor_view_initialized := false
-var _station_timer: Timer
-var _station_peer := 0
-var _station_slot := -1
-var _station_food: Item
-var _station_action := ""
-var _station_close_up := false
-var _pending_station := ""
-var _station_remaining := 0.0
-var _pan_fish := false
 var _line_drop := Vector3.ZERO
 var _fishing_rod: Node3D
 var _fishing_line: MeshInstance3D
-var _galley_heat: MeshInstance3D
-var _fish_prop: Node3D
 
 
 func _create_hull_collision() -> void:
@@ -172,10 +171,6 @@ func _ready() -> void:
 	# grande usa el suyo, así que se asigna DESPUÉS de super().
 	mooring = LARGE_BERTH
 	set_meta("contents", [])
-	_station_timer = Timer.new()
-	_station_timer.one_shot = true
-	_station_timer.timeout.connect(_finish_station)
-	add_child(_station_timer)
 	if _authority():
 		_update_position_lights()
 	if visual != null:
@@ -188,16 +183,6 @@ func _ready() -> void:
 		_fishing_rod = visual.find_child("FishingRod", true, false)
 		_fishing_line = _make_rope_mesh("FishingLine")
 		(_fishing_line.get_meta("rope_material") as StandardMaterial3D).albedo_color = Color(.88, .93, .88)
-		_galley_heat = visual.find_child("GalleyHeat", true, false)
-		_galley_heat.hide()
-		_fish_prop = load("res://assets/models/props/fish.glb").instantiate()
-		_fish_prop.scale *= GameConst.CATCH_LENGTH / GameConst.FISH_PROP_LENGTH
-		_fish_prop.hide()
-		visual.add_child(_fish_prop)
-		for part: MeshInstance3D in _fish_prop.find_children("*", "MeshInstance3D", true, false):
-			part.layers = 1 << 17
-			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			part.visibility_range_end = 55.0
 		_tow_rope = _make_rope_mesh("TowRope")
 		_tow_rope.visible = false
 		_create_anchor_chain()
@@ -255,6 +240,9 @@ func _create_visual() -> Node3D:
 	var faces := deck.mesh.get_faces()
 	faces.append_array(hull.mesh.get_faces())
 	faces.append_array(rig.transform * mast.mesh.get_faces())
+	for part_name in ["Galley", "BunkPort", "BunkStarboard"]:
+		var part := fittings.get_node(part_name) as MeshInstance3D
+		faces.append_array(part.transform * part.mesh.get_faces())
 	_camera_hull = TriangleMesh.new()
 	_camera_hull.create_from_faces(faces)
 	_apply_cruiser_finish(fittings)
@@ -298,15 +286,15 @@ func _set_rope(rope_name: String, _a: Vector3, _b: Vector3, _sag := 0.0) -> void
 
 
 func _apply_cruiser_finish(fittings: Node3D) -> void:
-	# El GLB de cubierta/camarote es procedural y comparte la textura de teca
-	# del sloop; sin este pase la cubierta nueva se veía como resina plana.
+	# Only the hull and trim share the sloop's teak. Keep the imported
+	# furniture's own atlas, normals and roughness.
 	var wood: Texture2D = load(WOOD_TEXTURE) if ResourceLoader.exists(WOOD_TEXTURE) else null
 	for mesh_node: MeshInstance3D in fittings.find_children("*", "MeshInstance3D", true, false):
 		for surface in mesh_node.mesh.get_surface_count():
 			var base := mesh_node.get_surface_override_material(surface) as StandardMaterial3D
 			if base == null:
 				base = mesh_node.mesh.surface_get_material(surface) as StandardMaterial3D
-			if base == null:
+			if base == null or base.albedo_texture != null:
 				continue
 			var finish := base.duplicate() as StandardMaterial3D
 			var material_name := base.resource_name.to_lower()
@@ -495,10 +483,9 @@ func get_interaction_text(actor = null) -> String:
 
 
 func bunk_pose_position(bunk: int) -> Vector3:
-	# Seat the curled clip's cheek on the pillow at y=1.3175,
-	# x=+/-.61, z=4.72; the skeleton root is offset from that contact.
+	# Clip origin, not the centre of the pillow or the waking position.
 	var center: Vector3 = BUNK_POS[clampi(bunk, 0, BUNKS - 1)]
-	return Vector3(signf(center.x) * 1.07, 1.276, 3.66)
+	return Vector3(signf(center.x) * 1.2185, 1.167, 3.702)
 
 
 func _seat_origin(seat: int) -> Vector3:
@@ -525,7 +512,11 @@ func rider_pose(actor: Node) -> Dictionary:
 		return pose
 	var id := occupant if actor == passenger else int(crew_actors.find_key(actor))
 	if sleepers.has(id):
+		var side := signf(pose.seat.origin.x)
 		pose["bunk"] = true
+		pose["bunk_curl"] = BERTH_CURL
+		pose["bunk_eye"] = Vector3(-side * .53, 2.64, 3.84)
+		pose["bunk_focus"] = Vector3(side * .89, 1.33, 3.92)
 	elif actor == passenger:
 		return _wheel_pose(_seat_origin(-1), WHEEL_POS, WHEEL_RADIUS)
 	else:
@@ -544,30 +535,39 @@ func _near_wheel(feet: Vector3) -> bool:
 	return feet.distance_to(Vector3(0, COCKPIT_SOLE, -5.10)) <= WHEEL_REACH
 
 
-func _cabin_rect_blocked(local: Vector2, center: Vector2, half: Vector2, margin := .25) -> bool:
-	return absf(local.x - center.x) <= half.x + margin and absf(local.y - center.y) <= half.y + margin
+func _aisle_limits(z: float) -> Vector2:
+	# Limits for the centre of the capsule, inset from the pan handle,
+	# mast boot and the diagonal feet of the two Blender V-berths.
+	var right := cabin_floor_half_width(z) - .20
+	if z >= 2.30:
+		right = minf(right, clampf(.48 - 1.31 * (z - 3.0), .08, .65))
+	var mast := .20 + GameConst.CHARACTER_RADIUS
+	var dz := z - MAST_POS.z
+	var left := GameConst.CHARACTER_RADIUS - .335 if dz < 0 else -right
+	if absf(dz) <= mast:
+		left = maxf(left, sqrt(maxf(0, mast * mast - dz * dz)))
+	return Vector2(left, right)
 
 
 func _cabin_floor_walkable(local: Vector2) -> bool:
-	# Los límites y muebles se evalúan sobre el centro del cuerpo, con un
-	# margen aproximado de medio cuerpo (.25 m). Así la colisión representa el
-	# hueco real, no solo un punto infinitamente fino.
-	if local.y < .95 or local.y > 4.72 or absf(local.x) > cabin_floor_half_width(local.y) - .20:
+	if local.y < .95 or local.y > 4.72:
 		return false
-	# Escalones de la compañía, en el lado de estribor.
-	if local.y < 1.48 and local.x >= .21 and local.x <= .92:
-		return true
-	# El mástil baja por el salón; se rodea por estribor.
-	if Vector2(local.x, local.y - MAST_POS.z).length() <= .42:
-		return false
-	# Cocina de babor-popa, sofá de babor y literas de proa.
-	if _cabin_rect_blocked(local, Vector2(-.94, 1.42), Vector2(.41, .545)):
-		return false
-	if _cabin_rect_blocked(local, Vector2(-1.00, 2.20), Vector2(.33, .525)):
-		return false
-	if local.y >= 3.10 and absf(local.x) > .20:
-		return false
-	return true
+	var limits := _aisle_limits(local.y)
+	return local.x >= limits.x and local.x <= limits.y
+
+
+func restore_rider(peer_id: int, saved: Dictionary) -> bool:
+	# An old standing save can be inside the deeper stove or the new
+	# berth foot. Move only those cabin walkers onto the adjacent aisle.
+	var p := _saved_vector(saved.get("offset"))
+	if saved.get("standing", false) and p.is_finite() and is_equal_approx(p.y, CABIN_SOLE) \
+			and p.z >= .95 and p.z <= 4.72 and not _cabin_floor_walkable(Vector2(p.x, p.z)) \
+			and absf(p.x) <= (.20 if p.z >= 3.10 else cabin_floor_half_width(p.z) - .20) \
+			and (p.x > -.42 or p.z > 2.975) and Vector2(p.x, p.z - MAST_POS.z).length() > .42:
+		var limits := _aisle_limits(p.z)
+		saved = saved.duplicate()
+		saved.offset = [clampf(p.x, limits.x + .01, limits.y - .01), CABIN_SOLE, p.z]
+	return super(peer_id, saved)
 
 
 # Same continuous sections as tools/blender/aurora_hull.py, including on a
@@ -651,10 +651,22 @@ func boat_local_path_clear(from: Vector2, to: Vector2) -> bool:
 
 
 func clamp_boat_local_move(current: Vector2, desired: Vector2) -> Vector2:
+	var stride := desired - current
+	# Slide around the mast in both directions, including walking back
+	# from the bunks. A blocked stride can turn, but never gain distance.
+	if absf(stride.y) > .0001 and stride.length() < .5 and desired.y > 2.0 and desired.y < 3.6 \
+			and _cabin_floor_walkable(current) and not _cabin_floor_walkable(desired):
+		var limits := _aisle_limits(desired.y)
+		var edge := Vector2(clampf(desired.x, limits.x + .01, limits.y - .01), desired.y)
+		var slide := current.move_toward(edge, stride.length())
+		if boat_local_path_clear(current, slide):
+			return slide
+		slide.y = current.y
+		if boat_local_path_clear(current, slide):
+			return slide
 	# The side decks bend and narrow to 16 cm of usable centreline. Slide
 	# along the rail on the way out and the cabin on the way back. Only
 	# correct a single stride, never snap from the well onto a side deck.
-	var stride := desired - current
 	if absf(stride.y) > .0001 and stride.length() < .5 and boat_deck_height(current) > 1.5 \
 			and desired.y > AFT_DECK and absf(current.x) >= .38:
 		var inner := cabin_half_width(desired.y) + .20
@@ -968,7 +980,7 @@ func sleep_block_reason(peer_id: int) -> String:
 
 
 func _bunk_aisle_position(bunk: int) -> Vector3:
-	var aisle_x := signf(BUNK_POS[clampi(bunk, 0, BUNKS - 1)].x) * .16
+	var aisle_x := signf(BUNK_POS[clampi(bunk, 0, BUNKS - 1)].x) * .07
 	var z: float = BUNK_POS[clampi(bunk, 0, BUNKS - 1)].z
 	return Vector3(aisle_x, boat_deck_height(Vector2(aisle_x, z)), z)
 
@@ -981,15 +993,16 @@ func _at_station(peer_id: int, action: String) -> bool:
 	if not feet.is_finite() or not boat_local_walkable(Vector2(feet.x, feet.z)):
 		return false
 	if action == "galley":
-		return is_sheltered(feet) and feet.z >= 1.22 and Vector2(feet.x - GALLEY_POS.x, feet.z - GALLEY_POS.z).length() < 1.5
+		return is_sheltered(feet) and feet.z >= 1.22 and Vector2(feet.x - GALLEY_POS.x, feet.z - GALLEY_POS.z).length() < GALLEY_REACH
 	return action == "troll" and feet.distance_to(ROD_SOCKET) <= 1.85
 
 
+func _galley_pan() -> Vector3:
+	return GALLEY_POS
+
+
 func station_target() -> Vector3:
-	match _station_action:
-		"troll": return ROD_SOCKET
-		"galley": return GALLEY_POS
-	return Vector3.INF
+	return ROD_SOCKET if _station_action == "troll" and _station_peer == local_peer() else super()
 
 
 func viewing_instruments() -> bool:
@@ -997,23 +1010,18 @@ func viewing_instruments() -> bool:
 		and not sleepers.has(local_peer()) and (_station_action.is_empty() or occupant != local_peer())
 
 
-func release_station_view() -> void:
-	_station_close_up = false
-
-
 func frame_station(camera: Camera3D) -> bool:
 	if viewing_instruments():
 		_console.frame(camera)
 		return true
-	if visual == null or occupant != local_peer() or not _station_close_up:
-		return false
+	return super(camera)
+
+
+func _station_view() -> PackedVector3Array:
 	# Look past the sailor, not through the mast or the cabin wall.
-	var fishing := _station_action == "troll"
-	var eye := Vector3(2.9, 3.45, -3.8) if fishing else Vector3(-.51, 3.22, 2.72)
-	var at := Vector3(-1.40, 1.98, -7.38) if fishing else GALLEY_POS + Vector3(.16, .17, 0)
-	camera.global_position = visual.to_global(eye)
-	camera.look_at(visual.to_global(at), visual.global_basis.y)
-	return true
+	if _station_action == "troll":
+		return PackedVector3Array([Vector3(2.9, 3.45, -3.8), Vector3(-1.40, 1.98, -7.38)])
+	return super()
 
 
 ## A four-metre cast on a 15 m boat can still be over deck. Test the line
@@ -1041,185 +1049,43 @@ func _catch() -> Item:
 	return ItemScript.create("Pez crudo", "food", .55, 1, 24.0)
 
 
-func _cooked_food(ingredient: Item) -> Item:
-	if ingredient == null or ingredient.item_type != "food" or ingredient.quantity < 1 or ingredient.spoil_state() == 2:
-		return null
-	var row: Array
-	match ingredient.item_name:
-		"Pez crudo", "Pez ensartado":
-			row = GameConst.COOKED_FISH
-		"Carne ensartada", "Carne cruda":
-			row = GameConst.COOKED_MEAT.get(str(ingredient.get_meta("species", "")), GameConst.COOKED_MEAT[""])
-		_:
-			if not ingredient.item_name.begins_with("Carne cruda de "):
-				return null
-			row = GameConst.COOKED_MEAT.get(ingredient.item_name.trim_prefix("Carne cruda de "), [])
-			if row.is_empty():
-				return null
-	return ItemScript.create(str(row[0]), "food", float(row[2]), 1, float(row[1]))
+func _station_label(action: String) -> String:
+	return GameLang.t("Pescando a popa", "Fishing astern") if action == "troll" else super(action)
 
 
-func _choose_ingredient(actor: Node) -> Item:
-	var held: Item = actor.get_held_item()
-	if _cooked_food(held) != null:
-		return held
-	var choice: Item
-	for food: Item in actor.inventory.items:
-		if _cooked_food(food) == null:
-			continue
-		if food.item_name == "Pez crudo":
-			return food
-		if choice == null:
-			choice = food
-	return choice
+func _station_seconds(action: String) -> float:
+	return TROLL_SECONDS if action == "troll" else super(action)
 
 
-func _proxy_ingredient(peer_id: int, slot: int) -> Item:
-	var proxy := _rider_proxy(peer_id)
-	if not is_instance_valid(proxy) or proxy.get_meta("reconnecting", false):
-		return null
-	var bag: Array = proxy.get_meta("saved_inventory", [])
-	if slot < 0 or slot >= bag.size() or not bag[slot] is Dictionary or bag[slot].get("type") != "food":
-		return null
-	return ItemScript.from_dict(bag[slot])
+func _station_refusal(action: String) -> String:
+	return GameLang.t("Deja el timón con E y acércate a la caña de popa.", "Leave the wheel with E and approach the stern rod.") \
+		if action == "troll" else super(action)
 
 
-## Factor de calor que la cocina encendida aporta a una posición del mundo:
-## 1 junto a los fogones y decreciente por el camarote. La estufa solo calienta
-## mientras hay una cocción en marcha y su calor queda dentro de la caseta;
-## en el pozo o en cubierta no se nota.
-func galley_heat_at(world_pos: Vector3) -> float:
-	if _station_action != "galley":
-		return 0.0
-	var local := to_local(world_pos)
-	if not is_sheltered(local):
-		return 0.0
-	var dist := Vector2(local.x - GALLEY_POS.x, local.z - GALLEY_POS.z).length()
-	return clampf(1.0 - dist / 3.2, 0.0, 1.0)
-
-
-func use_galley(peer_id: int) -> bool:
-	return _use_station(peer_id, "galley")
-
-
-func _use_station(peer_id: int, action: String, slot := -1) -> bool:
-	var local := peer_id == local_peer()
-	var actor := _actor_for(peer_id) if local else null
-	# Only the authority has a complete peer/heartbeat table. Clients can
-	# already be aboard before their own player entry has been replicated.
-	if not _station_action.is_empty() or not _pending_station.is_empty() or (_authority() and not _peer_alive(peer_id)):
-		return false
-	if local and (actor == null or actor.is_sleeping or actor.is_dead or actor._is_fishing or actor._consumption_pending):
-		return false
-	if not _at_station(peer_id, action):
+func _station_supply(_action: String, actor: Node3D) -> Item:
+	var water := fishing_water_point(to_global(ROD_SOCKET), global_basis * ROD_TIP)
+	if not water.is_finite():
 		if actor != null:
-			actor.notice.emit(GameLang.t("Acércate a la cocina del camarote.", "Approach the cabin galley.") if action == "galley" else
-				GameLang.t("Deja el timón con E y acércate a la caña de popa.", "Leave the wheel with E and approach the stern rod."))
+			actor.notice.emit(GameLang.t("Busca agua libre a popa.", "Find clear water astern."))
+		return null
+	_line_drop = to_local(water)
+	return _catch()
+
+
+func _station_yield(action: String) -> Item:
+	if action != "troll":
+		return super(action)
+	var hook := to_global(_line_drop)
+	return _catch() if _hull_depth(hook) >= .4 and not EastCoastRef.pier_hull_blocked(hook) else null
+
+
+func _accept_product(action: String, product: Item, food: Item, actor: Node3D) -> bool:
+	if action != "troll":
+		return super(action, product, food, actor)
+	if product == null or product.item_name != _catch().item_name or not actor.inventory.receive_food(product):
 		return false
-	var food: Item
-	var product: Item
-	if action == "galley":
-		food = _choose_ingredient(actor) if local else _proxy_ingredient(peer_id, slot)
-		product = _cooked_food(food)
-		if product == null:
-			if actor != null:
-				actor.notice.emit(GameLang.t("Necesitas pescado o carne sin cocinar y sin pudrir.", "You need unspoiled raw fish or meat."))
-			return false
-	else:
-		var water := fishing_water_point(to_global(ROD_SOCKET), global_basis * ROD_TIP)
-		if not water.is_finite():
-			if actor != null:
-				actor.notice.emit(GameLang.t("Busca agua libre a popa.", "Find clear water astern."))
-			return false
-		_line_drop = to_local(water)
-		product = _catch()
-	if local:
-		if not actor.inventory.can_receive_food(product, food):
-			actor.notice.emit(GameLang.t("Haz sitio en el inventario.", "Make room in your inventory."))
-			return false
-		if not _authority():
-			# The reliable inventory snapshot precedes this request. The client
-			# identifies a slot, never a recipe, a reward or a duration.
-			_pending_station = action
-			_station_food = food
-			world._sync_local_player_inventory()
-			_remote_action("galley:%d" % actor.inventory.items.find(food) if food != null else action)
-			return true
-	_station_peer = peer_id
-	_station_food = food
-	_station_slot = slot
-	_pan_fish = action == "galley" and product.item_name == GameConst.COOKED_FISH[0]
-	_station_timer.start(GALLEY_SECONDS if action == "galley" else TROLL_SECONDS)
-	_show_station(action, _station_timer.time_left)
-	_send_state()
+	actor.notice.emit(GameLang.t("¡Un pez! Pulsa C junto a la cocina del camarote.", "Fish caught! Press C at the cabin galley."))
 	return true
-
-
-func _show_station(action: String, seconds: float) -> void:
-	_station_remaining = seconds
-	if _station_action == action:
-		return
-	_station_action = action
-	_station_close_up = not action.is_empty()
-	if occupant == local_peer() and is_instance_valid(world.get("hud")):
-		if action.is_empty():
-			world.hud.hide_countdown()
-		else:
-			var label := GameLang.t("Cocinando", "Cooking") if action == "galley" else GameLang.t("Pescando a popa", "Fishing astern")
-			world.hud.show_countdown(label, seconds)
-
-
-func _finish_station(cancelled := false) -> void:
-	var peer_id := _station_peer
-	if not _authority() or peer_id == 0:
-		return
-	_station_timer.stop()
-	var action := _station_action
-	var product: Item
-	var alive := _peer_alive(peer_id)
-	if not cancelled and alive and _at_station(peer_id, action):
-		if action == "galley":
-			var raw := _station_food if peer_id == local_peer() else _proxy_ingredient(peer_id, _station_slot)
-			if raw != null and raw.item_name == _station_food.item_name and raw.get_meta("species", "") == _station_food.get_meta("species", ""):
-				product = _cooked_food(raw)
-		elif _hull_depth(to_global(_line_drop)) >= .4 and not EastCoastRef.pier_hull_blocked(to_global(_line_drop)):
-			product = _catch()
-	_station_peer = 0
-	_show_station("", 0.0)
-	var result: Dictionary = product.to_dict() if product != null else {}
-	if peer_id == local_peer():
-		receive_station_result(action, result)
-	elif alive:
-		world.net.cruiser_station_result.rpc_id(peer_id, action, result)
-	_station_food = null
-	_send_state()
-
-
-## Only the owner applies a grant, atomically with the exact reserved unit.
-## The dedicated server has no player model or local Inventory. Sync the
-## result immediately, in reliable order after any earlier inventory packets.
-func receive_station_result(action: String, result: Dictionary) -> void:
-	if not _authority() and _pending_station != action:
-		return
-	_pending_station = ""
-	var actor := _actor_for(local_peer())
-	var food := _station_food
-	_station_food = null
-	if actor == null or actor.is_dead or not carries(local_peer()):
-		return
-	var product: Item = ItemScript.from_dict(result) if not result.is_empty() else null
-	var cooking := action == "galley"
-	var expected := _cooked_food(food) if cooking else _catch()
-	if product == null or expected == null or product.item_name != expected.item_name \
-			or not actor.inventory.receive_food(product, food if cooking else null):
-		actor.notice.emit(GameLang.t("Acción cancelada. Revisa tu posición y el inventario.", "Cancelled. Check your position and inventory."))
-		return
-	if cooking:
-		actor.stats.add_hot_food(2)
-		actor.notice.emit(GameLang.t("Listo: %s. Tab para comer." % product.item_name, "Meal ready. Open inventory to eat."))
-	else:
-		actor.notice.emit(GameLang.t("¡Un pez! Pulsa C junto a la cocina del camarote.", "Fish caught! Press C at the cabin galley."))
-	commit_provisions()
 
 
 func commit_provisions() -> void:
@@ -1866,12 +1732,8 @@ func request_action(sender: int, action: String) -> void:
 	if action == "enter" and not _boarding_clear(sender):
 		return
 	if action == "troll" or action.begins_with("galley:"):
-		var slot := action.get_slice(":", 1)
-		if action != "troll" and not slot.is_valid_int():
-			return
-		var kind := action.get_slice(":", 0)
-		if (not _rate_ok(sender) or not _use_station(sender, kind, slot.to_int())) and sender != local_peer():
-			world.net.cruiser_station_result.rpc_id(sender, kind, {})
+		if action == "troll" or action.get_slice(":", 1).is_valid_int():
+			_request_station(sender, action)
 		return
 	if action in ["anchor_down","anchor_up"] and not can_operate_anchor(sender):
 		return
@@ -1984,8 +1846,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_position_lights()
 	_check_anchor()
-	if _station_peer != 0 and (not _peer_alive(_station_peer) or not _at_station(_station_peer, _station_action)):
-		_finish_station(true)
+	_check_station()
 	_apply_large_boat_limits(delta)
 	_tick_sleepers(delta)
 	_update_tow(delta)
@@ -2029,14 +1890,9 @@ func _process(delta: float) -> void:
 func _update_station_visual(delta: float) -> void:
 	if _fishing_rod == null:
 		return
-	_station_remaining = maxf(0.0, _station_remaining - delta)
+	_update_galley_visual(delta)
 	var fishing := _station_action == "troll"
-	_galley_heat.visible = _station_action == "galley"
 	_fishing_line.visible = fishing
-	_fish_prop.visible = _galley_heat.visible and _pan_fish
-	if _fish_prop.visible:
-		_fish_prop.position = GALLEY_POS + Vector3.UP * .089
-		_fish_prop.rotation = Vector3(0, .35, PI * .5)
 	if not fishing:
 		_fishing_rod.rotation.x = 0.0
 		return
@@ -2112,7 +1968,8 @@ func apply_network_state(state: Dictionary) -> void:
 		sleepers = large.get("bunks", {})
 		_line_drop = large.get("line", Vector3.ZERO)
 		_pan_fish = bool(large.get("pan_fish", false))
-		_show_station(str(large.get("activity", "")), float(large.get("remaining", 0.0)))
+		var activity := str(large.get("activity", ""))
+		_show_station(activity, float(large.get("remaining", 0.0)), 0 if activity.is_empty() else occupant)
 		towed_boat_id = str(large.get("tow", towed_boat_id))
 		towed_boat = world.east_boats.get(towed_boat_id)
 		_update_tow_rope()

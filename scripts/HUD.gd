@@ -1308,6 +1308,8 @@ func on_voice_packet_received(sender_id: int, sender_name: String, pcm_bytes: Pa
 	playback.push_buffer(samples)
 
 func _ensure_hud_visibility() -> void:
+	if player is PlayerController and player._optics != null:
+		return # FieldOptics restores the HUD when the lens closes.
 	# Restore the interface in case a scene transition or a fullscreen night
 	# effect changed its visibility/modulation. The 3D cinematic/world lighting
 	# must never hide the gameplay HUD.

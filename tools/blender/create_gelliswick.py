@@ -1,8 +1,8 @@
 """Export the fixed Salinas ship and its matching walkable layout.
 
 blender -b --factory-startup -P tools/blender/create_gelliswick.py
-Edit sources/gelliswick.blend. Desk equipment, bedding, machinery, sockets
-and both rod racks are fitted in the file, not generated at export time.
+Edit sources/gelliswick.blend. Desk equipment, bedding, machinery, the galley,
+sockets and both rod racks are fitted in the file, not generated at export time.
 """
 from pathlib import Path
 
@@ -33,7 +33,8 @@ def layout(scene):
     for key, rows in boxes.items():
         data += "metadata/" + key + " = Array[AABB]([\n" + ",\n".join(rows) + "\n])\n"
     racks = [Y_UP @ scene.objects["RodRack" + side].location for side in ("Port", "Starboard")]
-    return data + "metadata/rod_racks = PackedVector3Array(" + ", ".join(map(values, racks)) + ")\n"
+    data += "metadata/rod_racks = PackedVector3Array(" + ", ".join(map(values, racks)) + ")\n"
+    return data + "metadata/galley = Vector3(" + values(Y_UP @ scene.objects["GalleyPan"].location) + ")\n"
 
 
 def batch(collection):
@@ -66,7 +67,8 @@ def export():
     objects = [obj for obj in scene.objects if "layout" not in obj]
     required = {"SvitzerGelliswick", "GelliswickRefit", "EngineRoom", "CrewCabins",
                 "Wheelhouse", "SounderFace", "Helm", "Radar", "PanelLights", "HouseLights",
-                "RunningLights", "RodPort", "RodStarboard", "BoardingPort", "BoardingStarboard"}
+                "RunningLights", "RodPort", "RodStarboard", "BoardingPort", "BoardingStarboard",
+                "Galley", "GalleyHeat", "GalleyPan"}
     assert required <= {obj.name for obj in objects}
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:

@@ -55,7 +55,7 @@ func check_presentation(world: World, phase: String) -> void:
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
 			"assets/models/props/sailboat.glb", "assets/models/props/rescue_helicopter.glb",
-			"assets/models/props/gelliswick.glb", "assets/models/environment/east_coast/salinas_pier.glb",
+			"assets/models/props/gelliswick.glb", "assets/models/props/binoculars.glb", "assets/models/environment/east_coast/salinas_pier.glb",
 			"assets/models/props/cana_de_pescar.glb", "scripts/GelliswickSounder.gd",
 			"assets/models/props/apache.glb", "assets/models/props/humvee.glb",
 			"assets/models/props/cessna_172.glb", "assets/models/props/camo_cessna.glb", "assets/audio/cessna_engine.wav",

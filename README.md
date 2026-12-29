@@ -8,12 +8,14 @@ Juego de supervivencia sin zombies en Godot 4.7, en solitario o en multijugador 
 
 Opcion directa:
 
-1. Haz doble clic en `outputs/Abrir_Un_Dia_Mas.command`.
+1. En Mac, haz doble clic en `tools/Lanzar Cliente.command`.
 2. Haz clic dentro de la ventana del juego para capturar el raton.
+
+El cliente local y la nube usan el renderizador Mobile. Si tu equipo no admite Vulkan, puedes arrancar con `./tools/Lanzar\ Cliente.command --rendering-method gl_compatibility` desde la terminal. En ese modo los colores pueden variar.
 
 Opcion desde Godot:
 
-1. Abre Godot 4.x.
+1. Abre Godot 4.7.
 2. Importa esta carpeta como proyecto.
 3. Ejecuta la escena principal `res://scenes/Main.tscn`.
 
@@ -24,12 +26,13 @@ Opcion desde Godot:
 - Clic en la ventana: capturar el raton si no responde
 - Shift: correr
 - Ctrl: agacharse
-- F: interactuar. Para recoger un objeto del suelo, una mesa o una estantería, apunta y pulsa C.
+- F: interactuar. C: recoger. Mayús+C: coger en la mano sin comer, vestir ni abrir el objeto. También puedes elegir «Coger en la mano» con clic derecho en el inventario o arrastrar el objeto a las manos.
+- H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
-- Telescopio y prismáticos: apunta al ocular y pulsa F. Cambia el aumento con la rueda y sal con F o Esc.
+- Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
 - L: linterna personal. Si aparece la opcion de cubrir un vehiculo con tela, L la coloca y F la retira desde fuera.
 - Apache: 6 para ver desde fuera, raton para apuntar y clic izquierdo para disparar. El zoom con el boton derecho es opcional.
-- Humvee: G para pasar a la torreta o dejarla. K abre el maletero con el vehiculo parado, desde dentro o junto al porton.
+- Humvee: sube con F y pulsa G para pasar a la torreta. Si conduces, frena antes. 1: mira, 6: exterior. Apunta con el ratón, clic izquierdo para disparar y derecho para acercar. G vuelve a la cabina. K abre el maletero en parado.
 - Cessna 172: en La Vega, gira con A/D, acelera con W y despega con Espacio a partir de 83 km/h. Ctrl para descender y S para frenar.
 - R en un vehiculo: repostar en una estacion o usar la reserva, en tierra y en parado.
 - Tab: mostrar u ocultar el inventario
@@ -39,7 +42,8 @@ Opcion desde Godot:
 - Gelliswick: en el muelle de Salinas, F junto a la escalerilla de popa. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guia del pesquero](docs/VELERO.md#gelliswick)
 - Pesca en el Gelliswick: pulsa F junto a una de las dos cañas de popa. Con la caña en la mano, mira al mar y pulsa F o haz clic izquierdo para lanzar. H la guarda.
 - Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.
-- Aurora: E para dejar el timon, Mayus+F para pescar a popa, C junto al fogon y Tab para comer. [Guia de los veleros](docs/VELERO.md)
+- Aurora: E para dejar el timón y Mayús+F para pescar a popa. [Guía de los veleros](docs/VELERO.md)
+- Cocina en ambos barcos: ve al fogón junto a las literas, pulsa C y espera 10 segundos. Tab para comer. En el Gelliswick puedes correr con Mayús también por el interior.
 - H: guardar lo que tienes en la mano. J: equipar un objeto de los hombros.
 - R con un arma de fuego: recargar
 - 1-4: cambiar la vista de la cámara
@@ -49,6 +53,8 @@ Opcion desde Godot:
 ### Conducir y cruzar un río
 
 Pulsa **F** junto a la puerta. La caja empieza en automático: **W** acelera, **A/D** giran y **Espacio** frena. **S** frena primero; mantenla con el coche parado para dar marcha atrás. Pulsa **F** en parado para bajar.
+
+**Mayús** acciona el freno de mano. Entra en una curva con velocidad, gira y pulsa **Mayús** para derrapar. Suéltala y corrige el giro para recuperar el agarre. Para repostar, busca uno de los [nueve surtidores FUEL](docs/HELICOPTERO.md#combustible-y-guardado).
 
 **M** alterna entre automático y manual. En manual, **Q** baja una marcha y **E** sube una (`R`, `N`, `1` a `5`). Para retroceder, detente, pasa por `N` hasta `R` y acelera con **W**. **0** muestra los mandos.
 

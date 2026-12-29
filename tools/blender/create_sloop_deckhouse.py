@@ -2,6 +2,7 @@
 
 The sailing rig remains animated in Godot. Hull sections and walk surfaces
 are mirrored in LargeSailboat.gd and checked against this exported mesh.
+Edit the fitted furniture and pan socket in sources/aurora_cabin.blend.
 """
 import math
 import sys
@@ -16,6 +17,7 @@ from aurora_hull import BOW, SECTIONS, STERN, hull_beam, hull_sheer, hull_x, kee
 from aurora_instruments import build_dials
 
 OUT = Path(__file__).resolve().parents[2] / "assets/models/props/sloop_deckhouse.glb"
+CABIN = Path(__file__).resolve().parent / "sources/aurora_cabin.blend"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -36,7 +38,6 @@ planking = material("Iroko planking", (.48, .28, .12), rough=.62)
 brass = material("Weathered brass", (.68, .42, .14), .74)
 steel = material("Galvanized steel", (.26, .32, .34), .78)
 linen = material("Sailcloth", (.72, .66, .46), rough=.85)
-pillowcase = material("Sea mist cotton", (.24, .37, .38), rough=.9)
 glass = material("Smoked glazing", (.025, .075, .095), .15, .12)
 deckpaint = material("Oyster nonslip deck", (.70, .68, .60), rough=.82)
 seam = material("Teak caulking", (.055, .043, .026), rough=.95)
@@ -116,7 +117,8 @@ def cabin_beam(z):
 
 
 def floor_beam(z):
-    return min(cabin_beam(z) - .06, hull_x(.60,z) - .075)
+    frame = hull_x(.60, z) - .075
+    return lerp(min(cabin_beam(z) - .06, frame), frame, clamp01((z-1.94)/.66))
 
 
 def deck_y(x, z):
@@ -350,7 +352,10 @@ build_cruiser_deck()
 def wall_x(z, y):
     sheer = hull_sheer(z)
     if y < sheer:
-        return lerp(floor_beam(z), cabin_beam(z), clamp01((y-.6)/(sheer-.6)))
+        # The V-berths extend under the side decks. Follow the hull up to
+        # their soffits without widening the coachroof or narrowing the deck.
+        panel = lerp(floor_beam(z), cabin_beam(z), clamp01((y-.6)/(sheer-.6)))
+        return lerp(panel, hull_x(y,z)-.075, clamp01((z-1.94)/.66))
     rim = roof_width(z)
     t = clamp01((y-sheer)/(roof_y(rim,z)-sheer))
     return lerp(cabin_beam(z), rim, t*(.55+.45*t))
@@ -375,7 +380,8 @@ def glazing(z, u):
 
     top = top_station(z)
     lip = roof_y(u*roof_width(top),top)
-    row = [surface(y) for y in (.60, 1.25, hull_sheer(z), sill(z)-.135, sill(z)-.07, sill(z)-.053)]
+    row = [surface(y) for y in (.60, .85, 1.04, 1.25, hull_sheer(z)-.04,
+                                hull_sheer(z), sill(z)-.135, sill(z)-.07, sill(z)-.053)]
     radius = .13*clamp01((z-.78)/.26)*clamp01((1.46-z)/.42)**2
     for i in range(9):
         at = lerp(z,top,i/8)
@@ -391,12 +397,12 @@ def glazed_panel(name, rows, clear, flip, uv):
         panel.data.materials.append(mat)
     for poly in panel.data.polygons:
         i, band = divmod(poly.index, len(rows[0])-1)
-        if band in (0,3):
+        if band in (0,1,2,4,6):
             poly.material_index = 1
-        elif band == 4:
+        elif band == 7:
             poly.material_index = 4
-        elif 5 <= band <= 14:
-            poly.material_index = 3 if 6 <= band <= 13 and clear(i) else 2
+        elif 8 <= band <= 17:
+            poly.material_index = 3 if 9 <= band <= 16 and clear(i) else 2
         poly.use_smooth = True
 
 
@@ -411,7 +417,7 @@ for s in (-1, 1):
                  not any(a <= z_rows[i] < b for a,b in pillars), s < 0, "side")
     for a,b in pillars:
         stile = glazing((a+b)/2,s)
-        for v,w in zip(stile[6:14],stile[7:15]):
+        for v,w in zip(stile[9:17],stile[10:18]):
             rod("Portlight stile", v, w, .013, steel, 8)
     previous = None
     for i in range(21):
@@ -513,57 +519,14 @@ for z, top in ((.91, .68), (1.13, .64), (1.35, .60)):
     box("Companionway step", (.55, top-.06, z), (1.10, .12, .20), wood, .018)
 for side in (-1, 1):
     rod("Companionway handrail", (.55+side*.49, 1.28, .82), (.55+side*.49, 1.42, 1.46), .022, brass)
-# Piso interior bajo, dentro del casco. La distribución deja el paso franco
-# por estribor: cocina a babor-popa, pequeño sofá a babor y dos literas de
-# proa separadas por un pasillo central. El mástil queda en la parte abierta.
+# Sole, caulking and reading lights remain part of the shell.
 grid_mesh("Cabin sole", [[(-floor_beam(z),.60,z),(floor_beam(z),.60,z)] for z in z_rows], planking, True)
 for i in range(-7,8):
     x = i*.16
     for a,b in zip(z_rows,z_rows[1:]):
         if abs(x)+.006 < min(floor_beam(a),floor_beam(b)):
             box("Cabin caulking",(x,.602,(a+b)/2),(.005,.002,b-a),seam,0)
-box("Galley cabinet", (-.94, 1.12, 1.42), (.76, 1.04, 1.03), wood, .035)
-for y in (.84, 1.17, 1.50):
-    box("Drawer", (-.55,y,1.42), (.045,.30,.96), green, .016)
-    rod("Drawer pull", (-.51,y+.08,1.34), (-.51,y+.08,1.50), .02, brass)
-box("Galley worktop", (-.94, 1.68, 1.42), (.82, .08, 1.09), cream, .025)
-box("Galley stove", (-.94, 1.747, 1.67), (.65, .055, .51), navy, .018)
-for x in (-1.095,-.815):
-    ring("Burner",(x,1.78,1.70),.11,.012,steel,(0,1,0))
-    rod("Hob control", (x,1.78,1.48), (x,1.82,1.48), .035, steel)
-rod("Pan", (-.815,1.787,1.70), (-.815,1.855,1.70), .146, steel, 32)
-rod("Pan lining", (-.815,1.854,1.70), (-.815,1.862,1.70), .133, navy, 32)
-rod("Pan handle", (-.71,1.84,1.71), (-.52,1.89,1.85), .023, wood)
-heat = ring("GalleyHeat", (-.815,1.797,1.70), .151, .012, red, (0,1,0))
-ring("Galley sink", (-.89, 1.724, 1.15), .191, .019, steel, (0, 1, 0))
-rod("Basin", (-.89,1.72,1.15), (-.89,1.728,1.15), .183, navy, 32)
-rod("Sink tap",(-1.14,1.72,1.15),(-1.14,2.0,1.15),.018,steel,10)
-rod("Tap neck",(-1.14,2.0,1.15),(-.95,2.0,1.15),.018,steel,10)
-rod("Spout",(-.95,2.0,1.15),(-.95,1.94,1.15),.018,steel,10)
-box("Galley locker", (-1.16, 2.70, 1.42), (.26, .72, 1.02), wood, .025)
-for z in (1.18, 1.66):
-    box("Upper locker", (-1.014,2.70,z), (.033,.63,.445), cream, .013)
-    rod("Locker knob", (-1.00,2.47,z), (-.96,2.47,z), .023, brass)
-box("Port settee base", (-1.00, .84, 2.20), (.66, .48, 1.05), wood, .045)
-box("Port settee cushion", (-1.00, 1.14, 2.20), (.64, .12, 1.00), linen, .055)
-box("Port backrest", (-1.28, 1.38, 2.20), (.10, .55, 1.05), green, .035)
 for s in (-1, 1):
-    rows = []
-    for i in range(25):
-        z = lerp(3.20,5.10,i/24)
-        outer = wall_x(z,1.25)-.075
-        rows.append([(s*.385,1.25,z),(s*outer,1.25,z)])
-    mattress = grid_mesh("Tapered berth cushion",rows,linen,s>0)
-    mod = mattress.modifiers.new("Cushion thickness","SOLIDIFY")
-    mod.thickness = .13
-    bpy.context.view_layer.objects.active=mattress
-    bpy.ops.object.modifier_apply(modifier=mod.name)
-    grid_mesh("Berth front", [[(s*.385,.60,3.20),(s*.385,1.16,3.20)],
-                             [(s*.385,.60,5.1),(s*.385,1.16,5.1)]], wood, s<0)
-    rod("Berth rail", (s*.384,1.15,3.21), (s*.384,1.15,5.09), .018, wood)
-    box("Bolster", (s*.61, 1.285, 4.72), (.42, .065, .28), pillowcase, .032)
-    for z in (3.45,3.50,3.55):
-        box("Breton stripe", (s*.77,1.253,z), (.752,.005,.02), green, 0)
     rod("Reading lamp bracket", fair(s*.55,2,5.18), (s*.55,2,5.04), .024, brass)
     rod("Reading lamp base", (s*.55,2,5.07), (s*.55,2,5.035), .083, brass)
     rod("Reading lamp", (s*.55,2,5.035), (s*.55,1.90,4.955), .054, glow)
@@ -687,10 +650,25 @@ def combine(parts, name, pivot=None):
 wheel = combine(wheel_parts, "Wheel", (0, 1.78, -4.70))
 anchor = combine(anchor_parts, "Anchor", (0, 2.14, 7.25))
 fishing_rod = combine(rod_parts, "FishingRod", rod_socket)
-moving = (wheel, anchor, fishing_rod, heat, rocker, *lanterns)
+moving = (wheel, anchor, fishing_rod, rocker, *lanterns)
 combine([o for o in bpy.context.scene.objects if o not in moving], "Deckhouse")
 combine(build_dials(material, binnacle), "PanelPrint", (-.70,2.635,.633))
 build_timber_hull()
+
+# Batch the imported models only for the game. The burner and pan socket
+# stay independent so the cooking state never replaces a material.
+with bpy.data.libraries.load(str(CABIN)) as (_, parts):
+    parts.collections = ["Galley", "BunkPort", "BunkStarboard"]
+    parts.objects = ["GalleyHeat", "GalleyPan"]
+for collection in parts.collections:
+    bpy.context.scene.collection.children.link(collection)
+    furniture = combine(list(collection.objects), collection.name, (0, 0, 0))
+    furniture["attribution"] = collection["attribution"]
+for obj in parts.objects:
+    bpy.context.scene.collection.objects.link(obj)
+    obj.hide_set(False)
+heat, pan = parts.objects
+assert (pan.location - point(-.68792, 1.80552, 1.84384)).length < .001
 # Runtime uses this same already-imported wood scan. Avoid embedding a second
 # 2k texture in the GLB; keep the image links for the Blender inspection scene.
 wood_links = []
@@ -699,7 +677,8 @@ for finish in (planking,):
         if link.to_socket.name == "Base Color":
             wood_links.append((finish, link.from_socket, link.to_socket))
             finish.node_tree.links.remove(link)
-bpy.ops.export_scene.gltf(filepath=str(OUT), export_format="GLB")
+bpy.ops.export_scene.gltf(filepath=str(OUT), export_format="GLB", export_extras=True,
+                          export_image_format="JPEG", export_jpeg_quality=93)
 for finish, source, target in wood_links:
     finish.node_tree.links.new(source, target)
 

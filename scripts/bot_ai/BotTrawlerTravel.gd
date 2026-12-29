@@ -116,7 +116,11 @@ static func tick(manager, b: Dictionary, ship: Ship, trip: Dictionary, delta: fl
 	var target: Vector3 = trip.route[trip.step]
 	if feet.distance_to(target) > .02:
 		var start := Vector2(feet.x, feet.z)
-		var next := start.move_toward(Vector2(target.x, target.z), PlayerController.BOAT_WALK_SPEED*delta)
+		var stride := ship.deck_pace().x*delta
+		# At 10 Hz a full walking stride is longer than a 35 cm tread.
+		if absf(target.y-feet.y) > .05:
+			stride = minf(stride, .34)
+		var next := start.move_toward(Vector2(target.x, target.z), stride)
 		ship.accept_input(id, next)
 		ship._sync_authoritative_position()
 		var direction := ship.global_basis * (target-feet)

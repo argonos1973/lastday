@@ -237,7 +237,7 @@ func run() -> void:
 		check(not label.begins_with("Mover a"), "Menu has no Mover a… entry: " + label)
 	check(not labels.has("Guardar en inventario"), "Guardar en inventario stays hidden while the item is not held")
 	check(labels.has("Soltar una unidad"), "Menu keeps Soltar una unidad")
-	check(labels.has("Llevar a las manos"), "Menu keeps Llevar a las manos")
+	check(labels.has("Coger en la mano"), "Menu offers the same hand action as world loot")
 	check(labels.has("Separar unidades…"), "Menu keeps stack splitting")
 
 	# Guardar en inventario must stay available for the held item.

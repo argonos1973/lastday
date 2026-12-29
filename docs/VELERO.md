@@ -7,13 +7,20 @@ En la carretera de Salinas `(324,4696)` toma el camino de la playa. Deja la
 barca de remos a la izquierda y sigue la pasarela hasta la escalerilla
 amarilla en el costado derecho del muelle `(532,4710)`. Pulsa **F** para
 subir de pie a la cubierta de popa. Camina con las **flechas** en la
-dirección de la cámara.
+dirección de la cámara. Mantén **Mayús** para correr, también por la sala
+de máquinas, los camarotes y el puente. No hace falta soltar la tecla para
+subir o bajar las escaleras.
 
 - **Máquinas.** Entra por la puerta central entre los dos salvavidas.
   El pasillo pasa entre los motores. Vuelve a salir a popa para subir.
 - **Camarotes.** Sube por la escalera exterior. Hay un camarote a cada lado
   del distribuidor. Junto a una cama libre, **B** o **F** para dormir;
   **D** para despertar. Puedes descansar durante la travesía.
+- **Cocina.** En esa misma planta, busca el fogón a estribor (a la derecha
+  mirando a proa). Con pescado crudo o carne en el inventario, pulsa **C**
+  y espera junto a la sartén 10 segundos. Como en el Aurora, si te alejas
+  antes de terminar conservas el ingrediente. Para comer, abre **Tab**,
+  haz clic derecho en la pieza cocinada y elige **Comer**.
 - **Puente.** Sube por la escalera central. Junto a la rueda, **E** toma
   o suelta el timón. **G** leva el ancla. Usa **↑ / ↓** para avante y atrás,
   **← / →** para virar. Al soltar las flechas el barco pierde velocidad.
@@ -44,9 +51,13 @@ clic izquierdo para lanzar. Espera sin moverte hasta recoger el sedal.
 **H** guarda la caña. Cada caña pertenece a quien la recoge: el soporte
 queda vacío también para los demás jugadores y al cargar la partida.
 
-La sonda del puente indica la profundidad bajo el barco. Para mirar por los
-prismáticos del puente o del camarote, suelta el timón, apunta al instrumento
-y pulsa **F**. La rueda cambia el aumento; **F** o **Esc** cierra la vista.
+La sonda del puente indica la profundidad bajo el barco. Hay unos prismáticos
+en el escritorio del puente y otros en el camarote. Suelta el timón, apunta
+a unos y pulsa **C** para guardarlos, **Mayús+C** para cogerlos en la mano
+o **F** para cogerlos y mirar. La mesa queda vacía para todos. Puedes llevártelos
+a tierra. Haz clic derecho con ellos en la mano o doble clic en el inventario
+para mirar. La rueda cambia el aumento (2–12×). **F**, **Esc** o el clic
+derecho bajan los prismáticos; **H** los guarda.
 
 ## Veleros del Muelle Este
 
@@ -274,7 +285,9 @@ real; Godot resuelve el contacto final de manos y pies.
 `tools/blender/aurora_hull.py` define las secciones continuas del Aurora.
 `tools/blender/create_sloop_deckhouse.py` genera el casco, la cubierta, la
 caña y el camarote con el parabrisas inclinado, los ventanales curvos y
-el techo más estrecho hacia proa. `tools/blender/aurora_instruments.py`
+el techo más estrecho hacia proa. Importa de `tools/blender/sources/aurora_cabin.blend`
+los muebles, fogones, sartén y camas del pesquero ajustados al espacio del velero.
+`tools/blender/aurora_instruments.py`
 genera las escalas, las agujas y las rosas de las dos brújulas.
 `scripts/AuroraConsole.gd` mueve las agujas y actualiza las lecturas y los
 testigos sobre el propio modelo. Los herrajes de ambos veleros salen de
@@ -309,6 +322,7 @@ GODOT_SAIL=work/godot4.7/Godot.app/Contents/MacOS/Godot
 "$GODOT_SAIL" --headless --path . --check-only --script scripts/Main.gd
 "$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickRegression.gd
 "$GODOT_SAIL" --path . --script tools/debug/GelliswickRegression.gd -- --preview
+"$GODOT_SAIL" --path . --script tools/debug/FieldOpticsRegression.gd -- --sites
 "$GODOT_SAIL" --headless --path . --script tools/debug/EastCoastRegression.gd -- --south-only
 # Tres terminales. Esperar GELLISWICK_NETWORK_READY; repetir con --websocket en los tres.
 "$GODOT_SAIL" --headless --path . --script tools/debug/GelliswickNetworkRegression.gd -- --net-server

@@ -126,6 +126,12 @@ func _check_admission(mgr: SurvivorBotManager, b: Dictionary, other: Dictionary,
 	check(chosen.call(),"Restocking and resting make the route available again")
 
 func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> void:
+	check(world.fuel_sites.size()==9 and world.helicopters.values().all(func(aircraft): return aircraft.at_depot()),
+		"Nine road stations; aircraft still have service at every home stand")
+	for pad: Vector3 in world.aviation_sites.values():
+		check(not South.Fuel.nearby(world,pad,true),"No invisible road pump at "+str(pad))
+	for key in world.fuel_sites:
+		check(world.has_node("Fuel_"+key),"Road service has a physical pump: "+key)
 	var goals := {
 		"senda_1":Vector3(9,0,455),"senda_2":Vector3(9,0,-188),
 		"senda_3":South.Roads.AIRPORT[-3],"senda_4":South.Roads.RING[13],
@@ -141,8 +147,15 @@ func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> vo
 		var bay := car.global_position
 		var exit := car._exit_point()
 		if West.contains(bay) or South.Roads.in_corridor(bay):
-			check(car.at_depot() and car._support(car.global_transform,true).origin.distance_to(bay)<.01,
-				"Dry, level parking at a fuel stop: "+id)
+			check(car._support(car.global_transform,true).origin.distance_to(bay)<.01,"Dry, level turnout: "+id)
+		if not car.at_depot():
+			var reachable := false
+			for pump: Vector3 in world.fuel_sites.values():
+				var route := mgr.flight_travel._road.plan(car,bay,pump)
+				if not route.is_empty() and route.road[-1].distance_to(Vector2(pump.x,pump.z)) <= South.Fuel.RADIUS:
+					reachable = true
+					break
+			check(reachable,"Fuel in range via the road graph from "+id)
 		if South.Roads.in_corridor(bay):
 			# The nose can overhang a curved lane even with all four tyres off it.
 			for x in [-1,1]:

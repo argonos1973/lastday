@@ -28,6 +28,8 @@ func run() -> void:
 			check(G.profile_index() == i, "Profile survives disk reload")
 			G.apply_detail(root)
 			check(root.mesh_lod_threshold == [4.0,2.0,1.0][i], "Effective LOD threshold")
+			if RenderingServer.get_current_rendering_method() == "mobile":
+				check(root.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "Desktop and cloud use the same Mobile antialiasing")
 			S.apply(sun, root, S.selected())
 			check(sun.shadow_enabled and sun.directional_shadow_max_distance == S.PRESETS[i].distance, "Effective shadows")
 			check(root.positional_shadow_atlas_size == (512 if i == 0 else 1024), "Effective local atlas")

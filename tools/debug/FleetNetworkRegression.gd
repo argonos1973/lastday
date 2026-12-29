@@ -81,9 +81,9 @@ func _exercise() -> void:
 	b._request_service.rpc_id(1,"convert")
 	b._request_service.rpc_id(1,"fuel")
 	b._request_shift.rpc_id(1,0)
-	b._steer.rpc_id(1,Vector4.ONE)
+	b._steer.rpc_id(1,Vector4(1,1,1,0))
 	await create_timer(.25).timeout
-	check(not host.camper and host.fuel==0 and host.landed and not host.gearbox.manual,
+	check(not host.camper and host.fuel==0 and host.landed and not host.gearbox.manual and not host.handbrake,
 		"Another connection cannot fuel, convert, shift or drive")
 	a.request_service("fuel")
 	a.request_service("convert")
@@ -108,8 +108,12 @@ func _exercise() -> void:
 	a.request_shift(1)
 	if not await until(func(): return a.gearbox.gear==target and b.gearbox.gear==target and host.gearbox.gear==target \
 			and b.camper and not b.bunk and not b.camo,"Gear replicates independently of camper and net flags"): return
+	a.axes = Vector4(0,1,1,0)
+	if not await until(func(): return host.handbrake and a.handbrake and b.handbrake and not b.landed \
+			and b.gearbox.gear==target and b.camper,"Driver and observer see the rear brake without changing gear"): return
 	a.axes = Vector4(0,0,0,1)
-	await until(func(): return a.landed and b.landed and b.fuel<73.95,"Brake and consume real fuel")
+	await until(func(): return a.landed and b.landed and not a.handbrake and not b.handbrake and b.fuel<73.95,
+		"Service brake releases the handbrake; stop and consume real fuel")
 	a.request_exit()
 	await until(func(): return not b.occupant and driver.player.rowing_boat==null \
 		and not b.gearbox.manual and b.gearbox.gear==1,"Driver dismount clears manual for the next driver")

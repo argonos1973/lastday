@@ -20,7 +20,7 @@ boot_splash/fullsize=true
 boot_splash/use_filter=true
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/Un dia mas"
-config/features=PackedStringArray("4.7", "GL Compatibility")
+config/features=PackedStringArray("4.7", "Mobile")
 config/custom_user_dir_name.linuxbsd="godot/app_userdata/Un dia mas"
 config/custom_user_dir_name.windows="Godot/app_userdata/Un dia mas"
 
@@ -147,7 +147,9 @@ use_slot={
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
-renderer/rendering_method="gl_compatibility"
+renderer/rendering_method="mobile"
+rendering_device/driver.macos="vulkan"
+rendering_device/pipeline_cache/save_chunk_size_mb.macos=64.0
 textures/vram_compression/import_s3tc_bptc=true
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size=2048

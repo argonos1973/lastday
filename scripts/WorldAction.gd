@@ -3,6 +3,10 @@ class_name WorldAction
 
 const GameLang = preload("res://scripts/GameLang.gd")
 const MINING_SECONDS := 5
+const INTERACTION_LAYER := 2
+const HAND_PICKUPS := ["pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool",
+	"pickaxe_tool", "matches_tool", "backpack_pickup", "eat_food", "wood", "stone",
+	"wolf_meat_raw", "bird_meat_raw", "pickup_torch", "plant_seeds"]
 
 @export var action_id := ""
 @export var action_type := "":
@@ -140,7 +144,7 @@ func disable_collision() -> void:
 		collision_mask = 0
 		add_to_group("prop_collision")
 	else:
-		collision_layer = 2
+		collision_layer = INTERACTION_LAYER
 		collision_mask = 0
 
 func water_interaction_error(actor, facing := Vector3.INF) -> String:
@@ -170,6 +174,9 @@ func water_interaction_error(actor, facing := Vector3.INF) -> String:
 	return ""
 
 func interact(player) -> void:
+	if action_type == "pickup_item" and get_meta("item_type", "") == "tool_optics":
+		collect(player, true, true)
+		return
 	if has_meta("no_pickup") and bool(get_meta("no_pickup")):
 		player.notice.emit("%s esta rota y no se puede coger." % display_name)
 		return
@@ -180,7 +187,11 @@ func interact(player) -> void:
 	if main != null and main.has_method("handle_world_action"):
 		main.handle_world_action(self, player)
 
-func collect(player) -> void:
+func can_take_in_hand() -> bool:
+	return action_type in HAND_PICKUPS and not depleted and not is_queued_for_deletion() \
+		and not get_meta("no_pickup", false) and int(get_meta("item_quantity", 1)) > 0
+
+func collect(player, in_hand := false, look := false) -> void:
 	if action_type == "mine_vein":
 		return
 	if has_meta("no_pickup") and bool(get_meta("no_pickup")):
@@ -191,7 +202,11 @@ func collect(player) -> void:
 		return
 	var main := get_tree().current_scene
 	if main != null and main.has_method("handle_world_action_collect"):
-		main.handle_world_action_collect(self, player)
+		if in_hand:
+			if can_take_in_hand():
+				main.handle_world_action_collect(self, player, true, look)
+		else:
+			main.handle_world_action_collect(self, player)
 
 func mark_depleted() -> void:
 	depleted = true
@@ -281,7 +296,16 @@ func can_eat_from_ground() -> bool:
 func ground_eat_label() -> String:
 	return GameLang.t("Comer", "Eat") if action_type == "eat_food" else GameLang.t("Comer (cruda)", "Eat (raw)")
 
+static func hand_hint() -> String:
+	return GameLang.t(" | [Mayús+C] Coger en la mano", " | [Shift+C] Take in hand")
+
 func get_interaction_text(_player = null) -> String:
+	var text := _action_text(_player)
+	if can_take_in_hand() and not text.is_empty():
+		return text + hand_hint()
+	return text
+
+func _action_text(_player) -> String:
 	if has_meta("no_pickup") and bool(get_meta("no_pickup")):
 		return "%s - Ropa rota, no se puede coger" % display_name
 	# Indicador de putrefacción para comida en el suelo
@@ -352,7 +376,9 @@ func get_interaction_text(_player = null) -> String:
 			return "%s - [F] Cortar" % display_name
 		"build_cabin":
 			return "%s - [F] Construir cabana" % display_name
-		"pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat":
+		"pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat", "pickup_torch":
+			if get_meta("item_type", "") == "tool_optics":
+				return GameLang.t("Prismáticos - [F] Coger y mirar | [C] Coger", "Binoculars - [F] Pick up and look | [C] Pick up")
 			if get_meta("item_name", "") == "Piedra":
 				return GameLang.t("Piedra x%d - [C] Coger", "Stone x%d - [C] Pick up") % int(get_meta("item_quantity", 1))
 			if action_type == "backpack_pickup" or str(get_meta("item_type", "")) == "backpack":

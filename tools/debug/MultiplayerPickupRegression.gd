@@ -2,14 +2,20 @@ extends SceneTree
 
 const Caves = preload("res://scripts/SouthCaves.gd")
 const Fixtures = preload("res://scripts/RowboatRegression.gd")
+const Optics = preload("res://scripts/FieldOptics.gd")
 const West = preload("res://scripts/WestTerrain.gd")
 
 class TestMain extends "res://scripts/Main.gd":
+	var at_hand_commit := {}
+
 	func _ready() -> void:
 		set_process(false)
 		set_physics_process(false)
 	func _exit_tree() -> void: pass
-	func _save_world_change_silent() -> void: pass
+	func _save_world_change_silent() -> void:
+		# Snapshot before sending the receipt, not after the client syncs.
+		if net != null and net.is_host and at_hand_commit.is_empty() and is_action_depleted(Optics.PICKUP_PREFIX + "race"):
+			at_hand_commit = JSON.parse_string(JSON.stringify(_collect_server_players()))
 	func _commit_pickup(action, hide_visual := true) -> void:
 		# WorldAction.mark_depleted registers with current_scene. Don't let a
 		# local pickup deplete the host's copy before its RPC gets there.
@@ -458,9 +464,101 @@ func check_meals(main: TestMain, a: ProbeNet, b: ProbeNet, eater: Actor) -> void
 		"reconnecting before inventory sync cannot recover an eaten item")
 	await check_orchard(main, client, observer, eater, other)
 	await check_player_drops(main, client, observer, other)
+	await check_hand_pickup(main, client, observer)
 	await check_cave_camp(main, client, observer)
 	b.client_world = null
 	observer.free()
+
+func check_hand_pickup(main: TestMain, client: TestMain, observer: TestMain) -> void:
+	var views := [client, observer]
+	var id := Optics.PICKUP_PREFIX + "race"
+	var at := Vector3(35, 0, -15)
+	var desk := at + Vector3(0, 1, -1)
+	for scene in [main, client, observer]:
+		Optics.place(scene, "race", desk, 0)
+	for view: TestMain in views:
+		var pid: int = view.net.get_my_id()
+		var proxy: Node3D = main.server_proxies[pid]
+		proxy.position = at
+		proxy.set_meta("client_id", view.net.client_id)
+		view.player = Fixtures.TestPlayer.new()
+		view.add_child(view.player)
+		view.player.inventory.name = "Inventory"
+		view.player._initializing = false
+		view.player.position = at
+		view.player.receive_pickup_item(Item.create("Caña de pescar", "tool_fishing", 1.2), true)
+		view._sync_local_player_inventory()
+	var aid: int = client.net.get_my_id()
+	var hero: Node3D = main.server_proxies[aid]
+	check(await wait_for(func(): return hero.get_meta("saved_extra", {}).has("held_item_data")),
+		"The hand payload reaches the server before a swap")
+	# Check the authority independently of the client's preflight.
+	hero.set_meta("saved_inventory", [Item.create("Piedra", "resource", .45, 100).to_dict()])
+	check(not main._claim_world_pickup(id, aid) or not main._net_item_picked_up(id, aid),
+		"A full player cannot deplete a pair on the server")
+	main._pickup_claims.erase(id)
+	main._pickup_claim_until.erase(id)
+	hero.set_meta("saved_inventory", [])
+	client.handle_world_action_collect(client.world_actions_by_id[id], client.player, true)
+	check(await wait_for(func(): return main._pickup_claims.get(id) == aid), "Reserve the pair from the desk")
+	hero.position.x += 3
+	check(await wait_for(func(): return not client.player._interact_busy and not main._pickup_claims.has(id))
+		and client.player._has_fishing_rod_in_hand() and client.player.inventory.items.is_empty()
+		and not main.is_action_depleted(id), "An out-of-reach receipt leaves the rod held and the table intact")
+	hero.position = at
+	for view: TestMain in views:
+		view.handle_world_action_collect(view.world_actions_by_id[id], view.player, true)
+		check(view.player._has_fishing_rod_in_hand(), "Claiming must not optimistically stow a tool")
+	var raised := func(view): return view.player.can_raise_glasses()
+	var done := func(view): return not view.player._interact_busy and view.is_action_depleted(id)
+	check(await wait_for(func(): return views.all(done) and not main._pickup_claims.has(id), 5000)
+		and views.filter(raised).size() == 1, "One hand wins the real binocular pickup")
+	var winner: TestMain
+	for view: TestMain in views:
+		var proxy: Node3D = main.server_proxies[view.net.get_my_id()]
+		if raised.call(view):
+			winner = view
+			check(await wait_for(func(): return proxy.get_meta("saved_held_item", "") == Optics.ITEM),
+				"The hand selection is synchronized")
+			var data: Dictionary = main.at_hand_commit.get(view.net.client_id, {})
+			check(not data.is_empty() and data.get("held_item") == Optics.ITEM, "The pre-receipt save already owns the binoculars")
+			if data.is_empty():
+				continue
+			view.player.inventory.items.clear()
+			view._apply_restored_inventory(data.inventory, 99, 90, 80, "", "", data.held_item, data.held_idx,
+				false, false, 0, false, false, data.extra)
+			check(view.player.can_raise_glasses() and view.player.inventory.get_item_count(Optics.ITEM) == 1
+				and view.player._has_stored_back_item_type("tool_fishing") and not data.extra.has("held_item_data"),
+				"After JSON restore the winner holds one pair, with one rod on a shoulder")
+		else:
+			check(view.player._has_fishing_rod_in_hand() and view.player.inventory.items.is_empty()
+				and not view.player._has_stored_back_item_type("tool_fishing"), "The losing hand never changes")
+			check(not main._net_item_dropped("drop_unowned_glasses", Optics.ITEM, Optics.TYPE, Optics.WEIGHT,
+				1, 0, at, Color.TRANSPARENT, view.net.get_my_id()), "The losing player cannot drop another pair")
+	if winner != null and winner.player.can_raise_glasses():
+		var other: TestMain = observer if winner == client else client
+		winner.player.item_dropped.connect(winner._on_item_dropped)
+		winner.player._drop_held_item()
+		var drops := winner._dropped_items.filter(func(d): return d.get("name") == Optics.ITEM and d.id.begins_with("drop_"))
+		if drops.size() == 1 and await wait_for(func(): return other.world_actions_by_id.has(drops[0].id)):
+			var drop_id: String = drops[0].id
+			await other.handle_world_action_collect(other.world_actions_by_id[drop_id], other.player, true)
+			check(other.player.can_raise_glasses() and winner.player.inventory.get_item_count(Optics.ITEM) == 0
+				and await wait_for(func(): return winner.is_action_depleted(drop_id) and main.is_action_depleted(drop_id)),
+				"Another player can pick up the dropped pair without refilling the table")
+		else:
+			check(false, "The dropped pair reaches the other player once")
+	for view: TestMain in views:
+		view.player.free()
+		view.player = null
+	var late := TestMain.new()
+	root.add_child(late)
+	Optics.place(late, "race", desk, 0)
+	late._net_sync_world_state([id] if main.is_action_depleted(id) else [], main._world_state_drops().filter(
+		func(drop): return drop.id == id), [], [], [])
+	check(not late.world_actions_by_id.has(id) and not main._world_state_drops().any(func(drop): return drop.id == id),
+		"The table stays empty for a late arrival")
+	late.free()
 
 func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker: Actor, other: Actor) -> void:
 	var terrain: West = load(West.FILE)
@@ -525,6 +623,7 @@ func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker:
 		and drops.call().is_empty() and local.get_meta("fruit_ready_time") == 0.0, "a picker who left the tree gets no fruit or cooldown")
 	proxy.position = picker.position
 	observer._world_resources_ready = false
+	var queued: int = observer.net._buffered_regrowth_events.size()
 	client.handle_world_action(local,picker)
 	check(await wait_for(func(): return main._pickup_claims.get(id) == client.net.get_my_id()), "picker retries after returning")
 	await observer.handle_world_action(remote,other)
@@ -535,6 +634,9 @@ func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker:
 		"one authoritative crop of two oranges and a five minute cooldown")
 	check(proxy.get_meta("saved_inventory").size() == 1,"harvest is not a drop from the picker's own inventory")
 	check(not main._claim_world_pickup(id,observer.net.get_my_id()), "a new claim cannot bypass ripening")
+	# The picker's receipt is not a barrier on the observer's socket.
+	check(await wait_for(func(): return observer.net._buffered_regrowth_events.size() == queued + 3),
+		"The loading observer receives the deadline and both fruit drops before replay")
 	observer._world_resources_ready = true
 	observer.net.flush_regrowth_events(observer)
 	late._net_sync_world_state([],main._world_state_drops(),[],[],[],[],[],main._resource_regrowth_state())
@@ -873,6 +975,12 @@ func check_shared_bag(main: TestMain, client: TestMain, observer: TestMain) -> v
 		"a competing withdrawal cannot copy cargo from a reserved bag")
 	main._pickup_claims.erase(id)
 	main._pickup_claim_until.erase(id)
+	var previous_gifts: int = observer.net.gifts.size()
+	main.server_proxies[bid].set_meta("saved_inventory", [Item.create("Piedra", "resource", .5, 100).to_dict()])
+	observer.net.backpack_take.rpc_id(1, id, 0, original)
+	await create_timer(.25).timeout
+	check(bag.get_meta("contents") == original and observer.net.gifts.size() == previous_gifts,
+		"The server refuses a withdrawal that cannot fit and leaves the stick in the bag")
 	# Reset the fixture independently so one failed check cannot mask the next.
 	for view in [main, client, observer]:
 		view._net_backpack_contents_synced(id, original.duplicate(true))
@@ -900,7 +1008,29 @@ func check_shared_bag(main: TestMain, client: TestMain, observer: TestMain) -> v
 	var stone: Dictionary = Item.create("Piedra", "resource", .5, 1).to_dict()
 	observer.net.backpack_store.rpc_id(1, id, stone)
 	await create_timer(.25).timeout
-	check(bag.get_meta("contents").is_empty(), "only an item actually in the sender's inventory may enter a stash")
+	check(bag.get_meta("contents").is_empty() and not observer.player.inventory.has_item_name("Piedra"),
+		"An unowned deposit neither enters the stash nor creates a refund")
+	var red := Item.create("Camiseta", "clothing", .3) as Item
+	red.set_meta("clothing_color", Color.RED)
+	var deposited := red.to_dict()
+	var blue := red.duplicate_stack() as Item
+	blue.set_meta("clothing_color", Color.BLUE)
+	client.player.inventory.items.assign([red, blue])
+	client._backpack_store(0)
+	check(client.player.inventory.items == [red, blue], "No local deposit before the host checks the selected shirt")
+	check(await wait_for(func(): return client.player.inventory.items == [blue] \
+		and observer.world_actions_by_id[id].get_meta("contents") == [deposited])
+		and main.server_proxies[aid].get_meta("saved_inventory") == [blue.to_dict()],
+		"A deposit leaves the same copy on the player and the host")
+	client._net_backpack_contents_synced(id, [])
+	await client._backpack_store(0)
+	check(client.player.inventory.items == [blue] and main.server_proxies[aid].get_meta("saved_inventory") == [blue.to_dict()]
+		and bag.get_meta("contents") == [deposited] and client.world_actions_by_id[id].get_meta("contents") == [deposited],
+		"A stale deposit refreshes the bag without charging the other shirt")
+	var loose: WorldAction = main._create_world_action("not_a_bag", "pickup_item", "Palo", Vector3.ZERO, Vector3.ONE, Color.WHITE, false, false)
+	loose.set_meta("item_type", "resource")
+	check(not main._net_backpack_store(aid, loose.action_id, blue.to_dict(), 0) and not loose.has_meta("contents")
+		and main.server_proxies[aid].get_meta("saved_inventory") == [blue.to_dict()], "A loose stick is not a container")
 	var almost_full := []
 	for i in main.BACKPACK_STASH_CAPACITY - 1:
 		almost_full.append(Item.create("Cerillas", "tool_matches", .05, 1).to_dict())
@@ -939,6 +1069,9 @@ func check_player_drops(main: TestMain, client: TestMain, observer: TestMain, ea
 	var giver := preload("res://scripts/RowboatRegression.gd").TestPlayer.new()
 	client.add_child(giver)
 	client.player = giver
+	var sources: Array[Dictionary] = []
+	giver.item_dropped.connect(func(_n, _t, _w, _q, _u, _p, _c, _b, _s):
+		sources.append(giver.get_meta("pending_drop_source", {}).duplicate()))
 	giver.item_dropped.connect(client._on_item_dropped)
 	var tin := Item.create("Lata de guiso abierta", "food", .2, 1, 20.0) as Item
 	tin.max_durability = 10
@@ -996,6 +1129,97 @@ func check_player_drops(main: TestMain, client: TestMain, observer: TestMain, ea
 		and observer.world_actions_by_id[meat_id].get_meta("item_spoilage") == 76
 		and main._world_state_drops().any(func(d): return d.id == meat_id and d.get("spoilage") == 76),
 		"fresh relay and late join both preserve spoiled food")
+	# Same name and condition, different tint. The worn copy comes last, so
+	# removing the last matching stack would leave the dropped one in hand.
+	var spare := Item.create("Camiseta", "clothing", .3) as Item
+	spare.set_meta("clothing_color", Color.RED)
+	var worn := spare.duplicate_stack() as Item
+	worn.set_meta("clothing_color", Color.BLUE)
+	worn.set_meta("equipped_slot", "torso")
+	giver._equipped_slots["torso"] = worn.item_name
+	giver.inventory.items.append_array([spare, worn])
+	giver._select_held_item(0)
+	client._sync_local_player_inventory()
+	var sender: Node3D = main.server_proxies[client.net.get_my_id()]
+	check(await wait_for(func(): return sender.get_meta("saved_held_item", "") == spare.item_name \
+		and sender.get_meta("saved_inventory", []).size() == 2), "Both shirts reach the host before the drop")
+	giver._update_drop_key(true, .08)
+	giver._update_drop_key(false, .01)
+	var shirt_id: String = client._dropped_items.back().id
+	var shirt_source: Dictionary = sources.back()
+	client.player = null # No deferred inventory packet after disconnect.
+	# The host accepting the drop is not a barrier on the observer's socket.
+	# Drain the relay before switching that peer to the loading phase.
+	check(await wait_for(func(): return observer.world_actions_by_id.has(shirt_id))
+		and observer.world_actions_by_id[shirt_id].get_meta("item_color") == Color.RED
+		and sender.get_meta("saved_inventory") == giver.inventory.to_array()
+		and sender.get_meta("saved_clothing_colors") == [Color.BLUE]
+		and sender.get_meta("saved_held_idx") == -1 and sender.get_meta("saved_held_item") == "",
+		"Dropping the red shirt keeps only the blue one equipped on immediate reconnect")
+	# The blue shirt now occupies the old index of the red one.
+	check(shirt_source.get("inventory") == 0 and not main._net_item_dropped("stale_red", spare.item_name, spare.item_type, spare.weight, 1, 0,
+		sender.position, Color.RED, client.net.get_my_id(), [], 0, false, "", false, 100, 100, 0, 0, shirt_source)
+		and sender.get_meta("saved_inventory") == giver.inventory.to_array() and not main.world_actions_by_id.has("stale_red"),
+		"A stale drop cannot spend the shirt that shifted into the same slot")
+	check(not main._net_item_dropped("stale_blue", worn.item_name, worn.item_type, worn.weight, 1, 0,
+		sender.position, Color.BLUE, client.net.get_my_id(), [], 0, false, "", false, 100, 100, 0, 0, shirt_source)
+		and sender.get_meta("saved_inventory") == giver.inventory.to_array() and not main.world_actions_by_id.has("stale_blue"),
+		"A spent drop receipt cannot consume even an exact match in the same slot")
+	client.player = giver
+	var pack := Item.create("Mochila pequena", "backpack", .8) as Item
+	var sticks := Item.create("Palo", "resource", .3, 2) as Item
+	sticks.cargo_location = "backpack"
+	var stone := Item.create("Piedra", "resource", .5) as Item
+	var contents := [stone.to_dict(), sticks.to_dict()]
+	pack.contents.append(stone)
+	giver.inventory.items.append_array([sticks, pack])
+	giver.equip_backpack(pack.item_name, pack)
+	giver.drop_inventory_item(giver.inventory.items.find(pack))
+	var pack_id: String = client._dropped_items.back().id
+	client.player = null
+	check(await wait_for(func(): return observer.world_actions_by_id.has(pack_id))
+		and observer.world_actions_by_id[pack_id].get_meta("contents", []) == contents
+		and sender.get_meta("saved_backpack") == "" and sender.get_meta("saved_inventory") == giver.inventory.to_array()
+		and giver.inventory.items == [worn], "Dropping a worn pack transfers its nested and assigned cargo once before disconnect")
+	client.player = giver
+	var tossed := worn.duplicate_stack() as Item
+	tossed.set_meta("clothing_color", Color.RED)
+	tossed.set_meta("clothing_camo", true)
+	tossed.wetness = .65
+	giver.inventory.items.append_array([tossed, stone])
+	giver._select_held_item(1)
+	giver.third_person_hand_item_root = Node3D.new()
+	giver.third_person_back_item_root = Node3D.new()
+	giver.add_child(giver.third_person_hand_item_root)
+	giver.add_child(giver.third_person_back_item_root)
+	giver.third_person_hand_item_root.position.y = 1.6
+	giver._sync_third_person_equipment(tossed)
+	var before_throw := client._dropped_items.size()
+	giver._update_drop_key(true, .4)
+	giver._select_held_item(2)
+	giver._update_drop_key(true, .4)
+	giver._update_drop_key(false, .01)
+	check(giver.get_held_item() == stone and giver.inventory.items == [worn, tossed, stone]
+		and giver.inventory.in_flight.is_empty() and client._dropped_items.size() == before_throw,
+		"Switching hands during a charged G press does not throw the replacement")
+	giver._select_held_item(1)
+	giver._update_drop_key(true, .4)
+	giver._update_drop_key(false, .01)
+	client._sync_local_player_inventory()
+	giver.drop_inventory_item(giver.inventory.items.find(stone))
+	check(giver._equipped_item_for_slot("torso") == worn and giver.inventory.items == [worn]
+		and client._dropped_items.size() == before_throw + 1, "Throwing a spare keeps the worn shirt during another drop")
+	if await wait_for(func(): return client._dropped_items.size() == before_throw + 2):
+		var landed: String = client._dropped_items.back().id
+		check(await wait_for(func(): return observer.world_actions_by_id.has(landed))
+			and observer.world_actions_by_id[landed].get_meta("item_color") == Color.RED
+			and observer.world_actions_by_id[landed].get_meta("item_camo", false)
+			and is_equal_approx(observer.world_actions_by_id[landed].get_meta("item_wetness", 0.0), .65)
+			and sender.get_meta("saved_inventory") == giver.inventory.to_array()
+			and sender.get_meta("saved_clothing_colors") == [Color.BLUE],
+			"The thrown shirt keeps its own tint, camouflage and wetness across a mid-flight sync")
+	else:
+		check(false, "Thrown shirt lands")
 	client.player = null
 	giver.free()
 	await check_inherited_drops(main, client, observer)
@@ -1026,7 +1250,8 @@ func check_inherited_drops(main: TestMain, client: TestMain, observer: TestMain)
 	main._drop_player_loot(77, proxy)
 	proxy.free()
 	var drops := main._world_state_drops().filter(func(d): return d.id.begins_with("death_loot_77_"))
-	check(drops.size() == 5 and await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 5),
+	check(drops.size() == 5 and await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 5 \
+		and drops.all(func(d): return client.world_actions_by_id.has(d.id))),
 		"gear dropped on death reaches both live and loading clients once")
 	var ids := {}
 	for drop in drops:
@@ -1081,7 +1306,9 @@ func check_inherited_pickup(main: TestMain, client: TestMain, observer: TestMain
 	var pid: int = observer.net.get_my_id()
 	var proxy: Node3D = main.server_proxies[pid]
 	proxy.set_meta("client_id", "picker")
-	picker.position = proxy.position
+	# Death scatters loot up to three metres from the body, beyond arm's reach.
+	picker.position = observer.world_actions_by_id[tin_id].global_position + Vector3.BACK
+	proxy.position = picker.position
 	observer.handle_world_action_collect(observer.world_actions_by_id[tin_id], picker)
 	check(await wait_for(func(): return main._pickup_claims.get(tin_id) == pid), "the loaded peer reserves the partial can")
 	client.net.request_pickup_claim.rpc_id(1, tin_id)
@@ -1092,6 +1319,8 @@ func check_inherited_pickup(main: TestMain, client: TestMain, observer: TestMain
 	var spare := Item.create("Mochila pequena", "backpack", .8) as Item
 	spare.stack_separated = true
 	picker.inventory.items.append(spare)
+	picker.position = observer.world_actions_by_id[bag_id].global_position + Vector3.BACK
+	proxy.position = picker.position
 	await observer.handle_world_action(observer.world_actions_by_id[bag_id], picker)
 	check(await wait_for(func():
 		return client.is_action_depleted(bag_id) and main.is_action_depleted(bag_id) \
@@ -1256,7 +1485,7 @@ func run() -> void:
 	await create_timer(0.15).timeout
 	check(b.gifts.size() == 2 and b.gifts[1]["name"] == "Piedra", "non-owner takes an item from another shelter")
 	check((sh_action.get_meta("contents", []) as Array).is_empty() and (main._built_shelters[0].get("contents", []) as Array).is_empty(), "shelter take persists authoritative contents")
-	b.backpack_store.rpc_id(1, sh_id, {"name":"Tronco", "type":"resource", "quantity":1})
+	b.backpack_store.rpc_id(1, sh_id, Item.from_dict(original[1]).to_dict())
 	await create_timer(0.15).timeout
 	check((sh_action.get_meta("contents", []) as Array).size() == 1 and str(sh_action.get_meta("contents", [])[0].get("name", "")) == "Tronco", "non-owner stores an item in another shelter")
 	check((main._built_shelters[0].get("contents", []) as Array).size() == 1, "shelter store persists authoritative contents")

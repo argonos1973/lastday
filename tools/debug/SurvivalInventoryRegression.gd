@@ -22,7 +22,10 @@ class TestWorld extends "res://scripts/Main.gd":
 		pass
 	func _save_world_change_silent() -> void:
 		pass
-	func handle_world_action_collect(action, _player) -> void:
+	func handle_world_action_collect(action, _player, in_hand := false, look := false) -> void:
+		if in_hand:
+			await super(action, _player, in_hand, look)
+			return
 		collected += 1
 		action.mark_depleted()
 

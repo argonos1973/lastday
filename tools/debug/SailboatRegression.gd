@@ -51,6 +51,8 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func check(ok: bool, what: String) -> void:
+	if "--websocket" in OS.get_cmdline_user_args():
+		what = what.replace("ENet", "WebSocket")
 	print("PASS " if ok else "FAIL ", what)
 	errors += int(not ok)
 
@@ -932,6 +934,14 @@ func persistent_riders() -> void:
 			check(world._collect_server_players()[cid].get("sailboat", {}).is_empty(),
 				scenario + ": disembarking clears the saved vessel attachment")
 			ship.restore_rider(99, saved[cid].sailboat)
+			if scenario == "aurora-deck":
+				var older: Dictionary = saved[cid].sailboat.duplicate()
+				for offset in [[-.15, .60, 1.70], [.18, .60, 4.25], [.42, .60, 2.85]]:
+					older.offset = offset
+					var ok: bool = ship.restore_rider(99, older)
+					var feet: Vector3 = ship.standing_offset(99)
+					check(ok and is_equal_approx(feet.z, offset[2]) and is_equal_approx(feet.y, ship.CABIN_SOLE)
+						and ship.boat_local_walkable(Vector2(feet.x, feet.z)), "Pre-refit cabin save moves onto the aisle: %s" % feet)
 			proxy.set_meta("proxy_dead", true)
 			proxy.set_meta("saved_health", 0.0)
 			world._on_remote_player_disconnected(99)
@@ -1113,7 +1123,8 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 	check(boat._station_action.is_empty() and not actor.inventory.has_item_name("Pez cocinado"),
 		"ENet: a direct cooking request from the stern is rejected")
 	for point: Vector2 in [Vector2(.45, -5.1), Vector2(.45, -1.25), Vector2(.55, .75),
-			Vector2(.55, 1.45), Vector2(.20, 1.70), Vector2(.65, 2.20), Vector2(.42, 2.85), Vector2(.15, 3.20), Vector2(0, 3.55)]:
+			Vector2(.55, 1.45), Vector2(.20, 1.70), Vector2(.65, 2.20), Vector2(.55, 2.85),
+			Vector2(.36, 3.08), Vector2(.15, 3.20), Vector2(.07, 3.30), Vector2(0, 3.55)]:
 		actor._boat_local_offset = point
 		if not await wait_for(func(): return Vector2(boat._stand_offset.x, boat._stand_offset.z).distance_to(point) < .04,
 				2, "ENet: server confirms deck position %s" % point):
@@ -1190,8 +1201,7 @@ func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionar
 		actor.stats.energy = 100.0
 		net.east_boat_states.clear()
 		net.players.clear()
-		net.peer = ENetMultiplayerPeer.new()
-		check(net.peer.create_client("127.0.0.1", 15574) == OK, "ENet: reopen the connection")
+		check(_open_connection(net, false) == OK, "ENet: reopen the connection")
 		root.get_multiplayer().multiplayer_peer = net.peer
 		if not await wait_for(func(): return net.peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
 				5, "ENet: reconnect transport is ready"):
@@ -1309,7 +1319,17 @@ func cruiser_network_passenger(world, boat, actor, server: bool, counts: Diction
 	await wait_for(func(): return actor.rowing_boat == boat and not actor._boat_standing and not actor._is_swimming,
 		4, "ENet: the swimmer boards a free seat")
 
-## Real ENet peers exercise the existing RPCs, including an older coastal
+func _open_connection(net, server: bool) -> Error:
+	if "--websocket" in OS.get_cmdline_user_args():
+		net.peer = WebSocketMultiplayerPeer.new()
+		return net.peer.create_server(15574, "127.0.0.1") if server else net.peer.create_client("ws://127.0.0.1:15574")
+	net.peer = ENetMultiplayerPeer.new()
+	if server:
+		net.peer.set_bind_ip("127.0.0.1")
+		return net.peer.create_server(15574, 4)
+	return net.peer.create_client("127.0.0.1", 15574)
+
+## Real ENet or WebSocket peers exercise the existing RPCs, including an older coastal
 ## client which never announces sailing support. Run server, skipper, crew,
 ## and --legacy clients as separate processes on loopback port 15574.
 func network_trial() -> void:
@@ -1331,16 +1351,14 @@ func network_trial() -> void:
 	net.is_connected = server
 	net.is_dedicated_server = server
 	net.players.clear()
-	net.peer = ENetMultiplayerPeer.new()
 	var counts := {"connected": 0, "gone": 0}
 	# A swimmer approaching Aurora starts alongside, not inside the keel.
 	var arrival := OPEN_WATER + Vector3(3.5, -1.2, 0) if cruiser else OPEN_WATER
+	if server and _open_connection(net, true) != OK:
+		check(false, "ENet: open loopback transport")
+		quit(1)
+		return
 	if server:
-		net.peer.set_bind_ip("127.0.0.1")
-		if net.peer.create_server(15574, 4) != OK:
-			check(false, "Puerto ENet disponible")
-			quit(1)
-			return
 		api.peer_connected.connect(func(id: int):
 			counts.connected += 1
 			var cid := "sailing-test-cruiser" if cruiser else "sailing-test-" + str(id)
@@ -1363,11 +1381,7 @@ func network_trial() -> void:
 			net._on_peer_disconnected(id)
 		)
 		net.player_disconnected.connect(world._on_remote_player_disconnected)
-	else:
-		if net.peer.create_client("127.0.0.1", 15574) != OK:
-			quit(1)
-			return
-	api.multiplayer_peer = net.peer
+		api.multiplayer_peer = net.peer
 	world.river_segments_data = [{"center": Vector3(250, .085, -307), "size": Vector2(150, 90), "yaw": 0.0}]
 	var lake := Fixtures.BoatScript.new()
 	lake.position = Vector3(260, .325, -280)
@@ -1397,6 +1411,14 @@ func network_trial() -> void:
 			world.player = actor
 			world.add_child(actor)
 			actor.position = arrival
+	# Load the coast and sailor before starting the WebSocket handshake.
+	# Synchronous mesh loading can otherwise block polling past its timeout.
+	if not server:
+		if _open_connection(net, false) != OK:
+			check(false, "ENet: connect to loopback")
+			quit(1)
+			return
+		api.multiplayer_peer = net.peer
 	if cruiser and crew_client:
 		await cruiser_network_passenger(world, boat, actor, server, counts)
 	elif cruiser:

@@ -46,7 +46,7 @@ repacked, colour-corrected texture atlases.
 | --- | --- | --- |
 | [Old Control Panel](https://sketchfab.com/3d-models/old-control-panel-b84686130a2442d985c6f36c23d0836d) | [mikelkel2](https://sketchfab.com/mikelkel2) | Bridge and engine controls |
 | [Military Radio - Ra 801 MT](https://sketchfab.com/3d-models/military-radio-ra-801-mt-1893f906c3e846468160bfeefb4bfca4) | [LuddePudde](https://sketchfab.com/ludde5000) | Radio sets |
-| [Zeiss6x30 Binoculars - GameAsset](https://sketchfab.com/3d-models/zeiss6x30-binoculars-gameasset-6592de15286149de97b171c1fc74e3c6) | [DavidFalke](https://sketchfab.com/davidfalke) | Chart equipment |
+| [Zeiss6x30 Binoculars - GameAsset](https://sketchfab.com/3d-models/zeiss6x30-binoculars-gameasset-6592de15286149de97b171c1fc74e3c6) | [DavidFalke](https://sketchfab.com/davidfalke) | Tile kept in the shared interior atlas |
 | [Motorbike Engine](https://sketchfab.com/3d-models/motorbike-engine-33db399c34ef4d61bd93d422b1c0c92e) | [lunea](https://sketchfab.com/lunea) | Components adapted into twin engine banks |
 | [Old Industrial Pipe Pack (PBR)](https://sketchfab.com/3d-models/old-industrial-pipe-pack-pbr-a10a6011334e4d11a7023d67705ac1d4) | [SLASH / RENDAR](https://sketchfab.com/SLASH-RENDAR) | Engine-room piping |
 | [Neglected Fire Extinguisher](https://sketchfab.com/3d-models/neglected-fire-extinguisher-5809f034270947ecb32b597ed9e80afd) | [JJ Chalupnik](https://sketchfab.com/jjchalupnik) | Safety equipment |
@@ -64,6 +64,16 @@ Surface maps adapted from [Poly Haven (CC0)](https://polyhaven.com/license):
 [metal plate 02](https://polyhaven.com/a/metal_plate_02), [green metal rust](https://polyhaven.com/a/green_metal_rust),
 [rubber tiles](https://polyhaven.com/a/rubber_tiles), [teak veneer](https://polyhaven.com/a/teak_veneer),
 [wooden panels](https://polyhaven.com/a/wooden_panels) and [old wooden floor 02](https://polyhaven.com/a/old_wooden_floor_02).
+
+The galley beside the cabins combines Poly Haven's CC0
+[electric stove](https://polyhaven.com/a/electric_stove),
+[painted cupboard](https://polyhaven.com/a/painted_wooden_cabinet),
+[brass pan](https://polyhaven.com/a/brass_pan_01), [enamel pot](https://polyhaven.com/a/pot_enamel_01),
+[electric kettle](https://polyhaven.com/a/vintage_electric_kettle),
+[preserves](https://polyhaven.com/a/long_life_food), [cutting board](https://polyhaven.com/a/wooden_cutting_board)
+and [wooden spoon](https://polyhaven.com/a/wooden_spoon), resized, simplified and packed in one atlas.
+`binoculars.glb` is Poly Haven's [vintage binoculars](https://polyhaven.com/a/vintage_binocular) (CC0),
+simplified by `tools/blender/create_binoculars.py`.
 The charts reproduce the game's Valdebruma field sheet credited below.
 
 ## Frontier buildings

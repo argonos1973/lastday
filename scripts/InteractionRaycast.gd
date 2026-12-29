@@ -77,7 +77,7 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 		var deck := PhysicsRayQueryParameters3D.create(unroll*origin,unroll*end,1 | FieldOptics.LAYER,exclude_rids)
 		deck.collide_with_areas = true
 		var lens = camera.get_world_3d().direct_space_state.intersect_ray(deck).get("collider")
-		if lens is FieldOptics.Instrument:
+		if lens is FieldOptics.Fixture:
 			return lens
 		query.collision_mask &= ~FieldOptics.LAYER
 	var result := _interaction_hit(camera.get_world_3d().direct_space_state, query)
@@ -88,7 +88,7 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 		if water != null:
 			return water
 	var hit: Object = result.get("collider")
-	if hit is FieldOptics.Instrument:
+	if hit is FieldOptics.Fixture:
 		return hit # The normal boom is already 6.5 m long. Check reach from the eyes.
 	if hit is WorldAction and hit.action_type in ["pick_fruit", "eat_food"]:
 		if not faces_forage(player.global_position, hit.global_position, -player.global_basis.z):
@@ -134,7 +134,7 @@ static func _collect_child_collision_rids(node: Node, rids: Array[RID]) -> void:
 static func within_reach(player: Node3D, target: Object, distance: float) -> bool:
 	if player == null or not target is Node3D:
 		return false
-	if target is FieldOptics.Instrument:
+	if target is FieldOptics.Fixture:
 		return target.in_reach(player)
 	var target_pos := (target as Node3D).global_position
 	var player_pos := player.global_position
@@ -204,6 +204,9 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 		if node is WorldAction:
 			var wa := node as WorldAction
 			if wa.depleted and not wa.repeatable:
+				continue
+			# F opens the lens. Only an aimed pickup should change the camera.
+			if wa.action_type == "pickup_item" and wa.get_meta("item_type", "") == FieldOptics.TYPE:
 				continue
 			# Only use fallback for choppable objects and pickup items
 			if wa.action_type not in ["fell_tree", "fell_bush", "cut_log", "mine_vein", "pickup_item", "eat_food", "light_campfire", "cook", "gut_wolf", "shelter", "cave_cache"]:
@@ -283,6 +286,10 @@ static func has_line_of_sight(player: Node3D, target: Node3D) -> bool:
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
+	# The reticle needs pickup boxes, but a neighbouring item's trigger
+	# is not a wall between the player's hand and the chosen item.
+	if target is WorldAction and target.action_type in WorldAction.HAND_PICKUPS:
+		query.collision_mask &= ~WorldAction.INTERACTION_LAYER
 	# The dedicated server represents a player with a plain Node3D.
 	var exclude_rids: Array[RID] = []
 	if player is CollisionObject3D:

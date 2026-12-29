@@ -572,7 +572,7 @@ signal notice(text: String)
 signal item_dropped(item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color, broken: bool, spoilage: float)
 
 @export var walk_speed := GameConst.CHARACTER_WALK_SPEED
-@export var sprint_speed := 7.0
+@export var sprint_speed := GameConst.CHARACTER_RUN_SPEED
 @export var crouch_speed := 2.0
 @export var jump_force := 5.0
 @export var sprint_jump_force := 9.0
@@ -867,6 +867,8 @@ var _f_hold_time := 0.0
 var _f_hold_triggered := false
 var _g_holding := false
 var _g_hold_time := 0.0
+var _g_hold_item: Item
+var _g_hold_revision := -1
 const HOLD_THRESHOLD := 0.3
 var _can_fish_near_water := false
 var _is_near_fishing_shore := false
@@ -2062,6 +2064,9 @@ func _update_puppet_held_item_impl(item_name: String) -> void:
 		"Cargador de fusil":
 			visual_type = "ammo"
 			_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
+		FieldOptics.ITEM:
+			visual_type = FieldOptics.TYPE
+			_add_named_held_model(FieldOptics.MODEL, "HeldBinoculars")
 		Coast.SHELLS, Coast.SAMPLE:
 			_add_named_held_model(Coast.item_model(item_name), "HeldEvidence")
 		_:
@@ -2269,26 +2274,7 @@ func _process(delta: float) -> void:
 		_f_hold_triggered = false
 	elif not f_held and _f_holding:
 		_f_holding = false
-	# G: tap = soltar, hold = tirar
-	if g_held and not _g_holding:
-		_g_holding = true
-		_g_hold_time = 0.0
-		_throw_charging = false
-		_throw_anim_frozen = false
-	elif not g_held and _g_holding:
-		_g_holding = false
-		if _throw_charging:
-			_throw_charging = false
-			_throw_anim_frozen = false
-			if third_person_animation_player != null:
-				third_person_animation_player.speed_scale = 1.0
-			if _has_throwable_weapon_equipped():
-				_throw_aimed_weapon()
-			else:
-				_throw_held_item(clamp(_throw_charge_time / THROW_MAX_CHARGE_TIME, 0.15, 1.0))
-		elif _g_hold_time < HOLD_THRESHOLD:
-			_drop_held_item()
-	# Carga de lanzamiento (mantener G) y guardar (mantener F)
+	_update_drop_key(g_held, delta)
 	if _f_holding:
 		_f_hold_time += delta
 		if _f_hold_time >= HOLD_THRESHOLD and not _f_hold_triggered:
@@ -2296,20 +2282,6 @@ func _process(delta: float) -> void:
 			# Solo guardar si no hay target de interaccion (evita double-act)
 			if get_held_item() != null and _get_interaction_target() == null:
 				_store_held_item()
-	if _g_holding:
-		_g_hold_time += delta
-		if _g_hold_time >= HOLD_THRESHOLD and not _throw_charging:
-			var held = get_held_item()
-			if held != null and str(held.item_type) != "weapon_rifle" and not _is_fishing and not is_sleeping:
-				_throw_charging = true
-				_throw_charge_time = 0.0
-				_throw_anim_frozen = false
-				var h_nm := str(held.item_name)
-				if not (h_nm in ["Lanza", "Lanza de hueso", "Palo afilado"] and not _bow_aim_idle_animation.is_empty()):
-					# Iniciar animación de ataque al empezar a cargar (wind-up)
-					_start_throw_animation()
-			else:
-				_g_holding = false
 	if _throw_charging:
 		_throw_charge_time = min(_throw_charge_time + delta, THROW_MAX_CHARGE_TIME)
 		var pct := int((_throw_charge_time / THROW_MAX_CHARGE_TIME) * 100.0)
@@ -2653,10 +2625,15 @@ func _input(event: InputEvent) -> void:
 						command = "tow_release" if not rowing_boat.towed_boat_id.is_empty() else "tow_attach"
 				KEY_B: command = "wake" if rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()) else "cabin"
 				KEY_C:
+					var pair := _deck_instrument()
+					if pair != null:
+						pair.collect(self, event.shift_pressed)
+						get_viewport().set_input_as_handled()
+						return
 					if rowing_boat.has_method("use_galley"):
 						command = "galley"
 				KEY_F:
-					if event.shift_pressed and rowing_boat.has_method("use_galley"):
+					if event.shift_pressed and "sails_lowered" in rowing_boat:
 						command = "troll"
 				KEY_R:
 					if event.shift_pressed and "sails_lowered" in rowing_boat:
@@ -2668,8 +2645,8 @@ func _input(event: InputEvent) -> void:
 		var zoom: bool = event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
 		var change_view: bool = event is InputEventMouseMotion or (event is InputEventMouseButton and event.pressed \
 			and (zoom or event.button_index == MOUSE_BUTTON_MIDDLE))
-		if free_view and change_view and not _is_aiming and rowing_boat.has_method("viewing_instruments"):
-			if rowing_boat.viewing_instruments():
+		if free_view and change_view and not _is_aiming and rowing_boat.has_method("release_station_view"):
+			if rowing_boat.has_method("viewing_instruments") and rowing_boat.viewing_instruments():
 				return
 			rowing_boat.release_station_view()
 		if event is InputEventMouseMotion:
@@ -2780,7 +2757,10 @@ func _input(event: InputEvent) -> void:
 		_interact()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_C:
 		var target = _get_interaction_target()
-		if target != null and target.has_method("interact") and "is_open" in target and target.is_open:
+		if event.shift_pressed and target is WorldAction and target.can_take_in_hand():
+			target.collect(self, true)
+			get_viewport().set_input_as_handled()
+		elif target != null and target.has_method("interact") and "is_open" in target and target.is_open:
 			target.interact(self)
 		else:
 			_collect()
@@ -2915,6 +2895,9 @@ func _on_game_mouse_button_pressed(event: InputEventMouseButton) -> void:
 			_aerial_height = clamp(_aerial_height + _AERIAL_ZOOM_STEP, _AERIAL_MIN_HEIGHT, _AERIAL_MAX_HEIGHT)
 			return
 	_capture_mouse()
+	if event.button_index == MOUSE_BUTTON_RIGHT and can_raise_glasses():
+		use_optics()
+		return
 	var has_rifle := _has_rifle_equipped()
 	var has_bow := _has_bow_equipped()
 	var has_throwable := _has_throwable_weapon_equipped()
@@ -3001,6 +2984,12 @@ func _use_inventory_index(index: int) -> void:
 	var item_type := str(item.item_type)
 	if item.has_method("is_broken") and item.is_broken() and item_type != "food" and item_type != "water":
 		notice.emit(GameLang.t("%s esta roto y no se puede usar.", "%s is broken and cannot be used.") % item_name)
+		return
+	if item_type == FieldOptics.TYPE:
+		if get_held_item() != item:
+			_select_held_item(index)
+		if get_held_item() == item:
+			use_optics()
 		return
 	# Loose ammunition loads straight into the rifle reserve — there is no
 	# hands animation for it and "use" consumes one unit immediately.
@@ -3111,17 +3100,10 @@ func get_current_clothing_color(item_name: String, slot := "") -> Color:
 		return SURVIVAL_CLOTHING[item_name]["tint"]
 	return Color(0, 0, 0, 0)
 
-func restore_worn_clothing(item_name: String, pelt_species := "") -> void:
+func restore_worn_clothing(item_name: String, pelt_species := "", saved: Array = [], held_idx := -1) -> void:
 	if inventory == null or not CLOTHING_SLOTS.has(item_name):
 		return
-	var garment = null
-	for item in inventory.items:
-		if item.item_name == item_name:
-			if garment == null:
-				garment = item
-			if item.get_meta("equipped_slot", "") == CLOTHING_SLOTS[item_name]:
-				garment = item
-				break
+	var garment: Item = inventory.worn_copy(item_name, CLOTHING_SLOTS[item_name], saved, held_idx)
 	if garment == null:
 		# Older saves can list worn gear separately. Restore it on the body,
 		# not through add_item: full pockets must not reject an equipped item.
@@ -3165,8 +3147,8 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 		var prev_item = _equipped_item_for_slot(slot) if not prev_name.is_empty() else null
 		var swap_same: bool = prev_name == item_name and source_item != null and prev_item != null and prev_item != source_item
 		if not prev_name.is_empty() and (prev_name != item_name or swap_same):
-			var prev_color := get_current_clothing_color(prev_name)
-			set_meta("last_dropped_camo", clothing_has_camo(prev_name))
+			var prev_color := get_current_clothing_color(prev_name, slot)
+			set_meta("last_dropped_camo", clothing_has_camo(prev_name, prev_item))
 			var prev_init := _initializing
 			_initializing = true
 			unequip_clothing(prev_name)
@@ -3178,6 +3160,8 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 			if inventory != null and prev_item != null:
 				var prev_idx: int = inventory.items.find(prev_item)
 				if prev_idx >= 0:
+					set_meta("last_dropped_durability", float(prev_item.durability))
+					set_meta("last_dropped_max_durability", float(prev_item.max_durability))
 					set_meta("last_dropped_wetness", float(prev_item.wetness))
 					set_meta("last_dropped_pelt", str(prev_item.get_meta("pelt_species", "")))
 					inventory.remove_index(prev_idx)
@@ -3306,6 +3290,8 @@ func equip_clothing(item_name: String, clothing_color: Color = Color(0, 0, 0, 0)
 				if it != null and it != item_ref and str(it.get_meta("equipped_slot", "")) == slot:
 					it.remove_meta("equipped_slot")
 			item_ref.set_meta("equipped_slot", slot)
+			if item_ref == get_held_item():
+				clear_hands()
 			# Vestirse con la piel empapada traspasa algo de humedad a la ropa:
 			# solo si la piel supera el 50% y como mucho ~20% (calcetines secos
 			# sobre pies empapados quedan apenas humedos, no mojados).
@@ -4475,9 +4461,13 @@ static func _pack_bonus(item_name: String) -> Dictionary:
 		return {"slots": MILITARY_BACKPACK_SLOTS, "weight": MILITARY_BACKPACK_WEIGHT}
 	return {"slots": SMALL_BACKPACK_SLOTS, "weight": SMALL_BACKPACK_WEIGHT}
 
-static func proxy_can_receive(proxy: Node3D, item: Item) -> bool:
-	# Inventory.to_array only stores the backpack binding. Rebind one copy
-	# per worn garment before counting slots/weight, as on the local player.
+## Commit the hand, shoulders and cargo together, before sending a receipt.
+## The dedicated server has no player model or live inventory for a peer.
+static func proxy_receive_pickup(proxy: Node3D, item: Item, in_hand := false) -> bool:
+	if not is_instance_valid(proxy) or not proxy.has_meta("saved_inventory") or proxy.get_meta("reconnecting", false) \
+			or proxy.get_meta("proxy_dead", false) or proxy.get_meta("saved_sleeping", false) \
+			or float(proxy.get_meta("proxy_health", 100)) <= 0.0:
+		return false
 	var clothes := {}
 	for label in str(proxy.get_meta("saved_clothing", "")).split(",", false):
 		var garment := label.get_slice("|", 0).strip_edges()
@@ -4487,15 +4477,54 @@ static func proxy_can_receive(proxy: Node3D, item: Item) -> bool:
 	var bag := InventoryScript.new()
 	bag.max_slots = capacity.slots
 	bag.max_weight = capacity.weight
-	bag.from_array(proxy.get_meta("saved_inventory", []), false)
-	for it in bag.items:
-		var slot: String = CLOTHING_SLOTS.get(it.item_name, "")
-		if clothes.get(slot) == it.item_name:
-			it.set_meta("equipped_slot", slot)
-			clothes.erase(slot)
-	var fits := bag.can_receive_stack(item)
+	var saved: Array = proxy.get_meta("saved_inventory")
+	bag.from_live_snapshot(saved)
+	for slot in clothes:
+		var worn := bag.worn_copy(clothes[slot], slot, saved, int(proxy.get_meta("saved_held_idx", -1)))
+		if worn != null:
+			worn.set_meta("equipped_slot", slot)
+	var accepted := _proxy_swap_hand(proxy, bag, item) if in_hand else bag.add_item(item)
+	if accepted:
+		proxy.set_meta("saved_inventory", bag.to_array())
 	bag.free()
-	return fits
+	return accepted
+
+static func _proxy_swap_hand(proxy: Node3D, bag: Inventory, item: Item) -> bool:
+	var extra: Dictionary = proxy.get_meta("saved_extra", {}).duplicate(true)
+	var previous = extra.get("held_item_data", {})
+	if not previous is Dictionary:
+		return false
+	if not previous.is_empty():
+		var held: Item = ItemScript.from_dict(previous)
+		if not _is_back_only_item(held) or held.quantity != 1 or held.item_name != proxy.get_meta("saved_held_item", ""):
+			return false
+		var back = extra.get("back_items", [])
+		if not back is Array or back.size() > 2:
+			return false
+		back.resize(2)
+		var slot := _free_shoulder(back)
+		if slot >= 0 and _can_sling(held, bag):
+			back[slot] = previous
+			extra["back_items"] = back
+		elif not _store_long_item(bag, held):
+			return false
+		extra.erase("held_item_data")
+	var selected := _store_hand_pickup(bag, item)
+	if selected == null:
+		return false
+	if _is_back_only_item(selected):
+		extra["held_item_data"] = selected.to_dict()
+	if selected.item_name == "Chaleco táctico" and not selected.get_meta("player_dropped", false):
+		var ammo = extra.get("rifle_ammo", {})
+		if not ammo is Dictionary:
+			return false
+		ammo["reserve"] = int(ammo.get("reserve", 0)) + RIFLE_MAG_SIZE * 5
+		extra["rifle_ammo"] = ammo
+		selected.set_meta("vest_mags_granted", true)
+	proxy.set_meta("saved_held_item", selected.item_name)
+	proxy.set_meta("saved_held_idx", bag.items.find(selected))
+	proxy.set_meta("saved_extra", extra)
+	return true
 
 # Suelta la última mochila: los objetos que ya no caben sin su bonus se meten
 # dentro del propio drop (meta "pending_backpack_contents" → WorldAction "contents")
@@ -4522,12 +4551,7 @@ func _pack_backpack_drop_contents() -> Array:
 			continue
 		if item == null or item == held:
 			continue
-		var is_equipped := false
-		for slot_val in _equipped_slots.values():
-			if str(slot_val) == str(item.item_name):
-				is_equipped = true
-				break
-		if is_equipped or str(item.item_type) == "backpack":
+		if InventoryScript.is_equipment_item(item):
 			continue
 		contents.append(item.to_dict())
 		taken.append(item)
@@ -4552,14 +4576,7 @@ func _drop_excess_items(count: int) -> void:
 		if item == null:
 			continue
 		# Don't drop equipped clothing or the equipped backpack
-		var is_equipped := false
-		for slot_val in _equipped_slots.values():
-			if str(slot_val) == str(item.item_name):
-				is_equipped = true
-				break
-		if str(item.item_type) == "backpack" and not equipped_backpack.is_empty():
-			is_equipped = true
-		if is_equipped:
+		if InventoryScript.is_equipment_item(item):
 			continue
 		var drop_pos := global_position + (global_transform.basis * Vector3.FORWARD * 0.8)
 		drop_pos.y = global_position.y
@@ -4678,6 +4695,55 @@ func _update_sprint_state(input_dir: Vector2) -> void:
 
 
 #region FÍSICA Y MOVIMIENTO (_physics_process)
+## Pace, load and stamina follow one rule on land and on a ship's open deck.
+func _walking_pace(input_dir: Vector2, delta: float, recovering: bool) -> float:
+	_update_sprint_state(input_dir)
+	var carry := _get_carry_weight_ratio()
+	var effective_max_energy: float = stats.max_stat * (1.0 - carry * 0.5)
+	# Cannot sprint when heavily loaded
+	if carry > 0.85 or stats.get_thermal_stress() >= 0.85:
+		is_sprinting = false
+	var speed := crouch_speed if is_crouching else (sprint_speed * (1.0 - carry * 0.4) if is_sprinting else walk_speed * (1.0 - carry * 0.2))
+	# Reduce speed when aiming with rifle or bow/throwable for careful movement
+	if _is_aiming and _has_rifle_equipped():
+		speed = crouch_speed * 0.8
+		is_sprinting = false
+	elif _is_aiming and (_has_bow_equipped() or _has_throwable_weapon_equipped()):
+		speed = minf(speed, crouch_speed * 0.95)
+		is_sprinting = false
+	# Keep footwork mobile while swinging so the player never feels rooted in place
+	# when defending against wolves or bears.
+	if third_person_action_timer > 0.0 and not _throw_aim_hold and not _throw_charging and (third_person_action_animation == third_person_attack_animation or third_person_action_animation == third_person_punch_animation):
+		speed *= 0.96
+	if is_sprinting:
+		stats.energy = max(0.0, stats.energy - (2.0 + carry * 5.0) * (1.0 + stats.get_thermal_stress()) * delta)
+	elif recovering:
+		stats.energy = min(effective_max_energy, stats.energy + (8.0 - carry * 5.0) * stats.get_thermal_recovery_multiplier() * delta)
+	else:
+		return speed
+	_stats_emit_timer += delta
+	if _stats_emit_timer >= 0.25:
+		_stats_emit_timer = 0.0
+		stats.changed.emit()
+	return speed
+
+func _hampered_pace(speed: float) -> float:
+	speed *= stats.get_thermal_speed_multiplier()
+	# Cojera: las heridas en los pies reducen la velocidad (hasta -22%)
+	speed *= 1.0 - 0.22 * clampf((stats.feet_wound - 40.0) / 60.0, 0.0, 1.0)
+	# Boleadoras: traba las piernas durante 6 s al 25% de velocidad, fuerza postura agachada/trabada e impide esprintar o saltar
+	var bola_until := float(get_meta("bola_slow_until", 0.0))
+	if bola_until > 0.0 and Time.get_unix_time_from_system() < bola_until:
+		speed *= 0.25
+		is_sprinting = false
+		if not is_prone and not is_sitting:
+			is_crouching = true
+	return speed
+
+func _on_open_deck() -> bool:
+	return _boat_standing and is_instance_valid(rowing_boat) and rowing_boat.has_method("can_run_on_deck") \
+		and rowing_boat.can_run_on_deck() and not rowing_boat.is_sleeping_aboard(rowing_boat.local_peer())
+
 func set_client_frame_profiler(profiler: Node) -> void:
 	_client_frame_profiler = profiler
 
@@ -4827,7 +4893,9 @@ func _physics_process_impl(delta: float) -> void:
 		return
 	if is_instance_valid(rowing_boat):
 		velocity = Vector3.ZERO
-		is_sprinting = false
+		var open_deck := _on_open_deck()
+		if not open_deck or is_sleeping:
+			is_sprinting = false
 		# Aboard, depth is zero but wet garments still need to dry.
 		_update_water_state(delta)
 		_is_swimming = false
@@ -4870,6 +4938,9 @@ func _physics_process_impl(delta: float) -> void:
 					boat_move = Vector2.ZERO
 			is_moving = boat_move.length_squared() > 0.001
 			var boat_speed := .85 if is_crouching else BOAT_WALK_SPEED
+			if open_deck:
+				var steps := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if is_moving else Vector2.ZERO
+				boat_speed = _hampered_pace(_walking_pace(steps, delta, true))
 			var desired_offset := Vector2(
 				_boat_local_offset.x + boat_move.x * boat_speed * delta,
 				_boat_local_offset.y + boat_move.y * boat_speed * delta)
@@ -4890,7 +4961,7 @@ func _physics_process_impl(delta: float) -> void:
 			else:
 				_transom_step_time = 0.0
 			var facing := rowing_boat.global_basis * Vector3(-sin(_rowing_view_yaw), 0.0, -cos(_rowing_view_yaw))
-			if not is_moving and not _is_aiming and rowing_boat.has_method("station_target") and rowing_boat.passenger == self:
+			if not is_moving and not _is_aiming and rowing_boat.has_method("station_target"):
 				var station: Vector3 = rowing_boat.station_target()
 				if station.is_finite():
 					facing = rowing_boat.to_global(station) - global_position
@@ -4997,36 +5068,7 @@ func _physics_process_impl(delta: float) -> void:
 	if _force_crouch and input_dir.length() < 0.1:
 		is_crouching = true
 	_update_crouch_collision()
-	_update_sprint_state(input_dir)
-	var carry := _get_carry_weight_ratio()
-	var effective_max_energy: float = stats.max_stat * (1.0 - carry * 0.5)
-	# Cannot sprint when heavily loaded
-	if carry > 0.85 or stats.get_thermal_stress() >= 0.85:
-		is_sprinting = false
-	var speed := crouch_speed if is_crouching else (sprint_speed * (1.0 - carry * 0.4) if is_sprinting else walk_speed * (1.0 - carry * 0.2))
-	# Reduce speed when aiming with rifle or bow/throwable for careful movement
-	if _is_aiming and _has_rifle_equipped():
-		speed = crouch_speed * 0.8
-		is_sprinting = false
-	elif _is_aiming and (_has_bow_equipped() or _has_throwable_weapon_equipped()):
-		speed = minf(speed, crouch_speed * 0.95)
-		is_sprinting = false
-	# Keep footwork mobile while swinging so the player never feels rooted in place
-	# when defending against wolves or bears.
-	if third_person_action_timer > 0.0 and not _throw_aim_hold and not _throw_charging and (third_person_action_animation == third_person_attack_animation or third_person_action_animation == third_person_punch_animation):
-		speed *= 0.96
-	if is_sprinting:
-		stats.energy = max(0.0, stats.energy - (2.0 + carry * 5.0) * (1.0 + stats.get_thermal_stress()) * delta)
-		_stats_emit_timer += delta
-		if _stats_emit_timer >= 0.25:
-			_stats_emit_timer = 0.0
-			stats.changed.emit()
-	elif not is_jumping and is_on_floor():
-		stats.energy = min(effective_max_energy, stats.energy + (8.0 - carry * 5.0) * stats.get_thermal_recovery_multiplier() * delta)
-		_stats_emit_timer += delta
-		if _stats_emit_timer >= 0.25:
-			_stats_emit_timer = 0.0
-			stats.changed.emit()
+	var speed := _walking_pace(input_dir, delta, not is_jumping and is_on_floor())
 	var traversal_started := Time.get_ticks_usec() if CombatProf.enabled else 0
 	_update_water_state(delta)
 	if CombatProf.enabled: CombatProf.mark("player.water_state", traversal_started)
@@ -5035,19 +5077,7 @@ func _physics_process_impl(delta: float) -> void:
 		speed *= GameConst.wading_speed_factor(_water_depth)
 		is_sprinting = false
 
-	speed *= stats.get_thermal_speed_multiplier()
-	# Cojera: las heridas en los pies reducen la velocidad (hasta -22%)
-	speed *= 1.0 - 0.22 * clampf((stats.feet_wound - 40.0) / 60.0, 0.0, 1.0)
-	# Boleadoras: traba las piernas durante 6 s al 25% de velocidad, fuerza postura agachada/trabada e impide esprintar o saltar
-	var bola_until := float(get_meta("bola_slow_until", 0.0))
-	if bola_until > 0.0 and Time.get_unix_time_from_system() < bola_until:
-		speed *= 0.25
-		is_sprinting = false
-		if not is_prone and not is_sitting:
-			is_crouching = true
-	if float(get_meta("bola_slow_until", 0.0)) > Time.get_unix_time_from_system():
-		is_sprinting = false
-		speed *= 0.25
+	speed = _hampered_pace(speed)
 	if _update_ladder_climb_physics(input_dir, delta):
 		_update_walk_motion(delta, absf(_ladder_climb_speed) * 0.35)
 		_update_rod_visual_overlay()
@@ -5214,6 +5244,13 @@ func _fit_held_prop_to_palm(item) -> void:
 	if bounds.size.length_squared() < 0.000001:
 		return
 	var model_scale := third_person_model.scale.x if third_person_model != null and third_person_model.scale.x > 0.01 else MIXAMO_CHARACTER_SCALE
+	if item_type == FieldOptics.TYPE:
+		# The scan is already in world metres. Grip one barrel, leaving the
+		# bridge and the other barrel outside the fist.
+		pivot.basis = Basis(Vector3.UP, PI*.5).scaled(Vector3.ONE/model_scale)
+		pivot.position = -(pivot.basis * (bounds.get_center() + Vector3.RIGHT*.074))
+		_hand_grip_curl = .70
+		return
 	var ground_size := Vector3.ZERO
 	if item is Object and item.has_meta("_ground_aabb_size"):
 		ground_size = item.get_meta("_ground_aabb_size")
@@ -7884,6 +7921,13 @@ func set_ground_gesture_phase(phase: String) -> void:
 func end_ground_gesture(restore_equipment := true) -> void:
 	if _ground_gesture == null:
 		return
+	# The pickup timer runs on rendered frames, the pose on physics ticks.
+	# A trailing tick must not swallow the next input or block raising binoculars.
+	if not is_puppet and _ground_gesture.phase == "pickup" and third_person_action_timer > 0.0 \
+			and third_person_action_animation == _ground_pickup_clip():
+		third_person_action_timer = 0.0
+		third_person_action_animation = ""
+		third_person_action_start_offset = 0.0
 	_ground_gesture.close()
 	_ground_gesture = null
 	if restore_equipment and is_inside_tree():
@@ -8409,6 +8453,11 @@ func restore_held_item(item_name: String, index: int, item_data: Dictionary = {}
 	if index >= 0 and index < inventory.items.size() and str(inventory.items[index].item_name) == item_name:
 		_select_held_item(index)
 		return
+	var item = ItemScript.from_dict(item_data) if not item_data.is_empty() else null
+	if index < 0 and item != null and item.item_name == item_name and _is_back_only_item(item):
+		# An external weapon and a same-named spare are two distinct units.
+		_hold_external(item)
+		return
 	# The saved index can be stale after migrations or stack merges; fall back
 	# to a name match so a valid held item is not dropped on load.
 	for i in range(inventory.items.size()):
@@ -8419,16 +8468,18 @@ func restore_held_item(item_name: String, index: int, item_data: Dictionary = {}
 	# Back equipment held in the hands is kept outside the inventory, so saves
 	# carry the item payload instead of an index. Rebuild that single external
 	# unit — the same state use_back_item() produces — instead of losing it.
-	var item = ItemScript.from_dict(item_data) if not item_data.is_empty() else null
 	if item == null:
 		item = _legacy_held_back_item(item_name)
-	if item != null and _is_back_only_item(item):
-		item.quantity = 1
-		_held_selection_revision += 1
-		held_index = -1
-		_held_item_reference = item
-		_held_item_external = true
-		_sync_held_item()
+	if item != null and item.item_name == item_name and _is_back_only_item(item):
+		_hold_external(item)
+
+func _hold_external(item: Item) -> void:
+	item.quantity = 1
+	_held_selection_revision += 1
+	held_index = -1
+	_held_item_reference = item
+	_held_item_external = true
+	_sync_held_item()
 
 func _legacy_held_back_item(item_name: String):
 	# Older saves stored only the held name, never held_item_data. Rebuild the
@@ -8545,6 +8596,7 @@ func stop_sleep() -> void:
 
 func clear_hands() -> void:
 	_held_selection_revision += 1
+	held_index = -1
 	_held_item_reference = null
 	_held_item_external = false
 	_sync_held_item()
@@ -9005,6 +9057,20 @@ func _drink_held_item() -> void:
 		return
 	_start_consumption(item, "drink", _drink_animation_length)
 
+# The inventory can have been sorted or a weapon moved since the last sync.
+# Send the exact layout on the same reliable channel as the drop.
+func _prepare_player_drop(source: Dictionary) -> bool:
+	var world = get_parent()
+	if world != null and world.has_method("_sync_local_player_inventory") and world.player == self \
+			and world.net != null and world.net.is_connected and not world.net.is_host:
+		if world._inventory_change_pending:
+			return false
+		if source.has("inventory"):
+			source["receipt"] = Time.get_ticks_usec()
+		set_meta("pending_drop_source", source)
+		world._sync_local_player_inventory()
+	return true
+
 func _drop_held_item() -> void:
 	var item = get_held_item()
 	if item == null:
@@ -9016,6 +9082,8 @@ func _drop_held_item() -> void:
 		notice.emit(GameLang.t("No tienes nada que soltar.", "You have nothing to drop."))
 		return
 	if _held_item_external:
+		if not _prepare_player_drop({"hand": true}):
+			return
 		var item_name := str(item.item_name)
 		var item_type := str(item.item_type)
 		var drop_pos := global_position + (global_transform.basis * Vector3.FORWARD * 0.8)
@@ -9048,11 +9116,12 @@ func _store_held_item() -> void:
 	# player explicitly stores them. Add that single physical unit now; normal
 	# inventory-held items are already present and only need their visual cleared.
 	if _held_item_external:
-		if inventory == null or not inventory.add_item(item):
+		if inventory == null or not _store_long_item(inventory, item):
 			notice.emit(GameLang.t("No hay espacio para guardar %s.", "No room to store %s.") % item.item_name)
 			return
 	_held_item_reference = null
 	_held_item_external = false
+	held_index = -1
 	# Clear hands visual - item stays in inventory but is not shown in hand
 	if hands != null:
 		hands.clear_hands()
@@ -9087,6 +9156,8 @@ func _prepare_torch_drop(item: Item) -> void:
 func drop_inventory_item(index: int) -> void:
 	if inventory == null or index < 0 or index >= inventory.items.size():
 		return
+	if not _prepare_player_drop({"inventory": index}):
+		return
 	var item = inventory.items[index]
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
@@ -9094,8 +9165,7 @@ func drop_inventory_item(index: int) -> void:
 	# la resolución por nombre ya no puede encontrarla.
 	var drop_worn_backpack: bool = item_type == "backpack" and (str(item.get_meta("equipped_slot", "")) == "backpack" or item == _equipped_item_for_slot("backpack"))
 	set_meta("last_dropped_camo", clothing_has_camo(item_name, item))
-	if CLOTHING_SLOTS.has(item_name):
-		unequip_clothing(item_name)
+	var drop_worn_clothing: bool = CLOTHING_SLOTS.has(item_name) and item == _equipped_item_for_slot(CLOTHING_SLOTS[item_name])
 	if item_type == "tool_torch":
 		_prepare_torch_drop(item)
 	# Water bottles: append fill state to display name
@@ -9110,7 +9180,7 @@ func drop_inventory_item(index: int) -> void:
 	var drop_qty := 1
 	var drop_pos := global_position + (global_transform.basis * Vector3.FORWARD * 0.8)
 	drop_pos.y = global_position.y
-	var drop_color := get_current_clothing_color(item_name)
+	var drop_color: Color = item.get_meta("clothing_color", get_current_clothing_color(item_name))
 	# Preservar durabilidad al soltar: usar metas del jugador como canal
 	# (mismo patron que last_torch_durability)
 	set_meta("last_dropped_durability", float(item.durability))
@@ -9143,6 +9213,10 @@ func drop_inventory_item(index: int) -> void:
 		if not packed.is_empty():
 			set_meta("pending_backpack_contents", packed)
 	item_dropped.emit(item_name, item_type, float(item.weight), drop_qty, float(item.use_value), drop_pos, drop_color, is_broken, float(item.spoilage))
+	# Losing pockets can emit more drops. Finish this one before recalculating
+	# capacity, so neither its slot nor its one-shot metadata can be reused.
+	if drop_worn_clothing:
+		unequip_clothing(item_name)
 	# A weapon taken from a shoulder is owned by the hand, not inventory.
 	# Dropping unrelated cargo must never clear that external ownership.
 	if _held_item_external and _held_item_reference != null:
@@ -9155,6 +9229,48 @@ func drop_inventory_item(index: int) -> void:
 		held_index = -1
 	_sync_held_item()
 	notice.emit(GameLang.t("Sueltas %s.", "You drop %s.") % item_name)
+
+func _update_drop_key(pressed: bool, delta: float) -> void:
+	if not _g_holding:
+		if not pressed:
+			return
+		_g_holding = true
+		_g_hold_time = 0.0
+		_g_hold_item = get_held_item()
+		_g_hold_revision = _held_selection_revision
+		_throw_charging = false
+		_throw_anim_frozen = false
+	# Keep a cancelled press latched until key-up. A pickup, restore or
+	# re-selection during the wind-up must not throw the replacement.
+	var valid: bool = _g_hold_revision == _held_selection_revision and _g_hold_item == get_held_item() and not is_dead
+	if not pressed or not valid:
+		_g_holding = pressed
+		_g_hold_item = null
+		_g_hold_revision = -1
+		var charged := _throw_charging
+		if charged:
+			_throw_charging = false
+			_throw_anim_frozen = false
+			if third_person_animation_player != null:
+				third_person_animation_player.speed_scale = 1.0
+		if not valid:
+			return
+		if charged:
+			if _has_throwable_weapon_equipped():
+				_throw_aimed_weapon()
+			else:
+				_throw_held_item(clampf(_throw_charge_time / THROW_MAX_CHARGE_TIME, 0.15, 1.0))
+		elif _g_hold_time < HOLD_THRESHOLD:
+			_drop_held_item()
+		return
+	_g_hold_time += delta
+	if _g_hold_time < HOLD_THRESHOLD or _throw_charging or _g_hold_item == null \
+			or _g_hold_item.item_type == "weapon_rifle" or _is_fishing or is_sleeping:
+		return
+	_throw_charging = true
+	_throw_charge_time = 0.0
+	if not (_g_hold_item.item_name in ["Lanza", "Lanza de hueso", "Palo afilado"] and not _bow_aim_idle_animation.is_empty()):
+		_start_throw_animation()
 
 func _throw_animation_name() -> String:
 	return _motion("throw_object", third_person_attack_animation)
@@ -9200,57 +9316,39 @@ func _throw_held_item(charge: float) -> void:
 	var item_name := str(item.item_name)
 	var item_type := str(item.item_type)
 	var item_weight := float(item.weight)
-	# Igual que al soltar: la instancia puesta se reconoce antes de retirarla.
+	# Keep a private snapshot until impact. Another item can be dropped or
+	# selected during the flight, including a second copy of the same garment.
+	var unit: Dictionary = item.to_dict()
+	unit.quantity = 1
+	unit.flight_id = Time.get_ticks_usec()
+	var drop_color: Color = item.get_meta("clothing_color", get_current_clothing_color(item_name))
+	var camo := clothing_has_camo(item_name, item)
+	var worn := CLOTHING_SLOTS.has(item_name) and item == _equipped_item_for_slot(CLOTHING_SLOTS[item_name])
 	var thrown_worn_backpack: bool = item_type == "backpack" and (str(item.get_meta("equipped_slot", "")) == "backpack" or item == _equipped_item_for_slot("backpack"))
-	# Mismo preprocesamiento que drop_inventory_item para agua/ropa/antorcha
-	if CLOTHING_SLOTS.has(item_name):
-		unequip_clothing(item_name)
-	if item_type == "tool_torch":
-		_prepare_torch_drop(item)
-	if item_type == "water" and item_name == "Botella de agua":
-		if float(item.durability) >= float(item.max_durability):
-			item_name = "Botella de agua llena"
-		elif item.is_broken():
-			item_name = "Botella de plastico"
-			item_type = "misc"
-	var drop_color := get_current_clothing_color(item_name)
-	set_meta("last_dropped_durability", float(item.durability))
-	set_meta("last_dropped_max_durability", float(item.max_durability))
-	set_meta("last_dropped_wetness", float(item.wetness))
-	set_meta("last_dropped_pelt", str(item.get_meta("pelt_species", "")))
-	var is_broken := false
-	if item.has_method("is_broken"):
-		is_broken = item.is_broken()
-	var item_use_value := float(item.use_value)
-	var item_spoilage := float(item.spoilage)
 	# Remove exactly one unit by identity, and leave the hand empty even for stacks.
 	var idx: int = inventory.items.find(item) if inventory != null else -1
-	if idx < 0 and not _held_item_external:
+	if inventory == null or (idx < 0 and not _held_item_external):
 		thrown_visual.free()
 		return
+	if item_type == "tool_torch" and torch_light != null:
+		torch_light.visible = false
 	_held_item_reference = null
 	_held_item_external = false
 	held_index = -1
 	_held_selection_revision += 1
-	if idx >= 0:
-		var removed = inventory.remove_index(idx, 1)
-		if removed == null:
-			thrown_visual.free()
-			return
-	# Mochila lanzada: el contenido anidado y el exceso que deja de caber se
-	# empaquetan dentro del drop (viajan por drop_data hasta el aterrizaje).
-	var thrown_contents: Array = []
-	if item_type == "backpack":
-		var thrown_worn: bool = thrown_worn_backpack
-		if idx >= 0 and inventory.items.find(item) < 0:
-			for c in item.contents:
-				if c != null:
-					thrown_contents.append(c.to_dict())
-			item.contents.clear()
-		if thrown_worn and inventory.items.find(item) < 0:
-			thrown_contents.append_array(_pack_backpack_drop_contents())
-			equipped_backpack = ""
-			_recalculate_carry_capacity()
+	inventory.in_flight.append(unit)
+	if idx >= 0 and inventory.remove_index(idx, 1) == null:
+		inventory.in_flight.erase(unit)
+		thrown_visual.free()
+		return
+	if worn:
+		unequip_clothing(item_name)
+	if thrown_worn_backpack and not inventory.items.has(item):
+		var packed: Array = unit.get("contents", [])
+		packed.append_array(_pack_backpack_drop_contents())
+		unit["contents"] = packed
+		equipped_backpack = ""
+		_recalculate_carry_capacity()
 	_sync_held_item()
 	# Fuerza de lanzamiento: la carga se escala, el peso la reduce
 	var weight_factor := 1.0 / (1.0 + item_weight * 0.5)
@@ -9270,14 +9368,12 @@ func _throw_held_item(charge: float) -> void:
 	var launch_dir := (cam_dir + Vector3(0, 0.15, 0)).normalized()
 	var launch_vel: Vector3 = launch_dir * throw_force
 	# Lanzar el objeto con física real (RigidBody3D)
-	_spawn_thrown_item_physics(item_name, item_type, item_weight, item_use_value, drop_color, is_broken, item_spoilage, launch_pos, launch_vel, thrown_visual, thrown_contents, str(item.get_meta("pelt_species", "")) if item != null else "")
+	_spawn_thrown_item_physics(unit, drop_color, camo, launch_pos, launch_vel, thrown_visual)
 
 # Crea un RigidBody3D que vuela con física real (gravedad, colisiones).
 # Al aterrizar genera el drop; si cae al agua: splash + ondas + hundimiento.
-func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weight: float, item_use_value: float, color: Color, broken: bool, spoilage: float, start_pos: Vector3, velocity: Vector3, prepared_visual: Node3D, contents: Array = [], pelt_species: String = "") -> void:
+func _spawn_thrown_item_physics(unit: Dictionary, color: Color, camo: bool, start_pos: Vector3, velocity: Vector3, prepared_visual: Node3D) -> void:
 	var scene := get_tree().current_scene
-	if scene == null:
-		return
 	# Crear RigidBody3D con física real
 	var body := RigidBody3D.new()
 	body.name = "ThrownItem_%d" % Time.get_ticks_msec()
@@ -9285,7 +9381,7 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 	# hacía que piedras pequeñas y mochilas grandes se comportasen igual).
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = _thrown_item_collision_size(item_name, item_type, item_weight)
+	shape.size = _thrown_item_collision_size(unit.name, unit.type, unit.weight)
 	col.shape = shape
 	body.add_child(col)
 	body.add_child(prepared_visual)
@@ -9302,22 +9398,6 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 	body.global_position = start_pos
 	body.linear_velocity = velocity
 	body.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-3, 3), randf_range(-3, 3))
-	# Empaquetar datos del drop para cuando aterrice
-	var drop_data := {
-		"item_name": item_name,
-		"item_type": item_type,
-		"item_weight": item_weight,
-		"item_use_value": item_use_value,
-		"color": color,
-		"broken": broken,
-		"spoilage": spoilage,
-		"contents": contents,
-		"pelt": pelt_species
-	}
-	# Other inventory drops may happen while this item is in flight.
-	var durability := float(get_meta("last_dropped_durability", 0.0))
-	var capacity := float(get_meta("last_dropped_max_durability", 0.0))
-	var torch_lit: bool = item_type == "tool_torch" and get_meta("last_torch_lit", false)
 	# Monitorear colisiones para detectar aterrizaje
 	var landed := false
 	var land_pos := start_pos
@@ -9348,7 +9428,9 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 			landed = true
 			land_pos = body.global_position
 			break
-	if not is_instance_valid(body):
+	if not is_instance_valid(body) or not inventory.in_flight.has(unit) or is_dead:
+		if is_instance_valid(body):
+			body.queue_free()
 		return
 	land_pos = body.global_position
 	# Comprobar si cae al agua
@@ -9364,7 +9446,10 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 		notice.emit(GameLang.t("Cae al agua con un chapoteo.", "It falls into the water with a splash."))
 		# Hundir el objeto visualmente
 		_sink_thrown_item(body, land_pos)
-		# El item se pierde en el agua (no se puede recuperar)
+		inventory.in_flight.erase(unit)
+		var world := get_parent()
+		if world != null and world.has_method("_sync_local_player_inventory"):
+			world.call_deferred("_sync_local_player_inventory")
 		return
 	# RigidBody origin is at its centre, so its Y value is deliberately above
 	# the floor. The world pickup, however, expects its origin on the ground.
@@ -9373,21 +9458,30 @@ func _spawn_thrown_item_physics(item_name: String, item_type: String, item_weigh
 	else:
 		land_pos.y = 0.06
 	body.queue_free()
-	# Drop normal en la posición de aterrizaje
-	var landed_contents: Array = drop_data.get("contents", [])
+	# Wait for any unrelated pickup receipt before sending the landing snapshot.
+	while not _prepare_player_drop({"flight": unit.flight_id}):
+		await get_tree().process_frame
+		if is_dead or not inventory.in_flight.has(unit):
+			return
+	inventory.in_flight.erase(unit)
+	var landed_contents: Array = unit.get("contents", [])
 	if not landed_contents.is_empty():
 		set_meta("pending_backpack_contents", landed_contents)
-	set_meta("last_dropped_pelt", str(drop_data.get("pelt", "")))
-	set_meta("last_dropped_durability", durability)
-	set_meta("last_dropped_max_durability", capacity)
-	if item_type == "tool_torch":
-		set_meta("last_torch_durability", durability)
-		set_meta("last_torch_lit", torch_lit)
-	item_dropped.emit(
-		drop_data["item_name"], drop_data["item_type"],
-		drop_data["item_weight"], 1, drop_data["item_use_value"],
-		land_pos, drop_data["color"], drop_data["broken"], drop_data["spoilage"]
-	)
+	set_meta("last_dropped_pelt", unit.get("pelt_species", ""))
+	set_meta("last_dropped_durability", unit.durability)
+	set_meta("last_dropped_max_durability", unit.max_durability)
+	set_meta("last_dropped_wetness", unit.get("wetness", 0.0))
+	set_meta("last_dropped_camo", camo)
+	if unit.type == "tool_torch":
+		set_meta("last_torch_lit", unit.get("torch_lit", false))
+	if unit.type == "water" and unit.name == "Botella de agua":
+		if unit.durability >= unit.max_durability:
+			unit.name = "Botella de agua llena"
+		elif unit.durability <= 0.0:
+			unit.name = "Botella de plastico"
+			unit.type = "misc"
+	item_dropped.emit(unit.name, unit.type, unit.weight, 1, unit.use_value, land_pos, color,
+		unit.durability <= 0.0, unit.get("spoilage", 0.0))
 
 # Intenta usar el modelo real del item para el objeto lanzado
 func _try_spawn_item_visual(parent: Node3D, item, item_name: String) -> bool:
@@ -9888,6 +9982,9 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 			if not _add_named_held_model(mag_path, "HeldRifleMagazine"):
 				_add_named_held_model(RIFLE_MAGAZINE_MODEL, "HeldRifleMagazine")
 			_clear_rifle_attachment()
+		FieldOptics.TYPE:
+			_add_named_held_model(FieldOptics.MODEL, "HeldBinoculars")
+			_clear_rifle_attachment()
 		"collectible", "ammo_shell":
 			_add_named_held_model(Coast.item_model(held_name), "HeldEvidence")
 			_clear_rifle_attachment()
@@ -9898,7 +9995,7 @@ func _sync_third_person_equipment(held_item, preview_only := false) -> void:
 func _add_named_held_model(path: String, label: String) -> bool:
 	if not _try_add_model_to_parent(third_person_hand_item_root, path, label, Vector3.ZERO, Vector3.ZERO, Vector3.ONE):
 		return false
-	if path == MilitaryBoots.PICKUP:
+	if path in [MilitaryBoots.PICKUP, FieldOptics.MODEL]:
 		# Keep the authored metres for _fit_held_prop_to_palm.
 		return true
 	var node := third_person_hand_item_root.get_node_or_null(label) as Node3D
@@ -10103,8 +10200,11 @@ func _is_back_slot_occupied(slot: int) -> bool:
 	return entry is Dictionary and not str(entry.get("name", "")).is_empty()
 
 func _find_free_back_slot() -> int:
-	for slot in range(_stored_back_items.size()):
-		var entry = _stored_back_items[slot]
+	return _free_shoulder(_stored_back_items)
+
+static func _free_shoulder(slots: Array) -> int:
+	for slot in slots.size():
+		var entry = slots[slot]
 		if not (entry is Dictionary) or str(entry.get("name", "")).is_empty():
 			return slot
 	return -1
@@ -10115,15 +10215,17 @@ func _back_shoulder_label(slot: int) -> String:
 func _back_shoulder_label_display(slot: int) -> String:
 	return GameLang.t("izquierdo", "left") if slot == BACK_SLOT_LEFT else GameLang.t("derecho", "right")
 
-func _is_back_only_item(item) -> bool:
+static func _is_back_only_item(item) -> bool:
 	if item == null:
 		return false
 	var item_type := str(item.item_type)
 	return item_type == "weapon_rifle" or item_type == "weapon_bow" or item_type == "tool_fishing" or item_type == "tool_spear" or str(item.item_name) in ["Palo afilado", "Lanza", "Lanza de hueso"]
 
-func receive_pickup_item(item) -> bool:
+func receive_pickup_item(item, in_hand := false) -> bool:
 	if item == null or inventory == null:
 		return false
+	if in_hand:
+		return _take_pickup_in_hand(item)
 	if (str(item.item_type) in ["weapon_rifle", "weapon_bow"] or str(item.item_name) in ["Arco de madera", "Arco reforzado"]) and int(item.quantity) == 1:
 		var slot := _find_free_back_slot()
 		if slot >= 0:
@@ -10132,6 +10234,72 @@ func receive_pickup_item(item) -> bool:
 			inventory.changed.emit()
 			return true
 	return inventory.add_item(item)
+
+func can_take_pickup_in_hand(item: Item) -> bool:
+	if inventory == null or item == null or item.quantity < 1 or is_dead or is_sleeping or _consumption_pending \
+			or (is_instance_valid(rowing_boat) and not _boat_standing):
+		return false
+	# Reserve room for both the new cargo and any long weapon that cannot
+	# go back on a shoulder. Do not move either until the server accepts.
+	var slots: int = inventory.get_stored_count()
+	var weight: float = inventory.get_total_weight()
+	if _held_item_external and not can_store_held_on_back():
+		var previous: Item = get_held_item()
+		if previous != null:
+			weight += previous.weight
+			if _separate_pickup(inventory, previous) or not inventory.items.any(func(it): return it.can_stack_with(previous)):
+				slots += 1
+	var units := item.quantity - int(_is_back_only_item(item))
+	if units > 0 and not InventoryScript.is_equipment_item(item):
+		weight += units * item.weight
+		if _separate_pickup(inventory, item) or not inventory.items.any(func(it): return it.can_stack_with(item)):
+			slots += 1
+	return slots <= inventory.max_slots and weight <= inventory.max_weight
+
+func _take_pickup_in_hand(item: Item) -> bool:
+	if not can_take_pickup_in_hand(item):
+		return false
+	if _held_item_external:
+		_store_held_item()
+		if get_held_item() != null:
+			return false
+	var selected := _store_hand_pickup(inventory, item)
+	if selected == null:
+		return false
+	if _is_back_only_item(selected):
+		_hold_external(selected)
+		inventory.changed.emit()
+	else:
+		_select_held_item(inventory.items.find(selected))
+	return get_held_item() == selected
+
+static func _separate_pickup(bag: Inventory, item: Item) -> bool:
+	# Do not average a picked tool's wear or merge a packed bag into a spare.
+	if item.stack_separated or item.item_type in ["clothing", "backpack"]:
+		return true
+	for other: Item in bag.items:
+		if item.can_stack_with(other) and (item.durability != other.durability or item.spoilage != other.spoilage or item.wetness != other.wetness):
+			return true
+	return false
+
+static func _store_long_item(bag: Inventory, item: Item) -> bool:
+	var stored := item.duplicate_stack() as Item
+	stored.stack_separated = _separate_pickup(bag, stored)
+	return bag.add_item(stored)
+
+static func _store_hand_pickup(bag: Inventory, item: Item) -> Item:
+	item.stack_separated = _separate_pickup(bag, item)
+	if not _is_back_only_item(item):
+		return bag.store_item(item)
+	# A long weapon occupies the hand outside the flat inventory.
+	if item.quantity > 1:
+		var rest: Item = item.duplicate_stack()
+		rest.quantity -= 1
+		if not bag.add_item(rest):
+			return null
+	var held: Item = item.duplicate_stack()
+	held.quantity = 1
+	return held
 
 func _back_data_from_item(item) -> Dictionary:
 	if item == null:
@@ -10168,15 +10336,7 @@ func _store_inventory_item_type_on_back(item_type: String, label: String) -> boo
 			break
 	if item_index < 0 or item == null:
 		return false
-	_stored_back_items[slot] = {
-		"name": str(item.item_name),
-		"type": str(item.item_type),
-		"weight": float(item.weight),
-		"use_value": float(item.use_value),
-		"durability": float(item.durability),
-		"max_durability": float(item.max_durability),
-		"spoilage": float(item.spoilage)
-	}
+	_stored_back_items[slot] = _back_data_from_item(item)
 	# Remove exactly one physical item. A stack, if present, keeps its
 	# remaining units in the inventory.
 	if int(item.quantity) > 1:
@@ -10189,17 +10349,18 @@ func _store_inventory_item_type_on_back(item_type: String, label: String) -> boo
 	return true
 
 func can_store_item_on_back(item) -> bool:
-	if item == null or inventory == null or _find_free_back_slot() < 0:
-		return false
+	return item != null and inventory != null and _find_free_back_slot() >= 0 and _can_sling(item, inventory)
+
+static func _can_sling(item, bag: Inventory) -> bool:
 	var item_type := str(item.item_type)
 	if item_type == "weapon_rifle" or item_type == "weapon_bow":
 		return true
 	# Una caña hecha con cuerda ya lleva su propio cordel y se puede colgar.
 	if item_type == "tool_fishing":
-		return str(item.item_name) in ["Caña de pescar", "Caña simple"] or inventory.has_item_name("Cuerda")
+		return str(item.item_name) in ["Caña de pescar", "Caña simple"] or bag.has_item_name("Cuerda")
 	# El palo afilado o lanza necesita una cuerda disponible para sujetarlo a la espalda.
 	if item_type == "tool_spear" or str(item.item_name) in ["Palo afilado", "Lanza", "Lanza de hueso"]:
-		return str(item.item_name) == "Lanza de hueso" or inventory.has_item_name("Cuerda")
+		return str(item.item_name) == "Lanza de hueso" or bag.has_item_name("Cuerda")
 	return false
 
 func get_back_item_data(slot: int) -> Dictionary:
@@ -10313,6 +10474,8 @@ func _drop_stored_back_item(slot: int = -1) -> bool:
 		return false
 	var data = _stored_back_items[slot]
 	if not data is Dictionary or str(data.get("name", "")).is_empty():
+		return false
+	if not _prepare_player_drop({"shoulder": slot}):
 		return false
 	var item_name := str(data.get("name", ""))
 	var item_type := str(data.get("type", ""))
@@ -13776,6 +13939,13 @@ func _update_sailing_pose() -> void:
 			# sobresalgan por el pie de la cama durante el bucle completo.
 			player.seek(4.1, true)
 			player.pause()
+			if pose.has("bunk_curl"):
+				var skeleton := _find_skeleton(third_person_model)
+				for joint: String in pose.bunk_curl:
+					var bone := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_" + joint))
+					if bone >= 0:
+						var fit := Quaternion.from_euler(pose.bunk_curl[joint] * (PI / 180.0))
+						skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone) * fit)
 		if camera != null and not is_puppet:
 			var side := signf(pillow.x)
 			var inward := -side
@@ -13861,7 +14031,7 @@ func _hide_for_deck_camera(hidden: bool) -> void:
 
 func _update_deck_camera(view: Transform3D) -> void:
 	if rowing_boat.has_method("frame_station") and rowing_boat.frame_station(camera):
-		_hide_for_deck_camera(false)
+		_hide_for_deck_camera(camera.global_position.distance_squared_to(global_position + Vector3.UP*1.8) < 1.0)
 		return
 	if not _boat_standing and not _deck_first_person and rowing_boat.has_method("helm_chase_camera"):
 		_hide_for_deck_camera(false)
@@ -14295,9 +14465,15 @@ func _get_current_anim() -> String:
 		return third_person_animation_player.current_animation
 	return "idle"
 
-func use_optics(instrument: FieldOptics.Instrument) -> void:
+func can_raise_glasses() -> bool:
+	var item = get_held_item()
+	return item != null and item.item_type == FieldOptics.TYPE and not item.is_broken() \
+		and (not is_instance_valid(rowing_boat) or _boat_standing)
+
+func use_optics(instrument: FieldOptics.Telescope = null) -> void:
 	if _optics != null or _aerial_camera or _g_holding or _is_swimming or is_climbing_ladder \
-			or is_performing_interruptible_action() or not is_instance_valid(third_person_model):
+			or is_dead or is_sleeping or is_performing_interruptible_action() or not is_instance_valid(third_person_model) \
+			or (instrument == null and not can_raise_glasses()):
 		return
 	_cancel_aim()
 	_fire_button_held = false
@@ -14305,9 +14481,9 @@ func use_optics(instrument: FieldOptics.Instrument) -> void:
 	_optics.begin(self,instrument)
 	prompt_changed.emit("")
 
-func _deck_instrument() -> FieldOptics.Instrument:
+func _deck_instrument() -> FieldOptics.DeckPair:
 	if _boat_standing and rowing_boat.has_meta(&"field_glasses"):
-		return _get_aimed_interaction_target() as FieldOptics.Instrument
+		return _get_aimed_interaction_target() as FieldOptics.DeckPair
 	return null
 
 func _interact() -> void:
@@ -14331,9 +14507,13 @@ func _interact() -> void:
 			return
 	var target = _get_interaction_target()
 	if target == null:
+		if can_raise_glasses():
+			use_optics()
+			return
 		notice.emit(GameLang.t("No hay nada al alcance.", "Nothing within reach."))
 		return
-	if camera != null and not target is FieldOptics.Instrument:
+	if camera != null and not target is FieldOptics.Fixture \
+			and not (target is WorldAction and target.get_meta("item_type", "") == FieldOptics.TYPE):
 		var tw := create_tween()
 		tw.tween_property(camera, "fov", 72.0, 0.12).set_ease(Tween.EASE_OUT)
 		tw.chain().tween_property(camera, "fov", 75.0, 0.18).set_ease(Tween.EASE_IN_OUT)
@@ -14557,7 +14737,7 @@ func _update_interaction_prompt() -> void:
 		if boat_text != _boat_prompt_shown:
 			_boat_prompt_shown = boat_text
 			_boat_prompt_timer = BOAT_PROMPT_SECONDS
-		prompt_changed.emit(boat_text if _boat_prompt_timer > 0.0 else "")
+		prompt_changed.emit(boat_text if _boat_prompt_timer > 0.0 else _optics_prompt())
 		return
 	var boat_target := _nearby_rowboat()
 	if boat_target != null and not (_has_fishing_rod_in_hand() and _get_fishing_water_state().facing):
@@ -14598,7 +14778,12 @@ func _update_interaction_prompt() -> void:
 		else:
 			prompt_changed.emit(GameLang.t("Pulsa F para interactuar", "Press F to interact"))
 		return
-	prompt_changed.emit("")
+	prompt_changed.emit(_optics_prompt())
+
+func _optics_prompt() -> String:
+	if not can_raise_glasses():
+		return ""
+	return GameLang.t("Prismáticos · Clic derecho: mirar · H: guardar", "Binoculars · Right click: look · H: stow")
 
 func _find_nearby_feedable_player() -> Node3D:
 	if is_dead or _consumption_pending or _interact_busy:
@@ -16669,7 +16854,9 @@ func _initialize_rifle_ammo() -> void:
 	_rifle_magazine = RIFLE_MAG_SIZE
 	# La reserva no se regala: sin chaleco ni cargadores fisicos no hay
 	# cargadores — la unica dotacion es la del propio chaleco del mundo.
-	if _equipped_slots.get("chaleco", "") == "Chaleco táctico":
+	var vest = _equipped_item_for_slot("chaleco")
+	if _equipped_slots.get("chaleco", "") == "Chaleco táctico" and (vest == null or (
+			not vest.get_meta("player_dropped", false) and not vest.get_meta("vest_mags_granted", false))):
 		_rifle_reserve_ammo = maxi(_rifle_reserve_ammo, RIFLE_MAG_SIZE * 5)
 
 func get_vest_magazines_count() -> int:

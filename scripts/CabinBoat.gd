@@ -4,17 +4,54 @@ extends "res://scripts/Sailboat.gd"
 ## entrances and propulsion; none of these interactions need a rendered player.
 const BUNKS := 2
 const OVERBOARD_SPEED := 3.0
+const GALLEY_SECONDS := 10.0
+const GALLEY_REACH := 1.5
 var anchored := false
 var sleepers: Dictionary = {} # peer -> {bunk, seconds}
 var _local_bunk := false
 var _walk_time: Dictionary = {}
+var _reported: PackedVector3Array = []
+var _strides: Dictionary = {} # remote walker -> {to, rate, at}
 var _water_exit: Dictionary = {}
+var _station_timer: Timer
+var _station_peer := 0
+var _station_slot := -1
+var _station_food: Item
+var _station_action := ""
+var _station_close_up := false
+var _pending_station := ""
+var _station_remaining := 0.0
+var _pan_fish := false
+var _galley_heat: MeshInstance3D
+var _fish_prop: Node3D
 
 @abstract func deck_command(action: String) -> void
 @abstract func sleep_block_reason(peer_id: int) -> String
 @abstract func _boarding_clear(sender: int) -> bool
 @abstract func _bunk_aisle_position(bunk: int) -> Vector3
 @abstract func _bunk_center(bunk: int) -> Vector3
+@abstract func _at_station(peer_id: int, action: String) -> bool
+## Centre of the pan, in hull coordinates.
+@abstract func _galley_pan() -> Vector3
+
+func _ready() -> void:
+	super()
+	_station_timer = Timer.new()
+	_station_timer.one_shot = true
+	_station_timer.timeout.connect(_finish_station)
+	add_child(_station_timer)
+	if visual == null:
+		return
+	_galley_heat = visual.find_child("GalleyHeat", true, false)
+	_galley_heat.hide()
+	_fish_prop = load("res://assets/models/props/fish.glb").instantiate()
+	_fish_prop.scale *= GameConst.CATCH_LENGTH / GameConst.FISH_PROP_LENGTH
+	_fish_prop.hide()
+	visual.add_child(_fish_prop)
+	for part: MeshInstance3D in _fish_prop.find_children("*", "MeshInstance3D", true, false):
+		part.layers = 1 << 17
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.visibility_range_end = 55.0
 
 func interact(actor: Node) -> void:
 	# A jump can start while the server still sees the last grounded pose.
@@ -52,6 +89,75 @@ func _wheel_pose(feet: Vector3, wheel: Vector3, radius: float) -> Dictionary:
 func _walk_target_valid(_feet: Vector3, target: Vector2) -> bool:
 	return boat_local_walkable(target)
 
+## Walking and running speed on deck. A yacht has no room to run.
+func deck_pace() -> Vector2:
+	return Vector2.ONE * PlayerController.BOAT_WALK_SPEED
+
+func can_run_on_deck() -> bool:
+	# Compare the two components, not a float32 component against the
+	# float64 walking constant: a rounded 1.6 would enable sprint on Aurora.
+	var pace := deck_pace()
+	return pace.y > pace.x
+
+func _local_running() -> bool:
+	var actor := _actor_for(local_peer())
+	return can_run_on_deck() and actor != null and actor.is_moving and actor._boat_standing
+
+func _report_interval() -> float:
+	# At a run, ten packets a second would cut the corners of a doorway.
+	return .05 if _local_running() else super()
+
+func _local_rider_input(peer_id: int) -> Vector2:
+	var input := super(peer_id)
+	var actor := _actor_for(peer_id)
+	if _authority() or actor == null or not actor._boat_standing or not can_run_on_deck():
+		return input
+	_reported.append(Vector3(input.x, actor._boat_local_height, input.y))
+	if _reported.size() > 20:
+		_reported.remove_at(0)
+	return input
+
+## The server trails a runner by the round trip. Its answer is only wrong when
+## it lies away from every step reported during the last second.
+func _passed_by(feet: Vector3) -> bool:
+	for step in _reported:
+		if step.distance_squared_to(feet) < 1.65*1.65:
+			return true
+	return _reported.is_empty()
+
+func _standing_sync_offset(actor: Node, off: Vector3) -> Vector3:
+	if actor != null and actor.is_puppet and _strides.has(actor):
+		return _strides[actor].at
+	return super(actor, off)
+
+func _process(delta: float) -> void:
+	_glide_walkers(delta)
+	super(delta)
+
+# Snapshots place a crewmate ten times a second. Cover each stride at an even
+# speed instead of jumping from one accepted footprint to the next.
+func _glide_walkers(delta: float) -> void:
+	if _strides.is_empty() and crew_actors.is_empty() and (passenger == null or not passenger.is_puppet):
+		return
+	for actor in _strides.keys():
+		if not is_instance_valid(actor) or actor.rowing_boat != self or not actor._boat_standing:
+			_strides.erase(actor)
+	for actor: Node3D in [passenger] + crew_actors.values():
+		if not is_instance_valid(actor) or not actor.is_puppet or not actor._boat_standing:
+			continue
+		var id := occupant if actor == passenger else int(crew_actors.find_key(actor))
+		var feet := standing_offset(id)
+		if not feet.is_finite():
+			continue
+		var stride: Dictionary = _strides.get_or_add(actor, {"to": feet, "rate": 0.0, "at": feet})
+		if stride.to != feet:
+			var gap: float = stride.at.distance_to(feet)
+			stride.to = feet
+			stride.rate = gap / .11
+			if gap > 3.0:
+				stride.at = feet
+		stride.at = stride.at.move_toward(feet, float(stride.rate) * delta)
+
 func accept_input(sender: int, axis: Vector2) -> void:
 	if not _authority() or not carries(sender) or sleepers.has(sender) or not axis.is_finite():
 		return
@@ -64,13 +170,13 @@ func accept_input(sender: int, axis: Vector2) -> void:
 		return
 	var current := Vector2(feet.x, feet.z)
 	var target := axis
-	# 10 Hz packets contain absolute X/Z, never a floor, a jump or a helm
+	# Packets contain absolute X/Z, never a floor, a jump or a helm
 	# axis. Budget by berth and elapsed time, not by number of packets.
 	var remote := _networked() and sender != local_peer() and _bot_proxy(sender) == null
 	var seat := crew.find(sender)
 	var now := Time.get_ticks_msec() * .001
-	var rate := PlayerController.BOAT_WALK_SPEED * 1.35
-	var credit := clampf((now - float(_walk_time.get(seat, now - .3))) * rate, 0.0, .60)
+	var rate := deck_pace().y * 1.35
+	var credit := clampf((now - float(_walk_time.get(seat, now - .3))) * rate, 0.0, rate * .28)
 	if remote:
 		target = current.move_toward(target, credit)
 	var offset := step_on_deck(feet, target)
@@ -207,6 +313,233 @@ func rebind_rider(previous: int, peer_id: int) -> void:
 		sleepers[peer_id] = sleepers[previous]
 		sleepers.erase(previous)
 	super(previous, peer_id)
+
+#region Galley
+func use_galley(peer_id: int) -> bool:
+	return _use_station(peer_id, "galley")
+
+func station_target() -> Vector3:
+	return _galley_pan() if _station_action == "galley" and _station_peer == local_peer() else Vector3.INF
+
+func release_station_view() -> void:
+	_station_close_up = false
+
+## Eye and focus of the close-up, in hull coordinates.
+func _station_view() -> PackedVector3Array:
+	var pan := _galley_pan()
+	return PackedVector3Array([pan + Vector3(.59, .91, -.30), pan + Vector3(-.045, .04, .045)])
+
+func frame_station(camera: Camera3D) -> bool:
+	if visual == null or not _station_close_up or _station_peer != local_peer():
+		return false
+	var shot := _station_view()
+	if shot.is_empty():
+		return false
+	camera.global_position = visual.to_global(shot[0])
+	camera.look_at(visual.to_global(shot[1]), visual.global_basis.y)
+	return true
+
+func _cooked_food(ingredient: Item) -> Item:
+	if ingredient == null or ingredient.item_type != "food" or ingredient.quantity < 1 or ingredient.spoil_state() == 2:
+		return null
+	var row: Array
+	match ingredient.item_name:
+		"Pez crudo", "Pez ensartado":
+			row = GameConst.COOKED_FISH
+		"Carne ensartada", "Carne cruda":
+			row = GameConst.COOKED_MEAT.get(str(ingredient.get_meta("species", "")), GameConst.COOKED_MEAT[""])
+		_:
+			if not ingredient.item_name.begins_with("Carne cruda de "):
+				return null
+			row = GameConst.COOKED_MEAT.get(ingredient.item_name.trim_prefix("Carne cruda de "), [])
+			if row.is_empty():
+				return null
+	return Item.create(str(row[0]), "food", float(row[2]), 1, float(row[1]))
+
+func _choose_ingredient(actor: Node) -> Item:
+	var held: Item = actor.get_held_item()
+	if _cooked_food(held) != null:
+		return held
+	var choice: Item
+	for food: Item in actor.inventory.items:
+		if _cooked_food(food) == null:
+			continue
+		if food.item_name == "Pez crudo":
+			return food
+		if choice == null:
+			choice = food
+	return choice
+
+func _proxy_ingredient(peer_id: int, slot: int) -> Item:
+	var proxy := _rider_proxy(peer_id)
+	if not is_instance_valid(proxy) or proxy.get_meta("reconnecting", false):
+		return null
+	var bag: Array = proxy.get_meta("saved_inventory", [])
+	if slot < 0 or slot >= bag.size() or not bag[slot] is Dictionary or bag[slot].get("type") != "food":
+		return null
+	return Item.from_dict(bag[slot])
+
+## The lit stove warms its own room while a meal is on it. Decks overlap, so
+## neither the engine room below nor the bridge above shares that heat.
+func galley_heat_at(world_pos: Vector3) -> float:
+	if _station_action != "galley":
+		return 0.0
+	var local := to_local(world_pos)
+	var pan := _galley_pan()
+	if not is_sheltered(local) or absf(pan.y - local.y) > 2.1:
+		return 0.0
+	return clampf(1.0 - Vector2(local.x - pan.x, local.z - pan.z).length() / 3.2, 0.0, 1.0)
+
+@abstract func is_sheltered(local_pos: Vector3) -> bool
+
+func _station_label(_action: String) -> String:
+	return GameLang.t("Cocinando", "Cooking")
+
+func _station_seconds(_action: String) -> float:
+	return GALLEY_SECONDS
+
+func _station_refusal(_action: String) -> String:
+	return GameLang.t("Acércate a la cocina del camarote.", "Approach the cabin galley.")
+
+## What a station other than the pan would produce now, or nothing and why.
+func _station_supply(_action: String, _actor: Node3D) -> Item:
+	return null
+
+func _station_yield(action: String) -> Item:
+	if action != "galley":
+		return null
+	var raw := _station_food if _station_peer == local_peer() else _proxy_ingredient(_station_peer, _station_slot)
+	if raw != null and raw.item_name == _station_food.item_name and raw.get_meta("species", "") == _station_food.get_meta("species", ""):
+		return _cooked_food(raw)
+	return null
+
+func _use_station(peer_id: int, action: String, slot := -1) -> bool:
+	var local := peer_id == local_peer()
+	var actor := _actor_for(peer_id) if local else null
+	# Only the authority has a complete peer/heartbeat table. Clients can
+	# already be aboard before their own player entry has been replicated.
+	if not _pending_station.is_empty() or (_authority() and not _peer_alive(peer_id)):
+		return false
+	if local and (actor == null or actor.is_sleeping or actor.is_dead or actor._is_fishing or actor._consumption_pending):
+		return false
+	if not _station_action.is_empty():
+		if actor != null and _station_peer != peer_id:
+			actor.notice.emit(GameLang.t("La cocina está ocupada.", "The stove is in use."))
+		return false
+	if not _at_station(peer_id, action):
+		if actor != null:
+			actor.notice.emit(_station_refusal(action))
+		return false
+	var food: Item
+	var product: Item
+	if action == "galley":
+		food = _choose_ingredient(actor) if local else _proxy_ingredient(peer_id, slot)
+		product = _cooked_food(food)
+		if product == null and actor != null:
+			actor.notice.emit(GameLang.t("Necesitas pescado o carne sin cocinar y sin pudrir.", "You need unspoiled raw fish or meat."))
+	else:
+		product = _station_supply(action, actor)
+	if product == null:
+		return false
+	if local:
+		if not actor.inventory.can_receive_food(product, food):
+			actor.notice.emit(GameLang.t("Haz sitio en el inventario.", "Make room in your inventory."))
+			return false
+		if not _authority():
+			# The reliable inventory snapshot precedes this request. The client
+			# identifies a slot, never a recipe, a reward or a duration.
+			_pending_station = action
+			_station_food = food
+			world._sync_local_player_inventory()
+			_remote_action("galley:%d" % actor.inventory.items.find(food) if food != null else action)
+			return true
+	_station_food = food
+	_station_slot = slot
+	_pan_fish = action == "galley" and product.item_name == GameConst.COOKED_FISH[0]
+	_station_timer.start(_station_seconds(action))
+	_show_station(action, _station_timer.time_left, peer_id)
+	_send_state()
+	return true
+
+func _show_station(action: String, seconds: float, peer_id := 0) -> void:
+	_station_remaining = seconds
+	if _station_action == action and _station_peer == peer_id:
+		return
+	var mine := local_peer() in [_station_peer, peer_id]
+	_station_action = action
+	_station_peer = peer_id
+	_station_close_up = peer_id == local_peer()
+	if mine and is_instance_valid(world.get("hud")):
+		if action.is_empty():
+			world.hud.hide_countdown()
+		else:
+			world.hud.show_countdown(_station_label(action), seconds)
+
+func _finish_station(cancelled := false) -> void:
+	var peer_id := _station_peer
+	if not _authority() or peer_id == 0:
+		return
+	_station_timer.stop()
+	var action := _station_action
+	var alive := _peer_alive(peer_id)
+	var product: Item
+	if not cancelled and alive and _at_station(peer_id, action):
+		product = _station_yield(action)
+	_show_station("", 0.0)
+	var result: Dictionary = product.to_dict() if product != null else {}
+	if peer_id == local_peer():
+		receive_station_result(action, result)
+	elif alive:
+		world.net.cruiser_station_result.rpc_id(peer_id, action, result, boat_id)
+	_station_food = null
+	_send_state()
+
+func _check_station() -> void:
+	if _station_peer != 0 and (not _peer_alive(_station_peer) or not _at_station(_station_peer, _station_action)):
+		_finish_station(true)
+
+func _request_station(sender: int, action: String) -> void:
+	var kind := action.get_slice(":", 0)
+	if (not _rate_ok(sender) or not _use_station(sender, kind, action.get_slice(":", 1).to_int())) and sender != local_peer():
+		world.net.cruiser_station_result.rpc_id(sender, kind, {}, boat_id)
+
+## Only the owner applies a grant, atomically with the exact reserved unit.
+## The dedicated server has no player model or local Inventory. Sync the
+## result immediately, in reliable order after any earlier inventory packets.
+func receive_station_result(action: String, result: Dictionary) -> void:
+	if not _authority() and _pending_station != action:
+		return
+	_pending_station = ""
+	var actor := _actor_for(local_peer())
+	var food := _station_food
+	_station_food = null
+	if actor == null or actor.is_dead or not carries(local_peer()):
+		return
+	var product: Item = Item.from_dict(result) if not result.is_empty() else null
+	if not _accept_product(action, product, food, actor):
+		actor.notice.emit(GameLang.t("Acción cancelada. Revisa tu posición y el inventario.", "Cancelled. Check your position and inventory."))
+		return
+	commit_provisions()
+
+func _accept_product(action: String, product: Item, food: Item, actor: Node3D) -> bool:
+	var expected := _cooked_food(food) if action == "galley" else null
+	if product == null or expected == null or product.item_name != expected.item_name \
+			or not actor.inventory.receive_food(product, food):
+		return false
+	actor.stats.add_hot_food(2)
+	actor.notice.emit(GameLang.t("Listo: %s. Tab para comer." % product.item_name, "Meal ready. Open inventory to eat."))
+	return true
+
+@abstract func commit_provisions() -> void
+
+func _update_galley_visual(delta: float) -> void:
+	_station_remaining = maxf(0.0, _station_remaining - delta)
+	_galley_heat.visible = _station_action == "galley"
+	_fish_prop.visible = _galley_heat.visible and _pan_fish
+	if _fish_prop.visible:
+		_fish_prop.position = _galley_pan() + Vector3.UP * .089
+		_fish_prop.rotation = Vector3(0, .35, PI * .5)
+#endregion
 
 func _launch_from_deck(sender: int, feet: Vector3, direction: Vector3, jump: bool) -> void:
 	var actor := _actor_for(sender)

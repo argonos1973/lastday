@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Optics = preload("res://scripts/FieldOptics.gd")
+
 # Exercise the real dedicated boot and shutdown paths without a listener,
 # a stdin thread, or access to an existing world's saves and stop flag.
 
@@ -15,6 +17,7 @@ class World extends "res://scripts/Main.gd":
 		"weight": .45, "qty": 4, "pos": Vector3(-2322, 16, -1300)}
 	const PACK := {"id": "summit_tentB_loot_pack", "name": "Mochila militar", "type": "backpack",
 		"weight": 1.8, "qty": 1, "static_loot": true, "pos": Vector3(-367, 56, -384)}
+	const DESK := Vector3(42, 1.2, 21)
 	const REMOTE := "remote_tent_backpack_0"
 	func _setup_server_console() -> void:
 		_cleanup_stale_stop_flag()
@@ -24,6 +27,7 @@ class World extends "res://scripts/Main.gd":
 		_create_pickup_item(FIGS)
 		_create_pickup_item(STONES)
 		_create_pickup_item(PACK)
+		Optics.place(self, "terrace", DESK, 0.0)
 		_create_backpack_pickup(REMOTE, Vector3(202, .1, 435))
 		_create_backpack_pickup("small_backpack_pickup_0", Vector3(3, .1, 2))
 		_register_vehicle(Truck.new(),ground_vehicles,"humvee_1",Vector3(37,.1,78),0)
@@ -65,6 +69,34 @@ func _write_flag(text: String) -> void:
 	f.store_string(text)
 	f.close()
 
+func _check_map_condition(world: World, net) -> void:
+	var id := Optics.PICKUP_PREFIX + "terrace"
+	var changes := world._world_state_drops().filter(func(d): return d.id in [id, World.FIGS.id])
+	check(changes.size() == 2, "Rain and spoilage reach new arrivals without consuming a portion")
+	var pair := world._item_from_pickup(world.world_actions_by_id[id])
+	check(is_equal_approx(pair.wetness, .46) and world.world_actions_by_id[id].position == World.DESK,
+		"Map binoculars keep their wetness on the authored desk")
+	for local in [false, true]:
+		var visitor := Replica.new()
+		visitor.net = net
+		root.add_child(visitor)
+		Optics.place(visitor, "terrace", World.DESK, 0.0)
+		visitor._create_pickup_item(World.FIGS)
+		if local:
+			var data := SaveGameHooks.collect_world_data(world)
+			var drops: Array = data.dropped_items.filter(func(d): return d.id in [id, World.FIGS.id])
+			SaveGameHooks.apply_saved_world_data(visitor, {"dropped_items": JSON.parse_string(JSON.stringify(drops))})
+		else:
+			visitor._net_sync_world_state([], changes, [], [], [])
+		visitor._weather_target = {"rain": 0.0, "snow": 0.0}
+		visitor._update_loot_wear()
+		var glasses := visitor._item_from_pickup(visitor.world_actions_by_id[id])
+		var figs := visitor._item_from_pickup(visitor.world_actions_by_id.kitchen)
+		check(visitor._dropped_items.size() == 2 and is_equal_approx(glasses.wetness, .42)
+			and is_equal_approx(figs.spoilage, 65.25) and figs.quantity == 3,
+			"Drying and decay resume from the saved condition on " + ("local load" if local else "late join"))
+		visitor.free()
+
 func run() -> void:
 	var sgm = root.get_node_or_null("/root/SaveGameManager")
 	var net = root.get_node_or_null("/root/NetworkManager")
@@ -93,7 +125,9 @@ func run() -> void:
 	var state := {
 		"open_doors": ["Casa abandonada 1 Door", "Casa abandonada 3 Door"],
 		"dropped_items": [{"id": "drop_old_1", "name": "Mochila", "type": "backpack", "pos": [1.0, 0.4, 2.0]},
-			World.FIGS.merged({"pos": [2, 0, 3]}, true), remote.merged({"contents": stash_old}), remote],
+			World.FIGS.merged({"pos": [2, 0, 3], "spoilage": 64.0}, true),
+			{"id": Optics.PICKUP_PREFIX + "terrace", "type": Optics.TYPE, "static_loot": true,
+				"wetness": .46, "pos": [0, 0, 0]}, remote.merged({"contents": stash_old}), remote],
 		"picked_up_loot_ids": ["small_backpack_pickup_0"],
 		"depleted_action_ids": ["loot_fake_1", "mushroom_7", "fell_tree_42"],
 		"legit_cut_trees": ["fell_tree_42"],
@@ -112,7 +146,8 @@ func run() -> void:
 	check(not original.is_empty() and FileAccess.get_sha256(sgm.SERVER_SAVE_PATH) == original, "boot preserves the save")
 	check(world._server_door_states.size() == 2 and world._server_door_states.get(state.open_doors[0], false), "open doors restored")
 	var changes := world._world_state_drops()
-	check(world._dropped_items.size() == 5 + World.VILLAGE_PROVISIONS and changes.size() == 2 and changes.any(func(d): return d.id == "drop_old_1")
+	_check_map_condition(world, net)
+	check(world._dropped_items.size() == 6 + World.VILLAGE_PROVISIONS and changes.size() == 4 and changes.any(func(d): return d.id == "drop_old_1")
 		and world._dropped_items.any(func(d): return d.id == World.PACK.id)
 		and not world.world_actions_by_id.has("small_backpack_pickup_0"), "legacy boot keeps new static loot but not depleted loot")
 	var remote_cargo: Array = world.world_actions_by_id[World.REMOTE].get_meta("contents", [])
@@ -207,7 +242,9 @@ func run() -> void:
 	world.campfire_fire_timers.torch = Time.get_ticks_msec() + 12000
 	world._save_world_change_silent()
 	check(world._server_save_dirty, "a change is pending when the stop is requested")
-	world._dropped_items.append({"id": "last_drop", "pos": Vector3(1, 2, 3)})
+	var desk := Vector3(42, .1, 18)
+	check(world._net_item_dropped("last_drop", Optics.ITEM, Optics.TYPE, Optics.WEIGHT, 1, 0, desk,
+		Color.TRANSPARENT, 0, [], .38, false, "", false, 63, 100), "Drop worn binoculars after the autosave")
 	_write_flag("%d\n" % my_pid)
 	world._server_stop_check = 2.0
 	world._process(0.0)
@@ -236,8 +273,23 @@ func run() -> void:
 	check(harvest.size() == 2 and harvest.all(func(d): return d.name == "Higo" and restarted.world_actions_by_id.has(d.id))
 		and absf(restarted.world_actions_by_id[fig].get_meta("fruit_ready_time") - ripe_at) < .001
 		and not restarted._harvest_fruit(fig), "restart keeps both fallen figs edible without resetting the tree")
-	check(restarted._dropped_items.size() == 8 + World.VILLAGE_PROVISIONS + harvest.size() and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
+	check(restarted._dropped_items.size() == 9 + World.VILLAGE_PROVISIONS + harvest.size() and restarted._dropped_items.any(func(d): return d.id == "last_drop"),
 		"drop made after autosave survives restart")
+	var picker := Node3D.new()
+	restarted.add_child(picker)
+	picker.position = desk + Vector3.RIGHT
+	picker.set_meta("saved_inventory", [])
+	restarted.server_proxies[42] = picker
+	check(restarted._claim_world_pickup("last_drop", 42) and restarted._net_item_picked_up("last_drop", 42, true),
+		"A player can take the loose binoculars in hand after a dedicated restart")
+	var recovered: Array = picker.get_meta("saved_inventory")
+	check(recovered.size() == 1 and recovered[0].name == Optics.ITEM and recovered[0].durability == 63
+		and is_equal_approx(recovered[0].wetness, .38) and picker.get_meta("saved_held_idx", -1) == 0
+		and picker.get_meta("saved_held_item", "") == Optics.ITEM and restarted.is_action_depleted("last_drop")
+		and not restarted._world_state_drops().any(func(d): return d.id == "last_drop"),
+		"The hand, condition and depletion agree before the next inventory sync")
+	restarted.server_proxies.erase(42)
+	picker.free()
 	check(restarted.world_actions_by_id[World.REMOTE].get_meta("contents", []) == remote_cargo,
 		"the migrated stash survives a second boot")
 	var pack_id: String = World.PACK.id

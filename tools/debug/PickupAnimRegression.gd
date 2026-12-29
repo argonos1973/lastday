@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Optics = preload("res://scripts/FieldOptics.gd")
+
 # Ground pickups reach down before granting the item. Local and remote actors
 # share the same clip, and ground food then transitions to its eating gesture.
 
@@ -214,6 +216,15 @@ func _test_pickup_hand_dimensions() -> void:
 	var puppet_extent := maxf(puppet_bp_box.size.x, maxf(puppet_bp_box.size.y, puppet_bp_box.size.z))
 	check(puppet.third_person_hand_item_root.find_child("ThirdPersonBackpack", true, false) != null and puppet_extent >= 0.65,
 		"remote puppet carrying military backpack shows full-sized backpack (%.2f)" % puppet_extent)
+
+	puppet._update_puppet_held_item(Optics.ITEM)
+	puppet._update_hand_socket()
+	var remote_pair := puppet.third_person_hand_item_root.find_child("HeldBinoculars", true, false) as Node3D
+	check(is_instance_valid(remote_pair) and remote_pair.scene_file_path == Optics.MODEL and remote_pair.is_visible_in_tree(),
+		"The remote hand carries the authored binoculars")
+	puppet._update_puppet_held_item("")
+	check(puppet.third_person_hand_item_root.find_child("HeldBinoculars", true, false) == null,
+		"The remote hand clears the pair when it is stowed")
 
 	var tint := Color(.21, .16, .12)
 	world._spawn_ground_pickup("Botas militares", "clothing", Vector3(0, 0, -.7), 1.4, 1, .22, "boot_pair", "", 0, tint)

@@ -3,6 +3,9 @@ extends "res://tools/debug/SailboatRegression.gd"
 ## Use --websocket on all three for the second transport. Loopback only.
 const Vessel = preload("res://scripts/Gelliswick.gd")
 const PORT := 15688
+# A reconnect constructs a new coast and imports all the client models
+# before it opens the socket. This is not the transport handshake timeout.
+const RELOAD_SECONDS := 45
 var ship: Vessel
 var net
 var sailor: PlayerController
@@ -93,6 +96,11 @@ func serve(world: PersistentWorld) -> void:
 	var a: Node3D = world.server_proxies[first]
 	var b: Node3D = world.server_proxies[second]
 	check(rod_count(a) + rod_count(b) == 1, "Server commits one rod before acknowledging the race")
+	if not await wait_for(func(): return ship._station_peer==second and ship._pan_fish, 23, "Crew is cooking at the validated cabin offset"): return
+	check(ship.glasses_taken==2 and count_supply(a,Vessel.Optics.ITEM)+count_supply(b,Vessel.Optics.ITEM)==1,
+		"One pair of binoculars across the two inventories")
+	if not await wait_for(func(): return count_supply(b,GameConst.COOKED_FISH[0])==1, 14, "Timed recipe reaches the saved inventory"): return
+	check(not count_supply(b,"Pez crudo") and ship._station_peer==0,"One ingredient spent and stove released")
 	if not await wait_for(func(): return not ship.anchored and ship.speed > 1 and ship.sleepers.has(second),
 			44, "Engine under way with a sleeping passenger"): return
 	check(ship.rods_taken == 1 and rod_count(a) + rod_count(b) == 1, "Inventory sync cannot duplicate the contested rod")
@@ -103,7 +111,7 @@ func serve(world: PersistentWorld) -> void:
 	check(ship.is_at_helm(first) and not ship.cabin_lights, "No takeover while the original skipper was online")
 	if not await wait_for(func(): return ship.is_at_helm(second) and ship.has_crew(first), 6,
 		"Crew can take the wheel from the disconnected skipper"): return
-	if not await wait_for(func(): return returning > 0, 12, "Original skipper reconnected"): return
+	if not await wait_for(func(): return returning > 0, RELOAD_SECONDS, "Original skipper reconnected"): return
 	var client_id: String = net.players[first].client_id
 	var proxy = world.proxy_by_client_id[client_id]
 	net.players.erase(first)
@@ -112,9 +120,18 @@ func serve(world: PersistentWorld) -> void:
 		and returning != first and not ship.carries(first) and ship.has_crew(returning) and ship.is_at_helm(second),
 		"One body per identity; a returning skipper does not displace their relief")
 	check(rod_count(proxy) + rod_count(b) == 1, "One owner across a disconnect and peer ID change")
+	check(count_supply(proxy,Vessel.Optics.ITEM)+count_supply(b,Vessel.Optics.ITEM)==1,
+		"Neither the item nor its empty table is lost on rejoin")
 	await wait_for(func(): return departed == 3, 12, "Both sailors disconnected")
 	check(ship.deck.supported(ship.standing_offset(returning)) and world.proxy_by_client_id.size() == 2
 		and net.fishing_boat_peers.is_empty(), "Two persistent sailors and no stale subscriptions")
+
+func count_supply(proxy: Node3D, label: String) -> int:
+	var count := 0
+	for item: Dictionary in proxy.get_meta("saved_inventory", []):
+		if item.get("name") == label:
+			count += int(item.get("quantity", 1))
+	return count
 
 func rod_count(proxy: Node3D) -> int:
 	var extra: Dictionary = proxy.get_meta("saved_extra", {})
@@ -154,6 +171,8 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		var feet := ship.to_local(sailor.position)
 		check(ship.rods_taken == 1 and not ship.visual.get_node("RodPort").visible and ship.visual.get_node("RodStarboard").visible,
 			"Joining late does not refill an empty rack")
+		check(ship.glasses_taken == 2 and not ship.visual.get_node("CabinGlasses").visible,
+			"Joining late does not refill the cabin table")
 		check(ship.deck.supported(feet) and absf(feet.y - Vessel.Deck.BRIDGE) < .02
 			and feet.distance_to(Vessel.Deck.HELM) > 1.2 and ship.is_at_helm(ship.occupant),
 			"Rejoined beside the wheel, not inside the new skipper or back on the pier")
@@ -187,6 +206,20 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	if not await follow([turn]): return
 	if not await follow([Vector3(2.91,2.1,-10.05), Vector3(2.91,5.6,-3.15)]): return
 	check(ship.anchored and not ship.is_at_helm(id), "Both sailors walk, neither controls the engine from the stairs")
+	var corridor := Vector3(-2.51,5.6,-3.15)
+	if not await follow([corridor,Vector3(-2.51,5.6,3.92)]): return
+	var glasses := await ship._request_supply(sailor, Vessel.GLASSES[1], true)
+	check(sailor.can_raise_glasses()==glasses and not await ship._request_supply(sailor, Vessel.GLASSES[1], true),
+		"Only the winner holds the cabin glasses; a retry cannot award a second pair")
+	if not await follow([Vector3(-2.51,5.6,-1.50)]): return
+	if mate:
+		sailor.inventory.add_item(Item.create("Pez crudo","food",.55,1,24))
+		ship.deck_command("galley")
+	if not await wait_for(func(): return ship._station_peer!=0 and ship._fish_prop.visible, 6, "Both peers see the fish on the pan"): return
+	check((ship._station_peer==id)==mate and not ship.use_galley(id),"No second meal during the same cooking interval")
+	if not await wait_for(func(): return ship._station_peer==0 and ship._pending_station.is_empty(), 14, "Cooking complete on both peers"): return
+	check(sailor.inventory.get_item_count(GameConst.COOKED_FISH[0])==int(mate),"Only the cook receives a meal")
+	if not await follow([corridor]): return
 	if mate:
 		if not await follow([Vector3(2.51,5.6,-3.15), Vector3(2.51,5.6,3.92),
 				Vector3(2.12,5.6,3.92), Vector3(2.12,5.6,7.72)]): return
@@ -209,7 +242,7 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		if not await wait_for(func(): return ship.is_at_helm(id) and not sailor._boat_standing, 4,
 				"Take over after disconnect with the normal E command"): return
 		await wait_for(func(): return not ship.carries(original) and ship._crew_count() == 1 and ship.is_at_helm(id),
-			12, "Still steering after the skipper rejoins")
+			RELOAD_SECONDS, "Still steering after the skipper rejoins")
 		return
 	ship.request_toggle_stand()
 	if not await wait_for(func(): return ship.is_at_helm(id) and not ship.sleepers.is_empty(), 13, "Skipper at helm, crew in cabin"): return
@@ -228,12 +261,14 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	await wait_for(func(): return not ship.cabin_lights, 30, "Other sailor reaches the bridge and switches off lights")
 
 func follow(points: Array) -> bool:
+	sailor.is_moving = true
+	sailor.is_sprinting = true
 	for target: Vector3 in points:
 		var deadline := Time.get_ticks_msec()+11000
 		while Time.get_ticks_msec() < deadline:
 			await physics_frame
 			var feet := ship.to_local(sailor.position)
-			var step := Vector2(feet.x,feet.z).move_toward(Vector2(target.x,target.z),PlayerController.BOAT_WALK_SPEED/60.0)
+			var step := Vector2(feet.x,feet.z).move_toward(Vector2(target.x,target.z),sailor.sprint_speed/60.0)
 			var p := ship.step_on_deck(feet,step)
 			sailor._boat_local_offset = Vector2(p.x,p.z)
 			sailor._boat_local_height = p.y
@@ -243,4 +278,6 @@ func follow(points: Array) -> bool:
 		if accepted.distance_to(target) > .06:
 			check(false,"Server stopped at %s going to %s" % [accepted,target])
 			return false
+	sailor.is_moving = false
+	sailor.is_sprinting = false
 	return true

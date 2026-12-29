@@ -4,6 +4,7 @@ const Card = preload("res://scripts/InventoryCard.gd")
 const Cargo = preload("res://scripts/InventoryCargo.gd")
 const GameLang = preload("res://scripts/GameLang.gd")
 const WorldActions = preload("res://scripts/WorldAction.gd")
+const Optics = preload("res://scripts/FieldOptics.gd")
 const Crafting = preload("res://scripts/CraftingSystem.gd")
 var hud
 var player
@@ -27,7 +28,7 @@ var portrait_signature := ""
 var portrait_focus := Vector3.ZERO
 var portrait_yaw := 0.5
 var portrait_dragging := false
-const PICKUPS := ["pickup_item", "axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat", "eat_food", "wood", "stone", "wolf_meat_raw", "bird_meat_raw", "pickup_torch", "plant_seeds", "gut_wolf"]
+const PICKUPS := WorldActions.HAND_PICKUPS + ["coat", "gut_wolf"]
 
 func setup(owner_hud) -> void:
 	hud = owner_hud
@@ -186,6 +187,8 @@ func reachable(action) -> bool:
 		return false
 	if player.global_position.distance_to(action.global_position) > 2.0:
 		return false
+	if action is WorldActions and action.can_take_in_hand():
+		return InteractionRaycast.has_line_of_sight(player, action)
 	# Do not collect through walls or the floor above/below the player.
 	var query := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP, action.global_position + Vector3.UP * 0.1)
 	query.exclude = [player.get_rid()]
@@ -202,7 +205,7 @@ func refresh() -> void:
 	for slot in range(2):
 		state += str(player.get_back_item_data(slot))
 	for action in ground:
-		state += str(action.get_instance_id())
+		state += ":%s/%s" % [action.get_instance_id(), action.get_meta("item_quantity", 1)]
 	state += search.text + selected_filter
 	if state == signature:
 		return
@@ -222,6 +225,9 @@ func refresh() -> void:
 	vicinity.add_child(floor_card)
 	for action in ground:
 		var wlabel: String = str(action._corpse_item_name()) if _is_dead_wildlife_corpse(action) else str(action.display_name)
+		var qty := int(action.get_meta("item_quantity", 1))
+		if qty > 1:
+			wlabel += " x%d" % qty
 		vicinity.add_child(make_card(wlabel, {"world": action, "label": wlabel}, ""))
 	if ground.is_empty():
 		vicinity.add_child(text_label("No hay objetos al alcance."))
@@ -573,6 +579,8 @@ func can_transfer(data: Dictionary, destination: String, target: Dictionary) -> 
 	if data.has("world"):
 		if not reachable(data.world):
 			return false
+		if destination == "hands":
+			return data.world is WorldActions and data.world.can_take_in_hand()
 		if destination == "equipment" or destination.begins_with("equip:"):
 			return true
 		return destination in Cargo.compartments(player).map(func(c): return c.id)
@@ -593,7 +601,9 @@ func can_transfer(data: Dictionary, destination: String, target: Dictionary) -> 
 		return item.item_type == "clothing" and player.CLOTHING_SLOTS.get(item.item_name, "") == slot
 	if destination == "equipment":
 		return (item.item_type == "clothing" and player.CLOTHING_SLOTS.has(item.item_name)) or player.can_store_item_on_back(item)
-	if destination in ["ground", "hands"]:
+	if destination == "hands":
+		return not _is_worn(item)
+	if destination == "ground":
 		return true
 	if bool(data.get("from_hands", false)) and destination in Cargo.compartments(player).map(func(c): return c.id):
 		if destination == item.cargo_location:
@@ -607,7 +617,9 @@ func transfer(data: Dictionary, destination: String, target: Dictionary) -> void
 	if not can_transfer(data, destination, target):
 		return
 	if data.has("world"):
-		if (destination == "equipment" or destination.begins_with("equip:")) and not _is_dead_wildlife_corpse(data.world):
+		if destination == "hands":
+			collect(data.world, true)
+		elif (destination == "equipment" or destination.begins_with("equip:")) and not _is_dead_wildlife_corpse(data.world):
 			if reachable(data.world):
 				data.world.interact(player)
 		else:
@@ -658,9 +670,13 @@ func transfer(data: Dictionary, destination: String, target: Dictionary) -> void
 		player.notice.emit("Ese compartimento está lleno.")
 	request_refresh(true)
 
-func collect(action) -> void:
+func collect(action, in_hand := false) -> void:
 	if reachable(action):
-		action.collect(player)
+		if in_hand:
+			if action is WorldActions and action.can_take_in_hand():
+				action.collect(player, true)
+		else:
+			action.collect(player)
 	request_refresh(true)
 
 func equip(item) -> void:
@@ -697,6 +713,9 @@ func activate(data: Dictionary) -> void:
 					player.drop_inventory_item(idx_bp)
 			else:
 				equip(item)
+		elif item.item_type == Optics.TYPE:
+			hud.toggle_inventory()
+			player._use_inventory_index(player.inventory.items.find(item))
 		elif player.get_held_item() == item and item.item_type in ["food", "water", "medical"]:
 			player._use_inventory_index(player.inventory.items.find(item))
 			hud.toggle_inventory()
@@ -741,6 +760,7 @@ func _add_recipe_actions_for(item_name: String, item_type: String) -> void:
 func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 	menu.clear()
 	actions.clear()
+	var hand_label := GameLang.t("Coger en la mano", "Take in hand")
 	if data.has("world"):
 		var w_action = data.world
 		if not is_instance_valid(w_action):
@@ -753,6 +773,8 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 					hud.toggle_inventory())
 		add_action(GameLang.t("Recoger", "Pick up"), func(): collect(w_action))
 		if w_action is WorldActions:
+			if w_action.can_take_in_hand() and reachable(w_action):
+				add_action(hand_label, func(): collect(w_action, true))
 			var w_name: String = {"wood": "Tronco", "stone": "Piedra"}.get(str(w_action.action_type), str(w_action.get_meta("item_name", "")))
 			var w_type: String = str(w_action.get_meta("item_type", "resource"))
 			if not w_name.is_empty():
@@ -771,7 +793,10 @@ func open_actions(data: Dictionary, position_on_screen: Vector2) -> void:
 				add_action("Guardar en inventario", func(): player._store_held_item())
 				add_action("Soltar", func(): player._drop_held_item())
 		else:
-			add_action("Llevar a las manos", func(): activate({"item": item}) if item.item_type not in ["clothing", "backpack"] else player._select_held_item(player.inventory.items.find(item)))
+			if player.get_held_item() != item and not _is_worn(item):
+				add_action(hand_label, func(): player._select_held_item(player.inventory.items.find(item)))
+			if item.item_type == Optics.TYPE:
+				add_action(GameLang.t("Usar prismáticos", "Use binoculars"), func(): activate({"item": item}))
 			if item.item_type == "weapon_rifle" and player.has_method("_reload_rifle"):
 				add_action("Recargar fusil [R]", func():
 					if player.get_held_item() != item:

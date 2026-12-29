@@ -11,6 +11,7 @@ signal item_used(message: String)
 @export var max_slots := 10
 @export var max_weight := 18.0
 var items: Array = []
+var in_flight: Array[Dictionary] = []
 
 static func is_equipment_item(item) -> bool:
 	if item == null:
@@ -27,8 +28,13 @@ func get_stored_count() -> int:
 	return count
 
 func add_item(item) -> bool:
+	return store_item(item) != null
+
+## Return the actual stored copy (or the stack that absorbed the pickup).
+## Name, index and items.back() can all refer to a different physical item.
+func store_item(item) -> Item:
 	if item == null or item.quantity <= 0:
-		return false
+		return null
 	if str(item.get_meta("equipped_slot", "")).is_empty():
 		var parent := get_parent()
 		if parent != null and "_equipped_slots" in parent and parent._equipped_slots is Dictionary:
@@ -45,7 +51,7 @@ func add_item(item) -> bool:
 	var is_equip := is_equipment_item(item)
 	if not is_equip and get_total_weight() + item.weight * item.quantity > max_weight:
 		item_used.emit("Demasiado peso.")
-		return false
+		return null
 	for existing in items:
 		if existing.can_stack_with(item):
 			var total: int = existing.quantity + item.quantity
@@ -55,13 +61,14 @@ func add_item(item) -> bool:
 			if existing.is_perishable() and item.spoilage > existing.spoilage:
 				existing.spoilage = item.spoilage
 			changed.emit()
-			return true
+			return existing
 	if not is_equip and get_stored_count() >= max_slots:
 		item_used.emit("No queda espacio.")
-		return false
-	items.append(item.duplicate_stack())
+		return null
+	var stored: Item = item.duplicate_stack()
+	items.append(stored)
 	changed.emit()
-	return true
+	return stored
 
 func merge_stacks() -> void:
 	var i := 0
@@ -513,18 +520,51 @@ func to_array() -> Array:
 			continue
 		var entry: Dictionary = item.to_dict()
 		# The binding belongs to this inventory, not to a dropped or traded item.
-		if item.item_type == "backpack" and item.get_meta("equipped_slot", "") == "backpack":
-			entry["equipped_slot"] = "backpack"
+		if item.item_type in ["backpack", "clothing"] and item.has_meta("equipped_slot"):
+			entry["equipped_slot"] = item.get_meta("equipped_slot")
 		data.append(entry)
+	# A throw is not a ground pickup until it lands. A mid-flight save
+	# restores the detached unit as loose cargo, never on the worn slot.
+	for entry in in_flight:
+		data.append(entry.duplicate(true))
 	return data
 
 func from_array(data: Array, notify := true) -> void:
+	_restore_items(data, false)
+	if notify:
+		changed.emit()
+
+# A live player can still receive a pickup or light a fire during a throw.
+# Only a real load/reconnect turns the airborne item back into usable cargo.
+func from_live_snapshot(data: Array) -> void:
+	_restore_items(data, true)
+
+func _restore_items(data: Array, keep_flights: bool) -> void:
+	in_flight.clear()
 	items.clear()
 	for raw_item in data:
 		if raw_item is Dictionary:
+			if keep_flights and raw_item.has("flight_id"):
+				in_flight.append(raw_item)
+				continue
 			var item = ItemScript.from_dict(raw_item)
 			if item.item_type == "backpack" and raw_item.get("equipped_slot") == "backpack":
 				item.set_meta("equipped_slot", "backpack")
 			items.append(item)
-	if notify:
-		changed.emit()
+
+## A saved binding only disambiguates copies of the garment the player wore.
+## Do not treat an arbitrary saved slot as a capacity bonus.
+func worn_copy(item_name: String, slot: String, saved: Array, held_idx := -1) -> Item:
+	var fallback := -1
+	for i in items.size():
+		var item: Item = items[i]
+		if item.item_type != "clothing" or item.item_name != item_name:
+			continue
+		if item.get_meta("equipped_slot", "") == slot or (i < saved.size() and saved[i] is Dictionary
+				and saved[i].get("name") == item_name and saved[i].get("equipped_slot") == slot):
+			return item
+		# Legacy saves only have a hand index. Prefer a different copy,
+		# but do not invent an extra garment for a stale cursor index.
+		if fallback == -1 or fallback == held_idx:
+			fallback = i
+	return items[fallback] if fallback >= 0 else null

@@ -23,6 +23,7 @@ func run() -> void:
 		await physics_frame
 		_measure(car)
 		_shifts(car)
+		_drift(car)
 		world.ground_vehicles.erase(car.vehicle_kind)
 		car.free()
 	check_presentation(world,"driving")
@@ -33,6 +34,49 @@ func _pedal(car: Truck, amount: float, ticks: int, brake := false) -> void:
 	car.accept_input(1,Vector4(amount,0,0,int(brake)))
 	for i in ticks:
 		car.simulate(STEP)
+
+func _drift(car: Truck) -> void:
+	var id := car.vehicle_kind
+	var parked := car.save_state()
+	for side: int in [-1,1]:
+		car.occupant = 0
+		car.restore_state(parked)
+		car.occupant = 1
+		car.accept_input(1,Vector4(1,side,1,0))
+		for tick in 20:
+			car.simulate(STEP)
+		check(car.landed and car.handbrake and car.velocity.is_zero_approx(),"Handbrake holds at rest "+id)
+		for tick in 600:
+			_pedal(car,1,1)
+			if car.velocity.length() >= 12: break
+		car.accept_input(1,Vector4(1,side,0,0))
+		for tick in 15:
+			car.simulate(STEP)
+		var start := car.velocity.length()
+		check(start>11 and absf(car.velocity.dot(car.global_basis.x))<.001,"Corner with grip "+id)
+		car.accept_input(1,Vector4(1,side,1,0))
+		for tick in 33:
+			car.simulate(STEP)
+		var speed := car.velocity.length()
+		var slide := car.velocity.dot(car.global_basis.x)*side
+		print("DRIFT ",id," turn=",side," speed=",speed," lateral=",slide)
+		check(car.handbrake and speed<start and speed>8 and slide>2.5 and not car.landed,
+			"Rear lock slows and slides outwards "+id)
+		car.accept_input(1,Vector4(0,-side,0,0))
+		car.simulate(STEP)
+		check(not car.handbrake and car.velocity.dot(car.global_basis.x)*side>1,
+			"Releasing does not snap the velocity to the bonnet "+id)
+		for tick in 32:
+			car.simulate(STEP)
+		check(absf(car.velocity.dot(car.global_basis.x))<.01 and car.velocity.length()>6,
+			"Counter-steer recovers traction without stopping "+id)
+		car.accept_input(1,Vector4(0,side,1,0))
+		for tick in 8:
+			car.simulate(STEP)
+		car._input_age = car.INPUT_TIMEOUT+1
+		for tick in 100:
+			car.simulate(STEP)
+		check(car.landed and not car.handbrake and car.health==car.MAX_HEALTH,"Lost controls stop safely "+id)
 
 func _measure(car: Truck) -> void:
 	var origin := car.position

@@ -153,7 +153,7 @@ func run() -> void:
 
 	# Encender la cocina con un pez crudo. El cocinero se coloca en el pasillo
 	# junto a los fogones; el interior de la encimera no es caminable.
-	var cook_local := Vector3(-0.15, 1.7, 1.7)
+	var cook_local := Vector3(.10, ship.CABIN_SOLE, 1.7)
 	actor.inventory.add_item(preload("res://scripts/Item.gd").create("Pez crudo", "food", .55, 1, 24.0))
 	ship._stand_offset = cook_local
 	actor._boat_local_offset = Vector2(cook_local.x, cook_local.z)

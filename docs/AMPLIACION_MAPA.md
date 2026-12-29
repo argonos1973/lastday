@@ -6,7 +6,7 @@ El plano abarca 12 × 8 km, incluido el mar: `X=-5760…6240`, `Z=-2432…5568`.
 
 **Mapas de los refugios.** Apunta al plano de la pared y pulsa **F**. La marca indica tu posición, no la del refugio ni la del anfitrión. Usa la rueda para ampliar hasta 4 veces, arrastra con el botón izquierdo y pulsa **F** o **Esc** para cerrar.
 
-**Telescopio y prismáticos.** Apunta al ocular y pulsa **F**. La rueda cambia el aumento: de 4 a 64 veces en el telescopio del observatorio y de 2 a 12 en los prismáticos. Pulsa **F** o **Esc** para volver a la vista del personaje.
+**Telescopio y prismáticos.** El telescopio del observatorio es fijo: apunta al ocular y pulsa **F**. Los prismáticos de las tiendas militares, la estación de costa, el observatorio y el Gelliswick son botín. **C** los recoge, **Mayús+C** los deja en la mano y **F** los recoge y abre la vista. Para volver a mirar, usa el clic derecho con ellos en la mano o el doble clic en el inventario. La rueda cambia el aumento: de 4 a 64 veces en el telescopio y de 2 a 12 en los prismáticos. Pulsa **F** o **Esc** para volver a la vista del personaje.
 
 ![Mundo completo con el observatorio, Base Lince, La Ferrera, La Vega, el pantano y las once islas. Detalles del paso, el estuario y los tres niveles de La Veta.](AMPLIACION_MAPA.jpg)
 
@@ -159,7 +159,7 @@ Hay tres refugios forestales con camas, provisiones y agua. El claro de aterriza
 
 En **La Ferrera**, busca conservas, fruta, semillas y agua en las estanterías del **economato**. En el **dispensario** hay vendas, vendajes y agua en el mostrador, las baldas y la zona de curas. Apunta al objeto y pulsa **C**. Los bots también pueden recogerlo.
 
-Las ocho paradas tienen cabaña, provisiones, agua y combustible. En el pantano hay cuatro accesos para pescar y llenar botellas: norte `(-1264,3540)`, oeste `(-2076,4032)`, sur `(-1460,4556)` y este `(-476,4128)`. La pista del oeste permite regresar a Los Llanos sin vadear el pantano.
+Las ocho paradas tienen cabaña, provisiones y agua. Solo **Los Llanos, La Sauceda y Salinas** tienen además un surtidor de carretera. En el pantano hay cuatro accesos para pescar y llenar botellas: norte `(-1264,3540)`, oeste `(-2076,4032)`, sur `(-1460,4556)` y este `(-476,4128)`. La pista del oeste permite regresar a Los Llanos sin vadear el pantano.
 
 En **Salinas** `(324,4696)`, sigue el cartel **MUELLE** hacia el este. Al final de la pista queda la barca de remos. Unos pasos al sur empieza la pasarela del **Muelle 02**, a 4 km del Muelle Este. El [Gelliswick](VELERO.md#gelliswick) empieza amarrado en la cara sur, con la escalerilla junto a `(532,4710)`. La cara norte queda libre para atracar. El monitor muestra el casco donde se encuentra, no donde apareció al inicio de la partida.
 

@@ -3,6 +3,7 @@
 tools/blender/sources/las_tejeras.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/frontier.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/gelliswick.blend filter=lfs diff=lfs merge=lfs -text
+tools/blender/sources/aurora_cabin.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/vega.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/senda.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/la_veta.blend filter=lfs diff=lfs merge=lfs -text

@@ -2852,11 +2852,10 @@ func _load_server_world_state() -> void:
 	for drop in _dropped_items:
 		if world_actions_by_id.has(drop.id):
 			_restore_existing_pickup(drop)
-		elif str(drop.id).begins_with(NorthSites.PILE_PREFIX) or (str(drop.id).begins_with("fruit_") and drop.get("type") == "food"):
-			# These loose harvests need live targets for reach and sight checks.
+		elif not drop.get("static_loot", false):
+			# Hand pickups need the same target for reach, sight and condition
+			# after a restart as on the day they were dropped. No server mesh.
 			_restore_dropped_item(drop)
-		if drop.get("type") == "tool_torch":
-			_restore_placed_torch(drop)
 	SaveGameHooks.restore_saved_structures(self, world_data)
 	_planted_crops = (world_data.get("planted_crops", []) as Array).duplicate(true)
 	for door_name in world_data.get("open_doors", []):
@@ -4351,15 +4350,19 @@ func _store_player_inventory(peer_id: int, items_data: Array, health: float, hun
 func _clothing_colors_from_items(equipped_clothing: String, items_data: Array) -> Array:
 	var colors: Array = []
 	for cname in equipped_clothing.split(",", false):
-		var name := cname.strip_edges()
+		var name := cname.get_slice("|", 0).strip_edges()
 		var col := Color(0, 0, 0, 0)
+		var selected := {}
 		for entry in items_data:
 			if entry is Dictionary and str(entry.get("name", "")) == name:
-				var a: Variant = entry.get("clothing_color")
-				if a is Array and (a as Array).size() >= 3 and PlayerController.clothing_accepts_color(name):
-					var arr: Array = a
-					col = Color(float(arr[0]), float(arr[1]), float(arr[2]), float(arr[3]) if arr.size() > 3 else 1.0)
-				break
+				if selected.is_empty():
+					selected = entry # Legacy saves have no binding.
+				if entry.get("equipped_slot", "") == PlayerController.CLOTHING_SLOTS.get(name):
+					selected = entry
+					break
+		var a = selected.get("clothing_color")
+		if a is Array and a.size() >= 3 and PlayerController.clothing_accepts_color(name):
+			col = Color(float(a[0]), float(a[1]), float(a[2]), float(a[3]) if a.size() > 3 else 1.0)
 		colors.append(col)
 	return colors
 
@@ -4406,53 +4409,158 @@ func _sender_within(sender_id: int, pos: Vector3, max_dist: float) -> bool:
 		return false
 	return sp.global_position.distance_to(pos) <= max_dist
 
-static func _remove_saved_units(items: Array, item_name: String, item_type: String, qty: int, durability: float, capacity: float) -> void:
-	# A half can and a full one can have the same name. Prefer the actual
-	# fill level; fall back to the last stack if the last sync predates a sip.
-	for exact in [true, false]:
-		if exact and durability < 0.0:
+static func _remove_saved_units(items: Array, item_name: String, item_type: String, qty: int, durability: float, capacity: float, shoulders := false) -> int:
+	for i in range(items.size() - 1, -1, -1):
+		var e = items[i]
+		if not e is Dictionary or e.has("flight_id") or e.get("name") != item_name or e.get("type") != item_type:
 			continue
-		for i in range(items.size() - 1, -1, -1):
-			var e = items[i]
-			if not e is Dictionary or e.get("name") != item_name or e.get("type") != item_type:
-				continue
-			if exact and (not is_equal_approx(float(e.get("durability", 100.0)), durability) \
-					or (capacity > 0.0 and not is_equal_approx(float(e.get("max_durability", 100.0)), capacity))):
-				continue
-			var count := int(e.get("quantity", 1))
-			if count > qty:
-				e["quantity"] = count - qty
-				return
+		if durability >= 0.0 and (not is_equal_approx(float(e.get("durability", 100.0)), durability) \
+				or (capacity > 0.0 and not is_equal_approx(float(e.get("max_durability", 100.0)), capacity))):
+			continue
+		var count := 1 if shoulders else int(e.get("quantity", 1))
+		if count > qty:
+			e["quantity"] = count - qty
+			return 0
+		if shoulders:
+			items[i] = {}
+		else:
 			items.remove_at(i)
-			qty -= count
-			if qty == 0:
-				return
+		qty -= count
+		if qty == 0:
+			return 0
+	return qty
+
+# A manual drop is tied to one slot in the preceding reliable snapshot. Never
+# search another compartment if that slot is empty or no longer matches.
+func _take_saved_drop(sp: Node3D, inventory: Array, extra: Dictionary, source: Dictionary,
+		item_name: String, item_type: String, durability: float, capacity: float, reported: Dictionary) -> bool:
+	var entry
+	var back = extra.get("back_items", [])
+	if source.has("inventory"):
+		if not source.inventory is int or source.inventory < 0 or source.inventory >= inventory.size():
+			return false
+		entry = inventory[source.inventory]
+		# Stash transfers already matched the whole unit in _stash_source.
+		# World drops spend a single-use tag, even for identical stacks.
+		if not reported.is_empty():
+			if source.size() != 2 or not source.get("receipt") is int \
+					or not entry is Dictionary or entry.get("drop_receipt") != source.receipt:
+				return false
+			entry.erase("drop_receipt")
+	elif source.size() != 1:
+		return false
+	elif source.get("flight") is int and source.flight > 0:
+		for unit in inventory:
+			if unit is Dictionary and unit.get("flight_id") == source.flight:
+				entry = unit
+				break
+	elif source.get("shoulder") is int and source.shoulder in [0, 1] and back is Array and source.shoulder < back.size():
+		entry = back[source.shoulder]
+	elif source.get("hand") == true and int(sp.get_meta("saved_held_idx", -1)) < 0:
+		entry = extra.get("held_item_data")
+	if not entry is Dictionary or entry.is_empty() or int(entry.get("quantity", 1)) < 1:
+		return false
+	if source.has("flight") != entry.has("flight_id") or (source.has("flight") and (entry.has("equipped_slot") or entry.get("quantity") != 1)):
+		return false
+	var name := str(entry.get("name", ""))
+	var kind := str(entry.get("type", ""))
+	if name == "Botella de agua" and name != item_name and kind == "water":
+		if durability >= capacity:
+			name = "Botella de agua llena"
+		elif durability <= 0.0:
+			name = "Botella de plastico"
+			kind = "misc"
+	if name != item_name or kind != item_type or not is_equal_approx(float(entry.get("durability", 100)), durability) \
+			or not is_equal_approx(float(entry.get("max_durability", 100)), capacity):
+		return false
+	# After a removal a different copy can occupy the same index. Compare
+	# the condition on the drop packet before spending that copy or its cargo.
+	if not reported.is_empty():
+		if not is_equal_approx(float(entry.get("wetness", 0.0)), reported.wetness) \
+				or (entry.has("spoilage") and not is_equal_approx(float(entry.spoilage), reported.spoilage)) \
+				or str(entry.get("pelt_species", "")) != reported.pelt:
+			return false
+		if entry.has("clothing_color") and PlayerController.clothing_accepts_color(name) \
+				and not _clothing_drop_color(name, {}, entry).is_equal_approx(reported.color):
+			return false
+		if entry.has("clothing_camo") and not PlayerController.SURVIVAL_CLOTHING.get(name, {}).has("camo") \
+				and bool(entry.clothing_camo) != reported.camo:
+			return false
+	var slot := str(entry.get("equipped_slot", ""))
+	var contents: Array = reported.get("contents", [])
+	var nested: Array = entry.get("contents", [])
+	if contents != nested:
+		# The worn pack also takes its loose cargo. Remove that exact cargo
+		# from the same snapshot, not a second stack with the same label.
+		if slot != "backpack" or kind != "backpack" or contents.slice(0, nested.size()) != nested:
+			return false
+		for cargo in contents.slice(nested.size()):
+			var index := inventory.find(cargo)
+			if index < 0 or inventory[index].has("equipped_slot") or inventory[index].get("type") == "backpack":
+				return false
+			inventory.remove_at(index)
+	if source.has("shoulder"):
+		back[source.shoulder] = {}
+	elif source.has("hand"):
+		extra.erase("held_item_data")
+		sp.set_meta("saved_held_item", "")
+		sp.set_meta("saved_held_idx", -1)
+	elif int(entry.get("quantity", 1)) > 1:
+		entry.quantity -= 1
+	else:
+		inventory.remove_at(inventory.find_custom(func(it): return is_same(it, entry)))
+		if slot == "backpack":
+			sp.set_meta("saved_backpack", "")
+		elif kind == "clothing" and slot == PlayerController.CLOTHING_SLOTS.get(name):
+			var labels: Array = Array(str(sp.get_meta("saved_clothing", "")).split(",", false))
+			var remaining := ",".join(labels.filter(func(label): return label.get_slice("|", 0) != name))
+			sp.set_meta("saved_clothing", remaining)
+			sp.set_meta("saved_clothing_colors", _clothing_colors_from_items(remaining, inventory))
+	return true
 
 # Keep the sender's persisted inventory coherent with world actions so a quit
 # inside the sync window can't resurrect a dropped item (or lose a pickup).
-func _saved_inventory_remove(sender_id: int, item_name: String, item_type: String, qty: int, durability := -1.0, capacity := 0.0) -> void:
+func _saved_inventory_remove(sender_id: int, item_name: String, item_type: String, qty: int, durability := -1.0,
+		capacity := 0.0, source: Dictionary = {}, reported: Dictionary = {}) -> bool:
 	if sender_id == 0 or sender_id == net.get_my_id():
-		return
+		return true
 	var sp := _server_proxy_for_sender(sender_id)
 	if sp == null or not sp.has_meta("saved_inventory"):
-		return
+		return source.is_empty()
 	var sinv: Array = sp.get_meta("saved_inventory", []).duplicate(true)
-	_remove_saved_units(sinv, item_name, item_type, qty, durability, capacity)
-	sp.set_meta("saved_inventory", sinv)
 	var sx: Dictionary = sp.get_meta("saved_extra", {}).duplicate(true)
-	if str(sp.get_meta("saved_held_item", "")) == item_name:
+	var index := int(sp.get_meta("saved_held_idx", -1))
+	var held = sinv[index] if index >= 0 and index < sinv.size() else null
+	var external = sx.get("held_item_data")
+	if not source.is_empty():
+		if qty != 1 or not _take_saved_drop(sp, sinv, sx, source, item_name, item_type, durability, capacity, reported):
+			return false
+		qty = 0
+	# Legacy senders and indirect transfers do not carry a slot.
+	elif index < 0 and external is Dictionary and external.get("name") == item_name and external.get("type") == item_type \
+			and (durability < 0 or is_equal_approx(float(external.get("durability", 100)), durability)):
 		sp.set_meta("saved_held_item", "")
 		sp.set_meta("saved_held_idx", -1)
 		sx.erase("held_item_data")
-	# Back-stored equipment also lives outside the inventory; a drop from the
-	# shoulder must clear its saved slot too.
-	var backs: Array = sx.get("back_items", [])
-	for i in range(backs.size()):
-		var be = backs[i]
-		if be is Dictionary and str(be.get("name", "")) == item_name:
-			backs[i] = {}
-	sx["back_items"] = backs
+		qty -= 1
+	if qty > 0:
+		# Search both cargo and shoulders for the actual wear/fill level
+		# before falling back to a snapshot that predates a sip or use.
+		var backs: Array = sx.get("back_items", [])
+		for condition in [durability, -1.0]:
+			qty = _remove_saved_units(sinv, item_name, item_type, qty, condition, capacity)
+			if qty > 0:
+				qty = _remove_saved_units(backs, item_name, item_type, qty, condition, capacity, true)
+			if qty == 0 or condition < 0.0:
+				break
+	sp.set_meta("saved_inventory", sinv)
+	if held != null:
+		var next := sinv.find_custom(func(entry): return is_same(entry, held))
+		sp.set_meta("saved_held_idx", next)
+		if next < 0:
+			sp.set_meta("saved_held_item", "")
 	sp.set_meta("saved_extra", sx)
+	return true
 
 func _saved_inventory_add(sender_id: int, action_id: String) -> void:
 	if sender_id == 0 or sender_id == net.get_my_id():
@@ -4494,6 +4602,10 @@ func _saved_inventory_add(sender_id: int, action_id: String) -> void:
 				item_dict["wetness"] = float(action.get_meta("item_wetness", 0.0))
 	if item_dict.is_empty() or str(item_dict.get("name", "")).is_empty():
 		return
+	if item_dict.name == "Chaleco táctico":
+		var vest = world_actions_by_id.get(action_id)
+		if is_instance_valid(vest) and vest.get_meta("player_dropped", false):
+			item_dict["player_dropped"] = true
 	if item_dict.type == "tool_torch":
 		var torch = world_actions_by_id.get(action_id)
 		var fuel := float(item_dict.get("durability", ItemScript.TORCH_CAPACITY))
@@ -4635,7 +4747,7 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 				slot_name = _p[0]
 				slot_pelt = _p[1] if _p.size() > 1 else ""
 			if not slot_name.is_empty():
-				player.restore_worn_clothing(slot_name, slot_pelt)
+				player.restore_worn_clothing(slot_name, slot_pelt, items_data, held_idx)
 	if player.has_headlamp_equipped():
 		player._ensure_flashlight_node()
 		player.flashlight.visible = bool(extra.get("headlamp_on", false)) and not sleeping
@@ -4661,8 +4773,11 @@ func _apply_restored_inventory(items_data: Array, health: float, hunger: float, 
 		player._m4_ammo_initialized = bool(ammo.get("m4_initialized", false))
 		player._m4_magazine = clampi(int(ammo.get("m4_magazine", 0)), 0, player.M4_MAG_SIZE)
 		player._m4_reserve_ammo = maxi(0, int(ammo.get("m4_reserve", 0)))
-	if player._equipped_slots.get("chaleco", "") == "Chaleco táctico" and not player._rifle_ammo_initialized and player._rifle_reserve_ammo < player.RIFLE_MAG_SIZE * 5:
-		player._rifle_reserve_ammo = player.RIFLE_MAG_SIZE * 5
+	if ammo.is_empty() and player._equipped_slots.get("chaleco", "") == "Chaleco táctico":
+		var vest = player._equipped_item_for_slot("chaleco")
+		if vest != null and not vest.get_meta("player_dropped", false) and not vest.get_meta("vest_mags_granted", false):
+			player._rifle_reserve_ammo = player.RIFLE_MAG_SIZE * 5
+			vest.set_meta("vest_mags_granted", true)
 	var held_payload = extra.get("held_item_data", {})
 	if not held_payload is Dictionary:
 		held_payload = {}
@@ -4754,30 +4869,54 @@ func _world_state_drops() -> Array:
 	for d in _dropped_items:
 		if not d is Dictionary:
 			continue
-		# Both sides generate the base loot. Only send changed piles and
-		# stashes, including an explicit [] after the last withdrawal.
-		if d.get("static_loot", false) and not (d.get("type") in ["food", "resource"] and d.has("durability")) \
-				and not (d.get("type") == "backpack" and d.has("contents")):
+		# Rain can affect hundreds of map pickups. Send just their condition
+		# unless a pile was used or a stash changed (including an explicit []).
+		if d.get("static_loot", false) and not d.has("durability") and not d.has("contents"):
+			var wetness := float(d.get("wetness", 0.0))
+			var spoilage := float(d.get("spoilage", 0.0))
+			if wetness > 0.0 or spoilage > 0.0:
+				drops.append({"id": d.id, "static_loot": true, "wetness": wetness, "spoilage": spoilage})
 			continue
 		drops.append(_current_torch_drop(d) if d.get("type") == "tool_torch" else d)
 	return drops
 
-func _restore_existing_pickup(drop: Dictionary) -> void:
+func _restore_pickup_snapshot(drops: Array, from_save := false) -> void:
+	if drops.is_empty():
+		return
+	# The action supplies the hand now; the tracked record drives the next
+	# drying/decay tick and save. Update both without rescanning the whole map.
+	var tracked := {}
+	for entry in _dropped_items:
+		tracked[entry.id] = entry
+	for drop in drops:
+		if not drop is Dictionary:
+			continue
+		var id := str(drop.get("id", ""))
+		if id.is_empty() or is_action_depleted(id):
+			continue
+		if world_actions_by_id.has(id):
+			_restore_existing_pickup(drop, tracked.get(id, {}))
+		elif not drop.get("static_loot", false):
+			_restore_dropped_item(drop)
+			if from_save and not tracked.has(id):
+				_dropped_items.append(drop)
+				tracked[id] = drop
+
+func _restore_existing_pickup(drop: Dictionary, tracked: Dictionary = {}) -> void:
 	var action = world_actions_by_id.get(str(drop.id))
 	if not is_instance_valid(action) or action.depleted:
 		return
 	if drop.get("type") == "backpack" and _is_backpack_container(action):
 		if drop.get("contents") is Array:
 			_net_backpack_contents_synced(str(drop.id), drop.contents.duplicate(true))
-		_apply_drop_condition(action, drop)
-		return
-	if drop.get("type") not in ["food", "resource"]:
-		return
-	var qty := int(drop.get("qty", 1))
-	if qty <= 0 or qty > int(action.get_meta("item_quantity", 1)):
-		return
-	_set_pickup_quantity(action, qty)
-	_apply_drop_condition(action, drop)
+	elif drop.get("type") in ["food", "resource"] and drop.has("qty"):
+		var qty := int(drop.qty)
+		if qty <= 0 or qty > int(action.get_meta("item_quantity", 1)):
+			return
+		_set_pickup_quantity(action, qty)
+		if not tracked.is_empty():
+			tracked["qty"] = qty
+	_apply_drop_condition(action, drop, tracked)
 
 func _set_pickup_quantity(action: WorldAction, quantity: int) -> void:
 	action.set_meta("item_quantity", quantity)
@@ -4812,12 +4951,13 @@ func _restore_dropped_item(drop: Dictionary) -> void:
 			bool(drop.get("camo", false)), str(drop.get("pelt", "")))
 	_apply_drop_condition(world_actions_by_id.get(id), drop)
 
-static func _apply_drop_condition(action, drop: Dictionary) -> void:
-	if not is_instance_valid(action):
-		return
+static func _apply_drop_condition(action, drop: Dictionary, tracked: Dictionary = {}) -> void:
 	for key in ["durability", "max_durability", "spoilage", "wetness"]:
 		if drop.has(key):
-			action.set_meta("item_" + key, float(drop[key]))
+			if is_instance_valid(action):
+				action.set_meta("item_" + key, float(drop[key]))
+			if not tracked.is_empty():
+				tracked[key] = float(drop[key])
 
 func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires: Array, lit_campfires: Array, open_doors: Array, shelters: Array = [], planted_crops: Array = [], regrowth: Dictionary = {}) -> void:
 	var buffered_ms := maxi(0, Time.get_ticks_msec() - int(regrowth.get("received_msec", Time.get_ticks_msec())))
@@ -4829,13 +4969,7 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 			_apply_fruit_deadline(id, float(regrowth.fruit[id]))
 	for action_id in depleted_ids:
 		_net_item_picked_up(str(action_id))
-	for drop in dropped_items:
-		if not (drop is Dictionary) or is_action_depleted(str(drop["id"])):
-			continue
-		if world_actions_by_id.has(str(drop.id)):
-			_restore_existing_pickup(drop)
-		elif not drop.get("static_loot", false):
-			_restore_dropped_item(drop)
+	_restore_pickup_snapshot(dropped_items)
 	_restore_structures(campfires, lit_campfires, shelters, regrowth.get("campfire_fire_timers", {}), buffered_ms)
 	# Apply open door states
 	_pending_open_doors = open_doors.duplicate()
@@ -4885,7 +5019,7 @@ static func _is_ground_forage(id: String) -> bool:
 
 static func _is_site_supply(id: String) -> bool:
 	return id.begins_with("airfield_") or id.begins_with("north_mine_") or id.begins_with("frontier_") \
-		or SouthSites.Sites.Stock.is_supply(id)
+		or id.begins_with(Coast.Optics.PICKUP_PREFIX) or SouthSites.Sites.Stock.is_supply(id)
 
 func _can_reach_forage(actor: Node3D, action: WorldAction, sender := 0) -> bool:
 	if not is_instance_valid(actor) or not actor.is_inside_tree() or actor.get_meta("proxy_dead", false) \
@@ -4931,7 +5065,7 @@ static func _can_reach_supply(actor: Node3D, action: WorldAction) -> bool:
 		and InteractionRaycast.within_reach(actor,action,GameConst.INTERACTION_DISTANCE) \
 		and InteractionRaycast.has_line_of_sight(actor,action)
 
-func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
+func _net_item_picked_up(action_id: String, sender_id: int = 0, in_hand := false) -> bool:
 	if SouthCaves.CAMPS.has(action_id) or action_id == SouthCaves.PUMP_ID or action_id.begins_with("pick_fruit_"):
 		return false
 	if SouthCaves.prepared_fire(action_id):
@@ -4943,15 +5077,22 @@ func _net_item_picked_up(action_id: String, sender_id: int = 0) -> bool:
 			return false # A harvest must complete its claimed action, not a pickup.
 		var claim_owner := int(_pickup_claims.get(action_id, 0))
 		var reserved := claim_owner != 0 and int(_pickup_claim_until.get(action_id, 0)) > Time.get_ticks_msec()
+		var pickup := world_actions_by_id.get(action_id) as WorldAction
+		var glasses: bool = is_instance_valid(pickup) and pickup.get_meta("item_type", "") == Coast.Optics.TYPE
 		if is_action_depleted(action_id) or (reserved and claim_owner != sender_id) \
-				or (not reserved and (_is_ground_forage(action_id) or _is_site_supply(action_id))):
+				or (not reserved and (in_hand or glasses or _is_ground_forage(action_id) or _is_site_supply(action_id))):
 			return false
 		if sender_id != net.get_my_id() and not _pickup_within_reach(action_id, sender_id):
 			return false
-	# The pickup enters the sender's inventory — record it so a quit before the
-	# next sync can't lose the item (it is already depleted from the world).
-	if net != null and net.is_host:
-		_saved_inventory_add(sender_id, action_id)
+		# A reconnect can occur between removing the loot and receiving the
+		# next inventory sync. Commit the actual selection with the depletion.
+		if in_hand or glasses:
+			var proxy := _server_proxy_for_sender(sender_id)
+			if not is_instance_valid(pickup) or not pickup.can_take_in_hand() or not _can_reach_supply(proxy, pickup) \
+					or not PlayerController.proxy_receive_pickup(proxy, _item_from_pickup(pickup), in_hand):
+				return false
+		else:
+			_saved_inventory_add(sender_id, action_id)
 	var changed := not is_action_depleted(action_id)
 	if changed:
 		_depleted_action_ids.append(action_id)
@@ -6498,6 +6639,9 @@ func _sync_local_player_inventory() -> void:
 	if net.is_dedicated_server or _inventory_change_pending:
 		return
 	var items_data: Array = player.inventory.to_array() if player.inventory != null else []
+	var source: Dictionary = player.get_meta("pending_drop_source", {})
+	if source.has("inventory") and source.inventory >= 0 and source.inventory < items_data.size():
+		items_data[source.inventory]["drop_receipt"] = source.receipt
 	var hp := 100.0
 	var hunger := 100.0
 	var thirst := 100.0
@@ -6524,7 +6668,8 @@ func _sync_local_player_inventory() -> void:
 	var crouching: bool = player.is_crouching
 	var rot: float = player.rotation.y
 	var extra := _build_inventory_sync_extra(actual_held)
-	net.sync_player_inventory.rpc(items_data, hp, hunger, thirst, clothing, backpack, held, player.held_index, sleeping, sitting, rot, prone, crouching, extra)
+	var held_index: int = player.inventory.items.find(actual_held) if actual_held != null else -1
+	net.sync_player_inventory.rpc(items_data, hp, hunger, thirst, clothing, backpack, held, held_index, sleeping, sitting, rot, prone, crouching, extra)
 
 # Extended state that has no fixed RPC argument: back slots, externally-held
 # equipment payload, rifle ammo and the rest of the survival stats.
@@ -7925,7 +8070,8 @@ func _broadcast_backpack_contents(drop_id: String, contents: Array) -> void:
 		net.backpack_contents_synced.rpc_id(pid, drop_id, contents)
 
 func _stash_within_reach(actor: Node3D, action) -> bool:
-	if not is_instance_valid(actor) or not is_instance_valid(action):
+	if not is_instance_valid(actor) or not is_instance_valid(action) or action.is_queued_for_deletion() \
+			or (action is WorldAction and action.depleted):
 		return false
 	if action.action_type == "cave_cache":
 		return SouthCaves.reaches(actor, action.global_position, SouthCaves.STORE_REACH)
@@ -7935,6 +8081,13 @@ func _cave_proxy(sender: int) -> Node3D:
 	if net.players.get(sender, {}).get("sleeping", false):
 		return null
 	return server_proxies.get(sender)
+
+static func _stash_unit(entry: Dictionary) -> Dictionary:
+	var one := entry.duplicate(true)
+	one["quantity"] = 1
+	one["stack_separated"] = false
+	one["cargo_location"] = ""
+	return one
 
 # Coger un objeto de la mochila tirada → inventario.
 func _backpack_take(item_index: int) -> void:
@@ -7949,10 +8102,8 @@ func _backpack_take(item_index: int) -> void:
 		_close_backpack_ui()
 		return
 	var drop_id := str(action.action_id)
-	if net != null and net.is_connected and not net.is_host:
-		net.backpack_take.rpc_id(1, drop_id, item_index, (action.get_meta("contents", []) as Array).duplicate(true))
+	if _stash_reserved(drop_id):
 		return
-	# Host / offline: aplicar directamente al jugador local.
 	var contents: Array = action.get_meta("contents", [])
 	if item_index < 0 or item_index >= contents.size():
 		return
@@ -7960,16 +8111,26 @@ func _backpack_take(item_index: int) -> void:
 	if not cd is Dictionary:
 		return
 	# Sacar de uno en uno: una pila entera podría superar el peso máximo.
-	var one: Dictionary = cd.duplicate(true)
-	one["quantity"] = 1
-	one["stack_separated"] = false
-	one["cargo_location"] = ""
-	var item = ItemScript.from_dict(one)
-	if item == null:
+	var item: Item = ItemScript.from_dict(_stash_unit(cd))
+	if player == null or player.inventory == null or item == null:
 		return
-	if player == null or player.inventory == null or not player.inventory.add_item(item):
-		if player != null:
+	if net != null and net.is_connected and not net.is_host:
+		if not Inventory.is_equipment_item(item) and not player.inventory.can_receive_stack(item):
 			player.notice.emit(GameLang.t("No tienes espacio para sacarlo.", "You have no room to take it out."))
+			return
+		var ticket := _begin_inventory_change()
+		if not ticket:
+			return
+		net.backpack_take.rpc_id(1, drop_id, item_index, contents, ticket)
+		# The reliable gift is delivered before the receipt. Do not publish
+		# a pre-withdrawal snapshot between the two.
+		if await _finish_inventory_change(ticket):
+			_sync_local_player_inventory()
+			if _backpack_panel != null:
+				_refresh_backpack_ui()
+		return
+	if not player.inventory.add_item(item):
+		player.notice.emit(GameLang.t("No tienes espacio para sacarlo.", "You have no room to take it out."))
 		return
 	contents = contents.duplicate(true)
 	var rem := int(contents[item_index].get("quantity", 1)) - 1
@@ -7995,34 +8156,36 @@ func _backpack_store(inv_index: int) -> void:
 	if player == null or player.inventory == null or inv_index < 0 or inv_index >= player.inventory.items.size():
 		return
 	var item = player.inventory.items[inv_index]
-	if item == null or str(item.item_type) == "backpack":
+	if item == null or Inventory.is_equipment_item(item):
 		return
 	var cur_contents: Array = action.get_meta("contents", [])
 	var max_cap := _stash_capacity_for(action)
 	# Transferencia de uno en uno: solo sale una unidad de la pila. Las marcas
 	# de bolsillo (stack_separated/cargo_location) se limpian — en el alijo
 	# solo impedirían acumular.
-	var single = item.duplicate_stack()
-	single.quantity = 1
-	single.stack_separated = false
-	single.cargo_location = ""
-	var cd: Dictionary = single.to_dict()
+	var cd := _stash_unit(item.to_dict())
 	var drop_id := str(action.action_id)
+	if _stash_reserved(drop_id):
+		return
 	if action.has_method("hold_to_dict"):
-		if not _hold_reached_by(action, player, action.local_peer()) or Inventory.is_equipment_item(item):
+		if not _hold_reached_by(action, player, action.local_peer()):
 			return
-		if single.weight > action.hold_free_weight():
+		if item.weight > action.hold_free_weight():
 			player.notice.emit(GameLang.t("No soporta más peso.", "It cannot take any more weight."))
 			return
-	if action.has_method("hold_to_dict") or action.action_type == "cave_cache":
-		if net != null and net.is_connected and not net.is_host:
-			_sync_local_player_inventory()
 	if cur_contents.size() >= max_cap and not _stash_can_merge(cur_contents, cd):
 		player.notice.emit(GameLang.t("El %s está lleno (%d/%d objetos).", "The %s is full (%d/%d items).") % [(GameLang.t("refugio", "shelter") if str(action.action_type) == "shelter" else GameLang.t("contenedor", "container")), cur_contents.size(), max_cap])
 		return
 	if net != null and net.is_connected and not net.is_host:
-		player.inventory.remove_index(inv_index, 1)
-		net.backpack_store.rpc_id(1, drop_id, cd)
+		var ticket := _begin_inventory_change()
+		if not ticket:
+			return
+		net.backpack_store.rpc_id(1, drop_id, cd, inv_index, ticket, cur_contents)
+		if await _finish_inventory_change(ticket) and is_instance_valid(player):
+			player.inventory.remove_index(player.inventory.items.find(item), 1)
+			_sync_local_player_inventory()
+			if _backpack_panel != null:
+				_refresh_backpack_ui()
 		return
 	player.inventory.remove_index(inv_index, 1)
 	var contents: Array = (action.get_meta("contents", []) as Array).duplicate(true)
@@ -8033,172 +8196,124 @@ func _backpack_store(inv_index: int) -> void:
 	_broadcast_backpack_contents(drop_id, contents)
 	_refresh_backpack_ui()
 
-# Host: un cliente saca un objeto de la mochila.
-func _net_backpack_take(sender_id: int, drop_id: String, item_index: int, expected_contents: Array = []) -> void:
-	var action = world_actions_by_id.get(drop_id)
-	if SouthCaves.fixed_action(drop_id):
-		if not SouthCaves.CAMPS.has(drop_id) or not _stash_within_reach(_cave_proxy(sender_id), action):
-			return
-	var hold = _hold_vessel(drop_id)
-	if hold != null:
-		action = hold
-		if not is_instance_valid(action) or not _hold_reached_by(action, _server_proxy_for_sender(sender_id), sender_id):
-			return
-	var contents: Array = []
-	var found := false
-	if action != null and is_instance_valid(action):
-		contents = action.get_meta("contents", [])
-		found = true
+func _stash_reserved(drop_id: String) -> bool:
+	return _pickup_claims.has(drop_id) and int(_pickup_claim_until.get(drop_id, 0)) > Time.get_ticks_msec()
+
+## Both directions must act on a real, reachable container and the exact
+## contents the player saw. A reservation for the whole bag freezes its cargo.
+func _server_stash(sender_id: int, drop_id: String, expected: Array) -> Dictionary:
+	if drop_id.is_empty() or is_action_depleted(drop_id) or net.players.get(sender_id, {}).get("sleeping", false):
+		return {}
+	var proxy := _server_proxy_for_sender(sender_id)
+	if not is_instance_valid(proxy):
+		return {}
+	var action = _hold_vessel(drop_id)
+	if is_instance_valid(action):
+		if not _hold_reached_by(action, proxy, sender_id):
+			return {}
 	else:
-		for e in _dropped_items:
-			if str(e.get("id", "")) == drop_id:
-				contents = (e.get("contents", []) as Array).duplicate(true)
-				found = true
+		action = world_actions_by_id.get(drop_id)
+		if SouthCaves.fixed_action(drop_id) and (not SouthCaves.CAMPS.has(drop_id) or not is_instance_valid(action)):
+			return {}
+		if is_instance_valid(action) and not _is_backpack_container(action) and action.action_type != "shelter":
+			return {}
+	var contents: Array = []
+	var capacity := _stash_capacity_for(action)
+	if is_instance_valid(action):
+		if not _stash_within_reach(proxy, action):
+			return {}
+		contents = action.get_meta("contents", [])
+	else:
+		# Legacy saves may have a stash record without a live action.
+		var record := {}
+		for drop in _dropped_items:
+			if drop.get("id") == drop_id and (drop.get("type") == "backpack" or (not drop.has("type") and drop.has("contents"))):
+				record = drop
 				break
-		if not found:
+		if record.is_empty():
 			for sh in _built_shelters:
-				if str(sh.get("id", "")) == drop_id:
-					contents = (sh.get("contents", []) as Array).duplicate(true)
-					found = true
+				if sh.get("id") == drop_id:
+					record = sh
+					capacity = SHELTER_STASH_CAPACITY
 					break
-	if not found or item_index < 0 or item_index >= contents.size():
-		return
-	var drop_pos := _world_pickup_position(drop_id, action)
-	if sender_id != 0 and sender_id != net.get_my_id() and not _sender_within(sender_id, drop_pos, 8.0):
-		return
-	# Si otro jugador está recogiendo la mochila entera su contenido no puede
-	# salir por el alijo: se reenvía el estado real y no se entrega nada.
-	var take_claim_owner := int(_pickup_claims.get(drop_id, 0))
-	var take_claim_active := take_claim_owner != 0 and take_claim_owner != sender_id and int(_pickup_claim_until.get(drop_id, 0)) > Time.get_ticks_msec()
-	if take_claim_active:
-		if net != null and net.peer != null and net.peer_alive(sender_id):
+		if record.is_empty() or not _sender_within(sender_id, _entry_position(record), 8.0):
+			return {}
+		contents = record.get("contents", [])
+	if _stash_reserved(drop_id) or contents != expected:
+		if net.peer != null and net.peer_alive(sender_id):
 			net.backpack_contents_synced.rpc_id(sender_id, drop_id, contents)
-		return
-	if contents != expected_contents:
-		_broadcast_backpack_contents(drop_id, contents)
-		return
+		return {}
+	return {"action": action, "contents": contents.duplicate(true), "capacity": capacity}
+
+# Host: un cliente saca un objeto de la mochila.
+func _net_backpack_take(sender_id: int, drop_id: String, item_index: int, expected_contents: Array = []) -> bool:
+	var stash := _server_stash(sender_id, drop_id, expected_contents)
+	if stash.is_empty() or item_index < 0 or item_index >= stash.contents.size():
+		return false
+	var contents: Array = stash.contents
 	var cd = contents[item_index]
-	if not cd is Dictionary:
-		return
-	# Sacar de uno en uno: la pila solo pierde una unidad.
-	var one: Dictionary = cd.duplicate(true)
-	one["quantity"] = 1
-	one["stack_separated"] = false
-	one["cargo_location"] = ""
+	if not cd is Dictionary or int(cd.get("quantity", 1)) <= 0:
+		return false
+	var one := _stash_unit(cd)
+	if not PlayerController.proxy_receive_pickup(_server_proxy_for_sender(sender_id), ItemScript.from_dict(one)):
+		return false
 	var rem := int(cd.get("quantity", 1)) - 1
 	if rem <= 0:
 		contents.remove_at(item_index)
 	else:
 		contents[item_index]["quantity"] = rem
-	if action != null and is_instance_valid(action):
-		action.set_meta("contents", contents)
-	_set_backpack_entry_contents(drop_id, contents)
-	if sender_id != 0 and sender_id != net.get_my_id():
-		var sp := _server_proxy_for_sender(sender_id)
-		if sp != null and sp.has_meta("saved_inventory"):
-			var sinv: Array = sp.get_meta("saved_inventory", []).duplicate(true)
-			sinv.append(one.duplicate(true))
-			sp.set_meta("saved_inventory", sinv)
-	_save_world_change_silent()
-	_broadcast_backpack_contents(drop_id, contents)
+	_commit_stash(drop_id, stash)
 	net.backpack_give.rpc_id(sender_id, one)
+	return true
 
-# Devuelve al remitente una unidad rechazada del alijo: el cliente la sacó
-# de su inventario de forma optimista al enviar el RPC y sin el reingreso se
-# perdería. Un cliente sin modificar solo envía objetos reales que acaba de
-# retirar de su inventario, así que el reingreso nunca crea objetos nuevos.
-func _refund_stash_item(sender_id: int, item_dict: Dictionary) -> void:
-	if sender_id == 0 or net == null or net.peer == null or sender_id == net.get_my_id():
-		return
-	if net.peer_alive(sender_id):
-		net.backpack_give.rpc_id(sender_id, item_dict)
+func _stash_source(proxy: Node3D, requested: Dictionary, index: int) -> int:
+	if not is_instance_valid(proxy) or proxy.get_meta("proxy_dead", false) or proxy.get_meta("reconnecting", false) \
+			or proxy.get_meta("saved_sleeping", false) or float(proxy.get_meta("proxy_health", 100)) <= 0.0:
+		return -1
+	var items: Array = proxy.get_meta("saved_inventory", [])
+	for i in items.size():
+		var entry = items[i]
+		if (index != -1 and index != i) or not entry is Dictionary or entry.has("equipped_slot") \
+				or int(entry.get("quantity", 1)) <= 0:
+			continue
+		# Older senders omit the index. Even then, never substitute another
+		# colour, fuel level or charge count for the selected unit.
+		if _stash_unit(entry) == requested:
+			return i
+	return -1
 
 # Host: un cliente mete un objeto en la mochila.
-func _net_backpack_store(sender_id: int, drop_id: String, item_dict: Dictionary) -> void:
+func _net_backpack_store(sender_id: int, drop_id: String, item_dict: Dictionary, inv_index := -1, expected_contents: Array = []) -> bool:
 	var nm := str(item_dict.get("name", ""))
 	if nm.is_empty() or nm.length() > 80 or str(item_dict.get("type", "")) == "backpack" or int(item_dict.get("quantity", 0)) != 1:
-		return
-	var remote: bool = sender_id != 0 and sender_id != net.get_my_id()
-	var action = world_actions_by_id.get(drop_id)
-	var cave_chest := SouthCaves.CAMPS.has(drop_id)
-	if not cave_chest and SouthCaves.fixed_action(drop_id):
-		return
-	var hold = _hold_vessel(drop_id)
-	if hold != null:
-		action = hold
-	if cave_chest or hold != null:
-		# Only transfer a unit present in the sender's last inventory, with its actual condition.
-		var proxy := _server_proxy_for_sender(sender_id)
-		var matched := false
-		if is_instance_valid(proxy):
-			for raw in proxy.get_meta("saved_inventory", []):
-				if not raw is Dictionary or int(raw.get("quantity", 0)) <= 0:
-					continue
-				var one = ItemScript.from_dict(raw)
-				one.quantity = 1
-				one.stack_separated = false
-				one.cargo_location = ""
-				if one.to_dict() == item_dict and (hold == null or not Inventory.is_equipment_item(one)):
-					matched = true
-					break
-		if not matched:
-			return
-		# A refund is also an item delivery. Verify ownership first, even
-		# when a vehicle has moved or been covered since the menu opened.
-		if (cave_chest and not _stash_within_reach(_cave_proxy(sender_id), action)) \
-				or (hold != null and (not _hold_reached_by(hold, proxy, sender_id) or float(item_dict.weight) > hold.hold_free_weight())):
-			_refund_stash_item(sender_id, item_dict)
-			return
-	# La unidad debe figurar en el último inventario conocido del remitente:
-	# sin esto un RPC fabricado o una copia ya consumida entraría en el alijo
-	# y reaparecería duplicada al reconectar.
-	elif remote:
-		var own_proxy := _server_proxy_for_sender(sender_id)
-		var owned := false
-		if is_instance_valid(own_proxy):
-			var own_type := str(item_dict.get("type", ""))
-			for raw_own in own_proxy.get_meta("saved_inventory", []):
-				if raw_own is Dictionary and str(raw_own.get("name", "")) == nm and str(raw_own.get("type", "")) == own_type:
-					owned = true
-					break
-		if not owned:
-			_refund_stash_item(sender_id, item_dict)
-			return
-	var drop_pos := _world_pickup_position(drop_id, action)
-	if drop_pos == Vector3.INF:
-		_refund_stash_item(sender_id, item_dict)
-		return
-	if remote and not _sender_within(sender_id, drop_pos, 8.0):
-		_refund_stash_item(sender_id, item_dict)
-		return
-	var contents: Array = []
-	var is_shelter_entry := false
-	if action != null and is_instance_valid(action):
-		contents = (action.get_meta("contents", []) as Array).duplicate(true)
-		is_shelter_entry = str(action.action_type) == "shelter"
-	else:
-		for e in _dropped_items:
-			if str(e.get("id", "")) == drop_id:
-				contents = (e.get("contents", []) as Array).duplicate(true)
-				break
-		for sh in _built_shelters:
-			if str(sh.get("id", "")) == drop_id:
-				contents = (sh.get("contents", []) as Array).duplicate(true)
-				is_shelter_entry = true
-				break
-	var max_cap := SHELTER_STASH_CAPACITY if is_shelter_entry else _stash_capacity_for(action)
-	if contents.size() >= max_cap and not _stash_can_merge(contents, item_dict):
-		_refund_stash_item(sender_id, item_dict)
-		return
-	if remote:
-		_saved_inventory_remove(sender_id, nm, str(item_dict.get("type", "")), clampi(int(item_dict.get("quantity", 1)), 1, 999),
-			float(item_dict.get("durability", -1.0)), float(item_dict.get("max_durability", 0.0)))
-	_stash_merge_or_append(contents, item_dict)
-	if action != null and is_instance_valid(action):
-		action.set_meta("contents", contents)
-	_set_backpack_entry_contents(drop_id, contents)
+		return false
+	var proxy := _server_proxy_for_sender(sender_id)
+	inv_index = _stash_source(proxy, item_dict, inv_index)
+	if inv_index < 0:
+		return false
+	var stash := _server_stash(sender_id, drop_id, expected_contents)
+	if stash.is_empty():
+		return false
+	var action = stash.action
+	if is_instance_valid(action) and action.has_method("hold_to_dict") and float(item_dict.get("weight", 0)) > action.hold_free_weight():
+		return false
+	if stash.contents.size() >= stash.capacity and not _stash_can_merge(stash.contents, item_dict):
+		return false
+	if not _saved_inventory_remove(sender_id, nm, str(item_dict.get("type", "")), 1,
+			float(item_dict.get("durability", 100)), float(item_dict.get("max_durability", 100)), {"inventory": inv_index}):
+		return false
+	_stash_merge_or_append(stash.contents, item_dict)
+	_commit_stash(drop_id, stash)
+	return true
+
+func _commit_stash(drop_id: String, stash: Dictionary) -> void:
+	if is_instance_valid(stash.action):
+		stash.action.set_meta("contents", stash.contents)
+	_set_backpack_entry_contents(drop_id, stash.contents)
 	_save_world_change_silent()
-	_broadcast_backpack_contents(drop_id, contents)
+	_broadcast_backpack_contents(drop_id, stash.contents)
+	if _backpack_panel != null and _backpack_action == stash.action:
+		_refresh_backpack_ui()
 
 # Cliente: el host entrega el objeto sacado de la mochila.
 func _net_backpack_give(item_dict: Dictionary) -> void:
@@ -8260,6 +8375,10 @@ func _play_water_drop_effect(pos: Vector3) -> void:
 			player.call("_spawn_water_ripples", splash_pos)
 
 func _on_item_dropped(item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), broken: bool = false, spoilage: float = 0.0) -> void:
+	var source: Dictionary = {}
+	if player != null and player.has_meta("pending_drop_source"):
+		source = player.get_meta("pending_drop_source")
+		player.remove_meta("pending_drop_source")
 	# Contenido empaquetado por _pack_backpack_drop_contents al soltar la última
 	# mochila: viaja dentro del drop en vez de caer como objetos sueltos.
 	var pending_contents: Array = []
@@ -8341,7 +8460,8 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 		_play_water_drop_effect(pos)
 		if net != null and net.is_connected and not net.is_host:
 			var water_drop_id := "water_drop_%d_%d" % [Time.get_ticks_msec(), randi() % 1000]
-			net.item_dropped.rpc_id(1, water_drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color)
+			net.item_dropped.rpc_id(1, water_drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos,
+				color, pending_contents, drop_wetness, drop_camo, drop_pelt, false, drop_durability, drop_max_durability, spoilage, source)
 		return
 	if item_name == "Antorcha" and item_type == "tool_torch":
 		var torch_id := "player_torch_%d" % randi()
@@ -8354,7 +8474,8 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 			if net.is_host:
 				net.item_dropped.rpc(torch_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, [], drop_wetness, drop_camo, drop_pelt, torch_lit, torch_durability)
 			else:
-				net.item_dropped.rpc_id(1, torch_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, [], drop_wetness, drop_camo, drop_pelt, torch_lit, torch_durability)
+				net.item_dropped.rpc_id(1, torch_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos,
+					color, [], drop_wetness, drop_camo, drop_pelt, torch_lit, torch_durability, ItemScript.TORCH_CAPACITY, spoilage, source)
 		return
 	# Un objeto sin modelo real sólo renderizaría la caja genérica — se limpia
 	# al soltarlo en vez de dejar basura visual en el mundo.
@@ -8391,7 +8512,7 @@ func _on_item_dropped(item_name: String, item_type: String, item_weight: float, 
 				color, pending_contents, drop_wetness, drop_camo, drop_pelt, false, drop_durability, drop_max_durability, spoilage)
 		else:
 			net.item_dropped.rpc_id(1, drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos,
-				color, pending_contents, drop_wetness, drop_camo, drop_pelt, false, drop_durability, drop_max_durability, spoilage)
+				color, pending_contents, drop_wetness, drop_camo, drop_pelt, false, drop_durability, drop_max_durability, spoilage, source)
 
 func _spawn_raw_meat_visual(drop_id: String, item_name: String, pos: Vector3) -> void:
 	if _is_water_drop_position(pos):
@@ -8561,8 +8682,9 @@ func _track_dropped_item(entry: Dictionary) -> void:
 	if is_action_depleted(drop_id) or _dropped_items.any(func(drop): return str(drop.get("id", "")) == drop_id):
 		return
 	_dropped_items.append(entry)
+	_restore_dropped_item(entry)
 
-func _net_item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), sender_id: int = 0, contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = -1.0, max_durability: float = 0.0, spoilage: float = 0.0, buffered_ms := 0) -> bool:
+func _net_item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), sender_id: int = 0, contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = -1.0, max_durability: float = 0.0, spoilage: float = 0.0, buffered_ms := 0, source: Dictionary = {}) -> bool:
 	# Host: a client can only drop near itself (or within bow/javelin flight range
 	# for recoverable projectiles) and with a sane payload — otherwise arbitrary
 	# items could be spawned anywhere on the map.
@@ -8570,21 +8692,25 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 		# Static stock and harvests are never created by an inventory drop.
 		if _is_ground_forage(drop_id) or _is_site_supply(drop_id) or drop_id.begins_with("pick_fruit_"):
 			return false
-		var max_drop_reach := 145.0 if (item_type in ["ammo_arrow", "weapon_bola", "tool_spear"] or item_name in ["Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras"]) else 12.0
+		var max_drop_reach := 145.0 if (source.has("flight") or item_type in ["ammo_arrow", "weapon_bola", "tool_spear"] or item_name in ["Flecha de madera", "Flecha de piedra", "Flecha de hueso", "Lanza", "Lanza de hueso", "Palo afilado", "Boleadoras"]) else 12.0
 		if drop_id.is_empty() or item_name.is_empty() or item_name.length() > 80 or not _sender_within(sender_id, pos, max_drop_reach):
 			return false
-		if item_name in FORAGE_FOOD:
-			# A normal inventory drop is allowed only for fruit or mushrooms
-			# the player actually has. A harvest never enters this branch.
+		var glasses := item_name == Coast.Optics.ITEM or item_type == Coast.Optics.TYPE
+		if glasses and (item_name != Coast.Optics.ITEM or item_type != Coast.Optics.TYPE or item_quantity != 1 \
+				or not is_equal_approx(item_weight, Coast.Optics.WEIGHT) or not contents.is_empty()):
+			return false
+		if glasses or item_name in FORAGE_FOOD:
+			# Neither a table nor a harvest can mint an inventory drop.
+			var required_type := Coast.Optics.TYPE if glasses else "food"
 			var proxy := _server_proxy_for_sender(sender_id)
 			var owned := 0
 			for item in proxy.get_meta("saved_inventory", []):
-				if item.get("name") == item_name and item.get("type") == "food":
+				if item.get("name") == item_name and item.get("type") == required_type:
 					owned += int(item.get("quantity", 1))
 			var held = proxy.get_meta("saved_extra", {}).get("held_item_data")
-			if held is Dictionary and held.get("name") == item_name and held.get("type") == "food":
+			if held is Dictionary and held.get("name") == item_name and held.get("type") == required_type:
 				owned += int(held.get("quantity", 1))
-			if item_type != "food" or item_quantity < 1 or item_quantity > owned:
+			if item_type != required_type or item_quantity < 1 or item_quantity > owned:
 				return false
 	if is_action_depleted(drop_id) or world_actions_by_id.has(drop_id) or campfire_fire_timers.has(drop_id):
 		return false
@@ -8603,7 +8729,11 @@ func _net_item_dropped(drop_id: String, item_name: String, item_type: String, it
 		# The drop left the sender's inventory — mirror that immediately so a
 		# quit inside the sync window can't resurrect it on reconnect. Applies
 		# to water drops too: the item is lost below the surface either way.
-		_saved_inventory_remove(sender_id, item_name, item_type, clampi(item_quantity, 1, 999), durability, max_durability)
+		var reported := {"contents": contents, "color": color, "camo": camo, "pelt": pelt,
+			"wetness": wetness if wetness > .001 else 0.0, "spoilage": spoilage}
+		if not _saved_inventory_remove(sender_id, item_name, item_type, clampi(item_quantity, 1, 999),
+				durability, max_durability, source, reported):
+			return false
 	# Items that can only render as the generic box are cleaned on drop — the
 	# inventory removal above still applies so they can't reconnect-dupe.
 	if _drop_paths_are_box_only(_get_drop_model_paths(item_name, item_type, pelt)):
@@ -10123,6 +10253,7 @@ func _create_tent_shell_colliders(pos: Vector3, yaw: float, body_name: String, r
 	front_right.position = Vector3((tw + door_w) * 0.5, th, td)
 	body.add_child(front_right)
 	MilitaryCamp.Heritage.add_fittings(body,"sierra","CampOffice")
+	Coast.Optics.place(self,body_name,body.to_global(Vector3(-2.78,.664,-5.40)),body.rotation.y+PI)
 	_add_collision_to_prop_group(body)
 	_create_invisible_collision_box_rotated(roof_name, body.global_position + Vector3(0, th * 2.0, 0), Vector3(tw * 2.0, 0.7, td * 2.0), yaw, 4)
 
@@ -13935,14 +14066,14 @@ func _pickup_and_swap_backpack(action, actor, bp_item) -> bool:
 	# Backpacks do not consume cargo slots. Add the new unit first so a
 	# failed pickup leaves the old one and its contents untouched.
 	bp_item.stack_separated = true
-	if not actor.inventory.add_item(bp_item):
+	var stored_bp: Item = actor.inventory.store_item(bp_item)
+	if stored_bp == null:
 		return false
-	var stored_bp = actor.inventory.items.back()
 	var old_bp_item = null
 	if previous != null:
 		old_bp_item = actor.inventory.remove_index(actor.inventory.items.find(previous), 1)
 	actor.equip_backpack(stored_bp.item_name, stored_bp)
-	# add_item stores a deep copy. Move cargo out of that copy before
+	# store_item stores a deep copy. Move cargo out of that copy before
 	# changed is emitted, so a save never contains both copies of a unit.
 	var i := 0
 	while i < stored_bp.contents.size():
@@ -14216,14 +14347,12 @@ func _spawn_ground_pickup(item_name: String, item_type: String, pos: Vector3, we
 
 func _apply_ground_pickup_condition(entry: Dictionary) -> void:
 	var id := str(entry.get("id", ""))
-	_apply_drop_condition(world_actions_by_id.get(id), entry)
+	var tracked := {}
 	for drop in _dropped_items:
-		if str(drop.get("id", "")) != id:
-			continue
-		for key in ["durability", "max_durability", "spoilage", "wetness"]:
-			if entry.has(key):
-				drop[key] = float(entry[key])
-		break
+		if str(drop.get("id", "")) == id:
+			tracked = drop
+			break
+	_apply_drop_condition(world_actions_by_id.get(id), entry, tracked)
 
 func _net_world_action_completed(action_id: String, spawns: Array, extra_visual: String, extra_pos: Vector3, sender_id: int = 0) -> bool:
 	if SouthCaves.fixed_action(action_id) or action_id.begins_with("pick_fruit_"):
@@ -14283,8 +14412,6 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			if s.is_empty():
 				continue
 			_track_dropped_item(s)
-			if str(s.get("id", "")).begins_with(NorthSites.PILE_PREFIX):
-				_restore_dropped_item(s)
 		if extra_visual == "planted_crop" and extra_pos != Vector3.ZERO:
 			var crop_id_srv := _crop_id_for_pos(extra_pos)
 			var crop_found := false
@@ -14582,20 +14709,26 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 	if _pickup_replies.has(id):
 		return false
 	var serial := int(actor.get("_action_serial")) if is_instance_valid(actor) and "_action_serial" in actor else 0
+	var check_reach: bool = actor is PlayerController and action is WorldAction and action.can_take_in_hand()
+	var moved_away := false
 	_pickup_replies[id] = null
 	net.request_pickup_claim.rpc_id(1, id, int(action.get_meta("item_quantity", 1)) if NorthSites.is_mine_stock(id) else -1)
 	var deadline := Time.get_ticks_msec() + 5000
 	while _pickup_replies.get(id) == null and net.is_connected and Time.get_ticks_msec() < deadline \
 			and not _pickup_actor_cancelled(actor, serial):
 		await get_tree().process_frame
+		if check_reach and is_instance_valid(actor) and is_instance_valid(action) \
+				and not InteractionRaycast.within_reach(actor, action, GameConst.INTERACTION_DISTANCE):
+			moved_away = true
+			break
 	var got_reply: bool = _pickup_replies.get(id) != null
 	var accepted: bool = _pickup_replies.get(id) == true
-	var cancelled := _pickup_actor_cancelled(actor, serial)
+	var cancelled := moved_away or _pickup_actor_cancelled(actor, serial)
 	_pickup_replies.erase(id)
 	if cancelled or not accepted or not is_instance_valid(action) or is_action_depleted(id):
 		if net.is_connected:
 			net.release_pickup_claim.rpc_id(1, id)
-		if not cancelled and not accepted and net.is_connected:
+		if not cancelled and not accepted:
 			if not got_reply:
 				# El request llegó pero la respuesta no volvió (o al revés): con
 				# el socket medio roto esto rechazaba TODO fingiendo que otro
@@ -14731,15 +14864,22 @@ func _needs_ground_pickup(action, actor, collect := false) -> bool:
 	return kind in ["pickup_item", "eat_food", "wolf_meat_raw", "bird_meat_raw", "pickup_torch", "wood", "stone",
 		"axe_tool", "hoe_tool", "shovel_tool", "hammer_tool", "pickaxe_tool", "matches_tool", "backpack_pickup", "coat"]
 
+# Legacy actions without item metadata must behave like the corresponding
+# ground stack, including during the reach animation and direct hand pickup.
+const PICKUP_DEFAULTS := {
+	"axe_tool": ["Hacha","tool_axe",1.2,1], "hoe_tool": ["Azada","tool_hoe",.9,1],
+	"shovel_tool": ["Pala","tool_shovel",1.0,1], "hammer_tool": ["Martillo","tool_hammer",1.0,1],
+	"pickaxe_tool": ["Pico","tool_pickaxe",1.35,1], "matches_tool": ["Cerillas","tool_matches",.1,1],
+	"plant_seeds": ["Semillas","resource",.05,1], "pickup_torch": ["Antorcha","tool_torch",.3,1],
+	"wood": ["Tronco","resource",1.2,2], "stone": ["Piedra","resource",.45,3],
+	"backpack_pickup": ["Mochila pequena","backpack",.8,1],
+	"wolf_meat_raw": ["Carne cruda","food",.3,1], "bird_meat_raw": ["Carne cruda","food",.3,1],
+}
+
 func _await_ground_pickup(action, actor, meal := false) -> bool:
 	if not _actor_still_reaches(action, actor, 5.0) or bool(action.get("depleted")):
 		return false
-	var defaults := {"axe_tool": ["Hacha", "tool_axe"], "hoe_tool": ["Azada", "tool_hoe"],
-		"shovel_tool": ["Pala", "tool_shovel"], "hammer_tool": ["Martillo", "tool_hammer"],
-		"pickaxe_tool": ["Pico", "tool_pickaxe"], "matches_tool": ["Cerillas", "tool_matches"],
-		"plant_seeds": ["Semillas", "resource"], "pickup_torch": ["Antorcha", "tool_torch"],
-		"wood": ["Tronco", "resource"], "stone": ["Piedra", "resource"], "backpack_pickup": ["Mochila pequena", "backpack"]}
-	var fallback: Array = defaults.get(str(action.action_type), [str(action.display_name), "resource"])
+	var fallback: Array = PICKUP_DEFAULTS.get(str(action.action_type), [str(action.display_name), "resource"])
 	if actor.has_method("begin_ground_gesture"):
 		actor.begin_ground_gesture(str(action.action_id), str(action.get_meta("item_name", fallback[0])),
 			str(action.get_meta("item_type", fallback[1])))
@@ -14926,11 +15066,7 @@ func _execute_world_action(action, actor) -> void:
 			)
 			_finish_pickup_action(action, actor, meat_item, GameLang.t("Recoges %s.", "You pick up %s.") % meat_item.item_name)
 		"pickup_torch":
-			var torch_dur := _torch_fuel(action.action_id, float(action.get_meta("torch_durability", 0.0)))
-			var torch_item = ItemScript.create("Antorcha", "tool_torch", 0.3, maxi(1, int(action.get_meta("item_quantity", 1))), 0.0)
-			torch_item.durability = torch_dur
-			torch_item.set_meta("torch_lit", torch_dur > 0.0 and action.get_meta("torch_lit", false))
-			_finish_pickup_action(action, actor, torch_item, GameLang.t("Recoges la antorcha.", "You pick up the torch."))
+			_finish_pickup_action(action, actor, _item_from_pickup(action), GameLang.t("Recoges la antorcha.", "You pick up the torch."))
 		"pickup_item":
 			if NorthSites.is_mine_stock(action.action_id):
 				await _execute_world_action_collect(action, actor)
@@ -14999,9 +15135,10 @@ func _execute_world_action(action, actor) -> void:
 							return
 				if not eq_slot.is_empty():
 					item.set_meta("equipped_slot", eq_slot)
-				if not actor.inventory.add_item(item):
+				item.stack_separated = true
+				var added_item: Item = actor.inventory.store_item(item)
+				if added_item == null:
 					return
-				var added_item = actor.inventory.items.back() if not actor.inventory.items.is_empty() else item
 				var _eq_color: Color = item.get_meta("clothing_color", Color(0,0,0,0))
 				_grant_vest_magazines(action, actor, item.item_name, added_item)
 				# El swap (mismo nombre u otra prenda del slot) lo resuelve
@@ -15591,21 +15728,27 @@ func _receive_pickup_item(actor, item) -> bool:
 		return actor.receive_pickup_item(item)
 	return actor.inventory.add_item(item)
 
-static func _item_from_pickup(action) -> Item:
-	var item: Item = ItemScript.create(str(action.get_meta("item_name", action.display_name)),
-		str(action.get_meta("item_type", "resource")), float(action.get_meta("item_weight", .5)),
-		int(action.get_meta("item_quantity", 1)), float(action.get_meta("item_use_value", 0.0)))
+func _item_from_pickup(action) -> Item:
+	var spec: Array = PICKUP_DEFAULTS.get(action.action_type, [action.display_name,"resource",.5,1])
+	var item: Item = ItemScript.create(str(action.get_meta("item_name", spec[0])),
+		str(action.get_meta("item_type", spec[1])), float(action.get_meta("item_weight", spec[2])),
+		int(action.get_meta("item_quantity", spec[3])), float(action.get_meta("item_use_value", 0.0)))
 	if item.item_type == "clothing" and action.has_meta("item_color") and PlayerController.clothing_accepts_color(item.item_name):
 		item.set_meta("clothing_color", action.get_meta("item_color"))
 	if item.item_type == "clothing" or (item.item_type == "backpack" and action.get_meta("item_camo", false)):
 		item.set_meta("clothing_camo", bool(action.get_meta("item_camo", false)))
 	if action.has_meta("item_pelt"):
 		item.set_meta("pelt_species", str(action.get_meta("item_pelt")))
+	if item.item_name == "Chaleco táctico" and action.has_meta("player_dropped"):
+		item.set_meta("player_dropped", true)
 	item.spoilage = float(action.get_meta("item_spoilage", 0.0))
 	item.wetness = float(action.get_meta("item_wetness", 0.0))
 	if action.has_meta("item_max_durability"):
 		item.max_durability = float(action.get_meta("item_max_durability"))
 		item.durability = float(action.get_meta("item_durability", item.max_durability))
+	if action.action_type == "pickup_torch":
+		item.durability = _torch_fuel(action.action_id, float(action.get_meta("torch_durability", 0.0)))
+		item.set_meta("torch_lit", item.durability > 0.0 and action.get_meta("torch_lit", false))
 	if item.item_type == "backpack":
 		for entry in action.get_meta("contents", []):
 			if entry is Dictionary:
@@ -15653,19 +15796,52 @@ func _net_notify_pickup(action) -> void:
 			_dropped_items.remove_at(i)
 	_save_world_change_silent()
 
-func handle_world_action_collect(action, actor) -> void:
+func handle_world_action_collect(action, actor, in_hand := false, look := false) -> void:
 	if actor == null or not is_instance_valid(actor) or actor.get("_interact_busy") == true:
+		return
+	if in_hand and (not actor is PlayerController or not is_instance_valid(action) or not action.can_take_in_hand()):
 		return
 	var start_serial: int = actor._mark_action_started() if actor.has_method("_mark_action_started") else 0
 	actor.set("_interact_busy", true)
 	var pickup_id := str(action.action_id) if is_instance_valid(action) else ""
+	var received := false
 	if await _acquire_world_pickup(action, actor):
 		if not _needs_ground_pickup(action, actor, true) or await _await_ground_pickup(action, actor):
-			await _execute_world_action_collect(action, actor)
+			if in_hand:
+				received = await _take_in_hand(action, actor)
+			else:
+				await _execute_world_action_collect(action, actor)
 		_release_world_pickup(action, pickup_id)
 	if is_instance_valid(actor) and (not ("_action_serial" in actor) or int(actor.get("_action_serial")) == start_serial):
 		_end_ground_pickup(actor)
 		actor.set("_interact_busy", false)
+		if received and look:
+			actor.use_optics()
+
+func _take_in_hand(action: WorldAction, actor: PlayerController) -> bool:
+	if not is_instance_valid(action) or not action.can_take_in_hand() or not _can_reach_supply(actor,action):
+		return false
+	if _is_ground_forage(action.action_id) and not _can_reach_forage(actor,action):
+		return false
+	var item := _item_from_pickup(action)
+	if not actor.can_take_pickup_in_hand(item):
+		actor.notice.emit(GameLang.t("No hay espacio para cambiar de objeto.", "No room to switch items."))
+		return false
+	var remote: bool = SaveGameHooks.is_multiplayer_world(self) and (net == null or not net.is_host)
+	if remote and not await _request_ground_stack(action.action_id, true):
+		return false
+	if not is_instance_valid(actor) or not actor.receive_pickup_item(item, true):
+		return false
+	# Do not wear, cut, eat or unpack this unit. A vest's one-time ammunition
+	# belongs to the stored copy, not a temporary preview or a same-named spare.
+	if item.item_name == "Chaleco táctico" and not item.get_meta("player_dropped", false):
+		_grant_vest_magazines(null, actor, item.item_name, actor.get_held_item())
+	if remote:
+		_sync_local_player_inventory()
+	else:
+		_commit_pickup(action)
+	actor.notice.emit(GameLang.t("En la mano: %s.", "In hand: %s.") % item.item_name)
+	return true
 
 func _execute_world_action_collect(action, actor) -> void:
 	match action.action_type:
@@ -15731,7 +15907,7 @@ func _execute_world_action_collect(action, actor) -> void:
 				await _execute_world_action(action, actor)
 				return
 			var item := _item_from_pickup(action)
-			if NorthSites.is_mine_stock(action.action_id) and SaveGameHooks.is_multiplayer_world(self) \
+			if (NorthSites.is_mine_stock(action.action_id) or item.item_type == Coast.Optics.TYPE) and SaveGameHooks.is_multiplayer_world(self) \
 					and (net == null or not net.is_host):
 				await _collect_remote_stack(action.action_id, actor, item)
 				return
@@ -15740,13 +15916,11 @@ func _execute_world_action_collect(action, actor) -> void:
 					return
 				actor.notice.emit(GameLang.t("Recoges %s. Puedes cargar mas.", "You pick up %s. You can carry more.") % item.item_name)
 			elif str(item.item_type) == "clothing":
-				if not _receive_pickup_item(actor, item):
+				var stored_item: Item = actor.inventory.store_item(item)
+				if stored_item == null:
 					actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
 					return
 				actor.notice.emit(GameLang.t("Coges %s.", "You take %s.") % item.item_name)
-				# Las metas de munición deben caer sobre la copia guardada
-				# (duplicate_stack), no sobre el objeto temporal.
-				var stored_item = actor.inventory.items.back() if not actor.inventory.items.is_empty() else item
 				_grant_vest_magazines(action, actor, item.item_name, stored_item)
 			elif not _receive_pickup_item(actor, item):
 				return
@@ -15885,19 +16059,22 @@ func _execute_shelter_dismantle(action, actor) -> void:
 	if net != null and net.is_connected and not net.is_host:
 		net.shelter_dismantled.rpc_id(1, sh_id)
 
-func _collect_remote_stack(id: String, actor, item: Item) -> void:
+func _request_ground_stack(id: String, in_hand := false) -> bool:
 	if _local_pickup_claim != id:
-		return
+		return false
+	var ticket := _begin_inventory_change()
+	if not ticket:
+		return false
+	# Keep the item, not its node: a successful pickup removes the action
+	# on every peer before the server acknowledges it to this picker.
+	net.item_picked_up.rpc_id(1, id, ticket, in_hand)
+	return await _finish_inventory_change(ticket)
+
+func _collect_remote_stack(id: String, actor, item: Item) -> void:
 	if not actor.inventory.can_receive_stack(item):
 		actor.notice.emit(GameLang.t("No tienes espacio en el inventario.", "You have no room in your inventory."))
 		return
-	var ticket := _begin_inventory_change()
-	if not ticket:
-		return
-	# Keep the item, not its node: a successful pickup removes the action
-	# on every peer before the server acknowledges it to this picker.
-	net.item_picked_up.rpc_id(1, id, ticket)
-	if not await _finish_inventory_change(ticket) or not is_instance_valid(actor):
+	if not await _request_ground_stack(id) or not is_instance_valid(actor):
 		return
 	if _receive_pickup_item(actor, item):
 		if actor.has_method("refresh_carry_capacity"):
@@ -16273,7 +16450,7 @@ func request_campfire_build(pos: Vector3, from_ground: bool) -> bool:
 func _pay_campfire_recipe(proxy: Node3D, sources: Dictionary) -> bool:
 	if sources.is_empty():
 		var inv := Inventory.new()
-		inv.from_array(proxy.get_meta("saved_inventory", []), false)
+		inv.from_live_snapshot(proxy.get_meta("saved_inventory", []))
 		var ok := CraftingSystemScript.can_craft_with(CraftingSystemScript.CAMPFIRE, inv.items)
 		if ok:
 			CraftingSystemScript.consume_inputs(CraftingSystemScript.CAMPFIRE, inv)
@@ -16876,7 +17053,7 @@ func _request_ignition(sender: int, id: String, with_matches: bool) -> bool:
 	# Pay on a copy. Two requests can finish in the same tick; only the
 	# first successful ignition commits its inventory to the reconnect save.
 	var inv := Inventory.new()
-	inv.from_array(proxy.get_meta("saved_inventory", []), false)
+	inv.from_live_snapshot(proxy.get_meta("saved_inventory", []))
 	var index := int(proxy.get_meta("saved_held_idx", -1))
 	var flame := "CampfireFire_%d" % randi()
 	var ok := _consume_ignition_fuel(inv, with_matches, index) and _net_campfire_lit(id, flame, action.position, sender)
@@ -19116,6 +19293,7 @@ var east_boats: Dictionary = {}
 var helicopters: Dictionary = {}
 var ground_vehicles: Dictionary = {}
 var fuel_sites: Dictionary = {}
+var aviation_sites: Dictionary = {}
 var war_damage: Node3D
 # The original Cayo handle is an alias, not a second copy of its state.
 var rescue_helicopter: CharacterBody3D:
@@ -19139,7 +19317,7 @@ func _spawn_parked_vehicles() -> void:
 		_register_vehicle(car,ground_vehicles,id,point,bay[2])
 
 func _spawn_roadside_vehicles() -> void:
-	# One vehicle per rural service stop. Keep the original save and RPC IDs;
+	# One vehicle per rural turnout. Keep the original save and RPC IDs;
 	# a saved position takes precedence over the initial bay.
 	const TURNOUT := Vector3(-12,0,-12)
 	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_3",SouthSites.FIELD_DEPOT+Vector3.FORWARD*10,0)

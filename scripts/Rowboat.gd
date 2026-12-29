@@ -717,6 +717,9 @@ func _local_rider_input(peer_id: int) -> Vector2:
 		return actor._boat_local_offset
 	return Vector2(offset.x, offset.z)
 
+func _report_interval() -> float:
+	return .1
+
 func _physics_process(delta: float) -> void:
 	if world.get("_scene_quitting") == true:
 		return
@@ -740,7 +743,7 @@ func _physics_process(delta: float) -> void:
 		_sync_authoritative_position()
 	elif _networked() and (occupant == local or standing_offset(local).is_finite()):
 		_input_age += delta
-		if _input_age >= 0.1:
+		if _input_age >= _report_interval():
 			_input_age = 0.0
 			world.net.rowboat_input.rpc_id(1, _local_rider_input(local))
 	_send_timer += delta

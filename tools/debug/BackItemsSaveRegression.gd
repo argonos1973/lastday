@@ -29,8 +29,72 @@ class TestNetwork extends Node:
 	var is_host := true
 	var is_dedicated_server := true
 	var is_connected := false
+	func get_my_id() -> int: return 1
 
 var failures := 0
+
+func _check_saved_drops(server: TestWorld) -> void:
+	# No follow-up inventory packet: the player quits as soon as the drop lands.
+	var peer := Node3D.new()
+	server.add_child(peer)
+	server.server_proxies[42] = peer
+	var rod: Item = ItemScript.create("Caña de pescar", "tool_fishing", 1.2)
+	var shoulder := rod.to_dict()
+	shoulder.durability = 22
+	peer.set_meta("saved_held_item", rod.item_name)
+	peer.set_meta("saved_held_idx", -1)
+	peer.set_meta("saved_extra", {"held_item_data": rod.to_dict(), "back_items": [shoulder, {}]})
+	peer.set_meta("saved_inventory", [])
+	server._saved_inventory_remove(42, rod.item_name, rod.item_type, 1, 100, 100)
+	var extra: Dictionary = peer.get_meta("saved_extra")
+	check(not extra.has("held_item_data") and peer.get_meta("saved_held_item") == ""
+		and extra.back_items[0] == shoulder, "Dropping a held rod preserves a worn rod on the shoulder")
+	peer.set_meta("saved_inventory", [rod.to_dict()])
+	server._saved_inventory_remove(42, rod.item_name, rod.item_type, 1, 22, 100)
+	check(peer.get_meta("saved_extra").back_items[0].is_empty() and peer.get_meta("saved_inventory") == [rod.to_dict()],
+		"Dropping the worn shoulder rod preserves the unused one in the bag")
+	peer.set_meta("saved_held_item", rod.item_name)
+	peer.set_meta("saved_extra", {"held_item_data": rod.to_dict(), "back_items": [rod.to_dict(), rod.to_dict()]})
+	check(server._saved_inventory_remove(42, rod.item_name, rod.item_type, 1, 100, 100, {"shoulder": 0})
+		and not server._saved_inventory_remove(42, rod.item_name, rod.item_type, 1, 100, 100, {"shoulder": 0})
+		and peer.get_meta("saved_extra").back_items == [{}, rod.to_dict()]
+		and peer.get_meta("saved_extra").held_item_data == rod.to_dict() and peer.get_meta("saved_inventory") == [rod.to_dict()],
+		"An empty shoulder cannot spend another identical rod on a repeated drop")
+	check(server._saved_inventory_remove(42, rod.item_name, rod.item_type, 1, 100, 100, {"hand": true})
+		and not peer.get_meta("saved_extra").has("held_item_data") and peer.get_meta("saved_held_item") == ""
+		and peer.get_meta("saved_extra").back_items[1] == rod.to_dict() and peer.get_meta("saved_inventory") == [rod.to_dict()],
+		"Only the detached hand unit leaves when the shoulder and inventory contain identical rods")
+	var food: Item = ItemScript.create("Higo", "food", .12, 2, 12)
+	peer.set_meta("saved_inventory", [ItemScript.create("Palo", "resource", .3).to_dict(), food.to_dict()])
+	peer.set_meta("saved_held_item", food.item_name)
+	peer.set_meta("saved_held_idx", 1)
+	server._saved_inventory_remove(42, "Palo", "resource", 1)
+	server._saved_inventory_remove(42, food.item_name, food.item_type, 1)
+	check(peer.get_meta("saved_held_idx") == 0 and peer.get_meta("saved_held_item") == food.item_name
+		and peer.get_meta("saved_inventory")[0].quantity == 1, "Dropping one fig keeps the remaining fig selected after a slot shift")
+	# With one fig in the air the third pocket is already free. A pickup
+	# receipt must not merge the projectile back into the other fig.
+	food.quantity = 1
+	var flight := food.to_dict()
+	flight.flight_id = 73
+	var stick: Item = ItemScript.create("Palo", "resource", .3)
+	peer.set_meta("saved_held_idx", -1)
+	peer.set_meta("saved_held_item", "")
+	peer.set_meta("saved_inventory", [food.to_dict(), stick.to_dict(), flight])
+	var stone: Item = ItemScript.create("Piedra", "resource", .5)
+	check(PlayerController.proxy_receive_pickup(peer, stone, true)
+		and peer.get_meta("saved_held_idx") == 2, "Taking a stone uses the pocket freed by the throw")
+	var restored := Inventory.new()
+	restored.from_array(JSON.parse_string(JSON.stringify(peer.get_meta("saved_inventory"))), false)
+	check(restored.get_item_count(food.item_name) == 2 and restored.get_item_count(stone.item_name) == 1,
+		"Disconnecting in mid-air recovers the airborne unit once as loose cargo")
+	restored.free()
+	check(server._saved_inventory_remove(42, food.item_name, food.item_type, 1, 100, 100, {"flight": 73})
+		and not server._saved_inventory_remove(42, food.item_name, food.item_type, 1, 100, 100, {"flight": 73})
+		and peer.get_meta("saved_inventory") == [food.to_dict(), stick.to_dict(), stone.to_dict()]
+		and peer.get_meta("saved_held_idx") == 2, "Landing spends only the airborne fig and preserves the held stone")
+	server.server_proxies.erase(42)
+	peer.free()
 
 func _check_network_pickups() -> void:
 	var server := TestWorld.new()
@@ -38,6 +102,7 @@ func _check_network_pickups() -> void:
 	var network := TestNetwork.new()
 	server.add_child(network)
 	server.net = network
+	_check_saved_drops(server)
 	var drop := {"id": "regression_drop", "name": "Trapos", "type": "resource", "weight": 0.05, "qty": 1, "use": 0.0, "pos": [10.0, 1.0, 10.0]}
 	for attempt in range(2):
 		server._net_item_dropped(drop.id, drop.name, drop.type, drop.weight, drop.qty, drop.use, Vector3(10, 1, 10))
@@ -181,6 +246,7 @@ func run() -> void:
 	root.add_child(player)
 	# Store a rifle on the back — it leaves the inventory
 	var rifle = ItemScript.create("Rifle francotirador", "weapon_rifle", 3.5, 1, 0.0)
+	rifle.wetness = .6
 	player.inventory.items.append(rifle)  # bypass capacity — we test save/load, not slots
 	check(player._store_inventory_rifle_on_back(), "Rifle stores on a shoulder slot")
 	check(not _inventory_has_type(player, "weapon_rifle"), "Stored rifle leaves the inventory")
@@ -204,6 +270,7 @@ func run() -> void:
 	check(restored.use_back_item(0), "Back item returns to the hands after load")
 	var held = restored.get_held_item()
 	check(held != null and str(held.item_name) == "Rifle francotirador", "The held item after load is the saved rifle")
+	check(held != null and is_equal_approx(held.wetness, rifle.wetness), "The shoulder preserves the rifle's condition")
 	# Held back equipment is external: it leaves the inventory and its saved
 	# index is -1. Saving now must keep the full payload so the next load does
 	# not lose the rifle — the regression that deleted it on continue.
@@ -219,6 +286,15 @@ func run() -> void:
 	check(held2 != null and str(held2.item_name) == "Rifle francotirador", "Externally held rifle survives the load")
 	check(not _inventory_has_type(held_restored, "weapon_rifle"), "External held rifle is not duplicated into inventory")
 	check(not held_restored._has_stored_back_item_type("weapon_rifle"), "External held rifle is not duplicated onto the back")
+	# A separate unit of the same model must not absorb the saved weapon.
+	var spare := rifle.duplicate_stack() as Item
+	spare.durability = 26
+	held_restored.inventory.items.append(spare)
+	var both: Dictionary = JSON.parse_string(JSON.stringify(SaveHooks.collect_player_data(held_restored)))
+	SaveHooks.apply_saved_player_data(held_restored, both)
+	check(held_restored._held_item_external and held_restored.get_held_item().durability == held.durability
+		and held_restored.inventory.get_item_count(rifle.item_name) == 1,
+		"Reloading a rifle held alongside a worn spare keeps both units")
 	# Legacy saves only kept the held name — the rifle must still come back.
 	var legacy_held := TestPlayer.new()
 	root.add_child(legacy_held)

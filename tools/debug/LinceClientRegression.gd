@@ -341,6 +341,7 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_key(actor,KEY_F)
 	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Restore lens on exit")
 	actor.position = truck.to_global(Truck.DOORS[0])
+	check("[G]" in truck.get_interaction_text(actor),"The door explains how to reach the roof gun")
 	_key(actor,KEY_F)
 	if actor.rowing_boat!=truck:
 		check(false,"Enter truck with F")
@@ -377,6 +378,16 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	_key(actor,KEY_G)
 	_key(actor,KEY_F)
 	check(actor.rowing_boat==truck and truck.occupant==1,"Do not jump out or abandon the wheel at speed")
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.action_press("sprint")
+	var front := truck._wheels[0].basis
+	var rear := truck._wheels[2].basis
+	truck._physics_process(STEP)
+	truck._process(STEP)
+	Input.action_release("sprint")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	check(truck.handbrake and truck._wheels[2].basis.is_equal_approx(rear)
+		and not truck._wheels[0].basis.is_equal_approx(front),"Shift locks the rear wheels only")
 	truck.accept_input(1,Vector4(0,0,0,1))
 	for i in 60:
 		truck.simulate(STEP)

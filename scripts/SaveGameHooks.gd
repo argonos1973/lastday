@@ -524,12 +524,17 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	# clothes, so only replace the inventory when the field is present.
 	var _removed_items := ["Chaqueta militar", "Chaqueta militar azul", "Chaqueta militar negra II"]
 	var items_data = data.get("inventory", [])
+	var held_index := int(data.get("held_index", -1))
 	if data.has("inventory") and player.has_node("Inventory"):
 		var inv = player.get_node("Inventory")
 		if inv != null:
-			inv.from_array(items_data.filter(func(d): return d is Dictionary and d.get("name") not in _removed_items), false)
-	# Held index
-	player.held_index = int(data.get("held_index", 0))
+			# Preserve the selected copy when migrating away older clothes
+			# before it. A name lookup alone may select a worn garment.
+			if held_index >= 0 and held_index < items_data.size():
+				var before: Array = items_data.slice(0, held_index)
+				held_index -= before.filter(func(d): return not d is Dictionary or d.get("name") in _removed_items).size()
+			items_data = items_data.filter(func(d): return d is Dictionary and d.get("name") not in _removed_items)
+			inv.from_array(items_data, false)
 	# Restore character appearance colors into GameSession so
 	# _apply_character_colors picks them up correctly.
 	# This must happen BEFORE equipping clothing so that clothing_color
@@ -579,7 +584,7 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 		var slots := equipped_clothing.split(",")
 		for slot_name in slots:
 			if not slot_name.is_empty():
-				player.restore_worn_clothing(slot_name)
+				player.restore_worn_clothing(slot_name, "", items_data, held_index)
 	# Restore equipped backpack
 	if player.has_method("has_headlamp_equipped") and player.has_headlamp_equipped():
 		player._ensure_flashlight_node()
@@ -611,7 +616,7 @@ static func apply_saved_player_data(player: Node, data: Dictionary) -> void:
 	var held_item_data = data.get("held_item_data", {})
 	if not held_item_data is Dictionary:
 		held_item_data = {}
-	player.restore_held_item(str(data.get("held_item", "")), int(data.get("held_index", -1)), held_item_data)
+	player.restore_held_item(str(data.get("held_item", "")), held_index, held_item_data)
 	# Only resume sleep on known, traversable cave floors or fixed cots.
 	# Legacy shelters may no longer be there at load time.
 	player.is_sleeping = false
@@ -686,23 +691,7 @@ static func apply_saved_world_data(main: Node, data: Dictionary) -> void:
 			var cpos := Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
 			if main.has_method("_restore_cut_tree_position"):
 				main._restore_cut_tree_position(cpos)
-	# Dropped items — spawn visuals
-	var dropped = data.get("dropped_items", [])
-	for drop in dropped:
-		var drop_id := str(drop.get("id", ""))
-		if drop_id.is_empty():
-			continue
-		if main.world_actions_by_id.has(drop_id):
-			if drop.get("type") == "backpack":
-				main._restore_existing_pickup(drop)
-			elif main.has_method("_apply_ground_craft_state"):
-				main._apply_ground_craft_state(drop_id, int(drop.get("qty", 1)), float(drop.get("durability", 100.0)))
-			continue
-		# Skip if this item was already picked up (depleted)
-		if main.is_action_depleted(drop_id):
-			continue
-		main._restore_dropped_item(drop)
-		main._dropped_items.append(drop)
+	main._restore_pickup_snapshot(data.get("dropped_items", []), true)
 	restore_saved_structures(main, data)
 	# Planted crops — growth derives from the stored unix timestamp, so crops
 	# planted before the save resume at the correct stage (offline growth).

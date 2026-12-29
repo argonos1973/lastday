@@ -132,7 +132,8 @@ de Los Llanos `(-1440,2376)`, no los helipuertos.
 - **K** con el Humvee parado abre el maletero desde dentro o junto al
   port&oacute;n trasero. Haz doble clic en un objeto para guardar o retirar
   una unidad. Cada Humvee tiene su propio inventario de **24 huecos y 180 kg**.
-- **G** pasa del asiento a la torreta. Si conduces, frena antes de dejar el
+- Sube con **F** junto a la puerta. **G** pasa del asiento a la torreta
+  si est&aacute; libre. Si conduces, frena antes de dejar el
   volante. Un pasajero puede subir sin interrumpir la marcha del conductor.
   Solo dispara quien ocupa la torreta. Pulsa **G** para volver a la cabina
   si hay sitio.
@@ -183,6 +184,11 @@ La caja arranca en **autom&aacute;tico**. **W** acelera, **A/D** giran y
 con el coche ya parado para dar marcha atr&aacute;s. Para volver a avanzar,
 mant&eacute;n **W**. Las flechas y el stick izquierdo tambi&eacute;n sirven.
 
+**May&uacute;s** (bot&oacute;n **A** del mando) acciona el freno de mano en
+los cuatro modelos. Con velocidad, gira y mantenlo pulsado para bloquear
+las ruedas traseras e iniciar un derrape. Suelta el freno y corrige el
+giro para recuperar el agarre. En un vado no se inicia el derrape.
+
 **M** alterna entre autom&aacute;tico y manual. En **manual**, **Q** baja
 una marcha y **E** sube una (`R`, `N`, `1` a `5`). **W** da gas en la marcha
 elegida, incluida `R`; **S** solo frena. Pasa por punto muerto en parado.
@@ -222,9 +228,11 @@ reserva. La barra avisa al llegar al 15 %. Para repostar:
 3. Fuera de una estaci&oacute;n, **R** con el veh&iacute;culo parado solo
    pasa al dep&oacute;sito el combustible disponible en la reserva.
 
-Hay combustible en Lince, en Valdebruma, junto a la mina y el observatorio,
-en el taller de Ciudad, en La Ferrera, en La Vega, en las ocho paradas
-del sur y en los helipuertos de origen de los ET-071.
+Los coches y Humvees tienen **nueve surtidores FUEL**: taller de Ciudad,
+aserradero, central, taller de Lince, La Ferrera, La Vega, Los Llanos,
+La Sauceda y Salinas. Los helipuertos y el surtidor **AVGAS** de La Vega
+solo atienden a las aeronaves. No sirven para repostar un coche, rearmar
+el Humvee ni camperizar la Senda.
 
 Si se agota el combustible en vuelo, el helic&oacute;ptero desciende en
 autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado. El juego guarda por

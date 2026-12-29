@@ -37,6 +37,7 @@ const BLOCKS := [
 const HUTS := [Vector3(16,0,-10),Vector3(0,0,18),Vector3(14,0,-16),Vector3(16,0,10),
 	Vector3(-16,0,12),Vector3(0,0,18),Vector3(16,0,14),Vector3(16,0,12)]
 const KEYS := ["puerto","ventorro","llanos","junquera","canal","sauceda","salinas","encinar"]
+const FUEL_STOPS := ["llanos","sauceda","salinas"]
 const LODGES := ["TimberLodge","PineHouse","PineHouse","TimberLodge",
 	"TimberLodge","PineHouse","PineHouse","PineHouse"]
 # One clearing beside each road stop, plus Ferrera, La Vega, the pier road and Las Tejeras.
@@ -305,7 +306,7 @@ func _airport() -> void:
 	WindowGlass.install(_world,root,"VegaTerminal","Terminal",root.get_node_or_null("Terminal"))
 	Airbase.Field.control(_world,_server,TOWER,false)
 	Airbase.Field.vega_yard(_world,_server,FIELD,root)
-	Fuel.depot(_world,_server,"vega_avgas",FIELD+Vector3(-110,0,78))
+	Fuel.depot(_world,_server,"vega_avgas",FIELD+Vector3(-110,0,78),true)
 	Airbase.Field._part(_world,_server,"WindCone",Roads.GRASS_STAND+Vector3(48,0,5),.66,900)
 	Airbase.Field.supplies(_world,_server,TENTS,false)
 	if not _server:
@@ -342,7 +343,8 @@ func install(world: Node3D, server: bool) -> void:
 		Sites.cabin(world,server,"Roadhouse_"+key,hut(i),LODGES[i])
 		Sites.provisions(world,"south_"+key,hut(i)+Vector3(2,0,-1))
 		Supplies.hand_pump(world,server,key,tap(i),"south_pump_")
-		Fuel.depot(world,server,"south_"+key,depot(i))
+		if key in FUEL_STOPS:
+			Fuel.depot(world,server,"south_"+key,depot(i))
 		for j in 2:
 			var tree := hut(i)+Vector3((j*2-1)*7,0,5)
 			if Roads.distance_to_road(tree)>7:
@@ -363,6 +365,6 @@ func install(world: Node3D, server: bool) -> void:
 	for site: Vector3 in [FIELD,TOWN]:
 		var pad := Roads.landing_for(site)
 		var key := "VegaPad" if site == FIELD else "FerreraPad"
-		world.fuel_sites[key] = pad
+		world.aviation_sites[key] = pad
 		if not server:
 			Camp.add_helipad(world,key,pad,0)

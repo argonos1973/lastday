@@ -247,6 +247,10 @@ func click_inventory_aboard(hud, actor, item, location: String, double_use := fa
 	actor.set_process_input(false)
 
 func onboard_actions() -> void:
+	# Only the scripted window events should reach the sailor. A real click
+	# on the desktop during a sip would otherwise cancel the action.
+	root.unfocusable = true
+	root.mouse_passthrough = true
 	Engine.max_fps = 60
 	var world := Fixture.CoastWorld.new()
 	root.add_child(world)
@@ -843,6 +847,33 @@ func authored_walk_surfaces(world: Node3D, ship: Node3D) -> void:
 			if hit.is_empty() or absf(hit.position.y - feet.y) > .045:
 				missing.append(p)
 	check(missing.is_empty(), "Walkable feet match Blender's deck, steps and cabin (%d samples; mismatches %s)" % [samples, missing.slice(0,12)])
+	var shape := CapsuleShape3D.new()
+	shape.radius = GameConst.CHARACTER_RADIUS
+	shape.height = GameConst.character_height()
+	var body_query := PhysicsShapeQueryParameters3D.new()
+	body_query.shape = shape
+	body_query.collision_mask = 1
+	var steps := 0
+	var contacts := []
+	for berth in 2:
+		var wake: Vector3 = ship._bunk_aisle_position(berth)
+		var feet := Vector2(wake.x, wake.z)
+		for direction in [-1.0, 1.0]:
+			var goal := 1.7 if direction < 0 else 4.65
+			var stride := Vector2(0, direction * PlayerController.BOAT_WALK_SPEED / 60.0)
+			for frame in 240:
+				var next: Vector2 = ship.clamp_boat_local_move(feet, feet + stride)
+				var pos := Vector3(next.x, ship.CABIN_SOLE + .5 * shape.height + GameConst.CHARACTER_FOOT_CLEARANCE, next.y)
+				body_query.transform = Transform3D(Basis.IDENTITY, fittings.to_global(pos))
+				if next.distance_to(feet) > stride.length() + .0001 or not ship.boat_local_path_clear(feet, next) \
+						or not world.get_world_3d().direct_space_state.intersect_shape(body_query, 1).is_empty():
+					contacts.append(next)
+				steps += 1
+				feet = next
+				if direction * (feet.y - goal) >= 0:
+					break
+			check(direction * (feet.y - goal) >= 0, "Walk between bunk %d and galley past the mast: %s" % [berth, feet])
+	check(contacts.is_empty(), "Capsule clears both bunks and galley (%d steps, contacts %s)" % [steps, contacts.slice(0, 4)])
 	check(not ship.boat_local_path_clear(Vector2(.55,2.2), Vector2(1.8,2.2)),
 		"Cabin wall cannot be crossed to reach the side deck")
 	check(not ship.boat_local_walkable(Vector2(1.8,5.0)) and ship.boat_local_walkable(Vector2(0,-6.2))
@@ -1021,7 +1052,7 @@ func occupied_helm() -> void:
 		mesh.add_child(body)
 	await physics_frame
 	for point: Vector2 in [Vector2(.55,.85),Vector2(.92,.96),Vector2(.55,1.1),Vector2(.55,1.6),
-			Vector2(.55,2.9),Vector2(0,4.4),Vector2(.18,4.72)]:
+			Vector2(.55,2.9),Vector2(0,4.4),Vector2(.07,4.72)]:
 		actor._boat_local_offset = point
 		actor.is_crouching = false
 		for frame in 40:
@@ -1693,7 +1724,7 @@ func run() -> void:
 		"Cabin walls and berths block walking")
 	var companion_route := [Vector2(0,-5.2), Vector2(.45,-5.2), Vector2(.45,-1.25),
 		Vector2(.55,.75), Vector2(.55,1.45), Vector2(.65,2.20),
-		Vector2(.42,2.85), Vector2(.15,3.20), Vector2(0,3.55)]
+		Vector2(.55,2.85), Vector2(.36,3.08), Vector2(.15,3.20), Vector2(.07,3.30), Vector2(0,3.55)]
 	var companion_clear := true
 	for ri in range(companion_route.size() - 1):
 		companion_clear = companion_clear and ship.boat_local_path_clear(companion_route[ri], companion_route[ri + 1])
@@ -1747,7 +1778,7 @@ func run() -> void:
 	# al timón al pulsar E: el servidor verifica la posición ACTUAL.
 	# Stand on the port side of the aisle. At x=0 a world-space round trip
 	# can make either bunk nearer, while both checks below require bunk 0.
-	var cabin_local := Vector3(-.15, ship.boat_deck_height(Vector2(-.15, 3.30)), 3.30)
+	var cabin_local := Vector3(-.07, ship.boat_deck_height(Vector2(-.07, 3.30)), 3.30)
 	world.player._boat_local_offset = Vector2(cabin_local.x, cabin_local.z)
 	world.player._boat_standing = true
 	world.player.global_position = ship.to_global(cabin_local)

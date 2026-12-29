@@ -13,6 +13,8 @@ const DRAFT := 1.85
 # Stable order in the layout, boat snapshots and saves: port, starboard.
 const RODS := ["RodPort", "RodStarboard"]
 const RACK_REACH := 1.3
+const GLASSES := ["BridgeGlasses", "CabinGlasses"]
+const TABLES := [Vector3(2.71, Deck.BRIDGE+1.27, 3.45), Vector3(-3.484, Deck.CABINS+1.139, 4.627)]
 const WASH := [Vector3(1.85, .65, 17.7), Vector3(5.75, .28, 10.6),
 	Vector3(6.13, .20, 0), Vector3(6.04, .28, -12.0), Vector3(5.0, .34, -17.9)]
 # Longitudinal position, beam including rubbing strakes, keel depth.
@@ -30,6 +32,18 @@ var _radar: Node3D
 var _lamps: Node3D
 var _running: Node3D
 var _sounder: MeshInstance3D
+var glasses_taken := 0:
+	set(mask):
+		if glasses_taken == mask:
+			return
+		glasses_taken = mask & 3
+		if visual != null:
+			for slot in GLASSES.size():
+				var available := glasses_available(slot)
+				visual.get_node(GLASSES[slot]).visible = available
+				var sensor := get_node("Glasses%d" % slot) as Area3D
+				sensor.visible = available
+				sensor.collision_layer = Optics.LAYER if available else 0
 var rods_taken := 0:
 	set(mask):
 		if mask == rods_taken:
@@ -47,8 +61,13 @@ func _ready() -> void:
 	WindowGlass.install(world,self,boat_id,"gelliswick",visual)
 	if visual != null:
 		set_meta(&"field_glasses",true)
-		Optics.mount(self,Vector3(2.71,Deck.BRIDGE+1.334,3.45),PI,Vector3.INF,self)
-		Optics.mount(self,Vector3(-3.484,Deck.CABINS+1.203,4.627),PI*.5,Vector3.INF,self)
+		for slot in TABLES.size():
+			var pair: Node3D = load(Optics.MODEL).instantiate()
+			pair.name = GLASSES[slot]
+			pair.position = TABLES[slot]
+			pair.rotation.y = PI if slot == 0 else PI*.5
+			visual.add_child(pair)
+			add_child(Optics.DeckPair.new(self, slot, TABLES[slot]))
 		for part: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
 			var offshore := part == _running or part.get_parent() == _running or part.name in [&"SvitzerGelliswick", &"GelliswickRefit"]
 			part.visibility_range_end = 680 if offshore else 155
@@ -105,6 +124,7 @@ func _create_visual() -> Node3D:
 	return model
 
 func _update_rig(delta: float) -> void:
+	_update_galley_visual(delta)
 	_wheel.rotation.z = -rudder * 2.6
 	_radar.rotate_y(delta * 1.7)
 	_sounder.refresh(self,delta)
@@ -226,6 +246,7 @@ func _physics_process(delta: float) -> void:
 	super(delta)
 	if _authority():
 		_tick_sleepers(delta)
+		_check_station()
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -328,35 +349,58 @@ func _give_local_rod(actor: PlayerController, rod: Item) -> bool:
 	return true
 
 func take_rod(sender: int, slot: int) -> bool:
-	# A moving rack is not a ground drop. Check the accepted deck position,
-	# then commit one physical unit and the rack bit without yielding.
 	if not _authority() or not rod_available(slot) or not carries(sender) or not _peer_alive(sender) \
 			or not standing_offset(sender).is_finite() or rod_in_reach(_actor_local_on_deck(sender)) != slot:
 		return false
 	var rod := rack_rod()
-	var bot := _bot_proxy(sender)
-	if bot != null:
-		var mgr = world.survivor_bot_mgr
-		var items: Array = bot.get_meta("saved_inventory", [])
-		if not mgr._bot_try_add_inventory_item(mgr.bots[sender], items, rod.to_dict()):
-			return false
-		bot.set_meta("saved_inventory", items)
-	elif sender == local_peer():
+	if sender == local_peer():
 		if not _give_local_rod(world.player, rod):
 			return false
-	else:
-		var proxy := _rider_proxy(sender)
-		if proxy == null or proxy.get_meta("reconnecting", false) or proxy.get_meta("proxy_dead", false) \
-				or not PlayerController.proxy_can_receive(proxy, rod):
-			return false
-		# A disconnect before the receipt must still restore this one rod.
-		var saved: Array = proxy.get_meta("saved_inventory", [])
-		saved.append(rod.to_dict())
-		proxy.set_meta("saved_inventory", saved)
+	elif not _give_remote_supply(sender, rod):
+		return false
 	rods_taken |= 1 << slot
 	_send_state()
 	commit_provisions()
 	return true
+
+func glasses_available(slot: int) -> bool:
+	return slot >= 0 and slot < TABLES.size() and (glasses_taken & (1 << slot)) == 0
+
+func take_glasses(sender: int, slot: int, in_hand := false) -> bool:
+	if not _authority() or not glasses_available(slot) or not carries(sender) or not _peer_alive(sender) \
+			or sleepers.has(sender) or not standing_offset(sender).is_finite():
+		return false
+	var feet := _actor_local_on_deck(sender)
+	var table: Vector3 = TABLES[slot]
+	if absf(feet.y - (Deck.BRIDGE if slot == 0 else Deck.CABINS)) > .05 \
+			or Vector2(feet.x-table.x, feet.z-table.z).length() > 2.5:
+		return false
+	# Check the level, authored hull, not the client-only rolling table.
+	for box in deck.solids:
+		if box.intersects_segment(feet + Vector3.UP*1.65, table + Vector3.UP*.12) != null:
+			return false
+	if sender == local_peer():
+		if not world.player.receive_pickup_item(Optics.glasses(), in_hand):
+			return false
+	elif not _give_remote_supply(sender, Optics.glasses(), in_hand):
+		return false
+	glasses_taken |= 1 << slot
+	_send_state()
+	commit_provisions()
+	return true
+
+# Supplies move with the hull. Commit a single unit and its bit before the
+# receipt, so even a disconnect before the reply restores the same inventory.
+func _give_remote_supply(sender: int, item: Item, in_hand := false) -> bool:
+	var bot := _bot_proxy(sender)
+	if bot != null:
+		var mgr = world.survivor_bot_mgr
+		var items: Array = bot.get_meta("saved_inventory", [])
+		if not mgr._bot_try_add_inventory_item(mgr.bots[sender], items, item.to_dict()):
+			return false
+		bot.set_meta("saved_inventory", items)
+		return true
+	return PlayerController.proxy_receive_pickup(_rider_proxy(sender), item, in_hand)
 
 func use_rod_rack() -> bool:
 	var slot := rod_in_reach(_actor_local_on_deck(local_peer()))
@@ -374,19 +418,40 @@ func use_rod_rack() -> bool:
 	return true
 
 func _request_rod(actor: PlayerController, slot: int) -> void:
+	await _request_supply(actor, RODS[slot])
+
+func use_glasses(slot: int, in_hand: bool, look := false) -> void:
+	var actor: PlayerController = world.player
+	if not glasses_available(slot) or actor._interact_busy or actor._consumption_pending:
+		return
+	var pair := Optics.glasses()
+	var fits: bool = actor.can_take_pickup_in_hand(pair) if in_hand else actor.inventory.can_receive_stack(pair)
+	if not fits:
+		actor.notice.emit(GameLang.t("No tienes espacio para los prismáticos.", "No room for binoculars."))
+		return
+	var received := take_glasses(local_peer(), slot, in_hand) if _authority() else await _request_supply(actor, GLASSES[slot], in_hand)
+	if received and look and is_instance_valid(actor) and actor.rowing_boat == self:
+		actor.use_optics()
+
+func _request_supply(actor: PlayerController, key: String, in_hand := false) -> bool:
 	var ticket: int = world._begin_inventory_change()
 	if ticket == 0:
-		return
+		return false
 	actor._interact_busy = true
-	_remote_action("%s:%d" % [RODS[slot], ticket])
+	_remote_action("%s:%d" % [key, ticket] + (":hands" if in_hand else ""))
 	var accepted: bool = await world._finish_inventory_change(ticket)
 	if not is_instance_valid(actor):
-		return
+		return false
 	actor._interact_busy = false
 	if not accepted:
-		actor.notice.emit(GameLang.t("La caña ya no está a tu alcance.", "The rod is no longer within reach."))
-	elif not actor.is_dead and _give_local_rod(actor, rack_rod()):
+		actor.notice.emit(GameLang.t("El objeto ya no está a tu alcance.", "The item is no longer within reach."))
+		return false
+	if actor.is_dead:
+		return false
+	var received := _give_local_rod(actor, rack_rod()) if key in RODS else actor.receive_pickup_item(Optics.glasses(), in_hand)
+	if received:
 		commit_provisions()
+	return received
 
 func fishing_water_point(origin: Vector3, direction: Vector3) -> Vector3:
 	var p := to_local(origin)
@@ -401,6 +466,22 @@ func fishing_water_point(origin: Vector3, direction: Vector3) -> Vector3:
 	water.y = surface_height_at(water) if visual != null else Coast.WATER_Y
 	return water
 
+func deck_pace() -> Vector2:
+	return Vector2(GameConst.CHARACTER_WALK_SPEED, GameConst.CHARACTER_RUN_SPEED)
+
+func _galley_pan() -> Vector3:
+	return deck.galley
+
+func _at_station(peer_id: int, action: String) -> bool:
+	# Any sailor can cook, not only whoever holds the skipper's berth.
+	if action != "galley" or sleepers.has(peer_id) or not standing_offset(peer_id).is_finite():
+		return false
+	var feet := _actor_local_on_deck(peer_id)
+	return absf(feet.y-Deck.CABINS) < .05 and Vector2(feet.x-deck.galley.x, feet.z-deck.galley.z).length() < GALLEY_REACH
+
+func _station_refusal(_action: String) -> String:
+	return GameLang.t("La cocina está junto a los camarotes, a estribor.", "The galley is by the cabins, on the starboard side.")
+
 func _walk_target_valid(_feet: Vector3, target: Vector2) -> bool:
 	return absf(target.x) < 6.2 and absf(target.y) < 18
 
@@ -414,7 +495,7 @@ func _standing_sync_offset(actor: Node, off: Vector3) -> Vector3:
 	if actor != null and actor.get("_boat_standing") == true and not actor.is_puppet:
 		var local: Vector2 = actor._boat_local_offset
 		return Vector3(local.x, actor._boat_local_height, local.y)
-	return off
+	return super(actor, off)
 
 func deck_camera_position(eye: Vector3, desired: Vector3) -> Vector3:
 	return deck.camera_position(eye, desired)
@@ -499,16 +580,20 @@ func _wheel_action(sender: int, action: String) -> void:
 func request_action(sender: int, action: String) -> void:
 	if not _authority() or not _peer_alive(sender):
 		return
-	var slot := RODS.find(action.get_slice(":", 0))
-	if slot >= 0:
+	var key := action.get_slice(":", 0)
+	if key in RODS or key in GLASSES:
 		var ticket := action.get_slice(":", 1).to_int()
 		if ticket > 0 and sender != local_peer() and can_sync_to(sender):
-			var accepted := take_rod(sender, slot)
-			world.net.pickup_claim_result.rpc_id(sender, boat_id + ":" + RODS[slot], accepted, ticket)
+			var in_hand := action.get_slice_count(":") == 3 and action.get_slice(":", 2) == "hands"
+			var accepted := take_rod(sender, RODS.find(key)) if key in RODS else take_glasses(sender, GLASSES.find(key), in_hand)
+			world.net.pickup_claim_result.rpc_id(sender, boat_id + ":" + key, accepted, ticket)
 		return
 	if action == "enter":
 		if _boarding_clear(sender):
 			super(sender, action)
+		return
+	if action.begins_with("galley:") and action.get_slice(":", 1).is_valid_int():
+		_request_station(sender, action)
 		return
 	if not carries(sender):
 		return
@@ -533,6 +618,8 @@ func request_action(sender: int, action: String) -> void:
 		"cabin":
 			if _rate_ok(sender):
 				sleep_in_cabin(sender)
+		"galley":
+			use_galley(sender)
 		"exit", "overboard":
 			var feet := _actor_local_on_deck(sender)
 			if not Deck.gate(feet) or not _rate_ok(sender):
@@ -557,6 +644,9 @@ func request_exit() -> void:
 
 func deck_command(action: String) -> void:
 	var id := local_peer()
+	if action == "galley":
+		use_galley(id)
+		return
 	var feet := _actor_local_on_deck(id)
 	var reason := ""
 	match action:
@@ -623,6 +713,11 @@ func passenger_prompt() -> String:
 		return GameLang.t("E: tomar el timón", "E: take helm")
 	if can_sleep(id):
 		return GameLang.t("B / F: dormir en la cama", "B / F: sleep in the bunk")
+	if _at_station(id, "galley"):
+		if _station_peer == id:
+			return GameLang.t("Cocinando · No te alejes", "Cooking · Stay close")
+		return GameLang.t("La cocina está ocupada", "The stove is in use") if _station_peer != 0 else \
+			GameLang.t("C: cocinar pescado o carne", "C: cook fish or meat")
 	if feet.y < Deck.DECK + .1 and feet.z < -12:
 		var actor := _actor_for(id)
 		if actor != null and actor._has_fishing_rod_in_hand():
@@ -638,7 +733,7 @@ func passenger_prompt() -> String:
 	if feet.y > Deck.CABINS+.1:
 		return GameLang.t("Puente · E junto a la rueda", "Bridge · E next to the wheel")
 	if feet.y > Deck.DECK+.1:
-		return GameLang.t("Camarotes a los lados · Escalera central al puente", "Cabins on either side · Centre stairs to bridge")
+		return GameLang.t("Cocina a estribor · Camarotes · Escalera al puente", "Galley to starboard · Cabins · Stairs to bridge")
 	if is_sheltered(feet):
 		return GameLang.t("Sala de máquinas · Salida a popa", "Engine room · Exit aft")
 	return GameLang.t("Máquinas: puerta central · Puente: dos escaleras", "Engine room: middle door · Bridge: two flights up")
@@ -651,9 +746,12 @@ func sailing_status() -> Dictionary:
 		controls.append(GameLang.t("G  Levar ancla    E  Soltar timón", "G  Weigh anchor    E  Leave helm") if anchored else \
 			GameLang.t("G  Fondear en parado    E  Soltar timón", "G  Anchor when stopped    E  Leave helm"))
 	elif not is_sleeping_aboard(id):
-		controls.append(GameLang.t("Flechas  Caminar    E  Timón en el puente", "Arrows  Walk    E  Take helm on bridge"))
-		if _actor_local_on_deck(id).y < Deck.DECK + .1:
+		controls.append(GameLang.t("Flechas  Caminar (Mayús: correr)    E  Timón", "Arrows  Walk (Shift: run)    E  Helm"))
+		var level := _actor_local_on_deck(id).y
+		if level < Deck.DECK + .1:
 			controls.append(GameLang.t("Popa: F  Coger caña / pescar    H  Guardar", "Stern: F  Take rod / fish    H  Stow"))
+		elif level < Deck.CABINS + .1:
+			controls.append(GameLang.t("Cocina: C  Cocinar pescado o carne", "Galley: C  Cook fish or meat"))
 	if not controls.is_empty():
 		controls.append(GameLang.t("Clic central  Vista    Mayús+L  Luces", "Middle click  View    Shift+L  Lights"))
 	return {"motor": true, "speed": velocity.length(), "heading": heading_degrees(),
@@ -673,9 +771,12 @@ func commit_provisions() -> void:
 func _snapshot() -> Dictionary:
 	var state := super()
 	state["fishing"] = {"anchor": anchored, "lights": cabin_lights, "free_helm": _wheel_free(),
-		"walkers": crew_offsets.duplicate(), "bunks": sleepers.duplicate(true), "rods_taken": rods_taken}
+		"walkers": crew_offsets.duplicate(), "bunks": sleepers.duplicate(true), "rods_taken": rods_taken,
+		"glasses_taken": glasses_taken}
 	if not _water_exit.is_empty():
 		state.fishing["water_exit"] = _water_exit
+	if _station_peer != 0:
+		state.fishing["galley"] = {"cook": _station_peer, "seconds": _station_timer.time_left, "fish": _pan_fish}
 	return state
 
 func apply_network_state(state: Dictionary) -> void:
@@ -690,17 +791,21 @@ func apply_network_state(state: Dictionary) -> void:
 	anchored = bool(ship.get("anchor",true))
 	cabin_lights = bool(ship.get("lights",true))
 	rods_taken = int(ship.get("rods_taken", 0))
+	glasses_taken = int(ship.get("glasses_taken", 0))
 	_remote_wheel_free = bool(ship.get("free_helm", true))
 	crew_offsets = ship.get("walkers", {})
 	sleepers = ship.get("bunks", {})
 	super(state)
 	if aboard and not carries(id) and ship.has("water_exit"):
 		_launch_local_sailor(ship.water_exit)
+	var stove: Dictionary = ship.get("galley", {})
+	_pan_fish = bool(stove.get("fish", false))
+	_show_station("" if stove.is_empty() else "galley", float(stove.get("seconds", 0.0)), int(stove.get("cook", 0)))
 	# A lost corner packet can put prediction on the wrong side of a doorway.
 	var feet := standing_offset(id)
 	var actor := _actor_for(id)
-	if aboard and feet.is_finite() and actor != null and actor._boat_standing \
-			and feet.distance_to(_standing_sync_offset(actor, feet)) > 1.65:
+	if aboard and feet.is_finite() and actor != null and actor._boat_standing and not _passed_by(feet):
+		_reported.clear()
 		actor._boat_local_offset = Vector2(feet.x, feet.z)
 		actor._boat_local_height = feet.y
 
@@ -709,6 +814,7 @@ func save_state() -> Dictionary:
 	state["anchored"] = anchored
 	state["cabin_lights"] = cabin_lights
 	state["rods_taken"] = rods_taken
+	state["glasses_taken"] = glasses_taken
 	if not _dedicated() and carries(local_peer()):
 		state["local_berth"] = rider_save_state(local_peer())
 	return state
@@ -720,6 +826,7 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	anchored = bool(state.get("anchored", true))
 	cabin_lights = bool(state.get("cabin_lights", true))
 	rods_taken = int(state.get("rods_taken", 0))
+	glasses_taken = int(state.get("glasses_taken", 0))
 	if actor != null and not actor.is_dead and restore_rider(local_peer(), state.get("local_berth", {})):
 		companion_id = str(state.get("wolf", ""))
 		_sync_passenger()

@@ -1510,7 +1510,7 @@ func release_pickup_claim(action_id: String) -> void:
 			scene._pickup_claim_until.erase(action_id)
 
 @rpc("any_peer", "reliable")
-func item_picked_up(action_id: String, ticket := 0) -> void:
+func item_picked_up(action_id: String, ticket := 0, in_hand := false) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
 		return
@@ -1518,7 +1518,8 @@ func item_picked_up(action_id: String, ticket := 0) -> void:
 	if is_host:
 		# The authority validates first — a rejected pickup is neither applied
 		# nor relayed to other clients.
-		var accepted := scene != null and scene.has_method("_net_item_picked_up") and bool(scene._net_item_picked_up(action_id, sender))
+		var accepted := scene != null and scene.has_method("_net_item_picked_up") and (not in_hand or ticket > 0) \
+			and bool(scene._net_item_picked_up(action_id, sender, in_hand))
 		if accepted and peer != null:
 			for pid in players.keys():
 				if (ticket != 0 or pid != sender) and pid != multiplayer.get_unique_id() and not players[pid].get("offline", false):
@@ -1532,7 +1533,7 @@ func item_picked_up(action_id: String, ticket := 0) -> void:
 
 # Client tells server it dropped an item in the world (server relays to all other clients)
 @rpc("any_peer", "reliable")
-func item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = -1.0, max_durability: float = 0.0, spoilage: float = 0.0) -> void:
+func item_dropped(drop_id: String, item_name: String, item_type: String, item_weight: float, item_quantity: int, item_use_value: float, pos: Vector3, color: Color = Color(0, 0, 0, 0), contents: Array = [], wetness: float = 0.0, camo: bool = false, pelt: String = "", lit: bool = false, durability: float = -1.0, max_durability: float = 0.0, spoilage: float = 0.0, source: Dictionary = {}) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_world_sender(sender):
 		return
@@ -1542,7 +1543,7 @@ func item_dropped(drop_id: String, item_name: String, item_type: String, item_we
 		# nor relayed to other clients.
 		if scene == null or not scene.has_method("_net_item_dropped") or not scene._net_item_dropped(
 				drop_id, item_name, item_type, item_weight, item_quantity, item_use_value, pos, color, sender,
-				contents, wetness, camo, pelt, lit, durability, max_durability, spoilage):
+				contents, wetness, camo, pelt, lit, durability, max_durability, spoilage, 0, source):
 			return
 		if peer != null:
 			for pid in players.keys():
@@ -1558,23 +1559,27 @@ func item_dropped(drop_id: String, item_name: String, item_type: String, item_we
 
 # Cliente: saca un objeto de una mochila tirada en el suelo
 @rpc("any_peer", "reliable")
-func backpack_take(drop_id: String, item_index: int, expected_contents: Array = []) -> void:
+func backpack_take(drop_id: String, item_index: int, expected_contents: Array = [], ticket := 0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_client_request(sender):
 		return
 	var scene := get_tree().current_scene
-	if is_host and scene != null and scene.has_method("_net_backpack_take"):
-		scene._net_backpack_take(sender, drop_id, item_index, expected_contents)
+	var accepted := scene != null and scene.has_method("_net_backpack_take") \
+		and bool(scene._net_backpack_take(sender, drop_id, item_index, expected_contents))
+	if ticket > 0:
+		pickup_claim_result.rpc_id(sender, drop_id, accepted, ticket)
 
 # Cliente: mete un objeto dentro de una mochila tirada en el suelo
 @rpc("any_peer", "reliable")
-func backpack_store(drop_id: String, item_dict: Dictionary) -> void:
+func backpack_store(drop_id: String, item_dict: Dictionary, inv_index := -1, ticket := 0, expected_contents: Array = []) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not _accepts_client_request(sender):
 		return
 	var scene := get_tree().current_scene
-	if is_host and scene != null and scene.has_method("_net_backpack_store"):
-		scene._net_backpack_store(sender, drop_id, item_dict)
+	var accepted := scene != null and scene.has_method("_net_backpack_store") and (ticket == 0 or inv_index >= 0) \
+		and bool(scene._net_backpack_store(sender, drop_id, item_dict, inv_index, expected_contents))
+	if ticket > 0:
+		pickup_claim_result.rpc_id(sender, drop_id, accepted, ticket)
 
 # Host → cliente que sacó: le entrega el objeto
 @rpc("authority", "reliable")
@@ -1933,12 +1938,12 @@ func request_rowboat(action: String) -> void:
 		boat.request_action(sender, action)
 
 @rpc("authority", "reliable")
-func cruiser_station_result(action: String, result: Dictionary) -> void:
+func cruiser_station_result(action: String, result: Dictionary, boat_id := "eastlarge") -> void:
 	var scene := get_tree().current_scene
-	if scene != null and scene.get("east_boats") is Dictionary:
-		var cruiser = scene.east_boats.get("eastlarge")
-		if is_instance_valid(cruiser):
-			cruiser.receive_station_result(action, result)
+	if scene != null and scene.get("east_boats") is Dictionary and boat_id in ["eastlarge", "eastfish"]:
+		var ship = scene.east_boats.get(boat_id)
+		if is_instance_valid(ship):
+			ship.receive_station_result(action, result)
 
 @rpc("any_peer", "unreliable_ordered")
 func rowboat_input(axis: Vector2) -> void:

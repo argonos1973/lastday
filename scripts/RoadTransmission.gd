@@ -5,6 +5,7 @@ const REDLINE := [.19, .37, .57, .79, 1.0]
 const PULL := [1.0, .94, .82, .68, .54]
 const REVERSE := 3.6
 const BRAKE := 8.5
+const REAR_BRAKE := 4.6
 const SHIFT_TIME := .26
 const DIRECTION_HOLD := .38
 var top_speed: float
@@ -71,15 +72,18 @@ func _automatic(speed: float, axis: float, delta: float) -> void:
 	else:
 		_hold = 0.0
 
-func advance(speed: float, axis: float, brake: bool, running: bool, delta: float, speed_limit := INF) -> float:
+func advance(speed: float, axis: float, brake: bool, running: bool, delta: float, speed_limit := INF, handbrake := false) -> float:
 	_clutch = maxf(0, _clutch-delta)
 	if not manual:
-		_automatic(speed, axis if running and not brake else 0.0, delta)
+		_automatic(speed, axis if running and not brake and not handbrake else 0.0, delta)
 	# In automatic the opposite pedal brakes first. Holding it at a standstill
 	# requests the other direction. In manual S is always a brake, even in R.
 	if brake or (axis < 0 if manual else axis * gear < 0):
 		pedal = 0.0
 		return move_toward(speed, 0.0, BRAKE * delta)
+	if handbrake:
+		pedal = 0.0
+		return move_toward(speed, 0.0, REAR_BRAKE * delta)
 	var demand := absf(axis) if running else 0.0
 	pedal = move_toward(pedal, demand, delta * 2.3) if demand > pedal else demand
 	if speed > speed_limit:

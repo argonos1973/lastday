@@ -306,6 +306,7 @@ func run() -> void:
 	player.unequip_clothing("Chaleco táctico")
 	player.equip_clothing("Chaleco táctico")
 	check(player._rifle_reserve_ammo == expected_reserve, "Re-equipping the vest does NOT re-grant magazines")
+	await check_held_vest(world, player, stored_vest2, expected_reserve)
 
 	world.free()
 	player.free()
@@ -314,3 +315,39 @@ func run() -> void:
 	else:
 		push_error("PickupSwapRegression: %d failures" % failures)
 	quit(1 if failures > 0 else 0)
+
+func check_held_vest(world: TestWorld, player: TestPlayer, worn: Item, expected_reserve: int) -> void:
+	# Taking a spare in hand must not swap the worn vest or reuse its ammo on load.
+	var spare_vest: WorldAction = _make_pickup_action(world, "vest_hand", "Chaleco táctico", "clothing", 1.2)
+	spare_vest.set_meta("player_dropped", true)
+	await world.handle_world_action_collect(spare_vest, player, true)
+	var in_hand: Item = player.get_held_item()
+	check(in_hand != null and in_hand != worn and in_hand.get_meta("player_dropped", false)
+		and player._equipped_item_for_slot("chaleco") == worn and spare_vest.depleted,
+		"Taking a vest in hand leaves its namesake on the torso")
+	var restored := TestPlayer.new()
+	root.add_child(restored)
+	restored.set_physics_process(false)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_player_data(player)))
+	SaveGameHooks.apply_saved_player_data(restored, saved)
+	var selected: Item = restored.get_held_item()
+	check(selected != null and selected.get_meta("player_dropped", false)
+		and restored._equipped_item_for_slot("chaleco").get_meta("vest_mags_granted", false),
+		"The held spare and the spent vest retain their separate identities after save/load")
+	# Legacy inventories had a hand index but no worn-slot binding. A spare
+	# could come first after sorting or moving it between compartments.
+	var legacy := saved.duplicate(true)
+	legacy.inventory.push_front(legacy.inventory.pop_at(legacy.held_index))
+	legacy.held_index = 0
+	for entry in legacy.inventory:
+		entry.erase("equipped_slot")
+	SaveGameHooks.apply_saved_player_data(restored, legacy)
+	selected = restored.get_held_item()
+	check(selected != null and selected == restored.inventory.items[0]
+		and restored._equipped_item_for_slot("chaleco") != selected,
+		"A first-slot spare stays in hand while loading an unmarked worn vest")
+	if selected != null:
+		restored.equip_clothing(selected.item_name, Color.TRANSPARENT, selected)
+		check(restored.get_held_item() == null and restored._equipped_item_for_slot("chaleco") == selected
+			and restored._rifle_reserve_ammo == expected_reserve, "Wearing the held vest frees the hand without minting ammo")
+	restored.free()

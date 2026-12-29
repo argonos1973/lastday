@@ -152,7 +152,6 @@ func build(world: Node3D, meadow_radius := 0.0) -> void:
 		world.refuge_map.hang(world,tent*Vector3(0,1.90,-5.808),tent.basis.get_euler().y,3.0,false)
 		var office := Heritage.place(world,"sierra","CampOffice",tent.origin,72)
 		office.transform = tent
-		preload("res://scripts/FieldOptics.gd").mount(office,Vector3(-1.652,.524,-5.414),PI+.165)
 	if not _panels.is_empty():
 		# Keep the original reference panel's pivot for footing probes. Every
 		# physical wall still has its own named body, but they draw together.

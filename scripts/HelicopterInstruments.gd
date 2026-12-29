@@ -78,11 +78,11 @@ func _process(delta: float) -> void:
 	var position: Vector3 = vehicle.global_position
 	if _check_time <= 0.0:
 		_check_time = .2
-		_site = Service.closest(vehicle.world,position)
+		_site = Service.closest(vehicle.world,position,vehicle.road_vehicle)
 		_obstacle = pilot and not vehicle.road_vehicle and not vehicle.landed and vehicle.velocity.length() > 7.0 \
 			and not (kind == "cessna" and vehicle.velocity.y < 0 and vehicle.velocity.y > -4.0) \
 			and vehicle.test_move(vehicle.global_transform,vehicle.velocity*1.8)
-	var close := _site.is_finite() and Vector2(_site.x-position.x,_site.z-position.z).length() <= Service.RADIUS
+	var close := _site.is_finite() and Service.in_range(position,_site)
 	# Both front seats can read the real panel. Keep landing and damage alerts.
 	if kind == "rescue" and mode in [1, 2] and help <= 0.0 and not vehicle.landed and not vehicle.destroyed \
 			and vehicle.fuel>vehicle.fuel_capacity*.15 and not close and not _obstacle:
@@ -224,12 +224,15 @@ func _draw() -> void:
 	]
 	if truck:
 		rows[0][1] = Lang.t("Acelerar / frenar","Throttle / brake") if _manual else Lang.t("Avanzar / frenar y atrás","Drive / brake and reverse")
-		rows[2] = [Lang.t("Espacio / F","Space / F"),Lang.t("Frenar / salir en parado","Brake / exit when stopped")]
-		rows[3] = ["M",Lang.t("Automático / manual","Automatic / manual")]
-		rows[4] = ["Q / E",Lang.t("Bajar / subir (R N 1-5)","Down / up (R N 1-5)")]
+		rows[2] = [Lang.t("Mayús + giro","Shift + steer"),Lang.t("Freno de mano / derrape","Handbrake / drift")]
+		rows[3] = [Lang.t("Espacio / F","Space / F"),Lang.t("Frenar / salir en parado","Brake / exit when stopped")]
+		rows[4] = ["M   /   Q E",Lang.t("Auto o manual  /  - +","Auto or manual  /  - +")]
 		if gunner:
-			rows[3] = ["G",Lang.t("Dejar el cañón","Leave the gun")]
-			rows[4] = [Lang.t("Ratón","Mouse"),Lang.t("Apuntar","Aim")]
+			rows[0] = ["1 / 6",Lang.t("Mira / exterior","Gun sight / exterior")]
+			rows[1] = [Lang.t("Ratón","Mouse"),Lang.t("Apuntar","Aim")]
+			rows[2] = [Lang.t("Izq. / Der.","Left / Right"),Lang.t("Disparar / acercar","Fire / zoom")]
+			rows[3] = ["G",Lang.t("Volver a la cabina","Return to cabin")]
+			rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
 	elif _kind == "cessna":
 		rows[0] = ["W / S",Lang.t("Acelerar / frenar","Throttle / brake")]
 		rows[2] = ["Q / E",Lang.t("Timón","Rudder")]
@@ -254,12 +257,14 @@ func _draw() -> void:
 		_row(12 + (i % 2)*144, 195 + floori(i*.5)*26, 26, str(i+1), names[i], _mode == i+1, fade)
 	_row(12, 280, 26, "0", Lang.t("Mostrar controles", "Show controls"), false, fade)
 	var hint := Lang.t("Ratón para mirar alrededor", "Move mouse to look around")
-	if _kind == "apache" or gunner:
+	if gunner:
+		hint = Lang.t("Rearme: 5 s sin disparar en FUEL","Rearm: 5 s without firing at FUEL")
+	elif _kind == "apache":
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind=="van":
 		hint = Lang.t("C: camperizar en FUEL / B: dormir","C: convert at FUEL / B: sleep")
 	elif _kind == "humvee":
-		hint = Lang.t("G: artillero  /  K: maletero en parado", "G: gunner  /  K: trunk when stopped")
+		hint = Lang.t("G: torreta (conductor: frena antes)", "G: roof gun (driver: stop first)")
 	elif truck:
 		hint = title+"   /   "+Lang.t("Ratón para mirar","Move mouse to look")
 	elif not Input.get_connected_joypads().is_empty():

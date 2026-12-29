@@ -120,6 +120,9 @@ func run() -> void:
 	var cols: Array = main._clothing_colors_from_items("Camiseta,Pantalones", items_data)
 	check(cols.size() == 2 and (cols[0] as Color).is_equal_approx(Color(0.9, 0.1, 0.1, 1.0)), "offline clothing color for first item")
 	check(cols.size() == 2 and (cols[1] as Color).is_equal_approx(Color(0.2, 0.2, 0.8, 1.0)), "offline clothing color for second item")
+	items_data.append({"name": "Camiseta", "type": "clothing", "equipped_slot": "torso", "clothing_color": [0.1, 0.8, 0.1, 1.0]})
+	check(main._clothing_colors_from_items("Camiseta", items_data)[0].is_equal_approx(Color(.1, .8, .1)),
+		"The offline torso keeps its dye even if a spare shirt comes first")
 	var miss: Array = main._clothing_colors_from_items("Chaqueta", items_data)
 	check(miss.size() == 1 and (miss[0] as Color).a <= 0.0, "missing item yields transparent color")
 

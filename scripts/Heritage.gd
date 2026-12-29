@@ -25,9 +25,9 @@ static func share_maps(mesh: Mesh) -> void:
 				material.set_texture(slot,map)
 
 static func request(kit: String) -> void:
-	# Godot 4.7's dummy renderer cannot allocate material RIDs concurrently.
-	# Headless clients still load the same kit on first use in mesh().
-	if DisplayServer.get_name() == "headless":
+	# Concurrent material creation can deadlock a cold RenderingDevice on
+	# macOS and lose RIDs with the dummy renderer. mesh() loads on demand.
+	if DisplayServer.get_name() == "headless" or (OS.has_feature("macos") and RenderingServer.get_current_rendering_method() != "gl_compatibility"):
 		return
 	if not _kits.has(kit) and not _pending.has(kit):
 		var path := DIR + kit + ".glb"

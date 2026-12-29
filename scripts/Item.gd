@@ -209,6 +209,10 @@ func to_dict() -> Dictionary:
 		d["spoilage"] = spoilage
 	if has_meta("clothing_camo"):
 		d["clothing_camo"] = bool(get_meta("clothing_camo"))
+	if item_name == "Chaleco táctico":
+		for flag in ["player_dropped", "vest_mags_granted"]:
+			if get_meta(flag, false):
+				d[flag] = true
 	if has_meta("clothing_color"):
 		var c: Color = get_meta("clothing_color")
 		d["clothing_color"] = [c.r, c.g, c.b, c.a]
@@ -258,6 +262,10 @@ static func from_dict(data: Dictionary):
 		item.storage_capacity = CLOTHING_STORAGE[item.item_name]
 	if data.has("clothing_camo") and item.item_type in ["clothing", "backpack"]:
 		item.set_meta("clothing_camo", bool(data["clothing_camo"]))
+	if item.item_name == "Chaleco táctico":
+		for flag in ["player_dropped", "vest_mags_granted"]:
+			if data.get(flag, false):
+				item.set_meta(flag, true)
 	if data.has("clothing_color") and item.item_type == "clothing":
 		var c_arr = data["clothing_color"]
 		if c_arr is Array and c_arr.size() >= 3:

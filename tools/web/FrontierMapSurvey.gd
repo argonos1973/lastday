@@ -60,7 +60,8 @@ func plains() -> Dictionary:
 	for i in Roads.STOPS.size():
 		huts.append(xz(Sites.hut(i)))
 		pumps.append(xz(Sites.tap(i)))
-		fuel.append(xz(Sites.depot(i)))
+		if Sites.KEYS[i] in Sites.FUEL_STOPS:
+			fuel.append(xz(Sites.depot(i)))
 	var banks := []
 	for i in Roads.FISHING.size():
 		banks.append(xz(Roads.bank(i)))

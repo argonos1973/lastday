@@ -402,7 +402,7 @@ func passenger_prompt() -> String:
 		roundi(global_position.y), roundi(Vector2(velocity.x, velocity.z).length() * 3.6)]
 
 func at_depot() -> bool:
-	return landed and Service.nearby(world,global_position)
+	return landed and Service.nearby(world,global_position,road_vehicle)
 
 func _service_hint() -> String:
 	return Lang.t("  ·  [R] Repostar a bordo","  ·  [R] Refuel aboard") if at_depot() else ""

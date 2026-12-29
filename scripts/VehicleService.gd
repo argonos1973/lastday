@@ -10,10 +10,9 @@ const MILL := West.MILL + Vector3(-23,0,-6)
 const RADIUS := 22.0
 const DEPOTS := [
 	["taller",Vector3(104,0,782)], ["aserradero",West.MILL+Vector3(-30,0,6)],
-	["central",West.POWER+Vector3(-21,0,4)], ["embalse",West.LANDING+Vector3(-22,0,5)],
-	["lince_o",Lince.ORIGIN+Vector3(-52,0,15)], ["lince_c",Lince.ORIGIN+Vector3(-18,0,15)],
-	["lince_e",Lince.ORIGIN+Vector3(18,0,15)], ["lince_m",Lince.ORIGIN+Vector3(48,0,11)],
-	["motor",Lince.ORIGIN+Vector3(78,0,36)],
+	["central",West.POWER+Vector3(-21,0,4)],
+	# One pump on the outer corner serves both Humvees and both garage bays.
+	["motor",Lince.ORIGIN+Vector3(77,0,25)],
 ]
 
 static func install(world, server: bool) -> void:
@@ -21,17 +20,20 @@ static func install(world, server: bool) -> void:
 		depot(world,server,item[0],item[1])
 	for id in ["rescue_helicopter","summit_helicopter","city_helicopter"]:
 		if world.helicopters.has(id):
-			world.fuel_sites[id] = world.helicopters[id].global_position
+			world.aviation_sites[id] = world.helicopters[id].global_position
 	for site in West.SITES:
-		world.fuel_sites[str(site)] = site + West.PAD
-	world.fuel_sites["mina"] = Pass.LANDING
-	world.fuel_sites["observatorio"] = Pass.High.LANDING
-	world.fuel_sites["visita"] = Lince.VISITOR
+		world.aviation_sites[str(site)] = site + West.PAD
+	world.aviation_sites["mina"] = Pass.LANDING
+	world.aviation_sites["observatorio"] = Pass.High.LANDING
+	world.aviation_sites["visita"] = Lince.VISITOR
 	for i in Lince.PADS.size():
-		world.fuel_sites["apache_%d"%i] = Lince.pad(i)
+		world.aviation_sites["apache_%d"%i] = Lince.pad(i)
 
-static func depot(world, server: bool, id: String, at: Vector3) -> void:
-	world.fuel_sites[id] = at
+static func depot(world, server: bool, id: String, at: Vector3, avgas := false) -> void:
+	if avgas:
+		world.aviation_sites[id] = at
+	else:
+		world.fuel_sites[id] = at
 	var tank: StaticBody3D = world._create_invisible_collision_box("Fuel_"+id,at,Vector3(3.71,1.78,1.61))
 	tank.add_to_group("prop_collision")
 	world._register_wildlife_blocker(at,1.98)
@@ -39,7 +41,7 @@ static func depot(world, server: bool, id: String, at: Vector3) -> void:
 		Works.place(tank,"FuelStation",Vector3.ZERO,0,285)
 		for side in [-1,1]:
 			var plate := Label3D.new()
-			plate.text = "FUEL"
+			plate.text = "AVGAS" if avgas else "FUEL"
 			plate.position = Vector3(-1.554,3.109,.496+.065*side)
 			plate.rotation.y = PI if side<0 else 0
 			plate.pixel_size = .008
@@ -50,11 +52,16 @@ static func depot(world, server: bool, id: String, at: Vector3) -> void:
 static func in_range(p: Vector3, site: Vector3) -> bool:
 	return absf(p.y-site.y)<2.25 and p.distance_squared_to(site)<=RADIUS*RADIUS
 
-static func closest(world: Node, p: Vector3) -> Vector3:
-	var sites = world.get("fuel_sites")
+static func closest(world: Node, p: Vector3, road_vehicle := false) -> Vector3:
+	# A helipad must not act as an invisible petrol station on the road HUD.
+	var groups := [world.get("fuel_sites")]
+	if not road_vehicle:
+		groups.append(world.get("aviation_sites"))
 	var nearest := Vector3.INF
 	var best := INF
-	if sites is Dictionary:
+	for sites in groups:
+		if not sites is Dictionary:
+			continue
 		for pos: Vector3 in sites.values():
 			# An adjacent pump up a slope must not mask a usable level pad.
 			if in_range(p,pos):
@@ -65,5 +72,5 @@ static func closest(world: Node, p: Vector3) -> Vector3:
 				best = distance
 	return nearest
 
-static func nearby(world: Node, p: Vector3) -> bool:
-	return in_range(p,closest(world,p))
+static func nearby(world: Node, p: Vector3, road_vehicle := false) -> bool:
+	return in_range(p,closest(world,p,road_vehicle))

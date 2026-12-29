@@ -5,7 +5,7 @@ const Vessel = preload("res://scripts/Gelliswick.gd")
 const Deck = Vessel.Deck
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
 const BOARD := Vector3(532,1.38,4710)
-const OUTPUT := "res://build/tmp/gelliswick/"
+var output := "res://build/tmp/gelliswick/"
 var preview := false
 var ship: Vessel
 var sailor: PlayerController
@@ -27,7 +27,10 @@ func run() -> void:
 	world.south_terrain = load(SOUTH.FILE)
 	world.south_terrain.install_floor(world)
 	if preview:
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUTPUT))
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--preview-output="):
+				output = arg.trim_prefix("--preview-output=")
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(output))
 		root.size = Vector2i(1440,810)
 		world._create_environment()
 		world._create_day_night()
@@ -162,9 +165,12 @@ func vessel_trial(world: CoastWorld) -> void:
 	if preview:
 		await art_trial(world)
 	else:
+		var shapes := ship.get_children().filter(func(n): return n is CollisionShape3D)
 		check(ship.visual == null and ship._audio.is_empty() and ship._wheel == null
-			and ship.get_child_count() == ship.deck.floors.size()+ship.deck.solids.size(),
-			"Dedicated ship uses the generated collision layout without model, lights or sound")
+			and ship._fish_prop == null and ship._galley_heat == null
+			and shapes.size() == ship.deck.floors.size()+ship.deck.solids.size()
+			and ship.get_children().all(func(n): return n is CollisionShape3D or n == ship._station_timer),
+			"Dedicated ship contains only physical deck shapes and the cooking timer")
 	if landing.is_empty():
 		return
 	sailor = Sailing.VisualPlayer.new() if preview else Fixtures.TestPlayer.new()
@@ -193,6 +199,8 @@ func vessel_trial(world: CoastWorld) -> void:
 	operate("anchor_up")
 	check(not ship.is_at_helm(1) and ship.anchored and not ship.can_sleep(1), "No helm, anchor or sleep from the boarding ladder")
 	check(not ship.take_rod(1,0) and not ship.take_rod(1,1), "No taking rods from the ladder")
+	check(not ship.take_glasses(1,0) and not ship.take_glasses(1,1) and not ship.use_galley(1),
+		"No taking binoculars or cooking from the ladder")
 	check(ship.fishing_water_point(ship.to_global(Vector3(-5.42,2.1,-10)), -ship.global_basis.x).is_finite()
 		and not ship.fishing_water_point(ship.to_global(Vector3(0,2.1,0)), ship.global_basis.x).is_finite(),
 		"Cast out from the working deck, not through a bulkhead")
@@ -209,6 +217,8 @@ func vessel_trial(world: CoastWorld) -> void:
 	await shot("03-cubierta", PI, -4)
 	if not walk_aboard([Vector3(0,2.1,-2.84)]): return
 	await shot("04-maquinas", PI, -6)
+	if preview:
+		test_pace()
 	if not walk_aboard([Vector3(0,2.1,7.2)]): return
 	check(ship.is_sheltered(feet()) and not ship.can_sleep(1)
 		and ship.step_on_deck(Vector3(0,2.1,3),Vector2(5,3)).x < 1.01,
@@ -217,6 +227,9 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(ship.carries(1), "F cannot disembark through the engine room walls")
 	if not walk_aboard([Vector3(0,2.1,-10.05),Vector3(2.91,2.1,-10.05),Vector3(2.91,5.6,-3.15)]): return
 	await shot("05-distribuidor", 2.32, -6)
+	if not walk_aboard([Vector3(-2.51,5.6,-3.15), Vector3(-2.51,5.6,-1.5)]): return
+	await cook()
+	if not walk_aboard([Vector3(-2.51,5.6,-3.15)]): return
 	for side in [1.0,-1.0]:
 		if not walk_aboard([Vector3(side*2.51,5.6,-3.15),Vector3(side*2.51,5.6,3.92)]): return
 		await shot("06-camarote" if side > 0 else "07-camarote", PI+side*.12, -14)
@@ -308,6 +321,52 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(not ship.carries(1) and sailor.rowing_boat==null and world.get_sea_walk_depth_at(sailor.position) == 0
 		and ship.can_board_from(sailor.position), "Back on dry boards next to the ladder")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func test_pace() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	sailor._rowing_view_yaw = PI
+	sailor._last_forward_press_time = -1
+	sailor._sprint_double_tap = false
+	Input.action_press("move_forward")
+	var before := feet()
+	sailor._physics_process_impl(.1)
+	var walk := feet().distance_to(before)*10
+	var energy: float = sailor.stats.energy
+	Input.action_press("sprint")
+	before = feet()
+	sailor._last_forward_press_time = -1
+	sailor._physics_process_impl(.1)
+	var run_speed := feet().distance_to(before)*10
+	check(walk > 3.5 and run_speed > walk*1.5 and sailor.is_sprinting and sailor.stats.energy < energy,
+		"Walking and sprinting through the engine room at %.2f / %.2f m/s" % [walk,run_speed])
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	ship.accept_input(1,sailor._boat_local_offset)
+
+func cook() -> void:
+	var fish := "Pez crudo"
+	var meal: String = GameConst.COOKED_FISH[0]
+	var bag: Inventory = sailor.inventory
+	bag.add_item(Item.create(fish,"food",.55,2,24))
+	var raw: int = bag.get_item_count(fish)
+	var cooked: int = bag.get_item_count(meal)
+	operate("galley")
+	check(ship._station_peer==1 and ship._pan_fish and ship._station_timer.time_left>9.8
+		and ship.galley_heat_at(sailor.position)>0 and ship.galley_heat_at(sailor.position+Vector3.UP*3.5)==0
+		and not ship.use_galley(1),"One ten-second pan, heat confined to the cabin deck")
+	if preview:
+		check(ship._galley_heat.visible and ship._fish_prop.visible and ship.frame_station(sailor.camera),
+			"Lit stove with fish on the Gelliswick's own pan")
+		await shot("05-cocina")
+	ship._finish_station()
+	ship._finish_station()
+	check(bag.get_item_count(fish)==raw-1 and bag.get_item_count(meal)==cooked+1
+		and ship.galley_heat_at(sailor.position)==0,"Cook one fish exactly once")
+	operate("galley")
+	if not walk_aboard([Vector3(-2.51,5.6,-3.15)]): return
+	ship._check_station()
+	check(ship._station_peer==0 and bag.get_item_count(fish)==raw-1 and bag.get_item_count(meal)==cooked+1,
+		"Leaving the stove cancels without spending the next fish")
 
 func fishing_trial() -> bool:
 	if not walk_aboard([Vector3(0,2.1,-12.25)]): return false
@@ -412,7 +471,7 @@ func walk_aboard(points: Array) -> bool:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 				sailor._rowing_view_yaw = atan2(-motion.x,-motion.y)
 				Input.action_press("move_forward")
-				sailor._physics_process_impl(1.0/30.0)
+				sailor._physics_process_impl(minf(1.0/60.0,motion.length()/sailor.sprint_speed))
 				Input.action_release("move_forward")
 				ship.accept_input(1,sailor._boat_local_offset)
 			else:
@@ -439,7 +498,7 @@ func operate(action: String) -> void:
 	if preview:
 		var key := InputEventKey.new()
 		key.keycode = {"anchor_up":KEY_G,"anchor_down":KEY_G,"lights_on":KEY_L,"lights_off":KEY_L,
-			"stand":KEY_E,"cabin":KEY_B,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F}[action]
+			"stand":KEY_E,"cabin":KEY_B,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F,"galley":KEY_C}[action]
 		key.physical_keycode = key.keycode
 		key.pressed = true
 		key.shift_pressed = key.keycode == KEY_L
@@ -582,5 +641,5 @@ func shot(label: String, yaw := PI, pitch := 0.0) -> void:
 			ship.simulate(1.0/60.0)
 		ship._process(1.0/60.0)
 		await RenderingServer.frame_post_draw
-	var ok := root.get_texture().get_image().save_png(OUTPUT+label+".png")
+	var ok := root.get_texture().get_image().save_png(output.path_join(label+".png"))
 	check(ok == OK,"Capture "+label)
