@@ -15,6 +15,28 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 		push_error(message)
 
+func check_building_index(manager: SurvivorBotManager) -> void:
+	var village := Village.new()
+	root.add_child(village)
+	manager.world = village
+	var center := Vector3(160, 0, 60)
+	var door := center + Vector3.BACK * 4
+	village._register_wildlife_blocker(center + Vector3.LEFT * 18, 2.0)
+	check(manager._nearest_door_portal(door).is_empty(), "A tree is not a doorway")
+	var index := village._register_wildlife_blocker(center, 6.0)
+	village.wildlife_blockers[index].merge({"house_bounds": Rect2(156, 56, 8, 8),
+		"door_center": door, "door_name": "TestDoor"})
+	check(manager._nearest_door_portal(door).get("blocker") == index and manager._wall_between(center, center + Vector3.LEFT * 6),
+		"Late house registration preserves the global blocker ID and adds the walls")
+	check(manager.CQB.closed_door_muffle(manager, center), "Closed door muffles indoor sounds")
+	village._server_door_states["TestDoor"] = true
+	check(not manager.CQB.closed_door_muffle(manager, center), "Opening a door updates hearing without adding blockers")
+	village.wildlife_blockers = [{"pos": center}, {"pos": door}]
+	check(manager._nearest_door_portal(door).is_empty() and not manager._wall_between(center, center + Vector3.LEFT * 6),
+		"Replacing a same-size layout leaves no ghost portals or walls")
+	manager.world = null
+	village.free()
+
 # Isolate the movement contract on an indexed circular blocker. Exercise both
 # the AI step validator and its normal steering at 20 Hz.
 func check_clearance_escape(village: Village, manager: SurvivorBotManager, actor: Node3D) -> void:
@@ -121,6 +143,7 @@ func check_military_perimeter_escape(manager: SurvivorBotManager) -> void:
 func run() -> void:
 	var manager := SurvivorBotManager.new()
 	root.add_child(manager)
+	check_building_index(manager)
 	for i in range(CityBlock.BUILDINGS.size()):
 		var building: Dictionary = CityBlock.BUILDINGS[i]
 		var origin: Vector3 = CityExpansion.CENTER + building.position

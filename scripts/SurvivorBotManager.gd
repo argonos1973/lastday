@@ -220,9 +220,10 @@ const CLOTHING_PRIORITY := {
 
 var world: Node = null
 var _last_step_block_diag: Dictionary = {}
+var _indexed_blockers: Array = []
+var _indexed_blocker_count := -1
+var _house_blockers_cache: Array[Dictionary] = []
 var _door_portals_cache: Array = []
-var _door_portals_world := 0
-var _door_portals_blockers := -1
 var bots: Dictionary = {} # bot_id -> Dictionary state
 var _pelt_clothing_recipes: Array = []
 var _sync_accum := 0.0
@@ -5462,13 +5463,11 @@ func _is_bot_wolf_protected(b: Dictionary) -> bool:
 		return true
 	if world != null and world.has_method("_is_player_in_house") and world._is_player_in_house(pos):
 		return true
-	if world != null and "wildlife_blockers" in world:
-		var p2 := Vector2(pos.x, pos.z)
-		for blk in world.wildlife_blockers:
-			if blk is Dictionary and (blk as Dictionary).has("house_bounds"):
-				var hb: Rect2 = (blk as Dictionary)["house_bounds"]
-				if hb.grow(-0.4).has_point(p2):
-					return true
+	var p2 := Vector2(pos.x, pos.z)
+	for blk in _house_blockers():
+		var hb: Rect2 = blk.house_bounds
+		if hb.grow(-0.4).has_point(p2):
+			return true
 	return false
 
 # Refugio seguro más cercano (propio refugio, fogata encendida o casa real)
@@ -5530,16 +5529,14 @@ func _nearest_safe_refuge(b: Dictionary, max_dist: float, threat_pos: Vector3 = 
 				var fdir := Vector2(cur.x - fpos.x, cur.z - fpos.z)
 				var foff := fdir.normalized() * fr if fdir.length() > 0.05 else Vector2(fr, 0.0)
 				candidates.append(Vector3(fpos.x + foff.x, fpos.y, fpos.z + foff.y))
-	if world != null and "wildlife_blockers" in world:
-		for blk in world.wildlife_blockers:
-			if blk is Dictionary and (blk as Dictionary).has("house_bounds"):
-				var hb: Rect2 = (blk as Dictionary)["house_bounds"]
-				if failed_roof.is_finite() and hb.has_point(Vector2(failed_roof.x, failed_roof.z)):
-					continue
-				var hc := hb.get_center()
-				if hc.distance_squared_to(Vector2(cur.x, cur.z)) > max_dist * max_dist:
-					continue
-				candidates.append(Vector3(hc.x, _ground_y(hc.x, hc.y), hc.y))
+	for blk in _house_blockers():
+		var hb: Rect2 = blk.house_bounds
+		if failed_roof.is_finite() and hb.has_point(Vector2(failed_roof.x, failed_roof.z)):
+			continue
+		var hc := hb.get_center()
+		if hc.distance_squared_to(Vector2(cur.x, cur.z)) > max_dist * max_dist:
+			continue
+		candidates.append(Vector3(hc.x, _ground_y(hc.x, hc.y), hc.y))
 	var freezing_now := _bot_is_freezing(b)
 	# Candidates score by distance plus a wet-leg penalty, so evaluate
 	# nearest-first and stop once the rest cannot win: the river-leg scan
@@ -9372,12 +9369,11 @@ func _bot_member_role(b: Dictionary) -> String:
 # Punto dentro del rectangulo de una casa registrada (wildlife_blockers) —
 # la cuña de escolta no se usa en interiores, solo en campo abierto.
 func _house_bounds_at(pos: Vector3) -> Rect2:
-	if world != null and "wildlife_blockers" in world:
-		var p2 := Vector2(pos.x, pos.z)
-		for blk in world.wildlife_blockers:
-			if blk is Dictionary and (blk as Dictionary).has("house_bounds") \
-					and ((blk as Dictionary)["house_bounds"] as Rect2).has_point(p2):
-				return (blk as Dictionary)["house_bounds"]
+	var p2 := Vector2(pos.x, pos.z)
+	for blk in _house_blockers():
+		var bounds: Rect2 = blk.house_bounds
+		if bounds.has_point(p2):
+			return bounds
 	return Rect2()
 
 func _pos_in_house_bounds(pos: Vector3) -> bool:
@@ -15720,22 +15716,23 @@ const BOT_PORTAL_HOUSE_EXIT_ALONG := 4.2
 const BOT_PORTAL_ARM_ALONG := 1.55
 const BOT_PORTAL_ARM_ACROSS := 0.82
 
-func _door_portal_defs() -> Array:
-	if world == null or not ("wildlife_blockers" in world):
-		return []
-	var world_id := int(world.get_instance_id())
-	var count := int(world.wildlife_blockers.size())
-	if world_id == _door_portals_world and count == _door_portals_blockers:
-		return _door_portals_cache
-	_door_portals_world = world_id
-	_door_portals_blockers = count
+# The world appends blockers, most of them trees. Index houses and portals
+# together, keeping the original IDs and live dictionaries, not door states.
+func _refresh_building_index() -> void:
+	var blockers: Array = world.wildlife_blockers if world != null and "wildlife_blockers" in world else []
+	if is_same(_indexed_blockers, blockers) and _indexed_blocker_count == blockers.size():
+		return
+	_indexed_blockers = blockers
+	_indexed_blocker_count = blockers.size()
+	_house_blockers_cache.clear()
 	_door_portals_cache.clear()
-	for bi in range(count):
-		var blk = world.wildlife_blockers[bi]
-		if not (blk is Dictionary):
+	for bi in blockers.size():
+		var blk = blockers[bi]
+		if not (blk is Dictionary) or not blk.has("house_bounds"):
 			continue
 		var dblk: Dictionary = blk
-		if not dblk.has("house_bounds") or bool(dblk.get("barn_door_always_open", false)):
+		_house_blockers_cache.append(dblk)
+		if bool(dblk.get("barn_door_always_open", false)):
 			continue
 		var bpos: Vector3 = dblk.get("pos", Vector3.ZERO)
 		var hb: Rect2 = dblk["house_bounds"]
@@ -15756,6 +15753,13 @@ func _door_portal_defs() -> Array:
 			"bounds": hb,
 			"city": int(dblk.get("city_building_index", -1)),
 		})
+
+func _house_blockers() -> Array[Dictionary]:
+	_refresh_building_index()
+	return _house_blockers_cache
+
+func _door_portal_defs() -> Array:
+	_refresh_building_index()
 	return _door_portals_cache
 
 func _nearest_door_portal(cur: Vector3, max_dist: float = 5.6) -> Dictionary:
@@ -15956,12 +15960,11 @@ func _is_city_building_door_open(b_idx: int, door_world: Vector3) -> bool:
 	if "_server_door_states" in world and (world._server_door_states as Dictionary).has(dname):
 		if bool((world._server_door_states as Dictionary)[dname]):
 			return true
-	if "wildlife_blockers" in world:
-		for blk in world.wildlife_blockers:
-			if blk is Dictionary and int((blk as Dictionary).get("city_building_index", -1)) == b_idx:
-				if world.has_method("_check_door_open"):
-					return bool(world._check_door_open((blk as Dictionary).get("door", null), blk))
-				return bool((blk as Dictionary).get("door_open", false))
+	for blk in _house_blockers():
+		if int(blk.get("city_building_index", -1)) == b_idx:
+			if world.has_method("_check_door_open"):
+				return bool(world._check_door_open(blk.get("door", null), blk))
+			return bool(blk.get("door_open", false))
 	return false
 
 # Resuelve el paso exacto de entrada/salida por puertas y de subida/bajada por
@@ -15975,12 +15978,13 @@ func _bot_tent_defs() -> Array:
 	var out: Array = []
 	if world == null:
 		return out
-	for spec in [
+	const MAINLAND_TENTS := [
 		{"key": "_military_tent_pos", "yaw": 35.0},
 		{"key": "_remote_tent_pos", "yaw": 120.0},
 		{"key": "_city_tent_pos", "yaw": 205.0},
 		{"key": "_city_tent2_pos", "yaw": 205.0},
-	]:
+	]
+	for spec in MAINLAND_TENTS:
 		var pos = world.get(str(spec["key"]))
 		if pos is Vector3 and (pos as Vector3) != Vector3.ZERO:
 			out.append({"id": str(spec["key"]), "pos": pos, "yaw": deg_to_rad(float(spec["yaw"]))})
@@ -16015,8 +16019,7 @@ func _bot_tent_world(tent: Dictionary, local: Vector3) -> Vector3:
 # Las tiendas militares son cascaras fisicas rotadas sin nodo Door y sin
 # bloqueador nav: la entrada real es el vano central del frente local z=+6.
 # Apuntar al centro atraviesa los laterales/trasera y terminaba en nav_blocked.
-func _resolve_tent_waypoint(cur: Vector3, goal: Vector3) -> Vector3:
-	var cur_tent := _bot_tent_at(cur, 0.05)
+func _resolve_tent_waypoint(cur: Vector3, goal: Vector3, cur_tent: Dictionary) -> Vector3:
 	var goal_tent := _bot_tent_at(goal, 0.05)
 	if cur_tent.is_empty() and goal_tent.is_empty():
 		return goal
@@ -16091,21 +16094,20 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 	var goal_cb := _find_city_building_for_pos(goal, 0.85)
 	if cur_cb >= 0:
 		return _resolve_city_building_waypoint(b, cur, goal, cur_cb, true, goal_cb == cur_cb)
-	if not _bot_tent_at(cur, 0.05).is_empty():
-		return _resolve_tent_waypoint(cur, goal)
+	var cur_tent := _bot_tent_at(cur, 0.05)
+	if not cur_tent.is_empty():
+		return _resolve_tent_waypoint(cur, goal, cur_tent)
 	var cur_tower := _bot_tower_at(cur, true)
 	var goal_tower := _bot_tower_at(goal, true)
 	if not cur_tower.is_empty():
 		return ElevationRoutes.waypoint(cur, goal, cur_tower["points"],
 			str(goal_tower.get("id", "")) == str(cur_tower["id"]))
-	if world != null and "wildlife_blockers" in world:
-		for blk in world.wildlife_blockers:
-			if not (blk is Dictionary) or not blk.has("house_bounds") \
-					or int(blk.get("city_building_index", -1)) >= 0:
-				continue
-			var interior: Rect2 = (blk["house_bounds"] as Rect2).grow(-0.25)
-			if interior.has_point(Vector2(cur.x, cur.z)):
-				return _resolve_door_approach_goal(b, cur, goal)
+	for blk in _house_blockers():
+		if int(blk.get("city_building_index", -1)) >= 0:
+			continue
+		var interior: Rect2 = (blk.house_bounds as Rect2).grow(-0.25)
+		if interior.has_point(Vector2(cur.x, cur.z)):
+			return _resolve_door_approach_goal(b, cur, goal)
 
 	# Only an actor already outside approaches the destination's entrance.
 	if coast.station_contains(goal):
@@ -16117,7 +16119,7 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 		return _resolve_clock_tower_waypoint(b, cur, goal, false, true)
 	if goal_cb >= 0:
 		return _resolve_city_building_waypoint(b, cur, goal, goal_cb, false, true)
-	var tent_wp := _resolve_tent_waypoint(cur, goal)
+	var tent_wp := _resolve_tent_waypoint(cur, goal, cur_tent)
 	if tent_wp != goal:
 		return tent_wp
 	if not goal_tower.is_empty():
@@ -16424,27 +16426,15 @@ func _resolve_door_approach_goal(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 	# contrario: estando dentro de Casa 8 y yendo a Casa 1, el primer POI de
 	# Casa 1 ganaba y el bot chocaba contra los muros de Casa 8 hasta vetar la
 	# ruta/morir de frio.
-	var blocker_order: Array = []
-	var exit_first := -1
-	for bi in range(world.wildlife_blockers.size()):
-		var ob = world.wildlife_blockers[bi]
-		if not (ob is Dictionary) or not (ob as Dictionary).has("house_bounds"):
-			continue
-		var ohb: Rect2 = (ob as Dictionary)["house_bounds"]
-		var ointerior := ohb.grow(-0.25)
+	var blocker_order := _house_blockers()
+	for bi in blocker_order.size():
+		var ointerior := (blocker_order[bi].house_bounds as Rect2).grow(-0.25)
 		if ointerior.has_point(p_cur) and not ointerior.has_point(p_goal):
-			exit_first = bi
+			if bi > 0:
+				blocker_order = blocker_order.duplicate()
+				blocker_order.push_front(blocker_order.pop_at(bi))
 			break
-	if exit_first >= 0:
-		blocker_order.append(exit_first)
-	for bi in range(world.wildlife_blockers.size()):
-		if bi != exit_first:
-			blocker_order.append(bi)
-	for bi in blocker_order:
-		var blk = world.wildlife_blockers[bi]
-		if not (blk is Dictionary) or not (blk as Dictionary).has("house_bounds"):
-			continue
-		var dblk: Dictionary = blk
+	for dblk in blocker_order:
 		var hb: Rect2 = dblk["house_bounds"]
 		# Use the same boundary both ways: outdoor loot beside a facade
 		# must not become an indoor destination every time the bot exits.
@@ -16531,10 +16521,9 @@ func _building_exterior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 	b["_facade_path"] = []
 	if not _wall_between(cur,goal): return goal
 	var shapes: Array = []
-	if world != null and "wildlife_blockers" in world:
-		for blk in world.wildlife_blockers:
-			if blk is Dictionary and blk.has("house_bounds") and int(blk.get("city_building_index",-1)) < 0:
-				shapes.append({"origin":Vector3.ZERO,"yaw":0.0,"bounds":blk.house_bounds})
+	for blk in _house_blockers():
+		if int(blk.get("city_building_index",-1)) < 0:
+			shapes.append({"origin":Vector3.ZERO,"yaw":0.0,"bounds":blk.house_bounds})
 	for tent in _bot_tent_defs():
 		var half := Vector2(tent.get("half_w",4.5),tent.get("half_d",6.0))
 		shapes.append({"origin":tent.pos, "yaw":tent.yaw, "bounds":Rect2(-half,half*2)})
@@ -16625,20 +16614,16 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 		if _seg2d_crosses_rect_wall(Vector2(la.x, la.z), Vector2(lb.x, lb.z), rect,
 				[{"edge":2,"at":float(tent.get("door_x",0.0)),"half":float(tent.get("gap_half",2.0))}]):
 			return true
-	if world != null and ("wildlife_blockers" in world):
-		for blk in world.wildlife_blockers:
-			if not (blk is Dictionary) or not (blk as Dictionary).has("house_bounds"):
-				continue
-			var dblk: Dictionary = blk
-			# Los edificios de ciudad los evalua el bucle CityBlock de abajo,
-			# que conoce footprint/yaw/puerta reales (city_17 desplaza la suya).
-			if int(dblk.get("city_building_index", -1)) >= 0:
-				continue
-			var hb: Rect2 = dblk["house_bounds"]
-			if not hb.grow(0.6).intersects(seg_rect):
-				continue
-			if _seg2d_crosses_rect_wall(pa, pb, hb, _house_wall_gaps(dblk, hb)):
-				return true
+	for dblk in _house_blockers():
+		# Los edificios de ciudad los evalua el bucle CityBlock de abajo,
+		# que conoce footprint/yaw/puerta reales (city_17 desplaza la suya).
+		if int(dblk.get("city_building_index", -1)) >= 0:
+			continue
+		var hb: Rect2 = dblk["house_bounds"]
+		if not hb.grow(0.6).intersects(seg_rect):
+			continue
+		if _seg2d_crosses_rect_wall(pa, pb, hb, _house_wall_gaps(dblk, hb)):
+			return true
 	for i in range(CityBlock.BUILDINGS.size()):
 		var def: Dictionary = CityBlock.BUILDINGS[i]
 		if not (def.get("position") is Vector3):
@@ -16936,6 +16921,9 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 	var south_guide = world.get("south_nav") if is_instance_valid(world) else null
 	var cur_south := south_guide != null and SouthNavigation.in_corridor(cur)
 	var goal_south := south_guide != null and SouthNavigation.in_corridor(goal)
+	if cur_south != goal_south and SouthNavigation.shares_valley_coast(cur, goal):
+		cur_south = false
+		goal_south = false
 	if goal_south and not cur_south:
 		goal = SouthNavigation.gateway(cur,true)
 	# Ownership follows the physical corridor, not the small delivery radius.
@@ -18099,8 +18087,8 @@ func _bot_hot_room_exit(cur: Vector3, fire: Vector3) -> Vector3:
 		return Vector3.INF
 	if world.has_method("_is_player_in_house") and not world._is_player_in_house(cur):
 		return Vector3.INF
-	for blk in world.wildlife_blockers:
-		if not (blk is Dictionary) or not blk.has("door_center") or not blk.has("door_out_dir"):
+	for blk in _house_blockers():
+		if not blk.has("door_center") or not blk.has("door_out_dir"):
 			continue
 		var room: Rect2 = blk.get("house_bounds", Rect2())
 		if not room.has_point(Vector2(cur.x, cur.z)) or not room.has_point(Vector2(fire.x, fire.z)):

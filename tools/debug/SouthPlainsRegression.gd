@@ -404,6 +404,15 @@ func _travel(world: World) -> void:
 	var farm := Vector3(73,0,819)
 	var lake := world.west_terrain.road_at(-4168)
 	var quay: Vector3 = world.east_boats.eastfish.find_exit_position().position
+	# Walk both ways between the van's drop-off and the southern beach.
+	# A path via the farm also ends at the right place, over a kilometre later.
+	var road := Vector3(476.35,0,1142.27)
+	var beach := Vector3(495+world.Coast.shore_shift(1140),0,1140)
+	for leg in [[road,beach,"road_beach"],[beach,road,"beach_road"]]:
+		var path := world.find_path_tamed_wolf(leg[0],leg[1])
+		check(not path.is_empty() and path.back().distance_to(leg[1])<3 and
+			path.all(func(p: Vector3): return p.distance_to(road)<50),"Local companion route "+leg[2])
+		await _check_bot_travel(world,leg[0],leg[1],leg[2],300)
 	var tests := [
 		[Roads.POINT,quay,"salinas_out",1600],
 		[quay,Roads.POINT,"salinas_back",1600],

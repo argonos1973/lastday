@@ -7,8 +7,6 @@ class Arena extends Node3D:
 		return _depleted_action_ids.has(id)
 class Manager extends "res://scripts/SurvivorBotManager.gd":
 	func _ensure_world_action_caches() -> void: pass
-class Action extends Node3D:
-	var action_type := "eat_food"
 class Enemy extends Node3D:
 	var is_dead := false
 var errors := 0
@@ -25,10 +23,14 @@ func run():
 	manager.world = world
 	var proxy := Node3D.new()
 	world.add_child(proxy)
-	var blocked := Action.new()
+	var blocked := WorldAction.new()
+	blocked.action_id = "blocked"
+	blocked.action_type = "eat_food"
 	world.add_child(blocked)
 	blocked.position = Vector3(3,0,0)
-	var accessible := Action.new()
+	var accessible := WorldAction.new()
+	accessible.action_id = "accessible"
+	accessible.action_type = "eat_food"
 	world.add_child(accessible)
 	accessible.position = Vector3(30,0,0)
 	world.world_actions_by_id = {"blocked":blocked,"accessible":accessible}

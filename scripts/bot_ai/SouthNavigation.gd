@@ -16,6 +16,11 @@ static func _on_pier(p: Vector3) -> bool:
 static func in_corridor(p: Vector3) -> bool:
 	return Roads.in_corridor(p) or _on_pier(p)
 
+static func shares_valley_coast(a: Vector3, b: Vector3) -> bool:
+	# The eastern arm of the farm road overlaps the valley and shore grids.
+	# A walk between them needs neither a detour to FARM nor a new road node.
+	return minf(a.x,b.x) >= Roads.DUNES.x and maxf(a.z,b.z) <= GameConst.WORLD_LIMIT_Z
+
 static func gateway(other: Vector3, entering := false) -> Vector3:
 	# Aim beyond the handoff when arriving from the old grid. On return
 	# the first waypoint is already back on the old, survey-backed road.

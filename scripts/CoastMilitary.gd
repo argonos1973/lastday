@@ -31,6 +31,7 @@ const HELIPAD_YAW := -PI / 2.0
 const HELIPAD_CLEARANCE := Rect2(HELIPAD.x - 10.0, HELIPAD.z - 10.0, 20.0, 20.0)
 
 static var _cover_clearances: Array[Rect2]=[]
+static var _tents: Array=[]
 
 static func ground_cover_clearances() -> Array[Rect2]:
 	if not _cover_clearances.is_empty():
@@ -68,6 +69,9 @@ static func loot_approach(id: String, pos: Vector3) -> Vector3:
 	return pos
 
 static func tents() -> Array:
+	# Shelter and doorway tests share the fixed island survey, not loot state.
+	if not _tents.is_empty():
+		return _tents
 	var result: Array=[]
 	for site: Dictionary in sites():
 		var large:=str(site.id)=="cay_base"
@@ -75,7 +79,11 @@ static func tents() -> Array:
 			var p: Array=site.tents[i]
 			result.append({"id":str(site.id)+"_tent_%d"%i,"pos":site.origin+Vector3(p[0],p[1],p[2]),
 				"yaw":float(p[3]),"large":large,"index":i})
-	return result
+	for tent: Dictionary in result:
+		tent.make_read_only()
+	result.make_read_only()
+	_tents=result
+	return _tents
 
 static func inside_shelter(pos: Vector3) -> bool:
 	var depot_local: Vector3=pos-DEPOT.pos

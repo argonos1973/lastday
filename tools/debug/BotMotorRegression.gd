@@ -9,6 +9,7 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var local := "--senda" in args and "--local" in args
 	var world := await generate_world(World.new(),not local)
+	check_ground_fleet(world)
 	var mgr := LocalManager.new()
 	world.add_child(mgr)
 	world.survivor_bot_mgr = mgr
@@ -126,8 +127,12 @@ func _check_admission(mgr: SurvivorBotManager, b: Dictionary, other: Dictionary,
 
 func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> void:
 	var goals := {
-		"senda_1":Vector3(9,0,455),"vega_1":world.west_terrain.road_at(-1536),
-		"jeep_1":South.Roads.STOPS[0],"vega_2":Vector3(-22,0,180),"senda_2":Vector3(9,0,-188)
+		"senda_1":Vector3(9,0,455),"senda_2":Vector3(9,0,-188),
+		"senda_3":South.Roads.AIRPORT[-3],"senda_4":South.Roads.RING[13],
+		"jeep_1":South.Roads.STOPS[0],"jeep_2":Vector3(9,0,425),
+		"jeep_3":South.Roads.EAST[14],"jeep_4":South.Roads.CAUSEWAY[3],
+		"vega_1":world.west_terrain.road_at(-1536),"vega_2":Vector3(-22,0,180),
+		"vega_3":world.west_terrain.road_at(-3312),"vega_4":South.Roads.EAST[6],"vega_5":South.Roads.WEST[13]
 	}
 	for id in world.ground_vehicles:
 		var car: Truck = world.ground_vehicles[id]
@@ -135,15 +140,24 @@ func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> vo
 			continue
 		var bay := car.global_position
 		var exit := car._exit_point()
-		var goal: Vector3 = goals.get(id,Vector3(9,0,425) if bay.z<736 else Vector3(65,0,1029))
+		if West.contains(bay) or South.Roads.in_corridor(bay):
+			check(car.at_depot() and car._support(car.global_transform,true).origin.distance_to(bay)<.01,
+				"Dry, level parking at a fuel stop: "+id)
+		if South.Roads.in_corridor(bay):
+			# The nose can overhang a curved lane even with all four tyres off it.
+			for x in [-1,1]:
+				for z in [-1,1]:
+					var corner := car.to_global(Vector3(x*car._half_size.x,0,z*car._half_size.y)*car.UNIT)
+					check(South.Roads.shoulder(corner)>.2,"Park clear of the road: "+id)
+		var goal: Vector3 = goals[id]
 		var trip := mgr.flight_travel._road.plan(car,bay,goal)
 		check(not trip.is_empty() and exit.is_finite(),"Reach the road from bay "+id)
 		if trip.is_empty() or not exit.is_finite():
 			continue
 		b.proxy.global_position = exit
 		check(car.reserve_for_bot(b.bot_id) and car.try_board(b.bot_id),"Board at "+id)
-		# The second parking turn used to drift into the facade of city_16.
-		for leg in (4 if id=="vega_5" else 2):
+		# Check repeated parking against the original kerb, not the last stop.
+		for leg in (4 if id=="jeep_2" else 2):
 			if leg==2:
 				trip = mgr.flight_travel._road.plan(car,car.position,goal)
 				check(not trip.is_empty(),"Leave the same bay a second time")

@@ -10,9 +10,12 @@ accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 | 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 2 | 820 + 80 L |
 | Cessna 172 | Aeropuerto de La Vega | 4 | 159 + 18 L |
 | 2 Humvees | Parque al este de los hangares de Lince | 4 en cabina + 1 artillero | 95 + 16 L |
-| 5 pickups Vega | Aserradero de Valdebruma `(-1863,178)`, pueblo y tres en Ciudad | 4 | 68 + 12 L |
-| 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo y dos en Ciudad | 2 | 74 + 12 L |
-| 4 Jeep Willys | Surtidor de La Ferrera `(-4126,2472)` y tres en Ciudad | 3 | 57 + 10 L |
+| 5 pickups Vega | Aserradero de Valdebruma `(-1863,178)`, pueblo, central de la presa, Ventorro y Puerto | 4 | 68 + 12 L |
+| 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo, aeropuerto de La Vega y La Sauceda | 2 | 74 + 12 L |
+| 4 Jeep Willys | Surtidor de La Ferrera `(-4126,2472)`, entrada norte de Ciudad `(-1.5,648.5)`, Los Llanos y Junquera | 3 | 57 + 10 L |
+
+En Ciudad solo empiezan el Jeep y la Senda del taller. No hay un l&iacute;mite
+de circulaci&oacute;n: los jugadores y los bots pueden traer otros coches.
 
 **F** junto a una puerta permite subir. El primero conduce o pilota;
 los dem&aacute;s ocupan las plazas libres. Espera a que se detenga el

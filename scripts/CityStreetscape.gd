@@ -7,12 +7,10 @@ const PLAZA_SIZE := Vector2(20,18)
 const NS_LANES := [-40.0, 0.0, 64.0, 104.0]
 const EW_LANES := [-40.0, 0.0, 96.0, 136.0]
 const COURTYARD_BIRCHES := [Vector3(-28,0,-27), Vector3(28,0,26), Vector3(-29,0,22), Vector3(28,0,-26)]
-# Reverse-park between the trees, nose towards the avenue, clear of the pavement.
+# Only the northern Jeep parks on the street. The other city vehicle is the
+# Senda at the workshop (VehicleService.CITY), registered separately by Main.
 const PARKING := [
- ["jeep_2", Vector3(-10.5,0,-31.5), -PI*.5], ["senda_3", Vector3(10.5,0,31.5), PI*.5],
- ["jeep_3", Vector3(53.5,0,-31.5), -PI*.5], ["vega_3", Vector3(74.5,0,40.5), PI*.5],
- ["vega_4", Vector3(-10.5,0,67.5), -PI*.5], ["jeep_4", Vector3(10.5,0,121.5), PI*.5],
- ["senda_4", Vector3(53.5,0,67.5), -PI*.5], ["vega_5", Vector3(74.5,0,122.5), PI*.5],
+ ["jeep_2", Vector3(-10.5,0,-31.5), -PI*.5],
 ]
 const APOCALYPSE_KIT := "res://assets/external/quaternius_zombie_apocalypse/Environment/glTF/"
 const STREET_LAMP_MODEL := "res://assets/models/environment/city/props/street_lamp_01.glb"

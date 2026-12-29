@@ -9422,6 +9422,7 @@ func _create_map() -> void:
 	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_1",VehicleService.MILL,-PI/2)
 	_register_vehicle(Willys.new(),ground_vehicles,"jeep_1",SouthSites.MILL_DEPOT+Vector3.LEFT*10,0)
 	_spawn_parked_vehicles()
+	_spawn_roadside_vehicles()
 	_finish_spawn_zones()
 	if not is_server:
 		_west_landscape = WestLandscape.new()
@@ -19137,6 +19138,18 @@ func _spawn_parked_vehicles() -> void:
 		point.y = RiverTerrain.DRY_HEIGHT
 		_register_vehicle(car,ground_vehicles,id,point,bay[2])
 
+func _spawn_roadside_vehicles() -> void:
+	# One vehicle per rural service stop. Keep the original save and RPC IDs;
+	# a saved position takes precedence over the initial bay.
+	const TURNOUT := Vector3(-12,0,-12)
+	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_3",SouthSites.FIELD_DEPOT+Vector3.FORWARD*10,0)
+	_register_vehicle(Willys.new(),ground_vehicles,"jeep_3",SouthRoutes.PRAIRIE+Vector3(-18,0,9),0)
+	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_3",WestTerrain.POWER+Vector3(-32,0,11),0)
+	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_4",SouthRoutes.STOPS[1]+TURNOUT,PI)
+	_register_vehicle(Willys.new(),ground_vehicles,"jeep_4",SouthRoutes.MARSH+TURNOUT,-PI/2)
+	_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_4",SouthRoutes.STOPS[5]+TURNOUT,PI)
+	_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_5",SouthRoutes.STOPS[0]+TURNOUT,-PI/2)
+
 func _register_vehicle(vehicle: Helicopter, fleet: Dictionary, id: String, pad: Vector3, yaw: float) -> void:
 	vehicle.boat_id = id
 	# Godot routes RPCs by node path. Keep RescueHelicopter for old peers.
@@ -24480,14 +24493,16 @@ func find_path_tamed_wolf(start: Vector3, goal: Vector3) -> Array:
 	const CoastNav = preload("res://scripts/bot_ai/BotCoastNavigation.gd")
 	if NorthPass.under_rock(goal):
 		return []
-	if south_nav != null and (SouthGuide.in_corridor(start) or SouthGuide.in_corridor(goal)):
-		if SouthGuide.in_corridor(start) and SouthGuide.in_corridor(goal):
+	if south_nav != null:
+		var from_south := SouthGuide.in_corridor(start)
+		var to_south := SouthGuide.in_corridor(goal)
+		if from_south and to_south:
 			return south_nav.find_path(start,goal)
-		if SouthGuide.in_corridor(start):
-			var junction := SouthGuide.gateway(goal)
-			return _join_paths(south_nav.find_path(start,junction),find_path_tamed_wolf(junction,goal))
-		var junction := SouthGuide.gateway(start)
-		return _join_paths(find_path_tamed_wolf(start,junction),south_nav.find_path(junction,goal))
+		if from_south != to_south and not SouthGuide.shares_valley_coast(start,goal):
+			var junction := SouthGuide.gateway(goal if from_south else start)
+			if from_south:
+				return _join_paths(south_nav.find_path(start,junction),find_path_tamed_wolf(junction,goal))
+			return _join_paths(find_path_tamed_wolf(start,junction),south_nav.find_path(junction,goal))
 	if north_nav != null and NorthGuide.in_network(start) and NorthGuide.in_network(goal):
 		var path: Array = north_nav.find_path(start,goal)
 		if not path.is_empty():

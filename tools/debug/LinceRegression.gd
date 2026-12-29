@@ -14,7 +14,8 @@ func run() -> void:
 	world.survivor_bot_mgr = mgr
 	mgr.world = world
 	mgr.set_process(false)
-	check(world.has_node("BaseLince") and world.helicopters.size()==7 and world.ground_vehicles.size()==15, "Missing base or fleet")
+	check(world.has_node("BaseLince") and world.helicopters.size()==7, "Missing base or aircraft")
+	check_ground_fleet(world)
 	if failures == 0:
 		for vehicle in world.helicopters.values()+world.ground_vehicles.values():
 			vehicle.set_physics_process(false)

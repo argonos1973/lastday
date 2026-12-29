@@ -220,16 +220,14 @@ static func closed_door_muffle(mgr, inside_pos: Vector3) -> bool:
 	var cb: int = mgr._find_city_building_for_pos(inside_pos, 0.4)
 	if cb >= 0:
 		return not mgr._is_city_building_door_open(cb, Vector3.INF)
-	if "wildlife_blockers" in world:
-		for blk in world.wildlife_blockers:
-			if not (blk is Dictionary) or not (blk as Dictionary).has("house_bounds") \
-					or int((blk as Dictionary).get("city_building_index", -1)) >= 0:
-				continue
-			var hb: Rect2 = (blk as Dictionary)["house_bounds"]
-			if hb.grow(0.3).has_point(Vector2(inside_pos.x, inside_pos.z)):
-				if world.has_method("_check_door_open"):
-					return not bool(world._check_door_open((blk as Dictionary).get("door", null), blk))
-				return not bool((blk as Dictionary).get("door_open", false))
+	for blk: Dictionary in mgr._house_blockers():
+		if int(blk.get("city_building_index", -1)) >= 0:
+			continue
+		var hb: Rect2 = blk.house_bounds
+		if hb.grow(0.3).has_point(Vector2(inside_pos.x, inside_pos.z)):
+			if world.has_method("_check_door_open"):
+				return not bool(world._check_door_open(blk.get("door", null), blk))
+			return not bool(blk.get("door_open", false))
 	return false
 
 # Radio efectivo de escucha: el radio base del evento/sentido multiplicado

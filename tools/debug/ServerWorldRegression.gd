@@ -25,6 +25,19 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error(label)
 
+func check_ground_fleet(world: World) -> void:
+	var fleet := ["humvee_1", "humvee_2", "jeep_1", "jeep_2", "jeep_3", "jeep_4", "senda_1", "senda_2",
+		"senda_3", "senda_4", "vega_1", "vega_2", "vega_3", "vega_4", "vega_5"]
+	check(world.ground_vehicles.size() == fleet.size() and world.ground_vehicles.has_all(fleet), "Fifteen ground vehicles with stable IDs")
+	# The workshop is inside the ring but not part of the street parking list.
+	var city_cars := {}
+	for car in world.ground_vehicles.values():
+		var offset: Vector3 = car.global_position - world.CityExpansion.CENTER
+		if world.CityExpansion.ROAD_RING.has_point(Vector2(offset.x, offset.z)):
+			city_cars[car.boat_id] = Vector2(car.global_position.x, car.global_position.z)
+	check(city_cars == {"jeep_2": Vector2(-1.5, 648.5), "senda_1": Vector2(111, 784)},
+		"Only the northern Jeep and workshop Senda start in Ciudad: " + str(city_cars))
+
 func check_presentation(world: World, phase: String) -> void:
 	var visuals := world.find_children("*", "VisualInstance3D", true, false)
 	var sounds := world.find_children("*", "AudioStreamPlayer3D", true, false)
@@ -144,8 +157,7 @@ func run() -> void:
 			if tree.has("id"):
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
 	check(world.helicopters.size() == 7 and world.helicopters.has("cessna_1"), "Missing aircraft")
-	check(world.ground_vehicles.size() == 15 and world.ground_vehicles.has("senda_1") and world.ground_vehicles.has("jeep_1") \
-		and world.ground_vehicles.has("vega_1"), "Missing motor pool or civilian fleet")
+	check_ground_fleet(world)
 	for vehicle in [world.lake_rowboat] + world.east_boats.values() + world.helicopters.values() + world.ground_vehicles.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")
