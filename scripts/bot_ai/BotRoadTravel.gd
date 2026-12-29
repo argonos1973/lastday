@@ -1,5 +1,5 @@
 extends RefCounted
-## Military motor transport shares the pilot/visit/save contract with flights.
+## Ground transport shares the pilot/visit/save contract with flights.
 ## Only the centreline and steering are road-specific. No footpath through a
 ## building, mine gallery or jetty is a valid shortcut for four wheels.
 const Pass = preload("res://scripts/NorthPass.gd")
@@ -11,9 +11,15 @@ const West = preload("res://scripts/WestTerrain.gd")
 const Transmission = preload("res://scripts/RoadTransmission.gd")
 const BOARD_RANGE := 115.0
 const MIN_TRIP := 155.0
+const MAX_SECONDS := 230.0
+const FUEL_PER_SECOND := .062
 const CRUISE := 9.5
 const BRAKE := Vector4(0,0,0,1)
+const TURN_ARCS := 5
+const TURN_SPEED := 2.4
 var _roads := AStar2D.new()
+var _stops := {}
+var _bay_exits := {}
 
 static func _flat(p: Vector3) -> Vector2:
 	return Vector2(p.x,p.z)
@@ -26,7 +32,8 @@ func _district(world, lines: Array) -> void:
 			var spot := _flat(bay[1])
 			if absf(spot.x-x) > 11:
 				continue
-			lines.append([center+spot,center+Vector2(x,spot.y)])
+			_bay_exits[center+spot] = center+Vector2(x,spot.y)
+			lines.append([center+spot,_bay_exits[center+spot]])
 			if spot.y not in junctions:
 				junctions.append(spot.y)
 		junctions.sort()
@@ -59,6 +66,7 @@ func _build(world) -> void:
 	for i in Base.PARKING.size():
 		var bay := _flat(Base.parking(i))
 		lane.append(Vector2(bay.x,cross))
+		_bay_exits[bay] = lane.back()
 		lines.append([bay,lane.back()])
 	lines.append(lane)
 	_district(world,lines)
@@ -85,16 +93,34 @@ func _build(world) -> void:
 					_roads.connect_points(previous,id)
 				previous = id
 
-func plan(truck, start: Vector3, goal: Vector3) -> Dictionary:
+func _stop(point: Vector2) -> int:
+	# Only the graph is fixed. Never cache the car, its fuel or a survival check.
+	if not _stops.has(point):
+		if _stops.size() >= 1024:
+			_stops.clear()
+		_stops[point] = _roads.get_closest_point(point)
+	return _stops[point]
+
+func plan(truck, start: Vector3, goal: Vector3, report: Dictionary = {}) -> Dictionary:
 	var at := _flat(truck.global_position)
+	# Aim for the original bay, not the previous braking point. Otherwise the
+	# parked car drifts towards the nearest wall on each successive trip.
+	var bay := _flat(truck.parking_bay)
+	if at.distance_squared_to(bay) < 9.0:
+		at = bay
 	var end := _flat(goal)
 	var walk := start.distance_to(truck.global_position)
-	if walk > BOARD_RANGE or at.distance_to(end) < MIN_TRIP:
+	var direct := at.distance_to(end)
+	if walk > BOARD_RANGE or direct < MIN_TRIP or direct > MAX_SECONDS * CRUISE:
 		return {}
 	if _roads.get_point_count() == 0:
 		_build(truck.world)
-	var from := _roads.get_closest_point(at)
-	var to := _roads.get_closest_point(end)
+	var from := _stop(at)
+	var to := _stop(end)
+	# A bay is a valid origin, not a drop-off. Another car can be parked there.
+	var spot := _roads.get_point_position(to)
+	if _bay_exits.has(spot):
+		to = _stop(_bay_exits[spot])
 	var approach := at.distance_to(_roads.get_point_position(from))
 	if approach > 18 or end.distance_to(_roads.get_point_position(to)) > 72:
 		return {}
@@ -104,7 +130,7 @@ func plan(truck, start: Vector3, goal: Vector3) -> Dictionary:
 	if approach > 8:
 		# Leave the bay before turning along the road, not across a tree row.
 		path.insert(0,at)
-	else:
+	elif approach > 3.0 or not _bay_exits.has(path[0]):
 		path[0] = at
 	# Stop a turning radius past the mine junction. That leaves the tail
 	# room to swing into the clear access lane, not into the trees beside it.
@@ -122,13 +148,21 @@ func plan(truck, start: Vector3, goal: Vector3) -> Dictionary:
 		# through the perimeter makes the nearest mine look like a short walk.
 		on_foot = minf(start.distance_to(Base.EAST)+Base.EAST.distance_to(goal),
 			start.distance_to(Base.WEST)+Base.WEST.distance_to(goal))
-	if time >= on_foot/4.0 or time > 230.0:
-		return {}
 	# Budget a low-gear return, including time spent manoeuvring on the apron.
 	var cost: float = time + distance/truck.REVERSE + walk/3.5 + 12.0
-	if truck.fuel < cost*.062 and not truck.at_depot():
+	var saving := on_foot/4.0 - time
+	if not report.is_empty():
+		report.merge({"road_m":roundi(distance),"walk_m":roundi(walk),"drive_s":roundi(time),
+			"foot_s":roundi(on_foot/4.0),"fuel_needed":snappedf(cost*FUEL_PER_SECOND,.1)})
+	if saving <= 0.0 or time > MAX_SECONDS:
+		if not report.is_empty():
+			report.reason = "walk_faster" if saving <= 0.0 else "too_long"
 		return {}
-	return {"road":path,"cost":cost,"time":time,"portal":portal}
+	if truck.fuel < cost*FUEL_PER_SECOND and not truck.at_depot():
+		if not report.is_empty():
+			report.reason = "fuel"
+		return {}
+	return {"road":path,"cost":cost,"time":time,"saving":saving,"portal":portal}
 
 static func begin(truck, trip: Dictionary) -> bool:
 	var path: PackedVector2Array = trip.road
@@ -138,16 +172,69 @@ static func begin(truck, trip: Dictionary) -> bool:
 		return false
 	var heading := _flat(-truck.global_basis.z)
 	var course := (path[index]-path[index-step]).normalized()
+	trip.erase("turn_from")
 	trip.reverse = heading.dot(course) < 0
-	# Back into the open apron, then turn forward onto the pass. Elsewhere
-	# keep to the single track instead of turning blindly into forest.
+	# The mine and the garage have their own reversing manoeuvres.
 	if trip.reverse and trip.returning and trip.get("portal",false):
 		trip.shunt = course
+	elif trip.reverse and not Base.inside(truck.global_position.x,truck.global_position.z):
+		_start_turn(truck,trip)
 	trip.next = index
 	trip.stage = "drive"
 	trip.stage_age = 0.0
 	trip.stopped = 0.0
 	return true
+
+# Alternating equal arcs reverse the heading at the same point. Check both
+# sides first; the actual turn still uses the gearbox, brakes and wheel contacts.
+static func _start_turn(truck, trip: Dictionary) -> void:
+	truck._trees.refresh(truck.world,truck.global_position)
+	# At a dead end the clear half of the road is often behind us.
+	for first in [1.0,-1.0]:
+		for side in [1.0,-1.0]:
+			if _turn_clear(truck,side,first):
+				trip.erase("turn_from")
+				trip.turn = {"yaw":truck.rotation.y,"side":side,"gear":first,"arc":1}
+				return
+	# A return can leave the nose against a wall or between the bay trees.
+	# Reverse out, then check for turning space again on the carriageway.
+	trip.turn_from = _flat(truck.global_position)
+
+static func _turn_clear(truck, side: float, first: float) -> bool:
+	var pose: Transform3D = truck.global_transform
+	var step := PI / (TURN_ARCS * 6)
+	var chord: float = first * 2.0 * truck._wheelbase / truck.STEER_LIMIT * sin(step*.5)
+	var rot := Basis(Vector3.UP,side*step)
+	for arc in TURN_ARCS:
+		for i in 6:
+			var old := pose.basis.z
+			pose.basis = rot * pose.basis
+			pose.origin -= (old+pose.basis.z).normalized() * chord
+			pose = truck._support(pose,true)
+			if pose == Transform3D() or truck.road_blocked(pose,Vector3.ZERO) or truck._pedestrian_blocked(pose):
+				return false
+		chord = -chord
+	return true
+
+static func _turn(truck, trip: Dictionary, speed: float, delta: float) -> void:
+	var turn: Dictionary = trip.turn
+	var yaw: float = turn.yaw + turn.side * turn.arc * PI / TURN_ARCS
+	var gap: float = turn.side * angle_difference(truck.rotation.y,yaw) * truck._wheelbase / truck.STEER_LIMIT
+	var gear: float = turn.gear
+	var lock: float = turn.side * gear
+	var brake := gap <= .04 + speed*speed/(2.0*Transmission.BRAKE) + speed*delta*.5
+	if truck.landed:
+		if brake:
+			turn.arc += 1
+			turn.gear = -gear
+			if turn.arc > TURN_ARCS:
+				trip.erase("turn")
+				trip.reverse = false
+		elif absf(truck._turn-lock*truck.STEER_LIMIT) > .01:
+			brake = true
+	var limit: float = truck.gearbox.top_speed if gear > 0 else truck.REVERSE
+	var pedal := clampf(TURN_SPEED-speed,TURN_SPEED/limit,1.0)
+	truck.accept_input(truck.occupant,Vector4(gear*pedal,lock,0,float(brake)))
 
 static func drive(truck, trip: Dictionary, delta: float) -> void:
 	var path: PackedVector2Array = trip.road
@@ -156,6 +243,22 @@ static func drive(truck, trip: Dictionary, delta: float) -> void:
 	var at := _flat(truck.global_position)
 	var i := int(trip.next)
 	var speed: float = truck.velocity.length()
+	if trip.has("turn"):
+		_turn(truck,trip,speed,delta)
+		trip.stopped = float(trip.stopped)+delta if speed < .3 else 0.0
+		return
+	if trip.has("turn_from") and at.distance_to(path[end]) > 2.0*truck._wheelbase:
+		# If the whole apron is blocked, use the normal obstruction timeout.
+		# Never follow the entire highway backwards looking for an opening.
+		if at.distance_to(path[-1 if trip.returning else 0]) > 3.0*truck._wheelbase:
+			truck.accept_input(truck.occupant,BRAKE)
+			trip.stopped = float(trip.stopped)+delta if truck.landed else 0.0
+			return
+		if not truck._wading and at.distance_to(trip.turn_from) >= truck._wheelbase:
+			truck.accept_input(truck.occupant,BRAKE)
+			if truck.landed:
+				_start_turn(truck,trip)
+			return
 	if trip.has("shunt"):
 		var facing := _flat(-truck.global_basis.z)
 		var direction: Vector2 = trip.shunt
@@ -174,6 +277,10 @@ static func drive(truck, trip: Dictionary, delta: float) -> void:
 		# at Lince's acute east junction and sends the bonnet into the pines.
 		var angle := absf((path[i]-path[i-step]).angle_to(path[i+step]-path[i]))
 		var lead: float = truck._wheelbase/truck.STEER_LIMIT*tan(angle*.5)+speed*.15
+		# The first avenue has a tree row just beyond the junction. Start
+		# steering earlier here, not at the tighter corners with signals.
+		if angle > 1.4 and path[i].y == City.ORIGIN.z+City.EW_LANES[0]:
+			lead += speed*.15
 		if at.distance_to(path[i]) > clampf(lead,5,16):
 			break
 		# A returned truck faces the garage. Reverse up its own bay and

@@ -337,8 +337,15 @@ func _initialize() -> void:
 
 	await _verify_pickup_and_parity(mgr)
 	await _verify_reload_interruptions(mgr, p4, t4, b4)
+	# A carcass can be removed before either delayed round is released.
+	var before := int(mgr.world.shots)
+	mgr._bot_fire_rifle_at(b4, t4, 20.0, "Fusil de asalto")
+	t4.free()
+	await create_timer(.25).timeout
+	check(mgr.world.shots == before + 1 and int(mgr._bot_gun_ammo(p4).m4_magazine) == 3,
+		"retirar la presa cancela las dos balas pendientes")
 	_verify_vest_pickups(mgr)
-	p1.free(); p2.free(); p3.free(); p4.free(); p5.free(); t4.free(); t5.free()
+	p1.free(); p2.free(); p3.free(); p4.free(); p5.free(); t5.free()
 	mgr.world.free()
 	mgr.free()
 	if failures == 0:

@@ -2015,7 +2015,7 @@ func _broadcast_bots() -> void:
 					bool(b["torch_lit"]), bool(b["flashlight_on"]), b["clothing_colors"], _bot_back_items_sync(b),
 					net.players[bot_id].get("bleeding", 0.0)
 				)
-	if (net == null or not net.is_connected) and world.has_method("_update_remote_players"):
+	if (net == null or (not net.is_connected and not net.is_dedicated_server)) and world.has_method("_update_remote_players"):
 		world._update_remote_players()
 
 func _tick_bot_condition_audio(b: Dictionary, delta: float) -> void:
@@ -4255,6 +4255,7 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 	var expedition := _bot_can_expedition(b)
 	var river_port := boat_travel.river_destination(self, b) if expedition else 0
 	var flight_pad := flight_travel.expedition_pad(self, b) if expedition else Vector3.INF
+	var cars := flight_travel.expedition_cars(self, b, proxy.global_position) if expedition else []
 	var region_counts: Dictionary = mem.get("exploration_regions", {})
 	# Visits that actually count against the beach/island bonus: coastal
 	# military tents live in the same x-band regions, so region counts would
@@ -4292,9 +4293,6 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			var western := West.contains(pp)
 			var by_air := western and West.helipad_near(pp).is_finite() \
 				and flight_travel.can_reach_from_pad(self,b,flight_pad,pp)
-			if western and not by_air and (landing == 0 or landing != river_port) \
-					and pp.distance_to(proxy.global_position) > BoatTravel.River.ACCESS_RADIUS:
-				continue
 			var island := BoatTravel.Navigation.island_at(pp)
 			# All POIs on an island share boarding and provisions checks. Do
 			# not repeat the physics exit search for every tent in a single pick.
@@ -4319,6 +4317,10 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 			if not only_kinds.is_empty() and not only_kinds.has(kind):
 				continue
 			if avoid_kinds.has(kind):
+				continue
+			var saved_seconds := flight_travel.drive_saving(self,b,cars,pp) if not cars.is_empty() and island == 0 else 0.0
+			if western and not by_air and saved_seconds <= 0.0 and (landing == 0 or landing != river_port) \
+					and pp.distance_to(proxy.global_position) > BoatTravel.River.ACCESS_RADIUS:
 				continue
 			var w := 1.0
 			if hostile:
@@ -4372,6 +4374,10 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 					score -= 180.0
 					break # one occupied sector, not a penalty per squad member
 			if expedition:
+				# A road trip competes with the other expeditions only if the
+				# drive (including both walks) beats travelling there on foot.
+				if saved_seconds > 0.0 and not visited.has(pid):
+					score += minf(600.0, 6.0 * saved_seconds)
 				if river_port != 0 and int(p.get("river_port", 0)) == river_port and not visited.has(pid):
 					score += 650.0
 				score += 600.0 / (1.0 + float(region_counts.get(_exploration_region(pp), 0)))
@@ -4380,7 +4386,8 @@ func _ai_pick_poi(b: Dictionary, only_kinds: Array, avoid_kinds: Array, jitter: 
 				if flight_pad.is_finite() and island > 0 and not visited.has(pid):
 					# From an airfield the nearest unexplored island is a direct
 					# expedition, not a detour to the beach to look for a boat.
-					score += maxf(180.0, 800.0 - flight_pad.distance_to(pp) * .42) / (1.0 + island_stops)
+					var to_island := proxy.global_position.distance_to(flight_pad) + flight_pad.distance_to(pp)
+					score += maxf(180.0, 800.0 - to_island * .42) / (1.0 + island_stops)
 				elif by_air and island_stops > 0 and not visited.has(pid):
 					# Rotate inland after an island visit instead of looping along the coast.
 					score += maxf(420.0, 800.0 - flight_pad.distance_to(pp) * .13)
@@ -8088,13 +8095,23 @@ func _bot_fire_rifle_at(b: Dictionary, target: Node3D, dmg: float, weapon := "")
 		return
 	if burst_rounds <= 1:
 		return
+	# A hunted animal may be removed before the next round. Resolve the
+	# original actors at release instead of capturing freed nodes in a timer.
+	var shooter_id := proxy.get_instance_id()
+	var target_ref: WeakRef = weakref(target)
 	var vehicle := _bot_pilot_vehicle(target)
+	var vehicle_id := vehicle.get_instance_id() if vehicle else 0
 	for extra_i in range(1, burst_rounds):
 		get_tree().create_timer(0.09 * float(extra_i)).timeout.connect(func():
-			if not is_instance_valid(self) or not is_instance_valid(proxy) or not is_instance_valid(target) or bool(b.get("dead", false)) or float(b.get("health", 100.0)) <= 0.0 or str(b.get("held_item", "")) != weapon or bool(b.get("gun_reloading", false)) or int(b.get("_gun_burst_revision", 0)) != burst_revision:
+			var actor: Node3D = target_ref.get_ref()
+			if not is_instance_valid(self) or not actor or not is_instance_valid(b.get("proxy")) \
+					or b.proxy.get_instance_id() != shooter_id or bool(b.get("dead", false)) \
+					or float(b.get("health", 100.0)) <= 0.0 or str(b.get("held_item", "")) != weapon \
+					or bool(b.get("gun_reloading", false)) or int(b.get("_gun_burst_revision", 0)) != burst_revision:
 				return
-			if vehicle == _bot_pilot_vehicle(target):
-				_bot_fire_rifle_round(b, target, dmg, weapon)
+			var current := _bot_pilot_vehicle(actor)
+			if vehicle_id == (current.get_instance_id() if current else 0):
+				_bot_fire_rifle_round(b, actor, dmg, weapon)
 		)
 
 # Una bala del bot: sale de la orientacion REAL de la mira (adquisicion +
@@ -8193,10 +8210,12 @@ func _bot_fire_bow(b: Dictionary, foe: Node3D, bow_name: String) -> void:
 		return
 	b["_bow_drawing"] = true
 	var order_revision := int(b.get("_order_revision", 0))
+	var target_ref: WeakRef = weakref(foe)
 	get_tree().create_timer(PlayerController.BOW_RELEASE_DELAY, false).timeout.connect(func():
 		if is_instance_valid(self) and int(b.get("_order_revision", 0)) == order_revision:
-			if is_instance_valid(foe):
-				_bot_bow_release(b, foe, bow_name)
+			var actor: Node3D = target_ref.get_ref()
+			if actor:
+				_bot_bow_release(b, actor, bow_name)
 			else:
 				b["_bow_drawing"] = false)
 
@@ -8240,10 +8259,12 @@ func _bot_fire_thrown(b: Dictionary, foe: Node3D, item_name: String, is_bola: bo
 	_stop_bot_motion(b)
 	b["is_aiming"] = false
 	var order_revision := int(b.get("_order_revision", 0))
+	var target_ref: WeakRef = weakref(foe)
 	get_tree().create_timer(PlayerController.THROW_RELEASE_DELAY, false).timeout.connect(func():
 		if is_instance_valid(self) and int(b.get("_order_revision", 0)) == order_revision:
-			if is_instance_valid(foe):
-				_bot_release_thrown(b, foe, item_name, is_bola)
+			var actor: Node3D = target_ref.get_ref()
+			if actor:
+				_bot_release_thrown(b, actor, item_name, is_bola)
 			else:
 				b.erase("_throw_pending"))
 
@@ -23310,6 +23331,7 @@ func get_bot_debug_snapshot(bot_id: int) -> Dictionary:
 		"boat_rejections": _debug_safe_value((b.get("_boat_rejections", []) as Array).duplicate(true)),
 		"flight_journey": _debug_safe_value(b.get("_flight_journey", {})),
 		"flight_last_rejection": _debug_safe_value(b.get("_flight_last_rejection", {})),
+		"road_decision": _debug_safe_value(b.get("_road_decision", {})),
 		"last_nav_block": _debug_safe_value((b.get("_last_nav_block", {}) as Dictionary).duplicate(true)),
 		"blocked": int(b.get("_stuck_count", 0)) > 0 or int(b.get("_water_block_count", 0)) > 0 or not (b.get("_unreachable", []) as Array).is_empty(),
 		"failed_goals": (mem.get("failed_goals", {}) as Dictionary).size(),

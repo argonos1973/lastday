@@ -111,6 +111,15 @@
     military:["Base militar","Military base"], city:["Ciudad","City"], house:["Casa","House"],
     wild:["Campo","Wilderness"], camp:["Campamento","Camp"], ally:["Aliado","Ally"]
   };
+  const roadReasons = {
+    selected:["Vehículo elegido","Vehicle selected"], no_road:["Sin ruta útil","No suitable road route"],
+    walk_faster:["Es más rápido ir a pie","Walking is faster"], air_faster:["Es más rápido volar","Flying is faster"],
+    too_long:["Viaje demasiado largo","Trip too long"], fuel:["Falta combustible para volver","Not enough return fuel"],
+    not_ready:["Otras prioridades","Other priorities"], body_water_low:["Agua insuficiente","Not enough water"],
+    hunger_low:["Hambre","Hungry"], sleep_low:["Falta descanso","Needs rest"], health_low:["Salud baja","Low health"],
+    threat:["Amenaza cercana","Nearby threat"], cold:["Frío","Cold"], freezing:["Hipotermia","Hypothermia"],
+    bleeding:["Sangrado","Bleeding"], night:["Es de noche","Night"], pre_night:["Anochece","Dusk"]
+  };
   const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const seconds = value => {
     const n = Math.max(0, Math.floor(Number(value) || 0));
@@ -147,6 +156,20 @@
         if (p.evidence.last_item) out += line(t.item, escape(p.evidence.last_item));
       }
     } else out += `<div class="meta-line">${t.idle}</div>`;
+    const road = bot.road_decision, trip = bot.flight_journey;
+    if (trip?.road && trip.aircraft_id) {
+      const leg = trip.stage === "ashore" ? (en ? "Exploring on foot" : "Explorando a pie")
+        : trip.returning ? (en ? "Return" : "Vuelta") : (en ? "Outbound" : "Ida");
+      out += line(en ? "Road trip" : "Viaje por carretera", `${escape(trip.aircraft_id)} · ${leg}`);
+    }
+    if (road?.vehicle_id) {
+      const parts = [escape(road.vehicle_id), label(roadReasons,road.reason)];
+      if (Number.isFinite(road.drive_s) && Number.isFinite(road.foot_s))
+        parts.push(`${road.drive_s} s ${en ? "by car" : "en coche"} / ${road.foot_s} s ${en ? "on foot" : "a pie"}`);
+      if (Number.isFinite(road.fuel) && Number.isFinite(road.fuel_needed))
+        parts.push(`${road.fuel} L ${en ? "available" : "disponibles"} / ${road.fuel_needed} L ${en ? "required" : "necesarios"}`);
+      out += line(en ? "Last road decision" : "Última decisión de transporte", parts.join(" · "));
+    }
     if (last.state) out += line(t.last, badge(last.state) + ` · ${label(goals,last.goal)} · ${why(last.reason)} · ${date(last.time)}`);
     out += `</div><details class="sec" data-sec id="sec_${Number(bot.bot_id)}_plans"><summary class="section-label">${t.history}</summary>`;
     out += (bot.planning.history || []).slice(-48).reverse().map(e =>

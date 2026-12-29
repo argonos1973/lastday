@@ -18,7 +18,11 @@ for (const lang of ["es", "en"]) {
   assert(render(legacy,lang).includes("plan-legacy"));
   const hostile = JSON.parse(JSON.stringify(carlos(states[0])));
   hostile.planning.plan.goal = '<img src=x onerror="alert(1)">';
+  hostile.road_decision = {vehicle_id:"<img>",reason:"fuel",fuel:0.5,fuel_needed:22};
   assert(!render(hostile,lang).includes("<img"), "escaped telemetry");
+  assert(render(hostile,lang).includes(lang==="es"?"Falta combustible para volver":"Not enough return fuel"));
+  const driver = {...carlos(states[0]),flight_journey:{road:[[1,2],[4,5]],aircraft_id:"senda_2",returning:true}};
+  assert(render(driver,lang).includes(lang==="es"?"senda_2 · Vuelta":"senda_2 · Return"), "restored driver without decision history");
   const html = fs.readFileSync(`tools/web/bot_monitor${lang==="en"?"_en":""}.html`,"utf8");
   for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]);
   assert(html.includes('setInterval(pollStatus, 2000)'));

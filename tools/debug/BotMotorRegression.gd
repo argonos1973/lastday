@@ -6,7 +6,9 @@ const Truck = preload("res://scripts/Humvee.gd")
 const Cessna = preload("res://scripts/Cessna.gd")
 
 func run() -> void:
-	var world := await generate_world()
+	var args := OS.get_cmdline_user_args()
+	var local := "--senda" in args and "--local" in args
+	var world := await generate_world(World.new(),not local)
 	var mgr := LocalManager.new()
 	world.add_child(mgr)
 	world.survivor_bot_mgr = mgr
@@ -18,6 +20,25 @@ func run() -> void:
 	world.add_child(world.day_cycle)
 	world.day_cycle.set_process(false)
 	world.day_cycle.time_of_day = 12
+	if "--senda" in args:
+		# The expected car is only checked *after* the first autonomous tick.
+		# Leave the whole fleet, inventory, directives and POIs untouched.
+		mgr.boat_travel.navigation.prepare(world)
+		var village := "--village" in args
+		var walker := _explorer(mgr,0,Vector3(-50,-.025,61) if village else Vector3(145,.075,812))
+		var van := "senda_2" if village else "senda_1"
+		await _trip(world,mgr,walker,world.ground_vehicles[van],Vector3.INF)
+		if local:
+			check(is_instance_valid(world.remote_players.get(walker.bot_id)) and world.ground_vehicles[van]._visual != null,
+				"Single-player keeps its survivor and Senda models")
+		else:
+			check(world.remote_players.is_empty(),"Dedicated driver only needs the server proxy")
+			check_presentation(world,"autonomous Senda")
+		world.free()
+		await process_frame
+		print("BOT_SENDA_ERRORS=",failures)
+		quit(int(failures>0))
+		return
 	var start := Base.ORIGIN+Vector3(57,0,19)
 	var driver := _explorer(mgr,0,start)
 	var pilot := _explorer(mgr,1,Base.ORIGIN+Vector3(-27,0,18))
@@ -38,8 +59,8 @@ func run() -> void:
 		b.proxy.position = before
 	for car in world.ground_vehicles.values():
 		check(mgr.flight_travel._available(car,901),"Bot can drive "+car.boat_id)
-	var args := OS.get_cmdline_user_args()
 	if "--civilian" in args:
+		_check_admission(mgr,driver,pilot,world.ground_vehicles.senda_2)
 		await _civilian_trips(world, mgr, driver)
 		check_presentation(world,"civilian trips")
 		world.free()
@@ -68,6 +89,41 @@ func run() -> void:
 	print("BOT_MOTOR_ERRORS=",failures)
 	quit(int(failures>0))
 
+func _check_admission(mgr: SurvivorBotManager, b: Dictionary, other: Dictionary, van: Truck) -> void:
+	var door := van._exit_point()
+	b.proxy.global_position = door
+	b.vstats.body_temperature = 36.6
+	var goal := Vector3(39.6,29.46,750.8)
+	var travel := mgr.flight_travel
+	var chosen := func(): return travel._plan_drive(mgr,b,door,goal).get("aircraft_id","") == van.boat_id
+	check(chosen.call() and van.reserved_by==0,"A trip to the clock tower favours the free village Senda without reserving it")
+	check(travel._plan_drive(mgr,b,door,door+Vector3.RIGHT*40).is_empty(),"No car for a short walk")
+	var previous: Vector3 = other.proxy.global_position
+	other.proxy.global_position = door
+	check(van.reserve_for_bot(other.bot_id) and not chosen.call(),"Skip another driver's reservation")
+	van.release_reservation(other.bot_id)
+	other.proxy.global_position = previous
+	check(van.restore_rider(52,{"boat_id":van.boat_id,"seat":0,"return":[door.x,door.y,door.z]})
+		and not chosen.call() and van.try_exit(52),"Do not take the Senda with a passenger inside")
+	var tank := van.fuel
+	van.fuel = .5
+	check(not van.at_depot() and not chosen.call(),"Do not set off without fuel for the return")
+	var cars := travel.expedition_cars(mgr,b,door)
+	check(not cars.is_empty() and cars.front()==van and travel.drive_saving(mgr,b,cars,goal)>0 \
+		and travel._plan_drive(mgr,b,door,goal).get("aircraft_id")=="vega_2",
+		"A nearly empty Senda does not hide the next usable car")
+	van.fuel = tank
+	b.thirst = 45.0
+	check(mgr._bot_can_expedition(b) and not chosen.call(),"A long drive also needs drinking water for the return")
+	b.thirst = 100.0
+	b.hunger = 42.0
+	check(not chosen.call(),"Food before an expedition")
+	b.hunger = 100.0
+	b.vstats.sleep = 20.0
+	check(not chosen.call(),"Rest before an expedition")
+	b.vstats.sleep = 100.0
+	check(chosen.call(),"Restocking and resting make the route available again")
+
 func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> void:
 	var goals := {
 		"senda_1":Vector3(9,0,455),"vega_1":world.west_terrain.road_at(-1536),
@@ -86,13 +142,21 @@ func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> vo
 			continue
 		b.proxy.global_position = exit
 		check(car.reserve_for_bot(b.bot_id) and car.try_board(b.bot_id),"Board at "+id)
-		for leg in 2:
-			trip.returning = leg==1
+		# The second parking turn used to drift into the facade of city_16.
+		for leg in (4 if id=="vega_5" else 2):
+			if leg==2:
+				trip = mgr.flight_travel._road.plan(car,car.position,goal)
+				check(not trip.is_empty(),"Leave the same bay a second time")
+				if trip.is_empty():
+					break
+			trip.returning = leg%2==1
 			check(mgr.flight_travel.Road.begin(car,trip),"Begin road trip "+id)
 			var wet := false
+			var backed := 0.0
 			for i in ceili(trip.cost/DT):
 				mgr.flight_travel.Road.drive(car,trip,DT)
 				car._physics_process(DT)
+				backed += maxf(0,car.velocity.dot(car.global_basis.z))*DT
 				wet = wet or car._wading
 				if trip.stage=="park" or trip.stopped>=6:
 					break
@@ -100,6 +164,7 @@ func _civilian_trips(world: World, mgr: SurvivorBotManager, b: Dictionary) -> vo
 					await physics_frame
 			check(trip.stage=="park" and car.landed and car.health==car.MAX_HEALTH,
 				"Complete leg %d without obstruction or damage: %s at %s" % [leg,id,car.position])
+			check(backed < 30.0,"Reverse only to manoeuvre: %s leg %d (%.1f m)" % [id,leg,backed])
 			if id=="senda_2":
 				check(wet,"Cross the village ford on leg %d" % leg)
 		check(car.position.distance_to(bay)<3 and car.try_exit(b.bot_id) and not car.reserved_by,
@@ -110,10 +175,20 @@ func _trip(world: World, mgr: SurvivorBotManager, b: Dictionary, craft: H, goal:
 	var id := craft.boat_id
 	var driving := craft.road_vehicle
 	var facing_garage := driving and craft.global_basis.z.z < 0
-	b._act = "explore"
-	b.explore_target = goal
+	var autonomous := not goal.is_finite()
 	b.vstats.body_temperature = 36.6
-	mgr._move_bot_towards(b,goal,3.5,DT,"walk")
+	if autonomous:
+		mgr.tick(DT)
+		check(b._act=="board_senda" and craft.reserved_by==0,"Walk to the Senda before claiming the seat")
+		goal = b.get("_flight_journey",{}).get("destination",Vector3.INF)
+		var decision: Dictionary = mgr.get_bot_debug_snapshot(b.bot_id).road_decision
+		check(decision.get("vehicle_id")==id and decision.reason=="selected" and decision.drive_s<decision.foot_s
+			and decision.fuel>=decision.fuel_needed,"Road decision includes actual driver choice, time and return fuel")
+		print("ROAD_DECISION ",JSON.stringify(decision))
+	else:
+		b._act = "explore"
+		b.explore_target = goal
+		mgr._move_bot_towards(b,goal,3.5,DT,"walk")
 	var trip: Dictionary = b.get("_flight_journey",{})
 	check(trip.get("aircraft_id")==id,"Selected %s for %s (%s)"%[id,goal,trip.get("aircraft_id","none")])
 	if trip.get("aircraft_id")!=id:
@@ -135,7 +210,12 @@ func _trip(world: World, mgr: SurvivorBotManager, b: Dictionary, craft: H, goal:
 				" ctrl=",craft._controls," stop=",trip.stopped," hit=",hit.get_collider().get_path() if blocked else null,
 				" origin=",hit.get_collider().global_position if blocked else null," shape=",hit.get_collider_shape() if blocked else null,
 				" at=",hit.get_position() if blocked else null," support=",craft._support(Transform3D(craft.basis,craft.position+motion*.01)) != Transform3D())
-		mgr._tick_bot(b,DT)
+		if autonomous:
+			if i%200==0:
+				mgr._ai_next_at.clear()
+			mgr.tick(DT)
+		else:
+			mgr._tick_bot(b,DT)
 		craft._physics_process(DT)
 		peak = maxf(peak,craft.velocity.length())
 		if driving:
@@ -148,7 +228,10 @@ func _trip(world: World, mgr: SurvivorBotManager, b: Dictionary, craft: H, goal:
 		if stage != trip.stage or i%600==0:
 			print("MOTOR ",id," t=",i*DT," stage=",trip.stage," at=",craft.position," bot=",b.pos," next=",trip.get("next",-1)," speed=",craft.velocity.length())
 			stage = trip.stage
-		if not restarted and stage in ["drive","cruise"] and craft.position.distance_to(pad)>65:
+		var restart := craft.position.distance_to(pad)>65
+		if autonomous:
+			restart = trip.get("turn",{}).get("arc")==2 and not craft.landed
+		if not restarted and stage in ["drive","cruise"] and restart:
 			var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world)))
 			var parking := craft._parked.origin
 			var script := craft.get_script() as Script
@@ -166,12 +249,18 @@ func _trip(world: World, mgr: SurvivorBotManager, b: Dictionary, craft: H, goal:
 			SaveGameHooks.restore_boats(world,saved)
 			mgr.flight_travel.restore_pending(mgr)
 			check(craft.occupant==b.bot_id and craft.reserved_by==b.bot_id and craft.position.distance_to(parking)<.12
-				and b.get("_flight_journey",{}).get("destination")==goal,"JSON restart retains pilot and route: "+id)
+				and b.get("_flight_journey",{}).get("destination")==trip.destination,"JSON restart retains pilot and route: "+id)
+			if autonomous:
+				var resumed: Dictionary = b.get("_flight_journey",{})
+				check(resumed.get("turn",{}).get("arc")==2 and resumed.next==trip.next and resumed.road==trip.road
+					and resumed.reverse==trip.reverse and resumed.returning==trip.returning,"Resume the interrupted parking turn")
 			restarted = true
 			if craft.occupant != b.bot_id:
 				break
 		if stage == "ashore" and not visited:
 			visited = true
+			if autonomous:
+				check(b._act=="drive_senda","Monitor identifies the Senda driver")
 			check(craft.landed and not craft.occupant and not craft.reserved_by and craft.position.distance_to(goal)<75,
 				"Safe arrival near the requested site: "+id)
 		if stage == "ashore":
@@ -193,6 +282,8 @@ func _trip(world: World, mgr: SurvivorBotManager, b: Dictionary, craft: H, goal:
 	check(nearest < 4,"Reached the actual POI on foot: %s (%.1f m)"%[id,nearest])
 	if driving:
 		check(backed>4 and backed<(70 if facing_garage else 22),"Only reverse in the parking areas (%.1f m)"%backed)
+	if autonomous:
+		check(b._act=="drive_senda_return","Correct vehicle on the return leg")
 	print("MOTOR end ", id," peak=",peak," at=",craft.position," health=",craft.health," fuel=",craft.fuel," rejected=",b.get("_flight_last_rejection",{}))
 	check(visited and restarted and not b.has("_flight_journey") and craft.position.distance_to(pad)<3.0
 		and craft.landed and craft.occupant==0 and craft.reserved_by==0 and craft.health==H.MAX_HEALTH

@@ -53,6 +53,7 @@ var _obstacle := PhysicsTestMotionResult3D.new()
 var _wheel_radius := .455*UNIT
 var gearbox: Transmission
 var _model_name := "Humvee"
+@onready var parking_bay := global_position
 
 func _init(contacts := WHEELS, limit := TOP_SPEED, acceleration := 2.1) -> void:
 	gearbox = Transmission.new(limit,acceleration)
@@ -453,7 +454,7 @@ func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
 	q.y = minf(p.y,300.0)
 	return q
 
-func _support(pose: Transform3D) -> Transform3D:
+func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 	# Probe the footprints independently. Never follow a roof from a sky
 	# ray or average across a cliff, missing wheel or submerged riverbed.
 	var h := Vector4.ZERO
@@ -477,6 +478,8 @@ func _support(pose: Transform3D) -> Transform3D:
 			return Transform3D()
 		h[i] = hit.position.y
 		var depth := _water_level(hit.position)-h[i]
+		if dry_probe and depth > .02:
+			return Transform3D()
 		# Use the physical riverbed, including shallow reaches off the road.
 		# Don't extend the same allowance to the open sea.
 		if depth > WADING_DEPTH or (depth > .22 and Sea.BOUNDS.has_point(Vector2(at.x,at.z))):
@@ -496,8 +499,9 @@ func _support(pose: Transform3D) -> Transform3D:
 		return Transform3D()
 	if travel > .13 and not wet and not world._is_near_river(pose.origin,BANK_REACH):
 		return Transform3D()
-	_wading = wet
-	_too_deep = false
+	if not dry_probe:
+		_wading = wet
+		_too_deep = false
 	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
 	pose.basis = Basis.from_euler(Vector3(atan(up),pose.basis.get_euler().y,atan(across)))
 	return pose

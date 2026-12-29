@@ -166,6 +166,15 @@ la linterna.
 
 ## Carretera y camper
 
+Los bots tambi&eacute;n conducen la **Senda**, la **Vega** y el **Jeep Willys**.
+Al elegir un destino comparan el viaje por carretera, incluidos los dos
+tramos a pie, con ir andando. Antes de salir comprueban el combustible y
+las reservas para volver. Un coche ocupado, reservado o camuflado no se
+puede tomar. Al bajar para explorar dejan libre el veh&iacute;culo. Si sigue
+disponible, lo devuelven a su plaza. En el monitor de bots, el panel del
+plan indica el veh&iacute;culo, los tiempos estimados a pie y en coche y el
+combustible necesario para la ida y la vuelta.
+
 La caja arranca en **autom&aacute;tico**. **W** acelera, **A/D** giran y
 **Espacio** frena sin cambiar de sentido. **S** frena primero: mantenla
 con el coche ya parado para dar marcha atr&aacute;s. Para volver a avanzar,
@@ -284,6 +293,9 @@ carretera llevan los mapas de textura integrados en sus GLB.
 "$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd
 "$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --plane
 "$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --civilian
+"$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --senda
+"$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --senda --village
+"$GODOT" --path . --script tools/debug/BotMotorRegression.gd -- --senda --local
 "$GODOT" --headless --path . --script tools/debug/DrivingRegression.gd
 "$GODOT" --headless --path . --script tools/debug/VehicleFordsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
@@ -304,7 +316,11 @@ La prueba con ventana usa el personaje real y guarda las capturas en
 cambios de marcha. `VehicleFordsRegression` cruza en ambos sentidos con los
 cuatro modelos y comprueba que pueden retroceder en el canal profundo.
 `BotMotorRegression -- --plane` recorre las dos pistas y `--civilian` prueba
-la ida y la vuelta de los trece coches civiles.
+la ida y la vuelta de los trece coches civiles. Con `--senda` el bot sale
+de las afueras de Ciudad sin destino ni coche asignados y reanuda la
+maniobra de cambio de sentido tras restaurar la partida. `--village`
+cambia el origen al pueblo. `--local` comprueba con el renderizador real
+que se mantienen los modelos del bot y de la furgoneta en solitario.
 
 `HelicopterBasesRegression` genera el mapa completo:
 comprueba el acceso a pie desde las puertas de ambos recintos, el espacio

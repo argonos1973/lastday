@@ -222,9 +222,11 @@ func _departure_reason(manager, b: Dictionary, here: int, departure: Dictionary,
 func _saves_time(cur: Vector3, pad: Vector3, goal: Vector3) -> bool:
 	# Mixed walking/jogging versus the walk to the door, spin-up, climb,
 	# descent, final approach on foot and the actual cruise (not top speed).
-	var on_foot := cur.distance_to(goal) / 4.0
-	var by_air := cur.distance_to(pad) / WALK_SPEED + 70.0 + pad.distance_to(goal) / CRUISE_SPEED
-	return by_air < on_foot
+	return _air_time(cur, pad, goal) < cur.distance_to(goal) / 4.0
+
+func _air_time(cur: Vector3, pad: Vector3, goal: Vector3) -> float:
+	var flight := _air_distance(pad,goal,_north_air_route(pad,goal))
+	return cur.distance_to(pad) / WALK_SPEED + 70.0 + flight / CRUISE_SPEED
 
 func _cancel(manager, b: Dictionary, heli) -> void:
 	if not b.has("_flight_journey"):
@@ -490,22 +492,55 @@ func _boarding_point(heli, cur: Vector3, trip: Dictionary) -> Vector3:
 			nearest = point
 	return nearest
 
-func _plan_drive(manager, b: Dictionary, cur: Vector3, goal: Vector3) -> Dictionary:
-	if b.has("_trip_water") or Interruptions.active_water_leg(b.get("_trip_water_leg", {})) \
+func expedition_cars(manager, b: Dictionary, cur: Vector3) -> Array:
+	if b.has("_flight_journey") or b.has("_boat_journey") or b.has("_trip_water") \
+			or Interruptions.active_water_leg(b.get("_trip_water_leg", {})) \
 			or b.get("team_leader_id",0) != 0 or b.get("sleeping",false) or b.has("_water_escape") \
 			or Time.get_ticks_msec() < int(b.get("_flight_retry_until",0)):
-		return {}
-	var best := {}
+		return []
+	var cars := []
 	for truck in _trucks(manager.world).values():
-		if not _available(truck,b.bot_id) or not truck.landed or truck.occupant != 0:
+		if not is_instance_valid(truck) or cur.distance_squared_to(truck.global_position) > Road.BOARD_RANGE * Road.BOARD_RANGE:
 			continue
+		if _available(truck,b.bot_id) and truck.landed and truck.occupant == 0:
+			cars.append(truck)
+	cars.sort_custom(func(a, other):
+		return cur.distance_squared_to(a.global_position) < cur.distance_squared_to(other.global_position))
+	return cars
+
+# A nearly empty car should not hide a viable one in the next bay. Preview
+# the first feasible trip without reserving anything; compare all at departure.
+func drive_saving(manager, b: Dictionary, cars: Array, goal: Vector3) -> float:
+	var cur: Vector3 = b.proxy.global_position
+	if cur.distance_squared_to(goal) < Road.MIN_TRIP * Road.MIN_TRIP:
+		return 0.0
+	for truck in cars:
 		var plan := _road.plan(truck,cur,goal)
-		if plan.is_empty() or plan.time >= best.get("time",INF):
+		if not plan.is_empty() and _unsafe_reason(manager,b,false,plan.cost).is_empty():
+			return plan.saving
+	return 0.0
+
+func _plan_drive(manager, b: Dictionary, cur: Vector3, goal: Vector3, report: Dictionary = {}) -> Dictionary:
+	var best := {}
+	for truck in expedition_cars(manager,b,cur):
+		var option := {"vehicle_id":truck.boat_id,"reason":"no_road",
+			"fuel":snappedf(truck.fuel,.1),"to_car_m":roundi(cur.distance_to(truck.global_position))}
+		var plan := _road.plan(truck,cur,goal,option)
+		if not plan.is_empty() and plan.time >= best.get("time",INF):
 			continue
-		if not manager._bot_can_expedition(b) or not _unsafe_reason(manager,b,false,plan.cost).is_empty():
+		if not plan.is_empty():
+			option.reason = _unsafe_reason(manager,b,false,plan.cost)
+			if option.reason.is_empty() and not manager._bot_can_expedition(b):
+				option.reason = "not_ready"
+		if not option.reason.is_empty():
+			if report.is_empty():
+				report.merge(option)
 			continue
 		plan.aircraft_id = truck.boat_id
 		plan.home_pad = truck.global_position
+		option.reason = "selected"
+		report.clear()
+		report.merge(option)
 		best = plan
 	return best
 
@@ -545,16 +580,22 @@ func travel(manager, b: Dictionary, goal: Vector3, delta: float) -> bool:
 	if here == there and (not mainland or b.get("_act") != "explore" or b.get("explore_target") != goal \
 			or cur.distance_squared_to(goal) < Road.MIN_TRIP * Road.MIN_TRIP):
 		return false
-	var drive := _plan_drive(manager,b,cur,goal) if mainland else {}
+	var report := {}
+	var drive := _plan_drive(manager,b,cur,goal,report) if mainland else {}
+	if not report.is_empty():
+		report.goal = goal
+		b["_road_decision"] = report
 	if drive.is_empty() and mainland and cur.distance_squared_to(goal) < MIN_LAND_TRIP * MIN_LAND_TRIP:
 		return false
 	var departure := {}
 	var refusal := _departure_reason(manager, b, here, departure, goal)
-	if not drive.is_empty() and (not refusal.is_empty() or drive.time < 70.0+cur.distance_to(goal)/CRUISE_SPEED):
+	if not drive.is_empty() and (not refusal.is_empty() or drive.time < _air_time(cur,departure.heli.global_position,goal)):
 		drive.merge({"home":cur,"destination":goal,"stage":"board","stage_age":0.0,
 			"elapsed":0.0,"returning":false,"ashore_seconds":0.0})
 		b["_flight_journey"] = drive
 		return tick(manager,b,delta)
+	if not drive.is_empty():
+		report.reason = "air_faster"
 	if not refusal.is_empty():
 		if not mainland or refusal not in ["no_helicopter", "heli_elsewhere", "heli_too_far"]:
 			_note_rejection(b, refusal, {"goal": goal, "island": there, "phase": "departure"})
@@ -615,6 +656,11 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 			return true
 		return false
 	if stage == "board":
+		# A player can take the car or use its fuel before the bot is close
+		# enough to reserve it. Never start a stale outbound trip.
+		if driving and not trip.returning and heli.fuel < trip.cost * Road.FUEL_PER_SECOND and not heli.at_depot():
+			_cancel(manager,b,heli)
+			return false
 		if not bool(trip.returning) and not _unsafe_reason(manager, b, false,
 				float(trip.cost) if driving else _outbound_cost(b, heli.global_position, trip.destination)).is_empty():
 			# Reject the unsafe onward flight, not the return from a visit.
@@ -637,7 +683,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 		if not heli.landed or not _same_island(heli, b.proxy.global_position):
 			_cancel(manager, b, heli)
 			return false
-		b["_act"] = "board_humvee" if driving else "board_heli"
+		b["_act"] = "board_" + heli.boat_id.get_slice("_",0) if driving else "board_heli"
 		if b.proxy.global_position.distance_to(heli.global_position) < 30.0 and heli.reserved_by == 0 \
 				and not heli.reserve_for_bot(int(b.bot_id)):
 			_cancel(manager, b, heli)
@@ -670,7 +716,7 @@ func tick(manager, b: Dictionary, delta: float) -> bool:
 	b["anim"] = "idle"
 	b.proxy.set_meta("torch_lit", false)
 	if driving:
-		b["_act"] = "drive_return" if trip.returning else "drive_humvee"
+		b["_act"] = "drive_" + heli.boat_id.get_slice("_",0) + ("_return" if trip.returning else "")
 		if stage == "drive":
 			if float(trip.stopped) >= 6.0 or float(trip.stage_age) > float(trip.cost)+30.0:
 				heli.accept_input(int(b.bot_id),Road.BRAKE)
@@ -836,6 +882,8 @@ func _restore_journey(manager, heli) -> void:
 	if heli.road_vehicle:
 		if not trip.road is PackedVector2Array or trip.road.size() < 3 \
 				or trip.get("stage") not in ["board","drive","park","ashore"] \
+				or (trip.stage in ["drive","park"] and not data.get("aboard",false)) \
+				or (trip.stage in ["park","ashore"] and not (trip.get("site") is Vector3 and trip.site.is_finite())) \
 				or not is_finite(float(trip.get("cost",INF))) or trip.cost <= 0:
 			return
 		for p: Vector2 in trip.road:
@@ -846,6 +894,11 @@ func _restore_journey(manager, heli) -> void:
 			if index < 0 or index >= trip.road.size() or index == (trip.road.size()-1 if trip.returning else 0) \
 					or not trip.has("reverse") or not trip.has("stopped") or heli.occupant != 0:
 				return
+			if trip.has("turn"):
+				var turn = trip.turn
+				if not turn is Dictionary or turn.get("gear") not in [-1.0,1.0] or turn.get("side") not in [-1.0,1.0] \
+						or not is_finite(float(turn.get("yaw",INF))) or int(turn.get("arc",0)) not in range(1,Road.TURN_ARCS+1):
+					return
 	elif heli is Airstrip.Cessna:
 		if trip.get("stage") not in ["board","taxi","takeoff","cruise","final","rollout","park","ashore"]:
 			return
