@@ -43,4 +43,6 @@ func hull_center() -> Vector3:
 
 func boarding_distance(pos: Vector3) -> float:
 	var p := to_local(pos)
+	if _behind_tailgate(p):
+		return super(pos)
 	return Vector3(absf(p.x)-.74*UNIT,p.y,p.z-clampf(p.z,0,1.32*UNIT)).length()

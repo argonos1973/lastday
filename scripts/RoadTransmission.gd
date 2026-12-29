@@ -72,13 +72,16 @@ func _automatic(speed: float, axis: float, delta: float) -> void:
 	else:
 		_hold = 0.0
 
+func braking(axis: float, brake: bool) -> bool:
+	# An opposite pedal brakes before engaging reverse. In manual S is
+	# always the brake, even in R. Observers use this same rule for skids.
+	return brake or (axis < 0 if manual else axis * gear < 0)
+
 func advance(speed: float, axis: float, brake: bool, running: bool, delta: float, speed_limit := INF, handbrake := false) -> float:
 	_clutch = maxf(0, _clutch-delta)
 	if not manual:
 		_automatic(speed, axis if running and not brake and not handbrake else 0.0, delta)
-	# In automatic the opposite pedal brakes first. Holding it at a standstill
-	# requests the other direction. In manual S is always a brake, even in R.
-	if brake or (axis < 0 if manual else axis * gear < 0):
+	if braking(axis,brake):
 		pedal = 0.0
 		return move_toward(speed, 0.0, BRAKE * delta)
 	if handbrake:

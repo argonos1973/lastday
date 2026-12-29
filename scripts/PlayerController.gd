@@ -2510,6 +2510,10 @@ func _flight_input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventKey:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if rowing_boat.road_vehicle and code == KEY_L:
+			if event.pressed and not event.echo and rowing_boat.passenger == self:
+				rowing_boat.request_service("lights_off" if rowing_boat.headlights else "lights_on")
+			return true
 		if rowing_boat.road_vehicle and code in [KEY_M,KEY_Q,KEY_E] and not event.shift_pressed:
 			if event.pressed and not event.echo and rowing_boat.passenger == self:
 				rowing_boat.request_shift(0 if code == KEY_M else (-1 if code == KEY_Q else 1))
@@ -2520,7 +2524,11 @@ func _flight_input(event: InputEvent) -> bool:
 			return true
 		if code == KEY_R or (rowing_boat.vehicle_kind=="van" and code in [KEY_C,KEY_B]):
 			if event.pressed and not event.echo and rowing_boat.passenger==self:
-				var command := "fuel" if code==KEY_R else ("convert" if code==KEY_C else "sleep")
+				var command := "fuel"
+				if code == KEY_C:
+					command = "fold" if rowing_boat.camper else "convert"
+				elif code == KEY_B:
+					command = "wake" if rowing_boat.bunk else "sleep"
 				rowing_boat.request_service(command)
 			return true
 		var number := code - KEY_KP_0 if code >= KEY_KP_0 and code <= KEY_KP_6 else code - KEY_0

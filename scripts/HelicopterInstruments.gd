@@ -34,6 +34,7 @@ var _site := Vector3.INF
 var _obstacle := false
 var _low := false
 var _camper := false
+var _headlights := false
 var _panel := StyleBoxFlat.new()
 var _card := StyleBoxFlat.new()
 var _key := StyleBoxFlat.new()
@@ -135,10 +136,11 @@ func _process(delta: float) -> void:
 			aim = vehicle.reticle_position(player.camera).round()
 		if vehicle.sight:
 			help = 0.0
+	var lights: bool = vehicle.road_vehicle and vehicle.headlights
 	if visible and status == _status and gear == _gear and rev == _rev and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
 			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
-			and vehicle.camper == _camper:
+			and vehicle.camper == _camper and lights == _headlights:
 		return
 	_fuel = label
 	_reserve = reserve
@@ -148,6 +150,7 @@ func _process(delta: float) -> void:
 	_bearing = bearing
 	_low = low
 	_camper = vehicle.camper
+	_headlights = lights
 	_kind = kind
 	_aim = aim
 	_ammo = ammo
@@ -165,12 +168,18 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var truck: bool = _vehicle.road_vehicle
 	var y := 0.0 if _help > 0 else size.y * .5 - 17
-	var width := size.x if _help > 0 else (266.0 if truck else 178.0)
+	var width := size.x if _help > 0 or _headlights else (266.0 if truck else 178.0)
 	draw_style_box(_panel, Rect2(size.x-width, y, width, 34))
 	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, ALERT if _obstacle else INK)
 	if not _gear.is_empty():
 		var x := size.x-width+12.0
 		draw_string(font,Vector2(x,y+22),_gear,HORIZONTAL_ALIGNMENT_LEFT,-1,15,ACCENT)
+		if _headlights:
+			var lamp := Vector2(x+82,y+16)
+			draw_arc(lamp,6,-PI*.5,PI*.5,12,MINT,1.8,true)
+			draw_line(lamp+Vector2.UP*6,lamp+Vector2.DOWN*6,MINT,1.8,true)
+			for dy in [-4,0,4]:
+				draw_line(lamp+Vector2(-4,dy),lamp+Vector2(-11,dy+2),MINT,1.6,true)
 		draw_rect(Rect2(x,y+29,width-24,2),Color("#445457"))
 		draw_rect(Rect2(x,y+29,(width-24)*_rev/100.0,2),ALERT if _rev>=88 else MINT)
 	_draw_fuel(font,y-int(_condition<1.0)*32-int(not _ammo.is_empty())*32)
@@ -233,13 +242,16 @@ func _draw() -> void:
 			rows[2] = [Lang.t("Izq. / Der.","Left / Right"),Lang.t("Disparar / acercar","Fire / zoom")]
 			rows[3] = ["G",Lang.t("Volver a la cabina","Return to cabin")]
 			rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
+		else:
+			rows.append(["L   /   K",Lang.t("Faros / baúl al parar","Lights / trunk if parked")])
 	elif _kind == "cessna":
 		rows[0] = ["W / S",Lang.t("Acelerar / frenar","Throttle / brake")]
 		rows[2] = ["Q / E",Lang.t("Timón","Rudder")]
 		rows[3] = [Lang.t("Espacio / Ctrl","Space / Ctrl"),Lang.t("Subir a 83 km/h / bajar","Lift at 83 km/h / descend")]
 		rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
 	for i in rows.size():
-		_row(12, 49 + i * 26, 101, rows[i][0], rows[i][1], false, fade)
+		var y_row := 44 + i * 23 if rows.size()==6 else 49 + i * 26
+		_row(12, y_row, 101, rows[i][0], rows[i][1], false, fade)
 	draw_line(Vector2(14,185), Vector2(size.x-14,185), Color(1,1,1,.16*_help))
 	var names := [Lang.t("Piloto","Pilot"), Lang.t("Copiloto","Co-pilot"),
 		Lang.t("Izquierda","Left"), Lang.t("Derecha","Right"), Lang.t("Trasera","Rear cabin"), Lang.t("Exterior","Exterior")]
@@ -262,7 +274,8 @@ func _draw() -> void:
 	elif _kind == "apache":
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind=="van":
-		hint = Lang.t("C: camperizar en FUEL / B: dormir","C: convert at FUEL / B: sleep")
+		hint = Lang.t("C: plegar camper  /  B: dormir","C: fold camper  /  B: sleep") if _camper \
+			else Lang.t("C: desplegar camper en parado","C: set up camper when parked")
 	elif _kind == "humvee":
 		hint = Lang.t("G: torreta (conductor: frena antes)", "G: roof gun (driver: stop first)")
 	elif truck:

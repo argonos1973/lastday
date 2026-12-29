@@ -56,6 +56,9 @@ func run() -> void:
 		and absf(heli._tail_rotor.get_aabb().size.y*.5-heli._tail_disc.shape.radius)<.02,
 		"Tail rotor sweeps the same circle on the host and the client")
 	for car in world.ground_vehicles.values():
+		if car.vehicle_kind=="van":
+			check(car.camper and car._kit.is_visible_in_tree() and car._reading_light.is_visible_in_tree()
+				and car._door.position.z>1,"Camper ready at spawn: "+car.boat_id)
 		for i in 4:
 			var contact: Vector3 = car._wheels[i].position-Vector3.UP*car._wheel_radius
 			check(contact.distance_to(car._contacts[i]*Truck.UNIT)<.001,"Wheel pivot on suspension contact "+car.boat_id)
@@ -230,8 +233,8 @@ func _button(actor: Pilot, button: int, pressed: bool) -> void:
 	event.pressed = pressed
 	actor._input(event)
 
-func _frame(label: String) -> void:
-	for i in 9:
+func _frame(label: String, settle := 9) -> void:
+	for i in settle:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	if not output.is_empty():
@@ -425,23 +428,34 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 		check(truck.occupant==1 and not truck.gunner_id() and not truck._trigger,"Return to the wheel releases trigger")
 	_key(actor,KEY_F)
 	check(actor.rowing_boat==null and lens.is_equal_approx(Vector2(actor.camera.near,actor.camera.fov)),"Stop and dismount with F")
-	var world: World = truck.world
-	actor.position = truck.to_global(Vector3(0,0,4.65))
+	await _trunk(truck.world,truck,actor)
+
+func _trunk(world: World,truck: Truck,actor: Pilot) -> void:
+	var tag := truck.vehicle_kind
+	actor.position = truck.to_global(Vector3(0,0,truck._half_size.y*Truck.UNIT+1.85))
+	check(not truck.trunk_reaches(actor),"Out of reach behind "+tag)
+	actor.position = truck.to_global(Vector3(0,0,truck._half_size.y*Truck.UNIT+.96))
 	world.hud = TrunkHUD.new()
 	root.add_child(world.hud)
 	world.hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var before: int = actor.inventory.get_item_count("Tronco")
 	actor.inventory.add_item(Item.create("Tronco","resource",1.2,2,0.0))
 	var key := InputEventKey.new()
 	key.keycode = KEY_K
 	key.pressed = true
 	world._input(key)
-	check(world._backpack_action==truck and "[K]" in truck.get_interaction_text(actor),"Rear prompt opens the Humvee trunk")
+	check(world._backpack_action==truck and "[K]" in truck.get_interaction_text(actor)
+		and actor._nearby_rowboat()==truck,"Rear prompt opens the trunk of "+tag)
+	if world._backpack_panel == null:
+		return
 	_double_click_log(world._backpack_panel)
-	await _frame("trunk")
-	check(is_equal_approx(truck.hold_weight(),1.2) and actor.inventory.get_item_count("Tronco")==1,"Move one unit to the trunk")
+	await _frame("trunk_"+tag)
+	check(is_equal_approx(truck.hold_weight(),1.2) and actor.inventory.get_item_count("Tronco")==before+1,"Move one unit to "+tag)
 	_double_click_log(world._backpack_panel)
 	world._input(key)
-	check(truck.hold_items.is_empty() and actor.inventory.get_item_count("Tronco")==2 and world._backpack_panel==null,"Take back the same unit and close with K")
+	check(truck.hold_items.is_empty() and actor.inventory.get_item_count("Tronco")==before+2 and world._backpack_panel==null,
+		"Take back the same unit and close "+tag+" with K")
+	actor.inventory.remove_index(actor.inventory.items.find_custom(func(item): return item.item_name=="Tronco"),2)
 	world.hud.queue_free()
 	world.hud = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -485,6 +499,8 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 			await create_timer(2.6).timeout
 			check(not world._player_has_camo_net(actor),"L uses one net")
 		else:
+			if craft.road_vehicle:
+				craft.headlights = true
 			craft.set_camo(true)
 		if not craft.camo:
 			actor.set_physics_process(false)
@@ -499,8 +515,11 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 		camera.position = craft.to_global(Vector3(7,5.2,-8) if craft.road_vehicle else Vector3(17,12,-15))
 		camera.look_at(craft.to_global(Vector3(0,1.6,0) if craft.road_vehicle else Vector3(0,3,1.5)))
 		await _frame("net_"+craft.vehicle_kind)
+		if craft.road_vehicle:
+			check(not craft.headlights and not craft._lamps.is_visible_in_tree(),"Lights out under the net")
 		if craft.vehicle_kind == "van":
-			check(craft.camper and craft._door.position.is_zero_approx(),"Shut the camper door under the net")
+			check(craft.camper and not craft._reading_light.is_visible_in_tree()
+				and craft._door.position.is_zero_approx(),"Shut and darken the camper under the net")
 		if keys:
 			check(not actor.is_performing_interruptible_action(),"Covering action finished")
 			_key(actor,KEY_F)
@@ -514,6 +533,7 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 func _civilians(world: World,actor: Pilot,camera: Camera3D) -> void:
 	for car in [world.ground_vehicles.jeep_1,world.ground_vehicles.vega_1,world.ground_vehicles.senda_1]:
 		car.set_physics_process(false)
+		await _trunk(world,car,actor)
 		if car is CivilCar:
 			check(car._speedometer.rotation.z > 2 and car._tachometer.rotation.z > 2,
 				"Parked needles point to zero before the first drive "+car.boat_id)
@@ -616,10 +636,17 @@ func _ford(world: World, actor: Pilot, camera: Camera3D, panel: Instruments) -> 
 		"Drive out and dismount on the dry opposite bank")
 
 func _camper(van: CivilCar,actor: Pilot) -> void:
-	check(not van._kit.visible and van._door.position.is_zero_approx(),"Unconverted cargo bay")
+	check(van.camper and van._kit.is_visible_in_tree() and van._door.position.z>1,
+		"A new Senda opens with the bed and galley already installed")
 	van.fuel = 0.0
 	_key(actor,KEY_R)
 	_key(actor,KEY_C)
+	check(not van.camper and not van._kit.visible and not van._reading_light.is_visible_in_tree()
+		and van._door.position.is_zero_approx(),"Fold the kit and shut the sliding door")
+	_key(actor,KEY_C)
+	_key(actor,KEY_3)
+	actor._boat_prompt_timer = 0
+	await _frame("camper_interior")
 	_key(actor,KEY_4)
 	actor._boat_prompt_timer = 0
 	await _frame("converted")

@@ -30,6 +30,14 @@ const INTERACTION_DISTANCE := 3.5
 const MPS_TO_KNOTS := 3600.0 / 1852.0
 const WATERLINE_CLEARANCE := .5
 
+# Cargo slots and kg. Folding out the Senda's berth never displaces stored gear.
+const TRUNK_LIMITS := {
+	"jeep": Vector2i(8, 60),
+	"humvee": Vector2i(24, 180),
+	"van": Vector2i(32, 280),
+	"pickup": Vector2i(40, 400),
+}
+
 static func character_height(prone := false, sitting := false, crouching := false) -> float:
 	if prone:
 		return .4

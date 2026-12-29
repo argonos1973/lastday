@@ -270,9 +270,11 @@ func _ground_fleet(world: World, mgr: SurvivorBotManager) -> void:
 				break
 		check(second.landed and second.health<600 and second.position.z>Site.ORIGIN.z-46
 			and second.position.z<Site.ORIGIN.z-36,"The container stops a fast vehicle and damages the armour")
+		check(second.service(1,"lights_on") and second.trunk_reaches(driver,1),"Use lights and trunk before the blast")
 		second.apply_hull_damage(600,3)
-		check(second.destroyed and driver.rowing_boat==null and not second.try_board(1),
-			"Destroyed Humvee releases occupants and cannot restart")
+		driver.position = second.to_global(Vector3(0,0,4.65))
+		check(second.destroyed and driver.rowing_boat==null and not second.try_board(1) and not second.headlights
+			and not second.trunk_reaches(driver),"A wreck releases occupants and disables lights and cargo access")
 	world.player = null
 	driver.free()
 
@@ -302,10 +304,14 @@ func _civilians(world: World) -> void:
 			berth.seat = 2
 			check(not vehicle.restore_rider(24,berth) and vehicle.try_exit(22) and vehicle.try_exit(23)
 				and vehicle.crew_exit[22].distance_to(vehicle.crew_exit[23])>1,"Two separate exits, no additional rear occupant")
-		check(vehicle.service(1,"convert")==van and not vehicle.service(1,"convert"),"Only Senda converts once at a depot")
+		check(vehicle.camper==van and vehicle.service(1,"fold")==van and not vehicle.service(1,"fold"),
+			"Only a Senda starts with a deployed kit; folding it twice is harmless")
+		check(not vehicle.service(1,"sleep") and vehicle.service(1,"convert")==van and not vehicle.service(1,"convert"),
+			"Only a deployed Senda has a berth")
 		if van:
 			check(vehicle.service(1,"sleep") and vehicle.is_sleeping_aboard(1) and actor.is_sleeping
-				and world._player_aboard_weather_cover(),"Camper bed grants sheltered sleep")
+				and not vehicle.service(1,"fold") and not vehicle.trunk_reaches(actor,1)
+				and world._player_aboard_weather_cover(),"Camper bed grants sheltered sleep and cannot fold under its occupant")
 			vehicle.accept_input(1,Vector4(1,0,0,0))
 			vehicle.simulate(.5)
 			check(vehicle.position==at and not vehicle.service(2,"wake") and vehicle.service(1,"wake")
@@ -321,18 +327,28 @@ func _civilians(world: World) -> void:
 		print("LINCE ",id," distance=",distance," fuel=",vehicle.fuel," camper=",vehicle.camper)
 		check(distance>5.0 and distance<10.0 and vehicle.gearbox.gear==2 and vehicle.health==vehicle.MAX_HEALTH
 			and vehicle.fuel<vehicle.fuel_capacity and not vehicle.service(1,"fuel")
+			and not vehicle.service(1,"fold") and not vehicle.service(1,"sleep") and not vehicle.trunk_reaches(actor,1)
 			and not vehicle.try_exit(1),"Drive, consume fuel and block servicing in motion "+id)
+		check(not vehicle.service(2,"lights_on") and vehicle.service(1,"lights_on") and not vehicle.service(1,"lights_on")
+			and vehicle.headlights and vehicle._lamps==null,"Moving driver only, idempotent headlight switch "+id)
 		vehicle.accept_input(1,Vector4(0,0,0,1))
 		for i in 80:
 			vehicle.simulate(STEP)
 		var tank := vehicle.fuel
+		var parcel := Item.create("Piedra","resource",.5,3) as Item
+		parcel.wetness = .35
+		vehicle.hold_from_dict({"items":[parcel.to_dict()]})
 		check(vehicle.try_exit(1),"Civilian doors usable on arrival")
 		var state: Dictionary = JSON.parse_string(JSON.stringify(vehicle.save_state()))
 		vehicle.fuel = 0.0
 		vehicle.camper = false
+		vehicle.headlights = false
+		vehicle.hold_from_dict({})
 		vehicle.restore_state(state)
-		check(vehicle.camper==van and absf(vehicle.fuel-tank)<.001,"Permanent conversion and exact saved litres")
+		check(vehicle.camper==van and absf(vehicle.fuel-tank)<.001 and vehicle.headlights and vehicle.hold_weight()==1.5
+			and is_equal_approx(vehicle.hold_items[0].wetness,.35),"Keep camper, lights, fuel and wet cargo "+id)
 		vehicle.restore_state({"pos":[at.x,at.y,at.z]})
-		check(not vehicle.camper and vehicle.fuel==vehicle.fuel_capacity,"Legacy parked state")
+		check(vehicle.camper==van and vehicle.fuel==vehicle.fuel_capacity and not vehicle.headlights
+			and vehicle.hold_items.is_empty(),"Legacy parked state")
 	world.player = null
 	actor.free()

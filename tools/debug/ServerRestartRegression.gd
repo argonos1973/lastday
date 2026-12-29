@@ -31,6 +31,9 @@ class World extends "res://scripts/Main.gd":
 		_create_backpack_pickup(REMOTE, Vector3(202, .1, 435))
 		_create_backpack_pickup("small_backpack_pickup_0", Vector3(3, .1, 2))
 		_register_vehicle(Truck.new(),ground_vehicles,"humvee_1",Vector3(37,.1,78),0)
+		_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_1",Vector3(49,.1,78),0)
+		_register_vehicle(Willys.new(),ground_vehicles,"jeep_1",Vector3(61,.1,78),0)
+		_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_1",Vector3(73,.1,78),0)
 		war_damage = Damage.new()
 		add_child(war_damage)
 		_register_server_house_blockers()
@@ -204,8 +207,16 @@ func run() -> void:
 	world._server_save_next_msec = Time.get_ticks_msec() + 60000
 	var truck: World.Truck = world.ground_vehicles.humvee_1
 	truck.ammo = 93
+	truck.headlights = true
 	truck.hold_from_dict({"items":[Item.create("Tronco","resource",1.2,3).to_dict()]})
-	check(truck.set_camo(true),"Cover loaded vehicle before shutdown")
+	check(truck.set_camo(true) and not truck.headlights,"Cover loaded vehicle before shutdown")
+	var van: World.Truck = world.ground_vehicles.senda_1
+	van.headlights = true
+	van.camper = false
+	van.hold_from_dict({"items":[Item.create("Palo","resource",.3,4).to_dict()]})
+	world.ground_vehicles.jeep_1.hold_from_dict({"items":[Item.create("Piedra","resource",.5,2).to_dict()]})
+	world.ground_vehicles.vega_1.headlights = true
+	world.ground_vehicles.vega_1.hold_from_dict({"items":[Item.create("Piedra","resource",.5,82).to_dict()]})
 	var facade: StaticBody3D = world.get_node("TejerasBotica")
 	var impact := facade.to_global(Vector3(0,3,5.69))
 	world.war_damage.wear("tejeras_olmo",500)
@@ -265,8 +276,15 @@ func run() -> void:
 	check(restarted._server_door_states.size() == 1 and restarted._server_door_states.has(state.open_doors[1]),
 		"last door change survives restart")
 	truck = restarted.ground_vehicles.humvee_1
-	check(truck.camo and truck.ammo==93 and is_equal_approx(truck.hold_weight(),3.6) and truck._net_cover==null,
+	check(truck.camo and not truck.headlights and truck.ammo==93 and is_equal_approx(truck.hold_weight(),3.6) and truck._net_cover==null,
 		"The covered Humvee, cargo and ammunition survive a disk save and dedicated restart")
+	van = restarted.ground_vehicles.senda_1
+	check(not van.camper and van.headlights and van._lamps==null and is_equal_approx(van.hold_weight(),1.2),
+		"The folded bed, headlights and separate Senda cargo survive the actual shutdown")
+	var jeep: World.Truck = restarted.ground_vehicles.jeep_1
+	var vega: World.Truck = restarted.ground_vehicles.vega_1
+	check(not jeep.headlights and vega.headlights and jeep.hold_weight()==1 and vega.hold_weight()==41,
+		"Jeep and Vega keep independent headlight states and quantities of the same item")
 	facade = restarted.get_node("TejerasBotica")
 	check(restarted.war_damage.is_ruined("tejeras_olmo") and not restarted._is_player_in_house(restarted.get_node("TejerasOlmo").position)
 		and restarted.world_actions_by_id.has("tejeras_olmo_ration"),"The ruined house loses shelter but keeps unclaimed supplies")

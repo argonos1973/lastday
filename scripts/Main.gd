@@ -1402,6 +1402,11 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		if event.keycode == KEY_K and not player.is_sleeping:
+			var car = player.rowing_boat
+			if is_instance_valid(car) and car.has_method("has_trunk") and not car.landed:
+				player.notice.emit(GameLang.t("Frena para abrir el maletero.", "Stop to open the trunk."))
+				get_viewport().set_input_as_handled()
+				return
 			var vessel = _hold_at_hand()
 			if vessel != null:
 				if vessel.has_method("open_trunk"):
@@ -1580,6 +1585,8 @@ func _process(delta: float) -> void:
 	if client_profiler != null: client_profiler.record_section("main.near_ground_cover", profile_started)
 	if _wolf_menu != null:
 		_update_wolf_menu_stats()
+	if _backpack_panel != null and _backpack_action is Humvee and not _backpack_action.trunk_reaches(player):
+		_close_backpack_ui()
 	_grass_vis_timer += delta
 	if _grass_vis_timer >= 1.0:
 		_grass_vis_timer = 0.0
@@ -7594,10 +7601,12 @@ func _is_backpack_container(target) -> bool:
 		return true
 	return str(target.get_meta("item_type", "")) == "backpack"
 
-## The Aurora's hold or a Humvee's trunk, aboard or from behind its tailgate.
+## The Aurora's hold or a parked vehicle's trunk, aboard or at its tailgate.
 func _hold_at_hand():
 	var aboard = player.rowing_boat
-	if is_instance_valid(aboard) and aboard.has_method("hold_to_dict"):
+	if is_instance_valid(aboard):
+		if not aboard.has_method("hold_to_dict"):
+			return null
 		return aboard if not aboard.has_method("has_trunk") or aboard.trunk_reaches(player) else null
 	for truck in ground_vehicles.values():
 		if is_instance_valid(truck) and truck.trunk_reaches(player):
@@ -7636,6 +7645,8 @@ const SHELTER_STASH_CAPACITY := 100
 const BACKPACK_STASH_CAPACITY := 12
 
 func _stash_capacity_for(action) -> int:
+	if action is Humvee:
+		return action.trunk_limits.x
 	if is_instance_valid(action) and action.has_method("hold_to_dict"):
 		return action.HOLD_SLOTS
 	if is_instance_valid(action) and action.action_type == "cave_cache":
@@ -7685,7 +7696,7 @@ func _refresh_backpack_ui() -> void:
 	var cap_badge := Label.new()
 	cap_badge.text = GameLang.t("CAPACIDAD: %d / %d ESPACIOS", "CAPACITY: %d / %d SLOTS") % [contents.size(), max_cap]
 	if _backpack_action.has_method("has_trunk"):
-		cap_badge.text += "   %.1f / %d kg" % [_backpack_action.hold_weight(), _backpack_action.HOLD_MAX_WEIGHT]
+		cap_badge.text += "   %.1f / %d kg" % [_backpack_action.hold_weight(), _backpack_action.trunk_limits.y]
 	cap_badge.add_theme_font_size_override("font_size", 15)
 	cap_badge.add_theme_color_override("font_color", Color(0.74, 0.84, 0.56) if contents.size() < max_cap else Color(0.92, 0.45, 0.32))
 	top_bar.add_child(cap_badge)
@@ -8063,10 +8074,13 @@ func _stash_merge_or_append(contents: Array, item_dict: Dictionary) -> bool:
 func _broadcast_backpack_contents(drop_id: String, contents: Array) -> void:
 	if net == null or not net.is_host or net.peer == null:
 		return
+	var trunk = _hold_vessel(drop_id) if drop_id.ends_with("_trunk") else null
 	for pid in net.players.keys():
 		if pid == multiplayer.get_unique_id() or net.players[pid].get("offline", false):
 			continue
 		if not net.peer_alive(pid):
+			continue
+		if is_instance_valid(trunk) and not trunk.trunk_reaches(_server_proxy_for_sender(pid),pid):
 			continue
 		net.backpack_contents_synced.rpc_id(pid, drop_id, contents)
 
@@ -8170,6 +8184,7 @@ func _backpack_store(inv_index: int) -> void:
 		return
 	if action.has_method("hold_to_dict"):
 		if not _hold_reached_by(action, player, action.local_peer()):
+			_close_backpack_ui()
 			return
 		if item.weight > action.hold_free_weight():
 			player.notice.emit(GameLang.t("No soporta más peso.", "It cannot take any more weight."))

@@ -30,9 +30,12 @@ Opcion desde Godot:
 - H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
-- L: linterna personal. Si aparece la opcion de cubrir un vehiculo con tela, L la coloca y F la retira desde fuera.
+- L: faros al volante, incluso en marcha. A pie enciende la linterna o, si aparece la opción de camuflar el vehículo, coloca la tela. F la retira desde fuera.
+- Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
+- K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
+- Senda: las cuatro furgonetas ya tienen cama y fregadero. Usa 3 y 4 para ver el interior. Al volante y en parado, C pliega o despliega la camper y B sirve para dormir o despertar.
 - Apache: 6 para ver desde fuera, raton para apuntar y clic izquierdo para disparar. El zoom con el boton derecho es opcional.
-- Humvee: sube con F y pulsa G para pasar a la torreta. Si conduces, frena antes. 1: mira, 6: exterior. Apunta con el ratón, clic izquierdo para disparar y derecho para acercar. G vuelve a la cabina. K abre el maletero en parado.
+- Humvee: sube con F y pulsa G para pasar a la torreta. Si conduces, frena antes. 1: mira, 6: exterior. Apunta con el ratón, clic izquierdo para disparar y derecho para acercar. G vuelve a la cabina.
 - Cessna 172: en La Vega, gira con A/D, acelera con W y despega con Espacio a partir de 83 km/h. Ctrl para descender y S para frenar.
 - R en un vehiculo: repostar en una estacion o usar la reserva, en tierra y en parado.
 - Tab: mostrar u ocultar el inventario

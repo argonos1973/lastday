@@ -2,6 +2,9 @@ extends "res://scripts/ArmedVehicle.gd"
 ## Reuse the authoritative vehicle seats, snapshots and recovery protocol.
 ## For a truck, "landed" means stopped. No aircraft thrust, rotor or autopilot.
 const Transmission = preload("res://scripts/RoadTransmission.gd")
+const VehicleLights = preload("res://scripts/VehicleLights.gd")
+const TyreEffects = preload("res://scripts/TyreEffects.gd")
+const LIGHTS_FLAG := 1 << 9
 const TOP_SPEED := 19.0
 const REVERSE := Transmission.REVERSE
 const STEER_LIMIT := .56
@@ -25,18 +28,22 @@ const STOCK := Vector3(-.0145,-.072,.40)
 const FEET := Vector3(0,-1.21,.135)
 const GUNNER := 3
 const WHEEL := -1
-const HOLD_SLOTS := 24
-const HOLD_MAX_WEIGHT := 180.0 # kg
-const TAILGATE := Vector3(0,1.1,2.52)
 const ItemScript = preload("res://scripts/Item.gd")
 var action_type := "vehicle_trunk"
 var hold_items: Array = []
+var trunk_limits: Vector2i:
+	get: return GameConst.TRUNK_LIMITS[vehicle_kind]
 var _ring: Node3D
 var _shown := Vector2.ZERO
 var action_id: String:
 	get: return boat_id + "_trunk"
 var display_name: String:
-	get: return Lang.t("Maletero del %s","%s trunk") % _model_name
+	get:
+		if vehicle_kind == "van":
+			return Lang.t("Maletero de la Senda","Senda trunk")
+		if vehicle_kind == "pickup":
+			return Lang.t("Maletero de la Vega","Vega trunk")
+		return Lang.t("Maletero del %s","%s trunk") % _model_name
 var _wheels: Array[Node3D] = []
 var _contacts: Array
 var _wheelbase: float
@@ -47,11 +54,17 @@ var _spin := 0.0
 var _rear_spin := 0.0
 var _turn := 0.0
 var handbrake := false
+var _lamps: VehicleLights
+var headlights := false:
+	set(on):
+		headlights = on and not camo and not destroyed
+		if _lamps != null:
+			_lamps.visible = headlights
 var _slip := 0.0
 var _road := PhysicsRayQueryParameters3D.new()
 var _wading := false
 var _too_deep := false
-var _spray_wait := 0.0
+var _tyres: TyreEffects
 var _sweep := PhysicsTestMotionParameters3D.new()
 var _obstacle := PhysicsTestMotionResult3D.new()
 var _wheel_radius := .455*UNIT
@@ -105,6 +118,8 @@ func _setup_model() -> void:
 	for part in ["FrontLeft","FrontRight","RearLeft","RearRight"]:
 		_wheels.append(_visual.get_node(part))
 	_steering = _visual.get_node("Steering")
+	_lamps = VehicleLights.new()
+	_lamps.setup(_visual,vehicle_kind)
 	if armed:
 		_ring = _visual.get_node("TurretRing")
 		_setup_gun(_ring.get_node("CannonMount"))
@@ -119,7 +134,7 @@ func get_interaction_text(_actor = null) -> String:
 	if camo:
 		return _camo_hint(_actor)
 	if trunk_reaches(_actor):
-		return Lang.t("[K] Abrir maletero  (%d/%d)","[K] Open trunk  (%d/%d)") % [hold_items.size(),HOLD_SLOTS]+_camo_hint(_actor)
+		return Lang.t("[K] Maletero  (%d huecos / %d kg)","[K] Trunk  (%d slots / %d kg)") % [trunk_limits.x,trunk_limits.y]+_camo_hint(_actor)
 	if occupant == 0:
 		var gun := Lang.t("  ·  [G] Torreta en parado","  ·  [G] Gun when stopped") if armed and not gunner_id() else ""
 		return Lang.t("[F] Conducir %s","[F] Drive %s") % title + gun + _service_hint()+_camo_hint(_actor)
@@ -137,15 +152,12 @@ func passenger_prompt() -> String:
 		return Lang.t("Sin combustible","Out of fuel")
 	if landed and _too_deep:
 		return Lang.t("Agua profunda","Too deep")
+	if landed and vehicle_kind == "van" and not destroyed:
+		return Lang.t("B  /  Dormir","B  /  Sleep") if camper else Lang.t("C  /  Abrir cama","C  /  Unfold bed")
 	if handbrake:
 		return Lang.t("Freno de mano","Handbrake") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
 	if _wading:
 		return Lang.t("Vadeando","Fording") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
-	if landed and vehicle_kind == "van":
-		if camper:
-			return Lang.t("B  /  Dormir","B  /  Sleep")
-		if at_depot():
-			return Lang.t("C  /  Camperizar","C  /  Convert")
 	if landed:
 		return Lang.t("Parado  /  F salir","Stopped  /  F exit")
 	return "%d km/h" % roundi(velocity.length()*3.6)
@@ -226,6 +238,8 @@ func _orient_turret() -> void:
 
 func _show_camo() -> void:
 	super()
+	if camo:
+		headlights = false
 	if camo and armed and _ring != null:
 		# Fold the barrel into the pocket sewn into the front of the net.
 		_shown = Vector2.ZERO
@@ -327,7 +341,7 @@ func _sync_crew() -> void:
 #region Trunk
 ## Same contract as the Aurora's hold: Main validates every unit it moves.
 func has_trunk() -> bool:
-	return vehicle_kind == "humvee"
+	return GameConst.TRUNK_LIMITS.has(vehicle_kind)
 
 func hold_weight() -> float:
 	var total := 0.0
@@ -336,10 +350,10 @@ func hold_weight() -> float:
 	return total
 
 func hold_free_weight() -> float:
-	return maxf(0.0,HOLD_MAX_WEIGHT-hold_weight())
+	return maxf(0.0,trunk_limits.y-hold_weight())
 
 func hold_to_dict() -> Dictionary:
-	return {"slots":HOLD_SLOTS,"max_weight":HOLD_MAX_WEIGHT,"items":hold_items.map(func(item): return item.to_dict())}
+	return {"slots":trunk_limits.x,"max_weight":trunk_limits.y,"items":hold_items.map(func(item): return item.to_dict())}
 
 func hold_from_dict(data: Dictionary) -> void:
 	hold_items.clear()
@@ -347,20 +361,30 @@ func hold_from_dict(data: Dictionary) -> void:
 	if stored is Array:
 		for entry in stored:
 			var item = ItemScript.from_dict(entry) if entry is Dictionary else null
-			if item != null and hold_items.size() < HOLD_SLOTS:
+			if item != null and hold_items.size() < trunk_limits.x:
 				hold_items.append(item)
 	set_meta("contents",hold_to_dict().items)
 
+func _behind_tailgate(p: Vector3) -> bool:
+	# The Willys ends more than a metre short of the other three vehicles.
+	return p.z > _half_size.y*UNIT-.55 and absf(p.x) < _half_size.x*UNIT+.16
+
 ## Behind the tailgate, or from inside with the truck stopped.
 func trunk_reaches(actor, peer_id := 0) -> bool:
-	if not has_trunk() or not landed or camo:
+	if not has_trunk() or not landed or destroyed or camo or (not _authority and _serial == 0):
 		return false
-	if peer_id and carries(peer_id) or (is_instance_valid(actor) and actor.get("rowing_boat") == self):
-		return true
-	if not actor is Node3D:
+	if peer_id and _authority and not _alive(peer_id):
+		return false
+	if carries(peer_id):
+		return not (bunk and peer_id == occupant)
+	if not actor is Node3D or actor.get("is_dead") == true or actor.get("is_sleeping") == true:
+		return false
+	if is_instance_valid(actor.get("rowing_boat")):
+		return actor.rowing_boat == self
+	if peer_id and _authority and _claimed_elsewhere(peer_id):
 		return false
 	var p := to_local(actor.global_position)
-	return absf(p.x) < 1.25*UNIT and absf(p.y) < 1.9 and p.z > 1.72*UNIT and p.z < TAILGATE.z*UNIT+1.75
+	return _behind_tailgate(p) and absf(p.y) < 1.9 and p.z < _half_size.y*UNIT+1.75
 
 func interact(actor: Node) -> void:
 	if trunk_reaches(actor) and actor == world.get("player") and world.has_method("_toggle_backpack_ui"):
@@ -383,9 +407,9 @@ func _request_trunk() -> void:
 
 func boarding_distance(pos: Vector3) -> float:
 	var p := to_local(pos)
-	if has_trunk() and p.z > 1.72*UNIT:
+	if _behind_tailgate(p):
 		# The tailgate also raises the prompt, for its own action.
-		return Vector3(maxf(0,absf(p.x)-1.0*UNIT),p.y,maxf(0,p.z-TAILGATE.z*UNIT)).length()
+		return Vector2(p.y,maxf(0,p.z-_half_size.y*UNIT)).length()
 	return Vector3(absf(p.x)-1.09*UNIT,p.y,maxf(0,absf(p.z)-.6*UNIT)).length()
 
 func rider_pose(actor: Node) -> Dictionary:
@@ -448,10 +472,25 @@ func shift(id: int, step: int) -> bool:
 	_broadcast(true)
 	return true
 
+func _service_available(action: String) -> bool:
+	return landed or action in ["lights_on","lights_off"]
+
+func _cabin_action(action: String) -> bool:
+	if action not in ["lights_on","lights_off"] or bunk or camo or headlights == (action=="lights_on"):
+		return false
+	headlights = action=="lights_on"
+	return true
+
+func _set_health(value: float, live: bool) -> void:
+	super(value,live)
+	if destroyed:
+		headlights = false
+
 func _vehicle_flags() -> int:
 	# Bits 0-1 remain bunk/net. A zero gear field denotes a legacy snapshot.
 	return super() | ((gearbox.gear+2) << 2) | (int(gearbox.manual) << 5) \
-		| (int(_wading) << 6) | (int(_too_deep) << 7) | (int(handbrake) << 8)
+		| (int(_wading) << 6) | (int(_too_deep) << 7) | (int(handbrake) << 8) \
+		| (LIGHTS_FLAG if headlights else 0)
 
 func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	super(flags,occupied)
@@ -461,6 +500,7 @@ func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	_wading = (flags & 64) != 0
 	_too_deep = (flags & 128) != 0
 	handbrake = occupied and not destroyed and not bunk and (flags & 256) != 0
+	headlights = (flags & LIGHTS_FLAG) != 0
 
 func _steering_angle(speed: float, delta: float) -> float:
 	# Keep full parking lock, then limit lateral acceleration at road speed.
@@ -651,12 +691,14 @@ func restore_rider(peer_id: int, state: Dictionary) -> bool:
 
 func save_state() -> Dictionary:
 	var data := super()
+	data["headlights"] = headlights
 	if has_trunk():
 		data["trunk"] = hold_to_dict().items
 	return data
 
 func _restore_payload(state: Dictionary) -> void:
 	super(state)
+	headlights = state.get("headlights",false) == true
 	if has_trunk():
 		hold_from_dict({"items":state.get("trunk",[])})
 	# A save stores yaw, not pitch or roll. Seat the wheels again on the
@@ -712,31 +754,25 @@ func _roll(delta: float) -> void:
 	if was_moving and landed:
 		_broadcast(true)
 
-func _tyre_spray(delta: float) -> void:
-	_spray_wait -= delta
-	if _spray_wait > 0 or velocity.length_squared() < .25:
-		return
-	_spray_wait = PlayerController.WaterContact.TYRE_INTERVAL
-	var player := world.get("player") as PlayerController
-	if not is_instance_valid(player) or player.global_position.distance_squared_to(global_position)>75*75:
-		return
-	var strength := clampf(velocity.length()*.11,.12,.72)
-	for wheel: Vector3 in _contacts:
-		var p := to_global(wheel*UNIT)
-		var water := _water_level(p)
-		if water > p.y:
-			p.y = water
-			var spray := global_basis.x*signf(wheel.x)*3.0-velocity*.4
-			PlayerController.WaterContact.splash(world,p,strength,spray,PlayerController.WaterContact.Source.TYRE,self)
+func _tyre_effects(delta: float) -> void:
+	if not landed and not destroyed and velocity.length_squared()>.16 and (_authority or _arrival_age<INPUT_TIMEOUT):
+		var camera := get_viewport().get_camera_3d()
+		if camera and camera.global_position.distance_squared_to(global_position)<TyreEffects.RANGE*TyreEffects.RANGE:
+			if _tyres == null:
+				_tyres = TyreEffects.new()
+				_tyres.setup(self)
+			_tyres.roll(self,delta)
+			return
+	if _tyres != null:
+		_tyres.stop()
 
 func _process(delta: float) -> void:
 	if armed:
 		_present_gun(delta)
 	_sync_crew()
+	_tyre_effects(delta)
 	if not occupant and crew_actors.is_empty() and rpm==0 and not _engine.playing:
 		return
-	if _wading and not landed:
-		_tyre_spray(delta)
 	var roll := velocity.dot(global_basis.z)*delta/_wheel_radius
 	_spin = wrapf(_spin+roll,-PI,PI)
 	if not handbrake:

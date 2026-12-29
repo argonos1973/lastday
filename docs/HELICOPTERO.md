@@ -129,9 +129,7 @@ de Los Llanos `(-1440,2376)`, no los helipuertos.
 
 ## Humvee | Maletero y artillero
 
-- **K** con el Humvee parado abre el maletero desde dentro o junto al
-  port&oacute;n trasero. Haz doble clic en un objeto para guardar o retirar
-  una unidad. Cada Humvee tiene su propio inventario de **24 huecos y 180 kg**.
+- **K** abre el [maletero](#carretera-y-camper) con el Humvee parado.
 - Sube con **F** junto a la puerta. **G** pasa del asiento a la torreta
   si est&aacute; libre. Si conduces, frena antes de dejar el
   volante. Un pasajero puede subir sin interrumpir la marcha del conductor.
@@ -197,6 +195,27 @@ los cuatro modelos. Con velocidad, gira y mantenlo pulsado para bloquear
 las ruedas traseras e iniciar un derrape. Suelta el freno y corrige el
 giro para recuperar el agarre. En un vado no se inicia el derrape.
 
+Cada rueda levanta tierra y polvo al circular fuera del asfalto. Al
+derrapar se marcan las rodadas y salta m&aacute;s tierra. Con lluvia sale
+barro en lugar de polvo. Al cruzar un vado, cada rueda salpica al entrar
+en el agua. Pulsa **6** para verlo desde fuera.
+
+Al volante, **L** enciende o apaga los faros incluso en marcha. Un testigo
+verde indica que est&aacute;n encendidos. A pie, **L** conserva las funciones
+de linterna y camuflaje. Cubrir el coche apaga los faros.
+
+Con el coche parado, pulsa **K** desde dentro o junto al port&oacute;n
+trasero. Como en la bodega del Aurora, haz doble clic para guardar o sacar
+una unidad. Cada coche conserva su propia carga. Las pilas ocupan un
+hueco, pero cuenta el peso de todas las unidades.
+
+| Modelo | Huecos | Peso m&aacute;ximo |
+| --- | ---: | ---: |
+| Jeep Willys | 8 | 60 kg |
+| Humvee | 24 | 180 kg |
+| Senda | 32 | 280 kg |
+| Vega | 40 | 400 kg |
+
 **M** alterna entre autom&aacute;tico y manual. En **manual**, **Q** baja
 una marcha y **E** sube una (`R`, `N`, `1` a `5`). **W** da gas en la marcha
 elegida, incluida `R`; **S** solo frena. Pasa por punto muerto en parado.
@@ -214,12 +233,13 @@ La **Vega** lleva dos filas de asientos y caja abierta. En el **Jeep Willys**
 hay dos plazas delanteras y una trasera entre las ruedas. No tiene techo.
 En la **Senda** las vistas **3** y **4** muestran el interior y la cama.
 
-Para hacer una camper, sube al volante de la **Senda** y pulsa **C** con
-la furgoneta parada junto al surtidor **FUEL** del taller o de otra
-estaci&oacute;n. La conversi&oacute;n se conserva. La puerta corredera se
-abre al parar y se cierra al arrancar. Despu&eacute;s puedes
-aparcar fuera del taller y pulsar **B** para dormir a cubierto. Pulsa **B**
-de nuevo para despertar. No se puede conducir mientras se usa la cama.
+Las cuatro **Senda** empiezan con la cama y el fregadero desplegados.
+Al volante y en parado, pulsa **C** para plegar o desplegar la camper.
+No hace falta ir a un surtidor y la carga del maletero no cambia. Con
+el interior desplegado, la puerta corredera se abre y la luz interior
+se enciende al parar. Al arrancar, la puerta se cierra y la luz se apaga.
+Pulsa **B** en parado para dormir a cubierto y **B** de nuevo para
+despertar. No se puede conducir ni plegar la cama mientras se usa.
 En multijugador, si pierdes la conexi&oacute;n mientras duermes, tu personaje
 sigue en la cama y la Senda permanece aparcada. Al volver, incluso tras un
 reinicio del servidor, recuperas la cama. Al salir o morir la dejas libre.
@@ -239,14 +259,14 @@ reserva. La barra avisa al llegar al 15 %. Para repostar:
 Los coches y Humvees tienen **nueve surtidores FUEL**: taller de Ciudad,
 aserradero, central, taller de Lince, La Ferrera, La Vega, Los Llanos,
 La Sauceda y Salinas. Los helipuertos y el surtidor **AVGAS** de La Vega
-solo atienden a las aeronaves. No sirven para repostar un coche, rearmar
-el Humvee ni camperizar la Senda.
+solo atienden a las aeronaves. No sirven para repostar un coche ni rearmar
+el Humvee.
 
 Si se agota el combustible en vuelo, el helic&oacute;ptero desciende en
 autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado. El juego guarda por
 separado la posici&oacute;n segura, el estado, el combustible, la reserva
 y la tela de cada veh&iacute;culo, la munici&oacute;n de los Apache y
-Humvees, los maleteros y la conversi&oacute;n de la Senda.
+Humvees, los faros, los maleteros y el estado de la camper.
 
 ## Modelo y pruebas
 
@@ -316,6 +336,7 @@ carretera llevan los mapas de textura integrados en sus GLB.
 "$GODOT" --headless --path . --script tools/debug/BotMotorRegression.gd -- --senda --village
 "$GODOT" --path . --script tools/debug/BotMotorRegression.gd -- --senda --local
 "$GODOT" --headless --path . --script tools/debug/DrivingRegression.gd
+"$GODOT" --path . --fixed-fps 60 --script tools/debug/RoadEffectsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/VehicleFordsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
@@ -367,8 +388,12 @@ interrumpidos y la carga de partidas anteriores.
 ENet o, con `--websocket`, por WebSocket. Comprueba que el tercer jugador
 no pueda subir al Apache, pero s&iacute; conducir el Jeep, y que la Vega y el
 Humvee conserven su combustible por separado. Tambi&eacute;n verifica la
-autoridad del piloto y del artillero, los impactos, el repostaje y la cama
-de la Senda. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
+autoridad del piloto y del artillero, los impactos, el repostaje, la cama
+de la Senda, los faros, las ruedas y dos dep&oacute;sitos simult&aacute;neos
+en el &uacute;ltimo hueco de cada maletero. `RoadEffectsRegression` mide
+la luz en la calzada y comprueba las cuatro ruedas en asfalto, arc&eacute;n,
+tierra, barro y agua. Usa `-- --preview-output=<directorio>` para guardar
+las capturas. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
 y el derrumbe de la botica tras reconectar: arranca `-- --net-server` y,
 cuando imprima `CONVOY_READY`, `-- --net-client` en otra terminal.
 Repite con `--websocket` en ambos procesos.

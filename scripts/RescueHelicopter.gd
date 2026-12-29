@@ -407,11 +407,14 @@ func at_depot() -> bool:
 func _service_hint() -> String:
 	return Lang.t("  ·  [R] Repostar a bordo","  ·  [R] Refuel aboard") if at_depot() else ""
 
+func _service_available(_action: String) -> bool:
+	return landed
+
 func request_service(action: String) -> void:
 	if action == "fuel" and local_peer()==occupant and not destroyed and not landed and is_instance_valid(passenger):
 		passenger.notice.emit(Lang.t("Frena para repostar.","Stop to refuel.") if road_vehicle else
 			Lang.t("Aterriza para repostar.","Land to refuel."))
-	if local_peer() != occupant or destroyed or not landed:
+	if local_peer() != occupant or destroyed or not _service_available(action):
 		return
 	if _authority:
 		service(occupant,action)
@@ -425,7 +428,7 @@ func _request_service(action: String) -> void:
 		service(sender,action)
 
 func service(id: int, action: String) -> bool:
-	if not _authority or destroyed or not landed or id != occupant or not _alive(id):
+	if not _authority or destroyed or not _service_available(action) or id != occupant or not _alive(id):
 		return false
 	if action == "fuel" and not bunk:
 		if at_depot():
@@ -1025,7 +1028,7 @@ func restore_state(state: Dictionary) -> void:
 		return
 	fuel = clampf(tank,0,fuel_capacity)
 	reserve = clampf(can,0,reserve_capacity)
-	camper = vehicle_kind == "van" and state.get("camper",false) == true
+	camper = vehicle_kind == "van" and state.get("camper",true) == true
 	bunk = false
 	camo = state.get("camo",false) == true and hp > 0
 	_show_camo()

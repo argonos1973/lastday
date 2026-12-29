@@ -74,35 +74,54 @@ func _exercise() -> void:
 	if not await until(func(): return a.visible and b.visible and a.fuel==0 and b.fuel==0 and ap.ammo==27 \
 			and observer.fuel==111.5,"Model-specific payloads receive independent fuel and ammunition"):
 		return
+	await _cargo(server,driver,visitor)
 	a.interact(driver.player)
 	if not await until(func(): return host.occupant==driver_id and driver.player.rowing_boat==a and b.occupant==driver_id,
 			"Driver seat confirmed by the server"):
 		return
-	b._request_service.rpc_id(1,"convert")
+	check(host.camper and a._kit.is_visible_in_tree() and b._kit.is_visible_in_tree() and b._door.position.z>1,
+		"Both clients start with the Senda ready to camp")
+	b._request_service.rpc_id(1,"fold")
+	b._request_service.rpc_id(1,"lights_on")
 	b._request_service.rpc_id(1,"fuel")
 	b._request_shift.rpc_id(1,0)
 	b._steer.rpc_id(1,Vector4(1,1,1,0))
 	await create_timer(.25).timeout
-	check(not host.camper and host.fuel==0 and host.landed and not host.gearbox.manual and not host.handbrake,
-		"Another connection cannot fuel, convert, shift or drive")
+	check(host.camper and host.fuel==0 and host.landed and not host.gearbox.manual and not host.handbrake and not host.headlights,
+		"Another connection cannot fuel, fold the bed, switch lights, shift or drive")
 	a.request_service("fuel")
+	a.request_service("fold")
+	if not await until(func(): return not host.camper and not a._kit.visible and not b._kit.visible \
+			and b._door.position.is_zero_approx(),"Fold the camper and close the door on both clients"): return
+	server.fuel_sites.clear()
+	check(not host.at_depot() and not host.service(driver_id,"sleep"),"No sleeping on the empty cargo floor")
 	a.request_service("convert")
 	a.request_service("sleep")
 	if not await until(func(): return a.bunk and b.bunk and driver.player.is_sleeping and b._kit.visible and b.fuel>73,
-			"Both clients see the conversion, berth and refuel"):
+			"Both clients see the conversion away from FUEL, berth and refuel"):
 		return
+	server.fuel_sites["fixture"] = PAD
 	a.axes = Vector4(1,0,0,0)
 	a._request_shift.rpc_id(1,0)
+	a._request_service.rpc_id(1,"lights_on")
 	await create_timer(.25).timeout
-	check(host.landed and not host.gearbox.manual and server.server_proxies[driver_id].position.is_equal_approx(host.pilot_position()),
-		"No driving while asleep, host proxy follows berth")
+	check(host.landed and not host.gearbox.manual and not host.headlights \
+			and server.server_proxies[driver_id].position.is_equal_approx(host.pilot_position()),
+		"No driving or switching lights while asleep, host proxy follows berth")
 	a.request_service("wake")
 	if not await until(func(): return not b.bunk and not driver.player.is_sleeping and host.position.z<8 and b.position.z<10,
 			"Wake, close and drive with a replicated position"):
 		return
 	a.request_shift(0)
+	a.request_service("lights_on")
 	if not await until(func(): return a.gearbox.manual and b.gearbox.manual and host.gearbox.manual,
 			"Moving driver selects manual on all peers"): return
+	if not await until(func(): return host.headlights and host._lamps==null and a._lamps.is_visible_in_tree() \
+			and b._lamps.is_visible_in_tree(),"Moving driver lights both clients, not the dedicated host"): return
+	if not await until(func(): return [a,b].all(func(car): return car._tyres!=null \
+			and car._tyres.clods.all(func(p): return p.emitting) and car.world.has_node("TyreTracks")),
+			"Driver and observer see earth at four contacts from the replicated motion"): return
+	check(host._tyres==null and not server.has_node("TyreTracks"),"No tyre visuals on the authority")
 	var target := host.gearbox.gear+1
 	await create_timer(.3).timeout
 	a.request_shift(1)
@@ -110,10 +129,12 @@ func _exercise() -> void:
 			and b.camper and not b.bunk and not b.camo,"Gear replicates independently of camper and net flags"): return
 	a.axes = Vector4(0,1,1,0)
 	if not await until(func(): return host.handbrake and a.handbrake and b.handbrake and not b.landed \
-			and b.gearbox.gear==target and b.camper,"Driver and observer see the rear brake without changing gear"): return
+			and b.gearbox.gear==target and b.camper and b.headlights,"Rear brake leaves headlights and gear intact"): return
 	a.axes = Vector4(0,0,0,1)
 	await until(func(): return a.landed and b.landed and not a.handbrake and not b.handbrake and b.fuel<73.95,
 		"Service brake releases the handbrake; stop and consume real fuel")
+	await until(func(): return [a,b].all(func(car): return not car._tyres.clods.any(func(p): return p.emitting)),
+		"Both clients stop throwing earth on parking")
 	a.request_exit()
 	await until(func(): return not b.occupant and driver.player.rowing_boat==null \
 		and not b.gearbox.manual and b.gearbox.gear==1,"Driver dismount clears manual for the next driver")
@@ -218,7 +239,7 @@ func _exercise() -> void:
 	if await _connect_peer(late,server,port):
 		_fleet(late)
 		var rejoined: Van = late.ground_vehicles.senda_1
-		await until(func(): return rejoined.camper and not rejoined.bunk and absf(rejoined.fuel-host.fuel)<.001 \
+		await until(func(): return rejoined.camper and rejoined.headlights and not rejoined.bunk and absf(rejoined.fuel-host.fuel)<.001 \
 			and rejoined.position.distance_to(host.position)<.01,"New connection gets the converted, parked van")
 		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
 		await _camper_disconnect(server,late,host,rejoined)
@@ -305,6 +326,52 @@ func _turret(server, driver, visitor) -> void:
 	await until(func(): return not host.occupant and host._crew_count()==0 and driver.player.rowing_boat==null \
 		and visitor.player.rowing_boat==null,"Both Humvee riders dismount")
 
+func _cargo_matches(client, car: Truck) -> bool:
+	# The host owns current_scene. Deliver this peer's queued stash updates
+	# to its own viewport, just as a client does on completing world entry.
+	client.net.flush_regrowth_events(client)
+	return client.ground_vehicles[car.boat_id].hold_to_dict().items==car.hold_to_dict().items
+
+func _cargo(server, driver, visitor) -> void:
+	var aid: int = driver.net.get_my_id()
+	var bid: int = visitor.net.get_my_id()
+	var a: Node3D = server.server_proxies[aid]
+	var b: Node3D = server.server_proxies[bid]
+	var stone: Dictionary = Item.create("Piedra","resource",.5).to_dict()
+	var box: Dictionary = Item.create("Cerillas","tool_matches",.05).to_dict()
+	for car: Truck in server.ground_vehicles.values():
+		var id := car.action_id
+		var slots := car.trunk_limits.x
+		var kg := car.trunk_limits.y
+		var gate := car.to_global(Vector3(0,0,car._half_size.y*Truck.UNIT+.85))
+		a.set_meta("saved_inventory",[stone,stone])
+		a.position = car.to_global(Vector3(0,0,-car._half_size.y*Truck.UNIT-.5))
+		check(not server._net_backpack_store(aid,id,stone,0,[]),"No trunk access at bonnet "+id)
+		a.position = gate
+		car.hold_from_dict({"items":[Item.create("Piedra","resource",.5,kg*2-1).to_dict()]})
+		check(server._net_backpack_store(aid,id,stone,0,car.hold_to_dict().items) and car.hold_weight()==kg \
+			and not server._net_backpack_store(aid,id,stone,0,car.hold_to_dict().items) \
+			and a.get_meta("saved_inventory")==[stone],"Enforce weight even when stacking: %s %d kg"%[id,kg])
+		var contents := []
+		for i in slots-1:
+			contents.append(box)
+		car.hold_from_dict({"items":contents})
+		b.position = gate+Vector3.RIGHT*.5
+		b.set_meta("saved_inventory",[box])
+		driver.net.backpack_store.rpc_id(1,id,stone,0,0,contents)
+		visitor.net.backpack_store.rpc_id(1,id,box,0,0,contents)
+		await until(func(): return car.hold_items.size()==slots,"Two players request the last slot: %s %d slots"%[id,slots])
+		await until(func(): return _cargo_matches(driver,car) and _cargo_matches(visitor,car),
+			"Both players receive the same final trunk contents: "+id)
+		var remaining: Array = a.get_meta("saved_inventory")+b.get_meta("saved_inventory")
+		var last: Dictionary = car.hold_to_dict().items.back()
+		check(((last==stone and remaining==[box]) or (last==box and remaining==[stone])) \
+			and not server._net_backpack_store(bid if last==stone else aid,id,remaining[0],0,car.hold_to_dict().items),
+			"Exactly one pays; no extra slot even with fresh contents "+id)
+	for proxy in [a,b]:
+		proxy.position = DOOR
+		proxy.set_meta("saved_inventory",[])
+
 func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	var id: int = client.net.get_my_id()
 	var body: Node3D = server.server_proxies[id]
@@ -315,6 +382,11 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	client.player.position = body.position
 	local.interact(client.player)
 	if not await until(func(): return local.occupant==id,"Reboard the parked camper"):
+		return
+	check(local.hold_items.is_empty(),"Joining alone does not disclose the contents of every trunk")
+	local.open_trunk()
+	if not await until(func(): return _cargo_matches(client,host) and local.hold_items.size()==32,
+			"The full trunk survives folding, camping, driving and reopening on a new connection"):
 		return
 	local.request_shift(0)
 	if not await until(func(): return local.gearbox.manual,"Choose manual before saving"):
@@ -356,8 +428,9 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	await physics_frame
 	var offline := van.occupant
 	check(offline < -1 and van.is_sleeping_aboard(offline) and world._collect_server_players()[cid].sleeping
-		and van.gearbox.manual and van.gearbox.gear==2,
-		"Restart keeps the occupied bunk and its driver's selector while offline")
+		and van.gearbox.manual and van.gearbox.gear==2 and van.headlights and van._lamps==null
+		and van.hold_items.size()==32 and is_equal_approx(van.hold_weight(),host.hold_weight()),
+		"Restart keeps the bunk, cargo, headlights and selector while offline")
 	world.net.players.erase(offline)
 	world.net.players[71] = {"client_id":cid,"last_seen":Time.get_ticks_msec()}
 	check(world._match_proxy_to_client(71,cid),"Recover the sleeper by identity")
@@ -366,8 +439,9 @@ func _camper_disconnect(server, client, host: Van, local: Van) -> void:
 	check(van.is_sleeping_aboard(71) and not van.carries(offline) and world.restored_positions.get(71,Vector3.INF).distance_to(van.to_global(Van.BED))<.01,
 		"Reconnect at the bunk with no duplicate driver")
 	world.server_proxies[71].set_meta("reconnecting",false)
-	check(van.service(71,"wake") and van.try_exit(71) and not van.occupant and not van.bunk,
-		"Wake and release the camper after reconnect")
+	check(van.service(71,"wake") and van.service(71,"lights_off") and not van.headlights \
+			and van.try_exit(71) and not van.occupant and not van.bunk,
+		"Wake, switch off the headlights and release the camper after reconnect")
 	check(van.try_board(71) and van.service(71,"sleep"),"Use the bunk again after a normal exit")
 	world.server_proxies[71].set_meta("proxy_dead",true)
 	await physics_frame
