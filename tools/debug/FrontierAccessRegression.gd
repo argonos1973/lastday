@@ -104,7 +104,8 @@ func _enter(actor: Walker, building: StaticBody3D, depth: int) -> void:
 	actor.position = outside+Vector3.UP*.045
 	actor.velocity = Vector3.ZERO
 	_walk(actor,inside,building.name)
-	if building.has_meta(&"war_site"):
+	# Only the five Tejeras interiors have this three-item aisle layout.
+	if building.has_meta(&"war_bounds"):
 		var id: String = building.get_meta(&"war_site")
 		var actions: Dictionary = building.get_parent().world_actions_by_id
 		var aisle := building.to_local(actions[id+"_bottle"].position)

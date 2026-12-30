@@ -60,6 +60,8 @@ static func create(world: Node3D, server: bool) -> void:
  world.wildlife_blockers[ct_idx]["door_center"]=tower.position+Vector3(0.0,0.06,-8.0)
  world.wildlife_blockers[ct_idx]["door_out_dir"]=Vector2(0.0,-1.0)
  world.wildlife_blockers[ct_idx]["is_clock_tower"]=true
+ if is_instance_valid(world.get("war_damage")):
+  world.war_damage.building("clock_tower",tower.transform,Vector3(18,39,16),12,"Ermita",[tower],[ct_idx])
 
  var plaza: Node3D = physics.instantiate("DistrictPlaza") if server else load("res://assets/models/environment/city/district_plaza.glb").instantiate()
  plaza.name="DistrictPlaza";plaza.position=ORIGIN+PLAZA

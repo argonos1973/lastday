@@ -13,6 +13,7 @@ var broken := {}
 var _damage: Node
 var _shape: CollisionShape3D
 var _panel: MeshInstance3D
+var _surface: Array
 var _remaining: MeshInstance3D
 var _fit := Vector3.ONE
 var _radius := 0.0
@@ -52,7 +53,7 @@ static func install(world, body: Node3D, id: String, model: String, display: Nod
 			wall.set_meta(LINKS,links)
 	body.add_child(batch)
 	if display:
-		batch._panel = display if display is MeshInstance3D else display.find_child(batch.plan.node,true,false)
+		batch.bind_display(display if display is MeshInstance3D else display.find_child(batch.plan.node,true,false))
 	world.war_damage.register_glass(batch)
 	return batch
 
@@ -142,48 +143,78 @@ func apply(indices: Array) -> void:
 
 func bind_display(display: MeshInstance3D) -> void:
 	_panel = display
+	# Read only the glass surface during loading. A GPU readback on impact
+	# synchronizes the whole render queue, even for a tiny door window.
+	if display != null and not plan.divided:
+		_surface = display.mesh.surface_get_arrays(plan.surface)
 	if not broken.is_empty():
 		_redraw()
 
+static func _invisible() -> StandardMaterial3D:
+	if _clear == null:
+		_clear = StandardMaterial3D.new()
+		_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_clear.albedo_color = Color.TRANSPARENT
+	return _clear
+
 func _redraw() -> void:
-	var surface: int = plan.surface
 	if not _remaining:
-		_remaining = MeshInstance3D.new()
-		_remaining.name = "RemainingGlass"
-		_remaining.material_override = _panel.get_active_material(surface)
-		_remaining.visibility_range_end = _panel.visibility_range_end
-		_remaining.visibility_range_end_margin = _panel.visibility_range_end_margin
-		_panel.add_child(_remaining)
-		if _clear==null:
-			_clear = StandardMaterial3D.new()
-			_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			_clear.albedo_color = Color.TRANSPARENT
-		_panel.set_surface_override_material(surface,_clear)
-	if broken.size()==plan.panes.size() and plan.fixed.is_empty():
-		_remaining.mesh = null
+		_remaining = _replace_surface(_panel)
+	_remaining.mesh = _sheet_mesh(broken)
+
+func _replace_surface(panel: MeshInstance3D) -> MeshInstance3D:
+	var remaining := MeshInstance3D.new()
+	remaining.name = "RemainingGlass"
+	remaining.material_override = panel.get_active_material(plan.surface)
+	remaining.visibility_range_end = panel.visibility_range_end
+	remaining.visibility_range_end_margin = panel.visibility_range_end_margin
+	panel.add_child(remaining)
+	panel.set_surface_override_material(plan.surface,_invisible())
+	return remaining
+
+## Draw both passes of an actual replacement, not just the fracture shader.
+## A clear quad alone doesn't prepare the imported panel's vertex format.
+func warm_sheet(holder: Node3D, seen: Dictionary) -> void:
+	if not is_instance_valid(_panel) or _remaining or plan.panes.size()<2:
 		return
+	var key := [plan.divided,_panel.mesh.surface_get_format(plan.surface)]
+	if seen.has(key):
+		return
+	seen[key] = true
+	var sample := MeshInstance3D.new()
+	sample.mesh = _panel.mesh
+	sample.set_surface_override_material(plan.surface,_panel.get_active_material(plan.surface))
+	var bounds: AABB = plan.panes[1].bounds
+	sample.scale = Vector3.ONE / maxf(bounds.get_longest_axis_size(),.5)
+	sample.position = -bounds.get_center()*sample.scale
+	holder.add_child(sample)
+	_replace_surface(sample).mesh = _sheet_mesh({0:true})
+
+func _sheet_mesh(missing: Dictionary) -> Mesh:
+	if missing.size()==plan.panes.size() and plan.fixed.is_empty():
+		return null
 	if plan.divided:
 		# These are untextured sheets cut along the original metal bars.
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in plan.panes.size():
-			if not broken.has(i):
+			if not missing.has(i):
 				for point: Vector3 in plan.panes[i].faces:
 					st.add_vertex(point)
 		st.generate_normals()
-		_remaining.mesh = st.commit()
+		return st.commit()
 	else:
 		# Keep UVs, tint, curved normals and any non-window pieces sharing
 		# the material. Only the glass index buffer changes.
 		var indices: PackedInt32Array = plan.fixed.duplicate()
 		for i in plan.panes.size():
-			if not broken.has(i):
+			if not missing.has(i):
 				indices.append_array(plan.panes[i].indices)
-		var arrays := _panel.mesh.surface_get_arrays(surface)
+		var arrays := _surface.duplicate()
 		arrays[Mesh.ARRAY_INDEX] = indices
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		_remaining.mesh = mesh
+		return mesh
 
 ## Split only the wall backing this pane. Keep the original prop, door
 ## hinge, floor, frame and all other shapes on the same physics body.
@@ -264,13 +295,11 @@ static func prepare_break() -> void:
 
 static func warm_fracture(holder: Node3D) -> void:
 	prepare_break()
-	var sample := MeshInstance3D.new()
-	var mat := ShaderMaterial.new()
-	mat.shader = _fracture
-	sample.mesh = QuadMesh.new()
-	sample.material_override = mat
-	sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	holder.add_child(sample)
+	# The fracture uses unindexed position/UV triangles, not the vertex
+	# format of a QuadMesh. The clear sheet and flying chips are separate passes.
+	_web(holder,PackedVector3Array([Vector3.LEFT,Vector3.RIGHT,Vector3.UP]),
+		PackedVector2Array([Vector2.LEFT,Vector2.RIGHT,Vector2.UP]),1.0)
+	_spray(holder,Vector3.UP)
 
 ## The fracture is confined to the original triangles. Even raked tower
 ## glazing and curved windscreens keep their outline as the cracks spread.
@@ -281,8 +310,6 @@ func _crack(index: int, local: Vector3, face: int) -> Vector3:
 	var normal := a.cross(b).normalized()
 	var u := a.normalized().rotated(normal, float(hash(local) % 631)*.01)
 	var v := normal.cross(u)
-	var data := []
-	data.resize(Mesh.ARRAY_MAX)
 	var vertices := PackedVector3Array()
 	var coords := PackedVector2Array()
 	var radius := .01
@@ -298,6 +325,12 @@ func _crack(index: int, local: Vector3, face: int) -> Vector3:
 			vertices.append(vertex)
 			coords.append(Vector2(delta.dot(u),delta.dot(v)))
 			radius = maxf(radius,delta.length())
+	_web(self,vertices,coords,radius)
+	return normal
+
+static func _web(parent: Node3D, vertices: PackedVector3Array, coords: PackedVector2Array, radius: float) -> void:
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
 	data[Mesh.ARRAY_VERTEX] = vertices
 	data[Mesh.ARRAY_TEX_UV] = coords
 	var sheet := ArrayMesh.new()
@@ -310,11 +343,10 @@ func _crack(index: int, local: Vector3, face: int) -> Vector3:
 	web.mesh = sheet
 	web.material_override = mat
 	web.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(web)
+	parent.add_child(web)
 	var fall := web.create_tween()
 	fall.tween_method(func(t: float): mat.set_shader_parameter("age",t),0.,1.,.24)
 	fall.tween_callback(web.queue_free)
-	return normal
 
 func play_break(world: Node3D, index: int, local: Vector3, direction: Vector3, face: int) -> void:
 	var point := to_global(local)
@@ -338,13 +370,16 @@ func play_break(world: Node3D, index: int, local: Vector3, direction: Vector3, f
 	var normal := _crack(index,local,face)
 	if normal.dot(direction) < 0:
 		normal = -normal
+	_spray(sound,(global_basis*(direction.normalized()+normal*.36)).normalized())
+
+static func _spray(parent: Node3D, direction: Vector3) -> void:
 	var chips := CPUParticles3D.new()
 	chips.name = "GlassSpray"
 	chips.one_shot = true
 	chips.amount = 62
 	chips.explosiveness = .9
 	chips.lifetime = .82
-	chips.direction = (global_basis*(direction.normalized()+normal*.36)).normalized()
+	chips.direction = direction
 	chips.spread = 75
 	chips.particle_flag_rotate_y = true
 	chips.initial_velocity_min = .45
@@ -358,5 +393,5 @@ func play_break(world: Node3D, index: int, local: Vector3, direction: Vector3, f
 	chips.mesh = _chip
 	chips.material_override = _glint
 	chips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sound.add_child(chips)
+	parent.add_child(chips)
 	chips.restart()

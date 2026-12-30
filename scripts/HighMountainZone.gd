@@ -72,6 +72,7 @@ const MOUNTAIN_ROAD_WAYPOINTS_3D := [
 
 static var _cached_road_3d: PackedVector3Array = PackedVector3Array()
 static var _heights := Sierra.read_grid()
+static var _massif_collision: ConcavePolygonShape3D
 static var _collision := load(Sierra.COLLISION_PATH) as Sierra
 const ROAD_CELL := 24.0
 const SCULPT_RADIUS := ROAD_HALF_W + 19.5
@@ -390,24 +391,55 @@ static func _build_mountain_road_verges(world: Node3D) -> void:
 
 
 static func _build_mountain_terrain_mesh(_world: Node3D, parent: Node3D, server_only := false) -> void:
-	var mid := MASSIF_MIN + MASSIF_SPAN * 0.5
-	var center := Vector3(mid, 0, mid)
-	var spacing := Vector2.ONE * GRID_STEP
+	var body := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	collision.shape = _massif_shape()
+	body.add_child(collision)
 	if server_only:
-		Ridge.add_flight_surface(parent, center, 0.0, spacing, MASSIF_STEPS + 1, _heights)
+		body.name = "MountainFlightCollision"
+		body.collision_layer = Ridge.AIRCRAFT_LAYER
+		body.collision_mask = 0
+		parent.add_child(body)
 		return
 
 	var mi := MeshInstance3D.new()
 	mi.name = "HighMountainMassif"
 	mi.mesh = Sierra.mesh()
 	mi.material_override = MaterialFactory.make_mountain_terrain_material()
-	# A separately quantized trimesh can miss rays exactly along shared edges.
-	# Use the flight grid's diagonal and samples for walking, too.
-	var sb := StaticBody3D.new()
-	sb.name = "HighMountainMassifCol"
-	Ridge.add_height_map(sb, center, 0.0, spacing, MASSIF_STEPS + 1, _heights)
-	mi.add_child(sb)
+	body.name = "HighMountainMassifCol"
+	mi.add_child(body)
 	parent.add_child(mi)
+
+
+# GodotPhysics height-map sweeps visit every cell under the rotor for each
+# hull shape, even 50 m above it. A triangle BVH also culls by altitude.
+# Share exact RF samples and diagonals, not quantized render vertices.
+static func _massif_shape() -> ConcavePolygonShape3D:
+	if _massif_collision != null:
+		return _massif_collision
+	const SIDE := MASSIF_STEPS + 1
+	var points := PackedVector3Array()
+	points.resize(SIDE * SIDE)
+	for z in SIDE:
+		for x in SIDE:
+			var i := z * SIDE + x
+			points[i] = Vector3(MASSIF_MIN + x * GRID_STEP, _heights[i], MASSIF_MIN + z * GRID_STEP)
+	var faces := PackedVector3Array()
+	faces.resize(MASSIF_STEPS * MASSIF_STEPS * 6)
+	for z in MASSIF_STEPS:
+		for x in MASSIF_STEPS:
+			var i := z * SIDE + x
+			var j := (z * MASSIF_STEPS + x) * 6
+			faces[j] = points[i]
+			faces[j + 1] = points[i + 1]
+			faces[j + 2] = points[i + SIDE]
+			faces[j + 3] = points[i + 1]
+			faces[j + 4] = points[i + SIDE + 1]
+			faces[j + 5] = points[i + SIDE]
+	_massif_collision = ConcavePolygonShape3D.new()
+	_massif_collision.backface_collision = true
+	_massif_collision.set_faces(faces)
+	return _massif_collision
 
 
 # Altura y gradiente del triángulo renderizado. En una arista escarpada la
@@ -784,6 +816,7 @@ static func _build_summit_military_base(world: Node3D, parent: Node3D, server_on
 	var wt_world := base_origin + WATCH_TOWER_OFFSET.rotated(Vector3.UP, yaw_rad)
 	var wt_scale := Vector3(0.85, 0.85, 0.85)
 	var wt_pos := Vector3(wt_world.x, SUMMIT_HEIGHT - 1.145 * wt_scale.y, wt_world.z)
+	var watch_start := world.get_child_count()
 	if not server_only:
 		world._try_instance_external_scene(
 			["res://assets/models/props/military_watch_tower.glb"],
@@ -804,8 +837,11 @@ static func _build_summit_military_base(world: Node3D, parent: Node3D, server_on
 			0.0
 		):
 			world._apply_camo_net_material(world.get_node_or_null("SummitMilitaryWatchTowerCamoNet"))
-	world._register_wildlife_blocker(wt_world, 4.0)
+	var watch_index: int = world._register_wildlife_blocker(wt_world, 4.0)
 	_build_summit_watchtower_collision(world, wt_pos, wt_scale, BASE_YAW_DEG)
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("summit_watch",Transform3D(Basis(Vector3.UP,yaw_rad),wt_world),
+			Vector3(7,13,7),5,"Olmo",world.war_damage.parts_since(world,watch_start),[watch_index])
 
 	# 3) Tiendas militares en la explanada
 	for t_i in range(2):
@@ -842,6 +878,7 @@ static func _build_summit_military_base(world: Node3D, parent: Node3D, server_on
 
 
 static func _spawn_green_mountain_comms_tower(world: Node3D, parent: Node3D, tower_pos: Vector3, yaw_deg: float, server_only: bool) -> void:
+	var first := parent.get_child_count()
 	var inst: Node3D
 	if server_only:
 		inst = Node3D.new()
@@ -918,6 +955,9 @@ static func _spawn_green_mountain_comms_tower(world: Node3D, parent: Node3D, tow
 		if not server_only:
 			Heritage.place(room,"sierra",spec.id,Vector3.ZERO,205)
 		WindowGlass.install(world,room,spec.id,spec.id,room.get_node_or_null(spec.id))
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("summit_comms",inst.global_transform,Vector3(15.4,68,15.4),10,"Horno",
+			world.war_damage.parts_since(parent,first),range(index,world.wildlife_blockers.size()))
 
 
 static func _build_summit_watchtower_collision(world: Node3D, tower_pos: Vector3, tower_scale: Vector3, yaw_deg: float) -> void:

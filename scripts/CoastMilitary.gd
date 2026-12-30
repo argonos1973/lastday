@@ -95,7 +95,7 @@ static func inside_shelter(pos: Vector3) -> bool:
 			return true
 	return false
 
-static func create(world, server: bool) -> void:
+static func create(world, server: bool, depot := []) -> void:
 	for site: Dictionary in sites():
 		_perimeter(world,site,server)
 		var large:=str(site.id)=="cay_base"
@@ -106,6 +106,7 @@ static func create(world, server: bool) -> void:
 			var scale:=Vector3.ONE*.85
 			var base:=p-Vector3.UP*(1.145*.85)
 			var name_:="CoastTower_"+str(site.id)+"_%d"%i
+			var first: int=world.get_child_count()
 			if not server:
 				_visual(world,"military_watch_tower.glb",name_,base,scale,0,260)
 				_visual(world,"watchtower_camo_net.glb",name_+"Net",base,scale,0,180)
@@ -113,6 +114,9 @@ static func create(world, server: bool) -> void:
 			HighMountainZone._build_summit_watchtower_collision(world,base,scale,0.0)
 			var blocker: int=world._register_wildlife_blocker(p,3.3)
 			world.wildlife_blockers[blocker]["tent_open"]=true
+			if is_instance_valid(world.get("war_damage")):
+				world.war_damage.building(name_,Transform3D(Basis.IDENTITY,p),Vector3(7,13,7),5,"Olmo",
+					world.war_damage.parts_since(world,first),[blocker])
 		if large and not server:
 			Camp.add_helipad(world, "CayoHelipad", HELIPAD, HELIPAD_YAW)
 	for tent: Dictionary in tents():
@@ -142,6 +146,10 @@ static func create(world, server: bool) -> void:
 		lamp.distance_fade_begin=45
 		lamp.distance_fade_length=20
 		world.add_child(lamp)
+		depot.append(lamp)
+	if not depot.is_empty() and is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("coast_depot",Transform3D(Basis.IDENTITY,DEPOT.pos),Vector3(8.2,5,6.2),
+			5,"Olmo",depot,[di])
 
 static func _visual(world, file: String, name_: String, pos: Vector3, scale: Vector3, yaw: float, distance: float) -> void:
 	if world._try_instance_external_scene([PROPS+file],name_,pos,scale,Vector3(0,yaw,0),false,0):

@@ -18,6 +18,7 @@ var _profiles: Array[ConvexPolygonShape3D] = []
 var _active := {}
 var _center := Vector3.INF
 var _cut_count := -1
+var _added_frame := -1
 
 # Extra trunks can fall to a round, but never enter the axe or litter grids.
 static func register_extra(world: Node3D, pos: Vector3, variant: int, tree_scale: float) -> Dictionary:
@@ -71,6 +72,11 @@ func clear() -> void:
 	_active.clear()
 	_center = Vector3.INF
 
+func has_pending_crowns() -> bool:
+	# A direct space query may not see a newly streamed shape until the
+	# next physics tick. Body motion tests flush these changes immediately.
+	return _added_frame == Engine.get_physics_frames()
+
 func refresh(world: Node3D, pos: Vector3) -> void:
 	if not world.has_method("_tree_grid_key"):
 		return
@@ -104,6 +110,7 @@ func refresh(world: Node3D, pos: Vector3) -> void:
 						shape_owner_add_shape(owner_id, _profiles[variant])
 						shape_owner_set_transform(owner_id, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*s),tree))
 						_active[tree] = owner_id
+						_added_frame = Engine.get_physics_frames()
 					near[tree] = _active[tree]
 	for tree: Vector3 in _active:
 		if not near.has(tree):

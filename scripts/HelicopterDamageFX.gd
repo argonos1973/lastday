@@ -5,6 +5,7 @@ const IMPACT := "res://assets/audio/helicopter_impact.wav"
 const BLAST := "res://assets/audio/vehicle_blast.wav"
 const SHIP_BLAST := "res://assets/audio/ship_blast.wav"
 const SHELL := "res://assets/audio/shell_impact.wav"
+const COLLAPSE := "res://assets/audio/building_collapse.wav"
 const WATER := "res://assets/audio/shell_water.wav"
 const WASH := "res://assets/audio/sailing/wave_slap_1.wav"
 const CLOUD := "res://assets/textures/blast_cloud.png"
@@ -12,6 +13,7 @@ const FUEL := "res://assets/textures/fuel_burst.png"
 const Wind = preload("res://scripts/SeaWind.gd")
 const WRECK_DURATION := 2.8
 static var _quads := {}
+static var _reports := {}
 static var _fuel: ShaderMaterial
 static var _metal: StandardMaterial3D
 static var _fire: QuadMesh
@@ -198,6 +200,22 @@ static func _puff(parent: Node, at: Vector3, label: String) -> Node3D:
 	root.add_child(cloud)
 	return root
 
+static func _recording(path: String) -> AudioStream:
+	if not _reports.has(path):
+		_reports[path] = load(path)
+	return _reports[path]
+
+## Exercise the actual particle passes during loading, without a live strike,
+## positional audio, light tween or network event.
+static func warm_impact(holder: Node3D) -> void:
+	_recording(SHELL)
+	_recording(COLLAPSE)
+	for hot in [false,true]:
+		var cloud := _cloud(hot)
+		cloud.preprocess = .04
+		holder.add_child(cloud)
+		_fragments(holder,Vector3.UP,hot,false)
+
 static func _report(root: Node3D, path: String, pitch: float, volume: float, range_m: float, duration: float) -> void:
 	var listener := root.get_viewport().get_camera_3d()
 	var distance := root.global_position.distance_to(listener.global_position) if listener else 0.0
@@ -205,7 +223,7 @@ static func _report(root: Node3D, path: String, pitch: float, volume: float, ran
 	if distance < range_m:
 		var sound := AudioStreamPlayer3D.new()
 		sound.name = "Report"
-		sound.stream = load(path)
+		sound.stream = _recording(path)
 		sound.pitch_scale = pitch
 		sound.volume_db = volume
 		sound.unit_size = 38 if path in [BLAST, SHIP_BLAST] else 21
@@ -358,7 +376,7 @@ static func collapse(world: Node, at: Vector3, reach: float) -> void:
 	cloud.gravity = Wind.velocity(root.get_tree().current_scene,Wind.seconds())*.2+Vector3.UP*.24
 	_fragments(root,Vector3.UP,false,not section)
 	_dust_ring(root,at,not section)
-	_report(root,"res://assets/audio/building_collapse.wav",1.3 if section else 1.,-5 if section else 1,320 if section else 620,5.2)
+	_report(root,COLLAPSE,1.3 if section else 1.,-5 if section else 1,320 if section else 620,5.2)
 
 static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false, afloat := false) -> Node3D:
 	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")

@@ -67,6 +67,8 @@ static func clearance() -> Rect2:
 
 static func create(world, server: bool) -> void:
 	var base := origin()
+	var first: int = world.get_child_count()
+	var blockers: int = world.wildlife_blockers.size()
 	var shell: Node3D = load(DIR + "lighthouse_physics.glb").instantiate()
 	shell.name = "LighthouseCollision"
 	shell.position = base
@@ -100,8 +102,15 @@ static func create(world, server: bool) -> void:
 	bed.add_child(shape)
 	world.add_child(bed)
 	WindowGlass.install(world,shell,"faro","Keeper",null,HUT_SHIFT)
-	if server:
-		return
+	if not server:
+		_display(world,shell,base)
+	if is_instance_valid(world.get("war_damage")):
+		# The keeper's house and the staircase use a single authored shell.
+		world.war_damage.building("faro",Transform3D(Basis.IDENTITY,base+Vector3(-3.3,0,.8)),
+			Vector3(16.6,28,11.5),12,"Horno",world.war_damage.parts_since(world,first),
+			range(blockers,world.wildlife_blockers.size()))
+
+static func _display(world, shell: Node3D, base: Vector3) -> void:
 	var display: Node3D = load(DIR + "lighthouse.glb").instantiate()
 	display.name = "Lighthouse"
 	display.position = base

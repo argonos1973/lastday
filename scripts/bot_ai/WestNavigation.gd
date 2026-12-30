@@ -32,13 +32,27 @@ func _init(terrain: West, blockers: Array) -> void:
 	_terrain = terrain
 	for site: Vector3 in terrain.yards:
 		var grid := Yard.new(site,terrain.yards[site])
-		var local := []
-		for blocker: Dictionary in blockers:
-			var pos: Vector3 = blocker.pos
-			if absf(pos.x-site.x) < YARD and absf(pos.z-site.z) < YARD:
-				local.append(blocker)
-		grid.build(local, [])
+		_build(grid,blockers)
 		_yards[site] = grid
+
+func _build(grid: Yard, blockers: Array) -> void:
+	var local := []
+	for blocker: Dictionary in blockers:
+		var pos: Vector3 = blocker.pos
+		if absf(pos.x-grid.center.x) < YARD and absf(pos.z-grid.center.z) < YARD and not blocker.get("retired",false):
+			local.append(blocker)
+	grid.build(local, [])
+
+func clear_building(bounds: AABB, blockers: Array) -> void:
+	for grid: Yard in _yards.values():
+		var start := West.yard_pixel(grid.center,bounds.position)
+		var area := Rect2i(start,West.yard_pixel(grid.center,bounds.end)-start+Vector2i.ONE)
+		if not area.intersects(Rect2i(Vector2i.ZERO,grid.mask.get_size())):
+			continue
+		# Never edit the imported terrain mask; other worlds reuse the resource.
+		grid.mask = grid.mask.duplicate()
+		grid.mask.fill_rect(area,Color.BLACK)
+		_build(grid,blockers)
 
 func find_path(start: Vector3, goal: Vector3) -> Array:
 	for site: Vector3 in _yards:

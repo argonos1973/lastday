@@ -21,8 +21,12 @@ static func in_tents(p: Vector3, sites: Array) -> bool:
 
 static func supplies(world, server: bool, sites: Array, lince: bool) -> void:
 	for i in sites.size():
+		var first: int = world.wildlife_blockers.size()
 		var root := _part(world,server,"FieldSupply",sites[i],0.0 if lince else PI)
 		root.name = ("Lince" if lince else "Vega")+"Supply"+str(i)
+		if is_instance_valid(world.get("war_damage")):
+			world.war_damage.building(str(root.name),root.transform,Vector3(9,5,12),5,"Olmo",
+				[root],range(first,world.wildlife_blockers.size()))
 		if server:
 			continue
 		world.refuge_map.hang(root,Vector3(0,1.69,-5.927),0,1.48,false)
@@ -128,6 +132,7 @@ static func _control_route(root: StaticBody3D) -> Dictionary:
 	return {"id":str(root.name),"center":root.global_position,"points":points,"entry":entry}
 
 static func control(world, server: bool, at: Vector3, lince: bool) -> void:
+	var first: int = world.wildlife_blockers.size()
 	var root := Sites.structure(world,"LinceControl" if lince else "VegaControl",at)
 	root.rotation.y = 0.0 if lince else PI
 	root.add_to_group("airfield_tower")
@@ -143,9 +148,14 @@ static func control(world, server: bool, at: Vector3, lince: bool) -> void:
 	var windows := WindowGlass.install(world,root,str(root.name),"ControlHouse",root.get_node_or_null("ControlHouse"))
 	if windows:
 		windows.add_to_group("airfield_tower")
+	var parts := [root]
 	for spec in [[Vector3(0,LEVEL,-5.34),0.0],[Vector3(-5.36,LEVEL,.14),PI*.5]]:
 		var desk := _part(world,server,"ApproachConsole",root.to_global(spec[0]),root.rotation.y+spec[1],165)
 		desk.add_to_group("airfield_tower")
+		parts.append(desk)
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building(str(root.name),root.transform,Vector3(13.6,28,13.6),9,"Horno",
+			parts,range(first,world.wildlife_blockers.size()))
 	if server:
 		return
 	var code := "LINCE" if lince else "LA VEGA"

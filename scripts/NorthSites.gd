@@ -91,6 +91,7 @@ static func _high_route(world, server: bool) -> void:
 			[["ALTA SIERRA",1.68],["OBSERVATORIO",1.30]])
 	_install_marker(world,server,"LookoutSign",High.LOOKOUT[0]+Vector3(6,0,-5),0,[["MIRADOR",1.68]])
 	_install_marker(world,server,"SummitPost",High.LOOKOUT[-1]+Vector3(-2,0,-2),0,[["PENA ALTA",1.68],["159 m",1.30]])
+	var first: int = world.wildlife_blockers.size()
 	var station := Sites.structure(world,"Observatory",High.OBSERVATORY)
 	for i in 16:
 		var yaw := i*PI/8
@@ -110,6 +111,9 @@ static func _high_route(world, server: bool) -> void:
 		collider.position.y = spec[0]+spec[1]*.5
 		collider.shape = roof
 		station.add_child(collider)
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("Observatory",station.transform,Vector3(17,22,17),10,"Ermita",
+			[station],range(first,world.wildlife_blockers.size()))
 	Sites.provisions(world,"observatory",High.OBSERVATORY+Vector3(-3,0,1))
 	Optics.place(world,"observatory",station.to_global(Vector3(1.325,1.12,5.684)),.11)
 	Supplies.hand_pump(world,server,"observatory",High.STATION_PUMP,"north_pump_")
@@ -285,6 +289,7 @@ static func _install_marker(world, server: bool, label: String, pos: Vector3, ya
 			marker.add_child(text)
 
 static func hut_shell(world, label: String, pos: Vector3, yaw: float, radius: float) -> void:
+	var first: int = world.get_child_count()
 	# Both lakes use the same scan. The opening faces local -X and the
 	# interior ends at the timber back wall, not the outer roof overhang.
 	_box(world,label+"BackGable",pos,Vector3(1.13,0,0),Vector3(.2,3,3.8),yaw)
@@ -296,10 +301,17 @@ static func hut_shell(world, label: String, pos: Vector3, yaw: float, radius: fl
 	world.wildlife_blockers[idx].tent_open = true
 	world._hut_portals.append({"id":label,"pos":_rotated(pos,Vector3.LEFT*.5,yaw),
 		"yaw":deg_to_rad(yaw-90),"half_w":1.95,"half_d":1.58,"gap_half":.95})
+	if is_instance_valid(world.get("war_damage")):
+		var pose := Transform3D(Basis(Vector3.UP,deg_to_rad(yaw)),_rotated(pos,Vector3.LEFT*.5,yaw))
+		world.war_damage.building(label,pose,Vector3(4.1,4,4.5),4,"Olmo",world.war_damage.parts_since(world,first),[idx])
 
-static func hut_chart(world, pos: Vector3, yaw: float) -> void:
+static func hut_chart(world, pos: Vector3, yaw: float, id: String) -> void:
 	# The planks above the horizontal brace are recessed by the frame depth.
+	var first: int = world.get_child_count()
 	world.refuge_map.hang(world,_rotated(pos,Vector3(1.023,1.83,0),yaw),deg_to_rad(yaw-90),1.1)
+	if is_instance_valid(world.get("war_damage")):
+		for part in world.war_damage.parts_since(world,first):
+			world.war_damage.attach(id,part)
 
 static func _install_hut(world, server: bool) -> void:
 	var pos := HUT_POS
@@ -307,7 +319,7 @@ static func _install_hut(world, server: bool) -> void:
 	hut_shell(world,"NorthRefuge",pos,HUT_YAW,4.6)
 	if server:
 		return
-	hut_chart(world,pos,HUT_YAW)
+	hut_chart(world,pos,HUT_YAW,"NorthRefuge")
 	# The ground apron of the scan sits 21 cm below its planked floor.
 	if world._try_instance_external_scene([HUT],"NorthRefugeHut",pos-Vector3.UP*.21,Vector3.ONE*1.5,Vector3(0,HUT_YAW,0),true,0.0):
 		var hut: Node = world.get_node_or_null("NorthRefugeHut")
@@ -315,6 +327,8 @@ static func _install_hut(world, server: bool) -> void:
 			world._disable_emission_recursive(hut)
 			world._remove_collision_from_node(hut)
 			world._generate_lods_for_node(hut)
+			if is_instance_valid(world.get("war_damage")):
+				world.war_damage.attach("NorthRefuge",hut)
 
 static func _supplies(world) -> void:
 	var pos := HUT_POS

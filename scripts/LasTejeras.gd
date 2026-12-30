@@ -30,6 +30,7 @@ func install(world, server: bool) -> void:
 			part.visibility_range_end = 128 if str(part.name).begins_with("Mueble_") else 920
 			part.visibility_range_end_margin = 10
 		world.add_child(art)
+		world.war_damage.cache_rubble(art)
 	var lots: Dictionary = LAYOUT.get_meta("lots")
 	for key: String in lots:
 		var lot: Dictionary = lots[key]

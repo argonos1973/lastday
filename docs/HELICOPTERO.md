@@ -177,13 +177,19 @@ el edificio desde la puerta principal y ve al lateral izquierdo. Apunta
 al centro del tramo de muro de la planta baja, a la altura del pecho.
 Concentra **tres impactos** en una de las 12 casas o **cuatro** en uno de
 los 16 bloques de dos plantas de Ciudad. Puedes pasar entre los escombros
-sin abrir la puerta. El resto del edificio se mantiene en pie.
+sin abrir la puerta. Para terminar de derribarlo, apunta a una parte que
+siga en pie: el siguiente proyectil puede atravesar el hueco.
 
-En **Las Tejeras**, cualquiera de los cinco edificios puede derrumbarse
-por completo. Se pierden el techo y las camas, pero las provisiones sin
-recoger siguen entre los escombros. En otros muros los impactos dejan
-marcas. Las marcas, los cristales rotos, las brechas y el da&ntilde;o
-acumulado se conservan al reconectar y al cargar la partida.
+Los impactos de ambos ca&ntilde;ones se suman en cada edificio, incluidos
+los que rompen un cristal o abren una brecha. Una casa del pueblo cae con
+**6 impactos** en total, un bloque de dos plantas de Ciudad con **8**,
+la comisar&iacute;a con **9** y la torre de comunicaciones de Cima con **10**.
+Tambi&eacute;n pueden caer hangares, graneros, refugios, el faro y los
+cinco edificios de Las Tejeras.
+
+El derrumbe deja escombros en lugar de paredes, techos y escaleras.
+Busca en el suelo el equipo de las plantas altas. Las marcas, los cristales
+rotos, el da&ntilde;o parcial y las ruinas persisten al volver a entrar.
 
 Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
 baja con toda la tripulaci&oacute;n y espera a que se pare el motor.
@@ -437,6 +443,13 @@ las capturas. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
 y el derrumbe de la botica tras reconectar: arranca `-- --net-server` y,
 cuando imprima `CONVOY_READY`, `-- --net-client` en otra terminal.
 Repite con `--websocket` en ambos procesos.
+`BuildingRuinRegression` reproduce el vuelo sobre Cima y alterna los dos
+ca&ntilde;ones en el mapa completo. Usa `-- --reload` para comprobar la
+carga desde JSON, `-- --fallback-nav` para la ruta sin extensi&oacute;n
+nativa o `-- --preview-output=<directorio>` con un renderizador para ver
+los impactos. `GlassNetworkRegression` comprueba las brechas, los
+derrumbes y la posici&oacute;n del equipo al reconectar por ENet y,
+con `-- --websocket`, por WebSocket.
 `RunoverRegression` comprueba los cuatro coches, giros, marcha atr&aacute;s,
 ocupantes, paredes y bot&iacute;n. Para `RunoverNetworkRegression` arranca
 `-- --net-server`, espera `RUNOVER_READY` y conecta `-- --net-client` y

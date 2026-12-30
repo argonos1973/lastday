@@ -17673,6 +17673,9 @@ func begin_combat_render_warmup() -> void:
 		_combat_warm_holder.global_transform = camera.global_transform
 		_combat_warm_holder.translate_object_local(Vector3(0, 0, -3.0))
 	WindowGlass.warm_fracture(_combat_warm_holder)
+	var damage := scene.get("war_damage") as WarDamage
+	if damage != null:
+		damage.warm_impact(_combat_warm_holder)
 	for index in warm_paths.size():
 		var wpath: String = warm_paths[index]
 		var wm: Node3D = _load_external_node3d(wpath)

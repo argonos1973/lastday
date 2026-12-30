@@ -86,6 +86,11 @@ static func create(world: Node3D, server: bool) -> Node3D:
   world.wildlife_blockers[index]["house_bounds"]=Rect2(Vector2(building.global_position.x-footprint.x,building.global_position.z-footprint.y),footprint*2.0)
   if not BLOCK.BUILDINGS[i].has("asset") and is_instance_valid(world.get("war_damage")):
    WallSection.city(world,building,i,world.wildlife_blockers[index],server)
+  if is_instance_valid(world.get("war_damage")):
+   var high: bool = BLOCK.BUILDINGS[i].has("asset")
+   var size := Vector3(footprint.x*2+.8,18 if high else 11,footprint.y*2+.8)
+   world.war_damage.building(str(building.name),building.global_transform,size,12 if high else 8,
+    "Venta" if i%2 else "Olmo",[building],[index])
  await world.get_tree().process_frame
  preload("res://scripts/CityStreetscape.gd").create(world, server)
  await world.get_tree().process_frame

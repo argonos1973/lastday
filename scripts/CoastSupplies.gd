@@ -107,6 +107,7 @@ static func clearances() -> Array[Rect2]:
 
 static func create(world, server: bool) -> void:
 	Lighthouse.create(world, server)
+	var first: int = world.get_child_count()
 	var p := on_island(HOUSE)
 	# Sink the sill slightly into the rise. The original flat diorama ground
 	# is absent; the same authored porch and walls collide in both builds.
@@ -131,6 +132,9 @@ static func create(world, server: bool) -> void:
 		Heritage.place(shell,"litoral","IslandRoom",Vector3.ZERO,85)
 		Heritage.place(shell,"litoral","IslandPorch",Vector3.ZERO,125)
 		world.refuge_map.hang(shell,Vector3(-.14,2.27,-3.65),0,1.32)
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("NorthIslandHouse",Transform3D(Basis.IDENTITY,p+Vector3(-.45,0,1.4)),
+			Vector3(10,7,13.8),6,"Olmo",world.war_damage.parts_since(world,first),[idx])
 	for key: String in PUMPS:
 		hand_pump(world, server, key, on_island(PUMPS[key]))
 	for key: String in MAINLAND_PUMPS:
@@ -165,13 +169,13 @@ static func _outpost(world, server: bool, i: int) -> void:
 	Camp.add_helipad(world,"IslandPad_"+key,pad(i),0)
 	var placard := Label3D.new()
 	placard.text = "%02d   %s"%[i+1,key.to_upper()]
-	placard.position = at+Vector3(0,3.24,-4.28)
+	placard.position = Vector3(0,3.24,-4.28)
 	placard.rotation.y = PI
 	placard.font_size = 64
 	placard.pixel_size = .004
 	placard.modulate = Color("f1e2b6")
 	placard.visibility_range_end = 100
-	world.add_child(placard)
+	world.get_node("IslandLodge_"+key).add_child(placard)
 
 static func _visual(world, asset: String, label: String, p: Vector3, distance: float) -> void:
 	var model: Node3D = load(DIR+asset+".glb").instantiate()

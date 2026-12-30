@@ -176,17 +176,27 @@ static func install_part(world, name_: String, origin: Vector3, server: bool, di
 static func create(world, server: bool) -> void:
 	if not server:
 		Heritage.request("litoral")
+	var first: int = world.get_child_count()
 	install_part(world,"station",STATION-Vector3.UP*.85,server,180)
+	var precinct: Array = world.war_damage.parts_since(world,first) if is_instance_valid(world.get("war_damage")) else []
 	install_part(world,"dock_pier",Vector3(501.3,.22,690),server,170,-PI/2)
 	install_part(world,"salinas_pier",SALINAS_PIER,server,450)
+	var depot := []
 	for key: String in ISLAND_TERRAIN:
 		var distance := 650.0 if key in ["cay","salt_island","north_island"] else 1050.0
+		first = world.get_child_count()
 		install_part(world,key,LANDSCAPE_OFFSET,server,Supplies.Lighthouse.VIEW_DISTANCE if key=="lighthouse_island" else distance)
-	Military.create(world,server)
+		if key=="cay":
+			# The Blender exports also contain the island and its rock detail.
+			for i in range(first,world.get_child_count()):
+				depot.append_array(world.get_child(i).find_children("Deposito*","Node3D",false,false))
+	Military.create(world,server,depot)
 	if not server:
-		Heritage.place(world,"litoral","Precinct",STATION,180)
-		Heritage.place(world,"litoral","Briefing",STATION,55)
-		Heritage.place(world,"litoral","Stores",Military.DEPOT.pos,85)
+		precinct.append(Heritage.place(world,"litoral","Precinct",STATION,180))
+		precinct.append(Heritage.place(world,"litoral","Briefing",STATION,55))
+		var stores := Heritage.place(world,"litoral","Stores",Military.DEPOT.pos,85)
+		if is_instance_valid(world.get("war_damage")):
+			world.war_damage.attach("coast_depot",stores)
 	var door := Door.new()
 	door.name = "litoral_07_door"
 	door.position = DOOR
@@ -201,6 +211,9 @@ static func create(world, server: bool) -> void:
 	world.wildlife_blockers[idx].merge({"door":door,"door_name":str(door.name),"door_pos":DOOR,
 		"door_center":STATION+Vector3(0,.15,4.86),"door_out_dir":Vector2.DOWN,
 		"house_bounds":Rect2(STATION.x-7,STATION.z-5,14,10)},true)
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building("litoral_07",Transform3D(Basis.IDENTITY,STATION),
+			Vector3(14.4,11,10.4),9,"Venta",precinct+[door],[idx])
 	# Physical salt-water bed and a continuous apron from the old ground plane.
 	var centre := BOUNDS.get_center()
 	world._create_invisible_collision_box("EastSeabed",Vector3(centre.x,-6.4,centre.y),

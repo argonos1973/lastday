@@ -3772,6 +3772,8 @@ func _explore_pois() -> Array:
 		p.y = _ground_y(p.x, p.z)
 		if not _is_pos_blocked(p):
 			_poi_cache.append({"pos": p, "kind": "wild"})
+	if is_instance_valid(world.get("war_damage")):
+		_poi_cache = _poi_cache.filter(func(poi): return not world.war_damage.in_ruins(poi.pos))
 	_poi_cache_built = true
 	return _poi_cache
 
@@ -9418,9 +9420,11 @@ func _bot_leader_watch_zone(lpos: Vector3) -> String:
 func _bot_overwatch_post(zone: String) -> Vector3:
 	match zone:
 		"summit":
-			return ElevationRoutes.summit_routes()[0]["points"].back()
+			if not _ruined("summit_watch"):
+				return ElevationRoutes.summit_routes()[0]["points"].back()
 		"city":
-			return Vector3(39.6, 29.46, 750.8) # azotea de la Torre del Reloj
+			if not _ruined("clock_tower"):
+				return Vector3(39.6, 29.46, 750.8) # azotea de la Torre del Reloj
 		"military":
 			if world != null:
 				var wtc = world.get("_watchtower_climb")
@@ -13758,6 +13762,8 @@ func _tick_bot_climb(b: Dictionary, delta: float) -> void:
 		b["climb_i"] = ni2
 
 func _loot_approach(id: String, pos: Vector3) -> Vector3:
+	if world != null and is_instance_valid(world.get("war_damage")) and world.war_damage.in_ruins(pos):
+		return pos
 	if (id.begins_with("frontier_") or id.begins_with("ferrera_")) and world != null and "world_actions_by_id" in world:
 		var slot: WorldAction = world.world_actions_by_id.get(id)
 		if is_instance_valid(slot):
@@ -15651,8 +15657,12 @@ func _is_step_blocked(from_pos: Vector3, to_pos: Vector3, allow_deep: bool = fal
 
 const CT_ORIGIN := Vector3(41.0, 0.0, 750.0)
 
+func _ruined(id: String) -> bool:
+	return world != null and is_instance_valid(world.get("war_damage")) and world.war_damage.is_ruined(id)
+
 func _is_in_clock_tower(pos: Vector3, margin: float = 0.2) -> bool:
-	return absf(pos.x - CT_ORIGIN.x) <= 9.0 + margin and absf(pos.z - CT_ORIGIN.z) <= 8.0 + margin and pos.y >= -0.4 and pos.y <= 34.5
+	return absf(pos.x - CT_ORIGIN.x) <= 9.0 + margin and absf(pos.z - CT_ORIGIN.z) <= 8.0 + margin \
+		and pos.y >= -0.4 and pos.y <= 34.5 and not _ruined("clock_tower")
 
 func _find_city_building_for_pos(pos: Vector3, margin: float = 0.25) -> int:
 	for i in range(CityBlock.BUILDINGS.size()):
@@ -15664,12 +15674,13 @@ func _find_city_building_for_pos(pos: Vector3, margin: float = 0.25) -> int:
 		var fp: Vector2 = def.get("footprint", Vector2(6.0, 6.0))
 		var h_max: float = float(def.get("interior_height", 7.9)) + 1.2
 		var lc := (pos - b_origin).rotated(Vector3.UP, -yaw)
-		if absf(lc.x) <= fp.x + margin and absf(lc.z) <= fp.y + margin and lc.y >= -0.4 and lc.y <= h_max:
+		if absf(lc.x) <= fp.x + margin and absf(lc.z) <= fp.y + margin and lc.y >= -0.4 and lc.y <= h_max \
+				and not _ruined(def.id):
 			return i
 	return -1
 
 func _bot_tower_routes() -> Array:
-	var routes: Array = ElevationRoutes.summit_routes().duplicate()
+	var routes := ElevationRoutes.summit_routes().filter(func(route): return not _ruined(route.id))
 	if world != null and "_watchtower_climb" in world:
 		var legacy = world.get("_watchtower_climb")
 		if legacy is Array and legacy.size() >= 2:
@@ -15695,7 +15706,7 @@ func _bot_tower_at(pos: Vector3, elevated_only: bool = false) -> Dictionary:
 	return {}
 
 func _is_in_any_building_3d(pos: Vector3) -> bool:
-	if preload("res://scripts/EastCoast.gd").station_contains(pos,.2):
+	if preload("res://scripts/EastCoast.gd").station_contains(pos,.2) and not _ruined("litoral_07"):
 		return true
 	if not _bot_tower_at(pos).is_empty():
 		return true
@@ -15722,6 +15733,42 @@ const BOT_PORTAL_HOUSE_EXIT_ALONG := 4.2
 const BOT_PORTAL_ARM_ALONG := 1.55
 const BOT_PORTAL_ARM_ACROSS := 0.82
 
+func invalidate_building_index(lot: Node3D) -> void:
+	_indexed_blocker_count = -1
+	boat_travel.navigation.invalidate_island(lot.global_position)
+	_poi_cache = _poi_cache.filter(func(poi): return not lot.contains(poi.pos))
+	# A destination may have been selected before the stair or ladder fell.
+	# Release that trip without blacklisting nearby loot or unrelated doors.
+	for bot: Dictionary in bots.values():
+		# These short detours can run just outside the old footprint.
+		bot.erase("_facade_path")
+		var route: Array = bot.get("climb_route",[])
+		var reroute: bool = lot.contains(bot.get("_interior_last_waypoint",Vector3.INF))
+		if lot.contains(bot.get("explore_target",Vector3.INF)) or (not route.is_empty() and lot.contains(route.back())):
+			bot.explore_target = Vector3.INF
+			bot.explore_dwell = 0.
+			bot.climb_route = []
+			bot.climb_i = -1
+			bot.climb_dwell = 0.
+			reroute = true
+		if lot.contains(bot.get("_overwatch",{}).get("post",Vector3.INF)):
+			bot.erase("_overwatch")
+			reroute = true
+		var ambush: Dictionary = bot.get("_ambush",{})
+		if lot.contains(ambush.get("post",Vector3.INF)):
+			ambush.erase("post")
+			bot.erase("_ambush_route")
+			reroute = true
+		if lot.contains(bot.get("_door_portal_commit",{}).get("center",Vector3.INF)):
+			bot.erase("_door_portal_commit")
+			bot.erase("_door_portal_hold")
+			reroute = true
+		if reroute:
+			bot.erase("_interior_last_waypoint")
+			bot.erase("_building_exit_wp")
+			bot.path = []
+			bot.path_timer = 0.
+
 # The world appends blockers, most of them trees. Index houses and portals
 # together, keeping the original IDs and live dictionaries, not door states.
 func _refresh_building_index() -> void:
@@ -15735,7 +15782,7 @@ func _refresh_building_index() -> void:
 	_door_portals_cache.clear()
 	for bi in blockers.size():
 		var blk = blockers[bi]
-		if not (blk is Dictionary) or not blk.has("house_bounds"):
+		if not (blk is Dictionary) or not blk.has("house_bounds") or blk.get("retired",false):
 			continue
 		var dblk: Dictionary = blk
 		_house_blockers_cache.append(dblk)
@@ -16009,8 +16056,9 @@ func _bot_tent_defs() -> Array:
 			out.append({"id":tent.id,"pos":tent.pos,"yaw":deg_to_rad(tent.yaw)})
 		# The open depot uses the same doorway routing, with its actual smaller
 		# footprint and north-facing entrance.
-		out.append({"id":"coast_depot","pos":BoatTravel.Navigation.Coast.Military.DEPOT.pos,
-			"yaw":PI,"half_w":3.7,"half_d":2.55,"gap_half":2.2})
+		if not _ruined("coast_depot"):
+			out.append({"id":"coast_depot","pos":BoatTravel.Navigation.Coast.Military.DEPOT.pos,
+				"yaw":PI,"half_w":3.7,"half_d":2.55,"gap_half":2.2})
 	return out
 
 func _bot_tent_at(pos: Vector3, margin := 0.0) -> Dictionary:
@@ -16093,7 +16141,7 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 	# A distant tent/clock-tower entrance must not pull a bot through the barn
 	# or house it is still inside.
 	var coast=preload("res://scripts/EastCoast.gd")
-	if coast.station_contains(cur,.25):
+	if coast.station_contains(cur,.25) and not _ruined("litoral_07"):
 		_try_open_building_door(b,cur,coast.DOOR)
 		return preload("res://scripts/bot_ai/BotStationNavigation.gd").waypoint(self,b,cur,goal)
 	var cur_ct := _is_in_clock_tower(cur, 0.25)
@@ -16120,7 +16168,7 @@ func _resolve_building_interior_waypoint_uncached(b: Dictionary, cur: Vector3, g
 			return _resolve_door_approach_goal(b, cur, goal)
 
 	# Only an actor already outside approaches the destination's entrance.
-	if coast.station_contains(goal):
+	if coast.station_contains(goal) and not _ruined("litoral_07"):
 		_try_open_building_door(b,cur,coast.DOOR)
 		if absf(cur.x-coast.STATION.x)<.7 and cur.z>coast.STATION.z+4.75 and cur.z<coast.STATION.z+7.4:
 			return coast.STATION+Vector3(0,.15,3)
@@ -16569,9 +16617,12 @@ func _building_exterior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 		var half := Vector2(tent.get("half_w",4.5),tent.get("half_d",6.0))
 		shapes.append({"origin":tent.pos, "yaw":tent.yaw, "bounds":Rect2(-half,half*2)})
 	for def in CityBlock.BUILDINGS:
+		if _ruined(def.id):
+			continue
 		var fp: Vector2 = def.get("footprint",Vector2(6,6))
 		shapes.append({"origin":CityExpansion.CENTER+def.position,"yaw":float(def.get("yaw",0.0)),"bounds":Rect2(-fp,fp*2.0)})
-	shapes.append({"origin":CT_ORIGIN,"yaw":0.0,"bounds":Rect2(-9,-8,18,16)})
+	if not _ruined("clock_tower"):
+		shapes.append({"origin":CT_ORIGIN,"yaw":0.0,"bounds":Rect2(-9,-8,18,16)})
 	var nearby: Array = []
 	var nodes: Array[Vector3] = [cur,goal]
 	var blocked := false
@@ -16671,7 +16722,7 @@ func _wall_between(a: Vector3, bpt: Vector3) -> bool:
 			continue
 		var origin: Vector3 = CityExpansion.CENTER + (def["position"] as Vector3)
 		var fp: Vector2 = def.get("footprint", Vector2(6.0, 6.0))
-		if not seg_rect.grow(fp.length() + 0.5).has_point(Vector2(origin.x, origin.z)):
+		if not seg_rect.grow(fp.length() + 0.5).has_point(Vector2(origin.x, origin.z)) or _ruined(def.id):
 			continue
 		var yaw := float(def.get("yaw", 0.0))
 		var la := (Vector3(pa.x, 0.0, pa.y) - origin).rotated(Vector3.UP, -yaw)

@@ -273,3 +273,27 @@ static func install(world, server: bool) -> void:
 	Field.supplies(world,server,TENTS,true)
 	if not server:
 		load("res://scripts/AirbaseDetails.gd").new().build(world,base)
+	if is_instance_valid(world.get("war_damage")):
+		for x in PADS:
+			_lot(world,base,"lince_bay_%d"%x,Vector2(x,HANGAR_Z),Vector3(30,13,30),8)
+		_lot(world,base,"lince_motor",GARAGE,Vector3(23.5,9,21.5),7)
+		for i in JUNCTIONS.size():
+			var post := guard(JUNCTIONS[i])
+			_lot(world,base,"lince_guard_%d"%i,Vector2(post.x,post.z),Vector3(6,5,6),4)
+		for i in DEPOTS.size():
+			_lot(world,base,"lince_store_%d"%i,DEPOTS[i],Vector3(13,6,5),5)
+
+static func _lot(world, base: StaticBody3D, id: String, at: Vector2, size: Vector3, hits: int) -> void:
+	var center := Vector3(at.x,0,at.y)
+	var parts := []
+	var glass := base.get_node_or_null("Glass_"+id)
+	if glass:
+		parts.append(glass)
+	var art := base.get_node_or_null("LinceApron")
+	if art:
+		var box := AABB(center-Vector3(size.x,0,size.z)*.5,size)
+		for part in art.get_children():
+			if (part is MeshInstance3D or part is Label3D) and box.has_point(part.position):
+				parts.append(part)
+	world.war_damage.building(id,base.transform.translated_local(center),size,hits,
+		"Venta" if size.x>10 else "Olmo",parts,[],base)

@@ -70,6 +70,10 @@ class IslandNav extends NavPathfinding:
 				if h<Coast.WATER_Y+.06:
 					_grid[cell]=true
 
+func invalidate_island(pos: Vector3) -> void:
+	if pos.x >= 600:
+		_islands.erase(island_at(pos))
+
 func island_nav(world, island: int) -> NavPathfinding:
 	if _islands.has(island):
 		return _islands[island]
@@ -95,6 +99,8 @@ func island_nav(world, island: int) -> NavPathfinding:
 	var blockers: Array=[]
 	var tents:=Coast.Military.tents()
 	for blocker: Dictionary in world.wildlife_blockers:
+		if blocker.get("retired",false):
+			continue
 		var relative: Vector3=blocker.pos-nav.origin
 		if absf(relative.x)>nav._grid_size+12 or absf(relative.z)>nav._grid_size_z+12:
 			continue

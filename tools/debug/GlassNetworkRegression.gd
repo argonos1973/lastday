@@ -3,9 +3,11 @@ extends "res://tools/debug/HelicopterNetworkRegression.gd"
 ## with --websocket. No aircraft nearby to trigger the vehicle broad phase.
 const Field = preload("res://scripts/Airfield.gd")
 const Damage = preload("res://scripts/WarDamage.gd")
+const Stock = preload("res://scripts/SiteStock.gd")
 const TARGET := Vector3(.8,17.45,-6.56)
 const FROM := TARGET+Vector3.FORWARD*5
 const BAY := "house_1_breach"
+const ROOF := "Casa abandonada 1 RoofCollision"
 
 func _damage(world: Node) -> void:
 	world.war_damage = Damage.new()
@@ -17,6 +19,9 @@ func _house(world: Node) -> void:
 	if not world.net.is_dedicated_server:
 		world._cover_ground = world.CoverSurface.new()
 	world._create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],world.net.is_dedicated_server)
+	# Two supplies from the same vertical stack must land separately.
+	Stock.place(world,"shelf","knife",Vector3(h[2],1.6,h[3]))
+	Stock.place(world,"floor","ration",Vector3(h[2],.1,h[3]))
 
 func _open_bay(world: Node, live: bool) -> void:
 	var bay := world.get_node(BAY) as Node3D
@@ -128,3 +133,40 @@ func _exercise() -> void:
 	var glass: WindowGlass = late.war_damage.glazing.LinceControl
 	check(not late.has_node("ShatteringGlass") and glass._remaining!=null
 		and late.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),"Silent open pane for a late arrival")
+	var old_peer: int = late.net.get_my_id()
+	late.net.close_connection()
+	if not await until(func(): return not host._subscribers.has(old_peer),"Retire the disconnected subscriber"):
+		return
+	var roof := server.get_node(ROOF) as StaticBody3D
+	var tile := Vector3(-25,4.35,-18)
+	for i in 2:
+		host.strike(roof,tile,Vector3.UP)
+	if not await until(func(): return witness.war_damage._wear.get("house_1")==5*Damage.ROUND_DAMAGE,
+			"Identical roof hits accumulate on top of the breach"):
+		return
+	shooter.war_damage.strike(shooter.get_node(ROOF),tile,Vector3.UP)
+	check(not shooter.war_damage.is_ruined("house_1") and not host.is_ruined("house_1"),"Only the host can finish the house")
+	host.strike(roof,tile,Vector3.UP)
+	if not await until(func(): return witness.has_node("Ruin_house_1") and shooter.has_node("Ruin_house_1"),
+			"Both clients receive the collapse"):
+		return
+	var returning := _world("Returning",false)
+	if not await _connect_peer(returning,server,port):
+		return
+	_damage(returning)
+	returning.war_damage.assembling = true
+	if not await until(func(): return returning.war_damage.is_ruined("house_1"),"Ruin snapshot before map assembly"):
+		return
+	_house(returning)
+	returning.war_damage.finish_map()
+	await physics_frame
+	await physics_frame
+	check(not returning.has_node("Collapse") and not server.has_node("Collapse"),"No replay or dedicated effects")
+	var landed: Vector3 = server.world_actions_by_id.shelf.global_position
+	check(landed.y<.2 and landed.distance_to(server.world_actions_by_id.floor.global_position)>.5,"Separate ground pickups")
+	for client in [shooter,witness,returning]:
+		check(not client.has_node(BAY) and not client.has_node(ROOF)
+			and client.has_node("Ruin_house_1/Debris") and client.war_damage.marks.is_empty()
+			and client.war_damage.landings==host.landings
+			and client.world_actions_by_id.shelf.global_position.distance_to(landed)<.001,
+			"No ghost roof, stale scar or moved supplies on "+client.name)

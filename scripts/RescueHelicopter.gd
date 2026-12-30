@@ -114,6 +114,8 @@ var _damage_fx: DamageFX
 var _glazing: WindowGlass
 var _rotor_disc: CollisionShape3D
 var _tail_disc: CollisionShape3D
+var _flight_bounds: Array[AABB] = []
+var _clearance: PhysicsShapeQueryParameters3D
 var _main_rotor: Node3D
 var _tail_rotor: Node3D
 var _main_spin: Rotor
@@ -165,6 +167,7 @@ func _ready() -> void:
 	_build_hull()
 	if _rotor_radius > 0.0:
 		_rotor_disc = _disc(Vector3.UP*_rotor_height,_rotor_radius,.12)
+		_prepare_clearance()
 	if world.get("net") == null or not world.net.is_dedicated_server:
 		_visual = load(_model_path).instantiate()
 		add_child(_visual)
@@ -231,6 +234,52 @@ func _box(center: Vector3, size: Vector3) -> void:
 	col.shape = shape
 	col.position = center*_model_unit
 	add_child(col)
+
+# A single rotated broad-phase box for the Apache extends far past both
+# rotors. Keep the thin disc separate from the fuselage and tail.
+func _prepare_clearance() -> void:
+	var hull := AABB()
+	for part in get_children():
+		if not part is CollisionShape3D:
+			continue
+		var size: Vector3
+		if part.shape is CylinderShape3D:
+			size = Vector3(part.shape.radius*2.,part.shape.height,part.shape.radius*2.)
+		elif part.shape is BoxShape3D:
+			size = part.shape.size
+		else:
+			return
+		var box: AABB = part.transform * AABB(-size*.5,size)
+		if part == _rotor_disc:
+			_flight_bounds.append(box)
+		else:
+			hull = hull.merge(box)
+	_flight_bounds.append(hull)
+	_clearance = PhysicsShapeQueryParameters3D.new()
+	_clearance.exclude = [get_rid()]
+	_clearance.shape = BoxShape3D.new()
+
+func _clear_flight(pose: Transform3D, motion: Vector3) -> bool:
+	# Only reject empty space. Any overlap, even at the start of a move,
+	# goes through the original swept shapes, recovery and damage response.
+	if not _clearance or destroyed or not HighMountainZone.in_bounds_xz(pose.origin.x,pose.origin.z) \
+			or _trees.has_pending_crowns():
+		return false
+	var space := get_world_3d().direct_space_state
+	var travel := pose.basis.transposed()*motion
+	_clearance.collision_mask = collision_mask
+	for bounds in _flight_bounds:
+		_clearance.shape.size = bounds.size + travel.abs() + Vector3.ONE*.02
+		_clearance.transform = pose.translated_local(bounds.get_center()+travel*.5)
+		if not space.intersect_shape(_clearance,1).is_empty():
+			return false
+	return true
+
+func _move_in_flight(motion: Vector3) -> KinematicCollision3D:
+	if _clear_flight(global_transform,motion):
+		global_position += motion
+		return null
+	return move_and_collide(motion,false,.001)
 
 func local_peer() -> int:
 	return world.net.get_my_id() if _networked else 1
@@ -1505,7 +1554,7 @@ func simulate(delta: float) -> void:
 	_yaw_rate = move_toward(_yaw_rate, _controls.y*1.22, delta*2.7)
 	if absf(_yaw_rate) > .001:
 		var next := global_transform.rotated_local(Vector3.UP, _yaw_rate*delta)
-		if not test_move(next,Vector3.ZERO,null,.001,true):
+		if _clear_flight(next,Vector3.ZERO) or not test_move(next,Vector3.ZERO,null,.001,true):
 			global_transform = next
 		else:
 			hit_speed = absf(_yaw_rate) * 7.3*_model_unit
@@ -1516,7 +1565,7 @@ func simulate(delta: float) -> void:
 	var up := move_toward(velocity.y, _controls.w * (_climb_speed if _controls.w > 0 else 5.2), delta*maxf(9.5,_agility))
 	var horizontal := _bounded(global_position + v*delta, global_position) - global_position
 	if horizontal.length_squared() > 0:
-		var hit := move_and_collide(horizontal, false, .001)
+		var hit := _move_in_flight(horizontal)
 		if hit:
 			# Measure the impact in 3D before projecting the steering response.
 			# Flattening first turns a shallow grade into a vertical wall.
@@ -1548,7 +1597,7 @@ func simulate(delta: float) -> void:
 		dy = -.1-global_position.y
 	velocity = Vector3(v.x,dy/delta,v.z)
 	if not is_zero_approx(dy):
-		var contact := move_and_collide(Vector3.UP*dy, false, .001)
+		var contact := _move_in_flight(Vector3.UP*dy)
 		if contact:
 			velocity.y = 0.0
 			if dy < 0 and not contact.get_collider() is Trees and contact.get_normal().y > .94 and v.length() < 2.5 and _land():
@@ -1624,7 +1673,7 @@ func _physics_process(delta: float) -> void:
 			if not destroyed:
 				_trees.refresh(world, _target.origin)
 			var travel := _bounded(_target.origin + velocity * lead, _target.origin) - _target.origin
-			if test_move(goal, travel, null, .001, true):
+			if not _clear_flight(goal,travel) and test_move(goal, travel, null, .001, true):
 				goal = _target
 			else:
 				goal.origin += travel

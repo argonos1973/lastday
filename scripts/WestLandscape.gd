@@ -206,6 +206,8 @@ func _landmarks(layout: Array) -> void:
 			var glass: WindowGlass = get_parent().get_node_or_null("WestStructures/"+label+"/Glass_west_"+label)
 			if glass:
 				glass.bind_display(shell)
+		if label in BUILDINGS and is_instance_valid(get_parent().get("war_damage")):
+			get_parent().war_damage.attach("west_"+label,shell)
 		if trim != null:
 			var key := _sectors.world_to_chunk_coords(xf.origin)
 			_trim.get_or_add(key,[]).append([xf,trim,label+"Trim",finish])
@@ -272,6 +274,10 @@ func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 	if active and _sedges.has(key):
 		preload("res://scripts/RiverbankDetails.gd").create_sedges(patch,_sedges[key])
 	for part: Array in _trim.get(key, []):
+		var label := str(part[2]).trim_suffix("Trim")
+		var building := get_node_or_null(label) if label in BUILDINGS else null
+		if label in BUILDINGS and (building == null or building.is_queued_for_deletion()):
+			continue
 		var node := MeshInstance3D.new()
 		node.name = part[2]
 		node.mesh = part[1]
@@ -280,6 +286,8 @@ func _populate(key: Vector2i, sector: Node3D, active: bool) -> void:
 		node.visibility_range_end = 475
 		node.visibility_range_end_margin = 20
 		patch.add_child(node, true)
+		if building != null:
+			building.tree_exiting.connect(node.queue_free)
 	var changes := {}
 	if world.sector_persistence_mgr != null:
 		changes = world.sector_persistence_mgr.get_sector_changes(key)

@@ -132,6 +132,7 @@ func _label(root: Node3D, text: String, p: Vector3, size: float, yaw := PI) -> v
 	root.add_child(signpost)
 
 func _bay(p: Vector3, number: int, hangar: bool, yaw := 0.0) -> void:
+	var first: int = _world.wildlife_blockers.size()
 	var w := 14.0 if hangar else 11.0
 	var d := 14.0 if hangar else 10.0
 	var h := 8.64 if hangar else 5.38
@@ -153,6 +154,9 @@ func _bay(p: Vector3, number: int, hangar: bool, yaw := 0.0) -> void:
 	if hangar and not _server:
 		Sites.Art.place(root,"BarrelRoof",Vector3.ZERO,0,1400)
 	_label(root,("V G A   /   " if hangar else "F E   /   ")+"%02d"%number,Vector3(0,top+.39,-d-.56),.49)
+	if is_instance_valid(_world.get("war_damage")):
+		_world.war_damage.building(label,root.transform,Vector3(2*w+1,13,2*d+1),8,"Venta",
+			[root],range(first,_world.wildlife_blockers.size()))
 
 func _furniture(root: StaticBody3D, model: String, at: Vector3, yaw := 0.0) -> void:
 	var size := Vector3(3.65,1.12,.85) if model=="ConcourseSeats" else Vector3(4.9,1.16,1.23)
@@ -199,6 +203,7 @@ func gallery_at(p: Vector3, elevated_only: bool) -> Dictionary:
 	return {}
 
 func _block(number: int) -> void:
+	var first: int = _world.wildlife_blockers.size()
 	var spec: Array = BLOCKS[number]
 	var model: String = spec[1]
 	var top: float = {"WorksFlats":11.12,"Dispensary":8.17,"Exchange":10.58}[model]
@@ -244,6 +249,9 @@ func _block(number: int) -> void:
 	for slot: Array in STORES.get_meta("stock")[interior]:
 		var id := "frontier_gallery_%d"%number if slot[0]=="gallery" else "ferrera_%d_%s"%[number,slot[0]]
 		Sites.Stock.place(_world,id,slot[1],root.to_global(slot[2]),root.to_global(slot[3]))
+	if is_instance_valid(_world.get("war_damage")):
+		_world.war_damage.building("ferrera_%d"%number,root.transform,Vector3(34,16,16),10,"Venta",
+			[root],range(first,_world.wildlife_blockers.size()))
 
 func _cargo(p: Vector3, number: int, stacked := false) -> void:
 	var root := Sites.structure(_world,"Freight%d"%number,p)
@@ -284,6 +292,7 @@ func _foundry() -> void:
 	Supplies.hand_pump(_world,_server,"ferrera",MILL_PUMP,"south_pump_")
 
 func _airport() -> void:
+	var first: int = _world.wildlife_blockers.size()
 	var root := _room("VegaTerminal","Terminal",TERMINAL,Vector3(58,7.9,24))
 	for s: int in [-1,1]:
 		Sites.solid(root,Vector3(s*29,5,0),Vector3(.42,10,24))
@@ -304,6 +313,9 @@ func _airport() -> void:
 		_label(root,"SALIDAS    /    DEPARTURES" if s>0 else "LLEGADAS    /    ARRIVALS",
 			Vector3(-17.5,7.32,s*11.8),.58,PI if s>0 else 0.0)
 	WindowGlass.install(_world,root,"VegaTerminal","Terminal",root.get_node_or_null("Terminal"))
+	if is_instance_valid(_world.get("war_damage")):
+		_world.war_damage.building("VegaTerminal",root.transform,Vector3(58,13,31),14,"Venta",
+			[root],range(first,_world.wildlife_blockers.size()))
 	Airbase.Field.control(_world,_server,TOWER,false)
 	Airbase.Field.vega_yard(_world,_server,FIELD,root)
 	Fuel.depot(_world,_server,"vega_avgas",FIELD+Vector3(-110,0,78),true)

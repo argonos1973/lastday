@@ -53,6 +53,7 @@ static func solid(root: StaticBody3D, center: Vector3, size: Vector3, yaw := 0.0
 			break
 
 static func cabin(world, server: bool, id: String, at: Vector3, model := "TimberLodge") -> void:
+	var first: int = world.wildlife_blockers.size()
 	var root := structure(world,id,at)
 	if not server:
 		Art.place(root,model,Vector3.ZERO)
@@ -79,6 +80,9 @@ static func cabin(world, server: bool, id: String, at: Vector3, model := "Timber
 	solid(root,Vector3(-2.94,.48,-1.94),Vector3(.55,.96,.45))
 	solid(root,Vector3(4.08,.28,-2.82),Vector3(1.22,.55,.64))
 	WindowGlass.install(world,root,id,model,root.get_node_or_null(model))
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.building(id,root.transform,Vector3(10.6,7,8.6),5,"Olmo",
+			[root],range(first,world.wildlife_blockers.size()))
 
 static func bed_at(root: StaticBody3D, mattress: Vector3, label := "") -> void:
 	var side := signf(mattress.x)

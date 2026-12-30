@@ -26,6 +26,7 @@ const ROOFS := {
 	West.POWER: AABB(Vector3(-6.7,0,-24), Vector3(13.4,4,11)),
 	West.LANDING: AABB(Vector3(-21.7,0,-24), Vector3(13.4,4,11)),
 }
+const STRENGTH := {"Hall":14, "Mill":10, "Power":8, "Landing":7}
 
 static func inside(p: Vector3) -> bool:
 	for origin: Vector3 in ROOFS:
@@ -69,6 +70,12 @@ static func solids(parent: Node3D, layout: Array, chamber: Lock = null) -> void:
 			WindowGlass.install(parent,body,"west_"+item[0],item[0],null)
 		if item[0] in ["Power", "Landing", "Mill"]:
 			Heritage.add_fittings(body,"valle",item[0])
+		if STRENGTH.has(item[0]) and is_instance_valid(parent.get("war_damage")):
+			# The landmark origin is the approach, not the centre of the hall.
+			var room: AABB = ROOFS[body.position]
+			var center := body.position+room.get_center()*Vector3(1,0,1)
+			parent.war_damage.building("west_"+item[0],Transform3D(Basis.IDENTITY,center),
+				Vector3(room.size.x+2,22,room.size.z+2),STRENGTH[item[0]],"Venta",[body])
 	if chamber != null:
 		chamber.install(parent,source.get_node("Sluice"))
 	source.free()

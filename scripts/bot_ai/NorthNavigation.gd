@@ -108,8 +108,10 @@ func find_path(start: Vector3, goal: Vector3) -> Array:
 	# crosscut. Keep the mine bends and the dam switchbacks even on short legs.
 	if start.x > North.ORIGIN.x and start.distance_squared_to(goal) < 42.0*42.0:
 		return [goal]
-	if Pass.blocked(start,0) or Pass.blocked(goal,0) or Pass.Airbase.blocked(start,0) or Pass.Airbase.blocked(goal,0):
-		return []
+	for p: Vector3 in [start,goal]:
+		if Pass.blocked(p,0) or (Pass.Airbase.blocked(p,0) and not (
+				is_instance_valid(_world.get("war_damage")) and _world.war_damage.in_ruins(p))):
+			return []
 	# The nearest path sample can be under the parked truck or behind the
 	# observatory wall. Walk straight across open ground on these two benches.
 	if start.distance_squared_to(goal) < 32*32 and _open_walk(start,goal):

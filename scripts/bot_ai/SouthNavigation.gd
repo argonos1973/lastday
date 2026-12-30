@@ -68,6 +68,18 @@ func refresh_tejeras() -> void:
 	# The chapel's open doors leave a clear aisle between metre grid lines.
 	_yard(Roads.TEJERAS,Vector2i(46,40),.5)
 
+func refresh_yard(footprint: AABB) -> void:
+	var point := footprint.get_center()
+	var grid := _at(point)
+	if grid == null:
+		return
+	# Only redraw the affected parcel, not the entire town or runway.
+	var start := _cell(footprint.position,grid)
+	var area := Rect2i(start,_cell(footprint.end,grid)-start+Vector2i.ONE).grow(4).intersection(grid.region)
+	grid.fill_solid_region(area,false)
+	for index in _world.bot_blocker_indices_at(point):
+		_paint(grid,area,_world.wildlife_blockers[index])
+
 func _yard(at: Vector3, half: Vector2i, step := 1.0) -> void:
 	var grid := AStarGrid2D.new()
 	grid.cell_size = Vector2.ONE*step
@@ -79,15 +91,19 @@ func _yard(at: Vector3, half: Vector2i, step := 1.0) -> void:
 		var p: Vector3 = blocker.pos
 		if absf(p.x-at.x)>half.x+12 or absf(p.z-at.z)>half.y+12 or blocker.get("retired",false):
 			continue
-		var radius: float = blocker.radius+.79
-		var c := _cell(p,grid)
-		var reach := ceili(radius/step)
-		for x in range(c.x-reach,c.x+reach+1):
-			for z in range(c.y-reach,c.y+reach+1):
-				var key := Vector2i(x,z)
-				if grid.region.has_point(key) and Vector2(x*step-p.x,z*step-p.z).length_squared() < radius*radius:
-					grid.set_point_solid(key)
+		_paint(grid,grid.region,blocker)
 	_yards.append(grid)
+
+static func _paint(grid: AStarGrid2D, area: Rect2i, blocker: Dictionary) -> void:
+	var p: Vector3 = blocker.pos
+	var step := grid.cell_size.x
+	var radius: float = blocker.radius+.79
+	var c := _cell(p,grid)
+	var reach := ceili(radius/step)
+	for x in range(maxi(c.x-reach,area.position.x),mini(c.x+reach+1,area.end.x)):
+		for z in range(maxi(c.y-reach,area.position.y),mini(c.y+reach+1,area.end.y)):
+			if Vector2(x*step-p.x,z*step-p.z).length_squared() < radius*radius:
+				grid.set_point_solid(Vector2i(x,z))
 
 static func _cell(p: Vector3, grid: AStarGrid2D) -> Vector2i:
 	return Vector2i((Vector2(p.x,p.z)/grid.cell_size).round())

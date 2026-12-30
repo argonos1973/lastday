@@ -8,11 +8,19 @@ const SKINS := Art.DIR + "breach_skins.res"
 const CITY_SHELL := "Solid_Building/Solid_Building_col/CollisionShape3D"
 static var _plans := {}
 static var _skins := {}
+var building_id: String
 var _plan: Dictionary
 var _blocker: Dictionary
 var _shapes: Array
 var _panels: Dictionary
 var _growth: Array
+
+static func warm(holder: Node3D) -> void:
+	if _skins.is_empty():
+		_skins = load(SKINS).get_meta("parts")
+	for rim in ["Mamposteria","Medianera"]:
+		for suffix in ["","Restos"]:
+			Art.place(holder,"brechas",rim+suffix).scale = Vector3.ONE*.33
 
 static func house(world, id: String, origin: Vector3, lot, blocker: Dictionary, growth: Array) -> void:
 	var key := "Casa%02d" % id.trim_prefix("house_").to_int()
@@ -41,6 +49,7 @@ func _install(world, id: String, key: String, origin: Vector3, blocker: Dictiona
 	_panels = panels
 	_growth = growth
 	_blocker = blocker
+	building_id = id
 	name = id + "_breach"
 	position = origin + _plan.pose.origin
 	var half: float = _plan.hole.size.z * .5

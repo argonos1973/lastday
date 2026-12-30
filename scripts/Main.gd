@@ -9557,6 +9557,7 @@ func _create_map() -> void:
 	var is_server: bool = net != null and net.is_dedicated_server
 	war_damage = preload("res://scripts/WarDamage.gd").new()
 	war_damage.name = "WarDamage"
+	war_damage.assembling = true
 	add_child(war_damage)
 	var floor_positions := await _create_mainland(is_server)
 	var _gt := Time.get_ticks_msec()
@@ -9701,6 +9702,7 @@ func _create_map() -> void:
 			if water.has_method("request_reflection_refresh"):
 				water.request_reflection_refresh()
 		_gen_elapsed("batches", _gt)
+	war_damage.finish_map()
 
 
 const ROAD_HALF_WIDTH := 5.0
@@ -10269,7 +10271,19 @@ func _create_hut_colliders() -> void:
 
 func _create_barn_shell_colliders(origin: Vector3, name_suffix := "") -> Vector3:
 	origin.y = _placement_ground_y(origin)
+	var first := get_child_count()
 	BARN_LAYOUT.add_solids(self, origin, name_suffix)
+	if is_instance_valid(war_damage):
+		var area: Rect2 = BARN_LAYOUT.bounds
+		var center := area.get_center()
+		var blockers := []
+		for idx in bot_blocker_indices_at(origin):
+			var entry: Dictionary = wildlife_blockers[idx]
+			if entry.has("barn_gaps") and entry.house_bounds.has_point(Vector2(origin.x,origin.z)):
+				blockers.append(idx)
+		var pose := Transform3D(Basis.IDENTITY,origin+Vector3(center.x,0,center.y))
+		war_damage.building("barn"+name_suffix,pose,Vector3(area.size.x,9,area.size.y),5,"Ermita",
+			war_damage.parts_since(self,first),blockers)
 	return origin
 
 # The entrance is at local +Z. Both layouts share the five wall pieces and roof.
@@ -10317,12 +10331,14 @@ func _create_tent_shell_colliders(pos: Vector3, yaw: float, body_name: String, r
 	_create_invisible_collision_box_rotated(roof_name, body.global_position + Vector3(0, th * 2.0, 0), Vector3(tw * 2.0, 0.7, td * 2.0), yaw, 4)
 
 func _create_barn(origin: Vector3, name_suffix := "") -> void:
+	BARN_LAYOUT.register(self, origin)
 	var base := _create_barn_shell_colliders(origin, name_suffix)
-	BARN_LAYOUT.register(self, base)
 	var model := "OldWoodenBarn" + name_suffix
 	var xf: Transform3D = BARN_LAYOUT.visual
 	if _try_instance_external_scene([BARN_MODEL], model, base + xf.origin, xf.basis.get_scale(), Vector3.ZERO):
 		_remove_collision_from_node(get_node(model))
+		if is_instance_valid(war_damage):
+			war_damage.attach("barn"+name_suffix,get_node(model))
 	var bounds: Rect2 = BARN_LAYOUT.bounds
 	var center := bounds.get_center()
 	_create_barn_grass(base + Vector3(center.x, 0, center.y), bounds.size.x * .5, bounds.size.y * .5, base.y)
@@ -10336,6 +10352,7 @@ func _create_house(origin: Vector3, label: String, id_prefix: String, width: flo
 	else:
 		blocker_idx = _register_wildlife_blocker(origin, max(half_w, half_d) + 2.0)
 		_create_house_overgrowth(origin, label, half_w, half_d)
+	var part_start := get_child_count()
 	var lot := VillageArchitecture.install(self, origin, label, id_prefix, collision_only)
 	var growth := []
 	if not collision_only:
@@ -10358,6 +10375,8 @@ func _create_house(origin: Vector3, label: String, id_prefix: String, width: flo
 		wildlife_blockers[blocker_idx]["house_bounds"] = Rect2(origin.x - half_w - 0.3, origin.z - half_d - 0.5, width + 0.6, depth + 1.0)
 	if is_instance_valid(war_damage):
 		WallSection.house(self, id_prefix, origin, lot, wildlife_blockers[blocker_idx] if blocker_idx >= 0 else {}, growth)
+		war_damage.building(id_prefix,Transform3D(Basis.IDENTITY,origin),Vector3(width+.6,height+3.,depth+.8),
+			6,"Olmo",war_damage.parts_since(self,part_start),[blocker_idx] if blocker_idx>=0 else [])
 
 func _create_house_overgrowth(origin: Vector3, label: String, half_w: float, half_d: float) -> void:
 	# Dense weeds hugging the wall bases — the houses read as abandoned.
@@ -10657,7 +10676,9 @@ func _create_new_world_props() -> void:
 			_remove_collision_from_node(hut_node)
 			_generate_lods_for_node(hut_node as Node3D)
 	_create_hut_colliders()
-	NorthSites.hut_chart(self,Vector3(hut_pos.x,hut_ground_y,hut_pos.z),270)
+	NorthSites.hut_chart(self,Vector3(hut_pos.x,hut_ground_y,hut_pos.z),270,"HikingHut")
+	if is_instance_valid(war_damage) and has_node("HikingHut"):
+		war_damage.attach("HikingHut",get_node("HikingHut"))
 
 func _create_village_containers(server_only: bool) -> void:
 	var sites := [[Vector3(14, 0, -50), 0.0], [Vector3(56, 0, 38), 180.0], [Vector3(58, 0, -52), 90.0]]
@@ -10851,6 +10872,7 @@ func _build_city_military_base_perimeter(server_only := false) -> void:
 	# snap_to_ground debe ser false porque tower_pos ya incluye el offset de las
 	# patas (si fuera true con ground_y=0.0, hundiria el modelo visual 0.97 m).
 	var tower_pos := Vector3(tower_world.x, tower_ground_y - 1.145 * tower_scale.y, tower_world.z)
+	var watch_start := get_child_count()
 	if not server_only:
 		_try_instance_external_scene(
 			["res://assets/models/props/military_watch_tower.glb"],
@@ -10876,6 +10898,9 @@ func _build_city_military_base_perimeter(server_only := false) -> void:
 	# La GLB de la torre es una malla fusionada: la escalera caracol, los
 	# descansillos y la cubierta reciben colision propia en ambos lados.
 	_build_military_watchtower_collision(tower_pos, tower_scale)
+	if is_instance_valid(war_damage):
+		war_damage.building("city_watch",Transform3D(Basis(Vector3.UP,yaw_rad),tower_pos+Vector3.UP*1.145*tower_scale.y),
+			Vector3(7,13,7),5,"Olmo",war_damage.parts_since(self,watch_start),[wt_blocker_idx])
 
 	var seg_idx := 0
 	var camp: MilitaryCamp
@@ -17823,6 +17848,8 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if war_damage != null and war_damage.in_ruins(pos):
+		return false
 	if south_sites != null and SouthTerrain.contains(pos):
 		return south_sites.inside(pos)
 	if north_terrain != null and (NorthPass.inside_gallery(pos) or NorthPass.Airbase.sheltered(pos) \
@@ -19570,6 +19597,8 @@ func _create_house_entry_grass(origin: Vector3, label: String, half_d: float) ->
 	_create_house_grass_asset(label + " FrontGrassSide", fgs_pos, 0.26)
 
 func _chimney_top_for(pos: Vector3) -> Variant:
+	if war_damage != null and war_damage.in_ruins(pos):
+		return null
 	if south_caves != null and SouthCaves.inside(pos):
 		return SouthCaves.vent(pos)
 	var p := Vector2(pos.x, pos.z)
@@ -20300,7 +20329,8 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vecto
 		# The east column is now a shared walking seam, not a perimeter.
 		if NorthTerrain.contains(pos) and (pos.x <= GameConst.NORTH_WEST + 1 or pos.z <= GameConst.NORTH_FAR + 1):
 			return true
-		if NorthPass.blocked(pos,extra_margin) or NorthPass.Airbase.blocked(pos,extra_margin):
+		if NorthPass.blocked(pos,extra_margin) or (NorthPass.Airbase.blocked(pos,extra_margin) \
+				and not (war_damage != null and war_damage.in_ruins(pos))):
 			return true
 		if not leaving_water and get_river_depth_at(pos) > .02 and not NorthTerrain.ford_at(pos):
 			return true
@@ -20310,7 +20340,8 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vecto
 		var outside_north := pos.z <= GameConst.MOUNTAIN_NORTH+1 and (north_terrain == null or pos.x <= GameConst.NORTH_WEST+1)
 		if pos.x <= GameConst.MOUNTAIN_WEST + 1 or outside_north or (south_terrain == null and pos.z >= GameConst.MOUNTAIN_SOUTH - 1):
 			return true
-		if west_terrain.yard_blocked(pos) or west_terrain.tree_blocked(self, pos, extra_margin, margin_origin):
+		if (west_terrain.yard_blocked(pos) and not (war_damage != null and war_damage.in_ruins(pos))) \
+				or west_terrain.tree_blocked(self, pos, extra_margin, margin_origin):
 			return true
 	if south_caves != null and SouthCaves.blocked(pos, extra_margin, margin_origin):
 		return true
@@ -20497,7 +20528,7 @@ func tamed_wolf_house_target(animal: Node, owner: Node) -> Dictionary:
 	var p2o := Vector2(owner.global_position.x, owner.global_position.z)
 	var p2w := Vector2(animal.global_position.x, animal.global_position.z)
 	for blocker in wildlife_blockers:
-		if not blocker.has("house_bounds"):
+		if not blocker.has("house_bounds") or blocker.get("retired",false):
 			continue
 		var bounds: Rect2 = blocker["house_bounds"]
 		var owner_in := bounds.has_point(p2o)
@@ -20536,6 +20567,8 @@ func _notify_tamed_wolf_assist(owner_id: String, foe: Node3D) -> void:
 			w.notify_foe(foe, 20.0)
 
 func _is_in_bot_house_nav(pos: Vector3, blocker: Dictionary) -> bool:
+	if blocker.has("cleared_cells"):
+		return blocker.cleared_cells.has(pos)
 	var bounds: Rect2 = blocker.get("house_bounds", Rect2())
 	var blocker_pos: Vector3 = blocker.get("pos", Vector3.ZERO)
 	var p := Vector2(pos.x, pos.z)
@@ -20587,10 +20620,13 @@ func _is_in_bot_house_nav(pos: Vector3, blocker: Dictionary) -> bool:
 			return true
 	return false
 
-var _last_door_states: Dictionary = {}
+var _nav_passages: Array = []
+var _ruin_passages: Array = []
 var _last_door_blockers_count := -1
 
-func invalidate_wall_routes() -> void:
+func invalidate_wall_routes(passage := {}) -> void:
+	if not passage.is_empty():
+		_ruin_passages.append(passage)
 	# A save may restore many breaches in one frame. Refresh both grids once.
 	if bot_nav != null and _last_door_blockers_count != -1:
 		_last_door_blockers_count = -1
@@ -20598,28 +20634,29 @@ func invalidate_wall_routes() -> void:
 
 func _refresh_nav_door_caches(force: bool = false) -> void:
 	var changed := force or _last_door_blockers_count != wildlife_blockers.size()
-	_last_door_blockers_count = wildlife_blockers.size()
-	for i in range(wildlife_blockers.size()):
-		var blocker = wildlife_blockers[i]
+	if changed:
+		_last_door_blockers_count = wildlife_blockers.size()
+		# Keep live references to doors. The thousands of trees and rubble
+		# samples in the spatial index cannot change state on a door poll.
+		_nav_passages = wildlife_blockers.filter(func(b: Dictionary) -> bool:
+			return not b.get("retired",false) and (b.has("house_bounds") or b.get("door") != null \
+				or b.has("door_name") or b.get("tent_open",false)))
+		_nav_passages.append_array(_ruin_passages)
+	for blocker: Dictionary in _nav_passages:
 		var open_now := _check_door_open(blocker.get("door", null), blocker)
-		blocker["door_open"] = open_now
-		if not _last_door_states.has(i) or bool(_last_door_states[i]) != open_now:
-			_last_door_states[i] = open_now
+		if blocker.get("door_open") != open_now:
+			blocker["door_open"] = open_now
 			changed = true
 	if not changed:
 		return
-	# Both navigators can open approach cells around a closed house. Never
-	# offer a static obstacle (e.g. a fence post) as a potential doorway.
-	var passages := wildlife_blockers.filter(func(blocker: Dictionary) -> bool:
-		return blocker.has("house_bounds") or blocker.door_open or blocker.get("tent_open", false))
 	if nav != null:
-		nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
+		nav.update_door_cache(_nav_passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if wolf_nav != null:
-		wolf_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
+		wolf_nav.update_door_cache(_nav_passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable())
 	if bot_nav != null:
-		bot_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
+		bot_nav.update_door_cache(_nav_passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, _is_in_bot_house_nav)
 	if bot_dry_nav != null:
-		bot_dry_nav.update_door_cache(passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, Callable(self, "_is_in_bot_house_nav"))
+		bot_dry_nav.update_door_cache(_nav_passages, _is_in_doorway_passage, _is_in_barn_doorway_passage, _is_in_bot_house_nav)
 
 func _wildlife_water_obstacles() -> Array:
 	return river_segments_data.filter(func(segment): return segment["size"].x >= 60.0)
@@ -20999,6 +21036,8 @@ func _is_in_doorway_passage(pos: Vector3, house_origin: Vector3) -> bool:
 	return false
 
 func _is_in_barn_doorway_passage(pos: Vector3, blocker: Dictionary) -> bool:
+	if blocker.has("cleared_cells"):
+		return blocker.cleared_cells.has(pos)
 	var blocker_pos: Vector3 = blocker.get("pos", Vector3.ZERO)
 	var front_x: float = float(blocker.get("front_door_x", blocker_pos.x))
 	var front_w: float = float(blocker.get("front_door_w", 2.0))
