@@ -260,8 +260,13 @@ El panel indica modo, marcha, km/h y revoluciones. **0** recuerda los
 controles y **F** permite bajar en parado. Si cargas una partida al volante,
 conservas la marcha manual. Un conductor nuevo empieza en autom&aacute;tico.
 
-Puedes vadear r&iacute;os por carretera o campo a trav&eacute;s. Entra despacio
-y busca una orilla de poca pendiente. El agua frena el coche hasta unos
+Los cuatro modelos tienen **4x4 permanente**, tanto en autom&aacute;tico como
+en manual. No hay que activarlo: si una rueda pierde agarre, las otras
+siguen empujando. El panel muestra **4x4** junto a la marcha.
+
+Puedes vadear r&iacute;os por carretera o campo a trav&eacute;s. Busca una
+orilla de poca pendiente, como el paso de grava en la curva al oeste del
+pueblo. Entra despacio. El agua frena el coche hasta unos
 **16 km/h**. Si bajo una rueda hay m&aacute;s de **50 cm** de agua, el coche
 se detiene y el panel indica **Agua profunda**. Retrocede por donde entraste.
 

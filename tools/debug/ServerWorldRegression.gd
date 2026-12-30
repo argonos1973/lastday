@@ -76,6 +76,8 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/models/environment/heritage/distrito.glb", "assets/models/environment/heritage/valle.glb",
 			"assets/models/environment/heritage/litoral.glb", "assets/models/environment/heritage/sierra.glb",
 			"assets/textures/refuge_map.webp", "assets/textures/refuge_pin.svg",
+			"assets/textures/sky/stars_j2000.webp", "assets/textures/sky/lroc_near_side.webp",
+			"addons/TCA_Weather_System/shaders/weather_system_sky.gdshader",
 			"assets/models/environment/airfields.glb",
 			"assets/models/environment/la_veta.glb",
 			"assets/models/environment/village/las_tejeras.glb",

@@ -1,309 +1,141 @@
-extends Node3D
+extends RefCounted
+## One observer, +X east, -Z north. No renderer, network or host time zone
+## involved: a UTC instant gives the same sky on the server and every client.
 
-# Observer coordinates used to compute the real visible night sky. They are
-# kept private and are never shown as a city name in the HUD.
-const OBSERVER_LAT_DEG := 41.3874
-const OBSERVER_LON_DEG := 2.1686
-const STAR_DOME_RADIUS := 380.0
+const LAT := deg_to_rad(GameConst.WORLD_LATITUDE)
+const LON := deg_to_rad(GameConst.WORLD_LONGITUDE)
+const J2000 := 946728000.0
+const AU_KM := 149597871.0
+const MOON_KM := 1737.4
+const EARTH_KM := 6378.137
+const ECCENTRICITY_SQ := .00669438
 
-# Real bright-star catalogue: [right ascension (hours), declination (deg), apparent magnitude].
-const BRIGHT_STAR_CATALOG := [
-	[6.7525, -16.7161, -1.46], [14.2610, 19.1825, -0.05], [18.6156, 38.7837, 0.03],
-	[5.2782, 45.9980, 0.08], [5.2423, -8.2016, 0.13], [7.6550, 5.2250, 0.34],
-	[5.9195, 7.4071, 0.42], [19.8464, 8.8683, 0.77], [4.5987, 16.5093, 0.85],
-	[13.4199, -11.1613, 1.04], [16.4901, -26.4320, 1.09], [7.7553, 28.0262, 1.14],
-	[22.9608, -29.6222, 1.16], [20.6905, 45.2803, 1.25], [10.1395, 11.9672, 1.35],
-	[6.9770, -28.9721, 1.50], [7.5766, 31.8883, 1.58], [5.4188, 6.3497, 1.64],
-	[5.4382, 28.6076, 1.65], [5.6036, -1.2019, 1.69], [5.6793, -1.9426, 1.74],
-	[12.9005, 55.9598, 1.76], [11.0621, 61.7510, 1.79], [3.4054, 49.8612, 1.79],
-	[7.1399, -26.3932, 1.83], [18.4029, -34.3846, 1.85], [13.7923, 49.3133, 1.85],
-	[5.9924, 44.9474, 1.90], [6.6285, 16.3993, 1.93], [2.5303, 89.2641, 1.98],
-	[6.3783, -17.9559, 1.98], [9.4597, -8.6586, 1.98], [2.1195, 23.4624, 2.00],
-	[0.7265, -17.9866, 2.04], [18.9211, -26.2967, 2.05], [0.1398, 29.0904, 2.06],
-	[1.1622, 35.6206, 2.05], [5.7959, -9.6696, 2.06], [14.8451, 74.1555, 2.08],
-	[17.5822, 12.5600, 2.08], [3.1361, 40.9556, 2.09], [2.0650, 42.3297, 2.10],
-	[11.8177, 14.5720, 2.11], [5.5334, -0.2991, 2.23], [15.5781, 26.7147, 2.22],
-	[13.3987, 54.9254, 2.23], [20.3705, 40.2567, 2.23], [0.6751, 56.5373, 2.24],
-	[17.9434, 51.4889, 2.24], [0.1529, 59.1498, 2.28], [11.0307, 56.3824, 2.37],
-	[14.7498, 27.0742, 2.35], [21.7364, 9.8750, 2.39], [11.8972, 53.6948, 2.44],
-	[23.0629, 28.0828, 2.44], [21.3097, 62.5856, 2.45], [23.0793, 15.2053, 2.49],
-	[0.9451, 60.7167, 2.47], [3.0380, 4.0897, 2.53], [1.4304, 60.2353, 2.68],
-	[12.2570, 57.0326, 3.31], [1.9066, 63.6701, 3.35], [15.3455, 71.8340, 3.05],
-	[3.7914, 24.1051, 2.87], [5.6274, 21.1425, 2.97], [19.5121, 27.9597, 3.05],
-	[19.7495, 45.1308, 2.87], [20.7702, 33.9703, 2.46], [19.7710, 10.6133, 2.72],
-	[17.2442, 14.3903, 3.37], [17.1729, -15.7249, 2.43], [16.0056, -22.6217, 2.29],
-	[1.9107, 20.8080, 2.64], [14.0731, 64.3758, 3.65], [13.4204, 54.9880, 3.99],
-	[10.3328, 19.8415, 2.08], [11.2351, 20.5237, 2.56], [0.2206, 15.1836, 2.83],
-	[18.8347, 33.3627, 3.52], [18.9824, 32.6896, 3.24], [19.9219, 6.4066, 3.71],
-	[17.5601, -37.1038, 1.62], [7.4014, -29.3032, 2.45], [7.4527, 8.2893, 2.89],
-	[15.0323, 40.3906, 3.49], [9.7141, -1.1426, 3.11], [10.8227, 41.4995, 3.45],
-	[4.9484, 33.1661, 3.17], [3.4131, 24.3671, 3.42], [4.4767, 15.6276, 3.53],
-]
+var sun_altitude := 0.0
+var sun_direction := Vector3.UP
+var moon_direction := Vector3.DOWN
+var moon_radius := 0.0
+var moon_frame := Basis.IDENTITY
+var moon_light := Vector3.ZERO
+var illumination := 0.0
+var waxing := false
+var sky_to_j2000 := Basis.IDENTITY
 
-var _real_star_nodes: Array = []
-var _real_star_radec: Array = []
-var _real_star_mats: Array = []
-var _real_star_phases: Array = []
-var _star_update_accum := 0.0
-var _twinkle_update_accum := 0.0
-var _twinkle_time := 0.0
-var star_field: Node3D = null
-var moon_field: Node3D = null
+# Mainland Spain: the EU switches at 01:00 UTC on the last Sunday.
+static func utc_offset(unix: float) -> int:
+	var d := Time.get_datetime_dict_from_unix_time(int(unix))
+	if d.month == 3 or d.month == 10:
+		var switched: bool = d.day-d.weekday >= 25 and (d.weekday != 0 or d.hour >= 1)
+		return 7200 if switched == (d.month == 3) else 3600
+	return 7200 if d.month > 3 and d.month < 10 else 3600
 
-func _process(delta: float) -> void:
-	_twinkle_time += delta
-	_twinkle_update_accum += delta
-	if star_field == null or not star_field.visible or _twinkle_update_accum < 0.05:
-		return
-	_twinkle_update_accum = 0.0
-	for i in range(_real_star_mats.size()):
-		var mat = _real_star_mats[i]
-		if mat is StandardMaterial3D:
-			var phase: float = _real_star_phases[i]
-			var twinkle := 0.7 + 0.3 * sin(_twinkle_time * 3.0 + phase)
-			mat.emission_energy_multiplier = 6.0 * twinkle
+static func _rad(degrees: float) -> float:
+	return deg_to_rad(fposmod(degrees,360.0))
 
-func _julian_date_now() -> float:
-	return Time.get_unix_time_from_system() / 86400.0 + 2440587.5
+static func _sidereal(unix: float) -> float:
+	return _rad(280.46061837 + 360.98564736629 * ((unix-J2000)/86400.0)) + LON
 
-func _local_sidereal_deg() -> float:
-	var d := _julian_date_now() - 2451545.0
-	var gmst := 280.46061837 + 360.98564736629 * d
-	return fposmod(gmst + OBSERVER_LON_DEG, 360.0)
+static func _equator(unix: float) -> Basis:
+	var lst := _sidereal(unix)
+	return Basis(Vector3(-sin(lst),cos(LAT)*cos(lst),sin(LAT)*cos(lst)),
+		Vector3(cos(lst),cos(LAT)*sin(lst),sin(LAT)*sin(lst)),
+		Vector3(0,sin(LAT),-cos(LAT)))
 
-func _radec_to_world_dir(ra_rad: float, dec_rad: float, lst_rad: float, lat_rad: float) -> Vector3:
-	var ha := lst_rad - ra_rad
-	var sin_alt: float = clamp(sin(dec_rad) * sin(lat_rad) + cos(dec_rad) * cos(lat_rad) * cos(ha), -1.0, 1.0)
-	var alt := asin(sin_alt)
-	var cos_alt := cos(alt)
-	var az := 0.0
-	if cos_alt > 0.0001:
-		var sin_az := -cos(dec_rad) * sin(ha) / cos_alt
-		var cos_az := (sin(dec_rad) - sin_alt * sin(lat_rad)) / (cos_alt * cos(lat_rad))
-		az = atan2(sin_az, cos_az)
-	return Vector3(cos_alt * sin(az), sin_alt, -cos_alt * cos(az))
+static func _obliquity(t: float) -> float:
+	return deg_to_rad(23.439291 - .0130042*t)
 
-func create_star_field() -> void:
-	star_field = Node3D.new()
-	star_field.name = "StarField"
-	star_field.visible = false
-	star_field.position = Vector3.ZERO
-	add_child(star_field)
-	_real_star_nodes.clear()
-	_real_star_radec.clear()
-	_real_star_mats.clear()
-	_real_star_phases.clear()
-	var star_mesh := QuadMesh.new()
-	star_mesh.size = Vector2(1.2, 1.2)
-	star_mesh.orientation = PlaneMesh.FACE_Z
-	var lat_rad := deg_to_rad(OBSERVER_LAT_DEG)
-	var lst_rad := deg_to_rad(_local_sidereal_deg())
-	for entry in BRIGHT_STAR_CATALOG:
-		var ra_rad: float = deg_to_rad(float(entry[0]) * 15.0)
-		var dec_rad: float = deg_to_rad(float(entry[1]))
-		var mag: float = float(entry[2])
-		var star := MeshInstance3D.new()
-		star.name = "RealStar"
-		star.mesh = star_mesh
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.97, 0.98, 1.0, 1.0)
-		mat.emission_enabled = true
-		mat.emission = Color(0.90, 0.93, 1.0)
-		mat.emission_energy_multiplier = 6.0
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.no_depth_test = false
-		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
-		mat.render_priority = -128
-		star.material_override = mat
-		var size_factor: float = clamp(1.8 - mag * 0.38, 0.3, 2.0)
-		star.scale = Vector3.ONE * size_factor
-		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var dir := _radec_to_world_dir(ra_rad, dec_rad, lst_rad, lat_rad)
-		var radius: float = STAR_DOME_RADIUS + mag * 12.0
-		star.position = dir * radius
-		star_field.add_child(star)
-		star.look_at_from_position(star.position, star.position * 2.0, Vector3.UP)
-		star.visible = dir.y > 0.02
-		_real_star_nodes.append(star)
-		_real_star_radec.append(Vector2(ra_rad, dec_rad))
-		_real_star_mats.append(mat)
-		_real_star_phases.append(randf() * TAU)
+static func _sun_longitude(t: float) -> float:
+	var m := _rad(357.52911 + 35999.05029*t)
+	return _rad(280.46646 + 36000.76983*t + (1.914602-.004817*t)*sin(m)
+		+ .019993*sin(2*m) + .000289*sin(3*m) - .00569)
 
-func update_real_star_positions() -> void:
-	if _real_star_nodes.is_empty():
-		return
-	var lat_rad := deg_to_rad(OBSERVER_LAT_DEG)
-	var lst_rad := deg_to_rad(_local_sidereal_deg())
-	for i in range(_real_star_nodes.size()):
-		var node = _real_star_nodes[i]
-		if not is_instance_valid(node):
-			continue
-		var rd: Vector2 = _real_star_radec[i]
-		var dir := _radec_to_world_dir(rd.x, rd.y, lst_rad, lat_rad)
-		var mag: float = float(BRIGHT_STAR_CATALOG[i][2])
-		var radius: float = STAR_DOME_RADIUS + mag * 12.0
-		node.position = dir * radius
-		node.look_at_from_position(node.position, node.position * 2.0, Vector3.UP)
-		node.visible = dir.y > 0.02
+static func _half_day(decl: float, altitude: float) -> float:
+	var cos_h := (sin(deg_to_rad(altitude))-sin(LAT)*sin(decl))/(cos(LAT)*cos(decl))
+	return rad_to_deg(acos(clampf(cos_h,-1,1)))/15.0
 
-func update_moon_position() -> void:
-	if moon_field == null or not is_instance_valid(moon_field):
-		return
-	var moon_dir := get_real_moon_direction()
-	var moon_pos := moon_dir * STAR_DOME_RADIUS
-	var disc_radius := 4.8
-	var phase := get_real_moon_phase_data()
-	var illumination: float = phase["illumination"]
-	var waxing: bool = phase["waxing"]
-	var offset := _phase_shadow_offset(disc_radius, illumination, waxing)
-	var right_dir := _moon_right_dir(moon_dir)
-	for child in moon_field.get_children():
-		if not child is MeshInstance3D:
-			continue
-		var mi := child as MeshInstance3D
-		if mi.name == "RealPhaseMoonDisc" or mi.name == "MoonGlow":
-			mi.position = moon_pos
-			mi.visible = moon_dir.y > 0.02
-		elif mi.name == "RealPhaseMoonShadow":
-			mi.position = moon_pos + right_dir * offset
-			mi.visible = moon_dir.y > 0.02
+## Local calendar date represented as midnight on a UTC calendar. Compute
+## the offset at noon, not at midnight before a summer-time change.
+static func solar_day(date: float) -> Dictionary:
+	var noon_utc := date+43200.0
+	var t := (noon_utc-J2000)/3155760000.0
+	var lon := _sun_longitude(t)
+	var ra := atan2(sin(lon)*cos(_obliquity(t)),cos(lon))
+	var decl := asin(sin(lon)*sin(_obliquity(t)))
+	var noon := 12.0 + utc_offset(noon_utc)/3600.0 - rad_to_deg(wrapf(_sidereal(noon_utc)-ra,-PI,PI))/15.0
+	# Standard upper-limb sunrise/set, including atmospheric refraction.
+	var horizon := _half_day(decl,-.833)
+	var civil := _half_day(decl,-6)
+	var daylight := _half_day(decl,6)
+	return {"noon":noon, "rise":noon-horizon, "set":noon+horizon,
+		"dawn":noon-civil, "morning":noon-daylight, "dusk":noon+daylight, "night":noon+civil}
 
-func create_moon_field() -> void:
-	moon_field = Node3D.new()
-	moon_field.name = "MoonField"
-	moon_field.visible = false
-	add_child(moon_field)
+# Largest periodic terms of Meeus, Astronomical Algorithms, tables 47.A/B.
+# A uniform synodic month can be hours off even near first/last quarter.
+static func _lunar_orbit(t: float) -> Vector3:
+	var l := _rad(218.3164477 + 481267.881234*t - .001579*t*t)
+	var d := _rad(297.8501921 + 445267.111403*t - .001882*t*t)
+	var m := _rad(357.5291092 + 35999.050291*t)
+	var a := _rad(134.9633964 + 477198.867506*t + .008741*t*t)
+	var f := _rad(93.272095 + 483202.017524*t - .003654*t*t)
+	var lon := l + deg_to_rad(
+		6.288774*sin(a) + 1.274027*sin(2*d-a) + .658314*sin(2*d) + .213618*sin(2*a)
+		- .185116*sin(m) - .114332*sin(2*f) + .058793*sin(2*d-2*a) + .057066*sin(2*d-m-a)
+		+ .053322*sin(2*d+a) + .045758*sin(2*d-m) - .040923*sin(m-a) - .03472*sin(d)
+		- .030383*sin(m+a) + .015327*sin(2*d-2*f) - .012528*sin(a+2*f) + .01098*sin(a-2*f)
+		+ .010675*sin(4*d-a) + .010034*sin(3*a) + .008548*sin(4*d-2*a) - .007888*sin(2*d+m)
+		- .006766*sin(2*d+m-a) - .005163*sin(d-a) + .004987*sin(d+m) + .004036*sin(2*d-m+a))
+	var lat := deg_to_rad(
+		5.128122*sin(f) + .280602*sin(a+f) + .277693*sin(a-f) + .173237*sin(2*d-f)
+		+ .055413*sin(2*d-a+f) + .046271*sin(2*d-a-f) + .032573*sin(2*d+f)
+		+ .017198*sin(2*a+f) + .009266*sin(2*d+a-f) + .008822*sin(2*a-f)
+		+ .008216*sin(2*d-m-f) + .004324*sin(2*d-2*a-f) + .0042*sin(2*d+a+f))
+	var km := 385000.56 - 20905*cos(a) - 3699*cos(2*d-a) - 2956*cos(2*d) - 570*cos(2*a) \
+		+ 246*cos(2*a-2*d) - 205*cos(m-2*d) - 171*cos(a+2*d) - 152*cos(a+m-2*d)
+	return Vector3(lon,lat,km)
 
-	var phase := get_real_moon_phase_data()
-	var disc_radius := 4.8
-	var moon_dir := get_real_moon_direction()
-	var moon_pos := moon_dir * STAR_DOME_RADIUS
+static func _refracted(dir: Vector3) -> Vector3:
+	var h := rad_to_deg(asin(clampf(dir.y,-1,1)))
+	if h < -2.0 or h > 89.0:
+		return dir
+	# Standard atmosphere, taper the correction below the visible horizon.
+	var bend := 1.02 / (60.0*tan(deg_to_rad(h+10.3/(h+5.11))))
+	return dir.rotated(dir.cross(Vector3.UP).normalized(),deg_to_rad(bend*smoothstep(-2,-1,h)))
 
-	var moon := MeshInstance3D.new()
-	moon.name = "RealPhaseMoonDisc"
-	moon.position = moon_pos
-	moon.mesh = _make_disc_mesh(disc_radius, 96)
-	moon.material_override = _make_celestial_material(Color(0.90, 0.88, 0.76, 0.98), Color(0.92, 0.88, 0.70), 3.2)
-	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	moon_field.add_child(moon)
+func update(unix: float) -> void:
+	# Earth rotates in UT; the orbital arguments are in terrestrial time.
+	var t := (unix-J2000+69.184)/3155760000.0
+	var equator := _equator(unix)
+	var ecliptic := equator * Basis(Vector3.RIGHT,_obliquity(t))
+	var sun_lon := _sun_longitude(t)
+	var solar := ecliptic * Vector3(cos(sun_lon),sin(sun_lon),0)
+	sun_altitude = rad_to_deg(asin(solar.y))
+	sun_direction = _refracted(solar)
 
-	var shadow := MeshInstance3D.new()
-	shadow.name = "RealPhaseMoonShadow"
-	var illumination: float = phase["illumination"]
-	var waxing: bool = phase["waxing"]
-	var offset := _phase_shadow_offset(disc_radius, illumination, waxing)
-	# Offset the shadow disc perpendicular to the moon's elevation in sky
-	var right_dir := _moon_right_dir(moon_dir)
-	shadow.position = moon_pos + right_dir * offset
-	shadow.mesh = _make_disc_mesh(disc_radius * 1.02, 96)
-	shadow.material_override = _make_celestial_material(Color(0.012, 0.016, 0.035, 0.96), Color(0.0, 0.0, 0.0), 0.0)
-	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	moon_field.add_child(shadow)
+	var orbit := _lunar_orbit(t)
+	var moon := ecliptic * Vector3(cos(orbit.x)*cos(orbit.y),sin(orbit.x)*cos(orbit.y),sin(orbit.y))
+	var to_sun := (solar*AU_KM-moon*orbit.z).normalized()
+	illumination = clampf((1.0-moon.dot(to_sun))*.5,0,1)
+	waxing = fposmod(orbit.x-sun_lon,TAU) < PI
+	# WGS84 geocentre -> observer. Lunar parallax can shift a rise or set
+	# by almost a degree; the Sun's is negligible.
+	var prime := EARTH_KM / sqrt(1.0-ECCENTRICITY_SQ*sin(LAT)*sin(LAT))
+	var observer := Vector3(0,EARTH_KM*EARTH_KM/prime,prime*ECCENTRICITY_SQ*sin(LAT)*cos(LAT))
+	var relative := moon*orbit.z-observer
+	moon_direction = _refracted(relative.normalized())
+	moon_radius = asin(MOON_KM/relative.length())
 
-	var glow := MeshInstance3D.new()
-	glow.name = "MoonGlow"
-	glow.position = moon_pos
-	glow.mesh = _make_disc_mesh(disc_radius * 1.42, 96)
-	glow.material_override = _make_celestial_material(Color(0.62, 0.68, 0.86, 0.16), Color(0.40, 0.48, 0.78), 0.75)
-	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	moon_field.add_child(glow)
+	# Orient lunar north in the view, then project the sunlight into this
+	# frame. The illuminated limb follows the Sun, not screen X.
+	var node := _rad(125.04455-1934.13626*t)
+	var pole := ecliptic * Vector3(-sin(node)*.02692,cos(node)*.02692,.99964)
+	moon_frame = Basis.looking_at(moon_direction,pole)
+	var local := moon_frame.transposed()*to_sun
+	var limb := Vector2(local.x,local.y).normalized()
+	var phase_cos := 2.0*illumination-1.0
+	limb *= sqrt(maxf(0,1.0-phase_cos*phase_cos))
+	moon_light = Vector3(limb.x,limb.y,phase_cos)
 
-func _moon_right_dir(moon_dir: Vector3) -> Vector3:
-	var flat := Vector3(moon_dir.z, 0.0, -moon_dir.x)
-	if flat.length_squared() < 0.0001:
-		return Vector3.RIGHT
-	return flat.normalized()
-
-# Shadow-disc offset for a given illumination. The shadow (radius ~1.02R)
-# must sit beyond R+r at full moon or a dark sliver remains on the disc.
-func _phase_shadow_offset(disc_radius: float, illumination: float, waxing: bool) -> float:
-	return disc_radius * 2.1 * illumination * (-1.0 if waxing else 1.0)
-
-# julian_date < 0 means "right now" — tests can inject a specific date.
-func get_real_moon_phase_data(julian_date := -1.0) -> Dictionary:
-	if julian_date < 0.0:
-		var unix_time: float = Time.get_unix_time_from_system()
-		julian_date = unix_time / 86400.0 + 2440587.5
-	var synodic_month: float = 29.530588853
-	var known_new_moon_jd: float = 2451550.1
-	var age: float = fposmod(julian_date - known_new_moon_jd, synodic_month)
-	var phase_angle: float = TAU * age / synodic_month
-	var illumination: float = clamp((1.0 - cos(phase_angle)) * 0.5, 0.0, 1.0)
-	return {
-		"age": age,
-		"illumination": illumination,
-		"waxing": age < synodic_month * 0.5
-	}
-
-# Real moon position using simplified lunar theory.
-# Returns a normalized Vector3 pointing toward the moon in world space.
-func get_real_moon_direction() -> Vector3:
-	var unix_time: float = Time.get_unix_time_from_system()
-	var jd: float = unix_time / 86400.0 + 2440587.5
-	var t: float = (jd - 2451545.0) / 36525.0
-
-	# Orbital elements (degrees, simplified)
-	var L := fposmod(218.316 + 481267.8813 * t, 360.0)
-	var M := fposmod(134.963 + 477198.8676 * t, 360.0)
-	var F := fposmod(93.272 + 483202.0175 * t, 360.0)
-
-	# Moon longitude with major perturbation
-	var lambda_deg := fposmod(L + 6.289 * sin(deg_to_rad(M)), 360.0)
-	# Moon latitude
-	var beta_deg := 5.128 * sin(deg_to_rad(F))
-
-	# Obliquity of the ecliptic
-	var eps_deg := 23.439
-
-	var lambda := deg_to_rad(lambda_deg)
-	var beta := deg_to_rad(beta_deg)
-	var eps := deg_to_rad(eps_deg)
-
-	# Convert ecliptic to equatorial
-	var ra := atan2(sin(lambda) * cos(eps) - tan(beta) * sin(eps), cos(lambda))
-	var dec := asin(clamp(sin(beta) * cos(eps) + cos(beta) * sin(eps) * sin(lambda), -1.0, 1.0))
-
-	# Convert equatorial to horizontal using local sidereal time and latitude
-	var lst_rad := deg_to_rad(_local_sidereal_deg())
-	var lat_rad := deg_to_rad(OBSERVER_LAT_DEG)
-	return _radec_to_world_dir(ra, dec, lst_rad, lat_rad)
-
-func _make_disc_mesh(radius: float, segments: int) -> ArrayMesh:
-	var vertices := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	vertices.append(Vector3.ZERO)
-	uvs.append(Vector2(0.5, 0.5))
-	for i in range(segments):
-		var angle := TAU * float(i) / float(segments)
-		var point := Vector3(cos(angle) * radius, sin(angle) * radius, 0.0)
-		vertices.append(point)
-		uvs.append(Vector2(point.x / (radius * 2.0) + 0.5, point.y / (radius * 2.0) + 0.5))
-	for i in range(segments):
-		indices.append(0)
-		indices.append(i + 1)
-		indices.append(1 if i == segments - 1 else i + 2)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-func _make_celestial_material(albedo: Color, emission: Color, energy: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = albedo
-	material.emission_enabled = energy > 0.0
-	material.emission = emission
-	material.emission_energy_multiplier = energy
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	material.no_depth_test = true
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.render_priority = 127
-	return material
+	# The stellar atlas is fixed at epoch J2000, not the equinox of date.
+	var precession := Basis(Vector3.BACK,deg_to_rad(.640616*t+.000304*t*t)) \
+		* Basis(Vector3.UP,deg_to_rad(-.556753*t+.000119*t*t)) \
+		* Basis(Vector3.BACK,deg_to_rad(.640616*t+.000084*t*t))
+	sky_to_j2000 = (equator*precession).transposed()

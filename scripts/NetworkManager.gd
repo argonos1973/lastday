@@ -242,6 +242,7 @@ var _dedicated_bind_retries := 0
 var _dedicated_bind_wait := 0.0
 var water_world_time := 0.0
 var _water_clock_timer := 0.0
+var _server_utc_origin := 0.0
 var authoritative_weather: Dictionary = {}
 var _weather_source_peer := 0
 var _weather_stale_scan := 0.0
@@ -338,12 +339,21 @@ func world_status(ready: bool) -> void:
 	_last_inbound_ms = Time.get_ticks_msec()
 	world_status_received.emit(ready)
 
+func world_unix_time() -> float:
+	if is_host or not is_connected or _server_utc_origin == 0.0:
+		return Time.get_unix_time_from_system()
+	return _server_utc_origin + Time.get_ticks_msec()*.001
+
+# Share the existing clock packet, not its elapsed game time: a restart
+# resets wave animation but must not reset the date or the lunar cycle.
 @rpc("authority", "unreliable_ordered")
-func sync_water_clock(seconds: float) -> void:
+func sync_water_clock(seconds: float, utc := 0.0) -> void:
 	if is_host or not is_finite(seconds) or seconds < 0.0:
 		return
 	_last_inbound_ms = Time.get_ticks_msec()
 	water_world_time = seconds
+	if is_finite(utc) and utc > 0.0:
+		_server_utc_origin = utc - _last_inbound_ms*.001
 
 static func accepts_player_state(host: bool, sender: int, player_id: int) -> bool:
 	# Clients only accept the server relay; a peer cannot impersonate another.
@@ -441,8 +451,9 @@ func _process(_delta: float) -> void:
 		_water_clock_timer += _delta
 		if _water_clock_timer >= 2.0:
 			_water_clock_timer = 0.0
+			var utc := Time.get_unix_time_from_system()
 			for pid in snapshot_recipients():
-				sync_water_clock.rpc_id(pid, water_world_time)
+				sync_water_clock.rpc_id(pid, water_world_time, utc)
 	if is_host and not authoritative_weather.is_empty():
 		_weather_stale_scan += _delta
 		if _weather_stale_scan >= WEATHER_STALE_SCAN:
@@ -632,6 +643,7 @@ func close_connection() -> void:
 	_animals_gen = -1
 	water_world_time = 0.0
 	_water_clock_timer = 0.0
+	_server_utc_origin = 0.0
 	_ws_congested_since.clear()
 	_ws_hb_armed = false
 	_last_inbound_ms = 0

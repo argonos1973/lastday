@@ -482,11 +482,7 @@ func _generate_thunder_stream() -> AudioStream:
 	return stream
 
 func _update_ambience() -> void:
-	var night_amount: float = 1.0 if day_cycle.is_night() else 0.0
-	if day_cycle.time_of_day >= 20.5 and day_cycle.time_of_day < 21.5:
-		night_amount = inverse_lerp(20.5, 21.5, day_cycle.time_of_day)
-	elif day_cycle.time_of_day >= 5.0 and day_cycle.time_of_day < 7.0:
-		night_amount = 1.0 - inverse_lerp(5.0, 7.0, day_cycle.time_of_day)
+	var night_amount: float = 1.0 - day_cycle.get_day_amount()
 	var day_volume: float = lerp(-13.0, -80.0, night_amount)
 	var night_volume: float = lerp(-80.0, -15.0, night_amount)
 	if ambient_day_player.stream != null:

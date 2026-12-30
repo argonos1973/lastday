@@ -202,7 +202,7 @@ func _sample(car) -> void:
 		_spray_wait = Contact.TYRE_INTERVAL
 	for i in 4:
 		var wheel: Vector3 = car._contacts[i]
-		var p: Vector3 = car.to_global(wheel*car.UNIT)
+		var p: Vector3 = car.to_global(wheel*car.UNIT+Vector3.UP*car._articulation*car.DIAGONAL[i])
 		var water: float = car._water_level(p) if car._wading else -INF
 		var side := signf(wheel.x)
 		if water > p.y:

@@ -15,6 +15,8 @@ const WHEELS := [Vector3(-.965,0,-1.622),Vector3(.965,0,-1.622),
 const DOORS := [Vector3(-2.56,0,-.84),Vector3(2.56,0,-.84),
 	Vector3(-2.56,0,.87),Vector3(2.56,0,.87)]
 const MAX_GRADE := .54
+const MAX_TRAVEL := .32
+const DIAGONAL := Vector4(1,-1,-1,1)
 const WADING_DEPTH := .5
 const WADING_SPEED := 4.5
 const BANK_REACH := 12.0
@@ -64,6 +66,10 @@ var _slip := 0.0
 var _road := PhysicsRayQueryParameters3D.new()
 var _wading := false
 var _too_deep := false
+var _articulation := 0.0
+var _next_travel := 0.0
+var _next_grip := Vector4.ONE
+var _next_wet := false
 var _tyres: TyreEffects
 var _sweep := PhysicsTestMotionParameters3D.new()
 var _obstacle := PhysicsTestMotionResult3D.new()
@@ -495,9 +501,10 @@ func _set_health(value: float, live: bool) -> void:
 
 func _vehicle_flags() -> int:
 	# Bits 0-1 remain bunk/net. A zero gear field denotes a legacy snapshot.
+	# Signed millimetres in bits 11..20 fit exactly in the float32 tank slot.
 	return super() | ((gearbox.gear+2) << 2) | (int(gearbox.manual) << 5) \
 		| (int(_wading) << 6) | (int(_too_deep) << 7) | (int(handbrake) << 8) \
-		| (LIGHTS_FLAG if headlights else 0)
+		| (LIGHTS_FLAG if headlights else 0) | ((roundi(_articulation*1000) & 1023) << 11)
 
 func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	super(flags,occupied)
@@ -508,6 +515,8 @@ func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	_too_deep = (flags & 128) != 0
 	handbrake = occupied and not destroyed and not bunk and (flags & 256) != 0
 	headlights = (flags & LIGHTS_FLAG) != 0
+	var mm := (flags >> 11) & 1023
+	_set_articulation((mm if mm < 512 else mm-1024)*.001)
 
 func _steering_angle(speed: float, delta: float) -> float:
 	# Keep full parking lock, then limit lateral acceleration at road speed.
@@ -521,27 +530,45 @@ func _bounded(p: Vector3, origin := Vector3.ZERO) -> Vector3:
 	q.y = minf(p.y,300.0)
 	return q
 
+func _set_articulation(travel: float) -> void:
+	if _articulation == travel:
+		return
+	_articulation = travel
+	for i in _wheels.size():
+		_wheels[i].position.y = _wheel_radius + travel*DIAGONAL[i]
+
+func _accept_support() -> void:
+	gearbox.wheel_grip = _next_grip
+	_set_articulation(_next_travel)
+	_wading = _next_wet
+	_too_deep = false
+
+func _tyre_hit(space: PhysicsDirectSpaceState3D, at: Vector3) -> Dictionary:
+	_road.from = at+Vector3.UP*.49*UNIT
+	_road.to = at-Vector3.UP*.67*UNIT
+	var hit := space.intersect_ray(_road)
+	if hit.is_empty():
+		# A heightmap seam can round a ray onto the wrong triangle.
+		const TREAD_OFFSET := Vector3(.008,0,.004)
+		_road.from += TREAD_OFFSET
+		_road.to += TREAD_OFFSET
+		hit = space.intersect_ray(_road)
+	return hit
+
 func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 	# Probe the footprints independently. Never follow a roof from a sky
 	# ray or average across a cliff, missing wheel or submerged riverbed.
 	var h := Vector4.ZERO
+	var grip := Vector4.ONE
 	var wet := false
+	var slipping := false
 	# A pedestrian is neither road support nor a solid obstacle. Resolve
 	# people once, after testing this step against the actual scenery.
 	_road.exclude = _exclude_rids()+RoadImpact.bodies(world)
 	var space := get_world_3d().direct_space_state
 	for i in _contacts.size():
 		var at: Vector3 = pose*(_contacts[i]*UNIT)
-		_road.from = at+Vector3.UP*.49*UNIT
-		_road.to = at-Vector3.UP*.67*UNIT
-		var hit := space.intersect_ray(_road)
-		if hit.is_empty():
-			# At a heightmap cell seam, conversion to shape-local coordinates
-			# can round a ray onto the wrong triangle. Retry within the tread.
-			const TREAD_OFFSET := Vector3(.008,0,.004)
-			_road.from += TREAD_OFFSET
-			_road.to += TREAD_OFFSET
-			hit = space.intersect_ray(_road)
+		var hit := _tyre_hit(space,at)
 		if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider is Trees \
 				or hit.collider.is_in_group("water_boats"):
 			return Transform3D()
@@ -549,28 +576,39 @@ func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 		var depth := _water_level(hit.position)-h[i]
 		if dry_probe and depth > .02:
 			return Transform3D()
-		# Use the physical riverbed, including shallow reaches off the road.
-		# Don't extend the same allowance to the open sea.
-		if depth > WADING_DEPTH or (depth > .22 and Sea.BOUNDS.has_point(Vector2(at.x,at.z))):
-			_too_deep = true
-			return Transform3D()
-		# A single wet triangle at the lip can be steeper than the grade
-		# across the axles. Keep the whole-vehicle grade limit below.
+		var sea := Sea.BOUNDS.has_point(Vector2(at.x,at.z))
+		if depth > (.22 if sea else WADING_DEPTH):
+			# Body roll or loading a yaw-only save can leave a tyre just over
+			# the limit. Only let that tyre climb back out, never go deeper.
+			var prior := _tyre_hit(space,to_global(_contacts[i]*UNIT))
+			if sea or prior.is_empty() or prior.collider != hit.collider \
+					or depth >= _water_level(prior.position)-float(prior.position.y):
+				_too_deep = true
+				return Transform3D()
+		grip[i] = hit.normal.y*lerpf(1.0,.42,smoothstep(.02,WADING_DEPTH,depth))
 		if hit.normal.y < (.70 if depth > .0 else .80):
-			return Transform3D()
+			# One tyre can slip on a steep triangle of the bank. It must
+			# still have support, and the chassis grade/travel limits apply.
+			if slipping or hit.normal.y < .55 or not _bank_contact(hit.collider,hit.shape,at):
+				return Transform3D()
+			slipping = true
+			grip[i] = 0.0
 		wet = wet or depth > .02
 	var up := (h.x+h.y-h.z-h.w)*.5/_wheelbase
 	var across := (h.y+h.w-h.x-h.z)*.5/_track
 	# Residual travel of one suspension corner from the fitted plane. The
 	# slanting ford lip loads diagonally opposite wheels at different times.
-	var travel := absf(h.x+h.w-h.y-h.z)*.25
-	if up*up+across*across > MAX_GRADE*MAX_GRADE or travel > .32:
+	var travel := h.dot(DIAGONAL)*.25
+	if up*up+across*across > MAX_GRADE*MAX_GRADE or absf(travel) > MAX_TRAVEL:
 		return Transform3D()
-	if travel > .13 and not wet and not world._is_near_river(pose.origin,BANK_REACH):
+	if absf(travel) > .13 and not wet and not world._is_near_river(pose.origin,BANK_REACH):
 		return Transform3D()
 	if not dry_probe:
-		_wading = wet
-		_too_deep = false
+		# As one diagonal compresses, its opposite loses load at full droop.
+		var load := (Vector4.ONE+DIAGONAL*(travel/MAX_TRAVEL)).min(Vector4.ONE)
+		_next_grip = grip*load
+		_next_travel = travel
+		_next_wet = wet
 	pose.origin.y = (h.x+h.y+h.z+h.w)*.25+.02
 	pose.basis = Basis.from_euler(Vector3(atan(up),pose.basis.get_euler().y,atan(across)))
 	return pose
@@ -593,6 +631,11 @@ func _pedestrian_blocked(next: Transform3D) -> bool:
 			return true
 	return false
 
+func _bank_contact(body: StaticBody3D, shape_index: int, at: Vector3) -> bool:
+	var owner_id := body.shape_find_owner(shape_index)
+	var contact := body.shape_owner_get_owner(owner_id) as CollisionShape3D
+	return contact and contact.shape is HeightMapShape3D and world._is_near_river(at,BANK_REACH)
+
 func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
 	# Four tyre rays follow the bank. The rigid chassis (and the bot's
 	# straight braking probe) would otherwise ram the same rising ground.
@@ -608,10 +651,7 @@ func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
 		if not body or (_obstacle.get_collision_normal().y < .80 \
 				and (pose.inverse()*_obstacle.get_collision_point()).y > _wheel_radius+.15):
 			return true
-		var owner_id := body.shape_find_owner(_obstacle.get_collider_shape())
-		var contact := body.shape_owner_get_owner(owner_id) as CollisionShape3D
-		if not contact or not contact.shape is HeightMapShape3D \
-				or not world._is_near_river(_obstacle.get_collision_point(),BANK_REACH):
+		if not _bank_contact(body,_obstacle.get_collider_shape(),_obstacle.get_collision_point()):
 			return true
 		var excluded := _sweep.exclude_bodies
 		excluded.append(body.get_rid())
@@ -651,6 +691,7 @@ func _drive(speed: float, delta: float) -> bool:
 		return false
 	if not _pedestrians.advance(self,pose,delta):
 		return false
+	_accept_support()
 	global_transform = pose
 	return true
 
@@ -714,6 +755,7 @@ func _restore_payload(state: Dictionary) -> void:
 	# survey on load, before any remote rider sees the parking snapshot.
 	var pose := _support(global_transform)
 	if pose != Transform3D():
+		_accept_support()
 		global_transform = pose
 		_target = pose
 		_parked = pose

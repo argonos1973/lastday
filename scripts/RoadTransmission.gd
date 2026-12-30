@@ -13,6 +13,7 @@ var acceleration: float
 var gear := 1
 var manual := false
 var pedal := 0.0
+var wheel_grip := Vector4.ONE # FL, FR, RL, RR, from the last supported pose
 var _clutch := 0.0
 var _hold := 0.0
 
@@ -77,6 +78,13 @@ func braking(axis: float, brake: bool) -> bool:
 	# always the brake, even in R. Observers use this same rule for skids.
 	return brake or (axis < 0 if manual else axis * gear < 0)
 
+## Permanent 4x4: transfer unused torque across both differentials. A single
+## loaded tyre can take up to 40% of the engine pull, never all of it.
+func drive_fraction() -> float:
+	var front := wheel_grip.x + wheel_grip.y
+	var rear := wheel_grip.z + wheel_grip.w
+	return minf(1.0, .4 * (front + rear))
+
 func advance(speed: float, axis: float, brake: bool, running: bool, delta: float, speed_limit := INF, handbrake := false) -> float:
 	_clutch = maxf(0, _clutch-delta)
 	if not manual:
@@ -99,7 +107,7 @@ func advance(speed: float, axis: float, brake: bool, running: bool, delta: float
 	var cap := minf(_limit(),speed_limit)
 	var target := minf(cap, top_speed * demand) if gear > 0 else -REVERSE * demand
 	var pull: float = acceleration * PULL[gear-1] if gear > 0 else 1.55
-	var rate := pull * pedal if absf(speed) < absf(target) else 2.4
+	var rate := pull * pedal * drive_fraction() if absf(speed) < absf(target) else 2.4
 	return move_toward(speed, target, rate * delta)
 
 func revs(speed: float) -> float:

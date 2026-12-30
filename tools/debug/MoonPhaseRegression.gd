@@ -1,12 +1,13 @@
 extends SceneTree
 
-# Moon phase regression: the in-game moon must track the REAL moon —
-# phase from the system clock, position updates, and a clean full disc
-# at full moon. Run: Godot --headless --path . --script tools/debug/MoonPhaseRegression.gd
-
-const CelestialSystemScript = preload("res://scripts/CelestialSystem.gd")
+## Run headless for the ephemeris and clock, with a renderer to test pixels.
+## Reference positions: PyEphem, 40 N 3.7 W at sea level, timestamps in UTC.
+const World = preload("res://tools/debug/ServerWorldRegression.gd").World
+const Weather = preload("res://scripts/WeatherConditions.gd")
 
 var _failures := 0
+var day: DayNightCycle
+var material: ShaderMaterial
 
 func check(cond: bool, msg: String) -> void:
 	if cond:
@@ -18,75 +19,130 @@ func check(cond: bool, msg: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 
+func _at(utc: String, cloud := 0.0) -> void:
+	day._sync_clock(Time.get_unix_time_from_datetime_string(utc))
+	day.weather_cloud_cover = cloud
+	if material != null:
+		material.set_shader_parameter("small_cloud_cover",cloud)
+		material.set_shader_parameter("large_cloud_cover",cloud)
+	day._update_lighting()
+
+func _direction(alt: float, az: float) -> Vector3:
+	var h := deg_to_rad(alt)
+	var a := deg_to_rad(az)
+	return Vector3(cos(h)*sin(a),sin(h),-cos(h)*cos(a))
+
+func _clock() -> void:
+	_at("2026-12-30T18:32:00")
+	var c := day.sky_position
+	check(day.get_hour_text()=="19:32" and day.is_night() and day.get_phase()=="night"
+		and day.get_day_amount()==0 and (not day.sun or day.sun.light_energy==0), "19:32 CET is night, not artificial winter dusk")
+	check(absf(day._sunrise-8.604)<.025 and absf(day._sunset-17.974)<.025
+		and absf(GameConst.NIGHT_START-18.481)<.025, "Winter sunrise, sunset and end of civil twilight")
+	check(c.sun_direction.angle_to(_direction(-17.30,253.99))<deg_to_rad(.1)
+		and c.moon_direction.angle_to(_direction(-56.94,12.46))<deg_to_rad(.1), "Sun and Moon use the same observer")
+	check(absf(c.illumination-.5033)<.002 and not c.waxing and day.moonlight==0
+		and day.moon_visibility==0 and day.star_visibility>.9,
+		"Last quarter below the horizon neither draws nor lights the ground")
+	var ra := deg_to_rad(2.5303*15.0)
+	var dec := deg_to_rad(89.2641)
+	var pole := c.sky_to_j2000.transposed()*Vector3(cos(ra)*cos(dec),sin(ra)*cos(dec),sin(dec))
+	check(pole.angle_to(_direction(40.53,.45))<deg_to_rad(.12), "J2000 Polaris above the northern horizon")
+	_at("2026-12-30T16:58:00")
+	check(day.get_phase()=="dusk" and not day.is_night() and day.get_day_amount()<.5,"Dusk at the actual sunset")
+	_at("2026-06-21T20:00:00")
+	check(day.get_hour_text()=="22:00" and absf(day._sunrise-6.769)<.025 and absf(day._sunset-21.785)<.025
+		and day.get_phase()=="dusk","Summer solstice, CEST")
+	for pair in [["2027-03-28T00:59:00","01:59"],["2027-03-28T01:00:00","03:00"],
+			["2027-10-31T00:59:00","02:59"],["2027-10-31T01:00:00","02:00"]]:
+		_at(pair[0])
+		check(day.get_hour_text()==pair[1], "Madrid clock at "+pair[0])
+	_at("2026-12-30T22:59:00")
+	var old_date := day._civil_date
+	_at("2026-12-30T23:00:00")
+	check(day._civil_date-old_date==86400 and day.get_hour_text()=="00:00", "Recalculate the date at local midnight")
+
+func _phases() -> void:
+	var c := day.sky_position
+	for sample in [["2000-01-06T18:14:00",0.0],["2000-01-14T13:35:00",.5014],
+			["2000-01-21T04:40:00",1.0],["2026-12-30T18:59:26",.5013],
+			["2027-01-07T20:24:00",.0006],["2027-01-11T18:23:00",.1327],
+			["2027-01-19T19:10:00",.8914],["2027-01-26T03:35:00",.8240]]:
+		_at(sample[0])
+		check(absf(c.illumination-sample[1])<.002 and c.moon_direction.is_normalized()
+			and c.moon_light.is_normalized(), "Illumination %.4f at %s UTC" % [c.illumination,sample[0]])
+	_at("2026-12-31T00:43:00")
+	check(day.moon_visibility==0,"Before moonrise: hidden")
+	_at("2026-12-31T00:46:00")
+	check(day.moon_visibility>0 and day.moon_visibility<1 and day.moonlight==0,"Refraction and parallax: first limb at the horizon")
+	_at("2026-12-31T04:30:00")
+	check(c.moon_direction.angle_to(_direction(33.42,145.88))<deg_to_rad(.1)
+		and absf(rad_to_deg(2*c.moon_radius)-.520)<.003 and not c.waxing and c.moon_light.x<0,
+		"Waning phase, actual azimuth, altitude and angular size")
+	var quarter := day.moonlight
+	_at("2027-01-15T20:34:00")
+	check(c.waxing and c.moon_light.x>0 and day.moonlight>0,"Waxing Moon illuminated on the other side")
+	_at("2026-12-23T19:05:00")
+	check(quarter>0 and day.moonlight>quarter*4 and (not day.sun or day.sun.basis.z.dot(c.moon_direction)>.999),
+		"Full Moon lights scenery from its true direction")
+	var cover: float = Weather.from_observation(3,0,0,.74).cloud
+	_at("2026-12-23T19:05:00",cover)
+	check(Weather.from_observation(3,0,0).cloud>.85 and is_equal_approx(cover,.74)
+		and day.moon_visibility>0 and day.star_visibility>0,
+		"Measured broken cloud leaves gaps despite WMO code 3")
+	_at("2026-12-23T19:05:00",1.0)
+	check(day.moonlight==0 and day.moon_visibility==0 and day.star_visibility==0, "Overcast blocks both sky and ground light")
+	check(Weather.from_observation(61,2,0,.30).cloud>=.75 and Weather.from_observation(0,0,0,.05).cloud<.2,
+		"Rain keeps a cloud floor and clear nights stay clear")
+
+func _pixels(world: World) -> void:
+	var camera := Camera3D.new()
+	camera.fov = 1.45
+	world.add_child(camera)
+	camera.make_current()
+	for sample in [["2026-12-23T19:05:00",0,1.0],["2026-12-31T04:30:00",0,.46],
+			["2027-01-15T20:34:00",0,.50],["2027-01-11T18:23:00",0,.13],
+			["2026-12-23T19:05:00",1,0.0]]:
+		_at(sample[0],sample[1])
+		camera.look_at(day.sky_position.moon_direction)
+		for frame in 4: await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var center := Vector2(image.get_size())*.5
+		var radius := center.y*tan(day.sky_position.moon_radius)/tan(deg_to_rad(camera.fov*.5))
+		var bright := 0
+		var total := 0
+		for x in range(-50,51):
+			for y in range(-50,51):
+				var uv := Vector2(x,y)/50.0
+				if uv.length_squared()>1: continue
+				var pixel := Vector2i(center+uv*radius)
+				bright += int(image.get_pixelv(pixel).g>.4)
+				total += 1
+		var amount := float(bright)/total
+		check(absf(amount-sample[2])<.04,"Disc drawn by the sky shader: %.2f expected %.2f" % [amount,sample[2]])
+
 func run() -> void:
-	var cel := CelestialSystemScript.new()
-	root.add_child(cel)
-	cel.create_moon_field()
-
-	# 1. Phase math against known lunar dates.
-	# New moon epoch used by the game: JD 2451550.1 (2000-01-06 ~18:14 UTC).
-	var new_phase := cel.get_real_moon_phase_data(2451550.1)
-	check(absf(float(new_phase["illumination"])) < 0.02, "New moon epoch -> ~0 illumination")
-	var full_phase := cel.get_real_moon_phase_data(2451550.1 + 29.530588853 * 0.5)
-	check(float(full_phase["illumination"]) > 0.98, "Half synodic later -> ~full illumination")
-	var quarter_phase := cel.get_real_moon_phase_data(2451550.1 + 29.530588853 * 0.25)
-	check(absf(float(quarter_phase["illumination"]) - 0.5) < 0.02, "Quarter -> ~0.5 illumination")
-	check(bool(new_phase["waxing"]) == true, "Day after new moon is waxing")
-	var waning := cel.get_real_moon_phase_data(2451550.1 + 29.530588853 * 0.75)
-	check(bool(waning["waxing"]) == false, "Third-quarter age is waning")
-
-	# 2. Today's real phase is computable and sane.
-	var today := cel.get_real_moon_phase_data()
-	var illum := float(today["illumination"])
-	check(illum >= 0.0 and illum <= 1.0, "Current real illumination in [0,1] = %.2f (age %.1f d)" % [illum, float(today["age"])])
-
-	# 3. update_moon_position repositions discs and clears shadow at full moon.
-	var disc: MeshInstance3D = null
-	var shadow: MeshInstance3D = null
-	for c in cel.moon_field.get_children():
-		if c.name == "RealPhaseMoonDisc":
-			disc = c
-		elif c.name == "RealPhaseMoonShadow":
-			shadow = c
-	check(disc != null and shadow != null, "Moon disc + shadow exist")
-	var disc_pos_before: Vector3 = disc.position
-	cel.update_moon_position()
-	var moon_dir := cel.get_real_moon_direction()
-	var expected := moon_dir * CelestialSystemScript.STAR_DOME_RADIUS
-	check(disc.position.distance_to(expected) < 0.001, "update_moon_position moves disc to real direction")
-	if moon_dir.y > 0.02:
-		check(disc.visible, "Moon visible when above horizon")
-	# Full-moon shadow must not overlap the disc: offset > r_moon + r_shadow.
-	var r_moon := 4.8
-	var r_shadow := 4.8 * 1.02
-	var full_offset: float = (disc.position - shadow.position).length()
-	# offset now reflects TODAY's phase; verify the helper for full moon instead.
-	var off_full := absf(cel._phase_shadow_offset(r_moon, 1.0, true))
-	check(off_full > r_moon + r_shadow, "Full-moon shadow offset clears the disc (%.2f > %.2f)" % [off_full, r_moon + r_shadow])
-	var off_new := cel._phase_shadow_offset(r_moon, 0.0, true)
-	check(absf(off_new) < 0.001, "New-moon shadow centered on disc")
-	var off_wax := cel._phase_shadow_offset(r_moon, 0.5, true)
-	var off_wan := cel._phase_shadow_offset(r_moon, 0.5, false)
-	check(signf(off_wax) != signf(off_wan), "Waxing/waning shadow on opposite sides")
-
-	# 4. Direction sanity: returns a unit vector.
-	check(absf(moon_dir.length() - 1.0) < 0.01, "Moon direction is normalized")
-
-	# 5. Measured cloud cover overrides the coarse WMO bucket: an "overcast"
-	# code 3 with only 74% real cover must not hide the moon (threshold 0.92)
-	# nor the stars (threshold 0.75). Precipitation keeps a 0.75 floor.
-	var WC := preload("res://scripts/WeatherConditions.gd")
-	var w_bucket: Dictionary = WC.from_observation(3, 0.0, 0.0)
-	check(float(w_bucket["cloud"]) > 0.85, "Code 3 without measured cover -> overcast bucket")
-	var w_meas: Dictionary = WC.from_observation(3, 0.0, 0.0, 0.74)
-	var cloud_meas: float = float(w_meas["cloud"])
-	check(absf(cloud_meas - 0.74) < 0.001, "Measured 74% cover overrides code-3 bucket")
-	check(cloud_meas < 0.92, "Moon stays visible at 74%% cover (%.2f < 0.92)" % cloud_meas)
-	check(cloud_meas < 0.75, "Stars stay visible at 74%% cover (%.2f < 0.75)" % cloud_meas)
-	var w_rain: Dictionary = WC.from_observation(61, 2.0, 0.0, 0.30)
-	check(float(w_rain["cloud"]) >= 0.75, "Rain keeps a cloud floor even with low measured cover")
-	var w_clear: Dictionary = WC.from_observation(0, 0.0, 0.0, 0.05)
-	check(float(w_clear["cloud"]) < 0.2, "Clear night with low measured cover stays clear")
-	print("disc moved from ", disc_pos_before, " to ", disc.position)
+	var world := World.new()
+	root.add_child(world)
+	if DisplayServer.get_name()=="headless":
+		day = DayNightCycle.new()
+		world.add_child(day)
+	else:
+		world._create_environment()
+		world._create_day_night()
+		day = world.day_cycle
+		material = day.world_environment.environment.sky.sky_material
+	day.set_process(false)
+	check(day.sky_position.illumination>=0 and day.sky_position.illumination<=1,"Current phase is in range")
+	_clock()
+	_phases()
+	if material != null:
+		await _pixels(world)
+	else:
+		check(not day.sun and not day.world_environment
+			and not ResourceLoader.has_cached("res://assets/textures/sky/stars_j2000.webp")
+			and not ResourceLoader.has_cached("res://assets/textures/sky/lroc_near_side.webp"),
+			"World clock runs without visuals or cached sky textures")
+	world.free()
 	print("RESULT: %s (%d failures)" % ["PASS" if _failures == 0 else "FAIL", _failures])
 	quit(0 if _failures == 0 else 1)

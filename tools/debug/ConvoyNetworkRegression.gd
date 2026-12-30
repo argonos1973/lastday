@@ -122,6 +122,8 @@ func _visit(returning: bool) -> void:
 	var actor: PlayerController = world.player
 	var id: int = net.get_my_id()
 	if not await wait_for(func(): return truck.visible,6,"Subscribed to truck"): return
+	if not await wait_for(func(): return net._server_utc_origin>0,5,"Receive authoritative UTC after each join"): return
+	check(absf(net.world_unix_time()-Time.get_unix_time_from_system())<1.0,"Server clock retains subsecond precision")
 	if returning:
 		if not await wait_for(func(): return truck.camo and world._tree_regrow.has(cut) and world.war_damage.marks.size()==1 \
 				and world.war_damage.is_ruined("tejeras_olmo"),5,"New scene restores net, felled tree, scar and ruined house"): return

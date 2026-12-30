@@ -298,6 +298,9 @@ func _draw_fuel(font: Font, bottom: float) -> void:
 	var height := 48 if _service.is_empty() else 81
 	var p := Vector2(size.x-266,bottom-height-4)
 	draw_style_box(_panel,Rect2(p,Vector2(266,height)))
+	if not _gear.is_empty():
+		draw_style_box(_panel,Rect2(p+Vector2(-38,0),Vector2(34,28)))
+		draw_string(font,p+Vector2(-38,19),"4x4",HORIZONTAL_ALIGNMENT_CENTER,34,13,MINT)
 	var tint := ALERT if _low else MINT
 	# Pump, sight glass and hose.
 	draw_rect(Rect2(p+Vector2(13,10),Vector2(13,17)),tint)

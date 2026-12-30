@@ -35,6 +35,21 @@ uniform float moon_glow = 0.4;
 uniform float moon_angle = 0.0;
 uniform float moon_altitude = 0.6;
 
+// Last Day supplies the same ephemeris as the world clock. The addon
+// preview can still use its own lights and procedural objects.
+uniform bool astronomical_sky = false;
+uniform vec3 sun_direction = vec3(0.0,1.0,0.0);
+uniform vec4 sun_tint : source_color = vec4(1.0);
+uniform float twilight = 0.0;
+uniform sampler2D stellar_atlas : source_color, filter_linear_mipmap, repeat_enable;
+uniform mat3 sky_to_j2000;
+uniform float star_visibility = 0.0;
+uniform sampler2D lunar_albedo : source_color, filter_linear_mipmap, repeat_disable;
+uniform mat3 moon_frame;
+uniform vec3 moon_light;
+uniform float moon_radius = 0.0045;
+uniform float moon_visibility = 0.0;
+
 uniform sampler2D cloud_texture;
 uniform sampler2D cloud_texture2;
 uniform float cloud_uv_scale = 1.0;
@@ -160,6 +175,62 @@ vec3 volumetric_cloud(vec3 ray_dir,vec3 sun_dir,float time){
     return cloud_color*density*smoothstep(0.02, 0.25, ray_dir.y);
 }
 
+vec3 observed_sky(vec3 ray, vec3 daylight) {
+    float horizon = exp(-5.0 * max(ray.y, 0.0));
+    float facing = clamp(0.5 + 0.5 * dot(ray, sun_direction), 0.0, 1.0);
+    float west_east = pow(facing, 7.0);
+    float solar = smoothstep(-0.03, 0.12, sun_direction.y);
+    vec3 airglow = mix(vec3(.0009,.0017,.0045), vec3(.005,.009,.016), horizon);
+    airglow += vec3(.0025,.0045,.008) * moon_cloud_illumination;
+    vec3 result = mix(airglow, daylight, day_cycle * mix(.18,1.0,solar));
+    // Only the horizon in the direction of the Sun retains a warm afterglow.
+    vec3 dusk = mix(vec3(.011,.028,.075), vec3(.12,.062,.064), horizon);
+    result += twilight * (dusk + vec3(.72,.195,.047) * west_east * horizon);
+    float angle = degrees(length(ray - sun_direction));
+    if (sun_direction.y > -0.005 && ray.y > 0.0 && angle < sun_glow_size) {
+        float disk = 1.0 - smoothstep(sun_disk_size-.035, sun_disk_size+.035, angle);
+        float halo = pow(1.0 - angle / sun_glow_size, 4.0);
+        result += sun_tint.rgb * (disk * 12.0 + halo * (.25 + solar));
+    }
+    vec3 stars = vec3(0.0);
+    if (star_visibility > 0.0) {
+        vec3 eq = sky_to_j2000 * ray;
+        // Plate carree, north up, RA 0 at centre and increasing to the left.
+        vec2 uv = vec2(.5 - atan(eq.y,eq.x)/TAU, .5 - asin(clamp(eq.z,-1.0,1.0))/PI);
+        stars = texture(stellar_atlas, uv).rgb * star_visibility * smoothstep(.015,.30,ray.y);
+    }
+    if (moon_visibility > 0.0) {
+        // Lunar east/north in disc radii. Light the facing hemisphere rather
+        // than sliding a second opaque circle over a billboard.
+        vec3 local = ray * moon_frame;
+        vec2 p = local.xy / moon_radius;
+        float r = length(p);
+        float pixel = clamp(max(length(dFdx(p)),length(dFdy(p))), .002, 1.0);
+        float transmission = moon_visibility * smoothstep(0.0,.001,ray.y);
+        if (local.z < 0.0 && r < 28.0) {
+            float phase = .5 + .5 * moon_light.z;
+            float air = smoothstep(0.0,.28,-moon_frame[2].y);
+            vec3 tint = mix(vec3(.77,.285,.09),vec3(.98,.965,.9),sqrt(air));
+            float glow = exp(-r*.18)*.016 + exp(-max(r,1.0)*1.6)*.14;
+            result += tint * transmission * glow * phase * phase * (1.0 - day_cycle);
+            if (r < 1.0 + pixel) {
+                vec3 normal = vec3(p, sqrt(max(0.0, 1.0-dot(p,p))));
+                float incidence = dot(normal, moon_light);
+                float edge = 1.0-smoothstep(1.0-.5*pixel,1.0+.5*pixel,r);
+                stars *= 1.0-edge;
+                float lit = smoothstep(-.45*pixel,.45*pixel,incidence);
+                vec2 uv = .5 + vec2(.5,-.5)*p;
+                vec3 albedo = textureLod(lunar_albedo,uv,max(0.0,log2(256.0*pixel))).rgb;
+                float radiance = lit * (.28 + .72*sqrt(max(incidence,0.0)));
+                float earthshine = .008 * (1.0-phase) * (1.0-day_cycle);
+                result += albedo * tint * transmission * edge *
+                    (radiance * mix(2.95,.80,day_cycle) + earthshine);
+            }
+        }
+    }
+    return result + stars;
+}
+
 void sky(){
     float v_angle=acos(clamp(EYEDIR.y,-1.0,1.0));
     float c=(1.0-v_angle/(3.14159*0.5));
@@ -172,14 +243,19 @@ void sky(){
     // === TCA 1.3 昼夜色温 ===
     float day = day_cycle;
     float night = 1.0 - day;
-    sky = mix(sky, sky * 0.15 + vec3(0.0,0.01,0.03), night);
+    if (!astronomical_sky) {
+        sky = mix(sky, sky * 0.15 + vec3(0.0,0.01,0.03), night);
+    }
     
     vec3 sun_dir=vec3(0.0);
     float sun_angle_deg=0.0;
     bool has_sun=false;
     float sun_alt = 0.0;
     
-    if(LIGHT0_ENABLED){
+    if (astronomical_sky) {
+        sun_dir = sun_direction;
+        sky = observed_sky(EYEDIR,sky);
+    } else if(LIGHT0_ENABLED){
         sun_dir=LIGHT0_DIRECTION;
         sun_angle_deg=degrees(acos(clamp(dot(sun_dir,EYEDIR), -1.0, 1.0)));
         sun_alt = clamp(sun_dir.y * 2.0 + 0.5, 0.0, 1.0);
@@ -238,15 +314,21 @@ void sky(){
     float cloud_shadow = 1.0 - clouds * cloud_shadow_strength * (1.0 - night);
     sky *= cloud_shadow;
     
-    // === TCA 1.3 月亮照亮云层 ===
-    // Disabled: clouds should not be visible at night
-    // cloud_brightness += night * moon_cloud_illumination;
-    
     vec3 cloud_color=mix(cloud_inner_colour,cloud_outer_colour,smoothstep(0.3, 0.75, cloud_noise))*cloud_brightness;
     
     // === TCA 1.3 雨天云层变灰 ===
     cloud_color = mix(cloud_color, rain_cloud_tint * mix(0.0, 1.0, day) * mix(1.15, 0.65, cloud_noise), rain_intensity * 0.8);
-    
+    if (astronomical_sky) {
+        float lunar = pow(max(0.0,dot(EYEDIR,-moon_frame[2])),12.0);
+        float sheen = (.3 + lunar) * moon_cloud_illumination;
+        vec3 night_cloud = vec3(.0014,.0026,.0045) + vec3(.015,.023,.04)*sheen;
+        night_cloud *= mix(1.3,.45,smoothstep(.35,.82,cloud_noise));
+        vec3 dusk_cloud = vec3(.034,.045,.085) + vec3(.21,.073,.024)*pow(sun_facing,4.0);
+        cloud_color *= mix(.16,1.0,smoothstep(-.03,.12,sun_dir.y));
+        cloud_color += night_cloud * night + dusk_cloud * twilight;
+        clouds = max(clouds, smoothstep(.85,1.0,coverage)*cloud_elevation);
+    }
+
     sky=mix(sky,cloud_color,clouds);
     sky+=volumetric_cloud(EYEDIR,sun_dir,TIME);
     
@@ -261,7 +343,7 @@ void sky(){
     sky*=season_tint;
     ground*=season_tint;
     
-    if(stars_enabled){
+    if(stars_enabled && !astronomical_sky){
         float star_vis=clamp((sun_angle_deg-5.0)/20.0,0.0,1.0);
         star_vis=1.0-star_vis;
         star_vis=0.2+0.8*star_vis;
@@ -275,7 +357,7 @@ void sky(){
         }
     }
     
-    if(moon_enabled){
+    if(moon_enabled && !astronomical_sky){
         float moon_vis = night;
         if(moon_vis > 0.05){
             vec2 moon_sphere = vec2(atan(EYEDIR.x, EYEDIR.z), asin(EYEDIR.y)) / 3.14159;

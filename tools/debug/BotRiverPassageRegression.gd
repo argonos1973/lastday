@@ -66,7 +66,8 @@ func run() -> void:
 	manager.world = world
 	manager._spawn_bot(manager.BOT_CONFIGS[0])
 	var b: Dictionary = manager.bots[901]
-	world.bot_nav = world._new_nav_pathfinding()
+	world.bot_nav = NavPathfinding.new() if "--fallback-nav" in OS.get_cmdline_user_args() else world._new_nav_pathfinding()
+	print("River navigator: ",world.bot_nav.get_class())
 	world.bot_nav.build([], world.river_segments_data)
 	var controller = manager.boat_travel
 	var inland := River.Course.LAKE

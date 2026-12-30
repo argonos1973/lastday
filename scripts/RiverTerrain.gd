@@ -89,16 +89,19 @@ static func bed(world, p: Vector2, candidates: Array, indexed := false) -> Vecto
 		# Continue the upstream lip across the last metre of the finer grid.
 		# Otherwise the diagonal between two wet vertices cuts under the edge
 		# of the water ribbon. The deeper outlet still wins at the confluence.
-		var lip := Outflow.BANK_LIP if s.reach == "north_river" else .08
+		var tributary: bool = s.reach == "headwater" or s.reach == "south_fork" or s.reach == "west_pass"
+		var lip := Outflow.BANK_LIP if s.reach == "north_river" else (.025 if tributary else .08)
 		if v.y > 0.0:
 			var depth := v.y
-			if s.reach != "outlet" and s.reach != "lake" and depth > world.FORD_DEPTH:
-				depth = world._ford_depth_cap(Vector3(p.x,0,p.y),depth)
+			if s.reach != "outlet" and s.reach != "lake":
+				depth = world._ford_depth_cap(Vector3(p.x,0,p.y),depth,v.z)
 			if s.reach == "north_river":
 				depth -= lip*smoothstep(-1.2,0.0,v.z)
 			wet_floor = minf(wet_floor, v.x-depth)
 		else:
-			bank_height = maxf(bank_height, weight*(v.x+lip))
+			# _add_tile already blends this height over the six-metre bank.
+			# Applying the weight twice pinches the approach into a sharp crest.
+			bank_height = maxf(bank_height, (v.x+lip)*(1.0 if tributary else weight))
 	return Vector2(wet_floor if wet_floor != INF else bank_height,influence)
 
 ## Sample the actual collision triangles. Analytic ford edges can change depth

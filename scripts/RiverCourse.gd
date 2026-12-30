@@ -32,6 +32,9 @@ const PASS_MOUTH := Vector2(GameConst.WEST_SEAM, -28)
 const PASS_RADIUS := 4.0
 const PASS_DEPTH := 1.25
 const PASS_FORD := Vector2(-466, -39)
+# The shallow gravel fan west of the village bend runs across the meander,
+# not along the tangent of the last road segment.
+const VILLAGE_FORD := [Vector2(-20,-50), Vector2(-42,-54.5)]
 const WEST_PASS := [
 	PASS_MOUTH, Vector2(-630,-28), Vector2(-607,-34), Vector2(-588,-36),
 	Vector2(-557,-28), Vector2(-534,-26),
@@ -57,6 +60,11 @@ static func west_pass(course: Array) -> Array:
 
 static func at_pass_ford(p: Vector3) -> bool:
 	return absf(p.x - PASS_FORD.x) <= 4.0 and absf(p.z - PASS_FORD.y) <= 9.0
+
+static func ford_edge(p: Vector2) -> float:
+	var pass_edge := (p-PASS_FORD).abs()-Vector2(4,9)
+	var axis := Geometry2D.get_closest_point_to_segment(p,VILLAGE_FORD[0],VILLAGE_FORD[1])
+	return minf(maxf(pass_edge.x,pass_edge.y),p.distance_to(axis)-4.0)
 
 static func segments() -> Array:
 	var result := []

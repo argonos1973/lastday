@@ -8,6 +8,7 @@ const START := Vector3(-64,2,210)
 const STEP := 1.0/60
 
 func run() -> void:
+	_four_wheel_drive()
 	var world := World.new()
 	world.net = root.get_node("NetworkManager")
 	world.net.is_host = true
@@ -29,6 +30,21 @@ func run() -> void:
 	check_presentation(world,"driving")
 	print("DRIVING failures=",failures)
 	quit(int(failures>0))
+
+func _four_wheel_drive() -> void:
+	for gear in [1,-1]:
+		var speeds := []
+		for grip in [Vector4.ONE,Vector4(1,1,0,0),Vector4(0,0,1,1),Vector4(1,0,0,1),Vector4.ZERO]:
+			var box := Truck.Transmission.new(20,2)
+			box.wheel_grip = grip
+			box.gear = gear
+			var speed := 0.0
+			for tick in 60:
+				speed = box.advance(speed,gear,false,true,STEP)
+			speeds.append(speed*gear)
+		check(speeds[0]>speeds[1] and speeds[1]>.5 and speeds[1]==speeds[2]
+			and speeds[2]==speeds[3] and speeds[4]==0,
+			"Either axle or two opposite wheels can pull the car, but not four slipping tyres: "+str(speeds))
 
 func _pedal(car: Truck, amount: float, ticks: int, brake := false) -> void:
 	car.accept_input(1,Vector4(amount,0,0,int(brake)))

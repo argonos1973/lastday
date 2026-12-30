@@ -36,7 +36,6 @@ const FishControllerScript = preload("res://scripts/FishController.gd")
 const WildlifeControllerScript = preload("res://scripts/WildlifeController.gd")
 const WolfPackScript = preload("res://scripts/WolfPack.gd")
 const SimpleObjLoaderScript = preload("res://scripts/SimpleObjLoader.gd")
-const CelestialSystemScript = preload("res://scripts/CelestialSystem.gd")
 const NavPathfindingScript = preload("res://scripts/NavPathfinding.gd")
 const MaterialFactory = preload("res://scripts/MaterialFactory.gd")
 const NodeUtils = preload("res://scripts/NodeUtils.gd")
@@ -94,7 +93,6 @@ var _announced_player_ids: Dictionary = {}
 var _player_list_seeded := false
 var day_cycle
 var audio_system
-var celestial: Node3D = null
 var containers_by_id := {}
 
 # Multiplayer
@@ -1802,22 +1800,6 @@ func _process(delta: float) -> void:
 	var _spawn_prot: float = player.get_meta("protection_timer", 0.0)
 	if _spawn_prot > 0.0:
 		player.set_meta("protection_timer", maxf(0.0, _spawn_prot - delta))
-	# Keep the star/moon dome centered on the player and refresh the real
-	# star positions periodically so the sky slowly rotates like the real one.
-	if day_cycle != null and player != null:
-		if day_cycle.star_field != null:
-			day_cycle.star_field.global_position = player.global_position
-		if day_cycle.moon_field != null:
-			day_cycle.moon_field.global_position = player.global_position
-	if celestial != null:
-		celestial._star_update_accum += delta
-		if celestial._star_update_accum >= 2.0:
-			celestial._star_update_accum = 0.0
-			celestial.update_real_star_positions()
-			celestial.update_moon_position()
-			var phase: Dictionary = celestial.get_real_moon_phase_data()
-			var moon_up: bool = celestial.get_real_moon_direction().y > 0.02
-			day_cycle.moon_illumination = float(phase["illumination"]) if moon_up else 0.0
 	_shelter_check_timer += delta
 	if _shelter_check_timer >= 0.5:
 		_shelter_check_timer = 0.0
@@ -2221,10 +2203,6 @@ func _tick_world_actions(delta: float) -> void:
 							break
 			else:
 				action.tick_growth(delta)
-
-# Sistema celestial (sol/luna) sigue al jugador; actualmente deshabilitado
-func _update_celestial_follow() -> void:
-	return
 
 var _cached_river_water: Array = []
 var _river_water_cache_dirty := true
@@ -3059,23 +3037,24 @@ func _setup_tca_sky_params(sky_material: ShaderMaterial) -> void:
 	sky_material.set_shader_parameter("wind_strength", 0.4)
 	sky_material.set_shader_parameter("cloud_speed", 0.006)
 	sky_material.set_shader_parameter("cloud_shape_change_speed", 0.01)
-	sky_material.set_shader_parameter("stars_enabled", false)
-	sky_material.set_shader_parameter("moon_enabled", false)
+	# Draw at infinity, behind scenery and the weather layer on every camera.
+	sky_material.set_shader_parameter("astronomical_sky", true)
+	sky_material.set_shader_parameter("stellar_atlas", load("res://assets/textures/sky/stars_j2000.webp"))
+	sky_material.set_shader_parameter("lunar_albedo", load("res://assets/textures/sky/lroc_near_side.webp"))
 	sky_material.set_shader_parameter("volumetric_clouds", false)
 	sky_material.set_shader_parameter("day_cycle", 0.5)
 	sky_material.set_shader_parameter("cloud_shadow_strength", 0.7)
-	sky_material.set_shader_parameter("moon_cloud_illumination", 0.25)
+	sky_material.set_shader_parameter("moon_cloud_illumination", 0.0)
 	sky_material.set_shader_parameter("rain_sky_tint", Vector3(0.25, 0.3, 0.4))
 	sky_material.set_shader_parameter("rain_cloud_tint", Vector3(0.4, 0.42, 0.46))
 	sky_material.set_shader_parameter("fog_depth_falloff", 0.4)
-	sky_material.set_shader_parameter("sun_disk_size", 0.15)
+	sky_material.set_shader_parameter("sun_disk_size", 0.267)
 	sky_material.set_shader_parameter("sun_glow_size", 9.0)
 	sky_material.set_shader_parameter("sun_glow_intensity", 0.0)
 	sky_material.set_shader_parameter("rayleigh_scatter", 0.3)
 	sky_material.set_shader_parameter("mie_scatter", 0.05)
 	sky_material.set_shader_parameter("mie_g", 0.5)
 	sky_material.set_shader_parameter("sunrise_haze", 0.05)
-	sky_material.set_shader_parameter("night_sky_brightness", 0.15)
 
 func _create_environment() -> void:
 	var world := WorldEnvironment.new()
@@ -3112,12 +3091,6 @@ func _create_environment() -> void:
 	sun.shadow_normal_bias = 0.8
 	add_child(sun)
 
-	celestial = CelestialSystemScript.new()
-	celestial.name = "CelestialSystem"
-	add_child(celestial)
-	celestial.create_star_field()
-	celestial.create_moon_field()
-
 #endregion
 
 
@@ -3125,14 +3098,10 @@ func _create_environment() -> void:
 func _create_day_night() -> void:
 	day_cycle = DayNightCycleScript.new()
 	day_cycle.name = "DayNightCycle"
-	add_child(day_cycle)
-	if OS.get_cmdline_user_args().has("--noon"):
-		day_cycle.fixed_time = true
+	day_cycle.fixed_time = OS.get_cmdline_user_args().has("--noon")
 	day_cycle.sun = get_node("Sun") as DirectionalLight3D
 	day_cycle.world_environment = get_node("WorldEnvironment") as WorldEnvironment
-	if celestial != null:
-		day_cycle.star_field = celestial.star_field
-		day_cycle.moon_field = celestial.moon_field
+	add_child(day_cycle)
 
 func _initial_player_position() -> Vector3:
 	# A spawn can reach the menu before Main exists. Consume it before the
@@ -9860,17 +9829,21 @@ func _is_near_road(pos: Vector3, margin: float) -> bool:
 func _road_ground_y(x: float, z: float) -> float:
 	return _get_exact_ground_y(x,z)
 
-func _pavement_edge(pos: Vector3) -> float:
+func _main_road_edge(pos: Vector3) -> float:
 	var edge := INF
-	if _high_mountain_ready and pos.z < -185.0 and pos.x < 18.0:
-		edge = HighMountainZone._terrain_road_info(Vector2(pos.x, pos.z)).x - HighMountainZone.ASPHALT_HALF_W
-	if edge > 0.0 and pos.z >= -210.0 and pos.z <= ROAD_END_Z:
-		for i: int in _candidate_road_segs(pos, 1.2):
+	if pos.z >= -210.0 and pos.z <= ROAD_END_Z:
+		for i: int in _candidate_road_segs(pos, 3.5):
 			var seg: Dictionary = _road_segments[i]
 			var local := (pos - Vector3(seg.center)).rotated(Vector3.UP, -deg_to_rad(seg.yaw))
 			var d := Vector2(absf(local.x), absf(local.z)) - Vector2(seg.size) * 0.5
 			edge = minf(edge, maxf(d.x, d.y))
 	return edge
+
+func _pavement_edge(pos: Vector3) -> float:
+	var edge := INF
+	if _high_mountain_ready and pos.z < -185.0 and pos.x < 18.0:
+		edge = HighMountainZone._terrain_road_info(Vector2(pos.x, pos.z)).x - HighMountainZone.ASPHALT_HALF_W
+	return minf(edge,_main_road_edge(pos)) if edge > 0.0 else edge
 
 ## Plane under a standing character: gradient X/Z, elevation and blend at the verge.
 func _paved_support(pos: Vector3) -> Vector4:
@@ -17655,8 +17628,8 @@ func get_river_depth_at(world_pos: Vector3) -> float:
 		var d := _exposed_river_depth(s, section, world_pos)
 		if s.reach == "north_river" and d > 0.0:
 			branch_surface = maxf(branch_surface,section.x)
-		if d > FORD_DEPTH and s.reach != "outlet" and s.reach != "lake":
-			d = _ford_depth_cap(world_pos,d)
+		if d > 0.0 and s.reach != "outlet" and s.reach != "lake":
+			d = _ford_depth_cap(world_pos,d,section.z)
 		depth = maxf(depth,d)
 	if branch_surface > -INF:
 		# At the confluence both channels share a single, triangulated bed.
@@ -17722,12 +17695,17 @@ func _legacy_river_depth(segment: Dictionary, world_pos: Vector3) -> float:
 			return _ford_depth_cap(world_pos, clamp(min(side_depth, length_depth) * 3.0, 0.18, 2.5))
 	return 0.0
 
-## Shallow road fords share their physical bed with the water depth query.
+## Grade the bed from the shore down to the ford, and blend its shoulders
+## into the deep channel instead of cutting a vertical step at the road edge.
 const FORD_DEPTH := 0.45
-func _ford_depth_cap(pos: Vector3, depth: float) -> float:
-	if depth > FORD_DEPTH and (RiverCourse.at_pass_ford(pos) or _is_on_road(pos)):
-		return FORD_DEPTH
-	return depth
+func _ford_depth_cap(pos: Vector3, depth: float, bank_edge := -2.0) -> float:
+	var gap := RiverCourse.ford_edge(Vector2(pos.x,pos.z))
+	if gap > 0.0:
+		gap = minf(gap,_main_road_edge(pos)-1.0)
+	if gap > 0.0 and _is_on_road(pos):
+		gap = 0.0
+	var shallow := minf(depth,FORD_DEPTH*smoothstep(0.0,2.0,-bank_edge))
+	return lerpf(shallow,depth,smoothstep(0.0,2.5,gap))
 
 func _is_bot_river_ford(pos: Vector3) -> float:
 	# Coste de agua para la nav de los bots, no una puerta binaria: la
