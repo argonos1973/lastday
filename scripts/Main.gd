@@ -4083,6 +4083,9 @@ func _net_apply_damage(amount: float, weapon: String = "") -> void:
 			if player.has_method("_play_hit_reaction"):
 				player._play_hit_reaction(true)
 			player.notice.emit(GameLang.t("¡Boleadoras! Te han trabado las piernas (6s, -%d HP).", "Bolas! Your legs have been snared (6s, -%d HP).") % int(round(amount)))
+		elif weapon == "runover":
+			player._play_hit_reaction(false, true)
+			player.notice.emit(GameLang.t("¡Te han atropellado! (-%d HP)", "You've been hit by a vehicle! (-%d HP)") % int(round(amount)))
 		elif weapon in ["rifle", "m4", "apache", "explosion"] and player.has_method("_play_shot_reaction"):
 			player._play_shot_reaction()
 		elif weapon in ["melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza"] and player.has_method("_play_hit_reaction"):
@@ -4101,6 +4104,12 @@ func _net_player_hit_event(peer_id: int, kind: String, pos: Vector3) -> void:
 	if peer_id == net.get_my_id():
 		if player == null or not is_instance_valid(player):
 			return
+		if kind == "runover":
+			# Damage and flinch arrive through apply_damage_to_client. The
+			# reliable hit carries the safe position chosen by the server.
+			if not player.is_dead and not is_instance_valid(player.rowing_boat):
+				player.global_position = pos
+			return
 		player._play_damage_audio(kind)
 		if kind in ["rifle", "m4", "apache", "explosion"]:
 			player._spawn_blood_splatter(pos, 0.8)
@@ -4114,6 +4123,10 @@ func _net_player_hit_event(peer_id: int, kind: String, pos: Vector3) -> void:
 			player._spawn_blood_splatter(pos, 0.8)
 			player._play_hit_reaction(kind == "melee", force_hurt_local)
 		return
+	# Feed the deflection through the puppet's usual motion interpolation.
+	# The player may disconnect before sending a post-impact snapshot.
+	if kind == "runover" and net.players.has(peer_id):
+		net.players[peer_id]["pos"] = pos
 	if not remote_players.has(peer_id):
 		return
 	var rp: Node3D = remote_players[peer_id]
@@ -4130,8 +4143,8 @@ func _net_player_hit_event(peer_id: int, kind: String, pos: Vector3) -> void:
 			rp._attach_bola_snare_visual(rp, 6.0)
 		if rp.has_method("_play_hit_reaction"):
 			rp._play_hit_reaction(false)
-	elif kind in ["melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza"]:
-		var force_hurt_rp := kind.ends_with("_bite") or kind in ["lanza", "arco", "arco_head"]
+	elif kind in ["melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza", "runover"]:
+		var force_hurt_rp := kind.ends_with("_bite") or kind in ["lanza", "arco", "arco_head", "runover"]
 		rp._spawn_blood_splatter(pos, 0.8)
 		rp._play_hit_reaction(kind == "melee", force_hurt_rp)
 
@@ -4189,6 +4202,7 @@ func _weapon_death_attacker(weapon: String) -> String:
 
 func _weapon_death_label(weapon: String) -> String:
 	match weapon:
+		"runover": return GameLang.t("atropello", "run over")
 		"apache": return GameLang.t("cañón del Apache", "Apache cannon")
 		"explosion": return GameLang.t("explosión", "explosion")
 		"rifle": return GameLang.t("rifle francotirador", "sniper rifle")
@@ -4233,6 +4247,8 @@ func _net_force_death(cause: String = "") -> void:
 		# raced a local environmental death).
 		if cause == "melee" and player.has_method("_apply_melee_death_visual"):
 			player._apply_melee_death_visual()
+		elif cause == "runover":
+			player._apply_runover_fall()
 		return
 	if game_over:
 		return
@@ -5965,7 +5981,13 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 	# Clamp reported damage: rifle body/head max, melee a fixed cap.
 	amount = minf(amount, 600.0)
 	var sender_proxy: Node3D = _server_proxy_for_sender(sender)
-	if sender != 0 and sender != net.get_my_id():
+	if weapon == "runover":
+		# The car's sweep, not a stale driver position or melee reach,
+		# established contact. A passenger cannot claim the driver's hit.
+		var car = occupied_vehicle(sender)
+		if car == null or not car.road_vehicle or car.occupant != sender or car.destroyed:
+			return
+	elif sender != 0 and sender != net.get_my_id():
 		# Rifle hits are legitimately long-range; melee stays close-quarters.
 		# _sender_within fails closed when the attacker has no proxy — a
 		# missing proxy must not silently skip the reach check.
@@ -5986,7 +6008,7 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 		# every observer — but it never re-drops loot nor re-broadcasts twice.
 		if weapon == "melee" and not proxy.get_meta("pvp_death_pending", false):
 			var stored_anim := str(net.players.get(target_peer_id, {}).get("anim", ""))
-			if not stored_anim.begins_with("dead_melee"):
+			if not stored_anim.begins_with("dead_melee") and stored_anim != "dead_runover":
 				_broadcast_player_death(target_peer_id, proxy, "melee")
 				if net.peer != null and net.peer_alive(target_peer_id):
 					net.force_death_to_client.rpc_id(target_peer_id, "melee")
@@ -6041,7 +6063,7 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 		proxy.set_meta("death_broadcasted", true)
 		# The server knows the validated weapon — broadcast death immediately so
 		# the victim and remote puppets play the death animation without freezing.
-		var death_cause := "melee" if weapon == "melee" else ""
+		var death_cause := weapon if weapon in ["melee", "runover"] else ""
 		if net.has_method("_broadcast_player_hit"):
 			net._broadcast_player_hit(target_peer_id, weapon, proxy.global_position, true)
 		_broadcast_player_death(target_peer_id, proxy, death_cause)
@@ -6050,11 +6072,10 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 			# de muerte de clientes actuales; el chat privado cubre a builds
 			# antiguos que no tienen death_attribution.
 			var killer_name := _attacker_display_name(sender)
-			if not killer_name.is_empty():
-				if net.has_method("death_attribution"):
-					net.death_attribution.rpc_id(target_peer_id, killer_name, weapon)
-				if net.has_method("relay_actor_chat"):
-					net.relay_actor_chat(sender, killer_name, "te ha matado (%s)" % _weapon_death_label(weapon), target_peer_id)
+			if net.has_method("death_attribution") and (not killer_name.is_empty() or weapon == "runover"):
+				net.death_attribution.rpc_id(target_peer_id, killer_name, weapon)
+			if not killer_name.is_empty() and net.has_method("relay_actor_chat"):
+				net.relay_actor_chat(sender, killer_name, "te ha matado (%s)" % _weapon_death_label(weapon), target_peer_id)
 			net.force_death_to_client.rpc_id(target_peer_id, death_cause)
 	else:
 		# Send damage to the target client if still connected — melee hits also
@@ -6062,7 +6083,7 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 		if net.peer != null and net.peer_alive(target_peer_id):
 			net.apply_damage_to_client.rpc_id(target_peer_id, client_amount, weapon)
 		if net.has_method("_broadcast_player_hit"):
-			net._broadcast_player_hit(target_peer_id, weapon, proxy.global_position)
+			net._broadcast_player_hit(target_peer_id, weapon, proxy.global_position, weapon == "runover")
 	# Lobos domesticados: el del agredido defiende a su dueño; el del agresor
 	# asiste el ataque (solo si el lobo está cerca del combate).
 	_notify_tamed_wolves_pvp(sender, target_peer_id, proxy, sender_proxy)
@@ -6321,9 +6342,8 @@ func _broadcast_player_death(peer_id: int, proxy: Node3D, cause: String = "") ->
 		survivor_bot_mgr.forget_chat_actor(peer_id)
 	if net == null or net.peer == null:
 		return
-	# "dead_melee" keeps the kill cause inside the generic anim field so
-	# sync_player_state backup packets and late joiners reproduce it too.
-	var death_anim := "dead_melee" if cause == "melee" else "dead"
+	# The existing anim field also carries the fall for late observers.
+	var death_anim := PlayerController.death_anim(cause)
 	# Update player list entry
 	if net.players.has(peer_id):
 		net.players[peer_id]["anim"] = death_anim
@@ -6353,13 +6373,17 @@ func _broadcast_player_death(peer_id: int, proxy: Node3D, cause: String = "") ->
 
 func _net_player_death_broadcast(peer_id: int, pos: Vector3, rot: float, cause: String = "") -> void:
 	# Reliable death notification from server — apply immediately to puppet
+	var anim := PlayerController.death_anim(cause)
+	if cause == "runover" and net != null and net.players.has(peer_id):
+		net.players[peer_id]["anim"] = anim
+		net.players[peer_id]["pos"] = pos
 	if not remote_players.has(peer_id):
 		return
 	var rp: Node3D = remote_players[peer_id]
 	if not is_instance_valid(rp):
 		return
 	if rp.has_method("puppet_apply"):
-		rp.puppet_apply(pos, rot, "dead_melee" if cause == "melee" else "dead")
+		rp.puppet_apply(pos, rot, anim)
 		rp.puppet_apply_visuals("", "", "")
 
 func _net_request_loot(requester_id: int, dead_peer_id: int) -> void:
@@ -7100,7 +7124,7 @@ func _on_player_died() -> void:
 	var local_death := not SaveGameHooks.is_multiplayer_world(self)
 	if player != null and is_instance_valid(player) and not player.get("is_dead"):
 		if player.has_method("die"):
-			player.die()
+			player.die(_death_weapon)
 	# Notify server with inventory data so it can drop loot
 	if net != null and net.is_connected and not net.is_host:
 		var items_data: Array = player.inventory.to_array() if player != null and player.inventory != null else []

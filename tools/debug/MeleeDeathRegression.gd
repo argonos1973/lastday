@@ -4,7 +4,7 @@ extends SceneTree
 # the character skeleton, the server tags validated melee kills with the
 # "melee" cause so the victim and every remote puppet play the beaten-death
 # clip ("dead_melee" travels in the generic anim field for late joiners), and
-# non-melee deaths keep the procedural fall pose.
+# run-overs start at the fall rather than the standing stagger.
 
 class TestPlayer extends "res://scripts/PlayerController.gd":
 	func _create_body() -> void:
@@ -189,6 +189,26 @@ func _initialize() -> void:
 	check(race_puppet.third_person_animation_player.current_animation == "melee_death/MeleeDeathExternal",
 		"upgraded corpse plays the melee death clip (got '%s')" % race_puppet.third_person_animation_player.current_animation)
 
+	# A bumper should knock the character down before the rear wheels pass,
+	# even if the old generic death pose arrived before the reliable cause.
+	var road: Node = _make_player()
+	road.is_puppet = true
+	var road_model := _mount_model(road)
+	await process_frame
+	road.puppet_apply(Vector3.ZERO, 0.0, "dead")
+	road.puppet_apply(Vector3.ZERO, 0.0, "dead_runover")
+	var road_ap: AnimationPlayer = road.third_person_animation_player
+	for frame in 22:
+		road_ap.advance(1.0/60.0)
+	var road_skel: Skeleton3D = road._find_skeleton(road_model)
+	var hips := road_model.to_local(road_skel.to_global(road_skel.get_bone_global_pose(hips_idx).origin))
+	check(hips.y < .8, "run-over fall reaches the ground within .37 s (hips y=%.2f)" % hips.y)
+	var fall_time := road_ap.current_animation_position
+	road.puppet_apply(Vector3.ZERO, 0.0, "dead_runover")
+	check(road._get_current_anim() == "dead_runover" and road_ap.current_animation_position == fall_time,
+		"repeated road deaths do not restart the fall")
+	road.free()
+
 	# --- Hit reaction: melee damage plays Head Hit on the victim ---
 	var hitter: Node = _make_player()
 	await process_frame
@@ -293,5 +313,5 @@ func _initialize() -> void:
 
 	server.free()
 	if failures == 0:
-		print("PASS: melee deaths play Standing Death Forward on victim and puppets; other deaths keep the old pose")
+		print("PASS: victims and puppets use Standing Death Forward, with a fast fall on run-over")
 	quit(1 if failures else 0)

@@ -450,6 +450,8 @@ function farmLabel(farm) {
   if (farm.empty > 0) parts.push(`${farm.empty} vacío${farm.empty === 1 ? "" : "s"}`);
   return `🌱 ${farm.plots} bancal${farm.plots > 1 ? "es" : ""}${parts.length ? " · " + parts.join(" · ") : ""}`;
 }
+const KIND_ES = {wolf_bite:"mordedura de lobo",bear_bite:"mordedura de oso",melee:"cuerpo a cuerpo",runover:"atropello",rifle:"disparo de rifle",bola:"boleadoras",arco:"flecha",arco_head:"flecha en la cabeza",arco_madera:"flecha",arrow:"flecha",lanza:"lanza",starved:"inanición",dehydrated:"deshidratación",hypothermia:"hipotermia",exhausted:"agotamiento",heatstroke:"golpe de calor",combat:"combate",bled:"desangrado",sick:"enfermedad",succumbed:"sucumbió"};
+const kindEs = k => KIND_ES[k] || k;
 function esc(s) {
   return String(s == null ? "" : s)
     .replace(/&/g, "&amp;")
@@ -617,7 +619,7 @@ function renderSummary(data) {
       })()}</td>
       <td><b>${esc(b.current_goal || "survival_patrol")}</b></td>
       <td>${d.action ? `${srcBadge} <b>${esc(d.action)}</b> → ${esc(d.target || "-")}<br/><span style="color:var(--muted)">${esc(d.reason || "")}</span>` : `<span class="empty-note">IA táctica local activa</span>`}</td>
-      <td>${b.known_locations_count || 0} conocidas<br/><span style="color:var(--muted)">${b.deaths || 0} muertes${b.last_death_killer ? ` — últ: ${esc(b.last_death_killer)} (${esc(b.last_death_weapon || b.last_death_cause)})` : (b.last_death_cause ? ` (${esc(b.last_death_cause)})` : "")}</span></td>
+      <td>${b.known_locations_count || 0} conocidas<br/><span style="color:var(--muted)">${b.deaths || 0} muertes${b.last_death_killer ? ` — últ: ${esc(b.last_death_killer)} (${esc(kindEs(b.last_death_weapon || b.last_death_cause))})` : (b.last_death_cause ? ` (${esc(kindEs(b.last_death_cause))})` : "")}</span></td>
     </tr>`;
   }
   html += `</tbody></table>`;
@@ -1204,7 +1206,7 @@ function renderBots(data) {
         return `<div class="kv-grid" style="margin-bottom:4px">
           <div class="kv-item"><b>Bots matados</b>${st.kills_bot || 0}</div>
           <div class="kv-item"><b>Personajes matados</b>${st.kills_player || 0}</div>
-          <div class="kv-item"><b>Muertes</b>${b.deaths || 0}${b.last_death_killer ? ` — ${esc(b.last_death_killer)}` : ""}${b.last_death_cause ? ` (${esc(b.last_death_cause)})` : ""}</div>
+          <div class="kv-item"><b>Muertes</b>${b.deaths || 0}${b.last_death_killer ? ` — ${esc(b.last_death_killer)}` : ""}${b.last_death_cause ? ` (${esc(kindEs(b.last_death_cause))})` : ""}</div>
         </div>`;
       })()}
 
@@ -1301,11 +1303,9 @@ function renderBots(data) {
         const lastBy = b.last_death_killer || "";
         const lastWp = b.last_death_weapon || b.last_death_cause || "";
         if (!dlog.length && !lastBy && !nem.name) return "";
-        const KIND_ES = {wolf_bite:"mordedura de lobo",bear_bite:"mordedura de oso",melee:"cuerpo a cuerpo",rifle:"disparo de rifle",bola:"boleadoras",arco:"flecha",arco_head:"flecha en la cabeza",arco_madera:"flecha",arrow:"flecha",lanza:"lanza",starved:"inanición",dehydrated:"deshidratación",hypothermia:"hipotermia",exhausted:"agotamiento",heatstroke:"golpe de calor",combat:"combate",bled:"desangrado",sick:"enfermedad",succumbed:"sucumbió"};
-        const kindEs = k => KIND_ES[k] || k;
         return `<details class="sec" data-sec id="sec_${b.bot_id}_death"><summary class="section-label">☠ Muertes (${b.deaths || 0})${nem.name ? ` · Némesis: ${esc(nem.name)} ×${nem.count}` : ""}</summary>
         <div class="decision-box" style="border-left-color:var(--danger)">
-          ${lastBy || lastWp ? `<div class="meta-line">Última: ${lastBy ? `<b>${esc(lastBy)}</b> con ` : ""}<b>${esc(kindEs(lastWp))}</b>${b.last_death_unix ? ` · hace ${esc(timeAgo(Number(b.last_death_unix)))}` : ""}</div>` : ""}
+          ${lastBy || lastWp ? `<div class="meta-line">Última: ${lastBy ? `<b>${esc(lastBy)}</b> · ` : ""}<b>${esc(kindEs(lastWp))}</b>${b.last_death_unix ? ` · hace ${esc(timeAgo(Number(b.last_death_unix)))}` : ""}</div>` : ""}
           ${dlog.slice().reverse().map(d2 => `<div class="meta-line" style="color:var(--muted)">— ${d2.by ? `Matado por <b>${esc(d2.by)}</b> · ` : ""}${esc(kindEs(d2.weapon || d2.kind || ""))}${d2.weapon && d2.kind && d2.weapon !== d2.kind ? ` · causa final: ${esc(kindEs(d2.kind))}` : ""}${d2.t ? ` · ${new Date(Number(d2.t) * 1000).toLocaleString()}` : ""}</div>`).join("")}
         </div></details>`;
       })()}

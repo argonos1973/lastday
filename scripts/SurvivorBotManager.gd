@@ -7174,7 +7174,7 @@ func _find_rooftop_foe(b: Dictionary, radius: float = BOT_ROOF_WATCH_RANGE) -> N
 # peligroso. Devuelve el ancla de la amenaza recordada o INF si la zona esta
 # tranquila. El botin bueno repetido va apagando la alarma.
 func _bot_survivor_combat_cause(cause: String) -> bool:
-	return cause in ["rifle", "m4", "melee", "combat", "bola", "arco", "arco_head", "arco_madera", "arrow", "lanza", "spear"]
+	return cause in ["rifle", "m4", "melee", "combat", "bola", "arco", "arco_head", "arco_madera", "arrow", "lanza", "spear", "runover"]
 
 func _bot_learned_risk_at(pos: Vector3, bot_id: int) -> Vector3:
 	var mem: Dictionary = _memory.get(bot_id, {})
@@ -8553,7 +8553,10 @@ func on_bot_damaged(bot_id: int, amount: float, attacker_id: int, weapon: String
 	# Reaccion visual sincronizada: el kind va directo a _net_player_hit_event,
 	# que ya distingue rifle (sangre + reaccion de disparo), melee, wolf_bite
 	# y bear_bite (sangre + reaccion + sonido de dolor).
-	var hit_kind := weapon if weapon in ["rifle", "m4", "melee", "wolf_bite", "bear_bite", "bola", "arco", "arco_head", "lanza"] else "melee"
+	var hit_kind := weapon if weapon in ["rifle", "m4", "melee", "wolf_bite", "bear_bite", "bola", "arco", "arco_head", "lanza", "runover"] else "melee"
+	if hit_kind == "runover":
+		b["pos"] = proxy.global_position
+		b["prone"] = false
 	b["sitting"] = false
 	b["sleeping"] = false
 	b["crouching"] = false
@@ -8562,7 +8565,9 @@ func on_bot_damaged(bot_id: int, amount: float, attacker_id: int, weapon: String
 	b["flinch_timer"] = 0.48 if hit_kind in ["rifle", "m4"] else 0.30
 	b["anim"] = b["flinch_anim"]
 	var net = world.get("net")
-	if net != null and net.has_method("_broadcast_player_hit"):
+	if hit_kind == "runover" and net != null and not net.is_connected and not net.is_dedicated_server:
+		world._net_player_hit_event(bot_id, hit_kind, proxy.global_position)
+	elif net != null and net.has_method("_broadcast_player_hit"):
 		net._broadcast_player_hit(bot_id, hit_kind, proxy.global_position, true)
 	elif world.has_method("_net_player_hit_event"):
 		world._net_player_hit_event(bot_id, hit_kind, proxy.global_position)
@@ -8689,7 +8694,7 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	b.erase("_flight_journey")
 	proxy.remove_from_group("net_player_proxy")
 	proxy.add_to_group("interactable")
-	b["anim"] = "dead_melee" if death_kind == "melee" else "dead"
+	b["anim"] = PlayerController.death_anim(death_kind)
 	b["_act"] = "dead"
 	b["torch_lit"] = false
 	b["flashlight_on"] = false

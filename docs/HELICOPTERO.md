@@ -211,6 +211,14 @@ La caja arranca en **autom&aacute;tico**. **W** acelera, **A/D** giran y
 con el coche ya parado para dar marcha atr&aacute;s. Para volver a avanzar,
 mant&eacute;n **W**. Las flechas y el stick izquierdo tambi&eacute;n sirven.
 
+Los cuatro coches pueden **atropellar a jugadores y bots**, tambi&eacute;n
+marcha atr&aacute;s o al derrapar. Al maniobrar despacio, el coche se detiene
+sin herir al peat&oacute;n. El da&ntilde;o depende de la velocidad con la que
+lo golpea la carrocer&iacute;a o la rueda: un roce lateral es menos peligroso
+que un choque de frente. Un golpe fuerte puede causar hemorragia o la muerte.
+Si no hay espacio para apartar al superviviente, el coche se detiene.
+Mantener el acelerador pisado no repite el golpe.
+
 **May&uacute;s** (bot&oacute;n **A** del mando) acciona el freno de mano en
 los cuatro modelos. Con velocidad, gira y mantenlo pulsado para bloquear
 las ruedas traseras e iniciar un derrape. Suelta el freno y corrige el
@@ -429,6 +437,11 @@ las capturas. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
 y el derrumbe de la botica tras reconectar: arranca `-- --net-server` y,
 cuando imprima `CONVOY_READY`, `-- --net-client` en otra terminal.
 Repite con `--websocket` en ambos procesos.
+`RunoverRegression` comprueba los cuatro coches, giros, marcha atr&aacute;s,
+ocupantes, paredes y bot&iacute;n. Para `RunoverNetworkRegression` arranca
+`-- --net-server`, espera `RUNOVER_READY` y conecta `-- --net-client` y
+`-- --net-client --walker`. Repite con `--websocket` en los tres procesos.
+El peat&oacute;n reconecta tras un golpe con heridas y de nuevo tras otro mortal.
 `HelicopterPresentationRegression` mide el giro de ambos
 rotores y la mezcla de sonido. `LinceClientRegression` usa la escena
 renderizada, las puertas, los mandos, el disparo exterior, la mira y la cama.

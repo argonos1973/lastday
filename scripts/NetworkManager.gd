@@ -70,6 +70,7 @@ var pending_player_name := ""
 
 # player_id -> { "name": String, "pos": Vector3, "rot": float, "ready": bool }
 var players: Dictionary = {}
+var _pending_road_hits: Dictionary[int, Dictionary] = {}
 var rowboat_state: Dictionary = {}
 var east_boat_state: Dictionary = {}
 # Latest snapshot per sea boat: launch, beach rowboats, and the sailing sloop.
@@ -640,6 +641,7 @@ func close_connection() -> void:
 	_was_world_built = false
 	world_ready = false
 	_waiting_for_world.clear()
+	_pending_road_hits.clear()
 	authoritative_weather.clear()
 	_weather_source_peer = 0
 	if peer != null:
@@ -689,6 +691,7 @@ func _kick_if_unregistered(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	_waiting_for_world.erase(id)
+	_pending_road_hits.erase(id)
 	east_boat_peers.erase(id)
 	west_boat_peers.erase(id)
 	sailboat_peers.erase(id)
@@ -995,6 +998,8 @@ func _sanitize_back_items(items: Array) -> Array:
 func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped_clothing: String, held_item: String, equipped_backpack: String, is_aiming: bool = false, has_rifle: bool = false, sleeping: bool = false, sitting: bool = false, prone: bool = false, crouching: bool = false, torch_lit: bool = false, flashlight_on: bool = false, clothing_colors: Array = [], back_items: Array = [], bleeding: float = 0.0) -> void:
 	if not accepts_player_state(is_host, multiplayer.get_remote_sender_id(), id):
 		return
+	if is_host and _awaiting_road_hit(id):
+		return
 	# A NaN/inf position would poison proxies, broadcasts and the saved record.
 	if not pos.is_finite() or not is_finite(rot) or not is_finite(bleeding):
 		return
@@ -1148,6 +1153,22 @@ func sync_player_inventory(items_data: Array, health: float, hunger: float, thir
 		players[sender]["in_world"] = true
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_store_player_inventory"):
+		if _awaiting_road_hit(sender):
+			# The inventory may contain a legitimate last pickup. Keep it,
+			# but not the pre-impact health, posture or lack of a wound.
+			var body: Node3D = scene._server_proxy_for_sender(sender)
+			if not is_instance_valid(body):
+				return
+			health = minf(health,body.get_meta("saved_health",100.0))
+			sleeping = false
+			sitting = false
+			prone = false
+			crouching = false
+			# Empty legacy packets leave all existing extras intact.
+			if not extra.is_empty():
+				var stats: Dictionary = extra.stats_extra if extra.get("stats_extra") is Dictionary else {}
+				stats["bleeding"] = body.get_meta("saved_extra",{}).get("stats_extra",{}).get("bleeding",0.0)
+				extra["stats_extra"] = stats
 		scene.call("_store_player_inventory", sender, items_data, health, hunger, thirst, equipped_clothing, equipped_backpack, held_item, held_idx, sleeping, sitting, rot, prone, crouching, extra)
 
 @rpc("authority", "reliable")
@@ -1164,7 +1185,7 @@ func restore_player_inventory(items_data: Array, health: float, hunger: float, t
 @rpc("any_peer", "reliable")
 func final_player_state(pos: Vector3, rot: float, anim: String, equipped_clothing: String, held_item: String, equipped_backpack: String, sleeping: bool = false, sitting: bool = false, prone: bool = false, crouching: bool = false) -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	if not _accepts_client_request(sender):
+	if not _accepts_client_request(sender) or _awaiting_road_hit(sender):
 		return
 	pass # print("[PERSIST] final_player_state received from peer %d: pos=%s rot=%.2f sitting=%s prone=%s crouching=%s" % [sender, pos, rot, sitting, prone, crouching])
 	if not pos.is_finite() or not is_finite(rot):
@@ -1310,6 +1331,25 @@ func player_condition_audio_event(peer_id: int, condition: String) -> void:
 	if scene != null and scene.has_method("_net_player_condition_audio"):
 		scene._net_player_condition_audio(peer_id, condition)
 
+# Inventory and quit packets share the reliable channel with this receipt.
+# It confirms only the sender's own displacement, never a victim or damage.
+func _awaiting_road_hit(id: int) -> bool:
+	if not _pending_road_hits.has(id):
+		return false
+	if Time.get_ticks_msec() < _pending_road_hits[id].until:
+		return true
+	_pending_road_hits.erase(id)
+	return false
+
+@rpc("any_peer", "reliable")
+func _received_road_hit() -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not _pending_road_hits.has(sender) or not _accepts_client_request(sender):
+		return
+	_pending_road_hits[sender].count -= 1
+	if _pending_road_hits[sender].count == 0:
+		_pending_road_hits.erase(sender)
+
 func _broadcast_player_hit(peer_id: int, kind: String, pos: Vector3, include_victim: bool = false) -> void:
 	if not is_host or peer == null:
 		return
@@ -1318,6 +1358,9 @@ func _broadcast_player_hit(peer_id: int, kind: String, pos: Vector3, include_vic
 	if not is_dedicated_server and peer_id != multiplayer.get_unique_id() and scene != null and scene.has_method("_net_player_hit_event"):
 		scene._net_player_hit_event(peer_id, kind, pos)
 	if include_victim and peer_alive(peer_id) and peer_id != multiplayer.get_unique_id():
+		if kind == "runover":
+			var pending := int(_pending_road_hits[peer_id].count) if _awaiting_road_hit(peer_id) else 0
+			_pending_road_hits[peer_id] = {"count":pending+1, "until":Time.get_ticks_msec()+3000}
 		player_hit_event.rpc_id(peer_id, peer_id, kind, pos)
 	elif include_victim and peer_id == multiplayer.get_unique_id() and scene != null and scene.has_method("_net_player_hit_event"):
 		scene._net_player_hit_event(peer_id, kind, pos)
@@ -1328,11 +1371,13 @@ func _broadcast_player_hit(peer_id: int, kind: String, pos: Vector3, include_vic
 
 @rpc("authority", "reliable")
 func player_hit_event(peer_id: int, kind: String, pos: Vector3) -> void:
-	if kind not in ["rifle", "m4", "melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza", "bola"] or not pos.is_finite():
+	if kind not in ["rifle", "m4", "melee", "wolf_bite", "bear_bite", "arco", "arco_head", "lanza", "bola", "runover"] or not pos.is_finite():
 		return
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_player_hit_event"):
 		scene._net_player_hit_event(peer_id, kind, pos)
+		if kind == "runover" and peer_id == get_my_id() and not is_host:
+			_received_road_hit.rpc_id(1)
 
 # Server tells the victim who killed them and with what weapon. Clients
 # without this method simply drop the call — the private chat fallback sent
@@ -1363,8 +1408,8 @@ func broadcast_player_death(peer_id: int, pos: Vector3, rot: float, cause: Strin
 @rpc("any_peer", "reliable")
 func damage_player(target_peer_id: int, amount: float, weapon: String = "melee") -> void:
 	var sender := multiplayer.get_remote_sender_id()
-	# Only the simulated projectile or a live hull transition can cause these.
-	if not _accepts_client_request(sender) or weapon in ["apache", "explosion"]:
+	# Only the authority's simulated projectile, hull or road contact can cause these.
+	if not _accepts_client_request(sender) or weapon in ["apache", "explosion", "runover"]:
 		return
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_damage_player"):

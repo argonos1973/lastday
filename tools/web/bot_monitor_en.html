@@ -450,6 +450,8 @@ function farmLabel(farm) {
   if (farm.empty > 0) parts.push(`${farm.empty} empty`);
   return `🌱 ${farm.plots} bed${farm.plots > 1 ? "s" : ""}${parts.length ? " · " + parts.join(" · ") : ""}`;
 }
+const KIND_EN = {wolf_bite:"wolf bite",bear_bite:"bear bite",melee:"melee",runover:"run over",rifle:"rifle shot",bola:"bolas",arco:"arrow",arco_head:"headshot arrow",arco_madera:"arrow",arrow:"arrow",lanza:"spear",starved:"starvation",dehydrated:"dehydration",hypothermia:"hypothermia",exhausted:"exhaustion",heatstroke:"heatstroke",combat:"combat",bled:"bled out",sick:"sickness",succumbed:"succumbed"};
+const kindEn = k => KIND_EN[k] || k;
 function esc(s) {
   return String(s == null ? "" : s)
     .replace(/&/g, "&amp;")
@@ -617,7 +619,7 @@ function renderSummary(data) {
       })()}</td>
       <td><b>${esc(b.current_goal || "survival_patrol")}</b></td>
       <td>${d.action ? `${srcBadge} <b>${esc(d.action)}</b> → ${esc(d.target || "-")}<br/><span style="color:var(--muted)">${esc(d.reason || "")}</span>` : `<span class="empty-note">Local tactical AI active</span>`}</td>
-      <td>${b.known_locations_count || 0} known<br/><span style="color:var(--muted)">${b.deaths || 0} deaths${b.last_death_killer ? ` — last: ${esc(b.last_death_killer)} (${esc(b.last_death_weapon || b.last_death_cause)})` : (b.last_death_cause ? ` (${esc(b.last_death_cause)})` : "")}</span></td>
+      <td>${b.known_locations_count || 0} known<br/><span style="color:var(--muted)">${b.deaths || 0} deaths${b.last_death_killer ? ` — last: ${esc(b.last_death_killer)} (${esc(kindEn(b.last_death_weapon || b.last_death_cause))})` : (b.last_death_cause ? ` (${esc(kindEn(b.last_death_cause))})` : "")}</span></td>
     </tr>`;
   }
   html += `</tbody></table>`;
@@ -1205,7 +1207,7 @@ function renderBots(data) {
         return `<div class="kv-grid" style="margin-bottom:4px">
           <div class="kv-item"><b>Bots killed</b>${st.kills_bot || 0}</div>
           <div class="kv-item"><b>Players killed</b>${st.kills_player || 0}</div>
-          <div class="kv-item"><b>Deaths</b>${b.deaths || 0}${b.last_death_killer ? ` — ${esc(b.last_death_killer)}` : ""}${b.last_death_cause ? ` (${esc(b.last_death_cause)})` : ""}</div>
+          <div class="kv-item"><b>Deaths</b>${b.deaths || 0}${b.last_death_killer ? ` — ${esc(b.last_death_killer)}` : ""}${b.last_death_cause ? ` (${esc(kindEn(b.last_death_cause))})` : ""}</div>
         </div>`;
       })()}
 
@@ -1302,11 +1304,9 @@ function renderBots(data) {
         const lastBy = b.last_death_killer || "";
         const lastWp = b.last_death_weapon || b.last_death_cause || "";
         if (!dlog.length && !lastBy && !nem.name) return "";
-        const KIND_EN = {wolf_bite:"wolf bite",bear_bite:"bear bite",melee:"melee",rifle:"rifle shot",bola:"bolas",arco:"arrow",arco_head:"headshot arrow",arco_madera:"arrow",arrow:"arrow",lanza:"spear",starved:"starvation",dehydrated:"dehydration",hypothermia:"hypothermia",exhausted:"exhaustion",heatstroke:"heatstroke",combat:"combat",bled:"bled out",sick:"sickness",succumbed:"succumbed"};
-        const kindEn = k => KIND_EN[k] || k;
         return `<details class="sec" data-sec id="sec_${b.bot_id}_death"><summary class="section-label">☠ Deaths (${b.deaths || 0})${nem.name ? ` · Nemesis: ${esc(nem.name)} ×${nem.count}` : ""}</summary>
         <div class="decision-box" style="border-left-color:var(--danger)">
-          ${lastBy || lastWp ? `<div class="meta-line">Last: ${lastBy ? `<b>${esc(lastBy)}</b> with ` : ""}<b>${esc(kindEn(lastWp))}</b>${b.last_death_unix ? ` · ${esc(timeAgo(Number(b.last_death_unix)))}` : ""}</div>` : ""}
+          ${lastBy || lastWp ? `<div class="meta-line">Last: ${lastBy ? `<b>${esc(lastBy)}</b> · ` : ""}<b>${esc(kindEn(lastWp))}</b>${b.last_death_unix ? ` · ${esc(timeAgo(Number(b.last_death_unix)))}` : ""}</div>` : ""}
           ${dlog.slice().reverse().map(d2 => `<div class="meta-line" style="color:var(--muted)">— ${d2.by ? `Killed by <b>${esc(d2.by)}</b> · ` : ""}${esc(kindEn(d2.weapon || d2.kind || ""))}${d2.weapon && d2.kind && d2.weapon !== d2.kind ? ` · final cause: ${esc(kindEn(d2.kind))}` : ""}${d2.t ? ` · ${new Date(Number(d2.t) * 1000).toLocaleString()}` : ""}</div>`).join("")}
         </div></details>`;
       })()}

@@ -3,6 +3,7 @@ extends "res://scripts/ArmedVehicle.gd"
 ## For a truck, "landed" means stopped. No aircraft thrust, rotor or autopilot.
 const Transmission = preload("res://scripts/RoadTransmission.gd")
 const TyreEffects = preload("res://scripts/TyreEffects.gd")
+const RoadImpact = preload("res://scripts/RoadImpact.gd")
 const LIGHTS_FLAG := 1 << 9
 const TOP_SPEED := 19.0
 const REVERSE := Transmission.REVERSE
@@ -66,6 +67,7 @@ var _too_deep := false
 var _tyres: TyreEffects
 var _sweep := PhysicsTestMotionParameters3D.new()
 var _obstacle := PhysicsTestMotionResult3D.new()
+var _pedestrians := RoadImpact.new()
 var _wheel_radius := .455*UNIT
 var gearbox: Transmission
 var _model_name := "Humvee"
@@ -98,6 +100,10 @@ func _init(contacts := WHEELS, limit := TOP_SPEED, acceleration := 2.1) -> void:
 	view_angles = [Vector3(0,-8,80),Vector3(0,-8,80),Vector3(65,-9,78),Vector3(-65,-9,78),Vector3(0,-7,76)]
 	_road.collision_mask = FLIGHT_MASK
 	_sweep.margin = .002
+
+func _box(center: Vector3, size: Vector3) -> void:
+	super(center,size)
+	_pedestrians.panels.append(AABB((center-size*.5)*UNIT,size*UNIT))
 
 func _build_hull() -> void:
 	_box(Vector3(0,.86,.15),Vector3(2.24,.95,4.66))
@@ -520,7 +526,9 @@ func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 	# ray or average across a cliff, missing wheel or submerged riverbed.
 	var h := Vector4.ZERO
 	var wet := false
-	_road.exclude = _exclude_rids()
+	# A pedestrian is neither road support nor a solid obstacle. Resolve
+	# people once, after testing this step against the actual scenery.
+	_road.exclude = _exclude_rids()+RoadImpact.bodies(world)
 	var space := get_world_3d().direct_space_state
 	for i in _contacts.size():
 		var at: Vector3 = pose*(_contacts[i]*UNIT)
@@ -568,25 +576,21 @@ func _support(pose: Transform3D, dry_probe := false) -> Transform3D:
 	return pose
 
 func _pedestrian_blocked(next: Transform3D) -> bool:
-	# Headless human and bot proxies have no PhysicsBody. Leave space around
-	# them, but always let a driver reverse away from an existing contact.
-	for group in [world.get("server_proxies"),world.get("proxy_by_client_id")]:
-		if not group is Dictionary:
-			continue
-		for actor in group.values():
-			if not is_instance_valid(actor) or actor.get_meta("proxy_dead",false) \
+	# Read-only clearance for a bot's proposed turn, not a simulated step.
+	for actor in RoadImpact.people_near(self):
+		if not is_instance_valid(actor) or actor.get_meta("proxy_dead",false) or actor.get("is_dead")==true \
 				or next.origin.distance_squared_to(actor.global_position)>36.0:
-				continue
-			if carries(int(actor.get_meta("peer_id",0))):
-				continue
-			var p: Vector3 = next.inverse()*actor.global_position
-			if p.y > 2.2*UNIT or p.y < -1.5:
-				continue
-			var old := to_local(actor.global_position)
-			var extents := _half_size*UNIT+Vector2.ONE*.4
-			var margin := maxf(absf(p.x)-extents.x,absf(p.z)-extents.y)
-			if margin < 0 and margin < maxf(absf(old.x)-extents.x,absf(old.z)-extents.y):
-				return true
+			continue
+		if carries(local_peer() if actor == world.player else int(actor.get_meta("peer_id",0))):
+			continue
+		var p: Vector3 = next.inverse()*actor.global_position
+		if p.y > 2.2*UNIT or p.y < -1.5:
+			continue
+		var old := to_local(actor.global_position)
+		var extents := _half_size*UNIT+Vector2.ONE*.4
+		var margin := maxf(absf(p.x)-extents.x,absf(p.z)-extents.y)
+		if margin < 0 and margin < maxf(absf(old.x)-extents.x,absf(old.z)-extents.y):
+			return true
 	return false
 
 func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
@@ -596,7 +600,7 @@ func road_blocked(pose: Transform3D, motion: Vector3, recovery := true) -> bool:
 	_sweep.from = pose
 	_sweep.motion = motion
 	_sweep.recovery_as_collision = recovery
-	_sweep.exclude_bodies = []
+	_sweep.exclude_bodies = RoadImpact.bodies(world)
 	while PhysicsServer3D.body_test_motion(get_rid(),_sweep,_obstacle):
 		var body := _obstacle.get_collider() as StaticBody3D
 		# The bank can crest between the axles. A horizontal edge normal
@@ -620,6 +624,8 @@ func _travel(basis: Basis, speed: float) -> Vector3:
 	return (basis.x*sin(_slip) - basis.z*cos(_slip))*speed
 
 func _drive(speed: float, delta: float) -> bool:
+	if not _authority or destroyed or delta <= 0:
+		return false
 	var pose := global_transform
 	# Locked rear wheels let the chassis turn under its momentum. Front
 	# steering still works; counter-steering or releasing restores grip.
@@ -636,13 +642,14 @@ func _drive(speed: float, delta: float) -> bool:
 		return false
 	_trees.refresh(world,global_position)
 	pose = _support(pose)
-	if pose == Transform3D() or _pedestrian_blocked(pose):
+	if pose == Transform3D():
 		return false
 	if road_blocked(global_transform,pose.origin-global_position) or road_blocked(pose,Vector3.ZERO):
-		# A clipped mirror is not a head-on collision. Reject unsafe grades,
-		# map limits and pedestrian proximity without inventing a solid hit.
+		# A clipped mirror is not a head-on collision.
 		var normal := _obstacle.get_collision_normal()
 		_collision_damage(maxf(0,-motion.dot(normal)),_obstacle.get_collider())
+		return false
+	if not _pedestrians.advance(self,pose,delta):
 		return false
 	global_transform = pose
 	return true
@@ -661,6 +668,7 @@ func _return_to_parking() -> void:
 
 func _reset_drive() -> void:
 	gearbox.reset()
+	_pedestrians.reset()
 	_turn = 0.0
 	_slip = 0.0
 	handbrake = false
@@ -738,11 +746,15 @@ func _roll(delta: float) -> void:
 	handbrake = _controls.z > .5 and not brake
 	speed = gearbox.advance(speed,_controls.x,brake,running,delta,WADING_SPEED if _wading else INF,handbrake)
 	_turn = _steering_angle(speed,delta)
+	_pedestrians.strength = 0.0
 	if not is_zero_approx(speed) and not _drive(speed,delta):
 		speed = 0.0
 		gearbox.pedal = 0.0
 		if destroyed:
 			return
+	if _pedestrians.strength>0:
+		speed *= .9
+		_impact(_pedestrians.strength)
 	rpm = move_toward(rpm,gearbox.revs(speed) if running else 0.0,delta*1.8)
 	landed = is_zero_approx(speed)
 	if landed or _wading:
@@ -752,8 +764,8 @@ func _roll(delta: float) -> void:
 		_yaw_rate = 0
 	if was_moving and landed or global_position.distance_squared_to(_parked.origin)>9.0:
 		_park_here()
-	if was_moving and landed:
-		_broadcast(true)
+	if (was_moving and landed) or _pedestrians.strength>0:
+		_broadcast(true,0,_pedestrians.strength)
 
 func _tyre_effects(delta: float) -> void:
 	if not landed and not destroyed and velocity.length_squared()>.16 and (_authority or _arrival_age<INPUT_TIMEOUT):

@@ -823,6 +823,7 @@ var _shot_animation_loaded := false
 var _give_animation_loaded := false
 var _was_sick := false
 var _beaten_death := false
+var _runover_death := false
 var _torch_in_hands := false
 var _has_fishing_rod := false
 var _rod_walk_animation := ""
@@ -1387,6 +1388,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 		# upgrade the corpse to the beaten visual instead of staying procedural.
 		if not _beaten_death and anim.to_lower().find("melee") >= 0:
 			_apply_melee_death_visual()
+		if anim == "dead_runover":
+			_apply_runover_fall()
 		return
 	puppet_move(pos, rot)
 	if not ground_fields.is_empty():
@@ -1420,6 +1423,8 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 			return
 		_death_anim_played = true
 		_apply_melee_death_visual()
+		if anim == "dead_runover":
+			_apply_runover_fall()
 		if not _beaten_death and third_person_animation_player != null:
 			third_person_animation_player.stop()
 		_puppet_current_anim = anim
@@ -1628,7 +1633,9 @@ func puppet_apply_visuals(clothing: String, held_item: String, backpack: String,
 			_puppet_naked_timer = 0.0
 	# An empty first snapshot also has to remove the model's starter outfit.
 	var strip_starters := clothing.is_empty() and not is_dead and not _equipped_slots.is_empty()
-	if strip_starters or clothing != _puppet_clothing or clothing_colors != _puppet_clothing_colors:
+	# Loot already dropped on the server. Let the existing corpse swap remove
+	# the garments after the fall, not while the bumper is still visible.
+	if not _runover_death and (strip_starters or clothing != _puppet_clothing or clothing_colors != _puppet_clothing_colors):
 		_puppet_clothing = clothing
 		_puppet_clothing_colors = clothing_colors.duplicate()
 		var new_items: Array = []
@@ -8150,6 +8157,9 @@ func _third_person_clip_start_offset(anim: String) -> float:
 		return THIRD_PERSON_INTERACT_ANIM_OFFSET
 	return 0.0
 
+static func death_anim(cause: String) -> String:
+	return "dead_" + cause if cause in ["melee", "runover"] else "dead"
+
 func die(cause: String = "") -> void:
 	_stop_consumption_audio()
 	_clear_third_person_drink_bottle_left_hand()
@@ -8159,6 +8169,8 @@ func die(cause: String = "") -> void:
 		# melee-death order so the corpse matches what the server broadcast.
 		if cause == "melee":
 			_apply_melee_death_visual()
+		elif cause == "runover":
+			_apply_runover_fall()
 		return
 	is_dead = true
 	var _cpt := Time.get_ticks_usec()
@@ -8207,15 +8219,24 @@ func die(cause: String = "") -> void:
 	if is_instance_valid(_rifle_left_arm_ik):
 		_rifle_left_arm_ik.active = false
 	_apply_melee_death_visual()
+	if cause == "runover":
+		_apply_runover_fall()
 	if not _beaten_death and third_person_animation_player != null:
 		third_person_animation_player.stop()
 	if CombatProf.enabled: CombatProf.mark("die.death_visual", _cpt2); _cpt2 = Time.get_ticks_usec()
-	# Unequip all clothing so the body shows naked parts
+	if _runover_death:
+		get_tree().create_timer(.7).timeout.connect(_remove_death_clothing)
+	else:
+		_remove_death_clothing()
+	if CombatProf.enabled: CombatProf.mark("die.unequip_clothing", _cpt2); CombatProf.mark("die.total", _cpt)
+
+func _remove_death_clothing() -> void:
+	if not is_dead:
+		return
 	for slot in _equipped_slots.keys():
 		var equipped_item := str(_equipped_slots[slot])
 		if not equipped_item.is_empty():
 			unequip_clothing(equipped_item)
-	if CombatProf.enabled: CombatProf.mark("die.unequip_clothing", _cpt2); CombatProf.mark("die.total", _cpt)
 
 func _apply_melee_death_visual() -> void:
 	if _beaten_death:
@@ -8231,6 +8252,19 @@ func _apply_melee_death_visual() -> void:
 		character.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 		character.position = Vector3(0.0, third_person_ground_offset, 0.0)
 	third_person_animation_player.play(third_person_melee_death_animation, 0.1)
+
+func _apply_runover_fall() -> void:
+	if _runover_death:
+		return
+	_runover_death = true
+	var ap := third_person_animation_player
+	if not _beaten_death or ap == null or ap.current_animation != third_person_melee_death_animation:
+		return
+	# The standing death clip staggers until 1.1 s, then hits the ground at
+	# 1.7 s. Go straight into that fall before the rear axle arrives.
+	ap.speed_scale = 2.0
+	if ap.current_animation_position < 1.1:
+		ap.seek(1.1, true)
 
 func _forced_hit_reaction_active() -> bool:
 	return _hit_reaction_forced and third_person_action_timer > 0.0 and not third_person_action_animation.is_empty() and third_person_action_animation == third_person_hit_animation
@@ -14422,6 +14456,8 @@ func end_rowing(pos: Vector3) -> void:
 
 func _get_current_anim() -> String:
 	if is_dead:
+		if _runover_death:
+			return "dead_runover"
 		return "dead_melee" if _beaten_death else "dead"
 	if _ground_gesture != null:
 		return GroundGesture.packet(_ground_gesture.phase, _ground_gesture.action_id,
@@ -16267,7 +16303,8 @@ func apply_damage(amount: float, cause: String = "") -> void:
 	var min_hp := minf(1.0, stats.health) if (nonlethal_arrow and stats.health > 0.0) else 0.0
 	var health_before: float = stats.health
 	stats.health = max(min_hp, stats.health - amount)
-	if cause == "melee" or cause.ends_with("_bite") or cause in ["rifle", "m4", "arco", "arco_head", "lanza", "bola", "apache", "explosion"]:
+	var stagger := cause in ["melee", "lanza", "arco", "arco_head", "runover"] or cause.ends_with("_bite")
+	if stagger or cause in ["rifle", "m4", "bola", "apache", "explosion"]:
 		is_sitting = false
 		is_prone = false
 		_sit_cooldown = 0.0
@@ -16283,11 +16320,11 @@ func apply_damage(amount: float, cause: String = "") -> void:
 		# Un zarpazo o golpe te quita la mira como ya quita la comida, la pesca
 		# o la recarga: sin esto, morder a quien apunta al depredador (lo mas
 		# comun en combate) jamas mostraba la reaccion de impacto.
-		if _is_aiming and (cause == "melee" or cause.ends_with("_bite") or cause in ["lanza", "arco", "arco_head"]):
+		if _is_aiming and stagger:
 			_cancel_aim()
 		# En primera persona la animacion 3P propia es invisible: la sacudida
 		# de camara es la "animacion" que el jugador ve al ser mordido.
-		if cause == "melee" or cause.ends_with("_bite") or cause in ["lanza", "arco", "arco_head"]:
+		if stagger:
 			_recoil_pitch -= deg_to_rad(5.0 if cause == "bear_bite" else 3.5)
 			_recoil_yaw += deg_to_rad(randf_range(-3.5, 3.5))
 		if is_performing_interruptible_action():
