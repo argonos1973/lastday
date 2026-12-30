@@ -54,7 +54,7 @@ def cannon():
 
 
 def explosion():
-    # The impulse is followed by secondary fuel ignition and falling metal.
+    # The impulse and secondary fuel ignition are common to all wrecks.
     data = []
     low = mid = grit = 0
     for i in range(round(RATE*2.05)):
@@ -74,6 +74,8 @@ def explosion():
             if t >= lag:
                 v += gain*data[i-round(RATE*lag)]
         data.append(v*min(1, i/7, (2.05-t)*16))
+    # Over water the debris falls into the sea, not onto a hard surface.
+    save("ship_blast", data)
     for _ in range(31):
         start = int(RNG.uniform(.28, 1.61)*RATE)
         freq = RNG.uniform(735, 3280)

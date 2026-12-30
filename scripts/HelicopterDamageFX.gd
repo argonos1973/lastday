@@ -3,8 +3,10 @@ extends Node3D
 var vent := Vector3(0, 2.67, 1.94)
 const IMPACT := "res://assets/audio/helicopter_impact.wav"
 const BLAST := "res://assets/audio/vehicle_blast.wav"
+const SHIP_BLAST := "res://assets/audio/ship_blast.wav"
 const SHELL := "res://assets/audio/shell_impact.wav"
 const WATER := "res://assets/audio/shell_water.wav"
+const WASH := "res://assets/audio/sailing/wave_slap_1.wav"
 const CLOUD := "res://assets/textures/blast_cloud.png"
 const FUEL := "res://assets/textures/fuel_burst.png"
 const Wind = preload("res://scripts/SeaWind.gd")
@@ -206,7 +208,7 @@ static func _report(root: Node3D, path: String, pitch: float, volume: float, ran
 		sound.stream = load(path)
 		sound.pitch_scale = pitch
 		sound.volume_db = volume
-		sound.unit_size = 38 if path==BLAST else 21
+		sound.unit_size = 38 if path in [BLAST, SHIP_BLAST] else 21
 		sound.max_distance = range_m
 		root.add_child(sound)
 		# The flash is immediate; the report reaches a distant observer later.
@@ -295,7 +297,7 @@ static func _dust_ring(root: Node3D, ground: Vector3, wreck: bool) -> void:
 	dust.position = root.to_local(ground)+Vector3.UP*.09
 	root.add_child(dust)
 
-static func spray(world: Node, point: Vector3, direction := Vector3.DOWN) -> void:
+static func spray(world: Node, point: Vector3, direction := Vector3.DOWN, sinking := false) -> void:
 	const Contact = preload("res://scripts/WaterContact.gd")
 	if world.get("net") != null and world.net.is_dedicated_server:
 		return
@@ -330,7 +332,10 @@ static func spray(world: Node, point: Vector3, direction := Vector3.DOWN) -> voi
 	mist.scale_amount_max = .96
 	mist.gravity = Vector3.DOWN*13
 	plume.add_child(mist)
-	_report(plume,WATER,.96,-5,340,2.45)
+	if sinking:
+		_report(plume,WASH,.64,-5,340,2.45)
+	else:
+		_report(plume,WATER,.96,-5,340,2.45)
 
 ## Dust and debris rolling out of a building as its roof comes down.
 static func collapse(world: Node, at: Vector3, reach: float) -> void:
@@ -409,5 +414,6 @@ static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, me
 		fade.tween_property(light,"light_energy",0.0,.79)
 	fade.tween_callback(light.queue_free)
 	var pitch := .97 if wreck else (.99 if metal else .83)+.15*fposmod(point.z*.721,1.0)
-	_report(root,BLAST if wreck else SHELL,pitch,-1 if wreck else -6,580,WRECK_DURATION if wreck else 1.36)
+	var blast := SHIP_BLAST if afloat else BLAST
+	_report(root,blast if wreck else SHELL,pitch,-1 if wreck else -6,580,WRECK_DURATION if wreck else 1.36)
 	return root

@@ -84,6 +84,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/audio/apache_cannon.wav", "assets/audio/humvee_engine.wav",
 			"assets/audio/tyre_squeal.wav", "assets/audio/tyre_scrub.wav",
 			"assets/audio/vehicle_blast.wav", "assets/textures/blast_cloud.png",
+			"assets/audio/ship_blast.wav", "assets/audio/sailing/wave_slap_1.wav",
 			"assets/audio/shell_impact.wav", "assets/audio/shell_water.wav", "assets/textures/fuel_burst.png",
 			"assets/models/props/realistic_campfire.glb", "assets/models/props/branch_shelter.glb",
 			"assets/animations/torch_stick.glb", "assets/audio/moscas.wav", "assets/audio/helicopter_rotor.wav",

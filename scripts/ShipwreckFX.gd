@@ -149,7 +149,7 @@ func advance(t: float) -> void:
 				var contact := to_global(Vector3(x,0,z))
 				contact.y = _level
 				if step == 5:
-					FX.spray(_hull.world,contact)
+					FX.spray(_hull.world,contact,Vector3.DOWN,true)
 				else:
 					Contact.splash(_hull.world,contact,1.,global_basis.x*_side,Contact.Source.CANNON)
 	_last = t
