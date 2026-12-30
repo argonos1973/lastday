@@ -80,18 +80,19 @@ function installTabletControls(frame, toggleFullscreen) {
   const tapKeys = { inventory: 65289, confirm: 65293, cancel: 65307, jump: 32, take: 'c', crouch: 'a',
     reload: 'r', craft: 'k', eat: 'm', flashlight: 'l', camouflage: 'e', shoulder: 'j', stow: 'h', sit: 's', sleep: 'd',
     camp: 'b', ignite: 'n', status: 'u', players: 'p', wolf: 'o', whistle: 'x', rotate: 'r',
-    helm: 'e', anchor: 'g', trim: 'r', tow: 'y', galley: 'c', exit: 'f', help: '0', chat: 65293 };
+    helm: 'e', anchor: 'g', trim: 'r', tow: 'y', galley: 'c', bridgeLight: 'l', searchlight: 'l',
+    exit: 'f', help: '0', chat: 65293 };
   const shifted = { sails: 'r', tender: 'j', fish: 'f', cabinLight: 'l' };
   const mouseButtons = { attack: 1, aim: 4 };
   const banks = {
     walk: ['sprint','crouch','jump','take', 'aim','attack','interact','reload'],
     boat: ['helm','anchor','sails','gauges', 'aim','attack','interact','trim'],
-    flight: ['strafeLeft','strafeRight','help','exit', 'rise','descend','wheelUp','wheelDown']
+    flight: ['strafeLeft','strafeRight','help','exit', 'rise','descend','aim','attack']
   };
   const extras = {
     walk: ['craft','eat','drink','sleep','flashlight','camouflage','stow','shoulder','drop','sit','camp','ignite','rotate','wheelUp','wheelDown','wolf','whistle'],
-    boat: ['craft','galley','drink','sleep','fish','tow','tender','cabinLight','shoulder','stow','reload','help','wheelUp','wheelDown'],
-    flight: ['view1','view2','view3','view4','view5','view6']
+    boat: ['bridgeLight','cabinLight','craft','galley','drink','sleep','fish','tow','tender','shoulder','stow','reload','help','wheelUp','wheelDown'],
+    flight: ['searchlight','view1','view2','view3','view4','view5','view6','wheelUp','wheelDown']
   };
   const contacts = new Map(), held = new Set();
   let mask = 0;

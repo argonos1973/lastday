@@ -120,6 +120,43 @@ func _pixels(world: World) -> void:
 				total += 1
 		var amount := float(bright)/total
 		check(absf(amount-sample[2])<.04,"Disc drawn by the sky shader: %.2f expected %.2f" % [amount,sample[2]])
+	await _constellations(camera)
+
+# Apparent altitude and azimuth from PyEphem, not projections from the game's
+# matrix. This also catches a flipped atlas or excessive mip blur at the pole.
+func _constellations(camera: Camera3D) -> void:
+	var winter := "2026-12-30T20:18:00"
+	var later := "2026-12-30T23:18:00"
+	var summer := "2026-06-20T22:30:00"
+	var orion := [["Betelgeuse",35.51,113.04],["Rigel",29.96,134.20],["Mintaka",33.71,124.54],
+		["Alnilam",32.35,124.25],["Alnitak",31.05,123.78],["Sirius",9.57,121.44]]
+	for field in [[winter,30,121,63,orion],
+			[winter,35,0,61,[["Polaris",40.63,.10],["Dubhe",20.52,24.17],["Merak",16.63,28.06]]],
+			[winter,63,332,40,[["Caph",59.69,322.07],["Schedar",64.57,320.88],["Gamma Cas",63.92,331.55],
+				["Ruchbah",66.71,337.04],["Segin",65.33,348.37]]],
+			[later,45,181,50,[["Rigel",41.50,188.26],["Alnilam",48.82,181.22],["Sirius",31.26,161.59]]],
+			[summer,47,83,60,[["Vega",61.96,80.51],["Deneb",41.48,60.11],["Altair",32.24,106.80]]],
+			[summer,20,170,42,[["Antares",23.39,175.30],["Shaula",10.60,163.17]]],
+			[winter,30,121,63,orion,true]]:
+		var overcast: bool = field.size()>5
+		_at(field[0],1.0 if overcast else 0.0)
+		camera.look_at(_direction(field[1],field[2]))
+		camera.fov = field[3]
+		for frame in 4: await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var area := Rect2i(Vector2i.ZERO,image.get_size())
+		# The viewport image excludes any letterboxing around the game window.
+		var scale := Vector2(image.get_size())/root.get_visible_rect().size
+		for star in field[4]:
+			var center := Vector2i(scale*camera.unproject_position(_direction(star[1],star[2])))
+			var peak := 0.0
+			for x in range(-2,3):
+				for y in range(-2,3):
+					var p := center+Vector2i(x,y)
+					if area.has_point(p):
+						peak = maxf(peak,image.get_pixelv(p).get_luminance())
+			check(area.has_point(center) and (peak<.15 if overcast else peak>.30),
+				"%s %s at %s UTC (peak %.2f)" % [star[0],"behind cloud" if overcast else "visible",field[0],peak])
 
 func run() -> void:
 	var world := World.new()

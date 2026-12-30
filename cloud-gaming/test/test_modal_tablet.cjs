@@ -149,9 +149,24 @@ async function touchGestures(page, remote, send, events) {
   await page.selectOption('#touch-layout','boat');
   await clear(); await tap('sails');
   assert.deepEqual(await events(),[['key',65505,true],['tap',114],['key',65505,false]]);
+  await clear();
+  for (const action of ['bridgeLight','cabinLight']) {
+    await page.tap('#more-actions'); await tap(action);
+  }
+  assert.deepEqual(await events(),[['tap',108],['key',65505,true],['tap',108],['key',65505,false]],
+    'independent bridge and cabin switches');
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','flight');
   await clear(); await tap('rise'); await tap('descend');
   assert.deepEqual(await events(),[['key',32,true],['key',32,false],['key',65507,true],['key',65507,false]]);
+  await clear(); await page.tap('#more-actions'); await tap('searchlight');
+  const sight = await point('[data-action=aim]',2);
+  await send('touchStart',[sight]);
+  await send('touchMove',[{...sight,x:sight.x-24,y:sight.y+15}]);
+  await send('touchEnd',[]);
+  const sweep = await events();
+  assert.deepEqual(sweep[0],['tap',108]);
+  assert(sweep.some(e=>e[0]==='m2' && e[1]<0 && e[2]>0 && e[3]===4), 'aim the light without firing');
+  assert.deepEqual(sweep.at(-1),['m2',0,0,0,0]);
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','walk');
   await clear();
   for (const action of ['take','crouch','reload']) await tap(action);

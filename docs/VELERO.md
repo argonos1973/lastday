@@ -60,8 +60,15 @@ para detenerte cerca de `(523,673)`. Gira en parado hacia estribor hasta
 unos 344°. Cuando el panel indique **babor**, ya puedes fondear. Para
 salir, vuelve a 291° y da marcha atrás hasta dejar libre el muelle.
 
-**Clic central** alterna la vista interior y exterior. **Mayús+L** controla
-las luces interiores. **0** oculta o recupera el panel de rumbo, velocidad
+**Luces.** En el puente, tanto al timón como de pie, **L** enciende o apaga
+los plafones y la iluminación del panel. De noche el puente empieza apagado
+y la sonda sigue funcionando con el brillo reducido. **Mayús+L** controla las
+cubiertas inferiores por separado. Las luces de navegación se encienden
+automáticamente al anochecer. En pantalla táctil, elige **Barco → Más +**
+y usa **Luz del puente** o **Luz de camarotes**.
+
+**Clic central** alterna la vista interior y exterior.
+**0** oculta o recupera el panel de rumbo, velocidad
 y profundidad. Desde una escalerilla con agua libre, **Espacio** permite saltar
 al mar; vuelve a la escalerilla y pulsa **J** para subir con el barco parado.
 

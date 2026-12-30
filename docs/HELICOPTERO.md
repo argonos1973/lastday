@@ -67,10 +67,15 @@ pueden impedir la salida o acortar la visita.
 | Girar | A / D | Palanca derecha en horizontal |
 | Subir / bajar | Espacio / Ctrl | Palanca derecha arriba / abajo |
 | Foco de b&uacute;squeda del ET-071 | L | &mdash; |
+| Dirigir el foco encendido | Mantener bot&oacute;n derecho y mover el rat&oacute;n | &mdash; |
 
 En el **ET-071**, el piloto puede iluminar el suelo desde el morro, en vuelo
-o en tierra. El haz apunta hacia abajo y un poco hacia delante. Los pasajeros
-ven la luz pero no controlan el foco. El Apache no lleva este mando.
+o en tierra. Al mantener el bot&oacute;n derecho ves por la mira del foco.
+Al soltarlo recuperas la vista anterior y el haz conserva su &aacute;ngulo
+respecto al helic&oacute;ptero. En la nube, elige **Helic&oacute;ptero**,
+activa **M&aacute;s + &rarr; Foco del ET-071** y desliza sobre **Apuntar**.
+Los pasajeros ven la luz pero no controlan el foco. En el Apache, el
+bot&oacute;n derecho sigue activando la mira del ca&ntilde;&oacute;n.
 
 Al soltar los mandos, el aparato frena y queda en vuelo estacionario.
 Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con

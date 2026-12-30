@@ -90,6 +90,9 @@ func _init(camera: Camera3D, vehicle: Node3D = null) -> void:
 func select(camera: Camera3D, number: int) -> void:
 	mode = number
 	_look = Vector2.ZERO
+	restore_lens(camera)
+
+func restore_lens(camera: Camera3D) -> void:
 	if mode == EXTERIOR:
 		camera.near = _near
 		camera.fov = _fov

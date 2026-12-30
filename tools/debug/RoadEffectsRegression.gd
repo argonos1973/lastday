@@ -104,12 +104,58 @@ func _landing_light(world: World, actor: Pilot) -> void:
 	print("SEARCHLIGHT ET-071 off=",dark," on=",lit)
 	check(heli.searchlight and lit>dark+.065 and not heli.service(1,"fuel"),"L lights ground, not refuelling, in flight")
 	check(actor.has_headlamp_equipped() and not actor.flashlight.visible,"The pilot's headlamp stays off")
+	var beam: SpotLight3D = heli._searchlight_mount.get_node("Searchlight")
+	var parked := beam.global_position
+	_key(actor,KEY_1)
+	actor.camera.make_current()
+	await _frame("rescue_pilot")
+	var look := actor.camera.global_transform
+	var lens := Vector2(actor.camera.near,actor.camera.fov)
+	camera.make_current()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_button(actor,MOUSE_BUTTON_RIGHT,true)
+	var pan := InputEventMouseMotion.new()
+	pan.relative = Vector2(650,-325)
+	actor._input(pan)
+	await _frame("rescue_swept")
+	var left := _luma()
+	var ray := -beam.global_basis.z
+	var hit := beam.global_position + ray * (-beam.global_position.y/ray.y)
+	check(hit.x > PARK.x+22 and hit.z < PARK.z-20 and beam.global_position.distance_to(parked)>.06
+		and left<dark+.02,"Right drag moves the reflector and clears the original pool of light")
+	var panel := Instruments.new()
+	panel.player = actor
+	root.add_child(panel)
+	actor.camera.make_current()
+	await _frame("rescue_sight")
+	check(heli.beam_sight and panel.visible and panel._aim.is_finite() and not heli.armed
+		and actor.camera.unproject_position(hit).distance_to(panel._aim)<2,"Sight and light reach the same ground point")
+	_button(actor,MOUSE_BUTTON_RIGHT,false)
+	await _frame("rescue_return")
+	check(not heli.beam_sight and actor.camera.global_transform.is_equal_approx(look)
+		and Vector2(actor.camera.near,actor.camera.fov)==lens and ray.is_equal_approx(-beam.global_basis.z),
+		"Release restores the pilot's camera without moving the searchlight")
+	panel.free()
+	camera.make_current()
+	camera.position = hit+Vector3(18,32,28)
+	camera.look_at(hit)
+	await _frame("rescue_target")
+	var aimed := _luma()
+	_key(actor,KEY_L)
+	await _frame("rescue_target_off")
+	var unlit := _luma()
+	print("SEARCHLIGHT sweep ",hit," original=",lit," -> ",left," target=",unlit," -> ",aimed)
+	check(aimed>unlit+.06,"The beam illuminates the new spot, not just the lens")
+	_key(actor,KEY_L)
 	camera.position = PARK+Vector3(24,61,29)
-	camera.look_at(PARK+Vector3(0,27,-6))
+	camera.look_at(heli.global_position.lerp(hit,.5))
 	camera.fov = 59
 	await _frame("rescue_aerial")
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_button(actor,MOUSE_BUTTON_RIGHT,true)
 	_key(actor,KEY_L)
-	check(not heli.searchlight,"Pilot extinguishes the spotlight")
+	check(not heli.searchlight and not heli.beam_sight and Vector2(actor.camera.near,actor.camera.fov)==lens,
+		"Pilot extinguishes the spotlight and leaves its sight")
 	heli.position.y -= 48
 	heli.landed = true
 	heli.rpm = 0

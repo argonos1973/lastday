@@ -119,7 +119,8 @@ func serve(world: PersistentWorld) -> void:
 		and world.server_proxies[second].position.distance_to(ship.rider_position(second)) < .25,
 		"Authority keeps the other proxy in its moving bunk")
 	if not await wait_for(func(): return departed > 0, 30, "Skipper disconnected"): return
-	check(ship.is_at_helm(first) and not ship.cabin_lights, "No takeover while the original skipper was online")
+	check(ship.is_at_helm(first) and ship.bridge_lights and not ship.cabin_lights,
+		"Independent switches and no takeover while the original skipper was online")
 	if not await wait_for(func(): return ship.is_at_helm(second) and ship.has_crew(first), 6,
 		"Crew can take the wheel from the disconnected skipper"): return
 	if not await wait_for(func(): return returning > 0, RELOAD_SECONDS, "Original skipper reconnected"): return
@@ -183,6 +184,7 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		if not await wait_for(func(): return ship.has_crew(id) and sailor.rowing_boat == ship and sailor._boat_standing, 6,
 				"Rejoined on foot as crew"): return
 		var feet := ship.to_local(sailor.position)
+		check(ship.bridge_lights and not ship.cabin_lights, "Rejoining sailor receives both switches")
 		check(ship.rods_taken == 1 and not ship.visual.get_node("RodPort").visible and ship.visual.get_node("RodStarboard").visible,
 			"Joining late does not refill an empty rack")
 		check(ship.glasses_taken == 2 and not ship.visual.get_node("CabinGlasses").visible,
@@ -227,7 +229,9 @@ func voyage(mate: bool, rejoin: bool) -> void:
 				"Skipper sees the deck sleeper"): return
 		ship.deck_command("tow_attach")
 		if not await wait_for(func(): return ship.is_towing(), 4, "Skipper reattaches the same boat"): return
+	ship._remote_action("bridge_on")
 	await ship._request_rod(sailor, 1)
+	check(not ship.bridge_lights,"Host rejects a bridge command from the ladder")
 	check(sailor.get_held_item() == null and ship.rod_available(1), "Server refuses a rod request from the ladder")
 	var mark := ship.deck.rod_racks[0]+Vector3.BACK*1.04
 	var turn := Vector3(mark.x,mark.y,Vessel.Deck.GATE_Z)
@@ -275,6 +279,7 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		check(ship.has_crew(id) and not ship.is_at_helm(id) and not ship._wheel_free(), "Cannot take an occupied wheel")
 		ship.deck_command("lights_off")
 		if not await wait_for(func(): return not ship.cabin_lights, 3, "Replicated cabin switch"): return
+		check(ship.bridge_lights,"Crew sees the pilot's bridge light with cabins dark")
 		await create_timer(.3).timeout
 		if not await wait_for(ship._wheel_free, 6, "Wheel becomes available on the remaining client"): return
 		ship.request_toggle_stand()
@@ -287,6 +292,10 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	if not await wait_for(func(): return ship.is_at_helm(id) and not ship.sleepers.is_empty(), 13, "Skipper at helm, crew in cabin"): return
 	var port := ship.GameLang.t("babor", "port ladder")
 	check(port in ship.passenger_prompt(), "The bridge reports the server's port landing")
+	for command in ["bridge_on","bridge_off","bridge_on"]:
+		await create_timer(.35).timeout
+		ship.deck_command(command)
+		if not await wait_for(func(): return ship.bridge_lights == (command == "bridge_on"), 3, "Skipper: "+command): return
 	await create_timer(.35).timeout
 	ship.deck_command("anchor_up")
 	if not await wait_for(func(): return not ship.anchored, 4, "Weigh anchor"): return

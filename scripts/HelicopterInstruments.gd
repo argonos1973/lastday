@@ -86,7 +86,7 @@ func _process(delta: float) -> void:
 			and vehicle.test_move(vehicle.global_transform,vehicle.velocity*1.8)
 	var close := _site.is_finite() and Service.in_range(position,_site)
 	# Both front seats can read the real panel. Keep landing and damage alerts.
-	if kind == "rescue" and mode in [1, 2] and help <= 0.0 and not vehicle.landed and not vehicle.destroyed \
+	if kind == "rescue" and not vehicle.beam_sight and mode in [1, 2] and help <= 0.0 and not vehicle.landed and not vehicle.destroyed \
 			and vehicle.fuel>vehicle.fuel_capacity*.15 and not close and not _obstacle:
 		hide()
 		return
@@ -127,6 +127,9 @@ func _process(delta: float) -> void:
 				if vehicle.landed:
 					distance = "FUEL  "+distance
 	var aim := Vector2.INF
+	if pilot and vehicle.beam_sight:
+		aim = player.camera.get_viewport().get_visible_rect().size*.5
+		help = 0.0
 	if vehicle.armed and vehicle.gunner_actor() == player and not vehicle.destroyed:
 		ammo = Lang.t("CAÑÓN  %03d", "CANNON  %03d") % vehicle.ammo
 		if vehicle.rearming > 0:
@@ -283,6 +286,8 @@ func _draw() -> void:
 		hint = Lang.t("Rearme: 5 s sin disparar en FUEL","Rearm: 5 s without firing at FUEL")
 	elif _kind == "apache":
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
+	elif _kind == "rescue":
+		hint = Lang.t("Mantén el botón derecho para dirigir el foco", "Hold right mouse to aim the searchlight")
 	elif _kind=="van":
 		hint = Lang.t("C: plegar camper  /  B: dormir","C: fold camper  /  B: sleep") if _camper \
 			else Lang.t("C: desplegar camper en parado","C: set up camper when parked")

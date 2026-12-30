@@ -35,6 +35,9 @@ const INPUT_TIMEOUT := .4
 const PEER_TIMEOUT := 8000
 const MAX_HEALTH := 600.0
 const SEARCHLIGHT_FLAG := 1 << 10 # Humvee uses bits 2..9 for transmission, road and headlamps.
+const BEAM_REST := Vector2(0,deg_to_rad(-74))
+const BEAM_MIN := Vector2(-PI/2,-PI/2)
+const BEAM_MAX := Vector2(PI/2,deg_to_rad(-6))
 const HULL_CENTER := Vector3(0, 1.38, -.46)
 const BOAT_ID := "rescue_helicopter" # Original Cayo save key.
 const SUMMIT_ID := "summit_helicopter"
@@ -54,9 +57,26 @@ var camper := false
 var bunk := false
 var camo := false
 var _searchlight_mount: Node3D
+var _beam_head: Node3D
+var _shown_beam := BEAM_REST
+var beam_aim := BEAM_REST:
+	set(angles):
+		if not angles.is_finite():
+			return
+		beam_aim = angles.clamp(BEAM_MIN,BEAM_MAX)
+		# The pilot and the initial snapshot must not wait for interpolation.
+		if _beam_head != null and (not searchlight or not occupant or occupant == local_peer()):
+			_pose_beam(beam_aim)
+var beam_sight := false:
+	set(active):
+		if beam_sight and not active and is_instance_valid(passenger) and passenger._flight_view != null:
+			passenger._flight_view.restore_lens(passenger.camera)
+		beam_sight = active
 var searchlight := false:
 	set(on):
 		searchlight = on and has_searchlight() and not destroyed and not camo
+		if not searchlight:
+			beam_sight = false
 		if _searchlight_mount != null:
 			_searchlight_mount.visible = searchlight
 var _net_cover: Node3D
@@ -193,6 +213,8 @@ func _ready() -> void:
 		_setup_model()
 		if has_searchlight():
 			_searchlight_mount = VehicleLights.mount_searchlight(_visual,not road_vehicle)
+			if vehicle_kind == "rescue":
+				_beam_head = _searchlight_mount.get_parent()
 	else:
 		set_process(false)
 	_glazing = WindowGlass.install(world,self,boat_id,_model_path.get_file().get_basename(),_visual)
@@ -475,6 +497,30 @@ func _service_hint() -> String:
 func has_searchlight() -> bool:
 	return vehicle_kind in ["humvee","rescue"]
 
+func _pose_beam(angles: Vector2) -> void:
+	_shown_beam = angles
+	_beam_head.rotation = Vector3(angles.y,angles.x,0)
+
+## Same input and optical path as the Apache, without a trigger or a gunner.
+func weapon_input(actor: Node, event: InputEvent) -> bool:
+	if _beam_head == null or not searchlight or actor != passenger or occupant != local_peer():
+		return false
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		beam_sight = event.pressed
+		return true
+	if beam_sight and event is InputEventMouseMotion:
+		beam_aim -= event.relative * actor.mouse_sensitivity * .54
+		return true
+	return false
+
+func sight_camera(actor: Node) -> bool:
+	if not beam_sight or actor != passenger:
+		return false
+	actor.camera.near = .04
+	actor.camera.fov = 42
+	actor.camera.global_transform = _searchlight_mount.global_transform.translated_local(Vector3.FORWARD*.08)
+	return true
+
 func _service_available(action: String) -> bool:
 	return landed or (has_searchlight() and action in ["beam_on","beam_off"])
 
@@ -486,13 +532,18 @@ func request_service(action: String) -> void:
 		return
 	if _authority:
 		service(occupant,action)
+	elif action == "beam_off" and vehicle_kind == "rescue":
+		# The switch can precede the next 15 Hz steering sample.
+		_request_service.rpc_id(1,action,_beam_code())
 	else:
 		_request_service.rpc_id(1,action)
 
 @rpc("any_peer","reliable")
-func _request_service(action: String) -> void:
+func _request_service(action: String, beam := 0) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if _authority and _subscribers.has(sender) and world.net._accepts_client_request(sender):
+		if action == "beam_off" and sender == occupant and _alive(sender):
+			_accept_beam(beam)
 		service(sender,action)
 
 func service(id: int, action: String) -> bool:
@@ -931,6 +982,7 @@ func _attach_pilot() -> void:
 	passenger.rotation.y = rotation.y
 
 func _detach_pilot() -> void:
+	beam_sight = false
 	_controls = Vector4.ZERO
 	if _linkage != null:
 		_linkage.drive(Vector4.ZERO, 0)
@@ -1066,6 +1118,8 @@ func save_state() -> Dictionary:
 		data["camo"] = true
 	if searchlight:
 		data["searchlight"] = true
+	if vehicle_kind == "rescue" and beam_aim != BEAM_REST:
+		data["beam_aim"] = [beam_aim.x,beam_aim.y]
 	if vehicle_kind == "van":
 		data["camper"] = camper
 	var cid := _return_notice_cid
@@ -1110,6 +1164,11 @@ func restore_state(state: Dictionary) -> void:
 	_impact_wait = 0
 	_set_health(clampf(hp, 0.0, MAX_HEALTH), false)
 	searchlight = state.get("searchlight",false) == true
+	if vehicle_kind == "rescue":
+		var angles = state.get("beam_aim")
+		beam_aim = BEAM_REST
+		if angles is Array and angles.size() == 2 and typeof(angles[0]) in [TYPE_INT,TYPE_FLOAT] and typeof(angles[1]) in [TYPE_INT,TYPE_FLOAT]:
+			beam_aim = Vector2(angles[0],angles[1])
 	landed = not (destroyed and state.get("falling", false) == true)
 	rpm = 0
 	velocity = Vector3.ZERO
@@ -1619,6 +1678,9 @@ func _release_dead_crew() -> void:
 		_release_crew(int(id), crew_return.get(int(id), _return_point))
 
 func _physics_process(delta: float) -> void:
+	if beam_sight and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or get_tree().paused \
+			or not is_instance_valid(passenger) or passenger.is_dead or passenger._is_chat_open()):
+		beam_sight = false
 	if _networked and not world.net.is_connected:
 		return
 	if _authority:
@@ -1661,7 +1723,10 @@ func _physics_process(delta: float) -> void:
 			_send_age += delta
 			if _send_age >= SEND_INTERVAL:
 				_send_age = 0
-				_steer.rpc_id(1, _controls)
+				if searchlight and vehicle_kind == "rescue":
+					_steer.rpc_id(1,_controls,_beam_code())
+				else:
+					_steer.rpc_id(1,_controls)
 		elif _arrival_age > INPUT_TIMEOUT:
 			_controls = Vector4.ZERO
 		# Predict at most a fraction of a second. Late packets cannot keep it flying.
@@ -1702,11 +1767,26 @@ func _request_seat(enter: bool) -> void:
 		try_exit(id)
 
 @rpc("any_peer", "unreliable_ordered")
-func _steer(axes: Vector4) -> void:
+func _steer(axes: Vector4, beam := 0) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if _authority and not destroyed and id == occupant and _subscribers.has(id) and axes.is_finite() and world.net._accepts_client_request(id):
 		_controls = axes.clampf(-1.0,1.0)
 		_input_age = 0
+		if beam and _alive(id):
+			_accept_beam(beam)
+
+# The ET-071 has no camper. Its unused tanks.z carries two angles in 0.05
+# degree steps, exactly representable in a float32. Zero is the legacy pose.
+func _beam_code() -> int:
+	var yaw := roundi(rad_to_deg(beam_aim.x)*20)+1800
+	return (roundi(-rad_to_deg(beam_aim.y)*20) << 12) | yaw
+
+func _decode_beam(code: int) -> Vector2:
+	return Vector2((code & 4095)-1800,-(code >> 12))*deg_to_rad(.05) if code else BEAM_REST
+
+func _accept_beam(code: int) -> void:
+	if vehicle_kind == "rescue" and searchlight and code > 0 and code < (1 << 24):
+		beam_aim = _decode_beam(code)
 
 ## Someone works a station that needs snapshots with the engine off.
 func _manned() -> bool:
@@ -1743,7 +1823,8 @@ func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
 		health, seats, reserved_by, _controls, crew_exit.duplicate()]
 	_append_payload(state)
 	# Append after the variant payload (Apache gun remains at index 14).
-	state.append(Vector4(fuel,reserve,float(camper),_vehicle_flags()))
+	var equipment := _beam_code() if vehicle_kind == "rescue" else int(camper)
+	state.append(Vector4(fuel,reserve,equipment,_vehicle_flags()))
 	for id in _subscribers:
 		if (only != 0 and only != id) or not world.net.peer_alive(id):
 			continue
@@ -1784,7 +1865,10 @@ func _motion(state: Array) -> void:
 		fuel = tanks.x
 		reserve = tanks.y
 		camper = vehicle_kind=="van" and tanks.z>0
+		var predicting: bool = searchlight and occupant == local_peer() and occupant == state[6]
 		_read_vehicle_flags(int(tanks.w), state[6]!=0)
+		if vehicle_kind == "rescue" and not (predicting and searchlight):
+			beam_aim = _decode_beam(int(tanks.z))
 	var next_crew: Array = state[10] if state.size() > 10 and state[10] is Array else [0, 0, 0, 0]
 	reserved_by = int(state[11]) if state.size() > 11 else 0
 	visible = true
@@ -1846,6 +1930,10 @@ func _update_instruments(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_sync_crew()
+	if _beam_head != null and _shown_beam != beam_aim:
+		# Smooth the observer's 15 Hz samples in gimbal space, not world space.
+		var snap := not occupant or _shown_beam.distance_squared_to(beam_aim) < .0000001
+		_pose_beam(beam_aim if snap else _shown_beam.lerp(beam_aim,1.0-exp(-delta*26.0)))
 	if landed and not occupant and crew_actors.is_empty() and rpm == 0 and not _engine.playing and not _main_spin._sweep.visible:
 		return
 	var local_speed := global_basis.inverse() * velocity

@@ -153,6 +153,19 @@ func _exercise() -> void:
 	check(server.piloted_aircraft(id) == host and proxy.position.is_equal_approx(host.pilot_position()), "Host seats registered proxy")
 	local.request_service("beam_on")
 	if not await until(func(): return host.searchlight and local.searchlight, "Pilot switches the landing light"): return
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_RIGHT
+	click.pressed = true
+	var pan := InputEventMouseMotion.new()
+	pan.relative = Vector2(390,-241)
+	pilot.player._flight_input(click)
+	pilot.player._flight_input(pan)
+	click.pressed = false
+	pilot.player._flight_input(click)
+	var pointed := local.beam_aim
+	check(pointed.x < -.25 and pointed.y > Aircraft.BEAM_REST.y and not local.beam_sight,
+		"Right drag aims, release leaves the beam in place")
+	if not await until(func(): return host.beam_aim.distance_to(pointed)<.001,"Dedicated host receives the gimbal angles"): return
 	var observer := _world("Observer", false)
 	if not await _connect_peer(observer, server, port):
 		return
@@ -170,6 +183,11 @@ func _exercise() -> void:
 		and not is_instance_valid(host._damage_fx), "Late observer sees smoke, dedicated host creates no effects")
 	check(other._searchlight_mount.is_visible_in_tree() and host._searchlight_mount==null and host.save_state().searchlight,
 		"Late observer also sees the pilot's light; server keeps logical state only")
+	# The late joiner did not experience the preceding hit's momentary pitch.
+	check(other.beam_aim.distance_to(pointed)<.001 and other._beam_head.basis.z.dot(local._beam_head.basis.z)>.99999,
+		"Late observer sees the same angles relative to the airframe")
+	await until(func(): return other._searchlight_mount.global_basis.z.dot(local._searchlight_mount.global_basis.z)>.99999,
+		"World axes agree as soon as the impact settles")
 	var select_view := InputEventKey.new()
 	select_view.physical_keycode = KEY_1
 	select_view.pressed = true
@@ -182,19 +200,36 @@ func _exercise() -> void:
 	local.set_physics_process(false) # Prevent the pilot from masking a forged control.
 	other._request_seat.rpc_id(1, true)
 	other._request_service.rpc_id(1,"beam_off")
-	other._steer.rpc_id(1, Vector4.ONE)
+	other._steer.rpc_id(1,Vector4.ONE,1)
 	other._request_seat.rpc_id(1, false)
 	await until(func(): return server.net.players[observer_id].last_seen > previous_seen, "Host processed requests from second peer")
 	await create_timer(.12).timeout
 	local.set_physics_process(true)
 	check(host.occupant == id and other.occupant == id and observer.player.rowing_boat == null and host._controls == Vector4.ZERO,
 		"Second peer cannot take the seat, steer or eject its owner")
+	check(host.beam_aim.distance_to(pointed)<.001,"Nor can an observer pan the other pilot's beam")
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.position.y > 1.5 and local.position.y > 1 and other.position.y > 1, "Takeoff replicated to both clients", 6000):
 		return
 	check(host.searchlight and other.searchlight,"A passenger cannot switch off the pilot's light")
+	click.pressed = true
+	pilot.player._flight_input(click)
+	pan.relative = Vector2(-650,-190)
+	pilot.player._flight_input(pan)
+	click.pressed = false
+	pilot.player._flight_input(click)
+	await until(func(): return other.beam_aim.distance_to(local.beam_aim)<.001 and \
+		other._beam_head.basis.z.dot(local._beam_head.basis.z)>.99999,
+		"The observer's reflector follows a sweep in flight")
+	click.pressed = true
+	pilot.player._flight_input(click)
+	pan.relative = Vector2(-5000,5000)
+	pilot.player._flight_input(pan)
+	var limit := Vector2(Aircraft.BEAM_MAX.x,Aircraft.BEAM_MIN.y)
 	local.request_service("beam_off")
 	await until(func(): return not host.searchlight and not other._searchlight_mount.visible,"Pilot can turn it off in flight")
+	check(other.beam_aim.distance_to(limit)<.001 and host.beam_aim.distance_to(limit)<.001,
+		"Aim reaches the stop and survives switching off before the next steering sample")
 	var hover_pose := local.rider_pose(pilot.player)
 	check(other.rider_pose(remote).left.distance_to(hover_pose.left) < .002, "Observer follows the collective on takeoff")
 	await process_frame

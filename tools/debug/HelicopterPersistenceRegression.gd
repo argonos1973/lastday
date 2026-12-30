@@ -68,6 +68,8 @@ func _run() -> void:
 	donor.landed = true
 	donor._parked = donor.global_transform
 	donor._set_health(409.0, false)
+	donor.searchlight = true
+	donor.beam_aim = Vector2(.72,-.58)
 	await physics_frame
 	var saved_live := snapshot(donor)
 	donor.queue_free()
@@ -78,6 +80,8 @@ func _run() -> void:
 		and abs(fresh.rotation.y + 1.745) < .01 and abs(fresh.health - 409.0) < .01
 		and not fresh.destroyed, "Restart restores the live aircraft at its parking with its damage")
 	check(fresh.position.distance_squared_to(PAD) > 1.0, "Restored aircraft never stays at the helipad")
+	check(fresh.searchlight and fresh.beam_aim.is_equal_approx(Vector2(.72,-.58)) and not fresh.beam_sight,
+		"The parked searchlight resumes its bearing, not the pilot camera")
 
 	# 2. Wreck destruido en el lugar del accidente: debe seguir wreck, en el
 	# mismo sitio, con salud cero. Es el bug del reaparecido en el helipuerto.
@@ -127,6 +131,9 @@ func _run() -> void:
 	again.restore_state(snapshot(fresh))
 	check(again.position.distance_to(fresh.position) < .01 and abs(again.health - fresh.health) < .01,
 		"Save-restore-save round trip is stable")
+	saved_live.erase("beam_aim")
+	again.restore_state(saved_live)
+	check(again.searchlight and again.beam_aim == H.BEAM_REST,"Legacy switch without angles restores the landing beam")
 
 	# 5. El aterrizaje guarda la partida: sin ello todo aterrizaje tras el ultimo
 	# autoguardado se perdia en un reinicio y la aeronave retrocedia en el tiempo.

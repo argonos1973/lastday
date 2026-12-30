@@ -550,13 +550,14 @@ def nose():
     for s in (-1, 1):
         box((s*.164, .526, -2.67), (.055, .239, .189), BLACK, bevel=.023)
     pivot = V((0, .443, -2.67))
-    pod(pivot, (.153, .154, .172), GASKET)
-    angle = math.radians(-74)
-    down = Matrix.Rotation(angle, 3, "X") @ -Z
+    head = Part("SearchlightPivot", pivot)
+    pod(pivot, (.153, .154, .172), GASKET, part=head)
     for a, b, r, c in [(.071, .147, .129, STEEL), (.147, .157, .108, BLACK),
                        (.157, .163, .094, ALU), (.163, .170, .068, WHITE)]:
-        tube([pivot + down*a, pivot + down*b], r, c, "Enamel", 16)
-    marker("SearchlightMount", pivot + down*.174, tilt=angle)
+        tube([pivot - Z*a, pivot - Z*b], r, c, "Enamel", 16, part=head)
+    lamp = head.mesh()
+    lamp.rotation_euler.x = math.radians(-74)
+    marker("SearchlightMount", -Z*.174, parent=lamp)
 
 
 def marker(name, point, parent=None, tilt=0):

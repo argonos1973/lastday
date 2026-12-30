@@ -13,7 +13,7 @@ static var _lenses := {}
 
 static func mount_searchlight(model: Node3D, airborne: bool) -> Node3D:
 	# Both GLBs carry the actual reflector aperture and optical axis.
-	var mount: Node3D = model.get_node("SearchlightMount")
+	var mount: Node3D = model.get_node("SearchlightPivot/SearchlightMount" if airborne else "SearchlightMount")
 	mount.hide()
 	var beam := Lights.flood(Vector3.ZERO,Vector3.FORWARD,370 if airborne else 112,11 if airborne else 36)
 	beam.name = "Searchlight"

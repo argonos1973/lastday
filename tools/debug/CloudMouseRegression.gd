@@ -93,7 +93,11 @@ func inventory_mouse(world: Node3D, actor: PlayerController) -> void:
 	var hud := preload("res://scripts/HUD.gd").new()
 	world.add_child(hud)
 	world.hud = hud
+	world._mp_session = true
 	hud.setup(actor, day, world)
+	check(hud._geo_http == null and hud._geo_lat == GameConst.WORLD_LATITUDE and hud._geo_lon == GameConst.WORLD_LONGITUDE,
+		"Joining the world uses the sky observer for weather without geolocating the player")
+	world._mp_session = false # The inventory fixture has no remote pickup authority.
 	hud.set_process(false)
 	actor.set_process_input(true)
 	root.grab_focus()

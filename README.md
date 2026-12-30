@@ -30,7 +30,7 @@ Opcion desde Godot:
 - H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
-- L: faros al volante, incluso en marcha. En el Humvee, Mayús+L controla el foco del techo por separado. Al pilotar un ET-071, L enciende el foco que ilumina el suelo.
+- L: faros al volante, incluso en marcha. En el Humvee, Mayús+L controla el foco del techo por separado. En el ET-071, pulsa L para encender el foco y mantén el botón derecho mientras mueves el ratón para apuntar. Al soltarlo vuelves a tu vista y el foco conserva el ángulo.
 - A pie, L enciende o apaga la linterna, incluso junto a un vehículo. Con el motor parado y sin ocupantes, E coloca la tela de camuflaje y F la retira.
 - Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
 - K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
@@ -44,6 +44,7 @@ Opcion desde Godot:
 - V: voz entre jugadores humanos, nunca con bots
 - En los veleros y el pesquero, 0 oculta o muestra los instrumentos.
 - Gelliswick: en Salinas, F junto a la escalerilla de popa para subir en tercera persona. D duerme o despierta en el mismo sitio, B usa una cama. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guía del pesquero](docs/VELERO.md#gelliswick)
+- En el puente del Gelliswick, L enciende o apaga las luces del puente. Mayús+L controla las cubiertas inferiores. Las luces de navegación siguen siendo automáticas.
 - Gelliswick y Aurora: cada uno empieza con su propio auxiliar. En parado, Mayús+J para saltar al bote o volver al barco. Y para soltar el cabo o amarrar un bote vacío cercano.
 - Pesca en el Gelliswick: pulsa F junto a una de las dos cañas de popa. Con la caña en la mano, mira al mar y pulsa F o haz clic izquierdo para lanzar. H la guarda.
 - Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.

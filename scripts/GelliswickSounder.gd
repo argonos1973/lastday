@@ -35,7 +35,7 @@ func _ready() -> void:
 	visible = false
 	_depths.resize(SAMPLES)
 
-func refresh(ship, delta: float) -> void:
+func refresh(ship, delta: float, dimmed: bool) -> void:
 	_delay -= delta
 	if _delay > 0:
 		return
@@ -45,6 +45,7 @@ func refresh(ship, delta: float) -> void:
 	if not visible:
 		return
 	_delay = .25
+	mesh.material.albedo_color = Color(.50,.54,.55) if dimmed else Color.WHITE
 	_heading = ship.heading_degrees()
 	_speed = ship.velocity.dot(ship.global_basis.z) * GameConst.MPS_TO_KNOTS
 	_draft = ship.DRAFT

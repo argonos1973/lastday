@@ -194,10 +194,20 @@ vec3 observed_sky(vec3 ray, vec3 daylight) {
     }
     vec3 stars = vec3(0.0);
     if (star_visibility > 0.0) {
-        vec3 eq = sky_to_j2000 * ray;
-        // Plate carree, north up, RA 0 at centre and increasing to the left.
-        vec2 uv = vec2(.5 - atan(eq.y,eq.x)/TAU, .5 - asin(clamp(eq.z,-1.0,1.0))/PI);
-        stars = texture(stellar_atlas, uv).rgb * star_visibility * smoothstep(.015,.30,ray.y);
+        // Trace the apparent elevation back through standard refraction.
+        // 1 arcminute * cot(altitude), flattening near the horizon.
+        float h = max(0.0,ray.y);
+        float bend = .00029 / (h + .030 / (1.0 + 15.0*h));
+        vec3 eq = sky_to_j2000 * normalize(ray - vec3(0.0,bend,0.0));
+        float ra = atan(eq.y,eq.x);
+        float dec = atan(eq.z,length(eq.xy));
+        vec2 uv = vec2(.5 - ra/TAU, .5 - dec/PI);
+        // The map already stretches each source in RA by 1/cos(dec).
+        // UV derivatives smear Polaris and the RA wrap into long streaks.
+        // Filter by the angular footprint of a pixel on the unit sphere.
+        float pixel = max(length(dFdx(eq)),length(dFdy(eq)));
+        float lod = log2(max(1.0,pixel * float(textureSize(stellar_atlas,0).x) / TAU));
+        stars = textureLod(stellar_atlas,uv,lod).rgb * star_visibility * smoothstep(.015,.30,ray.y);
     }
     if (moon_visibility > 0.0) {
         // Lunar east/north in disc radii. Light the facing hemisphere rather

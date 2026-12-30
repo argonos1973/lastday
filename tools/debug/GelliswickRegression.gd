@@ -232,6 +232,8 @@ func vessel_trial(world: CoastWorld) -> void:
 	operate("stand")
 	operate("anchor_up")
 	check(not ship.is_at_helm(1) and ship.anchored and not ship.can_sleep(1), "No helm, anchor or bunk from the boarding ladder")
+	ship.request_action(1,"bridge_on")
+	check(not ship.bridge_lights and ship.cabin_lights,"Cannot switch the bridge on from the ladder")
 	check(not ship.take_rod(1,0) and not ship.take_rod(1,1), "No taking rods from the ladder")
 	check(not ship.take_glasses(1,0) and not ship.take_glasses(1,1) and not ship.use_galley(1),
 		"No taking binoculars or cooking from the ladder")
@@ -312,18 +314,24 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(ship.is_sheltered(feet()) and not ship.can_sleep(1)
 		and ship.deck_camera_position(Vector3(1.8,7.2,7.72),Vector3(-2.4,7.2,7.72)).x > 1.17,
 		"Bridge is sheltered, no sleeping through floor; camera cannot enter the other cabin")
+	operate("bridge_on")
 	operate("lights_off")
+	check(ship.bridge_lights and not ship.cabin_lights,"Walking across the bridge: L and Shift+L are independent")
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(ship.save_state()))
 	check_local_reload(world,saved)
 	operate("lights_on")
 	operate("stand")
 	check(ship.is_at_helm(1) and not sailor._boat_standing, "E at the wheel takes the helm")
 	if not ship.is_at_helm(1): return
+	operate("bridge_off")
+	check(not ship.bridge_lights and ship.cabin_lights and ship.is_at_helm(1),"Switch off at the wheel without leaving it")
 	await deck_rest()
 	operate("stand")
 	var port := ship.GameLang.t("babor", "port ladder")
 	var starboard := ship.GameLang.t("estribor", "starboard ladder")
 	check(port in ship.passenger_prompt(), "The helm identifies the port ladder at the home berth")
+	if preview:
+		switch_view()
 	await shot("11-timon", PI, -10)
 	if preview:
 		check(ship._sounder.visible and ship._sounder._heading == ship.heading_degrees()
@@ -335,6 +343,7 @@ func vessel_trial(world: CoastWorld) -> void:
 		check("port ladder" in panel.status.advice and "Ahead" in panel.status.deck_controls[0]
 			and "Weigh anchor" in panel.status.deck_controls[1], "English landing, anchor and motor controls")
 		ship.GameLang._cached = language
+		switch_view()
 	else:
 		var tender = world.east_boats[Vessel.TENDER_ID]
 		ship.position.z = 2*C.SALINAS_PIER.z-berth.z
@@ -367,6 +376,8 @@ func vessel_trial(world: CoastWorld) -> void:
 		check(ship._wake.emitting and ship._audio.has("diesel") and ship._audio.diesel.playing,
 			"Powered run emits a stern wake and diesel audio")
 	steer(Vector2.ZERO, 120)
+	if preview:
+		await night_watch(world)
 	var course := ship.rotation.y
 	steer(Vector2.RIGHT, 100)
 	steer(Vector2.ZERO, 80)
@@ -392,6 +403,53 @@ func vessel_trial(world: CoastWorld) -> void:
 	check(not ship.carries(1) and sailor.rowing_boat==null and world.get_sea_walk_depth_at(sailor.position) == 0
 		and ship.can_board_from(sailor.position), "Back on dry boards next to the ladder")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func switch_view() -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_MIDDLE
+	click.pressed = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	sailor._input(click)
+
+func night_watch(world: CoastWorld) -> void:
+	var day: DayNightCycle = world.day_cycle
+	var sky: ShaderMaterial = day.world_environment.environment.sky.sky_material
+	var date := day._zero_utc+day.time_of_day*3600
+	var pose := ship.transform
+	var port: Node3D = world.find_child("PierBeacon2",true,false)
+	var starboard: Node3D = world.find_child("PierBeacon3",true,false)
+	# Look back at Salinas through the intact central pane from the real helm.
+	ship.rotation.y = -PI*.5
+	ship.position.z = C.SALINAS_PIER.z
+	switch_view()
+	day._sync_clock(Time.get_unix_time_from_datetime_string("2026-12-30T20:18:00"))
+	for mode in ["lit","dark","overcast"]:
+		var cloud := 1.0 if mode == "overcast" else 0.0
+		day.weather_cloud_cover = cloud
+		day._update_lighting()
+		day.time_changed.emit()
+		sky.set_shader_parameter("small_cloud_cover",cloud)
+		sky.set_shader_parameter("large_cloud_cover",cloud)
+		if mode != "overcast":
+			operate("bridge_on" if mode == "lit" else "bridge_off")
+		await shot("12-bridge-"+mode,PI,-10)
+		var image := root.get_texture().get_image()
+		var red := _brightest(image,sailor.camera,port.global_position)
+		var green := _brightest(image,sailor.camera,starboard.global_position)
+		check(red.r > .4 and red.r > 2*red.g and green.g > .4 and green.g > 2*green.r,
+			"Salinas beacons through the windscreen (%s): %s %s" % [mode,red,green])
+		check(ship._bridge.is_visible_in_tree() == (mode == "lit") and ship._panel_lights.visible == (mode == "lit")
+			and ship._lamps.is_visible_in_tree() and ship._running.is_visible_in_tree() and ship._sounder.visible,
+			"Independent bridge, navigation, cabins and sounder: "+mode)
+	ship.transform = pose
+	switch_view()
+	day._sync_clock(date)
+	day.weather_cloud_cover = 0
+	sky.set_shader_parameter("small_cloud_cover",.1)
+	sky.set_shader_parameter("large_cloud_cover",.05)
+	day._update_lighting()
+	day.time_changed.emit()
+	ship._process(.016)
 
 func tender_trial(world) -> bool:
 	var boat = world.east_boats[Vessel.TENDER_ID]
@@ -660,11 +718,12 @@ func operate(action: String) -> void:
 	if preview:
 		var key := InputEventKey.new()
 		key.keycode = {"anchor_up":KEY_G,"anchor_down":KEY_G,"lights_on":KEY_L,"lights_off":KEY_L,
+			"bridge_on":KEY_L,"bridge_off":KEY_L,
 			"stand":KEY_E,"cabin":KEY_B,"deck_sleep":KEY_D,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F,"galley":KEY_C,
 			"tow_attach":KEY_Y,"tow_release":KEY_Y,"tender":KEY_J}[action]
 		key.physical_keycode = key.keycode
 		key.pressed = true
-		key.shift_pressed = key.keycode in [KEY_L,KEY_J]
+		key.shift_pressed = action in ["lights_on","lights_off","tender"]
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		sailor._input(key)
 	else:
@@ -693,6 +752,7 @@ func check_local_reload(world, saved: Dictionary) -> void:
 		"JSON reload leaves only the unclaimed rod")
 	clone.restore_state(saved, actor if preview else null)
 	check(clone.rods_taken == 3, "No rod respawns on a second reload")
+	check(clone.bridge_lights and not clone.cabin_lights, "JSON reload restores the two switches separately")
 	if preview:
 		check(not clone.cabin_lights and clone.anchored and clone.standing_offset(1).distance_to(Deck.HELM)<.05
 			and actor.rowing_boat == clone and clone.position.distance_to(ship.position)<.05, "JSON reload keeps bridge, lights, anchor and hull position")
@@ -782,7 +842,7 @@ func art_trial(world: CoastWorld) -> void:
 	cam.free()
 
 func _brightest(image: Image, cam: Camera3D, at: Vector3) -> Color:
-	var point := Vector2i(root.get_final_transform() * cam.unproject_position(at))
+	var point := Vector2i(cam.unproject_position(at)*Vector2(image.get_size())/root.get_visible_rect().size)
 	var peak := Color.BLACK
 	for x in range(point.x-9,point.x+10):
 		for y in range(point.y-9,point.y+10):
@@ -798,7 +858,9 @@ func shot(label: String, yaw := PI, pitch := 0.0) -> void:
 		sailor._pitch = deg_to_rad(pitch)
 		panel._timer = 0
 	var moving := absf(ship.speed) > 1
-	for frame in (72 if moving else 8):
+	# Allow one complete 250 ms sounder refresh after changing view or lighting.
+	var settle := 18 if label == "11-timon" or label.begins_with("12-bridge-") else 8
+	for frame in (72 if moving else settle):
 		if moving:
 			ship.accept_input(1,Vector2.UP)
 			ship.simulate(1.0/60.0)

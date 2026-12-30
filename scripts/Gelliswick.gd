@@ -27,10 +27,13 @@ const STATIONS := [Vector3(-18.7, 3.55, .75), Vector3(-17, 6.1, 1.2),
 
 var deck := Deck.new()
 var cabin_lights := true
+var bridge_lights := false
 var _remote_wheel_free := true
 var _wheel: Node3D
 var _radar: Node3D
 var _lamps: Node3D
+var _bridge: Node3D
+var _panel_lights: Node3D
 var _running: Node3D
 var _sounder: MeshInstance3D
 var _rest_poses := {}
@@ -87,12 +90,28 @@ func _create_visual() -> Node3D:
 	_wheel = model.find_child("Helm", true, false)
 	_radar = model.find_child("Radar", true, false)
 	_lamps = model.find_child("HouseLights", true, false)
+	_bridge = model.get_node("BridgeLights")
+	_panel_lights = model.get_node("PanelLights")
 	_running = model.find_child("RunningLights", true, false)
-	var lights := [_lamps, _running, model.find_child("PanelLights", true, false)]
+	var lights := [_lamps, _bridge, _running, _panel_lights]
+	var windows: Dictionary = WindowGlass.LAYOUT.get_meta("plans").gelliswick
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		var lit := part in lights
 		for i in part.mesh.get_surface_count():
 			var base := part.get_active_material(i) as StandardMaterial3D
+			if part.name == windows.node and i == windows.surface:
+				# Each pane is a closed box. Drawing both faces with the default
+				# acrylic highlights doubles the glare from the ceiling lamps.
+				var glass := base.duplicate() as StandardMaterial3D
+				glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				glass.cull_mode = BaseMaterial3D.CULL_BACK
+				glass.vertex_color_use_as_albedo = true
+				glass.albedo_color = Color(.50,.56,.62,.055)
+				glass.metallic = 0
+				glass.metallic_specular = .08
+				glass.roughness = .33
+				part.set_surface_override_material(i,glass)
+				continue
 			# The original scan is texture-only. Godot can also leave vertex
 			# colour disabled on the first painted surface following it.
 			if not (part.mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) or (not lit and base.vertex_color_use_as_albedo):
@@ -112,28 +131,35 @@ func _create_visual() -> Node3D:
 	for mount: Node3D in model.find_children("Boarding*", "Node3D", false, false):
 		var gate := Vector3(signf(mount.position.x)*Deck.GATE_X, Deck.DECK, Deck.GATE_Z)
 		_running.add_child(Lights.flood(mount.position, gate, 4.5, 2.4))
+	# Keep the bunk lights below the wheelhouse sole without shadow maps.
+	for at: Vector3 in [Vector3(0,8.15,-2.4), Vector3(-2.8,8.1,6.2), Vector3(2.8,8.1,6.2)]:
+		var down := Lights.flood(at,at+Vector3.DOWN,5.6,1.65)
+		down.light_color = Color("#ffe0b3")
+		down.spot_angle = 80
+		_lamps.add_child(down)
 	for at: Vector3 in [Vector3(0,4.85,-1.6), Vector3(0,4.85,3.1), Vector3(0,4.85,8.2),
-			Vector3(0,8.15,-2.4), Vector3(-2.8,8.1,6.2), Vector3(2.8,8.1,6.2),
 			Vector3(0,11.9,3.3), Vector3(0,11.9,8.2)]:
 		var light := OmniLight3D.new()
 		light.position = at
-		light.light_color = Color("#ffe0b3") if at.y > 6 and at.y < 9 else Color("#e0f2ff")
-		light.light_energy = 1.65
+		light.light_color = Color("#e0f2ff")
+		light.light_energy = .85 if at.y > Deck.BRIDGE else 1.65
 		light.omni_range = 5.6
 		light.distance_fade_enabled = true
 		light.distance_fade_begin = 48
 		light.distance_fade_length = 18
-		_lamps.add_child(light)
+		(_bridge if at.y > Deck.BRIDGE else _lamps).add_child(light)
 	return model
 
 func _update_rig(delta: float) -> void:
 	_update_galley_visual(delta)
 	_wheel.rotation.z = -rudder * 2.6
 	_radar.rotate_y(delta * 1.7)
-	_sounder.refresh(self,delta)
+	_bridge.visible = bridge_lights
+	_panel_lights.visible = bridge_lights
 	_lamps.visible = cabin_lights
 	var clock := world.get("day_cycle") as DayNightCycle
 	_running.visible = clock != null and clock.is_dark()
+	_sounder.refresh(self,delta,_running.visible and not bridge_lights)
 
 func _water_fx_scale() -> Vector2:
 	return Vector2(5.95, 5.34)
@@ -355,6 +381,12 @@ func deck_contains(local: Vector3) -> bool:
 
 func is_sheltered(feet: Vector3) -> bool:
 	return Deck.shelter(feet)
+
+func on_bridge(peer_id: int) -> bool:
+	if is_at_helm(peer_id):
+		return true
+	var feet := _actor_local_on_deck(peer_id)
+	return absf(feet.y-Deck.BRIDGE) < .05 and Deck.shelter(feet)
 
 static func rack_rod() -> Item:
 	var rod: Item = Item.create("Caña de pescar", "tool_fishing", .6)
@@ -637,6 +669,7 @@ func _wheel_action(sender: int, action: String) -> void:
 
 func _abandon_ship(exits: Array[Vector3]) -> void:
 	cabin_lights = false
+	bridge_lights = false
 	super(exits)
 
 func request_action(sender: int, action: String) -> void:
@@ -682,10 +715,18 @@ func request_action(sender: int, action: String) -> void:
 				anchored = action == "anchor_down"
 				_axis = Vector2.ZERO
 				_send_state()
-		"lights_on", "lights_off":
-			if _rate_ok(sender):
-				cabin_lights = action == "lights_on"
+		"lights_on", "lights_off", "bridge_on", "bridge_off":
+			var bridge := action.begins_with("bridge_")
+			var on := action.ends_with("_on")
+			if bridge and not on_bridge(sender):
+				return
+			if on != (bridge_lights if bridge else cabin_lights) and _rate_ok(sender):
+				if bridge:
+					bridge_lights = on
+				else:
+					cabin_lights = on
 				_send_state()
+				world._save_world_change_silent()
 		"cabin":
 			if _rate_ok(sender):
 				sleep_in_cabin(sender)
@@ -847,7 +888,10 @@ func sailing_status() -> Dictionary:
 				if is_towing() else GameLang.t("Y  Amarrar bote cercano", "Y  Attach nearby rowboat"))
 		elif is_towing():
 			controls.append(GameLang.t("Mayús+J  Saltar al bote", "Shift+J  Board tender"))
-		controls.append(GameLang.t("Clic central  Vista    Mayús+L  Luces", "Middle click  View    Shift+L  Lights"))
+		if on_bridge(id):
+			controls.append(GameLang.t("L  Apagar luces del puente", "L  Switch bridge lights off") if bridge_lights else \
+				GameLang.t("L  Encender luces del puente", "L  Switch bridge lights on"))
+		controls.append(GameLang.t("Clic central  Vista    Mayús+L  Camarotes", "Middle click  View    Shift+L  Cabins"))
 	return {"motor": true, "speed": velocity.length(), "heading": heading_degrees(),
 		"depth": world.get_sea_depth_at(global_position), "anchored": anchored,
 		"astern": velocity.dot(global_basis.z) < -.08, "advice": passenger_prompt(), "deck_controls": controls}
@@ -864,7 +908,7 @@ func commit_provisions() -> void:
 
 func _snapshot() -> Dictionary:
 	var state := super()
-	state["fishing"] = {"anchor": anchored, "lights": cabin_lights, "free_helm": _wheel_free(),
+	state["fishing"] = {"anchor": anchored, "lights": cabin_lights, "bridge_lights": bridge_lights, "free_helm": _wheel_free(),
 		"walkers": crew_offsets.duplicate(), "bunks": sleepers.duplicate(true), "rods_taken": rods_taken,
 		"glasses_taken": glasses_taken, "tow": towed_boat_id}
 	if not _water_exit.is_empty():
@@ -884,6 +928,7 @@ func apply_network_state(state: Dictionary) -> void:
 		rotation.y = state.yaw
 	anchored = bool(ship.get("anchor",true))
 	cabin_lights = bool(ship.get("lights",true))
+	bridge_lights = bool(ship.get("bridge_lights",cabin_lights))
 	rods_taken = int(ship.get("rods_taken", 0))
 	glasses_taken = int(ship.get("glasses_taken", 0))
 	_remote_wheel_free = bool(ship.get("free_helm", true))
@@ -908,6 +953,7 @@ func save_state() -> Dictionary:
 	var state := super()
 	state["anchored"] = anchored
 	state["cabin_lights"] = cabin_lights
+	state["bridge_lights"] = bridge_lights
 	state["rods_taken"] = rods_taken
 	state["glasses_taken"] = glasses_taken
 	state["tow"] = towed_boat_id
@@ -925,6 +971,7 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 		return
 	anchored = bool(state.get("anchored", true))
 	cabin_lights = bool(state.get("cabin_lights", true))
+	bridge_lights = bool(state.get("bridge_lights",cabin_lights))
 	_restore_tow(str(state.get("tow", TENDER_ID)))
 	if actor != null and not actor.is_dead and restore_rider(local_peer(), state.get("local_berth", {})):
 		companion_id = str(state.get("wolf", ""))

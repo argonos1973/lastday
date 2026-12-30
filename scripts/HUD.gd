@@ -1811,11 +1811,18 @@ func _build_real_clock_panel() -> void:
 	_weather_http.timeout = 10.0
 	add_child(_weather_http)
 	_weather_http.request_completed.connect(_on_weather_received)
-	_geo_http = HTTPRequest.new()
-	_geo_http.timeout = 8.0
-	add_child(_geo_http)
-	_geo_http.request_completed.connect(_on_geo_received)
-	_resolve_location()
+	if main_node != null and SaveGameHooks.is_multiplayer_world(main_node):
+		# A change of weather publisher must not move the clouds to the
+		# new player's IP location while the sky stays at the world observer.
+		_geo_lat = GameConst.WORLD_LATITUDE
+		_geo_lon = GameConst.WORLD_LONGITUDE
+		_fetch_weather()
+	else:
+		_geo_http = HTTPRequest.new()
+		_geo_http.timeout = 8.0
+		add_child(_geo_http)
+		_geo_http.request_completed.connect(_on_geo_received)
+		_resolve_location()
 	_weather_retry_timer = 15.0
 
 func _resolve_location() -> void:
@@ -1897,8 +1904,7 @@ func _on_weather_received(result: int, response_code: int, _headers: PackedStrin
 				if current.get("wind_direction_10m") is float or current.get("wind_direction_10m") is int:
 					_real_wind_direction = fposmod(float(current.wind_direction_10m), 360.0)
 				# The server selects the first registered publisher for this
-				# session and relays its observation, keeping every client on
-				# the same weather even when IP geolocation differs.
+				# session and relays the same observation to every client.
 				_publish_current_weather_to_network()
 				_weather_retry_timer = 0.0
 				return

@@ -2583,10 +2583,14 @@ func _input(event: InputEvent) -> void:
 			# A modifier by itself must not cancel a sip or wake a sleeper.
 			if code in [KEY_SHIFT, KEY_Z]:
 				return
-			if code == KEY_L and event.shift_pressed:
+			if code == KEY_L and (event.shift_pressed or (rowing_boat.has_method("on_bridge") \
+					and rowing_boat.on_bridge(rowing_boat.local_peer()))):
 				if event.pressed and not event.echo and not is_sleeping and not _is_chat_open() \
 						and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-					rowing_boat.deck_command("lights_off" if rowing_boat.cabin_lights else "lights_on")
+					if event.shift_pressed:
+						rowing_boat.deck_command("lights_off" if rowing_boat.cabin_lights else "lights_on")
+					else:
+						rowing_boat.deck_command("bridge_off" if rowing_boat.bridge_lights else "bridge_on")
 					get_viewport().set_input_as_handled()
 				return
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
@@ -14032,7 +14036,8 @@ func _update_deck_camera(view: Transform3D) -> void:
 	elif is_crouching:
 		height = 1.15
 	elif rowing_boat.has_method("helm_chase_camera"):
-		height = 2.13
+		# At the trawler wheel, clear the top of the depth sounder on approach.
+		height = 2.13 if _boat_standing else 2.30
 	var feet := rowing_boat.to_local(global_position)
 	var eye := feet + Vector3.UP * height
 	var pivot := view * eye
