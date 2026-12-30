@@ -137,11 +137,35 @@ static var NIGHT_START := 21.5   # noche de reloj
 const DARK_LIGHT := 0.35    # luz ambiente por debajo de la cual hace falta antorcha
 
 # -- Farming -------------------------------------------------------------
+const CROP_GROW_SECONDS := 450.0
 const CROP_MOIST_GROWTH := 2.5    # moist soil (rain or watering) multiplies growth
 const CROP_WATER_SECONDS := 300.0 # a watering keeps the bed moist this many seconds
 const CROP_RAIN_MIN := 0.1        # mm of rain that counts as moist soil
 const CROP_WATER_USE := 40.0      # bottle durability drained per watering
 const CROP_ROT_SECONDS := 600.0   # a ripe crop rots this many seconds after ready
+
+# Advance a saved or server-side record without a visual WorldAction. Settle
+# the previous interval before starting a new watering or changing rain rate.
+static func advance_crop(crop: Dictionary, now: float, raining := false) -> void:
+	var state := str(crop.get("crop_state", "planted"))
+	var ready := float(crop.get("ready_unix", 0.0))
+	if state == "planted":
+		var start := float(crop.get("updated_unix", crop.get("saved_unix", now)))
+		var elapsed := maxf(0.0, now - start)
+		var wet := elapsed if raining else clampf(float(crop.get("watered_until", 0.0)) - start, 0.0, elapsed)
+		var growth := float(crop.get("growth", 0.0))
+		var remaining := maxf(0.0, CROP_GROW_SECONDS - growth)
+		crop.growth = minf(CROP_GROW_SECONDS, growth + elapsed + wet * (CROP_MOIST_GROWTH - 1.0))
+		if crop.growth >= CROP_GROW_SECONDS:
+			# Only wet seconds before ripening count. Spoilage uses wall time.
+			var wet_growth := minf(remaining, wet * CROP_MOIST_GROWTH)
+			ready = start + wet_growth / CROP_MOIST_GROWTH + (remaining - wet_growth)
+			state = "ready"
+	if state == "ready" and ready > 0.0 and now - ready >= CROP_ROT_SECONDS:
+		state = "rotten"
+	crop.crop_state = state
+	crop.ready_unix = ready
+	crop.updated_unix = now
 
 # -- Food ------------------------------------------------------------------
 # Carne cocinada por especie: [nombre, use_value, peso]. La especie viaja en

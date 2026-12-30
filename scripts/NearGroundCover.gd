@@ -27,6 +27,15 @@ func setup(source: Node3D) -> void:
 	if world._cover_ground == null:
 		grass_surface = world._grass_surface_grid()
 
+func plot_changed(pos: Vector3) -> void:
+	# A plot can straddle a chunk boundary. Requeue just the affected cells,
+	# including a partially generated chunk in the normal per-frame budget.
+	for cell: Vector2i in chunks.keys():
+		if Rect2(Vector2(cell)*CELL, Vector2.ONE*CELL).grow(world.CoverSurface.PLOT_HALF).has_point(Vector2(pos.x,pos.z)):
+			_release_chunk(chunks[cell])
+			chunks.erase(cell)
+	last_cell = Vector2i.MAX
+
 func update_focus(focus: Vector3, quality: float) -> void:
 	var cell := Vector2i(floori(focus.x/CELL),floori(focus.z/CELL))
 	if cell != last_cell or not is_equal_approx(quality,last_quality):
@@ -55,14 +64,15 @@ func update_focus(focus: Vector3, quality: float) -> void:
 		pending.pop_front()
 
 func _build_chunk(cell: Vector2i, quality: float) -> bool:
+	var origin := Vector3((cell.x+.5)*CELL,0,(cell.y+.5)*CELL)
 	if job.is_empty():
 		var local_rng := RandomNumberGenerator.new()
 		local_rng.seed = hash(cell) ^ 0x6A455
-		job = {"rng":local_rng,"transforms":[],"colors":[],"next":0}
+		job = {"rng":local_rng,"transforms":[],"colors":[],"next":0,"plots":world._plot_clearings(origin, CELL*.5)}
 	var rng: RandomNumberGenerator = job.rng
 	var transforms: Array = job.transforms
 	var colors: Array = job.colors
-	var origin := Vector3((cell.x+.5)*CELL,0,(cell.y+.5)*CELL)
+	var plots: Array[Rect2] = job.plots
 	var started := Time.get_ticks_usec()
 
 	# Presupuesto adaptativo: cola grande = prisa por rellenar (1.5 ms), cola
@@ -79,6 +89,7 @@ func _build_chunk(cell: Vector2i, quality: float) -> bool:
 		var height := rng.randf_range(.12,.32)
 		var radius := rng.randf_range(.16,.32)
 		var yaw := rng.randf_range(0,TAU)
+		if not plots.is_empty() and world.CoverSurface.in_plot(plots, pos): continue
 		var density: float = world._ground_patch_density(pos)
 		if density_sample > lerpf(.18,.9,density) or quality_sample > clampf(quality/1.35,0.0,1.0): continue
 		if not world._can_place_ground_vegetation(pos, .8, true): continue

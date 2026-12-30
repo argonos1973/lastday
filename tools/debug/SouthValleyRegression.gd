@@ -58,8 +58,10 @@ func run() -> void:
 		check(world._is_player_in_house(Valley.BARNS[i]), "barn shelter %d" % i)
 	Valley.plant_groves(world)
 	var fruits := {}
+	var harvest_sites := {}
 	for action in world.world_actions_by_id.values():
 		if action.action_type == "pick_fruit":
+			harvest_sites[action.action_id] = action.position
 			var kind: String = action.get_meta("fruit_type_name")
 			fruits[kind] = fruits.get(kind,0) + 1
 	check(fruits.get("Naranja",0) + fruits.get("Higo",0) == 30 and fruits.size() == 2, "harvestable groves: " + str(fruits))
@@ -108,6 +110,8 @@ func run() -> void:
 	client.net = Sailing.SailNetwork.new()
 	client.net.is_dedicated_server = false
 	client.add_child(client.net)
+	# Without a watercourse the fixture skips even the dry slab's 10 cm height.
+	client.river_segments_data = client._default_river_segments()
 	client._create_river_ground(false)
 	await physics_frame
 	var seed_before: int = client._world_rng.state
@@ -118,11 +122,11 @@ func run() -> void:
 		check(client.has_node(name+" BedInteractable") and client.has_node(name+" Furniture")
 			and client.has_node(name+" Door") and client.has_node("OldWoodenBarn_Valley%d"%i), name+" has a bed, furniture, door and barn")
 	Valley.plant_groves(client)
-	var client_fruit := 0
+	var client_sites := {}
 	for action in client.world_actions_by_id.values():
 		if action.action_type == "pick_fruit":
-			client_fruit += 1
-	check(client_fruit == 30, "client harvest matches server")
+			client_sites[action.action_id] = action.position
+	check(client_sites == harvest_sites, "fruit IDs and harvest points match the server")
 	client.queue_free()
 	await process_frame
 	print("SouthValleyRegression errors=",errors)

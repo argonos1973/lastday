@@ -69,6 +69,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/models/environment/heritage/senderos.glb", "assets/models/environment/heritage/utensilios.glb",
 			"assets/models/environment/heritage/monte.glb", "assets/models/environment/heritage/sotobosque.glb",
 			"assets/models/environment/heritage/tronco.glb", "assets/models/environment/heritage/prado.glb",
+			"assets/models/environment/heritage/huerta.glb", "scripts/FarmBed.gd", "shaders/orchard_crown.gdshader",
 			"assets/models/environment/heritage/galeria.glb", "assets/models/environment/heritage/lince.glb",
 			"scripts/SouthCaveDetails.gd", "assets/models/environment/cave_growth.glb",
 			"assets/models/environment/cave_leaves.png", "assets/models/environment/east_coast/hand_pump.glb",
@@ -163,6 +164,10 @@ func run() -> void:
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
 	check(world.helicopters.size() == 7 and world.helicopters.has("cessna_1"), "Missing aircraft")
 	check_ground_fleet(world)
+	var crop := world._plant_crop(Vector3(74,.1,1038), "ready", 450.0)
+	check(not crop.is_empty() and world._planted_crops.back().id == crop
+		and not world.world_actions_by_id.has(crop) and not world.Heritage._kits.has("huerta"),
+		"Dedicated plots keep the crop record without client art")
 	for vehicle in [world.lake_rowboat] + world.east_boats.values() + world.helicopters.values() + world.ground_vehicles.values():
 		check(is_instance_valid(vehicle) and not vehicle.get_shape_owners().is_empty(), "Vehicle without physics")
 	check_presentation(world, "map")

@@ -22,7 +22,52 @@ func _initialize() -> void:
 func check(value: bool, label: String) -> void:
 	print("PASS " if value else "FAIL ", label)
 	if not value: failures += 1
+
+func check_rows(mesh: Mesh, label: String) -> void:
+	# Stems, bulbs and rosettes share one batch. Check the actual low vertices
+	# rather than counting nodes or using the overhanging foliage's bounds.
+	var rows := [false, false, false]
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as StandardMaterial3D
+		check(mat != null and mat.albedo_texture != null and mat.vertex_color_use_as_albedo,
+			label + ": imported plant textures and ripening colours")
+		for v: Vector3 in mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+			if v.y > .24: continue
+			for j in rows.size():
+				if absf(v.z - (j-1)*.55) < .12:
+					rows[j] = true
+	check(not rows.has(false), label + ": all three rows rooted in soil")
+
+func check_late_join() -> void:
+	var server := IsolatedWorld.new()
+	root.add_child(server)
+	server.net = preload("res://scripts/RowboatRegression.gd").TestNetwork.new()
+	server.add_child(server.net)
+	server.net.is_dedicated_server = true
+	var spot := Vector3(8, .02, 5)
+	var id := server._plant_crop(spot)
+	var now := Time.get_unix_time_from_system()
+	server._planted_crops[0].updated_unix = now - 190
+	check(server._net_world_action_completed("", [], "crop_watered", spot), "water a partly grown dry plot")
+	var old := server._plant_crop(spot + Vector3.RIGHT * 3)
+	# Watered at planting, ripe at 180 seconds, now ripe for 520 of 600 seconds.
+	server._planted_crops[1].updated_unix = now - 700
+	server._planted_crops[1].watered_until = now - 400
+	var saved: Array = JSON.parse_string(JSON.stringify(SaveHooks.collect_world_data(server))).planted_crops
+	var visitor := IsolatedWorld.new()
+	root.add_child(visitor)
+	visitor._net_sync_world_state([], [], [], [], [], [], saved, server._resource_regrowth_state())
+	var young: WorldAction = visitor.world_actions_by_id[id]
+	var ripe: WorldAction = visitor.world_actions_by_id[old]
+	check(young.is_crop_watered() and young.action_state == "planted" and absf(young.growth - 190) < 5,
+		"joining after watering does not accelerate the previous dry minutes")
+	check(ripe.action_state == "ready" and absf(now - ripe.get_meta("ready_unix", 0.0) - 520) < 2,
+		"watering accelerates growth, not spoilage")
+	visitor.free()
+	server.free()
+
 func run() -> void:
+	check_late_join()
 	var world := IsolatedWorld.new()
 	root.add_child(world)
 	current_scene = world
@@ -44,10 +89,13 @@ func run() -> void:
 	world.add_child(sloped)
 	sloped.setup("slope_probe", "farm_plot", "Huerto", Vector3(1.9,.16,1.9), Color.BROWN, true, false)
 	sloped.set_crop_state("planted", 0)
-	check(absf(sloped._farm_ground_offset(.8, 0)-.128)<.001, "soil follows sampled terrain slope")
-	for child in sloped.get_children():
-		if str(child.name).begins_with("CropPlant"):
-			check(absf(child.position.y-(.030+child.position.x*.16))<.001, "plant root follows the same soil slope")
+	var hillside := sloped.get_node("FarmBed") as MeshInstance3D
+	check(absf(hillside.to_global(Vector3(.8,0,0)).y-.128)<.001, "soil follows sampled terrain slope")
+	sloped.set_crop_state("ready", 450)
+	var hillside_plants := hillside.get_node("Vegetables") as MeshInstance3D
+	check(hillside_plants.global_transform.is_equal_approx(hillside.global_transform)
+		and hillside_plants.global_basis.y.is_equal_approx(Vector3.UP), "roots stay on slope and stakes stay vertical")
+	check(hillside.mesh == action.get_node("FarmBed").mesh, "slopes share the bed mesh without warping other plots")
 	sloped.free()
 	world.slope = 0.0
 
@@ -55,40 +103,35 @@ func run() -> void:
 	var same_id := world._plant_crop(pos)
 	check(same_id == crop_id and world._planted_crops.size() == 1, "replanting same spot is idempotent")
 
-	# The plot is a Blender tilled bed, not the procedural marker box.
-	var live_bed := func() -> Node:
-		for c in action.get_children():
-			if String(c.scene_file_path).ends_with("farm_plot.glb") and not c.is_queued_for_deletion():
-				return c
-		return null
-	var live_plants := func() -> Array:
-		var found: Array = []
-		for c in action.get_children():
-			if String(c.scene_file_path).begins_with("res://assets/models/props/farming/crop_stage_") and not c.is_queued_for_deletion():
-				found.append(c)
-		return found
-	action.growth = 0.0
-	action._update_crop_visual()
-	check(live_bed.call() != null, "plot shows the Blender tilled bed")
+	var bed := action.get_node("FarmBed") as MeshInstance3D
+	var plants := bed.get_node("Vegetables") as MeshInstance3D
+	var box := bed.get_aabb()
+	check(bed.mesh is ArrayMesh and box.size.x < 2 and box.size.z < 2 and box.end.y > 1.2,
+		"raised bed and trellis fit the planting footprint")
 	check(action._mesh_instance == null, "Blender farm bed needs no hidden marker mesh")
-	var early_plants: Array = live_plants.call()
-	check(early_plants.size() == 9 and String(early_plants[0].scene_file_path).ends_with("crop_stage_0.glb"), "early growth shows a sprout row on each ridge")
-	var planting_transforms: Array[Transform3D] = []
-	for plant in early_plants:
-		planting_transforms.append(plant.transform)
-		check(plant.position.y < 0.12, "roots sit in soil instead of floating above it")
-	check(not early_plants[0].scale.is_equal_approx(early_plants[1].scale), "plants vary in size")
-	action.tick_growth(200.0)
-	check(action.action_state == "planted" and action.growth > 0.0, "crop keeps growing over time")
-	action._update_crop_visual()
-	var mid_plants: Array = live_plants.call()
-	check(mid_plants.size() == 9 and mid_plants[0] != early_plants[0] and String(mid_plants[0].scene_file_path).ends_with("crop_stage_1.glb"), "growth stage swaps the visual model")
-	for i in mid_plants.size():
-		check(mid_plants[i].transform.is_equal_approx(planting_transforms[i]), "plant placement persists across growth stages")
-	action.tick_growth(500.0)
+	check(action._collision.shape.size == Vector3(1.9,.16,1.9) and action.collision_layer == WorldAction.INTERACTION_LAYER
+		and action.find_children("*", "CollisionShape3D", true, false).size() == 1,
+		"the plot retains one low interaction box and no solid decorations")
+	var soil := -1
+	for i in bed.mesh.get_surface_count():
+		if bed.get_active_material(i).resource_name == "Barbecho":
+			soil = i
+	check(soil >= 0 and bed.get_active_material(soil).normal_texture != null, "tilled earth has its own relief")
+	if soil < 0:
+		quit(1)
+		return
+	var dry := bed.get_active_material(soil) as StandardMaterial3D
+	var sprout := plants.mesh
+	var height := 0.0
+	for stage in ["sprout", "young", "green fruit", "ripe"]:
+		check_rows(plants.mesh, stage)
+		check(plants.get_aabb().end.y > height, stage + ": canopy grows without rebuilding the bed")
+		height = plants.get_aabb().end.y
+		if stage != "ripe":
+			check(action.action_state == "planted", stage + ": not yet harvestable")
+			action.tick_growth(action.grow_time / 3.0)
 	check(action.action_state == "ready", "crop matures to ready after grow_time")
-	var ready_plants: Array = live_plants.call()
-	check(ready_plants.size() == 9 and String(ready_plants[0].scene_file_path).ends_with("crop_stage_3.glb"), "ready crop shows the mature model")
+	var ripe := plants.mesh
 
 	# Moist soil — rain or manual watering — speeds growth, without stacking.
 	action.set_crop_state("planted", 0.0)
@@ -96,12 +139,18 @@ func run() -> void:
 	check(is_equal_approx(action.growth, 10.0), "dry crop grows at base rate")
 	action.water_crop()
 	check(action.is_crop_watered(), "watering marks the soil moist")
+	var wet := bed.get_active_material(soil) as StandardMaterial3D
+	check(wet != dry and wet.albedo_color.get_luminance() < dry.albedo_color.get_luminance()
+		and bed.mesh.surface_get_material(soil) == dry, "watering darkens only this plot")
 	action.tick_growth(10.0)
 	check(action.growth > 30.0, "watered crop grows faster")
 	check(action.get_interaction_text().findn("humeda") >= 0, "prompt shows the moist tag")
 	action.remove_meta("watered_until")
 	action.tick_growth(10.0, GameConst.CROP_MOIST_GROWTH)
 	check(action.growth > 55.0, "rain moistens the soil too")
+	check(bed.get_active_material(soil) == wet, "rain keeps the soil dark after watering expires")
+	action.tick_growth(.1)
+	check(bed.get_active_material(soil) == dry, "dry weather restores the soil")
 	action.water_crop()
 	var growth_before: float = action.growth
 	action.tick_growth(10.0, GameConst.CROP_MOIST_GROWTH)
@@ -111,8 +160,10 @@ func run() -> void:
 
 	# Interaction prompts cover each state.
 	action.set_crop_state("empty", 0.0)
+	check(plants.mesh == null and bed.mesh != null, "clearing removes only the planting")
 	check(action.get_interaction_text().findn("Plantar") >= 0, "empty plot offers planting")
 	action.set_crop_state("planted", 10.0)
+	check(plants.mesh == sprout, "replanting restores the sprout rows")
 	check(action.get_interaction_text().findn("creciendo") >= 0 or action.get_interaction_text().findn("Cultivo") >= 0, "planted plot reports growth")
 	action.set_crop_state("ready", 0.0)
 	check(action.get_interaction_text().findn("Recolectar") >= 0, "ready plot offers harvest")
@@ -123,8 +174,8 @@ func run() -> void:
 	action.tick_growth(0.1)
 	check(action.action_state == "rotten", "ripe crop rots after the rot window")
 	check(action.get_interaction_text().findn("podrido") >= 0, "rotten plot offers cleaning")
-	var rotten_plants: Array = live_plants.call()
-	check(rotten_plants.size() == 9, "rotten crop keeps withered plants")
+	check(plants.mesh != ripe and plants.get_aabb().end.y < height, "the ripe canopy gives way to withered plants")
+	check_rows(plants.mesh, "rotten")
 
 	# World serialization keeps state/growth and restores offline growth.
 	action.remove_meta("ready_unix")
@@ -135,6 +186,13 @@ func run() -> void:
 	var entry: Dictionary = saved_crops[0]
 	check(str(entry.get("crop_state", "")) == "ready" and entry.has("saved_unix"), "saved crop keeps state and timestamp")
 	check(entry.get("pos") is Array, "crop position serializes for JSON")
+	var restored := IsolatedWorld.new()
+	root.add_child(restored)
+	SaveHooks.apply_saved_world_data(restored, JSON.parse_string(JSON.stringify(data)))
+	var saved_action: WorldAction = restored.world_actions_by_id[crop_id]
+	check(saved_action.position == pos and saved_action.get_node("FarmBed/Vegetables").mesh == ripe,
+		"saved plot restores the same ripe planting at the original location")
+	restored.free()
 
 	# Dropped seed/berry pickups resolve to the farming GLBs.
 	check(str(world._get_drop_model_paths("Semillas", "resource")[0]).ends_with("farm_seed_pouch.glb"), "resource seeds drop as a seed pouch")

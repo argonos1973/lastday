@@ -228,6 +228,10 @@ func run() -> void:
 	var fig := world.orchard_id
 	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
 	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
+	var sowing := Vector3(74, .12, 1038)
+	var bed_id := world._plant_crop(sowing, "planted", 210.0)
+	check(world._net_world_action_completed("", [], "crop_watered", sowing), "water before shutdown")
+	var wet_until: float = world._planted_crops.back().watered_until
 	# Disconnect immediately after putting the half can into a map-generated
 	# backpack, before the next periodic inventory snapshot can fix the record.
 	var camper := Node3D.new()
@@ -273,6 +277,12 @@ func run() -> void:
 	root.add_child(restarted)
 	check(restarted.preloaded and restarted._server_saved_players.get("cid_x", {}).get("health") == 83,
 		"offline player survives final save and restart")
+	check(restarted._planted_crops.size() == 1 and restarted._planted_crops[0].id == bed_id
+		and restarted._planted_crops[0].growth >= 210.0 and not restarted.world_actions_by_id.has(bed_id)
+		and absf(restarted._planted_crops[0].watered_until - wet_until) < .001
+		and restarted._net_world_action_completed("", [], "crop_harvested", sowing)
+		and restarted._planted_crops[0].crop_state == "empty",
+		"restart keeps the planted bed, water deadline and harvest ID without a visual")
 	check(restarted._server_door_states.size() == 1 and restarted._server_door_states.has(state.open_doors[1]),
 		"last door change survives restart")
 	truck = restarted.ground_vehicles.humvee_1

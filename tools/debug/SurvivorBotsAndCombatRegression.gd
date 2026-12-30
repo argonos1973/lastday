@@ -309,15 +309,6 @@ class TestWorld extends "res://scripts/Main.gd":
 		if not campfire_positions.has(pos):
 			campfire_positions.append(pos)
 		return true
-	# Replica del camino del servidor dedicado: solo registra la parcela en
-	# _planted_crops, sin crear el nodo visual farm_plot.
-	func _plant_crop(pos: Vector3, crop_state := "planted", growth := 0.0, crop_id := "", watered_until := 0.0, ready_unix := 0.0) -> String:
-		var id := crop_id if not crop_id.is_empty() else "crop_%d" % (int(round(pos.x * 4.0)) * 73856093 ^ int(round(pos.z * 4.0)) * 19349663 ^ int(round(pos.y * 10.0)))
-		for c in _planted_crops:
-			if str(c.get("id", "")) == id:
-				return id
-		_planted_crops.append({"id": id, "pos": pos, "crop_state": crop_state, "growth": growth, "updated_unix": Time.get_unix_time_from_system(), "watered_until": watered_until, "ready_unix": ready_unix})
-		return id
 	func _can_place_ground_vegetation(_pos: Vector3, _river_margin := 0.8, _short_grass := false) -> bool:
 		return true
 
@@ -4967,6 +4958,15 @@ func run() -> void:
 		frec["updated_unix"] = Time.get_unix_time_from_system() - 600.0
 		farm_b["proxy"].global_position = (frec["pos"] as Vector3) + Vector3(0.5, 0, 0.5)
 		farm_b["pos"] = farm_b["proxy"].global_position
+		# The farmer starts reaching for the crop just before a player reserves it.
+		mgr._bot_try_farm(farm_b, .1)
+		world._pickup_claims[frec.id] = 42
+		world._pickup_claim_until[frec.id] = Time.get_ticks_msec() + 30000
+		mgr._bot_try_farm(farm_b, 1.5)
+		check(mgr._bot_item_count(farm_b["proxy"], "Verduras") == 0 and mgr._crop_effective_state(frec).state == "ready",
+			"Huerto: la reserva del jugador impide al bot cosechar a la vez")
+		world._pickup_claims.erase(frec.id)
+		world._pickup_claim_until.erase(frec.id)
 		for i in range(80):
 			mgr._bot_try_farm(farm_b, 0.1)
 			if str(frec.get("crop_state", "")) == "empty":
@@ -4996,6 +4996,12 @@ func run() -> void:
 		])
 		farm_b["proxy"].global_position = (frec["pos"] as Vector3) + Vector3(1.0, 0, 1.0)
 		farm_b["pos"] = farm_b["proxy"].global_position
+		mgr._bot_try_farm(farm_b, .1)
+		world._apply_crop_change(frec.id, "crop_watered")
+		mgr._bot_try_farm(farm_b, 2.1)
+		check(mgr._bot_item_count(farm_b["proxy"], "Botella de agua llena") == 1,
+			"Huerto: no gasta otra botella si ya han regado mientras llegaba")
+		frec["watered_until"] = 0.0
 		for i in range(60):
 			mgr._bot_try_farm(farm_b, 0.1)
 			if float(frec.get("watered_until", 0.0)) > Time.get_unix_time_from_system():

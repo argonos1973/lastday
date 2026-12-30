@@ -402,6 +402,11 @@ class Actor extends Node3D:
 		_action_serial += 1
 		return _action_serial
 
+class Farmer extends Actor:
+	var bottle: Item = Item.create("Botella de agua llena", "water", .5, 1, 45.0)
+	func get_held_item() -> Item:
+		return bottle
+
 func _pile(world: TestMain, id: String) -> WorldAction:
 	var pile = world._create_world_action(id, "eat_food", "Higo", Vector3(0, 0, -.7), Vector3.ONE, Color.WHITE, false)
 	pile.set_meta("item_name", "Higo")
@@ -466,6 +471,7 @@ func check_meals(main: TestMain, a: ProbeNet, b: ProbeNet, eater: Actor) -> void
 		"only the winner gets the last serving")
 	check(proxy.get_meta("saved_inventory") == before and not main._dropped_items.any(func(d): return d.id == id),
 		"reconnecting before inventory sync cannot recover an eaten item")
+	await check_shared_bed(main, client, observer)
 	await check_orchard(main, client, observer, eater, other)
 	await check_player_drops(main, client, observer, other)
 	await check_hand_pickup(main, client, observer)
@@ -563,6 +569,69 @@ func check_hand_pickup(main: TestMain, client: TestMain, observer: TestMain) -> 
 	check(not late.world_actions_by_id.has(id) and not main._world_state_drops().any(func(drop): return drop.id == id),
 		"The table stays empty for a late arrival")
 	late.free()
+
+func check_shared_bed(main: TestMain, client: TestMain, observer: TestMain) -> void:
+	var dedicated: bool = main.net.is_dedicated_server
+	main.net.is_dedicated_server = true
+	var farmer := Farmer.new()
+	client.add_child(farmer)
+	var peer: int = client.net.get_my_id()
+	var other: int = observer.net.get_my_id()
+	# At a 4 cm ground height the pouch's 2 cm lift crosses an ID boundary.
+	var ground := StaticBody3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(2, .08, 2)
+	ground.shape_owner_add_shape(ground.create_shape_owner(ground), slab)
+	main.add_child(ground)
+	ground.position = Vector3(4, 0, -4)
+	await physics_frame
+	await physics_frame
+	var seed := ground.position + Vector3.UP * .06
+	farmer.position = seed + Vector3.BACK
+	main.server_proxies[peer].position = farmer.position
+	main.server_proxies[other].position = seed + Vector3.RIGHT * 30
+	var id := client._plant_crop(seed)
+	var plot: WorldAction = client.world_actions_by_id[id]
+	check(client._crop_id_for_pos(plot.position) != id, "interaction point is below the original seed pouch")
+	observer._world_resources_ready = false
+	client.net.world_action_completed.rpc_id(1, "seeds_slope", [], "planted_crop", seed)
+	await client.handle_world_action(plot, farmer)
+	check(await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 2),
+		"planting and watering queue in order while the neighbour loads")
+	observer._world_resources_ready = true
+	observer.net.flush_regrowth_events(observer)
+	var remote: WorldAction = observer.world_actions_by_id.get(id)
+	check(remote != null and remote.is_crop_watered() and main._planted_crops.back().watered_until > Time.get_unix_time_from_system(),
+		"water reaches the original server plot and the loaded neighbour")
+	var visitor := TestMain.new()
+	root.add_child(visitor)
+	var snapshot: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(main)))
+	visitor._net_sync_world_state([], [], [], [], [], [], snapshot.planted_crops, main._resource_regrowth_state())
+	var restored: WorldAction = visitor.world_actions_by_id.get(id)
+	check(restored != null and restored.is_crop_watered() and restored.position.is_equal_approx(plot.position),
+		"a late join restores the wet bed on the same slope")
+	visitor.free()
+	check(not main._claim_world_pickup(id, other), "a distant player cannot lock the bed")
+	main.server_proxies[other].position = seed + Vector3.LEFT
+	check(not main._net_world_action_completed("", [], "crop_harvested", seed, other)
+		and not main._net_world_action_completed(id, [], "", Vector3.ZERO, other),
+		"a nearby player cannot empty or remove the plot without the claim")
+	main._planted_crops.back().crop_state = "ready"
+	plot.set_crop_state("ready", plot.grow_time)
+	client.handle_world_action(plot, farmer)
+	check(await wait_for(func(): return plot.has_meta("farm_busy")) and not main._claim_world_pickup(id, other),
+		"the server reserves the crop for the entire harvest")
+	check(await wait_for(func(): return remote != null and remote.action_state == "empty" and not main._pickup_claims.has(id))
+		and main._planted_crops.back().crop_state == "empty" and farmer.inventory.has_item_name("Verduras", 3)
+		and not plot.has_meta("ready_unix") and not plot.is_crop_watered() and not remote.is_crop_watered(),
+		"one harvest empties the bed and clears the water timer for both players")
+	for view in [main, client, observer]:
+		view._remove_crop(id)
+	main.server_proxies[peer].position = Vector3.ZERO
+	main.server_proxies[other].position = Vector3.ZERO
+	main.net.is_dedicated_server = dedicated
+	farmer.free()
+	ground.free()
 
 func check_orchard(main: TestMain, client: TestMain, observer: TestMain, picker: Actor, other: Actor) -> void:
 	var terrain: West = load(West.FILE)

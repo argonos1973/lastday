@@ -1727,8 +1727,10 @@ func world_action_completed(action_id: String, spawns: Array, extra_visual: Stri
 					if peer_alive(pid):
 						world_action_completed.rpc_id(pid, action_id, spawns, extra_visual, extra_pos)
 		return
-	if action_id.begins_with("fell_tree_") or action_id.begins_with("north_mine_"):
-		# A harvest can finish before this peer has built the forest or mine.
+	if action_id.begins_with("fell_tree_") or action_id.begins_with("north_mine_") \
+			or action_id.begins_with("crop_") or extra_visual in ["planted_crop", "crop_watered", "crop_harvested", "crop_replanted"]:
+		# The world snapshot must create the trees, mine and beds before
+		# replaying changes made while the joining client was loading.
 		_dispatch_regrowth_event("_net_world_action_completed", [action_id, spawns, extra_visual, extra_pos])
 	elif scene != null and scene.has_method("_net_world_action_completed"):
 		scene._net_world_action_completed(action_id, spawns, extra_visual, extra_pos)

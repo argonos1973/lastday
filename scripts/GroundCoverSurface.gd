@@ -10,6 +10,7 @@ const CELL := 8.0
 const ROCK_CELL := .3
 const ROOT_LIFT := .003
 const MAX_SLOPE := .72
+const PLOT_HALF := 1.05 # 1.9 m frame plus 10 cm for blades leaning over each edge
 
 var banks := {}
 var _obstacles := {}
@@ -60,6 +61,10 @@ func reserve(world) -> void:
 	for area in world.NO_GRASS_AREAS:
 		var half: Vector2 = area.half
 		_reserve(Rect2(Vector2(area.center.x, area.center.z) - half, half * 2).grow(.24))
+	# Leave grass in the paths between the four worked orchard rows.
+	for start: Vector2 in world.SouthValley.GROVES:
+		for column in 4:
+			_reserve(Rect2(start + Vector2(column * world.SouthValley.ROW_SPACING - 1.3, -2.1), Vector2(2.6, 23.7)))
 	for footprint: Dictionary in world.HOUSE_FOOTPRINTS:
 		var size := Vector2(footprint.w, footprint.d)
 		var p: Vector3 = footprint.origin
@@ -84,6 +89,13 @@ func reserve(world) -> void:
 
 func _reserve(rect: Rect2) -> void:
 	_index(_clearances, rect, rect)
+
+static func in_plot(plots: Array[Rect2], pos: Vector3) -> bool:
+	var point := Vector2(pos.x, pos.z)
+	for plot in plots:
+		if plot.has_point(point):
+			return true
+	return false
 
 func reserved(pos: Vector3) -> bool:
 	var point := Vector2(pos.x, pos.z)

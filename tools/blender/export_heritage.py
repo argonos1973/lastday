@@ -87,7 +87,7 @@ def export():
     if key == "caserio":
         assert len(lots) == 12 and all(lot.count('"Window') == 6 for lot in lots)
     assert not any(obj.type == "MESH" for obj in scene.collection.objects)
-    export_batches(groups, output, cutouts=key in ("sotobosque", "prado"))
+    export_batches(groups, output, cutouts=key in ("sotobosque", "prado", "huerta"))
     if lots:
         plan = '[gd_resource type="Resource" format=3]\n\n[resource]\n'
         plan += 'metadata/lots = {\n' + ",\n".join(lots) + "\n}\n"

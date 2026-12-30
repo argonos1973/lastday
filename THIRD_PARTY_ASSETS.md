@@ -191,6 +191,32 @@ provided the [tape](https://polyhaven.com/a/medical_tape),
 [plastic crate](https://polyhaven.com/a/plastic_crate_01) and
 [cardboard box](https://polyhaven.com/a/cardboard_box_01).
 
+### Vegetable beds and orchards
+
+`tools/blender/sources/heritage/huerta.blend` holds the tilled bed, five
+plantings, orchard rows and harvest equipment. The collections export as
+separate meshes with `tools/blender/export_heritage.py`. Adapted, simplified
+and retextured [CC0](https://creativecommons.org/publicdomain/zero/1.0/) sources:
+
+- Tevy: [Young Tomato Plant](https://tevy.dev/models/young-tomato-plant),
+  [Caged Tomato Plant](https://tevy.dev/models/caged-tomato-plant) and
+  [Foam Box Spring Onion Planter](https://tevy.dev/models/foam-box-spring-onion-planter).
+- Grab3D: [Cabbage Crop Stages](https://grab3d.com/models/nature/cabbage-crop-stages/).
+- Poly Haven: [Yellow Onion](https://polyhaven.com/a/yellow_onion),
+  [Nettle Plant](https://polyhaven.com/a/nettle_plant),
+  [Weed Plant 02](https://polyhaven.com/a/weed_plant_02),
+  [Farm Soil](https://polyhaven.com/a/farm_soil),
+  [Weathered Planks](https://polyhaven.com/a/weathered_planks),
+  [Wicker Basket 01](https://polyhaven.com/a/wicker_basket_01) and
+  [Wooden Crate 01](https://polyhaven.com/a/wooden_crate_01).
+
+The orchard trees are [Realistic HD Sour orange (16/30)](https://sketchfab.com/3d-models/realistic-hd-sour-orange-1630-9c8ef236b6934ad293cfb00593398f06)
+and [Realistic HD Common fig tree (18/30)](https://sketchfab.com/3d-models/realistic-hd-common-fig-tree-1830-d257c269ba4e401e89f8ebd0d3984b1e)
+by [PlantCatalog](https://sketchfab.com/PlantCatalog), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Fitted to the
+existing flight volumes; `Naranjo` and `Higuera` use layered side and top
+projections of these same trees for distance rendering.
+
 ### Village fences and woodland
 
 The following Sketchfab models are licensed under

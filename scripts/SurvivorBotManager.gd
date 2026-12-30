@@ -23676,7 +23676,7 @@ func get_full_web_status() -> Dictionary:
 				"empty": fempty += 1
 				_:
 					fgrowing += 1
-					fpct = maxi(fpct, int(clampf(float(eff.get("growth", 0.0)) / 450.0, 0.0, 1.0) * 100.0))
+					fpct = maxi(fpct, int(clampf(float(eff.get("growth", 0.0)) / GameConst.CROP_GROW_SECONDS, 0.0, 1.0) * 100.0))
 		snap["farm"] = {"plots": fplots.size(), "ready": fready, "growing": fgrowing, "empty": fempty, "rotten": frot, "pct": fpct}
 		var nb: Dictionary = b.get("_last_nav_block", {})
 		if not nb.is_empty() and nb.get("pos") is Vector3:
@@ -24462,25 +24462,11 @@ func _bot_farm_plots(b: Dictionary) -> Array:
 		mem["farm_plots"] = []
 	return mem["farm_plots"]
 
-# Reproduce el calculo cliente del estado del cultivo (planted->ready->rotten):
-# en el servidor dedicado el registro queda "planted" para siempre y el estado
-# real se deriva del tiempo transcurrido y la humedad acumulada.
+# Evaluate a potential job without changing the world's watering interval.
 func _crop_effective_state(c: Dictionary) -> Dictionary:
-	var state := str(c.get("crop_state", "planted"))
-	var ready := float(c.get("ready_unix", 0.0))
-	var now := Time.get_unix_time_from_system()
-	var growth := float(c.get("growth", 0.0))
-	if state == "planted":
-		var updated := float(c.get("updated_unix", now))
-		var elapsed := maxf(0.0, now - updated)
-		var moist := clampf(float(c.get("watered_until", 0.0)) - updated, 0.0, elapsed)
-		growth += moist * GameConst.CROP_MOIST_GROWTH + (elapsed - moist)
-		if growth >= 450.0:
-			state = "ready"
-			ready = now - maxf(0.0, growth - 450.0)
-	if state == "ready" and ready > 0.0 and now - ready >= GameConst.CROP_ROT_SECONDS:
-		state = "rotten"
-	return {"state": state, "ready_unix": ready, "growth": growth}
+	var plot := c.duplicate()
+	GameConst.advance_crop(plot, Time.get_unix_time_from_system())
+	return {"state": plot.crop_state, "ready_unix": plot.ready_unix, "growth": plot.get("growth", 0.0)}
 
 func _bot_crop_record(crop_id: String) -> Dictionary:
 	if world != null and "_planted_crops" in world:
@@ -24497,13 +24483,6 @@ func _bot_plot_pos(p: Dictionary) -> Vector3:
 	if pv is Array and (pv as Array).size() >= 3:
 		return Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
 	return Vector3.INF
-
-func _bot_crop_broadcast(tag: String, pos: Vector3) -> void:
-	if world == null or world.get("net") == null:
-		return
-	var net = world.net
-	if bool(net.get("is_host")) and net.get("peer") != null and net.has_method("world_action_completed"):
-		net.world_action_completed.rpc("", [], tag, pos)
 
 # Sitio del nuevo bancal: cerca del refugio como haria un granjero humano;
 # sin refugio, un claro seco junto a su campamento.
@@ -24609,7 +24588,7 @@ func _bot_try_farm(b: Dictionary, delta: float) -> bool:
 	var st: Dictionary = b.get("_farm", {})
 	if not st.is_empty():
 		var fpos: Vector3 = st.get("pos", Vector3.INF)
-		if fpos == Vector3.INF:
+		if fpos == Vector3.INF or _loot_claimed_by_other(b, str(st.get("crop_id", ""))):
 			b["_farm"] = {}
 			return false
 		var flat := Vector2(proxy.global_position.x - fpos.x, proxy.global_position.z - fpos.z).length()
@@ -24638,12 +24617,6 @@ func _bot_try_farm(b: Dictionary, delta: float) -> bool:
 						return true
 					_bot_consume_one_item(proxy, "Semillas")
 					_bot_wear_farm_tool(proxy)
-					rec["crop_state"] = "planted"
-					rec["growth"] = 0.0
-					rec["updated_unix"] = now
-					rec["watered_until"] = 0.0
-					rec["ready_unix"] = 0.0
-					_bot_crop_broadcast("crop_replanted", fpos)
 				else:
 					var count_before: int = world._planted_crops.size()
 					var cid: String = world._plant_crop(fpos) if world.has_method("_plant_crop") else ""
@@ -24652,13 +24625,15 @@ func _bot_try_farm(b: Dictionary, delta: float) -> bool:
 					_bot_consume_one_item(proxy, "Semillas")
 					_bot_wear_farm_tool(proxy)
 					plots.append({"id": cid, "pos": [fpos.x, fpos.y, fpos.z]})
-					_bot_crop_broadcast("planted_crop", fpos)
 				mem["farm_plots"] = plots
 				observe_location(int(b["bot_id"]), "farm:%d:%d" % [int(fpos.x), int(fpos.z)], "farm", fpos, "visited")
 				record_bot_event(int(b["bot_id"]), "farm_plant", "self", "farm", fpos, "planta un bancal de semillas")
 				_record_milestone(int(b["bot_id"]), "first_farm")
-				if world.has_method("_save_world_change_silent"):
+				if phase == "replant":
+					world._commit_crop_change(st.crop_id, "crop_replanted")
+				else:
 					world._save_world_change_silent()
+					world._send_crop_change("", "planted_crop", fpos)
 			"harvest":
 				var rec := _bot_crop_record(str(st.get("crop_id", "")))
 				if not rec.is_empty() and _crop_effective_state(rec)["state"] == "ready":
@@ -24670,48 +24645,33 @@ func _bot_try_farm(b: Dictionary, delta: float) -> bool:
 						var seed_item := {"name": "Semillas", "type": "resource", "weight": 0.05, "quantity": 1, "use_value": 0.0}
 						if not _bot_try_add_inventory_item(b, inv, seed_item):
 							_bot_drop_to_ground(b, seed_item)
-					rec["crop_state"] = "empty"
-					rec["growth"] = 0.0
-					rec["updated_unix"] = now
-					rec["watered_until"] = 0.0
-					rec["ready_unix"] = 0.0
-					_bot_crop_broadcast("crop_harvested", fpos)
 					record_strategy_outcome(int(b["bot_id"]), "farming", true)
 					_record_milestone(int(b["bot_id"]), "first_harvest")
 					var fstats: Dictionary = mem.get("stats", {})
 					fstats["harvests"] = int(fstats.get("harvests", 0)) + 1
 					mem["stats"] = fstats
-					if world.has_method("_save_world_change_silent"):
-						world._save_world_change_silent()
+					world._commit_crop_change(rec.id, "crop_harvested")
 			"clean":
 				var rec := _bot_crop_record(str(st.get("crop_id", "")))
-				if not rec.is_empty():
-					rec["crop_state"] = "empty"
-					rec["growth"] = 0.0
-					rec["updated_unix"] = now
-					rec["watered_until"] = 0.0
-					rec["ready_unix"] = 0.0
-					_bot_crop_broadcast("crop_harvested", fpos)
+				if not rec.is_empty() and _crop_effective_state(rec).state == "rotten":
 					if randf() < 0.3:
 						var seed_item := {"name": "Semillas", "type": "resource", "weight": 0.05, "quantity": 1, "use_value": 0.0}
 						var inv: Array = proxy.get_meta("saved_inventory", [])
 						if not _bot_try_add_inventory_item(b, inv, seed_item):
 							_bot_drop_to_ground(b, seed_item)
 					record_strategy_outcome(int(b["bot_id"]), "farming", false, 0.2)
-					if world.has_method("_save_world_change_silent"):
-						world._save_world_change_silent()
+					world._commit_crop_change(rec.id, "crop_harvested")
 			"water":
 				var rec := _bot_crop_record(str(st.get("crop_id", "")))
-				if not rec.is_empty() and _bot_consume_one_item(proxy, "Botella de agua llena"):
+				if rec.is_empty() or float(rec.get("watered_until", 0.0)) > now:
+					return true
+				if _crop_effective_state(rec).state == "planted" and _bot_consume_one_item(proxy, "Botella de agua llena"):
 					var inv_w: Array = proxy.get_meta("saved_inventory", [])
 					var empty_b := {"name": "Botella de plastico", "type": "misc", "weight": 0.1, "quantity": 1, "use_value": 0.0}
 					if not _bot_try_add_inventory_item(b, inv_w, empty_b):
 						_bot_drop_to_ground(b, empty_b)
 					proxy.set_meta("saved_inventory", inv_w)
-					rec["watered_until"] = now + GameConst.CROP_WATER_SECONDS
-					_bot_crop_broadcast("crop_watered", fpos)
-					if world.has_method("_save_world_change_silent"):
-						world._save_world_change_silent()
+					world._commit_crop_change(rec.id, "crop_watered")
 		return true
 	# ---- Decidir la siguiente tarea de huerto ----
 	var has_tool := _bot_has_farm_tool(proxy)

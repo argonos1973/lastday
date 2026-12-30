@@ -209,6 +209,8 @@ func _tejeras(world: World, camera: Camera3D, out: String) -> void:
 
 func _check_orchards(world: World, actor: Hiker) -> void:
 	var trees := {}
+	var farm_radii := {}
+	var aisle := INF
 	var intrusions := 0
 	var max_gap := 0.0
 	var apache: World.Helicopter = world.helicopters.apache_1
@@ -216,29 +218,45 @@ func _check_orchards(world: World, actor: Hiker) -> void:
 	await physics_frame
 	for tree: Node3D in world.find_children("FruitTree_*","Node3D",false,false):
 		var stop := Roads.stop_near(tree.position.x,tree.position.z)
-		if not stop.is_finite():
+		var farm := world.SouthValley.farm_clearing(tree.position)
+		if not farm and not stop.is_finite():
 			continue
-		var index := Roads.STOPS.find(stop)
-		var hut := Sites.hut(index)
-		var location := Vector2i(index,int(signf(tree.position.x-hut.x)))
-		check(location.y != 0 and not trees.has(location) and Roads.shoulder(tree.position)>2.75,
-			"Distinct fruit trees clear of the carriageway: "+str(tree.position))
-		trees[location] = true
-		var room := AABB(hut-Vector3(5.2,0,4.2),Vector3(10.4,3.4,8.4))
-		var action: WorldAction = world.world_actions_by_id.get("pick_fruit_%d"%world._tree_slot_id(tree.position))
+		var room := AABB()
+		var id := world._tree_slot_id(tree.position)
+		if farm:
+			# The original valley predates surveyed tree IDs.
+			id = int(str(tree.name).trim_prefix("FruitTree_"))
+		else:
+			var index := Roads.STOPS.find(stop)
+			var hut := Sites.hut(index)
+			var location := Vector2i(index,int(signf(tree.position.x-hut.x)))
+			check(location.y != 0 and not trees.has(location) and Roads.shoulder(tree.position)>2.75,
+				"Distinct fruit trees clear of the carriageway: "+str(tree.position))
+			trees[location] = true
+			room = AABB(hut-Vector3(5.2,0,4.2),Vector3(10.4,3.4,8.4))
+		var action: WorldAction = world.world_actions_by_id.get("pick_fruit_%d"%id)
 		actor.position = tree.global_position+Vector3.BACK*1.6
 		actor.camera.position = Vector3.UP*1.6
 		actor.camera.look_at(tree.global_position+Vector3.UP*1.6)
 		# A rotated crown's bounding box includes empty space near the corners.
 		var tip := tree.global_position
+		var radius_sq := 0.0
 		for part: MeshInstance3D in tree.find_children("*","MeshInstance3D",true,false):
 			var xf := part.global_transform
 			for surface in part.mesh.get_surface_count():
 				for vertex: Vector3 in part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
 					var point := xf*vertex
 					tip.y = maxf(tip.y,point.y)
-					if room.has_point(point):
+					if farm:
+						radius_sq = maxf(radius_sq, Vector2(point.x-tip.x,point.z-tip.z).length_squared())
+					elif room.has_point(point):
 						intrusions += 1
+		if farm:
+			var at := Vector2(tip.x,tip.z)
+			for other: Vector2 in farm_radii:
+				aisle = minf(aisle, at.distance_to(other)-sqrt(radius_sq)-farm_radii[other])
+			farm_radii[at] = sqrt(radius_sq)
+			check(action != null and action.position.distance_to(tree.position)<.01,"Fruit at trunk "+str(at))
 		# Include the solid pick_fruit action in the same query as the streamed crown.
 		var ray := PhysicsRayQueryParameters3D.create(tip+Vector3.UP,tip-Vector3.UP*.15,apache.FLIGHT_MASK)
 		for focus: Vector3 in [tip,Vector3.ZERO,tip]:
@@ -255,6 +273,8 @@ func _check_orchards(world: World, actor: Hiker) -> void:
 				check(false,"Expected streamed crown at %s, got %s"%[tip,hit.get("collider")])
 	apache._trees.clear()
 	print("SOUTH_ORCHARDS trees=",trees.size()," intrusions=",intrusions," max_tip_gap=",max_gap)
+	print("VALLEY_ORCHARDS trees=",farm_radii.size()," minimum_clearance=",aisle)
+	check(farm_radii.size()==30 and aisle>.9,"Both farms keep open paths between the mature crowns")
 	for i in Roads.STOPS.size():
 		check(trees.has(Vector2i(i,-1)) and trees.has(Vector2i(i,1)), "Fruit on each side of "+Sites.KEYS[i])
 	check(intrusions==0,"Roadside fruit is outside the lodges")

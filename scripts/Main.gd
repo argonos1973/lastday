@@ -2176,9 +2176,7 @@ func _tick_drink_hold(delta: float) -> void:
 				_done_actor.cancel_active_action(false)
 
 func _tick_world_actions(delta: float) -> void:
-	# Rain moistens the soil: planted crops grow faster while it rains. The
-	# dedicated server has no weather feed (hud == null) and stays at 1.0 —
-	# crop growth is client-driven anyway (harvest is initiated locally).
+	# The dedicated server tracks the same wet intervals without visual nodes.
 	var rain_rate := GameConst.CROP_MOIST_GROWTH if float(_weather_target.get("rain", 0.0)) > GameConst.CROP_RAIN_MIN else 1.0
 	for action in get_tree().get_nodes_in_group(WorldActionScript.TICK_GROUP):
 		if not action.is_queued_for_deletion() and world_actions_by_id.get(action.action_id) == action:
@@ -2378,6 +2376,12 @@ func _tick_weather(delta: float) -> void:
 	var rain_amount: float = weather.rain
 	var snow_amount: float = weather.snow
 	var storm: bool = weather.storm
+	if net != null and net.is_dedicated_server and not _planted_crops.is_empty():
+		var was_raining := float(_weather_target.get("rain", 0.0)) > GameConst.CROP_RAIN_MIN
+		if was_raining or rain_amount > GameConst.CROP_RAIN_MIN:
+			var now := Time.get_unix_time_from_system()
+			for crop: Dictionary in _planted_crops:
+				GameConst.advance_crop(crop, now, was_raining)
 	_weather_target = weather
 	if rain_amount > 1.0:
 		_extinguish_fires_in_rain(weather_elapsed)
@@ -4971,27 +4975,17 @@ func _net_sync_world_state(depleted_ids: Array, dropped_items: Array, campfires:
 	# Apply open door states
 	_pending_open_doors = open_doors.duplicate()
 	_apply_pending_doors()
-	for crop in planted_crops:
-		var cpos_raw = crop.get("pos", [0.0, 0.0, 0.0])
-		var cpos: Vector3
-		if cpos_raw is Array:
-			cpos = Vector3(float(cpos_raw[0]), float(cpos_raw[1]), float(cpos_raw[2]))
-		else:
-			cpos = cpos_raw
-		var crop_growth := float(crop.get("growth", 0.0))
-		var crop_watered := float(crop.get("watered_until", 0.0))
-		var crop_state := str(crop.get("crop_state", "planted"))
-		var crop_ready := float(crop.get("ready_unix", 0.0))
-		if crop_state == "planted":
-			var elapsed := maxf(0.0, Time.get_unix_time_from_system() - float(crop.get("updated_unix", crop.get("saved_unix", Time.get_unix_time_from_system()))))
-			var moist_secs := clampf(crop_watered - float(crop.get("updated_unix", crop.get("saved_unix", 0.0))), 0.0, elapsed)
-			crop_growth += moist_secs * GameConst.CROP_MOIST_GROWTH + (elapsed - moist_secs)
-			if crop_growth >= 450.0:
-				crop_state = "ready"
-				crop_ready = Time.get_unix_time_from_system() - maxf(0.0, crop_growth - 450.0)
-		if crop_state == "ready" and crop_ready > 0.0 and Time.get_unix_time_from_system() - crop_ready >= GameConst.CROP_ROT_SECONDS:
-			crop_state = "rotten"
-		_plant_crop(cpos, crop_state, crop_growth, str(crop.get("id", "")), crop_watered, crop_ready)
+	for crop: Dictionary in planted_crops:
+		var pos := _entry_position(crop)
+		if not pos.is_finite():
+			continue
+		var plot := crop.duplicate()
+		GameConst.advance_crop(plot, _regrowth_now())
+		# WorldAction compares deadlines with the local clock, like fruit trees.
+		var watered := float(plot.get("watered_until", 0.0))
+		_plant_crop(pos, plot.crop_state, float(plot.get("growth", 0.0)), str(plot.get("id", "")),
+			watered - _regrowth_clock_offset if watered > 0.0 else 0.0,
+			plot.ready_unix - _regrowth_clock_offset if plot.ready_unix > 0.0 else 0.0)
 
 func _apply_pending_doors() -> void:
 	if _pending_open_doors.is_empty():
@@ -5040,6 +5034,12 @@ func _pickup_within_reach(action_id: String, sender: int) -> bool:
 	# Some legacy map actions only exist on clients. A static id is not an
 	# exemption when the server knows the position (including JSON drops).
 	var action = world_actions_by_id.get(action_id)
+	if action_id.begins_with("crop_"):
+		# A dedicated world keeps the sowing point, not a farm_plot body.
+		for crop: Dictionary in _planted_crops:
+			if crop.id == action_id:
+				return _sender_within(sender, _entry_position(crop), 8.0)
+		return false
 	if action_id.begins_with("fell_tree_"):
 		# Remote axes can only target a real harvestable trunk. The separate
 		# cannon path can also bring down fruit trees and ornamental conifers.
@@ -11215,7 +11215,7 @@ func _create_fruit_trees() -> void:
 		south_placed += 1
 	SouthValley.plant_groves(self)
 
-func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0, pruned := false) -> void:
+func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0, pruned := false, orchard := false) -> void:
 	var surveyed := (west_terrain != null and WestTerrain.contains(pos)) \
 		or (north_terrain != null and NorthTerrain.contains(pos)) \
 		or (south_terrain != null and SouthTerrain.contains(pos))
@@ -11250,10 +11250,13 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0, pruned := false
 	var spawned := false
 	if not is_ded:
 		var model_scale := Vector3.ONE * tree_scale
-		if pruned:
+		if pruned or orchard:
+			# Fit the valley rows to their existing flight profile. Only the
+			# roadside trees use the shorter solid trunk and lower flight hull.
 			var bounds: Vector2 = FRUIT_TREE_BOUNDS[model_idx]
 			var width := FlightTrees.FRUIT_RADIUS * profile_scale / bounds.x
-			model_scale = Vector3(width, tree_scale / bounds.y, width)
+			var height: float = FlightTrees.TOP[FlightTrees.FRUIT] * profile_scale / bounds.y
+			model_scale = Vector3(width, height, width)
 		spawned = _try_instance_external_scene([model_path], visual_name, pos, model_scale, Vector3(0, _visual_rng.randf_range(0, 360), 0), true, 0.0)
 		if not spawned:
 			return
@@ -11265,10 +11268,12 @@ func _create_fruit_tree(pos: Vector3, fruit_type_index: int = 0, pruned := false
 		_remove_collision_from_node(tree_node)
 		# Darken materials so they don't look too bright
 		_darken_materials_recursive(tree_node, 0.6)
-		# Apply same optimizations as regular forest trees
-		if pos.length() > 15.0:
-			_set_shadow_casting_off_recursive(tree_node)
-		_set_visibility_range_recursive(tree_node, 180.0)
+		if orchard:
+			SouthValley.fit_canopy(tree_node, fruit_type_name)
+		else:
+			if pos.length() > 15.0:
+				_set_shadow_casting_off_recursive(tree_node)
+			_set_visibility_range_recursive(tree_node, 180.0)
 	# Register as repeatable pick_fruit action — fruit can be harvested periodically
 	var display := "Naranjo" if fruit_type_name == "Naranja" else "Higuera"
 	# This box is solid too. Keep its upper corners inside even a 3 m pruned crown.
@@ -12850,30 +12855,76 @@ func _plant_crop(pos: Vector3, crop_state := "planted", growth := 0.0, crop_id :
 	_planted_crops.append({"id": id, "pos": pos, "crop_state": crop_state, "growth": growth, "updated_unix": Time.get_unix_time_from_system(), "watered_until": watered_until, "ready_unix": ready_unix})
 	if net != null and net.is_dedicated_server:
 		return id
+	# The seed pouch sits 2 cm above ground. Only snap the interaction box:
+	# the original Y is part of the persistent ID used by all later RPCs.
 	pos.y = _get_exact_ground_y(pos.x, pos.z, pos.y + 0.5)
-	_planted_crops.back()["pos"] = pos
 	var action = _create_world_action(id, "farm_plot", "Huerto", pos, Vector3(1.9, 0.16, 1.9), Color(0.20, 0.12, 0.055), true, false)
 	action.set_meta("crop_id", id)
-	action.grow_time = 450.0
+	action.grow_time = GameConst.CROP_GROW_SECONDS
 	if watered_until > 0.0:
 		action.set_meta("watered_until", watered_until)
 	if ready_unix > 0.0:
 		action.set_meta("ready_unix", ready_unix)
 	action.set_crop_state(crop_state, growth)
+	_refresh_plot_grass(pos)
 	return id
 
 func _remove_crop(crop_id: String) -> void:
 	for i in range(_planted_crops.size() - 1, -1, -1):
 		if str(_planted_crops[i].get("id", "")) == crop_id:
+			var pos := _entry_position(_planted_crops[i])
 			_planted_crops.remove_at(i)
+			if pos.is_finite() and (net == null or not net.is_dedicated_server):
+				_refresh_plot_grass(pos)
 	var action = world_actions_by_id.get(crop_id)
 	if action != null and is_instance_valid(action):
 		action.queue_free()
 		world_actions_by_id.erase(crop_id)
 
-func _net_notify_crop_state(action, tag: String) -> void:
-	if net != null and net.is_connected and not net.is_host:
-		net.world_action_completed.rpc_id(1, "", [], tag, action.position)
+func _apply_crop_change(id: String, tag: String) -> Vector3:
+	# The dedicated server only has the record. Both the farmer and spectators
+	# also update the existing bed, clearing the previous planting's timers.
+	for crop: Dictionary in _planted_crops:
+		if str(crop.get("id", "")) != id:
+			continue
+		var plot: WorldAction = world_actions_by_id.get(id)
+		var now := Time.get_unix_time_from_system()
+		if tag == "crop_watered":
+			if is_instance_valid(plot):
+				crop.growth = plot.growth
+				crop.updated_unix = now
+			else:
+				GameConst.advance_crop(crop, now, float(_weather_target.get("rain", 0.0)) > GameConst.CROP_RAIN_MIN)
+			crop.watered_until = now + GameConst.CROP_WATER_SECONDS
+			if is_instance_valid(plot):
+				plot.water_crop(crop.watered_until)
+		else:
+			crop.crop_state = "empty" if tag == "crop_harvested" else "planted"
+			crop.growth = 0.0
+			crop.updated_unix = now
+			crop.watered_until = 0.0
+			crop.ready_unix = 0.0
+			if is_instance_valid(plot):
+				plot.remove_meta("watered_until")
+				plot.remove_meta("ready_unix")
+				plot.set_crop_state(crop.crop_state)
+		return _entry_position(crop)
+	return Vector3.INF
+
+func _commit_crop_change(crop_id: String, tag: String) -> void:
+	var origin := _apply_crop_change(crop_id, tag)
+	if not origin.is_finite():
+		return
+	_save_world_change_silent()
+	_send_crop_change("", tag, origin)
+
+func _send_crop_change(seed_id: String, tag: String, origin: Vector3) -> void:
+	if net == null or not net.is_connected or net.peer == null:
+		return
+	if net.is_host:
+		net.world_action_completed.rpc(seed_id, [], tag, origin)
+	else:
+		net.world_action_completed.rpc_id(1, seed_id, [], tag, origin)
 #endregion
 
 func _create_loose_survival_pickups() -> void:
@@ -14434,7 +14485,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 	var check_sender: bool = net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id()
 	if check_sender:
 		if spawns.size() > 16 or _is_ground_forage(action_id) or action_id.begins_with("fell_tree_") \
-				or action_id.begins_with(NorthSites.VEIN_PREFIX) or extra_visual == "tree_remains":
+				or action_id.begins_with("crop_") or action_id.begins_with(NorthSites.VEIN_PREFIX) or extra_visual == "tree_remains":
 			return false # Only the authority can create a harvest.
 		if _is_site_supply(action_id):
 			# Taking stock goes through item_picked_up. Cutting a garment
@@ -14472,9 +14523,25 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 	# Una accion reservada por otro peer no puede completarla este sender:
 	# cierra la carrera de doble recoleccion para talar/construir/desmontar,
 	# que commitean por esta RPC y no por item_picked_up.
-	if check_sender and not action_id.is_empty() and _pickup_claims.has(action_id) \
-			and int(_pickup_claims[action_id]) != sender_id:
+	var crop_change := extra_visual in ["crop_watered", "crop_harvested", "crop_replanted"]
+	if (crop_change or extra_visual == "planted_crop") and not extra_pos.is_finite():
 		return false
+	var target_id := _crop_id_for_pos(extra_pos) if crop_change else action_id
+	if check_sender and not target_id.is_empty() and _pickup_claims.has(target_id) \
+			and int(_pickup_claims[target_id]) != sender_id:
+		return false
+	# The plot is reusable. An update must not consume an action or spawn
+	# drops, and only an existing plot can be relayed to other players.
+	if crop_change:
+		if not action_id.is_empty() or not spawns.is_empty():
+			return false
+		if check_sender and (_pickup_claims.get(target_id) != sender_id or _pickup_claim_until.get(target_id, 0) <= Time.get_ticks_msec()):
+			return false
+		if not _apply_crop_change(target_id, extra_visual).is_finite():
+			return false
+		if check_sender:
+			_save_world_change_silent()
+		return true
 	if net != null and net.is_dedicated_server:
 		if not action_id.is_empty() and not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
@@ -14483,45 +14550,6 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 			if s.is_empty():
 				continue
 			_track_dropped_item(s)
-		if extra_visual == "planted_crop" and extra_pos != Vector3.ZERO:
-			var crop_id_srv := _crop_id_for_pos(extra_pos)
-			var crop_found := false
-			for c in _planted_crops:
-				if str(c.get("id", "")) == crop_id_srv:
-					crop_found = true
-			if not crop_found:
-				_planted_crops.append({"id": crop_id_srv, "pos": [extra_pos.x, extra_pos.y, extra_pos.z], "crop_state": "planted", "growth": 0.0, "updated_unix": Time.get_unix_time_from_system(), "ready_unix": 0.0})
-		if action_id.begins_with("crop_"):
-			_remove_crop(action_id)
-	# Crop plot state changes ride world_action_completed with an empty
-	# action_id so nothing gets depleted; they just update the tracked entry
-	# and the local farm_plot action (server + relayed clients).
-	if extra_visual == "planted_crop" and extra_pos != Vector3.ZERO and (net == null or not net.is_dedicated_server):
-		_plant_crop(extra_pos)
-	if extra_visual == "crop_watered" and extra_pos != Vector3.ZERO:
-		var wc_id := _crop_id_for_pos(extra_pos)
-		var wc_until: float = Time.get_unix_time_from_system() + GameConst.CROP_WATER_SECONDS
-		for c in _planted_crops:
-			if str(c.get("id", "")) == wc_id:
-				c["watered_until"] = wc_until
-		var wc_action = world_actions_by_id.get(wc_id)
-		if wc_action != null and is_instance_valid(wc_action):
-			wc_action.set_meta("watered_until", wc_until)
-	if (extra_visual == "crop_harvested" or extra_visual == "crop_replanted") and extra_pos != Vector3.ZERO:
-		var cs_id := _crop_id_for_pos(extra_pos)
-		var cs_state := "empty" if extra_visual == "crop_harvested" else "planted"
-		for c in _planted_crops:
-			if str(c.get("id", "")) == cs_id:
-				c["crop_state"] = cs_state
-				c["growth"] = 0.0
-				c["updated_unix"] = Time.get_unix_time_from_system()
-				c["watered_until"] = 0.0
-				c["ready_unix"] = 0.0
-		var cs_action = world_actions_by_id.get(cs_id)
-		if cs_action != null and is_instance_valid(cs_action):
-			cs_action.remove_meta("watered_until")
-			cs_action.remove_meta("ready_unix")
-			cs_action.set_crop_state(cs_state, 0.0)
 	if not action_id.is_empty():
 		if not is_action_depleted(action_id):
 			_depleted_action_ids.append(action_id)
@@ -14573,6 +14601,8 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 		_build_player_cabin(extra_pos)
 	elif extra_visual == "planted_crop":
 		_plant_crop(extra_pos)
+		if check_sender:
+			_save_world_change_silent()
 	return true
 
 # Normalize a client-supplied spawn dict into a safe dropped-item entry;
@@ -15434,7 +15464,7 @@ func _execute_world_action(action, actor) -> void:
 			actor.notice.emit(GameLang.t("Recoges una mochila pequena. Puedes cargar mas.", "You pick up a small backpack. You can carry more."))
 			_commit_pickup(action)
 		"farm_plot":
-			_handle_farm_plot(action, actor)
+			await _handle_farm_plot(action, actor)
 		"pick_fruit":
 			_play_actor_action(actor, "pick_fruit", 3.0)
 			actor.notice.emit(GameLang.t("Recolectando fruta...", "Gathering fruit..."))
@@ -15584,8 +15614,7 @@ func _execute_world_action(action, actor) -> void:
 				actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_s.item_name))
 			actor.notice.emit(GameLang.t("Plantas las semillas. La cosecha estara lista en unos minutos.", "You plant the seeds. The harvest will be ready in a few minutes."))
 			_save_world_change_silent()
-			if net != null and net.is_connected and not net.is_host:
-				net.world_action_completed.rpc_id(1, action.action_id, [], "planted_crop", planted_pos)
+			_send_crop_change(action.action_id, "planted_crop", planted_pos)
 		"cut_log":
 			var held_l = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_l == null or (actor.has_method("has_axe_in_hand") and not actor.has_axe_in_hand()) or (not actor.has_method("has_axe_in_hand") and held_l.item_name != "Hacha"):
@@ -16335,13 +16364,8 @@ func _handle_farm_plot(action, actor) -> void:
 				actor.inventory.changed.emit()
 				if actor.has_method("_sync_held_item"):
 					actor._sync_held_item()
-				action.water_crop()
-				for c in _planted_crops:
-					if str(c.get("id", "")) == action.action_id:
-						c["watered_until"] = float(action.get_meta("watered_until", 0.0))
+				_commit_crop_change(action.action_id, "crop_watered")
 				actor.notice.emit(GameLang.t("Riegas el cultivo. La tierra humeda acelera el crecimiento.", "You water the crop. Moist soil speeds up growth."))
-				_save_world_change_silent()
-				_net_notify_crop_state(action, "crop_watered")
 				return
 			actor.notice.emit(GameLang.t("El cultivo aun esta creciendo.", "The crop is still growing."))
 		"ready":
@@ -16362,10 +16386,8 @@ func _handle_farm_plot(action, actor) -> void:
 				return
 			if randf() < 0.55:
 				actor.inventory.add_item(ItemScript.create("Semillas", "seed", 0.02, 1, 0.0))
-			action.set_crop_state("empty", 0.0)
+			_commit_crop_change(action.action_id, "crop_harvested")
 			actor.notice.emit(GameLang.t("Recolectas verduras y recuperas algunas semillas.", "You harvest vegetables and recover some seeds."))
-			_save_world_change_silent()
-			_net_notify_crop_state(action, "crop_harvested")
 		"rotten":
 			action.set_meta("farm_busy", true)
 			_play_actor_action(actor, "plant", 1.25)
@@ -16382,10 +16404,8 @@ func _handle_farm_plot(action, actor) -> void:
 				return
 			if randf() < 0.3:
 				actor.inventory.add_item(ItemScript.create("Semillas", "seed", 0.02, 1, 0.0))
-			action.set_crop_state("empty", 0.0)
+			_commit_crop_change(action.action_id, "crop_harvested")
 			actor.notice.emit(GameLang.t("El cultivo se habia podrido. Limpias el bancal.", "The crop had rotted. You clear the bed."))
-			_save_world_change_silent()
-			_net_notify_crop_state(action, "crop_harvested")
 		_:
 			if not actor.inventory.has_item_name("Azada") and not actor.inventory.has_item_name("Pala") and not actor.inventory.has_item_name("Azada de piedra"):
 				actor.notice.emit(GameLang.t("Necesitas una azada o una pala para preparar la tierra.", "You need a hoe or a shovel to prepare the soil."))
@@ -16419,10 +16439,8 @@ func _handle_farm_plot(action, actor) -> void:
 				_farm_held.reduce_durability(5.0)
 				if _farm_held.is_broken():
 					actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(_farm_held.item_name))
-			action.set_crop_state("planted", 0.0)
+			_commit_crop_change(action.action_id, "crop_replanted")
 			actor.notice.emit(GameLang.t("Plantas semillas. Vuelve cuando hayan crecido.", "You plant seeds. Come back when they have grown."))
-			_save_world_change_silent()
-			_net_notify_crop_state(action, "crop_replanted")
 
 func _build_player_cabin(origin: Vector3) -> void:
 	_create_static_box("PlayerCabinFloor", origin + Vector3(0, 0.02, 0), Vector3(4.4, 0.22, 3.4), Color(0.16, 0.10, 0.045))
@@ -23219,6 +23237,43 @@ class GrassBatch:
 var _grass_sources: Dictionary[int, GrassBatch] = {}
 var _grass_pool: Array[MultiMeshInstance3D] = []
 
+# Filter only at display time: planting must not change the scatter RNG or
+# erase the original shoots needed if a plot is removed or a batch streams out.
+func _plot_clearings(center: Vector3, radius: float) -> Array[Rect2]:
+	var holes: Array[Rect2] = []
+	var reach := radius + CoverSurface.PLOT_HALF
+	for crop: Dictionary in _planted_crops:
+		var p := _entry_position(crop)
+		if absf(p.x - center.x) <= reach and absf(p.z - center.z) <= reach:
+			holes.append(Rect2(Vector2(p.x,p.z), Vector2.ZERO).grow(CoverSurface.PLOT_HALF))
+	return holes
+
+func _refresh_plot_grass(pos: Vector3) -> void:
+	if is_instance_valid(_near_ground_cover):
+		_near_ground_cover.plot_changed(pos)
+	for index: int in _grass_candidates:
+		var node := _grass_batch_nodes[index]
+		if not is_instance_valid(node) or not _grass_sources.has(index):
+			continue
+		var delta: Vector3 = (_grass_batch_centers[index] - pos).abs()
+		if maxf(delta.x, delta.z) <= _grass_batch_radii[index] + CoverSurface.PLOT_HALF:
+			_fill_grass_batch(index, node.multimesh)
+
+func _fill_grass_batch(index: int, mm: MultiMesh) -> void:
+	var source := _grass_sources[index]
+	var holes := _plot_clearings(_grass_batch_centers[index], _grass_batch_radii[index])
+	mm.instance_count = source.transforms.size()
+	# Keep Godot's CPU transform cache for LOD swaps, without GPU readback.
+	var count := 0
+	for i in source.transforms.size():
+		var xf: Transform3D = source.transforms[i]
+		if not holes.is_empty() and CoverSurface.in_plot(holes, xf.origin):
+			continue
+		mm.set_instance_transform(count, xf)
+		mm.set_instance_color(count, source.colors[i])
+		count += 1
+	mm.visible_instance_count = -1 if count == mm.instance_count else count
+
 func _attach_grass_batch(index: int, mesh: Mesh) -> MultiMeshInstance3D:
 	var source := _grass_sources[index]
 	var node: MultiMeshInstance3D
@@ -23235,12 +23290,7 @@ func _attach_grass_batch(index: int, mesh: Mesh) -> MultiMeshInstance3D:
 	node.material_override = source.material
 	var mm := node.multimesh
 	mm.mesh = mesh
-	mm.instance_count = source.transforms.size()
-	# Keep Godot's CPU transform cache: setting only mm.buffer forces GPU
-	# readback when a later LOD swap recomputes the bounds.
-	for i in source.transforms.size():
-		mm.set_instance_transform(i, source.transforms[i])
-		mm.set_instance_color(i, source.colors[i])
+	_fill_grass_batch(index, mm)
 	if node.get_parent() == null:
 		add_child(node)
 	_grass_batch_nodes[index] = node

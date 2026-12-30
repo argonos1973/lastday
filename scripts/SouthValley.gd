@@ -20,7 +20,10 @@ const HOMES := [
 const HOLLOW_PEAKS := [Vector2i(-260,966), Vector2i(-216,1062)]
 const BARNS := [Vector3(-68,0,950), Vector3(87,0,1024)]
 const GROVES := [Vector2(-53,960), Vector2(33,1045)]
+const ROW_SPACING := 6.2
+const ORCHARD_RANGE := 320.0
 const HALF_WIDTH := 3.5
+const Heritage = preload("res://scripts/Heritage.gd")
 const Grade = preload("res://scripts/RouteGrade.gd")
 const DRIVES := [
 	[Vector2(-119,975), Vector2(-105,974), Vector2(-89,976), Vector2(-76,975), Vector2(-71,973), Vector2(-68,968), Vector2(-68,959)],
@@ -41,6 +44,7 @@ const RIDGES := [
 ]
 static var _paths: Array[PackedVector2Array] = []
 static var _segments := {}
+static var _canopy_material: ShaderMaterial
 const CELL := 24
 
 static func paths() -> Array[PackedVector2Array]:
@@ -111,9 +115,24 @@ static func plant_groves(world) -> void:
 			for col in 4:
 				if row*4+col == 5+i*4:
 					continue
-				var p := Vector3(start.x + col*6.2 + rng.randf_range(-.55,.55), 0,
+				var p := Vector3(start.x + col*ROW_SPACING + rng.randf_range(-.55,.55), 0,
 					start.y + row*6.5 + rng.randf_range(-.55,.55))
-				world._create_fruit_tree(p, (i + (row >> 1)) % 2)
+				world._create_fruit_tree(p, (i + (row >> 1)) % 2, false, true)
+
+static func fit_canopy(tree: Node3D, kind: String) -> void:
+	# Mesh simplification strips individual leaves long before the tree is
+	# out of view. Switch the entire specimen together, including its top.
+	var parts := tree.find_children("*", "MeshInstance3D", true, false)
+	var far := Heritage.place(tree, "huerta", "Naranjo" if kind == "Naranja" else "Higuera", Vector3.ZERO, ORCHARD_RANGE)
+	if _canopy_material == null:
+		_canopy_material = ShaderMaterial.new()
+		_canopy_material.shader = load("res://shaders/orchard_crown.gdshader")
+		_canopy_material.set_shader_parameter("foliage", far.get_active_material(0).albedo_texture)
+	far.material_override = _canopy_material
+	far.visibility_range_begin = 20
+	far.visibility_range_begin_margin = 2
+	for part: MeshInstance3D in parts:
+		part.visibility_parent = part.get_path_to(far)
 
 static func build_farms(world) -> void:
 	# Keep all decorative draws local so existing pickup IDs and layouts survive.
@@ -125,6 +144,11 @@ static func build_farms(world) -> void:
 		world._create_house(h.pos, h.label, h.id, h.w, h.d, h.h)
 		await world.get_tree().process_frame
 		world._create_barn(BARNS[i], "_Valley%d" % i)
+		# The Blender rows share the first tree's survey datum, not its jitter.
+		var origin := Vector3(GROVES[i].x, world.FOREST_PLANE_Y, GROVES[i].y)
+		Heritage.place(world, "huerta", "Caballones", origin, ORCHARD_RANGE, "OrchardRows%d" % i)
+		var tools := Vector3(-2.6, 0, 19.4) if i == 0 else Vector3(21.1, 0, 19.5)
+		Heritage.place(world, "huerta", "Recoleccion", origin + tools, 55.0, "OrchardTools%d" % i)
 	world._world_rng = original
 
 static func supplies(world, food: Array, gear: Array) -> void:

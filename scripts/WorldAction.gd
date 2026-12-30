@@ -26,7 +26,7 @@ var _mesh_instance: MeshInstance3D
 var _collision: CollisionShape3D
 var _marker_size := Vector3.ONE
 var _marker_color := Color.WHITE
-var _visual_children: Array[Node] = []
+var _farm_bed: MeshInstance3D
 
 const TICK_GROUP := &"ticking_world_actions"
 const TREE_GROUP := &"fell_tree_actions"
@@ -222,7 +222,9 @@ func mark_depleted() -> void:
 	collision_mask = 0
 	remove_from_group("interactable")
 	remove_from_group("world_actions")
-	_clear_visual_children()
+	if _farm_bed != null:
+		_farm_bed.queue_free()
+		_farm_bed = null
 	var swarm := get_node_or_null("FlySwarm")
 	if swarm != null:
 		swarm.queue_free()
@@ -246,24 +248,29 @@ func set_crop_state(state: String, new_growth := 0.0) -> void:
 func is_crop_watered() -> bool:
 	return action_type == "farm_plot" and Time.get_unix_time_from_system() < float(get_meta("watered_until", 0.0))
 
-func water_crop() -> void:
-	set_meta("watered_until", Time.get_unix_time_from_system() + GameConst.CROP_WATER_SECONDS)
+func water_crop(until := Time.get_unix_time_from_system() + GameConst.CROP_WATER_SECONDS) -> void:
+	set_meta("watered_until", until)
+	if _farm_bed != null:
+		_farm_bed.set_wet(is_crop_watered())
 
 func tick_growth(delta: float, moist_rate := 1.0) -> void:
+	var watered := is_crop_watered()
 	if action_type == "farm_plot" and action_state == "planted":
 		# Soil moisture: rain supplies moist_rate from Main; manual watering
 		# keeps its own window via the watered_until meta. They do not stack.
-		var rate := maxf(moist_rate, GameConst.CROP_MOIST_GROWTH if is_crop_watered() else 1.0)
-		var prev_stage := clampi(int(growth / maxf(grow_time, 1.0) * 3.0), 0, 2)
+		var rate := maxf(moist_rate, GameConst.CROP_MOIST_GROWTH if watered else 1.0)
+		var prev_stage := _crop_stage()
 		growth += delta * rate
 		if growth >= grow_time:
 			set_crop_state("ready", growth)
-		elif clampi(int(growth / maxf(grow_time, 1.0) * 3.0), 0, 2) != prev_stage:
+		elif _crop_stage() != prev_stage:
 			_update_crop_visual()
 	if action_type == "farm_plot" and action_state == "ready":
 		var ready_at := float(get_meta("ready_unix", Time.get_unix_time_from_system()))
 		if Time.get_unix_time_from_system() - ready_at >= GameConst.CROP_ROT_SECONDS:
 			set_crop_state("rotten")
+	if _farm_bed != null:
+		_farm_bed.set_wet(watered or moist_rate > 1.0)
 	if action_type == "wolf_meat_raw" or action_type == "deer_meat_raw" or action_type == "fox_meat_raw" or action_type == "bird_meat_raw":
 		if _rot_timer <= 0.0:
 			_rot_timer = 600.0
@@ -540,143 +547,32 @@ func _ensure_marker_mesh() -> void:
 	_mesh_instance.material_override = material
 	add_child(_mesh_instance)
 
-const FARM_BED_MODEL := "res://assets/models/props/farming/farm_plot.glb"
-
-func _update_crop_visual() -> void:
-	if action_type != "farm_plot":
-		return
-	_clear_visual_children()
-	# The tilled soil bed comes from Blender; hide any old fallback marker.
-	if _mesh_instance != null:
-		_mesh_instance.visible = false
-	_add_farm_bed()
+func _crop_stage() -> int:
 	match action_state:
 		"planted":
-			var stage := clampi(int(growth / maxf(grow_time, 1.0) * 3.0), 0, 2)
-			_add_crop_rows(stage)
+			return clampi(int(growth / maxf(grow_time, 1.0) * 3.0), 0, 2)
 		"ready":
-			_add_crop_rows(3)
+			return 3
 		"rotten":
-			_add_crop_rows(3)
-			_wither_crop_rows()
+			return 4
+	return -1
 
-func _add_farm_bed() -> void:
-	if not ResourceLoader.exists(FARM_BED_MODEL):
-		_ensure_marker_mesh()
-		_mesh_instance.visible = true
+func _update_crop_visual() -> void:
+	if action_type != "farm_plot" or depleted or OS.has_feature("dedicated_server"):
 		return
-	var scene := load(FARM_BED_MODEL) as PackedScene
-	if scene == null:
-		return
-	var bed := scene.instantiate()
-	bed.name = "FarmBed"
-	bed.scale = Vector3.ONE * 1.55
-	add_child(bed)
-	_visual_children.append(bed)
-	_fit_farm_bed_to_ground(bed)
-
-# Sample terrain once per plot; growth updates reuse the same ground profile.
-# Individual mesh instances are deformed, never the shared imported resource.
-var _farm_ground_grid: PackedFloat32Array = PackedFloat32Array()
-
-func _farm_ground_offset(x: float, z: float) -> float:
-	if _farm_ground_grid.is_empty():
-		var tree := get_tree()
-		var world: Node = tree.current_scene if tree != null else null
-		for j in 5:
-			for i in 5:
-				var point := to_global(Vector3(-1.0+i*.5, 0, -1.0+j*.5))
-				var height := global_position.y
-				# Analytic terrain height only — a raycast would pull verts up
-				# onto roofs/props standing over the plot and stretch the bed.
-				if world != null and world.has_method("_get_ground_height"):
-					height = world._get_ground_height(point)
-				_farm_ground_grid.append(height-global_position.y)
-	var gx := clampf((x+1.0)*2.0, 0.0, 3.999)
-	var gz := clampf((z+1.0)*2.0, 0.0, 3.999)
-	var ix := int(gx)
-	var iz := int(gz)
-	return lerpf(lerpf(_farm_ground_grid[iz*5+ix],_farm_ground_grid[iz*5+ix+1],gx-ix), lerpf(_farm_ground_grid[(iz+1)*5+ix],_farm_ground_grid[(iz+1)*5+ix+1],gx-ix),gz-iz)
-
-func _fit_farm_bed_to_ground(bed: Node3D) -> void:
-	for node in bed.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi.mesh == null: continue
-		var fitted := ArrayMesh.new()
-		var frame := global_transform.affine_inverse() * mi.global_transform
-		var inverse := frame.affine_inverse()
-		for surface in mi.mesh.get_surface_count():
-			var arrays := mi.mesh.surface_get_arrays(surface)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
-			for i in vertices.size():
-				var p := frame * vertices[i]
-				p.y += _farm_ground_offset(p.x,p.z)
-				vertices[i] = inverse * p
-			arrays[Mesh.ARRAY_VERTEX] = vertices
-			var material := mi.mesh.surface_get_material(surface)
-			if material is StandardMaterial3D and material.resource_name == "Cultivated_earth":
-				material = material.duplicate()
-				material.vertex_color_use_as_albedo = true
-				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				var colors := PackedColorArray()
-				for vertex in vertices:
-					var p := frame * vertex
-					var edge := .91-maxf(absf(p.x),absf(p.z))+.025*sin(p.x*33+p.z*21)
-					colors.append(Color(1,1,1,clampf(edge/.17,0,1)))
-				arrays[Mesh.ARRAY_COLOR] = colors
-			fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-			fitted.surface_set_material(surface,material)
-		mi.mesh = fitted
-
-func _add_crop_rows(stage: int) -> void:
-	var path := "res://assets/models/props/farming/crop_stage_%d.glb" % stage
-	if not ResourceLoader.exists(path):
-		return
-	var scene := load(path) as PackedScene
-	if scene == null:
-		return
-	# Repeatable per-plot variation: clients and growth stages keep the same
-	# planting positions without consuming the gameplay RNG.
-	var visual_rng := RandomNumberGenerator.new()
-	visual_rng.seed = hash(action_id)
-	# Roots sit inside the continuous Blender ridge (crest about 8 cm,
-	# scaled up with the bed). Three furrows hold a 3x3 planting grid.
-	var plant_idx := 0
-	for rx in [-0.527, 0.0, 0.527]:
-		for rz in [-0.52, 0.0, 0.52]:
-			var plant := scene.instantiate()
-			plant.name = "CropPlant_%d" % plant_idx
-			plant_idx += 1
-			plant.position = Vector3(rx + visual_rng.randf_range(-0.022, 0.022), 0.030, rz + visual_rng.randf_range(-0.030, 0.030))
-			plant.position.y += _farm_ground_offset(plant.position.x,plant.position.z)
-			plant.rotation.y = visual_rng.randf_range(-PI, PI)
-			plant.scale = Vector3.ONE * visual_rng.randf_range(1.45, 1.80)
-			add_child(plant)
-			_visual_children.append(plant)
-
-func _wither_crop_rows() -> void:
-	# Rotten crop: same mature plants, dried out brown.
-	var dead := StandardMaterial3D.new()
-	dead.albedo_color = Color(0.13, 0.085, 0.03)
-	dead.roughness = 1.0
-	var stack: Array = []
-	for child in _visual_children:
-		if is_instance_valid(child) and child.name.begins_with("CropPlant"):
-			stack.append(child)
-	while not stack.is_empty():
-		var node = stack.pop_back()
-		if node is MeshInstance3D:
-			node.material_override = dead
-			for si in range(node.mesh.get_surface_count() if node.mesh != null else 0):
-				node.set_surface_override_material(si, dead)
-		for child in node.get_children():
-			stack.append(child)
-
-func _clear_visual_children() -> void:
-	for child in _visual_children:
-		if is_instance_valid(child):
-			child.queue_free()
-	_visual_children.clear()
+	if _farm_bed == null:
+		var bed_script = load("res://scripts/FarmBed.gd")
+		if not ResourceLoader.exists(bed_script.PATH):
+			_ensure_marker_mesh()
+			_mesh_instance.visible = true
+			return
+		if _mesh_instance != null:
+			_mesh_instance.hide()
+		_farm_bed = bed_script.new()
+		add_child(_farm_bed)
+		_farm_bed.setup(get_parent())
+	_farm_bed.set_wet(is_crop_watered())
+	_farm_bed.set_stage(_crop_stage())
 
 func _is_clothing() -> bool:
 	if action_type == "pickup_item" and has_meta("item_type"):
