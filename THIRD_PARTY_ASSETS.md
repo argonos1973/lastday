@@ -11,7 +11,7 @@ tables to update the offline copy in `assets/models/credits.tres`.
 | Original | Creator | Game asset and changes |
 | --- | --- | --- |
 | [AH-64DJP with AGM-114K Hellfire](https://sketchfab.com/3d-models/ah-64djp-with-agm-114k-hellfire-ce66d8b260cc453db926138a3f9332ba) | [Jeyhun1985](https://sketchfab.com/Jeyhun1985) | `apache.glb`: separate main and tail rotors, articulated cannon, cockpit controls, tandem seats and instrument mount. |
-| [Ukrainian modified Humvee](https://sketchfab.com/3d-models/ukrainian-modified-humvee-e804fc759a744e4f9b96348713d5933a) | [42manako](https://sketchfab.com/42manako) | `humvee.glb`: baked bind pose, wheel and steering pivots, seats, driver controls and articulated roof gun. |
+| [Ukrainian modified Humvee](https://sketchfab.com/3d-models/ukrainian-modified-humvee-e804fc759a744e4f9b96348713d5933a) | [42manako](https://sketchfab.com/42manako) | `humvee.glb`: baked bind pose, wheel and steering pivots, seats, driver controls, unmarked paint, roof searchlight and articulated roof gun. |
 | [Jeep Willy - Wyend](https://sketchfab.com/3d-models/jeep-willy-wyend-dfdc3b3be30247b6a28beff6dc944f63) | [Francesco Coldesina](https://sketchfab.com/topfrank2013) | `jeep.glb`: simplified geometry, windscreen glazing, wheel and steering pivots, two front seats and rear bench. |
 | [Nissan 4x4](https://sketchfab.com/3d-models/nissan-4x4-9d39d85373e14f54a02b95f0e2852546) | [Gabee](https://sketchfab.com/Gabee) | `vega.glb`: extended cabin, second seat row, refitted axles, steering column, instruments and glazing. |
 | [Old Chevy van - Low poly model](https://sketchfab.com/3d-models/old-chevy-van-low-poly-model-09d718c9cf72401b8534d265a06a803f) | [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) | `senda.glb`: raised roof, sliding side door, axles, steering, instruments, glazing, new finish and removable camper interior. |
@@ -30,6 +30,20 @@ Gelliswick. Its enamel uses Poly Haven's Blue Metal Plate (CC0, below).
 `tools/blender/adapt_cessna.py` takes the linked original GLB, keeps the
 creator's licence and source in the `Airframe` extras, and separately
 produces the game's own piston engine audio loop.
+
+### Vehicle wrecks
+
+The seven shells in `tools/blender/sources/vehicle_wrecks.blend` adapt the
+Apache, Humvee, Jeep, Vega, Senda and Cessna credited above and the game's
+own ET-071. Each has reshaped panels, broken running gear or blades, removed
+glass, simplified geometry, scorched vertex colours and fire mounts.
+`tools/blender/export_vehicle_wrecks.py` keeps the source credits on the shells.
+
+- `wreck_steel.webp` combines [Rusty Metal 03](https://polyhaven.com/a/rusty_metal_03)
+  and [Burned Ground 01](https://polyhaven.com/a/burned_ground_01) (Poly Haven, CC0).
+- `wreck_fire.png` composites and recolours the two layers of Mikodrak's
+  [Fire FX - Burning Fire Animation](https://opengameart.org/content/fire-fx-burning-fire-animation)
+  (CC0) into a 40-frame atlas.
 
 ### Gelliswick refit
 

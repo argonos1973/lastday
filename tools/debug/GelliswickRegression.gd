@@ -11,6 +11,7 @@ var ship: Vessel
 var sailor: PlayerController
 var panel: Control
 var stairs := {}
+var outside_steps := {}
 var walked := 0
 var unsupported := []
 var one_rod_save := {}
@@ -47,8 +48,15 @@ func run() -> void:
 	ship.set_physics_process(false)
 	await physics_frame
 	await physics_frame
-	if not preview and "--deck-only" not in OS.get_cmdline_user_args():
-		await salinas_access(world)
+	var tender = world.east_boats[Vessel.TENDER_ID]
+	check(ship.towed_boat == tender and tender.get_meta("towed_by_large","") == ship.boat_id
+		and world.east_boats.eastlarge.towed_boat == world.east_boats.easttender
+		and tender.contains_hull(tender.position) and not tender.find_exit_position().is_empty(),
+		"Independent Gelliswick and Aurora tenders, both afloat with quay access")
+	if not preview:
+		tow_reload(world,tender)
+		if "--deck-only" not in OS.get_cmdline_user_args():
+			await salinas_access(world)
 	await vessel_trial(world)
 	world._scene_quitting = true
 	world._quit_final_sent = true
@@ -56,6 +64,22 @@ func run() -> void:
 	world.queue_free()
 	await process_frame
 	quit(int(errors>0))
+
+func tow_reload(world, tender) -> void:
+	var saved := {"east_boats": {}}
+	for boat in [ship,tender]:
+		saved.east_boats[boat.boat_id] = boat.save_state()
+	check(saved.east_boats[ship.boat_id].get("tow") == tender.boat_id, "Save records this particular tender")
+	ship.release_tow()
+	tender.position = Vector3(710,.065,4400)
+	SaveGameHooks.restore_boats(world, JSON.parse_string(JSON.stringify(saved)))
+	check(ship.towed_boat == tender and tender.position.distance_to(tender.mooring)<.05,
+		"JSON reload resolves the tow only after restoring the tender hull")
+	ship.release_tow()
+	saved.east_boats[ship.boat_id] = ship.save_state()
+	SaveGameHooks.restore_boats(world, JSON.parse_string(JSON.stringify(saved)))
+	check(not ship.is_towing() and not tender.has_meta("towed_by_large"), "A released line stays released on reload")
+	check(ship.tow_boat(tender), "Reattach after reload")
 
 func salinas_access(world: CoastWorld) -> void:
 	var landing := world.east_ground_hit(BOARD)
@@ -110,12 +134,16 @@ func salinas_access(world: CoastWorld) -> void:
 	check(skiff.contains_hull(skiff.position) and not skiff.find_exit_position().is_empty(),
 		"The beach rowboat can use the vacated Salinas berth")
 	check_fleet_reload(world,skiff,beach,home)
+	var tender = world.east_boats[Vessel.TENDER_ID]
+	check(not ship.is_towing() and not tender.has_meta("towed_by_large") and tender.position.distance_to(tender.mooring)<.05,
+		"Reloading at East Pier cannot pull a tender left four kilometres away at Salinas")
 	ship.transform = home
 	skiff.position = home.origin - ship.global_basis.x*(ship.hull_contact_radius()+skiff.hull_contact_radius()-.1)
 	skiff._resolve_hull_contacts(.05)
 	check(skiff._contacts_clear(skiff.position,skiff.rotation.y), "The fenders separate the two hulls")
 	check_fleet_reload(world,skiff,beach,home)
 	skiff.transform = beach
+	check(not ship.is_towing() and ship.tow_boat(tender), "Returning to Salinas requires an explicit new line")
 	var road: Vector3 = SOUTH.Roads.BEACH[-1]
 	actor.position = road+Vector3.UP*.2
 	var path := [Vector3(493,0,4708),Vector3(503,0,4708),Vector3(522,0,4708),BOARD,
@@ -195,9 +223,15 @@ func vessel_trial(world: CoastWorld) -> void:
 		and not ship.is_sheltered(gate), "Board on foot at the port ladder instead of teleporting to the wheel")
 	if not gate.is_finite():
 		return
+	await shot("03-embarque", PI, -12)
+	check(not sailor._deck_first_person and sailor.third_person_model.visible and
+		sailor.camera.global_position.distance_to(sailor.global_position) > 3.0,
+		"F opens behind a visible sailor, not at eye height")
+	await deck_rest("03-descanso")
+	if not await tender_trial(world): return
 	operate("stand")
 	operate("anchor_up")
-	check(not ship.is_at_helm(1) and ship.anchored and not ship.can_sleep(1), "No helm, anchor or sleep from the boarding ladder")
+	check(not ship.is_at_helm(1) and ship.anchored and not ship.can_sleep(1), "No helm, anchor or bunk from the boarding ladder")
 	check(not ship.take_rod(1,0) and not ship.take_rod(1,1), "No taking rods from the ladder")
 	check(not ship.take_glasses(1,0) and not ship.take_glasses(1,1) and not ship.use_galley(1),
 		"No taking binoculars or cooking from the ladder")
@@ -206,8 +240,26 @@ func vessel_trial(world: CoastWorld) -> void:
 		"Cast out from the working deck, not through a bulkhead")
 	for side in [1.0,-1.0]:
 		var aft := Vector3(side*5.36,Deck.DECK,Deck.GATE_Z)
-		if not walk_aboard([aft,Vector3(aft.x,Deck.DECK,9.8),aft]): return
+		var path := [aft,Vector3(aft.x,2.1,9.70),Vector3(aft.x,4.1,12.88),
+			Vector3(side*3.78,4.1,12.88),Vector3(side*3.78,4.1,14.51),
+			Vector3(side*2.47,4.1,15.59),Vector3(side*1.54,4.1,16.47)]
+		if not walk_aboard(path): return
+		check(not ship.is_sheltered(feet()) and ship.deck_contains(feet()) and
+			ship.step_on_deck(feet(), Vector2(0,13.1)).z > 14.85, "Forecastle stairs and solid windlass")
+		if side > 0:
+			await shot("03-proa", .34, -18)
+			await deck_rest()
+		path.reverse()
+		if not walk_aboard(path): return
 		check(not ship.is_sheltered(feet()) and Deck.gate(feet()), "Walk the side deck back to the ladder")
+	var gallery := [Vector3(-2.18,2.1,-10.05),Vector3(-2.18,9.1,-3.48),Vector3(2.30,12.62,-3.48),
+		Vector3(2.30,12.62,-.45),Vector3(-1.23,12.62,-.45),Vector3(-1.23,12.62,8.44)]
+	if not walk_aboard(gallery): return
+	check(ship.deck_contains(feet()) and not ship.is_sheltered(feet()),"Reach the compass deck beside the mast")
+	await shot("03-observacion", PI-.43, -16)
+	await deck_rest("03-descanso-alto")
+	gallery.reverse()
+	if not walk_aboard(gallery + [Vector3(-5.36,Deck.DECK,Deck.GATE_Z)]): return
 	if not preview:
 		await swim_back()
 		if not ship.carries(1): return
@@ -220,6 +272,7 @@ func vessel_trial(world: CoastWorld) -> void:
 	if preview:
 		test_pace()
 	if not walk_aboard([Vector3(0,2.1,7.2)]): return
+	await deck_rest()
 	check(ship.is_sheltered(feet()) and not ship.can_sleep(1)
 		and ship.step_on_deck(Vector3(0,2.1,3),Vector2(5,3)).x < 1.01,
 		"Walk the length of the engine room without crossing the diesels or accessing a bunk overhead")
@@ -234,6 +287,11 @@ func vessel_trial(world: CoastWorld) -> void:
 		if not walk_aboard([Vector3(side*2.51,5.6,-3.15),Vector3(side*2.51,5.6,3.92)]): return
 		await shot("06-camarote" if side > 0 else "07-camarote", PI+side*.12, -14)
 		if not walk_aboard([Vector3(side*2.12,5.6,3.92),Vector3(side*2.12,5.6,7.72)]): return
+		if side > 0:
+			if not walk_aboard([Vector3(2.12,5.6,5.91),Vector3(0,5.6,5.91)]): return
+			await shot("06-pasillo", PI, -7)
+			await deck_rest()
+			if not walk_aboard([Vector3(-2.12,5.6,5.91), Vector3(2.12,5.6,5.91),Vector3(2.12,5.6,7.72)]): return
 		check(ship.can_sleep(1) and absf(ship.step_on_deck(feet(), Vector2(-side*3,7.72)).x)>1.45
 			and absf(ship.step_on_deck(feet(),Vector2(side*5,7.72)).x)<2.4, "Camarote: bed and partition are solid, aisle usable")
 		operate("cabin")
@@ -252,7 +310,7 @@ func vessel_trial(world: CoastWorld) -> void:
 	await shot("10-puente", PI, -7)
 	if not walk_aboard([Deck.HELM]): return
 	check(ship.is_sheltered(feet()) and not ship.can_sleep(1)
-		and ship.deck_camera_position(Vector3(1.8,7.2,6.3),Vector3(-2.4,7.2,6.3)).x > 1.17,
+		and ship.deck_camera_position(Vector3(1.8,7.2,7.72),Vector3(-2.4,7.2,7.72)).x > 1.17,
 		"Bridge is sheltered, no sleeping through floor; camera cannot enter the other cabin")
 	operate("lights_off")
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(ship.save_state()))
@@ -261,6 +319,8 @@ func vessel_trial(world: CoastWorld) -> void:
 	operate("stand")
 	check(ship.is_at_helm(1) and not sailor._boat_standing, "E at the wheel takes the helm")
 	if not ship.is_at_helm(1): return
+	await deck_rest()
+	operate("stand")
 	var port := ship.GameLang.t("babor", "port ladder")
 	var starboard := ship.GameLang.t("estribor", "starboard ladder")
 	check(port in ship.passenger_prompt(), "The helm identifies the port ladder at the home berth")
@@ -276,28 +336,36 @@ func vessel_trial(world: CoastWorld) -> void:
 			and "Weigh anchor" in panel.status.deck_controls[1], "English landing, anchor and motor controls")
 		ship.GameLang._cached = language
 	else:
+		var tender = world.east_boats[Vessel.TENDER_ID]
 		ship.position.z = 2*C.SALINAS_PIER.z-berth.z
+		tender.position.z += ship.position.z-berth.z
 		ship._physics_process(.31)
 		check(ship.contains_hull(ship.position) and starboard in ship.passenger_prompt()
 			and ship.to_local(ship.exit_position).x < 0, "The opposite face of Salinas uses the starboard ladder")
 		ship.position = berth
+		tender.position = tender.mooring
 		ship._physics_process(.31)
 	steer(Vector2.UP, 20)
 	check(ship.global_position.is_equal_approx(berth), "Anchor holds against throttle")
 	operate("anchor_up")
 	steer(Vector2.UP, 380)
+	var skiff = world.east_boats[Vessel.TENDER_ID]
+	check(ship.towed_boat == skiff and ship.to_local(skiff.position).z < -27.0
+		and skiff.contains_hull(skiff.position), "Tender follows the moving stern without penetrating the hull")
 	check(not ship.anchored and ship.speed > 6 and ship.position.x > berth.x+80
 		and ship.find_exit_position().is_empty() and port not in ship.passenger_prompt()
 		and starboard not in ship.passenger_prompt(), "Powered departure, no stale landing or distant exit")
 	operate("anchor_down")
 	check(not ship.anchored,"Cannot drop anchor at cruising speed")
+	check(not ship.transfer_tender(1) and ship.towed_boat == skiff,"No transfer at cruising speed")
 	if preview:
-		sailor._deck_first_person = false
-		sailor._rowing_view_dist = 9.0
+		await shot("12-remolque", PI, -10)
+		check(ship._tow_rope.is_visible_in_tree() and
+			sailor.camera.is_position_in_frustum(skiff.to_global(Vector3(0,0,-2.5))),
+			"The default helm view includes the stern of the moving tender")
 		await shot("12-navegacion", 2.28, -10)
 		check(ship._wake.emitting and ship._audio.has("diesel") and ship._audio.diesel.playing,
 			"Powered run emits a stern wake and diesel audio")
-		sailor._deck_first_person = true
 	steer(Vector2.ZERO, 120)
 	var course := ship.rotation.y
 	steer(Vector2.RIGHT, 100)
@@ -314,15 +382,92 @@ func vessel_trial(world: CoastWorld) -> void:
 	operate("anchor_down")
 	check(ship.position.distance_to(berth)<.65 and ship.anchored and not ship.find_exit_position().is_empty(),
 		"Reverse under power, stop and tie up alongside the same pier: "+str(ship.position))
+	check(ship.towed_boat == skiff and skiff.position.distance_to(ship.tender_abeam_position())<.15
+		and skiff.contains_hull(skiff.position), "Auxiliary clears the turn and returns with the trawler")
 	operate("stand")
 	if not walk_aboard([Vector3(0,5.6,-3.15),Vector3(2.91,5.6,-3.15),Vector3(2.91,2.1,-10.05),gate]): return
 	check(stairs.size()==28 and unsupported.is_empty(), "28 steps, %d supported walking samples; mismatches: %s" % [walked,unsupported.slice(0,4)])
+	check(outside_steps.size() == 59, "All 59 additional treads on both sides, gallery and compass deck: %d" % outside_steps.size())
 	operate("exit")
 	check(not ship.carries(1) and sailor.rowing_boat==null and world.get_sea_walk_depth_at(sailor.position) == 0
 		and ship.can_board_from(sailor.position), "Back on dry boards next to the ladder")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func tender_trial(world) -> bool:
+	var boat = world.east_boats[Vessel.TENDER_ID]
+	var other = world.east_boats.east6
+	var shore := ship.return_position
+	operate("tow_release")
+	check(not ship.is_towing() and not boat.has_meta("towed_by_large") and
+		(not preview or not ship._tow_rope.visible), "Y releases the boat and its line")
+	var home: Transform3D = other.transform
+	other.position = ship.to_global(Vector3(-9.6,0,-12))
+	var moored: Vector3 = boat.position
+	boat.position = Vector3(702,.065,4400)
+	other.reserved_by = 901
+	check(not ship.can_tow(other) and not ship.can_tow(boat), "Reject bot reservations and distant rowboats")
+	other.reserved_by = 0
+	other.occupant = 2
+	check(not ship.can_tow(other), "No line to an occupied rowboat")
+	other.occupant = 0
+	other.drift_velocity = Vector3.RIGHT
+	check(not ship.can_tow(other), "No line while the rowboat slides sideways after a hit")
+	other.drift_velocity = Vector3.ZERO
+	ship.yaw_rate = .22
+	check(not ship.can_tow(other), "No line while the stern swings across the berth")
+	ship.yaw_rate = 0
+	operate("tow_attach")
+	check(ship.towed_boat == other, "Y can moor a different nearby empty rowboat")
+	operate("tow_release")
+	other.transform = home
+	boat.position = moored
+	operate("tow_attach")
+	check(ship.towed_boat == boat and (not preview or ship._tow_rope.visible), "Y reattaches the auxiliary")
+	if not ship.is_towing(): return false
+	operate("tender")
+	boat._process(.016)
+	check(boat.occupant == 1 and sailor.rowing_boat == boat and not ship.carries(1) and not ship.is_towing()
+		and boat.return_position == shore, "Shift+J hands control to the rowing boat and casts off")
+	if boat.occupant != 1: return false
+	if preview:
+		for frame in 6:
+			boat._process(.016)
+			await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(output.path_join("03-auxiliar.png")) == OK, "Capture auxiliary")
+	operate("tender")
+	check(ship.carries(1) and sailor.rowing_boat == ship and sailor._boat_standing and not sailor._deck_first_person
+		and Deck.gate(feet()) and not boat.occupant and ship.return_position == shore,
+		"Shift+J returns on foot to the nearest ladder, retaining the original dry return")
+	operate("tow_attach")
+	return ship.carries(1) and ship.is_towing()
+
+func deck_rest(label := "") -> void:
+	var at := feet()
+	sailor.stats.sleep = 60
+	operate("deck_sleep")
+	check(ship.is_sleeping_aboard(1) and sailor.is_sleeping and not sailor.is_sleeping_on_bed
+		and ship.free_bunk() == 0 and not ship.is_at_helm(1), "D rests on this deck, not in a berth: " + str(at))
+	if not ship.is_sleeping_aboard(1): return
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(ship.rider_save_state(1)))
+	check(Vessel._saved_vector(saved.get("deck_rest")).distance_to(at) < .02,
+		"Saved deck rest includes exact level and footprint")
+	if preview:
+		sailor._physics_process_impl(.2)
+		check(is_equal_approx(sailor.stats.sleep,61.0), "Deck rest recovers at the ground rate")
+	if not label.is_empty():
+		await shot(label)
+	operate("wake")
+	check(sailor._boat_standing and not sailor.is_sleeping and at.distance_to(feet()) < .02
+		and ship.deck.supported(feet()), "D gets up at the same spot: " + str(feet()))
+	sailor.stats.sleep = 100
+
 func test_pace() -> void:
+	var audio := AudioSystem.new()
+	ship.world.add_child(audio)
+	audio.set_process(false)
+	audio.player = sailor
+	audio._create_players()
+	audio._load_footstep_audio()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	sailor._rowing_view_yaw = PI
 	sailor._last_forward_press_time = -1
@@ -331,17 +476,27 @@ func test_pace() -> void:
 	var before := feet()
 	sailor._physics_process_impl(.1)
 	var walk := feet().distance_to(before)*10
+	audio._update_footsteps(.1)
+	check(audio.footstep_player.playing and audio.footstep_player.stream == audio.walk_stream,
+		"Real deck displacement starts the walk recording despite zero world velocity")
 	var energy: float = sailor.stats.energy
 	Input.action_press("sprint")
 	before = feet()
 	sailor._last_forward_press_time = -1
 	sailor._physics_process_impl(.1)
 	var run_speed := feet().distance_to(before)*10
+	audio._update_footsteps(.1)
+	check(audio.footstep_player.playing and audio.footstep_player.stream == audio.run_stream
+		and not audio.water_footstep_player.playing, "Sprinting aboard switches to running, not water")
 	check(walk > 3.5 and run_speed > walk*1.5 and sailor.is_sprinting and sailor.stats.energy < energy,
 		"Walking and sprinting through the engine room at %.2f / %.2f m/s" % [walk,run_speed])
 	Input.action_release("sprint")
 	Input.action_release("move_forward")
 	ship.accept_input(1,sailor._boat_local_offset)
+	sailor._physics_process_impl(.1)
+	audio._update_footsteps(.1)
+	check(not audio.footstep_player.playing, "No footsteps while stopped aboard")
+	audio.free()
 
 func cook() -> void:
 	var fish := "Pez crudo"
@@ -425,7 +580,7 @@ func cast_aboard(slot: int) -> void:
 			seen = true
 			await shot("03-lance-%d"%slot, 0, -10)
 	Engine.time_scale = speed
-	sailor._deck_first_person = true
+	sailor._deck_first_person = false
 	var worn := 0
 	for entry in sailor._stored_back_items:
 		if entry is Dictionary and entry.get("type") == "tool_fishing" and entry.durability < entry.max_durability:
@@ -454,6 +609,7 @@ func steer(axis: Vector2, frames: int) -> void:
 	for i in frames:
 		ship.accept_input(1,axis)
 		ship.simulate(.05)
+		ship._update_tow(.05)
 		if preview: ship._process(.05)
 	ship._process(.016)
 
@@ -482,7 +638,13 @@ func walk_aboard(points: Array) -> bool:
 			ship._sync_passenger()
 			var next := feet()
 			if absf(next.y-p.y) > .15:
-				stairs[roundi((maxf(next.y,p.y)-Deck.DECK)*4)] = true
+				var top := next if next.y > p.y else p
+				if top.z > 9.7:
+					outside_steps[Vector2i(signi(roundi(top.x)),roundi(top.y*100))] = true
+				elif top.y > Deck.BRIDGE+.05 or (top.z < -4.2 and top.x < -1.0):
+					outside_steps[Vector2i(0,roundi(top.y*100))] = true
+				else:
+					stairs[roundi((top.y-Deck.DECK)*4)] = true
 			walked += 1
 			if not ship.deck.supported(next) or next.distance_to(ship.standing_offset(1))>.025 or absf(p.y-next.y)>.26:
 				unsupported.append(next)
@@ -498,10 +660,11 @@ func operate(action: String) -> void:
 	if preview:
 		var key := InputEventKey.new()
 		key.keycode = {"anchor_up":KEY_G,"anchor_down":KEY_G,"lights_on":KEY_L,"lights_off":KEY_L,
-			"stand":KEY_E,"cabin":KEY_B,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F,"galley":KEY_C}[action]
+			"stand":KEY_E,"cabin":KEY_B,"deck_sleep":KEY_D,"wake":KEY_D,"exit":KEY_F,"interact":KEY_F,"galley":KEY_C,
+			"tow_attach":KEY_Y,"tow_release":KEY_Y,"tender":KEY_J}[action]
 		key.physical_keycode = key.keycode
 		key.pressed = true
-		key.shift_pressed = key.keycode == KEY_L
+		key.shift_pressed = key.keycode in [KEY_L,KEY_J]
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		sailor._input(key)
 	else:
@@ -639,6 +802,7 @@ func shot(label: String, yaw := PI, pitch := 0.0) -> void:
 		if moving:
 			ship.accept_input(1,Vector2.UP)
 			ship.simulate(1.0/60.0)
+			ship._update_tow(1.0/60.0)
 		ship._process(1.0/60.0)
 		await RenderingServer.frame_post_draw
 	var ok := root.get_texture().get_image().save_png(output.path_join(label+".png"))

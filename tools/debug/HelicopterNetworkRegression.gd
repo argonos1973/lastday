@@ -122,12 +122,17 @@ func _run() -> void:
 func _exercise() -> void:
 	var server := _world("Server", true)
 	current_scene = server
-	var peer: ENetMultiplayerPeer = server.net.peer
-	peer.set_bind_ip("127.0.0.1")
-	if not check(peer.create_server(0, 2) == OK, "Dedicated loopback listener"):
-		return
-	server.multiplayer.multiplayer_peer = peer
-	var port := peer.host.get_local_port()
+	var port := 19088
+	if "--websocket" in OS.get_cmdline_user_args():
+		var ws := WebSocketMultiplayerPeer.new()
+		if not check(ws.create_server(port,"127.0.0.1")==OK,"Dedicated WebSocket listener"): return
+		server.net.peer = ws
+	else:
+		var peer: ENetMultiplayerPeer = server.net.peer
+		peer.set_bind_ip("127.0.0.1")
+		if not check(peer.create_server(0, 2) == OK, "Dedicated loopback listener"): return
+		port = peer.host.get_local_port()
+	server.multiplayer.multiplayer_peer = server.net.peer
 	var host := _spawn(server)
 	check(host._visual == null and host._linkage == null and host._readout == null, "Dedicated host has no flight deck")
 	var pilot := _world("Pilot", false)
@@ -146,6 +151,8 @@ func _exercise() -> void:
 	if not await until(func(): return host.occupant == id and local.occupant == id and pilot.player.rowing_boat == local, "Boarding seats the local character through RPC"):
 		return
 	check(server.piloted_aircraft(id) == host and proxy.position.is_equal_approx(host.pilot_position()), "Host seats registered proxy")
+	local.request_service("beam_on")
+	if not await until(func(): return host.searchlight and local.searchlight, "Pilot switches the landing light"): return
 	var observer := _world("Observer", false)
 	if not await _connect_peer(observer, server, port):
 		return
@@ -161,6 +168,8 @@ func _exercise() -> void:
 		return
 	check(other.health == host.health and other._damage_fx._stage == 1
 		and not is_instance_valid(host._damage_fx), "Late observer sees smoke, dedicated host creates no effects")
+	check(other._searchlight_mount.is_visible_in_tree() and host._searchlight_mount==null and host.save_state().searchlight,
+		"Late observer also sees the pilot's light; server keeps logical state only")
 	var select_view := InputEventKey.new()
 	select_view.physical_keycode = KEY_1
 	select_view.pressed = true
@@ -172,6 +181,7 @@ func _exercise() -> void:
 	var previous_seen: int = server.net.players[observer_id].last_seen
 	local.set_physics_process(false) # Prevent the pilot from masking a forged control.
 	other._request_seat.rpc_id(1, true)
+	other._request_service.rpc_id(1,"beam_off")
 	other._steer.rpc_id(1, Vector4.ONE)
 	other._request_seat.rpc_id(1, false)
 	await until(func(): return server.net.players[observer_id].last_seen > previous_seen, "Host processed requests from second peer")
@@ -182,6 +192,9 @@ func _exercise() -> void:
 	local.axes = Vector4(0, 0, 0, 1)
 	if not await until(func(): return host.position.y > 1.5 and local.position.y > 1 and other.position.y > 1, "Takeoff replicated to both clients", 6000):
 		return
+	check(host.searchlight and other.searchlight,"A passenger cannot switch off the pilot's light")
+	local.request_service("beam_off")
+	await until(func(): return not host.searchlight and not other._searchlight_mount.visible,"Pilot can turn it off in flight")
 	var hover_pose := local.rider_pose(pilot.player)
 	check(other.rider_pose(remote).left.distance_to(hover_pose.left) < .002, "Observer follows the collective on takeoff")
 	await process_frame
@@ -345,13 +358,15 @@ func _exercise() -> void:
 	if not await until(func(): return host.occupant == observer_id and other.position.y > 4,
 			"Take off with a damaged aircraft", 5500):
 		return
+	other.request_service("beam_on")
+	await until(func(): return other.searchlight,"New pilot can switch it on in flight")
 	var old_packet := [host._serial, host.global_transform, host.velocity, 0.0, 1.0, false,
 		observer_id, Vector3.ZERO, 0.0, host.health]
 	check(host.apply_hull_damage(999, 901) and not host.apply_hull_damage(999, 902),
 		"Bot finishes existing damage only once")
 	await until(func(): return other.destroyed and not other.landed, "Pilot sees loss of control in flight")
 	other._motion(old_packet)
-	check(other.destroyed, "Delayed snapshots cannot repair a wreck")
+	check(other.destroyed and not other.searchlight and not host.searchlight, "Delayed snapshots cannot repair or relight a wreck")
 	if not await until(func(): return host.landed and other.landed and not other.occupant,
 			"Host resolves the fall with client controls still held"):
 		return
@@ -367,7 +382,9 @@ func _exercise() -> void:
 		return
 	var late_view := _spawn(late)
 	await until(func(): return late_view.visible and late_view.destroyed, "Wreck reaches a late joiner")
-	check(not is_instance_valid(late_view._damage_fx._burst) and late_view.position.distance_to(host.position) < .02,
+	check(not is_instance_valid(late_view._damage_fx._burst) and late_view.position.distance_to(host.position) < .02
+		and not late_view._visual.is_visible_in_tree() and late_view._damage_fx._wreck.is_visible_in_tree()
+		and late_view._damage_fx._glow.is_visible_in_tree() and host._damage_fx==null,
 		"A late joiner gets the crash site without replaying the destruction")
 	await _exercise_fleet(server, observer, late)
 	var legacy_axes := Vector4(.4, -.3, .2, .1)
@@ -378,8 +395,11 @@ func _exercise() -> void:
 	# When several clients leave together, a second transport can already be
 	# closing while the server still has its aircraft subscription.
 	var departing: int = late.net.get_my_id()
-	peer.get_peer(departing).peer_disconnect()
-	check(not server.net.peer_alive(departing), "A closing ENet peer cannot receive an aircraft or player snapshot")
+	if server.net.peer is WebSocketMultiplayerPeer:
+		server.net.peer.get_peer(departing).close()
+	else:
+		server.net.peer.get_peer(departing).peer_disconnect()
+	check(not server.net.peer_alive(departing), "A closing peer cannot receive an aircraft or player snapshot")
 	await until(func(): return not host._subscribers.has(departing), "Final disconnect removes the subscription")
 
 func _exercise_fleet(server: Node, first: Node, second: Node) -> void:

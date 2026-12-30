@@ -174,7 +174,8 @@ for (const airfield of [base,plains]) {
   assert.equal(airfield.tents.length,2);
   assert.equal(new Set([airfield.tower,...airfield.tents].map(pt=>pt.join())).size,3,"tower and two supply tents");
 }
-assert.equal(plains.fuel.length,10);
+assert.equal(plains.fuel.length,5,"Ferrera, La Vega and three roadside fuel stops");
+assert.equal(new Set([...coastFeatures.fuel,...plains.fuel].map(p=>p.join())).size,9,"nine distinct fuel sites");
 assert.equal(plains.pumps.length,11);
 const village = plains.tejeras;
 assert.deepEqual(village.pos,[240,1972]);

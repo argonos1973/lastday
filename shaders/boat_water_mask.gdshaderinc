@@ -1,8 +1,8 @@
 // Match the launch's authored cross sections (coast_boatyard.hull). Cut only
 // inside the planking; the surrounding water still reaches the outside hull.
 uniform int boat_count = 0;
-uniform vec4 boat_rows[30];
-uniform float boat_kinds[10];
+uniform vec4 boat_rows[33];
+uniform float boat_kinds[11];
 
 // Negative inside a dry volume. Just outside it, the overhanging hull
 // screens part of the sky. Reuse the mask loop for this contact shading.

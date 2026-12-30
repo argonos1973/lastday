@@ -99,7 +99,7 @@ func _process(delta: float) -> void:
 		var frame := Engine.get_process_frames()
 		if int(_material.get_meta("boat_mask_frame", -1)) != frame:
 			_material.set_meta("boat_mask_frame", frame)
-			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"))
+			BoatMask.apply(_material, get_tree().get_nodes_in_group("water_boats"), true)
 	if open_sea and _material is ShaderMaterial:
 		sea_surface.wave_scale = Swell.configure(_material, get_tree().current_scene)
 		_wash.update(self,_material,sea_surface)

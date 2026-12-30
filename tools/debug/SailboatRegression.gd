@@ -797,7 +797,7 @@ func persistent_riders() -> void:
 	shirt.set_meta("clothing_color", Color(.25, .5, .75))
 	var cargo := [shirt.to_dict(), Item.create("Trapos", "resource", .05, 3).to_dict()]
 	for scenario: String in ["sloop-helm", "sloop-crew", "aurora-deck", "aurora-crew", "aurora-bunk",
-			"gelliswick-helm", "gelliswick-crew", "gelliswick-engine", "gelliswick-bunk"]:
+			"gelliswick-helm", "gelliswick-crew", "gelliswick-engine", "gelliswick-bunk", "gelliswick-rest"]:
 		var world := PersistentWorld.new()
 		root.add_child(world)
 		current_scene = world
@@ -838,6 +838,11 @@ func persistent_riders() -> void:
 				"A passenger walks independently without claiming an empty wheel")
 		elif scenario == "gelliswick-crew":
 			ship.crew_offsets[42] = ship.Deck.HELM
+		elif scenario == "gelliswick-rest":
+			ship.occupant_standing = true
+			ship._stand_offset = Vector3(-1.25,12.62,8.3)
+			ship.request_action(42, "deck_sleep")
+			check(ship.is_sleeping_aboard(42) and ship.free_bunk() == 0, "Server accepts a rest on the upper deck")
 		elif scenario == "gelliswick-engine":
 			ship.occupant_standing = true
 			ship._stand_offset = Vector3(0, ship.Deck.DECK, ship.Deck.HELM.z)
@@ -916,6 +921,9 @@ func persistent_riders() -> void:
 			await process_frame
 			check(world.restored_inventory.get(88) == JSON.parse_string(JSON.stringify(cargo)),
 				scenario + ": restart preserves the full inventory sent on reconnect")
+			if scenario == "gelliswick-rest":
+				check(ship.is_sleeping_aboard(88) and ship.wake_up(88) and ship.standing_offset(88).distance_to(local) < .01,
+					"Restored deck sleeper wakes at the same height, without reserving a cabin")
 			if scenario.ends_with("-bunk"):
 				check(ship.sleepers.has(88) and int(ship.sleepers[88].bunk) == 1,
 					"The restored bunk survives a server restart")
@@ -1350,6 +1358,9 @@ func network_trial() -> void:
 	net.is_host = server
 	net.is_connected = server
 	net.is_dedicated_server = server
+	# Main marks a pending join before loading the coast. This fixture opens
+	# the socket afterwards, but the boats still need to subscribe on connect.
+	world._mp_session = true
 	net.players.clear()
 	var counts := {"connected": 0, "gone": 0}
 	# A swimmer approaching Aurora starts alongside, not inside the keel.

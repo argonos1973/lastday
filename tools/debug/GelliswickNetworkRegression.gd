@@ -92,6 +92,17 @@ func serve(world: PersistentWorld) -> void:
 	if not await wait_for(func(): return ship.occupant != 0 and ship._crew_count() == 1, 30, "Two sailors aboard"): return
 	var first := ship.occupant
 	var second: int = ship.crew.filter(func(id): return id != 0).front()
+	var tender = world.east_boats[Vessel.TENDER_ID]
+	check(ship.towed_boat == tender and ship._tow_rope == null and tender.visual == null,
+		"Dedicated tow has no rope mesh or rendered skiff")
+	if not await wait_for(func(): return tender.occupant == second and not ship.carries(second), 9,
+			"Passenger transfers without taking the wheel"): return
+	check(not ship.is_towing() and world.server_proxies[second].position.distance_to(tender.position) < .1,
+		"No occupied tow or duplicate proxy")
+	if not await wait_for(func(): return ship.has_crew(second) and ship.is_sleeping_aboard(second), 8,
+			"Passenger returns to the ladder and rests on deck"): return
+	check(ship.occupant == first and ship.free_bunk() == 0 and ship.sleepers[second].bunk == -1,
+		"Skipper and berths undisturbed")
 	if not await wait_for(func(): return ship.rods_taken == 1, 22, "A single port rod is gone"): return
 	var a: Node3D = world.server_proxies[first]
 	var b: Node3D = world.server_proxies[second]
@@ -160,11 +171,14 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	net.is_connected = true
 	net.request_rowboat.rpc_id(1, "east:hello")
 	if not await wait_for(func(): return net.east_boat_states.has("east"), 6, "Coastal fleet"): return
-	check(not net.east_boat_states.has("eastfish"), "No fishing boat sent to a legacy subscriber")
+	check(not net.east_boat_states.has("eastfish") and not net.east_boat_states.has(Vessel.TENDER_ID),
+		"No fishing boat or auxiliary sent to a legacy subscriber")
 	net.connection_succeeded.emit()
 	if not await wait_for(func(): return ship._last_sequence >= 0 and (not mate or ship.occupant != 0), 10,
 			"Initial Gelliswick snapshot"): return
 	var id := ship.local_peer()
+	var tender = current_scene.east_boats[Vessel.TENDER_ID]
+	check(ship.towed_boat == tender and tender._last_sequence >= 0, "Joined both fishing hulls with one subscription")
 	if rejoin:
 		if not await wait_for(func(): return ship.has_crew(id) and sailor.rowing_boat == ship and sailor._boat_standing, 6,
 				"Rejoined on foot as crew"): return
@@ -185,9 +199,34 @@ func voyage(mate: bool, rejoin: bool) -> void:
 	sailor.is_jumping = false
 	ship.interact(sailor)
 	if not await wait_for(func(): return sailor.rowing_boat == ship and sailor._boat_standing, 5, "Board via ladder"): return
+	check(not sailor._deck_first_person, "Network boarding starts in third person")
 	if mate:
 		ship._remote_action("take_helm")
 		ship._remote_action("anchor_up")
+		await create_timer(.35).timeout
+		ship.deck_command("tender")
+		if not await wait_for(func(): return sailor.rowing_boat == tender and not ship.is_towing(), 4,
+				"Board the loose tender"): return
+		await create_timer(.4).timeout
+		ship.deck_command("tender")
+		if not await wait_for(func(): return ship.has_crew(id) and sailor.rowing_boat == ship and sailor._boat_standing, 4,
+				"Return to the crew, not the helm"): return
+		var gate := ship.standing_offset(id)
+		await create_timer(.35).timeout
+		ship.deck_command("deck_sleep")
+		if not await wait_for(func(): return sailor.is_sleeping and ship.is_towing(), 5,
+				"Skipper reattaches while crew rests on deck"): return
+		await create_timer(.4).timeout
+		ship.deck_command("wake")
+		if not await wait_for(func(): return sailor._boat_standing and not sailor.is_sleeping, 3, "Wake on deck"): return
+		check(gate.distance_to(ship.standing_offset(id)) < .03 and not sailor._deck_first_person, "Same footprint on wake")
+	else:
+		if not await wait_for(func(): return tender.occupant != 0 and not ship.is_towing(), 20,
+				"Skipper sees passenger board the auxiliary"): return
+		if not await wait_for(func(): return tender.occupant == 0 and not ship.sleepers.is_empty(), 6,
+				"Skipper sees the deck sleeper"): return
+		ship.deck_command("tow_attach")
+		if not await wait_for(func(): return ship.is_towing(), 4, "Skipper reattaches the same boat"): return
 	await ship._request_rod(sailor, 1)
 	check(sailor.get_held_item() == null and ship.rod_available(1), "Server refuses a rod request from the ladder")
 	var mark := ship.deck.rod_racks[0]+Vector3.BACK*1.04

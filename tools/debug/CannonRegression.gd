@@ -171,12 +171,28 @@ func _range(gun) -> void:
 	check(damage.is_ruined(name_) and wall.collision_layer==0 and damage.marks.is_empty(),
 		"Remaining hit collapses the wall without floating scars")
 	await _masonry(gun)
+	await _burst(gun)
 	check(world.TreeRegrowth.finish(world,id) and not world._felled_tree_positions.has(world._tree_mm_slot_key(tree)),
 		"Normal regrowth after a cannon hit")
 	if gun.road_vehicle:
 		check(gun.try_station(1) and gun.occupant==1 and not gun.gunner_id() and gun.try_exit(1),"Return to wheel and dismount")
 	else:
 		gun._return_to_parking()
+
+func _burst(gun) -> void:
+	# Half a second of held fire at the network input rate, dropping one update.
+	var before: int = gun.ammo
+	for tick in 30:
+		if tick % 4 == 0 and tick != 8:
+			gun.accept_gunner(1,Vector2(.86,.09),true)
+		gun.simulate(STEP)
+		await physics_frame
+	check(before-gun.ammo==4,gun.boat_id+": held fire keeps its cadence")
+	gun.accept_gunner(1,Vector2.ZERO,false)
+	for tick in 48:
+		gun.simulate(STEP)
+		await physics_frame
+	check(before-gun.ammo==4,gun.boat_id+": burst ends on release")
 
 func _masonry(gun) -> void:
 	# An oblique shot into a real bay, without bypassing the vehicle trigger,

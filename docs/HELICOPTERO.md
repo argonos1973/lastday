@@ -66,6 +66,11 @@ pueden impedir la salida o acortar la visita.
 | Desplazarse de lado | Q / E | Palanca izquierda en horizontal |
 | Girar | A / D | Palanca derecha en horizontal |
 | Subir / bajar | Espacio / Ctrl | Palanca derecha arriba / abajo |
+| Foco de b&uacute;squeda del ET-071 | L | &mdash; |
+
+En el **ET-071**, el piloto puede iluminar el suelo desde el morro, en vuelo
+o en tierra. El haz apunta hacia abajo y un poco hacia delante. Los pasajeros
+ven la luz pero no controlan el foco. El Apache no lleva este mando.
 
 Al soltar los mandos, el aparato frena y queda en vuelo estacionario.
 Para aterrizar, busca suelo seco y llano, reduce la velocidad y baja con
@@ -129,6 +134,9 @@ de Los Llanos `(-1440,2376)`, no los helipuertos.
 
 ## Humvee | Maletero y artillero
 
+- Al volante, **L** controla los faros y **May&uacute;s+L** el foco del techo.
+  Puedes usar uno, otro o los dos a la vez. El testigo de los faros es verde
+  y el del foco, azul. Camuflar el veh&iacute;culo apaga ambos.
 - **K** abre el [maletero](#carretera-y-camper) con el Humvee parado.
 - Sube con **F** junto a la puerta. **G** pasa del asiento a la torreta
   si est&aacute; libre. Si conduces, frena antes de dejar el
@@ -144,6 +152,12 @@ de Los Llanos `(-1440,2376)`, no los helipuertos.
   No toman un veh&iacute;culo con pasajeros, aunque el volante est&eacute; libre.
 
 ## Impactos y camuflaje
+
+Al destruirse, cada coche y aeronave deja sus propios restos, con chapa
+deformada, ruedas o palas rotas, fuego y humo. La explosi&oacute;n s&oacute;lo
+se produce una vez. Los restos siguen bloqueando el paso, pero ya no
+puedes subir. Al cargar la partida o entrar m&aacute;s tarde ver&aacute;s
+los restos sin repetir la explosi&oacute;n.
 
 El Humvee y el Apache disparan el mismo proyectil. Un disparo que derriba
 un &aacute;rbol deja **dos troncos** en el suelo. Si alguien lo estaba
@@ -266,7 +280,7 @@ Si se agota el combustible en vuelo, el helic&oacute;ptero desciende en
 autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado. El juego guarda por
 separado la posici&oacute;n segura, el estado, el combustible, la reserva
 y la tela de cada veh&iacute;culo, la munici&oacute;n de los Apache y
-Humvees, los faros, los maleteros y el estado de la camper.
+Humvees, los faros, los focos, los maleteros y el estado de la camper.
 
 ## Modelo y pruebas
 
@@ -297,6 +311,12 @@ Para la Cessna, pasa el GLB original de TonyWony a Blender con
 Los [cr&eacute;ditos y licencias](../THIRD_PARTY_ASSETS.md#vehicles) se
 pueden consultar tambi&eacute;n desde el engranaje del men&uacute; de inicio.
 
+`tools/blender/sources/vehicle_wrecks.blend` contiene siete carrocer&iacute;as
+y fuselajes ya deformados y los anclajes de las llamas. Cada anclaje
+`Fire_*` marca el origen y la escala del fuego; el primero sit&uacute;a
+tambi&eacute;n el humo y la luz. La colisi&oacute;n del casco y el identificador
+de red siguen perteneciendo al veh&iacute;culo original.
+
 Para regenerar la flota con Blender 4.2 y Godot 4.7, ejecuta desde la ra&iacute;z:
 
 ```sh
@@ -311,6 +331,8 @@ for model in apache humvee jeep vega senda; do
 done
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/create_vehicle_nets.py
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+  --python-exit-code 1 --python tools/blender/export_vehicle_wrecks.py
 "$GODOT" --headless --path . --import
 ```
 
@@ -343,6 +365,8 @@ carretera llevan los mapas de textura integrados en sus GLB.
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --websocket
 "$GODOT" --headless --path . --script tools/debug/HelicopterDamageRegression.gd
+"$GODOT" --headless --path . --script tools/debug/WreckRegression.gd
+"$GODOT" --path . --script tools/debug/WreckRegression.gd -- --preview-output="$PWD/build/tmp/wrecks"
 "$GODOT" --headless --path . --script tools/debug/HelicopterCollisionRegression.gd
 "$GODOT" --headless --path . --script tools/debug/HelicopterBotRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FrontierAccessRegression.gd

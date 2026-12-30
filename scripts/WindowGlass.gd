@@ -68,7 +68,7 @@ func _exit_tree() -> void:
 		_damage.glazing.erase(site)
 
 func near_shot(origin: Vector3, direction: Vector3, reach: float) -> bool:
-	if _shape.shape==null:
+	if collision_layer==0 or _shape.shape==null:
 		return false
 	var offset := global_position-origin
 	var along := clampf(offset.dot(direction),0,reach)
@@ -83,7 +83,7 @@ static func contact(hit: Dictionary, direction: Vector3) -> void:
 	if not body is WindowGlass and not body.has_meta(LINKS):
 		return
 	for glass: WindowGlass in ([body] if body is WindowGlass else body.get_meta(LINKS)):
-		if not is_instance_valid(glass) or glass.is_queued_for_deletion():
+		if not is_instance_valid(glass) or glass.is_queued_for_deletion() or glass.collision_layer==0:
 			continue
 		var pane := glass._find_pane(hit.position,direction,body==glass)
 		if pane.is_empty():

@@ -34,6 +34,8 @@ func run() -> void:
 	camera = Camera3D.new()
 	world.add_child(camera)
 	camera.make_current()
+	if not "--tyres-only" in OS.get_cmdline_user_args():
+		await _landing_light(world,actor)
 	for car: Truck in [world.Willys.new(),Truck.new(),CivilCar.new(true),CivilCar.new()]:
 		world._register_vehicle(car,world.ground_vehicles,car.vehicle_kind,PARK,0)
 		car.set_physics_process(false)
@@ -46,7 +48,8 @@ func run() -> void:
 				world.day_cycle.time_of_day = 23.
 				world.day_cycle._update_lighting()
 				await _lights(car,actor)
-			await _surfaces(world,car)
+			if not "--lights-only" in OS.get_cmdline_user_args():
+				await _surfaces(world,car)
 			check(car.try_exit(1),"Release "+car.vehicle_kind)
 		world.ground_vehicles.erase(car.vehicle_kind)
 		car.free()
@@ -74,6 +77,43 @@ func _luma() -> float:
 			total += picture.get_pixel(x,y).get_luminance()
 	return total / 24.
 
+func _landing_light(world: World, actor: Pilot) -> void:
+	world.day_cycle.time_of_day = 23.
+	world.day_cycle._update_lighting()
+	world._spawn_helicopter("rescue_helicopter",PARK,0)
+	var heli = world.helicopters.rescue_helicopter
+	heli.set_physics_process(false)
+	actor.position = heli.to_global(heli._exit_spots[0])
+	heli.interact(actor)
+	check(actor.rowing_boat == heli,"Board ET-071")
+	heli.landed = false
+	heli.position.y += 48
+	heli.rpm = 1
+	heli._attach_pilot()
+	camera.make_current()
+	camera.position = PARK+Vector3(18,32,12)
+	camera.look_at(PARK+Vector3(0,0,-16))
+	camera.fov = 47
+	await _frame("rescue_off")
+	var dark := _luma()
+	_key(actor,KEY_L)
+	await _frame("rescue_on")
+	var lit := _luma()
+	print("SEARCHLIGHT ET-071 off=",dark," on=",lit)
+	check(heli.searchlight and lit>dark+.065 and not heli.service(1,"fuel"),"L lights ground, not refuelling, in flight")
+	camera.position = PARK+Vector3(24,61,29)
+	camera.look_at(PARK+Vector3(0,27,-6))
+	camera.fov = 59
+	await _frame("rescue_aerial")
+	_key(actor,KEY_L)
+	check(not heli.searchlight,"Pilot extinguishes the spotlight")
+	heli.position.y -= 48
+	heli.landed = true
+	heli.rpm = 0
+	check(heli.try_exit(1),"Exit ET-071")
+	world.helicopters.clear()
+	heli.free()
+
 func _lights(car: Truck, actor: Pilot) -> void:
 	var tag := car.vehicle_kind
 	actor._boat_prompt_timer = 0
@@ -89,6 +129,15 @@ func _lights(car: Truck, actor: Pilot) -> void:
 	check(lenses.mesh!=null and lenses.get_aabb().end.z<-1.5 and lenses.get_aabb().size.x>.9,
 		"Front lenses only "+tag)
 	check(car._lamps.find_children("*","SpotLight3D",false,false).size()==2,"Two beams "+tag)
+	if tag=="humvee":
+		_view(car,Vector3(0,6,4),Vector3(1,0,-36),31)
+		await _frame("humvee_low")
+		var low := _luma()
+		_key(actor,KEY_L,true)
+		await _frame("humvee_high")
+		var high := _luma()
+		print("SEARCHLIGHT Humvee low=",low," both=",high)
+		check(car.headlights and car.searchlight and high>low+.04,"Shift+L adds a separate long-range beam")
 	actor.camera.make_current()
 	_key(actor,KEY_1)
 	await _frame(tag+"_driver")
@@ -104,6 +153,17 @@ func _lights(car: Truck, actor: Pilot) -> void:
 	await _frame(tag+"_lamps")
 	_key(actor,KEY_L)
 	check(not car.headlights and not car._lamps.is_visible_in_tree(),"L also switches off "+tag)
+	if tag=="humvee":
+		check(car.searchlight and car._searchlight_mount.is_visible_in_tree(),"Roof lamp stays lit without low beams")
+		_view(car,Vector3(7,5.5,8),Vector3(0,1,-13),45)
+		await _frame("humvee_roof")
+		_key(actor,KEY_L,true)
+		check(not car.searchlight,"Switch roof light off")
+		car.world.day_cycle.time_of_day = 12.
+		car.world.day_cycle._update_lighting()
+		for side in [-1,1]:
+			_view(car,Vector3(side*9,4.,side*8),Vector3(0,1.77,0),33)
+			await _frame("armour_%d"%side)
 
 func _leg(car: Truck, axes: Vector4, ticks: int, eye := Vector3(6.8,2.1,8.7)) -> void:
 	car.accept_input(1,axes)

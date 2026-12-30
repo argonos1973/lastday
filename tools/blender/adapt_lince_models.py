@@ -8,6 +8,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from bpy_extras.mesh_utils import mesh_linked_triangles
 from mathutils import Matrix, Vector
 
@@ -112,13 +113,52 @@ def hinge(part, name, pivot):
     return obj
 
 
+def unmark_humvee():
+    """Retouch only the export's paint maps. Keep UVs and glass surface IDs."""
+    def pixels(index):
+        image = bpy.data.images[f"Image_{index}"]
+        rgba = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(rgba)
+        return rgba.reshape(image.size[1], image.size[0], 4)[::-1]
+
+    def pack(index, rgba):
+        image = bpy.data.images[f"Image_{index}"]
+        image.pixels.foreach_set(rgba[::-1].ravel())
+        image.pack()
+
+    # The number plates are separate faces. Clone the bare enamel alongside.
+    plate = pixels(0)
+    plate[266:511, 233:284] = plate[266:511, 181:232]
+    pack(0, plate)
+    # Continue the panel camouflage over the two flags and both door badges.
+    donor = pixels(9)
+    for index, left, right, bands in [(4, 122, 160, [(102, 132), (167, 197)]),
+                                     (9, 50, 104, [(714, 776), (876, 938)])]:
+        paint = pixels(index)
+        for (top, bottom), start in zip(bands, (53, 368)):
+            h, w = bottom-top, right-left
+            y, x = np.mgrid[:h, :w]
+            mix = np.clip(np.minimum.reduce((x, w-1-x, y, h-1-y))/5, 0, 1)[..., None]
+            area = paint[top:bottom, left:right, :3]
+            area += mix*(donor[162:162+h, start:start+w, :3]-area)
+        pack(index, paint)
+    # Only the roof reflector uses the donor's placard atlas. Keep its lens
+    # and gauge detail, replacing the surrounding signs on both PBR maps.
+    for index in (6, 7):
+        source = pixels(index)
+        clean = pixels(8) if index == 6 else np.broadcast_to(source[245, 320], source.shape).copy()
+        clean[47:182, 110:355] = source[47:182, 110:355]
+        pack(index, clean)
+
+
 def humvee(parts):
+    unmark_humvee()
     steering = detach(parts[18], (.49, -.44, .85), (.79, -.28, 1.10))
     # Positive source X is the driver's side. The four tyres are centred on
     # the suspension probes, not on the off-centre FBX steering knuckles.
     fit = Matrix.Diagonal((-1.296, -1.264, 1.313, 1))
     fit.translation = Vector((.054, .089, .0777))
-    rig = []
+    rig = [marker("SearchlightMount", Vector((.950, 3.049, -.856)) / 1.4, tilt=-.088)]
     for axle, z in (("Front", -1.622), ("Rear", 1.59)):
         for side, x in (("Left", -.965), ("Right", .965)):
             key = axle + side
@@ -285,6 +325,8 @@ def adapt(name, unit, target):
     frame["changes"] = "Game scale, static bind pose, animated parts, seats and cockpit rig"
     if name == "jeep":
         frame["changes"] += ", mesh simplification and windscreen glazing"
+    elif name == "humvee":
+        frame["changes"] += ", unmarked paint and roof searchlight mount"
     for obj in [frame, *rig]:
         obj.select_set(True)
         obj.location *= unit

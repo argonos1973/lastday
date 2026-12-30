@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled;
+#include "boat_water_mask.gdshaderinc"
 uniform sampler2D turbulence : repeat_enable, filter_linear_mipmap;
 uniform sampler2D foam_cells : repeat_enable, filter_linear_mipmap;
 // 0 for a boat, 1 for a hull whose churn spans several texture repeats.
@@ -14,6 +15,7 @@ void vertex() {
 }
 
 void fragment() {
+	if (inside_boat(water_position)) { discard; }
 	// Sample in world space so the froth stays on the water as the boat turns.
 	vec2 p = water_position.xz;
 	vec3 eddy = texture(turbulence, p * .095 + vec2(.021, -.016) * TIME).rgb - .5;

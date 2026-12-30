@@ -254,6 +254,9 @@ static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, a
 			boat.restore_hull(pending[boat], true)
 	for boat in pending:
 		boat.restore_state(pending[boat], actor if aboard == boat.boat_id else null)
+	for boat in pending:
+		if boat.has_method("_resolve_pending_tow"):
+			boat._resolve_pending_tow()
 
 ## Preserve absolute deadlines and positions through the JSON save format.
 static func encode_regrowth(entries: Dictionary) -> Dictionary:

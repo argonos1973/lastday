@@ -6,13 +6,21 @@ El pesquero parte del **muelle de Salinas**, 4 km al sur del Muelle Este.
 En la carretera de Salinas `(324,4696)` toma el camino de la playa. Deja la
 barca de remos a la izquierda y sigue la pasarela hasta la escalerilla
 amarilla en el costado derecho del muelle `(532,4710)`. Pulsa **F** para
-subir de pie a la cubierta de popa. Camina con las **flechas** en la
-dirección de la cámara. Mantén **Mayús** para correr, también por la sala
-de máquinas, los camarotes y el puente. No hace falta soltar la tecla para
-subir o bajar las escaleras.
+subir de pie a la cubierta de popa en **tercera persona**. Camina con
+las **flechas** en la dirección de la cámara. Mantén **Mayús** para correr,
+también por el interior y las escaleras. Los pasos se oyen al desplazarte
+por el barco, no al quedarte quieto mientras navega.
+
+Pulsa **D** para dormir donde estás, dentro o fuera, y **D** para levantarte
+en el mismo punto. Recuperas el descanso como en el suelo y no ocupas cama.
+Si lo haces al timón, sueltas la rueda. Fondea antes con **G** si vas solo.
 
 - **Máquinas.** Entra por la puerta central entre los dos salvavidas.
   El pasillo pasa entre los motores. Vuelve a salir a popa para subir.
+- **Proa.** Sigue cualquiera de los dos pasillos exteriores y sube por
+  la escalera del costado. Puedes rodear el cabrestante y bajar por el otro lado.
+- **Cubierta de observación.** Desde popa, sube por la escalera exterior
+  de estribor hasta la galería y toma el último tramo hacia el mástil.
 - **Camarotes.** Sube por la escalera exterior. Hay un camarote a cada lado
   del distribuidor. Junto a una cama libre, **B** o **F** para dormir;
   **D** para despertar. Puedes descansar durante la travesía.
@@ -43,6 +51,15 @@ salir, vuelve a 291° y da marcha atrás hasta dejar libre el muelle.
 las luces interiores. **0** oculta o recupera el panel de rumbo, velocidad
 y profundidad. Desde una escalerilla con agua libre, **Espacio** permite saltar
 al mar; vuelve a la escalerilla y pulsa **J** para subir con el barco parado.
+
+**Bote auxiliar.** El Gelliswick empieza con un bote naranja amarrado a popa,
+independiente del auxiliar del Aurora. El cabo se extiende al zarpar.
+Con los dos cascos parados, **Mayús+J** te pasa al bote y lo suelta.
+Rema de vuelta a popa y pulsa **Mayús+J** para subir por la escalerilla
+más cercana, sin desplazar al patrón. Para volver a remolcarlo, pulsa **Y**.
+El patrón puede soltar el cabo con **Y** y amarrar otro bote vacío y
+sin reservar a menos de 12 m de popa. Detén también el giro antes de amarrar.
+La partida conserva qué bote llevas o si lo dejaste suelto.
 
 **Pesca en cubierta.** En popa hay dos cañas, una a cada lado del paso
 central. Acércate a un soporte y pulsa **F** para coger la caña. De pie,
@@ -157,7 +174,8 @@ tumbado hasta que decidas levantarte.
 **K** abre la bodega: doble clic o arrastrar para trasladar
 objetos entre el inventario y los 24 espacios de carga (600 kg en total).
 **Y** suelta el remolque o vuelve a atar un bote vacío cercano, también mientras
-el patrón camina por cubierta. Ambos barcos deben ir a menos de 0,5 m/s.
+el patrón camina por cubierta. Para amarrar o pasar de un casco a otro,
+deja de girar y reduce la velocidad de ambos barcos a 0,5 m/s o menos.
 La cuerda solo se dibuja mientras existe un auxiliar amarrado. **Mayús+J** pasa
 del timón al auxiliar atado y lo suelta; tras remar de vuelta al crucero
 parado, **Mayús+J** regresa al timón libre y **Y** recoge el bote. El auxiliar
@@ -372,7 +390,8 @@ godot --headless --main-pack "$BINARIO" --script res://tools/debug/GelliswickReg
 ```
 
 `BINARIO` es la ruta absoluta a `LastDay.x86_64` o `LastDayServer.x86_64`.
-Exige los 28 peldaños, `GELLISWICK_ERRORS=0` y ningún error de script.
+Exige los 28 peldaños interiores, los 59 escalones de proa y de las
+cubiertas superiores, `GELLISWICK_ERRORS=0` y ningún error de script.
 Probar solo el proyecto fuente no detecta la pérdida de tipos de los
 arrays de metadatos al convertir el plano de cubierta a `.res`.
 

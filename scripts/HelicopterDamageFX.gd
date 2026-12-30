@@ -11,6 +11,8 @@ const Wind = preload("res://scripts/SeaWind.gd")
 const WRECK_DURATION := 2.8
 static var _quads := {}
 static var _fuel: ShaderMaterial
+static var _metal: StandardMaterial3D
+static var _fire: QuadMesh
 
 enum Stage { INTACT, DAMAGED, CRITICAL, WRECK }
 
@@ -18,10 +20,14 @@ var _visual: Node3D
 var _stage := Stage.INTACT
 var _smoke: CPUParticles3D
 var _burst: Node3D
-var _originals := {}
+var _wreck: Node3D
+var _wreck_path: String
+var _glow: OmniLight3D
 
-func setup(visual: Node3D) -> void:
+func setup(visual: Node3D, kind: String) -> void:
+	set_process(false)
 	_visual = visual
+	_wreck_path = "res://assets/models/props/wreck_%s.glb" % kind
 	if _fuel == null:
 		_fuel = ShaderMaterial.new()
 		_fuel.shader = load("res://shaders/fuel_burst.gdshader")
@@ -38,7 +44,14 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 	if stage == _stage:
 		return
 	if _stage == Stage.WRECK:
-		_restore_paint()
+		set_process(false)
+		_wreck.hide()
+		_wreck.queue_free()
+		_wreck = null
+		_glow = null
+		_visual.show()
+		_smoke.position = vent
+		_smoke.restart()
 		if is_instance_valid(_burst):
 			_burst.hide()
 			_burst.queue_free()
@@ -57,35 +70,54 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 	_smoke.scale_amount_max = _smoke.scale_amount_min * 1.9
 	_smoke.color = [Color.WHITE, Color(.58,.58,.56,.27), Color(.22,.21,.2,.56), Color(.13,.12,.11,.73)][stage]
 	if destroyed:
-		_scorch()
+		_show_wreck()
 		if play_burst:
 			_burst = burst(self,to_global(vent*.72),Vector3.UP,true)
 
-func _scorch() -> void:
-	# The GLB uses shared vertex-painted materials. Preserve their detail and
-	# transparency, and keep overrides local to this instance of the vehicle.
-	for part: MeshInstance3D in _visual.find_children("*", "MeshInstance3D", true, false):
-		if not part.mesh:
-			continue
-		var previous := {}
-		for i in part.mesh.get_surface_count():
-			var paint := part.get_active_material(i) as BaseMaterial3D
-			if paint == null:
-				continue
-			previous[i] = part.get_surface_override_material(i)
-			var soot := paint.duplicate() as BaseMaterial3D
-			soot.albedo_color *= Color(.22,.27,.25)
-			soot.metallic = .1
-			soot.roughness = .93
-			part.set_surface_override_material(i, soot)
-		_originals[part] = previous
+func _show_wreck() -> void:
+	# Share the finish and the loop, not the one-shot blast. The authored
+	# salvage has its own silhouette and sockets in the original hull frame.
+	if _metal == null:
+		_metal = StandardMaterial3D.new()
+		_metal.vertex_color_use_as_albedo = true
+		_metal.albedo_texture = load("res://assets/textures/wreck_steel.webp")
+		_metal.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_metal.metallic = .17
+		_metal.roughness = .84
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/wreck_fire.gdshader")
+		mat.set_shader_parameter("atlas",load("res://assets/textures/wreck_fire.png"))
+		_fire = QuadMesh.new()
+		_fire.material = mat
+	_visual.hide()
+	_wreck = load(_wreck_path).instantiate()
+	add_child(_wreck)
+	var shell: MeshInstance3D = _wreck.find_child("Shell_*",true,false)
+	shell.material_override = _metal
+	var vents := _wreck.find_children("Fire_*","Node3D",true,false)
+	for socket: Node3D in vents:
+		var flames := MeshInstance3D.new()
+		flames.name = "Flames"
+		flames.mesh = _fire
+		flames.extra_cull_margin = 1.3
+		flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		flames.visibility_range_end = 300
+		socket.add_child(flames)
+	var source: Node3D = vents[0]
+	_smoke.position = to_local(source.global_position)+Vector3.UP*source.scale.x*.46
+	_glow = OmniLight3D.new()
+	_glow.position = _smoke.position
+	_glow.light_color = Color("#ff8631")
+	_glow.omni_range = source.scale.x*3.5
+	_glow.distance_fade_enabled = true
+	_glow.distance_fade_begin = 65
+	_glow.distance_fade_length = 35
+	_wreck.add_child(_glow)
+	set_process(true)
 
-func _restore_paint() -> void:
-	for part in _originals:
-		if is_instance_valid(part):
-			for i in _originals[part]:
-				part.set_surface_override_material(i, _originals[part][i])
-	_originals.clear()
+func _process(_delta: float) -> void:
+	var t := Wind.seconds()+_glow.global_position.z
+	_glow.light_energy = 3.4+.64*sin(t*13.0)+.43*sin(t*22.7)
 
 static func _quad(flash: bool) -> QuadMesh:
 	if _quads.has(flash):

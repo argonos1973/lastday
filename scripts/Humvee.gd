@@ -2,7 +2,6 @@ extends "res://scripts/ArmedVehicle.gd"
 ## Reuse the authoritative vehicle seats, snapshots and recovery protocol.
 ## For a truck, "landed" means stopped. No aircraft thrust, rotor or autopilot.
 const Transmission = preload("res://scripts/RoadTransmission.gd")
-const VehicleLights = preload("res://scripts/VehicleLights.gd")
 const TyreEffects = preload("res://scripts/TyreEffects.gd")
 const LIGHTS_FLAG := 1 << 9
 const TOP_SPEED := 19.0
@@ -473,10 +472,12 @@ func shift(id: int, step: int) -> bool:
 	return true
 
 func _service_available(action: String) -> bool:
-	return landed or action in ["lights_on","lights_off"]
+	return super(action) or action in ["lights_on","lights_off"]
 
 func _cabin_action(action: String) -> bool:
-	if action not in ["lights_on","lights_off"] or bunk or camo or headlights == (action=="lights_on"):
+	if action not in ["lights_on","lights_off"]:
+		return super(action)
+	if bunk or camo or headlights == (action=="lights_on"):
 		return false
 	headlights = action=="lights_on"
 	return true

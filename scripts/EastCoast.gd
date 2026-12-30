@@ -296,9 +296,24 @@ static func create(world, server: bool) -> void:
 	fishing.rotation.y = PI / 2
 	boats[fishing.boat_id] = fishing
 	world.add_child(fishing)
+	var skiff = load("res://scripts/EastBoat.gd").new()
+	skiff.name = "GelliswickTender"
+	skiff.boat_id = fishing.TENDER_ID
+	skiff.rowboat_visual = true
+	skiff.mooring = fishing.tender_abeam_position()
+	skiff.position = skiff.mooring
+	skiff.rotation.y = fishing.rotation.y
+	boats[skiff.boat_id] = skiff
+	world.add_child(skiff)
 	world.east_boats = boats
 	if large._authority():
 		large.tow_boat(tender)
+		fishing.tow_boat(skiff)
+	else:
+		# Cached snapshots may predate the tender nodes and the fleet dictionary.
+		for ship in [large, fishing]:
+			if not ship.towed_boat_id.is_empty():
+				ship._apply_tow(ship.towed_boat_id)
 	world.east_rowboat = boats["east"]
 	_create_saltwater_actions(world)
 	_create_island_orchards(world)

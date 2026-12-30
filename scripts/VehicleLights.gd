@@ -11,6 +11,24 @@ const FIT := {
 }
 static var _lenses := {}
 
+static func mount_searchlight(model: Node3D, airborne: bool) -> Node3D:
+	# Both GLBs carry the actual reflector aperture and optical axis.
+	var mount: Node3D = model.get_node("SearchlightMount")
+	mount.hide()
+	var beam := Lights.flood(Vector3.ZERO,Vector3.FORWARD,370 if airborne else 112,11 if airborne else 36)
+	beam.name = "Searchlight"
+	beam.light_color = Color("#e3f1ff")
+	beam.light_specular = .32
+	beam.spot_angle = 16 if airborne else 10
+	beam.spot_angle_attenuation = 1.35
+	beam.spot_attenuation = .46
+	beam.shadow_enabled = true
+	beam.distance_fade_begin = beam.spot_range+40
+	beam.distance_fade_shadow = 165 if airborne else 68
+	mount.add_child(beam)
+	mount.add_child(Lights.halo(Vector3.ZERO,beam.light_color,.075 if airborne else .14))
+	return mount
+
 func setup(model: Node3D, kind: String) -> void:
 	name = "Headlights"
 	hide()

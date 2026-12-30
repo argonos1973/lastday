@@ -107,6 +107,21 @@ func run() -> void:
 	actor.position += Vector3.RIGHT * .1
 	audio._remote_actor_steps({}, "p:901", actor, "swim", .05, actor.position, false)
 	check(audio._remote_locomotion.is_empty(), "Boarding stops the previous swim sound even before the new pose arrives")
+	actor._boat_standing = true
+	for i in 12:
+		actor.rowing_boat.position.x += .3
+		actor.rowing_boat.rotate_y(.04)
+		actor.position = actor.rowing_boat.to_global(Vector3(2,0,1))
+		audio._remote_actor_steps({}, "p:901", actor, "run", .05, actor.position, false)
+	check(audio._remote_locomotion.is_empty(), "Hull travel and yaw alone never sound like running")
+	for kind in ["walk","run"]:
+		actor.position += Vector3.RIGHT*.21
+		audio._remote_actor_steps({}, "p:901", actor, kind, .05, actor.position, false)
+		check(audio._remote_locomotion.has("p:901") and audio._remote_locomotion["p:901"].stream ==
+			(audio.run_stream if kind == "run" else audio.walk_stream), "Remote dry deck recording: "+kind)
+	actor._boat_standing = false
+	audio._remote_actor_steps({}, "p:901", actor, "walk", .05, actor.position, false)
+	check(audio._remote_locomotion.is_empty(), "Taking the helm cuts off deck footsteps")
 	actor.rowing_boat.free()
 	actor.rowing_boat = null
 	world.surface = "grass"

@@ -767,9 +767,12 @@ func _update_footsteps(_delta: float) -> void:
 		stop_water_step()
 		return
 	var moving := Vector2(player.velocity.x, player.velocity.z).length()
-	if is_instance_valid(player.get("rowing_boat")) or player.is_dead or player.is_sleeping or player.is_sitting or player.is_prone or (not player.is_on_floor() and not player.is_in_water):
+	var aboard := is_instance_valid(player.get("rowing_boat"))
+	if aboard:
+		moving = player._deck_walk_speed if player.get("_boat_standing") == true else 0.0
+	if player.is_dead or player.is_sleeping or player.is_sitting or player.is_prone or (not aboard and not player.is_on_floor() and not player.is_in_water):
 		moving = 0.0
-	_update_local_locomotion(player.global_position, moving, player.is_sprinting, player.is_crouching, player.is_in_water)
+	_update_local_locomotion(player.global_position, moving, player.is_sprinting, player.is_crouching, not aboard and player.is_in_water)
 
 func _update_local_locomotion(pos: Vector3, speed: float, running: bool, crouched: bool, in_water: bool) -> void:
 	if speed < .15:
@@ -811,8 +814,8 @@ func _stop_remote_locomotion(key: String) -> void:
 	_remote_locomotion.erase(key)
 	_remote_locomotion_free.append(voice)
 
-func _play_remote_locomotion(key: String, pos: Vector3, kind: String) -> void:
-	var in_water := _is_step_in_water(pos)
+func _play_remote_locomotion(key: String, pos: Vector3, kind: String, on_deck := false) -> void:
+	var in_water := not on_deck and _is_step_in_water(pos)
 	if kind == "swim" and not in_water:
 		_stop_remote_locomotion(key)
 		return
@@ -877,10 +880,25 @@ func _update_remote_footsteps(delta: float) -> void:
 func _remote_actor_steps(seen: Dictionary, key: String, node: Node3D, anim: String, delta: float, ear: Vector3, is_animal: bool) -> void:
 	seen[key] = true
 	var pos := node.global_position
-	var previous: Vector3 = _remote_step_pos.get(key,pos)
-	_remote_step_pos[key] = pos
-	var displacement := pos-previous
+	var boat = null if is_animal else node.get("rowing_boat")
+	var aboard := is_instance_valid(boat)
+	var on_deck: bool = aboard and node.get("_boat_standing") == true
+	# Sample in the hull's frame, but keep the voice in world coordinates.
+	# A stationary sailor must stay quiet even in a turn or heavy swell.
+	var sample := pos
+	if on_deck:
+		sample = boat.actor_standing_offset(node) if boat.has_method("actor_standing_offset") else boat.to_local(pos)
+		if not sample.is_finite():
+			sample = pos
+			on_deck = false
+	var frame: int = boat.get_instance_id() if on_deck else 0
 	var motion: Dictionary = _remote_step_motion.get(key, {"elapsed": 0.0, "speed": 0.0})
+	if motion.get("frame", 0) != frame:
+		motion = {"elapsed": 0.0, "speed": 0.0, "frame": frame}
+		_remote_step_pos.erase(key)
+	var previous: Vector3 = _remote_step_pos.get(key, sample)
+	var displacement := sample - previous
+	_remote_step_pos[key] = sample
 	var elapsed := minf(float(motion.elapsed) + delta, maxf(REMOTE_MOTION_GRACE, delta))
 	var anim_l := anim.to_lower()
 	var climbing := anim_l.contains("ladder") or anim_l.contains("climbing")
@@ -906,7 +924,7 @@ func _remote_actor_steps(seen: Dictionary, key: String, node: Node3D, anim: Stri
 	elif anim_l.contains("ladder") or anim_l.contains("climbing"):
 		kind = "walk"
 	if node.get("is_dead") == true or node.get("is_sleeping") == true or node.get("is_sitting") == true \
-			or node.get("is_prone") == true or (not is_animal and is_instance_valid(node.get("rowing_boat"))):
+			or node.get("is_prone") == true or (aboard and (not on_deck or kind == "swim")):
 		kind = ""
 	var d := pos.distance_to(ear)
 	if kind.is_empty() or d > REMOTE_STEP_MAX_DIST or speed < .15 or teleported:
@@ -916,7 +934,7 @@ func _remote_actor_steps(seen: Dictionary, key: String, node: Node3D, anim: Stri
 		_remote_step_phase.erase(key)
 		return
 	if not is_animal:
-		_play_remote_locomotion(key, pos, kind)
+		_play_remote_locomotion(key, pos, kind, on_deck)
 		return
 	var species := str(node.get("animal_type"))
 	if not WildlifeAudio.SPECIES.has(species): return

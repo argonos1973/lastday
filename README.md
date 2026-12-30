@@ -30,7 +30,8 @@ Opcion desde Godot:
 - H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
-- L: faros al volante, incluso en marcha. A pie enciende la linterna o, si aparece la opción de camuflar el vehículo, coloca la tela. F la retira desde fuera.
+- L: faros al volante, incluso en marcha. En el Humvee, Mayús+L controla el foco del techo por separado. Al pilotar un ET-071, L enciende el foco que ilumina el suelo.
+- A pie, L enciende la linterna o, si aparece la opción de camuflar el vehículo, coloca la tela. F la retira desde fuera.
 - Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
 - K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
 - Senda: las cuatro furgonetas ya tienen cama y fregadero. Usa 3 y 4 para ver el interior. Al volante y en parado, C pliega o despliega la camper y B sirve para dormir o despertar.
@@ -42,7 +43,8 @@ Opcion desde Godot:
 - T o Enter: abrir el chat. [Hablar con los supervivientes](docs/CHAT_SUPERVIVIENTES.md)
 - V: voz entre jugadores humanos, nunca con bots
 - En los veleros y el pesquero, 0 oculta o muestra los instrumentos.
-- Gelliswick: en el muelle de Salinas, F junto a la escalerilla de popa. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guia del pesquero](docs/VELERO.md#gelliswick)
+- Gelliswick: en Salinas, F junto a la escalerilla de popa para subir en tercera persona. D duerme o despierta en el mismo sitio, B usa una cama. Sube dos escaleras, pulsa E junto a la rueda, G para levar el ancla y usa las flechas para navegar. [Guía del pesquero](docs/VELERO.md#gelliswick)
+- Gelliswick y Aurora: cada uno empieza con su propio auxiliar. En parado, Mayús+J para saltar al bote o volver al barco. Y para soltar el cabo o amarrar un bote vacío cercano.
 - Pesca en el Gelliswick: pulsa F junto a una de las dos cañas de popa. Con la caña en la mano, mira al mar y pulsa F o haz clic izquierdo para lanzar. H la guarda.
 - Aurora: Mayus+L enciende o apaga el camarote. Manten Z para leer los instrumentos. Las luces de posicion son automaticas.
 - Aurora: E para dejar el timón y Mayús+F para pescar a popa. [Guía de los veleros](docs/VELERO.md)

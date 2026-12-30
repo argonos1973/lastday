@@ -218,10 +218,11 @@ func _wash(world, camera: Camera3D) -> void:
 	check(material.get_shader_parameter("rotor_count")==0 and water._wash._sprays.is_empty(),
 		"Touchdown and dry island ground clear spray, including from a distant observer")
 
-func _key(actor: Pilot, code: int) -> void:
+func _key(actor: Pilot, code: int, shift := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
 	event.physical_keycode = code
+	event.shift_pressed = shift
 	event.pressed = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	actor._input(event)
@@ -501,6 +502,8 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 		else:
 			if craft.road_vehicle:
 				craft.headlights = true
+			craft.searchlight = true
+			check(craft.searchlight == (craft.vehicle_kind in ["humvee","rescue"]), "Only the roof and belly lamps are fitted")
 			craft.set_camo(true)
 		if not craft.camo:
 			actor.set_physics_process(false)
@@ -517,6 +520,8 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 		await _frame("net_"+craft.vehicle_kind)
 		if craft.road_vehicle:
 			check(not craft.headlights and not craft._lamps.is_visible_in_tree(),"Lights out under the net")
+		check(not craft.searchlight and (not craft._searchlight_mount or not craft._searchlight_mount.is_visible_in_tree()),
+			"No spotlight under the net")
 		if craft.vehicle_kind == "van":
 			check(craft.camper and not craft._reading_light.is_visible_in_tree()
 				and craft._door.position.is_zero_approx(),"Shut and darken the camper under the net")

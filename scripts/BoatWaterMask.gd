@@ -1,9 +1,9 @@
 extends RefCounted
 ## Water surfaces exclude the dry volume inside each rendered hull. The mask
 ## follows presentation heave/roll, without changing collision or network state.
-const MAX_BOATS := 10
+const MAX_BOATS := 11
 
-static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
+static func apply(material: ShaderMaterial, boats: Array[Node], include_wakes := false) -> void:
 	# A distant mooring must not consume a per-pixel mask slot, or the
 	# player's own bilge can flood when the full fleet is present.
 	if boats.size() > MAX_BOATS:
@@ -36,6 +36,16 @@ static func apply(material: ShaderMaterial, boats: Array[Node]) -> void:
 		count += 1
 		if count == MAX_BOATS:
 			break
+	_upload(material, count, rows, kinds)
+	if include_wakes:
+		# Foam is a separate transparent mesh. Reuse the waterline transforms
+		# after all hulls have moved, even when a skiff has just cast off.
+		for boat in boats:
+			var wake: MeshInstance3D = boat.get("_surface_wake")
+			if is_instance_valid(wake) and wake.mesh.get_surface_count() > 0:
+				_upload(wake.material_override, count, rows, kinds)
+
+static func _upload(material: ShaderMaterial, count: int, rows: PackedVector4Array, kinds: PackedFloat32Array) -> void:
 	material.set_shader_parameter("boat_count", count)
 	material.set_shader_parameter("boat_rows", rows)
 	material.set_shader_parameter("boat_kinds", kinds)

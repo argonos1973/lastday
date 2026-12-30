@@ -80,9 +80,40 @@ func camera_position(eye: Vector3, desired: Vector3) -> Vector3:
 			lens = hit.move_toward(eye,.045)
 	return lens
 
+## Fit the curled sleep pose along the aisle or the slope of the companionway.
+## Only the rendered pose shifts away from walls. Wake at the exact footprint.
+func rest_pose(feet: Vector3) -> Dictionary:
+	var origin := Vector2(feet.x, feet.z)
+	var centre := feet
+	var frame := Basis.IDENTITY
+	var longest := 0.0
+	for axis: Vector2 in [Vector2.DOWN, Vector2.RIGHT, Vector2(.707, .707), Vector2(.707, -.707)]:
+		var a := walk(feet, origin-axis*1.58)
+		var b := walk(feet, origin+axis*1.58)
+		var span := a.distance_to(b)
+		if span <= longest:
+			continue
+		longest = span
+		centre = (a+b)*.5
+		frame = Basis.looking_at(a-b, Vector3.UP)
+		if span >= 3.15:
+			break
+	var focus := centre + Vector3.UP*.42
+	var eye := focus
+	for offset: Vector3 in [Vector3(2.85, 2.32, -.85), Vector3(-2.85, 2.32, -.85),
+			Vector3(.28, 2.72, -2.12), Vector3(.28, 2.72, 2.12)]:
+		var lens := camera_position(focus, focus + frame*offset)
+		if lens.distance_squared_to(focus) > eye.distance_squared_to(focus):
+			eye = lens
+	if eye.distance_to(focus) < .1:
+		eye = feet + Vector3(.05, 2.28, -.24)
+	return {"bunk": true, "deck_rest": true, "at": feet, "bunk_eye": eye, "bunk_focus": focus,
+		"seat": Transform3D(frame, centre + frame*Vector3(-.37,.045,.035))}
+
 static func gate(feet: Vector3) -> bool:
 	return absf(feet.y-DECK)<.05 and absf(feet.x)>4.65 and absf(feet.z-GATE_Z)<1.08
 
 static func shelter(feet: Vector3) -> bool:
-	return feet.is_finite() and feet.y >= DECK-.05 and feet.y < 12.44 and absf(feet.x)<4.24 \
-		and feet.z > -4.04 and feet.z < 10.34
+	if not feet.is_finite() or feet.y < DECK-.05 or feet.y >= 12.44 or absf(feet.x)>=4.24 or feet.z >= 10.34:
+		return false
+	return feet.z > (-1.7 if feet.y >= BRIDGE-.05 else -4.04)

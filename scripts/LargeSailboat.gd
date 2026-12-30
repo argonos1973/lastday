@@ -53,7 +53,6 @@ var _wheel: Node3D
 var _anchor: Node3D
 var _console: AuroraConsole
 var _camera_hull: TriangleMesh
-var _last_tender_id := "easttender"
 const LARGE_LENGTH := 15.1
 const LARGE_BEAM := 4.55
 const LARGE_HALF_LENGTH := 7.55
@@ -116,9 +115,6 @@ const CABIN_DOOR_POS := Vector3(.55, 1.0, .8)
 const MAST_POS := Vector3(0.0, 0.0, 2.62)  # posición del preview; no tapa la puerta
 
 # ------------------------------------------------------------------ remolque
-const TOW_ROPE_LENGTH := 9.0       # distancia popa -> proa del bote remolcado
-const TOW_ATTACH_DISTANCE := 12.0  # hay que estar a <= 12 m del bote para atarlo
-const TOW_BREAK_DISTANCE := 22.0   # si se aleja más, la cuerda se rompe
 const TOW_SPEED_FACTOR := 0.88     # remolcar un bote frena un 12 %
 
 # ------------------------------------------------------------------ ancla
@@ -136,8 +132,6 @@ var hold_items: Array = []         # Array[Item]; Item es class_name de Item.gd
 var anchor_position := Vector3.INF
 var anchor_yaw := 0.0
 var anchor_depth := 0.0
-var towed_boat: Node = null        # bote de remos remolcado (Rowboat/EastBoat)
-var towed_boat_id := ""
 var sails_lowered := true
 var cabin_lights := false:
 	set(on):
@@ -149,8 +143,6 @@ var position_lights := false:
 		if position_lights != on and _console != null:
 			_console.navigation(on)
 		position_lights = on
-var _pending_tow_id := ""
-var _tow_rope: MeshInstance3D = null
 var _anchor_visual: MultiMeshInstance3D
 var _anchor_home := Transform3D.IDENTITY
 var _anchor_fixed := Transform3D.IDENTITY
@@ -166,6 +158,7 @@ func _create_hull_collision() -> void:
 
 
 func _ready() -> void:
+	_last_tender_id = "easttender"
 	super()
 	# Sailboat._ready() pone mooring = BERTH (el amarre del sloop); el
 	# grande usa el suyo, así que se asigna DESPUÉS de super().
@@ -183,8 +176,6 @@ func _ready() -> void:
 		_fishing_rod = visual.find_child("FishingRod", true, false)
 		_fishing_line = _make_rope_mesh("FishingLine")
 		(_fishing_line.get_meta("rope_material") as StandardMaterial3D).albedo_color = Color(.88, .93, .88)
-		_tow_rope = _make_rope_mesh("TowRope")
-		_tow_rope.visible = false
 		_create_anchor_chain()
 
 
@@ -337,27 +328,6 @@ func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 		if not hit.is_empty() and absf(hit.position.y - deck.y) < .25 and _exit_clear(hit.position + Vector3.UP*.08):
 			return {"position": hit.position + Vector3.UP*.08}
 	return super(at, heading_yaw)
-
-
-func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
-	var rope := MeshInstance3D.new()
-	rope.name = mesh_name
-	rope.mesh = ArrayMesh.new()
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(.55, .48, .32)
-	mat.roughness = .95
-	if mesh_name == "TowRope":
-		var fibre := ShaderMaterial.new()
-		fibre.shader = load("res://shaders/tow_rope.gdshader")
-		rope.set_meta("rope_material", fibre)
-	else:
-		mat.albedo_color = Color(.22,.25,.26)
-		mat.metallic = .7
-		rope.set_meta("rope_material", mat)
-	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	rope.visible = false
-	add_child(rope)
-	return rope
 
 
 # ================================================================ casco
@@ -1095,82 +1065,6 @@ func commit_provisions() -> void:
 		world._save_world_change_silent()
 
 
-# ================================================================ remolque
-# Ciclo completo del bote remolcado (pedido por el usuario):
-#   atar -> remolcar -> soltar -> usar el bote solo -> volver a atarlo.
-# Mientras está remolcado el bote NO se puede usar: _update_tow() lo
-# arrastra por la cuerda y cualquier intento de subir a él lo suelta
-# (ver _update_tow). Al soltarlo, el bote queda flotando donde está,
-# con sus controles y su embarque intactos, listo para usar solo.
-# Para volver a atarlo basta con acercarlo a <= TOW_ATTACH_DISTANCE
-# (12 m), bajar de él (occupant == 0) y llamar a tow_boat() otra vez.
-# Ambos barcos deben estar casi parados; no se exige una reserva previa.
-func can_tow(boat: Node) -> bool:
-	if boat == null or boat == self:
-		return false
-	if towed_boat != null:
-		return false
-	# Solo botes de remos: un velero (sloop o grande) tiene autopilot_input;
-	# un Rowboat / EastBoat, no. Así no se puede remolcar otro velero.
-	if boat.has_method("autopilot_input"):
-		return false
-	if not boat.has_method("hull_contact_half_length"):
-		return false
-	# El bote debe estar vacío y no estar ya remolcado por otro barco.
-	# Si alguien sube a él mientras está atado, _update_tow() lo suelta
-	# en vez de arrastrarlo con tripulante (ver abajo).
-	if boat.get("occupant") != 0 or boat.get("reserved_by") != 0:
-		return false
-	if velocity.length() > .5 or absf(float(boat.get("speed"))) > .5:
-		return false
-	if boat.has_meta("towed_by_large"):
-		return false
-	if global_position.distance_to(boat.global_position) > TOW_ATTACH_DISTANCE and _tow_point_world().distance_to(boat.global_position) > TOW_ROPE_LENGTH + 1.0:
-		return false
-	return true
-
-
-func tow_boat(boat: Node) -> bool:
-	# Atar un bote por popa con una cuerda. Devuelve false si no se puede.
-	# Se puede volver a atar el mismo bote después de haberlo usado solo:
-	# solo hay que acercarlo, bajar de él y llamar a tow_boat() de nuevo.
-	if not _authority() or not can_tow(boat):
-		return false
-	towed_boat = boat
-	towed_boat_id = str(boat.get("boat_id"))
-	_last_tender_id = towed_boat_id
-	# Marcar el bote como remolcado (meta, no toca Rowboat.gd): así otro
-	# velero no puede atarlo a la vez y can_tow() lo rechaza.
-	boat.set_meta("towed_by_large", boat_id)
-	_send_state()
-	return true
-
-
-func release_tow(reason := "") -> bool:
-	# Soltar el bote. El bote queda EXACTAMENTE donde está, flotando,
-	# sin cuerda y sin ninguna marca de remolque: se puede subir a él
-	# y usarlo solo (remo, embarque, guardado) como cualquier bote.
-	if towed_boat == null and towed_boat_id.is_empty():
-		return false
-	if towed_boat != null and is_instance_valid(towed_boat):
-		towed_boat.remove_meta("towed_by_large")
-		# No se toca su posición, su rotación ni su ocupante: queda
-		# usable en el sitio donde se soltó.
-	towed_boat = null
-	towed_boat_id = ""
-	_pending_tow_id = ""
-	if _tow_rope != null:
-		_tow_rope.visible = false
-	if not reason.is_empty():
-		push_warning("LargeSailboat: remolque soltado (%s)" % reason)
-	_send_state()
-	return true
-
-
-func is_towing() -> bool:
-	return towed_boat != null and is_instance_valid(towed_boat)
-
-
 func _tow_point_world() -> Vector3:
 	var attachment := Vector3(0, side_deck_height(Vector2(0,-7.23)) + .09, -7.23)
 	return visual.to_global(attachment) if is_instance_valid(visual) else to_global(attachment)
@@ -1194,155 +1088,6 @@ func tender_abeam_position() -> Vector3:
 	# Amarrado por la aleta junto a la pasarela. El costado opuesto forma
 	# el canal de salida de la lancha, que necesita libre toda su manga.
 	return global_position - global_basis.z * 5.6 + global_basis.x * (LARGE_HALF_BEAM + 2.6)
-
-
-func _update_tow(delta: float) -> void:
-	if towed_boat == null:
-		return
-	if not is_instance_valid(towed_boat):
-		release_tow("bote remolcado destruido")
-		return
-	# Si alguien sube al bote remolcado, NO se lo arrastra con
-	# tripulante: se suelta la cuerda y el bote queda usable solo.
-	# Es la forma de "usarlo solo" sin pasar por la acción de soltar.
-	if towed_boat.get("occupant") != 0:
-		release_tow("tripulante subió al bote remolcado")
-		return
-	var fwd := Vector3(sin(rotation.y), 0, cos(rotation.y))
-	# Parado o fondeado el auxiliar se recoge al costado (como un bote
-	# amarrado a la aleta); navegando pasa a popa a TOW_ROPE_LENGTH.
-	var moving := clampf(velocity.length() / 1.5, 0.0, 1.0)
-	var aft: Vector3 = global_position - fwd * (LARGE_HALF_LENGTH + TOW_ROPE_LENGTH + 2.0)
-	var target: Vector3 = tender_abeam_position().lerp(aft, moving)
-	var distance: float = towed_boat.global_position.distance_to(global_position)
-	if distance > TOW_BREAK_DISTANCE:
-		release_tow("cuerda rota por distancia")
-		return
-	if not towed_boat.has_method("contains_hull_at"):
-		return
-	var start: Vector3 = towed_boat.global_position
-	var yaw := rotation.y
-	if not towed_boat.contains_hull_at(target, yaw, true):
-		# On a turn the projected wake can swing onto the beach. A taut
-		# line pulls the tender towards the stern, not sideways onto land.
-		var pull := _tow_point_world() - start
-		pull.y = 0
-		var slack := TOW_ROPE_LENGTH + 2.0
-		if pull.length() <= slack:
-			return
-		target = start + pull.limit_length(pull.length() - slack)
-		yaw = atan2(pull.x,pull.z)
-	var step := start.lerp(target, 1.0 - exp(-delta * 1.6))
-	yaw = lerp_angle(towed_boat.rotation.y, yaw, 1.0 - exp(-delta * 1.2))
-	if not towed_boat.contains_hull_at(step, yaw):
-		return
-	if towed_boat.has_method("_float_at"):
-		step = towed_boat._float_at(step)
-	towed_boat.global_position = step
-	towed_boat.rotation.y = yaw
-	_update_tow_rope()
-
-
-func _update_tow_rope() -> void:
-	if _tow_rope == null:
-		return
-	if towed_boat_id.is_empty() or not is_instance_valid(towed_boat):
-		_tow_rope.visible = false
-		return
-	var tender_visual = towed_boat.get("visual")
-	var tender_bow: Vector3 = (tender_visual if is_instance_valid(tender_visual) else towed_boat).to_global(Vector3(0,.48,1.9))
-	var ship_point := _tow_ship_attachment_world()
-	var span := ship_point.distance_to(tender_bow)
-	if span > TOW_BREAK_DISTANCE:
-		_tow_rope.visible = false
-		return
-	var slack := maxf(0.0, TOW_ROPE_LENGTH + 2.0 - span)
-	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.20 + slack * .13, .20, .70))
-
-
-func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) -> void:
-	# A slack painter follows both rendered hulls, with metre-scaled twisted
-	# fibres and a smooth hanging curve. Physics stays on the authoritative boats.
-	if rope == null:
-		return
-	_set_rope_path(rope, PackedVector3Array([to_local(a),to_local(b)]), sag, .022)
-
-
-func _set_rope_path(rope: MeshInstance3D, route: PackedVector3Array, sag: float, radius: float) -> void:
-	if route.size() < 2 or route[0].distance_squared_to(route[-1]) < .0001:
-		rope.visible = false
-		return
-	var previous_route: PackedVector3Array = rope.get_meta("route_points", PackedVector3Array())
-	var unchanged := previous_route.size() == route.size() and is_equal_approx(sag, float(rope.get_meta("route_sag", -1.0)))
-	if unchanged:
-		for i in route.size():
-			if previous_route[i].distance_squared_to(route[i]) > .000025:
-				unchanged = false
-				break
-	if unchanged:
-		rope.visible = true
-		return
-	rope.set_meta("route_points", route)
-	rope.set_meta("route_sag", sag)
-	const SIDES := 8
-	var points: Array[Vector3] = []
-	for segment in route.size() - 1:
-		var divisions := clampi(ceili(route[segment].distance_to(route[segment+1]) / .40), 4, 24)
-		for i in divisions:
-			var t := float(i) / divisions
-			var p := route[segment].lerp(route[segment+1],t)
-			p.y -= sin(t*PI)*sag
-			points.append(p)
-	points.append(route[-1])
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var tangents := PackedFloat32Array()
-	var indices := PackedInt32Array()
-	var uv := PackedVector2Array()
-	var along := 0.0
-	for i in points.size():
-		if i > 0:
-			along += points[i].distance_to(points[i-1])
-		var previous: Vector3 = points[maxi(0, i - 1)]
-		var next: Vector3 = points[mini(points.size() - 1, i + 1)]
-		var tangent := (next - previous).normalized()
-		var reference := Vector3.UP if absf(tangent.y) < .9 else Vector3.FORWARD
-		var side := tangent.cross(reference).normalized()
-		var up := side.cross(tangent).normalized()
-		for j in SIDES + 1:
-			var angle := TAU * float(j) / float(SIDES)
-			var normal := (side * cos(angle) + up * sin(angle)).normalized()
-			normals.append(normal)
-			tangents.append_array(PackedFloat32Array([tangent.x,tangent.y,tangent.z,1.0]))
-			vertices.append(points[i] + normal * radius)
-			uv.append(Vector2(along, float(j) / SIDES))
-	for i in points.size() - 1:
-		for j in SIDES:
-			var r0 := i * (SIDES + 1) + j
-			var r1 := r0 + 1
-			var r2 := (i + 1) * (SIDES + 1) + j
-			var r3 := r2 + 1
-			indices.append_array([r0, r2, r1, r1, r2, r3])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TANGENT] = tangents
-	arrays[Mesh.ARRAY_INDEX] = indices
-	arrays[Mesh.ARRAY_TEX_UV] = uv
-	var mesh := rope.mesh as ArrayMesh
-	if mesh == null:
-		mesh = ArrayMesh.new()
-		rope.mesh = mesh
-	if mesh.get_surface_count() > 0:
-		mesh.clear_surfaces()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var material = rope.get_meta("rope_material", null)
-	if material is Material:
-		mesh.surface_set_material(0, material)
-	rope.transform = Transform3D.IDENTITY
-	rope.visible = true
-
 
 
 # ================================================================ ancla
@@ -1614,38 +1359,6 @@ func deck_command(action: String) -> void:
 	else:
 		_remote_action(action)
 
-func transfer_tender(sender: int) -> bool:
-	if not _authority() or not _peer_alive(sender) or velocity.length() > .5:
-		return false
-	var from_tender = world.occupied_boat(sender)
-	var tender = towed_boat if occupant == sender else from_tender
-	if not is_instance_valid(tender) or tender.has_method("rider_pose") or tender.reserved_by != 0:
-		return false
-	if tender.global_position.distance_to(global_position) > TOW_BREAK_DISTANCE or absf(tender.speed) > .5:
-		return false
-	if sleepers.has(sender) or not companion_id.is_empty() or not tender.companion_id.is_empty():
-		return false
-	var leaving := occupant == sender
-	if (leaving and tender.occupant != 0) or (not leaving and (occupant != 0 or reserved_by != 0 or tender.occupant != sender)):
-		return false
-	var source = self if leaving else tender
-	var dest = tender if leaving else self
-	if source == dest or not _rate_ok(sender):
-		return false
-	var dry: Vector3 = source.return_position
-	if tender == towed_boat:
-		release_tow()
-	source.exit_position = dest.global_position
-	source._release_passenger()
-	source._send_state()
-	dest.occupant = sender
-	dest.return_position = dry
-	dest._axis = Vector2.ZERO
-	dest._sync_passenger()
-	dest._send_state()
-	return true
-
-
 ## Local actions follow the walker's live offset; server actions use the
 ## accepted deck position even when no rendered actor exists.
 func _standing_position_for(peer_id: int) -> Vector3:
@@ -1762,15 +1475,7 @@ func request_action(sender: int, action: String) -> void:
 			return
 		"tow_attach":
 			if _rate_ok(sender):
-				var last = world.east_boats.get(_last_tender_id)
-				if is_instance_valid(last) and tow_boat(last):
-					return
-				var nearest: Node3D
-				for other in _fleet_boats():
-					if can_tow(other) and (nearest == null or global_position.distance_to(other.global_position) < global_position.distance_to(nearest.global_position)):
-						nearest = other
-				if nearest != null:
-					tow_boat(nearest)
+				tow_boat(_nearby_tender())
 			return
 		"anchor_down":
 			if _rate_ok(sender):
@@ -1782,7 +1487,7 @@ func request_action(sender: int, action: String) -> void:
 			return
 		"tow_release":
 			if _rate_ok(sender):
-				release_tow("soltado por la tripulación")
+				release_tow()
 			return
 		"sleep":
 			if _rate_ok(sender):
@@ -1850,35 +1555,19 @@ func _physics_process(delta: float) -> void:
 	_apply_large_boat_limits(delta)
 	_tick_sleepers(delta)
 	_update_tow(delta)
-	# El bote remolcado puede haberse perdido entre guardados.
-	if towed_boat == null and not _pending_tow_id.is_empty():
-		_resolve_pending_tow()
 
 
-func _resolve_pending_tow() -> void:
-	if world == null:
-		return
-	var fleet = world.get("east_boats")
-	if fleet is Dictionary and fleet.has(_pending_tow_id):
-		var boat = fleet[_pending_tow_id]
-		if is_instance_valid(boat) and not boat.has_method("autopilot_input") and boat.occupant == 0 and boat.reserved_by == 0 and global_position.distance_to(boat.global_position) <= TOW_BREAK_DISTANCE:
-			# Solo el auxiliar que seguía atado en su amarre de fábrica. Pasarlo
-			# al otro costado por interpolación atravesaría el casco del Aurora.
-			var old_tender := PREVIOUS_LARGE_BERTH + Vector3(-2, 0, LARGE_HALF_BEAM + 2.3)
-			if _pending_tow_id == "easttender" and global_position.distance_to(LARGE_BERTH) < .1 \
-					and boat.global_position.distance_to(old_tender) < .1 \
-					and boat.contains_hull_at(tender_abeam_position(), rotation.y):
-				boat.global_position = tender_abeam_position()
-			towed_boat = boat
-			towed_boat_id = _pending_tow_id
-			boat.set_meta("towed_by_large", boat_id)
-			_pending_tow_id = ""
+func _restore_tender_berth(boat: Node3D) -> void:
+	# Moving the legacy tender by interpolation would cut through Aurora.
+	var old_tender := PREVIOUS_LARGE_BERTH + Vector3(-2, 0, LARGE_HALF_BEAM + 2.3)
+	if boat.boat_id == "easttender" and global_position.distance_to(LARGE_BERTH) < .1 \
+			and boat.global_position.distance_to(old_tender) < .1 \
+			and boat.contains_hull_at(tender_abeam_position(), rotation.y):
+		boat.global_position = tender_abeam_position()
 
 
 func _process(delta: float) -> void:
 	super(delta)
-	_sync_sleepers()
-	_update_tow_rope()
 	if _wheel != null:
 		_wheel.rotation.z = -rudder * 2.6
 	if _console != null:
@@ -1911,9 +1600,7 @@ func _update_station_visual(delta: float) -> void:
 
 
 func _exit_tree() -> void:
-	# Al desaparecer el barco, el remolque se suelta y los durmientes
-	# vuelven a su posición de retorno como la tripulación del sloop.
-	release_tow()
+	# CabinBoat clears the rope locally; the tender may already be outside the tree.
 	for peer_id in sleepers.keys():
 		wake_up(int(peer_id))
 	super()
@@ -1970,9 +1657,7 @@ func apply_network_state(state: Dictionary) -> void:
 		_pan_fish = bool(large.get("pan_fish", false))
 		var activity := str(large.get("activity", ""))
 		_show_station(activity, float(large.get("remaining", 0.0)), 0 if activity.is_empty() else occupant)
-		towed_boat_id = str(large.get("tow", towed_boat_id))
-		towed_boat = world.east_boats.get(towed_boat_id)
-		_update_tow_rope()
+		_apply_tow(str(large.get("tow", towed_boat_id)))
 
 
 func save_state() -> Dictionary:
@@ -2048,11 +1733,7 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 			_anchor_visual.visible = anchored
 	# El remolque se reata en el primer _physics_process, cuando los
 	# barcos de east_boats ya existen (ver _resolve_pending_tow()).
-	if is_instance_valid(towed_boat):
-		towed_boat.remove_meta("towed_by_large")
-	towed_boat = null
-	_pending_tow_id = str(state.get("large_tow", ""))
-	towed_boat_id = _pending_tow_id
+	_restore_tow(str(state.get("large_tow", "")))
 	sleepers.clear()
 	var sleep_data = state.get("large_sleepers", [])
 	if not _dedicated() and sleep_data is Array:

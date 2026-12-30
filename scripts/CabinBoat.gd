@@ -6,8 +6,16 @@ const BUNKS := 2
 const OVERBOARD_SPEED := 3.0
 const GALLEY_SECONDS := 10.0
 const GALLEY_REACH := 1.5
+const TOW_ROPE_LENGTH := 9.0
+const TOW_ATTACH_DISTANCE := 12.0
+const TOW_BREAK_DISTANCE := 22.0
+var towed_boat: Node3D
+var towed_boat_id := ""
+var _last_tender_id := ""
+var _pending_tow_id := ""
+var _tow_rope: MeshInstance3D
 var anchored := false
-var sleepers: Dictionary = {} # peer -> {bunk, seconds}
+var sleepers: Dictionary = {} # peer -> {bunk, seconds}; a deck sleeper has bunk -1 and local feet
 var _local_bunk := false
 var _walk_time: Dictionary = {}
 var _reported: PackedVector3Array = []
@@ -33,6 +41,9 @@ var _fish_prop: Node3D
 @abstract func _at_station(peer_id: int, action: String) -> bool
 ## Centre of the pan, in hull coordinates.
 @abstract func _galley_pan() -> Vector3
+@abstract func _tow_point_world() -> Vector3
+@abstract func _tow_ship_attachment_world() -> Vector3
+@abstract func tender_abeam_position() -> Vector3
 
 func _ready() -> void:
 	super()
@@ -42,6 +53,7 @@ func _ready() -> void:
 	add_child(_station_timer)
 	if visual == null:
 		return
+	_tow_rope = _make_rope_mesh("TowRope")
 	_galley_heat = visual.find_child("GalleyHeat", true, false)
 	_galley_heat.hide()
 	_fish_prop = load("res://assets/models/props/fish.glb").instantiate()
@@ -133,6 +145,12 @@ func _standing_sync_offset(actor: Node, off: Vector3) -> Vector3:
 func _process(delta: float) -> void:
 	_glide_walkers(delta)
 	super(delta)
+	_sync_sleepers()
+	_update_tow_rope()
+
+func _exit_tree() -> void:
+	_clear_tow()
+	super()
 
 # Snapshots place a crewmate ten times a second. Cover each stride at an even
 # speed instead of jumping from one accepted footprint to the next.
@@ -232,24 +250,29 @@ func sleep_in_cabin(peer_id: int) -> bool:
 	var bunk := _nearest_free_bunk(_actor_local_on_deck(peer_id))
 	if bunk < 0:
 		return false
-	sleepers[peer_id] = {"bunk": bunk, "seconds": 0.0}
+	_set_sleeper(peer_id, {"bunk": bunk, "seconds": 0.0})
+	return true
+
+func _set_sleeper(peer_id: int, sleeper: Dictionary) -> void:
+	sleepers[peer_id] = sleeper
 	if peer_id == occupant:
 		occupant_standing = false
+		_axis = Vector2.ZERO
 	else:
 		crew_offsets.erase(peer_id)
 	_send_state()
-	return true
 
 func wake_up(peer_id: int) -> bool:
 	if not sleepers.has(peer_id):
 		return false
-	var bunk := int(sleepers[peer_id].bunk)
+	var rest: Dictionary = sleepers[peer_id]
+	var feet: Vector3 = rest.feet if rest.has("feet") else _bunk_aisle_position(int(rest.bunk))
 	sleepers.erase(peer_id)
 	if peer_id == occupant:
 		occupant_standing = true
-		_stand_offset = _bunk_aisle_position(bunk)
+		_stand_offset = feet
 	elif has_crew(peer_id):
-		crew_offsets[peer_id] = _bunk_aisle_position(bunk)
+		crew_offsets[peer_id] = feet
 	_send_state()
 	return true
 
@@ -276,9 +299,13 @@ func _sync_sleepers() -> void:
 	if in_bunk != _local_bunk:
 		_local_bunk = in_bunk
 		if in_bunk:
-			actor.start_sleep(actor.global_position, true)
+			var bed := int(sleepers[local_peer()].bunk) >= 0
+			if actor.is_sleeping and actor.is_sleeping_on_bed != bed:
+				actor.stop_sleep()
+			actor.start_sleep(actor.global_position, bed)
 			if actor.is_sleeping and actor.has_signal("notice"):
-				actor.notice.emit(GameLang.t("Durmiendo en la litera... pulsa D para despertar.", "Sleeping in the bunk... press D to wake up."))
+				actor.notice.emit(GameLang.t("Durmiendo en la litera... pulsa D para despertar.", "Sleeping in the bunk... press D to wake up.") if bed else
+					GameLang.t("Durmiendo en el suelo... pulsa D para despertar.", "Sleeping on the deck... press D to wake up."))
 		elif actor.is_sleeping:
 			actor.stop_sleep()
 	elif in_bunk and not actor.is_sleeping:
@@ -289,11 +316,18 @@ func rider_save_state(peer_id: int) -> Dictionary:
 	if not saved.is_empty() and sleepers.has(peer_id):
 		saved["bunk"] = int(sleepers[peer_id].bunk)
 		saved["sleep_seconds"] = float(sleepers[peer_id].get("seconds", 0.0))
+		if sleepers[peer_id].has("feet"):
+			var feet: Vector3 = sleepers[peer_id].feet
+			saved["deck_rest"] = [feet.x, feet.y, feet.z]
 	return saved
 
 func restore_rider(peer_id: int, saved: Dictionary) -> bool:
 	var bunk := int(saved.get("bunk", -1))
-	if bunk < -1 or bunk >= BUNKS or (bunk >= 0 and bool(saved.get("standing", false))):
+	var floor_rest := saved.has("deck_rest")
+	if bunk < -1 or bunk >= BUNKS or ((floor_rest or bunk >= 0) and bool(saved.get("standing", false))):
+		return false
+	var feet := _saved_vector(saved.get("deck_rest"))
+	if floor_rest and (bunk >= 0 or not has_method("sleep_on_deck") or not _valid_saved_offset(feet)):
 		return false
 	if bunk >= 0:
 		for id in sleepers:
@@ -301,8 +335,10 @@ func restore_rider(peer_id: int, saved: Dictionary) -> bool:
 				return false
 	if not super(peer_id, saved):
 		return false
-	if bunk >= 0:
+	if bunk >= 0 or floor_rest:
 		sleepers[peer_id] = {"bunk": bunk, "seconds": maxf(0.0, float(saved.get("sleep_seconds", 0.0)))}
+		if floor_rest:
+			sleepers[peer_id]["feet"] = feet
 		_sync_authoritative_position()
 	return true
 
@@ -608,3 +644,318 @@ func _launch_local_sailor(event: Dictionary) -> void:
 	var actor := _actor_for(local_peer())
 	if is_instance_valid(actor):
 		actor.begin_water_exit(event.origin, event.drift, event.push, event.jump)
+
+#region Tow
+func _make_rope_mesh(mesh_name: String) -> MeshInstance3D:
+	var rope := MeshInstance3D.new()
+	rope.name = mesh_name
+	rope.mesh = ArrayMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(.55, .48, .32)
+	mat.roughness = .95
+	if mesh_name == "TowRope":
+		var fibre := ShaderMaterial.new()
+		fibre.shader = load("res://shaders/tow_rope.gdshader")
+		rope.set_meta("rope_material", fibre)
+	else:
+		mat.albedo_color = Color(.22,.25,.26)
+		mat.metallic = .7
+		rope.set_meta("rope_material", mat)
+	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rope.visible = false
+	add_child(rope)
+	return rope
+
+func tender_distance(at: Vector3) -> float:
+	return global_position.distance_to(at)
+
+func _empty_tender(boat: Node) -> bool:
+	return is_instance_valid(boat) and boat != self and not boat.has_method("autopilot_input") \
+		and boat.has_method("hull_contact_half_length") and boat.occupant == 0 and boat.reserved_by == 0 \
+		and boat.pending_bot_restore.is_empty() and not boat.has_meta("towed_by_large")
+
+func _steady_for_transfer(boat: Node) -> bool:
+	# A turning stern and a skiff drifting after a collision can both read zero ahead.
+	return velocity.length() <= .5 and absf(yaw_rate) <= .05 and boat.collision_velocity().length() <= .5
+
+func can_tow(boat: Node) -> bool:
+	if not towed_boat_id.is_empty() or not _empty_tender(boat) or not _steady_for_transfer(boat):
+		return false
+	return tender_distance(boat.global_position) <= TOW_ATTACH_DISTANCE \
+		or _tow_point_world().distance_to(boat.global_position) <= TOW_ROPE_LENGTH + 1.0
+
+func _nearby_tender() -> Node3D:
+	var nearest: Node3D
+	for other in _fleet_boats():
+		if not can_tow(other):
+			continue
+		if other.boat_id == _last_tender_id:
+			return other
+		if nearest == null or tender_distance(other.global_position) < tender_distance(nearest.global_position):
+			nearest = other
+	return nearest
+
+func _link_tender(boat: Node3D) -> void:
+	towed_boat = boat
+	towed_boat_id = boat.boat_id
+	_last_tender_id = towed_boat_id
+	boat.set_meta("towed_by_large", boat_id)
+
+func tow_boat(boat: Node) -> bool:
+	if not _authority() or not can_tow(boat):
+		return false
+	_link_tender(boat)
+	_send_state()
+	return true
+
+
+func _clear_tow() -> void:
+	if is_instance_valid(towed_boat) and towed_boat.get_meta("towed_by_large", "") == boat_id:
+		towed_boat.remove_meta("towed_by_large")
+	towed_boat = null
+	towed_boat_id = ""
+	_pending_tow_id = ""
+	if is_instance_valid(_tow_rope):
+		_tow_rope.hide()
+
+func release_tow() -> bool:
+	if not _authority() or towed_boat_id.is_empty():
+		return false
+	var boat := towed_boat
+	_clear_tow()
+	# After release an empty boat no longer broadcasts periodic positions.
+	if is_instance_valid(boat):
+		boat._send_state()
+	_send_state()
+	return true
+
+func _tow_vessel(id: String) -> Node3D:
+	return world.get("lake_rowboat") if id == "lake" else world.east_boats.get(id)
+
+func _apply_tow(id: String) -> void:
+	if towed_boat_id != id or (not id.is_empty() and not is_instance_valid(towed_boat)):
+		_clear_tow()
+		towed_boat_id = id
+		var boat := _tow_vessel(id)
+		if is_instance_valid(boat):
+			_link_tender(boat)
+	_update_tow_rope()
+
+func _restore_tow(id: String) -> void:
+	_clear_tow()
+	_pending_tow_id = id
+	towed_boat_id = id
+
+func _restore_tender_berth(_boat: Node3D) -> void:
+	pass
+
+func _resolve_pending_tow() -> void:
+	if _pending_tow_id.is_empty() or not _authority():
+		return
+	var boat := _tow_vessel(_pending_tow_id)
+	# Resolve once, after floating every hull. Never capture an occupied or
+	# missing boat later just because it happens to sail past the ship.
+	if _empty_tender(boat) and tender_distance(boat.global_position) <= TOW_BREAK_DISTANCE:
+		_restore_tender_berth(boat)
+		_link_tender(boat)
+		_pending_tow_id = ""
+	else:
+		_clear_tow()
+
+func is_towing() -> bool:
+	return is_instance_valid(towed_boat)
+
+func _tow_target() -> Vector3:
+	var moving := clampf(velocity.length() / 1.5, 0.0, 1.0)
+	var aft := global_position - global_basis.z * (hull_contact_half_length() + TOW_ROPE_LENGTH + 2.0)
+	return tender_abeam_position().lerp(aft, moving)
+
+func _update_tow(delta: float) -> void:
+	if not _pending_tow_id.is_empty():
+		_resolve_pending_tow()
+	if towed_boat_id.is_empty():
+		return
+	if not is_towing() or towed_boat.occupant != 0 or towed_boat.reserved_by != 0 \
+			or tender_distance(towed_boat.global_position) > TOW_BREAK_DISTANCE:
+		release_tow()
+		return
+	var target := _tow_target()
+	var start: Vector3 = towed_boat.global_position
+	var yaw := rotation.y
+	if start.distance_squared_to(target) < .00001 and absf(angle_difference(towed_boat.rotation.y, yaw)) < .001:
+		return
+	if not towed_boat.contains_hull_at(target, yaw, true):
+		# On a turn the projected wake can swing onto the beach. A taut
+		# line pulls the tender towards the stern, not sideways onto land.
+		var pull := _tow_point_world() - start
+		pull.y = 0
+		var slack := TOW_ROPE_LENGTH + 2.0
+		if pull.length() <= slack:
+			return
+		target = start + pull.limit_length(pull.length() - slack)
+		yaw = atan2(pull.x,pull.z)
+	var step := start.lerp(target, 1.0 - exp(-delta * 1.6))
+	yaw = lerp_angle(towed_boat.rotation.y, yaw, 1.0 - exp(-delta * 1.2))
+	if not towed_boat.contains_hull_at(step, yaw):
+		return
+	if towed_boat.has_method("_float_at"):
+		step = towed_boat._float_at(step)
+	towed_boat.global_position = step
+	towed_boat.rotation.y = yaw
+
+
+func _update_tow_rope() -> void:
+	if _tow_rope == null:
+		return
+	if towed_boat_id.is_empty() or not is_instance_valid(towed_boat):
+		_tow_rope.visible = false
+		return
+	var tender_visual = towed_boat.get("visual")
+	var tender_bow: Vector3 = (tender_visual if is_instance_valid(tender_visual) else towed_boat).to_global(Vector3(0,.48,1.9))
+	var ship_point := _tow_ship_attachment_world()
+	var span := ship_point.distance_to(tender_bow)
+	if span > TOW_BREAK_DISTANCE:
+		_tow_rope.visible = false
+		return
+	var slack := maxf(0.0, TOW_ROPE_LENGTH + 2.0 - span)
+	_set_rope_mesh(_tow_rope, ship_point, tender_bow, clampf(.20 + slack * .13, .20, .70))
+
+
+func _set_rope_mesh(rope: MeshInstance3D, a: Vector3, b: Vector3, sag := 0.0) -> void:
+	# A slack painter follows both rendered hulls, with metre-scaled twisted
+	# fibres and a smooth hanging curve. Physics stays on the authoritative boats.
+	if rope == null:
+		return
+	_set_rope_path(rope, PackedVector3Array([to_local(a),to_local(b)]), sag, .022)
+
+
+func _set_rope_path(rope: MeshInstance3D, route: PackedVector3Array, sag: float, radius: float) -> void:
+	if route.size() < 2 or route[0].distance_squared_to(route[-1]) < .0001:
+		rope.visible = false
+		return
+	var previous_route: PackedVector3Array = rope.get_meta("route_points", PackedVector3Array())
+	var unchanged := previous_route.size() == route.size() and is_equal_approx(sag, float(rope.get_meta("route_sag", -1.0)))
+	if unchanged:
+		for i in route.size():
+			if previous_route[i].distance_squared_to(route[i]) > .000025:
+				unchanged = false
+				break
+	if unchanged:
+		rope.visible = true
+		return
+	rope.set_meta("route_points", route)
+	rope.set_meta("route_sag", sag)
+	const SIDES := 8
+	var points: Array[Vector3] = []
+	for segment in route.size() - 1:
+		var divisions := clampi(ceili(route[segment].distance_to(route[segment+1]) / .40), 4, 24)
+		for i in divisions:
+			var t := float(i) / divisions
+			var p := route[segment].lerp(route[segment+1],t)
+			p.y -= sin(t*PI)*sag
+			points.append(p)
+	points.append(route[-1])
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var tangents := PackedFloat32Array()
+	var indices := PackedInt32Array()
+	var uv := PackedVector2Array()
+	var along := 0.0
+	for i in points.size():
+		if i > 0:
+			along += points[i].distance_to(points[i-1])
+		var previous: Vector3 = points[maxi(0, i - 1)]
+		var next: Vector3 = points[mini(points.size() - 1, i + 1)]
+		var tangent := (next - previous).normalized()
+		var reference := Vector3.UP if absf(tangent.y) < .9 else Vector3.FORWARD
+		var side := tangent.cross(reference).normalized()
+		var up := side.cross(tangent).normalized()
+		for j in SIDES + 1:
+			var angle := TAU * float(j) / float(SIDES)
+			var normal := (side * cos(angle) + up * sin(angle)).normalized()
+			normals.append(normal)
+			tangents.append_array(PackedFloat32Array([tangent.x,tangent.y,tangent.z,1.0]))
+			vertices.append(points[i] + normal * radius)
+			uv.append(Vector2(along, float(j) / SIDES))
+	for i in points.size() - 1:
+		for j in SIDES:
+			var r0 := i * (SIDES + 1) + j
+			var r1 := r0 + 1
+			var r2 := (i + 1) * (SIDES + 1) + j
+			var r3 := r2 + 1
+			indices.append_array([r0, r2, r1, r1, r2, r3])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	var mesh := rope.mesh as ArrayMesh
+	if mesh == null:
+		mesh = ArrayMesh.new()
+		rope.mesh = mesh
+	if mesh.get_surface_count() > 0:
+		mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material = rope.get_meta("rope_material", null)
+	if material is Material:
+		mesh.surface_set_material(0, material)
+	rope.transform = Transform3D.IDENTITY
+	rope.visible = true
+
+func transfer_tender(sender: int) -> bool:
+	if not _authority() or not _peer_alive(sender) \
+			or reserved_by != 0 or not pending_bot_restore.is_empty() or _station_peer == sender:
+		return false
+	var leaving := carries(sender)
+	var tender = towed_boat if leaving else world.occupied_boat(sender)
+	if not is_instance_valid(tender) or tender.has_method("rider_pose") or tender.reserved_by != 0:
+		return false
+	if tender_distance(tender.global_position) > TOW_BREAK_DISTANCE or not _steady_for_transfer(tender):
+		return false
+	if sleepers.has(sender) or not companion_id.is_empty() or not tender.companion_id.is_empty():
+		return false
+	if tender.occupant != (0 if leaving else sender):
+		return false
+	var source = self if leaving else tender
+	var dest = tender if leaving else self
+	var feet := _boarding_offset(tender.global_position)
+	var as_crew := not leaving and occupant != 0
+	if as_crew and (not feet.is_finite() or crew.find(0) < 0 or _bot_proxy(occupant) != null):
+		return false
+	if source == dest or not _rate_ok(sender):
+		return false
+	var dry: Vector3 = source.return_position_for(sender)
+	if tender == towed_boat:
+		release_tow()
+	if leaving and has_crew(sender):
+		_release_crew(sender, tender.global_position)
+	else:
+		source.exit_position = dest.global_position
+		source._can_exit = false
+		source._exit_timer = 0.0
+		source._release_passenger()
+		source._send_state()
+	if as_crew:
+		crew[crew.find(0)] = sender
+		crew_return[sender] = dry
+		crew_offsets[sender] = feet
+		crew_exit.erase(sender)
+		_sync_crew()
+	else:
+		dest.occupant = sender
+		dest.return_position = dry
+		dest._axis = Vector2.ZERO
+		dest.occupant_standing = not leaving and feet.is_finite()
+		dest._stand_offset = feet if dest.occupant_standing else Vector3.ZERO
+		dest._sync_passenger()
+	# The other hull was a transfer point, not a dry landing.
+	var landing: Dictionary = dest.find_exit_position()
+	dest._can_exit = not landing.is_empty()
+	if dest._can_exit:
+		dest.exit_position = landing.position
+	dest._sync_authoritative_position()
+	dest._send_state()
+	return true
+#endregion

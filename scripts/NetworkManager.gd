@@ -1888,8 +1888,9 @@ func request_rowboat(action: String) -> void:
 		if not fishing_boat_peers.has(sender):
 			fishing_boat_peers[sender] = true
 			var fleet = scene.get("east_boats")
-			if fleet is Dictionary and is_instance_valid(fleet.get("eastfish")):
-				fleet.eastfish.send_snapshot(sender)
+			for id in ["eastfishtender", "eastfish"]:
+				if fleet is Dictionary and is_instance_valid(fleet.get(id)):
+					fleet[id].send_snapshot(sender)
 		return
 	if action == "eastlarge:hello":
 		if not cruiser_peers.has(sender):

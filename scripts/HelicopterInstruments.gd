@@ -35,6 +35,7 @@ var _obstacle := false
 var _low := false
 var _camper := false
 var _headlights := false
+var _searchlight := false
 var _panel := StyleBoxFlat.new()
 var _card := StyleBoxFlat.new()
 var _key := StyleBoxFlat.new()
@@ -95,7 +96,7 @@ func _process(delta: float) -> void:
 	if vehicle.road_vehicle and not vehicle.destroyed and not vehicle.bunk:
 		gear = vehicle.gearbox.label()
 		rev = roundi(vehicle.rpm*100)
-		if vehicle.landed:
+		if vehicle.landed and not vehicle.searchlight:
 			status = "0 km/h    " + status
 	var condition: float = vehicle.health / vehicle.MAX_HEALTH
 	var ammo := ""
@@ -140,7 +141,7 @@ func _process(delta: float) -> void:
 	if visible and status == _status and gear == _gear and rev == _rev and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
 			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
-			and vehicle.camper == _camper and lights == _headlights:
+			and vehicle.camper == _camper and lights == _headlights and vehicle.searchlight == _searchlight:
 		return
 	_fuel = label
 	_reserve = reserve
@@ -151,6 +152,7 @@ func _process(delta: float) -> void:
 	_low = low
 	_camper = vehicle.camper
 	_headlights = lights
+	_searchlight = vehicle.searchlight
 	_kind = kind
 	_aim = aim
 	_ammo = ammo
@@ -168,14 +170,20 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var truck: bool = _vehicle.road_vehicle
 	var y := 0.0 if _help > 0 else size.y * .5 - 17
-	var width := size.x if _help > 0 or _headlights else (266.0 if truck else 178.0)
+	var width := size.x if _help > 0 or _headlights or _searchlight else (266.0 if truck else 178.0)
 	draw_style_box(_panel, Rect2(size.x-width, y, width, 34))
 	draw_string(font, Vector2(size.x-width+8, y+22), _status, HORIZONTAL_ALIGNMENT_RIGHT, width-22, 14, ALERT if _obstacle else INK)
+	if _searchlight:
+		var lens := Vector2(108 if truck else 95,y+13)
+		draw_arc(lens,6,PI,TAU,12,Color.SKY_BLUE,1.8,true)
+		draw_line(lens+Vector2.LEFT*6,lens+Vector2.RIGHT*6,Color.SKY_BLUE,1.8,true)
+		for dx in [-4,0,4]:
+			draw_line(lens+Vector2(dx,3),lens+Vector2(dx*1.6,10),Color.SKY_BLUE,1.6,true)
 	if not _gear.is_empty():
 		var x := size.x-width+12.0
 		draw_string(font,Vector2(x,y+22),_gear,HORIZONTAL_ALIGNMENT_LEFT,-1,15,ACCENT)
 		if _headlights:
-			var lamp := Vector2(x+82,y+16)
+			var lamp := Vector2(x+70,y+16)
 			draw_arc(lamp,6,-PI*.5,PI*.5,12,MINT,1.8,true)
 			draw_line(lamp+Vector2.UP*6,lamp+Vector2.DOWN*6,MINT,1.8,true)
 			for dy in [-4,0,4]:
@@ -244,6 +252,8 @@ func _draw() -> void:
 			rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
 		else:
 			rows.append(["L   /   K",Lang.t("Faros / baúl al parar","Lights / trunk if parked")])
+	elif _kind == "rescue":
+		rows.append(["L", Lang.t("Foco de búsqueda","Searchlight")])
 	elif _kind == "cessna":
 		rows[0] = ["W / S",Lang.t("Acelerar / frenar","Throttle / brake")]
 		rows[2] = ["Q / E",Lang.t("Timón","Rudder")]
@@ -277,7 +287,7 @@ func _draw() -> void:
 		hint = Lang.t("C: plegar camper  /  B: dormir","C: fold camper  /  B: sleep") if _camper \
 			else Lang.t("C: desplegar camper en parado","C: set up camper when parked")
 	elif _kind == "humvee":
-		hint = Lang.t("G: torreta (conductor: frena antes)", "G: roof gun (driver: stop first)")
+		hint = Lang.t("Mayús+L: foco  /  G: torreta en parado", "Shift+L: spotlight  /  G: gun when stopped")
 	elif truck:
 		hint = title+"   /   "+Lang.t("Ratón para mirar","Move mouse to look")
 	elif not Input.get_connected_joypads().is_empty():

@@ -54,6 +54,23 @@ const server = http.createServer((req,res)=>{
         }
       }
       assert(await page.locator("#mapCanvas").count(),"tactical map preserved");
+      const boatLabels = await page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 400;
+        const ctx = canvas.getContext("2d"), labels = [];
+        ctx.fillText = text => labels.push(text);
+        const boat = (kind,x,z) => ({kind,pos:[x,.065,z],rot:Math.PI/2});
+        drawBoats(ctx,(x,z)=>[(x-500)*8,(z-4690)*8],{
+          eastfish:boat("fishing",542,4718.6),eastfishtender:boat("row",519.7,4713.4)
+        });
+        drawBoats(ctx,(x,z)=>[(x-500)*8,(z-670)*8],{
+          eastlarge:boat("cruiser",524.2,694.2),easttender:boat("row",518.6,689.3),eastsail:boat("sail",514,680)
+        });
+        return labels;
+      });
+      assert.deepStrictEqual(boatLabels,["Gelliswick",lang==="es"?"Auxiliar Gelliswick":"Gelliswick tender",
+        "Aurora",lang==="es"?"Auxiliar Aurora":"Aurora tender","Esperanza"]);
       const coastProbe = await page.evaluate(() => {
         const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d"), mv = mapView;
         const project = makeMapToScreen(c.width,c.height);
@@ -186,7 +203,8 @@ const server = http.createServer((req,res)=>{
       async function checkFrontier(suffix) {
         const beforeJeep = current;
         current = {...current,ruins:["tejeras_horno"],boats:{...current.boats,
-          eastfish:{kind:"fishing",pos:[542,.065,4718.6],rot:Math.PI/2},east6:{kind:"row",pos:[509,.065,4696]}},
+          eastfish:{kind:"fishing",pos:[542,.065,4718.6],rot:Math.PI/2},
+          eastfishtender:{kind:"row",pos:[519.7,.065,4713.4],rot:Math.PI/2},east6:{kind:"row",pos:[509,.065,4696]}},
           ground_vehicles:{...current.ground_vehicles,
           jeep_1:{kind:"jeep",pos:[-4126,38,2472],rot:0,landed:true,fuel:57}}};
         await page.waitForFunction(() => lastMapData?.ground_vehicles?.jeep_1?.kind==="jeep" && lastMapData.boats?.eastfish);
@@ -217,7 +235,7 @@ const server = http.createServer((req,res)=>{
               observatorio:[n.high.observatory], llanuras:[p.stops[6]], ferrera:[p.fuel[0],p.pumps[0],[-4126,2472]],
               aeropuerto:[[x-210,z],[x+245,z],p.tower,...p.tents], pantano:[[-1300,3900],[-2000,4032]],
               tejeras:[p.tejeras.pump,[243.4,1951],[215,1993.3]],
-              salinas:[[548,4708],[531,4718.6],[509,4696]],
+              salinas:[[548,4708],[531,4718.6],[519.7,4713.4],[509,4696]],
               archipielago:islands.slice(5).map(i=>i.center)
             }[region].map(read);
             return {framed:mapView.region===region && c.height===c.clientHeight && points.every(inside), colors};
@@ -238,7 +256,7 @@ const server = http.createServer((req,res)=>{
           if (region==="pantano") assert(probe.colors.every(([r,g,b])=>b>g && g>r),"marsh channels");
           if (region==="salinas") {
             const [[r,g,b],...boats]=probe.colors;
-            assert(r>g && g>b && boats.every(([r,g,b])=>b>g && g>r && b>140),"quay, Gelliswick stern and beach rowboat");
+            assert(r>g && g>b && boats.every(([r,g,b])=>b>g && g>r && b>140),"quay, Gelliswick stern, tender and beach rowboat");
           }
           if (region==="archipielago") assert(probe.colors.every(([r,g,b])=>g>r && g>b),"outer island interiors");
           await card.screenshot({path:`${output}/${region}${suffix}-${lang}.png`});

@@ -707,6 +707,8 @@ func sea_trial(world: CoastWorld) -> void:
 		check(int(water.material_override.get_shader_parameter("boat_count")) == world.east_boats.size()
 			and kinds.count(4.0) == 1 and kinds.count(3.0) == 1 and kinds.count(2.0) == 1 and kinds.count(1.0) == 1,
 			"El agua distingue el pesquero, el Aurora, el balandro, la lancha y las barcas")
+		check(boat._surface_wake.material_override.get_shader_parameter("boat_rows") ==
+			water.material_override.get_shader_parameter("boat_rows"), "The wake avoids the same dry hulls as the sea")
 		boat._release_passenger()
 		# Both trials use the same channel. An idle hull at the finish
 		# line would correctly stop the next rowboat before its goal.
@@ -1256,6 +1258,7 @@ func run() -> void:
 		rb.settle_mooring()
 		var landing: Dictionary=rb.find_exit_position()
 		if not rb.contains_hull_at(rb.mooring, rb.rotation.y) or landing.is_empty() or not rb.can_board_from(landing.position):
+			print("BERTH ",id," at ",rb.mooring," afloat=",rb.contains_hull_at(rb.mooring,rb.rotation.y)," landing=",landing)
 			boats_float=false
 	check(boats_float,"Las barcas y el velero flotan y permiten embarcar desde su amarre")
 	# Client swell: the strip instancing lives behind the `not server` branch,

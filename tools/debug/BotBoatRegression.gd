@@ -89,7 +89,10 @@ func run() -> void:
 	for vessel in world.east_boats.values():
 		vessel.set_physics_process(false)
 		vessel.set_process(false)
-		if (sailing and vessel != boat) or (not sailing and vessel.boat_id in ["eastsail", "eastlarge"]):
+		# A towed boat is already unavailable; a fake reservation there
+		# would sever the line and leave the old berth obstructed on return.
+		if sailing and vessel != boat and not vessel.has_meta("towed_by_large") \
+				or not sailing and vessel.boat_id in ["eastsail", "eastlarge"]:
 			vessel.reserved_by = 999
 	await physics_frame
 	await physics_frame
@@ -403,7 +406,7 @@ func check_sailing_trip(mgr, b: Dictionary, world, boat) -> void:
 			# Fleet physics releases the absent owners' test reservations.
 			# Reboard the same ship on foot, even after a crosswind landing.
 			for other in world.east_boats.values():
-				if other != boat:
+				if other != boat and not other.has_meta("towed_by_large"):
 					other.reserved_by = 999
 			mgr.boat_travel.travel(mgr, b, goal, .05)
 			var trip: Dictionary = b.get("_boat_journey", {})
@@ -603,7 +606,7 @@ func check_unprepared_trip(mgr, b: Dictionary, world) -> void:
 	var goal: Vector3=Coast.SALT_ISLAND if hydrated else Coast.CAY
 	if hydrated:
 		for other in world.east_boats.values():
-			if other != boat:
+			if other != boat and not other.has_meta("towed_by_large"):
 				other.reserved_by = 999
 		check(mgr.boat_travel._trip_hydration_needed(b, boat, 2) > 100,
 			"La travesía larga necesita agua embotellada incluso con el cuerpo al máximo")

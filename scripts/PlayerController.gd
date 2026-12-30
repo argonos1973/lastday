@@ -668,6 +668,7 @@ var rowing_boat: Node3D
 var _boat_local_offset := Vector2.ZERO
 var _boat_local_height := 0.0
 var _boat_standing := false
+var _deck_walk_speed := 0.0
 var _boat_forced_crouch := false
 var _pending_boat_equipment: Dictionary = {}
 var _rowing_model_transform := Transform3D.IDENTITY
@@ -2496,6 +2497,8 @@ func _boat_sleep_key_pressed() -> void:
 	if is_sleeping:
 		stop_sleep()
 		notice.emit(GameLang.t("Has despertado.", "You woke up."))
+	elif is_instance_valid(rowing_boat) and rowing_boat.has_method("sleep_on_deck"):
+		rowing_boat.deck_command("deck_sleep")
 	elif is_instance_valid(rowing_boat) and rowing_boat.has_method("sleep_in_cabin"):
 		rowing_boat.deck_command("cabin")
 	else:
@@ -2510,9 +2513,12 @@ func _flight_input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventKey:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
-		if rowing_boat.road_vehicle and code == KEY_L:
+		if code == KEY_L and (rowing_boat.road_vehicle or rowing_boat.has_searchlight()):
 			if event.pressed and not event.echo and rowing_boat.passenger == self:
-				rowing_boat.request_service("lights_off" if rowing_boat.headlights else "lights_on")
+				if rowing_boat.has_searchlight() and (not rowing_boat.road_vehicle or event.shift_pressed):
+					rowing_boat.request_service("beam_off" if rowing_boat.searchlight else "beam_on")
+				else:
+					rowing_boat.request_service("lights_off" if rowing_boat.headlights else "lights_on")
 			return true
 		if rowing_boat.road_vehicle and code in [KEY_M,KEY_Q,KEY_E] and not event.shift_pressed:
 			if event.pressed and not event.echo and rowing_boat.passenger == self:
@@ -2615,8 +2621,8 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(rowing_boat):
 		var free_view := rowing_boat.has_method("deck_camera_position")
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_J and event.shift_pressed:
-			var ship = get_parent().east_boats.get("eastlarge") if get_parent().get("east_boats") is Dictionary else null
-			if is_instance_valid(ship) and (ship == rowing_boat or not rowing_boat.has_method("rider_pose")):
+			var ship = rowing_boat if rowing_boat.has_method("transfer_tender") else rowing_boat.nearby_ship()
+			if is_instance_valid(ship):
 				ship.deck_command("tender")
 				get_viewport().set_input_as_handled()
 				return
@@ -4902,6 +4908,7 @@ func _physics_process_impl(delta: float) -> void:
 		return
 	if is_instance_valid(rowing_boat):
 		velocity = Vector3.ZERO
+		_deck_walk_speed = 0.0
 		var open_deck := _on_open_deck()
 		if not open_deck or is_sleeping:
 			is_sprinting = false
@@ -4911,7 +4918,8 @@ func _physics_process_impl(delta: float) -> void:
 		if is_sleeping:
 			is_rowing = false
 			is_moving = false
-			stats.do_sleep(delta, rowing_boat.has_method("is_sleeping_aboard") and rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()))
+			var camper_bunk: bool = rowing_boat.has_method("flight_controls") and rowing_boat.get("bunk") == true
+			stats.do_sleep(delta, is_sleeping_on_bed or camper_bunk)
 			if _sleep_recovery_needed and stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
 				stop_sleep()
 				notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
@@ -4956,6 +4964,9 @@ func _physics_process_impl(delta: float) -> void:
 			# Keep the previous sole as well as X/Z: several decks may overlap.
 			var feet := Vector3(_boat_local_offset.x, _boat_local_height, _boat_local_offset.y)
 			feet = rowing_boat.step_on_deck(feet, desired_offset)
+			# A moving hull is not a stride. Measure only the accepted deck travel.
+			_deck_walk_speed = _boat_local_offset.distance_to(Vector2(feet.x, feet.z)) / maxf(delta, .0001)
+			is_moving = _deck_walk_speed > .15
 			_boat_local_offset = Vector2(feet.x, feet.z)
 			_boat_local_height = feet.y
 			global_position = rowing_boat.to_global(feet)
@@ -13868,7 +13879,9 @@ func _update_sailing_pose() -> void:
 		# Mirror the curled pose across the aisle; reversing its yaw alone
 		# puts the starboard sleeper's head at the foot of the mattress.
 		var bunk_basis := Basis(Vector3.UP, deg_to_rad(68.0)).rotated(Vector3.RIGHT, deg_to_rad(-3.4))
-		if pillow.x > 0:
+		if pose.get("deck_rest", false):
+			bunk_basis = pose.seat.basis * bunk_basis
+		elif pillow.x > 0:
 			bunk_basis = Basis.FLIP_X * bunk_basis
 		third_person_model.global_transform = view * Transform3D(bunk_basis * Basis.from_scale(_rowing_model_transform.basis.get_scale()), pillow)
 		if player != null and player.has_animation(third_person_sleep_animation):
@@ -14001,13 +14014,21 @@ func _update_deck_camera(view: Transform3D) -> void:
 		var boom := Vector3(.45 if _boat_standing else 0.0, .45, distance)
 		var desired := eye + view.basis.inverse() * (look * boom)
 		lens = view * rowing_boat.deck_camera_position(eye, desired)
+		if _boat_standing and rowing_boat.has_method("helm_chase_camera") and lens.distance_squared_to(pivot) < 1.0:
+			# A bulkhead behind the shoulders need not force a first-person view.
+			# Lift the lens inside this compartment, keeping the walk direction.
+			var back := Vector3.BACK.rotated(Vector3.UP, _rowing_view_yaw)
+			var high: Vector3 = rowing_boat.deck_camera_position(eye, eye + back*.36 + Vector3.UP*1.45)
+			if high.y > eye.y+.67:
+				lens = view * high
+				look = Basis.looking_at(view.basis*(eye-back*1.5-Vector3.UP*.52-high), view.basis.y)
 		if lens.distance_to(pivot) > .01:
 			var ray := PhysicsRayQueryParameters3D.create(pivot, lens, 1)
 			ray.exclude = [get_rid(), rowing_boat.get_rid()]
 			var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 			if not hit.is_empty():
 				lens = (hit.position as Vector3).move_toward(pivot, .16)
-	var close := lens.distance_to(pivot) < 1.0
+	var close := lens.distance_to(pivot) < (.66 if rowing_boat.has_method("helm_chase_camera") else 1.0)
 	_hide_for_deck_camera(close and camera.current)
 	camera.global_transform = Transform3D(look, pivot if close else lens)
 
@@ -14117,6 +14138,9 @@ func _cancel_boat_actions() -> void:
 func begin_rowing(boat: Node3D) -> void:
 	if is_instance_valid(rowing_boat) or is_dead or third_person_model == null:
 		return
+	# The inventory restore can arrive before the authoritative berth.
+	if is_sleeping:
+		stop_sleep()
 	var sailing := boat.has_method("rider_pose")
 	if sailing:
 		_load_sailing_animations()
@@ -14136,8 +14160,6 @@ func begin_rowing(boat: Node3D) -> void:
 		_deck_view_dist = 4.2
 		_deck_first_person = false
 		_pitch = deg_to_rad(-12.0)
-		if boat.has_method("helm_chase_camera"):
-			_deck_first_person = true
 	if boat.has_method("flight_controls"):
 		_rowing_view_yaw = 0.0
 		_rowing_view_dist = 8.35 if boat.road_vehicle else 12.5
@@ -14295,6 +14317,7 @@ func update_rowing_pose(time: float) -> void:
 
 func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 	_boat_standing = standing
+	_deck_walk_speed = 0.0
 	# The boat replaces the base clip independently of pose packets. The next
 	# deck action can have the same name as the last one seen before boarding.
 	_puppet_current_anim = ""
@@ -14320,7 +14343,6 @@ func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 		is_crouching = false
 		_update_crouch_collision()
 		if rowing_boat.has_method("helm_chase_camera"):
-			_deck_first_person = true
 			_rowing_view_yaw = PI
 			_pitch = deg_to_rad(-10.0)
 		if not is_puppet:

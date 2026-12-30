@@ -165,10 +165,14 @@ func _visit(returning: bool) -> void:
 		if not await wait_for(func(): return world.is_action_depleted(cut) and world._tree_regrow.has(cut) and truck.ammo==119,5,"Replicated tree fall"): return
 		check(get_nodes_in_group("fallen_trees").size()==1,"Only one falling trunk")
 		await create_timer(.3).timeout
-	_fire()
+	# Lose the last unreliable release packet. The client has stopped sending
+	# input; one click must not fire on through the ruin into the next house.
+	_fire(not returning)
 	if returning:
 		if not await wait_for(func(): return world.get_node("LasTejeras/Botica/BoticaRuin").is_visible_in_tree() \
 				and world.war_damage.marks.is_empty(),5,"The pharmacy comes down on the next shot"): return
+		await create_timer(truck.INPUT_TIMEOUT+.15).timeout
+		check(truck.ammo==117,"A lost release does not spend a fourth round")
 	else:
 		if not await wait_for(func(): return world.war_damage.marks.size()==1 and truck.ammo==118,5,"Wall stopped the second shot"): return
 	truck.request_exit()
@@ -179,6 +183,7 @@ func _visit(returning: bool) -> void:
 		check(truck.camo and is_instance_valid(truck._net_cover) and actor.inventory.items.is_empty(),"Stored log and consumed net")
 	await create_timer(.2).timeout
 
-func _fire() -> void:
+func _fire(release := true) -> void:
 	truck._command_gun.rpc_id(1,Vector2.ZERO,true)
-	truck._command_gun.rpc_id(1,Vector2(.85,0),false)
+	if release:
+		truck._command_gun.rpc_id(1,Vector2(.85,0),false)

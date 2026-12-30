@@ -258,7 +258,9 @@ func _fire_control(delta: float) -> void:
 	_cooldown = maxf(_cooldown-delta,0.0)
 	_command_age += delta
 	var gunner := gunner_id()
-	if _command_age > INPUT_TIMEOUT or destroyed or not gunner or (gunner == occupant and fuel <= 0):
+	# A held trigger refreshes at 15 Hz. The driving timeout spans several
+	# rounds; one press must not repeat if the release packet is lost.
+	if _command_age > SHOT_INTERVAL or destroyed or not gunner or (gunner == occupant and fuel <= 0):
 		_trigger = false
 		_press_aim = Vector2.INF
 	var shot_aim := aim if _trigger else _press_aim

@@ -706,8 +706,9 @@ function drawBoats(ctx,toScreen,boats) {
     ctx.stroke();
     ctx.restore();
     if (scale>3 || v.occupied) {
-      const name = v.kind==="cruiser" ? "Aurora" : v.kind==="sail" ? (en ? "Sloop" : "Velero")
-        : id==="easttender" ? (en ? "Tender" : "Auxiliar") : (en ? "Rowboat" : "Barca");
+      const name = v.kind==="cruiser" ? "Aurora" : v.kind==="sail" ? "Esperanza"
+        : id==="eastfishtender" ? (en ? "Gelliswick tender" : "Auxiliar Gelliswick")
+        : id==="easttender" ? (en ? "Aurora tender" : "Auxiliar Aurora") : (en ? "Rowboat" : "Barca");
       _coastLabel(ctx,toScreen,name,v.pos[0],v.pos[2],"#83d9ff",18);
     }
   }

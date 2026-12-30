@@ -200,7 +200,7 @@ func _exercise() -> void:
 	var bearing := old.aim
 	old._motion([old._serial+1,old.global_transform,Vector3.ZERO,0.0,0.0,true,0,DOOR,0.0,old.health,
 		[0,0,0,0],0,Vector4.ZERO,{},Vector4(52.5,8.5,0,0)])
-	check(old.fuel==52.5 and old.reserve==8.5 and old.ammo==rounds and old.aim==bearing,
+	check(old.fuel==52.5 and old.reserve==8.5 and old.ammo==rounds and old.aim==bearing and not old.searchlight,
 		"An unarmed Humvee snapshot updates fuel, not the gun: %s L, %s rounds"%[old.fuel,old.ammo])
 	third.net.close_connection()
 	server._create_invisible_collision_box("RangeBackstop",Vector3(-35,0,-8),Vector3(12,4,.3))
@@ -310,9 +310,18 @@ func _turret(server, driver, visitor) -> void:
 	ring.request_station()
 	if not await until(func(): return host.occupant==first and host.gunner_id()==second and cab.gunner_id()==second \
 			and ring.gunner_actor()==visitor.player,"Passenger climbs into the ring without moving the driver"): return
+	cab.request_service("beam_on")
+	cab.request_service("lights_on")
+	if not await until(func(): return host.headlights and host.searchlight and cab.headlights and cab.searchlight \
+			and ring._lamps.is_visible_in_tree() and ring._searchlight_mount.is_visible_in_tree(),
+			"Both lamps replicate to the gunner"): return
+	cab.request_service("lights_off")
+	ring._request_service.rpc_id(1,"beam_off")
 	cab._request_station.rpc_id(1)
 	cab._command_gun.rpc_id(1,Vector2.ZERO,true)
 	await create_timer(.22).timeout
+	check(host.searchlight and host._searchlight_mount==null and not host.headlights and ring.searchlight \
+		and not ring.headlights and host.save_state().searchlight,"Gunner cannot extinguish the driver's searchlight")
 	check(host.ammo==120 and host.occupant==first and host.gunner_id()==second,"Driver cannot take or fire the occupied gun")
 	ring._command_gun.rpc_id(1,Vector2(.4,0),true)
 	ring._command_gun.rpc_id(1,Vector2(.4,0),false)
@@ -514,5 +523,6 @@ func _observe_flight(server, gun: Attack, driver, observer: Attack) -> void:
 	await create_timer(.42).timeout
 	await RenderingServer.frame_post_draw
 	check(viewport.get_texture().get_image().save_png(out.path_join("observer_fall.png"))==OK,"Remote explosion capture")
-	check(observer.destroyed and not server.has_node("WaterPlume") and gun._visual==null and gun._damage_fx==null,
+	check(observer.destroyed and not observer._visual.is_visible_in_tree() and observer._damage_fx._wreck.is_visible_in_tree()
+		and not server.has_node("WaterPlume") and gun._visual==null and gun._damage_fx==null,
 		"Dedicated flight and damage stay visual-free")

@@ -15,6 +15,9 @@ const LAUNCH_SECTIONS := [Vector3(.14, .45, 1.98), Vector3(.47, .64, 1.08),
 	Vector3(.70, .74, 0), Vector3(.68, .78, -1.08), Vector3(.46, .80, -2.07)]
 
 func can_sync_to(id: int) -> bool:
+	if boat_id == "eastfishtender":
+		var fishing = world.net.get("fishing_boat_peers")
+		return fishing is Dictionary and fishing.has(id)
 	if boat_id == "easttender":
 		var peers = world.net.get("cruiser_peers")
 		return peers is Dictionary and peers.has(id)
@@ -22,9 +25,10 @@ func can_sync_to(id: int) -> bool:
 
 func passenger_prompt() -> String:
 	var text := super()
-	var ship = world.east_boats.get("eastlarge")
-	if is_instance_valid(ship) and global_position.distance_to(ship.global_position) < ship.TOW_BREAK_DISTANCE:
-		text += preload("res://scripts/GameLang.gd").t(" | Mayús+J: pasar al velero", " | Shift+J: board cruiser")
+	var ship := nearby_ship()
+	if ship != null:
+		text += preload("res://scripts/GameLang.gd").t(" | Mayús+J: subir al ", " | Shift+J: board ") \
+			+ ("Gelliswick" if ship.boat_id == "eastfish" else "Aurora")
 	return text
 
 # Beach moorings come from the analytic shore profile but the hull check uses
@@ -80,7 +84,12 @@ func _ready() -> void:
 						paint.shader=load("res://shaders/beach_boat_paint.gdshader")
 						paint.set_shader_parameter("wood",base.albedo_texture)
 						var finishes := [Color("#32615e"),Color("#854a38"),Color("#3b586a"),Color("#65704d"),Color("#ac722d")]
-						paint.set_shader_parameter("enamel", Color("#28605b") if boat_id == "easttender" else finishes[int(boat_id.trim_prefix("east"))-2])
+						var enamel := Color("#28605b")
+						if boat_id == "eastfishtender":
+							enamel = Color("#bd652f")
+						elif boat_id != "easttender":
+							enamel = finishes[int(boat_id.trim_prefix("east"))-2]
+						paint.set_shader_parameter("enamel", enamel)
 						m.set_surface_override_material(i,paint)
 
 func _visual_model() -> PackedScene:

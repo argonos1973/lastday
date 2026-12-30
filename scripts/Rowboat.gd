@@ -171,6 +171,21 @@ func get_interaction_text(_actor = null) -> String:
 		return "Bote ocupado"
 	return "Bote reservado por un superviviente" if reserved_by != 0 else "Entrar en bote - [F]"
 
+func nearby_ship() -> Node3D:
+	var fleet = world.get("east_boats")
+	if not fleet is Dictionary or has_method("rider_pose"):
+		return null
+	var nearest: Node3D
+	var best := INF
+	for id in ["eastlarge", "eastfish"]:
+		var ship = fleet.get(id)
+		if is_instance_valid(ship):
+			var distance: float = ship.tender_distance(global_position)
+			if distance <= ship.TOW_BREAK_DISTANCE and distance < best:
+				nearest = ship
+				best = distance
+	return nearest
+
 func _bot_proxy(peer_id: int) -> Node3D:
 	if not _authority():
 		return null
@@ -181,6 +196,8 @@ func _bot_proxy(peer_id: int) -> Node3D:
 	return proxy if is_instance_valid(proxy) else null
 
 func reserve_for_bot(peer_id: int) -> bool:
+	if has_meta("towed_by_large"):
+		return false
 	var proxy := _bot_proxy(peer_id)
 	if proxy == null or not _peer_alive(peer_id) or occupant not in [0,peer_id] or reserved_by not in [0,peer_id]:
 		return false

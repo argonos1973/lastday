@@ -9,6 +9,7 @@ const Cockpit = preload("res://scripts/HelicopterCockpit.gd")
 const Rotor = preload("res://scripts/RotorPresentation.gd")
 const FlightDisplay = preload("res://scripts/HelicopterDisplay.gd")
 const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
+const VehicleLights = preload("res://scripts/VehicleLights.gd")
 const Blast = preload("res://scripts/VehicleBlast.gd")
 const Service = preload("res://scripts/VehicleService.gd")
 const Sea = preload("res://scripts/SeaSwell.gd")
@@ -33,6 +34,7 @@ const SEND_INTERVAL := 1.0 / 15.0
 const INPUT_TIMEOUT := .4
 const PEER_TIMEOUT := 8000
 const MAX_HEALTH := 600.0
+const SEARCHLIGHT_FLAG := 1 << 10 # Humvee uses bits 2..9 for transmission, road and headlamps.
 const HULL_CENTER := Vector3(0, 1.38, -.46)
 const BOAT_ID := "rescue_helicopter" # Original Cayo save key.
 const SUMMIT_ID := "summit_helicopter"
@@ -51,6 +53,12 @@ var reserve := 80.0
 var camper := false
 var bunk := false
 var camo := false
+var _searchlight_mount: Node3D
+var searchlight := false:
+	set(on):
+		searchlight = on and has_searchlight() and not destroyed and not camo
+		if _searchlight_mount != null:
+			_searchlight_mount.visible = searchlight
 var _net_cover: Node3D
 var _model_path := MODEL
 var _model_unit := 1.0
@@ -103,6 +111,7 @@ var _impact_wait := 0.0
 var _impact_kick := 0.0
 var _visual: Node3D
 var _damage_fx: DamageFX
+var _glazing: WindowGlass
 var _rotor_disc: CollisionShape3D
 var _tail_disc: CollisionShape3D
 var _main_rotor: Node3D
@@ -161,7 +170,7 @@ func _ready() -> void:
 		add_child(_visual)
 		_damage_fx = DamageFX.new()
 		add_child(_damage_fx)
-		_damage_fx.setup(_visual)
+		_damage_fx.setup(_visual,vehicle_kind)
 		_engine = AudioStreamPlayer3D.new()
 		_engine.name = "Rotor"
 		_engine.position.y = 2.45
@@ -179,9 +188,11 @@ func _ready() -> void:
 		add_child(_impact_sound)
 		connect(&"impacted", _play_impact)
 		_setup_model()
+		if has_searchlight():
+			_searchlight_mount = VehicleLights.mount_searchlight(_visual,not road_vehicle)
 	else:
 		set_process(false)
-	WindowGlass.install(world,self,boat_id,_model_path.get_file().get_basename(),_visual)
+	_glazing = WindowGlass.install(world,self,boat_id,_model_path.get_file().get_basename(),_visual)
 	if not _authority:
 		# Do not display a duplicate at the pad while waiting for the real position.
 		visible = false
@@ -281,7 +292,12 @@ func _set_health(value: float, live: bool) -> void:
 		return
 	var old := health
 	health = value
+	if destroyed:
+		searchlight = false
 	if destroyed != (old <= 0.0):
+		# Keep the hull solid, but no shot can shatter a missing windscreen.
+		if is_instance_valid(_glazing):
+			_glazing.collision_layer = 0 if destroyed else WindowGlass.LAYER
 		# The swept rotor disc only exists while the aircraft can fly.
 		if _rotor_disc != null:
 			_rotor_disc.set_deferred("disabled", destroyed)
@@ -407,8 +423,11 @@ func at_depot() -> bool:
 func _service_hint() -> String:
 	return Lang.t("  ·  [R] Repostar a bordo","  ·  [R] Refuel aboard") if at_depot() else ""
 
-func _service_available(_action: String) -> bool:
-	return landed
+func has_searchlight() -> bool:
+	return vehicle_kind in ["humvee","rescue"]
+
+func _service_available(action: String) -> bool:
+	return landed or (has_searchlight() and action in ["beam_on","beam_off"])
 
 func request_service(action: String) -> void:
 	if action == "fuel" and local_peer()==occupant and not destroyed and not landed and is_instance_valid(passenger):
@@ -449,8 +468,11 @@ func service(id: int, action: String) -> bool:
 		world.call_deferred("_save_world_change_silent")
 	return true
 
-func _cabin_action(_action: String) -> bool:
-	return false
+func _cabin_action(action: String) -> bool:
+	if action not in ["beam_on","beam_off"] or not has_searchlight() or camo or searchlight == (action=="beam_on"):
+		return false
+	searchlight = action=="beam_on"
+	return true
 
 #region Camouflage netting
 const COVER_REACH := 3.4
@@ -484,6 +506,8 @@ func set_camo(covered: bool) -> bool:
 	return true
 
 func _show_camo() -> void:
+	if camo:
+		searchlight = false
 	if _visual == null or camo == is_instance_valid(_net_cover):
 		return
 	if not camo:
@@ -991,6 +1015,8 @@ func save_state() -> Dictionary:
 		"health":health,"fuel":fuel,"reserve":reserve,"falling":destroyed and not landed}
 	if camo:
 		data["camo"] = true
+	if searchlight:
+		data["searchlight"] = true
 	if vehicle_kind == "van":
 		data["camper"] = camper
 	var cid := _return_notice_cid
@@ -1034,6 +1060,7 @@ func restore_state(state: Dictionary) -> void:
 	_show_camo()
 	_impact_wait = 0
 	_set_health(clampf(hp, 0.0, MAX_HEALTH), false)
+	searchlight = state.get("searchlight",false) == true
 	landed = not (destroyed and state.get("falling", false) == true)
 	rpm = 0
 	velocity = Vector3.ZERO
@@ -1643,11 +1670,12 @@ func _read_payload(_state: Array) -> void:
 	pass
 
 func _vehicle_flags() -> int:
-	return int(bunk) | (int(camo) << 1)
+	return int(bunk) | (int(camo) << 1) | (SEARCHLIGHT_FLAG if searchlight else 0)
 
 func _read_vehicle_flags(flags: int, occupied: bool) -> void:
 	camo = (flags & 2) != 0
 	_show_camo()
+	searchlight = (flags & SEARCHLIGHT_FLAG) != 0
 	bunk = camper and (flags & 1) != 0 and landed and not destroyed and occupied
 
 func _broadcast(reliable: bool, only := 0, impact := 0.0) -> void:
