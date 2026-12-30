@@ -155,10 +155,10 @@ async function touchGestures(page, remote, send, events) {
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','walk');
   await clear();
   for (const action of ['take','crouch','reload']) await tap(action);
-  for (const action of ['craft','stow','shoulder','eat','sleep','flashlight','confirm','cancel']) {
+  for (const action of ['craft','stow','shoulder','eat','sleep','flashlight','camouflage','confirm','cancel']) {
     await page.tap('#more-actions'); await tap(action);
   }
-  assert.deepEqual((await events()).map(e=>e[1]),[99,97,114,107,104,106,109,100,108,65293,65307]);
+  assert.deepEqual((await events()).map(e=>e[1]),[99,97,114,107,104,106,109,100,108,101,65293,65307]);
   await clear();
   await page.tap('#more-actions'); await tap('drink');
   assert.deepEqual(await events(),[['m2',0,0,4,0],['m2',0,0,0,0]]);

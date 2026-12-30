@@ -82,6 +82,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/models/props/camo_apache.glb", "assets/models/props/camo_humvee.glb",
 			"assets/audio/tree_fall.wav", "assets/audio/building_collapse.wav", "assets/audio/pickaxe.wav",
 			"assets/audio/apache_cannon.wav", "assets/audio/humvee_engine.wav",
+			"assets/audio/tyre_squeal.wav", "assets/audio/tyre_scrub.wav",
 			"assets/audio/vehicle_blast.wav", "assets/textures/blast_cloud.png",
 			"assets/audio/shell_impact.wav", "assets/audio/shell_water.wav", "assets/textures/fuel_burst.png",
 			"assets/models/props/realistic_campfire.glb", "assets/models/props/branch_shelter.glb",

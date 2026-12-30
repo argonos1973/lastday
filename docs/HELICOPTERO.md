@@ -181,12 +181,13 @@ acumulado se conservan al reconectar y al cargar la partida.
 
 Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
 baja con toda la tripulaci&oacute;n y espera a que se pare el motor.
-Con una **Tela de camuflaje**, pulsa **L** junto a la puerta y permanece
+Con una **Tela de camuflaje**, pulsa **E** junto a la puerta y permanece
 cerca mientras la colocas. Mientras est&eacute; cubierto no aparece en el
 mapa t&aacute;ctico, nadie puede subir y los bots no lo reservan.
 **F** desde fuera retira la tela. Si no cabe en tu inventario, queda en
-el suelo. Cuando no se ofrece cubrir el veh&iacute;culo, **L** sigue siendo
-la linterna.
+el suelo. **L** controla la linterna de mano o la frontal, incluso con
+la tela en el inventario. En pantalla t&aacute;ctil, usa **A pie &rarr; M&aacute;s
+&rarr; Camuflar**.
 
 ## Carretera y camper
 
@@ -207,7 +208,9 @@ mant&eacute;n **W**. Las flechas y el stick izquierdo tambi&eacute;n sirven.
 **May&uacute;s** (bot&oacute;n **A** del mando) acciona el freno de mano en
 los cuatro modelos. Con velocidad, gira y mantenlo pulsado para bloquear
 las ruedas traseras e iniciar un derrape. Suelta el freno y corrige el
-giro para recuperar el agarre. En un vado no se inicia el derrape.
+giro para recuperar el agarre. Los neum&aacute;ticos chirr&iacute;an sobre
+el asfalto; en tierra se oye el arrastre de grava. El sonido se desvanece
+al recuperar el agarre. En un vado no se inicia el derrape.
 
 Cada rueda levanta tierra y polvo al circular fuera del asfalto. Al
 derrapar se marcan las rodadas y salta m&aacute;s tierra. Con lluvia sale
@@ -215,8 +218,7 @@ barro en lugar de polvo. Al cruzar un vado, cada rueda salpica al entrar
 en el agua. Pulsa **6** para verlo desde fuera.
 
 Al volante, **L** enciende o apaga los faros incluso en marcha. Un testigo
-verde indica que est&aacute;n encendidos. A pie, **L** conserva las funciones
-de linterna y camuflaje. Cubrir el coche apaga los faros.
+verde indica que est&aacute;n encendidos. Cubrir el coche apaga los faros.
 
 Con el coche parado, pulsa **K** desde dentro o junto al port&oacute;n
 trasero. Como en la bodega del Aurora, haz doble clic para guardar o sacar

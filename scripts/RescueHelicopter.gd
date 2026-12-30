@@ -491,7 +491,7 @@ func _camo_hint(actor = null) -> String:
 	if camo:
 		return Lang.t("[F] Quitar la tela de camuflaje","[F] Remove the camouflage netting")
 	if can_drape_net(actor):
-		return Lang.t("  ·  [L] Cubrir con tela","  ·  [L] Cover with netting")
+		return Lang.t("  ·  [E] Camuflar con tela","  ·  [E] Cover with netting")
 	return ""
 
 ## Host only. The caller has already settled who owns the piece of netting.

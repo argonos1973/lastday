@@ -31,7 +31,7 @@ Opcion desde Godot:
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
 - L: faros al volante, incluso en marcha. En el Humvee, Mayús+L controla el foco del techo por separado. Al pilotar un ET-071, L enciende el foco que ilumina el suelo.
-- A pie, L enciende la linterna o, si aparece la opción de camuflar el vehículo, coloca la tela. F la retira desde fuera.
+- A pie, L enciende o apaga la linterna, incluso junto a un vehículo. Con el motor parado y sin ocupantes, E coloca la tela de camuflaje y F la retira.
 - Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
 - K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
 - Senda: las cuatro furgonetas ya tienen cama y fregadero. Usa 3 y 4 para ver el interior. Al volante y en parado, C pliega o despliega la camper y B sirve para dormir o despertar.
@@ -59,7 +59,7 @@ Opcion desde Godot:
 
 Pulsa **F** junto a la puerta. La caja empieza en automático: **W** acelera, **A/D** giran y **Espacio** frena. **S** frena primero; mantenla con el coche parado para dar marcha atrás. Pulsa **F** en parado para bajar.
 
-**Mayús** acciona el freno de mano. Entra en una curva con velocidad, gira y pulsa **Mayús** para derrapar. Suéltala y corrige el giro para recuperar el agarre. Para repostar, busca uno de los [nueve surtidores FUEL](docs/HELICOPTERO.md#combustible-y-guardado).
+**Mayús** acciona el freno de mano. Entra en una curva con velocidad, gira y pulsa **Mayús** para derrapar. Los neumáticos chirrían sobre asfalto y arrastran grava en tierra. Suelta la tecla y corrige el giro para recuperar el agarre. Para repostar, busca uno de los [nueve surtidores FUEL](docs/HELICOPTERO.md#combustible-y-guardado).
 
 **M** alterna entre automático y manual. En manual, **Q** baja una marcha y **E** sube una (`R`, `N`, `1` a `5`). Para retroceder, detente, pasa por `N` hasta `R` y acelera con **W**. **0** muestra los mandos.
 

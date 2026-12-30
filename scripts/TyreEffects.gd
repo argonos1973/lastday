@@ -8,6 +8,8 @@ const Coast = preload("res://scripts/CoastLandscape.gd")
 const RANGE := 75.
 const SAMPLE := .05
 enum Surface { SOIL, GRAVEL, SAND, GRASS, MUD, PAVED }
+# Rubber squeal / loose material, in Surface order.
+const SKID_MIX := [Vector2(.22,1),Vector2(.38,.95),Vector2(.1,.65),Vector2(.15,.72),Vector2(0,.55),Vector2(1,0)]
 const DUST := [Color("#dfa96d"),Color("#dbc49d"),Color("#f1daaf"),Color("#c6ad78"),Color("#876645"),Color("#c3c6ca")]
 const EARTH := [Color("#936437"),Color("#998262"),Color("#caa474"),Color("#736037"),Color("#563621")]
 static var _clod: Mesh
@@ -18,6 +20,9 @@ var dust: Array[GPUParticles3D] = []
 var clods: Array[GPUParticles3D] = []
 var _last := PackedVector3Array([Vector3.INF,Vector3.INF,Vector3.INF,Vector3.INF])
 var _tracks: Tracks
+var _squeal: AudioStreamPlayer3D
+var _scrub: AudioStreamPlayer3D
+var _skid_gain := Vector2.ZERO
 var _sample_wait := 0.
 var _spray_wait := 0.
 var _active := false
@@ -100,6 +105,33 @@ func setup(car) -> void:
 		var at: Vector3 = wheel*car.UNIT+Vector3(signf(wheel.x)*.11,.075,0)
 		dust.append(_stream(at,true))
 		clods.append(_stream(at,false))
+	var rear: Vector3 = (car._contacts[2]+car._contacts[3])*(.5*car.UNIT)
+	_squeal = _loop("tyre_squeal",rear)
+	_scrub = _loop("tyre_scrub",rear)
+
+func _loop(cue: String, at: Vector3) -> AudioStreamPlayer3D:
+	var voice := AudioStreamPlayer3D.new()
+	voice.name = cue
+	voice.position = at
+	voice.bus = AudioSystem.exterior_bus()
+	voice.stream = load("res://assets/audio/"+cue+".wav")
+	voice.unit_size = 6.
+	voice.max_distance = RANGE
+	voice.max_db = -6.
+	add_child(voice)
+	return voice
+
+func _fade(voice: AudioStreamPlayer3D, target: float, delta: float) -> void:
+	if not voice.playing and target < .001:
+		return
+	var gain := voice.volume_linear if voice.playing else 0.
+	gain = move_toward(gain,target,delta*(5. if target>gain else 2.6))
+	if gain < .001:
+		voice.stop()
+		return
+	voice.volume_linear = gain
+	if not voice.playing:
+		voice.play()
 
 ## The road shader transitions to aggregate before the mesh ends. Farm
 ## tracks and highland trails are not asphalt even though bots use both.
@@ -137,6 +169,9 @@ func stop() -> void:
 		dust[i].emitting = false
 		clods[i].emitting = false
 	_last.fill(Vector3.INF)
+	_squeal.stop()
+	_scrub.stop()
+	_skid_gain = Vector2.ZERO
 	_sample_wait = 0.
 	_spray_wait = 0.
 	_active = false
@@ -145,15 +180,23 @@ func roll(car, delta: float) -> void:
 	_active = true
 	_sample_wait -= delta
 	_spray_wait -= delta
-	if _sample_wait > 0:
-		return
-	_sample_wait = maxf(0.,_sample_wait+SAMPLE)
+	if _sample_wait <= 0:
+		_sample_wait = maxf(0.,_sample_wait+SAMPLE)
+		_sample(car)
+	_fade(_squeal,_skid_gain.x,delta)
+	_fade(_scrub,_skid_gain.y,delta)
+
+func _sample(car) -> void:
 	var speed: float = car.velocity.length()
-	var side_speed: float = car.velocity.dot(car.global_basis.x)
+	# Compare velocity with the heading from the same snapshot. The smoothed
+	# body trails it in a corner, even when all four tyres still have grip.
+	var axle: Vector3 = car.global_basis.x if car._authority else car._target.basis.x
+	var side_speed: float = car.velocity.dot(axle)
 	var forward := -signf(car.velocity.dot(car.global_basis.z))
 	var drift := smoothstep(.65,5.,absf(side_speed))
 	var braking := .52*smoothstep(4.,11.,speed) if car.gearbox.braking(car._controls.x,car._controls.w>0) else 0.
 	var pace := clampf(speed*.081,.0,1.)
+	_skid_gain = Vector2.ZERO
 	var splash: bool = car._wading and _spray_wait <= .0001
 	if splash:
 		_spray_wait = Contact.TYRE_INTERVAL
@@ -173,6 +216,9 @@ func roll(car, delta: float) -> void:
 				Contact.splash(car.world,p,strength,jet,Contact.Source.TYRE,car)
 			continue
 		var ground := surface(car.world,p)
+		# A straight brake lock can leave marks without a sideways skid.
+		if drift>0 and not car._wading:
+			_skid_gain += SKID_MIX[ground]
 		var slip := maxf(drift,braking)
 		if i >= 2 and car.handbrake:
 			slip = maxf(slip,smoothstep(1.,6.,speed))
@@ -189,6 +235,11 @@ func roll(car, delta: float) -> void:
 					_tracks = Tracks.for_world(car.world)
 				_tracks.stamp(_last[i],p,car.global_basis.y,car._wheel_radius*.58,slip,ground==Surface.PAVED)
 			_last[i] = p
+	if _skid_gain != Vector2.ZERO:
+		_skid_gain *= .1*drift*smoothstep(3.5,9.,speed)
+		var pitch := (.86+.16*pace+.07*drift)*sqrt(.55/car._wheel_radius)
+		_squeal.pitch_scale = pitch
+		_scrub.pitch_scale = pitch
 
 func _throw(i: int, ground: Surface, pace: float, slip: float, throw: Vector3) -> void:
 	var paved := ground==Surface.PAVED

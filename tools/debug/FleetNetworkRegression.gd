@@ -127,14 +127,28 @@ func _exercise() -> void:
 	a.request_shift(1)
 	if not await until(func(): return a.gearbox.gear==target and b.gearbox.gear==target and host.gearbox.gear==target \
 			and b.camper and not b.bunk and not b.camo,"Gear replicates independently of camper and net flags"): return
+	if target<3:
+		await create_timer(.35).timeout
+		a.request_shift(1)
+		target += 1
+	if not await until(func(): return host.velocity.length()>10.5,"Enough speed to break traction",7000): return
+	a.axes = Vector4(1,1,0,0)
+	await create_timer(.45).timeout
+	check([a,b].all(func(car): return not car._tyres._squeal.playing and not car._tyres._scrub.playing),
+		"An interpolated turn with grip stays quiet on both clients")
 	a.axes = Vector4(0,1,1,0)
 	if not await until(func(): return host.handbrake and a.handbrake and b.handbrake and not b.landed \
 			and b.gearbox.gear==target and b.camper and b.headlights,"Rear brake leaves headlights and gear intact"): return
+	if not await until(func(): return [a,b].all(func(car): return car._tyres._squeal.playing or car._tyres._scrub.playing),
+			"Driver and observer hear the same physical drift"): return
+	check(host._tyres==null and host.find_children("*","AudioStreamPlayer3D",true,false).is_empty(),
+		"The dedicated authority simulates the slide without loading any voices")
 	a.axes = Vector4(0,0,0,1)
 	await until(func(): return a.landed and b.landed and not a.handbrake and not b.handbrake and b.fuel<73.95,
 		"Service brake releases the handbrake; stop and consume real fuel")
-	await until(func(): return [a,b].all(func(car): return not car._tyres.clods.any(func(p): return p.emitting)),
-		"Both clients stop throwing earth on parking")
+	await until(func(): return [a,b].all(func(car): return not car._tyres.clods.any(func(p): return p.emitting) \
+			and not car._tyres._squeal.playing and not car._tyres._scrub.playing),
+		"Both clients stop throwing earth and playing skid sounds on parking")
 	a.request_exit()
 	await until(func(): return not b.occupant and driver.player.rowing_boat==null \
 		and not b.gearbox.manual and b.gearbox.gear==1,"Driver dismount clears manual for the next driver")

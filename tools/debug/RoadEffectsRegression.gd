@@ -1,6 +1,6 @@
 extends "res://tools/debug/LinceClientRegression.gd"
 ## Actual road, river bed and vehicle GLBs, without loading distant districts.
-## Run with a renderer and --fixed-fps 60. Optional -- --preview-output=<dir>.
+## Run with a renderer and --fixed-fps 60. Add -- --mix for real audio output.
 const PARK := Vector3(9,.02,461)
 var camera: Camera3D
 
@@ -31,6 +31,8 @@ func run() -> void:
 	world.player = actor
 	world.add_child(actor)
 	actor.stats.set_process(false)
+	actor.equip_clothing(GameConst.HEADLAMP_ITEM_NAME)
+	root.audio_listener_enable_3d = true
 	camera = Camera3D.new()
 	world.add_child(camera)
 	camera.make_current()
@@ -101,6 +103,7 @@ func _landing_light(world: World, actor: Pilot) -> void:
 	var lit := _luma()
 	print("SEARCHLIGHT ET-071 off=",dark," on=",lit)
 	check(heli.searchlight and lit>dark+.065 and not heli.service(1,"fuel"),"L lights ground, not refuelling, in flight")
+	check(actor.has_headlamp_equipped() and not actor.flashlight.visible,"The pilot's headlamp stays off")
 	camera.position = PARK+Vector3(24,61,29)
 	camera.look_at(PARK+Vector3(0,27,-6))
 	camera.fov = 59
@@ -125,6 +128,7 @@ func _lights(car: Truck, actor: Pilot) -> void:
 	var lit := _luma()
 	print("LOW_BEAM ",tag," off=",dark," on=",lit)
 	check(car.headlights and lit>dark+.045,"L actually lights the road in front of "+tag)
+	check(actor.has_headlamp_equipped() and not actor.flashlight.visible,"L does not also turn on the driver's headlamp")
 	var lenses := car._lamps.get_child(0) as MeshInstance3D
 	check(lenses.mesh!=null and lenses.get_aabb().end.z<-1.5 and lenses.get_aabb().size.x>.9,
 		"Front lenses only "+tag)
@@ -192,6 +196,45 @@ func _stop(car: Truck) -> void:
 	await process_frame
 	await process_frame
 	check(car.landed and (car._tyres==null or _throwing(car)==0),"No more material comes off a stationary wheel")
+	check(car._tyres==null or _quiet(car),"No skid loop on a parked vehicle")
+
+func _quiet(car: Truck) -> bool:
+	return not car._tyres._squeal.playing and not car._tyres._scrub.playing
+
+func _level(meter: AudioEffectCapture) -> float:
+	await create_timer(.12).timeout
+	meter.clear_buffer()
+	var deadline := Time.get_ticks_msec()+1200
+	while meter.get_frames_available()<8192 and Time.get_ticks_msec()<deadline:
+		await process_frame
+	var samples := meter.get_buffer(meter.get_frames_available())
+	check(samples.size()>=8192,"Mixer delivered tyre samples")
+	var energy := 0.
+	for pair in samples:
+		energy += pair.length_squared()
+	return sqrt(energy/maxi(1,samples.size()))
+
+func _mix(car: Truck) -> void:
+	# Physics is paused between legs. Move only the listener; the engine
+	# runs on Master and cannot make this exterior-bus measurement pass.
+	check(AudioServer.get_driver_name()!="Dummy","--mix requires a real output driver")
+	var listener := AudioListener3D.new()
+	camera.add_child(listener)
+	listener.make_current()
+	var meter := AudioEffectCapture.new()
+	meter.buffer_length = 1.
+	var bus := AudioServer.get_bus_index(AudioSystem.EXTERIOR)
+	var slot := AudioServer.get_bus_effect_count(bus)
+	AudioServer.add_bus_effect(bus,meter)
+	_view(car,Vector3(0,2,8),Vector3.ZERO,45)
+	var close := await _level(meter)
+	_view(car,Vector3(0,2,45),Vector3.ZERO,45)
+	var distant := await _level(meter)
+	AudioServer.remove_bus_effect(bus,slot)
+	car.world.player.audio_listener.make_current()
+	listener.free()
+	print("SKID_MIX driver=",AudioServer.get_driver_name()," near=",close," far=",distant)
+	check(close>.005 and distant>.0001 and distant<close*.35,"Real skid mix attenuates with distance")
 
 func _throwing(car: Truck) -> int:
 	var count := 0
@@ -209,11 +252,27 @@ func _surfaces(world: World, car: Truck) -> void:
 	check(fx!=null and _throwing(car)==0 and not fx.dust[0].emitting,"Asphalt stays clean while driving normally")
 	if fx==null:
 		return
+	check(_quiet(car) and fx._squeal.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD \
+		and fx._scrub.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,"Skid loops are silent during normal travel")
 	await _leg(car,Vector4(0,0,0,1),6)
-	check(fx.dust[0].emitting and not fx.clods[0].emitting,"Hard braking scuffs asphalt without throwing clods")
+	check(fx.dust[0].emitting and not fx.clods[0].emitting and _quiet(car),"Braking straight scuffs asphalt without squealing")
+	await _leg(car,Vector4(0,0,1,0),6)
+	check(car.handbrake and _quiet(car),"Rear lock alone does not sound like a drift")
 	await _leg(car,Vector4(0,-1,1,0),36,Vector3(4.7,4.9,9.4))
 	await _frame(tag+"brake",0)
 	check(car.handbrake and fx.dust[2].emitting and world.has_node("TyreTracks"),"Rear lock leaves rubber and smoke")
+	var road := fx._squeal.volume_linear
+	check(fx._squeal.playing and road>.06 and car.velocity.dot(car.global_basis.x)<-2,"Lateral drift on asphalt squeals")
+	if car.vehicle_kind=="humvee" and "--mix" in OS.get_cmdline_user_args():
+		await _mix(car)
+	await _leg(car,Vector4(0,1,0,0),2)
+	check(not car.handbrake and fx._squeal.playing,"The squeal outlasts Shift while still sliding")
+	# Check the recovery before the longer pickup reaches the roadside lamp.
+	await _leg(car,Vector4(0,1,0,0),6)
+	check(fx._squeal.playing and fx._squeal.volume_linear<road,"Less lateral slip sounds quieter")
+	await _leg(car,Vector4(0,1,0,0),12)
+	check(not car.landed and absf(car.velocity.dot(car.global_basis.x))<.05 and _quiet(car),
+		"Regaining grip silences tyres before the car stops")
 	await _stop(car)
 	_start(car,Vector3(12,.02,471),6.)
 	await _leg(car,Vector4(.5,0,0,0),24)
@@ -239,15 +298,20 @@ func _surfaces(world: World, car: Truck) -> void:
 	await _frame(tag+"slide",0)
 	check(fx.clods[2].amount_ratio>normal and car.velocity.dot(car.global_basis.x)>2.5,
 		"Sliding increases dirt throw with real lateral slip")
+	check(fx._scrub.playing and fx._squeal.playing and fx._squeal.volume_linear<road and fx._scrub.volume_linear>fx._squeal.volume_linear,
+		"Loose ground favours the dirt recording over the asphalt squeal")
+	print("SKID ",tag," asphalt=",road," soil=",fx._squeal.volume_linear," grit=",fx._scrub.volume_linear)
+	if car.vehicle_kind=="humvee" and "--mix" in OS.get_cmdline_user_args():
+		await _mix(car)
+	camera.position = car.position+Vector3.UP*105
+	await process_frame
+	await process_frame
+	check(_throwing(car)==0 and not fx.dust[0].emitting and _quiet(car),"Distance stops emission mid-slide")
 	world._weather_visual.rain = 2.
 	await _leg(car,Vector4(.5,-1,0,0),30)
 	await _frame(tag+"mud",0)
 	check(_throwing(car)==4 and not fx.dust[0].emitting,"Rain leaves heavy clods, not dry dust")
 	world._weather_visual.rain = 0.
-	camera.position = car.position+Vector3.UP*105
-	await process_frame
-	await process_frame
-	check(_throwing(car)==0 and not fx.dust[0].emitting,"Distance stops emission")
 	await _stop(car)
 	_start(car,Vector3(9,.02,403),4.)
 	var split := false
@@ -259,15 +323,16 @@ func _surfaces(world: World, car: Truck) -> void:
 			break
 	await _frame(tag+"water",0)
 	check(split,"Front tyres enter the ford while the rear axle still marks the bank")
-	check(car._wading and _throwing(car)==0 and not fx.dust[0].emitting and not fx.dust[3].emitting,
-		"All submerged tyres stop throwing soil")
+	check(car._wading and _throwing(car)==0 and not fx.dust[0].emitting and not fx.dust[3].emitting and _quiet(car),
+		"Submerged tyres throw no soil and never squeal")
 	var jets: Array = world.get_meta(&"water_contacts",[])
 	for wheel: Vector3 in car._contacts:
 		var p := car.to_global(wheel*Truck.UNIT)
 		p.y = car._water_level(p)
 		check(jets.any(func(s): return s.emitting and s.global_position.distance_to(p)<.16),"Jet at "+str(p))
-	check(jets.size()<=PlayerController.WaterContact.LIMIT and fx.get_child_count()==8,
-		"One emitter pair per wheel and a bounded water pool")
+	check(jets.size()<=PlayerController.WaterContact.LIMIT and fx.find_children("*","GPUParticles3D",false,false).size()==8 \
+		and fx.find_children("*","AudioStreamPlayer3D",false,false).size()==2,
+		"One emitter pair per wheel, two shared voices per car and a bounded water pool")
 	# Like the real exit probe, require a dry bank before dismounting.
 	for tick in 260:
 		car.simulate(STEP)

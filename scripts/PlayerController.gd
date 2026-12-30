@@ -2779,13 +2779,13 @@ func _input(event: InputEvent) -> void:
 			target.interact(self)
 		else:
 			_collect()
-	if event.is_action_pressed("flashlight"):
-		# L belongs to the net only while the vehicle offers that action.
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E and not _is_chat_open():
 		var parked := _nearby_rowboat()
 		if parked != null and parked.has_method("can_drape_net") and parked.can_drape_net(self):
 			get_parent().toggle_vehicle_camo(parked)
 			get_viewport().set_input_as_handled()
 			return
+	if event.is_action_pressed("flashlight") and not _is_chat_open():
 		_toggle_flashlight()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
 		var scene := get_tree().current_scene

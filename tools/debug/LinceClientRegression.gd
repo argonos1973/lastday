@@ -484,26 +484,32 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 			craft.simulate(STEP)
 		actor.position = craft.to_global(craft._exit_spots[0])
 		world._update_forest_visibility()
-		var keys: bool = craft.vehicle_kind == "apache"
-		if keys:
-			# VisualPlayer normally freezes the animation clock. Let the actual
-			# forage clip finish so F isn't consumed as a cancellation.
-			actor.set_physics_process(true)
+		if craft.vehicle_kind == "apache":
 			actor.inventory.add_item(Item.create("Linterna","tool",.3))
 			actor.flashlight_charge = 90
 			_key(actor,KEY_L)
 			check(actor.flashlight.visible,"Without a net L still lights the way beside a vehicle")
 			_key(actor,KEY_L)
+			actor.inventory.add_item(Item.create(GameConst.HEADLAMP_ITEM_NAME,"clothing",.22))
+			actor.equip_clothing(GameConst.HEADLAMP_ITEM_NAME)
 			actor.inventory.add_item(Item.create("Tela de camuflaje","material",.8))
+		if craft.road_vehicle:
+			craft.headlights = true
+		craft.searchlight = true
+		check(craft.searchlight == (craft.vehicle_kind in ["humvee","rescue"]), "Only the roof and belly lamps are fitted")
+		check("[E]" in craft.get_interaction_text(actor) and "[L]" not in craft.get_interaction_text(actor),
+			"Prompt offers E for netting: "+craft.boat_id)
+		var keys: bool = craft.vehicle_kind in ["apache","humvee"]
+		if keys:
+			# Let the actual forage clip finish so F isn't consumed as a cancellation.
+			actor.set_physics_process(true)
 			_key(actor,KEY_L)
-			check(not actor.flashlight.visible,"Covering the Apache must not switch on the flashlight")
+			check(actor.has_headlamp_equipped() and actor.flashlight.visible and not actor.is_performing_interruptible_action(),
+				"L lights the headlamp without starting to cover "+craft.boat_id)
+			_key(actor,KEY_E)
 			await create_timer(2.6).timeout
-			check(not world._player_has_camo_net(actor),"L uses one net")
+			check(actor.flashlight.visible and not world._player_has_camo_net(actor),"E uses one net and keeps the headlamp on")
 		else:
-			if craft.road_vehicle:
-				craft.headlights = true
-			craft.searchlight = true
-			check(craft.searchlight == (craft.vehicle_kind in ["humvee","rescue"]), "Only the roof and belly lamps are fitted")
 			craft.set_camo(true)
 		if not craft.camo:
 			actor.set_physics_process(false)
@@ -531,6 +537,8 @@ func _netting(world: World, actor: Pilot, camera: Camera3D) -> void:
 			await create_timer(2.6).timeout
 			actor.set_physics_process(false)
 			check(actor.inventory.get_item_count("Tela de camuflaje")==1 and actor.rowing_boat==null,"F recovers a single net without boarding")
+			_key(actor,KEY_L)
+			check(not actor.flashlight.visible and not actor.is_performing_interruptible_action(),"L turns the headlamp off with the recovered net")
 		else:
 			craft.set_camo(false)
 		check(not craft.camo and craft._net_cover==null,"Recover net: "+craft.boat_id)
