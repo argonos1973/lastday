@@ -67,10 +67,13 @@ const server = http.createServer((req,res)=>{
         drawBoats(ctx,(x,z)=>[(x-500)*8,(z-670)*8],{
           eastlarge:boat("cruiser",524.2,694.2),easttender:boat("row",518.6,689.3),eastsail:boat("sail",514,680)
         });
+        drawBoats(ctx,(x,z)=>[(x-500)*8,(z-4690)*8],{
+          eastfish:{...boat("fishing",542,4718.6),destroyed:true}
+        });
         return labels;
       });
       assert.deepStrictEqual(boatLabels,["Gelliswick",lang==="es"?"Auxiliar Gelliswick":"Gelliswick tender",
-        "Aurora",lang==="es"?"Auxiliar Aurora":"Aurora tender","Esperanza"]);
+        "Aurora",lang==="es"?"Auxiliar Aurora":"Aurora tender","Esperanza",lang==="es"?"Pecio: Gelliswick":"Wreck: Gelliswick"]);
       const coastProbe = await page.evaluate(() => {
         const c = document.querySelector("#mapCanvas"), ctx = c.getContext("2d"), mv = mapView;
         const project = makeMapToScreen(c.width,c.height);

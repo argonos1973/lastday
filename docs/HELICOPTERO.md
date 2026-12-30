@@ -166,6 +166,12 @@ termina primero, quedan los **cuatro troncos** de la tala normal.
 El &aacute;rbol tarda **72 horas reales** en volver a crecer. Tambi&eacute;n
 pueden caer los frutales y los pinos peque&ntilde;os que no admiten hacha.
 
+**Contra embarcaciones**, un impacto directo del ca&ntilde;&oacute;n
+incendia y hunde el objetivo, desde una barca hasta el Gelliswick.
+Apunta al casco, a la cabina o al aparejo de un velero. Si el proyectil
+cae al agua, la salpicadura no da&ntilde;a los barcos cercanos. Consulta
+[Naufragios](VELERO.md#naufragios) para la tripulaci&oacute;n y el remolque.
+
 Para abrir una **brecha** con el Apache o la torreta del Humvee, mira
 el edificio desde la puerta principal y ve al lateral izquierdo. Apunta
 al centro del tramo de muro de la planta baja, a la altura del pecho.

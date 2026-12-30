@@ -30,6 +30,11 @@ var lake_center := Vector3.ZERO
 var lake_size := Vector2(150, 90)
 var lake_yaw := 0.0
 var boat_id := "lake"
+var destroyed := false
+var sink_progress := 0.0
+var _wreck_origin := Vector3.ZERO
+var _wreck_hit := Vector3.ZERO
+var _wreck_fx: Node3D
 var occupant := 0
 var reserved_by := 0
 var pending_bot_restore := ""
@@ -118,7 +123,9 @@ func _ready() -> void:
 	_network_yaw = rotation.y
 	if not _authority():
 		if _networked():
-			_join_fleet()
+			# Apply cached losses only after the subclass has fitted its
+			# lights, glazing, interactable sensors and tow lines.
+			ready.connect(_join_fleet, CONNECT_ONE_SHOT)
 		else:
 			world.net.connection_succeeded.connect(_join_fleet, CONNECT_ONE_SHOT)
 
@@ -179,7 +186,7 @@ func nearby_ship() -> Node3D:
 	var best := INF
 	for id in ["eastlarge", "eastfish"]:
 		var ship = fleet.get(id)
-		if is_instance_valid(ship):
+		if is_instance_valid(ship) and not ship.destroyed:
 			var distance: float = ship.tender_distance(global_position)
 			if distance <= ship.TOW_BREAK_DISTANCE and distance < best:
 				nearest = ship
@@ -196,7 +203,7 @@ func _bot_proxy(peer_id: int) -> Node3D:
 	return proxy if is_instance_valid(proxy) else null
 
 func reserve_for_bot(peer_id: int) -> bool:
-	if has_meta("towed_by_large"):
+	if destroyed or has_meta("towed_by_large"):
 		return false
 	var proxy := _bot_proxy(peer_id)
 	if proxy == null or not _peer_alive(peer_id) or occupant not in [0,peer_id] or reserved_by not in [0,peer_id]:
@@ -214,7 +221,7 @@ func release_reservation(peer_id: int) -> void:
 		_send_state()
 
 func can_board_from(pos: Vector3) -> bool:
-	return pos.is_finite() and absf(pos.y - global_position.y) < 3.0 and Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z)) <= BOARD_REACH
+	return not destroyed and pos.is_finite() and absf(pos.y - global_position.y) < 3.0 and Vector2(pos.x, pos.z).distance_to(Vector2(global_position.x, global_position.z)) <= BOARD_REACH
 
 # Ranks boats a player could board from the same spot (pier berths overlap).
 func boarding_distance(pos: Vector3) -> float:
@@ -226,7 +233,7 @@ func _boarding_offset(_pos: Vector3) -> Vector3:
 
 # Hull footprint (boat-local) where a drop lands on the deck, not in the water.
 func deck_contains(local: Vector3) -> bool:
-	return absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3
+	return not destroyed and absf(local.x) <= 1.05 and absf(local.z - 0.15) <= 2.8 and local.y > 0.3
 
 # Contact model used by the kinematic fleet. The rowboat family is not a
 # rigid body: rowing, sailing, swelling, boarding and network interpolation
@@ -286,7 +293,7 @@ func _hull_contacts_at(pos: Vector3, yaw: float, padding := 0.0) -> Array:
 	var half_length := hull_contact_half_length()
 	var radius := hull_contact_radius() + padding * .5
 	for vessel in _fleet_boats():
-		if vessel == self or not is_instance_valid(vessel) or not vessel.has_method("hull_contact_half_length"):
+		if vessel == self or not is_instance_valid(vessel) or not vessel.has_method("hull_contact_half_length") or vessel.destroyed:
 			continue
 		# Avoid the capsule solver for vessels moored kilometres away.
 		var other: Vector3 = vessel.global_position
@@ -390,7 +397,7 @@ func _resolve_hull_contacts(_delta: float) -> void:
 			other._register_hull_impact(impact)
 
 func accept_external_push(sender: int, direction: Vector3, intensity: float, actor_pos: Vector3) -> bool:
-	if not _authority() or not direction.is_finite() or not actor_pos.is_finite() or not is_finite(intensity):
+	if destroyed or not _authority() or not direction.is_finite() or not actor_pos.is_finite() or not is_finite(intensity):
 		return false
 	if sender == 0 or not _peer_alive(sender) or (has_method("carries") and bool(call("carries", sender))):
 		return false
@@ -523,7 +530,7 @@ func step_on_deck(feet: Vector3, target: Vector2) -> Vector3:
 
 
 func request_action(sender: int, action: String) -> void:
-	if not _authority() or not _peer_alive(sender):
+	if destroyed or not _authority() or not _peer_alive(sender):
 		return
 	var now := Time.get_ticks_msec()
 	if now - int(_request_times.get(sender, -1000)) < 250 and _bot_proxy(sender)==null:
@@ -647,6 +654,8 @@ func clamp_to_lake(pos: Vector3) -> Vector3:
 	return lake_center + p.rotated(Vector3.UP, lake_yaw)
 
 func simulate(delta: float) -> void:
+	if destroyed:
+		return
 	_input_age += delta
 	if West.in_lock(position) and world.get("west_lock") != null and world.west_lock.moving():
 		speed = 0.0
@@ -946,6 +955,136 @@ func _release_passenger() -> void:
 		if proxy != null:
 			proxy.global_position = exit_position
 			proxy.set_meta("saved_pos", exit_position)
+
+## Persistent sailors may be disconnected (including negative IDs after a restart).
+func _rider_proxy(peer_id: int) -> Node3D:
+	var connected = world.get("server_proxies")
+	if connected is Dictionary and connected.has(peer_id):
+		return connected[peer_id]
+	var offline = world.get("proxy_by_client_id")
+	var cid := str(world.net.players.get(peer_id, {}).get("client_id", "")) if world.get("net") != null else ""
+	return offline.get(cid) if offline is Dictionary and not cid.is_empty() else null
+
+## Only called by a server-simulated cannon contact, never by an ordinary bullet,
+## a near miss or a client action. Release all berths before publishing the loss.
+func sink_from_cannon(point: Vector3) -> bool:
+	if destroyed or not _authority() or not point.is_finite():
+		return false
+	_begin_wreck(point, 0.0, true)
+	_abandon_ship([])
+	var manager = world.get("survivor_bot_mgr")
+	if is_instance_valid(manager):
+		manager.boat_travel.vessel_lost(manager, boat_id)
+	_publish_state(true)
+	return true
+
+func _abandon_ship(exits: Array[Vector3]) -> void:
+	if occupant != 0:
+		exit_position = _abandon_position(occupant, exits)
+		_release_passenger()
+	if has_meta("towed_by_large"):
+		var ship = world.east_boats.get(get_meta("towed_by_large"))
+		if is_instance_valid(ship) and ship.towed_boat == self:
+			ship._clear_tow()
+			ship._send_state()
+		remove_meta("towed_by_large")
+	reserved_by = 0
+	pending_bot_restore = ""
+	_can_exit = false
+
+func _abandon_position(id: int, exits: Array[Vector3]) -> Vector3:
+	var feet: Vector3 = to_local(call("rider_position", id)) if has_method("rider_position") else _stand_offset
+	var half_length := hull_contact_half_length()
+	var along := clampf(feet.z, -.78 * half_length, .78 * half_length)
+	var landing := _float_at(to_global(Vector3(0, 0, along))) + Vector3.UP * FLOAT_OFFSET
+	# Launch clear of the rail, not back on the island of embarkation. Test
+	# both beams: there may be a quay or another vessel alongside. Dedicated
+	# proxies don't collide, so reserve a separate patch of water for each.
+	for offset in [0.0, 1.4, -1.4, 2.8, -2.8, 4.2, -4.2]:
+		var found := false
+		for side in [1.0, -1.0]:
+			var beam: float = (hull_contact_radius()+1.25)*side
+			var at := to_global(Vector3(beam, 0, along+offset))
+			at.y = world.get_river_surface_y_at(at)
+			if _hull_depth(at) < .25 or not _exit_clear(at) or exits.any(func(p): return p.distance_squared_to(at) < 1.0):
+				continue
+			landing = at
+			found = true
+			break
+		if found:
+			break
+	exits.append(landing)
+	var proxy := _rider_proxy(id)
+	var bot := _bot_proxy(id)
+	if bot != null:
+		proxy = bot
+	var state: Dictionary = world.net.players.get(id, {}) if world.get("net") != null else {}
+	state["pos"] = landing
+	state["anim"] = "idle"
+	if proxy != null:
+		proxy.global_position = landing
+		proxy.set_meta("saved_pos", landing)
+	for flag in ["sleeping", "sitting", "prone", "crouching"]:
+		state[flag] = false
+		if proxy != null:
+			proxy.set_meta(flag, false)
+			proxy.set_meta("saved_"+flag, false)
+	return landing
+
+## Seconds afloat and descent in metres, including the heeled mast or bridge.
+func _sink_profile() -> Vector2:
+	match boat_id:
+		"eastsail": return Vector2(9, 8)
+		"eastlarge": return Vector2(12, 13)
+		"eastfish": return Vector2(18, 24)
+		_: return Vector2(6, 3.8)
+
+func _begin_wreck(point: Vector3, progress: float, ignite: bool) -> void:
+	destroyed = true
+	_wreck_origin = global_position
+	_wreck_hit = point
+	set_process(false)
+	set_physics_process(false)
+	collision_layer = 0
+	for group in [&"interactable", &"prop_collision", &"water_boats"]:
+		if is_in_group(group):
+			remove_from_group(group)
+	for sensor: CollisionObject3D in find_children("*", "CollisionObject3D", true, false):
+		sensor.collision_layer = 0
+	for part in get_children():
+		if part is AudioStreamPlayer3D:
+			part.stop()
+		elif part is Node3D and part != visual:
+			part.hide()
+			if part is GPUParticles3D:
+				part.emitting = false
+	speed = 0.0
+	drift_velocity = Vector3.ZERO
+	drift_yaw_rate = 0.0
+	rowing = false
+	if progress < 1.0 and visual != null:
+		_wreck_fx = load("res://scripts/ShipwreckFX.gd").new()
+		add_child(_wreck_fx)
+		_wreck_fx.setup(self, point, ignite)
+	_sink_to(progress)
+	if progress < 1.0:
+		var flood := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+		flood.tween_method(_sink_to, progress, 1.0, _sink_profile().x * (1.0-progress))
+		if _authority():
+			flood.tween_callback(_send_state)
+
+func _sink_to(progress: float) -> void:
+	if progress < sink_progress:
+		return
+	sink_progress = progress
+	global_position.y = _wreck_origin.y - _sink_profile().y * progress * progress * progress
+	if is_instance_valid(_wreck_fx):
+		_wreck_fx.advance(progress)
+	if progress >= 1.0:
+		hide()
+		if is_instance_valid(_wreck_fx):
+			_wreck_fx.queue_free()
+			_wreck_fx = null
 
 func _companion_belongs_to(wolf: Node, peer_id: int) -> bool:
 	return str(wolf.get("tamed_to")) == str(peer_id) or (
@@ -1527,6 +1666,11 @@ func _snapshot() -> Dictionary:
 	state["wolf_exit"] = companion_exit
 	if boat_id != "lake":
 		state["boat_id"] = boat_id
+	if destroyed:
+		# Always send the waterline, not a partially submerged starting pose.
+		state["pos"] = _wreck_origin
+		state["sink"] = sink_progress
+		state["impact"] = _wreck_hit
 	return state
 
 func can_sync_to(id: int) -> bool:
@@ -1537,9 +1681,14 @@ func send_snapshot(id: int) -> void:
 		world.net.sync_rowboat.rpc_id(id, _snapshot())
 
 func _send_state() -> void:
+	_publish_state(false)
+
+func _publish_state(ignite: bool) -> void:
 	if not _networked() or not _authority():
 		return
 	var state := _snapshot()
+	if ignite:
+		state["ignite"] = true
 	for id in world.net.players:
 		if world.net.players[id].get("is_ai_bot",false):
 			continue
@@ -1551,7 +1700,16 @@ func _send_state() -> void:
 func apply_network_state(state: Dictionary) -> void:
 	if _authority() or int(state.get("seq", -1)) <= _last_sequence:
 		return
-	if _last_sequence < 0 and West.in_lock(state.pos):
+	if state.has("sink"):
+		var t := clampf(float(state.sink), 0.0, 1.0)
+		if not destroyed:
+			global_position = state.pos
+			rotation.y = state.yaw
+			# A cached packet may be the first state seen by a loading coast.
+			_begin_wreck(state.impact, t, _last_sequence >= 0 and state.get("ignite", false))
+		elif t > sink_progress:
+			_sink_to(t)
+	elif _last_sequence < 0 and West.in_lock(state.pos):
 		# A late observer must not see a hull fly here from its birth berth.
 		global_position = state.pos
 		rotation.y = state.yaw
@@ -1578,6 +1736,9 @@ func apply_network_state(state: Dictionary) -> void:
 
 func save_state() -> Dictionary:
 	var saved := {"x": global_position.x, "z": global_position.z, "yaw": rotation.y, "return": [return_position.x, return_position.y, return_position.z]}
+	if destroyed:
+		saved["destroyed"] = true
+		return saved
 	if not companion_id.is_empty():
 		saved["wolf"] = companion_id
 	var manager = world.get("survivor_bot_mgr")
@@ -1588,13 +1749,20 @@ func save_state() -> Dictionary:
 	return saved
 
 func restore_hull(state: Dictionary, defer_contacts := false) -> bool:
-	if state.is_empty() or not _authority():
+	if destroyed or state.is_empty() or not _authority():
 		return false
 	var pos := Vector3(float(state.get("x", global_position.x)), lake_center.y, float(state.get("z", global_position.z)))
 	var yaw := float(state.get("yaw", rotation.y))
 	if not pos.is_finite() or not is_finite(yaw):
 		return false
 	rotation.y = yaw
+	if state.get("destroyed", false):
+		# Retire before the contact pass: another boat may now occupy this
+		# berth. A restart never replays the explosion or the descent.
+		global_position = _float_at(pos)
+		_begin_wreck(global_position, 1.0, false)
+		_abandon_ship([])
+		return false
 	# The solver leaves a smaller gap than the extra clearance for new
 	# moorings. Only an actual overlap should invalidate a saved position.
 	if contains_hull_at(pos, yaw, true) and (defer_contacts or _contacts_clear(pos, yaw)):

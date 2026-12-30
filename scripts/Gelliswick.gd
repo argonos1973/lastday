@@ -45,7 +45,7 @@ var glasses_taken := 0:
 				visual.get_node(GLASSES[slot]).visible = available
 				var sensor := get_node("Glasses%d" % slot) as Area3D
 				sensor.visible = available
-				sensor.collision_layer = Optics.LAYER if available else 0
+				sensor.collision_layer = Optics.LAYER if available and not destroyed else 0
 var rods_taken := 0:
 	set(mask):
 		if mask == rods_taken:
@@ -216,6 +216,8 @@ func contains_hull_at(pos: Vector3, yaw: float, ignore_contacts := false) -> boo
 	return ignore_contacts or _contacts_clear(pos, yaw, .05)
 
 func simulate(delta: float) -> void:
+	if destroyed:
+		return
 	_input_age += delta
 	_hull_impact_cooldown = maxf(_hull_impact_cooldown-delta, 0)
 	if _input_age > .5 or not is_at_helm(occupant) or anchored:
@@ -286,7 +288,7 @@ func _boarding_distance_local(local: Vector3) -> float:
 	return maxf(Vector2(absf(local.x)-6.70, along).length()-.055, 0.0)
 
 func can_board_from(pos: Vector3) -> bool:
-	if not pos.is_finite() or velocity.length() > .55 or absf(yaw_rate) > .025:
+	if destroyed or not pos.is_finite() or velocity.length() > .55 or absf(yaw_rate) > .025:
 		return false
 	var p := to_local(pos)
 	var gap := Vector2(absf(p.x)-Deck.GATE_X, p.z-Deck.GATE_Z)
@@ -343,7 +345,7 @@ func _ladder_landing(frame: Transform3D, side: float) -> Dictionary:
 	return {}
 
 func deck_contains(local: Vector3) -> bool:
-	if local.y < Deck.DECK-.08 or local.y > 16.0 or absf(local.x) > 6.2:
+	if destroyed or local.y < Deck.DECK-.08 or local.y > 16.0 or absf(local.x) > 6.2:
 		return false
 	for floor_box in deck.floors:
 		if local.y >= floor_box.end.y-.08 and local.x >= floor_box.position.x and local.x <= floor_box.end.x \
@@ -633,8 +635,12 @@ func _wheel_action(sender: int, action: String) -> void:
 				crew_offsets[occupant] = _stand_offset if occupant_standing else Deck.HELM+Vector3.RIGHT*1.35
 			_exchange_helm(crew.find(sender))
 
+func _abandon_ship(exits: Array[Vector3]) -> void:
+	cabin_lights = false
+	super(exits)
+
 func request_action(sender: int, action: String) -> void:
-	if not _authority() or not _peer_alive(sender):
+	if destroyed or not _authority() or not _peer_alive(sender):
 		return
 	var key := action.get_slice(":", 0)
 	if key in RODS or key in GLASSES:
@@ -913,10 +919,12 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if not _authority() or state.is_empty():
 		return
 	super(state)
-	anchored = bool(state.get("anchored", true))
-	cabin_lights = bool(state.get("cabin_lights", true))
 	rods_taken = int(state.get("rods_taken", 0))
 	glasses_taken = int(state.get("glasses_taken", 0))
+	if destroyed:
+		return
+	anchored = bool(state.get("anchored", true))
+	cabin_lights = bool(state.get("cabin_lights", true))
 	_restore_tow(str(state.get("tow", TENDER_ID)))
 	if actor != null and not actor.is_dead and restore_rider(local_peer(), state.get("local_berth", {})):
 		companion_id = str(state.get("wolf", ""))

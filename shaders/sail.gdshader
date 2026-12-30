@@ -19,8 +19,13 @@ uniform float jib = 0.0;         // 1 = roller-furling jib, 0 = mainsail on a bo
 uniform float cruiser_stripes = 0.0; // 1 = red lower panels only on the large cruiser
 uniform vec2 luff_y = vec2(.06, 7.3);  // node-space height of the luff at foot/head
 uniform float luff_z = -.06;           // node-space depth of the luff line
+uniform float burn = 0.0;
+uniform float waterline;
+uniform vec3 impact;
+uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
 
 varying float stowed;
+varying vec3 cloth_position;
 
 float chord_at(float v) {
 	return mix(chord_foot, chord_head, v);
@@ -75,6 +80,7 @@ void vertex() {
 		n = normalize(mix(n, vec3(0.0, 1.0, 0.0), stow * .6));
 	}
 	VERTEX = p;
+	cloth_position = p;
 	NORMAL = n;
 	stowed = stow;
 }
@@ -120,4 +126,20 @@ void fragment() {
 	SPECULAR = .25;
 	// Sunlight through the cloth.
 	BACKLIGHT = col * .29 * (1.0 - stowed);
+	if (burn > 0.) {
+		// An impact high in the cloth burns outwards while the deck fire
+		// climbs the sail from its foot. Leave a ragged, glowing hem.
+		vec2 actual = UV * vec2(chord_at(UV.y),span);
+		vec3 noise = texture(grain,actual * .22).rgb;
+		float fibre = texture(grain,actual * 1.53 + noise.xy*.21).g;
+		vec3 d = cloth_position - impact;
+		float front = min(length(d * vec3(1.,.71,1.)),actual.y*.69+.29);
+		float heat = burn*5.4 - front + noise.r*.96 + fibre*.43 - .96;
+		if (heat > .23) { discard; }
+		float charred = smoothstep(-.95,.09,heat);
+		ALBEDO *= mix(vec3(1.),vec3(.036,.019,.011),charred);
+		BACKLIGHT *= 1.-charred;
+		float dry = smoothstep(.0,.24,(MODEL_MATRIX * vec4(cloth_position,1.)).y - waterline);
+		EMISSION = vec3(3.,.42,.031)*smoothstep(.04,.21,heat)*fibre*dry;
+	}
 }

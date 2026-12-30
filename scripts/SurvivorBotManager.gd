@@ -23803,6 +23803,7 @@ func get_full_web_status() -> Dictionary:
 				kind = "sail"
 			boats_out[boat.boat_id] = {
 				"kind": kind,
+				"destroyed": boat.destroyed,
 				"pos": [snappedf(at.x, 0.1), snappedf(at.y, 0.1), snappedf(at.z, 0.1)],
 				"rot": snappedf(boat.rotation.y, 0.01),
 				"occupied": boat.occupant != 0 or (boat.has_method("_crew_count") and boat._crew_count() > 0),

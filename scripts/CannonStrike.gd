@@ -46,6 +46,67 @@ static func _cells(world: Node, low: Vector3, high: Vector3) -> Array:
 						found.append(tree)
 	return found
 
+## The walking collider stops at the sole. Only sweep the gun against the
+## deckhouse, spars and actual triangular sail area, not a box of empty sky.
+static func rig_contact(from: Vector3, to: Vector3, world: Node, contact := {}) -> Vector3:
+	var fleet = world.get("east_boats")
+	if not fleet is Dictionary:
+		return to
+	for id in ["eastsail", "eastlarge"]:
+		var hull = fleet.get(id)
+		if not is_instance_valid(hull) or hull.destroyed:
+			continue
+		var near := Geometry3D.get_closest_point_to_segment(hull.global_position, from, to)
+		if near.distance_squared_to(hull.global_position) > 20.0*20.0:
+			continue
+		var hit := _rig_hit(hull, from, to)
+		if hit.is_finite():
+			to = hit
+			contact["collider"] = hull
+			contact["position"] = hit
+			contact["normal"] = (from-hit).normalized()
+	return to
+
+static func _rig_hit(hull, from: Vector3, to: Vector3) -> Vector3:
+	var cruiser: bool = hull.boat_id == "eastlarge"
+	var scale: Vector3 = hull.HULL_SCALE if cruiser else Vector3.ONE
+	var start: Vector3 = hull.to_local(from)
+	var end: Vector3 = hull.to_local(to)
+	var nearest := Vector3.INF
+	if cruiser:
+		var roof = AABB(Vector3(-1.42,1.2,.68),Vector3(2.84,2.62,4.43)).intersects_segment(start,end)
+		if roof != null:
+			end = roof
+			nearest = roof / scale
+	start /= scale
+	end /= scale
+	var mast = AABB(Vector3(-.07,.99,1.18),Vector3(.14,8.63,.14)).intersects_segment(start,end)
+	if mast != null:
+		nearest = mast
+		end = mast
+	# Same pivots and stow directions as sail.gdshader: the main drops
+	# onto the boom, the jib rolls in along its inclined forestay.
+	for jib in [false,true]:
+		var stay := Basis(Vector3.RIGHT,-.3356) if jib else Basis.IDENTITY
+		var pivot := Vector3(0,1.22,3.58) if jib else Vector3(0,1.95,1.18)
+		if cruiser:
+			pivot += stay.y * (1.15 if jib else .66)
+			stay.y *= .86 if jib else .92
+		var rig := stay * Basis(Vector3.UP,-hull.jib if jib else -hull.boom)
+		var tack := pivot + rig * (Vector3(0,.16,-.05) if jib else Vector3(0,.06,-.07))
+		var head := tack + rig.y * (6.39 if jib else lerpf(.2,7.24,hull.hoist))
+		var clew: Vector3 = tack + rig * (Vector3(0,.84,-2.25)*hull.hoist if jib else Vector3(0,0,-3.21))
+		var panel = Geometry3D.segment_intersects_triangle(start,end,tack,head,clew)
+		if panel != null:
+			nearest = panel
+			end = panel
+	return hull.to_global(nearest*scale) if nearest.is_finite() else Vector3.INF
+
+static func overhead_on_path(from: Vector3, to: Vector3, world: Node) -> Dictionary:
+	var hit := crown_on_path(from,to,world)
+	rig_contact(from,hit.get("position",to),world,hit)
+	return hit
+
 ## First crown on a straight sweep. Physics only knows the trunks close to a
 ## walker and the crowns around an aircraft, not the forest being shelled.
 static func crown_on_path(from: Vector3, to: Vector3, world: Node) -> Dictionary:

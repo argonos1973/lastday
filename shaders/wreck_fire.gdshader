@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, depth_draw_never, shadows_disabled, cull_disabled;
 
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
+instance uniform float envelope = 1.0;
 varying float phase;
 
 void vertex() {
@@ -9,6 +10,7 @@ void vertex() {
 	// torn panel while facing the viewer, including from a passing aircraft.
 	float height = length(MODEL_MATRIX[0].xyz);
 	phase = mod(TIME * (22.0 + height) + height * 53.0, 40.0);
+	height *= envelope;
 	vec4 base = MODEL_MATRIX[3] + vec4(0., height*.36, 0., 0.);
 	vec3 centre = (VIEW_MATRIX * base).xyz;
 	VERTEX.x *= .74;

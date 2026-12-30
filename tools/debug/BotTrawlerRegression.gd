@@ -57,11 +57,12 @@ func run() -> void:
 	check(not mgr._bot_try_fish(survivor,DT), "No gear on shore or in either rack: no free rod")
 	ship.rods_taken = 0
 	await _voyage(false)
-	if not failures:
+	var loss := "--shipwreck" in OS.get_cmdline_user_args()
+	if not failures and not loss:
 		survivor.erase("_boat_retry_until")
 		survivor.fish_cd = 0.0
 		await _voyage(true)
-	if not failures:
+	if not failures and not loss:
 		for frame in 450:
 			mgr._move_bot_towards(survivor,road,3.5,DT,"walk")
 			if survivor.proxy.position.distance_to(road) < 1.0:
@@ -132,6 +133,19 @@ func _voyage(interrupt: bool) -> void:
 				_reload("rack",restored)
 			elif b._fish_state.get("bite",false) and not restored.has("bite"):
 				_reload("bite",restored)
+				if "--shipwreck" in OS.get_cmdline_user_args():
+					var gear: Array = b.proxy.get_meta("saved_inventory").duplicate(true)
+					check(ship.sink_from_cannon(ship.to_global(next)), "Lose the trawler during a cast")
+					check(not b.has("_boat_journey") and not b.has("_fish_state") and not ship.reserved_by
+						and not ship.occupant and not ship.reserve_for_bot(b.bot_id) and mgr._bot_stranded_at_sea(b)
+						and b.pos == b.proxy.global_position and gear == b.proxy.get_meta("saved_inventory"),
+						"Release the angler in the water, with gear but no catch or reservation")
+					var start: Vector3 = b.proxy.position
+					for tick in 12:
+						mgr._tick_bot(b,DT)
+					check(start.distance_to(b.proxy.position) > .5 and not b.has("_boat_journey")
+						and not ship.save_state().has("bot_journey"), "Swim towards land without resuming the lost voyage")
+					return
 		if frame % 100 == 0:
 			await physics_frame
 	print("SALINAS max_distance=",farthest," stairs=",stairs.size()," return=",ship.position.distance_to(origin))

@@ -1,5 +1,18 @@
 # Navegación: Gelliswick, Aurora y Esperanza
 
+## Naufragios
+
+Un solo impacto directo del cañón del Apache o del Humvee incendia y hunde
+una barca, un auxiliar, el Esperanza, el Aurora o el Gelliswick. En un velero
+también cuenta acertar en el mástil o en la vela desplegada. Un proyectil que
+cae al agua junto al barco o una bala de fusil no lo hunden.
+
+Los tripulantes caen al agua con su equipo, incluso si estaban durmiendo.
+El cabo se suelta: si se hunde el barco, puedes nadar hasta el auxiliar
+y subir con **F**. Si el disparo alcanza al auxiliar, el barco sigue a flote.
+El mapa del monitor indica el lugar del naufragio con una cruz roja. El
+barco hundido no se puede volver a usar y no reaparece al cargar la partida.
+
 ## Gelliswick
 
 El pesquero parte del **muelle de Salinas**, 4 km al sur del Muelle Este.

@@ -58,7 +58,7 @@ func _sea_boats(manager) -> Array:
 	return result
 
 func _available(boat, id: int) -> bool:
-	return is_instance_valid(boat) and not boat.has_meta("towed_by_large") and boat.occupant in [0,id] and boat.reserved_by in [0,id] \
+	return is_instance_valid(boat) and not boat.destroyed and not boat.has_meta("towed_by_large") and boat.occupant in [0,id] and boat.reserved_by in [0,id] \
 		and (not boat.has_method("rider_pose") or boat._crew_count() == 0)
 
 ## A sailing passage budgets for beating to windward, not just hull speed.
@@ -721,6 +721,13 @@ func _cancel(manager, b: Dictionary, boat) -> void:
 	b["path_timer"]=0.0
 	manager._stop_bot_motion(b)
 
+func vessel_lost(manager, boat_id: String) -> void:
+	# Include the survivor still walking to a berth, before they reserve it.
+	for b: Dictionary in manager.bots.values():
+		if b.get("_boat_journey", {}).get("boat_id", "") == boat_id:
+			_cancel(manager, b, null)
+			b.pos = b.proxy.global_position
+
 func _river_stop(manager, b: Dictionary, trip: Dictionary, delta: float) -> bool:
 	var stats: SurvivalStats = b.vstats
 	var pos: Vector3 = b.proxy.global_position
@@ -1082,7 +1089,7 @@ func restore_pending(manager) -> void:
 	boats.append_array(_sea_boats(manager))
 	for boat in boats:
 		var boat_id := str(boat.boat_id) if is_instance_valid(boat) else ""
-		if not is_instance_valid(boat) or boat.pending_bot_restore.is_empty():
+		if not is_instance_valid(boat) or boat.destroyed or boat.pending_bot_restore.is_empty():
 			continue
 		var data: Variant=str_to_var(boat.pending_bot_restore)
 		boat.pending_bot_restore=""

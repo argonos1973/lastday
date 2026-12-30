@@ -28,6 +28,9 @@ func setup(visual: Node3D, kind: String) -> void:
 	set_process(false)
 	_visual = visual
 	_wreck_path = "res://assets/models/props/wreck_%s.glb" % kind
+	_prepare_fuel()
+
+static func _prepare_fuel() -> void:
 	if _fuel == null:
 		_fuel = ShaderMaterial.new()
 		_fuel.shader = load("res://shaders/fuel_burst.gdshader")
@@ -84,11 +87,6 @@ func _show_wreck() -> void:
 		_metal.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_metal.metallic = .17
 		_metal.roughness = .84
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/wreck_fire.gdshader")
-		mat.set_shader_parameter("atlas",load("res://assets/textures/wreck_fire.png"))
-		_fire = QuadMesh.new()
-		_fire.material = mat
 	_visual.hide()
 	_wreck = load(_wreck_path).instantiate()
 	add_child(_wreck)
@@ -96,13 +94,7 @@ func _show_wreck() -> void:
 	shell.material_override = _metal
 	var vents := _wreck.find_children("Fire_*","Node3D",true,false)
 	for socket: Node3D in vents:
-		var flames := MeshInstance3D.new()
-		flames.name = "Flames"
-		flames.mesh = _fire
-		flames.extra_cull_margin = 1.3
-		flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		flames.visibility_range_end = 300
-		socket.add_child(flames)
+		socket.add_child(flames())
 	var source: Node3D = vents[0]
 	_smoke.position = to_local(source.global_position)+Vector3.UP*source.scale.x*.46
 	_glow = OmniLight3D.new()
@@ -114,6 +106,21 @@ func _show_wreck() -> void:
 	_glow.distance_fade_length = 35
 	_wreck.add_child(_glow)
 	set_process(true)
+
+static func flames() -> MeshInstance3D:
+	if _fire == null:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/wreck_fire.gdshader")
+		mat.set_shader_parameter("atlas",load("res://assets/textures/wreck_fire.png"))
+		_fire = QuadMesh.new()
+		_fire.material = mat
+	var fire := MeshInstance3D.new()
+	fire.name = "Flames"
+	fire.mesh = _fire
+	fire.extra_cull_margin = 1.3
+	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fire.visibility_range_end = 300
+	return fire
 
 func _process(_delta: float) -> void:
 	var t := Wind.seconds()+_glow.global_position.z
@@ -250,6 +257,7 @@ static func _fragments(root: Node3D, direction: Vector3, hot: bool, wreck: bool)
 	root.add_child(p)
 
 static func _fireball(root: Node3D, wind: Vector3) -> void:
+	_prepare_fuel()
 	var flame := MeshInstance3D.new()
 	flame.name = "Fuel"
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -347,7 +355,7 @@ static func collapse(world: Node, at: Vector3, reach: float) -> void:
 	_dust_ring(root,at,not section)
 	_report(root,"res://assets/audio/building_collapse.wav",1.3 if section else 1.,-5 if section else 1,320 if section else 620,5.2)
 
-static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false) -> Node3D:
+static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false, afloat := false) -> Node3D:
 	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")
 	var wind := Wind.velocity(root.get_tree().current_scene,Wind.seconds())
 	var scale_factor := 1.0 if wreck else .32
@@ -378,13 +386,14 @@ static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, me
 		_fragments(root,cloud.direction,true,wreck)
 	if wreck:
 		_fireball(root,wind)
+	if wreck and not afloat:
 		# Don't project a ground shock onto open water or below an airborne wreck.
 		var vehicle = parent.get_parent()
 		var query := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*3.2,1,[vehicle.get_rid()])
 		var hit := root.get_world_3d().direct_space_state.intersect_ray(query)
 		if not hit.is_empty() and hit.normal.y > .82 and hit.position.y > vehicle._water_level(hit.position):
 			_dust_ring(root,hit.position,true)
-	elif not metal and normal.y > .85:
+	elif not wreck and not metal and normal.y > .85:
 		_dust_ring(root,point,false)
 	var light := OmniLight3D.new()
 	light.name = "Ignition"

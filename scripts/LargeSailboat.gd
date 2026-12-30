@@ -360,7 +360,7 @@ func add_collision_velocity(delta_v: Vector3) -> void:
 
 
 func deck_contains(local: Vector3) -> bool:
-	return absf(local.x) <= LARGE_HALF_BEAM and local.z >= -LARGE_HALF_LENGTH \
+	return not destroyed and absf(local.x) <= LARGE_HALF_BEAM and local.z >= -LARGE_HALF_LENGTH \
 		and local.z <= LARGE_HALF_LENGTH and local.y > .3
 
 
@@ -403,7 +403,7 @@ func _boarding_distance_local(local: Vector3) -> float:
 
 
 func can_board_from(pos: Vector3) -> bool:
-	if not (_networked() or _authority()) or not pos.is_finite() or absf(pos.y - global_position.y) > 3.0:
+	if destroyed or not (_networked() or _authority()) or not pos.is_finite() or absf(pos.y - global_position.y) > 3.0:
 		return false
 	var distance := boarding_distance(pos)
 	if pos.y > EastCoastRef.WATER_Y:
@@ -1440,7 +1440,7 @@ func passenger_prompt() -> String:
 
 
 func request_action(sender: int, action: String) -> void:
-	if not _authority() or not _peer_alive(sender):
+	if destroyed or not _authority() or not _peer_alive(sender):
 		return
 	if action == "enter" and not _boarding_clear(sender):
 		return
@@ -1536,6 +1536,20 @@ func reserve_for_bot(peer_id: int) -> bool:
 
 
 # ================================================================ proceso
+func _begin_wreck(point: Vector3, progress: float, ignite: bool) -> void:
+	if _console != null:
+		_console._clear_obstruction()
+	super(point, progress, ignite)
+
+
+func _abandon_ship(exits: Array[Vector3]) -> void:
+	anchor_depth = 0.0
+	anchor_position = Vector3.INF
+	cabin_lights = false
+	position_lights = false
+	super(exits)
+
+
 func _update_position_lights() -> void:
 	var clock := world.get("day_cycle") as DayNightCycle
 	var dark := clock != null and clock.is_dark()
@@ -1692,6 +1706,10 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if not _authority() or state.is_empty():
 		return
 	super(state, actor)
+	if state.get("large_hold") is Dictionary:
+		hold_from_dict(state["large_hold"])
+	if destroyed:
+		return
 	if actor != null and carries(local_peer()):
 		var local := _saved_vector(state.get("local_deck_offset"))
 		var point := Vector2(local.x, local.z)
@@ -1710,8 +1728,6 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 	if position.distance_to(LEGACY_LARGE_BERTH) < .35 or position.distance_to(PREVIOUS_LARGE_BERTH) < .1:
 		position = LARGE_BERTH
 		mooring = LARGE_BERTH
-	if state.has("large_hold") and state["large_hold"] is Dictionary:
-		hold_from_dict(state["large_hold"])
 	var anchor_data = state.get("large_anchor", {})
 	if anchor_data is Dictionary:
 		anchored = bool(anchor_data.get("anchored", false))

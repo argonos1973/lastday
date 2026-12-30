@@ -14369,6 +14369,17 @@ func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
+	if is_instance_valid(rowing_boat) and rowing_boat.get("destroyed") == true and rowing_boat.has_method("sink_from_cannon"):
+		stop_sleep()
+		if _optics != null:
+			_optics.close()
+		is_sitting = false
+		is_prone = false
+		is_crouching = false
+		_boat_forced_crouch = false
+		_update_crouch_collision()
+		if not is_puppet and not is_dead:
+			notice.emit(GameLang.t("¡Al agua! El barco se hunde.", "Overboard! The ship is sinking."))
 	_hide_for_deck_camera(false)
 	_clear_sailing_ik()
 	_puppet_current_anim = ""

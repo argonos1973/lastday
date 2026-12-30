@@ -664,6 +664,26 @@ function drawBoats(ctx,toScreen,boats) {
     const ship = v.kind==="fishing" && window.COAST_MAP_FEATURES?.gelliswick;
     const margin = ship ? Math.max(10,20*scale) : 8;
     if (x < -margin || x > ctx.canvas.width+margin || z < -margin || z > ctx.canvas.height+margin) continue;
+    const name = v.kind==="fishing" ? "Gelliswick" : v.kind==="cruiser" ? "Aurora" : v.kind==="sail" ? "Esperanza"
+      : id==="eastfishtender" ? (en ? "Gelliswick tender" : "Auxiliar Gelliswick")
+      : id==="easttender" ? (en ? "Aurora tender" : "Auxiliar Aurora") : (en ? "Rowboat" : "Barca");
+    if (v.destroyed) {
+      ctx.save();
+      ctx.translate(x,z);
+      ctx.beginPath();
+      ctx.moveTo(-4,-4); ctx.lineTo(4,4);
+      ctx.moveTo(-4,4); ctx.lineTo(4,-4);
+      ctx.strokeStyle = "#081e27";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = "#ed6b5b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      if (scale > (ship ? .35 : 3))
+        _coastLabel(ctx,toScreen,(en ? "Wreck: " : "Pecio: ")+name,v.pos[0],v.pos[2],"#ed6b5b",18);
+      continue;
+    }
     const size = Math.max(.48,Math.min(1,scale*.8)) * (v.kind==="cruiser" ? 1.35 : 1);
     ctx.save();
     ctx.translate(x,z);
@@ -691,7 +711,7 @@ function drawBoats(ctx,toScreen,boats) {
       ctx.restore();
       if (scale>.35 || v.occupied) {
         const offset = s*(7+12*Math.abs(Math.cos(v.rot || 0)))+15;
-        _coastLabel(ctx,toScreen,"Gelliswick",v.pos[0],v.pos[2],"#83d9ff",offset);
+        _coastLabel(ctx,toScreen,name,v.pos[0],v.pos[2],"#83d9ff",offset);
       }
       continue;
     }
@@ -706,9 +726,6 @@ function drawBoats(ctx,toScreen,boats) {
     ctx.stroke();
     ctx.restore();
     if (scale>3 || v.occupied) {
-      const name = v.kind==="cruiser" ? "Aurora" : v.kind==="sail" ? "Esperanza"
-        : id==="eastfishtender" ? (en ? "Gelliswick tender" : "Auxiliar Gelliswick")
-        : id==="easttender" ? (en ? "Aurora tender" : "Auxiliar Aurora") : (en ? "Rowboat" : "Barca");
       _coastLabel(ctx,toScreen,name,v.pos[0],v.pos[2],"#83d9ff",18);
     }
   }

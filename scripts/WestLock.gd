@@ -70,7 +70,7 @@ func _call(boats: Array) -> void:
 	var low_call := false
 	var high_call := false
 	for boat in boats:
-		if not is_instance_valid(boat):
+		if not is_instance_valid(boat) or boat.destroyed:
 			continue
 		var p: Vector3 = boat.position
 		if not _in_range(p):
@@ -114,7 +114,7 @@ func _physics_process(delta: float) -> void:
 	phase = move_toward(phase,target,delta)
 	pose()
 	for boat in boats:
-		if is_instance_valid(boat) and West.in_lock(boat.position):
+		if is_instance_valid(boat) and not boat.destroyed and West.in_lock(boat.position):
 			boat.position.y = level - boat.FLOAT_OFFSET
 			if not moving() and boat.occupant == 0:
 				boat._send_state()

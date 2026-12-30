@@ -1585,7 +1585,8 @@ func _process(delta: float) -> void:
 	if client_profiler != null: client_profiler.record_section("main.near_ground_cover", profile_started)
 	if _wolf_menu != null:
 		_update_wolf_menu_stats()
-	if _backpack_panel != null and _backpack_action is Humvee and not _backpack_action.trunk_reaches(player):
+	if _backpack_panel != null and is_instance_valid(_backpack_action) and _backpack_action.has_method("hold_to_dict") \
+			and not _hold_reached_by(_backpack_action, player, _backpack_action.local_peer()):
 		_close_backpack_ui()
 	_grass_vis_timer += delta
 	if _grass_vis_timer >= 1.0:
@@ -4853,6 +4854,9 @@ func _send_world_state_to_client(peer_id: int) -> void:
 		return
 	if net.is_host and (not net.players.has(peer_id) or net.players[peer_id].get("offline", false)):
 		return
+	# A sunken boat no longer runs the lake's usual ten-Hz broadcast.
+	if is_instance_valid(lake_rowboat) and lake_rowboat.destroyed:
+		lake_rowboat.send_snapshot(peer_id)
 	if net.east_boat_peers.has(peer_id):
 		for boat in east_boats.values():
 			if is_instance_valid(boat):

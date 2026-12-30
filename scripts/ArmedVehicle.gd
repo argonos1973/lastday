@@ -146,6 +146,7 @@ func _track_exterior(actor: Node) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 	if not hit.is_empty():
 		target = hit.position
+	target = Strike.rig_contact(view.origin,target,world)
 	# Correct the parallax between the chase camera and the gun. Only angles
 	# travel to the server; the barrel cannot shoot through cover.
 	var local := to_local(target)
@@ -297,7 +298,7 @@ func _shoot(id: int, angles: Vector2 = aim) -> void:
 	shot.max_distance = MAX_RANGE
 	shot.launch_speed = SPEED
 	shot.velocity = direction*SPEED
-	shot.crown_sweep = Strike.crown_on_path.bind(world)
+	shot.crown_sweep = Strike.overhead_on_path.bind(world)
 	shot.impact.connect(_contact.bind(id,shot.shooter,direction))
 	shot.water_impact.connect(_splash.bind(direction))
 	world.add_child(shot)
@@ -313,7 +314,7 @@ func _contact(collider, point: Vector3, distance: float, normal: Vector3, id: in
 		return
 	# FlightTrees belongs to the streaming vehicle, not to its armour.
 	var target: Node = null if collider is Trees else collider as Node
-	while target != null and target != world and not (target.has_method("apply_hull_damage") \
+	while target != null and target != world and not (target.has_method("apply_hull_damage") or target.has_method("sink_from_cannon") \
 			or target.is_in_group("wildlife") or target.is_in_group("net_player_proxy") \
 			or target.is_in_group("remote_player") or target.is_in_group("ai_survivor_bot") \
 			or target == world.get("player") or target.is_in_group("npc")):
@@ -321,6 +322,12 @@ func _contact(collider, point: Vector3, distance: float, normal: Vector3, id: in
 	if normal.is_zero_approx():
 		normal = Vector3.UP
 	Blast.resolve(self,point+normal*.045,id,false,target)
+	if target != null and target.has_method("sink_from_cannon"):
+		# The vessel's reliable transition carries the one explosion. Never
+		# leave a terrain decal or a second shell report at the old waterline.
+		if target.sink_from_cannon(point):
+			Strike.save_soon(world)
+		return
 	var metal := target != null and target.has_method("apply_hull_damage")
 	var damage := 72.0*lerpf(1.0,.8,clampf(distance/MAX_RANGE,0,1))
 	if target != null and target != world:

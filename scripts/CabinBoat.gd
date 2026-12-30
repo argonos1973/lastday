@@ -152,6 +152,18 @@ func _exit_tree() -> void:
 	_clear_tow()
 	super()
 
+func _abandon_ship(exits: Array[Vector3]) -> void:
+	anchored = false
+	_water_exit.clear()
+	_finish_station(true)
+	var tender := towed_boat
+	_clear_tow()
+	if is_instance_valid(tender):
+		tender._send_state()
+	super(exits)
+	sleepers.clear()
+	_local_bunk = false
+
 # Snapshots place a crewmate ten times a second. Cover each stride at an even
 # speed instead of jumping from one accepted footprint to the next.
 func _glide_walkers(delta: float) -> void:
@@ -528,7 +540,8 @@ func _finish_station(cancelled := false) -> void:
 	elif alive:
 		world.net.cruiser_station_result.rpc_id(peer_id, action, result, boat_id)
 	_station_food = null
-	_send_state()
+	if not destroyed:
+		_send_state()
 
 func _check_station() -> void:
 	if _station_peer != 0 and (not _peer_alive(_station_peer) or not _at_station(_station_peer, _station_action)):
@@ -671,7 +684,7 @@ func tender_distance(at: Vector3) -> float:
 
 func _empty_tender(boat: Node) -> bool:
 	return is_instance_valid(boat) and boat != self and not boat.has_method("autopilot_input") \
-		and boat.has_method("hull_contact_half_length") and boat.occupant == 0 and boat.reserved_by == 0 \
+		and boat.has_method("hull_contact_half_length") and not boat.destroyed and boat.occupant == 0 and boat.reserved_by == 0 \
 		and boat.pending_bot_restore.is_empty() and not boat.has_meta("towed_by_large")
 
 func _steady_for_transfer(boat: Node) -> bool:
@@ -679,7 +692,7 @@ func _steady_for_transfer(boat: Node) -> bool:
 	return velocity.length() <= .5 and absf(yaw_rate) <= .05 and boat.collision_velocity().length() <= .5
 
 func can_tow(boat: Node) -> bool:
-	if not towed_boat_id.is_empty() or not _empty_tender(boat) or not _steady_for_transfer(boat):
+	if destroyed or not towed_boat_id.is_empty() or not _empty_tender(boat) or not _steady_for_transfer(boat):
 		return false
 	return tender_distance(boat.global_position) <= TOW_ATTACH_DISTANCE \
 		or _tow_point_world().distance_to(boat.global_position) <= TOW_ROPE_LENGTH + 1.0
@@ -737,7 +750,9 @@ func _apply_tow(id: String) -> void:
 		_clear_tow()
 		towed_boat_id = id
 		var boat := _tow_vessel(id)
-		if is_instance_valid(boat):
+		if destroyed or (is_instance_valid(boat) and boat.destroyed):
+			_clear_tow()
+		elif is_instance_valid(boat):
 			_link_tender(boat)
 	_update_tow_rope()
 
@@ -755,7 +770,7 @@ func _resolve_pending_tow() -> void:
 	var boat := _tow_vessel(_pending_tow_id)
 	# Resolve once, after floating every hull. Never capture an occupied or
 	# missing boat later just because it happens to sail past the ship.
-	if _empty_tender(boat) and tender_distance(boat.global_position) <= TOW_BREAK_DISTANCE:
+	if not destroyed and _empty_tender(boat) and tender_distance(boat.global_position) <= TOW_BREAK_DISTANCE:
 		_restore_tender_berth(boat)
 		_link_tender(boat)
 		_pending_tow_id = ""
@@ -905,12 +920,12 @@ func _set_rope_path(rope: MeshInstance3D, route: PackedVector3Array, sag: float,
 	rope.visible = true
 
 func transfer_tender(sender: int) -> bool:
-	if not _authority() or not _peer_alive(sender) \
+	if destroyed or not _authority() or not _peer_alive(sender) \
 			or reserved_by != 0 or not pending_bot_restore.is_empty() or _station_peer == sender:
 		return false
 	var leaving := carries(sender)
 	var tender = towed_boat if leaving else world.occupied_boat(sender)
-	if not is_instance_valid(tender) or tender.has_method("rider_pose") or tender.reserved_by != 0:
+	if not is_instance_valid(tender) or tender.has_method("rider_pose") or tender.destroyed or tender.reserved_by != 0:
 		return false
 	if tender_distance(tender.global_position) > TOW_BREAK_DISTANCE or not _steady_for_transfer(tender):
 		return false

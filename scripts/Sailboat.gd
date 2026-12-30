@@ -354,7 +354,7 @@ func _boarding_distance_local(local: Vector3) -> float:
 	return Vector2(local.x - nearest.x, local.z - nearest.z).length()
 
 func can_board_from(pos: Vector3) -> bool:
-	return pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 and boarding_distance(pos) <= PIER_BOARD_DISTANCE
+	return not destroyed and pos.is_finite() and absf(pos.y - global_position.y) <= 3.0 and boarding_distance(pos) <= PIER_BOARD_DISTANCE
 
 func interact(actor: Node) -> void:
 	if actor == null or actor.get("is_dead") == true or not can_board_from(actor.global_position):
@@ -387,7 +387,7 @@ func reserve_for_bot(peer_id: int) -> bool:
 	return _crew_count() == 0 and super(peer_id)
 
 func request_action(sender: int, action: String) -> void:
-	if not _authority() or not _peer_alive(sender):
+	if destroyed or not _authority() or not _peer_alive(sender):
 		return
 	var departing_bot := action == "enter" and occupant == 0 and _bot_proxy(sender) != null
 	match action:
@@ -472,7 +472,16 @@ func _release_crew(sender: int, exit_pos: Vector3) -> void:
 		proxy.global_position = exit_pos
 		proxy.set_meta("saved_pos", exit_pos)
 	crew_return.erase(sender)
-	_send_state()
+	if not destroyed:
+		_send_state()
+
+func _abandon_ship(exits: Array[Vector3]) -> void:
+	velocity = Vector3.ZERO
+	yaw_rate = 0.0
+	for id in crew.duplicate():
+		if id != 0:
+			_release_crew(id, _abandon_position(id, exits))
+	super(exits)
 
 func _swap_helm(sender: int) -> void:
 	if not _rate_ok(sender):
@@ -558,15 +567,6 @@ func release_disconnected_peer(peer_id: int) -> void:
 	else:
 		super(peer_id)
 
-## Persistent proxies keep their berth even after leaving the connected-peer map.
-func _rider_proxy(peer_id: int) -> Node3D:
-	var connected = world.get("server_proxies")
-	if connected is Dictionary and connected.has(peer_id):
-		return connected[peer_id]
-	var offline = world.get("proxy_by_client_id")
-	var cid := str(world.net.players.get(peer_id, {}).get("client_id", "")) if world.get("net") != null else ""
-	return offline.get(cid) if offline is Dictionary and not cid.is_empty() else null
-
 func _keep_disconnected_rider(peer_id: int) -> bool:
 	var proxy := _rider_proxy(peer_id)
 	return proxy != null and not str(proxy.get_meta("client_id", "")).is_empty() \
@@ -612,7 +612,7 @@ func _valid_saved_offset(offset: Vector3) -> bool:
 
 ## Reserve a saved berth without replacing another sailor or trusting a client's position.
 func restore_rider(peer_id: int, state: Dictionary) -> bool:
-	if not _authority() or peer_id == 0 or str(state.get("boat_id", "")) != boat_id:
+	if destroyed or not _authority() or peer_id == 0 or str(state.get("boat_id", "")) != boat_id:
 		return false
 	var seat := int(state.get("seat", -2))
 	var shore := _saved_vector(state.get("return"))
@@ -854,7 +854,7 @@ func find_exit_at(at: Vector3, heading_yaw := NAN) -> Dictionary:
 	return {}
 
 func deck_contains(local: Vector3) -> bool:
-	return absf(local.x) <= 1.12 and local.z >= -3.5 and local.z <= 3.55 and local.y > .3
+	return not destroyed and absf(local.x) <= 1.12 and local.z >= -3.5 and local.z <= 3.55 and local.y > .3
 
 func companion_seat() -> Vector3:
 	return Vector3(0, 1.32, 2.35)
@@ -914,6 +914,8 @@ func _desired_hoist(helm: bool, moored: bool, bot: bool) -> float:
 	return (.25 if bot and _ap_coast else 1.0) if helm and not moored else 0.0
 
 func simulate(delta: float) -> void:
+	if destroyed:
+		return
 	_input_age += delta
 	# A crewed departure from the pier can be pushed straight off the timbers
 	# with the boat hook while the sails are still down. Without this small
@@ -1289,6 +1291,15 @@ func apply_network_state(state: Dictionary) -> void:
 	var before := _last_sequence
 	var old_occupant := occupant
 	var next_crew: Array = state.get("crew", [0, 0, 0])
+	var sail = state.get("sail")
+	if not destroyed and state.get("sink", 1.0) < 1.0 and _main_material != null and sail is Array and sail.size() >= 19:
+		# A late observer has no preceding frame of rig animation. Fit the
+		# cloth to the last real trim before locating the hole in it.
+		boom = sail[0]
+		jib = sail[1]
+		hoist = sail[6]
+		sail_fill = sail[10]
+		_update_rig(0.0)
 	if old_occupant != 0 and next_crew.has(old_occupant):
 		# Skipper moved to a passenger seat: keep the rider aboard.
 		if is_instance_valid(passenger):
@@ -1308,7 +1319,6 @@ func apply_network_state(state: Dictionary) -> void:
 			crew_exit[int(id)] = exits[id]
 	if next_crew.size() == CREW_SEATS:
 		crew = next_crew.duplicate()
-	var sail = state.get("sail")
 	if sail is Array and sail.size() >= 19:
 		_target = {"boom": float(sail[0]), "jib": float(sail[1]), "rudder": float(sail[2]), "heel": float(sail[3]),
 			"luff": float(sail[5]), "hoist": float(sail[6]), "board": float(sail[7]), "hike": float(sail[8]),
@@ -1341,6 +1351,8 @@ func restore_state(state: Dictionary, actor: Node3D = null) -> void:
 		return
 	var seat := clampi(int(state.get("local_crew_seat", -1)), -1, CREW_SEATS - 1)
 	super(state, actor if seat < 0 else null)
+	if destroyed:
+		return
 	var sailing = state.get("sailing", {})
 	if sailing is Dictionary:
 		for spec in [["sheet", 0.0, 1.0], ["board", 0.0, 1.0]]:
