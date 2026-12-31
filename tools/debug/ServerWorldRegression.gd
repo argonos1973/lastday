@@ -54,6 +54,8 @@ func check_presentation(world: World, phase: String) -> void:
 			cached.append(path)
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/environment/heritage/brechas.glb", "assets/models/environment/heritage/breach_skins.res",
+			"scripts/DemolitionFX.gd", "scripts/CannonImpactFX.gd", "scripts/ShipwreckFX.gd",
+			"shaders/falling_masonry.gdshader", "shaders/battle_smoke.gdshader",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
 			"assets/models/props/sailboat.glb", "assets/models/props/rescue_helicopter.glb",
 			"assets/models/props/gelliswick.glb", "assets/models/props/binoculars.glb", "assets/models/environment/east_coast/salinas_pier.glb",

@@ -1151,6 +1151,11 @@ func _prepare_world_entry_render() -> void:
 	var view := original.global_transform
 	warm.global_transform = view
 	warm.make_current()
+	if is_instance_valid(war_damage):
+		await war_damage.warm_impact(warm)
+		if _scene_quitting or not is_instance_valid(original):
+			warm.free()
+			return
 	# Zero energy still selects the positional-light material variant.
 	var light := OmniLight3D.new()
 	light.name = "EntryLightWarmup"

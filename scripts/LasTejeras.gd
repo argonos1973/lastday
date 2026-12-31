@@ -63,7 +63,7 @@ func install(world, server: bool) -> void:
 		body.set_meta(&"war_bounds",lot.room)
 		body.set_meta(&"war_reach",maxf(lot.room.size.x,lot.room.size.z)*.5)
 		world.war_damage.register(id,body,lot.strength,
-			_collapse.bind(body,lot.debris,first,end,intact,ruin))
+			_collapse.bind(body,lot.debris,first,end,intact,ruin),[intact] if intact else [])
 	Supplies.hand_pump(world,server,"tejeras",CENTER+lots.Plaza.pump,"south_pump_")
 	world._create_fruit_tree(CENTER+lots.Plaza.fig,1,true)
 	world._create_fruit_tree(CENTER+lots.Plaza.orange,0,true)

@@ -4,6 +4,8 @@ extends Node3D
 const CAPACITY := 400
 const ROUND_DAMAGE := 42.0
 const WRECK_DAMAGE := 260.0
+const BREACH_SMOKE := 26.
+const RUIN_SMOKE := 120.
 enum Kind { MASONRY, TIMBER, METAL, GROUND }
 const SIZES := [1.5,1.35,1.15,3.1]
 const WORDS := {
@@ -14,6 +16,7 @@ const WORDS := {
 const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
 const WallSection = preload("res://scripts/WallSection.gd")
 const Ruin = preload("res://scripts/BuildingRuin.gd")
+const Scatter = preload("res://scripts/RubbleScatter.gd")
 var world: Node
 var marks: Array = []
 var ruined := {}
@@ -22,6 +25,9 @@ var shattered := {}
 # Per-site pickup positions chosen once by the host. Repacking the survivors
 # after one item has been taken would move the others on a late join/restart.
 var landings := {}
+# Separate from loot and short-lived smoke. A facade's stones stay on
+# the street even when the parent lot later replaces both wall sections.
+var debris := {}
 var _sites := {}
 var _wear := {}
 var _rubble := {}
@@ -32,6 +38,9 @@ var _canvas: MultiMeshInstance3D
 var _authority := true
 var _networked := false
 var _subscribers := {}
+var _ignitions := {}
+var _dust := {}
+var _demolition
 
 func _ready() -> void:
 	world = get_parent()
@@ -56,15 +65,21 @@ func _ready() -> void:
 		# Scars are spread over the whole map: never cull them as one box.
 		_canvas.custom_aabb = AABB(Vector3(-8000,-200,-8000),Vector3(16000,1200,16000))
 		add_child(_canvas)
+		_demolition = load("res://scripts/DemolitionFX.gd").new()
+		add_child(_demolition)
 	if not _authority:
 		if not world.net.is_connected:
 			await world.net.connection_succeeded
 		_subscribe.rpc_id(1)
 
-func warm_impact(holder: Node3D) -> void:
-	if _canvas == null:
+func warm_impact(eye: Camera3D) -> void:
+	if _canvas == null or DisplayServer.get_name()=="headless":
 		return
+	var holder := Node3D.new()
+	eye.add_child(holder)
+	holder.position = Vector3.FORWARD*3.
 	DamageFX.warm_impact(holder)
+	_demolition.warm(world,holder)
 	var formats := {}
 	for glass: WindowGlass in glazing.values():
 		glass.warm_sheet(holder,formats)
@@ -87,10 +102,23 @@ func warm_impact(holder: Node3D) -> void:
 	sample.material_override = _canvas.material_override
 	sample.cast_shadow = _canvas.cast_shadow
 	holder.add_child(sample)
+	# Forward Mobile specializes the same surfaces differently while two
+	# consecutive shell flashes overlap, then again as each light goes out.
+	var passes := 3 if RenderingServer.get_current_rendering_method()=="mobile" else 1
+	for i in passes:
+		if i>0:
+			var flash := OmniLight3D.new()
+			flash.omni_range = 75.
+			flash.light_energy = 0.
+			holder.add_child(flash)
+		await RenderingServer.frame_post_draw
+		if not is_instance_valid(holder):
+			return
+	holder.free()
 
 ## The site keeps its own colliders and furniture; on_ruin swaps them once.
-func register(id: String, root: Node3D, strength: float, on_ruin: Callable) -> void:
-	_sites[id] = {"root":root,"strength":strength,"ruin":on_ruin}
+func register(id: String, root: Node3D, strength: float, on_ruin: Callable, art := []) -> void:
+	_sites[id] = {"root":root,"strength":strength,"ruin":on_ruin,"art":art}
 	root.set_meta(&"war_site",id)
 	if not assembling and ruined.has(id):
 		_apply_ruin(id,false)
@@ -117,7 +145,7 @@ func building(id: String, pose: Transform3D, size: Vector3, rounds: int, profile
 	var site := Ruin.new()
 	site.setup(id,pose,size,profile,parts,blockers,shared)
 	add_child(site)
-	register(id,site,rounds*ROUND_DAMAGE,site.collapse)
+	register(id,site,rounds*ROUND_DAMAGE,site.collapse,site._parts)
 
 ## Visual kits can be installed after the corresponding collision-only shell.
 func attach(id: String, part: Node3D) -> void:
@@ -223,9 +251,9 @@ func _site_of(collider: Node, point: Vector3, normal: Vector3) -> String:
 	var node := collider
 	while node != null and node != world:
 		if node.has_meta(&"wall_section"):
-			var bay: WallSection = node.get_meta(&"wall_section")
-			if bay.takes_hit(point,normal):
-				return bay.get_meta(&"war_site")
+			for bay: WallSection in node.get_meta(&"wall_section"):
+				if bay.takes_hit(point,normal):
+					return bay.get_meta(&"war_site")
 		if node.has_meta(&"war_lots"):
 			for lot: Ruin in node.get_meta(&"war_lots"):
 				if lot.contains(point):
@@ -244,10 +272,10 @@ func strike(collider: Node3D, point: Vector3, normal: Vector3, _direction := Vec
 		if site is WallSection:
 			# Concentrated fire opens the existing breach first. It also
 			# weakens the same building as rounds arriving from other sides.
-			wear(site.building_id,ROUND_DAMAGE)
+			wear(site.building_id,ROUND_DAMAGE,point)
 			if ruined.has(site.building_id):
 				return
-		wear(id,ROUND_DAMAGE)
+		wear(id,ROUND_DAMAGE,point)
 		if ruined.has(id):
 			return
 	if collider is WindowGlass:
@@ -263,13 +291,19 @@ func strike(collider: Node3D, point: Vector3, normal: Vector3, _direction := Vec
 			return
 	_place([point,normal,size,kind,variation*TAU,id])
 
-func wear(id: String, amount: float) -> void:
+func wear(id: String, amount: float, point := Vector3.INF) -> void:
 	if not _authority or ruined.has(id) or not _sites.has(id):
 		return
 	_wear[id] = float(_wear.get(id,0.0))+amount
 	if _wear[id] >= _sites[id].strength:
-		_ruin(id,true)
-		_publish(func(peer): _collapse.rpc_id(peer,id,landings.get(id,{})))
+		var root: Node3D = _sites[id].root
+		if not point.is_finite():
+			point = root.global_position+Vector3.UP*1.2
+		var bounds: AABB = root.get_meta(&"war_bounds",AABB(Vector3(-5,0,-4),Vector3(10,6,8)))
+		var layout := Scatter.survey(world,id,root.global_transform,bounds,root.to_local(point),root is WallSection)
+		var event := [point.x,point.y,point.z,_now()]
+		_ruin(id,true,event,layout)
+		_publish(func(peer): _collapse.rpc_id(peer,id,landings.get(id,{}),event,layout))
 		_bury(id)
 	else:
 		# A repeated hit can deepen damage without creating another scar.
@@ -284,9 +318,10 @@ func blast(point: Vector3, radius: float) -> void:
 		var root: Node3D = _sites[id].root
 		if not is_instance_valid(root) or ruined.has(id):
 			continue
-		var reach := float(root.get_meta(&"war_reach")) if root is WallSection else 7.0
-		if root.global_position.distance_to(point) < radius+reach:
-			wear(id,WRECK_DAMAGE)
+		var bounds: AABB = root.get_meta(&"war_bounds",AABB(Vector3(-5,0,-4),Vector3(10,6,8)))
+		var closest := root.to_global(root.to_local(point).clamp(bounds.position,bounds.end))
+		if closest.distance_squared_to(point) < radius*radius:
+			wear(id,WRECK_DAMAGE,closest)
 
 func _bury(id: String) -> void:
 	# The roof comes down on whoever is under it, connected or asleep.
@@ -355,14 +390,54 @@ func _redraw() -> void:
 	for i in marks.size():
 		_draw(i)
 
-func _ruin(id: String, live: bool) -> void:
+func _now() -> float:
+	if _networked and world.net.has_method("world_unix_time"):
+		return world.net.world_unix_time()
+	return Time.get_unix_time_from_system()
+
+static func _smoke_life(id: String) -> float:
+	return BREACH_SMOKE if id.ends_with("_breach") or id.ends_with("_upper") else RUIN_SMOKE
+
+# Replicate the ignition, not a particle stream. A late observer only sees
+# what is still burning; old saves without timestamps have cold ruins.
+func _active_smoke() -> Dictionary:
+	var now := _now()
+	for id: String in _ignitions.keys():
+		if now-_ignitions[id][3] >= _smoke_life(id):
+			_ignitions.erase(id)
+	return _ignitions.duplicate(true)
+
+func _ruin(id: String, live: bool, event := [], layout := PackedInt32Array()) -> void:
 	if ruined.has(id):
 		return
+	var age := INF
+	if event.size()==4 and event.all(func(n): return (n is float or n is int) and is_finite(n)):
+		age = _now()-float(event[3])
+		if age > -5. and age < _smoke_life(id):
+			_ignitions[id] = event
 	ruined[id] = true
 	_wear.erase(id)
 	shattered.erase(id)
+	live = live and age> -5. and age<.75
+	if not layout.is_empty():
+		var origin := Vector3(event[0],event[1],event[2]) if live and not assembling else Vector3.INF
+		_keep_debris(id,layout,origin,maxf(0.,age))
 	if not assembling:
 		_apply_ruin(id,live)
+
+func _keep_debris(id: String, layout: PackedInt32Array, origin := Vector3.INF, age := 0.) -> void:
+	if layout.is_empty() or debris.has(id):
+		return
+	debris[id] = layout
+	if _demolition != null:
+		_demolition.scatter(id,layout,_sites.get(id,{}).get("root"),origin,age)
+
+func _restore_debris(saved) -> void:
+	if not saved is Dictionary:
+		return
+	for id in saved:
+		if id is String and (ruined.has(id) or ruined.has(id.trim_suffix("_breach")) or ruined.has(id.trim_suffix("_upper"))):
+			_keep_debris(id,Scatter.from_save(saved[id]))
 
 # The collapse RPC can overtake the lot's construction on a joining client.
 # Remove its marks when the real wall exists, even on a silent restore.
@@ -371,22 +446,55 @@ func _apply_ruin(id: String, live: bool) -> void:
 	if site.is_empty() or not is_instance_valid(site.root):
 		return
 	var root: Node3D = site.root
+	var removed := [id]
 	if root is Ruin:
 		_ruins.append(root)
-		var bay := id+"_breach"
-		_sites.erase(bay)
-		_wear.erase(bay)
-		ruined.erase(bay)
-	# A tall gable may be farther from its origin than the next building.
-	var reach: float = root.get_meta(&"war_reach",6.0)
+		for bay in [id+"_breach",id+"_upper"]:
+			removed.append(bay)
+			_sites.erase(bay)
+			_wear.erase(bay)
+			ruined.erase(bay)
+			_ignitions.erase(bay)
+			_dust.erase(bay)
+			if _demolition != null:
+				_demolition.extinguish(bay)
 	marks = _oldest_first().filter(func(mark):
-		return mark[5] != id and not (root is Ruin and mark[5] == id+"_breach") \
-			and not (root is WallSection and root.takes_hit(mark[0],mark[1])))
+		return mark[5] not in removed and not (root is WallSection and root.takes_hit(mark[0],mark[1])))
 	_next = 0
 	_redraw()
+	if _ignitions.has(id):
+		var event: Array = _ignitions[id]
+		var age := maxf(0.,_now()-float(event[3]))
+		var bounds: AABB = root.get_meta(&"war_bounds",AABB(Vector3(-5,0,-4),Vector3(10,6,8)))
+		var local := root.to_local(Vector3(event[0],event[1],event[2])).clamp(bounds.position,bounds.end)
+		var section := root is WallSection
+		if live and _authority:
+			var radius := 1.45 if section else clampf(minf(bounds.size.x,bounds.size.z)*.5,2.,8.)
+			_dust[id] = [root.to_global(Vector3(0,1.35,0)),radius,Time.get_ticks_msec(),1500 if section else 3800]
+		if _demolition != null and age < _smoke_life(id):
+			# Capture only the render meshes, before the collision and loot swap.
+			_demolition.start(world,id,root.global_transform,bounds,local,section,site.art,live,age,_smoke_life(id))
 	site.ruin.call(live)
-	if live and _canvas != null:
-		DamageFX.collapse(world,root.global_position,reach)
+	site.art = []
+
+# Dust obscures acquisition, not ballistics. There is no new collision
+# layer and a player can still fire through a cloud at a remembered target.
+func obscured(a: Vector3, b: Vector3) -> bool:
+	if _dust.is_empty() or a.distance_squared_to(b)<2.25:
+		return false
+	var now := Time.get_ticks_msec()
+	for id in _dust.keys():
+		var plume: Array = _dust[id]
+		var t := float(now-plume[2])/float(plume[3])
+		if t>=1.:
+			_dust.erase(id)
+			continue
+		var radius: float = plume[1]*smoothstep(0.,.18,t)*(1.-smoothstep(.68,1.,t))
+		var center: Vector3 = plume[0]
+		var nearest := Geometry3D.get_closest_point_to_segment(center,a,b)
+		if nearest.distance_squared_to(center)<radius*radius:
+			return true
+	return false
 
 func _publish(send: Callable) -> void:
 	if not _networked or not _authority or not world.net.is_connected:
@@ -400,17 +508,18 @@ func _subscribe() -> void:
 	var peer := multiplayer.get_remote_sender_id()
 	if _authority and _networked and peer > 1 and world.net.players.has(peer):
 		_subscribers[peer] = true
-		_state.rpc_id(peer,_oldest_first(),ruined.keys(),shattered,_wear,landings)
+		_state.rpc_id(peer,_oldest_first(),ruined.keys(),shattered,_wear,landings,_active_smoke(),debris)
 
 @rpc("authority","reliable")
-func _state(list: Array, fallen: Array, panes := {}, worn := {}, supplies := {}) -> void:
+func _state(list: Array, fallen: Array, panes := {}, worn := {}, supplies := {}, smoke := {}, scatter := {}) -> void:
 	marks = list.filter(_valid)
 	_wear = worn.duplicate()
 	landings = supplies
 	_next = 0
 	_redraw()
 	for id in fallen:
-		_ruin(str(id),false)
+		_ruin(str(id),false,smoke.get(id,[]))
+	_restore_debris(scatter)
 	_restore_glass(panes)
 
 @rpc("authority","reliable")
@@ -424,10 +533,10 @@ func _scar(mark: Array) -> void:
 		_place(mark)
 
 @rpc("authority","reliable")
-func _collapse(id: String, positions := {}) -> void:
+func _collapse(id: String, positions := {}, event := [], layout := PackedInt32Array()) -> void:
 	if not positions.is_empty():
 		landings[id] = positions
-	_ruin(id,true)
+	_ruin(id,true,event,layout)
 
 static func _valid(mark) -> bool:
 	return mark is Array and mark.size() == 6 and mark[5] is String and mark[0] is Vector3 and mark[1] is Vector3 and mark[0].is_finite() \
@@ -441,7 +550,8 @@ func _oldest_first() -> Array:
 
 func save_state() -> Dictionary:
 	return {"marks":_oldest_first().map(func(m): return [m[0].x,m[0].y,m[0].z,m[1].x,m[1].y,m[1].z,snappedf(m[2],.01),m[3],snappedf(m[4],.01),m[5]]),
-		"ruined":ruined.keys(),"wear":_wear.duplicate(),"glass":shattered.duplicate(true),"landings":landings.duplicate(true)}
+		"ruined":ruined.keys(),"wear":_wear.duplicate(),"glass":shattered.duplicate(true),"landings":landings.duplicate(true),
+		"smoke":_active_smoke(),"debris":debris.duplicate()}
 
 func restore_state(state: Dictionary) -> void:
 	if not _authority:
@@ -456,8 +566,11 @@ func restore_state(state: Dictionary) -> void:
 			if _valid(mark) and marks.size() < CAPACITY:
 				marks.append(mark)
 	_redraw()
+	var smoke = state.get("smoke",{})
 	for id in state.get("ruined",[]):
-		_ruin(str(id),false)
+		var event = smoke.get(id,[]) if smoke is Dictionary else []
+		_ruin(str(id),false,event if event is Array else [])
+	_restore_debris(state.get("debris",{}))
 	if state.get("glass") is Dictionary:
 		_restore_glass(state.glass)
 	var worn = state.get("wear",{})

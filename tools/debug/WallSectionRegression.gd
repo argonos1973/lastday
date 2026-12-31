@@ -25,7 +25,7 @@ func run() -> void:
 	var damage: Damage = world.war_damage
 	var bays: Array[Section] = []
 	for site in damage._sites.values():
-		if site.root is Section:
+		if site.root is Section and not site.root.upstairs:
 			bays.append(site.root)
 	check(bays.size()==28, "12 different village lots and 16 city lots")
 	for bay in bays:
@@ -39,12 +39,19 @@ func run() -> void:
 		check(manager._wall_between(outside,inside) and world.is_bot_blocked_at(bay.global_position,.42),
 			id+" initially sealed")
 		var city := id.begins_with("city_")
+		var upper: Section = damage._sites[bay.building_id+"_upper"].root if city else null
+		var upper_first := city and bay.building_id.trim_prefix("city_").to_int()%2==0
+		if upper_first:
+			await _pier(upper,bay,false)
 		var preview := camera!=null and id in ["house_1_breach","house_10_breach","city_01_breach","city_03_breach"]
 		if preview:
 			await _picture(bay,"intact")
 		var far := _ray(bay,Vector3(0,1.2,-2.05))
 		if not far.is_empty():
-			damage.strike(far.collider,far.position,far.normal)
+			check(damage._site_of(far.collider,far.position,far.normal)==bay.building_id,id+" far hit belongs to the lot")
+			# The two city piers already take seven of the eight rounds.
+			if not city:
+				damage.strike(far.collider,far.position,far.normal)
 		check(not damage._wear.has(id),id+" a nearby hit is not damage to the bay")
 		for i in (3 if city else 2):
 			damage.strike(hit.collider,hit.position,hit.normal)
@@ -60,11 +67,19 @@ func run() -> void:
 			id+" solid jamb and lintel")
 		check(not manager._wall_between(outside,inside) and not world.is_bot_blocked_at(bay.global_position,.42)
 			and manager._wall_between(outside+Vector3.BACK,inside+Vector3.BACK),id+" only the gap is navigable")
+		if id=="house_1_breach":
+			await _through_dust(bay,outside,inside)
 		if preview:
 			await _picture(bay,"dust")
 			await create_timer(2.5).timeout
 			await _picture(bay,"open")
 			await _picture(bay,"inside",true)
+		if city:
+			if not upper_first:
+				await _pier(upper,bay,true)
+			check(_ray(bay).is_empty() and _ray(upper).is_empty() and not damage.is_ruined(bay.building_id),
+				id+" both shots pass before the eighth shell")
+			check(not _ray(upper,Vector3(0,-.2,0)).is_empty(),id+" beam remains solid")
 	# move_and_slide uses the render delta unless called in a physics frame.
 	await physics_frame
 	for bay in bays:
@@ -82,6 +97,33 @@ func run() -> void:
 	print("WALL_SECTIONS lots=",bays.size()," crossings=",crossings," grid=",world.bot_nav.get_class()," failures=",failures)
 	world.free()
 	quit(int(failures>0))
+
+func _through_dust(bay: Section, outside: Vector3, inside: Vector3) -> void:
+	await create_timer(.32).timeout
+	check(not manager._has_clear_shot(outside,inside),"Fresh dust hides the target from the bot")
+	var hits := []
+	PlayerController.launch_firearm_projectiles(world,outside+Vector3.UP*1.2,bay.global_basis.x,Vector3.ZERO,[],
+		PlayerController.M4_NAME,func(_body,p,_distance,_normal): hits.append(bay.to_local(p)))
+	for i in 3:
+		await physics_frame
+	check(hits.size()==1 and hits[0].x>.6,"A real M4 round crosses the dust and stops inside the house")
+	await create_timer(1.3).timeout
+	check(manager._has_clear_shot(outside,inside) and not manager._has_clear_shot(
+		outside+Vector3.BACK*1.7,inside+Vector3.BACK*1.7),"Clear aim through the gap only after the dust settles")
+
+func _pier(upper: Section, bay: Section, open: bool) -> void:
+	var id: String = upper.get_meta("war_site")
+	for i in 3:
+		var hit := _ray(upper)
+		if hit.is_empty():
+			check(false,id+" pier lost too early")
+			return
+		world.war_damage.strike(hit.collider,hit.position,hit.normal)
+		await physics_frame
+	check(world.war_damage.is_ruined(id) and _ray(upper).is_empty(),id+" upper pier open")
+	check(_ray(bay).is_empty()==open and bay._blocker.has("breach")==open,id+" independent lower route")
+	if camera and id in ["city_01_upper","city_02_upper"]:
+		await _picture(upper,"opening")
 
 func _districts(server: bool) -> World:
 	var w := World.new()

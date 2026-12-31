@@ -41,6 +41,7 @@ var _shell_origin := Vector3.ZERO
 var _shell_direction := Vector3.ZERO
 var _shell_age := 0.0
 var _shell_end := 0.0
+var _impact_fx: Script
 
 func gunner_id() -> int:
 	return occupant if armed else 0
@@ -62,6 +63,7 @@ func _limit_aim(angles: Vector2) -> Vector2:
 	return angles.clamp(_min_aim,_max_aim)
 
 func _setup_gun(mount: Node3D) -> void:
+	_impact_fx = load("res://scripts/CannonImpactFX.gd")
 	_turret = mount
 	_flash = MeshInstance3D.new()
 	_flash.mesh = preload("res://scripts/CombatMuzzleFlash.gd").jet_mesh()
@@ -353,11 +355,23 @@ func _send_effect(point: Vector3, axis: Vector3, effect: Effect) -> void:
 		_cannon_fx(point,axis,effect)
 	if _networked and world.net.is_connected:
 		for peer in _subscribers:
-			if world.net.peer_alive(peer) and world.net.can_send_snapshot(peer):
+			if not world.net.can_send_snapshot(peer):
+				continue
+			if effect in [Effect.BLAST,Effect.METAL]:
+				_cannon_contact.rpc_id(peer,point,axis,effect,Time.get_unix_time_from_system())
+			else:
 				_cannon_fx.rpc_id(peer,point,axis,effect)
 
+# Order actual contacts with the structural changes on the reliable channel.
+# Neither a late join nor a stalled connection should replay a firefight.
+@rpc("authority","reliable")
+func _cannon_contact(point: Vector3, axis: Vector3, effect: Effect, stamp: float) -> void:
+	var age := maxf(0.,world.net.world_unix_time()-stamp)
+	if age<=.75:
+		_cannon_fx(point,axis,effect,age)
+
 @rpc("authority","unreliable")
-func _cannon_fx(point: Vector3, axis: Vector3, effect: Effect) -> void:
+func _cannon_fx(point: Vector3, axis: Vector3, effect: Effect, age := 0.) -> void:
 	if _visual == null or _turret == null:
 		return
 	var actor = world.get("player")
@@ -377,7 +391,7 @@ func _cannon_fx(point: Vector3, axis: Vector3, effect: Effect) -> void:
 	elif effect == Effect.WATER:
 		DamageFX.spray(world,point,axis)
 	else:
-		DamageFX.burst(world,point,axis,false,effect==Effect.METAL)
+		_impact_fx.strike(world,point,axis,effect==Effect.METAL,age)
 		if is_instance_valid(actor) and actor.has_method("_spawn_impact_chips"):
 			actor._spawn_impact_chips(point,axis,Color(.62,.55,.4),effect==Effect.METAL)
 

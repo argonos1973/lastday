@@ -225,6 +225,7 @@ func run() -> void:
 	world.war_damage.wear("house_1_breach",World.Damage.ROUND_DAMAGE * 3)
 	world.war_damage.wear("house_2_breach",World.Damage.ROUND_DAMAGE * 2)
 	world.war_damage.shatter("house_1",0,world.war_damage.glazing.house_1.global_position)
+	var scattered: Dictionary = world.war_damage.debris.duplicate(true)
 	var fig := world.orchard_id
 	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
 	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
@@ -296,6 +297,8 @@ func run() -> void:
 	check(not jeep.headlights and vega.headlights and jeep.hold_weight()==1 and vega.hold_weight()==41,
 		"Jeep and Vega keep independent headlight states and quantities of the same item")
 	facade = restarted.get_node("TejerasBotica")
+	check(scattered.has_all(["house_1_breach","tejeras_olmo"]) and restarted.war_damage.debris==scattered
+		and restarted.war_damage._demolition==null,"Grounded rubble survives an actual dedicated shutdown without render nodes")
 	check(restarted.war_damage.is_ruined("tejeras_olmo") and not restarted._is_player_in_house(restarted.get_node("TejerasOlmo").position)
 		and restarted.world_actions_by_id.has("tejeras_olmo_ration"),"The ruined house loses shelter but keeps unclaimed supplies")
 	check(restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.size()==1

@@ -4,6 +4,7 @@ extends "res://tools/debug/HelicopterNetworkRegression.gd"
 const Field = preload("res://scripts/Airfield.gd")
 const Damage = preload("res://scripts/WarDamage.gd")
 const Stock = preload("res://scripts/SiteStock.gd")
+const District = preload("res://scripts/CityBlock.gd")
 const TARGET := Vector3(.8,17.45,-6.56)
 const FROM := TARGET+Vector3.FORWARD*5
 const BAY := "house_1_breach"
@@ -30,6 +31,17 @@ func _open_bay(world: Node, live: bool) -> void:
 	check(world.war_damage.marks.is_empty() and world.has_node("Collapse")==live and bay.has_node("Mamposteria")
 		and world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),
 		"Replicated breach without stale scars or replay on "+world.name)
+
+func _block(world: Node) -> void:
+	var district := District.new()
+	var dedicated: bool = world.net.is_dedicated_server
+	if dedicated:
+		district.physics = load(District.StructurePhysics.PATH)
+	world.add_child(district)
+	district.set_process(false)
+	var building := district.load_building(1)
+	Damage.WallSection.city(world,building,1,{},dedicated)
+	world.war_damage.building("city_02",building.global_transform,Vector3(12.8,11,12.8),8,"Venta",[building])
 
 func _exercise() -> void:
 	var server := _world("Host",true)
@@ -117,6 +129,9 @@ func _exercise() -> void:
 	await physics_frame
 	_open_bay(shooter,true)
 	_open_bay(witness,false)
+	var first: PackedInt32Array = host.debris[BAY].duplicate()
+	check(not first.is_empty() and shooter.war_damage.debris==host.debris and witness.war_damage.debris==host.debris,
+		"Identical scattered wall pieces during and after assembly")
 	check(not server.has_node("Collapse") and not server.get_node(BAY).get_child_count(),"No debris or sound on the authority")
 	var late := _world("Late",false)
 	if not await _connect_peer(late,server,port):
@@ -129,6 +144,8 @@ func _exercise() -> void:
 	await physics_frame
 	await physics_frame
 	_open_bay(late,false)
+	check(late.war_damage.debris==host.debris and late.war_damage._ignitions.has(BAY)
+		and late.war_damage._dust.is_empty(),"Late observer gets settled fragments and residual fire, not old collapse dust")
 	var ray := PhysicsRayQueryParameters3D.create(FROM,TARGET+Vector3.BACK*.8,5)
 	var glass: WindowGlass = late.war_damage.glazing.LinceControl
 	check(not late.has_node("ShatteringGlass") and glass._remaining!=null
@@ -150,6 +167,21 @@ func _exercise() -> void:
 	if not await until(func(): return witness.has_node("Ruin_house_1") and shooter.has_node("Ruin_house_1"),
 			"Both clients receive the collapse"):
 		return
+	check(host.debris.size()==2 and host.debris.get(BAY)==first and host.debris.has("house_1")
+		and not host.is_ruined(BAY),"Retiring a breached wall keeps its original scatter")
+	# The roof can come down before the first bricks have landed.
+	for peer in [server,shooter,witness]:
+		_block(peer)
+	host.wear("city_02_upper",3*Damage.ROUND_DAMAGE)
+	host.wear("city_02_breach",4*Damage.ROUND_DAMAGE)
+	host.wear("city_02",8*Damage.ROUND_DAMAGE)
+	if not await until(func(): return witness.has_node("Ruin_city_02") and shooter.has_node("Ruin_city_02"),
+			"Both clients receive the two-storey collapse"):
+		return
+	var pieces := 0
+	for key in ["city_02_upper","city_02_breach","city_02"]:
+		pieces += host.debris[key].size()/Damage.Scatter.STRIDE
+	check(pieces==87,"87 pieces from two floors and the roof")
 	var returning := _world("Returning",false)
 	if not await _connect_peer(returning,server,port):
 		return
@@ -158,6 +190,7 @@ func _exercise() -> void:
 	if not await until(func(): return returning.war_damage.is_ruined("house_1"),"Ruin snapshot before map assembly"):
 		return
 	_house(returning)
+	_block(returning)
 	returning.war_damage.finish_map()
 	await physics_frame
 	await physics_frame
@@ -165,6 +198,13 @@ func _exercise() -> void:
 	var landed: Vector3 = server.world_actions_by_id.shelf.global_position
 	check(landed.y<.2 and landed.distance_to(server.world_actions_by_id.floor.global_position)>.5,"Separate ground pickups")
 	for client in [shooter,witness,returning]:
+		check(client.war_damage.debris==host.debris and client.war_damage._ignitions.has("house_1")
+			and client.war_damage._demolition.has_node("Debris_"+BAY)
+			and client.war_damage._demolition.has_node("Debris_house_1")
+			and client.war_damage._demolition.has_node("Debris_city_02_breach")
+			and client.war_damage._demolition.has_node("Debris_city_02_upper")
+			and client.war_damage._demolition.has_node("Debris_city_02"),
+			"Same facade and roof debris on "+client.name)
 		check(not client.has_node(BAY) and not client.has_node(ROOF)
 			and client.has_node("Ruin_house_1/Debris") and client.war_damage.marks.is_empty()
 			and client.war_damage.landings==host.landings

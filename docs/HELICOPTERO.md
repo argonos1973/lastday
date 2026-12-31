@@ -182,8 +182,10 @@ el edificio desde la puerta principal y ve al lateral izquierdo. Apunta
 al centro del tramo de muro de la planta baja, a la altura del pecho.
 Concentra **tres impactos** en una de las 12 casas o **cuatro** en uno de
 los 16 bloques de dos plantas de Ciudad. Puedes pasar entre los escombros
-sin abrir la puerta. Para terminar de derribarlo, apunta a una parte que
-siga en pie: el siguiente proyectil puede atravesar el hueco.
+sin abrir la puerta. En esos bloques, tres impactos en el tramo junto a la
+ventana del piso superior abren una segunda brecha, independiente de la
+primera. Para terminar de derribarlo, apunta a una parte que siga en pie:
+el siguiente proyectil puede atravesar el hueco.
 
 Los impactos de ambos ca&ntilde;ones se suman en cada edificio, incluidos
 los que rompen un cristal o abren una brecha. Una casa del pueblo cae con
@@ -192,9 +194,12 @@ la comisar&iacute;a con **9** y la torre de comunicaciones de Cima con **10**.
 Tambi&eacute;n pueden caer hangares, graneros, refugios, el faro y los
 cinco edificios de Las Tejeras.
 
-El derrumbe deja escombros en lugar de paredes, techos y escaleras.
-Busca en el suelo el equipo de las plantas altas. Las marcas, los cristales
-rotos, el da&ntilde;o parcial y las ruinas persisten al volver a entrar.
+El polvo puede ocultarte de los bots pero no detiene los disparos.
+Cuando ceda el tejado, busca en el suelo el equipo de las plantas altas.
+Los muros que quedan en pie sirven de cobertura. Los ladrillos, piedras
+y tablones sueltos no frenan los coches. Se quedan donde caen aunque se
+apague el fuego o vuelvas a entrar, igual que las marcas, los cristales
+rotos y el da&ntilde;o parcial.
 
 Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
 baja con toda la tripulaci&oacute;n y espera a que se pare el motor.
@@ -411,6 +416,7 @@ carretera llevan los mapas de textura integrados en sus GLB.
 "$GODOT" --path . --fixed-fps 60 --script tools/debug/RoadEffectsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/VehicleFordsRegression.gd
 "$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
+"$GODOT" --path . --script tools/debug/RubbleRegression.gd -- --world
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --websocket
@@ -481,9 +487,12 @@ con `--cook` y otro con `--shooter`. Repite con `--websocket` en los cuatro.
 ca&ntilde;ones en el mapa completo. Usa `-- --reload` para comprobar la
 carga desde JSON, `-- --fallback-nav` para la ruta sin extensi&oacute;n
 nativa o `-- --preview-output=<directorio>` con un renderizador para ver
-los impactos. `GlassNetworkRegression` comprueba las brechas, los
-derrumbes y la posici&oacute;n del equipo al reconectar por ENet y,
-con `-- --websocket`, por WebSocket.
+los impactos. `GlassNetworkRegression` compara las brechas, los derrumbes,
+los escombros y la posici&oacute;n del equipo al reconectar por ENet y,
+con `-- --websocket`, por WebSocket. `RubbleRegression` compara cada pieza
+dibujada antes y despu&eacute;s de cargar un guardado a mitad del derrumbe
+y hace pasar los cuatro modelos de coche por los restos. Sin `--world`
+solo carga los barrios. Acepta `--preview-output=<directorio>`.
 `RunoverRegression` comprueba los cuatro coches, giros, marcha atr&aacute;s,
 ocupantes, paredes y bot&iacute;n. Para `RunoverNetworkRegression` arranca
 `-- --net-server`, espera `RUNOVER_READY` y conecta `-- --net-client` y

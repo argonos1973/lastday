@@ -3,7 +3,7 @@ render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled;
 
 uniform sampler2D atlas : source_color, repeat_disable, filter_linear;
 uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
-uniform float progress : hint_range(0.0, 1.0);
+instance uniform float progress : hint_range(0.0, 1.0);
 
 void vertex() {
     MODELVIEW_MATRIX = mat4(vec4(1.,0.,0.,0.), vec4(0.,1.,0.,0.),

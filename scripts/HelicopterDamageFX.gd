@@ -57,8 +57,10 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 		_wreck = null
 		_glow = null
 		_visual.show()
-		_smoke.position = vent
-		_smoke.restart()
+		# Restoring a damaged but driveable hull must not inherit the wreck's
+		# tall, wind-driven plume.
+		_smoke.queue_free()
+		_smoke = null
 		if is_instance_valid(_burst):
 			_burst.hide()
 			_burst.queue_free()
@@ -79,7 +81,7 @@ func set_condition(fraction: float, destroyed: bool, play_burst: bool) -> void:
 	if destroyed:
 		_show_wreck()
 		if play_burst:
-			_burst = burst(self,to_global(vent*.72),Vector3.UP,true)
+			_burst = burst(self,to_global(vent*.72))
 
 func _show_wreck() -> void:
 	# Share the finish and the loop, not the one-shot blast. The authored
@@ -101,6 +103,12 @@ func _show_wreck() -> void:
 		socket.add_child(flames())
 	var source: Node3D = vents[0]
 	_smoke.position = to_local(source.global_position)+Vector3.UP*source.scale.x*.46
+	_smoke.lifetime = 5.8
+	_smoke.amount = 49
+	_smoke.initial_velocity_min = 3.6
+	_smoke.initial_velocity_max = 4.7
+	_smoke.scale_amount_max = 5.6
+	_smoke.gravity = Wind.velocity(get_parent().world,Wind.seconds())*.14 + Vector3.UP*.38
 	_glow = OmniLight3D.new()
 	_glow.position = _smoke.position
 	_glow.light_color = Color("#ff8631")
@@ -276,20 +284,23 @@ static func _fragments(root: Node3D, direction: Vector3, hot: bool, wreck: bool)
 	p.mesh = piece
 	root.add_child(p)
 
-static func _fireball(root: Node3D, wind: Vector3) -> void:
+static func fireball(size: float) -> MeshInstance3D:
 	_prepare_fuel()
 	var flame := MeshInstance3D.new()
 	flame.name = "Fuel"
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mesh := QuadMesh.new()
-	mesh.size = Vector2(9.4,9.4)
+	mesh.size = Vector2.ONE*size
 	flame.mesh = mesh
-	var mat := _fuel.duplicate() as ShaderMaterial
-	flame.material_override = mat
-	flame.extra_cull_margin = 5
+	flame.material_override = _fuel
+	flame.extra_cull_margin = size*.55
+	return flame
+
+static func _fireball(root: Node3D, wind: Vector3) -> void:
+	var flame := fireball(9.4)
 	root.add_child(flame)
 	var lift := root.create_tween().set_parallel()
-	lift.tween_method(func(t: float): mat.set_shader_parameter("progress",t),0.0,1.0,1.57)
+	lift.tween_method(func(t: float): flame.set_instance_shader_parameter("progress",t),0.0,1.0,1.57)
 	lift.tween_property(flame,"position",wind*.27+Vector3.UP*4.9,1.57)
 	lift.chain().tween_callback(flame.queue_free)
 
@@ -356,82 +367,87 @@ static func spray(world: Node, point: Vector3, direction := Vector3.DOWN, sinkin
 		_report(plume,WATER,.96,-5,340,2.45)
 
 ## Dust and debris rolling out of a building as its roof comes down.
-static func collapse(world: Node, at: Vector3, reach: float) -> void:
-	var section := reach < 2.
+static func collapse(world: Node, at: Vector3, reach: float, section: bool, wind: Vector3) -> Node3D:
 	var root := _puff(world,at+Vector3.UP*(1.2 if section else 2.2),"Collapse")
 	var cloud: CPUParticles3D = root.get_node("Smoke")
-	cloud.color = Color(.66,.60,.52,.9)
-	cloud.amount = 32 if section else 74
-	cloud.lifetime = 2.1 if section else 4.6
-	cloud.explosiveness = .82
-	cloud.emission_sphere_radius = reach*.62
+	cloud.color = Color(.78,.74,.67,.92)
+	cloud.amount = 32 if section else 68
+	cloud.lifetime = 2.3 if section else 5.1
+	cloud.explosiveness = .93 if section else .91
+	cloud.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	cloud.emission_box_extents = Vector3(reach*.86,reach*.24,reach*.86)
 	cloud.direction = Vector3.UP
-	cloud.spread = 86
+	cloud.spread = 78
 	cloud.initial_velocity_min = 1.2
 	cloud.initial_velocity_max = 3.4 if section else 5.4
 	cloud.damping_min = .7
 	cloud.damping_max = 1.6
-	cloud.scale_amount_min = .9 if section else 3.2
-	cloud.scale_amount_max = 2.7 if section else 7.4
-	cloud.gravity = Wind.velocity(root.get_tree().current_scene,Wind.seconds())*.2+Vector3.UP*.24
-	_fragments(root,Vector3.UP,false,not section)
+	cloud.scale_amount_min = 1.15 if section else 4.1
+	cloud.scale_amount_max = 3.25 if section else 8.6
+	cloud.gravity = wind*.15+Vector3.UP*.24
 	_dust_ring(root,at,not section)
-	_report(root,COLLAPSE,1.3 if section else 1.,-5 if section else 1,320 if section else 620,5.2)
+	if not section:
+		var surge := _cloud(false)
+		surge.name = "Pressure"
+		surge.color = Color(.67,.59,.49,.87)
+		surge.one_shot = true
+		surge.emission_sphere_radius = .5
+		surge.explosiveness = .94
+		surge.lifetime = 3.2
+		surge.scale_amount_min = 2.5
+		surge.scale_amount_max = 5.8
+		surge.spread = 180
+		surge.flatness = .89
+		surge.initial_velocity_min = reach*1.35
+		surge.initial_velocity_max = reach*2.4
+		surge.damping_min = 6.
+		surge.damping_max = 10.
+		surge.position = Vector3.DOWN
+		root.add_child(surge)
+	_report(root,COLLAPSE,1.3 if section else 1.,-5 if section else 1,320 if section else 620,6.5)
+	return root
 
-static func burst(parent: Node, point: Vector3, normal: Vector3, wreck: bool, metal := false, afloat := false) -> Node3D:
-	var root := _puff(parent,point,"HullExplosion" if wreck else "ShellBurst")
+static func burst(parent: Node, point: Vector3, afloat := false) -> Node3D:
+	var root := _puff(parent,point,"HullExplosion")
 	var wind := Wind.velocity(root.get_tree().current_scene,Wind.seconds())
-	var scale_factor := 1.0 if wreck else .32
 	var cloud: CPUParticles3D = root.get_node("Smoke")
-	cloud.color = Color(.14,.13,.12,.94) if wreck else (Color(.35,.35,.34,.53) if metal else Color(.55,.48,.36,.93))
-	cloud.direction = (normal+Vector3.UP*.42).normalized()
-	cloud.spread = 52 if wreck else 67
-	cloud.lifetime = 2.33 if wreck else 1.13
-	cloud.initial_velocity_min = 1.88 if wreck else .69
-	cloud.initial_velocity_max = 4.23 if wreck else 3.51
-	cloud.scale_amount_min = 2.53 if wreck else .69
-	cloud.scale_amount_max = 4.75 if wreck else 1.76
+	cloud.color = Color(.14,.13,.12,.94)
+	cloud.spread = 52
+	cloud.lifetime = 2.33
+	cloud.initial_velocity_min = 1.88
+	cloud.initial_velocity_max = 4.23
+	cloud.scale_amount_min = 2.53
+	cloud.scale_amount_max = 4.75
 	cloud.gravity = wind*.32+Vector3.UP*.41
 	cloud.damping_min = .66
 	cloud.damping_max = 1.4
 	var flame := _cloud(true)
-	flame.direction = cloud.direction
 	flame.spread = 72
-	flame.emission_sphere_radius = .88 if wreck else .08
+	flame.emission_sphere_radius = .88
 	flame.initial_velocity_min = 4
-	flame.initial_velocity_max = 11 if wreck else 5
-	flame.scale_amount_min *= scale_factor
-	flame.scale_amount_max *= scale_factor
-	flame.lifetime = .18 if wreck else (.085 if metal else .14)
+	flame.initial_velocity_max = 11
+	flame.lifetime = .18
 	root.add_child(flame)
-	_fragments(root,cloud.direction,false,wreck)
-	if wreck or metal:
-		_fragments(root,cloud.direction,true,wreck)
-	if wreck:
-		_fireball(root,wind)
-	if wreck and not afloat:
+	_fragments(root,Vector3.UP,false,true)
+	_fragments(root,Vector3.UP,true,true)
+	_fireball(root,wind)
+	if not afloat:
 		# Don't project a ground shock onto open water or below an airborne wreck.
 		var vehicle = parent.get_parent()
 		var query := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*3.2,1,[vehicle.get_rid()])
 		var hit := root.get_world_3d().direct_space_state.intersect_ray(query)
 		if not hit.is_empty() and hit.normal.y > .82 and hit.position.y > vehicle._water_level(hit.position):
 			_dust_ring(root,hit.position,true)
-	elif not wreck and not metal and normal.y > .85:
-		_dust_ring(root,point,false)
 	var light := OmniLight3D.new()
 	light.name = "Ignition"
-	light.position = normal*scale_factor
-	light.light_color = Color(1,.72,.38)
-	light.light_energy = 32*scale_factor
-	light.omni_range = 16*scale_factor
+	light.position = Vector3.UP
+	light.light_color = Color(1,.45,.11)
+	light.light_energy = 32
+	light.omni_range = 16
 	root.add_child(light)
 	var fade := root.create_tween()
-	fade.tween_property(light,"light_energy",10.0 if wreck else 0.0,.1)
-	if wreck:
-		light.light_color = Color(1,.45,.11)
-		fade.tween_property(light,"light_energy",0.0,.79)
+	fade.tween_property(light,"light_energy",10.0,.1)
+	fade.tween_property(light,"light_energy",0.0,.79)
 	fade.tween_callback(light.queue_free)
-	var pitch := .97 if wreck else (.99 if metal else .83)+.15*fposmod(point.z*.721,1.0)
-	var blast := SHIP_BLAST if afloat else BLAST
-	_report(root,blast if wreck else SHELL,pitch,-1 if wreck else -6,580,WRECK_DURATION if wreck else 1.36)
+	_report(root,SHIP_BLAST if afloat else BLAST,.97,-1,580,WRECK_DURATION)
 	return root

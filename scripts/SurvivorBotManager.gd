@@ -17545,6 +17545,9 @@ func _bot_visible_segment(from_pos: Vector3, end: Vector3, vehicle: Node3D = nul
 			return false
 		# Check analytical scenery only as far as the visible hull surface.
 		query.to = hit.position
+	var damage = world.get("war_damage")
+	if is_instance_valid(damage) and damage.obscured(query.from,query.to):
+		return false
 	# Distant trees/rocks may use analytical collisions rather than bodies.
 	if world.has_method("raycast_distant_props"):
 		var distant: Dictionary = world.raycast_distant_props(query.from, query.to)

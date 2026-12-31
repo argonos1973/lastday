@@ -45,7 +45,7 @@ func setup(hull, hit: Vector3, ignite: bool) -> void:
 	_scorch(hull.visual,local)
 	_rig_hit = not _canvas.is_empty() and local.y > (4.1 if hull.boat_id == "eastlarge" else 1.8)
 	if ignite:
-		FX.burst(self,hit,Vector3.UP,true,false,true)
+		FX.burst(self,hit,true)
 		if hit.y < _level+1.4:
 			Contact.splash(hull.world,Vector3(hit.x,_level,hit.z),1,Vector3.ZERO,Contact.Source.CANNON)
 	var size: float = _vents[0].w
