@@ -5,6 +5,7 @@ signal changed
 signal died
 
 const HEAT_DAMAGE_TEMP := 37.8
+const HOT_FOOD_BONUS := 2.5
 
 @export var max_health := 100.0
 @export var max_stat := 100.0
@@ -58,7 +59,7 @@ var cold_decay := 0.012
 
 func add_hot_food(charges: int) -> void:
 	hot_food_charges = max(hot_food_charges, charges)
-	hot_food_temp_bonus = 2.5
+	hot_food_temp_bonus = HOT_FOOD_BONUS
 	changed.emit()
 
 const STOMACH_CAPACITY := 30.0

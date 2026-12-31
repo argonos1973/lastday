@@ -23,8 +23,37 @@ func run() -> void:
 		await _aircraft(world,mgr)
 		await _ground_fleet(world,mgr)
 		await _civilians(world)
+		_city_jeep(world.ground_vehicles.jeep_2)
 	print("LINCE failures=",failures)
 	quit(int(failures>0))
+
+func _city_jeep(jeep: Truck) -> void:
+	# The left side cleared the trunk at (0,644) but grazed the flight
+	# profile where the northern pavement meets the road.
+	var parked := {"pos":[.449511,.13,645.48474],"yaw":-1.466696}
+	for direction in [1,-1]:
+		jeep.occupant = 0
+		jeep.restore_state(parked)
+		var start := jeep.position
+		var axis := -jeep.basis.z
+		jeep.occupant = 1
+		jeep.accept_input(1,Vector4(direction,0,0,0))
+		for tick in 275:
+			jeep.simulate(STEP)
+			if (jeep.position-start).dot(axis)*direction>8:
+				break
+		check((jeep.position-start).dot(axis)*direction>8 and jeep.health==jeep.MAX_HEALTH,
+			"Drive the parked Willys out of the avenue, direction "+str(direction))
+		if direction>0:
+			# Holding the same heading across the road aims at the opposite trunk.
+			for tick in 160:
+				jeep.simulate(STEP)
+				if jeep.landed:
+					break
+			var hit := jeep._obstacle.get_collision_point()
+			print("LINCE avenue stop=",jeep.position," impact=",hit," hp=",jeep.health)
+			check(jeep.landed and jeep.health<jeep.MAX_HEALTH and Vector2(hit.x-18,hit.z-644).length()<.32,
+				"The opposite trunk, not its branches, stops the Willys")
 
 func _site(world: World) -> void:
 	var low := INF

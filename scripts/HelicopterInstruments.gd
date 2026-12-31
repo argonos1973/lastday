@@ -34,6 +34,7 @@ var _site := Vector3.INF
 var _obstacle := false
 var _low := false
 var _camper := false
+var _rear := false
 var _headlights := false
 var _searchlight := false
 var _panel := StyleBoxFlat.new()
@@ -93,7 +94,8 @@ func _process(delta: float) -> void:
 	var status: String = Lang.t("¡OBSTÁCULO!","OBSTACLE!") if _obstacle else vehicle.passenger_prompt()
 	var gear := ""
 	var rev := 0
-	if vehicle.road_vehicle and not vehicle.destroyed and not vehicle.bunk:
+	var rear: bool = kind=="van" and vehicle.in_camper(vehicle.local_peer())
+	if vehicle.road_vehicle and not vehicle.destroyed and not vehicle.bunk and not rear:
 		gear = vehicle.gearbox.label()
 		rev = roundi(vehicle.rpm*100)
 		if vehicle.landed and not vehicle.searchlight:
@@ -144,7 +146,7 @@ func _process(delta: float) -> void:
 	if visible and status == _status and gear == _gear and rev == _rev and help == _help and mode == _mode and _condition == condition \
 			and kind == _kind and ammo == _ammo and aim == _aim and label == _fuel and low == _low \
 			and reserve == _reserve and level == _level and service == _service and distance == _distance and bearing == _bearing \
-			and vehicle.camper == _camper and lights == _headlights and vehicle.searchlight == _searchlight:
+			and vehicle.camper == _camper and rear == _rear and lights == _headlights and vehicle.searchlight == _searchlight:
 		return
 	_fuel = label
 	_reserve = reserve
@@ -154,6 +156,7 @@ func _process(delta: float) -> void:
 	_bearing = bearing
 	_low = low
 	_camper = vehicle.camper
+	_rear = rear
 	_headlights = lights
 	_searchlight = vehicle.searchlight
 	_kind = kind
@@ -228,7 +231,7 @@ func _draw() -> void:
 		title = "VEGA"
 	elif _kind=="cessna":
 		title = "CESSNA 172"
-	if _gear.is_empty():
+	if _gear.is_empty() and not _rear:
 		draw_string(font, Vector2(14,22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT * Color(1,1,1,_help))
 	var fade := Color(1, 1, 1, _help)
 	_card.bg_color = _panel.bg_color * fade
@@ -247,7 +250,21 @@ func _draw() -> void:
 		rows[2] = [Lang.t("Mayús + giro","Shift + steer"),Lang.t("Freno de mano / derrape","Handbrake / drift")]
 		rows[3] = [Lang.t("Espacio / F","Space / F"),Lang.t("Frenar / salir en parado","Brake / exit when stopped")]
 		rows[4] = ["M   /   Q E",Lang.t("Auto o manual  /  - +","Auto or manual  /  - +")]
-		if gunner:
+		if _rear:
+			rows = [
+				["G",Lang.t("Ir a la cabina","Go to front seats")],
+				["C",Lang.t("Cocinar en parado","Cook when parked")],
+				["B",Lang.t("Dormir / despertar","Sleep / wake up")],
+				["K",Lang.t("Abrir maletero","Open trunk")],
+				["F",Lang.t("Salir por la corredera","Exit via sliding door")],
+			]
+		elif _kind=="van" and _vehicle.passenger!=player:
+			rows = [
+				["G",Lang.t("Pasar a la camper","Go to camper")],
+				["K",Lang.t("Abrir maletero","Open trunk")],
+				["F",Lang.t("Salir en parado","Exit when stopped")],
+			]
+		elif gunner:
 			rows[0] = ["1 / 6",Lang.t("Mira / exterior","Gun sight / exterior")]
 			rows[1] = [Lang.t("Ratón","Mouse"),Lang.t("Apuntar","Aim")]
 			rows[2] = [Lang.t("Izq. / Der.","Left / Right"),Lang.t("Disparar / acercar","Fire / zoom")]
@@ -275,7 +292,7 @@ func _draw() -> void:
 			names[0] = Lang.t("Cañón","Gun")
 		if _kind=="van":
 			names[2] = Lang.t("Interior","Inside")
-			names[3] = Lang.t("Cama","Bed")
+			names[3] = Lang.t("Cocina","Stove")
 	elif _kind == "apache":
 		names[4] = Lang.t("Cola","Tail")
 	for i in names.size():
@@ -288,9 +305,11 @@ func _draw() -> void:
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind == "rescue":
 		hint = Lang.t("Mantén el botón derecho para dirigir el foco", "Hold right mouse to aim the searchlight")
-	elif _kind=="van":
-		hint = Lang.t("C: plegar camper  /  B: dormir","C: fold camper  /  B: sleep") if _camper \
-			else Lang.t("C: desplegar camper en parado","C: set up camper when parked")
+	elif _kind=="van" and _rear:
+		hint = Lang.t("Cocina pescado o carne sin pudrir","Cook fresh fish or meat")
+	elif _kind=="van" and _vehicle.passenger==player:
+		hint = Lang.t("G: ir atrás   C: plegar   B: dormir","G: go back   C: fold   B: sleep") if _camper \
+			else Lang.t("G: ir atrás   C: desplegar en parado","G: go back   C: set up when parked")
 	elif _kind == "humvee":
 		hint = Lang.t("Mayús+L: foco  /  G: torreta en parado", "Shift+L: spotlight  /  G: gun when stopped")
 	elif truck:

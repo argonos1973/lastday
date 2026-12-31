@@ -91,14 +91,14 @@ static func _landing(car, actor: Node3D, motion: Vector3, people: Array) -> Vect
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	clearance.shape = capsule
 	clearance.exclude = exclude
-	clearance.collision_mask = car.FLIGHT_MASK
+	clearance.collision_mask = car.collision_mask
 	var center := Vector3.UP*(capsule.height*.5+.085)
 	for flank: float in [1.0,-1.0]:
 		var shift: float = car._half_size.x*car.UNIT+.68-flank*absf(across)
 		var point := feet+side*flank*shift+forward*.85
 		if point.distance_squared_to(feet)>3.25*3.25:
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(point+Vector3.UP,point-Vector3.UP,car.FLIGHT_MASK,exclude)
+		var ray := PhysicsRayQueryParameters3D.create(point+Vector3.UP,point-Vector3.UP,car.collision_mask,exclude)
 		var floor_hit := space.intersect_ray(ray)
 		if floor_hit.is_empty() or not floor_hit.collider is StaticBody3D or floor_hit.normal.y < .8 \
 				or floor_hit.collider.is_in_group("water_boats") or car._water_level(floor_hit.position)-floor_hit.position.y > car.WADING_DEPTH:

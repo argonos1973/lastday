@@ -38,7 +38,8 @@ def export_civilian(model, target):
                 obj[key] = value
     required = {"FrontLeft", "FrontRight", "RearLeft", "RearRight", "DriverSeat", "FrontSeat",
                 "Steering", "Speedometer", "Tachometer", "Instruments", "Airframe"}
-    required |= ({"SlidingDoor", "Camper", "Mattress", "Pillow"} if model == "senda"
+    required |= ({"SlidingDoor", "Camper", "Mattress", "Pillow", "CamperSeat",
+                  "Galley", "GalleyHeat", "GalleyPan", "GalleyMeat"} if model == "senda"
                  else {"RearDriverSeat", "RearFrontSeat"})
     assert required <= {obj.name for obj in scene.objects}
     assert "CC-BY-4.0" in scene.objects["Airframe"]["license"]

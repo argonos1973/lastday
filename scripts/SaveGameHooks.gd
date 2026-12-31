@@ -46,6 +46,7 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 			var pdata: Dictionary = server_save.get("players", {}).get(str(main.net.client_id), {})
 			if not pdata.is_empty():
 				apply_saved_player_data(player, pdata)
+				_restore_local_camper(main, pdata)
 				if player.inventory != null:
 					player.inventory.merge_stacks()
 		return
@@ -66,6 +67,7 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 	var pdata: Dictionary = save_data.get("player", {})
 	restore_boats(main, save_data.get("world", {}), player,
 		str(pdata.get("boat_id", "lake")) if pdata.get("rowboat_aboard", false) else "")
+	_restore_local_camper(main, pdata)
 	# Merge duplicate stacks (e.g. torches that were in separate slots)
 	if player != null and is_instance_valid(player) and player.inventory != null:
 		player.inventory.merge_stacks()
@@ -150,6 +152,10 @@ static func collect_player_data(player: Node) -> Dictionary:
 		var safe: Vector3 = player.rowing_boat.return_position_for(1)
 		data["pos"] = [safe.x, safe.y, safe.z]
 		data["rowboat_aboard"] = false
+		var car = player.rowing_boat
+		if car.has_method("in_camper") and car.landed and not car.destroyed \
+				and (car.in_camper(1) or car.is_sleeping_aboard(1)):
+			data["sailboat"] = car.rider_save_state(1)
 	if data["rowboat_aboard"]:
 		data["boat_id"] = player.rowing_boat.boat_id
 	data["rifle_ammo"] = player.rifle_ammo_state()
@@ -226,6 +232,17 @@ static func collect_player_data(player: Node) -> Dictionary:
 		if gsess.has_meta("hair_style"):
 			data["hair_style"] = str(gsess.get_meta("hair_style"))
 	return data
+
+## The local player has no server proxy. Restore the same parked berth only
+## after the hull, keeping the saved door position as a fallback for old saves.
+static func _restore_local_camper(main: Node, data: Dictionary) -> void:
+	var berth = data.get("sailboat")
+	if not berth is Dictionary or data.get("rowboat_aboard", false) or data.get("health", 0) <= 0:
+		return
+	var van = main.ground_vehicles.get(berth.get("boat_id", ""))
+	if is_instance_valid(van) and van.camper and van.landed and (berth.get("seat") == van.REAR \
+			or (berth.get("seat") == -1 and berth.get("bunk", false))):
+		van.restore_rider(1, berth)
 
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
 	# Hull validation and re-floating must see the saved waterline first.

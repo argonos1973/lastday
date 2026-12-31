@@ -5,6 +5,8 @@ const Truck = preload("res://scripts/Humvee.gd")
 const Civil = preload("res://scripts/CivilVehicle.gd")
 const Jeep = preload("res://scripts/Willys.gd")
 const START := Vector3(-64,2,210)
+const AVENUE := START+Vector3.RIGHT*30
+const TREE := AVENUE+Vector3.FORWARD*28
 const STEP := 1.0/60
 
 func run() -> void:
@@ -16,6 +18,14 @@ func run() -> void:
 	root.add_child(world)
 	current_scene = world
 	world._create_invisible_collision_box("TestTrack",Vector3(-64,1,-65),Vector3(90,1,780))
+	# No pedestrian cells here. An aircraft is streaming both crowns over
+	# the road while each car must still find the solid tree up ahead.
+	var flight := Truck.Trees.new()
+	world.add_child(flight)
+	for side in [-1,1]:
+		Truck.Trees.register_extra(world,AVENUE+Vector3(side*2.1,0,-10),Truck.Trees.FOREST,1.2)
+	Truck.Trees.register_extra(world,TREE,Truck.Trees.PINE,10)
+	flight.refresh(world,AVENUE+Vector3.FORWARD*12)
 	await physics_frame
 	for car: Truck in [Truck.new(),Civil.new(),Civil.new(true),Jeep.new()]:
 		world._register_vehicle(car,world.ground_vehicles,car.vehicle_kind,START,0)
@@ -25,11 +35,33 @@ func run() -> void:
 		_measure(car)
 		_shifts(car)
 		_drift(car)
+		_avenue(car)
 		world.ground_vehicles.erase(car.vehicle_kind)
 		car.free()
 	check_presentation(world,"driving")
 	print("DRIVING failures=",failures)
 	quit(int(failures>0))
+
+func _avenue(car: Truck) -> void:
+	var label := car.vehicle_kind+": "
+	car.occupant = 0
+	car.restore_state({"pos":[AVENUE.x,AVENUE.y,AVENUE.z]})
+	car.occupant = 1
+	check(not car.road_blocked(car.transform,Vector3.FORWARD*16,false),label+"bot can see past branches")
+	for i in 480:
+		_pedal(car,1,1)
+		if i>30 and car.landed:
+			break
+	var impact := car.position
+	var hp := car.health
+	check(car.landed and impact.z>TREE.z and impact.z<TREE.z+5 and hp<car.MAX_HEALTH,
+		label+"cross the canopy, stop and take damage at the trunk")
+	_pedal(car,-1,170)
+	check(car.position.z>impact.z+2 and car.health==hp,label+"reverse away without another impact")
+	car.world._remove_felled_tree_collision(TREE)
+	_pedal(car,1,320)
+	check(car.position.z<TREE.z-5 and car.health==hp,label+"drive through after felling the tree")
+	car.world._restore_felled_tree_collision(TREE)
 
 func _four_wheel_drive() -> void:
 	for gear in [1,-1]:

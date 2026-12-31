@@ -167,6 +167,18 @@ async function touchGestures(page, remote, send, events) {
   assert.deepEqual(sweep[0],['tap',108]);
   assert(sweep.some(e=>e[0]==='m2' && e[1]<0 && e[2]>0 && e[3]===4), 'aim the light without firing');
   assert.deepEqual(sweep.at(-1),['m2',0,0,0,0]);
+  await page.tap('#more-actions'); await page.selectOption('#touch-layout','road');
+  await clear();
+  for (const action of ['brake','handbrake','headlights','trunk','seats','camper','bed','interact']) await tap(action);
+  assert.deepEqual(await events(),[
+    ['key',32,true],['key',32,false],['key',65505,true],['key',65505,false],
+    ['tap',108],['tap',107],['tap',103],['tap',99],['tap',98],['key',102,true],['key',102,false]
+  ], 'brakes, lights, trunk, seat transfer, stove, bed and slider');
+  await clear();
+  for (const action of ['fuel','view3','view4']) {
+    await page.tap('#more-actions'); await tap(action);
+  }
+  assert.deepEqual(await events(),[['tap',114],['tap',51],['tap',52]]);
   await page.tap('#more-actions'); await page.selectOption('#touch-layout','walk');
   await clear();
   for (const action of ['take','crouch','reload']) await tap(action);

@@ -61,6 +61,27 @@ static func west_pass(course: Array) -> Array:
 static func at_pass_ford(p: Vector3) -> bool:
 	return absf(p.x - PASS_FORD.x) <= 4.0 and absf(p.z - PASS_FORD.y) <= 9.0
 
+## The pass links the two surveys but belongs to neither set of drink
+## triggers. Trace the sloping ribbon between its actual bank vertices.
+static func pass_water_hit(sections: Array, origin: Vector3, end: Vector3) -> Vector3:
+	if origin.y <= end.y:
+		return Vector3.INF
+	var closest := Vector3.INF
+	for s: Dictionary in sections:
+		if not s.potable or origin.y < s.b.y or end.y > s.a.y:
+			continue
+		var side_a := Vector3(s.normal_a.x,0,s.normal_a.y)*float(s.wa)
+		var side_b := Vector3(s.normal_b.x,0,s.normal_b.y)*float(s.wb)
+		var a: Vector3 = s.a
+		var b: Vector3 = s.b
+		var hit = Geometry3D.segment_intersects_triangle(origin,end,a-side_a,b-side_b,a+side_a)
+		if hit == null:
+			hit = Geometry3D.segment_intersects_triangle(origin,end,a+side_a,b-side_b,b+side_b)
+		if hit != null:
+			closest = hit
+			end = closest
+	return closest
+
 static func ford_edge(p: Vector2) -> float:
 	var pass_edge := (p-PASS_FORD).abs()-Vector2(4,9)
 	var axis := Geometry2D.get_closest_point_to_segment(p,VILLAGE_FORD[0],VILLAGE_FORD[1])

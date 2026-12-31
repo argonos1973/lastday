@@ -1,5 +1,6 @@
 extends Node3D
 ## Game ballistics: finite flight time, gravity and drag. Swept segments stop at cover.
+const VehicleShots = preload("res://scripts/VehicleShots.gd")
 signal impact(collider, position: Vector3, distance: float, normal: Vector3)
 signal water_impact(position: Vector3)
 signal expired(position: Vector3)
@@ -25,12 +26,17 @@ var shooter: Node3D = null
 var crown_sweep := Callable()
 # One query per projectile, reused by every swept integration step.
 var _ray_query := PhysicsRayQueryParameters3D.new()
+var _cabins := []
 
 func _physics_process(delta: float) -> void:
 	var _cpt := Time.get_ticks_usec()
 	if is_queued_for_deletion(): return
 	var _prof := CombatProf.enabled
 	var _pt := 0
+	var ignored := excluded
+	if firearm:
+		ignored = excluded.duplicate()
+		_cabins = VehicleShots.along(get_parent(),global_position,global_position+velocity*delta,ignored)
 	_refresh_proxy_candidates()
 	if _prof: CombatProf.mark("proj.refresh_candidates", _cpt)
 	_p_ray = 0; _p_props = 0; _p_cap = 0; _p_water = 0; _p_steps = 0
@@ -41,7 +47,7 @@ func _physics_process(delta: float) -> void:
 	var custom_splash := water_impact.has_connections()
 	var query := _ray_query
 	query.collision_mask = collision_mask | (WindowGlass.LAYER if break_glass else 0)
-	query.exclude = excluded
+	query.exclude = ignored
 	query.collide_with_areas = true
 	query.hit_from_inside = true
 	var frame_start := global_position
@@ -57,13 +63,7 @@ func _physics_process(delta: float) -> void:
 		query.from = global_position
 		query.to = global_position + displacement
 		if _prof: _pt = Time.get_ticks_usec(); _p_steps += 1
-		var hit := space.intersect_ray(query)
-		# Las Area3D que no son hitboxes de daño (zonas de interaccion,
-		# triggers, volumenes) no detienen la bala: se atraviesan.
-		while not hit.is_empty() and _is_passthrough_area(hit.collider):
-			excluded.append(hit.rid)
-			query.exclude = excluded
-			hit = space.intersect_ray(query)
+		var hit := VehicleShots.trace(space,query,_cabins,ignored)
 		if _prof: var _n := Time.get_ticks_usec(); _p_ray += _n - _pt; _pt = _n
 		if has_distant_props:
 			var endpoint: Vector3 = hit.position if not hit.is_empty() else global_position+displacement
@@ -90,6 +90,7 @@ func _physics_process(delta: float) -> void:
 				var water_point := global_position.lerp(end,t)
 				var round_hit := firearm or break_glass
 				if float(world.get_river_depth_at(water_point)) > .02 or ((custom_splash or round_hit) and world.has_method("get_sea_depth_at") and world.get_sea_depth_at(water_point) > .02):
+					_pierce_windows(water_point)
 					if custom_splash:
 						water_impact.emit(water_point)
 					elif world.has_method("_play_water_drop_effect"):
@@ -100,6 +101,7 @@ func _physics_process(delta: float) -> void:
 					if _prof: _prof_flush(); CombatProf.mark("proj.water_impact", _cpt)
 					queue_free()
 					return
+		_pierce_windows(end)
 		if _prof: var _n4 := Time.get_ticks_usec(); _p_water += _n4 - _pt; _pt = _n4
 		if touches_proxy:
 			traveled += global_position.distance_to(cap.position)
@@ -112,7 +114,7 @@ func _physics_process(delta: float) -> void:
 			traveled += global_position.distance_to(hit.position)
 			if _prof: _prof_flush(); _pt = Time.get_ticks_usec()
 			# Only after resolving nearer water, trees and survivor capsules.
-			if break_glass:
+			if break_glass and not hit.get("panel",false):
 				WindowGlass.contact(hit,displacement.normalized())
 			impact.emit(hit.collider, hit.position, traveled, hit.normal)
 			if _prof: CombatProf.mark("proj.impact_handler", _pt); CombatProf.mark("proj.phys_impact", _cpt)
@@ -151,12 +153,18 @@ func _prof_flush() -> void:
 	CombatProf.add("proj.water_query", _p_water, _p_steps)
 	_p_steps = 0
 
-func _is_passthrough_area(collider) -> bool:
-	# Solo las hitboxes de daño detienen la bala; el resto de areas son
-	# volumenes de interaccion/triggers que no deben interceptarla.
-	if not (collider is Area3D):
-		return false
-	return not ("hitbox" in str((collider as Node).name).to_lower())
+func _pierce_windows(end: Vector3) -> void:
+	if break_glass:
+		for cabin: VehicleShots in _cabins:
+			var glass: WindowGlass = cabin.vehicle._glazing
+			if glass:
+				glass.pierce(global_position,end)
+
+func _seated(actor: Node3D) -> bool:
+	for cabin: VehicleShots in _cabins:
+		if cabin.carries_actor(actor):
+			return true
+	return false
 
 # --- Capsulas de supervivientes sin fisica ----------------------------------
 # En el servidor, jugadores y bots son Node3D invisibles para el rayo: un
@@ -197,7 +205,7 @@ func _refresh_proxy_candidates() -> void:
 			seen[nid] = true
 			if n.get("is_dead") == true or bool(n.get_meta("proxy_dead", false)):
 				continue
-			if _node_has_collision(n):
+			if _node_has_collision(n) or _seated(n):
 				continue
 			var base := (n as Node3D).global_position
 			var top := PROXY_HIT_TOP_STAND

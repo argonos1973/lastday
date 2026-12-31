@@ -95,8 +95,22 @@ static func contact(hit: Dictionary, direction: Vector3) -> void:
 		return
 
 func _find_pane(point: Vector3, direction: Vector3, on_sheet: bool) -> Dictionary:
-	var a := to_local(point-direction*.012)/_fit
-	var b := to_local(point+direction*(.025 if on_sheet else .62))/_fit
+	return _first_pane(point-direction*.012,point+direction*(.025 if on_sheet else .62))
+
+## A shot may cross the cabin in several physics ticks. Only shatter panes
+## before the resolved contact, never the far window behind a survivor.
+func pierce(start: Vector3, end: Vector3) -> void:
+	while _damage._authority and _shape.shape!=null:
+		var pane := _first_pane(start,end)
+		if pane.is_empty():
+			return
+		_damage.shatter(site,pane.index,pane.point,start.direction_to(end),pane.face)
+		if not broken.has(pane.index):
+			return
+
+func _first_pane(start: Vector3, end: Vector3) -> Dictionary:
+	var a := to_local(start)/_fit
+	var b := to_local(end)/_fit
 	var best := INF
 	var nearest := {}
 	for i in plan.panes.size():

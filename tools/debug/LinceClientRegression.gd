@@ -655,7 +655,8 @@ func _camper(van: CivilCar,actor: Pilot) -> void:
 	_key(actor,KEY_R)
 	_key(actor,KEY_C)
 	check(not van.camper and not van._kit.visible and not van._reading_light.is_visible_in_tree()
-		and van._door.position.is_zero_approx(),"Fold the kit and shut the sliding door")
+		and not van._galley.visible and not van._stove._heat.visible and van._door.position.is_zero_approx(),
+		"Fold the kit and shut the sliding door")
 	_key(actor,KEY_C)
 	_key(actor,KEY_3)
 	actor._boat_prompt_timer = 0
@@ -680,3 +681,65 @@ func _camper(van: CivilCar,actor: Pilot) -> void:
 	_key(actor,KEY_B)
 	await process_frame
 	check(not actor.is_sleeping and not van.bunk,"Wake before driving")
+	_key(actor,KEY_C)
+	_key(actor,KEY_F)
+	await physics_frame
+	actor.position = van.to_global(Truck.DOORS[3])
+	check(not van.camper and "[F]" in van.get_interaction_text(actor),"Reach the slider even when folded")
+	_key(actor,KEY_F)
+	await _frame("camper_panel")
+	check(van.in_camper(1) and not van.occupant and actor._flight_view.mode==3 and van._galley.is_visible_in_tree()
+		and van._visual.get_node("CamperSeat").position.distance_to(van.REAR_CHAIR)<.001
+		and van._visual.get_node("GalleyPan").position.distance_to(van.Stove.PAN)<.001,
+		"F deploys the rear seat and kitchen at their authored sockets without claiming the wheel")
+	actor._boat_prompt_timer = 0
+	await _frame("camper_asiento")
+	var bag: Inventory = actor.inventory
+	var fish: Item = Item.create("Pez crudo","food",.35,2,15)
+	bag.items.append(fish)
+	_key(actor,KEY_C)
+	await _frame("camper_cocina")
+	var pan := van._stove._fish
+	check(van._stove._heat.is_visible_in_tree() and pan.is_visible_in_tree() and actor._flight_view.mode==4
+		and actor.camera.is_position_in_frustum(pan.global_position) and van.galley_heat_at(actor.position)>0
+		and fish.quantity==2,"C lights the stove and frames the unspent fish")
+	_key(actor,KEY_F)
+	await physics_frame
+	check(actor.rowing_boat==null and van.to_local(actor.position).distance_to(Truck.DOORS[3])<.15
+		and not van._stove.flags and fish.quantity==2,"Leaving through the slider cancels cooking without charging")
+	_key(actor,KEY_F)
+	fish.spoilage = 100.0
+	check(not van.use_galley(1) and not van._stove.flags,"Reject rotten fish")
+	fish.spoilage = 0.0
+	var slots := bag.max_slots
+	bag.max_slots = bag.get_stored_count()
+	check(not van.use_galley(1) and fish.quantity==2,"Splitting a stack needs an extra pocket")
+	var venison: Item = Item.create("Carne cruda de ciervo","food",.5,1,15)
+	bag.items[bag.items.find(fish)] = venison
+	_key(actor,KEY_C)
+	await _frame("camper_carne")
+	check(van._stove._meat.is_visible_in_tree() and not pan.visible and not van.use_galley(1)
+		and van.galley_heat_at(van.pilot_position())==0,"Only one serving on the stove, heat stays in the camper")
+	van._stove._physics_process(van.Stove.Galley.SECONDS)
+	var meal: String = GameConst.COOKED_MEAT["ciervo"][0]
+	check(not van._stove.flags and not van._stove._meat.visible and not bag.items.has(venison)
+		and bag.get_item_count(meal)==1,"One piece of venison frees its slot for exactly one hot meal")
+	bag.max_slots = slots
+	bag.items.append(fish)
+	_key(actor,KEY_B)
+	await _frame("camper_descanso")
+	check(van.is_sleeping_aboard(1) and actor.is_sleeping and not van.occupant and not van.use_galley(1),
+		"Rear seat uses the same bed; no sleeping cook")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(SaveGameHooks.collect_player_data(actor)))
+	_key(actor,KEY_F)
+	await physics_frame
+	check(actor.rowing_boat==null and not actor.is_sleeping and not van.carries(1),"Exit straight from the berth")
+	SaveGameHooks._restore_local_camper(van.world,saved)
+	await _frame("camper_recuperada")
+	check(actor.rowing_boat==van and actor.is_sleeping and van.is_sleeping_aboard(1) and not van.occupant,
+		"Solo save restores the rear berth without taking the wheel")
+	_key(actor,KEY_B)
+	await process_frame
+	_key(actor,KEY_G)
+	check(van.passenger==actor and van.occupant==1 and not van.in_camper(1) and not van.use_galley(1),
+		"G returns to the wheel, which is out of cooking range")

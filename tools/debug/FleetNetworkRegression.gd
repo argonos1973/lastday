@@ -6,6 +6,7 @@ const Van = preload("res://scripts/CivilVehicle.gd")
 const Attack = preload("res://scripts/Apache.gd")
 const Cessna = preload("res://scripts/Cessna.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+var _rear_record: Dictionary
 
 class DriverVan extends "res://scripts/CivilVehicle.gd":
 	var axes := Vector4.ZERO
@@ -152,6 +153,8 @@ func _exercise() -> void:
 	a.request_exit()
 	await until(func(): return not b.occupant and driver.player.rowing_boat==null \
 		and not b.gearbox.manual and b.gearbox.gear==1,"Driver dismount clears manual for the next driver")
+	await _rear_cabin(server,driver,visitor,host,a,b)
+	if errors: return
 	var id: int = visitor.net.get_my_id()
 	visitor.player.position = gun.to_global(Attack.Base.APACHE_DOOR)
 	server.server_proxies[id].position = visitor.player.position
@@ -191,6 +194,10 @@ func _exercise() -> void:
 		return
 	var jeep: DriverJeep = third.ground_vehicles.jeep_1
 	var willys: DriverJeep = server.ground_vehicles.jeep_1
+	# A shallow channel across the Jeep's lane. Only the authority has a
+	# collision floor; clients must use the replicated wet suspension.
+	for world in [server,third,driver,visitor]:
+		world.river_segments_data = [{"center":Vector3(28,.3,3),"size":Vector2(12,5),"yaw":0.}]
 	third.player.position = willys.to_global(willys._exit_spots[0])
 	server.server_proxies[guest_id].position = third.player.position
 	jeep.interact(third.player)
@@ -203,6 +210,16 @@ func _exercise() -> void:
 	for client in [driver,visitor,third]:
 		check(client.ground_vehicles.vega_1.fuel==36.5 and client.ground_vehicles.humvee_1.fuel==82,
 			"Parked Vega and Humvee retain independent server fuel on "+str(client.name))
+	var cars := [jeep,driver.ground_vehicles.jeep_1,visitor.ground_vehicles.jeep_1]
+	jeep.axes = Vector4(.8,0,0,0)
+	if not await until(func(): return willys._wading and cars.all(func(car): return car._tyres!=null \
+			and car._tyres._splash.playing and not car._tyres._squeal.playing),
+			"Driver and both observers hear the Jeep enter water"): return
+	check(willys._tyres==null and willys.find_children("*","AudioStreamPlayer3D",true,false).is_empty(),
+		"Water on the dedicated authority requires no sound players")
+	if not await until(func(): return willys.position.z<0 and cars.all(func(car): return not car.landed \
+			and not car._wading and not car._tyres._splash.playing),
+			"All three clients leave the ford sound behind while driving"): return
 	jeep.axes = Vector4(0,0,0,1)
 	await until(func(): return willys.landed and jeep.landed,"Jeep stops")
 	jeep.request_exit()
@@ -257,6 +274,92 @@ func _exercise() -> void:
 			and rejoined.position.distance_to(host.position)<.01,"New connection gets the converted, parked van")
 		check(not late.has_node("ShellBurst"),"A late join never replays an explosion")
 		await _camper_disconnect(server,late,host,rejoined,visitor)
+
+func _rear_cabin(server,driver,visitor,host: Van,a: DriverVan,b: DriverVan) -> void:
+	var pilot: int = driver.net.get_my_id()
+	var guest: int = visitor.net.get_my_id()
+	var body: Node3D = server.server_proxies[guest]
+	var actor: PlayerController = visitor.player
+	var side := host.to_global(Van.DOORS[3])
+	body.position = side
+	actor.position = side
+	b.interact(actor)
+	if not await until(func(): return host.in_camper(guest) and a.in_camper(guest) and b.in_camper(guest) \
+			and actor.rowing_boat==b and actor._flight_view.mode==3,"Slider boards the rear even with a free wheel"): return
+	check(not host.occupant and not b.passenger and body.position.is_equal_approx(host.seat_position(Van.REAR)),
+		"One physical passenger, not a camera change or a second driver")
+	b.request_service("front")
+	if not await until(func(): return a.occupant==guest and b.passenger==actor and actor._flight_view.mode==1,
+			"Return to a free wheel without dismounting"): return
+	b.request_service("rear")
+	if not await until(func(): return host.in_camper(guest) and not host.occupant and b.crew_actors.get(guest)==actor,
+			"Transfer from driver seat back to the camper"): return
+	driver.player.position = host.to_global(Van.DOORS[0])
+	server.server_proxies[pilot].position = driver.player.position
+	a.axes = Vector4.ZERO
+	a.interact(driver.player)
+	if not await until(func(): return host.occupant==pilot and b.occupant==pilot and a.in_camper(guest),
+			"A second player takes the wheel"): return
+	b._steer.rpc_id(1,Vector4(1,0,0,0))
+	b._request_service.rpc_id(1,"lights_off")
+	b._request_shift.rpc_id(1,0)
+	a._request_service.rpc_id(1,"rear")
+	a._request_service.rpc_id(1,"fold")
+	a._request_service.rpc_id(1,"sleep")
+	await create_timer(.18).timeout
+	check(host.occupant==pilot and host.in_camper(guest) and host.landed and not host.bunk and host.camper \
+			and host.headlights and not host.gearbox.manual,"No stolen chair, driver input, berth or folding under a guest")
+	b.request_service("sleep")
+	if not await until(func(): return actor.is_sleeping and a.is_sleeping_aboard(guest) and host.is_sleeping_aboard(guest),
+			"Rear passenger sleeps without owning the wheel"): return
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(host.rider_save_state(guest)))
+	_rear_record = JSON.parse_string(JSON.stringify(server._collect_server_players()[body.get_meta("client_id")]))
+	check(saved.seat==Van.REAR and saved.bunk and not host.rider_save_state(pilot).has("bunk") \
+			and body.position.distance_to(host.to_global(Van.BED))<.01 and not driver.player.is_sleeping,
+			"Only the sleeper saves and occupies the mattress")
+	b.request_service("wake")
+	if not await until(func(): return not actor.is_sleeping and not host.is_sleeping_aboard(guest),
+			"Wake back into the passenger seat"): return
+	var raw: Item = Item.create("Carne cruda de oso","food",.5,2,15)
+	actor.inventory.add_item(raw)
+	body.set_meta("saved_inventory",[raw.to_dict(),Item.create("Palo","resource",.1).to_dict(),
+		Item.create("Piedra","resource",.1).to_dict()])
+	b._stove._light.rpc_id(1,0)
+	await create_timer(.15).timeout
+	check(not host._stove.flags,"The host refuses to split a stack with no spare pocket")
+	check(b.use_galley(guest),"Rear passenger lights the stove with room for a meal")
+	if not await until(func(): return a._stove._meat.visible and b._stove._meat.visible and host._stove._cook==guest,
+			"Both clients see meat, not fish, on the burner"): return
+	var at := host.position
+	a.axes = Vector4(.8,0,0,0)
+	if not await until(func(): return host.position.distance_to(at)>.7 and not b.landed and b._door.position.is_zero_approx() \
+			and a._door.position.is_zero_approx(),"Travel together with the sliding door shut on both clients"): return
+	b._stove._light.rpc_id(1,0)
+	await create_timer(.15).timeout
+	check(not b.use_galley(guest) and not host._stove.flags and not b._stove._heat.visible and not a._stove._meat.visible \
+		and actor.inventory.get_item_count(raw.item_name)==2 and body.get_meta("saved_inventory")[0].quantity==2,
+		"Moving cancels cooking for both clients, refuses a direct relight and keeps the two raw portions")
+	b._request_seat.rpc_id(1,false)
+	a._request_service.rpc_id(1,"rear")
+	b.request_service("front")
+	if not await until(func(): return host.occupant==pilot and b.crew[0]==guest and b.crew_actors.get(guest)==actor,
+			"Passenger reaches the front in motion, nobody can jump out or abandon the wheel"): return
+	b.request_service("rear")
+	if not await until(func(): return host.in_camper(guest) and a.in_camper(guest) and b.in_camper(guest),
+			"Passenger can return to the camper on the road"): return
+	a.axes = Vector4(0,0,0,1)
+	if not await until(func(): return host.landed and a._door.position.z>1 and b._door.position.z>1,
+			"Parking reopens the slider for both clients"): return
+	b.use_galley(guest)
+	if not await until(func(): return host._stove._cook==guest and b._stove._heat.visible,"Relight after stopping"): return
+	b.request_exit()
+	if not await until(func(): return not host.carries(guest) and not a.carries(guest) and actor.rowing_boat==null,
+			"Independent exit from camper"): return
+	check(host.to_local(body.position).distance_to(Van.DOORS[3])<.15 and actor.position.distance_to(body.position)<.02 \
+			and actor._flight_view==null and host.occupant==pilot and not host._stove.flags and not a._stove.flags \
+			and body.get_meta("saved_inventory")[0].quantity==2,"Dry side exit, on-foot camera, cold stove, no loss, driver remains")
+	a.request_exit()
+	await until(func(): return not host.occupant and not b.occupant and driver.player.rowing_boat==null,"Release front seat")
 
 func _plane(server, port: int) -> void:
 	var host: Aviator = server.helicopters[Cessna.ID]
@@ -485,6 +588,20 @@ func _camper_disconnect(server, client, host: Van, local: Van, observer) -> void
 	world.server_proxies[71].set_meta("proxy_dead",true)
 	await physics_frame
 	check(not van.occupant and not van.bunk,"A dead sleeper does not reserve the camper")
+	world._server_saved_players = {"guest":_rear_record}
+	world._restore_saved_sailors()
+	await physics_frame
+	var rear: int = van.crew[Van.REAR]
+	check(rear < -1 and not van.occupant and van.is_sleeping_aboard(rear) and world._collect_server_players().guest.sleeping,
+		"Restore an offline rear berth independently of the driver")
+	world.net.players.erase(rear)
+	world.net.players[72] = {"client_id":"guest","last_seen":Time.get_ticks_msec()}
+	check(world._match_proxy_to_client(72,"guest"),"Reconnect the rear passenger under a new peer ID")
+	await physics_frame
+	world.server_proxies[72].set_meta("reconnecting",false)
+	check(van.is_sleeping_aboard(72) and not van.carries(rear) and not van.occupant \
+		and world.restored_positions[72].distance_to(van.to_global(Van.BED))<.01 and van.try_exit(72) \
+		and van._crew_count()==0 and not van.is_sleeping_aboard(72),"One rear sleeper, no phantom driver, exit from bed")
 	world._scene_quitting = true
 	world._quit_final_sent = true
 	viewport.free()

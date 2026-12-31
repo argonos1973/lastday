@@ -1,6 +1,8 @@
 extends StaticBody3D
-## Flight needs the canopy as well as trunks, including in cells outside
-## pedestrian streaming. Only nearby trees get a physics shape.
+## Vehicles stream nearby trees even outside pedestrian cells. Separate the
+## two layers so a passing aircraft cannot put its canopy across a road.
+const CROWN_LAYER := 1 << 23
+const TRUNK_LAYER := 1 << 24
 const EXTRA := &"flight_tree_cells"
 const STEP := 3.0
 const REACH := 23.0 # tail + scaled crown + movement between refreshes
@@ -32,10 +34,12 @@ static func register_extra(world: Node3D, pos: Vector3, variant: int, tree_scale
 	cells[cell].append(entry)
 	return entry
 
-func _init() -> void:
+func _init(trunks_only := false) -> void:
 	top_level = true
-	collision_layer = preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
+	collision_layer = TRUNK_LAYER if trunks_only else CROWN_LAYER
 	collision_mask = 0
+	if trunks_only:
+		return
 	# Z-up GLB bounds include underground roots. Use the actual above-ground
 	# tips and the solid inner branches, not the transparent edges of cards.
 	_profiles = [
@@ -50,6 +54,8 @@ func _init() -> void:
 func strike_speed(hit: KinematicCollision3D, speed: float) -> float:
 	# The convex crown stops the rotor, but its upper branches give way.
 	# Hits at trunk height still transmit the full normal speed.
+	if collision_layer == TRUNK_LAYER:
+		return speed
 	var owner_id := shape_find_owner(hit.get_collider_shape_index())
 	var variant := _profiles.find(shape_owner_get_shape(owner_id,0))
 	var tree := shape_owner_get_transform(owner_id)
@@ -107,8 +113,13 @@ func refresh(world: Node3D, pos: Vector3) -> void:
 						continue
 					if not _active.has(tree):
 						var owner_id := create_shape_owner(self)
-						shape_owner_add_shape(owner_id, _profiles[variant])
-						shape_owner_set_transform(owner_id, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*s),tree))
+						if collision_layer == TRUNK_LAYER:
+							var trunk: CylinderShape3D = world._trunk_shape(tree, TOP[variant]*s)
+							shape_owner_add_shape(owner_id, trunk)
+							shape_owner_set_transform(owner_id, Transform3D(Basis.IDENTITY,tree+Vector3.UP*trunk.height*.5))
+						else:
+							shape_owner_add_shape(owner_id, _profiles[variant])
+							shape_owner_set_transform(owner_id, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*s),tree))
 						_active[tree] = owner_id
 						_added_frame = Engine.get_physics_frames()
 					near[tree] = _active[tree]

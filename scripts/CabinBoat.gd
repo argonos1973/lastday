@@ -4,8 +4,9 @@ extends "res://scripts/Sailboat.gd"
 ## entrances and propulsion; none of these interactions need a rendered player.
 const BUNKS := 2
 const OVERBOARD_SPEED := 3.0
-const GALLEY_SECONDS := 10.0
-const GALLEY_REACH := 1.5
+const Galley = preload("res://scripts/Galley.gd")
+const GALLEY_SECONDS := Galley.SECONDS
+const GALLEY_REACH := Galley.REACH
 const TOW_ROPE_LENGTH := 9.0
 const TOW_ATTACH_DISTANCE := 12.0
 const TOW_BREAK_DISTANCE := 22.0
@@ -56,14 +57,7 @@ func _ready() -> void:
 	_tow_rope = _make_rope_mesh("TowRope")
 	_galley_heat = visual.find_child("GalleyHeat", true, false)
 	_galley_heat.hide()
-	_fish_prop = load("res://assets/models/props/fish.glb").instantiate()
-	_fish_prop.scale *= GameConst.CATCH_LENGTH / GameConst.FISH_PROP_LENGTH
-	_fish_prop.hide()
-	visual.add_child(_fish_prop)
-	for part: MeshInstance3D in _fish_prop.find_children("*", "MeshInstance3D", true, false):
-		part.layers = 1 << 17
-		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		part.visibility_range_end = 55.0
+	_fish_prop = Galley.fish_model(visual)
 
 func interact(actor: Node) -> void:
 	# A jump can start while the server still sees the last grounded pose.
@@ -387,46 +381,6 @@ func frame_station(camera: Camera3D) -> bool:
 	camera.look_at(visual.to_global(shot[1]), visual.global_basis.y)
 	return true
 
-func _cooked_food(ingredient: Item) -> Item:
-	if ingredient == null or ingredient.item_type != "food" or ingredient.quantity < 1 or ingredient.spoil_state() == 2:
-		return null
-	var row: Array
-	match ingredient.item_name:
-		"Pez crudo", "Pez ensartado":
-			row = GameConst.COOKED_FISH
-		"Carne ensartada", "Carne cruda":
-			row = GameConst.COOKED_MEAT.get(str(ingredient.get_meta("species", "")), GameConst.COOKED_MEAT[""])
-		_:
-			if not ingredient.item_name.begins_with("Carne cruda de "):
-				return null
-			row = GameConst.COOKED_MEAT.get(ingredient.item_name.trim_prefix("Carne cruda de "), [])
-			if row.is_empty():
-				return null
-	return Item.create(str(row[0]), "food", float(row[2]), 1, float(row[1]))
-
-func _choose_ingredient(actor: Node) -> Item:
-	var held: Item = actor.get_held_item()
-	if _cooked_food(held) != null:
-		return held
-	var choice: Item
-	for food: Item in actor.inventory.items:
-		if _cooked_food(food) == null:
-			continue
-		if food.item_name == "Pez crudo":
-			return food
-		if choice == null:
-			choice = food
-	return choice
-
-func _proxy_ingredient(peer_id: int, slot: int) -> Item:
-	var proxy := _rider_proxy(peer_id)
-	if not is_instance_valid(proxy) or proxy.get_meta("reconnecting", false):
-		return null
-	var bag: Array = proxy.get_meta("saved_inventory", [])
-	if slot < 0 or slot >= bag.size() or not bag[slot] is Dictionary or bag[slot].get("type") != "food":
-		return null
-	return Item.from_dict(bag[slot])
-
 ## The lit stove warms its own room while a meal is on it. Decks overlap, so
 ## neither the engine room below nor the bridge above shares that heat.
 func galley_heat_at(world_pos: Vector3) -> float:
@@ -436,7 +390,7 @@ func galley_heat_at(world_pos: Vector3) -> float:
 	var pan := _galley_pan()
 	if not is_sheltered(local) or absf(pan.y - local.y) > 2.1:
 		return 0.0
-	return clampf(1.0 - Vector2(local.x - pan.x, local.z - pan.z).length() / 3.2, 0.0, 1.0)
+	return Galley.warmth(local, pan)
 
 @abstract func is_sheltered(local_pos: Vector3) -> bool
 
@@ -456,9 +410,9 @@ func _station_supply(_action: String, _actor: Node3D) -> Item:
 func _station_yield(action: String) -> Item:
 	if action != "galley":
 		return null
-	var raw := _station_food if _station_peer == local_peer() else _proxy_ingredient(_station_peer, _station_slot)
-	if raw != null and raw.item_name == _station_food.item_name and raw.get_meta("species", "") == _station_food.get_meta("species", ""):
-		return _cooked_food(raw)
+	var raw := _station_food if _station_peer == local_peer() else Galley.ingredient(_rider_proxy(_station_peer), _station_slot)
+	if Galley.same_food(raw, _station_food):
+		return Galley.recipe(raw)
 	return null
 
 func _use_station(peer_id: int, action: String, slot := -1) -> bool:
@@ -481,8 +435,8 @@ func _use_station(peer_id: int, action: String, slot := -1) -> bool:
 	var food: Item
 	var product: Item
 	if action == "galley":
-		food = _choose_ingredient(actor) if local else _proxy_ingredient(peer_id, slot)
-		product = _cooked_food(food)
+		food = Galley.choose(actor) if local else Galley.ingredient(_rider_proxy(peer_id), slot)
+		product = Galley.recipe(food)
 		if product == null and actor != null:
 			actor.notice.emit(GameLang.t("Necesitas pescado o carne sin cocinar y sin pudrir.", "You need unspoiled raw fish or meat."))
 	else:
@@ -571,13 +525,7 @@ func receive_station_result(action: String, result: Dictionary) -> void:
 	commit_provisions()
 
 func _accept_product(action: String, product: Item, food: Item, actor: Node3D) -> bool:
-	var expected := _cooked_food(food) if action == "galley" else null
-	if product == null or expected == null or product.item_name != expected.item_name \
-			or not actor.inventory.receive_food(product, food):
-		return false
-	actor.stats.add_hot_food(2)
-	actor.notice.emit(GameLang.t("Listo: %s. Tab para comer." % product.item_name, "Meal ready. Open inventory to eat."))
-	return true
+	return action == "galley" and Galley.serve(actor, food, product)
 
 @abstract func commit_provisions() -> void
 

@@ -34,7 +34,8 @@ Opcion desde Godot:
 - A pie, L enciende o apaga la linterna, incluso junto a un vehículo. Con el motor parado y sin ocupantes, E coloca la tela de camuflaje y F la retira.
 - Coches: W acelera, A/D giran, Espacio frena y Mayús + giro permite derrapar. En automático, S frena y luego da marcha atrás. M cambia a manual y Q/E bajan y suben de marcha. Pulsa 0 para ver los controles.
 - K con el coche parado: abre el maletero desde dentro o junto al portón trasero. Doble clic para guardar o sacar una unidad. [Capacidades y conducción](docs/HELICOPTERO.md#carretera-y-camper).
-- Senda: las cuatro furgonetas ya tienen cama y fregadero. Usa 3 y 4 para ver el interior. Al volante y en parado, C pliega o despliega la camper y B sirve para dormir o despertar.
+- Senda: en parado, F junto a la corredera permite entrar y salir sin ocupar el volante. G cambia entre la cabina y la camper; 3 y 4 son las vistas del interior y la cocina. Atrás, C cocina una ración de pescado o carne y B permite dormir o despertar. Al volante, C pliega o despliega el interior.
+- Disparos: los cristales y los huecos dejan expuestos al conductor y a los pasajeros. La chapa y el blindaje sirven de cobertura frente a otros jugadores y a los bots.
 - Apache: 6 para ver desde fuera, raton para apuntar y clic izquierdo para disparar. El zoom con el boton derecho es opcional.
 - Humvee: sube con F y pulsa G para pasar a la torreta. Si conduces, frena antes. 1: mira, 6: exterior. Apunta con el ratón, clic izquierdo para disparar y derecho para acercar. G vuelve a la cabina.
 - Cessna 172: en La Vega, gira con A/D, acelera con W y despega con Espacio a partir de 83 km/h. Ctrl para descender y S para frenar.

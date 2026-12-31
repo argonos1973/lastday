@@ -50,6 +50,7 @@ func run() -> void:
 	await _quay_drops(world, actor)
 	_water(world, actor)
 	await _pools(world, actor)
+	await _pass_bank(world, actor)
 	world.free()
 	await process_frame
 	print("WEST_ERRORS=", failures)
@@ -342,6 +343,64 @@ func _pools(world: World, actor: Fixtures.TestPlayer) -> void:
 				refills += 1
 	print("WEST pool exits=",exits," banks with sip and refill=",refills)
 	check(exits == 10 and refills == 16, "Both banks of five pools and three tributaries must be usable")
+
+func _pass_bank(world: World, actor: Hiker) -> void:
+	# Saved bank just downstream of the western ford, with the full camera boom.
+	var bank := Vector3(-407.3899,1.230825,-39.75421)
+	actor.position = bank
+	actor.rotation.y = -.608795
+	actor.is_sitting = true
+	actor._update_walk_motion(.1,0)
+	var sip := bank-actor.basis.z*2.25
+	sip.y = world.get_river_surface_y_at(sip)
+	actor.camera.look_at(sip)
+	var tap := actor._get_interaction_target() as WorldAction
+	check(tap != null and tap == world._west_drink and tap.position.distance_to(sip)<.05
+		and world.get_river_depth_at(tap.position)>.02,"Aim at reachable water in the pass")
+	if tap == null or tap != world._west_drink:
+		return
+	actor.stats.thirst = 8
+	actor._interact()
+	world._tick_drink_hold(1)
+	check(actor.stats.thirst==13,"Drink while seated on the pass bank")
+	actor.rotation.y += PI
+	world._tick_drink_hold(1)
+	check(world._drink_hold_actor==null and actor.stats.thirst==13,"No further sip facing away")
+	actor.rotation.y -= PI
+	actor.is_sitting = false
+	actor._update_walk_motion(.1,0)
+	actor.camera.look_at(sip)
+	var eye := actor.camera.global_position
+	var reach := actor.interaction_distance
+	check(world.west_water_target(actor,eye,eye.lerp(sip,.95),reach)==null,"Do not extend the trace through a pier")
+	var far := bank-actor.basis.z*(reach+1)
+	far.y = world.get_river_surface_y_at(far)
+	check(world.west_water_target(actor,eye,eye.lerp(far,1.1),reach)==null,"Camera boom does not extend reach")
+	var stone := world._create_invisible_collision_box("PassRock",bank.lerp(sip,.5),Vector3(.4,.65,.4))
+	await physics_frame
+	check(actor._get_interaction_target()!=tap and not world._water_action_error(tap,actor).is_empty(),
+		"A rock across the arm blocks an otherwise visible spot")
+	stone.free()
+	await physics_frame
+	var bottle = Fixtures.ItemScript.create("Botella de plastico","resource",.05)
+	actor.inventory.items = [bottle]
+	actor._select_held_item(0)
+	check(actor._get_interaction_target()==tap and tap.get_interaction_text(actor).contains("Llenar"),"Refill from the same bank")
+	await world.handle_world_action(tap,actor)
+	check(actor.get_held_item()==bottle and bottle.item_name=="Botella de agua llena" and bottle.durability==100,
+		"Fill the held bottle from the pass")
+	print("WEST pass water=",tap.position," thirst=",actor.stats.thirst," bottle=",bottle.durability)
+	for side in [-1,1]:
+		var stand := Vector3(GameConst.WEST_SEAM+side*.65,0,-23.4)
+		stand.y = world._get_ground_height(stand)-GameConst.CHARACTER_FOOT_CLEARANCE
+		var target := Vector3(GameConst.WEST_SEAM-side*.65,0,-25.7)
+		target.y = world.get_river_surface_y_at(target)
+		actor.position = stand
+		actor.rotation.y = atan2(stand.x-target.x,stand.z-target.z)
+		eye = stand+Vector3.UP*1.65
+		check(world.west_water_target(actor,eye,eye.lerp(target,1.1),reach)==tap
+			and tap.position.distance_to(target)<.05 and world._water_action_error(tap,actor).is_empty(),
+			"Draw water across the survey boundary in either direction")
 
 func _use_bank(world: World, actor: Fixtures.TestPlayer, side: int) -> bool:
 	var bank := actor.position

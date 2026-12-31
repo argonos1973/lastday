@@ -15,7 +15,6 @@ tables to update the offline copy in `assets/models/credits.tres`.
 | [Jeep Willy - Wyend](https://sketchfab.com/3d-models/jeep-willy-wyend-dfdc3b3be30247b6a28beff6dc944f63) | [Francesco Coldesina](https://sketchfab.com/topfrank2013) | `jeep.glb`: simplified geometry, windscreen glazing, wheel and steering pivots, two front seats and rear bench. |
 | [Nissan 4x4](https://sketchfab.com/3d-models/nissan-4x4-9d39d85373e14f54a02b95f0e2852546) | [Gabee](https://sketchfab.com/Gabee) | `vega.glb`: extended cabin, second seat row, refitted axles, steering column, instruments and glazing. |
 | [Old Chevy van - Low poly model](https://sketchfab.com/3d-models/old-chevy-van-low-poly-model-09d718c9cf72401b8534d265a06a803f) | [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) | `senda.glb`: raised roof, sliding side door, axles, steering, instruments, glazing, new finish and removable camper interior. |
-| [Clogged Old Sink Cabinet](https://sketchfab.com/3d-models/clogged-old-sink-cabinet-ba6797a70b5e4d039087c60291669f43) | [jimbogies](https://sketchfab.com/jimbogies) | Refitted galley in `senda.glb`, downsampled maps. |
 | [Svitzer Gelliswick - Fishing boat 3D Scan](https://sketchfab.com/3d-models/svitzer-gelliswick-fishing-boat-3d-scan-172f7b2cddb942c4a6867e55bea4c47a) | [Sircher](https://sketchfab.com/Sircher) | `gelliswick.glb`: rescaled exterior scan, revised waterline, hull repairs, boarding gates, walkable decks, engine room, two cabins, lights and working bridge. |
 | [Cessna 172Kr (with cockpit) (ver III)](https://sketchfab.com/3d-models/cessna-172kr-with-cockpit-ver-iii-e104f0a64da5499d9b8b9d60dc896cf8) | [TonyWony](https://sketchfab.com/TonyWony) | `cessna_172.glb`: axis and scale conversion, glass and paint, combined cockpit meshes, articulated propeller, tyres, yokes, rudder, elevator, flaps and ailerons. |
 
@@ -25,7 +24,11 @@ author, URL and licence in the `Airframe` extras alongside a modification note.
 `tools/blender/create_lince_fleet.py` exports the packed civilian rigs in
 `tools/blender/sources/vega.blend` and `tools/blender/sources/senda.blend`.
 The camper also refits the Bed and Messy bed 2.0 models credited under
-Gelliswick. Its enamel uses Poly Haven's Blue Metal Plate (CC0, below).
+Gelliswick. Its stove, pan, cupboard and provisions are refitted from
+Aurora's copy of the CC0 galley described below, with a small copy of
+`cc0_-_raw_meat_4.glb`. The door chart reuses the Valdebruma field sheet.
+The enamel and lining use Poly Haven's Blue Metal Plate, Teak Veneer and
+Old Wooden Floor 02 (CC0, below).
 
 `tools/blender/adapt_cessna.py` takes the linked original GLB, keeps the
 creator's licence and source in the `Airframe` extras, and separately
@@ -139,6 +142,7 @@ furnishings and equipment are scaled, simplified, retextured and grouped by room
 | [Wooden double hung window](https://sketchfab.com/3d-models/wooden-double-hung-window-572f866f92664f6cb9ba8ebffa4ca803) | Marsy | Village windows |
 | [Wooden window](https://sketchfab.com/3d-models/wooden-window-99bff051298f4c75a6fada3dd67d28db) | Pavan Salam | Fitted window frames |
 | [Metal Shelves](https://sketchfab.com/3d-models/metal-shelves-64fae157be404bf68cec210a3ce44931) | tboiston | City interiors |
+| [Clogged Old Sink Cabinet](https://sketchfab.com/3d-models/clogged-old-sink-cabinet-ba6797a70b5e4d039087c60291669f43) | [jimbogies](https://sketchfab.com/jimbogies) | Village and city interiors |
 | [Freebie - Game Art: Vintage Fuse Box](https://sketchfab.com/3d-models/freebie-game-art-vintage-fuse-box-4109ae3e180d4ed8b3427fe6a97d58b6) | Alex Filip | Electrical fittings |
 | [Transformator Box](https://sketchfab.com/3d-models/transformator-box-3c85682e158b4c7aba70881e48bb7003) | lpfeffer | Facade fittings |
 | [Abandoned Light House](https://sketchfab.com/3d-models/abandoned-light-house-80af456dc706485f8fac448b96f36011) | Sajjad Husain | Coast |
@@ -251,12 +255,14 @@ and retextured [CC0](https://creativecommons.org/publicdomain/zero/1.0/) sources
   [Wicker Basket 01](https://polyhaven.com/a/wicker_basket_01) and
   [Wooden Crate 01](https://polyhaven.com/a/wooden_crate_01).
 
-The orchard trees are [Realistic HD Sour orange (16/30)](https://sketchfab.com/3d-models/realistic-hd-sour-orange-1630-9c8ef236b6934ad293cfb00593398f06)
-and [Realistic HD Common fig tree (18/30)](https://sketchfab.com/3d-models/realistic-hd-common-fig-tree-1830-d257c269ba4e401e89f8ebd0d3984b1e)
-by [PlantCatalog](https://sketchfab.com/PlantCatalog), licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Fitted to the
-existing flight volumes; `Naranjo` and `Higuera` use layered side and top
-projections of these same trees for distance rendering.
+The orchard trees are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Both fit the existing flight volumes and use layered side and top projections
+of these same trees for distance rendering.
+
+| Model | Author | Adaptation |
+| --- | --- | --- |
+| [Realistic HD Sour orange (16/30)](https://sketchfab.com/3d-models/realistic-hd-sour-orange-1630-9c8ef236b6934ad293cfb00593398f06) | [PlantCatalog](https://sketchfab.com/PlantCatalog) | `Naranjo` |
+| [Realistic HD Common fig tree (18/30)](https://sketchfab.com/3d-models/realistic-hd-common-fig-tree-1830-d257c269ba4e401e89f8ebd0d3984b1e) | [PlantCatalog](https://sketchfab.com/PlantCatalog) | `Higuera` |
 
 ### Village fences and woodland
 

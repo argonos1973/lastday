@@ -22,7 +22,9 @@ var _last := PackedVector3Array([Vector3.INF,Vector3.INF,Vector3.INF,Vector3.INF
 var _tracks: Tracks
 var _squeal: AudioStreamPlayer3D
 var _scrub: AudioStreamPlayer3D
+var _splash: AudioStreamPlayer3D
 var _skid_gain := Vector2.ZERO
+var _splash_gain := 0.
 var _sample_wait := 0.
 var _spray_wait := 0.
 var _active := false
@@ -108,6 +110,9 @@ func setup(car) -> void:
 	var rear: Vector3 = (car._contacts[2]+car._contacts[3])*(.5*car.UNIT)
 	_squeal = _loop("tyre_squeal",rear)
 	_scrub = _loop("tyre_scrub",rear)
+	_splash = _loop("tyre_splash",Vector3.ZERO)
+	_splash.unit_size = 3.
+	_splash.max_db = -4.
 
 func _loop(cue: String, at: Vector3) -> AudioStreamPlayer3D:
 	var voice := AudioStreamPlayer3D.new()
@@ -171,7 +176,9 @@ func stop() -> void:
 	_last.fill(Vector3.INF)
 	_squeal.stop()
 	_scrub.stop()
+	_splash.stop()
 	_skid_gain = Vector2.ZERO
+	_splash_gain = 0.
 	_sample_wait = 0.
 	_spray_wait = 0.
 	_active = false
@@ -185,6 +192,7 @@ func roll(car, delta: float) -> void:
 		_sample(car)
 	_fade(_squeal,_skid_gain.x,delta)
 	_fade(_scrub,_skid_gain.y,delta)
+	_fade(_splash,_splash_gain,delta)
 
 func _sample(car) -> void:
 	var speed: float = car.velocity.length()
@@ -197,8 +205,10 @@ func _sample(car) -> void:
 	var braking := .52*smoothstep(4.,11.,speed) if car.gearbox.braking(car._controls.x,car._controls.w>0) else 0.
 	var pace := clampf(speed*.081,.0,1.)
 	_skid_gain = Vector2.ZERO
-	var splash: bool = car._wading and _spray_wait <= .0001
-	if splash:
+	var wet_center := Vector3.ZERO
+	var immersion := 0.
+	var spray: bool = car._wading and _spray_wait <= .0001
+	if spray:
 		_spray_wait = Contact.TYRE_INTERVAL
 	for i in 4:
 		var wheel: Vector3 = car._contacts[i]
@@ -209,10 +219,14 @@ func _sample(car) -> void:
 			dust[i].emitting = false
 			clods[i].emitting = false
 			_last[i] = Vector3.INF
-			if splash:
+			var depth := water-p.y
+			p.y = water
+			var weight := clampf(depth/.32,0.,1.)
+			wet_center += car.to_local(p)*weight
+			immersion += weight
+			if spray:
 				var jet: Vector3 = car.global_basis.x*side*(2.5+speed*.29)-car.velocity*.55
-				var strength := clampf(speed*.138+.24*(water-p.y),.16,.85)
-				p.y = water
+				var strength := clampf(speed*.138+.24*depth,.16,.85)
 				Contact.splash(car.world,p,strength,jet,Contact.Source.TYRE,car)
 			continue
 		var ground := surface(car.world,p)
@@ -235,6 +249,14 @@ func _sample(car) -> void:
 					_tracks = Tracks.for_world(car.world)
 				_tracks.stamp(_last[i],p,car.global_basis.y,car._wheel_radius*.58,slip,ground==Surface.PAVED)
 			_last[i] = p
+	# Follow the wet axle with one continuous voice, not four overlapping
+	# impacts every time the particle emitters are refreshed.
+	_splash_gain = 0.
+	if immersion > 0.:
+		var rush := minf(speed/car.WADING_SPEED,1.4)
+		_splash.position = wet_center/immersion
+		_splash.pitch_scale = .76+.26*rush
+		_splash_gain = (.1+.42*rush)*sqrt(immersion*.25)
 	if _skid_gain != Vector2.ZERO:
 		_skid_gain *= .1*drift*smoothstep(3.5,9.,speed)
 		var pitch := (.86+.16*pace+.07*drift)*sqrt(.55/car._wheel_radius)

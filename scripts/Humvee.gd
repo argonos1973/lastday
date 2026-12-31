@@ -104,7 +104,7 @@ func _init(contacts := WHEELS, limit := TOP_SPEED, acceleration := 2.1) -> void:
 	view_seats = [Vector3(-.75,1.69,-.34),Vector3(.75,1.69,-.34),
 		Vector3(-.75,1.67,.53),Vector3(.75,1.67,.53),Vector3(0,1.56,-1.32)]
 	view_angles = [Vector3(0,-8,80),Vector3(0,-8,80),Vector3(65,-9,78),Vector3(-65,-9,78),Vector3(0,-7,76)]
-	_road.collision_mask = FLIGHT_MASK
+	_road.collision_mask = ROAD_MASK
 	_sweep.margin = .002
 
 func _box(center: Vector3, size: Vector3) -> void:
@@ -163,8 +163,6 @@ func passenger_prompt() -> String:
 		return Lang.t("Sin combustible","Out of fuel")
 	if landed and _too_deep:
 		return Lang.t("Agua profunda","Too deep")
-	if landed and vehicle_kind == "van" and not destroyed:
-		return Lang.t("B  /  Dormir","B  /  Sleep") if camper else Lang.t("C  /  Abrir cama","C  /  Unfold bed")
 	if handbrake:
 		return Lang.t("Freno de mano","Handbrake") + ("  /  %d km/h" % roundi(velocity.length()*3.6) if not landed else "")
 	if _wading:
@@ -298,6 +296,11 @@ func try_station(id: int) -> bool:
 			return false
 	elif crew[GUNNER] != 0 or (from == WHEEL and not landed):
 		return false
+	_move_station(id,from,to)
+	return true
+
+## Transfer the same actor and collision exception without a dismount frame.
+func _move_station(id: int, from: int, to: int) -> void:
 	var back: Vector3 = return_position_for(id)
 	var actor = passenger if from == WHEEL else crew_actors.get(id)
 	var body = _proxy_collision if from == WHEEL else _crew_collision.get(id)
@@ -331,7 +334,6 @@ func try_station(id: int) -> bool:
 	_sync_riders()
 	_sync_crew()
 	_broadcast(true)
-	return true
 
 func _sync_crew() -> void:
 	super()

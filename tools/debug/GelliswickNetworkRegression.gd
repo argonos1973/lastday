@@ -267,7 +267,9 @@ func voyage(mate: bool, rejoin: bool) -> void:
 		if not await follow([Vector3(2.51,5.6,-3.15), Vector3(2.51,5.6,3.92),
 				Vector3(2.12,5.6,3.92), Vector3(2.12,5.6,7.72)]): return
 		ship.deck_command("cabin")
-		if not await wait_for(func(): return sailor.is_sleeping and ship.velocity.length() > 1.0, 15, "Asleep as the other sailor casts off"): return
+		# Keep the passenger asleep beyond the server's 1 m/s sample. On
+		# loopback a wake request can otherwise win the very next poll.
+		if not await wait_for(func(): return sailor.is_sleeping and ship.velocity.length() > 1.5, 15, "Asleep as the other sailor casts off"): return
 		ship.deck_command("wake")
 		if not await wait_for(func(): return sailor._boat_standing and not sailor.is_sleeping, 3, "Wake up under way"): return
 		if not await follow([Vector3(2.12,5.6,3.92), Vector3(2.51,5.6,3.92), Vector3(2.51,5.6,-3.15)]): return

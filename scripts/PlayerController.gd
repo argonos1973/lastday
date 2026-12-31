@@ -14,6 +14,7 @@ class_name PlayerController
 const CharacterFaces = preload("res://scripts/CharacterFaces.gd")
 const WaterContact = preload("res://scripts/WaterContact.gd")
 const WarDamage = preload("res://scripts/WarDamage.gd")
+const VehicleShots = preload("res://scripts/VehicleShots.gd")
 const FieldOptics = preload("res://scripts/FieldOptics.gd")
 const SouthCaves = preload("res://scripts/SouthCaves.gd")
 const RoadFooting = preload("res://scripts/RoadFooting.gd")
@@ -2535,14 +2536,22 @@ func _flight_input(event: InputEvent) -> bool:
 			if event.pressed and not event.echo:
 				rowing_boat.request_station()
 			return true
-		if code == KEY_R or (rowing_boat.vehicle_kind=="van" and code in [KEY_C,KEY_B]):
+		if rowing_boat.vehicle_kind=="van" and code in [KEY_G,KEY_C,KEY_B]:
+			if event.pressed and not event.echo:
+				var id: int = rowing_boat.local_peer()
+				var rear: bool = rowing_boat.in_camper(id)
+				if code==KEY_G:
+					rowing_boat.request_service("front" if rear else "rear")
+				elif code==KEY_B and (rear or rowing_boat.passenger==self):
+					rowing_boat.request_service("wake" if rowing_boat.is_sleeping_aboard(id) else "sleep")
+				elif code==KEY_C and rear:
+					rowing_boat.use_galley(id)
+				elif code==KEY_C and rowing_boat.passenger==self:
+					rowing_boat.request_service("fold" if rowing_boat.camper else "convert")
+			return true
+		if code == KEY_R:
 			if event.pressed and not event.echo and rowing_boat.passenger==self:
-				var command := "fuel"
-				if code == KEY_C:
-					command = "fold" if rowing_boat.camper else "convert"
-				elif code == KEY_B:
-					command = "wake" if rowing_boat.bunk else "sleep"
-				rowing_boat.request_service(command)
+				rowing_boat.request_service("fuel")
 			return true
 		var number := code - KEY_KP_0 if code >= KEY_KP_0 and code <= KEY_KP_6 else code - KEY_0
 		if number < 0 or number > FlightView.EXTERIOR:
@@ -2593,6 +2602,11 @@ func _input(event: InputEvent) -> void:
 						rowing_boat.deck_command("bridge_off" if rowing_boat.bridge_lights else "bridge_on")
 					get_viewport().set_input_as_handled()
 				return
+	if is_sleeping and is_instance_valid(rowing_boat) and _flight_view!=null and rowing_boat.vehicle_kind=="van" \
+			and event.is_action_pressed("interact") and not _is_chat_open() and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:
+		rowing_boat.request_exit()
+		get_viewport().set_input_as_handled()
+		return
 	var _pressed_key_or_button: bool = (event is InputEventKey and event.pressed and not event.echo) \
 		or (event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	if _pressed_key_or_button and not _is_chat_open() and is_performing_interruptible_action() and Engine.get_process_frames() != _action_started_frame:
@@ -4494,6 +4508,15 @@ static func proxy_receive_pickup(proxy: Node3D, item: Item, in_hand := false) ->
 			or proxy.get_meta("proxy_dead", false) or proxy.get_meta("saved_sleeping", false) \
 			or float(proxy.get_meta("proxy_health", 100)) <= 0.0:
 		return false
+	var bag := proxy_inventory(proxy)
+	var accepted := _proxy_swap_hand(proxy, bag, item) if in_hand else bag.add_item(item)
+	if accepted:
+		proxy.set_meta("saved_inventory", bag.to_array())
+	bag.free()
+	return accepted
+
+## Mutable copy for atomic server transactions. The caller owns the node.
+static func proxy_inventory(proxy: Node3D) -> Inventory:
 	var clothes := {}
 	for label in str(proxy.get_meta("saved_clothing", "")).split(",", false):
 		var garment := label.get_slice("|", 0).strip_edges()
@@ -4509,11 +4532,7 @@ static func proxy_receive_pickup(proxy: Node3D, item: Item, in_hand := false) ->
 		var worn := bag.worn_copy(clothes[slot], slot, saved, int(proxy.get_meta("saved_held_idx", -1)))
 		if worn != null:
 			worn.set_meta("equipped_slot", slot)
-	var accepted := _proxy_swap_hand(proxy, bag, item) if in_hand else bag.add_item(item)
-	if accepted:
-		proxy.set_meta("saved_inventory", bag.to_array())
-	bag.free()
-	return accepted
+	return bag
 
 static func _proxy_swap_hand(proxy: Node3D, bag: Inventory, item: Item) -> bool:
 	var extra: Dictionary = proxy.get_meta("saved_extra", {}).duplicate(true)
@@ -4929,7 +4948,7 @@ func _physics_process_impl(delta: float) -> void:
 		if is_sleeping:
 			is_rowing = false
 			is_moving = false
-			var camper_bunk: bool = rowing_boat.has_method("flight_controls") and rowing_boat.get("bunk") == true
+			var camper_bunk: bool = _flight_view!=null and rowing_boat.vehicle_kind=="van" and rowing_boat.is_sleeping_aboard(rowing_boat.local_peer())
 			stats.do_sleep(delta, is_sleeping_on_bed or camper_bunk)
 			if _sleep_recovery_needed and stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
 				stop_sleep()
@@ -8702,8 +8721,8 @@ func stop_sleep() -> void:
 	if not is_sleeping:
 		return
 	is_sleeping = false
-	if not is_puppet and is_instance_valid(rowing_boat) and rowing_boat.has_method("_cabin_action") \
-			and rowing_boat.bunk and rowing_boat.passenger==self:
+	if not is_puppet and is_instance_valid(rowing_boat) and _flight_view!=null and rowing_boat.vehicle_kind=="van" \
+			and rowing_boat.is_sleeping_aboard(rowing_boat.local_peer()):
 		rowing_boat.request_service("wake")
 	if is_sleeping_on_bed:
 		collision_mask = _saved_collision_mask
@@ -13948,7 +13967,7 @@ func _update_sailing_pose() -> void:
 			camera.global_position = view * eye
 			camera.look_at(view * focus, view.basis.y)
 		return
-	if rowing_boat.has_method("deck_command") and _sailing_ik.is_empty():
+	if _sailing_ik.is_empty() and (rowing_boat.has_method("deck_command") or rowing_boat.get("vehicle_kind")=="van"):
 		_ensure_sailing_ik()
 	if player != null:
 		if standing_helm:
@@ -14408,6 +14427,8 @@ func _set_boat_standing(standing: bool, offset := Vector3.INF) -> void:
 
 func end_rowing(pos: Vector3) -> void:
 	_cancel_boat_actions()
+	if is_sleeping and is_instance_valid(rowing_boat) and rowing_boat.get("vehicle_kind")=="van":
+		stop_sleep()
 	if is_instance_valid(rowing_boat) and rowing_boat.get("destroyed") == true and rowing_boat.has_method("sink_from_cannon"):
 		stop_sleep()
 		if _optics != null:
@@ -17107,17 +17128,14 @@ func get_wind_info() -> Dictionary:
 
 func _rifle_sight_hit(origin: Vector3, direction: Vector3, excluded: Array[RID]) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction.normalized() * RIFLE_RANGE, 5)
-	query.exclude = excluded.duplicate()
+	var world := get_tree().current_scene
+	var ignored := excluded.duplicate()
+	var cabins := VehicleShots.along(world,query.from,query.to,ignored) if world else []
+	query.exclude = ignored
 	query.collide_with_areas = true
 	query.hit_from_inside = true
 	var space := get_world_3d().direct_space_state
-	var hit := space.intersect_ray(query)
-	while not hit.is_empty() and hit.collider is Area3D and not "hitbox" in str(hit.collider.name).to_lower():
-		var ignored := query.exclude
-		ignored.append(hit.rid)
-		query.exclude = ignored
-		hit = space.intersect_ray(query)
-	var world := get_tree().current_scene
+	var hit := VehicleShots.trace(space,query,cabins,ignored)
 	if world != null and world.has_method("raycast_distant_props"):
 		var endpoint: Vector3 = hit.position if not hit.is_empty() else query.to
 		var distant: Dictionary = world.raycast_distant_props(origin, endpoint)
@@ -17364,12 +17382,27 @@ static func hull_hit_damage(weapon: String, distance: float) -> float:
 		Shotgun.NAME: return Shotgun.DAMAGE * exp(-.025 * distance)
 		_: return 0.0
 
+static func firearm_actor_damage(weapon: String, distance: float, head: bool) -> float:
+	match weapon:
+		M4_NAME: return (M4_PVP_HEAD if head else M4_PVP_BODY)*exp(-.0002*distance)
+		RIFLE_NAME: return (120.0 if head else 60.0)*exp(-.0002*distance)
+		Shotgun.NAME: return Shotgun.DAMAGE*(1.5 if head else 1.0)*exp(-.025*distance)
+		_: return 0.0
+
 func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal: Vector3 = Vector3.UP, is_m4 := false, shotgun := false) -> void:
 	var _cpt := Time.get_ticks_usec()
+	var weapon := Shotgun.NAME if shotgun else (M4_NAME if is_m4 else RIFLE_NAME)
+	if collider is VehicleShots.Rider:
+		# The dedicated host retraces the shot, never a client hit report.
+		var craft: Node = collider.vehicle
+		if not is_puppet and craft._authority:
+			craft.world._server_aircraft_contact(collider,hit_pos,hit_dist,hit_normal,craft.local_peer(),weapon)
+		_spawn_blood_splatter(hit_pos,1.8 if collider.head else 1.3)
+		_hit_marker(not craft.carries(collider.id))
+		return
 	if collider is Node3D and collider.has_method("apply_hull_damage"):
 		# A human host (including solo) owns the local simulation. On a
 		# remote client the hull rejects local changes and only shows FX.
-		var weapon := Shotgun.NAME if shotgun else (M4_NAME if is_m4 else RIFLE_NAME)
 		if not is_puppet and collider.apply_hull_damage(hull_hit_damage(weapon, hit_dist), collider.local_peer()):
 			_hit_marker(collider.destroyed)
 		_spawn_bullet_impact(hit_pos, hit_normal, collider)
@@ -17413,11 +17446,7 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 		if target_node != null:
 			var is_player_target := target_node is PlayerController or target_node.is_in_group("remote_player") or target_node.is_in_group("net_player_proxy")
 			if is_player_target:
-				# PvP rifle balance: headshot is a lethal 1-shot kill (120 dmg),
-				# bodyshot deals 60 dmg (2 shots to kill a 100 HP player).
-				var pvp_dmg := ((M4_PVP_HEAD if is_headshot else M4_PVP_BODY) if is_m4
-					else (120.0 if is_headshot else 60.0))
-				_apply_rifle_target_damage(target_node, damage*(1.5 if is_headshot else 1.0) if shotgun else pvp_dmg * exp(-0.0002 * hit_dist), weapon_kind)
+				_apply_rifle_target_damage(target_node, firearm_actor_damage(weapon, hit_dist, is_headshot), weapon_kind)
 				_spawn_blood_splatter(hit_pos, 1.8 if is_headshot else 1.3)
 				_hit_marker(bool(target_node.get("is_dead")))
 				notice.emit(GameLang.t("¡Disparo en la cabeza!", "Headshot!") if is_headshot else GameLang.t("¡Impacto al jugador!", "Player hit!"))
@@ -17439,10 +17468,7 @@ func _apply_rifle_damage(collider, hit_pos: Vector3, hit_dist: float, hit_normal
 				var _cap_top := 0.55 if bool(node.get_meta("prone", false)) or bool(node.get_meta("sleeping", false)) else (1.25 if bool(node.get_meta("crouching", false)) or bool(node.get_meta("sitting", false)) else 1.72)
 				if hit_pos.y - node.global_position.y >= _cap_top - 0.35:
 					is_headshot = true
-				var proxy_dmg := ((M4_PVP_HEAD if is_headshot else M4_PVP_BODY) if is_m4
-					else (120.0 if is_headshot else 60.0))
-				proxy_dmg *= exp(-0.0002 * hit_dist)
-				if shotgun: proxy_dmg=damage*(1.5 if is_headshot else 1.0)
+				var proxy_dmg := firearm_actor_damage(weapon, hit_dist, is_headshot)
 				var scene_node := get_tree().current_scene
 				if scene_node != null and scene_node.has_method("_net_damage_player"):
 					var my_id := 1
@@ -18148,7 +18174,7 @@ func _launch_rifle_projectile(origin: Vector3, direction: Vector3, wind: Vector3
 	if CombatProf.enabled: CombatProf.mark("pc.launch_projectile", _cpt)
 
 func _remote_surface_impact(collider, point: Vector3, _distance: float, normal: Vector3) -> void:
-	if not is_instance_valid(collider): return
+	if not is_instance_valid(collider) or collider is VehicleShots.Rider: return
 	var target: Node = collider as Node
 	while target != null:
 		if _is_rifle_damage_target(target): return

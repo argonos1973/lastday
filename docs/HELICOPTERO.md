@@ -11,7 +11,7 @@ accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 | Cessna 172 | Aeropuerto de La Vega | 4 | 159 + 18 L |
 | 2 Humvees | Parque al este de los hangares de Lince | 4 en cabina + 1 artillero | 95 + 16 L |
 | 5 pickups Vega | Aserradero de Valdebruma `(-1863,178)`, pueblo, central de la presa, Ventorro y Puerto | 4 | 68 + 12 L |
-| 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo, aeropuerto de La Vega y La Sauceda | 2 | 74 + 12 L |
+| 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo, aeropuerto de La Vega y La Sauceda | 2 en cabina + 1 en la camper | 74 + 12 L |
 | 4 Jeep Willys | Surtidor de La Ferrera `(-4126,2472)`, entrada norte de Ciudad `(-1.5,648.5)`, Los Llanos y Junquera | 3 | 57 + 10 L |
 
 En Ciudad solo empiezan el Jeep y la Senda del taller. No hay un l&iacute;mite
@@ -240,7 +240,9 @@ al recuperar el agarre. En un vado no se inicia el derrape.
 Cada rueda levanta tierra y polvo al circular fuera del asfalto. Al
 derrapar se marcan las rodadas y salta m&aacute;s tierra. Con lluvia sale
 barro en lugar de polvo. Al cruzar un vado, cada rueda salpica al entrar
-en el agua. Pulsa **6** para verlo desde fuera.
+en el agua. El chapoteo se oye desde el asiento y desde fuera. Su intensidad
+depende de la velocidad y de cu&aacute;nto se sumergen las ruedas, tambi&eacute;n
+marcha atr&aacute;s. Pulsa **6** para verlo desde fuera.
 
 Al volante, **L** enciende o apaga los faros incluso en marcha. Un testigo
 verde indica que est&aacute;n encendidos. Cubrir el coche apaga los faros.
@@ -277,15 +279,29 @@ se detiene y el panel indica **Agua profunda**. Retrocede por donde entraste.
 
 La **Vega** lleva dos filas de asientos y caja abierta. En el **Jeep Willys**
 hay dos plazas delanteras y una trasera entre las ruedas. No tiene techo.
-En la **Senda** las vistas **3** y **4** muestran el interior y la cama.
+Un jugador o un bot puede herir o matar a los ocupantes por las ventanillas,
+el parabrisas o una puerta abierta. La chapa y el blindaje detienen las
+balas. Si muere el conductor se libera el volante, no las otras plazas.
 
-Las cuatro **Senda** empiezan con la cama y el fregadero desplegados.
-Al volante y en parado, pulsa **C** para plegar o desplegar la camper.
-No hace falta ir a un surtidor y la carga del maletero no cambia. Con
-el interior desplegado, la puerta corredera se abre y la luz interior
-se enciende al parar. Al arrancar, la puerta se cierra y la luz se apaga.
-Pulsa **B** en parado para dormir a cubierto y **B** de nuevo para
-despertar. No se puede conducir ni plegar la cama mientras se usa.
+### Senda camper
+
+- **F** junto a la corredera derecha: entra directamente atr&aacute;s,
+  aunque el volante est&eacute; libre. Con la furgoneta parada, otra **F**
+  permite bajar. La corredera se cierra al arrancar y se abre al parar.
+- **G** cambia de plaza entre la cabina y la camper. Si alguien conduce,
+  el acompa&ntilde;ante puede pasar de copiloto a la plaza trasera y volver
+  en marcha. El conductor debe parar antes de dejar el volante.
+- **3** y **4** muestran el interior y la cocina sin cambiar de plaza.
+- **C** desde la plaza trasera, en parado, cocina una raci&oacute;n de
+  pescado o carne en la sart&eacute;n del Aurora. Tarda diez segundos.
+  Necesitas comida sin pudrir y espacio para el plato. Si sales, cambias
+  de plaza o arranca el coche antes de terminar, conservas el ingrediente.
+- **C** al volante pliega o despliega el mobiliario en parado si no hay
+  nadie detr&aacute;s. No hace falta ir al taller ni vaciar el maletero.
+- **B** desde la camper o desde el volante con la camper libre: duerme o
+  despierta. No se puede conducir ni plegar la cama mientras se usa.
+- En pantalla t&aacute;ctil, selecciona **M&aacute;s &gt; Coche / camper**.
+
 En multijugador, si pierdes la conexi&oacute;n mientras duermes, tu personaje
 sigue en la cama y la Senda permanece aparcada. Al volver, incluso tras un
 reinicio del servidor, recuperas la cama. Al salir o morir la dejas libre.
@@ -366,6 +382,8 @@ done
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/export_vehicle_wrecks.py
 "$GODOT" --headless --path . --import
+"$GODOT" --headless --path . --script tools/debug/BakeGlazing.gd
+"$GODOT" --headless --path . --script tools/debug/BakeVehicleCover.gd
 ```
 
 Conserva los archivos `.import`. El Apache y los cuatro modelos de
@@ -453,6 +471,12 @@ las capturas. `ConvoyNetworkRegression` prueba el maletero, la tela, la tala
 y el derrumbe de la botica tras reconectar: arranca `-- --net-server` y,
 cuando imprima `CONVOY_READY`, `-- --net-client` en otra terminal.
 Repite con `--websocket` en ambos procesos.
+
+`VehicleHitsRegression` comprueba cristales, chapa y blancos por plaza con
+proyectiles de jugadores y bots. `CamperNetworkRegression` prueba la cocina
+y los disparos en cuatro procesos. Arranca `-- --net-server` y espera
+`CAMPER_READY`; conecta tres `-- --net-client`, uno con `--driver`, otro
+con `--cook` y otro con `--shooter`. Repite con `--websocket` en los cuatro.
 `BuildingRuinRegression` reproduce el vuelo sobre Cima y alterna los dos
 ca&ntilde;ones en el mapa completo. Usa `-- --reload` para comprobar la
 carga desde JSON, `-- --fallback-nav` para la ruta sin extensi&oacute;n

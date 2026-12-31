@@ -18,6 +18,7 @@ const PlanDiagnostics = preload("res://scripts/bot_ai/BotPlanDiagnostics.gd")
 const InterruptionManager = preload("res://scripts/bot_ai/BotInterruptionManager.gd")
 const BoatTravel = preload("res://scripts/bot_ai/BotBoatTravel.gd")
 const FlightTravel = preload("res://scripts/bot_ai/BotFlightTravel.gd")
+const VehicleShots = preload("res://scripts/VehicleShots.gd")
 const Awareness = preload("res://scripts/bot_ai/BotAwareness.gd")
 const CQB = preload("res://scripts/bot_ai/BotCQB.gd")
 var boat_travel:=BoatTravel.new()
@@ -7784,13 +7785,13 @@ func _bot_projectile_flight_time(dist: float, speed: float, drag: float) -> floa
 
 # Punto al que la mira DEBERIA ir: pecho del objetivo + adelanto por su
 # velocidad medida (nunca posiciones futuras) + compensacion de caida.
-func _bot_aim_point(b: Dictionary, target: Node3D, dist: float, kind: String) -> Vector3:
+func _bot_aim_point(b: Dictionary, target: Node3D, dist: float, kind: String, eye := Vector3.INF) -> Vector3:
 	var params := _bot_aim_weapon_params(kind)
 	if kind == "throw":
 		var held := str(b.get("held_item", "Lanza"))
 		params["speed"] = GameConst.BOLA_THROW_SPEED if held == "Boleadoras" else GameConst.SPEAR_THROW_SPEED
 		params["drag"] = _bot_projectile_drag(held)
-	var pt := _bot_target_torso(target)
+	var pt := _bot_target_torso(target,eye)
 	var vel := _bot_target_velocity(b, target)
 	var ft := _bot_projectile_flight_time(dist, float(params["speed"]), float(params["drag"]))
 	# Adelanto imperfecto: mejora con la experiencia (bajas acreditadas),
@@ -7807,9 +7808,15 @@ func _bot_aim_point(b: Dictionary, target: Node3D, dist: float, kind: String) ->
 		pt.y += 9.81 / maxf(0.02, k) * (ft - dist / v0)
 	return pt
 
-func _bot_target_torso(target: Node3D) -> Vector3:
+func _bot_target_torso(target: Node3D, eye := Vector3.INF) -> Vector3:
 	var craft := _bot_pilot_vehicle(target)
 	if craft != null:
+		if eye.is_finite():
+			var exposed := VehicleShots.new(craft).visible_target(_peer_id_for_actor(target),eye)
+			if exposed.is_finite():
+				return exposed
+		# A pilot on the far side still presents the hull, not a shot
+		# through the armour. Retain the existing anti-vehicle behaviour.
 		return craft.hull_center()
 	var prone: bool = target.get("is_prone") == true or target.get("is_sleeping") == true \
 		or target.get_meta("prone", false) == true or target.get_meta("sleeping", false) == true
@@ -7840,7 +7847,7 @@ func _bot_rifle_aim_estimate(b: Dictionary, target: Node3D, origin: Vector3, dis
 		if _bot_is_moving(b):
 			error_deg *= 1.6
 		error_deg *= 1.0 + (1.0 - clampf(_bot_energy(b) / 100.0, 0.0, 1.0)) * 0.5
-		var point := _bot_aim_point(b, target, dist, kind)
+		var point := _bot_aim_point(b, target, dist, kind, origin)
 		var forward := (point - origin).normalized()
 		var right := forward.cross(Vector3.UP).normalized()
 		if right.length_squared() < 0.01:
@@ -8365,6 +8372,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.launch_speed = speed
 	projectile.set_meta("shotgun",item_name==PlayerController.Shotgun.NAME)
 	projectile.break_glass = item_name in PlayerController.Shotgun.GUNS
+	projectile.firearm = projectile.break_glass
 	projectile.align_flight = item_name.begins_with("Flecha") or item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]
 	projectile.spin_speed = 22.0 if is_bola else 0.0
 	(world as Node3D).add_child(projectile)
@@ -8409,6 +8417,11 @@ func _on_bot_projectile_impact(b: Dictionary, projectile: Node3D, collider, hit_
 		return
 	var target: Node = null
 	var is_headshot := false
+	if collider is VehicleShots.Rider:
+		target = collider.actor()
+		if collider.vehicle.carries(int(b["bot_id"])) or _bot_stood_down(b,target):
+			return
+		is_headshot = collider.head
 	var node := collider as Node
 	if node != null:
 		if node.name == "HeadHitbox":
@@ -8422,7 +8435,7 @@ func _on_bot_projectile_impact(b: Dictionary, projectile: Node3D, collider, hit_
 	# Impacto por capsula (proxy sin fisica): cabeza = franja craneal superior.
 	var is_wildlife_tgt: bool = target != null and (target is WildlifeController or target.is_in_group("wildlife"))
 	var is_human_actor: bool = target != null and not is_wildlife_tgt and (target.is_in_group("net_player_proxy") or target.is_in_group("ai_survivor_bot") or target.is_in_group("remote_player") or target.has_method("apply_damage"))
-	if is_human_actor and not is_headshot:
+	if is_human_actor and not is_headshot and not collider is VehicleShots.Rider:
 		var prone_now: bool = bool(target.get_meta("prone", false)) or bool(target.get_meta("sleeping", false)) or target.get("is_prone") == true or target.get("is_sleeping") == true
 		var low_now: bool = bool(target.get_meta("crouching", false)) or bool(target.get_meta("sitting", false)) or bool(target.get_meta("saved_sitting", false)) or target.get("is_crouching") == true or target.get("is_sitting") == true
 		var top := 0.55 if prone_now else (1.25 if low_now else 1.72)
@@ -8590,6 +8603,9 @@ func _kill_bot(b: Dictionary, death_kind: String) -> void:
 	_bot_release_gather_claim(b, b.get("_gather", {}))
 	_loot_clear(b)
 	var bot_id := int(b["bot_id"])
+	if world.has_method("_release_fallen_rider"):
+		world._release_fallen_rider(bot_id)
+		b["pos"] = proxy.global_position
 	# Aprendizaje persistente: recordar donde y por que murio para que su
 	# proxima vida no repita el error (zona peligrosa, necesidades, equipo).
 	var mem: Dictionary = _memory.get_or_add(bot_id, {})
@@ -13224,7 +13240,7 @@ func _bot_stood_down(b: Dictionary, actor) -> bool:
 		return true
 	var craft := _bot_pilot_vehicle(actor)
 	if craft != null:
-		if craft.destroyed or _bot_ambush_forbidden(b, craft.occupant):
+		if craft.destroyed or _bot_ambush_forbidden(b, _peer_id_for_actor(actor)):
 			return true
 		return b.get("faction") != "hostile" and b.get("aggro_target") != actor
 	if int(b.get("_truce_peer", 0)) > 0 and float(b.get("_truce_t", 0.0)) > 0.0 \
@@ -17480,13 +17496,18 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 				b["path_timer"] = 0.0
 
 # Perception, diplomacy and memories are attached to a real actor, never
-# to a parked vehicle. Resolve the server proxy or local pilot by seat ID.
+# to a parked vehicle. Resolve both the pilot and crew by seat ID.
 func _bot_pilot_vehicle(actor: Node3D) -> Node3D:
+	var id := _peer_id_for_actor(actor)
+	if id <= 0 or world == null:
+		return null
+	if world.has_method("occupied_vehicle"):
+		return world.occupied_vehicle(id)
 	var vehicles := FlightTravel.fleet(world).values()
 	if world != null and world.get("ground_vehicles") is Dictionary:
 		vehicles.append_array(world.ground_vehicles.values())
 	for craft in vehicles:
-		if is_instance_valid(craft) and craft.occupant > 0 and _find_actor_by_peer_id(craft.occupant) == actor:
+		if is_instance_valid(craft) and craft.carries(id):
 			return craft
 	return null
 
@@ -17494,7 +17515,13 @@ func _bot_clear_to_actor(from_pos: Vector3, target: Node3D) -> bool:
 	var craft := _bot_pilot_vehicle(target)
 	if craft == null:
 		return _has_clear_shot(from_pos, target.global_position)
-	return not craft.destroyed and _bot_visible_segment(from_pos, craft.hull_center(), craft)
+	if craft.destroyed:
+		return false
+	var id := _peer_id_for_actor(target)
+	var exposed := VehicleShots.new(craft).visible_target(id,from_pos+Vector3.UP*1.3)
+	if exposed.is_finite():
+		return _bot_visible_segment(from_pos,exposed,craft)
+	return id==craft.occupant and _bot_visible_segment(from_pos,craft.hull_center(),craft)
 
 func _has_clear_shot(from_pos: Vector3, to_pos: Vector3) -> bool:
 	return _bot_visible_segment(from_pos, to_pos + Vector3.UP * 1.1)

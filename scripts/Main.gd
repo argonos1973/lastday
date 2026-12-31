@@ -5166,7 +5166,7 @@ func _is_shooter_valid(shooter_id: int) -> bool:
 # Only the authenticated shot event can trigger a server flight. The client
 # never supplies a vehicle, window index, hit result or amount of damage.
 func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
-	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id):
+	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id) or occupied_vehicle(id) != null:
 		return
 	var state: Dictionary = net.players.get(id, {})
 	var weapon := str(state.get("held_item", ""))
@@ -5235,9 +5235,22 @@ func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vect
 		_server_aircraft_contact.bind(id, weapon), proxy)
 
 func _server_aircraft_contact(collider, _point: Vector3, distance: float, _normal: Vector3, id: int, weapon: String) -> void:
-	# The first contact always ends the flight. Damage to actors is already
-	# handled by their own event, so never replay it from this probe.
-	if collider is Helicopter and vessel_by_id(collider.boat_id) == collider:
+	# On-foot actors have their own event. An occupied cabin is resolved
+	# entirely here, including which rider was first on the flight path.
+	if collider is Helicopter.VehicleShots.Rider:
+		var victim: int = collider.id
+		var craft: Helicopter = collider.vehicle
+		if not craft._authority or occupied_vehicle(victim)!=craft or craft.carries(id):
+			return
+		var amount := PlayerController.firearm_actor_damage(weapon,distance,collider.head)
+		var kind := "m4" if weapon==PlayerController.M4_NAME else "rifle"
+		if victim==craft.local_peer() and is_instance_valid(player):
+			if player.stats.health<=amount:
+				_net_death_attribution(_attacker_display_name(id),kind)
+			_net_apply_damage(amount,kind)
+		else:
+			_net_damage_player(victim,amount,id,kind)
+	elif collider is Helicopter and vessel_by_id(collider.boat_id) == collider:
 		collider.apply_hull_damage(PlayerController.hull_hit_damage(weapon, distance), id)
 
 var _incoming_shot_player: AudioStreamPlayer3D = null
@@ -6067,6 +6080,7 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 		proxy.set_meta("proxy_dead", true)
 		proxy.remove_from_group("net_player_proxy")
 		proxy.add_to_group("interactable")
+		_release_fallen_rider(target_peer_id)
 		if survivor_bot_mgr != null:
 			survivor_bot_mgr._credit_survivor_kill(sender, "kills_player")
 		_release_dead_owner_wolves(target_peer_id, str(proxy.get_meta("client_id", "")), proxy, false)
@@ -6093,7 +6107,11 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 		# Send damage to the target client if still connected — melee hits also
 		# carry the weapon so the victim plays the head-hit flinch.
 		if net.peer != null and net.peer_alive(target_peer_id):
-			net.apply_damage_to_client.rpc_id(target_peer_id, client_amount, weapon)
+			if weapon in ["rifle","m4"] and occupied_vehicle(target_peer_id)!=null:
+				net.expect_road_hit_receipt(target_peer_id)
+				net.apply_damage_to_client.rpc_id(target_peer_id, client_amount, weapon, true)
+			else:
+				net.apply_damage_to_client.rpc_id(target_peer_id, client_amount, weapon)
 		if net.has_method("_broadcast_player_hit"):
 			net._broadcast_player_hit(target_peer_id, weapon, proxy.global_position, weapon == "runover")
 	# Lobos domesticados: el del agredido defiende a su dueño; el del agresor
@@ -6166,6 +6184,7 @@ func _net_player_died(peer_id: int, inventory_data: Array = [], death_pos: Vecto
 		proxy.set_meta("proxy_dead", true)
 		proxy.remove_from_group("net_player_proxy")
 		proxy.add_to_group("interactable")
+		_release_fallen_rider(peer_id)
 	_release_dead_owner_wolves(peer_id, str(proxy.get_meta("client_id", "")), proxy, false)
 	_drop_player_loot(peer_id, proxy)
 	if not proxy.get_meta("death_broadcasted", false):
@@ -7133,6 +7152,7 @@ func _on_player_died() -> void:
 	if game_over:
 		return
 	game_over = true
+	_release_fallen_rider(net.get_my_id() if net != null else 1)
 	var local_death := not SaveGameHooks.is_multiplayer_world(self)
 	if player != null and is_instance_valid(player) and not player.get("is_dead"):
 		if player.has_method("die"):
@@ -11707,13 +11727,14 @@ func _can_draw_survey_water(actor: Node3D, point: Vector3, terrain) -> bool:
 	if absf(feet.y-point.y) > GameConst.WATERLINE_CLEARANCE:
 		return false
 	if terrain is WestTerrain:
-		# A western waterfall can have two levels within arm's reach. On
-		# dry northern ground there is no water surface under the feet.
+		# A waterfall can have two levels within arm's reach. The dry
+		# bank at the pass has no water surface under the feet at all.
+		var level := west_terrain.surface_y(feet.x,feet.z)
 		if WestTerrain.in_lock(feet) or west_terrain.on_fall(feet) \
-				or absf(feet.y-terrain.surface_y(feet.x,feet.z)) > GameConst.WATERLINE_CLEARANCE:
+				or (is_finite(level) and absf(feet.y-level) > GameConst.WATERLINE_CLEARANCE):
 			return false
 	# A third-person camera can see over a boulder the player's arms cannot cross.
-	var ray := PhysicsRayQueryParameters3D.create(feet+Vector3.UP,point,1)
+	var ray := PhysicsRayQueryParameters3D.create(feet+Vector3.UP,point,1 | MountainRidge.AIRCRAFT_LAYER)
 	if actor is CollisionObject3D:
 		ray.exclude = [actor.get_rid()]
 	if not actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
@@ -11739,6 +11760,9 @@ func _can_draw_west_water(actor: Node3D, point: Vector3) -> bool:
 	if south_terrain != null and SouthTerrain.contains(point):
 		return south_terrain.depth(point) > .02 and absf(point.y-SouthTerrain.WATER) < .04 \
 			and _can_draw_survey_water(actor,point,south_terrain)
+	if point.x > GameConst.WEST_SEAM:
+		return _in_pass_cut(point,0.0) and get_river_depth_at(point) > .02 \
+			and absf(point.y-get_river_surface_y_at(point)) < .04 and _can_draw_survey_water(actor,point,null)
 	return _can_draw_survey_water(actor,point,west_terrain)
 
 func _can_draw_north_water(actor: Node3D, point: Vector3) -> bool:
@@ -11790,16 +11814,21 @@ func bot_reaches_north_water(actor: Node3D) -> bool:
 func west_water_target(actor: Node3D, origin: Vector3, end: Vector3, reach: float) -> WorldAction:
 	var point := Vector3.INF
 	var northern := false
-	if south_terrain != null and SouthTerrain.contains(actor.global_position):
+	var feet := actor.global_position
+	# At the join the reticle can land on the other survey from the feet.
+	var seam := Vector2(feet.x,feet.z).distance_to(RiverCourse.PASS_MOUTH) <= RiverCourse.PASS_RADIUS+reach
+	if south_terrain != null and SouthTerrain.contains(feet):
 		point = south_terrain.water_hit(origin,end)
-	elif west_terrain != null and WestTerrain.contains(actor.global_position):
+	elif west_terrain != null and (seam or WestTerrain.contains(feet)):
 		point = west_terrain.water_hit(origin,end)
-	if not point.is_finite() and north_terrain != null and NorthTerrain.near_watercourse(actor.global_position,reach):
+	if not point.is_finite() and (seam or _in_pass_cut(feet,reach)):
+		point = RiverCourse.pass_water_hit(_pass_reaches,origin,end)
+	if not point.is_finite() and north_terrain != null and NorthTerrain.near_watercourse(feet,reach):
 		point = NorthTerrain.water_hit(origin,end)
 		northern = point.is_finite()
 	if not point.is_finite():
 		return null
-	var delta := point-actor.global_position
+	var delta := point-feet
 	if Vector2(delta.x,delta.z).length() > reach:
 		return null
 	if northern:
@@ -19482,6 +19511,11 @@ func occupied_vehicle(peer_id: int):
 		if is_instance_valid(truck) and truck.carries(peer_id):
 			return truck
 	return piloted_aircraft(peer_id)
+
+func _release_fallen_rider(peer_id: int) -> void:
+	var vehicle: Helicopter = occupied_vehicle(peer_id)
+	if vehicle != null:
+		vehicle.release_fallen_rider(peer_id)
 
 func piloted_aircraft(peer_id: int):
 	# Restored passengers use negative IDs until their connection reclaims them.

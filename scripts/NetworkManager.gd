@@ -1313,10 +1313,12 @@ func animal_sound(animal_name: String, sound_type: String) -> void:
 
 # Server tells specific client to apply damage
 @rpc("authority", "reliable")
-func apply_damage_to_client(amount: float, weapon: String = "") -> void:
+func apply_damage_to_client(amount: float, weapon: String = "", rider_hit := false) -> void:
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_apply_damage"):
 		scene._net_apply_damage(amount, weapon)
+		if rider_hit and not is_host:
+			_received_road_hit.rpc_id(1)
 
 # One-shot impacts and condition sounds travel separately from the frequent,
 # unreliable pose snapshots so packet loss cannot hide a hit reaction.
@@ -1343,8 +1345,12 @@ func player_condition_audio_event(peer_id: int, condition: String) -> void:
 	if scene != null and scene.has_method("_net_player_condition_audio"):
 		scene._net_player_condition_audio(peer_id, condition)
 
-# Inventory and quit packets share the reliable channel with this receipt.
-# It confirms only the sender's own displacement, never a victim or damage.
+# A pre-impact inventory packet must not heal a rider or a pedestrian.
+# Only the receipt is sent back, never the target, damage or displacement.
+func expect_road_hit_receipt(id: int) -> void:
+	var pending := int(_pending_road_hits[id].count) if _awaiting_road_hit(id) else 0
+	_pending_road_hits[id] = {"count":pending+1, "until":Time.get_ticks_msec()+3000}
+
 func _awaiting_road_hit(id: int) -> bool:
 	if not _pending_road_hits.has(id):
 		return false
@@ -1371,8 +1377,7 @@ func _broadcast_player_hit(peer_id: int, kind: String, pos: Vector3, include_vic
 		scene._net_player_hit_event(peer_id, kind, pos)
 	if include_victim and peer_alive(peer_id) and peer_id != multiplayer.get_unique_id():
 		if kind == "runover":
-			var pending := int(_pending_road_hits[peer_id].count) if _awaiting_road_hit(peer_id) else 0
-			_pending_road_hits[peer_id] = {"count":pending+1, "until":Time.get_ticks_msec()+3000}
+			expect_road_hit_receipt(peer_id)
 		player_hit_event.rpc_id(peer_id, peer_id, kind, pos)
 	elif include_victim and peer_id == multiplayer.get_unique_id() and scene != null and scene.has_method("_net_player_hit_event"):
 		scene._net_player_hit_event(peer_id, kind, pos)
@@ -1425,6 +1430,8 @@ func damage_player(target_peer_id: int, amount: float, weapon: String = "melee")
 		return
 	var scene := get_tree().current_scene
 	if scene != null and scene.has_method("_net_damage_player"):
+		if scene.has_method("occupied_vehicle") and (scene.occupied_vehicle(target_peer_id)!=null or scene.occupied_vehicle(sender)!=null):
+			return
 		scene._net_damage_player(target_peer_id, amount, sender, weapon)
 
 # Client tells server to damage an animal

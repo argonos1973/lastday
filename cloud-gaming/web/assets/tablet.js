@@ -76,21 +76,24 @@ function installTabletControls(frame, toggleFullscreen) {
   // course must not release a held F, throttle or weapon.
   const SHIFT = 65505, UP = 65362, directions = [65361, UP, 65363, 65364];
   const holdKeys = { interact: 102, drop: 103, gauges: 122, rise: 32, descend: 65507,
-    strafeLeft: 113, strafeRight: 101 };
+    strafeLeft: 113, strafeRight: 101, brake: 32, handbrake: SHIFT };
   const tapKeys = { inventory: 65289, confirm: 65293, cancel: 65307, jump: 32, take: 'c', crouch: 'a',
     reload: 'r', craft: 'k', eat: 'm', flashlight: 'l', camouflage: 'e', shoulder: 'j', stow: 'h', sit: 's', sleep: 'd',
     camp: 'b', ignite: 'n', status: 'u', players: 'p', wolf: 'o', whistle: 'x', rotate: 'r',
     helm: 'e', anchor: 'g', trim: 'r', tow: 'y', galley: 'c', bridgeLight: 'l', searchlight: 'l',
+    seats: 'g', camper: 'c', bed: 'b', trunk: 'k', fuel: 'r', headlights: 'l',
     exit: 'f', help: '0', chat: 65293 };
   const shifted = { sails: 'r', tender: 'j', fish: 'f', cabinLight: 'l' };
   const mouseButtons = { attack: 1, aim: 4 };
   const banks = {
     walk: ['sprint','crouch','jump','take', 'aim','attack','interact','reload'],
+    road: ['brake','handbrake','headlights','trunk', 'seats','camper','bed','interact'],
     boat: ['helm','anchor','sails','gauges', 'aim','attack','interact','trim'],
     flight: ['strafeLeft','strafeRight','help','exit', 'rise','descend','aim','attack']
   };
   const extras = {
     walk: ['craft','eat','drink','sleep','flashlight','camouflage','stow','shoulder','drop','sit','camp','ignite','rotate','wheelUp','wheelDown','wolf','whistle'],
+    road: ['fuel','help','view1','view2','view3','view4','view5','view6','wheelUp','wheelDown'],
     boat: ['bridgeLight','cabinLight','craft','galley','drink','sleep','fish','tow','tender','shoulder','stow','reload','help','wheelUp','wheelDown'],
     flight: ['searchlight','view1','view2','view3','view4','view5','view6','wheelUp','wheelDown']
   };

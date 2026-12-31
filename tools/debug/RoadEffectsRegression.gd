@@ -242,7 +242,7 @@ func _stop(car: Truck) -> void:
 	await process_frame
 	await process_frame
 	check(car.landed and (car._tyres==null or _throwing(car)==0),"No more material comes off a stationary wheel")
-	check(car._tyres==null or _quiet(car),"No skid loop on a parked vehicle")
+	check(car._tyres==null or (_quiet(car) and not car._tyres._splash.playing),"No tyre loop on a parked vehicle")
 
 func _quiet(car: Truck) -> bool:
 	return not car._tyres._squeal.playing and not car._tyres._scrub.playing
@@ -272,6 +272,11 @@ func _mix(car: Truck) -> void:
 	var bus := AudioServer.get_bus_index(AudioSystem.EXTERIOR)
 	var slot := AudioServer.get_bus_effect_count(bus)
 	AudioServer.add_bus_effect(bus,meter)
+	if car._wading:
+		_view(car,car.view_seats[0]*car.UNIT,Vector3(0,1,-6),75)
+		var driver := await _level(meter)
+		print("FORD_MIX ",car.vehicle_kind," driver=",driver)
+		check(_quiet(car) and car._engine.playing and driver>.01,"Splash audible from the driver's seat")
 	_view(car,Vector3(0,2,8),Vector3.ZERO,45)
 	var close := await _level(meter)
 	_view(car,Vector3(0,2,45),Vector3.ZERO,45)
@@ -279,8 +284,8 @@ func _mix(car: Truck) -> void:
 	AudioServer.remove_bus_effect(bus,slot)
 	car.world.player.audio_listener.make_current()
 	listener.free()
-	print("SKID_MIX driver=",AudioServer.get_driver_name()," near=",close," far=",distant)
-	check(close>.005 and distant>.0001 and distant<close*.35,"Real skid mix attenuates with distance")
+	print("FORD_MIX " if car._wading else "SKID_MIX ",AudioServer.get_driver_name()," near=",close," far=",distant)
+	check(close>.005 and distant>.0001 and distant<close*.35,"Real tyre mix attenuates with distance")
 
 func _throwing(car: Truck) -> int:
 	var count := 0
@@ -298,7 +303,7 @@ func _surfaces(world: World, car: Truck) -> void:
 	check(fx!=null and _throwing(car)==0 and not fx.dust[0].emitting,"Asphalt stays clean while driving normally")
 	if fx==null:
 		return
-	check(_quiet(car) and fx._squeal.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD \
+	check(_quiet(car) and not fx._splash.playing and fx._squeal.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD \
 		and fx._scrub.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,"Skid loops are silent during normal travel")
 	await _leg(car,Vector4(0,0,0,1),6)
 	check(fx.dust[0].emitting and not fx.clods[0].emitting and _quiet(car),"Braking straight scuffs asphalt without squealing")
@@ -361,29 +366,58 @@ func _surfaces(world: World, car: Truck) -> void:
 	await _stop(car)
 	_start(car,Vector3(9,.02,403),4.)
 	var split := false
+	var entry := 0.
 	for step in 350:
 		await _leg(car,Vector4(.48,0,0,0),1,Vector3(8.9,2.35,-9.1))
 		if car._wading and not split:
 			split = fx._last[0]==Vector3.INF and fx._last[2].is_finite()
+		if fx._splash.playing and entry==0.:
+			entry = fx._splash.volume_linear
+			check(fx._splash.position.z<0,"Splash starts on the front axle")
 		if car.position.z<385:
 			break
 	await _frame(tag+"water",0)
 	check(split,"Front tyres enter the ford while the rear axle still marks the bank")
 	check(car._wading and _throwing(car)==0 and not fx.dust[0].emitting and not fx.dust[3].emitting and _quiet(car),
 		"Submerged tyres throw no soil and never squeal")
+	var full := fx._splash.volume_linear
+	check(entry>0 and fx._splash.playing and full>entry and fx._splash.stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,
+		"Fording sounds louder than the first shallow contact")
 	var jets: Array = world.get_meta(&"water_contacts",[])
 	for wheel: Vector3 in car._contacts:
 		var p := car.to_global(wheel*Truck.UNIT)
 		p.y = car._water_level(p)
 		check(jets.any(func(s): return s.emitting and s.global_position.distance_to(p)<.16),"Jet at "+str(p))
 	check(jets.size()<=PlayerController.WaterContact.LIMIT and fx.find_children("*","GPUParticles3D",false,false).size()==8 \
-		and fx.find_children("*","AudioStreamPlayer3D",false,false).size()==2,
-		"One emitter pair per wheel, two shared voices per car and a bounded water pool")
-	# Like the real exit probe, require a dry bank before dismounting.
+		and fx.find_children("*","AudioStreamPlayer3D",false,false).size()==3,
+		"One emitter pair per wheel, three shared voices per car and a bounded water pool")
+	if "--mix" in OS.get_cmdline_user_args():
+		await _mix(car)
 	for tick in 260:
-		car.simulate(STEP)
+		await _leg(car,Vector4(.48,0,0,0),1)
 		if car.position.z<373:
 			break
+	check(not car._wading and not fx._splash.playing and not car.landed,"The sound fades on dry ground")
 	await _stop(car)
-	check(not car._wading and car.position.z<374,"Cross to the dry bank")
-	print("TYRES ",tag," clods=4 normal=",normal," sprays=",jets.size()," split=",split)
+	var rear := false
+	for tick in 600:
+		await _leg(car,Vector4(-1,0,0,0),1)
+		if not rear and fx._splash.playing:
+			rear = fx._splash.position.z>0
+		if car.position.z>383:
+			break
+	check(rear and car._wading and fx._splash.playing and _quiet(car),"Back into the ford, rear axle first")
+	await _stop(car)
+	check(car._wading,"Park in water without splashing")
+	var slow_reverse := 0.
+	for tick in 600:
+		await _leg(car,Vector4(-1,0,0,0),1)
+		if slow_reverse==0. and car.velocity.length()>1.25:
+			slow_reverse = fx._splash.volume_linear if fx._splash.playing else -1.
+		if car.position.z>397:
+			break
+	check(slow_reverse>0 and slow_reverse<full,"The same ford sounds quieter at low speed")
+	check(not car._wading and car.position.z>396 and not fx._splash.playing,"Reverse to the dry bank")
+	await _stop(car)
+	print("TYRES ",tag," clods=4 normal=",normal," sprays=",jets.size()," split=",split,
+		" entry=",entry," full=",full," slow_reverse=",slow_reverse)

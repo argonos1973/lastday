@@ -11,11 +11,13 @@ const FlightDisplay = preload("res://scripts/HelicopterDisplay.gd")
 const DamageFX = preload("res://scripts/HelicopterDamageFX.gd")
 const VehicleLights = preload("res://scripts/VehicleLights.gd")
 const Blast = preload("res://scripts/VehicleBlast.gd")
+const VehicleShots = preload("res://scripts/VehicleShots.gd")
 const Service = preload("res://scripts/VehicleService.gd")
 const Sea = preload("res://scripts/SeaSwell.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
-# World solids, roof-only surfaces and the dedicated flight collision layer.
-const FLIGHT_MASK := 1 | 4 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER
+# The dedicated mountain survey and rocks support wheels as well as skids.
+const ROAD_MASK := 1 | 4 | preload("res://scripts/MountainRidge.gd").AIRCRAFT_LAYER | Trees.TRUNK_LAYER
+const FLIGHT_MASK := ROAD_MASK | Trees.CROWN_LAYER
 const MODEL := "res://assets/models/props/rescue_helicopter.glb"
 const SEAT := Vector3(.43, 1.10, -1.10)
 # Front copilot, two rear side seats and the centre jump seat. Their camera
@@ -126,7 +128,7 @@ var _networked := false
 var _authority := true
 var _target := Transform3D.IDENTITY
 var _arrival_age := 0.0
-var _trees := Trees.new()
+var _trees: Trees
 var _impact_wait := 0.0
 var _impact_kick := 0.0
 var _visual: Node3D
@@ -171,8 +173,10 @@ func _ready() -> void:
 	_target = _parked
 	process_priority = 100
 	collision_layer = 1
-	collision_mask = FLIGHT_MASK
+	collision_mask = ROAD_MASK if road_vehicle else FLIGHT_MASK
 	add_to_group("interactable")
+	add_to_group(&"vehicle_hull")
+	_trees = Trees.new(road_vehicle)
 	add_child(_trees)
 	# Match the units baked into the Blender vertices and hinge origins.
 	# Never scale a physics body or mutate a shared seat array.
@@ -185,6 +189,7 @@ func _ready() -> void:
 		_rotor_radius *= _model_unit
 		_rotor_height *= _model_unit
 	_build_hull()
+	VehicleShots.prepare(vehicle_kind)
 	if _rotor_radius > 0.0:
 		_rotor_disc = _disc(Vector3.UP*_rotor_height,_rotor_radius,.12)
 		_prepare_clearance()
@@ -776,6 +781,10 @@ func release_reservation(peer_id: int) -> void:
 		reserved_by = 0
 		_broadcast(true)
 
+## Pick a seat from the validated boarding position, never a client-supplied index.
+func _boarding_seat(_pos: Vector3, _bot: bool) -> int:
+	return -1 if not occupant else crew.find(0)
+
 func try_board(id: int) -> bool:
 	if not _authority or destroyed or camo or not landed or not _alive(id):
 		return false
@@ -808,9 +817,12 @@ func try_board(id: int) -> bool:
 		return false
 	if not can_board_from(pos):
 		return false
+	var seat := _boarding_seat(pos,bot != null)
+	if seat < -1 or (seat == -1 and occupant) or (seat >= 0 and crew[seat]):
+		return false
 	_recent_exits.erase(id)
 	crew_exit.erase(id)
-	if occupant == 0:
+	if seat == -1:
 		occupant = id
 		_return_point = pos
 		_controls = Vector4.ZERO
@@ -820,7 +832,6 @@ func try_board(id: int) -> bool:
 			add_collision_exception_with(proxy)
 		_attach_pilot()
 	else:
-		var seat := crew.find(0)
 		crew[seat] = id
 		crew_return[id] = pos
 		if proxy is PhysicsBody3D:
@@ -841,7 +852,7 @@ func try_exit(id: int, towards := Vector3.INF) -> bool:
 		_release(point)
 		return true
 	if crew.has(id):
-		var point := _exit_point()
+		var point := _exit_point_at(global_transform,.78,towards)
 		if not point.is_finite():
 			return false
 		_release_crew(id, point)
@@ -858,6 +869,23 @@ func release_disconnected_peer(id: int) -> void:
 		# Sin persistencia que reclamar, el cuerpo queda en tierra firme en
 		# vez de colgado de un asiento en vuelo o teletransportado al hangar.
 		_release_crew(id, crew_return.get(id, _return_point))
+
+## Detach before publishing death and dropping loot. A moving car may be
+## kilometres from the door at which this passenger originally boarded.
+func release_fallen_rider(id: int) -> void:
+	if not _authority or not carries(id) or destroyed:
+		return
+	if id==occupant and not landed and not road_vehicle:
+		_return_to_parking()
+		return
+	var point := _exit_point_at(global_transform,.78,rider_position(id)) if landed or road_vehicle else Vector3.INF
+	if not point.is_finite():
+		point = return_position_for(id)
+	if id==occupant:
+		_parked = global_transform
+		_release(point)
+	else:
+		_release_crew(id,point)
 
 func _keep_disconnected_rider(peer_id: int) -> bool:
 	var proxy := _rider_proxy(peer_id)
@@ -1237,7 +1265,7 @@ func _exclude_rids() -> Array[RID]:
 	return ids
 
 func _ground(p: Vector3, reach: float) -> Vector3:
-	var q := PhysicsRayQueryParameters3D.create(p+Vector3.UP*reach,p-Vector3.UP*reach,FLIGHT_MASK,_exclude_rids())
+	var q := PhysicsRayQueryParameters3D.create(p+Vector3.UP*reach,p-Vector3.UP*reach,collision_mask,_exclude_rids())
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var min_up := .84 if road_vehicle else .94
 	if hit.is_empty() or hit.normal.y < min_up or not hit.collider is StaticBody3D or hit.collider is Trees or hit.collider.is_in_group("water_boats"):
@@ -1283,7 +1311,7 @@ func _exit_point_at(xform: Transform3D, reach := .78, towards := Vector3.INF) ->
 	shape.height = 1.94
 	q.shape = shape
 	q.exclude = _exclude_rids()
-	q.collision_mask = FLIGHT_MASK
+	q.collision_mask = collision_mask
 	var fallback := Vector3.INF
 	var best := Vector3.INF
 	for door in _exit_spots:
