@@ -497,6 +497,25 @@ func _service_hint() -> String:
 func has_searchlight() -> bool:
 	return vehicle_kind in ["humvee","rescue"]
 
+## Only the preview is lit during entry. Never toggle a live aircraft or
+## start its rotor to draw the lens and blade sweep hidden while parked.
+func make_searchlight_preview() -> SpotLight3D:
+	if _beam_head == null:
+		return null
+	var spot := _searchlight_mount.get_node("Searchlight").duplicate(0) as SpotLight3D
+	spot.transform = Transform3D.IDENTITY
+	spot.light_energy = 0.0
+	spot.spot_angle = 70.0 # Cover the gimbal's sweep, not just its resting direction.
+	var surfaces := _searchlight_mount.find_children("*", "MeshInstance3D", false, false)
+	surfaces.append(_main_spin._sweep)
+	for source in surfaces:
+		var sample := source.duplicate(0) as MeshInstance3D
+		sample.position = Vector3.FORWARD * 3.0
+		sample.scale = Vector3.ONE * 0.1
+		sample.show()
+		spot.add_child(sample)
+	return spot
+
 func _pose_beam(angles: Vector2) -> void:
 	_shown_beam = angles
 	_beam_head.rotation = Vector3(angles.y,angles.x,0)

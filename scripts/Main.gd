@@ -1049,6 +1049,7 @@ func _prepare_world_entry_details() -> void:
 	if _leaf_litter != null:
 		print("[GEN] near_details_with_litter=",Time.get_ticks_msec()-detail_started,"ms")
 
+const _ENTRY_HELIPADS := [Helicopter.SUMMIT_ID, Helicopter.BOAT_ID, Helicopter.CITY_ID]
 var _entry_render_focus := Vector3.INF
 
 func _world_entry_render_positions(original_position: Vector3) -> Array[Vector3]:
@@ -1070,6 +1071,68 @@ func _world_entry_render_positions(original_position: Vector3) -> Array[Vector3]
 	positions.append(original_position)
 	return positions
 
+func _render_entry_sweep(warm: Camera3D, original: Camera3D, omni: OmniLight3D, view: Transform3D, directions: int) -> void:
+	if _scene_quitting or not is_instance_valid(original):
+		return
+	_entry_render_focus = view.origin
+	warm.global_position = view.origin
+	_update_forest_visibility()
+	_update_grass_visibility()
+	for lit in [false, true]:
+		omni.visible = lit
+		for step in directions:
+			if _scene_quitting or not is_instance_valid(original):
+				return
+			warm.global_basis = Basis(Vector3.UP, TAU * step / directions) * view.basis
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+
+func _prepare_entry_helicopter(warm: Camera3D, original: Camera3D, omni: OmniLight3D, aircraft: Helicopter) -> void:
+	# Draw the live instrument texture without boarding or starting the rotor.
+	var panel := Helicopter.FlightDisplay.new()
+	panel.position = Vector3.FORWARD
+	warm.add_child(panel)
+	panel.refresh(aircraft)
+	await RenderingServer.frame_post_draw
+	var spot: SpotLight3D
+	if not _scene_quitting and is_instance_valid(original) and is_instance_valid(aircraft) \
+			and RenderingServer.get_current_rendering_method() == "mobile":
+		spot = aircraft.make_searchlight_preview()
+	if spot == null:
+		panel.free()
+		return
+	warm.add_child(spot)
+	var view := warm.global_transform
+	# Forward Mobile specializes the beam with zero, one or several omni lights.
+	# The preview panel is camera-mounted, so bring its lamps to the pilot's seat.
+	var cockpit := Helicopter.Cockpit.new(warm, aircraft)
+	cockpit.select(warm, 1)
+	cockpit.apply(warm, aircraft.global_transform)
+	_entry_render_focus = warm.global_position
+	for lamp in panel.get_children():
+		if lamp is OmniLight3D:
+			lamp.position = Vector3.ZERO
+			lamp.light_energy = 0.0
+	omni.show()
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	panel.free()
+	cockpit.select(warm, Helicopter.Cockpit.EXTERIOR)
+	var fov := warm.fov
+	warm.fov = 95.0
+	for id in _ENTRY_HELIPADS:
+		if not aviation_sites.has(id):
+			continue
+		var pad: Vector3 = aviation_sites[id]
+		var airborne := Transform3D(Basis(Vector3.RIGHT, -PI / 4), pad + Vector3.UP * 45.0)
+		var parked := Transform3D(Basis(Vector3.RIGHT, -0.12), pad + Vector3.UP * 4.0)
+		await _render_entry_sweep(warm, original, omni, airborne, 4)
+		await _render_entry_sweep(warm, original, omni, parked, 4)
+	warm.fov = fov
+	# Include the actual player, equipment and nearby ground at spawn.
+	await _render_entry_sweep(warm, original, omni, view, 4)
+	spot.free()
+
 func _prepare_world_entry_render() -> void:
 	if _scene_quitting or DisplayServer.get_name() == "headless" or OS.has_feature("dedicated_server"):
 		return
@@ -1088,41 +1151,21 @@ func _prepare_world_entry_render() -> void:
 	var view := original.global_transform
 	warm.global_transform = view
 	warm.make_current()
-	# Draw the first live instrument texture behind the loading screen.
-	# No real cockpit, pilot or aircraft state is changed by the preview.
-	var aircraft: Helicopter = helicopters.get(Helicopter.SUMMIT_ID)
-	if is_instance_valid(aircraft):
-		var panel := Helicopter.FlightDisplay.new()
-		panel.position = Vector3.FORWARD
-		warm.add_child(panel)
-		panel.refresh(aircraft)
-		await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		panel.free()
-	# A zero-energy light still selects the positional-light shader variant.
-	# Prepare that too: every actor carries a pooled muzzle light, and entering
-	# its radius used to compile previously unseen building/water materials.
+	# Zero energy still selects the positional-light material variant.
 	var light := OmniLight3D.new()
 	light.name = "EntryLightWarmup"
 	light.light_energy = 0.0
 	light.omni_range = 80.0
 	light.shadow_enabled = false
+	light.hide()
 	warm.add_child(light)
-	for position_world in _world_entry_render_positions(view.origin):
-		if _scene_quitting or not is_instance_valid(original):
+	for id in _ENTRY_HELIPADS:
+		var aircraft: Helicopter = helicopters.get(id)
+		if is_instance_valid(aircraft):
+			await _prepare_entry_helicopter(warm, original, light, aircraft)
 			break
-		_entry_render_focus = position_world
-		warm.global_position = position_world
-		_update_forest_visibility()
-		_update_grass_visibility()
-		for lit in [false, true]:
-			light.visible = lit
-			for step in range(8):
-				if _scene_quitting or not is_instance_valid(original):
-					break
-				warm.global_basis = Basis(Vector3.UP, TAU * float(step) / 8.0) * view.basis
-				await get_tree().process_frame
-				await RenderingServer.frame_post_draw
+	for position_world in _world_entry_render_positions(view.origin):
+		await _render_entry_sweep(warm, original, light, Transform3D(view.basis, position_world), 8)
 	_entry_render_focus = Vector3.INF
 	if is_instance_valid(original) and original.is_inside_tree():
 		original.make_current()

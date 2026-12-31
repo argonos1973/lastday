@@ -216,9 +216,21 @@ func run():
 	var positions := {}
 	var view_settings := [true]
 	var instrument_draws := [0]
+	var pad := Vector3(-395,56,-369)
+	var pad_seen := [false]
+	var lit_cockpit := [false]
+	var mobile := DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "mobile"
+	var receiver: MeshInstance3D
+	if mobile:
+		receiver = MeshInstance3D.new()
+		receiver.layers = 1 << 17
+		receiver.mesh = BoxMesh.new()
+		receiver.position = Vector3.FORWARD * 4
+		camera.add_child(receiver)
 	if DisplayServer.get_name() != "headless":
 		world.net.is_connected = false
-		world._spawn_helicopter(world.Helicopter.SUMMIT_ID, Vector3(-395,56,-369), 0)
+		world._spawn_helicopter(world.Helicopter.SUMMIT_ID, pad, 0)
+		world.aviation_sites[world.Helicopter.SUMMIT_ID] = pad
 		world.net.is_connected = true
 	var observe_draw := func():
 		var active := root.get_camera_3d()
@@ -226,9 +238,16 @@ func run():
 			for panel in active.get_children():
 				if panel is FlightDisplay and active.is_position_in_frustum(panel.global_position):
 					instrument_draws[0] += 1
-			directions[active.global_basis.z.snapped(Vector3.ONE * .001)] = true
-			positions[active.global_position] = true
-			view_settings[0] = view_settings[0] and active.fov == camera.fov and active.cull_mask == camera.cull_mask and world.player.transform.is_equal_approx(original_player)
+					var preview := active.get_node_or_null("Searchlight") as SpotLight3D
+					if preview != null and preview.is_visible_in_tree() and preview.shadow_enabled:
+						lit_cockpit[0] = active.global_position.distance_to(pad) < 5
+			view_settings[0] = view_settings[0] and active.cull_mask == camera.cull_mask and world.player.transform.is_equal_approx(original_player)
+			if active.global_position.distance_to(pad) < 100:
+				pad_seen[0] = pad_seen[0] or active.is_position_in_frustum(pad)
+			else:
+				directions[active.global_basis.z.snapped(Vector3.ONE * .001)] = true
+				positions[active.global_position] = true
+				view_settings[0] = view_settings[0] and active.fov == camera.fov
 	RenderingServer.frame_post_draw.connect(observe_draw)
 	await world._prepare_world_entry_render()
 	RenderingServer.frame_post_draw.disconnect(observe_draw)
@@ -238,10 +257,36 @@ func run():
 		var aircraft = world.helicopters[world.Helicopter.SUMMIT_ID]
 		if instrument_draws[0] == 0 or instrument_draws[0] > 2 or aircraft.occupant or is_instance_valid(aircraft._readout):
 			errors += 1;push_error("Draw the instruments briefly during entry without boarding or activating an idle cockpit")
+		var beam: SpotLight3D = aircraft._searchlight_mount.get_node("Searchlight")
+		if aircraft.searchlight or aircraft._searchlight_mount.visible or aircraft._main_spin._sweep.visible \
+				or beam.spot_angle != 16.0 or beam.spot_range != 370.0 or not beam.shadow_enabled:
+			errors += 1;push_error("Entry must leave the parked rotor and the real searchlight untouched")
 	if root.get_camera_3d() != camera or not camera.global_transform.is_equal_approx(original_view) or not world.player.transform.is_equal_approx(original_player):
 		errors += 1;push_error("Render warmup must restore the camera without moving the player or changing their view")
-	if world.get_node_or_null("EntryRenderWarmup") != null:
-		errors += 1;push_error("Render warmup must release its temporary camera")
+	if world.get_node_or_null("EntryRenderWarmup") != null or world._entry_render_focus.is_finite():
+		errors += 1;push_error("Render warmup must release its temporary camera and focus")
+	if mobile:
+		if not pad_seen[0] or not lit_cockpit[0]:
+			errors += 1;push_error("Entry must prepare the spotlight from the cockpit and above the distant helipad")
+		# Exercise both the bare beam and the pilot's overlapping muzzle light.
+		var spot := SpotLight3D.new()
+		spot.light_cull_mask = receiver.layers
+		spot.spot_range = 8
+		camera.add_child(spot)
+		var omni := OmniLight3D.new()
+		omni.light_cull_mask = receiver.layers
+		omni.omni_range = 8
+		spot.add_child(omni)
+		var counter := RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION
+		var before := RenderingServer.get_rendering_info(counter)
+		for overlap in [false, true]:
+			omni.visible = overlap
+			await process_frame
+			await RenderingServer.frame_post_draw
+		if RenderingServer.get_rendering_info(counter) != before:
+			errors += 1;push_error("First spotlight after entry compiled a new material variant")
+		spot.free()
+		receiver.free()
 	var grass := MultiMeshInstance3D.new()
 	world.add_child(grass)
 	world._grass_batch_nodes.append(grass)
