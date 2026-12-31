@@ -1,7 +1,10 @@
-"""Original recordings-free Foley for trees, collapsing walls and mining.
+"""Build the CC0 destruction cues and the original procedural pickaxe.
 
-Run with any Python that has NumPy (Blender's bundled interpreter does).
+Pass the MP3 folder described in assets/audio/DESTRUCTION_LICENSES.md.
+Requires NumPy and ffmpeg. With no arguments, rebuild just the pickaxe.
 """
+import subprocess
+import sys
 import wave
 from pathlib import Path
 
@@ -10,6 +13,8 @@ import numpy as np
 RATE = 44100
 OUT = Path(__file__).resolve().parents[2] / "assets/audio"
 rng = np.random.default_rng(9041)
+# Preserve the mining take after retiring the two synthesized effects before it.
+rng.bit_generator.advance(2_142_314)
 
 
 def band(seconds, low, high, slope=1.0):
@@ -31,14 +36,6 @@ def decay(sound, tau, attack=.002):
     return sound * np.minimum(1, t / attack) * np.exp(-t / tau)
 
 
-def crack(low, high, tau):
-    # A sharp fibre snap with a short woody ring behind it.
-    t = np.arange(int(tau * 7 * RATE)) / RATE
-    ring = sum(np.sin(2 * np.pi * f * t + rng.uniform(0, 6)) * np.exp(-t / (tau * k))
-               for f, k in ((rng.uniform(170, 260), 1.5), (rng.uniform(420, 640), .9), (rng.uniform(900, 1500), .5)))
-    return decay(band(tau * 7, low, high), tau) * .8 + ring * .28
-
-
 def save(name, track, peak=.89):
     track = np.tanh(track * 1.25)
     tail = int(.12 * RATE)
@@ -50,38 +47,51 @@ def save(name, track, peak=.89):
     print("AUDIO", name, round(len(track) / RATE, 2), "s")
 
 
-def tree():
-    track = np.zeros(int(3.6 * RATE))
-    add(track, crack(260, 7200, .05), 0, 1.0)
-    for i in range(24):
-        # Fibres part slowly at first, then all at once as the trunk leans.
-        add(track, crack(500, 8000, rng.uniform(.008, .026)), .1 + 1.35 * (i / 24) ** .62, rng.uniform(.10, .34))
-    n = int(1.5 * RATE)
-    rush = band(1.5, 320, 5200) * np.linspace(0, 1, n) ** 2.4
-    add(track, rush * (1 + .35 * np.sin(np.arange(n) / RATE * 43)), .28, .46)
-    t = np.arange(int(1.1 * RATE)) / RATE
-    thud = np.sin(2 * np.pi * (46 * t - 9 * t * t)) * np.exp(-t / .19)
-    add(track, thud, 1.72, 1.25)
-    add(track, decay(band(1.5, 60, 900), .20), 1.72, .9)
-    add(track, decay(band(1.6, 900, 7800), .36, .02), 1.75, .52)
-    for i in range(22):
-        add(track, crack(900, 9000, rng.uniform(.004, .013)), 1.74 + rng.exponential(.28), rng.uniform(.08, .3))
-    return track
+def cut(source, start, end, highpass, lowpass, speed=1., fade_in=.01, fade_out=.16):
+    first, last = round(start * RATE), round(end * RATE)
+    filters = (f"aresample={RATE},atrim=start_sample={first}:end_sample={last},"
+               f"highpass=f={highpass},lowpass=f={lowpass},asetrate={round(RATE * speed)}")
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(source), "-af", filters,
+        "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"
+    ])
+    clip = np.frombuffer(raw, "<f4").astype(float)
+    if abs(len(clip) - (last - first) / speed) > 2:
+        raise ValueError(f"Wrong source length: {source}")
+    head, tail = round(RATE * fade_in), round(RATE * fade_out)
+    clip[:head] *= np.linspace(0, 1, head)
+    clip[-tail:] *= np.linspace(1, 0, tail)
+    return clip / np.abs(clip).max()
 
 
-def rubble():
-    track = np.zeros(int(4.6 * RATE))
-    t = np.arange(int(2.2 * RATE)) / RATE
-    add(track, np.sin(2 * np.pi * (39 * t - 4 * t * t)) * np.exp(-t / .52), .05, 1.3)
-    rumble = band(3.6, 38, 420)
-    add(track, rumble * np.exp(-np.arange(len(rumble)) / RATE / 1.05) * np.minimum(1, np.arange(len(rumble)) / RATE / .12), 0, 1.0)
-    for i in range(150):
-        size = rng.uniform(.006, .06)
-        at = rng.gamma(2.0, .42)
-        if at < 3.9:
-            add(track, decay(band(size * 6, rng.uniform(90, 700), rng.uniform(1500, 6500)), size), at, rng.uniform(.06, .5) * np.exp(-at / 2.2))
-    add(track, decay(band(3.2, 1800, 9000), .95, .25), .25, .22)
-    return track
+def destruction(folder):
+    # Keep the first split, crossfade past the pause in the field recording.
+    # The two landings are at 1.76 and 1.29 s (see CannonStrike.animate_fall).
+    tree = np.zeros(round(3.4 * RATE))
+    add(tree, cut(folder / "trunk.mp3", 2.26, 3.23, 85, 12000, fade_out=.26), 0, .76)
+    add(tree, cut(folder / "trunk.mp3", 3.74, 6.45, 56, 11500, fade_in=.16), .69, 1.)
+    save("tree_fall.wav", tree, .8)
+    small = cut(folder / "pine.mp3", 3.12, 5.49, 75, 11500)
+    save("tree_fall_small.wav", small, .78)
+
+    # A breach sheds a handful of loose bricks. Save the heavy rolling
+    # impacts and the longer trickle of loose rubble for a falling roof.
+    wall = cut(folder / "bricks.mp3", 1.54, 4.06, 100, 11500)
+    save("wall_break.wav", wall, .74)
+    collapse = np.zeros(round(4.8 * RATE))
+    add(collapse, cut(folder / "aachen.mp3", 35.8, 39.41, 80, 6800, .85, .05, .96), 0, .62)
+    add(collapse, cut(folder / "rock.mp3", 1.21, 4.57, 54, 5400, .84, .32, .54), .24, 1.)
+    # Let the heavy pieces crest as the facade lands, before the last stones settle.
+    collapse *= np.interp(np.arange(len(collapse)) / RATE,
+                          [0, .65, 1.1, 1.6, 2.6, 4.2], [.53, .74, 1., 1., .48, .07])
+    add(collapse, cut(folder / "rubble.mp3", 2.9, 7.15, 390, 10500, fade_in=.3, fade_out=.62), .55, .43)
+    save("building_collapse.wav", collapse, .84)
+
+    # One dry detonation. Cut before the second report in the distance.
+    shell = np.zeros(round(.68 * RATE))
+    add(shell, cut(folder / "city.mp3", 0, .48, 190, 12000, .72, .0004), 0, .85)
+    add(shell, cut(folder / "blast.mp3", 2.36, 2.69, 65, 3000, 1., .002, .21), .003, 1.)
+    save("shell_burst.wav", shell, .8)
 
 
 def pickaxe():
@@ -106,6 +116,7 @@ def pickaxe():
 
 
 if __name__ == "__main__":
-    save("tree_fall.wav", tree())
-    save("building_collapse.wav", rubble())
-    save("pickaxe.wav", pickaxe())
+    if len(sys.argv) > 1:
+        destruction(Path(sys.argv[1]))
+    else:
+        save("pickaxe.wav", pickaxe())

@@ -4,8 +4,13 @@ var vent := Vector3(0, 2.67, 1.94)
 const IMPACT := "res://assets/audio/helicopter_impact.wav"
 const BLAST := "res://assets/audio/vehicle_blast.wav"
 const SHIP_BLAST := "res://assets/audio/ship_blast.wav"
-const SHELL := "res://assets/audio/shell_impact.wav"
+const SHELL := "res://assets/audio/shell_burst.wav"
+const ARMOUR := "res://assets/audio/shell_impact.wav"
+const TREE := "res://assets/audio/tree_fall.wav"
+const SMALL_TREE := "res://assets/audio/tree_fall_small.wav"
+const BREACH := "res://assets/audio/wall_break.wav"
 const COLLAPSE := "res://assets/audio/building_collapse.wav"
+const STRIKE_BUS := &"Destruction"
 const WATER := "res://assets/audio/shell_water.wav"
 const WASH := "res://assets/audio/sailing/wave_slap_1.wav"
 const CLOUD := "res://assets/textures/blast_cloud.png"
@@ -213,18 +218,30 @@ static func _recording(path: String) -> AudioStream:
 		_reports[path] = load(path)
 	return _reports[path]
 
+## Several trunks can fall on one shell. Limit the combined burst, not Master
+## (chat, footsteps and other weapons must not duck with the debris).
+static func strike_bus() -> StringName:
+	if AudioServer.get_bus_index(STRIKE_BUS) < 0:
+		AudioServer.add_bus()
+		var index := AudioServer.bus_count-1
+		AudioServer.set_bus_name(index,STRIKE_BUS)
+		var limiter := AudioEffectHardLimiter.new()
+		limiter.ceiling_db = -3.
+		AudioServer.add_bus_effect(index,limiter)
+	return STRIKE_BUS
+
 ## Exercise the actual particle passes during loading, without a live strike,
 ## positional audio, light tween or network event.
 static func warm_impact(holder: Node3D) -> void:
-	_recording(SHELL)
-	_recording(COLLAPSE)
+	for path in [SHELL,ARMOUR,TREE,SMALL_TREE,BREACH,COLLAPSE]:
+		_recording(path)
 	for hot in [false,true]:
 		var cloud := _cloud(hot)
 		cloud.preprocess = .04
 		holder.add_child(cloud)
 		_fragments(holder,Vector3.UP,hot,false)
 
-static func _report(root: Node3D, path: String, pitch: float, volume: float, range_m: float, duration: float) -> void:
+static func _report(root: Node3D, path: String, pitch: float, volume: float, range_m: float, duration: float, age := 0.) -> void:
 	var listener := root.get_viewport().get_camera_3d()
 	var distance := root.global_position.distance_to(listener.global_position) if listener else 0.0
 	var lifetime := duration
@@ -235,12 +252,15 @@ static func _report(root: Node3D, path: String, pitch: float, volume: float, ran
 		sound.pitch_scale = pitch
 		sound.volume_db = volume
 		sound.unit_size = 38 if path in [BLAST, SHIP_BLAST] else 21
+		if path in [BREACH,COLLAPSE]:
+			sound.bus = strike_bus()
+			sound.max_db = volume
 		sound.max_distance = range_m
 		root.add_child(sound)
-		# The flash is immediate; the report reaches a distant observer later.
-		var delay := distance/343.0
+		# The network may already have consumed part of the sound's travel.
+		var delay := distance/343.0-age
 		lifetime = maxf(lifetime,delay+sound.stream.get_length()/pitch+.1)
-		root.create_tween().tween_callback(sound.play).set_delay(delay)
+		root.create_tween().tween_callback(sound.play.bind(maxf(0.,-delay*pitch))).set_delay(maxf(0.,delay))
 	root.create_tween().tween_callback(root.queue_free).set_delay(lifetime)
 
 static func _fragments(root: Node3D, direction: Vector3, hot: bool, wreck: bool) -> void:
@@ -367,7 +387,7 @@ static func spray(world: Node, point: Vector3, direction := Vector3.DOWN, sinkin
 		_report(plume,WATER,.96,-5,340,2.45)
 
 ## Dust and debris rolling out of a building as its roof comes down.
-static func collapse(world: Node, at: Vector3, reach: float, section: bool, wind: Vector3) -> Node3D:
+static func collapse(world: Node, at: Vector3, reach: float, section: bool, wind: Vector3, age := 0.) -> Node3D:
 	var root := _puff(world,at+Vector3.UP*(1.2 if section else 2.2),"Collapse")
 	var cloud: CPUParticles3D = root.get_node("Smoke")
 	cloud.color = Color(.78,.74,.67,.92)
@@ -404,7 +424,7 @@ static func collapse(world: Node, at: Vector3, reach: float, section: bool, wind
 		surge.damping_max = 10.
 		surge.position = Vector3.DOWN
 		root.add_child(surge)
-	_report(root,COLLAPSE,1.3 if section else 1.,-5 if section else 1,320 if section else 620,6.5)
+	_report(root,BREACH if section else COLLAPSE,1.,-5 if section else -2.,320 if section else 620,6.5,age)
 	return root
 
 static func burst(parent: Node, point: Vector3, afloat := false) -> Node3D:

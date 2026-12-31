@@ -69,7 +69,7 @@ func start(world: Node, id: String, pose: Transform3D, bounds: AABB, hit: Vector
 	_falls = _falls.filter(is_instance_valid)
 	if _falls.size() >= MAX_FALLS:
 		_falls.pop_front().queue_free()
-	var cloud := FX.collapse(world,pose.origin,radius,bay,wind)
+	var cloud := FX.collapse(world,pose.origin,radius,bay,wind,age)
 	_falls.append(cloud)
 	var scene := Node3D.new()
 	scene.name = "Fracture"

@@ -115,6 +115,19 @@ func _serve() -> void:
 	check(world.war_damage._subscribers.is_empty() and truck._subscribers.is_empty(),
 		"No stale subscriptions: %s / %s"%[world.war_damage._subscribers,truck._subscribers])
 
+func _fall_sounds() -> Array[AudioStreamPlayer3D]:
+	var voices: Array[AudioStreamPlayer3D] = []
+	for voice: AudioStreamPlayer3D in world.find_children("*","AudioStreamPlayer3D",true,false):
+		if voice.stream:
+			var clip := voice.stream.resource_path.get_file()
+			if clip in ["tree_fall.wav","tree_fall_small.wav","wall_break.wav","building_collapse.wav"]:
+				voices.append(voice)
+	return voices
+
+func _hears_one(clip: String) -> bool:
+	var voices := _fall_sounds()
+	return voices.size()==1 and voices[0].playing and voices[0].stream.resource_path.get_file()==clip
+
 func _visit(returning: bool) -> void:
 	if not await wait_for(func(): return net.peer.get_connection_status()==MultiplayerPeer.CONNECTION_CONNECTED,7,"Connected"): return
 	net.is_connected = true
@@ -131,7 +144,7 @@ func _visit(returning: bool) -> void:
 			and world.get_node("LasTejeras/Botica/BoticaHouse").is_visible_in_tree(),
 			"The late joiner sees a ruin beside an intact pharmacy")
 		check(not truck.trunk_reaches(actor) and get_nodes_in_group("fallen_trees").is_empty()
-			and not world.has_node("ShellBurst"),"Covered cargo locked; no replay of the blast")
+			and not world.has_node("ShellBurst") and _fall_sounds().is_empty(),"Covered cargo locked; no replay of the blast")
 		truck._request_seat.rpc_id(1,true)
 		net.backpack_store.rpc_id(1,truck.action_id,Item.create("Tronco","resource",1.2).to_dict())
 		await create_timer(.22).timeout
@@ -167,6 +180,7 @@ func _visit(returning: bool) -> void:
 		if not await wait_for(func(): return world.is_action_depleted(cut) and world._tree_regrow.has(cut) and truck.ammo==119,5,"Replicated tree fall"): return
 		check(get_nodes_in_group("fallen_trees").size()==1,"Only one falling trunk")
 		await create_timer(.3).timeout
+		check(_hears_one("tree_fall.wav"),"One tree recording, not a second crash on stump replication")
 	# Lose the last unreliable release packet. The client has stopped sending
 	# input; one click must not fire on through the ruin into the next house.
 	_fire(not returning)
@@ -174,6 +188,7 @@ func _visit(returning: bool) -> void:
 		if not await wait_for(func(): return world.get_node("LasTejeras/Botica/BoticaRuin").is_visible_in_tree() \
 				and world.war_damage.marks.is_empty(),5,"The pharmacy comes down on the next shot"): return
 		await create_timer(truck.INPUT_TIMEOUT+.15).timeout
+		check(_hears_one("building_collapse.wav"),"Only the new pharmacy collapse is audible")
 		check(truck.ammo==117,"A lost release does not spend a fourth round")
 	else:
 		if not await wait_for(func(): return world.war_damage.marks.size()==1 and truck.ammo==118,5,"Wall stopped the second shot"): return

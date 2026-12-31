@@ -52,13 +52,18 @@ func run() -> void:
 	if "--mix" in OS.get_cmdline_user_args():
 		check(AudioServer.get_driver_name()!="Dummy","Use an audio device for --mix")
 		_meter = AudioEffectCapture.new()
-		_meter.buffer_length = 2.
+		# Capture the entire collapse, not just its first two seconds.
+		_meter.buffer_length = 10.
 		AudioServer.add_bus_effect(0,_meter)
 	_pipelines = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION)
 	RenderingServer.frame_post_draw.connect(_sample)
 	await create_timer(2.).timeout
 	_report("intact")
 	await _fire(gun,LOWER,4)
+	var active := slots.filter(func(slot): return slot.is_processing())
+	check(not active.is_empty() and active.all(func(slot):
+		return slot._sound.stream.resource_path.ends_with("/shell_burst.wav")),
+		"Masonry takes shell bursts, not the sound of hitting armour")
 	await create_timer(3.3).timeout
 	_report("breach")
 	var first := _poses(LOWER)
@@ -180,9 +185,10 @@ func _report(phase: String) -> void:
 		var samples := _meter.get_buffer(_meter.get_frames_available())
 		var peak := 0.
 		for frame in samples:
-			peak = maxf(peak,frame.length_squared())
-		print("RUBBLE_MIX ",AudioServer.get_driver_name()," ",phase," frames=",samples.size()," peak=",sqrt(peak))
-		check(samples.size()>8192 and (phase=="intact" or peak>.0001),"Audible hits: "+phase)
+			peak = maxf(peak,maxf(absf(frame.x),absf(frame.y)))
+		print("RUBBLE_MIX ",AudioServer.get_driver_name()," ",phase," frames=",samples.size()," peak=",peak)
+		check(_meter.get_discarded_frames()==0 and samples.size()>8192 and (phase=="intact" or peak>.01 and peak<1.),
+			"Complete mix with audible hits and no clipping: "+phase)
 		_meter.clear_buffer()
 
 func _fire(gun: Truck, id: String, rounds: int) -> void:

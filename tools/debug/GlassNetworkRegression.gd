@@ -14,6 +14,10 @@ func _damage(world: Node) -> void:
 	world.war_damage = Damage.new()
 	world.war_damage.name = "WarDamage"
 	world.add_child(world.war_damage)
+	if not world.net.is_dedicated_server:
+		# Las Tejeras normally caches the ruins during loading. A cold GLB
+		# read on the shooter can age out the observer's RPC in this shared tree.
+		world.war_damage.rubble_mesh("Olmo")
 
 func _house(world: Node) -> void:
 	var h: Array = world._HOUSE_SHELL_LAYOUT[0]
@@ -31,6 +35,9 @@ func _open_bay(world: Node, live: bool) -> void:
 	check(world.war_damage.marks.is_empty() and world.has_node("Collapse")==live and bay.has_node("Mamposteria")
 		and world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),
 		"Replicated breach without stale scars or replay on "+world.name)
+	var report := world.get_node_or_null("Collapse/Report") as AudioStreamPlayer3D
+	check((report and report.stream.resource_path.ends_with("/wall_break.wav")) if live else not report,
+		"Loose bricks only for a live breach on "+world.name)
 
 func _block(world: Node) -> void:
 	var district := District.new()
@@ -167,6 +174,10 @@ func _exercise() -> void:
 	if not await until(func(): return witness.has_node("Ruin_house_1") and shooter.has_node("Ruin_house_1"),
 			"Both clients receive the collapse"):
 		return
+	for client in [shooter,witness]:
+		var reports: Array[Node] = client.find_children("Report","AudioStreamPlayer3D",true,false)
+		check(reports.filter(func(voice): return voice.stream.resource_path.ends_with("/building_collapse.wav")).size()==1,
+			"One roof crash, independent of the earlier breach on "+client.name)
 	check(host.debris.size()==2 and host.debris.get(BAY)==first and host.debris.has("house_1")
 		and not host.is_ruined(BAY),"Retiring a breached wall keeps its original scatter")
 	# The roof can come down before the first bricks have landed.

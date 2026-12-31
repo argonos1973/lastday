@@ -93,6 +93,7 @@ func _setup_gun(mount: Node3D) -> void:
 	_shell.hide()
 	add_child(_shell)
 	_sound = AudioStreamPlayer3D.new()
+	_sound.bus = DamageFX.strike_bus()
 	_sound.stream = load(CANNON_SOUND)
 	_sound.max_polyphony = 4
 	_sound.unit_size = 24.0

@@ -84,7 +84,8 @@ func _ready() -> void:
 	_light.light_energy = 0
 	add_child(_light)
 	_sound = AudioStreamPlayer3D.new()
-	_sound.stream = FX._recording(FX.SHELL)
+	_sound.bus = FX.strike_bus()
+	_sound.max_db = -3.
 	_sound.unit_size = 21.
 	_sound.max_distance = REACH
 	add_child(_sound)
@@ -117,7 +118,8 @@ func _ignite(point: Vector3, normal: Vector3, metal: bool, distance: float, age:
 	_age = age
 	_delay = distance/343.
 	_sound.stop()
-	_sound.volume_db = -6. if metal else -4.
+	_sound.stream = FX._recording(FX.ARMOUR if metal else FX.SHELL)
+	_sound.volume_db = -6. if metal else -7.
 	_sound.pitch_scale = (.99 if metal else .83)+.15*fposmod(point.z*.721,1.)
 	_end = maxf(_cloud.lifetime+.18,_delay+_sound.stream.get_length()/_sound.pitch_scale+.1)
 	set_process(true)

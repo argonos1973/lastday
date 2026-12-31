@@ -2,6 +2,7 @@ extends RefCounted
 ## What a cannon round does to the scenery. The authority resolves it once;
 ## clients only play the fall and draw the scars they receive.
 const Trees = preload("res://scripts/FlightTrees.gd")
+const FX = preload("res://scripts/HelicopterDamageFX.gd")
 const FELL_RADIUS := 2.2
 const SPLINTERS := [Vector3(1.0,.06,.3),Vector3(-.8,.06,-.6)]
 const LYING_SECONDS := 45.0
@@ -238,20 +239,38 @@ static func animate_fall(world: Node, root: Vector3, direction: Vector3) -> void
 	var lean := func(a: float) -> void:
 		if is_instance_valid(trunk):
 			trunk.transform = pivot*Transform3D(Basis(axis,a),Vector3.ZERO)*pivot.affine_inverse()*upright
-	var sound := AudioStreamPlayer3D.new()
-	sound.stream = load("res://assets/audio/tree_fall.wav")
-	sound.position = Vector3.ZERO
-	sound.unit_size = 16.0
-	sound.max_distance = 260.0
-	sound.pitch_scale = clampf(1.32-height*.028,.82,1.25)
-	world.add_child(sound)
-	sound.global_position = root+Vector3.UP*2
-	sound.play()
+	var seconds := clampf(.95+height*.075,1.1,2.1)
 	var fall := trunk.create_tween()
-	fall.tween_method(lean,0.0,angle,clampf(.95+height*.075,1.1,2.1)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	fall.tween_method(lean,0.0,angle,seconds).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_fall_sound(world,root+Vector3.UP*2,seconds,fall)
 	fall.tween_method(lean,angle,angle-.05,.12)
 	fall.tween_method(lean,angle-.05,angle,.16)
 	fall.tween_interval(LYING_SECONDS)
 	fall.tween_property(trunk,"position:y",trunk.position.y-1.6,4.0)
 	fall.tween_callback(trunk.queue_free)
+
+static func _fall_sound(world: Node, at: Vector3, seconds: float, fall: Tween) -> void:
+	var eye := world.get_viewport().get_camera_3d()
+	var distance := eye.global_position.distance_to(at) if eye else 0.
+	if distance >= 260.:
+		return
+	var small := seconds < 1.5
+	var sound := AudioStreamPlayer3D.new()
+	sound.bus = FX.strike_bus()
+	sound.stream = FX._recording(FX.SMALL_TREE if small else FX.TREE)
+	sound.unit_size = 16.
+	sound.max_distance = 260.
+	sound.max_db = -3.
+	# Match the recorded ground contact to the tween. A few milliseconds of
+	# spread keep identical neighbours in one blast from summing in phase.
+	var spread := lerpf(-.012,.012,float(hash(at)%1009)/1009.)
+	sound.pitch_scale = (1.29 if small else 1.76)/(seconds+spread)
+	world.add_child(sound)
+	sound.global_position = at
 	sound.finished.connect(sound.queue_free)
+	# A cold stump or log mesh can stall the frame past the sound's arrival.
+	var travel := distance/343.
+	sound.create_tween().tween_callback(func():
+		var late := maxf(0.,fall.get_total_elapsed_time()-travel)
+		sound.play(late*sound.pitch_scale)
+	).set_delay(travel)
