@@ -1,12 +1,12 @@
 extends RefCounted
-## Client lighting, wayfinding and narrow gauge. NorthSites installs the
+## Client wayfinding and narrow gauge. NorthSites installs the
 ## machinery and timber from the same drawings as the dedicated colliders.
 const Pass = preload("res://scripts/NorthPass.gd")
 const Caves = preload("res://scripts/SouthCaves.gd")
 const Camp = preload("res://scripts/MilitaryCamp.gd")
 const Lang = preload("res://scripts/GameLang.gd")
 const Sites = preload("res://scripts/FrontierSites.gd")
-const Lights = preload("res://scripts/MarineLights.gd")
+const GALLERY_LAYER := 1 << 15
 
 var _site: StaticBody3D
 var _batches := {}
@@ -68,14 +68,34 @@ func build(world, tiles: Array) -> void:
 	for room: Vector3 in Pass.ROOMS:
 		var hook := room+Vector3.UP*4.32
 		Sites.Art.place(_site,"PitChain",hook,0,112)
-		_lantern(hook,Color("a3e1ee") if room in Pass.LEVELS else Color("ffc27b"),12.0)
+		Sites.Art.place(_site,"PitLamp",hook,0,112)
 	for i in Pass.FACES.size():
 		var frame := Pass.vein_frame(i)
 		var bracket := Sites.Art.place(_site,"PitSurvey",frame.origin,frame.basis.get_euler().y,95)
 		Sites.lettering(bracket,"%s %02d"%[Lang.t("VETA","VEIN"),i+1],Vector3(0,2.41,.063),.18,0,62)
-		_lantern(frame*Vector3(0,2.82,1.14),Color("ffe2b9"),5.6)
+		Sites.Art.place(_site,"PitLamp",frame*Vector3(0,2.82,1.14),0,112)
 	for key: Array in _batches:
 		_batch(key[0],_batches[key])
+	_shelter_gallery(world.day_cycle)
+
+static func _sky_access_at(eye: Vector3) -> float:
+	if not Pass.inside_gallery(eye):
+		return 1.0
+	# The first 12 m are level; the tracks then descend out of daylight.
+	return 1.0 - smoothstep(.5,28.0,Pass.MOUTH.z-eye.z)
+
+func _shelter_gallery(cycle: DayNightCycle) -> void:
+	if cycle and cycle.sun:
+		cycle.sky_access_at = _sky_access_at
+		cycle.sun.light_cull_mask &= ~GALLERY_LAYER
+	# The short cloud shadow atlas ends partway down the ramp. Keep sunlight
+	# off the distant tunnel even when viewed from the sunlit entrance.
+	for part: GeometryInstance3D in _site.find_children("*","GeometryInstance3D",true,false):
+		if part is Label3D:
+			part.shaded = true
+		var bounds: AABB = part.global_transform * part.get_aabb()
+		if bounds.end.z < Pass.MOUTH.z-5 and bounds.end.y < Pass.MINE.y+5:
+			part.layers = GALLERY_LAYER
 
 func _headframe() -> void:
 	# The trees screen the lower shed. Mount the enamel signs on the
@@ -87,11 +107,7 @@ func _headframe() -> void:
 	side.scale = Vector3.ONE*1.78
 	Sites.lettering(front,"LA VETA",Vector3(0,0,.079),.45,0)
 	Sites.lettering(side,"%d m" % Pass.LEVELS[-1].y,Vector3(0,0,.079),.46,0)
-	var lamp := base+Vector3(-.4,12.62,3)
-	Sites.Art.place(_site,"PitLamp",lamp,0,125)
-	_site.add_child(Lights.flood(lamp,base+Vector3(0,14.4,0),8,4.8))
-	_site.add_child(Lights.flood(base+Vector3(0,4.04,2.6),base+Vector3.BACK*5,11,2.7))
-	_site.add_child(Lights.halo(base+Vector3(0,14.4,1.25),Lights.PORT,.22))
+	Sites.Art.place(_site,"PitLamp",base+Vector3(-.4,12.62,3),0,125)
 
 func _dress_drive(frames: Array[Transform3D], drive: int) -> void:
 	for i in frames.size():
@@ -103,7 +119,7 @@ func _dress_drive(frames: Array[Transform3D], drive: int) -> void:
 			cable.origin += cable.basis.z*.5+Vector3.UP*3.13
 			_instance("PitLines",cable)
 		if i%2==0:
-			_lantern(p+Vector3.UP*3.28,Color("ffba70"),9.4)
+			Sites.Art.place(_site,"PitLamp",p+Vector3.UP*3.28,0,112)
 		if drive>0:
 			if i==0:
 				_plate(frame,"%s %02d" % [Lang.t("FRENTE","FACE"),drive])
@@ -149,21 +165,6 @@ func _straight(a: Vector3, b: Vector3, overlap := .016) -> void:
 	var axis := Basis.looking_at(b-a).scaled_local(Vector3(1,1,a.distance_to(b)/count+overlap))
 	for i in count:
 		_instance("PitTrack",Transform3D(axis,a.lerp(b,(i+.5)/count)))
-
-func _lantern(p: Vector3, tint: Color, reach: float) -> void:
-	Sites.Art.place(_site,"PitLamp",p,0,112)
-	_site.add_child(Lights.halo(p,tint,.16))
-	var light := OmniLight3D.new()
-	light.position = p+Vector3.DOWN*.28
-	light.light_color = tint
-	light.light_energy = 2.15
-	light.light_specular = .42
-	light.omni_attenuation = .95
-	light.omni_range = reach
-	light.distance_fade_enabled = true
-	light.distance_fade_begin = 32
-	light.distance_fade_length = 12
-	_site.add_child(light)
 
 func _plate(frame: Transform3D, title: String) -> void:
 	for side in [-1,1]:

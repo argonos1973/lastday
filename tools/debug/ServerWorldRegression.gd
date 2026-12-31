@@ -80,7 +80,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/textures/sky/stars_j2000.webp", "assets/textures/sky/lroc_near_side.webp",
 			"addons/TCA_Weather_System/shaders/weather_system_sky.gdshader",
 			"assets/models/environment/airfields.glb",
-			"assets/models/environment/la_veta.glb",
+			"assets/models/environment/la_veta.glb", "scripts/NorthMineDetails.gd",
 			"assets/models/environment/village/las_tejeras.glb",
 			"assets/models/props/camo_apache.glb", "assets/models/props/camo_humvee.glb",
 			"assets/audio/tree_fall.wav", "assets/audio/building_collapse.wav", "assets/audio/pickaxe.wav",

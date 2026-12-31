@@ -29,10 +29,16 @@ static func _read_kit(file: String, finish: Material = null, glass: Material = n
 	for part: MeshInstance3D in kit.find_children("*","MeshInstance3D",true,false):
 		Heritage.share_maps(part.mesh)
 		_meshes[str(part.name)] = part.mesh
-		if not finish:
-			continue
 		for surface in part.mesh.get_surface_count():
 			var mat := part.get_active_material(surface) as StandardMaterial3D
+			if not finish:
+				# The mine GLB has luminous bulbs and unlit vein and winch scans.
+				if mat and (mat.emission_enabled or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED):
+					mat = mat.duplicate()
+					mat.emission_enabled = false
+					mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+					part.mesh.surface_set_material(surface,mat)
+				continue
 			# UV2 and vertex paint encode finishes on kit parts only. Never
 			# overwrite the photographed albedo, normals or glazing of a scan.
 			if mat.albedo_texture != null:
@@ -46,7 +52,7 @@ static func mesh(key: String) -> Mesh:
 	if key in ["AirFreight", "ApronFlood", "WindCone"]:
 		return Heritage.mesh("lince", key)
 	if not _meshes.has(key):
-		# The mine uses the original materials, including the lamp's untextured glass.
+		# The mine keeps its own materials instead of the apron finishes.
 		if key.begins_with("Pit") or key in ["OreTub", "OreChute", "VentStation"]:
 			_read_kit(MINE)
 		else:

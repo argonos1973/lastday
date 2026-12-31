@@ -66,6 +66,7 @@ func run() -> void:
 			"Valdebruma's old northern apron does not overlap column "+str(column))
 	check(world.has_node("NorthMine/Tejo") and world.has_node("NorthMineApron"),"Mine shell and landing marker are visible")
 	var mine := world.get_node("NorthMine")
+	check(mine.find_children("*","Light3D",true,false).is_empty(),"No powered lights at La Veta")
 	for model in ["PitHead","PitTrack","PitSet","PitLines","VentStation","PitWinch","PitChest","OreTub","OreChute"]:
 		check(mine.has_node(model),"Mine model: "+model)
 	if mine.has_node("PitTrack") and mine.has_node("OreTub") and mine.has_node("PitSet"):
@@ -563,6 +564,75 @@ func _mine_previews(world, camera: Camera3D, out: String) -> void:
 	world.day_cycle.time_of_day = 12
 	world.day_cycle._update_lighting()
 
+func _mine_brightness(out: String, label: String) -> float:
+	for i in 3:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if not out.is_empty():
+		image.save_png(out.path_join(label+".png"))
+	image.resize(128,72,Image.INTERPOLATE_BILINEAR)
+	var total := 0.0
+	for y in image.get_height():
+		for x in image.get_width():
+			total += image.get_pixel(x,y).get_luminance()
+	var mean := total/(image.get_width()*image.get_height())
+	print("MINE_LIGHT ",label," mean=",mean)
+	return mean
+
+func _mine_lighting(world: World, actor: Hiker, out: String) -> void:
+	world.day_cycle.fixed_time = true
+	world.day_cycle.time_of_day = 12
+	world.day_cycle._update_lighting()
+	actor.camera.make_current()
+	actor.inventory.items = [world._item_from_pickup(world.world_actions_by_id.north_mine_lamp)]
+	actor.equip_clothing(GameConst.HEADLAMP_ITEM_NAME)
+	# Follow the actual camera boom. Leave the HUD out of the pixel samples.
+	var yard := Pass.MOUTH+Vector3.BACK*6
+	var daylight := 0.0
+	for view in [["patio",yard],["umbral",Pass.MOUTH+Vector3(0,-1,-17)],
+			["nivel1",Pass.MINE+Pass.LEVELS[0]],["nivel3",Pass.MINE+Pass.LEVELS[2]],["regreso",yard]]:
+		actor.global_position = view[1]
+		world._north_landscape.follow(view[1],Vector3.ZERO)
+		await _drain_sectors(world._north_landscape._sectors)
+		await physics_frame
+		actor._update_walk_motion(.1,0)
+		var light := await _mine_brightness(out,"luz-"+view[0])
+		match view[0]:
+			"patio":
+				daylight = light
+				check(daylight>.08,"Natural light reaches the mine yard")
+			"umbral": check(light>.005 and light<daylight,"Daylight fades on the entrance ramp")
+			"regreso": check(absf(light-daylight)<.02,"Daylight returns on leaving the mine")
+			_: check(light<.005,"No daylight at "+view[0])
+	actor.global_position = Pass.MINE+Pass.LEVELS[1]+Vector3(0,0,-.8)
+	actor.rotation.y = PI*.5
+	await physics_frame
+	actor._update_walk_motion(.1,0)
+	actor._update_head_worn_items()
+	for period in ["dia","noche"]:
+		world.day_cycle.time_of_day = 12 if period=="dia" else 23
+		world.day_cycle._update_lighting()
+		var dark := await _mine_brightness(out,"sin-frontal-"+period)
+		actor.press(KEY_L)
+		var lit := await _mine_brightness(out,"frontal-"+period)
+		check(dark<.005 and lit>dark+.015 and actor.flashlight.visible,"L lights the second level: "+period)
+		actor.press(KEY_L)
+	actor.unequip_clothing(GameConst.HEADLAMP_ITEM_NAME)
+	actor.inventory.items = [Item.create("Antorcha","tool_torch",.3),Item.create("Cerillas","tool_matches",.05)]
+	actor._select_held_item(0)
+	actor.press(KEY_L)
+	check(await _mine_brightness(out,"antorcha")>.02 and actor.torch_light.visible,"Torch lights the gallery")
+	actor.press(KEY_L)
+	world.day_cycle.time_of_day = 12
+	world.day_cycle.lightning_intensity = 1
+	world.day_cycle.weather_fog_density = .02
+	world.day_cycle._update_lighting()
+	check(await _mine_brightness(out,"tormenta")<.005,"No lightning or sky fog under rock after extinguishing the torch")
+	world.day_cycle.lightning_intensity = 0
+	world.day_cycle.weather_fog_density = 0
+	world.day_cycle._update_lighting()
+
 func _mine_action(world: World, lens: Camera3D, out: String) -> void:
 	for i in Pass.FACES.size():
 		var vein: WorldAction = world.world_actions_by_id.get("north_mine_vein_%d"%(i+1))
@@ -579,9 +649,12 @@ func _mine_action(world: World, lens: Camera3D, out: String) -> void:
 	actor.set_physics_process(false)
 	actor.set_process_input(false)
 	actor.stats.set_process(false)
+	await _mine_lighting(world,actor,out)
 	actor.global_transform = frame.translated_local(Vector3(0,-.02,1.56))
 	actor.inventory.items = [world._item_from_pickup(world.world_actions_by_id.north_mine_pick)]
 	actor._select_held_item(0)
+	actor.equip_clothing(GameConst.HEADLAMP_ITEM_NAME)
+	actor.press(KEY_L)
 	world._create_audio()
 	world._create_hud()
 	actor.camera.make_current()

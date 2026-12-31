@@ -16,6 +16,7 @@ var weather_cloud_cover := 0.0
 var weather_fog_density := 0.0
 var lightning_intensity := 0.0
 var world_environment: WorldEnvironment
+var sky_access_at: Callable
 var sky_position := Astronomy.new()
 var star_visibility := 0.0
 var moon_visibility := 0.0
@@ -28,6 +29,10 @@ var _lighting_update_accum := 999.0
 var _sunrise := 6.0
 var _sunset := 21.0
 var _solar_noon := 13.5
+var _sky_access := 1.0
+var _direct_energy := 0.0
+var _ambient_energy := 0.0
+var _fog_density := 0.0
 
 func _ready() -> void:
 	_network = get_node_or_null("/root/NetworkManager")
@@ -63,6 +68,10 @@ func _sync_clock(unix: float) -> void:
 func _process(delta: float) -> void:
 	_lighting_update_accum += delta
 	if _lighting_update_accum < GameConst.LIGHTING_UPDATE_INTERVAL:
+		if sun and sky_access_at.is_valid():
+			var access := _camera_sky_access()
+			if _sky_access != access:
+				_apply_sky_access(access)
 		return
 	_lighting_update_accum = 0.0
 	if not fixed_time:
@@ -152,6 +161,26 @@ func skip_to_morning() -> void:
 	_update_lighting()
 	time_changed.emit()
 
+func _camera_sky_access() -> float:
+	if not sky_access_at.is_valid() or not is_inside_tree():
+		return 1.0
+	var camera := get_viewport().get_camera_3d()
+	return sky_access_at.call(camera.global_position) if camera else 1.0
+
+# The yard stays visible up the ramp after the diffuse light has faded.
+# Do not darken player lights or resample the sky every time the camera moves.
+func _apply_sky_access(access: float) -> void:
+	_sky_access = access
+	sun.light_energy = _direct_energy * access
+	sun.shadow_enabled = sun.light_energy > .002 and sun.basis.z.y > 0.0
+	if world_environment == null or world_environment.environment == null:
+		return
+	var env := world_environment.environment
+	var diffuse := access * access * access
+	env.ambient_light_energy = _ambient_energy * diffuse
+	env.background_energy_multiplier = access
+	env.fog_density = _fog_density * diffuse
+
 func _update_lighting() -> void:
 	sky_position.update(_zero_utc+time_of_day*3600.0)
 	var elevation := sky_position.sun_altitude
@@ -178,23 +207,23 @@ func _update_lighting() -> void:
 	if moonlight > 0.0:
 		sun.basis = Basis.looking_at(-sky_position.moon_direction)
 		sun.light_color = Color(.72,.82,1.0)
-		sun.light_energy = .052*moonlight
+		_direct_energy = .052*moonlight
 	else:
 		sun.basis = Basis.looking_at(-sky_position.sun_direction)
 		sun.light_color = tint
-		sun.light_energy = solar*lerpf(.30,1.45,sun_height)*(1.0-darkness)
-	sun.shadow_enabled = sun.light_energy > .002 and sun.basis.z.y > 0.0
+		_direct_energy = solar*lerpf(.30,1.45,sun_height)*(1.0-darkness)
+	var twilight := smoothstep(-14,-1,elevation)*(1.0-smoothstep(0,10,elevation))
+	var ambient := .15 + .09*moonlight + .10*twilight
+	_ambient_energy = lerpf(ambient,lerpf(.40,.53,cloud),day_amount)*(1.0-darkness*.6)+lightning_intensity
+	_fog_density = maxf(weather_fog_density,lerpf(.00004,.00025,day_amount))
+	_apply_sky_access(_camera_sky_access())
 	if world_environment == null or world_environment.environment == null:
 		return
 	var env := world_environment.environment
-	var twilight := smoothstep(-14,-1,elevation)*(1.0-smoothstep(0,10,elevation))
 	var night_ambient := Color(.22,.29,.41).lerp(Color(.31,.39,.52),moonlight)
 	env.ambient_light_color = night_ambient.lerp(Color(.72,.81,.94).lerp(Color(.88,.89,.91),cloud),day_amount)
-	var ambient := .15 + .09*moonlight + .10*twilight
-	env.ambient_light_energy = lerpf(ambient,lerpf(.40,.53,cloud),day_amount)*(1.0-darkness*.6)+lightning_intensity
 	var night_fog := Color(.042,.067,.105).lerp(Color(.11,.16,.22),moonlight)
 	env.fog_light_color = night_fog.lerp(Color(.62,.70,.74).lerp(Color(.78,.61,.47),golden_hour*.35),day_amount)
-	env.fog_density = maxf(weather_fog_density,lerpf(.00004,.00025,day_amount))
 	env.fog_enabled = true
 	env.volumetric_fog_enabled = false
 	if not env.sky or not env.sky.sky_material is ShaderMaterial:
