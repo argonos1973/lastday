@@ -94,6 +94,7 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/audio/helicopter_impact.wav", "assets/animations/third_person_animations.res",
 			"assets/models/environment/northwest/massif.res", "assets/models/environment/mountains/meshes.res",
 			"assets/models/environment/west_landmarks.glb", "assets/models/environment/west_surface.res",
+			"assets/models/environment/heritage/presa.glb", "shaders/west_spillway.gdshader",
 			"assets/models/environment/north_surface.res", "assets/models/environment/north_coast_surface.res",
 			"assets/models/environment/south_surface.res",
 			"assets/models/environment/pines/alpine_pines.glb",

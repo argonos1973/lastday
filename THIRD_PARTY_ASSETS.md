@@ -191,6 +191,47 @@ provided the [tape](https://polyhaven.com/a/medical_tape),
 [plastic crate](https://polyhaven.com/a/plastic_crate_01) and
 [cardboard box](https://polyhaven.com/a/cardboard_box_01).
 
+### Valdebruma dam
+
+The editable dam is `tools/blender/sources/heritage/presa.blend`. Run
+`tools/blender/export_heritage.py` on that scene to export `presa.glb`.
+`Dam`, `DamTrim` and `Spillway` share the crest datum. `Sluice` is relative
+to the moving top edge of either lock gate. The collision survey remains in
+`west_landmarks_physics.glb`; the art is not a replacement for that survey.
+
+The following [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+models were cropped, simplified, resized and reworked for this installation.
+Attribution is also packed with the Blender collections and GLB nodes.
+
+| Original | Creator | Adaptation |
+| --- | --- | --- |
+| [Gravity Dam](https://sketchfab.com/3d-models/gravity-dam-d761a8b4ee184839912d41aefe6f096d) | [USACE Sacramento District](https://sketchfab.com/usacesacramento) | Radial gates refitted and repainted for six bays |
+| [Eastern Arch - Avon Dam, Avon, New South Wales](https://sketchfab.com/3d-models/eastern-arch-avon-dam-avon-new-south-wales-5030d8ce07c94496a887c3bafed9f32a) | [Will Andrews](https://sketchfab.com/wandrews) | Scanned pier section on the two control houses |
+| [SLJ-900](https://sketchfab.com/3d-models/slj-900-b31584b03f9b440e9782c2ac94e97100) | [Se_Oscar_Ya](https://sketchfab.com/Se_Oscar_Ya) | Girder and lifting hardware, without the transporter |
+| [Day 123: Crane Hook](https://sketchfab.com/3d-models/day-123-crane-hook-c3cf47927a604b2c89c6fec3c9ae7eb8) | [alexdelker](https://sketchfab.com/alexdelker) | Hook separated from the chain and rehung |
+| [Ladder, Railing and Flood Light Set Up](https://sketchfab.com/3d-models/ladder-railing-and-flood-light-set-up-c75451c06c09431b908790bce04d329d) | [DudleyLong](https://sketchfab.com/DudleyLong) | Gantry access ladder and safety cage |
+| [Electrical cabinet](https://sketchfab.com/3d-models/electrical-cabinet-e25417f2da1e4308ba4fcd3eda740b33) | [pinokio21](https://sketchfab.com/pinokio21) | Isolation switches |
+
+[Poly Haven (CC0)](https://polyhaven.com/license):
+[Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade),
+[Industrial Wall Lamp](https://polyhaven.com/a/industrial_wall_lamp),
+[Modular Industrial Pipes 01](https://polyhaven.com/a/modular_industrial_pipes_01),
+[Concrete Layers](https://polyhaven.com/a/concrete_layers),
+[Concrete Layers 02](https://polyhaven.com/a/concrete_layers_02),
+[Concrete Wall 006](https://polyhaven.com/a/concrete_wall_006),
+[Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007),
+[Wet Mossy Concrete Wall](https://polyhaven.com/a/wet_mossy_concrete_wall),
+[Dirty Concrete](https://polyhaven.com/a/dirty_concrete),
+[Wood Textured Concrete](https://polyhaven.com/a/wood_textured_concrete),
+[Asphalt 02](https://polyhaven.com/a/asphalt_02),
+[Asphalt 06](https://polyhaven.com/a/asphalt_06),
+[Worn Asphalt](https://polyhaven.com/a/worn_asphalt),
+[Gravel Ground 01](https://polyhaven.com/a/gravel_ground_01), Green Metal Rust,
+Metal Plate 02, Rusty Painted Metal and Rusty Metal Sheet (linked below).
+The three spillway masks are different crops of
+[Waterfalls, rapids, nature, and spray](https://www.goodfreephotos.com/public-domain-images/waterfalls-rapids-nature-and-spray.jpg.php)
+by Fabian Löffelmann (GoodFreePhotos, CC0).
+
 ### Vegetable beds and orchards
 
 `tools/blender/sources/heritage/huerta.blend` holds the tilled bed, five

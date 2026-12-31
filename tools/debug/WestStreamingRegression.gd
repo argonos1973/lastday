@@ -26,6 +26,7 @@ func run() -> void:
 	await _river_join()
 	await _apron_flight()
 	_mushroom_cycle()
+	await _dam()
 	var key := sectors.world_to_chunk_coords(West.MILL)
 	var next := key + Vector2i.LEFT * (sectors.preload_radius+1)
 	var stands: Dictionary = world.west_terrain.trees[key]
@@ -80,6 +81,30 @@ func run() -> void:
 	await process_frame
 	print("WEST_STREAM_ERRORS=", failures)
 	quit(int(failures != 0))
+
+func _dam() -> void:
+	sectors.update_player_positions([West.DAM])
+	await _drain()
+	var trim: Array = world.find_children("DamTrim*", "MeshInstance3D", true, false)
+	check(trim.size() == 1 and trim[0].global_position.is_equal_approx(West.DAM), "Dam fittings lost their crest origin")
+	var spill := world.get_node("Valdebruma/Dam/Spillway") as MeshInstance3D
+	var chamber: Sites.Lock = world.west_lock
+	var state := chamber.save_state()
+	# Leave while the chamber is filling. Only the close fittings may unload.
+	chamber.restore_state({"phase":chamber.STROKE*.5,"high":true})
+	sectors.update_player_positions([])
+	await _drain()
+	check(world.find_children("DamTrim*", "MeshInstance3D", true, false).is_empty(), "Dam fittings survived eviction")
+	check(is_instance_valid(spill) and spill.is_visible_in_tree() and spill.global_position.is_equal_approx(West.DAM),
+		"Spillway missing from the distant dam")
+	for phase in [chamber.STROKE*.5, chamber.STROKE, 0.0]:
+		chamber.restore_state({"phase":phase})
+		check(is_equal_approx(chamber.surface.global_position.y, chamber.level), "Chamber surface left its waterline")
+		for gate: StaticBody3D in [chamber.lower, chamber.upper]:
+			var panel := gate.get_node_or_null("Sluice") as MeshInstance3D
+			check(panel != null and panel.is_visible_in_tree() and panel.global_transform.is_equal_approx(gate.global_transform)
+				and absf(panel.get_aabb().end.y) < .01, "Visible lock gate must follow the moving collision: " + str(gate.name))
+	chamber.restore_state(state)
 
 func _apron_detail() -> void:
 	var state: int = world._world_rng.state
@@ -263,7 +288,9 @@ func _river_join() -> void:
 			if absf(p.x-mouth.x) > 32:
 				continue
 			banks[int(p.x > mouth.x)] += 1
-			if absf(p.y - world._get_ground_height(p)) > .02 or world.get_river_depth_at(p) > .02:
+			# East of the seam the rendered bank tapers below the walking surface.
+			var ground: float = world._cover_surface_y(p) if p.x > mouth.x else world._get_ground_height(p)
+			if absf(p.y - ground) > .02 or world.get_river_depth_at(p) > .02:
 				bad += 1
 	print("WEST join vertices=",matched," bed_gap=",gap," bank_roots=",banks," misplaced=",bad)
 	check(banks.min() > 0 and bad == 0, "Dry, grounded plants on both sides of the survey edge")

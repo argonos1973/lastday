@@ -32,6 +32,7 @@ var _edge := Vector2i.ZERO
 
 func install(world, layout: Array) -> void:
 	Heritage.request("valle")
+	Heritage.request("presa")
 	name = "Valdebruma"
 	world.add_child(self)
 	_terrain = world.west_terrain
@@ -185,7 +186,11 @@ func _landmarks(layout: Array) -> void:
 		shell.transform = xf
 		var trim: Mesh
 		var finish: Material
-		if label in BUILDINGS:
+		if label == "Dam":
+			shell.mesh = Heritage.mesh("presa",label)
+			trim = Heritage.mesh("presa","DamTrim")
+			_spillway(shell)
+		elif label in BUILDINGS:
 			shell.mesh = Heritage.mesh("valle",label)
 			trim = Heritage.mesh("valle",label+"Trim")
 		else:
@@ -213,11 +218,20 @@ func _landmarks(layout: Array) -> void:
 			_trim.get_or_add(key,[]).append([xf,trim,label+"Trim",finish])
 	var lock = get_parent().west_lock
 	for gate: StaticBody3D in [lock.lower,lock.upper]:
-		var panel := MeshInstance3D.new()
-		panel.mesh = source.get_node("Sluice").mesh
-		panel.material_override = _masonry
-		gate.add_child(panel)
+		Heritage.place(gate,"presa","Sluice")
 	source.free()
+
+func _spillway(dam: MeshInstance3D) -> void:
+	# Both chutes share an animated photographic atlas. The lock and the
+	# navigable pools keep their own levels and water material.
+	var flow := Heritage.place(dam,"presa","Spillway")
+	var atlas := flow.mesh.surface_get_material(0) as BaseMaterial3D
+	var material := ShaderMaterial.new()
+	material.shader = load("res://shaders/west_spillway.gdshader")
+	material.set_shader_parameter("rapids",atlas.albedo_texture)
+	material.render_priority = 1
+	flow.material_override = material
+	flow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func follow(pos: Vector3, velocity: Vector3) -> void:
 	_focus = pos

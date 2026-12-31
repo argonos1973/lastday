@@ -52,6 +52,15 @@ python3 tools/web/generate_coast_map_features.py
 
 Keep `west_terrain.res`, `west_surface.res`, `west_landmarks.glb` and
 `west_landmarks_physics.glb` together in `assets/models/environment`.
+The client replaces the old dam and both lock panels with the fixed
+`heritage/presa.glb`. Edit `tools/blender/sources/heritage/presa.blend`
+and export with `tools/blender/export_heritage.py`, not the valley bake.
+Keep `Dam`, `DamTrim` and `Spillway` relative to `WestTerrain.DAM` and
+`Sluice` relative to the moving gate top. The spillway UVs separate the
+chutes (U 0-1) from spray (U 2-3); neither changes the navigable water.
+Check `WestValleyPreview` views `compuertas`, `caseta`, `aliviadero` and
+`barca-esclusa` and run `WestStreamingRegression` after a reimport.
+
 If the mainland forest models change, rebuild `west_crowns.png` from those
 models with `godot --path . --rendering-method gl_compatibility --script
 tools/debug/BakeAlpineCrowns.gd -- --west`, then import the atlas. Omit
