@@ -72,6 +72,15 @@ func run() -> void:
 	root.add_child(world)
 	current_scene = world
 	var pos := Vector3(37.0, 0.0, -41.0)
+	var patch := Vector3(0, .02, 140)
+	world.slope = .22
+	check(world._farm_placement_error(patch).is_empty(), "gentle soil can support the entire frame")
+	world.slope = .65
+	check(not world._farm_placement_error(patch).is_empty(), "steep ground cannot support the frame")
+	world.slope = 0.0
+	world._built_shelters.append({"id":"garden_hut", "pos":[1, 0, 140]})
+	check(not world._farm_placement_error(patch).is_empty(), "a restored shelter occupies the soil")
+	world._built_shelters.clear()
 
 	# Planting a dropped seed creates a farm_plot world action in "planted" state.
 	var crop_id := world._plant_crop(pos)

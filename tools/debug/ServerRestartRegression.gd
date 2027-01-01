@@ -311,8 +311,11 @@ func run() -> void:
 	var fig := world.orchard_id
 	check(world._harvest_fruit(fig) and not world._harvest_fruit(fig), "the mill fig tree has only one ripe crop")
 	var ripe_at: float = world.world_actions_by_id[fig].get_meta("fruit_ready_time")
-	var sowing := Vector3(74, .12, 1038)
-	var bed_id := world._plant_crop(sowing, "planted", 210.0)
+	var sowing := Vector3(-1850, 23.02, 211)
+	var bed_id := world._crop_id_for_pos(sowing)
+	world._track_dropped_item({"id":"seed_mill", "name":"Semillas", "type":"seed", "pos":sowing, "qty":1})
+	check(world._sow_bed(world.world_actions_by_id.seed_mill), "Sow on the western survey by the sawmill")
+	world._planted_crops.back().growth = 210.0
 	check(world._net_world_action_completed("", [], "crop_watered", sowing), "water before shutdown")
 	var wet_until: float = world._planted_crops.back().watered_until
 	# Disconnect immediately after putting the half can into a map-generated
@@ -367,6 +370,8 @@ func run() -> void:
 	check(restarted.preloaded and restarted._server_saved_players.get("cid_x", {}).get("health") == 83,
 		"offline player survives final save and restart")
 	check(restarted._planted_crops.size() == 1 and restarted._planted_crops[0].id == bed_id
+		and restarted._entry_position(restarted._planted_crops[0]).is_equal_approx(sowing)
+		and restarted.is_action_depleted("seed_mill") and not restarted.world_actions_by_id.has("seed_mill")
 		and restarted._planted_crops[0].growth >= 210.0 and not restarted.world_actions_by_id.has(bed_id)
 		and absf(restarted._planted_crops[0].watered_until - wet_until) < .001
 		and restarted._net_world_action_completed("", [], "crop_harvested", sowing)

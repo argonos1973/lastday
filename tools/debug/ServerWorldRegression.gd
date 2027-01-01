@@ -38,6 +38,30 @@ func check_ground_fleet(world: World) -> void:
 	check(city_cars == {"jeep_2": Vector2(-1.5, 648.5), "senda_1": Vector2(111, 784)},
 		"Only the northern Jeep and workshop Senda start in Ciudad: " + str(city_cars))
 
+func check_garden_soil(world: World) -> void:
+	# Include open yards deliberately kept bare by the wild vegetation passes.
+	for xz: Vector2 in [Vector2(-50,42), Vector2(32,728), Vector2(74,1038), Vector2(-510,-1218),
+			Vector2(444,-1280), Vector2(-1850,211), Vector2(-4499,557), Vector2(240,1990),
+			Vector2(-1456,2484), Vector2(-1276,3424), Vector2(-2612,4114), Vector2(312,4708), Vector2(782,650)]:
+		var p := Vector3(xz.x, 0, xz.y)
+		p.y = world._placement_ground_y(p) + .02
+		var error := world._farm_placement_error(p)
+		check(error.is_empty(), "Open garden soil at %s: %s" % [p, error])
+	for p: Vector3 in [world.RiverCourse.LAKE, Vector3(-552,0,-1135), Vector3(670,0,405),
+			Vector3(-25,0,-18), Vector3(9,0,680), world.SouthRoutes.PRAIRIE,
+			world.SouthRoutes.RUNWAY, world.SouthRoutes.GRASS_RUNWAY, world.SouthRoutes.GRASS_STAND,
+			world.WestTerrain.DAM, world.NorthPass.MINE, world.fuel_sites.taller, Vector3(801,4.2,680)]:
+		p.y = world._placement_ground_y(p) + .02
+		check(not world._farm_placement_error(p).is_empty(), "Water, buildings and roads reject crops at " + str(p))
+	var at := Vector3(-1276, 6.42, 3424)
+	check(not world._farm_placement_error(at + Vector3.UP * 3).is_empty(), "Roof height is not garden soil")
+	world._track_dropped_item({"id":"garden_pouch", "name":"Semillas", "type":"resource", "pos":at, "qty":3})
+	var pouch: WorldAction = world.world_actions_by_id.garden_pouch
+	check(world._sow_bed(pouch) and not world._sow_bed(pouch) and pouch.get_meta("item_quantity") == 2
+		and world._world_state_drops().any(func(d): return d.id == "garden_pouch" and d.qty == 2)
+		and not world._farm_placement_error(at + Vector3(1.8,0,1.8)).is_empty(),
+		"One seed spent in Junquera, no overlap even at a corner or on replay")
+
 func check_presentation(world: World, phase: String) -> void:
 	var visuals := world.find_children("*", "VisualInstance3D", true, false)
 	var sounds := world.find_children("*", "AudioStreamPlayer3D", true, false)
@@ -171,6 +195,7 @@ func run() -> void:
 				check(world._tree_entries_by_id.get(tree.id, {}).get("pos") == tree.pos, "Tree lost ownership of its ID")
 	check(world.helicopters.size() == 7 and world.helicopters.has("cessna_1"), "Missing aircraft")
 	check_ground_fleet(world)
+	check_garden_soil(world)
 	var crop := world._plant_crop(Vector3(74,.1,1038), "ready", 450.0)
 	check(not crop.is_empty() and world._planted_crops.back().id == crop
 		and not world.world_actions_by_id.has(crop) and not world.Heritage._kits.has("huerta"),

@@ -589,19 +589,81 @@ func check_shared_bed(main: TestMain, client: TestMain, observer: TestMain) -> v
 	var seed := ground.position + Vector3.UP * .06
 	farmer.position = seed + Vector3.BACK
 	main.server_proxies[peer].position = farmer.position
+	var planter := Fixtures.TestPlayer.new()
+	client.add_child(planter)
+	client.player = planter
+	planter.position = farmer.position
+	var hoe: Item = planter.inventory.store_item(Item.create("Azada", "tool_hoe", .9))
+	planter.equip_item_by_name("Azada")
+	var pouch := "seeds_slope"
+	for view in [main, client, observer]:
+		view._net_item_dropped(pouch, "Semillas", "seed", .02, 1, 0., seed)
+	var id := main._crop_id_for_pos(seed)
+	var action: WorldAction = client.world_actions_by_id[pouch]
+	check(not main._net_world_action_completed(pouch, [], "planted_crop", seed, peer)
+		and not main._net_world_action_completed("", [], "planted_crop", seed, peer),
+		"clients cannot choose a plot position or bypass the sowing claim")
+	# Start with clear soil. The neighbour builds a real fire pit during the dig.
+	var builder := Fixtures.TestPlayer.new()
+	observer.add_child(builder)
+	observer.player = builder
+	builder.position = seed + Vector3.LEFT * 2
+	main.server_proxies[other].position = builder.position
+	builder.inventory.items = [Item.create("Tronco", "resource", 1, 2), Item.create("Palo", "resource", .3)]
+	var digging := [false]
+	planter.notice.connect(func(_text): digging[0] = true, CONNECT_ONE_SHOT)
+	client.handle_world_action(action, planter)
+	check(await wait_for(func(): return digging[0] and main._pickup_claims.get(pouch) == peer)
+		and await observer.request_campfire_build(seed + Vector3.LEFT, false)
+		and await wait_for(func(): return not client._built_campfires.is_empty() and not observer._built_campfires.is_empty())
+		and planter._interact_busy and builder.inventory.items.is_empty(),
+		"a second player builds a campfire while the first is digging")
+	check(await wait_for(func(): return not planter._interact_busy and not main._pickup_claims.has(pouch), 8000)
+		and not action.depleted and not main.is_action_depleted(pouch) and hoe.durability == 100.0
+		and main._planted_crops.is_empty() and client._planted_crops.is_empty() and observer._planted_crops.is_empty(),
+		"rejected placement keeps the seeds and tool intact on both peers")
+	observer.player = null
+	builder.free()
 	main.server_proxies[other].position = seed + Vector3.RIGHT * 30
-	var id := client._plant_crop(seed)
-	var plot: WorldAction = client.world_actions_by_id[id]
-	check(client._crop_id_for_pos(plot.position) != id, "interaction point is below the original seed pouch")
+	if not main._built_campfires.is_empty():
+		var pit_id: String = main._built_campfires.back().id
+		for view in [main, client, observer]:
+			view._remove_burnt_pit(pit_id)
+			view.world_actions_by_id[pit_id].queue_free()
+			view.world_actions_by_id.erase(pit_id)
+	client.handle_world_action(action, planter)
+	check(await wait_for(func(): return main._pickup_claims.get(pouch) == peer), "fresh claim after rejected sow")
+	main.server_proxies[peer].position = seed + Vector3.RIGHT * 6
+	check(await wait_for(func(): return not planter._interact_busy and not main._pickup_claims.has(pouch), 8000)
+		and not action.depleted and not main.is_action_depleted(pouch) and hoe.durability == 100.0
+		and main._planted_crops.is_empty(), "server rechecks the farmer's reach before spending the seed")
+	main.server_proxies[peer].position = planter.position
 	observer._world_resources_ready = false
-	client.net.world_action_completed.rpc_id(1, "seeds_slope", [], "planted_crop", seed)
+	client.handle_world_action(action, planter)
+	check(await wait_for(func(): return main._pickup_claims.get(pouch) == peer)
+		and not main._request_tool_harvest(peer, pouch) and not main._request_tool_harvest(other, pouch),
+		"holding the hoe cannot skip the four seconds or steal another player's claim")
+	check(await wait_for(func(): return not planter._interact_busy and not main._pickup_claims.has(pouch), 8000)
+		and main.is_action_depleted(pouch) and action.depleted and main._planted_crops.size() == 1
+		and not main.world_actions_by_id.has(id) and client.world_actions_by_id.has(id)
+		and not main._dropped_items.any(func(drop): return drop.id == pouch)
+		and is_equal_approx(hoe.durability, 98.2)
+		and is_equal_approx(main.server_proxies[peer].get_meta("saved_inventory")[0].durability, hoe.durability),
+		"one successful sow consumes the pouch and saves the same wear before the next inventory sync")
+	client.player = null
+	var plot: WorldAction = client.world_actions_by_id.get(id)
+	if not plot:
+		quit(1)
+		return
+	check(client._crop_id_for_pos(plot.position) != id, "interaction point is below the original seed pouch")
 	await client.handle_world_action(plot, farmer)
 	check(await wait_for(func(): return observer.net._buffered_regrowth_events.size() == 2),
 		"planting and watering queue in order while the neighbour loads")
 	observer._world_resources_ready = true
 	observer.net.flush_regrowth_events(observer)
 	var remote: WorldAction = observer.world_actions_by_id.get(id)
-	check(remote != null and remote.is_crop_watered() and main._planted_crops.back().watered_until > Time.get_unix_time_from_system(),
+	check(remote != null and remote.is_crop_watered() and not observer.world_actions_by_id.has(pouch)
+		and main._planted_crops.back().watered_until > Time.get_unix_time_from_system(),
 		"water reaches the original server plot and the loaded neighbour")
 	var visitor := TestMain.new()
 	root.add_child(visitor)
@@ -627,6 +689,39 @@ func check_shared_bed(main: TestMain, client: TestMain, observer: TestMain) -> v
 		"one harvest empties the bed and clears the water timer for both players")
 	for view in [main, client, observer]:
 		view._remove_crop(id)
+	# A partly used bag stays on the ground. Unlike the old vegetation rule,
+	# the server and the two clients must all allow the western survey.
+	var at := Vector3(-1850, 23.02, 211)
+	var stack := "mill_seeds"
+	var west: West = load(West.FILE)
+	var views := [main, client, observer]
+	var previous := views.map(func(view): return view.west_terrain)
+	for view in views:
+		view.west_terrain = west
+		view._net_item_dropped(stack, "Semillas", "resource", .05, 3, 0., at)
+	planter.position = at + Vector3.BACK
+	main.server_proxies[peer].position = planter.position
+	client.player = planter
+	await client.handle_world_action(client.world_actions_by_id[stack], planter)
+	var matches := func(v) -> bool:
+		return v._planted_crops.size() == 1 and v.world_actions_by_id.has(stack) \
+			and v.world_actions_by_id[stack].get_meta("item_quantity") == 2
+	check(await wait_for(func(): return views.all(matches))
+		and main._planted_crops[0].id == main._crop_id_for_pos(at)
+		and main._world_state_drops().any(func(d): return d.id == stack and d.qty == 2)
+		and is_equal_approx(hoe.durability, 96.4),
+		"the sawmill bed and two remaining seeds agree on both clients and the next snapshot")
+	main.server_proxies[other].position = at + Vector3.LEFT
+	check(not main._claim_world_pickup(stack, other, 3) and main._claim_world_pickup(stack, other, 2),
+		"a neighbour cannot pick up the original stack after one seed was planted")
+	main._pickup_claims.erase(stack)
+	main._pickup_claim_until.erase(stack)
+	for i in views.size():
+		views[i]._remove_crop(main._crop_id_for_pos(at))
+		views[i]._net_item_picked_up(stack)
+		views[i].west_terrain = previous[i]
+	client.player = null
+	planter.free()
 	main.server_proxies[peer].position = Vector3.ZERO
 	main.server_proxies[other].position = Vector3.ZERO
 	main.net.is_dedicated_server = dedicated
@@ -1633,7 +1728,7 @@ func run() -> void:
 	check(main._claim_world_pickup("treeX", bid), "expired claim can be re-taken by another peer")
 	check(main._net_world_action_completed("treeX", [], "", Vector3.ZERO, bid), "new claim owner may complete its reserved action")
 	# Tipos consumibles/de construccion recien cubiertos por el claim.
-	for t in ["pick_fruit", "fell_tree", "fell_bush", "cut_log", "build_cabin", "shelter", "farm_plot"]:
+	for t in ["pick_fruit", "fell_tree", "fell_bush", "cut_log", "build_cabin", "shelter", "plant_seeds", "farm_plot"]:
 		var wa := WorldAction.new()
 		wa.action_type = t
 		check(main._pickup_needs_claim(wa), "claim covers %s" % t)

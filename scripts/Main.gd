@@ -160,6 +160,9 @@ const FRUIT_REGROW_SECONDS := 300.0
 const FORAGE_FOOD := ["Naranja", "Higo", "Seta amanita"]
 const AXE_LOG_OFFSETS := [Vector3(1.0, .06, .3), Vector3(1.5, .06, -.2), Vector3(.5, .06, .8), Vector3(2.0, .06, .1)]
 const HARVEST_WEAR := 10.0
+const SOW_WEAR := 4.0
+const SOW_SECONDS := 4.0
+const FARM_WIDTH := 1.9
 const STONES_PER_VEIN := 4
 const WORK_MOVE_LIMIT := .4
 var _mushroom_regrow: Dictionary = {}
@@ -11527,7 +11530,7 @@ static func _held_harvest_entry(proxy: Node3D) -> Dictionary:
 		return {}
 	var items: Array = proxy.get_meta("saved_inventory", [])
 	var index := int(proxy.get_meta("saved_held_idx", -1))
-	# Both tools live in the inventory, not in an external rifle slot.
+	# Work tools live in the inventory, not in an external rifle slot.
 	if index < 0 or index >= items.size() or not items[index] is Dictionary \
 			or items[index].get("name") != proxy.get_meta("saved_held_item", ""):
 		return {}
@@ -11535,8 +11538,10 @@ static func _held_harvest_entry(proxy: Node3D) -> Dictionary:
 
 func _request_tool_harvest(sender: int, id: String) -> bool:
 	var mining := id.begins_with(NorthSites.VEIN_PREFIX)
+	var seed_action := world_actions_by_id.get(id) as WorldAction
+	var sowing := is_instance_valid(seed_action) and seed_action.action_type == "plant_seeds"
 	var remaining := int(_pickup_claim_until.get(id, 0)) - Time.get_ticks_msec()
-	if not (mining or id.begins_with("fell_tree_")) or _pickup_claims.get(id) != sender \
+	if not (mining or sowing or id.begins_with("fell_tree_")) or _pickup_claims.get(id) != sender \
 			or remaining <= 0 or not _pickup_within_reach(id, sender):
 		return false
 	var proxy := _server_proxy_for_sender(sender)
@@ -11544,7 +11549,16 @@ func _request_tool_harvest(sender: int, id: String) -> bool:
 	if raw.is_empty():
 		return false
 	var tool: Item = ItemScript.from_dict(raw)
-	if mining:
+	if sowing:
+		if PICKUP_CLAIM_TIMEOUT_MSEC - remaining < SOW_SECONDS * 1000:
+			return false
+		# One timed attempt per grant, even if an obstacle appeared while digging.
+		_pickup_claims.erase(id)
+		_pickup_claim_until.erase(id)
+		if tool.item_type not in ["tool_hoe", "tool_shovel"] or tool.is_broken() or not is_finite(tool.durability) \
+				or not _can_reach_supply(proxy, seed_action) or not _sow_bed(seed_action):
+			return false
+	elif mining:
 		# Both the clock and the start position belong to the server's grant.
 		if PICKUP_CLAIM_TIMEOUT_MSEC - remaining < WorldAction.MINING_SECONDS * 1000 \
 				or proxy.global_position.distance_to(proxy.get_meta("mining_origin", Vector3.INF)) > WORK_MOVE_LIMIT \
@@ -11556,7 +11570,7 @@ func _request_tool_harvest(sender: int, id: String) -> bool:
 		if not _fell_tree(id, _tree_entry_for_action(id).pos):
 			return false
 	# A disconnect before the receipt must keep the same wear as the client.
-	tool.reduce_durability(HARVEST_WEAR)
+	tool.reduce_durability(SOW_WEAR if sowing else HARVEST_WEAR)
 	raw["durability"] = tool.durability
 	_save_world_change_silent()
 	return true
@@ -11571,6 +11585,8 @@ func _finish_tool_harvest(action: WorldAction) -> bool:
 				return false
 			net.request_tool_harvest.rpc_id(1, action.action_id, ticket)
 			return await _finish_inventory_change(ticket)
+	if action.action_type == "plant_seeds":
+		return _sow_bed(action)
 	if action.action_type == "mine_vein":
 		return _break_vein(action)
 	return _fell_tree(action.action_id, action.position)
@@ -12993,6 +13009,95 @@ func _net_world_action_respawned(action_id: String, pos: Vector3) -> void:
 	_create_mushroom_pickup(action_id, pos)
 
 #region CULTIVO
+# The wild planting pass deliberately excludes whole surveys to keep its RNG
+# and harvest IDs stable. A garden needs actual soil under the frame instead.
+func _farm_placement_error(pos: Vector3) -> String:
+	const HALF := FARM_WIDTH * .5
+	if not pos.is_finite() or pos.x < GameConst.MOUNTAIN_WEST + HALF or pos.x > Coast.BOUNDS.end.x - HALF \
+			or pos.z < GameConst.NORTH_FAR + HALF or pos.z > GameConst.SOUTH_FAR - HALF:
+		return GameLang.t("Busca tierra firme dentro del mapa.", "Find solid ground inside the map.")
+	for crop: Dictionary in _planted_crops:
+		var gap := (_entry_position(crop) - pos).abs()
+		if gap.x < FARM_WIDTH and gap.z < FARM_WIDTH:
+			return GameLang.t("Ya hay un bancal. Deja dos metros entre centros.", "There's already a bed here. Leave two metres between centres.")
+	for pit: Dictionary in _built_campfires:
+		if _entry_position(pit).distance_to(pos) < 2.0:
+			return GameLang.t("Separa el bancal de la fogata.", "Move the bed away from the campfire.")
+	for pad: Vector3 in aviation_sites.values():
+		if pad.distance_to(pos) < 8.6:
+			return GameLang.t("Deja libre la zona de aterrizaje.", "Keep the landing pad clear.")
+	for pump: Vector3 in fuel_sites.values():
+		if pump.distance_to(pos) < 4.0:
+			return GameLang.t("Deja libre el surtidor.", "Keep the fuel pump clear.")
+	if _inside_city_base(pos, HALF) or NorthPass.under_rock(pos, HALF):
+		return GameLang.t("Deja libres la base y la mina.", "Keep the base and mine clear.")
+	if Coast.BOUNDS.has_point(Vector2(pos.x, pos.z)):
+		for site: Dictionary in Coast.Military.sites():
+			if absf(pos.x - site.origin.x) < site.half_x + HALF and absf(pos.z - site.origin.z) < site.half_z + HALF:
+				return GameLang.t("Busca tierra fuera del recinto militar.", "Find soil outside the military compound.")
+	if _is_near_road(pos, HALF) or CityStreetscape.on_pavement(pos, HALF) or WestLandscape.on_summit_trail(pos, HALF) \
+			or NorthTerrain.on_trail(pos, HALF) or NorthTerrain.CoastTrail.distance(pos.x,pos.z) < 1.45 + HALF \
+			or NorthPass.Airbase.inside(pos.x,pos.z,HALF) or SouthRoutes.terrace(pos.x,pos.z,SouthRoutes.RUNWAY,SouthRoutes.STRIP) < HALF \
+			or SouthRoutes.terrace(pos.x,pos.z,SouthRoutes.FIELD,Vector2(267,118)) < HALF \
+			or SouthRoutes.grass_clearance(pos.x, pos.z) < HALF:
+		return GameLang.t("Aparta el bancal del camino o la pista.", "Move the bed off the road or runway.")
+	if _is_near_house(pos, HALF) or _is_in_house_doorway(pos) or CityExpansion.near_building(pos, HALF) \
+			or _is_near_built_shelter(pos, 2.0) or SouthCaves.clearing(pos, HALF) or NorthPass.inside_gallery(pos) \
+			or (is_instance_valid(war_damage) and war_damage.in_ruins(pos)):
+		return GameLang.t("Busca tierra libre fuera de los edificios.", "Find open soil outside buildings.")
+	if west_terrain != null and west_terrain.tree_blocked(self, pos, HALF, Vector2.INF):
+		return GameLang.t("Hay un árbol en el bancal.", "A tree is in the way.")
+	var center := _placement_ground_y(pos)
+	if not is_finite(center) or absf(pos.y - center) > .45:
+		return GameLang.t("Deja las semillas directamente en la tierra.", "Drop the seeds directly on the soil.")
+	var high := center
+	for x in [-HALF, 0.0, HALF]:
+		for z in [-HALF, 0.0, HALF]:
+			var p := pos + Vector3(x, 0, z)
+			if get_river_depth_at(p) > 0.0 or get_sea_depth_at(p) > 0.0:
+				return GameLang.t("Todo el bancal debe quedar fuera del agua.", "The whole bed must be out of the water.")
+			p.y = center if x == 0.0 and z == 0.0 else _placement_ground_y(p)
+			var beach := p.y <= 1.8 if p.x >= Coast.BOUNDS.position.x else Coast.Landscape.mainland_sand_weight(p) > .5
+			if not p.is_finite() or is_finite(WestTerrain.deck_height(p)) or (beach and not NorthCoastTerrain.contains(p)) \
+					or _is_player_in_house(p) or (is_instance_valid(construction) and construction.obstacles.on_plot(p)):
+				return GameLang.t("Siembra en tierra, no en arena ni sobre estructuras.", "Plant in soil, not on sand or structures.")
+			if absf(p.y - center) > .45:
+				return GameLang.t("Demasiado desnivel para el bancal.", "Too steep for a garden bed.")
+			high = maxf(high, p.y)
+	# Check the trellis above the highest edge, not the farmer standing by the pouch.
+	var box := BoxShape3D.new()
+	box.size = Vector3(FARM_WIDTH, 1.2, FARM_WIDTH)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = box
+	query.collision_mask = 5
+	query.transform.origin = Vector3(pos.x, high + .7, pos.z)
+	for hit in get_world_3d().direct_space_state.intersect_shape(query):
+		if hit.collider is StaticBody3D:
+			return GameLang.t("Despeja dos metros de terreno para el bancal.", "Clear two metres of ground for the bed.")
+	return ""
+
+func _sow_bed(action: WorldAction) -> bool:
+	# Resolve the position from the reserved pouch. Loading a saved plot or
+	# replaying the host's decision must never run today's placement checks.
+	if action.depleted or world_actions_by_id.get(action.action_id) != action or action.action_type != "plant_seeds" \
+			or action.get_meta("item_name", "") != "Semillas" or action.get_meta("item_type", "") not in ["resource", "seed"] \
+			or not _farm_placement_error(action.position).is_empty():
+		return false
+	var id := _crop_id_for_pos(action.position)
+	if is_action_depleted(id) or _tracked_has_id(_planted_crops, id):
+		return false
+	var stock := _ground_craft_stock(action.action_id)
+	if stock.is_empty() or stock.qty <= 0:
+		return false
+	if stock.qty == 1:
+		return _commit_harvest(action.action_id, [], "planted_crop", action.position)
+	if not _commit_harvest("", [], "planted_crop", action.position):
+		return false
+	_commit_ground_craft(action.action_id, stock, stock.qty - 1, stock.durability)
+	if net != null and net.is_host and net.peer != null:
+		net.ground_craft_state_changed.rpc(action.action_id, stock.qty - 1, stock.durability)
+	return true
+
 func _crop_id_for_pos(pos: Vector3) -> String:
 	return "crop_%d" % (int(round(pos.x * 4.0)) * 73856093 ^ int(round(pos.z * 4.0)) * 19349663 ^ int(round(pos.y * 10.0)))
 
@@ -13009,7 +13114,7 @@ func _plant_crop(pos: Vector3, crop_state := "planted", growth := 0.0, crop_id :
 	# The seed pouch sits 2 cm above ground. Only snap the interaction box:
 	# the original Y is part of the persistent ID used by all later RPCs.
 	pos.y = _get_exact_ground_y(pos.x, pos.z, pos.y + 0.5)
-	var action = _create_world_action(id, "farm_plot", "Huerto", pos, Vector3(1.9, 0.16, 1.9), Color(0.20, 0.12, 0.055), true, false)
+	var action = _create_world_action(id, "farm_plot", "Huerto", pos, Vector3(FARM_WIDTH, 0.16, FARM_WIDTH), Color(0.20, 0.12, 0.055), true, false)
 	action.set_meta("crop_id", id)
 	action.grow_time = GameConst.CROP_GROW_SECONDS
 	if watered_until > 0.0:
@@ -14636,7 +14741,7 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 	var check_sender: bool = net != null and net.is_host and sender_id != 0 and sender_id != net.get_my_id()
 	if check_sender:
 		if spawns.size() > 16 or _is_ground_forage(action_id) or action_id.begins_with("fell_tree_") \
-				or action_id.begins_with("crop_") or action_id.begins_with(NorthSites.VEIN_PREFIX) or extra_visual == "tree_remains":
+				or action_id.begins_with("crop_") or action_id.begins_with(NorthSites.VEIN_PREFIX) or extra_visual in ["tree_remains", "planted_crop"]:
 			return false # Only the authority can create a harvest.
 		if _is_site_supply(action_id):
 			# Taking stock goes through item_picked_up. Cutting a garment
@@ -14752,8 +14857,6 @@ func _net_world_action_completed(action_id: String, spawns: Array, extra_visual:
 		_build_player_cabin(extra_pos)
 	elif extra_visual == "planted_crop":
 		_plant_crop(extra_pos)
-		if check_sender:
-			_save_world_change_silent()
 	return true
 
 # Normalize a client-supplied spawn dict into a safe dropped-item entry;
@@ -14906,9 +15009,8 @@ func _claim_world_pickup(action_id: String, sender: int, expected_quantity := -1
 		return false
 	if sender != local_id and not _pickup_within_reach(action_id, sender):
 		return false
-	if expected_quantity >= 0 and NorthSites.is_mine_stock(action_id):
-		# A buffered partial craft may still be missing on the picker's screen.
-		# Never grant the old stack to their local inventory.
+	if expected_quantity >= 0:
+		# Partial crafting and sowing can both leave a smaller stack on the ground.
 		var pile: WorldAction = world_actions_by_id.get(action_id)
 		if not is_instance_valid(pile) or expected_quantity != int(pile.get_meta("item_quantity", 1)):
 			return false
@@ -14964,7 +15066,8 @@ func _acquire_world_pickup(action, actor = null) -> bool:
 	var check_reach: bool = actor is PlayerController and action is WorldAction and action.can_take_in_hand()
 	var moved_away := false
 	_pickup_replies[id] = null
-	net.request_pickup_claim.rpc_id(1, id, int(action.get_meta("item_quantity", 1)) if NorthSites.is_mine_stock(id) else -1)
+	var partial: bool = NorthSites.is_mine_stock(id) or action.action_type == "plant_seeds"
+	net.request_pickup_claim.rpc_id(1, id, int(action.get_meta("item_quantity", 1)) if partial else -1)
 	var deadline := Time.get_ticks_msec() + 5000
 	while _pickup_replies.get(id) == null and net.is_connected and Time.get_ticks_msec() < deadline \
 			and not _pickup_actor_cancelled(actor, serial):
@@ -15738,34 +15841,39 @@ func _execute_world_action(action, actor) -> void:
 			if held_s.has_method("is_broken") and held_s.is_broken():
 				actor.notice.emit(GameLang.t("Tu %s esta rota y no se puede usar.", "Your %s is broken and cannot be used.") % str(held_s.item_name))
 				return
-			if get_river_depth_at(action.position) > 0.0 or not _can_place_ground_vegetation(action.position, -1.0):
-				actor.notice.emit(GameLang.t("Este terreno no sirve para plantar.", "This ground is no good for planting."))
+			var reason := _farm_placement_error(action.position)
+			if not reason.is_empty():
+				actor.notice.emit(reason)
 				return
-			_play_actor_action(actor, "dig", 4.0)
+			_play_actor_action(actor, "dig", SOW_SECONDS)
 			actor.notice.emit(GameLang.t("Plantando semillas... (4s)", "Planting seeds... (4s)"))
 			if hud != null:
-				hud.show_countdown(GameLang.t("Plantando semillas", "Planting seeds"), 4.0)
-			if not await _await_actor_action(actor, 4.0):
+				hud.show_countdown(GameLang.t("Plantando semillas", "Planting seeds"), SOW_SECONDS)
+			# SceneTree timers may include the frame before the grant arrived.
+			# Match the server's elapsed clock, including on a slow first frame.
+			var serial := int(actor._action_serial) if "_action_serial" in actor else 0
+			var finish := Time.get_ticks_msec() + int(SOW_SECONDS * 1000)
+			while Time.get_ticks_msec() < finish:
+				await get_tree().process_frame
+				if _scene_quitting or not is_instance_valid(actor) or _pickup_actor_cancelled(actor, serial) \
+						or actor.get_held_item() != held_s or held_s.is_broken():
+					return
+			if not _can_reach_supply(actor, action):
+				actor.notice.emit(GameLang.t("Las semillas están fuera de tu alcance.", "The seeds are out of reach."))
 				return
-			if not _actor_still_reaches(action, actor, 15.0):
+			if not await _finish_tool_harvest(action):
+				if is_instance_valid(actor):
+					actor.notice.emit(GameLang.t("No se ha podido confirmar la siembra.", "Planting could not be confirmed."))
 				return
-			var planted_pos: Vector3 = action.position
-			_hide_action_visual(action)
-			action.mark_depleted()
-			if not is_action_depleted(action.action_id):
-				_depleted_action_ids.append(action.action_id)
-			# La semilla plantada deja de ser un drop rastreado.
-			var planted_pickup_id: String = action.action_id
-			for i in range(_dropped_items.size() - 1, -1, -1):
-				if str(_dropped_items[i].get("id", "")) == planted_pickup_id:
-					_dropped_items.remove_at(i)
-			_plant_crop(planted_pos)
-			held_s.reduce_durability(4.0) if held_s.has_method("reduce_durability") else null
-			if held_s.has_method("is_broken") and held_s.is_broken():
+			if not is_instance_valid(actor):
+				return
+			held_s.reduce_durability(SOW_WEAR)
+			if "inventory" in actor and actor.inventory != null:
+				actor.inventory.condition_changed.emit()
+			if held_s.is_broken():
 				actor.notice.emit(GameLang.t("Tu %s se ha roto!", "Your %s has broken!") % str(held_s.item_name))
 			actor.notice.emit(GameLang.t("Plantas las semillas. La cosecha estara lista en unos minutos.", "You plant the seeds. The harvest will be ready in a few minutes."))
 			_save_world_change_silent()
-			_send_crop_change(action.action_id, "planted_crop", planted_pos)
 		"cut_log":
 			var held_l = actor.get_held_item() if actor.has_method("get_held_item") else null
 			if held_l == null or (actor.has_method("has_axe_in_hand") and not actor.has_axe_in_hand()) or (not actor.has_method("has_axe_in_hand") and held_l.item_name != "Hacha"):

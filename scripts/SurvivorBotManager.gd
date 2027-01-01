@@ -24534,11 +24534,10 @@ func _bot_find_farm_spot(b: Dictionary) -> Vector3:
 		origin = b.get("camp_spot", proxy.global_position)
 	for off in [Vector3(3.0, 0, 1.5), Vector3(-3.0, 0, 1.5), Vector3(1.5, 0, 3.0), Vector3(0, 0, -3.2), Vector3(-1.5, 0, -3.0), Vector3(3.6, 0, -1.8), Vector3(-3.6, 0, -1.8), Vector3(4.5, 0, 0), Vector3(-4.5, 0, 0), Vector3(0, 0, 4.5)]:
 		var cand: Vector3 = origin + off
-		if world != null and world.has_method("get_river_depth_at") and world.get_river_depth_at(cand) > 0.0:
+		if not cand.is_finite() or not _is_flat_dry_pos(cand, str(b.get("shelter_id", ""))):
 			continue
-		if world != null and world.has_method("_can_place_ground_vegetation") and not world._can_place_ground_vegetation(cand, -1.0):
-			continue
-		if not _is_flat_dry_pos(cand, str(b.get("shelter_id", ""))):
+		cand.y = world._placement_ground_y(cand)
+		if not world._farm_placement_error(cand).is_empty():
 			continue
 		return cand
 	return Vector3.INF
@@ -24658,6 +24657,8 @@ func _bot_try_farm(b: Dictionary, delta: float) -> bool:
 					_bot_consume_one_item(proxy, "Semillas")
 					_bot_wear_farm_tool(proxy)
 				else:
+					if not world._farm_placement_error(fpos).is_empty():
+						return true
 					var count_before: int = world._planted_crops.size()
 					var cid: String = world._plant_crop(fpos) if world.has_method("_plant_crop") else ""
 					if cid.is_empty() or world._planted_crops.size() == count_before:
