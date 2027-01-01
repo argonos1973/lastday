@@ -19,7 +19,7 @@ NETS = {
     "pickup": ("vega", 8.6, 12.0, 0, 9),
     "van": ("senda", 10.2, 13.7, .05, 9),
     "jeep": ("jeep", 7.5, 10.2, .1, 9),
-    "cessna": ("cessna_172", 22.8, 18.3, 1.8, 9),
+    "cessna": ("cessna_172", 24.6, 20.2, 1.65, 9),
     "rescue": ("rescue_helicopter", 14.4, 19.8, 1.9, 9),
     "apache": ("apache", 21.8, 32.4, 2.9, 7.0),
 }
@@ -67,7 +67,7 @@ def hull(model, clip):
     bpy.ops.import_scene.gltf(filepath=str(PROPS / (model + ".glb")))
     parts, blades = [], []
     for obj in list(bpy.context.scene.objects):
-        if obj.type != "MESH":
+        if obj.type != "MESH" or (model == "cessna_172" and obj.name == "Shutter"):
             continue
         rotor = obj.name.startswith("MainRotor")
         if rotor:

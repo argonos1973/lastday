@@ -10,6 +10,7 @@ var max_distance := 150.0
 var collision_mask := 5
 var break_glass := false
 var firearm := false
+var structure_weapon := ""
 var excluded: Array[RID] = []
 var traveled := 0.0
 # Per-ammo ballistics: light fletched shafts bleed speed much faster than
@@ -116,6 +117,8 @@ func _physics_process(delta: float) -> void:
 			# Only after resolving nearer water, trees and survivor capsules.
 			if break_glass and not hit.get("panel",false):
 				WindowGlass.contact(hit,displacement.normalized())
+			if not structure_weapon.is_empty() and hit.collider is Node and hit.collider.has_method("construction_hit"):
+				hit.collider.construction_hit(structure_weapon)
 			impact.emit(hit.collider, hit.position, traveled, hit.normal)
 			if _prof: CombatProf.mark("proj.impact_handler", _pt); CombatProf.mark("proj.phys_impact", _cpt)
 			queue_free()

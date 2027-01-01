@@ -90,6 +90,8 @@ func _get_collider_from_camera(player: Node3D, camera: Camera3D, screen_offset: 
 	var hit: Object = result.get("collider")
 	if hit is FieldOptics.Fixture:
 		return hit # The normal boom is already 6.5 m long. Check reach from the eyes.
+	if hit != null and hit.has_method("construction_in_reach"):
+		return hit # Measure from the builder, not the third-person camera.
 	if hit is WorldAction and hit.action_type in ["pick_fruit", "eat_food"]:
 		if not faces_forage(player.global_position, hit.global_position, -player.global_basis.z):
 			return null
@@ -136,6 +138,8 @@ static func within_reach(player: Node3D, target: Object, distance: float) -> boo
 		return false
 	if target is FieldOptics.Fixture:
 		return target.in_reach(player)
+	if target.has_method("construction_in_reach"):
+		return target.construction_in_reach(player)
 	var target_pos := (target as Node3D).global_position
 	var player_pos := player.global_position
 	if absf(target_pos.y - player_pos.y) > 2.0:
@@ -248,7 +252,7 @@ func _find_nearest_interactable(player: Node3D) -> Object:
 					best_dist = total_dist
 					best = node
 					continue
-			if not has_line_of_sight(player, node):
+			if not node.has_method("construction_in_reach") and not has_line_of_sight(player, node):
 				continue
 			var dir_to_node2 := (node_pos - player_pos)
 			dir_to_node2.y = 0.0

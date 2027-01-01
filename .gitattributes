@@ -7,6 +7,7 @@ tools/blender/sources/aurora_cabin.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/vega.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/vehicle_wrecks.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/senda.blend filter=lfs diff=lfs merge=lfs -text
+tools/blender/sources/cessna_172.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/la_veta.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/cave_growth.blend filter=lfs diff=lfs merge=lfs -text
 tools/blender/sources/heritage/*.blend filter=lfs diff=lfs merge=lfs -text

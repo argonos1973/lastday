@@ -8373,6 +8373,7 @@ func _bot_launch_projectile(b: Dictionary, origin: Vector3, dir: Vector3, item_n
 	projectile.set_meta("shotgun",item_name==PlayerController.Shotgun.NAME)
 	projectile.break_glass = item_name in PlayerController.Shotgun.GUNS
 	projectile.firearm = projectile.break_glass
+	projectile.structure_weapon = item_name if projectile.firearm else ""
 	projectile.align_flight = item_name.begins_with("Flecha") or item_name in ["Lanza", "Lanza de hueso", "Palo afilado"]
 	projectile.spin_speed = 22.0 if is_bola else 0.0
 	(world as Node3D).add_child(projectile)
@@ -15622,6 +15623,9 @@ func _mark_step_block(branch: String, from_pos: Vector3, to_pos: Vector3, extra:
 
 func _is_step_blocked(from_pos: Vector3, to_pos: Vector3, allow_deep: bool = false) -> bool:
 	_last_step_block_diag = {}
+	if is_instance_valid(world) and is_instance_valid(world.get("construction")) and world.construction.obstacles.crosses(from_pos,to_pos):
+		_mark_step_block("construction",from_pos,to_pos)
+		return true
 	# Permitir salir del mar, nunca entrar desde tierra o internarse mas.
 	if allow_deep:
 		var sea_to := InterruptionManager.sea_walk_depth(world, to_pos)
@@ -16704,6 +16708,8 @@ func _building_exterior_waypoint(b: Dictionary, cur: Vector3, goal: Vector3) -> 
 # no cuentan como muro — abrir la hoja cerrada ya lo gestiona
 # _resolve_door_approach_goal / bot_try_open_door_at al llegar.
 func _wall_between(a: Vector3, bpt: Vector3) -> bool:
+	if is_instance_valid(world) and is_instance_valid(world.get("construction")) and world.construction.obstacles.crosses(a,bpt):
+		return true
 	var pa := Vector2(a.x, a.z)
 	var pb := Vector2(bpt.x, bpt.z)
 	if (pb - pa).length() < 0.05:
@@ -17215,6 +17221,8 @@ func _move_bot_towards_impl(b: Dictionary, raw_goal: Vector3, speed: float, delt
 		# Fuera del bloqueo de orilla (rodeando, en tierra o ya cruzando): cada
 		# encuentro con agua profunda empieza con el contador a cero.
 		b["_water_block_count"] = 0
+	if is_instance_valid(world) and is_instance_valid(world.get("construction")):
+		next_goal = world.construction.obstacles.steer(b,cur,next_goal)
 	var to_next := Vector3(next_goal.x - cur.x, 0.0, next_goal.z - cur.z)
 	var d := to_next.length()
 	var vertical_ladder := in_building_3d and d < .25 and absf(next_goal.y-cur.y) > .3 and not _bot_tower_at(cur).is_empty()
@@ -17547,6 +17555,8 @@ func _bot_visible_segment(from_pos: Vector3, end: Vector3, vehicle: Node3D = nul
 		query.to = hit.position
 	var damage = world.get("war_damage")
 	if is_instance_valid(damage) and damage.obscured(query.from,query.to):
+		return false
+	if is_instance_valid(world.get("construction")) and world.construction.obstacles.concealed(query.from,query.to):
 		return false
 	# Distant trees/rocks may use analytical collisions rather than bodies.
 	if world.has_method("raycast_distant_props"):

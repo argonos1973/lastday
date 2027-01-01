@@ -36,7 +36,8 @@ static func _taxi(plane: Cessna, trip: Dictionary, legs: Array, parking: bool) -
 	var next: Vector3 = legs[trip.leg]
 	var gap := next.distance_to(plane.position)
 	if trip.leg < legs.size()-1:
-		if gap<6.7:
+		# At taxi speed the nosewheel needs another half second to turn in.
+		if gap<9.4:
 			trip.leg += 1
 			next = legs[trip.leg]
 		_course(plane,next,TAXI)

@@ -114,6 +114,7 @@ const BOT_HEAT_RECOVERY_TEMP := 37.5
 # -- Network -------------------------------------------------------------
 const GAME_PORT := 5005
 const DISCOVERY_PORT := 5006
+const PEER_TIMEOUT_MS := 8000
 
 # -- WorldAction ---------------------------------------------------------
 const INTERACTION_CELL_SIZE := 4.0

@@ -81,7 +81,7 @@ func run() -> void:
 	await _shoot(damage.glazing.humvee_1,Vector3(-.63,2.19,-1.05),Vector3.BACK,1)
 	await _shoot(damage.glazing.senda_1,Vector3(-1.38,2.58,-1.02),Vector3.RIGHT,1)
 	await _shoot(damage.glazing.jeep_1,Vector3(.36,2.04,-.14),Vector3.BACK,1)
-	await _shoot(damage.glazing.cessna_1,Vector3(-.67,2.23,-.42),Vector3.RIGHT,1)
+	await _shoot(damage.glazing.cessna_1,Vector3(-.67,3.05,-.42),Vector3.RIGHT,1)
 	await _reload(world,desk,right,dedicated)
 	if dedicated:
 		check_presentation(world,"glass")

@@ -23,9 +23,29 @@ func run() -> void:
 		await _aircraft(world,mgr)
 		await _ground_fleet(world,mgr)
 		await _civilians(world)
+		_tree_recovery(world.ground_vehicles.jeep_1)
 		_city_jeep(world.ground_vehicles.jeep_2)
 	print("LINCE failures=",failures)
 	quit(int(failures>0))
+
+func _tree_recovery(jeep: Truck) -> void:
+	# Field reports on the western slope (front wing) and in Ciudad
+	# (rear corner). Include the terrain articulation from loading a save.
+	for parked in [
+			{"pos":[-5060.727051,56.017822,502.180908],"yaw":2.580026865},
+			{"pos":[66.394821,.13,733.066284],"yaw":-1.719933987}]:
+		for direction: int in [-1,1]:
+			jeep.occupant = 0
+			jeep.restore_state(parked)
+			var start := jeep.position
+			var heading := -jeep.basis.z*direction
+			jeep.occupant = 1
+			jeep.accept_input(1,Vector4(direction,0,0,0))
+			for tick in 210:
+				jeep.simulate(STEP)
+			check((jeep.position-start).dot(heading)>5 and jeep.health==jeep.MAX_HEALTH,
+				"Release trapped Willys %s direction %d: %s"%[start,direction,jeep.position])
+	jeep.occupant = 0
 
 func _city_jeep(jeep: Truck) -> void:
 	# The left side cleared the trunk at (0,644) but grazed the flight

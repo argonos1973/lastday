@@ -8,7 +8,7 @@ accesos a Base Lince, las rutas por carretera y el regreso desde las islas.
 | --- | --- | ---: | ---: |
 | 3 ET-071 | Cima, Ciudad y Cayo de Pinos | 5 | 820 + 80 L |
 | 3 Apache | Helipuertos de Base Lince `(-2448,-944)` | 2 | 820 + 80 L |
-| Cessna 172 | Aeropuerto de La Vega | 4 | 159 + 18 L |
+| Cessna 172 anfibia | Aeropuerto de La Vega `(-4143,3796)` | 4 | 159 + 18 L |
 | 2 Humvees | Parque al este de los hangares de Lince | 4 en cabina + 1 artillero | 95 + 16 L |
 | 5 pickups Vega | Aserradero de Valdebruma `(-1863,178)`, pueblo, central de la presa, Ventorro y Puerto | 4 | 68 + 12 L |
 | 4 furgonetas Senda | Taller al sur de Ciudad `(111,784)`, pueblo, aeropuerto de La Vega y La Sauceda | 2 en cabina + 1 en la camper | 74 + 12 L |
@@ -126,14 +126,35 @@ cargar los restos de una partida no repite la explosi&oacute;n.
 
 ## Cessna 172 | La Vega y Los Llanos
 
-La avioneta tiene cuatro plazas. Rueda con **W**, gira con **A/D** y
-frena con **S**. Alinea el morro con la pista y acelera en recta.
-A partir de **83 km/h**, pulsa **Espacio** para despegar. **Ctrl** baja
-el morro. A diferencia del helic&oacute;ptero, la avioneta sigue avanzando
-al soltar los mandos y pierde altura si vuela demasiado despacio.
+Busca la **EC-LVD** frente a la torre de La Vega. Tiene cuatro plazas,
+dos flotadores y cuatro ruedas retr&aacute;ctiles. El tren es autom&aacute;tico:
+la pantalla derecha indica **RUEDAS**, **TREN ARRIBA** o **FLOTADORES**.
+Usa **1** para ver el panel, **6** para vigilar las alas desde fuera y
+**0** para consultar los mandos.
 
-Para aterrizar, encara la pista con antelaci&oacute;n, reduce la velocidad
-y desciende suavemente. Frena hasta detenerte antes de bajar con **F**.
+- **Despegar en pista o en el agua:** alinea el morro, deja espacio a
+  ambos lados y acelera con **W**. A partir de **83 km/h** mant&eacute;n
+  **Espacio** para levantar el vuelo. En el agua necesitas m&aacute;s
+  recorrido: busca una recta despejada de unos 200 m.
+- **Volar:** gira con **A/D** y afina el rumbo con **Q/E**. Da toques
+  cortos para corregir. **Ctrl** baja el morro. Al soltar los mandos la
+  avioneta sigue avanzando; si pierde demasiada velocidad, pierde altura.
+- **Aterrizar o amerizar:** reduce con **S** antes de la aproximaci&oacute;n.
+  En el agua, apunta a **90&ndash;105 km/h** y suelta **Ctrl** antes de
+  tocar para suavizar el descenso. Evita muelles, barcos, boyas y orillas:
+  ambos flotadores necesitan al menos 60 cm de profundidad. Frena con **S**
+  hasta detenerte. Con **F** puedes bajar a nadar y volver a subir junto
+  al escal&oacute;n de un flotador.
+- **Apartarse de un obst&aacute;culo:** en parado, mant&eacute;n **S + A**
+  o **S + D** para retroceder a paso de persona si hay espacio. Suelta
+  ambas teclas para parar. A flote tambi&eacute;n puedes pivotar con **A/D**
+  sin acelerar. **S** por s&iacute; sola no da marcha atr&aacute;s.
+
+Espera a que aparezca **A flote** para guardar un nuevo amarre. Si el
+piloto pierde la conexi&oacute;n en el siguiente vuelo, la avioneta vuelve
+al amarre y el piloto recupera su asiento al reconectar. Solo puedes
+colocar la tela de camuflaje en tierra.
+
 Los bots usan la pista de La Vega `(-4020,3904)` y la de hierba al norte
 de Los Llanos `(-1440,2376)`, no los helipuertos.
 
@@ -227,6 +248,11 @@ La caja arranca en **autom&aacute;tico**. **W** acelera, **A/D** giran y
 con el coche ya parado para dar marcha atr&aacute;s. Para volver a avanzar,
 mant&eacute;n **W**. Las flechas y el stick izquierdo tambi&eacute;n sirven.
 
+Si el Jeep, el Humvee, la Vega o la Senda se enganchan de lado a un
+tronco, frena y sal despacio con **W** o **S** en autom&aacute;tico.
+El coche se separa del tronco solo si hay hueco al otro lado. Si has
+chocado de frente, retrocede antes de girar.
+
 Los cuatro coches pueden **atropellar a jugadores y bots**, tambi&eacute;n
 marcha atr&aacute;s o al derrapar. Al maniobrar despacio, el coche se detiene
 sin herir al peat&oacute;n. El da&ntilde;o depende de la velocidad con la que
@@ -263,6 +289,18 @@ hueco, pero cuenta el peso de todas las unidades.
 | Humvee | 24 | 180 kg |
 | Senda | 32 | 280 kg |
 | Vega | 40 | 400 kg |
+
+**Carga de obra.** Baja del coche, suelta el trineo con **F** y pulsa
+**K** junto al port&oacute;n trasero. Elige **Carga de obra** (o **F6** desde
+el maletero). Cada bulto ocupa un hueco y comparte el peso con el equipaje.
+Las trozas, vigas y tablas necesitan un soporte libre: tres en la **Vega**
+y dos en la **Senda**. Tres trozas de 120 kg dejan 40 kg libres en la
+Vega, pero no queda espacio para otra viga en la baca.
+
+Descarga antes de cubrir el coche con una tela. Si destruyen el
+veh&iacute;culo, busca los acopios junto a los restos. El [cuaderno de
+obra](CONSTRUCCION.md#transporte) explica c&oacute;mo llevarlos hasta la
+torre e izarlos desde el borde.
 
 **M** alterna entre autom&aacute;tico y manual. En **manual**, **Q** baja
 una marcha y **E** sube una (`R`, `N`, `1` a `5`). **W** da gas en la marcha
@@ -330,7 +368,8 @@ solo atienden a las aeronaves. No sirven para repostar un coche ni rearmar
 el Humvee.
 
 Si se agota el combustible en vuelo, el helic&oacute;ptero desciende en
-autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado. El juego guarda por
+autorrotaci&oacute;n y la Cessna planea. Busca suelo seco y despejado o,
+con la Cessna, agua profunda. El juego guarda por
 separado la posici&oacute;n segura, el estado, el combustible, la reserva
 y la tela de cada veh&iacute;culo, la munici&oacute;n de los Apache y
 Humvees, los faros, los focos, los maleteros y el estado de la camper.
@@ -359,8 +398,10 @@ Cada colecci&oacute;n incluye el pivote y el eje de su pieza m&oacute;vil.
 Para adaptar los otros tres modelos se necesitan los originales en la ra&iacute;z:
 `ah-64djp_with_agm-114k_hellfire.glb`, `ukrainian_modified_humvee.glb` y
 `jeep_willy_-_wyend.glb`. `adapt_lince_models.py` los lee sin modificarlos.
-Para la Cessna, pasa el GLB original de TonyWony a Blender con
-`--background --factory-startup --python tools/blender/adapt_cessna.py -- /ruta/original.glb`.
+La Cessna anfibia se edita en `tools/blender/sources/cessna_172.blend`.
+Exporta primero el avi&oacute;n y luego la red. La opci&oacute;n
+`-- /ruta/original.glb` de `adapt_cessna.py` solo prepara el modelo base
+de TonyWony en `build/tmp/cessna_donor.glb` y regenera el audio del motor.
 Los [cr&eacute;ditos y licencias](../THIRD_PARTY_ASSETS.md#vehicles) se
 pueden consultar tambi&eacute;n desde el engranaje del men&uacute; de inicio.
 
@@ -382,6 +423,8 @@ for model in apache humvee jeep vega senda; do
   /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
     --python-exit-code 1 --python tools/blender/create_lince_fleet.py -- "$model"
 done
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+  --python-exit-code 1 --python tools/blender/adapt_cessna.py
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python tools/blender/create_vehicle_nets.py
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
@@ -418,6 +461,10 @@ carretera llevan los mapas de textura integrados en sus GLB.
 "$GODOT" --headless --path . --script tools/debug/CannonRegression.gd
 "$GODOT" --path . --script tools/debug/RubbleRegression.gd -- --world
 "$GODOT" --headless --path . --script tools/debug/LinceRegression.gd
+"$GODOT" --headless --path . --script tools/debug/CessnaRegression.gd
+"$GODOT" --path . --script tools/debug/CessnaClientRegression.gd -- --client-visuals --preview-output="$PWD/build/tmp/flota-real/cessna"
+"$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --plane
+"$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --plane --websocket
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd
 "$GODOT" --headless --path . --script tools/debug/FleetNetworkRegression.gd -- --websocket
 "$GODOT" --headless --path . --script tools/debug/HelicopterDamageRegression.gd
@@ -441,6 +488,14 @@ de las afueras de Ciudad sin destino ni coche asignados y reanuda la
 maniobra de cambio de sentido tras restaurar la partida. `--village`
 cambia el origen al pueblo. `--local` comprueba con el renderizador real
 que se mantienen los modelos del bot y de la furgoneta en solitario.
+
+`CessnaRegression` prueba el giro a 30 y 60 Hz, el ala enganchada en La Vega,
+el amerizaje en mar, costa, embalse, canal y lago, los obst&aacute;culos y
+la recarga de los restos. `CessnaClientRegression` usa los mandos de teclado,
+el modelo real y los dos ocupantes delanteros. `FleetNetworkRegression`
+con `--plane` comprueba aterrizaje, amerizaje, reconexi&oacute;n y vuelta al
+amarre si el piloto se desconecta en vuelo. `ServerRestartRegression` verifica
+los dos asientos con vida e inventarios independientes tras el guardado final.
 
 `HelicopterBasesRegression` genera el mapa completo:
 comprueba el acceso a pie desde las puertas de ambos recintos, el espacio

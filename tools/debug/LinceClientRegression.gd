@@ -734,7 +734,7 @@ func _camper(van: CivilCar,actor: Pilot) -> void:
 	_key(actor,KEY_F)
 	await physics_frame
 	check(actor.rowing_boat==null and not actor.is_sleeping and not van.carries(1),"Exit straight from the berth")
-	SaveGameHooks._restore_local_camper(van.world,saved)
+	SaveGameHooks._restore_local_seat(van.world,saved)
 	await _frame("camper_recuperada")
 	check(actor.rowing_boat==van and actor.is_sleeping and van.is_sleeping_aboard(1) and not van.occupant,
 		"Solo save restores the rear berth without taking the wheel")

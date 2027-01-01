@@ -17,6 +17,8 @@ var _speedometer: Node3D
 var _tachometer: Node3D
 var _rear_sleep := false
 var _rear_view := false
+var timber_slots := {}
+var _rack: Node3D
 
 func _init(van := false) -> void:
 	super(WHEELS,21.0 if van else 25.0,1.96 if van else 2.4)
@@ -50,6 +52,45 @@ func _ready() -> void:
 		_stove.name = "CamperStove"
 		add_child(_stove)
 	super()
+	# On join the settlement snapshot can precede registration of the fleet.
+	if is_instance_valid(world.get("construction")):
+		for lot in world.construction.supplies.cargo(boat_id):
+			if lot.has("rack"):
+				tie_timber(lot)
+
+func tie_timber(lot: Dictionary) -> void:
+	var site = world.construction
+	var slots: Array = site.Book.rack_slots(vehicle_kind)
+	if lot.rack>=slots.size() or timber_slots.has(lot.id):
+		return
+	var log_: bool = lot.stock.has("X")
+	var center: Vector3 = slots[lot.rack][1]
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(.34,.34,3.11) if log_ else Vector3(.49,.26,3.)
+	col.position = center if log_ else center+Vector3(-.032,-.05,0)
+	col.shape = shape
+	add_child(col)
+	timber_slots[lot.id] = col
+	if site.rendered and _visual != null:
+		if _rack==null:
+			_rack = site.view.rack(_visual,vehicle_kind)
+		site.view.secure(col,center-col.position,log_)
+
+func untie_timber(id: String) -> void:
+	if not timber_slots.has(id):
+		return
+	var col: CollisionShape3D = timber_slots[id]
+	timber_slots.erase(id)
+	remove_child(col)
+	col.queue_free()
+	if timber_slots.is_empty() and _rack!=null:
+		_rack.hide()
+		_rack.queue_free()
+		_rack = null
+
+func can_cover() -> bool:
+	return timber_slots.is_empty() and super()
 
 func _build_hull() -> void:
 	_box(Vector3(0,.82,0),Vector3(2.15,.895,5.31))

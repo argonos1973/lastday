@@ -29,15 +29,17 @@ def layout(groups):
         shelves = []
         for obj in sorted(markers, key=lambda m: m["slot"]):
             at, rot, scale = obj.matrix_world.decompose()
-            assert abs(rot.w) > .999999 and min(scale) > 0, obj.name
+            ramp = obj["slot"].startswith("Ramp")
+            assert (abs(rot.w) > .999999 or (ramp and abs(rot.y) + abs(rot.z) < 1e-6)) and min(scale) > 0, obj.name
             if "item" in obj:
                 # Walk to the aisle, not the centre of a solid cabinet.
                 shelves.append(f'["{obj["slot"]}", "{obj["item"]}", '
                                f'{vector((at.x, at.z, -at.y))}, {vector(obj["aisle"])}]')
                 continue
             size = scale * (2 * obj.empty_display_size)
+            pitch = f', {rot.to_euler().x:.8g}' if ramp else ""
             rows.append(f'["{obj["slot"]}", {vector((at.x, at.z, -at.y))}, '
-                        f'{vector((size.x, size.z, size.y))}]')
+                        f'{vector((size.x, size.z, size.y))}{pitch}]')
         assert len({m["slot"] for m in markers}) == len(markers)
         lots.append('"' + group.name + '": [\n' + ",\n".join(rows) + "\n]")
         if shelves:
@@ -87,7 +89,7 @@ def export():
     if key == "caserio":
         assert len(lots) == 12 and all(lot.count('"Window') == 6 for lot in lots)
     assert not any(obj.type == "MESH" for obj in scene.collection.objects)
-    export_batches(groups, output, cutouts=key in ("sotobosque", "prado", "huerta"))
+    export_batches(groups, output, cutouts=key in ("sotobosque", "prado", "huerta", "construccion"))
     if lots:
         plan = '[gd_resource type="Resource" format=3]\n\n[resource]\n'
         plan += 'metadata/lots = {\n' + ",\n".join(lots) + "\n}\n"

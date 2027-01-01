@@ -156,6 +156,9 @@ static func _tree_at(world: Node, point: Vector3) -> Dictionary:
 
 static func resolve(vehicle, collider, point: Vector3, normal: Vector3, direction: Vector3) -> void:
 	var world: Node = vehicle.world
+	if collider is Node and collider.has_method("construction_hit"):
+		collider.construction_hit("cannon")
+		return
 	if direction.is_zero_approx():
 		direction = -normal
 	var tree := {}

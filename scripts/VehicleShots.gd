@@ -72,6 +72,8 @@ static func prepare(kind: String) -> void:
 		parts.append_array(["Camper","SlidingDoor","Galley"])
 	elif kind=="humvee":
 		parts.append_array(["TurretRing","CannonMount"])
+	elif kind=="cessna":
+		parts.append("CessnaGear")
 	for part in parts:
 		if COVER.has_meta(part):
 			var tree := TriangleMesh.new()
@@ -95,6 +97,8 @@ func _init(body: Node3D) -> void:
 		var mount := ring*Transform3D(Basis(Vector3.RIGHT,body.aim.y),body.TRUNNION*body.UNIT)
 		_parts.TurretRing = ring.inverse()
 		_parts.CannonMount = mount.inverse()
+	elif body.vehicle_kind=="cessna" and body.gear_down:
+		_parts.CessnaGear = Transform3D.IDENTITY
 	for seat in range(-1,body.crew.size()):
 		var id: int = body.occupant if seat<0 else body.crew[seat]
 		if id==0:
@@ -142,6 +146,15 @@ func intersect(start: Vector3, end: Vector3) -> Dictionary:
 			var pose := inv.inverse()
 			b = pose*hit.position
 			result = {"collider":vehicle,"position":vehicle.to_global(b),"normal":vehicle.global_basis*pose.basis*hit.normal,"panel":true}
+	# With riders aboard trace() skips the entire physics hull, including
+	# the movable lumber. Test only the occupied slots, not the whole roof.
+	if vehicle.vehicle_kind in ["pickup","van"]:
+		for col: CollisionShape3D in vehicle.timber_slots.values():
+			var planes := Geometry3D.build_box_planes(col.shape.size*.5)
+			var hit := Geometry3D.segment_intersects_convex(a-col.position,b-col.position,planes)
+			if not hit.is_empty():
+				b = col.position+hit[0]
+				result = {"collider":vehicle,"position":vehicle.to_global(b),"normal":vehicle.global_basis*hit[1],"panel":true}
 	for id: int in _zones:
 		var zones: Array = _zones[id]
 		for i in zones.size():

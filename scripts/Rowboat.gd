@@ -15,7 +15,7 @@ const STAND_Y := 0.5
 const COMPANION_SEAT := Vector3(0, 0.5, 1.55)
 const COMPANION_REACH := 9.0
 # El sync_player_state llega a ~20 Hz; 8 s sin actividad = transporte muerto.
-const PEER_TIMEOUT_MS := 8000
+const PEER_TIMEOUT_MS := GameConst.PEER_TIMEOUT_MS
 const OAR_SPLASH_PATH := "res://objetocaeagua.mp3"
 const WAKE_LOOP_PATH := "res://assets/audio/sailing/hull_rush_loop.wav"
 # Half-width at y=.27, flare (dx/dy), longitudinal station, bow to stern.
@@ -306,12 +306,19 @@ func _hull_contacts_at(pos: Vector3, yaw: float, padding := 0.0) -> Array:
 		if not contact.is_empty():
 			contact["other"] = vessel
 			contacts.append(contact)
+	# Kinematic boats do not use the aircraft's 3D sweep. Treat its keels
+	# as fixed obstacles, never displacing the pilot's saved mooring.
+	var plane = world.vessel_by_id(world.Cessna.ID) if world and world.has_method("vessel_by_id") else null
+	if is_instance_valid(plane) and plane.afloat and not plane.destroyed:
+		var contact := HullContact.float_contact(plane.global_transform,pos,yaw,half_length,radius+padding*.5)
+		if not contact.is_empty():
+			contacts.append(contact)
 	# Marker buoys are client visuals, but their moorings are fixed world
 	# obstacles. The constants are the authoritative positions on dedicated
 	# servers too, where no CoastBuoy node exists.
 	for xz: Vector2 in Supplies.BUOYS:
 		var contact := HullContact.capsule_circle_contact(pos, yaw, half_length, radius,
-			xz, .58 + padding * .5)
+			xz, HullContact.BUOY_RADIUS + padding * .5)
 		if not contact.is_empty():
 			contact["buoy"] = xz
 			contacts.append(contact)

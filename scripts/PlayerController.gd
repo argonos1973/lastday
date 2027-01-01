@@ -2271,11 +2271,12 @@ func _process(delta: float) -> void:
 			_was_critical = false
 			_critical_sound_timer = 0.0
 	# Detectar hold de F y G por polling (mas fiable que eventos)
-	var f_held := _optics == null and Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) \
+	var free_hands := _optics == null and not _building_busy()
+	var f_held := free_hands and Input.is_key_pressed(KEY_F) and (not is_instance_valid(rowing_boat) \
 		or (_boat_standing and not (rowing_boat.has_method("deck_command") and Input.is_key_pressed(KEY_SHIFT))))
 	# G operates the cruiser's anchor even while walking; it must not also
 	# discard/throw the item in the skipper's hand.
-	var g_held := _optics == null and Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
+	var g_held := free_hands and Input.is_key_pressed(KEY_G) and (not is_instance_valid(rowing_boat) \
 		or (_boat_standing and not rowing_boat.has_method("deck_command")))
 	# F: press ya llama _interact() en _input; aqui solo track hold para guardar
 	if f_held and not _f_holding:
@@ -2571,6 +2572,8 @@ func _flight_input(event: InputEvent) -> bool:
 	return false
 
 func _input(event: InputEvent) -> void:
+	if has_meta("construction_modal") or (_building_busy() and not event is InputEventMouseMotion):
+		return
 	if get_parent().has_node("ShelterPlacement") and not event is InputEventMouseMotion:
 		return
 	if is_puppet or is_dead:
@@ -2986,6 +2989,9 @@ func _notification(what: int) -> void:
 ## Remote actors never control the local player's mouse.
 func _capture_mouse() -> void:
 	if is_puppet or is_dead or not is_inside_tree():
+		return
+	if has_meta("construction_modal"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	var scene := get_tree().current_scene
 	if scene != null:
@@ -4833,7 +4839,7 @@ func _physics_process_impl(delta: float) -> void:
 	_attack_cooldown = max(0.0, _attack_cooldown - delta)
 	_shoot_cooldown = max(0.0, _shoot_cooldown - delta)
 	var headless_run := DisplayServer.get_name() == "headless"
-	var lmb_live := _optics == null and not headless_run and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _aerial_camera
+	var lmb_live := _optics == null and not headless_run and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _aerial_camera and not _building_busy()
 	if _fire_button_held and (is_dead or _is_reloading or not _held_is_m4() or (not headless_run and not lmb_live)):
 		_fire_button_held = false
 	if (_fire_button_held or (lmb_live and _held_is_m4() and not is_dead and not _is_reloading)) and _held_is_m4() and _shoot_cooldown <= 0.0:
@@ -5097,7 +5103,7 @@ func _physics_process_impl(delta: float) -> void:
 		_update_drink_hand_socket()
 		_update_head_worn_items()
 		return
-	var chat_typing := _is_chat_open()
+	var chat_typing := _is_chat_open() or has_meta("construction_modal")
 	var stationary := chat_typing or (_optics != null and _optics.fixed)
 	var input_dir := Vector2.ZERO if stationary else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
@@ -5128,6 +5134,9 @@ func _physics_process_impl(delta: float) -> void:
 		is_sprinting = false
 
 	speed = _hampered_pace(speed)
+	if not str(get_meta("construction_tow","")).is_empty():
+		is_sprinting = false
+		speed = minf(speed,1.7)
 	if _update_ladder_climb_physics(input_dir, delta):
 		_update_walk_motion(delta, absf(_ladder_climb_speed) * 0.35)
 		_update_rod_visual_overlay()
@@ -14029,7 +14038,9 @@ func _update_sailing_pose() -> void:
 		query.exclude = [get_rid(), rowing_boat.get_rid()]
 		var obstruction := get_world_3d().direct_space_state.intersect_ray(query)
 		camera.global_position = desired if obstruction.is_empty() else obstruction.position + obstruction.normal * 0.2
-		camera.look_at(pivot, Vector3.UP.slerp(follow.basis.y, .5))
+		# The half-angle bisector stays stable when levelling off; a slerp
+		# here can try to rotate about a near-zero cross product.
+		camera.look_at(pivot, (Vector3.UP + follow.basis.y).normalized())
 
 func _hide_for_deck_camera(hidden: bool) -> void:
 	if _optics != null:
@@ -17157,7 +17168,12 @@ func _apply_rifle_recoil(is_m4: bool) -> void:
 		camera.rotation.x = _pitch + _recoil_pitch + _breath_pitch_offset
 		camera.rotation.y = _recoil_yaw + _breath_yaw_offset
 
+func _building_busy() -> bool:
+	return has_meta("construction_modal") or has_meta("construction_preview") or has_meta("construction_work") or not str(get_meta("construction_tow","")).is_empty()
+
 func _shoot_rifle() -> void:
+	if _building_busy() or is_climbing_ladder:
+		return
 	var held = get_held_item()
 	if is_dead or _is_reloading or camera == null or held == null or held.item_type != "weapon_rifle":
 		return
@@ -17296,7 +17312,9 @@ func _shoot_rifle() -> void:
 	if CombatProf.enabled: CombatProf.mark("fx.muzzle", _cpt2)
 	for extra_i in range(1, burst_rounds):
 		get_tree().create_timer(0.09 * float(extra_i)).timeout.connect(func():
-			if not is_inside_tree() or is_dead or _is_reloading or camera == null or not _held_is_m4() or get_held_item() != held or _held_selection_revision != selection_revision or _rifle_burst_revision != burst_revision or _loaded_rounds() <= 0:
+			if not is_inside_tree() or is_dead or _is_reloading or _building_busy() or is_climbing_ladder \
+					or camera == null or not _held_is_m4() or get_held_item() != held or _held_selection_revision != selection_revision \
+					or _rifle_burst_revision != burst_revision or _loaded_rounds() <= 0:
 				return
 			var b_vp := camera.get_viewport().get_visible_rect().size * 0.5 + (Vector2.ZERO if _is_aiming else _aim_screen_offset)
 			var b_cam_orig := camera.project_ray_origin(b_vp)
@@ -17876,8 +17894,12 @@ func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, collider) -> vo
 	if CombatProf.enabled: CombatProf.mark("pc.bullet_impact", _cpt)
 
 func _prepare_impact_effects() -> Node3D:
-	var scene := get_tree().current_scene
-	if scene == null: return null
+	# A local player can live in a different viewport from the tree's main scene.
+	var scene := get_parent()
+	if scene == null or not "net" in scene:
+		scene = get_tree().current_scene
+	if scene == null or (scene.get("net") != null and scene.net.is_dedicated_server):
+		return null
 	var pool := scene.get_node_or_null("CombatImpactEffects")
 	if pool == null:
 		pool = preload("res://scripts/CombatImpactEffects.gd").new()
@@ -18190,6 +18212,7 @@ static func launch_firearm_projectiles(scene: Node, origin: Vector3, direction: 
 	for ray in directions:
 		var projectile := preload("res://scripts/RifleProjectile.gd").new()
 		projectile.firearm = true
+		projectile.structure_weapon = weapon if live else ""
 		projectile.break_glass = live
 		projectile.velocity = ray * speed
 		projectile.wind_velocity = wind
@@ -19176,7 +19199,7 @@ func _update_stair_motion(moving: bool, delta: float) -> bool:
 			_stairs_grace=.16
 	return _stairs_grace>0.0
 
-func _find_nearby_ladder(pos: Vector3) -> Node3D:
+func _find_nearby_ladder(pos: Vector3, climb := 0.0) -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
@@ -19188,6 +19211,9 @@ func _find_nearby_ladder(pos: Vector3) -> Node3D:
 		var ln := node as Node3D
 		var y0 := float(ln.get_meta("ladder_bottom_y", ln.global_position.y - 5.0))
 		var y1 := float(ln.get_meta("ladder_top_y", ln.global_position.y + 5.0))
+		if ln.has_meta("work_ladder"):
+			if pos.y>y1+.25 or pos.y<y0-.25 or (climb>0 and pos.y>=y1-.35) or (climb<0 and pos.y<=y0+.35):
+				continue
 		if pos.y < y0 - 0.65 or pos.y > y1 + 1.25:
 			continue
 		var cxz: Vector2 = ln.get_meta("ladder_center_xz", Vector2(ln.global_position.x, ln.global_position.z))
@@ -19198,13 +19224,13 @@ func _find_nearby_ladder(pos: Vector3) -> Node3D:
 	return best
 
 func _update_ladder_climb_physics(input_dir: Vector2, delta: float) -> bool:
-	if is_dead or is_sleeping or is_puppet:
+	if is_dead or is_sleeping or is_puppet or not str(get_meta("construction_tow","")).is_empty():
 		is_climbing_ladder = false
 		_active_ladder = null
 		_ladder_climb_speed = 0.0
 		return false
 	if not is_climbing_ladder or not is_instance_valid(_active_ladder):
-		var cand := _find_nearby_ladder(global_position)
+		var cand := _find_nearby_ladder(global_position,-input_dir.y)
 		if cand == null:
 			is_climbing_ladder = false
 			_active_ladder = null
@@ -19216,8 +19242,9 @@ func _update_ladder_climb_physics(input_dir: Vector2, delta: float) -> bool:
 		var horiz_dist := Vector2(global_position.x, global_position.z).distance_to(cxz)
 		var near_top := global_position.y >= y1 - 0.35
 		var wants_up := input_dir.y < -0.15 and not near_top
-		var wants_down := global_position.y > y0 + 0.35 and (input_dir.y > 0.15 or (near_top and input_dir.y < -0.15 and horiz_dist <= 1.15))
-		if horiz_dist <= 1.25 and (wants_up or wants_down):
+		var built := cand.has_meta("work_ladder")
+		var wants_down := global_position.y > y0 + 0.35 and (input_dir.y > 0.15 or (not built and near_top and input_dir.y < -0.15 and horiz_dist <= 1.15))
+		if horiz_dist <= (.76 if built and not near_top else 1.25) and (wants_up or wants_down):
 			is_climbing_ladder = true
 			_active_ladder = cand
 			if near_top and input_dir.y < -0.15:

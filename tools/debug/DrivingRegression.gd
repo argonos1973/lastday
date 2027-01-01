@@ -36,6 +36,7 @@ func run() -> void:
 		_shifts(car)
 		_drift(car)
 		_avenue(car)
+		await _pinned(car)
 		world.ground_vehicles.erase(car.vehicle_kind)
 		car.free()
 	check_presentation(world,"driving")
@@ -62,6 +63,38 @@ func _avenue(car: Truck) -> void:
 	_pedal(car,1,320)
 	check(car.position.z<TREE.z-5 and car.health==hp,label+"drive through after felling the tree")
 	car.world._restore_felled_tree_collision(TREE)
+
+func _pinned(car: Truck) -> void:
+	# A tyre or wing already overlaps a newly streamed trunk. Even the
+	# first millimetre of motion used to fail in both gears.
+	var reach := car._half_size.x*car.UNIT+.15
+	var wing := 0.0
+	for panel in car._pedestrians.panels:
+		wing = maxf(wing,panel.end.x)
+	var foot_trunk: StaticBody3D
+	for direction: int in [1,-1]:
+		if direction<0:
+			foot_trunk = car.world._create_tree_collision("WalkingTrunk",TREE)
+		var start := TREE+Vector3(reach*direction,.02,-car._contacts[0].z*car.UNIT)
+		car.occupant = 0
+		car.restore_state({"pos":[start.x,start.y,start.z]})
+		car.occupant = 1
+		car._trees.refresh(car.world,start)
+		await physics_frame
+		var label := "%s side %d"%[car.vehicle_kind,direction]
+		check(car.road_blocked(car.global_transform,Vector3.FORWARD*.001),"Contact at wheel: "+label)
+		var barrier: StaticBody3D = car.world._create_invisible_collision_box("NoShoulder",
+			start+Vector3.RIGHT*direction*(wing+.075),Vector3(.12,2.5,12))
+		await physics_frame
+		_pedal(car,direction,75)
+		check(car.position.distance_to(start)<.005,"No push through a wall: "+label)
+		barrier.free()
+		await physics_frame
+		_pedal(car,direction,210)
+		check((start.z-car.position.z)*direction>5 and (car.position.x-start.x)*direction>0
+			and absf(start.x-car.position.x)<.25 and car.health==car.MAX_HEALTH,
+			"Ease off the trunk without damage or clipping: "+label+" "+str(car.position-start))
+	foot_trunk.free()
 
 func _four_wheel_drive() -> void:
 	for gear in [1,-1]:

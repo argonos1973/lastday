@@ -16,6 +16,8 @@ var heading := 0
 var altitude := 0
 var tandem := false
 var piston := false
+var _afloat := false
+var _wheels_down := true
 var _speed := 0
 var _climb := 0.0
 var _rotor := 0.0
@@ -61,7 +63,7 @@ func _ready() -> void:
 	var lamps := [Vector3(0,4.03,-1.87),Vector3(0,3.51,-3.89)] if tandem else \
 		[Vector3(0,2.14,-1.12),Vector3(0,2.14,.12)]
 	if piston:
-		lamps = [Vector3(0,2.48,-.65)]
+		lamps = [get_parent().position+Vector3(.065,.41,.64)]
 	for position: Vector3 in lamps:
 		var lamp := OmniLight3D.new()
 		lamp.position = get_parent().transform.affine_inverse() * position
@@ -72,6 +74,9 @@ func _ready() -> void:
 		add_child(lamp)
 
 func refresh(aircraft) -> void:
+	if piston:
+		_afloat = aircraft.afloat
+		_wheels_down = aircraft.gear_down
 	heading = posmod(roundi(-rad_to_deg(aircraft.global_rotation.y)), 360)
 	altitude = roundi(aircraft.global_position.y)
 	_speed = roundi(Vector2(aircraft.velocity.x, aircraft.velocity.z).length() * 3.6)
@@ -91,7 +96,11 @@ func _paint() -> void:
 	_ink.draw_rect(Rect2(-_ink.position, _screen.size), INK)
 	var hull_colour := ALERT if _condition <= .35 else (GOLD if _condition <= .70 else MINT)
 	if piston:
-		_label(Vector2(300,-39), "CESSNA  172", 35, MINT)
+		var gear := Lang.t("RUEDAS","WHEELS") if _wheels_down else Lang.t("TREN ARRIBA","GEAR UP")
+		if _afloat:
+			gear = Lang.t("FLOTADORES","FLOATS")
+		_label(Vector2(151,-39), "CESSNA 172", 34, MINT)
+		_label(Vector2(445,-39), gear, 32, Color("#76cfff") if _afloat else GOLD)
 		_label(Vector2(1100,-39), "HDG", 30, MINT)
 		_ink.draw_rect(Rect2(30,295,540*_fuel,19), ALERT if _fuel<.15 else MINT)
 		_ink.draw_rect(Rect2(30,295,540,19), WHITE, false, 2)

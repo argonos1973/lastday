@@ -16,7 +16,7 @@ tables to update the offline copy in `assets/models/credits.tres`.
 | [Nissan 4x4](https://sketchfab.com/3d-models/nissan-4x4-9d39d85373e14f54a02b95f0e2852546) | [Gabee](https://sketchfab.com/Gabee) | `vega.glb`: extended cabin, second seat row, refitted axles, steering column, instruments and glazing. |
 | [Old Chevy van - Low poly model](https://sketchfab.com/3d-models/old-chevy-van-low-poly-model-09d718c9cf72401b8534d265a06a803f) | [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) | `senda.glb`: raised roof, sliding side door, axles, steering, instruments, glazing, new finish and removable camper interior. |
 | [Svitzer Gelliswick - Fishing boat 3D Scan](https://sketchfab.com/3d-models/svitzer-gelliswick-fishing-boat-3d-scan-172f7b2cddb942c4a6867e55bea4c47a) | [Sircher](https://sketchfab.com/Sircher) | `gelliswick.glb`: rescaled exterior scan, revised waterline, hull repairs, boarding gates, walkable decks, engine room, two cabins, lights and working bridge. |
-| [Cessna 172Kr (with cockpit) (ver III)](https://sketchfab.com/3d-models/cessna-172kr-with-cockpit-ver-iii-e104f0a64da5499d9b8b9d60dc896cf8) | [TonyWony](https://sketchfab.com/TonyWony) | `cessna_172.glb`: axis and scale conversion, glass and paint, combined cockpit meshes, articulated propeller, tyres, yokes, rudder, elevator, flaps and ailerons. |
+| [Cessna 172Kr (with cockpit) (ver III)](https://sketchfab.com/3d-models/cessna-172kr-with-cockpit-ver-iii-e104f0a64da5499d9b8b9d60dc896cf8) | [TonyWony](https://sketchfab.com/TonyWony) | `cessna_172.glb`: axis and scale conversion, La Vega livery, glass, cabin refit, twin amphibious floats with retractable gear and water rudders, articulated propeller, yokes, rudder, elevator, flaps and ailerons. |
 
 `tools/blender/adapt_lince_models.py` fits the first three models to the existing character
 scale and exports them to `assets/models/props/`. It retains the source title,
@@ -30,9 +30,12 @@ Aurora's copy of the CC0 galley described below, with a small copy of
 The enamel and lining use Poly Haven's Blue Metal Plate, Teak Veneer and
 Old Wooden Floor 02 (CC0, below).
 
-`tools/blender/adapt_cessna.py` takes the linked original GLB, keeps the
-creator's licence and source in the `Airframe` extras, and separately
-produces the game's own piston engine audio loop.
+`tools/blender/adapt_cessna.py` exports `tools/blender/sources/cessna_172.blend`
+and keeps the creator's licence and source in the `Airframe` extras. The
+upholstery and weathered panels adapt Poly Haven's CC0
+[Brown Leather](https://polyhaven.com/a/brown_leather), Blue Metal Plate
+and Metal Plate 02. The donor import separately produces the game's own
+piston engine audio loop.
 
 ### Vehicle wrecks
 
@@ -118,6 +121,25 @@ The old blockout generator is not the source of these buildings.
 [power box](https://polyhaven.com/a/power_box_01), [air conditioning unit](https://polyhaven.com/a/exterior_aircon_unit)
 and [map frame](https://polyhaven.com/a/hanging_picture_frame_02), as well as the old wooden floor, stone,
 weathered planks, plaster, tiles, painted furniture, basket and crates credited below.
+
+### Player-built cabins, gates and watchtowers
+
+`tools/blender/sources/heritage/construccion.blend` contains the fixed modules,
+hinges, net panels, timber loads and roof racks. Export the scene and its
+collision survey together with `tools/blender/export_heritage.py`. The
+following [Poly Haven assets are CC0](https://polyhaven.com/license):
+
+- [Gate Latch 01](https://polyhaven.com/a/gate_latch_01) by Desktoy,
+  [Handsaw Wood](https://polyhaven.com/a/handsaw_wood) by Konrad Szałankiewicz
+  and [Cross Pein Hammer](https://polyhaven.com/a/cross_pein_hammer) by Tics.
+  Simplified and fitted to the oak door and the open toolbox.
+- [Raw Plank Wall](https://polyhaven.com/a/raw_plank_wall) by Dimitrios Savva,
+  [Rough Wood](https://polyhaven.com/a/rough_wood) by Rob Tuytel and
+  [Weathered Planks](https://polyhaven.com/a/weathered_planks) by Dario Barresi
+  and Dimitrios Savva. Cropped and remapped to individual boards and beams.
+- [Rustic Stone Wall 02](https://polyhaven.com/a/rustic_stone_wall_02) by
+  Amal Kumar and [Castle Wall Slates](https://polyhaven.com/a/castle_wall_slates)
+  by Rob Tuytel, remapped to footings, wall courses and quarried blocks.
 
 ### Houses, workshops and supplies
 

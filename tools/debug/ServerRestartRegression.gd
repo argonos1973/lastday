@@ -34,8 +34,10 @@ class World extends "res://scripts/Main.gd":
 		_register_vehicle(CivilVehicle.new(true),ground_vehicles,"senda_1",Vector3(49,.1,78),0)
 		_register_vehicle(Willys.new(),ground_vehicles,"jeep_1",Vector3(61,.1,78),0)
 		_register_vehicle(CivilVehicle.new(),ground_vehicles,"vega_1",Vector3(73,.1,78),0)
+		_register_vehicle(Cessna.new(),helicopters,Cessna.ID,Cessna.STAND,PI*.5)
 		war_damage = Damage.new()
 		add_child(war_damage)
+		_install_construction()
 		_register_server_house_blockers()
 		for h in _HOUSE_SHELL_LAYOUT.slice(0,2):
 			_create_house(Vector3(h[2],0,h[3]),h[0],h[1],h[4],h[5],h[6],true)
@@ -102,6 +104,86 @@ func _check_map_condition(world: World, net) -> void:
 			and is_equal_approx(figs.spoilage, 65.25) and figs.quantity == 3,
 			"Drying and decay resume from the saved condition on " + ("local load" if local else "late join"))
 		visitor.free()
+
+func _board_at_sea(world: World) -> Transform3D:
+	var plane: World.Cessna = world.helicopters[World.Cessna.ID]
+	plane.restore_state({"afloat":true,"pos":[620,-.295,625],"yaw":.51,"health":417,"fuel":62.5,"reserve":8.5})
+	check(plane.landed and plane.afloat,"Amphibian parked off the coast")
+	for id in [51,52]:
+		var door := plane.to_global(World.Cessna.DOORS[id-51])
+		var cid := "aviator%d"%id
+		world.net.players[id] = {"client_id":cid,"pos":door,"last_seen":Time.get_ticks_msec()}
+		world._spawn_server_proxy(id,door)
+		var proxy: Node3D = world.server_proxies[id]
+		proxy.set_meta("client_id",cid)
+		proxy.set_meta("reconnecting",false)
+		proxy.set_meta("saved_health",id+19)
+		proxy.set_meta("proxy_health",id+19)
+		proxy.set_meta("saved_inventory",[Item.create("Piedra","resource",.45,id-48).to_dict()])
+		check(plane.try_board(id),"Board before server shutdown: "+cid)
+	return plane.global_transform
+
+func _check_mooring(world: World, berth: Transform3D) -> void:
+	var plane: World.Cessna = world.helicopters[World.Cessna.ID]
+	# The first authority tick must not eject a pilot with an offline ID.
+	plane._physics_process(1.0/60.0)
+	var saved := world._collect_server_players()
+	check(plane.global_transform.is_equal_approx(berth) and plane.landed and plane.afloat and not plane.gear_down
+		and plane.health==417 and plane.fuel==62.5 and plane.reserve==8.5 and plane.rpm==0,
+		"Dedicated restart retains mooring, engine, damage and tanks")
+	for id in [51,52]:
+		var cid := "aviator%d"%id
+		var data: Dictionary = saved.get(cid,{})
+		var peer := plane.occupant if id==51 else int(plane.crew[0])
+		check(peer < -1 and world.occupied_vehicle(peer)==plane and data.get("health")==id+19
+			and data.inventory.size()==1 and data.inventory[0].name=="Piedra" and data.inventory[0].quantity==id-48
+			and data.sailboat.boat_id==plane.boat_id and data.sailboat.seat==id-52
+			and World.Cessna._saved_vector(data.pos).distance_to(plane.rider_position(peer))<.01,
+			"Offline pilot and passenger keep distinct seats, HP and inventory: "+cid)
+
+func _plant_gates(world: World) -> Array:
+	var site = world.construction
+	var ids := []
+	for mode in ["Dial","Lock",""]:
+		var at := Vector3(174+ids.size()*6,.1,149)
+		var posts: Dictionary = site.create("Stakes",at,0.)
+		posts.merge({"owner":"cid_x","crew":[]})
+		posts.mask = 3
+		site.put(posts)
+		var gate: Dictionary = site.create("Gate",at,0.)
+		gate.base = posts.id
+		if mode:
+			site.access.fit_lock(gate,mode,"cid_x","0194")
+		site.put(gate)
+		ids.append(gate.id)
+		if mode=="Lock":
+			site.access.drop_key(gate,"cid_x",at+Vector3.BACK*2)
+		else:
+			for i in (1 if mode else 3):
+				site.impact(gate.id,"cannon")
+	return ids
+
+func _check_gates(world: World, ids: Array) -> void:
+	var site = world.construction
+	check(site.rows.has_all(ids) and site.rows.size()==7 and site.view==null,
+		"Dedicated shutdown writes the gates, the loose copy and the supports without loading artwork")
+	if not site.rows.has_all(ids): return
+	var actor := Node3D.new()
+	world.add_child(actor)
+	actor.set_meta("client_id","cid_x")
+	var dial: Dictionary = site.rows[ids[0]]
+	actor.position = dial.pos + Vector3.BACK*2
+	check(dial.hp==300 and not dial.open and not site.access.toggle(actor,dial,"").is_empty()
+		and site.access.toggle(actor,dial,"0194").is_empty(),"The damaged gate still requires the original four digits after restart")
+	var lock: Dictionary = site.rows[ids[1]]
+	actor.position = lock.pos + Vector3.BACK*2
+	var copies: Array = site.rows.values().filter(func(part): return part.kind=="Key" and part.door==lock.id)
+	check(copies.size()==1 and site.access.key_count(lock,"cid_x")==1 and site.access.toggle(actor,lock,"").is_empty(),
+		"One original key in the ring and the other on the ground after restart")
+	var broken: Dictionary = site.rows[ids[2]]
+	check(broken.hp==0 and site.bodies[broken.id].shapes.is_empty() and not site.obstacles.blocks.has(broken.id),
+		"The breach is walkable on the first server tick")
+	actor.free()
 
 func run() -> void:
 	var sgm = root.get_node_or_null("/root/SaveGameManager")
@@ -267,6 +349,8 @@ func run() -> void:
 	var desk := Vector3(42, .1, 18)
 	check(world._net_item_dropped("last_drop", Optics.ITEM, Optics.TYPE, Optics.WEIGHT, 1, 0, desk,
 		Color.TRANSPARENT, 0, [], .38, false, "", false, 63, 100), "Drop worn binoculars after the autosave")
+	var berth := _board_at_sea(world)
+	var gates := _plant_gates(world)
 	_write_flag("%d\n" % my_pid)
 	world._server_stop_check = 2.0
 	world._process(0.0)
@@ -274,8 +358,12 @@ func run() -> void:
 	check(not world._server_save_dirty and world._server_save_task < 0, "shutdown drained the save worker")
 	check(FileAccess.get_sha256(sgm.SERVER_BACKUP_PATH) == original, "final save backs up the previous snapshot")
 	world.free()
+	net.players.erase(51)
+	net.players.erase(52)
 	var restarted := World.new()
 	root.add_child(restarted)
+	_check_mooring(restarted,berth)
+	_check_gates(restarted,gates)
 	check(restarted.preloaded and restarted._server_saved_players.get("cid_x", {}).get("health") == 83,
 		"offline player survives final save and restart")
 	check(restarted._planted_crops.size() == 1 and restarted._planted_crops[0].id == bed_id

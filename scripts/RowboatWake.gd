@@ -16,6 +16,7 @@ var wake_scale := 1.0
 # A powered hull sheds two propeller streams inside the quarter waves.
 var screw_spacing := 0.0
 var transom_radius := 0.0
+var float_track := 0.0
 
 func _ready() -> void:
 	top_level = true
@@ -45,8 +46,10 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 	# A restart or reversal must not connect two unrelated trails across the hull.
 	if strength > 0.06 and last_strength <= 0.06:
 		track += 1
+	# A floatplane covers more than two metres between samples on its run.
+	var gap := 6.0 if float_track>0 else 2.0
 	if not samples.is_empty() and samples.back().track == track and (
-			astern != samples.back().astern or stern.distance_to(last_sample) > 2.0):
+			astern != samples.back().astern or stern.distance_to(last_sample) > gap):
 		track += 1
 	last_strength = strength
 	while not samples.is_empty() and clock - float(samples[0].born) > LIFETIME:
@@ -55,7 +58,7 @@ func advance(delta: float, stern: Vector3, right: Vector3, strength: float, tele
 	if strength > 0.06 and sample_timer >= interval and not teleported:
 		var distance := stern.distance_to(last_sample)
 		if samples.is_empty() or distance > 0.07:
-			distance_along += minf(distance, 1.0)
+			distance_along += minf(distance, gap if float_track>0 else 1.0)
 			var flat_right := Vector3(right.x, 0.0, right.z).normalized()
 			samples.append({"pos": stern, "right": flat_right, "born": clock, "strength": strength, "distance": distance_along, "track": track, "astern": astern})
 			last_sample = stern
@@ -82,7 +85,10 @@ func _rebuild() -> void:
 		var p: Vector3 = sample.pos
 		# Width starts at the transom. Wave propagation depends on the speed
 		# when the sample was shed, not how fast the boat is moving now.
-		if screw_spacing > 0.0:
+		if float_track>0:
+			sample.span = float_track + .38 + age * (.36 + 1.12 * float(sample.strength))
+			sample.width = .42 + age * .23
+		elif screw_spacing > 0.0:
 			var radius := 1.0 if sample.astern else transom_radius
 			sample.span = radius + age * (.22 + 1.68 * float(sample.strength))
 			sample.width = (1.18 if sample.astern else 2.65) + age * .49
@@ -103,7 +109,7 @@ func _rebuild() -> void:
 	# Two widening pairs of crests plus broken turbulence down the middle.
 	# Each continuous strip shares its vertices; never bridge separate tracks.
 	for band in [-2.0, -1.0, 0.0, 1.0, 2.0]:
-		if screw_spacing > 0.0 and band == 0.0:
+		if (screw_spacing>0 or float_track>0) and band == 0.0:
 			continue
 		var begun := false
 		for index in samples.size():
@@ -126,7 +132,14 @@ func _append_vertex(surface: ImmediateMesh, sample: Dictionary, band: float, edg
 	var width: float = sample.width
 	var expansion: float = sample.span
 	var crest := band != 0.0
-	if screw_spacing > 0.0:
+	if float_track>0:
+		# Parallel churn behind the two steps, diverging waves outboard.
+		crest = absf(band)==2.0
+		if not crest:
+			expansion = float_track
+			width = .54 + age*.38
+			fade *= 1.0-smoothstep(.45,4.0,age)
+	elif screw_spacing > 0.0:
 		crest = absf(band) == 2.0
 		if crest:
 			fade *= .65 * smoothstep(0.0, .61, age)

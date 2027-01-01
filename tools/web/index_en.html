@@ -516,6 +516,7 @@
       <div class="craft"><img src="iconos/fogata.png" alt=""><div class="cinfo"><b>Campfire</b><div class="ing"><span class="chip"><img src="iconos/tronco.png">2× Log</span><span class="chip"><img src="iconos/palo.png">Stick</span></div></div></div>
       <div class="craft"><img src="iconos/refugio.png" alt=""><div class="cinfo"><b>Shelter</b><div class="ing"><span class="chip"><img src="iconos/palo.png">11× Stick</span></div></div></div>
     </div>
+    <p>To build a house piece by piece instead of a stick shelter, press <kbd>K</kbd> and select Construction to open the <a href="#obra">field manual</a>.</p>
     <h4>Hide clothing</h4>
     <div class="craft-grid">
       <div class="craft"><img src="iconos/chaqueta_piel.png" alt=""><div class="cinfo"><b>Hide jacket</b><div class="ing"><span class="chip"><img src="iconos/piel.png">4× Hide</span><span class="chip tool"><img src="iconos/cuchillo.png">Knife*</span></div></div></div>
@@ -538,15 +539,31 @@
     </p>
   </section>
 
+  <section class="bloque" id="obra">
+    <h3>Houses, gates and watchtowers</h3>
+    <p>On foot, press <kbd>K</kbd> and select <b>Construction</b>. If a container opens, close it and step away. <kbd>F6</kbd> opens the field manual directly unless your browser intercepts the key.</p>
+    <ol class="pasos">
+      <li><b>Collect a toolbox.</b> Materials shows the direction and distance to the nearest supply point: Ciudad, La Veta, La Ferrera or Aserradero. Each box includes tools, nails, fittings and two locks.</li>
+      <li><b>Prepare supplies.</b> Use a pickaxe at the quarry faces in La Veta. With a steel axe, choose “Fell for timber” beside a mature tree. You get two long logs instead of firewood. Saw beams, planks or shingles on the spot.</li>
+      <li><b>Move the loads.</b> With empty hands, press <kbd>F</kbd> to take or release the skid. Stand behind a parked vehicle and press <kbd>K</kbd> → Building supplies. The Vega takes three long loads and the Senda two. Unload at the site.</li>
+      <li><b>Build the house.</b> Fit footings, floor, posts, walls, doorway, door and roof. <kbd>R</kbd> rotates or changes edges, <kbd>Q</kbd>/<kbd>E</kbd> select a bay and the wheel sets distance or floor level. Stand still and press <kbd>Enter</kbd> to start work. <kbd>Esc</kbd> cancels without spending supplies.</li>
+      <li><b>Secure the entrance.</b> Close it with <kbd>F</kbd>. In “Locks &amp; repairs”, fit a lock with two physical keys or a four-digit code. Closing locks it again. Even the owner needs the key or code. The 24-slot chest has no lock of its own. Keep it away from open windows.</li>
+      <li><b>Share a key.</b> In “Cargo &amp; keys”, choose “Drop one”. Your teammate can pick it up with <kbd>F</kbd>. Keys drop when you die. Granting building rights never gives anyone a key.</li>
+      <li><b>Reinforce the door.</b> An intact oak door breaks after 12 rifle hits or 30 M4 hits; plating increases these to 30 or 90. Convert a palisade into a double gate and plate it for 45 rifle hits or 135 M4 hits. Repair it before it breaks.</li>
+      <li><b>Keep watch.</b> Brace three sides per level. Use exterior stairs with a solid platform or an interior ladder with a hatch platform and trapdoor. Hoist loads up to 5.40 m. Hang netting as a screen, a roof cover or a rain fly. It hides your silhouette but will not stop bullets.</li>
+    </ol>
+    <p><b>Your first 3 × 3 m cabin:</b> with a chest, shutter, keyed lock, plating and roof net, you need four cuts at La Veta, 19 mature trees, one supply box, one piece of firewood and one net. Of the 38 logs, use 23 for beams, 11 for planks and 4 for shingles. Choose “Extend one bay” to share footings when you expand.</p>
+  </section>
+
   <section class="bloque">
     <h3>Features</h3>
     <ul class="feats">
       <li><b>Co-op multiplayer</b> Up to 4 players per session on the official dedicated server, with a live player list.</li>
       <li><b>Realistic survival</b> Hunger, thirst, cold, energy, body temperature, foot wounds, wet clothes that chill you.</li>
       <li><b>Abandoned town &amp; village</b> Houses, a four-story skyscraper and the clock tower square, all lootable: food, clothes, tools, weapons…</li>
-      <li><b>Finite loot</b> The loot is what there is — nothing new respawns. You must survive on what you find.</li>
+      <li><b>Finite loot</b> Looting a house depletes its supplies. Building supply boxes and quarry faces restock separately.</li>
       <li><b>Day/night cycle &amp; weather</b> The Sun, Moon and constellations follow the server clock at 40° N, 3.7° W. Look for Polaris about 40° above the northern horizon. Moon phase, elevation and cloud cover determine the light at night. Rain soaks your clothes and the cold can kill you.</li>
-      <li><b>Building</b> Campfires for cooking and warmth, persistent shelters to sleep in and store supplies.</li>
+      <li><b>Building</b> Campfires and shelters for the night. Houses, gates and watchtowers retain their locks, supplies and damage.</li>
       <li><b>Gardens</b> Hold a hoe or shovel and use seeds on the ground to start a raised bed. The soil darkens when you water it. Red tomatoes mean you can harvest. If the plants wither, clear the bed before sowing again. You can also pick oranges and figs at the two farms in the South Valley.</li>
       <li><b>AI wildlife</b> Hunting wolf packs, deer, foxes, bears, birds and fish. Wolves can be tamed with food.</li>
       <li><b>Combat &amp; stealth</b> Fists, blades, bows, a pump-action shotgun and a rifle with held breath; crouch and use the night to your advantage.</li>
@@ -598,7 +615,8 @@
     <p>Look for the Lince hangars between La Veta and the dam. To reach La Vega, take the road south from La Ferrera.</p>
     <ul class="feats">
       <li><b>Control towers</b> Enter through the door marked TWR and climb the 80 steps. A shot shatters only the pane it hits. You can hear the glass break and fire through the opening. The frame still stops bullets.</li>
-      <li><b>Cessna 172</b> Look for the four-seater in front of the tower at La Vega. Line up on the runway, accelerate with <kbd>W</kbd> and press <kbd>Space</kbd> at 83 km/h or faster. Descend with <kbd>Ctrl</kbd> and brake with <kbd>S</kbd>.</li>
+      <li><b>Amphibious Cessna 172</b> Look for the four-seat EC-LVD in front of the tower at La Vega. On the runway or water, accelerate with <kbd>W</kbd>, steer with <kbd>A</kbd>/<kbd>D</kbd> and lift off with <kbd>Space</kbd> at 83 km/h or faster. Descend with <kbd>Ctrl</kbd> and brake with <kbd>S</kbd>.</li>
+      <li><b>Water landing</b> Find deep water, slow to 90–105 km/h and ease off the descent before touching down. The wheels retract automatically. Once stopped, press <kbd>F</kbd> to get out or climb back aboard from the water. To push away from a pier, hold <kbd>S</kbd> with <kbd>A</kbd> or <kbd>D</kbd>.</li>
       <li><b>Military tents</b> Each airfield has an armoury and a supply tent. Aim at an item and press <kbd>C</kbd> to pick it up. Once another player or a bot takes it, the slot stays empty even after a restart.</li>
       <li><b>Apache</b> Top speed is 169 km/h compared with 115 for the ET-071. As pilot, press <kbd>6</kbd>, aim with the mouse and left-click to fire. Hold the right button to zoom.</li>
       <li><b>Humvee</b> Get in with <kbd>F</kbd> and press <kbd>G</kbd> to man or leave the turret. Stop first if you are driving. Press <kbd>1</kbd> for the sight or <kbd>6</kbd> for the exterior view. Left-click to fire and right-click to zoom.</li>

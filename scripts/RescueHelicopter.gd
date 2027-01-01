@@ -32,9 +32,10 @@ const CREW_SEATS := 4 # ET-071 capacity and legacy packet width, excluding the p
 # Absolute altitude: the northern survey now reaches 265 m, 272 m with trees.
 const ALTITUDE_LIMIT := 320.0
 const MAX_SPEED := 32.0
+const SNAP_DISTANCE_SQ := 10.0 * 10.0
 const SEND_INTERVAL := 1.0 / 15.0
 const INPUT_TIMEOUT := .4
-const PEER_TIMEOUT := 8000
+const PEER_TIMEOUT := GameConst.PEER_TIMEOUT_MS
 const MAX_HEALTH := 600.0
 const SEARCHLIGHT_FLAG := 1 << 10 # Humvee uses bits 2..9 for transmission, road and headlamps.
 const BEAM_REST := Vector2(0,deg_to_rad(-74))
@@ -289,8 +290,8 @@ func _prepare_clearance() -> void:
 func _clear_flight(pose: Transform3D, motion: Vector3) -> bool:
 	# Only reject empty space. Any overlap, even at the start of a move,
 	# goes through the original swept shapes, recovery and damage response.
-	if not _clearance or destroyed or not HighMountainZone.in_bounds_xz(pose.origin.x,pose.origin.z) \
-			or _trees.has_pending_crowns():
+	if not _clearance or destroyed or _trees.has_pending_crowns() \
+			or (vehicle_kind!="cessna" and not HighMountainZone.in_bounds_xz(pose.origin.x,pose.origin.z)):
 		return false
 	var space := get_world_3d().direct_space_state
 	var travel := pose.basis.transposed()*motion
@@ -689,7 +690,7 @@ func request_exit() -> void:
 	if not landed:
 		var actor := _actor(local_peer())
 		if is_instance_valid(actor):
-			actor.notice.emit(Lang.t("Detén el vehículo antes de salir.", "Stop the vehicle before exiting.") if road_vehicle else
+			actor.notice.emit(Lang.t("Detén el vehículo antes de salir.", "Stop the vehicle before exiting.") if road_vehicle or vehicle_kind=="cessna" else
 				Lang.t("Aterriza en suelo llano antes de salir.", "Land on level ground before exiting."))
 		return
 	if _authority:
@@ -946,6 +947,19 @@ func _return_recipient() -> String:
 		return ""
 	return str(world.net.players[occupant].get("client_id", ""))
 
+func _snap_pose(pose: Transform3D) -> void:
+	if global_position.distance_squared_to(pose.origin) <= SNAP_DISTANCE_SQ:
+		global_transform = pose
+		return
+	# GodotPhysics caches a kinematic body's entire last sweep for one tick.
+	# Reinitialise at the destination instead of testing kilometres of terrain
+	# on the first real movement after a load, late join or pilot loss.
+	PhysicsServer3D.body_set_mode(get_rid(), PhysicsServer3D.BODY_MODE_STATIC)
+	PhysicsServer3D.body_set_mode(get_rid(), PhysicsServer3D.BODY_MODE_KINEMATIC)
+	global_transform = pose
+	force_update_transform()
+	reset_physics_interpolation()
+
 func _return_to_parking() -> void:
 	# A dead or silent pilot can still be connected. Keep sending them the
 	# authoritative seat change until their transport actually disconnects.
@@ -957,13 +971,16 @@ func _return_to_parking() -> void:
 	if not cid.is_empty() and global_transform.origin.distance_squared_to(_parked.origin) > 4.0:
 		_return_notice_cid = cid
 		_return_notice_pos = _parked.origin
-	global_transform = _parked
+	_snap_pose(_parked)
 	# Los pasajeros viajan dentro: sus asientos acompañan a la aeronave y sus
 	# cuerpos vuelven con ella al aparcamiento, desconectados o no.
-	_release(_return_point)
+	_park_disconnected_pilot()
 	_sync_riders()
 	if not _return_notice_cid.is_empty() and world.has_method("_save_world_change_silent"):
 		world.call_deferred("_save_world_change_silent")
+
+func _park_disconnected_pilot() -> void:
+	_release(_return_point)
 
 func _release(point: Vector3, stopped := true) -> void:
 	var old_id := occupant
@@ -1189,13 +1206,16 @@ func save_state() -> Dictionary:
 			data["bot_journey"] = journey
 	return data
 
+func _valid_saved_height(p: Vector3, _yaw: float, _state: Dictionary) -> bool:
+	return p.y >= -.1
+
 func restore_state(state: Dictionary) -> void:
 	var coords = state.get("pos")
 	if not _authority or occupant or str(state.get("boat_id", boat_id)) != boat_id or not coords is Array or coords.size()!=3:
 		return
 	var p := Vector3(float(coords[0]), float(coords[1]), float(coords[2]))
 	var yaw := float(state.get("yaw", 0.0))
-	if not p.is_finite() or not is_finite(yaw) or _bounded(p) != p or p.y < -.1:
+	if not p.is_finite() or not is_finite(yaw) or _bounded(p) != p or not _valid_saved_height(p,yaw,state):
 		return
 	var hp := float(state.get("health", MAX_HEALTH))
 	var tank := float(state.get("fuel",fuel_capacity))
@@ -1220,7 +1240,7 @@ func restore_state(state: Dictionary) -> void:
 	rpm = 0
 	velocity = Vector3.ZERO
 	_parked = Transform3D(Basis(Vector3.UP,yaw),p)
-	global_transform = _parked
+	_snap_pose(_parked)
 	_target = _parked
 	_return_notice_cid = str(state.get("return_notice", ""))
 	var rp = state.get("return_pos")
@@ -1304,6 +1324,9 @@ func _exit_blocked(p: Vector3) -> bool:
 			return true
 	return false
 
+func _exit_support(p: Vector3, reach: float) -> Vector3:
+	return _ground(p,reach)
+
 func _exit_point_at(xform: Transform3D, reach := .78, towards := Vector3.INF) -> Vector3:
 	var q := PhysicsShapeQueryParameters3D.new()
 	var shape := CapsuleShape3D.new()
@@ -1315,7 +1338,7 @@ func _exit_point_at(xform: Transform3D, reach := .78, towards := Vector3.INF) ->
 	var fallback := Vector3.INF
 	var best := Vector3.INF
 	for door in _exit_spots:
-		var p := _ground(xform * door, reach)
+		var p := _exit_support(xform * door, reach)
 		if not p.is_finite():
 			continue
 		q.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP*1.03)
@@ -1355,6 +1378,10 @@ func _land() -> bool:
 	if not outside.is_finite():
 		return false
 	global_position.y = top+.02
+	_park(outside)
+	return true
+
+func _park(outside: Vector3) -> void:
 	landed = true
 	velocity = Vector3.ZERO
 	_yaw_rate = 0.0
@@ -1368,7 +1395,6 @@ func _land() -> bool:
 	_return_notice_cid = ""
 	if world.has_method("_save_world_change_silent"):
 		world.call_deferred("_save_world_change_silent")
-	return true
 
 # ---------------------------------------------------------------------------
 # Bot flight interface. The travel module owns the route and the landing
@@ -1898,8 +1924,8 @@ func _motion(state: Array) -> void:
 	rpm = state[4]
 	landed = state[5]
 	_exit = state[7]
-	if occupant != state[6] or not visible or landed or global_position.distance_squared_to(_target.origin)>100.0:
-		global_transform = _target
+	if occupant != state[6] or not visible or landed or global_position.distance_squared_to(_target.origin)>SNAP_DISTANCE_SQ:
+		_snap_pose(_target)
 	if state.size() >= 10:
 		_set_health(state[9], live)
 	# A 15-field Apache predates fuel; a 15-field Humvee predates its gun.

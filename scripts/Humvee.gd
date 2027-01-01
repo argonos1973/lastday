@@ -356,8 +356,16 @@ func _sync_crew() -> void:
 func has_trunk() -> bool:
 	return GameConst.TRUNK_LIMITS.has(vehicle_kind)
 
+## Each tied load occupies a slot, but is saved in the construction ledger.
+func trunk_item_slots() -> int:
+	if is_instance_valid(world) and is_instance_valid(world.get("construction")):
+		return maxi(0,trunk_limits.x-world.construction.supplies.cargo(boat_id).size())
+	return trunk_limits.x
+
 func hold_weight() -> float:
 	var total := 0.0
+	if is_instance_valid(world) and is_instance_valid(world.get("construction")):
+		total += world.construction.supplies.cargo_weight(boat_id)
 	for item in hold_items:
 		total += float(item.weight)*maxi(1,int(item.quantity))
 	return total
@@ -665,6 +673,55 @@ func _travel(basis: Basis, speed: float) -> Vector3:
 		return -basis.z*speed
 	return (basis.x*sin(_slip) - basis.z*cos(_slip))*speed
 
+func _same_trunk(body: StaticBody3D, owner_id: int) -> bool:
+	return _obstacle.get_collider()==body and body.shape_find_owner(_obstacle.get_collider_shape())==owner_id
+
+func _ease_off_tree(speed: float, delta: float) -> Transform3D:
+	# Recovery contacts can block both gears when a trunk is caught between
+	# wheel arches. Use the cylinder axis, not the normal of the hooked lip.
+	if absf(speed)>RoadImpact.PARKING_SPEED or gearbox.pedal<=0:
+		return Transform3D()
+	var body := _obstacle.get_collider() as StaticBody3D
+	if not body or not (body is Trees or body.is_in_group(&"tree_trunks")):
+		return Transform3D()
+	var owner_id := body.shape_find_owner(_obstacle.get_collider_shape())
+	var trunk := body.shape_owner_get_shape(owner_id,0) as CylinderShape3D
+	if not trunk:
+		return Transform3D()
+	var center := (body.global_transform*body.shape_owner_get_transform(owner_id)).origin
+	center.y = _obstacle.get_collision_point().y
+	var p := to_local(center)
+	var bounds := _pedestrians.panels[0]
+	for panel in _pedestrians.panels:
+		bounds = bounds.merge(panel)
+	var away: Vector3
+	var gap: float
+	if absf(p.x)>=bounds.end.x-.03 and p.z>=bounds.position.z and p.z<=bounds.end.z:
+		away = -global_basis.x*signf(p.x)
+		gap = absf(p.x)-bounds.end.x
+	elif p.z*speed>0:
+		# A bumper against a trunk can only move back out, never through it.
+		away = -global_basis.z*signf(p.z)
+		gap = absf(p.z)-(bounds.end.z if p.z>0 else -bounds.position.z)
+	else:
+		return Transform3D()
+	var release := trunk.radius+.009-gap
+	if release<=0 or release>.24:
+		return Transform3D()
+	var shift := away*release
+	var clear := _support(global_transform.translated(shift))
+	if clear==Transform3D() or _bounded(clear.origin)!=clear.origin or road_blocked(clear,Vector3.ZERO):
+		return Transform3D()
+	# Clear the full shoulder first, then move at most a walking pace. Never
+	# exclude a tree body: the same body may own the next trunk as well.
+	var step := shift.limit_length(.9*delta)
+	if road_blocked(global_transform,step,false) and not _same_trunk(body,owner_id):
+		return Transform3D()
+	var next := _support(global_transform.translated(step))
+	if next==Transform3D() or (road_blocked(next,Vector3.ZERO) and not _same_trunk(body,owner_id)):
+		return Transform3D()
+	return next
+
 func _drive(speed: float, delta: float) -> bool:
 	if not _authority or destroyed or delta <= 0:
 		return false
@@ -690,7 +747,12 @@ func _drive(speed: float, delta: float) -> bool:
 		# A clipped mirror is not a head-on collision.
 		var normal := _obstacle.get_collision_normal()
 		_collision_damage(maxf(0,-motion.dot(normal)),_obstacle.get_collider())
-		return false
+		if destroyed:
+			return false
+		pose = _ease_off_tree(speed,delta)
+		if pose == Transform3D():
+			return false
+		_yaw_rate = 0.0
 	if not _pedestrians.advance(self,pose,delta):
 		return false
 	_accept_support()
@@ -707,6 +769,12 @@ func _park_here() -> void:
 
 func _return_to_parking() -> void:
 	_park_here()
+	super()
+
+func _finish_crash() -> void:
+	if _authority and is_instance_valid(world.get("construction")):
+		world.construction.supplies.spill(self)
+		world.construction.commit()
 	super()
 
 func _reset_drive() -> void:

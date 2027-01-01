@@ -84,6 +84,7 @@ func _process(delta: float) -> void:
 		_site = Service.closest(vehicle.world,position,vehicle.road_vehicle)
 		_obstacle = pilot and not vehicle.road_vehicle and not vehicle.landed and vehicle.velocity.length() > 7.0 \
 			and not (kind == "cessna" and vehicle.velocity.y < 0 and vehicle.velocity.y > -4.0) \
+			and not vehicle._clear_flight(vehicle.global_transform,vehicle.velocity*1.8) \
 			and vehicle.test_move(vehicle.global_transform,vehicle.velocity*1.8)
 	var close := _site.is_finite() and Service.in_range(position,_site)
 	# Both front seats can read the real panel. Keep landing and damage alerts.
@@ -230,7 +231,7 @@ func _draw() -> void:
 	elif _kind=="pickup":
 		title = "VEGA"
 	elif _kind=="cessna":
-		title = "CESSNA 172"
+		title = Lang.t("CESSNA ANFIBIA","AMPHIBIOUS 172")
 	if _gear.is_empty() and not _rear:
 		draw_string(font, Vector2(14,22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT * Color(1,1,1,_help))
 	var fade := Color(1, 1, 1, _help)
@@ -276,9 +277,10 @@ func _draw() -> void:
 		rows.append(["L", Lang.t("Foco de búsqueda","Searchlight")])
 	elif _kind == "cessna":
 		rows[0] = ["W / S",Lang.t("Acelerar / frenar","Throttle / brake")]
-		rows[2] = ["Q / E",Lang.t("Timón","Rudder")]
+		rows[2] = ["Q / E",Lang.t("Timón de vuelo y agua","Air and water rudders")]
 		rows[3] = [Lang.t("Espacio / Ctrl","Space / Ctrl"),Lang.t("Subir a 83 km/h / bajar","Lift at 83 km/h / descend")]
 		rows[4] = ["F",Lang.t("Salir en parado","Exit when stopped")]
+		rows.append(["AUTO",Lang.t("Ruedas / flotadores","Wheels / floats")])
 	for i in rows.size():
 		var y_row := 44 + i * 23 if rows.size()==6 else 49 + i * 26
 		_row(12, y_row, 101, rows[i][0], rows[i][1], false, fade)
@@ -305,6 +307,8 @@ func _draw() -> void:
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind == "rescue":
 		hint = Lang.t("Mantén el botón derecho para dirigir el foco", "Hold right mouse to aim the searchlight")
+	elif _kind == "cessna" and (_vehicle.afloat or _vehicle.on_wheels):
+		hint = Lang.t("En parado: S + A/D para apartarse","At rest: S + A/D to push back")
 	elif _kind=="van" and _rear:
 		hint = Lang.t("Cocina pescado o carne sin pudrir","Cook fresh fish or meat")
 	elif _kind=="van" and _vehicle.passenger==player:

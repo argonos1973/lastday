@@ -917,6 +917,8 @@ func _ready() -> void:
 		if _scene_quitting: return
 		_create_audio()
 		_create_hud()
+		if is_instance_valid(construction):
+			construction.enable_ui()
 		_create_weather_particles()
 		# Cubre joins que llegaron durante la carga del mundo (sin HUD aun).
 		if net != null:
@@ -1370,6 +1372,8 @@ func _seat_player_for_logout() -> void:
 var _mp_session := false
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(player) and player.has_meta("construction_modal"):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
 		if code in [KEY_0, KEY_KP_0]:
@@ -1413,6 +1417,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(construction) and is_instance_valid(construction.ui) and construction.ui.handle(event):
+		get_viewport().set_input_as_handled()
+		return
 	if has_node("ShelterPlacement") and not event is InputEventMouseMotion:
 		get_node("ShelterPlacement").handle_input(event)
 		get_viewport().set_input_as_handled()
@@ -1469,7 +1476,7 @@ func _input(event: InputEvent) -> void:
 			var k_is_shelter: bool = k_target != null and str(k_target.get("action_type")) == "shelter"
 			if not k_is_shelter and not _is_backpack_container(k_target):
 				var near_target = player._get_interaction_target() if player.has_method("_get_interaction_target") else null
-				if near_target != null and str(near_target.get("action_type")) in ["shelter", "cave_cache"]:
+				if near_target != null and str(near_target.get("action_type")) in ["shelter", "cave_cache", "work_chest"]:
 					k_target = near_target
 					k_is_shelter = true
 			if _is_backpack_container(k_target) or k_is_shelter:
@@ -1641,9 +1648,11 @@ func _process(delta: float) -> void:
 	if client_profiler != null: client_profiler.record_section("main.near_ground_cover", profile_started)
 	if _wolf_menu != null:
 		_update_wolf_menu_stats()
-	if _backpack_panel != null and is_instance_valid(_backpack_action) and _backpack_action.has_method("hold_to_dict") \
-			and not _hold_reached_by(_backpack_action, player, _backpack_action.local_peer()):
-		_close_backpack_ui()
+	if _backpack_panel != null and is_instance_valid(_backpack_action):
+		if _backpack_action.has_method("hold_to_dict") and not _hold_reached_by(_backpack_action, player, _backpack_action.local_peer()):
+			_close_backpack_ui()
+		elif _backpack_action.action_type == "work_chest" and not _stash_within_reach(player, _backpack_action):
+			_close_backpack_ui()
 	_grass_vis_timer += delta
 	if _grass_vis_timer >= 1.0:
 		_grass_vis_timer = 0.0
@@ -2455,7 +2464,7 @@ func _tick_weather(delta: float) -> void:
 		var rain_intensity_norm := clampf(rain_amount / 6.0, 0.0, 1.0)
 		audio_system.set_rain_volume(rain_intensity_norm, storm)
 	var is_sheltered: bool = player.in_shelter or _cached_in_house or _is_near_built_shelter(player.global_position) \
-		or _player_aboard_weather_cover()
+		or _player_aboard_weather_cover() or (is_instance_valid(construction) and construction.obstacles.sheltered(player.global_position))
 	# Rain (disable completely when no rain for performance)
 	if _rain_particles != null:
 		var rain_active := rain_amount > 0.1 and not is_sheltered
@@ -3279,6 +3288,8 @@ func _on_remote_player_disconnected(id: int) -> void:
 			survivor_bot_mgr.forget_chat_actor(id)
 		if is_instance_valid(war_damage):
 			war_damage.forget(id)
+		if is_instance_valid(construction):
+			construction.forget(id)
 		# Every aircraft has its own RPC subscription, even for observers.
 		for vehicle in helicopters.values() + ground_vehicles.values():
 			vehicle.release_disconnected_peer(id)
@@ -4879,6 +4890,8 @@ func _publish_world_ready() -> void:
 	# A client can finish connecting while the map is being built. Never
 	# publish generated quantities before loading the last saved snapshot.
 	net.world_ready = true
+	if is_instance_valid(construction):
+		construction.publish()
 	if net.is_dedicated_server:
 		net.admit_waiting_players()
 	else:
@@ -5186,6 +5199,8 @@ func _is_shooter_valid(shooter_id: int) -> bool:
 func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vector3) -> void:
 	if net == null or not net.is_host or id <= 1 or not _is_shooter_valid(id) or occupied_vehicle(id) != null:
 		return
+	if is_instance_valid(construction) and (construction.supplies.hauling.has(id) or construction.work.jobs.has(id)):
+		return
 	var state: Dictionary = net.players.get(id, {})
 	var weapon := str(state.get("held_item", ""))
 	if not PlayerController._is_rifle_item_name(weapon) or state.get("sleeping", false) or state.get("offline", false):
@@ -5203,7 +5218,8 @@ func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vect
 		if offset.distance_squared_to(dir * along) <= margin * margin:
 			in_range = true
 			break
-	if not in_range and not (is_instance_valid(war_damage) and war_damage.shot_near_glass(origin,dir,reach)):
+	if not in_range and not (is_instance_valid(war_damage) and war_damage.shot_near_glass(origin,dir,reach)) \
+			and not (is_instance_valid(construction) and construction.obstacles.shot_near(origin,dir,reach)):
 		return
 	var proxy: Node3D = server_proxies[id]
 	if proxy.get_meta("reconnecting", false) or not _sender_within(id, origin, 5.0):
@@ -6245,6 +6261,8 @@ func _drop_player_loot(peer_id: int, proxy: Node3D) -> void:
 	if proxy.get_meta("loot_dropped", false):
 		return
 	proxy.set_meta("loot_dropped", true)
+	if is_instance_valid(construction):
+		construction.death(proxy)
 	var pos: Vector3 = proxy.global_position
 	var saved_inv: Array = proxy.get_meta("saved_inventory", [])
 	# Equipment that lives outside the inventory also belongs to the corpse's
@@ -7165,6 +7183,8 @@ func _update_puppet_animals(unlimited: bool = false) -> void:
 		puppet_animals.erase(aid)
 
 func _on_player_died() -> void:
+	if is_instance_valid(construction) and construction.authority:
+		construction.death(player)
 	if hud != null:
 		hud.set_voice_mic_active(false)
 	if game_over:
@@ -7680,7 +7700,7 @@ func _is_backpack_container(target) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var at = target.get("action_type")
-	if at != null and str(at) in ["backpack_pickup", "cave_cache"]:
+	if at != null and str(at) in ["backpack_pickup", "cave_cache", "work_chest"]:
 		return true
 	return str(target.get_meta("item_type", "")) == "backpack"
 
@@ -7711,8 +7731,15 @@ func _toggle_backpack_ui(action) -> void:
 	if _backpack_panel != null and _backpack_action == action:
 		_close_backpack_ui()
 		return
-	if action.action_type == "cave_cache" and not _stash_within_reach(player, action):
+	if action.action_type in ["cave_cache","work_chest"] and not _stash_within_reach(player, action):
 		return
+	if action.action_type == "work_chest" and not construction.authority:
+		var chest: Dictionary = action.get_parent().row
+		construction.request({"op":"Inspect","target":chest.id,"rev":chest.rev})
+		return
+	_open_backpack_ui(action)
+
+func _open_backpack_ui(action) -> void:
 	_backpack_action = action
 	_refresh_backpack_ui()
 
@@ -7720,6 +7747,9 @@ func _close_backpack_ui() -> void:
 	if _backpack_panel != null:
 		_backpack_panel.queue_free()
 		_backpack_panel = null
+	if is_instance_valid(_backpack_action) and _backpack_action.action_type == "work_chest" \
+			and is_instance_valid(construction) and not construction.authority:
+		_set_backpack_entry_contents(_backpack_action.action_id, [])
 	_backpack_action = null
 	if player != null and not player.is_dead:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -7728,8 +7758,10 @@ const SHELTER_STASH_CAPACITY := 100
 const BACKPACK_STASH_CAPACITY := 12
 
 func _stash_capacity_for(action) -> int:
+	if is_instance_valid(action) and action.get("action_type") == "work_chest":
+		return 24
 	if action is Humvee:
-		return action.trunk_limits.x
+		return action.trunk_item_slots()
 	if is_instance_valid(action) and action.has_method("hold_to_dict"):
 		return action.HOLD_SLOTS
 	if is_instance_valid(action) and action.action_type == "cave_cache":
@@ -7783,6 +7815,12 @@ func _refresh_backpack_ui() -> void:
 	cap_badge.add_theme_font_size_override("font_size", 15)
 	cap_badge.add_theme_color_override("font_color", Color(0.74, 0.84, 0.56) if contents.size() < max_cap else Color(0.92, 0.45, 0.32))
 	top_bar.add_child(cap_badge)
+	if _backpack_action.action_type == "vehicle_trunk" and is_instance_valid(construction) \
+			and is_instance_valid(construction.ui) and construction.fit(player):
+		var cargo := Button.new()
+		cargo.text = GameLang.t("Carga de obra  [F6]", "Building supplies  [F6]")
+		cargo.pressed.connect(construction.ui.open_cargo)
+		top_bar.add_child(cargo)
 	var close_btn := Button.new()
 	close_btn.text = GameLang.t("CERRAR [TAB / K]", "CLOSE [TAB / K]")
 	close_btn.pressed.connect(func(): _close_backpack_ui())
@@ -7803,7 +7841,7 @@ func _refresh_backpack_ui() -> void:
 	left_col.add_child(left_head)
 	var head := Label.new()
 	var left_label := GameLang.t("CONTENIDO DEL REFUGIO", "SHELTER CONTENTS") if is_shelter else GameLang.t("CONTENIDO DE LA MOCHILA", "BACKPACK CONTENTS")
-	if _backpack_action.action_type == "cave_cache":
+	if _backpack_action.action_type in ["cave_cache","work_chest"]:
 		left_label = GameLang.t("CONTENIDO DEL COFRE", "CHEST CONTENTS")
 	elif _backpack_action.action_type == "vehicle_trunk":
 		left_label = GameLang.t("CONTENIDO DEL MALETERO", "TRUNK CONTENTS")
@@ -8082,6 +8120,11 @@ func _stash_item_state(item) -> Array:
 	return [" · ".join(parts), color]
 
 func _set_backpack_entry_contents(drop_id: String, contents: Array) -> void:
+	if is_instance_valid(construction) and construction.chests.has(drop_id):
+		construction.chests[drop_id].set_meta("contents",contents)
+		if construction.authority:
+			construction.rows[drop_id.trim_prefix("work_")].contents = contents
+		return
 	if south_caves != null and south_caves.homes.has(drop_id):
 		south_caves.homes[drop_id].contents = contents
 		return
@@ -8165,6 +8208,9 @@ func _broadcast_backpack_contents(drop_id: String, contents: Array) -> void:
 			continue
 		if is_instance_valid(trunk) and not trunk.trunk_reaches(_server_proxy_for_sender(pid),pid):
 			continue
+		if drop_id.begins_with("work_") and (not is_instance_valid(construction) \
+				or not _stash_within_reach(_server_proxy_for_sender(pid), construction.chests.get(drop_id))):
+			continue
 		net.backpack_contents_synced.rpc_id(pid, drop_id, contents)
 
 func _stash_within_reach(actor: Node3D, action) -> bool:
@@ -8173,6 +8219,8 @@ func _stash_within_reach(actor: Node3D, action) -> bool:
 		return false
 	if action.action_type == "cave_cache":
 		return SouthCaves.reaches(actor, action.global_position, SouthCaves.STORE_REACH)
+	if action.action_type == "work_chest":
+		return is_instance_valid(construction) and construction.fit(actor) and construction.rules.within(actor,action.get_parent().row,2.6)
 	return actor.global_position.distance_to(action.global_position) <= 8.0
 
 func _cave_proxy(sender: int) -> Node3D:
@@ -8310,6 +8358,10 @@ func _server_stash(sender_id: int, drop_id: String, expected: Array) -> Dictiona
 	if is_instance_valid(action):
 		if not _hold_reached_by(action, proxy, sender_id):
 			return {}
+	elif drop_id.begins_with("work_"):
+		if not is_instance_valid(construction) or not construction.chests.has(drop_id):
+			return {}
+		action = construction.chests[drop_id]
 	else:
 		action = world_actions_by_id.get(drop_id)
 		if SouthCaves.fixed_action(drop_id) and (not SouthCaves.CAMPS.has(drop_id) or not is_instance_valid(action)):
@@ -8436,6 +8488,9 @@ func _net_backpack_give(item_dict: Dictionary) -> void:
 
 # Cliente: el host publica el contenido actualizado de la mochila.
 func _net_backpack_contents_synced(drop_id: String, contents: Array) -> void:
+	if drop_id.begins_with("work_") and (_backpack_panel == null or not is_instance_valid(_backpack_action) \
+			or _backpack_action.action_id != drop_id or not _stash_within_reach(player, _backpack_action)):
+		return
 	_set_backpack_entry_contents(drop_id, contents)
 	if world_actions_by_id.has(drop_id):
 		var a = world_actions_by_id[drop_id]
@@ -9602,6 +9657,11 @@ func _create_mainland(is_server: bool) -> Array:
 	west_terrain.index_trees(self, is_server)
 	return floor_positions
 
+func _install_construction() -> void:
+	construction = preload("res://scripts/construction/Site.gd").new()
+	construction.name = "Construction"
+	add_child(construction)
+
 func _create_map() -> void:
 	var is_client: bool = net != null and net.is_connected and not net.is_host and not net.is_dedicated_server
 	var is_server: bool = net != null and net.is_dedicated_server
@@ -9609,6 +9669,7 @@ func _create_map() -> void:
 	war_damage.name = "WarDamage"
 	war_damage.assembling = true
 	add_child(war_damage)
+	_install_construction()
 	var floor_positions := await _create_mainland(is_server)
 	var _gt := Time.get_ticks_msec()
 	north_terrain = load(NorthTerrain.FILE)
@@ -16775,10 +16836,13 @@ func _spawn_player_shelter_with_id(sh_id: String, pos: Vector3, yaw: float = 0.0
 func _return_camo_net(actor, at: Vector3) -> bool:
 	if _receive_pickup_item(actor, ItemScript.create("Tela de camuflaje", "material", 0.8, 1, 0.0)):
 		return true
+	_drop_camo_net(at)
+	return false
+
+func _drop_camo_net(at: Vector3) -> void:
 	var c_drop := _settle_drop_pos(at + Vector3(0.4, 0.0, 0.4)) + Vector3(0.0, 0.06, 0.0)
 	# A normal drop already persists and replicates one item with one ID.
 	_on_item_dropped("Tela de camuflaje", "material", 0.8, 1, 0.0, c_drop)
-	return false
 
 ## Drape or fold the netting over a parked vehicle. The host owns the result.
 func toggle_vehicle_camo(vehicle) -> void:
@@ -17934,6 +17998,8 @@ const HOUSE_DATA := [
 ]
 
 func _is_player_in_house(pos: Vector3) -> bool:
+	if is_instance_valid(construction) and construction.rules.enclosed(pos):
+		return true
 	if war_damage != null and war_damage.in_ruins(pos):
 		return false
 	if south_sites != null and SouthTerrain.contains(pos):
@@ -17975,6 +18041,8 @@ func _is_player_in_house(pos: Vector3) -> bool:
 	return false
 
 func _is_loot_sheltered(pos: Vector3) -> bool:
+	if is_instance_valid(construction) and construction.obstacles.sheltered(pos):
+		return true
 	return _is_player_in_house(pos) or _is_near_built_shelter(pos)
 
 # Inside a house with its door open: the wind gets in, so it does not count
@@ -19481,6 +19549,7 @@ var ground_vehicles: Dictionary = {}
 var fuel_sites: Dictionary = {}
 var aviation_sites: Dictionary = {}
 var war_damage: Node3D
+var construction
 # The original Cayo handle is an alias, not a second copy of its state.
 var rescue_helicopter: CharacterBody3D:
 	get: return helicopters.get(Helicopter.BOAT_ID)
@@ -20401,6 +20470,8 @@ func is_tamed_wolf_allowed_at(pos: Vector3, animal: Node = null) -> bool:
 # When the actor is already in clearance padding, it may follow the edge or
 # retreat. Check that against each overlapping obstacle in the spatial index.
 func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vector2.INF, leaving_water := false) -> bool:
+	if is_instance_valid(construction) and construction.obstacles.blocked(pos,extra_margin,margin_origin):
+		return true
 	var in_south := south_terrain != null and SouthTerrain.contains(pos)
 	if in_south:
 		if pos.x <= GameConst.MOUNTAIN_WEST+1 or pos.z >= GameConst.SOUTH_FAR-1:
@@ -22564,6 +22635,7 @@ func _update_forest_collision(unlimited: bool = false) -> void:
 			var positions: Array = _forest_collision_grid[key]
 			var body := StaticBody3D.new()
 			body.name = "ForestCol_%d_%d" % [key.x, key.y]
+			body.add_to_group(&"tree_trunks")
 			body.collision_layer = 1
 			body.collision_mask = 1
 			# El cilindro del tronco no es suelo caminable, asi que
@@ -23961,6 +24033,7 @@ func _create_invisible_collision_box_rotated(node_name: String, pos: Vector3, si
 func _create_tree_collision(node_name: String, pos: Vector3) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.add_to_group("prop_collision")
+	body.add_to_group(&"tree_trunks")
 	body.name = node_name
 	body.position = pos
 	body.collision_layer = 1

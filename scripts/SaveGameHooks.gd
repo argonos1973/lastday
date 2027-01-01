@@ -46,7 +46,7 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 			var pdata: Dictionary = server_save.get("players", {}).get(str(main.net.client_id), {})
 			if not pdata.is_empty():
 				apply_saved_player_data(player, pdata)
-				_restore_local_camper(main, pdata)
+				_restore_local_seat(main, pdata)
 				if player.inventory != null:
 					player.inventory.merge_stacks()
 		return
@@ -67,7 +67,7 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 	var pdata: Dictionary = save_data.get("player", {})
 	restore_boats(main, save_data.get("world", {}), player,
 		str(pdata.get("boat_id", "lake")) if pdata.get("rowboat_aboard", false) else "")
-	_restore_local_camper(main, pdata)
+	_restore_local_seat(main, pdata)
 	# Merge duplicate stacks (e.g. torches that were in separate slots)
 	if player != null and is_instance_valid(player) and player.inventory != null:
 		player.inventory.merge_stacks()
@@ -148,13 +148,15 @@ static func collect_player_data(player: Node) -> Dictionary:
 	data["rot"] = player.rotation.y
 	data["rowboat_aboard"] = is_instance_valid(player.get("rowing_boat"))
 	if data["rowboat_aboard"] and player.rowing_boat.has_method("flight_controls"):
-		# A mid-flight save resumes with both pilot and aircraft on dry land.
+		# A flight resumes at the last safe landing, which can be a mooring.
 		var safe: Vector3 = player.rowing_boat.return_position_for(1)
 		data["pos"] = [safe.x, safe.y, safe.z]
 		data["rowboat_aboard"] = false
 		var car = player.rowing_boat
 		if car.has_method("in_camper") and car.landed and not car.destroyed \
 				and (car.in_camper(1) or car.is_sleeping_aboard(1)):
+			data["sailboat"] = car.rider_save_state(1)
+		elif car.vehicle_kind == "cessna" and car.parked_afloat and not car.destroyed:
 			data["sailboat"] = car.rider_save_state(1)
 	if data["rowboat_aboard"]:
 		data["boat_id"] = player.rowing_boat.boat_id
@@ -235,14 +237,17 @@ static func collect_player_data(player: Node) -> Dictionary:
 
 ## The local player has no server proxy. Restore the same parked berth only
 ## after the hull, keeping the saved door position as a fallback for old saves.
-static func _restore_local_camper(main: Node, data: Dictionary) -> void:
+static func _restore_local_seat(main: Node, data: Dictionary) -> void:
 	var berth = data.get("sailboat")
 	if not berth is Dictionary or data.get("rowboat_aboard", false) or data.get("health", 0) <= 0:
 		return
-	var van = main.ground_vehicles.get(berth.get("boat_id", ""))
-	if is_instance_valid(van) and van.camper and van.landed and (berth.get("seat") == van.REAR \
-			or (berth.get("seat") == -1 and berth.get("bunk", false))):
-		van.restore_rider(1, berth)
+	var vehicle = main.vessel_by_id(str(berth.get("boat_id", "")))
+	if not is_instance_valid(vehicle) or not vehicle.has_method("flight_controls") or not vehicle.landed:
+		return
+	if vehicle.vehicle_kind == "cessna" and vehicle.afloat:
+		vehicle.restore_rider(1, berth)
+	elif vehicle.camper and (berth.get("seat") == vehicle.REAR or (berth.get("seat") == -1 and berth.get("bunk", false))):
+		vehicle.restore_rider(1, berth)
 
 static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, aboard := "") -> void:
 	# Hull validation and re-floating must see the saved waterline first.
@@ -253,6 +258,8 @@ static func restore_boats(main: Node, world: Dictionary, actor: Node3D = null, a
 			for id in fleet:
 				if is_instance_valid(fleet[id]) and world.get(id) is Dictionary:
 					fleet[id].restore_state(world[id])
+	if is_instance_valid(main.get("construction")):
+		main.construction.supplies.restore_cargo()
 	var pending := {}
 	if is_instance_valid(main.get("lake_rowboat")) and world.has("rowboat"):
 		pending[main.lake_rowboat] = world.rowboat
@@ -321,6 +328,8 @@ static func collect_world_data(main: Node) -> Dictionary:
 		data["west_lock"] = main.west_lock.save_state()
 	if is_instance_valid(main.get("war_damage")):
 		data["war_damage"] = main.war_damage.save_state()
+	if is_instance_valid(main.get("construction")):
+		data["construction"] = main.construction.save_state()
 	data["mushroom_regrow"] = encode_regrowth(main._mushroom_regrow)
 	data["tree_regrow"] = encode_regrowth(main._tree_regrow)
 	if main.get("survivor_bot_mgr") is SurvivorBotManager and is_instance_valid(main.get("south_caves")):
@@ -660,6 +669,8 @@ static func restore_saved_structures(main: Node, data: Dictionary) -> void:
 	# This is also the dedicated server's restore path, after site registration.
 	if is_instance_valid(main.get("war_damage")) and data.get("war_damage") is Dictionary:
 		main.war_damage.restore_state(data.war_damage)
+	if is_instance_valid(main.get("construction")) and data.has("construction"):
+		main.construction.restore_state(data.construction)
 	main._restore_structures(data.get("built_campfires", []), data.get("lit_campfires", []),
 		data.get("built_shelters", []), data.get("campfire_fire_timers", {}))
 	# A resident's inventory belongs in the save, never in a joining peer's

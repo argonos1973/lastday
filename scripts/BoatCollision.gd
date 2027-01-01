@@ -4,6 +4,9 @@ extends RefCounted
 ## long, narrow footprint much better than a circle without paying for full
 ## rigid-body dynamics.
 
+const BUOY_RADIUS := .58
+const FLOAT_TRACK := 1.34 # Half the distance between the two keels.
+
 static func closest_points_between_segments(p1: Vector2, q1: Vector2, p2: Vector2, q2: Vector2) -> Array:
 	var d1 := q1 - p1
 	var d2 := q2 - p2
@@ -83,6 +86,19 @@ static func capsule_circle_contact(pos: Vector3, yaw: float, half_length: float,
 	var midpoint: Vector2 = (closest + circle) * .5
 	return {"penetration": penetration, "normal": Vector3(normal2.x, 0.0, normal2.y),
 		"contact": Vector3(midpoint.x, pos.y, midpoint.y), "closest": Vector3(closest.x, pos.y, closest.y)}
+
+## A boat or a marker can touch either float, not the full wingspan.
+static func float_contact(plane: Transform3D, pos: Vector3, yaw: float, half_length: float, radius: float) -> Dictionary:
+	var offset := pos-plane.origin
+	if maxf(absf(offset.x),absf(offset.z))>half_length+4.7:
+		return {}
+	var heading := plane.basis.get_euler().y
+	var deepest := {}
+	for side: float in [-FLOAT_TRACK,FLOAT_TRACK]:
+		var hit := capsule_contact(pos,yaw,half_length,radius,plane*Vector3(side,0,-.73),heading,3.45,.43)
+		if not hit.is_empty() and (deepest.is_empty() or hit.penetration>deepest.penetration):
+			deepest = hit
+	return deepest
 
 static func capsule_surface_distance(pos: Vector3, yaw: float, half_length: float, radius: float, point: Vector3) -> float:
 	var capsule := _capsule_segment(pos, yaw, half_length, radius)

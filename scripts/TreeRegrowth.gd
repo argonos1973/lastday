@@ -24,6 +24,8 @@ static func start(world: Node, id: String, pos: Vector3, now: float) -> bool:
 	return true
 
 static func fraction(entry: Dictionary, now: float) -> float:
+	if entry.get("covered",false):
+		return 0.0
 	var until := float(entry.until)
 	var started := float(entry.get("started", until - GROW_SECONDS))
 	return clampf((now - started) / maxf(until - started, 1.0), 0.0, 1.0)
@@ -46,7 +48,8 @@ static func tick(world: Node, now: float, authority: bool) -> bool:
 	for id: String in world._tree_regrow.keys():
 		var entry: Dictionary = world._tree_regrow[id]
 		var progress := fraction(entry, now)
-		if progress >= 1.0 and authority:
+		if progress >= 1.0 and authority and not (is_instance_valid(world.get("construction")) \
+				and world.construction.obstacles.on_plot(entry.pos)):
 			if finish(world, id):
 				changed = true
 				if world.net != null and world.net.is_connected and world.net.is_host:
@@ -63,6 +66,9 @@ static func show_growth(world: Node, id: String, progress: float) -> void:
 	if tree.is_empty():
 		return
 	var pos: Vector3 = tree.pos
+	var covered: bool = is_instance_valid(world.get("construction")) and world.construction.obstacles.on_plot(pos)
+	if covered:
+		progress = 0.0
 	if progress >= STUMP_CLEAR_PROGRESS:
 		_clear_stump_remains(world, pos)
 	var scale_value := maxf(.0001, smoothstep(0.0, 1.0, progress))
@@ -76,7 +82,9 @@ static func show_growth(world: Node, id: String, progress: float) -> void:
 		# the normal world save, not in a second copy of the forest.
 		if world.sector_persistence_mgr != null and world._tree_regrow.has(id):
 			var coords: Vector2i = world.world_streaming_mgr.world_to_chunk_coords(pos)
-			world.sector_persistence_mgr.save_sector_changes(coords, {pos:world._tree_regrow[id]})
+			# Only the streaming cache is masked. Keep the original deadline in
+			# the save so dismantling the foundation releases a mature tree.
+			world.sector_persistence_mgr.save_sector_changes(coords, {pos:{"covered":true} if covered else world._tree_regrow[id]})
 		_scale_batch(world, pos, scale_value)
 		return
 	if _scale_batch(world, pos, scale_value):

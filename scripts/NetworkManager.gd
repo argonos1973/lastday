@@ -1064,6 +1064,11 @@ func sync_player_state(id: int, pos: Vector3, rot: float, anim: String, equipped
 			var proxy: Node3D = scene.server_proxies[id]
 			if proxy.get_meta("reconnecting", false):
 				return
+			if is_instance_valid(scene.get("construction")) and proxy.get_meta("has_real_pos",false) \
+					and scene.occupied_vehicle(id)==null and scene.occupied_boat(id)==null:
+				var previous: Vector3 = players[id].get("pos",proxy.global_position)
+				if scene.construction.obstacles.crosses(previous,pos):
+					pos = previous
 			# First real position sync = the client finished loading the world.
 			# Restart spawn protection now so its 30s cover actual gameplay —
 			# otherwise it expires during the loading screen and wolves can
@@ -1212,6 +1217,11 @@ func final_player_state(pos: Vector3, rot: float, anim: String, equipped_clothin
 		return
 	if scene != null and scene.server_proxies.has(sender) and scene.server_proxies[sender].get_meta("proxy_dead", false):
 		return
+	if is_instance_valid(scene) and is_instance_valid(scene.get("construction")) and scene.server_proxies.has(sender) \
+			and scene.occupied_vehicle(sender)==null and scene.occupied_boat(sender)==null:
+		var previous: Vector3 = scene.server_proxies[sender].global_position
+		if scene.construction.obstacles.crosses(previous,pos):
+			pos = previous
 	players[sender]["pos"] = pos
 	players[sender]["rot"] = rot
 	players[sender]["anim"] = anim

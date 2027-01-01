@@ -1,7 +1,7 @@
-"""Rig TonyWony's CC BY 4.0 Cessna 172Kr (ver III) for La Vega.
+"""Export the packed La Vega amphibian, based on TonyWony's CC BY 4.0 172Kr.
 
-blender -b --factory-startup -P tools/blender/adapt_cessna.py -- original.glb
-Export the original cockpit, glazing and livery, not the Sketchfab scene rig.
+blender -b --factory-startup -P tools/blender/adapt_cessna.py
+Pass -- original.glb to rebuild just the donor rig and piston recording.
 """
 import json
 import sys
@@ -111,12 +111,39 @@ def adapt(path):
         if obj.type == "MESH":
             obj.data.transform(Matrix.Scale(UNIT, 4))
     bpy.context.view_layer.update()
-    target = ROOT / "assets/models/props/cessna_172.glb"
+    target = ROOT / "build/tmp/cessna_donor.glb"
     bpy.ops.export_scene.gltf(filepath=str(target), use_selection=True, export_format="GLB",
                               export_skins=False, export_animations=False, export_extras=True)
     print("CESSNA", target, target.stat().st_size, "bytes", frame.dimensions)
 
 
+def export_amphibian():
+    bpy.ops.wm.open_mainfile(filepath=str(ROOT / "tools/blender/sources/cessna_172.blend"), load_ui=False)
+    # The workshop keeps the two floats, deck fittings and cabin trim editable.
+    # Batch rigid pieces only. Keep control, wheel and gear axes in game units.
+    scene = bpy.context.scene
+    for group in scene.collection.children:
+        if "batch" in group:
+            key = group["batch"]
+            pivot = scene.objects[key]
+            join(key, [pivot] + [part for part in group.objects if part != pivot])
+    frame = scene.objects["Airframe"]
+    assert frame["source"].endswith(SOURCE) and "CC-BY-4.0" in frame["license"]
+    assert frame.matrix_world == Matrix.Identity(4)
+    assert {"NoseWheel", "MainWheels", "BowGear", "MainGear", "WaterRudders", "PilotYoke", "Blades", "Shutter",
+            "RightYoke", "Propeller", "DisplayMount", "PortAileron", "StarboardAileron",
+            "Elevator", "Rudder", "Flaps"} <= set(scene.objects.keys())
+    assert {part.name for part in scene.objects["WaterRudders"].children} == {"PortBlade", "StarboardBlade"}
+    target = ROOT / "assets/models/props/cessna_172.glb"
+    result = bpy.ops.export_scene.gltf(filepath=str(target), export_format="GLB",
+                                       export_skins=False, export_animations=False, export_extras=True)
+    assert "FINISHED" in result
+    print("AMPHIBIAN", target, target.stat().st_size, "bytes")
+
+
 if __name__ == "__main__":
-    adapt(Path(sys.argv[sys.argv.index("--") + 1]).resolve())
-    piston_loop()
+    if "--" in sys.argv:
+        adapt(Path(sys.argv[sys.argv.index("--") + 1]).resolve())
+        piston_loop()
+    else:
+        export_amphibian()

@@ -1,0 +1,134 @@
+﻿Tipo;Obra;Orden;Código;Trabajo;English;Planta;Lado;Apoyos nuevos;Montaje (s);V - viga / beam;T - tabla / plank;J - tejuelas / shingles;M - mampuesto / block;P - piedra / stone;R - tronco corto / firewood;C - clavo / nail;H - herraje / fitting;L - cerradura / lock;N - tela de camuflaje / camo net;X - troza / log;Resistencia;Trozas a vigas;Trozas a tablas;Trozas a tejuelas;Trozas en total;Árboles;Extracciones;Cajas;Con serrucho (s);Nota
+Catálogo;;;Tools;Recoger caja de obra;Collect building supplies;;;;4;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Entrega 1 juego de herramientas, 1600 clavos, 36 herrajes y 2 cierres.
+Catálogo;;;Fell;Talar para obra;Fell for timber;;;;25;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Entrega 2 trozas.
+Catálogo;;;Quarry;Extraer piedra de obra;Quarry stone;;;;25;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Entrega 4 mampuestos y 4 piedras pequeñas.
+Catálogo;;;SawBeam;Serrar viga y dos tablas;Saw one beam and two planks;;;;30;0;0;0;0;0;0;0;0;0;0;1;;;;;;;;;;Entrega 1 viga y 2 tablas.
+Catálogo;;;SawBoards;Serrar ocho tablas;Saw eight planks;;;;30;0;0;0;0;0;0;0;0;0;0;1;;;;;;;;;;Entrega 8 tablas.
+Catálogo;;;SawShingles;Hendir tejuelas;Split shingles;;;;30;0;0;0;0;0;0;0;0;0;0;1;;;;;;;;;;Entrega 1 fardo de tejuelas.
+Catálogo;;;Bundle;Agrupar para arrastrar;Bundle for hauling;;;;3;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;
+Catálogo;;;Hoist;Izar con eslinga;Hoist with sling;;;;9;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Tiempo por planta. No admite trozas.
+Catálogo;;;Stakes;Postes de cerca;Fence posts;;;1;10;1;0;0;0;4;0;0;0;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
+Catálogo;;;Stretch;Prolongar la cerca;Extend fence;;;1;8;1;0;0;0;4;0;0;0;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
+Catálogo;;;Fence;Empalizada de tablas;Palisade panel;;;;14;0;16;0;0;0;0;56;0;0;0;0;800;;;;;;;;;
+Catálogo;;;Gate;Convertir en portón;Convert to double gate;;;;16;0;2;0;0;0;0;24;6;0;0;0;540;;;;;;;;;
+Catálogo;;;Bench;Banco de aserrado;Saw bench;;;;14;2;4;0;0;0;0;24;2;0;0;0;;;;;;;;;;
+Catálogo;;;Crate;Arcón de madera;Wooden chest;;;;12;0;4;0;0;0;0;18;2;0;0;0;;;;;;;;;;
+Catálogo;;;Foot;Cimiento de piedra;Stone footings;;;1;16;0;0;0;4;2;0;0;1;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
+Catálogo;;;Extend;Ampliar un vano;Extend one bay;;;1;12;0;0;0;4;2;0;0;1;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
+Catálogo;;;Floor;Suelo y viguetas;Joists and floor;;;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Catálogo;;;Frame;Pilares y vigas de atado;Posts and ring beams;;;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;Entramado completo. En una unión se descuentan pilares y vigas compartidos.
+Catálogo;;;Threshold;Peldaños de acceso;Entry steps;;;;8;0;2;0;0;0;1;12;0;0;0;0;;;;;;;;;;
+Catálogo;;;Wall;Pared de tablas;Plank wall;;;;16;1;18;0;0;0;0;100;0;0;0;0;900;;;;;;;;;
+Catálogo;;;Window;Pared con ventana;Window wall;;;;16;1;16;0;0;0;0;88;0;0;0;0;850;;;;;;;;;
+Catálogo;;;Shutter;Postigo abatible;Hinged shutter;;;;8;0;3;0;0;0;0;12;2;0;0;0;180;;;;;;;;;
+Catálogo;;;Jamb;Marco y dintel;Doorway;;;;14;1;13;0;0;0;0;76;0;0;0;0;1350;;;;;;;;;
+Catálogo;;;Leaf;Puerta de roble;Oak door;;;;12;0;8;0;0;0;0;24;3;0;0;0;360;;;;;;;;;
+Catálogo;;;Roof;Tejado a dos aguas;Shingled roof;;;;32;4;26;4;0;0;0;276;2;0;0;0;1250;;;;;;;;;
+Catálogo;;;Brace;Cruz de refuerzo;Cross brace;;;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Catálogo;;;Deck;Plataforma superior;Upper platform;;;;24;3;20;0;0;0;0;160;0;0;0;0;;;;;;;;;;
+Catálogo;;;Flights;Escalera en U y descansillo;Return stairs and landing;;;;40;16;32;0;0;0;0;160;12;0;0;0;;;;;;;;;;
+Catálogo;;;Loft;Plataforma con hueco;Hatch platform;;;;22;3;18;0;0;0;0;144;0;0;0;0;;;;;;;;;;
+Catálogo;;;Ladder;Escala interior;Interior ladder;;;;12;1;3;0;0;0;0;20;2;0;0;0;;;;;;;;;;
+Catálogo;;;Hatch;Trampilla;Trapdoor;;;;10;0;3;0;0;0;0;16;3;0;0;0;240;;;;;;;;;
+Catálogo;;;Parapet;Peto de vigilancia;Lookout parapet;;;;12;1;8;0;0;0;0;40;0;0;0;0;460;;;;;;;;;
+Catálogo;;;Rail;Barandilla;Railing;;;;9;1;4;0;0;0;0;24;0;0;0;0;280;;;;;;;;;
+Catálogo;;;StoneWall;Murete de piedra;Dry stone wall;;;;26;0;0;0;36;8;0;0;0;0;0;0;1600;;;;;;;;;
+Catálogo;;;Screen;Pantalla de camuflaje;Camouflage screen;;;;6;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Catálogo;;;Fly;Toldo de observación;Lookout fly;;;;8;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Catálogo;;;Veil;Red sobre tejado;Roof camouflage;;;;8;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Catálogo;;;Lock;Cerradura y dos llaves;Lock and two keys;;;;6;0;0;0;0;0;0;0;0;1;0;0;;;;;;;;;;Dos llaves físicas incluidas.
+Catálogo;;;Dial;Candado de cuatro cifras;Four-digit lock;;;;6;0;0;0;0;0;0;0;0;1;0;0;;;;;;;;;;Cuatro cifras.
+Catálogo;;;Straps;Blindar la puerta;Plate the door;;;;15;0;0;0;0;0;0;24;8;0;0;0;;;;;;;;;;Duplica resistencia actual y máxima: puerta 720, portón 1080.
+Catálogo;;;Repair;Reparar la pieza;Repair part;;;;6;0;1;0;0;0;0;4;0;0;0;0;;;;;;;;;;Madera. Chapa: 1 herraje y 4 clavos. Murete: 1 mampuesto y 2 piedras.
+Catálogo;;;Recover;Retirar la red;Recover netting;;;;3;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Devuelve una tela o la deja en el suelo.
+Catálogo;;;Dismantle;Desmontar la pieza;Dismantle part;;;;8;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Se devuelve parte del material según el estado de la pieza.
+Total;Cobertizo;;;;;;;;90;19;50;4;16;8;0;468;14;0;0;0;;19;2;4;25;13;4;1;1269;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Cobertizo;1;Foot;Cimiento de piedra;Stone footings;0;0;4;16;0;0;0;16;8;0;0;4;0;0;0;;;;;;;;;;
+Montaje;Cobertizo;2;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Cobertizo;3;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Cobertizo;4;Roof;Tejado a dos aguas;Shingled roof;0;0;;32;4;26;4;0;0;0;276;2;0;0;0;;;;;;;;;;
+Total;Cabaña 3 × 3;;;;;;;;221;23;132;4;16;8;1;922;29;1;1;0;;23;11;4;38;19;4;1;1940;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Cabaña 3 × 3;1;Foot;Cimiento de piedra;Stone footings;0;0;4;16;0;0;0;16;8;0;0;4;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;2;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;3;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;4;Wall;Pared de tablas;Plank wall;0;3;;16;1;18;0;0;0;0;100;0;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;5;Window;Pared con ventana;Window wall;0;2;;16;1;16;0;0;0;0;88;0;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;6;Shutter;Postigo abatible;Hinged shutter;0;2;;8;0;3;0;0;0;0;12;2;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;7;Wall;Pared de tablas;Plank wall;0;1;;16;1;18;0;0;0;0;100;0;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;8;Crate;Arcón de madera;Wooden chest;0;1;;12;0;4;0;0;0;0;18;2;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;9;Roof;Tejado a dos aguas;Shingled roof;0;0;;32;4;26;4;0;0;0;276;2;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;10;Jamb;Marco y dintel;Doorway;0;0;;14;1;13;0;0;0;0;76;0;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;11;Threshold;Peldaños de acceso;Entry steps;0;0;;8;0;2;0;0;0;1;12;0;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;12;Veil;Red sobre tejado;Roof camouflage;0;0;;8;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;13;Leaf;Puerta de roble;Oak door;0;0;;12;0;8;0;0;0;0;24;3;0;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;14;Lock;Cerradura y dos llaves;Lock and two keys;0;0;;6;0;0;0;0;0;0;0;0;1;0;0;;;;;;;;;;
+Montaje;Cabaña 3 × 3;15;Straps;Blindar la puerta;Plate the door;0;0;;15;0;0;0;0;0;0;24;8;0;0;0;;;;;;;;;;
+Total;Casa 6 × 3;;;;;;;;338;41;217;8;24;12;1;1550;34;1;2;0;;41;17;8;66;33;6;1;3297;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Casa 6 × 3;1;Foot;Cimiento de piedra;Stone footings;0;0;4;16;0;0;0;16;8;0;0;4;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;2;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;3;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;4;Extend;Ampliar un vano;Extend one bay;0;1;2;12;0;0;0;8;4;0;0;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;5;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;6;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;5;2;0;0;0;0;16;3;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;7;Wall;Pared de tablas;Plank wall;0;3;;16;1;18;0;0;0;0;100;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;8;Window;Pared con ventana;Window wall;0;2;;16;1;16;0;0;0;0;88;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;9;Shutter;Postigo abatible;Hinged shutter;0;2;;8;0;3;0;0;0;0;12;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;10;Roof;Tejado a dos aguas;Shingled roof;0;0;;32;4;26;4;0;0;0;276;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;11;Jamb;Marco y dintel;Doorway;0;0;;14;1;13;0;0;0;0;76;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;12;Threshold;Peldaños de acceso;Entry steps;0;0;;8;0;2;0;0;0;1;12;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;13;Window;Pared con ventana;Window wall;0;0;;16;1;16;0;0;0;0;88;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;14;Shutter;Postigo abatible;Hinged shutter;0;0;;8;0;3;0;0;0;0;12;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;15;Wall;Pared de tablas;Plank wall;0;2;;16;1;18;0;0;0;0;100;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;16;Wall;Pared de tablas;Plank wall;0;1;;16;1;18;0;0;0;0;100;0;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;17;Roof;Tejado a dos aguas;Shingled roof;0;0;;32;4;26;4;0;0;0;276;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;18;Crate;Arcón de madera;Wooden chest;0;2;;12;0;4;0;0;0;0;18;2;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;19;Screen;Pantalla de camuflaje;Camouflage screen;0;1;;6;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Montaje;Casa 6 × 3;20;Veil;Red sobre tejado;Roof camouflage;0;0;;8;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Montaje;Casa 6 × 3;21;Leaf;Puerta de roble;Oak door;0;0;;12;0;8;0;0;0;0;24;3;0;0;0;;;;;;;;;;
+Montaje;Casa 6 × 3;22;Dial;Candado de cuatro cifras;Four-digit lock;0;0;;6;0;0;0;0;0;0;0;0;1;0;0;;;;;;;;;;
+Total;Portón blindado;;;;;;;;67;2;18;0;0;8;0;104;14;1;1;0;;2;2;0;4;2;2;1;291;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Portón blindado;1;Stakes;Postes de cerca;Fence posts;0;0;2;10;2;0;0;0;8;0;0;0;0;0;0;;;;;;;;;;
+Montaje;Portón blindado;2;Fence;Empalizada de tablas;Palisade panel;0;0;;14;0;16;0;0;0;0;56;0;0;0;0;;;;;;;;;;
+Montaje;Portón blindado;3;Gate;Convertir en portón;Convert to double gate;0;0;;16;0;2;0;0;0;0;24;6;0;0;0;;;;;;;;;;
+Montaje;Portón blindado;4;Lock;Cerradura y dos llaves;Lock and two keys;0;0;;6;0;0;0;0;0;0;0;0;1;0;0;;;;;;;;;;
+Montaje;Portón blindado;5;Straps;Blindar la puerta;Plate the door;0;0;;15;0;0;0;0;0;0;24;8;0;0;0;;;;;;;;;;
+Montaje;Portón blindado;6;Screen;Pantalla de camuflaje;Camouflage screen;0;0;;6;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Total;Atalaya;;;;;;;;320;55;112;0;16;8;0;776;36;0;2;0;;55;1;0;56;28;4;1;2804;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Atalaya;1;Foot;Cimiento de piedra;Stone footings;0;0;4;16;0;0;0;16;8;0;0;4;0;0;0;;;;;;;;;;
+Montaje;Atalaya;2;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Atalaya;3;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Atalaya;4;Brace;Cruz de refuerzo;Cross brace;0;1;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;5;Brace;Cruz de refuerzo;Cross brace;0;2;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;6;Brace;Cruz de refuerzo;Cross brace;0;3;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;7;Loft;Plataforma con hueco;Hatch platform;0;0;;22;3;18;0;0;0;0;144;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;8;Ladder;Escala interior;Interior ladder;0;0;;12;1;3;0;0;0;0;20;2;0;0;0;;;;;;;;;;
+Montaje;Atalaya;9;Hatch;Trampilla;Trapdoor;0;0;;10;0;3;0;0;0;0;16;3;0;0;0;;;;;;;;;;
+Montaje;Atalaya;10;Frame;Pilares y vigas de atado;Posts and ring beams;1;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Atalaya;11;Brace;Cruz de refuerzo;Cross brace;1;1;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;12;Brace;Cruz de refuerzo;Cross brace;1;2;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;13;Brace;Cruz de refuerzo;Cross brace;1;3;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Atalaya;14;Loft;Plataforma con hueco;Hatch platform;1;0;;22;3;18;0;0;0;0;144;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;15;Ladder;Escala interior;Interior ladder;1;0;;12;1;3;0;0;0;0;20;2;0;0;0;;;;;;;;;;
+Montaje;Atalaya;16;Hatch;Trampilla;Trapdoor;1;0;;10;0;3;0;0;0;0;16;3;0;0;0;;;;;;;;;;
+Montaje;Atalaya;17;Frame;Pilares y vigas de atado;Posts and ring beams;2;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Atalaya;18;Parapet;Peto de vigilancia;Lookout parapet;2;0;;12;1;8;0;0;0;0;40;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;19;Parapet;Peto de vigilancia;Lookout parapet;2;1;;12;1;8;0;0;0;0;40;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;20;Parapet;Peto de vigilancia;Lookout parapet;2;2;;12;1;8;0;0;0;0;40;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;21;Parapet;Peto de vigilancia;Lookout parapet;2;3;;12;1;8;0;0;0;0;40;0;0;0;0;;;;;;;;;;
+Montaje;Atalaya;22;Fly;Toldo de observación;Lookout fly;2;0;;8;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Montaje;Atalaya;23;Screen;Pantalla de camuflaje;Camouflage screen;2;0;;6;0;0;0;0;0;0;0;0;0;1;0;;;;;;;;;;
+Total;Escalera en U;;;;;;;;278;73;132;0;16;8;0;864;46;0;0;0;;73;0;0;73;37;4;2;3501;Trabajo manual: caja, mina, tala, serrucho y montaje. Sin traslados, esperas ni izado.
+Montaje;Escalera en U;1;Foot;Cimiento de piedra;Stone footings;0;0;4;16;0;0;0;16;8;0;0;4;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;2;Floor;Suelo y viguetas;Joists and floor;0;0;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;3;Frame;Pilares y vigas de atado;Posts and ring beams;0;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;4;Brace;Cruz de refuerzo;Cross brace;0;1;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;5;Brace;Cruz de refuerzo;Cross brace;0;2;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;6;Brace;Cruz de refuerzo;Cross brace;0;3;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;7;Deck;Plataforma superior;Upper platform;0;0;;24;3;20;0;0;0;0;160;0;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;8;Flights;Escalera en U y descansillo;Return stairs and landing;0;0;;40;16;32;0;0;0;0;160;12;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;9;Frame;Pilares y vigas de atado;Posts and ring beams;1;0;;20;8;4;0;0;0;0;32;4;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;10;Brace;Cruz de refuerzo;Cross brace;1;1;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;11;Brace;Cruz de refuerzo;Cross brace;1;2;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;12;Brace;Cruz de refuerzo;Cross brace;1;3;;12;2;0;0;0;0;0;0;1;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;13;Deck;Plataforma superior;Upper platform;1;0;;24;3;20;0;0;0;0;160;0;0;0;0;;;;;;;;;;
+Montaje;Escalera en U;14;Flights;Escalera en U y descansillo;Return stairs and landing;1;0;;40;16;32;0;0;0;0;160;12;0;0;0;;;;;;;;;;

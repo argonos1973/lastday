@@ -1425,6 +1425,14 @@ func _build_craft_panel() -> void:
 	heading.add_child(titles)
 	_craft_label(titles, GameLang.t("SUPERVIVENCIA  /  FABRICACIÓN", "SURVIVAL  /  CRAFTING"), 11, Color(0.66, 0.75, 0.47))
 	_craft_label(titles, GameLang.t("Crafteo del suelo", "Ground crafting"), 24, Color(0.94, 0.94, 0.86))
+	var build := _craft_button(GameLang.t("Construcción  [F6]", "Construction  [F6]"))
+	build.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	build.pressed.connect(func():
+		var scene := get_tree().current_scene
+		if is_instance_valid(scene) and is_instance_valid(scene.get("construction")) and is_instance_valid(scene.construction.ui):
+			toggle_craft_panel()
+			scene.construction.ui.open())
+	heading.add_child(build)
 	var close := _craft_button(GameLang.t("Cerrar  [K / Esc]", "Close  [K / Esc]"))
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(toggle_craft_panel)

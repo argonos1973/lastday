@@ -6,6 +6,7 @@ const Van = preload("res://scripts/CivilVehicle.gd")
 const Attack = preload("res://scripts/Apache.gd")
 const Cessna = preload("res://scripts/Cessna.gd")
 const Sailing = preload("res://tools/debug/SailboatRegression.gd")
+const STAND := Vector3(72,0,1250)
 var _rear_record: Dictionary
 
 class DriverVan extends "res://scripts/CivilVehicle.gd":
@@ -25,7 +26,8 @@ class Aviator extends "res://scripts/Cessna.gd":
 
 func _fleet(world: Node) -> void:
 	if "--plane" in OS.get_cmdline_user_args():
-		world._register_vehicle(Aviator.new(),world.helicopters,Cessna.ID,Vector3(0,0,75),0)
+		world._create_invisible_collision_box("Runway",Vector3(220,-1,STAND.z),Vector3(500,1,180))
+		world._register_vehicle(Aviator.new(),world.helicopters,Cessna.ID,STAND,-PI*.5)
 		return
 	world.fuel_sites["fixture"] = PAD
 	world._register_vehicle(DriverVan.new(true),world.ground_vehicles,"senda_1",PAD,0)
@@ -365,7 +367,6 @@ func _plane(server, port: int) -> void:
 	var host: Aviator = server.helicopters[Cessna.ID]
 	var pilot := _world("Aviator",false)
 	var visitor := _world("Cabin",false)
-	server._create_invisible_collision_box("Runway",Vector3(0,-1,-250),Vector3(100,1,300))
 	for client in [pilot,visitor]:
 		if not await _connect_peer(client,server,port):
 			return
@@ -374,6 +375,8 @@ func _plane(server, port: int) -> void:
 		var id: int = client.net.get_my_id()
 		client.player.position = host.to_global(Cessna.DOORS[0 if client==pilot else 1])
 		server.server_proxies[id].position = client.player.position
+		server.net.players[id].client_id = server.server_proxies[id].get_meta("client_id")
+		server.server_proxies[id].set_meta("saved_inventory",[])
 		if not await until(func(): return plane.visible,"Receive Cessna at the stand"): return
 		plane.interact(client.player)
 		if not await until(func(): return host.carries(id) and client.player.rowing_boat==plane,"Board "+str(client.name)): return
@@ -386,11 +389,12 @@ func _plane(server, port: int) -> void:
 	cabin._steer.rpc_id(1,Vector4.ONE)
 	local.axes.w = 1
 	await create_timer(.3).timeout
-	check(host.landed and host.position.distance_to(Vector3(0,.02,75))<.01,"No vertical takeoff or steering from a passenger")
+	check(host.landed and host.position.distance_to(STAND+Vector3.UP*.02)<.01,"No vertical takeoff or steering from a passenger")
 	# This fixture has no ordinary on-foot heartbeat packets.
 	var pulse := func():
-		for id in [pilot_id,guest]:
-			server.net.players[id]["last_seen"] = Time.get_ticks_msec()
+		for id in server.net.players:
+			if not server.net.players[id].get("offline",false):
+				server.net.players[id]["last_seen"] = Time.get_ticks_msec()
 	physics_frame.connect(pulse)
 	local.axes = Vector4(1,0,0,1)
 	if not await until(func(): return not cabin.landed and cabin.on_wheels and cabin.velocity.length()>4,"Taxi before lifting off"): return
@@ -402,14 +406,95 @@ func _plane(server, port: int) -> void:
 	if not await until(func(): return local.on_wheels and cabin.on_wheels,"Touch down before braking",9500): return
 	local.axes = Vector4(-1,0,0,0)
 	if not await until(func(): return host.landed and cabin.landed and local.landed,"Stop on the runway",7500): return
-	check(host.health==host.MAX_HEALTH and host.fuel<host.fuel_capacity and absf(host.fuel-cabin.fuel)<.1,
+	check(host.health==host.MAX_HEALTH and host.fuel<host.fuel_capacity and absf(host.fuel-cabin.fuel)<.1
+		and cabin.gear_down and local.gear_down and not cabin.afloat and not local.afloat,
 		"Soft landing, fuel and hull replicated")
 	cabin.request_exit()
 	local.request_exit()
 	await until(func(): return host.occupant==0 and host._crew_count()==0 and pilot.player.rowing_boat==null \
 		and visitor.player.rowing_boat==null,"Both doors and avatars released")
 	check(pilot.player.position.distance_to(visitor.player.position)>1,"Separate exit positions")
+	await _amphibian(server,port,pilot,visitor,host,local,cabin)
 	physics_frame.disconnect(pulse)
+
+func _amphibian(server,port: int,pilot,visitor,host: Aviator,local: Aviator,cabin: Aviator) -> void:
+	var first: int = pilot.net.get_my_id()
+	var guest: int = visitor.net.get_my_id()
+	var cid: String = server.net.players[first].client_id
+	local.axes = Vector4.ZERO
+	local.interact(pilot.player)
+	if not await until(func(): return host.occupant==first,"Reboard on wheels"): return
+	cabin.interact(visitor.player)
+	if not await until(func(): return host.has_crew(guest) and cabin.has_crew(guest),"Reboard the cabin"): return
+	local.axes = Vector4(1,0,0,1)
+	if not await until(func(): return cabin.position.y>4 and not cabin.gear_down,"Gear retracts after rotation",12000): return
+	local.axes = Vector4.ZERO
+	if not await until(func(): return local.position.x>555,"Fly beyond the beach",10500): return
+	local.axes.w = -.4
+	if not await until(func(): return cabin.afloat and local.afloat,"Water landing reaches both stations",8000): return
+	local.axes = Vector4(-1,0,0,0)
+	check(not host.try_exit(guest) and not cabin.landed and not local.on_wheels and not cabin.gear_down
+		and host._gear==null and not server.has_meta(&"water_contacts"),"No exits at speed or effects on the authority")
+	if not await until(func(): return local.landed and cabin.landed and host.landed,"Settle at the mooring",8500): return
+	var at := host.position
+	check(host.health==host.MAX_HEALTH and host.afloat and cabin.position.distance_to(at)<.01
+		and at.y<-.1 and local.afloat and not local.gear_down,"Replica waterline and health")
+	cabin.request_exit()
+	if not await until(func(): return visitor.player.rowing_boat==null and not local.has_crew(guest),
+			"Step into the water while the pilot stays"): return
+	check(host.can_board_from(visitor.player.position) and host.occupant==first,"Swimmer beside the right hull")
+	cabin.interact(visitor.player)
+	if not await until(func(): return host.has_crew(guest) and visitor.player.rowing_boat==cabin,"Return from the water"): return
+	local.axes = Vector4(.57,0,-1,0)
+	if not await until(func(): return cabin.afloat and cabin.rotation.y>-.5*PI+.15,"Taxi with the water rudders"): return
+	local.axes = Vector4(-1,0,0,0)
+	if not await until(func(): return host.landed and local.landed and cabin.landed,"Stop after turning"): return
+	var berth := host.global_transform
+	var tank := host.fuel
+	var pilot_body: Node3D = server.server_proxies[first]
+	pilot_body.set_meta("saved_inventory",[Item.create("Piedra","resource",.45,3).to_dict()])
+	pilot_body.set_meta("saved_health",73.0)
+	pilot_body.set_meta("proxy_health",73.0)
+	pilot.net.close_connection()
+	if not await until(func(): return server.proxy_by_client_id.has(cid) and cabin.rpm==0,
+			"Lost pilot link stops the engine at anchor"): return
+	check(host.global_transform==berth and absf(tank-host.fuel)<.01 and host.occupant==first and host.has_crew(guest),
+		"Keep the pilot out of the sea without burning fuel")
+	var returned := _world("Reconnected",false)
+	if not await _connect_peer(returned,server,port): return
+	var id: int = returned.net.get_my_id()
+	server.net.players.erase(first)
+	server.net.players[id].client_id = cid
+	# Three network trees share one SceneTree. Let the returning peer buffer
+	# the actual spawn/inventory RPCs as it would while loading the map.
+	current_scene = null
+	check(server._match_proxy_to_client(id,cid),"Reclaim the pilot by persistent identity")
+	_fleet(returned)
+	var helm: Aviator = returned.helicopters[Cessna.ID]
+	var restored := await until(func(): return helm.occupant==id and cabin.occupant==id and returned.player.rowing_boat==helm \
+			and returned.net._has_buffered_spawn_pos and returned.net._has_buffered_restore,"New pilot connection and old passenger")
+	current_scene = server
+	if not restored: return
+	returned.player.inventory.name = "Inventory"
+	returned._apply_pending_restore()
+	check(server.server_proxies[id]==pilot_body and returned.player.stats.health==73
+		and returned.player.inventory.items.size()==1 and returned.player.inventory.get_item_count("Piedra")==3
+		and returned.net._buffered_spawn_pos.distance_to(host.pilot_position())<.01
+		and returned.player.position.distance_to(host.pilot_position())<.01,
+		"The pilot gets the original HP, stack and seat coordinates, not the runway")
+	check(helm.afloat and not helm.on_wheels and not helm.gear_down and helm.has_crew(guest)
+		and helm.position.distance_to(berth.origin)<.01 and not host.carries(first),"Late join at the same waterline")
+	helm.axes = Vector4(1,0,0,1)
+	if not await until(func(): return not cabin.afloat and not helm.afloat and not helm.gear_down and cabin.position.y>2 \
+			and host.health==host.MAX_HEALTH,"Water takeoff with pilot and passenger after reconnect",15500): return
+	returned.net.close_connection()
+	if not await until(func(): return server.proxy_by_client_id.has(cid) and cabin.landed and cabin.afloat and cabin.rpm==0,
+			"Loss of the pilot in flight returns the aircraft to the last mooring"): return
+	var saved: Dictionary = server._collect_server_players()
+	check(host.global_transform==berth and host.occupant==id and cabin.occupant==id and host.has_crew(guest)
+		and cabin.position.distance_to(berth.origin)<.01 and pilot_body.position.distance_to(host.pilot_position())<.01
+		and saved[cid].sailboat.get("seat")==-1 and saved[cid].health==73 and saved[cid].inventory[0].quantity==3,
+		"Do not strand the disconnected pilot in the sea after a flight")
 
 func _turret(server, driver, visitor) -> void:
 	var host: Truck = server.ground_vehicles.humvee_1
