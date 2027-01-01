@@ -17,17 +17,18 @@ void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	tree_tone = fract(sin(dot(origin.xz, vec2(0.1271, 0.3117))) * 437.585);
 	tree_warmth = fract(sin(dot(origin.xz, vec2(0.2695, 0.1833))) * 291.731);
-	float height = VERTEX.z * length(MODEL_MATRIX[2].xyz);
-	float crown = smoothstep(1.6, 6.0, height);
+	float crown = smoothstep(1.6, 6.0, VERTEX.z);
 	crown_factor = crown;
 	float radial = length(VERTEX.xy);
-	// The two trees beside the city gate keep their trunks, crowns and
-	// harvest slots. Trim the low sprays in both batched and active trees.
+	// Keep third-person clearance only when the crown fills the view.
+	// Use mesh units so the cut never consumes a small pine or sapling.
+	float scale = max(.001, length(MODEL_MATRIX[2].xyz));
+	float close_up = 1.0 - smoothstep(7.0, 12.0, distance(origin, CAMERA_POSITION_WORLD) / scale);
+	float skirt = mix(.85, 1.65, tree_warmth) * (1.0 + 1.25 * close_up)
+		+ .30 * sin(VERTEX.x * 1.8 + VERTEX.y);
+	branches = smoothstep(skirt - .3, skirt + .8, VERTEX.z + .16 * radial);
+	// The two city gate trees have a permanent opening above the path.
 	vec2 gate = origin.xz - pruned_gate;
-	// The scan extends eight metres below its pivot. Thin the old sprays
-	// by height above the roots, not by camera distance or tree scale.
-	float skirt = mix(1.95, 3.7, tree_warmth) + .35 * sin(VERTEX.x * 1.8 + VERTEX.y);
-	branches = smoothstep(skirt - .4, skirt + 1.25, height + .16 * radial);
 	if (dot(gate, gate) < 36.0) {
 		branches *= smoothstep(2.4, 3.9, VERTEX.z + .13 * radial);
 	}

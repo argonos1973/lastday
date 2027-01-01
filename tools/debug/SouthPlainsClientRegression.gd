@@ -102,6 +102,7 @@ func run() -> void:
 	actor.set_process_input(false)
 	actor.stats.set_process(false)
 	actor.third_person_model.show()
+	await _canal_forest(world,actor)
 	await _check_orchards(world,actor)
 	for house in ["Roadhouse_junquera","TejerasOlmo","TejerasBotica"]:
 		await _lodge(world,actor,camera,out,house)
@@ -109,6 +110,53 @@ func run() -> void:
 	actor.free()
 	print("SOUTH_CLIENT failures=",failures)
 	quit(int(failures>0))
+
+func _canal_forest(world: World, actor: Hiker) -> void:
+	var origin := Roads.STOPS[4]+Vector3(-15,0,11)
+	var sectors: WorldStreamingManager = world._north_landscape._sectors
+	var home := sectors.world_to_chunk_coords(origin)
+	var lens := actor.camera
+	actor.position = origin
+	lens.make_current()
+	# Change zoom without crossing a sector boundary, then let the normal
+	# walking camera settle instead of resetting its transform in the test.
+	for height in [0,600,1500,200,0]:
+		if height == 600:
+			actor.press(KEY_9)
+			actor._aerial_pos.z -= 1300
+		elif height == 0 and actor._aerial_camera:
+			actor.press(KEY_9)
+			for frame in 30:
+				actor._update_walk_motion(1.0/30.0,0.0)
+		if height > 0:
+			actor._aerial_height = height
+		actor._process(0.0)
+		if height > 0:
+			check(is_equal_approx(lens.global_position.y,float(height)), "Camera reached the requested height")
+		else:
+			check(lens.global_position.distance_to(origin) < 8.0, "Camera returned to the walker")
+		world._update_render_sectors()
+		world._update_forest_visibility()
+		await _drain_sectors(sectors)
+		check(actor.position == origin and sectors.get_sector_state(home) == WorldStreamingManager.SectorState.ACTIVE,
+			"Moving the overhead camera keeps the walker's sector active")
+		var expected := 0
+		var missing := 0
+		for stand: Dictionary in world.south_terrain.trees.values():
+			for sites: PackedVector4Array in stand.values():
+				for site in sites:
+					var p := Vector3(site.x,site.y,site.z)
+					if height > 0:
+						if not lens.is_position_in_frustum(p+Vector3.UP*5):
+							continue
+					elif Vector2(p.x-origin.x,p.z-origin.z).length() > 1240:
+						continue
+					expected += 1
+					var slots: Array = world._tree_mm_slots.get(world._tree_mm_slot_key(p),[])
+					if slots.is_empty() or not slots[0][0].get_instance_transform(slots[0][1]).is_equal_approx(slots[0][2]):
+						missing += 1
+		print("SOUTH_CANOPY height=",height," expected=",expected," missing=",missing)
+		check(expected > 0 and missing == 0,"Every surveyed tree in the El Canal view has its full transform")
 
 func _tejeras(world: World, camera: Camera3D, out: String) -> void:
 	var village := world.get_node("LasTejeras")

@@ -2,6 +2,8 @@ extends RefCounted
 ## A four-metre survey with the same NE-SW diagonal in the sampler, physics
 ## and render patch. The final sector of a region need not be a whole tile.
 const STEP := 4
+# Five complete 256 m sectors cover the 1280 m flight horizon from either tile edge.
+const CROWN_RADIUS := 5
 const RIM_STEPS := 256
 const RIM_PITCH := 10
 const Trees = preload("res://scripts/FlightTrees.gd")

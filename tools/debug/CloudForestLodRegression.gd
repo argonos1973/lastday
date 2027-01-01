@@ -79,6 +79,21 @@ func run() -> void:
 		if batch.detailed or not batch.trunk.visible or batch.leaves.visible:
 			push_error("The canopy directly below the aircraft did not switch to flight LOD")
 			errors += 1
+	# A pine at the edge of the street view is beyond 600 m radially,
+	# but still in front of the 500 m far plane. Zoom without walking.
+	var camera := Camera3D.new()
+	camera.far = 500.0
+	focus.add_child(camera)
+	camera.make_current()
+	focus.position = Vector3(640, 0, 470)
+	for fov: float in [85.0, 19.0, 85.0]:
+		camera.fov = fov
+		world._update_forest_visibility()
+		var in_view := camera.is_position_in_frustum(Vector3.ZERO)
+		for batch: Dictionary in world._forest_lod_batches:
+			if in_view != (fov == 85.0) or batch.trunk.visible != in_view or batch.detailed or batch.leaves.visible:
+				push_error("Street corner must use a distant crown and respond to zoom: %s" % fov)
+				errors += 1
 	if variants == 0 or world._forest_lod_batches.size() != variants: errors += 1
 	print("CLOUD_FOREST_LOD variants=", variants, " errors=", errors)
 	quit(1 if errors else 0)

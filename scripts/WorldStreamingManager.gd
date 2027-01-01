@@ -42,6 +42,10 @@ var _sector_pool: Array[Node3D] = []
 
 # Referencia a Main / Mundo
 var _world_node: Node3D = null
+var _home := Vector2i.MAX
+var _leading := Vector2i.MAX
+var _edge := Vector2i.ZERO
+var _overview := Rect2i()
 
 func _ready() -> void:
 	name = "WorldStreamingManager"
@@ -55,9 +59,46 @@ func _exit_tree() -> void:
 func setup(world_node: Node3D) -> void:
 	_world_node = world_node
 
-func update_player_positions(positions: Array[Vector3], predicted: Array[Vector3] = []) -> void:
+# Camera 9 looks straight down. Its footprint at sea level includes the
+# whole hillside, also when zooming out without crossing a sector edge.
+static func overhead_half_size(camera: Camera3D) -> Vector2:
+	var eye := camera.global_position
+	var corner := camera.project_position(Vector2.ZERO, maxf(camera.near, eye.y)) - eye
+	return Vector2(corner.x, corner.z).abs()
+
+func follow_view(pos: Vector3, ahead: Vector3, aerial: Camera3D = null) -> void:
+	var home := world_to_chunk_coords(pos)
+	var leading := world_to_chunk_coords(ahead)
+	# Revisit a crossing when the old bank clears the hysteresis margin.
+	var offset := pos - chunk_coords_to_world_center(home)
+	var inner := chunk_size * .5 - hysteresis_margin
+	var edge := Vector2i(signf(offset.x) if absf(offset.x) >= inner else 0,
+		signf(offset.z) if absf(offset.z) >= inner else 0)
+	var overview := Rect2i()
+	if aerial != null:
+		var center := world_to_chunk_coords(aerial.global_position)
+		# Leave half a tile for panning between focus updates.
+		var radius := Vector2i((overhead_half_size(aerial) / chunk_size + Vector2(.5,.5)).ceil())
+		overview = Rect2i(center - radius, radius * 2 + Vector2i.ONE)
+	if home == _home and leading == _leading and (_edge == Vector2i.ZERO or edge == _edge) and overview == _overview:
+		return
+	var predicted: Array[Vector3] = []
+	if home != leading:
+		predicted.append(ahead)
+	update_player_positions([pos], predicted, overview)
+	_home = home
+	_leading = leading
+	_edge = edge
+
+func stop_following() -> void:
+	if _home != Vector2i.MAX:
+		update_player_positions([])
+
+func update_player_positions(positions: Array[Vector3], predicted: Array[Vector3] = [], overview := Rect2i()) -> void:
 	# A camera cut or course reversal invalidates both queues. Never run a
 	# stale unload against a sector the player has already re-entered.
+	_home = Vector2i.MAX
+	_overview = overview
 	_load_queue.clear()
 	_unload_queue.clear()
 	for info: SectorInfo in _sectors.values():
@@ -67,6 +108,11 @@ func update_player_positions(positions: Array[Vector3], predicted: Array[Vector3
 		_request_neighborhood(pos, false)
 	for pos in predicted:
 		_request_neighborhood(pos, true)
+	if overview.has_area():
+		# Request only crown batches under the lens. Keep the character's
+		# active sectors intact so returning on foot never exposes bare trunks.
+		var center := overview.get_center()
+		_request_neighborhood(chunk_coords_to_world_center(center), true, center - overview.position)
 	for coords: Vector2i in _sectors.keys():
 		var info: SectorInfo = _sectors[coords]
 		if info.target < info.state:
@@ -89,10 +135,12 @@ func update_player_positions(positions: Array[Vector3], predicted: Array[Vector3
 func _nearer(a: Vector2i, b: Vector2i) -> bool:
 	return _sectors[a].priority < _sectors[b].priority
 
-func _request_neighborhood(pos: Vector3, lookahead: bool) -> void:
+func _request_neighborhood(pos: Vector3, lookahead: bool, radius := Vector2i.ZERO) -> void:
 	var home := world_to_chunk_coords(pos)
-	for dx in range(-preload_radius,preload_radius+1):
-		for dz in range(-preload_radius,preload_radius+1):
+	if radius == Vector2i.ZERO:
+		radius = Vector2i.ONE * preload_radius
+	for dx in range(-radius.x,radius.x+1):
+		for dz in range(-radius.y,radius.y+1):
 			var coords := home + Vector2i(dx,dz)
 			if has_content.is_valid() and not has_content.call(coords):
 				continue
@@ -128,7 +176,10 @@ func _process(_delta: float) -> void:
 		return
 	var started := Time.get_ticks_usec()
 	var deadline := started + work_budget_usec
-	for i in max_instantiates_per_frame:
+	# A high pan exposes a whole row of cheap crown batches at once. Let
+	# them use spare capacity without raising the per-frame time budget.
+	var burst := 3 if _overview.has_area() else 1
+	for i in max_instantiates_per_frame * burst:
 		if _load_queue.is_empty() or (i > 0 and Time.get_ticks_usec() >= deadline):
 			break
 		var coords: Vector2i = _load_queue.pop_front()
@@ -145,7 +196,7 @@ func _process(_delta: float) -> void:
 			info.state = SectorState.PRELOADING
 			chunk_preloaded.emit(coords,info.node)
 		info.state = info.target
-	for i in max_unloads_per_frame:
+	for i in max_unloads_per_frame * burst:
 		if _unload_queue.is_empty() or (i > 0 and Time.get_ticks_usec() >= deadline):
 			break
 		var coords: Vector2i = _unload_queue.pop_front()

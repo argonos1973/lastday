@@ -7,7 +7,7 @@ const Coast = preload("res://scripts/NorthCoastTerrain.gd")
 const Growth = preload("res://scripts/TreeRegrowth.gd")
 const Trees = preload("res://scripts/FlightTrees.gd")
 const SURFACE := "res://assets/models/environment/north_coast_surface.res"
-const CROWN_RADIUS := 2
+const CROWN_RADIUS := Coast.Survey.CROWN_RADIUS
 const LOOKAHEAD_SECONDS := 8.0
 const GROVE := 64.0
 const FOREST_DETAIL := Vector2(180,260)
@@ -22,9 +22,6 @@ var _groves := {}
 var _detailed: Dictionary[int, ArrayMesh] = {}
 var _distant: Dictionary[int, ArrayMesh] = {}
 var _focus := Vector3.INF
-var _home := Vector2i.MAX
-var _leading := Vector2i.MAX
-var _edge := Vector2i.ZERO
 
 func install(world) -> void:
 	name = "NorthCoast"
@@ -174,23 +171,10 @@ func _headland_woods(relief: MeshInstance3D, vertices: PackedVector3Array, noise
 			crowns.multimesh.set_instance_transform(i,trees[i])
 		woods.add_child(crowns)
 
-func follow(pos: Vector3, velocity: Vector3) -> void:
-	_focus = pos
+func follow(pos: Vector3, velocity: Vector3, aerial: Camera3D = null) -> void:
+	_focus = aerial.global_position if aerial != null else pos
 	var ahead := pos + Vector3(velocity.x,0,velocity.z).limit_length(Coast.TILE/LOOKAHEAD_SECONDS) * LOOKAHEAD_SECONDS
-	var home := _sectors.world_to_chunk_coords(pos)
-	var leading := _sectors.world_to_chunk_coords(ahead)
-	var offset := pos - _sectors.chunk_coords_to_world_center(home)
-	var inner := _sectors.chunk_size * .5 - _sectors.hysteresis_margin
-	var edge := Vector2i(signf(offset.x) if absf(offset.x) >= inner else 0,
-		signf(offset.z) if absf(offset.z) >= inner else 0)
-	if home != _home or leading != _leading or (_edge != Vector2i.ZERO and edge != _edge):
-		_home = home
-		_leading = leading
-		_edge = edge
-		if home == leading:
-			_sectors.update_player_positions([pos])
-		else:
-			_sectors.update_player_positions([pos],[ahead])
+	_sectors.follow_view(pos,ahead,aerial)
 	for cells: Array in _groves.values():
 		_update_lod(cells)
 

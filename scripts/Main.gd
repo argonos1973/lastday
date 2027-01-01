@@ -253,6 +253,7 @@ var _cut_remains_positions: Dictionary = {} # Vector3 rounded pos -> bool (preve
 var _cut_remains_nodes: Dictionary = {}
 const FOREST_MM_VISIBLE_RADIUS := 560.0
 const FOREST_MM_HIDE_RADIUS := 600.0
+const FOREST_FLIGHT_BONUS := 680.0
 var _forest_collision_grid: Dictionary = {} # cell_key -> Array[Vector3]
 var _forest_collision_tops: Dictionary[Vector2i, float] = {}
 var _forest_collision_grid_size := 25.0
@@ -1585,6 +1586,14 @@ func _update_near_ground_cover() -> void:
 		_forest_floor_cover.update_focus(self,focus)
 		_forest_floor_detail.update_focus(focus,quality)
 
+# The overhead view can pan kilometres away. Only move the render focus:
+# harvesting, mushrooms and collision still belong to the character.
+func _aerial_forest_camera() -> Camera3D:
+	if is_instance_valid(player) and player is PlayerController and player._aerial_camera and player._flight_view == null \
+			and is_instance_valid(player.camera) and player.camera.is_current():
+		return player.camera
+	return null
+
 func _update_render_sectors() -> void:
 	if west_terrain != null:
 		_update_west_mushrooms()
@@ -1596,6 +1605,7 @@ func _update_render_sectors() -> void:
 	# collision and tree index, even on a headless host with no cameras.
 	var focus: Vector3 = player.global_position
 	var speed: Vector3 = player.velocity if player is CharacterBody3D else Vector3.ZERO
+	var aerial := _aerial_forest_camera()
 	if player is PlayerController:
 		var vessel: Node3D = player.rowing_boat
 		if vessel is Helicopter:
@@ -1605,11 +1615,11 @@ func _update_render_sectors() -> void:
 			focus = vessel.global_position
 			speed = vessel.streaming_velocity()
 	if _west_landscape != null:
-		_west_landscape.follow(focus, speed)
+		_west_landscape.follow(focus, speed, aerial)
 	if _north_landscape != null:
-		_north_landscape.follow(focus, speed)
+		_north_landscape.follow(focus, speed, aerial)
 	if _north_coast_landscape != null:
-		_north_coast_landscape.follow(focus, speed)
+		_north_coast_landscape.follow(focus, speed, aerial)
 
 func _process(delta: float) -> void:
 	if _scene_quitting:
@@ -1648,20 +1658,23 @@ func _process(delta: float) -> void:
 		_update_tree_interactions()
 		_update_boulder_interactions()
 		if CombatProf.enabled: CombatProf.mark("main.tree_interactions", profile_started)
-		if net == null or not net.is_dedicated_server:
-			var visibility_started := Time.get_ticks_usec() if CombatProf.enabled else 0
-			_update_forest_visibility()
-			if CombatProf.enabled: CombatProf.mark("main.forest_visibility", visibility_started)
 		var collision_started := Time.get_ticks_usec() if CombatProf.enabled else 0
 		_update_forest_collision()
 		if CombatProf.enabled: CombatProf.mark("main.forest_collision", collision_started)
 		if client_profiler != null: client_profiler.record_section("main.forest_and_interactions", profile_started)
 	_streaming_update_timer += delta
-	if _streaming_update_timer >= .35:
+	# At maximum zoom the overhead camera can cross a sector in 0.26 s.
+	var overview := _aerial_forest_camera() != null
+	if overview != _forest_overview or _streaming_update_timer >= (.1 if overview else .35):
+		_forest_overview = overview
 		_streaming_update_timer = 0.0
 		profile_started = Time.get_ticks_usec() if CombatProf.enabled else 0
 		_update_render_sectors()
 		if CombatProf.enabled: CombatProf.mark("main.sector_focus", profile_started)
+		if net == null or not net.is_dedicated_server:
+			var visibility_started := Time.get_ticks_usec() if CombatProf.enabled else 0
+			_update_forest_visibility()
+			if CombatProf.enabled: CombatProf.mark("main.forest_visibility", visibility_started)
 
 	if _debug_visible and _debug_label != null:
 		_debug_frame_ms.append(delta * 1000.0)
@@ -22323,19 +22336,19 @@ func _build_forest_understory_multimeshes(tree_positions: Array, apron := false)
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			add_child(mmi)
 
-# Alcance de dibujado del bosque en (show, hide). Las mallas de arboles son
-# ArrayMesh procedurales sin niveles LOD — mesh_lod_threshold no las recorta —
-# asi que la distancia es la unica palanca real de coste para la GPU. Mas alla
-# de _forest_collision_radius (35 m) los troncos no tienen collider: ocultar
-# lotes lejanos nunca crea cobertura invisible ni cambia trayectorias de
-# balas; los personajes se dibujan por nodos propios.
-static func forest_visibility_radii(detail: float, player_y: float) -> Vector2:
-	var vis_bonus := (680.0 if player_y > 25.0 else (320.0 if player_y > 2.5 else 0.0)) * detail
-	return Vector2(
-		FOREST_MM_VISIBLE_RADIUS * detail + vis_bonus,
-		FOREST_MM_HIDE_RADIUS * detail + vis_bonus)
+# The far plane measures depth, not radius. In the 16:9 street view trees
+# almost a kilometre away still fit at the edges of a 500 m deep frustum.
+static func forest_visibility_radii(detail: float, player_y: float, camera: Camera3D = null) -> Vector2:
+	var bonus := FOREST_FLIGHT_BONUS if player_y > 25.0 else (320.0 if player_y > 2.5 else 0.0)
+	if camera != null and bonus < FOREST_FLIGHT_BONUS:
+		var corner := camera.project_position(Vector2.ZERO, camera.far)
+		var reach := ceilf(camera.global_position.distance_to(corner)) + 10.0 # third-person offset
+		bonus = clampf(reach - FOREST_MM_VISIBLE_RADIUS, bonus, FOREST_FLIGHT_BONUS)
+	return Vector2(FOREST_MM_VISIBLE_RADIUS + bonus, FOREST_MM_HIDE_RADIUS + bonus) * detail
 
 var _forest_visibility_focus := Vector3.INF
+var _forest_overview := false
+var _forest_visibility_radius := -1.0
 var _forest_visibility_detail := -1.0
 var _forest_visibility_quality := -1
 var _forest_visibility_count := -1
@@ -22395,16 +22408,25 @@ func _update_forest_visibility() -> void:
 		return
 	if player == null or not is_instance_valid(player):
 		return
-	var ppos: Vector3 = _entry_render_focus if _entry_render_focus.is_finite() else player.global_position
+	var ppos := _entry_render_focus
+	var aerial: Camera3D
+	if not ppos.is_finite():
+		aerial = _aerial_forest_camera()
+		ppos = aerial.global_position if aerial != null else player.global_position
 	var detail := GraphicsSettings.visibility_detail_factor()
+	var radii := forest_visibility_radii(detail, ppos.y, get_viewport().get_camera_3d())
+	if aerial != null:
+		var reach := WorldStreamingManager.overhead_half_size(aerial).length()
+		radii += Vector2.ONE * maxf(0.0, reach - radii.x)
 	if _forest_visibility_count != _forest_multimesh_nodes.size() or _forest_alpine_count != _alpine_forest.lod_cells.size():
 		_index_forest_cells()
-	elif ppos == _forest_visibility_focus and detail == _forest_visibility_detail and _shadow_quality == _forest_visibility_quality:
+	elif ppos == _forest_visibility_focus and radii.x == _forest_visibility_radius \
+			and detail == _forest_visibility_detail and _shadow_quality == _forest_visibility_quality:
 		return
 	_forest_visibility_focus = ppos
+	_forest_visibility_radius = radii.x
 	_forest_visibility_detail = detail
 	_forest_visibility_quality = _shadow_quality
-	var radii := forest_visibility_radii(detail, ppos.y)
 	var shadow_radius: float = ShadowQuality.PRESETS[_shadow_quality].forest
 	if _cloud_lod_enter < 0.0 and not _forest_lod_batches.is_empty():
 		_cloud_lod_enter = GraphicsSettings.cloud_arg_float("--cloud-tree-lod-enter", CLOUD_TREE_LOD_ENTER, 5.0, 100000.0)

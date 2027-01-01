@@ -110,6 +110,42 @@ func coast_transition(world: Node3D, forest: ShaderMaterial) -> void:
 		"Riverbed and submerged estuary sand meet without a bright patch: delta=%.5f" % max_difference)
 	viewport.free()
 
+func crown_coverage(entry: Dictionary) -> void:
+	# A full transform and a visible batch can still draw a bare trunk if
+	# the foliage shader cuts a fixed number of metres off every tree.
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(128, 160)
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var leaves := MeshInstance3D.new()
+	leaves.mesh = entry.branch_mesh
+	viewport.add_child(leaves)
+	var camera := Camera3D.new()
+	camera.fov = 60
+	viewport.add_child(camera)
+	camera.make_current()
+	var adult := 0
+	# Keep the same projected size for a mature pine, a city pine and a sapling.
+	for factor: float in [1.0, 5.5 / entry.height, .16]:
+		leaves.basis = Basis(Vector3.RIGHT, -PI * .5).scaled(Vector3.ONE * factor)
+		var height: float = entry.aabb.end.z * factor
+		camera.position = Vector3(0, height * .5, height)
+		await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		var pixels := 0
+		for y in image.get_height():
+			for x in image.get_width():
+				if image.get_pixel(x, y).a > .5:
+					pixels += 1
+		if factor == 1.0:
+			adult = pixels
+			check(adult > 1500 and adult < 12000, "Mature crown has an open silhouette: %d pixels" % pixels)
+		else:
+			check(pixels > adult * .75, "Small pine keeps its crown at %.2f scale: %d pixels" % [factor, pixels])
+	viewport.free()
+
 func run() -> void:
 	var world := TestWorld.new()
 	root.add_child(world)
@@ -127,6 +163,8 @@ func run() -> void:
 		check(arrays[Mesh.ARRAY_NORMAL] != null and arrays[Mesh.ARRAY_TEX_UV] != null, "Grass has normals and blade UVs")
 	world._load_forest_tree_pack()
 	check(not world._forest_tree_meshes.is_empty(), "Forest tree pack loads")
+	if DisplayServer.get_name() != "headless":
+		await crown_coverage(world._forest_tree_meshes[world.FlightTrees.FOREST])
 	var batches: Array = []
 	for i in range(world._forest_tree_meshes.size()):
 		batches.append([])

@@ -11,7 +11,7 @@ const SURFACE := "res://assets/models/environment/west_surface.res"
 const ART := "res://assets/models/environment/west_landmarks.glb"
 const COAST := "res://assets/models/environment/east_coast/cay_"
 const POOLS := Vector4(West.DAM.x, West.GRADE_START, West.RESERVOIR, West.TAILWATER)
-const CROWN_RADIUS := 5
+const CROWN_RADIUS := West.Survey.CROWN_RADIUS
 const LOOKAHEAD_SECONDS := 8.0
 const GROVE := 64.0
 const FOREST_DETAIL := Vector2(180,260)
@@ -26,9 +26,6 @@ var _groves := {}
 var _detailed: Dictionary[int, ArrayMesh] = {}
 var _distant: Dictionary[int, ArrayMesh] = {}
 var _focus := Vector3.INF
-var _home := Vector2i.MAX
-var _leading := Vector2i.MAX
-var _edge := Vector2i.ZERO
 
 func install(world, layout: Array) -> void:
 	Heritage.request("valle")
@@ -233,33 +230,16 @@ func _spillway(dam: MeshInstance3D) -> void:
 	flow.material_override = material
 	flow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-func follow(pos: Vector3, velocity: Vector3) -> void:
-	_focus = pos
+func follow(pos: Vector3, velocity: Vector3, aerial: Camera3D = null) -> void:
+	_focus = aerial.global_position if aerial != null else pos
 	var ahead := pos + Vector3(velocity.x,0,velocity.z).limit_length(West.TILE/LOOKAHEAD_SECONDS) * LOOKAHEAD_SECONDS
 	# Keep the same horizon as the mainland canopy, including on a return
 	# flight. Only distant crowns are needed until a sector becomes active.
-	var radii: Vector2 = get_parent().forest_visibility_radii(Graphics.visibility_detail_factor(),pos.y)
-	if minf(pos.x,ahead.x) > GameConst.WEST_SEAM + minf(radii.y,CROWN_RADIUS*West.TILE):
-		if _home != Vector2i.MAX:
-			_home = Vector2i.MAX
-			_sectors.update_player_positions([])
+	var radii: Vector2 = get_parent().forest_visibility_radii(Graphics.visibility_detail_factor(),pos.y,get_viewport().get_camera_3d())
+	if aerial == null and minf(pos.x,ahead.x) > GameConst.WEST_SEAM + minf(radii.y,CROWN_RADIUS*West.TILE):
+		_sectors.stop_following()
 		return
-	var home := _sectors.world_to_chunk_coords(pos)
-	var leading := _sectors.world_to_chunk_coords(ahead)
-	# On crossing, the manager retains the old bank for a narrow margin.
-	# Revisit it when we clear that margin, not a whole sector later.
-	var offset := pos - _sectors.chunk_coords_to_world_center(home)
-	var inner := _sectors.chunk_size * .5 - _sectors.hysteresis_margin
-	var edge := Vector2i(signf(offset.x) if absf(offset.x) >= inner else 0,
-		signf(offset.z) if absf(offset.z) >= inner else 0)
-	if home != _home or leading != _leading or (_edge != Vector2i.ZERO and edge != _edge):
-		_home = home
-		_leading = leading
-		_edge = edge
-		if home == leading:
-			_sectors.update_player_positions([pos])
-		else:
-			_sectors.update_player_positions([pos],[ahead])
+	_sectors.follow_view(pos,ahead,aerial)
 	for cells: Array in _groves.values():
 		_update_lod(cells)
 
