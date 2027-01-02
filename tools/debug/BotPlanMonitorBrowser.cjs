@@ -3,6 +3,8 @@
 const fs = require("fs"), path = require("path"), http = require("http"), assert = require("assert");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const mapOnly = process.argv.includes("--map-only");
+// Output of RefugeMapRegression -- --conditions --preview-output=...
+const survey = process.env.BUILDING_STATUS && JSON.parse(fs.readFileSync(process.env.BUILDING_STATUS,"utf8"));
 const output = process.env.MAP_OUTPUT || "build/tmp/monitor";
 fs.mkdirSync(output, {recursive:true});
 const snapshots = JSON.parse(fs.readFileSync("build/tmp/phase1-monitor-states.json", "utf8"));
@@ -398,6 +400,37 @@ const server = http.createServer((req,res)=>{
       }
       await card.screenshot({path:`${output}/beach-${lang}.png`});
       await page.locator("#mapFit").click();
+      if (survey) {
+        const prior = current;
+        current = {...current, buildings:survey.buildings, ruins:survey.ruins, pois:survey.pois};
+        const legend = page.locator("#buildingLegend");
+        await legend.waitFor({state:"visible"});
+        assert.equal(await legend.getAttribute("data-counts"),"103,1,1,1,1");
+        assert((await legend.innerText()).includes(lang==="es"?"2 Andamios":"2 Scaffolding"));
+        for (const width of [390,1440]) {
+          await page.setViewportSize({width,height:width===390?844:1100});
+          await page.waitForFunction(()=>mapCanvas.width===mapCanvas.clientWidth);
+          const colors = await page.evaluate(()=>{
+            mapAuto = false;
+            mapView = {cx:41,cz:695,halfSpan:95};
+            _mapRedraw();
+            const ctx=mapCanvas.getContext("2d"), project=makeMapToScreen(mapCanvas.width,mapCanvas.height);
+            return ["city_02","city_03","city_05","city_04","city_06"].map(id=>{
+              const [,x,z]=lastMapData.buildings.find(lot=>lot[0]===id);
+              const [u,v]=project(x,z);
+              // Leave the central number on the scaffold marker alone.
+              return Array.from(ctx.getImageData(Math.round(u)-4,Math.round(v),1,1).data).slice(0,3);
+            });
+          });
+          assert.deepStrictEqual(colors,[[69,219,131],[255,220,72],[255,139,50],[255,80,81],[83,180,255]]);
+          const box = await legend.boundingBox();
+          assert(box.x>=0 && box.x+box.width<=width,"building key fits");
+          await card.screenshot({path:`${output}/buildings-${lang}-${width}.png`});
+        }
+        current = prior;
+        await legend.waitFor({state:"hidden"});
+        await page.locator("#mapFit").click();
+      }
       if (mapOnly) continue;
       assert(await page.locator(".plan-panel").count()===4,"all four NPC cards preserved");
       const recent = Array.from({length:8}, (_,i)=>({provider:"groq",model:`model-${i}`,http:200,started:1}));

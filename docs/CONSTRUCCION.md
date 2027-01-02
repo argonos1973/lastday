@@ -6,20 +6,25 @@
 
 **Para empezar:** ponte de pie, pulsa `K` y elige **Construcción**. En **Materiales** selecciona **Recoger caja de obra**. El cuaderno indica el punto de suministro más cercano, su distancia y hacia dónde girar. Ve allí, detente y pulsa **Trabajar**. La caja queda en el suelo: con las manos libres, apunta al bulto y pulsa `F`.
 
-Para una primera casa cerrada con llave, arcón, postigo, chapa y red hacen falta **cuatro extracciones de La Veta, 19 árboles adultos, una caja de obra, un tronco corto y una tela de camuflaje**. Si solo necesitas pasar la noche, el refugio de palos sigue en Fabricación.
+La casa incluye **cama y cocina del Aurora**. Para la cabaña de 3 × 3 m con arcón, postigo, llave, chapa y red hacen falta **cuatro extracciones de La Veta, 19 árboles adultos, una caja de obra, un tronco corto y una tela de camuflaje**. El refugio de palos sigue en Fabricación y no incluye muebles.
 
 ## Mandos
 
 | Situación | Acción |
 | --- | --- |
-| A pie | `F6` o `K` → **Construcción**. Si `K` abre un contenedor, ciérralo y apártate. |
-| Con un acopio delante | `H` deja las manos libres. `F` engancha el trineo; otra `F` o `Esc` lo deja. |
+| A pie | `K` → **Construcción** o `F6`. Si `K` abre un contenedor, ciérralo y apártate. |
+| Cuaderno, carga o código | `K` cierra el panel sin enviar el código. |
+| Con un acopio delante | `H` deja las manos libres. Pulsa `F` para enganchar el trineo y otra vez `F` para soltarlo. |
 | Tras un vehículo detenido | `K` → **Carga de obra** → **Cargar** o **Descargar**. Sirve también si el navegador intercepta `F6`. |
 | Cimiento o postes nuevos | **Presentar pieza**. `R` gira 15°; la rueda cambia la distancia entre 1,75 y 3,50 m. |
 | Sobre una base existente | `Q/E` cambian de vano, `R` cambia de lado y la rueda selecciona la planta: 0 / 2,70 / 5,40 m. |
-| Vista previa | Verde: encaja. Ámbar: faltan suministros. Rojo: lee el impedimento. `Intro` inicia el trabajo; `Esc` cancela. |
+| Vista previa | Verde: encaja. Ámbar: faltan suministros. Rojo: lee el impedimento. `Intro` inicia el trabajo; `K` cancela la colocación. |
+| Trabajo en curso | Pulsa `K` antes de que termine la cuenta atrás para parar sin gastar materiales ni desgastar herramientas. |
+| Refugio de palos | `R` gira, la rueda acerca o aleja, `Intro` confirma y `K` cancela sin gastar los palos. |
 | Puerta, portón, postigo o trampilla | `F` abre o cierra. Deja libre el arco de giro. Para el candado, escribe cuatro cifras y pulsa `Intro`. |
 | Arcón | `F` o `K` abre el de tu alcance. Doble clic mueve una unidad. |
+| Cama | Apunta al colchón desde dentro y pulsa `F`. `D` te devuelve al pasillo. |
+| Cocina | Apunta a la sartén y pulsa `C` o `F`. Una ración tarda 10 s. `K` cancela sin gastar la comida. |
 | Escala | `F` abre la trampilla; flechas arriba y abajo para subir o bajar. |
 | Llaves, permisos e izado | **Carga y llaves**. El número de la pieza distingue dos cierres contiguos. |
 
@@ -39,6 +44,10 @@ El servidor reserva las cargas y solo cobra al terminar. Trabaja de pie y quieto
 - **Madera.** Con el hacha de acero a menos de 2,40 m de un árbol talable de al menos 7,50 m, elige **Talar para obra**. En 25 s obtienes dos trozas de 120 kg en vez de leña. No valen frutales, pinos reservados al cañón ni árboles ya cortados. La tala normal da troncos cortos; guarda uno para los peldaños de entrada.
 - **Aserrado.** Cada troza da **una viga y dos tablas**, **ocho tablas** o **un fardo de tejuelas**, no las tres cosas. Tarda 30 s con el serrucho de la caja, 20 s junto a un banco de aserrado o 10 s en el Aserradero operativo. Puedes serrar en el claro sin pasar por el molino.
 - **Montaje.** Deja la caja cerca o equipa un martillo en buen estado. El juego de herramientas se desgasta tras 100 usos. Puedes montar y recoger telas sin martillo. Las piedras pequeñas, el tronco corto y la tela también sirven si están sueltos en el suelo. Puedes llevar la tela en el inventario.
+
+**Un portón con cuatro trozas.** Deja las trozas y la caja en el suelo. En **Materiales**, elige dos veces **Serrar viga y dos tablas** y dos veces **Serrar ocho tablas**. Pulsa **Trabajar** para cada corte. Obtendrás dos vigas y 20 tablas. Añade ocho piedras pequeñas. En **Cerca y redes** monta los postes, la empalizada y el portón. Te sobrarán dos tablas.
+
+Quienes estén cerca también oirán el hacha al talar, el serrucho al cortar las trozas, el martillo al montar piezas y los golpes metálicos al instalar cerraduras o blindajes. Si paras con `K`, el sonido se corta.
 
 ## Transporte
 
@@ -65,15 +74,26 @@ Busca una superficie seca, casi plana y apartada de carreteras, instalaciones, r
 
 1. Extrae piedra cuatro veces. Sierra **23 trozas en vigas con dos tablas**, **11 en lotes de ocho tablas** y **4 en tejuelas**. Obtendrás 23 vigas, 134 tablas y cuatro fardos. Añade la caja de obra, un tronco corto y una tela.
 2. En **Casa**, coloca **Cimiento de piedra** (cuatro apoyos), **Suelo y viguetas** y **Pilares y vigas de atado**. Monta las partes altas desde el suelo de la casa, no desde el terreno exterior.
-3. Elige una cara para el **Marco y dintel** y los **Peldaños de acceso**. En la cara opuesta, instala **Pared con ventana** y **Postigo abatible**. Cierra los dos laterales con **Pared de tablas**. El **Arcón de madera** va en el interior junto a una pared lateral, fuera del giro de la puerta.
-4. Coloca el **Tejado a dos aguas**. En **Cerca y redes**, elige **Red sobre tejado**. Desde fuera, cuelga la **Puerta de roble** en el marco. Aléjate del barrido de la hoja.
-5. Con la hoja cerrada, en **Cierres y obra** monta **Cerradura y dos llaves** y luego **Blindar la puerta**. Comprueba el número de la hoja y da una copia a alguien de confianza. Cierra el postigo y la puerta al salir.
+3. Elige una cara para el **Marco y dintel** y los **Peldaños de acceso**. En la cara opuesta, instala **Pared con ventana** y **Postigo abatible**. Cierra los dos laterales con **Pared de tablas**. Mirando desde la entrada hacia la ventana, pon el **Arcón de madera** a la derecha. Deja el fondo libre para la cama y la izquierda para la cocina.
+4. Desde el centro, coloca el **Tejado a dos aguas**. Al completar las paredes, el marco y el tejado aparecen los dos muebles, sin otra orden ni más materiales. Si algo ocupa el hueco, aparta los bultos o pide que salgan del paso y repite la última orden. Esa orden no se cobra hasta que quepa todo.
+5. En **Cerca y redes**, elige **Red sobre tejado**. Desde fuera, cuelga la **Puerta de roble** en el marco. Aléjate del barrido de la hoja.
+6. Con la hoja cerrada, en **Cierres y obra** monta **Cerradura y dos llaves** y luego **Blindar la puerta**. Comprueba el número de la hoja y da una copia a alguien de confianza. Cierra el postigo y la puerta al salir.
 
 Quedan dos tablas, ocho piedras, 678 clavos, siete herrajes, una cerradura y la herramienta con desgaste. Con el serrucho de la caja son **32 min 20 s de trabajo**: incluye extracción, tala, aserrado y montaje, sin contar desplazamientos, búsqueda de equipo, traslados ni esperas.
 
+### Cama y cocina del Aurora
+
+[Plano y captura del interior](CONSTRUCCION.pdf#page=6) · [English](CONSTRUCCION.pdf#page=18)
+
+- **Dormir.** Desde el pasillo, mira la cama y pulsa `F`. Solo cabe una persona. Si sales dormido, la cama sigue ocupada al volver, incluso tras reiniciar el servidor. Pulsa `D` para levantarte. No se puede desmontar una cama ocupada.
+- **Cocinar.** Para elegir qué se cocina, lleva en la mano la carne o el pescado crudo. Si no llevas una ración válida en la mano, se busca en tu inventario. De pie y quieto, mira la sartén y pulsa `C` o `F`. Necesitas sitio para guardar el resultado. Mientras dura la cocción, la cocina calienta el interior y los demás ven cuánto falta.
+- **Interrumpir.** Antes de los 10 segundos puedes cancelar con `K`. Si sufres daño, te desconectas o el servidor se reinicia, la sartén se apaga y conservas la ración cruda. Las raciones ya cocinadas siguen en el inventario.
+
+**Si la casa ya estaba construida**, cargar la partida no cambia su interior ni vacía el arcón. Acerca la caja de herramientas o equipa un martillo. Entra, mira una pared libre y pulsa `K` → **Construcción → Casa**. Baja por la lista hasta **Cama del Aurora** (*Aurora bed*, 10 s) o **Cocina del Aurora** (*Aurora galley*, 12 s). Elige **Presentar pieza**, cambia de pared con `R` y pulsa `Intro` cuando la veas verde. Repite para el otro mueble. Estos tiempos son solo de montaje manual: se usa la herramienta, pero no se cobran materiales.
+
 ### Casa de 6 × 3 m
 
-Usa **Ampliar un vano** sobre el borde libre. No superpongas dos cimientos independientes. El segundo módulo comparte dos apoyos, dos pilares y una viga de atado. En la unión deja el paso abierto. Monta un suelo y un tejado por vano. El ejemplo lleva tres paredes ciegas, dos ventanas con postigos, un acceso con código, un arcón, una pantalla y una red sobre uno de los tejados. La chapa es opcional y no entra en ese cálculo.
+Usa **Ampliar un vano** sobre el borde libre. No superpongas dos cimientos independientes. El segundo módulo comparte dos apoyos, dos pilares y una viga de atado. En la unión deja el paso abierto. Monta un suelo y un tejado por vano. La cama y la cocina van en el módulo de entrada, el arcón en el segundo. El ejemplo lleva tres paredes ciegas, dos ventanas con postigos, un acceso con código, una pantalla y una red sobre uno de los tejados. La chapa es opcional y no entra en ese cálculo.
 
 El tejado protege de la lluvia. Para cerrar el perímetro hay que cubrir todos los vanos comunicados y cerrar puertas y postigos. Una abertura al exterior o una brecha afecta a todo el espacio conectado.
 
@@ -111,6 +131,8 @@ Cada planta suma 2,70 m sobre el suelo de madera. En un vano de 3 × 3 m coloca 
 
 ## Resistencia
 
+**Tu obra no se reconstruye sola.** Los plazos y el límite de derrumbes por zona solo se aplican a los [edificios fijos del mapa](HELICOPTERO.md#edificios-y-reparaciones). Si una pieza de tu casa o cerca sigue en pie, puedes repararla. Si ya cayó, tendrás que volver a montarla.
+
 Impactos necesarios **desde el estado intacto**, todos sobre la misma pieza, sin reparación entre disparos. El fusil de asalto es el M4; el rifle es el de francotirador. El cañón es el del Humvee o el Apache.
 
 | Pieza | Resistencia | M4 | Rifle | Escopeta¹ | Cañón |
@@ -145,13 +167,13 @@ Cantidades cobradas por los trabajos de montaje. V = vigas, T = tablas, J = fard
 
 El cobertizo no lleva paredes. La cabaña incluye blindaje, la casa grande no. El portón incluye chapa y red. La atalaya incluye dos escalas, dos trampillas, cuatro petos, toldo y pantalla. La escalera en U incluye la base, dos plataformas y sus tramos, sin el puesto superior. Los tiempos suponen que se consigue toda la piedra por extracción y se corta a mano. No suman los viajes, el izado ni la obtención del tronco corto, telas, hacha y pico.
 
-El [CSV](CONSTRUCCION.csv) separa **43 operaciones del catálogo, seis totales y 84 órdenes de montaje**. Filtra por **Tipo** antes de sumar. El precio de un apoyo no es el de cuatro; en una ampliación solo se pagan los apoyos y enlaces nuevos. La salida de aserrado puede dejar tablas sobrantes. Los dos tramos de escalera requieren 46 herrajes: lleva dos cajas o busca la segunda en otro punto si el primero aún no se ha repuesto.
+El [CSV](CONSTRUCCION.csv) separa **45 operaciones del catálogo, seis totales y 84 órdenes de montaje**. Filtra por **Tipo** antes de sumar. La cama y la cocina figuran en el catálogo para las casas existentes; no sumes su tiempo a las casas nuevas. El precio de un apoyo no es el de cuatro; en una ampliación solo se pagan los apoyos y enlaces nuevos. La salida de aserrado puede dejar tablas sobrantes. Los dos tramos de escalera requieren 46 herrajes: lleva dos cajas o busca la segunda en otro punto si el primero aún no se ha repuesto.
 
 ## Guardado y verificación
 
 - Una partida previa sin `construction` empieza sin obra de jugadores. Las piezas, acopios, permisos, herrajes, daños, arcones, llaves y cargas se guardan con el mundo. La propiedad se asocia al personaje persistente, no al número de conexión. El reinicio no reconstruye una hoja rota ni regenera botín.
 - [Catálogo](../scripts/construction/Catalog.gd), [reglas](../scripts/construction/Rules.gd), [acopios](../scripts/construction/Supplies.gd), [trabajos](../scripts/construction/Work.gd) y [acceso](../scripts/construction/Access.gd). El servidor valida el trabajo, decide los daños y sincroniza los cambios. Las instantáneas de construcción no publican contenidos del arcón, titulares de llaves ni verificadores. Para el código se utiliza la clave de sesión del servidor; la partida conserva una sal y un verificador.
-- [Fuente Blender](../tools/blender/sources/heritage/construccion.blend). Exportar con [export_heritage.py](../tools/blender/export_heritage.py) y conservar juntos `construccion.glb` y `construccion_layout.tres`. El juego encaja piezas modeladas; no genera las casas al azar. El dedicado usa los marcadores de colisión sin el GLB ni las vistas del cliente. [Procedencia y licencias](../THIRD_PARTY_ASSETS.md#player-built-cabins-gates-and-watchtowers).
+- Fuentes Blender: [estructura](../tools/blender/sources/heritage/construccion.blend) e [interior del Aurora](../tools/blender/sources/heritage/hogar.blend). Exporta cada escena con [export_heritage.py](../tools/blender/export_heritage.py) y conserva el `.glb` con su `_layout.tres`. El dedicado usa los marcadores de colisión, descanso, salida y cocción sin los modelos ni las vistas del cliente. [Procedencia y licencias](../THIRD_PARTY_ASSETS.md#player-built-cabins-gates-and-watchtowers).
 - Las mecánicas de [cerca](https://dayz.wiki.gg/wiki/Fence) y [red de camuflaje](https://dayz.wiki.gg/wiki/Camo_Net) de DayZ son referencias de juego. Las piezas, los costes y los daños de esta guía corresponden a Last Day.
 
 En Godot 4.7, usa un directorio de usuario de prueba distinto para cada ejecución. Desde la raíz, con `GODOT` apuntando al ejecutable:
@@ -166,4 +188,4 @@ En Godot 4.7, usa un directorio de usuario de prueba distinto para cada ejecuci�
 
 La prueba gráfica acepta `-- --preview-output=<ruta absoluta>` para las capturas. Las pruebas de montaje adelantan los temporizadores. La tabla suma los tiempos de las recetas; no es un cronometraje de los viajes. En la prueba cooperativa de la cabaña se simularon los desplazamientos en vehículo. En las pruebas de red sin renderizador no deben cargarse los gráficos de obra.
 
-Para comprobar el temporizador real de la cerradura (6 s), ejecuta `ConstructionNetworkRegression.gd` en dos procesos con `-- --net-server` y, cuando aparezca `CONSTRUCTION_READY`, `-- --net-client`. Repite con `--websocket` en ambos. En Linux usa `--headless --main-pack <ejecutable>` con el paquete del dedicado en el primer proceso y el del cliente en el segundo.
+Para comprobar los tiempos reales de la cerradura (6 s) y la cocina (10 s) y la reconexión del durmiente, ejecuta `ConstructionNetworkRegression.gd` en dos procesos con `-- --net-server` y, cuando aparezca `CONSTRUCTION_READY`, `-- --net-client`. Repite con `--websocket` en ambos. En Linux usa `--headless --main-pack <ejecutable>` con el paquete del dedicado en el primer proceso y el del cliente en el segundo.

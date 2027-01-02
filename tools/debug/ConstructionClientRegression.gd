@@ -189,11 +189,61 @@ func _skid() -> void:
 	_aim(lot.pos+Vector3.UP*.22)
 	await _key(KEY_F,102)
 	check(lot.carrier==1 and actor._building_busy(),"One F takes the skid without releasing it on the same input")
+	_aim(FRONT+Vector3.UP*8)
+	check(world.hud.prompt_label.text.begins_with(Lang.t("[F] Soltar","[F] Release")),"Offer F to release even when looking away")
+	await _key(KEY_ESCAPE)
+	check(lot.carrier==1,"Browser pointer release does not drop a load")
 	await _key(KEY_F,102)
 	check(lot.carrier==0 and not actor._building_busy(),"The next F parks it")
+	_aim(lot.pos+Vector3.UP*.22)
+	if not failures:
+		await _cancel_saw(lot)
 	if not failures:
 		await _tailgate(lot)
 	_tidy()
+
+func _tool_playing(clip: String) -> bool:
+	var voices: Array = site.view.get_children().filter(func(n): return n is AudioStreamPlayer3D and n.playing)
+	return voices.size()==1 and voices[0].stream.resource_path.ends_with("/"+clip+".wav") \
+		and voices[0].stream.loop_mode==AudioStreamWAV.LOOP_FORWARD
+
+func _cancel_saw(lot: Dictionary) -> void:
+	site.supplies.load_at(FRONT+Vector3.RIGHT*1.8,Book.STOCK.duplicate(),0.)
+	var kit: Dictionary = site.rows.values().back()
+	await _key(KEY_K)
+	await _key(KEY_ESCAPE)
+	check(world.hud.craft_panel_visible and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"Pointer release leaves the crafting page open")
+	await _key(KEY_K)
+	check(not world.hud.craft_panel_visible and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"K closes the crafting page")
+	await _key(KEY_K)
+	await _click("[F6]",world.hud.craft_panel)
+	await _click(Lang.t("Materiales","Materials"))
+	await _click(Book.title("SawBoards"))
+	await _frame("aserrar")
+	await _click(Lang.t("Trabajar","Start work"),ui.detail)
+	if failures: return
+	check(site._working and world.hud.countdown_label.text.contains("[K]"),"Sawing advertises K while working")
+	actor._update_interaction_prompt()
+	check(world.hud.prompt_label.text.is_empty(),"The log cannot offer F to haul while it is being cut")
+	await _frame("aserrando")
+	await _key(KEY_ESCAPE)
+	check(site._working and _tool_playing("handsaw"),"Browser pointer release does not cancel the saw")
+	await _key(KEY_K)
+	check(not site._working and not actor._building_busy() and site.work.reserved.is_empty()
+		and not world.hud.countdown_label.visible and not world.hud.craft_panel_visible
+		and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"K cancels without opening crafting or losing the camera")
+	var yaw := actor.rotation.y
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(47,0)
+	Input.parse_input_event(motion)
+	await process_frame
+	check(absf(actor.rotation.y-yaw)>.01 and site.view.get_child_count()==0,"Camera turns without a click and the saw is silent")
+	actor.rotation.y = yaw
+	check(site.rows.has(lot.id) and lot.stock=={"X":1} and kit.stock==Book.STOCK and kit.wear==0,
+		"Interrupted cut keeps the log and the toolbox intact")
+	site.erase(kit.id)
+	if not output.is_empty() and world.hud.notice_timer>0:
+		await create_timer(world.hud.notice_timer+.1).timeout
 
 func _tailgate(lot: Dictionary) -> void:
 	var vega = world.ground_vehicles.vega_1
@@ -215,7 +265,8 @@ func _tailgate(lot: Dictionary) -> void:
 	check(is_instance_valid(ui.payload) and ui.payload.text.contains("280.0 kg") and ui.payload.text.contains("39"),
 		"One secured log leaves 280 kg and 39 slots on the Vega")
 	await _frame("carga")
-	await _key(KEY_ESCAPE)
+	await _key(KEY_K)
+	check(ui.panel==null and world._backpack_panel==null,"K closes building cargo without reopening the trunk")
 	var bundles := []
 	for stock in [{"V":2},{"T":8}]:
 		site.supplies.load_at(FRONT+Vector3.RIGHT,stock,0.)
@@ -306,7 +357,10 @@ func _build_house() -> void:
 	await _key(KEY_R)
 	check(ui.turn==1,"R rotates by one increment")
 	await _key(KEY_ESCAPE)
-	check(not actor._building_busy() and site.bases.is_empty(),"Escape leaves no ghost, work or structure")
+	check(is_instance_valid(ui.ghost),"Browser pointer release does not discard a preview")
+	await _key(KEY_K)
+	check(not actor._building_busy() and site.bases.is_empty() and ui.ghost==null
+		and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"K cancels only the preview and leaves the camera captured")
 	await _key(KEY_F6)
 	await _click(Lang.t("Presentar pieza","Preview part"))
 	await _frame("replanteo")
@@ -315,6 +369,7 @@ func _build_house() -> void:
 	check(site.work.jobs.has(1) and actor.has_meta("construction_work") and world.hud.countdown_label.visible,
 		"Enter starts a timed build")
 	if failures: return
+	check(_tool_playing("hammer"),"One looping hammer for the whole footing order")
 	_finish()
 	var first: Dictionary = site.bases.values().front()
 	if not _make("Floor",first) or not _make("Frame",first): return
@@ -350,6 +405,8 @@ func _build_house() -> void:
 	_tidy()
 	await physics_frame
 	await physics_frame
+	await _interior(first)
+	if failures: return
 	var chest := site.rules.find(second.id,"Crate",0,2)
 	actor.position = second.pos+Vector3.BACK*.63
 	_aim(chest.pos+Vector3.UP*.38)
@@ -357,7 +414,7 @@ func _build_house() -> void:
 	check(world._backpack_action==site.chests["work_"+chest.id] and is_instance_valid(world._backpack_panel),
 		"K reaches the chest inside the locked cabin")
 	if failures: return
-	await _key(KEY_ESCAPE)
+	await _key(KEY_K)
 	await _key(KEY_F,102)
 	check(world._backpack_action==site.chests["work_"+chest.id],"F opens the same chest")
 	if failures: return
@@ -370,6 +427,13 @@ func _build_house() -> void:
 	check(actor.position.z>first.pos.z+1.85 and actor.position.z<first.pos.z+2.1,"The locked front door actually stops the player on the steps")
 	actor.position = FRONT
 	_aim(Book.anchor(door))
+	await _key(KEY_F,102)
+	await _key(KEY_2,50)
+	await _key(KEY_ESCAPE)
+	check(is_instance_valid(ui.pin) and ui.pin.text=="2","Pointer release does not discard a partially entered code")
+	await _key(KEY_K,107)
+	check(not door.open and ui.pin==null and not actor._building_busy() and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,
+		"K dismisses an incomplete code without submitting or losing the camera")
 	await _key(KEY_F,102)
 	await _pin("codigo")
 	check(door.open and not world.hud.chat_open and not actor._building_busy(),"F and the real PIN field open the door")
@@ -398,6 +462,100 @@ func _build_house() -> void:
 	for net in [site.rules.find(second.id,"Veil"),site.rules.find(second.id,"Screen",0,1)]:
 		if not _make("Recover",net): return
 	check(actor.inventory.has_item_name("Tela de camuflaje"),"Recovered netting can be used on another structure")
+
+func _look_at_fixture(row: Dictionary) -> void:
+	actor.camera.make_current()
+	var offset := Book.anchor(row)-actor.position
+	actor.rotation.y = atan2(-offset.x,-offset.z)
+	actor._physics_process_impl(1./60.)
+	var ray := Book.anchor(row)-actor.camera.global_position
+	actor._pitch = atan2(ray.y,Vector2(ray.x,ray.z).length())
+	for i in 3: actor._physics_process_impl(1./60.)
+	actor._update_interaction_prompt()
+	var hit = actor._get_aimed_interaction_target()
+	check(hit!=null and hit.get_parent()==site.bodies[row.id] and actor.camera.position.z==0.,
+		"See and reach "+row.kind+" from the aisle")
+
+func _interior(base: Dictionary) -> void:
+	var bed := site.rules.find(base.id,"Bed",0,2)
+	var stove := site.rules.find(base.id,"Stove",0,3)
+	check(not bed.is_empty() and not stove.is_empty(),"The entrance bay comes furnished")
+	if failures: return
+	actor.position = base.pos
+	actor.stats.sleep = 50.
+	_look_at_fixture(bed)
+	await _key(KEY_F,102)
+	if failures: return
+	for i in 8: actor._physics_process_impl(1./60.)
+	check(actor.is_sleeping_on_bed and actor.stats.sleep>50. and site.rules.under_house_roof(actor.camera.global_position),
+		"F rests on the mattress with the camera below the roof")
+	if failures: return
+	await _frame("dormir")
+	var guest := PlayerController.new()
+	guest.is_puppet = true
+	world.add_child(guest)
+	guest.puppet_apply(actor.position,actor.rotation.y,actor._get_current_anim())
+	guest.setup_as_puppet()
+	var upright := guest.third_person_model.basis
+	guest.puppet_set_state_flags(true,false,false,false)
+	for i in 2:
+		guest.puppet_apply(actor.position,actor.rotation.y,actor._get_current_anim())
+		await process_frame
+	check(guest.third_person_model.global_transform.is_equal_approx(actor.third_person_model.global_transform)
+		and guest.third_person_animation_player.assigned_animation==guest.third_person_sleep_animation
+		and not guest.third_person_animation_player.is_playing(),"Same compact, stationary pose on the remote bunk")
+	guest.puppet_set_state_flags(false,false,false,false)
+	guest.puppet_apply(base.pos,0.,"idle")
+	var feet := INF
+	for bone in guest._cached_foot_bones:
+		var rig := guest._anim_skel_cache
+		feet = minf(feet,(rig.global_transform*rig.get_bone_global_pose(bone).origin).y)
+	check(guest.third_person_model.basis.is_equal_approx(upright) and absf(feet-base.pos.y)<.05
+		and guest.third_person_animation_player.current_animation==guest.third_person_idle_animation,
+		"Remote sleeper stands upright again with feet on the floor")
+	guest.free()
+	await _key(KEY_D,100)
+	check(not actor.is_sleeping and actor.collision_mask!=0 and actor.position.distance_to(base.pos)<.1,
+		"D returns to the aisle with collision")
+	if failures: return
+	actor.inventory.add_item(Item.create("Pez crudo","food",.4,1,12.))
+	_look_at_fixture(stove)
+	await _key(KEY_C,99)
+	var pan := site.bodies[stove.id].visual as Node3D
+	check(pan.has_node("Meal/CloseUp") and pan.get_node("Meal/CloseUp").current,"C frames the lit pan")
+	if failures: return
+	await _frame("cocinar")
+	await _key(KEY_K,107)
+	check(actor.camera.current and not pan.has_node("Meal") and actor.inventory.get_item_count("Pez crudo")==1,
+		"K returns to the room without spending the fish")
+	await _key(KEY_F,102)
+	_finish()
+	check(actor.camera.current and actor.inventory.consume_item_name("Pez cocinado",1)
+		and actor.inventory.get_item_count("Pez crudo")==0,"F also cooks a portion and restores the camera")
+	if failures: return
+	# Refit a finished, empty room through the same menu as an older save.
+	site.supplies.load_at(base.pos,{"K":1},0.)
+	if not _make("Dismantle",stove) or not _make("Dismantle",bed): return
+	actor.rotation.y = 0.
+	actor._pitch = -.35
+	for i in 3: actor._physics_process_impl(1./60.)
+	check(actor.camera.position.z==0. and site.rules.under_house_roof(actor.camera.global_position),
+		"The camera stays inside when fitting the first item in an empty cabin")
+	for fixture in [bed,stove]:
+		await _key(KEY_K)
+		await _click("[F6]",world.hud.craft_panel)
+		await _click(Lang.t("Casa","House"))
+		await _click(Book.title(fixture.kind))
+		await _frame("montar-"+fixture.kind)
+		await _click(Lang.t("Presentar pieza","Preview part"))
+		for i in fixture.side: await _key(KEY_R)
+		await _key(KEY_ENTER)
+		_finish()
+		check(site.rules.has(base.id,fixture.kind,0,fixture.side),"Refit from House: "+fixture.kind+" "+result)
+		if failures: return
+	_tidy()
+	actor.rotation.y = 0.
+	actor._pitch = 0.
 
 func _pin(label := "") -> void:
 	check(is_instance_valid(ui.pin) and ui.pin.text.is_empty(),"The PIN field starts empty")

@@ -3,6 +3,7 @@ extends RefCounted
 ## storey and edge; preview and authority derive the same socket from them.
 const Book = preload("res://scripts/construction/Catalog.gd")
 const Assembly = preload("res://scripts/construction/Assembly.gd")
+const Galley = preload("res://scripts/Galley.gd")
 const Lang = preload("res://scripts/GameLang.gd")
 const Pass = preload("res://scripts/NorthPass.gd")
 const Caves = preload("res://scripts/SouthCaves.gd")
@@ -203,15 +204,16 @@ func _over_tree(part: Dictionary) -> bool:
 						return true
 	return false
 
-func _bodies() -> Array:
+func _bodies(except: Node3D = null) -> Array:
 	var points := []
-	if is_instance_valid(world.player):
+	if is_instance_valid(world.player) and world.player!=except:
 		points.append(world.player.global_position)
 	var known := {}
 	for collection in [world.server_proxies,world.proxy_by_client_id,world.remote_players]:
 		for actor in collection.values():
 			if is_instance_valid(actor):
-				points.append(actor.global_position)
+				if actor!=except:
+					points.append(actor.global_position)
 				known[actor.get_meta("client_id","")] = true
 	for cid in world._server_saved_players:
 		if not known.has(cid) and not world._server_saved_players[cid].get("dead",false):
@@ -270,6 +272,16 @@ func _clear_part(part: Dictionary) -> String:
 			return busy
 		return ""
 	var points := _bodies()
+	if part.kind in Book.FITTED:
+		# Loose supplies and dropped bags have no solid body. Never build
+		# over them, even when the kit is included in another order.
+		for row in site.rows.values():
+			if row.kind in ["Load","Key"] and not row.has("cargo") and not row.get("carrier",0):
+				points.append(row.pos)
+		for drop in world._dropped_items:
+			var pos: Vector3 = world._entry_position(drop)
+			if pos.is_finite() and not world.is_action_depleted(drop.id):
+				points.append(pos)
 	for box in Assembly.boxes(part):
 		var center: Transform3D = xf * box[0]
 		var size: Vector3 = box[1]
@@ -308,6 +320,8 @@ func within(actor: Node3D, part: Dictionary, distance: float = Book.REACH) -> bo
 		return false
 	if part.kind in ["Floor","Deck","Loft","Foot","Threshold","Load","Key"]:
 		at += Vector3.UP*.19
+	elif part.kind in Book.FITTED:
+		pass # The interaction socket is already on the mattress or pan.
 	elif part.kind in Book.FURNITURE:
 		at += Vector3.UP*.5
 	elif part.kind not in Book.HINGED and part.kind not in ["Load","Key","Roof","Veil","Fly"]:
@@ -325,6 +339,59 @@ func within(actor: Node3D, part: Dictionary, distance: float = Book.REACH) -> bo
 	# A joint is reachable on the near face of its own wall.
 	return not target.is_empty() and target.base == part.base and target.side == part.side \
 		and target.kind in ["Frame","Jamb","Window","Loft"] and hit.position.distance_to(at)<.45
+
+func at_fixture(actor: Node3D, part: Dictionary) -> bool:
+	if not site.bases.has(part.base) or Galley.pan_distance(actor.global_position,Book.anchor(part)) > Galley.REACH:
+		return false
+	# Even an open window must not let someone climb into bed from outside.
+	var feet := Assembly.pose(site.bases[part.base]).inverse()*actor.global_position
+	return absf(feet.y)<.32 and maxf(absf(feet.x),absf(feet.z))<1.5 and within(actor,part)
+
+func under_house_roof(point: Vector3) -> bool:
+	if not site.obstacles.cells.has(site.obstacles.cell(point)):
+		return false
+	var roof: Dictionary = site.rows.get(site.obstacles.cover_at(point),{})
+	return roof.get("kind")=="Roof" and roof.level==0 and roof.pos.y-point.y<Book.RISE+.35
+
+func bed_busy(part: Dictionary, except: Node3D = null) -> bool:
+	if part.id in site.work.settling.values():
+		return true
+	var pillow := Book.anchor(part)
+	# Include parked bodies and sleepers that have no proxy after a restart.
+	for point: Vector3 in _bodies(except):
+		if point.distance_squared_to(pillow)<.16:
+			return true
+	return false
+
+## A pose or inventory snapshot cannot grant a bunk. Only the Rest order
+## or the same survivor's last accepted sleeping position can do that.
+func accepts_rest(actor: Node3D, point: Vector3, sleeping: bool, anim := "") -> bool:
+	if not sleeping and anim==PlayerController.HOUSE_SLEEP:
+		return false
+	var cell: Vector2i = site.obstacles.cell(point)
+	if site.obstacles.cells.has(cell):
+		for id in site.obstacles.cells[cell]:
+			var row: Dictionary = site.rows[id]
+			if row.kind!="Bed":
+				continue
+			var pillow := Book.anchor(row)
+			var distance := pillow.distance_squared_to(point)
+			if distance>=.16:
+				continue
+			if not sleeping:
+				return not bed_busy(row,actor)
+			return distance<.01 and (site.work.settling.get(site.peer_of(actor))==id or (actor.get_meta("saved_sleeping",false) \
+				and pillow.distance_squared_to(actor.get_meta("saved_pos",Vector3.INF))<.01))
+	return anim!=PlayerController.HOUSE_SLEEP
+
+func _wall(id: String, side: int) -> bool:
+	return has(id,"Wall",0,side) or has(id,"Window",0,side)
+
+func _installed(id: String, kind: String) -> bool:
+	for side in 4:
+		if has(id,kind,0,side):
+			return true
+	return false
 
 func _support(base: Dictionary, part: Dictionary) -> String:
 	var id: String = base.id
@@ -351,6 +418,13 @@ func _support(base: Dictionary, part: Dictionary) -> String:
 	if k in Book.FURNITURE:
 		if level != 0 or has(id,"Jamb",level,side) or has(id,"Loft",level):
 			return used
+		if k in Book.FITTED:
+			if not has(id,"Roof") or not _wall(id,side):
+				return Lang.t("Elige una pared bajo el tejado.","Choose a wall under the roof.")
+			if _installed(id,k):
+				return Lang.t("Ya está instalado en este vano.","Already installed in this bay.")
+			if k=="Bed" and has(id,"Jamb",0,(side+1)%4):
+				return Lang.t("Deja libre el giro de la puerta.","Leave room for the door to swing.")
 		return ""
 	if k in ["Parapet","Rail"] and level > 0:
 		if has(id,"Flights",level-1,side) or _edge_busy(base,side,level):
@@ -361,6 +435,8 @@ func _support(base: Dictionary, part: Dictionary) -> String:
 	if not has(id,"Frame",level):
 		return Lang.t("Faltan pilares y vigas de atado.","Fit posts and ring beams first.")
 	if k in Book.EDGE:
+		if k=="Jamb" and has(id,"Bed",level,(side+3)%4):
+			return used
 		if _edge_busy(base,side,level) or has(id,"Flights",level,side) or (level>0 and has(id,"Flights",level-1,side)) \
 				or (k == "Jamb" and (has(id,"Screen",level,side) or alive(find(id,"fitting",level,side)))):
 			return used
@@ -404,13 +480,20 @@ func _support(base: Dictionary, part: Dictionary) -> String:
 		return Lang.t("Monta la plataforma con hueco.","Fit the hatch platform.")
 	return ""
 
-func _socket(part: Dictionary, base: Dictionary) -> void:
+func _socket(part: Dictionary, base: Dictionary, entrance := -1) -> void:
 	var frame := Assembly.pose(base) * Transform3D(Book.axis(part.side),Vector3.UP*part.level*Book.RISE)
 	if part.kind in Book.EDGE or part.kind in Book.ATTACH:
 		frame.origin += frame.basis.z*1.5
 	if part.kind in Book.FURNITURE:
-		frame.origin += frame.basis.z*.945
+		var depth := 1.0 if part.kind=="Bed" else (1.17 if part.kind=="Stove" else .945)
+		frame.origin += frame.basis.z*depth
 		frame.basis *= Book.axis(2)
+		if part.kind=="Stove":
+			# Leave the cupboard clear of the headboard, but keep the pan
+			# visible from the aisle past the end of the open door.
+			var adjacent: int = (part.side+3)%4
+			var right := entrance==adjacent or has(base.id,"Jamb",0,adjacent) or has(base.id,"Bed",0,(part.side+1)%4)
+			frame.origin += frame.basis.x*(.21 if right else -.21)
 	if base.kind == "Stakes":
 		frame = Assembly.pose(base)
 		if part.kind == "Screen":
@@ -430,6 +513,64 @@ func _socket(part: Dictionary, base: Dictionary) -> void:
 		"Ladder": frame.origin -= frame.basis.z*.72
 	part.pos = frame.origin
 	part.yaw = atan2(frame.basis.z.x,frame.basis.z.z)
+
+## Plan both fittings against the finished shell before spending the last
+## order. The pending wall or roof is not in the live ledger yet.
+func plan_interior(plan: Dictionary) -> String:
+	var part: Dictionary = plan.part
+	if part.level!=0 or part.kind not in ["Roof","Wall","Window","Jamb"]:
+		return ""
+	var id: String = part.base
+	var floor_ := find(id,"Floor")
+	if floor_.is_empty() or floor_.get("furnished",false) or (part.kind!="Roof" and not has(id,"Roof")):
+		return ""
+	var base: Dictionary = site.bases[id]
+	var walls: Array[int] = []
+	var doors: Array[int] = []
+	for side in 4:
+		var edge := part if part.kind!="Roof" and side==part.side else find(id,"edge",0,side)
+		if alive(edge) and edge.kind in ["Wall","Window"]:
+			walls.append(side)
+		elif alive(edge) and edge.kind=="Jamb":
+			doors.append(side)
+		elif neighbor(base,side).is_empty():
+			return "" # An opening into the next bay counts as a passage.
+	if doors.is_empty() or walls.size()<2:
+		return ""
+	var entrance := doors[0]
+	var rear := (entrance+2)%4
+	var left := (entrance+3)%4
+	var right := (entrance+1)%4
+	plan.fittings = []
+	for kind in Book.FITTED:
+		if _installed(id,kind):
+			continue
+		var piece: Dictionary = site.create(kind,base.pos,base.yaw)
+		piece.base = id
+		var fitted := false
+		for side in ([rear,right] if kind=="Bed" else [left,right,rear]):
+			if side not in walls or alive(find(id,"fitting",0,side)) or (kind=="Bed" and (side+1)%4 in doors):
+				continue
+			piece.side = side
+			_socket(piece,base,entrance)
+			if not _clear_part(piece).is_empty():
+				continue
+			plan.fittings.append(piece)
+			plan.resources.append(slot(id,kind,0,side))
+			walls.erase(side)
+			fitted = true
+			break
+		if not fitted:
+			return Lang.t("Despeja el fondo y el lado de las bisagras para la cama y la cocina.",
+				"Clear the far wall and the hinge side for the bed and galley.")
+	return ""
+
+func furnish(plan: Dictionary) -> void:
+	var floor_ := find(plan.part.base,"Floor")
+	floor_.furnished = true
+	site.put(floor_)
+	for piece in plan.fittings:
+		site.put(piece)
 
 func place(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 	var op: String = plan.op
@@ -497,7 +638,8 @@ func place(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 		return Lang.t("Acércate al encaje por el lado libre.","Move closer to the unobstructed joint.")
 	if op in Book.HINGED and not can_swing(part):
 		return Lang.t("Deja libre el giro.","Leave room for the door to swing.")
-	return _clear_part(part)
+	var obstruction := _clear_part(part)
+	return plan_interior(plan) if obstruction.is_empty() else obstruction
 
 func removal_error(part: Dictionary) -> String:
 	var k: String = part.kind
@@ -505,6 +647,8 @@ func removal_error(part: Dictionary) -> String:
 	var level: int = part.level
 	var side: int = part.side
 	var danger := Lang.t("Desmonta primero lo que se apoya aquí.","Remove dependent parts first.")
+	if k == "Bed" and bed_busy(part):
+		return Lang.t("La cama está ocupada.","The bed is occupied.")
 	if k == "Crate" and not part.contents.is_empty():
 		return Lang.t("Vacía el arcón primero.","Empty the chest first.")
 	if k == "Stakes":

@@ -71,7 +71,7 @@ func _process(delta: float) -> void:
 
 func update_observer(position_world: Vector3) -> void:
  for entry in _entries:
-  if not is_instance_valid(entry.anchor):
+  if not is_instance_valid(entry.anchor) or not entry.anchor.is_inside_tree():
    entry.wanted = false
    continue
   var bounds: AABB = entry.anchor.global_transform * entry.bounds

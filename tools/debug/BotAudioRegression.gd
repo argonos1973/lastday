@@ -145,6 +145,9 @@ func run() -> void:
 		check(actor.events.size()==n+1,"%s sounds once even before model is ready" % kind)
 		check(actor._is_consumption_audio_active()==(kind in ["eat","drink"]),kind+" consumption lifetime")
 	check(actor.events.back()=="mine","Mining uses the timed pickaxe strikes, not the axe recording")
+	n = actor.events.size()
+	for _packet in 30: actor.puppet_apply(actor.position,0,"work_swing")
+	check(actor.events.size()==n and actor._puppet_action_audio_kind.is_empty(),"A construction swing does not add a second pickaxe")
 	actor.puppet_apply(actor.position,0,"dead")
 	check(actor._puppet_action_audio_kind.is_empty(),"death cancels action audio")
 	actor.is_dead = false

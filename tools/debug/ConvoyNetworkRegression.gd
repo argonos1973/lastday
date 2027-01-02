@@ -50,11 +50,17 @@ func _session(host: bool, returning: bool) -> void:
 	world.war_damage = Damage.new()
 	world.war_damage.name = "WarDamage"
 	world.add_child(world.war_damage)
+	# The village uses the shared western tree grid to land supplies.
+	world.west_terrain = load(world.WestTerrain.FILE)
 	world.south_terrain = load(world.SouthTerrain.FILE)
 	world.south_sites = Sites.new()
 	world.south_sites._village.install(world,host)
 	if host:
-		world.war_damage.wear("tejeras_botica",Damage.WRECK_DAMAGE)
+		# Two rounds on the visible wall remain after an earlier assault
+		# from across the square. The opposite pier is already exhausted.
+		var facade := world.get_node("TejerasBotica") as StaticBody3D
+		world.war_damage.wear("tejeras_botica",4*Damage.ROUND_DAMAGE,facade.to_global(Vector3(0,2,-5)))
+		world.war_damage.wear("tejeras_botica",2*Damage.ROUND_DAMAGE,facade.to_global(Vector3(0,2,5)))
 	world._register_batched_tree(0,Grid.tree_transform(Vector4(TREE.x,TREE.y,TREE.z,1),0),true)
 	cut = "fell_tree_%d"%world._tree_slot_id(TREE)
 	world._world_resources_ready = true
@@ -107,6 +113,11 @@ func _serve() -> void:
 	truck.restore_state(state)
 	world.war_damage.wear("tejeras_olmo",500)
 	check(truck.camo and is_equal_approx(truck.hold_weight(),1.2),"JSON vehicle reload")
+	if not await wait_for(func(): return not truck.camo,25,"Gunner has seen the original ruin"): return
+	# Advance just this building's clock, not the newer damage to the pharmacy.
+	world.war_damage.buildings.repairs.tejeras_olmo -= 43201.
+	check(world.war_damage.recover(world.war_damage._now()) and not world.war_damage.is_ruined("tejeras_olmo"),
+		"Finishing the other house releases the village's only collapse slot")
 	if not await wait_for(func(): return departures==2,35,"Reconnected client finished"): return
 	check(not truck.camo and truck.hold_items.is_empty(),"No stale net or cargo")
 	check(truck.ammo==117,"Exactly three rounds spent, remaining: "+str(truck.ammo))
@@ -152,6 +163,8 @@ func _visit(returning: bool) -> void:
 		check(actor.inventory.items.is_empty(),"Refusal cannot refund a unit the sender never owned")
 		await world.toggle_vehicle_camo(truck)
 		check(not truck.camo and world._player_has_camo_net(actor),"Take back a single net on the new connection")
+		if not await wait_for(func(): return world.get_node("LasTejeras/Olmo/OlmoHouse").is_visible_in_tree() \
+				and world.has_node("TejerasOlmo/CotLeft"),5,"Olmo shelter and beds return before the next assault"): return
 	else:
 		var ticket := world._begin_inventory_change()
 		truck.request_camo(true,ticket)

@@ -3,13 +3,15 @@ extends RefCounted
 ## same plan. Only the last check can debit a pile or move an item.
 const Book = preload("res://scripts/construction/Catalog.gd")
 const Access = preload("res://scripts/construction/Access.gd")
+const Galley = preload("res://scripts/Galley.gd")
 const Lang = preload("res://scripts/GameLang.gd")
 const Records = preload("res://scripts/construction/Records.gd")
-const QUICK := ["Toggle","TakeKey","DropKey","Tow","Load","Unload","Crew","Inspect"]
+const QUICK := ["Toggle","TakeKey","DropKey","Tow","Load","Unload","Crew","Inspect","Rest"]
 var site
 var world
 var jobs := {}
 var reserved := {}
+var settling := {}
 
 func _init(parent) -> void:
 	site = parent
@@ -103,7 +105,29 @@ func _upgrade(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 			return site.rules.removal_error(row)
 	return ""
 
+func _pan(actor: Node3D, req: Dictionary) -> Dictionary:
+	var stove := _target(req)
+	if stove.get("kind")!="Stove" or not site.rules.at_fixture(actor,stove):
+		return {"error":Lang.t("Acércate a la cocina.","Move closer to the stove.")}
+	if reserved.has(stove.id) and reserved[stove.id]!=site.peer_of(actor):
+		return {"error":Lang.t("La cocina está ocupada.","The stove is in use.")}
+	var slot: int = req.get("slot",-1)
+	var food: Item
+	if actor == world.player:
+		if slot>=0 and slot<actor.inventory.items.size():
+			food = actor.inventory.items[slot]
+			if not actor.inventory.can_receive_food(Galley.recipe(food),food):
+				food = null
+	else:
+		food = Galley.proxy_portion(actor,slot)
+	if food == null:
+		return {"error":Lang.t("Revisa la comida y el espacio en la mochila.","Check your food and pack space.")}
+	return {"op":"Cook","target":stove,"slot":slot,"food":food,"at":Book.anchor(stove),
+		"seconds":int(Galley.SECONDS),"cost":{},"resources":[stove.id],"error":""}
+
 func preview(actor: Node3D, req: Dictionary) -> Dictionary:
+	if req.get("op")=="Cook" and Records.valid_request(req):
+		return _pan(actor,req)
 	if not Records.valid_request(req) or not Book.RECIPES.has(req.op):
 		return {"error":_stale()}
 	var recipe: Array = Book.RECIPES[req.op]
@@ -142,6 +166,15 @@ func preview(actor: Node3D, req: Dictionary) -> Dictionary:
 	return plan
 
 func _apply(actor: Node3D, plan: Dictionary, lock: Dictionary) -> String:
+	if plan.op=="Cook":
+		var meal := Galley.recipe(plan.food)
+		if actor==world.player:
+			if not Galley.serve(actor,plan.food,meal):
+				return _stale()
+		elif Galley.proxy_portion(actor,plan.slot,plan.food)==null:
+			return _stale()
+		world._save_world_change_silent()
+		return ""
 	if plan.op in Book.SUPPLY:
 		return "" if site.supplies.make(actor,plan) else _stale()
 	if plan.op == "Recover":
@@ -167,6 +200,8 @@ func _apply(actor: Node3D, plan: Dictionary, lock: Dictionary) -> String:
 		if part.kind == "Flights" and part.level > 0:
 			_set_stair_landing(part,true)
 		site.put(part)
+		if plan.has("fittings"):
+			site.rules.furnish(plan)
 		return ""
 	var row: Dictionary = plan.target
 	match plan.op:
@@ -239,10 +274,33 @@ func _current(revisions: Dictionary) -> bool:
 			return false
 	return true
 
+func _cue(op: String) -> String:
+	if op in Book.SAW:
+		return "handsaw"
+	match op:
+		"Fell": return "axe"
+		"Quarry": return "pickaxe"
+		"Lock","Dial","Straps": return "fittings"
+	if op in Book.SUPPLY or op in site.rules.SKINS or op in ["Recover","Cook"]:
+		return ""
+	return "hammer"
+
 func start(peer: int, request: Dictionary, ticket: int) -> void:
 	var actor: Node3D = site.actor_for(peer)
-	if not site.fit(actor) or not Records.valid_request(request) or jobs.has(peer):
+	if not site.fit(actor) or not Records.valid_request(request) or jobs.has(peer) or settling.has(peer):
 		site.reply(peer,ticket,_denied())
+		return
+	if request.op=="Rest":
+		var bed := _target(request)
+		if bed.get("kind")!="Bed" or reserved.has(bed.id) or site.supplies.hauling.has(peer) \
+				or not site.rules.at_fixture(actor,bed) or site.rules.bed_busy(bed):
+			site.reply(peer,ticket,Lang.t("Cama ocupada o fuera de alcance.","Bed occupied or out of reach."))
+			return
+		# Hold the berth until the reliable sleeping position arrives, even
+		# when two visitors press F in the same server tick.
+		if actor!=world.player:
+			settling[peer] = bed.id
+		site.reply(peer,ticket,"",{"rest":bed.id})
 		return
 	if request.op=="Inspect":
 		var chest := _target(request)
@@ -279,10 +337,21 @@ func start(peer: int, request: Dictionary, ticket: int) -> void:
 	order.erase("pin")
 	for id in plan.resources:
 		reserved[id] = peer
+	var point: Vector3 = plan.at
+	if plan.op in Book.SAW:
+		point = site.rows[plan.pay.front().id].pos + Vector3.UP*.35
+	else:
+		point.y = maxf(point.y,actor.global_position.y+1.)
 	jobs[peer] = {"req":order,"lock":lock,"ticket":ticket,"at":actor.global_position,
 		"identity":site.identity(actor),"hp":health(actor),"tool":_tool(actor),"revisions":_revisions(request,plan),
 		"resources":plan.resources,"cost":plan.cost,"duration":plan.seconds,
+		"cue":_cue(plan.op),"point":point,
 		"due":Time.get_ticks_msec()+plan.seconds*1000}
+	if plan.op=="Cook":
+		jobs[peer].food = plan.food
+		site.sync_pan(plan.target.id,peer,Galley.recipe(plan.food).item_name==GameConst.COOKED_FISH[0])
+	elif not jobs[peer].cue.is_empty():
+		site.sync_tool(peer)
 	site.started(peer,ticket,request.op,plan.seconds)
 
 func cancel(peer: int, notify := true) -> void:
@@ -292,8 +361,14 @@ func cancel(peer: int, notify := true) -> void:
 	for id in job.resources:
 		reserved.erase(id)
 	jobs.erase(peer)
+	if job.req.op=="Cook":
+		site.sync_pan(job.req.target,0,false)
+	elif not job.cue.is_empty():
+		site.sync_tool(peer)
 	if notify:
-		site.reply(peer,job.ticket,Lang.t("Obra interrumpida. No se ha gastado material.","Work stopped. No supplies used."))
+		var message := Lang.t("Cocción interrumpida. Conservas la comida.","Cooking stopped. You kept the food.") if job.req.op=="Cook" \
+			else Lang.t("Obra interrumpida. No se ha gastado material.","Work stopped. No supplies used.")
+		site.reply(peer,job.ticket,message)
 
 func tick() -> void:
 	for peer in jobs.keys():
@@ -315,11 +390,18 @@ func tick() -> void:
 		cancel(peer,false)
 		if plan.error.is_empty() and (plan.seconds>job.duration or plan.cost!=job.cost or plan.resources!=job.resources):
 			plan.error = _stale()
+		if plan.error.is_empty() and job.req.op=="Cook" and (not Galley.same_food(plan.food,job.food) \
+				or (actor==world.player and plan.food!=job.food)):
+			plan.error = _stale()
 		if plan.error.is_empty():
 			plan.error = _apply(actor,plan,job.lock)
 		if plan.error.is_empty():
 			site.commit()
 		var receipt := {}
+		if plan.error.is_empty() and plan.op=="Cook":
+			receipt.cooked = plan.slot
+		if plan.error.is_empty() and plan.has("fittings"):
+			receipt.furnished = true
 		if plan.get("dropped_net",false):
 			receipt.dropped_net = true
 		if plan.error.is_empty() and actor != world.player:

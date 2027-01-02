@@ -1430,10 +1430,9 @@ func _build_craft_panel() -> void:
 	build.pressed.connect(func():
 		var scene := get_tree().current_scene
 		if is_instance_valid(scene) and is_instance_valid(scene.get("construction")) and is_instance_valid(scene.construction.ui):
-			toggle_craft_panel()
 			scene.construction.ui.open())
 	heading.add_child(build)
-	var close := _craft_button(GameLang.t("Cerrar  [K / Esc]", "Close  [K / Esc]"))
+	var close := _craft_button(GameLang.t("Cerrar  [K]", "Close  [K]"))
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(toggle_craft_panel)
 	heading.add_child(close)
@@ -1549,7 +1548,7 @@ func _update_craft_hint_state() -> void:
 			_craft_hint_available = true
 			return
 
-func toggle_craft_panel() -> void:
+func toggle_craft_panel(recapture := true) -> void:
 	if craft_panel == null:
 		return
 	if not craft_panel_visible and inventory_visible:
@@ -1562,7 +1561,8 @@ func toggle_craft_panel() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
 		craft_panel.visible = false
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if recapture:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_sync_craft_visibility()
 
 func _format_material_summary(totals: Dictionary) -> String:

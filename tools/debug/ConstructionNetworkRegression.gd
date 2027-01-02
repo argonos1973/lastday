@@ -2,8 +2,10 @@ extends "res://tools/debug/HelicopterNetworkRegression.gd"
 ## Two human peers, three physics worlds and a new connection ID. Only the
 ## host advances long jobs. Repeat with -- --websocket and with a renderer.
 ## For separate Linux packs start --net-server, then --net-client after
-## CONSTRUCTION_READY. This mode leaves the actual lock timer running.
+## CONSTRUCTION_READY. Keep real timers for the lock and the galley, then
+## reconnect the sleeping cook with a fresh connection and inventory.
 const Site = preload("res://scripts/construction/Site.gd")
+const Building = preload("res://tools/debug/ConstructionRegression.gd")
 const Vega = preload("res://scripts/CivilVehicle.gd")
 const POINT := Vector3(66,0,74)
 const PARKING := POINT+Vector3.LEFT*13
@@ -20,6 +22,7 @@ class Builder extends Fixtures.TestPlayer:
 		set_physics_process(false)
 		set_process_input(false)
 		inventory = Inventory.new()
+		inventory.name = "Inventory"
 		add_child(inventory)
 		stats = SurvivalStats.new()
 		add_child(stats)
@@ -39,6 +42,9 @@ func _run() -> void:
 		await _serve_gate()
 	elif "--net-client" in args:
 		await _visit_gate()
+		if not errors:
+			await create_timer(.3).timeout
+			await _visit_gate(true)
 	else:
 		await _exercise()
 	for world in worlds:
@@ -87,6 +93,38 @@ func _join(label: String, identity: String, at: Vector3):
 func _issue(client: Node, req: Dictionary) -> void:
 	replies.erase(client.net.get_my_id())
 	client.construction.request(req)
+
+func _hears(client: Node, clip := "", point := Vector3.INF) -> bool:
+	var voices: Array = client.construction.view.get_children().filter(func(n): return n is AudioStreamPlayer3D and n.playing)
+	if clip.is_empty():
+		return voices.is_empty()
+	return voices.size()==1 and voices[0].stream.resource_path.ends_with("/"+clip+".wav") \
+		and (not point.is_finite() or voices[0].global_position.is_equal_approx(point))
+
+func _fell_and_cancel(worker: Node, observer: Node) -> bool:
+	var origin: Vector3 = worker.player.position
+	var trunk := origin+Vector3.BACK*10.
+	host._register_batched_tree(0,Transform3D(Basis.IDENTITY,trunk),true)
+	_place(worker,trunk+Vector3.BACK*1.5)
+	var peer: int = worker.net.get_my_id()
+	var tree := ledger.supplies.tree_near(host.server_proxies[peer])
+	var axe := Item.create("Hacha","tool_axe",1.2) as Item
+	worker.player.inventory.items.append(axe)
+	worker.player._held_item_reference = axe
+	_issue(worker,{"op":"Fell","target":tree})
+	if not await until(func(): return worker.construction._working,"Begin felling with the equipped axe"): return false
+	if worker.construction.rendered and not await until(func(): return _hears(worker,"axe",trunk+Vector3.UP) \
+			and _hears(observer,"axe",trunk+Vector3.UP),"Both listeners hear one axe at the tree, not a pickaxe"): return false
+	worker.construction.cancel()
+	if not await until(func(): return replies.has(peer) and not replies[peer].is_empty() and ledger.work.reserved.is_empty(),
+			"Cancel the cut and release the tree"): return false
+	if worker.construction.rendered and not await until(func(): return _hears(worker) and _hears(observer),
+			"The axe stops for both listeners"): return false
+	worker.player._held_item_reference = null
+	worker.player.inventory.items.erase(axe)
+	worker._sync_local_player_inventory()
+	_place(worker,origin)
+	return check(ledger.supplies.mature(tree) and axe.durability==100.,"Interrupted felling preserves the tree and axe")
 
 func _finish(client: Node, accepted: bool, label: String) -> bool:
 	var peer: int = client.net.get_my_id()
@@ -137,17 +175,21 @@ func _house(client: Node) -> String:
 	var door := ledger.rules.find(base.id,"Leaf")
 	if not await _act(client,door,"Dial","Fit cabin lock",true,"0148"): return ""
 	if not await _act(client,door,"Toggle","Unlock cabin",true,"0148"): return ""
-	var inside: Vector3 = base.pos+Vector3.FORWARD*.45
+	var inside: Vector3 = base.pos
 	_place(client,inside)
 	if not await _act(client,door,"Toggle","Close from inside"): return ""
 	ledger.supplies.load_at(inside,Site.Book.STOCK,0)
-	ledger.supplies.load_at(inside,{"V":2},0)
+	for i in 3: ledger.supplies.load_at(inside,{"V":2},0)
 	ledger.supplies.load_at(inside,{"V":1},0)
-	for i in 4: ledger.supplies.load_at(inside,{"T":15},0)
+	for i in 6: ledger.supplies.load_at(inside,{"T":15},0)
+	for i in 2: ledger.supplies.load_at(inside,{"J":2},0)
 	ledger.commit()
 	for side in [1,2,3]:
 		if not await _order(client,{"op":"Wall","side":side,"base":base.id},"Enclose cabin side %d"%side): return ""
 	if not await _order(client,{"op":"Crate","side":1,"base":base.id},"Build a chest by the door"): return ""
+	if not await _order(client,{"op":"Roof","base":base.id},"Finish the cabin over the chest"): return ""
+	if not check(client.construction.rules.has(base.id,"Bed",0,2) and client.construction.rules.has(base.id,"Stove",0,3),
+			"Both fittings arrive with the roof, before the completion receipt"): return ""
 	var chest := ledger.rules.find(base.id,"Crate",0,1)
 	var peer: int = client.net.get_my_id()
 	var stone: Dictionary = Item.create("Piedra","resource",.45).to_dict()
@@ -179,6 +221,102 @@ func _access_chest(builder: Node, visitor: Node, id: String) -> bool:
 	return check(seen==chest.contents and seen.size()==2 and host._net_backpack_take(peer,stash,0,seen) \
 		and not host._net_backpack_take(peer,stash,0,seen) and chest.contents==[second],"One authorised withdrawal, no replay")
 
+func _share_room(a: Node, b: Node, id: String) -> bool:
+	var at: Vector3 = ledger.bases[id].pos
+	var bed := ledger.rules.find(id,"Bed",0,2)
+	var stove := ledger.rules.find(id,"Stove",0,3)
+	for client in [a,b]:
+		client._world_resources_ready = true
+		client._has_received_spawn_pos = true
+		var site: Site = client.construction
+		if not check(site.bodies.has_all([bed.id,stove.id]) and site.rows.values().filter(
+				func(row): return row.kind in Site.Book.FITTED).size()==2 and site.bodies[bed.id].has_node("BedInteractable"),
+				"Exactly one bed and one galley after replay or reconnect"): return false
+	_place(b,at+Vector3.FORWARD*1.82)
+	if not await _act(b,bed,"Rest","No remote sleep through the rear wall",false): return false
+	_place(a,at+Vector3.RIGHT*.22)
+	_place(b,at+Vector3.LEFT*.22)
+	var aid: int = a.net.get_my_id()
+	var bid: int = b.net.get_my_id()
+	for client in [a,b]:
+		_issue(client,{"op":"Rest","target":bed.id,"rev":bed.rev})
+	if not await until(func(): return replies.has_all([aid,bid]) and ledger.work.settling.is_empty(),
+			"Resolve simultaneous attempts to use a single bed"): return false
+	var sleeper: Node = a if a.player.is_sleeping else b
+	var observer: Node = b if sleeper==a else a
+	var peer: int = sleeper.net.get_my_id()
+	var pillow := Site.Book.anchor(bed)
+	if not check(sleeper.player.is_sleeping_on_bed and not observer.player.is_sleeping and replies[peer].is_empty()
+			and not replies[observer.net.get_my_id()].is_empty() and ledger.rules.bed_busy(bed)
+			and host.server_proxies[peer].position.is_equal_approx(pillow),
+			"One sleeper on the mattress and one refusal"): return false
+	sleeper._sync_local_player_state()
+	if not await until(func(): return observer.net.players.get(peer,{}).get("anim")==PlayerController.HOUSE_SLEEP \
+			and observer.net.players[peer].pos.is_equal_approx(pillow),"The spectator receives the curled pose on the bed"): return false
+	# Neither kind of position packet grants a bed. The reliable order that
+	# follows also makes sure the host has processed the final snapshot.
+	var visitor: int = observer.net.get_my_id()
+	observer.net.sync_player_state.rpc_id(1,visitor,pillow,.3,PlayerController.HOUSE_SLEEP,"","","",false,false,true)
+	observer.net.final_player_state.rpc_id(1,pillow,.3,PlayerController.HOUSE_SLEEP,"","","",true)
+	if not await _act(observer,bed,"Rest","A settled sleeper keeps the bed",false): return false
+	if not check(host.server_proxies[visitor].position.is_equal_approx(observer.player.position)
+			and not host.net.players[visitor].get("sleeping",false) and not host.server_proxies[visitor].get_meta("saved_sleeping",false),
+			"Position updates cannot claim the other player's mattress"): return false
+	observer.net.final_player_state.rpc_id(1,pillow,.3,"idle","","","",false)
+	if not await _act(observer,bed,"Rest","Reject a second sleeper after an idle update",false): return false
+	if not check(host.server_proxies[visitor].position.is_equal_approx(observer.player.position),
+			"An awake position cannot overlap an occupied bed"): return false
+	sleeper.player.stop_sleep()
+	if not await until(func(): return not ledger.rules.bed_busy(bed) and not host.server_proxies[peer].get_meta("saved_sleeping") \
+			and host.server_proxies[peer].position.distance_to(at)<.1,"Wake in the aisle on the server"): return false
+	return await _share_stove(a,b,stove,at)
+
+func _share_stove(a: Node, b: Node, stove: Dictionary, at: Vector3) -> bool:
+	var req := {"op":"Cook","target":stove.id,"rev":stove.rev,"slot":0}
+	for client in [a,b]:
+		client.player.inventory.add_item(Item.create("Pez crudo","food",.55,2,24.))
+	_place(b,at+Vector3.LEFT*1.8)
+	if not await _order(b,req,"No cooking from outside even in reach of the pan",false): return false
+	_place(b,at+Vector3.LEFT*.2)
+	_issue(a,req)
+	var aid: int = a.net.get_my_id()
+	if not await until(func(): return replies.has(aid) or (a.construction._working and b.construction.pans.has(stove.id)),
+			"Receive the cooking decision"): return false
+	if not check(not replies.has(aid),"A visitor sees the pan light up from the open doorway"): return false
+	if not await _order(b,req,"A second cook cannot take the pan",false): return false
+	ledger.work.jobs[aid].due = Time.get_ticks_msec()+4500
+	var c = await _join("Diner","diner",at+Vector3.BACK*.5)
+	if c==null: return false
+	if not await until(func(): return c.construction.pans.get(stove.id,{}).get("fish",false),
+			"Join a hot kitchen without receiving anyone's food"): return false
+	var left := int(c.construction.pans[stove.id].get("due",0))-Time.get_ticks_msec()
+	if not check(left>0 and left<=4500,"A late arrival sees only the remaining cooking time"): return false
+	if a.construction.rendered:
+		for client in [a,b,c]:
+			if not check(client.construction.bodies[stove.id].visual.has_node("Meal") and _hears(client),
+					"All clients see food without hearing a construction tool"): return false
+	if not await _finish(a,true,"Finish a single fish from a stack of two"): return false
+	var cook: Node3D = host.server_proxies[a.net.get_my_id()]
+	if not await until(func(): return c.construction.pans.is_empty() and b.construction.pans.is_empty() \
+			and cook.get_meta("saved_inventory")==a.player.inventory.to_array(),
+			"Server, cook and both observers agree after serving"): return false
+	if not check(a.player.inventory.get_item_count("Pez crudo")==1 and a.player.inventory.get_item_count("Pez cocinado")==1
+			and a.player.stats.hot_food_charges==2 and cook.get_meta("saved_extra").stats_extra.hot_food_charges==2
+			and b.player.inventory.get_item_count("Pez crudo")==2 and c.player.inventory.items.is_empty(),
+			"One hot meal only in the cook's saved inventory"): return false
+	c.player.inventory.add_item(Item.create("Carne cruda de ciervo","food",.34,1,10.))
+	if not await _order(c,req,"The open leaf still blocks use from directly behind it",false): return false
+	_place(c,at+Vector3.FORWARD*.18)
+	_issue(c,req)
+	if not await until(func(): return c.construction._working and not a.construction.pans.get(stove.id,{}).get("fish",true),
+			"Next cook puts meat on the same pan"): return false
+	var diner: Node3D = host.server_proxies[c.net.get_my_id()]
+	c.net.close_connection()
+	return await until(func(): return ledger.pans.is_empty() and ledger.work.reserved.is_empty() \
+		and a.construction.pans.is_empty() and b.construction.pans.is_empty() \
+		and diner.get_meta("saved_inventory")==c.player.inventory.to_array(),
+		"Disconnect turns off the galley and keeps the raw meat")
+
 func _second_gate(a: Node, b: Node, base: Dictionary, near: Vector3) -> String:
 	var at := near+Vector3.RIGHT*2.84
 	_place(a,at+Vector3.LEFT*.42)
@@ -193,6 +331,8 @@ func _second_gate(a: Node, b: Node, base: Dictionary, near: Vector3) -> String:
 	if not await _act(a,gate,"Gate","Second double gate"): return ""
 	_issue(a,{"op":"Dial","target":gate.id,"rev":gate.rev,"pin":"0084"})
 	if not await until(func(): return a.construction._working,"Time the installation on the host"): return ""
+	if a.construction.rendered and not await until(func(): return _hears(a,"fittings") and _hears(b,"fittings"),
+			"One metallic cue per listener for the lock"): return ""
 	var job: Dictionary = ledger.work.jobs[a.net.get_my_id()]
 	check(not job.req.has("pin") and not job.lock.has("pin") and gate.mode.is_empty(),
 		"No digits retained by the work queue or premature lock")
@@ -234,6 +374,9 @@ func _serve_gate() -> void:
 	if not _listen(true): return
 	var near := POINT+Vector3.BACK*2.3
 	host.multiplayer.peer_connected.connect(func(id: int):
+		if host.proxy_by_client_id.has("builder"):
+			check(host._match_proxy_to_client(id,"builder"),"Reclaim the sleeping cook")
+			return
 		var proxy: Node3D = host.server_proxies[id]
 		proxy.position = near
 		host.net.players[id].pos = near
@@ -251,17 +394,45 @@ func _serve_gate() -> void:
 	ledger.publish()
 	print("CONSTRUCTION_READY")
 	if not await until(func(): return gate.mode=="Dial","Received a completed lock order",45000): return
+	check(not ResourceLoader.has_cached("res://assets/audio/construction/fittings.wav"),
+		"Dedicated lock installation does not load its audio")
 	var fitted: int = gate.rev
 	check(ledger.rows.values().back().stock.L==1 and not gate.open,"One lock spent without opening")
 	if not await until(func(): return gate.rev>=fitted+2 and not gate.open,"Visitor opened and relocked",18000): return
 	for i in 3:
 		ledger.impact(gate.id,"cannon")
-	await until(func(): return ledger._listeners.is_empty(),"Visitor left after the breach",12000)
 	check(gate.hp==0 and gate.mode.is_empty() and ledger.view==null,"No residual lock or server presentation")
+	var first: int = ledger._listeners.keys().front()
+	var cook: Node3D = host.server_proxies[first]
+	var house := Building.furnished_cabin(ledger,CABIN+Vector3.UP*.3)
+	var bed := ledger.rules.find(house.id,"Bed",0,2)
+	var stove := ledger.rules.find(house.id,"Stove",0,3)
+	cook.position = house.pos
+	host.net.players[first].pos = house.pos
+	host.net.set_client_spawn_pos.rpc_id(first,house.pos)
+	ledger.commit()
+	if not await until(func(): return ledger.pans.has(stove.id),"The host receives the kitchen order",10000): return
+	check(not ledger.pans[stove.id].fish and cook.get_meta("saved_inventory")[1].name=="Carne cruda de ciervo",
+		"The selected meat stays raw until serving")
+	if not await until(func(): return cook.get_meta("saved_sleeping",false) and ledger.work.settling.is_empty(),
+			"The cook goes to bed after supper",19000): return
+	ledger.publish()
+	if not await until(func(): return host.proxy_by_client_id.has("builder"),"Park the sleeper",12000): return
+	check(ledger.rules.bed_busy(bed) and cook.position.is_equal_approx(Site.Book.anchor(bed))
+		and not ResourceLoader.has_cached("res://assets/models/environment/heritage/hogar.glb"),
+		"The disconnected resident keeps the bunk on a graphics-free host")
+	if not await until(func(): return cook.get_meta("peer_id")!=first \
+			and host.net.players.get(cook.get_meta("peer_id"),{}).get("anim")==PlayerController.HOUSE_SLEEP,
+			"The saved sleeper can sync the occupied bed on a fresh connection",12000): return
+	if not await until(func(): return cook.get_meta("peer_id")!=first and not cook.get_meta("saved_sleeping") \
+			and cook.position.distance_to(house.pos)<.1 and not ledger.rules.bed_busy(bed),
+			"New peer wakes the same character in the aisle",15000): return
+	await until(func(): return ledger._listeners.is_empty(),"Visitor left after waking",12000)
 
-func _visit_gate() -> void:
-	var client := _world("Host",false,true)
+func _visit_gate(returning := false) -> void:
+	var client := _world("Returning" if returning else "Host",false,true)
 	current_scene = client
+	client._world_resources_ready = true
 	var net = client.net
 	var ws := "--websocket" in OS.get_cmdline_user_args()
 	if ws:
@@ -275,7 +446,23 @@ func _visit_gate() -> void:
 	net.is_connected = true
 	client.player.position = POINT+Vector3.BACK*2.3
 	net.players[peer] = {"pos":client.player.position}
+	if returning:
+		# Slow map load: the player's saved pose arrives before the room.
+		if not await until(func(): return client.player.is_sleeping and client._restored_player_id==peer,
+				"Recover the sleeping owner before the bed arrives",10000): return
 	var site := _install(client)
+	if returning:
+		if not await until(func(): return site.synced and client.player._get_current_anim()==PlayerController.HOUSE_SLEEP,
+				"The restored bed fits the sleeper",10000): return
+		var bag = client.player.inventory
+		check(bag.get_item_count("Carne asada de ciervo")==1 and bag.get_item_count("Pez crudo")==2
+			and bag.items.size()==2 and client.player.stats.hot_food_charges==2 and site.pans.is_empty(),
+			"Rejoin with one cooked steak and the untouched fish")
+		client._sync_local_player_state()
+		await create_timer(.35).timeout
+		client.player.stop_sleep()
+		await create_timer(.35).timeout
+		return
 	site.completed.connect(func(error): replies[peer] = error)
 	if not await until(func(): return site.synced and site.rows.size()==3,"Received supplies and gate",10000): return
 	var gate := site.rules.find(site.bases.keys()[0],"Gate")
@@ -289,33 +476,79 @@ func _visit_gate() -> void:
 	if not await _act(client,gate,"Toggle","Open with a leading zero",true,"0214"): return
 	if not check(site.rows[id].open,"Open state arrived before the receipt"): return
 	if not await _act(client,site.rows[id],"Toggle","Relock the double gate"): return
-	await until(func(): return site.rows[id].hp==0 and site.rows[id].mode.is_empty() \
-		and site.bodies[id].shapes.is_empty(),"Breach removes the lock and collider in the client pack",10000)
+	if not await until(func(): return site.rows[id].hp==0 and site.rows[id].mode.is_empty() \
+		and site.bodies[id].shapes.is_empty(),"Breach removes the lock and collider in the client pack",10000): return
+	var house: Dictionary = site.bases.values().back()
+	var stove := site.rules.find(house.id,"Stove",0,3)
+	var bed := site.rules.find(house.id,"Bed",0,2)
+	var actor = client.player
+	actor.stats.sleep = 45.
+	actor.inventory.add_item(Item.create("Pez crudo","food",.55,2,24.))
+	actor._held_item_reference = actor.inventory.store_item(Item.create("Carne cruda de ciervo","food",.34,1,10.))
+	start = Time.get_ticks_msec()
+	replies.erase(peer)
+	site.interact(stove)
+	while not replies.has(peer) and Time.get_ticks_msec()-start<16000:
+		client._sync_local_player_state()
+		await create_timer(.1).timeout
+	if not check(replies.get(peer,"missing").is_empty() and Time.get_ticks_msec()-start>=10000
+			and actor.inventory.get_item_count("Carne asada de ciervo")==1 and actor.inventory.get_item_count("Pez crudo")==2,
+			"Ten real seconds cook only the meat in hand"): return
+	if not await _act(client,bed,"Rest","Sleep before disconnect"): return
+	if not await until(func(): return site.synced and not is_same(site.rows[bed.id],bed) and actor.is_sleeping_on_bed,
+			"Repeated snapshot keeps the occupied bed"): return
+	client._scene_quitting = true
+	net.close_connection()
 
 func _exercise() -> void:
 	if not _listen(false): return
 	ledger.publish()
 	var near := POINT+Vector3.BACK*2.3
 	var a = await _join("Builder","owner",near+Vector3.LEFT*.42)
-	var b = await _join("Visitor","guest",near+Vector3.RIGHT*.42)
-	if not a or not b: return
+	if not a: return
 	var aid: int = a.net.get_my_id()
-	var bid: int = b.net.get_my_id()
 	for stock in [Site.Book.STOCK,{"X":1},{"V":2,"P":8},{"T":14}]:
 		ledger.supplies.load_at(near,stock,0)
 	ledger.commit()
-	if not await until(func(): return a.construction.rows.size()==4 and b.construction.rows.size()==4,"Both see one log"): return
+	if not await until(func(): return a.construction.rows.size()==4,"Builder sees one log"): return
+	_issue(a,{"op":"SawBoards"})
+	a.construction.cancel()
+	if not await _finish(a,false,"Cancel even before the start acknowledgement"): return
+	check(ledger.work.reserved.is_empty() and not a.player._building_busy(),"Early cancellation releases the tool and controls")
 	_issue(a,{"op":"SawBoards"})
 	if not await until(func(): return ledger.work.jobs.has(aid) and a.construction._working,"Timer starts on host"): return
+	var b = await _join("Visitor","guest",near+Vector3.RIGHT*60.)
+	if not b: return
+	var bid: int = b.net.get_my_id()
+	var sound: bool = a.construction.rendered
+	var log_at := near+Vector3.UP*.35
+	if sound and not await until(func(): return _hears(a,"handsaw",log_at) and _hears(b),
+			"No voice allocated for the distant late joiner"): return
+	_place(b,near+Vector3.RIGHT*.42)
+	if sound and not await until(func(): return _hears(b,"handsaw",log_at),"Approaching the log reveals the ongoing cut"): return
 	if not await _order(b,{"op":"SawBoards"},"Contested log is reserved",false): return
+	if sound:
+		check(_hears(a,"handsaw") and _hears(b,"handsaw"),"Rejected order adds no second saw on either client")
+	a.construction.cancel()
+	if not await until(func(): return replies.has(aid) and not replies[aid].is_empty() and ledger.work.reserved.is_empty(),
+			"Stop the accepted cut without spending the log"): return
+	if sound and not await until(func(): return _hears(a) and _hears(b),"Both hear the saw stop on cancellation"): return
+	if not await _fell_and_cancel(b,a): return
+	_issue(a,{"op":"SawBoards"})
+	if not await until(func(): return a.construction._working and (not sound or (_hears(a,"handsaw") and _hears(b,"handsaw"))),
+			"Same log can be sawn after cancellation"): return
 	ledger.work.jobs[aid].due = 0
 	if not await _finish(a,true,"Only the first player spends the log"): return
+	if sound and not await until(func(): return _hears(a) and _hears(b),"Both hear the saw stop on completion"): return
 	a.construction._request.rpc_id(1,{"op":"SawBoards"},a.construction._local_ticket)
 	var stakes := {"op":"Stakes","point":POINT}
 	_issue(a,stakes)
 	if not await until(func(): return a.construction._working,"Begin fence"): return
+	if sound and not await until(func(): return _hears(a,"hammer") and _hears(b,"hammer"),
+			"The posts use a hammer instead of a saw"): return
 	host.server_proxies[aid].set_meta("proxy_health",78.)
 	if not await _finish(a,false,"A hit releases stock without spending"): return
+	if sound and not await until(func(): return _hears(a) and _hears(b),"Damage interrupts both hammer loops"): return
 	_issue(a,stakes)
 	if not await until(func(): return a.construction._working,"Resume work on foot"): return
 	a.net.sync_player_state.rpc_id(1,aid,a.player.position,0.,"idle","","","",false,false,false,true)
@@ -337,7 +570,10 @@ func _exercise() -> void:
 	host.net.players[aid].last_seen = Time.get_ticks_msec()-GameConst.PEER_TIMEOUT_MS-1
 	if not await _finish(a,false,"A silent connection cannot finish work or keep reservations"): return
 	check(ledger.work.reserved.is_empty() and ledger.bases.is_empty() and ledger.rows.size()==4,"No duplicate completion, no lost loads")
-	if not await _order(a,stakes,"Plant both posts"): return
+	_issue(a,stakes)
+	if sound and not await until(func(): return _hears(a,"hammer") and _hears(b,"hammer"),"Hammer resumes on retry"): return
+	if not await _finish(a,true,"Plant both posts"): return
+	if sound and not await until(func(): return _hears(a) and _hears(b),"No hammer after placing the posts"): return
 	var base: Dictionary = ledger.bases.values()[0]
 	var req := {"op":"Fence","base":base.id}
 	if not await _order(b,req,"Visitor cannot build on a private plot",false): return
@@ -402,10 +638,21 @@ func _exercise() -> void:
 	if not check(b.player.inventory.items.is_empty() and proxy_b.get_meta("saved_inventory").is_empty(),
 			"Both inventories debit the same net"): return
 	_issue(b,{"op":"Recover","target":cloth.id,"rev":cloth.rev})
-	if not await until(func(): return b.construction._working,"Disconnect during work"): return
+	if not await until(func(): return b.construction._working,"Begin recovering the net"): return
+	if sound: check(_hears(a) and _hears(b),"Folding netting does not make hammer blows")
+	b.construction.cancel()
+	if not await until(func(): return replies.has(bid) and not replies[bid].is_empty(),"Keep the net in place"): return
+	ledger.supplies.load_at(near,{"X":1},0.)
+	var spare: Dictionary = ledger.rows.values().back()
+	ledger.commit()
+	_issue(b,{"op":"SawBeam"})
+	if not await until(func(): return b.construction._working and (not sound or (_hears(a,"handsaw") and _hears(b,"handsaw"))),
+			"Disconnect during a live saw cut"): return
 	b.net.close_connection()
 	if not await until(func(): return not ledger.work.jobs.has(bid) and not ledger._listeners.has(bid) \
-		and ledger.rows.has(cloth.id) and ledger.work.reserved.is_empty(),"Disconnect keeps completed net and releases reservations"): return
+		and ledger.rows.has(cloth.id) and ledger.rows.has(spare.id) and ledger.work.reserved.is_empty(),
+		"Disconnect keeps the net and log and releases reservations"): return
+	if sound and not await until(func(): return _hears(a) and _hears(b),"Disconnected worker and observer both fall silent"): return
 	host._register_vehicle(Vega.new(),host.ground_vehicles,"vega_1",PARKING,0.)
 	var truck: Vega = host.ground_vehicles.vega_1
 	truck.set_physics_process(false)
@@ -426,6 +673,7 @@ func _exercise() -> void:
 	var c = await _join("Returning","guest",near+Vector3.RIGHT*.42)
 	if not c: return
 	if not await _access_chest(a,c,chest): return
+	if not await _share_room(a,c,ledger.rows[chest].base): return
 	_place(a,near+Vector3.LEFT*.42)
 	_place(c,near+Vector3.RIGHT*.42)
 	parcel = ledger.rows[parcel.id]
@@ -467,9 +715,14 @@ func _exercise() -> void:
 	if not await _act(c,ledger.rows[second],"Toggle","Second gate locked after reconnect"): return
 	_place(c,near+Vector3.RIGHT*.42)
 	var proxy: Node3D = host.server_proxies[cid]
+	_issue(c,{"op":"SawShingles"})
+	if not await until(func(): return c.construction._working and (not sound or (_hears(a,"handsaw") and _hears(c,"handsaw"))),
+			"Reconnected worker can use the preserved log"): return
 	proxy.set_meta("proxy_dead",true)
 	host._drop_player_loot(cid,proxy)
 	host._drop_player_loot(cid,proxy)
+	if not await _finish(c,false,"Death releases the order"): return
+	if sound and not await until(func(): return _hears(a) and _hears(c),"Death stops both saw loops"): return
 	check(ledger.access.key_count(gate,"guest")==0 and ledger.rows.values().filter(func(row): return row.kind=="Key").size()==1,
 		"Duplicate death notification drops only the carried copy")
 	var shooter: Node3D = host.server_proxies[aid]
@@ -493,8 +746,11 @@ func _exercise() -> void:
 	check(ledger.view==null and host.find_children("*","VisualInstance3D",true,false).is_empty()
 		and host.find_children("*","AudioStreamPlayer3D",true,false).is_empty(),"No visual or sound node on the dedicated host")
 	if not a.construction.rendered:
-		check(not ResourceLoader.has_cached("res://assets/models/environment/heritage/construccion.glb"),
+		check(not ResourceLoader.has_cached("res://assets/models/environment/heritage/construccion.glb")
+			and not ResourceLoader.has_cached("res://assets/models/environment/heritage/hogar.glb"),
 			"Headless peers load no construction artwork")
+		for clip in ["axe","handsaw","hammer","fittings"]:
+			check(not ResourceLoader.has_cached("res://assets/audio/construction/"+clip+".wav"),"No headless audio: "+clip)
 	else:
 		for observer in [a,c]:
 			var client: Site = observer.construction

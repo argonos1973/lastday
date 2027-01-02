@@ -3,30 +3,37 @@ extends RefCounted
 ## Large meshes are cut offline. Only the local, seed-dependent ivy batches
 ## need clipping on the client when a wall actually gives way.
 
-static func _outside(triangle: PackedVector3Array, hole: AABB) -> PackedVector3Array:
+static func _clip(triangle: PackedVector3Array, hole: AABB, inset: bool) -> PackedVector3Array:
 	var kept := PackedVector3Array()
 	var inside := triangle
 	for axis: Vector3 in [Vector3.UP,Vector3.DOWN,Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]:
 		if inside.size()<3:
 			break
 		var plane := Plane(axis,hole.get_center()+axis*hole.size*.5)
-		var outside := Geometry3D.clip_polygon(inside,-plane)
-		for i in range(2,outside.size()):
-			kept.append_array(PackedVector3Array([outside[0],outside[i-1],outside[i]]))
+		if not inset:
+			_triangles(kept,Geometry3D.clip_polygon(inside,-plane))
 		inside = Geometry3D.clip_polygon(inside,plane)
+	if inset:
+		_triangles(kept,inside)
 	return kept
 
-static func faces(points: PackedVector3Array, hole: AABB) -> PackedVector3Array:
+static func _triangles(kept: PackedVector3Array, polygon: PackedVector3Array) -> void:
+	for i in range(2,polygon.size()):
+		kept.append_array(PackedVector3Array([polygon[0],polygon[i-1],polygon[i]]))
+
+static func faces(points: PackedVector3Array, hole: AABB, inset := false) -> PackedVector3Array:
 	var kept := PackedVector3Array()
 	for j in range(0,points.size(),3):
 		var bounds := AABB(points[j],Vector3.ZERO).expand(points[j+1]).expand(points[j+2])
-		var tri := points.slice(j,j+3)
-		kept.append_array(_outside(tri,hole) if bounds.intersects(hole) else tri)
+		if bounds.intersects(hole):
+			kept.append_array(_clip(points.slice(j,j+3),hole,inset))
+		elif not inset:
+			kept.append_array(points.slice(j,j+3))
 	return kept
 
 ## Do not retain the source materials in the bake: embedded GLB textures
 ## and room-specific floor overrides are assigned by the owning instance.
-static func mesh(original: Mesh, hole: AABB) -> ArrayMesh:
+static func mesh(original: Mesh, hole: AABB, inset := false) -> ArrayMesh:
 	var result := ArrayMesh.new()
 	var slots := PackedInt32Array()
 	for surface in original.get_surface_count():
@@ -45,6 +52,8 @@ static func mesh(original: Mesh, hole: AABB) -> ArrayMesh:
 			var c := indices[j+2]
 			var bounds := AABB(vertices[a],Vector3.ZERO).expand(vertices[b]).expand(vertices[c])
 			if not bounds.intersects(hole):
+				if inset:
+					continue
 				for i in [a,b,c]:
 					st.set_normal(normals[i])
 					st.set_uv(uvs[i])
@@ -52,7 +61,7 @@ static func mesh(original: Mesh, hole: AABB) -> ArrayMesh:
 				emitted += 3
 				continue
 			changed = true
-			var clipped := _outside(PackedVector3Array([vertices[a],vertices[b],vertices[c]]),hole)
+			var clipped := _clip(PackedVector3Array([vertices[a],vertices[b],vertices[c]]),hole,inset)
 			for p in clipped:
 				var weight := Geometry3D.get_triangle_barycentric_coords(p,vertices[a],vertices[b],vertices[c])
 				st.set_normal((normals[a]*weight.x+normals[b]*weight.y+normals[c]*weight.z).normalized())

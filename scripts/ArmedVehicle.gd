@@ -4,7 +4,8 @@ extends "res://scripts/RescueHelicopter.gd"
 ## owns the muzzle, rate, ammunition, trajectory and first physical contact.
 const Round = preload("res://scripts/RifleProjectile.gd")
 const Strike = preload("res://scripts/CannonStrike.gd")
-const CAPACITY := 120
+const Stores = preload("res://scripts/CannonStores.gd")
+const CAPACITY := Stores.BELT
 const SHOT_INTERVAL := .15
 const REARM_SECONDS := 5.0
 const MAX_RANGE := 480.0
@@ -18,6 +19,7 @@ var ammo := CAPACITY
 var aim := Vector2.ZERO
 var sight := false
 var rearming := 0.0
+var _magazine := ""
 var _rest_aim := Vector2.ZERO
 var _min_aim := Vector2(-1,-1)
 var _max_aim := Vector2(1,1)
@@ -58,6 +60,15 @@ func _breech(_angles: Vector2) -> Vector3:
 
 func _at_service_pad() -> bool:
 	return at_depot()
+
+func _service_depot() -> String:
+	if destroyed or not _at_service_pad() or not is_instance_valid(world.get("war_damage")):
+		return ""
+	return Stores.depot(world,global_position,road_vehicle)
+
+func service_stock() -> int:
+	var depot := _service_depot()
+	return -1 if depot.is_empty() else world.war_damage.stock(depot)
 
 func _limit_aim(angles: Vector2) -> Vector2:
 	return angles.clamp(_min_aim,_max_aim)
@@ -200,6 +211,7 @@ func _reset_gun() -> void:
 	_exterior_pitch = -.14
 	_aim_range = MAX_RANGE
 	rearming = 0.0
+	_magazine = ""
 
 func _physics_process(delta: float) -> void:
 	if armed:
@@ -269,10 +281,16 @@ func _fire_control(delta: float) -> void:
 		_press_aim = Vector2.INF
 	var shot_aim := aim if _trigger else _press_aim
 	_press_aim = Vector2.INF
-	if not destroyed and gunner and not shot_aim.is_finite() and ammo < CAPACITY and _at_service_pad():
+	var depot := ""
+	if _authority and gunner and not shot_aim.is_finite() and ammo < CAPACITY:
+		depot = _service_depot()
+	if _magazine != depot:
+		_magazine = depot
+		rearming = 0.
+	if not depot.is_empty() and world.war_damage.stock(depot)>0:
 		rearming += delta
 		if rearming >= REARM_SECONDS:
-			ammo = CAPACITY
+			ammo += world.war_damage.rearm(depot,CAPACITY-ammo)
 			rearming = 0.0
 			_broadcast(true)
 	else:
@@ -286,6 +304,8 @@ func _shoot(id: int, angles: Vector2 = aim) -> void:
 	# Sweep from the breech, not the barrel tip: a wall touching the nose
 	# must intercept the round even when the animated barrel pokes through.
 	var origin := to_global(_breech(angles))
+	if is_instance_valid(world.get("war_damage")):
+		world.war_damage.combat_at(origin)
 	var direction := -_gun_basis(angles).z
 	var shot := Round.new()
 	shot.name = "ApacheRound"
@@ -348,7 +368,7 @@ func _contact(collider, point: Vector3, distance: float, normal: Vector3, id: in
 			if victim > 0 and victim != id and not carries(victim):
 				world._net_damage_player(victim,damage,id,"apache")
 	else:
-		Strike.resolve(self,collider,point,normal,direction)
+		Strike.resolve(self,collider,point,normal,direction,distance)
 	_send_effect(point,normal,Effect.METAL if metal else Effect.BLAST)
 
 func _send_effect(point: Vector3, axis: Vector3, effect: Effect) -> void:
@@ -448,8 +468,21 @@ func save_state() -> Dictionary:
 	var data := super()
 	if armed:
 		data["ammo"] = ammo
+		if rearming>0. and not _magazine.is_empty():
+			data["rearming"] = rearming
+			data["armoury"] = _magazine
 	return data
 
 func _restore_payload(state: Dictionary) -> void:
 	if armed:
 		ammo = clampi(int(state.get("ammo",CAPACITY)),0,CAPACITY)
+		_magazine = ""
+		rearming = 0.
+		# Only time spent manning this gun at the same depot counts. The
+		# first physics tick rechecks the restored rider and remaining stock.
+		var elapsed = state.get("rearming",0.)
+		var depot = state.get("armoury","")
+		if (elapsed is float or elapsed is int) and elapsed>0. and elapsed<REARM_SECONDS \
+				and depot is String and not depot.is_empty() and depot==_service_depot():
+			_magazine = depot
+			rearming = elapsed

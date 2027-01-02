@@ -19,6 +19,10 @@ var _fit := Vector3.ONE
 var _radius := 0.0
 var _hull := false
 var _walls: Array[StaticBody3D] = []
+var _originals := {}
+var _splits: Array[CollisionShape3D] = []
+var _override: Material
+var _registered := false
 static var _clear: StandardMaterial3D
 static var _glint: StandardMaterial3D
 static var _chip: Mesh
@@ -55,7 +59,18 @@ static func install(world, body: Node3D, id: String, model: String, display: Nod
 	if display:
 		batch.bind_display(display if display is MeshInstance3D else display.find_child(batch.plan.node,true,false))
 	world.war_damage.register_glass(batch)
+	batch._registered = true
 	return batch
+
+func _enter_tree() -> void:
+	# A rebuilt lot reattaches the same batch, not a second set of panes.
+	if not _registered:
+		return
+	for wall in _walls:
+		var links: Array = wall.get_meta(LINKS,[])
+		links.append(self)
+		wall.set_meta(LINKS,links)
+	_damage.register_glass(self)
 
 func _exit_tree() -> void:
 	# Ruins keep their root and replace all the shapes underneath it.
@@ -173,8 +188,28 @@ static func _invisible() -> StandardMaterial3D:
 
 func _redraw() -> void:
 	if not _remaining:
+		_override = _panel.get_surface_override_material(plan.surface)
 		_remaining = _replace_surface(_panel)
 	_remaining.mesh = _sheet_mesh(broken)
+
+func repair() -> void:
+	if broken.is_empty() or _hull:
+		return
+	for shape in _splits:
+		if is_instance_valid(shape):
+			shape.free()
+	_splits.clear()
+	for shape: CollisionShape3D in _originals:
+		shape.shape = _originals[shape]
+		shape.disabled = false
+	_originals.clear()
+	if is_instance_valid(_remaining):
+		_panel.set_surface_override_material(plan.surface,_override)
+		_remaining.free()
+		_remaining = null
+	broken.clear()
+	_radius = 0.
+	apply([])
 
 func _replace_surface(panel: MeshInstance3D) -> MeshInstance3D:
 	var remaining := MeshInstance3D.new()
@@ -269,7 +304,10 @@ func _split_box(source: CollisionShape3D, hole: AABB, axis: int, size: Vector3) 
 		low[i] = a[i]
 		high[i] = b[i]
 	source.disabled = true
-	source.queue_free()
+	# Subsequent panes can split a leftover jamb. Only restore the original
+	# wall, never one of the intermediate cut-outs.
+	if source not in _splits:
+		_originals[source] = source.shape
 
 func _piece(source: CollisionShape3D, low: Vector3, high: Vector3) -> void:
 	if (high-low)[(high-low).min_axis_index()]<.002:
@@ -280,6 +318,7 @@ func _piece(source: CollisionShape3D, low: Vector3, high: Vector3) -> void:
 	part.shape = shape
 	part.transform = source.transform.translated_local((low+high)*.5)
 	source.get_parent().add_child(part)
+	_splits.append(part)
 
 ## The keeper's hut and valley have imported triangle shells, not boxes.
 ## Clip only intersecting faces; the collision library is shared by peers.
@@ -288,6 +327,7 @@ func _cut_faces(source: CollisionShape3D, hole: AABB) -> void:
 	var triangles := original.get_faces()
 	var kept := Cut.faces(triangles,hole)
 	if kept != triangles:
+		_originals.get_or_add(source,original)
 		var shell := ConcavePolygonShape3D.new()
 		shell.backface_collision = original.backface_collision
 		shell.set_faces(kept)

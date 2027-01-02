@@ -5,6 +5,7 @@ const Lang = preload("res://scripts/GameLang.gd")
 
 @export var bed_position: Vector3 = Vector3.ZERO
 var sleep_yaw := NAN
+var aisle := Vector3.INF
 
 func _init() -> void:
 	# The reticle ray picks the bed. Tracking overlaps with its frame and

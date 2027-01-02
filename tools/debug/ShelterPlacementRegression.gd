@@ -73,7 +73,11 @@ func run() -> void:
 	cancel.pressed = true
 	world.get_node("ShelterPlacement").handle_input(cancel)
 	await process_frame
-	check(player.inventory.has_item_name("Palo", 11) and not world.has_node("ShelterPlacement"), "Cancellation preserves materials")
+	check(world.has_node("ShelterPlacement"), "Releasing the pointer leaves the shelter preview in place")
+	cancel.keycode = KEY_K
+	world._input(cancel)
+	await process_frame
+	check(player.inventory.has_item_name("Palo", 11) and not world.has_node("ShelterPlacement"), "K cancels without spending sticks")
 	world.begin_shelter_placement(player, {}, false)
 	var preview = world.get_node("ShelterPlacement")
 	preview.global_position = pos

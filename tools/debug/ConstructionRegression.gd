@@ -109,6 +109,25 @@ func hold(label: String, kind: String) -> void:
 	actor._held_item_reference = Item.create(label,kind,1.2)
 	actor.inventory.items.append(actor._held_item_reference)
 
+## The restart and two-process tests start with the same rotated house.
+static func furnished_cabin(ledger: Site, center: Vector3) -> Dictionary:
+	var base := ledger.create("Foot",center,PI/6)
+	base.merge({"owner":"resident","crew":[]})
+	base.mask = 15
+	ledger.put(base)
+	for spec in [["Floor",0],["Frame",0],["Jamb",0],["Wall",1],["Window",2],["Wall",3],["Roof",0]]:
+		var part := ledger.create(spec[0],base.pos,base.yaw)
+		part.base = base.id
+		part.side = spec[1]
+		if part.kind=="Frame": part.mask = 255
+		ledger.rules._socket(part,base)
+		var plan := {"part":part,"resources":[]}
+		var error := ledger.rules.plan_interior(plan)
+		ledger.put(part)
+		if error.is_empty() and plan.has("fittings"):
+			ledger.rules.furnish(plan)
+	return base
+
 func _harvest() -> void:
 	actor.position = Site.Supplies.YARDS["Ciudad"]
 	check(order({"op":"Tools"}) and not order({"op":"Tools"}),"Toolbox depot is finite")
@@ -343,7 +362,34 @@ func _house() -> void:
 	var chest := site.rules.find(base.id,"Crate",0,1)
 	world._set_backpack_entry_contents("work_"+chest.id,[Item.create("Piedra","resource",.45).to_dict()])
 	check(not target("Dismantle",chest),"Do not lose stored items")
+	var expected := _supplies_left()
+	# A bag can land in the bed space while the last roof order is running.
+	site.request({"op":"Roof","base":base.id})
+	if not check(site.work.jobs.has(1),"Start the last order with a clear interior"): return
+	world._dropped_items.append({"id":"bag_at_window","pos":inside+Vector3.FORWARD})
+	site.work.jobs[1].due = 0
+	site.work.tick()
+	world._dropped_items.pop_back()
+	if not check(not result.is_empty() and _supplies_left()==expected and site.work.reserved.is_empty()
+			and not site.rules.has(base.id,"Roof") and _one("Bed").is_empty() and _one("Stove").is_empty(),
+			"An obstruction stops the entire fitting order without spending the roof"): return
+	for k in Book.RECIPES.Roof[3]:
+		expected[k] -= Book.RECIPES.Roof[3][k]
+	expected.wear += 1
 	if not attach(base,"Roof"): return
+	if not check(_supplies_left()==expected and site.rules.has(base.id,"Bed",0,2) and site.rules.has(base.id,"Stove",0,3),
+			"Finishing the roof supplies the Aurora bed and galley for the price of the roof alone"): return
+	var bed := _one("Bed")
+	var stove := _one("Stove")
+	check(target("Rest",bed) and actor._get_current_anim()==PlayerController.HOUSE_SLEEP and site.rules.bed_busy(bed)
+		and not site.rules.removal_error(bed).is_empty(),"A sleeping resident holds the bed against use and removal")
+	actor.stop_sleep()
+	check(actor.position.distance_to(inside)<.1 and not site.rules.bed_busy(bed) and not site.obstacles.blocked(actor.position,.35),
+		"Wake in a walkable aisle and release the bed")
+	actor.position = base.pos+Vector3.FORWARD*1.72
+	check(not target("Rest",bed),"Cannot get into bed through a window")
+	actor.position = inside
+	_test_stove(stove)
 	check(site.obstacles.sheltered(inside) and not site.obstacles.sheltered(origin),"Only the roof footprint is sheltered")
 	check(world._is_player_in_house(inside) and world._is_loot_sheltered(inside),"The closed house shelters its resident and supplies")
 	var shutter := site.rules.find(base.id,"Shutter",0,2)
@@ -355,6 +401,37 @@ func _house() -> void:
 	check(target("Recover",site.rules.find(base.id,"Screen",0,2)) and actor.inventory.has_item_name(CLOTH),
 		"Recover a single net")
 	await physics_frame
+
+func _supplies_left() -> Dictionary:
+	var total := {"wear":0}
+	for row in site.rows.values():
+		if row.kind=="Load":
+			site.supplies.add(total,row.stock)
+			total.wear += int(row.get("wear",0))
+	return total
+
+func _test_stove(stove: Dictionary) -> void:
+	var raw: Item = actor.inventory.store_item(Item.create("Pez crudo","food",.55,2,24.))
+	var req := {"op":"Cook","target":stove.id,"rev":stove.rev,"slot":actor.inventory.items.find(raw)}
+	var slots: int = actor.inventory.max_slots
+	actor.inventory.max_slots = actor.inventory.get_stored_count()
+	check(not order(req) and raw.quantity==2 and site.pans.is_empty(),"A full bag cannot split a catch")
+	actor.inventory.max_slots = slots
+	raw.spoilage = 100
+	check(not order(req) and raw.quantity==2,"Refuse spoiled food without spending it")
+	raw.spoilage = 0
+	site.request(req)
+	if not check(site.pans.has(stove.id) and site.galley_heat_at(actor.position)>0.
+			and site.galley_heat_at(stove.pos+Vector3.LEFT)==0.,"The working stove warms the room, not the outside"): return
+	actor.stats.health -= 1.
+	site.work.tick()
+	check(raw.quantity==2 and site.pans.is_empty() and site.galley_heat_at(actor.position)==0.,
+		"Taking damage extinguishes the stove and preserves the food")
+	actor.stats.health = 100.
+	check(order(req) and raw.quantity==1 and actor.inventory.get_item_count("Pez cocinado")==1
+		and actor.stats.hot_food_charges==2 and site.pans.is_empty(),"One finished portion, one raw fish and a warm meal")
+	actor.inventory.consume_item_name("Pez crudo",1)
+	actor.inventory.consume_item_name("Pez cocinado",1)
 
 func _gate() -> void:
 	var base := _foundation(YARD,"Stakes")
@@ -558,6 +635,26 @@ func _restore() -> void:
 	await physics_frame
 	check(target("Toggle",leaf) and _trace(from,to).get("collider")==site.bodies[leaf.id].get_child(0),
 		"A closing door stops a shot on the very same tick")
+	var cabin: Dictionary = site.bases[leaf.base]
+	var bed := _one("Bed")
+	var stove := _one("Stove")
+	if not check(not bed.is_empty() and not stove.is_empty() and site.rules.find(cabin.id,"Floor").get("furnished",false)
+			and site.pans.is_empty(),"The fitted cabin survives JSON without an active burner"): return
+	# Legacy saves have neither the furniture nor the one-time fitting marker.
+	var legacy := site.save_state() as Dictionary
+	legacy.pieces = legacy.pieces.filter(func(part): return part.kind not in Book.FITTED)
+	for part in legacy.pieces:
+		part.erase("furnished")
+	site.restore_state(legacy)
+	actor.position = cabin.pos
+	if not check(_one("Bed").is_empty() and _one("Stove").is_empty(),"Loading an old house never builds over its contents"): return
+	var stock := _supplies_left()
+	if not attach(cabin,"Bed",2) or not attach(cabin,"Stove",3): return
+	stock.wear += 2
+	check(_supplies_left()==stock and not order({"op":"Stove","base":cabin.id,"side":3})
+		and not order({"op":"Bed","base":cabin.id,"side":2}) and _one("Crate").contents.size()==1,
+		"Retrofitting uses tools, not supplies, and preserves the chest")
+	actor.position = BASE+Vector3.BACK*2.8
 
 func _one(kind: String) -> Dictionary:
 	for row in site.rows.values():

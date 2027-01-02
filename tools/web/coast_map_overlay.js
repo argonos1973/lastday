@@ -955,6 +955,65 @@ function _drawFrontierSites(ctx, toScreen, f, scale) {
   ctx.restore();
 }
 
+// BuildingDamage.Status, in the same order as the reader in RefugeMap.
+// Each survey row is [stable ID, world X, world Z, condition, work phase].
+function drawBuildingStatus(ctx, toScreen, buildings, scale) {
+  const key = document.getElementById("buildingLegend");
+  const colors = ["#45db83", "#ffdc48", "#ff8b32", "#ff5051", "#53b4ff"];
+  const layers = colors.map(() => []);
+  for (const lot of Array.isArray(buildings) ? buildings : []) {
+    if (Array.isArray(lot) && Number.isFinite(lot[1]) && Number.isFinite(lot[2]) && Number.isInteger(lot[3]))
+      layers[lot[3]]?.push(lot);
+  }
+  if (key) {
+    const en = document.documentElement.lang === "en";
+    const names = en ? ["Intact","Damaged","Partial loss","Collapsed","Rebuilding"]
+      : ["Intactos","Dañados","Destrucción parcial","Derrumbados","En reconstrucción"];
+    const totals = layers.map(layer => layer.length);
+    if (key.dataset.counts !== totals.join()) {
+      key.dataset.counts = totals.join();
+      key.hidden = !totals.some(Boolean);
+      key.replaceChildren(...names.map((name,i) => {
+        const label = document.createElement("span"), swatch = document.createElement("i");
+        swatch.className = "dot";
+        swatch.style.background = colors[i];
+        label.append(swatch, `${name} ${totals[i]}`);
+        return label;
+      }));
+      if (totals[4]) {
+        const phases = document.createElement("span");
+        phases.style.color = colors[4];
+        phases.textContent = en ? "1 Clearing · 2 Scaffolding · 3 Roofing" : "1 Desescombro · 2 Andamios · 3 Cubierta";
+        key.append(phases);
+      }
+    }
+  }
+  ctx.save();
+  // Give a ruin priority over touching roofs at atlas scale. Leave moving
+  // players and vehicles on top of the fixed locations.
+  for (const state of [0,1,2,4,3]) {
+    const work = state === 4 && scale >= .5;
+    const size = work ? 14 : scale >= .5 ? 10 : state === 0 ? 4 : 7;
+    const rim = size > 4 ? 2 : 1;
+    for (const [,x,z,,phase] of layers[state]) {
+      const [sx,sz] = toScreen(x,z);
+      const u = Math.round(sx-size/2), v = Math.round(sz-size/2);
+      ctx.fillStyle = "#101b19";
+      ctx.fillRect(u-rim,v-rim,size+2*rim,size+2*rim);
+      ctx.fillStyle = colors[state];
+      ctx.fillRect(u,v,size,size);
+      if (work && [1,2,3].includes(phase)) {
+        ctx.fillStyle = "#101b19";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(phase, u+size/2, v+size/2+1);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function _drawTejeras(ctx,toScreen,village,scale,en,ruins) {
   const names = {tejeras_olmo:"Olmo", tejeras_venta:en?"Inn":"Venta", tejeras_ermita:en?"Chapel":"Ermita",
     tejeras_botica:en?"Pharmacy":"Botica", tejeras_horno:en?"Kiln":"Horno"};

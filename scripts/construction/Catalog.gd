@@ -3,6 +3,7 @@ extends RefCounted
 ## collision survey use the same pivots (floor surface, edge, or hinge).
 const Lang = preload("res://scripts/GameLang.gd")
 const PLAN = preload("res://assets/models/environment/heritage/construccion_layout.tres")
+const INTERIOR = preload("res://assets/models/environment/heritage/hogar_layout.tres")
 const BAY := 3.0
 const RISE := 2.7
 const REACH := 3.5
@@ -27,7 +28,8 @@ const YARD := ["Tools","Quarry","Fell","SawBeam","SawBoards","SawShingles","Bund
 const SUPPLY := YARD + ["Hoist"]
 const ROOTS := ["Foot","Stakes"]
 const GROUND := ["Foot","Extend","Stakes","Stretch"]
-const FURNITURE := ["Crate","Bench"]
+const FITTED := ["Bed","Stove"]
+const FURNITURE := ["Crate","Bench"] + FITTED
 const EDGE := ["Wall","Window","Jamb","Brace","Parapet","Rail","StoneWall"]
 const PANELS := ["Wall","Window","Jamb","Brace","StoneWall"]
 const CENTER := ["Floor","Frame","Deck","Loft","Ladder","Hatch","Roof","Fly","Veil"]
@@ -37,7 +39,7 @@ const HINGED := ["Leaf","Shutter","Hatch","Gate"]
 const UPGRADES := ["Lock","Dial","Straps","Repair","Recover","Dismantle","Gate"]
 const SECTIONS := [
 	YARD,
-	["Foot","Extend","Floor","Frame","Threshold","Wall","Window","Shutter","Jamb","Leaf","Roof","Crate","Bench"],
+	["Foot","Extend","Floor","Frame","Threshold","Wall","Window","Shutter","Jamb","Leaf","Roof","Bed","Stove","Crate","Bench"],
 	["Brace","Deck","Flights","Loft","Ladder","Hatch","Parapet","Rail","StoneWall"],
 	["Stakes","Stretch","Fence","Gate","Screen","Fly","Veil"],
 	["Lock","Dial","Straps","Repair","Recover","Dismantle"],
@@ -58,6 +60,8 @@ const RECIPES := {
 	"Gate":["Convertir en portón", "Convert to double gate", 16, {"T":2,"H":6,"C":24}, 540],
 	"Bench":["Banco de aserrado", "Saw bench", 14, {"V":2,"T":4,"C":24,"H":2}, 0],
 	"Crate":["Arcón de madera", "Wooden chest", 12, {"T":4,"H":2,"C":18}, 0],
+	"Bed":["Cama del Aurora", "Aurora bed", 10, {}, 0],
+	"Stove":["Cocina del Aurora", "Aurora galley", 12, {}, 0],
 	"Foot":["Cimiento de piedra", "Stone footings", 16, {"M":4,"P":2,"H":1}, 0],
 	"Extend":["Ampliar un vano", "Extend one bay", 12, {"M":4,"P":2,"H":1}, 0],
 	"Floor":["Suelo y viguetas", "Joists and floor", 22, {"V":7,"T":20,"C":160,"H":4}, 0],
@@ -90,6 +94,8 @@ const RECIPES := {
 }
 
 static func title(kind: String) -> String:
+	if kind == "Cook":
+		return Lang.t("Cocinando","Cooking")
 	if kind == "Load":
 		return Lang.t("Acopio", "Supplies")
 	if kind == "Key":
@@ -173,11 +179,16 @@ static func hinge(kind: String, opened: bool) -> Basis:
 
 static func anchor(part: Dictionary) -> Vector3:
 	match part.kind:
+		"Bed","Stove": return part.pos + Basis(Vector3.UP,part.yaw) * fixture(part.kind)
 		"Leaf": return part.pos + Basis(Vector3.UP,part.yaw) * hinge("Leaf",part.get("open",false)) * Vector3(.616,1,0)
 		"Gate": return part.pos + Vector3.UP
 		"Shutter": return part.pos - Vector3.UP*.56
 		"Hatch": return part.pos + Basis(Vector3.UP,part.yaw) * Vector3(0,0,.6)
 	return part.pos
+
+## The mattress, pan and waking position are surveyed with their mesh.
+static func fixture(kind: String, aisle := false) -> Vector3:
+	return INTERIOR.get_meta("stock")[kind][0][3 if aisle else 2]
 
 static func swing(part: Dictionary, entry: Array, amount := 1.) -> Transform3D:
 	var opened: bool = part.get("open",false)

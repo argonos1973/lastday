@@ -15,6 +15,9 @@ const BAYS := [
 ]
 var plans := {}
 var skins := {}
+const ROOF := 4
+const PARTITION := 8
+const DIVIDER := 16
 
 func _initialize() -> void:
 	call_deferred("_bake")
@@ -23,7 +26,16 @@ func _bake() -> void:
 	for i in BAYS.size():
 		var solid := PackedVector3Array()
 		var x := 0.
+		var suffix := "%02d"%(i+1)
 		for marker in Village.plan("house_%d"%(i+1)):
+			if marker[0]=="RoofCollision":
+				var sheet := BoxMesh.new()
+				sheet.size = marker[2]
+				var pitched := Transform3D(Basis.IDENTITY,marker[1])*sheet.get_faces()
+				var hole := AABB(Vector3(-1.26,marker[1].y-.49,.56),Vector3(2.52,4.5,2.30))
+				var key := "Techo"+suffix
+				_cut(key,hole,pitched)
+				skins[key] = Cut.mesh(Art.mesh("caserio",key),hole)
 			if marker[0] not in ["Left S0","Left S1"]:
 				continue
 			x = marker[1].x
@@ -31,7 +43,6 @@ func _bake() -> void:
 			box.size = marker[2]
 			solid.append_array(Transform3D(Basis.IDENTITY,marker[1])*box.get_faces())
 		assert(x<0)
-		var suffix := "%02d"%(i+1)
 		var key := "Casa"+suffix
 		var hole := _wall(key,"Mamposteria",x,BAYS[i],solid)
 		skins[key] = Cut.mesh(Art.mesh("caserio",key),hole)
@@ -55,8 +66,31 @@ func _bake() -> void:
 		_wall(key+"_both","Medianera",-6.,Vector2(3.08,2.70),plans[key].shape.get_faces(),4.34)
 		skins[key+"_upper"] = Cut.mesh(facade,top)
 		skins[key+"_both"] = Cut.mesh(skins[key],top)
-		for variant in [key,key+"_upper",key+"_both"]:
-			assert(skins[variant].get_meta(&"slots") == PackedInt32Array(range(facade.get_surface_count())))
+		# The room dividers stop before the stairwell. The roof cut is
+		# over the front room, never over the return flight or its landing.
+		var holes := {
+			ROOF: AABB(Vector3(-1.72,7.66,1.48),Vector3(2.6,5.2,2.4)),
+			PARTITION: AABB(Vector3(-1.62,.10,-1.2),Vector3(1.86,2.9,.40)),
+			DIVIDER: AABB(Vector3(-1.62,3.90,-1.2),Vector3(1.86,2.9,.40)),
+		}
+		# Three removable inserts, not 32 copies of a complete block.
+		for bit: int in holes:
+			var inset := key+"_%d"%bit
+			_cut(inset,holes[bit],solid,true)
+			skins[inset] = Cut.mesh(facade,holes[bit],true)
+			assert(skins[inset].get_surface_count()>0)
+		for variant in [key+"_base",key,key+"_upper",key+"_both"]:
+			var faces: PackedVector3Array = solid if variant==key+"_base" else plans[variant].shape.get_faces()
+			var skin: Mesh = facade if variant==key+"_base" else skins[variant]
+			for cut: AABB in holes.values():
+				faces = Cut.faces(faces,cut)
+				skin = Cut.mesh(skin,cut)
+				assert(skin.get_meta(&"slots") == PackedInt32Array(range(facade.get_surface_count())))
+			var shell_shape := ConcavePolygonShape3D.new()
+			shell_shape.backface_collision = true
+			shell_shape.set_faces(faces)
+			plans.get_or_add(variant,{})["shape"] = shell_shape
+			skins[variant] = skin
 		building.free()
 	var pile := Art.mesh("brechas","MamposteriaRestos")
 	for slot in pile.get_surface_count():
@@ -73,6 +107,15 @@ func _bake() -> void:
 			return
 	print("BREACH_BAKE lots=",plans.size()," skins=",skins.size())
 	quit()
+
+func _cut(key: String, hole: AABB, faces: PackedVector3Array, inset := false) -> void:
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(Cut.faces(faces,hole,inset))
+	assert(shape.get_faces().size()>0)
+	var center := hole.get_center()
+	center.y = hole.position.y
+	plans[key] = {"pose":Transform3D(Basis.IDENTITY,center),"hole":hole,"shape":shape,"rim":""}
 
 func _wall(key: String, rim: String, x: float, bay: Vector2, solid: PackedVector3Array, y := 0.) -> AABB:
 	var marker: Array = LAYOUT.get_meta("lots")[rim][0]

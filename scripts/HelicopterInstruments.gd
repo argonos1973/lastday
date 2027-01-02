@@ -135,10 +135,13 @@ func _process(delta: float) -> void:
 		help = 0.0
 	if vehicle.armed and vehicle.gunner_actor() == player and not vehicle.destroyed:
 		ammo = Lang.t("CAÑÓN  %03d", "CANNON  %03d") % vehicle.ammo
-		if vehicle.rearming > 0:
-			ammo += "   +%ds" % ceili(vehicle.REARM_SECONDS-vehicle.rearming)
+		var stock: int = vehicle.service_stock()
+		if stock >= 0:
+			ammo += Lang.t("   BASE %d","   DEPOT %d") % stock
+			if vehicle.rearming > 0:
+				ammo += "   +%ds" % ceili(vehicle.REARM_SECONDS-vehicle.rearming)
 		elif vehicle.ammo == 0:
-			ammo += "   > LINCE" if kind == "apache" else "   > FUEL"
+			ammo += "   > LINCE" if kind == "apache" else "   > LINCE / VEGA"
 		if vehicle.can_fire() and vehicle.ammo > 0:
 			aim = vehicle.reticle_position(player.camera).round()
 		if vehicle.sight:
@@ -208,8 +211,9 @@ func _draw() -> void:
 			draw_circle(centre,thickness*.8,c)
 	if not _ammo.is_empty():
 		var top := y-64 if _condition < 1.0 else y-32
-		draw_style_box(_panel,Rect2(size.x-178,top,178,29))
-		draw_string(font,Vector2(size.x-170,top+19),_ammo,HORIZONTAL_ALIGNMENT_CENTER,160,14,ACCENT)
+		var belt_width := maxf(178.,font.get_string_size(_ammo,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+18.)
+		draw_style_box(_panel,Rect2(size.x-belt_width,top,belt_width,29))
+		draw_string(font,Vector2(size.x-belt_width+9,top+19),_ammo,HORIZONTAL_ALIGNMENT_CENTER,belt_width-18,14,ACCENT)
 	if _condition < 1.0:
 		draw_style_box(_panel, Rect2(size.x-width, y-32, width, 29))
 		var x := size.x-width+12
@@ -302,7 +306,7 @@ func _draw() -> void:
 	_row(12, 280, 26, "0", Lang.t("Mostrar controles", "Show controls"), false, fade)
 	var hint := Lang.t("Ratón para mirar alrededor", "Move mouse to look around")
 	if gunner:
-		hint = Lang.t("Rearme: 5 s sin disparar en FUEL","Rearm: 5 s without firing at FUEL")
+		hint = Lang.t("Rearme: 5 s en FUEL de Lince o La Vega","Rearm: 5 s at Lince or La Vega FUEL")
 	elif _kind == "apache":
 		hint = Lang.t("Ratón: apuntar  /  Izq.: fuego  /  Der.: mira", "Mouse: aim  /  Left: fire  /  Right: sight")
 	elif _kind == "rescue":

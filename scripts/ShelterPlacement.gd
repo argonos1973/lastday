@@ -1,5 +1,6 @@
 extends Node3D
 ## Temporary construction preview. Materials are consumed only on confirmation.
+const Lang = preload("res://scripts/GameLang.gd")
 var actor
 var world
 var recipe: Dictionary
@@ -51,15 +52,16 @@ func _process(delta: float) -> void:
 	reason = world.shelter_placement_error(global_position, yaw, actor)
 	valid = reason.is_empty()
 	tint.albedo_color = Color(0.2, 0.9, 0.35, 0.38) if valid else Color(1, 0.15, 0.1, 0.42)
-	hint.text = "Refugio: Enter construir · R girar · rueda acercar/alejar · Esc cancelar\n" + ("Terreno válido" if valid else reason)
+	hint.text = Lang.t("Refugio: Intro construir · R girar · rueda distancia · K cancelar\n",
+		"Shelter: Enter build · R rotate · wheel distance · K cancel\n") + (Lang.t("Terreno válido","Valid ground") if valid else reason)
 
 func handle_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
+		if event.keycode == KEY_K:
 			queue_free()
 		elif event.keycode == KEY_R:
 			yaw += PI / 12.0
-		elif event.keycode == KEY_ENTER:
+		elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 			confirm()
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:

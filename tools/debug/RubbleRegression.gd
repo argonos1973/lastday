@@ -74,7 +74,9 @@ func run() -> void:
 	var upper := _poses(UPPER)
 	check(upper.size()==18 and damage.is_ruined(UPPER),"Fallen upper pier")
 	await _capture("brechas")
-	await _fire(gun,LOWER,1)
+	# The two openings share the west pier. Hit the north and south walls
+	# as well; a shot into the original opening must not fell the building.
+	await _other_walls(gun)
 	var state: Dictionary = JSON.parse_string(JSON.stringify(damage.save_state()))
 	var start := _poses(BLOCK)
 	var fracture := world.get_node_or_null("Collapse/Fracture")
@@ -199,7 +201,7 @@ func _fire(gun: Truck, id: String, rounds: int) -> void:
 	_frames.clear()
 	for i in rounds:
 		await physics_frame
-		var hit := _ray(bay,Vector3(0,1.55,-1.96 if rounds==1 else .15))
+		var hit := _ray(bay,Vector3(0,1.55,.15))
 		if hit.is_empty():
 			check(false,"No remaining target: "+id)
 			return
@@ -207,6 +209,24 @@ func _fire(gun: Truck, id: String, rounds: int) -> void:
 		gun._contact(hit.collider,hit.position,45,hit.normal,901,null,-hit.normal)
 		print("STRIKE ",id," round=",i+1," cpu_us=",Time.get_ticks_usec()-begin)
 		if i<rounds-1:
+			await create_timer(gun.SHOT_INTERVAL).timeout
+
+func _other_walls(gun: Truck) -> void:
+	var lot: Damage.Ruin = world.war_damage._sites[BLOCK].root
+	for side in [Vector3.FORWARD,Vector3.BACK]:
+		var point := lot.to_global(Vector3(0 if side.z<0 else -4.608,1.4,0))
+		var probe := PhysicsRayQueryParameters3D.create(point+side*8,point,5)
+		var hits := 3 if side.z<0 else 2
+		for i in hits:
+			await physics_frame
+			var hit := world.get_world_3d().direct_space_state.intersect_ray(probe)
+			if hit.is_empty():
+				check(false,"Missing second or third bearing wall")
+				return
+			gun._contact(hit.collider,hit.position,45,hit.normal,901,null,-hit.normal)
+			if side.z>0 and i==hits-1:
+				break
+			check(not world.war_damage.is_ruined(BLOCK),"Block holds until the last support")
 			await create_timer(gun.SHOT_INTERVAL).timeout
 
 func _poses(id: String) -> Array[Transform3D]:

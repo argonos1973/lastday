@@ -245,7 +245,8 @@ func _tejeras(world: World, camera: Camera3D, out: String) -> void:
 	check(world.war_damage._canvas.multimesh.visible_instance_count==3,"Three visible scars")
 	if not out.is_empty():
 		await _capture(world,camera,out,"marcas",from,to,9)
-	world.war_damage.wear("tejeras_horno",6*world.war_damage.ROUND_DAMAGE)
+	for side in [-1,1]:
+		world.war_damage.wear("tejeras_horno",3*world.war_damage.ROUND_DAMAGE,kiln.to_global(Vector3(7*side,2,0)))
 	check(village.get_node("Horno/HornoRuin").is_visible_in_tree()
 		and not village.get_node("Horno/HornoHouse").is_visible_in_tree()
 		and world.war_damage._canvas.multimesh.visible_instance_count==0,"The scars leave with the facade")

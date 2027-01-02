@@ -75,7 +75,7 @@ func _scroll(parent: Control, width := 0.) -> VBoxContainer:
 	return _box(scroll,6)
 
 func _window(width: float, height: float, modal := true) -> VBoxContainer:
-	close()
+	close(false)
 	var screen := get_viewport().get_visible_rect().size
 	panel = PanelContainer.new()
 	var frame: StyleBoxFlat = hud._panel_style(Color(.057,.084,.066,.98),Color(.36,.46,.26),1)
@@ -91,7 +91,7 @@ func _window(width: float, height: float, modal := true) -> VBoxContainer:
 	set_process(true)
 	return _box(panel)
 
-func close() -> void:
+func close(recapture := true) -> void:
 	if is_instance_valid(pin):
 		pin.clear()
 		pin.release_focus()
@@ -110,24 +110,26 @@ func close() -> void:
 	if is_instance_valid(actor):
 		actor.remove_meta("construction_modal")
 		actor.remove_meta("construction_preview")
-		actor._capture_mouse()
+		if recapture:
+			actor._capture_mouse()
 	set_process(false)
 
 func handle(event: InputEvent) -> bool:
 	if not is_instance_valid(actor) or actor.is_dead:
 		return false
 	var pressed: bool = event is InputEventKey and event.pressed and not event.echo
-	if site._working:
-		if pressed and event.keycode == KEY_ESCAPE:
+	# Keep K on the same order even while the server is acknowledging it.
+	if site._working or site._inventory_locked:
+		if pressed and event.keycode == KEY_K:
 			site.cancel()
 		return not event is InputEventMouseMotion
 	var rope := str(actor.get_meta("construction_tow",""))
 	if not rope.is_empty():
-		if pressed and event.keycode in [KEY_F,KEY_ESCAPE] and site.rows.has(rope):
+		if pressed and event.keycode == KEY_F and site.rows.has(rope):
 			site.interact(site.rows[rope])
 		return not event is InputEventMouseMotion
 	if is_instance_valid(panel):
-		if pressed and event.keycode in [KEY_ESCAPE,KEY_F6,KEY_K]:
+		if pressed and event.keycode in [KEY_F6,KEY_K]:
 			close()
 			return true
 		if is_instance_valid(ghost):
@@ -170,8 +172,6 @@ func handle(event: InputEvent) -> bool:
 	if pressed and event.keycode==KEY_F6 and not hud.chat_open and not hud.inventory_visible \
 			and not hud.players_list_visible and world._backpack_panel==null and world._loot_panel==null \
 			and world._wolf_menu==null and not world.has_node("ShelterPlacement"):
-		if hud.craft_panel_visible:
-			hud.toggle_craft_panel()
 		open()
 		return true
 	return false
@@ -202,6 +202,8 @@ func open() -> void:
 	if not site.fit(actor) or actor.is_performing_interruptible_action() or site._pending or actor._g_holding or actor._optics != null:
 		actor.notice.emit(Lang.t("Ponte en pie y termina la acción actual.","Stand up and finish your current action."))
 		return
+	if hud.craft_panel_visible:
+		hud.toggle_craft_panel(false)
 	var col := _window(944,594)
 	var heading := HBoxContainer.new()
 	col.add_child(heading)
@@ -209,7 +211,7 @@ func open() -> void:
 	title.size_flags_stretch_ratio = 4.
 	_label(title,Lang.t("VALDEBRUMA   /   CUADERNO DE OBRA","VALDEBRUMA   /   FIELD MANUAL"),12,LIME)
 	_label(title,Lang.t("Construcción", "Construction"),26)
-	_button(heading,Lang.t("Cerrar  [Esc]","Close  [Esc]"),close)
+	_button(heading,Lang.t("Cerrar  [K]","Close  [K]"),close)
 	var nav := HBoxContainer.new()
 	col.add_child(nav)
 	var names := [Lang.t("Materiales","Materials"),Lang.t("Casa","House"),Lang.t("Atalaya","Watchtower"),
@@ -235,8 +237,8 @@ func open() -> void:
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_select(selected)
 	col.add_child(HSeparator.new())
-	_label(col,Lang.t("F   Usar / arrastrar     ·     F6   Cuaderno     ·     Esc   Cancelar     ·     Solo se gasta material al terminar.",
-		"F   Use / haul     ·     F6   Manual     ·     Esc   Cancel     ·     Supplies are only spent on completion."),13,MUTED)
+	_label(col,Lang.t("F   Enganchar / soltar     ·     K   Cerrar o cancelar     ·     Solo se gasta material al terminar.",
+		"F   Haul / release     ·     K   Close or cancel     ·     Supplies are only spent on completion."),13,MUTED)
 
 func _page(i: int) -> void:
 	tab = i
@@ -288,6 +290,15 @@ func _select(op: String) -> void:
 		"Crate":
 			note = Lang.t("24 huecos. F o K para abrirlo. No tiene cerradura propia: protege los accesos y aléjalo de ventanas abiertas.",
 				"24 slots. Open with F or K. It has no lock of its own: secure the entrances and keep it away from open windows.")
+		"Roof","Jamb":
+			note = Lang.t("La casa incluye cama y cocina. Deja libre la pared del fondo y la de las bisagras. Pon el arcón en el otro lateral.",
+				"Bed and galley included. Leave the far wall and hinge side clear. Fit a chest on the opposite side.")
+		"Bed":
+			note = Lang.t("Incluida en la casa. Para montarla después, elige una pared bajo el tejado con R. F para dormir, D para despertar.",
+				"Included with the house. To fit it later, select a wall under the roof with R. F to sleep, D to wake.")
+		"Stove":
+			note = Lang.t("Incluida en la casa. R elige una pared bajo el tejado. Mira la sartén y pulsa C o F: una ración de pescado o carne en 10 s. K cancela.",
+				"Included with the house. Choose a wall under the roof with R. Aim at the pan and press C or F: one fish or meat portion in 10 s. K cancels.")
 	_label(detail,note,14,MUTED)
 	detail.add_child(HSeparator.new())
 	if op in Book.UPGRADES:
@@ -457,7 +468,7 @@ func code(req: Dictionary) -> void:
 	col.add_child(pin)
 	_label(col,Lang.t("Al cerrar se bloquea de nuevo.","Closing the door locks it again."),14,MUTED)
 	_button(col,Lang.t("Instalar candado","Install lock") if req.op=="Dial" else Lang.t("Abrir  [Intro]","Open  [Enter]"),_submit_code)
-	_button(col,Lang.t("Cancelar  [Esc]","Cancel  [Esc]"),close)
+	_button(col,Lang.t("Cancelar  [K]","Cancel  [K]"),close)
 	pin.grab_focus()
 
 func _submit_code() -> void:
@@ -521,4 +532,5 @@ func _update_ghost(confirm := false) -> void:
 		ghost.transform = Assembly.pose(part)
 	tint.albedo_color = Color(.4,.98,.54,.55) if ok else (Color(1,.69,.18,.56) if plan.get("missing",false) else Color(.96,.22,.13,.48))
 	var where := "%s   ·   +%.2f m   /   "%[req.base,level*Book.RISE] if req.has("base") else ""
-	guide.text = where+(Book.list(plan.cost) if ok else plan.error)+"\n"+keys+"\n"+Lang.t("Intro  construir   ·   Esc  cancelar","Enter  build   ·   Esc  cancel")
+	var cost := Lang.t("Incluida en la casa","Included with the house") if selected in Book.FITTED else Book.list(plan.cost)
+	guide.text = where+(cost if ok else plan.error)+"\n"+keys+"\n"+Lang.t("Intro  construir   ·   K  cancelar","Enter  build   ·   K  cancel")

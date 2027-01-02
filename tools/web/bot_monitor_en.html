@@ -150,6 +150,9 @@
     color: var(--muted);
   }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  #buildingLegend:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #buildingLegend span { display: inline-flex; align-items: center; gap: 6px; }
+  #buildingLegend .dot { border-radius: 0; }
   .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
   .bots-grid {
@@ -381,6 +384,7 @@
       <label title="Auto-frame living players and bots"><input type="checkbox" id="mapAutoChk" />Auto</label>
     </div>
     <canvas id="mapCanvas" width="400" height="360" aria-label="Last Day world map"></canvas>
+    <div id="buildingLegend" role="group" aria-label="World building conditions" hidden></div>
     <div class="legend">
       <span><i class="dot" style="background:var(--elena)"></i> Elena (901)</span>
       <span><i class="dot" style="background:var(--carlos)"></i> Carlos (902)</span>
@@ -429,7 +433,7 @@
 
 <script src="./bot_plans.js?v=carretera-1"></script>
 <script src="./coast_map_features.js?v=valdebruma-1"></script>
-<script src="./coast_map_overlay.js?v=naufragio-1"></script>
+<script src="./coast_map_overlay.js?v=edificios-1"></script>
 <script>
 const BOT_COLORS = { 901: "#4ecdc4", 902: "#f7b731", 903: "#ff5e57" };
 const TRAIT_LABELS = {
@@ -776,7 +780,6 @@ function renderMap(data) {
   if (typeof drawWestLandmarks === "function") drawWestLandmarks(ctx, toScreen);
   if (typeof drawNorthLandmarks === "function") drawNorthLandmarks(ctx, toScreen);
   if (typeof drawSouthLandmarks === "function") drawSouthLandmarks(ctx, toScreen, data.ruins);
-  if (typeof drawBoats === "function") drawBoats(ctx, toScreen, data.boats);
 
   // Fixed world landmarks (summit military base, etc.): golden triangle
   // with label — they are not bot exploration POIs.
@@ -803,6 +806,9 @@ function renderMap(data) {
       ctx.textAlign = "left";
     }
   }
+
+  if (typeof drawBuildingStatus === "function") drawBuildingStatus(ctx, toScreen, data.buildings, scale);
+  if (typeof drawBoats === "function") drawBoats(ctx, toScreen, data.boats);
 
   // Human players (white outlined diamond, dimmed if the body is offline)
   for (const pl of (data.players || [])) {

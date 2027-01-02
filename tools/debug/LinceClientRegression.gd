@@ -253,8 +253,17 @@ func _controls(actor: Pilot, panel: Instruments, heli: Attack, truck: Truck) -> 
 	for i in 145:
 		heli.simulate(STEP)
 	await _frame("flight")
-	check(panel.visible and panel._kind=="apache" and panel._aim.is_finite() and "120" in panel._ammo,
-		"Pilot sees weapon status and reticle")
+	check(panel.visible and panel._kind=="apache" and panel._aim.is_finite() and panel._ammo.count("120")==2,
+		"Pilot sees both the cannon and the Lince reserve")
+	heli.ammo = 117
+	heli._fire_control(1.5)
+	await _frame("rearm")
+	check("117" in panel._ammo and "120" in panel._ammo and "+4s" in panel._ammo,
+		"Keep depot stock visible during a reload")
+	heli._fire_control(3.51)
+	await _frame("rearmed")
+	check(heli.ammo==120 and "117" in panel._ammo and not "+" in panel._ammo,
+		"Deduct only the rounds loaded into the Apache")
 	actor._boat_prompt_timer = 0
 	check("[R]" in panel._service and "312" in panel._fuel and "14" in panel._reserve,
 		"The pad offers fuel with the actual tank and reserve")

@@ -15756,7 +15756,10 @@ const BOT_PORTAL_ARM_ACROSS := 0.82
 func invalidate_building_index(lot: Node3D) -> void:
 	_indexed_blocker_count = -1
 	boat_travel.navigation.invalidate_island(lot.global_position)
-	_poi_cache = _poi_cache.filter(func(poi): return not lot.contains(poi.pos))
+	# Rebuild from the live routes on demand: filtering alone loses a
+	# restored building's destinations until the next server restart.
+	_poi_cache = []
+	_poi_cache_built = false
 	# A destination may have been selected before the stair or ladder fell.
 	# Release that trip without blacklisting nearby loot or unrelated doors.
 	for bot: Dictionary in bots.values():
@@ -15764,6 +15767,10 @@ func invalidate_building_index(lot: Node3D) -> void:
 		bot.erase("_facade_path")
 		var route: Array = bot.get("climb_route",[])
 		var reroute: bool = lot.contains(bot.get("_interior_last_waypoint",Vector3.INF))
+		for step in bot.get("path",[]):
+			if step is Vector3 and lot.contains(step):
+				reroute = true
+				break
 		if lot.contains(bot.get("explore_target",Vector3.INF)) or (not route.is_empty() and lot.contains(route.back())):
 			bot.explore_target = Vector3.INF
 			bot.explore_dwell = 0.
@@ -24045,6 +24052,7 @@ func get_full_web_status() -> Dictionary:
 		"helicopters": aircraft_out,
 		"ground_vehicles": trucks_out,
 		"ruins": world.war_damage.ruined.keys() if world != null and is_instance_valid(world.get("war_damage")) else [],
+		"buildings": world.war_damage.map_lots() if world != null and is_instance_valid(world.get("war_damage")) else [],
 		"boats": boats_out,
 		"players": players_out,
 		"bots": bots_out,

@@ -124,6 +124,15 @@ weathered planks, plaster, tiles, painted furniture, basket and crates credited 
 
 ### Player-built cabins, gates and watchtowers
 
+`tools/blender/sources/heritage/hogar.blend` refits the Aurora's starboard
+bunk, [Messy bed 2.0 by thethieme](https://sketchfab.com/3d-models/messy-bed-20-with-wall-mounted-backboard-a2b2645701c94fa49e65661806219c6b)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), straightening the
+tapered frame and bedding for a 3 m room. The shorter worktop, cooker,
+cupboards, utensils and provisions reuse the Poly Haven CC0 galley credited
+under [Gelliswick](#gelliswick-refit). The pan uses the Senda's CC0 meat
+portion. Export `hogar.glb` and `hogar_layout.tres` together with
+`tools/blender/export_heritage.py`.
+
 `tools/blender/sources/heritage/construccion.blend` contains the fixed modules,
 hinges, net panels, timber loads and roof racks. Export the scene and its
 collision survey together with `tools/blender/export_heritage.py`. The
@@ -140,6 +149,9 @@ following [Poly Haven assets are CC0](https://polyhaven.com/license):
 - [Rustic Stone Wall 02](https://polyhaven.com/a/rustic_stone_wall_02) by
   Amal Kumar and [Castle Wall Slates](https://polyhaven.com/a/castle_wall_slates)
   by Rob Tuytel, remapped to footings, wall courses and quarried blocks.
+
+The [axe, handsaw, hammer and fittings recordings](assets/audio/construction/SOURCES.md)
+are CC0 field recordings from Freesound, edited for the timed building actions.
 
 ### Houses, workshops and supplies
 

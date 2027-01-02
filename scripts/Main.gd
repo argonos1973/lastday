@@ -934,6 +934,8 @@ func _ready() -> void:
 	_world_resources_ready = true
 	if net != null and net.has_method("flush_regrowth_events"):
 		net.flush_regrowth_events(self)
+	if is_instance_valid(war_damage):
+		war_damage.finish_pickups()
 	_tick_resource_regrowth()
 	_apply_pending_dead_wildlife()
 	_apply_pending_tamed_wildlife()
@@ -1317,6 +1319,11 @@ func _exit_tree() -> void:
 	external_scene_cache.clear()
 
 func _send_final_state() -> void:
+	_sync_reliable_player_state(true)
+
+# A change of berth also needs the position and the inventory in reliable
+# order. It must not suppress the final update when the player actually quits.
+func _sync_reliable_player_state(quitting := false) -> void:
 	if _quit_final_sent or net == null or not net.is_connected or net.is_host or net.is_dedicated_server:
 		return
 	# Never publish the loading placeholder over a returning player's state.
@@ -1324,7 +1331,7 @@ func _send_final_state() -> void:
 		return
 	if not is_instance_valid(player) or not player.is_inside_tree():
 		return
-	_quit_final_sent = true
+	_quit_final_sent = quitting
 	var pos: Vector3 = player.global_position
 	var rot: float = player.rotation.y
 	var anim: String = "idle"
@@ -1459,6 +1466,10 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		if event.keycode == KEY_K and not player.is_sleeping:
+			if hud.craft_panel_visible:
+				hud.toggle_craft_panel()
+				get_viewport().set_input_as_handled()
+				return
 			var car = player.rowing_boat
 			if is_instance_valid(car) and car.has_method("has_trunk") and not car.landed:
 				player.notice.emit(GameLang.t("Frena para abrir el maletero.", "Stop to open the trunk."))
@@ -1523,10 +1534,6 @@ func _input(event: InputEvent) -> void:
 				return
 			if _backpack_panel != null:
 				_close_backpack_ui()
-				get_viewport().set_input_as_handled()
-				return
-			if hud.craft_panel_visible:
-				hud.toggle_craft_panel()
 				get_viewport().set_input_as_handled()
 				return
 	if hud != null and hud.inventory_visible and event is InputEventMouseButton and event.pressed:
@@ -2131,15 +2138,13 @@ func _apply_campfire_effect(player_node: Node3D, delta: float) -> void:
 			player_node.stats.changed.emit()
 
 func _apply_galley_heat_effect(player_node: Node3D, delta: float) -> void:
-	# La cocina del Aurora, mientras hay una cocción en marcha, calienta el
-	# camarote: más junto a los fogones y menos en las literas de proa. Cada
-	# cliente evalúa a su propio personaje; el estado de la estufa viaja en
-	# las instantáneas del barco, así que tripulantes distintos del cocinero
-	# también reciben el calor en su propio equipo.
-	var boat = player_node.get("rowing_boat")
-	if boat == null or not is_instance_valid(boat) or not boat.has_method("galley_heat_at"):
+	# Each client warms its own survivor, not just the cook.
+	var source = player_node.get("rowing_boat")
+	if not is_instance_valid(source):
+		source = construction
+	if not is_instance_valid(source) or not source.has_method("galley_heat_at"):
 		return
-	var warmth: float = boat.galley_heat_at(player_node.global_position)
+	var warmth: float = source.galley_heat_at(player_node.global_position)
 	if warmth <= 0.0:
 		return
 	player_node.stats.apply_external_heat(warmth * 2.0 * delta, 37.8)
@@ -4404,6 +4409,8 @@ func _store_player_inventory(peer_id: int, items_data: Array, health: float, hun
 	proxy.set_meta("saved_backpack", equipped_backpack)
 	proxy.set_meta("saved_held_item", held_item)
 	proxy.set_meta("saved_held_idx", held_idx)
+	if sleeping and is_instance_valid(construction) and not construction.rules.accepts_rest(proxy,proxy.global_position,true):
+		sleeping = false
 	proxy.set_meta("saved_sleeping", sleeping)
 	proxy.set_meta("saved_sitting", sitting)
 	proxy.set_meta("saved_prone", prone)
@@ -5221,7 +5228,8 @@ func _server_check_world_shot(id: int, origin: Vector3, dir: Vector3, wind: Vect
 		if offset.distance_squared_to(dir * along) <= margin * margin:
 			in_range = true
 			break
-	if not in_range and not (is_instance_valid(war_damage) and war_damage.shot_near_glass(origin,dir,reach)) \
+	if not in_range and not (is_instance_valid(war_damage) and (war_damage.shot_near_glass(origin,dir,reach) \
+			or war_damage.shot_near_repairs(origin,dir,reach))) \
 			and not (is_instance_valid(construction) and construction.obstacles.shot_near(origin,dir,reach)):
 		return
 	var proxy: Node3D = server_proxies[id]
@@ -6078,6 +6086,8 @@ func _net_damage_player(target_peer_id: int, amount: float, sender: int, weapon:
 			proxy.set_meta("pending_death_cause", "melee")
 		return
 	var prev_hp: float = proxy.get_meta("proxy_health", 100.0)
+	if is_instance_valid(war_damage):
+		war_damage.combat_at(proxy.global_position)
 	var nonlethal_arrow := weapon in ["arco", "arco_madera", "arrow", "flecha"]
 	var min_hp := minf(1.0, prev_hp) if (nonlethal_arrow and prev_hp > 0.0) else 0.0
 	var hp: float = maxf(min_hp, prev_hp - amount)
@@ -6689,7 +6699,7 @@ func _process_pending_puppets() -> void:
 				# existing sleeper in place, without replaying other actions.
 				if avatar is PlayerController and pdata2.get("sleeping", false) and not is_instance_valid(avatar.rowing_boat):
 					var pose := str(pdata2.get("anim", "sleep"))
-					if pose == "sleep" or pose == avatar.third_person_sleep_animation:
+					if pose in ["sleep", PlayerController.HOUSE_SLEEP, avatar.third_person_sleep_animation]:
 						avatar.puppet_set_state_flags(true, false, false, false)
 						avatar.puppet_apply(pdata2.get("pos", avatar.global_position), pdata2.get("rot", 0.0), pose)
 			ready.append(avatar)
@@ -6877,7 +6887,8 @@ func _update_remote_players(frame_seconds: float = PLAYER_SYNC_INTERVAL, refresh
 		var smooth_pos := target_pos
 		var smooth_rot := target_rot
 		var tick_speed := 0.0
-		if not is_offline and not dead:
+		if not is_offline and not dead and anim != PlayerController.HOUSE_SLEEP \
+				and not (rp is PlayerController and rp._puppet_anim == PlayerController.HOUSE_SLEEP):
 			var offset := target_pos - rp.global_position
 			var dist_sq := offset.length_squared()
 			if dist_sq >= 0.04 * 0.04 and dist_sq <= 64.0:
@@ -12962,6 +12973,8 @@ func _tick_resource_regrowth() -> void:
 	var authority: bool = net == null or net.is_host or (not net.is_connected and not _mp_session)
 	var changed := _check_mushroom_regrow()
 	changed = TreeRegrowth.tick(self, _regrowth_now(), authority) or changed
+	if authority and is_instance_valid(war_damage):
+		changed = war_damage.recover(war_damage._now()) or changed
 	if changed and authority:
 		_save_world_change_silent()
 
@@ -18108,7 +18121,7 @@ const HOUSE_DATA := [
 func _is_player_in_house(pos: Vector3) -> bool:
 	if is_instance_valid(construction) and construction.rules.enclosed(pos):
 		return true
-	if war_damage != null and war_damage.in_ruins(pos):
+	if war_damage != null and (war_damage.in_ruins(pos) or war_damage.open_roof(pos)):
 		return false
 	if south_sites != null and SouthTerrain.contains(pos):
 		return south_sites.inside(pos)
@@ -20586,7 +20599,7 @@ func is_bot_blocked_at(pos: Vector3, extra_margin := 0.0, margin_origin := Vecto
 			return true
 		if not leaving_water and south_terrain.depth(pos) > .02:
 			return true
-		if west_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
+		if west_terrain != null and west_terrain.tree_blocked(self,pos,extra_margin,margin_origin):
 			return true
 	var in_north := north_terrain != null and NorthTerrain.in_passage(pos)
 	var in_north_coast := north_coast_terrain != null and NorthCoastTerrain.contains(pos)
@@ -21237,6 +21250,8 @@ func _index_wildlife_blocker(idx: int, active: bool) -> void:
 	var pos: Vector3 = wildlife_blockers[idx].pos
 	if not active:
 		wildlife_blockers[idx].retired = true
+	else:
+		wildlife_blockers[idx].erase("retired")
 	var c0 := Vector2i(floori((pos.x - _BLOCKER_COVER) / _BLOCKER_CELL), floori((pos.z - _BLOCKER_COVER) / _BLOCKER_CELL))
 	var c1 := Vector2i(floori((pos.x + _BLOCKER_COVER) / _BLOCKER_CELL), floori((pos.z + _BLOCKER_COVER) / _BLOCKER_CELL))
 	for cx in range(c0.x, c1.x + 1):

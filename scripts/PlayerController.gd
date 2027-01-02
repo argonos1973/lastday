@@ -664,6 +664,20 @@ var _sleep_recovery_needed := true
 var _saved_collision_mask := 0xFFFFFFFF
 var _bed_sleep_position := Vector3.ZERO
 var _bed_yaw_locked := false
+var _bed_aisle := Vector3.INF
+var _upright_model := Transform3D.IDENTITY
+const HOUSE_SLEEP := "house_sleep"
+# Local joint offsets (degrees) on the curled sleep key. The Aurora berth
+# and its land version both need the knees tucked and forearm by the face.
+const BERTH_CURL := {
+	"Hips": Vector3(9.7, 3.6, -7.3), "Head": Vector3(2.3, 5.2, 5.8),
+	"LeftArm": Vector3(-5.7, -22.3, -44.3), "LeftForeArm": Vector3(8.7, 52.8, 62.2),
+	"LeftHand": Vector3(-26.4, 14.8, -38.9), "RightArm": Vector3(-7.6, 2.8, -1.7),
+	"RightForeArm": Vector3(-1.9, 16.1, .8), "RightHand": Vector3(16.7, 4.0, -44.7),
+	"LeftUpLeg": Vector3(-6.4, 2.5, 8.4), "LeftLeg": Vector3(-66.3, -17.8, 11.9),
+	"LeftFoot": Vector3(-1.6, -2.2, -3.0), "RightUpLeg": Vector3(-6.1, 7.6, 2.1),
+	"RightLeg": Vector3(-9.9, -.8, .9), "RightFoot": Vector3(-23.9, -.2, -1.6),
+}
 var is_sitting := false
 var rowing_boat: Node3D
 var _boat_local_offset := Vector2.ZERO
@@ -1393,6 +1407,21 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 			_apply_runover_fall()
 		return
 	puppet_move(pos, rot)
+	if anim == HOUSE_SLEEP:
+		# A snapshot may arrive before setup_as_puppet builds the rig.
+		if third_person_model == null:
+			return
+		if _puppet_anim != HOUSE_SLEEP:
+			_sync_puppet_action_audio(anim)
+			_pose_house_sleeper()
+		_puppet_current_anim = HOUSE_SLEEP
+		_puppet_anim = anim
+		return
+	var leaving_bed := _puppet_anim == HOUSE_SLEEP
+	if leaving_bed:
+		if third_person_model != null:
+			third_person_model.transform = _upright_model
+		_puppet_current_anim = ""
 	if not ground_fields.is_empty():
 		_sync_ground_gesture(ground_fields)
 		anim = _ground_pickup_clip() if ground_fields[0] == "pickup" else "eat"
@@ -1475,7 +1504,7 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 		if anim.begins_with("rod/"):
 			_load_rod_animations()
 		# Try exact animation name first (both clients load same animations)
-		if anim == MINING_CLIP:
+		if anim == MINING_CLIP or anim == "work_swing":
 			target = _mining_clip()
 		elif not anim.is_empty() and third_person_animation_player.has_animation(anim):
 			target = anim
@@ -1550,7 +1579,7 @@ func puppet_apply(pos: Vector3, rot: float, anim: String, consumption_ms := 0) -
 			# Blending from the placeholder idle would align the sleeper's
 			# standing hips to the mattress and sink the body through it.
 			var already_asleep := target == third_person_sleep_animation and _puppet_current_anim.is_empty()
-			var skip_blend := already_asleep or (joining and consumption_ms >= 150)
+			var skip_blend := leaving_bed or already_asleep or (joining and consumption_ms >= 150)
 			third_person_animation_player.play(target, 0.0 if skip_blend else 0.15, _action_speed(target))
 			# Gesture clips (kneel/talk) keep a canonical start offset so remote
 			# players see the same readable part of the clip as the sender.
@@ -2803,6 +2832,8 @@ func _input(event: InputEvent) -> void:
 		if event.shift_pressed and target is WorldAction and target.can_take_in_hand():
 			target.collect(self, true)
 			get_viewport().set_input_as_handled()
+		elif not event.shift_pressed and target != null and target.get("action_type") == "work_stove":
+			target.interact(self)
 		elif target != null and target.has_method("interact") and "is_open" in target and target.is_open:
 			target.interact(self)
 		else:
@@ -5054,7 +5085,7 @@ func _physics_process_impl(delta: float) -> void:
 				velocity.y = 0.0
 			move_and_slide()
 		stats.do_sleep(delta, is_sleeping_on_bed)
-		if stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
+		if (_sleep_recovery_needed or not _bed_aisle.is_finite()) and stats.sleep >= stats.max_stat and stats.energy >= stats.max_stat:
 			stop_sleep()
 			notice.emit(GameLang.t("Has dormido. Te sientes descansado.", "You slept. You feel rested."))
 			return
@@ -5064,6 +5095,8 @@ func _physics_process_impl(delta: float) -> void:
 		_update_drink_hand_socket()
 		_update_head_worn_items()
 		_update_interaction_prompt()
+		if _bed_aisle.is_finite():
+			return
 		# Align sleeping model vertically so it stays on top of bed/ground in meters
 		if third_person_model != null:
 			var sleep_character: Node3D = third_person_model
@@ -8205,6 +8238,8 @@ func die(cause: String = "") -> void:
 			_apply_runover_fall()
 		return
 	is_dead = true
+	if _deck_model_hidden:
+		_hide_for_deck_camera(false)
 	var _cpt := Time.get_ticks_usec()
 	var _cpt2 := _cpt
 	if CombatProf.enabled: CombatProf.event("death.player")
@@ -8676,6 +8711,47 @@ func has_axe_in_hand() -> bool:
 
 
 #region DORMIR Y DESCANSO
+func _bunk_basis() -> Basis:
+	return Basis(Vector3.UP, deg_to_rad(68.0)).rotated(Vector3.RIGHT, deg_to_rad(-3.4))
+
+func _pose_bunk(curl: Dictionary) -> void:
+	var player := third_person_animation_player
+	if player == null or not player.has_animation(third_person_sleep_animation):
+		return
+	if player.current_animation != third_person_sleep_animation:
+		player.play(third_person_sleep_animation, 0.0)
+	# The full loop extends the feet beyond the footboard.
+	player.seek(4.1, true)
+	player.pause()
+	if not curl.is_empty():
+		var skeleton := _find_skeleton(third_person_model)
+		for joint: String in curl:
+			var bone := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_" + joint))
+			if bone >= 0:
+				var fit := Quaternion.from_euler(curl[joint] * (PI / 180.0))
+				skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone) * fit)
+
+func _pose_house_sleeper() -> void:
+	if third_person_model == null:
+		return
+	_upright_model = third_person_model.transform
+	var frame := (Basis(Vector3.UP, deg_to_rad(-100)) * _bunk_basis()).rotated(Vector3.BACK, deg_to_rad(3))
+	third_person_model.transform = Transform3D(frame.scaled(_upright_model.basis.get_scale()), Vector3(.213,-.015,-.272))
+	_pose_bunk(BERTH_CURL)
+
+func fit_house_bed(bed: BedInteractable) -> void:
+	if not is_sleeping_on_bed or not bed.aisle.is_finite() or _bed_aisle.is_finite():
+		return
+	_bed_aisle = bed.aisle
+	_bed_yaw_locked = true
+	_bed_sleep_position = bed.bed_position
+	global_position = _bed_sleep_position
+	rotation.y = bed.sleep_yaw
+	_pose_house_sleeper()
+	if camera != null:
+		camera.position = Vector3(.14,1.17,1.54)
+		camera.look_at(to_global(Vector3(0,.2,0)))
+
 func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 	if is_dead or is_sleeping:
 		return
@@ -8689,6 +8765,8 @@ func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 	is_prone = false
 	is_crouching = false
 	_cancel_aim()
+	if _deck_model_hidden:
+		_hide_for_deck_camera(false)
 	_restore_aim_pitch_pose(_hand_skeleton)
 	_restore_grip_origins()
 	# Cancel fishing if in progress
@@ -8720,6 +8798,10 @@ func start_sleep(bed_pos: Vector3 = Vector3.ZERO, on_bed: bool = false) -> void:
 		if collision_mask != 0:
 			_saved_collision_mask = collision_mask
 		collision_mask = 0
+		if bed != null and bed.aisle.is_finite():
+			fit_house_bed(bed)
+			_sync_held_item()
+			return
 	_sync_held_item()
 	if third_person_animation_player != null and not third_person_sleep_animation.is_empty():
 		third_person_animation_player.play(third_person_sleep_animation, 0.3)
@@ -8735,11 +8817,26 @@ func stop_sleep() -> void:
 		rowing_boat.request_service("wake")
 	if is_sleeping_on_bed:
 		collision_mask = _saved_collision_mask
+	var leaving_bed := _bed_aisle.is_finite()
+	if leaving_bed:
+		if not is_dead:
+			global_position = _bed_aisle
+			velocity = Vector3.ZERO
+		_bed_aisle = Vector3.INF
+		if third_person_model != null:
+			third_person_model.transform = _upright_model
+		if camera != null:
+			camera.position = Vector3(0,2.35,.87)
+			camera.rotation = Vector3(_pitch,0,0)
+			if not is_dead:
+				_house_camera()
 	is_sleeping_on_bed = false
 	_auto_sleep_triggered = false
 	if third_person_animation_player != null and not third_person_idle_animation.is_empty():
-		third_person_animation_player.play(third_person_idle_animation, 0.3)
+		third_person_animation_player.play(third_person_idle_animation, 0.0 if leaving_bed else 0.3)
 	_sync_held_item()
+	if leaving_bed and not is_dead:
+		get_parent()._sync_reliable_player_state()
 
 func clear_hands() -> void:
 	_held_selection_revision += 1
@@ -12979,6 +13076,18 @@ func _constrain_camera_to_shelter() -> void:
 	if camera != null and world != null and world.has_method("constrain_shelter_camera"):
 		camera.global_position = world.constrain_shelter_camera(global_position, camera.global_position)
 
+func _house_camera(debug_view := false) -> void:
+	if is_instance_valid(rowing_boat) or third_person_model == null:
+		return
+	# The normal boom puts the lens above the beams, looking through the
+	# player's back. Use the same close view as in a narrow boat cabin.
+	var site = get_parent().get("construction")
+	var close: bool = not debug_view and not _is_aiming and is_instance_valid(site) and site.rules.under_house_roof(global_position)
+	if close:
+		var height := .45 if is_prone else (.92 if is_sitting else (1.15 if is_crouching else 1.65))
+		camera.position = Vector3.UP*height
+	_hide_for_deck_camera(close)
+
 func _update_walk_motion(delta: float, movement_amount: float) -> void:
 	if camera == null:
 		return
@@ -13107,6 +13216,7 @@ func _update_walk_motion(delta: float, movement_amount: float) -> void:
 		camera.rotation.z = lerp_angle(camera.rotation.z, roll, delta * 8.0)
 	if not _debug_cam_active:
 		_constrain_camera_to_shelter()
+	_house_camera(_debug_cam_active)
 	_update_third_person_animation(moving, delta)
 
 #endregion
@@ -13188,7 +13298,7 @@ func _compute_skeleton_ground_target_y(bob: float = 0.0) -> float:
 	return target_y
 
 func _update_puppet_ground_alignment(delta: float) -> void:
-	if is_instance_valid(rowing_boat) and not _boat_standing:
+	if _puppet_anim == HOUSE_SLEEP or (is_instance_valid(rowing_boat) and not _boat_standing):
 		return
 	var character: Node3D = third_person_model if third_person_model != null else body_mesh
 	if character == null:
@@ -13944,27 +14054,13 @@ func _update_sailing_pose() -> void:
 		var pillow: Vector3 = pose.seat.origin
 		# Mirror the curled pose across the aisle; reversing its yaw alone
 		# puts the starboard sleeper's head at the foot of the mattress.
-		var bunk_basis := Basis(Vector3.UP, deg_to_rad(68.0)).rotated(Vector3.RIGHT, deg_to_rad(-3.4))
+		var bunk_basis := _bunk_basis()
 		if pose.get("deck_rest", false):
 			bunk_basis = pose.seat.basis * bunk_basis
 		elif pillow.x > 0:
 			bunk_basis = Basis.FLIP_X * bunk_basis
 		third_person_model.global_transform = view * Transform3D(bunk_basis * Basis.from_scale(_rowing_model_transform.basis.get_scale()), pillow)
-		if player != null and player.has_animation(third_person_sleep_animation):
-			if player.current_animation != third_person_sleep_animation:
-				player.play(third_person_sleep_animation)
-			# La toma externa termina recogida sobre sí misma en su último tramo.
-			# En una litera ese fotograma compacto evita que las piernas estiradas
-			# sobresalgan por el pie de la cama durante el bucle completo.
-			player.seek(4.1, true)
-			player.pause()
-			if pose.has("bunk_curl"):
-				var skeleton := _find_skeleton(third_person_model)
-				for joint: String in pose.bunk_curl:
-					var bone := skeleton.find_bone(_resolve_mixamo_bone_name(skeleton, "mixamorig_" + joint))
-					if bone >= 0:
-						var fit := Quaternion.from_euler(pose.bunk_curl[joint] * (PI / 180.0))
-						skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone) * fit)
+		_pose_bunk(pose.get("bunk_curl", {}))
 		if camera != null and not is_puppet:
 			var side := signf(pillow.x)
 			var inward := -side
@@ -14496,6 +14592,8 @@ func _get_current_anim() -> String:
 		if _runover_death:
 			return "dead_runover"
 		return "dead_melee" if _beaten_death else "dead"
+	if is_sleeping and _bed_aisle.is_finite():
+		return HOUSE_SLEEP
 	if _ground_gesture != null:
 		return GroundGesture.packet(_ground_gesture.phase, _ground_gesture.action_id,
 			_ground_gesture.item.item_name, _ground_gesture.item.item_type, _ground_gesture.elapsed)
@@ -14508,6 +14606,10 @@ func _get_current_anim() -> String:
 	if _consumption_pending:
 		return "drink" if _consumption_is_drink else "eat"
 	if third_person_animation_player != null:
+		# The work order already carries the spatial axe/pick sound. A regular
+		# mining pose would also trigger the puppet's one-shot pickaxe.
+		if has_meta("construction_work") and third_person_animation_player.current_animation == MINING_CLIP:
+			return "work_swing"
 		return third_person_animation_player.current_animation
 	return "idle"
 
@@ -14765,6 +14867,13 @@ func _open_pointed_container(target) -> void:
 func _update_interaction_prompt() -> void:
 	if _optics != null:
 		return
+	if _building_busy():
+		# F releases the attached skid regardless of aim. During work even
+		# the log under the crosshair cannot be hauled.
+		var rope := str(get_meta("construction_tow",""))
+		var site = get_parent().get("construction")
+		prompt_changed.emit(site.prompt(site.rows[rope]) if is_instance_valid(site) and site.rows.has(rope) else "")
+		return
 	if _boat_push_active():
 		var sailing := _pushing_boat.has_method("rider_pose")
 		prompt_changed.emit(GameLang.t("Empujando el velero", "Pushing the sailboat") if sailing else GameLang.t("Empujando el bote", "Pushing the boat"))
@@ -14880,6 +14989,10 @@ func _find_nearby_feedable_player() -> Node3D:
 				continue
 		best_dist = d
 		best = rp as Node3D
+	if best != null:
+		var target = _get_aimed_interaction_target()
+		if target != null and target.is_in_group("aim_only"):
+			return null
 	return best
 
 func _get_remote_player_display_name(rp: Node3D) -> String:

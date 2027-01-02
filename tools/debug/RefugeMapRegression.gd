@@ -65,7 +65,7 @@ func run() -> void:
 		_press(KEY_F)
 		check(not map.visible,"F closes without reopening at "+label)
 		seen[house] = true
-		if not out.is_empty():
+		if not out.is_empty() and not "--conditions" in OS.get_cmdline_user_args():
 			await _photo(out,label)
 			print("REFUGE_VIEW ",label)
 	check(lodges==18 and seen.has("Lighthouse") and seen.has("NorthHouseCollision"),"Mainland and island refuges")
@@ -123,12 +123,59 @@ func run() -> void:
 		await process_frame
 	check(not map.visible and get_nodes_in_group("refuge_maps").size()==boards.size(),"Dismantling removes the map")
 	for lot in ["Botica","Olmo"]:
-		world.war_damage._ruin("tejeras_"+lot.to_lower(),false)
-	await process_frame
-	check(get_nodes_in_group("refuge_maps").size()==boards.size()-2,"No wall maps left in the ruins")
+		var board := world.get_node("Tejeras"+lot+"/WallMap") as Area3D
+		actor.position = board.to_global(Vector3(0,-1.6,2.4))
+		board.interact(actor)
+		world.war_damage.wear("tejeras_"+lot.to_lower(),500.)
+		await process_frame
+		check(not map.visible and get_nodes_in_group("refuge_maps").size()==boards.size()-1,"No wall map left in "+lot)
+		actor.position = Vector3(8,0,16)
+		world.war_damage.recover(world.war_damage._now()+86401.)
+		await physics_frame
+		check(board.is_inside_tree() and get_nodes_in_group("refuge_maps").size()==boards.size(),"Rehang one map in "+lot)
+	await _conditions(world,actor,out)
 	print("REFUGE_SUPPORT ",supported,"/",boards.size())
 	print("REFUGE_MAP reachable=",reachable,"/",boards.size()," lodges=",lodges," failures=",failures)
 	quit(int(failures>0))
+
+func _conditions(world: World, actor: Hiker, out: String) -> void:
+	var damage := world.war_damage
+	var map := world.refuge_map
+	damage.wear("city_06",336.)
+	damage.recover(damage._now()+43201.)
+	damage.wear("city_04",336.)
+	damage.wear("city_05_breach",168.)
+	var board := world.get_node("SouthernCity/city_01/WallMap") as Area3D
+	actor.position = board.to_global(Vector3(0,-1.6,2.4))
+	board.interact(actor)
+	check(map.visible,"Read a city chart during reconstruction")
+	await process_frame
+	damage.shatter("city_03_door",0,damage.glazing.city_03_door.global_position)
+	var states := {}
+	for entry in damage.map_lots():
+		states[entry[0]] = entry[3]
+	check(states.size()==107 and states.city_01==0 and states.city_03==1 and states.city_05==2 and
+		states.city_04==3 and states.city_06==4,"All five conditions on the same survey")
+	var monitor := preload("res://tools/debug/BotHouseTraversalRegression.gd").Manager.new()
+	world.add_child(monitor)
+	monitor.set_process(false)
+	monitor.world = world
+	var data := monitor.get_full_web_status()
+	check(data.buildings==damage.map_lots(),"Web and wall maps agree")
+	monitor.free()
+	if not out.is_empty():
+		var snapshot := FileAccess.open(out.path_join("status.json"),FileAccess.WRITE)
+		snapshot.store_string(JSON.stringify(data))
+		await _photo(out,"estados")
+	var zoom := InputEventMouseButton.new()
+	zoom.button_index = MOUSE_BUTTON_WHEEL_UP
+	zoom.pressed = true
+	for i in 7:
+		root.push_input(zoom)
+	check(map._zoom>10.,"Separate adjoining city properties")
+	if not out.is_empty():
+		await _photo(out,"ciudad")
+	_press(KEY_F)
 
 func _press(code: Key) -> void:
 	var key := InputEventKey.new()

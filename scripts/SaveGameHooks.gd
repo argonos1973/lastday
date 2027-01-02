@@ -62,9 +62,10 @@ static func maybe_load_saved_game(main: Node, player: Node) -> void:
 	var save_data: Dictionary = sgm.load_game()
 	if save_data.is_empty():
 		return
-	apply_saved_player_data(player, save_data.get("player", {}))
+	# As on the playing host, install fixed beds before resolving a sleeper.
 	apply_saved_world_data(main, save_data.get("world", {}))
 	var pdata: Dictionary = save_data.get("player", {})
+	apply_saved_player_data(player, pdata)
 	restore_boats(main, save_data.get("world", {}), player,
 		str(pdata.get("boat_id", "lake")) if pdata.get("rowboat_aboard", false) else "")
 	_restore_local_seat(main, pdata)

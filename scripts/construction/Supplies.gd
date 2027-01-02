@@ -147,6 +147,8 @@ func prepare(actor: Node3D, request: Dictionary, plan: Dictionary) -> String:
 			return Lang.t("Se repone en %d min.", "Restocks in %d min.") % ceili((left - (PERIOD*2 if quarry else 0))/60.)
 		plan.source = nearest.id
 		plan.wear = quarry
+		if quarry:
+			plan.at = nearest.pos
 	elif op == "Bundle":
 		plan.lots = _bundle(actor)
 		if plan.lots.size() < 2:

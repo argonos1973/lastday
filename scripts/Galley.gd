@@ -1,6 +1,6 @@
 extends RefCounted
-## One pan, one portion. Boats and campers use the same ingredients, weight,
-## freshness rules and fitted fish, independently of their boarding protocols.
+## One pan, one portion. Boats, campers and houses use the same ingredients,
+## capacity, freshness rules and fitted fish.
 const Lang = preload("res://scripts/GameLang.gd")
 const SECONDS := 10.0
 const REACH := 1.5
@@ -48,6 +48,33 @@ static func ingredient(proxy: Node3D, slot: int) -> Item:
 
 static func same_food(a: Item, b: Item) -> bool:
 	return a != null and b != null and a.item_name == b.item_name and a.get_meta("species", "") == b.get_meta("species", "")
+
+## Passing the reserved ingredient commits the exchange on the server.
+## A stack may still need a second pocket for the cooked unit.
+static func proxy_portion(proxy: Node3D, slot: int, reserved: Item = null) -> Item:
+	var raw := ingredient(proxy,slot)
+	var meal := recipe(raw)
+	if meal == null or (reserved != null and not same_food(raw,reserved)):
+		return null
+	var bag := PlayerController.proxy_inventory(proxy)
+	var accepted := slot < bag.items.size() and same_food(bag.items[slot],raw)
+	if accepted:
+		accepted = bag.receive_food(meal,bag.items[slot]) if reserved != null else bag.can_receive_food(meal,bag.items[slot])
+	if accepted and reserved != null:
+		proxy.set_meta("saved_inventory",bag.to_array())
+		# The owner may disconnect after the commit but before the receipt.
+		var extra: Dictionary = proxy.get_meta("saved_extra",{}).duplicate(true)
+		var stats: Dictionary = extra.get_or_add("stats_extra",{})
+		stats.hot_food_charges = maxi(int(stats.get("hot_food_charges",0)),HOT_CHARGES)
+		stats.hot_food_temp_bonus = SurvivalStats.HOT_FOOD_BONUS
+		proxy.set_meta("saved_extra",extra)
+		var held: int = proxy.get_meta("saved_held_idx",-1)
+		if raw.quantity == 1 and held >= slot:
+			proxy.set_meta("saved_held_idx",-1 if held == slot else held-1)
+			if held == slot:
+				proxy.set_meta("saved_held_item","")
+	bag.free()
+	return raw if accepted else null
 
 static func serve(actor: Node3D, food: Item, product: Item) -> bool:
 	var expected := recipe(food)

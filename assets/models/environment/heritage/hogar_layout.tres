@@ -1,0 +1,21 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/lots = {
+"Bed": [
+["Headboard", Vector3(-1.208,0.771,-0), Vector3(0.073,0.422,0.746)],
+["Mattress", Vector3(0,0.28,-0), Vector3(2.484,0.56,0.76)]
+],
+"Stove": [
+["Kettle", Vector3(-0.538,1.146,-0.11), Vector3(0.314,0.255,0.202)],
+["Oven", Vector3(0,0.51,-0), Vector3(1.49,1.02,0.452)]
+]
+}
+metadata/stock = {
+"Bed": [
+["Rest", "Rest", Vector3(0,0.568,-0), Vector3(0,0.01,1.04)]
+],
+"Stove": [
+["Pan", "Pan", Vector3(-0.106626,0.994554,0.0746144), Vector3(0,0,1.145)]
+]
+}

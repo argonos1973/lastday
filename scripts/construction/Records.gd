@@ -4,7 +4,7 @@ const Book = preload("res://scripts/construction/Catalog.gd")
 const Access = preload("res://scripts/construction/Access.gd")
 const SCHEMA := 1
 const PUBLIC := ["id","kind","serial","rev","base","level","side","pos","yaw","mask",
-	"hp","open","steel","mode","stock","carrier","door","fence","split","cargo","rack","wear"]
+	"hp","open","steel","mode","stock","carrier","door","fence","split","cargo","rack","wear","furnished"]
 
 static func visible(row: Dictionary, identity: String, base: Dictionary) -> Dictionary:
 	var out := {}
@@ -54,6 +54,8 @@ static func valid_request(req: Dictionary) -> bool:
 				if not req[k] is String or req[k].length()>4: return false
 			"side","level","turn","rev","peer":
 				if not req[k] is int or req[k]<0 or req[k]>2147483647: return false
+			"slot":
+				if req.op!="Cook" or not req[k] is int or req[k]<0 or req[k]>=256: return false
 			"point":
 				if not req[k] is Vector3 or not req[k].is_finite(): return false
 			_: return false
@@ -82,6 +84,8 @@ static func decode(raw, public := false) -> Dictionary:
 	if not row.get("pos") is Vector3 or not row.pos.is_finite() or row.pos.length_squared()>4e8:
 		return {}
 	if (k in ["Load","Key"]) != row.base.is_empty() or not stock_valid(row.get("spent",{}),true):
+		return {}
+	if row.has("furnished") and (k!="Floor" or not row.furnished is bool):
 		return {}
 	if k in Book.ROOTS and (row.base != row.id or not public and (not row.get("owner") is String or row.owner.is_empty() \
 			or not row.get("crew") is Array or not row.crew.all(func(id): return id is String and not id.is_empty()))):

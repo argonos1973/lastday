@@ -27,20 +27,13 @@ func run() -> void:
 	await _pass()
 	await _battery()
 	var state := JSON.parse_string(JSON.stringify(SaveGameHooks.collect_world_data(world))) as Dictionary
-	# Remaining sites: survey a real, solid exterior before collapsing it.
-	var count := 0
-	for id: String in damage._sites.keys():
-		if not damage._sites.has(id) or not damage._sites[id].root is Damage.Ruin:
-			continue
-		count += 1
-		if not damage.is_ruined(id):
-			_survey(id)
 	await physics_frame
 	await physics_frame
 	_check_ruins()
+	await _district_cycles()
 	if server:
 		check_presentation(world,"demolished")
-	print("RUINS lots=",count," shots=",shots," drops=",supplies.size()," nav=",world.bot_nav.get_class()," failures=",failures)
+	print("RUINS lots=",damage.map_lots().size()," shots=",shots," drops=",supplies.size()," nav=",world.bot_nav.get_class()," failures=",failures)
 	world.free()
 	await process_frame
 	if "--reload" in OS.get_cmdline_user_args():
@@ -108,6 +101,13 @@ func _pass() -> void:
 	print("CIMA simulated=100 nearest_m=",distance," median_us=",timings[50]," max_us=",timings.back())
 
 func _battery() -> void:
+	await _demolish("lince_guard_0",Vector3(-2404.37,96.24,-996.07),Vector3.FORWARD)
+	truck.position = Base.ORIGIN+Vector3.UP*90
+	air.position = Base.ORIGIN+Vector3.UP*120
+	damage.recover(damage._now()+86401.)
+	await physics_frame
+	check(not damage.is_ruined("lince_guard_0") and _supports("lince_guard_0").size()>=3,
+		"Shared guardhouse walls return before the next Lince engagement")
 	var control := Base.CONTROL
 	await _view("Lince",control+Vector3(24,15,-44),control+Vector3.UP*10)
 	for gun in [air,truck]:
@@ -115,16 +115,17 @@ func _battery() -> void:
 		var p := control+Vector3(.83 if gun==air else 2.45,17.44,-6.56)
 		await _fire(gun,control+Vector3(0,19 if gun==air else .02,-42),p)
 		check(damage.glazing.LinceControl.broken.size()==index and damage.marks.is_empty()
-			and damage._wear.get("LinceControl")==index*Damage.ROUND_DAMAGE,"Glass: one hole, one hit and no scar")
+			and not damage._wear.has("LinceControl"),"Glass: one hole without structural damage or scar")
 	await _view("Cristal",control+Vector3(5,18,-15),control+Vector3(.9,17,-6))
 	await _demolish("LinceControl",Vector3(-2516.79,105.35,-910.57),Vector3.FORWARD)
-	await _demolish("lince_guard_0",Vector3(-2404.37,96.24,-996.07),Vector3.FORWARD)
 	await _demolish("lince_bay_-36",Vector3(-2496.1,96.1,-919.28),Vector3.FORWARD)
 	check(not _ray(Base.ORIGIN+Vector3(0,2,54),Base.ORIGIN+Vector3(0,2,50)).is_empty()
 		and not _ray(Base.ORIGIN+Vector3(0,2,64),Base.ORIGIN+Vector3(0,2,58)).is_empty(),
 		"Neighbouring hangar and perimeter still solid on the same body")
-	await _fire(air,Vector3(24,28,646),Vector3(24,8,658.9))
-	check(damage._wear.get("city_02")==Damage.ROUND_DAMAGE,"Roof belongs to the same city lot")
+	var roof: Vector3 = damage._sites.city_02_roof.root.global_position
+	await _fire(air,roof+Vector3(0,19,-14),roof)
+	check(damage._wear.get("city_02_roof")==Damage.ROUND_DAMAGE and not damage._wear.has("city_02"),
+		"Roof is local and not a bearing wall")
 	await _demolish("city_02",Vector3(23.36,2.71,656.86),Vector3.FORWARD)
 	await _demolish("litoral_07",Vector3(20.46,1.58,625),Vector3.FORWARD)
 	await _demolish("clock_tower",Vector3(38.6,12.8,743.8),Vector3.FORWARD)
@@ -153,15 +154,19 @@ func _battery() -> void:
 		var p := glass.to_global(entry[1])
 		var from: Vector3 = p+glass.global_basis*entry[2]*12+Vector3.UP*(1.5 if entry[3]==air else -1.75)
 		await _fire(entry[3],from,p)
-		check(glass.broken.size()==1 and damage._wear.get(id)==Damage.ROUND_DAMAGE,"One structural glass hit: "+id)
+		check(glass.broken.size()==1 and not damage._wear.has(id),"Broken glazing without a column hit: "+id)
 
-func _fire(gun, at: Vector3, target: Vector3) -> void:
+func _fire(gun, at: Vector3, target: Vector3, from_breech := false) -> void:
 	air.occupant = 1 if gun==air else 0
 	truck.crew[Truck.GUNNER] = 1 if gun==truck else 0
 	var other = truck if gun==air else air
 	other.position = Base.ORIGIN+Vector3(0,120,0)
 	gun.position = at
 	gun.rotation.y = atan2(at.x-target.x,at.z-target.z)
+	if from_breech:
+		# Start the round on the ray we surveyed. The opposite hangar is
+		# only six metres away and must still intercept shots from inside it.
+		gun.position -= gun.global_basis*gun._breech(Vector2.ZERO)
 	var angles: Vector2 = gun._bearing(gun.to_local(target))
 	gun._fire_control(gun.SHOT_INTERVAL)
 	var before: int = gun.ammo
@@ -180,6 +185,8 @@ func _fire(gun, at: Vector3, target: Vector3) -> void:
 		if shot.is_queued_for_deletion():
 			break
 	check(before-gun.ammo==1 and contacts.size()==1,"Single contact at %s: %s"%[target,contacts])
+	if from_breech and not contacts.is_empty() and contacts[0][1].distance_to(target)>.08:
+		print("DIVERTED ",gun.boat_id," target=",target," contact=",contacts)
 	await process_frame
 	await physics_frame
 
@@ -187,13 +194,18 @@ func _demolish(id: String, point: Vector3, outside: Vector3) -> void:
 	var site: Node3D = damage._sites[id].root
 	var eye := point+outside*25+Vector3(8,5,0)
 	await _view(id+"-intact",eye,point)
-	var n := int(damage._wear.get(id,0.)/Damage.ROUND_DAMAGE)
-	var total := int(damage._sites[id].strength/Damage.ROUND_DAMAGE)
-	for i in range(n,total):
+	var n := damage.buildings.required(id)
+	var total := ceili(damage._sites[id].strength/Damage.ROUND_DAMAGE)
+	var contacts := _supports(id)
+	if contacts.size()<n:
+		check(false,"Not enough exposed supports: "+id)
+		return
+	for i in total:
 		var gun = air if i%2==0 else truck
-		await _fire(gun,point+outside*12+Vector3.UP*(3 if gun==air else 0),point)
+		var contact: Dictionary = contacts[i%n]
+		await _fire(gun,contact.start,contact.position,true)
 		if i<total-1 and damage._wear.get(id)!=(i+1)*Damage.ROUND_DAMAGE:
-			check(false,"%s wrong damage after shot %d: %s"%[id,i+1,damage.save_state().wear])
+			check(false,"%s wrong damage after shot %d at %s: %s"%[id,i+1,contact.position,damage.save_state().wear])
 			return
 	check(damage.is_ruined(id) and not damage.marks.any(func(m): return m[5]==id),
 		"Complete collapse without suspended scars: "+id)
@@ -204,23 +216,96 @@ func _demolish(id: String, point: Vector3, outside: Vector3) -> void:
 func _ray(a: Vector3, b: Vector3) -> Dictionary:
 	return world.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,MASK))
 
-func _survey(id: String) -> void:
+func _supports(id: String) -> Array:
 	var lot: Damage.Ruin = damage._sites[id].root
-	for direction: Vector3 in [Vector3.BACK,Vector3.RIGHT,Vector3.FORWARD,Vector3.LEFT]:
-		for height: float in [2.7,1.8,4.1,6.3]:
-			var side := direction.cross(Vector3.UP)
-			var target := Vector3.UP*height+side*lot.bounds.size*.23
-			var hit := _ray(lot.to_global(target+direction*(lot.bounds.size*.5+Vector3.ONE*2)),lot.to_global(target))
-			if hit.is_empty() or hit.collider is WindowGlass or damage._site_of(hit.collider,hit.position,hit.normal)!=id:
+	var supports := {}
+	for direction: Vector3 in [Vector3.FORWARD,Vector3.RIGHT,Vector3.BACK,Vector3.LEFT]:
+		for height: float in [2.71,1.4,3.75,.75,5.8,8.,11.,15.,24.,39.,51.]:
+			if height>=lot.bounds.end.y:
 				continue
-			for i in 20:
-				damage.strike(hit.collider,hit.position,hit.normal)
-				if damage.is_ruined(id):
-					return
-			break
-	check(false,"No destructible exterior: "+id)
+			for offset: float in [.22,0.,-.22,.36,-.36,.12,-.12,.44,-.44]:
+				var target := Vector3.UP*height+direction.cross(Vector3.UP)*lot.bounds.size*offset
+				var start := lot.to_global(target+direction*(lot.bounds.size*.5+Vector3.ONE*2))
+				var hit := _ray(start,lot.to_global(target))
+				if hit.is_empty() or hit.collider is WindowGlass or damage._site_of(hit.collider,hit.position,hit.normal)!=id \
+						or not damage._bearing_hit(lot,hit.collider,hit.position,hit.normal):
+					continue
+				hit.start = start
+				supports.get_or_add(Damage.Buildings.support(lot,hit.position),hit)
+				if supports.size()>=damage.buildings.required(id):
+					return supports.values()
+	return supports.values()
 
-func _check_ruins() -> void:
+func _survey(id: String, allowed: bool) -> void:
+	for hit in _supports(id):
+		for i in 16:
+			damage.strike(hit.collider,hit.position,hit.normal)
+			if damage.is_ruined(id):
+				break
+		if damage.is_ruined(id):
+			break
+	check(damage.is_ruined(id)==allowed and (allowed or damage._wear.get(id,0)>=damage._sites[id].strength),
+		"District protection at "+id+" allowed="+str(allowed))
+
+func _district_cycles() -> void:
+	# Inspect every address, in waves small enough to respect the live quotas.
+	var visited := {}
+	var rules := damage.buildings
+	var groups := Damage.Buildings.DISTRICTS
+	check(damage.map_lots().size()==107 and rules.districts.size()==107,"Complete fixed survey")
+	air.position = Base.ORIGIN+Vector3.UP*120
+	truck.position = Base.ORIGIN+Vector3.UP*90
+	world.player.position = Vector3(100,0,3200)
+	damage.recover(damage._now()+86401.)
+	await physics_frame
+	var shelves := {}
+	for item in world._dropped_items:
+		if item.get("static_loot",false) and world.world_actions_by_id.has(item.id):
+			shelves[item.id] = world.world_actions_by_id[item.id].global_position
+	var wave := 0
+	while visited.size()<rules.districts.size():
+		var first := visited.size()
+		for district in groups:
+			var lots: Array = groups[district]
+			var cap := floori(lots.size()*.25)
+			var start := wave*cap
+			if start>=lots.size():
+				continue
+			for id in lots.slice(start,start+cap):
+				_survey(id,true)
+				visited[id] = true
+			if start+cap<lots.size():
+				_survey(lots[start+cap],false)
+		if visited.size()==first:
+			check(false,"No progress testing the district limits")
+			return
+		await physics_frame
+		await physics_frame
+		_check_ruins(false)
+		world.player.position = Vector3(100,0,3200)
+		var now := damage._now()
+		damage.recover(now+21601.)
+		await physics_frame
+		check(damage.buildings.stages.size()==visited.size()-first,"All worksites reached a safe phase")
+		damage.recover(now+64801.)
+		await physics_frame
+		damage.recover(now+86401.)
+		await physics_frame
+		await physics_frame
+		check(damage.ruined.is_empty() and damage.buildings.repairs.is_empty() and world._ruin_passages.is_empty(),
+			"Clean district after recovery: "+str(damage.buildings.repairs.keys()))
+		print("DISTRICTS wave=",wave+1," restored=",visited.size()," failures=",failures)
+		wave += 1
+	var returned := 0
+	for id in supplies:
+		if shelves.has(id):
+			var item = world.world_actions_by_id.get(id)
+			check(is_instance_valid(item) and item.global_position.distance_to(shelves[id])<.01,
+				"Unclaimed supply back in its original slot: "+id)
+			returned += 1
+	print("RETURNED ",returned," original slots")
+
+func _check_ruins(battery := true) -> void:
 	var occupied := {}
 	for lot in damage._ruins:
 		var id := str(lot.name)
@@ -230,7 +315,7 @@ func _check_ruins() -> void:
 			var p: Vector3 = world.wildlife_blockers[idx].pos
 			check(idx not in world.bot_blocker_indices_at(p),"Stale obstacle "+id)
 		if camera:
-			check(world.has_node("Ruin_"+id+"/Debris"),"Missing visible debris "+id)
+			check(lot._ruin.is_visible_in_tree() if lot._village else world.has_node("Ruin_"+id+"/Debris"),"Missing visible debris "+id)
 			if id.begins_with("CoastTower_"):
 				check(not world.has_node(id) and not world.has_node(id+"Net"),"Floating coast tower "+id)
 	if damage.is_ruined("city_watch"):
@@ -239,8 +324,9 @@ func _check_ruins() -> void:
 	if damage.is_ruined("summit_watch"):
 		check(not world.has_node("SummitMilitaryWatchTower") and not world.has_node("SummitMilitaryWatchTowerCamoNet")
 			and not manager._bot_overwatch_post("summit").is_finite(),"No summit watch post or hanging net")
-	check(not manager._is_in_any_building_3d(Vector3(25,.1,663)) and not manager._is_in_clock_tower(manager.CT_ORIGIN)
-		and not manager._is_in_any_building_3d(Base.CONTROL+Vector3.UP*16),"Obsolete bot route")
+	if battery:
+		check(not manager._is_in_any_building_3d(Vector3(25,.1,663)) and not manager._is_in_clock_tower(manager.CT_ORIGIN)
+			and not manager._is_in_any_building_3d(Base.CONTROL+Vector3.UP*16),"Obsolete bot route")
 	var eyes := Camera3D.new()
 	var aim := InteractionRaycast.new()
 	aim.interaction_distance = GameConst.INTERACTION_DISTANCE
@@ -262,12 +348,14 @@ func _check_ruins() -> void:
 		check(not occupied.has(cell),"Stacked loot: "+drop.id)
 		occupied[cell] = drop.id
 		check(_reachable(action,eyes,aim),"No clear approach for "+drop.id)
-		if supplies.has(drop.id):
+		if battery and supplies.has(drop.id):
 			check(pos.distance_to(supplies[drop.id])<.01,"Shifted after reload: "+drop.id)
-		supplies[drop.id] = pos
+		if not supplies.has(drop.id):
+			supplies[drop.id] = pos
 	eyes.free()
 	aim.free()
-	check(supplies.has_all(["summit_comms_top_m4","frontier_lince_control"]),"Upper-floor supplies still present")
+	if battery:
+		check(supplies.has_all(["summit_comms_top_m4","frontier_lince_control"]),"Upper-floor supplies still present")
 
 func _reachable(action: WorldAction, eyes: Camera3D, aim: InteractionRaycast) -> bool:
 	var at := action.global_position

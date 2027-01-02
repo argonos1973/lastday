@@ -78,6 +78,7 @@ func check_presentation(world: World, phase: String) -> void:
 			cached.append(path)
 	for file in ["assets/models/props/rowboat_animated.glb", "assets/models/props/sloop_details.glb",
 			"assets/models/environment/heritage/brechas.glb", "assets/models/environment/heritage/breach_skins.res",
+			"assets/models/environment/heritage/reparacion.glb",
 			"scripts/DemolitionFX.gd", "scripts/CannonImpactFX.gd", "scripts/ShipwreckFX.gd",
 			"shaders/falling_masonry.gdshader", "shaders/battle_smoke.gdshader",
 			"assets/models/props/cruiser_details.glb", "assets/models/props/sloop_deckhouse.glb",
@@ -88,6 +89,8 @@ func check_presentation(world: World, phase: String) -> void:
 			"assets/models/props/cessna_172.glb", "assets/models/props/camo_cessna.glb", "assets/audio/cessna_engine.wav",
 			"scripts/CessnaGear.gd", "assets/models/props/wreck_cessna.glb",
 			"scripts/construction/Placement.gd", "scripts/construction/View.gd", "assets/models/environment/heritage/construccion.glb",
+			"assets/audio/construction/axe.wav", "assets/audio/construction/handsaw.wav",
+			"assets/audio/construction/hammer.wav", "assets/audio/construction/fittings.wav",
 			"scripts/RowboatWake.gd", "assets/audio/sailing/hull_rush_loop.wav",
 			"assets/models/props/vega.glb", "assets/models/props/senda.glb", "assets/models/props/jeep.glb",
 			"assets/models/environment/frontier_works.glb",

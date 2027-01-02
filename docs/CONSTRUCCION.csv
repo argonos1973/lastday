@@ -13,6 +13,8 @@ Catálogo;;;Fence;Empalizada de tablas;Palisade panel;;;;14;0;16;0;0;0;0;56;0;0;
 Catálogo;;;Gate;Convertir en portón;Convert to double gate;;;;16;0;2;0;0;0;0;24;6;0;0;0;540;;;;;;;;;
 Catálogo;;;Bench;Banco de aserrado;Saw bench;;;;14;2;4;0;0;0;0;24;2;0;0;0;;;;;;;;;;
 Catálogo;;;Crate;Arcón de madera;Wooden chest;;;;12;0;4;0;0;0;0;18;2;0;0;0;;;;;;;;;;
+Catálogo;;;Bed;Cama del Aurora;Aurora bed;;;;10;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Incluida al completar la casa. 10 s solo para montarla después con herramienta. F para dormir, D para levantarte.
+Catálogo;;;Stove;Cocina del Aurora;Aurora galley;;;;12;0;0;0;0;0;0;0;0;0;0;0;;;;;;;;;;Incluida al completar la casa. 12 s solo para montarla después con herramienta. C o F cocina una ración en 10 s. K cancela.
 Catálogo;;;Foot;Cimiento de piedra;Stone footings;;;1;16;0;0;0;4;2;0;0;1;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
 Catálogo;;;Extend;Ampliar un vano;Extend one bay;;;1;12;0;0;0;4;2;0;0;1;0;0;0;;;;;;;;;;Precio por apoyo nuevo. Tiempo por orden.
 Catálogo;;;Floor;Suelo y viguetas;Joists and floor;;;;22;7;20;0;0;0;0;160;4;0;0;0;;;;;;;;;;

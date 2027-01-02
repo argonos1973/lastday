@@ -997,6 +997,8 @@ func network_drink(world, actor, bottle, location: String) -> void:
 func cruiser_network_actions(world, boat, actor, server: bool, counts: Dictionary) -> void:
 	var net = world.net
 	var day := DayNightCycle.new()
+	# Start both peers at noon, then change only the server's clock.
+	day.fixed_time = true
 	world.day_cycle = day
 	world.add_child(day)
 	day.set_process(false)

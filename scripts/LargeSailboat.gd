@@ -94,17 +94,6 @@ const CABIN_SOLE := .60
 const COCKPIT_SOLE := .68
 const BUNK_POS := [Vector3(-.69, 1.25, 4.0), Vector3(.69, 1.25, 4.0)]
 const GALLEY_POS := Vector3(-.68792, 1.80552, 1.84384)
-# Local joint offsets (degrees) on the curled sleep key. The V-berths
-# narrow at the mast: tuck the legs back and rest the forearm by the face.
-const BERTH_CURL := {
-	"Hips": Vector3(9.7, 3.6, -7.3), "Head": Vector3(2.3, 5.2, 5.8),
-	"LeftArm": Vector3(-5.7, -22.3, -44.3), "LeftForeArm": Vector3(8.7, 52.8, 62.2),
-	"LeftHand": Vector3(-26.4, 14.8, -38.9), "RightArm": Vector3(-7.6, 2.8, -1.7),
-	"RightForeArm": Vector3(-1.9, 16.1, .8), "RightHand": Vector3(16.7, 4.0, -44.7),
-	"LeftUpLeg": Vector3(-6.4, 2.5, 8.4), "LeftLeg": Vector3(-66.3, -17.8, 11.9),
-	"LeftFoot": Vector3(-1.6, -2.2, -3.0), "RightUpLeg": Vector3(-6.1, 7.6, 2.1),
-	"RightLeg": Vector3(-9.9, -.8, .9), "RightFoot": Vector3(-23.9, -.2, -1.6),
-}
 const ROD_SOCKET := Vector3(-.87, 1.74, -5.80)
 const ROD_TIP := Vector3(-.61, 2.14, -1.70)
 const TROLL_SECONDS := PlayerController.FISHING_IDLE_DURATION + 2.0
@@ -484,7 +473,7 @@ func rider_pose(actor: Node) -> Dictionary:
 	if sleepers.has(id):
 		var side := signf(pose.seat.origin.x)
 		pose["bunk"] = true
-		pose["bunk_curl"] = BERTH_CURL
+		pose["bunk_curl"] = PlayerController.BERTH_CURL
 		pose["bunk_eye"] = Vector3(-side * .53, 2.64, 3.84)
 		pose["bunk_focus"] = Vector3(side * .89, 1.33, 3.92)
 	elif actor == passenger:

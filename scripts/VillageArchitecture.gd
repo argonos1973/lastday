@@ -21,6 +21,8 @@ class Lot:
 	var windows: Array[AABB] = []
 	var wall: Array[CollisionShape3D] = []
 	var panels := {}
+	var roof: CollisionShape3D
+	var tiles: MeshInstance3D
 
 static func fences(world, collision_only: bool) -> void:
 	for part: String in FENCES:
@@ -146,13 +148,15 @@ static func install(world, origin: Vector3, label: String, id: String, collision
 		var body: StaticBody3D = world._create_invisible_collision_box(label + " " + key, bottom, size, 4 if key == "RoofCollision" else 1)
 		if key in ["Left S0", "Left S1"]:
 			lot.wall.append(body.get_child(0))
+		elif key == "RoofCollision":
+			lot.roof = body.get_child(0)
 	world._house_chimneys.append({"bounds": footprint, "top": outlet})
 	var trim: MeshInstance3D
 	if not collision_only:
 		var shell := Art.place(world, "caserio", "Casa" + number, origin, 0, label + " Shell")
 		_finish_floor(shell, id, footprint.size)
 		lot.panels["Casa" + number] = shell
-		Art.place(world, "caserio", "Techo" + number, origin, 0, label + " Roof")
+		lot.tiles = Art.place(world, "caserio", "Techo" + number, origin, 0, label + " Roof")
 		trim = Art.place(world, "caserio", "Carpinteria" + number, origin, 100, label + " Joinery")
 		lot.panels["Interior" + number] = Art.place(world, "caserio", "Interior" + number, origin, 65, label + " InteriorFinish")
 		lot.panels["Enseres" + number] = Art.place(world, "caserio", "Enseres" + number, origin, 46, label + " Dressing")

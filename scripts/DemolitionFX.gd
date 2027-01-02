@@ -95,6 +95,19 @@ func extinguish(id: String) -> void:
 			_sources[id].column.queue_free()
 		_sources.erase(id)
 
+func thin(id: String) -> void:
+	extinguish(id)
+	var field := get_node_or_null("Debris_"+id)
+	if field:
+		for batch: MultiMeshInstance3D in field.get_children():
+			batch.multimesh.visible_instance_count = ceili(batch.multimesh.instance_count*.33)
+
+func clear_site(id: String) -> void:
+	extinguish(id)
+	var field := get_node_or_null("Debris_"+id)
+	if field:
+		field.free()
+
 func _select() -> void:
 	var eye := get_viewport().get_camera_3d()
 	var ids := _sources.keys()

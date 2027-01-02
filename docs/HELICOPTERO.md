@@ -114,7 +114,8 @@ del ET-071.
   pulsado. Es opcional. Al soltarlo recuperas la vista anterior.
 - **Rearme:** aterriza a menos de 5 m del centro de cualquiera de las cuatro
   plataformas de Lince. Permanece al mando sin disparar durante 5 segundos
-  para recuperar los 120 proyectiles. Repostar en otro lugar no repone munici&oacute;n.
+  para cargar hasta 120 proyectiles, seg&uacute;n las existencias de la base.
+  Repostar en otro lugar no repone munici&oacute;n.
 
 El servidor simula la trayectoria de cada proyectil, con ca&iacute;da y
 resistencia del aire. La comprobaci&oacute;n empieza dentro del ca&ntilde;&oacute;n:
@@ -171,11 +172,21 @@ de Los Llanos `(-1440,2376)`, no los helipuertos.
   si hay sitio.
 - **1** mira por el ca&ntilde;&oacute;n y **6** desde fuera. Apunta con el
   rat&oacute;n, dispara con el bot&oacute;n izquierdo y usa el derecho para
-  acercar la mira. Para rearmar, aparca en una estaci&oacute;n de combustible
-  y espera cinco segundos en la torreta sin disparar. Caben 120 proyectiles.
+  acercar la mira. Para rearmar, aparca en el surtidor **FUEL de Lince o
+  La Vega** y espera cinco segundos en la torreta sin disparar. Los otros
+  siete surtidores solo dan combustible.
 - Los bots pueden conducir un Humvee libre. Por ejemplo, salen de Lince,
   aparcan en la explanada de la mina, contin&uacute;an a pie y regresan.
   No toman un veh&iacute;culo con pasajeros, aunque el volante est&eacute; libre.
+
+### Reserva de munici&oacute;n
+
+El taller y las cuatro plataformas de **Lince** comparten 120 proyectiles
+entre todos los Apache y Humvees. **La Vega** tiene otros 120 para los
+Humvees. El indicador **BASE** muestra lo que queda en el dep&oacute;sito,
+no lo que llevas cargado. Si te faltan 78 y hay 42, recibes 42.
+La primera retirada inicia el plazo de **24 horas reales**. Se repone
+hasta 120, sin acumular d&iacute;as. Reiniciar el servidor no rellena la base.
 
 ## Impactos y camuflaje
 
@@ -198,6 +209,8 @@ Apunta al casco, a la cabina o al aparejo de un velero. Si el proyectil
 cae al agua, la salpicadura no da&ntilde;a los barcos cercanos. Consulta
 [Naufragios](VELERO.md#naufragios) para la tripulaci&oacute;n y el remolque.
 
+### Edificios y reparaciones
+
 Para abrir una **brecha** con el Apache o la torreta del Humvee, mira
 el edificio desde la puerta principal y ve al lateral izquierdo. Apunta
 al centro del tramo de muro de la planta baja, a la altura del pecho.
@@ -205,22 +218,67 @@ Concentra **tres impactos** en una de las 12 casas o **cuatro** en uno de
 los 16 bloques de dos plantas de Ciudad. Puedes pasar entre los escombros
 sin abrir la puerta. En esos bloques, tres impactos en el tramo junto a la
 ventana del piso superior abren una segunda brecha, independiente de la
-primera. Para terminar de derribarlo, apunta a una parte que siga en pie:
-el siguiente proyectil puede atravesar el hueco.
+primera. El siguiente proyectil puede atravesar el hueco y alcanzar a
+quien est&eacute; dentro. Si golpea la pared del fondo por esa misma
+brecha, deja una marca pero no debilita un segundo apoyo.
 
-Los impactos de ambos ca&ntilde;ones se suman en cada edificio, incluidos
-los que rompen un cristal o abren una brecha. Una casa del pueblo cae con
-**6 impactos** en total, un bloque de dos plantas de Ciudad con **8**,
-la comisar&iacute;a con **9** y la torre de comunicaciones de Cima con **10**.
-Tambi&eacute;n pueden caer hangares, graneros, refugios, el faro y los
-cinco edificios de Las Tejeras.
+Ambos ca&ntilde;ones da&ntilde;an la misma estructura. **Cambia de fachada**:
+golpear dos alturas del mismo apoyo no equivale a romper dos apoyos.
+Los cristales se rompen con armas normales. El cristal, los tabiques y el
+tejado no suman impactos a los apoyos. En los bloques de Ciudad hacen falta
+dos impactos de ca&ntilde;&oacute;n para abrir un tabique y tres para abrir
+el tejado. En las casas tambi&eacute;n se puede abrir el tejado con tres.
+
+| Ejemplo | Impactos de ca&ntilde;&oacute;n repartidos entre apoyos |
+| --- | --- |
+| Casa del pueblo | 3 + 3 |
+| Bloque de dos plantas de Ciudad | 3 + 3 + 2 |
+| Comisar&iacute;a mar&iacute;tima | 3 + 3 + 3 |
+| Torre de comunicaciones de Cima | 4 + 3 + 3 |
+
+En cada una de las 12 zonas puede estar derrumbado hasta el **25 %** de
+sus edificios fijos, redondeando hacia abajo: 1 de 5 en Las Tejeras,
+5 de 20 en Ciudad. La obra cuenta hasta que termina. Con el cupo lleno
+a&uacute;n puedes romper cristales, abrir brechas y combatir.
 
 El polvo puede ocultarte de los bots pero no detiene los disparos.
 Cuando ceda el tejado, busca en el suelo el equipo de las plantas altas.
 Los muros que quedan en pie sirven de cobertura. Los ladrillos, piedras
 y tablones sueltos no frenan los coches. Se quedan donde caen aunque se
 apague el fuego o vuelvas a entrar, igual que las marcas, los cristales
-rotos y el da&ntilde;o parcial.
+rotos y el da&ntilde;o parcial, hasta que se repare esa parte.
+
+| Parte afectada | Tiempo real desde el &uacute;ltimo da&ntilde;o a esa parte |
+| --- | --- |
+| Cristales del edificio | 1 h |
+| Marcas y desgaste sin rotura | 2 h |
+| Brecha o tabique de planta baja | 4 h |
+| Planta superior o tejado | 6 h |
+| Casa derrumbada | 12 h |
+| Edificio grande o instalaci&oacute;n militar | 24 h |
+
+El servidor conserva los plazos aunque se reinicie. En una casa de 12 h
+ver&aacute;s **ruinas** al principio, **desescombro** a las 3 h,
+**andamios** a las 6 h y **cubierta** a las 9 h. A las 12 h vuelve el
+edificio original con sus interiores, puertas y ventanas. En los de 24 h
+los pasos son a las 6, 12, 18 y 24 h.
+
+Si hay jugadores a 150 m o menos, ocupantes dentro (incluso dormidos
+o desconectados), un bot o veh&iacute;culo en peligro de quedar atrapado
+o combate en los &uacute;ltimos 10 minutos, la obra espera. El reloj no
+se reinicia. Tampoco se levantan muros sobre un refugio, una hoguera,
+un cultivo o una obra del jugador. Al despejarse el lugar se aplica la
+fase que corresponda.
+Busca los objetos abandonados en el borde de la obra. Solo vuelven al
+estante las provisiones **sin recoger**. La obra no repone el bot&iacute;n
+ni repara las [construcciones de jugadores](CONSTRUCCION.md).
+
+En el mapa de pared (**F**, rueda para ampliar) y en el monitor web:
+verde = intacto, amarillo = da&ntilde;ado, naranja = destrucci&oacute;n
+parcial, rojo = derrumbado, azul = en reconstrucci&oacute;n. Al ampliar,
+el n&uacute;mero azul indica 1 desescombro, 2 andamios o 3 cubierta.
+
+### Camuflaje
 
 Para ocultar un veh&iacute;culo, det&eacute;n el coche o aterriza,
 baja con toda la tripulaci&oacute;n y espera a que se pare el motor.
@@ -542,7 +600,14 @@ con `--cook` y otro con `--shooter`. Repite con `--websocket` en los cuatro.
 ca&ntilde;ones en el mapa completo. Usa `-- --reload` para comprobar la
 carga desde JSON, `-- --fallback-nav` para la ruta sin extensi&oacute;n
 nativa o `-- --preview-output=<directorio>` con un renderizador para ver
-los impactos. `GlassNetworkRegression` compara las brechas, los derrumbes,
+los impactos. `BuildingRecoveryRegression` prueba los plazos con el reloj
+adelantado, la seguridad, el cupo y los dos dep&oacute;sitos. Repite con
+`-- --fallback-nav` y con renderizador para ver las fases. Los modelos de obra
+se exportan juntos desde `tools/blender/sources/heritage/reparacion.blend`
+con `tools/blender/export_heritage.py`. El servidor solo usa el plano de
+colisiones. `RefugeMapRegression -- --conditions --preview-output=<directorio>`
+genera las vistas y `status.json`; usa su ruta en `BUILDING_STATUS` para
+`BotPlanMonitorBrowser.cjs --map-only`. `GlassNetworkRegression` compara las brechas, los derrumbes,
 los escombros y la posici&oacute;n del equipo al reconectar por ENet y,
 con `-- --websocket`, por WebSocket. `RubbleRegression` compara cada pieza
 dibujada antes y despu&eacute;s de cargar un guardado a mitad del derrumbe

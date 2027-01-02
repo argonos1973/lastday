@@ -62,8 +62,7 @@ func install(world, server: bool) -> void:
 		_rooms[body] = lot.room
 		body.set_meta(&"war_bounds",lot.room)
 		body.set_meta(&"war_reach",maxf(lot.room.size.x,lot.room.size.z)*.5)
-		world.war_damage.register(id,body,lot.strength,
-			_collapse.bind(body,lot.debris,first,end,intact,ruin),[intact] if intact else [])
+		world.war_damage.village(id,key,body,range(first,end),_rooms,intact,ruin)
 	Supplies.hand_pump(world,server,"tejeras",CENTER+lots.Plaza.pump,"south_pump_")
 	world._create_fruit_tree(CENTER+lots.Plaza.fig,1,true)
 	world._create_fruit_tree(CENTER+lots.Plaza.orange,0,true)
@@ -73,26 +72,6 @@ func _walls(body: StaticBody3D, boxes: Array) -> void:
 	for box: Array in boxes:
 		var rotation: Vector3 = box[2]
 		Sites.solid(body,box[0],box[1],rotation.y,rotation.z,rotation.x)
-
-func _collapse(_live: bool, body: StaticBody3D, debris: Array, first: int, end: int,
-		intact: Node3D, ruin: Node3D) -> void:
-	var world := body.get_parent()
-	_rooms.erase(body)
-	body.remove_meta(&"war_site")
-	if intact != null:
-		intact.hide()
-		ruin.show()
-	for child in body.get_children():
-		if child is BedInteractable:
-			var actor = world.player
-			if is_instance_valid(actor) and actor.get("is_sleeping_on_bed") and actor.global_position.distance_to(child.bed_position)<.2:
-				actor.stop_sleep()
-		child.queue_free()
-	for idx in range(first,end):
-		world._index_wildlife_blocker(idx,false)
-	_walls(body,debris)
-	if world.south_nav != null:
-		world.south_nav.refresh_tejeras()
 
 func _lanterns(parent: Node3D, sockets: Array, clock: DayNightCycle) -> void:
 	var lights := Lights.new()

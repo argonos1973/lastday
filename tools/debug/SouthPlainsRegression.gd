@@ -386,8 +386,17 @@ func _village(world: World) -> void:
 		check(damage.marks.size()==1 and not damage.is_ruined(id),"First impact scars "+id)
 		for i in 16:
 			damage.strike(house,hit.position,hit.normal)
-			if damage.is_ruined(id):
-				break
+		check(not damage.is_ruined(id),"Concentrated fire only ruins one support: "+id)
+		for side in [Vector3.RIGHT,Vector3.LEFT]:
+			var flank := space.intersect_ray(PhysicsRayQueryParameters3D.create(house.to_global(
+				Vector3(0,1.4,0)+side*13),house.to_global(Vector3(0,1.4,0)),1))
+			if flank.get("collider")!=house:
+				continue
+			for i in 6:
+				damage.strike(house,flank.position,flank.normal)
+				if damage.is_ruined(id):
+					break
+			if damage.is_ruined(id): break
 		await physics_frame
 		await physics_frame
 		check(damage.is_ruined(id) and damage.marks.is_empty() and not world._is_player_in_house(house.position)
@@ -396,9 +405,19 @@ func _village(world: World) -> void:
 		for kind in ["ration","bottle","matches"]:
 			var item: WorldAction = world.world_actions_by_id[id+"_"+kind]
 			check(not world.is_bot_blocked_at(item.position,.42),"Supplies clear of debris: "+str(item.name)+" "+id)
-		await _check_bot_travel(world,center,loot,id+"_ruin",450)
+		await _check_bot_travel(world,center,world.world_actions_by_id[id+"_ration"].position,id+"_ruin",450)
+		if key=="Botica":
+			damage.wear("tejeras_olmo",500.)
+			check(not damage.is_ruined("tejeras_olmo") and damage.ruined.size()==1,"No second simultaneous Tejeras ruin")
+		damage.recover(damage._now()+86401.)
+		await physics_frame
+		await physics_frame
+		check(not damage.is_ruined(id) and space.intersect_ray(ceiling).get("collider")==house
+			and space.intersect_ray(ray).get("collider")==house and world._is_player_in_house(house.position)
+			and world.world_actions_by_id[id+"_ration"].position.distance_to(loot)<.01,"Restored lot: "+id)
+		await _check_bot_travel(world,center,loot,id+"_restored",450)
 	await _check_bot_travel(world,water,quay,"tejeras_return_salinas",21000)
-	check(damage.ruined.size()==5,"Five independent collapses")
+	check(damage.ruined.is_empty() and damage.buildings.repairs.is_empty(),"Five independent cycles")
 
 func _travel(world: World) -> void:
 	var farm := Vector3(73,0,819)

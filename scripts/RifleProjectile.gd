@@ -43,6 +43,8 @@ func _physics_process(delta: float) -> void:
 	_p_ray = 0; _p_props = 0; _p_cap = 0; _p_water = 0; _p_steps = 0
 	var space := get_world_3d().direct_space_state
 	var world := get_parent() if get_parent().has_method("get_river_depth_at") else get_tree().current_scene
+	if traveled==0 and firearm and break_glass and world and is_instance_valid(world.get("war_damage")):
+		world.war_damage.combat_at(global_position)
 	var has_distant_props := world != null and world.has_method("raycast_distant_props")
 	var has_water := world != null and world.has_method("get_river_surface_y_at") and world.has_method("get_river_depth_at")
 	var custom_splash := water_impact.has_connections()
@@ -83,6 +85,8 @@ func _physics_process(delta: float) -> void:
 		if _prof: var _n3 := Time.get_ticks_usec(); _p_cap += _n3 - _pt; _pt = _n3
 		var touches_proxy := not cap.is_empty() and (hit.is_empty() or global_position.distance_to(cap.position) < global_position.distance_to(hit.position))
 		if touches_proxy:
+			if firearm and break_glass and world and is_instance_valid(world.get("war_damage")):
+				world.war_damage.combat_at(cap.position)
 			end = cap.position
 		if has_water:
 			var surface_y: float = world.get_river_surface_y_at(end)
@@ -113,6 +117,8 @@ func _physics_process(delta: float) -> void:
 			return
 		if not hit.is_empty():
 			traveled += global_position.distance_to(hit.position)
+			if firearm and break_glass and world and is_instance_valid(world.get("war_damage")):
+				world.war_damage.combat_at(hit.position)
 			if _prof: _prof_flush(); _pt = Time.get_ticks_usec()
 			# Only after resolving nearer water, trees and survivor capsules.
 			if break_glass and not hit.get("panel",false):

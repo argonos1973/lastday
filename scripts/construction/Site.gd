@@ -9,6 +9,7 @@ const Rules = preload("res://scripts/construction/Rules.gd")
 const Supplies = preload("res://scripts/construction/Supplies.gd")
 const Work = preload("res://scripts/construction/Work.gd")
 const Obstacles = preload("res://scripts/construction/Obstacles.gd")
+const Galley = preload("res://scripts/Galley.gd")
 const Lang = preload("res://scripts/GameLang.gd")
 var world
 var networked := false
@@ -21,6 +22,8 @@ var bodies := {}
 var slots := {}
 var bases := {}
 var chests := {}
+var pans := {}
+var _ingredient: Item
 var rules: Rules
 var supplies: Supplies
 var work: Work
@@ -34,6 +37,7 @@ var _tickets := {}
 var _local_ticket := 0
 var _pending := 0
 var _working := false
+var _cancelling := false
 var _inventory_locked := false
 var _preserved := {}
 var _last_revision := -1
@@ -44,13 +48,15 @@ func _ready() -> void:
 	world = get_parent()
 	networked = SaveGameHooks.is_multiplayer_world(world)
 	authority = not networked or world.net.is_host
-	rendered = not (world.net != null and world.net.is_dedicated_server) and DisplayServer.get_name()!="headless"
+	rendered = not OS.has_feature("dedicated_server") and DisplayServer.get_name()!="headless" \
+		and not (world.net != null and world.net.is_dedicated_server)
 	rules = Rules.new(self)
 	supplies = Supplies.new(self)
 	work = Work.new(self)
 	access = Access.new(self)
 	if rendered:
 		view = load("res://scripts/construction/View.gd").new()
+		add_child(view)
 	set_physics_process(authority)
 	if not authority:
 		if not world.net.is_connected:
@@ -164,6 +170,11 @@ func _apply(part: Dictionary, live: bool) -> void:
 	body.setup(self,part,previous,live)
 	bodies[id] = body
 	obstacles.replace(body)
+	if part.kind=="Bed" and is_instance_valid(world.player):
+		# The inventory restore can precede the construction snapshot.
+		var actor = world.player
+		if actor.is_sleeping_on_bed and actor.global_position.distance_squared_to(Book.anchor(part))<.01:
+			actor.fit_house_bed(body.get_node("BedInteractable"))
 	if part.kind in ["Ladder","Hatch"]:
 		_ladder(part.base,part.level)
 
@@ -183,6 +194,8 @@ func erase(id: String) -> void:
 	if not rows.has(id):
 		return
 	var part: Dictionary = rows[id]
+	if pans.has(id):
+		_pan(id,0,false)
 	if authority:
 		revision += 1
 		_changes[id] = true
@@ -244,13 +257,14 @@ func _restore(data: Dictionary) -> bool:
 	for bank in data.banks:
 		if not bank is String or not Records.number(data.banks[bank]) or data.banks[bank]<0:
 			return false
+	for peer in work.jobs.keys():
+		work.cancel(peer)
+	work.settling.clear()
 	for id in rows.keys():
 		erase(id)
 	_changes.clear()
 	_preserved.clear()
 	supplies.hauling.clear()
-	work.jobs.clear()
-	work.reserved.clear()
 	revision = int(data.revision)
 	serial = int(data.serial)
 	supplies.banks = data.banks.duplicate()
@@ -322,6 +336,7 @@ func death(actor: Node3D) -> void:
 func forget(peer: int) -> void:
 	_listeners.erase(peer)
 	_tickets.erase(peer)
+	work.settling.erase(peer)
 	work.cancel(peer,false)
 	if supplies.hauling.has(peer):
 		supplies.park(peer)
@@ -353,6 +368,11 @@ func _send_full(peer: int) -> void:
 	if world._peer_can_receive(peer):
 		_lock_key.rpc_id(peer,access.public_key())
 		_broadcast(peer,rows.keys(),true)
+		for id in pans:
+			sync_pan(id,pans[id].cook,pans[id].fish,peer)
+		for worker in work.jobs:
+			if not work.jobs[worker].cue.is_empty():
+				sync_tool(worker,peer)
 
 @rpc("authority","reliable")
 func _lock_key(pem: String) -> void:
@@ -375,6 +395,8 @@ func _update(version: int, batch: Array, removed: Array, full: bool, last: bool)
 		return
 	if full:
 		synced = false
+		if rendered:
+			view.stop_tools()
 		for id in rows.keys():
 			erase(id)
 	_last_revision = version
@@ -410,6 +432,13 @@ func _refresh_towing() -> void:
 
 func prompt(row: Dictionary) -> String:
 	match row.kind:
+		"Bed":
+			return Lang.t("[F] Dormir en la cama","[F] Sleep in bed")
+		"Stove":
+			if pans.has(row.id):
+				var seconds := maxi(1,ceili((pans[row.id].due-Time.get_ticks_msec())/1000.))
+				return Lang.t("Cocina ocupada · %d s","Stove in use · %d s") % seconds
+			return Lang.t("[C / F] Cocinar carne o pescado · 10 s","[C / F] Cook meat or fish · 10 s")
 		"Load":
 			var label := Lang.t("Arrastrar","Haul") if not row.carrier else Lang.t("Soltar","Release")
 			return "[F] %s · %.1f kg · %s" % [label,Book.weight(row.stock),Book.list(row.stock)]
@@ -439,6 +468,25 @@ func interact(row: Dictionary) -> void:
 		if rules.within(world.player,row,2.6):
 			world._toggle_backpack_ui(chests["work_"+row.id])
 		return
+	if row.kind in Book.FITTED:
+		var actor = world.player
+		if _pending or not fit(actor) or actor.is_performing_interruptible_action() or not rules.at_fixture(actor,row):
+			return
+		if row.kind=="Bed":
+			request({"op":"Rest","target":row.id,"rev":row.rev})
+			return
+		if pans.has(row.id):
+			actor.notice.emit(prompt(row))
+			return
+		var food := Galley.choose(actor)
+		if food==null:
+			actor.notice.emit(Lang.t("Necesitas pescado o carne sin cocinar y sin pudrir.","You need unspoiled raw fish or meat."))
+			return
+		if not actor.inventory.can_receive_food(Galley.recipe(food),food):
+			actor.notice.emit(Lang.t("Haz sitio en el inventario.","Make room in your inventory."))
+			return
+		request({"op":"Cook","target":row.id,"rev":row.rev,"slot":actor.inventory.items.find(food)})
+		return
 	var op: String = {"Key":"TakeKey","Load":"Tow"}.get(row.kind,"Toggle")
 	var req := {"op":op,"target":row.id,"rev":row.rev}
 	if row.mode=="Dial" and not row.open and is_instance_valid(ui):
@@ -466,9 +514,13 @@ func request(req: Dictionary) -> void:
 				_result(_pending,Lang.t("No se pudo enviar el código.","Could not send the code."),{})
 				return
 		if req.op not in Work.QUICK:
+			if req.op=="Cook" and Records.valid_request(req) and req.has("slot") and req.slot<world.player.inventory.items.size():
+				_ingredient = world.player.inventory.items[req.slot]
 			world._sync_local_player_inventory()
 			world._inventory_change_pending = true
 			_inventory_locked = true
+			# Block gameplay input during the round trip, before the animation starts.
+			world.player.set_meta("construction_work",true)
 		_request.rpc_id(1,order,_pending,sealed)
 
 @rpc("any_peer","reliable")
@@ -491,31 +543,96 @@ func _request(req: Dictionary, ticket: int, sealed := PackedByteArray()) -> void
 			return
 	work.start(peer,req,ticket)
 
+@rpc("any_peer","reliable")
+func _settled() -> void:
+	if authority:
+		work.settling.erase(multiplayer.get_remote_sender_id())
+
+## A lit pan is a live work order, never saved stock. No inventory data is
+## sent to spectators, including those joining while the stove is hot.
+func sync_pan(id: String, cook: int, fish: bool, only_to := 0) -> void:
+	var left := maxi(0,work.jobs[cook].due-Time.get_ticks_msec()) if cook else 0
+	if only_to:
+		_pan.rpc_id(only_to,id,cook,fish,left)
+		return
+	_pan(id,cook,fish,left)
+	if networked and _ready_for_peers:
+		for peer in _listeners:
+			if world._peer_can_receive(peer):
+				_pan.rpc_id(peer,id,cook,fish,left)
+
+@rpc("authority","reliable")
+func _pan(id: String, cook: int, fish: bool, left := 0) -> void:
+	if rows.get(id,{}).get("kind")!="Stove":
+		return
+	if cook:
+		pans[id] = {"cook":cook,"fish":fish,"due":Time.get_ticks_msec()+left}
+	else:
+		pans.erase(id)
+	if rendered:
+		view.pan(bodies[id].visual,cook!=0,fish,cook==local_peer())
+
+func galley_heat_at(point: Vector3) -> float:
+	for id in pans:
+		var stove: Dictionary = rows[id]
+		var local := Assembly.pose(bases[stove.base]).inverse()*point
+		if absf(local.x)<1.5 and absf(local.z)<1.5 and local.y>-.25 and local.y<2.1:
+			return Galley.warmth(point,Book.anchor(stove))
+	return 0.
+
+## One reliable start/stop per audible order, including the worker. A late
+## listener joins mid-stroke without receiving the request or its receipt.
+func sync_tool(worker: int, only_to := 0) -> void:
+	var job: Dictionary = work.jobs.get(worker,{})
+	var cue: String = job.get("cue","")
+	var at: Vector3 = job.get("point",Vector3.ZERO)
+	var length := int(job.get("duration",0))*1000
+	var left := clampi(int(job.get("due",0))-Time.get_ticks_msec(),0,length)
+	if only_to:
+		_tool.rpc_id(only_to,worker,cue,at,length,left)
+		return
+	if rendered:
+		_tool(worker,cue,at,length,left)
+	if networked and _ready_for_peers:
+		for peer in _listeners:
+			if world._peer_can_receive(peer):
+				_tool.rpc_id(peer,worker,cue,at,length,left)
+
+@rpc("authority","reliable")
+func _tool(worker: int, cue: String, at: Vector3, length: int, left: int) -> void:
+	if rendered and not (_cancelling and worker==local_peer()):
+		view.tool(worker,cue,at,length,left)
+
 func started(peer: int, ticket: int, op: String, seconds: int) -> void:
 	if peer == local_peer():
 		_progress(ticket,op,seconds)
-	else:
+	elif networked and world._peer_can_receive(peer):
 		_progress.rpc_id(peer,ticket,op,seconds)
 
 @rpc("authority","reliable")
 func _progress(ticket: int, op: String, seconds: int) -> void:
-	if ticket!=_pending or not is_instance_valid(world.player):
+	if ticket!=_pending or _cancelling or not is_instance_valid(world.player):
 		return
 	_working = true
 	var actor = world.player
 	actor.set_meta("construction_work",true)
 	actor._interact_busy = true
 	actor.action_cancelled.connect(cancel,CONNECT_ONE_SHOT)
-	actor.play_action_animation({"Fell":"chop","Quarry":"mine","Foot":"dig"}.get(op,"plant"),seconds)
+	actor.prompt_changed.emit("")
+	if op!="Cook":
+		actor.play_action_animation({"Fell":"mine","Quarry":"mine","Foot":"dig"}.get(op,"plant"),seconds)
 	if is_instance_valid(world.hud):
-		world.hud.show_countdown(Book.title(op),seconds)
+		world.hud.show_countdown(Lang.t("[K] Cancelar   |   ","[K] Cancel   |   ")+Book.title(op),seconds)
 
 func cancel() -> void:
-	if not _pending:
+	if not _pending or _cancelling:
 		return
 	if authority:
 		work.cancel(local_peer())
 	elif world.net.is_connected:
+		_cancelling = true
+		if rendered:
+			view.stop_tool(local_peer())
 		_stop.rpc_id(1,_pending)
 
 @rpc("any_peer","reliable")
@@ -535,10 +652,12 @@ func _result(ticket: int, error: String, receipt: Dictionary) -> void:
 	if ticket!=_pending:
 		return
 	_pending = 0
+	_cancelling = false
 	var actor = world.player
 	if is_instance_valid(actor):
-		if _working:
+		if _working or _inventory_locked:
 			actor.remove_meta("construction_work")
+		if _working:
 			if actor.action_cancelled.is_connected(cancel):
 				actor.action_cancelled.disconnect(cancel)
 			actor.cancel_active_action(false)
@@ -564,11 +683,27 @@ func _result(ticket: int, error: String, receipt: Dictionary) -> void:
 					world._open_backpack_ui(chest)
 		if not error.is_empty():
 			actor.notice.emit(error)
+		elif receipt.has("rest"):
+			var bed: Dictionary = rows.get(receipt.rest,{})
+			if bed.get("kind")=="Bed" and fit(actor) and not actor.is_performing_interruptible_action() and rules.at_fixture(actor,bed):
+				actor.start_sleep(Book.anchor(bed),true)
+				if actor.is_sleeping_on_bed:
+					actor.notice.emit(Lang.t("Durmiendo en la cama... pulsa D para despertar.","Sleeping in bed... press D to wake up."))
+					world._sync_reliable_player_state()
+		elif receipt.has("cooked"):
+			if not authority and (_ingredient==null or actor.inventory.items.find(_ingredient)!=receipt.cooked \
+					or not Galley.serve(actor,_ingredient,Galley.recipe(_ingredient))):
+				actor.notice.emit(Lang.t("Cocción cancelada. Revisa el inventario.","Cooking cancelled. Check the inventory."))
+		elif receipt.get("furnished",false):
+			actor.notice.emit(Lang.t("Casa equipada. F: cama · D: despertar · C: cocinar.","House fitted. F: bed · D: wake · C: cook."))
 		elif receipt.get("dropped_net",false):
 			actor.notice.emit(Lang.t("Sin espacio. La tela ha quedado a tus pies.","No room. The netting is at your feet."))
 		elif _working:
 			actor.notice.emit(Lang.t("Trabajo terminado.","Work complete."))
 		_refresh_towing()
+	if receipt.has("rest") and not authority:
+		_settled.rpc_id(1)
+	_ingredient = null
 	_working = false
 	if _inventory_locked:
 		world._inventory_change_pending = false

@@ -25,7 +25,7 @@ func run() -> void:
 	var damage: Damage = world.war_damage
 	var bays: Array[Section] = []
 	for site in damage._sites.values():
-		if site.root is Section and not site.root.upstairs:
+		if site.root is Section and site.root.bit==Section.LOWER:
 			bays.append(site.root)
 	check(bays.size()==28, "12 different village lots and 16 city lots")
 	for bay in bays:

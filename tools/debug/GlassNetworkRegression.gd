@@ -161,16 +161,22 @@ func _exercise() -> void:
 	late.net.close_connection()
 	if not await until(func(): return not host._subscribers.has(old_peer),"Retire the disconnected subscriber"):
 		return
-	var roof := server.get_node(ROOF) as StaticBody3D
-	var tile := Vector3(-25,4.35,-18)
-	for i in 2:
-		host.strike(roof,tile,Vector3.UP)
-	if not await until(func(): return witness.war_damage._wear.get("house_1")==5*Damage.ROUND_DAMAGE,
-			"Identical roof hits accumulate on top of the breach"):
+	# The two floors and roof no longer funnel all shots into one counter.
+	# Fire the final three shells into a second, solid bearing wall.
+	var line := PhysicsRayQueryParameters3D.create(Vector3(-23.68,1.4,-25),Vector3(-23.68,1.4,-18),5)
+	var flank := server.get_world_3d().direct_space_state.intersect_ray(line)
+	if not check(not flank.is_empty() and host._site_of(flank.collider,flank.position,flank.normal)=="house_1","Second support"):
 		return
-	shooter.war_damage.strike(shooter.get_node(ROOF),tile,Vector3.UP)
-	check(not shooter.war_damage.is_ruined("house_1") and not host.is_ruined("house_1"),"Only the host can finish the house")
-	host.strike(roof,tile,Vector3.UP)
+	for i in 2:
+		host.strike(flank.collider,flank.position,flank.normal)
+	if not await until(func(): return witness.war_damage._wear.get("house_1")==5*Damage.ROUND_DAMAGE,
+			"Two real supports carry five rounds"):
+		return
+	shooter.war_damage.strike(shooter.get_node(str(flank.collider.name)),flank.position,flank.normal)
+	check(not shooter.war_damage.is_ruined("house_1") and not host.is_ruined("house_1")
+		and witness.war_damage.buildings.supports==host.buildings.supports,"Only the host can finish the house")
+	check(shooter.war_damage.rearm("lince",120)==0 and host.rearm("lince",39)==39,"Only the host can draw ammunition")
+	host.strike(flank.collider,flank.position,flank.normal)
 	if not await until(func(): return witness.has_node("Ruin_house_1") and shooter.has_node("Ruin_house_1"),
 			"Both clients receive the collapse"):
 		return
@@ -202,6 +208,7 @@ func _exercise() -> void:
 		return
 	_house(returning)
 	_block(returning)
+	Field.control(returning,false,Vector3.ZERO,true)
 	returning.war_damage.finish_map()
 	await physics_frame
 	await physics_frame
@@ -221,3 +228,106 @@ func _exercise() -> void:
 			and client.war_damage.landings==host.landings
 			and client.world_actions_by_id.shelf.global_position.distance_to(landed)<.001,
 			"No ghost roof, stale scar or moved supplies on "+client.name)
+		check(client.war_damage.stock("lince")==81 and client.war_damage.map_lots()==host.map_lots(),
+			"Same base stock and map on "+client.name)
+	var now := host._now()
+	check(not host.recover(now+86401.),"The connected survivors hold the entire district")
+	for actor in server.server_proxies.values():
+		actor.position = Vector3(430,0,60)
+	host.recover(now+10801.)
+	if not await until(func(): return witness.war_damage.buildings.stages.get("house_1")==1 and \
+			shooter.war_damage.shattered.is_empty() and returning.war_damage.shattered.is_empty(),"Glass and clearance"):
+		return
+	var field: Node = witness.war_damage._demolition.get_node("Debris_house_1")
+	var batch: MultiMesh = field.get_child(0).multimesh
+	check(batch.visible_instance_count>0 and batch.visible_instance_count<batch.instance_count
+		and not server.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(),"New pane and partial debris removal")
+	var previous: int = returning.net.get_my_id()
+	returning.net.close_connection()
+	if not await until(func(): return not host._subscribers.has(previous),"Free a subscriber for a mid-repair join"):
+		return
+	host.recover(now+21601.)
+	if not await until(func(): return shooter.has_node("Patio_house_1") and witness.has_node("Patio_house_1"),
+			"Shared scaffold",12000):
+		return
+	var builder := _world("Worksite",false)
+	if not await _connect_peer(builder,server,port):
+		return
+	server.server_proxies[builder.net.get_my_id()].position = Vector3(430,0,60)
+	_damage(builder)
+	builder.war_damage.assembling = true
+	if not await until(func(): return builder.war_damage.buildings.stages.get("house_1")==2,"Restore active works before assembly"):
+		return
+	host.recover(now+32401.)
+	if not await until(func(): return builder.war_damage.buildings.stages.get("house_1")==3,"New roof during loading"):
+		return
+	_house(builder)
+	_block(builder)
+	Field.control(builder,false,Vector3.ZERO,true)
+	builder.war_damage.finish_map()
+	await physics_frame
+	check(not builder.has_node("Collapse") and not builder.has_node("ShatteringGlass"),"Silent worksite join")
+	for client in [shooter,witness,builder]:
+		check(client.has_node("PatioCubierta_house_1") and not client.has_node("Ruin_house_1")
+			and not client.war_damage._demolition.has_node("Debris_house_1") and client.war_damage.map_lots()==host.map_lots()
+			and client.world_actions_by_id.shelf.global_position.distance_to(server.world_actions_by_id.shelf.global_position)<.001,
+			"Same roof, map and displaced supply on "+client.name)
+	host.recover(now+43201.)
+	if not await until(func(): return builder.has_node(ROOF) and shooter.has_node(ROOF) and witness.has_node(ROOF) \
+			and builder.has_node("Patio_city_02"),"Only the house is finished after 12 hours"):
+		return
+	host.recover(now+86401.)
+	if not await until(func(): return builder.war_damage.ruined.is_empty() and shooter.war_damage.ruined.is_empty() \
+			and witness.war_damage.ruined.is_empty(),"City restoration after 24 hours"):
+		return
+	for client in [server,shooter,witness,builder]:
+		check(client.has_node(BAY) and not client.has_node("Patio_city_02") and client.war_damage.map_lots()==host.map_lots()
+			and client.war_damage.debris.is_empty() and client.war_damage.landings.is_empty()
+			and absf(client.world_actions_by_id.shelf.global_position.y-1.645)<.01,"Clean and stocked once on "+client.name)
+	check(not server.war_damage._demolition and server.find_children("*","VisualInstance3D",true,false).is_empty(),
+		"No server reconstruction graphics")
+	# A late client can be generating terrain while the owner of a damaged
+	# section falls and then reopens. No wall exists there yet to clear it.
+	var joined: int = builder.net.get_my_id()
+	builder.net.close_connection()
+	if not await until(func(): return not host._subscribers.has(joined),"Retire the worksite subscriber"):
+		return
+	host.shatter("house_1_door",0,host.glazing.house_1_door.global_position)
+	host.wear("house_1_roof",Damage.ROUND_DAMAGE)
+	host.wear(BAY,3*Damage.ROUND_DAMAGE)
+	server._track_dropped_item({"id":"late_seeds","name":"Semillas","type":"resource","qty":3,
+		"pos":Vector3(-25,1.5,-18),"wetness":.38})
+	var buffered: Array = server._world_state_drops().duplicate(true)
+	var slow := _world("Slow",false)
+	if not await _connect_peer(slow,server,port):
+		return
+	server.server_proxies[slow.net.get_my_id()].position = Vector3(430,0,60)
+	_damage(slow)
+	slow.war_damage.assembling = true
+	if not await until(func(): return slow.war_damage.is_ruined(BAY) and slow.war_damage.shattered.has("house_1_door"),
+			"Receive the damaged doorway before installing its house"):
+		return
+	host.wear("house_1",6*Damage.ROUND_DAMAGE)
+	if not await until(func(): return slow.war_damage.is_ruined("house_1"),"Full collapse while still loading"):
+		return
+	host.recover(host._now()+21601.)
+	if not await until(func(): return slow.war_damage.buildings.stages.get("house_1")==2,
+			"Move the dropped seeds before installing the scaffold"):
+		return
+	host.recover(host._now()+43201.)
+	if not await until(func(): return not slow.war_damage.is_ruined("house_1"),"Repair before the terrain is ready"):
+		return
+	_house(slow)
+	slow.war_damage.finish_map()
+	# Main applies the older world snapshot only after generating the map.
+	slow._net_sync_world_state([],buffered,[],[],[])
+	slow._world_resources_ready = true
+	slow.war_damage.finish_pickups()
+	await physics_frame
+	check(slow.war_damage.ruined.is_empty() and slow.war_damage.shattered.is_empty() and slow.war_damage._wear.is_empty()
+		and slow.war_damage.debris.is_empty() and not slow.get_node(BAY).has_node("Mamposteria")
+		and not slow.has_node("Collapse"),"Do not resurrect the earlier broken bay, roof or glass when assembly finishes")
+	var seeds: WorldAction = slow.world_actions_by_id.late_seeds
+	check(seeds.global_position.distance_to(server.world_actions_by_id.late_seeds.global_position)<.01
+		and not host._sites.house_1.root.contains(seeds.global_position) and seeds.get_meta("item_quantity")==3
+		and is_equal_approx(seeds.get_meta("item_wetness"),.38),"Delayed drops keep their condition and latest safe position")

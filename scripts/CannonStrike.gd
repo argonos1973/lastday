@@ -154,7 +154,7 @@ static func _tree_at(world: Node, point: Vector3) -> Dictionary:
 			nearest = tree
 	return nearest
 
-static func resolve(vehicle, collider, point: Vector3, normal: Vector3, direction: Vector3) -> void:
+static func resolve(vehicle, collider, point: Vector3, normal: Vector3, direction: Vector3, distance: float) -> void:
 	var world: Node = vehicle.world
 	if collider is Node and collider.has_method("construction_hit"):
 		collider.construction_hit("cannon")
@@ -180,7 +180,7 @@ static func resolve(vehicle, collider, point: Vector3, normal: Vector3, directio
 		topple(vehicle,other,(other.pos-point) if Vector2(other.pos.x-point.x,other.pos.z-point.z).length() > .3 else direction)
 	var damage = world.get("war_damage")
 	if tree.is_empty() and is_instance_valid(damage) and collider is Node3D:
-		damage.strike(collider,point,normal,direction)
+		damage.strike(collider,point,normal,direction*distance)
 
 static func topple(vehicle, tree: Dictionary, direction: Vector3) -> bool:
 	var world: Node = vehicle.world

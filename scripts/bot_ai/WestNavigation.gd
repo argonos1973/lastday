@@ -5,6 +5,7 @@ const West = preload("res://scripts/WestTerrain.gd")
 const YARD := West.YARD_RADIUS
 var _terrain: West
 var _yards := {}
+var _cleared := {}
 
 class Yard extends NavPathfinding:
 	var center: Vector3
@@ -43,15 +44,21 @@ func _build(grid: Yard, blockers: Array) -> void:
 			local.append(blocker)
 	grid.build(local, [])
 
-func clear_building(bounds: AABB, blockers: Array) -> void:
+func update_building(bounds: AABB, blockers: Array, fallen: bool) -> void:
+	if fallen:
+		_cleared[bounds] = true
+	else:
+		_cleared.erase(bounds)
 	for grid: Yard in _yards.values():
 		var start := West.yard_pixel(grid.center,bounds.position)
 		var area := Rect2i(start,West.yard_pixel(grid.center,bounds.end)-start+Vector2i.ONE)
 		if not area.intersects(Rect2i(Vector2i.ZERO,grid.mask.get_size())):
 			continue
 		# Never edit the imported terrain mask; other worlds reuse the resource.
-		grid.mask = grid.mask.duplicate()
-		grid.mask.fill_rect(area,Color.BLACK)
+		grid.mask = _terrain.yards[grid.center].duplicate()
+		for footprint: AABB in _cleared:
+			var low := West.yard_pixel(grid.center,footprint.position)
+			grid.mask.fill_rect(Rect2i(low,West.yard_pixel(grid.center,footprint.end)-low+Vector2i.ONE),Color.BLACK)
 		_build(grid,blockers)
 
 func find_path(start: Vector3, goal: Vector3) -> Array:

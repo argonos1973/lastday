@@ -25,7 +25,21 @@ class Handle extends Solid:
 
 	func construction_in_reach(actor: Node3D) -> bool:
 		var assembly = get_parent()
+		if action_type == "work_stove":
+			return assembly.site.rules.at_fixture(actor,assembly.row)
 		return assembly.site.rules.within(actor,assembly.row,2.6 if action_type=="work_chest" else 2.65)
+
+	func interact(actor) -> void:
+		get_parent().use(actor)
+
+class Berth extends BedInteractable:
+	func get_interaction_text(_actor = null) -> String:
+		var assembly = get_parent()
+		return assembly.site.prompt(assembly.row)
+
+	func construction_in_reach(actor: Node3D) -> bool:
+		var assembly = get_parent()
+		return assembly.site.rules.at_fixture(actor,assembly.row)
 
 	func interact(actor) -> void:
 		get_parent().use(actor)
@@ -55,7 +69,8 @@ static func boxes(part: Dictionary, amount := 1.0) -> Array:
 	var result := []
 	for entry in Book.mounts(part):
 		var transform_ := Book.swing(part,entry,amount)
-		for marker in Book.PLAN.get_meta("lots").get(entry[0],[]):
+		var plan := Book.INTERIOR if entry[0] in Book.FITTED else Book.PLAN
+		for marker in plan.get_meta("lots").get(entry[0],[]):
 			var basis := Basis(Vector3.RIGHT,float(marker[3])) if marker.size()>3 else Basis.IDENTITY
 			result.append([transform_*Transform3D(basis,marker[1]),marker[2],marker[0]])
 	return result
@@ -128,16 +143,20 @@ func setup(parent, part: Dictionary, previous: Dictionary, live: bool) -> void:
 			var stair: bool = row.kind in ["Flights","Threshold"] and not str(box[2]).begins_with("Rail") and box[2] not in ["Middle","Back","ReturnRail"]
 			var index := bodies.size() if hinged else int(stair)
 			if not bodies.has(index):
-				var body := Handle.new() if hinged or row.kind in ["Ladder","Crate"] else Solid.new()
+				var body := Handle.new() if hinged or row.kind in ["Ladder","Crate","Stove"] else Solid.new()
 				if hinged:
 					body.transform = box[0]
 				body.collision_layer = 4 if row.kind == "Roof" else 1
 				body.collision_mask = 0
 				body.set_meta("work_id",row.id)
 				var stone: bool = row.kind in ["Foot","StoneWall"]
-				body.set_meta("war_surface",Surface.Kind.MASONRY if stone else (Surface.Kind.METAL if row.get("steel",false) else Surface.Kind.TIMBER))
+				var metal: bool = row.kind=="Stove" or row.get("steel",false)
+				body.set_meta("war_surface",Surface.Kind.MASONRY if stone else (Surface.Kind.METAL if metal else Surface.Kind.TIMBER))
 				if body is Handle:
 					body.add_to_group("interactable")
+					if row.kind=="Stove":
+						body.action_type = "work_stove"
+						body.add_to_group("aim_only")
 					if row.kind == "Crate":
 						body.action_id = "work_"+row.id
 						body.action_type = "work_chest"
@@ -152,6 +171,19 @@ func setup(parent, part: Dictionary, previous: Dictionary, live: bool) -> void:
 			_shape(bodies[index],Transform3D.IDENTITY if hinged else box[0],box[1])
 		for body in bodies.values():
 			body.force_update_transform()
+	if row.kind == "Bed":
+		var bed := Berth.new()
+		bed.name = "BedInteractable"
+		bed.collision_layer = 2
+		bed.collision_mask = 0
+		bed.bed_position = Book.anchor(row)
+		bed.sleep_yaw = row.yaw
+		bed.aisle = to_global(Book.fixture("Bed",true))
+		bed.add_to_group("aim_only")
+		add_child(bed)
+		rids.append(bed.get_rid())
+		for box in shapes:
+			_shape(bed,box[0],box[1]+Vector3.ONE*.04)
 	if row.kind == "Ladder":
 		var center := to_global(Vector3(0,0,.53))
 		# Land on the side board, never between the next ladder and its hatch.
@@ -184,5 +216,7 @@ func discard() -> void:
 			child.collision_layer = 0
 			if child.is_in_group("interactable"):
 				child.remove_from_group("interactable")
+			if child.is_in_group("fixed_beds"):
+				child.remove_from_group("fixed_beds")
 	hide()
 	queue_free()

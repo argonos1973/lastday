@@ -170,7 +170,8 @@ func _refresh_props(tree: SceneTree, count: int) -> void:
 	_other_count = count
 	_cached_interactables.clear()
 	for node in tree.get_nodes_in_group("interactable"):
-		if not node is WorldAction:
+		# A bed or hotplate beside the door should not capture a blind F.
+		if not node is WorldAction and not node.is_in_group("aim_only"):
 			_cached_interactables.append(node)
 
 func _nearby_props(player: Node3D) -> Array:

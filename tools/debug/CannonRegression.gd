@@ -212,6 +212,24 @@ func _masonry(gun) -> void:
 	check(world.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 		and damage.marks.is_empty() and not world.get_node(h[0]+" Door").is_open,
 		"Clear shot through breach, no floating scar, door still closed")
+	if gun.road_vehicle:
+		# The next rounds actually pass through the hole and strike another
+		# surface. A fixed sight line must not count as a second assault.
+		for n in 5:
+			var hit := await _tap(gun,gun._bearing(gun.to_local(at)))
+			check(hit.has("point") and hit.point.x>at.x+1,"Round clears the broken wall")
+			if damage.is_ruined(h[1]):
+				break
+		check(not damage.is_ruined(h[1]) and damage.is_ruined(id),
+			"A burst through the same opening cannot demolish the house")
+		var parked: Transform3D = gun.transform
+		gun.position = origin+Vector3(-2.9,0,-30)
+		gun.rotation.y = PI
+		var rear := origin+Vector3(-2.9,1.5,-h[5]*.5)
+		for n in 3:
+			await _tap(gun,gun._bearing(gun.to_local(rear)))
+			check(damage.is_ruined(h[1])==(n==2),"Attack the rear support from outside, round %d"%(n+1))
+		gun.transform = parked
 
 func _active_trunk(gun: Truck) -> void:
 	# On a playable host, a nearby axe target has its own mesh and collider.

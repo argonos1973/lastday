@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Optics = preload("res://scripts/FieldOptics.gd")
+const Site = preload("res://scripts/construction/Site.gd")
+const Building = preload("res://tools/debug/ConstructionRegression.gd")
 
 # Exercise the real dedicated boot and shutdown paths without a listener,
 # a stdin thread, or access to an existing world's saves and stop flag.
@@ -165,7 +167,7 @@ func _plant_gates(world: World) -> Array:
 
 func _check_gates(world: World, ids: Array) -> void:
 	var site = world.construction
-	check(site.rows.has_all(ids) and site.rows.size()==7 and site.view==null,
+	check(site.rows.has_all(ids) and site.rows.values().filter(func(r): return r.kind in ["Gate","Stakes","Key"]).size()==7 and site.view==null,
 		"Dedicated shutdown writes the gates, the loose copy and the supports without loading artwork")
 	if not site.rows.has_all(ids): return
 	var actor := Node3D.new()
@@ -184,6 +186,51 @@ func _check_gates(world: World, ids: Array) -> void:
 	check(broken.hp==0 and site.bodies[broken.id].shapes.is_empty() and not site.obstacles.blocks.has(broken.id),
 		"The breach is walkable on the first server tick")
 	actor.free()
+
+func _cabin(world: World) -> String:
+	var site: Site = world.construction
+	var base := Building.furnished_cabin(site,Vector3(166,.3,159))
+	var bed := site.rules.find(base.id,"Bed",0,2)
+	var stove := site.rules.find(base.id,"Stove",0,3)
+	check(not bed.is_empty() and not stove.is_empty(),"Furnish a rotated cabin before shutdown")
+	if bed.is_empty() or stove.is_empty(): return ""
+	for id in [53,54]:
+		var p: Vector3 = Site.Book.anchor(bed) if id==53 else base.pos
+		var cid := "resident" if id==53 else "cook"
+		world.net.players[id] = {"client_id":cid,"pos":p,"last_seen":Time.get_ticks_msec(),"sleeping":id==53}
+		world._spawn_server_proxy(id,p)
+		var proxy: Node3D = world.server_proxies[id]
+		proxy.set_meta("client_id",cid)
+		proxy.set_meta("client_live",true)
+		proxy.set_meta("reconnecting",false)
+		proxy.set_meta("saved_sleeping",id==53)
+		proxy.set_meta("saved_health",82.)
+		proxy.set_meta("saved_inventory",[Item.create("Pez crudo","food",.55,2,24.).to_dict()])
+	var order := {"op":"Cook","target":stove.id,"rev":stove.rev,"slot":0}
+	site.work.start(54,order,1)
+	if site.work.jobs.has(54):
+		site.work.jobs[54].due = 0
+		site.work.tick()
+	site.work.start(54,order,2)
+	check(site.pans.has(stove.id),"Shut down while cooking the second fish")
+	return base.id
+
+func _check_cabin(world: World, id: String) -> void:
+	var site: Site = world.construction
+	var bed := site.rules.find(id,"Bed",0,2)
+	var stove := site.rules.find(id,"Stove",0,3)
+	if bed.is_empty() or stove.is_empty():
+		check(false,"Missing cabin furniture after shutdown")
+		return
+	var sleeper: Dictionary = world._server_saved_players.resident
+	var cook: Dictionary = world._server_saved_players.cook
+	check(sleeper.sleeping and world._entry_position(sleeper).distance_to(Site.Book.anchor(bed))<.01
+		and site.rules.bed_busy(bed) and not site.rules.removal_error(bed).is_empty(),
+		"An offline sleeper still occupies the saved bed after restart")
+	check(cook.inventory.size()==2 and cook.inventory[0].quantity==1 and cook.inventory[0].name=="Pez crudo"
+		and cook.inventory[1].name=="Pez cocinado" and cook.inventory[1].quantity==1 and cook.extra.stats_extra.hot_food_charges==2
+		and site.pans.is_empty() and site.work.jobs.is_empty() and not ResourceLoader.has_cached("res://assets/models/environment/heritage/hogar.glb"),
+		"The stove is cold after restart; one raw fish and one hot meal survive without loading meshes")
 
 func run() -> void:
 	var sgm = root.get_node_or_null("/root/SaveGameManager")
@@ -301,8 +348,15 @@ func run() -> void:
 	world.ground_vehicles.vega_1.hold_from_dict({"items":[Item.create("Piedra","resource",.5,82).to_dict()]})
 	var facade: StaticBody3D = world.get_node("TejerasBotica")
 	var impact := facade.to_global(Vector3(0,3,5.69))
+	var shelf: Vector3 = world.world_actions_by_id.tejeras_olmo_ration.global_position
 	world.war_damage.wear("tejeras_olmo",500)
-	world.war_damage.wear("tejeras_botica",World.Damage.WRECK_DAMAGE)
+	var start: float = world.war_damage.buildings.repairs.tejeras_olmo
+	check(world.war_damage.recover(start+10801.),"Enter the clearing phase before shutdown")
+	var landing: Vector3 = world.world_actions_by_id.tejeras_olmo_ration.global_position
+	check(world.war_damage.rearm("lince",27)==27,"Partial belt before shutdown")
+	var refill: float = world.war_damage.magazines.stores.lince[1]
+	world.war_damage.wear("tejeras_botica",4*World.Damage.ROUND_DAMAGE,facade.to_global(Vector3(0,3,-5.69)))
+	world.war_damage.wear("tejeras_botica",2*World.Damage.ROUND_DAMAGE,impact)
 	world.war_damage.strike(facade,impact,facade.basis.z)
 	world.war_damage.wear("house_1_breach",World.Damage.ROUND_DAMAGE * 3)
 	world.war_damage.wear("house_2_breach",World.Damage.ROUND_DAMAGE * 2)
@@ -354,6 +408,7 @@ func run() -> void:
 		Color.TRANSPARENT, 0, [], .38, false, "", false, 63, 100), "Drop worn binoculars after the autosave")
 	var berth := _board_at_sea(world)
 	var gates := _plant_gates(world)
+	var cabin := _cabin(world)
 	_write_flag("%d\n" % my_pid)
 	world._server_stop_check = 2.0
 	world._process(0.0)
@@ -361,12 +416,13 @@ func run() -> void:
 	check(not world._server_save_dirty and world._server_save_task < 0, "shutdown drained the save worker")
 	check(FileAccess.get_sha256(sgm.SERVER_BACKUP_PATH) == original, "final save backs up the previous snapshot")
 	world.free()
-	net.players.erase(51)
-	net.players.erase(52)
+	for id in [51,52,53,54]:
+		net.players.erase(id)
 	var restarted := World.new()
 	root.add_child(restarted)
 	_check_mooring(restarted,berth)
 	_check_gates(restarted,gates)
+	_check_cabin(restarted,cabin)
 	check(restarted.preloaded and restarted._server_saved_players.get("cid_x", {}).get("health") == 83,
 		"offline player survives final save and restart")
 	check(restarted._planted_crops.size() == 1 and restarted._planted_crops[0].id == bed_id
@@ -393,12 +449,25 @@ func run() -> void:
 	check(scattered.has_all(["house_1_breach","tejeras_olmo"]) and restarted.war_damage.debris==scattered
 		and restarted.war_damage._demolition==null,"Grounded rubble survives an actual dedicated shutdown without render nodes")
 	check(restarted.war_damage.is_ruined("tejeras_olmo") and not restarted._is_player_in_house(restarted.get_node("TejerasOlmo").position)
-		and restarted.world_actions_by_id.has("tejeras_olmo_ration"),"The ruined house loses shelter but keeps unclaimed supplies")
+		and restarted.world_actions_by_id.tejeras_olmo_ration.global_position.distance_to(landing)<.01
+		and restarted.war_damage.buildings.stages.get("tejeras_olmo")==1
+		and absf(restarted.war_damage.buildings.repairs.tejeras_olmo-start)<.01,
+		"The cleared ruin keeps unclaimed supplies and the original server deadline")
+	check(restarted.war_damage.stock("lince")==93 and absf(restarted.war_damage.magazines.stores.lince[1]-refill)<.01,
+		"Restart does not reset the base magazine or postpone its refill")
 	check(restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.size()==1
 		and restarted.war_damage.marks[0][0].distance_to(impact)<.01,"The pharmacy retains its scar in a different lot")
 	restarted.war_damage.strike(facade,impact,facade.basis.z)
+	check(restarted._is_player_in_house(facade.position) and restarted.war_damage._wear.tejeras_botica==336.,
+		"Both supports failed, but Olmo still occupies the only destruction slot")
+	restarted.war_damage.buildings.repairs.tejeras_olmo -= 43200.
+	restarted.war_damage.recover(restarted.war_damage._now()+601.)
+	check(not restarted.war_damage.is_ruined("tejeras_olmo")
+		and restarted.world_actions_by_id.tejeras_olmo_ration.global_position.distance_to(shelf)<.01,
+		"Original shelf restored, quota available")
+	restarted.war_damage.strike(facade,impact,facade.basis.z)
 	check(not restarted._is_player_in_house(facade.position) and restarted.war_damage.marks.is_empty(),
-		"Next hit completes the collapse after restart")
+		"Next hit completes the collapse after restart and reopening")
 	var breached := restarted.get_node("house_1_breach")
 	var worn := restarted.get_node("house_2_breach")
 	check(breached._blocker.has("breach") and breached._shapes.front().shape is ConcavePolygonShape3D

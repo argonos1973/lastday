@@ -98,7 +98,7 @@ func _sender_allowed(id: int) -> bool:
 func _light(slot: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if _sender_allowed(id) and not _cook and _at_pan(id):
-		_start(id,slot,_proxy_portion(id,slot,false))
+		_start(id,slot,Galley.proxy_portion(_van._rider_proxy(id),slot))
 
 func _start(id: int, slot: int, food: Item) -> bool:
 	var meal := Galley.recipe(food)
@@ -170,37 +170,10 @@ func _claim(ticket: int) -> void:
 		return
 	var accepted := false
 	if id == _cook and _seconds <= 0.0:
-		accepted = ticket > 0 and _van._alive(id) and _at_pan(id) and _proxy_portion(id,_slot,true)!=null
+		accepted = ticket > 0 and _van._alive(id) and _at_pan(id) and _food != null \
+			and Galley.proxy_portion(_van._rider_proxy(id),_slot,_food)!=null
 		cancel()
 		if accepted:
 			_van.world._save_world_change_silent()
 	if ticket > 0:
 		_van.world.net.pickup_claim_result.rpc_id(id,_van.boat_id,accepted,ticket)
-
-## Rebuild the owner's real carrying limits both before lighting and at
-## collection. A stack may still need a second pocket for the cooked unit.
-func _proxy_portion(id: int, slot: int, commit: bool) -> Item:
-	var proxy: Node3D = _van._rider_proxy(id)
-	var raw := Galley.ingredient(proxy,slot)
-	var meal := Galley.recipe(raw)
-	if meal == null or (commit and not Galley.same_food(raw,_food)):
-		return null
-	var bag := PlayerController.proxy_inventory(proxy)
-	var accepted := slot < bag.items.size() and Galley.same_food(bag.items[slot],raw)
-	if accepted:
-		accepted = bag.receive_food(meal,bag.items[slot]) if commit else bag.can_receive_food(meal,bag.items[slot])
-	if accepted and commit:
-		proxy.set_meta("saved_inventory",bag.to_array())
-		# The owner may disconnect after the commit but before the receipt.
-		var extra: Dictionary = proxy.get_meta("saved_extra",{}).duplicate(true)
-		var stats: Dictionary = extra.get_or_add("stats_extra",{})
-		stats.hot_food_charges = maxi(int(stats.get("hot_food_charges",0)),Galley.HOT_CHARGES)
-		stats.hot_food_temp_bonus = SurvivalStats.HOT_FOOD_BONUS
-		proxy.set_meta("saved_extra",extra)
-		var held: int = proxy.get_meta("saved_held_idx",-1)
-		if raw.quantity == 1 and held >= slot:
-			proxy.set_meta("saved_held_idx",-1 if held == slot else held-1)
-			if held == slot:
-				proxy.set_meta("saved_held_item","")
-	bag.free()
-	return raw if accepted else null
