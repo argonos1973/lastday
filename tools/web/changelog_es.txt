@@ -1,3 +1,4 @@
+38922780|El Vega vuelve a apoyar las ruedas en la pendiente al cargar la partida. A pie, pulsa Q para abrir Construcción. Al conducir, la flecha azul señala la caja de obra disponible más cercana.
 b82c2cc9|La web pública ya no envía el vídeo por la red local. Puedes elegir la LAN expresamente y ver si la partida usa TURN, conexión directa o WebSocket.
 6a78687c|La prueba de clic derecho comprueba las acciones de inventario sin que interfiera el ratón de escritorio.
 920c32e2|Las pruebas del M4 miden desde la pulsación hasta que se ve la mira en el vídeo del navegador.

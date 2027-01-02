@@ -1,3 +1,4 @@
+38922780|The Vega settles onto the slope when you load a save. On foot, press Q to open Construction. While driving, follow the blue arrow to the nearest available toolbox.
 b82c2cc9|The public site no longer streams over the local network. You can choose LAN explicitly and see whether the game uses TURN, a direct connection or WebSocket.
 6a78687c|The right-click regression checks inventory actions without interference from the desktop mouse.
 920c32e2|The M4 tests measure the time from clicking to seeing the sight in the browser video.
