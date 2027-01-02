@@ -1,3 +1,4 @@
+9612c317|On foot, Q opens Construction even while sprinting. Press the period key (.) to leave and cancel with Esc, K or another period. At a depot, press F or C when prompted, or press Q then Enter. The toolbox appears at your feet after 4 seconds. Lower branches stay visible as you approach.
 38922780|The Vega settles onto the slope when you load a save. On foot, press Q to open Construction. While driving, follow the blue arrow to the nearest available toolbox.
 b82c2cc9|The public site no longer streams over the local network. You can choose LAN explicitly and see whether the game uses TURN, a direct connection or WebSocket.
 6a78687c|The right-click regression checks inventory actions without interference from the desktop mouse.
