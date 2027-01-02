@@ -78,6 +78,14 @@ func _box_ready_at(id: String) -> float:
 		return INF
 	return float(banks.get(id,0))
 
+func box_in_reach(p: Vector3) -> bool:
+	if not site._preserved.is_empty() or (not site.authority and not site.synced):
+		return false
+	for id in YARDS:
+		if p.distance_squared_to(YARDS[id]) <= YARD_REACH*YARD_REACH:
+			return _box_ready_at(id) <= world._regrowth_now()
+	return false
+
 func next_box(p: Vector3) -> Dictionary:
 	if not site._preserved.is_empty() or (not site.authority and not site.synced):
 		return {}

@@ -2607,6 +2607,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if is_puppet or is_dead:
 		return
+	# Child input runs before Main. Do not fire, wake up or release the
+	# desktop mouse on a key/click meant for the logout countdown.
+	if (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed() \
+			and (event.is_action_pressed("leave_game", false, true) or get_parent().get("_quit_active")):
+		return
 	if _optics != null:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or event.is_action_pressed("toggle_inventory") \
 				or (event is InputEventKey and event.pressed and event.keycode in [KEY_K,KEY_T,KEY_ENTER,KEY_KP_ENTER,KEY_O,KEY_P]):
@@ -14638,6 +14643,12 @@ func _deck_instrument() -> FieldOptics.DeckPair:
 		return _get_aimed_interaction_target() as FieldOptics.DeckPair
 	return null
 
+func _toolbox_site():
+	if is_instance_valid(rowing_boat) or is_sleeping or _building_busy():
+		return null
+	var site = get_parent().get("construction")
+	return site if is_instance_valid(site) and site.supplies.box_in_reach(global_position) else null
+
 func _interact() -> void:
 	if _interact_busy:
 		return
@@ -14661,6 +14672,11 @@ func _interact() -> void:
 	if target == null:
 		if can_raise_glasses():
 			use_optics()
+			return
+		# The depot is a fallback, never steal F from a vehicle or a load.
+		var site = _toolbox_site()
+		if site != null:
+			site.collect_box()
 			return
 		notice.emit(GameLang.t("No hay nada al alcance.", "Nothing within reach."))
 		return
@@ -14808,6 +14824,10 @@ func interact(_player: Node) -> void:
 func _collect() -> void:
 	var target = _get_interaction_target()
 	if target == null:
+		# The tablet's Pick up button sends C, not the Use key.
+		var site = _toolbox_site()
+		if site != null:
+			site.collect_box()
 		return
 	if target.has_method("collect"):
 		target.collect(self)
@@ -14937,7 +14957,11 @@ func _update_interaction_prompt() -> void:
 		else:
 			prompt_changed.emit(GameLang.t("Pulsa F para interactuar", "Press F to interact"))
 		return
-	prompt_changed.emit(_optics_prompt())
+	var fallback := _optics_prompt()
+	if fallback.is_empty() and _toolbox_site() != null:
+		fallback = GameLang.t("[F] / [C] Recoger caja de obra · 4 s    [Q] Construcción",
+			"[F] / [C] Collect toolbox · 4 s    [Q] Construction")
+	prompt_changed.emit(fallback)
 
 func _optics_prompt() -> String:
 	if not can_raise_glasses():

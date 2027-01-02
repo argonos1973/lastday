@@ -352,8 +352,9 @@ hueco, pero cuenta el peso de todas las unidades.
 de **CAJA** (**TOOLS** en ingl&eacute;s) indica la distancia y el rumbo al
 suministro disponible m&aacute;s cercano. Omite los puntos agotados y el
 Aserradero en ruinas. Si no hay cajas, indica los minutos hasta la
-pr&oacute;xima. Frena y baja con **F**. A menos de 8 m del punto, pulsa
-**Q** y elige **Trabajar**. En 4 s tendr&aacute;s la caja a tus pies.
+pr&oacute;xima. Frena y baja con **F**. A menos de 8 m del punto, detente y pulsa
+**Q** y luego **Intro** o toca **Obra [Q] &rarr; Recoger caja**. En 4 s
+tendr&aacute;s la caja a tus pies. Con las manos libres, pulsa **F** para arrastrarla.
 
 **Carga de obra.** Suelta el trineo con **F** y pulsa **Q** a pie junto
 al port&oacute;n trasero. Desde el maletero normal (**K**) tambi&eacute;n

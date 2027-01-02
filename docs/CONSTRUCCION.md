@@ -4,7 +4,9 @@
 
 ![Casa de dos vanos y atalaya de dos niveles en el juego](CONSTRUCCION.jpg)
 
-**Para empezar:** ponte de pie y pulsa `Q` o toca **Obra [Q]**. En **Materiales** elige **Recoger caja de obra**. El cuaderno indica la dirección y la distancia al punto más cercano que aún tiene caja. A menos de 8 m, pulsa **Trabajar** y espera 4 s. La caja queda en el suelo: con las manos libres, apunta al bulto y pulsa `F`.
+**Para empezar:** pulsa `Q` o toca **Obra [Q]**. En **Materiales → Recoger caja de obra** verás la dirección y la distancia al punto con existencias más cercano. A menos de 8 m, detente de pie, pulsa `Intro` o toca **Recoger caja** y espera 4 s. Si estás sentado, da un paso para levantarte. La caja queda a tus pies, no en la mochila. Con las manos libres, apunta al bulto y pulsa `F` para arrastrarlo.
+
+**Sin abrir el cuaderno:** cuando veas «Recoger caja de obra», pulsa `F` o `C` (en pantalla táctil, **Usar** o **Recoger**). Si el indicador ofrece otra acción, usa `Q` y luego `Intro`.
 
 **Si vas en coche:** la flecha amarilla **FUEL** indica dónde repostar y la azul **CAJA** (en inglés, **TOOLS**) te lleva al suministro. Si alguien recoge esa caja, la guía señala otra. Si no queda ninguna, muestra los minutos hasta la próxima reposición. Frena, baja con `F` y pulsa `Q` junto al suministro: la opción de recoger ya estará seleccionada.
 
@@ -14,10 +16,11 @@ La casa incluye **cama y cocina del Aurora**. Para la cabaña de 3 × 3 m con ar
 
 | Situación | Acción |
 | --- | --- |
-| A pie | `Q` abre directamente el cuaderno, incluso al lado de un arcón. También puedes usar `F6` o el botón de Construcción en Fabricación. |
+| A pie | `Q` abre directamente el cuaderno, incluso con `Mayús` pulsada. También puedes usar `F6` o el botón de Construcción en Fabricación. |
+| Salir de la partida | Pulsa el punto (`.`). Durante los 5 s de cuenta atrás, `Esc`, `K` u otro punto cancelan la salida. En el navegador, usa `K` o `.` para no soltar el ratón. |
 | Cuaderno, carga o código | `Q` o `K` cierran el panel sin enviar el código. |
 | Con un acopio delante | `H` deja las manos libres. Pulsa `F` para enganchar el trineo y otra vez `F` para soltarlo. |
-| Tras un vehículo detenido | `Q` abre la carga de obra. Elige **Cargar** o **Descargar**. `K` abre el maletero normal. |
+| Tras un vehículo detenido | `Q` abre la carga de obra. Elige **Cargar** o **Descargar**. Si hay suministro al alcance, también puedes **Recoger caja**. `K` abre el maletero normal. |
 | Cimiento o postes nuevos | **Presentar pieza**. `R` gira 15°; la rueda cambia la distancia entre 1,75 y 3,50 m. |
 | Sobre una base existente | `Q/E` cambian de vano, `R` cambia de lado y la rueda selecciona la planta: 0 / 2,70 / 5,40 m. |
 | Vista previa | Verde: encaja. Ámbar: faltan suministros. Rojo: lee el impedimento. `Intro` inicia el trabajo; `K` cancela la colocación. |

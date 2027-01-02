@@ -41,12 +41,14 @@ func _world() -> World:
 	world.player.set_process(false)
 	return world
 
-func _key(world: World, key: Key) -> void:
-	var event := InputEventKey.new()
-	event.pressed = true
-	event.keycode = key
-	event.shift_pressed = key == KEY_Q
-	world._unhandled_input(event)
+func _key(key: Key, shift := false) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.pressed = down
+		event.keycode = key
+		event.shift_pressed = shift
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 func _files() -> Array:
 	var result := []
@@ -72,13 +74,27 @@ func run() -> void:
 	var original := _files()
 	var world := _world()
 	SaveGameHooks.maybe_load_saved_game(world, world.player)
-	_key(world, KEY_Q)
+	_key(KEY_Q)
+	_key(KEY_Q, true)
+	check(not world._quit_active and not world.player.is_sitting, "Neither Q nor sprint-Q can log out")
+	_key(KEY_PERIOD, true)
+	check(not world._quit_active, "Modified punctuation cannot start logout")
+	_key(KEY_PERIOD)
 	await process_frame
 	await process_frame
-	check(world._quit_active and _files() == original, "starting Shift+Q writes nothing")
-	_key(world, KEY_ESCAPE)
-	check(not world._quit_active and world.returns == 0 and _files() == original, "Escape preserves the save and backup byte for byte")
-	_key(world, KEY_Q)
+	check(world._quit_active and world.player.is_sitting and _files() == original, "starting logout with period writes nothing")
+	_key(KEY_ESCAPE)
+	check(not world._quit_active and not world.player.is_sitting and world.returns == 0 and _files() == original,
+		"Escape restores standing and preserves the save and backup byte for byte")
+	world.player.is_sitting = true
+	_key(KEY_PERIOD)
+	_key(KEY_K)
+	check(not world._quit_active and world.player.is_sitting, "K preserves an existing seat")
+	world.player.is_sitting = false
+	_key(KEY_PERIOD)
+	_key(KEY_PERIOD)
+	check(not world._quit_active and not world.player.is_sitting, "Period also cancels without Escape")
+	_key(KEY_PERIOD)
 	await process_frame
 	world.player.position = Vector3(3, 2, -4)
 	world._process(5.1)
@@ -90,10 +106,10 @@ func run() -> void:
 	world = _world()
 	SaveGameHooks.maybe_load_saved_game(world, world.player)
 	original = _files()
-	_key(world, KEY_Q)
+	_key(KEY_PERIOD)
 	await process_frame
 	await process_frame
-	_key(world, KEY_ESCAPE)
+	_key(KEY_ESCAPE)
 	world.player.position = Vector3(-8, 1, 5)
 	saves.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	check(saves.load_game().player.get("pos") == [2.0, 1.0, 25.0] and _files()[1] == original[0], "window close still saves after cancelling the countdown")
@@ -120,12 +136,12 @@ func run() -> void:
 	world.net = net
 	world._mp_session = true
 	net.connection_failed.connect(world._on_net_connection_lost)
-	_key(world, KEY_Q)
+	_key(KEY_PERIOD)
 	world.hud = Notice.new()
 	world.player.is_dead = true
 	world._on_player_died()
 	net._on_server_disconnected()
-	_key(world, KEY_ESCAPE)
+	_key(KEY_ESCAPE)
 	await process_frame
 	await process_frame
 	check(world._scene_quitting and world.returns == 1, "losing the server during logout cannot leave a playable disconnected world")

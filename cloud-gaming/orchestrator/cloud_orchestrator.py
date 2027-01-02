@@ -717,7 +717,7 @@ async def admin_page(request):
     return web.FileResponse(WEB / "admin.html")
 
 
-CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=mouse-rebind2" defer></script>"""
+CONTROL_HINT_HTML = b"""<script src="/assets/game-controls.js?v=quit1" defer></script>"""
 
 def inject_control_hint(response_headers, data):
     if "text/html" not in response_headers.get("Content-Type", "").lower():

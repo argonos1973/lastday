@@ -398,6 +398,8 @@ func tick() -> void:
 		if plan.error.is_empty():
 			site.commit()
 		var receipt := {}
+		if plan.error.is_empty() and plan.op=="Tools":
+			receipt.toolbox = true
 		if plan.error.is_empty() and plan.op=="Cook":
 			receipt.cooked = plan.slot
 		if plan.error.is_empty() and plan.has("fittings"):

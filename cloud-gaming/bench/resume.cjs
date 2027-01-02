@@ -41,6 +41,14 @@ function nativeScreen(phase) {
       if (data[i] > 155 && data[i+1] > 155 && data[i+2] > 155) count++;
     return count;
   }
+  if (phase === "leaving" || phase === "cancelled") {
+    // The yellow Godot countdown, not the browser's pointer-lock overlay.
+    const data = ctx.getImageData(390, 130, 500, 50).data;
+    let yellow = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if (data[i] > 190 && data[i+1] > 155 && data[i+2] < 135) yellow++;
+    return (yellow > 300) === (phase === "leaving") && bright(22, 666, 693, 38) > 300;
+  }
   if (phase === "world" || phase === "inventory" || phase === "construction") {
     // At night the inventory and the landscape are both dark. Look for the
     // three column headings and the blank strip below the equipment heading.
@@ -261,7 +269,8 @@ async function open(context, survivor) {
   let firstFrameMs, videoMs, sink;
   async function waitPicture(phase) {
     try {
-      const handle = await page.waitForFunction(options.world ? nativeScreen : movingPicture, phase, {timeout: 30000});
+      const timeout = phase === "leaving" || phase === "cancelled" ? 2000 : 30000;
+      const handle = await page.waitForFunction(options.world ? nativeScreen : movingPicture, phase, {timeout});
       return await handle.jsonValue();
     } catch (error) {
       console.error("No picture:", phase, await page.evaluate(() => ({
@@ -289,7 +298,13 @@ async function open(context, survivor) {
     videoMs = performance.now() - start;
     await page.keyboard.press("Tab", {delay: 50});
     await waitPicture("world");
-    await page.keyboard.press("q", {delay: 50});
+    await page.keyboard.press(".", {delay: 50});
+    await waitPicture("leaving");
+    // Simulate Chrome consuming Esc. No other key may reach the game until
+    // we see the countdown disappear, well before it would have expired.
+    await page.evaluate(() => document.exitPointerLock());
+    await waitPicture("cancelled");
+    await page.keyboard.press("Shift+q", {delay: 50});
     await waitPicture("construction");
     await page.keyboard.press("k", {delay: 50});
     await waitPicture("world");

@@ -41,10 +41,13 @@ function installWindowedMouseCapture(input) {
   let lastPointerType = "mouse";
   // Selkies stops key propagation at the window, so all listeners must sit
   // there rather than on the document, in the capture phase.
+  let exitKeyAt = -Infinity;
+  let locked = doc.pointerLockElement === input.element;
   const swallow = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "contextmenu"];
   for (const type of swallow) {
     win.addEventListener(type, event => {
       if (win.webrtcInput !== input || !input.inputAttached) return;
+      if (type === "pointerdown") exitKeyAt = -Infinity;
       if (event.pointerType !== undefined) lastPointerType = event.pointerType || "mouse";
       if (event.pointerType === undefined ? lastPointerType !== "mouse" : event.pointerType !== "mouse") return;
       const gameSurface = event.target === input.element || input.element.contains(event.target);
@@ -56,7 +59,21 @@ function installWindowedMouseCapture(input) {
   }
   win.addEventListener("keydown", event => {
     if (win.webrtcInput !== input || event.repeat || editable(event.target)) return;
+    exitKeyAt = event.key === "." && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+      ? win.performance.now() : -Infinity;
+    if (event.key === "Escape") return;
     capture();
+  }, options);
+  // Some browsers swallow Esc to release pointer lock. Relay it only if
+  // the exit shortcut was the last input, not on every unlock during play.
+  doc.addEventListener("pointerlockchange", () => {
+    const wasLocked = locked;
+    locked = doc.pointerLockElement === input.element;
+    if (wasLocked && !locked && win.webrtcInput === input && input.inputAttached &&
+        win.performance.now() - exitKeyAt < 6000) {
+      exitKeyAt = -Infinity;
+      input._sendMomentaryKey?.(65307); // X11 Escape
+    }
   }, options);
   // No automatic request without a gesture: it would steal every click from
   // the surrounding page controls and the session-start activation almost

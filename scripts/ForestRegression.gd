@@ -144,6 +144,27 @@ func crown_coverage(entry: Dictionary) -> void:
 			check(adult > 1500 and adult < 12000, "Mature crown has an open silhouette: %d pixels" % pixels)
 		else:
 			check(pixels > adult * .75, "Small pine keeps its crown at %.2f scale: %d pixels" % [factor, pixels])
+	# Orthographic framing keeps the same lower branches in view as we
+	# approach. Count just that band: the top can hide a stripped trunk.
+	for factor: float in [1.0, .16]:
+		leaves.position.x = 10.
+		leaves.basis = Basis(Vector3.RIGHT, -PI * .5).scaled(Vector3.ONE * factor)
+		camera.set_orthogonal(6. * factor, .05, 40.)
+		var distant := 0
+		for distance: float in [15., 5.]:
+			camera.position = leaves.position + Vector3(0, 3, distance) * factor
+			await RenderingServer.frame_post_draw
+			var image := viewport.get_texture().get_image()
+			var pixels := 0
+			for y in range(image.get_height() / 2, image.get_height()):
+				for x in image.get_width():
+					if image.get_pixel(x, y).a > .5:
+						pixels += 1
+			if distance == 15.:
+				distant = pixels
+			else:
+				check(distant > 300 and pixels >= distant * .90,
+					"Lower branches survive approach at %.2f scale: %d -> %d" % [factor, distant, pixels])
 	viewport.free()
 
 func run() -> void:

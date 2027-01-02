@@ -73,7 +73,7 @@ var _mp_locked := false
 var _prejoin_card_id := ""
 
 # Los args de linea de comandos persisten durante todo el proceso. Este flag
-# evita que volver al menu (p.ej. con Shift+Q) rearranque el juego solo.
+# evita que volver al menu desde una partida rearranque el juego solo.
 static var _auto_launch_consumed := false
 
 const REMY_PREVIEW_SCENE := "res://assets/characters/Remy.glb"

@@ -20,12 +20,8 @@ void vertex() {
 	float crown = smoothstep(1.6, 6.0, VERTEX.z);
 	crown_factor = crown;
 	float radial = length(VERTEX.xy);
-	// Keep third-person clearance only when the crown fills the view.
-	// Use mesh units so the cut never consumes a small pine or sapling.
-	float scale = max(.001, length(MODEL_MATRIX[2].xyz));
-	float close_up = 1.0 - smoothstep(7.0, 12.0, distance(origin, CAMERA_POSITION_WORLD) / scale);
-	float skirt = mix(.85, 1.65, tree_warmth) * (1.0 + 1.25 * close_up)
-		+ .30 * sin(VERTEX.x * 1.8 + VERTEX.y);
+	// The lowest branches belong to the tree, not the camera orbit.
+	float skirt = mix(.85, 1.65, tree_warmth) + .30 * sin(VERTEX.x * 1.8 + VERTEX.y);
 	branches = smoothstep(skirt - .3, skirt + .8, VERTEX.z + .16 * radial);
 	// The two city gate trees have a permanent opening above the path.
 	vec2 gate = origin.xz - pruned_gate;
@@ -56,7 +52,7 @@ void fragment() {
 	// Sombreado interno del tronco/ramas bajas y puntas mas luminosas arriba
 	float foliage_shade = mix(0.78, 1.14, radial_ao) * mix(0.90, 1.06, crown_factor);
 	ALBEDO = tex.rgb * palette * foliage_shade;
-	ALPHA = tex.a * branches * smoothstep(.32, 1.08, length(VERTEX));
+	ALPHA = tex.a * branches;
 	ALPHA_SCISSOR_THRESHOLD = mix(alpha_cutoff, .26, smoothstep(22., 105., length(VERTEX)));
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 	AO = clamp(radial_ao * 1.05, 0.42, 1.0);

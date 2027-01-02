@@ -465,6 +465,11 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
     assert.equal(await remote.evaluate(() => document.fullscreenEnabled), false);
     const events = () => remote.evaluate(() => window.events);
     if (!finger) {
+      // pointerLockElement can change a frame before Chrome dispatches the event.
+      const unlock = () => remote.evaluate(() => new Promise(resolve => {
+        document.addEventListener("pointerlockchange", () => resolve(!document.pointerLockElement), {once:true});
+        document.exitPointerLock();
+      }));
       await page.waitForFunction(() => document.querySelector("#stream").contentWindow.webrtcInput.ldWindowedCapture);
       await page.frameLocator("#stream").locator("#ld-controls-hint button").click();
       await page.waitForFunction(() => {
@@ -483,8 +488,11 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
       assert(!(await events()).some(e => e[0] === "gaming"));
       assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
       assert.equal(await remote.evaluate(() => !!document.fullscreenElement), false);
-      await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
-      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      // Simulate Esc being consumed by Chrome instead of reaching Selkies.
+      await page.keyboard.press(".");
+      assert(await unlock());
+      assert.deepEqual(await events(), [["tap",65307]], "unlock after the period cancels logout once");
+      await remote.evaluate(() => { window.events.length = 0; });
       // A Selkies reconnect can replace Input without replacing its overlay.
       // The retired window listener must not swallow the first capture click.
       await remote.evaluate(() => {
@@ -506,15 +514,17 @@ async function exercise(browser, opts, profile, expected, {hybrid = false, occup
         return stream.contentDocument.pointerLockElement === stream.contentWindow.webrtcInput.element;
       });
       assert.deepEqual((await events()).slice(before), [], "capture click leaked into the game");
-      await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
-      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      assert(await unlock());
+      assert.deepEqual((await events()).slice(before), [], "ordinary unlock must not send Esc to the game");
       await remote.press("w");
       await page.waitForFunction(() => {
         const stream = document.querySelector("#stream");
         return stream.contentDocument.pointerLockElement === stream.contentWindow.webrtcInput.element;
       });
-      await page.evaluate(() => document.querySelector("#stream").contentDocument.exitPointerLock());
-      await page.waitForFunction(() => !document.querySelector("#stream").contentDocument.pointerLockElement);
+      await page.keyboard.press(".");
+      await page.keyboard.press("k");
+      assert(await unlock());
+      assert.deepEqual((await events()).slice(before), [], "K already cancelled logout before unlocking");
       await page.click("#touch-mode");
     }
     await page.waitForSelector("[data-action=jump]:enabled");

@@ -28,7 +28,7 @@ Opcion desde Godot:
 - Ctrl: agacharse
 - F: interactuar. C: recoger. Mayús+C: coger en la mano sin comer, vestir ni abrir el objeto. También puedes elegir «Coger en la mano» con clic derecho en el inventario o arrastrar el objeto a las manos.
 - H o «Guardar»: dejar las manos libres. Si recoges una pila con Mayús+C, llevas una unidad en la mano y el resto en el inventario. Una caña o un fusil se cuelgan del hombro si hay sitio.
-- A pie, Q abre y cierra el cuaderno de construcción. En pantalla táctil, toca «Obra [Q]». K sigue abriendo Fabricación o el contenedor cercano y cancela la vista previa o el trabajo en curso.
+- A pie, Q abre y cierra el cuaderno de construcción, incluso con Mayús pulsada. En pantalla táctil, toca «Obra [Q]». K sigue abriendo Fabricación o el contenedor cercano y cancela la vista previa o el trabajo en curso.
 - Casa de obra: F mirando la cama para dormir, D para levantarte. Frente a la sartén, C o F cocina una ración de carne o pescado en 10 s. K cancela sin gastar la comida.
 - Mapas de pared: pulsa F para ver tu posición en el mundo. Amplía con la rueda, arrastra con el botón izquierdo y cierra con F o Esc.
 - Prismáticos: apunta y pulsa F para recoger y mirar. Clic derecho para volver a mirar con ellos en la mano o doble clic en el inventario. Rueda: aumento. F o Esc: bajarlos. H: guardarlos sin salir antes de la vista. El telescopio del observatorio se usa con F y se queda allí.
@@ -58,11 +58,11 @@ Opcion desde Godot:
 - R con un arma de fuego: recargar
 - 1-4: cambiar la vista de la cámara
 - Escape: liberar o capturar el raton
-- Shift+Q: salir del juego. Esc cancela la cuenta atrás.
+- Punto (`.`): salir de la partida tras 5 segundos. Esc, K u otro punto cancelan la salida. En el navegador, K y el punto conservan la captura del ratón.
 
 ### De la mina a la casa
 
-1. **Materiales.** Pulsa **Q → Materiales → Recoger caja de obra**. A menos de 8 m del suministro, pulsa «Trabajar». Con el pico, elige «Extraer piedra de obra» en un frente de la mina. Con el hacha de acero, elige «Talar para obra» ante un árbol adulto. Cada troza se puede serrar para sacar una viga y dos tablas, ocho tablas o un fardo de tejuelas.
+1. **Materiales.** Detente de pie a menos de 8 m del suministro. Cuando veas «Recoger caja de obra», pulsa **F** o **C**. Si aparece otra acción, pulsa **Q → Intro** o toca **Obra [Q] → Recoger caja**. En 4 s la caja queda a tus pies, no en la mochila. Con el pico, elige «Extraer piedra de obra» en un frente de la mina. Con el hacha de acero, elige «Talar para obra» ante un árbol adulto. Cada troza se puede serrar para sacar una viga y dos tablas, ocho tablas o un fardo de tejuelas.
 2. **Transporte.** Con las manos libres, **F** engancha y suelta el trineo. A pie, detrás del vehículo parado, **Q** abre directamente la carga de obra. La Vega admite tres bultos de madera larga y la Senda dos. Descarga junto a la obra: no se gasta material del maletero.
 3. **Casa.** Monta cimiento, suelo, pilares, paredes, marco, hoja y tejado. En «Presentar pieza», **R** gira o cambia de lado, **Q/E** elige el vano y la **rueda** cambia la distancia o la planta. De pie y quieto, pulsa **Intro** para trabajar. **K** cancela la vista previa o el trabajo sin gastar material. El arcón se abre con **F** o **K** y no tiene cerradura propia.
 4. **Accesos.** Cierra la puerta o el portón con **F** y, en «Cierres y obra», instala una cerradura con dos llaves físicas o un candado de cuatro cifras. Al cerrar, vuelve a bloquearse incluso para el dueño. Entrega una copia desde «Carga y llaves → Soltar una»; el compañero la recoge con **F**. El permiso de obra no abre puertas. La chapa y el tipo de proyectil cambian la resistencia.

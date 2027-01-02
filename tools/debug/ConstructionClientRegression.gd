@@ -87,12 +87,13 @@ func run() -> void:
 	print("CONSTRUCTION_CLIENT_ERRORS=",failures)
 	quit(int(failures>0))
 
-func _key(code: int, unicode := 0) -> void:
+func _key(code: int, unicode := 0, shift := false) -> void:
 	for down in [true,false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.physical_keycode = code
 		event.pressed = down
+		event.shift_pressed = shift
 		event.unicode = unicode if down else 0
 		Input.parse_input_event(event)
 	await process_frame
@@ -217,6 +218,59 @@ func _skid() -> void:
 	if not failures:
 		await _tailgate(lot)
 	_tidy()
+	if not failures:
+		await _toolbox()
+
+func _toolbox() -> void:
+	# Approach the Ciudad depot from the curb, not from its exact centre.
+	var original := actor.global_transform
+	actor.position = Site.Supplies.YARDS.Ciudad+Vector3(2.63,.08,0)
+	actor.rotation.y = PI*.5
+	if quick:
+		world._create_invisible_collision_box("Workshop",actor.position-Vector3.UP,Vector3(12,1,12))
+	await physics_frame
+	await _key(KEY_PERIOD,46)
+	check(world._quit_active and actor.is_sitting and world.hud.countdown_label.visible,"Period starts logout")
+	await _key(KEY_ESCAPE)
+	check(not world._quit_active and not actor.is_sitting and not world.hud.countdown_label.visible \
+		and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"Escape cancels before the player releases the mouse")
+	await _key(KEY_PERIOD,46)
+	check(world.hud.notice_label.text.contains("Esc"),"A new countdown replaces the previous cancellation notice")
+	await _key(KEY_K,107)
+	check(not world._quit_active and not actor.is_sitting and not world.hud.craft_panel_visible,"K cancels without opening crafting")
+	await _key(KEY_Q,81,true)
+	check(not world._quit_active and is_instance_valid(ui.panel) and ui.selected=="Tools" \
+		and not ui._box_button.disabled,"Sprint-Q reaches the stocked depot after cancellation")
+	if failures: return
+	await _key(KEY_ENTER,13)
+	check(site._working and ui.panel==null and not world.hud.chat_open,"Enter starts collection, not chat")
+	await _key(KEY_K)
+	actor._update_interaction_prompt()
+	check(site.rows.is_empty() and world.hud.prompt_label.text.begins_with("[F]") \
+		and site.supplies.box_in_reach(actor.position),"Cancelling leaves the box available on foot")
+	await _key(KEY_F,102)
+	check(site._working and site.work.jobs[1].req.op=="Tools","F can collect directly when nothing else is targeted")
+	if failures: return
+	await _key(KEY_K)
+	await _key(KEY_C,99)
+	check(site._working and site.work.jobs[1].req.op=="Tools","Tablet Pick up uses the same work order")
+	await _key(KEY_K)
+	await _key(KEY_Q,113)
+	await _click(Lang.t("Recoger caja","Collect toolbox"),ui.detail)
+	_finish()
+	await physics_frame
+	check(site.rows.size()==1 and site.rows.values()[0].stock==Book.STOCK \
+		and not site.supplies.box_in_reach(actor.position),"One button collects one box and depletes the point")
+	await _key(KEY_F,102)
+	check(site.supplies.hauling.has(1),"The next F hauls the box at the player's feet")
+	await _key(KEY_F,102)
+	await _key(KEY_Q,113)
+	await _key(KEY_KP_ENTER,13)
+	check(is_instance_valid(ui.panel) and ui._box_button.disabled and not site._working \
+		and "Aserradero" in ui._box_route.text,"An empty depot cannot take an order for the next one")
+	await _key(KEY_Q,113)
+	_tidy()
+	actor.global_transform = original
 
 func _tool_playing(clip: String) -> bool:
 	var voices: Array = site.view.get_children().filter(func(n): return n is AudioStreamPlayer3D and n.playing)

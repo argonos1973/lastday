@@ -445,6 +445,8 @@ func prompt(row: Dictionary) -> String:
 		"Load":
 			var label := Lang.t("Arrastrar","Haul") if not row.carrier else Lang.t("Soltar","Release")
 			var hint := "" if row.carrier else Lang.t("   [Q] Obra","   [Q] Build")
+			if row.stock == Book.STOCK:
+				return "[F] %s · %s · %.1f kg" % [label,Lang.t("Caja de obra","Toolbox"),Book.weight(row.stock)] + hint
 			return "[F] %s · %.1f kg · %s" % [label,Book.weight(row.stock),Book.list(row.stock)] + hint
 		"Key":
 			return "[F] %s · %s" % [Lang.t("Recoger llave","Take key"),row.door]
@@ -497,6 +499,22 @@ func interact(row: Dictionary) -> void:
 		ui.code(req)
 	else:
 		request(req)
+
+func box_warning() -> String:
+	if not _preserved.is_empty() or (networked and not authority and (not world.net.is_connected or not synced)):
+		return Lang.t("Suministros sin sincronizar.","Waiting for supplies to sync.")
+	if _pending or world._inventory_change_pending:
+		return Lang.t("Espera a que termine la acción actual.","Wait for your current action to finish.")
+	if not fit(world.player) or not work._steady(world.player):
+		return Lang.t("Ponte de pie y detente para recoger la caja.","Stand up and stop moving to collect the toolbox.")
+	return work.preview(world.player,{"op":"Tools"}).error
+
+func collect_box() -> void:
+	var warning := box_warning()
+	if not warning.is_empty():
+		world.player.notice.emit(warning)
+		return
+	request({"op":"Tools"})
 
 func request(req: Dictionary) -> void:
 	if _pending or not _preserved.is_empty() or not fit(world.player) or world._inventory_change_pending:
@@ -700,6 +718,8 @@ func _result(ticket: int, error: String, receipt: Dictionary) -> void:
 				actor.notice.emit(Lang.t("Cocción cancelada. Revisa el inventario.","Cooking cancelled. Check the inventory."))
 		elif receipt.get("furnished",false):
 			actor.notice.emit(Lang.t("Casa equipada. F: cama · D: despertar · C: cocinar.","House fitted. F: bed · D: wake · C: cook."))
+		elif receipt.get("toolbox",false):
+			actor.notice.emit(Lang.t("Caja a tus pies. H: manos libres · F: arrastrar","Toolbox at your feet. H: free hands · F: haul"))
 		elif receipt.get("dropped_net",false):
 			actor.notice.emit(Lang.t("Sin espacio. La tela ha quedado a tus pies.","No room. The netting is at your feet."))
 		elif _working:

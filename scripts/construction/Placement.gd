@@ -24,6 +24,7 @@ var guide: Label
 var payload: Label
 var _box_route: Label
 var _box_warning: Label
+var _box_button: Button
 var tint := StandardMaterial3D.new()
 var order := {}
 var turn := 0
@@ -101,6 +102,7 @@ func close(recapture := true) -> void:
 	payload = null
 	_box_route = null
 	_box_warning = null
+	_box_button = null
 	if is_instance_valid(panel):
 		panel.hide()
 		panel.queue_free()
@@ -132,8 +134,7 @@ func handle(event: InputEvent) -> bool:
 		if pressed and event.keycode == KEY_F and site.rows.has(rope):
 			site.interact(site.rows[rope])
 		return not event is InputEventMouseMotion
-	# Exact match leaves Shift+Q to the logout countdown. In a preview
-	# Q/E still change bays, even when the manual was opened with Q.
+	# Q works with sprint held. In a preview Q/E still change bays.
 	var shortcut := pressed and event.is_action_pressed("toggle_construction",false,true)
 	if is_instance_valid(panel):
 		if pressed and (event.keycode in [KEY_F6,KEY_K] or (shortcut and not is_instance_valid(ghost))):
@@ -164,6 +165,9 @@ func handle(event: InputEvent) -> bool:
 		if is_instance_valid(pin) and pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_submit_code()
 			return true
+		if is_instance_valid(_box_button) and pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+			_take_box()
+			return true
 		if event is InputEventKey:
 			if not is_instance_valid(pin) or not pin.has_focus():
 				return true
@@ -183,8 +187,7 @@ func handle(event: InputEvent) -> bool:
 	elif site.supplies.trunk(actor)!=null:
 		_page(Book.SECTIONS.size())
 	else:
-		var yard: Dictionary = site.supplies.next_box(actor.global_position)
-		if not yard.is_empty() and yard.distance<=site.supplies.YARD_REACH:
+		if site.supplies.box_in_reach(actor.global_position):
 			tab = 0
 			selected = "Tools"
 		open()
@@ -207,6 +210,8 @@ func _process(delta: float) -> void:
 				close()
 				return
 			_show_payload(vehicle)
+			if is_instance_valid(_box_button):
+				_show_boxes()
 	elif is_instance_valid(_box_route):
 		_refresh_in -= delta
 		if _refresh_in <= 0.:
@@ -218,6 +223,9 @@ func open_cargo() -> void:
 	_page(Book.SECTIONS.size())
 
 func open() -> void:
+	if actor.is_sitting or actor.is_prone:
+		actor.notice.emit(Lang.t("Da un paso para levantarte y pulsa Q.","Take a step to stand up, then press Q."))
+		return
 	if not site.fit(actor) or actor.is_performing_interruptible_action() or site._pending or actor._g_holding or actor._optics != null:
 		actor.notice.emit(Lang.t("Ponte en pie y termina la acción actual.","Stand up and finish your current action."))
 		return
@@ -275,6 +283,7 @@ func _select(op: String) -> void:
 	selected = op
 	_box_route = null
 	_box_warning = null
+	_box_button = null
 	for btn in list.get_children():
 		btn.modulate = Color.WHITE if btn.name==op else Color(.83,.86,.79)
 		btn.text = ("   >    " if btn.name==op else "         ")+Book.title(str(btn.name))
@@ -283,6 +292,15 @@ func _select(op: String) -> void:
 		child.queue_free()
 	var recipe: Array = Book.RECIPES[op]
 	_label(detail,Book.title(op),22)
+	if op=="Tools":
+		_box_controls()
+		_label(detail,Lang.t("Ponte de pie a menos de 8 m. La caja queda a tus pies, no en la mochila. Con las manos libres, pulsa F para arrastrarla.",
+			"Stand within 8 m. The toolbox appears at your feet, not in your pack. With empty hands, press F to haul it."),15)
+		detail.add_child(HSeparator.new())
+		_label(detail,Book.list(Book.STOCK),14,LIME)
+		_label(detail,Lang.t("Ciudad, La Veta, La Ferrera y Aserradero · Reposición: 30 min.",
+			"Ciudad, La Veta, La Ferrera and Aserradero · Restock: 30 min."),13,MUTED)
+		return
 	var price: Dictionary = {} if op=="Repair" else recipe[3]
 	var span := Lang.t(" por apoyo"," per post") if op in Book.GROUND else ""
 	_label(detail,("%d s" % recipe[2])+("     /     "+Book.list(price)+span if not price.is_empty() else ""),15,LIME)
@@ -345,21 +363,24 @@ func _select(op: String) -> void:
 		if op=="Quarry":
 			_label(detail,_directions(site.supplies.closest(actor.global_position,true)),17)
 			_label(detail,Lang.t("Pico · 4 mampuestos y 4 piedras por extracción (61,8 kg).","Pickaxe · 4 blocks and 4 stones per cut (61.8 kg)."),14)
-		var seconds: int = recipe[2]
-		if op=="Tools":
-			_box_route = _label(detail,"",17)
-			_label(detail,Lang.t("A menos de 8 m · Ciudad, La Veta, La Ferrera o Aserradero.","Within 8 m · Ciudad, La Veta, La Ferrera or Aserradero."),13,MUTED)
-			_label(detail,Book.list(Book.STOCK),14)
-			_box_warning = _label(detail,"",15,WARN)
-			_show_boxes()
-		else:
-			var plan: Dictionary = site.work.preview(actor,req)
-			seconds = plan.seconds
-			if not plan.error.is_empty():
-				_label(detail,plan.error,15,WARN)
-		_button(detail,Lang.t("Trabajar","Start work")+"   /   %d s"%seconds,_send.bind(req))
+		var plan: Dictionary = site.work.preview(actor,req)
+		if not plan.error.is_empty():
+			_label(detail,plan.error,15,WARN)
+		_button(detail,Lang.t("Trabajar","Start work")+"   /   %d s"%plan.seconds,_send.bind(req))
 	else:
 		_button(detail,Lang.t("Presentar pieza","Preview part"),preview.bind(op))
+
+func _box_controls() -> void:
+	_box_route = _label(detail,"",17,LIME)
+	var title := Lang.t("[Intro]   Recoger caja","[Enter]   Collect toolbox")
+	_box_button = _button(detail,title+"   /   %d s"%Book.RECIPES.Tools[2],_take_box)
+	_box_warning = _label(detail,"",15,WARN)
+	_show_boxes()
+
+func _take_box() -> void:
+	_show_boxes()
+	if not _box_button.disabled:
+		_send({"op":"Tools"})
 
 func _show_boxes() -> void:
 	# Another player can take a box while the manual stays open. Update
@@ -368,8 +389,9 @@ func _show_boxes() -> void:
 	var nearest: Dictionary = site.supplies.next_box(p)
 	_box_route.text = site.supplies.box_wait() if nearest.is_empty() else _directions(nearest)
 	var local: bool = site.supplies.closest(p,false).distance <= site.supplies.YARD_REACH
-	_box_warning.text = site.work.preview(actor,{"op":"Tools"}).error if local else ""
+	_box_warning.text = site.box_warning() if local else ""
 	_box_warning.visible = not _box_warning.text.is_empty()
+	_box_button.disabled = not local or _box_warning.visible
 
 func _directions(nearest: Dictionary) -> String:
 	var offset: Vector3 = actor.to_local(nearest.pos)
@@ -448,6 +470,8 @@ func _cargo() -> void:
 				_button(list,"%s   /   %s"%[root.id,world.net.players[guest].name],
 					_send.bind({"op":"Crew","target":root.id,"rev":root.rev,"peer":guest}))
 	var vehicle = site.supplies.trunk(actor)
+	if vehicle != null and site.supplies.box_in_reach(actor.global_position):
+		_box_controls()
 	_label(detail,Lang.t("ACOPIOS Y TRANSPORTE","SUPPLIES & TRANSPORT"),14,LIME)
 	_label(detail,Lang.t("Manos libres: F engancha o suelta el trineo. Carga detrás del vehículo parado. Para izar, deja el acopio a 1 m del lado abierto y sube al borde.",
 		"Hands free: F takes or drops the skid. Load at the rear of a parked vehicle. To hoist, leave supplies 1 m outside an open side and climb to that edge."),14,MUTED)

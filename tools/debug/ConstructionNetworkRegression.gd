@@ -644,8 +644,34 @@ func _exercise() -> void:
 	if not await until(func(): return replies.has(bid) and not replies[bid].is_empty(),"Keep the net in place"): return
 	var city: Vector3 = Site.Supplies.YARDS.Ciudad
 	var from: Vector3 = b.player.position
-	_place(b,city)
-	if not await _order(b,{"op":"Tools"},"Collect the city toolbox once"): return
+	var other_from: Vector3 = a.player.position
+	_place(b,city+Vector3.RIGHT*2.63)
+	_place(a,city)
+	b._has_received_spawn_pos = true
+	b._world_resources_ready = true
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_PERIOD
+	b._unhandled_input(key)
+	b._send_final_state()
+	if not await until(func(): return b._quit_final_sent and proxy_b.get_meta("saved_sitting",false),
+			"Last second of logout parks the worker on the server"): return
+	key.keycode = KEY_ESCAPE
+	b._input(key)
+	if not await until(func(): return not b._quit_active and b._quit_countdown==0 and not b._quit_final_sent \
+			and not b.player.is_sitting and not proxy_b.get_meta("saved_sitting",true) and ledger.fit(proxy_b),
+			"Escape also restores the server pose before collecting a toolbox"): return
+	var count := ledger.rows.size()
+	replies.erase(bid)
+	b.construction.collect_box()
+	if not await until(func(): return b.construction._working and ledger.work.reserved.get("Ciudad")==bid,
+			"Collection reserves the depot until the work completes"): return
+	if not await _order(a,{"op":"Tools"},"A second worker cannot claim a reserved toolbox",false): return
+	if not await _finish(b,true,"Collect the city toolbox once"): return
+	var lot: Dictionary = ledger.rows.values().back()
+	if not check(ledger.rows.size()==count+1 and lot.stock==Site.Book.STOCK and lot.pos.is_equal_approx(b.player.position),
+			"Exactly one complete toolbox appears at the winner's feet"): return
+	_place(a,other_from)
 	if not check(b.construction.supplies.next_box(city).id=="Aserradero","The worker gets the next depot before the receipt"): return
 	if not await until(func(): return a.construction.supplies.next_box(city).id=="Aserradero",
 			"The other driver's guide skips the same depot"): return

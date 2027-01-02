@@ -1362,13 +1362,13 @@ func _sync_reliable_player_state(quitting := false) -> void:
 
 var _quit_countdown := 0.0
 var _quit_active := false
+var _quit_seated := false
 var _quit_final_sent := false
 var _scene_quitting := false
 
 func _seat_player_for_logout() -> void:
-	# Shift+Q deja el cuerpo offline sentado: el final state se envia al
-	# final del countdown, asi que sentarse ahora hace que el proxy quede
-	# en posicion de sentado para los demas jugadores.
+	# Only undo a seat taken for this countdown, not a resting player's pose.
+	_quit_seated = false
 	if player == null or not is_instance_valid(player):
 		return
 	if player.is_dead or player.is_sleeping or player.is_sitting or player.is_prone or player.is_crouching:
@@ -1377,6 +1377,24 @@ func _seat_player_for_logout() -> void:
 		return
 	if player.has_method("_toggle_sit"):
 		player._toggle_sit(true)
+		_quit_seated = player.is_sitting
+
+func _cancel_logout() -> void:
+	_quit_active = false
+	_quit_countdown = 0.0
+	# Both periodic inventory syncs and the last-second packet include posture.
+	var restore_pose := _quit_seated or _quit_final_sent
+	_quit_final_sent = false
+	if _quit_seated and is_instance_valid(player) and player.is_sitting and not player.is_dead:
+		player.is_sitting = false
+		player._sit_cooldown = 0.0
+	_quit_seated = false
+	if restore_pose and not game_over:
+		_sync_reliable_player_state()
+	if is_instance_valid(hud):
+		hud.hide_countdown()
+		hud.show_notice(GameLang.t("Salida cancelada.", "Quit cancelled."))
+
 # True once this scene ran inside a multiplayer session. A client that loses
 # its server mid-game must never fall back to writing the local save.
 var _mp_session := false
@@ -1386,6 +1404,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var code: int = event.keycode if event.keycode != KEY_NONE else event.physical_keycode
+		if event.is_action_pressed("leave_game", false, true):
+			if _quit_active or _scene_quitting or game_over or not is_instance_valid(player) or player.is_dead:
+				return
+			if is_instance_valid(hud) and (hud.chat_open or hud.inventory_visible or hud.craft_panel_visible \
+					or hud.players_list_visible or _loot_panel != null or _backpack_panel != null or _wolf_menu != null):
+				return
+			_quit_active = true
+			_quit_countdown = 5.0
+			_quit_final_sent = false
+			_seat_player_for_logout()
+			if is_instance_valid(hud):
+				hud.show_notice(GameLang.t("Pulsa Esc, K o [.] para cancelar.", "Press Esc, K or [.] to cancel."), _quit_countdown)
+				hud.show_countdown(GameLang.t("Saliendo de la partida", "Leaving the game"), _quit_countdown)
+			get_viewport().set_input_as_handled()
+			return
 		if code in [KEY_0, KEY_KP_0]:
 			var boat = player.rowing_boat if is_instance_valid(player) else null
 			if is_instance_valid(boat) and boat.has_method("flight_controls"):
@@ -1403,30 +1436,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_9 or event.keycode == KEY_F9):
 		_toggle_bot_ai_debug_overlay()
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Q and event.shift_pressed:
-		if not _quit_active:
-			_quit_active = true
-			_quit_countdown = 5.0
-			_quit_final_sent = false
-			_seat_player_for_logout()
-			if hud != null and hud.has_method("show_countdown"):
-				hud.show_countdown(GameLang.t("Saliendo del juego (ESC para cancelar)", "Quitting game (ESC to cancel)"), 5.0)
-		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _quit_active:
-		_quit_active = false
-		_quit_countdown = 0.0
-		_quit_final_sent = false
-		if hud != null:
-			hud.show_notice(GameLang.t("Salida cancelada.", "Quit cancelled."))
-			if "countdown_timer" in hud:
-				hud.countdown_timer = 0.0
-			if hud.countdown_label != null:
-				hud.countdown_label.visible = false
-		return
-	if game_over:
-		return
 
 func _input(event: InputEvent) -> void:
+	# Cancel before chat, inventory or construction can consume the key.
+	if _quit_active and (event is InputEventKey or event is InputEventMouseButton):
+		if event.is_pressed() and not event.is_echo():
+			_cancel_logout()
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(construction) and is_instance_valid(construction.ui) and construction.ui.handle(event):
 		get_viewport().set_input_as_handled()
 		return
